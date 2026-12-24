@@ -18,7 +18,7 @@ from gateway_support import corpus, destructive_rule
 from spellwarden_scan import baseline_pack
 from spellwarden_scan.exports import CANNOT_ENFORCE, EXPORT_TARGETS, README_NAME, TARGET_NAMES, VENDOR_LINE, build, coverage
 from spellwarden_scan.exports import docker_gateway as D
-from spellwarden_scan.packs import ENFORCEMENT_IDS
+from spellwarden_scan.packs import SCHEMA1_IDS
 
 BUILT = "2026-12-01T10:00:00Z"
 CAPTURED = Path(__file__).resolve().parent / "fixtures" / "gateways" / "docker-v0.44.3"
@@ -91,7 +91,7 @@ def test_the_guard_is_python_3_8_standard_library_with_the_packs_checks():
     source = export()[D.GUARD_PATH].decode("ascii")
     tree = ast.parse(source, feature_version=(3, 8))
     roots = {alias.name.split(".")[0] for node in ast.walk(tree) if isinstance(node, ast.Import) for alias in node.names}
-    assert roots == {"json", "re", "sys", "unicodedata"}
+    assert roots == {"itertools", "json", "re", "sys", "unicodedata"}
     assert not any(isinstance(node, ast.ImportFrom) for node in ast.walk(tree))
     off = export(without("SW-GW-006", "SW-GW-004"))[D.GUARD_PATH].decode("ascii")
     assert "VERBS = []" in off and "for rule_id, source in []]" in off
@@ -233,7 +233,7 @@ def test_a_wrong_phase_is_a_usage_error(guard):
 def test_coverage_of_the_baseline():
     enforced, cannot, not_included = coverage(baseline_pack(), "docker-mcp-gateway")
     assert enforced == ["SW-GW-004 (tool results)", "SW-GW-006 (denied: the gateway cannot ask a person)"]
-    assert [rule_id for rule_id, _ in cannot] == [i for i in ENFORCEMENT_IDS if i not in ("SW-GW-004", "SW-GW-006")]
+    assert [rule_id for rule_id, _ in cannot] == [i for i in SCHEMA1_IDS if i not in ("SW-GW-004", "SW-GW-006")]
     assert not_included == []
     assert CANNOT_ENFORCE[("SW-OB-008", "docker-mcp-gateway")] == "the gateway's call log records tool names, not a protected audit trail"
 

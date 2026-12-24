@@ -155,7 +155,7 @@ def plain_line(line: str) -> bool:
     SW-SKL-002's hidden-character pattern and stray variation selectors find nothing."""
     if any(not (char.isprintable() or char == "\t") or char == "\ufffd" for char in line):
         return False
-    if visible(line) != line or unicodedata.normalize("NFKC", line) != line:
+    if visible(line) != line or not unicodedata.is_normalized("NFKC", line):
         return False
     if any(char == "\u2800" or unicodedata.category(char) in ("Mn", "Mc", "Me") for char in line):
         return False

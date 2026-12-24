@@ -1,9 +1,10 @@
 """The Markdown report (spec 6.9): what a person reads in the job summary and the pull or merge request comment.
 It starts with the comment marker, states the verdict and the counts, lists at most 25 open findings outside tests and fixtures,
-then the instruction files, the errors and (1.45.0) the archives the scanner does not open, then (1.28.0) at most 25 open findings
-in tests and fixtures in a collapsed block, the lock changes, the probe summary and the accepted findings, and never exceeds
-60,000 characters (a cut inside the collapsed block closes it before the cut notice). Every value from the scanned revision or a
-probed server is escaped (spec 6.13)."""
+then the instruction files, the errors, (1.45.0) what was not judged (the archives the scanner does not open and, 1.47.0, the MCP
+servers judged only in part) and (1.47.0) what a delegation policy could not judge, then (1.28.0) at most 25 open findings in
+tests and fixtures in a collapsed block, the lock changes, the probe summary and the accepted findings, and never exceeds 60,000
+characters (a cut inside the collapsed block closes it before the cut notice). Every value from the scanned revision or a probed
+server is escaped (spec 6.13)."""
 from __future__ import annotations
 
 import re
@@ -19,6 +20,7 @@ from spellwarden_cli.output import report_link as report_forms
 from spellwarden_cli.output import reviewed as reviewed_view
 from spellwarden_cli.output.dependencies import advisory_url, advisory_words, lookup_line
 from spellwarden_cli.output.fixes import ORG_LINE, rule_fixes
+from spellwarden_cli.output.notices import about_an_unjudged_signature
 from spellwarden_cli.output.text import (
     ANALYSIS_KINDS,
     ANALYSIS_UNMEASURED,
@@ -26,12 +28,15 @@ from spellwarden_cli.output.text import (
     analysis_not_read,
     client_lines,
     connected_lines,
+    in_part,
     not_done_why,
+    passed,
     retried,
 )
 from spellwarden_cli.report import (
     ADVISORY_NOTICES,
     CONNECTED_ERRORS,
+    DELEGATION_NOTICES,
     Report,
     ReportFinding,
     lowered_note,
@@ -50,6 +55,12 @@ ERROR_FIX_MAX = 1000  # a connected error says what to fix: it is not cut at a t
 # 1.24.0: nor is the error of a scan that reached `--time-limit`, whose message ends with the way out; 1.46.0: nor that of a
 # submodule or a nested repository, whose message does too
 WHOLE_ERRORS = (*CONNECTED_ERRORS, "time_limit", "nested_repository_unread")
+NOT_JUDGED = ("archive_not_read", "probe_not_judged", "a2a_card_not_checked")  # what `_not_judged` lists
+# 1.47.0: the notices of what a delegation policy did not judge, one of which is about a settings file that may name a policy and
+# could not be read, and those a run without a policy has too (`_not_checked`)
+POLICY_NOT_CHECKED = (*DELEGATION_NOTICES, "a2a_base_settings_unread")
+SIGNATURE_NOT_CHECKED = ("a2a_keys_unavailable", "a2a_signature_unverified")
+CALLER_RULE = "SW-A2A-020"  # its item is `a2a-agent:` and the address without its query (`agents.reduced`)
 README_URL = "https://github.com/spellwarden-ai/spellwarden"
 # O3 spec 6.10: where the README explains why an item cannot be judged. Its connected-mode section has one heading per
 # reason, "Gate reason: <reason>", whose GitHub anchor is this (tests/test_readme_connected.py reads them back).
@@ -165,7 +176,7 @@ def _verdict(report: Report) -> str:
         return f"failed at {report.fail_on}"
     if code == 3:
         return "failed: the lock file is out of date"
-    return "passed"
+    return passed(report)
 
 
 def _counts(open_findings: Sequence[ReportFinding], accepted: int, in_tests: int = 0) -> str:
@@ -208,6 +219,8 @@ def _table(report: Report, rows: Sequence[ReportFinding], medium: str = "cli") -
             url = advisory_url(finding)
             record = f"[{_text(finding.advisory.id)}]({url})" if url else _text(finding.advisory.id)
             title += f" ({record}, {_text(words)})"
+        if finding.rule_id == CALLER_RULE:  # 1.47.0: every refused call is at the settings file, so the row says which one it is
+            title += f": {_code_cell(item.item.removeprefix('a2a-agent:'))}"
         lines.append(f"| {severity} | {_rule_cell(report, finding.rule_id, medium)} | {_code_cell(_location(item))} | "
                      f"{title} |")
     if len(rows) > MAX_ROWS:
@@ -320,13 +333,36 @@ def _named(message: str) -> str:
 
 
 def _not_judged(report: Report) -> list[str]:
-    """1.45.0: the skills and instruction files that hold an archive the scanner does not open, at most `MAX_ROWS` with the line
-    that counts the rest; nothing when there are none. No other notice is listed here: the JSON report holds them all."""
-    rows = [notice for notice in report.notices if notice.code == "archive_not_read"]
+    """1.45.0: the notices of `NOT_JUDGED`, in the order of the report, at most `MAX_ROWS` with the line that counts the rest;
+    nothing when there are none. `archive_not_read` names a skill or an instruction file that holds an archive the scanner does
+    not open; its list of names is cut to a line. `probe_not_judged` names an MCP server judged only in part; its message is
+    whole, since it holds the counts of what was not read. `a2a_card_not_checked` names a remote agent that is judged and whose
+    card the probe phase did not read. The other codes are not here, to keep a pull request comment short: the
+    JSON report holds every notice."""
+    rows = [notice for notice in report.notices if notice.code in NOT_JUDGED]
     if not rows:
         return []
-    lines = ["**Not judged:**", "", *(f"- {row.code} {_code(row.path)}: {escape.markdown(_named(row.message))}"
-                                            for row in rows[:MAX_ROWS])]
+    lines = ["**Not judged:**", ""]
+    for row in rows[:MAX_ROWS]:
+        message = _named(row.message) if row.code == "archive_not_read" else row.message
+        lines.append(f"- {row.code} {_code(row.path)}: {escape.markdown(message)}")
+    if len(rows) > MAX_ROWS:
+        lines.append(f"- and {len(rows) - MAX_ROWS} more in the JSON report")
+    return lines + [""]
+
+
+def _not_checked(report: Report) -> list[str]:
+    """1.47.0: what the delegation policy did not judge, which must not look clean: the notices `POLICY_NOT_CHECKED` names (one
+    says that the repository's own policy is not the one in force, one that the base revision's settings, which may name a policy,
+    could not be read), and the ones about the signature of an agent the policy could not judge. At most `MAX_ROWS`, with the line
+    that counts the rest."""
+    of_a_signature = about_an_unjudged_signature(report)
+    rows = [notice for notice in report.notices if notice.code in POLICY_NOT_CHECKED or of_a_signature(notice)]
+    if not rows:
+        return []
+    lines = ["**Not checked against the delegation policy:**", ""]
+    lines += [f"- {row.code}{f' {_code(row.path)}' if row.path else ''}: {escape.markdown(row.message[:ERROR_FIX_MAX])}"
+              for row in rows[:MAX_ROWS]]
     if len(rows) > MAX_ROWS:
         lines.append(f"- and {len(rows) - MAX_ROWS} more in the JSON report")
     return lines + [""]
@@ -353,7 +389,7 @@ def _probes(report: Report) -> list[str]:
     lines = ["**MCP servers probed:**", "", "| Server | Result | Transport | Auth | Spec version | Migration |",
              "|---|---|---|---|---|---|"]
     for probe in report.probes[:MAX_ROWS]:
-        outcome = "probed" if probe.status == "probed" else f"skipped ({probe.skip_reason})"
+        outcome = f"probed{in_part(probe)}" if probe.status == "probed" else f"skipped ({probe.skip_reason})"
         result = probe.result
         cells = ([result.transport, result.auth_mode, result.spec_version or "-", result.migration_status]
                  if result is not None else ["-", "-", "-", "-"])
@@ -366,14 +402,17 @@ def _probes(report: Report) -> list[str]:
 def _agents(report: Report) -> list[str]:
     """O4 spec 6.10: the section "A2A agent cards": one row per agent (where it came from, format and versions, migration,
     signature with its key source), and under it what each agent still needs: the members its signature does not cover and the
-    checklist. The note on remote agents follows when it applies."""
+    checklist. The note on remote agents follows when it applies, and (1.47.0) the one on the agents a request adds. The table has
+    the column "Delegation policy" (1.47.0) only when the policy in force says something of an agent."""
     if not report.agents:
         return []
     shown = agent_view.views(report)
-    lines = ["**A2A agent cards:**", "", "| Agent | Origin | Card | Signature |", "|---|---|---|---|"]
+    policy = any(view.delegation is not None for view in shown)
+    lines = ["**A2A agent cards:**", "", "| Agent | Origin | Card | Signature |" + (" Delegation policy |" if policy else ""),
+             "|---|---|---|---|" + ("---|" if policy else "")]
     for view in shown[:MAX_ROWS]:
         lines.append(f"| {_code_cell(view.item)} | {_text(view.origin)} | {_text(view.summary)} | "
-                     f"{_text(view.signature or '-')} |")
+                     f"{_text(view.signature or '-')} |" + (f" {_text(view.delegation or '-')} |" if policy else ""))
     if len(shown) > MAX_ROWS:
         lines += ["", f"{len(shown) - MAX_ROWS} more agents are in the JSON report."]
     for view in shown[:MAX_ROWS]:
@@ -383,7 +422,9 @@ def _agents(report: Report) -> list[str]:
                 lines.append(f"- verified without these members: {_text(', '.join(view.unsigned))}")
             lines += [f"- {_text(step)}" for step in view.checklist if not step.endswith("Re-run the Spellwarden scan")]
     if agent_view.remote_note_applies(report):
-        lines += ["", agent_view.REMOTE_NOTE]
+        lines += ["", agent_view.remote_note(report)]
+    if agent_view.added_note_applies(report):
+        lines += ["", agent_view.ADDED_NOTE]
     return lines + [""]
 
 
@@ -453,8 +494,12 @@ def _not_admitted(report: Report) -> list[str]:
             rows.append(f"- {label}: cannot be judged ([{reason}]({README_URL}{REASON_ANCHORS[reason]}))")
         elif item.get("admitted") is False:
             url = item.get("request_url")
-            rows.append(f"- {label}: [Request admission]({url})" if isinstance(url, str) and _LINK.fullmatch(url) else
-                        f"- {label}: not admitted")
+            linked = isinstance(url, str) and _LINK.fullmatch(url) is not None
+            if item.get("kind") == "agent":  # 1.47.0: a registry administrator adds an agent, so the row says whom to ask
+                said = agent_view.NOT_ADMITTED.format(url=_code(str(item.get("name"))))
+                rows.append(f"- {said}: [Request admission]({url})" if linked else f"- {said}.")
+            else:
+                rows.append(f"- {label}: [Request admission]({url})" if linked else f"- {label}: not admitted")
     if not rows:
         return []
     shown = rows[:MAX_ROWS]
@@ -517,7 +562,7 @@ def render(report: Report, links: MarkdownLinks = LOCAL_LINKS) -> str:
         lines += ["**Clients:**", "", *(f"- {_text(line)}" for line in client_lines(report)), ""]
     lines += _findings(report, outside, inside, medium) + _instruction_files(report)
     # 1.28.0 (spec 5.3): errors, and since 1.45.0 what was not judged, stay above the collapsed block
-    lines += _errors(report) + _not_judged(report) + _in_tests(report, inside, medium)
+    lines += _errors(report) + _not_judged(report) + _not_checked(report) + _in_tests(report, inside, medium)
     lines += _lock(report) + _probes(report) + _agents(report) + _lint(report, medium)
     lines += _analysis(report, medium)
     reviewed_rows = reviewed_view.rows(report)

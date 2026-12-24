@@ -13,7 +13,7 @@ from spellwarden_scan.codeservers._entries import MAX_ENTRIES, ComputedDeclarati
 from spellwarden_scan.codeservers.js_source import read_js
 from spellwarden_scan.codeservers.notebook import read_notebook
 from spellwarden_scan.codeservers.projects import (
-    CLASS_NAMES, JS_MANIFESTS, JS_SUFFIXES, PYTHON_MANIFESTS, framework_module_named, is_candidate, is_manifest,
+    CLASS_NAMES, JS_MANIFESTS, JS_SUFFIXES, NOT_TOLD, PYTHON_MANIFESTS, framework_module_named, is_candidate, is_manifest,
     SourceEncoding, may_import_framework, project_frameworks, python_text,
 )
 from spellwarden_scan.codeservers.python_source import read_python
@@ -44,5 +44,6 @@ def read_source(path: str, content: bytes, *, deadline: Deadline | None = None) 
         return _entries.refused("reader", None, f"{type(exc).__name__}: {exc}")
 
 
-__all__ = ["CLASS_NAMES", "FRAMEWORKS", "JS_MANIFESTS", "MAX_ENTRIES", "PYTHON_MANIFESTS", "ComputedDeclaration", "SourceRead",
-           "framework_module_named", "is_candidate", "is_manifest", "may_import_framework", "project_frameworks", "read_source"]
+__all__ = ["CLASS_NAMES", "FRAMEWORKS", "JS_MANIFESTS", "MAX_ENTRIES", "NOT_TOLD", "PYTHON_MANIFESTS", "ComputedDeclaration",
+           "SourceRead", "framework_module_named", "is_candidate", "is_manifest", "may_import_framework", "project_frameworks",
+           "read_source"]

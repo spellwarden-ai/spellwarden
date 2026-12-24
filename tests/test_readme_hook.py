@@ -56,19 +56,21 @@ def test_the_readme_says_what_staged_reads_and_sends():
 
 
 def test_the_readme_says_that_staged_reads_a_request_s_own_settings():
-    """On a pull or merge request a scan reads the settings file, the baseline and the keys file from the base revision;
-    `--staged` reads them from the index, the request's own commit, and every place that states the rule says so."""
+    """On a pull or merge request a scan reads the settings file, the baseline, the keys file and the delegation policy file from
+    the base revision; `--staged` reads them from the index, the request's own commit, and every place that states the rule says so."""
     reads = " ".join(section("### What a scan reads").split())
-    for needle in ("This holds on a pull or merge request in CI too",
+    for needle in ("This holds on a pull or merge request in CI too", "the baseline and the `a2a.keys` and `a2a.policy` files from the index",
                    "from the index, which is the request's own commit, never from the base revision (see \"Settings\")",
                    "keep a scan without `--staged` (the Action, the GitLab component) as the check that decides a merge"):
         assert needle in reads, needle
     settings = " ".join(section("### Settings: `.spellwarden/config.yml`").split())
     assert ("A scan with `--staged` (since 1.19.0; the pre-commit hook runs it) is the exception: it reads this file, the "
-            "baseline and the `a2a.keys` file from the git index on a request too (see \"What a scan reads\"), so it is not "
-            "the check to rely on for a merge.") in settings
+            "baseline and the `a2a.keys` and `a2a.policy` files from the git index on a request too (see \"What a scan reads\"), "
+            "so it is not the check to rely on for a merge.") in settings
     cards = " ".join(section("### Checking A2A agent cards").split())
     assert "(A scan with `--staged` reads them from the index: see \"What a scan reads\".)" in cards
+    policy = " ".join(section("### Delegation rules").split())
+    assert "(A scan with `--staged` reads the policy file and the keys from the index: see \"What a scan reads\".)" in policy
 
 
 def test_the_wrappers_note_states_the_preset_input():

@@ -16,6 +16,7 @@ from jsonschema import Draft202012Validator
 
 from spellwarden_scan import RULES_VERSION, SEVERITY_RANK, Finding, Location, RuleSet, __version__
 from spellwarden_scan.evidence import fingerprint
+from spellwarden_scan.rules.a2a import DELEGATION_RULE_IDS
 
 from spellwarden_cli import presets
 from spellwarden_cli.output import FORMATS
@@ -80,6 +81,18 @@ def test_every_row_holds_valid_values_and_keeps_the_rules_of_the_table():
         if rule.id.startswith("SW-REG-"):
             assert row.strict == rule.severity_default, row
         assert row.why and "|" not in row.why, row
+
+
+def test_the_rules_of_a_delegation_policy_stay_high_and_strict_raises_the_one_on_skills():
+    rows = {row.rule_id: (row.strict, row.low_noise, row.why) for row in presets.ROWS if row.rule_id in DELEGATION_RULE_IDS}
+    never = ("high", "high", "high: never lowered")
+    assert rows == {"SW-A2A-020": never, "SW-A2A-022": never, "SW-A2A-023": never,
+                    "SW-A2A-021": ("high", "medium", "a direct risk of over-delegation: strict raises")}
+
+
+def test_the_row_of_the_changed_card():
+    [row] = [row for row in presets.ROWS if row.rule_id == "SW-A2A-024"]
+    assert (row.strict, row.low_noise) == ("high", "high")
 
 
 def test_severity_of_reads_the_row_and_balanced_is_every_rules_own_severity():

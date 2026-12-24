@@ -9,6 +9,7 @@ from __future__ import annotations
 import importlib.util
 import json
 import random
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -19,10 +20,10 @@ from spellwarden_scan import RULES_VERSION, Finding, Location, RuleSet, __versio
 from spellwarden_scan.evidence import fingerprint
 
 from spellwarden_cli import escape, presets
-from spellwarden_cli.output import FORMATS, json_out
+from spellwarden_cli.output import FORMATS, agents as agent_view, json_out
 from spellwarden_cli.output.attestation import STATEMENT_FORMATS
 from spellwarden_cli.output.report_link import REPORT_PAGE, REPORT_PROMPT
-from spellwarden_cli.report import LockState, Notice, ProbeReport, Report, ReportFinding
+from spellwarden_cli.report import AgentReport, LockState, Notice, ProbeReport, Report, ReportFinding
 
 ROOT = Path(__file__).resolve().parents[2]
 _spec = importlib.util.spec_from_file_location("record_1_18_0", ROOT / "tests" / "golden" / "record_1_18_0.py")
@@ -174,3 +175,12 @@ def test_a_report_holding_lone_surrogates_is_written_in_every_format(tmp_path):
     out = tmp_path / "report.html"
     write_outputs(report, [("html", str(out))], stdout=None)
     assert out.read_text(encoding="utf-8") == text
+
+
+def test_what_the_delegation_policy_says_of_an_agent_is_escaped_like_the_rest(monkeypatch):
+    monkeypatch.setitem(agent_view.DELEGATION_WORDS, "not_allowed", SCRIPT)
+    agent = AgentReport(f"a2a-agent:https://a.example/{IMAGE}", "remote", "direct", "skipped", skip_reason="from_request",
+                        delegation="not_allowed")
+    text = FORMATS["html"](replace(report_of([]), agents=(agent,)))
+    assert f"; delegation policy: {escape.html(SCRIPT)}</li>" in text and escape.html(IMAGE) in text
+    assert inert_problems(text) == []

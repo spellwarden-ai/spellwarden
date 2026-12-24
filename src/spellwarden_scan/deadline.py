@@ -1,6 +1,9 @@
 """Engine 1.24.0 (speed and deadline spec 7): the time limit of a scan. `Deadline` is an absolute reading of a monotonic clock
 that the caller builds once and shares across every package of a scan; `TimeLimit` is what `scan_skill_package(...,
 deadline=...)` raises when the clock reaches it, with no partial result: content the scan leaves unread never looks like a pass.
+`evaluate_probe(..., deadline=...)` keeps the same rule in another way, because there a remote server decides the size: it catches
+`TimeLimit`, keeps what it found and returns a marker, `McpScanResult.not_judged`, that names what was not judged. `StopCheck` and
+`Clocked` are how it looks at the clock.
 `Meter` and `Lines` are the engine's own way of looking at the clock: `Lines` is a tuple of lines that counts the characters it
 hands out and reads the clock once for every `CHECK_STEP` of them, so a rule that loops over lines meets the deadline without a
 line of its own. The clock is a function the caller can replace; the default is `time.monotonic`. The engine never sleeps."""
@@ -39,8 +42,10 @@ class Deadline:
 
 
 class TimeLimit(Exception):
-    """The scan's time limit was reached before the package was judged. Nothing is returned for that package: the findings
-    gathered so far are dropped with it. `path` is the file being read when the limit was reached, None when it was reached
+    """The scan's time limit was reached before the package was judged. `scan_skill_package` raises it and returns nothing for
+    that package: the findings gathered so far are dropped with it. `evaluate_probe` catches it, keeps the findings gathered so
+    far and returns a marker, `McpScanResult.not_judged`, because there a remote server decides the size.
+    `path` is the file being read when the limit was reached, None when it was reached
     between files, views or rules; `stage` is `before` (the deadline had passed when the call began), `reading` (building the
     package), `normalising` (building the normalised views), `judging` (the rules) or, since 1.34.0,
     `syntax_trees` (parsing a script and walking its tree inside a rule)."""
@@ -138,3 +143,51 @@ class Lines(tuple):
             meter.tick(total, path)
             return tuple.__iter__(self)
         return itertools.chain.from_iterable(self._slices(cuts))
+
+
+class StopCheck:
+    """One per call of `evaluate_probe` that has a deadline. Calling it reads the clock once and raises `TimeLimit` when the
+    deadline has passed. `stopped` then stays True and every later call raises again without reading the clock, so the caller can
+    tell that the time ran out also when a rule kept the exception to itself."""
+
+    def __init__(self, deadline: Deadline) -> None:
+        self.stopped = False
+        self._meter = Meter(deadline)
+        self._meter.stage = "judging"
+
+    def __call__(self) -> None:
+        if self.stopped:
+            raise TimeLimit(None, self._meter.stage)
+        try:
+            self._meter.check()
+        except TimeLimit:
+            self.stopped = True
+            raise
+
+
+class Clocked(tuple):
+    """A tuple that calls `check` before each item it hands out, so a rule that loops over what a server listed meets the deadline
+    without a line of its own. `len`, indexing, slicing (a plain tuple), `in`, equality and hashing behave as for a tuple and call
+    nothing; whatever iterates it does: `for`, `tuple`, `list`, `map`, `enumerate`, `zip`, `*`, `reversed`. A copy is a plain
+    tuple, so a rule may copy what it is given with `dataclasses.asdict`, `dataclasses.astuple` or `copy.deepcopy`."""
+
+    def __new__(cls, items: Iterable, check: Callable[[], None] | None = None) -> tuple:
+        if check is None:  # `dataclasses` makes the copy of a tuple from its type and its items
+            return tuple(items)
+        self = super().__new__(cls, items)
+        self._check = check
+        return self
+
+    def __reduce__(self) -> tuple:
+        return tuple, (tuple.__getitem__(self, slice(None)),)
+
+    def _handed_out(self, items: Iterator) -> Iterator:
+        for _ in range(len(self)):  # counted, so that nothing is asked after the last item
+            self._check()
+            yield next(items)
+
+    def __iter__(self) -> Iterator:
+        return self._handed_out(tuple.__iter__(self))
+
+    def __reversed__(self) -> Iterator:
+        return self._handed_out(iter(tuple.__getitem__(self, slice(None, None, -1))))

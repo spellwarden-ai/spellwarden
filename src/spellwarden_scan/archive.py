@@ -7,11 +7,12 @@ import lzma
 import posixpath
 import re
 import stat
-import unicodedata
 import zipfile
 import zlib
 from collections.abc import Callable, Collection, Iterator
 from dataclasses import dataclass
+
+from spellwarden_scan._unicode import normal_form
 
 _DRIVE = re.compile(r"^[A-Za-z]:")
 _CHUNK = 65536
@@ -96,7 +97,7 @@ def _platform_unsafe(name: str) -> bool:
 def _folded(name: str) -> str:
     """The key two names collide on in a case-insensitive, normalising file system (Windows, macOS): NFC and
     `lower()` (not `casefold()`, which maps `ß` to `ss` where NTFS and APFS do not)."""
-    return unicodedata.normalize("NFC", name).lower()
+    return normal_form("NFC", name).lower()
 
 
 def _platform_key(name: str) -> str:

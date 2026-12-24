@@ -555,6 +555,27 @@ def test_kinds_the_gate_leaves_out_are_not_sent(make_repo, run_cli, tmp_path, ap
     assert {kind for kind, _ in asked(fake)} == set(KINDS) - left_out
 
 
+def test_the_statements_asked_for_do_not_depend_on_the_gate_for_agents(make_repo, run_cli, tmp_path, api_double):
+    fake, _ = api_double
+    listed = "version: 1\na2a:\n  agents: [\"https://agent.example.com/\"]\n"
+    repo = base_repo(make_repo, tmp_path, {".spellwarden/config.yml": listed})
+
+    def admit_agents(body: dict) -> dict:
+        return {**admit_all(body), "agents": [{"admitted": True} for _ in body.get("agents", [])]}
+
+    seen = []
+    for number, gate in enumerate(({}, {"agents": False}, {"agents": True})):
+        script(fake, policy=policy_answer([], gate=gate))
+        next(answer for answer in fake._answers if answer.path == CHECK_PATH).body = admit_agents
+        _, report, _, err = scan_json(run_cli, repo, env_of(), "--save-attestations", str(tmp_path / f"out{number}"))
+        assert ("agents" in body_of(fake, CHECK_PATH)) is bool(gate.get("agents")), err
+        (raw,) = [sent for request, sent in zip(fake.requests, fake.raw_bodies[-len(fake.requests):], strict=True)
+                  if request[1] == ATTESTATIONS_PATH]
+        seen.append((raw, report["notices"]))
+    assert seen[0] == seen[1] == seen[2] and seen[0][0]
+    assert {kind for kind, _ in asked(fake)} == set(KINDS)
+
+
 def test_a_server_declared_in_framework_code_is_not_sent(make_repo, run_cli, tmp_path, api_double):
     fake, _ = api_double
     project = '[project]\nname = "sw-fixture"\nversion = "0.1.0"\ndependencies = ["openai-agents>=0.26"]\n'

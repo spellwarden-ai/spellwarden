@@ -7,14 +7,15 @@ import copy
 
 import pytest
 from a2a_cards import card_bytes, clean_card, spec_card
+from a2a_rule_cases import CASES, Case
 from conftest import credential
 
 from spellwarden_scan.a2a import owner_identity, parse_agent_card
 from spellwarden_scan.model import CardOrigin, Finding, SignatureOutcome
 from spellwarden_scan.rules import ALLOWED_NIST, ALLOWED_OWASP, BASELINE_ONLY_TAGS, ORG_ALLOWED_NIST, ORG_ALLOWED_OWASP, RuleSet
 from spellwarden_scan.rules import a2a as rules
-from spellwarden_scan.rules.a2a import CardSubject, signature_status_of
-from spellwarden_scan.scan import run_rules
+from spellwarden_scan.rules.a2a import DELEGATION_RULE_IDS, CardSubject, signature_status_of
+from spellwarden_scan.scan import evaluate_agent_card, run_rules
 
 RULES = RuleSet.baseline()
 WELL_KNOWN = "public/.well-known/agent-card.json"
@@ -50,9 +51,9 @@ def signed(card: dict | None = None, count: int = 1) -> dict:
     return card
 
 
-def test_the_baseline_holds_the_nineteen_a2a_rules_with_the_spec_tags():
+def test_the_baseline_holds_the_a2a_rules_with_their_tags():
     table = {rule.id: (rule.severity_default, rule.owasp_agentic + rule.owasp_mcp, rule.nist) for rule in RULES.by_area("a2a")}
-    assert list(table) == [f"SW-A2A-{n:03d}" for n in range(1, 20)]
+    assert list(table) == [f"SW-A2A-{n:03d}" for n in range(1, 25)]
     assert table == {
         "SW-A2A-001": ("medium", ("ASI07",), ("SI-10",)), "SW-A2A-002": ("medium", ("ASI07",), ("SI-10",)),
         "SW-A2A-003": ("medium", ("ASI07",), ("SI-10",)), "SW-A2A-004": ("high", ("ASI07",), ("SC-8",)),
@@ -64,9 +65,26 @@ def test_the_baseline_holds_the_nineteen_a2a_rules_with_the_spec_tags():
         "SW-A2A-015": ("critical", ("ASI03",), ("IA-5",)), "SW-A2A-016": ("medium", ("ASI07",), ("SC-8",)),
         "SW-A2A-017": ("medium", ("ASI07",), ("SI-7",)), "SW-A2A-018": ("high", ("ASI07",), ("SI-10",)),
         "SW-A2A-019": ("high", ("ASI07",), ("SI-10",)),
+        "SW-A2A-020": ("high", ("ASI07", "ASI03"), ("AC-3",)),
+        "SW-A2A-021": ("medium", ("ASI03",), ("AC-6",)),
+        "SW-A2A-022": ("high", ("ASI03",), ("IA-5",)),
+        "SW-A2A-023": ("high", ("ASI07",), ("SI-7",)),
+        "SW-A2A-024": ("high", ("ASI07", "ASI03"), ("SI-7",)),
     }
     assert not [rule for rule in RULES.by_area("a2a") if rule.targets or rule.malicious_indicator]
-    assert len(RULES) == 75 and [rule.id for rule in RULES][:19] == list(table)  # `SW-A2A` sorts before `SW-ADV`
+    assert len(RULES) == 81 and [rule.id for rule in RULES][:24] == list(table)  # `SW-A2A` sorts before `SW-ADV`
+
+
+def test_a_card_alone_never_raises_a_delegation_rule():
+    """The four rules judge against a policy, which a card does not hold: over a card their registered detectors find nothing."""
+    assert set(DELEGATION_RULE_IDS) <= {rule.id for rule in RULES.by_area("a2a")}
+    cards = [case for sides in CASES.values() for case in sides.values() if isinstance(case, Case)]
+    assert len(cards) == 40
+    for case in cards:
+        content = case.card if isinstance(case.card, bytes) else card_bytes(case.card)
+        result = evaluate_agent_card(parse_agent_card(case.path, content), RULES, origin=case.origin, signatures=case.signatures,
+                                     location_path=case.path)
+        assert not {finding.rule_id for finding in result.findings} & set(DELEGATION_RULE_IDS), case
 
 
 def test_the_four_new_tags_are_baseline_only_and_organisation_rules_keep_the_1_2_lists():

@@ -67,6 +67,39 @@ _CGNAT = ipaddress.ip_network("100.64.0.0/10")
 _FORBIDDEN_HEADERS = ("authorization", "cookie", "proxy-authorization", "host", "content-length", "transfer-encoding",
                       "connection", "user-agent")
 _ORIGIN_BOUND_PREFIX = "mcp"
+# 1.47.0: the longest authority (`user@host:port`) and the longest host of an address the command parses or looks up. A DNS name has
+# at most 253 characters, so nothing longer can be reached. With both bounds the time an address takes follows its length.
+AUTHORITY_MAX = 1024
+HOST_MAX = 253
+TOO_LONG = "address too long"  # the detail of the `fetch_failed` such an address is
+_BEFORE_ADDRESS = "".join(map(chr, range(0x21)))  # what `urlsplit` drops in front of an address
+_HEAD = re.compile(r"(?:([A-Za-z0-9+.-]+):)?//([^/?#]*)")
+
+
+def as_parsed(url: str) -> str:
+    """`url` without what `urlsplit` drops before it reads an address: control characters and spaces in front, and every tab and
+    line break. The one that measures an address must see the text the one that parses it sees."""
+    return url.lstrip(_BEFORE_ADDRESS).replace("\t", "").replace("\r", "").replace("\n", "")
+
+
+def url_head(url: str) -> tuple[str, str]:
+    """`(scheme, authority)` as `urlsplit` takes them, both empty for an address without an authority (a path, `mailto:`), found
+    in one pass and without `urlsplit`. A backslash does not end the authority, because it does not for `urlsplit`; a `//` in a
+    path or a query starts none."""
+    match = _HEAD.match(as_parsed(url))
+    return ("", "") if match is None else ((match.group(1) or "").lower(), match.group(2))
+
+
+def address_too_long(url: str) -> bool:
+    """1.47.0: whether the authority of `url` is over AUTHORITY_MAX or its host over HOST_MAX. Asked of every address that somebody
+    else wrote before `urlsplit`, `urljoin` or a lookup sees it. No name that long can be looked up, so such an address is a
+    failed fetch; a long path or query is none of this."""
+    _, authority = url_head(url)
+    if len(authority) > AUTHORITY_MAX:
+        return True
+    host = authority.rpartition("@")[2]
+    _, bracket, inside = host.partition("[")
+    return len(inside.partition("]")[0] if bracket else host.partition(":")[0]) > HOST_MAX
 
 
 @dataclass(frozen=True)
@@ -185,7 +218,9 @@ def default_resolver(host: str) -> list[str]:
     """Every address `host` resolves to (A and AAAA), as strings: the IPv4 addresses first, then the IPv6 ones, each
     family sorted. `check_host` pins the connection to the first address and nothing falls back to another, so the
     first must be one the machine can reach: hosted CI runners commonly have no IPv6 route, and a string sort put a
-    `2600:` address ahead of a `3.` one (1.2.1)."""
+    `2600:` address ahead of a `3.` one (1.2.1). A host over HOST_MAX is refused before the `idna` codec reads it (1.47.0)."""
+    if len(host) > HOST_MAX:
+        raise FetchError("fetch_failed", TOO_LONG)
     try:
         infos = socket.getaddrinfo(host, 443, type=socket.SOCK_STREAM)
     except (socket.gaierror, OSError, ValueError) as exc:  # ValueError: the idna codec refuses a label over 63 characters
@@ -206,6 +241,8 @@ def check_host(host: str, resolver: Callable[[str], list[str]], *, allow_private
         raise FetchError("private_address", "blocked name")
     if not allow_private and (name in _BLOCKED_NAMES or name.endswith(_BLOCKED_SUFFIXES)):
         raise FetchError("private_address", "blocked name")
+    if len(name) > HOST_MAX:  # also for a resolver that is not `default_resolver`
+        raise FetchError("fetch_failed", TOO_LONG)
     try:
         ipaddress.ip_address(name)
         literal = True
@@ -687,6 +724,9 @@ def streamed_response(status: int, headers: dict[str, str], url: str, reading: S
 
 
 def _origin(url: str) -> tuple[str, str, int]:
+    """The origin of `url`; ValueError for one that does not parse or is too long to be parsed."""
+    if address_too_long(url):
+        raise ValueError(TOO_LONG)
     parts = urlsplit(url)
     return parts.scheme, (parts.hostname or "").lower(), parts.port or 443
 
@@ -752,6 +792,8 @@ class Fetcher:
         requested). `total_seconds` bounds the whole transfer (the watchdog), `idle_seconds` each read; more than `max_bytes`
         is `too_large`. A header sent more than once has its values joined with `, `, as `http.client` joins them. Returns the
         status and headers with an empty body; a status other than 200 streams nothing."""
+        if address_too_long(url):
+            raise FetchError("fetch_failed", TOO_LONG)
         parts = urlsplit(url)
         if parts.scheme != "https":
             raise FetchError("not_https")
@@ -838,6 +880,8 @@ class Fetcher:
                 return response
             if hop == redirects:
                 raise FetchError("too_many_redirects")
+            if address_too_long(location):  # before `urljoin`, which parses it; `_origin` measures what the join gives
+                raise FetchError("fetch_failed", TOO_LONG)
             try:
                 following = urljoin(current, location)
                 changed = _origin(following) != _origin(current)
@@ -851,6 +895,8 @@ class Fetcher:
     def _one(self, method: str, url: str, body: bytes | None, headers: dict[str, str], max_bytes: int,
              head_only: bool, deadline: float | None = None,
              request_id: int | str | None = None) -> tuple[Response, str | None]:
+        if address_too_long(url):
+            raise FetchError("fetch_failed", TOO_LONG)
         parts = urlsplit(url)
         if parts.scheme != "https":
             raise FetchError("not_https")

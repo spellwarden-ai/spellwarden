@@ -1,4 +1,5 @@
-"""The nineteen A2A agent card rules (O4 spec 5.4; SW-A2A-019 since 1.4.0; 0.x snake_case members since 1.5.0). Each `detect(subject)` is a generator of
+"""The twenty-four A2A rules: nineteen on an agent card alone, SW-A2A-020 to 023 on a delegation policy and SW-A2A-024 on an
+approved card (last paragraphs). The card rules (O4 spec 5.4; SW-A2A-019 since 1.4.0; 0.x snake_case members since 1.5.0): each `detect(subject)` is a generator of
 `Finding`s over a `CardSubject`: the parsed card, where it came from, what the command found out about its signatures and
 the path findings point at. None is a malicious indicator and none has an export target. The engine never verifies a signature: SW-A2A-010,
 011, 012, 013 and 017 read the `SignatureOutcome`s the command recorded, as `evaluate_probe` reads a recorded probe.
@@ -15,21 +16,32 @@ Rules judge the card as a protobuf client reads it (`AgentCardDocument.view`): a
 sits is SW-A2A-001 (`proto_field_name`) when it is the only one, SW-A2A-019 when the card spells the member both ways. A member
 A2A 1.0 removed, spelled in snake_case, is read as `a2a-sdk` 0.3 reads it (1.5.0): SW-A2A-001 `legacy_field_name` alone,
 SW-A2A-019 `name_kept` with its camelCase spelling.
-SW-A2A-015 reads every value as served, so a credential under a spelling the reader drops is still found."""
+SW-A2A-015 reads every value as served, so a credential under a spelling the reader drops is still found.
+
+1.47.0: `evaluate_delegation` is a second pass, over the agents a scan has already read and a delegation policy: the calls a
+repository declares (SW-A2A-020), and the skills, the ways to sign in and the signing key of the policy's agents (SW-A2A-021 to
+SW-A2A-023). These four need a policy and who the repository is, which no single card holds, so no card alone raises them.
+
+SW-A2A-024 judges no card alone: it compares one with the card the caller approved (`CardSubject.baseline`), and is silent
+without it."""
 from __future__ import annotations
 
 import ipaddress
-from collections.abc import Iterator, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
+from itertools import islice
+from typing import TYPE_CHECKING, NamedTuple
 
 from spellwarden_scan._json import Arr, Obj
 from spellwarden_scan.a2a import (
-    DEPRECATED_FLOWS, AgentCardDocument, capped, is_legacy_pointer, legacy_members, legacy_version_issues,
+    CAPS, DEPRECATED_FLOWS, EVIDENCE_STRING_MAX, AgentCardDocument, capped, is_legacy_pointer, legacy_members, legacy_version_issues,
     owner_identity, pointer_of, read_as_client, signature_identity, skill_identity, validate_1_0,
 )
+from spellwarden_scan.a2a_cardhash import CardParts, card_diff, card_parts, skill_ids
 from spellwarden_scan.a2a_proto import PROTO_NAMES
 from spellwarden_scan.agentconfig import url_parts
 from spellwarden_scan.evidence import EVIDENCE_MAX, bounded_evidence, code_point_names, fingerprint, mask_credentials
+from spellwarden_scan.identity import agent_identity, normalise_url
 from spellwarden_scan.model import CardOrigin, Finding, Location, SignatureOutcome
 from spellwarden_scan.normalise import DECODED_TAGS, decode_tags
 from spellwarden_scan.rules import Rule, make_rule
@@ -38,6 +50,9 @@ from spellwarden_scan.rules.fix_lines import A2A_PKCE
 from spellwarden_scan.rules.mcp import TOOL_INJECTION_SECRET, TOOL_INJECTION_TAG
 from spellwarden_scan.rules.mcp import _redacted as redacted_url
 from spellwarden_scan.rules.skill import has_credential, hidden_characters, visible
+
+if TYPE_CHECKING:  # `packs` imports the rules through the organisation rules, so an import that runs would be a circle
+    from spellwarden_scan.packs.delegation import DelegationPolicy, PolicyAgent
 
 TITLES = {
     "SW-A2A-001": "Agent card does not follow A2A 1.0",
@@ -59,6 +74,11 @@ TITLES = {
     "SW-A2A-017": "Agent card signed with a shared secret that only the agent can check",
     "SW-A2A-018": "Agent card cannot be read",
     "SW-A2A-019": "Agent card member spelled two ways",
+    "SW-A2A-020": "Repository calls an agent the delegation policy does not allow",
+    "SW-A2A-021": "Agent offers skills the delegation policy does not allow to be delegated to it",
+    "SW-A2A-022": "Agent accepts a caller identity the delegation policy does not accept",
+    "SW-A2A-023": "Agent card not signed by the key the delegation policy names",
+    "SW-A2A-024": "Agent card changed since it was approved",
 }
 # 1.21.0 (P6-15 spec 5, 6.2): each rule's fix sentence, beside its title, the table the owner approved on 2026-11-23
 FIXES = {
@@ -81,12 +101,19 @@ FIXES = {
     "SW-A2A-017": "Sign the card with a public-key algorithm such as ES256, publish the public key, and remove the HMAC signature.",
     "SW-A2A-018": "Make the card strict JSON in UTF-8, without comments, trailing commas or repeated keys, and keep it under the size limit.",
     "SW-A2A-019": "Keep only the camelCase JSON name of each member and delete the other spelling, then sign the card again if it is signed.",
+    "SW-A2A-020": "Remove the agent from a2a.agents, or ask the owner of the delegation policy to add the agent or this caller to it.",
+    "SW-A2A-021": "Remove the skill from the agent's card, or add its id to the skills the delegation policy allows for that agent.",
+    "SW-A2A-022": "Change the card so that every way to sign in uses a kind the delegation policy accepts, or accept that kind in the policy.",
+    "SW-A2A-023": "Sign the agent's card with the key the delegation policy names, or update the key's thumbprint in the policy after checking the new key.",
+    "SW-A2A-024": "Read each changed part of the card, then approve the new card if you expected the change, or remove the agent from your agents if you did not.",
 }
 SEVERITY = {"SW-A2A-001": "medium", "SW-A2A-002": "medium", "SW-A2A-003": "medium", "SW-A2A-004": "high",
             "SW-A2A-005": "high", "SW-A2A-006": "medium", "SW-A2A-007": "medium", "SW-A2A-008": "medium",
             "SW-A2A-009": "low", "SW-A2A-010": "high", "SW-A2A-011": "high", "SW-A2A-012": "low", "SW-A2A-013": "medium",
             "SW-A2A-014": "high", "SW-A2A-015": "critical", "SW-A2A-016": "medium", "SW-A2A-017": "medium",
-            "SW-A2A-018": "high", "SW-A2A-019": "high"}
+            "SW-A2A-018": "high", "SW-A2A-019": "high", "SW-A2A-020": "high", "SW-A2A-021": "medium", "SW-A2A-022": "high",
+            "SW-A2A-023": "high",
+            "SW-A2A-024": "high"}  # its worst case: `_a2a_024` gives medium for an agent that is not pinned (`graded`)
 _KIND_OF_WRAPPER = {"apiKeySecurityScheme": "apiKey", "httpAuthSecurityScheme": "http", "oauth2SecurityScheme": "oauth2",
                     "openIdConnectSecurityScheme": "openIdConnect", "mtlsSecurityScheme": "mtls"}
 _KIND_OF_TYPE = {"apiKey": "apiKey", "http": "http", "oauth2": "oauth2", "openIdConnect": "openIdConnect", "mutualTLS": "mtls"}
@@ -109,23 +136,26 @@ _PROTOCOL_NAMES = frozenset("""
 @dataclass(frozen=True)
 class CardSubject:
     """What a rule sees. `signatures` has one outcome per entry of the card's `signatures` (at most 5), in order; the
-    command makes them (`spellwarden_cli.agents`), a test builds them by hand."""
+    command makes them (`spellwarden_cli.agents`), a test builds them by hand. `baseline` (1.47.0) is the parts of the card the
+    caller approved, None when it holds none, and `pinned` says that it relies on the agent: SW-A2A-024 reads both, no other rule."""
     document: AgentCardDocument
     origin: CardOrigin
     signatures: tuple[SignatureOutcome, ...]
     location_path: str
+    baseline: CardParts | None = None
+    pinned: bool = False
 
 
 def _root(subject: CardSubject) -> Obj | None:
     """The card as a protobuf client reads it when it parsed and has the card shape; every rule but 018 and the
-    `not_a_card` half of 001 stops at a document that is not a card."""
+    `not_a_card` half of 001 stops at a document that is not a card, and 024 reads one (what stands there now is the change)."""
     document = subject.document
     return read_as_client(document) if document.root is not None and document.card_shape else None
 
 
 class _Ours(str):
     """Evidence detail the scanner writes from its own tables (member names, no card text): shown unmasked, since
-    `mask_credentials` would take `oauth2SecurityScheme` for a token."""
+    `mask_credentials` would take `oauth2SecurityScheme` for a token. As the pointer: a label its rule has masked itself."""
 
 
 def _at(pointer: str, detail: str) -> tuple[str, str]:
@@ -137,15 +167,27 @@ def _evidence(evidence: str | tuple[str, str]) -> str:
     """Evidence is masked and at most 300 characters (spec 5.10). A pointer is masked one segment at a time, and a segment
     that is a member name of the protocol or an index is not masked: `mask_credentials` takes a run of 20 or more path-like
     characters for a token and would hide `/skills/0/examples/0` and `.../oauth2SecurityScheme/...` whole. A member name
-    chosen by the card (a scheme's name, a vendor member) is masked like the value."""
+    chosen by the card (a scheme's name, a vendor member) is masked like the value. A whole text that is `_Ours` (`_between`)
+    is shown as it is."""
+    if isinstance(evidence, _Ours):
+        return str(evidence)
     if isinstance(evidence, str):
         return bounded_evidence(evidence)
     pointer, detail = evidence
-    shown = "/".join(segment if segment in _PROTOCOL_NAMES or segment.isdigit() else mask_credentials(segment)
-                     for segment in pointer.split("/"))
+    shown = pointer if isinstance(pointer, _Ours) else "/".join(
+        segment if segment in _PROTOCOL_NAMES or segment.isdigit() else mask_credentials(segment) for segment in pointer.split("/"))
     said = ' '.join(str(detail).split())
     text = f"{' '.join(shown.split())}: {said if isinstance(detail, _Ours) else mask_credentials(said)}"
     return text if len(text) <= EVIDENCE_MAX else text[:EVIDENCE_MAX - 3] + "..."
+
+
+def _between(before: str, text: str, after: str) -> _Ours:
+    """`text`, which the caller has masked, between two texts of the scanner's own, and cut so that they always fit the 300
+    characters: the reason stays, however long the text. It is not masked again as a whole: `skills[token]: not among ...` reads
+    as a secret given to the name `token`, and the reason would be hidden."""
+    text = " ".join(text.split())
+    room = EVIDENCE_MAX - len(before) - len(after)
+    return _Ours(before + (text if len(text) <= room else text[:room - 3] + "...") + after)
 
 
 def _finding(rule_id: str, subject: CardSubject, identity: str, member: str, reason: str,
@@ -188,15 +230,24 @@ def _schemes(root: Obj) -> Iterator[tuple[str, str, Obj, str, int | None]]:
     if not isinstance(schemes, Obj):
         return
     for name in list(schemes)[:50]:
-        scheme = schemes[name]
-        if not isinstance(scheme, Obj):
-            continue
-        base = f"/securitySchemes/{pointer_of(name)[1:]}"
-        wrapper = next((key for key in _KIND_OF_WRAPPER if isinstance(scheme.get(key), Obj)), None)
-        if wrapper is not None:
-            yield name, _KIND_OF_WRAPPER[wrapper], scheme[wrapper], f"{base}/{wrapper}", scheme.lines.get(wrapper)
-        elif isinstance(scheme.get("type"), str) and scheme["type"] in _KIND_OF_TYPE:
-            yield name, _KIND_OF_TYPE[scheme["type"]], scheme, base, _line(schemes, name)
+        read = _scheme(schemes, name)
+        if read is not None:
+            yield name, *read
+
+
+def _scheme(schemes: Obj, name: str) -> tuple[str, Obj, str, int | None] | None:
+    """`(kind, body, body pointer, line)` of the scheme `name`, None when the card declares none of that name or one of a kind
+    the scanner does not know."""
+    scheme = schemes.get(name)
+    if not isinstance(scheme, Obj):
+        return None
+    base = f"/securitySchemes/{pointer_of(name)[1:]}"
+    wrapper = next((key for key in _KIND_OF_WRAPPER if isinstance(scheme.get(key), Obj)), None)
+    if wrapper is not None:
+        return _KIND_OF_WRAPPER[wrapper], scheme[wrapper], f"{base}/{wrapper}", scheme.lines.get(wrapper)
+    if isinstance(scheme.get("type"), str) and scheme["type"] in _KIND_OF_TYPE:
+        return _KIND_OF_TYPE[scheme["type"]], scheme, base, _line(schemes, name)
+    return None
 
 
 def _flows(body: Obj, pointer: str) -> Iterator[tuple[str, Obj, str]]:
@@ -341,12 +392,17 @@ def _a2a_004(subject: CardSubject) -> Iterator[Finding]:
                            _at(f"/signatures/{outcome.index}", f"jku {redacted_url(outcome.jku or '')}"), _signature_line(root, outcome))
 
 
+def _entry_subject(url: str, location_path: str) -> CardSubject:
+    """The subject of a finding about an `a2a.agents` entry itself: no card, and the address as listed, query included."""
+    return CardSubject(AgentCardDocument("", None, None, False, "unknown", (), ""), CardOrigin("remote", "direct", url), (),
+                       location_path)
+
+
 def http_agent_finding(url: str, location_path: str) -> Finding:
     """SW-A2A-004 for an `a2a.agents` entry that is plain `http://` on a public host (6.2): at the settings file, no line,
     the identity `agent:<url>`. Made here so the rule's id, title and severity have one source."""
-    subject = CardSubject(AgentCardDocument("", None, None, False, "unknown", (), ""), CardOrigin("remote", "direct", url),
-                          (), location_path)
-    return _finding("SW-A2A-004", subject, f"agent:{url}", "url", "http", _at("a2a.agents", redacted_url(url)), None)
+    return _finding("SW-A2A-004", _entry_subject(url, location_path), f"agent:{url}", "url", "http",
+                    _at("a2a.agents", redacted_url(url)), None)
 
 
 def _signature_owner(root: Obj, outcome: SignatureOutcome) -> str:
@@ -395,13 +451,23 @@ def _requirements(node: Obj, *, legacy: str = "security") -> list:
 
 def _required_scopes(requirement: Obj) -> Iterator[tuple[str, object]]:
     """`(scheme name, scope list)` of one requirement in either shape: 1.0 `{"schemes": {"name": {"list": [...]}}}`, 0.x
-    `{"name": [...]}`."""
+    `{"name": [...]}`. `{"schemes": null}` names no scheme: a 1.0 reader takes null for a member that is absent."""
     entries = requirement.get("schemes")
     if isinstance(entries, Obj):
         for name, entry in entries.items():
             yield name, entry.get("list") if isinstance(entry, Obj) else None
-    else:
+    elif entries is not None or "schemes" not in requirement:
         yield from requirement.items()
+
+
+def _open_reason(root: Obj) -> str | None:
+    """Why the card declares no authentication at all: `no_scheme`, or `no_requirement` when neither the card nor a skill of it
+    asks for one of its schemes. None for a card that declares some."""
+    schemes = root.get("securitySchemes")
+    if not isinstance(schemes, Obj) or not schemes:
+        return "no_scheme"
+    skills = [skill for skill in capped(root.get("skills"), "skills") if isinstance(skill, Obj)]
+    return None if _requirements(root) or any(_requirements(skill) for skill in skills) else "no_requirement"
 
 
 def _a2a_007(subject: CardSubject) -> Iterator[Finding]:
@@ -411,15 +477,9 @@ def _a2a_007(subject: CardSubject) -> Iterator[Finding]:
     urls = [url_parts(url) for _pointer, _where, url in _interface_urls(root, subject.document.card_format)]
     if urls and all(parts is not None and is_loopback_host(parts.host) for parts in urls):
         return  # a local development card (P15)
-    schemes = root.get("securitySchemes")
-    skills = [skill for skill in capped(root.get("skills"), "skills") if isinstance(skill, Obj)]
-    if not isinstance(schemes, Obj) or not schemes:
-        reason = "no_scheme"
-    elif not _requirements(root) and not any(_requirements(skill) for skill in skills):
-        reason = "no_requirement"
-    else:
-        return
-    yield _finding("SW-A2A-007", subject, "card", "securitySchemes", reason, _at("/", reason), root.line)
+    reason = _open_reason(root)
+    if reason is not None:
+        yield _finding("SW-A2A-007", subject, "card", "securitySchemes", reason, _at("/", reason), root.line)
 
 
 def _a2a_008(subject: CardSubject) -> Iterator[Finding]:
@@ -623,6 +683,358 @@ def _a2a_015(subject: CardSubject) -> Iterator[Finding]:
             yield _finding("SW-A2A-015", subject, owner_identity(root, pointer), member, "credential", _at(pointer, value), line)
 
 
+# --- SW-A2A-020 to 023: a delegation policy (1.47.0) ------------------------------------------------------------------
+
+DELEGATION_RULE_IDS: tuple[str, ...] = ("SW-A2A-020", "SW-A2A-021", "SW-A2A-022", "SW-A2A-023")
+# What the pass says of an agent. An entry of `a2a.agents` is `allowed` (the call is allowed and the agent's card was read in
+# full), `allowed_unchecked` (the call is allowed; the card was not read, or not all of it) or `not_allowed`. A card of the
+# repository is `governed` (an agent of the policy has its endpoint) or `not_governed`. Either is `not_judged` when what decides
+# is not known, and `not_governed` under a policy that names no agent.
+DELEGATION_VALUES: tuple[str, ...] = ("allowed", "allowed_unchecked", "not_allowed", "not_judged", "governed", "not_governed")
+# The number of `scan.A2A_MAX_PER_RULE` and the order of `packs.IDENTITY_KINDS`, written again because both modules import the
+# rules; tests/test_rules_a2a_delegation.py compares them.
+DELEGATION_MAX_PER_RULE = 20
+IDENTITY_KIND_ORDER: tuple[str, ...] = ("api_key", "http_bearer", "http_other", "oauth2", "openid_connect", "mtls")
+_IDENTITY_KIND = {"apiKey": "api_key", "oauth2": "oauth2", "openIdConnect": "openid_connect", "mtls": "mtls"}
+_CALL_REFUSED = {
+    "not_listed": "not in the delegation policy",
+    "not_https": "the policy names agents by https address only",
+    "caller_not_named": "the policy does not name this repository among its callers",
+}
+# The details of a `key_unavailable` outcome. A key set that was not read says nothing about the signature: it is content of the
+# agent's side. A check this machine cannot make, or a key file that is no key set, is an error of the scan already. Any other
+# detail (`keys_file_missing`) is a signature that did not verify.
+_KEY_SET_UNREAD = frozenset({"network", "timeout", "http_status", "not_json", "limit", "budget", "no_key_source"})
+_CHECK_NOT_MADE = frozenset({"signature_check_unavailable", "keys_file_invalid"})
+_NOT_JUDGED = "not_judged"
+_OPEN = "accepts a caller without authentication"
+
+
+@dataclass(frozen=True)
+class DelegationAgent:
+    """An agent as the scan read it. `source` is `remote`, an entry of `a2a.agents` (`url`, as listed), or `repository`, a card
+    file (`url` None). `location_path` is where its findings point: the settings file, or the card's path. `document` and `origin`
+    are None when no card was read; `signatures` are the outcomes the command recorded for the card."""
+    source: str
+    url: str | None
+    location_path: str
+    document: AgentCardDocument | None
+    origin: CardOrigin | None
+    signatures: tuple[SignatureOutcome, ...] = ()
+
+
+@dataclass(frozen=True)
+class DelegationVerdict:
+    """What the policy says of one agent. `delegation` is one of `DELEGATION_VALUES`; `truncated` counts the findings past the
+    limit of a rule; `agents` are the ids of the policy's agents it was judged as; `caller_unknown` says that whether the policy
+    allows the call depends on which repository this is, and the scan does not know it."""
+    delegation: str
+    findings: tuple[Finding, ...] = ()
+    truncated: int = 0
+    agents: tuple[str, ...] = ()
+    caller_unknown: bool = False
+
+
+class _SignIn(NamedTuple):
+    """One way to sign in that the policy does not accept: the index of the skill it is for (None: the card), its pointer and
+    line, or those of a skill or a card that asks for nothing, and what the finding says of it."""
+    skill: int | None
+    pointer: str
+    line: int | None
+    said: str
+
+
+def evaluate_delegation(agents: Sequence[DelegationAgent], policy: DelegationPolicy,
+                        caller_names: frozenset[str] | None) -> tuple[DelegationVerdict, ...]:
+    """One verdict for each of `agents`, in their order. `caller_names` are the names the repository has as a caller:
+    `repo:<its identity, in lower case>` and `agent:<id>` for each agent of the policy that is built from it; None when the
+    repository is not known. They come from the CI run and the policy, never from a card: a card is the repository's own text.
+
+    The addresses of the policy are read once and looked up, so the time grows with the agents and their addresses plus the
+    policy's agents, never with their product."""
+    if not policy.agents:
+        return tuple(DelegationVerdict("not_governed") for _ in agents)
+    by_card: dict[str, PolicyAgent] = {}
+    by_endpoint: dict[str, list[PolicyAgent]] = {}
+    for agent in policy.agents:
+        card = agent_identity(agent.card_url)
+        if card is not None:  # an entry without an identity must find nothing
+            by_card[card] = agent
+        endpoint = normalise_url(agent.endpoint) if agent.endpoint is not None else None
+        if endpoint is not None:
+            by_endpoint.setdefault(endpoint, []).append(agent)
+    accepted = frozenset(policy.accept_identities)
+    bound = any(agent.repository is not None for agent in policy.agents)
+    return tuple(_judge_call(agent, by_card, accepted, caller_names, bound) if agent.source == "remote"
+                 else _judge_own_card(agent, by_endpoint, accepted) for agent in agents)
+
+
+def _card_of(agent: DelegationAgent) -> tuple[CardSubject, Obj] | None:
+    """The card to judge and its object, None when none was read or what was read is no card."""
+    if agent.document is None or agent.document.error is not None or agent.origin is None:
+        return None
+    subject = CardSubject(agent.document, agent.origin, tuple(agent.signatures), agent.location_path)
+    root = _root(subject)
+    return None if root is None else (subject, root)
+
+
+def _judge_call(agent: DelegationAgent, by_card: Mapping[str, PolicyAgent], accepted: frozenset[str],
+                caller_names: frozenset[str] | None, bound: bool) -> DelegationVerdict:
+    """An entry of `a2a.agents`: whether the repository may call it, and its card, whatever becomes of the call. `bound` says that
+    the policy names the repository of one of its agents."""
+    url = agent.url or ""
+    matched, may_call = None, None
+    if url.strip().lower().startswith("http://"):
+        reason = "not_https"
+    else:
+        identity = agent_identity(url)
+        matched = by_card.get(identity) if identity is not None else None
+        may_call = _may_call(matched, caller_names, bound) if matched is not None else None
+        reason = "not_listed" if matched is None else "caller_not_named" if may_call is False else None
+    findings: list[Finding] = []
+    if reason is not None:
+        findings.append(_finding("SW-A2A-020", _entry_subject(url, agent.location_path), f"agent:{url}", "delegation", reason,
+                                 _between("a2a.agents: ", redacted_url(url), f": {_CALL_REFUSED[reason]}"), None))
+    card = _card_of(agent) if matched is not None else None
+    of_the_card, left_out, judged = _judge_card(*card, [matched], accepted) if card is not None else ([], 0, True)
+    caller_unknown = matched is not None and may_call is None
+    if reason is not None:
+        value = "not_allowed"
+    elif caller_unknown or not judged:
+        value = _NOT_JUDGED
+    else:
+        value = "allowed" if card is not None and not card[0].document.truncated else "allowed_unchecked"
+    return DelegationVerdict(value, (*findings, *of_the_card), left_out, () if matched is None else (matched.id,), caller_unknown)
+
+
+def _may_call(agent: PolicyAgent, caller_names: frozenset[str] | None, bound: bool) -> bool | None:
+    """Whether a repository with these names may call `agent`; None when that depends on which repository it is and it is not
+    known. `*` is any caller outside the policy: a repository that builds an agent of the policy is that agent, and must be
+    named. So `*` covers a repository that is not known only when the policy binds no agent to a repository (`bound`)."""
+    if caller_names is None:
+        return True if "*" in agent.callers and not bound else None
+    if "*" in agent.callers and not any(name.startswith("agent:") for name in caller_names):
+        return True
+    return any((caller.lower() if caller.startswith("repo:") else caller) in caller_names for caller in agent.callers)
+
+
+def _judge_own_card(agent: DelegationAgent, by_endpoint: Mapping[str, Sequence[PolicyAgent]],
+                    accepted: frozenset[str]) -> DelegationVerdict:
+    """A card of the repository: judged for each agent of the policy whose endpoint is one of the card's addresses. A card that
+    was not read is not judged: it may be the card of such an agent."""
+    card = _card_of(agent)
+    if card is None:
+        return DelegationVerdict(_NOT_JUDGED)
+    subject, root = card
+    matched: dict[str, PolicyAgent] = {}
+    for _pointer, _where, url in _interface_urls(root, subject.document.card_format):
+        address = normalise_url(url)  # None for a `host:port`; an `http://` address is no endpoint of a policy
+        for found in by_endpoint.get(address, ()) if address is not None else ():
+            matched[found.id] = found
+    if not matched:
+        return DelegationVerdict(_NOT_JUDGED if _addresses_cut(root, subject.document.card_format) else "not_governed")
+    findings, left_out, judged = _judge_card(subject, root, [matched[key] for key in sorted(matched)], accepted)
+    return DelegationVerdict("governed" if judged else _NOT_JUDGED, tuple(findings), left_out, tuple(sorted(matched)))
+
+
+def _addresses_cut(root: Obj, card_format: str) -> bool:
+    """Whether the card declares more interfaces than `_interface_urls` gives."""
+    entries = root.get("supportedInterfaces" if card_format == "1.0" else "additionalInterfaces")
+    return isinstance(entries, list) and len(entries) > CAPS["interfaces"]
+
+
+def _judge_card(subject: CardSubject, root: Obj, matched: Sequence[PolicyAgent],
+                accepted: frozenset[str]) -> tuple[list[Finding], int, bool]:
+    """SW-A2A-021 to 023 over one card, for each agent of the policy it belongs to: the findings kept, the number left out, and
+    whether the signing key could be judged."""
+    skills = capped(root.get("skills"), "skills")
+    allowed = [(agent, _allowed_skills(agent, skills)) for agent in matched]
+    refused = _refused_sign_ins(root, accepted)
+    problems = [(agent, _signature_problem(subject, root, agent.signing_key)) for agent in matched
+                if agent.signing_key is not None]
+    findings: list[Finding] = []
+    left_out = 0
+    for build, hits in (
+        (_skill_finding, ((agent, index) for agent, may in allowed for index in range(len(skills)) if index not in may)),
+        (_sign_in_finding, ((agent, way) for agent, may in allowed for way in refused if way.skill is None or way.skill in may)),
+        (_signature_finding, ((agent, reason) for agent, reason in problems if reason not in (None, _NOT_JUDGED))),
+    ):
+        kept, more = _kept(build, subject, root, hits)
+        findings += kept
+        left_out += more
+    return findings, left_out, all(reason != _NOT_JUDGED for _agent, reason in problems)
+
+
+def _kept(build: Callable[..., Finding], subject: CardSubject, root: Obj, hits: Iterable[tuple]) -> tuple[list[Finding], int]:
+    """The findings of the first `DELEGATION_MAX_PER_RULE` hits, and how many hits came after them. Those are counted and never
+    built: a card can hold 25,000 ways to sign in."""
+    rest = iter(hits)
+    kept = [build(subject, root, *hit) for hit in islice(rest, DELEGATION_MAX_PER_RULE)]
+    return kept, sum(1 for _ in rest)
+
+
+def _allowed_skills(agent: PolicyAgent, skills: Sequence[object]) -> frozenset[int]:
+    """The indexes of the skills the policy lets a caller hand to `agent`. An entry without an id is among them only when every
+    skill is."""
+    if "*" in agent.skills:
+        return frozenset(range(len(skills)))
+    names = frozenset(agent.skills)
+    return frozenset(index for index, skill in enumerate(skills)
+                     if isinstance(skill, Obj) and isinstance(skill.get("id"), str) and skill["id"] in names)
+
+
+def _skill_finding(subject: CardSubject, root: Obj, agent: PolicyAgent, index: int) -> Finding:
+    skills = root["skills"]
+    skill_id = skills[index].get("id") if isinstance(skills[index], Obj) else None
+    name = mask_credentials(" ".join(skill_id.split())) if isinstance(skill_id, str) and skill_id.strip() else f"#{index}"
+    return _finding("SW-A2A-021", subject, f"{agent.id}/{skill_identity(skills, index)}", "skills", "not_allowed",
+                    _between("skills[", name, "]: not among the skills the policy allows"), _line(skills, index))
+
+
+def _ways_in(root: Obj) -> Iterator[tuple[int | None, str, int | None, Obj]]:
+    """`(skill index or None, pointer, line, requirement)` of each alternative of the card and of its skills, with the index it
+    has in the card: an entry that is no object is passed over and still counts."""
+    skills = enumerate(capped(root.get("skills"), "skills"))
+    for skill, base, node in ((None, "", root), *((index, f"/skills/{index}", skill) for index, skill in skills)):
+        if not isinstance(node, Obj):
+            continue
+        member = "securityRequirements" if "securityRequirements" in node else "security"
+        entries = node.get(member)
+        if not isinstance(entries, list):
+            continue
+        # `AgentCardDocument.truncated` does not count the older `security` of a skill, so that one is read to its end: a cut that
+        # nothing marks would pass for a card read in full.
+        whole = skill is not None and member == "security"
+        for index, requirement in enumerate(entries if whole else capped(entries, "requirements")):
+            if isinstance(requirement, Obj):
+                yield skill, f"{base}/{member}/{index}", _line(entries, index), requirement
+
+
+def _refused_sign_ins(root: Obj, accepted: frozenset[str]) -> list[_SignIn]:
+    """Each alternative of the card and of its skills in which no scheme is of an accepted kind, then each skill without an
+    alternative on a card that has none itself: anyone can call it, and SW-A2A-007 is silent because another skill has one.
+    A card that declares no authentication at all is one way in, for the card as a whole: SW-A2A-007 reports it too, at a lower
+    severity, and an agent that anyone can call must not pass a policy that an agent with an API key fails. That holds for a card
+    whose security members are malformed as well. A scheme an alternative names is looked up wherever the card declares it, also
+    past the ones the other rules read, so a long list hides no way in."""
+    if _open_reason(root) is not None:
+        return [_SignIn(None, "/", root.line, _OPEN)]
+    declared = root["securitySchemes"]
+    kinds: dict[str, str | None] = {}  # of each scheme named so far; None for one that is not declared or of an unknown kind
+    refused = []
+    asking = set()  # each skill that has an alternative, and None when the card has one, which holds for the skills without
+    for skill, pointer, line, requirement in _ways_in(root):
+        asking.add(skill)
+        names = [name for name, _scopes in _required_scopes(requirement)]
+        for name in names:
+            if name not in kinds:
+                read = _scheme(declared, name)
+                kinds[name] = None if read is None else _identity_kind(*read[:2])
+        found = {kinds[name] for name in names}
+        if found & accepted:
+            continue
+        said = [kind for kind in IDENTITY_KIND_ORDER if kind in found]
+        if any(name not in declared for name in names):
+            said.append("an undeclared scheme")
+        if any(name in declared and kinds[name] is None for name in names):
+            said.append("a scheme of an unknown kind")
+        refused.append(_SignIn(skill, pointer, line, f"accepts {', '.join(said)} only" if said else _OPEN))
+    if None not in asking:
+        skills = root["skills"]
+        refused += [_SignIn(index, f"/skills/{index}", _line(skills, index), _OPEN)
+                    for index, skill in enumerate(capped(skills, "skills")) if isinstance(skill, Obj) and index not in asking]
+    return refused
+
+
+def _identity_kind(kind: str, body: Obj) -> str:
+    """The kind a policy knows a security scheme of `_schemes` by."""
+    if kind == "http":
+        scheme = body.get("scheme")
+        return "http_bearer" if isinstance(scheme, str) and scheme.lower() == "bearer" else "http_other"
+    return _IDENTITY_KIND[kind]
+
+
+def _sign_in_finding(subject: CardSubject, root: Obj, agent: PolicyAgent, way: _SignIn) -> Finding:
+    return _finding("SW-A2A-022", subject, f"{agent.id}/{owner_identity(root, way.pointer)}", "securityRequirements",
+                    "not_accepted", _at(way.pointer, _Ours(way.said)), way.line)
+
+
+def _signature_problem(subject: CardSubject, root: Obj, key: str) -> str | None:
+    """Why the card is not signed by the key with the thumbprint `key`: `unsigned`, `other_key` or `not_verified`. None when it
+    is, and `_NOT_JUDGED` when a signature that was not checked may be the one by that key.
+
+    A key set that was not read never makes a finding by itself, and never takes back one: a signature that was checked and did
+    not verify stays a finding beside it. The signatures the reader keeps decide, on a remote card too: the agent chooses how many
+    it sends, so one more must not turn the finding off."""
+    outcomes = subject.signatures
+    verified = [outcome for outcome in outcomes if outcome.outcome == "verified"]
+    if any(outcome.key_thumbprint == key for outcome in verified):
+        return None
+    details = [outcome.detail for outcome in outcomes if outcome.outcome == "key_unavailable"]
+    if not _CHECK_NOT_MADE.isdisjoint(details):
+        return _NOT_JUDGED
+    if not _signed(root):
+        return "unsigned"
+    unread = sum(detail in _KEY_SET_UNREAD for detail in details)
+    if unread and unread + len(verified) == len(outcomes):
+        return _NOT_JUDGED
+    return "other_key" if verified else "not_verified"
+
+
+def _signature_finding(subject: CardSubject, root: Obj, agent: PolicyAgent, reason: str) -> Finding:
+    return _finding("SW-A2A-023", subject, f"{agent.id}/card", "signatures", reason,
+                    _at("signatures", _Ours(f"not signed by the named key ({reason})")), _line(root, "signatures"))
+
+
+def _judged_against_a_policy(_subject: object) -> tuple:
+    """The detector the baseline holds for SW-A2A-020 to 023. A card says nothing about them: `evaluate_delegation` raises them,
+    with a policy, and no other entry point of the engine does. They are in the baseline so that `spellwarden rules`, the reports,
+    the presets and the baseline file know their ids, titles and tags."""
+    return ()
+
+
+# --- SW-A2A-024 ------------------------------------------------------------------------------------------------------
+
+_FIXED_PARTS = ("card", "interfaces", "security", "extensions", "signer", "skills_rest")  # in the order `card_diff` gives them
+_SKILL_ID_SHOWN = 200
+
+
+def _part_shown(part: str, ids: dict[str, str]) -> str:
+    """How the evidence names the part `part`: the key, and for a skill whose key is a hash the id itself when the card holds it
+    (`ids`), white space collapsed and cut. An id is card text, so credentials in it are masked: in the id as a whole, since one
+    can hold a `/`, and before the cut, which could leave half of one. The masker reads at most `EVIDENCE_STRING_MAX`
+    characters; the word that limit cuts through is left out, since half a credential is not one it knows."""
+    if not part.startswith("skill:"):
+        return part
+    skill_id = ids.get(part) if part.startswith("skill:#") else part.removeprefix("skill:")
+    if skill_id is None:
+        return part
+    shown = mask_credentials(" ".join(skill_id[:EVIDENCE_STRING_MAX].split()))
+    if len(skill_id) > EVIDENCE_STRING_MAX and not shown.endswith("***"):
+        shown = shown.rpartition(" ")[0]
+    return f"skill:{shown[:_SKILL_ID_SHOWN]}" if shown else part
+
+
+def _a2a_024(subject: CardSubject) -> Iterator[Finding]:
+    """One finding for each part of the card that is not as in the approved one, the parts that are no skill first, so that the
+    cap of findings per rule never leaves out a new endpoint for a thousand changed skills. The card as parsed is compared,
+    whether it has the shape of a card or not: an agent that now serves another object has changed. The fingerprint is over the
+    part and what it holds now, so a part that changes again is a new finding. The line is that of the card. A part that was not
+    judged is no finding, since an outage is no change: `CardDiff.not_judged` tells the caller."""
+    root = subject.document.root
+    if subject.baseline is None or root is None:
+        return
+    current = card_parts(subject.document, subject.signatures)
+    found = card_diff(subject.baseline, current)
+    changes = {part: change for change, parts in (("changed", found.changed), ("added", found.added), ("removed", found.removed))
+               for part in parts}
+    ids = skill_ids(subject.document)
+    for part in sorted(changes, key=lambda part: (_FIXED_PARTS.index(part) if part in _FIXED_PARTS else len(_FIXED_PARTS), part)):
+        finding = _finding("SW-A2A-024", subject, part, "part", current.parts.get(part, "removed"),
+                           (_Ours(_part_shown(part, ids)), _Ours(changes[part])), root.line)
+        yield finding if subject.pinned else replace(finding, severity="medium")
+
+
 RULES: tuple[Rule, ...] = (
     make_rule("SW-A2A-001", TITLES["SW-A2A-001"], "medium", "a2a", owasp=("ASI07",), nist=("SI-10",), atlas=(), detect=_a2a_001, fix=FIXES["SW-A2A-001"]),
     make_rule("SW-A2A-002", TITLES["SW-A2A-002"], "medium", "a2a", owasp=("ASI07",), nist=("SI-10",), atlas=(), detect=_a2a_002, fix=FIXES["SW-A2A-002"]),
@@ -643,5 +1055,10 @@ RULES: tuple[Rule, ...] = (
     make_rule("SW-A2A-017", TITLES["SW-A2A-017"], "medium", "a2a", owasp=("ASI07",), nist=("SI-7",), atlas=("AML.T0074",), detect=_a2a_017, fix=FIXES["SW-A2A-017"]),
     make_rule("SW-A2A-018", TITLES["SW-A2A-018"], "high", "a2a", owasp=("ASI07",), nist=("SI-10",), atlas=(), detect=_a2a_018, fix=FIXES["SW-A2A-018"]),
     make_rule("SW-A2A-019", TITLES["SW-A2A-019"], "high", "a2a", owasp=("ASI07",), nist=("SI-10",), atlas=(), detect=_a2a_019, fix=FIXES["SW-A2A-019"]),
+    make_rule("SW-A2A-020", TITLES["SW-A2A-020"], "high", "a2a", owasp=("ASI07", "ASI03"), nist=("AC-3",), atlas=(), detect=_judged_against_a_policy, fix=FIXES["SW-A2A-020"]),
+    make_rule("SW-A2A-021", TITLES["SW-A2A-021"], "medium", "a2a", owasp=("ASI03",), nist=("AC-6",), atlas=(), detect=_judged_against_a_policy, fix=FIXES["SW-A2A-021"]),
+    make_rule("SW-A2A-022", TITLES["SW-A2A-022"], "high", "a2a", owasp=("ASI03",), nist=("IA-5",), atlas=(), detect=_judged_against_a_policy, fix=FIXES["SW-A2A-022"]),
+    make_rule("SW-A2A-023", TITLES["SW-A2A-023"], "high", "a2a", owasp=("ASI07",), nist=("SI-7",), atlas=("AML.T0074",), detect=_judged_against_a_policy, fix=FIXES["SW-A2A-023"]),
+    make_rule("SW-A2A-024", TITLES["SW-A2A-024"], "high", "a2a", owasp=("ASI07", "ASI03"), nist=("SI-7",), atlas=("AML.T0109", "AML.T0110.000"), detect=_a2a_024, fix=FIXES["SW-A2A-024"]),
 )
 assert all(SEVERITY[rule.id] == rule.severity_default for rule in RULES)  # one table of severities, checked at import

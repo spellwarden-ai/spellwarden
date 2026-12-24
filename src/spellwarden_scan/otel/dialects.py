@@ -2,10 +2,12 @@
 producer's convention is stable (spec section 1), so a new attribute generation changes these tables, not the code."""
 from __future__ import annotations
 
-DIALECTS = ("claude_code", "claude_platform", "openinference", "genai_legacy", "genai", "mcp")
-RECORD_KINDS = ("agent", "model", "tool", "mcp", "decision", "connection", "skill", "content", "other")
+from typing import NamedTuple
+
+DIALECTS = ("claude_code", "claude_platform", "a2a", "kong_a2a", "openinference", "genai_legacy", "genai", "mcp")
+RECORD_KINDS = ("agent", "model", "tool", "mcp", "decision", "connection", "skill", "delegation", "content", "other")
 CONTENT_KINDS = ("system", "input", "output", "tool_arguments", "tool_result", "prompt", "response")
-COUNTED_KINDS = frozenset({"agent", "model", "tool", "mcp", "decision", "connection", "skill"})
+COUNTED_KINDS = frozenset({"agent", "model", "tool", "mcp", "decision", "connection", "skill", "delegation"})
 
 CLAUDE_CODE_SERVICES = frozenset({"claude-code", "claude-code-desktop"})
 CLAUDE_PLATFORM_SERVICE = "claude-platform"
@@ -36,6 +38,73 @@ GENAI_CONTENT_EVENTS = {
     "gen_ai.system.message": "system", "gen_ai.user.message": "input", "gen_ai.tool.message": "input",
     "gen_ai.assistant.message": "output", "gen_ai.choice": "output",
 }
+# Agent-to-agent calls. A span with the method attribute is of the OpenTelemetry A2A conventions (dialect `a2a`). Kong's
+# A2A plugin writes one span of a fixed name with its operation (dialect `kong_a2a`), also for the fetch of an agent
+# card, which hands no work to anyone and is no call.
+A2A_METHOD_ATTRIBUTE = "a2a.method.name"
+KONG_A2A_SPAN = "kong.a2a"
+KONG_A2A_OPERATION_ATTRIBUTE = "kong.a2a.operation"
+KONG_A2A_CARD_FETCH = "agent/getCard"
+# The method names of A2A 0.3, which Kong writes for every call, in the names of A2A 1.0; any other name is as sent.
+A2A_METHOD_NAMES: dict[str, str] = {
+    "message/send": "SendMessage",
+    "message/stream": "SendStreamingMessage",
+    "tasks/get": "GetTask",
+    "tasks/list": "ListTasks",
+    "tasks/cancel": "CancelTask",
+    "tasks/resubscribe": "SubscribeToTask",
+    "tasks/pushNotificationConfig/set": "CreateTaskPushNotificationConfig",
+    "tasks/pushNotificationConfig/get": "GetTaskPushNotificationConfig",
+    "tasks/pushNotificationConfig/list": "ListTaskPushNotificationConfigs",
+    "tasks/pushNotificationConfig/delete": "DeleteTaskPushNotificationConfig",
+    "agent/getExtendedAgentCard": "GetExtendedAgentCard",  # Kong's name
+    "agent/getAuthenticatedExtendedCard": "GetExtendedAgentCard",  # A2A 0.3's own
+}
+# Kong's task states in the names of A2A 1.0; any other value, its `unknown` among them, is as sent.
+KONG_A2A_TASK_STATES: dict[str, str] = {
+    "submitted": "TASK_STATE_SUBMITTED", "working": "TASK_STATE_WORKING", "input-required": "TASK_STATE_INPUT_REQUIRED",
+    "completed": "TASK_STATE_COMPLETED", "canceled": "TASK_STATE_CANCELED", "failed": "TASK_STATE_FAILED",
+    "rejected": "TASK_STATE_REJECTED", "auth-required": "TASK_STATE_AUTH_REQUIRED",
+}
+
+
+class A2ASource(NamedTuple):
+    """One attribute a field of a `delegation` record is read from."""
+    attribute: str
+    dialect: str | None = None  # the one dialect it is read on; None is both
+    names: dict[str, str] | None = None  # what a value is written as; one the table does not have is as sent
+    absent: str | None = None  # the producer's word for "not known", which gives no value
+    whole_numbers: bool = False  # a whole number counts, as its decimal text
+
+
+class A2AField(NamedTuple):
+    """A field of a `delegation` record: cut to `limit` characters, from the first of `sources` with a usable value.
+    `like_session` is the session id's rule: an id shaped like an email address becomes a hash."""
+    limit: int
+    sources: tuple[A2ASource, ...]
+    like_session: bool = False
+
+
+# The fields a `delegation` record takes from its own span; no other record has them. A renamed attribute is an edit here.
+A2A_FIELD_SOURCES: dict[str, A2AField] = {
+    "a2a_method": A2AField(64, (A2ASource(A2A_METHOD_ATTRIBUTE, names=A2A_METHOD_NAMES),
+                                A2ASource(KONG_A2A_OPERATION_ATTRIBUTE, names=A2A_METHOD_NAMES))),
+    "a2a_message_id": A2AField(128, (A2ASource("a2a.message.id"),), like_session=True),
+    # Kong sends the number an agent answered with as a number.
+    "a2a_task_id": A2AField(128, (A2ASource("a2a.task.id"), A2ASource("kong.a2a.task.id", whole_numbers=True)),
+                            like_session=True),
+    "a2a_context_id": A2AField(128, (A2ASource("gen_ai.conversation.id", dialect="a2a"), A2ASource("kong.a2a.context.id")),
+                               like_session=True),
+    "a2a_task_state": A2AField(32, (A2ASource("a2a.task.state"), A2ASource("kong.a2a.task.state", names=KONG_A2A_TASK_STATES))),
+    "a2a_protocol_version": A2AField(16, (A2ASource("a2a.protocol.version"),
+                                          A2ASource("kong.a2a.protocol.version", absent="unknown"))),
+    "agent_id": A2AField(128, (A2ASource("gen_ai.agent.id"),), like_session=True),
+    "agent_version": A2AField(64, (A2ASource("gen_ai.agent.version"),)),
+}
+# Kong's span of a call does not carry the route the call came in on. The span of the HTTP request does, some levels above
+# it in the same trace; a lookup goes this many levels up and no further.
+A2A_ROUTE_ATTRIBUTE = "http.route"
+A2A_ANCESTOR_LEVELS = 8
 # 4.5: legacy `gen_ai.system` values spelled differently from `gen_ai.provider.name`.
 LEGACY_PROVIDERS = {"mistral_ai": "mistral", "xai": "x_ai"}
 # 4.5: the names Claude Code reports instead of a real one (`mcp_other` appears in spans' `tool_name_safe` only).

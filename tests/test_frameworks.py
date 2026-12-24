@@ -67,11 +67,17 @@ def test_the_frameworks_list_every_identifier_a_rule_may_use():
 
 
 def test_every_rule_has_atlas_ids_or_a_no_technique_entry_never_both_never_neither():
-    assert len(RULES) == 75
+    assert len(RULES) == 81
     without = {rule.id for rule in RULES if not rule.atlas}
     assert without == set(frameworks.NO_ATLAS)
     assert all(frameworks.NO_ATLAS[rule_id].strip() for rule_id in without)
-    assert len(without) == 21
+    assert len(without) == 24
+
+
+def test_a_call_a_skill_and_a_sign_in_the_policy_refuses_have_no_technique_and_a_card_signed_by_another_key_has():
+    reason = "delegation policy conformance"
+    assert {rule_id for rule_id, said in frameworks.NO_ATLAS.items() if said == reason} == {"SW-A2A-020", "SW-A2A-021", "SW-A2A-022"}
+    assert RULES.get("SW-A2A-023").atlas == RULES.get("SW-A2A-010").atlas == ("AML.T0074",)
 
 
 def test_every_id_exists_in_the_pinned_release_and_every_ast_id_is_ast01_to_ast10():
@@ -103,7 +109,7 @@ def test_the_ast_column_is_the_mapping_the_landing_page_published():
         "AST04": {"SW-SKL-015", "SW-SKL-031"},
         "AST05": {"SW-SKL-001", "SW-SKL-002", "SW-SKL-019"},
         "AST07": {"SW-SKL-009", "SW-SKL-037", "SW-CFG-003", "SW-CFG-009"},
-        "AST09": {"SW-REG-001", "SW-REG-002", "SW-REG-003"},
+        "AST09": {"SW-REG-001", "SW-REG-002", "SW-REG-003", "SW-REG-004"},  # 1.47.0: the gate rule for A2A agents
     }
 
 

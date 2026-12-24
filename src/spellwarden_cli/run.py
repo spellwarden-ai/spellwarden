@@ -24,10 +24,11 @@ from spellwarden_scan.guardline import hidden_guard
 from spellwarden_scan.identity import is_skill_file
 from spellwarden_scan.model import ConfigDocument, SkillMeta
 from spellwarden_scan.package import ContentLimit, TextLimit
+from spellwarden_scan.rules.a2a import DELEGATION_RULE_IDS
 from spellwarden_scan.rules.textparse import ParserUnavailable
 
 from spellwarden_cli import agents as agents_module
-from spellwarden_cli import advisories, dependencies, details, discover, files
+from spellwarden_cli import advisories, delegation, dependencies, details, discover, files
 from spellwarden_cli.ci import ORG_RE
 from spellwarden_cli.discover import Discovery, SkillPackage
 from spellwarden_cli.report import LockState, Notice, ProbeReport, Report, ReportFinding, SkillLint, mark_in_tests
@@ -225,12 +226,26 @@ def scan(options: ScanOptions) -> Report:
                else files.list_files(options.root, options.settings, env=options.env, worktrees=options.worktrees,
                                      given=options.given))
     a2a = options.settings.a2a
-    found = discover.discover(fileset, listed_cards=a2a.cards, agents_configured=bool(a2a.agents),
+    # 1.47.0: the delegation policy of the run, decided before any agent is read: only a run that has one keeps the parsed cards
+    policy_notices: list[Notice] = []
+    policy_errors: list[Notice] = []
+    policy = delegation.policy_in_force(a2a, state, policy_notices, policy_errors)
+    here = context if context is not None or policy is None else ci.detect(options.env)  # the run as the pass knows it
+    # the agents a request adds in its own settings file, read for their addresses alone; `--staged` reads nothing but the index
+    of_request = policy is not None and here.is_request and options.staged is None
+    added = delegation.added_reports(delegation.added_agents(a2a.agents, options.root, policy_errors)) if of_request else []
+    of_gate = state is not None and context is not None and context.is_request and connected.gate_covers_agents(state)
+    early = delegation.with_the_exception(early, *(["the delegation policy"] if of_request else []),
+                                          *(["the private registry"] if of_gate else []))
+    policy_notices.extend(delegation.of_the_config_file(a2a, options.root, judging=policy is not None or of_gate))
+    if policy is None and a2a.policy is None and options.staged is None:  # at most one word on a policy that did not judge
+        policy_notices.extend(_without_the_base(options, context) or delegation.policy_of_the_config_file(a2a, options.root))
+    found = discover.discover(fileset, listed_cards=a2a.cards, agents_configured=bool(a2a.agents or added),
                               instructions=options.settings.instructions, follow_links=options.follow_links, deadline=deadline,
                               dependencies=dependencies.active(options, hosted=hosted_lookup),
                               lookup_chosen_by_server=dependencies.choice(options, hosted_lookup) == "hosted")
-    notices: list[Notice] = [*fileset.notices, *found.notices, *early]
-    errors: list[Notice] = [*fileset.errors, *found.errors]
+    notices: list[Notice] = [*fileset.notices, *found.notices, *early, *policy_notices]
+    errors: list[Notice] = [*fileset.errors, *found.errors, *policy_errors]
     options.log(f"{len(fileset.entries)} files listed, {len(found.items)} items discovered")
     if saving:  # 1.45.0: as soon as the folders are known, connected or not, and before anything but the policy is asked for
         misplaced = _inside_content(options, found)
@@ -255,22 +270,41 @@ def scan(options: ScanOptions) -> Report:
                                reviewed=options.settings.reviewed, content_limited=content_limited,
                                package_sources=options.settings.package_sources)
     remote = agents_module.RemotePhase(trust=agents_module.load_trust(a2a, notices, errors))
-    probes = run_probes(options, found, rules, findings, notices, org_budget=org_budget, remote=remote)
+    # 1.47.0: whether a policy or the registry gate judges the agents of this run, which then do not wait behind the servers
+    agents_judged = policy is not None or (state is not None and connected.gate_covers_agents(state))
+    probes = run_probes(options, found, rules, findings, notices, org_budget=org_budget, remote=remote, deadline=deadline,
+                        keep_cards=policy is not None, agents_apart=agents_judged)
+    if agents_judged:
+        notices.extend(delegation.cards_not_checked(remote.reports))
     for probe in probes:
         if probe.result is not None and probe.result.org_rules_incomplete:
             errors.append(connected.org_rules_incomplete_error(probe.result.org_rules_incomplete, probe.item))
+        if state is not None and probe.result is not None and probe.result.not_judged is not None:
+            from spellwarden_cli import probing  # a scan without --probe does not load it
+
+            own = {rule.id for rule in state.compiled}
+            if stopped := tuple(rule for rule in probe.result.not_judged.rules if rule in own):
+                passed = probing.limit_passed(probe)
+                errors.append(connected.org_rules_not_judged_error(stopped, probe.item, passed))
     agent_reports, agent_findings = agents_module.repository_reports(found, rules, a2a, notices, errors, fetched=remote.fetched,
-                                                                     trust=remote.trust)
+                                                                     trust=remote.trust, keep_cards=policy is not None)
     agent_reports.extend(remote.reports)
     errors.extend(agents_module.signature_check_errors(agent_reports))  # 1.34.0 (spec 11): unchecked signatures, exit 2
     findings.extend(agent_findings)
+    if policy is not None:  # 1.47.0: SW-A2A-020 to 023, before the baseline, which may accept them
+        remote.reports.clear()  # `agent_reports` has them; a second list would hold their parsed cards past the pass
+        agent_reports, policy_findings = delegation.judge([*agent_reports, *added], policy,
+                                                          delegation.repository_identity(state, here),
+                                                          settings_location(options, here), notices)
+        findings.extend(policy_findings)
     registry = None
     if state is not None and context is not None:
         try:  # O3 spec 6.6: the SW-REG findings join the others before the baseline, which may accept them
             gate_findings, registry = connected.run_gate(state, found, probes, context, options, notices)
             findings.extend(gate_findings)
         except connected.ConnectedFail as failed:  # the check could not be made: exit 2, no SW-REG findings
-            errors.append(Notice(failed.code, "", failed.message))
+            if not any((error.code, error.message) == (failed.code, failed.message) for error in errors):
+                errors.append(Notice(failed.code, "", failed.message))  # else the delegation policy's reader has said it
     # 1.31.0 (engine 1.31.0 spec 5.12): the dependency lookup of --osv and --osv-db, after the probe and the registry gate and
     # before the baseline, so its findings are marked, baselined and counted like any other; None (no block) without an option
     hosted_records = None
@@ -286,7 +320,7 @@ def scan(options: ScanOptions) -> Report:
     # baseline (which keeps the mark on the findings it accepts). A repository scan only: `scan --user` never comes here.
     findings = list(mark_in_tests(findings))
     findings = apply_baseline(options, findings, notices, errors, base_gate=state is not None and context is not None
-                              and context.is_request)
+                              and context.is_request, organisation_policy=delegation.of_the_organisation(state))
     # 1.32.0 (reviewed lines spec 2026-12-07 section 5.5 step 3): after the baseline, which wins; before the upload and the preset
     # In connected mode the organisation's declines for this scan root keep their rows open (owner decision O1)
     findings = apply_reviewed(findings, declined=state.reviewed_declined if state is not None else frozenset())
@@ -730,13 +764,32 @@ def reword_expired(findings, notices) -> list[Notice]:
     return reworded
 
 
+def _without_the_base(options: ScanOptions, context: CiContext | None) -> list[Notice]:
+    """1.47.0: `delegation.without_the_base` on a request whose base revision cannot be read. The notices of `options.revision`
+    say so, unless the command names both the settings file and the baseline: they are about neither file then, and the base
+    revision is asked for here, only when there is something to say."""
+    said = options.revision is not None and any(notice.code == "base_unavailable" for notice in options.revision.notices)
+    if not said and (options.config is None or options.baseline is None):
+        return []
+    notices = delegation.without_the_base(options.root)
+    if said or not notices:
+        return notices
+    from spellwarden_cli import ci
+
+    source = ci.revision_source(options.root, context or options.context or ci.detect(options.env), config=True, baseline=False,
+                                env=options.env)
+    return notices if any(notice.code == "base_unavailable" for notice in source.notices) else []
+
+
 def apply_baseline(options: ScanOptions, findings: list[ReportFinding], notices: list[Notice], errors: list[Notice], *,
-                   base_gate: bool = False) -> list[ReportFinding]:
+                   base_gate: bool = False, organisation_policy: bool = False) -> list[ReportFinding]:
     """Spec 6.7: findings that a valid, current entry accepts are suppressed; an invalid entry or an unusable
     file is an error (exit 2) and suppresses nothing. The default file is read where `options.revision` says (on a
     pull or merge request, the base revision, D35); a `--baseline` file from the working tree, as the operator named it.
     `base_gate` (a connected request, O3 spec 6.6): the findings of the registry gate are accepted by the base
-    revision's baseline only, so a `--baseline` file never accepts them (notice `reg_baseline_from_base`)."""
+    revision's baseline only, so a `--baseline` file never accepts them (notice `reg_baseline_from_base`). 1.47.0: with
+    `organisation_policy`, those of the delegation rules go the same way, because the organisation's own policy gave them; those
+    of the repository's policy are accepted as any other finding."""
     from spellwarden_cli import baseline  # here, not at the top: baseline's commands import this module
 
     relative = options.baseline or baseline.BASELINE_PATH
@@ -746,7 +799,8 @@ def apply_baseline(options: ScanOptions, findings: list[ReportFinding], notices:
     except baseline.BaselineError as exc:
         errors.append(Notice("baseline_invalid", relative, str(exc)))
         return findings
-    gate = [item for item in findings if item.finding.rule_id.startswith(baseline.REG_PREFIX)] if base_gate else []
+    gate = [item for item in findings if item.finding.rule_id.startswith(baseline.REG_PREFIX)
+            or (organisation_policy and item.finding.rule_id in DELEGATION_RULE_IDS)] if base_gate else []
     if not base_gate or options.baseline is None:  # the default file of a request is the base revision's already
         kept, more_notices, more_errors = baseline.apply(loaded, findings, as_of=options.as_of, name=relative)
         notices.extend(more_notices)
@@ -755,9 +809,11 @@ def apply_baseline(options: ScanOptions, findings: list[ReportFinding], notices:
     # a request that names its own baseline file: the gate's findings are accepted by the base revision's default file
     from spellwarden_cli import ci
 
+    of_the_policy = " and of the findings of the organisation's delegation policy (SW-A2A-020 to SW-A2A-023)"
     notices.append(Notice("reg_baseline_from_base", relative, f"On a pull or merge request, the acceptances of the registry "
-                          f"gate's findings (SW-REG) are read from the base revision's {baseline.BASELINE_PATH}, never from "
-                          f"{relative}: the request cannot accept its own findings."))
+                          f"gate's findings (SW-REG){of_the_policy if organisation_policy else ''} are read from the base "
+                          f"revision's {baseline.BASELINE_PATH}, never from {relative}: the request cannot accept its own "
+                          "findings."))
     context = options.context
     source = (ci.revision_source(options.root, context, config=False, baseline=True, env=options.env)
               if context is not None else None)
@@ -809,7 +865,8 @@ def settings_location(options: ScanOptions, context: CiContext) -> str:
 
 def run_probes(options: ScanOptions, found: Discovery, rules: RuleSet, findings: list[ReportFinding], notices: list[Notice],
                org_budget: Callable[[], OrgRuleBudget] | None = None, *,
-               remote: agents_module.RemotePhase | None = None) -> list[ProbeReport]:
+               remote: agents_module.RemotePhase | None = None, deadline: Deadline | None = None,
+               keep_cards: bool = False, agents_apart: bool = False) -> list[ProbeReport]:
     """Spec 6.8: the opt-in probe phase. Off unless `probe` is set; off on a pull or merge request from a fork or
     Dependabot; private addresses only on a trusted run (`ci.private_probe_trusted`), whatever the flag says, and
     then only at the origins of the configured servers' and agents' URLs: a URL a probed server supplies, a `jku`, or a
@@ -818,14 +875,19 @@ def run_probes(options: ScanOptions, found: Discovery, rules: RuleSet, findings:
 
     O4 spec 6.5: the remote agents of `a2a.agents` and the key sets the repository's cards name are tasks of the same phase,
     under the same budget; `remote` receives the agents' reports and the key sets fetched. An agent that is not fetched (plain
-    `http://`, `--probe` off, a fork) is reported as skipped with its reason."""
+    `http://`, `--probe` off, a fork) is reported as skipped with its reason. With `keep_cards` (1.47.0) those reports keep the
+    address as listed and the parsed card, for the pass over a delegation policy. With `agents_apart` (1.47.0) the agents and the
+    key sets are fetched beside the servers and not after them (`probing.run_combined`).
+
+    `deadline` is the scan's (`--time-limit`). It shortens the time each server is judged for (`probing.judge_seconds`) and stops
+    no connection: what the probe learns of a server's transport, authentication and tools counts also after it has passed."""
     from spellwarden_cli import a2a_probe, ci, net, probing  # here, not at the top, like the other seams
 
     remote = remote if remote is not None else agents_module.RemotePhase()
     context = options.context if options.context is not None else ci.detect(options.env)
     forked = context.is_request and (context.fork or context.dependabot)
     plan = a2a_probe.plan_remote(options.settings.a2a.agents, settings_location(options, context), probe=options.settings.probe,
-                                 fork=forked, request=context.is_request, rules=rules, trust=remote.trust)
+                                 fork=forked, request=context.is_request, rules=rules, trust=remote.trust, keep_cards=keep_cards)
     remote.reports.extend(plan.reports)
     findings.extend(plan.findings)
     notices.extend(plan.notices)
@@ -857,7 +919,8 @@ def run_probes(options: ScanOptions, found: Discovery, rules: RuleSet, findings:
     phase = probing.run_combined(
         targets, rules, agent_tasks=plan.tasks, keyset_tasks=keyset_tasks,
         fetcher_factory=lambda: net.Fetcher(private_origins=private_origins, on_event=on_event),
-        now_iso=f"{options.as_of.isoformat()}T00:00:00Z", notices=notices, org_budget=org_budget)
+        now_iso=f"{options.as_of.isoformat()}T00:00:00Z", notices=notices, org_budget=org_budget, deadline=deadline,
+        agents_apart=agents_apart)
     findings.extend(phase.findings)
     for outcome in phase.agents:
         remote.reports.append(outcome.report)

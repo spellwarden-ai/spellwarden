@@ -22,7 +22,7 @@ from spellwarden_scan.evidence import fingerprint
 
 from spellwarden_cli import identities, run
 from spellwarden_cli.output import attestation as output
-from spellwarden_cli.report import Notice, ReportFinding
+from spellwarden_cli.report import AgentReport, Notice, ReportFinding
 from spellwarden_cli.settings import Settings
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -262,6 +262,18 @@ def test_a_finding_is_the_item_it_names_and_a_config_finding_goes_to_every_entry
     assert sum(result.outside_open.values()) == 0
     unknown = facts(prepared, [ReportFinding(finding("SW-CFG-001", path, 999), path)])
     assert sum(unknown.outside_open.values()) == 1 and item_of(unknown, server.subject).open_counts["high"] == 0
+
+
+def test_a_finding_on_an_item_that_two_agents_share_counts_when_one_of_them_does(prepared):
+    item = "a2a-agent:https://agents.example.com/card.json"
+    base, added = (AgentReport(item, "remote", "direct", "skipped", skip_reason="probe_off", counts_toward_exit=counts)
+                   for counts in (False, True))
+    row = ReportFinding(finding("SW-A2A-020", ".spellwarden/config.yml"), item)
+    data = dataclasses.replace(prepared.attestation, findings=(row,))
+    for agents, counted in (((base, added), True), ((added, base), True), ((base, base), False), ((added,), True)):
+        report = dataclasses.replace(prepared, findings=(row,), agents=agents)
+        assert output.outside_items(report, data) == [(row, counted)]
+        assert report.exit_code() == (1 if counted else 0)
 
 
 def test_an_organisations_rule_and_a_registry_verdict_are_one_rule_in_a_statement(prepared):

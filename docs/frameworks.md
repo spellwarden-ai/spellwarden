@@ -37,6 +37,11 @@ file has no deprecation marker, so "not deprecated" means "present in release 20
 | SW-A2A-017 | AML.T0074 Masquerading | none |
 | SW-A2A-018 | no technique (card format, transport, authorization-flow and parser hygiene) | none |
 | SW-A2A-019 | no technique (card format, transport, authorization-flow and parser hygiene) | none |
+| SW-A2A-020 | no technique (delegation policy conformance) | none |
+| SW-A2A-021 | no technique (delegation policy conformance) | none |
+| SW-A2A-022 | no technique (delegation policy conformance) | none |
+| SW-A2A-023 | AML.T0074 Masquerading | none |
+| SW-A2A-024 | AML.T0109 AI Supply Chain Rug Pull; AML.T0110.000 AI Agent Tool Poisoning: Definition and Instructions | none |
 | SW-ADV-001 | AML.T0010.001 Supply Chain Compromise: Software | AST02 |
 | SW-CFG-001 | no technique (plain HTTP transport) | none |
 | SW-CFG-002 | AML.T0055 Unsecured Credentials; AML.T0083 Credentials from AI Agent Configuration | none |
@@ -69,6 +74,7 @@ file has no deprecation marker, so "not deprecated" means "present in release 20
 | SW-REG-001 | AML.T0010.005 Supply Chain Compromise: AI Agent Tool | AST09 |
 | SW-REG-002 | AML.T0010.005 Supply Chain Compromise: AI Agent Tool | AST09 |
 | SW-REG-003 | AML.T0010.005 Supply Chain Compromise: AI Agent Tool | AST09 |
+| SW-REG-004 | AML.T0010.005 Supply Chain Compromise: AI Agent Tool | AST09 |
 | SW-SKL-001 | AML.T0051.001 LLM Prompt Injection: Indirect; AML.T0110.000 AI Agent Tool Poisoning: Definition and Instructions | AST05 |
 | SW-SKL-002 | AML.T0068 LLM Prompt Obfuscation; AML.T0110.000 AI Agent Tool Poisoning: Definition and Instructions | AST05 |
 | SW-SKL-003 | AML.T0081 Modify AI Agent Configuration | AST03 |

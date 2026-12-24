@@ -3,6 +3,7 @@ evidence; the bindings of P48 make an acceptance of SW-REG-003 specific to one e
 from __future__ import annotations
 
 import hashlib
+import itertools
 import re
 
 import pytest
@@ -14,12 +15,14 @@ from spellwarden_scan.gate import GATE_KINDS, GATE_REASONS, GATE_RULE_IDS, gate_
 from spellwarden_scan.identity import package_sha256
 from spellwarden_scan.model import Location
 
+SETTINGS = ".spellwarden/config.yml"
+AGENT = "https://agent.example.com/"
 PIN = "git:https://github.com/a/b@" + "c" * 40
 
 
 def test_constants():
-    assert GATE_RULE_IDS == ("SW-REG-001", "SW-REG-002", "SW-REG-003")
-    assert GATE_KINDS == ("skill", "server", "stdio", "plugin", "marketplace")
+    assert GATE_RULE_IDS == ("SW-REG-001", "SW-REG-002", "SW-REG-003", "SW-REG-004")
+    assert GATE_KINDS == ("skill", "server", "stdio", "plugin", "marketplace", "agent")
     assert GATE_REASONS == ("unhashable", "unresolved", "insecure", "unpinned", "unknown_launcher", "launch_override",
                             "resolver_override")
 
@@ -30,8 +33,9 @@ def test_gate_finding_rule_per_kind_and_reason():
     assert gate_finding("marketplace", "s.json", 3, "p", PIN, "not_admitted").rule_id == "SW-REG-001"
     assert gate_finding("server", ".mcp.json", 7, "s", "b" * 64, "not_admitted").rule_id == "SW-REG-002"
     assert gate_finding("stdio", ".mcp.json", 8, "s", "cmd:npx x@1.0.0", "not_admitted").rule_id == "SW-REG-002"
-    for reason in GATE_REASONS:
-        found = gate_finding("stdio", ".mcp.json", 8, "s", None, reason, "r" * 64)
+    assert gate_finding("agent", SETTINGS, None, AGENT, "a" * 64, "not_admitted").rule_id == "SW-REG-004"
+    for kind, reason in itertools.product(GATE_KINDS, GATE_REASONS):
+        found = gate_finding(kind, ".mcp.json", 8, "s", None, reason, "r" * 64)
         assert found.rule_id == "SW-REG-003" and found.severity == "high"
 
 
@@ -43,6 +47,19 @@ def test_gate_finding_fingerprint_location_and_evidence():
     assert found.malicious_indicator is False
     skill = gate_finding("skill", "skills/d", None, "d", None, "unhashable", "f" * 64)
     assert skill.location == Location("skills/d", None) and skill.evidence == "d: unhashable"
+    agent = gate_finding("agent", SETTINGS, None, AGENT, "a" * 64, "not_admitted")
+    assert agent.fingerprint == fingerprint("SW-REG-004", SETTINGS, "a" * 64)
+    assert agent.location == Location(SETTINGS, None) and agent.evidence == "https://agent.example.com/: " + "a" * 64
+    assert agent.title == "A2A agent not admitted in the organisation's private registry"
+    assert agent.severity == "high" and agent.malicious_indicator is False
+
+
+def test_an_agent_that_cannot_be_identified_needs_a_binding_like_the_other_kinds():
+    found = gate_finding("agent", SETTINGS, None, AGENT, None, "unresolved", "d" * 64)
+    assert found.fingerprint == fingerprint("SW-REG-003", SETTINGS, "unresolved:" + "d" * 64)
+    assert found.location == Location(SETTINGS, None) and found.evidence == "https://agent.example.com/: unresolved"
+    with pytest.raises(ValueError, match="needs a binding"):
+        gate_finding("agent", SETTINGS, None, AGENT, None, "unresolved")
 
 
 def test_sw_reg_003_fingerprints_bind_one_entry():

@@ -18,7 +18,8 @@ as data, which `build_export(..., pins=...)` turns into the agentgateway export'
 egress=...)` takes an `EgressSnapshot` of a private registry's hosts for the Cloudflare sandbox egress export (`egress_origin`
 reads a server address as the origin the export admits), and `coverage_items` gives the coverage table of a target as data. Since
 1.43.0 `scan_statement` and `admission_statement` write the in-toto statements of signed attestations (the modules `attestation`
-and `sigbundle`), `check_statement` checks them, and `canonical_chunks` gives the bytes a package hash is taken over."""
+and `sigbundle`), `check_statement` checks them, and `canonical_chunks` gives the bytes a package hash is taken over. Since 1.47.0
+`a2a_cardhash` hashes an agent card into parts and compares them with those of an approved card."""
 from __future__ import annotations
 
 from spellwarden_scan.a2a import CARD_FORMATS as A2A_CARD_FORMATS
@@ -31,7 +32,7 @@ from spellwarden_scan.agentconfig import (
     parse_document, parse_hooks, parse_marketplace, parse_mcp_config, parse_plugin_manifest, parse_settings,
     reference_kind,
 )
-from spellwarden_scan import cyclonedx, frameworks, gate, identity, toolhash  # noqa: F401 (`spellwarden_scan.gate`, `.identity`: O3 spec 5.4; `.frameworks`: 1.13.0; `.cyclonedx`: 1.14.0; `.toolhash`: 1.15.0)
+from spellwarden_scan import a2a_cardhash, cyclonedx, frameworks, gate, identity, toolhash  # noqa: F401 (`spellwarden_scan.gate`, `.identity`: O3 spec 5.4; `.frameworks`: 1.13.0; `.cyclonedx`: 1.14.0; `.toolhash`: 1.15.0; `.a2a_cardhash`: 1.47.0)
 from spellwarden_scan import lint  # noqa: F401 (`spellwarden_scan.lint`, the description lint: Phase 4 batch B spec 11.4, 1.17.0)
 from spellwarden_scan import analyzer  # noqa: F401 (`spellwarden_scan.analyzer`, the analyzer's interface: Phase 4 batch B spec 11.2)
 from spellwarden_scan import codeservers  # MCP servers declared in agent framework code (engine 1.31.0 spec 6.2)
@@ -58,8 +59,8 @@ from spellwarden_scan.jcs import JcsError, jcs_canonicalize
 from spellwarden_scan.model import (
     SEVERITY_RANK, A2aScanResult, Area, AuthServerMetadata, CardOrigin, ChecklistItem, ConfigDocument, ConfigScanResult,
     CurationInputs, EnabledPlugin, Finding, HookCommand, Location, MarketplaceDecl, MarketplacePlugin, McpScanResult,
-    McpServerEntry, Metadata, PluginSource, PromptArgument, PromptInfo, ProbeResult, ResourceInfo, ResourceTemplateInfo,
-    SettingFlag, Severity, SignatureOutcome, SkillScanResult, ToolInfo,
+    McpServerEntry, Metadata, NotJudged, PluginSource, PromptArgument, PromptInfo, ProbeResult, ResourceInfo,
+    ResourceTemplateInfo, SettingFlag, Severity, SignatureOutcome, SkillScanResult, ToolInfo,
 )
 from spellwarden_scan.model import Advisory, Dependency, DependencyScanResult
 from spellwarden_scan.model import Reviewed
@@ -121,4 +122,6 @@ __all__ = [
     "AdmissionFacts", "ItemFacts", "ScanFacts", "TooManySubjects", "admission_statement", "canonical_chunks", "check_statement",
     "new_statement_id", "pae", "scan_predicate_type", "scan_statement", "statement_bytes",
     "BundleError", "SigBundle", "dsse_envelope", "key_bundle", "parse_bundle",
+    # the marker of a probe whose judging a deadline stopped
+    "NotJudged",
 ]

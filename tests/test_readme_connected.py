@@ -122,7 +122,22 @@ def test_the_section_states_the_limits_the_command_enforces():
         assert phrase in text, phrase
 
 
-def test_the_changelog_has_the_1_2_0_section_with_the_release_date_left_to_the_owner():
+def flat(text: str) -> str:
+    return " ".join(text.split())
+
+
+def subsection(title: str) -> str:
+    """The text of one level-4 heading of the section, up to the next one."""
+    text = section()
+    return text[text.index(f"\n#### {title}\n"):].split("\n#### ", 2)[1]
+
+
+def paragraph(text: str, start: str) -> str:
+    assert text.count(f"\n\n{start}") == 1, start
+    return flat(text[text.index(f"\n\n{start}") + 2:].split("\n\n", 1)[0])
+
+
+def changelog_and_section(version: str) -> tuple[str, str]:
     import sys
 
     sys.path.insert(0, str(README.parent / "scripts"))
@@ -131,11 +146,99 @@ def test_the_changelog_has_the_1_2_0_section_with_the_release_date_left_to_the_o
     finally:
         sys.path.remove(str(README.parent / "scripts"))
     changelog = (README.parent / "CHANGELOG.md").read_text(encoding="utf-8")
+    return changelog, release_manifest.changelog_section(changelog, version)
+
+
+def test_the_gate_section_says_how_the_agent_gate_is_turned_on_and_what_it_judges():
+    from spellwarden_cli.settings import A2A_MAX_AGENTS
+
+    text = paragraph(subsection("The gate"), "**A2A agents and the private registry.**")
+    for needle in ("Since 1.47.0", "`gate.agents`", "off until someone turns it on", "once the agents your repositories call are admitted",
+                   "leave the key off until you can add an agent there",
+                   "`a2a.agents`", f"at most {A2A_MAX_AGENTS}", "the settings in force", "the request's own `.spellwarden/config.yml`",
+                   "never fetches an agent", "reads no key", "`settings_invalid`", "exit 2"):
+        assert needle in text, needle
+
+
+def test_the_gate_section_says_what_a_refused_agent_is_and_what_must_be_admitted():
+    text = paragraph(subsection("The gate"), "An agent in scope that the registry does not admit")
+    for needle in ("`SW-REG-004` (high)", "at the settings file", "with a link to request its admission", "without its query",
+                   "query included", "the whole address is what must be admitted", "counts on a pull or merge request",
+                   '`not_admitted_reason: "unreachable"`', "`registry_server_unreachable`"):
+        assert needle in text, needle
+
+
+def test_the_kinds_table_has_a_row_for_every_gate_kind_the_agent_last():
+    from spellwarden_scan.gate import GATE_KINDS
+
+    table = subsection("The gate").split("| Kind | Judged | Identity |\n", 1)[1].split("\n\n", 1)[0].split("\n")[1:]
+    assert len(table) == len(GATE_KINDS)
+    assert table[-1] == ("| A2A agent | every entry of `a2a.agents`, when the policy judges agents (since 1.47.0) | the hash of the "
+                         "normalised address its card is read at, query included |")
+
+
+def test_scope_the_check_and_the_reason_unresolved_name_the_agent():
+    gate = subsection("The gate")
+    assert ("An A2A agent is in scope when the settings file changed and the base revision's `a2a.agents` holds no entry with the "
+            "same identity") in paragraph(gate, "**Scope.**")
+    assert "`SW-REG-004` finding (A2A agent)" in paragraph(gate, "**The check.**")
+    unresolved = gate[gate.index("##### Gate reason: unresolved"):gate.index("##### Gate reason: insecure")]
+    assert "the address of an A2A agent" in flat(unresolved)
+
+
+def test_what_is_sent_names_the_agents_address_without_query_and_the_hash_of_the_whole():
+    text = flat(subsection("What is sent"))
+    assert "An MCP server's address leaves only as a hash" in text
+    check = text[text.index("- The registry check sends"):text.index("- The upload sends")]
+    for needle in ("only when the policy's gate covers agents", "the settings file's path",
+                   "the agent's address without user name, query and fragment", "the hash of the whole address"):
+        assert needle in check, needle
+    assert "A2A agents are not among the kinds it asks for" in text[text.index("- With `--save-attestations`"):]
+
+
+def test_the_introduction_and_the_dependabot_paragraph_name_agents_and_count_no_rules():
+    text = flat(section())
+    assert "or, when the organisation's policy covers them, an A2A agent the private registry does not admit" in text
+    assert "the gate rules in the rules table" in text and "three gate rules" not in text
+    assert "The check assumes every kind but A2A agents" in flat(subsection("connected.required and the Dependabot exemption"))
+
+
+def test_the_settings_section_names_the_one_thing_read_from_a_requests_own_file():
+    text = readme()
+    settings = paragraph(text[text.index("### Settings: `.spellwarden/config.yml`"):],
+                         "**On a pull or merge request, this file and the baseline are read from the base revision**")
+    assert "the registry gate of connected mode reads the addresses in the request's own `a2a.agents`" in settings
+
+
+def test_the_schemas_section_says_what_1_47_0_adds_to_a_report_and_what_an_older_scanner_does():
+    text = readme()
+    schemas = text[text.index("### Schemas and compatibility"):text.index("\n## Versions")]
+    added = paragraph(schemas, "Since 1.47.0 the report of a connected run")
+    assert schemas.index("Since 1.46.0 the `code`") < schemas.index("Since 1.47.0 the report of a connected run")
+    for needle in ("`agents: true`", "`connected.policy`", "`connected.registry`", "items of the kind `agent`", "The report of any other run holds no `agents` there and no such item",
+                   "ignores `gate.agents` and `check_max.agents`", "judges no agent", "SW-REG-004 or SW-A2A-024",
+                   "the entry matches nothing there"):
+        assert needle in added, needle
+    assert not re.search("[\u2013\u2014!]", added)
+
+
+def test_the_changelog_names_the_agent_gate_the_two_rules_and_the_two_modules():
+    changelog, body = changelog_and_section("1.47.0")
+    assert changelog.startswith("# Changelog\n\n## 1.47.0 (2026-12-25)\n")
+    added = flat(body.split("### Added\n", 1)[1])
+    for needle in ("SW-REG-004", "`gate.agents`", "off until", "SW-A2A-024", "`baseline`", "`pinned`", "never raised by `spellwarden scan`",
+                   "`spellwarden_scan.a2a_cardhash`", "`spellwarden_cli.a2a_probe.check_agent`"):
+        assert needle in added, needle
+    assert "The rules version moves to 2026.12.24, and Spellwarden now ships 80+ rules" in flat(body)
+    assert not re.search("[\u2013\u2014!]", body)
+
+
+def test_the_changelog_has_the_1_2_0_section_with_the_release_date_left_to_the_owner():
+    changelog, body = changelog_and_section("1.2.0")
     # dated at release (the day of the month is `NN` until then, or since 1.31.0 `unreleased` while several builds land on one
-    # release branch); later minors and patches above
-    assert re.match(r"# Changelog\n\n## 1\.\d+\.\d+ \((unreleased|RELEASE_DATE|\d{4}-\d{2}-\d{2}|\d{4}-\d{2}-NN)\)\n", changelog)
+    # release branch); later minors and patches above. What is not released yet may stand first, under "Unreleased"
+    assert re.match(r"# Changelog\n\n## (Unreleased|1\.\d+\.\d+ \((unreleased|RELEASE_DATE|\d{4}-\d{2}-\d{2}|\d{4}-\d{2}-NN)\))\n", changelog)
     assert re.search(r"^## 1\.2\.0 \(\d{4}-\d{2}-\d{2}\)\n", changelog, re.M)
-    body = release_manifest.changelog_section(changelog, "1.2.0")
     assert "Connected mode" in body and "SW-REG-003" in body and "2026.10.3" in body
     assert not re.search("[\u2013\u2014!]", body)
 

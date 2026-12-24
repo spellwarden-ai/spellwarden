@@ -4,6 +4,7 @@ tests/fixtures/homes/** -text
 tests/fixtures/cyclonedx/** -text
 tests/fixtures/gateways/** -text
 fixtures/fix-guidance/** -text
+fixtures/exports/** text eol=lf
 fixtures/community/** -text
 fixtures/frameworks/** -text
 fixtures/dependencies/** -text

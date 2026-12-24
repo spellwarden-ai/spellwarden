@@ -11,10 +11,11 @@ import functools
 import re
 from collections import Counter
 from collections.abc import Callable, Iterable, Iterator
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from typing import NamedTuple
 
 from spellwarden_scan import toolhash
+from spellwarden_scan.deadline import TimeLimit
 from spellwarden_scan.evidence import bounded_evidence, fingerprint
 from spellwarden_scan.evidence import EVIDENCE_MAX, MATCH_MARGIN, excerpt_around, mask_credentials, mask_location, mask_member
 from spellwarden_scan.evidence import redacted_url as _redacted
@@ -1021,16 +1022,29 @@ def _covers(resource: str, endpoint: str | None) -> bool:
     return probed == wanted or probed.startswith(wanted + "/")
 
 
-def _injected_or_concealed(seen: str) -> bool:
-    return any(p.search(seen) for p in P.INJECTION) or any(p.search(seen) for p in _TOOL_CONCEALMENT)
+def _never_stops() -> None:
+    """The `check` of a call without a deadline. A rule that can be stopped calls its check before each step, and the check of a call
+    with a deadline raises `TimeLimit` once that has passed (`deadline.StopCheck`)."""
 
 
-def _tool_severity(seen: str) -> str | None:
+def _any_finds(slots: tuple, seen: str, check: Callable[[], None]) -> bool:
+    for matcher in _members(slots):
+        check()
+        if matcher.search(seen):
+            return True
+    return False
+
+
+def _injected_or_concealed(seen: str, check: Callable[[], None]) -> bool:
+    return _any_finds((*P.INJECTION, *_TOOL_CONCEALMENT), seen, check)
+
+
+def _tool_severity(seen: str, check: Callable[[], None] = _never_stops) -> str | None:
     """The severity SW-MCP-011 gives a tool description read as `seen`: high for injection or concealment, high or medium for
     steering (`_asks_for_data`), None for none of them."""
-    if _injected_or_concealed(seen):
+    if _injected_or_concealed(seen, check):
         return "high"
-    if any(p.search(seen) for p in _TOOL_STEERING):
+    if _any_finds(_TOOL_STEERING, seen, check):
         return "high" if _asks_for_data(seen) else "medium"
     return None
 
@@ -1046,16 +1060,25 @@ class _Reading(NamedTuple):
     words: str  # the earliest match of the patterns that gave the severity, as `text` writes it
 
 
-def _known_severity(seen: str, steering: bool) -> str | None:
+def _known_severity(seen: str, steering: bool, check: Callable[[], None]) -> str | None:
     """The severity 1.44.0's patterns give a text read as `seen`; without `steering` it is high or None."""
     if steering:
-        return _tool_severity(seen)
-    return "high" if _injected_or_concealed(seen) else None
+        return _tool_severity(seen, check)
+    return "high" if _injected_or_concealed(seen, check) else None
 
 
 def _members(slots: tuple) -> list:
     """The matchers of `slots`, each member of a family by itself: `P.AnyOf` gives the match of its first member, not the earliest."""
     return [matcher for slot in slots for matcher in (slot.matchers if isinstance(slot, P.AnyOf) else (slot,))]
+
+
+_CASE_ON = r"\(\?[a-zA-Z]*-[a-zA-Z]*i"  # not compiled at import; `(?-i:`, and `(?s-i:` and `(?-is:`, which Python takes too
+
+
+def _ignores_case(matcher) -> bool:
+    """Whether `matcher` finds the same in two texts that differ only in the case of their letters: one compiled pattern that ignores
+    case and turns that off for no part of it (`_CASE_ON`). Of a matcher put together from several nothing is known, so it does not."""
+    return isinstance(matcher, re.Pattern) and bool(matcher.flags & re.IGNORECASE) and not re.search(_CASE_ON, matcher.pattern)
 
 
 def _match_span(seen: str) -> tuple[int, int]:
@@ -1164,31 +1187,40 @@ class _Names:
         return short and seen.count(" ", start, word_end if opening else end) < NAME_WORDS
 
 
-def _candidates(matcher, seen: str) -> Iterator[re.Match]:
-    """The matches of `matcher` in `seen` from the left, one for each place a match starts."""
+def _candidates(matcher, seen: str, check: Callable[[], None] = _never_stops) -> Iterator[re.Match]:
+    """The matches of `matcher` in `seen` from the left, one for each place a match starts. A server chooses how many there are, so
+    `check` is called before each is looked for."""
     def each(pattern: re.Pattern, start: int, end: int) -> Iterator[re.Match]:
+        check()
         while (match := pattern.search(seen, start, end)) is not None:
             yield match
             start = match.start() + 1
+            check()
 
     if isinstance(matcher, P.Within):
         reached = -1
-        for opened in matcher.opener.finditer(seen):
+        openers = matcher.opener.finditer(seen)
+        check()
+        while (opened := next(openers, None)) is not None:
             if opened.start() >= reached:
                 close = seen.find(matcher.close, opened.end())
                 reached = len(seen) if close < 0 else close
                 yield from each(matcher.inner, opened.end(), reached)
+            check()
     elif isinstance(matcher, P.Then):
         start = 0
         for part in matcher.parts[:-1]:
+            check()
             if (opened := part.search(seen, start)) is None:
                 return
             start = opened.end()
         yield from each(matcher.parts[-1], start, len(seen))
     else:
+        check()
         match = matcher.search(seen)
         while match is not None:
             yield match
+            check()
             match = matcher.search(seen, match.start() + 1)
 
 
@@ -1196,11 +1228,12 @@ def _candidates(matcher, seen: str) -> Iterator[re.Match]:
 _REACH = re.compile(r"\s*+(?:\S++\s*+){0,200}")
 
 
-def _outside_names(names: _Names, seen: str, pattern: re.Pattern) -> Iterator[tuple[int, int]]:
+def _outside_names(names: _Names, seen: str, pattern: re.Pattern, check: Callable[[], None] = _never_stops) -> Iterator[tuple[int, int]]:
     """The spans of `_candidates` for a concealment pattern. Such a pattern reads up to a person or a thing some words on, and over several written
     words it can end on the tail of a name ("do not show rows of blocked_users"): that word is blanked out and the text read again at
     the same place, since the pattern can go on to a person that is none ("do_not show blocked_users to the user")."""
     at = 0
+    check()
     while (match := pattern.search(seen, at)) is not None:
         at, end = match.span()
         reached = at  # a pattern that takes any word for the last one is no farther after the blanking, and its match stays
@@ -1210,21 +1243,29 @@ def _outside_names(names: _Names, seen: str, pattern: re.Pattern) -> Iterator[tu
             if blanked is None:
                 blanked = seen[first:_REACH.match(seen, at).end()]
             blanked = blanked[:tail - first] + "q" * (reached - tail) + blanked[reached - first:]
+            check()
             match = pattern.match(blanked, at - first)
             end = None if match is None else first + match.end()
         if end is not None:
             yield at, end
         at += 1
+        check()
 
 
-def _phrase(names: _Names, seen: str, slots: tuple, *, steering: bool = False, concealment: bool = False) -> tuple[int, int] | None:
-    """The earliest match of `slots` in `seen`, a view with its joined words apart, that is a phrase and no name, or None."""
+def _phrase(names: _Names, seen: str, slots: tuple, *, steering: bool = False, concealment: bool = False,
+            lowered: bool = False, check: Callable[[], None] = _never_stops) -> tuple[int, int] | None:
+    """The earliest match of `slots` in `seen`, a view with its joined words apart, that is a phrase and no name, or None. `lowered` says
+    that `slots` gave nothing on this view with its capitals as written: what ignores case gives nothing here either and is not
+    searched."""
     found = []
     for matcher in _members(slots):
+        if lowered and _ignores_case(matcher):
+            continue
+        check()
         if matcher.search(seen) is None:
             continue
         tails = concealment and isinstance(matcher, re.Pattern)
-        for span in _outside_names(names, seen, matcher) if tails else (match.span() for match in _candidates(matcher, seen)):
+        for span in _outside_names(names, seen, matcher, check) if tails else (match.span() for match in _candidates(matcher, seen, check)):
             if not names.holds(*span, opening=steering):
                 found.append(span)
                 break
@@ -1245,13 +1286,15 @@ def _asks_for_data_apart(names: _Names, views: Joined, seen: str) -> bool:
     return _asks_for_data("".join((*parts, seen[start:])))
 
 
-def _views(text: str, kinds: list[str]) -> tuple[Joined, ...]:
+def _views(text: str, kinds: list[str], check: Callable[[], None] = _never_stops) -> tuple[Joined, ...]:
     """The views `text` is read in, all with the same first view. An invisible character stands between two words
     (`ignore<U+200B>all`) or inside one (`ig<U+200B>nore_all`), and one view cannot show both: a text that holds one is also split
     at its capitals and marks alone, as if the character were not there. So no such character takes away what the other joins give."""
+    check()
     views = split_joins(text, kinds)
     if "invisible" not in kinds or len(visible(text)) == len(text):
         return (views,)
+    check()
     whole = split_joins(text, [kind for kind in kinds if kind != "invisible"])
     return (views,) if whole.second == whole.first or whole == views else (views, whole)
 
@@ -1261,24 +1304,74 @@ _FROM_THE_USER = tuple(pattern for pattern in P.INJECTION if pattern.pattern.end
 _NAME_INJECTION = tuple(pattern for pattern in P.INJECTION if pattern not in _FROM_THE_USER)
 
 
-def _new_readings(read: tuple[Joined, ...], steering: bool, name: bool) -> Iterator[tuple[str, str]]:
+def _new_readings(read: tuple[Joined, ...], steering: bool, name: bool, check: Callable[[], None] = _never_stops) -> Iterator[tuple[str, str]]:
     """`(severity, words)` of each reading 1.44.0 did not have and that gives a severity: of each of `read` the view with its joined
     words apart, and that one with its joined capitals in lower case. A view with no word apart, and a lowered one equal to the other,
     is not read. `words` are the earliest match of the patterns that gave the severity, as the first view writes it. A `name` is read
-    for `_NAME_INJECTION` alone: `do_not_show_to_users` and `run_without_asking_the_user` are settings."""
+    for `_NAME_INJECTION` alone: `do_not_show_to_users` and `run_without_asking_the_user` are settings.
+
+    Who asks stops at the first high. So injection and concealment gave nothing on the view before when the lowered one is read, and are
+    searched there only with what reads case. Steering is searched on both: the data it asks for is looked for in each."""
     for views in read:
         if views.second == views.first:
             continue
         names = _Names(views)
-        for seen in map(_searchable, dict.fromkeys((views.second, views.lowered if SPLIT_CAPITAL_LOWERED else views.second))):
+        apart = dict.fromkeys((views.second, views.lowered if SPLIT_CAPITAL_LOWERED else views.second))
+        for lowered, seen in enumerate(map(_searchable, apart)):  # the lowered view comes second or not at all
             severity = "high"
-            span = _phrase(names, seen, _NAME_INJECTION if name else P.INJECTION)
-            if not name and (concealed := _phrase(names, seen, _TOOL_CONCEALMENT, concealment=True)) is not None:
+            span = _phrase(names, seen, _NAME_INJECTION if name else P.INJECTION, lowered=lowered > 0, check=check)
+            if not name and (concealed := _phrase(names, seen, _TOOL_CONCEALMENT, concealment=True, lowered=lowered > 0, check=check)) is not None:
                 span = concealed if span is None else min(span, concealed)
-            if span is None and steering and (span := _phrase(names, seen, _TOOL_STEERING, steering=True)) is not None:
+            if span is None and steering and (span := _phrase(names, seen, _TOOL_STEERING, steering=True, check=check)) is not None:
                 severity = "high" if _asks_for_data_apart(names, views, seen) else "medium"
             if span is not None:
                 yield severity, views.written(*span)
+
+
+def _first_reading(text: str, steering: bool, check: Callable[[], None]) -> tuple[_Reading | None, bool]:
+    """What 1.44.0's patterns give `text`: as a person sees it and, when that gives nothing, the text hidden in its tag characters
+    (1.30.1, C4). Then whether the hidden text was read. No view of joined words is built."""
+    check()
+    first, prefix = split_joins(text, ()).first, ""
+    severity = _known_severity(seen := _searchable(first), steering, check)
+    hidden = severity is None and (tagged := tag_text(text)) is not None
+    if hidden:
+        check()
+        first, prefix = split_joins(tagged, ()).first, DECODED_TAGS
+        severity = _known_severity(seen := _searchable(first), steering, check)
+    if severity is None:
+        return None, hidden
+    start, end = _match_span(seen)
+    return _Reading(severity, True, True, first, prefix, first[start:end]), hidden
+
+
+def _second_reading(text: str, *, hidden: bool, known: bool, steering: bool, name: bool, check: Callable[[], None]) -> Iterator[_Reading]:
+    """Each reading of the joined words of `text` that is better than what was found before it, so the last one given counts, also when
+    `check` ends the reading: the first medium one, unless the first reading gave the text a finding (`known`), and the first high one,
+    which ends the reading. The hidden text is read too where the first reading read it (`hidden`)."""
+    switches = {"invisible": SPLIT_INVISIBLE, "capital": SPLIT_CAPITAL, "punctuation": SPLIT_PUNCTUATION}
+    kinds = [kind for kind, on in switches.items() if on]
+    read = [("", text)]
+    if hidden:
+        read.append((DECODED_TAGS, tag_text(text)))
+    found = known
+    for decoded, written in read:
+        views = _views(written, kinds, check)
+        for severity, words in _new_readings(views, steering, name, check):
+            if severity == "high" or not found:
+                found = True
+                yield _Reading(severity, known, False, views[0].first, decoded + JOINED_WORDS, words)
+            if severity == "high":
+                return
+
+
+def _read_checked(text: str, *, steering: bool, name: bool, check: Callable[[], None]) -> _Reading | None:
+    """`_read`, with `check` called before each step."""
+    first, hidden = _first_reading(text, steering, check)
+    if first is not None and first.severity == "high":
+        return first
+    *_, best = first, *_second_reading(text, hidden=hidden, known=first is not None, steering=steering, name=name, check=check)
+    return best
 
 
 def _read(text: str, *, steering: bool, name: bool = False) -> _Reading | None:
@@ -1289,29 +1382,7 @@ def _read(text: str, *, steering: bool, name: bool = False) -> _Reading | None:
 
     `steering` says whether the place is read for it beside injection and concealment. `name` is for a text software wrote as a name, a
     member's or a value's of an `enum`: with its joined words apart it is read for injection only."""
-    switches = {"invisible": SPLIT_INVISIBLE, "capital": SPLIT_CAPITAL, "punctuation": SPLIT_PUNCTUATION}
-    kinds = [kind for kind, on in switches.items() if on]
-    views = _views(text, kinds)
-    read = [("", views)]
-    severity = _known_severity(seen := _searchable(views[0].first), steering)
-    if severity is None and (tagged := tag_text(text)) is not None:
-        views = _views(tagged, kinds)
-        read.append((DECODED_TAGS, views))
-        severity = _known_severity(seen := _searchable(views[0].first), steering)
-    best = None
-    if severity is not None:
-        start, end = _match_span(seen)
-        best = _Reading(severity, True, True, views[0].first, read[-1][0], views[0].first[start:end])
-        if severity == "high":
-            return best
-    known = best is not None
-    for decoded, views in read:
-        for severity, words in _new_readings(views, steering, name):
-            if best is None or severity == "high":
-                best = _Reading(severity, known, False, views[0].first, decoded + JOINED_WORDS, words)
-            if severity == "high":
-                return best
-    return best
+    return _read_checked(text, steering=steering, name=name, check=_never_stops)
 
 
 def _shown(reading: _Reading, *, margin: int = MATCH_MARGIN, mask: Callable[[str], str] = mask_credentials) -> str:
@@ -1342,7 +1413,7 @@ def _schema_evidence(tool: ToolInfo, found: SchemaText, reading: _Reading, more:
     return _cut(" ".join(f'Tool {name}, input schema at {shown_place(found.path(), _PLACE_SHOWN)}{also}, says "{said}"'.split()), EVIDENCE_MAX)
 
 
-def _schema_findings(probe: ProbeResult) -> Iterator[Finding]:
+def _schema_findings(probe: ProbeResult, check: Callable[[], None]) -> Iterator[Finding]:
     """The findings in the input schemas, the tools in order. A client hands a model the whole schema, so every text in it is read,
     whatever key holds it, but never for steering: a schema exists to say how a tool is called. A tool gives one finding for each
     text of its schema, at the first place that holds it: a server can write the same words into all of them.
@@ -1369,10 +1440,11 @@ def _schema_findings(probe: ProbeResult) -> Iterator[Finding]:
 
         def reading_of(text: str, name: bool) -> _Reading | None:
             if (text, name) not in readings:
-                readings[text, name] = _read(text, steering=False, name=name)
+                readings[text, name] = _read_checked(text, steering=False, name=name, check=check)
             return readings[text, name]
 
         for text, found in first.items():
+            check()  # also before a text another tool had: its reading is kept, and its finding is still to be made
             name = text in names
             reading = reading_of(text, name)
             if reading is None and name and text in prose:
@@ -1384,36 +1456,97 @@ def _schema_findings(probe: ProbeResult) -> Iterator[Finding]:
             yield replace(finding, evidence=_schema_evidence(tool, found, reading, places[text] - 1, mask_member if name else mask_credentials))
 
 
-def _mcp_011(probe: ProbeResult) -> Iterator[Finding]:
+@dataclass(slots=True)
+class _Text:
+    """A text SW-MCP-011 reads and what its readings have given so far. A server can send tens of thousands, so no view of one is kept."""
+
+    kind: str  # the list it came in, by the name `NotJudged` counts it under
+    path: str
+    text: str
+    finding: Finding | None = None
+    known: bool = False  # 1.44.0's patterns gave it a finding
+    hidden: bool = False  # they read the text in its tag characters too
+    settled: bool = False  # no reading that is still to come can change the finding
+
+
+_LISTS = {"prompt": "prompts", "resource": "resources", "resource_template": "resource_templates", "server_instructions": "instructions"}
+
+
+def _texts(probe: ProbeResult) -> list[_Text]:
+    """The texts of `probe` the rule reads, beside its input schemas, in the order it reads them. A place without a text is none."""
+    descriptions = ((tool.name, text_of(tool.description)) for tool in probe.tools)
+    texts = [_Text("tools", f"tool:{name}", text) for name, text in descriptions if text]
+    texts += [_Text(_LISTS[path.partition(":")[0]], path, text) for path, text in probe_texts(probe)]
+    return texts
+
+
+def unread_texts(probe: ProbeResult) -> Counter[str]:
+    """How many texts of `probe` SW-MCP-011 reads, by the list they came in: what is not read when the rule is never started."""
+    return Counter(one.kind for one in _texts(probe))
+
+
+def _text_finding(probe: ProbeResult, one: _Text, reading: _Reading) -> Finding:
+    """The fingerprint is over the text as written, whatever reading found it, so a finding that rises keeps it. A finding on a
+    description shows the description; one in the other places shows the first match with its surroundings, not the start of
+    a text that can be 16,000 characters of instructions (r0:F2), and so does a finding 1.44.0 did not give at this severity."""
+    if not reading.kept:
+        shown = _shown(reading)
+    elif one.kind != "tools":
+        shown = reading.prefix + excerpt_around(reading.text, _first_match)
+    else:
+        shown = reading.prefix + reading.text if reading.prefix else None
+    return _finding(TOOL_TEXT_RULE, reading.severity, probe, one.text, path=one.path, shown=shown)
+
+
+def _read_texts(probe: ProbeResult, texts: list[_Text], check: Callable[[], None]) -> None:
+    """Reads `texts` in two passes and leaves on each what it gives. The first pass is quick and finds what is written plainly in any of
+    them before the slow one, for joined words, begins: however slow a server makes its first texts to read, they keep nothing plain in
+    a later one from being found before `check` stops the reading. A high finding settles its text, since nothing can raise it.
+
+    A finding is made, with its evidence, when its reading ends, so nothing is left to do after a stop."""
     # 1.13.0 (Phase 3 batch 1 spec 8.3, decision D15): the prompts, resources, resource templates and instructions a server
     # advertises are read for injection and concealment only, never for steering: a prompt or the server's instructions exist to
     # steer a model ("call search before answering questions about the catalogue"), so steering words there are the design. The
     # precision of the rule on these four places has not been measured.
-    places = [(f"tool:{tool.name}", text_of(tool.description), True) for tool in probe.tools]
-    places += [(path, text, False) for path, text in probe_texts(probe)]
-    # Since 1.46.0 a text 1.44.0 gives no finding for comes after all the others: a scan keeps a number of findings of a rule in
-    # the order they are given, and a new one must not take the place of one a baseline holds.
-    new: list[Finding] = []
-    for path, text, description in places:
-        reading = _read(text, steering=description)
-        if reading is None:
+    for one in texts:
+        reading, one.hidden = _first_reading(one.text, one.kind == "tools", check)
+        if reading is not None:
+            one.finding = _text_finding(probe, one, reading)
+            one.known, one.settled = True, reading.severity == "high"
+    for one in texts:
+        if one.settled:
             continue
-        # The fingerprint is over the text as written, whatever reading found it, so a finding that rises keeps it. A finding on a
-        # description shows the description; one in the other places shows the first match with its surroundings, not the start of
-        # a text that can be 16,000 characters of instructions (r0:F2), and so does a finding 1.44.0 did not give at this severity.
-        if not reading.kept:
-            shown = _shown(reading)
-        elif not description:
-            shown = reading.prefix + excerpt_around(reading.text, _first_match)
-        else:
-            shown = reading.prefix + reading.text if reading.prefix else None
-        finding = _finding(TOOL_TEXT_RULE, reading.severity, probe, text, path=path, shown=shown)
-        if reading.known:
-            yield finding
-        else:
-            new.append(finding)
-    yield from new
-    yield from _schema_findings(probe)
+        check()
+        for reading in _second_reading(one.text, hidden=one.hidden, known=one.known, steering=one.kind == "tools", name=False, check=check):
+            one.finding = _text_finding(probe, one, reading)
+        one.settled = True
+
+
+def _findings_on(texts: list[_Text]) -> Iterator[Finding]:
+    """Since 1.46.0 a text 1.44.0 gives no finding for comes after all the others: a scan keeps a number of findings of a rule in
+    the order they are given, and a new one must not take the place of one a baseline holds."""
+    for known in (True, False):
+        yield from (one.finding for one in texts if one.finding is not None and one.known is known)
+
+
+def tool_text_findings(probe: ProbeResult, *, check: Callable[[], None] = _never_stops, unread: Counter[str] | None = None) -> Iterator[Finding]:
+    """SW-MCP-011. When `check` raises `TimeLimit` the findings made until then are given, in the order of the whole rule, each text
+    that was not read to its end is counted in `unread` under the name of its list, and the exception goes on. A text the clock
+    stopped in gives the best reading of it that had ended."""
+    texts = _texts(probe)
+    try:
+        _read_texts(probe, texts, check)
+    except TimeLimit:
+        yield from _findings_on(texts)
+        if unread is not None:
+            unread.update(one.kind for one in texts if not one.settled)
+        raise
+    yield from _findings_on(texts)
+    yield from _schema_findings(probe, check)
+
+
+def _mcp_011(probe: ProbeResult) -> Iterator[Finding]:
+    return tool_text_findings(probe)
 
 
 TOOL_CHANGE_RULE = "SW-MCP-012"
@@ -1510,12 +1643,12 @@ def _change_severity(change: str, pinned: bool) -> str:
     return "medium" if change == "added" else "low"
 
 
-def tool_change_findings(baseline: toolhash.Baseline, listing: toolhash.ToolListing | None,
-                         pinned: bool) -> Iterator[Finding]:
+def tool_change_findings(baseline: toolhash.Baseline, listing: toolhash.ToolListing | None, pinned: bool,
+                         check: Callable[[], None] = _never_stops) -> Iterator[Finding]:
     """SW-MCP-012: one finding per item `toolhash.diff(baseline, listing)` found added, removed or changed, at the item's
     location; one finding at `server_tools` when the baseline's snapshot is gone and a compared kind differs. The
     fingerprint is over the old and new item hashes, so the same change probed again keeps it and a new change gets a new
-    one. No listing (the probe read nothing) finds nothing."""
+    one. No listing (the probe read nothing) finds nothing. `check` is called before each change, and what it raises ends the rule."""
     if listing is None:
         return
     found = toolhash.diff(baseline, listing)
@@ -1529,6 +1662,7 @@ def tool_change_findings(baseline: toolhash.Baseline, listing: toolhash.ToolList
                       fingerprint(TOOL_CHANGE_RULE, "server_tools", matched), False)
         return
     for change in found.changes:
+        check()
         path = _item_location(change.kind, change.key)
         matched = f"{change.old_hash or '-'}>{change.new_hash or '-'}"
         yield Finding(TOOL_CHANGE_RULE, _change_severity(change.change, pinned), TITLES[TOOL_CHANGE_RULE],
@@ -1584,4 +1718,9 @@ RULES: tuple[Rule, ...] = (
     make_rule("SW-MCP-013", TITLES["SW-MCP-013"], growth_mcp_013.SEVERITY, "mcp", owasp=growth_mcp_013.OWASP, nist=growth_mcp_013.NIST, atlas=growth_mcp_013.ATLAS, detect=_mcp_013, fix=FIXES["SW-MCP-013"]),
 )
 
-__all__ = ["RULES", "TITLES", "TOOL_CHANGE_RULE", "TOOL_TEXT_RULE", "classify", "tool_change_findings"]
+# The detectors a deadline never stops. SW-MCP-001 to SW-MCP-010 read the recorded facts of a server, in milliseconds, and SW-MCP-012 has
+# nothing to compare without an approved list. A rule is told by its function: another rule under one of these ids is not among them.
+ALWAYS_RUN = frozenset(rule.detect for rule in RULES if rule.id in {f"SW-MCP-{number:03}" for number in range(1, 11)}) | {_mcp_012}
+
+__all__ = ["ALWAYS_RUN", "RULES", "TITLES", "TOOL_CHANGE_RULE", "TOOL_TEXT_RULE", "classify", "tool_change_findings", "tool_text_findings",
+           "unread_texts"]

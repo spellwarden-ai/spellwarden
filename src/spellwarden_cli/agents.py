@@ -17,10 +17,12 @@ from spellwarden_scan import (
 )
 from spellwarden_scan.a2a import AgentCardDocument
 from spellwarden_scan.a2a_signing import SignatureInput, must_be_signed
+from spellwarden_scan.agentconfig import url_parts
 from spellwarden_scan.evidence import bounded_evidence
 
 from spellwarden_cli import jws
 from spellwarden_cli.discover import CardFile, Discovery, is_card
+from spellwarden_cli.net import address_too_long, as_parsed
 from spellwarden_cli.report import AgentReport, Notice, ReportFinding
 from spellwarden_cli.settings import A2a
 
@@ -63,6 +65,8 @@ def reduced(url: str | None) -> str | None:
     """`url` without userinfo, query and fragment (what a report and a finding may show)."""
     if not url:
         return None
+    if address_too_long(url):
+        return _reduced_long(url)
     try:
         parts = urlsplit(url)
         host = parts.hostname or ""
@@ -71,6 +75,18 @@ def reduced(url: str | None) -> str | None:
         return None
     host = f"[{host}]" if ":" in host else host
     return f"{parts.scheme}://{host}{port}{parts.path}" if parts.scheme and host else None
+
+
+def _reduced_long(url: str) -> str | None:
+    """`reduced` of an address too long for `urlsplit` (1.47.0; a `jku` is a card's own text), split by the engine's own reader,
+    which brings nothing into a normal form. It is kept and not dropped: some clients leave out or decode the characters that make
+    a host long, so the rules about where a key set is still judge it."""
+    parts = url_parts(as_parsed(url))
+    port = int(parts.port or 0) if parts is not None else 0
+    if parts is None or port > 65535:
+        return None
+    host = f"[{parts.host}]" if ":" in parts.host else parts.host
+    return f"{parts.scheme}://{host}{f':{port}' if port else ''}{parts.path}"
 
 
 def load_trust(a2a: A2a, notices: list[Notice], errors: list[Notice]) -> Trust:
@@ -141,7 +157,8 @@ def _verify(si: SignatureInput, keys: tuple[jws.Jwk, ...], source: str) -> Signa
                 if legacy:
                     return _outcome(si, "unsigned_legacy", key_source=source, payload_form=form, unsigned_members=unsigned,
                                     detail=f"signed without members clients read: {', '.join(legacy)}")
-                return _outcome(si, "verified", key_source=source, payload_form=form, unsigned_members=unsigned)
+                return _outcome(si, "verified", key_source=source, payload_form=form, unsigned_members=unsigned,
+                                key_thumbprint=jws.jwk_thumbprint(key))
     return _outcome(si, "bad_signature", key_source=source)
 
 
@@ -238,7 +255,10 @@ def _card_jkus(found: Discovery, trust: Trust) -> list[str]:
 def fetchable_https(url: str) -> bool:
     """Whether a `jku` is an `https` URL that parses (the scheme is case-insensitive, r1:F3). A `jku` is text from a card:
     `urlsplit` raises `ValueError` on a bracketed host and `.port` on a bad port, and that must never reach a run as an
-    internal error (invariant 10); one that does not parse is not fetchable, like a non-`https` one (r0:F1)."""
+    internal error (invariant 10); one that does not parse is not fetchable, like a non-`https` one (r0:F1), and so is one
+    too long to be parsed (1.47.0)."""
+    if address_too_long(url):
+        return False
     try:
         parts = urlsplit(url)
         parts.port  # noqa: B018 - raises ValueError for a port that is not a number in range
@@ -262,10 +282,11 @@ def refused_jku_urls(found: Discovery, trust: Trust) -> list[str]:
 
 
 def repository_reports(found: Discovery, rules: RuleSet, a2a: A2a, notices: list[Notice], errors: list[Notice], *,
-                       fetched: Mapping[str, KeyFetch] | None = None, trust: Trust | None = None
-                       ) -> tuple[list[AgentReport], list[ReportFinding]]:
+                       fetched: Mapping[str, KeyFetch] | None = None, trust: Trust | None = None,
+                       keep_cards: bool = False) -> tuple[list[AgentReport], list[ReportFinding]]:
     """One `AgentReport` per card file of the repository that is checked as a card, and their findings (item `a2a-card:<path>`).
-    Look-alike files that are not cards are notices. `fetched` are the key sets the probe phase got by `jku` URL."""
+    Look-alike files that are not cards are notices. `fetched` are the key sets the probe phase got by `jku` URL. `keep_cards`
+    (1.47.0) keeps each parsed card and its origin on the report, for the pass over a delegation policy (`delegation.judge`)."""
     trust = trust if trust is not None else load_trust(a2a, notices, errors)
     reports: list[AgentReport] = []
     findings: list[ReportFinding] = []
@@ -278,8 +299,8 @@ def repository_reports(found: Discovery, rules: RuleSet, a2a: A2a, notices: list
             continue
         item = f"a2a-card:{card.path}"
         outcomes = outcomes_of(document, trust, fetched or {})
-        result = evaluate_agent_card(document, rules, origin=CardOrigin("repository", card.path_form), signatures=outcomes,
-                                     location_path=card.path)
+        origin = CardOrigin("repository", card.path_form)
+        result = evaluate_agent_card(document, rules, origin=origin, signatures=outcomes, location_path=card.path)
         if card.read_error is not None:
             code, detail = card.read_error
             evidence = bounded_evidence(f"{code}: {detail}")
@@ -292,7 +313,8 @@ def repository_reports(found: Discovery, rules: RuleSet, a2a: A2a, notices: list
             # (exit 2), as a configuration document cut short is (README "Limits", 1.13.0)
             errors.append(Notice("truncated", item, "more entries than the scanner reads; the first entries were judged, the "
                                                     "rest were not, so the scan is incomplete"))
-        reports.append(AgentReport(item, "repository", card.path_form, "checked", result=result))
+        reports.append(AgentReport(item, "repository", card.path_form, "checked", result=result,
+                                   document=document if keep_cards else None, origin=origin if keep_cards else None))
         findings.extend(ReportFinding(finding, item) for finding in result.findings)
     return reports, findings
 

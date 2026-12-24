@@ -17,7 +17,6 @@ import hashlib
 import json
 import re
 import time
-import unicodedata
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
@@ -29,18 +28,19 @@ from spellwarden_scan import SEVERITY_RANK
 from spellwarden_scan import gate as gates
 from spellwarden_scan import identity as ident
 from spellwarden_scan import pins as tool_pins
+from spellwarden_scan._unicode import normal_form
 from spellwarden_scan.evidence import mask_credentials, mask_name
 
-from spellwarden_cli import advisories, api, ci, discover, escape, lockread
+from spellwarden_cli import advisories, api, ci, delegation, discover, escape, lockread
 from spellwarden_cli.api import ApiClient, ApiError, Session
 from spellwarden_cli.ci import ORG_RE
 from spellwarden_cli.identities import (  # noqa: F401 -- moved to `identities.py` in 1.43.0, still reachable here by name
-    _EXPORT_ATTRIBUTE, _LAUNCHER_FAMILY, _Candidate, _config_candidates, _family_of, _gitattributes_hits, _reader,
-    _remote_identity, _resolver_bytes, _skill_candidates, _under,
+    _EXPORT_ATTRIBUTE, _LAUNCHER_FAMILY, _Candidate, _agent_candidates, _config_candidates, _family_of, _gitattributes_hits,
+    _reader, _remote_identity, _resolver_bytes, _skill_candidates, _under, listed_sha256,
 )
 from spellwarden_cli.report import Notice, ProbeReport, Report, ReportFinding, of_advisory_check, to_json_dict
 from spellwarden_cli.secret import Credentials
-from spellwarden_cli.settings import Settings
+from spellwarden_cli.settings import A2A_MAX_AGENTS, Settings, SettingsError
 
 if TYPE_CHECKING:
     from spellwarden_cli.ci import CiContext
@@ -88,7 +88,7 @@ class ConnectedState:
     document: PackDocument  # its validated pack document
     compiled: tuple[Rule, ...]
     skipped: list[dict]     # the rules the server left out for this scanner: {"id", "why", "version"?}
-    ci_policy: dict         # {"gate": {"enabled", "scope", "stdio", "plugins"}}
+    ci_policy: dict         # {"gate": {"enabled", "scope", "stdio", "plugins"}}; `agents` is in the gate only when it is true
     registry_name: str | None
     dashboard_url: str
     limits: dict
@@ -229,7 +229,9 @@ def _ci_policy(value: object) -> dict:
 
     return {"gate": {"enabled": _strict_bool(gate.get("enabled"), "gate.enabled"), "scope": gate["scope"],
                      "stdio": _strict_bool(gate.get("stdio"), "gate.stdio"),
-                     "plugins": _strict_bool(gate.get("plugins"), "gate.plugins")},
+                     "plugins": _strict_bool(gate.get("plugins"), "gate.plugins"),
+                     # 1.47.0: a server that does not know agents sends no such key; the gate and the report name it only when on
+                     **({"agents": True} if "agents" in gate and _strict_bool(gate["agents"], "gate.agents") else {})},
             # 1.34.0 (engine 1.34.0 spec 12.2, review M14): what the answer says about the 1.34.0 revision of the contract; a
             # server that sends no `dependencies` member is a 1.33.0 server in everything it adds
             "revision": osv_hosted.revision_1_34(value)}
@@ -256,8 +258,11 @@ def _limits(value: object) -> dict:
                                               and value[key] >= 0 for key in keys):
         raise _bad_answer("has no limits")
     check = value.get("check_max")
+    # 1.47.0: a server that does not know agents sends no limit for them (`_over_limits` has the default)
+    counted = ("skills", "servers", "stdio", "plugins", "marketplaces",
+               *(("agents",) if isinstance(check, dict) and "agents" in check else ()))
     if not isinstance(check, dict) or not all(isinstance(check.get(key), int) and not isinstance(check.get(key), bool)
-                                              for key in ("skills", "servers", "stdio", "plugins", "marketplaces")):
+                                              for key in counted):
         raise _bad_answer("has no check limits")
     return {**{key: value[key] for key in keys}, "check_max": {key: int(check[key]) for key in check}}
 
@@ -393,9 +398,11 @@ def decide_stop(stop: ConnectedStop, settings: Settings, ctx: CiContext, found: 
 
 # --- the registry gate (6.6) -----------------------------------------------------------------------------------------
 
-# The check body's list for each gate kind, in the order the answer is read.
-LISTS = {"skill": "skills", "server": "servers", "stdio": "stdio", "plugin": "plugins", "marketplace": "marketplaces"}
-ITEMS_MAX = 3600  # the report's `registry.items` (8.4): the sum of the check caps
+# The check body's list for each gate kind, in the order the answer is read. `agents` is in the body, and read from the answer,
+# only when an agent is sent (1.47.0); the other five always are.
+LISTS = {"skill": "skills", "server": "servers", "stdio": "stdio", "plugin": "plugins", "marketplace": "marketplaces",
+         "agent": "agents"}
+ITEMS_MAX = 3600  # the report's `registry.items` (8.4): the sum of the check caps but the agents', whose items come last
 
 
 @dataclass
@@ -432,6 +439,14 @@ def _base_view(options: ScanOptions, ctx: CiContext, doc_path: str, kind: str) -
     return view
 
 
+def _base_agents(options: ScanOptions) -> _Base:
+    """1.47.0: the A2A agents of the base revision, which are those of the settings in force on a request. A base that could not
+    be read has none, so every agent of the request is new. `_scope` asks for the settings file among the changed ones too: on a
+    test merge the diff can start at a newer commit than the settings, and an agent merged in between is not this request's."""
+    listed = options.settings.a2a.agents
+    return _Base(identities={f"agent:{ident.agent_identity(url)}" for url in listed}, raws={listed_sha256(url) for url in listed})
+
+
 def _scope(candidates: list[_Candidate], changed: set[str], resolvers: dict[str, tuple[str, ...]], options: ScanOptions,
            ctx: CiContext, kinds: dict[str, str]) -> None:
     """Spec 6.6 "Scope": a candidate is in scope when this request added or changed it."""
@@ -445,7 +460,8 @@ def _scope(candidates: list[_Candidate], changed: set[str], resolvers: dict[str,
         candidate.in_scope = False
         if candidate.path in changed:
             if candidate.path not in views:
-                views[candidate.path] = _base_view(options, ctx, candidate.path, kinds[candidate.path])
+                views[candidate.path] = (_base_agents(options) if candidate.kind == "agent" else
+                                         _base_view(options, ctx, candidate.path, kinds[candidate.path]))
             view = views[candidate.path]
             if candidate.identity is not None:
                 new = f"{candidate.kind}:{candidate.identity}" not in view.identities
@@ -482,16 +498,18 @@ def _malformed(what: str) -> ConnectedFail:
 
 
 UNREACHABLE = "unreachable"
-UNREACHABLE_NAMES = 3      # the servers a notice `registry_server_unreachable` names
+UNREACHABLE_NAMES = 3      # the servers and agents a notice `registry_server_unreachable` names
 UNREACHABLE_NAME_MAX = 40  # characters of a name in it
+LINKED_BY_ADDRESS = ("server", "agent")  # the kinds whose request link is a template the scanner completes with the address
 
 
 def unreachable_notice(candidates: list[_Candidate]) -> Notice | None:
     """1.40.0: one notice for the servers the registry does not admit because Spellwarden's latest scan could not reach them:
     at most three names (masked, cut to 40 characters), then `and N more`. None when there is none. The words say what to do: the
-    server is not admitted for being unreachable, and a scan of it that reaches it settles that."""
+    server is not admitted for being unreachable, and a scan of it that reaches it settles that. 1.47.0: an agent refused for the
+    same reason is named as a server is, by its address without the query, in the order of `candidates` (servers first)."""
     names = [mask_name(c.name)[:UNREACHABLE_NAME_MAX] for c in candidates
-             if c.kind == "server" and c.admitted is False and c.not_admitted_reason == UNREACHABLE]
+             if c.kind in LINKED_BY_ADDRESS and c.admitted is False and c.not_admitted_reason == UNREACHABLE]
     if not names:
         return None
     more = f" and {len(names) - UNREACHABLE_NAMES} more" if len(names) > UNREACHABLE_NAMES else ""
@@ -518,7 +536,7 @@ def _verdicts(answer: dict, sent: dict[str, list[_Candidate]], dashboard_url: st
             candidate.admitted = entry["admitted"]
             if candidate.admitted:
                 continue
-            if kind == "server":
+            if kind in LINKED_BY_ADDRESS:
                 # 1.40.0: the closed code the registry gives a server its latest scan could not reach; any other value is ignored
                 if entry.get("not_admitted_reason") == UNREACHABLE:
                     candidate.not_admitted_reason = UNREACHABLE
@@ -532,22 +550,39 @@ def _verdicts(answer: dict, sent: dict[str, list[_Candidate]], dashboard_url: st
                 candidate.request_url = link
 
 
-def registry_candidates(found: Discovery, options: ScanOptions, gate: dict,
-                        notices: list[Notice]) -> tuple[list[_Candidate], dict[str, tuple[str, ...]]]:
+def registry_candidates(found: Discovery, options: ScanOptions, gate: dict, notices: list[Notice], *,
+                        ctx: CiContext | None = None) -> tuple[list[_Candidate], dict[str, tuple[str, ...]]]:
     """What the registry check judges in a run of the whole repository, by the organisation's gate settings (`stdio` and `plugins`
     decide whether commands, plugins and marketplaces are in), and the resolver files of each launcher family. 1.45.0: the same
-    list for `run_gate` and for `--save-attestations`, so the option asks about nothing the check would not send."""
+    list for `run_gate` and for `--save-attestations`, so the option asks about nothing the check would not send. 1.47.0: with
+    `ctx`, which `run_gate` alone gives, the A2A agents come last when the gate covers them (`SettingsError` when the request's
+    own list cannot be read); there is no statement on a remote agent to save."""
     fileset = found.fileset
     read = _reader(fileset) if fileset is not None else None
     resolvers = ident.resolver_files(fileset.paths(), read) if fileset is not None and read is not None else {}
-    return [*_skill_candidates(found, options, read), *_config_candidates(found, gate, resolvers, notices)], resolvers
+    agents = _agent_candidates(options, ctx) if ctx is not None and gate.get("agents") else []
+    return [*_skill_candidates(found, options, read), *_config_candidates(found, gate, resolvers, notices), *agents], resolvers
+
+
+def gate_covers_agents(state: ConnectedState) -> bool:
+    """1.47.0: whether `run_gate` judges the A2A agents of this run."""
+    gate = state.ci_policy["gate"]
+    return state.registry_name is not None and bool(gate["enabled"]) and bool(gate.get("agents"))
+
+
+def _over_limits(sent: dict[str, list[_Candidate]], check_max: dict) -> list[str]:
+    """The lists longer than one check may carry, each with its length and its limit. 1.47.0: a server that gives no limit for
+    agents gets the one the settings have."""
+    caps = {LISTS["agent"]: A2A_MAX_AGENTS, **check_max}
+    return [f"{len(items)} {LISTS[kind]} (at most {caps[LISTS[kind]]})" for kind, items in sent.items()
+            if len(items) > caps[LISTS[kind]]]
 
 
 def run_gate(state: ConnectedState, found: Discovery, probes: list[ProbeReport],  # noqa: ARG001 -- the registry's signature
              ctx: CiContext, options: ScanOptions, notices: list[Notice]) -> tuple[list[ReportFinding], dict | None]:
     """O3 spec 6.6: `(the SW-REG findings, the report's registry block)`, the block None when the gate did not run (no
     registry in the plan, or the organisation turned the gate off). Raises `ConnectedFail` when the check cannot be made
-    or answered: the run then exits 2 and writes no SW-REG finding."""
+    or answered, or the request's own list of agents cannot be read: the run then exits 2 and writes no SW-REG finding."""
     if state.registry_name is None:
         return [], None
     gate = state.ci_policy["gate"]
@@ -555,7 +590,10 @@ def run_gate(state: ConnectedState, found: Discovery, probes: list[ProbeReport],
         notices.append(Notice("registry_gate_off", "", "The organisation turned the registry gate off for CI runs: nothing "
                               "was checked against the private registry."))
         return [], None
-    candidates, resolvers = registry_candidates(found, options, gate, notices)
+    try:
+        candidates, resolvers = registry_candidates(found, options, gate, notices, ctx=ctx)
+    except SettingsError as error:
+        raise ConnectedFail("settings_invalid", str(error)) from None  # it quotes nothing of the file: `settings.request_a2a`
     applied = "all"
     if gate["scope"] == "changed" and ctx.run_kind() == "request":
         changed = ci.changed_paths(options.root, ctx, env=options.env)
@@ -569,9 +607,9 @@ def run_gate(state: ConnectedState, found: Discovery, probes: list[ProbeReport],
     in_scope = [candidate for candidate in candidates if candidate.in_scope]
     sent: dict[str, list[_Candidate]] = {
         kind: [c for c in in_scope if c.kind == kind and c.identity is not None] for kind in LISTS}
-    caps = state.limits["check_max"]
-    over = [f"{len(sent[kind])} {LISTS[kind]} (at most {caps[LISTS[kind]]})" for kind in LISTS
-            if len(sent[kind]) > caps[LISTS[kind]]]
+    if not sent["agent"]:  # 1.47.0: no agent, no list of agents: neither in the body nor asked of the answer
+        del sent["agent"]
+    over = _over_limits(sent, state.limits["check_max"])
     if over:
         raise ConnectedFail("registry_check_too_large", "This run has more items to check against the private registry than "
                             f"one call may carry: {', '.join(over)}. Narrow the scan with include or exclude, or split the "
@@ -603,7 +641,7 @@ def run_gate(state: ConnectedState, found: Discovery, probes: list[ProbeReport],
             continue
         findings.append(ReportFinding(finding, candidate.item))
     registry = {"gate": True, "scope": gate["scope"], "scope_applied": applied, "stdio": gate["stdio"],
-                "plugins": gate["plugins"], "checked": checked,
+                "plugins": gate["plugins"], **({"agents": True} if gate.get("agents") else {}), "checked": checked,
                 "not_admitted": sum(1 for c in in_scope if c.admitted is False),
                 "unidentified": sum(1 for c in in_scope if c.identity is None),
                 "out_of_scope": len(candidates) - len(in_scope),
@@ -619,9 +657,10 @@ STRING_MAX = 1024            # every string of the report's connected block (8.4
 MESSAGE_MAX = 300            # a notice or error message in the body
 LIST_MAX = 50                # notices and errors in the body
 PROBE_FIELDS = ("item", "status", "skip_reason", "transport", "spec_version", "auth_mode", "migration_status")
-# O4 spec 6.8: an agent keeps these nine fields in the upload (no checklist, no fetch block, no per-signature outcomes)
+# O4 spec 6.8: an agent keeps these ten fields in the upload (no checklist, no fetch block, no per-signature outcomes); the last,
+# what the delegation policy says of the agent, since 1.47.0: null unless the organisation's own policy said it (`reduce_report`)
 AGENT_FIELDS = ("item", "source", "status", "skip_reason", "fail_reason", "card_format", "protocol_versions", "migration_status",
-                "signature_status")
+                "signature_status", "delegation")
 AGENTS_MAX = 200
 # 1.34.0 (engine 1.34.0 spec 12.2 E5): the stdio pins of the lock a connected run sends, at most this many
 PINS_MAX = 200
@@ -674,7 +713,7 @@ def _path(value: object) -> str | None:
     NFC-normalised, `None` when it is empty, not text or over `PATH_MAX` characters (the server stores `null` for those too)."""
     if not isinstance(value, str):
         return None
-    cleaned = unicodedata.normalize("NFC", mask_credentials(value))
+    cleaned = normal_form("NFC", mask_credentials(value))
     return cleaned if cleaned and len(cleaned) <= PATH_MAX else None
 
 
@@ -831,8 +870,9 @@ def reduce_report(report_dict: dict, limits: dict, envelope: dict | None = None,
                   advisory_findings: bool = False, pins: tuple[list[dict], int] | None = None,
                   preset: dict | None = None) -> tuple[dict, int, list[str]]:
     """O3 spec 6.7, invariant 3: the report as the body carries it, `(body report, findings dropped, lists cut)`. No
-    `connected.upload`; probes keep the seven fields of 8.4 (no findings, no checklist) and agents the nine of O4 spec 6.8 (at
-    most 200, written only when there are some); at most 50 notices and 50 errors
+    `connected.upload`; probes keep the seven fields of 8.4 (no findings, no checklist) and agents the ten of `AGENT_FIELDS` (at
+    most 200, written only when there are some; `delegation` is null when the repository's own policy judged them, since the
+    organisation would read the value as what its policy says); at most 50 notices and 50 errors
     with messages masked and cut to 300 characters; the caps of the policy answer for items, probes and findings
     (highest severity first, suppressed ones included with their baseline). Over `upload_max_bytes` the lock pins, then the items,
     then the probes, then the lowest findings are dropped. Every cut is in `upload_truncated` and `upload_truncated_fields`.
@@ -872,9 +912,14 @@ def reduce_report(report_dict: dict, limits: dict, envelope: dict | None = None,
     report["findings"] = [{key: (_FAIL_NAMES[_fail_rank(f)] if key == "severity" else _advisory(value) if key == "advisory"
                                  else value) for key, value in f.items() if key not in REPORT_ONLY_FINDING_KEYS} for f in ranked]
     report["items"] = list(report_dict["items"])
-    report["probes"] = [{name: probe.get(name) for name in PROBE_FIELDS} for probe in report_dict["probes"]]
+    # 1.47.0: and, for a server judged only in part, what was not judged. The notice that says so can fall to `LIST_MAX`
+    report["probes"] = [{name: probe.get(name) for name in PROBE_FIELDS}
+                        | ({"not_judged": probe["not_judged"]} if probe.get("not_judged") else {})
+                        for probe in report_dict["probes"]]
     if report_dict.get("agents"):
-        report["agents"] = [{name: agent.get(name) for name in AGENT_FIELDS} for agent in report_dict["agents"]]
+        served = (report_dict.get("connected") or {}).get("policy", {}).get("delegation") is True  # `report_block` says so
+        report["agents"] = [{name: agent.get(name) if name != "delegation" or served else None for name in AGENT_FIELDS}
+                            for agent in report_dict["agents"]]
     else:
         report.pop("agents", None)
     report["notices"] = _entries([notice for notice in report_dict["notices"] if notice["code"] not in LOCAL_NOTICES
@@ -1100,6 +1145,9 @@ def report_block(state: ConnectedState, ctx: CiContext) -> dict:
             "version": state.document.version, "sha256": policy.get("sha256") if isinstance(policy.get("sha256"), str) else None,
             "org_rule_ids": sorted(rule.id for rule in state.compiled), "skipped": list(state.skipped),
             "pack_name": state.document.name, "gate": dict(state.ci_policy["gate"]), "registry_name": state.registry_name,
+            # 1.47.0: only when the pack holds a delegation policy, so a run without one writes the block 1.46.0 wrote. A run that
+            # the repository's own policy judged writes none either: the block is about the organisation's pack
+            **({"delegation": True} if delegation.of_the_organisation(state) else {}),
         },
         "registry": None, "upload": None,
     }
@@ -1110,6 +1158,13 @@ def org_rules_incomplete_error(ids: tuple[str, ...], path: str) -> Notice:
                   f"within {int(ORG_RULE_SECONDS)} seconds. The scan is incomplete.")
 
 
+def org_rules_not_judged_error(ids: tuple[str, ...], path: str, limit: str) -> Notice:
+    """The same error for a server whose judging ended (`limit`, from `probing.limit_passed`) before these rules had finished."""
+    return Notice("org_rules_incomplete", path, f"Organisation rule(s) {', '.join(ids)} did not finish on {path or '.'}: "
+                  f"{limit}. The scan is incomplete.")
+
+
 __all__ = ["PINS_MAX", "REVIEWED_DECLINED_MAX", "ConnectedFail", "ConnectedState", "ConnectedStop", "activation", "decide_stop",
-           "dependabot_candidates_in_scope", "establish", "lock_pins", "make_client", "org_rule_budget", "reduce_report",
-           "registry_candidates", "report_block", "reviewed_body", "run_gate", "state_notices", "upload", "upload_notice"]
+           "dependabot_candidates_in_scope", "establish", "lock_pins", "make_client", "org_rule_budget",
+           "org_rules_not_judged_error", "reduce_report", "registry_candidates", "report_block", "reviewed_body", "run_gate",
+           "state_notices", "upload", "upload_notice"]

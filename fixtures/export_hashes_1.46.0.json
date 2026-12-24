@@ -1,0 +1,362 @@
+{
+  "all-off": {
+    "agentcore-policy:project": {
+      "SHA256SUMS": "b27b5f65b88f4266b46443f90d9fb6c17cdf18e67a4682e9e607eaa8203a17bb",
+      "SPELLWARDEN-README.md": "e3a20eb65f0a5d67769c5a6e85dd38dabb33be3d49f0b5cb5dbe4476ed4b1d45",
+      "agentcore/allow-everything-else.cedar": "672a1accaf34184e090c24dc930c71f04fcbf97f2531116fe6348fbf6d72b389",
+      "agentcore/spellwarden_agentcore.py": "82613818572553b1cc5162348eaf5ca89d9ed8b0023395e736dfabbe8ef34ebd"
+    },
+    "agentgateway:project": {
+      "SHA256SUMS": "1a13411679e578fe034b7f431f7a1bc0609bc135b9ce13a400e373966ef58663",
+      "SPELLWARDEN-README.md": "847104bdc7b5d6a409f15a3ddfa4359605fb34229a948c66aaa7ba97f14b2456",
+      "agentgateway/spellwarden-policies.yaml": "368976ec55d9bc733bbdcb45eba738dd488419b29ffc3dfcd4e2789130ccc13f"
+    },
+    "claude-code-hooks:managed": {
+      "SHA256SUMS": "89daae27326c9af905c2acb194fcaae27300ee4d8adfa30edd18faf3b5ffda8e",
+      "SPELLWARDEN-README.md": "385dec9e88120390fe0e3733d676759b05b43f361df8465bbb87c16f51bcba4a",
+      "managed/linux/managed-settings.json": "e0c7bf547ae724075b0864ab53206e68ba906459d9f0c3891c2d4c7b678196fc",
+      "managed/macos/managed-settings.json": "e0c7bf547ae724075b0864ab53206e68ba906459d9f0c3891c2d4c7b678196fc",
+      "managed/spellwarden_guard.py": "ff0ede15b97170d9f92dbd8794730554cf638345412327d934a38c54e717bfd0",
+      "managed/windows/managed-settings.json": "e0c7bf547ae724075b0864ab53206e68ba906459d9f0c3891c2d4c7b678196fc"
+    },
+    "claude-code-hooks:project": {
+      ".claude/.gitignore": "3ee2f9b2508d6bff98c2c2cf5984780d04dadc74f39ac3b577a955b20e58431f",
+      ".claude/hooks/spellwarden_guard.py": "fe3813c32424c2a450977cb950e87c4d68b8d698c87cb51a7c21400e786a688d",
+      ".claude/settings.json": "78922a784ee78e9e50587e93628cd3b9d4dfbe49087adc4514e6781cea38cbb9",
+      "SHA256SUMS": "0d13982f501cad7b9f010bd01b38c05af683dd189d655937c7f4f47c8f953035",
+      "SPELLWARDEN-README.md": "73a0099bc4b87a7b7fae952e76d8eb7cd8132fbf6c7fc581bc879973c28961a2"
+    },
+    "cloudflare-egress:project": {
+      "SHA256SUMS": "7d423c3492821f59b76fc9bb5466e90ef218779aebe08bc54cc493fee39c9cec",
+      "SPELLWARDEN-README.md": "c240082234efe7cc9da621f5f61a5d6e5f40ef39fba96f9394abbf7ec9deb845",
+      "cloudflare/example-sandbox.ts": "b81bc6ad20c0f626159252e5a420b45d80a5e1914c20b0ee822f403e32a26a43",
+      "cloudflare/spellwarden-egress-decide.ts": "72ffe4e715f730daccec7a81483e7faebf37d337b7315484eba15a5d2f1eef6a",
+      "cloudflare/spellwarden-egress-policy.ts": "715bc3d038255b73d0bf7dca2f226b2e18af1f96ed32105917868cffb3fc9b16",
+      "cloudflare/spellwarden-egress.ts": "f7a6b26a0b1ce848680b75d890bb2fcc2c3095b7803a4a0768221446ba8cf437"
+    },
+    "docker-mcp-gateway:project": {
+      "SHA256SUMS": "0198aef673da79089c26f41f6a212ec2af3e174321ef3cea313177633063b4af",
+      "SPELLWARDEN-README.md": "95cac7531166f75578c6744781f40a871566be25f106319bc7d87e51a415e2b2",
+      "docker-mcp-gateway/Dockerfile": "8e8e38b31ccae8981ba9c326d3bd29a4b28f8e43f531ec705be97317e92f6a3a",
+      "docker-mcp-gateway/compose.yaml": "6acb9b9e152025af597a929108733f8bc5e07e2f7d2deec9c479c33b8e35f2c0",
+      "docker-mcp-gateway/gateway-flags.txt": "4eae3375618b0fd2e6971ec5e221012815a81329bd1b0e9f01fec4ffec3b6f03",
+      "docker-mcp-gateway/spellwarden_gateway_guard.py": "1f96ef595522ad7b2ac5f957d9113e22005ef3e1f37a71da56287d9b9e4d2c9f"
+    },
+    "kong:project": {
+      "SPELLWARDEN-README.md": "180b136e0cb385408652b472e4e752c472cf4e3d8b26930af245e3bb58c619fb",
+      "kong/spellwarden-3b1e8c2a9d7f4e605a1b2c3d4e5f6071-1.2.yaml": "fd438608d41be7323975a00feeff215618b115c630f9668207723cd5c445e583"
+    },
+    "toolhive:project": {
+      "SHA256SUMS": "65966f8d2d25c2c556c5962a0653e820477a49f6086980f0cc7032094e9dbccf",
+      "SPELLWARDEN-README.md": "9749e1c73366f69f013582fc5f292a4785584ee4363a8808d2e3a3ce6f6ba77a",
+      "toolhive/spellwarden-authz.json": "cd906ef495249c05543d8f8199c7e1e8f6a3ca3520b830fe6b682c999e7f3972"
+    },
+    "zuplo:project": {
+      "SHA256SUMS": "38427225c6722c04335b18c7829a634ef53e0e24a4a40c30ecb4b9277cd42dac",
+      "SPELLWARDEN-README.md": "a73c001fd06de6eb35cf1cd1f03ee3ce27cad509c576e216f1679a57ecd42827",
+      "zuplo/config/spellwarden-policies.json": "fcf637ffb43eff416cdbef8ab881c3cde78f67bfc55c9db5e7df100fcb70fc75",
+      "zuplo/modules/spellwarden-mcp-guard.ts": "2cc314d490c905b81b64e6c81494cd0d7d7e155c51d96a093a2c563b6c1f4bcb",
+      "zuplo/spellwarden-zuplo-check.mjs": "1dd3b22b1a4b2a63faed9bf42babee606182f191452c6c0145d3d70502fa212a"
+    }
+  },
+  "baseline": {
+    "agentcore-policy:project": {
+      "SHA256SUMS": "d7bfc0efa998d2e14d3366eb303cad31ae45d6c5084a82fe8a03616097965cae",
+      "SPELLWARDEN-README.md": "b0790574543404a5560cd8eb2f7cd397d5b8f42633eaa07a18d8e8bef81096aa",
+      "agentcore/allow-everything-else.cedar": "672a1accaf34184e090c24dc930c71f04fcbf97f2531116fe6348fbf6d72b389",
+      "agentcore/spellwarden_agentcore.py": "59dd6f8eb1114fe2253846c37b0d6be5ee7356f03793fdc674aa98b58930c173"
+    },
+    "agentgateway:project": {
+      "SHA256SUMS": "6851b6e909a7f4e6760c7e7d94abbc9e0613443f9b6697fd8476ffbbfc3003db",
+      "SPELLWARDEN-README.md": "7c87c9d72843ceb68b4cc808daf57e2e96c2650b9a1bd81ca2b56a8770bafb15",
+      "agentgateway/spellwarden-policies.yaml": "da670e84a4e23303812d7513d94a3faef25df6fd6a52bdf1a8efd081d8b0d048"
+    },
+    "claude-code-hooks:managed": {
+      "SHA256SUMS": "5a16d9166d409e88f4d103cea542788fd1bbf0ca4796b3cbe53e508d2727a92d",
+      "SPELLWARDEN-README.md": "fc3ac7ad1879633020177ac4e6d3e1d61a100861c676c93a1fe0f58864d260df",
+      "managed/linux/managed-settings.json": "730c95d370b9f8e8fc1be8dea609be7e38ebc2d5a7c753ccd5c70b0cc10ba31b",
+      "managed/macos/managed-settings.json": "6e8b21c358f18b5d7e92aeef7982bbcf06c55c317344e104cf07178a9060619d",
+      "managed/spellwarden_guard.py": "5ff97cfb722f7e1ee8484023b74a1f780c00c9824612e725ecb180e870a6e71d",
+      "managed/windows/managed-settings.json": "a4b074bf52e0a6b6626ab091436519fbfe7f09d1bcb192daaa817b2b7dc41b67"
+    },
+    "claude-code-hooks:project": {
+      ".claude/.gitignore": "3ee2f9b2508d6bff98c2c2cf5984780d04dadc74f39ac3b577a955b20e58431f",
+      ".claude/hooks/spellwarden_guard.py": "0479a0951a4e37e854184cdd7fab1acd23f3aa324756c2a2e8dc633280f1e1fb",
+      ".claude/settings.json": "98beb47ffa2397e639e6b4cdd9b8927609bc9d0a5f970b6ea0c6faeb7bd57c4d",
+      "SHA256SUMS": "1804b045f98cfa34e14b664ae8dbb4bbd08b736c8ad815e6acab68f412d63bb8",
+      "SPELLWARDEN-README.md": "c29054cbe206fc52d5eaa26692eb9eb829b346416896693e0be926f5086edad5"
+    },
+    "cloudflare-egress:project": {
+      "SHA256SUMS": "0122f654e72cc7ace0aac571f8d885ac5f8fe5e840feb85ef38812b97ab73f91",
+      "SPELLWARDEN-README.md": "469c31c99e89a426e666610ab2caca8634b6520a188f277b783dbf7b3e01eecd",
+      "cloudflare/example-sandbox.ts": "b81bc6ad20c0f626159252e5a420b45d80a5e1914c20b0ee822f403e32a26a43",
+      "cloudflare/spellwarden-egress-decide.ts": "72ffe4e715f730daccec7a81483e7faebf37d337b7315484eba15a5d2f1eef6a",
+      "cloudflare/spellwarden-egress-policy.ts": "5d0540665570d3e4741c94c981a2381a7acda1a580a045fb01cd041a2412e869",
+      "cloudflare/spellwarden-egress.ts": "f7a6b26a0b1ce848680b75d890bb2fcc2c3095b7803a4a0768221446ba8cf437"
+    },
+    "docker-mcp-gateway:project": {
+      "SHA256SUMS": "7ba648325e63118562a46513351247b356f2af53b198ce374a4caab13c31c14d",
+      "SPELLWARDEN-README.md": "b6bf130c9b00f664108d27c94e99ae13f6817902f895f306e868f37b7590bb58",
+      "docker-mcp-gateway/Dockerfile": "8e8e38b31ccae8981ba9c326d3bd29a4b28f8e43f531ec705be97317e92f6a3a",
+      "docker-mcp-gateway/compose.yaml": "6acb9b9e152025af597a929108733f8bc5e07e2f7d2deec9c479c33b8e35f2c0",
+      "docker-mcp-gateway/gateway-flags.txt": "4eae3375618b0fd2e6971ec5e221012815a81329bd1b0e9f01fec4ffec3b6f03",
+      "docker-mcp-gateway/spellwarden_gateway_guard.py": "3b7019278eb3307355d6d1f0fa5cd39aec12f50c068d7a2812cbd18b06ce8116"
+    },
+    "kong:project": {
+      "SPELLWARDEN-README.md": "ed5fff7dfd12dd6dea070212b9ad4688091f576dde7abcc49dc4faee3a48d511",
+      "kong/spellwarden-baseline-1.0.yaml": "45b948a7dbb27622b72913a350e0434ec4adee42974746969f163e9c32f01a4e"
+    },
+    "toolhive:project": {
+      "SHA256SUMS": "c8baafede117c6a66096b4612e0b1fbd22d8176b438829f14fd9599e85a33f43",
+      "SPELLWARDEN-README.md": "d90fd3fa453d1d25c82a6ca4317199bcb33b60a01f19db151f99d14d12cb9580",
+      "toolhive/spellwarden-authz.json": "ced04dce8c4f24336db347e94081e67db7486c2d293730fc21e41be72841ba11"
+    },
+    "zuplo:project": {
+      "SHA256SUMS": "38427225c6722c04335b18c7829a634ef53e0e24a4a40c30ecb4b9277cd42dac",
+      "SPELLWARDEN-README.md": "92538f1b93d98e25cd46430f507b58280ac922d9b659acc9ae6b41fb96ea92e8",
+      "zuplo/config/spellwarden-policies.json": "ef15ff87da4fc5548dbf2976ca5cb732c7e7ce41ff67674620f8608b00944dc8",
+      "zuplo/modules/spellwarden-mcp-guard.ts": "2cc314d490c905b81b64e6c81494cd0d7d7e155c51d96a093a2c563b6c1f4bcb",
+      "zuplo/spellwarden-zuplo-check.mjs": "1dd3b22b1a4b2a63faed9bf42babee606182f191452c6c0145d3d70502fa212a"
+    }
+  },
+  "names-quotes": {
+    "agentcore-policy:project": {
+      "SHA256SUMS": "6090e47175cb1404c3f008560a78b6ef07f998d72f03024d545221fcacb945ae",
+      "SPELLWARDEN-README.md": "abfaaacb70fdd1fa618c478570dd418a200222b4b28df955c7f63486595cd09d",
+      "agentcore/allow-everything-else.cedar": "672a1accaf34184e090c24dc930c71f04fcbf97f2531116fe6348fbf6d72b389",
+      "agentcore/spellwarden_agentcore.py": "35542bb8ef6583725548875fbeaac4d1dd1a1edc42d6e65eb7525ffc5885bdcf"
+    },
+    "agentgateway:project": {
+      "SHA256SUMS": "8d83014aba9d058313d128efcd1bd6d9f6e3c8a43f31899847534f0df96a2614",
+      "SPELLWARDEN-README.md": "89f0eeac405841300434eaf6938eedd1a8913d8fae1e9cf701cadb2620e17159",
+      "agentgateway/spellwarden-policies.yaml": "ce2e7a02891a7420907826ee939d6b4d5145c5e7f367f4fbeedaf3a58e57cb0c"
+    },
+    "claude-code-hooks:managed": {
+      "SHA256SUMS": "11e18d772e7322b843954873838f664724c5edf362f849b2c718abb43d509d14",
+      "SPELLWARDEN-README.md": "b9f7513a4b4aad90404d48af1b2a86cfcc0cb2fac0180120a537ce7b4dea955f",
+      "managed/linux/managed-settings.json": "730c95d370b9f8e8fc1be8dea609be7e38ebc2d5a7c753ccd5c70b0cc10ba31b",
+      "managed/macos/managed-settings.json": "6e8b21c358f18b5d7e92aeef7982bbcf06c55c317344e104cf07178a9060619d",
+      "managed/spellwarden_guard.py": "7d89e1c179083678cf6e5db11c6f3cd7f307fabef7842f5853db4efb288f0f51",
+      "managed/windows/managed-settings.json": "a4b074bf52e0a6b6626ab091436519fbfe7f09d1bcb192daaa817b2b7dc41b67"
+    },
+    "claude-code-hooks:project": {
+      ".claude/.gitignore": "3ee2f9b2508d6bff98c2c2cf5984780d04dadc74f39ac3b577a955b20e58431f",
+      ".claude/hooks/spellwarden_guard.py": "91d2589f1ee95d31ab5905342e7b92961c8491dc6b112fad590d145096e3f205",
+      ".claude/settings.json": "98beb47ffa2397e639e6b4cdd9b8927609bc9d0a5f970b6ea0c6faeb7bd57c4d",
+      "SHA256SUMS": "4b925ba4e50378dfc254772eafdc78a6d25e6b379c1dc84c31be61d4ffbc1fef",
+      "SPELLWARDEN-README.md": "04e9a6677b578d55f0f85d92e17b9ce9b8bd3968c5796dad28c5f208e47988d8"
+    },
+    "cloudflare-egress:project": {
+      "SHA256SUMS": "23b6a2395c3c13f4f613aefc71e4682d32abd62a9121d3d301573873cc7e3338",
+      "SPELLWARDEN-README.md": "e4fd1d0efa351954d7184e3b49348f68f3170ef77344e8cd217a8b716485bc46",
+      "cloudflare/example-sandbox.ts": "b81bc6ad20c0f626159252e5a420b45d80a5e1914c20b0ee822f403e32a26a43",
+      "cloudflare/spellwarden-egress-decide.ts": "72ffe4e715f730daccec7a81483e7faebf37d337b7315484eba15a5d2f1eef6a",
+      "cloudflare/spellwarden-egress-policy.ts": "acbb48bd25045e4d3dc1fcd2520897779ea7ca1b3200bdf747b3d358cef32702",
+      "cloudflare/spellwarden-egress.ts": "f7a6b26a0b1ce848680b75d890bb2fcc2c3095b7803a4a0768221446ba8cf437"
+    },
+    "docker-mcp-gateway:project": {
+      "SHA256SUMS": "ba49777ecdd2bd3b777fa7ed0f438c3b1c3bb86fbca029c585fbaa9e6eb9e95c",
+      "SPELLWARDEN-README.md": "3284afd91a3fa38d111271666643b0398d21325d45dfbca21ef8b20fe838ef8e",
+      "docker-mcp-gateway/Dockerfile": "8e8e38b31ccae8981ba9c326d3bd29a4b28f8e43f531ec705be97317e92f6a3a",
+      "docker-mcp-gateway/compose.yaml": "6acb9b9e152025af597a929108733f8bc5e07e2f7d2deec9c479c33b8e35f2c0",
+      "docker-mcp-gateway/gateway-flags.txt": "4eae3375618b0fd2e6971ec5e221012815a81329bd1b0e9f01fec4ffec3b6f03",
+      "docker-mcp-gateway/spellwarden_gateway_guard.py": "e785e72aac4a2677e553270baa31675bd085eca5d347c093b9eff4d990b3c8af"
+    },
+    "kong:project": {
+      "SPELLWARDEN-README.md": "3d2000909ecd5127891bb95e24b7923410ca98c44ae765dea68d9ce0868e3c9d",
+      "kong/spellwarden-3b1e8c2a9d7f4e605a1b2c3d4e5f6071-1.2.yaml": "348b5175fc6e3fa44f59cfc62235f1431cc52c106b114aad6ee229e3091a47b5"
+    },
+    "toolhive:project": {
+      "SHA256SUMS": "420f279f9205402d140c8854a9b85ba1ce5bb66b213b4181195f21f49cea0547",
+      "SPELLWARDEN-README.md": "578e22056610dd4899a845e3f29c13275673f836d4219961b58b6dc8fed23572",
+      "toolhive/spellwarden-authz.json": "ced04dce8c4f24336db347e94081e67db7486c2d293730fc21e41be72841ba11"
+    },
+    "zuplo:project": {
+      "SHA256SUMS": "38427225c6722c04335b18c7829a634ef53e0e24a4a40c30ecb4b9277cd42dac",
+      "SPELLWARDEN-README.md": "1b7ec2c165f036049cf600cc12cbe2e8887a9627774c4d318cdf73ff262032b7",
+      "zuplo/config/spellwarden-policies.json": "9cf08cae6dd27bdf09f2e77ddeeac0f8616d5080fa80c2148f4241f16aeaef83",
+      "zuplo/modules/spellwarden-mcp-guard.ts": "2cc314d490c905b81b64e6c81494cd0d7d7e155c51d96a093a2c563b6c1f4bcb",
+      "zuplo/spellwarden-zuplo-check.mjs": "1dd3b22b1a4b2a63faed9bf42babee606182f191452c6c0145d3d70502fa212a"
+    }
+  },
+  "names-unicode": {
+    "agentcore-policy:project": {
+      "SHA256SUMS": "df8e18b63dd14d8fb3ed16a15deee01ae06332996bbc7ef7b40ba857917303ca",
+      "SPELLWARDEN-README.md": "9d612a9162737bba5a15687d9ae56744c3762e7efb6d8c61e12b420778f957ab",
+      "agentcore/allow-everything-else.cedar": "672a1accaf34184e090c24dc930c71f04fcbf97f2531116fe6348fbf6d72b389",
+      "agentcore/spellwarden_agentcore.py": "c81d4c3e35458daa7dbd9a21db3e99a74884a6c8839810260c292fd977f2f52c"
+    },
+    "agentgateway:project": {
+      "SHA256SUMS": "121533864aacc16c316eade93d5cccf265bca022eba1272d0c4e140ddeca5373",
+      "SPELLWARDEN-README.md": "412f55459ff8ddfbda81bc9496f2eec2f6a170fc38d8438ce156d7a0ef374852",
+      "agentgateway/spellwarden-policies.yaml": "43096586070324dfc6e14e2085aac4d472750d072c4f941bf06c2a3cc7d71bd2"
+    },
+    "claude-code-hooks:managed": {
+      "SHA256SUMS": "9f07896bfc997a64f8ccf5bf76ade99658e36b52737b6b7bde758c16744b84ac",
+      "SPELLWARDEN-README.md": "121cacddf80708e0e00a5b6b5cfec6eac5e06be38bd1f463c40ce36ac086ece4",
+      "managed/linux/managed-settings.json": "730c95d370b9f8e8fc1be8dea609be7e38ebc2d5a7c753ccd5c70b0cc10ba31b",
+      "managed/macos/managed-settings.json": "6e8b21c358f18b5d7e92aeef7982bbcf06c55c317344e104cf07178a9060619d",
+      "managed/spellwarden_guard.py": "d5ba95db6b2d8702ba8e583b34ff69d6656e5a7b2759d98118c59e970333aa7d",
+      "managed/windows/managed-settings.json": "a4b074bf52e0a6b6626ab091436519fbfe7f09d1bcb192daaa817b2b7dc41b67"
+    },
+    "claude-code-hooks:project": {
+      ".claude/.gitignore": "3ee2f9b2508d6bff98c2c2cf5984780d04dadc74f39ac3b577a955b20e58431f",
+      ".claude/hooks/spellwarden_guard.py": "e2a1be3f2ae85c5a6601c03bd52a802964aec1b9dd913513b08cd1a4ac5f721b",
+      ".claude/settings.json": "98beb47ffa2397e639e6b4cdd9b8927609bc9d0a5f970b6ea0c6faeb7bd57c4d",
+      "SHA256SUMS": "c93ee1166975e6285cf3669c3043ec5c88d6cd34fb5e9264b2d5c02bf50c7ef1",
+      "SPELLWARDEN-README.md": "30154fd59e5d49b5091be538f20cb284fb68904f9701372c872f8ca2219b6d7c"
+    },
+    "cloudflare-egress:project": {
+      "SHA256SUMS": "11ef1748c8a47b4aa9f2a10e53e9795c248a2a10c9635ecf549ef330d5de35c3",
+      "SPELLWARDEN-README.md": "a096e82582028881dc76d778d1a56b10447c63e73f10740e23323c4f29f6c174",
+      "cloudflare/example-sandbox.ts": "b81bc6ad20c0f626159252e5a420b45d80a5e1914c20b0ee822f403e32a26a43",
+      "cloudflare/spellwarden-egress-decide.ts": "72ffe4e715f730daccec7a81483e7faebf37d337b7315484eba15a5d2f1eef6a",
+      "cloudflare/spellwarden-egress-policy.ts": "709f488fb26c733a3d26cfc9f92a70ccd4906f8604403dfbd9abf8ffaf0f91f8",
+      "cloudflare/spellwarden-egress.ts": "f7a6b26a0b1ce848680b75d890bb2fcc2c3095b7803a4a0768221446ba8cf437"
+    },
+    "docker-mcp-gateway:project": {
+      "SHA256SUMS": "d0ecaef41695ac57a6e62ab874b2b2e7f18b8205a94696e94cc6f3da5354cc7d",
+      "SPELLWARDEN-README.md": "71d93df5f98931796903caa479db8cc0c787269715cddbd9422c6d74faf504a8",
+      "docker-mcp-gateway/Dockerfile": "8e8e38b31ccae8981ba9c326d3bd29a4b28f8e43f531ec705be97317e92f6a3a",
+      "docker-mcp-gateway/compose.yaml": "6acb9b9e152025af597a929108733f8bc5e07e2f7d2deec9c479c33b8e35f2c0",
+      "docker-mcp-gateway/gateway-flags.txt": "4eae3375618b0fd2e6971ec5e221012815a81329bd1b0e9f01fec4ffec3b6f03",
+      "docker-mcp-gateway/spellwarden_gateway_guard.py": "15ab5dafcb0ecfa52ef03a6662ed86f9e9c99d06b5a6ba8b604eec420a02ea02"
+    },
+    "kong:project": {
+      "SPELLWARDEN-README.md": "3a76b28568a6d74f4c02e6aeaf634668f78f529a7175095576ddb1be8155ebab",
+      "kong/spellwarden-3b1e8c2a9d7f4e605a1b2c3d4e5f6071-1.2.yaml": "1cbcafe7e0b21de3c0ea3d9e09bfe5ab0c5637543994d1f4f3464fbb37fb375d"
+    },
+    "toolhive:project": {
+      "SHA256SUMS": "fc8a0d37aaa53483953ec92a1b3aed45567f6dbb8a71fd207eabbaf1d429c8f2",
+      "SPELLWARDEN-README.md": "fa4aafe34d63d5f776d0975d75de3e25f96cc80938d3813ff99aeba8e599bf45",
+      "toolhive/spellwarden-authz.json": "ced04dce8c4f24336db347e94081e67db7486c2d293730fc21e41be72841ba11"
+    },
+    "zuplo:project": {
+      "SHA256SUMS": "38427225c6722c04335b18c7829a634ef53e0e24a4a40c30ecb4b9277cd42dac",
+      "SPELLWARDEN-README.md": "2677ab9d473f5112a4f7b770cacc9784cd5b087bb452e863ded53720146d6633",
+      "zuplo/config/spellwarden-policies.json": "5fce9a3e9f0951d175f185b9f60d1295f1362e4a43a8a3cba85fd8c68178becb",
+      "zuplo/modules/spellwarden-mcp-guard.ts": "2cc314d490c905b81b64e6c81494cd0d7d7e155c51d96a093a2c563b6c1f4bcb",
+      "zuplo/spellwarden-zuplo-check.mjs": "1dd3b22b1a4b2a63faed9bf42babee606182f191452c6c0145d3d70502fa212a"
+    }
+  },
+  "with-org-rules": {
+    "agentcore-policy:project": {
+      "SHA256SUMS": "38e36322e393fa6f0a09f49aea8e5adc532cd90ab5b5d54be37226ebaa062f6c",
+      "SPELLWARDEN-README.md": "ec1e24039172c9ddc5c090272be9a77435a98008b2ea75bc13c17d7a6640933d",
+      "agentcore/allow-everything-else.cedar": "672a1accaf34184e090c24dc930c71f04fcbf97f2531116fe6348fbf6d72b389",
+      "agentcore/spellwarden_agentcore.py": "33e23c175332c6714e2b3f8a7c21956eafa7952c4ab4b4c3ba862978374944bf"
+    },
+    "agentgateway:project": {
+      "SHA256SUMS": "54b45a4fd0b7d2934ca06d0587f88be2a74198ab11b23db7649479c219a0faa3",
+      "SPELLWARDEN-README.md": "82d51445a1a570e85be2c418785ce1606cae9f52794ca09b2508246235e1cd09",
+      "agentgateway/spellwarden-policies.yaml": "ac88c6cd27d14df675c49d0c06f0176d6270771a56fb4f66e1e96f4a17f55c7e"
+    },
+    "claude-code-hooks:managed": {
+      "SHA256SUMS": "71c5bfd1b0b6a242b0d1ac598748422bd3cdcdbfbc3fa2ee3a1358fda8813ee9",
+      "SPELLWARDEN-README.md": "ca918db88a2c30d0ed72b36eb2260e06f094b8c3cf6b3e9857d0ad8b5bb0f095",
+      "managed/linux/managed-settings.json": "a398dd113328d2fd73e093720249bd4ad016eaf34506ef716615ebc7c186e315",
+      "managed/macos/managed-settings.json": "1923a257f9efdfd8a32bf1dbc632914925021a314adfb8f0a1f7b45e7712d716",
+      "managed/spellwarden_guard.py": "9f4513ba8f0d27a29feb37161afad404e7c6a1d2b1d320cdab5968907a5c827d",
+      "managed/windows/managed-settings.json": "2b1f30afdfef2807dc1dfa449b227058a1c9c859fd37a2b92226c944fdefbbc4"
+    },
+    "claude-code-hooks:project": {
+      ".claude/.gitignore": "3ee2f9b2508d6bff98c2c2cf5984780d04dadc74f39ac3b577a955b20e58431f",
+      ".claude/hooks/spellwarden_guard.py": "3c1e17cd7718e92e72643474a74d1499cd3ba1478d7dfaaaa27fa03ff2327172",
+      ".claude/settings.json": "1df69f11b7c3b5e7ee28360cafc108de105336ee36099cf46867f54f56a40862",
+      "SHA256SUMS": "1588bb0ad5f287d746aeda41665d6d13f351bd67ff0c1e3198a8b36fae2d521a",
+      "SPELLWARDEN-README.md": "b9c537044735ee9227dc7c840f4887841f5d1309c4928730ed623a2fae7c6b6c"
+    },
+    "cloudflare-egress:project": {
+      "SHA256SUMS": "9a22fbc3ec893f566682e7ae4c07d9956dcf0dc2533b1c20998a29542d683382",
+      "SPELLWARDEN-README.md": "980b8d7bc333e70c2ae18d87a8a80d757504176f569f9b2ab4709b24f93bd68e",
+      "cloudflare/example-sandbox.ts": "b81bc6ad20c0f626159252e5a420b45d80a5e1914c20b0ee822f403e32a26a43",
+      "cloudflare/spellwarden-egress-decide.ts": "72ffe4e715f730daccec7a81483e7faebf37d337b7315484eba15a5d2f1eef6a",
+      "cloudflare/spellwarden-egress-policy.ts": "26cb9aff3b4c3d04823e06b715c8fe8679882f280b56469128462301ce3dd1d3",
+      "cloudflare/spellwarden-egress.ts": "f7a6b26a0b1ce848680b75d890bb2fcc2c3095b7803a4a0768221446ba8cf437"
+    },
+    "docker-mcp-gateway:project": {
+      "SHA256SUMS": "8a72b190672894521255a1424fd5b902e28628ea722547091f94e4e3da7d933f",
+      "SPELLWARDEN-README.md": "5880149b60068329842493ecd933a299ea751a446ea69dd48a41e1ced606c6a4",
+      "docker-mcp-gateway/Dockerfile": "8e8e38b31ccae8981ba9c326d3bd29a4b28f8e43f531ec705be97317e92f6a3a",
+      "docker-mcp-gateway/compose.yaml": "6acb9b9e152025af597a929108733f8bc5e07e2f7d2deec9c479c33b8e35f2c0",
+      "docker-mcp-gateway/gateway-flags.txt": "4eae3375618b0fd2e6971ec5e221012815a81329bd1b0e9f01fec4ffec3b6f03",
+      "docker-mcp-gateway/spellwarden_gateway_guard.py": "cbbb87366b6d789b7037db57ca1f59792d2c66249a00ed304477839c3e902eb3"
+    },
+    "kong:project": {
+      "SPELLWARDEN-README.md": "5045453bb90929fbd7fa662a65a6777999bae2f2cfb7138ce1b84a00667ee313",
+      "kong/spellwarden-3b1e8c2a9d7f4e605a1b2c3d4e5f6071-1.2.yaml": "ae40856ca31f74ff14aba081a560d2cbe8debd26fa0dd767c5acdb0f1efeb63e"
+    },
+    "toolhive:project": {
+      "SHA256SUMS": "bc0ddc3c4606279f24f7c02e8a35c1402d6d375b4ddaa76c22b26d5393b78052",
+      "SPELLWARDEN-README.md": "2b5c14e138997f325818285515b452a5e9eb90fe1bfa540e1975cf1cbb6b2de0",
+      "toolhive/spellwarden-authz.json": "ced04dce8c4f24336db347e94081e67db7486c2d293730fc21e41be72841ba11"
+    },
+    "zuplo:project": {
+      "SHA256SUMS": "38427225c6722c04335b18c7829a634ef53e0e24a4a40c30ecb4b9277cd42dac",
+      "SPELLWARDEN-README.md": "4000a6cb8b5945998e51ae82cb6cd7e7311aaa74bc4928c5d17eaf9deac84b54",
+      "zuplo/config/spellwarden-policies.json": "97d6dd1a623ead226c9568bdc3bc656df98ef13a677abc7a202d088dcf5f1cf7",
+      "zuplo/modules/spellwarden-mcp-guard.ts": "2cc314d490c905b81b64e6c81494cd0d7d7e155c51d96a093a2c563b6c1f4bcb",
+      "zuplo/spellwarden-zuplo-check.mjs": "1dd3b22b1a4b2a63faed9bf42babee606182f191452c6c0145d3d70502fa212a"
+    }
+  },
+  "with-zuplo-rules": {
+    "agentcore-policy:project": {
+      "SHA256SUMS": "5f1f41c63109e42e1363a78331047530a6bf3822996aac276f707ddff4a7be3c",
+      "SPELLWARDEN-README.md": "a34622ff0281a822a5908c08e6ef9a2fdea4aabe72bcd932b1801d4c473aa0c9",
+      "agentcore/allow-everything-else.cedar": "672a1accaf34184e090c24dc930c71f04fcbf97f2531116fe6348fbf6d72b389",
+      "agentcore/spellwarden_agentcore.py": "b4af19012f1d19b2b6372e4214a7add6e41aec650223f075f60df96920470bde"
+    },
+    "agentgateway:project": {
+      "SHA256SUMS": "890abc5e6b52cdbff200134372cf6c7d25c720b0e8daa5982033b0dffab0e9b9",
+      "SPELLWARDEN-README.md": "ae003f9104be9d85103ffdcab0aa34310845b1f866fdcdda4b63f1d422740df4",
+      "agentgateway/spellwarden-policies.yaml": "d552257c00f9e60bcbc46c4f9a790425b58574d00db5aa36cb01ada729f25203"
+    },
+    "claude-code-hooks:managed": {
+      "SHA256SUMS": "851df8f9ae67e82c0752083d4467c660a0d7e4b34da2be1be3ff2ac0b09b5bdc",
+      "SPELLWARDEN-README.md": "1c3fe9a6ba30384e0e697ec3efef4fcef2377503078d964ca690d2ceee3b8878",
+      "managed/linux/managed-settings.json": "730c95d370b9f8e8fc1be8dea609be7e38ebc2d5a7c753ccd5c70b0cc10ba31b",
+      "managed/macos/managed-settings.json": "6e8b21c358f18b5d7e92aeef7982bbcf06c55c317344e104cf07178a9060619d",
+      "managed/spellwarden_guard.py": "7882fae094b6e964c4432ba117c20319c8f73f7a5b5adc1b111ca50011ab2956",
+      "managed/windows/managed-settings.json": "a4b074bf52e0a6b6626ab091436519fbfe7f09d1bcb192daaa817b2b7dc41b67"
+    },
+    "claude-code-hooks:project": {
+      ".claude/.gitignore": "3ee2f9b2508d6bff98c2c2cf5984780d04dadc74f39ac3b577a955b20e58431f",
+      ".claude/hooks/spellwarden_guard.py": "317e3c0db8d1b43e3cdcf6ff3428d0672f38a424543ab019b4e0b95696338251",
+      ".claude/settings.json": "98beb47ffa2397e639e6b4cdd9b8927609bc9d0a5f970b6ea0c6faeb7bd57c4d",
+      "SHA256SUMS": "422b82f5034b7513fa974deb6d71e9104ca882e68b4fb7eac0391a23e2bbbd82",
+      "SPELLWARDEN-README.md": "2e3bad7a56c3b453653f39facb2c18f56c0df8264b24e9d734b87774522aab4a"
+    },
+    "cloudflare-egress:project": {
+      "SHA256SUMS": "ea79fa8e83c15d3ec63b01284da21dd5ca7ce1279e526605e7ab60d34851e556",
+      "SPELLWARDEN-README.md": "8c77492b3ee9585eb8ad7b03282444e03f2a3d33ca8805741ef55f60bec02edf",
+      "cloudflare/example-sandbox.ts": "b81bc6ad20c0f626159252e5a420b45d80a5e1914c20b0ee822f403e32a26a43",
+      "cloudflare/spellwarden-egress-decide.ts": "72ffe4e715f730daccec7a81483e7faebf37d337b7315484eba15a5d2f1eef6a",
+      "cloudflare/spellwarden-egress-policy.ts": "f5c0e59fcf997e6538ac432460b068d57719d66679bb81b48cce2a25fafdae3e",
+      "cloudflare/spellwarden-egress.ts": "f7a6b26a0b1ce848680b75d890bb2fcc2c3095b7803a4a0768221446ba8cf437"
+    },
+    "docker-mcp-gateway:project": {
+      "SHA256SUMS": "7f400a6bfa89c016acf9fb863fa4922c63446de4c389bff0a9c4100bfdf2a7b8",
+      "SPELLWARDEN-README.md": "b982bbff9382284ab8f7abe7f0a7ecd046caa0544060e0507ea10a420e44d0f1",
+      "docker-mcp-gateway/Dockerfile": "8e8e38b31ccae8981ba9c326d3bd29a4b28f8e43f531ec705be97317e92f6a3a",
+      "docker-mcp-gateway/compose.yaml": "6acb9b9e152025af597a929108733f8bc5e07e2f7d2deec9c479c33b8e35f2c0",
+      "docker-mcp-gateway/gateway-flags.txt": "4eae3375618b0fd2e6971ec5e221012815a81329bd1b0e9f01fec4ffec3b6f03",
+      "docker-mcp-gateway/spellwarden_gateway_guard.py": "cf2b634fa21de5731d8423e4bd8fd7252711410b911ea90b7ca4f0133b20e619"
+    },
+    "kong:project": {
+      "SPELLWARDEN-README.md": "ad54854697d96f658c76e03c98da3c12cafe15c703e60de8b4773b11768e77de",
+      "kong/spellwarden-7c2d4e6f8a0b1c3d5e7f9a0b2c4d6e80-2.0.yaml": "11417649a3aeb8a5b855c1a89df17fad9ddf0c374bd2d9264a14269a1db14456"
+    },
+    "toolhive:project": {
+      "SHA256SUMS": "a09b9dd4b67f203b7f422196c7a92ea299394342cd574144b268c57744d04ce3",
+      "SPELLWARDEN-README.md": "d6cd61873804bfa51e826f349751d235b575b89ab59200b5ff8a736a68b7137e",
+      "toolhive/spellwarden-authz.json": "ced04dce8c4f24336db347e94081e67db7486c2d293730fc21e41be72841ba11"
+    },
+    "zuplo:project": {
+      "SHA256SUMS": "38427225c6722c04335b18c7829a634ef53e0e24a4a40c30ecb4b9277cd42dac",
+      "SPELLWARDEN-README.md": "0ded16e1984756bf1c419cbdf7579048d9506e139aa0e9e8c6e62cbd9bbab9a0",
+      "zuplo/config/spellwarden-policies.json": "c488f55a8096d481d7f4aeb30d6ef8acf55650511b70760b28271f9a5615dc57",
+      "zuplo/modules/spellwarden-mcp-guard.ts": "2cc314d490c905b81b64e6c81494cd0d7d7e155c51d96a093a2c563b6c1f4bcb",
+      "zuplo/spellwarden-zuplo-check.mjs": "1dd3b22b1a4b2a63faed9bf42babee606182f191452c6c0145d3d70502fa212a"
+    }
+  }
+}

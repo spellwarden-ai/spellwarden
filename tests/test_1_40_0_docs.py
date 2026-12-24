@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
+
 ROOT = Path(__file__).resolve().parents[1]
 CHANGELOG = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
 README = (ROOT / "README.md").read_text(encoding="utf-8")
@@ -19,7 +20,8 @@ ENTRY = CHANGELOG[CHANGELOG.index("## 1.40.0 (2026-12-20)"):CHANGELOG.index("## 
 
 
 def test_the_changelog_has_the_1_40_0_section_first_and_says_what_changed():
-    assert CHANGELOG.startswith("# Changelog\n\n## 1.46.0 (2026-12-23)\n")  # 1.46.0, 1.45.1, 1.45.0, 1.44.0, 1.43.1, 1.43.0, 1.42.0 and 1.41.0 sit above it
+    assert CHANGELOG.startswith("# Changelog\n\n## 1.47.0 (2026-12-25)\n")  # 1.47.0, 1.46.0, 1.45.1, 1.45.0, 1.44.0, 1.43.1, 1.43.0, 1.42.0 and 1.41.0 sit above it
+    assert re.findall(r"^## (\S+) \(", CHANGELOG, re.M)[:3] == ["1.47.0", "1.46.0", "1.45.1"]
     entry = flat(ENTRY)
     for needle in ("rules version is 2026.12.19", "`text/event-stream`", "In any other stream the entries of every reading are judged",
                    "A server that leaves the stream open after its answer is such a case",

@@ -7,7 +7,7 @@ import pytest
 from otel_support import build_request, json_bytes, matches, reference_protobuf, vectors
 from spellwarden_scan.otel import decode, normalise
 
-FILES = ("dialects.json", "fields.json", "identifiers.json", "content.json")
+FILES = ("dialects.json", "fields.json", "identifiers.json", "content.json", "a2a.json")
 CASES = [(name, vector) for name in FILES for vector in vectors(name)]
 
 

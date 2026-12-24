@@ -12,6 +12,7 @@ from collections import Counter
 from collections.abc import Sequence
 from typing import Any
 
+from spellwarden_scan._parse_guard import TOO_MANY, marks_line
 from spellwarden_scan.codeservers import _entries as E
 from spellwarden_scan.codeservers import _values
 from spellwarden_scan.codeservers._values import COMPUTED, MAX_INT_BITS, Arr, EnvText, Obj, SourceTexts, number
@@ -780,10 +781,12 @@ def read_python(path: str, content: bytes, text: str, lines: Sequence[int] | Non
                 deadline: Deadline | None = None) -> E.SourceRead:
     """The declarations of one Python module. `text` is its source (for a notebook, the joined code cells), `lines` maps each
     line of `text` to the file's line (None: the same line). A source that does not parse, or a tree too deep for the reader, is
-    the error `syntax` or `too_deep` (spec 6.2)."""
+    the error `syntax` or `too_deep` (spec 6.2); one that is not handed to the parser (`_parse_guard`) is `syntax` too."""
     line_of = (lambda line: lines[line - 1] if 0 < line <= len(lines) else line) if lines is not None else (lambda line: line)
     try:
         _check(deadline)
+        if (marked := marks_line(text)) is not None:
+            return E.refused("syntax", line_of(marked), f"{TOO_MANY}, too many for a name")
         with warnings.catch_warnings():
             # The parser warns about an invalid escape and prints the raw source line; the reader reports a read, not the file.
             warnings.simplefilter("ignore")

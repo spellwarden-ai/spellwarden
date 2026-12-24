@@ -1,6 +1,7 @@
-"""1.45.0: the notice `archive_not_read` (an archive of a format the scanner does not open) in the reports. The Markdown report,
-which lists no other notice, names it under "Not judged:" between the errors and the findings in tests; the SARIF, Code Quality
-and CycloneDX reports do not change with it; the JSON and HTML reports show it as they show every notice."""
+"""1.45.0: the notice `archive_not_read` (an archive of a format the scanner does not open) in the reports. The Markdown report
+names it under "Not judged:", between the errors and the findings in tests, a list it shares with `probe_not_judged` and
+`a2a_card_not_checked`; the SARIF, Code Quality and CycloneDX reports do not change with it; the JSON and HTML reports show it as they
+show every notice."""
 from __future__ import annotations
 
 import json
@@ -15,6 +16,7 @@ from test_html_report import make, report_of
 from verify_support import hosted, key_file, scan_statement, skill_files, statuses, verify, write_signed
 
 from spellwarden_cli.output import FORMATS, json_out
+from spellwarden_cli.output.markdown import NOT_JUDGED
 from spellwarden_cli.report import NOTICE_CODES, Notice, mark_in_tests
 
 GZIP = b"\x1f\x8b\x08\x00" + bytes(12)
@@ -62,7 +64,7 @@ def test_a_markdown_report_without_the_notice_has_no_such_list():
 
 
 def test_no_other_notice_brings_the_list():
-    others = [Notice(code, "skills/deploy", "said") for code in sorted(set(NOTICE_CODES) - {"archive_not_read"})]
+    others = [Notice(code, "skills/deploy", "said") for code in sorted(set(NOTICE_CODES) - set(NOT_JUDGED))]
     assert HEADING not in markdown(others)
 
 

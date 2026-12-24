@@ -86,6 +86,26 @@
       "first_released": "1.4.0",
       "title": "Agent card member spelled two ways"
     },
+    "SW-A2A-020": {
+      "first_released": "1.47.0",
+      "title": "Repository calls an agent the delegation policy does not allow"
+    },
+    "SW-A2A-021": {
+      "first_released": "1.47.0",
+      "title": "Agent offers skills the delegation policy does not allow to be delegated to it"
+    },
+    "SW-A2A-022": {
+      "first_released": "1.47.0",
+      "title": "Agent accepts a caller identity the delegation policy does not accept"
+    },
+    "SW-A2A-023": {
+      "first_released": "1.47.0",
+      "title": "Agent card not signed by the key the delegation policy names"
+    },
+    "SW-A2A-024": {
+      "first_released": "1.47.0",
+      "title": "Agent card changed since it was approved"
+    },
     "SW-ADV-001": {
       "first_released": "1.37.0",
       "title": "Matches a Spellwarden advisory"
@@ -213,6 +233,10 @@
     "SW-REG-003": {
       "first_released": "1.2.0",
       "title": "Agent content the private registry cannot judge"
+    },
+    "SW-REG-004": {
+      "first_released": "1.47.0",
+      "title": "A2A agent not admitted in the organisation's private registry"
     },
     "SW-SKL-001": {
       "first_released": "1.0.0",

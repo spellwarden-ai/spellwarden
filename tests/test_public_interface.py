@@ -1,6 +1,8 @@
 """Spec 5.8 and invariant 2: 1.1.0 adds exactly these names to the package and removes or renames none of 1.0.0's."""
 from __future__ import annotations
 
+from dataclasses import fields
+
 import spellwarden_scan
 from spellwarden_scan import exports
 
@@ -49,6 +51,8 @@ NAMES_1_41_0 = ("Coverage", "EgressSnapshot", "coverage_items", "egress_origin")
 NAMES_1_43_0 = ("AdmissionFacts", "ItemFacts", "ScanFacts", "TooManySubjects", "admission_statement", "canonical_chunks",
                 "check_statement", "new_statement_id", "pae", "scan_predicate_type", "scan_statement", "statement_bytes",
                 "BundleError", "SigBundle", "dsse_envelope", "key_bundle", "parse_bundle")
+# the marker of a probe whose judging a deadline stopped
+NAMES_PROBE_DEADLINE = ("NotJudged",)
 # O3 spec 5.4: the names that live in a submodule of the engine, which the package imports so that they are reachable.
 IDENTITY_NAMES = (
     "package_files", "PackageFiles", "package_sha256", "nested_skill_roots", "is_skill_file", "fold_skill_name",
@@ -56,6 +60,8 @@ IDENTITY_NAMES = (
     "parse_command_identity", "format_command_identity", "ParsedCommandIdentity", "LAUNCH_OVERRIDE_ENV", "QUIET_FLAGS",
     "server_identity_preimage", "command_identity_bytes", "plugin_identity_digest", "package_preimage",
     "LAUNCHER_FAMILY", "resolver_files", "canonical_repo_url", "plugin_identity", "marketplace_identity", "SKIP_DIRS",
+    # 1.47.0: the address an agent's card is read at, and the identity of the agent
+    "resolved_card_url", "agent_identity",
 )
 # Phase 3 batch 2a spec 7.2: the public module `spellwarden_scan.cyclonedx` (1.14.0); `__all__` of the package is unchanged.
 CYCLONEDX_NAMES = ("SPEC_VERSION", "SCHEMA_URL", "PROPERTY_PREFIX", "SEVERITY", "ANALYSIS", "document", "component", "service",
@@ -73,7 +79,8 @@ def test_1_1_0_adds_exactly_the_names_of_spec_5_8():
         assert name in spellwarden_scan.__all__ and hasattr(spellwarden_scan, name), name
     assert sorted(spellwarden_scan.__all__) == sorted(NAMES_1_0_0 + NAMES_1_1_0 + NAMES_1_2_0 + NAMES_1_3_0 + NAMES_1_13_0
                                                       + NAMES_1_23_0 + NAMES_1_24_0 + NAMES_1_27_0 + NAMES_1_31_0
-                                                      + NAMES_1_32_0 + NAMES_1_34_0 + NAMES_1_41_0 + NAMES_1_43_0)
+                                                      + NAMES_1_32_0 + NAMES_1_34_0 + NAMES_1_41_0 + NAMES_1_43_0
+                                                      + NAMES_PROBE_DEADLINE)
     assert len(spellwarden_scan.__all__) == len(set(spellwarden_scan.__all__))
 
 
@@ -144,8 +151,9 @@ def test_1_7_0_adds_the_otel_subpackage_and_pins_its_limits():
         pass
     else:  # pragma: no cover
         raise AssertionError("DEFAULT_LIMITS must be frozen")
-    assert otel.DIALECTS == ("claude_code", "claude_platform", "openinference", "genai_legacy", "genai", "mcp")
-    assert otel.RECORD_KINDS == ("agent", "model", "tool", "mcp", "decision", "connection", "skill", "content", "other")
+    # 1.47.0 added `a2a`, `kong_a2a` and `delegation` (agent-to-agent calls).
+    assert otel.DIALECTS == ("claude_code", "claude_platform", "a2a", "kong_a2a", "openinference", "genai_legacy", "genai", "mcp")
+    assert otel.RECORD_KINDS == ("agent", "model", "tool", "mcp", "decision", "connection", "skill", "delegation", "content", "other")
     assert otel.CONTENT_KINDS == ("system", "input", "output", "tool_arguments", "tool_result", "prompt", "response")
 
 
@@ -172,6 +180,23 @@ def test_1_15_0_adds_the_toolhash_module_and_no_package_name():
     for name in TOOLHASH_NAMES:
         assert hasattr(toolhash, name) and name in toolhash.__all__, name
     assert "toolhash" not in spellwarden_scan.__all__
+
+
+# The public module `spellwarden_scan.a2a_cardhash` (1.47.0); `__all__` of the package is unchanged.
+CARDHASH_NAMES = ("PART_KINDS", "CardParts", "CardDiff", "card_parts", "card_diff", "skill_ids")
+
+
+def test_1_47_0_adds_the_a2a_cardhash_module_and_no_package_name():
+    from spellwarden_scan import a2a_cardhash
+
+    assert spellwarden_scan.a2a_cardhash is a2a_cardhash
+    assert sorted(a2a_cardhash.__all__) == sorted(CARDHASH_NAMES)
+    for name in CARDHASH_NAMES:
+        assert hasattr(a2a_cardhash, name), name
+    for name in ("a2a_cardhash", *CARDHASH_NAMES):
+        assert name not in spellwarden_scan.__all__, name
+    assert [field.name for field in fields(a2a_cardhash.CardParts)] == ["digest", "parts"]
+    assert [field.name for field in fields(a2a_cardhash.CardDiff)] == ["changed", "added", "removed", "not_judged"]
 
 
 # Phase 4 batch B spec 11.4: the public module `spellwarden_scan.lint` (1.17.0), which the hosted product imports, and the two
@@ -274,3 +299,43 @@ def test_1_43_0_adds_the_statements_of_signed_attestations():
         assert name in spellwarden_scan.__all__ and hasattr(spellwarden_scan, name), name
     assert spellwarden_scan.scan_statement is attestation.scan_statement
     assert spellwarden_scan.canonical_chunks is canonical.canonical_chunks
+
+
+def test_the_marker_of_a_stopped_probe_is_exported_and_the_engine_s_own_clock_classes_are_not():
+    from spellwarden_scan import deadline, model
+
+    for name in NAMES_PROBE_DEADLINE:
+        assert name in spellwarden_scan.__all__ and hasattr(spellwarden_scan, name), name
+    assert spellwarden_scan.NotJudged is model.NotJudged
+    for name in ("StopCheck", "Clocked"):
+        assert hasattr(deadline, name) and name not in spellwarden_scan.__all__, name
+
+
+# the names of `spellwarden_scan.packs` for a pack document with a delegation policy; `__all__` of the package is unchanged
+DELEGATION_NAMES = ("DELEGATION_SINCE", "IDENTITY_KINDS", "REPO_IDENTITY_RE", "SCHEMA1_IDS", "ChainResult", "DelegationPolicy", "PolicyAgent",
+                    "delegation_chain", "validate_delegation")
+
+
+def test_1_47_0_adds_the_delegation_policy_to_the_packs_module_and_no_package_name():
+    import inspect
+
+    from spellwarden_scan import packs
+
+    for name in DELEGATION_NAMES:
+        assert hasattr(packs, name) and name in packs.__all__, name
+        assert name not in spellwarden_scan.__all__, name
+    assert len(packs.__all__) == len(set(packs.__all__))
+    assert list(packs.PackDocument.__dataclass_fields__)[-2:] == ["schema", "delegation"]
+    assert packs.PackDocument("baseline", "x", "1.0", "", "1.0.0", "x", (), ()).to_dict()["schema"] == 1  # a caller of before
+    assert list(packs.DelegationPolicy.__dataclass_fields__) == ["max_chain", "accept_identities", "agents"]
+    assert list(packs.PolicyAgent.__dataclass_fields__) == [
+        "id", "name", "card_url", "endpoint", "signing_key", "callers", "skills", "runtime_service", "repository"]
+    assert list(packs.ChainResult.__dataclass_fields__) == ["longest", "path", "loop"]
+    assert inspect.signature(packs.make_pack_document).parameters["delegation"].default is None
+
+
+def test_1_47_0_keeps_the_pack_error_where_it_was():
+    from spellwarden_scan import packs
+
+    assert spellwarden_scan.PackError is packs.PackError
+    assert packs.PACK_ERROR_CODES == ("bad_schema", "bad_pack", "bad_rules", "bad_org_rule", "too_many_org_rules", "bad_delegation")

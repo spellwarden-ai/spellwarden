@@ -1,4 +1,4 @@
-"""O3 spec 5.2, 5.3, 7 and claim E2: the registry area holds three gate rules that no engine entry point evaluates,
+"""O3 spec 5.2, 5.3, 7 and claim E2: the registry area holds the gate rules, which no engine entry point evaluates,
 the rule-id grammar names SW-REG, SW-A2A and SW-ORG, and the current release carries its versions."""
 from __future__ import annotations
 
@@ -18,11 +18,12 @@ from spellwarden_scan.rules import AREAS, RULE_ID_RE, make_rule
 from spellwarden_scan.rules import registry
 
 BASELINE = RuleSet.baseline()
-REG_IDS = ("SW-REG-001", "SW-REG-002", "SW-REG-003")
+REG_IDS = ("SW-REG-001", "SW-REG-002", "SW-REG-003", "SW-REG-004")
 
 
-def test_baseline_has_75_rules_three_in_area_registry_severity_high():
-    assert len(BASELINE) == 75
+def test_the_baseline_has_81_rules_and_the_registry_ones_are_high():
+    assert len(BASELINE) == 81
+    assert [len(BASELINE.by_area(area)) for area in AREAS] == [24, 13, 13, 4, 24, 2, 1]
     rules = BASELINE.by_area("registry")
     assert tuple(rule.id for rule in rules) == REG_IDS
     assert {rule.severity_default for rule in rules} == {"high"}
@@ -36,7 +37,9 @@ def test_registry_rules_have_the_spec_titles_and_tags():
         "SW-REG-001": ("Skill package not admitted in the organisation's private registry", ("ASI04",), ("SR-3",)),
         "SW-REG-002": ("MCP server not admitted in the organisation's private registry", ("MCP09",), ("SR-3",)),
         "SW-REG-003": ("Agent content the private registry cannot judge", ("ASI04",), ("SR-3",)),
+        "SW-REG-004": ("A2A agent not admitted in the organisation's private registry", ("ASI07", "ASI04"), ("SR-3",)),
     }
+    assert {(rule.atlas, rule.owasp_ast) for rule in registry.RULES} == {(("AML.T0010.005",), ("AST09",))}
 
 
 def test_registry_rules_detect_nothing():
@@ -74,7 +77,7 @@ def test_make_rule_still_refuses_sw_org():
 
 
 def test_versions_are_1_35_0_and_2026_12_9():
-    assert (__version__, RULES_VERSION) == ("1.46.0", "2026.12.23")
+    assert (__version__, RULES_VERSION) == ("1.47.0", "2026.12.24")
     pyproject = Path(__file__).resolve().parents[1] / "pyproject.toml"
     assert tomllib.loads(pyproject.read_text(encoding="utf-8"))["project"]["version"] == __version__
 

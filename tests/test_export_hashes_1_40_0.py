@@ -6,8 +6,8 @@ recorded with the exports of 1.40.0, before the new targets existed:
     uv run --locked python tests/test_export_hashes_1_40_0.py record      (only on a tree whose six exports are those of 1.40.0)
 
 The six exports now say, for SW-EG-005, that the Cloudflare sandbox egress export enforces it, where 1.40.0 said a sandbox egress
-proxy was not in the version; `tests/export_restore.py` puts the old sentence back (and writes `SHA256SUMS` again from the files so
-restored) before the files are hashed, so every other byte counts. The Zuplo export writes the engine version and the rules
+proxy was not in the version; `tests/export_restore.py` puts the old sentence back, and the one change of 1.47.0 to the guard of the Docker MCP Gateway
+export (and writes `SHA256SUMS` again from the files so restored), before the files are hashed, so every other byte counts. The Zuplo export writes the engine version and the rules
 version into its files, and two digests of them; those are written as placeholders before hashing, as in
 tests/test_export_hashes_1_31_0.py. A fixture pack added after 1.40.0 is not in the file and is not checked here."""
 from __future__ import annotations
@@ -19,7 +19,7 @@ import sys
 from pathlib import Path
 
 import pytest
-from export_restore import restored
+from export_restore import restored, with_the_older_guard
 
 from spellwarden_scan import RULES_VERSION, __version__
 from spellwarden_scan.exports import build
@@ -50,8 +50,7 @@ def hashes_of(name: str, *, restore: bool = True) -> dict[str, dict[str, str]]:
     result: dict[str, dict[str, str]] = {}
     for target, mode in VARIANTS:
         files = build(doc, target, built_at=BUILT, mode=mode)
-        if restore:
-            files = restored(files)
+        files = restored(files) if restore else with_the_older_guard(files)
         result[f"{target}:{mode}"] = {path: hashlib.sha256(normalised(target, path, content)).hexdigest()
                                       for path, content in sorted(files.items())}
     return result

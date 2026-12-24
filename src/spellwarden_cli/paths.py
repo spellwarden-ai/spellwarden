@@ -4,6 +4,7 @@ component at a time without following a symbolic link anywhere, and returns
 the bytes and the mode of the handle it actually read."""
 from __future__ import annotations
 
+import errno
 import os
 import stat
 import sys
@@ -134,12 +135,28 @@ def _open_walk(root: str, relative: str) -> int:
         os.close(dir_fd)
 
 
+def _say_what_is_there(base: str, relative: str, exc: OSError) -> None:
+    """1.47.0: Windows says "no such file" of a link that leads nowhere and of a path below a file, which would make either an
+    absent file. Raise what `_open_walk` raises for them; return when the path is really absent."""
+    path, parts = base, relative.split("/")
+    for index, part in enumerate(parts):
+        path = os.path.join(path, part)
+        if os.path.islink(path):
+            raise UnsafePath(f"{relative}: symlink") from exc
+        if index < len(parts) - 1 and os.path.isfile(path):
+            raise NotADirectoryError(errno.ENOTDIR, os.strerror(errno.ENOTDIR), relative) from exc
+
+
 def _open_checked(root: str, relative: str) -> int:
     """Windows (no `dir_fd`): open, then require that the real path of what was opened is the expected path
     and that the handle and that path are one file; a link anywhere makes the real path differ."""
     base = os.path.realpath(root)
     expected = os.path.join(base, *relative.split("/"))
-    fd = os.open(expected, os.O_RDONLY | _BINARY)
+    try:
+        fd = os.open(expected, os.O_RDONLY | _BINARY)
+    except OSError as exc:
+        _say_what_is_there(base, relative, exc)
+        raise
     try:
         actual = os.path.realpath(expected)
         if os.path.normcase(actual) != os.path.normcase(expected):

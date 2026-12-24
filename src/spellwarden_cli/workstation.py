@@ -38,6 +38,7 @@ from datetime import UTC, datetime
 from urllib.parse import urlsplit
 
 from spellwarden_scan import RULES_VERSION, RuleSet, __version__
+from spellwarden_scan._unicode import normal_form
 
 from spellwarden_cli import api, clients
 from spellwarden_cli.report import LockState, Notice, Report, of_advisory_check
@@ -81,7 +82,7 @@ def _platform() -> str:
 def clean(text: str) -> str:
     """The server's cleaning rule (6.3), applied before sending: NFC, control and format (zero-width) characters removed,
     surrounding space removed, cut to 64 characters."""
-    normal = unicodedata.normalize("NFC", text)
+    normal = normal_form("NFC", text)
     kept = "".join(char for char in normal if unicodedata.category(char) not in ("Cc", "Cf"))
     return kept.strip()[:LABEL_MAX]
 

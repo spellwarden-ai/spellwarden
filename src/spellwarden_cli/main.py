@@ -162,10 +162,12 @@ def _add_scan(commands) -> None:
                       help="follow a linked directory in an instruction folder and judge its files under the link's path, and "
                            "read an instruction file that is a link to a link (off by default; give lock and baseline the same "
                            "argument)")
-    # 1.24.0 (speed and deadline spec 10.1): a limit on the engine's reading of skills and instruction files; there is no
+    # 1.24.0 (speed and deadline spec 10.1): a limit on the engine's reading of skills and instruction files, and on the
+    # judging of what a probed server sent, where reaching it is a notice and not exit 2; there is no
     # environment variable and no settings key for it, so a file in the repository cannot raise or remove it
     scan.add_argument("--time-limit", type=_positive_seconds, metavar="SECONDS", default=None,
-                      help="stop reading skills and instruction files after SECONDS and end the scan incomplete (exit 2); "
+                      help="stop reading skills and instruction files after SECONDS and end the scan incomplete (exit 2); with "
+                           "--probe a server is also judged only for what is left, and one judged in part is a notice; "
                            "default: no limit")
     # 1.17.0 (Phase 4 batch B spec 11.3): the model-assisted analyzer, off by default; the key comes from
     # SPELLWARDEN_MODEL_KEY only, never a flag
@@ -303,8 +305,8 @@ def _scan_report(args: argparse.Namespace, context, credentials: Credentials,
     except SettingsError as exc:
         if staged is not None:  # 1.19.0: the index's git process ends here, not when the object is collected
             staged.close()
-        return _error_report(fail_on, as_of, "settings_invalid", args.config or ".spellwarden/config.yml", str(exc),
-                             source.notices), False
+        at = exc.path or args.config or ".spellwarden/config.yml"  # 1.47.0: the base revision's file, when that is at fault
+        return _error_report(fail_on, as_of, "settings_invalid", at, str(exc), source.notices), False
     connected_mode = bool(credentials.org) or credentials.key is not None or settings.connected.required
     if staged is not None and settings.connected.required and context is not None and context.provider is not None:
         # 1.19.0: in CI a scan without --staged would connect for `required`; a staged scan says that it did not (a notice)

@@ -13,6 +13,7 @@ from conftest import (CHECK_PATH, EXCHANGE_PATH, HEAD, KEY_PATH, POLICY_PATH, SC
                       connected_gitlab, credential, git, orgs_answer, policy_answer, scan_json, session_answer, write_tree)
 
 from spellwarden_scan import __version__
+from spellwarden_scan.rules.a2a import DELEGATION_VALUES
 from spellwarden_cli import connected
 from spellwarden_cli.output import markdown, text
 from spellwarden_cli.report import Notice
@@ -327,24 +328,25 @@ def test_reductions_and_their_record():
     assert report["connected"]["upload"] is None and len(report["findings"]) == 600       # the input is not changed
 
 
-def agent_dict(index: int) -> dict:
-    """An agent as `AgentReport.to_dict` writes it."""
+def agent_dict(index: int, **more) -> dict:
+    """An agent as `AgentReport.to_dict` writes it; `delegation` is there only in a run with a delegation policy."""
     return {"item": f"a2a-card:agents/a{index:03d}/.well-known/agent-card.json", "source": "repository", "path_form": "well_known",
             "status": "checked", "skip_reason": None, "fail_reason": None, "fetch": None, "card_format": "1.0",
             "protocol_versions": ["1.0"], "migration_status": "ready", "signature_status": "verified",
             "signatures": [{"index": 0, "alg": "ES256", "kid": "k", "jku": None, "key_source": "keys_file", "outcome": "verified",
                             "payload_form": "as_served", "unsigned_members": [], "detail": None}],
-            "truncated": 0, "counts_toward_exit": True, "checklist": [{"order": 13, "key": "rescan", "text": "Re-run the Spellwarden scan"}]}
+            "truncated": 0, "counts_toward_exit": True, "checklist": [{"order": 13, "key": "rescan", "text": "Re-run the Spellwarden scan"}],
+            **more}
 
 
-def test_o4_the_upload_carries_the_agents_reduced_to_nine_fields_capped_at_200_and_recorded():
+def test_o4_the_upload_carries_the_agents_reduced_to_ten_fields_capped_at_200_and_recorded():
     report = report_dict(agents=[agent_dict(n) for n in range(250)])
     body, dropped, cut = connected.reduce_report(report, LIMITS)
     assert dropped == 0 and cut == ["agents"] and body["upload_truncated_fields"] == ["agents"]
     assert len(body["agents"]) == 200
     assert set(body["agents"][0]) == set(connected.AGENT_FIELDS) == {
         "item", "source", "status", "skip_reason", "fail_reason", "card_format", "protocol_versions", "migration_status",
-        "signature_status"}
+        "signature_status", "delegation"}
     assert "signatures" not in json.dumps(body["agents"]) and "checklist" not in json.dumps(body["agents"])
     assert len(report["agents"]) == 250 and "checklist" in report["agents"][0]  # the input is not changed
     small, _, small_cut = connected.reduce_report(report_dict(agents=[agent_dict(1)]), LIMITS)
@@ -361,16 +363,51 @@ def test_o4_the_rule_id_row_accepts_an_a2a_finding():
 
 
 def test_o4_the_agents_rows_of_the_field_table_accept_what_the_scanner_produces():
-    body = {"schema": 1, "run": {}, "report": {"agents": [{key: agent_dict(1)[key] for key in connected.AGENT_FIELDS}] * 200,
+    body = {"schema": 1, "run": {}, "report": {"agents": [{key: agent_dict(1).get(key) for key in connected.AGENT_FIELDS}] * 200,
                                                "upload_truncated_fields": ["findings", "items", "probes", "agents", "notices", "errors"]}}
     assert [problem for problem in validate_fields(body) if "agents" in problem or "upload_truncated_fields" in problem] == []
     longest = {**agent_dict(1), "item": "a2a-agent:https://a.example.com/" + "p" * (1000 - len("https://a.example.com/"))}
     assert len(longest["item"]) <= 1024
-    body["report"]["agents"] = [{key: longest[key] for key in connected.AGENT_FIELDS}]
+    body["report"]["agents"] = [{key: longest.get(key) for key in connected.AGENT_FIELDS}]
     assert [problem for problem in validate_fields(body) if "agents" in problem] == []
     body["report"]["agents"] = [{"item": "x", "source": "elsewhere", "status": "checked"}] * 201
     problems = validate_fields(body)
     assert "report.agents: over 200" in problems and any("source: 'elsewhere' not in the enumeration" in p for p in problems)
+
+
+def by_the_organisations_policy(**more) -> dict:
+    """`report_dict` of a run whose pack holds a delegation policy, as `connected.report_block` says it."""
+    base = report_dict(**more)
+    return {**base, "connected": {**base["connected"], "policy": {"delegation": True}}}
+
+
+def test_an_uploaded_agent_carries_what_the_organisations_policy_says_and_null_without_one():
+    agents = [agent_dict(n, delegation=value) for n, value in enumerate(DELEGATION_VALUES)] + [agent_dict(99)]
+    report = by_the_organisations_policy(agents=agents)
+    body, _, _ = connected.reduce_report(report, LIMITS)
+    assert [entry["delegation"] for entry in body["agents"]] == [*DELEGATION_VALUES, None]
+    assert "delegation" not in report["agents"][-1]  # the report itself says nothing without a policy
+    # the same values, given by the repository's own policy: the organisation would read them as what its policy says
+    body, _, _ = connected.reduce_report(report_dict(agents=agents), LIMITS)
+    assert [entry["delegation"] for entry in body["agents"]] == [None] * len(agents)
+    assert [entry.get("delegation") for entry in agents] == [*DELEGATION_VALUES, None]  # the input is not changed
+
+
+def test_the_delegation_row_of_the_field_table_accepts_each_value_and_refuses_another():
+    row = next(entry for entry in fields_table() if entry["path"] == "report.agents[].delegation")
+    assert list(row.items()) == [("path", "report.agents[].delegation"), ("type", "string|null"), ("max", 24),
+                                 ("enum", list(DELEGATION_VALUES))]
+
+    def problems(value: object) -> list[str]:
+        report, _, _ = connected.reduce_report(by_the_organisations_policy(agents=[agent_dict(1, delegation=value)]), LIMITS)
+        body = {"schema": 1, "run": {}, "report": {"agents": report["agents"]}}
+        assert not any(path.startswith("report.agents") for path in unlisted_fields(body))
+        return [problem for problem in validate_fields(body) if problem.startswith("report.agents")]
+
+    for value in (*DELEGATION_VALUES, None):
+        assert problems(value) == [], value
+    assert problems("permitted") == ["report.agents[].delegation: 'permitted' not in the enumeration"]
+    assert problems(True) == ["report.agents[].delegation: boolean is not string|null"]
 
 
 def test_suppressed_findings_travel_with_their_baseline_and_an_untouched_report_records_no_cut():

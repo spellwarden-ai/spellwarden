@@ -19,6 +19,7 @@ from spellwarden_scan.identity import (
     SKIP_DIRS,
     CommandIdentity,
     ParsedCommandIdentity,
+    agent_identity,
     canonical_repo_url,
     command_identity,
     fold_skill_name,
@@ -35,6 +36,7 @@ from spellwarden_scan.identity import (
     parse_command_identity,
     plugin_identity,
     request_link_url,
+    resolved_card_url,
     resolver_files,
     server_identity,
 )
@@ -233,6 +235,68 @@ def test_normalise_url_refuses_what_the_splitter_refuses():
     assert normalise_url("not a url") is None and normalise_url("") is None
     assert normalise_url("/relative/path") is None and normalise_url("x.example.com/mcp") is None
     assert normalise_url("https:///mcp") is None and normalise_url("https://x.example.com:65536/") is None
+
+
+def test_the_card_address_vectors():
+    """`resolved` rows are an agent's address and the address its card is read at. `spellings` rows are an address a policy names,
+    another way of writing one, and whether both are the same agent: a spelling may lose the match, never gain one."""
+    vectors = json.loads((VECTORS / "card_address.json").read_text(encoding="utf-8"))
+    assert sorted(vectors) == ["resolved", "spellings"]
+    for row in vectors["resolved"]:
+        assert resolved_card_url(row["listed"]) == row["resolved"], row
+    for row in vectors["spellings"]:
+        assert agent_identity(row["policy"]) is not None, row
+        assert (agent_identity(row["listed"]) == agent_identity(row["policy"])) is row["same"], row
+    assert agent_identity("https://agents.example.com:99999/") is None  # not the same as any agent, itself included
+
+
+def test_text_that_is_no_absolute_url_has_no_card_address_of_its_own():
+    for text in ("", "/", "agents.example.com/", "/agents/billing/", "agents/?next=https://a.example.com/"):
+        assert resolved_card_url(text) == text and agent_identity(text) is None, text
+
+
+def test_agent_identity_is_the_server_identity_of_the_resolved_address():
+    import hashlib
+
+    for url in ("https://a.example.com", "https://a.example.com/agents/billing/?x=1", "https://a.example.com/c.json?b=2&a=1"):
+        assert agent_identity(url) == server_identity(resolved_card_url(url)), url
+    assert agent_identity("https://A.example.com:443") == hashlib.sha256(
+        b"https://a.example.com/.well-known/agent-card.json").hexdigest()
+    assert agent_identity("https://${HOST}/") is None
+
+
+# The rows of `agent_identity.json` by the address whose SHA-256 their identity is, written out by hand: the hashes of the file
+# come from the function under test, these do not. None: no identity.
+_AGENTS = "https://agents.example.com"
+AGENTS_BY_ADDRESS = {
+    f"{_AGENTS}/.well-known/agent-card.json": [
+        _AGENTS, f"{_AGENTS}/", f"{_AGENTS}:443", f"{_AGENTS}:443/", "HTTPS://AGENTS.Example.COM/", f"{_AGENTS}/?tenant=a#top"],
+    f"{_AGENTS}/agents/billing/.well-known/agent-card.json": [
+        f"{_AGENTS}/agents/billing/", f"{_AGENTS}/agents/billing/?tenant=a#top"],
+    f"{_AGENTS}/agents/billing": [f"{_AGENTS}/agents/billing", f"{_AGENTS}:443/agents/billing"],
+    f"{_AGENTS}/card.json?a=1&b=2": [f"{_AGENTS}/card.json?a=1&b=2", f"{_AGENTS}/card.json?b=2&a=1"],
+    f"{_AGENTS}/card.json?a=1&b=3": [f"{_AGENTS}/card.json?a=1&b=3"],
+    f"{_AGENTS}/agents/b%69lling": [f"{_AGENTS}/agents/b%69lling"],
+    "http://agents.example.com/.well-known/agent-card.json": ["http://agents.example.com/", "http://agents.example.com:80/"],
+    "https://[2001:db8::1]/.well-known/agent-card.json": ["https://[2001:db8::1]/"],
+    None: ["https://${AGENT_HOST}/", f"{_AGENTS}:99999/"],
+}
+
+
+def test_the_agent_identity_vectors():
+    import hashlib
+
+    text = (VECTORS / "agent_identity.json").read_text(encoding="utf-8")
+    vectors = json.loads(text)
+    assert text == json.dumps(vectors, indent=1, sort_keys=True) + "\n"  # another repository keeps a byte-equal copy
+    assert list(vectors) == ["identities"]
+    for row in vectors["identities"]:
+        assert sorted(row) == ["identity", "listed", "resolved"], row
+        assert resolved_card_url(row["listed"]) == row["resolved"], row
+        assert agent_identity(row["listed"]) == row["identity"], row
+    expected = {listed: None if address is None else hashlib.sha256(address.encode()).hexdigest()
+                for address, group in AGENTS_BY_ADDRESS.items() for listed in group}
+    assert [(row["listed"], row["identity"]) for row in vectors["identities"]] == list(expected.items())
 
 
 def test_canonical_repo_url_is_one_for_the_github_and_url_forms():

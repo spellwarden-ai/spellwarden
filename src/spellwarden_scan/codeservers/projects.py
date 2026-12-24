@@ -6,8 +6,9 @@ from __future__ import annotations
 import io
 import json
 import re
-import tokenize
-import unicodedata
+
+from spellwarden_scan._parse_guard import LongSource, coding_of
+from spellwarden_scan._unicode import normal_form
 
 PYTHON_MANIFESTS = ("pyproject.toml", "Pipfile", "uv.lock", "poetry.lock", "Pipfile.lock")
 JS_MANIFESTS = ("package.json", "package-lock.json", "npm-shrinkwrap.json", "yarn.lock", "pnpm-lock.yaml")
@@ -44,6 +45,8 @@ PYTHON_CLASS_NAMES = ("MultiServerMCPClient", "MCPAdapter", "MCPServerStdio", "M
 JS_CLASS_NAMES = ("MultiServerMCPClient", "MCPAdapter", "MCPServerStdio", "MCPServerStreamableHttp", "MCPServerSSE",
                   "hostedMcpTool")
 CLASS_NAMES = frozenset((*PYTHON_CLASS_NAMES, *JS_CLASS_NAMES))
+# What `framework_module_named` gives for a Python file whose text is not decoded (`_parse_guard`) and whose bytes name nothing
+NOT_TOLD = "an agent framework"
 _PYTHON_CLASS = re.compile(b"|".join(name.encode() for name in PYTHON_CLASS_NAMES))
 _JS_CLASS = re.compile(b"|".join(name.encode() for name in JS_CLASS_NAMES))
 _JS_IMPORT = re.compile(rb"""(['"])(@langchain/mcp-adapters|@openai/agents(?:-core)?)(?:/[^'"\n]*)?\1"""
@@ -52,8 +55,8 @@ _JS_IMPORT = re.compile(rb"""(['"])(@langchain/mcp-adapters|@openai/agents(?:-co
 
 class SourceEncoding(Exception):
     """A Python source file that Python itself could not decode (review F3): `code` is `not_utf8` (no coding line, or a UTF-8
-    one, and bytes that are not UTF-8) or `encoding` (a coding line naming a codec Python does not know or cannot use, or bytes
-    that codec refuses), `detail` says which."""
+    one, and bytes that are not UTF-8) or `encoding` (a coding line naming a codec Python does not know or cannot use, bytes that
+    codec refuses, or a source too long for its coding, `_parse_guard`), `detail` says which."""
 
     def __init__(self, code: str, detail: str | None = None) -> None:
         super().__init__(code, detail)
@@ -67,13 +70,13 @@ def python_text(content: bytes) -> str:
     `unicode_escape` can hold a line in its bytes that Python reads as two; the reader and the pre-filter read what Python
     reads. Raises `SourceEncoding`."""
     try:
-        encoding, _lines = tokenize.detect_encoding(io.BytesIO(content).readline)
+        encoding = coding_of(content, io.BytesIO(content))
     except SyntaxError as exc:
         if "invalid or missing encoding declaration" in str(exc):  # no coding line, and a first line that is not UTF-8
             raise SourceEncoding("not_utf8") from None
         raise SourceEncoding("encoding", f"its coding line: {exc}") from None
     except (LookupError, ValueError) as exc:  # Python 3.14: a codec that is no text encoding (`rot13`: LookupError) or that
-        # refuses every text (`undefined`: UnicodeError, a ValueError) is raised by the coding line's own check
+        # refuses every text (`undefined`: UnicodeError, a ValueError) is raised by the coding line's own check; or `LongSource`
         raise SourceEncoding("encoding", f"its coding line: {exc}") from None
     try:
         return content.decode(encoding)
@@ -85,15 +88,18 @@ def python_text(content: bytes) -> str:
         raise SourceEncoding("encoding", f"the coding {encoding} it declares: {exc}") from None
 
 
-def _python_bytes(content: bytes) -> bytes:
+def _python_bytes(content: bytes) -> bytes | None:
     """What the pre-filter searches in a Python file: the text Python reads, as UTF-8; the bytes as they are when Python could
-    not decode them (the reader then refuses the file, naming why)."""
+    not decode them (the reader then refuses the file, naming why); None when Python might and the scanner does not
+    (`_parse_guard`)."""
     try:
-        encoding, _lines = tokenize.detect_encoding(io.BytesIO(content).readline)
+        encoding = coding_of(content, io.BytesIO(content))
         if encoding in ("utf-8", "utf-8-sig"):
             return content
-        return python_text(content).encode("utf-8", "surrogatepass")
-    except (SyntaxError, LookupError, ValueError, SourceEncoding):
+        return content.decode(encoding).encode("utf-8", "surrogatepass")
+    except LongSource:
+        return None
+    except (SyntaxError, LookupError, ValueError, TypeError):
         return content
 
 
@@ -195,7 +201,7 @@ def _normalised(content: bytes, *, json_escapes: bool = False) -> bytes | None:
     text = content.decode("utf-8", "replace")
     if escaped:
         text = _json_unescaped(text)
-    return unicodedata.normalize("NFKC", text).encode("utf-8", "replace")
+    return normal_form("NFKC", text).encode("utf-8", "replace")
 
 
 def _python_named(content: bytes) -> str | None:
@@ -254,7 +260,8 @@ def framework_module_named(path: str, content: bytes) -> str | None:
     class's own name the text holds (`CLASS_NAMES`, review F2), None when it holds neither: then the file is not parsed. The text
     is searched as it is and, when it holds a letter outside ASCII or an escape, once more as the parser reads it (r1:F5):
     Python's identifiers NFKC-normalised, a notebook's JSON escapes undone, a JS/TS string's escapes undone. Each search is
-    linear in the file's size."""
+    linear in the file's size. A Python file whose text is not decoded (`_parse_guard`) is never None: its bytes are searched, and
+    when they name nothing it is `NOT_TOLD`, so that the reader refuses it and it is not passed over."""
     lower = path.lower()
     if lower.endswith(".ipynb"):
         named = _notebook_named(content)
@@ -266,11 +273,12 @@ def framework_module_named(path: str, content: bytes) -> str | None:
         return named or (_source_named(cells) if cells is not None else None) or _class_named(_PYTHON_CLASS, content, second) \
             or _class_named(_JS_CLASS, content, second)
     if lower.endswith(PYTHON_SUFFIXES):
-        content = _python_bytes(content)  # a notebook is JSON (UTF-8); a `.py` file is read in its coding (review F3)
+        text = _python_bytes(content)  # a notebook is JSON (UTF-8); a `.py` file is read in its coding (review F3)
+        content = content if text is None else text
         named = _python_named(content)
         second = None if named is not None else _normalised(content)
         named = named if second is None else _python_named(second)
-        return named or _class_named(_PYTHON_CLASS, content, second)
+        return named or _class_named(_PYTHON_CLASS, content, second) or (NOT_TOLD if text is None else None)
     content = js_bytes(content)
     named = _js_named(content)
     if named is not None:

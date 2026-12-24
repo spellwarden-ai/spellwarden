@@ -700,3 +700,126 @@ def as_of_1_46_0(path: str, text: str) -> str:
                 assert text.count(old) == 1
                 text = text.replace(old, new)
     return text
+
+
+# Engine 1.47.0. In `report.py`: the notice codes of a server judged only in part and of a delegation policy at the end of their list,
+# the list of the notices every output shows, which limit ended the judging of a probed server, what the policy says of an agent with
+# the three fields the pass over it reads, `exempt_items`, which `exit_code` asks, and a finding of the registry gate, which fails a
+# scan whatever agent it is about. In `scan.py`: `evaluate_agent_card` takes the parts of an approved agent card and whether the
+# caller relies on the agent. In `rules/skill.py`: the shared `normal_form`. One entry per change, so that another change to a file is one more entry. `as_of_1_47_0` applies this
+# after the 1.46.0 changes, so the parity tests of 1.38.1 still fail on any other difference.
+ENGINE_1_47_0_CHANGES = {
+    "src/spellwarden_scan/rules/skill.py": (  # the same NFKC form, in time that follows the length of the host
+        ("from spellwarden_scan.evidence import EVIDENCE_MAX,",
+         "from spellwarden_scan._unicode import normal_form\nfrom spellwarden_scan.evidence import EVIDENCE_MAX,"),
+        ('    host = unicodedata.normalize("NFKC", host)', '    host = normal_form("NFKC", host)'),
+    ),
+    "src/spellwarden_scan/scan.py": (
+        ("from spellwarden_scan.a2a import AgentCardDocument\n",
+         "from spellwarden_scan.a2a import AgentCardDocument\n"
+         "from spellwarden_scan.a2a_cardhash import CardParts\n"),
+        ("                        signatures: Sequence[SignatureOutcome], location_path: str) -> A2aScanResult:\n",
+         "                        signatures: Sequence[SignatureOutcome], location_path: str, baseline: CardParts | None = None,\n"
+         "                        pinned: bool = False) -> A2aScanResult:\n"),
+        ("    settings file for a remote one. A document that could not be read has only SW-A2A-018 (for a well-known or listed card)\n"
+         "    and the status `invalid`.\"\"\"\n",
+         "    settings file for a remote one. A document that could not be read has only SW-A2A-018 (for a well-known or listed card)\n"
+         "    and the status `invalid`.\n"
+         "\n"
+         "    1.47.0: `baseline` is the approved card's parts (`a2a_cardhash.card_parts`); each part of this card that differs from it is\n"
+         "    one SW-A2A-024, high when `pinned` says the caller relies on the agent, else medium. The scanner passes no baseline: then\n"
+         "    the rule never fires and `pinned` changes nothing. The finding moves neither the checklist nor the status.\"\"\"\n"),
+        ("    subject = CardSubject(document, origin, outcomes, location_path)\n",
+         "    subject = CardSubject(document, origin, outcomes, location_path, baseline, pinned)\n"),
+    ),
+    "src/spellwarden_cli/report.py": (
+        ("if TYPE_CHECKING:\n"
+         "    from spellwarden_cli.discover import Item\n",
+         "if TYPE_CHECKING:\n"
+         "    from spellwarden_scan import AgentCardDocument, CardOrigin\n"
+         "\n"
+         "    from spellwarden_cli.discover import Item\n"),
+        ('                "nested_repository")\n',
+         '                "nested_repository",\n'
+         '                # 1.47.0: a probed server judged only in part, because the time for it was over (`probing.judging_notices`)\n'
+         '                "probe_not_judged",\n'
+         "                # 1.47.0: the delegation policy: the run does not know its repository, the file `a2a.policy` names is not there or\n"
+         "                # is not used, and the policy says this repository builds an agent of which it holds no card\n"
+         '                "a2a_caller_unknown", "a2a_policy_missing", "a2a_policy_ignored", "a2a_policy_agent_card_missing",\n'
+         '                # 1.47.0: a request scanned with `--config`, whose base revision has a settings file that cannot be read\n'
+         '                "a2a_base_settings_unread",\n'
+         '                # 1.47.0: a remote agent a policy or the registry gate judges, whose card `--probe` was to read and did not\n'
+         '                "a2a_card_not_checked")\n'),
+        ("    card_sha256: str | None = field(default=None, compare=False, repr=False)\n",
+         "    card_sha256: str | None = field(default=None, compare=False, repr=False)\n"
+         "    # 1.47.0: what the delegation policy in force says of the agent (`rules.a2a.DELEGATION_VALUES`); None without a policy, and\n"
+         "    # then not serialised, so such a report is byte-identical to 1.46.0's\n"
+         "    delegation: str | None = None\n"
+         "    # 1.47.0: what the pass over a delegation policy reads, set only in a run that has one: the address as `a2a.agents` lists it,\n"
+         "    # the parsed card (emptied again after the pass, since it is large) and where the card came from. Not part of the agent entry.\n"
+         "    url: str | None = field(default=None, compare=False, repr=False)\n"
+         "    document: AgentCardDocument | None = field(default=None, compare=False, repr=False)\n"
+         "    origin: CardOrigin | None = field(default=None, compare=False, repr=False)\n"),
+        ("        result = self.result\n"
+         "        return {\n"
+         '            "item": self.item, "source": self.source,',
+         "        result = self.result\n"
+         "        entry = {\n"
+         '            "item": self.item, "source": self.source,'),
+        ('            "checklist": [item.to_dict() for item in result.checklist] if result else [],\n'
+         "        }\n",
+         '            "checklist": [item.to_dict() for item in result.checklist] if result else [],\n'
+         "        }\n"
+         "        if self.delegation is not None:\n"
+         '            entry["delegation"] = self.delegation\n'
+         '            for signature, outcome in zip(entry["signatures"], result.signatures if result else (), strict=True):\n'
+         "                if outcome.key_thumbprint is not None:\n"
+         '                    signature["key_thumbprint"] = outcome.key_thumbprint\n'
+         "        return entry\n"),
+        ("    def exit_code(self) -> int:\n",
+         "    def exempt_items(self) -> frozenset[str]:\n"
+         '        """The items whose findings do not count for the exit code: those of a remote agent on a request (P16). 1.47.0: only when\n'
+         '        no agent of the item counts, since two addresses that differ in the query are one item."""\n'
+         "        counting = {agent.item for agent in self.agents if agent.counts_toward_exit}\n"
+         "        return frozenset(agent.item for agent in self.agents if not agent.counts_toward_exit) - counting\n"
+         "\n"
+         "    def exit_code(self) -> int:\n"),
+        ("            exempt = {agent.item for agent in self.agents if not agent.counts_toward_exit}  # a remote agent on a request (P16)\n",
+         "            exempt = self.exempt_items()\n"),
+        ('                    "advisories_not_compared", "advisory_withdrawn", "advisory_findings_truncated")\n',
+         '                    "advisories_not_compared", "advisory_withdrawn", "advisory_findings_truncated")\n'
+         "# 1.47.0: what a delegation policy did not judge, or that the repository's own is not the one in force: a report without findings\n"
+         '# that does not say so reads as a repository whose calls were all checked\n'
+         'DELEGATION_NOTICES = ("a2a_caller_unknown", "a2a_policy_missing", "a2a_policy_ignored", "a2a_policy_agent_card_missing")\n'
+         '# What every output shows, also one that has no list of notices: those of the advisory check, that a server was judged only in\n'
+         '# part, that the card of a judged agent was not checked, and those of a delegation policy. All but the first kind are uploaded\n'
+         '# like any other notice.\n'
+         'EVERY_OUTPUT_NOTICES = (*ADVISORY_NOTICES, "probe_not_judged", "a2a_card_not_checked", *DELEGATION_NOTICES)\n'),
+        ('    schemas_unreadable: tuple[str, ...] = field(default=(), compare=False)\n',
+         '    schemas_unreadable: tuple[str, ...] = field(default=(), compare=False)\n'
+         '    # which limit ended the judging of a server that was judged only in part (`result.not_judged`): `server`, the time for one\n'
+         '    # server, or `scan`, what `--time-limit` left; None for one judged in full; not part of the probe entry\n'
+         '    judge_limit: str | None = field(default=None, compare=False)\n'),
+        ('from spellwarden_scan.agentconfig import DOCUMENT_ERRORS\n',
+         'from spellwarden_scan.agentconfig import DOCUMENT_ERRORS\n'
+         'from spellwarden_scan.gate import GATE_RULE_IDS\n'),
+        ('remote agent on a pull or merge request: its findings are reported and uploaded but do not fail the check (P16)."""\n',
+         'remote agent on a pull or merge request: its findings are reported and uploaded but do not fail the check (P16), save those of\n'
+         '    the registry gate (1.47.0), which fail it for any agent."""\n'),
+        ('            if any(SEVERITY_RANK[fail_severity(rf.finding)] <= limit for rf in self.unsuppressed() if rf.item not in exempt):\n',
+         "            # 1.47.0: a finding of the registry gate counts for every item: the organisation's own registry gave the answer\n"
+         '            if any(SEVERITY_RANK[fail_severity(rf.finding)] <= limit for rf in self.unsuppressed()\n'
+         '                   if rf.item not in exempt or rf.finding.rule_id in GATE_RULE_IDS):\n'),
+    ),
+}
+
+
+def as_of_1_47_0(path: str, text: str) -> str:
+    """The v1.37.0 text of `path` with the 1.39.0 to 1.47.0 changes applied (`rules/skill.py`, `scan.py`, `report.py`)."""
+    text = as_of_1_46_0(path, text)
+    for suffix, changes in ENGINE_1_47_0_CHANGES.items():
+        if path.endswith(suffix):
+            for old, new in changes:
+                assert text.count(old) == 1
+                text = text.replace(old, new)
+    return text

@@ -19,6 +19,7 @@ TEMPLATE = r'''#!/usr/bin/env python3
 Run as `python3 -I spellwarden_gateway_guard.py before` (a tool call) or `... after` (its result). Standard library only,
 Python 3.8 or newer, no network. Input it cannot read is answered with an error result (fail closed).
 """
+import itertools
 import json
 import re
 import sys
@@ -55,11 +56,24 @@ def destructive(name):
     return any(lowered.startswith(verb) or verb in words for verb in VERBS)
 
 
+def nfkc(text):
+    """The NFKC form of `text`, in time that follows its length on every Python: runs of combining marks are ordered first."""
+    if unicodedata.is_normalized("NFKC", text):
+        return text
+    forms = {char: unicodedata.normalize("NFKD", char) for char in set(text)}
+    marks = {char: form for char, form in forms.items() if all(map(unicodedata.combining, form))}
+    pieces = []
+    for of_marks, run in itertools.groupby(text, marks.__contains__):
+        run = "".join(map(marks.__getitem__, run)) if of_marks else "".join(run)
+        pieces.append("".join(sorted(run, key=unicodedata.combining)) if of_marks else run)
+    return unicodedata.normalize("NFKC", "".join(pieces))
+
+
 def visible(text):
     """`text` as an agent reads it: invisible and format characters removed, NFKC, whitespace collapsed."""
     text = INVISIBLE.sub("", text)
     text = "".join(char for char in text if unicodedata.category(char) != "Cf")
-    return " ".join(unicodedata.normalize("NFKC", text).split())
+    return " ".join(nfkc(text).split())
 
 
 def strings(value, found):

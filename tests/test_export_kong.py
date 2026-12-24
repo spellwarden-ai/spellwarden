@@ -18,7 +18,7 @@ from spellwarden_scan.exports import (
 )
 from spellwarden_scan.exports.kong import MAX_PATTERN_CHARS, MAX_PATTERNS, OVERFLOW_REASON, deny_patterns
 from spellwarden_scan.orgrules import compile_pattern
-from spellwarden_scan.packs import ENFORCEMENT_IDS, ENFORCEMENT_RULES, PackError, baseline_pack, validate_pack
+from spellwarden_scan.packs import ENFORCEMENT_RULES, SCHEMA1_IDS, PackError, baseline_pack, validate_pack
 from spellwarden_scan.rules.patterns import INJECTION
 from spellwarden_scan.text import comment_safe
 
@@ -92,7 +92,7 @@ def test_cannot_enforce_names_exactly_the_rules_a_target_does_not_enforce():
 def test_coverage_of_the_baseline_for_kong():
     enforced, cannot, not_included = coverage(baseline_pack(), "kong")
     assert enforced == ["SW-GW-004 (prompts only)"]
-    assert [rule_id for rule_id, _ in cannot] == [i for i in ENFORCEMENT_IDS if i != "SW-GW-004"]
+    assert [rule_id for rule_id, _ in cannot] == [i for i in SCHEMA1_IDS if i != "SW-GW-004"]
     assert dict(cannot)["SW-GW-003"] == "needs Kong's MCP plugins"
     assert not_included == []
 

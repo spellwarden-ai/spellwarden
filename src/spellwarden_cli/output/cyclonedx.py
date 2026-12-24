@@ -10,7 +10,8 @@ import json
 from spellwarden_scan import cyclonedx as cdx
 
 from spellwarden_cli.output import reviewed as reviewed_view
-from spellwarden_cli.report import ADVISORY_NOTICES, Report, ReportFinding, member_text, rule_fix
+from spellwarden_cli.output.notices import shown_everywhere
+from spellwarden_cli.report import Report, ReportFinding, member_text, rule_fix
 
 TAGS = "utm_source=scanner&utm_medium=cyclonedx&utm_campaign=ai-bom"  # spec 4.6
 HOME_URL = f"https://spellwarden.ai/?{TAGS}"
@@ -222,8 +223,7 @@ def build(report: Report) -> dict:
     if report.preset is not None:  # 1.18.0: absent otherwise, so a scan without a preset writes the document of 1.17.0
         properties += [cdx.prop("preset", report.preset["name"]), cdx.prop("preset_source", report.preset["source"]),
                        cdx.prop("preset_changed", report.preset["changed"]), cdx.prop("preset_off", report.preset["off"])]
-    properties += [cdx.prop(notice.code, notice.message) for notice in report.notices  # 1.37.0: absent without one
-                   if notice.code in ADVISORY_NOTICES]
+    properties += [cdx.prop(notice.code, notice.message) for notice in shown_everywhere(report)]  # absent without one
     for entry in report.clients or ():
         properties.append(cdx.prop(f"client:{entry['client']}", "found" if entry["found"] else "not_found"))
     return cdx.document(subject=subject, tool_version=report.scanner_version, tool_url=HOME_URL,

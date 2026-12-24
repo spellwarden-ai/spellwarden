@@ -179,10 +179,13 @@ def probe_rule(rule_id: str = "SW-ORG-020") -> dict:
 
 def policy_answer(org_rules=(), *, skipped=(), source: str = "org_rules", chosen_by: str = "organisation",
                   registry: str | None = "acme", gate: dict | None = None, pack_name: str = "Organisation rules",
-                  version: str = "1.3", rules_version: str | None = None, ci_policy: dict | None = None) -> dict:
+                  version: str = "1.3", rules_version: str | None = None, ci_policy: dict | None = None,
+                  document: dict | None = None) -> dict:
+    """The answer to the policy request. It serves the pack `org_rules`, `pack_name` and `version` describe, or `document` (1.47.0)
+    in its place, such as one with a delegation policy."""
     from spellwarden_scan import pack_sha256
 
-    document = pack_document(org_rules, name=pack_name, version=version)
+    document = pack_document(org_rules, name=pack_name, version=version) if document is None else dict(document)
     if rules_version is not None:
         document["engine"] = {**document["engine"], "rules_version": rules_version}
     return {
@@ -190,7 +193,8 @@ def policy_answer(org_rules=(), *, skipped=(), source: str = "org_rules", chosen
         # `ci_policy` (1.34.0): members the 1.34.0 revision adds, e.g. `{"dependencies": {"lookup": "spellwarden"}}`
         "ci_policy": {"gate": {"enabled": True, "scope": "changed", "stdio": True, "plugins": True, **(gate or {})},
                       **(ci_policy or {})},
-        "policy": {"source": source, "chosen_by": chosen_by, "pack_id": document["pack"]["id"], "version": version,
+        "policy": {"source": source, "chosen_by": chosen_by, "pack_id": document["pack"]["id"],
+                   "version": document["pack"]["version"],
                    "sha256": pack_sha256(document), "document": document, "skipped": list(skipped)},
         "registry": {"name": registry} if registry else None,
         "limits": {"upload_max_bytes": 1048576, "upload_max_findings": 500, "upload_max_items": 2000,

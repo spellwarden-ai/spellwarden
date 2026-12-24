@@ -8,13 +8,27 @@ whole-phase budget, the workers, and the bounds on what an answer may put in a r
   (`a2a_probe.KeysetTask`). MCP tasks come first, then agents, then key sets, so adding A2A content never takes budget from
   the probes a repository already had. Each kind is capped (50 servers, 20 agents, 20 key sets); what is over the cap is
   skipped, `limit` for a server and `budget` for the other two.
+- Agents apart (1.47.0): in a run whose agents a delegation policy or the registry gate judges, servers that answer slowly must
+  not decide whether an agent's card is read, nor whether the key set of a repository card is, without which its signature is
+  not judged. The agent tasks and, after them, the key set tasks then have four workers and 200 connections of their own beside
+  those of the servers, under the same 120 s, so neither side takes anything from the other. An agent the phase still did not
+  reach is said in every output (`delegation.cards_not_checked`). Every other run keeps the order above.
 - Budget: four tasks at a time; at most 300 connections and 120 s of wall
   clock for the whole phase. Once either is spent no new connection starts (the fetcher's gate), requests in
   flight end at their own 10 s deadline, and every task that was refused a connection or not started is `budget`
   with no partial result kept. An MCP probe's request for a later page of a list (1.16.1) is the exception: it starts only
   while the probe stays within the time a 1.16.0 probe could take (`probe.PAGE_SECONDS`), and its refusal by the budget
   only ends that list, read in part; the probe and its findings are kept.
-- A probe refused by the SSRF rules (`private_address`, `not_https`) records the refusal code only.
+- Judging: what the servers sent is judged one server at a time, under a lock of the phase, while the other workers go on
+  connecting. Each server has `JUDGE_SECONDS` from the moment its turn comes, so a slow neighbour takes nothing from it. With
+  `--time-limit` it has what the scan has left when that is less, but never less than `JUDGE_LEAST_SECONDS`: a server decides
+  how long it takes to answer, and must not get its texts left unread that way. When the time is over, the findings made until
+  then are kept and the notice `probe_not_judged` says what was not judged; it changes no exit code. The listing of a server,
+  from which the lock file's pins are made and with which they are compared, is always taken. The 120 s of the phase stop
+  connections and not the judging: a server whose answers were there in time is judged after them. `--time-limit` stops no
+  connection of the phase.
+- A probe refused by the SSRF rules (`private_address`, `not_https`) records the refusal code only, and so does a server whose
+  configured address is too long to be parsed (`address_too_long`, 1.47.0): it is `refused` and no request is made for it.
 - Every string an answer puts in a result is cut to 1000 characters (the server's instructions to 16,000 and a resource
   address to 2,048), every list to 200 items, every mapping to 200 keys and 8 levels before the engine evaluates it; the output
   modules escape what they print (spec 6.13).
@@ -31,14 +45,14 @@ from dataclasses import dataclass, field
 from typing import Any, ClassVar, Protocol
 from urllib.parse import urlsplit
 
-from spellwarden_scan import Location, OrgRuleBudget, ProbeResult, RuleSet, evaluate_probe, toolhash
+from spellwarden_scan import Deadline, Location, OrgRuleBudget, ProbeResult, RuleSet, evaluate_probe, toolhash
 from spellwarden_scan.schema_texts import shown_name
 from spellwarden_scan.version import __version__
 
 from spellwarden_cli import escape
 from spellwarden_cli import probe as prober
 from spellwarden_cli.discover import Discovery
-from spellwarden_cli.net import FetchError, Fetcher
+from spellwarden_cli.net import FetchError, Fetcher, address_too_long, url_head
 from spellwarden_cli.report import Notice, ProbeReport, ReportFinding
 
 MAX_WORKERS = 4
@@ -46,8 +60,14 @@ MAX_SERVERS = 50
 MAX_AGENTS = 20
 MAX_CARD_KEYSETS = 20
 MAX_REQUESTS = 300
+# The agents' and key sets' own, when they are apart: four requests for each of 20 agents and one for each of 20 key sets, and a
+# redirect of each
+MAX_AGENT_REQUESTS = 200
 BUDGET_SECONDS = 120.0
+JUDGE_SECONDS = 30.0  # for judging what one server sent, on the phase's clock
+JUDGE_LEAST_SECONDS = 2.0  # what a server has of them however little `--time-limit` leaves; ordinary ones take milliseconds
 REFUSALS = ("private_address", "not_https")
+ADDRESS_TOO_LONG = "address_too_long"  # the refusal of a server whose address `net.address_too_long` stops
 MAX_TEXT = prober.MAX_DESCRIPTION
 MAX_ITEMS = prober.MAX_TOOLS
 MAX_KEYS = 200
@@ -64,7 +84,8 @@ class ProbeTarget:
 
 
 def probe_targets(found: Discovery) -> tuple[list[ProbeTarget], list[ProbeReport]]:
-    """The servers to probe, sorted by item, and the `unresolved` skips."""
+    """The servers to probe, sorted by item, and the `unresolved` skips. An `https` server whose address is too long to be parsed
+    is one of the first: its task refuses it (`_probe_one`), so it is reported with that reason and not left out."""
     targets: list[ProbeTarget] = []
     skipped: list[ProbeReport] = []
     for document in (*found.documents, *found.code_documents):  # 1.31.0 (spec 6.5): servers declared in framework code too
@@ -78,7 +99,7 @@ def probe_targets(found: Discovery) -> tuple[list[ProbeTarget], list[ProbeReport
                 skipped.append(ProbeReport(item, "skipped", "unresolved", None))
                 continue
             try:
-                scheme = urlsplit(server.url).scheme.lower()
+                scheme = url_head(server.url)[0] if address_too_long(server.url) else urlsplit(server.url).scheme.lower()
             except ValueError:
                 continue
             if scheme == "https":
@@ -90,13 +111,15 @@ def probe_targets(found: Discovery) -> tuple[list[ProbeTarget], list[ProbeReport
 
 class _Budget:
     """The whole phase's allowance: `take()` is True while connections and seconds are left; once it returns
-    False it always does."""
+    False it always does. `judging` is held by the worker whose server is being judged (`_probe_one`); nothing takes a connection
+    while it holds it."""
 
     def __init__(self, clock: Callable[[], float], *, seconds: float, requests: int) -> None:
         self._clock = clock
         self._deadline = clock() + seconds
         self._left = requests
         self._lock = threading.Lock()
+        self.judging = threading.Lock()
         self.spent = False
 
     @property
@@ -184,11 +207,23 @@ def gated_fetcher(fetcher_factory: Callable[[], Fetcher], budget: _Budget,
     return fetcher, refused
 
 
+def judge_seconds(deadline: Deadline | None) -> tuple[float, str]:
+    """How long the server whose turn it is may be judged, and whose limit that is: `server` (`JUDGE_SECONDS`) or, when the scan
+    has less than that left until its `deadline`, `scan`. The result is a number of seconds and no reading of a clock, because the
+    scan's clock need not be the phase's."""
+    if deadline is None:
+        return JUDGE_SECONDS, "server"
+    seconds = min(JUDGE_SECONDS, max(JUDGE_LEAST_SECONDS, deadline.at - deadline.clock()))
+    return seconds, "scan" if seconds < JUDGE_SECONDS else "server"
+
+
 def _probe_one(target: ProbeTarget, rules: RuleSet, budget: _Budget, fetcher_factory: Callable[[], Fetcher],
-               now_iso: str, org_budget: Callable[[], OrgRuleBudget] | None = None
+               now_iso: str, org_budget: Callable[[], OrgRuleBudget] | None = None, deadline: Deadline | None = None
                ) -> tuple[ProbeReport, list[ReportFinding], str | None]:
     if budget.spent:
         return ProbeReport(target.item, "skipped", "budget", None), [], None
+    if address_too_long(target.url):
+        return ProbeReport(target.item, "skipped", "refused", None), [], ADDRESS_TOO_LONG
     paging = threading.Event()
     fetcher, refused = gated_fetcher(fetcher_factory, budget, paging)
     result = prober.probe(fetcher, target.url, release=__version__, now_iso=now_iso, clock=budget.clock, paging=paging)
@@ -197,17 +232,22 @@ def _probe_one(target: ProbeTarget, rules: RuleSet, budget: _Budget, fetcher_fac
     if result.error in REFUSALS and not result.reachable:
         return ProbeReport(target.item, "skipped", "refused", None), [], result.error
     bounded = bounded_result(result)
-    evaluated = evaluate_probe(bounded, rules, **({"org_rule_budget": org_budget()} if org_budget is not None else {}))
+    with budget.judging:  # every clock of the judging starts in here, so the wait for other servers costs this one nothing
+        seconds, limit = judge_seconds(deadline)
+        given = {"org_rule_budget": org_budget()} if org_budget is not None else {}
+        evaluated = evaluate_probe(bounded, rules, deadline=Deadline.after(seconds, budget.clock), **given)
+        listing = toolhash.listing_of(bounded)  # also when the time was over: a limit takes no pinned list out of a comparison
     findings = [ReportFinding(dataclasses.replace(finding, location=Location(target.path, target.line)), target.item)
                 for finding in evaluated.findings]
     # The server decides how much it sends, so a list longer than the probe reads is shown, never a failed scan (README
     # "Limits"); SW-MCP-011 judged what was read. Tools keep their 1.9.0 rule: a list not read whole keeps SW-MCP-001 high.
     incomplete = tuple(name for name in result.lists_read if not getattr(result, f"{name}_complete"))
     tools = tuple(tool.name for tool in result.tools)[:MAX_TOOL_NAMES]
-    return ProbeReport(target.item, "probed", None, evaluated, incomplete, tools, toolhash.listing_of(bounded),
+    return ProbeReport(target.item, "probed", None, evaluated, incomplete, tools, listing,
                        _not_read(result), result.tools_partial, result.capabilities_unread, result.lists_doubtful,
                        result.lists_cut, schemas_dropped=bounded.schemas_dropped,
-                       schemas_unreadable=bounded.schemas_unreadable), findings, None
+                       schemas_unreadable=bounded.schemas_unreadable,
+                       judge_limit=limit if evaluated.not_judged is not None else None), findings, None
 
 
 def _not_read(result: ProbeResult) -> tuple[str, ...]:
@@ -241,6 +281,7 @@ class McpTask:
     rules: RuleSet
     now_iso: str
     org_budget: Callable[[], OrgRuleBudget] | None = None
+    deadline: Deadline | None = None
     kind: ClassVar[str] = "mcp"
 
     @property
@@ -248,7 +289,7 @@ class McpTask:
         return self.target.item
 
     def run(self, fetcher_factory: Callable[[], Fetcher], budget: _Budget) -> tuple[ProbeReport, list[ReportFinding], str | None]:
-        return _probe_one(self.target, self.rules, budget, fetcher_factory, self.now_iso, self.org_budget)
+        return _probe_one(self.target, self.rules, budget, fetcher_factory, self.now_iso, self.org_budget, self.deadline)
 
     def skipped(self) -> tuple[ProbeReport, list[ReportFinding], str | None]:
         return ProbeReport(self.target.item, "skipped", "limit", None), [], None
@@ -331,6 +372,34 @@ def schema_notices(report: ProbeReport) -> list[Notice]:
     return found
 
 
+RULES_NAMED = 3  # rules a notice names; the rest are a number, so that the longest message is still uploaded whole
+
+
+def limit_passed(report: ProbeReport) -> str:
+    """Which limit ended the judging of a server, as the notice and the error for an organisation's rule say it."""
+    return "the scan's --time-limit passed" if report.judge_limit == "scan" else (
+        f"the {JUDGE_SECONDS:g} seconds for judging one server passed")
+
+
+def judging_notices(report: ProbeReport) -> list[Notice]:
+    """The notice of a probed server that was judged only in part: which limit passed, the rules that did not finish and how many
+    texts SW-MCP-011 did not read to the end. Shown in every output and never an error, because the server decides how much there
+    is to judge (README "Limits"). A rule of the organisation that did not finish is an error besides (`run.py`), as it is when
+    its own budget ends: an organisation's policy that was not applied whole passes no gate. It holds nothing the server wrote."""
+    missing = report.result.not_judged if report.result is not None else None
+    if missing is None:
+        return []
+    rules = ", ".join(missing.rules[:RULES_NAMED])
+    if (more := len(missing.rules) - RULES_NAMED) > 0:
+        rules += " and 1 more rule" if more == 1 else f" and {more} more rules"
+    texts = ((missing.tools, "tool"), (missing.prompts, "prompt"), (missing.resources, "resource"),
+             (missing.resource_templates, "resource template"), (missing.instructions, "instruction text"))
+    unread = ", ".join(f"{count} {text}" if count == 1 else f"{count} {text}s" for count, text in texts if count)
+    said = [f"{limit_passed(report)} before this server was judged in full", f"Not finished: {rules}",
+            *([f"Not read to the end: {unread}"] if unread else []), "The findings until then are kept"]
+    return [Notice("probe_not_judged", report.item, ". ".join(said))]
+
+
 @dataclass
 class PhaseResult:
     """What the phase made. `reports` and `findings` are the MCP servers' (reports in item order); `agents` and `keysets` are
@@ -344,19 +413,28 @@ class PhaseResult:
 def run_combined(targets: Sequence[ProbeTarget], rules: RuleSet, *, agent_tasks: Sequence[ProbeTask] = (),
                  keyset_tasks: Sequence[ProbeTask] = (), fetcher_factory: Callable[[], Fetcher],
                  clock: Callable[[], float] = time.monotonic, now_iso: str, notices: list[Notice] | None = None,
-                 org_budget: Callable[[], OrgRuleBudget] | None = None) -> PhaseResult:
+                 org_budget: Callable[[], OrgRuleBudget] | None = None, deadline: Deadline | None = None,
+                 agents_apart: bool = False) -> PhaseResult:
     """Runs the MCP probes, then the agent tasks, then the key-set tasks under one budget (300 connections, 120 s, four at a
     time). Reports are in item order, whatever order the workers finished in; every MCP skip is also a `probe_skipped` notice
     in `notices` (a refusal names its code and nothing else). With `org_budget` (connected mode, O3 spec 6.5) each probed
-    server's org rules run under a budget of their own."""
+    server's org rules run under a budget of their own. `deadline` is the scan's, when it has one: it shortens the judging of a
+    server (`judge_seconds`) and stops no connection. With `agents_apart` (1.47.0) the agent tasks and then the key-set tasks run
+    beside the servers and not after them, on workers and connections of their own; the results are in the same order either
+    way."""
     ordered = sorted(targets, key=lambda target: target.item)
     chosen, over = ordered[:MAX_SERVERS], ordered[MAX_SERVERS:]
     agents, agents_over = list(agent_tasks[:MAX_AGENTS]), list(agent_tasks[MAX_AGENTS:])
     keysets, keysets_over = list(keyset_tasks[:MAX_CARD_KEYSETS]), list(keyset_tasks[MAX_CARD_KEYSETS:])
-    tasks: list[ProbeTask] = [McpTask(target, rules, now_iso, org_budget) for target in chosen] + agents + keysets
+    servers: list[ProbeTask] = [McpTask(target, rules, now_iso, org_budget, deadline) for target in chosen]
     budget = _Budget(clock, seconds=BUDGET_SECONDS, requests=MAX_REQUESTS)
-    with ThreadPoolExecutor(max_workers=MAX_WORKERS, thread_name_prefix="spellwarden-probe") as pool:
-        outcomes = list(pool.map(lambda task: task.run(fetcher_factory, budget), tasks))
+    own = _Budget(clock, seconds=BUDGET_SECONDS, requests=MAX_AGENT_REQUESTS) if agents_apart else budget
+    with (ThreadPoolExecutor(max_workers=MAX_WORKERS, thread_name_prefix="spellwarden-probe") as pool,
+          ThreadPoolExecutor(max_workers=MAX_WORKERS, thread_name_prefix="spellwarden-agent") as beside):  # no task, no thread
+        others = [*agents, *keysets]
+        apart = beside.map(lambda task: task.run(fetcher_factory, own), others if agents_apart else [])
+        shared = servers if agents_apart else [*servers, *others]
+        outcomes = [*pool.map(lambda task: task.run(fetcher_factory, budget), shared), *apart]
     mcp = outcomes[:len(chosen)]
     reports = [report for report, _, _ in mcp] + [ProbeReport(t.item, "skipped", "limit", None) for t in over]
     findings = [finding for _, found, _ in mcp for finding in found]
@@ -378,6 +456,7 @@ def run_combined(targets: Sequence[ProbeTarget], rules: RuleSet, *, agent_tasks:
                                       "it cannot read, a repeated cursor or page, or its time limit); only those read were "
                                       "checked"))
             notices.extend(schema_notices(report))
+            notices.extend(judging_notices(report))
     reports.sort(key=lambda report: report.item)
     agent_outcomes = outcomes[len(chosen):len(chosen) + len(agents)] + [task.skipped() for task in agents_over]
     keyset_outcomes = outcomes[len(chosen) + len(agents):] + [task.skipped() for task in keysets_over]
@@ -386,8 +465,9 @@ def run_combined(targets: Sequence[ProbeTarget], rules: RuleSet, *, agent_tasks:
 
 def run_phase(targets: Sequence[ProbeTarget], rules: RuleSet, *, fetcher_factory: Callable[[], Fetcher],
               clock: Callable[[], float] = time.monotonic, now_iso: str, notices: list[Notice] | None = None,
-              org_budget: Callable[[], OrgRuleBudget] | None = None) -> tuple[list[ProbeReport], list[ReportFinding]]:
+              org_budget: Callable[[], OrgRuleBudget] | None = None,
+              deadline: Deadline | None = None) -> tuple[list[ProbeReport], list[ReportFinding]]:
     """Probes `targets` under the budget: the MCP-only form of `run_combined`, which every caller before 1.3.0 used."""
     result = run_combined(targets, rules, fetcher_factory=fetcher_factory, clock=clock, now_iso=now_iso, notices=notices,
-                          org_budget=org_budget)
+                          org_budget=org_budget, deadline=deadline)
     return result.reports, result.findings

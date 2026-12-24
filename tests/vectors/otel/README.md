@@ -1,8 +1,11 @@
 # OTLP normaliser vectors (runtime traces spec 4.9, claim E4)
 
 Shared with the hosted side, as `normalise_url.json` and `command_identity.json` are. Each file is a JSON array of
-vectors; `tests/otel/test_dialects.py` (`dialects.json`, `fields.json`, `identifiers.json`, `content.json`) and
-`tests/otel/test_claude_code.py` (`claude_code.json`) run every vector in OTLP/JSON and in protobuf.
+vectors; `tests/otel/test_dialects.py` (`dialects.json`, `fields.json`, `identifiers.json`, `content.json`, `a2a.json`) and
+`tests/otel/test_claude_code.py` (`claude_code.json`) run every vector in OTLP/JSON and in protobuf. The vectors of
+`a2a.json` (agent-to-agent calls) are written from the published OpenTelemetry A2A conventions and Kong's documentation.
+Those whose name starts with `recorded: ` hold the spans of a recorded body instead (`tests/fixtures/otel/recorded/`,
+`a2a-python-sdk` and `kong-a2a`), and `tests/otel/test_recorded.py` compares the two.
 
 A vector:
 

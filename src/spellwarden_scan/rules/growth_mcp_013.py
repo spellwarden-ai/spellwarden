@@ -21,6 +21,7 @@ from __future__ import annotations
 import re
 from collections.abc import Iterator
 
+from spellwarden_scan.deadline import TimeLimit
 from spellwarden_scan.evidence import bounded_evidence, fingerprint
 from spellwarden_scan.model import Finding, Location, ProbeResult, ToolInfo
 from spellwarden_scan.normalise import visible
@@ -62,29 +63,51 @@ def _parameters(schema: dict | None) -> Iterator[tuple[str, dict]]:
             yield name, prop
 
 
-def _execution_word(tool: ToolInfo, prop: dict) -> str | None:
-    """The first execution word of the tool's name, its description or the property's description, or None."""
+def _said_word(value: object) -> str | None:
+    """The first execution word of a description, or None."""
+    found = _EXECUTION_TEXT.search(" ".join(visible(text_of(value)).split()))
+    return None if found is None else found.group(0).lower()
+
+
+def _execution_word(tool: ToolInfo) -> str | None:
+    """The first execution word of the tool's name or, when it has none, of its description, or None."""
     for word in _WORDS.findall(tool.name):
         if word.lower() in _EXECUTION:
             return word.lower()
-    for text in (text_of(tool.description), text_of(prop.get("description"))):
-        found = _EXECUTION_TEXT.search(" ".join(visible(text).split()))
-        if found is not None:
-            return found.group(0).lower()
-    return None
+    return _said_word(tool.description)
 
 
 def _matches(probe: ProbeResult) -> Iterator[tuple[ToolInfo, str, str]]:
+    """`(tool, parameter, word)` of each tool that fires. A word of the tool itself goes with its first command parameter; without one
+    the first parameter whose own description holds a word is named. A server chooses how many parameters a tool has, so the tool's
+    name and description are read once for all of them, and not at all when it has none."""
     for tool in probe.tools:
-        for name, prop in _parameters(tool.input_schema):
-            word = _execution_word(tool, prop)
-            if word is not None:
+        parameters = list(_parameters(tool.input_schema))
+        if not parameters:
+            continue
+        if (word := _execution_word(tool)) is not None:
+            yield tool, parameters[0][0], word
+            continue
+        for name, prop in parameters:
+            if (word := _said_word(prop.get("description"))) is not None:
                 yield tool, name, word
                 break
 
 
 def detect(probe: ProbeResult) -> Iterator[Finding]:
-    found = list(_matches(probe))
+    """All tools are read before the first finding is given, since the last one counts the rest. When a list of `probe` ends the
+    reading with `TimeLimit`, the findings on the tools read until then are given, and the exception goes on."""
+    found: list[tuple[ToolInfo, str, str]] = []
+    try:
+        for match in _matches(probe):
+            found.append(match)
+    except TimeLimit:
+        yield from _findings(found)
+        raise
+    yield from _findings(found)
+
+
+def _findings(found: list[tuple[ToolInfo, str, str]]) -> Iterator[Finding]:
     for index, (tool, parameter, word) in enumerate(found[:_PER_SERVER]):
         shown = f"{tool.name}: parameter {parameter} takes a command line ({word})"
         if index == _PER_SERVER - 1 and len(found) > _PER_SERVER:

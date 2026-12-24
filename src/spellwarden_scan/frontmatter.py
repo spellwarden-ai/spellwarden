@@ -4,7 +4,7 @@ block past one of four limits is refused before it is loaded (`FrontmatterLimit`
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 
 import yaml
 
@@ -97,13 +97,32 @@ def measure(block: str, *, enforce: bool = False) -> tuple[int, int, int, int]:
     return size, nodes, deepest, aliases
 
 
+class _Loader(yaml.SafeLoader):
+    """1.47.0: the safe loader, which gives a value that looks like a date, a number or a boolean and is none as its text. Such a
+    value is no reason to leave a skill unread: other readers take it as text, and every rule judges the file."""
+
+
+def _or_text(construct: Callable[[yaml.SafeLoader, yaml.Node], object]) -> Callable[[yaml.SafeLoader, yaml.Node], object]:
+    def build(loader: yaml.SafeLoader, node: yaml.Node) -> object:
+        try:
+            return construct(loader, node)
+        except (ValueError, ArithmeticError, LookupError, AttributeError):  # what the constructors raise for it
+            return loader.construct_scalar(node)
+    return build
+
+
+for _tag in ("timestamp", "int", "float", "bool"):
+    _name = f"tag:yaml.org,2002:{_tag}"
+    _Loader.add_constructor(_name, _or_text(yaml.SafeLoader.yaml_constructors[_name]))
+
+
 def parse_frontmatter(text: str) -> tuple[dict, str]:
     """`(mapping, body)` of a file that starts with a `---` line (spec 5.5). Since 1.19.0 a block past one of the limits raises
     `FrontmatterLimit` before it is loaded."""
     block, body = split_frontmatter(text)
     try:  # 1.18.0: the one YAML boundary of the engine; a lone surrogate from a quoted escape becomes U+FFFD here
         measure(block, enforce=True)
-        loaded = replace_lone_surrogates_in_json(yaml.safe_load(block))
+        loaded = replace_lone_surrogates_in_json(yaml.load(block, Loader=_Loader))  # noqa: S506 - a safe loader
     except yaml.YAMLError as exc:
         raise FrontmatterError("invalid_yaml") from exc
     if loaded is None:

@@ -1,0 +1,103 @@
+{
+ "resolved": [
+  {
+   "listed": "https://a.example.com",
+   "resolved": "https://a.example.com/.well-known/agent-card.json"
+  },
+  {
+   "listed": "https://a.example.com/?x=1",
+   "resolved": "https://a.example.com/.well-known/agent-card.json"
+  },
+  {
+   "listed": "https://a.example.com/agents/billing/",
+   "resolved": "https://a.example.com/agents/billing/.well-known/agent-card.json"
+  },
+  {
+   "listed": "https://a.example.com/c.json?x=1",
+   "resolved": "https://a.example.com/c.json?x=1"
+  },
+  {
+   "listed": "https://a.example.com?next=https://b.example.com/c.json",
+   "resolved": "https://a.example.com/.well-known/agent-card.json"
+  },
+  {
+   "listed": "https://a.example.com/#part?x=1",
+   "resolved": "https://a.example.com/.well-known/agent-card.json"
+  },
+  {
+   "listed": "https://a.example.com/agents/billing?folder=a/",
+   "resolved": "https://a.example.com/agents/billing?folder=a/"
+  },
+  {
+   "listed": "HTTPS://A.example.com:443//",
+   "resolved": "HTTPS://A.example.com:443//.well-known/agent-card.json"
+  }
+ ],
+ "spellings": [
+  {
+   "policy": "https://agents.example.com/",
+   "listed": "https://AGENTS.EXAMPLE.COM/",
+   "same": true
+  },
+  {
+   "policy": "https://agents.example.com/",
+   "listed": "https://agents.example.com:443/",
+   "same": true
+  },
+  {
+   "policy": "https://agents.example.com/",
+   "listed": "https://agents.example.com",
+   "same": true
+  },
+  {
+   "policy": "https://agents.example.com/",
+   "listed": "https://agents.example.com/.well-known/agent-card.json",
+   "same": true
+  },
+  {
+   "policy": "https://agents.example.com/",
+   "listed": "https://agents.example.com/?x=1",
+   "same": true
+  },
+  {
+   "policy": "https://agents.example.com/",
+   "listed": "https://agents.example.com./",
+   "same": false
+  },
+  {
+   "policy": "https://agents.example.com/",
+   "listed": "https://agents.example.com/%2Ewell-known/agent-card.json",
+   "same": false
+  },
+  {
+   "policy": "https://agents.example.com/",
+   "listed": "https://agents.example.com/a/../",
+   "same": false
+  },
+  {
+   "policy": "https://agents.example.com/",
+   "listed": "https://agents.example.com/./",
+   "same": false
+  },
+  {
+   "policy": "https://agents.example.com/",
+   "listed": "https://agents.example.com//",
+   "same": false
+  },
+  {
+   "policy": "https://agents.example.com/",
+   "listed": "https://agents.example.com:99999/",
+   "same": false
+  },
+  {
+   "policy": "https://agents.example.com/card.json?b=2&a=1",
+   "listed": "https://agents.example.com/card.json?a=1&b=2",
+   "same": true
+  },
+  {
+   "policy": "https://agents.example.com/card.json?b=2&a=1",
+   "listed": "https://agents.example.com/card.json?a=1",
+   "same": false
+  }
+ ]
+}

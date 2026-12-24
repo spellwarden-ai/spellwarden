@@ -1,6 +1,8 @@
 """Spec 5.5 and claim P8."""
 from __future__ import annotations
 
+from datetime import date
+
 import pytest
 
 from spellwarden_scan.frontmatter import FrontmatterError, metadata_of, parse_frontmatter
@@ -67,3 +69,12 @@ def test_only_a_newline_ends_a_frontmatter_line():
     with pytest.raises(FrontmatterError) as caught:
         parse_frontmatter("---\nname: demo\u2028---\ndescription: Fine.\n---\nbody\n")
     assert caught.value.reason == "invalid_yaml"
+
+
+@pytest.mark.parametrize("written, text", [
+    ("2026-13-45", "2026-13-45"), ("2026-02-30 10:00:00", "2026-02-30 10:00:00"), ("0x_", "0x_"), ('!!int "ten"', "ten"),
+    ('!!float "x"', "x"), ('!!bool "maybe"', "maybe"), ('!!timestamp "soon"', "soon"), ('!!int ""', ""),
+])
+def test_a_value_that_looks_like_a_date_or_a_number_and_is_none_is_text(written, text):
+    mapping, body = parse_frontmatter(f"---\nname: demo\nreleased: {written}\ncount: 3\nday: 2026-12-24\n---\nBody\n")
+    assert mapping == {"name": "demo", "released": text, "count": 3, "day": date(2026, 12, 24)} and body == "Body\n"

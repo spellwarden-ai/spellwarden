@@ -1,0 +1,79 @@
+{
+ "records": [
+  {
+   "a2a_context_id": "b7e2d4c1-05a9-4f63-8d1b-7a6c90e3f254",
+   "a2a_message_id": "message-1",
+   "a2a_method": "SendMessage",
+   "a2a_protocol_version": "1.0",
+   "a2a_task_id": "3f0c8a52-6d1e-4b7a-9c35-2e8f41d7b690",
+   "a2a_task_state": "TASK_STATE_COMPLETED",
+   "agent_name": "billing_agent",
+   "agent_version": "1.0.0",
+   "counted": true,
+   "dialect": "a2a",
+   "duration_ms": 6,
+   "end_ns": 1798097145545665794,
+   "kind": "delegation",
+   "name": "SendMessage",
+   "resource": 0,
+   "scope": "a2a-python-sdk.otel",
+   "server_address": "billing.example.com",
+   "server_port": 9100,
+   "session_source": "conversation",
+   "session_value": "b7e2d4c1-05a9-4f63-8d1b-7a6c90e3f254",
+   "side": "client",
+   "signal": "span",
+   "span_id": "c4b48f3276299c93",
+   "start_ns": 1798097145538925844,
+   "status": "unset",
+   "trace_id": "dab7926d6b251c186344cd08efe6701a"
+  },
+  {
+   "a2a_context_id": "b7e2d4c1-05a9-4f63-8d1b-7a6c90e3f254",
+   "a2a_method": "GetTask",
+   "a2a_protocol_version": "1.0",
+   "a2a_task_id": "3f0c8a52-6d1e-4b7a-9c35-2e8f41d7b690",
+   "a2a_task_state": "TASK_STATE_COMPLETED",
+   "agent_name": "billing_agent",
+   "agent_version": "1.0.0",
+   "counted": true,
+   "dialect": "a2a",
+   "duration_ms": 2,
+   "end_ns": 1798097145548272280,
+   "kind": "delegation",
+   "name": "GetTask",
+   "resource": 0,
+   "scope": "a2a-python-sdk.otel",
+   "server_address": "billing.example.com",
+   "server_port": 9100,
+   "session_source": "conversation",
+   "session_value": "b7e2d4c1-05a9-4f63-8d1b-7a6c90e3f254",
+   "side": "client",
+   "signal": "span",
+   "span_id": "1a778e89447b65d2",
+   "start_ns": 1798097145545854863,
+   "status": "unset",
+   "trace_id": "d148e428235d7f83996f82a5bac965b3"
+  }
+ ],
+ "resources": [
+  {
+   "sdk_language": "python",
+   "service_name": "orders-agent"
+  }
+ ],
+ "stats": {
+  "attributes_skipped": 0,
+  "by_dialect": {
+   "a2a": 2
+  },
+  "content_cut": 0,
+  "content_items": 0,
+  "counted": 2,
+  "events_skipped": 0,
+  "ignored": 0,
+  "kept": 2,
+  "log_records": 0,
+  "spans": 2
+ }
+}

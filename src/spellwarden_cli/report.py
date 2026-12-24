@@ -10,12 +10,15 @@ from typing import TYPE_CHECKING
 from spellwarden_scan import (SEVERITY_RANK, A2aScanResult, Finding, McpScanResult, Rule, RuleSet, in_tests_or_fixtures,
                               toolhash)
 from spellwarden_scan.agentconfig import DOCUMENT_ERRORS
+from spellwarden_scan.gate import GATE_RULE_IDS
 from spellwarden_scan.model import LintNote, Location
 from spellwarden_scan.testfiles import under_test_directory
 
 from spellwarden_cli.lockread import LOCK_ITEM_KINDS  # noqa: F401 (moved to lockread in 1.31.0, spec 4.5; re-exported)
 
 if TYPE_CHECKING:
+    from spellwarden_scan import AgentCardDocument, CardOrigin
+
     from spellwarden_cli.discover import Item
 
 ITEM_KINDS = ("skill", "marketplace", "plugin", "mcp-config", "mcp-server", "settings", "hooks", "plugin-manifest",
@@ -112,11 +115,27 @@ NOTICE_CODES = ("no_agent_content", "git_unavailable", "exec_bits_unknown", "sym
                 # attestation for an item; the attestations could not be fetched, which changes no result
                 "archive_not_read", "attestation_not_available", "attestations_not_saved",
                 # 1.46.0: a submodule, a nested repository or a linked worktree the scan did not enter
-                "nested_repository")
+                "nested_repository",
+                # 1.47.0: a probed server judged only in part, because the time for it was over (`probing.judging_notices`)
+                "probe_not_judged",
+                # 1.47.0: the delegation policy: the run does not know its repository, the file `a2a.policy` names is not there or
+                # is not used, and the policy says this repository builds an agent of which it holds no card
+                "a2a_caller_unknown", "a2a_policy_missing", "a2a_policy_ignored", "a2a_policy_agent_card_missing",
+                # 1.47.0: a request scanned with `--config`, whose base revision has a settings file that cannot be read
+                "a2a_base_settings_unread",
+                # 1.47.0: a remote agent a policy or the registry gate judges, whose card `--probe` was to read and did not
+                "a2a_card_not_checked")
 # 1.37.0: what the advisory check says of itself. Every output shows these, also one that has no list of notices, and none is
 # uploaded to a service that does not take advisory findings
 ADVISORY_NOTICES = ("advisories_live", "advisories_not_looked_up", "advisories_cache_unused", "advisories_feed_disagrees",
                     "advisories_not_compared", "advisory_withdrawn", "advisory_findings_truncated")
+# 1.47.0: what a delegation policy did not judge, or that the repository's own is not the one in force: a report without findings
+# that does not say so reads as a repository whose calls were all checked
+DELEGATION_NOTICES = ("a2a_caller_unknown", "a2a_policy_missing", "a2a_policy_ignored", "a2a_policy_agent_card_missing")
+# What every output shows, also one that has no list of notices: those of the advisory check, that a server was judged only in
+# part, that the card of a judged agent was not checked, and those of a delegation policy. All but the first kind are uploaded
+# like any other notice.
+EVERY_OUTPUT_NOTICES = (*ADVISORY_NOTICES, "probe_not_judged", "a2a_card_not_checked", *DELEGATION_NOTICES)
 SHIPPED_NOT_KEPT = " more findings of the shipped advisories were not kept"
 
 
@@ -267,6 +286,9 @@ class ProbeReport:
     # (`ProbeResult.schemas_dropped` and `schemas_unreadable`): each a notice `probe_list_incomplete`; not part of the probe entry
     schemas_dropped: tuple[str, ...] = field(default=(), compare=False)
     schemas_unreadable: tuple[str, ...] = field(default=(), compare=False)
+    # which limit ended the judging of a server that was judged only in part (`result.not_judged`): `server`, the time for one
+    # server, or `scan`, what `--time-limit` left; None for one judged in full; not part of the probe entry
+    judge_limit: str | None = field(default=None, compare=False)
 
     def to_dict(self) -> dict:
         extra = self.result.to_dict() if self.result is not None else {}
@@ -278,7 +300,8 @@ class AgentReport:
     """One A2A agent (O4 spec 6.9): a card of the repository (`item` `a2a-card:<path>`) or a remote agent (`a2a-agent:<URL>`).
     `status` is `checked` (a card was read and judged, `result` set), `skipped` (`skip_reason`) or `failed` (`fail_reason`);
     `fetch` is `{"requested_url", "final_url", "http_status"}` for a remote agent. `counts_toward_exit` is false only for a
-    remote agent on a pull or merge request: its findings are reported and uploaded but do not fail the check (P16)."""
+    remote agent on a pull or merge request: its findings are reported and uploaded but do not fail the check (P16), save those of
+    the registry gate (1.47.0), which fail it for any agent."""
     item: str
     source: str
     path_form: str
@@ -291,10 +314,18 @@ class AgentReport:
     # 1.43.0: for a remote agent whose card was read, the SHA-256 of the card as parsed with its `signatures` kept (RFC 8785): the
     # digest of the attestation form `spellwarden-card-v1`. Not part of the report's agent entry.
     card_sha256: str | None = field(default=None, compare=False, repr=False)
+    # 1.47.0: what the delegation policy in force says of the agent (`rules.a2a.DELEGATION_VALUES`); None without a policy, and
+    # then not serialised, so such a report is byte-identical to 1.46.0's
+    delegation: str | None = None
+    # 1.47.0: what the pass over a delegation policy reads, set only in a run that has one: the address as `a2a.agents` lists it,
+    # the parsed card (emptied again after the pass, since it is large) and where the card came from. Not part of the agent entry.
+    url: str | None = field(default=None, compare=False, repr=False)
+    document: AgentCardDocument | None = field(default=None, compare=False, repr=False)
+    origin: CardOrigin | None = field(default=None, compare=False, repr=False)
 
     def to_dict(self) -> dict:
         result = self.result
-        return {
+        entry = {
             "item": self.item, "source": self.source, "path_form": self.path_form, "status": self.status,
             "skip_reason": self.skip_reason, "fail_reason": self.fail_reason, "fetch": self.fetch,
             "card_format": result.card_format if result else None,
@@ -305,6 +336,12 @@ class AgentReport:
             "truncated": result.truncated if result else 0, "counts_toward_exit": self.counts_toward_exit,
             "checklist": [item.to_dict() for item in result.checklist] if result else [],
         }
+        if self.delegation is not None:
+            entry["delegation"] = self.delegation
+            for signature, outcome in zip(entry["signatures"], result.signatures if result else (), strict=True):
+                if outcome.key_thumbprint is not None:
+                    signature["key_thumbprint"] = outcome.key_thumbprint
+        return entry
 
 
 @dataclass(frozen=True)
@@ -414,14 +451,22 @@ class Report:
     def unsuppressed(self) -> tuple[ReportFinding, ...]:
         return tuple(rf for rf in self.findings if not rf.suppressed)
 
+    def exempt_items(self) -> frozenset[str]:
+        """The items whose findings do not count for the exit code: those of a remote agent on a request (P16). 1.47.0: only when
+        no agent of the item counts, since two addresses that differ in the query are one item."""
+        counting = {agent.item for agent in self.agents if agent.counts_toward_exit}
+        return frozenset(agent.item for agent in self.agents if not agent.counts_toward_exit) - counting
+
     def exit_code(self) -> int:
         """Spec 6.2: 2 (incomplete) outranks 1 (failing findings), which outranks 3 (lock absent or stale)."""
         if self.errors:
             return 2
         if self.fail_on != "never":
             limit = SEVERITY_RANK[self.fail_on]
-            exempt = {agent.item for agent in self.agents if not agent.counts_toward_exit}  # a remote agent on a request (P16)
-            if any(SEVERITY_RANK[fail_severity(rf.finding)] <= limit for rf in self.unsuppressed() if rf.item not in exempt):
+            exempt = self.exempt_items()
+            # 1.47.0: a finding of the registry gate counts for every item: the organisation's own registry gave the answer
+            if any(SEVERITY_RANK[fail_severity(rf.finding)] <= limit for rf in self.unsuppressed()
+                   if rf.item not in exempt or rf.finding.rule_id in GATE_RULE_IDS):
                 return 1
         if self.lock.status in ("stale", "absent"):
             return 3

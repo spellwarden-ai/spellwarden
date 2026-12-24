@@ -134,6 +134,11 @@ class _Probe:
         return response
 
     def _get(self, url: str, *, stream: bool = False):
+        """One GET; None when there is no answer. The server may have written `url` (its `resource_metadata`, an authorisation
+        server): one that is too long or does not parse gives no answer either, and the rest of the probe stands (1.47.0). What a
+        server names must not decide whether what it said is judged."""
+        if net.address_too_long(url):
+            return None
         if self.requests >= MAX_REQUESTS:
             return None
         self.requests += 1
@@ -141,10 +146,12 @@ class _Probe:
             if stream:
                 return self.fetcher.get_stream_head(url)
             return self.fetcher.get(url, max_bytes=net.JSON_MAX, accept="application/json")
-        except net.FetchError:
+        except (net.FetchError, ValueError):  # ValueError: `urlsplit` refuses a malformed host or port
             return None
 
     def run(self) -> ProbeResult:
+        if net.address_too_long(self.endpoint):
+            return ProbeResult(endpoint=self.endpoint, reachable=False, error="fetch_failed")
         if urlsplit(self.endpoint).scheme.lower() != "https":
             return ProbeResult(endpoint=self.endpoint, reachable=False, error="not_https")
         state = self.state

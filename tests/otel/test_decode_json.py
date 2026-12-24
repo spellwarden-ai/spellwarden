@@ -3,6 +3,8 @@ unknown keys ignored, snake_case accepted, the depth pre-scan, invalid UTF-8 ref
 from __future__ import annotations
 
 import json
+import math
+import sys
 
 import pytest
 
@@ -52,6 +54,27 @@ def test_int64_as_strings_or_numbers_and_enums_as_integers():
     assert (span.start_time_unix_nano, span.end_time_unix_nano, span.kind, span.status.code) == (1761600000000000001, 1761600000000000002, 3, 2)
     assert span.attributes["a"] == -9007199254740993 and span.attributes["b"] == 12
     assert span.attributes["c"] != span.attributes["c"]
+
+
+def _double_body(literal: str) -> bytes:
+    """One span whose attribute `d` is a doubleValue written as `literal`, which `json.dumps` cannot write for every number."""
+    return _one_span({"attributes": [{"key": "d", "value": {"doubleValue": "@"}}]}).replace(b'"@"', literal.encode("ascii"))
+
+
+@pytest.mark.parametrize("literal, expected", [
+    ("9" * 400, math.inf),
+    ("-" + "9" * 400, -math.inf),
+    (str(int(sys.float_info.max)), sys.float_info.max),
+], ids=["past-the-range", "past-the-range-negative", "largest"])
+def test_a_whole_number_beyond_a_double_reads_as_infinite(literal, expected):
+    assert _span(_double_body(literal)).attributes["d"] == expected
+
+
+@pytest.mark.parametrize("literal", ["9" * 5000, "true", '"twelve"'], ids=["5000-digits", "boolean", "text"])
+def test_a_number_that_is_none_is_malformed(literal):
+    with pytest.raises(OtlpError) as raised:
+        _span(_double_body(literal))
+    assert raised.value.reason == "malformed"
 
 
 @pytest.mark.parametrize("span", [

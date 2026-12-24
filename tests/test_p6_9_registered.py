@@ -22,9 +22,9 @@ NEW = ("SW-MCP-013", "SW-CFG-015")
 
 # --- claims 1 to 3: the registry ------------------------------------------------------------------------------------------------
 
-def test_the_baseline_holds_75_rules_24_of_them_skill_rules_and_the_reserved_ids_stay_unused():
+def test_the_baseline_holds_81_rules_24_of_them_skill_rules_and_the_reserved_ids_stay_unused():
     ids = {rule.id for rule in BASELINE}
-    assert len(BASELINE) == 75 and len(BASELINE.by_area("skill")) == 24
+    assert len(BASELINE) == 81 and len(BASELINE.by_area("skill")) == 24
     assert set(NEW) <= ids and not {"SW-CFG-014", "SW-CFG-011", "SW-SKL-038"} & ids
 
 
@@ -42,10 +42,9 @@ def test_each_new_rule_has_exactly_the_title_area_severity_and_tags_of_the_spec(
             assert fix_problem(rule.fix) is None and rule.page == f"https://spellwarden.ai/docs/rules/{rule.id.lower()}"
 
 
-def test_the_new_tag_is_baseline_only_and_asi06_and_asi08_are_in_neither_list():
+def test_the_new_tag_is_baseline_only_and_asi06_is_in_neither_list():
     assert "MCP05" in ALLOWED_OWASP and "MCP05" in BASELINE_ONLY_TAGS
-    for tag in ("ASI06", "ASI08"):
-        assert tag not in ALLOWED_OWASP and tag not in BASELINE_ONLY_TAGS
+    assert "ASI06" not in ALLOWED_OWASP and "ASI06" not in BASELINE_ONLY_TAGS
     assert ORG_ALLOWED_OWASP == ("ASI01", "ASI04", "ASI10", "MCP01", "MCP10")
 
 

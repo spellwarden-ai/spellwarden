@@ -435,6 +435,10 @@
   "max": 32
  },
  {
+  "path": "report.probes[].not_judged",
+  "type": "object|null"
+ },
+ {
   "path": "report.agents",
   "type": "array|null",
   "max": 200
@@ -491,6 +495,19 @@
   "path": "report.agents[].signature_status",
   "type": "string|null",
   "max": 32
+ },
+ {
+  "path": "report.agents[].delegation",
+  "type": "string|null",
+  "max": 24,
+  "enum": [
+   "allowed",
+   "allowed_unchecked",
+   "not_allowed",
+   "not_judged",
+   "governed",
+   "not_governed"
+  ]
  },
  {
   "path": "report.notices",

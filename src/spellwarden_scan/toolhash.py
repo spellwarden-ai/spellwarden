@@ -41,10 +41,10 @@ from __future__ import annotations
 import hashlib
 import json
 import re
-import unicodedata
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 
+from spellwarden_scan._unicode import normal_form
 from spellwarden_scan.jcs import JcsError, jcs_canonicalize
 from spellwarden_scan.model import ProbeResult, PromptInfo, ResourceInfo, ResourceTemplateInfo, ToolInfo
 
@@ -74,7 +74,7 @@ def clean(value: object) -> str:
 
 def normalise_text(value: object) -> str:
     """The normalisation of a description, a title or the instructions (the module docstring says why)."""
-    text = unicodedata.normalize("NFC", clean(value))
+    text = normal_form("NFC", clean(value))
     text = text.replace("\r\n", "\n").replace("\r", "\n")
     return _TRAILING_BLANKS.sub("", text).strip()
 
