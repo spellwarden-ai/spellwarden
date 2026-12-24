@@ -58,8 +58,8 @@ from spellwarden_scan.jcs import JcsError, jcs_canonicalize
 from spellwarden_scan.model import (
     SEVERITY_RANK, A2aScanResult, Area, AuthServerMetadata, CardOrigin, ChecklistItem, ConfigDocument, ConfigScanResult,
     CurationInputs, EnabledPlugin, Finding, HookCommand, Location, MarketplaceDecl, MarketplacePlugin, McpScanResult,
-    McpServerEntry, Metadata, PluginSource, PromptArgument, PromptInfo, ProbeResult, ResourceInfo, ResourceTemplateInfo,
-    SettingFlag, Severity, SignatureOutcome, SkillScanResult, ToolInfo,
+    McpServerEntry, Metadata, NotJudged, PluginSource, PromptArgument, PromptInfo, ProbeResult, ResourceInfo,
+    ResourceTemplateInfo, SettingFlag, Severity, SignatureOutcome, SkillScanResult, ToolInfo,
 )
 from spellwarden_scan.model import Advisory, Dependency, DependencyScanResult
 from spellwarden_scan.model import Reviewed
@@ -121,4 +121,6 @@ __all__ = [
     "AdmissionFacts", "ItemFacts", "ScanFacts", "TooManySubjects", "admission_statement", "canonical_chunks", "check_statement",
     "new_statement_id", "pae", "scan_predicate_type", "scan_statement", "statement_bytes",
     "BundleError", "SigBundle", "dsse_envelope", "key_bundle", "parse_bundle",
+    # the marker of a probe whose judging a deadline stopped
+    "NotJudged",
 ]
