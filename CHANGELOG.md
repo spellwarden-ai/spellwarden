@@ -13,12 +13,13 @@ For those who send agent telemetry, or read it with `spellwarden otel normalise`
 ### Changed
 
 - A span that carries `a2a.method.name`, and a span named `kong.a2a` that carries `kong.a2a.operation` (other than the fetch of an agent card), is a `delegation` record also when it carries the attributes of another convention. One with `openinference.span.kind` was an OpenInference record before, and one with the attributes that mark a GenAI or MCP span (such as `gen_ai.operation.name` or `mcp.method.name`) was a record of those. We know of no producer that sends both. Claude Code's and the Claude Platform's own spans are still read first, and every other span gives the record 1.46.0 gave.
-- `DIALECTS` and `RECORD_KINDS` have new values, for code that lists them. Up to 100 `other` records a request, or twice the counted ones, are kept as before; `delegation` records do not raise that number.
+- `DIALECTS` and `RECORD_KINDS` have new values, for code that lists them. Up to 100 `other` records a request, or twice the counted ones, are kept as before; `delegation` records do not raise that number. So a request with more than 100 `other` records can keep fewer of them than before when some of its counted spans are `delegation` records now.
 
 ### Fixed
 
 - A whole number too large for a double in an OTLP/JSON body stopped `spellwarden otel normalise` with an internal error. It now reads as infinite, as `1e999` does.
 - On Python 3.11 and 3.12 the time `spellwarden otel normalise` takes for a value that is not in Unicode's NFC form now follows the length of the value, also for a long one. The records are the same.
+- The time it takes for a very long session id now follows the length of the id too, on every Python version. The records are the same.
 
 ## 1.46.0 (2026-12-23)
 
