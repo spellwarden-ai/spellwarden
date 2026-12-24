@@ -201,7 +201,7 @@ def test_what_is_done_while_the_lock_is_held(monkeypatch, locks):
     monkeypatch.setattr(probing, "evaluate_probe", noted("judge", evaluate_probe))
     monkeypatch.setattr(probing.toolhash, "listing_of", noted("listing", probing.toolhash.listing_of))
     scans = Deadline(12.0, noted("scan's clock", Clock()))
-    phase([TARGET], lambda: server([tool("a")]), deadline=scans, org_budget=noted("budget", lambda: OrgRuleBudget(10.0, Clock())))
+    phase([TARGET], lambda: server([tool("a")]), deadline=scans, org_budget=noted("budget", lambda: OrgRuleBudget(Clock(), 10.0)))
     assert locks[0].log == ["probe", "lock", "scan's clock", "budget", "judge", "listing", "free"]
 
 
@@ -211,7 +211,7 @@ def test_the_organisations_budget_is_made_when_the_judging_starts(monkeypatch, l
 
     def org_budget() -> OrgRuleBudget:
         locks[0].log.append("budget")
-        made.append(OrgRuleBudget(10.0, clock))
+        made.append(OrgRuleBudget(clock, 10.0))
         return made[-1]
 
     def judge(probe, rules, *, deadline, org_rule_budget):
