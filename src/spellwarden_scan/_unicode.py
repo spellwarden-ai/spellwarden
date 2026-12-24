@@ -4,11 +4,11 @@ from __future__ import annotations
 from itertools import groupby
 import unicodedata
 
-_DECOMPOSED = {"NFC": "NFD", "NFKC": "NFKD", "NFKD": "NFKD"}
+_DECOMPOSED = {"NFC": "NFD", "NFD": "NFD", "NFKC": "NFKD", "NFKD": "NFKD"}
 
 
 def normal_form(form: str, text: str) -> str:
-    """`unicodedata.normalize(form, text)`, character for character, for the forms NFC, NFKC and NFKD. Each run of combining marks
+    """`unicodedata.normalize(form, text)`, character for character, for each of its four forms. Each run of combining marks
     is put in the order the form gives it first: every mark decomposed, then sorted by class, those of one class as they stood."""
     if unicodedata.is_normalized(form, text):
         return text

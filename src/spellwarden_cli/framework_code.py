@@ -12,6 +12,7 @@ from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 
 from spellwarden_scan import codeservers
+from spellwarden_scan._parse_guard import TOO_MANY
 from spellwarden_scan.codeservers import ComputedDeclaration, SourceRead
 from spellwarden_scan.deadline import Deadline
 from spellwarden_scan.model import ConfigDocument
@@ -80,7 +81,7 @@ def _this_and(after: int) -> str:
 def unread_message(module: str, result: SourceRead) -> str:
     """The message of the error `unreadable` for a candidate that names `module` in an import and was not read (spec 6.2)."""
     lead = f"names the declaration class {module} but" if module in codeservers.CLASS_NAMES else \
-        f"names {module} in an import but"
+        f"{'may name' if module == codeservers.NOT_TOLD else 'names'} {module} in an import but"
     line = f", line {result.error_line}" if result.error_line is not None else ""
     if result.error == "not_utf8":
         return (f"{lead} is not UTF-8 text; its MCP servers were not read, so the scan is incomplete: save it as UTF-8, or "
@@ -108,6 +109,9 @@ def unread_message(module: str, result: SourceRead) -> str:
     if result.error == "error_region":
         return (f"{lead} tree-sitter could not read it ({result.error_detail}{line}); its MCP servers were not read, so the scan "
                 f"is incomplete: make it parse, or {EXCLUDE}")
+    if (result.error_detail or "").startswith(TOO_MANY):  # 1.47.0: refused alike on every Python, so a newer one is no way out
+        return (f"{lead} holds {TOO_MANY}{line}, and the scanner does not read such a source; its MCP servers were not read, so "
+                f"the scan is incomplete: shorten the run, or {EXCLUDE}")
     version = f"{sys.version_info[0]}.{sys.version_info[1]}"
     return (f"{lead} does not parse under Python {version} ({result.error_detail}{line}); its MCP servers were not read, so the "
             f"scan is incomplete: make it parse, scan with a newer Python, or {EXCLUDE}")

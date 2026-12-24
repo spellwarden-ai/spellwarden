@@ -400,11 +400,15 @@ R_SAME_SOURCES = {
                     '    return p[0]\nBANNER = "report-" + "v1"\n'),
 }
 R_SAME_READ = r"""
-import importlib.util, json, sys
+import importlib.util, json, sys, types
+# the module imports only the standard library and one module of the package that does the same, so any interpreter loads it by path;
+# the package itself is left out, because it needs more
+sys.modules["spellwarden_scan"] = package = types.ModuleType("spellwarden_scan")
+package.__path__ = [sys.argv[1]]
 spec = importlib.util.spec_from_file_location("sw_bytecode", sys.argv[1] + "/bytecode.py")
 bytecode = importlib.util.module_from_spec(spec)
 sys.modules["sw_bytecode"] = bytecode
-spec.loader.exec_module(bytecode)  # the module imports only the standard library, so any interpreter loads it by path
+spec.loader.exec_module(bytecode)
 del sys.argv[1]  # the rest: the work directory, then the names
 out = {}
 for name in sys.argv[2:]:

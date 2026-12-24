@@ -737,7 +737,7 @@ class DelegationVerdict:
 
 class _SignIn(NamedTuple):
     """One way to sign in that the policy does not accept: the index of the skill it is for (None: the card), its pointer and
-    line, or those of a skill that asks for nothing, and what the finding says of it."""
+    line, or those of a skill or a card that asks for nothing, and what the finding says of it."""
     skill: int | None
     pointer: str
     line: int | None
@@ -913,10 +913,12 @@ def _ways_in(root: Obj) -> Iterator[tuple[int | None, str, int | None, Obj]]:
 def _refused_sign_ins(root: Obj, accepted: frozenset[str]) -> list[_SignIn]:
     """Each alternative of the card and of its skills in which no scheme is of an accepted kind, then each skill without an
     alternative on a card that has none itself: anyone can call it, and SW-A2A-007 is silent because another skill has one.
-    Nothing of a card that declares no authentication at all, which SW-A2A-007 reports. A scheme an alternative names is looked up
-    wherever the card declares it, also past the ones the other rules read, so a long list hides no way in."""
+    A card that declares no authentication at all is one way in, for the card as a whole: SW-A2A-007 reports it too, at a lower
+    severity, and an agent that anyone can call must not pass a policy that an agent with an API key fails. That holds for a card
+    whose security members are malformed as well. A scheme an alternative names is looked up wherever the card declares it, also
+    past the ones the other rules read, so a long list hides no way in."""
     if _open_reason(root) is not None:
-        return []
+        return [_SignIn(None, "/", root.line, _OPEN)]
     declared = root["securitySchemes"]
     kinds: dict[str, str | None] = {}  # of each scheme named so far; None for one that is not declared or of an unknown kind
     refused = []

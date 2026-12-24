@@ -14,6 +14,7 @@ from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from typing import Any
 
+from spellwarden_scan._parse_guard import marks_line, one_string
 from spellwarden_scan._unicode import normal_form
 from spellwarden_scan.deadline import Meter
 
@@ -251,7 +252,11 @@ def py_dotted(node: Any, aliases: dict[str, str] | None = None) -> str | None:
 
 
 def _literal(source: str) -> Any:
-    """`ast.literal_eval` of one string literal; an escape Python warns about (`\\d` in a string) reads as itself, quietly."""
+    """`ast.literal_eval` of one string literal; an escape Python warns about (`\\d` in a string) reads as itself, quietly. A text with
+    too many combining marks in a row is refused when a name may hold them (`_parse_guard`). One string literal never is: the parser
+    leaves its text as it is, and a value not read would hide the command it holds."""
+    if marks_line(source) is not None and not one_string(source):
+        raise ValueError("too many combining marks in a row outside a string")
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         return ast.literal_eval(source)

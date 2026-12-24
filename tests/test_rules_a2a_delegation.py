@@ -513,21 +513,6 @@ def test_the_open_skills_of_a_card_share_the_limit_of_the_rule():
     assert ids(verdict) == ["SW-A2A-022"] * 20 and verdict.truncated == 3
 
 
-@pytest.mark.parametrize("card", [
-    signing_in([way("key")], schemes={}),
-    signing_in([way("key")], schemes="none"),
-    signing_in([]),
-    signing_in(["x"]),
-])
-def test_a_card_without_any_authentication_is_left_to_the_rule_that_reports_it(card):
-    """SW-A2A-007 reports such a card, except one whose endpoints are all on this machine, which is as silent here."""
-    assert judged(listed(ADDRESS, card), policy_of(policy_agent())).findings == ()
-    subject = rules.CardSubject(listed(ADDRESS, card).document, CardOrigin("repository", "well_known"), (), CARD)
-    assert [finding.rule_id for finding in rules._a2a_007(subject)] == ["SW-A2A-007"]
-    card["supportedInterfaces"][0]["url"] = "http://localhost:9000/a2a"
-    assert judged(listed(ADDRESS, card), policy_of(policy_agent())).findings == ()
-
-
 def test_an_alternative_that_names_a_scheme_beyond_those_the_other_rules_read_is_judged():
     """A remote agent chooses how many schemes its card declares, so the 51st must not hide a way in."""
     schemes = {f"key-{n}": SCHEMES["key"] for n in range(CAPS["schemes"])} | {"late": SCHEMES["key"], "good": SCHEMES["oauth"]}

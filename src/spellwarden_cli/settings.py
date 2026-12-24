@@ -4,7 +4,8 @@ settings key, so the scanned revision cannot grant itself private probing. The `
 the repository's statement about connected mode: `pack` and `required` have no flag and no environment variable. The `a2a`
 mapping (O4 spec 6.2) names the agent cards to check (`cards`), the key file that is the only trust root for their signatures
 (`keys`), the remote agents to fetch under `--probe` (`agents`) and, since 1.47.0, the file with the delegation policy
-(`policy`); on a pull or merge request `keys`, `agents` and `policy` are read from the base revision, even under `--config`.
+(`policy`), which judges the scan unless the organisation's pack holds a policy of its own; on a pull or merge request `keys`,
+`agents` and `policy` are read from the base revision, even under `--config`.
 The `preset` key (1.18.0) is one of `presets.PRESETS`, with the flag `--preset` and the variable `SPELLWARDEN_PRESET`; on a pull
 or merge request it is read from the base revision with the rest of the file."""
 from __future__ import annotations
@@ -37,7 +38,20 @@ _FALSE = ("0", "false", "no", "off")
 
 
 class SettingsError(ValueError):
-    """Exit 2 with the error code `settings_invalid`; the message names the file (or variable) and the rule."""
+    """Exit 2 with the error code `settings_invalid`; the message names the file (or variable) and the rule.
+
+    1.47.0: `path` is the file at fault where that is not the one the run was given, and `plain` is what the message says after
+    the name of the file without a word of that file, None for a refusal that has no such text (`request_a2a`)."""
+
+    def __init__(self, message: str, *, path: str | None = None, plain: str | None = None) -> None:
+        super().__init__(message)
+        self.path = path
+        self.plain = plain
+
+
+def _own_words(name: str, said: str) -> SettingsError:
+    """A refusal whose text holds nothing of the file `name`: numbers, positions and the names of the settings alone."""
+    return SettingsError(f"{name}: {said}", plain=said)
 
 
 @dataclass(frozen=True)
@@ -76,6 +90,12 @@ class A2a:
     policy: str | None = None
     policy_bytes: bytes | None = field(default=None, compare=False, repr=False)
     policy_problem: str | None = field(default=None, compare=False, repr=False)
+    # 1.47.0, on a request scanned with `--config` only: why the base revision's settings file could not be read, in words that
+    # quote nothing of it, and what the `--config` file itself lists, which is not used (`delegation.of_the_config_file`), and
+    # whether it names a policy, which is not used either (`delegation.policy_of_the_config_file`)
+    base_problem: str | None = field(default=None, compare=False, repr=False)
+    config_agents: tuple[str, ...] = field(default=(), compare=False, repr=False)
+    config_policy: bool = field(default=False, compare=False, repr=False)
 
 
 @dataclass(frozen=True)
@@ -145,12 +165,15 @@ def load_settings(root: str, *, config: str | None, flags: Flags, env: Mapping[s
     mapping = values.get("connected", {})
     a2a_mapping = values.get("a2a", {})
     named_read = read  # the reader of the files `a2a` names: the one that read the setting
+    not_used: dict = {}  # what `A2a` keeps of the base revision's file and the `--config` file for the notices about them
     if config is not None and connected_read is not None:
-        base_mapping = _base_connected(root, connected_read, strict=connected_credential)
+        base, base_problem = _base_document(root, connected_read, strict=connected_credential)
+        base_mapping = _base_connected(base, strict=connected_credential)
         # O4 spec 6.2: on a request the base revision decides the agents, the keys and (1.47.0) the policy, `--config` the cards
         # alone: whatever else the base's mapping holds stays the base's
-        base_a2a = _base_a2a(root, connected_read, strict=connected_credential)
-        a2a_mapping = {**base_a2a, "cards": a2a_mapping.get("cards", [])}
+        not_used = {"base_problem": base_problem, "config_agents": tuple(a2a_mapping.get("agents", ())),
+                    "config_policy": "policy" in a2a_mapping}
+        a2a_mapping = {**_base_a2a(base), "cards": a2a_mapping.get("cards", [])}
         named_read = connected_read
     else:
         base_mapping = mapping
@@ -166,7 +189,7 @@ def load_settings(root: str, *, config: str | None, flags: Flags, env: Mapping[s
     policy_bytes, policy_problem = _read_policy(root, policy, named_read) if policy else (None, None)
     a2a = A2a(cards=tuple(a2a_mapping.get("cards", ())), keys=keys, agents=tuple(a2a_mapping.get("agents", ())),
               keys_bytes=_read_named(root, "keys", keys, A2A_KEYS_MAX, named_read) if keys else None,
-              policy=policy, policy_bytes=policy_bytes, policy_problem=policy_problem)
+              policy=policy, policy_bytes=policy_bytes, policy_problem=policy_problem, **not_used)
     preset, preset_source = _preset(flags, env, values)
     # 1.34.0 (spec 24, D82 amended, r0:F10): an explicit off wins, privacy first: `--no-osv` or `SPELLWARDEN_OSV=false` beats
     # `--osv` and `SPELLWARDEN_OSV=true` whichever of the two says it, and (`dependencies.choice`) `--osv-db` and the policy
@@ -194,29 +217,41 @@ def load_settings(root: str, *, config: str | None, flags: Flags, env: Mapping[s
                     package_sources=package_sources, advisories_live=live_origin is not None, advisories_live_origin=live_origin)
 
 
-def _base_connected(root: str, read: Callable[[str, int], bytes], *, strict: bool) -> dict:
-    """The `connected` mapping alone of the base revision's file, validated on its own. The rest of that file is not
-    the operator's choice under `--config` (1.1.1 never read it), so in free mode a base file that cannot be read or
-    parsed, or whose other keys are invalid, gives the defaults rather than refusing a scan (invariant 1). The
-    defaults must not weaken connected mode (invariant 5): with a credential present (`strict`), or when the base
-    mapping says `required` with a defect elsewhere in it, the defect is `settings_invalid` as without `--config`."""
+def _base_document(root: str, read: Callable[[str, int], bytes], *, strict: bool) -> tuple[dict, str | None]:
+    """The base revision's settings file as a mapping, `{}` when it is absent or empty, and why it could not be read as one. The
+    file is not the operator's choice under `--config` (1.1.1 never read it), so in free mode one that cannot be read or parsed
+    gives the defaults rather than refusing a scan (invariant 1), and the reason is a notice of the scan (1.47.0). It is refused
+    with a credential present (`strict`), where the defaults would weaken connected mode (invariant 5), and when it seems to name
+    a delegation policy: a policy the team wrote must not turn into no policy. A refusal that is new in 1.47.0 (for the policy, or
+    for a date that does not exist) says whose file it is; the others are as before."""
     try:
         document, name = _read(root, None, read)
-    except SettingsError:
+        if document is not None and not isinstance(document, dict):
+            raise _own_words(name, "the file must be a mapping with `version: 1`")
+    except SettingsError as exc:
+        if _may_name_a_policy(read) or (strict and exc.plain == _NOT_BUILT):
+            raise _of_the_base(exc) from exc
         if strict:
             raise
-        return {}
-    if document is None:
-        return {}
-    if not isinstance(document, dict):
-        if strict:
-            raise SettingsError(f"{name}: the file must be a mapping with `version: 1`")
-        return {}
+        return {}, exc.plain or "the file cannot be used as settings"
+    return document or {}, None
+
+
+def _of_the_base(error: SettingsError) -> SettingsError:
+    """`error`, whose text starts with CONFIG_PATH, as one about the base revision's file."""
+    return SettingsError(f"the base revision's {error}", path=CONFIG_PATH, plain=error.plain)
+
+
+def _base_connected(document: dict, *, strict: bool) -> dict:
+    """The `connected` mapping alone of the base revision's file, validated on its own: a defect in another key of that file is no
+    reason to refuse a scan with `--config`. The defaults must not weaken connected mode (invariant 5): with a credential present
+    (`strict`), or when the mapping says `required` with a defect elsewhere in it, the defect is `settings_invalid` as without
+    `--config`."""
     mapping = document.get("connected")
     if mapping is None:
         return {}
     try:
-        _validate_connected(mapping, name)
+        _validate_connected(mapping, CONFIG_PATH)
     except SettingsError:
         if strict or (isinstance(mapping, dict) and bool(mapping.get("required"))):
             raise
@@ -224,74 +259,81 @@ def _base_connected(root: str, read: Callable[[str, int], bytes], *, strict: boo
     return mapping
 
 
-def _base_a2a(root: str, read: Callable[[str, int], bytes], *, strict: bool) -> dict:
-    """The `a2a` mapping alone of the base revision's file, validated on its own (O4 spec 6.2): the rest of that file is not the
-    operator's choice under `--config`. A base file that cannot be read or parsed, or that has no `a2a` mapping, gives no
-    agents, no keys and no policy; with a credential present (`strict`), or when the file may name a policy (1.47.0), an
-    unreadable one is refused instead, because a policy the team wrote must not turn into no policy. An invalid `a2a` mapping is
-    always `settings_invalid`: it is the base revision's own statement and the trust root of the signatures."""
+def _base_a2a(document: dict) -> dict:
+    """The `a2a` mapping alone of the base revision's file, validated on its own (O4 spec 6.2). An invalid one is always
+    `settings_invalid`: it is the base revision's own statement and the trust root of the signatures. As in `_base_document`, the
+    refusal says whose file it is when the mapping names a policy."""
+    mapping = document.get("a2a")
+    if mapping is None:
+        return {}
     try:
-        document, name = _read(root, None, read)
-    except SettingsError:
-        if strict or _may_name_a_policy(read):
-            raise
-        return {}
-    if not isinstance(document, dict) or document.get("a2a") is None:
-        return {}
-    return _validate_a2a(document["a2a"], name)
+        return _validate_a2a(mapping, CONFIG_PATH)
+    except SettingsError as exc:
+        if isinstance(mapping, dict) and "policy" in mapping:
+            raise _of_the_base(exc) from exc
+        raise
+
+
+# The quoted texts and the comments of a file that is no YAML, read in two ways, because nobody can say where a text ends that was
+# not closed: each line by itself, a text ending at its closing quote or with the line, and as YAML has it, where a text starts
+# only where a value can and may close on a later line. Beside each stands what is searched of it all the same: a text on one
+# line, since a key may be quoted. Each repetition keeps what it took (`*+`), so the search follows the length of the file. A
+# quote after a letter is an apostrophe and opens nothing.
+_QUOTED_OR_COMMENT = (
+    (re.compile(rb"""(?<![\w\x80-\xff])("(?:[^"\\\r\n]|\\[^\r\n])*+"?|'(?:[^'\r\n]|'')*+'?)|(?<!\S)#[^\r\n]*"""), rb"\1"),
+    (re.compile(rb"""((?:(?<![^\r\n])|[\[{,:?-])[ \t]*+)(?:("(?:[^"\\\r\n]|\\[^\r\n])*+"|'(?:[^'\r\n]|'')*+')"""
+                rb"""|"(?:[^"\\]|\\.)*+"|'(?:[^']|'')*+')|(?<!\S)#[^\r\n]*""", re.DOTALL), rb"\1\2"),
+)
+_POLICY_KEY = re.compile(rb"policy[\"']?\s*:")
 
 
 def _may_name_a_policy(read: Callable[[str, int], bytes]) -> bool:
-    """Whether the settings file, which could not be parsed, has something like the key `policy`, the key of the `a2a` mapping. A
-    file whose bytes cannot be had may."""
+    """Whether the settings file, which could not be read as one, seems to have the key `policy`, that of the `a2a` mapping, in
+    either reading of its quotes. The word in a comment is not the key, nor is one in a text of several lines. One whose bytes
+    cannot be had, or that is over the limit of any file of a scan, may have it."""
+    from spellwarden_cli.files import FILE_MAX  # here: that module reads the settings itself
+
     try:
-        data = read(CONFIG_PATH, safe_yaml.CONFIG_MAX)
-    except Exception:  # whatever the reader raised for `_read`
+        data = read(CONFIG_PATH, FILE_MAX)  # a file over the limit of settings is searched all the same
+    except Exception:  # noqa: BLE001 -- whatever the reader raised for `_read`
         return True
-    return re.search(rb"policy[\"']?\s*:", data.replace(b"\0", b"")) is not None  # without the zeros of UTF-16
+    text = data.replace(b"\0", b"").lstrip(b"\xff\xfe\xef\xbb\xbf")  # without the zeros of UTF-16 and the mark of its order
+    return any(_POLICY_KEY.search(pattern.sub(kept, text)) for pattern, kept in _QUOTED_OR_COMMENT)
 
 
-# The address a refused entry of `a2a.agents` is quoted as in a message: a Python string literal
-_QUOTED = r"""(?:'(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*")"""
-_QUOTED_AGENT = re.compile(rf"(`a2a\.agents`: ){_QUOTED}")
-# What a refusal quotes of an address in another place of the file: a value or a key in quotes, or a YAML tag, which has none.
-_QUOTED_VALUE = re.compile(_QUOTED)
-_TAG = re.compile(r"(refused \(tag\): )\S.*", re.DOTALL)
-_ADDRESS = re.compile(r"://|[@?]")
+def names_a_policy(root: str) -> str | None:
+    """What the working tree's own settings file says of a delegation policy, as a verb: `names` when `a2a.policy` is set, `may
+    name` when the file cannot be read and seems to set it, None otherwise. For a notice alone: on a request this file decides
+    nothing."""
+    def read(relative: str, max_bytes: int) -> bytes:
+        return paths.read_contained(root, relative, max_bytes=max_bytes)[0]
+
+    try:
+        document, _ = _read(root, None, read)
+    except SettingsError:
+        return "may name" if _may_name_a_policy(read) else None
+    mapping = document.get("a2a") if isinstance(document, dict) else None
+    return "names" if isinstance(mapping, dict) and mapping.get("policy") is not None else None
 
 
 def request_a2a(root: str) -> dict:
     """The `a2a` mapping alone of the working tree's own `.spellwarden/config.yml`, as `_validate_a2a` returns it; `{}` when the
     file or the mapping is absent. Raises `SettingsError` (`settings_invalid`, naming "the request's .spellwarden/config.yml").
 
-    The words of the refusal are the reader's own but for an address, which reads `an address`: the error is uploaded with a
-    connected report, and what is quoted is the entry as written, cut, so its user name, password and query could be in it. The
-    whole quote goes: a cut address no longer tells its user name from its host. An address in the wrong place of the file
-    (`a2a.cards`, a key, a tag) goes the same way: any quote that holds `://`, `@` or `?`. The name of the file stands apart: the
-    apostrophe in it opens no quote."""
-    try:
-        return _request_a2a(root)
-    except SettingsError as error:
-        name, _, said = str(error).partition(": ")
-    said = _QUOTED_AGENT.sub(r"\1an address", said, count=1)
-    said = _QUOTED_VALUE.sub(lambda quote: "an address" if _ADDRESS.search(quote[0]) else quote[0], said)
-    said = _TAG.sub(lambda tag: tag[1] + "an address" if _ADDRESS.search(tag[0]) else tag[0], said)
-    raise SettingsError(f"{name}: {said}")
-
-
-def _request_a2a(root: str) -> dict:
+    The error quotes nothing of the file. Whoever opened the request wrote it, and the error is printed, commented on the request
+    and uploaded, so an address with a password in it, or any other text, would travel with it. The error says what is wrong and
+    where, by position (`SettingsError.plain`); a refusal without such words says only that the file cannot be used."""
     name = f"the request's {CONFIG_PATH}"
     try:
         document, _ = _read(root, None, None, shown=name)
-    except SettingsError:
-        raise
-    except ValueError as exc:  # a scalar the YAML reader takes for a date or a number and cannot build (`2026-13-45`)
-        raise SettingsError(f"{name}: refused (not_yaml): {exc}") from exc
-    if document is None:
-        return {}
-    if not isinstance(document, dict):
-        raise SettingsError(f"{name}: the file must be a mapping with `version: 1`")
-    return _validate_a2a(document["a2a"], name) if "a2a" in document else {}
+        if document is None:
+            return {}
+        if not isinstance(document, dict):
+            raise _own_words(name, "the file must be a mapping with `version: 1`")
+        return _validate_a2a(document["a2a"], name) if "a2a" in document else {}
+    except SettingsError as error:
+        said = error.plain
+    raise _own_words(name, said or "the file cannot be used as settings")  # out of the handler, so no other error hangs on it
 
 
 def _read_named(root: str, key: str, relative: str, limit: int, reader: Callable[[str, int], bytes] | None) -> bytes | None:
@@ -389,7 +431,8 @@ def _preset(flags: Flags, env: Mapping[str, str], values: dict) -> tuple[str | N
 
 def _read(root: str, config: str | None, read: Callable[[str, int], bytes] | None, *,
           shown: str = CONFIG_PATH) -> tuple[object | None, str]:
-    """The document of the settings file and the name its messages use: `config` as given, else `shown`."""
+    """The document of the settings file and the name its messages use: `config` as given, else `shown`. Every failure is a
+    `SettingsError`, also (1.47.0) a scalar the YAML reader takes for a date or a number and cannot build."""
     if config is not None:
         name = config
         try:
@@ -407,13 +450,37 @@ def _read(root: str, config: str | None, read: Callable[[str, int], bytes] | Non
         except FileNotFoundError:
             return None, name
         except paths.TooLarge as exc:
-            raise SettingsError(f"{name}: refused (too_large): more than {safe_yaml.CONFIG_MAX} bytes") from exc
-        except (paths.UnsafePath, OSError) as exc:
-            raise SettingsError(f"{name}: cannot be read ({exc})") from exc
+            raise _own_words(name, f"refused (too_large): more than {safe_yaml.CONFIG_MAX} bytes") from exc
+        except paths.UnsafePath as exc:
+            raise SettingsError(f"{name}: cannot be read ({exc})",
+                                plain="cannot be read (a link in its path, or not a regular file)") from exc
+        except OSError as exc:
+            raise SettingsError(f"{name}: cannot be read ({exc})",
+                                plain=f"cannot be read ({exc.strerror or 'the system gave no reason'})") from exc
     try:
         return safe_yaml.loads(data, max_bytes=safe_yaml.CONFIG_MAX, name=name), name
     except safe_yaml.YamlRefused as exc:
-        raise SettingsError(str(exc)) from exc
+        raise SettingsError(str(exc), plain=_refused_yaml(exc)) from exc
+    except (ValueError, ArithmeticError) as exc:  # the constructor's own error, which may quote the value
+        raise _own_words(name, _NOT_BUILT) from exc
+
+
+# What is said of a date that does not exist, or of another scalar the YAML reader cannot build
+_NOT_BUILT = "refused (not_yaml): it holds a value that looks like a date or a number and is none; put it in quotes"
+# What was refused in a YAML file, in words that quote nothing of it
+_YAML_REFUSALS = {
+    "too_large": f"more than {safe_yaml.CONFIG_MAX} bytes", "alias": "it holds a YAML alias", "anchor": "it holds a YAML anchor",
+    "tag": "it holds a YAML tag", "merge_key": "it holds the YAML merge key",
+    "scalar_too_long": f"it holds a value of more than {safe_yaml.MAX_SCALAR} characters",
+    "too_deep": f"it is nested deeper than {safe_yaml.MAX_DEPTH}",
+    "too_many_entries": f"it holds a collection of more than {safe_yaml.MAX_ENTRIES} entries",
+}
+
+
+def _refused_yaml(error: safe_yaml.YamlRefused) -> str:
+    words = ("not UTF-8" if isinstance(error.__cause__, UnicodeDecodeError)
+             else _YAML_REFUSALS.get(error.rule, "the text is not YAML the scanner reads"))
+    return f"refused ({error.rule}): {words}{f', line {error.line}' if error.line is not None else ''}"
 
 
 def _validate(document: object, name: str) -> dict:
@@ -461,37 +528,42 @@ def _validate_a2a(mapping: object, name: str) -> dict:
     and `policy` (one such path each) and `agents` (at most 20 absolute http or https URLs of at most 1000 characters, without
     userinfo, a fragment or `${`). An `http://` agent is accepted here and never fetched (O4 spec 6.2)."""
     if not isinstance(mapping, dict):
-        raise SettingsError(f"{name}: `a2a` must be a mapping with the keys {', '.join(_A2A_KEYS)}")
-    for key in mapping:
+        raise _own_words(name, f"`a2a` must be a mapping with the keys {', '.join(_A2A_KEYS)}")
+    for position, key in enumerate(mapping, 1):
         if key not in _A2A_KEYS:
-            raise SettingsError(f"{name}: a2a: unknown key {str(key)!r}")
+            raise SettingsError(f"{name}: a2a: unknown key {str(key)!r}",
+                                plain=f"a2a: unknown key at position {position}; the keys are {', '.join(_A2A_KEYS)}")
     for key, limit in (("cards", A2A_MAX_CARDS), ("agents", A2A_MAX_AGENTS)):
         value = mapping.get(key, [])
         if not isinstance(value, list) or not all(isinstance(item, str) and item for item in value):
-            raise SettingsError(f"{name}: `a2a.{key}` must be a list of non-empty strings")
+            raise _own_words(name, f"`a2a.{key}` must be a list of non-empty strings")
         if len(value) > limit:
-            raise SettingsError(f"{name}: `a2a.{key}` lists {len(value)} entries; at most {limit}")
+            raise _own_words(name, f"`a2a.{key}` lists {len(value)} entries; at most {limit}")
     for key in ("keys", "policy"):
         if key in mapping and (not isinstance(mapping[key], str) or not mapping[key]):
-            raise SettingsError(f"{name}: `a2a.{key}` must be one relative path")
+            raise _own_words(name, f"`a2a.{key}` must be one relative path")
     values = dict(mapping)
     # (r0:F5) the setting keeps the normalised path `contain` returns, which is how the file set names a file:
     # `./deploy/card.json` is `deploy/card.json`, so a listed card is found and a key file read through the base reader.
     if "cards" in values:
-        values["cards"] = [_contained(name, "cards", relative) for relative in values["cards"]]
+        values["cards"] = [_contained(name, "cards", relative, f"entry {position}")
+                           for position, relative in enumerate(values["cards"], 1)]
     for key in ("keys", "policy"):
         if key in values:
-            values[key] = _contained(name, key, values[key])
-    for url in mapping.get("agents", []):
-        _check_agent_url(url, name)
+            values[key] = _contained(name, key, values[key], "its value")
+    for position, url in enumerate(mapping.get("agents", []), 1):
+        _check_agent_url(url, name, position)
     return values
 
 
-def _contained(name: str, key: str, relative: str) -> str:
+def _contained(name: str, key: str, relative: str, place: str) -> str:
+    """`relative` normalised. `place` is where in the setting it stands, for the text that does not quote it; the reasons of
+    `contain` are fixed words."""
     try:
         return contain("", relative)
     except UnsafePath as exc:
-        raise SettingsError(f"{name}: `a2a.{key}`: {relative!r} is not a path inside the scan root ({exc})") from exc
+        raise SettingsError(f"{name}: `a2a.{key}`: {relative!r} is not a path inside the scan root ({exc})",
+                            plain=f"`a2a.{key}`: {place} is not a path inside the scan root ({exc})") from exc
 
 
 def agent_url_problem(url: str) -> str | None:
@@ -519,10 +591,10 @@ def agent_url_problem(url: str) -> str | None:
     return problem
 
 
-def _check_agent_url(url: str, name: str) -> None:
+def _check_agent_url(url: str, name: str, position: int = 1) -> None:
     problem = agent_url_problem(url)
     if problem is not None:
-        raise SettingsError(f"{name}: `a2a.agents`: {url[:80]!r} {problem}")
+        raise SettingsError(f"{name}: `a2a.agents`: {url[:80]!r} {problem}", plain=f"`a2a.agents`: entry {position} {problem}")
 
 
 def _validate_connected(mapping: object, name: str) -> None:
@@ -542,5 +614,5 @@ def _validate_connected(mapping: object, name: str) -> None:
 
 __all__ = ["A2A_KEYS_MAX", "A2A_MAX_AGENTS", "A2A_MAX_CARDS", "A2A_POLICY_MAX", "A2a", "CONFIG_PATH", "CONNECTED_PACK_RE",
            "FAIL_ON", "Connected", "Flags", "Settings", "SettingsError", "agent_url_problem", "env_bool", "glob_match",
-           "load_settings", "request_a2a",
+           "load_settings", "names_a_policy", "request_a2a",
            "reviewed_setting"]

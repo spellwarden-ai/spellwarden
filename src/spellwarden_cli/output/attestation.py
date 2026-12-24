@@ -26,12 +26,14 @@ from spellwarden_cli.report import Notice, Report, ReportFinding
 STATEMENT_FORMATS = ("attestation", "attestation-predicate", "attestation-type", "attestation-subjects")
 ORGANISATION_RULE = "organisation-policy"  # every SW-ORG and SW-REG finding of a statement that may be public
 ORGANISATION_PREFIXES = ("SW-ORG-", "SW-REG-")
+# 1.47.0: the rules that refuse the call of an agent: the private registry's, and the delegation policy's
+CALL_REFUSED_RULES = frozenset({AGENT_NOT_ADMITTED, "SW-A2A-020"})
 PATH_MAX = 200
 # the notices that are a remote party's limit, and the ones that are a cap of the scanner's own output; every other notice that
 # names a path inside an item is a part of the item the scan says it did not judge (`content`)
 REMOTE_NOTICES = frozenset({"probe_list_incomplete", "probe_not_judged", "probe_skipped", "probe_fork_disabled",
-                            "a2a_fetch_failed", "a2a_keys_unavailable", "osv_lookup_incomplete", "osv_record_unread",
-                            "osv_not_looked_up", "osv_fork_disabled", "advisories_not_looked_up"})
+                            "a2a_fetch_failed", "a2a_card_not_checked", "a2a_keys_unavailable", "osv_lookup_incomplete",
+                            "osv_record_unread", "osv_not_looked_up", "osv_fork_disabled", "advisories_not_looked_up"})
 OUTPUT_NOTICES = frozenset({"findings_truncated"})
 # the words of the limit that stopped an item from being read in full, by the error's code
 LIMIT_WORDS = {
@@ -113,8 +115,9 @@ def _state(row: ReportFinding) -> str:
 def _targets(items: list[_Item], row: ReportFinding) -> list[_Item]:
     """The items a finding belongs to: the one whose report item key it carries; else those whose configuration entry sits at the
     finding's file and line (every one of them, when two entries share the line); else none. 1.47.0: a refusal of an A2A agent
-    by the private registry belongs to none: it judges the agent's address, and the item is the card that was read there."""
-    if row.finding.rule_id == AGENT_NOT_ADMITTED:
+    by the private registry or by a delegation policy belongs to none: it judges the agent's address and who calls it, and the
+    item is the card that was read there."""
+    if row.finding.rule_id in CALL_REFUSED_RULES:
         return []
     keyed = [item for item in items if row.item in item.row.keys]
     if keyed:

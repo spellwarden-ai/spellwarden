@@ -300,3 +300,46 @@ def test_the_a2a_attribute_names_stand_in_the_tables():
     assert "gen_ai.agent.name" in constants  # the walk does read the names the shared fields use
     assert [text for text in constants if text.startswith(("a2a.", "kong.a2a"))
             or text in ("gen_ai.agent.id", "gen_ai.agent.version", "http.route")] == []
+
+
+# Text that shows nothing: white space, a hidden character, both, and white space beside a control character.
+BLANK = {"space": " ", "spaces": "   ", "space-and-controls": " \t\n", "no-break-space": "\u00a0", "em-space": "\u2003",
+         "zero-width-space": "\u200b", "spaces-and-hidden": " \u200b\ufeff "}
+
+
+@pytest.mark.parametrize("value", ["", "\x00\x1f", 7, True, None, ["SendMessage"], {"name": "SendMessage"}, *BLANK.values()],
+                         ids=["empty", "controls", "number", "boolean", "null", "list", "object", *BLANK])
+def test_a_method_that_is_no_usable_text_does_not_make_a_span_a_delegation(value):
+    """Such a span is what its other attributes say, as if the method were not there, and is ignored when they say nothing."""
+    named = {"openinference.span.kind": "TOOL", "tool.name": "search"}
+    with_method, without = (_normalised(_traces([{"name": "call", "kind": 3, "attributes": attributes}]))
+                            for attributes in ({**named, "a2a.method.name": value}, named))
+    assert [(record.dialect, record.kind) for record in with_method.records] == [("openinference", "tool")]
+    assert with_method.records == without.records
+    assert _normalised(_traces([{"name": "call", "kind": 3, "attributes": {"a2a.method.name": value}}])).records == ()
+
+
+@pytest.mark.parametrize("blank", BLANK.values(), ids=BLANK)
+def test_a_blank_value_does_not_take_the_place_of_the_one_kong_sent(blank):
+    """A field is read from the first of its attributes that says something; without one the record lacks the field."""
+    kong = {"kong.a2a.operation": "message/send", "kong.a2a.task.id": "task-1"}
+    (record,) = _normalised(_traces([{"name": "kong.a2a", "attributes": {
+        "a2a.method.name": blank, "a2a.task.id": blank, **kong}}])).records
+    assert (record.dialect, record.a2a_method, record.a2a_task_id) == ("kong_a2a", "SendMessage", "task-1")
+    (record,) = _normalised(_traces([{"name": "kong.a2a", "attributes": dict.fromkeys(kong, blank)}])).records
+    assert (record.dialect, record.a2a_method, record.a2a_task_id) == ("kong_a2a", None, None)
+
+
+@pytest.mark.parametrize("blank", BLANK.values(), ids=BLANK)
+def test_a_blank_route_above_a_call_through_kong_is_no_route(blank):
+    record = _normalised(_traces([
+        {"name": "POST", "kind": 2, "span_id": "0000000000000a01", "attributes": {"http.route": blank}},
+        {"name": "kong.a2a", "parent_span_id": "0000000000000a01", "attributes": {"kong.a2a.operation": "message/send"}},
+    ])).records[-1]
+    assert (record.dialect, record.a2a_method, record.a2a_route) == ("kong_a2a", "SendMessage", None)
+
+
+def test_a_method_with_white_space_or_a_hidden_character_beside_its_text_stays_as_sent():
+    for sent in (" SendMessage ", "Send Message", "Send\u200bMessage", "."):
+        (record,) = _normalised(_traces([{"name": "call", "kind": 3, "attributes": {"a2a.method.name": sent}}])).records
+        assert (record.dialect, record.a2a_method) == ("a2a", sent)

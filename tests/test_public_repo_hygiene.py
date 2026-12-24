@@ -16,9 +16,11 @@ digest that matches is a hit. The check reads the files at HEAD's index
 from __future__ import annotations
 
 import hashlib
+import io
 import re
 import shutil
 import subprocess
+import tokenize
 from pathlib import Path
 
 import pytest
@@ -35,6 +37,14 @@ DIGESTS = frozenset({
 })
 RUN = re.compile(r"[A-Za-z0-9_./-]+")  # every marker is made of these characters
 SEPARATORS = frozenset("./_-")
+VERSION = re.compile(r"\b3\.1\d\b")
+COST = re.compile(r"\b(?:quadratic|the square|minutes)\b", re.IGNORECASE)
+# Paragraphs that hold both and tell nobody how to slow a released scanner down, each by words of its own
+KNOWN = {
+    "gh-119118": "an issue CPython has published and fixed",
+    "is prose, not a PowerShell argument": "a version in an example, and a pattern no release has",
+    "on a shared runner": "how a test measures",
+}
 
 
 def _hits(text: str, digests: frozenset[tuple[int, str]]) -> set[str]:
@@ -93,4 +103,41 @@ def test_no_tracked_text_file_names_a_private_path() -> None:
         except (UnicodeDecodeError, OSError):
             continue
         hits.extend(f"{rel}: marker {digest[:12]}" for digest in sorted(_hits(text, DIGESTS)))
+    assert hits == []
+
+
+def _paragraphs(source: str) -> list[str]:
+    """Each paragraph of the docstrings of `source` and each block of its comments, on one line."""
+    found: list[str] = []
+    comments: list[str] = []
+    last = -1
+    for token in tokenize.generate_tokens(io.StringIO(source).readline):
+        if token.type == tokenize.COMMENT:
+            if token.start[0] != last + 1:
+                comments.append("")
+            comments[-1] += " " + token.string.lstrip("# ")
+            last = token.start[0]
+        elif token.type == tokenize.STRING and token.string.startswith('"""'):
+            found += re.split(r"\n\s*\n", token.string)
+    return [" ".join(paragraph.split()) for paragraph in (*found, *comments)]
+
+
+def _costs(source: str) -> list[str]:
+    return [paragraph for paragraph in _paragraphs(source) if VERSION.search(paragraph) and COST.search(paragraph)]
+
+
+def test_the_search_for_a_cost_reads_comments_and_docstrings_by_paragraph() -> None:
+    assert _costs('"""On Python 3.11 it takes\nminutes."""\n') and _costs("x = 1  # with the square\n# on 3.12\n")
+    assert not _costs('"""On Python 3.11.\n\nIt takes minutes."""\n') and not _costs("# on 3.12\nx = 'minutes'\n# quadratic\n")
+
+
+def test_no_comment_says_what_an_input_costs_on_which_python() -> None:
+    """A comment says what is bounded. Which input takes how long on which version is for a private report (SECURITY.md)."""
+    hits: list[str] = []
+    for rel in _tracked():
+        if not rel.startswith(("src/", "tests/")) or not rel.endswith(".py") or not (ROOT / rel).is_file():
+            continue
+        text = (ROOT / rel).read_text(encoding="utf-8", errors="replace")
+        if VERSION.search(text) and COST.search(text):
+            hits.extend(f"{rel}: {paragraph[:80]}" for paragraph in _costs(text) if not any(known in paragraph for known in KNOWN))
     assert hits == []

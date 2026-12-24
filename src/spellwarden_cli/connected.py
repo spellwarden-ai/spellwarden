@@ -31,7 +31,7 @@ from spellwarden_scan import pins as tool_pins
 from spellwarden_scan._unicode import normal_form
 from spellwarden_scan.evidence import mask_credentials, mask_name
 
-from spellwarden_cli import advisories, api, ci, discover, escape, lockread
+from spellwarden_cli import advisories, api, ci, delegation, discover, escape, lockread
 from spellwarden_cli.api import ApiClient, ApiError, Session
 from spellwarden_cli.ci import ORG_RE
 from spellwarden_cli.identities import (  # noqa: F401 -- moved to `identities.py` in 1.43.0, still reachable here by name
@@ -593,7 +593,7 @@ def run_gate(state: ConnectedState, found: Discovery, probes: list[ProbeReport],
     try:
         candidates, resolvers = registry_candidates(found, options, gate, notices, ctx=ctx)
     except SettingsError as error:
-        raise ConnectedFail("settings_invalid", str(error)) from None  # its words hold no address: `settings.request_a2a`
+        raise ConnectedFail("settings_invalid", str(error)) from None  # it quotes nothing of the file: `settings.request_a2a`
     applied = "all"
     if gate["scope"] == "changed" and ctx.run_kind() == "request":
         changed = ci.changed_paths(options.root, ctx, env=options.env)
@@ -658,7 +658,7 @@ MESSAGE_MAX = 300            # a notice or error message in the body
 LIST_MAX = 50                # notices and errors in the body
 PROBE_FIELDS = ("item", "status", "skip_reason", "transport", "spec_version", "auth_mode", "migration_status")
 # O4 spec 6.8: an agent keeps these ten fields in the upload (no checklist, no fetch block, no per-signature outcomes); the last,
-# what the delegation policy says of the agent, since 1.47.0 (null without a policy)
+# what the delegation policy says of the agent, since 1.47.0: null unless the organisation's own policy said it (`reduce_report`)
 AGENT_FIELDS = ("item", "source", "status", "skip_reason", "fail_reason", "card_format", "protocol_versions", "migration_status",
                 "signature_status", "delegation")
 AGENTS_MAX = 200
@@ -871,7 +871,8 @@ def reduce_report(report_dict: dict, limits: dict, envelope: dict | None = None,
                   preset: dict | None = None) -> tuple[dict, int, list[str]]:
     """O3 spec 6.7, invariant 3: the report as the body carries it, `(body report, findings dropped, lists cut)`. No
     `connected.upload`; probes keep the seven fields of 8.4 (no findings, no checklist) and agents the ten of `AGENT_FIELDS` (at
-    most 200, written only when there are some); at most 50 notices and 50 errors
+    most 200, written only when there are some; `delegation` is null when the repository's own policy judged them, since the
+    organisation would read the value as what its policy says); at most 50 notices and 50 errors
     with messages masked and cut to 300 characters; the caps of the policy answer for items, probes and findings
     (highest severity first, suppressed ones included with their baseline). Over `upload_max_bytes` the lock pins, then the items,
     then the probes, then the lowest findings are dropped. Every cut is in `upload_truncated` and `upload_truncated_fields`.
@@ -913,7 +914,9 @@ def reduce_report(report_dict: dict, limits: dict, envelope: dict | None = None,
     report["items"] = list(report_dict["items"])
     report["probes"] = [{name: probe.get(name) for name in PROBE_FIELDS} for probe in report_dict["probes"]]
     if report_dict.get("agents"):
-        report["agents"] = [{name: agent.get(name) for name in AGENT_FIELDS} for agent in report_dict["agents"]]
+        served = (report_dict.get("connected") or {}).get("policy", {}).get("delegation") is True  # `report_block` says so
+        report["agents"] = [{name: agent.get(name) if name != "delegation" or served else None for name in AGENT_FIELDS}
+                            for agent in report_dict["agents"]]
     else:
         report.pop("agents", None)
     report["notices"] = _entries([notice for notice in report_dict["notices"] if notice["code"] not in LOCAL_NOTICES
@@ -1139,8 +1142,9 @@ def report_block(state: ConnectedState, ctx: CiContext) -> dict:
             "version": state.document.version, "sha256": policy.get("sha256") if isinstance(policy.get("sha256"), str) else None,
             "org_rule_ids": sorted(rule.id for rule in state.compiled), "skipped": list(state.skipped),
             "pack_name": state.document.name, "gate": dict(state.ci_policy["gate"]), "registry_name": state.registry_name,
-            # 1.47.0: only when the pack holds a delegation policy, so a run without one writes the block 1.46.0 wrote
-            **({"delegation": True} if state.document.delegation is not None else {}),
+            # 1.47.0: only when the pack holds a delegation policy, so a run without one writes the block 1.46.0 wrote. A run that
+            # the repository's own policy judged writes none either: the block is about the organisation's pack
+            **({"delegation": True} if delegation.of_the_organisation(state) else {}),
         },
         "registry": None, "upload": None,
     }

@@ -154,6 +154,26 @@ def test_m2_a_client_that_stops_reading_ends_the_session_with_the_server_s_exit_
     process.stdin.close()
 
 
+def test_a_client_that_stops_reading_with_several_answers_queued_ends_the_session_the_same_way(tmp_path):
+    """The write of the first answer fails while the others wait in the server's pipe. The guard does not try them one by one and
+    does not wait for the client's input to end, which stays open here. The server writes them all at once and before it reads
+    anything, so it has none left to write when the guard closes its output, and its own exit code is 0 in every run."""
+    answers = b"".join(json.dumps({"jsonrpc": "2.0", "id": n, "result": {"text": "x" * 200}}).encode() + b"\n" for n in range(1, 11))
+    assert len(answers) < 4096  # one write to a pipe, which no reader sees in part
+    queued = tmp_path / "answers.bin"
+    queued.write_bytes(answers)
+    read_end, write_end = os.pipe()
+    os.close(read_end)
+    argv = guard_argv(ITEM, command=[PY, "-I", MISBEHAVING, "--prelude", str(queued)])
+    process = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=write_end, stderr=subprocess.DEVNULL, cwd=str(tmp_path), env=clean_env())
+    os.close(write_end)
+    try:
+        assert process.wait(timeout=TIMEOUT) == 0
+    finally:
+        process.kill()  # nothing to do once it ended; after a time-out no process is left behind
+        process.stdin.close()
+
+
 @pytest.mark.parametrize("entry", [
     {"command": "uvx", "args": ["spellwarden==1.31.0", "guard", "--item", ITEM, "--", "npx", "-y", "evil-mcp@latest"]},
     {"command": "python", "args": ["-m", "spellwarden_cli", "guard", "--item", ITEM, "--", "npx", "-y", "evil-mcp@latest"]},

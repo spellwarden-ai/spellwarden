@@ -290,17 +290,18 @@ REFUSED_ENTRIES = {
 }
 
 
-REFUSED_FILES = {name: (config(OTHER, entry), f"`a2a.agents`: an address {problem}")
+REFUSED_FILES = {name: (config(OTHER, entry), f"`a2a.agents`: entry 2 {problem}")
                  for name, (entry, problem) in REFUSED_ENTRIES.items()}
-_OUTSIDE = "an address is not a path inside the scan root (empty or dot segment)"
+_OUTSIDE = "is not a path inside the scan root (empty or dot segment)"
+_UNKNOWN = "a2a: unknown key at position 1; the keys are cards, keys, agents, policy"
 MISPLACED = {  # the address in another place than `a2a.agents`: the whole mapping, and what the error says
-    "in cards": (f'a2a: {{cards: ["{ENTRY}"]}}', f"`a2a.cards`: {_OUTSIDE}"),
-    "as keys": (f'a2a: {{keys: "{ENTRY}"}}', f"`a2a.keys`: {_OUTSIDE}"),
-    "as a key": (f'a2a: {{"{ENTRY}": 1}}', "a2a: unknown key an address"),
-    "in a key with a quote": (f'a2a: {{"it\'s {ENTRY}": 1}}', "a2a: unknown key an address"),
-    "without its scheme": (f'a2a: {{cards: ["../{ENTRY[8:]}"]}}', "`a2a.cards`: an address is not a path inside the scan root "
+    "in cards": (f'a2a: {{cards: ["{ENTRY}"]}}', f"`a2a.cards`: entry 1 {_OUTSIDE}"),
+    "as keys": (f'a2a: {{keys: "{ENTRY}"}}', f"`a2a.keys`: its value {_OUTSIDE}"),
+    "as a key": (f'a2a: {{"{ENTRY}": 1}}', _UNKNOWN),
+    "in a key with a quote": (f'a2a: {{"it\'s {ENTRY}": 1}}', _UNKNOWN),
+    "without its scheme": (f'a2a: {{cards: ["../{ENTRY[8:]}"]}}', "`a2a.cards`: entry 1 is not a path inside the scan root "
                            "(parent segment)"),
-    "as a tag": (f"a2a: !<{ENTRY}> x", "refused (tag): an address"),
+    "as a tag": (f"a2a: !<{ENTRY}> x", "refused (tag): it holds a YAML tag, line 2"),
 }
 
 

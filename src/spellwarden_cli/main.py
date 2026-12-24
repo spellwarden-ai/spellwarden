@@ -305,8 +305,8 @@ def _scan_report(args: argparse.Namespace, context, credentials: Credentials,
     except SettingsError as exc:
         if staged is not None:  # 1.19.0: the index's git process ends here, not when the object is collected
             staged.close()
-        return _error_report(fail_on, as_of, "settings_invalid", args.config or ".spellwarden/config.yml", str(exc),
-                             source.notices), False
+        at = exc.path or args.config or ".spellwarden/config.yml"  # 1.47.0: the base revision's file, when that is at fault
+        return _error_report(fail_on, as_of, "settings_invalid", at, str(exc), source.notices), False
     connected_mode = bool(credentials.org) or credentials.key is not None or settings.connected.required
     if staged is not None and settings.connected.required and context is not None and context.provider is not None:
         # 1.19.0: in CI a scan without --staged would connect for `required`; a staged scan says that it did not (a notice)

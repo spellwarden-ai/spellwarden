@@ -745,7 +745,11 @@ ENGINE_1_47_0_CHANGES = {
          '                "probe_not_judged",\n'
          "                # 1.47.0: the delegation policy: the run does not know its repository, the file `a2a.policy` names is not there or\n"
          "                # is not used, and the policy says this repository builds an agent of which it holds no card\n"
-         '                "a2a_caller_unknown", "a2a_policy_missing", "a2a_policy_ignored", "a2a_policy_agent_card_missing")\n'),
+         '                "a2a_caller_unknown", "a2a_policy_missing", "a2a_policy_ignored", "a2a_policy_agent_card_missing",\n'
+         '                # 1.47.0: a request scanned with `--config`, whose base revision has a settings file that cannot be read\n'
+         '                "a2a_base_settings_unread",\n'
+         '                # 1.47.0: a remote agent a policy or the registry gate judges, whose card `--probe` was to read and did not\n'
+         '                "a2a_card_not_checked")\n'),
         ("    card_sha256: str | None = field(default=None, compare=False, repr=False)\n",
          "    card_sha256: str | None = field(default=None, compare=False, repr=False)\n"
          "    # 1.47.0: what the delegation policy in force says of the agent (`rules.a2a.DELEGATION_VALUES`); None without a policy, and\n"
@@ -784,9 +788,13 @@ ENGINE_1_47_0_CHANGES = {
          "            exempt = self.exempt_items()\n"),
         ('                    "advisories_not_compared", "advisory_withdrawn", "advisory_findings_truncated")\n',
          '                    "advisories_not_compared", "advisory_withdrawn", "advisory_findings_truncated")\n'
-         '# What every output shows, also one that has no list of notices: those above, and that a server was judged only in part, which is\n'
-         '# no notice of the advisory check and is uploaded like any other.\n'
-         'EVERY_OUTPUT_NOTICES = (*ADVISORY_NOTICES, "probe_not_judged")\n'),
+         "# 1.47.0: what a delegation policy did not judge, or that the repository's own is not the one in force: a report without findings\n"
+         '# that does not say so reads as a repository whose calls were all checked\n'
+         'DELEGATION_NOTICES = ("a2a_caller_unknown", "a2a_policy_missing", "a2a_policy_ignored", "a2a_policy_agent_card_missing")\n'
+         '# What every output shows, also one that has no list of notices: those of the advisory check, that a server was judged only in\n'
+         '# part, that the card of a judged agent was not checked, and those of a delegation policy. All but the first kind are uploaded\n'
+         '# like any other notice.\n'
+         'EVERY_OUTPUT_NOTICES = (*ADVISORY_NOTICES, "probe_not_judged", "a2a_card_not_checked", *DELEGATION_NOTICES)\n'),
         ('    schemas_unreadable: tuple[str, ...] = field(default=(), compare=False)\n',
          '    schemas_unreadable: tuple[str, ...] = field(default=(), compare=False)\n'
          '    # which limit ended the judging of a server that was judged only in part (`result.not_judged`): `server`, the time for one\n'

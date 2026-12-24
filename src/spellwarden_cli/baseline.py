@@ -247,16 +247,18 @@ def apply(baseline: Baseline, findings: Sequence[ReportFinding], *, as_of: date,
 def entry_state(entry: Entry, *, as_of: date, current: Mapping[str, Finding],
                 checked_files: Collection[str] = frozenset()) -> str:
     """`invalid`, `expired`, `active`, or for an entry that matches no current finding `connected` (a rule only a connected run
-    produces, or 1.47.0 a rule of the delegation policy, which needs the CI identity), `lookup` (1.31.0: a SW-DEP rule whose
-    file was not checked in full, `checked_files` being the report's `dependency_files_checked`: no lookup ran, or a package of
-    that file was not looked up, or an entry or included file of it was not read; review r1:F1 judges each entry on its own file,
-    never on the whole report) or `unmatched`."""
+    produces), `policy` (1.47.0: a rule of the delegation policy, whose findings may need the CI identity), `lookup` (1.31.0: a
+    SW-DEP rule whose file was not checked in full, `checked_files` being the report's `dependency_files_checked`: no lookup ran,
+    or a package of that file was not looked up, or an entry or included file of it was not read; review r1:F1 judges each entry
+    on its own file, never on the whole report) or `unmatched`."""
     finding = current.get(entry.fingerprint)
     if entry.added > as_of or (finding is not None and _problem_at(entry, finding, as_of) is not None):
         return "invalid"
     if as_of > entry.expires:
         return "expired"
     if finding is None:
+        if entry.rule in DELEGATION_RULE_IDS:
+            return "policy"
         if is_connected_rule(entry.rule):
             return "connected"
         judged = entry.path in checked_files and not entry.rule.startswith(ADVISORY_PREFIX)
@@ -295,6 +297,13 @@ def _days(text: str) -> int:
     return value
 
 
+# What `entry_state` says of an entry, for whoever reads the list
+_STATES = ("Print every entry with its state: active (it accepts a current finding), expired (its last day is over), invalid "
+           "(its dates or another field are not allowed, so it accepts nothing), connected (only a connected run gives the "
+           "findings of its rule), policy (only a run with a delegation policy does), lookup (the dependencies of its file were "
+           "not all looked up here), unmatched (no current finding has its fingerprint).")
+
+
 def add_parser(commands_: argparse._SubParsersAction) -> None:
     parser = commands_.add_parser("baseline", help="Accept findings with a reason and an expiry date.")
     actions = parser.add_subparsers(dest="baseline_command", required=True, parser_class=type(parser))
@@ -318,7 +327,7 @@ def add_parser(commands_: argparse._SubParsersAction) -> None:
     prune = actions.add_parser("prune", help="Remove entries that match nothing or expired more than 30 days ago.")
     prune.add_argument("path", nargs="?", default=".")
     prune.set_defaults(handler=cmd_prune)
-    listing = actions.add_parser("list", help="Print every entry with its state.")
+    listing = actions.add_parser("list", help="Print every entry with its state.", description=_STATES)
     listing.add_argument("path", nargs="?", default=".")
     listing.set_defaults(handler=cmd_list)
     for sub in (add, prune, listing):

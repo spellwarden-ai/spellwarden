@@ -272,7 +272,7 @@ def test_a_card_merged_first_does_not_let_the_next_request_call_as_its_agent(run
 
 @pytest.mark.parametrize(("content", "message"), [
     (json.dumps({"version": 1, "a2a": [OTHER]}), "`a2a` must be a mapping"),
-    (json.dumps({"version": 1, "a2a": {"agents": [OTHER], "agent": []}}), "a2a: unknown key 'agent'"),
+    (json.dumps({"version": 1, "a2a": {"agents": [OTHER], "agent": []}}), "a2a: unknown key at position 2;"),
     (settings_of(*(f"https://a{number}.example.com/" for number in range(21))), "`a2a.agents` lists 21 entries; at most 20"),
     (json.dumps({"version": 1, "a2a": None}), "`a2a` must be a mapping"),
     ("a2a: [\n", "refused (not_yaml)"),

@@ -375,11 +375,22 @@ def test_o4_the_agents_rows_of_the_field_table_accept_what_the_scanner_produces(
     assert "report.agents: over 200" in problems and any("source: 'elsewhere' not in the enumeration" in p for p in problems)
 
 
-def test_an_uploaded_agent_carries_what_the_delegation_policy_says_and_null_without_a_policy():
-    report = report_dict(agents=[agent_dict(n, delegation=value) for n, value in enumerate(DELEGATION_VALUES)] + [agent_dict(99)])
+def by_the_organisations_policy(**more) -> dict:
+    """`report_dict` of a run whose pack holds a delegation policy, as `connected.report_block` says it."""
+    base = report_dict(**more)
+    return {**base, "connected": {**base["connected"], "policy": {"delegation": True}}}
+
+
+def test_an_uploaded_agent_carries_what_the_organisations_policy_says_and_null_without_one():
+    agents = [agent_dict(n, delegation=value) for n, value in enumerate(DELEGATION_VALUES)] + [agent_dict(99)]
+    report = by_the_organisations_policy(agents=agents)
     body, _, _ = connected.reduce_report(report, LIMITS)
     assert [entry["delegation"] for entry in body["agents"]] == [*DELEGATION_VALUES, None]
     assert "delegation" not in report["agents"][-1]  # the report itself says nothing without a policy
+    # the same values, given by the repository's own policy: the organisation would read them as what its policy says
+    body, _, _ = connected.reduce_report(report_dict(agents=agents), LIMITS)
+    assert [entry["delegation"] for entry in body["agents"]] == [None] * len(agents)
+    assert [entry.get("delegation") for entry in agents] == [*DELEGATION_VALUES, None]  # the input is not changed
 
 
 def test_the_delegation_row_of_the_field_table_accepts_each_value_and_refuses_another():
@@ -388,7 +399,7 @@ def test_the_delegation_row_of_the_field_table_accepts_each_value_and_refuses_an
                                  ("enum", list(DELEGATION_VALUES))]
 
     def problems(value: object) -> list[str]:
-        report, _, _ = connected.reduce_report(report_dict(agents=[agent_dict(1, delegation=value)]), LIMITS)
+        report, _, _ = connected.reduce_report(by_the_organisations_policy(agents=[agent_dict(1, delegation=value)]), LIMITS)
         body = {"schema": 1, "run": {}, "report": {"agents": report["agents"]}}
         assert not any(path.startswith("report.agents") for path in unlisted_fields(body))
         return [problem for problem in validate_fields(body) if problem.startswith("report.agents")]

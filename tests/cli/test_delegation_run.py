@@ -347,7 +347,7 @@ def test_an_agent_whose_card_was_not_fetched_is_still_known_by_its_address(tmp_p
                                           ("failed", "failed", None, {"probe": True}),
                                           ("budget", "skipped", "budget", {"probe": True})):
         if name == "budget":
-            monkeypatch.setattr(probing, "MAX_REQUESTS", 0)
+            monkeypatch.setattr(probing, "BUDGET_SECONDS", 0.0)
         entry = agent(judge_here(tmp_path / name, BILLING, policy=allowed, **options))
         assert (entry.status, entry.skip_reason, entry.delegation) == (status, reason, "allowed_unchecked"), name
         refused = judge_here(tmp_path / name, BILLING, policy=other, **options)
@@ -628,9 +628,10 @@ def test_the_served_policy_is_the_one_in_force(a2a):
     assert served.document.delegation is not None
     assert in_force(A2a(), served) == (served.document.delegation, [], [])
     assert in_force(a2a, served) == (served.document.delegation, [ignored], [])
-    # a pack without a delegation policy: no rule runs, and the repository's own file does not take its place
+    # a pack without a delegation policy: what holds without a connection holds here too
     assert in_force(A2a(), connected("baseline")) == (None, [], [])
-    assert in_force(a2a, connected("baseline")) == (None, [ignored], [])
+    assert in_force(a2a, connected("baseline")) == in_force(a2a)
+    assert [delegation.of_the_organisation(state) for state in (served, connected("baseline"), None)] == [True, False, False]
 
 
 def test_without_a_state_the_file_is_the_policy():

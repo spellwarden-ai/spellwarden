@@ -15,6 +15,7 @@ from spellwarden_scan._unicode import normal_form
 from spellwarden_scan.agentconfig import url_parts
 from spellwarden_scan.hosts import is_plain_ipv6
 from spellwarden_scan.identity import server_identity
+from spellwarden_scan.normalise import SHOWS_NOTHING
 from spellwarden_scan.otel.dialects import (
     A2A_ANCESTOR_LEVELS, A2A_FIELD_SOURCES, A2A_METHOD_ATTRIBUTE, A2A_ROUTE_ATTRIBUTE, CLAUDE_CODE_CONTENT_ATTRIBUTES,
     CLAUDE_CODE_CONTENT_EVENTS, CLAUDE_CODE_EVENT_KINDS, CLAUDE_CODE_PLACEHOLDERS, CLAUDE_CODE_SERVICES,
@@ -187,6 +188,12 @@ def _plain_text(value: object) -> str | None:
         return None
     text = normal_form("NFC", _CONTROL.sub("", _encodable(value)))
     return text or None
+
+
+def _shown_text(value: object) -> str | None:
+    """`_plain_text`, and None also for a text of only white space and characters that show nothing (U+200B and the like)."""
+    text = _plain_text(value)
+    return text if text is not None and SHOWS_NOTHING.sub("", text).strip() else None
 
 
 def ident(value: object, limit: int) -> str | None:
@@ -397,7 +404,7 @@ def _span_dialect(span: Span, service: object) -> str | None:
         return "claude_code"
     if span.name.startswith("anthropic.") and service == CLAUDE_PLATFORM_SERVICE:
         return "claude_platform"
-    if A2A_METHOD_ATTRIBUTE in attributes:
+    if _shown_text(attributes.get(A2A_METHOD_ATTRIBUTE)) is not None:  # a key without usable text names no call
         return "a2a"
     if (span.name == KONG_A2A_SPAN and KONG_A2A_OPERATION_ATTRIBUTE in attributes
             and _plain_text(attributes[KONG_A2A_OPERATION_ATTRIBUTE]) != KONG_A2A_CARD_FETCH):
@@ -545,7 +552,7 @@ def _whole_number(value: object) -> str | None:
 
 
 def _a2a_text(value: object, source: A2ASource) -> str | None:
-    text = _whole_number(value) if source.whole_numbers and not isinstance(value, str) else _plain_text(value)
+    text = _whole_number(value) if source.whole_numbers and not isinstance(value, str) else _shown_text(value)
     if text is None or text == source.absent:
         return None
     return source.names.get(text, text) if source.names is not None else text
@@ -616,7 +623,7 @@ class _RequestSpans:
                     if trace_id is None or span_id is None:
                         continue
                     link = _Link(_hex_id(span.parent_span_id), A2A_ROUTE_ATTRIBUTE in span.attributes,
-                                 ident(span.attributes.get(A2A_ROUTE_ATTRIBUTE), 256))
+                                 ident(_shown_text(span.attributes.get(A2A_ROUTE_ATTRIBUTE)), 256))
                     if links.setdefault((trace_id, span_id), link) != link:
                         links[trace_id, span_id] = None
         return links

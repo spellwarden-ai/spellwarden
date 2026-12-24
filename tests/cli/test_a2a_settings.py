@@ -253,11 +253,11 @@ def test_the_requests_a2a_mapping_is_read_alone(tmp_path):
     (b"a2a:\n", "`a2a` must be a mapping"),
     (b"a2a: null\n", "`a2a` must be a mapping"),
     (b"a2a: ['https://a.example.com/']\n", "`a2a` must be a mapping"),
-    (b"a2a:\n  agent: []\n", "a2a: unknown key 'agent'"),
+    (b"a2a:\n  agent: []\n", "a2a: unknown key at position 1; the keys are cards, keys, agents, policy"),
     (b"a2a:\n  agents: ['ftp://a.example.com/']\n", "is not an absolute http or https URL"),
     (b"a2a:\n  agents: ['https://u:p@a.example.com/']\n", "holds userinfo"),
     (b"a2a:\n  keys: ../k.json\n", "is not a path inside the scan root"),
-    (b"a2a:\n  policy: ../p.json\n", "`a2a.policy`: '../p.json' is not a path inside the scan root"),
+    (b"a2a:\n  policy: ../p.json\n", "`a2a.policy`: its value is not a path inside the scan root"),
     (b"a2a:\n  policy: [p.json]\n", "`a2a.policy` must be one relative path"),
 ], ids=lambda value: value if isinstance(value, str) else "content")
 def test_a_request_mapping_that_cannot_be_used_names_the_requests_file(tmp_path, content, fragment):
@@ -391,7 +391,7 @@ def test_under_config_on_a_request_a_base_file_that_cannot_be_read_and_may_name_
         return load_settings(str(tmp_path), config=str(tmp_path / "scan.yml"), flags=Flags(), env={},
                              connected_read=reader_of({".spellwarden/config.yml": base})).a2a
 
-    with pytest.raises(SettingsError, match=r"^\.spellwarden/config\.yml: "):
+    with pytest.raises(SettingsError, match=r"^the base revision's \.spellwarden/config\.yml: "):
         under(content)
     # without a policy in it the scan goes on, as in 1.46.0
     assert under(b"version: 1\na2a: {agents: [\n") == under(b"version: 1\n")

@@ -120,14 +120,22 @@ NOTICE_CODES = ("no_agent_content", "git_unavailable", "exec_bits_unknown", "sym
                 "probe_not_judged",
                 # 1.47.0: the delegation policy: the run does not know its repository, the file `a2a.policy` names is not there or
                 # is not used, and the policy says this repository builds an agent of which it holds no card
-                "a2a_caller_unknown", "a2a_policy_missing", "a2a_policy_ignored", "a2a_policy_agent_card_missing")
+                "a2a_caller_unknown", "a2a_policy_missing", "a2a_policy_ignored", "a2a_policy_agent_card_missing",
+                # 1.47.0: a request scanned with `--config`, whose base revision has a settings file that cannot be read
+                "a2a_base_settings_unread",
+                # 1.47.0: a remote agent a policy or the registry gate judges, whose card `--probe` was to read and did not
+                "a2a_card_not_checked")
 # 1.37.0: what the advisory check says of itself. Every output shows these, also one that has no list of notices, and none is
 # uploaded to a service that does not take advisory findings
 ADVISORY_NOTICES = ("advisories_live", "advisories_not_looked_up", "advisories_cache_unused", "advisories_feed_disagrees",
                     "advisories_not_compared", "advisory_withdrawn", "advisory_findings_truncated")
-# What every output shows, also one that has no list of notices: those above, and that a server was judged only in part, which is
-# no notice of the advisory check and is uploaded like any other.
-EVERY_OUTPUT_NOTICES = (*ADVISORY_NOTICES, "probe_not_judged")
+# 1.47.0: what a delegation policy did not judge, or that the repository's own is not the one in force: a report without findings
+# that does not say so reads as a repository whose calls were all checked
+DELEGATION_NOTICES = ("a2a_caller_unknown", "a2a_policy_missing", "a2a_policy_ignored", "a2a_policy_agent_card_missing")
+# What every output shows, also one that has no list of notices: those of the advisory check, that a server was judged only in
+# part, that the card of a judged agent was not checked, and those of a delegation policy. All but the first kind are uploaded
+# like any other notice.
+EVERY_OUTPUT_NOTICES = (*ADVISORY_NOTICES, "probe_not_judged", "a2a_card_not_checked", *DELEGATION_NOTICES)
 SHIPPED_NOT_KEPT = " more findings of the shipped advisories were not kept"
 
 

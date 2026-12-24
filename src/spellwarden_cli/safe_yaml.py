@@ -21,11 +21,13 @@ _COLLECTION_ENDS = (yaml.MappingEndEvent, yaml.SequenceEndEvent)
 
 
 class YamlRefused(ValueError):
-    """`rule` names what was refused (spec 6.3)."""
+    """`rule` names what was refused (spec 6.3) and `line` (1.47.0) the line it is on, counted from 1, None when the reader gives
+    none. The message can quote the file; these two never do."""
 
-    def __init__(self, name: str, rule: str, detail: str = "") -> None:
+    def __init__(self, name: str, rule: str, detail: str = "", *, line: int | None = None) -> None:
         super().__init__(f"{name}: refused ({rule}){': ' + detail if detail else ''}")
         self.rule = rule
+        self.line = line
 
 
 def loads(data: bytes, *, max_bytes: int, name: str) -> object:
@@ -42,29 +44,32 @@ def loads(data: bytes, *, max_bytes: int, name: str) -> object:
         loaded = yaml.load(text, Loader=yaml.SafeLoader)  # noqa: S506 - every refusal above has been checked
         return replace_lone_surrogates_in_json(loaded)
     except yaml.YAMLError as exc:
-        raise YamlRefused(name, "not_yaml", str(exc).splitlines()[0] if str(exc) else "") from exc
+        mark = getattr(exc, "problem_mark", None)
+        raise YamlRefused(name, "not_yaml", str(exc).splitlines()[0] if str(exc) else "",
+                          line=mark.line + 1 if mark is not None else None) from exc
 
 
 def _check_events(text: str, name: str) -> None:
     # One frame per open collection: [is_mapping, entries, next scalar is a key]
     stack: list[list] = []
     for event in yaml.parse(text, Loader=yaml.SafeLoader):
+        line = event.start_mark.line + 1
         if isinstance(event, yaml.AliasEvent):
-            raise YamlRefused(name, "alias")
+            raise YamlRefused(name, "alias", line=line)
         if isinstance(event, (yaml.ScalarEvent, *_COLLECTION_STARTS)):
             if event.anchor is not None:
-                raise YamlRefused(name, "anchor")
+                raise YamlRefused(name, "anchor", line=line)
             if _explicit_tag(event):
-                raise YamlRefused(name, "tag", str(event.tag))
-            is_key = _count_node(stack, name)
+                raise YamlRefused(name, "tag", str(event.tag), line=line)
+            is_key = _count_node(stack, name, line)
             if isinstance(event, yaml.ScalarEvent):
                 if len(event.value) > MAX_SCALAR:
-                    raise YamlRefused(name, "scalar_too_long", f"more than {MAX_SCALAR} characters")
+                    raise YamlRefused(name, "scalar_too_long", f"more than {MAX_SCALAR} characters", line=line)
                 if is_key and event.value == "<<":
-                    raise YamlRefused(name, "merge_key")
+                    raise YamlRefused(name, "merge_key", line=line)
             else:
                 if len(stack) >= MAX_DEPTH:
-                    raise YamlRefused(name, "too_deep", f"nesting deeper than {MAX_DEPTH}")
+                    raise YamlRefused(name, "too_deep", f"nesting deeper than {MAX_DEPTH}", line=line)
                 stack.append([isinstance(event, yaml.MappingStartEvent), 0, True])
         elif isinstance(event, _COLLECTION_ENDS):
             stack.pop()
@@ -78,7 +83,7 @@ def _explicit_tag(event) -> bool:
     return not event.implicit
 
 
-def _count_node(stack: list[list], name: str) -> bool:
+def _count_node(stack: list[list], name: str, line: int) -> bool:
     """Counts the node in its parent collection; True when the node is a mapping key."""
     if not stack:
         return False
@@ -90,7 +95,7 @@ def _count_node(stack: list[list], name: str) -> bool:
             return False
     frame[1] += 1
     if frame[1] > MAX_ENTRIES:
-        raise YamlRefused(name, "too_many_entries", f"more than {MAX_ENTRIES} entries")
+        raise YamlRefused(name, "too_many_entries", f"more than {MAX_ENTRIES} entries", line=line)
     return is_mapping
 
 

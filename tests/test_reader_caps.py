@@ -15,8 +15,8 @@ import pytest
 from conftest import BYTECODE_FIXTURES, clean_md, make_package
 from container_builders import docx, zip_bytes
 
-from spellwarden_cli import files
-from spellwarden_scan import RuleSet, archive, bytecode, containers, deadline, normalise, package
+from spellwarden_cli import files, net
+from spellwarden_scan import RuleSet, _parse_guard, archive, bytecode, containers, deadline, normalise, package
 from spellwarden_scan.package import ContentLimit, TextLimit
 from spellwarden_scan.rules import (environment, growth_skl_041, growth_skl_042, json_commands, package_sources, sends, textlink,
                                     textmap, textparse, textread)
@@ -30,6 +30,22 @@ def _divergent_cache() -> dict[str, bytes]:
     """The SW-SKL-041 positive of the generated fixtures: a checked-hash cache built from other source than its `util.py`."""
     return {"scripts/util.py": (BYTECODE_FIXTURES / "source" / "util.py").read_bytes(),
             "scripts/__pycache__/util.cpython-312.pyc": (BYTECODE_FIXTURES / "3.12" / "util_extra.flags1.pyc").read_bytes()}
+
+
+def _marked_source() -> dict[str, bytes]:
+    """A shipped cache beside its own source, which holds two combining marks in a row (a letter of Vietnamese)."""
+    source = (BYTECODE_FIXTURES / "source" / "util.py").read_bytes() + "# e\u0323\u0302\n".encode()
+    cache = (BYTECODE_FIXTURES / "3.12" / "util.flags0.pyc").read_bytes()
+    return {"scripts/util.py": source,
+            "scripts/__pycache__/util.cpython-312.pyc": cache[:12] + len(source).to_bytes(4, "little") + cache[16:]}
+
+
+def _coded_source() -> dict[str, bytes]:
+    """A shipped cache beside its own source, in a coding that is decoded up to a size."""
+    source = b"# coding: idna\n" + (BYTECODE_FIXTURES / "source" / "util.py").read_bytes()
+    cache = (BYTECODE_FIXTURES / "3.12" / "util.flags0.pyc").read_bytes()
+    return {"scripts/util.py": source,
+            "scripts/__pycache__/util.cpython-312.pyc": cache[:12] + len(source).to_bytes(4, "little") + cache[16:]}
 
 
 def _nested() -> dict[str, bytes]:
@@ -84,6 +100,10 @@ CAPS = {
     ("bytecode", "MAX_OBJECTS"): (1, _divergent_cache, "SW-SKL-041"),
     ("bytecode", "MAX_STRINGS"): (1, _divergent_cache, "SW-SKL-041"),
     ("bytecode", "EXACT_SOURCE_MAX"): (0, _divergent_cache, "SW-SKL-041"),  # evidence only (spec 7.7)
+    # 1.47.0: a source with more marks in a row is not parsed: its cache is not compared and stays reported; a framework source is
+    # `unreadable`, exit 2 (tests/test_parse_guard.py)
+    ("_parse_guard", "MAX_MARKS"): (1, _marked_source, "SW-SKL-041"),
+    ("_parse_guard", "MAX_CODED"): (1, _coded_source, "SW-SKL-041"),  # the same for a source too long for the coding it declares
     ("package", "TEXT_MAX"): (16, lambda: {"notes.md": SENTENCE * 2}, "refused"),
     # evidence only (spec 8.6, 12): past each the finding stays
     ("growth_skl_042", "GLOBS_MAX"): (0, lambda: _hidden_archive(), "SW-SKL-042"),
@@ -189,8 +209,15 @@ NOT_CAPS = {
     ("bytecode", "MAGIC_NUL_REACH"): "where a NUL byte must lie for a file that is no .pyc but starts with a known magic to be "
                                      "compiled Python (a definition: CPython's argument count lies at byte 17; test_aa6_*)",
 }
+# 1.47.0: the bounds on an address that somebody else wrote: (value patched in, an address past it and within the other one). They
+# are not in `CAPS`, whose cases are packages, since no reader of a package parses an address. The older numbers of `net` bound a
+# connection and the size and depth of an answer, not a reader, and are tested with the fetcher (tests/cli/test_fetcher.py)
+ADDRESS_CAPS = {
+    "AUTHORITY_MAX": (24, "https://reader@mcp.example.com:8443/mcp"),
+    "HOST_MAX": (14, "https://mcp.example.com/mcp"),
+}
 # verification r6 Z20: the listing (`spellwarden_cli.files`) too, and float constants as well as integers
-MODULES = {"bytecode": bytecode, "containers": containers, "archive": archive, "package": package,
+MODULES = {"_parse_guard": _parse_guard, "bytecode": bytecode, "containers": containers, "archive": archive, "package": package,
            "growth_skl_041": growth_skl_041, "growth_skl_042": growth_skl_042, "files": files,
            "normalise": normalise, "deadline": deadline, "textparse": textparse, "textmap": textmap, "textread": textread,
            "textlink": textlink, "environment": environment, "package_sources": package_sources, "sends": sends,
@@ -328,3 +355,22 @@ def test_a_package_past_every_cap_is_refused_or_keeps_its_finding(monkeypatch, k
         return
     assert expected != "refused", (key, [(f.rule_id, f.evidence[:60]) for f in result.findings])
     assert any(finding.rule_id == expected for finding in result.findings), (key, [f.rule_id for f in result.findings])
+
+
+@pytest.mark.parametrize("name", sorted(ADDRESS_CAPS))
+def test_an_address_past_a_bound_is_a_failed_fetch_and_never_looked_up(monkeypatch, name):
+    value, url = ADDRESS_CAPS[name]
+    looked_up = []
+
+    def resolver(host: str) -> list[str]:
+        looked_up.append(host)
+        return []
+
+    def refused() -> net.FetchError:
+        with pytest.raises(net.FetchError) as error:
+            net.Fetcher(resolver=resolver).get(url, max_bytes=net.JSON_MAX, accept="application/json")
+        return error.value
+
+    assert not net.address_too_long(url) and net.TOO_LONG not in str(refused()) and looked_up == ["mcp.example.com"]
+    monkeypatch.setattr(net, name, value)
+    assert net.address_too_long(url) and net.TOO_LONG in str(refused()) and len(looked_up) == 1

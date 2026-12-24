@@ -3,7 +3,8 @@ the server says which repository the run is of, and the results go to the organi
 
 Each test guards against one of these faults: a repository that is judged by its own policy file and not by the organisation's, a
 repository that takes another one's name through a variable of its job, a request that passes because its base could not be read,
-and a repository whose organisation sets no policy that sees a change. What the pass says of a call or a card is in
+and a repository without any policy that sees a change. What the repository's own policy does under a pack that holds none is in
+`tests/cli/test_delegation_in_force.py`. What the pass says of a call or a card is in
 `tests/cli/test_delegation_run.py`, what a request adds in `tests/cli/test_delegation_request.py`."""
 from __future__ import annotations
 
@@ -143,8 +144,7 @@ def test_the_repositorys_own_policy_file_is_not_used(run_cli, make_repo, tmp_pat
 # --- an organisation without a policy ---------------------------------------------------------------------------------
 
 @pytest.mark.parametrize("skipped", [[], NEEDS_SCANNER], ids=["a pack without one", "one this scanner is not sent"])
-def test_a_served_pack_without_a_policy_runs_no_delegation_rule(run_cli, make_repo, tmp_path, api_double, skipped):
-    """Also when the repository's own file forbids the call: it does not take the place of what the organisation did not set."""
+def test_without_a_policy_in_the_pack_or_the_repository_no_delegation_rule_runs(run_cli, make_repo, tmp_path, api_double, skipped):
     fake, _ = api_double
     answer = policy_answer([], skipped=skipped)
     assert answer["policy"]["document"]["schema"] == 1
@@ -156,14 +156,6 @@ def test_a_served_pack_without_a_policy_runs_no_delegation_rule(run_cli, make_re
     assert report["connected"]["policy"]["skipped"] == skipped and "delegation" not in report["connected"]["policy"]
     assert [("delegation" in entry, entry["status"]) for entry in report["agents"]] == [(False, "skipped")]
     assert values(uploaded(fake)) == {BILLING: None}  # sent as null
-
-    fake.requests.clear()
-    serve(fake, answer)
-    commit(repo, {CONFIG: settings_of(BILLING), POLICY: policy_of(policy_agent("archive"))})
-    code, own = scan(run_cli, repo, env_of())
-    assert code == 0 and own["findings"] == [] and own["errors"] == [] and own["agents"] == report["agents"]
-    assert notice(own, "a2a_policy_ignored") == IGNORED
-    assert [entry for entry in own["notices"] if entry["code"] != "a2a_policy_ignored"] == report["notices"]
 
 
 # --- a request --------------------------------------------------------------------------------------------------------
@@ -201,7 +193,7 @@ def test_the_policy_and_the_registry_read_the_requests_file_and_say_so_once(run_
     commit(repo, {CONFIG: settings_of("https://deploy:hunter2@agent.example.com/", policy=None)})
     code, report = scan(run_cli, repo, on_merge_request(base))
     [error] = report["errors"]
-    assert code == 2 and error["code"] == "settings_invalid" and "`a2a.agents`: an address holds userinfo" in error["message"]
+    assert code == 2 and error["code"] == "settings_invalid" and "`a2a.agents`: entry 1 holds userinfo" in error["message"]
     assert "hunter2" not in json.dumps(report)
 
 

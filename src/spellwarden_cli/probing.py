@@ -8,6 +8,11 @@ whole-phase budget, the workers, and the bounds on what an answer may put in a r
   (`a2a_probe.KeysetTask`). MCP tasks come first, then agents, then key sets, so adding A2A content never takes budget from
   the probes a repository already had. Each kind is capped (50 servers, 20 agents, 20 key sets); what is over the cap is
   skipped, `limit` for a server and `budget` for the other two.
+- Agents apart (1.47.0): in a run whose agents a delegation policy or the registry gate judges, servers that answer slowly must
+  not decide whether an agent's card is read, nor whether the key set of a repository card is, without which its signature is
+  not judged. The agent tasks and, after them, the key set tasks then have four workers and 200 connections of their own beside
+  those of the servers, under the same 120 s, so neither side takes anything from the other. An agent the phase still did not
+  reach is said in every output (`delegation.cards_not_checked`). Every other run keeps the order above.
 - Budget: four tasks at a time; at most 300 connections and 120 s of wall
   clock for the whole phase. Once either is spent no new connection starts (the fetcher's gate), requests in
   flight end at their own 10 s deadline, and every task that was refused a connection or not started is `budget`
@@ -22,7 +27,8 @@ whole-phase budget, the workers, and the bounds on what an answer may put in a r
   from which the lock file's pins are made and with which they are compared, is always taken. The 120 s of the phase stop
   connections and not the judging: a server whose answers were there in time is judged after them. `--time-limit` stops no
   connection of the phase.
-- A probe refused by the SSRF rules (`private_address`, `not_https`) records the refusal code only.
+- A probe refused by the SSRF rules (`private_address`, `not_https`) records the refusal code only, and so does a server whose
+  configured address is too long to be parsed (`address_too_long`, 1.47.0): it is `refused` and no request is made for it.
 - Every string an answer puts in a result is cut to 1000 characters (the server's instructions to 16,000 and a resource
   address to 2,048), every list to 200 items, every mapping to 200 keys and 8 levels before the engine evaluates it; the output
   modules escape what they print (spec 6.13).
@@ -46,7 +52,7 @@ from spellwarden_scan.version import __version__
 from spellwarden_cli import escape
 from spellwarden_cli import probe as prober
 from spellwarden_cli.discover import Discovery
-from spellwarden_cli.net import FetchError, Fetcher
+from spellwarden_cli.net import FetchError, Fetcher, address_too_long, url_head
 from spellwarden_cli.report import Notice, ProbeReport, ReportFinding
 
 MAX_WORKERS = 4
@@ -54,10 +60,14 @@ MAX_SERVERS = 50
 MAX_AGENTS = 20
 MAX_CARD_KEYSETS = 20
 MAX_REQUESTS = 300
+# The agents' and key sets' own, when they are apart: four requests for each of 20 agents and one for each of 20 key sets, and a
+# redirect of each
+MAX_AGENT_REQUESTS = 200
 BUDGET_SECONDS = 120.0
 JUDGE_SECONDS = 30.0  # for judging what one server sent, on the phase's clock
 JUDGE_LEAST_SECONDS = 2.0  # what a server has of them however little `--time-limit` leaves; ordinary ones take milliseconds
 REFUSALS = ("private_address", "not_https")
+ADDRESS_TOO_LONG = "address_too_long"  # the refusal of a server whose address `net.address_too_long` stops
 MAX_TEXT = prober.MAX_DESCRIPTION
 MAX_ITEMS = prober.MAX_TOOLS
 MAX_KEYS = 200
@@ -74,7 +84,8 @@ class ProbeTarget:
 
 
 def probe_targets(found: Discovery) -> tuple[list[ProbeTarget], list[ProbeReport]]:
-    """The servers to probe, sorted by item, and the `unresolved` skips."""
+    """The servers to probe, sorted by item, and the `unresolved` skips. An `https` server whose address is too long to be parsed
+    is one of the first: its task refuses it (`_probe_one`), so it is reported with that reason and not left out."""
     targets: list[ProbeTarget] = []
     skipped: list[ProbeReport] = []
     for document in (*found.documents, *found.code_documents):  # 1.31.0 (spec 6.5): servers declared in framework code too
@@ -88,7 +99,7 @@ def probe_targets(found: Discovery) -> tuple[list[ProbeTarget], list[ProbeReport
                 skipped.append(ProbeReport(item, "skipped", "unresolved", None))
                 continue
             try:
-                scheme = urlsplit(server.url).scheme.lower()
+                scheme = url_head(server.url)[0] if address_too_long(server.url) else urlsplit(server.url).scheme.lower()
             except ValueError:
                 continue
             if scheme == "https":
@@ -211,6 +222,8 @@ def _probe_one(target: ProbeTarget, rules: RuleSet, budget: _Budget, fetcher_fac
                ) -> tuple[ProbeReport, list[ReportFinding], str | None]:
     if budget.spent:
         return ProbeReport(target.item, "skipped", "budget", None), [], None
+    if address_too_long(target.url):
+        return ProbeReport(target.item, "skipped", "refused", None), [], ADDRESS_TOO_LONG
     paging = threading.Event()
     fetcher, refused = gated_fetcher(fetcher_factory, budget, paging)
     result = prober.probe(fetcher, target.url, release=__version__, now_iso=now_iso, clock=budget.clock, paging=paging)
@@ -400,20 +413,28 @@ class PhaseResult:
 def run_combined(targets: Sequence[ProbeTarget], rules: RuleSet, *, agent_tasks: Sequence[ProbeTask] = (),
                  keyset_tasks: Sequence[ProbeTask] = (), fetcher_factory: Callable[[], Fetcher],
                  clock: Callable[[], float] = time.monotonic, now_iso: str, notices: list[Notice] | None = None,
-                 org_budget: Callable[[], OrgRuleBudget] | None = None, deadline: Deadline | None = None) -> PhaseResult:
+                 org_budget: Callable[[], OrgRuleBudget] | None = None, deadline: Deadline | None = None,
+                 agents_apart: bool = False) -> PhaseResult:
     """Runs the MCP probes, then the agent tasks, then the key-set tasks under one budget (300 connections, 120 s, four at a
     time). Reports are in item order, whatever order the workers finished in; every MCP skip is also a `probe_skipped` notice
     in `notices` (a refusal names its code and nothing else). With `org_budget` (connected mode, O3 spec 6.5) each probed
     server's org rules run under a budget of their own. `deadline` is the scan's, when it has one: it shortens the judging of a
-    server (`judge_seconds`) and stops no connection."""
+    server (`judge_seconds`) and stops no connection. With `agents_apart` (1.47.0) the agent tasks and then the key-set tasks run
+    beside the servers and not after them, on workers and connections of their own; the results are in the same order either
+    way."""
     ordered = sorted(targets, key=lambda target: target.item)
     chosen, over = ordered[:MAX_SERVERS], ordered[MAX_SERVERS:]
     agents, agents_over = list(agent_tasks[:MAX_AGENTS]), list(agent_tasks[MAX_AGENTS:])
     keysets, keysets_over = list(keyset_tasks[:MAX_CARD_KEYSETS]), list(keyset_tasks[MAX_CARD_KEYSETS:])
-    tasks: list[ProbeTask] = [McpTask(target, rules, now_iso, org_budget, deadline) for target in chosen] + agents + keysets
+    servers: list[ProbeTask] = [McpTask(target, rules, now_iso, org_budget, deadline) for target in chosen]
     budget = _Budget(clock, seconds=BUDGET_SECONDS, requests=MAX_REQUESTS)
-    with ThreadPoolExecutor(max_workers=MAX_WORKERS, thread_name_prefix="spellwarden-probe") as pool:
-        outcomes = list(pool.map(lambda task: task.run(fetcher_factory, budget), tasks))
+    own = _Budget(clock, seconds=BUDGET_SECONDS, requests=MAX_AGENT_REQUESTS) if agents_apart else budget
+    with (ThreadPoolExecutor(max_workers=MAX_WORKERS, thread_name_prefix="spellwarden-probe") as pool,
+          ThreadPoolExecutor(max_workers=MAX_WORKERS, thread_name_prefix="spellwarden-agent") as beside):  # no task, no thread
+        others = [*agents, *keysets]
+        apart = beside.map(lambda task: task.run(fetcher_factory, own), others if agents_apart else [])
+        shared = servers if agents_apart else [*servers, *others]
+        outcomes = [*pool.map(lambda task: task.run(fetcher_factory, budget), shared), *apart]
     mcp = outcomes[:len(chosen)]
     reports = [report for report, _, _ in mcp] + [ProbeReport(t.item, "skipped", "limit", None) for t in over]
     findings = [finding for _, found, _ in mcp for finding in found]

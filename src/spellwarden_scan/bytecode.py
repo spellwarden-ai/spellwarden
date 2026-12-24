@@ -5,7 +5,8 @@ tokens (the names test, spec 7.6). Pure: bytes in, facts out. `marshal` is used 
 itself (`exact_comparison`, evidence only, spec 7.7); `_imp.source_hash` checks hash-based caches (spec 7.5).
 
 A file the reader cannot judge is a `BytecodeRefusal` (a magic outside the table on a shipped candidate, spec D22), which
-`package.Package.build` turns into `package.ContentLimit`; this module imports nothing of the package."""
+`package.Package.build` turns into `package.ContentLimit`; this module imports nothing of the package but `_parse_guard`, which
+imports nothing of it."""
 from __future__ import annotations
 
 import _imp
@@ -23,6 +24,8 @@ import tokenize
 import warnings
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, field
+
+from spellwarden_scan._parse_guard import TOO_MANY, LongSource, coding_of, marks_line
 
 # Spec 7.4.2: the final magic number of each release the release job covers, and CPython 3.7 (header reasons only).
 MAGIC_RELEASES: dict[int, tuple[int, int]] = {
@@ -523,13 +526,16 @@ _FIELD = "\ue000"  # stands for a replacement field while an f-string's literal 
 def _segments(text: str, words: _Words, depth: int) -> list[object] | None:
     """One string token as segments: literal values (str or bytes) and `None` for each replacement field of an f-string. The
     names and strings of each field's expression, and the literal text of its format specification, go into `words`. None
-    when the token is not a literal. An f-string is read as the plain string whose text has each field replaced by one
-    private-use character (`{{` and `}}` as single braces), then split there."""
+    when the token is not a literal, or is one that is not handed to the parser (`_parse_guard`): it then vouches for nothing.
+    An f-string is read as the plain string whose text has each field replaced by one private-use character (`{{` and `}}` as
+    single braces), then split there."""
     match = _PREFIX.match(text)
     if match is None:
         return None
     prefix = match.group(1)
     if "f" not in prefix.lower():
+        if marks_line(text) is not None:
+            return None
         try:
             value = ast.literal_eval(text)
         except (SyntaxError, ValueError, MemoryError, RecursionError):
@@ -557,8 +563,11 @@ def _segments(text: str, words: _Words, depth: int) -> list[object] | None:
                     words.strings.add(spec_part)
                 else:
                     _collect(_split_field(spec_part)[0], words, depth + 1)
+    literal = plain + quote + "".join(rebuilt) + quote
+    if marks_line(literal) is not None:  # the text kept of `{name=}` may close the quotes and leave a name behind them
+        return None
     try:
-        value = ast.literal_eval(plain + quote + "".join(rebuilt) + quote)
+        value = ast.literal_eval(literal)
     except (SyntaxError, ValueError, MemoryError, RecursionError):
         return None
     if not isinstance(value, str):
@@ -854,7 +863,10 @@ def _vocabulary(source: str, *, folds: bool = True, tick: Tick | None = None) ->
 def _folded_and_annotations(source: str, tick: Tick | None = None) -> list[object]:
     """String constants CPython folds from the source's constants (`"ab" "cd"` is one token; `"ab" + "cd"`, `"ab" * 2`), and
     the annotation texts stored under `from __future__ import annotations`. Read from the syntax tree when the scanner's
-    Python parses the source; nothing otherwise."""
+    Python parses the source; nothing otherwise, nor of a source that is not handed to the parser (`_parse_guard`): it vouches
+    for less, never for more."""
+    if marks_line(source) is not None:
+        return []
     try:
         with warnings.catch_warnings():  # a source's `SyntaxWarning` (`1if x`, `"\d"`) is no message of the scanner (fold 4 fuzz)
             warnings.simplefilter("ignore")
@@ -1118,12 +1130,14 @@ _UNSET = object()
 class SourceFacts:
     """Verification r5 Y21: what one source vouches for, worked out once a package however many caches stand for it (the
     decoded text, the tokens' vocabulary, the vocabulary with folded constants, whether this Python parses it, and the body of
-    the engine's own compilation by optimisation level). `read_cache` fills it as it needs each part."""
+    the engine's own compilation by optimisation level). `read_cache` fills it as it needs each part. `refused`: why the source is
+    not decoded or its text not handed to the parser (`_parse_guard`), None when it is."""
     text: str | None
     words: object = _UNSET
     folded: object = _UNSET
     readable: bool | None = None
     own: dict[int, object] = field(default_factory=dict)
+    refused: str | None = None
 
 
 def names_test(body: Body, source: str, release: tuple[int, int], *, tick: Tick | None = None,
@@ -1245,7 +1259,10 @@ def exact_comparison(body: Body, source: str, release: tuple[int, int], optimize
 
 
 def _own_body(source: str, release: tuple[int, int], optimize: int, tick: Tick | None) -> Body | str:
-    """The engine's own compilation of `source`, walked; "no" when it does not compile."""
+    """The engine's own compilation of `source`, walked; "no" when it does not compile or is not handed to the compiler
+    (`_parse_guard`): there is then no comparison, never an equal one."""
+    if marks_line(source) is not None:
+        return "no"
     try:
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
@@ -1730,7 +1747,10 @@ class CacheReading:
 
 def _readable_here(text: str, tick: Tick | None = None) -> bool:
     """Whether the running interpreter tokenizes and parses `text`: a source written for a newer release may use syntax this
-    one does not have (PEP 701 f-strings and PEP 695 type parameters before 3.12, for example)."""
+    one does not have (PEP 701 f-strings and PEP 695 type parameters before 3.12, for example). False too for a source that is not
+    handed to the parser (`_parse_guard`)."""
+    if marks_line(text) is not None:
+        return False
     if _tokens(text, tick) is None:
         return False
     try:
@@ -1748,11 +1768,13 @@ _LINE_ENDS = re.compile(rb"(?<=\n)|(?<=\r)(?!\n)")
 def _decoded(source: bytes) -> str | None:
     """The source as CPython's compiler reads it: decoded by its coding line, with `\\r\\n` and a lone `\\r` read as line ends
     (`importlib.util.decode_source`; verification r5 Y22). None when it does not decode (verification r5 Y19: a codec such as
-    `undefined` raises a plain `UnicodeError`): the source then vouches for nothing."""
+    `undefined` raises a plain `UnicodeError`): the source then vouches for nothing. Raises `LongSource` (`_parse_guard`)."""
     try:
-        lines = iter(_LINE_ENDS.split(source))  # verification r6 Z17: a lone `\r` ends a line for the coding line too
-        encoding, _lines = tokenize.detect_encoding(lambda: next(lines, b""))
+        # verification r6 Z17: a lone `\r` ends a line for the coding line too
+        encoding = coding_of(source, _LINE_ENDS.split(source))
         return io.IncrementalNewlineDecoder(None, True).decode(source.decode(encoding), final=True)
+    except LongSource:
+        raise
     except (SyntaxError, LookupError, UnicodeError, ValueError):
         return None
 
@@ -1767,7 +1789,9 @@ def read_cache(path: str, data: bytes, kind: str, source_path: str | None, sourc
     the names test has no answer on this scanner (a scanner running on that release or a later one has it): the cache keeps the
     header's reason, C when shipped (body not compared), and an on-disk flags 0 cache gets `notice` (never B, never the
     `faithful_on_disk` drop), as for a magic this scanner does not know (D33). A source that does not parse on a release equal
-    to or newer than the cache's vouches for nothing (spec 7.6). `tick` is the scan's deadline meter (spec 10.1); whatever it
+    to or newer than the cache's vouches for nothing (spec 7.6). A source that is not handed to the parser of any Python
+    (`_parse_guard`) has no names answer on any, so its cache keeps the header's reason, C on disk too, and never a notice alone.
+    `tick` is the scan's deadline meter (spec 10.1); whatever it
     raises leaves this function unchanged.
 
     `source_time` (owner decision D42, spec 25): the whole seconds of the source file's modification time on disk, which the
@@ -1843,10 +1867,17 @@ def read_cache(path: str, data: bytes, kind: str, source_path: str | None, sourc
     if facts is None:
         if tick is not None:
             tick(len(source_bytes))
-        facts = SourceFacts(_decoded(source_bytes))
+        try:
+            decoded = _decoded(source_bytes)
+            facts = SourceFacts(decoded, refused=f"the source holds {TOO_MANY}" if decoded and marks_line(decoded) else None)
+        except LongSource as exc:
+            facts = SourceFacts(None, refused=str(exc))
         if memo is not None and source_path is not None:
             memo[source_path] = facts
     text = facts.text
+    if facts.refused is not None:  # on every Python alike, and no notice in place of the finding: no other scanner reads it
+        reading["body_note"] = f"names not compared: {facts.refused}"
+        return CacheReading(**reading)
     if text is not None and header.release > RUNNING and facts.readable is None:
         facts.readable = _readable_here(text, tick)
     if text is not None and header.release > RUNNING and not facts.readable:

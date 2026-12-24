@@ -190,7 +190,11 @@ def test_notice_and_error_codes_are_todays_plus_the_closed_lists_of_spec_6_9():
         # 1.47.0: a probed server whose texts were not all judged in the time for one server or before --time-limit
         "probe_not_judged",
         # 1.47.0: the delegation policy
-        "a2a_caller_unknown", "a2a_policy_missing", "a2a_policy_ignored", "a2a_policy_agent_card_missing")
+        "a2a_caller_unknown", "a2a_policy_missing", "a2a_policy_ignored", "a2a_policy_agent_card_missing",
+        # 1.47.0: a request scanned with --config whose base revision's settings file cannot be read
+        "a2a_base_settings_unread",
+        # 1.47.0: a judged agent whose card the probe phase did not reach in time
+        "a2a_card_not_checked")
     assert ERROR_CODES == TODAYS_ERROR_CODES + (
         "connected_config", "connected_key_invalid", "connected_no_credential", "connected_auth", "connected_subscription",
         "connected_ci_key_required", "connected_forbidden", "connected_rate_limited", "connected_unavailable",
@@ -220,11 +224,12 @@ def test_notice_and_error_codes_are_todays_plus_the_closed_lists_of_spec_6_9():
     assert len(set(NOTICE_CODES)) == len(NOTICE_CODES) and len(set(ERROR_CODES)) == len(ERROR_CODES)
 
 
-def test_every_output_shows_the_advisory_checks_notices_and_a_server_not_judged_in_full():
-    from spellwarden_cli.report import ADVISORY_NOTICES, EVERY_OUTPUT_NOTICES, of_advisory_check
+def test_every_output_shows_the_advisory_checks_notices_a_server_not_judged_in_full_and_those_of_a_delegation_policy():
+    from spellwarden_cli.report import ADVISORY_NOTICES, DELEGATION_NOTICES, EVERY_OUTPUT_NOTICES, of_advisory_check
 
-    assert EVERY_OUTPUT_NOTICES == (*ADVISORY_NOTICES, "probe_not_judged")
-    assert "probe_not_judged" not in ADVISORY_NOTICES and not of_advisory_check("probe_not_judged", "any words")
+    assert EVERY_OUTPUT_NOTICES == (*ADVISORY_NOTICES, "probe_not_judged", "a2a_card_not_checked", *DELEGATION_NOTICES)
+    for code in ("probe_not_judged", "a2a_card_not_checked", *DELEGATION_NOTICES):
+        assert code not in ADVISORY_NOTICES and not of_advisory_check(code, "any words")
 
 
 def test_the_1_45_0_codes_change_no_group_of_codes():

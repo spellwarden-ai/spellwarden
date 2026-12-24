@@ -31,7 +31,7 @@ from spellwarden_scan.rules.a2a import http_agent_finding
 from spellwarden_cli import jws
 from spellwarden_cli.agents import (KeyFetch, Trust, fetchable_https, key_notices, notice_keys, outcomes_of, reduced,
                                     truncation_notices)
-from spellwarden_cli.net import FetchError, Fetcher
+from spellwarden_cli.net import FetchError, Fetcher, address_too_long
 from spellwarden_cli.probing import _Budget, gated_fetcher
 from spellwarden_cli.report import AgentReport, Notice, ReportFinding
 from spellwarden_cli.settings import agent_url_problem
@@ -83,6 +83,16 @@ def internal_by_text(host: str) -> bool:
     except ValueError:
         pass
     return host == "localhost" or "." not in host or host.endswith((".internal", ".local", ".localhost"))
+
+
+def _host_of(url: str) -> str:
+    """The host of an address that was fetched, in lower case. None is named for one that is too long or does not parse: the
+    scanner's own fetcher gives none, and one that another fetcher gives (`check_agent`) is then taken for another host than the
+    one asked."""
+    try:
+        return "" if address_too_long(url) else (urlsplit(url).hostname or "").lower()
+    except ValueError:
+        return ""
 
 
 def fetch_keyset(fetcher: Fetcher, url: str, notices: list[Notice]) -> KeyFetch:
@@ -225,8 +235,7 @@ class AgentTask:
             return self._failed(form, _DOCUMENT_FAILURES[document.error], target, 200, response.url)
         notices: list[Notice] = []
         fetched = self._key_sets(fetcher, document, notices, judge_without_keys)
-        requested_host = (urlsplit(target).hostname or "").lower()
-        cross = (urlsplit(response.url).hostname or "").lower() != requested_host
+        cross = _host_of(response.url) != _host_of(target)
         origin = CardOrigin("remote", form, reduced(target), reduced(response.url), cross)
         outcomes = outcomes_of(document, self.trust, fetched)
         result = evaluate_agent_card(document, self.rules, origin=origin, signatures=outcomes, location_path=self.location_path,
@@ -307,7 +316,8 @@ def plan_remote(agents: tuple[str, ...], location_path: str, *, probe: bool, for
     """The plan for `a2a.agents` (6.5): an `http://` URL is never fetched (`skipped`, `not_https`; SW-A2A-004 when its host is
     public by its text, D30); without `--probe` every other agent is `skipped` (`probe_off`) and the run carries one notice;
     on a request from a fork they are `skipped` (`fork`); the rest become `AgentTask`s, in settings order. `keep_cards` is
-    `AgentTask.keep_cards`; the reports made here then hold the address as listed too."""
+    `AgentTask.keep_cards`; the reports made here then hold the address as listed too. The settings refuse an address over
+    `A2A_AGENT_URL_MAX` characters, so what is parsed here is short."""
     plan = RemotePlan()
     off = 0
     for url in agents:

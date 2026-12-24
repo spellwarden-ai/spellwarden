@@ -2,7 +2,9 @@
 `baseline add`, `prune` and `list` commands, and a rendered file that reads back unchanged."""
 from __future__ import annotations
 
+import inspect
 import json
+import re
 from datetime import date
 from pathlib import Path
 
@@ -294,6 +296,15 @@ def test_list_prints_every_entry_with_its_state(tmp_path, make_repo, run_cli):
     assert states.index("expired") == 0  # sorted by (expires, fingerprint): 2027-03-01 comes first
 
 
+def test_the_help_of_the_list_says_what_each_state_means(run_cli):
+    _code, out, _err = run_cli(["baseline", "list", "--help"], env={"COLUMNS": "1000"})
+    said = dict(re.findall(r"(\w+) \(([^()]+)\)", out.split("positional arguments")[0]))
+    assert set(said) == {"active", "expired", "invalid", "connected", "policy", "lookup", "unmatched"}
+    # every word the command prints, read from its source, so that a new state is explained in the help too
+    assert set(said) == set(re.findall(r'(?:return|else) "(\w+)"', inspect.getsource(baseline.entry_state)))
+    assert "delegation policy" in said["policy"]
+
+
 def test_render_reads_back_unchanged_with_hostile_text():
     entries = [
         baseline.Entry("1" * 64, "SW-SKL-007", "dir with spaces/run.sh",
@@ -463,13 +474,13 @@ def test_add_accepts_a_delegation_finding_the_scan_cannot_see_for_up_to_365_days
 
 
 @pytest.mark.parametrize("rule", DELEGATION_IDS)
-def test_a_delegation_entry_is_listed_as_connected_and_pruned_only_after_expiry_and_grace(rule, tmp_path, make_repo, run_cli):
+def test_a_delegation_entry_is_listed_as_policy_and_pruned_only_after_expiry_and_grace(rule, tmp_path, make_repo, run_cli):
     repo = _repo(tmp_path, make_repo)
     _write(repo, [_entry("a" * 64, rule=rule, path=SETTINGS, added="2027-01-01", expires="2027-03-01"),
                   _entry("b" * 64, rule="SW-A2A-019", path=SETTINGS, added="2027-01-01", expires="2027-03-01")])
     code, out, err = run_cli(["baseline", "list", str(repo), "--as-of", "2027-02-01"])
     assert code == 0, err
-    assert {line.split()[2][0]: line.split()[0] for line in out.splitlines()} == {"a": "connected", "b": "unmatched"}
+    assert {line.split()[2][0]: line.split()[0] for line in out.splitlines()} == {"a": "policy", "b": "unmatched"}
     for as_of, removed, left in (("2027-02-01", "1 entry", ["a"]), ("2027-03-31", "0 entries", ["a"]), ("2027-04-01", "1 entry", [])):
         code, out, err = run_cli(["baseline", "prune", str(repo), "--as-of", as_of])
         assert code == 0 and f"Removed {removed} " in out, err

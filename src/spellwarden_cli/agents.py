@@ -17,10 +17,12 @@ from spellwarden_scan import (
 )
 from spellwarden_scan.a2a import AgentCardDocument
 from spellwarden_scan.a2a_signing import SignatureInput, must_be_signed
+from spellwarden_scan.agentconfig import url_parts
 from spellwarden_scan.evidence import bounded_evidence
 
 from spellwarden_cli import jws
 from spellwarden_cli.discover import CardFile, Discovery, is_card
+from spellwarden_cli.net import address_too_long, as_parsed
 from spellwarden_cli.report import AgentReport, Notice, ReportFinding
 from spellwarden_cli.settings import A2a
 
@@ -63,6 +65,8 @@ def reduced(url: str | None) -> str | None:
     """`url` without userinfo, query and fragment (what a report and a finding may show)."""
     if not url:
         return None
+    if address_too_long(url):
+        return _reduced_long(url)
     try:
         parts = urlsplit(url)
         host = parts.hostname or ""
@@ -71,6 +75,18 @@ def reduced(url: str | None) -> str | None:
         return None
     host = f"[{host}]" if ":" in host else host
     return f"{parts.scheme}://{host}{port}{parts.path}" if parts.scheme and host else None
+
+
+def _reduced_long(url: str) -> str | None:
+    """`reduced` of an address too long for `urlsplit` (1.47.0; a `jku` is a card's own text), split by the engine's own reader,
+    which brings nothing into a normal form. It is kept and not dropped: some clients leave out or decode the characters that make
+    a host long, so the rules about where a key set is still judge it."""
+    parts = url_parts(as_parsed(url))
+    port = int(parts.port or 0) if parts is not None else 0
+    if parts is None or port > 65535:
+        return None
+    host = f"[{parts.host}]" if ":" in parts.host else parts.host
+    return f"{parts.scheme}://{host}{f':{port}' if port else ''}{parts.path}"
 
 
 def load_trust(a2a: A2a, notices: list[Notice], errors: list[Notice]) -> Trust:
@@ -239,7 +255,10 @@ def _card_jkus(found: Discovery, trust: Trust) -> list[str]:
 def fetchable_https(url: str) -> bool:
     """Whether a `jku` is an `https` URL that parses (the scheme is case-insensitive, r1:F3). A `jku` is text from a card:
     `urlsplit` raises `ValueError` on a bracketed host and `.port` on a bad port, and that must never reach a run as an
-    internal error (invariant 10); one that does not parse is not fetchable, like a non-`https` one (r0:F1)."""
+    internal error (invariant 10); one that does not parse is not fetchable, like a non-`https` one (r0:F1), and so is one
+    too long to be parsed (1.47.0)."""
+    if address_too_long(url):
+        return False
     try:
         parts = urlsplit(url)
         parts.port  # noqa: B018 - raises ValueError for a port that is not a number in range
