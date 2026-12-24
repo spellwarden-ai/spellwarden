@@ -223,6 +223,20 @@ def test_the_upload_sends_its_probe_fields_and_the_notices(wire, make_repo, run_
     assert {LARGE_ONE + ": big", "2 more findings were not kept"} <= {notice["message"] for notice in body["notices"]}
 
 
+def test_the_upload_says_what_of_a_server_was_not_judged(wire, make_repo, run_cli, tmp_path):
+    """The notice can be left out, when a run has more notices than an upload holds; the entry of the server is not."""
+    repo = make_repo(tmp_path / "repo", CONFIG)
+    wire["tools/list"] = rpc({"tools": [tool("run", planted(1))]}, 2)
+    _, report = scan(run_cli, repo)
+    limits = {"upload_max_items": 500, "upload_max_probes": 200, "upload_max_findings": 500, "upload_max_bytes": 262144}
+    said = {"rules": ["SW-MCP-011"], "tools": 3, "prompts": 0, "resources": 1, "resource_templates": 0, "instructions": 0}
+    report["probes"][0]["not_judged"] = said
+    report["notices"] = [{"code": "nested_repository", "path": f"p{n}", "message": "m"} for n in range(60)] + report["notices"]
+    body, _, _ = connected.reduce_report(report, limits)
+    (entry,) = body["probes"]
+    assert entry["not_judged"] == said and set(entry) == {*connected.PROBE_FIELDS, "not_judged"}
+
+
 def test_more_findings_than_a_rule_keeps():
     report, findings, notices = phase([tool(f"t{n:02}", planted(3)) for n in range(40)])
     assert sum(finding.rule_id == "SW-MCP-011" for finding in findings) == 100 and report.result.truncated == 20

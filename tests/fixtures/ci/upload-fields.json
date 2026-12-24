@@ -435,6 +435,10 @@
   "max": 32
  },
  {
+  "path": "report.probes[].not_judged",
+  "type": "object|null"
+ },
+ {
   "path": "report.agents",
   "type": "array|null",
   "max": 200

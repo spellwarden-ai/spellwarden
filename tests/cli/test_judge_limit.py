@@ -762,7 +762,7 @@ def test_two_servers_can_be_told_apart():
     assert properties(document) == [f"{item}: {message}" for item in order]
 
 
-def test_the_upload_sends_it_and_keeps_its_seven_members(monkeypatch, wire, make_repo, run_cli, tmp_path):  # noqa: F811
+def test_the_upload_sends_it_with_the_notice_and_the_entry_of_the_server(monkeypatch, wire, make_repo, run_cli, tmp_path):  # noqa: F811
     repo = make_repo(tmp_path / "repo", CONFIG)
     wire["tools/list"] = rpc({"tools": [tool("a"), tool("b")]}, 2)
     stop_judging(monkeypatch, probing)
@@ -773,7 +773,8 @@ def test_the_upload_sends_it_and_keeps_its_seven_members(monkeypatch, wire, make
     for taken in (False, True):
         body, _, _ = connected.reduce_report(report, limits, advisory_findings=taken)
         assert notice in body["notices"]
-        assert [set(entry) for entry in body["probes"]] == [set(connected.PROBE_FIELDS)] and len(connected.PROBE_FIELDS) == 7
+        assert [set(entry) for entry in body["probes"]] == [{*connected.PROBE_FIELDS, "not_judged"}] and len(connected.PROBE_FIELDS) == 7
+        assert body["probes"][0]["not_judged"] == report["probes"][0]["not_judged"]
 
 
 @pytest.mark.parametrize("path", ["", ".mcp.json"])

@@ -912,7 +912,10 @@ def reduce_report(report_dict: dict, limits: dict, envelope: dict | None = None,
     report["findings"] = [{key: (_FAIL_NAMES[_fail_rank(f)] if key == "severity" else _advisory(value) if key == "advisory"
                                  else value) for key, value in f.items() if key not in REPORT_ONLY_FINDING_KEYS} for f in ranked]
     report["items"] = list(report_dict["items"])
-    report["probes"] = [{name: probe.get(name) for name in PROBE_FIELDS} for probe in report_dict["probes"]]
+    # 1.47.0: and, for a server judged only in part, what was not judged. The notice that says so can fall to `LIST_MAX`
+    report["probes"] = [{name: probe.get(name) for name in PROBE_FIELDS}
+                        | ({"not_judged": probe["not_judged"]} if probe.get("not_judged") else {})
+                        for probe in report_dict["probes"]]
     if report_dict.get("agents"):
         served = (report_dict.get("connected") or {}).get("policy", {}).get("delegation") is True  # `report_block` says so
         report["agents"] = [{name: agent.get(name) if name != "delegation" or served else None for name in AGENT_FIELDS}
