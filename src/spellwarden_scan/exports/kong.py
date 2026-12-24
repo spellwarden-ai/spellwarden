@@ -5,7 +5,11 @@ patterns (SW-GW-004) and the PCRE form of every org pattern rule with the
 characters (Kong's plugin reference, checked on 2026-10-21), so every
 pattern is wrapped in a scoped group (`(?i:...)` or `(?:...)`) and the
 groups are joined with `|` into as few entries as fit, first fit in rule
-order; an org rule that fits nowhere is listed as not enforced."""
+order; an org rule that fits nowhere is listed as not enforced.
+
+1.47.0: a pack with a delegation policy also gets a file for agent-to-agent
+calls (`kong_a2a`); this one stays the file the pack gives without the
+policy, and the README covers both."""
 from __future__ import annotations
 
 import re
@@ -14,6 +18,7 @@ from collections.abc import Iterator
 import yaml
 
 from spellwarden_scan.exports import README_NAME, TEXT_MAX, VENDOR_LINE, coverage, readme_text
+from spellwarden_scan.exports.kong_a2a import RULE_PREFIX, a2a_export
 from spellwarden_scan.orgrules import CompiledPattern, compile_pattern
 from spellwarden_scan.packs import PackDocument
 from spellwarden_scan.rules.patterns import INJECTION
@@ -119,16 +124,19 @@ def kong_files(doc: PackDocument, *, built_at: str) -> dict[str, bytes]:
     enforced = [label for label in enforced if label.split(" ", 1)[0] not in overflow]
     cannot = cannot + [(rule_id, OVERFLOW_REASON) for rule_id in overflow]
     plugins = [{"name": "ai-prompt-guard", "config": {"deny_patterns": entries}}] if entries else []
+    # the rules on agent-to-agent calls belong to the second file and to the README
+    enforced_here = [label for label in enforced if not label.startswith(RULE_PREFIX)]
+    cannot_here = [f"{rule_id} ({reason})" for rule_id, reason in cannot if not rule_id.startswith(RULE_PREFIX)]
     header = [
         f'# Spellwarden policy export: pack "{comment_safe(doc.name, TEXT_MAX)}" {comment_safe(doc.version)}, '
         f"built {comment_safe(built_at)}.",
-        "# Enforced here: " + (", ".join(enforced) if enforced else "nothing") + ".",
-        "# Not enforced by this target: "
-        + (", ".join(f"{rule_id} ({reason})" for rule_id, reason in cannot) if cannot else "none") + ".",
+        "# Enforced here: " + (", ".join(enforced_here) if enforced_here else "nothing") + ".",
+        "# Not enforced by this target: " + (", ".join(cannot_here) if cannot_here else "none") + ".",
         "# " + VENDOR_LINE,
     ]
     body = yaml.safe_dump({"_format_version": "3.0", "plugins": plugins}, sort_keys=False, width=4096)
     path = yaml_path(doc)
+    a2a = a2a_export(doc, built_at=built_at)
     if plugins:
         install = [
             f"Add the plugin entry of {path} to your decK state, for example with deck file merge. Do not sync this "
@@ -145,12 +153,18 @@ def kong_files(doc: PackDocument, *, built_at: str) -> dict[str, bytes]:
             "The plugin holds at most 10 patterns of 500 characters. Spellwarden joins the patterns into as few "
             "entries as fit; org rules that do not fit are listed above as not enforced.",
         ]
+    elif a2a.files:
+        install = []
+        limits = [f"{path} holds no plugin: this pack configures Kong for agent-to-agent calls only."]
     else:
         install = ["This export holds no plugin, so there is nothing to install."]
         limits = ["This pack enforces nothing in Kong: the plugins list is empty."]
+    install += a2a.install
+    # what the gateway does not see comes first; a pack without a second file has at most one sentence to add
+    limits = [*a2a.limits, *limits] if a2a.files else [*limits, *a2a.limits]
     readme = readme_text(doc, target="kong", mode=None, built_at=built_at, enforced=enforced, cannot_enforce=cannot,
-                         not_included=not_included, install=install, limits=limits)
-    return {path: ("\n".join(header) + "\n" + body).encode("utf-8"), README_NAME: readme}
+                         not_included=not_included, install=install, limits=limits, extra=a2a.extra)
+    return {path: ("\n".join(header) + "\n" + body).encode("utf-8"), **a2a.files, README_NAME: readme}
 
 
 __all__ = ["FORBIDDEN", "MAX_PATTERNS", "MAX_PATTERN_CHARS", "OVERFLOW_REASON", "deny_patterns", "kong_files",

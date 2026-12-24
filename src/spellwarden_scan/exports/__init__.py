@@ -38,6 +38,9 @@ _EGRESS = "enforced by the Cloudflare sandbox egress export, for an organisation
 # `coverage_items` with no snapshot: the Cloudflare export of an organisation without a private registry admits no host.
 NO_REGISTRY = ("this organisation has no private registry, so no host is admitted; the proxy allows only the hosts you add "
                "yourself")
+# 1.47.0, `coverage_items` for Kong: the export configures the agents of the delegation policy that have an endpoint, so without
+# one it writes nothing for the two rules on agent-to-agent calls that Kong enforces.
+NO_ENDPOINT_AGENT = "this pack names no agent with an endpoint"
 _MCP_PLUGINS = "needs Kong's MCP plugins"
 _ZUPLO_SCRIPT = ("checked at deploy by the included script when your pipeline runs it; the gateway does not refuse "
                  "the route")
@@ -164,7 +167,10 @@ class Coverage:
 def coverage_items(doc: PackDocument, target: str, *, egress: EgressSnapshot | None = None) -> Coverage:
     """`coverage` as data. The one case that depends on more than the pack: `cloudflare-egress` enforces SW-EG-005 only with a
     registry snapshot (`egress`); without one the rule is not enforced and `NO_REGISTRY` says why. A rule the pack turns off is
-    under `not_included` whatever `egress` is."""
+    under `not_included` whatever `egress` is. 1.47.0: `kong` enforces the rules on agent-to-agent calls only for a policy that
+    names an agent with an endpoint; without one they are not enforced and `NO_ENDPOINT_AGENT` says why."""
+    unserved = (target == "kong" and doc.delegation is not None
+                and all(agent.endpoint is None for agent in doc.delegation.agents))
     enforced: list[tuple[str, str | None]] = []
     not_enforced: list[tuple[str, str]] = []
     not_included: list[str] = []
@@ -174,6 +180,8 @@ def coverage_items(doc: PackDocument, target: str, *, egress: EgressSnapshot | N
         elif target in _RULES[rule_id].enforced_by:
             if (rule_id, target) == ("SW-EG-005", "cloudflare-egress") and egress is None:
                 not_enforced.append((rule_id, NO_REGISTRY))
+            elif unserved and rule_id in _DELEGATION_IDS:
+                not_enforced.append((rule_id, NO_ENDPOINT_AGENT))
             else:
                 enforced.append((rule_id, ENFORCED_NOTES.get((rule_id, target))))
         else:
@@ -303,6 +311,6 @@ def build(doc: PackDocument, target: str, *, built_at: str, mode: str = "project
 
 
 __all__ = [
-    "CANNOT_ENFORCE", "ENFORCED_NOTES", "EXPORT_MODES", "EXPORT_TARGETS", "NO_REGISTRY", "PLANNED_TARGETS", "README_NAME",
-    "TARGET_NAMES", "TEXT_MAX", "VENDOR_LINE", "Coverage", "build", "coverage", "coverage_items", "readme_text",
+    "CANNOT_ENFORCE", "ENFORCED_NOTES", "EXPORT_MODES", "EXPORT_TARGETS", "NO_ENDPOINT_AGENT", "NO_REGISTRY", "PLANNED_TARGETS",
+    "README_NAME", "TARGET_NAMES", "TEXT_MAX", "VENDOR_LINE", "Coverage", "build", "coverage", "coverage_items", "readme_text",
 ]
