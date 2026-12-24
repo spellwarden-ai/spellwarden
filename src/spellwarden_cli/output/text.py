@@ -14,9 +14,27 @@ from spellwarden_cli.output import report_link as report_forms
 from spellwarden_cli.output import reviewed as reviewed_view
 from spellwarden_cli.output.dependencies import advisory_url, advisory_words, lookup_line
 from spellwarden_cli.output.fixes import ORG_LINE, rule_fixes
-from spellwarden_cli.report import FREE_MODE_NOTICES, Report, ReportFinding, lowered_note, member_text, split_in_tests
+from spellwarden_cli.report import (
+    FREE_MODE_NOTICES,
+    ProbeReport,
+    Report,
+    ReportFinding,
+    lowered_note,
+    member_text,
+    split_in_tests,
+)
 
-_VERDICT = {0: "passed", 2: "incomplete: see the errors above"}
+
+def in_part(probe: ProbeReport) -> str:
+    """What a report adds to the result of an MCP server that was judged only in part; nothing for any other."""
+    return ", judged in part" if probe.result is not None and probe.result.not_judged is not None else ""
+
+
+def passed(report: Report) -> str:
+    """The verdict at exit code 0, for the text, Markdown and HTML reports: a server judged only in part fails no scan, so the
+    verdict says how many there were."""
+    count = sum(1 for probe in report.probes if in_part(probe))
+    return f"passed, with {_plural(count, 'MCP server')} judged only in part" if count else "passed"
 
 
 def _summary(report: Report) -> str:
@@ -30,8 +48,10 @@ def _summary(report: Report) -> str:
         verdict = f"failed at {report.fail_on}"
     elif code == 3:
         verdict = f"lock file {report.lock.status}"
+    elif code == 2:
+        verdict = "incomplete: see the errors above"
     else:
-        verdict = _VERDICT[code]
+        verdict = passed(report)
     marked = f", {in_tests} in tests and fixtures" if in_tests else ""
     reviewed_count = len(reviewed_view.rows(report))  # 1.32.0 (spec 2026-12-07 section 5.5): K of the accepted ones
     reviewed_words = f" ({_plural(reviewed_count, 'reviewed line')})" if reviewed_count else ""
@@ -321,7 +341,7 @@ def render(report: Report, *, report_link: bool = False) -> str:
     for probe in report.probes:
         detail = probe.skip_reason if probe.status == "skipped" else (
             probe.result.migration_status if probe.result is not None else "")
-        lines.append(f"probe {terminal(probe.item)}: {probe.status} {terminal(detail or '')}".rstrip())
+        lines.append(f"probe {terminal(probe.item)}: {probe.status} {terminal(detail or '')}".rstrip() + in_part(probe))
     if report.agents:  # O4 spec 6.10: after the probe section, one block per agent
         lines.append("A2A agent cards")
         for view in agent_view.views(report):

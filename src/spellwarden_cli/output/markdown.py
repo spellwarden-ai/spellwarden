@@ -1,9 +1,9 @@
 """The Markdown report (spec 6.9): what a person reads in the job summary and the pull or merge request comment.
 It starts with the comment marker, states the verdict and the counts, lists at most 25 open findings outside tests and fixtures,
-then the instruction files, the errors and (1.45.0) the archives the scanner does not open, then (1.28.0) at most 25 open findings
-in tests and fixtures in a collapsed block, the lock changes, the probe summary and the accepted findings, and never exceeds
-60,000 characters (a cut inside the collapsed block closes it before the cut notice). Every value from the scanned revision or a
-probed server is escaped (spec 6.13)."""
+then the instruction files, the errors and (1.45.0) what was not judged (the archives the scanner does not open and the MCP
+servers judged only in part), then (1.28.0) at most 25 open findings in tests and fixtures in a collapsed block, the lock changes,
+the probe summary and the accepted findings, and never exceeds 60,000 characters (a cut inside the collapsed block closes it
+before the cut notice). Every value from the scanned revision or a probed server is escaped (spec 6.13)."""
 from __future__ import annotations
 
 import re
@@ -26,7 +26,9 @@ from spellwarden_cli.output.text import (
     analysis_not_read,
     client_lines,
     connected_lines,
+    in_part,
     not_done_why,
+    passed,
     retried,
 )
 from spellwarden_cli.report import (
@@ -165,7 +167,7 @@ def _verdict(report: Report) -> str:
         return f"failed at {report.fail_on}"
     if code == 3:
         return "failed: the lock file is out of date"
-    return "passed"
+    return passed(report)
 
 
 def _counts(open_findings: Sequence[ReportFinding], accepted: int, in_tests: int = 0) -> str:
@@ -320,13 +322,18 @@ def _named(message: str) -> str:
 
 
 def _not_judged(report: Report) -> list[str]:
-    """1.45.0: the skills and instruction files that hold an archive the scanner does not open, at most `MAX_ROWS` with the line
-    that counts the rest; nothing when there are none. No other notice is listed here: the JSON report holds them all."""
-    rows = [notice for notice in report.notices if notice.code == "archive_not_read"]
+    """1.45.0: the notices of two codes, in the order of the report, at most `MAX_ROWS` with the line that counts the rest;
+    nothing when there are none. `archive_not_read` names a skill or an instruction file that holds an archive the scanner does
+    not open; its list of names is cut to a line. `probe_not_judged` names an MCP server judged only in part; its message is
+    whole, since it holds the counts of what was not read. The other codes are not here, to keep a pull request comment short: the
+    JSON report holds every notice."""
+    rows = [notice for notice in report.notices if notice.code in ("archive_not_read", "probe_not_judged")]
     if not rows:
         return []
-    lines = ["**Not judged:**", "", *(f"- {row.code} {_code(row.path)}: {escape.markdown(_named(row.message))}"
-                                            for row in rows[:MAX_ROWS])]
+    lines = ["**Not judged:**", ""]
+    for row in rows[:MAX_ROWS]:
+        message = _named(row.message) if row.code == "archive_not_read" else row.message
+        lines.append(f"- {row.code} {_code(row.path)}: {escape.markdown(message)}")
     if len(rows) > MAX_ROWS:
         lines.append(f"- and {len(rows) - MAX_ROWS} more in the JSON report")
     return lines + [""]
@@ -353,7 +360,7 @@ def _probes(report: Report) -> list[str]:
     lines = ["**MCP servers probed:**", "", "| Server | Result | Transport | Auth | Spec version | Migration |",
              "|---|---|---|---|---|---|"]
     for probe in report.probes[:MAX_ROWS]:
-        outcome = "probed" if probe.status == "probed" else f"skipped ({probe.skip_reason})"
+        outcome = f"probed{in_part(probe)}" if probe.status == "probed" else f"skipped ({probe.skip_reason})"
         result = probe.result
         cells = ([result.transport, result.auth_mode, result.spec_version or "-", result.migration_status]
                  if result is not None else ["-", "-", "-", "-"])
