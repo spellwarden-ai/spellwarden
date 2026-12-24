@@ -18,7 +18,7 @@ It does not:
 
 - sit in the path while an agent runs, apart from [`spellwarden guard`](#spellwarden-guard-a-pin-guard-when-an-mcp-server-starts), which since 1.31.0 withholds the definitions of a stdio server that the lock file does not approve. It reads no tool call and no tool result. A policy pack [exports](#exports) to Claude Code hooks, Kong, Zuplo, ToolHive, Docker MCP Gateway and agentgateway, and each export lists what that target enforces; [Spellwarden at runtime](#spellwarden-at-runtime) shows which of them acts against which threat;
 - look for MCP servers declared in program code other than the forms of the two frameworks it reads, or look up known vulnerabilities unless you ask for it with `--osv` or `--osv-db`, or judge whether vulnerable code is reachable. It flags installs without a pinned version;
-- make a passed scan a promise of safety. A passed scan means that no rule found a problem. Content the scanner leaves unread ends the scan as incomplete, never as a pass ([Limits](#limits)).
+- make a passed scan a promise of safety. A scan can pass with findings below the severity that fails it (`--fail-on`), and a pass does not mean that the content is safe. Content the scanner leaves unread ends the scan as incomplete, never as a pass ([Limits](#limits)).
 - understand what text means. Rules match patterns; text written another way can pass them. See [Disguised content](#disguised-content).
 
 The scanner, its rules, the GitHub Action and the GitLab CI component ([Use it in CI](#use-it-in-ci)) and the [pre-commit hook](#pre-commit-hook) are free under Apache-2.0 and run on your machine or runner. The hosted product at spellwarden.ai is a paid subscription with a 14-day trial; it runs the same engine.
