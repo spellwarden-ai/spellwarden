@@ -1,11 +1,14 @@
 """Invariants 1 and 2, claims E5 and E6: an allow-list, never a deny-list. 1,000 generated spans and log records of
 every dialect carry extra attributes, resource attributes and events whose values are unique sentinels; with content
 off no sentinel reaches the output, and with content on only the sentinels of the content attributes of 4.6 do, as
-content items."""
+content items. The spans include agent-to-agent calls, whose records take two values from a span above them: a tree of
+Kong's spans with a sentinel in everything the upper ones carry shows that nothing else of those reaches a record."""
 from __future__ import annotations
 
 import json
 import random
+
+import pytest
 
 from otel_support import build_request, json_bytes
 from spellwarden_scan.otel import decode, normalise
@@ -22,7 +25,10 @@ IDENTITY_ATTRIBUTES = ("user.id", "user.email", "user.account_uuid", "enduser.id
                        "client.port", "host.name", "host.id", "host.ip", "host.arch", "os.type", "process.owner")
 OTHER_ATTRIBUTES = ("gen_ai.tool.definitions", "gen_ai.request.temperature", "http.request.header.authorization",
                     "db.statement", "exception.stacktrace", "mcp.session.id", "jsonrpc.request.id", "prompt.id",
-                    "event.sequence", "terminal.type", "gen_ai.response.id", "mcp.resource.uri", "classifier_verdict")
+                    "event.sequence", "terminal.type", "gen_ai.response.id", "mcp.resource.uri", "classifier_verdict",
+                    # `http.route` is read from a span above a call through Kong only, and every generated span stands alone.
+                    "a2a.tenant", "gen_ai.agent.description", "rpc.method", "rpc.system", "kong.a2a.error", "http.route",
+                    "http.url", "http.client_ip", "net.peer.ip")
 DIALECT_SPANS = (
     ("claude-code", "claude_code.tool", {"tool_name": "Read"}),
     ("claude-code", "claude_code.interaction", {}),
@@ -34,6 +40,8 @@ DIALECT_SPANS = (
     ("genai", "execute_tool x", {"gen_ai.operation.name": "execute_tool", "gen_ai.tool.name": "x"}),
     ("genai", "invoke_agent", {"gen_ai.operation.name": "invoke_agent"}),
     ("mcp-server", "tools/call y", {"mcp.method.name": "tools/call"}),
+    ("orders-agent", "SendMessage", {"a2a.method.name": "SendMessage"}),
+    ("kong", "kong.a2a", {"kong.a2a.operation": "message/send"}),
 )
 DIALECT_LOGS = (
     ("claude-code", "claude_code.tool_result", {"tool_name": "Bash"}),
@@ -64,6 +72,7 @@ def _generate(seed: int) -> tuple[list[tuple[dict, str]], set[str], set[str]]:
         values.update({name: sentinel() for name in rng.sample(OTHER_ATTRIBUTES, 3)})
         values[f"x.custom.{next(counter)}"] = sentinel()
         values[f"x.nested.{next(counter)}"] = {"inner": [sentinel(), {"deep": sentinel()}]}
+        values["a2a.message.reference_task_ids"] = [sentinel(), sentinel()]
         return values
 
     requests = []
@@ -92,12 +101,15 @@ def _found(text: str, sentinels: set[str]) -> set[str]:
 
 def test_no_sentinel_reaches_the_output_with_content_off():
     requests, every, _ = _generate(1)
+    dialects = set()
     assert sum(len(doc["resourceSpans" if signal == "traces" else "resourceLogs"][0]["scopeSpans" if signal == "traces" else "scopeLogs"][0]
                    ["spans" if signal == "traces" else "logRecords"]) for doc, signal in requests) == 1000
     for document, signal in requests:
         result = normalise(decode(json_bytes(document), signal=signal, encoding="json"), content=False)
         assert result.records or signal == "logs"
+        dialects |= set(result.stats.by_dialect)
         assert _found(json.dumps(result.to_dict(content=True)), every) == set()
+    assert {"a2a", "kong_a2a"} <= dialects
 
 
 def test_with_content_on_only_content_sentinels_appear_and_only_as_content():
@@ -112,3 +124,56 @@ def test_with_content_on_only_content_sentinels_appear_and_only_as_content():
         assert found <= content
         seen |= found
     assert seen, "some content sentinels must be kept"
+
+
+# Attributes that are kept when a span carries them itself: a call must not take them from a span above it either.
+KEPT_ATTRIBUTES = ("a2a.message.id", "a2a.task.id", "a2a.task.state", "a2a.protocol.version", "kong.a2a.operation", "kong.a2a.task.id",
+                   "kong.a2a.task.state", "kong.a2a.context.id", "kong.a2a.protocol.version", "gen_ai.agent.id", "gen_ai.agent.version",
+                   "gen_ai.agent.name", "gen_ai.conversation.id", "session.id", "server.address", "url.full", "error.type",
+                   "gen_ai.request.model", "gen_ai.tool.name")
+
+
+@pytest.mark.parametrize("content", [False, True])
+def test_nothing_of_an_ancestor_reaches_a_record_but_its_route_and_parent_id(content):
+    counter = iter(range(10**9))
+    every: set[str] = set()
+
+    def sentinel() -> str:
+        value = f"above-{next(counter)}-sentinel"
+        every.add(value)
+        return value
+
+    def upper(span_id: str, parent: str, **more: object) -> dict:
+        names = [name for name in CONTENT_ATTRIBUTES + IDENTITY_ATTRIBUTES + OTHER_ATTRIBUTES + KEPT_ATTRIBUTES if name != "http.route"]
+        values = {**{name: sentinel() for name in names}, "x.nested": {"inner": [sentinel()]},
+                  "a2a.message.reference_task_ids": [sentinel()], **more}
+        events = [{"name": "gen_ai.user.message", "attributes": {"content": sentinel()}}, {"name": sentinel(), "attributes": {"k": sentinel()}}]
+        return {"name": f"kong {sentinel()}", "kind": 2, "span_id": span_id, "parent_span_id": parent, "attributes": values, "events": events,
+                "status": {"code": 2, "message": sentinel()}}
+
+    request, plugin, caller = "00000000000000a1", "00000000000000b1", "00f067aa0ba902b7"
+    call = {"name": "kong.a2a", "span_id": "00000000000000c1", "parent_span_id": plugin,
+            "attributes": {"kong.a2a.operation": "message/send", "gen_ai.input.messages": "of the call itself"}}
+
+    def records(items: list[dict]) -> list[dict]:
+        document = build_request({"signal": "traces", "resource": {"service.name": "kong"}, "items": items})
+        result = normalise(decode(json_bytes(document), signal="traces", encoding="json"), content=content)
+        return result.to_dict(content=True)["records"]
+
+    (alone,) = records([call])
+    (below,) = records([call, upper(plugin, request), upper(request, caller, **{"http.route": "/a2a/billing"})])
+    assert below == {**alone, "a2a_route": "/a2a/billing", "a2a_request_parent_span_id": caller}
+    assert ("content" in below) == content
+    assert _found(json.dumps(below), every | {request}) == set()
+
+
+@pytest.mark.parametrize("content", [False, True])
+def test_the_tenant_the_referenced_tasks_and_the_client_address_never_survive(content):
+    dropped = {"a2a.tenant": "tenant-sentinel", "a2a.message.reference_task_ids": ["task-sentinel-1", "task-sentinel-2"],
+               "client.address": "client-sentinel"}
+    items = [{"name": name, "attributes": {attribute: value, "gen_ai.input.messages": "hi", **dropped}}
+             for name, attribute, value in (("SendMessage", "a2a.method.name", "SendMessage"), ("kong.a2a", "kong.a2a.operation", "message/send"))]
+    document = build_request({"signal": "traces", "resource": {"service.name": "orders-agent"}, "items": items})
+    result = normalise(decode(json_bytes(document), signal="traces", encoding="json"), content=content)
+    assert [(record.dialect, len(record.content)) for record in result.records] == [("a2a", int(content)), ("kong_a2a", int(content))]
+    assert "sentinel" not in json.dumps(result.to_dict(content=True))

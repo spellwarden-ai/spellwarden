@@ -13,6 +13,7 @@ from __future__ import annotations
 import base64
 import binascii
 import json
+import math
 import re
 import zlib
 from dataclasses import dataclass
@@ -583,7 +584,10 @@ def _json_double(value: object) -> float:
     if isinstance(value, bool):
         raise OtlpError("malformed", "a boolean where a number was expected")
     if isinstance(value, (int, float)):
-        return float(value)
+        try:
+            return float(value)
+        except OverflowError:  # a whole number past a double's range reads as infinite, as it does written in quotes
+            return math.inf if value > 0 else -math.inf
     if isinstance(value, str):
         try:
             return float(value)

@@ -6,7 +6,9 @@ import gzip
 import json
 from pathlib import Path
 
-ZUPLO = Path(__file__).resolve().parents[1] / "fixtures" / "otel" / "synthetic" / "zuplo.json"
+FIXTURES = Path(__file__).resolve().parents[1] / "fixtures" / "otel"
+ZUPLO = FIXTURES / "synthetic" / "zuplo.json"
+KONG_A2A = FIXTURES / "recorded" / "kong-a2a" / "0001.traces.pb"
 
 
 def _protobuf_traces() -> bytes:
@@ -66,6 +68,16 @@ def test_the_zuplo_fixture_keeps_nothing(run_cli, tmp_path):
     code, out, _ = run_cli(["otel", "normalise", str(path), "--encoding", "json"])
     assert code == 0
     assert json.loads(out)["stats"]["kept"] == 0 and json.loads(out)["stats"]["ignored"] == 3
+
+
+def test_a_recorded_gateway_body_prints_its_delegation_record(run_cli):
+    code, out, err = run_cli(["otel", "normalise", str(KONG_A2A), "--signal", "traces"])
+    assert (code, err) == (0, "")
+    [record] = json.loads(out)["records"]
+    assert (record["kind"], record["a2a_method"], record["a2a_route"]) == ("delegation", "SendMessage", "/a2a/billing")
+    body = KONG_A2A.read_bytes()
+    for address in ("192.0.2.1", "192.0.2.2", "gateway.example.com"):
+        assert address.encode() in body and address not in out
 
 
 def test_signal_is_required_for_protobuf(run_cli, tmp_path):

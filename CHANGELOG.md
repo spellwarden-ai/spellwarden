@@ -1,5 +1,26 @@
 # Changelog
 
+## Unreleased
+
+For those who send agent telemetry, or read it with `spellwarden otel normalise`: agent-to-agent (A2A) calls are now read, which changes no rule and no scan result.
+
+### Added
+
+- `spellwarden otel normalise` and `spellwarden_scan.otel` read the spans of agent-to-agent calls. There are two new dialects: `a2a`, the OpenTelemetry A2A conventions as the A2A Python SDK sends them, and `kong_a2a`, the spans of Kong's `ai-a2a-proxy` plugin. Both give records of the new kind `delegation`, which is counted. The fetch of an agent card through Kong gives no record.
+- A `delegation` record has ten new optional fields: `a2a_method`, `a2a_message_id`, `a2a_task_id`, `a2a_context_id`, `a2a_task_state`, `a2a_protocol_version`, `a2a_route`, `a2a_request_parent_span_id`, `agent_id` and `agent_version`. The method is written in the names of A2A 1.0 also when the older ones are sent. The route and the id of the span above the gateway's request span are on `kong_a2a` records only. The agent card's description, the A2A tenant and the ids of referenced tasks are not kept. A message, task or context id or an agent id that is shaped like an email address is replaced by a hash, as a session id is.
+- Each span gives a record of its own, so a call that its caller, a gateway and the agent each report appears more than once.
+
+### Changed
+
+- A span that carries `a2a.method.name`, and a span named `kong.a2a` that carries `kong.a2a.operation` (other than the fetch of an agent card), is a `delegation` record also when it carries the attributes of another convention. One with `openinference.span.kind` was an OpenInference record before, and one with the attributes that mark a GenAI or MCP span (such as `gen_ai.operation.name` or `mcp.method.name`) was a record of those. We know of no producer that sends both. Claude Code's and the Claude Platform's own spans are still read first, and every other span gives the record 1.46.0 gave.
+- `DIALECTS` and `RECORD_KINDS` have new values, for code that lists them. Up to 100 `other` records a request, or twice the counted ones, are kept as before; `delegation` records do not raise that number. So a request with more than 100 `other` records can keep fewer of them than before when some of its counted spans are `delegation` records now.
+
+### Fixed
+
+- A whole number too large for a double in an OTLP/JSON body stopped `spellwarden otel normalise` with an internal error. It now reads as infinite, as `1e999` does.
+- On Python 3.11 and 3.12 the time `spellwarden otel normalise` takes for a value that is not in Unicode's NFC form now follows the length of the value, also for a long one. The records are the same.
+- The time it takes for a very long session id now follows the length of the id too, on every Python version. The records are the same.
+
 ## 1.46.0 (2026-12-23)
 
 1.46.0 makes SW-MCP-011, the rule that finds instructions in what an MCP server says, read words that are joined to each other by an invisible character, a capital letter or one mark, so that joining the words of a phrase the rule knows in one of these ways no longer hides it. Other ways of joining still do; the README lists them under Limits. No rule is added or removed and Spellwarden still ships 70+ rules; the rules version is 2026.12.23. Every finding 1.45.1 gives of that rule stays, with its fingerprint and the same or a higher severity, so accepted findings and baselines carry over. All of this concerns servers that `--probe` reads. One other rule reports less: SW-SKL-012 no longer takes the noun "source" for a read in a few fixed phrases (see Fixed).
