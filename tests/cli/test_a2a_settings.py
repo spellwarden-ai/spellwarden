@@ -9,7 +9,7 @@ import pytest
 from conftest import write_tree
 
 from spellwarden_cli import paths
-from spellwarden_cli.settings import A2A_KEYS_MAX, Flags, SettingsError, load_settings
+from spellwarden_cli.settings import A2A_KEYS_MAX, Flags, SettingsError, load_settings, request_a2a
 
 JWKS = json.dumps({"keys": [{"kty": "OKP", "crv": "Ed25519", "kid": "k1", "x": "AAAA"}]}).encode()
 
@@ -204,3 +204,70 @@ def test_r0_f5_a_card_listed_with_a_dot_slash_is_found_and_checked_not_file_miss
     assert [(f["rule_id"], f["location"]["path"]) for f in report["findings"]] == [("SW-A2A-001", "deploy/card.json")]
     assert [n for n in report["notices"] if n["code"] == "file_missing"] == []
     assert [(a["path_form"], a["item"]) for a in report["agents"]] == [("listed", "a2a-card:deploy/card.json")]
+
+
+# --- the request's own mapping, read apart from the settings -----------------------------------------------------------------
+
+REQUESTS_FILE = "the request's .spellwarden/config.yml"
+
+
+def test_the_requests_a2a_mapping_is_read_alone(tmp_path):
+    def read(name: str, text: str | None) -> dict:
+        root = tmp_path / name
+        root.mkdir()
+        if text is not None:
+            write_tree(root, {".spellwarden/config.yml": text})
+        return request_a2a(str(root))
+
+    assert read("absent", None) == {}
+    assert read("empty", "") == read("comment", "# nothing yet\n") == {}
+    assert read("without", "version: 1\nexclude: [docs]\n") == {}
+    assert read("nothing", "a2a: {}\n") == {}
+    mapping = "a2a:\n  agents: ['https://a.example.com/']\n  cards: ['./deploy/card.json']\n  keys: ./k.json\n"
+    expected = {"agents": ["https://a.example.com/"], "cards": ["deploy/card.json"], "keys": "k.json"}
+    assert read("alone", mapping) == expected  # neither the version nor the key file (absent here) is asked for
+    assert read("beside", f"version: 7\nfail-on: sometimes\nno-such-key: [1]\nconnected: 3\n{mapping}") == expected
+
+
+@pytest.mark.parametrize(("content", "fragment"), [
+    (b"- a2a\n", "the file must be a mapping"),
+    (b"text\n", "the file must be a mapping"),
+    (b"#" * (64 * 1024 + 1), "too_large"),
+    (b"\xff\xfe", "not UTF-8"),
+    (b"a2a: [\n", "not_yaml"),
+    (b"when: 2026-13-45\na2a: {}\n", "not_yaml"),  # a date the YAML reader fails on with an error of its own
+    (b"x: &x {}\na2a: *x\n", "refused (anchor)"),
+    (b"a2a:\n", "`a2a` must be a mapping"),
+    (b"a2a: null\n", "`a2a` must be a mapping"),
+    (b"a2a: ['https://a.example.com/']\n", "`a2a` must be a mapping"),
+    (b"a2a:\n  agent: []\n", "a2a: unknown key 'agent'"),
+    (b"a2a:\n  agents: ['ftp://a.example.com/']\n", "is not an absolute http or https URL"),
+    (b"a2a:\n  agents: ['https://u:p@a.example.com/']\n", "holds userinfo"),
+    (b"a2a:\n  keys: ../k.json\n", "is not a path inside the scan root"),
+], ids=lambda value: value if isinstance(value, str) else "content")
+def test_a_request_mapping_that_cannot_be_used_names_the_requests_file(tmp_path, content, fragment):
+    write_tree(tmp_path, {".spellwarden/config.yml": content})
+    with pytest.raises(SettingsError) as caught:
+        request_a2a(str(tmp_path))
+    assert str(caught.value).startswith(REQUESTS_FILE) and fragment in str(caught.value)
+
+
+def test_a_request_file_that_is_a_folder_is_refused_and_not_read_as_absent(tmp_path):
+    (tmp_path / ".spellwarden" / "config.yml").mkdir(parents=True)
+    with pytest.raises(SettingsError) as caught:
+        request_a2a(str(tmp_path))
+    assert str(caught.value).startswith(f"{REQUESTS_FILE}: cannot be read")
+
+
+def test_the_request_reader_follows_no_link_out_of_the_root(tmp_path):
+    outside, root = tmp_path / "outside", tmp_path / "root"
+    write_tree(outside, {"config.yml": "a2a:\n  agents: ['https://outside.example.com/']\n"})
+    (root / ".spellwarden").mkdir(parents=True)
+    (root / ".spellwarden" / "config.yml").symlink_to(outside / "config.yml")
+    linked_folder = tmp_path / "folder"
+    linked_folder.mkdir()
+    (linked_folder / ".spellwarden").symlink_to(outside, target_is_directory=True)
+    for case in (root, linked_folder):
+        with pytest.raises(SettingsError) as caught:
+            request_a2a(str(case))
+        assert str(caught.value).startswith(f"{REQUESTS_FILE}: cannot be read") and "outside.example.com" not in str(caught.value)

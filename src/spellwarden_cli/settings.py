@@ -229,6 +229,23 @@ def _base_a2a(root: str, read: Callable[[str, int], bytes], *, strict: bool) -> 
     return _validate_a2a(document["a2a"], name)
 
 
+def request_a2a(root: str) -> dict:
+    """The `a2a` mapping alone of the working tree's own `.spellwarden/config.yml`, as `_validate_a2a` returns it; `{}` when the
+    file or the mapping is absent. Raises `SettingsError` (`settings_invalid`, naming "the request's .spellwarden/config.yml")."""
+    name = f"the request's {CONFIG_PATH}"
+    try:
+        document, _ = _read(root, None, None, shown=name)
+    except SettingsError:
+        raise
+    except ValueError as exc:  # a scalar the YAML reader takes for a date or a number and cannot build (`2026-13-45`)
+        raise SettingsError(f"{name}: refused (not_yaml): {exc}") from exc
+    if document is None:
+        return {}
+    if not isinstance(document, dict):
+        raise SettingsError(f"{name}: the file must be a mapping with `version: 1`")
+    return _validate_a2a(document["a2a"], name) if "a2a" in document else {}
+
+
 def _read_keys(root: str, relative: str, reader: Callable[[str, int], bytes] | None) -> bytes | None:
     """The key file `relative` through the reader that read the setting that names it; None when it is absent. A file that
     cannot be read is `settings_invalid`: a trusted key file that cannot be read must not silently become "no keys"."""
@@ -313,7 +330,9 @@ def _preset(flags: Flags, env: Mapping[str, str], values: dict) -> tuple[str | N
     return None, None
 
 
-def _read(root: str, config: str | None, read: Callable[[str, int], bytes] | None) -> tuple[object | None, str]:
+def _read(root: str, config: str | None, read: Callable[[str, int], bytes] | None, *,
+          shown: str = CONFIG_PATH) -> tuple[object | None, str]:
+    """The document of the settings file and the name its messages use: `config` as given, else `shown`."""
     if config is not None:
         name = config
         try:
@@ -322,7 +341,7 @@ def _read(root: str, config: str | None, read: Callable[[str, int], bytes] | Non
         except OSError as exc:
             raise SettingsError(f"{name}: cannot be read ({exc.strerror})") from exc
     else:
-        name = CONFIG_PATH
+        name = shown
         try:
             if read is not None:
                 data = read(CONFIG_PATH, safe_yaml.CONFIG_MAX)
@@ -457,4 +476,5 @@ def _validate_connected(mapping: object, name: str) -> None:
 
 
 __all__ = ["A2A_KEYS_MAX", "A2A_MAX_AGENTS", "A2A_MAX_CARDS", "A2a", "CONFIG_PATH", "CONNECTED_PACK_RE", "FAIL_ON", "Connected",
-           "Flags", "Settings", "SettingsError", "env_bool", "glob_match", "load_settings", "reviewed_setting"]
+           "Flags", "Settings", "SettingsError", "env_bool", "glob_match", "load_settings", "request_a2a",
+           "reviewed_setting"]
