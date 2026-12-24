@@ -26,7 +26,8 @@ format below never changes in place.
   hashed beside the kept one, with its pointer: the pointer of the object it sits in, as the view has it, and the spelling as
   served. For a skill it starts at the skill's entry, after the entry's place in the part when the part holds several.
 - The signer. It is left out when nobody checked the signatures or when a key set that could verify them was not read: an
-  outage says nothing about the card. A comparison in which one side has no `signer` does not name it; the missing key says so.
+  outage says nothing about the card. A comparison in which a side has no `signer` names it in `not_judged`, never as a change:
+  the card names its own key sets, so a new signer beside one that cannot be read must not look like the approved signer.
 - The hash of a part: SHA-256 hex of `PART_PREFIX` and the RFC 8785 form of `{"value": material}`, with a second member
   `dropped`, the sorted list of `[pointer, value]`, when a member of the part is spelled twice. A form RFC 8785 refuses
   here (an integer above 2**53, a number that overflows a double) is hashed as `PART_TEXT_PREFIX` and its sorted-key compact
@@ -77,11 +78,13 @@ class CardParts:
 
 @dataclass(frozen=True)
 class CardDiff:
-    """The part keys that differ, each of the three in one order: `card`, `interfaces`, `security`, `extensions`, `signer`,
-    `skills_rest`, then the skills by key."""
+    """The part keys that differ, each of the first three in one order: `card`, `interfaces`, `security`, `extensions`, `signer`,
+    `skills_rest`, then the skills by key. `not_judged` names what was not compared: `("signer",)` when a side has no `signer`
+    part, else empty. Only when all four are empty did the comparison cover the whole card and find no change."""
     changed: tuple[str, ...]
     added: tuple[str, ...]
     removed: tuple[str, ...]
+    not_judged: tuple[str, ...]
 
 
 def card_parts(document: AgentCardDocument, signatures: Sequence[SignatureOutcome] | None = None) -> CardParts:
@@ -113,13 +116,15 @@ def card_parts(document: AgentCardDocument, signatures: Sequence[SignatureOutcom
 
 
 def card_diff(baseline: CardParts, current: CardParts) -> CardDiff:
-    """What `current` has changed, added and removed against `baseline`. A `signer` that one of the two lacks was not judged
-    there and is left out."""
+    """What `current` has changed, added and removed against `baseline`. A `signer` that a side lacks was not judged there: it is
+    in none of the three, and `not_judged` names it."""
     before, after = baseline.parts, current.parts
-    if "signer" not in before or "signer" not in after:
+    not_judged = () if "signer" in before and "signer" in after else ("signer",)
+    if not_judged:
         before, after = ({key: value for key, value in side.items() if key != "signer"} for side in (before, after))
     return CardDiff(changed=_in_order(key for key in after if key in before and after[key] != before[key]),
-                    added=_in_order(after.keys() - before.keys()), removed=_in_order(before.keys() - after.keys()))
+                    added=_in_order(after.keys() - before.keys()), removed=_in_order(before.keys() - after.keys()),
+                    not_judged=not_judged)
 
 
 def skill_ids(document: AgentCardDocument) -> dict[str, str]:

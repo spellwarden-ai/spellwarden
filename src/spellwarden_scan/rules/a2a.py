@@ -659,7 +659,8 @@ def _a2a_024(subject: CardSubject) -> Iterator[Finding]:
     """One finding for each part of the card that is not as in the approved one, the parts that are no skill first, so that the
     cap of findings per rule never leaves out a new endpoint for a thousand changed skills. The card as parsed is compared,
     whether it has the shape of a card or not: an agent that now serves another object has changed. The fingerprint is over the
-    part and what it holds now, so a part that changes again is a new finding. The line is that of the card."""
+    part and what it holds now, so a part that changes again is a new finding. The line is that of the card. A part that was not
+    judged is no finding, since an outage is no change: `CardDiff.not_judged` tells the caller."""
     root = subject.document.root
     if subject.baseline is None or root is None:
         return

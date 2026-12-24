@@ -290,6 +290,15 @@ def test_the_signer_is_not_compared_when_the_key_set_was_not_read():
     assert said(judge(signed_card(), parts(signed_card()), signatures=(outcome("bad_signature"),))) == ["signer: changed"]
 
 
+def test_a_signer_that_was_not_judged_is_no_finding_and_the_comparison_names_it():
+    approved = parts(signed_card(), (outcome("verified", key_source="jku", key_thumbprint="A" * 43),))
+    twice = signed_card(signatures=signed_card()["signatures"] * 2)
+    served = (outcome("verified", key_source="jku", key_thumbprint="B" * 43),
+              outcome("key_unavailable", 1, jku="https://agent.example.com/jwks.json", detail="http_status"))
+    assert own(judge(twice, approved, signatures=served, pinned=True)) == []
+    assert card_diff(approved, parts(twice, served)).not_judged == ("signer",)
+
+
 # --- cards that were not read, or are none --------------------------------------------------------------------------------------
 
 def test_a_card_that_could_not_be_read_has_sw_a2a_018_alone():

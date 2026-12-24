@@ -20,7 +20,7 @@ from spellwarden_scan.a2a_proto import LEGACY, PROTO_NAMES
 from spellwarden_scan.jcs import jcs_canonicalize
 
 SPEED_FACTOR = float(os.environ.get("SPELLWARDEN_SPEED_FACTOR", "1"))
-SAME = CardDiff((), (), ())
+SAME = CardDiff((), (), (), ())
 FIXED = {"card", "interfaces", "security", "extensions"}
 EXTENSION = {"uri": "https://example.com/ext", "params": {"limit": 1, "name": "A"}}
 A, B = "A" * 43, "B" * 43  # two thumbprints
@@ -39,11 +39,12 @@ def parts(card: dict | bytes, signatures=None) -> CardParts:
 
 
 def diff(before: dict | bytes, after: dict | bytes) -> CardDiff:
-    return card_diff(parts(before), parts(after))
+    """Of two cards whose signatures were checked, so that every part is compared."""
+    return card_diff(parts(before, ()), parts(after, ()))
 
 
 def changed(*keys: str) -> CardDiff:
-    return CardDiff(keys, (), ())
+    return CardDiff(keys, (), (), ())
 
 
 def edited(card: dict, path: tuple, value: object) -> dict:
@@ -179,7 +180,7 @@ def test_a_0x_address_beside_the_interfaces_of_a_1_0_card_is_in_interfaces():
 
 def test_the_order_of_the_skills_is_no_change_and_the_order_of_the_interfaces_is_one():
     skills = [skill(f"s{index}") for index in range(500)]
-    before, after = parts(with_skills(*skills)), parts(with_skills(*reversed(skills)))
+    before, after = parts(with_skills(*skills), ()), parts(with_skills(*reversed(skills)), ())
     assert card_diff(before, after) == SAME and before.digest != after.digest
     card = json.loads(spec_card("v1.0.1"))
     assert diff(card, {**card, "supportedInterfaces": card["supportedInterfaces"][::-1]}) == changed("interfaces")
@@ -189,7 +190,7 @@ def test_a_member_under_its_proto_field_name_is_no_change():
     legacy = json.loads(spec_card("v0.3.0"))
     for card, name, to in ((clean_card(), "securityRequirements", "security_requirements"),
                            (legacy, "preferredTransport", "preferred_transport")):
-        before, after = parts(card), parts(renamed(card, name, to))
+        before, after = parts(card, ()), parts(renamed(card, name, to), ())
         assert card_diff(before, after) == SAME and before.digest != after.digest, name
 
 
@@ -287,8 +288,8 @@ def test_no_member_of_an_extension_or_a_signature_has_a_second_spelling():
 def test_a_skill_is_added_removed_or_changed_by_its_id():
     before = with_skills(skill("a"), skill("b"), skill("c"))
     after = with_skills(skill("d"), skill("c", examples=["x"]), skill("a"))
-    assert diff(before, after) == CardDiff(changed=("skill:c",), added=("skill:d",), removed=("skill:b",))
-    assert diff(with_skills(skill("a")), with_skills(skill("z"))) == CardDiff((), ("skill:z",), ("skill:a",))
+    assert diff(before, after) == CardDiff(changed=("skill:c",), added=("skill:d",), removed=("skill:b",), not_judged=())
+    assert diff(with_skills(skill("a")), with_skills(skill("z"))) == CardDiff((), ("skill:z",), ("skill:a",), ())
 
 
 def test_a_skill_id_is_its_key_when_it_is_short_and_plain_and_a_hash_of_it_otherwise():
@@ -326,7 +327,7 @@ def test_a_dropped_spelling_that_moves_between_two_skills_of_one_part_changes_it
     twice, once = skill(skill_id, input_modes=["x"], inputModes=["y"]), skill(skill_id, inputModes=["y"])
     key = "skill:a" if skill_id == "a" else "skill:#none"
     assert diff(with_skills(twice, once), with_skills(once, twice)) == changed(key)
-    assert diff(with_skills(twice, once), with_skills(skill("b"), twice, once)) == CardDiff((), ("skill:b",), ())
+    assert diff(with_skills(twice, once), with_skills(skill("b"), twice, once)) == CardDiff((), ("skill:b",), (), ())
 
 
 def test_the_place_of_a_skill_with_a_doubled_member_is_no_change():
@@ -341,11 +342,11 @@ def test_the_skills_after_the_500th_are_one_part_that_any_change_among_them_chan
     assert set(parts(one).parts) == FIXED | {f"skill:s{index}" for index in range(500)} | {"skills_rest"}
     assert diff(one, with_skills(*skills[:500], skill("s500", examples=["x"]))) == changed("skills_rest")
     assert diff(one, two) == changed("skills_rest") and diff(two, one) == changed("skills_rest")
-    assert diff(with_skills(*skills[:500]), one) == CardDiff((), ("skills_rest",), ())
-    assert diff(one, with_skills(*skills[:500])) == CardDiff((), (), ("skills_rest",))
+    assert diff(with_skills(*skills[:500]), one) == CardDiff((), ("skills_rest",), (), ())
+    assert diff(one, with_skills(*skills[:500])) == CardDiff((), (), ("skills_rest",), ())
     assert diff(two, with_skills(*skills[:500], skills[501], skills[500])) == SAME
     assert diff(two, with_skills(*skills[:499], skills[500], skills[499], skills[501])) == CardDiff(
-        ("skills_rest",), ("skill:s500",), ("skill:s499",))
+        ("skills_rest",), ("skill:s500",), ("skill:s499",), ())
 
 
 def test_a_dropped_spelling_after_the_500th_skill_counts_with_its_own_entry():
@@ -388,7 +389,7 @@ def test_a_member_of_another_type_is_in_the_card_part_whole(name):
 
 def test_a_card_without_skills_and_one_with_an_empty_list_hold_the_same_skills():
     """A repeated field of a protobuf message has no "absent": both cards have no skill, for every client."""
-    before, after = parts(without(clean_card(), "skills")), parts(with_skills())
+    before, after = parts(without(clean_card(), "skills"), ()), parts(with_skills(), ())
     assert card_diff(before, after) == SAME and before.digest != after.digest
 
 
@@ -413,9 +414,9 @@ def _with_number(path: tuple, literal: str) -> bytes:
     ("9007199254740993", '"9007199254740993"'),
 ])
 def test_a_number_the_canonical_form_refuses_is_compared_all_the_same(part, path, before, after):
-    first, second = parts(_with_number(path, before)), parts(_with_number(path, after))
+    first, second = parts(_with_number(path, before), ()), parts(_with_number(path, after), ())
     assert card_diff(first, second) == changed(part) and first.digest != second.digest
-    small = parts(_with_number(path, "1"))
+    small = parts(_with_number(path, "1"), ())
     assert card_diff(small, first) == changed(part) and small.digest != first.digest
 
 
@@ -456,8 +457,9 @@ def test_a_card_that_was_not_read_is_refused(content, error):
 def test_an_object_that_is_no_card_is_compared():
     for other in ({}, {"hello": 1}):
         assert set(parts(other).parts) == FIXED
-        assert diff(clean_card(), other) == CardDiff(("card", "interfaces", "security"), (), ("skill:summarise",))
-        assert diff(rich_card(), other) == CardDiff(("card", "interfaces", "security", "extensions"), (), ("skill:summarise",))
+        gone = ("skill:summarise",)
+        assert diff(clean_card(), other) == CardDiff(("card", "interfaces", "security"), (), gone, ())
+        assert diff(rich_card(), other) == CardDiff(("card", "interfaces", "security", "extensions"), (), gone, ())
     assert diff({}, {"hello": 1}) == changed("card")
 
 
@@ -518,7 +520,26 @@ def test_the_signer_is_left_out_when_a_key_set_was_not_read(detail):
 def test_a_signer_that_one_side_has_not_is_neither_changed_nor_added_nor_removed():
     with_signer, without_signer = parts(signed_card(), (verified(A),)), parts(signed_card(description="Other."))
     assert "signer" in with_signer.parts and "signer" not in without_signer.parts
-    assert card_diff(with_signer, without_signer) == card_diff(without_signer, with_signer) == changed("card")
+    named = CardDiff(changed=("card",), added=(), removed=(), not_judged=("signer",))
+    assert card_diff(with_signer, without_signer) == card_diff(without_signer, with_signer) == named
+
+
+def test_the_comparison_names_the_signer_it_did_not_judge():
+    checked, unchecked = parts(signed_card(), (verified(A),)), parts(signed_card())
+    assert card_diff(checked, checked).not_judged == ()
+    for before, after in ((checked, unchecked), (unchecked, checked), (unchecked, unchecked)):
+        assert card_diff(before, after) == CardDiff((), (), (), ("signer",))
+
+
+@pytest.mark.parametrize("detail", NOT_READ)
+def test_another_signer_beside_a_key_set_that_was_not_read_is_not_taken_for_the_same_signer(detail):
+    """The card names its own key sets, so one that cannot be read must not make a new signer look like the approved one."""
+    twice = signed_card(signatures=[{"protected": "cA", "signature": "Yg"}, {"protected": "cB", "signature": "Yw"}])
+    approved = parts(signed_card(), (verified(A),))
+    served = parts(twice, (verified(B), unavailable(detail, 1)))
+    assert approved.digest == served.digest  # the digest does not cover the signatures
+    assert card_diff(approved, served) == CardDiff((), (), (), ("signer",)) != card_diff(approved, approved)
+    assert card_diff(approved, parts(twice, (verified(B), verified(B, 1)))) == changed("signer")  # once the key set is read
 
 
 def test_a_diff_is_in_one_order_whatever_the_order_of_the_stored_parts():
@@ -530,8 +551,8 @@ def test_a_diff_is_in_one_order_whatever_the_order_of_the_stored_parts():
         some, other = {key: "1" for key in shuffled}, {key: "2" for key in reversed(shuffled)}
         rest = tuple(key for key in keys if key != "signer")
         assert card_diff(CardParts("x", some), CardParts("x", other)) == changed(*keys)
-        assert card_diff(CardParts("x", empty), CardParts("x", some)) == CardDiff(("signer",), rest, ())
-        assert card_diff(CardParts("x", some), CardParts("x", empty)) == CardDiff(("signer",), (), rest)
+        assert card_diff(CardParts("x", empty), CardParts("x", some)) == CardDiff(("signer",), rest, (), ())
+        assert card_diff(CardParts("x", some), CardParts("x", empty)) == CardDiff(("signer",), (), rest, ())
 
 
 def test_a_card_against_itself_is_no_change_and_a_call_changes_nothing_in_the_document():

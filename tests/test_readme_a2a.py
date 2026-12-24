@@ -74,6 +74,7 @@ def test_the_package_section_says_how_a_card_is_compared_with_an_approved_one():
     for part in a2a_cardhash.PART_KINDS:
         assert f"`{part}`" in text or f"`{part}:<id>`" in text, part
     for needle in ("`skills_rest`", f"the {CAPS['skills']}th", "are no change", "left out, neither changed nor unchanged", "without its `signatures`",
+                   "`not_judged` names it", "`(\"signer\",)`", "It raises nothing for a part in `not_judged`",
                    "`spellwarden-card-v1`", "`evaluate_agent_card(..., baseline=parts, pinned=False)`", "SW-A2A-024",
                    "never raises it"):
         assert needle in text, needle

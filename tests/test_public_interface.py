@@ -1,6 +1,8 @@
 """Spec 5.8 and invariant 2: 1.1.0 adds exactly these names to the package and removes or renames none of 1.0.0's."""
 from __future__ import annotations
 
+from dataclasses import fields
+
 import spellwarden_scan
 from spellwarden_scan import exports
 
@@ -189,6 +191,8 @@ def test_1_47_0_adds_the_a2a_cardhash_module_and_no_package_name():
         assert hasattr(a2a_cardhash, name), name
     for name in ("a2a_cardhash", *CARDHASH_NAMES):
         assert name not in spellwarden_scan.__all__, name
+    assert [field.name for field in fields(a2a_cardhash.CardParts)] == ["digest", "parts"]
+    assert [field.name for field in fields(a2a_cardhash.CardDiff)] == ["changed", "added", "removed", "not_judged"]
 
 
 # Phase 4 batch B spec 11.4: the public module `spellwarden_scan.lint` (1.17.0), which the hosted product imports, and the two
