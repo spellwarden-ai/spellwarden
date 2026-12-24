@@ -20,6 +20,7 @@ from urllib.parse import urlsplit
 from spellwarden_scan import (
     CardOrigin, JcsError, RuleSet, evaluate_agent_card, jcs_canonicalize, parse_agent_card, signature_inputs,
 )
+from spellwarden_scan.identity import WELL_KNOWN_CARD, resolved_card_url
 from spellwarden_scan.rules.a2a import http_agent_finding
 
 from spellwarden_cli import jws
@@ -32,7 +33,6 @@ from spellwarden_cli.report import AgentReport, Notice, ReportFinding
 ACCEPT = "application/json, application/a2a+json"
 CARD_MAX_BYTES = 2**20
 MAX_AGENT_KEYSETS = 2  # key sets one agent task may fetch, counted in its four requests
-WELL_KNOWN = ".well-known/agent-card.json"
 LEGACY = ".well-known/agent.json"
 _DOCUMENT_FAILURES = {"too_large": "too_large", "not_utf8": "not_utf8", "not_json": "not_json", "bom": "not_json",
                       "duplicate_key": "duplicate_key", "too_deep": "too_deep", "not_an_object": "not_an_object"}
@@ -59,13 +59,11 @@ def _card_sha256(document) -> str | None:
 def card_url(url: str) -> tuple[str, str | None, str]:
     """`(the URL to fetch, the base URL or None, path_form)` for a listed agent URL (6.5 step 1): one whose path is empty or
     ends in `/` is a base URL, and its card is at the URL followed by `.well-known/agent-card.json`; any other URL is the
-    card's own address and is fetched as given."""
-    parts = urlsplit(url)
-    if parts.path in ("", "/") or url.split("?", 1)[0].endswith("/"):
-        base = url.split("?", 1)[0].split("#", 1)[0]
-        base = base if base.endswith("/") else base + "/"
-        return base + WELL_KNOWN, base, "well_known"
-    return url, None, "direct"
+    card's own address and is fetched as given. The rule is `identity.resolved_card_url`, which the agent's identity uses too."""
+    resolved = resolved_card_url(url)
+    if resolved == url:
+        return url, None, "direct"
+    return resolved, resolved.removesuffix(WELL_KNOWN_CARD), "well_known"
 
 
 def internal_by_text(host: str) -> bool:
