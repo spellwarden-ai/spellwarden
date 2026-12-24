@@ -3,15 +3,17 @@ from __future__ import annotations
 
 import dataclasses
 import re
-from collections.abc import Iterator
+from collections import Counter
+from collections.abc import Iterable, Iterator
 from datetime import date
 
 from spellwarden_scan import checklist, toolhash
+from spellwarden_scan.deadline import Clocked, Deadline, StopCheck, TimeLimit
 from spellwarden_scan.evidence import mask_location, redacted_address, redacted_url
-from spellwarden_scan.model import McpScanResult, ProbeResult
-from spellwarden_scan.orgrules import BudgetMeter, OrgRuleBudget
-from spellwarden_scan.rules import RuleSet
-from spellwarden_scan.scan import run_rules
+from spellwarden_scan.model import Finding, McpScanResult, NotJudged, ProbeResult
+from spellwarden_scan.orgrules import BudgetMeter, OrgRuleBudget, is_org_rule
+from spellwarden_scan.rules import Rule, RuleSet
+from spellwarden_scan.scan import _sort_key, run_rules
 from spellwarden_scan.version import RULES_VERSION, __version__
 
 SPEC_BASELINE = "2026-07-28"
@@ -218,30 +220,126 @@ def migration_status_of(spec_version: str | None, auth_mode: str, deprecated_fea
     return "to_migrate"
 
 
-def _with_tool_changes(ordered: tuple, baseline: toolhash.Baseline, listing: toolhash.ToolListing | None,
-                       pinned: bool) -> tuple:
-    """`ordered` with SW-MCP-012's detector comparing `listing` with `baseline`; a rule set without SW-MCP-012 is unchanged."""
+def _with_tool_changes(ordered: tuple[Rule, ...], probe: ProbeResult, baseline: toolhash.Baseline,
+                       listing: toolhash.ToolListing | None, pinned: bool, check: StopCheck | None) -> tuple[Rule, ...]:
+    """`ordered` with SW-MCP-012's detector comparing `listing` with `baseline`; a rule set without SW-MCP-012 is unchanged. A
+    listing the caller did not give is made here, before the first rule runs, so that its time counts toward no budget. With a
+    `check` it is made at the rule's turn instead, of the lists that ask the check, so that the deadline can stop it."""
     from spellwarden_scan.rules.mcp import TOOL_CHANGE_RULE, tool_change_findings  # here: rules.mcp imports this module
 
-    def detect(_probe: ProbeResult):
-        return tool_change_findings(baseline, listing, pinned)
+    if check is None:
+        current = listing if listing is not None else toolhash.listing_of(probe)
+
+        def detect(_probe: ProbeResult) -> Iterator[Finding]:
+            return tool_change_findings(baseline, current, pinned)
+    else:
+        def detect(clocked: ProbeResult) -> Iterator[Finding]:
+            return tool_change_findings(baseline, listing if listing is not None else toolhash.listing_of(clocked), pinned, check)
 
     return tuple(dataclasses.replace(rule, detect=detect) if rule.id == TOOL_CHANGE_RULE else rule for rule in ordered)
 
 
+# The lists of a probe that a server fills. A rule under the clock meets the deadline at each item of them.
+_CLOCKED = ("tools", "prompts", "resources", "resource_templates", "other_instructions")
+
+
+def _run_until(check: StopCheck, ordered: tuple[Rule, ...], probe: ProbeResult, *, max_findings: int, max_per_rule: int,
+               meter: BudgetMeter) -> tuple[list[Finding], int, NotJudged | None]:
+    """`run_rules` for a call with a deadline: the findings kept, how many were not, and what the clock left unjudged.
+
+    The rules on recorded facts run first and are never stopped. Then come the others in the order of `ordered`, on lists that
+    ask `check` before each item, and last SW-MCP-011, which takes nearly all the time a server can cost. A rule the clock stopped
+    keeps the findings it gave, and no other is started. That holds too when its detector kept `TimeLimit` to itself, since
+    `check` remembers it.
+
+    The order of the work does not show in the result: the findings are put together in the order of `ordered`, under the caps of
+    `run_rules`, so a call that is not stopped keeps, counts and sorts them as `run_rules` does."""
+    from spellwarden_scan.rules import mcp  # here: rules.mcp imports this module
+
+    held: dict[str, list[Finding]] = {rule.id: [] for rule in ordered}
+    most = min(max_per_rule, max_findings)  # no rule can have more in the result, and a server can cause tens of thousands
+    truncated = 0
+
+    def hold(rule: Rule, findings: Iterable[Finding]) -> None:
+        nonlocal truncated
+        for finding in findings:
+            if len(held[rule.id]) < most:
+                held[rule.id].append(finding)
+            else:
+                truncated += 1
+
+    waiting: list[Rule] = []  # the rules under the clock that have not run to their end, in the order of the work
+    for rule in ordered:
+        if any(rule.detect is detect for detect in mcp.ALWAYS_RUN):  # not by its id, which a host's rule may carry as well
+            hold(rule, rule.detect(probe))
+        else:
+            waiting.append(rule)
+    waiting.sort(key=lambda rule: rule.detect is mcp._mcp_011)
+    clocked = dataclasses.replace(probe, **{name: Clocked(getattr(probe, name), check) for name in _CLOCKED})
+    unread: Counter[str] | None = None
+    while waiting:
+        rule, unread = waiting[0], None
+        try:
+            check()
+            if rule.detect is mcp._mcp_011:
+                unread = Counter()
+                hold(rule, mcp.tool_text_findings(probe, check=check, unread=unread))
+            elif is_org_rule(rule):
+                hold(rule, rule.detect.evaluate(clocked, meter))
+            else:
+                hold(rule, rule.detect(clocked))
+        except TimeLimit:
+            break
+        if check.stopped:
+            break
+        del waiting[0]
+
+    retained: list[Finding] = []
+    for rule in ordered:
+        for finding in held[rule.id]:
+            if len(retained) < max_findings:
+                retained.append(finding)
+            else:
+                truncated += 1
+    retained.sort(key=_sort_key)
+    if not waiting:
+        return retained, truncated, None
+    if unread is None:  # SW-MCP-011 was not started, or is not in the rule set
+        unread = mcp.unread_texts(probe) if any(rule.detect is mcp._mcp_011 for rule in waiting) else Counter()
+    return retained, truncated, NotJudged(tuple(sorted(rule.id for rule in waiting)), **unread)
+
+
 def evaluate_probe(probe: ProbeResult, rules: RuleSet, *, max_findings: int = 500, max_per_rule: int = 100,
                    org_rule_budget: OrgRuleBudget | None = None, baseline: toolhash.Baseline | None = None,
-                   listing: toolhash.ToolListing | None = None, pinned: bool = False) -> McpScanResult:
+                   listing: toolhash.ToolListing | None = None, pinned: bool = False,
+                   deadline: Deadline | None = None) -> McpScanResult:
     """The classification, the findings and the checklist of one probe. With `baseline` (1.15.0, the hosted product's approved
     list) SW-MCP-012 compares `listing` with it, or `toolhash.listing_of(probe)` when no listing is given (the hosted
     product gives the listing with the kinds it carried from an earlier probe); `pinned` grades a changed item high. Without
-    `baseline` the result is the one 1.14.0 gave, and `listing` and `pinned` change nothing."""
+    `baseline` the result is the one 1.14.0 gave, and `listing` and `pinned` change nothing.
+
+    With `deadline` the call ends soon after the clock reaches it, however slow a server made its texts to read. It never raises
+    `TimeLimit` then: the result holds the findings made so far, and its `not_judged` names the rules that did not run to their
+    end and counts the texts SW-MCP-011 did not read to the end. Such a result is incomplete: a caller must not take it for a
+    pass. Without `deadline`, or with one that is not reached, `not_judged` is None.
+
+    SW-MCP-001 to SW-MCP-010 read recorded facts and always run, also when the deadline had passed before the call. SW-MCP-011
+    runs last, so with a deadline its time does not count toward `org_rule_budget`. A rule the host added is stopped between the
+    items of `tools`, `prompts`, `resources`, `resource_templates` and `other_instructions` it loops over, never inside its work
+    on one of them. A caller who gives a `deadline`, a `baseline` and an `org_rule_budget` gives the `listing` too: one the call
+    makes itself is then made at the turn of SW-MCP-012, under the clock, and its time can count toward that budget."""
     spec_version, transport, auth_mode, deprecated = classify(probe)
     meter = BudgetMeter(org_rule_budget)
+    check = StopCheck(deadline) if deadline is not None else None
     ordered = rules.ordered_for_scan("mcp")
     if baseline is not None:
-        ordered = _with_tool_changes(ordered, baseline, listing if listing is not None else toolhash.listing_of(probe), pinned)
-    findings, truncated = run_rules(ordered, probe, max_findings=max_findings, max_per_rule=max_per_rule, meter=meter)
+        ordered = _with_tool_changes(ordered, probe, baseline, listing, pinned, check)
+    not_judged = None
+    if check is None:
+        findings, truncated = run_rules(ordered, probe, max_findings=max_findings, max_per_rule=max_per_rule, meter=meter)
+    else:
+        findings, truncated, not_judged = _run_until(check, ordered, probe, max_findings=max_findings, max_per_rule=max_per_rule,
+                                                     meter=meter)
     result = McpScanResult(
         findings=tuple(findings), truncated=truncated, spec_version=spec_version, transport=transport, auth_mode=auth_mode,
         deprecated_features=deprecated, migration_status=migration_status_of(spec_version, auth_mode, deprecated, transport),
@@ -249,6 +347,6 @@ def evaluate_probe(probe: ProbeResult, rules: RuleSet, *, max_findings: int = 50
         list_meta_missing=list_meta_missing_of(probe), long_running_tools=long_running_tools_of(probe),
         tasks_supported=TASKS_CAPABILITY in (probe.capabilities or {}),
         issuer_problem=any(f.rule_id == "SW-MCP-010" for f in findings),
-        org_rules_incomplete=tuple(sorted(meter.incomplete)),
+        org_rules_incomplete=tuple(sorted(meter.incomplete)), not_judged=not_judged,
     )
     return dataclasses.replace(result, checklist=checklist.migration_checklist(result))

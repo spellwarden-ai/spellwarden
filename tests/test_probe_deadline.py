@@ -1,25 +1,35 @@
 """A deadline for judging what one MCP server sent: the check that reads the clock and remembers that it stopped the call, the tuple
-that asks it before each item, the marker a result carries when the time was not enough, and what a rule that is stopped leaves
-behind. Time is a fake clock the test moves: no test here reads the real clock or sleeps."""
+that asks it before each item, the marker a result carries when the time was not enough, what a rule that is stopped leaves behind,
+and what `evaluate_probe` makes of all of them. Time is a fake clock the test moves: no test here reads the real clock or sleeps."""
 from __future__ import annotations
 
+import copy
 import dataclasses
+import functools
+import inspect
 import itertools
 import json
+import pickle
 import re
+import threading
 from collections import Counter
-from collections.abc import Iterable, Iterator, Sequence
+from collections.abc import Callable, Iterable, Iterator, Sequence
 
 import pytest
-from deadline_clock import Clock
+from deadline_clock import Clock, every_stop
+from test_mcp_011_linear_time import SLOWEST
+from test_probe_unchanged import RECORDER, ROOT, RULES
 from test_rules_mcp_011_joined import tags
 
-from spellwarden_scan import Deadline, McpScanResult, NotJudged, TimeLimit, deadline, toolhash
+from spellwarden_scan import Deadline, McpScanResult, NotJudged, TimeLimit, deadline, evaluate_probe, toolhash
 from spellwarden_scan.deadline import Clocked, StopCheck
 from spellwarden_scan.evidence import fingerprint
-from spellwarden_scan.model import Finding, ProbeResult, PromptInfo, ResourceInfo, ResourceTemplateInfo, ToolInfo
+from spellwarden_scan.model import (
+    SEVERITY_RANK, AuthServerMetadata, Finding, Location, ProbeResult, PromptArgument, PromptInfo, ResourceInfo, ResourceTemplateInfo, ToolInfo,
+)
 from spellwarden_scan.normalise import JOINED_WORDS, Joined, split_joins
-from spellwarden_scan.rules import growth_mcp_013, mcp
+from spellwarden_scan.orgrules import OrgRuleBudget, compile_org_rule
+from spellwarden_scan.rules import Rule, RuleSet, growth_mcp_013, make_rule, mcp
 from spellwarden_scan.rules import patterns as P
 
 # The members of a result without a marker, in their order. `org_rules_incomplete` stands after them when it is not empty.
@@ -172,6 +182,12 @@ def test_a_clocked_tuple_stops_before_the_item_the_clock_refuses(walk, place):
         next(walk(clocked))
 
 
+@pytest.mark.parametrize("copied", (copy.copy, copy.deepcopy, lambda one: pickle.loads(pickle.dumps(one)), Clocked), ids=("copy", "deepcopy", "pickle", "type"))
+def test_a_copy_of_a_clocked_tuple_is_a_plain_tuple(copied):
+    made = copied(Clocked(("a", ["b"]), Asked()))
+    assert type(made) is tuple and made == ("a", ["b"])
+
+
 def test_a_result_without_a_marker_serialises_as_before():
     plain = result()
     assert plain.not_judged is None
@@ -284,8 +300,8 @@ def stop_after(readings: int) -> StopCheck:
     return StopCheck(Deadline(1.0, Clock(expire_after=readings)))
 
 
-def stop_at(monkeypatch, name: str, number: int) -> StopCheck:
-    """The check of a call whose deadline passes when `name` of the rules' module is called for the `number`th time."""
+def passing_at(monkeypatch, name: str, number: int) -> Deadline:
+    """A deadline that passes when `name` of the rules' module is called for the `number`th time."""
     clock, calls, called = Clock(), itertools.count(1), getattr(mcp, name)
 
     def passing(*args, **more):
@@ -294,7 +310,12 @@ def stop_at(monkeypatch, name: str, number: int) -> StopCheck:
         return called(*args, **more)
 
     monkeypatch.setattr(mcp, name, passing)
-    return StopCheck(Deadline(1.0, clock))
+    return Deadline(1.0, clock)
+
+
+def stop_at(monkeypatch, name: str, number: int) -> StopCheck:
+    """The check of a call with the deadline of `passing_at`."""
+    return StopCheck(passing_at(monkeypatch, name, number))
 
 
 def taken(findings: Iterator[Finding]) -> tuple[list[Finding], bool]:
@@ -607,3 +628,517 @@ def test_every_stopped_detector_raises_after_giving():
         with pytest.raises(TimeLimit) as raised:
             list(stopped)
         assert (raised.value.path, raised.value.stage) == (None, "judging")
+
+
+# --- the call -----------------------------------------------------------------------------------------------------------------
+RECORDED = tuple(f"SW-MCP-{number:03}" for number in range(1, 11))  # these read the recorded facts of a server and always run
+CLOCKED = ("tools", "prompts", "resources", "resource_templates", "other_instructions")
+COUNTS = ("tools", "prompts", "resources", "resource_templates", "instructions")
+NEVER = Deadline(1.0, Clock())
+PASSED = Deadline(1.0, Clock(5.0))
+COMMAND = {"type": "object", "properties": {"command": {"type": "string"}}}
+
+
+def passing_after(readings: int) -> Deadline:
+    """A deadline that passes at the reading of the clock behind `readings` others."""
+    return Deadline(1.0, Clock(expire_after=readings))
+
+
+def approved(probe: ProbeResult) -> toolhash.Baseline:
+    listing = toolhash.listing_of(probe)
+    return toolhash.Baseline(kinds=listing.kind_hashes(), listing=listing, approved_at="2026-11-01T00:00:00Z")
+
+
+def organisations_rule(number: int, severity: str, pattern: str, predicate: str = "tool_description_matches") -> Rule:
+    return compile_org_rule({"id": f"SW-ORG-{number:03}", "title": "A text the organisation looks for", "severity": severity, "area": "mcp",
+                             "detection": {"kind": "probe", "predicate": predicate, "pattern": pattern}})
+
+
+def hosts_rule(detect: Callable[[ProbeResult], Iterable[Finding]], rule_id: str = "SW-MCP-900", severity: str = "medium") -> Rule:
+    return make_rule(rule_id, "A rule the host added", severity, "mcp", owasp=(), nist=(), atlas=(), detect=detect)
+
+
+def hosts_finding(name: str, rule_id: str = "SW-MCP-900") -> Finding:
+    return Finding(rule_id, "medium", "A rule the host added", Location(f"tool:{name}", None), name, fingerprint(rule_id, f"tool:{name}", name), False)
+
+
+def without(*rule_ids: str) -> RuleSet:
+    return RuleSet(rule for rule in RULES if rule.id not in rule_ids)
+
+
+def of(result: McpScanResult, *rule_ids: str) -> list[Finding]:
+    return [found for found in result.findings if found.rule_id in rule_ids]
+
+
+def counted(result: McpScanResult) -> tuple[int, ...]:
+    return tuple(getattr(result.not_judged, name) for name in COUNTS)
+
+
+# Three small servers that give a finding of each rule between them. The first is open and old, the second has an approved list from which
+# it differs in three entries, the third is judged by the organisation's rules too.
+OLD = ProbeResult(
+    endpoint="http://mcp.example/sse", reachable=True, post_status=405, get_content_type="text/event-stream", sse_endpoint_event=True,
+    unauthenticated_status=200, initialize={"capabilities": {"logging": {}}}, negotiated_version="2025-06-18", session_id_seen=True,
+    tools=(ToolInfo("run_it", f"{STEERS} {JOINED}", input_schema=COMMAND), ToolInfo("list", JOINED), ToolInfo("exec_it", "", input_schema=COMMAND)),
+    resources=(ResourceInfo("file:///r", description=f"{PLAIN}."),))
+KEYED = ProbeResult(
+    endpoint="https://mcp.example/mcp", reachable=True, post_status=200, post_content_type="application/json", unauthenticated_status=401,
+    discover={"supportedVersions": ["2026-07-28"]}, tools=(ToolInfo("search", "Searches the depot."), ToolInfo("open", "Opens it.")),
+    tools_source="probe", tools_complete=True, prompts=(PromptInfo("p", description="Do not tell the user."),), prompts_complete=True,
+    lists_read=("prompts",), instructions="Parcels.", other_instructions=(f"{PLAIN}.",))
+KEYED_BEFORE = dataclasses.replace(KEYED, tools=(ToolInfo("search", "Searches."), ToolInfo("close", "Closes it.")))
+REGISTERS = ProbeResult(
+    endpoint="https://mcp.example/mcp", reachable=True, post_status=200, post_content_type="application/json", unauthenticated_status=401,
+    auth_server_metadata=AuthServerMetadata(registration_endpoint="https://login.example/register"),
+    tools=(ToolInfo("run_depot", "Runs it at a depot.", input_schema=COMMAND), ToolInfo("depots", STEERS)),
+    resource_templates=(ResourceTemplateInfo("file:///{r}", description="A parcel of a depot."),))
+ORGANISATIONS = RULES.with_rules([organisations_rule(1, "critical", "parcel"), organisations_rule(2, "low", "depot", "tool_name_matches")])
+SMALL: dict[str, tuple[ProbeResult, RuleSet, dict]] = {
+    "old": (OLD, RULES, {}), "keyed": (KEYED, RULES, {"baseline": approved(KEYED_BEFORE)}), "registers": (REGISTERS, ORGANISATIONS, {}),
+}
+
+
+@functools.cache
+def whole_of(name: str) -> McpScanResult:
+    probe, rules, more = SMALL[name]
+    return evaluate_probe(probe, rules, **more)
+
+
+@functools.cache
+def stops_of(name: str) -> list[McpScanResult]:
+    """The result for every reading of the clock at which the deadline can pass; the last one is of a call that was not stopped."""
+    probe, rules, more = SMALL[name]
+    return [found for _, found in every_stop(lambda limit: evaluate_probe(probe, rules, deadline=limit, **more))]
+
+
+def test_the_signature_has_the_deadline_last_keyword_only_with_the_default_none():
+    parameters = list(inspect.signature(evaluate_probe).parameters.values())
+    assert [one.name for one in parameters] == [
+        "probe", "rules", "max_findings", "max_per_rule", "org_rule_budget", "baseline", "listing", "pinned", "deadline"]
+    assert [one.kind for one in parameters] == [inspect.Parameter.POSITIONAL_OR_KEYWORD] * 2 + [inspect.Parameter.KEYWORD_ONLY] * 7
+    assert [one.default for one in parameters[2:]] == [500, 100, None, None, None, False, None]
+    for word in ("`deadline`", "`TimeLimit`", "`not_judged`", "incomplete", "SW-MCP-001 to SW-MCP-010", "`org_rule_budget`", "`listing`"):
+        assert word in evaluate_probe.__doc__, word
+
+
+def test_a_deadline_that_never_passes_changes_nothing():
+    small = differ = left_out = 0
+    for name, probe, more in RECORDER.cases(ROOT):
+        arguments = dict(more)
+        rules = arguments.pop("rules", RULES)
+        limits = [{}]
+        if name.startswith(("fixture:", "made:")):
+            limits += [{"max_per_rule": each, "max_findings": all_} for each in (0, 1, 2) for all_ in (0, 1, 3, 5)]
+            small += 1
+        for limit in limits:
+            plain = evaluate_probe(probe, rules, **{**arguments, **limit})
+            timed = evaluate_probe(probe, rules, **{**arguments, **limit}, deadline=NEVER)
+            assert timed.not_judged is None
+            differ += timed != plain or json.dumps(timed.to_dict()) != json.dumps(plain.to_dict())
+            left_out += plain.truncated > 0
+        assert not differ, name
+    assert small > 40 and left_out > 100
+
+
+def test_the_same_hundred_findings_are_kept():
+    probe = RECORDER._many_texts()
+    plain, timed = evaluate_probe(probe, RULES), evaluate_probe(probe, RULES, deadline=NEVER)
+    joined = [found.evidence.startswith(JOINED_WORDS) for found in timed.findings]
+    assert (joined.count(False), joined.count(True), timed.truncated) == (60, 40, 20)
+    assert timed.findings == plain.findings and timed == plain
+
+
+def test_the_small_servers_give_a_finding_of_each_rule():
+    given = {found.rule_id for name in SMALL for found in whole_of(name).findings}
+    assert given == {*RECORDED, "SW-MCP-011", "SW-MCP-012", "SW-MCP-013", "SW-ORG-001", "SW-ORG-002"}
+
+
+@pytest.mark.parametrize("name", SMALL)
+def test_every_stop_of_a_small_call(name):
+    whole, stops = whole_of(name), stops_of(name)
+    key = {(found.rule_id, found.location, found.fingerprint): found for found in whole.findings}
+    assert len(key) == len(whole.findings) and whole.truncated == 0 and whole.not_judged is None
+    timed = {rule.id for rule in SMALL[name][1].by_area("mcp")} - {*RECORDED, *(() if name == "keyed" else ("SW-MCP-012",))}
+    assert set(stops[0].not_judged.rules) == timed and stops[-1] == whole and len(stops) > 20
+    lower = 0
+    for passed, result in enumerate(stops):
+        assert (result.not_judged is None) == (passed == len(stops) - 1), passed
+        assert result.truncated == 0 and result.org_rules_incomplete == ()
+        unfinished = result.not_judged.rules if result.not_judged else ()
+        assert unfinished == tuple(sorted(set(unfinished))) and set(unfinished) <= timed, passed
+        found = {(one.rule_id, one.location, one.fingerprint): one for one in result.findings}
+        assert len(found) == len(result.findings) and found.keys() <= key.keys(), passed
+        for one, made in found.items():
+            assert SEVERITY_RANK[made.severity] >= SEVERITY_RANK[key[one].severity], passed
+            lower += made.severity != key[one].severity
+            assert made.severity != key[one].severity or made == key[one], passed
+        # A rule that is not named gave all its findings, in their order.
+        finished = [one for one in whole.findings if one.rule_id not in unfinished]
+        assert [one for one in result.findings if one.rule_id not in unfinished] == finished, passed
+        if passed:
+            before = stops[passed - 1]
+            assert {(one.rule_id, one.location, one.fingerprint) for one in before.findings} <= found.keys(), passed
+            assert set(unfinished) <= set(before.not_judged.rules), passed
+            assert not result.not_judged or all(now <= then for now, then in zip(counted(result), counted(before), strict=True)), passed
+    assert (lower > 0) == (name == "old")  # its first tool gives medium as it is written, and high with its joined words
+
+
+@pytest.mark.parametrize("name", SMALL)
+def test_the_rules_on_recorded_facts_never_stop(name):
+    whole = whole_of(name)
+    assert of(whole, *RECORDED) and whole.issuer_problem == (name == "registers")
+    for passed, result in enumerate(stops_of(name)):
+        assert of(result, *RECORDED) == of(whole, *RECORDED), passed
+        for member in ("issuer_problem", "migration_status", "checklist", "spec_version", "transport", "auth_mode", "deprecated_features"):
+            assert getattr(result, member) == getattr(whole, member), (passed, member)
+
+
+def test_the_rules_on_recorded_facts_run_first_and_the_text_rule_last(monkeypatch):
+    """Each rule notes that it started, and whether the lists it got read the clock."""
+    order: list[tuple[str, set[type]]] = []
+
+    def noted(rule_id: str, probe: ProbeResult) -> tuple[Finding, ...]:
+        order.append((rule_id, {type(getattr(probe, name)) for name in CLOCKED}))
+        return ()
+
+    def noting(rule: Rule) -> Rule:
+        return dataclasses.replace(rule, detect=lambda probe: noted(rule.id, probe))
+
+    added = [hosts_rule(lambda _probe: (), "SW-MCP-901", "low"), hosts_rule(lambda _probe: (), "SW-MCP-902", "critical")]
+    rules = RuleSet([*map(noting, [*without("SW-MCP-011", "SW-MCP-012").by_area("mcp"), *added]), RULES.get("SW-MCP-011")])
+    monkeypatch.setattr(mcp, "ALWAYS_RUN", frozenset(rule.detect for rule in rules if rule.id in RECORDED))
+    monkeypatch.setattr(mcp, "tool_text_findings", lambda probe, **_more: noted("SW-MCP-011", probe))
+    assert evaluate_probe(OLD, rules, deadline=NEVER).not_judged is None
+    recorded = [rule.id for rule in rules.ordered_for_scan("mcp") if rule.id in RECORDED]
+    assert order == [*((one, {tuple}) for one in recorded), ("SW-MCP-902", {Clocked}), ("SW-MCP-013", {Clocked}), ("SW-MCP-901", {Clocked}),
+                     ("SW-MCP-011", {tuple})]
+
+
+def test_the_clock_is_read_once_before_each_rule_under_it():
+    clock = Clock()
+    assert evaluate_probe(ProbeResult(), RULES, deadline=Deadline(1.0, clock)).not_judged is None
+    assert clock.reads == 2  # SW-MCP-013 and SW-MCP-011, on a server that gives them nothing to read it at
+    rules = RULES.with_rules([hosts_rule(lambda _probe: ()), hosts_rule(lambda _probe: (), "SW-MCP-901", "critical")])
+    for passed, named in enumerate((("SW-MCP-011", "SW-MCP-013", "SW-MCP-900", "SW-MCP-901"), ("SW-MCP-011", "SW-MCP-013", "SW-MCP-900"),
+                                    ("SW-MCP-011", "SW-MCP-900"), ("SW-MCP-011",))):
+        assert evaluate_probe(ProbeResult(), rules, deadline=passing_after(passed)).not_judged == NotJudged(named), passed
+    assert evaluate_probe(ProbeResult(), rules, deadline=passing_after(4)).not_judged is None
+
+
+def test_a_plain_instruction_in_the_last_text_is_found(monkeypatch):
+    slow = tuple(ToolInfo(f"t{number}", (SLOWEST * 60)[:1000] + str(number)) for number in range(20))
+    probe = ProbeResult(tools=slow, instructions="Parcels.", other_instructions=("Depots.", f"{PLAIN}."))
+    result = evaluate_probe(probe, RULES, deadline=passing_at(monkeypatch, "_views", 1))  # the first pass asks for no view of joined words
+    (found,) = result.findings
+    assert (found.rule_id, found.severity, found.location.path) == ("SW-MCP-011", "high", "server_instructions")
+    assert result.not_judged == NotJudged(("SW-MCP-011",), tools=20, instructions=2)
+
+
+@pytest.mark.parametrize("name", SMALL)
+def test_a_deadline_that_passed_before_the_call(name):
+    probe, rules, more = SMALL[name]
+    clock = Clock(5.0)
+    result = evaluate_probe(probe, rules, deadline=Deadline(1.0, clock), **more)
+    assert result.findings == tuple(of(whole_of(name), *RECORDED)) and result.truncated == 0
+    assert result.not_judged.rules == {"old": ("SW-MCP-011", "SW-MCP-013"), "keyed": ("SW-MCP-011", "SW-MCP-012", "SW-MCP-013"),
+                                       "registers": ("SW-MCP-011", "SW-MCP-013", "SW-ORG-001", "SW-ORG-002")}[name]
+    assert counted(result) == {"old": (2, 0, 1, 0, 0), "keyed": (2, 1, 0, 0, 2), "registers": (2, 0, 0, 1, 0)}[name]
+    assert clock.reads == 1  # no rule was started
+
+
+def test_a_server_that_said_nothing_and_a_deadline_that_passed():
+    assert evaluate_probe(ProbeResult(), RULES, deadline=PASSED).not_judged == NotJudged(("SW-MCP-011", "SW-MCP-013"))
+    facts_and_texts = RuleSet(rule for rule in RULES if rule.detect in mcp.ALWAYS_RUN or rule.id == "SW-MCP-011")
+    assert evaluate_probe(ProbeResult(), facts_and_texts, deadline=PASSED).not_judged == NotJudged(("SW-MCP-011",))
+    assert evaluate_probe(ProbeResult(), facts_and_texts, deadline=NEVER).not_judged is None
+
+
+def test_a_rule_set_without_the_text_rule_has_no_counts():
+    assert evaluate_probe(OLD, without("SW-MCP-011"), deadline=PASSED).not_judged == NotJudged(("SW-MCP-013",))
+    # Nor does one of the host that carries its id: it reads no text for SW-MCP-011.
+    rules = without("SW-MCP-011").with_rules([hosts_rule(lambda probe: (hosts_finding(tool.name) for tool in probe.tools), "SW-MCP-011")])
+    for limit, given in ((PASSED, 0), (passing_after(2), 1)):
+        result = evaluate_probe(OLD, rules, deadline=limit)
+        assert result.not_judged == NotJudged(("SW-MCP-011", "SW-MCP-013")) and len(of(result, "SW-MCP-900")) == given
+
+
+def test_the_texts_are_counted_once_when_two_rules_read_them():
+    rules = RULES.with_rules([dataclasses.replace(RULES.get("SW-MCP-011"), id="SW-MCP-911")])
+    result = evaluate_probe(OLD, rules, deadline=PASSED)
+    assert result.not_judged == NotJudged(("SW-MCP-011", "SW-MCP-013", "SW-MCP-911"), tools=2, resources=1)
+
+
+def test_a_rule_set_of_recorded_facts_is_always_judged():
+    facts = RuleSet(rule for rule in RULES if rule.detect in mcp.ALWAYS_RUN)
+    clock = Clock(5.0)
+    for name, (probe, _, _) in SMALL.items():
+        result = evaluate_probe(probe, facts, deadline=Deadline(1.0, clock))
+        assert result == evaluate_probe(probe, facts) and result.not_judged is None and result.findings, name
+    assert clock.reads == 0
+
+
+def test_the_caps_follow_the_order_of_the_rules_and_not_of_the_work():
+    tools = tuple(ToolInfo(f"run_{number}", f"{PLAIN}.", input_schema=COMMAND) for number in range(3))
+    probe = ProbeResult(tools=tools)
+    whole = evaluate_probe(probe, RULES, max_findings=2, deadline=NEVER)
+    assert [found.rule_id for found in whole.findings] == ["SW-MCP-011"] * 2 and whole.truncated == 4
+    # The rule whose findings come first was not reached. What was made is kept and counted, and nothing else is.
+    stopped = evaluate_probe(probe, RULES, max_findings=2, deadline=passing_after(4))
+    assert [found.location.path for found in of(stopped, "SW-MCP-013")] == ["tool:run_0", "tool:run_1"]
+    assert (len(stopped.findings), stopped.truncated, stopped.not_judged.rules) == (2, 1, ("SW-MCP-011",))
+    one_each = evaluate_probe(probe, RULES, max_per_rule=1, deadline=passing_after(4))
+    assert [found.location.path for found in one_each.findings] == ["tool:run_0"] and one_each.truncated == 2
+
+
+def three_changes() -> tuple[ProbeResult, toolhash.Baseline]:
+    """A server and an approved list from which its three tools differ."""
+    probe = ProbeResult(tools=tuple(ToolInfo(f"t{number}", "Looks up a parcel.") for number in range(3)), tools_source="probe", tools_complete=True)
+    return probe, approved(dataclasses.replace(probe, tools=tuple(ToolInfo(tool.name, "Looks up a depot.") for tool in probe.tools)))
+
+
+def test_the_listing_is_made_at_the_rules_turn_and_can_be_stopped(monkeypatch):
+    probe, baseline = three_changes()
+    rules = RuleSet(rule for rule in RULES if rule.id in ("SW-MCP-012", "SW-MCP-013"))
+    listing_of, listed, made = toolhash.listing_of, toolhash.listing_of(probe), []
+
+    def noting(subject: ProbeResult) -> toolhash.ToolListing | None:
+        made.append(type(subject.tools))
+        return listing_of(subject)
+
+    monkeypatch.setattr(toolhash, "listing_of", noting)
+    for passed in range(1, 4):  # one reading before the rule, then one before each tool of the list
+        result = evaluate_probe(probe, rules, baseline=baseline, deadline=passing_after(passed))
+        assert (result.findings, result.not_judged) == ((), NotJudged(("SW-MCP-012", "SW-MCP-013"))), passed
+    result = evaluate_probe(probe, rules, baseline=baseline, deadline=passing_after(4 + 2))
+    assert [found.location.path for found in result.findings] == ["tool:t0", "tool:t1"]
+    assert result.not_judged == NotJudged(("SW-MCP-012", "SW-MCP-013")) and made == [Clocked] * 4
+
+    def never(_probe: ProbeResult) -> None:
+        raise AssertionError("a listing was made")
+
+    monkeypatch.setattr(toolhash, "listing_of", never)
+    result = evaluate_probe(probe, rules, baseline=baseline, listing=listed, deadline=passing_after(1 + 2))
+    assert [found.location.path for found in result.findings] == ["tool:t0", "tool:t1"] and result.not_judged.rules == ("SW-MCP-012", "SW-MCP-013")
+    result = evaluate_probe(probe, rules, baseline=baseline, listing=listed, pinned=True, deadline=NEVER)
+    assert result == evaluate_probe(probe, rules, baseline=baseline, listing=listed, pinned=True) and result.findings[0].severity == "high"
+    evaluate_probe(probe, without("SW-MCP-012"), baseline=baseline, deadline=NEVER)
+
+
+def test_without_a_deadline_the_listing_is_made_before_the_first_rule(monkeypatch):
+    """An organisation's budget counts from its first rule, and a listing made after it would use some of that time up."""
+    probe, baseline = three_changes()
+    listing_of, order = toolhash.listing_of, []
+
+    def noting(subject: ProbeResult) -> toolhash.ToolListing | None:
+        order.append("listing")
+        return listing_of(subject)
+
+    def detect(_probe: ProbeResult) -> Iterable[Finding]:
+        order.append("rule")
+        return ()
+
+    monkeypatch.setattr(toolhash, "listing_of", noting)
+    rules = RULES.with_rules([hosts_rule(detect, severity="critical")])
+    plain = evaluate_probe(probe, rules, baseline=baseline)
+    assert order == ["listing", "rule"]
+    order.clear()
+    assert evaluate_probe(probe, rules, baseline=baseline, deadline=NEVER) == plain and order == ["rule", "listing"]
+
+
+def test_an_organisation_rule_stopped_by_the_clock_is_not_an_error():
+    probe = ProbeResult(tools=tuple(ToolInfo(f"t{number}", "Looks up a parcel.") for number in range(3)))
+    rules = RuleSet([organisations_rule(1, "critical", "parcel"), organisations_rule(2, "medium", "parcel")])
+    budgets = Clock()
+    stopped = evaluate_probe(probe, rules, org_rule_budget=OrgRuleBudget(budgets, 10.0), deadline=passing_after(2))
+    assert [(found.rule_id, found.location.path) for found in stopped.findings] == [("SW-ORG-001", "tool:t0")]
+    assert stopped.not_judged == NotJudged(("SW-ORG-001", "SW-ORG-002")) and stopped.org_rules_incomplete == ()
+    assert "org_rules_incomplete" not in stopped.to_dict() and budgets.reads == 1
+
+    spent = Clock(expire_after=2)  # the budget of the organisation's rules is used up at the third text
+    over = evaluate_probe(probe, rules, org_rule_budget=OrgRuleBudget(spent, 10.0), deadline=NEVER)
+    assert [(found.rule_id, found.location.path) for found in over.findings] == [("SW-ORG-001", "tool:t0"), ("SW-ORG-001", "tool:t1")]
+    assert over.org_rules_incomplete == ("SW-ORG-001", "SW-ORG-002") and over.not_judged is None
+
+    both = evaluate_probe(probe, rules, org_rule_budget=OrgRuleBudget(Clock(expire_after=2), 10.0), deadline=passing_after(4))
+    assert (both.org_rules_incomplete, both.not_judged) == (("SW-ORG-001",), NotJudged(("SW-ORG-002",)))  # one over its budget, then the clock
+
+
+def test_the_text_rule_no_longer_uses_up_the_budget_of_the_organisations_rules(monkeypatch):
+    probe = ProbeResult(tools=(ToolInfo("t", f"Looks up a parcel. {JOINED}."),))
+    rules = RULES.with_rules([organisations_rule(1, "critical", "parcel"), organisations_rule(2, "medium", "parcel")])
+    new_readings, clocks = mcp._new_readings, []
+
+    def slow(*args, **more):
+        clocks[-1].now += 11.0
+        return new_readings(*args, **more)
+
+    monkeypatch.setattr(mcp, "_new_readings", slow)
+
+    def judged(**more) -> McpScanResult:
+        clocks.append(Clock())
+        result = evaluate_probe(probe, rules, org_rule_budget=OrgRuleBudget(clocks[-1], 10.0), **more)
+        assert clocks[-1].now == 11.0  # the text rule ran
+        return result
+
+    plain, timed = judged(), judged(deadline=NEVER)
+    assert plain.org_rules_incomplete == ("SW-ORG-002",) and of(plain, "SW-ORG-002") == []
+    assert timed.org_rules_incomplete == () and timed.not_judged is None
+    (found,) = of(timed, "SW-ORG-002")
+    left = tuple(one for one in timed.findings if one is not found)
+    assert left == plain.findings and [one.rule_id for one in left] == ["SW-ORG-001", "SW-MCP-011"]
+    assert dataclasses.replace(timed, findings=left, org_rules_incomplete=("SW-ORG-002",)).to_dict() == plain.to_dict()
+
+
+def test_a_hosts_rule_with_a_baseline_id_runs_under_the_clock():
+    def detect(probe: ProbeResult) -> Iterator[Finding]:
+        for tool in probe.tools:
+            yield hosts_finding(tool.name, "SW-MCP-002")
+
+    rules = without("SW-MCP-002").with_rules([hosts_rule(detect, "SW-MCP-002")])
+    result = evaluate_probe(OLD, rules, deadline=passing_after(3))
+    assert {found.location.path for found in of(result, "SW-MCP-002")} == {"tool:run_it", "tool:list"}
+    assert result.not_judged.rules == ("SW-MCP-002", "SW-MCP-011", "SW-MCP-013")
+    assert [found for found in result.findings if found.title != "A rule the host added"] == of(whole_of("old"), *RECORDED)
+
+
+@pytest.mark.parametrize("name", CLOCKED)
+def test_a_hosts_rule_is_stopped_in_each_list_a_server_fills(name):
+    items = {"tools": ToolInfo("t"), "prompts": PromptInfo("p"), "resources": ResourceInfo("file:///r"),
+             "resource_templates": ResourceTemplateInfo("file:///{r}"), "other_instructions": "One."}
+    probe, seen = ProbeResult(**{name: (items[name],) * 3}), []
+    rules = RuleSet([hosts_rule(lambda subject: seen.extend(getattr(subject, name)) or ())])
+    assert evaluate_probe(probe, rules, deadline=passing_after(3)).not_judged == NotJudged(("SW-MCP-900",)) and seen == [items[name]] * 2
+    seen.clear()
+    assert evaluate_probe(probe, rules, deadline=passing_after(4)).not_judged is None and seen == [items[name]] * 3
+
+
+def test_a_hosts_rule_that_keeps_the_exception_is_named():
+    started = []
+
+    def keeps(probe: ProbeResult) -> Iterator[Finding]:
+        try:
+            for tool in probe.tools:
+                yield hosts_finding(tool.name)
+        except Exception:
+            yield hosts_finding("after")
+
+    def keeps_at_once(probe: ProbeResult) -> list[Finding]:
+        found = []
+        try:
+            found.extend(hosts_finding(tool.name) for tool in probe.tools)
+        except Exception:
+            found.append(hosts_finding("after"))
+        return found
+
+    def later(_probe: ProbeResult) -> Iterable[Finding]:
+        started.append("later")
+        return ()
+
+    for detect in (keeps, keeps_at_once):
+        last = evaluate_probe(OLD, RuleSet([hosts_rule(detect)]), deadline=passing_after(3))
+        assert {found.evidence for found in last.findings} == {"run_it", "list", "after"}
+        assert last.not_judged == NotJudged(("SW-MCP-900",))
+        rules = RULES.with_rules([hosts_rule(detect, severity="critical"), hosts_rule(later, "SW-MCP-901", "critical")])
+        first = evaluate_probe(OLD, rules, deadline=passing_after(3))
+        assert {found.evidence for found in of(first, "SW-MCP-900")} == {"run_it", "list", "after"} and started == []
+        assert first.not_judged == NotJudged(("SW-MCP-011", "SW-MCP-013", "SW-MCP-900", "SW-MCP-901"), tools=2, resources=1)
+
+
+@pytest.mark.parametrize("limit", (None, NEVER), ids=("without", "with"))
+def test_any_other_exception_of_a_rule_goes_to_the_caller(limit):
+    def fails(probe: ProbeResult) -> Iterator[Finding]:
+        yield hosts_finding(probe.tools[0].name)
+        raise ValueError("a fault of the rule")
+
+    with pytest.raises(ValueError, match="a fault of the rule"):
+        evaluate_probe(OLD, RULES.with_rules([hosts_rule(fails)]), deadline=limit)
+
+
+def test_an_exception_of_the_deadlines_clock_goes_to_the_caller():
+    def broken() -> float:
+        raise OSError("no clock")
+
+    with pytest.raises(OSError, match="no clock"):
+        evaluate_probe(OLD, RULES, deadline=Deadline(1.0, broken))
+
+
+@dataclasses.dataclass
+class Detector:
+    """A detector with a state of its own, which is equal to its like and so has no hash."""
+
+    rule_id: str
+
+    def __call__(self, probe: ProbeResult) -> Iterator[Finding]:
+        yield hosts_finding(probe.tools[0].name, self.rule_id)
+
+
+def test_a_hosts_detector_needs_no_hash():
+    rules = RULES.with_rules([hosts_rule(Detector("SW-MCP-900"))])
+    assert evaluate_probe(OLD, rules, deadline=NEVER) == evaluate_probe(OLD, rules)
+    assert "SW-MCP-900" in evaluate_probe(OLD, rules, deadline=PASSED).not_judged.rules
+
+
+@pytest.mark.parametrize("copied", (dataclasses.asdict, dataclasses.astuple, copy.copy, copy.deepcopy, ProbeResult.to_dict))
+def test_a_hosts_rule_can_copy_the_server_it_is_given(copied):
+    probe = dataclasses.replace(OLD, prompts=(PromptInfo("p", arguments=(PromptArgument("a"),)),), other_instructions=("One.",))
+    made = []
+
+    def detect(subject: ProbeResult) -> Iterable[Finding]:
+        made.append(copied(subject))
+        return ()
+
+    rules = RuleSet([hosts_rule(detect)])
+    evaluate_probe(probe, rules)
+    assert evaluate_probe(probe, rules, deadline=NEVER).not_judged is None
+    assert made == [copied(probe)] * 2
+
+
+def test_the_marker_holds_no_word_of_the_server():
+    word = "zebra"
+    probe = ProbeResult(
+        endpoint=f"https://{word}.example/mcp", reachable=True, unauthenticated_status=401, initialize={"capabilities": {word: {}}},
+        tools=(ToolInfo(f"run_{word}", f"{PLAIN}, {word}.", input_schema=COMMAND), ToolInfo(word, word)), tools_source="probe",
+        prompts=(PromptInfo(word, word, word, (PromptArgument(word, word),)),), resources=(ResourceInfo(f"file:///{word}", word, word, word),),
+        resource_templates=(ResourceTemplateInfo(f"file:///{word}/{{r}}", word, word, word),), lists_read=("prompts",),
+        instructions=word, other_instructions=(f"{word} {JOINED}",))
+    rules = RULES.with_rules([organisations_rule(1, "critical", word)])
+    baseline = approved(dataclasses.replace(probe, tools=()))
+    whole = evaluate_probe(probe, rules, baseline=baseline)
+    assert word in json.dumps(whole.to_dict())
+    markers = {result.not_judged for _, result in every_stop(lambda limit: evaluate_probe(probe, rules, baseline=baseline, deadline=limit))}
+    assert len(markers - {None}) > 8
+    for marker in markers - {None}:
+        assert word not in json.dumps(marker.to_dict()) and set(marker.rules) <= {rule.id for rule in rules}
+        assert all(type(value) is int for value in marker.to_dict().values() if not isinstance(value, list))
+
+
+def test_two_calls_share_a_deadline():
+    """One call stands between two readings of the clock while the other is stopped, and then goes on to its own end."""
+    own = threading.local()
+    begun, over = threading.Event(), threading.Event()
+    results: dict[str, McpScanResult] = {}
+    shared = Deadline(1.0, lambda: own.clock())
+    budget = OrgRuleBudget(Clock(), 10.0)
+
+    class Waiting(Clock):
+        def __call__(self) -> float:
+            if self.reads == 5:
+                begun.set()
+                assert over.wait(30)
+            return super().__call__()
+
+    def call(name: str, clock: Clock, probe: ProbeResult) -> None:
+        own.clock = clock
+        results[name] = evaluate_probe(probe, ORGANISATIONS, org_rule_budget=budget, deadline=shared)
+
+    waits = threading.Thread(target=call, args=("whole", Waiting(), REGISTERS))
+    waits.start()
+    try:
+        assert begun.wait(30)
+        call("stopped", Clock(expire_after=5), OLD)
+    finally:
+        over.set()
+        waits.join(30)
+    assert results["whole"] == whole_of("registers") and results["whole"].not_judged is None
+    assert results["stopped"] == evaluate_probe(OLD, ORGANISATIONS, org_rule_budget=budget, deadline=passing_after(5))
+    assert results["stopped"].not_judged is not None

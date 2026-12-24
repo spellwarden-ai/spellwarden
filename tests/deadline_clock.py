@@ -2,6 +2,13 @@
 that moves it when the scan reads a named file. Nothing here reads the real clock or sleeps."""
 from __future__ import annotations
 
+from collections.abc import Callable, Iterator
+from typing import TypeVar
+
+from spellwarden_scan import Deadline
+
+T = TypeVar("T")
+
 
 class Clock:
     """A clock that is where the test puts it (`now`) and counts how often it is read (`reads`). With `expire_after=n` it reports
@@ -33,3 +40,12 @@ class Expiring(dict):
         if path == self.key:
             self.clock.now = self.then
         return super().__getitem__(path)
+
+
+def every_stop(run: Callable[[Deadline], T]) -> Iterator[tuple[int, T]]:
+    """`(n, run(deadline))` with a deadline that passes at the reading of the clock behind `n` others, for each n from 0 to the
+    number of readings the whole call makes. So the last one is not stopped, and every one before it is."""
+    clock = Clock()
+    run(Deadline(1.0, clock))
+    for passed in range(clock.reads + 1):
+        yield passed, run(Deadline(1.0, Clock(expire_after=passed)))

@@ -168,12 +168,18 @@ class StopCheck:
 class Clocked(tuple):
     """A tuple that calls `check` before each item it hands out, so a rule that loops over what a server listed meets the deadline
     without a line of its own. `len`, indexing, slicing (a plain tuple), `in`, equality and hashing behave as for a tuple and call
-    nothing; whatever iterates it does: `for`, `tuple`, `list`, `map`, `enumerate`, `zip`, `*`, `reversed`."""
+    nothing; whatever iterates it does: `for`, `tuple`, `list`, `map`, `enumerate`, `zip`, `*`, `reversed`. A copy is a plain
+    tuple, so a rule may copy what it is given with `dataclasses.asdict`, `dataclasses.astuple` or `copy.deepcopy`."""
 
-    def __new__(cls, items: Iterable, check: Callable[[], None]) -> Clocked:
+    def __new__(cls, items: Iterable, check: Callable[[], None] | None = None) -> tuple:
+        if check is None:  # `dataclasses` makes the copy of a tuple from its type and its items
+            return tuple(items)
         self = super().__new__(cls, items)
         self._check = check
         return self
+
+    def __reduce__(self) -> tuple:
+        return tuple, (tuple.__getitem__(self, slice(None)),)
 
     def _handed_out(self, items: Iterator) -> Iterator:
         for _ in range(len(self)):  # counted, so that nothing is asked after the last item
