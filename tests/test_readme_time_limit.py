@@ -1,6 +1,6 @@
 """Engine 1.24.0 (speed and deadline spec 12.1, claim T20): the README says the `--time-limit` flag, the exit code 2 it adds, the
 library argument `deadline` and the exception `TimeLimit`, the entry points that take none and why, the Limits bullet (what the limit
-covers and does not, whole or not at all, the way out, the granularity) and one sentence in "What a scan reads"; the roadmap moves
+covers, the judging of probed servers with it, and what it does not, whole or not at all, the way out, the granularity) and one sentence in "What a scan reads"; the roadmap moves
 the item to Shipped; the figure of the granularity is the CHANGELOG's. Plain English: no em dash, no en dash, no exclamation mark."""
 from __future__ import annotations
 
@@ -55,8 +55,8 @@ def test_limits_says_what_the_time_limit_covers_what_it_does_not_and_the_way_out
     for needle in ("**How long the scan reads** (the time limit, since 1.24.0)", "`--time-limit SECONDS` (default: no limit",
                    "no environment variable and no settings key", "a file in the repository cannot raise or remove it",
                    "listing files and discovering items included", "the engine's reading of skills and instruction files",
-                   "the configuration documents, the remote probes and agent-card fetches, the model-assisted analyzer, the baseline, "
-                   "the lock and the output have their own bounds", "is the error `time_limit` and is not judged",
+                   "the configuration documents, the connections of the remote probes and the agent-card fetches, the model-assisted "
+                   "analyzer, the baseline, the lock and the output have their own bounds", "The judging of probed servers is part of the limit", "is the error `time_limit` and is not judged",
                    "a package is judged whole or not at all", "Every skill and instruction file after it is named by an error of its own",
                    "The packages judged before the limit keep their findings", "the scan is incomplete (exit 2)",
                    "split the content, leave a file out with `exclude` in `.spellwarden/config.yml`, or raise the limit",

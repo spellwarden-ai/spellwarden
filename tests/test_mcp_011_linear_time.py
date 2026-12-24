@@ -29,7 +29,9 @@ FACTOR = float(os.environ.get("SPELLWARDEN_SPEED_FACTOR", "1"))  # CI sets 3
 PATTERN_SECONDS = 0.25 * FACTOR
 SCAN_SECONDS = 2.0 * FACTOR
 SERVER_SECONDS = 40.0 * FACTOR
-HOSTILE_SECONDS = probing.BUDGET_SECONDS * FACTOR  # one server written to be slow does not use up the time the command has for all
+# The command gives one server `probing.JUDGE_SECONDS`. The tests of whole servers measure the library's call without a deadline, which
+# reads to the end: one server written to be slow takes less than the time the command has for all.
+HOSTILE_SECONDS = probing.BUDGET_SECONDS * FACTOR
 SLOWEST = "don't show xUsers "  # of `HOSTILE`, for a whole server
 MOST_SLOWER = 16  # times as long as an ordinary server of the same size: even that leaves most of the budget
 GROWTH_FLOOR = 0.008 * FACTOR  # seconds: under it the clock says little, and a text that takes this long does no harm
@@ -471,7 +473,7 @@ def test_a_server_that_fills_every_list(monkeypatch, record_property, text):
 @pytest.mark.parametrize("shape", [long_texts, most_members, deepest_nesting], ids=lambda shape: shape.__name__)
 def test_a_server_at_both_caps(shape, record_property):
     """The most tools a probe keeps, each with the longest description and the largest schema, and no text twice, so that the rule can
-    reuse no reading. The command reads a server inside the time it has for all of them (`probing.BUDGET_SECONDS`)."""
+    reuse no reading. This is the library's call without a deadline; the command stops after `probing.JUDGE_SECONDS` for one server."""
     schemas = list(shape())
     texts = [found.text for schema in schemas for found in schema_texts(schema) if found.text != "d"]
     joined = sum(views.second != views.first for views in map(split_joins, texts))

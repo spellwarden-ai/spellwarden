@@ -32,6 +32,7 @@ from spellwarden_cli.agents import Trust
 from spellwarden_cli.discover import Item
 from spellwarden_cli.output import FORMATS
 from spellwarden_cli.output.notices import shown_everywhere
+from spellwarden_cli.output.text import passed
 from spellwarden_cli.report import ADVISORY_NOTICES, LockState, Notice, ProbeReport, Report
 
 WAIT = 30.0  # the most real seconds a thread of a test waits for another, so that a fault fails and does not hang
@@ -806,3 +807,10 @@ def test_there_is_no_option_for_it():
     assert {"--probe", "--time-limit"} <= options and not [option for option in options if "judg" in option]
     keys = {*settings._KEYS, *settings._A2A_KEYS, *settings._CONNECTED_KEYS, *(field.name for field in dataclasses.fields(settings.Settings))}
     assert "probe" in keys and not [key for key in keys if "judg" in key]
+
+
+def test_the_readme_quotes_what_the_command_prints():
+    (line,) = [line for line in (Path(__file__).resolve().parents[2] / "README.md").read_text(encoding="utf-8").splitlines()
+               if line.startswith("The reading takes time:")]
+    opening = message_of(judged_in_part()).split(". ")[0]
+    assert f'"{passed(with_notices(probes=servers(1)))}"' in line and f'"{opening}"' in line

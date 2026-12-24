@@ -1,5 +1,22 @@
 # Changelog
 
+## Unreleased
+
+An MCP server decides how much it sends, and some texts are slow to judge. Judging what one server sent now has a time limit, in the library and in the command, and a result says when the limit was not enough. No rule changes what it finds.
+
+### Added
+
+- For users of the library, `evaluate_probe` takes the keyword-only argument `deadline`, a `Deadline` as `scan_skill_package` takes. When its clock reaches it the call does not raise `TimeLimit`: it returns the findings made until then, and the new field `not_judged` of `McpScanResult` (a `NotJudged`) names the rules that did not finish and counts the texts SW-MCP-011 did not read to the end. Treat a result with `not_judged` as incomplete, never as clean. SW-MCP-001 to SW-MCP-010 always run. The field is None, and left out of `to_dict()`, when everything was judged, and without the argument nothing changes.
+- The notice `probe_not_judged` names a server that `scan --probe` judged only in part, the limit that passed, the rules that did not finish and the number of texts not read. Every report shows it. The verdict at exit code 0 then reads "passed, with 1 MCP server judged only in part", and the server's entry in `probes` of the JSON report has the optional member `not_judged`. A server judged only in part does not change the exit code: the findings made until then count as always, and what is missing is a notice and not an error.
+
+### Changed
+
+- `scan --probe` judges the servers one after the other and gives each at most 30 seconds. Until now up to four were judged at once, each to the end, however long that took. `scan --user --probe` and `lock --probe` have the same limit; the pins `lock --probe` writes do not depend on it.
+- `--time-limit` now covers the judging of probed servers, which were judged in full after it before. Each server gets what is left of the limit, at most 30 seconds and at least 2, so that a server that answers late still has its texts read. `--time-limit` still stops no connection to a server.
+- SW-MCP-011 takes less time on texts that are slow to read, and finds the same. A server that fills every list to its cap went from 10.0 to 9.6 seconds on a laptop with ordinary texts, and from 56.7 to 43.8 seconds with texts written to be slow, both judged to the end.
+- SW-MCP-013 reads the name and the description of a tool once and no longer again for each of its parameters that take a command, and finds the same.
+- The organisation's rules on a probed server no longer share their 10 seconds with SW-MCP-011, which now runs after them. So a connected run can end without the error `org_rules_incomplete` it had before, and with findings of the rules that had no time then.
+
 ## 1.46.0 (2026-12-23)
 
 1.46.0 makes SW-MCP-011, the rule that finds instructions in what an MCP server says, read words that are joined to each other by an invisible character, a capital letter or one mark, so that joining the words of a phrase the rule knows in one of these ways no longer hides it. Other ways of joining still do; the README lists them under Limits. No rule is added or removed and Spellwarden still ships 70+ rules; the rules version is 2026.12.23. Every finding 1.45.1 gives of that rule stays, with its fingerprint and the same or a higher severity, so accepted findings and baselines carry over. All of this concerns servers that `--probe` reads. One other rule reports less: SW-SKL-012 no longer takes the noun "source" for a read in a few fixed phrases (see Fixed).
