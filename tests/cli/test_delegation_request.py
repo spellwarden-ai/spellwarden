@@ -317,6 +317,15 @@ def test_only_the_scan_of_a_request_reads_it(run_cli, make_repo, tmp_path, monke
     assert seen == [str(repo)]  # once, on the request
 
 
+def test_a_staged_scan_of_a_request_judges_by_the_policy_file_in_the_index(run_cli, make_repo, tmp_path):
+    """As it does by the settings file and the baseline there, so it is not the check that decides a merge."""
+    files = {CONFIG: settings_of(BILLING), POLICY: policy_of(policy_agent(callers=["repo:github:github.com/acme/other"]))}
+    repo, base = two_commits(make_repo, tmp_path, files, {POLICY: policy_of(policy_agent())})
+    for args, value in (((), "not_allowed"), (("--staged",), "allowed_unchecked")):
+        _code, report = scan(run_cli, repo, on_request(tmp_path, base), *args)
+        assert [entry["delegation"] for entry in report["agents"]] == [value], args
+
+
 def test_without_the_base_revision_there_is_no_policy_and_no_delegation_rule(run_cli, make_repo, tmp_path, monkeypatch):
     seen = reads(monkeypatch)
     repo, _base = two_commits(make_repo, tmp_path, BASE, {CONFIG: settings_of(BILLING, OTHER)})
