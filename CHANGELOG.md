@@ -49,6 +49,7 @@ A repository without a policy, outside connected mode and scanned without `--pro
 
 - A whole number too large for a double in an OTLP/JSON body stopped `spellwarden otel normalise` with an internal error. It now reads as infinite, as `1e999` does.
 - A date that does not exist, such as `2026-13-45`, was an internal error: in a settings file it ended the scan without a report. It is now the error `settings_invalid`, with a report, and in the baseline file the error `baseline_invalid`. The exit code stays 2.
+- On Windows a file the settings name, or the settings file itself, that is a link leading nowhere counted as absent. It is now an error, as on Linux and macOS.
 - One skill whose front matter held such a date, or a number that is none, ended the whole scan with an internal error and no findings. The value is now read as text, and the skill and all others are judged.
 
 ### Security

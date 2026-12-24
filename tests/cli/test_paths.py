@@ -54,6 +54,24 @@ def test_refuses_a_symlinked_file(tmp_path):
 
 
 @pytest.mark.usefixtures("branch")
+def test_a_link_that_leads_nowhere_is_a_link_and_not_an_absent_file(tmp_path):
+    _symlink(tmp_path / "gone", tmp_path / "link")
+    _symlink(tmp_path / "gone", tmp_path / "folder", directory=True)
+    for relative in ("link", "folder/f"):
+        with pytest.raises(UnsafePath, match="symlink"):
+            read_contained(str(tmp_path), relative, max_bytes=10)
+
+
+@pytest.mark.usefixtures("branch")
+def test_a_path_below_a_file_is_no_absent_file(tmp_path):
+    (tmp_path / "file").write_bytes(b"x")
+    with pytest.raises(NotADirectoryError):
+        read_contained(str(tmp_path), "file/f", max_bytes=10)
+    with pytest.raises(FileNotFoundError):
+        read_contained(str(tmp_path), "folder/f", max_bytes=10)
+
+
+@pytest.mark.usefixtures("branch")
 def test_refuses_a_symlinked_directory_component(tmp_path):
     outside = tmp_path / "outside"
     outside.mkdir()
