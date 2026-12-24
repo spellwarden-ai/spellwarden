@@ -2,7 +2,7 @@
 pure: it imports no `cryptography`, so every command but a signature check runs where that package cannot be imported. The
 checks that need it live in `jws_verify.py`, the only module of the scanner that imports `cryptography`
 (`tests/test_network_boundary.py` walks the import graph for it), and `verify` here imports that module when it is called. It
-exposes `load_jwks`, `candidates` and `verify` and nothing that signs.
+exposes `load_jwks`, `candidates`, `verify` and `jwk_thumbprint` and nothing that signs.
 
 A key set is read with the strict JSON reader, at most 64 KiB and 20 keys. A key is kept only when it has a `kid` (keys are
 matched to signatures by `kid` alone) and no private member (a published key set must not hold one); an entry the scanner
@@ -11,11 +11,13 @@ Verification is RFC 7515 over the signing input `spellwarden_scan.a2a_signing` b
 of RFC 7518 3.4, RSASSA-PKCS1-v1_5 and RSASSA-PSS (salt as long as the hash, RFC 7518 3.5) and Ed25519 (RFC 8037)."""
 from __future__ import annotations
 
+import hashlib
+import json
 import sys
 from dataclasses import dataclass
 
 from spellwarden_scan._json import Obj, Refused, load_json
-from spellwarden_scan.a2a_signing import b64url_decode
+from spellwarden_scan.a2a_signing import b64url_decode, b64url_encode
 
 KEYS_MAX_BYTES = 64 * 1024
 KEYS_MAX = 20
@@ -122,6 +124,30 @@ def load_jwks(content: bytes, *, max_keys: int = KEYS_MAX) -> KeySet:
             else:
                 keys.append(key)
     return KeySet(tuple(keys), without_kid, private, unusable)
+
+
+def _minimal(number: int) -> bytes:
+    return number.to_bytes(max(1, (number.bit_length() + 7) // 8), "big")
+
+
+def jwk_thumbprint(jwk: Jwk) -> str | None:
+    """RFC 7638, SHA-256, base64url without padding (43 characters); None for an Ed448 key."""
+    # The members a key type requires, written back from the key's numbers, so that a key set which leaves out a coordinate's
+    # leading zero bytes names the same key: EC coordinates at the curve's full length, RSA numbers with the fewest bytes.
+    if jwk.kty == "EC" and jwk.crv in _CURVES and jwk.x is not None and jwk.y is not None:
+        size = _CURVES[jwk.crv]
+        if max(jwk.x, jwk.y).bit_length() > 8 * size:  # kept at load, but no point of its curve: no signature verifies with it
+            return None
+        members = {"crv": jwk.crv, "x": jwk.x.to_bytes(size, "big"), "y": jwk.y.to_bytes(size, "big")}
+    elif jwk.kty == "RSA" and jwk.n is not None and jwk.e is not None:
+        members = {"e": _minimal(jwk.e), "n": _minimal(jwk.n)}
+    elif jwk.crv == "Ed25519" and jwk.raw is not None:
+        members = {"crv": jwk.crv, "x": jwk.raw}
+    else:
+        return None
+    required = {name: b64url_encode(value) if isinstance(value, bytes) else value for name, value in members.items()}
+    text = json.dumps({**required, "kty": jwk.kty}, sort_keys=True, separators=(",", ":"))
+    return b64url_encode(hashlib.sha256(text.encode("utf-8")).digest())
 
 
 def candidates(keyset: KeySet, alg: str, kid: str) -> tuple[Jwk, ...]:
