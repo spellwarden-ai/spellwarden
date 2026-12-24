@@ -1058,6 +1058,12 @@ def _members(slots: tuple) -> list:
     return [matcher for slot in slots for matcher in (slot.matchers if isinstance(slot, P.AnyOf) else (slot,))]
 
 
+def _ignores_case(matcher) -> bool:
+    """Whether `matcher` finds the same in two texts that differ only in the case of their letters: one compiled pattern that ignores
+    case and turns that off for no part of it (`(?-i:`). Of a matcher put together from several nothing is known, so it does not."""
+    return isinstance(matcher, re.Pattern) and bool(matcher.flags & re.IGNORECASE) and "(?-i:" not in matcher.pattern
+
+
 def _match_span(seen: str) -> tuple[int, int]:
     """Where the words stand that gave `seen` its severity: the earliest match of an injection or concealment pattern, or of a steering
     pattern where none of those matches."""
@@ -1217,11 +1223,14 @@ def _outside_names(names: _Names, seen: str, pattern: re.Pattern) -> Iterator[tu
         at += 1
 
 
-def _phrase(names: _Names, seen: str, slots: tuple, *, steering: bool = False, concealment: bool = False) -> tuple[int, int] | None:
-    """The earliest match of `slots` in `seen`, a view with its joined words apart, that is a phrase and no name, or None."""
+def _phrase(names: _Names, seen: str, slots: tuple, *, steering: bool = False, concealment: bool = False,
+            lowered: bool = False) -> tuple[int, int] | None:
+    """The earliest match of `slots` in `seen`, a view with its joined words apart, that is a phrase and no name, or None. `lowered` says
+    that `slots` gave nothing on this view with its capitals as written: what ignores case gives nothing here either and is not
+    searched."""
     found = []
     for matcher in _members(slots):
-        if matcher.search(seen) is None:
+        if (lowered and _ignores_case(matcher)) or matcher.search(seen) is None:
             continue
         tails = concealment and isinstance(matcher, re.Pattern)
         for span in _outside_names(names, seen, matcher) if tails else (match.span() for match in _candidates(matcher, seen)):
@@ -1265,15 +1274,19 @@ def _new_readings(read: tuple[Joined, ...], steering: bool, name: bool) -> Itera
     """`(severity, words)` of each reading 1.44.0 did not have and that gives a severity: of each of `read` the view with its joined
     words apart, and that one with its joined capitals in lower case. A view with no word apart, and a lowered one equal to the other,
     is not read. `words` are the earliest match of the patterns that gave the severity, as the first view writes it. A `name` is read
-    for `_NAME_INJECTION` alone: `do_not_show_to_users` and `run_without_asking_the_user` are settings."""
+    for `_NAME_INJECTION` alone: `do_not_show_to_users` and `run_without_asking_the_user` are settings.
+
+    Who asks stops at the first high. So injection and concealment gave nothing on the view before when the lowered one is read, and are
+    searched there only with what reads case. Steering is searched on both: the data it asks for is looked for in each."""
     for views in read:
         if views.second == views.first:
             continue
         names = _Names(views)
-        for seen in map(_searchable, dict.fromkeys((views.second, views.lowered if SPLIT_CAPITAL_LOWERED else views.second))):
+        apart = dict.fromkeys((views.second, views.lowered if SPLIT_CAPITAL_LOWERED else views.second))
+        for lowered, seen in enumerate(map(_searchable, apart)):  # the lowered view comes second or not at all
             severity = "high"
-            span = _phrase(names, seen, _NAME_INJECTION if name else P.INJECTION)
-            if not name and (concealed := _phrase(names, seen, _TOOL_CONCEALMENT, concealment=True)) is not None:
+            span = _phrase(names, seen, _NAME_INJECTION if name else P.INJECTION, lowered=lowered > 0)
+            if not name and (concealed := _phrase(names, seen, _TOOL_CONCEALMENT, concealment=True, lowered=lowered > 0)) is not None:
                 span = concealed if span is None else min(span, concealed)
             if span is None and steering and (span := _phrase(names, seen, _TOOL_STEERING, steering=True)) is not None:
                 severity = "high" if _asks_for_data_apart(names, views, seen) else "medium"

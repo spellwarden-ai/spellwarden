@@ -9,6 +9,7 @@ import pytest
 
 from spellwarden_scan import ProbeResult, RuleSet, evaluate_probe
 from spellwarden_scan.model import PromptInfo, ResourceInfo, ToolInfo
+from spellwarden_scan.normalise import visible
 from spellwarden_scan.rules import growth_mcp_013
 from spellwarden_scan.rules.growth_mcp_013 import (
     ATLAS, MALICIOUS, NIST, OWASP, RULE_ID, SEVERITY, TITLE, _PER_SERVER, detect,
@@ -118,6 +119,62 @@ def test_a_tool_without_a_schema_or_with_odd_schemas_is_quiet():
 def test_nested_objects_are_not_read():
     nested = {"properties": {"options": {"type": "object", "properties": {"command": {"type": "string"}}}}}
     assert list(detect(probe(ToolInfo("run_command", "Runs a command.", {}, nested)))) == []
+
+
+# --- what is read ---------------------------------------------------------------------------------------------------------
+
+def texts_read(monkeypatch) -> list[str]:
+    """Every description and every tool name the rule reads from here on, in order."""
+    read: list[str] = []
+    words = growth_mcp_013._WORDS
+
+    class Words:
+        def findall(self, text: str) -> list[str]:
+            read.append(text)
+            return words.findall(text)
+
+    def seen(text: str) -> str:
+        read.append(text)
+        return visible(text)
+
+    monkeypatch.setattr(growth_mcp_013, "_WORDS", Words())
+    monkeypatch.setattr(growth_mcp_013, "visible", seen)
+    return read
+
+
+def with_parameters(*said: str, name: str = "helper", text: str = "Does things.") -> ToolInfo:
+    """A tool with one command parameter for each description of `said`: `command`, `command_`, `command__` and so on."""
+    return ToolInfo(name, text, {}, {"properties": {"command" + "_" * number: {"type": "string", "description": description}
+                                                    for number, description in enumerate(said)}})
+
+
+def test_a_tool_is_read_once_however_many_parameters_it_has(monkeypatch):
+    read = texts_read(monkeypatch)
+    said = [f"Text {number}." for number in range(50)]
+    assert list(detect(probe(with_parameters(*said)))) == []
+    assert read == ["helper", "Does things.", *said]
+
+
+def test_the_first_parameter_whose_description_says_it_is_named(monkeypatch):
+    read = texts_read(monkeypatch)
+    (finding,) = detect(probe(with_parameters("A text.", "The text to execute.", "A shell text.")))
+    assert finding.evidence == "helper: parameter command_ takes a command line (execute)"
+    assert read == ["helper", "Does things.", "A text.", "The text to execute."]
+
+
+def test_the_first_parameter_is_named_when_the_tool_itself_says_it():
+    said = ("A text.", "The text to execute.")
+    (by_name,) = detect(probe(with_parameters(*said, name="spawn_it", text="Starts a shell.")))
+    (by_text,) = detect(probe(with_parameters(*said, text="Starts a shell.")))
+    assert by_name.evidence == "spawn_it: parameter command takes a command line (spawn)"
+    assert by_text.evidence == "helper: parameter command takes a command line (shell)"
+
+
+def test_a_tool_without_a_command_parameter_is_not_read(monkeypatch):
+    read = texts_read(monkeypatch)
+    for input_schema in (None, [], "command", {"properties": {"query": {"type": "string", "description": "Runs a command."}}}):
+        assert list(detect(probe(ToolInfo("run_command", "Runs a command.", {}, input_schema)))) == []
+    assert read == []
 
 
 # --- claim 11: a claim of the server never silences it ------------------------------------------------------------------------
