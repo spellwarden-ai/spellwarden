@@ -49,8 +49,12 @@ def test_the_grades_the_rule_modules_hold_are_in_the_table():
     assert set(growth_skl_040.REASON_SEVERITY.values()) == {DEFAULT["SW-SKL-040"]}
     assert {mcp_rules._change_severity(change, pinned) for change in ("changed", "added", "removed") for pinned in (True, False)} \
         == set(GRADED_SEVERITIES["SW-MCP-012"])
+    # 1.47.0: a rule of the delegation pass has its severity in the module, whether it is among the baseline rules yet or not. Once
+    # it is, this set is empty and it is held to its registered severity like every other rule.
+    not_registered = set(a2a_rules.DELEGATION_RULE_IDS) - set(DEFAULT)
     for rule_id, severity in a2a_rules.SEVERITY.items():
-        assert DEFAULT[rule_id] == severity and rule_id not in GRADED_SEVERITIES, rule_id
+        assert rule_id not in GRADED_SEVERITIES, rule_id
+        assert rule_id in not_registered or DEFAULT[rule_id] == severity, rule_id
 
 
 def _probe(*, complete: bool, tools: tuple[ToolInfo, ...]) -> ProbeResult:
