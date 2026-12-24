@@ -14,7 +14,7 @@ RULES = RuleSet.baseline()
 SMALL, LARGE, RATIO = 200, 1600, 24
 QUADRATIC = 64  # (LARGE / SMALL) ** 2
 PAUSE = 2.0  # seconds that a single run may take on a shared runner whatever its base: the arithmetic base is 3 ms, and one run beside it
-# took 0.5 s twice on Python 3.11 late in the suite. The red run takes about 100 s.
+# took 0.5 s twice on Python 3.11 late in the suite.
 
 
 def _scan(name: str, text: str) -> float:
@@ -37,7 +37,7 @@ def _best(name: str, text: str, runs: int = 3) -> float:
 
 def _assert_linear(name: str, make) -> None:
     base = _best(name, make(SMALL))
-    # The red run on 1.34.0 takes about 100 s: one run over the quadratic shape stops at once. A single run is never held to RATIO:
+    # One run over the quadratic shape stops at once. A single run is never held to RATIO:
     # on a shared runner one cold run of a 20 ms base measured 28 times (Python 3.11, PR 109), so RATIO judges the best of three.
     first = _scan(name, make(LARGE))
     assert first <= max(QUADRATIC * base, PAUSE), f"{LARGE} levels took {first:.2f} s, {first / base:.0f} times the {SMALL}-level {base:.3f} s"
