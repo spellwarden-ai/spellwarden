@@ -102,6 +102,13 @@ def test_the_limits_of_the_policy_are_the_codes():
     assert f"over {A2A_MAX_AGENTS} entries" in paragraph("**On a pull or merge request.**", DELEGATION)
 
 
+def test_the_text_on_a_local_run_names_both_calls_it_cannot_judge():
+    text = paragraph("**Who the repository is.**", DELEGATION)
+    assert "a call to an agent whose callers are named is not judged there (`a2a_caller_unknown`)" in text
+    assert ("Nor is a call to an agent with the callers `*` when the policy says of any of its agents which repository builds it: that "
+            "may be this repository, and `*` does not cover an agent of the policy.") in text
+
+
 def test_the_rule_on_the_sign_in_names_the_open_skill():
     text = paragraph("- `SW-A2A-022` (high)", DELEGATION)
     assert ("A skill the policy allows that asks for nothing itself is reported too when the card asks for nothing either and another "

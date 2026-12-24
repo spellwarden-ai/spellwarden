@@ -167,7 +167,7 @@ BUILDS_ORDERS = HERE | {"agent:orders"}
 
 @pytest.mark.parametrize("callers, names, expected", [
     (["*"], HERE, "allowed"),
-    (["*"], None, "allowed"),  # any caller is allowed, so nobody has to know who this one is
+    (["*"], None, "allowed"),  # any caller is allowed and no agent has a repository, so nobody has to know who this one is
     (["*"], frozenset(), "allowed"),
     (["*"], BUILDS_ORDERS, "not_allowed"),  # an agent of the policy must be named
     (["agent:orders"], BUILDS_ORDERS, "allowed"),
@@ -188,6 +188,28 @@ def test_who_may_call_an_agent(callers, names, expected):
     assert verdict.delegation == {"allowed": "allowed_unchecked"}.get(expected, expected)  # no card was read here
     assert verdict.caller_unknown is (expected == "not_judged")
     assert shown(verdict) == (a_call(ADDRESS, NOT_NAMED) if expected == "not_allowed" else [])
+
+
+BUILT_HERE = {"repository": SHOP.removeprefix("repo:")}
+
+
+@pytest.mark.parametrize("own, other, names, expected", [
+    ({}, BUILT_HERE, None, "not_judged"),  # this repository may be the one that builds `orders`, which `*` does not cover
+    (BUILT_HERE, {}, None, "not_judged"),  # or the one that builds the agent it calls
+    ({}, {}, None, "allowed"),
+    ({}, BUILT_HERE, HERE | {"agent:orders"}, "not_allowed"),
+    ({}, BUILT_HERE, frozenset({SHOP + "-2"}), "allowed"),
+])
+def test_any_caller_is_not_known_to_cover_a_repository_that_may_build_an_agent(own, other, names, expected):
+    policy = policy_of(policy_agent(**own), policy_agent("orders", callers=["agent:billing"], **other))
+    for card, allowed in ((None, "allowed_unchecked"), (FULL, "allowed")):
+        verdict = judged(listed(ADDRESS, card), policy, names)
+        assert verdict.delegation == (allowed if expected == "allowed" else expected)
+        assert verdict.caller_unknown is (expected == "not_judged")
+        assert shown(verdict) == (a_call(ADDRESS, NOT_NAMED) if expected == "not_allowed" else [])
+    # what does not depend on the repository is judged all the same
+    for url in ("https://archive.example.com/", "http://billing.example.com/"):
+        assert judged(listed(url), policy, names).delegation == "not_allowed"
 
 
 def test_a_repositorys_own_agent_is_judged_like_any_other_caller():

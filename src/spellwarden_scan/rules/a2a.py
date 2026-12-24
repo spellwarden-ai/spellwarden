@@ -707,8 +707,8 @@ class DelegationAgent:
 @dataclass(frozen=True)
 class DelegationVerdict:
     """What the policy says of one agent. `delegation` is one of `DELEGATION_VALUES`; `truncated` counts the findings past the
-    limit of a rule; `agents` are the ids of the policy's agents it was judged as; `caller_unknown` says that the policy names the
-    callers of the agent and the scan does not know which repository it runs in."""
+    limit of a rule; `agents` are the ids of the policy's agents it was judged as; `caller_unknown` says that whether the policy
+    allows the call depends on which repository this is, and the scan does not know it."""
     delegation: str
     findings: tuple[Finding, ...] = ()
     truncated: int = 0
@@ -745,7 +745,8 @@ def evaluate_delegation(agents: Sequence[DelegationAgent], policy: DelegationPol
         if endpoint is not None:
             by_endpoint.setdefault(endpoint, []).append(agent)
     accepted = frozenset(policy.accept_identities)
-    return tuple(_judge_call(agent, by_card, accepted, caller_names) if agent.source == "remote"
+    bound = any(agent.repository is not None for agent in policy.agents)
+    return tuple(_judge_call(agent, by_card, accepted, caller_names, bound) if agent.source == "remote"
                  else _judge_own_card(agent, by_endpoint, accepted) for agent in agents)
 
 
@@ -759,8 +760,9 @@ def _card_of(agent: DelegationAgent) -> tuple[CardSubject, Obj] | None:
 
 
 def _judge_call(agent: DelegationAgent, by_card: Mapping[str, PolicyAgent], accepted: frozenset[str],
-                caller_names: frozenset[str] | None) -> DelegationVerdict:
-    """An entry of `a2a.agents`: whether the repository may call it, and its card, whatever becomes of the call."""
+                caller_names: frozenset[str] | None, bound: bool) -> DelegationVerdict:
+    """An entry of `a2a.agents`: whether the repository may call it, and its card, whatever becomes of the call. `bound` says that
+    the policy names the repository of one of its agents."""
     url = agent.url or ""
     matched, may_call = None, None
     if url.strip().lower().startswith("http://"):
@@ -768,7 +770,7 @@ def _judge_call(agent: DelegationAgent, by_card: Mapping[str, PolicyAgent], acce
     else:
         identity = agent_identity(url)
         matched = by_card.get(identity) if identity is not None else None
-        may_call = _may_call(matched, caller_names) if matched is not None else None
+        may_call = _may_call(matched, caller_names, bound) if matched is not None else None
         reason = "not_listed" if matched is None else "caller_not_named" if may_call is False else None
     findings: list[Finding] = []
     if reason is not None:
@@ -786,14 +788,14 @@ def _judge_call(agent: DelegationAgent, by_card: Mapping[str, PolicyAgent], acce
     return DelegationVerdict(value, (*findings, *of_the_card), left_out, () if matched is None else (matched.id,), caller_unknown)
 
 
-def _may_call(agent: PolicyAgent, caller_names: frozenset[str] | None) -> bool | None:
+def _may_call(agent: PolicyAgent, caller_names: frozenset[str] | None, bound: bool) -> bool | None:
     """Whether a repository with these names may call `agent`; None when that depends on which repository it is and it is not
     known. `*` is any caller outside the policy: a repository that builds an agent of the policy is that agent, and must be
-    named."""
-    if "*" in agent.callers and (caller_names is None or not any(name.startswith("agent:") for name in caller_names)):
-        return True
+    named. So `*` covers a repository that is not known only when the policy binds no agent to a repository (`bound`)."""
     if caller_names is None:
-        return None
+        return True if "*" in agent.callers and not bound else None
+    if "*" in agent.callers and not any(name.startswith("agent:") for name in caller_names):
+        return True
     return any((caller.lower() if caller.startswith("repo:") else caller) in caller_names for caller in agent.callers)
 
 

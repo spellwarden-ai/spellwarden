@@ -372,6 +372,21 @@ def test_a_local_run_says_that_it_cannot_judge_a_call_that_depends_on_the_reposi
         assert notice["message"] in output, name
 
 
+def test_a_local_run_does_not_call_an_agent_allowed_that_the_ci_run_refuses(run_cli, make_repo, tmp_path, monkeypatch):
+    """Any caller may call `billing`, and the policy says which repository builds `orders`. That may be this one, which `*` does not
+    cover, so the run that does not know its repository says so instead of allowing the call."""
+    Wire(monkeypatch, BILLING_CARD)
+    policy = policy_of(policy_agent(), policy_agent("orders", repository=REPOSITORY, endpoint=None))
+    files = {CONFIG: settings_of(BILLING), POLICY: policy}
+    for probe in ((), ("--probe",)):
+        code, report, _ = scan_repository(run_cli, make_repo, tmp_path, files, *probe)
+        assert code == 0 and of_the_policy(report) == [] and report["agents"][0]["delegation"] == "not_judged"
+        assert [entry["path"] for entry in report["notices"] if entry["code"] == "a2a_caller_unknown"] == [f"a2a-agent:{BILLING}"]
+        code, report = scan_again(run_cli, tmp_path / "repo", on_push(tmp_path), *probe)
+        assert code == 1 and [row["evidence"] for row in of_the_policy(report)] == [f"a2a.agents: {BILLING}: {NOT_NAMED}"]
+        assert "a2a_caller_unknown" not in [entry["code"] for entry in report["notices"]]
+
+
 def test_a_local_run_judges_what_does_not_depend_on_the_repository(tmp_path):
     report = judge_here(tmp_path, BILLING, "https://other.example.com/", policy=policy_of(policy_agent()), context=LOCAL)
     assert {entry.item: entry.delegation for entry in report.agents} == {
