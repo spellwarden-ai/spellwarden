@@ -137,7 +137,9 @@ def test_notice_and_error_codes_are_todays_plus_the_closed_lists_of_spec_6_9():
         # 1.45.0: an archive the scanner does not open; no current attestation for an item; attestations that could not be saved
         "archive_not_read", "attestation_not_available", "attestations_not_saved",
         # 1.46.0: a submodule, a nested repository or a linked worktree the scan did not enter
-        "nested_repository")
+        "nested_repository",
+        # a probed server whose texts were not all judged in the time for one server or before --time-limit
+        "probe_not_judged")
     assert ERROR_CODES == TODAYS_ERROR_CODES + (
         "connected_config", "connected_key_invalid", "connected_no_credential", "connected_auth", "connected_subscription",
         "connected_ci_key_required", "connected_forbidden", "connected_rate_limited", "connected_unavailable",
@@ -165,6 +167,13 @@ def test_notice_and_error_codes_are_todays_plus_the_closed_lists_of_spec_6_9():
         # 1.46.0: a submodule or a nested repository with agent content the scan did not read
         "nested_repository_unread")
     assert len(set(NOTICE_CODES)) == len(NOTICE_CODES) and len(set(ERROR_CODES)) == len(ERROR_CODES)
+
+
+def test_every_output_shows_the_advisory_checks_notices_and_a_server_not_judged_in_full():
+    from spellwarden_cli.report import ADVISORY_NOTICES, EVERY_OUTPUT_NOTICES, of_advisory_check
+
+    assert EVERY_OUTPUT_NOTICES == (*ADVISORY_NOTICES, "probe_not_judged")
+    assert "probe_not_judged" not in ADVISORY_NOTICES and not of_advisory_check("probe_not_judged", "any words")
 
 
 def test_the_1_45_0_codes_change_no_group_of_codes():
