@@ -3,9 +3,10 @@ precedence (spec 6.3). Unknown keys are errors; `probe-private` is never a
 settings key, so the scanned revision cannot grant itself private probing. The `connected` mapping (O3 spec 6.2) holds
 the repository's statement about connected mode: `pack` and `required` have no flag and no environment variable. The `a2a`
 mapping (O4 spec 6.2) names the agent cards to check (`cards`), the key file that is the only trust root for their signatures
-(`keys`) and the remote agents to fetch under `--probe` (`agents`); on a pull or merge request `keys` and `agents` are read
-from the base revision, even under `--config`. The `preset` key (1.18.0) is one of `presets.PRESETS`, with the flag `--preset` and
-the variable `SPELLWARDEN_PRESET`; on a pull or merge request it is read from the base revision with the rest of the file."""
+(`keys`), the remote agents to fetch under `--probe` (`agents`) and, since 1.47.0, the file with the delegation policy
+(`policy`); on a pull or merge request `keys`, `agents` and `policy` are read from the base revision, even under `--config`.
+The `preset` key (1.18.0) is one of `presets.PRESETS`, with the flag `--preset` and the variable `SPELLWARDEN_PRESET`; on a pull
+or merge request it is read from the base revision with the rest of the file."""
 from __future__ import annotations
 
 import re
@@ -22,11 +23,12 @@ CONFIG_PATH = ".spellwarden/config.yml"
 FAIL_ON = ("critical", "high", "medium", "low", "never")
 _KEYS = ("version", "include", "exclude", "fail-on", "probe", "telemetry", "connected", "a2a", "instructions", "preset", "osv",
          "reviewed", "package_sources", "advisories")
-_A2A_KEYS = ("cards", "keys", "agents")
+_A2A_KEYS = ("cards", "keys", "agents", "policy")
 A2A_MAX_CARDS = 50
 A2A_MAX_AGENTS = 20
 A2A_AGENT_URL_MAX = 1000  # so that `a2a-agent:<url>` stays within the backend's 1024-character `item` field
 A2A_KEYS_MAX = 64 * 1024
+A2A_POLICY_MAX = 262_144
 _CONNECTED_KEYS = ("pack", "upload", "required")
 # A pack id (`baseline` or 32 hex), optionally `@N.N` (O3 spec 6.2).
 CONNECTED_PACK_RE = re.compile(r"^(baseline|[0-9a-f]{32})(@[0-9]+\.[0-9]+)?$")
@@ -68,6 +70,12 @@ class A2a:
     keys: str | None = None
     agents: tuple[str, ...] = ()
     keys_bytes: bytes | None = field(default=None, compare=False, repr=False)
+    # 1.47.0: the delegation policy file (`policy`), read as `keys` is but never refused here, because only the scan knows whether
+    # the file is used: `policy_bytes` is its content, not parsed, and `policy_problem` says why it could not be read. With
+    # `policy` set, both are None only when the revision read does not hold the file
+    policy: str | None = None
+    policy_bytes: bytes | None = field(default=None, compare=False, repr=False)
+    policy_problem: str | None = field(default=None, compare=False, repr=False)
 
 
 @dataclass(frozen=True)
@@ -136,13 +144,14 @@ def load_settings(root: str, *, config: str | None, flags: Flags, env: Mapping[s
     values = _validate(document, name) if document is not None else {}
     mapping = values.get("connected", {})
     a2a_mapping = values.get("a2a", {})
-    keys_read = read
+    named_read = read  # the reader of the files `a2a` names: the one that read the setting
     if config is not None and connected_read is not None:
         base_mapping = _base_connected(root, connected_read, strict=connected_credential)
-        # O4 spec 6.2: on a request the base revision decides the agents and the keys, `--config` the cards
+        # O4 spec 6.2: on a request the base revision decides the agents, the keys and (1.47.0) the policy, `--config` the cards
+        # alone: whatever else the base's mapping holds stays the base's
         base_a2a = _base_a2a(root, connected_read, strict=connected_credential)
-        a2a_mapping = {"cards": a2a_mapping.get("cards", []), "keys": base_a2a.get("keys"), "agents": base_a2a.get("agents", [])}
-        keys_read = connected_read
+        a2a_mapping = {**base_a2a, "cards": a2a_mapping.get("cards", [])}
+        named_read = connected_read
     else:
         base_mapping = mapping
     fail_on = flags.fail_on or _env_choice(env, "SPELLWARDEN_FAIL_ON") or values.get("fail-on") or "high"
@@ -153,9 +162,11 @@ def load_settings(root: str, *, config: str | None, flags: Flags, env: Mapping[s
                      or env_bool(env.get("DO_NOT_TRACK")) is True or values.get("telemetry") is False)
     upload = _first(flags.upload, _env_flag(env, "SPELLWARDEN_UPLOAD"), mapping.get("upload"), True)
     connected = Connected(pack=base_mapping.get("pack"), upload=upload, required=base_mapping.get("required", False))
-    keys = a2a_mapping.get("keys")
+    keys, policy = a2a_mapping.get("keys"), a2a_mapping.get("policy")
+    policy_bytes, policy_problem = _read_policy(root, policy, named_read) if policy else (None, None)
     a2a = A2a(cards=tuple(a2a_mapping.get("cards", ())), keys=keys, agents=tuple(a2a_mapping.get("agents", ())),
-              keys_bytes=_read_keys(root, keys, keys_read) if keys else None)
+              keys_bytes=_read_named(root, "keys", keys, A2A_KEYS_MAX, named_read) if keys else None,
+              policy=policy, policy_bytes=policy_bytes, policy_problem=policy_problem)
     preset, preset_source = _preset(flags, env, values)
     # 1.34.0 (spec 24, D82 amended, r0:F10): an explicit off wins, privacy first: `--no-osv` or `SPELLWARDEN_OSV=false` beats
     # `--osv` and `SPELLWARDEN_OSV=true` whichever of the two says it, and (`dependencies.choice`) `--osv-db` and the policy
@@ -216,7 +227,7 @@ def _base_connected(root: str, read: Callable[[str, int], bytes], *, strict: boo
 def _base_a2a(root: str, read: Callable[[str, int], bytes], *, strict: bool) -> dict:
     """The `a2a` mapping alone of the base revision's file, validated on its own (O4 spec 6.2): the rest of that file is not the
     operator's choice under `--config`. A base file that cannot be read or parsed, or that has no `a2a` mapping, gives no
-    agents and no keys (with a credential present, `strict`, an unreadable file is refused instead); an invalid `a2a`
+    agents, no keys and no policy (with a credential present, `strict`, an unreadable file is refused instead); an invalid `a2a`
     mapping is always `settings_invalid`: it is the base revision's own statement and the trust root of the signatures."""
     try:
         document, name = _read(root, None, read)
@@ -246,19 +257,28 @@ def request_a2a(root: str) -> dict:
     return _validate_a2a(document["a2a"], name) if "a2a" in document else {}
 
 
-def _read_keys(root: str, relative: str, reader: Callable[[str, int], bytes] | None) -> bytes | None:
-    """The key file `relative` through the reader that read the setting that names it; None when it is absent. A file that
+def _read_named(root: str, key: str, relative: str, limit: int, reader: Callable[[str, int], bytes] | None) -> bytes | None:
+    """The file `relative` that `a2a.<key>` names, through the reader that read the setting; None when it is absent. A file that
     cannot be read is `settings_invalid`: a trusted key file that cannot be read must not silently become "no keys"."""
     try:
         if reader is not None:
-            return reader(relative, A2A_KEYS_MAX)
-        return paths.read_contained(root, relative, max_bytes=A2A_KEYS_MAX)[0]
+            return reader(relative, limit)
+        return paths.read_contained(root, relative, max_bytes=limit)[0]
     except FileNotFoundError:
         return None
     except paths.TooLarge as exc:
-        raise SettingsError(f"a2a.keys: {relative} is over {A2A_KEYS_MAX} bytes") from exc
+        raise SettingsError(f"a2a.{key}: {relative} is over {limit} bytes") from exc
     except (paths.UnsafePath, OSError) as exc:
-        raise SettingsError(f"a2a.keys: {relative} cannot be read ({exc})") from exc
+        raise SettingsError(f"a2a.{key}: {relative} cannot be read ({exc})") from exc
+
+
+def _read_policy(root: str, relative: str, reader: Callable[[str, int], bytes] | None) -> tuple[bytes | None, str | None]:
+    """1.47.0: the content of the policy file and why it could not be read, both None when it is absent. The reason is kept for
+    the scan, which reports it when the file is the policy in force: a policy that cannot be read is never "no policy"."""
+    try:
+        return _read_named(root, "policy", relative, A2A_POLICY_MAX, reader), None
+    except SettingsError as exc:
+        return None, str(exc)
 
 
 def _first(*values):
@@ -401,8 +421,8 @@ def _validate(document: object, name: str) -> dict:
 
 def _validate_a2a(mapping: object, name: str) -> dict:
     """The `a2a` mapping of `schemas/settings.schema.json`: `cards` (at most 50 relative paths inside the scan root), `keys`
-    (one such path) and `agents` (at most 20 absolute http or https URLs of at most 1000 characters, without userinfo, a
-    fragment or `${`). An `http://` agent is accepted here and never fetched (O4 spec 6.2)."""
+    and `policy` (one such path each) and `agents` (at most 20 absolute http or https URLs of at most 1000 characters, without
+    userinfo, a fragment or `${`). An `http://` agent is accepted here and never fetched (O4 spec 6.2)."""
     if not isinstance(mapping, dict):
         raise SettingsError(f"{name}: `a2a` must be a mapping with the keys {', '.join(_A2A_KEYS)}")
     for key in mapping:
@@ -414,15 +434,17 @@ def _validate_a2a(mapping: object, name: str) -> dict:
             raise SettingsError(f"{name}: `a2a.{key}` must be a list of non-empty strings")
         if len(value) > limit:
             raise SettingsError(f"{name}: `a2a.{key}` lists {len(value)} entries; at most {limit}")
-    if "keys" in mapping and (not isinstance(mapping["keys"], str) or not mapping["keys"]):
-        raise SettingsError(f"{name}: `a2a.keys` must be one relative path")
+    for key in ("keys", "policy"):
+        if key in mapping and (not isinstance(mapping[key], str) or not mapping[key]):
+            raise SettingsError(f"{name}: `a2a.{key}` must be one relative path")
     values = dict(mapping)
     # (r0:F5) the setting keeps the normalised path `contain` returns, which is how the file set names a file:
     # `./deploy/card.json` is `deploy/card.json`, so a listed card is found and a key file read through the base reader.
     if "cards" in values:
         values["cards"] = [_contained(name, "cards", relative) for relative in values["cards"]]
-    if "keys" in values:
-        values["keys"] = _contained(name, "keys", values["keys"])
+    for key in ("keys", "policy"):
+        if key in values:
+            values[key] = _contained(name, key, values[key])
     for url in mapping.get("agents", []):
         _check_agent_url(url, name)
     return values
@@ -475,6 +497,6 @@ def _validate_connected(mapping: object, name: str) -> None:
             raise SettingsError(f"{name}: `connected.{key}` must be true or false")
 
 
-__all__ = ["A2A_KEYS_MAX", "A2A_MAX_AGENTS", "A2A_MAX_CARDS", "A2a", "CONFIG_PATH", "CONNECTED_PACK_RE", "FAIL_ON", "Connected",
-           "Flags", "Settings", "SettingsError", "env_bool", "glob_match", "load_settings", "request_a2a",
+__all__ = ["A2A_KEYS_MAX", "A2A_MAX_AGENTS", "A2A_MAX_CARDS", "A2A_POLICY_MAX", "A2a", "CONFIG_PATH", "CONNECTED_PACK_RE",
+           "FAIL_ON", "Connected", "Flags", "Settings", "SettingsError", "env_bool", "glob_match", "load_settings", "request_a2a",
            "reviewed_setting"]
