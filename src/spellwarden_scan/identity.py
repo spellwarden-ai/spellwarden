@@ -286,6 +286,8 @@ def package_preimage(files: Mapping[str, bytes], root: str, nested_roots: Iterab
 _DEFAULT_PORTS = {"https": 443, "http": 80}
 _PERCENT = re.compile(rb"%([0-9A-Fa-f]{2})")
 _UNRESERVED = frozenset(b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~")
+WELL_KNOWN_CARD = ".well-known/agent-card.json"  # where an agent's card is under its base address
+_DROPPED_IN_URLS = str.maketrans("", "", "\t\r\n")
 
 
 def _normalised(url: object) -> tuple[str, str] | None:
@@ -368,6 +370,26 @@ def server_identity(url: str) -> str | None:
     machine) or `normalise_url` is None."""
     preimage = server_identity_preimage(url)
     return None if preimage is None else hashlib.sha256(preimage.encode("utf-8")).hexdigest()
+
+
+def resolved_card_url(url: str) -> str:
+    """The address the card of an agent is read at: a URL whose path is empty or ends in `/` loses its query and fragment and
+    gets `.well-known/agent-card.json`; any other URL is returned as given."""
+    address = url.split("#", 1)[0].split("?", 1)[0]
+    # a tab or line break is no part of the path (URL readers drop them): `https://host/` out of a block scalar, which ends in a
+    # line break, is still a base address
+    _, separator, rest = address.translate(_DROPPED_IN_URLS).partition("://")
+    if not separator:
+        return url
+    path = "".join(rest.partition("/")[1:])
+    if not path or (path == "/" and not address.endswith("/")):
+        address += "/"
+    return address + WELL_KNOWN_CARD if address.endswith("/") else url
+
+
+def agent_identity(url: str) -> str | None:
+    """`server_identity(resolved_card_url(url))`: 64 hex, or None where `server_identity` gives None."""
+    return server_identity(resolved_card_url(url))
 
 
 def request_link_url(url: str) -> str:

@@ -56,6 +56,8 @@ IDENTITY_NAMES = (
     "parse_command_identity", "format_command_identity", "ParsedCommandIdentity", "LAUNCH_OVERRIDE_ENV", "QUIET_FLAGS",
     "server_identity_preimage", "command_identity_bytes", "plugin_identity_digest", "package_preimage",
     "LAUNCHER_FAMILY", "resolver_files", "canonical_repo_url", "plugin_identity", "marketplace_identity", "SKIP_DIRS",
+    # 1.47.0: the address an agent's card is read at, and the identity of the agent
+    "resolved_card_url", "agent_identity",
 )
 # Phase 3 batch 2a spec 7.2: the public module `spellwarden_scan.cyclonedx` (1.14.0); `__all__` of the package is unchanged.
 CYCLONEDX_NAMES = ("SPEC_VERSION", "SCHEMA_URL", "PROPERTY_PREFIX", "SEVERITY", "ANALYSIS", "document", "component", "service",
