@@ -144,8 +144,9 @@ def test_1_7_0_adds_the_otel_subpackage_and_pins_its_limits():
         pass
     else:  # pragma: no cover
         raise AssertionError("DEFAULT_LIMITS must be frozen")
-    assert otel.DIALECTS == ("claude_code", "claude_platform", "openinference", "genai_legacy", "genai", "mcp")
-    assert otel.RECORD_KINDS == ("agent", "model", "tool", "mcp", "decision", "connection", "skill", "content", "other")
+    # 1.47.0 added `a2a`, `kong_a2a` and `delegation` (agent-to-agent calls).
+    assert otel.DIALECTS == ("claude_code", "claude_platform", "a2a", "kong_a2a", "openinference", "genai_legacy", "genai", "mcp")
+    assert otel.RECORD_KINDS == ("agent", "model", "tool", "mcp", "decision", "connection", "skill", "delegation", "content", "other")
     assert otel.CONTENT_KINDS == ("system", "input", "output", "tool_arguments", "tool_result", "prompt", "response")
 
 

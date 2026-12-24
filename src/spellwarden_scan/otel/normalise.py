@@ -15,11 +15,12 @@ from spellwarden_scan.agentconfig import url_parts
 from spellwarden_scan.hosts import is_plain_ipv6
 from spellwarden_scan.identity import server_identity
 from spellwarden_scan.otel.dialects import (
-    CLAUDE_CODE_CONTENT_ATTRIBUTES, CLAUDE_CODE_CONTENT_EVENTS, CLAUDE_CODE_EVENT_KINDS, CLAUDE_CODE_PLACEHOLDERS,
-    CLAUDE_CODE_SERVICES, CLAUDE_CODE_SPAN_KINDS, CLAUDE_PLATFORM_SERVICE, CONTENT_ITEM_BYTES, CONTENT_RECORD_BYTES,
-    COUNTED_KINDS, GENAI_CONTENT_ATTRIBUTES, GENAI_CONTENT_EVENTS, GENAI_CONTENT_PREFIXES, GENAI_OPERATION_KINDS,
-    LEGACY_PROVIDERS, OPENINFERENCE_CONTENT_SPANS, OPENINFERENCE_KINDS, OPERATION_DETAILS_PARTS, OTHER_FLOOR,
-    SPAN_SAFE_PLACEHOLDERS, UNKNOWN_SERVICE,
+    A2A_FIELD_SOURCES, A2A_METHOD_ATTRIBUTE, CLAUDE_CODE_CONTENT_ATTRIBUTES, CLAUDE_CODE_CONTENT_EVENTS,
+    CLAUDE_CODE_EVENT_KINDS, CLAUDE_CODE_PLACEHOLDERS, CLAUDE_CODE_SERVICES, CLAUDE_CODE_SPAN_KINDS,
+    CLAUDE_PLATFORM_SERVICE, CONTENT_ITEM_BYTES, CONTENT_RECORD_BYTES, COUNTED_KINDS, GENAI_CONTENT_ATTRIBUTES,
+    GENAI_CONTENT_EVENTS, GENAI_CONTENT_PREFIXES, GENAI_OPERATION_KINDS, KONG_A2A_CARD_FETCH,
+    KONG_A2A_OPERATION_ATTRIBUTE, KONG_A2A_SPAN, LEGACY_PROVIDERS, OPENINFERENCE_CONTENT_SPANS, OPENINFERENCE_KINDS,
+    OPERATION_DETAILS_PARTS, OTHER_FLOOR, SPAN_SAFE_PLACEHOLDERS, UNKNOWN_SERVICE, A2ASource,
 )
 from spellwarden_scan.otel.otlp import DEFAULT_LIMITS, CutBytes, CutText, LogRecord, OtlpError, OtlpRequest, Span, parse_json
 
@@ -92,6 +93,17 @@ class Record:
     decision_reason_code: str | None = None
     decision_rule_source: str | None = None
     content: tuple[ContentItem, ...] = ()
+    # Since 1.47.0, on `delegation` records only.
+    a2a_method: str | None = None
+    a2a_message_id: str | None = None
+    a2a_task_id: str | None = None
+    a2a_context_id: str | None = None
+    a2a_task_state: str | None = None
+    a2a_protocol_version: str | None = None
+    a2a_route: str | None = None
+    a2a_request_parent_span_id: str | None = None
+    agent_id: str | None = None
+    agent_version: str | None = None
 
     def to_dict(self, *, content: bool = False) -> dict:
         """The record as JSON-ready data: absent fields, `names_redacted` when false and `content` unless asked for
@@ -141,13 +153,15 @@ class Normalised:
 # --- values ---------------------------------------------------------------------------------------------------------
 
 _CONTROL = re.compile("[\x00-\x1f\x80-\x9f]")
-_EMAIL = re.compile(r"[^@\s]+@[^@\s]+\.[^@\s]+")
+# `[^@\s]+@[^@\s]+\.[^@\s]+`; the lookahead changes no match and keeps the time in step with the length of the value.
+_EMAIL = re.compile(r"[^@\s]+@(?=[^@\s]+\Z)[^@\s]+\.[^@\s]+")
 _DECIMAL = re.compile(r"-?[0-9]{1,19}")
 _TOKEN_SEGMENT = re.compile(r"(?=[^/]*[A-Za-z])(?=[^/]*[0-9])[^/]{20,}")
 _SCHEME_TEXT = re.compile(r"([A-Za-z][A-Za-z0-9+.-]*:)(///[^?#]*|(?![/\\])[^?#/@]*(?:/[^?#]*)?)")
 _DEFAULT_PORTS = {"https": 443, "http": 80}
 _SPECIAL_SCHEMES = frozenset({"http", "https", "ws", "wss", "ftp"})
 _MAX_TOKENS = 10**9
+_MAX_EXACT_DOUBLE = 2**53 - 1  # above it a double no longer tells a whole number from the next one
 
 
 def _cut(text: str, limit: int) -> str:
@@ -180,15 +194,15 @@ def ident(value: object, limit: int) -> str | None:
     return None if text is None else _cut(text, limit)
 
 
-def session_text(value: object) -> str | None:
-    """A session id as kept: `ident(value, 128)`, except that an email-shaped id becomes `sha256:` and the first 32
+def session_text(value: object, limit: int = 128) -> str | None:
+    """A session id as kept: `ident(value, limit)`, except that an email-shaped id becomes `sha256:` and the first 32
     hex digits of the SHA-256 of its cleaned text (the backend replaces that with a keyed hash, P23)."""
     text = _plain_text(value)
     if text is None:
         return None
     if _EMAIL.fullmatch(text):
         return "sha256:" + hashlib.sha256(text.encode("utf-8", "replace")).hexdigest()[:32]
-    return _cut(text, 128)
+    return _cut(text, limit)
 
 
 def _integer(value: object, lenient: bool, low: int, high: int) -> int | None:
@@ -382,6 +396,11 @@ def _span_dialect(span: Span, service: object) -> str | None:
         return "claude_code"
     if span.name.startswith("anthropic.") and service == CLAUDE_PLATFORM_SERVICE:
         return "claude_platform"
+    if A2A_METHOD_ATTRIBUTE in attributes:
+        return "a2a"
+    if (span.name == KONG_A2A_SPAN and KONG_A2A_OPERATION_ATTRIBUTE in attributes
+            and _plain_text(attributes[KONG_A2A_OPERATION_ATTRIBUTE]) != KONG_A2A_CARD_FETCH):
+        return "kong_a2a"
     if "openinference.span.kind" in attributes:
         return "openinference"
     if "gen_ai.system" in attributes and "gen_ai.provider.name" not in attributes:
@@ -516,6 +535,36 @@ def _fields(attributes: dict, cc: bool, service: object, span_kind: int | None) 
     return out
 
 
+def _whole_number(value: object) -> str | None:
+    """A whole number as decimal text; None for a boolean, a fraction, a number that is not finite, a double too large to
+    be exact, and anything that is no number."""
+    if isinstance(value, float) and value.is_integer() and abs(value) <= _MAX_EXACT_DOUBLE:
+        value = int(value)
+    return str(value) if isinstance(value, int) and not isinstance(value, bool) else None
+
+
+def _a2a_text(value: object, source: A2ASource) -> str | None:
+    text = _whole_number(value) if source.whole_numbers and not isinstance(value, str) else _plain_text(value)
+    if text is None or text == source.absent:
+        return None
+    return source.names.get(text, text) if source.names is not None else text
+
+
+def _a2a_fields(attributes: dict, dialect: str) -> dict:
+    """The fields of a `delegation` record that its own span carries, by the table of their sources. Apart from
+    `_fields`, which reads every span and log record: no other dialect may gain one of these."""
+    out: dict = {}
+    for name, field_ in A2A_FIELD_SOURCES.items():
+        for source in field_.sources:
+            if source.dialect is not None and source.dialect != dialect:
+                continue
+            text = _a2a_text(attributes.get(source.attribute), source)
+            if text is not None:
+                out[name] = session_text(text, field_.limit) if field_.like_session else _cut(text, field_.limit)
+                break
+    return out
+
+
 # --- the normaliser -------------------------------------------------------------------------------------------------
 
 def _resource_info(attributes: dict) -> ResourceInfo:
@@ -564,6 +613,10 @@ def _span_record(span: Span, resource: int, scope: str, service: object, content
             out["decision_source"] = ident(attributes.get("source"), 32)
     elif dialect == "mcp":
         kind = "tool" if out["mcp_method"] == "tools/call" else "mcp"
+    elif dialect in ("a2a", "kong_a2a"):
+        kind = "delegation"
+        out["side"] = "gateway" if dialect == "kong_a2a" else {2: "server", 3: "client"}.get(span.kind)
+        out.update(_a2a_fields(attributes, dialect))
     elif dialect == "openinference":
         kind = OPENINFERENCE_KINDS.get(oi_kind, "other") if isinstance(oi_kind, str) else "other"
     else:
@@ -664,7 +717,9 @@ def normalise(request: OtlpRequest, *, content: bool) -> Normalised:
                     built.append(record)
     built = _fold_safety_events(built)
     counted = sum(1 for record in built if record["counted"])
-    allowed_other = max(OTHER_FLOOR, 2 * counted)
+    # Delegation records are counted and leave this allowance as it is without them.
+    delegations = sum(1 for record in built if record["kind"] == "delegation")
+    allowed_other = max(OTHER_FLOOR, 2 * (counted - delegations))
     kept: list[Record] = []
     others = 0
     content_cut = 0  # of the kept records only: a record the cap or the safety fold drops cuts nothing returned
