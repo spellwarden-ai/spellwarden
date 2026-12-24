@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.47.0 (2026-12-24)
+## 1.47.0 (2026-12-25)
 
 The scanner now looks at the calls between agents. It checks agent-to-agent (A2A) calls against a delegation policy: which agents your agents may call, who may call each one, which skills may be handed to it, how a caller signs in and how long a chain of calls may grow. In connected mode the private registry can decide which agents a repository may call. `spellwarden otel normalise` reads the spans of agent-to-agent calls. Judging what one probed MCP server sent has a time limit, and a result says when the limit was not enough.
 
