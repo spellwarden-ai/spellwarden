@@ -132,8 +132,8 @@ def test_the_changelog_has_the_1_2_0_section_with_the_release_date_left_to_the_o
         sys.path.remove(str(README.parent / "scripts"))
     changelog = (README.parent / "CHANGELOG.md").read_text(encoding="utf-8")
     # dated at release (the day of the month is `NN` until then, or since 1.31.0 `unreleased` while several builds land on one
-    # release branch); later minors and patches above
-    assert re.match(r"# Changelog\n\n## 1\.\d+\.\d+ \((unreleased|RELEASE_DATE|\d{4}-\d{2}-\d{2}|\d{4}-\d{2}-NN)\)\n", changelog)
+    # release branch); later minors and patches above. What is not released yet may stand first, under "Unreleased"
+    assert re.match(r"# Changelog\n\n## (Unreleased|1\.\d+\.\d+ \((unreleased|RELEASE_DATE|\d{4}-\d{2}-\d{2}|\d{4}-\d{2}-NN)\))\n", changelog)
     assert re.search(r"^## 1\.2\.0 \(\d{4}-\d{2}-\d{2}\)\n", changelog, re.M)
     body = release_manifest.changelog_section(changelog, "1.2.0")
     assert "Connected mode" in body and "SW-REG-003" in body and "2026.10.3" in body
