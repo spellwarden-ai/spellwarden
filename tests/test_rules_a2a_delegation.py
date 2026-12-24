@@ -469,7 +469,8 @@ def key_judgement(*signatures, agent=None) -> str | None:
     if verdict.delegation == "not_judged":
         assert verdict.findings == () and not verdict.caller_unknown
         return "not_judged"
-    assert verdict.delegation == ("allowed" if agent.source == "remote" else "governed")
+    read = "allowed_unchecked" if agent.document.truncated else "allowed"
+    assert verdict.delegation == (read if agent.source == "remote" else "governed")
     if not verdict.findings:
         return None
     [finding] = verdict.findings
@@ -521,19 +522,21 @@ def test_a_signed_card_whose_signatures_have_no_outcome_is_not_taken_for_checked
     assert key_judgement(agent=listed(ADDRESS, signed_card())) == "not_verified"
 
 
-def test_signatures_beyond_those_read():
-    """The reader keeps five. On a remote card the one by the named key may be among the rest; a card of the repository that is
-    cut is an error of the scan already, and is judged by what was read."""
+def test_the_signatures_read_decide_however_many_a_card_carries():
+    """The reader keeps five. The agent chooses how many signatures it sends, so more of them never turn the finding into a card
+    that was not judged, on a remote card as on one of the repository."""
     five = [verified(n) for n in range(5)]
     assert key_judgement(*five) == "other_key"
-    more = with_signatures(6, skills=skills_of("pay"))
-    for signatures, remote, here in ((five, "not_judged", "other_key"),
-                                     ([outcome("bad_signature", n) for n in range(5)], "not_judged", "not_verified")):
-        assert key_judgement(agent=listed(ADDRESS, more, *signatures)) == remote
-        more["supportedInterfaces"][0]["url"] = ENDPOINT
-        assert key_judgement(agent=in_repository(more, *signatures)) == here
-    named = judged(listed(ADDRESS, more, *five[:4], verified(4, KEY)), policy_of(policy_agent(signing_key=KEY)))
-    assert (named.delegation, named.findings) == ("allowed_unchecked", ())
+    remote, here = with_signatures(6), with_signatures(6)
+    here["supportedInterfaces"][0]["url"] = ENDPOINT
+    for signatures, expected in ((five, "other_key"),
+                                 ([outcome("bad_signature", n) for n in range(5)], "not_verified"),
+                                 ([*(outcome("no_key", n) for n in range(4)), verified(4)], "other_key"),
+                                 ([*five[:4], verified(4, KEY)], None),
+                                 ([unread(index=n) for n in range(5)], "not_judged"),  # no key set was read: still open
+                                 ([*five[:4], unread(index=4)], "not_judged")):
+        assert key_judgement(agent=listed(ADDRESS, remote, *signatures)) == expected
+        assert key_judgement(agent=in_repository(here, *signatures)) == expected
 
 
 def test_without_a_named_key_nothing_is_left_unjudged():

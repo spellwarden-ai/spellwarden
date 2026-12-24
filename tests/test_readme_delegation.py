@@ -13,6 +13,7 @@ import yaml
 from spellwarden_cli.report import NOTICE_CODES
 from spellwarden_cli.settings import A2A_MAX_AGENTS, A2A_POLICY_MAX
 from spellwarden_scan import RuleSet, build_export, coverage_items, validate_pack
+from spellwarden_scan.a2a import CAPS
 from spellwarden_scan.packs import (
     DELEGATION_SINCE, ENFORCEMENT_RULES, IDENTITY_KINDS, SCHEMA1_IDS, PackError, delegation_chain, validate_delegation,
 )
@@ -99,6 +100,12 @@ def test_the_limits_of_the_policy_are_the_codes():
     assert f"at most {policy_module.MAX_SKILLS}" in paragraph("- `skills`: ", DELEGATION)
     assert f"At most {DELEGATION_MAX_PER_RULE} findings of a rule are kept for one agent" in flat(DELEGATION)
     assert f"over {A2A_MAX_AGENTS} entries" in paragraph("**On a pull or merge request.**", DELEGATION)
+
+
+def test_the_rule_on_the_signing_key_says_which_signatures_are_read():
+    assert CAPS["signatures"] == 5
+    assert ("The scanner reads the first five signatures of a card and judges by those, so the signature by the named key must be "
+            "among them.") in paragraph("- `SW-A2A-023` (high)", DELEGATION)
 
 
 def test_any_caller_is_one_from_outside_the_policy_and_stands_alone():

@@ -928,10 +928,11 @@ def _sign_in_finding(subject: CardSubject, root: Obj, agent: PolicyAgent, way: _
 
 def _signature_problem(subject: CardSubject, root: Obj, key: str) -> str | None:
     """Why the card is not signed by the key with the thumbprint `key`: `unsigned`, `other_key` or `not_verified`. None when it
-    is, and `_NOT_JUDGED` when a signature that was not read or not checked may be the one by that key.
+    is, and `_NOT_JUDGED` when a signature that was not checked may be the one by that key.
 
     A key set that was not read never makes a finding by itself, and never takes back one: a signature that was checked and did
-    not verify stays a finding beside it."""
+    not verify stays a finding beside it. The signatures the reader keeps decide, on a remote card too: the agent chooses how many
+    it sends, so one more must not turn the finding off."""
     outcomes = subject.signatures
     verified = [outcome for outcome in outcomes if outcome.outcome == "verified"]
     if any(outcome.key_thumbprint == key for outcome in verified):
@@ -941,8 +942,6 @@ def _signature_problem(subject: CardSubject, root: Obj, key: str) -> str | None:
         return _NOT_JUDGED
     if not _signed(root):
         return "unsigned"
-    if subject.origin.source == "remote" and len(root["signatures"]) > CAPS["signatures"]:
-        return _NOT_JUDGED
     unread = sum(detail in _KEY_SET_UNREAD for detail in details)
     if unread and unread + len(verified) == len(outcomes):
         return _NOT_JUDGED

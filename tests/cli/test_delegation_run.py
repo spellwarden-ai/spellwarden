@@ -238,6 +238,21 @@ def test_an_unsigned_card_that_takes_an_api_key_only(tmp_path, monkeypatch):
                                            ("SW-A2A-023", "signatures: not signed by the named key (unsigned)")]
 
 
+def test_a_sixth_signature_does_not_turn_the_check_of_the_key_off(run_cli, make_repo, tmp_path, monkeypatch):
+    """The scanner reads five signatures of a card. The remote agent chooses how many it sends, and those five decide."""
+    address = "https://agent.example.com/"
+    card = json.loads(signed("es256-jku"))
+    card["signatures"] *= CAPS["signatures"] + 1
+    Wire(monkeypatch, {**card_routes(body=card_bytes(card)), **JWKS})
+    for key, expected in ((OTHER_KEY, ["signatures: not signed by the named key (other_key)"]), (ES256_KEY, [])):
+        files = {CONFIG: settings_of(address), POLICY: policy_of(policy_agent(card_url=address, signing_key=key))}
+        code, report, _ = scan_repository(run_cli, make_repo, tmp_path / key, files, "--probe", env=on_push(tmp_path))
+        assert [(row["rule_id"], row["severity"], row["evidence"]) for row in report["findings"]] == [
+            ("SW-A2A-023", "high", evidence) for evidence in expected]
+        assert code == len(expected) and report["errors"] == []
+        assert report["agents"][0]["delegation"] == "allowed_unchecked"  # the sixth was not read
+
+
 def test_a_missing_key_file_is_a_card_the_named_key_did_not_sign(tmp_path, monkeypatch):
     """The key file is the repository's own: one that is not there never makes the check pass."""
     Wire(monkeypatch, card_routes("billing.example.com", body=signed("es256")))
