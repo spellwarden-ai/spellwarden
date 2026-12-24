@@ -1,6 +1,7 @@
 """The identities the registry gate and the attestation writer both judge. One definition of each: the
 gate's candidates (`_Candidate`, `_skill_candidates`, `_config_candidates`) were assembled in `connected.py` until 1.42.0 and are
-moved here unchanged; `connected.py` imports them back under the same names. Since 1.43.0 `statement_identities` adds what the
+moved here unchanged; `connected.py` imports them back under the same names. Since 1.47.0 `_agent_candidates` gives the gate the
+A2A agents of `a2a.agents`, which no statement asks for. Since 1.43.0 `statement_identities` adds what the
 attestation needs of them: every kind whatever the organisation's gate settings, the servers declared in framework code, local
 plugin directories and agent cards, each with its digest form and the reason an item has none."""
 from __future__ import annotations
@@ -22,11 +23,14 @@ from spellwarden_scan.evidence import mask_credentials
 from spellwarden_scan.frontmatter import metadata_of
 
 from spellwarden_cli import ci, paths, skill_identity
+from spellwarden_cli.agents import reduced
 from spellwarden_cli.report import AgentReport, Notice, ProbeReport, ReportFinding
+from spellwarden_cli.settings import request_a2a
 
 if TYPE_CHECKING:
     from spellwarden_scan.model import ConfigDocument
 
+    from spellwarden_cli.ci import CiContext
     from spellwarden_cli.discover import Discovery, SkillPackage
     from spellwarden_cli.files import FileSet
     from spellwarden_cli.run import ScanOptions
@@ -39,8 +43,8 @@ _LAUNCHER_FAMILY = {**ident.LAUNCHER_FAMILY, "pnpm": "npm", "pipx": "python", "d
 @dataclass
 class _Candidate:
     """One thing the gate judges. `identity` is None when it cannot be judged (`reason` says why, `binding` ties an
-    acceptance to the entry as it stands, P48). `url` is a server's own URL: it completes a request link and never
-    leaves the runner."""
+    acceptance to the entry as it stands, P48). `url` is a server's own URL, or the address an agent's card is read at: it
+    completes a request link, without its query, and never leaves the runner."""
     kind: str
     path: str
     line: int | None
@@ -50,18 +54,18 @@ class _Candidate:
     reason: str | None = None
     binding: str | None = None
     label: str | None = None                 # the name the evidence of an SW-REG-003 finding carries (first offending path)
-    raw: str | None = None                   # the entry's raw_sha256 (configuration entries)
+    raw: str | None = None                   # the entry's raw_sha256 (configuration entries), or the listed address's (agents)
     links: bool = False                      # skills: the package followed a member link
     source_url: str | None = None            # plugins and marketplaces
     pin: str | None = None
-    url: str | None = None                   # servers
+    url: str | None = None                   # servers and agents
     family: str | None = None                # stdio: the launcher family (5.1)
     skill: SkillPackage | None = None
     enabled: tuple[str, ...] = ()            # marketplaces: the enabledPlugins entries naming it, from every document
     enabled_in: dict[str, tuple[str, ...]] = field(default_factory=dict)  # marketplaces: those entries per document path
     in_scope: bool = True
     admitted: bool | None = None
-    not_admitted_reason: str | None = None   # servers, 1.40.0: `unreachable`, the only reason the registry gives
+    not_admitted_reason: str | None = None   # servers, 1.40.0, and agents: `unreachable`, the only reason the registry gives
     request_url: str | None = None
 
     def body(self) -> dict:
@@ -259,6 +263,31 @@ def _config_candidates(found: Discovery, gate: dict, resolvers: dict[str, tuple[
                 notices.append(Notice("plugin_marketplace_unknown", doc.path, f"{entry.plugin}@{entry.marketplace} is enabled, "
                                       "but its marketplace is not declared in this repository: it lives in the user's own "
                                       "settings, which no repository scan sees."))
+    return candidates
+
+
+def listed_sha256(url: str) -> str:
+    """The SHA-256 hex of an agent's address as the settings list it: what tells two entries without an identity apart."""
+    return hashlib.sha256(url.encode("utf-8")).hexdigest()
+
+
+def _agent_candidates(options: ScanOptions, ctx: CiContext) -> list[_Candidate]:
+    """1.47.0: the A2A agents the gate judges, in the order they are listed: `a2a.agents` of the settings in force, and on a pull
+    or merge request that of the request's own `.spellwarden/config.yml`, read for the addresses alone: nothing here fetches one,
+    looks its host up or reads a key. Raises `SettingsError` when that file or its `a2a` mapping is invalid; the message quotes a
+    refused address (`connected._settings_refusal` takes it out)."""
+    from spellwarden_cli.run import settings_location  # here: `run` imports the modules of the gate
+
+    listed = request_a2a(options.root).get("agents", ()) if ctx.is_request else options.settings.a2a.agents
+    location = settings_location(options, ctx)
+    candidates = []
+    for url in listed:
+        name, raw = reduced(url) or "", listed_sha256(url)
+        candidate = _Candidate("agent", location, None, name, f"a2a-agent:{name}", identity=ident.agent_identity(url), raw=raw,
+                               url=ident.resolved_card_url(url))
+        if candidate.identity is None:
+            candidate.reason, candidate.binding = "unresolved", raw
+        candidates.append(candidate)
     return candidates
 
 
