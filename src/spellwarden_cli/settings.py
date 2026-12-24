@@ -435,7 +435,8 @@ def _contained(name: str, key: str, relative: str) -> str:
         raise SettingsError(f"{name}: `a2a.{key}`: {relative!r} is not a path inside the scan root ({exc})") from exc
 
 
-def _check_agent_url(url: str, name: str) -> None:
+def agent_url_problem(url: str) -> str | None:
+    """Why `a2a.agents` refuses this address, in words that quote nothing of it; None for one it accepts."""
     problem = None
     if len(url) > A2A_AGENT_URL_MAX:
         problem = f"is longer than {A2A_AGENT_URL_MAX} characters"
@@ -456,6 +457,11 @@ def _check_agent_url(url: str, name: str) -> None:
             problem = "holds a fragment"
         elif port == 0:
             problem = "has port 0"
+    return problem
+
+
+def _check_agent_url(url: str, name: str) -> None:
+    problem = agent_url_problem(url)
     if problem is not None:
         raise SettingsError(f"{name}: `a2a.agents`: {url[:80]!r} {problem}")
 
@@ -476,5 +482,5 @@ def _validate_connected(mapping: object, name: str) -> None:
 
 
 __all__ = ["A2A_KEYS_MAX", "A2A_MAX_AGENTS", "A2A_MAX_CARDS", "A2a", "CONFIG_PATH", "CONNECTED_PACK_RE", "FAIL_ON", "Connected",
-           "Flags", "Settings", "SettingsError", "env_bool", "glob_match", "load_settings", "request_a2a",
+           "Flags", "Settings", "SettingsError", "agent_url_problem", "env_bool", "glob_match", "load_settings", "request_a2a",
            "reviewed_setting"]

@@ -19,6 +19,7 @@ from spellwarden_scan.identity import agent_identity, server_identity
 from spellwarden_cli import jws, net, probing
 from spellwarden_cli.a2a_probe import AgentCheck, AgentTask, check_agent
 from spellwarden_cli.agents import Trust
+from spellwarden_cli.settings import agent_url_problem
 
 SIGNED = Path(__file__).resolve().parents[1] / "fixtures" / "a2a" / "signed"
 VECTORS = Path(__file__).resolve().parents[1] / "vectors"
@@ -170,7 +171,35 @@ def test_the_approved_card_itself_is_no_finding_and_neither_is_a_card_with_nothi
     assert first == again and "SW-A2A-024" not in {one.finding.rule_id for one in again.findings}
 
 
+@pytest.mark.parametrize("more", [["https://down.example.com/jwks.json"], ["http://agent.example.com/jwks.json"],
+                                  ["https://a.example.com/1", "https://b.example.com/2"]],
+                         ids=["a key set that does not answer", "a key set not on https", "more key sets than are read"])
+def test_a_check_that_could_not_compare_the_signer_says_so(monkeypatch, more):
+    """The card names its own key sets, so it can bring about each of these: the approved signer is then not known to be the
+    signer, and the caller hears it although nothing else changed."""
+    Wire(monkeypatch, {CARD_AT: (200, JSON, signed("es256-jku")), KEYS_AT: (200, JSON, signed("jwks"))})
+    first = check()
+    assert (first.report.result.signature_status, first.not_judged) == ("verified", ())
+    approved = card_parts(first.document, first.report.result.signatures)
+    assert "signer" in approved.parts and check(baseline=approved).not_judged == ()
+    Wire(monkeypatch, {CARD_AT: (200, JSON, card_with_key_sets(*more)), KEYS_AT: (200, JSON, signed("jwks"))})
+    again = check(baseline=approved, pinned=True)
+    assert again.not_judged == ("signer",) and "SW-A2A-024" not in {one.finding.rule_id for one in again.findings}
+    assert check().not_judged == ()  # nothing to compare with
+
+
 # --- the address -------------------------------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("address", ["https://agent.example.com:99999/", "https://agent.example.com:abc/", "https://[::1",
+                                     "https://deploy:hunter2@agent.example.com/", "https://agent.example.com/#hunter2",
+                                     "https://agent.example.com:0/", "agent.example.com", "",
+                                     "https://agent.example.com/" + "x" * 1000])
+def test_an_address_the_settings_refuse_is_refused_before_any_request(monkeypatch, address):
+    wire = Wire(monkeypatch)
+    with pytest.raises(ValueError, match=r"^the agent's address (is|holds|has) ") as said:
+        check(address)
+    assert wire.calls == [] and "hunter2" not in str(said.value) and "example" not in str(said.value)
+
 
 @pytest.mark.parametrize("status", [404, 410])
 def test_a_base_address_without_a_card_is_asked_once_more_at_the_old_path(monkeypatch, status):
@@ -191,7 +220,8 @@ def test_a_direct_address_without_a_card_is_asked_once(monkeypatch, status):
 def test_the_address_asked_for_first_is_the_address_identified(monkeypatch):
     Wire(monkeypatch)
     rows = json.loads((VECTORS / "agent_identity.json").read_text(encoding="utf-8"))["identities"]
-    fetched = [row["listed"] for row in rows if row["identity"] is not None and row["listed"].lower().startswith("https:")]
+    fetched = [row["listed"] for row in rows if row["identity"] is not None and row["listed"].lower().startswith("https:")
+               and agent_url_problem(row["listed"]) is None]
     assert len(fetched) > 10
     for listed in fetched:
         fetcher = Asked()

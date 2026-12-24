@@ -24,7 +24,7 @@ from spellwarden_scan import (
     CardOrigin, JcsError, RuleSet, evaluate_agent_card, jcs_canonicalize, parse_agent_card, signature_inputs,
 )
 from spellwarden_scan.a2a import AgentCardDocument
-from spellwarden_scan.a2a_cardhash import CardParts
+from spellwarden_scan.a2a_cardhash import CardParts, card_diff, card_parts
 from spellwarden_scan.identity import WELL_KNOWN_CARD, resolved_card_url
 from spellwarden_scan.rules.a2a import http_agent_finding
 
@@ -34,6 +34,7 @@ from spellwarden_cli.agents import (KeyFetch, Trust, fetchable_https, key_notice
 from spellwarden_cli.net import FetchError, Fetcher
 from spellwarden_cli.probing import _Budget, gated_fetcher
 from spellwarden_cli.report import AgentReport, Notice, ReportFinding
+from spellwarden_cli.settings import agent_url_problem
 
 ACCEPT = "application/json, application/a2a+json"
 CARD_MAX_BYTES = 2**20
@@ -119,8 +120,11 @@ class AgentOutcome:
 @dataclass(frozen=True)
 class AgentCheck(AgentOutcome):
     """What `check_agent` gives: the outcome and the card as parsed, None when no card was read. With the outcomes in
-    `report.result.signatures` the document makes the card's parts (`a2a_cardhash.card_parts`)."""
+    `report.result.signatures` the document makes the card's parts (`a2a_cardhash.card_parts`). `not_judged` names what of the
+    card that was read was not compared with the caller's `baseline`, as `CardDiff.not_judged` does: with `("signer",)` in it,
+    no SW-A2A-024 finding does not mean that the approved signer signed this card. The card can cause that itself."""
     document: AgentCardDocument | None = field(default=None, compare=False, repr=False)
+    not_judged: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -226,7 +230,9 @@ class AgentTask:
         fetch = {"requested_url": reduced(target), "final_url": reduced(response.url), "http_status": 200}
         report = AgentReport(self.item, "remote", form, "checked", fetch=fetch, result=result,
                              counts_toward_exit=self.counts_toward_exit, card_sha256=_card_sha256(document))
-        return AgentCheck(report, [ReportFinding(finding, self.item) for finding in result.findings], notices, document)
+        not_judged = () if baseline is None else card_diff(baseline, card_parts(document, outcomes)).not_judged
+        findings = [ReportFinding(finding, self.item) for finding in result.findings]
+        return AgentCheck(report, findings, notices, document, not_judged)
 
     def _key_sets(self, fetcher: Fetcher, document, notices: list[Notice], judge_without_keys: bool) -> dict[str, KeyFetch]:
         """The key sets this card's `jku` entries name, fetched inside this task (at most two, 6.5 step 6) unless `a2a.keys` is
@@ -256,7 +262,8 @@ def check_agent(fetcher: Fetcher, url: str, *, rules: RuleSet, trust: Trust | No
     """One agent fetched and judged on its own (1.47.0), as the scanner's task does it. The scanner does not call this: it is
     the entry for a service that holds its own `Fetcher`, whose address rules, deadlines and budget apply to every request.
 
-    `url` is an agent's address as `a2a.agents` accepts it, and `location_path` is where the findings point. `trust` is the
+    `url` is an agent's address as `a2a.agents` accepts it: any other is a ValueError before any request, whose message quotes
+    nothing of the address. `location_path` is where the findings point. `trust` is the
     trusted keys: `Trust(path, "loaded", keyset)`, where `path` is any name for where they come from. The path is what puts them
     in force, and then no key set a card names is fetched; keys without one would be passed over in silence, so they are a
     ValueError. None and `Trust()` say that there are no trusted keys. `baseline` is the approved card's parts and `pinned` says
@@ -265,6 +272,9 @@ def check_agent(fetcher: Fetcher, url: str, *, rules: RuleSet, trust: Trust | No
     The report's status is `checked`, `failed` when no card was read (`fail_reason`, and a notice), or `skipped` when the
     fetcher raised `FetchError("budget")` before the card was read. A budget spent at a key set leaves the card judged, that
     signature `key_unavailable` with the detail `budget`, and a notice."""
+    problem = agent_url_problem(url)
+    if problem is not None:
+        raise ValueError(f"the agent's address {problem}")
     trust = trust if trust is not None else Trust()
     if trust.path is None and (trust.state != "none" or trust.keyset is not None):
         raise ValueError("trusted keys need a path: without one they are not in force")
