@@ -386,14 +386,17 @@ def _probes(report: Report) -> list[str]:
 def _agents(report: Report) -> list[str]:
     """O4 spec 6.10: the section "A2A agent cards": one row per agent (where it came from, format and versions, migration,
     signature with its key source), and under it what each agent still needs: the members its signature does not cover and the
-    checklist. The note on remote agents follows when it applies."""
+    checklist. The note on remote agents follows when it applies, and (1.47.0) the one on the agents a request adds. The table has
+    the column "Delegation policy" (1.47.0) only when the policy in force says something of an agent."""
     if not report.agents:
         return []
     shown = agent_view.views(report)
-    lines = ["**A2A agent cards:**", "", "| Agent | Origin | Card | Signature |", "|---|---|---|---|"]
+    policy = any(view.delegation is not None for view in shown)
+    lines = ["**A2A agent cards:**", "", "| Agent | Origin | Card | Signature |" + (" Delegation policy |" if policy else ""),
+             "|---|---|---|---|" + ("---|" if policy else "")]
     for view in shown[:MAX_ROWS]:
         lines.append(f"| {_code_cell(view.item)} | {_text(view.origin)} | {_text(view.summary)} | "
-                     f"{_text(view.signature or '-')} |")
+                     f"{_text(view.signature or '-')} |" + (f" {_text(view.delegation or '-')} |" if policy else ""))
     if len(shown) > MAX_ROWS:
         lines += ["", f"{len(shown) - MAX_ROWS} more agents are in the JSON report."]
     for view in shown[:MAX_ROWS]:
@@ -404,6 +407,8 @@ def _agents(report: Report) -> list[str]:
             lines += [f"- {_text(step)}" for step in view.checklist if not step.endswith("Re-run the Spellwarden scan")]
     if agent_view.remote_note_applies(report):
         lines += ["", agent_view.REMOTE_NOTE]
+    if agent_view.added_note_applies(report):
+        lines += ["", agent_view.ADDED_NOTE]
     return lines + [""]
 
 
