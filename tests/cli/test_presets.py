@@ -16,6 +16,7 @@ from jsonschema import Draft202012Validator
 
 from spellwarden_scan import RULES_VERSION, SEVERITY_RANK, Finding, Location, RuleSet, __version__
 from spellwarden_scan.evidence import fingerprint
+from spellwarden_scan.rules.a2a import DELEGATION_RULE_IDS
 
 from spellwarden_cli import presets
 from spellwarden_cli.output import FORMATS
@@ -83,8 +84,7 @@ def test_every_row_holds_valid_values_and_keeps_the_rules_of_the_table():
 
 
 def test_the_rules_of_a_delegation_policy_stay_high_and_strict_raises_the_one_on_skills():
-    rows = {row.rule_id: (row.strict, row.low_noise, row.why) for row in presets.ROWS if row.rule_id > "SW-A2A-019"
-            and row.rule_id.startswith("SW-A2A-")}
+    rows = {row.rule_id: (row.strict, row.low_noise, row.why) for row in presets.ROWS if row.rule_id in DELEGATION_RULE_IDS}
     never = ("high", "high", "high: never lowered")
     assert rows == {"SW-A2A-020": never, "SW-A2A-022": never, "SW-A2A-023": never,
                     "SW-A2A-021": ("high", "medium", "a direct risk of over-delegation: strict raises")}

@@ -101,7 +101,7 @@ def _a2a_findings(case: Case | DelegationCase) -> list:
         verdicts = evaluate_delegation(case.agents, validate_delegation(case.policy), case.caller_names)
         return [finding for verdict in verdicts for finding in verdict.findings]
     content = case.card if isinstance(case.card, bytes) else card_bytes(case.card)
-    subject = CardSubject(parse_agent_card(case.path, content), case.origin, case.signatures, case.path)
+    subject = CardSubject(parse_agent_card(case.path, content), case.origin, case.signatures, case.path, case.baseline)
     return run_rules(RULES.ordered_for_scan("a2a"), subject, max_findings=500, max_per_rule=20)[0]
 
 

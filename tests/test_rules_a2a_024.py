@@ -7,7 +7,7 @@ import hashlib
 
 import pytest
 from a2a_cards import card_bytes, clean_card
-from a2a_rule_cases import CASES, REMOTE, VERIFIED, WELL_KNOWN, outcome, signed_card, with_interface
+from a2a_rule_cases import CASES, Case, REMOTE, VERIFIED, WELL_KNOWN, outcome, signed_card, with_interface
 from conftest import credential
 
 from spellwarden_scan import RuleSet
@@ -22,7 +22,7 @@ RULES_1_46_0 = RuleSet(rule for rule in RULES if rule.id != "SW-A2A-024")
 REPOSITORY = CardOrigin("repository", "well_known")
 SETTINGS = ".spellwarden/config.yml"
 FIXED = ("card", "interfaces", "security", "extensions", "signer", "skills_rest")
-SIDES = [(rule_id, side) for rule_id, sides in CASES.items() for side in sides]
+SIDES = [(rule_id, side) for rule_id, sides in CASES.items() for side, case in sides.items() if isinstance(case, Case)]  # a card each
 
 
 def read(card, path=WELL_KNOWN):
