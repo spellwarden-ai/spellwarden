@@ -14,6 +14,7 @@ from spellwarden_scan.rules.growth_skl_040 import accepted_notice
 from spellwarden_scan.rules.package_sources import MAX_SOURCES, valid_source
 from spellwarden_scan.rules.textparse import ParserUnavailable
 from spellwarden_scan.a2a import AgentCardDocument
+from spellwarden_scan.a2a_cardhash import CardParts
 from spellwarden_scan.a2a_checklist import a2a_checklist
 from spellwarden_scan.canonical import canonical_sha256
 from spellwarden_scan.deadline import Deadline, Meter, TimeLimit
@@ -593,17 +594,22 @@ A2A_MAX_PER_RULE = 20  # below the default of 100 for skills and probes: a card 
 
 
 def evaluate_agent_card(document: AgentCardDocument, rules: RuleSet, *, origin: CardOrigin,
-                        signatures: Sequence[SignatureOutcome], location_path: str) -> A2aScanResult:
+                        signatures: Sequence[SignatureOutcome], location_path: str, baseline: CardParts | None = None,
+                        pinned: bool = False) -> A2aScanResult:
     """Every `a2a` rule over one card in `rules.ordered_for_scan("a2a")` order, then the status fields and the migration
     checklist (O4 spec 5.2, 5.8). `signatures` are the outcomes the command recorded, one per entry of the card's `signatures`
     (the engine never verifies); `location_path` is where findings point: the card's own path for a repository card, the
     settings file for a remote one. A document that could not be read has only SW-A2A-018 (for a well-known or listed card)
-    and the status `invalid`."""
+    and the status `invalid`.
+
+    1.47.0: `baseline` is the approved card's parts (`a2a_cardhash.card_parts`); each part of this card that differs from it is
+    one SW-A2A-024, high when `pinned` says the caller relies on the agent, else medium. The scanner passes no baseline: then
+    the rule never fires and `pinned` changes nothing. The finding moves neither the checklist nor the status."""
     # Here, not at the top: `rules.a2a` imports `rules.mcp`, which imports `probe`, which imports `run_rules` from this module.
     from spellwarden_scan.rules.a2a import CardSubject, signature_status_of
 
     outcomes = tuple(signatures)
-    subject = CardSubject(document, origin, outcomes, location_path)
+    subject = CardSubject(document, origin, outcomes, location_path, baseline, pinned)
     retained, truncated = run_rules(rules.ordered_for_scan("a2a"), subject, max_findings=A2A_MAX_FINDINGS,
                                     max_per_rule=A2A_MAX_PER_RULE)
     findings = tuple(retained)

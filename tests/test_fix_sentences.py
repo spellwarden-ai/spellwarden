@@ -74,6 +74,8 @@ SECTION_5 = {
     "SW-REG-001": "Request the skill's admission to your organisation's private registry with the link in the report, or take the skill out of the change.",
     "SW-REG-002": "Request the MCP server's admission to your organisation's private registry with the link in the report, or take the server out of the change.",
     "SW-REG-003": "Make the item identifiable, for example by pinning every package to an exact version and writing the launch out in full, then request its admission.",
+    # 1.47.0: the gate rule for A2A agents
+    "SW-REG-004": "Request the agent's admission to your organisation's private registry with the link in the report, or take the agent out of the change.",
     "SW-A2A-001": "Add the missing members, correct the wrong types and write each protocolVersion as 1.0, then scan again.",
     "SW-A2A-002": "Move the card to the A2A 1.0 format, with supportedInterfaces and securityRequirements in place of the old members, then sign it again.",
     "SW-A2A-003": "Serve the card at /.well-known/agent-card.json, and keep a copy at the old path only until a date you set.",
@@ -93,6 +95,8 @@ SECTION_5 = {
     "SW-A2A-017": "Sign the card with a public-key algorithm such as ES256, publish the public key, and remove the HMAC signature.",
     "SW-A2A-018": "Make the card strict JSON in UTF-8, without comments, trailing commas or repeated keys, and keep it under the size limit.",
     "SW-A2A-019": "Keep only the camelCase JSON name of each member and delete the other spelling, then sign the card again if it is signed.",
+    # 1.47.0: the comparison of a card with the approved one
+    "SW-A2A-024": "Read each changed part of the card, then approve the new card if you expected the change, or remove the agent from your agents if you did not.",
 }
 
 
@@ -155,6 +159,6 @@ def test_the_page_is_the_id_in_lower_case_and_an_organisation_rule_has_neither()
 
 def test_the_rules_listing_gives_each_rule_its_fix_and_page():
     listed = {entry["id"]: entry for entry in json.loads(rules_json(RuleSet.baseline()))}
-    assert len(listed) == 75
+    assert len(listed) == 77
     assert listed["SW-SKL-009"]["fix"] == SECTION_5["SW-SKL-009"]
     assert listed["SW-SKL-009"]["page"] == "https://spellwarden.ai/docs/rules/sw-skl-009"

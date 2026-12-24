@@ -5,9 +5,11 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from a2a_cards import clean_card
+from a2a_cards import card_bytes, clean_card
 from conftest import credential
 
+from spellwarden_scan.a2a import parse_agent_card
+from spellwarden_scan.a2a_cardhash import CardParts, card_parts
 from spellwarden_scan.model import CardOrigin, SignatureOutcome
 
 WELL_KNOWN = "public/.well-known/agent-card.json"
@@ -30,6 +32,7 @@ class Case:
     origin: CardOrigin = CardOrigin("repository", "well_known")
     signatures: tuple[SignatureOutcome, ...] = VERIFIED
     expected: frozenset[tuple[str, str, str]] = frozenset()
+    baseline: CardParts | None = None  # the parts of the approved card: what SW-A2A-024 compares with
 
 
 def _renamed(card: dict, name: str, to: str) -> dict:
@@ -62,6 +65,11 @@ def with_skill_text(**changes) -> dict:
     card = signed_card()
     card["skills"][0].update(changes)
     return card
+
+
+def _parts_of(card: dict) -> CardParts:
+    """The parts of `card` as a caller that approved it keeps them."""
+    return card_parts(parse_agent_card(WELL_KNOWN, card_bytes(card)), VERIFIED)
 
 
 def hit(rule_id: str, severity: str, pointer: str) -> frozenset[tuple[str, str, str]]:
@@ -202,5 +210,10 @@ CASES: dict[str, dict[str, Case]] = {
                          expected=hit("SW-A2A-019", "high", "/security_requirements")),
         "negative": Case(_renamed(signed_card(), "securityRequirements", "security_requirements"),
                          expected=hit("SW-A2A-001", "medium", "/security_requirements")),
+    },
+    "SW-A2A-024": {
+        "positive": Case(with_interface(url="https://agent.example.com/v2"), baseline=_parts_of(signed_card()),
+                         expected=hit("SW-A2A-024", "medium", "interfaces")),
+        "negative": Case(signed_card(), baseline=_parts_of(signed_card())),
     },
 }

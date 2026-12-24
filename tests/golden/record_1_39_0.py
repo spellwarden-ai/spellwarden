@@ -68,12 +68,15 @@ def probe_digests() -> dict[str, dict]:
 def normalised(fmt: str, data: bytes) -> bytes:
     """The report with the scanner version and the rules version of the tree it was made on set to placeholders."""
     import fixture_reports
+    from golden_new_rules import ADDED_IN_1_47_0, without_new_rules
 
     from spellwarden_scan import RULES_VERSION, __version__
 
     text = fixture_reports.as_version(fmt, data, __version__, PLACEHOLDER_VERSION).decode("utf-8")
     for template in fixture_reports.RULES_TEMPLATES:
         text = text.replace(template.format(RULES_VERSION), template.format(PLACEHOLDER_RULES))
+    if fmt == "sarif":  # its rule table lists every rule: the descriptors of the rules added since are taken out
+        text = without_new_rules("report.sarif", text, ADDED_IN_1_47_0)
     return text.encode("utf-8")
 
 

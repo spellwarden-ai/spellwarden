@@ -100,7 +100,7 @@ def test_a2a_rule_has_both_cases_and_they_match(rule_id):
     assert set(A2A_CASES[rule_id]) == {"positive", "negative"}, rule_id
     for side, case in A2A_CASES[rule_id].items():
         content = case.card if isinstance(case.card, bytes) else card_bytes(case.card)
-        subject = CardSubject(parse_agent_card(case.path, content), case.origin, case.signatures, case.path)
+        subject = CardSubject(parse_agent_card(case.path, content), case.origin, case.signatures, case.path, case.baseline)
         found, _ = run_rules(RULES.ordered_for_scan("a2a"), subject, max_findings=500, max_per_rule=20)
         actual = {(f.rule_id, f.severity, f.evidence.split(": ")[0]) for f in found}
         assert actual == set(case.expected), f"{rule_id} {side}"

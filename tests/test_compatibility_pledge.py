@@ -50,9 +50,9 @@ def _announced(changelog: str, version: str, rule_id: str) -> bool:
     return f"{rule_id} is deprecated" in " ".join(_changelog_section(changelog, version).split())
 
 
-# The release being built (1.37.0): its rules are recorded in the frozen file before the version
+# The release being built (1.47.0): its rules are recorded in the frozen file before the version
 # is raised, and the release change that raises `__version__` makes this constant unused (the test then holds without it).
-NEXT_RELEASE = "1.37.0"
+NEXT_RELEASE = "1.47.0"
 
 
 def pledge_problems(baseline: dict, rules: dict[str, tuple[str, str]], version: str, changelog: str) -> list[str]:
@@ -118,18 +118,22 @@ def test_the_scanner_keeps_the_pledge():
     assert pledge_problems(_baseline(), _rules(), __version__, _changelog()) == []
 
 
-def test_the_frozen_file_holds_the_74_rules_released_up_to_1_34_0_and_the_one_of_1_37_0():
+def test_the_frozen_file_holds_the_75_rules_released_up_to_1_37_0_and_the_two_of_1_47_0():
     baseline = _baseline()
     assert set(baseline) == {"how", "renamed", "retired", "rules"}
-    assert len(baseline["rules"]) == 75 and baseline["retired"] == []
+    assert len(baseline["rules"]) == 77 and baseline["retired"] == []
     assert {row["first_released"] for row in baseline["rules"].values()} == {"1.0.0", "1.2.0", "1.3.0", "1.4.0", "1.8.0", "1.15.0",
-                                                                              "1.25.0", "1.31.0", "1.33.0", "1.34.0", "1.37.0"}
+                                                                              "1.25.0", "1.31.0", "1.33.0", "1.34.0", "1.37.0",
+                                                                              "1.47.0"}
     assert baseline["rules"]["SW-DEP-002"] == {"first_released": "1.31.0", "title": "Known malicious package"}
     assert baseline["rules"]["SW-MCP-011"] == {"first_released": "1.0.0", "title": "Tool description contains instruction-like text"}
     assert baseline["renamed"] == [
         {"from": "Tool description contains instruction-like text", "id": "SW-MCP-011", "release": "1.13.0",
          "to": "MCP server text contains instruction-like text"}]  # 1.34.0: SW-SKL-008 keeps 1.33.0's title (its widening is withdrawn)
     assert baseline["rules"]["SW-SKL-039"] == {"first_released": "1.34.0", "title": "Prints or writes every environment variable"}
+    assert baseline["rules"]["SW-A2A-024"] == {"first_released": "1.47.0", "title": "Agent card changed since it was approved"}
+    assert baseline["rules"]["SW-REG-004"] == {"first_released": "1.47.0",
+                                               "title": "A2A agent not admitted in the organisation's private registry"}
     text = BASELINE_FILE.read_text(encoding="utf-8")
     assert text == json.dumps(baseline, indent=2, sort_keys=True, ensure_ascii=True) + "\n"
 

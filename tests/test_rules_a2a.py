@@ -50,9 +50,9 @@ def signed(card: dict | None = None, count: int = 1) -> dict:
     return card
 
 
-def test_the_baseline_holds_the_nineteen_a2a_rules_with_the_spec_tags():
+def test_the_baseline_holds_the_a2a_rules_with_their_tags():
     table = {rule.id: (rule.severity_default, rule.owasp_agentic + rule.owasp_mcp, rule.nist) for rule in RULES.by_area("a2a")}
-    assert list(table) == [f"SW-A2A-{n:03d}" for n in range(1, 20)]
+    assert list(table) == [f"SW-A2A-{n:03d}" for n in (*range(1, 20), 24)]
     assert table == {
         "SW-A2A-001": ("medium", ("ASI07",), ("SI-10",)), "SW-A2A-002": ("medium", ("ASI07",), ("SI-10",)),
         "SW-A2A-003": ("medium", ("ASI07",), ("SI-10",)), "SW-A2A-004": ("high", ("ASI07",), ("SC-8",)),
@@ -63,10 +63,10 @@ def test_the_baseline_holds_the_nineteen_a2a_rules_with_the_spec_tags():
         "SW-A2A-013": ("medium", ("ASI07",), ("SI-7",)), "SW-A2A-014": ("high", ("ASI01",), ("SI-10",)),
         "SW-A2A-015": ("critical", ("ASI03",), ("IA-5",)), "SW-A2A-016": ("medium", ("ASI07",), ("SC-8",)),
         "SW-A2A-017": ("medium", ("ASI07",), ("SI-7",)), "SW-A2A-018": ("high", ("ASI07",), ("SI-10",)),
-        "SW-A2A-019": ("high", ("ASI07",), ("SI-10",)),
+        "SW-A2A-019": ("high", ("ASI07",), ("SI-10",)), "SW-A2A-024": ("high", ("ASI07", "ASI03"), ("SI-7",)),
     }
     assert not [rule for rule in RULES.by_area("a2a") if rule.targets or rule.malicious_indicator]
-    assert len(RULES) == 75 and [rule.id for rule in RULES][:19] == list(table)  # `SW-A2A` sorts before `SW-ADV`
+    assert len(RULES) == 77 and [rule.id for rule in RULES][:20] == list(table)  # `SW-A2A` sorts before `SW-ADV`
 
 
 def test_the_four_new_tags_are_baseline_only_and_organisation_rules_keep_the_1_2_lists():

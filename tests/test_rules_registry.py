@@ -1,4 +1,4 @@
-"""O3 spec 5.2, 5.3, 7 and claim E2: the registry area holds three gate rules that no engine entry point evaluates,
+"""O3 spec 5.2, 5.3, 7 and claim E2: the registry area holds the gate rules, which no engine entry point evaluates,
 the rule-id grammar names SW-REG, SW-A2A and SW-ORG, and the current release carries its versions."""
 from __future__ import annotations
 
@@ -18,11 +18,12 @@ from spellwarden_scan.rules import AREAS, RULE_ID_RE, make_rule
 from spellwarden_scan.rules import registry
 
 BASELINE = RuleSet.baseline()
-REG_IDS = ("SW-REG-001", "SW-REG-002", "SW-REG-003")
+REG_IDS = ("SW-REG-001", "SW-REG-002", "SW-REG-003", "SW-REG-004")
 
 
-def test_baseline_has_75_rules_three_in_area_registry_severity_high():
-    assert len(BASELINE) == 75
+def test_the_baseline_has_77_rules_and_the_registry_ones_are_high():
+    assert len(BASELINE) == 77
+    assert [len(BASELINE.by_area(area)) for area in AREAS] == [24, 13, 13, 4, 20, 2, 1]
     rules = BASELINE.by_area("registry")
     assert tuple(rule.id for rule in rules) == REG_IDS
     assert {rule.severity_default for rule in rules} == {"high"}
@@ -36,7 +37,9 @@ def test_registry_rules_have_the_spec_titles_and_tags():
         "SW-REG-001": ("Skill package not admitted in the organisation's private registry", ("ASI04",), ("SR-3",)),
         "SW-REG-002": ("MCP server not admitted in the organisation's private registry", ("MCP09",), ("SR-3",)),
         "SW-REG-003": ("Agent content the private registry cannot judge", ("ASI04",), ("SR-3",)),
+        "SW-REG-004": ("A2A agent not admitted in the organisation's private registry", ("ASI07", "ASI04"), ("SR-3",)),
     }
+    assert {(rule.atlas, rule.owasp_ast) for rule in registry.RULES} == {(("AML.T0010.005",), ("AST09",))}
 
 
 def test_registry_rules_detect_nothing():

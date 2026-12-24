@@ -700,3 +700,39 @@ def as_of_1_46_0(path: str, text: str) -> str:
                 assert text.count(old) == 1
                 text = text.replace(old, new)
     return text
+
+
+# Engine 1.47.0: `evaluate_agent_card` takes the parts of an approved agent card and whether the caller relies on the agent; nothing
+# else of `scan.py` moved. `as_of_1_47_0` applies this after the 1.46.0 changes, so the parity tests of 1.38.1 still fail on any
+# other difference.
+ENGINE_1_47_0_CHANGES = {
+    "src/spellwarden_scan/scan.py": (
+        ("from spellwarden_scan.a2a import AgentCardDocument\n",
+         "from spellwarden_scan.a2a import AgentCardDocument\n"
+         "from spellwarden_scan.a2a_cardhash import CardParts\n"),
+        ("                        signatures: Sequence[SignatureOutcome], location_path: str) -> A2aScanResult:\n",
+         "                        signatures: Sequence[SignatureOutcome], location_path: str, baseline: CardParts | None = None,\n"
+         "                        pinned: bool = False) -> A2aScanResult:\n"),
+        ("    settings file for a remote one. A document that could not be read has only SW-A2A-018 (for a well-known or listed card)\n"
+         "    and the status `invalid`.\"\"\"\n",
+         "    settings file for a remote one. A document that could not be read has only SW-A2A-018 (for a well-known or listed card)\n"
+         "    and the status `invalid`.\n"
+         "\n"
+         "    1.47.0: `baseline` is the approved card's parts (`a2a_cardhash.card_parts`); each part of this card that differs from it is\n"
+         "    one SW-A2A-024, high when `pinned` says the caller relies on the agent, else medium. The scanner passes no baseline: then\n"
+         "    the rule never fires and `pinned` changes nothing. The finding moves neither the checklist nor the status.\"\"\"\n"),
+        ("    subject = CardSubject(document, origin, outcomes, location_path)\n",
+         "    subject = CardSubject(document, origin, outcomes, location_path, baseline, pinned)\n"),
+    ),
+}
+
+
+def as_of_1_47_0(path: str, text: str) -> str:
+    """The v1.37.0 text of `path` with the 1.39.0 to 1.47.0 changes applied (`rules/skill.py`, `scan.py`, `report.py`)."""
+    text = as_of_1_46_0(path, text)
+    for suffix, changes in ENGINE_1_47_0_CHANGES.items():
+        if path.endswith(suffix):
+            for old, new in changes:
+                assert text.count(old) == 1
+                text = text.replace(old, new)
+    return text
