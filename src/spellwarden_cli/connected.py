@@ -1110,6 +1110,13 @@ def org_rules_incomplete_error(ids: tuple[str, ...], path: str) -> Notice:
                   f"within {int(ORG_RULE_SECONDS)} seconds. The scan is incomplete.")
 
 
+def org_rules_not_judged_error(ids: tuple[str, ...], path: str, limit: str) -> Notice:
+    """The same error for a server whose judging ended (`limit`, from `probing.limit_passed`) before these rules had finished."""
+    return Notice("org_rules_incomplete", path, f"Organisation rule(s) {', '.join(ids)} did not finish on {path or '.'}: "
+                  f"{limit}. The scan is incomplete.")
+
+
 __all__ = ["PINS_MAX", "REVIEWED_DECLINED_MAX", "ConnectedFail", "ConnectedState", "ConnectedStop", "activation", "decide_stop",
-           "dependabot_candidates_in_scope", "establish", "lock_pins", "make_client", "org_rule_budget", "reduce_report",
-           "registry_candidates", "report_block", "reviewed_body", "run_gate", "state_notices", "upload", "upload_notice"]
+           "dependabot_candidates_in_scope", "establish", "lock_pins", "make_client", "org_rule_budget",
+           "org_rules_not_judged_error", "reduce_report", "registry_candidates", "report_block", "reviewed_body", "run_gate",
+           "state_notices", "upload", "upload_notice"]

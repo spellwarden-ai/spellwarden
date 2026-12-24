@@ -46,7 +46,8 @@ def test_scanning_a_skill_package_says_the_argument_the_exception_and_the_entry_
 
 def test_what_a_scan_reads_says_the_reading_can_be_bounded_in_time():
     text = section("### What a scan reads")
-    assert "The reading of skills and instruction files can be bounded in time: `--time-limit SECONDS` (since 1.24.0, see [Limits](#limits))." in text
+    assert ("The reading of skills and instruction files can be bounded in time: `--time-limit SECONDS` (since 1.24.0, see "
+            "[Limits](#limits)). With `--probe` it also shortens the judging of each server.") in text
     _plain(text)
 
 

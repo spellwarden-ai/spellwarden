@@ -259,6 +259,13 @@ def scan(options: ScanOptions) -> Report:
     for probe in probes:
         if probe.result is not None and probe.result.org_rules_incomplete:
             errors.append(connected.org_rules_incomplete_error(probe.result.org_rules_incomplete, probe.item))
+        if state is not None and probe.result is not None and probe.result.not_judged is not None:
+            from spellwarden_cli import probing  # a scan without --probe does not load it
+
+            own = {rule.id for rule in state.compiled}
+            if stopped := tuple(rule for rule in probe.result.not_judged.rules if rule in own):
+                passed = probing.limit_passed(probe)
+                errors.append(connected.org_rules_not_judged_error(stopped, probe.item, passed))
     agent_reports, agent_findings = agents_module.repository_reports(found, rules, a2a, notices, errors, fetched=remote.fetched,
                                                                      trust=remote.trust)
     agent_reports.extend(remote.reports)

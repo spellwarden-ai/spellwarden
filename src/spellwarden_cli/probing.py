@@ -362,21 +362,27 @@ def schema_notices(report: ProbeReport) -> list[Notice]:
 RULES_NAMED = 3  # rules a notice names; the rest are a number, so that the longest message is still uploaded whole
 
 
+def limit_passed(report: ProbeReport) -> str:
+    """Which limit ended the judging of a server, as the notice and the error for an organisation's rule say it."""
+    return "the scan's --time-limit passed" if report.judge_limit == "scan" else (
+        f"the {JUDGE_SECONDS:g} seconds for judging one server passed")
+
+
 def judging_notices(report: ProbeReport) -> list[Notice]:
     """The notice of a probed server that was judged only in part: which limit passed, the rules that did not finish and how many
     texts SW-MCP-011 did not read to the end. Shown in every output and never an error, because the server decides how much there
-    is to judge (README "Limits"). It holds nothing the server wrote."""
+    is to judge (README "Limits"). A rule of the organisation that did not finish is an error besides (`run.py`), as it is when
+    its own budget ends: an organisation's policy that was not applied whole passes no gate. It holds nothing the server wrote."""
     missing = report.result.not_judged if report.result is not None else None
     if missing is None:
         return []
-    limit = "the scan's --time-limit" if report.judge_limit == "scan" else f"the {JUDGE_SECONDS:g} seconds for judging one server"
     rules = ", ".join(missing.rules[:RULES_NAMED])
     if (more := len(missing.rules) - RULES_NAMED) > 0:
         rules += " and 1 more rule" if more == 1 else f" and {more} more rules"
     texts = ((missing.tools, "tool"), (missing.prompts, "prompt"), (missing.resources, "resource"),
              (missing.resource_templates, "resource template"), (missing.instructions, "instruction text"))
     unread = ", ".join(f"{count} {text}" if count == 1 else f"{count} {text}s" for count, text in texts if count)
-    said = [f"{limit} passed before this server was judged in full", f"Not finished: {rules}",
+    said = [f"{limit_passed(report)} before this server was judged in full", f"Not finished: {rules}",
             *([f"Not read to the end: {unread}"] if unread else []), "The findings until then are kept"]
     return [Notice("probe_not_judged", report.item, ". ".join(said))]
 
