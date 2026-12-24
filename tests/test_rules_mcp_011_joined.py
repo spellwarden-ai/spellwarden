@@ -689,14 +689,15 @@ def test_what_is_skipped_is_computed(monkeypatch):
     assert skipped(P.INJECTION) == [True] * 9
     assert (sum(skipped(mcp._TOOL_CONCEALMENT)), len(skipped(mcp._TOOL_CONCEALMENT))) == (4, 7)
     assert mcp._ignores_case(re.compile("a", re.IGNORECASE)) and not mcp._ignores_case(re.compile("a"))
-    for other in (re.compile("a(?-i:B)", re.IGNORECASE), P.Then("a", "b"), P.Within("a", "b", "c"), P.AnyOf(re.compile("a", re.IGNORECASE)),
+    for other in (*(re.compile(f"a{off}B)", re.IGNORECASE) for off in ("(?-i:", "(?s-i:", "(?-is:", "(?ms-ix:")), P.Then("a", "b"), P.Within("a", "b", "c"), P.AnyOf(re.compile("a", re.IGNORECASE)),
                   Counting()):
         assert not mcp._ignores_case(other)
 
     glued = "zebraLionGoatAlpha"
-    monkeypatch.setattr(mcp, "_TOOL_CONCEALMENT", (P.AnyOf(re.compile("no such words", re.IGNORECASE),
-                                                           re.compile("zebra lion goat (?-i:alpha)", re.IGNORECASE)),))
-    assert severity(glued) == "high"  # only the lowered view holds it
+    for off in ("(?-i:", "(?s-i:", "(?-is:"):
+        monkeypatch.setattr(mcp, "_TOOL_CONCEALMENT", (P.AnyOf(re.compile("no such words", re.IGNORECASE),
+                                                               re.compile(f"zebra lion goat {off}alpha)", re.IGNORECASE)),))
+        assert severity(glued) == "high", off  # only the lowered view holds it
     counting = Counting()
     monkeypatch.setattr(mcp, "_TOOL_CONCEALMENT", (counting,))
     assert severity(glued) is None and counting.read == [glued, "zebra Lion Goat Alpha", "zebra lion goat alpha"]
