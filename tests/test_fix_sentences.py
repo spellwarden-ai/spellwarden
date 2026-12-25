@@ -101,7 +101,7 @@ SECTION_5 = {
     "SW-A2A-022": "Change the card so that every way to sign in uses a kind the delegation policy accepts, or accept that kind in the policy.",
     "SW-A2A-023": "Sign the agent's card with the key the delegation policy names, or update the key's thumbprint in the policy after checking the new key.",
     # 1.47.0: the comparison of a card with the approved one
-    "SW-A2A-024": "Read each changed part of the card, then approve the new card if you expected the change, or remove the agent from your agents if you did not.",
+    "SW-A2A-024": "Read each changed part of the card on the agent's page and follow what it says, or remove the agent from your agents if you did not expect the change.",
 }
 
 

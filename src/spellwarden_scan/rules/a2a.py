@@ -106,7 +106,7 @@ FIXES = {
     "SW-A2A-021": "Remove the skill from the agent's card, or add its id to the skills the delegation policy allows for that agent.",
     "SW-A2A-022": "Change the card so that every way to sign in uses a kind the delegation policy accepts, or accept that kind in the policy.",
     "SW-A2A-023": "Sign the agent's card with the key the delegation policy names, or update the key's thumbprint in the policy after checking the new key.",
-    "SW-A2A-024": "Read each changed part of the card, then approve the new card if you expected the change, or remove the agent from your agents if you did not.",
+    "SW-A2A-024": "Read each changed part of the card on the agent's page and follow what it says, or remove the agent from your agents if you did not expect the change.",
 }
 SEVERITY = {"SW-A2A-001": "medium", "SW-A2A-002": "medium", "SW-A2A-003": "medium", "SW-A2A-004": "high",
             "SW-A2A-005": "high", "SW-A2A-006": "medium", "SW-A2A-007": "medium", "SW-A2A-008": "medium",
