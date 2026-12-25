@@ -470,6 +470,19 @@ def _open_reason(root: Obj) -> str | None:
     return None if _requirements(root) or any(_requirements(skill) for skill in skills) else "no_requirement"
 
 
+def _empty_requirement(root: Obj) -> tuple[str, int | None] | None:
+    """The pointer and line of the first requirement of a card whose every requirement names no scheme, on the card and on its
+    skills; None for a card that has none, or one that names a scheme anywhere. A2A 1.0 takes an empty alternative as "no
+    sign-in needed", so such a card asks for nothing. The lists are read to their end: a cut would hide the one that names a
+    scheme."""
+    first = None
+    for _skill, pointer, line, requirement in _ways_in(root, whole=True):
+        if any(True for _name in _required_scopes(requirement)):
+            return None
+        first = first or (pointer, line)
+    return first
+
+
 def _a2a_007(subject: CardSubject) -> Iterator[Finding]:
     root = _root(subject)
     if root is None:
@@ -480,6 +493,10 @@ def _a2a_007(subject: CardSubject) -> Iterator[Finding]:
     reason = _open_reason(root)
     if reason is not None:
         yield _finding("SW-A2A-007", subject, "card", "securitySchemes", reason, _at("/", reason), root.line)
+    elif (empty := _empty_requirement(root)) is not None:  # since 1.48.0
+        pointer, line = empty
+        yield _finding("SW-A2A-007", subject, "card", "securitySchemes", "empty_requirement",
+                       _at(pointer, _Ours("empty requirement, which asks for no sign-in")), line)
 
 
 def _a2a_008(subject: CardSubject) -> Iterator[Finding]:
@@ -891,10 +908,12 @@ def _skill_finding(subject: CardSubject, root: Obj, agent: PolicyAgent, index: i
                     _between("skills[", name, "]: not among the skills the policy allows"), _line(skills, index))
 
 
-def _ways_in(root: Obj) -> Iterator[tuple[int | None, str, int | None, Obj]]:
+def _ways_in(root: Obj, *, whole: bool = False) -> Iterator[tuple[int | None, str, int | None, Obj]]:
     """`(skill index or None, pointer, line, requirement)` of each alternative of the card and of its skills, with the index it
-    has in the card: an entry that is no object is passed over and still counts."""
-    skills = enumerate(capped(root.get("skills"), "skills"))
+    has in the card: an entry that is no object is passed over and still counts. `whole` reads past the entries the rules
+    read of a list."""
+    listed = root.get("skills")
+    skills = enumerate(listed if whole and isinstance(listed, list) else capped(listed, "skills"))
     for skill, base, node in ((None, "", root), *((index, f"/skills/{index}", skill) for index, skill in skills)):
         if not isinstance(node, Obj):
             continue
@@ -904,8 +923,8 @@ def _ways_in(root: Obj) -> Iterator[tuple[int | None, str, int | None, Obj]]:
             continue
         # `AgentCardDocument.truncated` does not count the older `security` of a skill, so that one is read to its end: a cut that
         # nothing marks would pass for a card read in full.
-        whole = skill is not None and member == "security"
-        for index, requirement in enumerate(entries if whole else capped(entries, "requirements")):
+        to_the_end = whole or (skill is not None and member == "security")
+        for index, requirement in enumerate(entries if to_the_end else capped(entries, "requirements")):
             if isinstance(requirement, Obj):
                 yield skill, f"{base}/{member}/{index}", _line(entries, index), requirement
 
