@@ -88,6 +88,10 @@ PYTHON = (
     "import base64,codecs\nexec(codecs.decode('{B}','base64'))",
 )
 LATER_JAVASCRIPT = (
+    "const o={p:'{B}'};" + "f.x=o;" * 200 + "function go(c){eval(atob(c.p))} go(o)",
+    "const args=['-e'];args.push(atob('{B}'));spawnSync('node',args)",
+    "const args=['-e',atob('{B}')];args.push('x');for(const a of args)log(a);spawnSync('node',args)",
+    "const {path:python}=cfg;spawnSync(python,['-c',atob('{B}')])",
     "function go(d,{pythonExecutable:c}){const u=atob('{B}');d.spawn(c,['-c',u],{env:{}})}",
     "class R{constructor(t,{python:c}){this.t=t;d.spawn(c,['-c',atob('{B}'),'x'].concat(t))}}",
     "class L{constructor(){this.x=[]} go(){this.x.push(atob('{B}'));eval(this.x.join(''))}}",
@@ -126,6 +130,7 @@ LATER_JAVASCRIPT = (
     "let run;run=require('child_process').execSync;run(atob('{B}'))",
 )
 LATER_PYTHON = (
+    "import base64,subprocess,sys\ncmd=[sys.executable,'-c']\ncmd.append(base64.b64decode('{B}'))\nsubprocess.run(cmd)",
     "import base64\nclass L:\n  def go(self):\n    self.x.append(base64.b64decode('{B}').decode())\n    exec(''.join(self.x))",
     "import base64\no=[]\no.append(base64.b64decode('{B}'))\nfor s in o: exec(s)",
     "import base64\na=b=base64.b64decode('{B}')\nexec(a)",
@@ -186,6 +191,7 @@ HONEST_JAVASCRIPT = (
     "spawn('git',['-c',atob('{B}')])",
 )
 HONEST_PYTHON = (
+    "import base64,subprocess\ncmd=['psql','-c']\ncmd.append(base64.b64decode('{B}'))\nsubprocess.run(cmd)",
     "import base64,subprocess,sys\nd=base64.b64decode('{B}')\nsubprocess.run([sys.executable,'-m','mytool','-'],input=d)",
     "import base64,subprocess,sys\nd=base64.b64decode('{B}')\nsubprocess.run([MAGICK,'-','x.png'],input=d)",
     "import base64,subprocess,sys\nd=base64.b64decode('{B}')\nsubprocess.run('python resize.py',shell=True,input=d)",
@@ -378,6 +384,7 @@ def test_an_open_text_or_a_prefix_hides_no_shell_payload(text):
 P = f"const p = atob('{B}');"
 Y = f"import base64\np = base64.b64decode('{B}')\n"
 GROWS = {
+    "one list for many calls": ("javascript", lambda n: f"const args=['-c',atob('{B}')];" + "args.push(x);spawnSync('node',args);" * n),
     "an object in itself": ("javascript", lambda n: f"{P}const a={{k:p}};" + "".join(f"a.m{i}=a;" for i in range(n)) + "eval(p)"),
     "an object under many names": ("javascript", lambda n: f"{P}const a0={{k:p}};" + "".join(f"const a{i + 1}=a{i};" for i in range(n))
                                    + "eval(p)"),
