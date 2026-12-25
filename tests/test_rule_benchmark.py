@@ -411,7 +411,7 @@ def test_an_object_of_the_wrong_length_or_hash_is_refused_and_not_cached(tmp_pat
     assert cache.get(sha(CLEAN)) == CLEAN
 
 
-def test_404_is_not_tried_again_and_503_is_tried_twice_then_fails(tmp_path):
+def test_404_is_not_tried_again_and_503_is_tried_for_two_minutes_then_fails(tmp_path):
     cache = rb.Cache(tmp_path / "cache")
     slept: list[float] = []
     missing = FakeOpener({URL: rb.Answer(404, None, b"")})
@@ -421,7 +421,7 @@ def test_404_is_not_tried_again_and_503_is_tried_twice_then_fails(tmp_path):
     busy = FakeOpener({URL: rb.Answer(503, None, b"")})
     with pytest.raises(rb.FetchFailed, match="HTTP 503"):
         rb.fetch_object(URL, sha(CLEAN), len(CLEAN), cache, opener=busy, sleep=slept.append)
-    assert len(busy.calls) == 3 and slept == [2, 4]
+    assert len(busy.calls) == 6 and slept == [2, 4, 15, 45, 60]
     flaky = FakeOpener({URL: [TimeoutError(), rb.Answer(429, None, b""), CLEAN]})
     assert rb.fetch_object(URL, sha(CLEAN), len(CLEAN), cache, opener=flaky, sleep=lambda _: None) == CLEAN
     assert len(flaky.calls) == 3

@@ -107,7 +107,7 @@ COMMUNITY_DIR = REPOSITORY / "fixtures" / "community"
 USER_AGENT = "spellwarden-rule-benchmark/1 (+https://github.com/spellwarden-ai/spellwarden)"
 TIMEOUT_SECONDS = 60
 PARALLEL_REQUESTS = 8
-RETRY_DELAYS = (2, 4)
+RETRY_DELAYS = (2, 4, 15, 45, 60)      # about two minutes: a short 503 of GitHub's stopped the release of 1.47.0 at 2 and 4
 MAX_REDIRECTS = 5
 TOKEN_HOSTS = ("raw.githubusercontent.com",)
 LABELS = ("malicious", "benign")
@@ -585,7 +585,7 @@ def _one_pass(url: str, limit: int, *, opener: Opener, token: str | None, token_
 def download(url: str, limit: int, *, opener: Opener, token: str | None = None,
              token_hosts: tuple[str, ...] = TOKEN_HOSTS, sleep: Callable[[float], None] = time.sleep) -> bytes:
     """At most `limit + 1` bytes of `url` (10.3.2): https only, redirects followed only to https URLs, a connection error, a
-    timeout, HTTP 429 or a 5xx answer tried again twice after 2 and 4 seconds, any other 4xx a `FetchFailed` at once. The token
+    timeout, HTTP 429 or a 5xx answer tried again after each of `RETRY_DELAYS`, any other 4xx a `FetchFailed` at once. The token
     goes to `token_hosts` only, and is dropped when a redirect leaves them."""
     for attempt in range(len(RETRY_DELAYS) + 1):
         try:
