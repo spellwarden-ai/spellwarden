@@ -569,7 +569,7 @@ class Package:
                  notices: tuple[ScanNotice, ...] = (), second_readings: Mapping[str, str] | None = None,
                  held_binary: Collection[str] = frozenset(),
                  reading_notes: Mapping[str, tuple[str | None, str | None]] | None = None,
-                 package_sources: tuple[str, ...] = ()) -> None:
+                 package_sources: tuple[str, ...] = (), vendored: tuple[tuple[str, str, str], ...] = ()) -> None:
         self.root = root
         self.text_files = text_files
         self.binary_files = binary_files
@@ -602,12 +602,14 @@ class Package:
         # 1.34.0 (text reading model spec 5): the hosts the organisation accepts as package sources (SW-SKL-040); a view
         # reads them from its package
         self.package_sources = tuple(package_sources)
+        # 1.49.0: `(path, text, grammar)` of files in the package's dependency folders, which SW-SKL-004 alone reads
+        self.vendored = tuple(vendored)
 
     @classmethod
     def build(cls, files: Mapping[str, bytes], *, root: str = "", executable_paths: Collection[str] = (),
               markdown_paths: Collection[str] = frozenset(), meter: Meter | None = None,
               on_disk: Collection[str] = frozenset(), source_times: Mapping[str, int] | None = None,
-              package_sources: tuple[str, ...] = ()) -> Package:
+              package_sources: tuple[str, ...] = (), vendored: tuple[tuple[str, str, str], ...] = ()) -> Package:
         """`markdown_paths` (1.13.0, Phase 3 batch 1 spec 10.3) are paths read as Markdown whatever their suffix: a Cursor `.mdc`
         rule, `.cursorrules` and `.windsurfrules` hold instructions but do not end in `.md`, so without this no injection or
         concealment check and no code block would reach them. The default leaves every existing call as it was.
@@ -825,7 +827,7 @@ class Package:
                    kept | frozenset(member_executable), markdown | frozenset(member_markdown), meter=meter,
                    caches=tuple(caches), containers_found=tuple(found), member_units=units, file_count=count,
                    notices=tuple(notices), second_readings=readings, held_binary=held, reading_notes=notes,
-                   package_sources=tuple(package_sources))
+                   package_sources=tuple(package_sources), vendored=tuple(vendored))
 
     def instructions(self) -> tuple[TextFile, ...]:
         return tuple(f for f in self.text_files if f.path.lower().endswith(".md") or f.path in self.markdown_paths)

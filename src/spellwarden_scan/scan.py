@@ -28,7 +28,7 @@ from spellwarden_scan.normalise import CANDIDATE_STEPS, EVIDENCE_PREFIX, STEPS
 from spellwarden_scan.normalise import RULES as NORMALISED_RULES
 from spellwarden_scan.orgrules import BudgetMeter, OrgRuleBudget, is_org_rule
 from spellwarden_scan.package import DAMAGED_CAUSE, SEPARATOR, MemberUnit, Package, View
-from spellwarden_scan.rules import Rule, RuleSet, context
+from spellwarden_scan.rules import Rule, RuleSet, context, loaders
 from spellwarden_scan.osv import OsvRecord, affects, affects_every_version
 from spellwarden_scan.osv import normalise as osv_normalise
 from spellwarden_scan.osv import unusable as osv_unusable
@@ -313,7 +313,8 @@ def scan_skill_package(files: Mapping[str, bytes], rules: RuleSet, *, root: str 
                        deadline: Deadline | None = None, reviewed: bool = True,
                        on_disk: Collection[str] = frozenset(), unlisted: Collection[str] = frozenset(),
                        source_times: Mapping[str, int] | None = None,
-                       package_sources: Sequence[str] = ()) -> SkillScanResult:
+                       package_sources: Sequence[str] = (),
+                       vendored: Mapping[str, bytes] | None = None) -> SkillScanResult:
     """`kind` is `"skill"` (the default) or `"instructions"`; any other value is a `ValueError`. With `"instructions"`
     the package is an instruction file such as AGENTS.md, so SW-SKL-015 and SW-SKL-031 (`INSTRUCTION_SKIPPED_RULES`)
     are not run and every other skill rule is. `org_rule_budget` bounds the time org rules may take (Phase C spec 5.2.2);
@@ -352,7 +353,9 @@ def scan_skill_package(files: Mapping[str, bytes], rules: RuleSet, *, root: str 
     `package_sources` (1.34.0, text reading model spec 5) are the entries `https://host` or `https://host/path-prefix` the
     caller's organisation accepts as package sources: SW-SKL-040 does not report a source at an accepted host and the
     result's notices carry `package_sources_accepted` with each host's count; an entry that is not of that form is a
-    `ValueError`. The build
+    `ValueError`. `vendored` (1.49.0) are scripts of the skill's dependency folders (`node_modules`, `.venv`), by path: SW-SKL-004
+    reads them for a payload that is decoded and run, no other rule reads them, and they enter no hash and no count; the default
+    reads none. The build
     raises `package.ContentLimit` (a `TextLimit`) for a container or bytecode cache it does not read. A finding inside a
     container comes back with `Location.path` the container, `line` None, `member` and `member_line` set, and never a
     reviewed mark; no path, evidence or exception text holds the internal separator."""
@@ -375,7 +378,10 @@ def scan_skill_package(files: Mapping[str, bytes], rules: RuleSet, *, root: str 
     try:
         package = Package.build(files, root=root, executable_paths=executable_paths, markdown_paths=markdown_paths,
                                 meter=time_meter, on_disk=on_disk, source_times=source_times,
-                                package_sources=tuple(package_sources))
+                                package_sources=tuple(package_sources),
+                                vendored=tuple((path, content.decode("utf-8", "replace"), grammar)
+                                               for path, content in sorted((vendored or {}).items())
+                                               if (grammar := loaders.grammar_of(path)) is not None))
     except (TimeLimit, ParserUnavailable) as exc:
         raise _outer_limit(exc, {}) from None
     meter = BudgetMeter(org_rule_budget)

@@ -44,7 +44,7 @@ from spellwarden_scan.containers import document_name, package_over
 from spellwarden_scan.model import ConfigDocument
 from spellwarden_scan.relpath import UnsafePath, contain
 
-from spellwarden_cli import advisories, clients, details, instruction_files, userdocs
+from spellwarden_cli import advisories, clients, dependency_folders, details, instruction_files, userdocs
 from spellwarden_cli.discover import _DOCUMENT_MESSAGES, Discovery, InstructionFile, Item, SkillPackage
 from spellwarden_cli.files import FILE_MAX, SKIP_DIRS, source_times, tracked_paths, work_tree_top
 from spellwarden_cli.report import LockState, Notice, Report, ReportFinding
@@ -145,6 +145,7 @@ class _Home:
         self.facts: dict[str, dict] = {}
         self.notices: list[Notice] = []
         self.errors: list[Notice] = []
+        self.vendored = dependency_folders.Budget()
         self.done: dict[str, list[str]] = {}  # each real path read -> the item paths it gave
         self.current: list[str] | None = None
         self.roots: dict[str, set[str]] = {client: set() for client in clients.CLIENTS}
@@ -833,9 +834,14 @@ class _Home:
         on_disk = (frozenset(files) | frozenset(caches)) - shipped
         # owner decision D42: the time on disk of the source of each on-disk cache, the time CPython compares
         times = source_times([path for path in on_disk if path.lower().endswith(".pyc")], [*files, *caches], walked.__getitem__)
+        # 1.49.0: the dependency folders the walk above does not enter, read for hidden payloads only
+        vendored = dependency_folders.read(real, shown, self.vendored, root=self.home, user=True)
+        self.notices.extend(vendored.notices)
+        self.errors.extend(vendored.errors)
         self.skills[shown] = SkillPackage(shown, posixpath.basename(shown), files,
                                           frozenset(path for path, _, executable in members if executable), plugin,
                                           caches=caches, on_disk=on_disk, source_times=times, left_out=tuple(left_out),
+                                          vendored=vendored.files,
                                           work_tree=self.work_tree(real))
         self.item("skill", shown, posixpath.basename(shown), client, plugin=plugin, on_disk=len(on_disk),
                   unlisted=len(caches))

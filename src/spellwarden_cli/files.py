@@ -382,18 +382,18 @@ def list_files(root: str, settings: Settings, *, git: str | None = None, platfor
     repositories: tuple[nested_repositories.Repository, ...] = ()
     if nested:
         linked = _LinkedWorktrees(executable or "", top or root, root, _without_fetch(env)) if worktrees else None
-        repositories = nested_repositories.look(root, nested, settings, lambda path: _selected(path, settings),
+        repositories = nested_repositories.look(root, nested, settings, lambda path: selected(path, settings),
                                                 linked if linked is not None else lambda _place: False,
                                                 nested_repositories.base_of(given))
         notices.extend(nested_repositories.notice(repository) for repository in repositories)
     found = _narrowed(root, prefix, entries, links, large, notices, errors, settings, platform=platform, skipped=skipped)
     walked = [path for path in skipped if path.rpartition("/")[2] == "__pycache__"]  # verification r6 Z5
     listing = cache_listing(root, found.entries, git=git_listed, links=found.links, pycache=walked)
-    refused = tuple(notice for notice in listing.refused if _selected(notice.path, settings))
-    return replace(found, caches=tuple(entry for entry in listing.entries if _selected(entry.path, settings)),
+    refused = tuple(notice for notice in listing.refused if selected(notice.path, settings))
+    return replace(found, caches=tuple(entry for entry in listing.entries if selected(entry.path, settings)),
                    git_listed=git_listed, repositories=repositories, errors=found.errors + refused,
-                   caches_too_large=tuple(path for path in listing.too_large if _selected(path, settings)),
-                   cache_targets={path: target for path, target in listing.targets.items() if _selected(path, settings)},
+                   caches_too_large=tuple(path for path in listing.too_large if selected(path, settings)),
+                   cache_targets={path: target for path, target in listing.targets.items() if selected(path, settings)},
                    installed=() if git_listed else installed_directories(root, os.environ if env is None else env, platform))
 
 
@@ -655,11 +655,11 @@ def _narrowed(root: str, prefix: str | None, entries: list[FileEntry], links: li
               notices: list[Notice], errors: list[Notice], settings: Settings, *, platform: str,
               skipped: list[str] | None = None, index: StagedIndex | None = None) -> FileSet:
     """The `FileSet` of what `include` and `exclude` keep, every path they dropped in `deselected` (both file sets)."""
-    deselected = sorted({*(item.path for item in (*entries, *links) if not _selected(item.path, settings)),
-                         *(path for path in large if not _selected(path, settings))})
-    entries = [e for e in entries if _selected(e.path, settings)]
-    links = [link for link in links if _selected(link.path, settings)]
-    large = [path for path in large if _selected(path, settings)]
+    deselected = sorted({*(item.path for item in (*entries, *links) if not selected(item.path, settings)),
+                         *(path for path in large if not selected(path, settings))})
+    entries = [e for e in entries if selected(e.path, settings)]
+    links = [link for link in links if selected(link.path, settings)]
+    large = [path for path in large if selected(path, settings)]
     if platform == "win32" and any(not entry.tracked for entry in entries):
         notices.append(Notice("exec_bits_unknown", "", "Windows records no executable bit; untracked files were "
                                                        "judged not executable"))
@@ -668,7 +668,8 @@ def _narrowed(root: str, prefix: str | None, entries: list[FileEntry], links: li
                    tuple(sorted(large)), index, documents=frozenset(entry.path for entry in entries if entry.document))
 
 
-def _selected(path: str, settings: Settings) -> bool:
+def selected(path: str, settings: Settings) -> bool:
+    """Whether `include` and `exclude` keep the file `path`."""
     if settings.include and not any(glob_match(path, pattern) for pattern in settings.include):
         return False
     return not any(glob_match(path, pattern) for pattern in settings.exclude)
@@ -1225,7 +1226,7 @@ class StagedIndex:
         found = _narrowed(self.root, self.prefix, entries, links, large, notices, errors, settings, platform=sys.platform,
                           index=self)
         caches, targets = self._linked_caches(found)
-        caches = tuple(entry for entry in caches if _selected(entry.path, settings))
+        caches = tuple(entry for entry in caches if selected(entry.path, settings))
         return replace(found, caches=caches, cache_targets={e.path: targets[e.path] for e in caches}) \
             if caches else found
 

@@ -9,7 +9,7 @@ import subprocess
 from pathlib import Path
 
 import pytest
-from conftest import as_of_1_48_0, clean_md, make_package
+from conftest import as_of_1_49_0, clean_md, make_package
 
 from spellwarden_scan import RuleSet, scan_skill_package
 
@@ -25,7 +25,7 @@ SAME_AS_1_37_0 = ("src/spellwarden_scan/rules/skill.py", "src/spellwarden_scan/s
 def test_the_file_is_1_37_0s(path):
     try:
         old = subprocess.run(["git", "show", f"v1.37.0:{path}"], capture_output=True, check=True, cwd=ROOT).stdout
-        old = as_of_1_48_0(path, old.decode("utf-8")).encode("utf-8")  # 1.39.0 to 1.48.0: what changed since 1.37.0
+        old = as_of_1_49_0(path, old.decode("utf-8")).encode("utf-8")  # 1.39.0 to 1.49.0: what changed since 1.37.0
     except (OSError, subprocess.CalledProcessError):
         pytest.skip("the v1.37.0 tag is not in this checkout")
     assert (ROOT / path).read_bytes().replace(b"\r\n", b"\n") == old.replace(b"\r\n", b"\n")

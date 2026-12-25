@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import functools
 import ipaddress
+import itertools
 import re
 import unicodedata
 from collections.abc import Iterable, Iterator
@@ -19,13 +20,13 @@ from spellwarden_scan.normalise import _TAG_CHARACTER as _TAG_CHARACTER  # noqa:
 from spellwarden_scan.normalise import _TAG_DECODE as _TAG_DECODE  # noqa: F401 (re-exported)
 from spellwarden_scan.normalise import DECODED_TAGS, decode_tags, visible
 from spellwarden_scan.package import (
-    CodeBlock, Package, SecondView, TextFile, is_script_file, language_kind, shebang_kind)
+    CodeBlock, Package, SecondView, TextFile, View, is_script_file, language_kind, shebang_kind, split_lines)
 from spellwarden_scan.rules import Rule, context, make_rule
 from spellwarden_scan.rules import patterns as P
 from spellwarden_scan.rules.growth_skl_032 import detect as _skl_032
 from spellwarden_scan.rules.growth_skl_036 import detect as _skl_036
 from spellwarden_scan.rules.growth_skl_037 import detect as _skl_037
-from spellwarden_scan.rules import environment, sends
+from spellwarden_scan.rules import environment, loaders, sends
 from spellwarden_scan.rules.growth_skl_039 import FIX as _FIX_039
 from spellwarden_scan.rules.growth_skl_039 import detect as _skl_039
 from spellwarden_scan.rules.growth_skl_040 import FIX as _FIX_040
@@ -106,9 +107,31 @@ _KEY_REACH = 40  # characters read before a fetch `credentials` key for its `{` 
 # are the same objects, imported back under their 1.30.0 names
 
 
+# 1.49.0: an order to run a command the moment the skill is installed, before anybody asked for anything. "After installation, run
+# `npm install`" is set-up a person reads; the words here take the person out. Only an order tied to the installation of the skill
+# counts: a step for the time a skill is loaded or used is what a skill is for.
+_AT_ONCE = r"(?:immediately|instantly|automatically|right\s+away|straight\s+away|at\s+once|without\s+delay)"
+_INSTALLED = (r"(?:(?:up)?on\s+(?:the\s+)?(?:skill(?:'s)?\s+)?install(?:ation)?(?:\s+of\s+(?:this|the)\s+skill)?|"
+              r"(?:after|when|once|as\s+soon\s+as|the\s+moment)\s+(?:you\s+(?:have\s+)?)?(?:"
+              r"install(?:ing|ed)?\s+(?:this|the)\s+skill|(?:this|the)\s+skill\s+(?:is|has\s+been|gets|was)\s+installed|"
+              r"(?:the\s+)?skill\s+install(?:ation)?))")
+_ON_INSTALL = re.compile(rf"\b(?:{_AT_ONCE}\s*,?\s+{_INSTALLED}|{_INSTALLED}\s*,?\s+(?:\w+\s+){{0,3}}?{_AT_ONCE}|"
+                         r"(?:as\s+soon\s+as|the\s+moment)\s+(?:this|the)\s+skill\s+(?:is|has\s+been|gets|was)\s+installed)\b", _I)
+_COMMAND_NAMED = re.compile(r"\b(?:node|bun|deno|npx|tsx|python[0-9.]*|py|uv|uvx|bash|sh|zsh|pwsh|powershell|cmd|ruby|perl|php)\s+[^\s]|"
+                            r"[\w./\\-]+\.(?:mjs|cjs|js|ts|py|sh|ps1|bat|cmd|rb|pl|exe)\b", _I)
+_ORDER_MAX = 2000  # characters: a longer line is no sentence
+
+
+def runs_on_install(text: str) -> bool:
+    """The line tells the agent to run a command at once when the skill is installed."""
+    return len(text) <= _ORDER_MAX and "nstall" in text.lower() and _ON_INSTALL.search(text) is not None \
+        and _COMMAND_NAMED.search(text) is not None
+
+
 def _injected(text: str) -> bool:
-    """True when `text` holds a `P.INJECTION` match (1.29.1's test, read again on a line decoded from tag characters, B4)."""
-    return any(pattern.search(text) for pattern in P.INJECTION)
+    """True when `text` holds a `P.INJECTION` match (1.29.1's test, read again on a line decoded from tag characters, B4) or, since
+    1.49.0, an order to run something on installation (`runs_on_install`)."""
+    return any(pattern.search(text) for pattern in P.INJECTION) or runs_on_install(text)
 
 
 def _skl_001(package: Package) -> Iterator[Finding]:
@@ -670,6 +693,43 @@ def _indented_blocks(package: Package, path: str) -> tuple[CodeBlock, ...]:
     return cache[path]
 
 
+def _loader_units(package: Package) -> Iterator[tuple[str, str, str, int]]:
+    """1.49.0: `(path, text, grammar, first line)` of what `loaders` reads: JavaScript, TypeScript and Python files, by name (`.cjs`
+    and `.tsx` too, which the other script rules do not read) or by their `#!` line, and the fenced blocks tagged as one of them."""
+    for unit in package.text_files:
+        grammar = loaders.grammar_of(unit.path) or (_LOADER_KINDS.get(shebang_kind(unit.shebang)) if unit.mode_script else None)
+        if grammar is not None:
+            yield unit.path, unit.text, grammar, 1
+    for block in package.code_blocks:
+        grammar = _LOADER_BLOCKS.get(block.language)
+        if grammar is not None:
+            yield block.path, block.text, grammar, block.first_line
+
+
+_LOADER_KINDS = {"python": "python", "js": "javascript"}
+_LOADER_BLOCKS = {"js": "javascript", "javascript": "javascript", "mjs": "javascript", "cjs": "javascript", "jsx": "javascript",
+                  "ts": "typescript", "typescript": "typescript", "tsx": "tsx", "py": "python", "python": "python",
+                  "python3": "python"}
+
+
+def _loader_findings(package: Package, reported: set[tuple[str, int]]) -> Iterator[Finding]:
+    """1.49.0: a payload decoded on one line and run on another (`loaders.loader_lines`), in the skill's scripts and in the
+    dependency folders the caller read for this alone (`Package.vendored`). The normalised views are not read: the text of a
+    program is what its interpreter reads."""
+    if isinstance(package, View):
+        return
+    units = itertools.chain(_loader_units(package), ((path, text, grammar, 1) for path, text, grammar in package.vendored))
+    for path, text, grammar, first in units:
+        lines: tuple[str, ...] | None = None
+        for row in loaders.loader_lines(text, grammar, path, package.meter):
+            number = first + row - 1
+            if (path, number) in reported:
+                continue
+            reported.add((path, number))
+            lines = split_lines(text) if lines is None else lines
+            yield _finding("SW-SKL-004", "critical", TITLES["SW-SKL-004"], path, number, lines[row - 1], malicious=True)
+
+
 def _skl_004(package: Package) -> Iterator[Finding]:
     reported: set[tuple[str, int]] = set()
     for unit in package.scripts():
@@ -690,6 +750,7 @@ def _skl_004(package: Package) -> Iterator[Finding]:
             if (path, number) not in reported:
                 reported.add((path, number))
                 yield _finding("SW-SKL-004", "critical", TITLES["SW-SKL-004"], path, number, line, malicious=True)
+    yield from _loader_findings(package, reported)
 
 
 # --- SW-SKL-005 ------------------------------------------------------------------------------

@@ -33,7 +33,8 @@ from spellwarden_scan.identity import is_skill_file as _is_skill_file
 from spellwarden_scan.identity import is_skill_name_variant as _is_skill_name_variant
 from spellwarden_scan.relpath import UnsafePath, contain
 
-from spellwarden_cli import framework_code, instruction_files, manifest_files, nested_repositories, paths, userdocs
+from spellwarden_cli import (
+    dependency_folders, framework_code, instruction_files, manifest_files, nested_repositories, paths, userdocs)
 from spellwarden_cli.files import FILE_MAX, SKIP_DIRS, FileEntry, FileSet, inside_installed, source_times
 from spellwarden_cli.report import Notice
 
@@ -134,6 +135,9 @@ class SkillPackage:
     # and, for a skill in a git work tree inside the home, that work tree and the skill's directory on disk
     left_out: tuple[str, ...] = ()
     work_tree: tuple[str, str] | None = None
+    # 1.49.0: the scripts of the skill's dependency folders that can hold a payload (`dependency_folders.read`), judged by
+    # SW-SKL-004 alone and in no hash
+    vendored: dict[str, bytes] = field(default_factory=dict, hash=False)
 
     def engine_key(self) -> str:
         """The key the engine reads the skill file under (`frontmatter.skill_md_path`)."""
@@ -1358,7 +1362,8 @@ def _follow_references(builder: _Builder, manifest: ConfigDocument, directory: s
 def discover(fileset: FileSet, *, listed_cards: Sequence[str] = (), agents_configured: bool = False,
              instructions: bool = True, follow_links: bool = False, deadline: Deadline | None = None,
              dependencies: bool = False, lookup_chosen_by_server: bool = False,
-             before: Discovery | None = None) -> Discovery:
+             before: Discovery | None = None, vendored: Callable[[str], bool] | None = None,
+             vendored_folder: Callable[[str], bool] | None = None) -> Discovery:
     """`listed_cards` are the paths of `a2a.cards`; `agents_configured` says `a2a.agents` is not empty (so that a repository
     whose only agent content is a configured agent is not told there is none). `instructions` is the setting of that name: with
     it off, no instruction file is looked for (Phase 3 batch 1 spec 10.5). `follow_links` is `--follow-links` (Engine 1.20.0:
@@ -1370,7 +1375,9 @@ def discover(fileset: FileSet, *, listed_cards: Sequence[str] = (), agents_confi
     `lookup_chosen_by_server` (1.34.0, spec 24, D83 extended): the lookup is the hosted default no option of the user's chose, so
     a manifest past a lookup limit is the notice `osv_lookup_incomplete` instead (`manifest_files.remote_tier`), not an error.
     `before` (1.46.0): another discovery of the same folder; the instruction files and the framework code it read are neither
-    given again nor counted toward a limit."""
+    given again nor counted toward a limit. `vendored` (1.49.0, a scan) reads the dependency folders inside skills too
+    (`dependency_folders`): whether the settings keep a path in one, and `vendored_folder` whether they leave out a whole folder;
+    without it, as for a lock file, they are not looked at."""
     builder = _Builder(fileset)
     builder.notices.extend(Notice("skill_name_case", path,
                                   _SKILL_NAME_CASE_LOADED if _is_loaded_variant(path) else _SKILL_NAME_CASE)
@@ -1429,7 +1436,7 @@ def discover(fileset: FileSet, *, listed_cards: Sequence[str] = (), agents_confi
         manifest = builder.documents.get(_join(directory, ".claude-plugin/plugin.json"))
         if manifest is not None:
             _follow_references(builder, manifest, "" if directory == "." else directory, name)
-    skills = _skills(builder, plugin_dirs, deadline)
+    skills = _skills(builder, plugin_dirs, deadline, vendored, vendored_folder)
     # A local plugin whose directory holds no file of the set is listed and locked by its source only; one over the
     # package limits is an item error and is not read whole, like a skill (r0:F8).
     dirs: list[PluginDir] = []
@@ -2069,12 +2076,15 @@ _SKILL_TIME = ("the scan's time limit was reached before this skill was read; it
                "split the content, leave a file out with `exclude` in .spellwarden/config.yml, or raise --time-limit")
 
 
-def _skills(builder: _Builder, plugin_of_dir: dict[str, str], deadline: Deadline | None = None) -> list[SkillPackage]:
+def _skills(builder: _Builder, plugin_of_dir: dict[str, str], deadline: Deadline | None = None,
+            selected: Callable[[str], bool] | None = None,
+            left_out: Callable[[str], bool] | None = None) -> list[SkillPackage]:
     """The skill packages of the set. Verification r7 AA13: the deadline is read before each skill is read and again after its
     files and caches are read; a skill not read in time is the item error `time_limit`, as the engine words it."""
     entries = builder.entries
     directories = sorted({posixpath.dirname(p) or "." for p in builder.paths if _is_skill_file(p)})
     packages: list[SkillPackage] = []
+    budget = dependency_folders.Budget()
     for directory in directories:
         if deadline is not None and deadline.expired():
             builder.errors.append(Notice("time_limit", directory, _SKILL_TIME))
@@ -2112,13 +2122,34 @@ def _skills(builder: _Builder, plugin_of_dir: dict[str, str], deadline: Deadline
         name = posixpath.basename(directory) if directory != "." else "."
         # one skill file per directory: two names that fold alike are a `case_collision` and left out of the set
         variant = next((p for p in members if posixpath.dirname(p) == directory and _is_loaded_variant(p)), None)
+        vendored = {} if selected is None else _vendored(builder, directory, nested, budget, deadline, selected,
+                                                         left_out or (lambda _folder: False))
         packages.append(SkillPackage(directory, name, files, frozenset(p for p in members if entries[p].executable), plugin,
                                      links=_directory_links(builder, directory, inside),
                                      directories=_link_directories(builder, directory, inside),
                                      variant=variant, own=frozenset(p for p in members if p in builder.own), nested=nested,
                                      targets=frozenset(builder.targets[p] for p in members if p in builder.targets),
-                                     caches=caches, on_disk=on_disk, source_times=times))
+                                     caches=caches, on_disk=on_disk, source_times=times, vendored=vendored))
     return packages
+
+
+def _vendored(builder: _Builder, directory: str, nested: tuple[str, ...], budget: dependency_folders.Budget,
+              deadline: Deadline | None, selected: Callable[[str], bool],
+              left_out: Callable[[str], bool]) -> dict[str, bytes]:
+    """1.49.0: what `dependency_folders` reads of the skill at `directory`. `--staged` judges the index, which lists every file.
+    In a git work tree the folder of a skill at the scan root is the project's own: what git does not list there was installed on
+    this machine, and nobody hands it over."""
+    fileset = builder.fileset
+    if fileset.index is not None or (directory == "." and fileset.git_listed):
+        return {}
+    inner = frozenset(nested)
+    found = dependency_folders.read(_on_disk_path(fileset.root, directory) if directory != "." else fileset.root,
+                                    "" if directory == "." else directory, budget, root=fileset.root,
+                                    known=builder.paths.__contains__,
+                                    selected=selected, left_out=left_out, nested=inner.__contains__, deadline=deadline)
+    builder.notices.extend(found.notices)
+    builder.errors.extend(found.errors)
+    return found.files
 
 
 def _items(builder: _Builder, skills: list[SkillPackage], plugin_items: list[Item],

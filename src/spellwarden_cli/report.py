@@ -117,6 +117,8 @@ NOTICE_CODES = ("no_agent_content", "git_unavailable", "exec_bits_unknown", "sym
                 "archive_not_read", "attestation_not_available", "attestations_not_saved",
                 # 1.46.0: a submodule, a nested repository or a linked worktree the scan did not enter
                 "nested_repository",
+                # 1.49.0: a skill's `node_modules`, `.venv` or `venv`, read for hidden payloads only
+                "dependency_folder",
                 # 1.47.0: a probed server judged only in part, because the time for it was over (`probing.judging_notices`)
                 "probe_not_judged",
                 # 1.47.0: the delegation policy: the run does not know its repository, the file `a2a.policy` names is not there or

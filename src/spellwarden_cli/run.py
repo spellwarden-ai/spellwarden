@@ -28,7 +28,7 @@ from spellwarden_scan.rules.a2a import DELEGATION_RULE_IDS
 from spellwarden_scan.rules.textparse import ParserUnavailable
 
 from spellwarden_cli import agents as agents_module
-from spellwarden_cli import advisories, delegation, dependencies, details, discover, files
+from spellwarden_cli import advisories, delegation, dependencies, details, discover, files, nested_repositories
 from spellwarden_cli.ci import ORG_RE
 from spellwarden_cli.discover import Discovery, SkillPackage
 from spellwarden_cli.report import LockState, Notice, ProbeReport, Report, ReportFinding, SkillLint, mark_in_tests
@@ -243,7 +243,9 @@ def scan(options: ScanOptions) -> Report:
     found = discover.discover(fileset, listed_cards=a2a.cards, agents_configured=bool(a2a.agents or added),
                               instructions=options.settings.instructions, follow_links=options.follow_links, deadline=deadline,
                               dependencies=dependencies.active(options, hosted=hosted_lookup),
-                              lookup_chosen_by_server=dependencies.choice(options, hosted_lookup) == "hosted")
+                              lookup_chosen_by_server=dependencies.choice(options, hosted_lookup) == "hosted",
+                              vendored=lambda path: files.selected(path, options.settings),
+                              vendored_folder=lambda path: nested_repositories.left_out(path, options.settings))
     notices: list[Notice] = [*fileset.notices, *found.notices, *early, *policy_notices]
     errors: list[Notice] = [*fileset.errors, *found.errors, *policy_errors]
     options.log(f"{len(fileset.entries)} files listed, {len(found.items)} items discovered")
@@ -514,7 +516,7 @@ def engine_findings(found: Discovery, rules: RuleSet, notices: list[Notice], err
                                         executable_paths=skill.engine_executable(), nested_roots=skill.nested,
                                         markdown_paths=skill.markdown, reviewed=reviewed, on_disk=skill.on_disk,
                                         package_sources=package_sources,
-                                        unlisted=frozenset(skill.caches),
+                                        unlisted=frozenset(skill.caches), vendored=skill.vendored,
                                         source_times=skill.source_times,
                                         **({"org_rule_budget": org_budget()} if org_budget is not None else {}),
                                         **({"deadline": deadline} if deadline is not None else {}))
