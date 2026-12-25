@@ -243,6 +243,41 @@
   "hosted": "error"
  },
  {
+  "input": "https:/\t/a.example\\@b.example/mcp",
+  "output": null,
+  "hosted": "error"
+ },
+ {
+  "input": "ht\ttps://a.example\\@b.example/mcp",
+  "output": null,
+  "hosted": "error"
+ },
+ {
+  "input": "\u0001https://a.example\\@b.example/mcp",
+  "output": null,
+  "hosted": "error"
+ },
+ {
+  "input": "https:\n//a.example\\@b.example/mcp",
+  "output": null,
+  "hosted": "error"
+ },
+ {
+  "input": "https:/\r/a.example\\@b.example/mcp",
+  "output": null,
+  "hosted": "error"
+ },
+ {
+  "input": " \t\u001fhttps:\\\\a.example/mcp",
+  "output": null,
+  "hosted": "error"
+ },
+ {
+  "input": "https://a.example\t\\@b.example/mcp",
+  "output": null,
+  "hosted": "error"
+ },
+ {
   "input": "https://a.example/b\\c",
   "output": "https://a.example/b\\c"
  },
@@ -261,5 +296,24 @@
  {
   "input": "https://a.example/x#\\y",
   "output": "https://a.example/x"
+ },
+ {
+  "input": "https://a.example/\t\\b",
+  "output": null,
+  "hosted": "https://a.example/\\b"
+ },
+ {
+  "input": "https://a.example\n/b\\c",
+  "output": null,
+  "hosted": "https://a.example/b\\c"
+ },
+ {
+  "input": "\u0001https://a.example/b\\c",
+  "output": null,
+  "hosted": "https://a.example/b\\c"
+ },
+ {
+  "input": "\thttps://a.example/b\\c\r\n",
+  "output": "https://a.example/b\\c"
  }
 ]

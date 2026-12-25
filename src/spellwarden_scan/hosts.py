@@ -15,14 +15,23 @@ import struct
 # What stands before the path, query or fragment: a scheme with the slashes and backslashes after it, however many, and the host
 # with its userinfo and port. Without a scheme two of them start a host, and a single slash starts a path.
 _BEFORE_PATH = re.compile(r"(?:[A-Za-z][A-Za-z0-9+.-]*:[/\\]*|[/\\]{2,})?[^/?#]*")
+_BEFORE_ADDRESS = "".join(map(chr, range(0x21)))  # what URL parsers drop in front of an address
+_DROPPED_INSIDE = str.maketrans("", "", "\t\r\n")
+
+
+def as_parsed(address: str) -> str:
+    """`address` without what URL parsers (`urlsplit` and web clients) drop before they read it: control characters and spaces
+    in front, and every tab and line break. A check of an address must see the text its reader sees. What web clients also drop
+    at the end stays: no answer about the host depends on it."""
+    return address.lstrip(_BEFORE_ADDRESS).translate(_DROPPED_INSIDE)
 
 
 def names_two_hosts(address: str) -> bool:
     """True for a backslash before the path, query or fragment of an address. Web clients read it as a slash, so the host ends
     there for them and not for other readers: `https://a.example\\@b.example/` is a.example for the first and b.example for the
-    others. Such an address names no one host, so it has no identity and no record keeps it. A backslash in the path, the query or
-    the fragment changes nothing."""
-    return "\\" in _BEFORE_PATH.match(address.strip()).group()
+    others. Such an address names no one host, so it has no identity, no record keeps it and the probe does not ask it. It is
+    judged as parsers read it (`as_parsed`). A backslash in the path, the query or the fragment changes nothing."""
+    return "\\" in _BEFORE_PATH.match(as_parsed(address.strip())).group()
 
 
 def is_plain_ipv6(host: str) -> bool:

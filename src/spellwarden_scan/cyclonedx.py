@@ -16,7 +16,7 @@ from collections.abc import Iterable, Mapping, Sequence
 
 from spellwarden_scan.agentconfig import url_parts
 from spellwarden_scan.evidence import mask_credentials
-from spellwarden_scan.hosts import is_plain_ipv6
+from spellwarden_scan.hosts import is_plain_ipv6, names_two_hosts
 from spellwarden_scan.text import utf8
 
 SPEC_VERSION = "1.7"
@@ -134,7 +134,8 @@ def reduce_url(text: object, *, masking: str = "full") -> str | None:
     lower-cased (the rule of `identity._reduce_source`), a credential in a path segment masked, and (1.16.2) every character an
     IRI reference does not allow in the host or the path percent-encoded, so the result is a valid `iri-reference` (CycloneDX
     `externalReferences[].url`, `services[].endpoints[]`). None for anything that is not an absolute URL, that holds an ASCII
-    control character or whitespace, or whose bracketed host is no IPv6 address. Idempotent. Used for every
+    control character or whitespace, whose bracketed host is no IPv6 address or (1.48.0) that names two hosts
+    (`hosts.names_two_hosts`). Idempotent. Used for every
     endpoint and every source URL an export writes. Never raises for any `text`.
 
     `masking` (1.16.2): `full`, the default, masks each path segment as evidence is masked (`mask_credentials`) and a
@@ -145,7 +146,7 @@ def reduce_url(text: object, *, masking: str = "full") -> str | None:
         raise ValueError(f"masking is one of {', '.join(_MASKINGS)}")
     if not isinstance(text, str) or any(ord(char) < 0x21 or ord(char) == 0x7F for char in text):
         return None
-    parts = url_parts(text)
+    parts = None if names_two_hosts(text) else url_parts(text)
     if parts is None:
         return None
     if ":" in parts.host:  # it came bracketed: an IPv6 address needs no escape; anything else (a zone, IPvFuture) is no host

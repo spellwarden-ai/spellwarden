@@ -718,7 +718,8 @@ def test_an_older_card_is_matched_by_its_own_address_and_the_additional_ones():
 
 
 @pytest.mark.parametrize("url", ["https://elsewhere.example.com\\@billing.example.com/a2a/v1", "https://billing.example.com\\x/a2a/v1",
-                                 "https:/elsewhere.example.com\\@billing.example.com/a2a/v1", "https:\\\\billing.example.com/a2a/v1"])
+                                 "https:/elsewhere.example.com\\@billing.example.com/a2a/v1", "https:\\\\billing.example.com/a2a/v1",
+                                 "https:/\t/elsewhere.example.com\\@billing.example.com/a2a/v1", "ht\ntps://billing.example.com\\x/a2a/v1"])
 def test_a_card_whose_address_names_no_one_host_belongs_to_no_agent_and_is_not_called_outside_the_policy(url):
     """A backslash before the path ends the host for some readers of the address and not for others, so whose card it is cannot be told."""
     policy = policy_of(policy_agent(endpoint=ENDPOINT, skills=["pay"]))

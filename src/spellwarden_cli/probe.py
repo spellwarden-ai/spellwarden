@@ -135,9 +135,9 @@ class _Probe:
 
     def _get(self, url: str, *, stream: bool = False):
         """One GET; None when there is no answer. The server may have written `url` (its `resource_metadata`, an authorisation
-        server): one that is too long or does not parse gives no answer either, and the rest of the probe stands (1.47.0). What a
-        server names must not decide whether what it said is judged."""
-        if net.address_too_long(url):
+        server): one that is too long, names two hosts or does not parse gives no answer either, and the rest of the probe stands (1.47.0).
+        What a server names must not decide whether what it said is judged."""
+        if net.address_problem(url) is not None:
             return None
         if self.requests >= MAX_REQUESTS:
             return None
@@ -150,7 +150,7 @@ class _Probe:
             return None
 
     def run(self) -> ProbeResult:
-        if net.address_too_long(self.endpoint):
+        if net.address_problem(self.endpoint) is not None:
             return ProbeResult(endpoint=self.endpoint, reachable=False, error="fetch_failed")
         if urlsplit(self.endpoint).scheme.lower() != "https":
             return ProbeResult(endpoint=self.endpoint, reachable=False, error="not_https")

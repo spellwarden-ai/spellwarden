@@ -114,6 +114,21 @@
    "identity": null,
    "listed": "https:/a.example\\@agents.example.com/card.json",
    "resolved": "https:/a.example\\@agents.example.com/card.json"
+  },
+  {
+   "identity": null,
+   "listed": "https:/\t/a.example\\@agents.example.com/card.json",
+   "resolved": "https:/\t/a.example\\@agents.example.com/card.json"
+  },
+  {
+   "identity": null,
+   "listed": "ht\ntps://agents.example.com\\b/card.json",
+   "resolved": "ht\ntps://agents.example.com\\b/card.json"
+  },
+  {
+   "identity": null,
+   "listed": "\u0001https://a.example\\@agents.example.com/",
+   "resolved": "\u0001https://a.example\\@agents.example.com/.well-known/agent-card.json"
   }
  ]
 }

@@ -297,7 +297,8 @@ AGENTS_BY_ADDRESS = {
     "https://[2001:db8::1]/.well-known/agent-card.json": ["https://[2001:db8::1]/"],
     f"{_AGENTS}/agents\\billing": [f"{_AGENTS}/agents\\billing"],
     None: ["https://${AGENT_HOST}/", f"{_AGENTS}:99999/", f"{_AGENTS}\\@b.example/", f"{_AGENTS}\\b/card.json",
-           "https:/a.example\\@agents.example.com/card.json"],
+           "https:/a.example\\@agents.example.com/card.json", "https:/\t/a.example\\@agents.example.com/card.json",
+           "ht\ntps://agents.example.com\\b/card.json", "\x01https://a.example\\@agents.example.com/"],
 }
 
 

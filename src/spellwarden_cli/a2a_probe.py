@@ -25,6 +25,7 @@ from spellwarden_scan import (
 )
 from spellwarden_scan.a2a import AgentCardDocument
 from spellwarden_scan.a2a_cardhash import CardParts, card_diff, card_parts
+from spellwarden_scan.hosts import names_two_hosts
 from spellwarden_scan.identity import WELL_KNOWN_CARD, resolved_card_url
 from spellwarden_scan.rules.a2a import http_agent_finding
 
@@ -32,7 +33,7 @@ from spellwarden_cli import jws
 from spellwarden_cli.agents import (KeyFetch, Trust, fetchable_https, key_notices, notice_keys, outcomes_of, reduced,
                                     truncation_notices)
 from spellwarden_cli.net import FetchError, Fetcher, address_too_long
-from spellwarden_cli.probing import _Budget, gated_fetcher
+from spellwarden_cli.probing import SLASHES_ONLY, _Budget, gated_fetcher
 from spellwarden_cli.report import AgentReport, Notice, ReportFinding
 from spellwarden_cli.settings import agent_url_problem
 
@@ -209,8 +210,9 @@ class AgentTask:
         fetch = {"requested_url": reduced(target), "final_url": reduced(final), "http_status": status}
         report = AgentReport(self.item, "remote", form, "failed", fail_reason=reason, fetch=fetch,
                              counts_toward_exit=self.counts_toward_exit, url=self._listed)
-        note = Notice("a2a_fetch_failed", self.item, f"the agent's card could not be fetched ({reason}"
-                      f"{f' {status}' if status is not None else ''}). {FETCH_HINT}")
+        said = (f"the agent's card was not fetched. {SLASHES_ONLY}" if names_two_hosts(target) else
+                f"the agent's card could not be fetched ({reason}{f' {status}' if status is not None else ''}). {FETCH_HINT}")
+        note = Notice("a2a_fetch_failed", self.item, said)
         return AgentCheck(report, [], [note])
 
     def _fetch(self, fetcher: Fetcher, *, baseline: CardParts | None = None, pinned: bool = False,
@@ -219,6 +221,8 @@ class AgentTask:
         spent at a key set is raised too, and the task is skipped, unless `judge_without_keys`: then the card is judged and
         that signature is `key_unavailable` (`budget`)."""
         target, base, form = card_url(self.url)
+        if names_two_hosts(target):  # asked here too, for a caller's own fetcher (`check_agent`)
+            return self._failed(form, "network", target)
         try:
             response = fetcher.get(target, max_bytes=CARD_MAX_BYTES, accept=ACCEPT)
             if response.status in (404, 410) and base is not None:  # a base URL falls back once to the path before A2A 0.3

@@ -49,6 +49,7 @@ from functools import partial
 from typing import BinaryIO, NamedTuple
 from urllib.parse import urljoin, urlsplit
 
+from spellwarden_scan.hosts import as_parsed, names_two_hosts
 from spellwarden_scan.version import __version__
 
 MAX_REDIRECTS = 5
@@ -72,14 +73,8 @@ _ORIGIN_BOUND_PREFIX = "mcp"
 AUTHORITY_MAX = 1024
 HOST_MAX = 253
 TOO_LONG = "address too long"  # the detail of the `fetch_failed` such an address is
-_BEFORE_ADDRESS = "".join(map(chr, range(0x21)))  # what `urlsplit` drops in front of an address
+TWO_HOSTS = "address names two hosts"  # 1.48.0: and of one with a backslash before its path (`hosts.names_two_hosts`)
 _HEAD = re.compile(r"(?:([A-Za-z0-9+.-]+):)?//([^/?#]*)")
-
-
-def as_parsed(url: str) -> str:
-    """`url` without what `urlsplit` drops before it reads an address: control characters and spaces in front, and every tab and
-    line break. The one that measures an address must see the text the one that parses it sees."""
-    return url.lstrip(_BEFORE_ADDRESS).replace("\t", "").replace("\r", "").replace("\n", "")
 
 
 def url_head(url: str) -> tuple[str, str]:
@@ -100,6 +95,14 @@ def address_too_long(url: str) -> bool:
     host = authority.rpartition("@")[2]
     _, bracket, inside = host.partition("[")
     return len(inside.partition("]")[0] if bracket else host.partition(":")[0]) > HOST_MAX
+
+
+def address_problem(url: str) -> str | None:
+    """Why no request is made for `url`, as the detail of its `fetch_failed`: TOO_LONG or, since 1.48.0, TWO_HOSTS. None for any
+    other address. Asked before anything parses the address or looks its host up."""
+    if address_too_long(url):
+        return TOO_LONG
+    return TWO_HOSTS if names_two_hosts(url) else None
 
 
 @dataclass(frozen=True)
@@ -724,9 +727,9 @@ def streamed_response(status: int, headers: dict[str, str], url: str, reading: S
 
 
 def _origin(url: str) -> tuple[str, str, int]:
-    """The origin of `url`; ValueError for one that does not parse or is too long to be parsed."""
-    if address_too_long(url):
-        raise ValueError(TOO_LONG)
+    """The origin of `url`; ValueError for one that does not parse, is too long to be parsed or names two hosts."""
+    if (problem := address_problem(url)) is not None:
+        raise ValueError(problem)
     parts = urlsplit(url)
     return parts.scheme, (parts.hostname or "").lower(), parts.port or 443
 
@@ -792,8 +795,8 @@ class Fetcher:
         requested). `total_seconds` bounds the whole transfer (the watchdog), `idle_seconds` each read; more than `max_bytes`
         is `too_large`. A header sent more than once has its values joined with `, `, as `http.client` joins them. Returns the
         status and headers with an empty body; a status other than 200 streams nothing."""
-        if address_too_long(url):
-            raise FetchError("fetch_failed", TOO_LONG)
+        if (problem := address_problem(url)) is not None:
+            raise FetchError("fetch_failed", problem)
         parts = urlsplit(url)
         if parts.scheme != "https":
             raise FetchError("not_https")
@@ -880,8 +883,8 @@ class Fetcher:
                 return response
             if hop == redirects:
                 raise FetchError("too_many_redirects")
-            if address_too_long(location):  # before `urljoin`, which parses it; `_origin` measures what the join gives
-                raise FetchError("fetch_failed", TOO_LONG)
+            if (problem := address_problem(location)) is not None:  # before `urljoin`, which parses it; `_origin` asks again of the join
+                raise FetchError("fetch_failed", problem)
             try:
                 following = urljoin(current, location)
                 changed = _origin(following) != _origin(current)
@@ -895,8 +898,8 @@ class Fetcher:
     def _one(self, method: str, url: str, body: bytes | None, headers: dict[str, str], max_bytes: int,
              head_only: bool, deadline: float | None = None,
              request_id: int | str | None = None) -> tuple[Response, str | None]:
-        if address_too_long(url):
-            raise FetchError("fetch_failed", TOO_LONG)
+        if (problem := address_problem(url)) is not None:
+            raise FetchError("fetch_failed", problem)
         parts = urlsplit(url)
         if parts.scheme != "https":
             raise FetchError("not_https")
