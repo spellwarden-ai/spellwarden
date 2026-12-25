@@ -50,7 +50,7 @@ _JS_DECODES = re.compile(r"\batob\b|[\"'`](?:base64url|base64|hex)[\"'`]|(?i:inf
 _JS_RUNS = re.compile(r"\beval\b|Function\b|runIn(?:This|New)?Context|compileFunction|\bScript\b|\b_compile\b|\bexecSync\b|"
                       r"\bexecFile|\bspawn|\bexec\b|data:|\bWorker\b")
 _PY_DECODES = re.compile(r"decode|unhexlify|a2b_|fromhex|decompress|\bbytes\b|\bbytearray\b|\bchr\b|marshal")
-_PY_RUNS = re.compile(r"\bexec\b|\beval\b|FunctionType|\bsubprocess\b|\b(?:system|popen)\b")
+_PY_RUNS = re.compile(r"\bexec\b|\beval\b|FunctionType|subprocess|\b(?:system|popen)\b")
 
 _JS_DECODERS = frozenset({"atob", "inflateSync", "inflateRawSync", "gunzipSync", "unzipSync", "brotliDecompressSync",
                           "zstdDecompressSync", "inflate", "inflateRaw", "gunzip", "ungzip", "unzip", "brotliDecompress",
@@ -451,14 +451,23 @@ class _Reading:
             holder, last = _split(name)
         elif not holder:
             return False
-        if holder in _SELVES:
+        if holder in (("self", "cls") if self.python else ("this",)):
             return False
-        if self._decoder(name.split(".")):
-            return True
+        return self._decoder(name.split(".")) or (last == "from" and _split(holder)[1] == "Buffer") or self._runs(name) != ""
+
+    def _runs(self, name: str) -> str:
+        """What the call of this name runs: "code", its first argument; "command", a command line; "program", a program with its
+        arguments in a list; "words", the same as arguments of the call; "address", a module; "worker"; or "" for nothing."""
+        holder, last = _split(name)
         if self.python:
-            return name in _PY_CODE or name in _PY_WHOLE or name in _PY_LISTED
-        return (last == "from" and holder == "Buffer") or self._runner(holder, last) or (
-            holder == "child_process" and last in _JS_WHOLE | _JS_LISTED)
+            return ("code" if name in _PY_CODE or last == "FunctionType" else "command" if name in _PY_WHOLE
+                    else "program" if name in _PY_LISTED else "words" if name == "asyncio.create_subprocess_exec" else "")
+        if last in _JS_RUNNERS or (last == "Script" and holder in ("", "vm")) or (
+                (last == "eval" or last in _JS_FUNCTIONS) and holder in _JS_GLOBALS):
+            return "code"
+        if last in _JS_WHOLE and (last == "execSync" or holder in ("", "child_process")):
+            return "command"
+        return "program" if last in _JS_LISTED else "address" if name == "import" else "worker" if last == "Worker" else ""
 
     def _parameters(self, function: int) -> list[list[Name]]:
         rows = self._rows.get(function)
@@ -1013,44 +1022,31 @@ class _Reading:
         if (call,) in self.state and self.state[(call,)] != _ENCODED:  # `text.then(eval)`, `map(exec, texts)`
             for argument in arguments[:_FEW]:
                 if tree.kind(argument) in _DOTTED or tree.kind(argument) == "identifier":
-                    handed = self._dotted(argument)
-                    if handed in _PY_CODE if self.python else self._runner(*_split(handed)):
+                    if self._runs(self._dotted(argument)) == "code":
                         return True
-        if self.python:
-            if name in _PY_CODE or last == "FunctionType":
-                return any(self._held(argument) >= _PART for argument in code)
-            if name in _PY_WHOLE:
-                return any(self._held(argument) == _DECODED for argument in code)
-            if name in _PY_LISTED:
-                return self._started(arguments)
-            if name == "asyncio.create_subprocess_exec":
-                return self._told(arguments)
-            return False
-        if self._runner(holder, last):
+        runs = self._runs(name)
+        if runs == "code":
             return any(self._held(argument) >= _PART for argument in (arguments if last in _JS_FUNCTIONS else code))
-        if name == "import":  # of a path it is any module; the code itself stands in a `data:` address, or in a `blob:` one
-            return _CODE_ADDRESS.search(tree.data) is not None and any(self._held(argument) >= _PART for argument in code)
-        if last == "Worker" and len(arguments) > 1 and re.search(r"\beval\s*:\s*true", tree.text(arguments[1], 1000)):
-            return self._held(arguments[0]) >= _PART
-        if last in _JS_WHOLE and (last == "execSync" or not holder or holder == "child_process"):
+        if runs == "command":
             return any(self._held(argument) == _DECODED for argument in code)
-        if last in _JS_LISTED:
-            if any(self._held(argument) == _DECODED for argument in code):
-                return True
-            if not arguments or not self._interprets(arguments[0]):
-                return False
-            # a list with no words of its own names a file or a value, and tells the interpreter nothing
-            return any(self._held(argument) == _DECODED and (tree.kind(argument) not in _ARRAYS or self._has_words(argument))
-                       for argument in arguments[1:2]) or any(
-                self._input(argument) for argument in arguments[1:3])
-        return False
-
-    def _runner(self, holder: str, last: str) -> bool:
-        if last in _JS_RUNNERS:
+        if runs == "words":
+            return self._told(arguments)
+        if runs == "address":  # of a path it is any module; the code itself stands in a `data:` address, or in a `blob:` one
+            return _CODE_ADDRESS.search(tree.data) is not None and any(self._held(argument) >= _PART for argument in code)
+        if runs == "worker":
+            return len(arguments) > 1 and re.search(r"\beval\s*:\s*true", tree.text(arguments[1], 1000)) is not None \
+                and self._held(arguments[0]) >= _PART
+        if runs != "program":
+            return False
+        if self.python:
+            return self._started(arguments)
+        if any(self._held(argument) == _DECODED for argument in code):
             return True
-        if last == "Script":
-            return holder in ("", "vm")
-        return (last == "eval" or last in _JS_FUNCTIONS) and holder in _JS_GLOBALS
+        if not arguments or not self._interprets(arguments[0]):
+            return False
+        # a list with no words of its own names a file or a value, and tells the interpreter nothing
+        return any(self._held(argument) == _DECODED and (tree.kind(argument) not in _ARRAYS or self._has_words(argument))
+                   for argument in arguments[1:2]) or any(self._input(argument) for argument in arguments[1:3])
 
     def _input(self, index: int) -> bool:
         """The options of a started interpreter hand it a decoded `input`."""
