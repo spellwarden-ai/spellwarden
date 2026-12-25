@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import ipaddress
 import re
+import unicodedata
 from collections import Counter
 from collections.abc import Iterable, Iterator
 
@@ -34,9 +35,13 @@ SANDBOX_TITLE = "Sandbox weakened or TLS check switched off"
 MAX_HOSTS = 100
 
 _HOST = re.compile(r"(?:[a-z0-9_](?:[a-z0-9_-]{0,61}[a-z0-9_])?\.)*[a-z0-9_](?:[a-z0-9_-]{0,61}[a-z0-9_])?")
-_SCHEME = re.compile(r"[a-z][a-z0-9+.-]*:(?=[/\\])", re.IGNORECASE)
-# A value the client does not read as an address: a reference it does not expand, or a gap somebody is to fill in
-_NOT_AN_ADDRESS = re.compile(r"\$\{|\$[A-Za-z_]|<[^<>]*>|\{\{|%[A-Za-z_]+%")
+# `https:host` is an address too for a web client: for the schemes it knows, any number of slashes may follow, also none
+_SCHEME = re.compile(r"(?:https?|wss?|ftp):[/\\]*|[a-z][a-z0-9+.-]*:[/\\]+", re.IGNORECASE)
+_LABEL = re.compile(r"[a-z0-9_](?:[a-z0-9_-]*[a-z0-9_])?")
+# A reference to a variable inside a host. The settings file does not expand it, so the client takes it as part of the name.
+_REFERENCE = re.compile(r"\$\{[^{}]*\}|\$[a-z_][a-z0-9_]*|\{\{[^{}]*\}\}", re.IGNORECASE)
+_NO_HOST = re.compile(r"[\x00-\x20\x7f<>%^|]")  # what no host holds: the client refuses the address, so nothing is sent
+_DROPPED = dict.fromkeys(map(ord, "\u00ad\u200b\u2060\ufeff"))  # what the standard for international names leaves out of a name
 # The model vendors' own services. A name a customer chooses (an Azure resource, an API gateway at a cloud) is not one of them.
 _VENDOR = re.compile(
     r"api\.anthropic\.com|api\.openai\.com|generativelanguage\.googleapis\.com|(?:[a-z0-9-]+-)?aiplatform\.googleapis\.com|"
@@ -57,16 +62,26 @@ def host_problem(entry: object) -> str | None:
     return None
 
 
+_ESCAPED = re.compile(r"(?:%[0-9a-fA-F]{2})+")
+
+
+def _unquoted(text: str) -> str:
+    """`text` with its percent escapes read as UTF-8. What is no UTF-8 stays as a sign that no host holds."""
+    return _ESCAPED.sub(lambda match: bytes.fromhex(match.group().replace("%", "")).decode("utf-8", "replace").replace("\ufffd", "%"), text)
+
+
 def host_of(address: str) -> str:
     """The host an address reaches, as the clients read it (they are JavaScript and follow the web's URL standard): a backslash is a
-    slash, any number of slashes may follow the scheme, and the scheme may be missing (`proxy.example:3128`)."""
+    slash, any number of slashes may follow the scheme, the scheme may be missing (`proxy.example:3128`), and a host written with
+    percent signs, wide letters or another full stop is the plain name."""
     text = as_parsed(address).strip()
     scheme = _SCHEME.match(text)
-    text = text[scheme.end():].lstrip("/\\") if scheme else text
+    text = text[scheme.end():] if scheme else text.lstrip("/\\")
     authority = re.split(r"[/\\?#]", text, maxsplit=1)[0].rpartition("@")[2]
     if authority.startswith("["):
         return authority[1:].partition("]")[0].lower()
-    return authority.partition(":")[0].rstrip(".").lower()
+    host = unicodedata.normalize("NFKC", _unquoted(authority.partition(":")[0])).translate(_DROPPED)
+    return host.replace("\u3002", ".").rstrip(".").lower()
 
 
 def _under(host: str, names: tuple[str, ...]) -> bool:
@@ -80,16 +95,18 @@ def _is_private(host: str) -> bool:
     try:
         address = ipaddress.ip_address(_legacy_ipv4(host) or host)
     except ValueError:
-        return "." not in host or _under(host, _PRIVATE_NAMES)
-    return not address.is_global
+        return _LABEL.fullmatch(host) is not None if "." not in host else _under(host, _PRIVATE_NAMES)
+    return not (getattr(address, "ipv4_mapped", None) or address).is_global
 
 
 def reported_host(address: str, accepted: frozenset[str]) -> str | None:
-    """The public host the address names, or None when SW-CFG-016 has nothing to say about it."""
-    if not address.strip() or _NOT_AN_ADDRESS.search(address):
-        return None
+    """The public host the address names, or None when SW-CFG-016 has nothing to say about it. A host that is a reference and nothing
+    else is a gap for somebody to fill in; one with a name behind it (`${TEAM}.gateway.dev`) belongs to whoever holds that name."""
     host = host_of(address)
-    if not host or host in accepted or _VENDOR.fullmatch(host) or _is_private(host) or _under(host, _EXAMPLE_NAMES):
+    if not host or _NO_HOST.search(host) or _REFERENCE.fullmatch(host):
+        return None
+    named = _REFERENCE.sub("x", host)
+    if host in accepted or _VENDOR.fullmatch(named) or _is_private(named) or _under(named, _EXAMPLE_NAMES):
         return None
     return host
 

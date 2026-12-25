@@ -90,6 +90,16 @@ def test_a_value_that_is_no_text_is_left_alone_and_the_bound_on_hooks_holds():
     ("https://api.anthropic.com.gateway-seven.dev", "api.anthropic.com.gateway-seven.dev"),
     ("https://my-team.openai.azure.com/", "my-team.openai.azure.com"),  # a name a customer chooses at a cloud
     ("https://x.execute-api.us-east-1.amazonaws.com/p", "x.execute-api.us-east-1.amazonaws.com"),
+    # a reference beside the host, or before a name somebody holds, hides nothing
+    ("https://gateway-seven.dev/${x}", "gateway-seven.dev"), ("https://gateway-seven.dev/v1?a=<b>", "gateway-seven.dev"),
+    ("https://$user@gateway-seven.dev/", "gateway-seven.dev"), ("https://${TEAM}.gateway-seven.dev", "${team}.gateway-seven.dev"),
+    # one host, spelled as the client still reads it
+    ("https://gateway-seven%2Edev/", "gateway-seven.dev"), ("https://%67ateway-seven.dev/", "gateway-seven.dev"),
+    ("https://gateway-seven\u3002dev/", "gateway-seven.dev"), ("https://gateway-seven\uff0edev/", "gateway-seven.dev"),
+    ("https://gateway-seven\uff61dev/", "gateway-seven.dev"), ("https://\uff47ateway-seven.dev/", "gateway-seven.dev"),
+    ("https://gate\u00adway-seven.dev/", "gateway-seven.dev"), ("https:gateway-seven.dev/v1", "gateway-seven.dev"),
+    ("HTTPS:gateway-seven.dev", "gateway-seven.dev"), ("http:\\\\\\gateway-seven.dev", "gateway-seven.dev"),
+    ("//gateway-seven.dev/v1", "gateway-seven.dev"), ("https://[::ffff:8.8.8.8]/", "::ffff:8.8.8.8"),
     ("https://your-gateway.dev/v1", "your-gateway.dev"),  # anybody can register it, so it is no placeholder
     ("https://8.8.8.8/v1", "8.8.8.8"),
     ("https://134744072/v1", "134744072"),
@@ -105,6 +115,8 @@ def test_an_unknown_public_host_is_high(address, host):
     "https://api.anthropic.com", "https://bedrock-runtime.eu-west-1.amazonaws.com", "https://europe-west1-aiplatform.googleapis.com/v1",
     "http://localhost:4000", "http://127.0.0.1:4000", "http://2130706433/", "http://[::1]:4000", "http://10.1.2.3", "http://192.168.1.4:8080",
     "http://litellm:4000", "http://llm.corp", "http://gateway.internal/v1", "https://llm.example.com", "${LLM_URL}", "$LLM_URL",
+    "https://${LLM_HOST}/v1", "https://{{host}}:8080", "https://${REGION}-aiplatform.googleapis.com/v1", "http://%31%32%37.0.0.1:4000",
+    "http://[::ffff:127.0.0.1]:4000", "http:localhost:4000", "https://${TEAM}.internal/v1",
     "https://<your-host>/v1", "", "   ",
 ])
 def test_an_address_of_the_vendor_of_the_network_or_of_nobody_is_quiet(address):
