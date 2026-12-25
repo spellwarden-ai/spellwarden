@@ -31,6 +31,7 @@ DIRECT_SHOWN = "https://cards.example.net/v1/card.json"
 OTHER = "https://other.example.org/"
 PLAIN = "http://plain.example.com/"
 ZONE = "https://[fe80::1%25eth0]/"  # the settings take it, and no identity can be made of it
+TWO_HOSTS = "https://agents.example.com\\b.example.net/"  # as little: a backslash before the path ends the host for some readers only
 TEMPLATE = f"{DASH}/a2a-agents?add=1&url="
 SCHEMA = json.loads((Path(__file__).resolve().parents[2] / "schemas" / "report.schema.json").read_text(encoding="utf-8"))
 MCP = {".mcp.json": mcp({"docs": {"url": "https://mcp.example.com/docs"}})}
@@ -211,9 +212,10 @@ def test_a_plain_http_agent_is_sent_like_the_others(make_repo, run_cli, tmp_path
     assert checks(fake)[0]["agents"][0]["identity"] == agent_identity(PLAIN) != agent_identity(PLAIN.replace("http:", "https:"))
 
 
-def test_an_agent_without_an_identity_cannot_be_judged_and_makes_no_call(make_repo, run_cli, tmp_path, api_double):
+@pytest.mark.parametrize("address", [ZONE, TWO_HOSTS])
+def test_an_agent_without_an_identity_cannot_be_judged_and_makes_no_call(address, make_repo, run_cli, tmp_path, api_double):
     fake, _ = api_double
-    code, report = gated(fake, run_cli, make_repo(tmp_path / "repo", {CONFIG: config(ZONE)}), env_of())
+    code, report = gated(fake, run_cli, make_repo(tmp_path / "repo", {CONFIG: config(address)}), env_of())
     (finding,) = regs(report)
     assert code == 1 and (finding["rule_id"], finding["severity"]) == ("SW-REG-003", "high") and checks(fake) == []
     assert finding["evidence"].endswith(": unresolved") and finding["location"] == {"path": CONFIG, "line": None}

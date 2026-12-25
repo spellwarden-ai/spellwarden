@@ -16,7 +16,7 @@ from spellwarden_scan._unicode import normal_form
 from spellwarden_scan.agentconfig import has_declared_pin, url_parts
 from spellwarden_scan.canonical import canonical_chunks, canonical_sha256
 from spellwarden_scan.guardline import guard_line, hidden_guard
-from spellwarden_scan.hosts import bracketed_host
+from spellwarden_scan.hosts import bracketed_host, names_two_hosts
 from spellwarden_scan.model import PluginSource
 
 # Directories whose content a checkout may hold and a forge archive does not (or the other way round): code a skill may
@@ -293,8 +293,9 @@ _DROPPED_IN_URLS = str.maketrans("", "", "\t\r\n")
 def _normalised(url: object) -> tuple[str, str] | None:
     """`(base, query)`: the rules of the hosted `normalise_url` (scheme and host lower-cased, a default port, userinfo,
     the fragment and trailing slashes dropped, an IPv6 host in brackets and in its canonical text (`hosts.ipv6_text`), the query
-    as given) over `url_parts`. None for a URL the splitter refuses, a port over 65535, a control character, a lone surrogate or
-    a bracketed host that is no plain IPv6 address (`[abc:]`, an address with a zone)."""
+    as given) over `url_parts`. None for a URL the splitter refuses, a port over 65535, a control character, a lone surrogate,
+    a bracketed host that is no plain IPv6 address (`[abc:]`, an address with a zone) or, since 1.48.0, a backslash before the
+    path, which names two hosts (`hosts.names_two_hosts`)."""
     if not isinstance(url, str):
         return None
     text = url.strip()
@@ -304,7 +305,7 @@ def _normalised(url: object) -> tuple[str, str] | None:
         text.encode("utf-8")
     except UnicodeEncodeError:
         return None
-    parts = url_parts(text)
+    parts = None if names_two_hosts(text) else url_parts(text)
     if parts is None:
         return None
     port = None
@@ -324,7 +325,8 @@ def _normalised(url: object) -> tuple[str, str] | None:
 
 def normalise_url(url: str) -> str | None:
     """The hosted `normalise_url` over `url_parts`: the same output for every URL both accept; None where the
-    splitter refuses (a port over 65535, a control character, a tab or newline inside, no scheme or host). The shared
+    splitter refuses (a port over 65535, a control character, a tab or newline inside, no scheme or host) and for a backslash
+    before the path. The shared
     vectors pin both."""
     normalised = _normalised(url)
     if normalised is None:
@@ -367,7 +369,7 @@ def server_identity(url: str) -> str | None:
     """`sha256` hex of the normalised URL with its query sorted (userinfo and fragment are gone). Only the hash
     leaves the runner, so keeping the query's values in the preimage costs no secrecy, and a change of tenant, role or
     key in the query is a different endpoint. None when the URL holds `${` (its identity would differ on every
-    machine) or `normalise_url` is None."""
+    machine) or `normalise_url` is None: what has no identity matches nothing, and a gate reports it."""
     preimage = server_identity_preimage(url)
     return None if preimage is None else hashlib.sha256(preimage.encode("utf-8")).hexdigest()
 
@@ -394,7 +396,7 @@ def agent_identity(url: str) -> str | None:
 
 def request_link_url(url: str) -> str:
     """`scheme://host[:port]/path` for the add dialog's link: userinfo, query and fragment removed, the rest as
-    `normalise_url` gives it. An empty string for a URL the splitter refuses, so no userinfo can leak through it."""
+    `normalise_url` gives it. An empty string for a URL without that form, so no userinfo can leak through it."""
     normalised = _normalised(url)
     return "" if normalised is None else normalised[0]
 

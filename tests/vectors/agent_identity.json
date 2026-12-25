@@ -86,6 +86,11 @@
    "resolved": "https://[2001:db8::1]/.well-known/agent-card.json"
   },
   {
+   "identity": "850c0e1fad0cdbd4a52c7979f3d55bd82e894bb3cf196aa7d42dba3d60aa4007",
+   "listed": "https://agents.example.com/agents\\billing",
+   "resolved": "https://agents.example.com/agents\\billing"
+  },
+  {
    "identity": null,
    "listed": "https://${AGENT_HOST}/",
    "resolved": "https://${AGENT_HOST}/.well-known/agent-card.json"
@@ -94,6 +99,21 @@
    "identity": null,
    "listed": "https://agents.example.com:99999/",
    "resolved": "https://agents.example.com:99999/.well-known/agent-card.json"
+  },
+  {
+   "identity": null,
+   "listed": "https://agents.example.com\\@b.example/",
+   "resolved": "https://agents.example.com\\@b.example/.well-known/agent-card.json"
+  },
+  {
+   "identity": null,
+   "listed": "https://agents.example.com\\b/card.json",
+   "resolved": "https://agents.example.com\\b/card.json"
+  },
+  {
+   "identity": null,
+   "listed": "https:/a.example\\@agents.example.com/card.json",
+   "resolved": "https:/a.example\\@agents.example.com/card.json"
   }
  ]
 }

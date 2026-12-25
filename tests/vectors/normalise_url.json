@@ -196,5 +196,70 @@
   "input": "https://[fe80::1%eth0]/mcp",
   "output": null,
   "hosted": "error"
+ },
+ {
+  "input": "https://a.example\\@b.example/x",
+  "output": null,
+  "hosted": "error"
+ },
+ {
+  "input": "https:\\\\a.example/x",
+  "output": null,
+  "hosted": "error"
+ },
+ {
+  "input": "https:/a.example\\@b.example/x",
+  "output": null,
+  "hosted": "error"
+ },
+ {
+  "input": "https://a.example\\b/x",
+  "output": null,
+  "hosted": "error"
+ },
+ {
+  "input": "https://a.example\\",
+  "output": null,
+  "hosted": "error"
+ },
+ {
+  "input": "https://a.example\\?x=1",
+  "output": null,
+  "hosted": "error"
+ },
+ {
+  "input": "https://a.example:8443\\@b.example/x",
+  "output": null,
+  "hosted": "error"
+ },
+ {
+  "input": "https://[::1]\\@b.example/x",
+  "output": null,
+  "hosted": "error"
+ },
+ {
+  "input": "https://\\a.example/x",
+  "output": null,
+  "hosted": "error"
+ },
+ {
+  "input": "https://a.example/b\\c",
+  "output": "https://a.example/b\\c"
+ },
+ {
+  "input": "https://a.example/\\b",
+  "output": "https://a.example/\\b"
+ },
+ {
+  "input": "https://a.example/x?y=\\z",
+  "output": "https://a.example/x?y=\\z"
+ },
+ {
+  "input": "https://a.example?y=\\z",
+  "output": "https://a.example?y=\\z"
+ },
+ {
+  "input": "https://a.example/x#\\y",
+  "output": "https://a.example/x"
  }
 ]

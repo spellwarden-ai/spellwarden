@@ -189,6 +189,8 @@ def test_each_unidentifiable_case_is_sw_reg_003_with_its_reason_and_no_call(make
     serve(fake)  # no check is scripted: any call fails the test
     servers = {
         "hosted": {"url": "https://${HOST}/mcp"}, "badport": {"url": "https://mcp.example.com:99999/mcp"},
+        "twohosts": {"url": "https://docs.example.com\\@mcp.example.com/mcp"}, "oneslash": {"url": "https:/docs.example.com\\@mcp.example.com/mcp"},
+        "slashes": {"url": "https:\\\\mcp.example.com/mcp"}, "inhost": {"url": "https://mcp.example.com\\x/mcp"},
         "plain": {"url": "http://mcp.example.com/mcp"},
         "loose": {"command": "npx", "args": ["x"]}, "node": {"command": "node", "args": ["server.js"]},
         "override": {"command": "npx", "args": ["-y", "@acme/fs@1.2.3"], "env": {"NODE_OPTIONS": "--require ./x.js"}},
@@ -198,10 +200,25 @@ def test_each_unidentifiable_case_is_sw_reg_003_with_its_reason_and_no_call(make
     code, report, _, err = scan_json(run_cli, repo, env_of())
     assert code == 1, err
     by_name = {f["evidence"].split(": ")[0]: f["evidence"].split(": ", 1)[1] for f in regs(report)}
-    assert by_name == {"hosted": "unresolved", "badport": "unresolved", "plain": "insecure", "loose": "unpinned",
+    assert by_name == {"hosted": "unresolved", "badport": "unresolved", "twohosts": "unresolved", "oneslash": "unresolved",
+                       "slashes": "unresolved", "inhost": "unresolved", "plain": "insecure", "loose": "unpinned",
                        "node": "unknown_launcher", "override": "launch_override", "mirror": "resolver_override"}
     assert all(f["rule_id"] == "SW-REG-003" and f["severity"] == "high" for f in regs(report))
-    assert block(report)["checked"] == 0 and block(report)["unidentified"] == 7 and checks(fake) == []
+    assert block(report)["checked"] == 0 and block(report)["unidentified"] == 11 and checks(fake) == []
+
+
+@pytest.mark.parametrize("before, found", [("https://a.example.com\\@mcp.example.com/mcp", []), ("https://b.example.com\\@mcp.example.com/mcp", ["SW-REG-003"]),
+                                           ("https://mcp.example.com/mcp", ["SW-REG-003"])], ids=["the same address", "another host in front", "the host behind it"])
+def test_a_server_whose_address_names_no_one_host_is_in_scope_unless_the_base_holds_that_very_entry(before, found, make_repo, run_cli,
+                                                                                                    tmp_path, api_double):
+    fake, _ = api_double
+    serve(fake)  # no check is scripted: nothing is sent for it
+    repo = make_repo(tmp_path / "repo", {".mcp.json": mcp({"docs": {"url": before}})})
+    base = git(repo, "rev-parse", "HEAD").strip()
+    commit(repo, {".mcp.json": mcp({"docs": {"url": "https://a.example.com\\@mcp.example.com/mcp"}}) + "\n"})
+    code, report, _, err = scan_json(run_cli, repo, request_env(tmp_path, base))
+    assert [finding["rule_id"] for finding in regs(report)] == found and code == len(found), err
+    assert checks(fake) == [] and block(report)["items"][0]["identity"] is None and block(report)["items"][0]["reason"] == "unresolved"
 
 
 def test_unhashable_skill_from_a_dependency_directory_in_the_git_listing(make_repo, run_cli, tmp_path, api_double):

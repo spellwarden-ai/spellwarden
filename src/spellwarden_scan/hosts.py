@@ -1,4 +1,5 @@
-"""The one check of a bracketed host and the one canonical text of an IPv6 address (engine 1.40.0).
+"""The one check of a bracketed host, the one canonical text of an IPv6 address (engine 1.40.0) and the one check of an address
+whose host readers disagree about (`names_two_hosts`, 1.48.0).
 `agentconfig.url_parts` splits a URL and gives a bracketed host without its brackets, so a host that holds `:` came bracketed.
 What may stand there is a plain IPv6 address; `[abc:]` and an address with a zone (`[::1%25eth0]`) are no host every client
 reads the same way, so they get no identity, no trace address and no agent-card address. The text of an address is written from
@@ -8,7 +9,20 @@ that it gives the same one. Pure: standard library only."""
 from __future__ import annotations
 
 import ipaddress
+import re
 import struct
+
+# What stands before the path, query or fragment: a scheme with the slashes and backslashes after it, however many, and the host
+# with its userinfo and port. Without a scheme two of them start a host, and a single slash starts a path.
+_BEFORE_PATH = re.compile(r"(?:[A-Za-z][A-Za-z0-9+.-]*:[/\\]*|[/\\]{2,})?[^/?#]*")
+
+
+def names_two_hosts(address: str) -> bool:
+    """True for a backslash before the path, query or fragment of an address. Web clients read it as a slash, so the host ends
+    there for them and not for other readers: `https://a.example\\@b.example/` is a.example for the first and b.example for the
+    others. Such an address names no one host, so it has no identity and no record keeps it. A backslash in the path, the query or
+    the fragment changes nothing."""
+    return "\\" in _BEFORE_PATH.match(address.strip()).group()
 
 
 def is_plain_ipv6(host: str) -> bool:

@@ -13,7 +13,7 @@ from typing import NamedTuple
 
 from spellwarden_scan._unicode import normal_form
 from spellwarden_scan.agentconfig import url_parts
-from spellwarden_scan.hosts import is_plain_ipv6
+from spellwarden_scan.hosts import is_plain_ipv6, names_two_hosts
 from spellwarden_scan.identity import server_identity
 from spellwarden_scan.normalise import SHOWS_NOTHING
 from spellwarden_scan.otel.dialects import (
@@ -163,8 +163,6 @@ _EMAIL = re.compile(r"[^@\s]+@(?=[^@\s]+\Z)[^@\s]+\.[^@\s]+")
 _DECIMAL = re.compile(r"-?[0-9]{1,19}")
 _TOKEN_SEGMENT = re.compile(r"(?=[^/]*[A-Za-z])(?=[^/]*[0-9])[^/]{20,}")
 _SCHEME_TEXT = re.compile(r"([A-Za-z][A-Za-z0-9+.-]*:)(///[^?#]*|(?![/\\])[^?#/@]*(?:/[^?#]*)?)")
-# What stands before the path, query or fragment: a scheme, the slashes after it and the host with its userinfo and port.
-_BEFORE_PATH = re.compile(r"(?:[A-Za-z][A-Za-z0-9+.-]*:)?(?:[/\\]{2,})?[^/?#]*")
 _DEFAULT_PORTS = {"https": 443, "http": 80}
 _SPECIAL_SCHEMES = frozenset({"http", "https", "ws", "wss", "ftp"})
 _MAX_TOKENS = 10**9
@@ -207,16 +205,10 @@ def ident(value: object, limit: int) -> str | None:
     return None if text is None else _cut(text, limit)
 
 
-def _two_hosts(text: str) -> bool:
-    """True for a backslash before the path, query or fragment. Web clients read it as a slash, so the host ends there for them
-    and not for other readers: such a text names two hosts, and no field that a reader takes a host from keeps it."""
-    return "\\" in _BEFORE_PATH.match(text.strip()).group()
-
-
 def _host_ident(value: object, limit: int) -> str | None:
-    """`ident`, and None also for a text that names two hosts."""
+    """`ident`, and None also for a text that names two hosts (`names_two_hosts`)."""
     text = _plain_text(value)
-    return None if text is None or _two_hosts(text) else _cut(text, limit)
+    return None if text is None or names_two_hosts(text) else _cut(text, limit)
 
 
 def session_text(value: object, limit: int = 128) -> str | None:
@@ -254,8 +246,8 @@ def kept_url(value: object) -> str | None:
     """`url.full` as kept (spec 4.5, URLs): one `url_parts` parse; scheme and host lower-cased, the host bracketed when
     it holds `:`, the port unless it is the scheme's default, the path without trailing slashes and with every
     segment of 20 or more characters that mixes letters and digits replaced by `***`; no userinfo, query or fragment.
-    None when the splitter refuses the value, the port is over 65535 or the value names two hosts (`_two_hosts`)."""
-    if not isinstance(value, str) or any(ord(char) < 0x20 or ord(char) == 0x7F for char in value) or _two_hosts(value):
+    None when the splitter refuses the value, the port is over 65535 or the value names two hosts (`names_two_hosts`)."""
+    if not isinstance(value, str) or any(ord(char) < 0x20 or ord(char) == 0x7F for char in value) or names_two_hosts(value):
         return None
     parts = url_parts(value.strip())
     if parts is None or (":" in parts.host and not is_plain_ipv6(parts.host)):  # no trace row holds `[abc:]` or a zone
@@ -534,7 +526,7 @@ def _fields(attributes: dict, cc: bool, service: object, span_kind: int | None) 
     full = attributes.get("url.full")
     if isinstance(full, str):
         out["url"] = kept_url(full)
-        out["server_identity"] = None if _two_hosts(full) else server_identity(full)
+        out["server_identity"] = server_identity(full)
     out["skill_name"] = (ident(attributes.get("gen_ai.skill.name"), 128)
                          or (_first(params, ("skill_name",), 128) or _first(attributes, ("skill_name", "skill.name"), 128)
                              if cc else None))
