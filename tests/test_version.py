@@ -1,4 +1,5 @@
-"""The current release is 1.47.0, which checks agent-to-agent calls against a delegation policy, lets the registry gate judge agents, reads
+"""The current release is 1.48.0, which reads agent cards whose requirements are all empty as open (SW-A2A-007) and keeps two more facts of a
+call through Kong (rules version 2026.12.26, 81 rules); 1.47.0 checks agent-to-agent calls against a delegation policy, lets the registry gate judge agents, reads
 the spans of agent-to-agent calls and gives the judging of a probed server a time limit (rules version 2026.12.24, 81 rules); 1.46.0 makes
 SW-MCP-011 read words that are joined to each other (rules version 2026.12.23, 75 rules); 1.45.1 lets other users read the files a run writes, without changing a rule
 (rules version 2026.12.20, unchanged, 75 rules); 1.45.0 adds three attestation formats for CI, `scan --save-attestations` and the notice
@@ -73,9 +74,9 @@ PYPROJECT = Path(__file__).resolve().parents[1] / "pyproject.toml"
 
 
 def test_the_versions():
-    assert __version__ == "1.47.0"
+    assert __version__ == "1.48.0"
     assert tomllib.loads(PYPROJECT.read_text(encoding="utf-8"))["project"]["version"] == __version__
-    assert RULES_VERSION == "2026.12.24"
+    assert RULES_VERSION == "2026.12.26"
     assert len(RuleSet.baseline()) == 81  # 1.37.0 adds SW-ADV-001, 1.47.0 SW-A2A-020 to SW-A2A-024 and SW-REG-004
 
 

@@ -1,5 +1,25 @@
 # Changelog
 
+## 1.48.0 (2026-12-26)
+
+Small corrections after 1.47.0. One rule, SW-A2A-007, reports agent cards it was silent about. The records of `spellwarden otel normalise` say more of a call through Kong and no longer keep an address that does not name one host. The Kong export says how a consumer group gets its members. No rule is added or removed, and Spellwarden still ships 80+ rules; the rules version moves to 2026.12.26. Every finding 1.47.0 gives stays, with its fingerprint and severity, so accepted findings and baselines carry over.
+
+### Added
+
+- A `kong_a2a` record has a new optional field, `a2a_balancer_span_id`: the id of Kong's own span of its request to the agent. An agent that continues the trace reports its span under that one, so a reader can join the agent's report of a call to Kong's exactly: the field equals the `parent_span_id` of the agent's record in the same trace. It is absent when that span is not in the same body, or when the request has more than one. No other field changes its meaning.
+
+### Changed
+
+- **SW-A2A-007 reports a card whose every security requirement is empty.** A2A 1.0 reads an empty requirement (`{}` or `{"schemes": {}}`) as "no sign-in needed", so a card that lists only empty ones, on the card and on its skills, asks callers for nothing. Until now the rule was silent about it; the same holds for `security: [{}]` of an older card. The finding is medium, as before, and names the first empty requirement. A card on which at least one requirement names a scheme is still not reported by this rule, and a loopback card is still left out. The scan of a repository with such a card can fail when `--fail-on` is `medium` or lower, or under a preset that raises the rule.
+- **`spellwarden otel normalise` and `spellwarden_scan.otel` no longer keep a URL with a backslash before its path**, query or fragment. Web clients read a backslash there as a slash and other readers do not, so such a URL does not name one host. The record then has no `url` and no `server_identity`. The same holds for `server_address` (the port, a value of its own, stays) and for `a2a_route` when it names a host; a route that is a path or a pattern stays as it is. `skill_source_uri` already kept no such URI. A backslash in the path changes nothing.
+- The error Kong names on its span of an agent-to-agent call (`kong.a2a.error`, such as `task_not_found`) is the `error_type` of the record when the span has no `error.type`. The `status` of such a record is then `error`, where it was `unset`.
+
+### Fixed
+
+- The README of the Kong export said that membership through a Kong consumer group was not seen to work. It works on Kong Gateway 3.16.0.5 and 3.17.0.0. For a gateway without a database the README now shows the two forms of `consumer_group_consumers` that name the members, and warns of the two forms that stop the gateway: `groups` inside a consumer, and `consumers` inside a group. It also says that Kong's open-source image 3.9.5 refuses the file.
+- When every agent of the policy is open to any caller, the Kong export holds no `acl` plugin and no group, and its file and README no longer speak of them.
+- A section of the organisation's pack that this scanner cannot read has a notice of its own. Until now the notice counted it as an organisation rule and said that the dashboard marks the scan incomplete. For a section that is not so: the scan keeps the status of its exit code. The code of the notice, `org_rules_skipped`, and the exit code are unchanged. The notice comes from the scanner that meets a section newer than itself, so it reads this way from 1.48.0 on.
+
 ## 1.47.0 (2026-12-25)
 
 The scanner now looks at the calls between agents. It checks agent-to-agent (A2A) calls against a delegation policy: which agents your agents may call, who may call each one, which skills may be handed to it, how a caller signs in and how long a chain of calls may grow. In connected mode the private registry can decide which agents a repository may call. `spellwarden otel normalise` reads the spans of agent-to-agent calls. Judging what one probed MCP server sent has a time limit, and a result says when the limit was not enough.

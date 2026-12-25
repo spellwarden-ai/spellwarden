@@ -1,3 +1,3 @@
 """The two versions every result carries (spec 5.11)."""
-__version__ = "1.47.0"
-RULES_VERSION = "2026.12.24"
+__version__ = "1.48.0"
+RULES_VERSION = "2026.12.26"
