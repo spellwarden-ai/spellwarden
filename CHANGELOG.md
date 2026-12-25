@@ -22,6 +22,9 @@ Small corrections after 1.47.0. One rule, SW-A2A-007, reports agent cards it was
 - A section of the organisation's pack that this scanner cannot read has a notice of its own. Until now the notice counted it as an organisation rule and said that the dashboard marks the scan incomplete. That is not so, for a section or for a rule: the scan says nothing about what was left out and keeps the status of its exit code. Both notices now say this. The code of the notices, `org_rules_skipped`, and the exit code are unchanged. The notice comes from the scanner that meets a section newer than itself, so it reads this way from 1.48.0 on.
 - The notice about an organisation rule that needs a newer scanner reads "needs a newer scanner" when the server names no version.
 
+Rule benchmark: no rate got worse than in 1.47.0.
+Rule benchmark: normalisation adds no finding on harmless skills.
+
 ## 1.47.0 (2026-12-25)
 
 The scanner now looks at the calls between agents. It checks agent-to-agent (A2A) calls against a delegation policy: which agents your agents may call, who may call each one, which skills may be handed to it, how a caller signs in and how long a chain of calls may grow. In connected mode the private registry can decide which agents a repository may call. `spellwarden otel normalise` reads the spans of agent-to-agent calls. Judging what one probed MCP server sent has a time limit, and a result says when the limit was not enough.
