@@ -9,9 +9,10 @@ from pathlib import Path
 
 from spellwarden_scan import baseline_pack, build_export
 from spellwarden_scan.exports import agentgateway
+from manual import manual
 
 ROOT = Path(__file__).resolve().parents[1]
-README = (ROOT / "README.md").read_text(encoding="utf-8").replace("\r\n", "\n")
+README = manual()
 CHANGELOG = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8").replace("\r\n", "\n")
 RUNTIME = "## Spellwarden at runtime"
 THREATS = ("An instruction arriving in a tool result or a web page in the middle of a session",

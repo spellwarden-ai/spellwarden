@@ -62,8 +62,10 @@ POLICY_NOT_CHECKED = (*DELEGATION_NOTICES, "a2a_base_settings_unread")
 SIGNATURE_NOT_CHECKED = ("a2a_keys_unavailable", "a2a_signature_unverified")
 CALLER_RULE = "SW-A2A-020"  # its item is `a2a-agent:` and the address without its query (`agents.reduced`)
 README_URL = "https://github.com/spellwarden-ai/spellwarden"
-# O3 spec 6.10: where the README explains why an item cannot be judged. Its connected-mode section has one heading per
+# O3 spec 6.10: where the manual explains why an item cannot be judged. Its page on connected mode (the README up to 1.49.0, which
+# keeps the anchors for the reports written until then) has one heading per
 # reason, "Gate reason: <reason>", whose GitHub anchor is this (tests/test_readme_connected.py reads them back).
+REASONS_PAGE = f"{README_URL}/blob/main/docs/connected-mode.md"
 REASON_ANCHORS = {reason: f"#gate-reason-{reason.replace('_', '-')}" for reason in GATE_REASONS}
 _SEVERITIES = ("critical", "high", "medium", "low")
 _LINK = re.compile(r"https://[A-Za-z0-9._~:/?#@!$&'*+,;=%-]+")
@@ -482,7 +484,7 @@ def _analysis(report: Report, medium: str = "cli") -> list[str]:
 def _not_admitted(report: Report) -> list[str]:
     """The section of O3 spec 6.10 for the items of the registry gate that failed it: `Request admission` for an item the
     registry does not hold (the link is only ever one under the dashboard address, `connected.run_gate`), the reason
-    and the README anchor for an item that cannot be judged."""
+    and the manual's anchor for an item that cannot be judged."""
     registry = (report.connected or {}).get("registry") or {}
     rows = []
     for item in registry.get("items") or ():
@@ -491,7 +493,7 @@ def _not_admitted(report: Report) -> list[str]:
         label = f"{_text(str(item.get('name')))} ({_text(str(item.get('kind')))}, {_code(str(item.get('path')))})"
         reason = item.get("reason")
         if item.get("identity") is None and reason in REASON_ANCHORS:
-            rows.append(f"- {label}: cannot be judged ([{reason}]({README_URL}{REASON_ANCHORS[reason]}))")
+            rows.append(f"- {label}: cannot be judged ([{reason}]({REASONS_PAGE}{REASON_ANCHORS[reason]}))")
         elif item.get("admitted") is False:
             url = item.get("request_url")
             linked = isinstance(url, str) and _LINK.fullmatch(url) is not None

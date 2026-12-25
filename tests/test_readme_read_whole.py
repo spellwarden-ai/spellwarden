@@ -7,9 +7,10 @@ from __future__ import annotations
 from pathlib import Path
 
 from spellwarden_scan.archive import LINK_MAX, REPOSITORY_LIMITS, ArchiveLimits
+from manual import manual
 
 ROOT = Path(__file__).resolve().parents[1]
-README = (ROOT / "README.md").read_text(encoding="utf-8").replace("\r\n", "\n")
+README = manual()
 DEFAULTS = ArchiveLimits()
 
 

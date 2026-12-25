@@ -8,9 +8,10 @@ import re
 from pathlib import Path
 
 from spellwarden_scan import RuleSet
+from manual import manual
 
 ROOT = Path(__file__).resolve().parents[1]
-README = (ROOT / "README.md").read_text(encoding="utf-8").replace("\r\n", "\n")
+README = manual()
 SECTION = README[README.index("In that set the scanner finds:"):README.index("A plugin hosted elsewhere")]
 CONFIG = {rule.id for rule in RuleSet.baseline() if rule.id.startswith("SW-CFG-")}
 # The rules of the rows that judge no MCP server: the hook rules, SW-CFG-008 on Claude Code's settings and SW-CFG-009 on a

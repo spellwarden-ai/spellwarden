@@ -9,6 +9,7 @@ from pathlib import Path
 import pytest
 
 from spellwarden_scan import RuleSet, normalise
+from manual import manual
 
 ROOT = Path(__file__).resolve().parents[1]
 # The README's words for each step (plan Task 10): a shipped step is named in "The rules"; a candidate step left out by the tuning
@@ -55,7 +56,7 @@ def _plain(text: str) -> None:
 
 def test_the_rules_section_names_the_shipped_steps_and_rules():
     """D1: "The rules" has the normalisation paragraph."""
-    paragraph = _flat(_between(_read("README.md"), "Since 1.22.0 the skill rules ", "\n"))
+    paragraph = _flat(_between(manual(), "Since 1.22.0 the skill rules ", "\n"))
     phrases = "; ".join(STEP_PHRASES[step] for step in normalise.STEPS)
     assert f"The steps, in this order: {phrases}." in paragraph
     for rule_id in normalise.RULES:
@@ -70,7 +71,7 @@ def test_the_rules_section_names_the_shipped_steps_and_rules():
 
 
 def test_what_it_does_not_do_names_meaning():
-    text = _read("README.md")
+    text = manual()
     block = _between(text, "It does not:\n", "\n\nThe scanner, its rules")
     assert ("- understand what text means. Rules match patterns; text written another way can pass them. See "
             "[Disguised content](#disguised-content).") in block
@@ -78,7 +79,7 @@ def test_what_it_does_not_do_names_meaning():
 
 def test_the_disguised_content_section_follows_the_benchmark_block_and_says_what_stays_out_of_reach():
     """D1: the section right after the generated block, the out-of-reach list following what ships, the analyzer named."""
-    text = _read("README.md")
+    text = manual()
     assert "<!-- benchmark:end -->\n\n### Disguised content\n" in text
     section = _flat(_between(text, "### Disguised content\n", "## Org rules, packs and exports"))
     for needle in FIXED_OUT_OF_REACH:
@@ -94,7 +95,7 @@ def test_the_disguised_content_section_follows_the_benchmark_block_and_says_what
 
 def test_measured_rates_and_limits_say_what_changed():
     """D1: the paragraph above the benchmark block (spec 6.3.3) and the text read limit in Limits (spec 6.8.1)."""
-    text = _read("README.md")
+    text = manual()
     rates = _flat(_between(text, "## Measured rates\n", "<!-- benchmark:start -->"))
     assert ("Each release also measures disguised versions of the malicious skills (look-alike letters, hidden characters, encoding, "
             "joined strings, padding, markup and a word-list translation), with the rules on the text as written and after "

@@ -1937,8 +1937,8 @@ DISGUISE_RULES_SENTENCE = ("The disguise rules are SW-SKL-002, SW-SKL-004 and SW
 README_DISGUISE_HEAD = "Disguised samples, medium or above, rules on the text as written and after normalisation:"
 README_DISGUISE_RULES = ("SW-SKL-002, SW-SKL-004 and SW-SKL-014 report the disguise itself (a hidden character, a decode-and-run "
                          "line), so a row can be high as written while the other rules no longer see the content: "
-                         "[benchmarks/RESULTS.md](benchmarks/RESULTS.md) shows every row without those three rules, as written "
-                         "and normalised.")
+                         "[benchmarks/RESULTS.md](../benchmarks/RESULTS.md) shows every row without those three rules, as "
+                         "written and normalised.")
 
 
 def harmless_sentence(entry: dict, set_id: str) -> str:
@@ -2390,7 +2390,7 @@ def with_readme_block(readme: str, block: str) -> str:
     text = readme.replace("\r\n", "\n")
     start, end = README_START + "\n", README_END
     if text.count(start) != 1 or text.count(end) != 1 or text.index(start) > text.index(end):
-        raise BenchmarkError("readme_markers", f"README.md must hold {README_START} and {README_END} once each, in that order")
+        raise BenchmarkError("readme_markers", f"the page must hold {README_START} and {README_END} once each, in that order")
     return text[:text.index(start) + len(start)] + block + text[text.index(end):]
 
 
@@ -2776,7 +2776,7 @@ def parser() -> argparse.ArgumentParser:
     run.add_argument("--results", type=Path, default=results, help=argparse.SUPPRESS)
     render = commands.add_parser("render")
     render.add_argument("--results", type=Path, default=results)
-    render.add_argument("--readme", type=Path, default=REPOSITORY / "README.md")
+    render.add_argument("--readme", type=Path, default=REPOSITORY / "docs" / "measured-rates.md")
     render.add_argument("--markdown", type=Path, default=BENCHMARKS / "RESULTS.md")
     render.add_argument("--check", action="store_true")
     render.add_argument("--json-out", type=Path, default=None)

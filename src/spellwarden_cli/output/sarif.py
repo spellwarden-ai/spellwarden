@@ -21,7 +21,7 @@ from spellwarden_cli.report import Notice, Report, ReportFinding, fail_severity,
 
 SCHEMA_URI = "https://docs.oasis-open.org/sarif/sarif/v2.1.0/errata01/os/schemas/sarif-schema-2.1.0.json"
 INFORMATION_URI = "https://github.com/spellwarden-ai/spellwarden"
-HELP_URI = "https://github.com/spellwarden-ai/spellwarden#the-rules"
+HELP_URI = "https://github.com/spellwarden-ai/spellwarden/blob/main/docs/rules.md#the-rules"
 SECURITY_SEVERITY = {"critical": "9.5", "high": "8.0", "medium": "5.5", "low": "3.0"}
 LEVEL = {"critical": "error", "high": "error", "medium": "warning", "low": "note"}
 _WORD = re.compile(r"[A-Za-z0-9]+")

@@ -349,7 +349,7 @@ def unread_notices(report: ProbeReport) -> list[Notice]:
     """1.40.0: the notices `probe_list_incomplete` of a probed server whose tool list, or whose answer to
     `server/discover` or `initialize`, did not arrive whole. A tool list read in part (a later page failed) says so; one
     that came to nothing says no tool was checked. Shown in every output, and never an error: the server decides how much
-    it sends (README "Limits")."""
+    it sends (docs/limits.md)."""
     found: list[Notice] = []
     if report.tools_partial in UNREAD_REASONS:
         reason = UNREAD_REASONS[report.tools_partial]
@@ -385,7 +385,7 @@ def _named(tools: tuple[str, ...]) -> str:
 def schema_notices(report: ProbeReport) -> list[Notice]:
     """1.46.0: the notices of a probed server whose tools have an input schema the probe did not keep, with the names of the tools
     last, and of one with more findings than a scan keeps. Like every limit on what a server sends, each is said and none is an
-    error (README "Limits")."""
+    error (docs/limits.md)."""
     found: list[Notice] = []
     if tools := report.schemas_dropped:
         size = f"larger than the probe keeps ({prober.MAX_SCHEMA_BYTES // 1024} KiB)"
@@ -414,7 +414,7 @@ def limit_passed(report: ProbeReport) -> str:
 def judging_notices(report: ProbeReport) -> list[Notice]:
     """The notice of a probed server that was judged only in part: which limit passed, the rules that did not finish and how many
     texts SW-MCP-011 did not read to the end. Shown in every output and never an error, because the server decides how much there
-    is to judge (README "Limits"). A rule of the organisation that did not finish is an error besides (`run.py`), as it is when
+    is to judge (docs/limits.md). A rule of the organisation that did not finish is an error besides (`run.py`), as it is when
     its own budget ends: an organisation's policy that was not applied whole passes no gate. It holds nothing the server wrote."""
     missing = report.result.not_judged if report.result is not None else None
     if missing is None:

@@ -22,6 +22,7 @@ from pathlib import Path
 import pytest
 
 from spellwarden_scan import RuleSet, __version__
+from manual import manual
 
 ROOT = Path(__file__).resolve().parents[1]
 BASELINE_FILE = ROOT / "tests" / "data" / "released_rule_ids.json"
@@ -199,7 +200,7 @@ def test_a_new_rule_needs_its_row():
 
 
 def test_the_readme_lists_the_retired_rules():
-    readme = (ROOT / "README.md").read_text(encoding="utf-8").replace("\r\n", "\n")
+    readme = manual()
     rules_section = readme[readme.index("## The rules"):readme.index("## Measured rates")]
     retired = _baseline()["retired"]
     if not retired:

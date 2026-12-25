@@ -19,9 +19,10 @@ from spellwarden_scan.packs import (
 )
 from spellwarden_scan.packs import delegation as policy_module
 from spellwarden_scan.rules.a2a import DELEGATION_MAX_PER_RULE, DELEGATION_RULE_IDS, DELEGATION_VALUES, TITLES
+from manual import manual
 
 ROOT = Path(__file__).resolve().parents[1]
-README = (ROOT / "README.md").read_text(encoding="utf-8").replace("\r\n", "\n")
+README = manual()
 CHANGELOG = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8").replace("\r\n", "\n")
 NOTICES = ("a2a_caller_unknown", "a2a_policy_missing", "a2a_policy_ignored", "a2a_policy_agent_card_missing")
 OLDER_SCANNERS = "a scanner older than 1.47.0 refuses a schema 2 document; the hosted product serves older scanners a schema 1 copy"

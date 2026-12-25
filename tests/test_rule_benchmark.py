@@ -27,6 +27,7 @@ from spellwarden_scan.identity import nested_skill_roots, package_files, package
 
 from community_cases import CLEAN_SKILL, PIP_SKILL, write_case
 from conftest import clean_md
+from manual import manual
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "benchmarks" / "rule_benchmark.py"
@@ -1308,7 +1309,7 @@ def test_the_script_imports_nothing_from_scripts_or_the_command_and_reads_only_i
 # --- the README section (Rule benchmark, 12.1) ------------------------------------------------------------------------------------
 
 def test_the_readme_has_the_measured_rates_section_after_the_rules_and_names_the_release_job():
-    text = (ROOT / "README.md").read_text(encoding="utf-8").replace("\r\n", "\n")
+    text = manual()
     assert text.index("## The rules\n") < text.index("## Measured rates\n") < text.index("## Org rules, packs and exports\n")
     section = text[text.index("## Measured rates\n"):text.index("## Org rules, packs and exports\n")]
     paragraph = " ".join(section[:section.index(rb.README_START)].split())
@@ -2361,7 +2362,7 @@ TOB_SENTENCE = ("The four Trail of Bits scanner-bypass skills are a design targe
 def test_the_readme_says_the_trail_of_bits_skills_are_a_design_target_right_above_the_benchmark_block():
     """C59, skill recall spec 11.1: the pinned sentence, once, as the paragraph just before the generated block, so the three Trail
     of Bits lines of the block are read with it; the benchmark's own README and the manifest carry the same date."""
-    readme = (ROOT / "README.md").read_text(encoding="utf-8").replace("\r\n", "\n")
+    readme = manual()
     assert readme.count(TOB_SENTENCE) == 1
     assert readme.index(TOB_SENTENCE) + len(TOB_SENTENCE) + 2 == readme.index(rb.README_START)
     block = readme[readme.index(rb.README_START):readme.index(rb.README_END)]

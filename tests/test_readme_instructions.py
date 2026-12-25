@@ -4,6 +4,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from spellwarden_cli import instruction_files
+from manual import manual
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -13,7 +14,7 @@ def read(name: str) -> str:
 
 
 def test_the_readme_has_an_instruction_files_section_that_names_every_format_and_notice():
-    text = read("README.md")
+    text = manual()
     section = text[text.index("### Instruction files"):text.index("### Exit codes")]
     for format in instruction_files.FORMATS:
         assert f"`{format}`" in section, format
@@ -25,7 +26,7 @@ def test_the_readme_has_an_instruction_files_section_that_names_every_format_and
 
 
 def test_the_readme_says_how_the_probe_and_the_tags_changed():
-    text = read("README.md")
+    text = manual()
     for needle in ("`prompts/list`, `resources/list`, `resources/templates/list`", "never `resources/read`, `prompts/get` or `tools/call`",
                    "`server_instructions`", "MCP server text contains instruction-like text", "docs/frameworks.md",
                    "OWASP incubator project under public review", "release 2026.10"):

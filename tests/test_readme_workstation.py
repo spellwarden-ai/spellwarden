@@ -3,6 +3,7 @@ do, names every new code and records every new limit, and the changelog has the 
 from __future__ import annotations
 
 from pathlib import Path
+from manual import manual
 
 ROOT = Path(__file__).resolve().parents[1]
 NEW_CODES = ("user_instructions_limit", "user_skills_limit", "workstation_no_credential", "workstation_label_missing",
@@ -14,7 +15,7 @@ def read(name: str) -> str:
 
 
 def test_the_workstation_section_names_the_codes_variables_and_promises():
-    text = read("README.md")
+    text = manual()
     section = text[text.index("### Scanning a workstation"):text.index("### The usage ping")]
     for code in NEW_CODES:
         assert f"`{code}`" in text, code
@@ -26,7 +27,7 @@ def test_the_workstation_section_names_the_codes_variables_and_promises():
 
 
 def test_the_limits_section_records_each_new_limit():
-    text = read("README.md")
+    text = manual()
     limits = text[text.index("### Limits"):text.index("### Settings:")]
     for needle in ("at most 300 instruction files per client", "at most 1,000 skills per skills directory",
                    "200 Gemini CLI extensions", "read up to 10 MiB", "1 MiB, 2,000 items and 1,000 findings",
@@ -35,7 +36,7 @@ def test_the_limits_section_records_each_new_limit():
 
 
 def test_the_reports_table_has_cyclonedx_and_the_releases_name_no_macos_runner():
-    text = read("README.md")
+    text = manual()
     reports = text[text.index("### Reports"):text.index("### Checking A2A agent cards")]
     assert "| `cyclonedx` |" in reports and "CycloneDX 1.7" in reports
     assert "on Python 3.13 on Windows, on every push" in text
@@ -52,7 +53,7 @@ def test_the_changelog_has_the_1_14_0_entry_above_1_13_0():
 
 def test_the_upload_paragraph_says_the_request_comes_before_the_reports():
     """Phase 3 batch 2c spec 11.2 (F1): the request is sent before the reports are written, and every report carries it."""
-    text = read("README.md")
+    text = manual()
     section = text[text.index("#### Uploading a workstation inventory"):text.index("### The usage ping")]
     assert "the reports were written before the request" not in section
     for needle in ("before any report is written", "Every report carries the outcome", "`exit_code` is 2 after a failure",

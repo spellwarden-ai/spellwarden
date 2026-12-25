@@ -14,7 +14,7 @@ keeps the stored pin of every server it locks again.
 a text or dropped a schema in it, as the hosted product compares; such a kind is pinned and compared over the texts as the
 probe keeps them, with the notice `probe_list_incomplete` (a change past the cut is not seen).
 
-1.16.2 (README "Limits"): a discovery error (the errors that make `scan` exit 2) leaves `lock` without a lock written and
+1.16.2 (docs/limits.md): a discovery error (the errors that make `scan` exit 2) leaves `lock` without a lock written and
 `lock --check` without a comparison, both exit 2 (`_incomplete`); a remote server under `--probe` stays a warning.
 
 1.31.0 (engine 1.31.0 spec 6.9, 6.11): `spellwarden lock --approve ITEM` (`approve.py`) starts a configured stdio server, reads
@@ -202,7 +202,7 @@ def _doubtful_notice(path: str, kinds: list[str]) -> Notice:
 
 def _cut_notice(path: str, kinds: list[str]) -> Notice:
     return Notice("probe_list_incomplete", path, f"a text in these lists pinned in {LOCK_PATH} is longer than the probe reads "
-                  "(a description 1,000 characters, a schema 16 KiB; README \"Limits\"): they were compared as the probe keeps "
+                  "(a description 1,000 characters, a schema 16 KiB; docs/limits.md): they were compared as the probe keeps "
                   f"them, so a change past the cut is not seen: {', '.join(kinds)}")
 
 
@@ -449,7 +449,7 @@ def add_parser(commands_: argparse._SubParsersAction) -> None:
 
 
 def _incomplete(errors: Iterable[Notice], *, check: bool) -> int:
-    """1.16.2 (README "Limits"): repository content that discovery could not read or judge (the errors that make a scan exit
+    """1.16.2 (docs/limits.md): repository content that discovery could not read or judge (the errors that make a scan exit
     2) leaves the lock unwritten and unchecked, with exit 2. A lock written without an item would pass `--locked` while the
     item changes unseen, and a lock cannot be confirmed against content that was not read. Each error is printed with its
     message; the last line names the way out. A remote server under `--probe` is never such an error (`probe_pins`)."""
@@ -465,7 +465,7 @@ def _incomplete(errors: Iterable[Notice], *, check: bool) -> int:
                 "and a lock of what was read would leave out what was not")
         again = "spellwarden lock"
     return commands.fail(f"{what}. Fix each error above, or leave its path out with `exclude` in {CONFIG_PATH}, then run "
-                         f"`{again}` again (README \"Limits\").")
+                         f"`{again}` again (docs/limits.md).")
 
 
 def _approval_failed(exc) -> int:

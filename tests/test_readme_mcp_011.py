@@ -13,6 +13,7 @@ from spellwarden_scan.model import ProbeResult, ToolInfo
 from spellwarden_scan.normalise import JOINED_WORDS
 from spellwarden_scan.probe import evaluate_probe
 from spellwarden_scan.rules import mcp
+from manual import manual
 
 README = Path(__file__).resolve().parents[1] / "README.md"
 REASON = "precision measured on a record of its own; a preset does not override it"
@@ -20,7 +21,7 @@ REASON = "precision measured on a record of its own; a preset does not override 
 
 def test_the_preset_row_quotes_no_old_figure():
     source = Path(presets.__file__).read_text(encoding="utf-8")
-    readme = README.read_text(encoding="utf-8")
+    readme = manual()
     assert "87 holdout" not in source and "87 holdout" not in readme
     rows = [line for line in presets.table_markdown(RuleSet.baseline()).splitlines() if line.startswith("| `SW-MCP-011` |")]
     assert len(rows) == 1 and rows[0].endswith(f"| high | high | high | {REASON} |")
@@ -30,7 +31,7 @@ def test_the_preset_row_quotes_no_old_figure():
 def added() -> dict[str, str]:
     """What the README says since 1.46.0, by the place it says it in: from that word to the end of the paragraph, and for what the
     rule misses to the end of its list and the two paragraphs after it."""
-    lines = README.read_text(encoding="utf-8").splitlines()
+    lines = manual().splitlines()
     starts = {"record": "`ProbeResult` is the record", "severity": "The severity in the table is", "remote": "- **What a remote server sends to the probe**",
               "misses": "Since 1.46.0 SW-MCP-011 reads joined words."}
     found = {}

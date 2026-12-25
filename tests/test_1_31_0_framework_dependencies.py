@@ -8,6 +8,7 @@ import subprocess
 import sys
 import tomllib
 from pathlib import Path
+from manual import manual
 
 ROOT = Path(__file__).resolve().parents[1]
 NEW = ("packaging", "tree-sitter", "tree-sitter-javascript", "tree-sitter-typescript", "tree-sitter-bash", "tree-sitter-python")
@@ -42,7 +43,7 @@ def test_importing_the_engine_does_not_load_tree_sitter():
 
 
 def test_the_readme_names_the_packages_their_licence_and_the_platform_without_a_wheel():
-    readme = " ".join((ROOT / "README.md").read_text(encoding="utf-8").split())
+    readme = " ".join(manual().split())
     assert ("The runtime dependencies are PyYAML; `cryptography`, which verifies the signatures on A2A agent cards; and, since "
             "1.31.0, `tree-sitter` with its grammars `tree-sitter-javascript` and `tree-sitter-typescript` (MIT), which parse the "
             "JavaScript and TypeScript files of a framework project") in readme

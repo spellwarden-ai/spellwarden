@@ -16,9 +16,10 @@ from fake_model import FakeModel
 
 from spellwarden_cli import model_client
 from spellwarden_scan import analyzer
+from manual import manual
 
 ROOT = Path(__file__).resolve().parents[2]
-README = (ROOT / "README.md").read_text(encoding="utf-8").replace("\r\n", "\n")
+README = manual()
 RECORDED = ROOT / "tests" / "fixtures" / "analyzer" / "gpt-oss-20b.recorded.json"
 ENDPOINT = "http://127.0.0.1:11434/v1"
 HEADING = "#### A local model without an account\n"

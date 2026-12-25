@@ -12,6 +12,7 @@ import yaml
 from spellwarden_scan.gate import GATE_REASONS
 from spellwarden_cli.output.markdown import REASON_ANCHORS
 from spellwarden_cli.report import CONNECTED_ERRORS
+from manual import manual
 
 README = Path(__file__).resolve().parents[1] / "README.md"
 SECTION = "### Connected mode\n"
@@ -21,7 +22,7 @@ SUBSECTIONS = ["Turning it on", "What is sent", "The calls", "Run kinds and whic
 
 
 def readme() -> str:
-    return README.read_text(encoding="utf-8").replace("\r\n", "\n")
+    return manual()
 
 
 def section() -> str:

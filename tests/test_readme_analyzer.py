@@ -10,8 +10,9 @@ from pathlib import Path
 
 from spellwarden_scan import analyzer
 from spellwarden_cli import model_client
+from manual import manual
 
-README = (Path(__file__).resolve().parents[1] / "README.md").read_text(encoding="utf-8").replace("\r\n", "\n")
+README = manual()
 GUIDE = "https://spellwarden.ai/docs/model-assisted-analyzer?utm_source=scanner&utm_medium=cli&utm_campaign=analyzer"
 # Spec 11.7: the CHANGELOG entry's headline, word for word (the one sentence the spec:Q4 check accepts as written).
 CHANGELOG_HEADLINE = ("1.17.0: an optional model-assisted analyzer (`--analyze`) that sends a skill's SKILL.md and scripts to an "
@@ -216,7 +217,7 @@ def test_the_readme_says_what_is_not_followed_and_when_a_cut_prompt_is_a_false_a
     from spellwarden_cli import analysis
     from spellwarden_scan import analyzer
 
-    readme = (Path(__file__).resolve().parents[1] / "README.md").read_text(encoding="utf-8")
+    readme = manual()
     for text in ("a script that a sent script calls", "such as `npm run build`", "A false alarm is possible and ends in no verdict",
                  "(32,770 of 65,536)", "500 names and a fixed amount of looking up", "sends none of them", "such as `origin/main`", "`serverInfo.description`", "`hooks.args`"):
         assert text in readme, text

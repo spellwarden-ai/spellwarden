@@ -10,7 +10,7 @@ the registry gate (`SW-REG-`). `run.scan` calls `apply` last: after the baseline
 changes what it accepts, and after the connected upload, which so carries every finding at its rule's own severity. `apply` never
 touches the errors, so an incomplete scan stays exit 2, and never lowers or turns off a critical or high finding or a malicious
 indicator, whatever a row says. A finding it turns off is counted in the report's `preset` block and in its notice, never
-silently dropped (README "Limits": an output cap)."""
+silently dropped (docs/limits.md: an output cap)."""
 from __future__ import annotations
 
 import dataclasses

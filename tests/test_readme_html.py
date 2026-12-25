@@ -2,9 +2,9 @@
 script, the Content-Security-Policy, no network request) and, in "Limits", that it has no size cap of its own."""
 from __future__ import annotations
 
-from pathlib import Path
+from manual import manual
 
-README = (Path(__file__).resolve().parents[1] / "README.md").read_text(encoding="utf-8").replace("\r\n", "\n")
+README = manual()
 
 
 def section(heading: str) -> str:

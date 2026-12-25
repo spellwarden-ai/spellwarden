@@ -67,11 +67,10 @@ def test_inputs_accept_findings_or_severity_strings_and_serialise():
 
 
 def test_the_readme_rule_table_equals_the_baseline():
-    from pathlib import Path
-
+    from manual import manual
     from spellwarden_scan.rules import RuleSet
 
-    text = Path(__file__).resolve().parents[1].joinpath("README.md").read_text()
+    text = manual()
     for rule in RuleSet.baseline():
         owasp = ", ".join(rule.owasp_agentic + rule.owasp_mcp)
         assert f"| {rule.id} | " in text, rule.id

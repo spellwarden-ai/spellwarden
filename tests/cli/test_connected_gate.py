@@ -485,7 +485,8 @@ def test_unidentified_items_in_markdown_say_why_and_link_the_readme_anchor(make_
     code, _, _ = run_cli(["scan", str(repo), "--no-telemetry", "--format", "markdown", "--output", str(out_md)], env=env_of())
     text = out_md.read_text(encoding="utf-8")
     assert code == 1 and "**Not admitted in the private registry**" in text
-    assert "cannot be judged ([unpinned](https://github.com/spellwarden-ai/spellwarden#gate-reason-unpinned))" in text
+    assert ("cannot be judged ([unpinned](https://github.com/spellwarden-ai/spellwarden/blob/main/docs/connected-mode.md"
+            "#gate-reason-unpinned))") in text
     assert "loose (stdio, `.mcp.json`)" in text
 
 

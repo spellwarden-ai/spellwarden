@@ -1599,7 +1599,7 @@ def _instructions_unread(builder: _Builder, skill_directories: frozenset[str], p
 def _oversize_files(builder: _Builder, skill_directories: frozenset[str], plugin_dirs: dict[str, str],
                     listed_cards: Sequence[str], instructions: bool, framework_projects: frozenset[str] = frozenset(),
                     manifests: frozenset[str] = frozenset()) -> bool:
-    """The files over `FILE_MAX` (1.16.1, README "Limits"). One that is agent content by the rules discovery reads it by (a
+    """The files over `FILE_MAX` (1.16.1, docs/limits.md). One that is agent content by the rules discovery reads it by (a
     configuration document's name, a skill file or any file of a skill, any file of a local plugin directory, an instruction
     file while they are on, a file named like an agent card or listed in `a2a.cards`) is the error `unreadable`: what the
     repository holds and the scanner leaves unread makes the scan incomplete (exit 2), and `exclude` is the way out. Any other
@@ -2044,7 +2044,7 @@ def _on_disk_path(root: str, path: str) -> str:
 
 def _caches(builder: _Builder, directory: str, nested: tuple[str, ...]) -> dict[str, bytes] | None:
     """1.33.0 (skill recall spec 7.9): the unlisted caches of the skill at `directory` (`FileSet.caches`), outside its nested
-    skills, read as members are; one over `FILE_MAX` is the error `unreadable` (agent content left unread, README "Limits").
+    skills, read as members are; one over `FILE_MAX` is the error `unreadable` (agent content left unread, docs/limits.md).
     Verification r7 AA13: the caches have package limits of their own (2,000 files, 50 MiB), judged from the listing's sizes
     before any cache is read: None, with the error `package_too_large`, past them. Their own, not the members' limits shared:
     a skill that vendors 1,500 Python files and holds their caches stays within the limits it had on 1.32.0."""

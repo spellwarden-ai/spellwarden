@@ -14,9 +14,10 @@ from deadline_clock import Clock
 
 from spellwarden_cli import probing
 from spellwarden_scan import Deadline, NotJudged
+from manual import manual
 
 ROOT = Path(__file__).resolve().parents[1]
-README = (ROOT / "README.md").read_text(encoding="utf-8").replace("\r\n", "\n")
+README = manual()
 CHANGELOG = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8").replace("\r\n", "\n")
 FIRST_RELEASED = "## 1.46.0 (2026-12-23)\n"
 RELEASED_AT = "4ee145bf"  # the commit whose released sections the changelog keeps, from `FIRST_RELEASED` on

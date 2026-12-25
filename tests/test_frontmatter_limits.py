@@ -15,6 +15,7 @@ from spellwarden_scan import RuleSet, scan_skill_package
 from spellwarden_scan.frontmatter import (FRONTMATTER_MAX_ALIASES, FRONTMATTER_MAX_BYTES, FRONTMATTER_MAX_DEPTH,
                                           FRONTMATTER_MAX_NODES, FrontmatterError, FrontmatterLimit, measure, metadata_of,
                                           parse_frontmatter, split_frontmatter)
+from manual import manual
 
 ROOT = Path(__file__).resolve().parents[1]
 RULES = RuleSet.baseline()
@@ -121,7 +122,7 @@ def test_each_limit_has_tenfold_headroom_over_the_repository_s_own_front_matter(
 
 
 def test_the_readme_records_the_four_limits_with_their_kind_and_way_out():
-    readme = (ROOT / "README.md").read_text(encoding="utf-8").replace("\r\n", "\n")
+    readme = manual()
     start = readme.index("### Limits")
     text = " ".join(readme[start:readme.index("\n### ", start + 1)].split())
     for needle in ("**SKILL.md front matter**", "64 KiB of text, 2,000 YAML nodes, a nesting depth of 32 and 50 aliases",

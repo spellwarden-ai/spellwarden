@@ -8,9 +8,10 @@ from pathlib import Path
 
 from spellwarden_cli.report import NOTICE_CODES
 from spellwarden_scan.rules.a2a import DELEGATION_VALUES
+from manual import manual
 
 ROOT = Path(__file__).resolve().parents[1]
-README = (ROOT / "README.md").read_text(encoding="utf-8").replace("\r\n", "\n")
+README = manual()
 CHANGELOG = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
 A2A_NOTICES = [code for code in NOTICE_CODES if code.startswith("a2a_")]
 OF_1_3_0 = ("a2a_not_card", "a2a_agents_need_probe", "a2a_fetch_failed", "a2a_signature_unverified", "a2a_keys_unavailable",
@@ -72,7 +73,7 @@ def test_the_remote_agents_paragraph_says_that_the_registry_gates_finding_counts
 
 
 def test_the_section_gives_no_number_of_rules_and_says_which_of_them_need_a_delegation_policy():
-    assert "The `SW-A2A` rules are in the table above" in section()
+    assert "The `SW-A2A` rules are in [the table of the rules](#the-rules)" in section()
     assert not re.search(r"nineteen|twenty", section())
     assert "`SW-A2A-020` to `SW-A2A-023` run only with a delegation policy (see [Delegation rules](#delegation-rules))." in section()
 

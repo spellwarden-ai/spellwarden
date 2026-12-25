@@ -13,6 +13,7 @@ import pytest
 import yaml
 
 from spellwarden_scan import RuleSet
+from manual import manual
 
 ROOT = Path(__file__).resolve().parents[1]
 MEASURED = ROOT / "benchmarks" / "measured_sets.py"
@@ -269,7 +270,7 @@ def test_the_block_has_a_row_for_a_measured_rule_and_a_line_for_a_withdrawn_one_
 
 
 def test_the_readme_block_equals_the_record_and_a_wrong_block_is_found(tmp_path):
-    readme = (ROOT / "README.md").read_text(encoding="utf-8").replace("\r\n", "\n")
+    readme = manual()
     assert readme.count(ms.README_START) == 1 and readme.count(ms.README_END) == 1
     current = readme[readme.index(ms.README_START) + len(ms.README_START) + 1:readme.index(ms.README_END)]
     assert current == ms.block(json.loads((ROOT / "benchmarks" / "measured_sets.json").read_text(encoding="utf-8")))

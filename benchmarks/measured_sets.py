@@ -1102,7 +1102,7 @@ def with_block(readme: str, text: str) -> str:
     body = readme.replace("\r\n", "\n")
     start, end = README_START + "\n", README_END
     if body.count(start) != 1 or body.count(end) != 1 or body.index(start) > body.index(end):
-        raise ValueError(f"README.md must hold {README_START} and {README_END} once each, in that order")
+        raise ValueError(f"the page must hold {README_START} and {README_END} once each, in that order")
     return body[:body.index(start) + len(start)] + text + body[body.index(end):]
 
 
@@ -1113,7 +1113,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("command", choices=("render",))
     parser.add_argument("--check", action="store_true")
     parser.add_argument("--records", type=Path, default=RECORDS)
-    parser.add_argument("--readme", type=Path, default=REPOSITORY / "README.md")
+    parser.add_argument("--readme", type=Path, default=REPOSITORY / "docs" / "rules.md")
     args = parser.parse_args(argv)
     try:
         document = load(args.records)

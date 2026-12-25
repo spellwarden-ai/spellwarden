@@ -52,7 +52,7 @@ CACHE_VERSION = 1
 ENDPOINT_REASONS = ("endpoint_error", "answer_cut", "prompt_cut")  # the reasons beside `analyzer.REPLY_REASONS`
 # and those of an item of another kind: nothing of it could be read, or its content raised an error
 ITEM_REASONS = ("not_read", "item_failed")
-LOCAL_GUIDE = "the README section \"A local model without an account\""
+LOCAL_GUIDE = "the section \"A local model without an account\" of docs/analyzer.md"
 # The kinds as the notice counts them: one, and several.
 KIND_WORDS = {"instructions": ("instruction file", "instruction files"), "hooks": ("hooks file", "hooks files"),
               "mcp-server": ("MCP server", "MCP servers")}
@@ -66,7 +66,7 @@ _CUT_COUNTS = frozenset(count for power in range(11, 21) for count in (2**power,
 def incomplete_analysis_is_scan_error(limit_code: str) -> bool:
     """spec:Q4 and D23: when a skill is past the analyzer's bound (`too_large`) or holds a file that is not text (`not_text`),
     only the analysis is incomplete; the scan's errors, and so its exit code, are unchanged. The other answer (exit 2) is
-    `return True` here, with its test (tests/cli/test_analyze_command.py) and the README's "Limits"."""
+    `return True` here, with its test (tests/cli/test_analyze_command.py) and docs/limits.md."""
     if limit_code not in analyzer.LIMIT_CODES:
         raise ValueError(f"not a limit of the analyzer: {limit_code!r}")
     return False
@@ -367,7 +367,7 @@ def _item_entry(item: AnalysisItem, options: AnalyzeOptions, client, rules: dict
                 errors: list[Notice], unwritten: list[str]) -> dict:
     """P6-7: the `analysis` entry of an item that is no skill. `skill` is the empty string, which names no skill (a skill at the
     scan root is "."), so a reader that knows skills only cannot take it for one; `measured` is always false. A limit reached in
-    what a remote server sent is a notice whatever `incomplete_analysis_is_scan_error` answers (README "Limits")."""
+    what a remote server sent is a notice whatever `incomplete_analysis_is_scan_error` answers (docs/limits.md)."""
     version = analyzer.kind_version(item.kind)
     entry = _item_members(item, options)
 

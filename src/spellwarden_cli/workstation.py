@@ -53,7 +53,7 @@ FINDINGS_MAX = 1000
 BODY_MAX = 1_048_576
 LISTED_MAX = 50  # errors and notices listed in the body; the totals count all (4.8: an output cap)
 REVIEWED_PATH_MAX = 1024  # 1.32.0 (reviewed lines spec 2026-12-07 section 5.6): the server's bound on a finding's `path`
-# client roots sent per client: an output cap, since every report on the workstation lists them all (README "Limits"); each
+# client roots sent per client: an output cap, since every report on the workstation lists them all (docs/limits.md); each
 # client entry carries `roots_total`, the number of its roots before the cut (1.16.2), so the count left out is shown. A server
 # that does not know the field drops it with the other fields outside its closed table.
 ROOTS_MAX = 8

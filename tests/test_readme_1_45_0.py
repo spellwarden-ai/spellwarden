@@ -13,9 +13,10 @@ from spellwarden_scan import attestation as att
 
 from spellwarden_cli import api, attestation_files, attestations_live, ci, main, save_attestations
 from spellwarden_cli.output import attestation
+from manual import manual
 
 ROOT = Path(__file__).resolve().parents[1]
-README = (ROOT / "README.md").read_text(encoding="utf-8").replace("\r\n", "\n")
+README = manual()
 WRAPPERS = (ROOT / "wrappers" / "README.md").read_text(encoding="utf-8").replace("\r\n", "\n")
 CI_FORMATS = tuple(name for name in attestation.STATEMENT_FORMATS if name != "attestation")
 TAGS = "utm_source=github&utm_medium=readme&utm_campaign="

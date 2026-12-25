@@ -6,6 +6,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from manual import manual
+
 ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -13,8 +15,9 @@ def read(name: str) -> str:
     return " ".join((ROOT / name).read_text(encoding="utf-8").replace("\r\n", "\n").split())
 
 
-README, CHANGELOG, ROADMAP, CONTRIBUTING, BENCHMARKS = (read(n) for n in ("README.md", "CHANGELOG.md", "ROADMAP.md", "CONTRIBUTING.md",
-                                                                          "benchmarks/README.md"))
+README = " ".join(manual().split())
+CHANGELOG, ROADMAP, CONTRIBUTING, BENCHMARKS = (read(n) for n in ("CHANGELOG.md", "ROADMAP.md", "CONTRIBUTING.md",
+                                                                  "benchmarks/README.md"))
 
 
 def entry() -> str:
