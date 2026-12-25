@@ -57,9 +57,9 @@ def visible(text: str) -> str:
 # fingerprint (`schema_texts`) has to be the same on every Python, so it asks this expression, and no later Unicode version
 # changes it.
 SHOWS_NOTHING = re.compile(
-    "[\u00ad\u034f\u0600-\u0605\u061c\u06dd\u070f\u0890\u0891\u08e2\u115f\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u2064"
-    "\u2066-\u206f\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff9-\ufffb\U000110bd\U000110cd\U00013430-\U0001343f\U0001bca0-\U0001bca3"
-    "\U0001d173-\U0001d17a\U000e0000-\U000e007f\U000e0100-\U000e01ef]")
+    r"[\u00ad\u034f\u0600-\u0605\u061c\u06dd\u070f\u0890\u0891\u08e2\u115f\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u2064"
+    r"\u2066-\u206f\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff9-\ufffb\U000110bd\U000110cd\U00013430-\U0001343f\U0001bca0-\U0001bca3"
+    r"\U0001d173-\U0001d17a\U000e0000-\U000e007f\U000e0100-\U000e01ef]")
 
 
 # 1.30.0 (spec 5.17, B4), moved here from `rules/skill.py` in 1.30.1 (engine 1.30.1 spec 5.3.4, C4) so that one decoder serves

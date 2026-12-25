@@ -230,7 +230,7 @@ _BOMS = ((b"\xff\xfe\x00\x00", "utf-32-le"), (b"\x00\x00\xfe\xff", "utf-32-be"),
          (b"\xfe\xff", "utf-16-be"))
 # what text decoded through a byte order mark does not hold: C0 and C1 controls other than white space, private-use characters
 # and noncharacters of the first plane (a binary file that starts with the mark decodes to many of them)
-_NOT_TEXT = re.compile("[\x00-\x08\x0e-\x1f\x7f-\x9f\ue000-\uf8ff\ufdd0-\ufdef\ufffe\uffff]")
+_NOT_TEXT = re.compile(r"[\x00-\x08\x0e-\x1f\x7f-\x9f\ue000-\uf8ff\ufdd0-\ufdef\ufffe\uffff]")
 _SURROGATE = re.compile("[\ud800-\udfff]")
 # D55: a file with one of these names is never dropped as binary without a finding or an error (`Package.build`); verification
 # r6 Z3 adds the other script and text extensions the rules read, the text files known by their whole name, and any file whose
