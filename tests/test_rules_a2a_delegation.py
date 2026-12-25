@@ -717,6 +717,23 @@ def test_an_older_card_is_matched_by_its_own_address_and_the_additional_ones():
     assert judged(in_repository({**old, "additionalInterfaces": []}), policy).agents == ()
 
 
+@pytest.mark.parametrize("url", ["https://elsewhere.example.com\\@billing.example.com/a2a/v1", "https://billing.example.com\\x/a2a/v1",
+                                 "https:/elsewhere.example.com\\@billing.example.com/a2a/v1", "https:\\\\billing.example.com/a2a/v1"])
+def test_a_card_whose_address_names_no_one_host_belongs_to_no_agent_and_is_not_called_outside_the_policy(url):
+    """A backslash before the path ends the host for some readers of the address and not for others, so whose card it is cannot be told."""
+    policy = policy_of(policy_agent(endpoint=ENDPOINT, skills=["pay"]))
+    assert judged(in_repository(at(url)), policy) == DelegationVerdict("not_judged", address_unread=True)
+    old = {"name": "Billing", "url": url, "skills": []}
+    assert judged(in_repository(old), policy) == DelegationVerdict("not_judged", address_unread=True)
+    # beside an address of an agent the card is judged as that agent's, and the other address is still said
+    beside = judged(in_repository(at(url, ENDPOINT)), policy)
+    assert (beside.delegation, beside.agents, beside.address_unread, ids(beside)) == ("governed", ("billing",), True, ["SW-A2A-021"])
+    # without an endpoint in the policy there is nothing to compare an address with
+    assert judged(in_repository(at(url)), policy_of(policy_agent())) == DelegationVerdict("not_governed")
+    # as an entry of `a2a.agents` it is an agent the policy does not name
+    assert judged(listed(url), policy).delegation == "not_allowed"
+
+
 def test_an_agent_without_an_endpoint_is_no_card_of_the_repository():
     card = at("https://billing.example.com/", ADDRESS + ".well-known/agent-card.json")
     assert judged(in_repository(card), policy_of(policy_agent())) == DelegationVerdict("not_governed")

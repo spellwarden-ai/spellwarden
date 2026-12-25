@@ -28,6 +28,7 @@ from test_rules_a2a_delegation import policy_agent
 from spellwarden_cli import a2a_probe, agents, delegation, jws, probing, run
 from spellwarden_cli.ci import LOCAL
 from spellwarden_cli.output import FORMATS
+from spellwarden_cli.output.attestation import _notice_class
 from spellwarden_cli.report import Notice, to_json_dict
 from spellwarden_cli.settings import A2A_POLICY_MAX, A2a, Settings
 from spellwarden_scan import validate_pack
@@ -447,6 +448,26 @@ def test_a_card_that_cannot_be_read_is_not_judged(tmp_path):
     report = judge_here(tmp_path, policy=policy_of(policy_agent("invoices", endpoint=ENDPOINT)), files={WELL_KNOWN: b'{"name": '})
     assert agent(report).delegation == "not_judged" and report.exit_code() == 1
     assert [row.finding.rule_id for row in report.findings] == ["SW-A2A-018"]
+
+
+TWO_HOSTS = ("an address of this agent card has a backslash before its path. URL readers disagree about the host of such an address, so it was "
+             "not compared with the delegation policy. Write the address with slashes only.")
+
+
+def test_a_card_whose_address_names_no_one_host_is_said_in_every_output(run_cli, make_repo, tmp_path):
+    card = clean_card()
+    card["supportedInterfaces"][0]["url"] = ENDPOINT.replace("https://", "https://elsewhere.example.com\\@")
+    files = {CONFIG: settings_of(), WELL_KNOWN: card_bytes(card),
+             POLICY: policy_of(policy_agent("invoices", endpoint=ENDPOINT, skills=["pay"]))}
+    code, report, _ = scan_repository(run_cli, make_repo, tmp_path, files, env=on_push(tmp_path))
+    assert code == 0 and of_the_policy(report) == [] and report["agents"][0]["delegation"] == "not_judged"
+    [notice] = [entry for entry in report["notices"] if entry["code"] == "a2a_card_not_checked"]
+    assert (notice["path"], notice["message"]) == (f"a2a-card:{WELL_KNOWN}", TWO_HOSTS)
+    for name, output in outputs_of(run_cli, tmp_path / "repo", env=on_push(tmp_path)).items():
+        assert TWO_HOSTS in output, name
+    # a statement about the card says that a part of the item was not judged, and blames no other party for it
+    assert _notice_class(Notice("a2a_card_not_checked", f"a2a-card:{WELL_KNOWN}", TWO_HOSTS)) == "content"
+    assert _notice_class(Notice("a2a_card_not_checked", f"a2a-agent:{BILLING}", "")) == "remote"
 
 
 def test_the_agent_this_repository_builds_without_a_card_here_is_named_in_every_output(run_cli, make_repo, tmp_path):

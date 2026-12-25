@@ -337,8 +337,8 @@ def _not_judged(report: Report) -> list[str]:
     nothing when there are none. `archive_not_read` names a skill or an instruction file that holds an archive the scanner does
     not open; its list of names is cut to a line. `probe_not_judged` names an MCP server judged only in part; its message is
     whole, since it holds the counts of what was not read. `a2a_card_not_checked` names a remote agent that is judged and whose
-    card the probe phase did not read. The other codes are not here, to keep a pull request comment short: the
-    JSON report holds every notice."""
+    card the probe phase did not read or, since 1.48.0, a card of the repository with an address that names no one host. The
+    other codes are not here, to keep a pull request comment short: the JSON report holds every notice."""
     rows = [notice for notice in report.notices if notice.code in NOT_JUDGED]
     if not rows:
         return []

@@ -90,6 +90,16 @@
    "same": false
   },
   {
+   "policy": "https://agents.example.com/",
+   "listed": "https://a.example\\@agents.example.com/",
+   "same": false
+  },
+  {
+   "policy": "https://agents.example.com/",
+   "listed": "https://agents.example.com\\",
+   "same": false
+  },
+  {
    "policy": "https://agents.example.com/card.json?b=2&a=1",
    "listed": "https://agents.example.com/card.json?a=1&b=2",
    "same": true

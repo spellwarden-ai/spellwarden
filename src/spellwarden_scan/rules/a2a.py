@@ -41,6 +41,7 @@ from spellwarden_scan.a2a_cardhash import CardParts, card_diff, card_parts, skil
 from spellwarden_scan.a2a_proto import PROTO_NAMES
 from spellwarden_scan.agentconfig import url_parts
 from spellwarden_scan.evidence import EVIDENCE_MAX, bounded_evidence, code_point_names, fingerprint, mask_credentials
+from spellwarden_scan.hosts import names_two_hosts
 from spellwarden_scan.identity import agent_identity, normalise_url
 from spellwarden_scan.model import CardOrigin, Finding, Location, SignatureOutcome
 from spellwarden_scan.normalise import DECODED_TAGS, decode_tags
@@ -744,12 +745,14 @@ class DelegationAgent:
 class DelegationVerdict:
     """What the policy says of one agent. `delegation` is one of `DELEGATION_VALUES`; `truncated` counts the findings past the
     limit of a rule; `agents` are the ids of the policy's agents it was judged as; `caller_unknown` says that whether the policy
-    allows the call depends on which repository this is, and the scan does not know it."""
+    allows the call depends on which repository this is, and the scan does not know it. `address_unread` (1.48.0) says that a card of
+    the repository has an address that names no one host, so it was compared with no endpoint of the policy."""
     delegation: str
     findings: tuple[Finding, ...] = ()
     truncated: int = 0
     agents: tuple[str, ...] = ()
     caller_unknown: bool = False
+    address_unread: bool = False
 
 
 class _SignIn(NamedTuple):
@@ -838,20 +841,24 @@ def _may_call(agent: PolicyAgent, caller_names: frozenset[str] | None, bound: bo
 def _judge_own_card(agent: DelegationAgent, by_endpoint: Mapping[str, Sequence[PolicyAgent]],
                     accepted: frozenset[str]) -> DelegationVerdict:
     """A card of the repository: judged for each agent of the policy whose endpoint is one of the card's addresses. A card that
-    was not read is not judged: it may be the card of such an agent."""
+    was not read is not judged, nor is one with an address that names no one host: it may be the card of such an agent."""
     card = _card_of(agent)
     if card is None:
         return DelegationVerdict(_NOT_JUDGED)
     subject, root = card
     matched: dict[str, PolicyAgent] = {}
+    unread = False
     for _pointer, _where, url in _interface_urls(root, subject.document.card_format):
         address = normalise_url(url)  # None for a `host:port`; an `http://` address is no endpoint of a policy
+        unread = unread or (bool(by_endpoint) and names_two_hosts(url))
         for found in by_endpoint.get(address, ()) if address is not None else ():
             matched[found.id] = found
     if not matched:
-        return DelegationVerdict(_NOT_JUDGED if _addresses_cut(root, subject.document.card_format) else "not_governed")
+        unknown = unread or _addresses_cut(root, subject.document.card_format)
+        return DelegationVerdict(_NOT_JUDGED if unknown else "not_governed", address_unread=unread)
     findings, left_out, judged = _judge_card(subject, root, [matched[key] for key in sorted(matched)], accepted)
-    return DelegationVerdict("governed" if judged else _NOT_JUDGED, tuple(findings), left_out, tuple(sorted(matched)))
+    return DelegationVerdict("governed" if judged else _NOT_JUDGED, tuple(findings), left_out, tuple(sorted(matched)),
+                             address_unread=unread)
 
 
 def _addresses_cut(root: Obj, card_format: str) -> bool:
