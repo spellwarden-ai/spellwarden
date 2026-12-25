@@ -485,9 +485,16 @@ def _scope(candidates: list[_Candidate], changed: set[str], resolvers: dict[str,
             candidate.in_scope = any(path in changed for path in resolvers.get(candidate.family, ()))
 
 
+REFUSED_STATUS = (400, 413, 422)  # the service read the request and refused it as it stands: running again changes nothing
+
+
 def _check_failed(error: ApiError) -> ConnectedFail:
     if error.code == "connected_rate_limited":
         return ConnectedFail(error.code, _explain(error), error.message)
+    if error.code == "connected_unavailable" and error.status in REFUSED_STATUS:  # 2.0.0: an answer, so not an outage
+        said = error.message.rstrip(".")
+        return ConnectedFail("registry_check_failed", "The private registry could not be checked (request_refused). Spellwarden "
+                             f"answered and did not accept the request: {said}. The scan is incomplete.", error.message)
     return ConnectedFail("registry_check_failed", f"The private registry could not be checked ({error.code}). The scan is "
                          "incomplete.", error.message)
 
