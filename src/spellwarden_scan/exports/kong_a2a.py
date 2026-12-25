@@ -56,6 +56,8 @@ _AUTH_PLUGINS = {
     "openid_connect": "openid-connect",
     "mtls": "mtls-auth: Kong's plugin for client certificates; Spellwarden has not run it with this file",
 }
+# What an open address of an agent means when the file limits no caller, so holds no `acl` and no group.
+_PAST_IT = "a caller can reach the agent without passing it."
 _ENCODED = re.compile(r"%([0-9A-Fa-f]{2})")
 _UNRESERVED = re.compile(r"[A-Za-z0-9._~-]")
 
@@ -220,8 +222,8 @@ def _file(doc: PackDocument, routed: Sequence[_Routed], callers: Sequence[str], 
         f"built {comment_safe(built_at)}. Agent-to-agent calls.",
         f"Enforced here: {', '.join(enforced) or 'nothing'}.",
         f"Not enforced by this target: {', '.join(reasons) or 'none'}.",
-        "Kong limits only the calls that pass through it. Close each agent's own address to everything but this gateway, or a "
-        "caller this file refuses can call the agent directly.",
+        "Kong limits only the calls that pass through it. Close each agent's own address to everything but this gateway, or "
+        + ("a caller this file refuses can call the agent directly." if callers else _PAST_IT),
         *_VERSIONS,
         VENDOR_LINE,
     ]
@@ -252,7 +254,7 @@ def _install(doc: PackDocument, policy: DelegationPolicy, callers: Sequence[str]
         f"Attach an authentication plugin to a card route (its path ends in /{WELL_KNOWN_CARD}) only if the card must stay "
         "private.",
         "Run deck gateway diff, check the changes, then run deck gateway sync. Attach the authentication plugins before you "
-        "sync: until then a route without an acl plugin is open to anyone.",
+        f"sync: until then {'a route without an acl plugin' if callers else 'each route'} is open to anyone.",
     ]
 
 
@@ -278,16 +280,18 @@ def _limits(doc: PackDocument, routed: Sequence[_Routed], callers: Sequence[str]
         "Kong limits only the calls that pass through it. Each agent still answers at its own address: its agent card names that "
         "address, and so does this pack's card address, which is the one your repositories list and CI checks. Close the agent's "
         "own address to everything but the gateway (a network rule, or mutual TLS whose client certificate only the gateway "
-        "holds), or a caller that the acl plugin refuses can call the agent directly.",
+        "holds), or " + ("a caller that the acl plugin refuses can call the agent directly." if callers else _PAST_IT),
     ]
     limits += [f"{rule_id}: {reason}." for rule_id, reason in coverage(doc, "kong")[1] if rule_id.startswith(RULE_PREFIX)]
     if _CALLERS not in on:
         limits.append(f"{_CALLERS} is off in this pack, so no route of this file limits its callers.")
-    limits += [
-        *_VERSIONS,
-        "ai-a2a-proxy needs Kong Gateway 3.14 or later with the AI Gateway Enterprise offering. Consumer groups need a Kong "
-        "licence as well. This file does not load into Kong's open-source gateway, which ends at 3.9.",
-    ]
+    needs = ["ai-a2a-proxy needs Kong Gateway 3.14 or later with the AI Gateway Enterprise offering."]
+    if callers:
+        needs.append("Consumer groups need a Kong licence as well.")
+    if callers or _RECORD in on:  # else the file holds services and routes only
+        needs.append("This file does not load into Kong's open-source gateway, which ends at 3.9: the image kong:3.9.5 refuses "
+                     "it.")
+    limits += [*_VERSIONS, " ".join(needs)]
     if _RECORD in on:
         limits += [
             "On a gateway before 3.16.0.5 a card read through the gateway names an address without the route's prefix: give "
@@ -303,15 +307,24 @@ def _limits(doc: PackDocument, routed: Sequence[_Routed], callers: Sequence[str]
         f"The path of a route is a prefix: {own} also takes {own}X, behind the same plugins. No agent the pack does not name "
         "becomes reachable, unless it answers below an endpoint of this pack.",
         *_also_reached(routed, on),
-        "A route with an acl plugin and no authentication plugin refuses every call with 401. A route without an acl plugin lets "
-        "anyone in until you attach an authentication plugin.",
+        ("A route with an acl plugin and no authentication plugin refuses every call with 401. A route without an acl plugin "
+         "lets anyone in until you attach an authentication plugin.") if callers else
+        "A route of this file lets anyone in until you attach an authentication plugin.",
         "The route of a card has no caller limit, because a caller reads the card before it signs in.",
-        "Spellwarden ran this configuration on Kong Gateway 3.16.0.5 and 3.17.0.0 with key-auth and ACL groups. It has not run "
-        "it on a licensed production data plane.",
+        f"Spellwarden ran {'this configuration' if callers else 'a file of this kind'} on Kong Gateway 3.16.0.5 and 3.17.0.0 "
+        f"with key-auth{', ACL groups and consumer groups' if callers else ''}. It has not run it on a licensed production data "
+        "plane.",
     ]
     if callers:
-        limits.append("The file also names the groups under consumer_groups. Membership through a Kong consumer group was not "
-                      "seen to work, so use the ACL group on the consumer.")
+        group = _group(callers[0])
+        limits += [
+            "The file also names the groups under consumer_groups, and the acl plugin lets in the members of such a group too. "
+            "Use the ACL group on the consumer, or name the members.",
+            "For a gateway without a database, name the members under consumer_group_consumers, either at the top level of the "
+            f"file (consumer_group_consumers: [{{consumer: orders, consumer_group: {group}}}]) or inside the group "
+            "(consumer_group_consumers: [{consumer: orders}]). Never write groups inside a consumer, or consumers inside a "
+            "group: such a gateway stops when it reads either.",
+        ]
     limits.append("The address in the card and a call to that address were checked one after the other, not with one A2A client "
                   "that does both.")
     return limits
