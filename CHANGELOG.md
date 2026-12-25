@@ -35,6 +35,9 @@ What the new reading does not follow: a payload that comes from another file or 
 - `spellwarden_cli.a2a_probe.check_agent` takes a card that the caller's own fetcher brings from an address with a backslash before its path for a card from another host (SW-A2A-016), as it does for an address that is too long.
 - The README says that an authorization server or a resource metadata address with a backslash before its path, which a probed server names, is not asked, and that the report says nothing about it.
 
+Rule benchmark: no rate got worse than in 1.48.0.
+Rule benchmark: normalisation adds no finding on harmless skills.
+
 ## 1.48.0 (2026-12-26)
 
 Small corrections after 1.47.0. One rule, SW-A2A-007, reports agent cards it was silent about. The records of `spellwarden otel normalise` say more of a call through Kong and no longer keep an address that does not name one host. The Kong export says how a consumer group gets its members. No rule is added or removed, and Spellwarden still ships 80+ rules; the rules version moves to 2026.12.26. Every finding 1.47.0 gives stays, with its fingerprint and severity, so accepted findings and baselines carry over. The one exception is a server or an agent card whose address has a backslash before its path (see Changed).
