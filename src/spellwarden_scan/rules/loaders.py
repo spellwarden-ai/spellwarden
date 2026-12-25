@@ -21,7 +21,7 @@ import re
 from array import array
 from collections.abc import Iterator
 
-from spellwarden_scan.deadline import Meter
+from spellwarden_scan.deadline import Meter, TimeLimit
 from spellwarden_scan.package import shebang_kind
 from spellwarden_scan.rules.compact import CompactTree
 
@@ -102,6 +102,8 @@ _NO_VALUE = frozenset({"length", "byteLength", "size", "digest", "hexdigest", "t
 _MEASURES = frozenset({"len", "isinstance", "print", "sha1", "sha256", "sha512", "md5", "write", "writeFile", "writeFileSync"})
 _STRINGS = frozenset({"string", "template_string"})
 _CODE_IN_TEXT = frozenset({"template_substitution", "interpolation"})
+_JOINS = frozenset({"join", "bytes", "bytearray", "fromCharCode", "fromCodePoint", "Uint8Array", "from", "concat", "exec", "eval"})
+_TAKEN = frozenset({"join", "decode", "pop", "shift", "at", "reduce", "toString"})
 _ADD_TO = frozenset({"push", "append", "unshift", "extend"})
 _ARRAYS = frozenset({"array", "list", "tuple"})
 _LISTED = frozenset({"arguments", "argument_list"})
@@ -135,6 +137,7 @@ _PATTERN_PART = {"assignment_pattern": "left", "object_assignment_pattern": "lef
 
 Name = tuple[int, str]  # a name and the scope that declares it
 Place = tuple[int, int, None]  # the parameter of a function at a position, or all of them at -1
+MAX_FOLLOWED = 300_000  # entries of objects followed from name to name: a file with more is not read (`programs_unread`)
 _HANDED = 64  # functions and names that one object is followed into
 
 
@@ -206,6 +209,8 @@ class _Reading:
         self._keys_of: dict[int, dict[str, list[int]]] = {}
         self._handed: dict[Name, list[int]] = {}
         self.unpacked: dict[Name, list[Name]] = {}  # `const {p} = o`: `o.p` -> `p`
+        self.followed = 0
+        self._joins: dict[Name, bool] = {}
         self.grown: set[Name] = set()  # lists that a decoded value was added to: arguments of a command, or pieces of a text
         self.words: dict[Name, str] = {}  # a name that was given a short text (`const sh = "bash"`)
         self._rows: dict[int, list[list[Name]]] = {}
@@ -563,7 +568,9 @@ class _Reading:
                 self.weight[index] = own
         for index in self.lists:
             if tree.ends[index] - index > _ENOUGH // 4:
-                count = sum(tree.kind(child) in ("number", "integer") for child in tree.children(index))
+                self._tick(tree.ends[index] - index)
+                numbers = [tree.text(child, 8) for child in tree.children(index) if tree.kind(child) in ("number", "integer")]
+                count = len(numbers) - numbers.count("0")  # the zeros of a table or a matrix are no text
                 if count * 4 >= _ENOUGH:
                     self.weight[index] = count * 4
                     self.raw = True
@@ -796,8 +803,12 @@ class _Reading:
                 yield from ((name, state) for name in self.unpacked.get(source, ()))
                 base, _, rest = source[1].partition(".")
                 if rest and base not in _SELVES:
-                    yield from ((name, state) for target in self._passed((source[0], base))
-                                for name in self._entry_of(target, rest.split(".")))
+                    for target in self._passed((source[0], base)):
+                        for name in self._entry_of(target, rest.split(".")):
+                            self.followed += 1
+                            if self.followed > MAX_FOLLOWED:
+                                raise TimeLimit(self.tree.path, "syntax_trees")
+                            yield name, state
             return
         tree, above = self.tree, self.tree.parent(source)
         if above < 0:
@@ -831,9 +842,10 @@ class _Reading:
             callee = self._callee(tree.parent(above)) if tree.kind(tree.parent(above)) in _CALLS else -1
             if state != _ENCODED and callee >= 0 and tree.kind(callee) in _DOTTED and tree.text(
                     tree.child(callee, "property", "attribute"), 8) in _ADD_TO:
-                names = self._target(tree.child(callee, "object"))
-                self.grown.update(names)
-                yield from ((name, state) for name in names)
+                held = tree.child(callee, "object")
+                if held >= 0 and tree.kind(held) == "identifier" and self._joined(self._key(held)):
+                    self.grown.add(self._key(held))
+                    yield self._key(held), state
             yield from self._given(tree.parent(above), above, source, state)
         elif kind == "keyword_argument":
             if field == "value" and tree.kind(tree.parent(above)) in _LISTED:
@@ -877,6 +889,29 @@ class _Reading:
                         self._method_calls.setdefault(tree.text(tree.child(callee, "property", "attribute"), 200), []).append(call)
             yield from self._method_calls.get(method, ())
 
+    def _joined(self, name: Name) -> bool:
+        """The list of this name is put together to one text, `o.join("")`, `"".join(o)`, `bytes(o)`, or an element is taken from it,
+        `o.pop()`, `o[0]`. A list that is only handed on, such as the arguments of a command, says nothing about its elements."""
+        found = self._joins.get(name)
+        if found is None:
+            tree, found = self.tree, False
+            for use in self._used(name):
+                self._tick()
+                above = tree.parent(use)
+                if tree.kind(above) in _DOTTED:
+                    found = tree.text(tree.child(above, "property", "attribute"), 12) in _TAKEN
+                elif tree.kind(above) in _INDEXED:
+                    found = tree.field(use) in ("object", "value")
+                else:
+                    if tree.kind(above) in ("spread_element", "list_splat"):
+                        above = tree.parent(above)
+                    call = tree.parent(above) if tree.kind(above) in _LISTED else -1
+                    found = call >= 0 and tree.kind(call) in _CALLS and self._name(call).rpartition(".")[2] in _JOINS
+                if found:
+                    break
+            self._joins[name] = found
+        return found
+
     def _passed(self, name: Name) -> list[int]:
         """What an object is given to as a whole: `b = a`, and the parameter of a function that is called with `a`. An entry of
         the object is an entry of those."""
@@ -889,7 +924,8 @@ class _Reading:
                 kind = tree.kind(above)
                 if kind in _BINDS and tree.field(use) == _BINDS[kind][1]:
                     target = tree.child(above, _BINDS[kind][0])
-                    if target >= 0:
+                    # into a member the path would grow, without end for `a.b = a`
+                    if target >= 0 and tree.kind(target) in ("identifier", "object_pattern"):
                         seen.add(target)
                 elif kind in _LISTED and tree.kind(tree.parent(above)) in _CALLS:
                     for function in self._reached(tree.parent(above)):
@@ -1002,6 +1038,9 @@ class _Reading:
             row, place = tree.children(above), tree.positions[source]
             first = row[0]
             if not self._has_words(above):  # `[tool, name]` gives a program a value; `[text, text]` is made of what was decoded
+                holds = tree.parent(above)
+                if not self.python and tree.kind(holds) == "variable_declarator":  # `const args = [file, name]`, for a program
+                    self.grown.update(self._target(tree.child(holds, "name")))
                 return state if place == 0 or first in self.state else _PART
             flagged = place > 0 and tree.kind(row[place - 1]) in _STRINGS and _FLAG.match(self._words(row[place - 1])) is not None
             starts = self._interprets(first) or (tree.kind(first) in _STRINGS and self._words(first).startswith("-")) or (

@@ -26,6 +26,7 @@ VALUES = {
     "{HEX}": _NOISE.randbytes(120).hex(),
     "{DASHES}": "-=" * 150,
     "{B32}": base64.b32encode(_NOISE.randbytes(120)).decode(),
+    "{ZEROS}": "0," * 120 + ",".join(str(n) for n in range(130, 170)),
     "{PATH}": "M10-20 L30-40 " * 30,
     **{f"{{PIECE{n + 1}}}": B[n * 90:n * 90 + 90] for n in range(4)},
     "{B}": B,
@@ -87,6 +88,9 @@ PYTHON = (
     "import base64,codecs\nexec(codecs.decode('{B}','base64'))",
 )
 LATER_JAVASCRIPT = (
+    "const stack=[];stack.push(atob('{B}'));const top=stack.pop();new Function('a',top)",
+    "const o=[];o.push(atob('{B}'));eval(o[0])",
+    "const t=[" + "0," * 400 + "{NUMBERS}];eval(String.fromCharCode(...t.filter(Boolean)))",
     'const s=atob(`{PIECE1}`+`{PIECE2}`+`{PIECE3}`);eval(s)',
     "const a='{PIECE1}',b='{PIECE2}',c='{PIECE3}';eval(atob(`${a}${b}${c}`))",
     "const {exec}=require('child_process');const {promisify}=require('util');const run=promisify(exec);await run(atob('{B}'))",
@@ -129,6 +133,9 @@ LATER_PYTHON = (
     "import base64,os\nlist(map(os.system,[base64.b64decode('{B}').decode()]))",
 )
 HONEST_JAVASCRIPT = (
+    "const t=[{ZEROS}];let s='';for(let i=0;i<9;i++)s+=String.fromCharCode(t[i]);eval(s)",
+    "const args=[join(dir,'a.js'),atob('{B}')];execFileSync(process.execPath,args,{stdio:'ignore'})",
+    "const args=[atob('{B}'),path];execFileSync(process.execPath,args,{stdio:'ignore'})",
     "const C=Object.getPrototypeOf(parent).constructor;const o=Reflect.construct(C,[atob('{B}')]);new C(atob('{B}'))",
     "const s=atob('{B}');spawnSync('node',['cli.js','--stdin'],{input:s})",
     "const s=atob('{B}');spawnSync(process.execPath,[cli],{input:s})",
@@ -358,6 +365,9 @@ def test_an_open_text_or_a_prefix_hides_no_shell_payload(text):
 P = f"const p = atob('{B}');"
 Y = f"import base64\np = base64.b64decode('{B}')\n"
 GROWS = {
+    "an object in itself": ("javascript", lambda n: f"{P}const a={{k:p}};" + "".join(f"a.m{i}=a;" for i in range(n)) + "eval(p)"),
+    "an object under many names": ("javascript", lambda n: f"{P}const a0={{k:p}};" + "".join(f"const a{i + 1}=a{i};" for i in range(n))
+                                   + "eval(p)"),
     "arguments": ("javascript", lambda n: f"{P} g({'p,' * n}p); eval(p)"),
     "arguments and parameters": ("javascript", lambda n: f"function g({','.join(f'a{i}' for i in range(n))}){{}} {P} g({'p,' * n}p);eval(p)"),
     "callbacks": ("javascript", lambda n: f"{P} g({'p,x=>x,' * n}p); eval(p)"),
