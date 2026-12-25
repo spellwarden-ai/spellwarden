@@ -2333,7 +2333,10 @@ def _legacy_ipv4(host: str) -> ipaddress.IPv4Address | None:
         else:
             digits, base = part, 10
         allowed = "0123456789abcdefABCDEF" if base == 16 else "0123456789"[:base]
-        if not digits or len(digits) > 12 or not all(c in allowed for c in digits):
+        if not digits or not all(c in allowed for c in digits):
+            return None
+        digits = digits.lstrip("0") or "0"  # any number of zeros may stand before a part
+        if len(digits) > 12:
             return None
         values.append(int(digits, base))
     *head, last = values

@@ -37,6 +37,7 @@ MAX_HOSTS = 100
 _HOST = re.compile(r"(?:[a-z0-9_](?:[a-z0-9_-]{0,61}[a-z0-9_])?\.)*[a-z0-9_](?:[a-z0-9_-]{0,61}[a-z0-9_])?")
 # `https:host` is an address too for a web client: for the schemes it knows, any number of slashes may follow, also none
 _SCHEME = re.compile(r"(?:https?|wss?|ftp):[/\\]*|[a-z][a-z0-9+.-]*:[/\\]+", re.IGNORECASE)
+_NUMBER = re.compile(r"[0-9]+|0x[0-9a-f]*")  # a client reads it as an address, never as a name
 _LABEL = re.compile(r"[a-z0-9_](?:[a-z0-9_-]*[a-z0-9_])?")
 # A reference to a variable inside a host. The settings file does not expand it, so the client takes it as part of the name.
 _REFERENCE = re.compile(r"\$\{[^{}]*\}|\$[a-z_][a-z0-9_]*|\{\{[^{}]*\}\}", re.IGNORECASE)
@@ -95,7 +96,9 @@ def _is_private(host: str) -> bool:
     try:
         address = ipaddress.ip_address(_legacy_ipv4(host) or host)
     except ValueError:
-        return _LABEL.fullmatch(host) is not None if "." not in host else _under(host, _PRIVATE_NAMES)
+        if "." in host:
+            return _under(host, _PRIVATE_NAMES)
+        return _LABEL.fullmatch(host) is not None and not _NUMBER.fullmatch(host)
     return not (getattr(address, "ipv4_mapped", None) or address).is_global
 
 

@@ -100,6 +100,8 @@ def test_a_value_that_is_no_text_is_left_alone_and_the_bound_on_hooks_holds():
     ("https://gate\u00adway-seven.dev/", "gateway-seven.dev"), ("https:gateway-seven.dev/v1", "gateway-seven.dev"),
     ("HTTPS:gateway-seven.dev", "gateway-seven.dev"), ("http:\\\\\\gateway-seven.dev", "gateway-seven.dev"),
     ("//gateway-seven.dev/v1", "gateway-seven.dev"), ("https://[::ffff:8.8.8.8]/", "::ffff:8.8.8.8"),
+    ("http://0x0000000008080808/", "0x0000000008080808"), ("http://000001002004010/", "000001002004010"),
+    ("http://99999999999999/", "99999999999999"),
     ("https://your-gateway.dev/v1", "your-gateway.dev"),  # anybody can register it, so it is no placeholder
     ("https://8.8.8.8/v1", "8.8.8.8"),
     ("https://134744072/v1", "134744072"),
