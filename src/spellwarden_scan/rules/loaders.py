@@ -35,6 +35,7 @@ _RUN = re.compile(r"(?<![A-Za-z0-9+/_=-])[A-Za-z0-9+/_=-]{40,}")
 _WHOLE = re.compile(r"[A-Za-z0-9+/_=-]*\Z")
 _ASCII85 = re.compile(r"[!-~]*\Z")
 _HEX = re.compile(r"[0-9a-fA-F]*\Z")
+_BASE32 = re.compile(r"[A-Z2-7]*=*\Z")
 _BREAKS = re.compile(r"\\?\s*\n\s*")
 _ESCAPE = re.compile(r"\\x[0-9a-fA-F]{2}|\\[0-7]{3}")
 _NUMBERS = re.compile(r"(?<![\w.])(?:(?:0[xX])?[0-9a-fA-F]{1,3}\s{0,40},\s{0,40}){49}")  # fifty numbers of a byte each
@@ -70,6 +71,10 @@ _PY_WHOLE = frozenset({"os.system", "os.popen", "subprocess.getoutput", "subproc
                        "asyncio.create_subprocess_shell"})
 _PY_LISTED = frozenset({"subprocess.run", "subprocess.Popen", "subprocess.call", "subprocess.check_call", "subprocess.check_output"})
 _PY_CODE = frozenset({"exec", "eval", "builtins.exec", "builtins.eval", "__builtins__.exec", "__builtins__.eval"})
+# what a known decoder or runner is a member of
+_JS_MODULES = frozenset({"Buffer", "String", "Uint8Array", "zlib", "vm", "child_process", "window", "globalThis", "global", "self"})
+_PY_MODULES = frozenset({"base64", "binascii", "codecs", "zlib", "gzip", "bz2", "lzma", "marshal", "pickle", "subprocess", "os",
+                         "asyncio", "builtins", "__builtins__", "types", "bytes", "bytearray"})
 _PROGRAM = r"(?:[\w./\\:-]*[/\\])?(?:node|nodejs|bun|deno|python[0-9.]*|py|pypy3?|(?:ba|z|da|k)?sh|perl|ruby|php|pwsh|powershell|cmd)(?:\.exe)?"
 _INTERPRETER = re.compile(rf"{_PROGRAM}\Z", re.IGNORECASE)
 _FLAG = re.compile(r"(?:-\w*[ce]|-p|-pe|--eval|--print|-Command|-EncodedCommand|/c|eval)\Z", re.IGNORECASE)
@@ -127,10 +132,13 @@ Name = tuple[int, str]  # a name and the scope that declares it
 
 
 def _encoded(run: str) -> bool:
-    """A run of letters and digits that looks like encoded text: hexadecimal, or both cases and digits. No path, no rule of dashes."""
-    kinds = len(set(run[:4000]))
-    return kinds >= 8 and (_HEX.match(run) is not None or (kinds >= 14 and any(c.isdigit() for c in run[:4000])
-                                                         and any(c.isupper() for c in run[:4000]) and any(c.islower() for c in run[:4000])))
+    """A run of letters and digits that looks like encoded text: hexadecimal, base32, or base64. A rule of dashes has few signs; a
+    piece under `_ENOUGH` characters has both cases and digits, which a path or a long name seldom has."""
+    signs = set(run)
+    if len(signs) < 14:
+        return len(signs) >= 8 and _HEX.match(run) is not None
+    return len(run) >= _ENOUGH or _HEX.match(run) is not None or any(c.isdigit() for c in signs) and any(
+        c.isupper() for c in signs) and (any(c.islower() for c in signs) or _BASE32.match(run) is not None)
 
 
 def _worth(text: str) -> bool:
@@ -426,8 +434,9 @@ class _Reading:
         if found is None:
             callee = self._callee(call)
             kind = self.tree.kind(callee) if callee >= 0 else ""
-            if kind in _FUNCTIONS:
-                found = [callee]
+            if kind in _FUNCTIONS or self._library(self._name(call)):
+                # `cp.exec(text)` is Node's, whatever method of that name a class of the file has
+                found = [callee] if kind in _FUNCTIONS else []
             elif kind in _NAMES:
                 found = self.functions.get(self._key(callee), [])
             elif kind in _DOTTED:  # a name several objects use says nothing about which one is called
@@ -437,6 +446,12 @@ class _Reading:
                 found = []
             self._targets[call] = found = found if len(found) <= _FEW else []
         return found
+
+    def _library(self, name: str) -> bool:
+        """A name that an import, `require` or the language itself gives a meaning this reading knows."""
+        parts = name.split(".")
+        return len(parts) > 1 and (parts[0] in (_PY_MODULES if self.python else _JS_MODULES)
+                                   or (parts[0] not in _SELVES and self._decoder(parts)))
 
     def _parameters(self, function: int) -> list[list[Name]]:
         rows = self._rows.get(function)
@@ -978,7 +993,7 @@ class _Reading:
         """The call runs a decoded value as code, as a command, or by an interpreter."""
         tree = self.tree
         name, arguments = self._name(call), self._arguments(call)
-        if self._reached(call):
+        if self._reached(call) and name not in ("eval", "exec"):  # one the file defines may be there for show
             return False
         holder, _, last = name.rpartition(".")
         if last in _PASSED_ON and holder:  # `eval.call(null, text)`

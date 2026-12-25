@@ -2141,11 +2141,11 @@ def _vendored(builder: _Builder, directory: str, nested: tuple[str, ...], budget
     fileset = builder.fileset
     if fileset.index is not None:
         return {}
-    if directory == "." and fileset.git_listed and not fileset.repo_prefix:
-        listed = {path.partition("/")[0] for path in builder.paths}
-        builder.notices.extend(dependency_folders.unread(fileset.root, listed.__contains__, left_out))
-        return {}
     inner = frozenset(nested)
+    if directory == "." and fileset.git_listed and not fileset.repo_prefix:
+        builder.notices.extend(dependency_folders.unread(fileset.root, builder.paths.__contains__, left_out, inner.__contains__,
+                                                         deadline))
+        return {}
     found = dependency_folders.read(_on_disk_path(fileset.root, directory) if directory != "." else fileset.root,
                                     "" if directory == "." else directory, budget, root=fileset.root,
                                     known=builder.paths.__contains__,

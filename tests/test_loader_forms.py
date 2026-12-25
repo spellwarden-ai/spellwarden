@@ -197,6 +197,45 @@ def test_a_program_the_grammar_cannot_read_whole_ends_the_scan_in_no_way(grammar
     assert "SW-SKL-004" in {found.rule_id for found in result.findings}
 
 
+C32 = base64.b32encode(_NOISE.randbytes(300)).decode()
+DISGUISED_JAVASCRIPT = (
+    "const cp=require('child_process');class X{exec(a){}} cp.exec(atob('{B}'))",
+    "class X{static from(a){}} eval(Buffer.from('{B}','base64').toString())",
+    "class X{inflate(a){}} const s=pako.inflate('{B}');eval(s)",
+    "function eval(a){} eval(atob('{B}'))",
+    "eval(atob('" + "A" * 5000 + "{B}'))",
+)
+DISGUISED_PYTHON = (
+    "import base64\nexec(base64.b32decode('" + C32 + "'))",
+    "import subprocess,base64\nclass A:\n  def run(self,x): pass\nsubprocess.run(base64.b64decode('{B}'),shell=True)",
+    "from base64 import b64decode\nif 0:\n  def b64decode(x): pass\nexec(b64decode('{B}'))",
+)
+_DECODED = 'C=$(echo {B} | base64 -d)\n'
+DISGUISED_SHELL = (
+    'echo "<<EOF"\n' + _DECODED + 'eval "$C"\n',
+    ": $((1<<EOF))\n" + _DECODED + 'eval "$C"\nEOF\n',
+    "X='abc\n" + _DECODED + 'eval "$C"\n',
+    "bash <<'EOF'\n" + _DECODED + 'eval "$C"\nEOF\n',
+    "P=" + "A" * 5000 + '{B}\nC=$(echo $P | base64 -d)\neval "$C"',
+    "P=" + "a/b/" * 500 + '{B}\nC=$(echo $P | base64 -d)\neval "$C"',
+)
+
+
+@pytest.mark.parametrize("text", DISGUISED_JAVASCRIPT)
+def test_a_name_or_a_prefix_hides_no_javascript_payload(text):
+    assert loader_lines(filled(text), "javascript", "x")
+
+
+@pytest.mark.parametrize("text", DISGUISED_PYTHON)
+def test_a_name_or_an_alphabet_hides_no_python_payload(text):
+    assert loader_lines(filled(text), "python", "x")
+
+
+@pytest.mark.parametrize("text", DISGUISED_SHELL)
+def test_an_open_text_or_a_prefix_hides_no_shell_payload(text):
+    assert shell_loader_lines(filled(text))
+
+
 P = f"const p = atob('{B}');"
 Y = f"import base64\np = base64.b64decode('{B}')\n"
 GROWS = {

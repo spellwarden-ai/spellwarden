@@ -88,16 +88,28 @@ def read(skill: str, shown: str, budget: Budget, *, root: str, known: Callable[[
     return Read(reading.files, tuple(notices), tuple(errors))
 
 
-def unread(root: str, known: Callable[[str], bool], left_out: Callable[[str], bool]) -> Iterator[Notice]:
+def unread(root: str, known: Callable[[str], bool], left_out: Callable[[str], bool], nested: Callable[[str], bool],
+           deadline: Deadline | None) -> tuple[Notice, ...]:
     """The notices for a skill that is the top of a git work tree: its dependency folders are the project's own. What git does not
     list there was installed on this machine and is handed to nobody, so it is named and not read."""
-    for name in sorted(NAMES):
-        if os.path.isdir(os.path.join(root, name)) and not left_out(name) and not known(name):
-            yield Notice("dependency_folder", name, "installed packages of this repository, not in git: not read. A copy of the "
-                         "skill that holds the folder is read when it is scanned")
+    reading = _Folders(os.path.realpath(root), Budget(), known, lambda _path: True, left_out, nested, deadline)
+    notices: list[Notice] = []
+    try:
+        for real, name in reading.find(root, ""):
+            if any(not known(f"{name}/{os.path.relpath(os.path.join(directory, file), real)}".replace(os.sep, "/"))
+                   for directory, _below, files in os.walk(real) for file in files):
+                notices.append(Notice("dependency_folder", name, "installed packages of this repository, not in git: not read. "
+                                      "A copy of the skill that holds the folder is read when it is scanned"))
+    except _Ended as why:
+        reading.problems.append(str(why))
+    if reading.problems:  # nothing of these folders is read either way, so the scan is no less complete
+        notices.append(Notice("dependency_folder", ".", f"{reading.said()}; dependency folders that are not in git may lie "
+                                                        "there, and none of them is read"))
+    return tuple(notices)
 
 
 def inside(place: str, root: str) -> bool:
+    place, root = os.path.normcase(place), os.path.normcase(root)
     try:
         return os.path.commonpath([place, root]) == root
     except ValueError:  # two drives of a Windows machine
@@ -223,6 +235,13 @@ class _Folders:
             return None
         return target
 
+    def _read_there(self, named: str, target: str) -> bool:
+        """The link `named` tells an interpreter nothing that the name of its target does not: the file is read where it lies."""
+        grammar, there = loaders.grammar_of(named), loaders.grammar_of(target)
+        if grammar is not None:
+            return grammar == there
+        return there is not None or "." not in os.path.basename(target)[1:]
+
     def _script(self, place: str, named: str, real: str) -> bytes | None:
         """The bytes of a script that can hold a payload, else None; `named` is its path in the folder, for a message. A file
         without an extension is a script by its first line, and a link of that kind that leaves the scanned directory is the
@@ -233,8 +252,8 @@ class _Folders:
                 target = self._elsewhere(place, named, real, quiet=not by_name)
                 if target is None:
                     target = os.path.realpath(place)
-                    if not by_name or not inside(target, real) or not os.path.isfile(target) or loaders.grammar_of(target):
-                        return None  # read where it lies, or nothing to read
+                    if not inside(target, real) or not os.path.isfile(target) or self._read_there(named, target):
+                        return None
                 place = target
             info = os.lstat(place)
             if not stat.S_ISREG(info.st_mode):

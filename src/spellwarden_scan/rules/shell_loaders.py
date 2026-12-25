@@ -54,11 +54,16 @@ def _payload(text: str) -> bool:
         run = match[0].rstrip("=")
         if run.startswith("\\") or (_HEX.match(run) and len(run) >= 80):
             return True
-        head = run[:4000]
-        if head.count("/") * 12 <= len(head) and len(set(head)) >= 14 and any(c.isdigit() for c in head) \
-                and any(c.isupper() for c in head) and any(c.islower() for c in head):
+        # a path has a sign in every few letters; what is padded with one still has a long part without
+        parts = [run] if run.count("/") * 12 <= len(run) else [part for part in run.split("/") if len(part) >= 40]
+        if any(_mixed(part) for part in parts):
             return True
     return False
+
+
+def _mixed(run: str) -> bool:
+    signs = set(run)
+    return len(signs) >= 14 and any(c.isdigit() for c in signs) and any(c.isupper() for c in signs) and any(c.islower() for c in signs)
 
 
 class _Script:
@@ -69,22 +74,24 @@ class _Script:
         self.held_files: set[str] = set()
         self.names: set[str] = set()
         self.files: set[str] = set()
-        # a here-document or a quoted text that goes on: the line it ends with, and what it fills once a payload was seen in it
-        self.until: str | None = None
-        self.quoted = False
-        self.waiting: tuple[set[str], set[str], set[str], set[str]] = (set(), set(), set(), set())
+        # the here-documents and quoted texts that go on: the word or the quote each ends with, and what it fills once a payload was
+        # seen in it. Their lines are read as commands all the same: `echo "<<END"` opens nothing, and one may never end
+        self.open: dict[str, tuple[set[str], set[str], set[str], set[str]]] = {}
 
-    def inside(self, line: str) -> bool:
-        """Reads a line of an open text; whether the line belongs to it altogether."""
-        if self.until is None:
-            return False
-        ends = self.until in line if self.quoted else line.strip() == self.until
+    def inside(self, line: str) -> None:
+        """Reads a line for the texts that are open."""
+        if not self.open:
+            return
         if _payload(line):
-            for known, new in zip((self.held, self.held_files, self.names, self.files), self.waiting, strict=True):
-                known.update(new)
-        if ends:
-            self.until = None
-        return not (ends and self.quoted)
+            for waiting in self.open.values():
+                for known, new in zip((self.held, self.held_files, self.names, self.files), waiting, strict=True):
+                    known.update(new)
+            self.open.clear()  # each has what it waited for
+            return
+        self.open.pop(line.strip(), None)
+        for quote in "\"'":
+            if quote in line:
+                self.open.pop(quote, None)
 
     def line(self, line: str) -> bool:
         """Reads one command line; whether it runs something decoded."""
@@ -117,11 +124,13 @@ class _Script:
         if own and written is not None:  # `echo <payload> > text.b64`
             self.held_files.add(written[0])
         if here is not None:
-            self.until, self.quoted = here[1], False
-            self.waiting = (set(), set() if written is None else {written[0]}, names, files)
+            self._wait(here[1], (set(), set() if written is None else {written[0]}, names, files))
         elif (opened := _OPENED.search(line)) is not None:
-            self.until, self.quoted = opened[2], True
-            self.waiting = ({opened[1]}, set(), set(), set())
+            self._wait(opened[2], ({opened[1]}, set(), set(), set()))
+
+    def _wait(self, end: str, waiting: tuple[set[str], set[str], set[str], set[str]]) -> None:
+        for known, new in zip(self.open.setdefault(end, (set(), set(), set(), set())), waiting, strict=True):
+            known.update(new)
 
     def _decoded(self, line: str) -> tuple[dict[str, int], dict[str, int], set[str], set[str]]:
         """The names and the files the line fills by decoding a text of the script, each with the place on the line after which it
@@ -166,7 +175,8 @@ def shell_loader_lines(text: str, meter: Meter | None = None, path: str | None =
     for number, line in _commands(text):
         if meter is not None:
             meter.tick(len(line) + 1, path)
-        if script.inside(line) or line.lstrip().startswith("#"):
+        script.inside(line)
+        if line.lstrip().startswith("#"):
             continue
         if script.line(line):
             found.append(number)

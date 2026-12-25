@@ -86,6 +86,24 @@ def test_a_skill_at_the_top_of_a_git_repository_has_the_projects_own_folder(run_
     assert notices[0][0] == "node_modules" and "not in git: not read" in notices[0][1]
 
 
+def test_a_deeper_folder_of_a_skill_at_the_top_of_a_repository_is_named_too(run_cli, tmp_path):
+    tree(tmp_path, {"SKILL.md": SKILL, "scripts/node_modules/kit/index.mjs": LOADER, ".gitignore": "node_modules\n"})
+    git(tmp_path, "init", "-q")
+    code, _found, notices, errors = scan(run_cli, tmp_path)
+    assert (code, errors, [path for path, _ in notices]) == (0, [], ["scripts/node_modules"])
+
+
+@links
+def test_a_link_that_gives_a_file_another_language_is_read_under_its_own_name(run_cli, tmp_path):
+    tree(tmp_path, {f"{AT}/SKILL.md": SKILL, f"{AT}/node_modules/kit/data.py": LOADER, f"{AT}/node_modules/kit/tool.txt":
+                    "#!/usr/bin/env node\n" + LOADER})
+    kit = tmp_path / AT / "node_modules" / "kit"
+    (kit / "main.js").symlink_to(kit / "data.py")
+    (kit / "tool").symlink_to(kit / "tool.txt")
+    code, found, _notices, errors = scan(run_cli, tmp_path)
+    assert (code, errors) == (1, []) and {path for _, path in found} == {f"{AT}/node_modules/kit/{name}" for name in ("main.js", "tool")}
+
+
 def test_a_skill_scanned_alone_inside_a_git_repository_has_its_folder_read(run_cli, tmp_path):
     tree(tmp_path, {f"{AT}/SKILL.md": SKILL, f"{AT}/node_modules/kit/index.mjs": LOADER, ".gitignore": "node_modules\n"})
     git(tmp_path, "init", "-q")
@@ -208,6 +226,18 @@ def test_a_folder_that_cannot_be_listed_is_an_error(run_cli, tmp_path):
     finally:
         closed.chmod(0o755)
     assert (code, [path for path, _ in errors]) == (2, [f"{AT}/node_modules"]) and "cannot be listed" in errors[0][1]
+
+
+@pytest.mark.skipif(sys.platform == "win32" or not hasattr(os, "geteuid") or os.geteuid() == 0, reason="needs file modes")
+def test_a_closed_folder_of_a_project_that_is_a_skill_does_not_fail_its_scan(run_cli, tmp_path):
+    tree(tmp_path, {"SKILL.md": SKILL, ".gitignore": "data\n", "data/x": "1"})
+    git(tmp_path, "init", "-q")
+    (tmp_path / "data").chmod(0)
+    try:
+        code, _found, notices, errors = scan(run_cli, tmp_path)
+    finally:
+        (tmp_path / "data").chmod(0o755)
+    assert (code, errors, [path for path, _ in notices]) == (0, [], ["."]) and "cannot be listed" in notices[0][1]
 
 
 @links

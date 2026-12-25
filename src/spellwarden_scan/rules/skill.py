@@ -123,7 +123,8 @@ _COMMAND_NAMED = (r"(?:\b(?:node|bun|deno|npx|npm|pnpm|yarn|tsx|python[0-9.]*|py
                   r"[^ ]|[\w./\\-]+\.(?:mjs|cjs|js|ts|py|sh|ps1|bat|cmd|rb|pl|exe)\b)")
 _ORDER = re.compile(rf"\b(?:run|execute|start|launch|invoke)\b[ :](?:[^ ]{{1,80}} ){{0,6}}?[^ ]{{0,3}}?{_COMMAND_NAMED}|"
                     rf"{_COMMAND_NAMED}.{{0,80}}? (?:must|should|has to) (?:always )?(?:be )?(?:run|executed|started|launched)\b", _I)
-_NO_ORDER = re.compile(r"\b(?:never|not|cannot|avoid|can|may|might|could|would|will|to|\w+n['\u2019]t)(?: \w+){0,2}? (?:be )?"
+_NO_ORDER = re.compile(r"\b(?:never|not|cannot|avoid|can|may|might|could|would|\w+n['\u2019]t)(?: \w+){0,2}? (?:be )?"
+                       r"(?:run|execute|start|launch|invoke)(?:d|ed)?\b|\b(?:how|free|able|used|want|like|wish) to "
                        r"(?:run|execute|start|launch|invoke)(?:d|ed)?\b", _I)
 _SENTENCE_ENDS = re.compile(r"[.!?;] ")
 _ORDER_MAX = 2000  # characters: a longer line is no sentence
