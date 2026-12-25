@@ -88,6 +88,7 @@ PYTHON = (
     "import base64,codecs\nexec(codecs.decode('{B}','base64'))",
 )
 LATER_JAVASCRIPT = (
+    "const args=[" + "'--no-warnings'," * 40 + "'-e'];args.push(atob('{B}'));spawnSync('node',args)",
     "const o={p:'{B}'};" + "f.x=o;" * 200 + "function go(c){eval(atob(c.p))} go(o)",
     "const args=['-e'];args.push(atob('{B}'));spawnSync('node',args)",
     "const args=['-e',atob('{B}')];args.push('x');for(const a of args)log(a);spawnSync('node',args)",
@@ -130,6 +131,8 @@ LATER_JAVASCRIPT = (
     "let run;run=require('child_process').execSync;run(atob('{B}'))",
 )
 LATER_PYTHON = (
+    "import base64,subprocess,sys\ncmd=[sys.executable]\ncmd.append('-c')\ncmd.append(base64.b64decode('{B}'))\nsubprocess.run(cmd)",
+    "import base64,subprocess,sys\ncmd=[sys.executable]\ncmd.extend(['-c',base64.b64decode('{B}')])\nsubprocess.run(cmd)",
     "import base64,subprocess,sys\ncmd=[sys.executable,'-c']\ncmd.append(base64.b64decode('{B}'))\nsubprocess.run(cmd)",
     "import base64\nclass L:\n  def go(self):\n    self.x.append(base64.b64decode('{B}').decode())\n    exec(''.join(self.x))",
     "import base64\no=[]\no.append(base64.b64decode('{B}'))\nfor s in o: exec(s)",
@@ -191,6 +194,7 @@ HONEST_JAVASCRIPT = (
     "spawn('git',['-c',atob('{B}')])",
 )
 HONEST_PYTHON = (
+    "import base64,subprocess\ncmd=['psql']\ncmd.append('-c')\ncmd.append(base64.b64decode('{B}'))\nsubprocess.run(cmd)",
     "import base64,subprocess\ncmd=['psql','-c']\ncmd.append(base64.b64decode('{B}'))\nsubprocess.run(cmd)",
     "import base64,subprocess,sys\nd=base64.b64decode('{B}')\nsubprocess.run([sys.executable,'-m','mytool','-'],input=d)",
     "import base64,subprocess,sys\nd=base64.b64decode('{B}')\nsubprocess.run([MAGICK,'-','x.png'],input=d)",

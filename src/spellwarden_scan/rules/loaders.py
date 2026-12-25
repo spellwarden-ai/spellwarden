@@ -1313,23 +1313,24 @@ class _Reading:
         Python with the interpreter itself, `args = ["python", "-c"]`."""
         found = self._flags.get(name)
         if found is None:
-            tree, found = self.tree, False
+            tree, flag, starts = self.tree, False, not self.python
             for use in self._used(name):
                 self._tick()
                 above = tree.parent(use)
                 kind, call = tree.kind(above), tree.parent(above)
+                words: list[int] = []
                 if kind in _BINDS and tree.field(use) == _BINDS[kind][0]:
                     value = tree.child(above, _BINDS[kind][1])
                     words = tree.children(value) if value >= 0 and tree.kind(value) in _ARRAYS else []
-                    if self.python and words and not self._interprets(words[0]):
-                        words = []
+                    starts = starts or (bool(words) and self._interprets(words[0]))
                 elif kind in _DOTTED and call >= 0 and tree.kind(call) in _CALLS and self._callee(call) == above:
-                    words = self._arguments(call) if not self.python else []
-                else:
-                    continue
-                if any(tree.kind(word) in _STRINGS and _FLAG.match(self._words(word)) for word in words[:_FEW]):
-                    found = True
+                    for word in self._arguments(call):  # `args.push("-e")`, `args.extend(["-c", text])`
+                        words.extend(tree.children(word) if tree.kind(word) in _ARRAYS else (word,))
+                self._tick(len(words))
+                flag = flag or any(tree.kind(word) in _STRINGS and _FLAG.match(self._words(word)) for word in words)
+                if flag and starts:
                     break
+            found = flag and starts
             self._flags[name] = found
         return found
 
