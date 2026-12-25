@@ -187,6 +187,8 @@ def test_notice_and_error_codes_are_todays_plus_the_closed_lists_of_spec_6_9():
         "archive_not_read", "attestation_not_available", "attestations_not_saved",
         # 1.46.0: a submodule, a nested repository or a linked worktree the scan did not enter
         "nested_repository",
+        # 1.49.0: a dependency folder inside a skill, read for hidden payloads only
+        "dependency_folder",
         # 1.47.0: a probed server whose texts were not all judged in the time for one server or before --time-limit
         "probe_not_judged",
         # 1.47.0: the delegation policy

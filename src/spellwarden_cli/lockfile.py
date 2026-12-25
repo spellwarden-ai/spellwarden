@@ -352,13 +352,16 @@ def _warn(message: str) -> None:
 
 
 def _remote_servers(found: Discovery) -> list[tuple[str, str]]:
-    """`(item, url)` of every remote server entry of a judged configuration document."""
+    """`(item, url)` of every remote server entry of a judged configuration document, one of a type the probe does not know
+    included when its address is https."""
+    from spellwarden_cli import probing
     servers: list[tuple[str, str]] = []
     for document in (*found.documents, *found.code_documents):  # 1.31.0: servers declared in framework code too
         if document.error not in (None, "truncated"):
             continue
         for server in document.servers:
-            if server.transport in ("http", "sse") and server.url:
+            if server.url and (server.transport in ("http", "sse")
+                               or server.transport == "unknown" and probing.is_https(server.url)):
                 servers.append((f"{document.path}#{server.name}", server.url))
     return sorted(servers)
 
@@ -380,7 +383,7 @@ def probe_pins(found: Discovery, stored: Mapping[str, dict], *, now_iso: str,
     for item, url in _remote_servers(found):
         report = reports.get(item)
         if report is None:
-            reason = "only https:// servers are probed" if not url.startswith("https://") else "the server was not probed"
+            reason = "only https:// servers are probed" if not probing.is_https(url) else "the server was not probed"
         else:
             pin, partial = pin_of(item, report.listing if report.status == "probed" else None)
             held = _held_kinds(stored.get(item), pin)

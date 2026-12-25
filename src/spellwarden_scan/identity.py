@@ -590,9 +590,9 @@ def _launcher_of(command: str, args: Sequence[str]) -> tuple[str, list[str]] | N
 
 def _reduce_source(value: str) -> str | None:
     """`scheme://host[:port]/path`: userinfo, query and fragment removed, scheme and host lower-cased. None for a value
-    that is not an absolute URL (a directory, `file:`), holds `${`, or has a comma in its path (the encoding joins
-    sources with commas)."""
-    if not isinstance(value, str) or "${" in value:
+    that is not an absolute URL (a directory, `file:`), holds `${`, names two hosts (1.49.0), or has a comma in its path (the
+    encoding joins sources with commas)."""
+    if not isinstance(value, str) or "${" in value or names_two_hosts(value):
         return None
     parts = url_parts(value)
     if parts is None or "," in parts.path:

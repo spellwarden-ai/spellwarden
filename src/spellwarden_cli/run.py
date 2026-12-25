@@ -28,7 +28,7 @@ from spellwarden_scan.rules.a2a import DELEGATION_RULE_IDS
 from spellwarden_scan.rules.textparse import ParserUnavailable
 
 from spellwarden_cli import agents as agents_module
-from spellwarden_cli import advisories, delegation, dependencies, details, discover, files
+from spellwarden_cli import advisories, delegation, dependencies, details, discover, files, nested_repositories
 from spellwarden_cli.ci import ORG_RE
 from spellwarden_cli.discover import Discovery, SkillPackage
 from spellwarden_cli.report import LockState, Notice, ProbeReport, Report, ReportFinding, SkillLint, mark_in_tests
@@ -91,6 +91,8 @@ class ScanOptions:
     worktrees: bool = True
     # 1.46.0: `root` as the command line has it, for the commands the messages name; None: not said
     given: str | None = None
+    # 1.49.0: the dependency folders inside skills are read for hidden payloads; `verify`, which judges no rule, does not
+    vendored: bool = True
 
 
 # 1.45.0: `--save-attestations` in a run that has no credential and is no request of a fork or by Dependabot
@@ -243,7 +245,9 @@ def scan(options: ScanOptions) -> Report:
     found = discover.discover(fileset, listed_cards=a2a.cards, agents_configured=bool(a2a.agents or added),
                               instructions=options.settings.instructions, follow_links=options.follow_links, deadline=deadline,
                               dependencies=dependencies.active(options, hosted=hosted_lookup),
-                              lookup_chosen_by_server=dependencies.choice(options, hosted_lookup) == "hosted")
+                              lookup_chosen_by_server=dependencies.choice(options, hosted_lookup) == "hosted",
+                              vendored=(lambda path: files.selected(path, options.settings)) if options.vendored else None,
+                              vendored_folder=lambda path: nested_repositories.left_out(path, options.settings))
     notices: list[Notice] = [*fileset.notices, *found.notices, *early, *policy_notices]
     errors: list[Notice] = [*fileset.errors, *found.errors, *policy_errors]
     options.log(f"{len(fileset.entries)} files listed, {len(found.items)} items discovered")
@@ -468,6 +472,13 @@ def time_refused(error: TimeLimit, path: str, *, kind: str = "skill", file: str 
                   f"{lead} {when}; it was not judged, so the scan is incomplete: " + TIME_WAY_OUT.format("a file"))
 
 
+def program_unread(path: str) -> Notice:
+    """1.49.0: the error `unreadable` of a program that was too large or too dense to be searched for a decoded and run payload.
+    The findings of the rest of the skill are kept."""
+    return Notice("unreadable", path, "too large or too dense a program to be searched for a decoded and run payload, so the "
+                                      "scan is incomplete: split it, or leave it out with `exclude` in .spellwarden/config.yml")
+
+
 def parser_refused(error: ParserUnavailable, path: str, *, kind: str = "skill") -> Notice:
     """1.34.0 (text reading model spec 3.1, D72): the error `parser_unavailable` of a package the engine could not read because a
     grammar did not load. It is Spellwarden's own fault and never a pass: the scan is incomplete (exit 2) and the message says
@@ -514,7 +525,7 @@ def engine_findings(found: Discovery, rules: RuleSet, notices: list[Notice], err
                                         executable_paths=skill.engine_executable(), nested_roots=skill.nested,
                                         markdown_paths=skill.markdown, reviewed=reviewed, on_disk=skill.on_disk,
                                         package_sources=package_sources,
-                                        unlisted=frozenset(skill.caches),
+                                        unlisted=frozenset(skill.caches), vendored=skill.vendored,
                                         source_times=skill.source_times,
                                         **({"org_rule_budget": org_budget()} if org_budget is not None else {}),
                                         **({"deadline": deadline} if deadline is not None else {}))
@@ -546,6 +557,7 @@ def engine_findings(found: Discovery, rules: RuleSet, notices: list[Notice], err
             continue
         if result.org_rules_incomplete and errors is not None:
             errors.append(connected.org_rules_incomplete_error(result.org_rules_incomplete, skill.path))
+        refused_to.extend(program_unread(skill.as_written(path)) for path in result.programs_unread)
         findings.extend(ReportFinding(_as_written(skill, finding), skill.path) for finding in result.findings)
         notices.extend(Notice(notice.code, notice.path or skill.path, notice.message) for notice in result.notices)
         if result.truncated:
@@ -589,6 +601,7 @@ def engine_findings(found: Discovery, rules: RuleSet, notices: list[Notice], err
             continue
         if result.org_rules_incomplete and errors is not None:
             errors.append(connected.org_rules_incomplete_error(result.org_rules_incomplete, instruction.path))
+        refused_to.extend(program_unread(path) for path in result.programs_unread)
         findings.extend(ReportFinding(finding, instruction.path) for finding in result.findings)
         # verification r7 AA18: the notices of the build (`text_read_with_errors`, `binary_named_as_text`), as for a skill
         notices.extend(Notice(notice.code, notice.path or instruction.path, notice.message) for notice in result.notices)

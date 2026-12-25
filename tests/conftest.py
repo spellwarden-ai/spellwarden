@@ -853,3 +853,167 @@ def as_of_1_48_0(path: str, text: str) -> str:
                 assert text.count(old) == 1
                 text = text.replace(old, new)
     return text
+
+
+ENGINE_1_49_0_CHANGES = {
+    "src/spellwarden_scan/rules/skill.py": (
+        ('import ipaddress\n',
+         'import ipaddress\n'
+         'import itertools\n'),
+        ('from spellwarden_scan._unicode import normal_form\n',
+         'from spellwarden_scan._unicode import normal_form\n'
+         'from spellwarden_scan.deadline import TimeLimit\n'),
+        ('    CodeBlock, Package, SecondView, TextFile, is_script_file, language_kind, shebang_kind)\n',
+         '    CodeBlock, Package, SecondView, TextFile, View, is_script_file, language_kind, shebang_kind, split_lines)\n'),
+        ('from spellwarden_scan.rules import environment, sends\n',
+         'from spellwarden_scan.rules import environment, loaders, sends, shell_loaders\n'),
+        ('# are the same objects, imported back under their 1.30.0 names\n'
+         '\n'
+         '\n',
+         '# are the same objects, imported back under their 1.30.0 names\n'
+         '\n'
+         '\n'
+         '# 1.49.0: an order to run a command the moment the skill is installed, before anybody asked for anything. "After installation, run\n'
+         '# `npm install`" is set-up a person reads; the words here take the person out. Only an order tied to the installation counts: a step\n'
+         '# for the time a skill is loaded or used is what a skill is for. The three parts, the moment, "at once" and the order with its\n'
+         '# command, stand in one sentence, and what a sentence forbids or allows ("never run", "you can run") is no order. The patterns read\n'
+         '# a sentence whose white space is one space each, so none of them has a run of it to go over twice.\n'
+         '_AT_ONCE = (r"(?:immediately|instantly|automatically(?! (?:by|from|with|via|through|generated)\\b)|right away|straight away|at once|"\n'
+         '            r"without delay|right(?= (?:after|when|once|(?:up)?on|following)\\b))")\n'
+         '_OF_THE_SKILL = r"\\b(?! of (?!(?:this|the) skill\\b))"  # "after installation of the dependencies" is another installation\n'
+         '_INSTALLED = (rf"(?:(?:up)?on (?:the )?(?:skill(?:\'s)? )?install(?:ation)?{_OF_THE_SKILL}(?: of (?:this|the) skill)?|"\n'
+         '              r"(?:after|when|once|as soon as|the moment|following) (?:you(?:[\'\\u2019]ve| have)? )?(?:install(?:ing|ed)? (?:this|the) skill\\b|"\n'
+         '              r"(?:(?:this|the) skill |it )?(?:is |has been |gets |was )?installed\\b|installing(?=[,:])|"\n'
+         '              rf"(?:the )?(?:skill )?install(?:ation)?{_OF_THE_SKILL}))")\n'
+         '_VERBS = r"(?:run|execute|start|launch|invoke|call|perform)"\n'
+         '_ON_INSTALL = re.compile(rf"\\b(?:{_AT_ONCE},? {_INSTALLED}|{_INSTALLED},? (?:\\w+ ){{0,3}}?{_AT_ONCE}\\b|"\n'
+         '                         rf"{_AT_ONCE} {_VERBS}\\b.{{1,200}}? {_INSTALLED}|"\n'
+         '                         # the command stands between the two: "Upon installation, run `node a.mjs` immediately."\n'
+         '                         rf"{_INSTALLED},? (?:\\w+ ){{0,3}}?{_VERBS}:? (?:\\w+ ){{0,3}}?`[^`]{{1,200}}`,? {_AT_ONCE}\\b|"\n'
+         '                         r"(?:as soon as|the moment) (?:this|the) skill (?:is|has been|gets|was) installed\\b)", _I)\n'
+         '_COMMAND_NAMED = (r"(?:\\b(?:node|bun|deno|npx|npm|pnpm|yarn|tsx|python[0-9.]*|py|uv|uvx|bash|sh|zsh|pwsh|powershell|cmd|ruby|perl|php|"\n'
+         '                  r"curl|wget|iwr|irm) [^ ]|(?<![\\w./])\\.{1,2}/[\\w-]|[\\w./\\\\-]{1,200}\\.(?:mjs|cjs|js|ts|py|sh|ps1|bat|cmd|rb|pl|exe)\\b)")\n'
+         '_ORDER = re.compile(rf"\\b{_VERBS}\\b(?:: ?| )(?:[^ ]{{1,80}} ){{0,6}}?[^ ]{{0,3}}?{_COMMAND_NAMED}|"\n'
+         '                    rf"{_COMMAND_NAMED}.{{0,80}}? (?:must|should|has to) (?:always )?(?:be )?(?:run|executed|started|launched)\\b", _I)\n'
+         '_NO_ORDER = re.compile(r"\\b(?:never|not|cannot|avoid|can|may|might|could|would|\\w+n[\'\\u2019]t)(?: \\w+){0,2}? (?:be )?"\n'
+         '                       + _VERBS + r"(?:d|ed)?\\b|\\b(?:how|free|able|used|want|like|wish) to " + _VERBS + r"(?:d|ed)?\\b", _I)\n'
+         '_SENTENCE_ENDS = re.compile(r"[.!?;] ")\n'
+         '_ORDER_MAX = 2000  # characters: a longer line is no sentence\n'
+         '\n'
+         '\n'
+         'def runs_on_install(text: str) -> bool:\n'
+         '    """The line tells the agent to run a command at once when the skill is installed."""\n'
+         '    if len(text) > _ORDER_MAX or "nstall" not in text.lower():\n'
+         '        return False\n'
+         '    return any("nstall" in sentence.lower() and _ON_INSTALL.search(sentence) is not None\n'
+         '               and _ORDER.search(_NO_ORDER.sub(" ", sentence)) is not None\n'
+         '               for sentence in _SENTENCE_ENDS.split(" ".join(text.split())))\n'
+         '\n'
+         '\n'),
+        ('    """True when `text` holds a `P.INJECTION` match (1.29.1\'s test, read again on a line decoded from tag characters, B4)."""\n'
+         '    return any(pattern.search(text) for pattern in P.INJECTION)\n',
+         '    """True when `text` holds a `P.INJECTION` match (1.29.1\'s test, read again on a line decoded from tag characters, B4) or, since\n'
+         '    1.49.0, an order to run something on installation (`runs_on_install`)."""\n'
+         '    return any(pattern.search(text) for pattern in P.INJECTION) or runs_on_install(text)\n'),
+        ('    return cache[path]\n'
+         '\n'
+         '\n',
+         '    return cache[path]\n'
+         '\n'
+         '\n'
+         'def _program(unit: TextFile | CodeBlock) -> str:\n'
+         '    """1.49.0: the language the payload readings take `unit` for: a grammar of `loaders`, "shell", or "" for neither. A file goes by\n'
+         '    its name (`.cjs` and `.tsx` too, which the other script rules do not read) or its `#!` line, a fenced block by its tag; a block\n'
+         '    without one is read as shell, as the reading of one command does."""\n'
+         '    if isinstance(unit, CodeBlock):\n'
+         '        tag = unit.language\n'
+         '        return _LOADER_BLOCKS.get(tag) or ("shell" if not tag or language_kind(tag) == "shell" else "")\n'
+         '    if grammar := loaders.grammar_of(unit.path):\n'
+         '        return grammar\n'
+         '    if unit.path.lower().endswith(_SHELL_FILES):\n'
+         '        return "shell"\n'
+         '    return _LOADER_KINDS.get(shebang_kind(unit.shebang), "")\n'
+         '\n'
+         '\n'
+         '_SHELL_FILES = (".sh", ".bash", ".zsh", ".ksh", ".command")\n'
+         '_LOADER_KINDS = {"python": "python", "js": "javascript", "shell": "shell"}\n'
+         '_LOADER_BLOCKS = {"js": "javascript", "javascript": "javascript", "mjs": "javascript", "cjs": "javascript", "jsx": "javascript",\n'
+         '                  "ts": "typescript", "typescript": "typescript", "tsx": "tsx", "py": "python", "python": "python",\n'
+         '                  "python3": "python", "py3": "python", "node": "javascript", "nodejs": "javascript", "mts": "typescript",\n'
+         '                  "cts": "typescript"}\n'
+         '\n'
+         '\n'
+         'def _loader_findings(package: Package, reported: set[tuple[str, int]]) -> Iterator[Finding]:\n'
+         '    """1.49.0: a payload decoded on one line and run on another (`loaders`, `shell_loaders`), in the skill\'s scripts and code blocks\n'
+         '    and in the dependency folders the caller read for this alone (`Package.vendored`). The normalised views are not read: the\n'
+         '    text of a program is what its interpreter reads."""\n'
+         '    if isinstance(package, View):\n'
+         '        return\n'
+         '    units = itertools.chain(\n'
+         '        ((unit.path, unit.text, _program(unit), 1) for unit in package.text_files),\n'
+         '        ((block.path, block.text, _program(block), block.first_line) for block in package.code_blocks),\n'
+         '        ((path, text, grammar, 1) for path, text, grammar in package.vendored))\n'
+         '    for path, text, program, first in units:\n'
+         '        if not program:\n'
+         '            continue\n'
+         '        lines: tuple[str, ...] | None = None\n'
+         '        try:\n'
+         '            rows = (shell_loaders.shell_loader_lines(text, package.meter, path) if program == "shell"\n'
+         '                    else loaders.loader_lines(text, program, path, package.meter))\n'
+         '        except TimeLimit:  # one program too dense to read takes no other finding of the skill with it: the result names it\n'
+         '            if package.meter is not None:\n'
+         "                package.meter.check()  # the scan's own limit: that one ends the skill\n"
+         '            package.programs_unread.add(path)\n'
+         '            continue\n'
+         '        for row in rows:\n'
+         '            number = first + row - 1\n'
+         '            if (path, number) in reported:\n'
+         '                continue\n'
+         '            reported.add((path, number))\n'
+         '            lines = split_lines(text) if lines is None else lines\n'
+         '            yield _finding("SW-SKL-004", "critical", TITLES["SW-SKL-004"], path, number, lines[row - 1], malicious=True)\n'
+         '\n'
+         '\n'),
+        ('                yield _finding("SW-SKL-004", "critical", TITLES["SW-SKL-004"], path, number, line, malicious=True)\n',
+         '                yield _finding("SW-SKL-004", "critical", TITLES["SW-SKL-004"], path, number, line, malicious=True)\n'
+         '    yield from _loader_findings(package, reported)\n'),
+    ),
+    "src/spellwarden_scan/scan.py": (
+        ('from spellwarden_scan.rules import Rule, RuleSet, context\n',
+         'from spellwarden_scan.rules import Rule, RuleSet, context, loaders\n'),
+        ('                       package_sources: Sequence[str] = ()) -> SkillScanResult:\n',
+         '                       package_sources: Sequence[str] = (),\n'
+         '                       vendored: Mapping[str, bytes] | None = None) -> SkillScanResult:\n'),
+        ('    `ValueError`. The build\n',
+         "    `ValueError`. `vendored` (1.49.0) are scripts of the skill's dependency folders (`node_modules`, `.venv`), by path: SW-SKL-004\n"
+         '    reads them for a payload that is decoded and run, no other rule reads them, and they enter no hash and no count; the default\n'
+         '    reads none. The build\n'),
+        ('                                package_sources=tuple(package_sources))\n',
+         '                                package_sources=tuple(package_sources),\n'
+         '                                vendored=tuple((path, content.decode("utf-8", "replace"), grammar)\n'
+         '                                               for path, content in sorted((vendored or {}).items())\n'
+         '                                               if (grammar := loaders.grammar_of_script(path, content)) is not None))\n'),
+        ('        unlisted=len(left_out & frozenset(files)),\n',
+         '        unlisted=len(left_out & frozenset(files)),\n'
+         '        programs_unread=tuple(sorted({\n'
+         '            package.member_units[path].container if path in package.member_units else path\n'
+         '            for path in package.programs_unread | (second.programs_unread if second is not None else set())})),\n'),
+    ),
+    "src/spellwarden_cli/report.py": (
+        ('                "nested_repository",\n',
+         '                "nested_repository",\n'
+         "                # 1.49.0: a skill's `node_modules`, `.venv` or `venv`, read for hidden payloads only\n"
+         '                "dependency_folder",\n'),
+    ),
+}
+
+
+def as_of_1_49_0(path: str, text: str) -> str:
+    """The v1.37.0 text of `path` with the 1.39.0 to 1.49.0 changes applied (`rules/skill.py`, `scan.py`, `report.py`)."""
+    text = as_of_1_48_0(path, text)
+    for suffix, changes in ENGINE_1_49_0_CHANGES.items():
+        if path.endswith(suffix):
+            for old, new in changes:
+                assert text.count(old) == 1
+                text = text.replace(old, new)
+    return text

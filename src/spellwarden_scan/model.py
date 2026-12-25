@@ -270,10 +270,13 @@ class SkillScanResult(_Model):
     notices: tuple[ScanNotice, ...] = ()
     on_disk: int = 0
     unlisted: int = 0
+    # 1.49.0: the programs that were too large or too dense to be searched for a decoded and run payload. The findings of the rest
+    # are kept, and the scan is incomplete; written by `to_dict` only when set
+    programs_unread: tuple[str, ...] = ()
 
     def to_dict(self) -> dict:
         data = _without_empty_incomplete(_Model.to_dict(self))
-        for key in ("notices", "on_disk", "unlisted"):
+        for key in ("notices", "on_disk", "unlisted", "programs_unread"):
             if not data.get(key):
                 data.pop(key, None)
         return data

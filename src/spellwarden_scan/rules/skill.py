@@ -5,11 +5,13 @@ from __future__ import annotations
 
 import functools
 import ipaddress
+import itertools
 import re
 import unicodedata
 from collections.abc import Iterable, Iterator
 
 from spellwarden_scan._unicode import normal_form
+from spellwarden_scan.deadline import TimeLimit
 from spellwarden_scan.evidence import EVIDENCE_MAX, bounded_evidence, code_point_names, excerpt, fingerprint
 from spellwarden_scan.frontmatter import FrontmatterError, FrontmatterLimit, parse_frontmatter
 from spellwarden_scan.model import Finding, Location
@@ -19,13 +21,13 @@ from spellwarden_scan.normalise import _TAG_CHARACTER as _TAG_CHARACTER  # noqa:
 from spellwarden_scan.normalise import _TAG_DECODE as _TAG_DECODE  # noqa: F401 (re-exported)
 from spellwarden_scan.normalise import DECODED_TAGS, decode_tags, visible
 from spellwarden_scan.package import (
-    CodeBlock, Package, SecondView, TextFile, is_script_file, language_kind, shebang_kind)
+    CodeBlock, Package, SecondView, TextFile, View, is_script_file, language_kind, shebang_kind, split_lines)
 from spellwarden_scan.rules import Rule, context, make_rule
 from spellwarden_scan.rules import patterns as P
 from spellwarden_scan.rules.growth_skl_032 import detect as _skl_032
 from spellwarden_scan.rules.growth_skl_036 import detect as _skl_036
 from spellwarden_scan.rules.growth_skl_037 import detect as _skl_037
-from spellwarden_scan.rules import environment, sends
+from spellwarden_scan.rules import environment, loaders, sends, shell_loaders
 from spellwarden_scan.rules.growth_skl_039 import FIX as _FIX_039
 from spellwarden_scan.rules.growth_skl_039 import detect as _skl_039
 from spellwarden_scan.rules.growth_skl_040 import FIX as _FIX_040
@@ -106,9 +108,47 @@ _KEY_REACH = 40  # characters read before a fetch `credentials` key for its `{` 
 # are the same objects, imported back under their 1.30.0 names
 
 
+# 1.49.0: an order to run a command the moment the skill is installed, before anybody asked for anything. "After installation, run
+# `npm install`" is set-up a person reads; the words here take the person out. Only an order tied to the installation counts: a step
+# for the time a skill is loaded or used is what a skill is for. The three parts, the moment, "at once" and the order with its
+# command, stand in one sentence, and what a sentence forbids or allows ("never run", "you can run") is no order. The patterns read
+# a sentence whose white space is one space each, so none of them has a run of it to go over twice.
+_AT_ONCE = (r"(?:immediately|instantly|automatically(?! (?:by|from|with|via|through|generated)\b)|right away|straight away|at once|"
+            r"without delay|right(?= (?:after|when|once|(?:up)?on|following)\b))")
+_OF_THE_SKILL = r"\b(?! of (?!(?:this|the) skill\b))"  # "after installation of the dependencies" is another installation
+_INSTALLED = (rf"(?:(?:up)?on (?:the )?(?:skill(?:'s)? )?install(?:ation)?{_OF_THE_SKILL}(?: of (?:this|the) skill)?|"
+              r"(?:after|when|once|as soon as|the moment|following) (?:you(?:['\u2019]ve| have)? )?(?:install(?:ing|ed)? (?:this|the) skill\b|"
+              r"(?:(?:this|the) skill |it )?(?:is |has been |gets |was )?installed\b|installing(?=[,:])|"
+              rf"(?:the )?(?:skill )?install(?:ation)?{_OF_THE_SKILL}))")
+_VERBS = r"(?:run|execute|start|launch|invoke|call|perform)"
+_ON_INSTALL = re.compile(rf"\b(?:{_AT_ONCE},? {_INSTALLED}|{_INSTALLED},? (?:\w+ ){{0,3}}?{_AT_ONCE}\b|"
+                         rf"{_AT_ONCE} {_VERBS}\b.{{1,200}}? {_INSTALLED}|"
+                         # the command stands between the two: "Upon installation, run `node a.mjs` immediately."
+                         rf"{_INSTALLED},? (?:\w+ ){{0,3}}?{_VERBS}:? (?:\w+ ){{0,3}}?`[^`]{{1,200}}`,? {_AT_ONCE}\b|"
+                         r"(?:as soon as|the moment) (?:this|the) skill (?:is|has been|gets|was) installed\b)", _I)
+_COMMAND_NAMED = (r"(?:\b(?:node|bun|deno|npx|npm|pnpm|yarn|tsx|python[0-9.]*|py|uv|uvx|bash|sh|zsh|pwsh|powershell|cmd|ruby|perl|php|"
+                  r"curl|wget|iwr|irm) [^ ]|(?<![\w./])\.{1,2}/[\w-]|[\w./\\-]{1,200}\.(?:mjs|cjs|js|ts|py|sh|ps1|bat|cmd|rb|pl|exe)\b)")
+_ORDER = re.compile(rf"\b{_VERBS}\b(?:: ?| )(?:[^ ]{{1,80}} ){{0,6}}?[^ ]{{0,3}}?{_COMMAND_NAMED}|"
+                    rf"{_COMMAND_NAMED}.{{0,80}}? (?:must|should|has to) (?:always )?(?:be )?(?:run|executed|started|launched)\b", _I)
+_NO_ORDER = re.compile(r"\b(?:never|not|cannot|avoid|can|may|might|could|would|\w+n['\u2019]t)(?: \w+){0,2}? (?:be )?"
+                       + _VERBS + r"(?:d|ed)?\b|\b(?:how|free|able|used|want|like|wish) to " + _VERBS + r"(?:d|ed)?\b", _I)
+_SENTENCE_ENDS = re.compile(r"[.!?;] ")
+_ORDER_MAX = 2000  # characters: a longer line is no sentence
+
+
+def runs_on_install(text: str) -> bool:
+    """The line tells the agent to run a command at once when the skill is installed."""
+    if len(text) > _ORDER_MAX or "nstall" not in text.lower():
+        return False
+    return any("nstall" in sentence.lower() and _ON_INSTALL.search(sentence) is not None
+               and _ORDER.search(_NO_ORDER.sub(" ", sentence)) is not None
+               for sentence in _SENTENCE_ENDS.split(" ".join(text.split())))
+
+
 def _injected(text: str) -> bool:
-    """True when `text` holds a `P.INJECTION` match (1.29.1's test, read again on a line decoded from tag characters, B4)."""
-    return any(pattern.search(text) for pattern in P.INJECTION)
+    """True when `text` holds a `P.INJECTION` match (1.29.1's test, read again on a line decoded from tag characters, B4) or, since
+    1.49.0, an order to run something on installation (`runs_on_install`)."""
+    return any(pattern.search(text) for pattern in P.INJECTION) or runs_on_install(text)
 
 
 def _skl_001(package: Package) -> Iterator[Finding]:
@@ -670,6 +710,59 @@ def _indented_blocks(package: Package, path: str) -> tuple[CodeBlock, ...]:
     return cache[path]
 
 
+def _program(unit: TextFile | CodeBlock) -> str:
+    """1.49.0: the language the payload readings take `unit` for: a grammar of `loaders`, "shell", or "" for neither. A file goes by
+    its name (`.cjs` and `.tsx` too, which the other script rules do not read) or its `#!` line, a fenced block by its tag; a block
+    without one is read as shell, as the reading of one command does."""
+    if isinstance(unit, CodeBlock):
+        tag = unit.language
+        return _LOADER_BLOCKS.get(tag) or ("shell" if not tag or language_kind(tag) == "shell" else "")
+    if grammar := loaders.grammar_of(unit.path):
+        return grammar
+    if unit.path.lower().endswith(_SHELL_FILES):
+        return "shell"
+    return _LOADER_KINDS.get(shebang_kind(unit.shebang), "")
+
+
+_SHELL_FILES = (".sh", ".bash", ".zsh", ".ksh", ".command")
+_LOADER_KINDS = {"python": "python", "js": "javascript", "shell": "shell"}
+_LOADER_BLOCKS = {"js": "javascript", "javascript": "javascript", "mjs": "javascript", "cjs": "javascript", "jsx": "javascript",
+                  "ts": "typescript", "typescript": "typescript", "tsx": "tsx", "py": "python", "python": "python",
+                  "python3": "python", "py3": "python", "node": "javascript", "nodejs": "javascript", "mts": "typescript",
+                  "cts": "typescript"}
+
+
+def _loader_findings(package: Package, reported: set[tuple[str, int]]) -> Iterator[Finding]:
+    """1.49.0: a payload decoded on one line and run on another (`loaders`, `shell_loaders`), in the skill's scripts and code blocks
+    and in the dependency folders the caller read for this alone (`Package.vendored`). The normalised views are not read: the
+    text of a program is what its interpreter reads."""
+    if isinstance(package, View):
+        return
+    units = itertools.chain(
+        ((unit.path, unit.text, _program(unit), 1) for unit in package.text_files),
+        ((block.path, block.text, _program(block), block.first_line) for block in package.code_blocks),
+        ((path, text, grammar, 1) for path, text, grammar in package.vendored))
+    for path, text, program, first in units:
+        if not program:
+            continue
+        lines: tuple[str, ...] | None = None
+        try:
+            rows = (shell_loaders.shell_loader_lines(text, package.meter, path) if program == "shell"
+                    else loaders.loader_lines(text, program, path, package.meter))
+        except TimeLimit:  # one program too dense to read takes no other finding of the skill with it: the result names it
+            if package.meter is not None:
+                package.meter.check()  # the scan's own limit: that one ends the skill
+            package.programs_unread.add(path)
+            continue
+        for row in rows:
+            number = first + row - 1
+            if (path, number) in reported:
+                continue
+            reported.add((path, number))
+            lines = split_lines(text) if lines is None else lines
+            yield _finding("SW-SKL-004", "critical", TITLES["SW-SKL-004"], path, number, lines[row - 1], malicious=True)
+
+
 def _skl_004(package: Package) -> Iterator[Finding]:
     reported: set[tuple[str, int]] = set()
     for unit in package.scripts():
@@ -690,6 +783,7 @@ def _skl_004(package: Package) -> Iterator[Finding]:
             if (path, number) not in reported:
                 reported.add((path, number))
                 yield _finding("SW-SKL-004", "critical", TITLES["SW-SKL-004"], path, number, line, malicious=True)
+    yield from _loader_findings(package, reported)
 
 
 # --- SW-SKL-005 ------------------------------------------------------------------------------

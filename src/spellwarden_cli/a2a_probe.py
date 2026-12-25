@@ -32,8 +32,9 @@ from spellwarden_scan.rules.a2a import http_agent_finding
 from spellwarden_cli import jws
 from spellwarden_cli.agents import (KeyFetch, Trust, fetchable_https, key_notices, notice_keys, outcomes_of, reduced,
                                     truncation_notices)
-from spellwarden_cli.net import FetchError, Fetcher, address_too_long
-from spellwarden_cli.probing import SLASHES_ONLY, _Budget, gated_fetcher
+from spellwarden_cli.net import (ADVICE, MANY_SLASHES, REDIRECT, TOO_LONG, TWO_HOSTS, TWO_NAMES, FetchError, Fetcher,
+                                 address_problem)
+from spellwarden_cli.probing import _Budget, gated_fetcher
 from spellwarden_cli.report import AgentReport, Notice, ReportFinding
 from spellwarden_cli.settings import agent_url_problem
 
@@ -44,6 +45,19 @@ LEGACY = ".well-known/agent.json"
 _DOCUMENT_FAILURES = {"too_large": "too_large", "not_utf8": "not_utf8", "not_json": "not_json", "bom": "not_json",
                       "duplicate_key": "duplicate_key", "too_deep": "too_deep", "not_an_object": "not_an_object"}
 FETCH_HINT = "End the URL with / for discovery, or give the card's full URL."
+_REDIRECT_WHY = {TWO_HOSTS: "has a backslash before its path", MANY_SLASHES: "starts with three or more slashes",
+                 TOO_LONG: "is too long", TWO_NAMES: "has a host name that not every reader looks up as the same name",
+                 "ValueError": "cannot be read"}
+
+
+def fetch_hint(error: FetchError | None) -> str:
+    """What to do about a card that could not be fetched. After a redirect that is not followed the listed URL is not at fault."""
+    detail = (error.detail or "") if error is not None else ""
+    why = _REDIRECT_WHY.get(detail.removeprefix(REDIRECT)) if detail.startswith(REDIRECT) else None
+    if why is None:
+        return FETCH_HINT
+    return (f"The agent's server redirects to an address that {why}, and the scanner does not follow it. List the address "
+            "the card is really at.")
 
 
 def failure_reason(error: FetchError) -> str:
@@ -87,11 +101,11 @@ def internal_by_text(host: str) -> bool:
 
 
 def _host_of(url: str) -> str:
-    """The host of an address that was fetched, in lower case. None is named for one that is too long or does not parse: the
-    scanner's own fetcher gives none, and one that another fetcher gives (`check_agent`) is then taken for another host than the
-    one asked."""
+    """The host of an address that was fetched, in lower case. None is named for one that `address_problem` refuses or that
+    does not parse: the scanner's own fetcher gives none, and one that another fetcher gives (`check_agent`) is then taken for
+    another host than the one asked."""
     try:
-        return "" if address_too_long(url) else (urlsplit(url).hostname or "").lower()
+        return "" if address_problem(url) is not None else (urlsplit(url).hostname or "").lower()
     except ValueError:
         return ""
 
@@ -206,12 +220,15 @@ class AgentTask:
             return self.skipped()
         return self.skipped() if refused.is_set() else AgentOutcome(check.report, check.findings, check.notices)
 
-    def _failed(self, form: str, reason: str, target: str, status: int | None = None, final: str | None = None) -> AgentCheck:
+    def _failed(self, form: str, reason: str, target: str, status: int | None = None, final: str | None = None,
+                error: FetchError | None = None) -> AgentCheck:
         fetch = {"requested_url": reduced(target), "final_url": reduced(final), "http_status": status}
         report = AgentReport(self.item, "remote", form, "failed", fail_reason=reason, fetch=fetch,
                              counts_toward_exit=self.counts_toward_exit, url=self._listed)
-        said = (f"the agent's card was not fetched. {SLASHES_ONLY}" if names_two_hosts(target) else
-                f"the agent's card could not be fetched ({reason}{f' {status}' if status is not None else ''}). {FETCH_HINT}")
+        advice = ADVICE.get(address_problem(target) or "")
+        why = f"{reason} {status}" if status is not None else reason
+        said = (f"the agent's card was not fetched. {advice}" if advice is not None else
+                f"the agent's card could not be fetched ({why}). {fetch_hint(error)}")
         note = Notice("a2a_fetch_failed", self.item, said)
         return AgentCheck(report, [], [note])
 
@@ -221,7 +238,7 @@ class AgentTask:
         spent at a key set is raised too, and the task is skipped, unless `judge_without_keys`: then the card is judged and
         that signature is `key_unavailable` (`budget`)."""
         target, base, form = card_url(self.url)
-        if names_two_hosts(target):  # asked here too, for a caller's own fetcher (`check_agent`)
+        if address_problem(target) is not None:  # asked here too, for a caller's own fetcher (`check_agent`)
             return self._failed(form, "network", target)
         try:
             response = fetcher.get(target, max_bytes=CARD_MAX_BYTES, accept=ACCEPT)
@@ -231,7 +248,7 @@ class AgentTask:
         except FetchError as error:
             if error.code == "budget":
                 raise
-            return self._failed(form, failure_reason(error), target)
+            return self._failed(form, failure_reason(error), target, error=error)
         if response.status != 200:
             return self._failed(form, "http_status", target, response.status, response.url)
         document = parse_agent_card(self.item, response.body)
@@ -318,10 +335,10 @@ class RemotePlan:
 def plan_remote(agents: tuple[str, ...], location_path: str, *, probe: bool, fork: bool, request: bool, rules: RuleSet,
                 trust: Trust, keep_cards: bool = False) -> RemotePlan:
     """The plan for `a2a.agents` (6.5): an `http://` URL is never fetched (`skipped`, `not_https`; SW-A2A-004 when its host is
-    public by its text, D30); without `--probe` every other agent is `skipped` (`probe_off`) and the run carries one notice;
-    on a request from a fork they are `skipped` (`fork`); the rest become `AgentTask`s, in settings order. `keep_cards` is
-    `AgentTask.keep_cards`; the reports made here then hold the address as listed too. The settings refuse an address over
-    `A2A_AGENT_URL_MAX` characters, so what is parsed here is short."""
+    public by its text, D30, or when it names two hosts); without `--probe` every other agent is `skipped` (`probe_off`) and the
+    run carries one notice; on a request from a fork they are `skipped` (`fork`); the rest become `AgentTask`s, in settings order.
+    `keep_cards` is `AgentTask.keep_cards`; the reports made here then hold the address as listed too. The settings refuse an
+    address over `A2A_AGENT_URL_MAX` characters, so what is parsed here is short."""
     plan = RemotePlan()
     off = 0
     for url in agents:
@@ -332,7 +349,7 @@ def plan_remote(agents: tuple[str, ...], location_path: str, *, probe: bool, for
         if urlsplit(url).scheme.lower() == "http":  # (r1:F3) `HTTP://` is the same scheme
             plan.reports.append(AgentReport(item, "remote", form, "skipped", skip_reason="not_https", counts_toward_exit=counts,
                                             url=listed))
-            if not internal_by_text(urlsplit(url).hostname or ""):
+            if names_two_hosts(url) or not internal_by_text(urlsplit(url).hostname or ""):
                 plan.findings.append(ReportFinding(http_agent_finding(url, location_path), item))
         elif not probe:
             off += 1

@@ -44,7 +44,7 @@ from spellwarden_scan.containers import document_name, package_over
 from spellwarden_scan.model import ConfigDocument
 from spellwarden_scan.relpath import UnsafePath, contain
 
-from spellwarden_cli import advisories, clients, details, instruction_files, userdocs
+from spellwarden_cli import advisories, clients, dependency_folders, details, instruction_files, userdocs
 from spellwarden_cli.discover import _DOCUMENT_MESSAGES, Discovery, InstructionFile, Item, SkillPackage
 from spellwarden_cli.files import FILE_MAX, SKIP_DIRS, source_times, tracked_paths, work_tree_top
 from spellwarden_cli.report import LockState, Notice, Report, ReportFinding
@@ -133,7 +133,8 @@ class UserDiscovery:
 
 
 class _Home:
-    def __init__(self, home: str, system: str, env: Mapping[str, str]) -> None:
+    def __init__(self, home: str, system: str, env: Mapping[str, str], *, inventory: bool = False) -> None:
+        self.inventory = inventory
         self.home = os.path.abspath(home)
         self.real_home = os.path.realpath(self.home)
         self.system = system
@@ -145,6 +146,7 @@ class _Home:
         self.facts: dict[str, dict] = {}
         self.notices: list[Notice] = []
         self.errors: list[Notice] = []
+        self.vendored = dependency_folders.Budget()
         self.done: dict[str, list[str]] = {}  # each real path read -> the item paths it gave
         self.current: list[str] | None = None
         self.roots: dict[str, set[str]] = {client: set() for client in clients.CLIENTS}
@@ -833,9 +835,17 @@ class _Home:
         on_disk = (frozenset(files) | frozenset(caches)) - shipped
         # owner decision D42: the time on disk of the source of each on-disk cache, the time CPython compares
         times = source_times([path for path in on_disk if path.lower().endswith(".pyc")], [*files, *caches], walked.__getitem__)
+        # 1.49.0: the dependency folders the walk above does not enter, read for hidden payloads only, which an inventory does
+        # not judge. A skill linked from outside the home directory is its own boundary
+        root = self.real_home if dependency_folders.inside(real, self.real_home) else real
+        vendored = dependency_folders.Read() if self.inventory else dependency_folders.read(
+            real, shown, self.vendored, root=root, user=True)
+        self.notices.extend(vendored.notices)
+        self.errors.extend(vendored.errors)
         self.skills[shown] = SkillPackage(shown, posixpath.basename(shown), files,
                                           frozenset(path for path, _, executable in members if executable), plugin,
                                           caches=caches, on_disk=on_disk, source_times=times, left_out=tuple(left_out),
+                                          vendored=vendored.files,
                                           work_tree=self.work_tree(real))
         self.item("skill", shown, posixpath.basename(shown), client, plugin=plugin, on_disk=len(on_disk),
                   unlisted=len(caches))
@@ -881,9 +891,10 @@ def _plugin_manifest(path: str, content: bytes) -> ConfigDocument:
     return parse_document("plugin", path, content)
 
 
-def discover_home(home: str, system: str, env: Mapping[str, str]) -> UserDiscovery:
-    """Every row of the table for `system` (`clients.SYSTEMS`) under the home `home`, with the variables of `env`."""
-    reader = _Home(home, system, env)
+def discover_home(home: str, system: str, env: Mapping[str, str], *, inventory: bool = False) -> UserDiscovery:
+    """Every row of the table for `system` (`clients.SYSTEMS`) under the home `home`, with the variables of `env`. An `inventory`
+    leaves out what only a rule needs (the dependency folders of skills)."""
+    reader = _Home(home, system, env, inventory=inventory)
     reader.run()
     return reader.finish()
 
@@ -905,7 +916,7 @@ def scan(home: str, sys_platform: str, env: Mapping[str, str], *, settings: Sett
     from spellwarden_cli import run  # here, not at the top, like the other seams of `run`
 
     system = clients.platform_of(sys_platform)
-    discovered = discover_home(home, system, env)
+    discovered = discover_home(home, system, env, inventory=inventory)
     found = discovered.found
     rules = RuleSet.baseline()
     notices, errors = list(found.notices), list(found.errors)

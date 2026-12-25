@@ -18,12 +18,12 @@ from spellwarden_scan import (
 from spellwarden_scan.a2a import AgentCardDocument
 from spellwarden_scan.a2a_signing import SignatureInput, must_be_signed
 from spellwarden_scan.agentconfig import url_parts
-from spellwarden_scan.evidence import bounded_evidence
-from spellwarden_scan.hosts import as_parsed
+from spellwarden_scan.evidence import bounded_evidence, two_host_address
+from spellwarden_scan.hosts import as_parsed, names_two_hosts
 
 from spellwarden_cli import jws
 from spellwarden_cli.discover import CardFile, Discovery, is_card
-from spellwarden_cli.net import address_problem, address_too_long
+from spellwarden_cli.net import ADVICE, address_problem, address_too_long
 from spellwarden_cli.report import AgentReport, Notice, ReportFinding
 from spellwarden_cli.settings import A2a
 
@@ -63,9 +63,12 @@ class RemotePhase:
 
 
 def reduced(url: str | None) -> str | None:
-    """`url` without userinfo, query and fragment (what a report and a finding may show)."""
+    """`url` without userinfo, query and fragment (what a report and a finding may show). An address that
+    names two hosts keeps both (1.49.0, `two_host_address`)."""
     if not url:
         return None
+    if names_two_hosts(url):
+        return two_host_address(url)
     if address_too_long(url):
         return _reduced_long(url)
     try:
@@ -216,15 +219,17 @@ def outcomes_of(document: AgentCardDocument, trust: Trust, fetched: Mapping[str,
 
 def key_notices(item: str, outcomes: tuple[SignatureOutcome, ...]) -> list[Notice]:
     """`a2a_signature_unverified` once per card with a signature that had no key source, `a2a_keys_unavailable` once per
-    signature whose key set could not be fetched (the reason is the outcome's detail)."""
+    signature whose key set could not be fetched (the reason is the outcome's detail; when its address was refused, what to do
+    too)."""
     notices = []
     if any(o.outcome == "key_unavailable" and o.detail == NO_KEY_SOURCE for o in outcomes):
         notices.append(Notice("a2a_signature_unverified", item, "this card is signed but its signature was not verified: set "
                               "a2a.keys to a key file of the repository, or run with --probe to fetch the key set it names"))
     for o in outcomes:
         if o.outcome == "key_unavailable" and o.detail in ("network", "timeout", "http_status", "not_json", "limit", "budget"):
+            advice = ADVICE.get(address_problem(o.jku) or "") if o.jku else None
             notices.append(Notice("a2a_keys_unavailable", item, f"the key set {o.jku or ''} could not be used ({o.detail}); the "
-                                  "signature was not verified"))
+                                  f"signature was not verified{f'. {advice}' if advice else ''}"))
     return notices
 
 
@@ -257,7 +262,7 @@ def fetchable_https(url: str) -> bool:
     """Whether a `jku` is an `https` URL that parses (the scheme is case-insensitive, r1:F3). A `jku` is text from a card:
     `urlsplit` raises `ValueError` on a bracketed host and `.port` on a bad port, and that must never reach a run as an
     internal error (invariant 10); one that does not parse is not fetchable, like a non-`https` one (r0:F1), and so is one
-    too long to be parsed (1.47.0) and one that names two hosts (1.48.0)."""
+    that `net.address_problem` refuses."""
     if address_problem(url) is not None:
         return False
     try:
