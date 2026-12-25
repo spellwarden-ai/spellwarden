@@ -249,7 +249,8 @@ CASES: dict[str, dict[str, Case | DelegationCase]] = {
     # a reader of JSON names keeps the signed OAuth requirement. Spelled only as the proto field name, it is SW-A2A-001.
     "SW-A2A-019": {
         "positive": Case(signed_card(security_requirements=[{"schemes": {}}]),
-                         expected=hit("SW-A2A-019", "high", "/security_requirements")),
+                         expected=hit("SW-A2A-019", "high", "/security_requirements")
+                         | hit("SW-A2A-007", "medium", "/securityRequirements/0")),  # since 1.48.0: that reader sees an open card
         "negative": Case(_renamed(signed_card(), "securityRequirements", "security_requirements"),
                          expected=hit("SW-A2A-001", "medium", "/security_requirements")),
     },
