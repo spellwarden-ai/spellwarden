@@ -110,7 +110,7 @@ def test_skipped_rules_give_the_notice_and_the_text_line_and_keep_the_exit_code(
     serve(fake, policy_answer([], skipped=skipped))
     repo = make_repo(tmp_path / "repo", {"README.md": "x\n"})
     code, out, _ = run_cli(["scan", str(repo), "--no-telemetry", "--no-upload"], env=env_of())
-    assert code == 0  # the exit code is not changed by a gap the dashboard marks
+    assert code == 0  # a rule that was left out does not change the exit code
     lines = out.rstrip("\n").splitlines()
     assert lines[-1] == "2 organisation rules need a newer scanner and were not applied: SW-ORG-007, SW-ORG-009"
     assert lines[-2].startswith("Connected to Acme as ")
@@ -125,6 +125,7 @@ def test_skipped_rules_are_in_the_report_block(make_repo, run_cli, tmp_path, api
     code, report, _, _ = scan_json(run_cli, make_repo(tmp_path / "repo", {"README.md": "x\n"}), env_of())
     assert code == 0 and report["connected"]["policy"]["skipped"] == skipped
     assert notice(report, "org_rules_skipped")["message"].startswith("1 organisation rules were not applied (SW-ORG-007)")
+    assert "incomplete" not in notice(report, "org_rules_skipped")["message"] and "a newer version" not in notice(report, "org_rules_skipped")["message"]
 
 
 LATER = {"id": "escalation", "why": "needs_scanner", "version": "9.1.0"}  # a section of a pack that no scanner knows
@@ -158,9 +159,9 @@ def test_sections_and_rules_left_out_are_two_notices(make_repo, run_cli, tmp_pat
     code, report, _, _ = scan_json(run_cli, repo, env_of())
     rules, sections = _skipped_notices(report)
     assert code == 0 and rules == ("1 organisation rules were not applied (SW-ORG-007): SW-ORG-007 needs scanner 9.1.0. "
-                                   "The dashboard marks this scan incomplete.")
+                                   "This scan says nothing about them, and keeps the status of its exit code.")
     assert sections == ("The organisation's pack has 3 sections this scanner did not apply: escalation needs scanner 9.1.0; delegation did "
-                        "not compile on the server; quota needs scanner a newer version. This scan says nothing about them, and keeps "
+                        "not compile on the server; quota needs a newer scanner. This scan says nothing about them, and keeps "
                         "the status of its exit code.")
     serve(fake, answer)
     _, out, _ = run_cli(["scan", str(repo), "--no-telemetry", "--no-upload"], env=env_of())

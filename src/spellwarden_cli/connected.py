@@ -1109,19 +1109,21 @@ def _version(text: str) -> tuple[int, ...]:
 
 def _why(entry: dict) -> str:
     if entry["why"] == "needs_scanner":
-        return f"{entry['id']} needs scanner {entry.get('version', 'a newer version')}"
+        version = entry.get("version")
+        return f"{entry['id']} needs scanner {version}" if version else f"{entry['id']} needs a newer scanner"
     return f"{entry['id']} did not compile on the server"
 
 
 def state_notices(state: ConnectedState, settings: Settings) -> list[Notice]:
-    """The notices of 6.5: rules and sections the server left out, a pack made for newer rules, MCP rules that need `--probe`."""
+    """The notices of 6.5: rules and sections the server left out, a pack made for newer rules, MCP rules that need `--probe`.
+    What was left out changes nothing else: the service takes the status of a scan from its exit code."""
     notices = []
     rules, sections = left_out(state.skipped)
     if rules:
         notices.append(Notice("org_rules_skipped", "", f"{len(rules)} organisation rules were not applied "
                               f"({', '.join(entry['id'] for entry in rules)}): {'; '.join(map(_why, rules))}. "
-                              "The dashboard marks this scan incomplete."))
-    if sections:  # 1.48.0: a scan without them keeps the status of its exit code
+                              "This scan says nothing about them, and keeps the status of its exit code."))
+    if sections:
         what, them = ("a section", "it") if len(sections) == 1 else (f"{len(sections)} sections", "them")
         notices.append(Notice("org_rules_skipped", "", f"The organisation's pack has {what} this scanner did not apply: "
                               f"{'; '.join(map(_why, sections))}. This scan says nothing about {them}, and keeps the status of "
