@@ -472,6 +472,13 @@ def time_refused(error: TimeLimit, path: str, *, kind: str = "skill", file: str 
                   f"{lead} {when}; it was not judged, so the scan is incomplete: " + TIME_WAY_OUT.format("a file"))
 
 
+def program_unread(path: str) -> Notice:
+    """1.49.0: the error `unreadable` of a program that was too large or too dense to be searched for a decoded and run payload.
+    The findings of the rest of the skill are kept."""
+    return Notice("unreadable", path, "too large or too dense a program to be searched for a decoded and run payload, so the "
+                                      "scan is incomplete: split it, or leave it out with `exclude` in .spellwarden/config.yml")
+
+
 def parser_refused(error: ParserUnavailable, path: str, *, kind: str = "skill") -> Notice:
     """1.34.0 (text reading model spec 3.1, D72): the error `parser_unavailable` of a package the engine could not read because a
     grammar did not load. It is Spellwarden's own fault and never a pass: the scan is incomplete (exit 2) and the message says
@@ -550,6 +557,7 @@ def engine_findings(found: Discovery, rules: RuleSet, notices: list[Notice], err
             continue
         if result.org_rules_incomplete and errors is not None:
             errors.append(connected.org_rules_incomplete_error(result.org_rules_incomplete, skill.path))
+        refused_to.extend(program_unread(skill.as_written(path)) for path in result.programs_unread)
         findings.extend(ReportFinding(_as_written(skill, finding), skill.path) for finding in result.findings)
         notices.extend(Notice(notice.code, notice.path or skill.path, notice.message) for notice in result.notices)
         if result.truncated:
@@ -593,6 +601,7 @@ def engine_findings(found: Discovery, rules: RuleSet, notices: list[Notice], err
             continue
         if result.org_rules_incomplete and errors is not None:
             errors.append(connected.org_rules_incomplete_error(result.org_rules_incomplete, instruction.path))
+        refused_to.extend(program_unread(path) for path in result.programs_unread)
         findings.extend(ReportFinding(finding, instruction.path) for finding in result.findings)
         # verification r7 AA18: the notices of the build (`text_read_with_errors`, `binary_named_as_text`), as for a skill
         notices.extend(Notice(notice.code, notice.path or instruction.path, notice.message) for notice in result.notices)

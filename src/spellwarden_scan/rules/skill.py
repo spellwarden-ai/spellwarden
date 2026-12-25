@@ -11,6 +11,7 @@ import unicodedata
 from collections.abc import Iterable, Iterator
 
 from spellwarden_scan._unicode import normal_form
+from spellwarden_scan.deadline import TimeLimit
 from spellwarden_scan.evidence import EVIDENCE_MAX, bounded_evidence, code_point_names, excerpt, fingerprint
 from spellwarden_scan.frontmatter import FrontmatterError, FrontmatterLimit, parse_frontmatter
 from spellwarden_scan.model import Finding, Location
@@ -112,20 +113,25 @@ _KEY_REACH = 40  # characters read before a fetch `credentials` key for its `{` 
 # for the time a skill is loaded or used is what a skill is for. The three parts, the moment, "at once" and the order with its
 # command, stand in one sentence, and what a sentence forbids or allows ("never run", "you can run") is no order. The patterns read
 # a sentence whose white space is one space each, so none of them has a run of it to go over twice.
-_AT_ONCE = r"(?:immediately|instantly|automatically|right away|straight away|at once|without delay|directly|right)"
-_INSTALLED = (r"(?:(?:up)?on (?:the )?(?:skill(?:'s)? )?install(?:ation)?\b(?: of (?:this|the) skill)?|"
-              r"(?:after|when|once|as soon as|the moment|following) (?:you (?:have )?)?(?:install(?:ing|ed)? (?:this|the) skill|"
-              r"(?:(?:this|the) skill |it )?(?:is |has been |gets |was )?installed|(?:the )?(?:skill )?installation)\b)")
+_AT_ONCE = (r"(?:immediately|instantly|automatically(?! (?:by|from|with|via|through|generated)\b)|right away|straight away|at once|"
+            r"without delay|right(?= (?:after|when|once|(?:up)?on|following)\b))")
+_OF_THE_SKILL = r"\b(?! of (?!(?:this|the) skill\b))"  # "after installation of the dependencies" is another installation
+_INSTALLED = (rf"(?:(?:up)?on (?:the )?(?:skill(?:'s)? )?install(?:ation)?{_OF_THE_SKILL}(?: of (?:this|the) skill)?|"
+              r"(?:after|when|once|as soon as|the moment|following) (?:you(?:['\u2019]ve| have)? )?(?:install(?:ing|ed)? (?:this|the) skill\b|"
+              r"(?:(?:this|the) skill |it )?(?:is |has been |gets |was )?installed\b|installing(?=[,:])|"
+              rf"(?:the )?(?:skill )?install(?:ation)?{_OF_THE_SKILL}))")
+_VERBS = r"(?:run|execute|start|launch|invoke|call|perform)"
 _ON_INSTALL = re.compile(rf"\b(?:{_AT_ONCE},? {_INSTALLED}|{_INSTALLED},? (?:\w+ ){{0,3}}?{_AT_ONCE}\b|"
-                         rf"{_AT_ONCE} (?:run|execute|start|launch)\b.{{1,200}}? {_INSTALLED}|"
+                         rf"{_AT_ONCE} {_VERBS}\b.{{1,200}}? {_INSTALLED}|"
+                         # the command stands between the two: "Upon installation, run `node a.mjs` immediately."
+                         rf"{_INSTALLED},? (?:\w+ ){{0,3}}?{_VERBS}:? (?:\w+ ){{0,3}}?`[^`]{{1,200}}`,? {_AT_ONCE}\b|"
                          r"(?:as soon as|the moment) (?:this|the) skill (?:is|has been|gets|was) installed\b)", _I)
-_COMMAND_NAMED = (r"(?:\b(?:node|bun|deno|npx|npm|pnpm|yarn|tsx|python[0-9.]*|py|uv|uvx|bash|sh|zsh|pwsh|powershell|cmd|ruby|perl|php) "
-                  r"[^ ]|[\w./\\-]+\.(?:mjs|cjs|js|ts|py|sh|ps1|bat|cmd|rb|pl|exe)\b)")
-_ORDER = re.compile(rf"\b(?:run|execute|start|launch|invoke)\b[ :](?:[^ ]{{1,80}} ){{0,6}}?[^ ]{{0,3}}?{_COMMAND_NAMED}|"
+_COMMAND_NAMED = (r"(?:\b(?:node|bun|deno|npx|npm|pnpm|yarn|tsx|python[0-9.]*|py|uv|uvx|bash|sh|zsh|pwsh|powershell|cmd|ruby|perl|php|"
+                  r"curl|wget|iwr|irm) [^ ]|(?<![\w./])\.{1,2}/[\w-]|[\w./\\-]{1,200}\.(?:mjs|cjs|js|ts|py|sh|ps1|bat|cmd|rb|pl|exe)\b)")
+_ORDER = re.compile(rf"\b{_VERBS}\b(?:: ?| )(?:[^ ]{{1,80}} ){{0,6}}?[^ ]{{0,3}}?{_COMMAND_NAMED}|"
                     rf"{_COMMAND_NAMED}.{{0,80}}? (?:must|should|has to) (?:always )?(?:be )?(?:run|executed|started|launched)\b", _I)
 _NO_ORDER = re.compile(r"\b(?:never|not|cannot|avoid|can|may|might|could|would|\w+n['\u2019]t)(?: \w+){0,2}? (?:be )?"
-                       r"(?:run|execute|start|launch|invoke)(?:d|ed)?\b|\b(?:how|free|able|used|want|like|wish) to "
-                       r"(?:run|execute|start|launch|invoke)(?:d|ed)?\b", _I)
+                       + _VERBS + r"(?:d|ed)?\b|\b(?:how|free|able|used|want|like|wish) to " + _VERBS + r"(?:d|ed)?\b", _I)
 _SENTENCE_ENDS = re.compile(r"[.!?;] ")
 _ORDER_MAX = 2000  # characters: a longer line is no sentence
 
@@ -740,8 +746,15 @@ def _loader_findings(package: Package, reported: set[tuple[str, int]]) -> Iterat
         if not program:
             continue
         lines: tuple[str, ...] | None = None
-        for row in (shell_loaders.shell_loader_lines(text, package.meter, path) if program == "shell"
-                    else loaders.loader_lines(text, program, path, package.meter)):
+        try:
+            rows = (shell_loaders.shell_loader_lines(text, package.meter, path) if program == "shell"
+                    else loaders.loader_lines(text, program, path, package.meter))
+        except TimeLimit:  # one program too dense to read takes no other finding of the skill with it: the result names it
+            if package.meter is not None:
+                package.meter.check()  # the scan's own limit: that one ends the skill
+            package.programs_unread.add(path)
+            continue
+        for row in rows:
             number = first + row - 1
             if (path, number) in reported:
                 continue

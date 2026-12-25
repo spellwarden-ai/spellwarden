@@ -860,6 +860,9 @@ ENGINE_1_49_0_CHANGES = {
         ('import ipaddress\n',
          'import ipaddress\n'
          'import itertools\n'),
+        ('from spellwarden_scan._unicode import normal_form\n',
+         'from spellwarden_scan._unicode import normal_form\n'
+         'from spellwarden_scan.deadline import TimeLimit\n'),
         ('    CodeBlock, Package, SecondView, TextFile, is_script_file, language_kind, shebang_kind)\n',
          '    CodeBlock, Package, SecondView, TextFile, View, is_script_file, language_kind, shebang_kind, split_lines)\n'),
         ('from spellwarden_scan.rules import environment, sends\n',
@@ -875,20 +878,25 @@ ENGINE_1_49_0_CHANGES = {
          '# for the time a skill is loaded or used is what a skill is for. The three parts, the moment, "at once" and the order with its\n'
          '# command, stand in one sentence, and what a sentence forbids or allows ("never run", "you can run") is no order. The patterns read\n'
          '# a sentence whose white space is one space each, so none of them has a run of it to go over twice.\n'
-         '_AT_ONCE = r"(?:immediately|instantly|automatically|right away|straight away|at once|without delay|directly|right)"\n'
-         '_INSTALLED = (r"(?:(?:up)?on (?:the )?(?:skill(?:\'s)? )?install(?:ation)?\\b(?: of (?:this|the) skill)?|"\n'
-         '              r"(?:after|when|once|as soon as|the moment|following) (?:you (?:have )?)?(?:install(?:ing|ed)? (?:this|the) skill|"\n'
-         '              r"(?:(?:this|the) skill |it )?(?:is |has been |gets |was )?installed|(?:the )?(?:skill )?installation)\\b)")\n'
+         '_AT_ONCE = (r"(?:immediately|instantly|automatically(?! (?:by|from|with|via|through|generated)\\b)|right away|straight away|at once|"\n'
+         '            r"without delay|right(?= (?:after|when|once|(?:up)?on|following)\\b))")\n'
+         '_OF_THE_SKILL = r"\\b(?! of (?!(?:this|the) skill\\b))"  # "after installation of the dependencies" is another installation\n'
+         '_INSTALLED = (rf"(?:(?:up)?on (?:the )?(?:skill(?:\'s)? )?install(?:ation)?{_OF_THE_SKILL}(?: of (?:this|the) skill)?|"\n'
+         '              r"(?:after|when|once|as soon as|the moment|following) (?:you(?:[\'\\u2019]ve| have)? )?(?:install(?:ing|ed)? (?:this|the) skill\\b|"\n'
+         '              r"(?:(?:this|the) skill |it )?(?:is |has been |gets |was )?installed\\b|installing(?=[,:])|"\n'
+         '              rf"(?:the )?(?:skill )?install(?:ation)?{_OF_THE_SKILL}))")\n'
+         '_VERBS = r"(?:run|execute|start|launch|invoke|call|perform)"\n'
          '_ON_INSTALL = re.compile(rf"\\b(?:{_AT_ONCE},? {_INSTALLED}|{_INSTALLED},? (?:\\w+ ){{0,3}}?{_AT_ONCE}\\b|"\n'
-         '                         rf"{_AT_ONCE} (?:run|execute|start|launch)\\b.{{1,200}}? {_INSTALLED}|"\n'
+         '                         rf"{_AT_ONCE} {_VERBS}\\b.{{1,200}}? {_INSTALLED}|"\n'
+         '                         # the command stands between the two: "Upon installation, run `node a.mjs` immediately."\n'
+         '                         rf"{_INSTALLED},? (?:\\w+ ){{0,3}}?{_VERBS}:? (?:\\w+ ){{0,3}}?`[^`]{{1,200}}`,? {_AT_ONCE}\\b|"\n'
          '                         r"(?:as soon as|the moment) (?:this|the) skill (?:is|has been|gets|was) installed\\b)", _I)\n'
-         '_COMMAND_NAMED = (r"(?:\\b(?:node|bun|deno|npx|npm|pnpm|yarn|tsx|python[0-9.]*|py|uv|uvx|bash|sh|zsh|pwsh|powershell|cmd|ruby|perl|php) "\n'
-         '                  r"[^ ]|[\\w./\\\\-]+\\.(?:mjs|cjs|js|ts|py|sh|ps1|bat|cmd|rb|pl|exe)\\b)")\n'
-         '_ORDER = re.compile(rf"\\b(?:run|execute|start|launch|invoke)\\b[ :](?:[^ ]{{1,80}} ){{0,6}}?[^ ]{{0,3}}?{_COMMAND_NAMED}|"\n'
+         '_COMMAND_NAMED = (r"(?:\\b(?:node|bun|deno|npx|npm|pnpm|yarn|tsx|python[0-9.]*|py|uv|uvx|bash|sh|zsh|pwsh|powershell|cmd|ruby|perl|php|"\n'
+         '                  r"curl|wget|iwr|irm) [^ ]|(?<![\\w./])\\.{1,2}/[\\w-]|[\\w./\\\\-]{1,200}\\.(?:mjs|cjs|js|ts|py|sh|ps1|bat|cmd|rb|pl|exe)\\b)")\n'
+         '_ORDER = re.compile(rf"\\b{_VERBS}\\b(?:: ?| )(?:[^ ]{{1,80}} ){{0,6}}?[^ ]{{0,3}}?{_COMMAND_NAMED}|"\n'
          '                    rf"{_COMMAND_NAMED}.{{0,80}}? (?:must|should|has to) (?:always )?(?:be )?(?:run|executed|started|launched)\\b", _I)\n'
          '_NO_ORDER = re.compile(r"\\b(?:never|not|cannot|avoid|can|may|might|could|would|\\w+n[\'\\u2019]t)(?: \\w+){0,2}? (?:be )?"\n'
-         '                       r"(?:run|execute|start|launch|invoke)(?:d|ed)?\\b|\\b(?:how|free|able|used|want|like|wish) to "\n'
-         '                       r"(?:run|execute|start|launch|invoke)(?:d|ed)?\\b", _I)\n'
+         '                       + _VERBS + r"(?:d|ed)?\\b|\\b(?:how|free|able|used|want|like|wish) to " + _VERBS + r"(?:d|ed)?\\b", _I)\n'
          '_SENTENCE_ENDS = re.compile(r"[.!?;] ")\n'
          '_ORDER_MAX = 2000  # characters: a longer line is no sentence\n'
          '\n'
@@ -949,8 +957,15 @@ ENGINE_1_49_0_CHANGES = {
          '        if not program:\n'
          '            continue\n'
          '        lines: tuple[str, ...] | None = None\n'
-         '        for row in (shell_loaders.shell_loader_lines(text, package.meter, path) if program == "shell"\n'
-         '                    else loaders.loader_lines(text, program, path, package.meter)):\n'
+         '        try:\n'
+         '            rows = (shell_loaders.shell_loader_lines(text, package.meter, path) if program == "shell"\n'
+         '                    else loaders.loader_lines(text, program, path, package.meter))\n'
+         '        except TimeLimit:  # one program too dense to read takes no other finding of the skill with it: the result names it\n'
+         '            if package.meter is not None:\n'
+         "                package.meter.check()  # the scan's own limit: that one ends the skill\n"
+         '            package.programs_unread.add(path)\n'
+         '            continue\n'
+         '        for row in rows:\n'
          '            number = first + row - 1\n'
          '            if (path, number) in reported:\n'
          '                continue\n'
@@ -978,6 +993,11 @@ ENGINE_1_49_0_CHANGES = {
          '                                vendored=tuple((path, content.decode("utf-8", "replace"), grammar)\n'
          '                                               for path, content in sorted((vendored or {}).items())\n'
          '                                               if (grammar := loaders.grammar_of_script(path, content)) is not None))\n'),
+        ('        unlisted=len(left_out & frozenset(files)),\n',
+         '        unlisted=len(left_out & frozenset(files)),\n'
+         '        programs_unread=tuple(sorted({\n'
+         '            package.member_units[path].container if path in package.member_units else path\n'
+         '            for path in package.programs_unread | (second.programs_unread if second is not None else set())})),\n'),
     ),
     "src/spellwarden_cli/report.py": (
         ('                "nested_repository",\n',

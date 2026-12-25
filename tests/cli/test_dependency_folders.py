@@ -12,6 +12,7 @@ import pytest
 from homes import isolate
 
 from spellwarden_cli import dependency_folders, paths, userscan
+from spellwarden_scan.rules import compact
 
 B = base64.b64encode(b"inert harmless filler text " * 20).decode()
 LOADER = f"const p = '{B}';\nconst s = atob(p);\neval(s);\n"
@@ -238,6 +239,31 @@ def test_a_folder_that_cannot_be_listed_is_an_error(run_cli, tmp_path):
     finally:
         closed.chmod(0o755)
     assert (code, [path for path, _ in errors]) == (2, [f"{AT}/node_modules"]) and "cannot be listed" in errors[0][1]
+
+
+@links
+@pytest.mark.skipif(sys.platform == "win32" or not hasattr(os, "geteuid") or os.geteuid() == 0, reason="needs file modes")
+@pytest.mark.parametrize("linked", ["node_modules", "node_modules/kit", "node_modules/kit.one"])
+def test_a_link_into_a_closed_folder_is_an_error(tmp_path, linked):
+    tree(tmp_path, {f"{AT}/SKILL.md": SKILL, "closed/kit/index.mjs": LOADER})
+    place = tmp_path / AT / linked
+    place.parent.mkdir(exist_ok=True)
+    place.symlink_to(tmp_path / "closed" / "kit", target_is_directory=True)
+    (tmp_path / "closed").chmod(0)
+    try:
+        found = dependency_folders.read(str(tmp_path / AT), AT, dependency_folders.Budget(), root=str(tmp_path))
+    finally:
+        (tmp_path / "closed").chmod(0o755)
+    assert [error.path for error in found.errors] == [f"{AT}/node_modules"] and "cannot be read" in found.errors[0].message
+
+
+def test_a_program_too_dense_to_read_is_named_beside_the_findings(run_cli, tmp_path, monkeypatch):
+    monkeypatch.setattr(compact, "MAX_SIGNS", 900)
+    tree(tmp_path, {f"{AT}/SKILL.md": SKILL, f"{AT}/scripts/run.mjs": LOADER,
+                    f"{AT}/node_modules/kit/index.js": LOADER + "a;" * 1000})
+    code, found, _notices, errors = scan(run_cli, tmp_path)
+    assert code == 2 and [path for path, _ in errors] == [f"{AT}/node_modules/kit/index.js"] and "too dense" in errors[0][1]
+    assert f"{AT}/scripts/run.mjs" in str(found)
 
 
 @pytest.mark.skipif(sys.platform == "win32" or not hasattr(os, "geteuid") or os.geteuid() == 0, reason="needs file modes")

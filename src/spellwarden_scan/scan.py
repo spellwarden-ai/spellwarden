@@ -468,6 +468,9 @@ def scan_skill_package(files: Mapping[str, bytes], rules: RuleSet, *, root: str 
         notices=package.notices + ((accepted,) if accepted is not None else ()),
         on_disk=len(frozenset(on_disk) & frozenset(files)),
         unlisted=len(left_out & frozenset(files)),
+        programs_unread=tuple(sorted({
+            package.member_units[path].container if path in package.member_units else path
+            for path in package.programs_unread | (second.programs_unread if second is not None else set())})),
     )
 
 

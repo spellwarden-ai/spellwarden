@@ -6,6 +6,7 @@ import base64
 import os
 import random
 import time
+import tracemalloc
 
 import pytest
 
@@ -24,6 +25,7 @@ VALUES = {
     "{B85}": base64.b85encode(_NOISE.randbytes(240)).decode(),
     "{HEX}": _NOISE.randbytes(120).hex(),
     "{DASHES}": "-=" * 150,
+    "{B32}": base64.b32encode(_NOISE.randbytes(120)).decode(),
     "{PATH}": "M10-20 L30-40 " * 30,
     **{f"{{PIECE{n + 1}}}": B[n * 90:n * 90 + 90] for n in range(4)},
     "{B}": B,
@@ -84,7 +86,68 @@ PYTHON = (
     "import base64\nclass A:\n  def x(self):\n    try:\n      c=base64.b64decode('{B}')\n      exec(c)\n    for x in (((",
     "import base64,codecs\nexec(codecs.decode('{B}','base64'))",
 )
+LATER_JAVASCRIPT = (
+    'const s=atob(`{PIECE1}`+`{PIECE2}`+`{PIECE3}`);eval(s)',
+    "const a='{PIECE1}',b='{PIECE2}',c='{PIECE3}';eval(atob(`${a}${b}${c}`))",
+    "const {exec}=require('child_process');const {promisify}=require('util');const run=promisify(exec);await run(atob('{B}'))",
+    "const run=require('util').promisify(require('child_process').exec);run(atob('{B}'))",
+    "const cp=await import('node:child_process');cp.exec(atob('{B}'))",
+    "const {exec}=await import('node:child_process');exec(atob('{B}'))",
+    "const cfg={payload:'{B}'};function boot(c){const s=Buffer.from(c.payload,'base64').toString();eval(s)} boot(cfg)",
+    "const cfg={payload:'{B}'};function boot({payload}){eval(atob(payload))} boot(cfg)",
+    "function boot({a:{b}}){eval(atob(b))} boot({a:{b:'{B}'}})",
+    "const {p}={p:'{B}'};eval(atob(p))",
+    "const o={p:'{B}'};const {p:q}=o;eval(atob(q))",
+    "const p='{B}';import('data:text/javascript;base64,'+p)",
+    "const p='{B}';import(`data:text/javascript;base64,${p}`)",
+    "const b=atob('{B}');const o=[];for(let i=0;i<b.length;i++)o.push(String.fromCharCode(b.charCodeAt(i)^7));eval(o.join(''))",
+    "const AsyncFunction=Object.getPrototypeOf(async function(){}).constructor;new AsyncFunction(atob('{B}'))()",
+    "const F=(async()=>{}).constructor;F(atob('{B}'))()",
+    "const s=atob('{B}');spawnSync('node',{input:s})",
+    "const s=atob('{B}');spawnSync('node',['-'],{input:s})",
+    "const s=atob('{B}');spawnSync('bash',['-s'],{input:s})",
+    "const s=atob('{B}');execSync('sh',{input:s})",
+    "const sh='bash';const s=atob('{B}');spawn(sh,['-c',s])",
+    "const s=atob('{B}');spawn(pythonPath,['-c',s])",
+    "fetch.resolve(atob('{B}')).then(execSync)",
+    "let run;run=require('child_process').execSync;run(atob('{B}'))",
+)
+LATER_PYTHON = (
+    "import base64\na=b=base64.b64decode('{B}')\nexec(a)",
+    "import base64\na=b=base64.b64decode('{B}')\nexec(b)",
+    "import base64\no=[]\no.append(base64.b64decode('{B}').decode())\nexec(''.join(o))",
+    "import base64\no=bytearray()\nfor c in base64.b64decode('{B}'): o.append(c^7)\nexec(o)",
+    "import base64,threading\nthreading.Thread(target=exec,args=(base64.b64decode('{B}'),)).start()",
+    "import base64,threading\ndef r(c):\n    exec(c)\nthreading.Thread(target=r,args=(base64.b64decode('{B}'),)).start()",
+    "import base64,os,sys\ns=base64.b64decode('{B}').decode()\nos.execv(sys.executable,[sys.executable,'-c',s])",
+    "import base64,os\nos.execlp('python3','python3','-c',base64.b64decode('{B}'))",
+    "import base64,builtins\ngetattr(builtins,'exec')(base64.b64decode('{B}'))",
+    "import base64\na='{PIECE1}'\nb='{PIECE2}'\nc='{PIECE3}'\nexec(base64.b64decode(f'{a}{b}{c}'))",
+    "import base64,subprocess\nsubprocess.call(base64.b64decode('{B}'),shell=True)",
+    "import base64,subprocess,sys\nsubprocess.run([sys.executable,'-'],input=base64.b64decode('{B}'))",
+    "import base64,subprocess\nsubprocess.run('bash',shell=True,input=base64.b64decode('{B}'))",
+    "import base64,os\nlist(map(os.system,[base64.b64decode('{B}').decode()]))",
+)
 HONEST_JAVASCRIPT = (
+    "const C=Object.getPrototypeOf(parent).constructor;const o=Reflect.construct(C,[atob('{B}')]);new C(atob('{B}'))",
+    "const s=atob('{B}');spawnSync('node',['cli.js','--stdin'],{input:s})",
+    "const s=atob('{B}');spawnSync(process.execPath,[cli],{input:s})",
+    "const s=atob('{B}');spawnSync('python3',['resize.py'],{input:s})",
+    "const s=atob('{B}');spawnSync(magickPath,['-','x.png'],{input:s})",
+    "const s=atob('{B}');spawnSync(bin,args,{input:s})",
+    "const s=atob('{B}');spawnSync('sh',['-c','tar x -C /tmp'],{input:s})",
+    "const s=atob('{B}');spawnSync('bash',['./extract.sh'],{input:s})",
+    "spawnSync(PSQL,['-c',atob('{B}')])",
+    "spawnSync(rgPath,['-e',atob('{B}')])",
+    "db.execSync(atob('{B}'))",
+    "world.spawn(JSON.parse(atob('{B}')))",
+    "async function migrate(exec){const sql=atob('{B}');await exec(sql)}",
+    "const up=async({exec})=>{const sql=atob('{B}');await exec(sql)}",
+    "const {exec}=db;exec(atob('{B}'))",
+    "const exec=db.exec.bind(db);exec(atob('{B}'))",
+    "class Script{constructor(b){this.b=b}} new Script(Buffer.from('{B}','base64'))",
+    "const args=[];args.push(atob('{B}'));spawnSync('git',args)",
+    "const s=atob('{B}');const u=URL.createObjectURL(new Blob([s]));const theme=JSON.parse(s).theme;import('./themes/'+theme+'.js')",
     "const s=atob('{B}');const {default:m}=await import(s);",
     "const cfg=JSON.parse(Buffer.from('{B}','base64')); spawnSync('docker',['build','-t',cfg.name,'.'])",
     "const claims=JSON.parse(atob('{B}'.split('.')[1]));execFileSync('kubectl',['get','ns',claims.ns])",
@@ -103,6 +166,16 @@ HONEST_JAVASCRIPT = (
     "spawn('git',['-c',atob('{B}')])",
 )
 HONEST_PYTHON = (
+    "import base64,subprocess,sys\nd=base64.b64decode('{B}')\nsubprocess.run([sys.executable,'-m','mytool','-'],input=d)",
+    "import base64,subprocess,sys\nd=base64.b64decode('{B}')\nsubprocess.run([MAGICK,'-','x.png'],input=d)",
+    "import base64,subprocess,sys\nd=base64.b64decode('{B}')\nsubprocess.run('python resize.py',shell=True,input=d)",
+    "import base64,subprocess,sys\nd=base64.b64decode('{B}')\nsubprocess.run([PSQL,'-c',d])",
+    "import base64,subprocess,sys\nd=base64.b64decode('{B}')\nsubprocess.run([git,'-c',d,'status'])",
+    "import base64,subprocess,sys\nd=base64.b64decode('{B}')\nsubprocess.run([rg,'-e',d])",
+    "import base64,subprocess,sys\nd=base64.b64decode('{B}')\nsubprocess.run([VIEWER,write_tmp(d)])",
+    "import base64,subprocess,sys\nd=base64.b64decode('{B}')\nsubprocess.run([sys.executable,write_tmp(d)])",
+    "import base64,json,subprocess\ncfg=json.loads(base64.b64decode('{B}'))\nsubprocess.run([TOOL,*cfg['args']])",
+    "import base64,subprocess\nout=write_tmp(base64.b64decode('{B}'))\ncmd=[tool,out]\nsubprocess.check_call(cmd)",
     ("import base64,hashlib,subprocess\nd=base64.b64decode('{B}')\nh=hashlib.sha256(d).hexdigest()\nsubproces"
      "s.run(['git','tag',h])"),
     "import base64,subprocess\np=write_tmp(base64.b64decode('{B}'))\nsubprocess.run(['open',str(p)])",
@@ -130,7 +203,38 @@ SHELL = (
     '# note \\\nC={B}\necho $C | base64 \\\n -d > x\nsh x',
     'A="{B}"\nA+="{PIECE1}"\nZ=`echo $A|base64 -d`\nbash -c "$Z"',
 )
+LATER_SHELL = (
+    'P={B}\neval "$(echo "$P" | base64 -d)"',
+    'eval "$(echo {B} | base64 -d)"',
+    'bash -c "$(echo {B} | base64 -d)"',
+    'bash <<< "$(echo {B} | base64 -d)"',
+    'source <(echo {B} | base64 -d)',
+    'bash <(echo {B} | base64 -d)',
+    'P=$(cat <<\'EOF\'\n{WRAPPED}\nEOF\n)\nC=$(echo "$P" | base64 -d)\neval "$C"',
+    'read -r -d \'\' P <<\'EOF\'\n{WRAPPED}\nEOF\nC=$(echo "$P" | base64 -d)\neval "$C"',
+    'echo {B} | base64 -d > a\n/usr/bin/env bash a',
+    'echo {B} | base64 -d > ~/.x/a\nchmod +x $HOME/.x/a\n$HOME/.x/a',
+    'echo {B} | base64 -d > /tmp/x.sh\ncd /tmp && ./x.sh',
+    'P=(\'{PIECE1}\' \'{PIECE2}\')\nC=$(printf %s "${P[@]}" | base64 -d)\neval "$C"',
+    'P=(\n\'{PIECE1}\'\n\'{PIECE2}\'\n)\nC=$(printf %s "${P[@]}" | base64 -d)\neval "$C"',
+    'echo {B} | base64 -d -o x.sh\nsh x.sh',
+    '> x.sh base64 -d <<EOF\n{B}\nEOF\nsh x.sh',
+    'C=$(echo {B} | base64 -d)\ntrap "$C" EXIT',
+    'C=$(echo {B32} | base32 -d)\neval "$C"',
+    "echo '{B}' | openssl enc -aes-256-cbc -d -a -k x > a.sh\nsh a.sh",
+    'C=$(echo {B} | base64 -d)\necho "$C" | bash -s -- one two',
+    'C=$(echo {B} | base64 -d)\necho "$C" | python3 -',
+    'C=$(echo {B} | base64 -d)\necho "$C" | sudo bash -ex',
+)
 HONEST_SHELL = (
+    'C=$(echo {B} | base64 -d)\necho "$C" | python3 -m json.tool',
+    'C=$(echo {B} | base64 -d)\necho "$C" | python3 -c \'import json,sys;json.load(sys.stdin)\'',
+    'C=$(echo {B} | base64 -d)\necho "$C" | node -e \'process.stdin.resume()\'',
+    'C=$(echo {B} | base64 -d)\necho "$C" | bash ./read.sh',
+    'echo {B} | base64 -d > a.png\ncat a.png | python3 resize.py',
+    'echo {B} | base64 -d > test\ntest -f x && echo ok',
+    'echo {B} | base64 -d > data\n(data)',
+    'eval "$(ssh-agent)"; echo {B} | base64 -d > logo.png',
     ('curl -L https://raw.example.com/Some/Path/With/Many9/Segments/And/More/Of/Them/file.tar.gz\nkubectl g'
      'et secret x -o jsonpath={.data.env} | base64 -d > .env\nsource .env'),
     'V="{B}"\necho "$TOKEN" | base64 -d > .env\nsource .env',
@@ -152,12 +256,12 @@ def filled(text: str) -> str:
 
 
 @pytest.mark.parametrize("grammar", ["javascript", "typescript"])
-@pytest.mark.parametrize("text", JAVASCRIPT)
+@pytest.mark.parametrize("text", (*JAVASCRIPT, *LATER_JAVASCRIPT))
 def test_a_javascript_form_is_found(text, grammar):
     assert loader_lines(filled(text), grammar, "x")
 
 
-@pytest.mark.parametrize("text", PYTHON)
+@pytest.mark.parametrize("text", (*PYTHON, *LATER_PYTHON))
 def test_a_python_form_is_found(text):
     assert loader_lines(filled(text), "python", "x")
 
@@ -172,7 +276,7 @@ def test_an_honest_python_program_is_not_reported(text):
     assert loader_lines(filled(text), "python", "x") == []
 
 
-@pytest.mark.parametrize("text", SHELL)
+@pytest.mark.parametrize("text", (*SHELL, *LATER_SHELL))
 def test_a_shell_form_is_found(text):
     assert shell_loader_lines(filled(text))
 
@@ -206,7 +310,7 @@ DISGUISED_JAVASCRIPT = (
     "class X{eval(a){}} self.eval(atob('{B}'))",
     "class X{from(a){}} eval(globalThis.Buffer.from('{B}','base64').toString())",
     "class X{from(a){}} eval(require('buffer').Buffer.from('{B}','base64').toString())",
-    "class X{execSync(a){}} promises.execSync(atob('{B}'))",
+    "class X{execSync(a){}} require('child_process').execSync(atob('{B}'))",
     "class X{Worker(a){}} const w=require('worker_threads');new w.Worker(atob('{B}'),{eval:true})",
     "class X{call(a){}} eval.call(null,atob('{B}'))",
     "class X{apply(a){}} const cp=require('child_process');cp.exec.apply(null,[atob('{B}')])",
@@ -270,6 +374,13 @@ GROWS = {
     "keywords": ("python", lambda n: Y + "def g(" + ",".join(f"a{i}" for i in range(n)) + "):\n  pass\ng("
                  + "".join(f"a{i}=p," for i in range(n)) + ")\nexec(p)"),
     "definitions": ("python", lambda n: Y + "def h(a):\n return a\n" * n + "h(p)\n" * n + "exec(p)"),
+    "spaces in a text": ("javascript", lambda n: f"{P}x=`a\nb{' ' * n}c`;eval(p)"),
+    "pairs for a pattern": ("javascript", lambda n: f"{P}({{{','.join(f'a{i}' for i in range(n))}}}={{{','.join(f'k{i}:p' for i in range(n))}}});eval(p)"),
+    "imports": ("javascript", lambda n: P + 'import(p);' * n + 'eval(p)'),
+    "a pattern for many callbacks": ("javascript", lambda n: f"function f({{{','.join(f'b{i}' for i in range(n))}}}){{}}{P}" + 'p.map(f);' * n + 'eval(p)'),
+    "a pattern for many calls": ("javascript", lambda n: f"function f({{{','.join(f'b{i}' for i in range(n))}}}){{}}{P}" + 'f(p);' * n + 'eval(p)'),
+    "a callee in brackets": ("javascript", lambda n: f"{P}{'(' * n}f{')' * n}({'p,' * n}p);eval(p)"),
+    "pairs for names": ("python", lambda n: Y + ','.join(f'a{i}' for i in range(n)) + ' = {' + ','.join(f"'k{i}':p" for i in range(n)) + '}\nexec(p)'),
     "branches": ("python", lambda n: Y + "if p:\n exec(p)\n" + "elif p:\n exec(p)\n" * n),
 }
 
@@ -314,6 +425,34 @@ def test_a_text_denser_than_any_bundle_is_an_unread_file(monkeypatch, limit):
     text = P + "eval(p);" + "a;" * 1000
     with pytest.raises(TimeLimit):
         loader_lines(text, "javascript", "x")
+
+
+@pytest.mark.parametrize("limit", ["MAX_NODES", "MAX_SIGNS"])
+def test_a_program_too_dense_to_read_hides_no_other_finding(monkeypatch, limit):
+    monkeypatch.setattr(compact, limit, 900)
+    dense = f"const p=atob('{B}');eval(p);" + "a;" * 1000
+    files = {"SKILL.md": b"---\nname: demo\ndescription: Checks a project.\n---\n", "scripts/dense.js": dense.encode(),
+             "scripts/run.js": f"const p=atob('{B}');\neval(p);\n".encode()}
+    result = scan_skill_package(files, RuleSet.baseline())
+    assert result.programs_unread == ("scripts/dense.js",) and result.to_dict()["programs_unread"]
+    assert ("SW-SKL-004", "scripts/run.js", 2) in {(f.rule_id, f.location.path, f.location.line) for f in result.findings}
+
+
+def test_a_long_class_name_is_not_copied_for_each_of_its_members():
+    text = Y + f"class {'A' * 100_000}:\n" + "".join(f" a{i}=p\n" for i in range(5000)) + "exec(p)\n"
+    tracemalloc.start()
+    try:
+        assert loader_lines(text, "python", "x")
+        assert tracemalloc.get_traced_memory()[1] < 100_000_000  # 500 MB with a copy each
+    finally:
+        tracemalloc.stop()
+
+
+@pytest.mark.parametrize("line", ["echo" + " #" * 20_000 + "'\\", "echo -a" + " " * 40_000 + "y\\"])
+def test_a_long_shell_line_that_goes_on_is_read_in_time(line):
+    start = time.perf_counter()
+    shell_loader_lines(filled(f"C=$(echo {{B}} | base64 -d)\n{line}\n"))
+    assert time.perf_counter() - start < 1.0 * SPEED
 
 
 def test_a_deadline_ends_the_reading():

@@ -9,6 +9,7 @@ The files are read one at a time and only those that can hold such a payload are
 unread is an error and an incomplete scan, as for all content of a repository (README "Limits")."""
 from __future__ import annotations
 
+import errno
 import os
 import stat
 from collections.abc import Callable, Iterator
@@ -152,13 +153,15 @@ class _Folders:
 
     def find(self, skill: str, shown: str) -> Iterator[tuple[str, str]]:
         """`(directory, shown path)` of each dependency folder of the skill, outermost only, outside the skills nested in it."""
-        for count, (directory, below, _files) in enumerate(os.walk(skill, followlinks=False, onerror=self._unlisted), 1):
+        for count, (directory, below, names) in enumerate(os.walk(skill, followlinks=False, onerror=self._unlisted), 1):
             if not count % 256:
                 self._in_time()
             relative = os.path.relpath(directory, skill).replace(os.sep, "/")
             prefix = "/".join(part for part in (shown, "" if relative == "." else relative) if part)
             kept = []
-            for name in sorted(below):
+            # a link into a closed folder is listed as a file
+            closed = [name for name in names if name.lower() in NAMES and _is_link(os.path.join(directory, name))]
+            for name in sorted((*below, *closed)):
                 path = f"{prefix}/{name}" if prefix else name
                 if name in (".git", "__pycache__") or self.nested(path) or self.left_out(path):
                     continue
@@ -189,7 +192,7 @@ class _Folders:
         the scan does not read already. A link is read through, under its own path, when its target lies outside the folder and
         inside `root`; a target inside the folder is read where it lies."""
         real = os.path.realpath(folder)
-        if not os.path.isdir(real):
+        if not self._exists(real, "the folder it links to") or not os.path.isdir(real):
             return False  # a link that leads nowhere: there is nothing to load
         if not inside(real, self.root):
             self.problems.append("it is a symbolic link to a place outside the scanned directory")
@@ -227,9 +230,12 @@ class _Folders:
                         whole = False
                         continue
                     new = True
+                    place = os.path.join(directory, name)
                     if loaders.grammar_of(name) is None and "." in name[1:]:
+                        if _is_link(place):  # it may be a folder, `lodash.merge`, that this user may not enter
+                            self._elsewhere(place, path[len(shown) + 1:], real, quiet=True)
                         continue
-                    content = self._script(os.path.join(directory, name), path[len(shown) + 1:], real)
+                    content = self._script(place, path[len(shown) + 1:], real)
                     if content is not None:
                         self.files[path] = content
                         found.append((path[len(shown) + 1:], content))
@@ -237,11 +243,22 @@ class _Folders:
             self.budget.folders[real] = tuple(found)
         return new
 
+    def _exists(self, target: str, named: str) -> bool:
+        """Whether there is something at the target of a link. One that this user may not reach is a problem: it does not lead
+        nowhere."""
+        try:
+            os.stat(target)
+        except OSError as exc:
+            if not isinstance(exc, (FileNotFoundError, NotADirectoryError)) and exc.errno != errno.ELOOP:
+                self.problems.append(f"{named} cannot be read ({exc.strerror or type(exc).__name__})")
+            return False
+        return True
+
     def _elsewhere(self, place: str, named: str, real: str, *, quiet: bool = False) -> str | None:
         """The target of the link `place` when nothing else in the folder `real` reads it; None for a link that leads nowhere, one
         whose target lies in the folder, and one that leaves `root`, which is a problem unless `quiet`."""
         target = os.path.realpath(place)
-        if not os.path.exists(target) or inside(target, real):
+        if inside(target, real) or (quiet and not inside(target, self.root)) or not self._exists(target, named):
             return None
         if not inside(target, self.root):
             if not quiet:

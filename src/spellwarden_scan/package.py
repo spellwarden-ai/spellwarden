@@ -604,6 +604,8 @@ class Package:
         self.package_sources = tuple(package_sources)
         # 1.49.0: `(path, text, grammar)` of files in the package's dependency folders, which SW-SKL-004 alone reads
         self.vendored = tuple(vendored)
+        # the programs that reading gave up on, too large or too dense: SW-SKL-004 adds them, and the result names them
+        self.programs_unread: set[str] = set()
 
     @classmethod
     def build(cls, files: Mapping[str, bytes], *, root: str = "", executable_paths: Collection[str] = (),
