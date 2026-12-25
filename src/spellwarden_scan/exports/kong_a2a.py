@@ -355,7 +355,7 @@ def _callers_and_groups(policy: DelegationPolicy, routed: Sequence[_Routed], cal
     anyone = [entry.agent for entry in routed if _ANY in entry.agent.callers]
     if anyone:
         lines += ["", *(f"- {_ANY_CALLER.format(name=agent.name)}" for agent in anyone)]
-    return ["", "## Callers and groups", *lines] if lines else []
+    return ["", "## Callers and groups" if callers else "## Callers", *lines] if lines else []
 
 
 def a2a_export(doc: PackDocument, *, built_at: str) -> A2AExport:

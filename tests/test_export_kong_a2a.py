@@ -156,7 +156,7 @@ def test_the_second_file_needs_a_rule_kong_enforces(off, written):
     text = files[README_NAME].decode("ascii")
     assert NO_ENDPOINT_SENTENCE not in text
     if not written:
-        assert "sw-a2a" not in text and "## Not configured" not in text and "## Callers and groups" not in text
+        assert "sw-a2a" not in text and "## Not configured" not in text and "## Callers" not in text
         assert "agent-to-agent" not in " ".join(section(text, "Install") + section(text, "Limits"))
 
 
@@ -651,7 +651,7 @@ def test_a_pack_open_to_any_caller_speaks_of_no_group_and_no_acl(off):
     text, document, readme = export(pack(agent("billing"), agent("orders"), off=off))
     assert "consumer_groups" not in document and not any(plugin(route, "acl") for route in routes(document).values())
     texts = "\n".join([*(line for line in text.splitlines() if line.startswith("#")), *section(readme, "Install"), *section(readme, "Limits"),
-                       *section(readme, "Callers and groups")])
+                       *section(readme, "Callers"), *(line for line in readme.splitlines() if line.startswith("#"))])
     assert not re.search(r"\bacls?\b|\bgroups?\b|refuses can call|consumer", texts, re.IGNORECASE), texts
     limits = section(readme, "Limits")
     assert limits[0].endswith("or a caller can reach the agent without passing it.")
@@ -661,6 +661,17 @@ def test_a_pack_open_to_any_caller_speaks_of_no_group_and_no_acl(off):
     assert section(readme, "Install")[-1].endswith("Attach the authentication plugins before you sync: until then each route is open to anyone.")
     # without either plugin the file holds only what the open-source gateway knows
     assert any("open-source gateway" in line for line in limits) is ("SW-DG-013" not in off)
+
+
+def test_the_heading_of_the_callers_names_groups_only_when_the_file_holds_one():
+    def headings(readme: str) -> list[str]:
+        return [line for line in readme.splitlines() if line.startswith("## ")]
+
+    _, _, limited = export(pack(agent("billing", callers=["agent:orders"]), agent("orders")))
+    assert "## Callers and groups" in headings(limited) and "## Callers" not in headings(limited)
+    _, _, readme = export(pack(agent("billing"), agent("orders")))
+    assert "## Callers" in headings(readme) and not [line for line in headings(readme) if "group" in line.lower()]
+    assert section(readme, "Callers") == [f"- {any_caller('The billing agent')}", f"- {any_caller('The orders agent')}"]
 
 
 def test_the_forms_that_name_a_member_of_a_group_are_those_kong_loads():
