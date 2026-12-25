@@ -103,7 +103,8 @@ _MEASURES = frozenset({"len", "isinstance", "print", "sha1", "sha256", "sha512",
 _STRINGS = frozenset({"string", "template_string"})
 _CODE_IN_TEXT = frozenset({"template_substitution", "interpolation"})
 _JOINS = frozenset({"join", "bytes", "bytearray", "fromCharCode", "fromCodePoint", "Uint8Array", "from", "concat", "exec", "eval"})
-_TAKEN = frozenset({"join", "decode", "pop", "shift", "at", "reduce", "toString"})
+_LOOPS = frozenset({"for_in_statement", "for_statement", "for_in_clause"})
+_TAKEN = frozenset({"join", "decode", "pop", "shift", "at", "reduce", "toString", "forEach", "slice", "values", "copy"})
 _ADD_TO = frozenset({"push", "append", "unshift", "extend"})
 _ARRAYS = frozenset({"array", "list", "tuple"})
 _LISTED = frozenset({"arguments", "argument_list"})
@@ -212,6 +213,7 @@ class _Reading:
         self.followed = 0
         self._joins: dict[Name, bool] = {}
         self.grown: set[Name] = set()  # lists that a decoded value was added to: arguments of a command, or pieces of a text
+        self.keys: dict[Name, str] = {}  # the key of an object that a name was taken from: `pythonPath` for `{pythonPath: c}`
         self.words: dict[Name, str] = {}  # a name that was given a short text (`const sh = "bash"`)
         self._rows: dict[int, list[list[Name]]] = {}
         self._worded: dict[int, bool] = {}
@@ -524,7 +526,7 @@ class _Reading:
 
     def _runs(self, name: str) -> str:
         """What the call of this name runs: "code", its first argument; "command", a command line; "program", a program with its
-        arguments in a list; "words", the same as arguments of the call; "argv" and "argv words", those after the program's own path; "address", a module; "worker"; or "" for nothing."""
+        arguments in a list; "listed", the same for an object nothing is known about, when there is such a list; "words", the same as arguments of the call; "argv" and "argv words", those after the program's own path; "address", a module; "worker"; or "" for nothing."""
         holder, last = _split(name)
         if self.python:
             return ("code" if name in _PY_CODE or last == "FunctionType" else "command" if name in _PY_WHOLE
@@ -534,7 +536,7 @@ class _Reading:
             return "code"
         if last in _JS_WHOLE and holder in _PROCESSES:
             return "command"
-        return "program" if last in _JS_LISTED and holder in _PROCESSES else "address" if name == "import" else "worker" if last == "Worker" else ""
+        return "program" if last in _JS_LISTED and holder in _PROCESSES else "listed" if last in _JS_LISTED else "address" if name == "import" else "worker" if last == "Worker" else ""
 
     def _parameters(self, function: int) -> list[list[Name]]:
         rows = self._rows.get(function)
@@ -804,6 +806,8 @@ class _Reading:
                 base, _, rest = source[1].partition(".")
                 if rest and base not in _SELVES:
                     for target in self._passed((source[0], base)):
+                        if "." in rest and self.tree.kind(target) in _DOTTED:
+                            continue  # `h.c = o` takes `o.k` and no deeper entry: `a.b = a` would never end
                         for name in self._entry_of(target, rest.split(".")):
                             self.followed += 1
                             if self.followed > MAX_FOLLOWED:
@@ -842,10 +846,10 @@ class _Reading:
             callee = self._callee(tree.parent(above)) if tree.kind(tree.parent(above)) in _CALLS else -1
             if state != _ENCODED and callee >= 0 and tree.kind(callee) in _DOTTED and tree.text(
                     tree.child(callee, "property", "attribute"), 8) in _ADD_TO:
-                held = tree.child(callee, "object")
-                if held >= 0 and tree.kind(held) == "identifier" and self._joined(self._key(held)):
-                    self.grown.add(self._key(held))
-                    yield self._key(held), state
+                for name in self._target(tree.child(callee, "object")):
+                    if self._joined(name):
+                        self.grown.add(name)
+                        yield name, state
             yield from self._given(tree.parent(above), above, source, state)
         elif kind == "keyword_argument":
             if field == "value" and tree.kind(tree.parent(above)) in _LISTED:
@@ -899,9 +903,12 @@ class _Reading:
                 self._tick()
                 above = tree.parent(use)
                 if tree.kind(above) in _DOTTED:
-                    found = tree.text(tree.child(above, "property", "attribute"), 12) in _TAKEN
+                    found = tree.text(tree.child(above, "property", "attribute"), 12) in (
+                        ("join", "decode") if "." in name[1] else _TAKEN)  # of a member any part of a program may take one
                 elif tree.kind(above) in _INDEXED:
                     found = tree.field(use) in ("object", "value")
+                elif tree.kind(above) in _LOOPS:  # `for (const piece of o)`
+                    found = tree.field(use) == "right"
                 else:
                     if tree.kind(above) in ("spread_element", "list_splat"):
                         above = tree.parent(above)
@@ -924,8 +931,7 @@ class _Reading:
                 kind = tree.kind(above)
                 if kind in _BINDS and tree.field(use) == _BINDS[kind][1]:
                     target = tree.child(above, _BINDS[kind][0])
-                    # into a member the path would grow, without end for `a.b = a`
-                    if target >= 0 and tree.kind(target) in ("identifier", "object_pattern"):
+                    if target >= 0:
                         seen.add(target)
                 elif kind in _LISTED and tree.kind(tree.parent(above)) in _CALLS:
                     for function in self._reached(tree.parent(above)):
@@ -1083,6 +1089,8 @@ class _Reading:
         if tree.kind(index) in _NAMES and (text := self.words.get(self._key(index))) is not None:
             return _INTERPRETER.match(text) is not None
         name = self._dotted(tree.child(index, "function") if tree.kind(index) in _CALLS else index)
+        if tree.kind(index) in _NAMES:
+            name = self.keys.get(self._key(index), name)
         return _INTERPRETER_NAMED.search(name) is not None
 
     # -- the answer -----------------------------------------------------------------------------------------------------
@@ -1129,6 +1137,12 @@ class _Reading:
         for index in self.functions_at:
             self._tick()
             self._name_function(index)
+            for part in () if self.python else self._listed(index):
+                part = tree.child(part, "pattern", "left") if tree.kind(part) in _PATTERN_PART else part
+                if part >= 0 and tree.kind(part) == "object_pattern":  # `function run({python: c})`
+                    for key, bound in self._pattern_keys(part).items():
+                        for name in (name for node in bound for name in self._entry_of(node, [])):
+                            self.keys.setdefault(name, key)
         for index in sorted((*self.declaring, *self.given)):
             self._tick()
             self._alias(index)
@@ -1184,6 +1198,7 @@ class _Reading:
             holder = self._member(value) if shape in _DOTTED else self._key(value) if shape in _NAMES else None
             for key, bound in self._pattern_keys(target).items():
                 for name in (name for part in bound for name in self._entry_of(part, [])):
+                    self.keys.setdefault(name, key)
                     if module != "?":
                         self.aliases.setdefault(name, f"{module}.{key}")
                     if holder is not None:
@@ -1258,6 +1273,13 @@ class _Reading:
         if runs == "worker":
             return len(arguments) > 1 and re.search(r"\beval\s*:\s*true", tree.text(arguments[1], 1000)) is not None \
                 and self._held(arguments[0]) >= _PART
+        if runs == "listed":  # `d.spawn(c, ["-c", text])`, as a bundle writes it
+            listed = arguments[1] if len(arguments) > 1 else -1
+            callee = tree.child(listed, "function") if listed >= 0 and tree.kind(listed) == "call_expression" else -1
+            if callee >= 0 and tree.kind(callee) in _DOTTED and tree.text(tree.child(callee, "property"), 8) == "concat":
+                listed = tree.child(callee, "object")  # `["-c", text].concat(more)`
+            return listed >= 0 and tree.kind(listed) in _ARRAYS and self._interprets(arguments[0]) \
+                and self._held(listed) == _DECODED and self._has_words(listed)
         if runs != "program":
             return False
         if self.python:
@@ -1283,7 +1305,18 @@ class _Reading:
         return name in self.names.get(owner, ()) and (owner, name) not in self.aliases
 
     def _grown(self, index: int) -> bool:
-        return self.tree.kind(index) in _NAMES and self._key(index) in self.grown
+        """The list of this name got values, or was written with values, and no flag that tells an interpreter to run the next one."""
+        tree = self.tree
+        if tree.kind(index) not in _NAMES or self._key(index) not in self.grown:
+            return False
+        for use in self._used(self._key(index)):  # `args.unshift("-e")`
+            self._tick()
+            above = tree.parent(use)
+            call = tree.parent(above)
+            if tree.kind(above) in _DOTTED and call >= 0 and tree.kind(call) in _CALLS and self._callee(call) == above and any(
+                    tree.kind(argument) in _STRINGS and _FLAG.match(self._words(argument)) for argument in self._arguments(call)[:_FEW]):
+                return False
+        return True
 
     def _has(self, sign: bytes) -> bool:
         """The file builds addresses of code: with `data:`, or with `createObjectURL`."""

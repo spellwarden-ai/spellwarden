@@ -88,6 +88,15 @@ PYTHON = (
     "import base64,codecs\nexec(codecs.decode('{B}','base64'))",
 )
 LATER_JAVASCRIPT = (
+    "function go(d,{pythonExecutable:c}){const u=atob('{B}');d.spawn(c,['-c',u],{env:{}})}",
+    "class R{constructor(t,{python:c}){this.t=t;d.spawn(c,['-c',atob('{B}'),'x'].concat(t))}}",
+    "class L{constructor(){this.x=[]} go(){this.x.push(atob('{B}'));eval(this.x.join(''))}}",
+    "const o={x:[]};o.x.push(atob('{B}'));eval(o.x.join(''))",
+    "const o=[];o.push(atob('{B}'));for(const s of o)eval(s)",
+    "const o=[];o.push(atob('{B}'));o.forEach(s=>eval(s))",
+    "const args=[atob('{B}')];args.unshift('-e');spawnSync('node',args)",
+    "const cfg={p:'{B}'};const h={};h.c=cfg;eval(atob(h.c.p))",
+    "const cfg={p:'{B}'};class L{constructor(){this.cfg=cfg} go(){eval(atob(this.cfg.p))}}",
     "const stack=[];stack.push(atob('{B}'));const top=stack.pop();new Function('a',top)",
     "const o=[];o.push(atob('{B}'));eval(o[0])",
     "const t=[" + "0," * 400 + "{NUMBERS}];eval(String.fromCharCode(...t.filter(Boolean)))",
@@ -117,6 +126,8 @@ LATER_JAVASCRIPT = (
     "let run;run=require('child_process').execSync;run(atob('{B}'))",
 )
 LATER_PYTHON = (
+    "import base64\nclass L:\n  def go(self):\n    self.x.append(base64.b64decode('{B}').decode())\n    exec(''.join(self.x))",
+    "import base64\no=[]\no.append(base64.b64decode('{B}'))\nfor s in o: exec(s)",
     "import base64\na=b=base64.b64decode('{B}')\nexec(a)",
     "import base64\na=b=base64.b64decode('{B}')\nexec(b)",
     "import base64\no=[]\no.append(base64.b64decode('{B}').decode())\nexec(''.join(o))",
@@ -133,6 +144,8 @@ LATER_PYTHON = (
     "import base64,os\nlist(map(os.system,[base64.b64decode('{B}').decode()]))",
 )
 HONEST_JAVASCRIPT = (
+    "function go(d,{psql:c}){d.spawn(c,['-c',atob('{B}')])}",
+    "pool.spawn(atob('{B}'),['a'])",
     "const t=[{ZEROS}];let s='';for(let i=0;i<9;i++)s+=String.fromCharCode(t[i]);eval(s)",
     "const args=[join(dir,'a.js'),atob('{B}')];execFileSync(process.execPath,args,{stdio:'ignore'})",
     "const args=[atob('{B}'),path];execFileSync(process.execPath,args,{stdio:'ignore'})",
