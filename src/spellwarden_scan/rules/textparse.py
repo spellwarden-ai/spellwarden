@@ -74,10 +74,10 @@ def clean(text: str) -> str:
     return _NEWLINE.sub("\n", text) if "\r" in text else text
 
 
-def parse(grammar: str, text: str, path: str, meter: Meter | None):
+def parse(grammar: str, text: str, path: str, meter: Meter | None, *, seconds: float | None = None):
     """The root node of `text` parsed with `grammar`. The deadline is read from the progress callback, once for every `_CHUNK`
     bytes handed over and at each call of the callback; a cancelled parse is `TimeLimit(path, "syntax_trees")`. Without a meter
-    (a scan with no deadline) a parse has `PARSE_SECONDS` of its own, so a line one grammar reads in quadratic time ends the scan
+    (a scan with no deadline) a parse has `seconds`, or `PARSE_SECONDS`, of its own, so a line one grammar reads in quadratic time ends the scan
     `time_limit` (never a pass) instead of running for hours."""
     import tree_sitter
 
@@ -91,7 +91,7 @@ def parse(grammar: str, text: str, path: str, meter: Meter | None):
     def read(offset: int, _point: object) -> bytes:
         return data[offset:offset + _CHUNK]
 
-    own = None if meter is not None else Deadline.after(PARSE_SECONDS)
+    own = None if meter is not None else Deadline.after(PARSE_SECONDS if seconds is None else seconds)
     limit = meter.deadline if meter is not None else own
 
     def cancelled(*_state: object) -> bool:

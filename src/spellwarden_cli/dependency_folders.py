@@ -1,8 +1,9 @@
 """1.49.0: the dependency folders inside a skill (`node_modules`, `.venv`, `venv`) that no listing of a scan enters. A skill can
 bring one with it, and its own script can load what is in it, so a scan that says nothing about such a folder vouches for code it
 did not look at. The rules for skills are made for what a skill's author wrote and say a lot about any published package, so the
-folder is read for one thing only: a payload that a file holds encoded, decodes and runs (SW-SKL-004, `rules.loaders`). A notice
-names every folder. Nothing of it is hashed: the lock file and a skill's identity stay what they were.
+folder is read for one thing only: a payload that a JavaScript, TypeScript or Python file holds encoded, decodes and runs
+(SW-SKL-004, `rules.loaders`). A notice names every folder. Nothing of it is hashed: the lock file and a skill's identity stay
+what they were.
 
 The files are read one at a time and only those that can hold such a payload are kept, so the limits are high. What a limit leaves
 unread is an error and an incomplete scan, as for all content of a repository (README "Limits")."""
@@ -23,17 +24,20 @@ from spellwarden_cli.report import Notice
 NAMES = tuple(name for name in identity.SKIP_DIRS if name != "__pycache__")  # Python's caches have a reading of their own
 MAX_ENTRIES = 200_000  # files and folders looked at, in all such folders of a scan together
 MAX_BYTES = 2**30  # bytes of scripts read, in all of them together
+MAX_KEPT = 2**28  # bytes of the scripts that can hold a payload, which stay in memory until the rules have read them
 FILE_MAX = 10 * 2**20
-_TOO_MANY = f"the skills and their dependency folders hold more than {MAX_ENTRIES:,} files and folders"
 _WAY_OUT = "remove the folder from the skill, or leave it out with `exclude` in .spellwarden/config.yml"
 _USER_WAY_OUT = "remove the folder from the skill"
+_JUNCTION = 0xA0000003  # `stat.IO_REPARSE_TAG_MOUNT_POINT`, which only Windows has
 
 
 @dataclass
 class Budget:
-    """What one scan may still read."""
+    """What one scan may still read, and the folders it has read: several skills can share one through links."""
     entries: int = MAX_ENTRIES
     bytes: int = MAX_BYTES
+    kept: int = MAX_KEPT
+    folders: dict[str, tuple[tuple[str, bytes], ...]] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -45,8 +49,8 @@ class Read:
     errors: tuple[Notice, ...] = ()
 
 
-class _Unread(Exception):
-    """The reading of a folder ended early; the text says why."""
+class _Ended(Exception):
+    """A limit ended the reading of a folder; the text says which."""
 
 
 def read(skill: str, shown: str, budget: Budget, *, root: str, known: Callable[[str], bool] = lambda _path: False,
@@ -54,105 +58,209 @@ def read(skill: str, shown: str, budget: Budget, *, root: str, known: Callable[[
          nested: Callable[[str], bool] = lambda _folder: False, deadline: Deadline | None = None, user: bool = False) -> Read:
     """The dependency folders of the skill in the directory `skill`, `shown` as reports name it ("" at the scan root). `known`
     says of a shown path that the scan reads the file already (a tracked one), `selected` that the settings do not leave it out,
-    `left_out` that they leave out a whole folder, and `nested` that a folder is a skill of its own. A folder that is
-    a symbolic link is read through while its target lies inside `root` (the scan root, or the home directory)."""
-    files: dict[str, bytes] = {}
+    `left_out` that they leave out a whole folder, and `nested` that a folder is a skill of its own. A link is read through while
+    its target lies inside `root` (the scan root, or the home directory)."""
+    reading = _Folders(os.path.realpath(root), budget, known, selected, left_out, nested, deadline)
     notices: list[Notice] = []
     errors: list[Notice] = []
+    way_out = _USER_WAY_OUT if user else _WAY_OUT
     folders: list[tuple[str, str]] = []
     try:
-        folders.extend(_folders(skill, shown, budget, nested))
-    except _Unread as why:
-        errors.append(Notice("unreadable", shown or ".", f"{why}; the skill was not searched for such folders, so the scan is "
-                                                         f"incomplete: {_USER_WAY_OUT if user else _WAY_OUT}"))
+        folders.extend(reading.find(skill, shown))
+    except _Ended as why:
+        reading.problems.append(str(why))
+    if reading.problems:
+        errors.append(Notice("unreadable", shown or ".", f"{reading.said()}; the skill was not searched to the end for "
+                                                         f"dependency folders, so the scan is incomplete: {way_out}"))
     for real, name in folders:
-        if left_out(name):
-            continue
-        target = os.path.realpath(real)
-        if not os.path.isdir(target):
-            continue  # a link that leads nowhere: there is nothing to load
+        reading.problems = []
         try:
-            if not _inside(target, os.path.realpath(root)):
-                raise _Unread("it is a symbolic link to a place outside the scanned directory")
-            new = _scripts(target, name, budget, files, known, selected, deadline)
-        except _Unread as why:
-            errors.append(Notice("unreadable", name, f"{why}; the rest of this folder was not read, so the scan is incomplete: "
-                                                     f"{_USER_WAY_OUT if user else _WAY_OUT}"))
-            continue
-        if new:
+            new = reading.scripts(real, name)
+        except _Ended as why:
+            new = False
+            reading.problems.append(str(why))
+        if reading.problems:
+            errors.append(Notice("unreadable", name, f"{reading.said()}; not all of this folder was read, so the scan is "
+                                                     f"incomplete: {way_out}"))
+        elif new:
             notices.append(Notice("dependency_folder", name, "installed packages inside the skill: read only for code that is "
                                   "hidden in encoded text and run (SW-SKL-004), not judged by the other rules"))
-    return Read(files, tuple(notices), tuple(errors))
+    return Read(reading.files, tuple(notices), tuple(errors))
 
 
-def _inside(place: str, root: str) -> bool:
+def unread(root: str, known: Callable[[str], bool], left_out: Callable[[str], bool]) -> Iterator[Notice]:
+    """The notices for a skill that is the top of a git work tree: its dependency folders are the project's own. What git does not
+    list there was installed on this machine and is handed to nobody, so it is named and not read."""
+    for name in sorted(NAMES):
+        if os.path.isdir(os.path.join(root, name)) and not left_out(name) and not known(name):
+            yield Notice("dependency_folder", name, "installed packages of this repository, not in git: not read. A copy of the "
+                         "skill that holds the folder is read when it is scanned")
+
+
+def inside(place: str, root: str) -> bool:
     try:
         return os.path.commonpath([place, root]) == root
     except ValueError:  # two drives of a Windows machine
         return False
 
 
-def _folders(skill: str, shown: str, budget: Budget, nested: Callable[[str], bool]) -> Iterator[tuple[str, str]]:
-    """`(directory, shown path)` of each dependency folder of the skill, outermost only, outside the skills nested in it."""
-    for directory, below, _files in os.walk(skill, followlinks=False):
-        relative = os.path.relpath(directory, skill).replace(os.sep, "/")
-        prefix = "/".join(part for part in (shown, "" if relative == "." else relative) if part)
-        kept = []
-        for name in sorted(below):
-            path = f"{prefix}/{name}" if prefix else name
-            if name in NAMES:
-                yield os.path.join(directory, name), path
-            elif name not in (".git", "__pycache__") and not nested(path) \
-                    and not os.path.islink(os.path.join(directory, name)):
-                budget.entries -= 1
-                kept.append(name)
-        if budget.entries < 0:
-            raise _Unread(_TOO_MANY)
-        below[:] = kept
+def _is_link(place: str) -> bool:
+    """A symbolic link, or a junction of Windows, which Python 3.11 takes for a directory."""
+    try:
+        info = os.lstat(place)
+    except OSError:
+        return False
+    return stat.S_ISLNK(info.st_mode) or getattr(info, "st_reparse_tag", 0) == _JUNCTION
 
 
-def _scripts(real: str, shown: str, budget: Budget, files: dict[str, bytes], known: Callable[[str], bool],
-             selected: Callable[[str], bool], deadline: Deadline | None) -> bool:
-    """Reads the scripts below `real` into `files`, those that can hold a payload. Returns whether the folder holds a file the
-    scan does not read already. Raises `_Unread` for one that is not read."""
-    new = False
+class _Folders:
+    """The reading of one skill's folders. `problems`: why something of the folder at hand was not read."""
 
-    def unlisted(exc: OSError) -> None:
-        raise _Unread(f"a folder in it cannot be listed ({exc.strerror or type(exc).__name__})")
+    def __init__(self, root: str, budget: Budget, known: Callable[[str], bool], selected: Callable[[str], bool],
+                 left_out: Callable[[str], bool], nested: Callable[[str], bool], deadline: Deadline | None) -> None:
+        self.root, self.budget, self.known, self.selected = root, budget, known, selected
+        self.left_out, self.nested, self.deadline = left_out, nested, deadline
+        self.files: dict[str, bytes] = {}
+        self.problems: list[str] = []
 
-    for directory, below, names in os.walk(real, followlinks=False, onerror=unlisted):
-        below.sort()
-        if deadline is not None and deadline.expired():
-            raise _Unread("the scan's time limit was reached")
-        relative = os.path.relpath(directory, real).replace(os.sep, "/")
-        prefix = shown if relative == "." else f"{shown}/{relative}"
-        budget.entries -= len(below) + len(names)
-        if budget.entries < 0:
-            raise _Unread(_TOO_MANY)
-        for name in sorted(names):
-            path = f"{prefix}/{name}"
-            if known(path) or not selected(path):
-                continue
-            new = True
-            if loaders.grammar_of(name) is None:
-                continue
-            place = os.path.join(directory, name)
-            try:
-                info = os.lstat(place)
-                if not stat.S_ISREG(info.st_mode):
-                    continue  # a link leads to a file that is read where it lies, or to none of the skill's
-                if info.st_size > FILE_MAX:
-                    raise _Unread(f"{path[len(shown) + 1:]} is larger than {FILE_MAX // 2**20} MiB")
-                budget.bytes -= info.st_size
-                if budget.bytes < 0:
-                    raise _Unread(f"the dependency folders of the skills hold more than {MAX_BYTES // 2**20:,} MiB of scripts")
-                content = paths.read_contained(real, place[len(real) + 1:].replace(os.sep, "/"), max_bytes=FILE_MAX)[0]
-            except (OSError, paths.UnsafePath, paths.TooLarge) as exc:
-                raise _Unread(f"{path[len(shown) + 1:]} cannot be read "
-                              f"({getattr(exc, 'strerror', None) or type(exc).__name__})") from None
-            if loaders.can_hold(name, content):
-                files[path] = content
-    return new
+    def said(self) -> str:
+        more = len(self.problems) - 1
+        return self.problems[0] + (f" (and {more:,} more)" if more else "")
+
+    def _unlisted(self, exc: OSError) -> None:
+        self.problems.append(f"a folder cannot be listed ({exc.strerror or type(exc).__name__})")
+
+    def _spend(self, entries: int) -> None:
+        self.budget.entries -= entries
+        if self.budget.entries < 0:
+            raise _Ended(f"the skills and their dependency folders hold more than {MAX_ENTRIES:,} files and folders")
+
+    def _in_time(self) -> None:
+        if self.deadline is not None and self.deadline.expired():
+            raise _Ended("the scan's time limit was reached")
+
+    def find(self, skill: str, shown: str) -> Iterator[tuple[str, str]]:
+        """`(directory, shown path)` of each dependency folder of the skill, outermost only, outside the skills nested in it."""
+        for count, (directory, below, _files) in enumerate(os.walk(skill, followlinks=False, onerror=self._unlisted), 1):
+            if not count % 256:
+                self._in_time()
+            relative = os.path.relpath(directory, skill).replace(os.sep, "/")
+            prefix = "/".join(part for part in (shown, "" if relative == "." else relative) if part)
+            kept = []
+            for name in sorted(below):
+                path = f"{prefix}/{name}" if prefix else name
+                if name in (".git", "__pycache__") or self.nested(path) or self.left_out(path):
+                    continue
+                if name.lower() in NAMES:  # Windows and macOS find `Node_Modules` under the usual name
+                    yield os.path.join(directory, name), path
+                elif not _is_link(os.path.join(directory, name)):
+                    kept.append(name)
+            self._spend(len(kept))
+            below[:] = kept
+
+    def scripts(self, folder: str, shown: str) -> bool:
+        """Reads the scripts below `folder` into `files`, those that can hold a payload. Returns whether the folder holds a file
+        the scan does not read already. A link is read through, under its own path, when its target lies outside the folder and
+        inside `root`; a target inside the folder is read where it lies."""
+        real = os.path.realpath(folder)
+        if not os.path.isdir(real):
+            return False  # a link that leads nowhere: there is nothing to load
+        if not inside(real, self.root):
+            self.problems.append("it is a symbolic link to a place outside the scanned directory")
+            return False
+        before = self.budget.folders.get(real)
+        if before is not None:
+            new = {f"{shown}/{inner}": content for inner, content in before}
+            self.files.update((path, content) for path, content in new.items() if not self.known(path) and self.selected(path))
+            return True
+        found: list[tuple[str, bytes]] = []
+        new, whole = False, True
+        waiting = [(real, shown)]
+        entered = {real}  # the folders entered through a link, so that a loop ends
+        while waiting:
+            top, top_shown = waiting.pop()
+            for directory, below, names in os.walk(top, followlinks=False, onerror=self._unlisted):
+                relative = os.path.relpath(directory, top).replace(os.sep, "/")
+                prefix = top_shown if relative == "." else f"{top_shown}/{relative}"
+                kept = []
+                for name in sorted(below):
+                    path, place = f"{prefix}/{name}", os.path.join(directory, name)
+                    if self.left_out(path):
+                        whole = False
+                    elif not _is_link(place):
+                        kept.append(name)
+                    elif (target := self._elsewhere(place, path[len(shown) + 1:], real)) is not None and target not in entered:
+                        entered.add(target)
+                        waiting.append((target, path))
+                below[:] = kept
+                self._spend(len(kept) + len(names))
+                self._in_time()
+                for name in sorted(names):
+                    path = f"{prefix}/{name}"
+                    if self.known(path) or not self.selected(path):
+                        whole = False
+                        continue
+                    new = True
+                    if loaders.grammar_of(name) is None and "." in name[1:]:
+                        continue
+                    content = self._script(os.path.join(directory, name), path[len(shown) + 1:], real)
+                    if content is not None:
+                        self.files[path] = content
+                        found.append((path[len(shown) + 1:], content))
+        if new and whole and not self.problems:
+            self.budget.folders[real] = tuple(found)
+        return new
+
+    def _elsewhere(self, place: str, named: str, real: str, *, quiet: bool = False) -> str | None:
+        """The target of the link `place` when nothing else in the folder `real` reads it; None for a link that leads nowhere, one
+        whose target lies in the folder, and one that leaves `root`, which is a problem unless `quiet`."""
+        target = os.path.realpath(place)
+        if not os.path.exists(target) or inside(target, real):
+            return None
+        if not inside(target, self.root):
+            if not quiet:
+                self.problems.append(f"{named} is a symbolic link to a place outside the scanned directory")
+            return None
+        return target
+
+    def _script(self, place: str, named: str, real: str) -> bytes | None:
+        """The bytes of a script that can hold a payload, else None; `named` is its path in the folder, for a message. A file
+        without an extension is a script by its first line, and a link of that kind that leaves the scanned directory is the
+        interpreter of a virtual environment."""
+        by_name = loaders.grammar_of(named) is not None
+        try:
+            if _is_link(place):
+                target = self._elsewhere(place, named, real, quiet=not by_name)
+                if target is None:
+                    target = os.path.realpath(place)
+                    if not by_name or not inside(target, real) or not os.path.isfile(target) or loaders.grammar_of(target):
+                        return None  # read where it lies, or nothing to read
+                place = target
+            info = os.lstat(place)
+            if not stat.S_ISREG(info.st_mode):
+                return None
+            relative = os.path.relpath(place, self.root).replace(os.sep, "/")
+            if not by_name and loaders.grammar_of_script(named, paths.read_prefix(self.root, relative, 200)) is None:
+                return None
+            if info.st_size > FILE_MAX:
+                self.problems.append(f"{named} is larger than {FILE_MAX // 2**20} MiB")
+                return None
+            self.budget.bytes -= info.st_size
+            if self.budget.bytes < 0:
+                raise _Ended(f"the dependency folders of the skills hold more than {MAX_BYTES // 2**20:,} MiB of scripts")
+            self._in_time()
+            content = paths.read_contained(self.root, relative, max_bytes=FILE_MAX)[0]
+        except (OSError, paths.UnsafePath, paths.TooLarge) as exc:
+            self.problems.append(f"{named} cannot be read ({getattr(exc, 'strerror', None) or type(exc).__name__})")
+            return None
+        grammar = loaders.grammar_of_script(named, content)
+        if grammar is None or not loaders.can_hold(grammar, content):
+            return None
+        self.budget.kept -= len(content)
+        if self.budget.kept < 0:
+            raise _Ended(f"the dependency folders of the skills hold more than {MAX_KEPT // 2**20:,} MiB of scripts "
+                         "with encoded text")
+        return content
 
 
-__all__ = ["FILE_MAX", "MAX_BYTES", "MAX_ENTRIES", "NAMES", "Budget", "Read", "read"]
+__all__ = ["FILE_MAX", "MAX_BYTES", "MAX_ENTRIES", "MAX_KEPT", "NAMES", "Budget", "Read", "inside", "read", "unread"]

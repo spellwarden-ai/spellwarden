@@ -2137,10 +2137,13 @@ def _vendored(builder: _Builder, directory: str, nested: tuple[str, ...], budget
               deadline: Deadline | None, selected: Callable[[str], bool],
               left_out: Callable[[str], bool]) -> dict[str, bytes]:
     """1.49.0: what `dependency_folders` reads of the skill at `directory`. `--staged` judges the index, which lists every file.
-    In a git work tree the folder of a skill at the scan root is the project's own: what git does not list there was installed on
-    this machine, and nobody hands it over."""
+    The folder of a skill that is the top of a git work tree is the project's own (`dependency_folders.unread`)."""
     fileset = builder.fileset
-    if fileset.index is not None or (directory == "." and fileset.git_listed):
+    if fileset.index is not None:
+        return {}
+    if directory == "." and fileset.git_listed and not fileset.repo_prefix:
+        listed = {path.partition("/")[0] for path in builder.paths}
+        builder.notices.extend(dependency_folders.unread(fileset.root, listed.__contains__, left_out))
         return {}
     inner = frozenset(nested)
     found = dependency_folders.read(_on_disk_path(fileset.root, directory) if directory != "." else fileset.root,

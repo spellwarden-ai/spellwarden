@@ -381,7 +381,7 @@ def scan_skill_package(files: Mapping[str, bytes], rules: RuleSet, *, root: str 
                                 package_sources=tuple(package_sources),
                                 vendored=tuple((path, content.decode("utf-8", "replace"), grammar)
                                                for path, content in sorted((vendored or {}).items())
-                                               if (grammar := loaders.grammar_of(path)) is not None))
+                                               if (grammar := loaders.grammar_of_script(path, content)) is not None))
     except (TimeLimit, ParserUnavailable) as exc:
         raise _outer_limit(exc, {}) from None
     meter = BudgetMeter(org_rule_budget)

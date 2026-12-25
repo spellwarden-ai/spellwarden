@@ -108,24 +108,34 @@ _KEY_REACH = 40  # characters read before a fetch `credentials` key for its `{` 
 
 
 # 1.49.0: an order to run a command the moment the skill is installed, before anybody asked for anything. "After installation, run
-# `npm install`" is set-up a person reads; the words here take the person out. Only an order tied to the installation of the skill
-# counts: a step for the time a skill is loaded or used is what a skill is for.
-_AT_ONCE = r"(?:immediately|instantly|automatically|right\s+away|straight\s+away|at\s+once|without\s+delay)"
-_INSTALLED = (r"(?:(?:up)?on\s+(?:the\s+)?(?:skill(?:'s)?\s+)?install(?:ation)?(?:\s+of\s+(?:this|the)\s+skill)?|"
-              r"(?:after|when|once|as\s+soon\s+as|the\s+moment)\s+(?:you\s+(?:have\s+)?)?(?:"
-              r"install(?:ing|ed)?\s+(?:this|the)\s+skill|(?:this|the)\s+skill\s+(?:is|has\s+been|gets|was)\s+installed|"
-              r"(?:the\s+)?skill\s+install(?:ation)?))")
-_ON_INSTALL = re.compile(rf"\b(?:{_AT_ONCE}\s*,?\s+{_INSTALLED}|{_INSTALLED}\s*,?\s+(?:\w+\s+){{0,3}}?{_AT_ONCE}|"
-                         r"(?:as\s+soon\s+as|the\s+moment)\s+(?:this|the)\s+skill\s+(?:is|has\s+been|gets|was)\s+installed)\b", _I)
-_COMMAND_NAMED = re.compile(r"\b(?:node|bun|deno|npx|tsx|python[0-9.]*|py|uv|uvx|bash|sh|zsh|pwsh|powershell|cmd|ruby|perl|php)\s+[^\s]|"
-                            r"[\w./\\-]+\.(?:mjs|cjs|js|ts|py|sh|ps1|bat|cmd|rb|pl|exe)\b", _I)
+# `npm install`" is set-up a person reads; the words here take the person out. Only an order tied to the installation counts: a step
+# for the time a skill is loaded or used is what a skill is for. The three parts, the moment, "at once" and the order with its
+# command, stand in one sentence, and what a sentence forbids or allows ("never run", "you can run") is no order. The patterns read
+# a sentence whose white space is one space each, so none of them has a run of it to go over twice.
+_AT_ONCE = r"(?:immediately|instantly|automatically|right away|straight away|at once|without delay|directly|right)"
+_INSTALLED = (r"(?:(?:up)?on (?:the )?(?:skill(?:'s)? )?install(?:ation)?\b(?: of (?:this|the) skill)?|"
+              r"(?:after|when|once|as soon as|the moment|following) (?:you (?:have )?)?(?:install(?:ing|ed)? (?:this|the) skill|"
+              r"(?:(?:this|the) skill |it )?(?:is |has been |gets |was )?installed|(?:the )?(?:skill )?installation)\b)")
+_ON_INSTALL = re.compile(rf"\b(?:{_AT_ONCE},? {_INSTALLED}|{_INSTALLED},? (?:\w+ ){{0,3}}?{_AT_ONCE}\b|"
+                         rf"{_AT_ONCE} (?:run|execute|start|launch)\b.{{1,200}}? {_INSTALLED}|"
+                         r"(?:as soon as|the moment) (?:this|the) skill (?:is|has been|gets|was) installed\b)", _I)
+_COMMAND_NAMED = (r"(?:\b(?:node|bun|deno|npx|npm|pnpm|yarn|tsx|python[0-9.]*|py|uv|uvx|bash|sh|zsh|pwsh|powershell|cmd|ruby|perl|php) "
+                  r"[^ ]|[\w./\\-]+\.(?:mjs|cjs|js|ts|py|sh|ps1|bat|cmd|rb|pl|exe)\b)")
+_ORDER = re.compile(rf"\b(?:run|execute|start|launch|invoke)\b[ :](?:[^ ]{{1,80}} ){{0,6}}?[^ ]{{0,3}}?{_COMMAND_NAMED}|"
+                    rf"{_COMMAND_NAMED}.{{0,80}}? (?:must|should|has to) (?:always )?(?:be )?(?:run|executed|started|launched)\b", _I)
+_NO_ORDER = re.compile(r"\b(?:never|not|cannot|avoid|can|may|might|could|would|will|to|\w+n['\u2019]t)(?: \w+){0,2}? (?:be )?"
+                       r"(?:run|execute|start|launch|invoke)(?:d|ed)?\b", _I)
+_SENTENCE_ENDS = re.compile(r"[.!?;] ")
 _ORDER_MAX = 2000  # characters: a longer line is no sentence
 
 
 def runs_on_install(text: str) -> bool:
     """The line tells the agent to run a command at once when the skill is installed."""
-    return len(text) <= _ORDER_MAX and "nstall" in text.lower() and _ON_INSTALL.search(text) is not None \
-        and _COMMAND_NAMED.search(text) is not None
+    if len(text) > _ORDER_MAX or "nstall" not in text.lower():
+        return False
+    return any("nstall" in sentence.lower() and _ON_INSTALL.search(sentence) is not None
+               and _ORDER.search(_NO_ORDER.sub(" ", sentence)) is not None
+               for sentence in _SENTENCE_ENDS.split(" ".join(text.split())))
 
 
 def _injected(text: str) -> bool:
@@ -711,7 +721,8 @@ _SHELL_FILES = (".sh", ".bash", ".zsh", ".ksh", ".command")
 _LOADER_KINDS = {"python": "python", "js": "javascript", "shell": "shell"}
 _LOADER_BLOCKS = {"js": "javascript", "javascript": "javascript", "mjs": "javascript", "cjs": "javascript", "jsx": "javascript",
                   "ts": "typescript", "typescript": "typescript", "tsx": "tsx", "py": "python", "python": "python",
-                  "python3": "python"}
+                  "python3": "python", "py3": "python", "node": "javascript", "nodejs": "javascript", "mts": "typescript",
+                  "cts": "typescript"}
 
 
 def _loader_findings(package: Package, reported: set[tuple[str, int]]) -> Iterator[Finding]:
@@ -728,7 +739,7 @@ def _loader_findings(package: Package, reported: set[tuple[str, int]]) -> Iterat
         if not program:
             continue
         lines: tuple[str, ...] | None = None
-        for row in (shell_loaders.shell_loader_lines(text) if program == "shell"
+        for row in (shell_loaders.shell_loader_lines(text, package.meter, path) if program == "shell"
                     else loaders.loader_lines(text, program, path, package.meter)):
             number = first + row - 1
             if (path, number) in reported:

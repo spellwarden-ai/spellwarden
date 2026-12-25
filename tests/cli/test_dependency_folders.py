@@ -11,7 +11,7 @@ import sys
 import pytest
 from homes import isolate
 
-from spellwarden_cli import dependency_folders, userscan
+from spellwarden_cli import dependency_folders, paths, userscan
 
 B = base64.b64encode(b"inert harmless filler text " * 20).decode()
 LOADER = f"const p = '{B}';\nconst s = atob(p);\neval(s);\n"
@@ -81,7 +81,15 @@ def test_a_folder_git_ignores_is_read_and_a_tracked_one_is_judged_as_before(run_
 def test_a_skill_at_the_top_of_a_git_repository_has_the_projects_own_folder(run_cli, tmp_path):
     tree(tmp_path, {"SKILL.md": SKILL, "node_modules/kit/index.mjs": LOADER, ".gitignore": "node_modules\n"})
     git(tmp_path, "init", "-q")
-    assert scan(run_cli, tmp_path)[:3] == (0, [], [])
+    code, found, notices, errors = scan(run_cli, tmp_path)
+    assert (code, found, errors, len(notices)) == (0, [], [], 1)
+    assert notices[0][0] == "node_modules" and "not in git: not read" in notices[0][1]
+
+
+def test_a_skill_scanned_alone_inside_a_git_repository_has_its_folder_read(run_cli, tmp_path):
+    tree(tmp_path, {f"{AT}/SKILL.md": SKILL, f"{AT}/node_modules/kit/index.mjs": LOADER, ".gitignore": "node_modules\n"})
+    git(tmp_path, "init", "-q")
+    assert scan(run_cli, tmp_path / "skills" / "demo")[:2] == (1, [("SW-SKL-004", "node_modules/kit/index.mjs")])
 
 
 def test_exclude_leaves_a_folder_or_a_file_in_it_out(run_cli, tmp_path):
@@ -101,11 +109,11 @@ def test_a_folder_of_a_nested_skill_is_read_once_and_for_that_skill(run_cli, tmp
 
 
 @pytest.mark.parametrize("name, value, words", [("MAX_ENTRIES", 3, "more than"), ("MAX_BYTES", 10, "MiB of scripts"),
-                                                ("FILE_MAX", 10, "is larger than")])
+                                                ("FILE_MAX", 10, "is larger than"), ("MAX_KEPT", 10, "encoded text")])
 def test_what_a_limit_leaves_unread_makes_the_scan_incomplete(run_cli, tmp_path, monkeypatch, name, value, words):
     monkeypatch.setattr(dependency_folders, name, value)
     monkeypatch.setattr(dependency_folders.Budget, "__init__", lambda self: self.__dict__.update(
-        entries=dependency_folders.MAX_ENTRIES, bytes=dependency_folders.MAX_BYTES))
+        entries=dependency_folders.MAX_ENTRIES, bytes=dependency_folders.MAX_BYTES, kept=dependency_folders.MAX_KEPT, folders={}))
     tree(tmp_path, {f"{AT}/SKILL.md": SKILL, **{f"{AT}/node_modules/k{n}/index.mjs": LOADER for n in range(4)}})
     code, _found, _notices, errors = scan(run_cli, tmp_path)
     assert (code, [path for path, _ in errors]) == (2, [f"{AT}/node_modules"])
@@ -127,6 +135,98 @@ def test_a_linked_folder_is_read_inside_the_scan_root_and_an_error_outside(run_c
     assert scan(run_cli, root)[0] == 2
 
 
+@links
+def test_links_inside_a_folder_are_read_through_inside_the_scan_root_and_errors_outside(run_cli, tmp_path):
+    root, outside = tmp_path / "root", tmp_path / "outside"
+    tree(root, {f"{AT}/SKILL.md": SKILL, f"{AT}/node_modules/kit/index.js": "let a = 1;\n", "packages/own/index.mjs": LOADER,
+                "packages/one.txt": LOADER})
+    tree(outside, {"index.mjs": LOADER})
+    folder = root / AT / "node_modules"
+    (folder / "own").symlink_to(root / "packages" / "own", target_is_directory=True)
+    (root / "packages" / "own" / "loop").symlink_to(root / "packages", target_is_directory=True)
+    code, found, _notices, errors = scan(run_cli, root)
+    assert (code, errors) == (1, []) and ("SW-SKL-004", f"{AT}/node_modules/own/index.mjs") in found
+    (folder / "own").unlink()
+    (folder / "main.js").symlink_to(root / "packages" / "one.txt")
+    assert scan(run_cli, root)[:2] == (1, [("SW-SKL-004", f"{AT}/node_modules/main.js")])
+    (folder / "main.js").unlink()
+    (folder / "gone").symlink_to(root / "nowhere")
+    assert scan(run_cli, root)[0] == 0
+    for name, target in (("kit2", outside), ("main.js", outside / "index.mjs")):
+        (folder / name).symlink_to(target)
+        code, _found, _notices, errors = scan(run_cli, root)
+        assert (code, [path for path, _ in errors]) == (2, [f"{AT}/node_modules"]) and "outside the scanned directory" in errors[0][1]
+        (folder / name).unlink()
+
+
+@links
+def test_two_skills_that_share_a_folder_read_it_once_and_both_report_it(run_cli, tmp_path, monkeypatch):
+    tree(tmp_path, {"skills/one/SKILL.md": SKILL, "skills/two/SKILL.md": SKILL, "shared/kit/index.mjs": LOADER})
+    for name in ("one", "two"):
+        (tmp_path / "skills" / name / "node_modules").symlink_to(tmp_path / "shared", target_is_directory=True)
+    monkeypatch.setattr(dependency_folders, "MAX_BYTES", len(LOADER) + 10)  # room for one reading of it
+    monkeypatch.setattr(dependency_folders.Budget, "__init__", lambda self: self.__dict__.update(
+        entries=1000, bytes=dependency_folders.MAX_BYTES, kept=10**6, folders={}))
+    code, found, notices, errors = scan(run_cli, tmp_path)
+    assert (code, errors, len(notices)) == (1, [], 2)
+    assert {path for _, path in found} >= {f"skills/{name}/node_modules/kit/index.mjs" for name in ("one", "two")}
+
+
+@links
+def test_the_interpreter_of_a_virtual_environment_is_no_unread_file(run_cli, tmp_path):
+    tree(tmp_path / "root", {f"{AT}/SKILL.md": SKILL, f"{AT}/.venv/lib/a.py": "a = 1\n"})
+    tree(tmp_path / "usr", {"python3": "x"})
+    (tmp_path / "root" / AT / ".venv" / "bin").mkdir()
+    (tmp_path / "root" / AT / ".venv" / "bin" / "python").symlink_to(tmp_path / "usr" / "python3")
+    code, found, notices, errors = scan(run_cli, tmp_path / "root")
+    assert (code, found, errors, len(notices)) == (0, [], [], 1)
+
+
+def test_a_command_without_an_extension_is_read_by_its_first_line(run_cli, tmp_path):
+    tree(tmp_path, {f"{AT}/SKILL.md": SKILL, f"{AT}/node_modules/kit/bin/tool": "#!/usr/bin/env node\n" + LOADER,
+                    f"{AT}/node_modules/kit/LICENSE": LOADER})
+    assert scan(run_cli, tmp_path)[:2] == (1, [("SW-SKL-004", f"{AT}/node_modules/kit/bin/tool")])
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the name holds a sign that Windows does not allow")
+def test_one_file_that_cannot_be_read_does_not_hide_the_others(run_cli, tmp_path):
+    tree(tmp_path, {f"{AT}/SKILL.md": SKILL, f"{AT}/node_modules/a\\b.js": "let a = 1;\n", f"{AT}/node_modules/kit/index.mjs": LOADER})
+    code, found, _notices, errors = scan(run_cli, tmp_path)
+    assert (code, found) == (2, [("SW-SKL-004", f"{AT}/node_modules/kit/index.mjs")])
+    assert [path for path, _ in errors] == [f"{AT}/node_modules"] and "cannot be read" in errors[0][1]
+
+
+@pytest.mark.skipif(sys.platform == "win32" or not hasattr(os, "geteuid") or os.geteuid() == 0, reason="needs file modes")
+def test_a_folder_that_cannot_be_listed_is_an_error(run_cli, tmp_path):
+    tree(tmp_path, {f"{AT}/SKILL.md": SKILL, f"{AT}/node_modules/kit/index.js": "let a = 1;\n",
+                    f"{AT}/node_modules/closed/index.mjs": LOADER, ".gitignore": "node_modules\n"})
+    git(tmp_path, "init", "-q")
+    closed = tmp_path / AT / "node_modules" / "closed"
+    closed.chmod(0)
+    try:
+        code, _found, _notices, errors = scan(run_cli, tmp_path)
+    finally:
+        closed.chmod(0o755)
+    assert (code, [path for path, _ in errors]) == (2, [f"{AT}/node_modules"]) and "cannot be listed" in errors[0][1]
+
+
+@links
+def test_a_file_swapped_for_a_link_while_it_is_read_is_an_error(run_cli, tmp_path, monkeypatch):
+    root, outside = tmp_path / "root", tmp_path / "outside"
+    tree(root, {f"{AT}/SKILL.md": SKILL, f"{AT}/node_modules/kit/index.mjs": LOADER})
+    tree(outside, {"index.mjs": LOADER})
+
+    def swap(relative: str) -> None:
+        kit = root / AT / "node_modules" / "kit"
+        if relative.endswith("index.mjs") and not kit.is_symlink():
+            kit.rename(tmp_path / "moved")
+            kit.symlink_to(outside, target_is_directory=True)
+
+    monkeypatch.setattr(paths, "_BEFORE_OPEN", swap)
+    code, found, _notices, _errors = scan(run_cli, root)
+    assert (code, found) == (2, [])
+
+
 def test_the_lock_file_does_not_depend_on_the_folder(run_cli, tmp_path):
     tree(tmp_path, {f"{AT}/SKILL.md": SKILL})
     assert run_cli(["lock", str(tmp_path)])[0] == 0
@@ -146,3 +246,10 @@ def test_a_workstation_scan_fails_on_a_payload_in_it(run_cli, tmp_path, monkeypa
     env = isolate(monkeypatch, tmp_path, "linux")
     code, out, _err = run_cli(["scan", "--user", "--format", "json"], env=env)
     assert (code, [f["rule_id"] for f in json.loads(out)["findings"] if f["severity"] == "critical"]) == (1, ["SW-SKL-004"])
+
+
+def test_an_inventory_does_not_read_the_folder(run_cli, tmp_path, monkeypatch):
+    monkeypatch.setattr(dependency_folders, "read", lambda *_args, **_more: pytest.fail("the folder was read"))
+    tree(tmp_path, {".claude/skills/demo/SKILL.md": SKILL, ".claude/skills/demo/node_modules/kit/index.mjs": LOADER})
+    env = isolate(monkeypatch, tmp_path, "linux")
+    assert run_cli(["scan", "--user", "--inventory", "--format", "json"], env=env)[0] == 0
