@@ -47,7 +47,9 @@ def _canonical(value: object) -> bytes:
 def finding_digest() -> dict:
     import golden_record
 
-    rows = golden_record.entries()
+    from rule_facts import ADDED_IN_2_0_0
+
+    rows = golden_record.entries(frozenset(ADDED_IN_2_0_0))
     return {"count": len(rows), "sha256": _sha(golden_record.render(rows).encode("utf-8"))}
 
 

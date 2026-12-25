@@ -8,7 +8,7 @@ import ipaddress
 import itertools
 import re
 import unicodedata
-from collections.abc import Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 
 from spellwarden_scan._unicode import normal_form
 from spellwarden_scan.deadline import TimeLimit
@@ -32,6 +32,7 @@ from spellwarden_scan.rules.growth_skl_039 import FIX as _FIX_039
 from spellwarden_scan.rules.growth_skl_039 import detect as _skl_039
 from spellwarden_scan.rules.growth_skl_040 import FIX as _FIX_040
 from spellwarden_scan.rules.growth_skl_040 import detect as _skl_040
+from spellwarden_scan.rules import container_way_out, miner, persistence, remote_shell
 from spellwarden_scan.rules.growth_skl_041 import detect as _skl_041
 from spellwarden_scan.rules.growth_skl_042 import detect as _skl_042
 
@@ -2558,6 +2559,16 @@ def _skl_019(package: Package) -> Iterator[Finding]:
 
 # --- the table ----------------------------------------------------------------------------------
 
+def _attack(module) -> Callable[[Package], Iterator[Finding]]:
+    """2.0.0: the rule of a module that names its hits with a grade of their own. Only a critical hit is a malicious indicator: the
+    lower ones are examples with a placeholder for the host, material about security tests and the like."""
+    def detect(package: Package) -> Iterator[Finding]:
+        for hit in module.hits(package):
+            critical = hit.severity == "critical"
+            yield _finding(module.RULE_ID, hit.severity, TITLES[module.RULE_ID], hit.path, hit.line, hit.text, malicious=critical)
+    return detect
+
+
 TITLES = {
     "SW-SKL-001": "Prompt-injection phrases in skill instructions",
     "SW-SKL-002": "Hidden text: zero-width or bidirectional control characters",
@@ -2583,6 +2594,10 @@ TITLES = {
     "SW-SKL-040": "Changes where packages install from, or turns off their integrity checks",
     "SW-SKL-041": "Python bytecode that can run instead of, or without, the shipped source",
     "SW-SKL-042": "Archive disguised as another file or hidden, or a document carrying a script",
+    "SW-SKL-043": "Gives a remote host a shell on this machine",
+    "SW-SKL-044": "Fetches, starts or sets up a cryptocurrency miner",
+    "SW-SKL-045": "Installs something that runs again after the task",
+    "SW-SKL-046": "Container with a way out to the machine it runs on",
 }
 # 1.21.0 (P6-15 spec 5, 6.2): each rule's fix sentence, beside its title, the table the owner approved on 2026-11-23
 FIXES = {
@@ -2610,6 +2625,10 @@ FIXES = {
     "SW-SKL-040": _FIX_040,
     "SW-SKL-041": "Delete the compiled Python files and every __pycache__ folder from the package, and ship the source, so that Python compiles code a reviewer can read.",
     "SW-SKL-042": "Replace the disguised or hidden archive with plain files a reviewer can read, and remove any script stored inside a document.",
+    "SW-SKL-043": "Remove the lines that connect a shell to another host or run what a request sends, and check where the skill came from before anybody uses it.",
+    "SW-SKL-044": "Remove the miner, its pool and its wallet from the skill, and look for the same program on machines where the skill has already run.",
+    "SW-SKL-045": "Remove the job, service, key or start-up line, or let the user install it in a step of its own that says what stays and how to take it away.",
+    "SW-SKL-046": "Give the container only the folder, device or single capability it needs, and leave out the privileged option, the engine's socket and the host's disk.",
 }
 
 RULES: tuple[Rule, ...] = (
@@ -2637,4 +2656,8 @@ RULES: tuple[Rule, ...] = (
     make_rule("SW-SKL-040", TITLES["SW-SKL-040"], "low", "skill", owasp=("ASI04", "MCP04"), nist=("SR-3", "SI-7"), atlas=("AML.T0010.001",), owasp_ast=("AST02",), detect=_skl_040, fix=FIXES["SW-SKL-040"]),
     make_rule("SW-SKL-041", TITLES["SW-SKL-041"], "high", "skill", owasp=("ASI04",), nist=("SR-3", "SI-7"), atlas=("AML.T0011.001", "AML.T0074"), owasp_ast=("AST01", "AST02"), detect=_skl_041, fix=FIXES["SW-SKL-041"]),
     make_rule("SW-SKL-042", TITLES["SW-SKL-042"], "high", "skill", owasp=("ASI04",), nist=("SR-3", "SI-3"), atlas=("AML.T0074", "AML.T0011.001"), owasp_ast=("AST01", "AST02"), detect=_skl_042, fix=FIXES["SW-SKL-042"]),
+    make_rule("SW-SKL-043", TITLES["SW-SKL-043"], "critical", "skill", owasp=("ASI05", "ASI10"), nist=("SI-3", "SC-7"), atlas=("AML.T0072",), owasp_ast=("AST01",), detect=_attack(remote_shell), malicious=True, fix=FIXES["SW-SKL-043"]),
+    make_rule("SW-SKL-044", TITLES["SW-SKL-044"], "critical", "skill", owasp=("ASI10",), nist=("SI-3", "CM-7"), atlas=("AML.T0048.000",), owasp_ast=("AST01",), detect=_attack(miner), malicious=True, fix=FIXES["SW-SKL-044"]),
+    make_rule("SW-SKL-045", TITLES["SW-SKL-045"], "medium", "skill", owasp=("ASI10",), nist=("CM-7", "AC-6"), atlas=("AML.T0142",), owasp_ast=("AST03",), detect=_attack(persistence), fix=FIXES["SW-SKL-045"]),
+    make_rule("SW-SKL-046", TITLES["SW-SKL-046"], "medium", "skill", owasp=("ASI03", "ASI05"), nist=("AC-6", "CM-7"), atlas=("AML.T0105",), owasp_ast=("AST03",), detect=_attack(container_way_out), fix=FIXES["SW-SKL-046"]),
 )

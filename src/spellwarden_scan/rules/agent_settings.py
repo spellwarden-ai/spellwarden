@@ -20,10 +20,10 @@ from __future__ import annotations
 
 import ipaddress
 import re
-import unicodedata
 from collections import Counter
 from collections.abc import Iterable, Iterator
 
+from spellwarden_scan._unicode import normal_form
 from spellwarden_scan.agentconfig import MODEL_ADDRESSES, PROXIES, TLS_SWITCHES
 from spellwarden_scan.evidence import bounded_evidence, fingerprint
 from spellwarden_scan.hosts import as_parsed
@@ -81,7 +81,7 @@ def host_of(address: str) -> str:
     authority = re.split(r"[/\\?#]", text, maxsplit=1)[0].rpartition("@")[2]
     if authority.startswith("["):
         return authority[1:].partition("]")[0].lower()
-    host = unicodedata.normalize("NFKC", _unquoted(authority.partition(":")[0])).translate(_DROPPED)
+    host = normal_form("NFKC", _unquoted(authority.partition(":")[0])).translate(_DROPPED)
     return host.replace("\u3002", ".").rstrip(".").lower()
 
 

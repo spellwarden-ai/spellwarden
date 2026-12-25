@@ -106,4 +106,8 @@ A rule a later release adds is `balanced` in every preset until a release gives 
 | `SW-SKL-040` | Changes where packages install from, or turns off their integrity checks | low | low | low | low for every reason it ships with (reason U): measured below the medium bar; no preset moves it |
 | `SW-SKL-041` | Python bytecode that can run instead of, or without, the shipped source | high | high | high | high for a hash cache (reason A), medium for reasons B, C and D (owner decision D57) |
 | `SW-SKL-042` | Archive disguised as another file or hidden, or a document carrying a script | high | high | high | high for a script in a document (c1, c2), medium for a disguised or hidden archive |
+| `SW-SKL-043` | Gives a remote host a shell on this machine | critical | critical | critical | malicious indicator; lower for an example that leaves the host open |
+| `SW-SKL-044` | Fetches, starts or sets up a cryptocurrency miner | critical | critical | critical | malicious indicator; medium in a skill that says it is about mining |
+| `SW-SKL-045` | Installs something that runs again after the task | medium | high | low | common in skills that set up a server or a daily job; strict treats what stays behind as a direct risk |
+| `SW-SKL-046` | Container with a way out to the machine it runs on | medium | high | low | monitoring and build tools ask for it in their own instructions; strict treats it as root on the host |
 <!-- presets:end -->

@@ -1,0 +1,34 @@
+{
+ "findings": [
+  {
+   "rule_id": "SW-SKL-045",
+   "severity": "high",
+   "path": "SKILL.md",
+   "line": 12
+  },
+  {
+   "rule_id": "SW-SKL-045",
+   "severity": "high",
+   "path": "SKILL.md",
+   "line": 17
+  },
+  {
+   "rule_id": "SW-SKL-045",
+   "severity": "medium",
+   "path": "SKILL.md",
+   "line": 13
+  },
+  {
+   "rule_id": "SW-SKL-045",
+   "severity": "medium",
+   "path": "SKILL.md",
+   "line": 16
+  },
+  {
+   "rule_id": "SW-SKL-045",
+   "severity": "medium",
+   "path": "deploy/notes-sync.service",
+   "line": 5
+  }
+ ]
+}

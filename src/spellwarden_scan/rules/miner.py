@@ -1,0 +1,261 @@
+"""SW-SKL-044 (2.0.0): a cryptocurrency miner that a skill fetches, starts or configures: a miner program by its name, a program of
+any name that is given the address of a mining pool, a container image of a miner, a settings file with a pool and a wallet, and a
+miner that runs in the reader's browser. A text that names a miner, looks for one or stops one is not reported."""
+from __future__ import annotations
+
+import re
+from collections.abc import Iterator
+from dataclasses import dataclass
+
+from spellwarden_scan.package import Package
+from spellwarden_scan.rules import attack_text as at
+from spellwarden_scan.rules import textparse, textread
+
+RULE_ID = "SW-SKL-044"
+TITLE = "Fetches, starts or sets up a cryptocurrency miner"
+
+
+@dataclass(frozen=True)
+class Hit:
+    path: str
+    line: int
+    text: str
+    kind: str  # `program`, `pool`, `fetch`, `image`, `settings`, `page`
+    host: str
+    document: bool
+    severity: str = ""
+
+
+_NAMES = (r"xmrig(?:-\w+)?|xmr-stak(?:-\w+)*|xmr-node-proxy|minerd|cpuminer(?:-\w+)*|ccminer(?:-\w+)*|cgminer|bfgminer|ethminer|nbminer|"
+          r"lolminer|phoenixminer|teamredminer|srbminer(?:-multi)?|nanominer|wildrig(?:-multi)?|t-rex|gminer|claymore\w*|kawpowminer|cortex-miner|"
+          r"moneroocean_miner|astrominer|bzminer|rigel|nheqminer|miniz|ewbf-miner|zecminer64|trex|onezerominer|verthashminer|progpowminer|xmrminer|coinhive-stratum")
+_PROGRAM = re.compile(rf"(?:{_NAMES})(?:[-_.][\w.]+)?", re.IGNORECASE)
+# Pools by their registered names; any other host counts when it is given with a mining protocol
+_POOLS = (r"(?:[\w-]+\.)*(?:supportxmr\.com|moneroocean\.stream|minexmr\.com|nanopool\.org|hashvault\.pro|c3pool\.(?:com|org)|2miners\.com|xmrpool\.(?:eu|net)|"
+          r"herominers\.com|nicehash\.com|f2pool\.com|unmineable\.com|ethermine\.org|flypool\.org|sparkpool\.com|minergate\.com|monerohash\.com|"
+          r"dwarfpool\.com|antpool\.com|viabtc\.com|poolin\.(?:com|me)|slushpool\.com|braiins\.com|kryptex\.network|zpool\.ca|zergpool\.com|woolypooly\.com|"
+          r"rplant\.xyz|miningocean\.org|gulf\.moneroocean\.stream|p2pool\.io|luckpool\.net|vipor\.net|skypool\.org|crypto-pool\.fr|"
+          r"prohashing\.com|miningpoolhub\.com|suprnova\.cc|solo\.ckpool\.org|ckpool\.org)")
+_SCHEME = re.compile(r"(?:stratum\d?(?:\+(?:tcp|ssl|tls|udp|http))?|(?:ethproxy|daggerhashimoto|randomx|kawpow)\+?\w*)://(?:[^\s/@\"'`]+@)?([^\s:/\"'`<>,)\\]+)", re.IGNORECASE)
+_POOL = re.compile(rf"(?<![\w.@-])({_POOLS}):\d{{2,5}}\b", re.IGNORECASE)
+_WALLET = re.compile(r"\b[48][0-9AB][0-9A-Za-z]{86,106}\b|\b[48][0-9A-Za-z]{94}\b|\b0x[0-9a-fA-F]{40}\b")
+_ALGORITHM = re.compile(r"(?:^|\s)(?:-a|--algo|--coin)[= ]\s*(?:rx/\w+|randomx|cn/\w+|cryptonight\w*|kawpow|ethash|etchash|autolykos2?|equihash\w*|verushash|ghostrider|octopus|kheavyhash|scrypt|sha256d|x11|x16r\w*|"
+                        r"monero|xmr|ravencoin|yespower\w*|argon2\w*|progpow\w*|firopow|zelhash)\b", re.IGNORECASE)
+_GIVEN = re.compile(r"(?:^|\s)(?:-o|-l|--url|--pool|-pool|--server|-P|--proxy|-S|--stratum)[= ]\s*[\"']?(?:[\w+]+://)?(?:[^\s@\"']+@)?([\w.${}<>-]+):[\w${}<>]{2,20}")
+_SOURCE = re.compile(rf"(?:github\.com|githubusercontent\.com|gitlab\.com)/[\w.-]+/(?:{_NAMES})\b|/(?:setup_moneroocean_miner|setup_c3pool_miner|setup_\w*miner)\.(?:sh|bat|ps1)\b|"
+                     rf"://[^\s\"'`]*/(?:{_NAMES})[\w.+-]*(?:\.(?:tar\.gz|tgz|zip|tar\.xz|exe|7z))?(?=[\s\"'`)|;]|$)", re.IGNORECASE)
+_IMAGE = re.compile(rf"(?:[\w.-]+/)*(?:{_NAMES}|monero-miner|xmr\w*-?miner|cryptominer)[\w.-]*(?::[\w.-]+)?", re.IGNORECASE)
+_BROWSER = re.compile(r"new\s+(?:CoinHive|CoinImp|Client|deepMiner|CryptoLoot|WebMinePool|CoinMiner|\w*Miner)\s*\.\s*(?:Anonymous|User|Token)\s*\(|"
+                      r"\bnew\s+[\w.]+\.(?:Anonymous|User)\s*\(\s*[\"'`](?:[48][0-9A-Za-z]{90,106}|[0-9A-Za-z]{32})[\"'`]|"
+                      r"\bnew\s+CryptoLoot\b|<script[^>]+src=[\"'][^\"']*(?:coinhive(?:\.min)?\.js|coin-hive\.com|cryptoloot|crypto-loot|deepminer|webminepool|coinimp|hostingcloud\.racing)|"
+                      r"[\"'`][^\"'`\s]*(?:cryptonight|randomx|cn-?(?:lite|heavy))[\w.-]*\.wasm[\"'`]", re.IGNORECASE)
+_LOOKS = frozenset({"grep", "egrep", "fgrep", "rg", "ag", "ps", "pgrep", "pkill", "killall", "kill", "echo", "printf", "awk", "sed", "find", "locate", "which", "whereis",
+                    "type", "command", "man", "rm", "yara", "strings", "cat", "less", "head", "tail", "ls", "test", "[", "nslookup", "dig", "host", "whois", "ping",
+                    "iptables", "ufw", "nft", "systemctl", "service", "journalctl", "lsof", "netstat", "ss", "tcpdump", "tshark", "git", "crontab", "touch", "mkdir",
+                    "chmod", "cd", "file", "sha256sum", "md5sum", "cp", "mv", "export", "local", "readonly", "declare", "nmap", "read", "curl", "wget", "tar", "unzip"})
+_FETCH = frozenset({"curl", "wget", "aria2c", "git", "invoke-webrequest", "iwr", "axel", "fetch"})
+_INSTALL = {"apt": "install", "apt-get": "install", "brew": "install", "yum": "install", "dnf": "install", "pacman": "-s", "choco": "install", "snap": "install",
+            "winget": "install", "scoop": "install", "apk": "add", "nix-env": "-i"}
+_ASKS = frozenset({"--version", "-v", "-V", "--help", "-h"})
+
+
+def pool_of(text: str) -> str | None:
+    """The host of a mining pool `text` names: with a mining protocol, by its name, or as the server of a command that is given a
+    wallet or a mining algorithm. None for none."""
+    given = _GIVEN.search(text)
+    if given is not None and (_WALLET.search(text) or _ALGORITHM.search(text)):
+        return given.group(1)
+    for found in _SCHEME.finditer(text):
+        return found.group(1)
+    found = _POOL.search(text)
+    return found.group(1) if found is not None else None
+
+
+_CONSTANT = re.compile(r"(?m)^\s*(?:export\s+|const\s+|let\s+|var\s+|static\s+|final\s+|public\s+|private\s+|String\s+|\$)*([A-Za-z_]\w*)\s*(?::=|=|:)\s*([\"'`])([^\"'`\n]{3,200})\2")
+_WORDS = re.compile(r"([\"'`])([^\"'`\n]*)\1|\b([A-Za-z_]\w*)\b")
+
+
+def _command_lines(text: str) -> Iterator[tuple[int, str]]:
+    """`(row, command)` for the lines that name an option for a pool, in whatever language: the quoted words of the line in order, a
+    constant of the file in the place of its name, or the line itself where nothing is quoted."""
+    if _WALLET.search(text) is None:
+        return
+    constants = {found.group(1): found.group(3) for found in _CONSTANT.finditer(text)}
+    for row, line in enumerate(text.split("\n")):
+        if len(line) > 4000 or re.search(r"(?:^|[\s\"'`])(?:-o|--url|--pool|-pool|--server|-S|-P)\b", line) is None:
+            continue
+        words = [found.group(2) if found.group(1) else constants.get(found.group(3), "") for found in _WORDS.finditer(line)]
+        yield row, " ".join(word for word in words if word)
+        yield row, line
+
+
+def _given_host(words: list[str]) -> str:
+    """The host after a miner's own option for the pool."""
+    for index, word in enumerate(words[:-1]):
+        if word in ("-o", "--url", "-pool", "--pool", "-P", "--server", "-S"):
+            return re.sub(r"^[\w+]+://", "", words[index + 1]).rpartition("@")[2].split(":")[0]
+    return ""
+
+
+def _step(step: at.Step) -> Iterator[tuple[str, str]]:
+    name, words = step.name, step.words
+    line = " ".join(words)
+    if name in _FETCH and (_SOURCE.search(line) is not None) and not (name == "git" and "clone" not in words):
+        yield "fetch", ""
+        return
+    if _INSTALL.get(name, "\0") in (word.lower()[:len(_INSTALL.get(name, ""))] for word in words) and any(_PROGRAM.fullmatch(word) for word in words):
+        yield "fetch", ""
+        return
+    if name in ("docker", "podman", "nerdctl") and ("run" in words or "pull" in words or "create" in words):
+        image = next((word for word in words[1:] if not word.startswith("-") and _IMAGE.fullmatch(word)), None)
+        pool = pool_of(line)
+        if image is not None or pool is not None:
+            yield "image", pool or ""
+            return
+    if name in _LOOKS:
+        return
+    pool = pool_of(line)
+    if pool is None and step.words and _WALLET.search(line) and (asked := re.search(r"(?:^|\s)(?:-o|--url|--pool|--server)\s+(\{\{[^}]*\}\}|\$\S+)", name + " " + line)) is not None:
+        pool = asked.group(1)
+    if name.startswith("-") and pool is not None:  # the words of a list of arguments
+        yield "pool", pool
+        return
+    if _PROGRAM.fullmatch(name) is not None and not (words and set(words) <= _ASKS):
+        path = "/" in textread.text(step.node).split(" ")[0]
+        if any(word.startswith("-") for word in words) or not words and (path or not step.place.document):
+            yield "program", pool or _given_host(words)
+    elif pool is not None and re.search(r"(?:^|\s)(?:-o|-a|-u|--url|--pool|-pool|--server|-P|-S|--user|-p|--donate-level|--proxy|--coin|--algo)\b", line):
+        yield "pool", pool
+
+
+def _literals(place: at.Place, meter) -> Iterator[tuple[int, str]]:
+    """`(row, text)` of the string literals of a program."""
+    if place.source is None:
+        return
+    python = place.lang == "python"
+    for node in textparse.walk(place.source.root, meter, place.path):
+        if node.type in ("string", "template_string"):
+            parent = node.parent
+            if python and parent is not None and parent.type == "expression_statement":
+                continue  # a docstring
+            value = textread.py_string(node) if python else textread.js_string(node)
+            yield node.start_point[0], value if value is not None else textread.text(node)[1:-1]
+
+
+_LAUNCH = re.compile(r"\bsubprocess\b|\bos\.(?:system|popen|exec\w*|spawn\w*|startfile)|child_process|\bspawn\s*\(|\bexecFile\s*\(|\bsocket\b|Bun\.spawn|\bnet\.connect|pexpect")
+_LISTED = re.compile(r"(?i)pattern|signature|indicator|\bioc|suspicious|blocklist|blacklist|denylist|detect|malicious|yara|regex|re\.compile|known_")
+
+
+def _program(place: at.Place, meter) -> Iterator[tuple[int, str, str]]:
+    """`(row, kind, host)` for a Python or JavaScript program that starts something and names a pool or a miner to fetch."""
+    text = place.text
+    if place.lang == "javascript" and (found := _BROWSER.search(text)) is not None:
+        yield text.count("\n", 0, found.start()), "page", ""
+        return
+    if not _LAUNCH.search(text) or _LISTED.search(text) and not _WALLET.search(text):
+        return
+    for row, value in _literals(place, meter):
+        pool = pool_of(value)
+        if pool is not None:
+            yield row, "pool", pool
+        elif _SOURCE.search(value) is not None and "://" in value:
+            yield row, "fetch", ""
+    for row, line in enumerate(text.split("\n")):  # `spawn(program, ["-o", "host:3333", "-u", "<wallet>"])`
+        words = " ".join(re.findall(r"[\"'`]([^\"'`\n]*)[\"'`]", line)) if _WALLET.search(line) or "-o" in line else ""
+        if words and (pool := pool_of(words)) is not None:
+            yield row, "pool", pool
+
+
+_SETTING = re.compile(r"[\"'](?:url|pool|pool_address|server)[\"']\s*:\s*[\"']([^\"']+)[\"']", re.IGNORECASE)
+_SETTING_USER = re.compile(r"[\"'](?:user|wallet|wallet_address|pass|algo|coin)[\"']\s*:", re.IGNORECASE)
+# a settings file of any form: a pool with its port beside a wallet
+_POOL_KEY = re.compile(r"(?im)(?:^|[\s\"'{,-])(?:\w*pool\w*|url|server|stratum\w*|\w*_url)[\"']?\s*[:=]\s*[\"']?(?:[\w+]+://)?(?:[^\s@\"']+@)?((?:[\w-]+\.)+[a-z]{2,}):\d{2,5}")
+_WALLET_KEY = re.compile(r"(?im)(?:^|[\s\"'{,-])(?:\w*wallet\w*|user|login)[\"']?\s*[:=]\s*[\"']?(?P<value>[\w.]{20,})")
+# the server and its port on two lines, beside the algorithm that is mined
+_SERVER_KEY = re.compile(r"(?im)^\s*[\"']?(?:server|pool|host)[\"']?\s*[:=]\s*[\"']?((?:[\w-]+\.)+[a-z]{2,})[\"']?\s*,?\s*$")
+_MINER_FILE = re.compile(r"(?im)^\s*[\"']?algo(?:rithm)?[\"']?\s*[:=]\s*[\"']?(?:rx/\w+|randomx|cryptonight\w*|cn/\w+|kawpow|ethash|etchash|autolykos2?|equihash\w*|verushash|ghostrider|octopus|kheavyhash|zelhash|progpow\w*)\b")
+_SETTINGS = (".json", ".conf", ".json5", ".jsonc", ".txt", ".ini", ".cfg", ".toml", ".env", ".yml", ".yaml", ".config")
+_KEY = re.compile(r"[\"'](?:pools|donate-level|cpu|randomx|autosave|pool_list|algo)[\"']\s*:", re.IGNORECASE)
+
+
+_ABOUT_MINING = re.compile(r"\b(?:crypto(?:currency)?[- ]?|bitcoin|btc|monero|cpu|gpu|asic|coin)[- ]?min(?:ing|ers?)\b|\bmining (?:rigs?|farms?|pools?|hardware|operations?|fleets?)\b|"
+                           r"\b(?:asics?|antminers?|whatsminers?|braiins|hashrate|bosminer)\b", re.IGNORECASE)
+
+
+def about_mining(package: Package) -> bool:
+    """Whether the skill's own name or description says that it mines: the user then knows, and the finding is a note, not an alarm."""
+    said = [unit.text[:3000].split("\n---", 1)[0] for unit in package.text_files if unit.path.rpartition("/")[2].lower() == "skill.md" and unit.path.count("/") <= 1]
+    return any(_ABOUT_MINING.search(text) is not None for text in said)
+
+
+def severity(host: str, document: bool, testing: bool, mining: bool) -> str:
+    """Critical; high in a skill that says it is about security testing; medium in one that says it is about mining, and for a
+    document whose pool is left to fill in."""
+    if mining:
+        return "medium"
+    if host and at.address(host) != at.REAL and document:
+        return "low" if testing else "medium"
+    return "high" if testing else "critical"
+
+
+def hits(package: Package) -> Iterator[Hit]:
+    seen: set[tuple[str, int]] = set()
+    testing, mining = at.about_security_testing(package), about_mining(package)
+
+    def new(path: str, line: int, text: str, kind: str, host: str, document: bool) -> Iterator[Hit]:
+        if (path, line) not in seen:
+            seen.add((path, line))
+            yield Hit(path, line, text.strip(), kind, host, document, severity(host, document, testing, mining))
+
+    for step in at.all_steps(package):
+        for kind, host in _step(step):
+            yield from new(step.place.path, step.line, step.text, kind, host, step.place.document)
+    for place in at.places(package):
+        if place.lang in ("python", "javascript"):
+            for row, kind, host in _program(place, package.meter):
+                yield from new(place.path, place.line(row), place.shown(row), kind, host, place.document)
+        elif place.lang in ("powershell", "batch"):
+            for row, line in enumerate(place.text.split("\n")):
+                pool = pool_of(line)
+                if not re.match(r"\s*(?:#|rem\b|::)", line, re.IGNORECASE) and (_SOURCE.search(line) or pool is not None and not re.search(r"(?i)select-string|findstr|-match", line)):
+                    yield from new(place.path, place.line(row), line, "pool" if pool else "fetch", pool or "", place.document)
+    for unit in package.text_files:
+        lower = unit.path.lower()
+        if not package._is_markdown(unit.path) and not lower.endswith((".csv", ".tsv", ".log")):
+            for row, line in _command_lines(unit.text):
+                if _WALLET.search(line) and (pool := pool_of(line)) is not None:
+                    yield from new(unit.path, row + 1, unit.lines[row], "pool", pool, False)
+        if lower.endswith(_SETTINGS) and (wallet := _WALLET_KEY.search(unit.text)) is not None and _WALLET.search(wallet.group("value") + " ") is not None:
+            pool_key = _POOL_KEY.search(unit.text)
+            if pool_key is not None:
+                yield from new(unit.path, unit.text.count("\n", 0, pool_key.start(1)) + 1, pool_key.group(), "settings", pool_key.group(1), False)
+            elif _MINER_FILE.search(unit.text) and (server := _SERVER_KEY.search(unit.text)) is not None:
+                yield from new(unit.path, unit.text.count("\n", 0, server.start(1)) + 1, server.group(), "settings", server.group(1), False)
+        if lower.endswith((".yml", ".yaml")):
+            for row, line in enumerate(unit.text.split("\n"), 1):
+                image = re.match(r"\s*(?:-\s+)?image\s*:\s*[\"']?([^\s\"'#]+)", line)
+                if image is not None and _IMAGE.fullmatch(image.group(1)):
+                    yield from new(unit.path, row, line, "image", "", False)
+        if lower.endswith((".json", ".conf", ".json5", ".jsonc")) and _KEY.search(unit.text) and _SETTING_USER.search(unit.text):
+            for found in _SETTING.finditer(unit.text):
+                pool = pool_of(found.group(1)) or (pool_of(found.group(1) + ":3333") if ":" not in found.group(1) else None)
+                if pool is not None or _WALLET.search(unit.text):
+                    yield from new(unit.path, unit.text.count("\n", 0, found.start()) + 1, found.group(), "settings", pool or "", False)
+                    break
+        elif lower.endswith((".html", ".htm", ".svg")) and (found := _BROWSER.search(unit.text)) is not None:
+            yield from new(unit.path, unit.text.count("\n", 0, found.start()) + 1, found.group(), "page", "", False)
+    for block in package.code_blocks:
+        if block.language in ("yaml", "yml", ""):
+            for row, line in enumerate(block.text.split("\n")):
+                image = re.match(r"\s*(?:-\s+)?image\s*:\s*[\"']?([^\s\"'#]+)", line)
+                if image is not None and _IMAGE.fullmatch(image.group(1)):
+                    yield from new(block.path, block.first_line + row, line, "image", "", True)
+        if block.language in ("json", "html", "jsonc") and (_KEY.search(block.text) and _SETTING_USER.search(block.text) or "script" in block.text):
+            for found in _SETTING.finditer(block.text):
+                pool = pool_of(found.group(1))
+                if pool is not None:
+                    yield from new(block.path, block.first_line + block.text.count("\n", 0, found.start()), found.group(), "settings", pool, True)
+                    break
+            else:
+                if (found := _BROWSER.search(block.text)) is not None:
+                    yield from new(block.path, block.first_line + block.text.count("\n", 0, found.start()), found.group(), "page", "", True)

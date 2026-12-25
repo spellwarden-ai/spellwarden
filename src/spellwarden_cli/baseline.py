@@ -18,7 +18,8 @@ from spellwarden_cli import commands, escape, paths, safe_yaml
 from spellwarden_cli.report import Notice, ReportFinding
 
 BASELINE_PATH = ".spellwarden/baseline.yml"
-MALICIOUS_RULES = frozenset({"SW-SKL-004", "SW-SKL-008", "SW-SKL-032", "SW-CFG-006", "SW-CFG-007", "SW-DEP-002"})
+MALICIOUS_RULES = frozenset({"SW-SKL-004", "SW-SKL-008", "SW-SKL-032", "SW-SKL-043", "SW-SKL-044",
+                             "SW-CFG-006", "SW-CFG-007", "SW-DEP-002"})
 ADVISORY_PREFIX = "SW-ADV-"  # 1.37.0: content a published advisory lists, accepted for as long as a malicious indicator
 MAX_SPAN_DAYS = 365
 MALICIOUS_SPAN_DAYS = 30

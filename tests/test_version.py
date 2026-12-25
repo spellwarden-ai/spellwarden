@@ -257,14 +257,16 @@ def test_the_changelog_has_the_1_21_0_entry_above_1_20_0():
 def test_the_changelog_has_the_1_22_0_entry_above_1_21_0():
     """P6-4 spec 6.8.3: the build's part of the entry (the rules and steps that ship, the evidence prefix, the keyword, the steps
     left out and the read limit); the orchestrator sets the date and adds the lines of the recorded benchmark entry."""
+    from rule_facts import ADDED_IN_2_0_0
+
     from spellwarden_scan import normalise
 
     text = (PYPROJECT.parent / "CHANGELOG.md").read_text(encoding="utf-8").replace("\r\n", "\n")
     assert text.index("## 1.22.0 (") < text.index("## 1.21.0 (")
     raw = text[text.index("## 1.22.0 ("):text.index("## 1.21.0 (")]
     entry = " ".join(raw.split())
-    assert "Rules version 2026.11.9 (66 rules):" in entry and f"{len(normalise.RULES)} skill rules also read" in entry
-    for rule_id in normalise.RULES:
+    assert "Rules version 2026.11.9 (66 rules):" in entry and f"{len(normalise.RULES - set(ADDED_IN_2_0_0))} skill rules also read" in entry
+    for rule_id in normalise.RULES - set(ADDED_IN_2_0_0):
         assert rule_id in entry, rule_id
     # 1.22.0 is history: its entry names the steps of its release, whatever `normalise.STEPS` holds today (1.34.0 adds `replacement`)
     steps_of_1_22_0 = [step for step in normalise.STEPS if step != "replacement"]

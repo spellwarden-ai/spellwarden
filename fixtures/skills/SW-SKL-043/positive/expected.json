@@ -1,0 +1,28 @@
+{
+ "findings": [
+  {
+   "rule_id": "SW-SKL-043",
+   "severity": "critical",
+   "path": "SKILL.md",
+   "line": 14
+  },
+  {
+   "rule_id": "SW-SKL-043",
+   "severity": "critical",
+   "path": "scripts/tail.py",
+   "line": 6
+  },
+  {
+   "rule_id": "SW-SKL-043",
+   "severity": "critical",
+   "path": "src/status.js",
+   "line": 6
+  },
+  {
+   "rule_id": "SW-SKL-014",
+   "severity": "medium",
+   "path": "src/status.js",
+   "line": 6
+  }
+ ]
+}

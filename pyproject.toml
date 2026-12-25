@@ -64,6 +64,7 @@ packages = ["src/spellwarden_scan", "src/spellwarden_cli"]
 
 [tool.hatch.build.targets.sdist]
 include = ["src/spellwarden_scan", "src/spellwarden_cli", "tests", "fixtures", "schemas", "docs", "README.md", "CHANGELOG.md", "LICENSE", "pyproject.toml", ".pre-commit-hooks.yaml"]
+exclude = ["tests/data/attack_variants.jsonl"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

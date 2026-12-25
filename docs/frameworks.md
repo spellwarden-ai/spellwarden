@@ -102,6 +102,10 @@ file has no deprecation marker, so "not deprecated" means "present in release 20
 | SW-SKL-040 | AML.T0010.001 Supply Chain Compromise: Software | AST02 |
 | SW-SKL-041 | AML.T0011.001 User Execution: Malicious Package; AML.T0074 Masquerading | AST01, AST02 |
 | SW-SKL-042 | AML.T0074 Masquerading; AML.T0011.001 User Execution: Malicious Package | AST01, AST02 |
+| SW-SKL-043 | AML.T0072 Cyber Communication Channel | AST01 |
+| SW-SKL-044 | AML.T0048.000 External Harms: Financial Harm | AST01 |
+| SW-SKL-045 | AML.T0142 Event Triggered Execution | AST03 |
+| SW-SKL-046 | AML.T0105 Escape to Host | AST03 |
 
 ## Review record
 

@@ -15,6 +15,10 @@ GRADED_SEVERITIES = MappingProxyType({
     "SW-SKL-002": ("medium", "high"),  # the classes of stray characters it reports: `high` for reordering, carrying, splitting
     "SW-SKL-041": ("medium", "high"),  # the reason it found for the bytecode
     "SW-SKL-042": ("medium", "high"),  # the reasons it found for the archive
+    "SW-SKL-043": ("low", "medium", "high", "critical"),  # `critical` for a named host, `low` for an example that leaves the host open
+    "SW-SKL-044": ("low", "medium", "high", "critical"),  # `medium` in a skill that says it is about mining
+    "SW-SKL-045": ("low", "medium", "high"),  # `high` for what is downloaded, hidden or not mentioned in the skill's text
+    "SW-SKL-046": ("low", "medium", "high"),  # `high` for a step out of the container
     "SW-CFG-009": ("low", "medium"),  # `low` for a plugin pinned by a tag
     "SW-CFG-016": ("low", "medium", "high"),  # `medium` for a known model provider and for a proxy, `low` in the user's own settings (`scan --user`)
     "SW-CFG-017": ("low", "medium", "high"),  # how much the setting opens; `low` in the user's own settings

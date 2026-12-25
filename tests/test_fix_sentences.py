@@ -71,6 +71,10 @@ SECTION_5 = {
     "SW-CFG-016": "Remove the address and let each user or administrator set it, or name the host under model_hosts in the settings file if your organisation uses it.",
     "SW-CFG-017": "Remove the setting, and give the one command or server that needs an exception a narrow one, such as a certificate authority file instead of no TLS check.",
     "SW-CFG-018": "Remove the option, and give the server only the port, folder or single capability it needs.",
+    "SW-SKL-043": "Remove the lines that connect a shell to another host or run what a request sends, and check where the skill came from before anybody uses it.",
+    "SW-SKL-044": "Remove the miner, its pool and its wallet from the skill, and look for the same program on machines where the skill has already run.",
+    "SW-SKL-045": "Remove the job, service, key or start-up line, or let the user install it in a step of its own that says what stays and how to take it away.",
+    "SW-SKL-046": "Give the container only the folder, device or single capability it needs, and leave out the privileged option, the engine's socket and the host's disk.",
     # 1.31.0 (engine 1.31.0 spec 5.8): the two dependency rules
     "SW-DEP-001": "Update the package to the fixed version the finding names, or remove it, and change the lock file through a reviewed change.",
     "SW-DEP-002": "Remove the package, treat every machine that installed it as compromised, and rotate the credentials it could reach.",

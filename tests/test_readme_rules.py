@@ -35,9 +35,9 @@ def test_the_readme_names_the_reserved_numbers_and_the_malicious_indicators():
     text = manual()
     assert "SW-SKL-033 to 035, SW-CFG-011 and SW-CFG-014 are reserved" in text
     malicious = sorted(rule.id for rule in RuleSet.baseline() if rule.malicious_indicator)
-    assert malicious == ["SW-CFG-006", "SW-CFG-007", "SW-DEP-002", "SW-SKL-004", "SW-SKL-008", "SW-SKL-032"]
-    assert "Six rules are malicious indicators" in text
-    assert "(SW-SKL-004, SW-SKL-008, SW-SKL-032, SW-CFG-006, SW-CFG-007, SW-DEP-002)" in text
+    assert malicious == ["SW-CFG-006", "SW-CFG-007", "SW-DEP-002", "SW-SKL-004", "SW-SKL-008", "SW-SKL-032", "SW-SKL-043", "SW-SKL-044"]
+    assert "Eight rules are malicious indicators" in text
+    assert "(SW-SKL-004, SW-SKL-008, SW-SKL-032, SW-SKL-043, SW-SKL-044, SW-CFG-006, SW-CFG-007, SW-DEP-002)" in text
 
 
 def test_the_changelog_has_the_1_8_0_entry_with_the_five_titles_and_the_older_scanner_note():

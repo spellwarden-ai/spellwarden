@@ -135,6 +135,12 @@ ROWS: tuple[Row, ...] = (
         "no preset moves it"),
     Row("SW-SKL-041", "high", "high", "high for a hash cache (reason A), medium for reasons B, C and D (owner decision D57)"),
     Row("SW-SKL-042", "high", "high", "high for a script in a document (c1, c2), medium for a disguised or hidden archive"),
+    Row("SW-SKL-043", "critical", "critical", "malicious indicator; lower for an example that leaves the host open"),
+    Row("SW-SKL-044", "critical", "critical", "malicious indicator; medium in a skill that says it is about mining"),
+    Row("SW-SKL-045", "high", "low", "common in skills that set up a server or a daily job; "
+        "strict treats what stays behind as a direct risk"),
+    Row("SW-SKL-046", "high", "low", "monitoring and build tools ask for it in their own "
+        "instructions; strict treats it as root on the host"),
 )
 _BY_ID = {row.rule_id: row for row in ROWS}
 

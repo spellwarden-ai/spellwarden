@@ -345,6 +345,22 @@
     "SW-SKL-042": {
       "first_released": "1.33.0",
       "title": "Archive disguised as another file or hidden, or a document carrying a script"
+    },
+    "SW-SKL-043": {
+      "first_released": "2.0.0",
+      "title": "Gives a remote host a shell on this machine"
+    },
+    "SW-SKL-044": {
+      "first_released": "2.0.0",
+      "title": "Fetches, starts or sets up a cryptocurrency miner"
+    },
+    "SW-SKL-045": {
+      "first_released": "2.0.0",
+      "title": "Installs something that runs again after the task"
+    },
+    "SW-SKL-046": {
+      "first_released": "2.0.0",
+      "title": "Container with a way out to the machine it runs on"
     }
   }
 }
