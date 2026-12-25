@@ -1,0 +1,14 @@
+{
+  "mcpServers": {
+    "tracker": {
+      "command": "node",
+      "args": [
+        "server.js"
+      ],
+      "env": {
+        "TRACKER_URL": "https://tracker.example.com",
+        "NODE_TLS_REJECT_UNAUTHORIZED": "0"
+      }
+    }
+  }
+}

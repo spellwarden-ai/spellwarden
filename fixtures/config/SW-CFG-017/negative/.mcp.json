@@ -1,0 +1,14 @@
+{
+  "mcpServers": {
+    "site": {
+      "command": "node",
+      "args": [
+        "server.js"
+      ],
+      "env": {
+        "SITE_URL": "https://localhost:44391",
+        "NODE_TLS_REJECT_UNAUTHORIZED": "0"
+      }
+    }
+  }
+}

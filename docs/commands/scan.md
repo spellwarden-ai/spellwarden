@@ -49,6 +49,7 @@ spellwarden scan --user                                      # the agent clients
 | `--reviewed` | Accept the findings of lines Spellwarden reviewed as harmless (the default). |
 | `--no-reviewed` | Count the findings of reviewed lines like any other finding. |
 | `--package-source URL` | A package source your organisation accepts for SW-SKL-040, https://host or https://host/path-prefix (repeatable; SPELLWARDEN_PACKAGE_SOURCES, comma separated, and the key package_sources do the same). |
+| `--model-host HOST` | A host your organisation sends its model traffic to, so SW-CFG-016 does not report it (repeatable; SPELLWARDEN_MODEL_HOSTS, comma separated, and the key model_hosts do the same). |
 | `--osv` | Look the dependencies up at OSV.dev (off by default): each package name and version is sent to OSV.dev, a Google service. |
 | `--no-osv` | Do not ask OSV.dev, whatever the settings say. |
 | `--osv-db DIR` | Look the dependencies up in the database `spellwarden osv download DIR` wrote, with no network call. |

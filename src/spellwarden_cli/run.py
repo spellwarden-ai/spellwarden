@@ -25,6 +25,7 @@ from spellwarden_scan.identity import is_skill_file
 from spellwarden_scan.model import ConfigDocument, SkillMeta
 from spellwarden_scan.package import ContentLimit, TextLimit
 from spellwarden_scan.rules.a2a import DELEGATION_RULE_IDS
+from spellwarden_scan.rules.agent_settings import accepted_hosts
 from spellwarden_scan.rules.textparse import ParserUnavailable
 
 from spellwarden_cli import agents as agents_module
@@ -272,7 +273,7 @@ def scan(options: ScanOptions) -> Report:
     findings = engine_findings(found, rules, notices, errors, org_budget=org_budget, refused=refused,
                                text_limited=text_limited, deadline=deadline, time_limited=time_limited,
                                reviewed=options.settings.reviewed, content_limited=content_limited,
-                               package_sources=options.settings.package_sources)
+                               package_sources=options.settings.package_sources, model_hosts=options.settings.model_hosts)
     remote = agents_module.RemotePhase(trust=agents_module.load_trust(a2a, notices, errors))
     # 1.47.0: whether a policy or the registry gate judges the agents of this run, which then do not wait behind the servers
     agents_judged = policy is not None or (state is not None and connected.gate_covers_agents(state))
@@ -497,7 +498,7 @@ def engine_findings(found: Discovery, rules: RuleSet, notices: list[Notice], err
                     text_limited: set[str] | None = None, deadline: Deadline | None = None,
                     time_limited: set[str] | None = None, reviewed: bool = True,
                     content_limited: dict[str, str] | None = None, user: bool = False,
-                    package_sources: tuple[str, ...] = ()) -> list[ReportFinding]:
+                    package_sources: tuple[str, ...] = (), model_hosts: tuple[str, ...] = ()) -> list[ReportFinding]:
     """The engine once per skill (only that package's files, under scan-root keys, so finding paths are scan-root
     paths), once per instruction file and once for every configuration document that parsed or was truncated (spec 5.5, 6.5).
     In connected mode `org_budget` gives each package a time budget for the org rules; a rule that did not finish is the error
@@ -512,7 +513,8 @@ def engine_findings(found: Discovery, rules: RuleSet, notices: list[Notice], err
     the limit and the way out of `scan`, or of `scan --user` with `user`, and `content_limited`, when given, maps the package to
     the limit (never `text_limited`: the analyzer names each limit in its own words). 1.34.0 (engine 1.34.0 spec 5):
     `package_sources` is `Settings.package_sources`, passed to every skill and instruction file scan; a grammar that cannot be
-    loaded (`ParserUnavailable`) is the error `parser_unavailable` and the package is not judged."""
+    loaded (`ParserUnavailable`) is the error `parser_unavailable` and the package is not judged. 2.0.0: `model_hosts` is
+    `Settings.model_hosts`, passed with `user` to the scan of the configuration documents."""
     from spellwarden_cli import connected
 
     findings: list[ReportFinding] = []
@@ -609,7 +611,12 @@ def engine_findings(found: Discovery, rules: RuleSet, notices: list[Notice], err
             notices.append(Notice("findings_truncated", instruction.path, f"{result.truncated} more findings were not kept"))
     judged = [document for document in found.documents if document.error in (None, "truncated")]
     if judged:
-        result = scan_agent_config(judged, rules)
+        result = scan_agent_config(judged, rules, model_hosts=model_hosts, user=user)
+        accepted = accepted_hosts(judged, model_hosts)
+        if accepted:
+            named = ", ".join(f"{host} ({count})" for host, count in sorted(accepted.items()))
+            notices.append(Notice("model_hosts_accepted", "", "SW-CFG-016 does not report these hosts, which your settings name "
+                                                              f"as the organisation's own for model traffic: {named}"))
         findings.extend(ReportFinding(finding, finding.location.path) for finding in result.findings)
         if result.truncated:
             notices.append(Notice("findings_truncated", "", f"{result.truncated} more configuration findings were not kept"))

@@ -15,6 +15,7 @@ from spellwarden_scan.model import ConfigDocument
 from spellwarden_scan.rules import RuleSet
 from spellwarden_scan.rules.config import is_placeholder, is_reference, name_tokens, secret_named
 from spellwarden_scan.scan import scan_agent_config, scan_skill_package
+from rule_facts import RULE_COUNT
 
 # Wall-clock budgets scale with SPELLWARDEN_SPEED_FACTOR when it is set (CI sets 3: shared runners, Windows above all, are
 # slower), as tests/otel/test_speed.py and tests/test_rules_mcp.py do.
@@ -37,10 +38,11 @@ def hooks_doc(*commands, path="p/hooks/hooks.json", event="PreToolUse", matcher=
     return parse_hooks(path, json.dumps({"hooks": {event: [group]}}, indent=2).encode())
 
 
-def test_rule_table_has_the_thirteen_config_rules_with_their_mappings():
+def test_rule_table_has_the_config_rules_with_their_mappings():
     every = RULES.by_area("config")
-    assert [r.id for r in every] == [f"SW-CFG-{n:03d}" for n in (*range(1, 11), 12, 13, 15)]  # SW-CFG-011 and 014 are reserved
-    assert len(RULES) == 81
+    # SW-CFG-011 and 014 are reserved
+    assert [r.id for r in every] == [f"SW-CFG-{n:03d}" for n in range(1, len(every) + 3) if n not in (11, 14)]
+    assert len(RULES) == RULE_COUNT
     rules = [r for r in every if r.id <= "SW-CFG-010"]
     assert {r.id: (r.title, r.severity_default, r.owasp_agentic + r.owasp_mcp, r.nist, r.malicious_indicator)
             for r in every if "SW-CFG-012" <= r.id <= "SW-CFG-013"} == {

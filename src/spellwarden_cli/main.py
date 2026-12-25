@@ -109,6 +109,9 @@ def _add_scan(commands) -> None:
     scan.add_argument("--package-source", dest="package_sources", action="append", default=None, metavar="URL",
                       help="a package source your organisation accepts for SW-SKL-040, https://host or https://host/path-prefix "
                            "(repeatable; SPELLWARDEN_PACKAGE_SOURCES, comma separated, and the key package_sources do the same)")
+    scan.add_argument("--model-host", dest="model_hosts", action="append", default=None, metavar="HOST",
+                      help="a host your organisation sends its model traffic to, so SW-CFG-016 does not report it "
+                           "(repeatable; SPELLWARDEN_MODEL_HOSTS, comma separated, and the key model_hosts do the same)")
     # 1.31.0 (engine 1.31.0 spec 5.1): known vulnerabilities and malicious packages; off unless one of these is given
     osv = scan.add_mutually_exclusive_group()
     osv.add_argument("--osv", dest="osv", action="store_true", default=None,
@@ -274,6 +277,7 @@ def _scan_report(args: argparse.Namespace, context, credentials: Credentials,
                   osv=getattr(args, "osv", None), osv_db=getattr(args, "osv_db", None),
                   reviewed=getattr(args, "reviewed", None),
                   package_sources=tuple(args.package_sources) if getattr(args, "package_sources", None) else None,
+                  model_hosts=tuple(args.model_hosts) if getattr(args, "model_hosts", None) else None,
                   advisories_live=getattr(args, "advisories_live", None))
     log = _stderr if args.verbose else run._silent
     api_url, overridden = api.api_url(os.environ, log)  # the ignore line is api_url's own

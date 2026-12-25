@@ -16,6 +16,7 @@ from spellwarden_scan.rules import ALLOWED_NIST, ALLOWED_OWASP, BASELINE_ONLY_TA
 from spellwarden_scan.rules import a2a as rules
 from spellwarden_scan.rules.a2a import DELEGATION_RULE_IDS, CardSubject, signature_status_of
 from spellwarden_scan.scan import evaluate_agent_card, run_rules
+from rule_facts import RULE_COUNT
 
 RULES = RuleSet.baseline()
 WELL_KNOWN = "public/.well-known/agent-card.json"
@@ -72,7 +73,7 @@ def test_the_baseline_holds_the_a2a_rules_with_their_tags():
         "SW-A2A-024": ("high", ("ASI07", "ASI03"), ("SI-7",)),
     }
     assert not [rule for rule in RULES.by_area("a2a") if rule.targets or rule.malicious_indicator]
-    assert len(RULES) == 81 and [rule.id for rule in RULES][:24] == list(table)  # `SW-A2A` sorts before `SW-ADV`
+    assert len(RULES) == RULE_COUNT and [rule.id for rule in RULES][:24] == list(table)  # `SW-A2A` sorts before `SW-ADV`
 
 
 def test_a_card_alone_never_raises_a_delegation_rule():

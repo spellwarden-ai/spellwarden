@@ -69,7 +69,7 @@ def normalised(fmt: str, data: bytes) -> bytes:
     """The report with the scanner version and the rules version of the tree it was made on set to placeholders, and a SARIF
     report without the descriptors of the rules 1.47.0 added."""
     import fixture_reports
-    from golden_new_rules import ADDED_IN_1_47_0, without_new_rules
+    from golden_new_rules import ADDED_SINCE_1_47_0, without_new_rules
 
     from spellwarden_scan import RULES_VERSION, __version__
 
@@ -77,7 +77,7 @@ def normalised(fmt: str, data: bytes) -> bytes:
     for template in fixture_reports.RULES_TEMPLATES:
         text = text.replace(template.format(RULES_VERSION), template.format(PLACEHOLDER_RULES))
     if fmt == "sarif":  # its rule table lists every rule: the descriptors of the rules added since are taken out
-        text = without_new_rules("report.sarif", text, ADDED_IN_1_47_0)
+        text = without_new_rules("report.sarif", text, ADDED_SINCE_1_47_0)
     return text.encode("utf-8")
 
 

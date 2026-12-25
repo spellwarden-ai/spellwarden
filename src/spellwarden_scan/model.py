@@ -557,8 +557,9 @@ class HookCommand(_Model):
 
 @dataclass(frozen=True, slots=True)
 class SettingFlag(_Model):
-    """A Claude Code settings flag SW-CFG-008 reads (plan decision P5): `permissions.defaultMode`, one
-    `permissions.allow` item, or `enableAllProjectMcpServers`."""
+    """A setting the rules read: for SW-CFG-008 (plan decision P5) `permissions.defaultMode`, one `permissions.allow` item,
+    `enableAllProjectMcpServers` and, since 2.0.0, Codex's `approval_policy`; for SW-CFG-016 and SW-CFG-017 (2.0.0) a variable of
+    `env` (`env.NAME`), a `sandbox` key of Claude Code, or Codex's `sandbox_mode` and `default_permissions`."""
     key: str
     value: str | bool
     line: int

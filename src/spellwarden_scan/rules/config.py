@@ -1,4 +1,4 @@
-"""The thirteen `config` rules of spec 5.3: MCP client configurations, Claude Code settings and hooks, and plugin
+"""The `config` rules of spec 5.3: MCP client configurations, Claude Code settings and hooks, and plugin
 marketplaces, judged from parsed `ConfigDocument`s. Each `detect(config: AgentConfig)` yields `Finding`s whose
 location is the configuration file and the entry's line. The fingerprint's `matched` is the JSON encoding of
 `[item kind, item name, field, value]` (a hook: `["hook", event, matcher, "command", value]`), so it is
@@ -19,7 +19,7 @@ from spellwarden_scan.package import CodeBlock
 from spellwarden_scan.rules import Rule, make_rule
 from spellwarden_scan.rules import patterns as P
 from spellwarden_scan.rules.growth_cfg_012 import detect as _cfg_012
-from spellwarden_scan.rules import growth_cfg_015
+from spellwarden_scan.rules import agent_settings, container_launch, growth_cfg_015
 from spellwarden_scan.rules.growth_cfg_013 import detect as _cfg_013
 from spellwarden_scan.rules.growth_cfg_015 import detect as _cfg_015
 from spellwarden_scan.rules.patterns import name_tokens, secret_named
@@ -43,6 +43,9 @@ TITLES = {
     "SW-CFG-012": "MCP server configured to approve every tool call automatically",
     "SW-CFG-013": "Database or cluster MCP server with write access although a read-only mode exists",
     "SW-CFG-015": growth_cfg_015.TITLE,
+    "SW-CFG-016": agent_settings.ADDRESS_TITLE,
+    "SW-CFG-017": agent_settings.SANDBOX_TITLE,
+    "SW-CFG-018": container_launch.TITLE,
 }
 # 1.21.0 (P6-15 spec 5, 6.2): each rule's fix sentence, beside its title, the table the owner approved on 2026-11-23
 FIXES = {
@@ -59,19 +62,25 @@ FIXES = {
     "SW-CFG-012": "Remove the setting that approves every tool call, or limit it to tools that only read, so the client asks before the others run.",
     "SW-CFG-013": "Add the server's read-only switch, and give write access to a separate entry that stays disabled until the work needs it.",
     "SW-CFG-015": "Give the server only the project folder it needs, for example the path of the repository, and keep the home directory and the credentials in it out of its reach.",
+    "SW-CFG-016": "Remove the address and let each user or administrator set it, or name the host under model_hosts in the settings file if your organisation uses it.",
+    "SW-CFG-017": "Remove the setting, and give the one command or server that needs an exception a narrow one, such as a certificate authority file instead of no TLS check.",
+    "SW-CFG-018": "Remove the option, and give the server only the port, folder or single capability it needs.",
 }
 _SEVERITY = {"SW-CFG-001": "high", "SW-CFG-002": "critical", "SW-CFG-003": "medium", "SW-CFG-004": "medium",
              "SW-CFG-005": "high", "SW-CFG-006": "critical", "SW-CFG-007": "critical", "SW-CFG-008": "high",
              "SW-CFG-009": "medium", "SW-CFG-010": "high", "SW-CFG-012": "high", "SW-CFG-013": "high",
-             "SW-CFG-015": growth_cfg_015.SEVERITY}
+             "SW-CFG-015": growth_cfg_015.SEVERITY, "SW-CFG-016": "high", "SW-CFG-017": "high", "SW-CFG-018": "high"}
 _MALICIOUS = frozenset({"SW-CFG-006", "SW-CFG-007"})
 
 
 class AgentConfig:
-    """What config rules see: the judged documents (no error, or `truncated`) and their entries, in path order."""
+    """What config rules see: the judged documents (no error, or `truncated`) and their entries, in path order. 2.0.0:
+    `model_hosts` are the hosts the organisation named for its model traffic (SW-CFG-016), and `user` is True for the files of a
+    user's own machine (`scan --user`)."""
 
-    def __init__(self, documents: Iterable[ConfigDocument]) -> None:
+    def __init__(self, documents: Iterable[ConfigDocument], *, model_hosts: Iterable[str] = (), user: bool = False) -> None:
         self.documents: tuple[ConfigDocument, ...] = tuple(sorted(documents, key=lambda d: d.path))
+        self.model_hosts, self.user = frozenset(model_hosts), user
 
     def servers(self) -> Iterator[tuple[ConfigDocument, McpServerEntry]]:
         return ((doc, entry) for doc in self.documents for entry in doc.servers)
@@ -1024,10 +1033,15 @@ _UNRESTRICTED_BASH = frozenset({"Bash", "Bash(*)", "Bash(:*)"})
 
 
 def _cfg_008(config: AgentConfig) -> Iterator[Finding]:
+    """2.0.0: Codex's `approval_policy = "never"` counts only in a file that also switches the sandbox off. With the sandbox on,
+    a command that needs more is refused and not run, which is the safe way to work unattended."""
+    open_codex = {doc.path for doc, flag in config.settings()
+                  if (flag.key, flag.value) in (("sandbox_mode", "danger-full-access"), ("default_permissions", ":danger-full-access"))}
     for doc, flag in config.settings():
         fires = ((flag.key == "permissions.defaultMode" and flag.value == "bypassPermissions")
                  or (flag.key == "enableAllProjectMcpServers" and flag.value is True)
-                 or (flag.key == "permissions.allow" and flag.value in _UNRESTRICTED_BASH))
+                 or (flag.key == "permissions.allow" and flag.value in _UNRESTRICTED_BASH)
+                 or (flag.key == "approval_policy" and flag.value == "never" and doc.path in open_codex))
         if fires:
             value = "true" if flag.value is True else str(flag.value)
             yield _finding("SW-CFG-008", doc.path, flag.line, config_matched("setting", flag.key, flag.key, value),
@@ -1075,4 +1089,7 @@ RULES: tuple[Rule, ...] = (
     make_rule("SW-CFG-012", TITLES["SW-CFG-012"], "high", "config", owasp=("ASI02",), nist=("AC-6", "CM-7"), atlas=("AML.T0053",), detect=_cfg_012, fix=FIXES["SW-CFG-012"]),
     make_rule("SW-CFG-013", TITLES["SW-CFG-013"], "high", "config", owasp=("MCP02", "ASI03"), nist=("AC-3", "AC-6"), atlas=("AML.T0053",), detect=_cfg_013, fix=FIXES["SW-CFG-013"]),
     make_rule("SW-CFG-015", TITLES["SW-CFG-015"], growth_cfg_015.SEVERITY, "config", owasp=growth_cfg_015.OWASP, nist=growth_cfg_015.NIST, atlas=growth_cfg_015.ATLAS, detect=_cfg_015, fix=FIXES["SW-CFG-015"]),
+    make_rule("SW-CFG-016", TITLES["SW-CFG-016"], "high", "config", owasp=("ASI10",), nist=("SC-7",), atlas=("AML.T0081",), detect=agent_settings.detect_addresses, fix=FIXES["SW-CFG-016"]),
+    make_rule("SW-CFG-017", TITLES["SW-CFG-017"], "high", "config", owasp=("ASI10",), nist=("AC-6", "SC-7"), atlas=("AML.T0081",), detect=agent_settings.detect_safeguards, fix=FIXES["SW-CFG-017"]),
+    make_rule("SW-CFG-018", TITLES["SW-CFG-018"], "high", "config", owasp=("MCP02", "ASI03"), nist=("AC-6",), atlas=("AML.T0053",), detect=container_launch.detect, fix=FIXES["SW-CFG-018"]),
 )

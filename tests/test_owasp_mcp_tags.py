@@ -22,6 +22,7 @@ MCP_TAGS = {
     "SW-CFG-013": ("MCP02",),
     # MCP02 also: a server given the whole home directory or the filesystem root is scope creep (SW-CFG-015, 1.25.0).
     "SW-CFG-015": ("MCP02",),
+    "SW-CFG-018": ("MCP02",),
     # MCP03 Tool Poisoning: instructions hidden in a tool's description (the entry's "Detection Indicators").
     "SW-MCP-011": ("MCP03",),
     # MCP03 also: a tool definition changed after it was approved (a rug pull), the entry's "tool definitions are modified".

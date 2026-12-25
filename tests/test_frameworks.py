@@ -13,6 +13,7 @@ from frameworks_expected import EXPECTED
 from spellwarden_scan import compile_org_rule, frameworks
 from spellwarden_scan.frameworks import _data
 from spellwarden_scan.rules import ALLOWED_NIST, ALLOWED_OWASP, RuleSet, make_rule
+from rule_facts import RULE_COUNT
 
 ROOT = Path(__file__).resolve().parents[1]
 PACKAGE = ROOT / "src" / "spellwarden_scan" / "frameworks"
@@ -67,7 +68,7 @@ def test_the_frameworks_list_every_identifier_a_rule_may_use():
 
 
 def test_every_rule_has_atlas_ids_or_a_no_technique_entry_never_both_never_neither():
-    assert len(RULES) == 81
+    assert len(RULES) == RULE_COUNT
     without = {rule.id for rule in RULES if not rule.atlas}
     assert without == set(frameworks.NO_ATLAS)
     assert all(frameworks.NO_ATLAS[rule_id].strip() for rule_id in without)

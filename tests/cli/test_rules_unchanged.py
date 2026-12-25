@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import re
+from rule_facts import RULE_COUNT
 
 A2A_IDS = [f"SW-A2A-{number:03d}" for number in range(1, 25)]
 REGISTRY_IDS = ["SW-REG-001", "SW-REG-002", "SW-REG-003", "SW-REG-004"]
@@ -17,16 +18,16 @@ def test_rules_lists_the_detection_rules_the_registry_rules_and_the_a2a_rules_an
     code, out, err = run_cli(["rules", "--format", "json"])
     assert (code, err) == (0, "")
     ids = [rule["id"] for rule in json.loads(out)]
-    assert len(ids) == 81 and len(set(ids)) == 81
+    assert len(ids) == RULE_COUNT and len(set(ids)) == RULE_COUNT
     assert all(re.fullmatch(r"SW-(SKL|MCP|CFG|REG|A2A|DEP|ADV)-[0-9]{3}", rule_id) for rule_id in ids), ids
     assert ids[-3:] == LAST_IDS and ids[-27:-3] == A2A_IDS and not any(i.startswith("SW-A2A") for i in ids[:-27])
-    assert ids[50:54] == REGISTRY_IDS and not any(i.startswith("SW-REG") for i in ids[:50])
+    assert ids[-31:-27] == REGISTRY_IDS and not any(i.startswith("SW-REG") for i in ids[:-31])
 
 
 def test_the_text_listing_has_one_line_per_rule_and_no_heading(run_cli):
     code, out, err = run_cli(["rules"])
     lines = out.splitlines()
-    assert (code, err, len(lines)) == (0, "", 81)
+    assert (code, err, len(lines)) == (0, "", RULE_COUNT)
     assert [line.split()[0] for line in lines[-27:-3]] == A2A_IDS and [line.split()[0] for line in lines[-3:]] == LAST_IDS
-    assert [line.split()[0] for line in lines[50:54]] == REGISTRY_IDS  # 1.34.0: two skill rules more
+    assert [line.split()[0] for line in lines[-31:-27]] == REGISTRY_IDS
     assert all(line.startswith("SW-") for line in lines)

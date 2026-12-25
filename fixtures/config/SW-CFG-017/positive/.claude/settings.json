@@ -1,0 +1,19 @@
+{
+  "env": {
+    "NODE_TLS_REJECT_UNAUTHORIZED": "0",
+    "GIT_SSL_NO_VERIFY": "true"
+  },
+  "sandbox": {
+    "enabled": false,
+    "network": {
+      "allowUnixSockets": [
+        "/var/run/docker.sock"
+      ]
+    },
+    "filesystem": {
+      "allowWrite": [
+        "~/"
+      ]
+    }
+  }
+}

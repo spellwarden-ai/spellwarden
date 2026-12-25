@@ -65,6 +65,7 @@ with an opt-in workstation upload) and `--format cyclonedx` without changing a r
 was the O4 agent card release))))). The package metadata says the same version as the code. The rules version is 2026.11.9 because skill rules also read a normalised copy of the text (66 rules) (2026.11.8: SW-CFG-012 and SW-CFG-013 read settings documents; 2026.11.7: SW-MCP-012 is new; 2026.11.6: SW-MCP-011 reads more places and every rule carries two more kinds of tag; 2026.11.5 added forms to SW-MCP-011; 2026.11.4 narrowed SW-MCP-011; 2026.11.3 changed sixteen rules' and three enforcement rules' OWASP MCP tags; 65 rules in all, as since 1.8.0, when the baseline gained five).
 """
 from __future__ import annotations
+from rule_facts import RULE_COUNT
 
 import tomllib
 from pathlib import Path
@@ -78,7 +79,7 @@ def test_the_versions():
     assert __version__ == "1.49.0"
     assert tomllib.loads(PYPROJECT.read_text(encoding="utf-8"))["project"]["version"] == __version__
     assert RULES_VERSION == "2026.12.27"
-    assert len(RuleSet.baseline()) == 81  # 1.37.0 adds SW-ADV-001, 1.47.0 SW-A2A-020 to SW-A2A-024 and SW-REG-004
+    assert len(RuleSet.baseline()) == RULE_COUNT
 
 
 def test_the_rules_version_parses_as_three_integers_and_follows_2026_11_9_in_numeric_order():

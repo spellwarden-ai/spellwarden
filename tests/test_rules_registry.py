@@ -16,14 +16,16 @@ from spellwarden_scan.orgrules import PATTERN_KEYS, PATTERN_PREDICATES, PROBE_PR
 from spellwarden_scan.packs import PREDICATE_SINCE, org_rule_min_version
 from spellwarden_scan.rules import AREAS, RULE_ID_RE, make_rule
 from spellwarden_scan.rules import registry
+from rule_facts import RULE_COUNT, count
 
 BASELINE = RuleSet.baseline()
 REG_IDS = ("SW-REG-001", "SW-REG-002", "SW-REG-003", "SW-REG-004")
 
 
-def test_the_baseline_has_81_rules_and_the_registry_ones_are_high():
-    assert len(BASELINE) == 81
-    assert [len(BASELINE.by_area(area)) for area in AREAS] == [24, 13, 13, 4, 24, 2, 1]
+def test_the_baseline_has_every_released_rule_and_the_registry_ones_are_high():
+    assert len(BASELINE) == RULE_COUNT
+    assert [len(BASELINE.by_area(area)) for area in AREAS] == [
+        count(prefix) for prefix in ("SW-SKL-", "SW-MCP-", "SW-CFG-", "SW-REG-", "SW-A2A-", "SW-DEP-", "SW-ADV-")]
     rules = BASELINE.by_area("registry")
     assert tuple(rule.id for rule in rules) == REG_IDS
     assert {rule.severity_default for rule in rules} == {"high"}

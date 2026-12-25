@@ -15,6 +15,7 @@ from spellwarden_scan.packs import (
 )
 from spellwarden_scan.rules import ALLOWED_NIST, ALLOWED_OWASP, ORG_ALLOWED_NIST, ORG_ALLOWED_OWASP
 from spellwarden_scan.version import RULES_VERSION, __version__
+from rule_facts import RULE_COUNT
 
 ROOT = Path(__file__).resolve().parents[1]
 PACKS = ROOT / "fixtures" / "packs"
@@ -118,7 +119,7 @@ def test_enforcement_rules_are_not_detection_rules():
     from spellwarden_scan.rules import RuleSet
 
     assert not {rule.id for rule in RuleSet.baseline()} & set(ENFORCEMENT_IDS)
-    assert len(RuleSet.baseline()) == 81
+    assert len(RuleSet.baseline()) == RULE_COUNT
 
 
 # --- the baseline pack (5.3) -------------------------------------------------------------------------------------

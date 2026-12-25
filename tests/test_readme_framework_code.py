@@ -44,7 +44,7 @@ def test_what_a_scan_reads_has_the_row_and_the_paragraph_per_framework_file_and_
     assert "| MCP server in framework code | since 1.31.0, in a framework project" in text
     for needle in ("`langchain-mcp-adapters`, `langchain`, `openai-agents`, `@langchain/mcp-adapters` or `@openai/agents`",
                    "`.py`, `.ipynb`, `.js`, `.mjs`, `.cjs`, `.jsx`, `.ts`, `.mts`, `.cts` and `.tsx`",
-                   "`SW-CFG-001` to `004`, `010`, `013`, `015`; `SW-MCP` rules under `--probe`"):
+                   "`SW-CFG-001` to `004`, `010`, `013`, `015`, `017`, `018`; `SW-MCP` rules under `--probe`"):
         assert needle in text, needle
     body = paragraph("MCP servers in framework code. Since 1.31.0")
     for needle in ("`MultiServerMCPClient` of `langchain_mcp_adapters`", "`MCPAdapter` of `langchain.mcp`",

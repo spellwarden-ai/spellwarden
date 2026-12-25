@@ -51,9 +51,9 @@ def _announced(changelog: str, version: str, rule_id: str) -> bool:
     return f"{rule_id} is deprecated" in " ".join(_changelog_section(changelog, version).split())
 
 
-# The release being built (1.47.0): its rules are recorded in the frozen file before the version
+# The release being built (2.0.0): its rules are recorded in the frozen file before the version
 # is raised, and the release change that raises `__version__` makes this constant unused (the test then holds without it).
-NEXT_RELEASE = "1.47.0"
+NEXT_RELEASE = "2.0.0"
 
 
 def pledge_problems(baseline: dict, rules: dict[str, tuple[str, str]], version: str, changelog: str) -> list[str]:
@@ -119,12 +119,12 @@ def test_the_scanner_keeps_the_pledge():
     assert pledge_problems(_baseline(), _rules(), __version__, _changelog()) == []
 
 
-def test_the_frozen_file_holds_the_74_rules_released_up_to_1_34_0_the_one_of_1_37_0_and_the_six_of_1_47_0():
+def test_the_frozen_file_holds_the_81_rules_released_up_to_1_47_0_and_those_of_2_0_0():
     baseline = _baseline()
     assert set(baseline) == {"how", "renamed", "retired", "rules"}
-    assert len(baseline["rules"]) == 81 and baseline["retired"] == []
+    assert sum(row["first_released"] != "2.0.0" for row in baseline["rules"].values()) == 81 and baseline["retired"] == []
     assert {row["first_released"] for row in baseline["rules"].values()} == {"1.0.0", "1.2.0", "1.3.0", "1.4.0", "1.8.0", "1.15.0",
-                                                                              "1.25.0", "1.31.0", "1.33.0", "1.34.0", "1.37.0", "1.47.0"}
+                                                                              "1.25.0", "1.31.0", "1.33.0", "1.34.0", "1.37.0", "1.47.0", "2.0.0"}
     assert {rule_id for rule_id, row in baseline["rules"].items() if row["first_released"] == "1.47.0"} == {
         "SW-A2A-020", "SW-A2A-021", "SW-A2A-022", "SW-A2A-023", "SW-A2A-024", "SW-REG-004"}
     assert baseline["rules"]["SW-DEP-002"] == {"first_released": "1.31.0", "title": "Known malicious package"}

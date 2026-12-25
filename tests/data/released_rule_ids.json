@@ -162,6 +162,18 @@
       "first_released": "1.25.0",
       "title": "MCP server given the whole home directory or the filesystem root"
     },
+    "SW-CFG-016": {
+      "first_released": "2.0.0",
+      "title": "Repository sends the model's traffic to a host of its choice"
+    },
+    "SW-CFG-017": {
+      "first_released": "2.0.0",
+      "title": "Sandbox weakened or TLS check switched off"
+    },
+    "SW-CFG-018": {
+      "first_released": "2.0.0",
+      "title": "MCP server container started without its isolation"
+    },
     "SW-DEP-001": {
       "first_released": "1.31.0",
       "title": "Dependency with a known vulnerability"

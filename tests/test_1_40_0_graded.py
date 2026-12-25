@@ -31,7 +31,7 @@ def grade(finding: Finding) -> str:
 
 
 def test_the_table_holds_the_graded_rules_with_ordered_tuples_that_hold_each_rules_default():
-    assert sorted(GRADED_SEVERITIES) == ["SW-A2A-024", "SW-CFG-009", "SW-DEP-001", "SW-MCP-001", "SW-MCP-011", "SW-MCP-012",
+    assert sorted(GRADED_SEVERITIES) == ["SW-A2A-024", "SW-CFG-009", "SW-CFG-016", "SW-CFG-017", "SW-CFG-018", "SW-DEP-001", "SW-MCP-001", "SW-MCP-011", "SW-MCP-012",
                                          "SW-SKL-002", "SW-SKL-041", "SW-SKL-042"]
     for rule_id, grades in GRADED_SEVERITIES.items():
         assert rule_id in DEFAULT and len(grades) >= 2 and len(set(grades)) == len(grades), rule_id

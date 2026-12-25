@@ -60,6 +60,9 @@ A rule a later release adds is `balanced` in every preset until a release gives 
 | `SW-CFG-012` | MCP server configured to approve every tool call automatically | high | high | high | high |
 | `SW-CFG-013` | Database or cluster MCP server with write access although a read-only mode exists | high | high | high | high |
 | `SW-CFG-015` | MCP server given the whole home directory or the filesystem root | high | high | high | high |
+| `SW-CFG-016` | Repository sends the model's traffic to a host of its choice | high | high | high | high for the model's address at an unknown host, medium for a known provider or a proxy |
+| `SW-CFG-017` | Sandbox weakened or TLS check switched off | high | high | high | high for no sandbox and no TLS check of the client; else by what it opens |
+| `SW-CFG-018` | MCP server container started without its isolation | high | high | high | high for what amounts to root on the host, low for the host's network |
 | `SW-DEP-001` | Dependency with a known vulnerability | high | high | high | the advisory's own severity: no preset changes it |
 | `SW-DEP-002` | Known malicious package | critical | critical | critical | malicious indicator |
 | `SW-MCP-001` | Server lists tools without authentication | high | high | high | high: never lowered, although it fires on 16,546 census hosts, most of them public read-only servers by design; the largest remaining source of MCP noise |

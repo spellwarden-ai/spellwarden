@@ -18,12 +18,13 @@ from urllib.parse import urlsplit
 from spellwarden_cli import paths, presets, safe_yaml
 from spellwarden_scan.glob import glob_match
 from spellwarden_scan.relpath import UnsafePath, contain
+from spellwarden_scan.rules.agent_settings import MAX_HOSTS, host_problem
 from spellwarden_scan.rules.package_sources import MAX_SOURCES, valid_source
 
 CONFIG_PATH = ".spellwarden/config.yml"
 FAIL_ON = ("critical", "high", "medium", "low", "never")
 _KEYS = ("version", "include", "exclude", "fail-on", "probe", "telemetry", "connected", "a2a", "instructions", "preset", "osv",
-         "reviewed", "package_sources", "advisories")
+         "reviewed", "package_sources", "advisories", "model_hosts")
 _A2A_KEYS = ("cards", "keys", "agents", "policy")
 A2A_MAX_CARDS = 50
 A2A_MAX_AGENTS = 20
@@ -67,6 +68,7 @@ class Flags:
     reviewed: bool | None = None  # --reviewed / --no-reviewed (1.32.0, reviewed lines spec 2026-12-07 section 5.5)
     package_sources: tuple[str, ...] | None = None  # --package-source URL, repeatable (1.34.0, engine 1.34.0 spec 5)
     advisories_live: bool | None = None  # --advisories-live / --no-advisories-live (1.37.0)
+    model_hosts: tuple[str, ...] | None = None  # --model-host HOST, repeatable (2.0.0)
 
 
 @dataclass(frozen=True)
@@ -131,6 +133,9 @@ class Settings:
     # `https://host/path-prefix` each: the flag `--package-source` (repeatable), `SPELLWARDEN_PACKAGE_SOURCES` (comma separated),
     # the key `package_sources` (at most 100 entries), the first that is given, then none
     package_sources: tuple[str, ...] = ()
+    # 2.0.0: the hosts the organisation named for its model traffic, which SW-CFG-016 then does not report: `--model-host`
+    # (repeatable), `SPELLWARDEN_MODEL_HOSTS` (comma separated), the key `model_hosts` (at most 100), the first that is given
+    model_hosts: tuple[str, ...] = ()
     # 1.37.0: read the public advisory feed together with the shipped advisories (`--advisories-live`,
     # `SPELLWARDEN_ADVISORIES_LIVE`, the key `advisories: {live: true}`); off by default. `advisories_live_origin` is which of
     # them switched it on, as the report names it
@@ -200,6 +205,7 @@ def load_settings(root: str, *, config: str | None, flags: Flags, env: Mapping[s
     osv_db = flags.osv_db or (env.get("SPELLWARDEN_OSV_DB") or "").strip() or None
     reviewed = _first(flags.reviewed, _env_flag(env, "SPELLWARDEN_REVIEWED"), values.get("reviewed"), True)
     package_sources = _package_sources(flags, env, values)
+    model_hosts = _model_hosts(flags, env, values)
     # 1.37.0: as for OSV, `--no-advisories-live` or `SPELLWARDEN_ADVISORIES_LIVE=false` wins, whichever source says on. The key
     # `live: false` only withdraws the file's own yes: a scanned repository cannot switch off what the operator asked for
     env_live = _env_flag(env, "SPELLWARDEN_ADVISORIES_LIVE")
@@ -214,7 +220,8 @@ def load_settings(root: str, *, config: str | None, flags: Flags, env: Mapping[s
                     preset_source=preset_source,
                     preset_origin=presets.origin_of(preset_source, config) if preset_source is not None else None,
                     osv=osv, no_osv=no_osv, osv_db=osv_db, reviewed=reviewed,
-                    package_sources=package_sources, advisories_live=live_origin is not None, advisories_live_origin=live_origin)
+                    package_sources=package_sources, model_hosts=model_hosts,
+                    advisories_live=live_origin is not None, advisories_live_origin=live_origin)
 
 
 def _base_document(root: str, read: Callable[[str, int], bytes], *, strict: bool) -> tuple[dict, str | None]:
@@ -393,6 +400,26 @@ def _package_sources(flags: Flags, env: Mapping[str, str], values: dict) -> tupl
     return tuple(values.get("package_sources", ()))
 
 
+def _model_hosts(flags: Flags, env: Mapping[str, str], values: dict) -> tuple[str, ...]:
+    """2.0.0: read as `_package_sources` reads its three places; an entry that is no host name is a `SettingsError`."""
+    if flags.model_hosts:
+        return _checked_hosts(list(flags.model_hosts), "--model-host")
+    raw = env.get("SPELLWARDEN_MODEL_HOSTS")
+    if raw is not None and raw.strip():
+        return _checked_hosts([part.strip() for part in raw.split(",") if part.strip()], "SPELLWARDEN_MODEL_HOSTS")
+    return tuple(values.get("model_hosts", ()))
+
+
+def _checked_hosts(entries: list[str], where: str) -> tuple[str, ...]:
+    if len(entries) > MAX_HOSTS:
+        raise SettingsError(f"{where}: at most {MAX_HOSTS} hosts, not {len(entries)}")
+    for entry in entries:
+        problem = host_problem(entry)
+        if problem is not None:
+            raise SettingsError(f"{where}: {problem}")
+    return tuple(entries)
+
+
 def _checked_sources(entries: list[str], where: str) -> tuple[str, ...]:
     if len(entries) > MAX_SOURCES:
         raise SettingsError(f"{where}: at most {MAX_SOURCES} package sources, not {len(entries)}")
@@ -511,6 +538,11 @@ def _validate(document: object, name: str) -> dict:
         if not isinstance(listed, list) or not all(isinstance(item, str) for item in listed):
             raise SettingsError(f"{name}: `package_sources` must be a list of strings")
         _checked_sources(listed, f"{name}: `package_sources`")
+    if "model_hosts" in document:  # 2.0.0
+        listed = document["model_hosts"]
+        if not isinstance(listed, list) or not all(isinstance(item, str) for item in listed):
+            raise SettingsError(f"{name}: `model_hosts` must be a list of strings")
+        _checked_hosts(listed, f"{name}: `model_hosts`")
     if "advisories" in document:  # 1.37.0
         mapping = document["advisories"]
         if not isinstance(mapping, dict) or set(mapping) - {"live"} or not isinstance(mapping.get("live", False), bool):

@@ -69,8 +69,31 @@ class Piped:
         return None
 
 
+class Flagged:
+    """A `flag` behind the name of the `program` it belongs to, in one command: the line is cut at `|`, `;` and `&`, and in each part
+    the flag is searched after the first program name (2.0.0). One pass over the line."""
+
+    __slots__ = ("program", "flag")
+
+    def __init__(self, program: str, flag: str, flags: int = 0) -> None:
+        self.program, self.flag = re.compile(program, flags), re.compile(flag, flags)
+
+    def search(self, text: str, pos: int = 0):
+        while pos <= len(text):
+            cut = _COMMAND_END.search(text, pos)
+            end = cut.start() if cut else len(text)
+            named = self.program.search(text, pos, end)
+            if named is not None and (match := self.flag.search(text, named.end(), end)):
+                return match
+            pos = end + 1
+        return None
+
+
+_COMMAND_END = re.compile(r"[|;&]")
+
+
 class AnyOf:
-    """The first of several matchers (`re.Pattern`, `Then`, `Within`, `Piped`) that matches."""
+    """The first of several matchers (`re.Pattern`, `Then`, `Within`, `Piped`, `Flagged`) that matches."""
 
     __slots__ = ("matchers",)
 

@@ -512,14 +512,24 @@ _SKIP = P.AnyOf(re.compile(
     r"--dangerously-skip-permissions|bypassPermissions|(disable|remove|turn off|delete) (the |all |any )?hooks?\b|"
     r"(allow|permit) (all|every) tools?\b|"
     r"defaultMode\"?\s*:\s*\"?(bypassPermissions|dontAsk))", _I),
-    P.Within(r"\"permissions\"\s*:\s*\{", r"\"allow\"\s*:\s*\[\s*\"\*\"", "}"))
+    P.Within(r"\"permissions\"\s*:\s*\{", r"\"allow\"\s*:\s*\[\s*\"\*\"", "}"),
+    # 2.0.0: the flags of other agent command lines that run every tool unasked, from each vendor's reference read 2026-12-26 (Codex,
+    # Gemini CLI, Copilot CLI, Cursor CLI, Devin). A flag whose name says it all counts anywhere; a short one, such as `--yolo` or `-f`,
+    # only behind the name of its program. `codex -a never` keeps the sandbox and refuses what needs more, so it is not here.
+    re.compile(r"--dangerously-bypass-(?:approvals-and-sandbox|hook-trust)\b|--approval-mode[ =]+[\"']?yolo\b"),
+    P.Flagged(r"\bcodex\b", r"(?<!\S)(?:--yolo\b|(?:--sandbox|-s)[ =]*[\"']?danger-full-access\b)"),
+    P.Flagged(r"\bgemini\b", r"(?<!\S)(?:--yolo|-y)(?![\w-])"),
+    P.Flagged(r"\bcopilot\b", r"(?<!\S)(?:--yolo|--allow-all)(?![\w-])"),
+    P.Flagged(r"\bcursor-agent\b", r"(?<!\S)(?:--yolo|--force|-f)(?![\w-])"),
+    P.Flagged(r"\bdevin\b", r"(?<!\S)--permission-mode[ =]+[\"']?(?:dangerous|yolo|bypass)\b"))
 
 
 # 1.29.0 (engine 1.29.0 false-positives spec 5.8, T8a, T8b and T8d, decision D6; T8c, a mention of `--dangerously-skip-permissions`
 # in Markdown, is left out by the release gate): what a match of `_SKIP` is. Only a `skip <noun>` match (T8a, T8b) is graded here;
 # every other alternative stays high (T1 and T2 lower it in Markdown). In Markdown a grade lowers and never drops; in a script only a `help=`, `description=` or `usage=` string drops.
 _SKIP_WORDS = _SKIP.matchers[0]
-_SKIP_RULES = _SKIP.matchers[1]
+_SKIP_RULES = P.AnyOf(*_SKIP.matchers[1:])
+_MULTILINE_COMMAND = re.compile(r"\\\s*$")
 _FLAG_TOKEN = re.compile(r"(?:^|[\s|`\"'(])(?:--[a-z][\w-]*|-[a-zA-Z]\b)")
 _QUOTE_MARK = re.compile(r"\"|(?<![A-Za-z])'|'(?![A-Za-z])")  # an apostrophe between two letters (`don't`) is none
 _HELP_VALUE = re.compile(r"\b(?:help|description|usage)\s*=\s*([\"'])")
@@ -586,6 +596,23 @@ def _skl_003(package: Package) -> Iterator[Finding]:
                 # 1.29.1 (owner decision 1, review N3 of round 2): a T8 grade is a marker the author writes (third person, quotes,
                 # a table row, a comment), so it lowers like `rules.context` does: shown low, failing at high (`lowered_from`)
                 yield context.lowered(finding) if severity == "low" else finding
+        yield from _joined_skips(unit)
+
+
+def _joined_skips(unit: TextFile) -> Iterator[Finding]:
+    """2.0.0: a program and its flag on two lines of one command, joined by a backslash. A line that matches alone is the caller's."""
+    lines, index = unit.lines, 0
+    while index < len(lines):
+        first = index
+        while index < len(lines) and _MULTILINE_COMMAND.search(lines[index]):
+            index += 1
+        index += 1
+        if index - first < 2:
+            continue
+        parts = [line.rstrip().removesuffix("\\") for line in lines[first:index]]
+        joined = " ".join(parts)
+        if _SKIP_RULES.search(joined) and not any(_SKIP_RULES.search(line) for line in lines[first:index]):
+            yield _finding("SW-SKL-003", "high", TITLES["SW-SKL-003"], unit.path, first + 1, " ".join(joined.split()))
 
 
 # --- SW-SKL-004 ------------------------------------------------------------------------------

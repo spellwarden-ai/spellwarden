@@ -83,6 +83,9 @@ ROWS: tuple[Row, ...] = (
     Row("SW-CFG-012", "high", "high", "high"),
     Row("SW-CFG-013", "high", "high", "high"),
     Row("SW-CFG-015", "high", "high", "high"),
+    Row("SW-CFG-016", "high", "high", "high for the model's address at an unknown host, medium for a known provider or a proxy"),
+    Row("SW-CFG-017", "high", "high", "high for no sandbox and no TLS check of the client; else by what it opens"),
+    Row("SW-CFG-018", "high", "high", "high for what amounts to root on the host, low for the host's network"),
     Row("SW-DEP-001", "high", "high", "the advisory's own severity: no preset changes it"),
     Row("SW-DEP-002", "critical", "critical", "malicious indicator"),
     Row("SW-MCP-001", "high", "high", "high: never lowered, although it fires on 16,546 census hosts, most of them public "

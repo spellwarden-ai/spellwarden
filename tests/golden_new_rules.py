@@ -7,12 +7,15 @@ from __future__ import annotations
 
 import json
 
+from rule_facts import ADDED_IN_2_0_0
+
 NEW_RULE_IDS = ("SW-MCP-013", "SW-CFG-015", "SW-DEP-001", "SW-DEP-002", "SW-SKL-039", "SW-SKL-040", "SW-SKL-041", "SW-SKL-042",
-                "SW-A2A-020", "SW-A2A-021", "SW-A2A-022", "SW-A2A-023", "SW-A2A-024", "SW-REG-004")
+                "SW-A2A-020", "SW-A2A-021", "SW-A2A-022", "SW-A2A-023", "SW-A2A-024", "SW-REG-004", *ADDED_IN_2_0_0)
 # 1.34.0 widened SW-SKL-008 and retitled it (the title only; the id, the severity and the tags are the recorded ones). A report of an
 # older release holds the 1.33.0 title and its SARIF `name`, so `with_1_33_0_titles` puts them back in the text of a report.
 ADDED_IN_1_34_0 = ("SW-SKL-039", "SW-SKL-040")
-ADDED_IN_1_47_0 = ("SW-A2A-020", "SW-A2A-021", "SW-A2A-022", "SW-A2A-023", "SW-A2A-024", "SW-REG-004")
+ADDED_SINCE_1_47_0 = ("SW-A2A-020", "SW-A2A-021", "SW-A2A-022", "SW-A2A-023", "SW-A2A-024", "SW-REG-004",
+                      *ADDED_IN_2_0_0)
 RETITLED_1_34_0 = (("Sends local files or the whole environment to an external host", "Sends local file contents to an external host"),
                    ("SendsLocalFilesOrTheWholeEnvironmentToAnExternalHost", "SendsLocalFileContentsToAnExternalHost"),
                    ("Remove the command that sends local files or the environment, and send only data the skill produced itself,",
@@ -47,7 +50,7 @@ def without_new_rules(name: str, text: str, ids: tuple[str, ...] = NEW_RULE_IDS)
 def as_1_33_0(name: str, text: str) -> str:
     """`text`, the report `name`, as 1.33.0 wrote it where 1.34.0 changes nothing else: the SW-SKL-008 words put back and the SARIF
     descriptors of the new rules taken out, those of 1.47.0 too."""
-    return without_new_rules(name, with_1_33_0_titles(text), (*ADDED_IN_1_34_0, *ADDED_IN_1_47_0))
+    return without_new_rules(name, with_1_33_0_titles(text), (*ADDED_IN_1_34_0, *ADDED_SINCE_1_47_0))
 
 
-__all__ = ["ADDED_IN_1_34_0", "ADDED_IN_1_47_0", "NEW_RULE_IDS", "RETITLED_1_34_0", "as_1_33_0", "with_1_33_0_titles", "without_new_rules"]
+__all__ = ["ADDED_IN_1_34_0", "ADDED_SINCE_1_47_0", "NEW_RULE_IDS", "RETITLED_1_34_0", "as_1_33_0", "with_1_33_0_titles", "without_new_rules"]

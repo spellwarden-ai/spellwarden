@@ -11,6 +11,7 @@ from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence
 from spellwarden_scan import lint
 from spellwarden_scan import reviewed as reviewed_lines
 from spellwarden_scan.rules.growth_skl_040 import accepted_notice
+from spellwarden_scan.rules.agent_settings import MAX_HOSTS, host_problem
 from spellwarden_scan.rules.package_sources import MAX_SOURCES, valid_source
 from spellwarden_scan.rules.textparse import ParserUnavailable
 from spellwarden_scan.a2a import AgentCardDocument
@@ -525,10 +526,17 @@ def _outer_limit(error: TimeLimit | ParserUnavailable, units: Mapping[str, Membe
 
 
 def scan_agent_config(documents: Sequence[ConfigDocument], rules: RuleSet, *, max_findings: int = 500,
-                      max_per_rule: int = 100) -> ConfigScanResult:
+                      max_per_rule: int = 100, model_hosts: Sequence[str] = (), user: bool = False) -> ConfigScanResult:
     """Every `config` rule over the documents that parsed (no error) or were truncated (their kept entries are
-    judged; spec 5.2); a document with any other error is not judged and the caller reports it."""
-    judged = AgentConfig(doc for doc in documents if doc.error in (None, "truncated"))
+    judged; spec 5.2); a document with any other error is not judged and the caller reports it. 2.0.0: `model_hosts` are the host
+    names SW-CFG-016 accepts for the model's traffic (at most 100; an entry that is no host name is a ValueError), and `user` says
+    that the documents are the ones of a user's own machine, whose own settings SW-CFG-016 and SW-CFG-017 show at low."""
+    if len(model_hosts) > MAX_HOSTS:
+        raise ValueError(f"model_hosts: at most {MAX_HOSTS} entries, not {len(model_hosts)}")
+    for entry in model_hosts:
+        if (problem := host_problem(entry)) is not None:
+            raise ValueError(f"model_hosts: {problem}")
+    judged = AgentConfig((doc for doc in documents if doc.error in (None, "truncated")), model_hosts=model_hosts, user=user)
     retained, truncated = run_rules(rules.ordered_for_scan("config"), judged, max_findings=max_findings,
                                     max_per_rule=max_per_rule)
     return ConfigScanResult(findings=tuple(retained), truncated=truncated,

@@ -9,6 +9,8 @@ import pytest
 from conftest import _RUNNER_VARIABLES
 from golden_fix import without_fix_guidance
 from golden_lint import without_lint
+from golden_new_rules import without_new_rules
+from rule_facts import ADDED_IN_2_0_0
 
 from spellwarden_scan import RULES_VERSION, __version__
 
@@ -46,5 +48,5 @@ def test_each_report_is_the_1_13_0_report_byte_for_byte(fresh, fmt, name):
     produced = produced.replace(" ref=(none) (no declared commit pin)", " (no declared commit pin)")
     recorded = (GOLDEN / "out" / name).read_bytes().decode("utf-8")
     if name == "report.sarif":
-        produced = record.sarif_as_recorded(produced)
+        produced = record.sarif_as_recorded(without_new_rules(name, produced, ADDED_IN_2_0_0))
     assert record.as_recorded(produced, __version__, RULES_VERSION) == recorded, f"the {fmt} report changed"

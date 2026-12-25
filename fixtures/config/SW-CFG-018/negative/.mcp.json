@@ -1,0 +1,28 @@
+{
+  "mcpServers": {
+    "plain": {
+      "command": "docker",
+      "args": [
+        "run",
+        "-i",
+        "--rm",
+        "--network",
+        "tools",
+        "--cap-drop",
+        "ALL",
+        "-v",
+        "/srv/data:/data:ro",
+        "example/server:1.2.3"
+      ]
+    },
+    "after": {
+      "command": "docker",
+      "args": [
+        "run",
+        "-i",
+        "example/server:1.2.3",
+        "--privileged"
+      ]
+    }
+  }
+}

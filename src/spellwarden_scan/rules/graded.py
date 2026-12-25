@@ -16,6 +16,9 @@ GRADED_SEVERITIES = MappingProxyType({
     "SW-SKL-041": ("medium", "high"),  # the reason it found for the bytecode
     "SW-SKL-042": ("medium", "high"),  # the reasons it found for the archive
     "SW-CFG-009": ("low", "medium"),  # `low` for a plugin pinned by a tag
+    "SW-CFG-016": ("low", "medium", "high"),  # `medium` for a known model provider and for a proxy, `low` in the user's own settings (`scan --user`)
+    "SW-CFG-017": ("low", "medium", "high"),  # how much the setting opens; `low` in the user's own settings
+    "SW-CFG-018": ("low", "medium", "high"),  # `high` for what amounts to root on the host, `low` for its network
     "SW-MCP-001": ("low", "medium", "high"),  # what the unauthenticated list exposes
     "SW-MCP-011": ("medium", "high"),  # `medium` for steering that does not ask for data and for a text of a schema
     "SW-MCP-012": ("low", "medium", "high"),  # removed, added or changed (on a server the organisation relies on)

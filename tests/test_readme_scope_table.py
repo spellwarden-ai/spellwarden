@@ -16,7 +16,7 @@ SECTION = README[README.index("In that set the scanner finds:"):README.index("A 
 CONFIG = {rule.id for rule in RuleSet.baseline() if rule.id.startswith("SW-CFG-")}
 # The rules of the rows that judge no MCP server: the hook rules, SW-CFG-008 on Claude Code's settings and SW-CFG-009 on a
 # marketplace. Every other configuration rule judges the servers of a configuration file.
-NOT_SERVER = {"SW-CFG-005", "SW-CFG-006", "SW-CFG-007", "SW-CFG-008", "SW-CFG-009"}
+NOT_SERVER = {"SW-CFG-005", "SW-CFG-006", "SW-CFG-007", "SW-CFG-008", "SW-CFG-009", "SW-CFG-016"}
 _TOKEN = re.compile(r"`(?:SW-CFG-)?(\d{3})`|\bto\b")
 
 
