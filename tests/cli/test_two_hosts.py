@@ -57,7 +57,8 @@ def test_a_redirect_there_is_not_followed(location):
     opener = Opener({"/": (302, {"Location": location})})
     with pytest.raises(FetchError) as caught:
         fetcher_over(opener).get("https://a.example/", max_bytes=10)
-    assert (caught.value.code, caught.value.detail) == ("fetch_failed", net.TWO_HOSTS) and opener.calls == [("a.example", "/")]
+    assert (caught.value.code, caught.value.detail) == ("fetch_failed", f"redirect {net.TWO_HOSTS}")
+    assert opener.calls == [("a.example", "/")]
 
 
 @pytest.mark.parametrize(("location", "path"), [("/x\\y", "/x\\y"), ("https://a.example/?q=\\", "/?q=\\")])

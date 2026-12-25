@@ -49,7 +49,7 @@ from functools import partial
 from typing import BinaryIO, NamedTuple
 from urllib.parse import urljoin, urlsplit
 
-from spellwarden_scan.hosts import as_parsed, names_two_hosts
+from spellwarden_scan.hosts import as_parsed, name_read_two_ways, names_two_hosts
 from spellwarden_scan.version import __version__
 
 MAX_REDIRECTS = 5
@@ -74,6 +74,17 @@ AUTHORITY_MAX = 1024
 HOST_MAX = 253
 TOO_LONG = "address too long"  # the detail of the `fetch_failed` such an address is
 TWO_HOSTS = "address names two hosts"  # 1.48.0: and of one with a backslash before its path (`hosts.names_two_hosts`)
+TWO_NAMES = "host name read in two ways"  # 1.49.0: and of one whose host is two names (`hosts.name_read_two_ways`)
+MANY_SLASHES = "address starts with three or more slashes"  # 1.49.0: only a redirect's (`redirect_problem`)
+REDIRECT = "redirect "  # starts the detail when the address is one a server redirects to
+# What a notice says of an address that was refused for its own sake, beside the reason
+SLASHES_ONLY = ("The address has a backslash before its path, and URL readers disagree about the host of such an address. Write "
+                "the address with slashes only.")
+ADVICE = {
+    TWO_HOSTS: SLASHES_ONLY,
+    TWO_NAMES: "The host name holds a character (a sharp s, a final sigma or a zero-width joiner) that two versions of the standard "
+               "for international names read differently. Write the name in its xn-- form.",
+}
 _HEAD = re.compile(r"(?:([A-Za-z0-9+.-]+):)?//([^/?#]*)")
 
 
@@ -98,11 +109,27 @@ def address_too_long(url: str) -> bool:
 
 
 def address_problem(url: str) -> str | None:
-    """Why no request is made for `url`, as the detail of its `fetch_failed`: TOO_LONG or, since 1.48.0, TWO_HOSTS. None for any
-    other address. Asked before anything parses the address or looks its host up."""
+    """Why no request is made for `url`, as the detail of its `fetch_failed`: TOO_LONG, since 1.48.0 TWO_HOSTS
+    and since 1.49.0 TWO_NAMES. None for any other address. Asked before anything parses the address or looks its host up."""
     if address_too_long(url):
         return TOO_LONG
-    return TWO_HOSTS if names_two_hosts(url) else None
+    if names_two_hosts(url):
+        return TWO_HOSTS
+    return TWO_NAMES if name_read_two_ways(url) else None
+
+
+_NAMES_A_HOST = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*:|[/\\]{2}")
+_THREE_SLASHES = re.compile(r"(?:[A-Za-z][A-Za-z0-9+.-]*:)?/{3}")
+
+
+def redirect_problem(location: str) -> str | None:
+    """Why the redirect to `location` is not followed: `address_problem` of one that names a host, by a scheme or by two slashes or
+    backslashes in front, and MANY_SLASHES of one with three slashes there, which web clients read as two and `urljoin` as a path
+    on the present host (1.49.0). Any other `location` is a place on the present host, whatever it holds."""
+    text = as_parsed(location)
+    if _NAMES_A_HOST.match(text) is None:
+        return None
+    return address_problem(location) or (MANY_SLASHES if _THREE_SLASHES.match(text) else None)
 
 
 @dataclass(frozen=True)
@@ -727,7 +754,7 @@ def streamed_response(status: int, headers: dict[str, str], url: str, reading: S
 
 
 def _origin(url: str) -> tuple[str, str, int]:
-    """The origin of `url`; ValueError for one that does not parse, is too long to be parsed or names two hosts."""
+    """The origin of `url`; ValueError for one that does not parse or that `address_problem` refuses."""
     if (problem := address_problem(url)) is not None:
         raise ValueError(problem)
     parts = urlsplit(url)
@@ -883,13 +910,13 @@ class Fetcher:
                 return response
             if hop == redirects:
                 raise FetchError("too_many_redirects")
-            if (problem := address_problem(location)) is not None:  # before `urljoin`, which parses it; `_origin` asks again of the join
-                raise FetchError("fetch_failed", problem)
+            if (problem := redirect_problem(location)) is not None:  # before `urljoin`, which parses it; `_origin` asks again of the join
+                raise FetchError("fetch_failed", f"{REDIRECT}{problem}")
             try:
                 following = urljoin(current, location)
                 changed = _origin(following) != _origin(current)
             except ValueError as exc:  # an unparsable Location (a bad port, a malformed netloc) is a failed fetch, never a traceback
-                raise FetchError("fetch_failed", f"redirect {type(exc).__name__}") from None
+                raise FetchError("fetch_failed", f"{REDIRECT}{type(exc).__name__}") from None
             if changed:
                 sent = _without_mcp_headers(sent)
             current = following
