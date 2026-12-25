@@ -34,6 +34,8 @@ OPEN = {
     "two empty ones": (card([{}, {"schemes": {}}]), "/securityRequirements/0"),
     "after an entry that is none": (card(["oauth", {}]), "/securityRequirements/1"),
     "an older card": (card([{}], member="security"), "/security/0"),
+    "an older card, no scheme in it": (card([{"schemes": {}}], member="security"), "/security/0"),
+    "an older card, null for the schemes": (card([{"schemes": None}], member="security"), "/security/0"),
     "on the card, a skill without a list": (card([{}], []), "/securityRequirements/0"),
     "on the card and on a skill": (card([{}], [{}]), "/securityRequirements/0"),
     "on the only skill": (card(ABSENT, [{}]), "/skills/0/securityRequirements/0"),
@@ -50,6 +52,11 @@ SIGN_IN = {
     "no list on the card, a scheme on one skill, nothing on the other": card(ABSENT, [{}], [OAUTH]),
     "a scheme the card does not declare": card([{"schemes": {"other": {"list": []}}}]),
     "an older card, a scheme or nothing": card([{}, {"oauth": []}], member="security"),
+    "an older card, a scheme beside a member named schemes": card([{"schemes": {}, "oauth": ["x"]}], member="security"),
+    "an older card, a scheme beside null for the schemes": card([{"schemes": None, "oauth": ["x"]}], member="security"),
+    "an older card, the same on a skill": card(ABSENT, [{"schemes": {}, "oauth": []}], member="security"),
+    "an older card, a scheme named schemes": card([{"schemes": []}], member="security"),
+    "an older card, the form of 1.0": card([OAUTH], member="security"),
     "a scheme past the entries the other rules read": card([{}] * 60 + [OAUTH]),
     "a scheme on a skill past those": card([{}], *[ABSENT] * 510, [OAUTH]),
 }
@@ -77,6 +84,23 @@ def test_a_card_that_was_reported_keeps_its_finding(content, reason):
     (finding,) = fired(content)["SW-A2A-007"]
     assert (finding.evidence, finding.location.line) == (f"/: {reason}", 1)
     assert finding.fingerprint == fingerprint("SW-A2A-007", finding.location.path, f"card\x00securitySchemes\x00{reason}")
+
+
+@pytest.mark.parametrize("entry", [{"oauth": ["read"]}, {"oauth": []}])
+@pytest.mark.parametrize("on_a_skill", [False, True])
+def test_an_older_entry_in_the_list_of_1_0_is_left_to_the_rule_on_the_format(entry, on_a_skill):
+    """`{"oauth": [...]}` under `securityRequirements` is the form of the older cards. SW-A2A-001 reports the entry on the same card, so
+    the author hears of it, and this rule does not say that the card asks for nothing."""
+    where = "/skills/0" if on_a_skill else ""
+    found = fired(card(ABSENT, [entry]) if on_a_skill else card([entry]))
+    assert [finding.evidence for finding in found["SW-A2A-001"]] == [f"{where}/securityRequirements/0/schemes: missing"]
+    assert "SW-A2A-007" not in found
+
+
+def test_a_member_beside_an_empty_schemes_is_no_scheme_in_the_list_of_1_0():
+    """A 1.0 reader reads `schemes` alone. SW-A2A-001 has nothing to say of such an entry, so this rule does."""
+    found = fired(card([{"schemes": {}, "oauth": ["read"]}]))
+    assert [finding.evidence for finding in found["SW-A2A-007"]] == [f"/securityRequirements/0: {SAID}"] and "SW-A2A-001" not in found
 
 
 def test_a_local_development_card_is_left_out():

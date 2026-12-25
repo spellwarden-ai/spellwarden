@@ -475,10 +475,13 @@ def _empty_requirement(root: Obj) -> tuple[str, int | None] | None:
     """The pointer and line of the first requirement of a card whose every requirement names no scheme, on the card and on its
     skills; None for a card that has none, or one that names a scheme anywhere. A2A 1.0 takes an empty alternative as "no
     sign-in needed", so such a card asks for nothing. The lists are read to their end: a cut would hide the one that names a
-    scheme."""
+    scheme. An entry in the older form in the list of 1.0 (`securityRequirements: [{"oauth": []}]`) counts as one that names a
+    scheme: SW-A2A-001 reports it."""
     first = None
     for _skill, pointer, line, requirement in _ways_in(root, whole=True):
-        if any(True for _name in _required_scopes(requirement)):
+        # in the older list each member is the name of a scheme, so one beside an empty `schemes` is a scheme too
+        older = pointer.split("/")[-2] == "security"
+        if (older and requirement.keys() - {"schemes"}) or any(True for _name in _required_scopes(requirement)):
             return None
         first = first or (pointer, line)
     return first
