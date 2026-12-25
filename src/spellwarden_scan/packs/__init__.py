@@ -55,7 +55,7 @@ BASELINE_JSON = """{
   },
   "engine": {
     "version": "1.2.0",
-    "rules_version": "2026.12.26"
+    "rules_version": "2026.12.27"
   },
   "rules": [
     {

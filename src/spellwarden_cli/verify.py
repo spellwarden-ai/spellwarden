@@ -302,7 +302,7 @@ def run_verify(args: argparse.Namespace, env: dict[str, str]) -> Result:
 
         keys, own = attestations_live.merged_keys(keys, attestations_live.Session(), result.notices)
     settings = settings_of(root, env, probe=args.probe, online=args.online)
-    report = run.scan(run.ScanOptions(root=root, settings=settings, as_of=as_of, env=dict(env), attestation=True,
+    report = run.scan(run.ScanOptions(root=root, settings=settings, as_of=as_of, env=dict(env), attestation=True, vendored=False,
                                       worktrees=False, given=args.path))
     result.scanner_version = report.scanner_version
     result.errors.extend((error.code, error.path, way_out(error.message)) for error in report.errors

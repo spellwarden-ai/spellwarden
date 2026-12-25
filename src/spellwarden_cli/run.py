@@ -91,6 +91,8 @@ class ScanOptions:
     worktrees: bool = True
     # 1.46.0: `root` as the command line has it, for the commands the messages name; None: not said
     given: str | None = None
+    # 1.49.0: the dependency folders inside skills are read for hidden payloads; `verify`, which judges no rule, does not
+    vendored: bool = True
 
 
 # 1.45.0: `--save-attestations` in a run that has no credential and is no request of a fork or by Dependabot
@@ -244,7 +246,7 @@ def scan(options: ScanOptions) -> Report:
                               instructions=options.settings.instructions, follow_links=options.follow_links, deadline=deadline,
                               dependencies=dependencies.active(options, hosted=hosted_lookup),
                               lookup_chosen_by_server=dependencies.choice(options, hosted_lookup) == "hosted",
-                              vendored=lambda path: files.selected(path, options.settings),
+                              vendored=(lambda path: files.selected(path, options.settings)) if options.vendored else None,
                               vendored_folder=lambda path: nested_repositories.left_out(path, options.settings))
     notices: list[Notice] = [*fileset.notices, *found.notices, *early, *policy_notices]
     errors: list[Notice] = [*fileset.errors, *found.errors, *policy_errors]

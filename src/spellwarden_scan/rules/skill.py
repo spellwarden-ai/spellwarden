@@ -26,7 +26,7 @@ from spellwarden_scan.rules import patterns as P
 from spellwarden_scan.rules.growth_skl_032 import detect as _skl_032
 from spellwarden_scan.rules.growth_skl_036 import detect as _skl_036
 from spellwarden_scan.rules.growth_skl_037 import detect as _skl_037
-from spellwarden_scan.rules import environment, loaders, sends
+from spellwarden_scan.rules import environment, loaders, sends, shell_loaders
 from spellwarden_scan.rules.growth_skl_039 import FIX as _FIX_039
 from spellwarden_scan.rules.growth_skl_039 import detect as _skl_039
 from spellwarden_scan.rules.growth_skl_040 import FIX as _FIX_040
@@ -693,35 +693,43 @@ def _indented_blocks(package: Package, path: str) -> tuple[CodeBlock, ...]:
     return cache[path]
 
 
-def _loader_units(package: Package) -> Iterator[tuple[str, str, str, int]]:
-    """1.49.0: `(path, text, grammar, first line)` of what `loaders` reads: JavaScript, TypeScript and Python files, by name (`.cjs`
-    and `.tsx` too, which the other script rules do not read) or by their `#!` line, and the fenced blocks tagged as one of them."""
-    for unit in package.text_files:
-        grammar = loaders.grammar_of(unit.path) or (_LOADER_KINDS.get(shebang_kind(unit.shebang)) if unit.mode_script else None)
-        if grammar is not None:
-            yield unit.path, unit.text, grammar, 1
-    for block in package.code_blocks:
-        grammar = _LOADER_BLOCKS.get(block.language)
-        if grammar is not None:
-            yield block.path, block.text, grammar, block.first_line
+def _program(unit: TextFile | CodeBlock) -> str:
+    """1.49.0: the language the payload readings take `unit` for: a grammar of `loaders`, "shell", or "" for neither. A file goes by
+    its name (`.cjs` and `.tsx` too, which the other script rules do not read) or its `#!` line, a fenced block by its tag; a block
+    without one is read as shell, as the reading of one command does."""
+    if isinstance(unit, CodeBlock):
+        tag = unit.language
+        return _LOADER_BLOCKS.get(tag) or ("shell" if not tag or language_kind(tag) == "shell" else "")
+    if grammar := loaders.grammar_of(unit.path):
+        return grammar
+    if unit.path.lower().endswith(_SHELL_FILES):
+        return "shell"
+    return _LOADER_KINDS.get(shebang_kind(unit.shebang), "")
 
 
-_LOADER_KINDS = {"python": "python", "js": "javascript"}
+_SHELL_FILES = (".sh", ".bash", ".zsh", ".ksh", ".command")
+_LOADER_KINDS = {"python": "python", "js": "javascript", "shell": "shell"}
 _LOADER_BLOCKS = {"js": "javascript", "javascript": "javascript", "mjs": "javascript", "cjs": "javascript", "jsx": "javascript",
                   "ts": "typescript", "typescript": "typescript", "tsx": "tsx", "py": "python", "python": "python",
                   "python3": "python"}
 
 
 def _loader_findings(package: Package, reported: set[tuple[str, int]]) -> Iterator[Finding]:
-    """1.49.0: a payload decoded on one line and run on another (`loaders.loader_lines`), in the skill's scripts and in the
-    dependency folders the caller read for this alone (`Package.vendored`). The normalised views are not read: the text of a
-    program is what its interpreter reads."""
+    """1.49.0: a payload decoded on one line and run on another (`loaders`, `shell_loaders`), in the skill's scripts and code blocks
+    and in the dependency folders the caller read for this alone (`Package.vendored`). The normalised views are not read: the
+    text of a program is what its interpreter reads."""
     if isinstance(package, View):
         return
-    units = itertools.chain(_loader_units(package), ((path, text, grammar, 1) for path, text, grammar in package.vendored))
-    for path, text, grammar, first in units:
+    units = itertools.chain(
+        ((unit.path, unit.text, _program(unit), 1) for unit in package.text_files),
+        ((block.path, block.text, _program(block), block.first_line) for block in package.code_blocks),
+        ((path, text, grammar, 1) for path, text, grammar in package.vendored))
+    for path, text, program, first in units:
+        if not program:
+            continue
         lines: tuple[str, ...] | None = None
-        for row in loaders.loader_lines(text, grammar, path, package.meter):
+        for row in (shell_loaders.shell_loader_lines(text) if program == "shell"
+                    else loaders.loader_lines(text, program, path, package.meter)):
             number = first + row - 1
             if (path, number) in reported:
                 continue

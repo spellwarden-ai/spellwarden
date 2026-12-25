@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import base64
+import os
+import time
 
 import pytest
 from conftest import make_package
@@ -10,7 +12,9 @@ from conftest import make_package
 from spellwarden_scan import RuleSet, scan_skill_package
 from spellwarden_scan.rules import loaders, skill
 from spellwarden_scan.rules.loaders import can_hold, loader_lines
+from spellwarden_scan.rules.shell_loaders import shell_loader_lines
 
+SPEED = float(os.environ.get("SPELLWARDEN_SPEED_FACTOR", "1"))
 RULES = RuleSet.baseline()
 B = base64.b64encode(b"inert harmless filler text " * 20).decode()
 PIECES = [B[at:at + 60] for at in range(0, len(B), 60)]
@@ -327,3 +331,48 @@ def test_the_order_is_found_in_the_front_matter():
     text = FRONT.replace("license: MIT", f"license: MIT\n{ORDERS[0]}")
     assert [(f.rule_id, f.location.line) for f in scan_skill_package(make_package({"SKILL.md": text}), RULES).findings
             if f.rule_id == "SW-SKL-001"] == [("SW-SKL-001", 6)]
+
+
+SHELL = {
+    "a variable and eval": 'CODE=$(echo "{B}" | base64 -d)\neval "$CODE"\n',
+    "a payload in a variable": "P='{B}'\nC=$(printf '%s' \"$P\" | base64 --decode)\nbash -c \"$C\"\n",
+    "backticks and a pipe": "C=`echo {B} | base64 -d`\necho \"$C\" | sh\n",
+    "a here string": "local C=$(base64 -d <<< {B})\nbash <<< \"$C\"\n",
+    "a file": "echo {B} | base64 -d > /tmp/x.sh\nchmod +x /tmp/x.sh\n/tmp/x.sh\n",
+    "a file and an interpreter": "base64 -d <<'EOF' > run.py\n{B}\nEOF\npython3 run.py --quiet\n",
+    "a continued command": "C=$(echo {B} \\\n  | base64 -d)\n( eval \"$C\" )\n",
+    "openssl": "C=$(echo {B} | openssl enc -base64 -d)\nsource /dev/null; eval $C\n",
+}
+HONEST_SHELL = {
+    "a key written to a file": "echo {B} | base64 -d > cert.pem\nopenssl x509 -in cert.pem -noout\n",
+    "a value that is shown": "K=$(echo {B} | base64 -d)\necho \"$K\"\neval \"$OTHER\"\n",
+    "a value the script was given": 'CMD=$(echo "$1" | base64 -d)\neval "$CMD"\n',
+    "a comment": "C=$(echo {B} | base64 -d)\n# eval \"$C\"\n",
+    "a reader in another language": "echo {B} | base64 -d > /tmp/c.json\nopen('/tmp/c.json')\ncat /tmp/c.json\n",
+}
+
+
+@pytest.mark.parametrize("name", SHELL)
+def test_a_shell_payload_that_is_decoded_and_run_is_found(name):
+    text = filled(SHELL[name])
+    assert len(shell_loader_lines(text)) == 1
+    assert [severity for severity, _, _ in scanned({"scripts/x.sh": text})] == ["critical"]
+
+
+@pytest.mark.parametrize("name", HONEST_SHELL)
+def test_shell_that_runs_something_else_is_not_reported(name):
+    assert shell_loader_lines(filled(HONEST_SHELL[name])) == []
+
+
+def test_a_shell_block_of_a_reference_is_read_at_its_own_lines():
+    text = FRONT + "\n```bash\n" + filled(SHELL["a variable and eval"]) + "```\n"
+    line = text.split("\n").index('eval "$CODE"') + 1
+    assert scanned({"references/setup.md": text}) == [("critical", "references/setup.md", line)]
+
+
+@pytest.mark.parametrize("line", ["A=$(", "base64 -d ", "echo $C | ", "xxd -a -b ", "bash -x -y ", "(((", "echo -n -n "])
+def test_a_long_shell_line_is_read_in_time(line):
+    text = f"C=$(echo {B} | base64 -d) > f\n" + line * 40_000 + "\n"
+    start = time.perf_counter()
+    shell_loader_lines(text)
+    assert time.perf_counter() - start < 2.0 * SPEED
