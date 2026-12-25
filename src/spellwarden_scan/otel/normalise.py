@@ -13,7 +13,7 @@ from typing import NamedTuple
 
 from spellwarden_scan._unicode import normal_form
 from spellwarden_scan.agentconfig import url_parts
-from spellwarden_scan.hosts import is_plain_ipv6
+from spellwarden_scan.hosts import is_plain_ipv6, names_two_hosts
 from spellwarden_scan.identity import server_identity
 from spellwarden_scan.normalise import SHOWS_NOTHING
 from spellwarden_scan.otel.dialects import (
@@ -21,8 +21,9 @@ from spellwarden_scan.otel.dialects import (
     CLAUDE_CODE_CONTENT_EVENTS, CLAUDE_CODE_EVENT_KINDS, CLAUDE_CODE_PLACEHOLDERS, CLAUDE_CODE_SERVICES,
     CLAUDE_CODE_SPAN_KINDS, CLAUDE_PLATFORM_SERVICE, CONTENT_ITEM_BYTES, CONTENT_RECORD_BYTES, COUNTED_KINDS,
     GENAI_CONTENT_ATTRIBUTES, GENAI_CONTENT_EVENTS, GENAI_CONTENT_PREFIXES, GENAI_OPERATION_KINDS, KONG_A2A_CARD_FETCH,
-    KONG_A2A_OPERATION_ATTRIBUTE, KONG_A2A_SPAN, LEGACY_PROVIDERS, OPENINFERENCE_CONTENT_SPANS, OPENINFERENCE_KINDS,
-    OPERATION_DETAILS_PARTS, OTHER_FLOOR, SPAN_SAFE_PLACEHOLDERS, UNKNOWN_SERVICE, A2ASource,
+    KONG_A2A_ERROR_ATTRIBUTE, KONG_A2A_OPERATION_ATTRIBUTE, KONG_A2A_SPAN, KONG_BALANCER_SPAN, LEGACY_PROVIDERS,
+    OPENINFERENCE_CONTENT_SPANS, OPENINFERENCE_KINDS, OPERATION_DETAILS_PARTS, OTHER_FLOOR, SPAN_SAFE_PLACEHOLDERS,
+    UNKNOWN_SERVICE, A2ASource,
 )
 from spellwarden_scan.otel.otlp import DEFAULT_LIMITS, CutBytes, CutText, LogRecord, OtlpError, OtlpRequest, Span, parse_json
 
@@ -106,6 +107,8 @@ class Record:
     a2a_request_parent_span_id: str | None = None
     agent_id: str | None = None
     agent_version: str | None = None
+    # Since 1.48.0, on `kong_a2a` records only.
+    a2a_balancer_span_id: str | None = None
 
     def to_dict(self, *, content: bool = False) -> dict:
         """The record as JSON-ready data: absent fields, `names_redacted` when false and `content` unless asked for
@@ -202,6 +205,12 @@ def ident(value: object, limit: int) -> str | None:
     return None if text is None else _cut(text, limit)
 
 
+def _host_ident(value: object, limit: int) -> str | None:
+    """`ident`, and None also for a text that names two hosts (`names_two_hosts`)."""
+    text = _plain_text(value)
+    return None if text is None or names_two_hosts(text) else _cut(text, limit)
+
+
 def session_text(value: object, limit: int = 128) -> str | None:
     """A session id as kept: `ident(value, limit)`, except that an email-shaped id becomes `sha256:` and the first 32
     hex digits of the SHA-256 of its cleaned text (the backend replaces that with a keyed hash, P23)."""
@@ -237,8 +246,8 @@ def kept_url(value: object) -> str | None:
     """`url.full` as kept (spec 4.5, URLs): one `url_parts` parse; scheme and host lower-cased, the host bracketed when
     it holds `:`, the port unless it is the scheme's default, the path without trailing slashes and with every
     segment of 20 or more characters that mixes letters and digits replaced by `***`; no userinfo, query or fragment.
-    None when the splitter refuses the value or the port is over 65535."""
-    if not isinstance(value, str) or any(ord(char) < 0x20 or ord(char) == 0x7F for char in value):
+    None when the splitter refuses the value, the port is over 65535 or the value names two hosts (`names_two_hosts`)."""
+    if not isinstance(value, str) or any(ord(char) < 0x20 or ord(char) == 0x7F for char in value) or names_two_hosts(value):
         return None
     parts = url_parts(value.strip())
     if parts is None or (":" in parts.host and not is_plain_ipv6(parts.host)):  # no trace row holds `[abc:]` or a zone
@@ -512,7 +521,7 @@ def _fields(attributes: dict, cc: bool, service: object, span_kind: int | None) 
             server = server or UNKNOWN_SERVICE
             redacted = True
     out["mcp_server_name"] = server
-    out["server_address"] = ident(attributes.get("server.address"), 253)
+    out["server_address"] = _host_ident(attributes.get("server.address"), 253)
     out["server_port"] = _integer(attributes.get("server.port"), cc, 0, 65535)
     full = attributes.get("url.full")
     if isinstance(full, str):
@@ -604,14 +613,15 @@ class _Link(NamedTuple):
 
 
 class _RequestSpans:
-    """The spans of one request by trace id and span id, for the two fields of a call through Kong that stand on a span
-    above it. Ids, links and sizes are the sender's choice, so the index is made once, at the first such call, with one
+    """The spans of one request by trace id and span id, for the three fields of a call through Kong that stand on other
+    spans. Ids, links and sizes are the sender's choice, so the index is made once, at the first such call, with one
     entry an id and each route cleaned there, and a lookup is a few steps through it."""
-    __slots__ = ("request", "links")
+    __slots__ = ("request", "links", "balancers")
 
     def __init__(self, request: OtlpRequest) -> None:
         self.request = request
         self.links: dict[tuple[str, str], _Link | None] | None = None
+        self.balancers: dict[tuple[str, str], str | None] = {}  # by trace id and parent; None for a parent with several
 
     def _index(self) -> dict[tuple[str, str], _Link | None]:
         """None for an id whose spans differ in what a lookup reads: which of them is meant cannot be told."""
@@ -623,15 +633,24 @@ class _RequestSpans:
                     if trace_id is None or span_id is None:
                         continue
                     link = _Link(_hex_id(span.parent_span_id), A2A_ROUTE_ATTRIBUTE in span.attributes,
-                                 ident(_shown_text(span.attributes.get(A2A_ROUTE_ATTRIBUTE)), 256))
+                                 _host_ident(_shown_text(span.attributes.get(A2A_ROUTE_ATTRIBUTE)), 256))
                     if links.setdefault((trace_id, span_id), link) != link:
                         links[trace_id, span_id] = None
+                    if span.name == KONG_BALANCER_SPAN and link.parent_span_id is not None:
+                        under = (trace_id, link.parent_span_id)
+                        if self.balancers.setdefault(under, span_id) != span_id:
+                            self.balancers[under] = None
         return links
 
-    def route_and_caller(self, span: Span) -> dict:
-        """The route of the nearest span above `span` that carries one, and the parent of that span: the caller's span,
-        when the caller sent its trace context. A span that is met again on the way up ends the lookup, and a parent that
-        is one of the spans below it is no caller."""
+    def _balancer(self, trace_id: str, request_id: str, others: tuple[str | None, ...]) -> str | None:
+        """The balancer span below the request span: the one span of its name there, with an id that stands for no other."""
+        found = self.balancers.get((trace_id, request_id))
+        return None if found is None or found in others or self.links.get((trace_id, found)) is None else found
+
+    def around(self, span: Span) -> dict:
+        """The route of the nearest span above `span` that carries one, the parent of that span (the caller's span, when
+        the caller sent its trace context), and the balancer span below it. A span that is met again on the way up ends the
+        lookup, and a parent that is one of the spans below it is no caller."""
         trace_id, span_id, above = _hex_id(span.trace_id), _hex_id(span.span_id), _hex_id(span.parent_span_id)
         if trace_id is None or span_id is None:
             return {}
@@ -645,7 +664,8 @@ class _RequestSpans:
             met.append(above)
             above = link.parent_span_id
             if link.carries_route:
-                return {"a2a_route": link.route, "a2a_request_parent_span_id": None if above in met else above}
+                return {"a2a_route": link.route, "a2a_request_parent_span_id": None if above in met else above,
+                        "a2a_balancer_span_id": self._balancer(trace_id, met[-1], (*met, above))}
         return {}
 
 
@@ -681,7 +701,9 @@ def _span_record(span: Span, resource: int, scope: str, service: object, content
         out["side"] = "gateway" if dialect == "kong_a2a" else {2: "server", 3: "client"}.get(span.kind)
         out.update(_a2a_fields(attributes, dialect))
         if dialect == "kong_a2a":
-            out.update(request_spans.route_and_caller(span))
+            out.update(request_spans.around(span))
+            if _shown_text(out["error_type"]) is None:
+                out["error_type"] = ident(_shown_text(attributes.get(KONG_A2A_ERROR_ATTRIBUTE)), 64) or out["error_type"]
     elif dialect == "openinference":
         kind = OPENINFERENCE_KINDS.get(oi_kind, "other") if isinstance(oi_kind, str) else "other"
     else:

@@ -1,6 +1,6 @@
 """1.47.0: the README and the CHANGELOG on the delegation policy. The example is a policy the scanner accepts, the messages and the
-Kong limits are quoted as the code writes them, every rule, value, notice and field is named, and no text says that membership
-of a Kong consumer group works, which was not seen."""
+Kong limits are quoted as the code writes them, every rule, value, notice and field is named, and what is said of Kong's consumer
+groups is what was seen."""
 from __future__ import annotations
 
 import json
@@ -27,7 +27,8 @@ NOTICES = ("a2a_caller_unknown", "a2a_policy_missing", "a2a_policy_ignored", "a2
 OLDER_SCANNERS = "a scanner older than 1.47.0 refuses a schema 2 document; the hosted product serves older scanners a schema 1 copy"
 OWN_AGENT = ("A repository that lists the agent the policy says it builds is a caller of it like any other and gets SW-A2A-020: name "
              "the repository (`repo:...`) among that agent's callers, or accept the finding in the baseline.")
-NOT_SEEN = "Membership through a Kong consumer group was not seen to work, so use the ACL group on the consumer."
+RAN = ("Spellwarden ran this configuration on Kong Gateway 3.16.0.5 and 3.17.0.0 with key-auth, ACL groups and consumer groups. It has "
+       "not run it on a licensed production data plane.")
 LICENCE = "Consumer groups need a Kong licence as well."
 
 
@@ -222,10 +223,11 @@ def kong_export() -> str:
 @pytest.mark.parametrize("sentence", [
     "Kong limits only the calls that pass through it.",
     "Consumer groups need a Kong licence as well.",
-    "This file does not load into Kong's open-source gateway, which ends at 3.9.",
-    "Spellwarden ran this configuration on Kong Gateway 3.16.0.5 and 3.17.0.0 with key-auth and ACL groups. It has not run it on a "
-    "licensed production data plane.",
-    NOT_SEEN,
+    "This file does not load into Kong's open-source gateway, which ends at 3.9: the image kong:3.9.5 refuses it.",
+    RAN,
+    "consumer_group_consumers: [{consumer: orders, consumer_group: sw-agent-orders}]",
+    "consumer_group_consumers: [{consumer: orders}]",
+    "Never write groups inside a consumer, or consumers inside a group: such a gateway stops when it reads either.",
     "The address in the card and a call to that address were checked one after the other, not with one A2A client that does both.",
     "For A2A 1.0 agents use 3.14.0.16, 3.15.0.9, 3.16.0.1 or later; for agent cards read through the gateway use 3.16.0.5 or later.",
 ])
@@ -233,7 +235,7 @@ def test_the_kong_paragraph_says_what_the_exports_own_readme_says(sentence):
     pack = validate_pack(json.loads((ROOT / "fixtures/packs/valid/with-delegation.json").read_text(encoding="utf-8")))
     exported = build_export(pack, "kong", built_at="2026-12-01T00:00:00Z")["SPELLWARDEN-README.md"].decode("utf-8")
     assert sentence in flat(exported)
-    assert sentence in kong_export()
+    assert sentence in kong_export().replace("`", "")
 
 
 def test_the_kong_paragraph_names_the_file_the_acl_group_step_and_what_was_not_run():
@@ -244,8 +246,8 @@ def test_the_kong_paragraph_names_the_file_the_acl_group_step_and_what_was_not_r
         assert needle in text, needle
 
 
-def test_no_sentence_says_that_a_consumer_group_works():
-    allowed = {LICENCE, NOT_SEEN}
+def test_what_is_said_of_a_consumer_group_is_what_was_seen():
+    allowed = {LICENCE, RAN[:RAN.index(" It has")]}
     found = {sentence for text in (README, unreleased()) for sentence in re.split(r"(?<=[.:]) ", flat(text))
              if re.search(r"consumer group", sentence, re.I)}
     assert found == allowed

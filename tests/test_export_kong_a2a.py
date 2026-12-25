@@ -156,7 +156,7 @@ def test_the_second_file_needs_a_rule_kong_enforces(off, written):
     text = files[README_NAME].decode("ascii")
     assert NO_ENDPOINT_SENTENCE not in text
     if not written:
-        assert "sw-a2a" not in text and "## Not configured" not in text and "## Callers and groups" not in text
+        assert "sw-a2a" not in text and "## Not configured" not in text and "## Callers" not in text
         assert "agent-to-agent" not in " ".join(section(text, "Install") + section(text, "Limits"))
 
 
@@ -509,13 +509,14 @@ def test_an_address_outside_ascii_is_read_back_as_it_was_written():
 ])
 def test_the_header_and_the_readme_name_what_is_enforced_and_what_is_not(off, enforced, missing):
     text, _, readme = export(pack(agent("billing", callers=["repo:github:github.com/example/shop"]), off=off))
+    direct = "a caller can reach the agent without passing it" if "SW-DG-009" in off else "a caller this file refuses can call the agent directly"
     reasons = ", ".join(f"{rule_id} ({REASONS[rule_id]})" for rule_id in missing) or "none"
     assert text.splitlines()[:9] == [
         f'# Spellwarden policy export: pack "Platform team" 2.0, built {BUILT}. Agent-to-agent calls.',
         f"# Enforced here: {', '.join(NOTES[rule_id] for rule_id in enforced)}.",
         f"# Not enforced by this target: {reasons}.",
-        "# Kong limits only the calls that pass through it. Close each agent's own address to everything but this gateway, or a "
-        "caller this file refuses can call the agent directly.",
+        "# Kong limits only the calls that pass through it. Close each agent's own address to everything but this gateway, or "
+        f"{direct}.",
         "# Needs Kong Gateway 3.14 or later with the AI Gateway Enterprise offering for ai-a2a-proxy.",
         "# For A2A 1.0 agents use 3.14.0.16, 3.15.0.9, 3.16.0.1 or later; for agent cards read through the gateway use 3.16.0.5 or "
         "later.",
@@ -593,7 +594,7 @@ def test_the_readme_of_the_fixture_pack():
         "later.",
         "- Kong accepts HTTPS only on a route that names no protocols (since 3.14).",
         "- ai-a2a-proxy needs Kong Gateway 3.14 or later with the AI Gateway Enterprise offering. Consumer groups need a Kong licence "
-        "as well. This file does not load into Kong's open-source gateway, which ends at 3.9.",
+        "as well. This file does not load into Kong's open-source gateway, which ends at 3.9: the image kong:3.9.5 refuses it.",
         "- On a gateway before 3.16.0.5 a card read through the gateway names an address without the route's prefix: give clients "
         "https://<gateway>/a2a/<id> by hand.",
         "- ai-a2a-proxy rewrites every interface of a card. The ones other than the endpoint in this pack are rewritten too, and "
@@ -603,10 +604,14 @@ def test_the_readme_of_the_fixture_pack():
         "- A route with an acl plugin and no authentication plugin refuses every call with 401. A route without an acl plugin lets "
         "anyone in until you attach an authentication plugin.",
         "- The route of a card has no caller limit, because a caller reads the card before it signs in.",
-        "- Spellwarden ran this configuration on Kong Gateway 3.16.0.5 and 3.17.0.0 with key-auth and ACL groups. It has not run it "
-        "on a licensed production data plane.",
-        "- The file also names the groups under consumer_groups. Membership through a Kong consumer group was not seen to work, so "
-        "use the ACL group on the consumer.",
+        "- Spellwarden ran this configuration on Kong Gateway 3.16.0.5 and 3.17.0.0 with key-auth, ACL groups and consumer groups. It "
+        "has not run it on a licensed production data plane.",
+        "- The file also names the groups under consumer_groups, and the acl plugin lets in the members of such a group too. Use the "
+        "ACL group on the consumer, or name the members.",
+        "- For a gateway without a database, name the members under consumer_group_consumers, either at the top level of the file "
+        "(consumer_group_consumers: [{consumer: orders, consumer_group: sw-agent-orders}]) or inside the group "
+        "(consumer_group_consumers: [{consumer: orders}]). Never write groups inside a consumer, or consumers inside a group: such a "
+        "gateway stops when it reads either.",
         "- The address in the card and a call to that address were checked one after the other, not with one A2A client that does "
         "both.",
         *first,
@@ -639,15 +644,45 @@ def test_a_file_without_groups_does_not_speak_of_them():
         assert "consumer_groups" not in readme and "ACL group on the consumer" not in readme and "| Group |" not in readme
 
 
-def test_no_text_promises_that_a_consumer_group_works():
-    text, _, readme = export(fixture("with-delegation"))
-    assert not any("consumer" in line for line in text.splitlines() if line.startswith("#"))
-    said = [sentence for sentence in re.split(r"(?<=\.) |\n", readme) if "consumer group" in sentence.lower() or "consumer_group" in sentence]
-    assert said == [
-        "Consumer groups need a Kong licence as well.",
-        "- The file also names the groups under consumer_groups.",
-        "Membership through a Kong consumer group was not seen to work, so use the ACL group on the consumer.",
-    ]
+@pytest.mark.parametrize("off", [(), ("SW-DG-013",), ("SW-DG-009",)])
+def test_a_pack_open_to_any_caller_speaks_of_no_group_and_no_acl(off):
+    """Every agent is open to any caller, or the rule that limits them is off: the file holds no group and no `acl` plugin, so no
+    sentence of it or of its README says what one does."""
+    text, document, readme = export(pack(agent("billing"), agent("orders"), off=off))
+    assert "consumer_groups" not in document and not any(plugin(route, "acl") for route in routes(document).values())
+    texts = "\n".join([*(line for line in text.splitlines() if line.startswith("#")), *section(readme, "Install"), *section(readme, "Limits"),
+                       *section(readme, "Callers"), *(line for line in readme.splitlines() if line.startswith("#"))])
+    assert not re.search(r"\bacls?\b|\bgroups?\b|refuses can call|consumer", texts, re.IGNORECASE), texts
+    limits = section(readme, "Limits")
+    assert limits[0].endswith("or a caller can reach the agent without passing it.")
+    assert "- A route of this file lets anyone in until you attach an authentication plugin." in limits
+    assert ("- Spellwarden ran a file of this kind on Kong Gateway 3.16.0.5 and 3.17.0.0 with key-auth. It has not run it on a licensed "
+            "production data plane.") in limits
+    assert section(readme, "Install")[-1].endswith("Attach the authentication plugins before you sync: until then each route is open to anyone.")
+    # without either plugin the file holds only what the open-source gateway knows
+    assert any("open-source gateway" in line for line in limits) is ("SW-DG-013" not in off)
+
+
+def test_the_heading_of_the_callers_names_groups_only_when_the_file_holds_one():
+    def headings(readme: str) -> list[str]:
+        return [line for line in readme.splitlines() if line.startswith("## ")]
+
+    _, _, limited = export(pack(agent("billing", callers=["agent:orders"]), agent("orders")))
+    assert "## Callers and groups" in headings(limited) and "## Callers" not in headings(limited)
+    _, _, readme = export(pack(agent("billing"), agent("orders")))
+    assert "## Callers" in headings(readme) and not [line for line in headings(readme) if "group" in line.lower()]
+    assert section(readme, "Callers") == [f"- {any_caller('The billing agent')}", f"- {any_caller('The orders agent')}"]
+
+
+def test_the_forms_that_name_a_member_of_a_group_are_those_kong_loads():
+    """Seen on Kong Gateway 3.16.0.5 and 3.17.0.0: both forms of `consumer_group_consumers` let a member in; `groups` inside a
+    consumer and `consumers` inside a group stop the gateway."""
+    _, _, readme = export(fixture("with-delegation"))
+    (line,) = [line for line in section(readme, "Limits") if "without a database" in line]
+    top, inside = (yaml.safe_load(found) for found in re.findall(r"\((consumer_group_consumers: \[.*?\])\)", line))
+    assert top == {"consumer_group_consumers": [{"consumer": "orders", "consumer_group": "sw-agent-orders"}]}
+    assert inside == {"consumer_group_consumers": [{"consumer": "orders"}]}
+    assert "Never write groups inside a consumer, or consumers inside a group" in line
 
 
 def test_no_export_asks_a_gateway_to_log_what_agents_say():

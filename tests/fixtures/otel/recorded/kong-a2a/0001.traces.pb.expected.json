@@ -1,6 +1,7 @@
 {
  "records": [
   {
+   "a2a_balancer_span_id": "64f558d9945d35cf",
    "a2a_context_id": "ctx-1",
    "a2a_method": "SendMessage",
    "a2a_protocol_version": "1.0",

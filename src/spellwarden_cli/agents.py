@@ -19,10 +19,11 @@ from spellwarden_scan.a2a import AgentCardDocument
 from spellwarden_scan.a2a_signing import SignatureInput, must_be_signed
 from spellwarden_scan.agentconfig import url_parts
 from spellwarden_scan.evidence import bounded_evidence
+from spellwarden_scan.hosts import as_parsed
 
 from spellwarden_cli import jws
 from spellwarden_cli.discover import CardFile, Discovery, is_card
-from spellwarden_cli.net import address_too_long, as_parsed
+from spellwarden_cli.net import address_problem, address_too_long
 from spellwarden_cli.report import AgentReport, Notice, ReportFinding
 from spellwarden_cli.settings import A2a
 
@@ -256,8 +257,8 @@ def fetchable_https(url: str) -> bool:
     """Whether a `jku` is an `https` URL that parses (the scheme is case-insensitive, r1:F3). A `jku` is text from a card:
     `urlsplit` raises `ValueError` on a bracketed host and `.port` on a bad port, and that must never reach a run as an
     internal error (invariant 10); one that does not parse is not fetchable, like a non-`https` one (r0:F1), and so is one
-    too long to be parsed (1.47.0)."""
-    if address_too_long(url):
+    too long to be parsed (1.47.0) and one that names two hosts (1.48.0)."""
+    if address_problem(url) is not None:
         return False
     try:
         parts = urlsplit(url)
@@ -274,7 +275,7 @@ def jku_urls(found: Discovery, trust: Trust) -> list[str]:
 
 
 def refused_jku_urls(found: Discovery, trust: Trust) -> list[str]:
-    """The `jku` URLs of the repository's cards that are never fetched because they are not `https` or do not parse. Under
+    """The `jku` URLs of the repository's cards that are never fetched (`fetchable_https`). Under
     `--probe` each is recorded as `KeyFetch(None, "network")`, the reason a remote card's non-https `jku` gets
     (`AgentTask._key_sets`), so the outcome is `key_unavailable` and the advice to run with `--probe` is not given to someone
     who did (r0:F5)."""

@@ -91,10 +91,12 @@ def test_the_a2a_recordings_give_the_records_they_should():
             "name": "kong.a2a", "scope": "kong-internal", "side": "gateway", "a2a_method": "SendMessage",
             "a2a_protocol_version": "1.0", "a2a_route": "/a2a/billing"}
     task = {"a2a_task_id": "task-1", "a2a_context_id": "ctx-1", "a2a_task_state": "TASK_STATE_COMPLETED"}
+    # The balancer span under which the agent's own span would hang, read from the bodies by hand.
+    balancer = {"0001": "64f558d9945d35cf", "0002": "00ab05c1873200f4", "0003": "441bac93935e6c18", "0004": "1cff836058cdccce"}
     for body, fields, spans in (("0001", task, 20), ("0002", {"a2a_task_id": "1"}, 11),
                                 ("0003", task, 20), ("0004", {"a2a_task_id": "1"}, 11)):
         result = results[f"kong-a2a/{body}.traces.pb"]
-        assert [without(record, own) for record in result["records"]] == [{**call, **fields}], body
+        assert [without(record, own) for record in result["records"]] == [{**call, **fields, "a2a_balancer_span_id": balancer[body]}], body
         stats = result["stats"]
         assert (stats["kept"], stats["ignored"], stats["counted"]) == (1, spans - 1, 1), body
 

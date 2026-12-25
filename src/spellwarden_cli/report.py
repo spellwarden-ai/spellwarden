@@ -12,6 +12,7 @@ from spellwarden_scan import (SEVERITY_RANK, A2aScanResult, Finding, McpScanResu
 from spellwarden_scan.agentconfig import DOCUMENT_ERRORS
 from spellwarden_scan.gate import GATE_RULE_IDS
 from spellwarden_scan.model import LintNote, Location
+from spellwarden_scan.orgrules import ORG_RULE_ID_RE
 from spellwarden_scan.testfiles import under_test_directory
 
 from spellwarden_cli.lockread import LOCK_ITEM_KINDS  # noqa: F401 (moved to lockread in 1.31.0, spec 4.5; re-exported)
@@ -137,6 +138,14 @@ DELEGATION_NOTICES = ("a2a_caller_unknown", "a2a_policy_missing", "a2a_policy_ig
 # like any other notice.
 EVERY_OUTPUT_NOTICES = (*ADVISORY_NOTICES, "probe_not_judged", "a2a_card_not_checked", *DELEGATION_NOTICES)
 SHIPPED_NOT_KEPT = " more findings of the shipped advisories were not kept"
+
+
+def left_out(skipped: Iterable[dict]) -> tuple[list[dict], list[dict]]:
+    """What the server left out for this scanner: organisation rules, then sections of the pack (`delegation`, or one that a
+    later scanner knows), whose name has not the form of a rule id."""
+    entries = list(skipped)
+    rules = [entry for entry in entries if ORG_RULE_ID_RE.match(str(entry["id"]))]
+    return rules, [entry for entry in entries if entry not in rules]
 
 
 def of_advisory_check(code: str, message: str) -> bool:

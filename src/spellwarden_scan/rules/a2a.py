@@ -41,6 +41,7 @@ from spellwarden_scan.a2a_cardhash import CardParts, card_diff, card_parts, skil
 from spellwarden_scan.a2a_proto import PROTO_NAMES
 from spellwarden_scan.agentconfig import url_parts
 from spellwarden_scan.evidence import EVIDENCE_MAX, bounded_evidence, code_point_names, fingerprint, mask_credentials
+from spellwarden_scan.hosts import names_two_hosts
 from spellwarden_scan.identity import agent_identity, normalise_url
 from spellwarden_scan.model import CardOrigin, Finding, Location, SignatureOutcome
 from spellwarden_scan.normalise import DECODED_TAGS, decode_tags
@@ -105,7 +106,7 @@ FIXES = {
     "SW-A2A-021": "Remove the skill from the agent's card, or add its id to the skills the delegation policy allows for that agent.",
     "SW-A2A-022": "Change the card so that every way to sign in uses a kind the delegation policy accepts, or accept that kind in the policy.",
     "SW-A2A-023": "Sign the agent's card with the key the delegation policy names, or update the key's thumbprint in the policy after checking the new key.",
-    "SW-A2A-024": "Read each changed part of the card, then approve the new card if you expected the change, or remove the agent from your agents if you did not.",
+    "SW-A2A-024": "Read each changed part of the card on the agent's page and follow what it says, or remove the agent from your agents if you did not expect the change.",
 }
 SEVERITY = {"SW-A2A-001": "medium", "SW-A2A-002": "medium", "SW-A2A-003": "medium", "SW-A2A-004": "high",
             "SW-A2A-005": "high", "SW-A2A-006": "medium", "SW-A2A-007": "medium", "SW-A2A-008": "medium",
@@ -470,6 +471,22 @@ def _open_reason(root: Obj) -> str | None:
     return None if _requirements(root) or any(_requirements(skill) for skill in skills) else "no_requirement"
 
 
+def _empty_requirement(root: Obj) -> tuple[str, int | None] | None:
+    """The pointer and line of the first requirement of a card whose every requirement names no scheme, on the card and on its
+    skills; None for a card that has none, or one that names a scheme anywhere. A2A 1.0 takes an empty alternative as "no
+    sign-in needed", so such a card asks for nothing. The lists are read to their end: a cut would hide the one that names a
+    scheme. An entry in the older form in the list of 1.0 (`securityRequirements: [{"oauth": []}]`) counts as one that names a
+    scheme: SW-A2A-001 reports it."""
+    first = None
+    for _skill, pointer, line, requirement in _ways_in(root, whole=True):
+        # in the older list each member is the name of a scheme, so one beside an empty `schemes` is a scheme too
+        older = pointer.split("/")[-2] == "security"
+        if (older and requirement.keys() - {"schemes"}) or any(True for _name in _required_scopes(requirement)):
+            return None
+        first = first or (pointer, line)
+    return first
+
+
 def _a2a_007(subject: CardSubject) -> Iterator[Finding]:
     root = _root(subject)
     if root is None:
@@ -480,6 +497,10 @@ def _a2a_007(subject: CardSubject) -> Iterator[Finding]:
     reason = _open_reason(root)
     if reason is not None:
         yield _finding("SW-A2A-007", subject, "card", "securitySchemes", reason, _at("/", reason), root.line)
+    elif (empty := _empty_requirement(root)) is not None:  # since 1.48.0
+        pointer, line = empty
+        yield _finding("SW-A2A-007", subject, "card", "securitySchemes", "empty_requirement",
+                       _at(pointer, _Ours("empty requirement, which asks for no sign-in")), line)
 
 
 def _a2a_008(subject: CardSubject) -> Iterator[Finding]:
@@ -727,12 +748,14 @@ class DelegationAgent:
 class DelegationVerdict:
     """What the policy says of one agent. `delegation` is one of `DELEGATION_VALUES`; `truncated` counts the findings past the
     limit of a rule; `agents` are the ids of the policy's agents it was judged as; `caller_unknown` says that whether the policy
-    allows the call depends on which repository this is, and the scan does not know it."""
+    allows the call depends on which repository this is, and the scan does not know it. `address_unread` (1.48.0) says that a card of
+    the repository has an address that names no one host, so it was compared with no endpoint of the policy."""
     delegation: str
     findings: tuple[Finding, ...] = ()
     truncated: int = 0
     agents: tuple[str, ...] = ()
     caller_unknown: bool = False
+    address_unread: bool = False
 
 
 class _SignIn(NamedTuple):
@@ -821,20 +844,24 @@ def _may_call(agent: PolicyAgent, caller_names: frozenset[str] | None, bound: bo
 def _judge_own_card(agent: DelegationAgent, by_endpoint: Mapping[str, Sequence[PolicyAgent]],
                     accepted: frozenset[str]) -> DelegationVerdict:
     """A card of the repository: judged for each agent of the policy whose endpoint is one of the card's addresses. A card that
-    was not read is not judged: it may be the card of such an agent."""
+    was not read is not judged, nor is one with an address that names no one host: it may be the card of such an agent."""
     card = _card_of(agent)
     if card is None:
         return DelegationVerdict(_NOT_JUDGED)
     subject, root = card
     matched: dict[str, PolicyAgent] = {}
+    unread = False
     for _pointer, _where, url in _interface_urls(root, subject.document.card_format):
         address = normalise_url(url)  # None for a `host:port`; an `http://` address is no endpoint of a policy
+        unread = unread or (bool(by_endpoint) and names_two_hosts(url))
         for found in by_endpoint.get(address, ()) if address is not None else ():
             matched[found.id] = found
     if not matched:
-        return DelegationVerdict(_NOT_JUDGED if _addresses_cut(root, subject.document.card_format) else "not_governed")
+        unknown = unread or _addresses_cut(root, subject.document.card_format)
+        return DelegationVerdict(_NOT_JUDGED if unknown else "not_governed", address_unread=unread)
     findings, left_out, judged = _judge_card(subject, root, [matched[key] for key in sorted(matched)], accepted)
-    return DelegationVerdict("governed" if judged else _NOT_JUDGED, tuple(findings), left_out, tuple(sorted(matched)))
+    return DelegationVerdict("governed" if judged else _NOT_JUDGED, tuple(findings), left_out, tuple(sorted(matched)),
+                             address_unread=unread)
 
 
 def _addresses_cut(root: Obj, card_format: str) -> bool:
@@ -891,10 +918,12 @@ def _skill_finding(subject: CardSubject, root: Obj, agent: PolicyAgent, index: i
                     _between("skills[", name, "]: not among the skills the policy allows"), _line(skills, index))
 
 
-def _ways_in(root: Obj) -> Iterator[tuple[int | None, str, int | None, Obj]]:
+def _ways_in(root: Obj, *, whole: bool = False) -> Iterator[tuple[int | None, str, int | None, Obj]]:
     """`(skill index or None, pointer, line, requirement)` of each alternative of the card and of its skills, with the index it
-    has in the card: an entry that is no object is passed over and still counts."""
-    skills = enumerate(capped(root.get("skills"), "skills"))
+    has in the card: an entry that is no object is passed over and still counts. `whole` reads past the entries the rules
+    read of a list."""
+    listed = root.get("skills")
+    skills = enumerate(listed if whole and isinstance(listed, list) else capped(listed, "skills"))
     for skill, base, node in ((None, "", root), *((index, f"/skills/{index}", skill) for index, skill in skills)):
         if not isinstance(node, Obj):
             continue
@@ -904,8 +933,8 @@ def _ways_in(root: Obj) -> Iterator[tuple[int | None, str, int | None, Obj]]:
             continue
         # `AgentCardDocument.truncated` does not count the older `security` of a skill, so that one is read to its end: a cut that
         # nothing marks would pass for a card read in full.
-        whole = skill is not None and member == "security"
-        for index, requirement in enumerate(entries if whole else capped(entries, "requirements")):
+        to_the_end = whole or (skill is not None and member == "security")
+        for index, requirement in enumerate(entries if to_the_end else capped(entries, "requirements")):
             if isinstance(requirement, Obj):
                 yield skill, f"{base}/{member}/{index}", _line(entries, index), requirement
 

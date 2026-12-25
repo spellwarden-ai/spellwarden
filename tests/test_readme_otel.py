@@ -72,7 +72,7 @@ def a2a_entry() -> str:
 def test_the_section_names_the_fields_of_a_delegation_record():
     text = section()
     names = [field.name for field in fields(Record) if field.name.startswith("a2a_")] + ["agent_id", "agent_version"]
-    assert len(names) == 10
+    assert len(names) == 11  # 1.48.0 adds `a2a_balancer_span_id`
     for name in names:
         assert f"`{name}`" in text, name
     delegation = next(line for line in text.split("\n") if line.startswith("- **More fields of a `delegation` record**"))

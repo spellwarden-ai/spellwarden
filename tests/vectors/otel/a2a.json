@@ -329,5 +329,19 @@
             {"name": "kong.header_filter.plugin.opentelemetry", "kind": 1, "trace_id": "7b3b952a1dcc5f1d4a90ac4ae5dda872", "span_id": "6d165c4dec0f57a1", "parent_span_id": "6964514f60ae5d6c", "start": 1798096349299915264, "end": 1798096349299941888},
             {"name": "kong.balancer", "kind": 3, "trace_id": "7b3b952a1dcc5f1d4a90ac4ae5dda872", "span_id": "00ab05c1873200f4", "parent_span_id": "6964514f60ae5d6c", "start": 1798096349298716928, "end": 1798096349300116480, "attributes": {"net.peer.ip": "192.0.2.2", "net.peer.port": 9000.0, "try_count": 1.0, "peer.service": "sw-a2a-billing", "net.peer.name": "stub"}}],
   "expect": [{"dialect": "kong_a2a", "kind": "delegation", "counted": true, "name": "kong.a2a", "scope": "kong-internal", "side": "gateway", "a2a_method": "SendMessage", "trace_id": "7b3b952a1dcc5f1d4a90ac4ae5dda872", "span_id": "18dc30690fb35390", "parent_span_id": "02f6c63066591d7f", "a2a_task_id": "1", "a2a_protocol_version": "1.0", "a2a_route": "/a2a/billing", "$absent": ["a2a_context_id", "a2a_task_state", "a2a_message_id", "session_value", "session_source", "server_address", "server_port", "url", "a2a_request_parent_span_id", "agent_name", "agent_id", "agent_version"]}],
-  "stats": {"kept": 1, "ignored": 10, "counted": 1, "by_dialect": {"kong_a2a": 1}}}
+  "stats": {"kept": 1, "ignored": 10, "counted": 1, "by_dialect": {"kong_a2a": 1}}},
+ {"name": "a call through Kong that failed, its balancer span, and the agent's own span below that", "signal": "traces", "resource": {"service.name": "kong"}, "scope": "kong-internal",
+  "items": [{"name": "kong", "kind": 2, "trace_id": "0af7651916cd43dd8448eb211c80319c", "span_id": "a000000000000001", "parent_span_id": "c000000000000001", "attributes": {"http.route": "/a2a/billing"}},
+            {"name": "kong.access.plugin.ai-a2a-proxy", "trace_id": "0af7651916cd43dd8448eb211c80319c", "span_id": "a000000000000002", "parent_span_id": "a000000000000001"},
+            {"name": "kong.a2a", "trace_id": "0af7651916cd43dd8448eb211c80319c", "span_id": "a000000000000003", "parent_span_id": "a000000000000002", "attributes": {"kong.a2a.operation": "tasks/get", "kong.a2a.error": "task_not_found"}},
+            {"name": "kong.balancer", "kind": 3, "trace_id": "0af7651916cd43dd8448eb211c80319c", "span_id": "a000000000000004", "parent_span_id": "a000000000000001"},
+            {"name": "GetTask", "kind": 2, "trace_id": "0af7651916cd43dd8448eb211c80319c", "span_id": "b000000000000001", "parent_span_id": "a000000000000004", "attributes": {"a2a.method.name": "GetTask", "kong.a2a.error": "x"}}],
+  "expect": [{"dialect": "kong_a2a", "a2a_method": "GetTask", "error_type": "task_not_found", "status": "error", "a2a_route": "/a2a/billing", "a2a_request_parent_span_id": "c000000000000001", "a2a_balancer_span_id": "a000000000000004"},
+             {"dialect": "a2a", "side": "server", "parent_span_id": "a000000000000004", "status": "unset", "$absent": ["error_type", "a2a_balancer_span_id"]}]},
+ {"name": "a call through Kong with two balancer spans names neither, and error.type goes before Kong's error", "signal": "traces", "resource": {"service.name": "kong"}, "scope": "kong-internal",
+  "items": [{"name": "kong", "kind": 2, "span_id": "a000000000000001", "attributes": {"http.route": "/a2a/billing"}},
+            {"name": "kong.a2a", "span_id": "a000000000000003", "parent_span_id": "a000000000000001", "attributes": {"kong.a2a.operation": "tasks/get", "kong.a2a.error": "internal_error", "error.type": "timeout"}},
+            {"name": "kong.balancer", "kind": 3, "span_id": "a000000000000004", "parent_span_id": "a000000000000001"},
+            {"name": "kong.balancer", "kind": 3, "span_id": "a000000000000005", "parent_span_id": "a000000000000001"}],
+  "expect": [{"dialect": "kong_a2a", "error_type": "timeout", "status": "error", "a2a_route": "/a2a/billing", "$absent": ["a2a_balancer_span_id", "a2a_request_parent_span_id"]}]}
 ]

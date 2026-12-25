@@ -38,7 +38,7 @@ from spellwarden_cli.identities import (  # noqa: F401 -- moved to `identities.p
     _EXPORT_ATTRIBUTE, _LAUNCHER_FAMILY, _Candidate, _agent_candidates, _config_candidates, _family_of, _gitattributes_hits,
     _reader, _remote_identity, _resolver_bytes, _skill_candidates, _under, listed_sha256,
 )
-from spellwarden_cli.report import Notice, ProbeReport, Report, ReportFinding, of_advisory_check, to_json_dict
+from spellwarden_cli.report import Notice, ProbeReport, Report, ReportFinding, left_out, of_advisory_check, to_json_dict
 from spellwarden_cli.secret import Credentials
 from spellwarden_cli.settings import A2A_MAX_AGENTS, Settings, SettingsError
 
@@ -1107,16 +1107,27 @@ def _version(text: str) -> tuple[int, ...]:
     return tuple(int(part) if part.isdigit() else 0 for part in text.split("."))
 
 
+def _why(entry: dict) -> str:
+    if entry["why"] == "needs_scanner":
+        version = entry.get("version")
+        return f"{entry['id']} needs scanner {version}" if version else f"{entry['id']} needs a newer scanner"
+    return f"{entry['id']} did not compile on the server"
+
+
 def state_notices(state: ConnectedState, settings: Settings) -> list[Notice]:
-    """The notices of 6.5: rules the server left out, a pack made for newer rules, MCP rules that need `--probe`."""
+    """The notices of 6.5: rules and sections the server left out, a pack made for newer rules, MCP rules that need `--probe`.
+    What was left out changes nothing else: the service takes the status of a scan from its exit code."""
     notices = []
-    if state.skipped:
-        ids = ", ".join(entry["id"] for entry in state.skipped)
-        why = "; ".join(f"{entry['id']} needs scanner {entry.get('version', 'a newer version')}"
-                        if entry["why"] == "needs_scanner" else f"{entry['id']} did not compile on the server"
-                        for entry in state.skipped)
-        notices.append(Notice("org_rules_skipped", "", f"{len(state.skipped)} organisation rules were not applied "
-                              f"({ids}): {why}. The dashboard marks this scan incomplete."))
+    rules, sections = left_out(state.skipped)
+    if rules:
+        notices.append(Notice("org_rules_skipped", "", f"{len(rules)} organisation rules were not applied "
+                              f"({', '.join(entry['id'] for entry in rules)}): {'; '.join(map(_why, rules))}. "
+                              "This scan says nothing about them, and keeps the status of its exit code."))
+    if sections:
+        what, them = ("a section", "it") if len(sections) == 1 else (f"{len(sections)} sections", "them")
+        notices.append(Notice("org_rules_skipped", "", f"The organisation's pack has {what} this scanner did not apply: "
+                              f"{'; '.join(map(_why, sections))}. This scan says nothing about {them}, and keeps the status of "
+                              "its exit code."))
     if _version(state.document.rules_version) > _version(RULES_VERSION):
         notices.append(Notice("policy_newer_than_scanner", "", f"The pack was made for rules version "
                               f"{state.document.rules_version}, newer than this scanner's {RULES_VERSION}; it validates "

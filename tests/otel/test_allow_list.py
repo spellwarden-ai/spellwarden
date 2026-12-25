@@ -1,8 +1,8 @@
 """Invariants 1 and 2, claims E5 and E6: an allow-list, never a deny-list. 1,000 generated spans and log records of
 every dialect carry extra attributes, resource attributes and events whose values are unique sentinels; with content
 off no sentinel reaches the output, and with content on only the sentinels of the content attributes of 4.6 do, as
-content items. The spans include agent-to-agent calls, whose records take two values from a span above them: a tree of
-Kong's spans with a sentinel in everything the upper ones carry shows that nothing else of those reaches a record."""
+content items. The spans include agent-to-agent calls, whose records take three values from other spans of the request: a tree of
+Kong's spans with a sentinel in everything the others carry shows that nothing else of those reaches a record."""
 from __future__ import annotations
 
 import json
@@ -27,7 +27,7 @@ OTHER_ATTRIBUTES = ("gen_ai.tool.definitions", "gen_ai.request.temperature", "ht
                     "db.statement", "exception.stacktrace", "mcp.session.id", "jsonrpc.request.id", "prompt.id",
                     "event.sequence", "terminal.type", "gen_ai.response.id", "mcp.resource.uri", "classifier_verdict",
                     # `http.route` is read from a span above a call through Kong only, and every generated span stands alone.
-                    "a2a.tenant", "gen_ai.agent.description", "rpc.method", "rpc.system", "kong.a2a.error", "http.route",
+                    "a2a.tenant", "gen_ai.agent.description", "rpc.method", "rpc.system", "http.route",
                     "http.url", "http.client_ip", "net.peer.ip")
 DIALECT_SPANS = (
     ("claude-code", "claude_code.tool", {"tool_name": "Read"}),
@@ -129,12 +129,12 @@ def test_with_content_on_only_content_sentinels_appear_and_only_as_content():
 # Attributes that are kept when a span carries them itself: a call must not take them from a span above it either.
 KEPT_ATTRIBUTES = ("a2a.message.id", "a2a.task.id", "a2a.task.state", "a2a.protocol.version", "kong.a2a.operation", "kong.a2a.task.id",
                    "kong.a2a.task.state", "kong.a2a.context.id", "kong.a2a.protocol.version", "gen_ai.agent.id", "gen_ai.agent.version",
-                   "gen_ai.agent.name", "gen_ai.conversation.id", "session.id", "server.address", "url.full", "error.type",
+                   "gen_ai.agent.name", "gen_ai.conversation.id", "session.id", "server.address", "url.full", "error.type", "kong.a2a.error",
                    "gen_ai.request.model", "gen_ai.tool.name")
 
 
 @pytest.mark.parametrize("content", [False, True])
-def test_nothing_of_an_ancestor_reaches_a_record_but_its_route_and_parent_id(content):
+def test_nothing_of_another_span_reaches_a_record_but_a_route_and_two_ids(content):
     counter = iter(range(10**9))
     every: set[str] = set()
 
@@ -161,8 +161,9 @@ def test_nothing_of_an_ancestor_reaches_a_record_but_its_route_and_parent_id(con
         return result.to_dict(content=True)["records"]
 
     (alone,) = records([call])
-    (below,) = records([call, upper(plugin, request), upper(request, caller, **{"http.route": "/a2a/billing"})])
-    assert below == {**alone, "a2a_route": "/a2a/billing", "a2a_request_parent_span_id": caller}
+    beside = {**upper("00000000000000d1", request), "name": "kong.balancer"}
+    (below,) = records([call, upper(plugin, request), upper(request, caller, **{"http.route": "/a2a/billing"}), beside])
+    assert below == {**alone, "a2a_route": "/a2a/billing", "a2a_request_parent_span_id": caller, "a2a_balancer_span_id": "00000000000000d1"}
     assert ("content" in below) == content
     assert _found(json.dumps(below), every | {request}) == set()
 

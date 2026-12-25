@@ -237,6 +237,22 @@ def test_normalise_url_refuses_what_the_splitter_refuses():
     assert normalise_url("https:///mcp") is None and normalise_url("https://x.example.com:65536/") is None
 
 
+@pytest.mark.parametrize("url", ["https://a.example\\@b.example/x", "https:\\\\a.example/x", "https:/a.example\\@b.example/x", "https://a.example\\b/x",
+                                 "https://a.example\\", " https://a.example\\@b.example/x "])
+def test_an_address_with_a_backslash_before_its_path_names_no_one_host_and_has_no_identity(url):
+    """Some URL readers end the host at the backslash and others do not. An identity would be that of one of the two hosts."""
+    assert normalise_url(url) is None and server_identity(url) is None and agent_identity(url) is None
+    assert request_link_url(url) == ""
+
+
+def test_a_backslash_after_the_host_is_a_character_of_the_path_or_the_query():
+    import hashlib
+
+    for url in ("https://a.example/b\\c", "https://a.example/\\b"):
+        assert normalise_url(url) == url and server_identity(url) == hashlib.sha256(url.encode()).hexdigest(), url
+    assert server_identity("https://a.example/x?y=\\z") == hashlib.sha256(b"https://a.example/x?y=%5Cz").hexdigest()
+
+
 def test_the_card_address_vectors():
     """`resolved` rows are an agent's address and the address its card is read at. `spellings` rows are an address a policy names,
     another way of writing one, and whether both are the same agent: a spelling may lose the match, never gain one."""
@@ -279,7 +295,10 @@ AGENTS_BY_ADDRESS = {
     f"{_AGENTS}/agents/b%69lling": [f"{_AGENTS}/agents/b%69lling"],
     "http://agents.example.com/.well-known/agent-card.json": ["http://agents.example.com/", "http://agents.example.com:80/"],
     "https://[2001:db8::1]/.well-known/agent-card.json": ["https://[2001:db8::1]/"],
-    None: ["https://${AGENT_HOST}/", f"{_AGENTS}:99999/"],
+    f"{_AGENTS}/agents\\billing": [f"{_AGENTS}/agents\\billing"],
+    None: ["https://${AGENT_HOST}/", f"{_AGENTS}:99999/", f"{_AGENTS}\\@b.example/", f"{_AGENTS}\\b/card.json",
+           "https:/a.example\\@agents.example.com/card.json", "https:/\t/a.example\\@agents.example.com/card.json",
+           "ht\ntps://agents.example.com\\b/card.json", "\x01https://a.example\\@agents.example.com/"],
 }
 
 

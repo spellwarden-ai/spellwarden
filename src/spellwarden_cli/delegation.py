@@ -229,6 +229,10 @@ def judge(reports: Sequence[AgentReport], policy: DelegationPolicy, identity: st
             notices.append(Notice("a2a_caller_unknown", report.item, f"Could not check the call to {reduced(report.url)}: "
                                   "whether the policy allows it depends on the repository, and this run does not know the "
                                   "repository. Run in CI, where the repository is known, to check this call."))
+        if verdict.address_unread:
+            notices.append(Notice("a2a_card_not_checked", report.item, "an address of this agent card has a backslash before its "
+                                  "path. URL readers disagree about the host of such an address, so it was not compared with the "
+                                  "delegation policy. Write the address with slashes only."))
     if identity is not None:
         notices.extend(_cards_missing(reports, verdicts, policy, identity))
     return judged, findings

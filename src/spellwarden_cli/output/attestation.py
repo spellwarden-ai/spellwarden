@@ -143,8 +143,10 @@ def _error_class(code: str) -> str:
     return "run" if code.startswith(RUN_ERRORS) else "customer"
 
 
-def _notice_class(code: str) -> str:
-    return "remote" if code in REMOTE_NOTICES else "output" if code in OUTPUT_NOTICES else "content"
+def _notice_class(notice: Notice) -> str:
+    if notice.path.startswith("a2a-card:"):  # 1.48.0: a card of the repository is no remote party's
+        return "output" if notice.code in OUTPUT_NOTICES else "content"
+    return "remote" if notice.code in REMOTE_NOTICES else "output" if notice.code in OUTPUT_NOTICES else "content"
 
 
 def _rows(tally: _Tally) -> list[tuple[str, str, int]]:
@@ -182,7 +184,7 @@ def facts_of(report: Report, data: AttestationInput, *, scanned_at: str) -> Scan
         for item in items:
             about_all = not notice.path and notice.code in REMOTE_NOTICES | OUTPUT_NOTICES
             if about_all or (notice.path and item.holds(notice.path)):
-                item.notices.append((notice.code, _notice_class(notice.code)))
+                item.notices.append((notice.code, _notice_class(notice)))
     return ScanFacts(
         scanner_version=report.scanner_version, rules_version=report.rules_version, signer="ci", scanned_at=scanned_at,
         run=data.run, settings=data.settings, exit_code=report.exit_code(), items=[_item_facts(item) for item in items],

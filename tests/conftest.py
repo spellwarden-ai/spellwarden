@@ -823,3 +823,33 @@ def as_of_1_47_0(path: str, text: str) -> str:
                 assert text.count(old) == 1
                 text = text.replace(old, new)
     return text
+
+
+# Engine 1.48.0. In `report.py`: `left_out`, which the notices and the text report ask what the server left out for this scanner.
+ENGINE_1_48_0_CHANGES = {
+    "src/spellwarden_cli/report.py": (
+        ("from spellwarden_scan.model import LintNote, Location\n",
+         "from spellwarden_scan.model import LintNote, Location\nfrom spellwarden_scan.orgrules import ORG_RULE_ID_RE\n"),
+        ("def of_advisory_check(",
+         'def left_out(skipped: Iterable[dict]) -> tuple[list[dict], list[dict]]:\n'
+         '    """What the server left out for this scanner: organisation rules, then sections of the pack (`delegation`, or one that a\n'
+         '    later scanner knows), whose name has not the form of a rule id."""\n'
+         '    entries = list(skipped)\n'
+         '    rules = [entry for entry in entries if ORG_RULE_ID_RE.match(str(entry["id"]))]\n'
+         '    return rules, [entry for entry in entries if entry not in rules]\n'
+         '\n'
+         '\n'
+         "def of_advisory_check("),
+    ),
+}
+
+
+def as_of_1_48_0(path: str, text: str) -> str:
+    """The v1.37.0 text of `path` with the 1.39.0 to 1.48.0 changes applied (`rules/skill.py`, `scan.py`, `report.py`)."""
+    text = as_of_1_47_0(path, text)
+    for suffix, changes in ENGINE_1_48_0_CHANGES.items():
+        if path.endswith(suffix):
+            for old, new in changes:
+                assert text.count(old) == 1
+                text = text.replace(old, new)
+    return text

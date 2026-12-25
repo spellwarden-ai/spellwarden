@@ -1,6 +1,7 @@
 {
  "records": [
   {
+   "a2a_balancer_span_id": "1cff836058cdccce",
    "a2a_method": "SendMessage",
    "a2a_protocol_version": "1.0",
    "a2a_route": "/a2a/billing",
