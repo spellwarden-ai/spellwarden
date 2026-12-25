@@ -71,10 +71,6 @@ _PY_WHOLE = frozenset({"os.system", "os.popen", "subprocess.getoutput", "subproc
                        "asyncio.create_subprocess_shell"})
 _PY_LISTED = frozenset({"subprocess.run", "subprocess.Popen", "subprocess.call", "subprocess.check_call", "subprocess.check_output"})
 _PY_CODE = frozenset({"exec", "eval", "builtins.exec", "builtins.eval", "__builtins__.exec", "__builtins__.eval"})
-# what a known decoder or runner is a member of
-_JS_MODULES = frozenset({"Buffer", "String", "Uint8Array", "zlib", "vm", "child_process", "window", "globalThis", "global", "self"})
-_PY_MODULES = frozenset({"base64", "binascii", "codecs", "zlib", "gzip", "bz2", "lzma", "marshal", "pickle", "subprocess", "os",
-                         "asyncio", "builtins", "__builtins__", "types", "bytes", "bytearray"})
 _PROGRAM = r"(?:[\w./\\:-]*[/\\])?(?:node|nodejs|bun|deno|python[0-9.]*|py|pypy3?|(?:ba|z|da|k)?sh|perl|ruby|php|pwsh|powershell|cmd)(?:\.exe)?"
 _INTERPRETER = re.compile(rf"{_PROGRAM}\Z", re.IGNORECASE)
 _FLAG = re.compile(r"(?:-\w*[ce]|-p|-pe|--eval|--print|-Command|-EncodedCommand|/c|eval)\Z", re.IGNORECASE)
@@ -434,9 +430,8 @@ class _Reading:
         if found is None:
             callee = self._callee(call)
             kind = self.tree.kind(callee) if callee >= 0 else ""
-            if kind in _FUNCTIONS or self._library(self._name(call)):
-                # `cp.exec(text)` is Node's, whatever method of that name a class of the file has
-                found = [callee] if kind in _FUNCTIONS else []
+            if kind in _FUNCTIONS:
+                found = [callee]
             elif kind in _NAMES:
                 found = self.functions.get(self._key(callee), [])
             elif kind in _DOTTED:  # a name several objects use says nothing about which one is called
@@ -448,10 +443,22 @@ class _Reading:
         return found
 
     def _library(self, name: str) -> bool:
-        """A name that an import, `require` or the language itself gives a meaning this reading knows."""
-        parts = name.split(".")
-        return len(parts) > 1 and (parts[0] in (_PY_MODULES if self.python else _JS_MODULES)
-                                   or (parts[0] not in _SELVES and self._decoder(parts)))
+        """A decoder or a runner by its full name: `cp.exec(text)` is Node's, whatever method of that name a class of the file has.
+        Such a call is followed both ways, into the function of the file and as the library's."""
+        holder, last = _split(name)
+        if last in _PASSED_ON and holder:  # `eval.call(null, text)`
+            name = holder
+            holder, last = _split(name)
+        elif not holder:
+            return False
+        if holder in _SELVES:
+            return False
+        if self._decoder(name.split(".")):
+            return True
+        if self.python:
+            return name in _PY_CODE or name in _PY_WHOLE or name in _PY_LISTED
+        return (last == "from" and holder == "Buffer") or self._runner(holder, last) or (
+            holder == "child_process" and last in _JS_WHOLE | _JS_LISTED)
 
     def _parameters(self, function: int) -> list[list[Name]]:
         rows = self._rows.get(function)
@@ -764,12 +771,13 @@ class _Reading:
             yield listed, state
             return
         reached = self._reached(call)
-        if not reached:
-            name = self._name(call)
+        name = self._name(call)
+        if not reached or self._library(name):
             if name.rpartition(".")[2] in _MEASURES or name.startswith("WebAssembly."):
                 return
             yield (call,), state
             yield listed, self._formatted(call, state) if name.endswith(".format") else state
+        if not reached:
             return
         keyword = tree.text(tree.child(argument, "name"), 200) if tree.kind(argument) == "keyword_argument" else None
         method = tree.kind(self._callee(call)) in _DOTTED
@@ -993,8 +1001,8 @@ class _Reading:
         """The call runs a decoded value as code, as a command, or by an interpreter."""
         tree = self.tree
         name, arguments = self._name(call), self._arguments(call)
-        if self._reached(call) and name not in ("eval", "exec"):  # one the file defines may be there for show
-            return False
+        if self._reached(call) and name not in ("eval", "exec", "Function") and not self._library(name):
+            return False  # a function of the file, read as what it is; an `eval` the file defines may be there for show
         holder, _, last = name.rpartition(".")
         if last in _PASSED_ON and holder:  # `eval.call(null, text)`
             holder, _, last = holder.rpartition(".")

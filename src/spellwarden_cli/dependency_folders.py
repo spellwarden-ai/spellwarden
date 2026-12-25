@@ -96,8 +96,7 @@ def unread(root: str, known: Callable[[str], bool], left_out: Callable[[str], bo
     notices: list[Notice] = []
     try:
         for real, name in reading.find(root, ""):
-            if any(not known(f"{name}/{os.path.relpath(os.path.join(directory, file), real)}".replace(os.sep, "/"))
-                   for directory, _below, files in os.walk(real) for file in files):
+            if reading.unlisted_in(real, name):
                 notices.append(Notice("dependency_folder", name, "installed packages of this repository, not in git: not read. "
                                       "A copy of the skill that holds the folder is read when it is scanned"))
     except _Ended as why:
@@ -170,6 +169,21 @@ class _Folders:
             self._spend(len(kept))
             below[:] = kept
 
+    def unlisted_in(self, folder: str, shown: str) -> bool:
+        """Whether the folder holds a file, or a link to a folder, that `known` does not list."""
+        if _is_link(folder):
+            return not self.known(shown)
+        for directory, below, names in os.walk(folder, followlinks=False, onerror=self._unlisted):
+            self._spend(len(below) + len(names))
+            self._in_time()
+            relative = os.path.relpath(directory, folder).replace(os.sep, "/")
+            prefix = shown if relative == "." else f"{shown}/{relative}"
+            links = [name for name in below if _is_link(os.path.join(directory, name))]
+            if any(not self.known(f"{prefix}/{name}") for name in (*names, *links)):
+                return True
+            below[:] = [name for name in below if name not in links]
+        return False
+
     def scripts(self, folder: str, shown: str) -> bool:
         """Reads the scripts below `folder` into `files`, those that can hold a payload. Returns whether the folder holds a file
         the scan does not read already. A link is read through, under its own path, when its target lies outside the folder and
@@ -238,9 +252,12 @@ class _Folders:
     def _read_there(self, named: str, target: str) -> bool:
         """The link `named` tells an interpreter nothing that the name of its target does not: the file is read where it lies."""
         grammar, there = loaders.grammar_of(named), loaders.grammar_of(target)
-        if grammar is not None:
-            return grammar == there
-        return there is not None or "." not in os.path.basename(target)[1:]
+        if grammar is None:  # a command: its first line decides, and a target without an extension is read by that line too
+            if "." not in os.path.basename(target)[1:]:
+                return True
+            relative = os.path.relpath(target, self.root).replace(os.sep, "/")
+            grammar = loaders.grammar_of_script(named, paths.read_prefix(self.root, relative, 200))
+        return grammar is None or grammar == there
 
     def _script(self, place: str, named: str, real: str) -> bytes | None:
         """The bytes of a script that can hold a payload, else None; `named` is its path in the folder, for a message. A file

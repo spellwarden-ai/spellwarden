@@ -203,11 +203,18 @@ DISGUISED_JAVASCRIPT = (
     "class X{static from(a){}} eval(Buffer.from('{B}','base64').toString())",
     "class X{inflate(a){}} const s=pako.inflate('{B}');eval(s)",
     "function eval(a){} eval(atob('{B}'))",
+    "class X{call(a){}} eval.call(null,atob('{B}'))",
+    "class X{apply(a){}} const cp=require('child_process');cp.exec.apply(null,[atob('{B}')])",
+    "class X{_compile(a){}} m._compile(atob('{B}'),'x')",
+    "function Function(a){} new Function(atob('{B}'))()",
+    "globalThis.run=x=>eval(x);globalThis.run(atob('{B}'))",
+    "const o={unzip(a){eval(atob(a))}};o.unzip('{B}')",
     "eval(atob('" + "A" * 5000 + "{B}'))",
 )
 DISGUISED_PYTHON = (
     "import base64\nexec(base64.b32decode('" + C32 + "'))",
     "import subprocess,base64\nclass A:\n  def run(self,x): pass\nsubprocess.run(base64.b64decode('{B}'),shell=True)",
+    "import os,base64\nos.go=lambda x: exec(x)\nos.go(base64.b64decode('{B}'))",
     "from base64 import b64decode\nif 0:\n  def b64decode(x): pass\nexec(b64decode('{B}'))",
 )
 _DECODED = 'C=$(echo {B} | base64 -d)\n'
