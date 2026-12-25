@@ -40,8 +40,10 @@ from spellwarden_scan.a2a import (
 from spellwarden_scan.a2a_cardhash import CardParts, card_diff, card_parts, skill_ids
 from spellwarden_scan.a2a_proto import PROTO_NAMES
 from spellwarden_scan.agentconfig import url_parts
-from spellwarden_scan.evidence import EVIDENCE_MAX, bounded_evidence, code_point_names, fingerprint, mask_credentials
-from spellwarden_scan.hosts import names_two_hosts
+from spellwarden_scan.evidence import (
+    EVIDENCE_MAX, bounded_evidence, code_point_names, fingerprint, mask_credentials, two_host_address,
+)
+from spellwarden_scan.hosts import as_parsed, names_two_hosts
 from spellwarden_scan.identity import agent_identity, normalise_url
 from spellwarden_scan.model import CardOrigin, Finding, Location, SignatureOutcome
 from spellwarden_scan.normalise import DECODED_TAGS, decode_tags
@@ -288,6 +290,33 @@ def is_loopback_host(host: str) -> bool:
     return address.is_loopback
 
 
+def _loopback(url: object) -> bool:
+    """`url` is on a loopback host. One that names two hosts is not (1.49.0): for some clients it is the other host."""
+    parts = url_parts(url)
+    return parts is not None and is_loopback_host(parts.host) and not names_two_hosts(str(url))
+
+
+def _plain_http(url: object) -> bool:
+    """`url` is plain `http://` to a host that is not loopback, or since 1.49.0 to two hosts, whichever they are."""
+    if isinstance(url, str) and names_two_hosts(url):
+        return as_parsed(url.strip()).lower().startswith("http:")
+    parts = url_parts(url)
+    return parts is not None and parts.scheme == "http" and not is_loopback_host(parts.host)
+
+
+def _shown(url: str) -> str:
+    """`url` as evidence shows it."""
+    return two_host_address(url) if names_two_hosts(url) else redacted_url(url)
+
+
+def _host_shown(url: str | None) -> str:
+    """The host of `url` as evidence names it, or the whole address when it names two (1.49.0)."""
+    if url and names_two_hosts(url):
+        return two_host_address(url)
+    parts = url_parts(url)
+    return parts.host if parts is not None else "?"
+
+
 # --- SW-A2A-018, 001, 002, 003 ---------------------------------------------------------------------------------------
 
 def _a2a_018(subject: CardSubject) -> Iterator[Finding]:
@@ -368,14 +397,11 @@ def _a2a_004(subject: CardSubject) -> Iterator[Finding]:
     interface_pointers = set()
     for pointer, line, url in _interface_urls(root, subject.document.card_format):
         interface_pointers.add(pointer)
-        parts = url_parts(url)
-        if parts is None:  # a GRPC `host:port` cannot be judged statically; the validator reports a malformed URL
-            continue
-        reason = ("http" if parts.scheme == "http" and not is_loopback_host(parts.host)
-                  else "scheme" if parts.scheme not in ("http", "https", "grpcs") else None)
+        parts = url_parts(url)  # None: a GRPC `host:port` cannot be judged statically; the validator reports a malformed URL
+        reason = ("http" if _plain_http(url)
+                  else "scheme" if parts is not None and parts.scheme not in ("http", "https", "grpcs") else None)
         if reason is not None:
-            yield _finding("SW-A2A-004", subject, owner_identity(root, pointer), "url", reason,
-                           _at(pointer, redacted_url(url)), line)
+            yield _finding("SW-A2A-004", subject, owner_identity(root, pointer), "url", reason, _at(pointer, _shown(url)), line)
     for _name, kind, body, base, _where in _schemes(root):
         owner = owner_identity(root, base)
         urls = [(f"{base}/{key}", key, body.get(key), body.lines.get(key)) for key in ("oauth2MetadataUrl", "openIdConnectUrl")]
@@ -383,14 +409,12 @@ def _a2a_004(subject: CardSubject) -> Iterator[Finding]:
             for _flow, entry, flow_pointer in _flows(body, base):
                 urls += [(f"{flow_pointer}/{key}", key, entry.get(key), entry.lines.get(key)) for key in _AUTH_URLS]
         for pointer, key, url, line in urls:
-            parts = url_parts(url)
-            if parts is not None and parts.scheme == "http" and not is_loopback_host(parts.host):
-                yield _finding("SW-A2A-004", subject, owner, key, "http", _at(pointer, redacted_url(url)), line)
+            if _plain_http(url):
+                yield _finding("SW-A2A-004", subject, owner, key, "http", _at(pointer, _shown(url)), line)
     for outcome in subject.signatures:
-        parts = url_parts(outcome.jku)
-        if parts is not None and parts.scheme == "http" and not is_loopback_host(parts.host):
+        if _plain_http(outcome.jku):
             yield _finding("SW-A2A-004", subject, _signature_owner(root, outcome), "jku", "http",
-                           _at(f"/signatures/{outcome.index}", f"jku {redacted_url(outcome.jku or '')}"), _signature_line(root, outcome))
+                           _at(f"/signatures/{outcome.index}", f"jku {_shown(outcome.jku or '')}"), _signature_line(root, outcome))
 
 
 def _entry_subject(url: str, location_path: str) -> CardSubject:
@@ -491,8 +515,8 @@ def _a2a_007(subject: CardSubject) -> Iterator[Finding]:
     root = _root(subject)
     if root is None:
         return
-    urls = [url_parts(url) for _pointer, _where, url in _interface_urls(root, subject.document.card_format)]
-    if urls and all(parts is not None and is_loopback_host(parts.host) for parts in urls):
+    urls = [url for _pointer, _where, url in _interface_urls(root, subject.document.card_format)]
+    if urls and all(_loopback(url) for url in urls):
         return  # a local development card (P15)
     reason = _open_reason(root)
     if reason is not None:
@@ -597,16 +621,14 @@ def _a2a_012(subject: CardSubject) -> Iterator[Finding]:
 
 
 def _card_hosts(subject: CardSubject, root: Obj) -> list[str]:
-    """The hosts a `jku` may sit on: the host the card was fetched from (remote), else the host of every interface URL."""
+    """The hosts a `jku` may sit on: the host the card was fetched from (remote), else the host of every interface URL.
+    An address that names two hosts gives none (1.49.0)."""
     if subject.origin.source == "remote":
-        parts = url_parts(subject.origin.final_url or subject.origin.requested_url)
-        return [parts.host] if parts is not None else []
-    hosts = []
-    for _pointer, _where, url in _interface_urls(root, subject.document.card_format):
-        parts = url_parts(url)
-        if parts is not None:
-            hosts.append(parts.host)
-    return hosts
+        urls = [subject.origin.final_url or subject.origin.requested_url]
+    else:
+        urls = [url for _pointer, _where, url in _interface_urls(root, subject.document.card_format)]
+    found = [url_parts(url) for url in urls if url and not names_two_hosts(url)]
+    return [parts.host for parts in found if parts is not None]
 
 
 def _a2a_013(subject: CardSubject) -> Iterator[Finding]:
@@ -620,16 +642,16 @@ def _a2a_013(subject: CardSubject) -> Iterator[Finding]:
             yield _finding("SW-A2A-013", subject, owner, "signature", "embedded_key",
                            _at(f"/signatures/{outcome.index}", "key carried in the signature header; self-asserted"), line)
         parts = url_parts(outcome.jku) if outcome.jku else None
-        if parts is not None and not any(parts.host == host or parts.host.endswith("." + host) for host in hosts):
+        two = bool(outcome.jku) and names_two_hosts(outcome.jku)  # 1.49.0: on another host for some clients, whichever hosts they are
+        if two or parts is not None and not any(parts.host == host or parts.host.endswith("." + host) for host in hosts):
             yield _finding("SW-A2A-013", subject, owner, "jku", "off_host",
-                           _at(f"/signatures/{outcome.index}", f"key set on another host: {parts.host}"), line)
+                           _at(f"/signatures/{outcome.index}", f"key set on another host: {_host_shown(outcome.jku)}"), line)
 
 
 def _a2a_016(subject: CardSubject) -> Iterator[Finding]:
     root, origin = _root(subject), subject.origin
     if root is not None and origin.cross_origin_redirect:
-        requested, final = url_parts(origin.requested_url), url_parts(origin.final_url)
-        shown = f"{requested.host if requested else '?'} to {final.host if final else '?'}"
+        shown = f"{_host_shown(origin.requested_url)} to {_host_shown(origin.final_url)}"
         yield _finding("SW-A2A-016", subject, "card", "redirect", "cross_origin", _at("/", f"redirected {shown}"), root.line)
 
 

@@ -24,7 +24,8 @@ _PREFIX = {"skill": "skill", "plugin": "plugin", "marketplace": "marketplace", "
 
 def _agent_ref(item: str) -> str:
     if item.startswith("a2a-agent:"):
-        return "agent:a2a-agent:" + (cdx.reduce_url(item[len("a2a-agent:"):]) or "")
+        address = item[len("a2a-agent:"):]  # without a user name and a query; one that names no one host has no other form
+        return "agent:a2a-agent:" + (cdx.reduce_url(address) or address)
     return "agent:" + item
 
 
@@ -90,8 +91,9 @@ def _server(report: Report, item, ref: str, probes: dict) -> dict:
 
 def _agent(agent, ref: str) -> dict:
     remote = agent.item.startswith("a2a-agent:")
-    url = cdx.reduce_url(agent.item[len("a2a-agent:"):]) if remote else None
-    name = (url or "") if remote else agent.item[len("a2a-card:"):]
+    listed = agent.item[len("a2a-agent:" if remote else "a2a-card:"):]
+    url = cdx.reduce_url(listed) if remote else None
+    name = url or listed
     result = agent.result
     properties = [cdx.prop("kind", "a2a-agent"), cdx.prop("source", agent.source), cdx.prop("status", agent.status)]
     if result is not None:

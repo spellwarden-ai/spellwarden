@@ -135,8 +135,8 @@ class _Probe:
 
     def _get(self, url: str, *, stream: bool = False):
         """One GET; None when there is no answer. The server may have written `url` (its `resource_metadata`, an authorisation
-        server): one that is too long, names two hosts or does not parse gives no answer either, and the rest of the probe stands (1.47.0).
-        What a server names must not decide whether what it said is judged."""
+        server): one that `net.address_problem` refuses or that does not parse gives no answer either, and the rest of the probe
+        stands (1.47.0). What a server names must not decide whether what it said is judged."""
         if net.address_problem(url) is not None:
             return None
         if self.requests >= MAX_REQUESTS:

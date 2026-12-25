@@ -682,6 +682,23 @@
  {
   "command": "npx",
   "args": [
+   "--registry=https://a.example\\@r.example/",
+   "pkg@1.0.0"
+  ],
+  "reason": "unresolved"
+ },
+ {
+  "command": "npx",
+  "args": [
+   "--registry",
+   "https:\\\\r.example/",
+   "pkg@1.0.0"
+  ],
+  "reason": "unresolved"
+ },
+ {
+  "command": "npx",
+  "args": [
    "--registry",
    "./local-registry",
    "pkg@1.0.0"

@@ -6,6 +6,7 @@ import re
 import unicodedata
 from collections.abc import Callable, Sequence
 
+from spellwarden_scan.hosts import as_parsed
 from spellwarden_scan.text import utf8
 from spellwarden_scan.rules.patterns import (
     ASSIGNED_SECRET, ASSIGNED_VALUE, ASSIGNED_VALUE_CLOSED, CREDENTIAL_PATTERNS, PLACEHOLDER_VALUE, name_tokens, secret_named,
@@ -587,6 +588,26 @@ def redacted_address(text: str, *, location: bool = False) -> str:
     if "@" in rest:
         rest = rest.rpartition("@")[2]
     return (mask_location if location else mask_credentials)(head + rest)
+
+
+_ADDRESS = re.compile(r"((?:[A-Za-z][A-Za-z0-9+.-]*:)?[/\\]*)([^/?#]*)([^?#]*)")
+
+
+def two_host_address(url: str) -> str:
+    """An address that names two hosts (`hosts.names_two_hosts`) as a report writes it (1.49.0): as it stands, so with both of
+    them and its backslash, because one alone would say which reader is right. The scheme and the hosts are in lower case. Left
+    out or `***` is what either reader takes for a user name or a password; the query and the fragment are removed and the path is
+    masked as in `redacted_url`. Idempotent."""
+    start, authority, path = _ADDRESS.match(as_parsed(url.strip())).groups()
+    first, slash, rest = authority.partition("\\")
+    first = first.rpartition("@")[2]
+    between, at, second = rest.rpartition("@")
+    if at:  # for a reader that goes on past the backslash everything before this `@` is a user name and a password
+        host = re.match(r"\[[^\]]*\]|[^:]*", first).group()
+        first = host if host == first else f"{host}:***"
+        between = "***" if between else ""
+    path = "/".join(mask_credentials(segment) for segment in path.split("/"))
+    return f"{start}{first}{slash}{between}{at}{second}".lower() + path
 
 
 def redacted_url(url: str, *, keep_empty_authority: bool = False, location: bool = False) -> str:

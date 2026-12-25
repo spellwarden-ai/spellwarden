@@ -28,8 +28,9 @@ whole-phase budget, the workers, and the bounds on what an answer may put in a r
   connections and not the judging: a server whose answers were there in time is judged after them. `--time-limit` stops no
   connection of the phase.
 - A probe refused by the SSRF rules (`private_address`, `not_https`) records the refusal code only, and so does a server whose
-  configured address is too long to be parsed (`address_too_long`, 1.47.0) or names two hosts (`address_names_two_hosts`,
-  1.48.0): it is `refused` and no request is made for it.
+  configured address is too long to be parsed (`address_too_long`, 1.47.0), names two hosts (`address_names_two_hosts`, 1.48.0),
+  has a host name read in two ways (`host_read_two_ways`, 1.49.0) or cannot be read (`address_unreadable`, 1.49.0), or whose type
+  is none the probe knows (`unknown_type`, 1.49.0): it is `refused` and no request is made for it.
 - Every string an answer puts in a result is cut to 1000 characters (the server's instructions to 16,000 and a resource
   address to 2,048), every list to 200 items, every mapping to 200 keys and 8 levels before the engine evaluates it; the output
   modules escape what they print (spec 6.13).
@@ -47,14 +48,14 @@ from typing import Any, ClassVar, Protocol
 from urllib.parse import urlsplit
 
 from spellwarden_scan import Deadline, Location, OrgRuleBudget, ProbeResult, RuleSet, evaluate_probe, toolhash
-from spellwarden_scan.hosts import as_parsed, names_two_hosts
+from spellwarden_scan.hosts import as_parsed
 from spellwarden_scan.schema_texts import shown_name
 from spellwarden_scan.version import __version__
 
 from spellwarden_cli import escape
 from spellwarden_cli import probe as prober
 from spellwarden_cli.discover import Discovery
-from spellwarden_cli.net import FetchError, Fetcher, address_too_long, url_head
+from spellwarden_cli.net import ADVICE, TOO_LONG, TWO_HOSTS, TWO_NAMES, FetchError, Fetcher, address_problem
 from spellwarden_cli.report import Notice, ProbeReport, ReportFinding
 
 MAX_WORKERS = 4
@@ -69,10 +70,15 @@ BUDGET_SECONDS = 120.0
 JUDGE_SECONDS = 30.0  # for judging what one server sent, on the phase's clock
 JUDGE_LEAST_SECONDS = 2.0  # what a server has of them however little `--time-limit` leaves; ordinary ones take milliseconds
 REFUSALS = ("private_address", "not_https")
-ADDRESS_TOO_LONG = "address_too_long"  # the refusal of a server whose address `net.address_too_long` stops
-ADDRESS_NAMES_TWO_HOSTS = "address_names_two_hosts"  # and of one whose address `hosts.names_two_hosts` stops
-SLASHES_ONLY = ("The address has a backslash before its path, and URL readers disagree about the host of such an address. Write "
-                "the address with slashes only.")
+# The refusal of a server for its address or its type, before any request (`refusal_of`), and what its notice says to do
+ADDRESS_REFUSALS = {TOO_LONG: "address_too_long", TWO_HOSTS: "address_names_two_hosts", TWO_NAMES: "host_read_two_ways"}
+ADDRESS_UNREADABLE = "address_unreadable"  # 1.49.0: `urlsplit` cannot read it, or its port is none
+UNKNOWN_TYPE = "unknown_type"  # 1.49.0
+REFUSAL_ADVICE = {
+    **{code: ADVICE[problem] for problem, code in ADDRESS_REFUSALS.items() if problem in ADVICE},
+    ADDRESS_UNREADABLE: "The address cannot be read as an https URL. Check its host and its port.",
+    UNKNOWN_TYPE: "The type of the server is none the probe knows. Write http or sse.",
+}
 MAX_TEXT = prober.MAX_DESCRIPTION
 MAX_ITEMS = prober.MAX_TOOLS
 MAX_KEYS = 200
@@ -86,35 +92,48 @@ class ProbeTarget:
     path: str      # the configuration file
     line: int      # the server entry's line
     url: str
+    transport: str = "http"  # as declared: `http`, `sse` or `unknown`
+
+
+def is_https(url: str) -> bool:
+    """Whether the scheme of a configured address is `https`, as URL parsers read it (`hosts.as_parsed`), also when the rest of
+    the address does not parse."""
+    return as_parsed(url).lower().startswith("https:")
+
+
+def refusal_of(target: ProbeTarget) -> str | None:
+    """Why no request is made for a server, by its entry alone; None when it is probed."""
+    if target.transport not in ("http", "sse"):
+        return UNKNOWN_TYPE
+    if (problem := address_problem(target.url)) is not None:
+        return ADDRESS_REFUSALS[problem]
+    try:
+        urlsplit(target.url).port  # noqa: B018 - raises ValueError for a port that is not a number in range
+    except ValueError:
+        return ADDRESS_UNREADABLE
+    return None
 
 
 def probe_targets(found: Discovery) -> tuple[list[ProbeTarget], list[ProbeReport]]:
-    """The servers to probe, sorted by item, and the `unresolved` skips. An `https` server whose address is too long to be parsed
-    or names two hosts is one of the first: its task refuses it (`_probe_one`), so it is reported with that reason and not left
-    out, also when `urlsplit` would raise for it."""
+    """The servers to probe, sorted by item, and the `unresolved` skips. Every `https` server is one or the other. One that cannot
+    be asked (`refusal_of`) is one of the first: its task refuses it (`_probe_one`), so it is reported with that reason. A server
+    that is started by a command is none, whatever `url` its entry holds."""
     targets: list[ProbeTarget] = []
     skipped: list[ProbeReport] = []
     for document in (*found.documents, *found.code_documents):  # 1.31.0 (spec 6.5): servers declared in framework code too
         if document.error not in (None, "truncated"):
             continue
         for server in document.servers:
-            if server.transport not in ("http", "sse") or not server.url:
+            if server.transport not in ("http", "sse", "unknown") or not server.url:
+                continue
+            if server.transport == "unknown" and not is_https(server.url):
                 continue
             item = f"{document.path}#{server.name}"
             if "${" in server.url:
                 skipped.append(ProbeReport(item, "skipped", "unresolved", None))
                 continue
-            try:
-                if address_too_long(server.url):
-                    scheme = url_head(server.url)[0]
-                elif names_two_hosts(server.url):
-                    scheme = as_parsed(server.url).partition(":")[0].lower()
-                else:
-                    scheme = urlsplit(server.url).scheme.lower()
-            except ValueError:
-                continue
-            if scheme == "https":
-                targets.append(ProbeTarget(item, document.path, server.line, server.url))
+            if is_https(server.url):
+                targets.append(ProbeTarget(item, document.path, server.line, server.url, server.transport))
     targets.sort(key=lambda target: target.item)
     skipped.sort(key=lambda report: report.item)
     return targets, skipped
@@ -233,10 +252,8 @@ def _probe_one(target: ProbeTarget, rules: RuleSet, budget: _Budget, fetcher_fac
                ) -> tuple[ProbeReport, list[ReportFinding], str | None]:
     if budget.spent:
         return ProbeReport(target.item, "skipped", "budget", None), [], None
-    if address_too_long(target.url):
-        return ProbeReport(target.item, "skipped", "refused", None), [], ADDRESS_TOO_LONG
-    if names_two_hosts(target.url):
-        return ProbeReport(target.item, "skipped", "refused", None), [], ADDRESS_NAMES_TWO_HOSTS
+    if (refusal := refusal_of(target)) is not None:
+        return ProbeReport(target.item, "skipped", "refused", None), [], refusal
     paging = threading.Event()
     fetcher, refused = gated_fetcher(fetcher_factory, budget, paging)
     result = prober.probe(fetcher, target.url, release=__version__, now_iso=now_iso, clock=budget.clock, paging=paging)
@@ -456,8 +473,8 @@ def run_combined(targets: Sequence[ProbeTarget], rules: RuleSet, *, agent_tasks:
         for report in reports:
             if report.status == "skipped":
                 reason = f"{report.skip_reason}: {refusals[report.item]}" if report.item in refusals else report.skip_reason
-                advice = f". {SLASHES_ONLY}" if refusals.get(report.item) == ADDRESS_NAMES_TWO_HOSTS else ""
-                notices.append(Notice("probe_skipped", report.item, f"not probed ({reason}){advice}"))
+                advice = REFUSAL_ADVICE.get(refusals.get(report.item, ""))
+                notices.append(Notice("probe_skipped", report.item, f"not probed ({reason}){f'. {advice}' if advice else ''}"))
             notices.extend(unread_notices(report))
             for name in report.incomplete_lists:
                 if name in report.lists_doubtful:
