@@ -1,5 +1,5 @@
-"""The two fields of a `kong_a2a` record that stand on another span: the route of the request span above it, and the parent
-of that span. The lookup goes by trace id and span id inside one request, at most 8 levels up. Level 1 is the span that
+"""The three fields of a `kong_a2a` record that stand on another span: the route of the request span above it, the parent
+of that span, and the id of the balancer span below it, under which the agent's own span hangs. The lookup goes by trace id and span id inside one request, at most 8 levels up. Level 1 is the span that
 `parent_span_id` names, level 2 the parent of that one. Kong's own tree is in `tests/vectors/otel/a2a.json`; here are the
 ids, links and sizes a sender can choose."""
 from __future__ import annotations
@@ -156,6 +156,78 @@ def test_a_route_is_cleaned_and_cut_to_256_characters():
     assert route("/dana@example.com") == "/dana@example.com"  # as sent
 
 
+# --- the balancer span ----------------------------------------------------------------------------------------------
+
+BALANCER, SECOND = f"{0xD1:016x}", f"{0xD2:016x}"
+
+
+def _balancer(span_id: str = BALANCER, parent: str = REQUEST, *, trace: str = TRACE_ID, **attributes: object) -> dict:
+    return _span(span_id, parent, name="kong.balancer", trace=trace, **attributes)
+
+
+def _balancer_of(*items: dict) -> str | None:
+    (record,) = _records(_document(list(items)))
+    return record.a2a_balancer_span_id
+
+
+def _tree(**more: object) -> list[dict]:
+    return [_call(PLUGIN), _span(PLUGIN, REQUEST), _span(REQUEST, CALLER, route="/a2a/billing", **more)]
+
+
+def test_the_agents_own_span_is_joined_to_the_call_by_the_balancer_span():
+    agent = {"name": "SendMessage", "kind": 2, "trace_id": TRACE_ID, "span_id": ABOVE, "parent_span_id": BALANCER,
+             "attributes": {"a2a.method.name": "SendMessage"}}
+    call, report = _records(_document([*_tree(), _balancer(), agent]))
+    assert call.a2a_balancer_span_id == report.parent_span_id == BALANCER
+    assert (call.parent_span_id, call.a2a_request_parent_span_id, call.a2a_route) == (PLUGIN, CALLER, "/a2a/billing")
+    assert report.a2a_balancer_span_id is None and "a2a_balancer_span_id" not in report.to_dict()
+
+
+def test_the_balancer_span_is_found_wherever_it_stands_in_the_request():
+    apart = _document(_tree())
+    apart["resourceSpans"] += _document([_balancer()])["resourceSpans"]
+    for document in (apart, _document([_balancer(), *_tree()]), _document([*_tree(), _balancer(), _balancer()])):  # sent twice: one span
+        assert [record.a2a_balancer_span_id for record in _records(document)] == [BALANCER]
+
+
+def test_each_call_of_a_trace_gets_its_own_balancer_span():
+    items = []
+    for number in range(1, 4):
+        request, plugin, call, balancer = (f"{number}{level:015x}" for level in (1, 2, 3, 4))
+        items += [_call(plugin, span_id=call), _span(plugin, request), _span(request, CALLER, route="/a2a/billing"), _balancer(balancer, request)]
+    assert [record.a2a_balancer_span_id for record in _records(_document(items))] == [f"{number}{4:015x}" for number in range(1, 4)]
+
+
+def test_without_one_balancer_span_of_the_call_the_id_is_absent():
+    assert _balancer_of(*_tree()) is None  # not in this request
+    for other in (_balancer(parent=PLUGIN), _balancer(parent=CALL), _balancer(parent=ABOVE), _balancer(parent=""), _balancer(trace=OTHER_TRACE),
+                  {**_balancer(), "name": "kong.dns"}, {**_balancer(), "name": "kong.balancer.x"}, _balancer(""), _balancer("0" * 16)):
+        assert _balancer_of(*_tree(), other) is None, other
+    # two attempts to reach the agent: which of them its span hangs under cannot be told
+    assert _balancer_of(*_tree(), _balancer(), _balancer(SECOND)) is None
+    assert _balancer_of(*_tree(), _balancer(), _balancer(SECOND), _balancer()) is None
+    # no request span to go by
+    assert _balancer_of(_call(PLUGIN), _balancer()) is None
+    assert _balancer_of(_call(REQUEST), _span(REQUEST, CALLER), _balancer()) is None
+
+
+def test_a_balancer_id_that_stands_for_two_spans_or_for_one_above_is_none():
+    assert _balancer_of(*_tree(), _balancer(), _span(BALANCER, ABOVE)) is None
+    assert _balancer_of(*_tree(), _balancer(PLUGIN)) is None
+    assert _balancer_of(*_tree(), _balancer(CALLER)) is None
+    assert _balancer_of(_call(REQUEST), _span(REQUEST, REQUEST, route="/r"), _balancer(REQUEST)) is None
+
+
+def test_the_balancer_span_is_kept_beside_a_route_that_is_no_usable_text():
+    (record,) = _records(_document([_call(REQUEST), _span(REQUEST, CALLER, route=5), _balancer()]))
+    assert (record.a2a_route, record.a2a_request_parent_span_id, record.a2a_balancer_span_id) == (None, CALLER, BALANCER)
+
+
+def test_a_balancer_span_changes_nothing_else_of_the_record():
+    (without,), (with_it,) = (_records(_document(items)) for items in (_tree(), [*_tree(), _balancer(**{"error.type": "x", "http.route": "/b"})]))
+    assert with_it.to_dict() == {**without.to_dict(), "a2a_balancer_span_id": BALANCER}
+
+
 # --- sizes ----------------------------------------------------------------------------------------------------------
 
 def _within_the_budget(items: list[dict]) -> list:
@@ -197,3 +269,11 @@ def test_many_spans_under_one_id():
         records = _within_the_budget([*(_span(REQUEST, CALLER, route=route) for route in routes), *calls])
         assert len(records) == 10_000
         assert {(record.a2a_route, record.a2a_request_parent_span_id) for record in records} == {expected}
+
+
+@pytest.mark.slow
+def test_many_balancer_spans_under_one_request_span():
+    calls = [_call(REQUEST, span_id=f"{number:016x}") for number in range(0x1000, 0x1000 + 10_000)]
+    balancers = [_balancer(f"{number:016x}") for number in range(0x10_000, 0x10_000 + 9_999)]
+    records = _within_the_budget([_span(REQUEST, CALLER, route="/r"), *balancers, *calls])
+    assert len(records) == 10_000 and {record.a2a_balancer_span_id for record in records} == {None}

@@ -19,7 +19,7 @@ from spellwarden_scan.otel import decode, dialects, normalise
 
 A2A_DIALECTS = ("a2a", "kong_a2a")
 A2A_FIELDS = ("a2a_method", "a2a_message_id", "a2a_task_id", "a2a_context_id", "a2a_task_state", "a2a_protocol_version",
-              "a2a_route", "a2a_request_parent_span_id", "agent_id", "agent_version")
+              "a2a_route", "a2a_request_parent_span_id", "a2a_balancer_span_id", "agent_id", "agent_version")
 SPAN_OF = {
     "a2a": {"name": "SendMessage", "kind": 3, "attributes": {"a2a.method.name": "SendMessage"}},
     "kong_a2a": {"name": "kong.a2a", "kind": 1, "attributes": {"kong.a2a.operation": "message/send"}},
@@ -111,6 +111,35 @@ def test_a_value_that_is_no_text_leaves_its_field_absent(attribute, value):
     for dialect in A2A_DIALECTS:
         record = _a2a_record(dialect, {attribute: value})
         assert set(record) & set(A2A_FIELDS) == {"a2a_method"}
+
+
+# --- the error Kong names -------------------------------------------------------------------------------------------
+
+def test_the_error_kong_names_is_the_error_type_of_the_call():
+    record = _a2a_record("kong_a2a", {"kong.a2a.error": "task_not_found"})
+    assert (record["error_type"], record["status"]) == ("task_not_found", "error")
+    assert _a2a_record("kong_a2a", {"kong.a2a.error": "task\x00_not\x1b_found\x85"})["error_type"] == "task_not_found"
+    assert _a2a_record("kong_a2a", {"kong.a2a.error": "e\u0301"})["error_type"] == "\u00e9"
+    assert _a2a_record("kong_a2a", {"kong.a2a.error": "x" * 64})["error_type"] == "x" * 64
+    assert _a2a_record("kong_a2a", {"kong.a2a.error": "x" * 65})["error_type"] == "x" * 63 + "…"
+
+
+def test_the_error_type_every_dialect_reads_goes_before_the_one_of_kong():
+    both = {"kong.a2a.error": "internal_error", "error.type": "timeout"}
+    assert _a2a_record("kong_a2a", both)["error_type"] == "timeout"
+    for unusable in ("", "\x00", " ", "\u200b", 5, None, ["timeout"]):
+        assert _a2a_record("kong_a2a", {**both, "error.type": unusable})["error_type"] == "internal_error", unusable
+
+
+@pytest.mark.parametrize("value", ["", "\x00\x1f", " ", "\u200b", 7, 1.0, True, ["task_not_found"], {"code": "x"}, {"$bytes": "eA=="}, None])
+def test_an_error_of_kong_that_is_no_usable_text_is_none(value):
+    record = _a2a_record("kong_a2a", {"kong.a2a.error": value})
+    assert "error_type" not in record and record["status"] == "unset"
+
+
+def test_the_error_kong_names_is_read_on_its_own_span_only():
+    record = _a2a_record("a2a", {"kong.a2a.error": "task_not_found"})
+    assert "error_type" not in record and record["status"] == "unset"
 
 
 # --- ids shaped like an email address -------------------------------------------------------------------------------
@@ -225,7 +254,7 @@ def test_a2a_spans_change_no_record_of_another_dialect(vector, encoding):
 FOREIGN = {name: f"foreign-{index}-value" for index, name in enumerate((
     "a2a.message.id", "a2a.task.id", "a2a.task.state", "a2a.protocol.version", "kong.a2a.operation", "kong.a2a.task.id",
     "kong.a2a.task.state", "kong.a2a.context.id", "kong.a2a.protocol.version", "gen_ai.agent.id", "gen_ai.agent.version",
-    "http.route"))}
+    "http.route", "kong.a2a.error"))}
 METHOD = {"a2a.method.name": "foreign-method-value"}
 OTHER_SPANS = {
     "claude_code": ("claude-code", {"name": "claude_code.tool", "attributes": {"tool_name": "Read", "tool_input": "{}"}}),
@@ -264,7 +293,7 @@ def _leaves_no_trace(signal: str, service: str, item: dict, extra: dict, content
 
 def test_the_foreign_attributes_are_those_of_the_tables():
     sources = {source.attribute for field in dialects.A2A_FIELD_SOURCES.values() for source in field.sources}
-    assert sources - {"a2a.method.name", "gen_ai.conversation.id"} == set(FOREIGN) - {"http.route"}
+    assert sources - {"a2a.method.name", "gen_ai.conversation.id"} == set(FOREIGN) - {"http.route", "kong.a2a.error"}
 
 
 @pytest.mark.parametrize("content", [False, True])

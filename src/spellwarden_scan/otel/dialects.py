@@ -45,6 +45,7 @@ A2A_METHOD_ATTRIBUTE = "a2a.method.name"
 KONG_A2A_SPAN = "kong.a2a"
 KONG_A2A_OPERATION_ATTRIBUTE = "kong.a2a.operation"
 KONG_A2A_CARD_FETCH = "agent/getCard"
+KONG_A2A_ERROR_ATTRIBUTE = "kong.a2a.error"  # the error type of the call where the span has no `error.type`
 # The method names of A2A 0.3, which Kong writes for every call, in the names of A2A 1.0; any other name is as sent.
 A2A_METHOD_NAMES: dict[str, str] = {
     "message/send": "SendMessage",
@@ -105,6 +106,9 @@ A2A_FIELD_SOURCES: dict[str, A2AField] = {
 # it in the same trace; a lookup goes this many levels up and no further.
 A2A_ROUTE_ATTRIBUTE = "http.route"
 A2A_ANCESTOR_LEVELS = 8
+# Kong's span of its request to the agent, a child of the span that carries the route. Kong sends the agent this span's id in
+# the trace context, so the agent's own span has it as its parent.
+KONG_BALANCER_SPAN = "kong.balancer"
 # 4.5: legacy `gen_ai.system` values spelled differently from `gen_ai.provider.name`.
 LEGACY_PROVIDERS = {"mistral_ai": "mistral", "xai": "x_ai"}
 # 4.5: the names Claude Code reports instead of a real one (`mcp_other` appears in spans' `tool_name_safe` only).
