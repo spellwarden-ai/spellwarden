@@ -19,6 +19,7 @@ from spellwarden_cli.report import (
     ProbeReport,
     Report,
     ReportFinding,
+    left_out,
     lowered_note,
     member_text,
     split_in_tests,
@@ -143,10 +144,14 @@ def connected_lines(report: Report) -> list[str]:
     upload = block.get("upload") or {}
     if upload.get("status") == "uploaded" and isinstance(upload.get("url"), str):
         lines.append(f"Results: {terminal(upload['url'])}")
-    skipped = policy.get("skipped") or []
-    if skipped:
-        ids = ", ".join(terminal(str(entry["id"])) for entry in skipped)
-        lines.append(f"{len(skipped)} organisation rules need a newer scanner and were not applied: {ids}")
+    rules, sections = left_out(policy.get("skipped") or [])
+    if rules:
+        ids = ", ".join(terminal(str(entry["id"])) for entry in rules)
+        lines.append(f"{len(rules)} organisation rules need a newer scanner and were not applied: {ids}")
+    if sections:
+        ids = ", ".join(terminal(str(entry["id"])) for entry in sections)
+        lines.append(f"{len(sections)} section{'s' if len(sections) > 1 else ''} of the organisation's pack "
+                     f"{'were' if len(sections) > 1 else 'was'} not applied: {ids}")
     return lines
 
 

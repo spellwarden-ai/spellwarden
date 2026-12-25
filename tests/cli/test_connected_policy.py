@@ -127,6 +127,48 @@ def test_skipped_rules_are_in_the_report_block(make_repo, run_cli, tmp_path, api
     assert notice(report, "org_rules_skipped")["message"].startswith("1 organisation rules were not applied (SW-ORG-007)")
 
 
+LATER = {"id": "escalation", "why": "needs_scanner", "version": "9.1.0"}  # a section of a pack that no scanner knows
+
+
+def _skipped_notices(report: dict) -> list[str]:
+    return [entry["message"] for entry in report["notices"] if entry["code"] == "org_rules_skipped"]
+
+
+def test_a_section_of_the_pack_this_scanner_cannot_read_is_said_as_one(make_repo, run_cli, tmp_path, api_double):
+    """The scan of a repository whose pack has it keeps the status of its exit code, so nothing here speaks of an incomplete scan."""
+    fake, _ = api_double
+    serve(fake, policy_answer([], skipped=[LATER]))
+    repo = make_repo(tmp_path / "repo", {"README.md": "x\n"})
+    code, report, _, _ = scan_json(run_cli, repo, env_of())
+    assert code == 0 and report["connected"]["policy"]["skipped"] == [LATER]
+    assert _skipped_notices(report) == ["The organisation's pack has a section this scanner did not apply: escalation needs scanner 9.1.0. "
+                                        "This scan says nothing about it, and keeps the status of its exit code."]
+    serve(fake, policy_answer([], skipped=[LATER]))
+    code, out, _ = run_cli(["scan", str(repo), "--no-telemetry", "--no-upload"], env=env_of())
+    assert code == 0 and "incomplete" not in out and "organisation rules need" not in out
+    assert out.rstrip("\n").splitlines()[-1] == "1 section of the organisation's pack was not applied: escalation"
+
+
+def test_sections_and_rules_left_out_are_two_notices(make_repo, run_cli, tmp_path, api_double):
+    fake, _ = api_double
+    rule = {"id": "SW-ORG-007", "why": "needs_scanner", "version": "9.1.0"}
+    answer = policy_answer([], skipped=[LATER, rule, {"id": "delegation", "why": "compile_error"}, {"id": "quota", "why": "needs_scanner"}])
+    serve(fake, answer)
+    repo = make_repo(tmp_path / "repo", {"README.md": "x\n"})
+    code, report, _, _ = scan_json(run_cli, repo, env_of())
+    rules, sections = _skipped_notices(report)
+    assert code == 0 and rules == ("1 organisation rules were not applied (SW-ORG-007): SW-ORG-007 needs scanner 9.1.0. "
+                                   "The dashboard marks this scan incomplete.")
+    assert sections == ("The organisation's pack has 3 sections this scanner did not apply: escalation needs scanner 9.1.0; delegation did "
+                        "not compile on the server; quota needs scanner a newer version. This scan says nothing about them, and keeps "
+                        "the status of its exit code.")
+    serve(fake, answer)
+    _, out, _ = run_cli(["scan", str(repo), "--no-telemetry", "--no-upload"], env=env_of())
+    assert out.rstrip("\n").splitlines()[-2:] == [
+        "1 organisation rules need a newer scanner and were not applied: SW-ORG-007",
+        "3 sections of the organisation's pack were not applied: escalation, delegation, quota"]
+
+
 @pytest.mark.parametrize("spec", [
     {"id": "SW-ORG-030", "title": "Unknown predicate", "severity": "low", "area": "mcp",
      "detection": {"kind": "probe", "predicate": "no_such_predicate", "values": ["1"]}},
