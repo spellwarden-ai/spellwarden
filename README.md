@@ -26,10 +26,13 @@ How to fix
   SW-CFG-003 Launch the server at an exact version, such as name@1.4.2 for npx, name==1.4.2 for uvx or an image digest, and update it through a reviewed change.
   SW-SKL-007 Download the script to a file and check it against a published checksum before you run it, or install the tool from a package manager at a pinned version.
 
+Verdict on each skill (from its findings together; none says that a skill is safe)
+  skills/release-notes: look at it before you use it (SW-SKL-007)
+
 2 findings (0 critical, 1 high, 1 medium, 0 low), 0 accepted; failed at high
 ```
 
-The scan fails (exit code 1) on a finding of severity high or worse, and `--fail-on` changes that. A real report also links each rule's page and has notes on how well a skill's description works; they are left out here.
+The scan fails (exit code 1) on a finding of severity high or worse, and `--fail-on` changes that. The [verdict on each skill](https://github.com/spellwarden-ai/spellwarden/blob/main/docs/verdicts.md) reads its findings together and never changes the exit code. A real report also links each rule's page and has notes on how well a skill's description works; they are left out here.
 
 ## What it reads
 
