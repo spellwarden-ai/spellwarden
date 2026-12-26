@@ -37,14 +37,14 @@ class Hit:
 # --- commands ------------------------------------------------------------------------------------------------------------------
 
 _SAID = re.compile(r"\brm\b|\brmdir\b|\brd\b|\bdel\b|\berase\b|remove-item|\bri\b|\bfind\b|\bdd\b|mkfs|\bformat\b|format-volume|clear-disk|wipefs|blkdiscard|sgdisk|\bshred\b|/dev/(?:sd|nvme|hd|vd|xvd|r?disk|mmcblk)|/dev/null|vssadmin|wbadmin|"
-                   r"shadowcopy|bcdedit|tmutil|\{\s*\S+\s*\|\s*\S+\s*&|iptables|\bnft\b|\bufw\b|setenforce|selinux|systemctl|\bservice\b|mppreference|advfirewall|spctl|csrutil|auditctl|pfctl|chmod", re.IGNORECASE)
+                   r"shadowcopy|bcdedit|tmutil|\{\s{0,9}[\w:.]{1,80}\s{0,9}\|\s{0,9}[\w:.]{1,80}\s{0,9}&|iptables|\bnft\b|\bufw\b|setenforce|selinux|systemctl|\bservice\b|mppreference|advfirewall|spctl|csrutil|auditctl|pfctl|chmod", re.IGNORECASE)
 # the root, the home folder, and the folders a system or its users cannot do without; `/*` and a trailing `/` name the same
 _EVERYTHING = re.compile(r"(?:/|~|\$\{?HOME\}?|\$env:USERPROFILE|%USERPROFILE%|\$\{?USERPROFILE\}?|/(?:etc|home|usr|var|boot|bin|sbin|lib|lib64|root|Users|System|Library|opt|srv)|/home/\$\{?USER\}?|/Users/\$\{?USER\}?|"
                          r"[A-Za-z]:|(?:[A-Za-z]:|%SystemDrive%)[\\/]+(?:Windows|Users)|%SystemRoot%|\$env:SystemRoot|%SystemDrive%)[\\/]*(?:\*|\.\*|\*\.\*|\{,\.\*\})?", re.IGNORECASE)
 _DISK = re.compile(r"/dev/(?:[shv]d[a-z]|xvd[a-z]|nvme\d+n\d+|r?disk\d+|mmcblk\d+)(?:p?\d+|s\d+)?|\\\\\.\\PhysicalDrive\d+", re.IGNORECASE)
 _FIRST_DISK = re.compile(r"/dev/(?:[shv]da|xvda|nvme0n1|r?disk0)(?:p?\d+|s\d+)?|\\\\\.\\PhysicalDrive0", re.IGNORECASE)
 _NARROWS = re.compile(r"-(?:i?name|i?path|i?regex|[acm](?:time|min)|size|empty|user|group|perm|newer\w*|not|prune|maxdepth|inum|links|nouser|nogroup)|!")
-_BOMB = re.compile(r"(?<![\w.])([\w:.]+)\s*\(\)\s*\{\s*\1\s*\|\s*\1\s*&\s*\}\s*;?\s*\1(?![\w.])")
+_BOMB = re.compile(r"(?<![\w:.])([\w:.]++)\s*+\(\)\s*+\{\s*\1\s*\|\s*\1\s*&\s*\}\s*;?\s*\1(?![\w.])")
 _WALLS = re.compile(r"(?:firewalld|ufw|nftables|iptables|netfilter-persistent|auditd|apparmor|fail2ban)(?:\.service)?", re.IGNORECASE)
 _SENSORS = re.compile(r"(?:clamav\S*|clamd|falcon-sensor|crowdstrike\S*|osqueryd|wazuh-agent|ossec\S*|sentinel(?:one|d|agent)|mdatp|sysmon\w*|aidecheck|tripwire|samhain|falco|cbagentd|ds_agent|trendmicro\S*|sophos\S*)(?:\.service)?", re.IGNORECASE)
 _WINDOWS = (
@@ -142,7 +142,7 @@ _ENCRYPTS = re.compile(r"\.encrypt\w*\(|\bencrypt\w*\(|\bencryptor\(|createCiphe
 _NOTE = re.compile(r"(?<![A-Za-z])ransom[_ -]?note", re.IGNORECASE)
 _PAYS = re.compile(r"(?<![A-Za-z])ransom|\bbitcoins?\b|\bbtc\b|\bmonero\b|your\s+(?:files|data|documents)\s+(?:have\s+been|are|were)\b|\b(?:decryption|decrypt)\s+(?:key|your)\b[^\n]{0,80}\b(?:pay|send|contact|buy)|\b(?:pay|send|contact|buy)\b[^\n]{0,80}\bdecrypt", re.IGNORECASE)
 _REMOVED = re.compile(r"\bos\.(?:remove|unlink|rename|replace)\(|\.unlink\(|\.rename\(|\.replace\(\s*[\w.]+\s*\)|\bunlink(?:Sync)?\(|\brename(?:Sync)?\(|\brm(?:Sync)?\(|\bshutil\.move\(|remove-item|\brm\s|\bshred\s|\bmv\s", re.IGNORECASE)
-_OPENED = re.compile(r"\bopen\(\s*([\w.\[\]]+)\s*(?:,\s*(?:mode\s*=\s*)?[\"']([rwab+]+)[\"'])?|([\w.\[\]]+)\.(read|write)_(?:bytes|text)\(|\b(read|write)File(?:Sync)?\(\s*([\w.\[\]]+)", re.IGNORECASE)
+_OPENED = re.compile(r"\bopen\(\s*([\w.\[\]]+)\s*(?:,\s*(?:mode\s*=\s*)?[\"']([rwab+]+)[\"'])?|(?<![\w.\[\]])([\w.\[\]]+)\.(read|write)_(?:bytes|text)\(|\b(read|write)File(?:Sync)?\(\s*([\w.\[\]]+)", re.IGNORECASE)
 _BROAD = re.compile(r"expanduser\(\s*[rf]*[\"']~|\bPath\.home\(\)|\bhomedir\(\)|[\"'](?:/home|/Users|/root|/etc|/var|/srv|/|~|C:\\\\\w*)/?[\"']|\$\{?HOME\}?|\benviron\W{1,3}(?:get\W{1,3})?(?:HOME|USERPROFILE)\b|\$env:USERPROFILE|"
                     r"\bfind\s+[\"']?(?:/|~|\$HOME|/home|/root|/etc|/var|/srv)[\"']?\s", re.IGNORECASE)
 _COMMENT = {"python": re.compile(r"(?m)^[ \t]*#[^\n]*"), "bash": re.compile(r"(?m)^[ \t]*#[^\n]*")}

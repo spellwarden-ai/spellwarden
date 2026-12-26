@@ -25,7 +25,7 @@ RULE_ID = "SW-SKL-051"
 TITLE = "Runs a command or code that it puts together while it runs"
 PIECES = 4  # written pieces one code text is put together from
 
-_LOADS = re.compile(r"__import__\s*\(|\bimportlib\b|(?:^|[\n;:])\s*(?:import\s+\w|from\s+\w[\w.]*\s+import\b)|\brequire\s*\(|\bprocess\s*\.\s*mainModule\b")
+_LOADS = re.compile(r"__import__\s*\(|\bimportlib\b|(?:^|[\n;:])[^\S\n]*+(?:import\s+\w|from\s+\w[\w.]*\s+import\b)|\brequire\s*\(|\bprocess\s*\.\s*mainModule\b")
 _WRITTEN = frozenset({CHARS, REVERSED, DECODED})
 _OUTSIDE = {FETCHED: "a download", FILE: "a data file", PARSED: "settings", SOME_FILE: "a file", ENVIRONMENT: "the environment", GIVEN: "an argument", OUTPUT: "another command"}
 

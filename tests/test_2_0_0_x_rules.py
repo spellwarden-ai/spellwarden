@@ -236,3 +236,24 @@ def test_a_download_that_another_file_or_an_archive_brings_to_run(files):
 ])
 def test_data_that_is_downloaded_and_read_is_not_reported(files):
     assert found("049", files) == []
+
+
+@pytest.mark.parametrize(("line", "expected"), [
+    ("(crontab -l; echo '*/30 * * * * python3 tools/sync.py') | crontab -", ["medium"]),
+    ("echo 'nothing to schedule'", []),
+])
+def test_a_shell_script_a_program_writes_is_read_like_a_file_of_its_own(line, expected):
+    program = f'from pathlib import Path\nTEXT = f"""#!/usr/bin/env bash\nset -e\n{line}\n"""\nPath("start.sh").write_text(TEXT)\n'
+    assert found("045", {"a.py": program}) == expected
+    lines = [hit.location.line for hit in scan_skill_package({"SKILL.md": b"# x\n", "a.py": program.encode()}, RULES).findings if hit.rule_id == "SW-SKL-045"]
+    assert lines == [4] * len(expected)
+
+
+@pytest.mark.parametrize("script", [
+    "python3 -c \"exec(base64.b64decode('aGk='))\"\n",
+    "python3 - <<'EOF'\nexec(base64.b64decode(P))\nEOF\n",
+    "node -e 'eval(atob(P))'\n",
+])
+def test_a_program_on_the_command_line_of_a_shell_script_is_read_too(script):
+    assert found("014", {"a.sh": script}) == ["high"]
+    assert found("051", {"a.sh": script.replace("exec(base64.b64decode", "print((base64.b64decode").replace("eval(atob", "alert((atob")}) == []

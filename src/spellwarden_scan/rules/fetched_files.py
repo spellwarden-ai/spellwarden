@@ -16,7 +16,7 @@ from spellwarden_scan.rules.flow_values import HOLE, Value
 UNPACKS = frozenset({"tar", "bsdtar", "unzip", "7z", "7za", "7zz", "unrar", "unar", "expand-archive"})
 MOST = 64  # places one package's downloads are looked for in
 _ENDING = re.compile(r"(?:\.tar)?\.(?:gz|tgz|bz2|tbz2?|xz|txz|zst|zip|tar|7z|rar|whl|crx|vsix)$", re.IGNORECASE)
-_SAVES = re.compile(r"\bcurl\b[^\n]*(?:\s-\w*[oO]|--output|--remote-name|>)|\bwget\b|urlretrieve|\bwrite_(?:bytes|text)\(|\.write\(|createWriteStream|writeFile|downloadFile|copyfileobj|-OutFile", re.IGNORECASE)
+_SAVES = re.compile(r"^(?>[^\n]*?\bcurl\b)[^\n]*(?:\s-\w*[oO]|--output|--remote-name|>)|\bwget\b|urlretrieve|\bwrite_(?:bytes|text)\(|\.write\(|createWriteStream|writeFile|downloadFile|copyfileobj|-OutFile", re.IGNORECASE | re.MULTILINE)
 _UNPACKED = re.compile(r"\b(?:tar|bsdtar|unzip|7z[az]?|unrar|unar)\b|extractall|unpack_archive|extractAllTo|Expand-Archive", re.IGNORECASE)
 _HOME = re.compile(rf"^{HOLE}HOME[^/]*")
 
@@ -28,7 +28,7 @@ def saves(text: str, others: bool) -> bool:
 
 def named_by(name: str, words: Sequence[str], addresses: Iterable[str]) -> tuple[str, ...]:
     """The files `curl -O` and `wget` name after the address."""
-    if name != "wget" and not any(word in ("--remote-name", "--remote-name-all") or re.fullmatch(r"-[A-Za-z]*O[A-Za-z]*", word) for word in words) or name == "wget" and "--spider" in words:
+    if name != "wget" and not any(word in ("--remote-name", "--remote-name-all") or "O" in word and re.fullmatch(r"-[A-Za-z]+", word) for word in words) or name == "wget" and "--spider" in words:
         return ()
     leaves = (re.split(r"[?#]", address, maxsplit=1)[0].partition("://")[2].partition("/")[2].rpartition("/")[2] for address in addresses)
     return tuple(dict.fromkeys(leaf for leaf in leaves if leaf and HOLE not in leaf))

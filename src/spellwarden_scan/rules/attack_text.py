@@ -260,10 +260,15 @@ def places(package: Package) -> list[Place]:
 
 
 def _put_together(package: Package, documents: set[str], held: list[Place]) -> Iterator[Place]:
-    """2.0.0: the commands a program puts together from its names and functions, and the programs in the texts it runs as code
-    (`command_texts`), where none of the places above holds the same text."""
-    from spellwarden_scan.rules import command_texts  # here: it reads commands with this module
+    """2.0.0: the shell scripts a program holds as a text (`written_scripts`), the commands it puts together from its names and
+    functions, and the programs in the texts it runs as code (`command_texts`), where none of the places above holds the same text."""
+    from spellwarden_scan.rules import command_texts, written_scripts  # here: they read commands with this module
 
+    for path, line, text, exact in written_scripts.found(package):
+        if wanted(text):
+            script = _shell(path, text, line, path in documents, package)
+            script.nested, script.depth = not exact, 1
+            yield script
     known = {(place.path, place.first_line, place.text) for place in held if place.nested}
     for each in command_texts.programs(package):
         path, document = each.source.path, each.source.path in documents

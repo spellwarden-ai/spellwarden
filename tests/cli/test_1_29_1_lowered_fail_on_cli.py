@@ -79,11 +79,10 @@ def test_a_finding_that_was_not_lowered_has_no_lowered_from_key(make_repo, run_c
 def test_a_baseline_entry_accepts_the_lowered_finding_and_the_exit_is_zero(make_repo, run_cli, tmp_path):
     repo = _repo(make_repo, tmp_path, TAUGHT)
     _, report = _scan(run_cli, repo, "--fail-on", "high")
-    fingerprint_ = _lowered(report, "SW-SKL-004")["fingerprint"]
-    write_tree(repo, {baseline.BASELINE_PATH: ("version: 1\naccepted:\n"
-                                               f"  - fingerprint: {json.dumps(fingerprint_)}\n    rule: SW-SKL-004\n"
-                                               "    path: skills/demo/SKILL.md\n    reason: A teaching example.\n"
-                                               "    added: 2026-12-01\n    expires: 2026-12-30\n")})
+    write_tree(repo, {baseline.BASELINE_PATH: "version: 1\naccepted:\n" + "".join(
+        f"  - fingerprint: {json.dumps(_lowered(report, rule)['fingerprint'])}\n    rule: {rule}\n"
+        "    path: skills/demo/SKILL.md\n    reason: A teaching example.\n    added: 2026-12-01\n    expires: 2026-12-30\n"
+        for rule in ("SW-SKL-004", "SW-SKL-014"))})  # 2.0.0: SW-SKL-014 is high for the text a decoder gives
     code, report = _scan(run_cli, repo, "--fail-on", "high")
     assert (code, report["exit_code"]) == (0, 0)
     assert _lowered(report, "SW-SKL-004")["suppressed"] is True

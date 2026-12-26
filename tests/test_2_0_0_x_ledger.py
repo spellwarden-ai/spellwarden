@@ -2,6 +2,7 @@
 said: generated programs, each held to a time, to a size in memory and to that record."""
 import ast
 import inspect
+import os
 import time
 import tracemalloc
 
@@ -10,6 +11,7 @@ import pytest
 from spellwarden_scan.package import Package
 from spellwarden_scan.rules import command_texts, program_values, textmap, value_ledger
 
+SECONDS = 3.0 * float(os.environ.get("SPELLWARDEN_SPEED_FACTOR", "1"))
 HEAD = "import os, subprocess, json, shlex\n"
 WIDE = ", ".join(f"a{n}" for n in range(8000))
 # (name, language, text, whether a bound is passed)
@@ -59,7 +61,7 @@ def test_a_generated_program_is_read_in_bounds(language, text, passed):
         peak = tracemalloc.get_traced_memory()[1]
     finally:
         tracemalloc.stop()
-    assert seconds < 8 and peak < 150_000_000, (seconds, peak)
+    assert seconds < SECONDS and peak < 150_000_000, (seconds, peak)
     assert (found.past > 0) == passed, found.past
 
 
@@ -68,7 +70,7 @@ def test_many_small_texts_share_one_budget():
     package = Package.build({"SKILL.md": ("---\nname: a\n---\n" + bomb * 400).encode()}, root="")
     start = time.process_time()
     assert command_texts.not_followed(package)
-    assert time.process_time() - start < 8
+    assert time.process_time() - start < SECONDS
 
 
 def test_a_word_that_is_left_out_is_said():

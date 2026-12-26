@@ -12,8 +12,10 @@ the places where a bound ended that."""
 from __future__ import annotations
 
 import re
+from bisect import bisect_right
 from collections.abc import Iterator
 from dataclasses import dataclass
+from itertools import chain, islice
 from typing import Any
 
 from spellwarden_scan.package import Package
@@ -22,10 +24,11 @@ from spellwarden_scan.rules.value_ledger import Pool, pool
 
 NESTED = 3  # programs inside programs
 MOST = 2000  # commands of one text
+NEAR = 2000  # characters behind the start of a command in which its program is looked for
 _LANGUAGES = {"py": "python", "python3": "python", "js": "javascript", "mjs": "javascript", "cjs": "javascript", "jsx": "javascript", "node": "javascript", "ts": "typescript",
               "sh": "bash", "shell": "bash", "zsh": "bash", "console": "bash"}
 _CAN_RUN = re.compile(r"subprocess|\bos\b|popen|\bpty\b|child_process|exec|eval|spawn|system|__import__|import_module|getattr|builtins|__dict__|sys\s*\.\s*modules|globals|globalThis|constructor|"
-                      r"\bFunction\b|\bvm\b|commands|shelljs|require\s*\(\s*(?![\"'`][^\"'`]*[\"'`]\s*\))|\bimport\s*\(|rmtree|rimraf|rmSync|\bfs\b|/dev/", re.IGNORECASE)
+                      r"\bFunction\b|\bvm\b|commands|shelljs|require\s*\(\s*+(?![\"'`][^\"'`]*[\"'`]\s*\))|\bimport\s*\(|rmtree|rimraf|rmSync|\bfs\b|/dev/", re.IGNORECASE)
 _INLINE = re.compile(r"\b(?:python[\d.]*|node|nodejs|bun)\b", re.IGNORECASE)
 
 
@@ -101,25 +104,51 @@ def call(run: program_values.Run) -> str:
     return (run.node.text or b"")[:2000].decode("utf-8", "replace")
 
 
-def _of_shell(source: textmap.Source, past: list[int], shared: Pool) -> Iterator[Command]:
-    """The commands of a shell text with the values of its variables, and those of the programs it holds; `past` gets the lines of
-    which something was left unread."""
+def _of_shell(source: textmap.Source, past: list[int]) -> Iterator[Command]:
+    """The commands of a shell text with the values of its variables; `past` gets the lines of which something was left unread."""
     place = attack_text.Place(source.path, "bash", source.text, source.first_line, False, source, every=True)
     try:
         for step in attack_text.steps(place):
             yield Command(step.line, " ".join([step.name, *(textmap.quote(word) if re.search(r"\s", word) else word for word in step.words)]))
-            inline = attack_text.inline_program(step) if _INLINE.match(step.name) else None
-            if inline is not None and inline[0] in ("python", "javascript"):
-                for each in inside(read(_source(inline[1], inline[0], 1, source.meter, source.path), step.line, shared), shared):
-                    if each.past:
-                        past.append(step.line)
-                    yield from commands(each)
     except program_values.FAULTS:
         past.append(source.first_line)
 
 
+def _inline(source: textmap.Source, shared: Pool, line: int = 0) -> Iterator[Read]:
+    """The programs a shell text gives to an interpreter (`python3 -c "..."`, `node -e "..."`, a here-document). One that stands in the
+    text as it is run keeps its own lines; any other has the line of its command."""
+    starts = [0, *(found.end() for found in re.finditer("\n", source.text))]
+    place = attack_text.Place(source.path, "bash", source.text, source.first_line, False, source, every=True)
+    try:
+        for step in attack_text.steps(place):
+            inline = attack_text.inline_program(step) if _INLINE.match(step.name) else None
+            if inline is not None and inline[0] in ("python", "javascript"):
+                begin = starts[min(max(step.line - source.first_line, 0), len(starts) - 1)]
+                at = source.text.find(inline[1], begin, begin + len(inline[1]) + NEAR) if not line else -1
+                first = source.first_line + bisect_right(starts, at) - 1
+                yield from inside(read(_source(inline[1], inline[0], first if at >= 0 else 1, source.meter, source.path),
+                                       0 if at >= 0 else line or step.line, shared), shared)
+    except program_values.FAULTS:
+        yield Read(source, (), source.first_line, line)
+
+
+def _all_inside(source: textmap.Source, shared: Pool) -> Iterator[Read]:
+    """The programs of one text: itself, those it runs as code, and those its commands give to an interpreter."""
+    if source.lang == "bash":
+        wave = list(_inline(source, shared)) if _INLINE.search(source.text) is not None else []
+    else:
+        wave = list(inside(read(source, 0, shared), shared))
+    for depth in range(NESTED + 1):
+        yield from wave
+        given = [(each, command) for each in wave for command in dict.fromkeys(commands(each)) if _INLINE.search(command.text) is not None][:MOST]
+        if depth == NESTED:
+            yield from (Read(each.source, (), command.line, command.line) for each, command in given[:1])
+            return
+        wave = [found for each, command in given for found in _inline(_source(command.text, "bash", 1, source.meter, source.path), shared, command.line)]
+
+
 def _of_program(source: textmap.Source, past: list[int], shared: Pool) -> Iterator[Command]:
-    for each in inside(read(source, 0, shared), shared):
+    for each in _all_inside(source, shared):
         if each.past:
             past.append(each.line or each.past)
         yield from commands(each)
@@ -129,7 +158,7 @@ def of_source(source: textmap.Source, shared: Pool | None = None) -> Commands:
     kept: dict[Command, None] = {}
     past: list[int] = []
     if source.is_tree:
-        for command in (_of_shell if source.lang == "bash" else _of_program)(source, past, shared or pool()):
+        for command in chain(_of_shell(source, past) if source.lang == "bash" else (), _of_program(source, past, shared or pool())):
             if len(kept) >= MOST:
                 past.append(command.line)
                 break
@@ -163,8 +192,8 @@ def programs(package: Package) -> list[Read]:
     if held is None:
         held, shared = [], _shared(package)
         for source in textmap.sources(package):
-            if source.is_tree and source.lang != "bash":
-                held.extend(inside(read(source, 0, shared), shared))
+            if source.is_tree:
+                held.extend(_all_inside(source, shared))
         package.shared["command_programs"] = held
     return held
 
@@ -179,12 +208,11 @@ def of_package(package: Package) -> list[tuple[str, int, str]]:
             for command in commands(each):
                 found[each.source.path, command.line, command.text] = None
         for source in textmap.sources(package):
-            if source.lang == "bash" and ("$" in source.text or _INLINE.search(source.text) is not None):
-                given = of_source(source, _shared(package))
-                if given.past:
-                    past.append((source.path, given.past))
-                for command in given:
+            if source.lang == "bash" and "$" in source.text:
+                ended: list[int] = []
+                for command in islice(_of_shell(source, ended), MOST):
                     found[source.path, command.line, command.text] = None
+                past.extend((source.path, line) for line in ended)
         package.shared["command_texts_past"] = list(dict.fromkeys(past))
         held = package.shared["command_texts"] = list(found)
     return held

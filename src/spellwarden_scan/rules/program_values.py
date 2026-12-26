@@ -238,6 +238,7 @@ class Program(Ledger):
         super().__init__(source.root.end_byte, source.meter, source.path, shared)
         self.source, self.python = source, source.lang == "python"
         self.steps, self.depth, self.past = STEPS, 0, 0
+        self.writes_there, self.sockets = _WRITES_THERE.search(source.text) is not None, "socket" in source.text
         self.functions = [Func(source.root, "", -1)]
         self.defs: dict[tuple[int, str], list[Def]] = {}
         self.ends: dict[tuple[int, str], list[int]] = {}
@@ -1613,9 +1614,9 @@ class Program(Ledger):
         if self.python and given and function.type == "attribute" and (end := self.text(function.child_by_field_name("attribute"))) in ("connect", "connect_ex", "create_connection", "dup2"):
             return self._joins(node, end, given, frame)
         if name is None or name not in _SHELL and name not in _ARGS and name not in _CODE and not name.endswith(".?"):
-            if name in _REMOVES or _WRITES_THERE.search(self.source.text) is not None and (name in _WRITES or name in _PUTS):
+            if name in _REMOVES or self.writes_there and (name in _WRITES or name in _PUTS):
                 return self._works_on(node, name, hidden, given, frame)
-            if self.python and function.type == "attribute" and self.text(function.child_by_field_name("attribute")) in ("write_text", "write_bytes") and _WRITES_THERE.search(self.source.text) is not None:
+            if self.python and function.type == "attribute" and self.text(function.child_by_field_name("attribute")) in ("write_text", "write_bytes") and self.writes_there:
                 return Run(node, self.source.line(node), "write", "write_text", False, self.value(function.child_by_field_name("object"), frame))
             handed = self._by_method(function, given, frame) or self._through(name, hidden, given) or self._handed(name, given, named, frame)
             if handed is None:
@@ -1629,7 +1630,7 @@ class Program(Ledger):
         """A call that connects a socket, with the host it is given, or one that makes something the standard input or output."""
         if name == "dup2":
             return Run(node, self.source.line(node), "streams", name, False, []) if len(given) > 1 and self.text(given[1]) in ("0", "1", "2") else None
-        if "socket" not in self.source.text:
+        if not self.sockets:
             return None
         hosts = [val.v[0] if isinstance(val.v, tuple) and val.v else val for val in self.value(given[0], frame)]
         return Run(node, self.source.line(node), "connect", name, False, hosts)
