@@ -94,6 +94,5 @@ def test_the_roadmap_moves_the_scanners_part_to_shipped():
     roadmap = (ROOT / "ROADMAP.md").read_text(encoding="utf-8").replace("\r\n", "\n")
     shipped = roadmap[roadmap.index("## Shipped\n"):roadmap.index("## Being built now")]
     assert "Since 1.23.0 a skill read from a large repository's archive is read whole" in shipped
-    later = roadmap[roadmap.index("## Next\n"):]
-    assert "**Repositories the scan cannot read whole, in the hosted product.**" in later
-    assert "The scanner's part shipped in 1.23.0." in later
+    assert "The hosted scan reads a repository's archive of up to 50 MiB zipped in the same way." in shipped
+    assert "Repositories the scan cannot read whole" not in roadmap

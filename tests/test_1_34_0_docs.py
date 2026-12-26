@@ -79,7 +79,7 @@ def test_w4_the_changelog_entry_says_the_three_rules_the_withdrawn_reasons_and_t
 
 
 def test_w4_roadmap_contributing_and_the_benchmark_readme_follow():
-    assert "come in 1.34.0 with the syntax tree reading" in ROADMAP
+    assert "since 1.34.0 it reads shell, Python, JavaScript and TypeScript as programs" in ROADMAP
     assert "names every form it drops in a table, `DROPS`" in CONTRIBUTING and "a change of a pin is a reviewed change" in CONTRIBUTING
     # review round 1, F7: the Python versions CONTRIBUTING names are the versions `.github/workflows/check.yml` requires
     assert "Python 3.11, 3.12, 3.13 and 3.14; a Linux job on the Python 3.15 pre-release runs too and may fail" in CONTRIBUTING
