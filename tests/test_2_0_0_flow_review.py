@@ -1,6 +1,7 @@
 """2.0.0: SW-SKL-008 and SW-SKL-049 on the ways a program hides what it sends or runs, and on what an honest program does with a secret."""
 from __future__ import annotations
 
+import re
 import time
 
 import pytest
@@ -338,3 +339,12 @@ def test_no_shape_takes_long(name):
 
     spent(10)
     assert spent(size) < 6
+
+
+def test_the_quick_look_at_a_path_misses_none():
+    words = re.findall(r"[^\s\"'`]+", "\n".join(text for _, text in _all_cases()))
+    folders = ("~/", "/root/", "$HOME/", "C:\\Users\\a\\", "~/Library/Application Support/", "~/.config/")
+    names = (".ssh/", ".SSH/a", "x_id_rsa", ".gnupg", "Exodus/wallets", "Ledger Live/*", ".AWS/credentials", "_netrc", ".Kube/config", "gcloud/credentials.db", "Google/Chrome/Default/Cookies", "Opera Software/User Data",
+             "Arc/User Data", ".local/share/opencode/auth.json", ".password-store/a", ".terraform.d/credentials.tfrc.json", ".local/share/keyrings", "certs/*.pem", "keys/*.key", "/etc/gshadow", ".cursor/chats", "MEMORY.md")
+    texts = [*words, *(folder + name for folder in folders for name in names)]
+    assert [text for text in texts if fv.origin_of_path(text, 0) is not None and not fv._matters(text) and "://" not in text] == []

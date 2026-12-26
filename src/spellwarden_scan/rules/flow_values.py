@@ -75,6 +75,14 @@ class Value:
 NOTHING = Value()
 
 
+# one of these stands in every path of `_FILES`; a text that grows in a loop is looked at again and again, and this is quick
+_ROUGH = ("*", ".ssh", "id_rsa", "id_dsa", "id_ecdsa", "id_ed25519", "gnupg", "bitcoin", "ethereum", "electrum", "monero", "litecoin", "dogecoin", "solana", "wallet", "keystore", "exodus",
+          "ledger", ".aws", "netrc", "git-credentials", "pypirc", "npmrc", "pgpass", ".my.cnf", "vault-token", ".boto", "s3cfg", ".docker", ".kube", ".config", "password-store", ".cargo",
+          "terraform.d", "gcloud", ".azure", "shadow", "/proc/", "/run/secrets/", ".claude", ".codex", ".gemini", "opencode", "openclaw", "clawdbot", "moltbot", "keychain", "keyrings",
+          "microsoft", "chrom", "brave", "vivaldi", "opera", "user data", "mozilla", "firefox", "logins.json", "key3.db", "key4.db", "cookies", "login data", ".cursor", "memory.md", "soul.md",
+          ".env")
+
+
 @lru_cache(maxsize=4096)
 def _matters(text: str) -> bool:
     """A text that names a file of secrets, or an address of another machine."""
@@ -82,7 +90,8 @@ def _matters(text: str) -> bool:
         return False
     if "://" in text and (named := _hosts_in(text)):
         return any(attack_text.address(host) != attack_text.LOCAL for host in named)
-    return PATH_WORDS.search(text) is not None and origin_of_path(text, 0) is not None
+    lower = text.lower()
+    return any(word in lower for word in _ROUGH) and origin_of_path(text, 0) is not None
 
 
 def _kept(texts: Iterable[str]) -> tuple[str, ...]:

@@ -181,6 +181,7 @@ _MARKS = frozenset({"<resolve>", "<cloud>", "<list>", "<words>", "<self>", "<fil
 _NARROWS = ("environment", "envfile", "credentials")
 # what a loop over gives one entry of a file or of an environment at each round
 _ENTRIES = frozenset({"<entries>", "<items>", "<file>"})
+_PATTERNS = frozenset({"identifier", "pattern_list", "tuple_pattern", "array_pattern", "list_pattern"})
 _STARTS = {  # calls that start a function they are given: where it stands among the arguments, and where its own begin
     "threading.Timer": (1, 2), "concurrent.futures.ThreadPoolExecutor().submit": (0, 1), "asyncio.to_thread": (0, 1), "atexit.register": (0, 1), "anyio.to_thread.run_sync": (0, 1), "setTimeout": (0, 2),
     "setImmediate": (0, 1), "process.nextTick": (0, 1), "queueMicrotask": (0, 1), "_thread.start_new_thread": (0, 1)}
@@ -349,8 +350,9 @@ class Code(Reading):
 
     def repeated(self, body: Any) -> None:
         """A loop's body: twice, since one round finds what the round before left; once inside another loop."""
-        scope = self.scope
+        scope, before = self.scope, self.scope.round
         scope.weak += 1
+        scope.round = scope.weak
         self.loops += 1
         try:
             self.statement(body)
@@ -358,6 +360,7 @@ class Code(Reading):
                 self.statement(body)
         finally:
             scope.weak -= 1
+            scope.round = before
             self.loops -= 1
 
     # --- names -----------------------------------------------------------------------------------------------------------
@@ -404,7 +407,7 @@ class Code(Reading):
             value = replace(value, origins=tuple(o.at(line) for o in value.origins))
         holder = self.scope.holder(name) if name in self.scope.shared or not self.declares else self.scope
         holder.given.discard(name)
-        holder.links.pop(name, None)
+        self.scope.unlink(name)
         holder.put(name, value, add=holder is not self.scope)
         if holder is not self.scope:
             self.noticed(holder.values, name, holder.values[name])
@@ -453,7 +456,7 @@ class Code(Reading):
 
     def add(self, node: Any, value: Value, line: int, key: str = "") -> None:
         """Something is put into the object `node` names: a list, a mapping, a buffer, a form; as its member `key`, if it has a name."""
-        if not value.origins and not value.texts:
+        if node is None or not value.origins and not value.texts:
             return
         path = self.dotted(node) if node.type not in ("call", "call_expression") else None  # what a call gives has no name
         if path is None:
@@ -612,17 +615,24 @@ class Code(Reading):
             return [textread.text(pattern)]
         return [textread.text(part) for part in textread.descendants(pattern, limit=200) if part.type in ("identifier", "shorthand_property_identifier_pattern")][:20]
 
-    def derived(self, name: Any, given: Any) -> None:
+    def pieces(self, name: Any, given: Any) -> frozenset[str]:
+        """The names that hold a piece of one entry once `name` is given `given`; asked before that, since `line = line.strip()` reads what it changes."""
+        if name is None or given is None or not self.state.tracked or not (entry := self.entry(given)):
+            return frozenset()
+        names = self.names_of(name) if name.type in _PATTERNS else []
+        return self.scope.joining(self.scope.group(entry), names) if names else frozenset()
+
+    def derived(self, name: Any, given: Any, pieces: frozenset[str]) -> None:
         """What a name is given by an assignment that later conditions need: the call that made it, and the entry it is a piece of."""
         if name is None or given is None:
             return
-        names = self.names_of(name) if name.type in ("identifier", "pattern_list", "tuple_pattern", "array_pattern", "list_pattern") else []
+        names = self.names_of(name) if name.type in _PATTERNS else []
         if len(names) == 1 and given.type in ("call", "call_expression"):
             self.tests[names[0]] = given
         elif names:
             self.tests.pop(names[0], None)
-        if names and self.state.tracked and (entry := self.entry(given)):
-            self.scope.link(self.scope.group(entry) | frozenset(names))
+        if pieces:
+            self.scope.link(pieces)
 
     def entry(self, node: Any) -> str:
         """The name of the loop's entry an expression is a piece of (`line.split("=")[0]`), empty when it is anything else."""
@@ -1897,8 +1907,9 @@ class Python(Code):
             right = node.child_by_field_name("right")
             value = self.value(right)
             left = node.child_by_field_name("left")
+            pieces = self.pieces(left, right)
             self.bind(left, value, self.line(node))
-            self.derived(left, right)
+            self.derived(left, right, pieces)
             return value
         if kind == "augmented_assignment":
             left, value = node.child_by_field_name("left"), self.value(node.child_by_field_name("right"))
@@ -1907,9 +1918,10 @@ class Python(Code):
                       else fv.join((replace(before, target=None), replace(value, target=None))), self.line(node))
             return value
         if kind == "named_expression":
-            value = self.value(node.child_by_field_name("value"))
-            self.bind(node.child_by_field_name("name"), value, self.line(node))
-            self.derived(node.child_by_field_name("name"), node.child_by_field_name("value"))
+            name, given = node.child_by_field_name("name"), node.child_by_field_name("value")
+            value, pieces = self.value(given), self.pieces(name, given)
+            self.bind(name, value, self.line(node))
+            self.derived(name, given, pieces)
             return value
         if kind == "pair":
             return fv.join(self.value(child) for child in textread.kids(node))
@@ -2072,8 +2084,9 @@ class JavaScript(Code):
             for child in textread.kids(node):
                 if child.type == "variable_declarator" and child.child_by_field_name("value") is not None:
                     name, given = child.child_by_field_name("name"), child.child_by_field_name("value")
-                    self.bind(name, self.value(given), self.line(child))
-                    self.derived(name, given)
+                    held, pieces = self.value(given), self.pieces(name, given)
+                    self.bind(name, held, self.line(child))
+                    self.derived(name, given, pieces)
         elif kind in ("function_declaration", "generator_function_declaration"):
             name = node.child_by_field_name("name")
             if name is None or not isinstance((self.scope.get(textread.js_identifier(name)) or NOTHING).target, Function):
@@ -2288,8 +2301,10 @@ class JavaScript(Code):
         if kind == "object":
             return self.object(node)
         if kind == "assignment_expression":
-            value = self.value(node.child_by_field_name("right"))
-            self.assign(node.child_by_field_name("left"), value, self.line(node))
+            left, right = node.child_by_field_name("left"), node.child_by_field_name("right")
+            value, pieces = self.value(right), self.pieces(left, right)
+            self.assign(left, value, self.line(node))
+            self.derived(left, right, pieces)
             return value
         if kind == "augmented_assignment_expression":
             left, value = node.child_by_field_name("left"), self.value(node.child_by_field_name("right"))

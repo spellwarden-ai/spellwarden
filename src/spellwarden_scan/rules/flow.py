@@ -47,7 +47,7 @@ class Hit:
 
 class Scope:
     """The names of one function, over those of what encloses it."""
-    __slots__ = ("values", "outer", "weak", "shared", "links", "sub", "given", "filled")
+    __slots__ = ("values", "outer", "weak", "shared", "links", "sub", "given", "filled", "round")
 
     def __init__(self, outer: Scope | None = None, *, sub: bool = False) -> None:
         self.values: dict[str, Value] = {}
@@ -58,6 +58,7 @@ class Scope:
         self.filled: dict[str, Value] = {}  # what was put into them
         self.shared: set[str] = set()  # names of an enclosing scope this one assigns (`global`, `nonlocal`)
         self.weak = 0  # inside a branch or a loop: an assignment adds to what a name can be
+        self.round = 0  # `weak` in the body of the innermost loop: what is assigned there holds for the rest of the round
 
     def get(self, name: str) -> Value | None:
         scope: Scope | None = self
@@ -87,14 +88,35 @@ class Scope:
         scope: Scope | None = self
         while scope is not None:
             if name in scope.links:
-                return scope.links[name]
+                links = scope.links
+                return frozenset(other for other in links[name] if name in links.get(other, ()))
             if name in scope.values:
                 break
             scope = scope.outer
         return frozenset()
 
     def link(self, names: frozenset[str]) -> None:
-        self.links.update(dict.fromkeys(names, names))
+        if len(names) <= _GROUP:
+            self.links.update(dict.fromkeys(names, names))
+
+    def unlink(self, name: str) -> None:
+        """A name that is given something else holds no piece of the entry any more."""
+        scope: Scope | None = self
+        while scope is not None:
+            scope.links.pop(name, None)
+            if name in scope.values:
+                break
+            scope = scope.outer
+
+    def joining(self, group: frozenset[str], names: Iterable[str]) -> frozenset[str]:
+        """`group` and those of `names` that an assignment of a piece of its entry makes hold nothing else: a name that held a secret before,
+        and is given the piece in a branch, may still hold the other one."""
+        if not group:
+            return group
+        return group | {name for name in names if name in group or not (held := self.get(name)) or not held.origins or self.weak <= self.round and self.holder(name) is self}
+
+
+_GROUP = 40  # names that hold a piece of one entry
 
 
 @dataclass
@@ -709,7 +731,7 @@ class Shell(Reading):
             if name is not None:
                 over = fv.join(value for child in values for value in self._split(child, self.word(child)))
                 self.scope.put(textread.text(name), replace(over, target=None, texts=fv.join([Value((part,)) for text in over.texts for part in text.split()]).texts))
-                self.scope.links.pop(textread.text(name), None)
+                self.scope.unlink(textread.text(name))
                 if values and all(child.type == "command_substitution" for child in values):  # `for line in $(cat .env)`
                     self.scope.link(frozenset((textread.text(name),)))
             printed = self._repeated(node.child_by_field_name("body"))
@@ -824,14 +846,16 @@ class Shell(Reading):
     def _repeated(self, body: Any) -> Value:
         if body is None:
             return NOTHING
-        scope = self.scope
+        scope, before = self.scope, self.scope.round
         scope.weak += 1
+        scope.round = scope.weak
         self.loops += 1
         try:
             printed = self.block(body)
             return printed if self.loops > 1 else fv.join((printed, self.block(body)))  # what one round leaves, the next one finds
         finally:
             scope.weak -= 1
+            scope.round = before
             self.loops -= 1
 
     def _assign(self, node: Any) -> None:
@@ -850,12 +874,12 @@ class Shell(Reading):
         before = self.scope.get(key)
         if added and before is not None:
             held = fv.longer(before, held) if isinstance(before.target, fv.Items) or isinstance(held.target, fv.Items) else self.concat((before, held))
+        entry = self._entry(value) if not added else ""
+        group = self.scope.joining(self.scope.group(entry), (key,)) if entry else frozenset()
+        self.scope.unlink(key)
         self.scope.put(key, held)
-        entry = self._entry(value)
-        if entry:
-            self.scope.link(self.scope.group(entry) | {key})
-        else:
-            self.scope.links.pop(key, None)
+        if group:
+            self.scope.link(group)
 
     def _declaration(self, node: Any) -> Value:
         words = [textread.text(child) for child in node.children[1:] if child.type == "word"]
@@ -912,7 +936,9 @@ class Shell(Reading):
             if target is None:
                 continue
             if target.type == "number":
-                where = self.open[textread.text(target)]
+                where = self.open.get(textread.text(target))
+                if where is None:  # `>&2`
+                    continue
             elif any(child.type in (">&", "<&") for child in redirect.children) and textread.text(target) in ("-", "1", "2"):
                 continue
             else:
