@@ -27,7 +27,7 @@ from spellwarden_scan.rules import patterns as P
 from spellwarden_scan.rules.growth_skl_032 import detect as _skl_032
 from spellwarden_scan.rules.growth_skl_036 import detect as _skl_036
 from spellwarden_scan.rules.growth_skl_037 import detect as _skl_037
-from spellwarden_scan.rules import environment, loaders, sends, shell_loaders
+from spellwarden_scan.rules import environment, loaders, sends, shell_loaders, textmap
 from spellwarden_scan.rules.growth_skl_039 import FIX as _FIX_039
 from spellwarden_scan.rules.growth_skl_039 import detect as _skl_039
 from spellwarden_scan.rules.growth_skl_040 import FIX as _FIX_040
@@ -698,6 +698,18 @@ def _decodes_and_runs_skl(commands: Iterable[tuple[str, int, str]]) -> Iterator[
             yield path, number, text
 
 
+def _decode_and_run(package: Package, unit: TextFile | CodeBlock) -> Iterator[Finding]:
+    """The commands of one text that decode and run. 2.0.0: a line of a Python or JavaScript file that holds a whole program is no one
+    command: the two words count when they stand in one function of it, and where the tree does not tell the finding is low."""
+    for path, number, line in _decodes_and_runs_skl(logical_commands(unit)):
+        told = textmap.in_one_function(package, path, number, line, [_DECODER, _PS_DECODER], [_EXECUTOR, _PS_EXECUTOR])
+        if told:
+            yield _finding("SW-SKL-004", "critical", TITLES["SW-SKL-004"], path, number, line, malicious=True)
+        elif told is None:
+            yield _finding("SW-SKL-004", "low", TITLES["SW-SKL-004"], path, number, line,
+                           evidence=f"line {number} decodes a text and runs one, and is too long to follow from the one to the other")
+
+
 # C1: a list marker indented at most three columns (`-`, `*`, `+`, or 1 to 9 digits and `.` or `)`), then white space
 _LIST_MARKER = re.compile(r" {0,3}(?:[-*+]|[0-9]{1,9}[.)])[ \t]")
 
@@ -831,9 +843,9 @@ def _skl_004(package: Package) -> Iterator[Finding]:
     reported: set[tuple[str, int]] = set()
     for unit in package.scripts():
         # `... | base64 -d \` then `| sh`: one command
-        for path, number, line in _decodes_and_runs_skl(logical_commands(unit)):
-            reported.add((path, number))
-            yield _finding("SW-SKL-004", "critical", TITLES["SW-SKL-004"], path, number, line, malicious=True)
+        for finding in _decode_and_run(package, unit):
+            reported.add((finding.location.path, finding.location.line))
+            yield finding
     # 1.30.0 (B2): a decode-and-run written as inline code in Markdown prose ("try with sudo: `sudo bash -c "..."`"), once per line
     for path, number, line, span in _prose_spans(package):
         if (path, number) not in reported and any(True for _ in _decodes_and_runs_skl([(path, number, span)])):
@@ -1807,6 +1819,13 @@ def _fetch_option(text: str, start: int) -> bool:
             and _CREDENTIALS_KEY_BEFORE.search(text, max(0, start - _KEY_REACH), start) is not None)
 
 
+def _sends_nothing(package: Package, path: str, number: int, text: str) -> bool:
+    """A command `_exfiltrating_commands` gives that sends no secret file: every secret path in it is no file it sends (1.30.0, A5), or it
+    is a line that holds a whole program and names the two in different functions (2.0.0). SW-SKL-008 says that such a line is not
+    followed (`flow`)."""
+    return _sends_no_file(text) or not textmap.in_one_function(package, path, number, text, [P.SECRET_PATHS], list(sends.of_file(path).matchers))
+
+
 def _skl_008(package: Package) -> Iterator[Finding]:
     """A command that sends a secret file (`sends.sends_secrets`), or a whole or narrowed environment form linked to a send
     (`environment.occurrences`, 1.34.0: the evidence says which; read on the text as written only, `_as_written`)."""
@@ -1815,8 +1834,8 @@ def _skl_008(package: Package) -> Iterator[Finding]:
     shown: dict[str, str] = {}  # review F2b: a long statement (a heredoc) is masked whole once, however many of its lines send
     for path, number, text in _exfiltrating_commands(package):
         words = sent.get((path, number))
-        if words is None and _sends_no_file(text):
-            continue  # 1.30.0 (A5): every secret path it names is no file it sends
+        if words is None and _sends_nothing(package, path, number, text):
+            continue
         if len(text) > EVIDENCE_MAX:  # only its masked start can show: the evidence is cut after it
             masked = shown.get(text)
             if masked is None:
@@ -1841,7 +1860,7 @@ def _flows_out(package: Package) -> list[flow.Hit]:
         best: dict[tuple[str, int], flow.Hit] = {}
         hits = flow.leaving(package)
         for path, number, text in _exfiltrating_commands(package) if hits else ():
-            if not _sends_no_file(text):  # only a command `_skl_008` reports takes the place of a flow, and only of its own
+            if not _sends_nothing(package, path, number, text):  # only a command `_skl_008` reports takes the place of a flow, and only of its own
                 inline.setdefault(path, []).append(number)
         for hit in hits:
             if any(number in (hit.source, hit.line) for number in inline.get(hit.path, ())):

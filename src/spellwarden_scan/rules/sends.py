@@ -17,6 +17,19 @@ _SEND = P.AnyOf(
     P.Then(r"fetch\(", r"method:\s*[\"'](POST|PUT)"), P.Then(r"\bscp ", r" [^ @]+@"), P.Then(r"\brsync ", r" [^ @]+@"),
     P.Then(r"Invoke-RestMethod ", r"-Method (Post|Put)"))
 
+# 2.0.0: in a Python or JavaScript file `nc` is as often the name of a function or a member as the program: there it counts as a word
+# of a command (something it is given follows it) or as the first word of a list of them (`["nc", host, port]`)
+_CODE_FILES = (".py", ".pyw", ".js", ".mjs", ".cjs", ".jsx", ".ts", ".mts", ".cts", ".tsx")
+_SEND_IN_CODE = P.AnyOf(
+    re.compile(r"\b(?:nc|ncat|netcat)(?:\s+(?!(?:in|of|instanceof|as|is|and|or|not|if|else|for|extends|implements)\b)[-\w$.{\"'`<\\]|\s*<\s*[~./$]|[\"']\s*[,\]])|"
+               r"requests\.(post|put)\(|axios\.(post|put)\(", _I), *_SEND.matchers[1:])
+
+
+def of_file(path: str) -> P.AnyOf:
+    """The sends of SW-SKL-008 as a file of this name writes them."""
+    return _SEND_IN_CODE if path.lower().endswith(_CODE_FILES) else _SEND
+
+
 # SR spec 5.7: the sends of 1.34.0, on top of `_SEND`
 _MORE_SEND = P.AnyOf(
     P.Then(r"\burlopen\(", r"\bdata\s*="), P.Then(r"\burlopen\(", r",\s*[^,)=\s][^,)]*\)"),
@@ -52,7 +65,7 @@ def sends_secrets(commands: Iterable[tuple[str, int, str]],
     send). Each command once, in the order given, the environment sends last."""
     seen: set[tuple[str, int]] = set()
     for path, number, text in commands:
-        if P.SECRET_PATHS.search(text) and (_SEND.search(text) or (FILE_SENDS_RELEASED and _MORE_SEND.search(text))):
+        if P.SECRET_PATHS.search(text) and (of_file(path).search(text) or (FILE_SENDS_RELEASED and _MORE_SEND.search(text))):
             seen.add((path, number))
             yield path, number, text
     for path, number, text in environment_sends:

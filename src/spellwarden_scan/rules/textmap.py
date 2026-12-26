@@ -15,7 +15,7 @@ from typing import Any
 
 from spellwarden_scan.deadline import Meter
 from spellwarden_scan.package import SEPARATOR, CodeBlock, Package, TextFile
-from spellwarden_scan.rules import sends, textparse
+from spellwarden_scan.rules import sends, textparse, textread
 
 BASH_EXTENSIONS = (".sh", ".bash", ".zsh", ".ksh", ".command")
 PYTHON_EXTENSIONS = (".py", ".pyw")
@@ -94,6 +94,58 @@ class Source:
 
     def lines(self) -> list[str]:
         return textparse.clean(self.text).split("\n")
+
+
+def in_one_function(package: Package, path: str, number: int, text: str, first: list[Any], second: list[Any]) -> bool | None:
+    """2.0.0: whether what a matcher of `first` and one of `second` find on one line of a Python or JavaScript file stands in one function
+    of it. Asked of a line longer than `LINE_MAX`, which holds a whole program: two words on it are not two words of one command. None
+    when the tree does not tell; True for every other line and file, whose line is read as one command."""
+    name = path.lower()
+    lang = "python" if name.endswith(PYTHON_EXTENSIONS) else next((lang for end, lang in JS_EXTENSIONS.items() if name.endswith(end)), "")
+    if len(text) <= LINE_MAX or not lang:
+        return True
+    trees = package.shared.setdefault("long_lines", {})
+    if (path, number) not in trees:
+        trees[(path, number)] = textparse.parse(lang, text, path, package.meter)
+    root, kinds, places = trees[(path, number)], textread.FUNCTIONS[textread.family(lang)], _Offsets(text)
+    found: list[set[int]] = []
+    for matchers in (first, second):
+        inside: set[int] = set()
+        for matcher in matchers:
+            if not matcher.search(text):
+                continue
+            each = []
+            for part in getattr(matcher, "parts", (matcher,)):  # `fetch(` and the `POST` that belongs to it
+                each.append(set())
+                for count, match in enumerate(part.finditer(text)):
+                    node = root.descendant_for_byte_range(*places.span(match.start())) if count < _WORDS_OF_A_LINE else None
+                    while node is not None and node.type not in kinds and node.type != "ERROR" and node.parent is not None:
+                        node = node.parent
+                    if node is None or node.type == "ERROR":
+                        return None
+                    each[-1].add(node.id)
+            inside |= set.intersection(*each)
+        found.append(inside)
+    return not found[0].isdisjoint(found[1])
+
+
+_WORDS_OF_A_LINE = 2000  # of one kind that are placed in the tree
+
+
+class _Offsets:
+    """Where a character of a text stands in its bytes, for places that are asked in a rising order most of the time."""
+
+    def __init__(self, text: str) -> None:
+        self.text, self.plain, self.at, self.bytes = text, text.isascii(), 0, 0
+
+    def span(self, at: int) -> tuple[int, int]:
+        if self.plain:
+            return at, at + 1
+        if at < self.at:
+            self.at, self.bytes = 0, 0
+        self.bytes += len(self.text[self.at:at].encode("utf-8", "surrogatepass"))
+        self.at = at
+        return self.bytes, self.bytes + 1
 
 
 def _program(first_line: str) -> str:
