@@ -71,4 +71,4 @@ SW-DEP-003 (low) needs no option and no network. It reports a package name that 
 
 It does not report a name with any other letter changed, added or missing: in 24,000 public skills each of the five such names was an honest package that the author meant.
 
-Neither finding is uploaded in [connected mode](connected-mode.md); the notice `dependency_findings_not_uploaded` counts them.
+Neither finding is uploaded in [connected mode](connected-mode.md); the notice `package_findings_not_uploaded` counts them.

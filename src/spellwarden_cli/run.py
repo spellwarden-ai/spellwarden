@@ -390,7 +390,7 @@ def scan(options: ScanOptions) -> Report:
         revision = state.ci_policy["revision"]
         held_back = connected.dependency_notice(report, sent=revision.dependency_findings)
         own = connected.advisory_notice(report, sent=revision.advisory_findings)  # 1.37.0: the same for SW-ADV findings
-        added = tuple(notice for notice in (held_back, own) if notice is not None)
+        added = tuple(notice for notice in (held_back, connected.package_notice(report), own) if notice is not None)
         sent = dataclasses.replace(report, notices=(*report.notices, *added)).sorted() if added else report
         # 1.34.0 (spec 12.2 E5): the lock's stdio pins travel with the upload of a server that says it takes them, never in the
         # report written here; None (the lock could not be read) leaves `connected.pins` out

@@ -3,8 +3,11 @@ fixture corpus a rule outside the mapping gives only its default severity and a 
 each rule module's own grades are read from the module, so a new grade fails here until the table is changed with it."""
 from __future__ import annotations
 
+import ast
 import json
+import re
 from collections.abc import Iterator
+from pathlib import Path
 
 import pytest
 from a2a_cards import card_bytes
@@ -16,6 +19,7 @@ from spellwarden_scan.model import SEVERITY_RANK, Finding, ProbeResult, ToolInfo
 from spellwarden_scan.probe import evaluate_probe
 from spellwarden_scan.rules import AREAS, RuleSet
 from spellwarden_scan.rules import a2a as a2a_rules
+from spellwarden_scan.rules import flow, skill
 from spellwarden_scan.rules import growth_skl_039, growth_skl_040, growth_skl_041, growth_skl_042
 from spellwarden_scan.rules import mcp as mcp_rules
 from spellwarden_scan.rules.graded import GRADED_SEVERITIES
@@ -32,7 +36,7 @@ def grade(finding: Finding) -> str:
 
 def test_the_table_holds_the_graded_rules_with_ordered_tuples_that_hold_each_rules_default():
     assert sorted(GRADED_SEVERITIES) == ["SW-A2A-024", "SW-CFG-009", "SW-CFG-016", "SW-CFG-017", "SW-CFG-018", "SW-DEP-001", "SW-MCP-001", "SW-MCP-011", "SW-MCP-012",
-                                         "SW-SKL-001", "SW-SKL-002", "SW-SKL-008", "SW-SKL-041", "SW-SKL-042", "SW-SKL-043", "SW-SKL-044", "SW-SKL-045", "SW-SKL-046", "SW-SKL-047", "SW-SKL-049"]
+                                         "SW-SKL-001", "SW-SKL-002", "SW-SKL-004", "SW-SKL-008", "SW-SKL-041", "SW-SKL-042", "SW-SKL-043", "SW-SKL-044", "SW-SKL-045", "SW-SKL-046", "SW-SKL-047", "SW-SKL-049"]
     for rule_id, grades in GRADED_SEVERITIES.items():
         assert rule_id in DEFAULT and len(grades) >= 2 and len(set(grades)) == len(grades), rule_id
         assert all(grade_ in SEVERITY_RANK for grade_ in grades), rule_id
@@ -54,6 +58,23 @@ def test_the_grades_the_rule_modules_hold_are_in_the_table():
         == set(GRADED_SEVERITIES["SW-MCP-012"])
     for rule_id, severity in a2a_rules.SEVERITY.items():
         assert DEFAULT[rule_id] == severity and (rule_id not in GRADED_SEVERITIES or rule_id == "SW-A2A-024"), rule_id
+
+
+def test_every_severity_a_rule_module_writes_beside_its_id_is_in_the_table():
+    """2.0.0: the service raises an uploaded severity the table does not list to the rule's default, so one left out is an alert."""
+    found = set()
+    for path in sorted(Path(skill.__file__).parent.glob("*.py")):
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            if isinstance(node, ast.Call) and len(node.args) >= 2 and isinstance(node.args[0], ast.Constant) and node.args[0].value in DEFAULT \
+                    and not (isinstance(node.func, ast.Name) and node.func.id == "make_rule"):
+                found |= {(node.args[0].value, each.value) for each in ast.walk(node.args[1]) if isinstance(each, ast.Constant) and each.value in SEVERITY_RANK}
+    assert ("SW-SKL-004", "medium") in found and ("SW-SKL-008", "medium") in found
+    assert {(rule_id, severity) for rule_id, severity in found if severity not in GRADED_SEVERITIES.get(rule_id, (DEFAULT[rule_id],))} == set()
+
+
+def test_every_severity_the_flow_reader_gives_is_in_the_table_for_both_of_its_rules():
+    given = {match for match in re.findall(r"""["'](low|medium|high|critical)["']""", Path(flow.__file__).read_text(encoding="utf-8"))}
+    assert given <= set(GRADED_SEVERITIES["SW-SKL-008"]) and given - {"critical"} <= set(GRADED_SEVERITIES["SW-SKL-049"])
 
 
 def test_a2a_024_gives_each_of_its_two_grades_and_no_other():

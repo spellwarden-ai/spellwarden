@@ -14,7 +14,8 @@ from types import MappingProxyType
 GRADED_SEVERITIES = MappingProxyType({
     "SW-SKL-001": ("low", "high"),  # `low` for an order to give out the system prompt or the conversation
     "SW-SKL-002": ("medium", "high"),  # the classes of stray characters it reports: `high` for reordering, carrying, splitting
-    "SW-SKL-008": ("low", "high", "critical"),  # `high` for the environment, `low` for a flow the reader cannot follow to its end
+    "SW-SKL-004": ("medium", "critical"),  # `medium` on a line that holds a whole program, where the decoder and the run stand in different functions
+    "SW-SKL-008": ("low", "medium", "high", "critical"),  # `high` for the environment, `medium` for a way out that has a use of its own or was not followed, `low` for a flow the reader cannot follow to its end
     "SW-SKL-041": ("medium", "high"),  # the reason it found for the bytecode
     "SW-SKL-042": ("medium", "high"),  # the reasons it found for the archive
     "SW-SKL-043": ("low", "medium", "high", "critical"),  # `critical` for a named host, `low` for an example that leaves the host open

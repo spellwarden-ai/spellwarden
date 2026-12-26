@@ -764,20 +764,31 @@ REPORT_ONLY_BLOCKS = ("lint", "analysis", "opinions", "verdicts", "references", 
 
 
 def dependency_notice(report: Report, *, sent: bool = False) -> Notice | None:
-    """The notice `dependency_findings_not_uploaded`, when the report holds SW-DEP findings; None otherwise. Added before the
-    upload, so the body carries it (review osv m5), and kept in the report when the upload went through. It never changes the
-    exit code. `sent` (1.34.0): the policy answer says the server takes SW-DEP findings, so none stayed behind and there is no
-    notice."""
-    rows = [row.finding for row in report.findings if row.finding.rule_id.startswith(DEPENDENCY_PREFIX)]
-    known = 0 if sent else sum(1 for finding in rows if finding.advisory is not None)
-    own = sum(1 for finding in rows if finding.advisory is None)
-    if not known and not own:
-        return None
-    groups = ((known, "known-vulnerability", "SW-DEP"), (own, "package", OWN_DEPENDENCY_RULES))
-    parts = [f"{count} {what} {'finding' if count == 1 else 'findings'} ({rules})" for count, what, rules in groups if count]
-    one = known + own == 1
-    return Notice("dependency_findings_not_uploaded", "", f"{' and '.join(parts)} {'is' if one else 'are'} in this report "
-                  f"and {'was' if one else 'were'} not uploaded: the service does not accept them yet")
+    """The notice `dependency_findings_not_uploaded`, when the report holds findings of a vulnerability lookup; None otherwise.
+    Added before the upload, so the body carries it (review osv m5), and kept in the report when the upload went through. It
+    never changes the exit code. `sent` (1.34.0): the policy answer says the server takes these findings, so none stayed behind
+    and there is no notice. The service reads this code as "the lookup's findings are not here", so it says nothing else
+    (`package_notice`)."""
+    count = 0 if sent else _dependency_findings(report, of_a_lookup=True)
+    return _left_behind("dependency_findings_not_uploaded", count, "known-vulnerability", "SW-DEP") if count else None
+
+
+def package_notice(report: Report) -> Notice | None:
+    """2.0.0: the notice `package_findings_not_uploaded`: findings about a package itself (OWN_DEPENDENCY_RULES), which no server
+    takes yet. A code of its own, because the service judges by the other one whether a known vulnerability is gone."""
+    count = _dependency_findings(report, of_a_lookup=False)
+    return _left_behind("package_findings_not_uploaded", count, "package", OWN_DEPENDENCY_RULES) if count else None
+
+
+def _dependency_findings(report: Report, *, of_a_lookup: bool) -> int:
+    return sum(1 for row in report.findings if row.finding.rule_id.startswith(DEPENDENCY_PREFIX)
+               and (row.finding.advisory is not None) == of_a_lookup)
+
+
+def _left_behind(code: str, count: int, what: str, rules: str) -> Notice:
+    noun, verb, was = ("finding", "is", "was") if count == 1 else ("findings", "are", "were")
+    return Notice(code, "", f"{count} {what} {noun} ({rules}) {verb} in this report and {was} not uploaded: "
+                            "the service does not accept them yet")
 
 
 # 1.37.0: the findings of the advisory check, left out until the policy answer says the server takes them

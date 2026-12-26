@@ -254,8 +254,11 @@ def test_the_notice_of_the_upload_names_what_stayed_behind():
     rows = [Finding(rule, "low", "t", Location("a", 1), "e", "c" * 64, False) for rule in ("SW-DEP-003", "SW-DEP-004")]
     report = SimpleNamespace(findings=[ReportFinding(one, "a") for one in rows])
     message = "2 package findings (SW-DEP-003, SW-DEP-004) are in this report and were not uploaded: the service does not accept them yet"
-    assert connected.dependency_notice(report, sent=True).message == connected.dependency_notice(report).message == message
-    assert connected.dependency_notice(SimpleNamespace(findings=[])) is None
+    notice = connected.package_notice(report)
+    assert (notice.code, notice.message) == ("package_findings_not_uploaded", message)
+    # the service reads the other code as "the findings of the vulnerability lookup are not here"
+    assert connected.dependency_notice(report) is None and connected.dependency_notice(report, sent=True) is None
+    assert connected.package_notice(SimpleNamespace(findings=[])) is None
 
 
 def test_an_accepted_package_is_never_called_gone_by_a_command_that_fetches_nothing():

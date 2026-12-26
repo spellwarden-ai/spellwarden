@@ -134,7 +134,9 @@ NOTICE_CODES = ("no_agent_content", "git_unavailable", "exec_bits_unknown", "sym
                 # 2.0.0: the packages of --inspect-packages
                 "packages_fork_disabled", "package_not_inspected", "package_hash_mismatch",
                 # 2.0.0: `--opinions`
-                "second_opinion")
+                "second_opinion",
+                # 2.0.0: the hosts the `model_hosts` setting accepted; the findings about packages themselves an upload leaves out
+                "model_hosts_accepted", "package_findings_not_uploaded")
 # 1.37.0: what the advisory check says of itself. Every output shows these, also one that has no list of notices, and none is
 # uploaded to a service that does not take advisory findings
 ADVISORY_NOTICES = ("advisories_live", "advisories_not_looked_up", "advisories_cache_unused", "advisories_feed_disagrees",
