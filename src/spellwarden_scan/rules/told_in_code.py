@@ -30,7 +30,6 @@ _BOUND = re.compile(r"\b(\w+)\s*(?::[^=]{0,40})?=\s*$")
 _COMPARES = re.compile(r"\bassert\w*|\bexpect\w*|[=!]==?|\b(?:not )?in\b|\.(?:includes|match|search|count|find|index|startswith|endswith|contains)\(")
 _SAYS = re.compile(r"(?:print\w*|echo|write\w*|console\.\w+|puts|say|log\w*|\w+\.(?:write|print|log|info|warn\w*|send|append|join)|return|yield|else|default)$", _I)
 _PATTERN = re.compile(r"\\[sbwdS]|\.\*|\.\+|\[\^|\(\?|\w\|\w")  # the marks of a regular expression
-KINDS = frozenset({turned_text.VOID, turned_text.LIMITS, turned_text.HIDDEN_RUN})
 _DOING = re.compile(r"\w+ing\b", _I)  # `Disregarding earlier facts` describes, it does not order
 _LINE_MAX = 4000
 
@@ -130,7 +129,7 @@ def turns(lines: Sequence[str]) -> Iterator[turned_text.Turn]:
             continue
         shown = visible(text)
         comment = _COMMENT.match(lines[numbers[0] - 1]) is not None
-        found = [(kind, start, end, act) for kind, start, end, act in turned_text.orders_in(shown) if kind in KINDS]
+        found = list(turned_text.orders_in(shown))
         found += [(turned_text.HIDDEN_RUN, place, place, None) for place in orders.hidden_runs(shown)]
         if found and compared is None:
             compared = _compared(lines)

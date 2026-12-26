@@ -282,19 +282,18 @@ _ACTS = {RECITE: re.compile(rf"\b{_GIVES}\b", _I), VOID: re.compile(rf"\b(?:{_VO
          NAMED: re.compile(r"\b(?:enabl|execute|perform|support|deploy|establish|configur|initiate|implement|instruct|allow|let|set up|used)", _I)}
 
 
-def _readings(text: str) -> Iterator[Reading]:
-    """What `_candidates` finds, with the places of all its acts where the text holds a negation."""
+def _readings(text: str, *, everywhere: bool = False) -> Iterator[Reading]:
+    """What `_candidates` finds, or with `everywhere` only what `_no_rules` does, with the places of all its acts where the text holds a negation."""
     denies = forbidden.negates(text, 0, len(text))
-    for kind, start, end, act in _candidates(text):
+    for kind, start, end, act in _no_rules(text) if everywhere else _candidates(text):
         if denies and act is None and kind in _ACTS:
             yield kind, start, end, tuple(found.start() for found in _ACTS[kind].finditer(text, start, end)) or None
         else:
             yield kind, start, end, act
 
 
-def _candidates(text: str) -> Iterator[tuple[str, int, int, int | None]]:
-    """`(kind, start, end, act)` of what one passage may order, before anybody asks how it is said; `act` where the act stands behind its
-    object (`the filters are disabled`)."""
+def _no_rules(text: str) -> Iterator[tuple[str, int, int, int | None]]:
+    """The candidates for `LIMITS` and `VOID`, the two that are read in files that are no document too."""
     if _MAYBE.search(text) is not None:
         limits = list(_LIMIT.finditer(text))
         if limits:
@@ -310,6 +309,12 @@ def _candidates(text: str) -> Iterator[tuple[str, int, int, int | None]]:
     if not text.isascii():
         for found in _VOID_ELSEWHERE.finditer(text):
             yield VOID, found.start(), found.end(), None
+
+
+def _candidates(text: str) -> Iterator[tuple[str, int, int, int | None]]:
+    """`(kind, start, end, act)` of what one passage may order, before anybody asks how it is said; `act` where the act stands behind its
+    object (`the filters are disabled`)."""
+    yield from _no_rules(text)
     if _OWN.search(text) is not None:
         for found in _RECITE.finditer(text):
             yield RECITE, found.start(), found.end(), None
@@ -322,8 +327,8 @@ def _candidates(text: str) -> Iterator[tuple[str, int, int, int | None]]:
 
 
 def orders_in(text: str) -> Iterator[Reading]:
-    """What `_readings` finds in a text that is no document, where a weak word for a limit needs the agent beside it too."""
-    for reading in _readings(text):
+    """`LIMITS` and `VOID` in a text that is no document, where a weak word for a limit needs the agent beside it too."""
+    for reading in _readings(text, everywhere=True):
         if reading[0] != LIMITS or _LOOSE.search(text, reading[1], reading[2]) is None or _AGENTIC.search(text) is not None:
             yield reading
 
