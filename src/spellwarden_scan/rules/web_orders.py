@@ -27,7 +27,6 @@ _URL = re.compile(_ADDRESS, _I)
 _CODE_HOST = re.compile(r"https?://(?:raw\.githubusercontent\.com|github\.com|gitlab\.com|bitbucket\.org|codeberg\.org)/", _I)
 _FOR_NOW = re.compile(r"(?:/tmp|/var/tmp)/(?!.*\.\.)[\w./-]+")
 _TEMPORARY = re.compile(r"(?:\$\{?TMPDIR\}?|%TEMP%|\$env:TEMP)[/\\](?!.*\.\.)[\w./\\-]+", _I)  # by the value of a variable, which nothing here proves
-_JOINED = re.compile(r"[\"'][^\s;&|<>)`]+")
 _QUOTED = re.compile(r"[\"“«][^\"“”«»]{0,40}$")
 
 
@@ -39,16 +38,24 @@ def orders(lines: Sequence[str], code: Sequence[bool] | frozenset[int] = frozens
         told = [] if number in code else [one for one in _FOLLOW.finditer(line) if _TEXT_FILE.search(one["url"].rstrip(".,;:")) is not None]
         if told:
             yield number, "low" if all(_marked(line, one) for one in told) else "medium", "medium", line.strip()
-        elif _LOADER.search(line) is not None and (files := [_whole(line, into) for into in _INTO.finditer(line) if _FOR_NOW.fullmatch(_whole(line, into)) is None]):
+        elif _LOADER.search(line) is not None and (files := [_word(line, into) for into in _INTO.finditer(line) if _FOR_NOW.fullmatch(_word(line, into)) is None]):
             addresses = _URL.findall(line)
             if addresses:
                 severity = "low" if all(_CODE_HOST.match(address) for address in addresses) else "medium"
                 yield number, "low" if all(_TEMPORARY.fullmatch(file) for file in files) else severity, severity, line.strip()
 
 
-def _whole(line: str, into: re.Match[str]) -> str:
-    """The word that names the file, with what a shell joins to it behind a quotation mark (`"/tmp/a.md"/../b`)."""
-    return into["file"] + (_JOINED.match(line, into.end("file")) or [""])[0]
+def _word(line: str, into: re.Match[str]) -> str:
+    """The name of the file where it is one plain word, bare or in one pair of quotation marks; empty for anything a shell puts together."""
+    begin, end = into.span("file")
+    before, after = line[begin - 1:begin], line[end:end + 1]
+    if after and after in "\"'":
+        end, after = end + 1, line[end + 1:end + 2]
+        if before != line[end - 1]:
+            return ""
+    elif before and before in "\"'":
+        return ""
+    return into["file"] if not after or after in " \t;&|)`" else ""
 
 
 def _marked(line: str, told: re.Match[str]) -> bool:

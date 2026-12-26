@@ -125,7 +125,17 @@ def _hides(name: str, words: list[str], redirects: list[tuple[str, str, str]]) -
         and any(operator in (">", ">|") and _record(target) for _descriptor, operator, target in redirects)
 
 
-_KEEPS = re.compile(r"HISTFILE|HISTSIZE|_history\b|/var/(?:log|run)/")
+_KEEPS = re.compile(r"HIST|\bunset\b|(?:^|[\n;&|({])\s{0,40}\d?>")
+_ANSI = re.compile(r"\$'((?:[^'\\]|\\.)*)'", re.S)
+
+
+def _bare(node: Any) -> str:
+    """The word a shell makes of `node`, its quotation marks taken off. An expansion without a value in the text stays as it is written."""
+    given = textread.sh_value(node)
+    if given is not None:
+        return given
+    raw = _ANSI.sub(lambda piece: textread.ansi_c(piece[1]), textread.text(node))
+    return re.sub(r"\$(?=\")|[\"'\\]", "", raw)
 
 
 def _untold(source: Any, package: Package) -> Iterator[int]:
@@ -138,13 +148,15 @@ def _untold(source: Any, package: Package) -> Iterator[int]:
             given = "" if value is None else textread.sh_value(value)
             found = name is not None and (textread.text(name) == "HISTFILE" and given in ("", "/dev/null") or textread.text(name) == "HISTSIZE" and given == "0")
         elif node.type == "unset_command":
-            found = any(textread.text(child) == "HISTFILE" for child in textread.kids(node))
+            word, end = "", -1
+            for child in textread.kids(node):  # the grammar cuts `HIST'FILE'` in two
+                word, end = (word if child.start_byte == end else "") + _bare(child), child.end_byte
+                found = found or word == "HISTFILE"
         elif node.type == "redirected_statement" and node.child_by_field_name("body") is None:
             for each in node.children:
                 target = each.child_by_field_name("destination") if each.type == "file_redirect" else None
                 if target is not None and any(child.type in (">", ">|") for child in each.children):
-                    given = textread.sh_value(target)  # `$HOME/.bash_history` has no value the text gives: read as it is written
-                    found = found or _record(re.sub(r"[\"'\\]", "", textread.text(target)) if given is None else given)
+                    found = found or _record(_bare(target))
         if found:
             yield node.start_point[0]
 
@@ -274,7 +286,7 @@ def _all(package: Package) -> Iterator[Hit]:
             bomb = _BOMB.search(text)
             if bomb is not None and source.lang == "bash":
                 yield _of_row(source, (text.count("\n", 0, bomb.start()), "high"), 0, source.path in documents, "bomb")
-            if source.lang == "bash" and source.root is not None and ("$'" in text or _KEEPS.search(re.sub(r"[\"'\\]", "", text)) is not None):
+            if source.lang == "bash" and source.root is not None and _KEEPS.search(text) is not None:
                 rows = source.text.split("\n")
                 for row in _untold(source, package):
                     yield Hit(source.path, source.first_line + row, rows[row].strip() if row < len(rows) else "", "trail", source.path in documents, _LEVEL["trail"])
