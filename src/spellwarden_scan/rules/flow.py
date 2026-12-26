@@ -46,43 +46,46 @@ class Hit:
 
 
 class Scope:
-    """The names of one function, over those of what encloses it."""
-    __slots__ = ("values", "outer", "weak", "shared", "sub", "given", "filled", "local", "left", "inner", "maybe")
+    """The names of one function, over those of what encloses it. A block, a loop or a `case` has none of its own: a name has one set of
+    values in the whole function."""
+    __slots__ = ("values", "gone", "outer", "part", "shared", "own", "given", "filled")
 
-    def __init__(self, outer: Scope | None = None, *, sub: bool = False, inner: bool = False) -> None:
+    def __init__(self, outer: Scope | None = None, *, part: bool = False) -> None:
         self.values: dict[str, Value] = {}
+        self.gone: dict[str, Value] = {}  # what a name held before it was given another value for sure
         self.outer = outer
-        self.sub = sub  # a shell's own: what it assigns starts from what the outer one holds
+        self.part = part  # the names of one expression of the function around it (a comprehension)
+        self.shared: dict[str, bool] = {}  # names of an enclosing scope this one assigns (`global`, `nonlocal`), and whether it is the outermost one
+        self.own: set[str] = set()  # the names that are this function's on every line of it (JavaScript)
         self.given: set[str] = set()  # the parameters that still are what the caller gave
         self.filled: dict[str, Value] = {}  # what was put into them
-        self.inner = inner  # a block of the function around it, which keeps the names it declares
-        self.shared: dict[str, bool] = {}  # names of an enclosing scope this one assigns (`global`, `nonlocal`), and whether it is the outermost one
-        self.local: dict[str, int] = {}  # the names a shell function keeps for itself, with the branches around the line that says so
-        self.left: dict[str, Value] = {}  # what it gave the others, which its caller finds
-        self.maybe = 0  # inside what may not run, or runs in a shell of its own
-        self.weak = 0  # inside a branch or a loop: an assignment adds to what a name can be
 
-    def get(self, name: str) -> Value | None:
-        scope: Scope | None = self
-        while scope is not None:
-            found = scope.values.get(name)
-            if found is not None:
-                return found
-            scope = scope.outer
-        return None
+    def every(self, name: str) -> Value | None:
+        """All a name ever held."""
+        held, gone = self.values.get(name), self.gone.get(name)
+        return held if held is None or gone is None else fv.beside(gone, held, last=True).left()
 
-    def holder(self, name: str) -> Scope:
+    def find(self, name: str) -> tuple[Scope | None, Value | None]:
+        """The scope that has a name, and what it holds: that of a function around this one, all it ever held, since this one can run at any time."""
         scope: Scope | None = self
+        outside = False
         while scope is not None:
             if name in scope.values:
-                return scope
+                return scope, scope.every(name) if outside else scope.values[name]
+            outside = outside or not scope.part
             scope = scope.outer
-        return self
+        return None, None
+
+    def get(self, name: str) -> Value | None:
+        return self.find(name)[1]
+
+    def holder(self, name: str) -> Scope:
+        return self.find(name)[0] or self
 
     def whole(self) -> Scope:
-        """The scope of the function a block is in."""
+        """The scope of the function."""
         scope = self
-        while scope.inner and scope.outer is not None:
+        while scope.part and scope.outer is not None:
             scope = scope.outer
         return scope
 
@@ -92,26 +95,14 @@ class Scope:
             scope = scope.outer
         return scope
 
-    def put(self, name: str, value: Value, *, add: bool = False, again: bool = False) -> bool:
-        """`add`: the name can still hold what it held. `again`: in a loop, where what it held can be the entry of a round before; gives
-        whether it was."""
-        held, marked = self.values.get(name), False
-        if self.sub and name not in self.local:
-            self.left[name] = fv.either((self.left.get(name, NOTHING), value.left())) if add or self.weak or self.maybe else value.left()
-        if held is None and self.sub and (add or self.weak) and self.outer is not None:
-            held = self.outer.get(name)
-        if held is not None and (add or self.weak):
-            if again and held.origins and (entries := Reading.entries_of(value)):
-                now = held.again(entries)
-                held, marked = now, now is not held
-            value = fv.either((held, value))
+    def put(self, name: str, value: Value, *, add: bool) -> None:
+        """Gives a name a value. `add`: it can still hold what it held."""
+        held = self.values.get(name)
+        if add:
+            value = fv.beside(self.get(name) or fv.UNSET, value, last=True) if held is None else fv.beside(held, value)
+        elif held is not None and not fv.covers(value, held):
+            self.gone[name] = fv.beside(self.gone.get(name, fv.UNSET), held)
         self.values[name] = value
-        return marked
-
-    def close(self) -> None:
-        """Behind a branch, a `local` in it says nothing."""
-        while self.local and next(reversed(self.local.values())) > self.weak + self.maybe:
-            self.local.popitem()
 
 
 @dataclass
@@ -133,6 +124,7 @@ class State:
     hits: dict[tuple[int, str, str], Hit] = field(default_factory=dict)
     calls: int = 0
     nodes: int = 0
+    entered: int = 0  # how often a loop or a `read` gave an entry
     tracked: bool = False  # a value with an origin was met
     sent: dict[str, dict[str, None]] = field(default_factory=dict)  # the named variables that go to one place
     past: int = 0  # the first line a bound kept the reader from following a value on
@@ -149,8 +141,9 @@ class Reading:
         self.nested = False  # a program inside another one: the holes in its text are real ones
         self.depth = 0
         self.loops = 0  # the loops around what is read
-        self.level = -1  # the branches around what every round of the innermost of them reads
-        self.loose: list[tuple[Scope, str, int]] = []  # the names a branch in it gave an entry of the round, with the branches around that
+        self.inside = 0  # the branches, loops and blocks of the function around what is read: 0 for a line of the function itself
+        self.level = -1  # as many as there are around what every round of the innermost loop reads
+        self.loose: list[tuple[Scope, str, int]] = []  # the names a branch in it gave an entry of the round, with those around that
         self.scope = Scope()
         self.folder: tuple[str, ...] = ()  # where the program went (`cd`), which its relative paths start from
 
@@ -198,20 +191,16 @@ class Reading:
         self.state.nodes += work // 4
         return fv.concat(parts, between)
 
-    def perhaps(self, run: Callable[[], Any]) -> Any:
-        """Reads what may not run, or may stop half way: a name it gives a value can still hold what it held before."""
-        scope, before = self.scope, dict(self.scope.values)
-        self.state.nodes += len(before) // 8
-        scope.maybe += 1
+    def branch(self, run: Callable[[], Any]) -> Any:
+        """Reads what may not run, or not to its end: what it gives a name stands beside what the name held."""
+        self.inside += 1
         try:
-            found = run()
+            return run()
         finally:
-            scope.maybe -= 1
-            scope.close()
-        for name, value in list(scope.values.items()):
-            if (held := before.get(name)) is not None and held is not value:
-                scope.values[name] = fv.either((held, value))
-        return found
+            self.inside -= 1
+            while self.loose and self.loose[-1][2] > self.inside:  # behind it, that can stand beside an entry of a round before
+                holder, name, _ = self.loose.pop()
+                holder.values[name] = holder.values[name].left()
 
     def under(self, entries: Collection[tuple[str, str]], run: Callable[[], Any]) -> Any:
         """Reads a branch behind a condition on these entries."""
@@ -234,7 +223,7 @@ class Reading:
         """Behind the branch a name holds what it held, or what the branch gave it."""
         for holder, name, held, chosen in reversed(kept):
             now = holder.values.get(name)
-            holder.values[name] = held if now is None or now is chosen else fv.either((held, now))
+            holder.values[name] = held if now is None or now is chosen else fv.beside(held, now)
 
     def held(self) -> list[tuple[Scope, str, Value]]:
         """Every name that can be read here and what it holds."""
@@ -246,55 +235,56 @@ class Reading:
         return found
 
     def rounds(self, run: Callable[[], Any]) -> list[Any]:
-        """A loop: twice, since one round finds what the round before left; once inside another loop. Behind a round, what was given a
-        name in it is no entry of its own any more: others can stand beside it."""
+        """A loop: twice, since one round finds what the round before left; once inside another loop. Behind a round that gave an entry,
+        what was given a name in it is no entry of its own any more: others can stand beside it."""
         before = {(id(scope), name): value for scope, name, value in self.held()}
         found = []
         for _ in range(1 if self.loops else 2):
             self.loops += 1
-            level, self.level = self.level, self.branched() + 1
+            level, self.level, entered = self.level, self.inside + 1, self.state.entered
             try:
                 found.append(run())
             finally:
                 self.loops -= 1
                 self.level = level
-            for holder, name, held in self.held():
+            for holder, name, held in self.held() if self.state.entered > entered else ():
                 if before.get((id(holder), name)) is not held:
                     holder.values[name] = held.before()
         return found
 
-    def branched(self) -> int:
-        """The branches and loops of the function around what is read."""
-        scope, found = self.scope, self.scope.weak
-        while (scope.inner or scope.sub) and scope.outer is not None:
-            scope = scope.outer
-            found += scope.weak
+    def repeated(self, head: Callable[[], Any], body: Callable[[], Any]) -> list[Any]:
+        """A loop: `head` gives its names what a round begins with, which is sure for as long as the round lasts."""
+        scope, before = self.scope, dict(self.scope.values)
+        self.state.nodes += len(before) // 8
+
+        def one() -> Any:
+            inside, self.inside = self.inside, 0
+            try:
+                head()
+            finally:
+                self.inside = inside
+            return self.branch(body)
+        found = self.rounds(one)
+        for name, now in scope.values.items():
+            held = before.get(name) or scope.outer and scope.outer.get(name)
+            if held and held is not now:
+                scope.values[name] = fv.beside(held, now)
         return found
 
-    def keep(self, name: str, value: Value, holder: Scope | None = None, *, add: bool = False) -> None:
-        """Gives a name of this function a value."""
-        holder = holder or self.scope
-        if holder.put(name, value, add=add, again=self.level >= 0) and (around := self.branched()) > self.level:
-            self.loose.append((holder, name, around))
+    def keep(self, name: str, value: Value) -> None:
+        """Gives a name of this function a value: in place of what it held on a line of the function itself, beside it on one that may not run."""
+        scope, add = self.scope, self.inside > 0 and not self.scope.part
+        held = scope.values.get(name) if add and self.level >= 0 else None
+        if held is not None and held.origins and (entries := self.entries_of(value)) and (now := held.again(entries)) is not held:
+            scope.values[name] = now
+            if self.inside > self.level:
+                self.loose.append((scope, name, self.inside))
+        scope.put(name, value, add=add)
 
-    def close(self) -> None:
-        """Behind a branch, what it gave a name can stand beside an entry of a round before."""
-        self.scope.close()
-        if self.loose:
-            around = self.branched()
-            while self.loose and self.loose[-1][2] > around:
-                holder, name, _ = self.loose.pop()
-                holder.values[name] = holder.values[name].left()
-
-    def weakly(self, run: Callable[[], Any]) -> Any:
-        """Reads what may not run at all."""
-        scope = self.scope
-        scope.weak += 1
-        try:
-            return run()
-        finally:
-            scope.weak -= 1
-            self.close()
+    def entering(self, value: Value) -> Value:
+        """The entry a loop or a `read` gives in one round."""
+        self.state.entered += 1
+        return value.entered()
 
     @staticmethod
     def entries_of(value: Value) -> frozenset[tuple[str, str]]:
@@ -480,7 +470,7 @@ class Reading:
             reading.depth, reading.host, reading.folder, reading.nested = self.depth + 1, self, self.folder, True
             reading.holes = replace(command, texts=(), name="", target=None)
             if own is not None:
-                reading.scope, reading.functions, reading.running, reading.open = own.scope, own.functions, own.running, own.open
+                reading.scope, reading.functions, reading.running, reading.open, reading.refs, reading.firm, reading.inside = own.scope, own.functions, own.running, own.open, own.refs, own.firm, 1
             found.append(reading.block(self.tree("bash", text), given))
             reading.ended()
         return fv.join(found) if found else replace(command, texts=(), name="", target=None).graded(fv.UNSURE)
@@ -624,6 +614,7 @@ _CURL_DATA = frozenset({"d", "data", "data-raw", "data-binary", "data-urlencode"
 _CURL_THROUGH = frozenset({"x", "proxy", "proxy1.0", "preproxy", "socks4", "socks4a", "socks5", "socks5-hostname", "resolve", "connect-to"})
 _THROUGH = re.compile(r"^(?:\w+://)?(?:[^@/]*@)?(?:[^:\[\]]*:[0-9]*:(?=[^:]))?")  # `host:port:` of --resolve and --connect-to
 _WGET_VALUES = frozenset({"O", "o", "a", "P", "t", "T", "U", "w", "Q", "e", "i", "l", "A", "R", "D", "I", "X", "B"})
+_KEYWORDS = frozenset({"if", "then", "elif", "else", "fi", "while", "until", "for", "do", "done", "case", "esac"})  # as the name of a command: the grammar lost the lines around it
 _ASSIGNING = frozenset({"export", "declare", "typeset", "local", "readonly"})
 _PROXIES = ("http_proxy", "https_proxy", "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "all_proxy")
 _PACKS = {"gzip": ".gz", "pigz": ".gz", "bzip2": ".bz2", "xz": ".xz", "zstd": ".zst", "lz4": ".lz4", "compress": ".Z"}
@@ -689,6 +680,8 @@ class Shell(Reading):
         self.functions: dict[str, Any] = {}
         self.running: list[str] = []
         self.passed: list[list[Value]] = []  # the arguments of each function that runs
+        self.refs: dict[str, tuple[str, ...]] = {}  # the names a name stands for (`local -n`)
+        self.firm: set[str] = set()  # the names that take no other value (`readonly`)
         self.given = NOTHING  # the standard input of the loop or the function that is read
         self.read_through: set[str] = set()
         self.bases: dict[str, tuple[Sequence[str], int]] = {}  # the text each function is in: a document has several
@@ -791,11 +784,11 @@ class Shell(Reading):
         inner = [child for child in node.children if child.is_named]
         if inner and all(child.type == "file_redirect" for child in inner):  # `$(< file)`
             return fv.join(self.read(self.word(child.child_by_field_name("destination")), self.line(node)) for child in inner if child.child_by_field_name("destination") is not None)
-        held, self.scope, folder = self.scope, Scope(self.scope, sub=True), self.folder
+        folder = self.folder
         try:
-            return fv.join([self.block(child) for child in inner])
+            return self.branch(lambda: fv.join([self.block(child) for child in inner]))
         finally:
-            self.scope, self.folder = held, folder
+            self.folder = folder
 
     def _split(self, node: Any, held: Value) -> list[Value]:
         """The words an expansion gives: each element of an array, and without quotes the words of its text."""
@@ -835,17 +828,11 @@ class Shell(Reading):
             return NOTHING
         if kind == "pipeline":
             printed: Value = self.given
-            scope = self.scope
-            scope.maybe += 1
-            try:
-                for child in textread.kids(node):
-                    printed = self.block(child, printed)
-            finally:
-                scope.maybe -= 1
-                scope.close()
+            for child in textread.kids(node):
+                printed = self.branch(lambda child=child, given=printed: self.block(child, given))
             return printed
         if kind == "redirected_statement":
-            return self._redirected(node)
+            return self.branch(lambda: self._redirected(node))
         if kind == "function_definition":
             name = node.child_by_field_name("name")
             called = textread.text(name) if name is not None else ""
@@ -858,41 +845,43 @@ class Shell(Reading):
             return NOTHING
         if kind == "for_statement":
             values = [child for child in textread.kids(node) if child.type not in ("variable_name", "do_group", "comment", "compound_statement")]
-            name, over = node.child_by_field_name("variable"), NOTHING
+            name, over, lines = node.child_by_field_name("variable"), NOTHING, False
             if name is not None:
                 over = fv.join(value for child in values for value in self._split(child, self.word(child)))
-                if values and all(child.type == "command_substitution" for child in values):  # `for line in $(cat .env)`
-                    over = over.entered()
+                lines = bool(values) and all(child.type == "command_substitution" for child in values)  # `for line in $(cat .env)`
                 over = replace(over, target=None, texts=fv.join([Value((part,)) for text in over.texts for part in text.split()]).texts)
-            return self._repeated(lambda: self.keep(textread.text(name), over) if name is not None else None, node.child_by_field_name("body"))
+            return self._repeated(lambda: self.keep(textread.text(name), self.entering(over) if lines else over) if name is not None else None, node.child_by_field_name("body"))
         if kind in ("while_statement", "c_style_for_statement"):
             condition = node.child_by_field_name("condition")
             return self._repeated(lambda: self.block(condition) if condition is not None else None, node.child_by_field_name("body"))
         if kind == "case_statement":
             subject = node.child_by_field_name("value")
             entry = self.entries_of(self.word(subject)) if subject is not None else frozenset()
-            return fv.join([self.weakly(lambda child=child: self._case(child, entry)) for child in textread.kids(node) if child.type == "case_item"])
+            return fv.join([self.branch(lambda child=child: self._case(child, entry)) for child in textread.kids(node) if child.type == "case_item"])
         if kind in ("if_statement", "elif_clause", "else_clause"):
             condition, printed_all = node.child_by_field_name("condition"), []
             chosen = self.tested(condition, True) if condition is not None else frozenset()
             for child in textread.kids(node):
                 if child == condition or child.type in ("elif_clause", "else_clause"):
-                    printed_all.append(self.weakly(lambda child=child: self.block(child)))
+                    printed_all.append(self.branch(lambda child=child: self.block(child)))
                 else:
-                    printed_all.append(self.under(chosen, lambda child=child: self.weakly(lambda: self.block(child))))
+                    printed_all.append(self.under(chosen, lambda child=child: self.branch(lambda: self.block(child))))
             branch = [child for child in textread.kids(node) if child != condition]
             if branch and self._ends(branch[-1]):
                 self._pinned(condition, "!=")
             return fv.join(printed_all)
         if kind == "subshell":
-            held, self.scope, folder = self.scope, Scope(self.scope, sub=True), self.folder
+            folder = self.folder
             try:
-                return fv.join([self.block(child) for child in textread.kids(node)])
+                return self.branch(lambda: fv.join([self.block(child) for child in textread.kids(node)]))
             finally:
-                self.scope, self.folder = held, folder
+                self.folder = folder
         if kind == "list":
             return self._list(node)
-        return fv.join([self.block(child) for child in textread.kids(node)])
+        children = textread.kids(node)
+        listed = kind in ("program", "do_group", "variable_assignments") or kind == "compound_statement" and node.parent is not None and node.parent.type == "function_definition"
+        sure = listed and not node.has_error and not any(child.type == "command" and (name := child.child_by_field_name("name")) is not None and textread.text(name) in _KEYWORDS for child in children)
+        return fv.join([self.block(child) if sure and (child.next_sibling is None or child.next_sibling.type != "&") else self.branch(lambda child=child: self.block(child)) for child in children])
 
     def _list(self, node: Any) -> Value:
         """`a && b || c`, which nests to the left: what stands behind the first may not run."""
@@ -905,7 +894,7 @@ class Shell(Reading):
         printed, before = [self.block(node)], node
         for part, operator in zip(reversed(parts), reversed(operators), strict=True):
             chosen = self.tested(before, operator == "&&")
-            printed.append(self.under(chosen, lambda part=part: self.perhaps(lambda: self.block(part))))
+            printed.append(self.under(chosen, lambda part=part: self.branch(lambda: self.block(part))))
             if operator == "||" and before is node and self._ends(part):
                 self._pinned(before, "=")
             before = part
@@ -951,10 +940,7 @@ class Shell(Reading):
             self.depth -= 1
 
     def _repeated(self, head: Callable[[], Any], body: Any) -> Value:
-        def one() -> Value:
-            head()
-            return self.weakly(lambda: self.block(body))
-        return fv.join(self.rounds(one)) if body is not None else NOTHING
+        return fv.join(self.repeated(head, lambda: self.block(body))) if body is not None else NOTHING
 
     def _assign(self, node: Any) -> None:
         name, value = node.child_by_field_name("name"), node.child_by_field_name("value")
@@ -972,20 +958,24 @@ class Shell(Reading):
         before = self.scope.get(key)
         if added and before is not None:
             held = fv.longer(before, held) if isinstance(before.target, fv.Items) or isinstance(held.target, fv.Items) else self.concat((before, held))
-        self.keep(key, held)
+        element = key != textread.text(name)
+        self.branch(lambda: self.keep(key, held)) if element or key in self.firm else self.keep(key, held)
+        if element:  # which one it is is not followed
+            self.scope.values[key] = replace(self.scope.values[key], target=None)
 
     def _declaration(self, node: Any) -> Value:
         words = [textread.text(child) for child in node.children[1:] if child.type == "word"]
         listed = textread.kids(node)
         keyword = textread.text(node.children[0]) if node.children else ""
-        if keyword == "local" and self.passed and not any(re.search("[gn]", word) for word in words if word.startswith("-")):
-            for child in listed:
-                name = child.child_by_field_name("name") if child.type == "variable_assignment" else child if child.type == "variable_name" else None
-                if name is not None:
-                    self.scope.local.setdefault(textread.text(name), self.scope.weak + self.scope.maybe)
         for child in listed:
+            if keyword == "readonly" or any(re.fullmatch(r"-\w*r\w*", word) for word in words):
+                self.firm.add(re.split(r"\W", textread.text(child))[0])
             if child.type == "variable_assignment":
                 self._assign(child)
+                if any(re.fullmatch(r"-\w*n\w*", word) for word in words) and child.child_by_field_name("name") is not None:  # `local -n out=$1`: another name of the variable `$1` names
+                    name = textread.text(child.child_by_field_name("name"))
+                    self.refs[name] = tuple(text for text in (self.scope.get(name) or NOTHING).texts if text != name and text not in self.refs)
+                    self.keep(name, fv.join(held for text in self.refs[name] if (held := self.scope.get(text)) is not None))
         if keyword in ("export", "declare", "typeset") and all(child.type == "word" for child in listed) and all(word in ("-p", "-x", "-px", "-xp") for word in words) and (words or keyword == "export"):
             return Value(origins=(fv.Origin("environment", "all of it", self.line(node)),))
         return NOTHING
@@ -1065,21 +1055,11 @@ class Shell(Reading):
         redirects = [child for child in node.children if child.type == "herestring_redirect"]
         if redirects:
             given = fv.join(self.word(child) for redirect in redirects for child in redirect.children if child.is_named)
-        before: dict[str, Value | None] = {}
+        named = node.child_by_field_name("name") is not None
         for child in node.children:
-            if child.type == "variable_assignment":
-                name = textread.text(child.child_by_field_name("name")) if child.child_by_field_name("name") is not None else ""
-                if node.child_by_field_name("name") is not None:  # `A=1 program` sets it for that program
-                    before.setdefault(name, self.scope.values.get(name))
-                self._assign(child)
-        try:
-            return self._started(node, given)
-        finally:
-            for name, held in before.items():
-                if held is None:
-                    self.scope.values.pop(name, None)
-                else:
-                    self.scope.values[name] = held
+            if child.type == "variable_assignment":  # `A=1 program` sets it for that program
+                self.branch(lambda child=child: self._assign(child)) if named else self._assign(child)
+        return self._started(node, given)
 
     def _started(self, node: Any, given: Value) -> Value:
         def resolve(name: str) -> str | None:
@@ -1168,7 +1148,7 @@ class Shell(Reading):
             return Value((fv.hole("SCRIPT_DIR"),))
         if name in ("read", "mapfile", "readarray"):
             if name == "read" and not any(re.fullmatch(r"-\w*[dN]\w*", word) for word in words):
-                given = given.entered()  # one line of it
+                given = self.entering(given)  # one line of it
             for word in words:
                 if re.fullmatch(r"[A-Za-z_]\w*", word):
                     self.keep(word, UNSAID if _summed(given) else replace(given, origins=tuple(o.at(line) for o in given.origins)))
@@ -1272,13 +1252,23 @@ class Shell(Reading):
             return NOTHING
         return replace(fv.join((given, *args, *(self.read(arg, line) for arg in plain))), texts=(), name="", target=None).graded(fv.UNSURE)
 
+    def keep(self, name: str, value: Value) -> None:
+        """A shell function's names are the program's own: what it gives them, those that called it find too."""
+        super().keep(name, value)
+        outer = self.scope.outer
+        while outer is not None:
+            outer.put(name, value.left(), add=True)
+            outer = outer.outer
+        for other in self.refs.get(name, ()):
+            self.keep(other, value)
+
     def _called(self, name: str, args: list[Value], given: Value, line: int = 0) -> Value:
         self.state.calls += 1
         self.read_through.add(name)
         self.running.append(name)
         self.passed.append(args)
-        held, self.scope = self.scope, Scope(self.scope, sub=True)
-        level, loose, self.level, self.loose = self.level, self.loose, -1, []
+        held, self.scope = (self.scope, self.inside, self.level, self.loose), Scope(self.scope)
+        self.inside, self.level, self.loose = 0, -1, []
         base = self.lines, self.first_line
         for index, arg in enumerate(args, 1):
             self.scope.values[str(index)] = arg
@@ -1286,11 +1276,9 @@ class Shell(Reading):
         try:
             self.lines, self.first_line = self.bases.get(name, base)
             printed = self.block(self.functions[name], given)
-            for key, value in self.scope.left.items():  # a shell function's names are the program's own
-                held.put(key, value, add=True)
             return replace(printed, origins=tuple(o.at(line) for o in printed.origins)) if line else printed
         finally:
-            self.scope, self.level, self.loose = held, level, loose
+            self.scope, self.inside, self.level, self.loose = held
             self.lines, self.first_line = base
             self.running.pop()
             self.passed.pop()

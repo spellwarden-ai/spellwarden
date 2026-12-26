@@ -6,6 +6,7 @@ import re
 from collections.abc import Callable, Collection, Iterable, Iterator, Sequence
 from dataclasses import dataclass, replace
 from functools import lru_cache
+from itertools import zip_longest
 from typing import Any
 
 from spellwarden_scan.rules import attack_text, drop_hosts
@@ -190,6 +191,36 @@ def either(values: Iterable[Value]) -> Value:
     if found.texts and any(not value.texts and value.target is None for value in kept):
         return replace(found, texts=_kept((*found.texts, HOLE + END)))
     return found
+
+
+ENVIRONMENTS = frozenset({"os.environ", "os.environb", "process.env", "Bun.env", "Deno.env", "globalThis.process.env"})
+ENTRIES = frozenset({"<entries>", "<items>", "<file>"})  # what gives a loop one entry a round
+UNSET = Value(name="<unset>")  # a name that was declared and given nothing
+
+
+def beside(held: Value, value: Value, *, last: bool = False) -> Value:
+    """What a name can be that held one and was given the other. `last`: of two functions or classes, it is the one it was given."""
+    if held is UNSET or held is NOTHING or held is value:
+        return value
+    if value is NOTHING or value is UNSET:
+        return held
+    name, other = (value.name, held) if value.name else (held.name, value)
+    if name != other.name and other.origins and (name in ENTRIES or name in ENVIRONMENTS):
+        name = ""
+    target, more = (held.target, value.target) if held.target is not None else (value.target, None)
+    if isinstance(target, Items) and isinstance(more, Items):
+        target = Items(tuple(either(pair) for pair in zip_longest(target.values, more.values, fillvalue=NOTHING)))
+    elif isinstance(target, Fields) and isinstance(more, Fields):
+        target = Fields((*((key, either((one, more.get(key) or NOTHING))) for key, one in target.values), *((key, one) for key, one in more.values if target.get(key) is None)))
+    elif last and more is not None:
+        target = more
+    return replace(either((held, value)), name=name, target=target)
+
+
+def covers(value: Value, held: Value) -> bool:
+    """Whether `value` says all that `held` does."""
+    said = {(o.kind, o.name): _more(o) for o in value.origins}
+    return held.name == value.name and held.target is value.target and set(held.texts) <= set(value.texts) and all(_more(o) <= said.get((o.kind, o.name), -1) for o in held.origins)
 
 
 def concat(values: Iterable[Value], between: str = "") -> Value:
