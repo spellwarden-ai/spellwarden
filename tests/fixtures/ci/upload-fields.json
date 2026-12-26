@@ -201,6 +201,16 @@
   ]
  },
  {
+  "path": "report.findings[].shown_severity",
+  "type": "string|null",
+  "enum": [
+   "critical",
+   "high",
+   "medium",
+   "low"
+  ]
+ },
+ {
   "path": "report.findings[].title",
   "type": "string",
   "max": 200
