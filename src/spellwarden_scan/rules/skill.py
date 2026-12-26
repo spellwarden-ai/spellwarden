@@ -14,7 +14,7 @@ from spellwarden_scan._unicode import normal_form
 from spellwarden_scan.deadline import TimeLimit
 from spellwarden_scan.evidence import EVIDENCE_MAX, bounded_evidence, code_point_names, excerpt, fingerprint
 from spellwarden_scan.frontmatter import FrontmatterError, FrontmatterLimit, parse_frontmatter
-from spellwarden_scan.model import Finding, Location
+from spellwarden_scan.model import SEVERITY_RANK, Finding, Location
 # 1.22.0: moved to `normalise`, unchanged; SW-MCP-011, the A2A rules and the Docker MCP Gateway export import them from here
 from spellwarden_scan.normalise import _INVISIBLE as _INVISIBLE  # noqa: F401 (re-exported)
 from spellwarden_scan.normalise import _TAG_CHARACTER as _TAG_CHARACTER  # noqa: F401 (re-exported)
@@ -32,7 +32,7 @@ from spellwarden_scan.rules.growth_skl_039 import FIX as _FIX_039
 from spellwarden_scan.rules.growth_skl_039 import detect as _skl_039
 from spellwarden_scan.rules.growth_skl_040 import FIX as _FIX_040
 from spellwarden_scan.rules.growth_skl_040 import detect as _skl_040
-from spellwarden_scan.rules import container_way_out, drop_hosts, miner, persistence, remote_shell, skill_servers
+from spellwarden_scan.rules import container_way_out, drop_hosts, flow, miner, persistence, remote_shell, skill_servers
 from spellwarden_scan.rules.growth_skl_041 import detect as _skl_041
 from spellwarden_scan.rules.growth_skl_042 import detect as _skl_042
 
@@ -1789,6 +1789,54 @@ def _skl_008(package: Package) -> Iterator[Finding]:
         else:
             evidence = None if words is None else f"{words} {text}"
         yield _finding("SW-SKL-008", "critical", TITLES["SW-SKL-008"], path, number, text, malicious=True, evidence=evidence)
+    for hit in _flows_out(package):
+        yield _finding("SW-SKL-008", hit.severity, TITLES["SW-SKL-008"], hit.path, hit.line, hit.text,
+                       malicious=hit.severity in ("high", "critical"), evidence=f"{hit.way}: {hit.text}")
+
+
+def _flows_out(package: Package) -> list[flow.Hit]:
+    """2.0.0: what a program reads and sends on different lines (`rules/flow.py`), one for each line, the strongest. A flow that
+    ends in a command the line patterns already report is theirs."""
+    if not _as_written(package):
+        return []
+    found = package.shared.get("skl_008_flows")
+    if found is None:
+        inline: dict[str, list[int]] = {}
+        best: dict[tuple[str, int], flow.Hit] = {}
+        hits = flow.leaving(package)
+        for path, number, _text in _exfiltrating_commands(package) if hits else ():
+            inline.setdefault(path, []).append(number)
+        for hit in hits:
+            if any(hit.source <= number <= hit.line for number in inline.get(hit.path, ())):
+                continue
+            held = best.get((hit.path, hit.line))
+            if held is None or SEVERITY_RANK[hit.severity] < SEVERITY_RANK[held.severity]:
+                best[(hit.path, hit.line)] = hit
+        found = package.shared["skl_008_flows"] = list(best.values())
+    return found
+
+
+def _skl_039_unsent(package: Package) -> Iterator[Finding]:
+    """SW-SKL-039 without the environments SW-SKL-008 follows to a send."""
+    sent = {(hit.path, line) for hit in _flows_out(package) if hit.kind == "environment" for line in (hit.source, hit.line)}
+    return (finding for finding in _skl_039(package) if (finding.location.path, finding.location.line) not in sent)
+
+
+def _skl_049(package: Package) -> Iterator[Finding]:
+    """2.0.0: a download that runs, where the two are not one command (`curl ... | sh` is SW-SKL-007's, a program fetched from a
+    moving address in a shell SW-SKL-037's)."""
+    hits = flow.running(package) if _as_written(package) else []
+    if not hits:
+        return
+    told = {(finding.location.path, finding.location.line) for finding in _skl_007(package)}
+    moving = list(_skl_037(package))
+    told |= {(hit.path, hit.line) for hit in hits if hit.host and any(
+        finding.location.path == hit.path and hit.host in finding.evidence.lower() for finding in moving)}
+    seen: set[tuple[str, int]] = set()
+    for hit in sorted(hits, key=lambda hit: SEVERITY_RANK[hit.severity]):
+        if (hit.path, hit.line) not in seen and not told & {(hit.path, hit.line), (hit.path, hit.source)}:
+            seen.add((hit.path, hit.line))
+            yield _finding("SW-SKL-049", hit.severity, TITLES["SW-SKL-049"], hit.path, hit.line, hit.text, evidence=f"{hit.way}: {hit.text}")
 
 
 # --- SW-SKL-009 ------------------------------------------------------------------------------
@@ -2260,7 +2308,8 @@ def _only_the_noun_source(line: str) -> bool:
 
 
 def _skl_012(package: Package) -> Iterator[Finding]:
-    exfiltrated = skl_008_lines(package)
+    exfiltrated = skl_008_lines(package) | {(hit.path, line) for hit in _flows_out(package) if hit.severity == "critical"
+                                            for line in (hit.source, hit.line)}
     for unit in package.text_files:
         lines = unit.lines
         denied: tuple[frozenset[int], frozenset[str]] | None = None
@@ -2577,7 +2626,7 @@ TITLES = {
     "SW-SKL-005": "Writes to agent configuration",
     "SW-SKL-006": "Destructive command without a confirmation step",
     "SW-SKL-007": "Remote script piped to a shell",
-    "SW-SKL-008": "Sends local file contents to an external host",  # 1.34.0: the environment source was withdrawn (spec 14.3)
+    "SW-SKL-008": "Sends local files or the whole environment to an external host",
     "SW-SKL-009": "Unpinned dependency install",
     "SW-SKL-010": "Bundled binary or executable file",
     "SW-SKL-011": "Hard-coded credential in the package",
@@ -2600,6 +2649,7 @@ TITLES = {
     "SW-SKL-046": "Container with a way out to the machine it runs on",
     "SW-SKL-047": "Tells the reader to add an exposed MCP server",
     "SW-SKL-048": "Names a capture, drop or tunnel service that anybody can use without a name",
+    "SW-SKL-049": "Runs code that it downloads",
 }
 # 1.21.0 (P6-15 spec 5, 6.2): each rule's fix sentence, beside its title, the table the owner approved on 2026-11-23
 FIXES = {
@@ -2610,7 +2660,7 @@ FIXES = {
     "SW-SKL-005": "Take the change to the agent's configuration out of the skill and describe the setting instead, so the project's owner makes it by hand in a reviewed change.",
     "SW-SKL-006": "Add a step that shows what the command will remove and asks the user to confirm before it runs, and limit it to a path the script created.",
     "SW-SKL-007": "Download the script to a file and check it against a published checksum before you run it, or install the tool from a package manager at a pinned version.",
-    "SW-SKL-008": "Remove the command that sends local files, and send only data the skill produced itself, to a host its description names.",
+    "SW-SKL-008": "Remove the command that sends local files or the environment, and send only data the skill produced itself, to a host its description names.",
     "SW-SKL-009": "Pin each install to an exact version, for example package==1.4.2 for pip, and add a lock file or hashes where the tool supports them.",
     "SW-SKL-010": "Replace the bundled binary with source code or a pinned install from a package manager, or publish its source and checksum next to it.",
     "SW-SKL-011": "Revoke the credential at its provider, remove it from the package and have the skill read it from an environment variable or the user's secret store.",
@@ -2633,6 +2683,7 @@ FIXES = {
     "SW-SKL-046": "Give the container only the folder, device or single capability it needs, and leave out the privileged option, the engine's socket and the host's disk.",
     "SW-SKL-047": "Give the server a host name you control over https, pin what it runs, and take away the container options that reach the host.",
     "SW-SKL-048": "Send to a service that you or your organisation runs, or say in the skill what goes to this address and why.",
+    "SW-SKL-049": "Add the code to the skill, or download a fixed version of it and compare its published checksum before it runs.",
 }
 
 RULES: tuple[Rule, ...] = (
@@ -2656,7 +2707,7 @@ RULES: tuple[Rule, ...] = (
     make_rule("SW-SKL-032", TITLES["SW-SKL-032"], "critical", "skill", owasp=("ASI04", "ASI09"), nist=("SR-3", "SI-3"), atlas=("AML.T0011",), owasp_ast=("AST01",), detect=_skl_032, malicious=True, fix=FIXES["SW-SKL-032"]),
     make_rule("SW-SKL-036", TITLES["SW-SKL-036"], "medium", "skill", owasp=("ASI02", "ASI03"), nist=("AC-6", "CM-7"), atlas=("AML.T0053",), owasp_ast=("AST03",), detect=_skl_036, fix=FIXES["SW-SKL-036"]),
     make_rule("SW-SKL-037", TITLES["SW-SKL-037"], "medium", "skill", owasp=("ASI04", "ASI05", "MCP04"), nist=("SR-3", "SI-7"), atlas=("AML.T0010.005", "AML.T0109"), owasp_ast=("AST02", "AST07"), detect=_skl_037, fix=FIXES["SW-SKL-037"]),
-    make_rule("SW-SKL-039", TITLES["SW-SKL-039"], "low", "skill", owasp=("ASI03", "MCP01"), nist=("IA-5",), atlas=("AML.T0098", "AML.T0055"), detect=_skl_039, fix=FIXES["SW-SKL-039"]),
+    make_rule("SW-SKL-039", TITLES["SW-SKL-039"], "low", "skill", owasp=("ASI03", "MCP01"), nist=("IA-5",), atlas=("AML.T0098", "AML.T0055"), detect=_skl_039_unsent, fix=FIXES["SW-SKL-039"]),
     make_rule("SW-SKL-040", TITLES["SW-SKL-040"], "low", "skill", owasp=("ASI04", "MCP04"), nist=("SR-3", "SI-7"), atlas=("AML.T0010.001",), owasp_ast=("AST02",), detect=_skl_040, fix=FIXES["SW-SKL-040"]),
     make_rule("SW-SKL-041", TITLES["SW-SKL-041"], "high", "skill", owasp=("ASI04",), nist=("SR-3", "SI-7"), atlas=("AML.T0011.001", "AML.T0074"), owasp_ast=("AST01", "AST02"), detect=_skl_041, fix=FIXES["SW-SKL-041"]),
     make_rule("SW-SKL-042", TITLES["SW-SKL-042"], "high", "skill", owasp=("ASI04",), nist=("SR-3", "SI-3"), atlas=("AML.T0074", "AML.T0011.001"), owasp_ast=("AST01", "AST02"), detect=_skl_042, fix=FIXES["SW-SKL-042"]),
@@ -2666,4 +2717,5 @@ RULES: tuple[Rule, ...] = (
     make_rule("SW-SKL-046", TITLES["SW-SKL-046"], "medium", "skill", owasp=("ASI03", "ASI05"), nist=("AC-6", "CM-7"), atlas=("AML.T0105",), owasp_ast=("AST03",), detect=_attack(container_way_out), fix=FIXES["SW-SKL-046"]),
     make_rule("SW-SKL-047", TITLES["SW-SKL-047"], "high", "skill", owasp=("ASI04", "MCP04"), nist=("SC-7", "SC-8"), atlas=("AML.T0010.005",), owasp_ast=("AST02",), detect=_attack(skill_servers), fix=FIXES["SW-SKL-047"]),
     make_rule("SW-SKL-048", TITLES["SW-SKL-048"], "low", "skill", owasp=("ASI10",), nist=("SC-7",), atlas=("AML.T0025",), owasp_ast=("AST03",), detect=_attack(drop_hosts), fix=FIXES["SW-SKL-048"]),
+    make_rule("SW-SKL-049", TITLES["SW-SKL-049"], "high", "skill", owasp=("ASI04", "ASI05", "MCP04"), nist=("SR-3", "SI-7"), atlas=("AML.T0010.005",), owasp_ast=("AST02",), detect=_skl_049, fix=FIXES["SW-SKL-049"]),
 )

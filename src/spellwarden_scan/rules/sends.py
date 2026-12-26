@@ -39,7 +39,8 @@ def sends_file_contents(commands: Iterable[tuple[str, int, str]]) -> Iterator[tu
 
 # Engine 1.34.0, text reading model spec 14.3: SW-SKL-008's widening failed its gate (0 of 97 new census findings harmful), so
 # both parts are withdrawn in SR 11.4's order. `_MORE_SEND` still names send sinks for SW-SKL-039 (`is_send`); only SW-SKL-008's
-# test is back to 1.33.0's. A later release that passes the gate turns these on.
+# test is back to 1.33.0's. 2.0.0 follows the secret to the send instead (`rules.flow`), and these stay off: of its findings at high and
+# above in the census 3 stand on a line this widening reported, all three attack samples.
 FILE_SENDS_RELEASED = False  # the new sends of a secret file (`_MORE_SEND`)
 ENVIRONMENT_SOURCE_RELEASED = False  # a whole environment form linked to a send (reported as SW-SKL-039 reason Us meanwhile)
 

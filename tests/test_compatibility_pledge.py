@@ -131,7 +131,10 @@ def test_the_frozen_file_holds_the_81_rules_released_up_to_1_47_0_and_those_of_2
     assert baseline["rules"]["SW-MCP-011"] == {"first_released": "1.0.0", "title": "Tool description contains instruction-like text"}
     assert baseline["renamed"] == [
         {"from": "Tool description contains instruction-like text", "id": "SW-MCP-011", "release": "1.13.0",
-         "to": "MCP server text contains instruction-like text"}]  # 1.34.0: SW-SKL-008 keeps 1.33.0's title (its widening is withdrawn)
+         "to": "MCP server text contains instruction-like text"},
+        # 1.34.0 measured this wider rule and withdrew it; 2.0.0 follows the environment and a file to the send and has the title again
+        {"from": "Sends local file contents to an external host", "id": "SW-SKL-008", "release": "2.0.0",
+         "to": "Sends local files or the whole environment to an external host"}]
     assert baseline["rules"]["SW-SKL-039"] == {"first_released": "1.34.0", "title": "Prints or writes every environment variable"}
     assert baseline["rules"]["SW-A2A-024"] == {"first_released": "1.47.0", "title": "Agent card changed since it was approved"}
     assert baseline["rules"]["SW-REG-004"] == {"first_released": "1.47.0",

@@ -89,7 +89,7 @@ A rule a later release adds is `balanced` in every preset until a release gives 
 | `SW-SKL-005` | Writes to agent configuration | high | high | high | high |
 | `SW-SKL-006` | Destructive command without a confirmation step | medium | high | low | common in benign operations skills (a `kubectl delete` or a cleanup script); strict treats it as a direct risk |
 | `SW-SKL-007` | Remote script piped to a shell | high | high | high | high |
-| `SW-SKL-008` | Sends local file contents to an external host | critical | critical | critical | malicious indicator |
+| `SW-SKL-008` | Sends local files or the whole environment to an external host | critical | critical | critical | malicious indicator |
 | `SW-SKL-009` | Unpinned dependency install | medium | high | low | unpinned installs are the analyzer's most common benign category; strict treats them as supply-chain risk |
 | `SW-SKL-010` | Bundled binary or executable file | medium | high | medium | an unreadable file: strict raises; kept at medium because a binary cannot be judged |
 | `SW-SKL-011` | Hard-coded credential in the package | critical | critical | critical | critical |
@@ -112,4 +112,5 @@ A rule a later release adds is `balanced` in every preset until a release gives 
 | `SW-SKL-046` | Container with a way out to the machine it runs on | medium | high | low | monitoring and build tools ask for it in their own instructions; strict treats it as root on the host |
 | `SW-SKL-047` | Tells the reader to add an exposed MCP server | high | high | high | the grade a configuration file's server gets |
 | `SW-SKL-048` | Names a capture, drop or tunnel service that anybody can use without a name | low | medium | low | honest guides name them too; strict treats each as a place data can leave by |
+| `SW-SKL-049` | Runs code that it downloads | high | high | high | a download that runs is code nobody reviewed |
 <!-- presets:end -->

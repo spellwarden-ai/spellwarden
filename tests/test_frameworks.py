@@ -105,7 +105,7 @@ def test_the_ast_column_is_the_mapping_the_landing_page_published():
         "AST01": {"SW-SKL-004", "SW-SKL-008", "SW-SKL-032", "SW-DEP-002", "SW-SKL-041", "SW-SKL-042",
                   "SW-SKL-043", "SW-SKL-044"},  # 2.0.0: SW-SKL-043 to 046
         # 1.34.0 (text reading model spec 4): SW-SKL-040 (package sources and integrity checks) joins AST02
-        "AST02": {"SW-SKL-047", "SW-SKL-007", "SW-SKL-009", "SW-SKL-010", "SW-SKL-037", "SW-CFG-003", "SW-CFG-009", "SW-DEP-001", "SW-DEP-002",
+        "AST02": {"SW-SKL-049", "SW-SKL-047", "SW-SKL-007", "SW-SKL-009", "SW-SKL-010", "SW-SKL-037", "SW-CFG-003", "SW-CFG-009", "SW-DEP-001", "SW-DEP-002",
                   "SW-SKL-040", "SW-SKL-041", "SW-SKL-042", "SW-ADV-001"},  # 1.37.0: the advisory rule
         "AST03": {"SW-SKL-048", "SW-SKL-036", "SW-SKL-045", "SW-SKL-046", "SW-SKL-003", "SW-SKL-005"},
         "AST04": {"SW-SKL-015", "SW-SKL-031"},

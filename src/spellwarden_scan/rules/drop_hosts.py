@@ -3,6 +3,7 @@ request catchers, public notification topics, paste and drop sites, tunnels. Hon
 `of` answers for a host; the rules that follow data to a send ask it what kind of place the data goes to."""
 from __future__ import annotations
 
+import ipaddress
 import re
 from collections.abc import Iterator
 from dataclasses import dataclass
@@ -25,7 +26,14 @@ TUNNEL = frozenset({
     "bore.pub", "ngrok.io", "ngrok.app", "ngrok.dev", "ngrok-free.app", "ngrok-free.dev", "trycloudflare.com", "localhost.run", "lhr.life", "lhr.rocks",
     "serveo.net", "serveousercontent.com", "loca.lt", "localtunnel.me", "pinggy.io", "pinggy.link", "pinggy.online", "telebit.cloud", "playit.gg", "zrok.io",
     "tunnelmole.net", "localto.net", "pagekite.me", "devtunnels.ms"})
+# Places where a file or a message of anybody can wait under a name everybody trusts: a file host, a free page, a chat, a public resolver
+_UPLOADS = frozenset({
+    "cdn.discordapp.com", "media.discordapp.net", "discord.com", "discordapp.com", "api.telegram.org", "dropbox.com", "dropboxusercontent.com", "drive.google.com",
+    "docs.google.com", "drive.usercontent.google.com", "firebasestorage.googleapis.com", "mega.nz", "mediafire.com", "wetransfer.com", "anonfiles.com", "filebase.com",
+    "filebase.io", "ipfs.io", "dweb.link", "pythonanywhere.com", "repl.co", "replit.dev", "replit.app", "glitch.me", "000webhostapp.com", "gist.github.com",
+    "gist.githubusercontent.com", "dns.google", "cloudflare-dns.com"})
 _SITES = frozenset({"www", "docs", "dashboard", "app", "api", "blog", "status", "help", "support", "download", "bin", "dl"})  # a service's own pages
+_PRIVATE = tuple(ipaddress.ip_network(net) for net in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10", "fc00::/7"))
 _ALL = {**dict.fromkeys(CAPTURE, "capture"), **dict.fromkeys(DROP, "drop"), **dict.fromkeys(TUNNEL, "tunnel")}
 _NAMES = "|".join(re.escape(name) for name in sorted(_ALL, key=len, reverse=True))
 _NAMED = re.compile(rf"(?<![\w@-])({_NAMES})(?![\w-]|\.\w)(:\d+)?(/[^\s\"'`<>)\]]*)?", re.IGNORECASE)
@@ -53,6 +61,17 @@ def of(host: str) -> str | None:
                 return None  # the tunnel service's own site, which its documentation names
             return None if parts[0] in _SITES and start > 0 and kind != "drop" else kind
     return None
+
+
+def anybody(host: str) -> bool:
+    """Whether what waits at `host` can be anybody's: an address without a name outside a private network, or a place that takes uploads."""
+    name = host.strip().strip("[]").rstrip(".").lower()
+    try:
+        address = ipaddress.ip_address(name)
+    except ValueError:
+        parts = name.split(".")
+        return of(name) is not None or any(".".join(parts[start:]) in _UPLOADS for start in range(len(parts) - 1))
+    return not (address.is_loopback or address.is_unspecified or address.is_link_local or any(address in net for net in _PRIVATE if net.version == address.version))
 
 
 def _starts(line: str, end: int) -> tuple[int]:

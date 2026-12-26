@@ -6,6 +6,12 @@
       "id": "SW-MCP-011",
       "release": "1.13.0",
       "to": "MCP server text contains instruction-like text"
+    },
+    {
+      "from": "Sends local file contents to an external host",
+      "id": "SW-SKL-008",
+      "release": "2.0.0",
+      "to": "Sends local files or the whole environment to an external host"
     }
   ],
   "retired": [],
@@ -369,6 +375,10 @@
     "SW-SKL-048": {
       "first_released": "2.0.0",
       "title": "Names a capture, drop or tunnel service that anybody can use without a name"
+    },
+    "SW-SKL-049": {
+      "first_released": "2.0.0",
+      "title": "Runs code that it downloads"
     }
   }
 }
