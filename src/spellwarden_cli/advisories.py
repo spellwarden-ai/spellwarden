@@ -18,9 +18,8 @@ from spellwarden_scan import advisories
 from spellwarden_scan.deadline import Deadline, TimeLimit
 from spellwarden_scan.frontmatter import FrontmatterLimit
 from spellwarden_scan.identity import LinkRefused, nested_skill_roots, package_files
-from spellwarden_scan.launchwords import pinned_packages
+from spellwarden_scan.launchwords import package_names, pinned_packages
 from spellwarden_scan.package import ContentLimit, TextLimit
-from spellwarden_scan.rules.config import launched_packages
 from spellwarden_scan.rules.textparse import ParserUnavailable
 from spellwarden_scan.scan import scan_listed_addresses
 
@@ -269,14 +268,13 @@ def check(found: Discovery, listed: advisories.Advisories, notices: list[Notice]
             if document.error not in (None, "truncated"):
                 continue
             for server in document.servers:
-                launched = launched_packages(server) if listed.lists("name") else ()
-                subject = advisories.Subject(packages=pinned_packages(server), names=tuple(
-                    dict.fromkeys((package.ecosystem, package.name) for package in launched if not package.ambiguous)))
+                subject = advisories.Subject(packages=pinned_packages(server),
+                                             names=package_names(server) if listed.lists("name") else ())
                 hits = listed.matches(subject)
                 if in_text:
                     words = [word for word in (server.url, server.command, *server.args) if word]
                     seen = {hit.advisory.id for hit in hits}
-                    hits += [hit for _line, hit in listed.in_text(words, bare=False) if hit.advisory.id not in seen]
+                    hits += [hit for hit in listed.in_launch(words) if hit.advisory.id not in seen]
                 rows.extend((hit, ReportFinding(advisories.finding(hit, document.path, server.line, name=server.name),
                                                 f"{document.path}#{server.name}")) for hit in hits)
     marked = [dataclasses.replace(finding, from_feed=listed.added_by_feed(hit)) for hit, finding in rows]

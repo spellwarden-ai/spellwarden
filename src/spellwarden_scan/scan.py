@@ -487,7 +487,8 @@ def scan_listed_addresses(files: Mapping[str, bytes], listed: advisories.Advisor
     for each advisory in each file, at the first line that names one. The files are read as `scan_skill_package` reads them, the
     members of archives and documents included; that reading is made only when a quick look finds a listed name, a container or a
     text of two bytes a character. Raises what `scan_skill_package` raises for files it does not read."""
-    if not any(_CONTAINER.match(content) or b"\0" in content[:4] or listed.may_name(content.decode("utf-8", "replace"))
+    if not any(_CONTAINER.match(content) or b"\0" in content or content[:2] in (b"\xff\xfe", b"\xfe\xff")
+               or listed.may_name(content.decode("utf-8", "replace"))
                for content in files.values()):
         return []
     meter = None if deadline is None else Meter(deadline)
@@ -496,12 +497,16 @@ def scan_listed_addresses(files: Mapping[str, bytes], listed: advisories.Advisor
     try:
         package = Package.build(files, root=root, markdown_paths=markdown_paths, executable_paths=executable_paths, meter=meter)
         units = package.member_units
-        for unit in package.text_files:
+        second = package.second_view()  # the other reading of a file that starts with a wide byte order mark
+        seen: set[tuple[str, str]] = set()
+        for unit in (*package.text_files, *(second.text_files if second is not None else ())):
             if meter is not None:
                 meter.tick(len(unit.text), unit.path)
             bare = unit.path in markdown_paths or unit.path.lower().endswith(_PROSE) or unit.path in units
-            found.extend((hit, split_member(advisories.finding(hit, unit.path, line), units))
-                         for line, hit in listed.in_text(unit.lines, bare=bare))
+            for line, hit in listed.in_text(unit.lines, bare=bare):
+                if (unit.path, hit.advisory.id) not in seen:
+                    seen.add((unit.path, hit.advisory.id))
+                    found.append((hit, split_member(advisories.finding(hit, unit.path, line), units)))
     except (TimeLimit, ParserUnavailable) as exc:
         raise _outer_limit(exc, units) from None
     return found

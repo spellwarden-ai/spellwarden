@@ -65,6 +65,22 @@ def pinned_packages(entry: McpServerEntry) -> tuple[Package, ...]:
     return tuple(found)
 
 
+def package_names(entry: McpServerEntry) -> tuple[tuple[str, str], ...]:
+    """Every `(ecosystem, name)` the launch names, at one version, at any or at none, each once. A word that may be the value of
+    an option is among them: the names are compared with a list here and are sent nowhere."""
+    found: dict[tuple[str, str], None] = {(ecosystem, name): None for ecosystem, name, _version in pinned_packages(entry)}
+    for package in launched_packages(entry):
+        if package.ecosystem != "docker":
+            found[(package.ecosystem, package.name)] = None
+    for unit in _units([entry.command or "", *entry.args]):
+        for word in _readings(unit):
+            alias = _NPM_ALIAS.match(word)
+            named = re.match(_NPM_NAME, word[alias.end():]) if alias is not None else None
+            if named is not None:  # `alias@npm:name` starts `name`
+                found[("npm", named.group())] = None
+    return tuple(found)
+
+
 def word_packages(texts: Sequence[str]) -> Iterator[Package]:
     """The packages the words of a command line name (the module docstring). `name@version` is a package of npm after a program
     that reads npm, one of PyPI after a program that reads PyPI, and may be either when the line has both or neither: it is then

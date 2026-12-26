@@ -40,7 +40,14 @@ co.uk com.au com.br co.jp com.cn com.tr co.in eu.org
 """.split())
 # Other names the same repository is read under
 _ALIASES = {"raw.githubusercontent.com": "github.com", "codeload.github.com": "github.com", "raw.github.com": "github.com"}
-_URL = re.compile(r"(?<![a-z0-9])([a-z][a-z0-9+.-]{1,15}):[/\\]{1,4}([^/\\\s?#\"'`<>(){},;|]{1,400})([^\s\"'`<>(){}|]{0,1000})")
+# Where an address starts: a scheme a program opens a connection for needs no slash after it, any other needs one
+_URL = re.compile(r"(?<![a-z0-9])(?:(?:git\+)?(?:https?|wss?|ftp|ssh|git):[/\\]*|[a-z][a-z0-9+.-]{1,15}:[/\\]+)")
+_AUTHORITY_END = re.compile(r"[/\\?#\s\"'`<>{}]")
+_PUNCTUATION = re.compile(r"[(),;|\[\]]")  # what ends an address in a sentence, and what a password may hold
+_REST = re.compile(r"[^\s\"'`<>(){}|]{0,1500}")
+_HOST_MAX = 300  # characters of a host and its port
+_SEGMENTS = 12  # leading parts of a path that are compared
+_IDLE = re.compile(r"(?<![:/\\])[/\\]{2,}|(?:(?<=[/\\])\.[/\\]+)+")  # `//` and `/./` inside a path
 _SSH = re.compile(r"\bgit@([a-z0-9.-]{4,253}):([^\s\"'`<>(){}|]{1,400})|"
                   r"(?<![\w/:])(github|gitlab|bitbucket):([\w.-]{1,100}/[^\s\"'`<>(){}|]{1,300})")
 _BARE = re.compile(r"(?<![\w@./:\\\[-])((?:[a-z0-9_-]{1,63}\.){1,8}[a-z][a-z0-9-]{1,62}|(?:\d{1,3}\.){3}\d{1,3})"
@@ -103,15 +110,24 @@ def host_keys(host: str) -> Iterator[str]:
 
 def address_keys(host: str, path: str) -> Iterator[str]:
     """Each leading part of the path on the host, with `.git` left out and the other names of a repository's host."""
-    segments = [segment for segment in re.split(r"[/\\]+", re.split(r"[?#]", path, maxsplit=1)[0]) if segment not in ("", ".")]
+    segments: list[str] = []
+    path = re.split(r"[?#]", path, maxsplit=1)[0]
+    for segment in re.split(r"[/\\]+", path, maxsplit=0 if ".." in path else 2 * _SEGMENTS):
+        if segment == "..":
+            del segments[-1:]
+        elif segment not in ("", "."):
+            segments.append(segment)
     host = host.removeprefix("www.")
     if host == "api.github.com" and segments[:1] == ["repos"]:
         host, segments = "github.com", segments[1:]
     host = _ALIASES.get(host, host)
     built = f"url:{host}"
-    for segment in segments[:12]:
+    for segment in segments[:_SEGMENTS]:
         plain = segment.rstrip(".,;:!*_")  # what ends a sentence or an emphasis
         yield f"{built}/{plain.removesuffix('.git')}"
+        named = re.split(r"[@:]", plain, maxsplit=1)[0]  # `repository@v1`, `repository.git@main`, `image:tag`
+        if named and named != plain:
+            yield f"{built}/{named.removesuffix('.git')}"
         built = f"{built}/{segment}"
 
 
@@ -125,10 +141,26 @@ def of_line(line: str, *, bare: bool) -> Iterator[str]:
     name needs a scheme, a port or a path, since a program's `a.b` is no host."""
     from spellwarden_scan.rules.skill import _host_of  # the rules import much; only a text with a listed name comes here
 
-    for found in _URL.finditer(line):
-        yield from _keys(_host_of(found.group(2)), found.group(3))
-        if "\\" in found.group(3)[:1]:
-            yield from _keys(_host_of(found.group(2) + found.group(3)), "")
+    line = _IDLE.sub(lambda found: found.group()[0] if found.group()[0] != "." else "", line)
+    end, at, told = -1, -1, -1
+    for found in _URL.finditer(line):  # an address can hold another one: each start is read
+        start = found.end()
+        if start > end:  # the end and the last `@` hold for every start before them, so a line is read once
+            stop = _AUTHORITY_END.search(line, start)
+            end = stop.start() if stop is not None else len(line)
+            at = line.rfind("@", start, end)
+        cut = _PUNCTUATION.search(line, start, min(end, start + _HOST_MAX))
+        if cut is not None:  # `https://a.example,https://b.example`, `(https://a.example)`
+            yield from _keys(_host_of(line[start:cut.start()]), "")
+        first = max(start, at + 1)
+        if first == told:  # the part after the last `@` was read for an earlier start
+            continue
+        told = first
+        path = _REST.match(line, end)
+        rest = path.group() if path is not None else ""
+        yield from _keys(_host_of(line[first:end][:_HOST_MAX]), rest)
+        if rest[:1] == "\\":  # curl takes `\\` for a part of the user name
+            yield from _keys(_host_of(re.split(r"[/?#]", rest, maxsplit=1)[0]), "")
     for found in _SSH.finditer(line):
         host = found.group(1) or {"bitbucket": "bitbucket.org"}.get(found.group(3), f"{found.group(3)}.com")
         yield from _keys(host, found.group(2) or found.group(4))

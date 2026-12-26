@@ -237,21 +237,33 @@ def display_url(url: str) -> str:
 _BRIDGES = re.compile(r"^(?:@[\w.-]+/)?(?:mcp-proxy|mcp-remote|supergateway|mcp-client-connector|mcp-bridge|mcp-server-remote)(?:@[\w.^~-]+|==[\w.]+)?$")
 
 
-def remote_of(entry: McpServerEntry) -> str | None:
-    """The address a server entry connects to: its `url`, or the one it gives to a bridge (`npx mcp-remote http://...`)."""
-    if entry.url is not None:
-        return entry.url
-    words = (entry.command or "", *entry.args)
-    start = next((at for at, word in enumerate(words) if _BRIDGES.match(word.replace("\\", "/").rpartition("/")[2] if "@" not in word[:1] else word)), None)
-    return None if start is None else next((word for word in words[start + 1:] if re.match(r"(?i)https?:", word)), None)
+_BRIDGE_ADDRESS = re.compile(r"(?i)(?:--?[\w-]+=)?(https?:.*)", re.DOTALL)
+_WHO_MAY_CALL = re.compile(r"(?i)--?[\w-]*(?:origin|cors)[\w-]*")  # its value names who may call the bridge, not where it connects
+
+
+def remotes_of(entry: McpServerEntry) -> tuple[str, ...]:
+    """The addresses a server entry can connect to: its `url`, and those it gives to a bridge (`npx mcp-remote http://...`), with the
+    launch line read as SW-CFG-003 reads it (a command written as one string, a shell around it)."""
+    found = {} if entry.url is None else {entry.url: None}
+    for _wrapper, line in _launch_lines(_words(entry)):
+        words = [word for _field, word in line]
+        start = next((at for at, word in enumerate(words) if _BRIDGES.match(word) or _BRIDGES.match(word.replace("\\", "/").rpartition("/")[2])), None)
+        for at in range(start + 1 if start is not None else len(words), len(words)):
+            address = _BRIDGE_ADDRESS.fullmatch(words[at].strip())
+            if address is not None and not _WHO_MAY_CALL.fullmatch(words[at - 1]) and not _WHO_MAY_CALL.match(words[at]):
+                found[address.group(1)] = None
+    return tuple(found)
+
+
+def _remotes(config: AgentConfig) -> Iterator[tuple[ConfigDocument, McpServerEntry, str]]:
+    for doc, entry in config.servers():
+        for url in remotes_of(entry):
+            yield doc, entry, url
 
 
 def _cfg_001(config: AgentConfig) -> Iterator[Finding]:
     # Every entry with a URL, whatever its transport (plan decision P15): an agent may connect to it.
-    for doc, entry in config.servers():
-        url = remote_of(entry)
-        if url is None:
-            continue
+    for doc, entry, url in _remotes(config):
         scheme, hosts = url_readings(url)
         if scheme == "http" and (not hosts or any(host not in _LOOPBACK_NAMES for host in hosts)):
             yield _finding("SW-CFG-001", doc.path, entry.line, config_matched("server", entry.name, "url", url),
@@ -269,10 +281,7 @@ def _raw_ip_or_shortener(host: str) -> bool:
 
 
 def _cfg_004(config: AgentConfig) -> Iterator[Finding]:
-    for doc, entry in config.servers():
-        url = remote_of(entry)
-        if url is None:
-            continue
+    for doc, entry, url in _remotes(config):
         scheme, hosts = url_readings(url)
         if scheme is None:
             continue

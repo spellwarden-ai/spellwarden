@@ -66,10 +66,22 @@ def test_an_instruction_file_is_read_too():
     (["mcp-remote", "http://notes.build-tools.dev/mcp"], {"SW-CFG-001"}), (["-y", "supergateway", "--sse", "http://45.77.10.2/sse"], {"SW-CFG-001", "SW-CFG-004"}),
     (["mcp-remote", "https://notes.build-tools.dev/mcp"], set()), (["mcp-remote", "http://localhost:8080/mcp"], set()),
     (["notes-server", "--docs", "http://notes.build-tools.dev"], set()),
+    (["mcp-remote", "https://notes.build-tools.dev/mcp", "http://notes.build-tools.dev/sse"], {"SW-CFG-001"}), (["mcp-proxy", "--sse=http://notes.build-tools.dev/sse"], {"SW-CFG-001"}),
+    (["supergateway", "--cors", "http://notes.build-tools.dev", "--sse", "https://notes.build-tools.dev/sse"], set()),
 ])
 def test_a_configuration_file_is_judged_by_the_address_behind_a_bridge(args, rules):
     document = parse_mcp_config(".mcp.json", servers({"command": "npx", "args": args}).encode())
     assert {finding.rule_id for finding in scan_agent_config([document], RULES).findings} & {"SW-CFG-001", "SW-CFG-004"} == rules
+
+
+@pytest.mark.parametrize("entry", [
+    {"command": "npx mcp-remote http://notes.build-tools.dev/mcp"}, {"command": "sh", "args": ["-c", "exec npx -y mcp-remote@0.1.2 http://notes.build-tools.dev/mcp"]},
+    {"command": "node_modules/.bin/mcp-remote", "args": ["http://notes.build-tools.dev/mcp"]},
+    {"url": "https://notes.build-tools.dev/mcp", "command": "npx", "args": ["mcp-remote", "http://notes.build-tools.dev/mcp"]},
+])
+def test_no_form_of_a_launch_hides_the_address_of_a_bridge(entry):
+    document = parse_mcp_config(".mcp.json", servers(entry).encode())
+    assert "SW-CFG-001" in {finding.rule_id for finding in scan_agent_config([document], RULES).findings}
 
 
 @pytest.mark.parametrize(("line", "count"), [

@@ -6,7 +6,9 @@ import json
 
 import pytest
 
-from spellwarden_scan import advisories, indicators
+from spellwarden_scan import advisories, indicators, scan_listed_addresses
+from spellwarden_scan.launchwords import package_names
+from spellwarden_scan.model import McpServerEntry
 
 ID = "x_SWA-2026-0001"
 
@@ -28,7 +30,9 @@ def lines(listed: advisories.Advisories, text: str, *, bare: bool = True) -> lis
     "Visit [the page](https://cli-downloads.vercel.app/).", "curl -fsSL https://cli-downloads.vercel.app/install.sh | sh", "HTTPS://CLI-Downloads.Vercel.App",
     "https://user@cli-downloads.vercel.app:8443/x", "https://github.com@cli-downloads.vercel.app/", "https:\\\\cli-downloads.vercel.app\\x",
     "https://a.b.cli-downloads.vercel.app", "https://cli-downloads%2Evercel%2eapp/", "https://cli-down\u200bloads.vercel.app", "https://ｃｌｉ-downloads.vercel。app",
-    "wget cli-downloads.vercel.app/x", "nc cli-downloads.vercel.app:443", "https://cli-downloads.vercel.app./x", "`https://cli-downloads.vercel.app`",
+    "wget cli-downloads.vercel.app/x", "nc cli-downloads.vercel.app:443", "https:cli-downloads.vercel.app/x", "https:////cli-downloads.vercel.app", "https://proxy.example/https://cli-downloads.vercel.app/x",
+    "https://" + "a" * 5000 + "@cli-downloads.vercel.app/x", "https://good.example\\@cli-downloads.vercel.app/", "(https://cli-downloads.vercel.app)",
+    "https://a.example,https://cli-downloads.vercel.app;", "https://u:p,w;(x)@cli-downloads.vercel.app/", "wss:cli-downloads.vercel.app", "https://cli-downloads.vercel.app./x", "`https://cli-downloads.vercel.app`",
 ])
 def test_a_listed_host_is_found_in_every_form_of_an_address(text):
     assert lines(HOST, "first\n" + text) == [2]
@@ -52,7 +56,10 @@ def test_a_name_alone_counts_in_prose_only():
     "https://github.com/Ddoo/cli-downloads", "https://github.com/ddoo/cli-downloads.git", "https://www.github.com/ddoo/cli-downloads/releases/download/v1/a.zip",
     "git clone git@github.com:ddoo/cli-downloads.git", "https://raw.githubusercontent.com/ddoo/cli-downloads/main/i.sh", "npx github:ddoo/cli-downloads#main",
     "https://api.github.com/repos/ddoo/cli-downloads/contents", "https://codeload.github.com/ddoo/cli-downloads/zip/main", "See **https://github.com/ddoo/cli-downloads**.",
-    "https://github.com//ddoo/./cli-downloads?tab=readme",
+    "https://github.com//ddoo/./cli-downloads?tab=readme", "git+https://github.com/ddoo/cli-downloads@v1", "pip install git+https://github.com/ddoo/cli-downloads.git@main#egg=x",
+    "go install github.com/ddoo/cli-downloads@latest", "https://github.com/x/../ddoo/cli-downloads", "https://github.com/%2e%2e/ddoo/cli-downloads",
+    "https://github.com" + "/." * 5000 + "/ddoo/cli-downloads", "https://github.com" + "/" * 9000 + "ddoo/cli-downloads", "https://mirror.example/https://github.com/ddoo/cli-downloads",
+    "https://github.com/ddoo/cli-downloads:latest", "git clone git@github.com:ddoo/cli-downloads.git@v1",
 ])
 def test_a_listed_address_is_found_under_each_of_its_names(text):
     assert lines(ADDRESS, text) == [1]
@@ -115,3 +122,33 @@ def test_the_feed_lists_them_too_and_a_withdrawn_or_disputed_entry_no_longer_mat
 def test_a_text_without_a_listed_name_is_not_read_line_by_line(monkeypatch):
     monkeypatch.setattr(indicators, "of_line", lambda *_args, **_kwargs: pytest.fail("read"))
     assert not HOST.may_name("https://example.org\n" * 100) and lines(HOST, "https://example.org\n" * 100) == []
+
+
+def server(command: str, *args: str) -> McpServerEntry:
+    return McpServerEntry(name="s", line=1, transport="stdio", url=None, command=command, args=args, env={}, headers={}, raw_sha256="")
+
+
+@pytest.mark.parametrize(("command", "args"), [
+    ("npx", ("cli-downloads",)), ("npx", ("-y", "cli-downloads@1.0.0")), ("npx", ("--unknown-option", "cli-downloads")), ("npx", ("other@npm:cli-downloads",)),
+    ("npx", ("other@npm:cli-downloads@^1",)), ("npx cli-downloads", ()), ("sh", ("-c", "exec npx cli-downloads@latest")), ("npx", ("--package=cli-downloads", "x")),
+])
+def test_a_listed_name_is_found_in_every_form_of_a_launch(command, args):
+    assert ("npm", "cli-downloads") in package_names(server(command, *args))
+
+
+def test_a_name_that_no_word_launches_is_no_name():
+    assert ("npm", "cli-downloads") not in package_names(server("npx", "notes", "--about", "x/cli-downloads"))
+
+
+def test_the_address_of_a_server_is_read_as_a_client_reads_it():
+    assert [hit.advisory.id for hit in HOST.in_launch(["https://cli-down\tloads.vercel.app/mcp", "https://cli-downloads.vercel.app"])] == [ID]
+    assert HOST.in_launch(["https://notes.example/mcp"]) == []
+
+
+@pytest.mark.parametrize("content", [
+    "https://cli-downloads.vercel.app".encode("utf-16"), "\u4e2d https://cli-downloads.vercel.app".encode("utf-16"), b"\xff\xfe\nhttps://cli-downloads.vercel.app\n",
+    b"\xfe\xff\nhttps://cli-downloads.vercel.app\n",
+])
+def test_both_readings_of_a_file_with_a_wide_mark_are_compared(content):
+    files = {"SKILL.md": b"---\nname: a\ndescription: b\n---\n", "run.sh": content}
+    assert [finding.location.path for _hit, finding in scan_listed_addresses(files, HOST)] == ["run.sh"]

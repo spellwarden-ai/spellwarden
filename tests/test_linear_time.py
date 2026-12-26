@@ -503,9 +503,9 @@ def test_2_0_0_a_long_line_is_compared_with_the_listed_addresses_once():
     from spellwarden_scan import advisories, indicators
 
     listed = advisories.Advisories([advisories.Advisory("x_SWA-2026-0001", "x", frozenset({advisories.Member(3, "host:tools.example")}))])
-    for token in ("a.", "https://", "git@", "github:", "a/", "tools.example ", "%2e", "https://a@"):
+    for token in ("a.", "https://", "git@", "github:", "a/", "tools.example ", "%2e", "https://a@", "https:", "https:a", "https:\\", "x://", "/.", "//", "@", "https:@", ",https:a"):
         line = token * (N // len(token)) + "tools.example"
         started = time.perf_counter()
         listed.in_text([line], bare=True)
         list(indicators.of_line(line, bare=False))
-        assert time.perf_counter() - started < 3 * BUDGET_SECONDS, token
+        assert time.perf_counter() - started < 3 * BUDGET_SECONDS, (token, time.perf_counter() - started)

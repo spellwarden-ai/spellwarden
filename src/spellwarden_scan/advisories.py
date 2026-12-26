@@ -59,6 +59,7 @@ _TEXT_MAX = 1024  # a folder, a package name or a version of a member
 _HASH = re.compile(r"[0-9a-f]{64}")
 _COMMIT = re.compile(r"[0-9a-f]{40}")
 _TIMESTAMP = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]{5,16}(?:Z|[+-][0-9]{2}:[0-9]{2})")
+_LEFT_OUT = re.compile(r"[\t\r\n]")
 _GITLAB_STOPS = ("-", "tree", "blob")  # GitLab's route separator and two names it reserves
 
 
@@ -273,6 +274,14 @@ class Advisories:
                 for hit in self._best(Member(3 if key.startswith("host:") else 4, key) for key in keys):
                     found.setdefault(hit.advisory.id, (number, hit))
         return [found[identifier] for identifier in sorted(found)]
+
+    def in_launch(self, words: Iterable[str]) -> list[Hit]:
+        """One hit for each advisory that lists a host or an address the words of a server's launch, or its address, name. What a
+        client leaves out of an address (a tab, a line end) is left out here."""
+        found: dict[str, Hit] = {}
+        for _line_number, hit in self.in_text((_LEFT_OUT.sub("", word) for word in words), bare=False):
+            found.setdefault(hit.advisory.id, hit)
+        return list(found.values())
 
     def _best(self, members: Iterable[Member]) -> list[Hit]:
         if not self._index:

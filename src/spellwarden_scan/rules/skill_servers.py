@@ -143,8 +143,8 @@ def hits(package: Package) -> Iterator[Hit]:
     for document, first in documents(package):
         for server in document.servers:
             line = first + server.line - 1
-            url = config.remote_of(server)
-            hosts = config.url_readings(url)[1] if url else ()
+            places = [(url, host) for url in config.remotes_of(server) for host in config.url_readings(url)[1]]
+            hosts = [host for _url, host in places]
             real = [host for host in hosts if at.address(host) == at.REAL]
             found: list[tuple[str, str, str]] = []
             for rule in rules:
@@ -152,9 +152,9 @@ def hits(package: Package) -> Iterator[Hit]:
                     if rule.id in ("SW-CFG-001", "SW-CFG-004") and not real:
                         continue
                     found.append((rule.id, finding.severity, finding.evidence))
-            tunnel = next((host for host in hosts if drop_hosts.of(host) == "tunnel"), None)
+            tunnel = next((url for url, host in places if drop_hosts.of(host) == "tunnel"), None)
             if tunnel is not None and not any(rule_id == "SW-CFG-001" for rule_id, _severity, _text in found):
-                found.append(("tunnel", "medium", f"{server.name}: {config.display_url(url or '')}"))
+                found.append(("tunnel", "medium", f"{server.name}: {config.display_url(tunnel)}"))
             for rule_id, severity, text in found:
                 if (document.path, line, rule_id) not in seen:
                     seen.add((document.path, line, rule_id))
