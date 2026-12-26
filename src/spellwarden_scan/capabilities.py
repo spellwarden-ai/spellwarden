@@ -16,6 +16,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
+from spellwarden_scan import known_programs
 from spellwarden_scan.deadline import TimeLimit
 from spellwarden_scan.evidence import mask_credentials
 from spellwarden_scan.frontmatter import FrontmatterError, FrontmatterLimit, parse_frontmatter
@@ -186,9 +187,7 @@ class Facts:
     def __init__(self, files: Iterable[str]) -> None:
         self.files = frozenset(files)
         self.names = frozenset(path.rsplit("/", 1)[-1] for path in self.files)
-        self.functions: dict[str, set[str]] = {}  # the shell functions each file defines
-        self.sources: dict[str, dict[str, int]] = {}  # the files of the skill each file sources whatever happens, and where
-        self.certain = True  # whether the command that is noted runs whenever its program does
+        self.functions: set[str] = set()  # the shell functions of the whole skill
         self.started: dict[tuple[str, str], int] = {}  # each program in each file, its first line
         self.path = ""
         self.document = False
@@ -234,7 +233,7 @@ class Facts:
             if readable[:1] == ["-m"]:  # `[sys.executable, "-m", "pip", "install", ...]`
                 self.installs(readable[1] if len(readable) > 1 else "", readable[2:], line)
             return
-        name = name.removesuffix(".exe")
+        name = name.removesuffix(".exe") or name
         if self.document and not self._typed(name, readable, line, shown):
             return
         if name not in _PLAIN and _PROGRAM.fullmatch(name) and not self._of_skill(name, shown):
@@ -257,8 +256,6 @@ class Facts:
             self.variable(readable[0], line)
         if name in ("source", "."):
             self.file("reads", words[:1], line, shown)
-            if self.certain and not self.document and words:
-                self._sourced(words[0], line)
         elif name in _CHANGES:
             self.file("writes", [word for word in words if not word.startswith("-")], line, "")
         elif name not in _ASKS:
@@ -286,50 +283,14 @@ class Facts:
                     return True
         return False
 
-    def defines(self, names: Iterable[str]) -> None:
-        """The functions a shell file defines whatever happens. A block of a document is a shell of its own."""
-        if not self.document:
-            self.functions.setdefault(self.path, set()).update(names)
-
-    def _sourced(self, word: str, line: int) -> None:
-        """A file of the skill that this one runs in its own shell."""
-        path, folder = fv.readable(word).strip("\"'"), self.path.rpartition("/")[0]
-        if _SKILLS_FOLDER.match(path):
-            places = [_SKILLS_FOLDER.sub(".", path)]
-        elif _FILES_FOLDER.match(path):
-            places = [folder + "/" + _FILES_FOLDER.sub(".", path)]
-        else:
-            places = [folder + "/" + path, path] if not path.startswith(("/", "~", "$")) else []
-        found = {rest for climbs, rest in map(_normal, places) if not climbs and rest in self.files}
-        if len(found) == 1:
-            held = self.sources.setdefault(self.path, {})
-            held[found.pop()] = line
-
     def programs(self) -> None:
-        """The programs found, without the functions of the files that a file sourced before."""
-        known: dict[str, set[str]] = {}
+        """The programs found, without the functions of the skill's own scripts. A function that has the name of a known program
+        hides nothing: whether the function or the program runs depends on where and whether it was defined."""
         for (name, path), line in sorted(self.started.items(), key=lambda entry: (_order((entry[0][1], entry[1])), entry[0][0])):
-            for other, since in self.sources.get(path, {}).items():
-                if other not in known:
-                    known[other] = self._functions_of(other)
-                if since < line and name in known[other]:
-                    break
-            else:
+            if name not in self.functions or name in known_programs.NAMES:
                 self.add("program", name, line, path)
                 if (name, path) in self.typed:
                     self.direct.setdefault(name, (path, line))
-
-    def _functions_of(self, path: str) -> set[str]:
-        """The shell functions a file leaves to the one that sources it: its own and those of the files it sources."""
-        found: set[str] = set()
-        seen, waiting = {path}, [path]
-        while waiting:
-            here = waiting.pop()
-            found |= self.functions.get(here, set())
-            more = [other for other in self.sources.get(here, ()) if other not in seen]
-            seen.update(more)
-            waiting += more
-        return found
 
     def _typed(self, name: str, words: Sequence[str], line: int, shown: str) -> bool:
         """Whether a block of a document shows a command here: such blocks also hold output, tables, requests and slash

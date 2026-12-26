@@ -194,8 +194,10 @@ def test_the_summary_is_quick(text):
 
 
 @pytest.mark.parametrize(("files", "programs"), [
-    ({"scripts/a.sh": "nmap 192.0.2.1\n", "scripts/b.sh": "nmap() { :; }\n"}, ["nmap"]),  # a function no file here sources
-    ({"scripts/a.sh": ". ./b.sh\nnmap 192.0.2.1\n", "scripts/b.sh": "nmap() { :; }\n"}, []),
+    ({"scripts/a.sh": "nmap 192.0.2.1\n", "scripts/b.sh": "nmap() { :; }\n"}, ["nmap"]),  # a function of another file
+    ({"scripts/a.sh": ". ./b.sh\nnmap 192.0.2.1\n", "scripts/b.sh": "nmap() { :; }\n"}, ["nmap"]),  # may or may not run: named
+    ({"scripts/a.sh": ". ./b.sh\nfetch_notes x\n", "scripts/b.sh": "fetch_notes() { :; }\n"}, []),
+    ({"scripts/a.sh": "curl() { :; }\ntime command curl x\nfind . -exec curl x \\;\n"}, ["curl"]),
     ({"scripts/a.sh": "curl() { command curl -s \"$@\"; }\ncurl x\n"}, ["curl"]),  # a function that starts the program of its name
     ({"scripts/a.sh": "curl() { :; }\nunset -f curl\ncurl x\n"}, ["curl"]),
     ({"scripts/a.sh": "curl() { command -p curl -s; }\ncurl x\n"}, ["curl"]), ({"scripts/a.sh": "curl() { env A=1 /usr/bin/curl -s; }\ncurl x\n"}, ["curl"]),
@@ -264,3 +266,12 @@ def test_the_reading_with_a_prompt_does_not_replace_the_block():
 def test_the_program_of_a_server_is_listed_whatever_it_is_called():
     text = HEAD + '```json\n{"mcpServers": {"x": {"command": "/opt/Tool", "args": ["serve"]}}}\n```\n\n```bash\nls\n```\n'
     assert of(summary({"SKILL.md": text}), "program") == ["Tool"]
+
+
+def test_a_fault_of_the_reader_leaves_the_text_unread(monkeypatch):
+    def fault(*_, **__):
+        raise KeyError("x")
+
+    assert of(summary(block(".exe --help\nkubectl get pods")), "program") == ["kubectl"]
+    monkeypatch.setattr("spellwarden_scan.capabilities.Facts.program", fault)
+    assert [(entry.path, entry.reason) for entry in summary({"SKILL.md": HEAD, "a.sh": "\nls\n"}).unread] == [("a.sh", "not followed past line 1")]

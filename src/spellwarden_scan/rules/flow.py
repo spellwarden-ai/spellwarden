@@ -16,6 +16,8 @@ from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, field, replace
 from typing import Any
 
+from spellwarden_scan import known_programs
+from spellwarden_scan.deadline import TimeLimit
 from spellwarden_scan.package import Package
 from spellwarden_scan.rules import attack_text, drop_hosts, textmap, textread
 from spellwarden_scan.rules import flow_values as fv
@@ -281,6 +283,9 @@ _CURL_THROUGH = frozenset({"x", "proxy", "preproxy", "socks4", "socks4a", "socks
 _THROUGH = re.compile(r"^(?:\w+://)?(?:[^@/]*@)?(?:[^:\[\]]*:[0-9]*:(?=[^:]))?")  # `host:port:` of --resolve and --connect-to
 _WGET_VALUES = frozenset({"O", "o", "a", "P", "t", "T", "U", "w", "Q", "e", "i", "l", "A", "R", "D", "I", "X", "B"})
 _JQ_WHOLE = re.compile(r"^\s*(?:\.|@\w+|tostring|tojson|\{.*\}|\.\s*\|\s*(?:@\w+|tostring|tojson))?\s*$", re.DOTALL)
+_MEANT = _KEEPS | _SHELLS | _INLINE | frozenset(  # the programs `Shell._program` knows, but for those a script names its own functions after
+    "7z 7za awk bsdtar cp curl cut dd dig ditto drill egrep env eval fd fgrep find gawk gh gpg grep host install jq ls mail mailx mapfile msmtp mutt mv nc ncat netcat nslookup openssl perl "
+    "ping printenv rar readarray rg rsync scp sed sendmail sftp socat source ssh tar telnet wget xargs yq zip .".split())
 _ASSIGNING = frozenset({"export", "declare", "typeset", "local", "readonly"})
 
 
@@ -297,8 +302,6 @@ class Shell(Reading):
         self.scope = Scope()
         self.holes = NOTHING  # what the holes of a command another program built carry
         self.functions: dict[str, Any] = {}
-        self.sure: set[str] = set()  # those of `functions` that are defined whatever happens
-        self.inner = 0  # inside a subshell, or behind `&&` and `||`: what is defined there may not be
         self.running: list[str] = []
         self.passed: list[list[Value]] = []  # the arguments of each function that runs
         self.given = NOTHING  # the standard input of the loop or the function that is read
@@ -379,11 +382,7 @@ class Shell(Reading):
         inner = [child for child in node.children if child.is_named]
         if inner and all(child.type == "file_redirect" for child in inner):  # `$(< file)`
             return fv.join(self.read(self.word(child.child_by_field_name("destination")), self.line(node)) for child in inner if child.child_by_field_name("destination") is not None)
-        self.inner += 1
-        try:
-            return fv.join([self.block(child) for child in inner])
-        finally:
-            self.inner -= 1
+        return fv.join(self.block(child) for child in inner)
 
     # --- statements ------------------------------------------------------------------------------------------------------
 
@@ -409,30 +408,17 @@ class Shell(Reading):
             return NOTHING
         if kind == "pipeline":
             printed: Value = self.given
-            self.inner += 1
-            try:
-                for child in textread.kids(node):
-                    printed = self.block(child, printed)
-            finally:
-                self.inner -= 1
+            for child in textread.kids(node):
+                printed = self.block(child, printed)
             return printed
         if kind == "redirected_statement":
             return self._redirected(node)
         if kind == "function_definition":
             name = node.child_by_field_name("name")
-            called = textread.text(name) if name is not None else ""
-            self.functions[called] = node.child_by_field_name("body")
-            (self.sure.add if self.certain() else self.sure.discard)(called)
+            self.functions[textread.text(name) if name is not None else ""] = node.child_by_field_name("body")
             return NOTHING
         if kind == "declaration_command":
             return self._declaration(node)
-        if kind == "unset_command":
-            words = [textread.text(child) for child in node.children[1:]]
-            for word in words:
-                self.sure.discard(word)
-                if self.certain() and "-v" not in words:
-                    self.functions.pop(word, None)
-            return NOTHING
         if kind in ("comment", "heredoc_body", "heredoc_start", "word", "ERROR") and kind != "ERROR":
             return NOTHING
         if kind == "for_statement":
@@ -453,20 +439,7 @@ class Shell(Reading):
                 return fv.join([self.block(child) for child in textread.kids(node) if not (kind.startswith("case") and child.type in ("word", "string", "raw_string", "simple_expansion", "expansion", "extglob_pattern", "concatenation"))])
             finally:
                 self.scope.weak -= 1
-        children = textread.kids(node)
-        printed_all = []
-        for index, child in enumerate(children):
-            maybe = kind == "subshell" or kind == "list" and index > 0
-            self.inner += maybe
-            try:
-                printed_all.append(self.block(child))
-            finally:
-                self.inner -= maybe
-        return fv.join(printed_all)
-
-    def certain(self) -> bool:
-        """Whether what is read here runs in this shell whenever the program does."""
-        return not (self.inner or self.scope.weak or self.running)
+        return fv.join([self.block(child) for child in textread.kids(node)])
 
     def _repeated(self, body: Any) -> Value:
         if body is None:
@@ -579,26 +552,28 @@ class Shell(Reading):
             name = command.name or ""
         if command.wrapper and not command.args and name == "env":
             return Value(origins=(fv.Origin("environment", "all of it", self.line(node)),))
-        # `command curl` and `/usr/bin/curl` are the program, whatever function has its name
-        real = command.wrapper not in (None, "", "time") or command.head is not None and "/" in textread.text(command.head)
         args: list[Value] = []
         for arg in command.args:
             if self.passed and textread.text(arg).strip('"') in ("$@", "${@}") and len(args) < 100:  # each argument of the function, a word each
                 args += self.passed[-1][:100]
             else:
                 args.append(self.word(arg))
-        return self.command(name, args, given, self.line(node), real=real)
+        return self.command(name, args, given, self.line(node))
 
-    def command(self, name: str, args: list[Value], given: Value, line: int, *, real: bool = False) -> Value:
+    def command(self, name: str, args: list[Value], given: Value, line: int) -> Value:
         """What a program does with its arguments and its standard input, and what it prints."""
         words = [_words(arg) for arg in args]
         plain = [arg for arg, word in zip(args, words, strict=True) if not word.startswith("-")]
-        own = name in self.functions and not real
-        if self.state.facts is not None and not (own and name in self.sure):
-            self.state.facts.certain = self.certain()
+        if self.state.facts is not None and (name not in self.functions or name in known_programs.NAMES):
             self.state.facts.program(name, words, line, self.shown(line))
-        if own and name not in self.running and len(self.running) < 12 and self.state.calls < CALLS:
-            return self._called(name, args, given)
+        if name in self.functions and name not in self.running and len(self.running) < 12 and self.state.calls < CALLS:
+            printed = self._called(name, args, given)
+            # a function can be named as a program and not be what runs: `command curl`, a definition in a branch, `unset -f`. Which of the
+            # two it is, this cannot always tell, so a name that means something here is read as both
+            return fv.join((printed, self._program(name, args, words, plain, given, line))) if name in _MEANT else printed
+        return self._program(name, args, words, plain, given, line)
+
+    def _program(self, name: str, args: list[Value], words: list[str], plain: list[Value], given: Value, line: int) -> Value:
         if name in ("curl", "wget"):
             return self._fetch(name, args, words, given, line)
         if name in ("echo", "printf", "print"):
@@ -1012,7 +987,9 @@ def note(package: Package, source: textmap.Source, facts: Any) -> int:
     state = State(source.path, package._is_markdown(source.path), package.meter, source.first_line, facts=facts)
     try:
         _follow(state, source, root, flow_code)
-    except (ValueError, RecursionError):
+    except TimeLimit:
+        raise
+    except Exception:  # noqa: BLE001 -- a fault of the reader leaves this text unread, and the scan goes on
         state.past = state.past or source.first_line
     return state.past if state.nodes <= NODES else state.past or source.first_line
 
@@ -1023,7 +1000,7 @@ def _follow(state: State, source: textmap.Source, root: Any, flow_code: Any) -> 
         reading.block(root)
         _uncalled(reading)
         if state.facts is not None:
-            state.facts.defines(reading.sure)  # a function of one file is called from another
+            state.facts.functions.update(reading.functions)  # a function of one file is called from another
     else:
         (flow_code.Python if source.lang == "python" else flow_code.JavaScript)(state, source.lines(), source.first_line).program(root)
 
