@@ -25,7 +25,7 @@ MOST = 2000  # commands of one text
 _LANGUAGES = {"py": "python", "python3": "python", "js": "javascript", "mjs": "javascript", "cjs": "javascript", "jsx": "javascript", "node": "javascript", "ts": "typescript",
               "sh": "bash", "shell": "bash", "zsh": "bash", "console": "bash"}
 _CAN_RUN = re.compile(r"subprocess|\bos\b|popen|\bpty\b|child_process|exec|eval|spawn|system|__import__|import_module|getattr|builtins|__dict__|sys\s*\.\s*modules|globals|globalThis|constructor|"
-                      r"\bFunction\b|\bvm\b|commands|shelljs", re.IGNORECASE)
+                      r"\bFunction\b|\bvm\b|commands|shelljs|require\s*\(\s*(?![\"'`][^\"'`]*[\"'`]\s*\))|\bimport\s*\(|rmtree|rimraf|rmSync|\bfs\b|/dev/", re.IGNORECASE)
 _INLINE = re.compile(r"\b(?:python[\d.]*|node|nodejs|bun)\b", re.IGNORECASE)
 
 
@@ -90,10 +90,21 @@ def commands(held: Read) -> Iterator[Command]:
                 yield Command(held.line or line, program_values.shown(text))
 
 
+def place(package: Package, path: str, line: int, text: str, document: bool) -> attack_text.Place:
+    """One command as a place of its own, whose commands are read (`attack_text.steps`)."""
+    source = textmap.Source(path, "bash", "bash", textparse.clean(text), line, package.meter)
+    return attack_text.Place(path, "bash", source.text, line, document, source, "", 1, True, True)
+
+
+def call(run: program_values.Run) -> str:
+    """A call as the file writes it."""
+    return (run.node.text or b"")[:2000].decode("utf-8", "replace")
+
+
 def _of_shell(source: textmap.Source, past: list[int], shared: Pool) -> Iterator[Command]:
     """The commands of a shell text with the values of its variables, and those of the programs it holds; `past` gets the lines of
     which something was left unread."""
-    place = attack_text.Place(source.path, "bash", source.text, source.first_line, False, source)
+    place = attack_text.Place(source.path, "bash", source.text, source.first_line, False, source, every=True)
     try:
         for step in attack_text.steps(place):
             yield Command(step.line, " ".join([step.name, *(textmap.quote(word) if re.search(r"\s", word) else word for word in step.words)]))

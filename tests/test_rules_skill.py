@@ -29,7 +29,8 @@ def test_rule_table_has_22_rules_with_the_spec_ids_and_mappings():
                    "SW-SKL-046",
                    "SW-SKL-047",
                    "SW-SKL-048",
-                   "SW-SKL-049"]
+                   "SW-SKL-049",
+                   "SW-SKL-051", "SW-SKL-052"]
     assert RULES.get("SW-SKL-004").malicious_indicator and RULES.get("SW-SKL-008").malicious_indicator
     assert [r.id for r in RULES.by_area("skill") if r.malicious_indicator] == ["SW-SKL-004", "SW-SKL-008", "SW-SKL-032", "SW-SKL-043", "SW-SKL-044"]
     assert RULES.get("SW-SKL-019").owasp_agentic == ("ASI01",) and RULES.get("SW-SKL-019").owasp_mcp == ("MCP06",)

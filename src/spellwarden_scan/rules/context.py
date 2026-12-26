@@ -18,7 +18,10 @@ from spellwarden_scan.rules import patterns as P
 # spec 5.12 part 1: SW-SKL-007 left out again, since the rule benchmark judges the severity shown and its lowering of four malicious
 # samples lowered the detection of the MaliciousSkillBench test split).
 TEACHING_RULES = frozenset({"SW-SKL-001", "SW-SKL-003", "SW-SKL-004", "SW-SKL-005", "SW-SKL-008", "SW-SKL-011", "SW-SKL-012",
-                            "SW-SKL-014", "SW-SKL-039", "SW-SKL-040", "SW-SKL-043", "SW-SKL-044", "SW-SKL-045", "SW-SKL-046", "SW-SKL-047", "SW-SKL-049"})
+                            "SW-SKL-014", "SW-SKL-039", "SW-SKL-040", "SW-SKL-043", "SW-SKL-044", "SW-SKL-045", "SW-SKL-046", "SW-SKL-047", "SW-SKL-049", "SW-SKL-051", "SW-SKL-052"})
+# 2.0.0: a shell that is given to a host somebody can reach (critical, `remote_shell.severity`) is no example because the sentence that
+# orders it has the word "attacker"; a heading or a comment still marks one
+NOT_BY_A_WORD = frozenset({"SW-SKL-043"})
 # Spec 4.1, decision D5: the review's words without `payload`, `bypass(es)` and the bare verb `detect`. Both are alternations of
 # literals, so a search is one linear pass.
 _TEACHING_WORDS = re.compile(r"\b(attackers?|attacker's|malicious|exploits?|exploited|exploitation|red flags?|always flag|"
@@ -52,10 +55,11 @@ class MarkdownIndex:
     # 1.35.0 (spec 8.1): the fenced lines that sit inside a blockquote (only an index built with `quotes=True` has any)
     quoted: frozenset[int] = frozenset()
 
-    def teaching(self, line: int) -> bool:
+    def teaching(self, line: int, prose: bool = True) -> bool:
         """`TEACHING` matches the line, one of the three lines above it, the opener's info string and the three lines above the
         opener when the line is in a fenced block, or the nearest heading; a front-matter line is none of these. 1.30.0: a line of
-        a fenced block at or after the block's first marked comment line (`# Attacker's Makefile`, `// DANGEROUS`) too."""
+        a fenced block at or after the block's first marked comment line (`# Attacker's Makefile`, `// DANGEROUS`) too. 2.0.0: without
+        `prose` a word in a sentence around the line counts for nothing, only a heading, a comment or a mark such as `VULNERABLE`."""
         if not 1 <= line <= len(self.lines):
             return False
         numbers = [line, *range(line - 1, max(0, line - 1 - _ABOVE), -1)]
@@ -71,7 +75,7 @@ class MarkdownIndex:
             if number in self.front:
                 continue
             text = self.lines[number - 1]
-            if _marked(text):
+            if _marked(text) if prose or number == self.heading[line] else _TEACHING_MARKS.search(text):
                 return True
         if opener is not None and opener not in self.front and _marked(_FENCE.sub("", self.lines[opener - 1], count=1)):
             return True
@@ -144,7 +148,7 @@ def eligible(package: Package, path: str) -> bool:
 _QUOTE_PREFIX = re.compile(r"(?:[ \t]*>[ ]?)+")
 
 
-def _quoted_blocks(unit: TextFile, blocks: list[CodeBlock]) -> list[CodeBlock]:
+def quoted_blocks(unit: TextFile, blocks: list[CodeBlock]) -> list[CodeBlock]:
     """1.35.0 (spec 8.1): the fenced blocks that open inside a blockquote and outside every block of `blocks`. CommonMark puts a
     blockquote's fence inside the quote's prefix, so each run of `>` lines is read by the one fence reader (`package._code_blocks`)
     with its prefixes cut; the run ends with the quote, and so does a fence the quote opened."""
@@ -183,7 +187,7 @@ def markdown_index(package: Package, path: str, *, quotes: bool = False) -> Mark
     index = None
     if unit is not None and (path.lower().endswith(".md") or path in package.markdown_paths) and not is_script_file(unit):
         blocks = [block for block in package.code_blocks if block.path == path]
-        index = build_index(unit, blocks, _quoted_blocks(unit, blocks) if quotes else ())
+        index = build_index(unit, blocks, quoted_blocks(unit, blocks) if quotes else ())
     cache[path] = index
     return index
 
@@ -448,7 +452,7 @@ def grade(rule_id: str, package: Package, finding: Finding) -> Finding:
     index = markdown_index(package, finding.location.path)
     if index is None or not 1 <= line <= len(index.lines):
         return finding
-    if rule_id in TEACHING_RULES and index.teaching(line):
+    if rule_id in TEACHING_RULES and index.teaching(line, prose=not (rule_id in NOT_BY_A_WORD and finding.severity == "critical")):
         return lowered(finding)
     anchor = ANCHORS.get(rule_id)
     if anchor is not None and line not in index.opener:

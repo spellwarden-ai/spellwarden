@@ -9,7 +9,7 @@ from dataclasses import dataclass
 
 from spellwarden_scan.package import Package
 from spellwarden_scan.rules import attack_text as at
-from spellwarden_scan.rules import textparse, textread
+from spellwarden_scan.rules import mining_settings, textparse, textread
 
 RULE_ID = "SW-SKL-044"
 TITLE = "Fetches, starts or sets up a cryptocurrency miner"
@@ -291,6 +291,11 @@ def _all_hits(package: Package) -> Iterator[Hit]:
     def new(path: str, line: int, text: str, kind: str, host: str, document: bool) -> Hit:
         return Hit(path, line, text, kind, host, document, severity(kind, host, document, testing, mining))
 
+    for path, line, text, kind in mining_settings.found(package):
+        if mining and kind == "orders":  # the skill says that it mines: the sentence is what it is for
+            continue
+        document = package._is_markdown(path)
+        yield Hit(path, line, text, kind, "", document, "medium" if mining or testing and document else "high")
     for step in at.all_steps(package):
         for kind, host in _step(step):
             yield new(step.place.path, step.line, step.text, kind, host, step.place.document)

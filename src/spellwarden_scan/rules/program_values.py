@@ -89,7 +89,9 @@ class Frame:
 
 @dataclass(eq=False)
 class Run:
-    """A call that starts a process (`shell`: a command line; `args`: a program with its words) or runs a text as code (`code`)."""
+    """A call that starts a process (`shell`: a command line; `args`: a program with its words), runs a text as code (`code`), or
+    removes files (`remove`) or writes to one (`write`), connects a socket (`connect`, with the host) or makes something the standard
+    input or output (`streams`)."""
     node: Any
     line: int
     kind: str
@@ -139,6 +141,14 @@ _ARGS = frozenset({
     "os.spawnle", "os.spawnlp", "os.spawnlpe", "os.posix_spawn", "os.posix_spawnp", "child_process.spawn", "child_process.spawnSync", "child_process.execFile", "child_process.execFileSync",
     "execa.execa", "execa.execaSync", "execa.default", "cross-spawn", "cross-spawn.sync", "Bun.spawn", "Bun.spawnSync"})
 _CODE = frozenset({"exec", "eval", "Function", "vm.runInNewContext", "vm.runInThisContext", "vm.runInContext", "vm.Script", "vm.compileFunction"})
+_REMOVES = frozenset({"shutil.rmtree", "os.remove", "os.unlink", "os.rmdir", "os.removedirs", "fs.rm", "fs.rmSync", "fs.rmdir", "fs.rmdirSync", "fs.unlink", "fs.unlinkSync", "fs.remove", "fs.removeSync",
+                      "fs-extra.remove", "fs-extra.removeSync", "fs-extra.emptyDirSync", "rimraf", "rimraf.sync", "rimraf.rimraf", "rimraf.rimrafSync", "Deno.remove", "Deno.removeSync"})
+_WRITES = frozenset({"open", "io.open", "os.open", "fs.openSync", "fs.open", "fs.writeFileSync", "fs.writeFile", "fs.createWriteStream"})
+# calls that put a file in a place, which is their second word
+_PUTS = frozenset({"shutil.copy", "shutil.copy2", "shutil.copyfile", "shutil.move", "os.rename", "os.replace", "os.symlink", "os.link", "fs.copyFile", "fs.copyFileSync", "fs.rename", "fs.renameSync"})
+# what a program has to name before the files it writes are asked for: a disk, and a file the interpreter loads by itself
+_WRITES_THERE = re.compile(r"/dev/|PhysicalDrive|\b(?:site|user)customize\b|\.pth\b")
+_HOMES = frozenset({"pathlib.Path.home", "Path.home", "os.homedir", "os.path.home", "Deno.homeDir"})
 _BARE_JS = {"exec": "child_process.exec", "execSync": "child_process.execSync", "spawn": "child_process.spawn", "spawnSync": "child_process.spawnSync",
             "execFile": "child_process.execFile", "execFileSync": "child_process.execFileSync", "execa": "execa.execa"}
 _RUNNING_MODULES = frozenset({"os", "subprocess", "pty", "commands", "popen2", "child_process", "posix", "nt"})
@@ -165,6 +175,7 @@ _DECODERS = {
     "html.unescape": "html", "urllib.parse.unquote": "percent", "decodeURIComponent": "percent", "unescape": "percent", "quopri.decodestring": "quoted", "pako.inflate": "zlib", "LZString.decompress": "lz"}
 _DECODES = re.compile(r"(?:^|_|\.)(?:de(?:crypt|compress|cipher|obfuscat\w*|flate)|unscramble|deobf\w*|unxor|inflate|xor)(?:_|\d|$)|decrypt|deobfuscat|(?:^|_)xor|b64_?decode", re.IGNORECASE)
 _LETTERS = {f"string.{name}": getattr(string, name) for name in ("ascii_letters", "ascii_lowercase", "ascii_uppercase", "digits", "hexdigits", "printable", "punctuation", "whitespace")}
+_WRITING = re.compile(r"[\"'][rb]*[wa+]|O_(?:WRONLY|RDWR)")
 _GETTERS = frozenset({"operator.attrgetter", "attrgetter", "operator.itemgetter", "itemgetter"})
 # what a value of a scanned file can set off in the reader; a time limit is none of them
 FAULTS = (RecursionError, ValueError, ArithmeticError, LookupError, TypeError, AttributeError, MemoryError)
@@ -704,19 +715,21 @@ class Program(Ledger):
             return "value"
         return re.sub(r"\W+", "_", self.text(node)).strip("_")[:60] or "value" if node is not None else "value"
 
-    def _pieces(self, node: Any) -> int:
-        """How many written texts an expression puts together, 20 at most."""
+    def _pieces(self, node: Any, names: bool = False) -> int:
+        """How many written texts an expression puts together, 20 at most; with `names` the names of texts count too."""
         count, stack = 0, [node]
         for _step in range(300):
             if not stack or count >= 20:
                 break
             node = stack.pop()
-            if node.type == "string":
+            if node.type in ("string", "template_string") and (put := [kid for kid in self.kids(node) if kid.type in ("interpolation", "template_substitution")]):
+                stack.extend(inner for kid in put[:300] for inner in self.kids(kid)[:1])
+            elif node.type in ("string", "template_string") or names and _step and node.type == "identifier":
                 count += 1
             elif node.type in _CALLS:
                 stack.extend(self.arguments(node)[0][:300])
                 function = node.child_by_field_name("function")
-                stack.extend([function] if function is not None else [])
+                stack.extend([function] if function is not None and function.type != "identifier" else [])
             elif node.type in ("binary_operator", "binary_expression", "concatenated_string", "parenthesized_expression", "list", "array"):
                 stack.extend(self.kids(node)[:300])
             elif node.type in ("attribute", "member_expression"):
@@ -1094,6 +1107,8 @@ class Program(Ledger):
                 return [Val(name=key, made=frozenset({ENVIRONMENT})), *(self.value(default, frame) if default is not None else [])]
             if name in ("input", "raw_input", "prompt"):
                 return unknown(GIVEN)
+            if name in _HOMES:
+                return [Val("~")]
             if name in ("glob.glob", "glob.iglob") and first:
                 return [Val((self.built([re.sub(r"\*+", hole("file"), val.v)], val.made),)) if isinstance(val.v, str) else Val(None, val.made, val.name) for val in first]
             if name in _SAME and first:
@@ -1595,7 +1610,13 @@ class Program(Ledger):
         frame = self.frame(func)
         name, hidden = self.callee(function, frame)
         given, named = self.arguments(node)
+        if self.python and given and function.type == "attribute" and (end := self.text(function.child_by_field_name("attribute"))) in ("connect", "connect_ex", "create_connection", "dup2"):
+            return self._joins(node, end, given, frame)
         if name is None or name not in _SHELL and name not in _ARGS and name not in _CODE and not name.endswith(".?"):
+            if name in _REMOVES or _WRITES_THERE.search(self.source.text) is not None and (name in _WRITES or name in _PUTS):
+                return self._works_on(node, name, hidden, given, frame)
+            if self.python and function.type == "attribute" and self.text(function.child_by_field_name("attribute")) in ("write_text", "write_bytes") and _WRITES_THERE.search(self.source.text) is not None:
+                return Run(node, self.source.line(node), "write", "write_text", False, self.value(function.child_by_field_name("object"), frame))
             handed = self._by_method(function, given, frame) or self._through(name, hidden, given) or self._handed(name, given, named, frame)
             if handed is None:
                 return None
@@ -1603,6 +1624,23 @@ class Program(Ledger):
         if name == "exec" and not self.python:
             return None
         return self._run(node, name, hidden, given, named, func)
+
+    def _joins(self, node: Any, name: str, given: list[Any], frame: Frame) -> Run | None:
+        """A call that connects a socket, with the host it is given, or one that makes something the standard input or output."""
+        if name == "dup2":
+            return Run(node, self.source.line(node), "streams", name, False, []) if len(given) > 1 and self.text(given[1]) in ("0", "1", "2") else None
+        if "socket" not in self.source.text:
+            return None
+        hosts = [val.v[0] if isinstance(val.v, tuple) and val.v else val for val in self.value(given[0], frame)]
+        return Run(node, self.source.line(node), "connect", name, False, hosts)
+
+    def _works_on(self, node: Any, name: str, hidden: bool, given: list[Any], frame: Frame) -> Run | None:
+        """A call that removes files (`remove`), or one that opens a file to write to it (`write`), with what it is given."""
+        if not given or name in _WRITES and "open" in name.lower() and not any(_WRITING.search(self.text(kid)) for kid in given[1:3]):
+            return None
+        if name in _PUTS:
+            return Run(node, self.source.line(node), "write", name, hidden, self.value(given[1], frame)) if len(given) > 1 else None
+        return Run(node, self.source.line(node), "remove" if name in _REMOVES else "write", name, hidden, self.value(given[0], frame))
 
     def _by_method(self, function: Any, given: list[Any], frame: Frame) -> tuple[str, bool, list[Any], dict[str, Any]] | None:
         """`methodcaller("system", line)(os)`"""
@@ -1640,7 +1678,7 @@ class Program(Ledger):
                     rest = named["args"] if "args" in named else given[at + 1] if len(given) > at + 1 and kid in given else None
                     if rest is None:
                         return None
-                    if rest.type in ("tuple", "list", "array") and rest.named_children and "args" in named:
+                    if rest.type in ("tuple", "list", "array") and "args" in named:
                         return what, hidden, self.kids(rest), {}
                     return what, hidden, [rest], {}
         return None
@@ -1660,7 +1698,7 @@ class Program(Ledger):
         if kind == "code":
             while arg.type == "call" and arg.child_by_field_name("function") is not None and self.text(arg.child_by_field_name("function")) == "compile" and self.arguments(arg)[0]:
                 arg = self.arguments(arg)[0][0]
-            return Run(node, line, kind, name, hidden, vals, [(line, text) for val in vals if isinstance(val.v, (str, bytes)) and (text := self._line(val)) is not None], self._pieces(arg))
+            return Run(node, line, kind, name, hidden, vals, [(line, text) for val in vals if isinstance(val.v, (str, bytes)) and (text := self._line(val)) is not None], self._pieces(arg, all(isinstance(val.v, str) and not unknown_parts(val.v) for val in vals)))
         inner = [text for val in vals if (words := self.words(val)) and (text := _shell_word(words, val)) is not None]
         if inner and kind == "args":
             kind, vals = "shell", inner
@@ -1791,6 +1829,8 @@ def _shell_word(words: list[str], val: Val) -> Val | None:
         return None
     for at, word in enumerate(words[1:-1], 1):
         low = word.lower() if len(word) < 40 else ""
+        if low == "-file":  # what follows is the script and its own options
+            return None
         if low == flag or flag == "-c" and (re.fullmatch(r"-[a-z]*c", low) or low == "-command"):
             inner = val.v[at + 1]
             return Val(inner.v if isinstance(inner.v, str) else None, inner.made, inner.name)

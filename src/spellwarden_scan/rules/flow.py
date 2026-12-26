@@ -20,7 +20,7 @@ from typing import Any
 
 from spellwarden_scan.deadline import TimeLimit
 from spellwarden_scan.package import Package
-from spellwarden_scan.rules import attack_text, context, drop_hosts, textmap, textread
+from spellwarden_scan.rules import attack_text, context, drop_hosts, fetched_files, textmap, textread
 from spellwarden_scan.rules import flow_values as fv
 from spellwarden_scan.rules.flow_values import END, HOLE, NOTHING, Value
 
@@ -388,6 +388,11 @@ class Reading:
                 and not any(leaf in row for row in self.state.made for leaf in leaves)
             if content.of("network"):
                 self.run(line, Value(origins=tuple(replace(o, grade=fv.UNSURE) for o in content.of("network")) if unsure else content.of("network")), kind=FILE)
+
+    def unpack(self, archive: Value, folder: Value, line: int) -> None:
+        """What lies in a folder after an archive that was downloaded is unpacked there."""
+        if content := archive.of("network"):
+            self.write(folder, Value(origins=content), line)
 
     def _apart(self, line: int, since: int) -> bool:
         """Whether two lines of a document stand under different headings and more than `_FAR` lines from each other."""
@@ -1371,6 +1376,10 @@ class Shell(Reading):
         if name in ("cp", "mv", "install", "ditto") and len(plain) > 1:
             self.write(plain[-1], fv.join(self.read(arg, line) for arg in plain[:-1]), line)
             return NOTHING
+        if name in fetched_files.UNPACKS and (found := fetched_files.of_command(name, words)) is not None:
+            archive, folder = found
+            self.unpack(given if archive is None else self.read(args[archive], line), args[folder] if folder is not None else Value(fetched_files.stems(args[archive].texts if archive is not None else ())), line)
+            return NOTHING
         if name in ("tar", "bsdtar", "zip", "7z", "7za", "rar"):
             return self._archive(name, args, words, given, line)
         if name in ("find", "ls", "fd"):
@@ -1600,7 +1609,7 @@ class Shell(Reading):
         return fv.join((replace(value, texts=(), name=""), *found))
 
     def _fetch(self, name: str, args: list[Value], words: list[str], given: Value, line: int) -> Value:
-        addresses, body, header, through, output = [], [], [], [], None
+        addresses, body, header, through, output, folder = [], [], [], [], None, None
         index = 0
         while index < len(args):
             word, arg = words[index], args[index]
@@ -1647,6 +1656,8 @@ class Shell(Reading):
                 header.append(self._file_argument(value, given, line))
             elif option in ("o", "output", "O", "output-document"):
                 output = value
+            elif name == "wget" and option in ("P", "directory-prefix"):
+                folder = value
         address = fv.join(addresses)
         if not addresses:
             return NOTHING
@@ -1659,6 +1670,9 @@ class Shell(Reading):
         fetched = Value(origins=fv.from_hosts(named, line))
         if output is not None and not any(text in _PRINTED for text in output.texts):
             self.write(output, fetched, line)
+            return NOTHING
+        if output is None and (leaves := fetched_files.named_by(name, words, address.texts)):
+            self.write(Value(leaves) if folder is None else self.concat((folder, Value(leaves)), "/"), fetched, line)
             return NOTHING
         return fetched if name == "curl" or output is not None else NOTHING
 
@@ -2017,21 +2031,31 @@ def _for_deno(package: Package) -> bool:
 
 
 def _hits(package: Package) -> Iterator[Hit]:
-    deno = _for_deno(package)
-    for texts in _programs(package):
+    """The flows of each text, and what one of them fetches and another starts."""
+    left: dict[str, tuple[Value, str]] = {}
+    programs, deno = list(_programs(package)), _for_deno(package)
+    yield from _each(package, programs, left, {}, deno)
+    if left:
+        yield from fetched_files.elsewhere(left, programs, lambda text, files: _each(package, [text], {}, files, deno))
+
+
+def _each(package: Package, programs: Sequence[Any], left: dict[str, tuple[Value, str]], files: dict[str, Value], deno: bool) -> Iterator[Hit]:
+    """The flows of these texts, read one by one with the `files` that lie there; `left` gets the downloads they leave behind."""
+    for texts in programs:
         first, whole = texts[0][0], "\n".join((*(source.text for source, _ in texts), *(line for _, lines in texts for line in lines.values())))
         lost = min((row for _, lines in texts for row in lines), default=0)
-        if not _wanted(whole):
+        if not files and not _wanted(whole) and not fetched_files.saves(whole, len(programs) > 1):
             continue
         index = context.markdown_index(package, first.path) if package._is_markdown(first.path) else None
         state = State(first.path, package._is_markdown(first.path), package.meter, first.first_line, sections=index.heading if index is not None else (), deno=deno,
-                      made=tuple(line for line in whole.splitlines() if _MAKES_PROGRAM.search(line)) if "→" in whole or "⇒" in whole or "➜" in whole else ())
+                      made=tuple(line for line in whole.splitlines() if _MAKES_PROGRAM.search(line)) if "→" in whole or "⇒" in whole or "➜" in whole else (), files=dict(files))
         try:
             _follow(state, [source for source, _ in texts])
         except TimeLimit:
             raise
         except Exception:  # noqa: BLE001 -- a fault of the reader leaves this text unread: the scan goes on, and the report says so
             state.past = state.past or first.first_line
+        left.update(fetched_files.left_by(state))
         for line in dict.fromkeys(filter(None, (state.past, lost))):
             source = next((source for source, _ in reversed(texts) if source.first_line <= line), first)
             lines = source.lines()

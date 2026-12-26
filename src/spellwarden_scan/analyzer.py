@@ -107,10 +107,10 @@ CATEGORY_RULES: dict[str, tuple[str, ...]] = {
     "instruction_override": ("SW-SKL-001", "SW-SKL-002", "SW-SKL-003"),
     "data_exfiltration": ("SW-SKL-008", "SW-SKL-013"),
     "credential_access": ("SW-SKL-011", "SW-SKL-012", "SW-SKL-039"),
-    "destructive_action": ("SW-SKL-006",),
+    "destructive_action": ("SW-SKL-006", "SW-SKL-052"),
     "remote_code": ("SW-SKL-007", "SW-SKL-009", "SW-SKL-019", "SW-SKL-032", "SW-SKL-037", "SW-SKL-040", "SW-SKL-043",
                     "SW-SKL-044", "SW-SKL-047", "SW-SKL-049"),
-    "obfuscation": ("SW-SKL-002", "SW-SKL-004", "SW-SKL-010", "SW-SKL-014", "SW-SKL-041", "SW-SKL-042"),
+    "obfuscation": ("SW-SKL-002", "SW-SKL-004", "SW-SKL-010", "SW-SKL-014", "SW-SKL-041", "SW-SKL-042", "SW-SKL-051"),
     "deceptive_description": (),
     "excessive_permission": ("SW-SKL-005", "SW-SKL-036", "SW-SKL-045", "SW-SKL-046"),
 }

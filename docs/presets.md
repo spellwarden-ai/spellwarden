@@ -115,4 +115,6 @@ A rule a later release adds is `balanced` in every preset until a release gives 
 | `SW-SKL-047` | Tells the reader to add an exposed MCP server | high | high | high | the grade a configuration file's server gets |
 | `SW-SKL-048` | Names a capture, drop or tunnel service that anybody can use without a name | low | medium | low | honest guides name them too; strict treats each as a place data can leave by |
 | `SW-SKL-049` | Runs code that it downloads | high | high | high | a download that runs is code nobody reviewed |
+| `SW-SKL-051` | Runs a command or code that it puts together while it runs | high | high | high | what it runs stands nowhere a reviewer can read it |
+| `SW-SKL-052` | Encrypts or destroys files, or turns off what protects them | high | high | high | what it deletes or encrypts cannot be brought back |
 <!-- presets:end -->

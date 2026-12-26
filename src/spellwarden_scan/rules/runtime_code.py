@@ -1,0 +1,120 @@
+"""SW-SKL-051 (2.0.0): a program that runs a command or a code text it puts together while it runs, and one that looks up by a text
+the function that runs it.
+
+High: `os.system` and its like reached through `getattr`, `__import__` or a table of names, so that the line does not say what it calls;
+a code text made of character codes, turned round, or put together from four written pieces or more, and one that loads modules of its
+own; a command line that comes whole out of a data file, a decoder or a download, or is written in codes. Medium: a command line that
+comes whole out of a settings file, a file the program does not name or another command's output, and one in which a value from a
+download, a file, the settings or an argument stands without quoting, so that whoever writes the value writes commands. Low: a value from
+the environment or from another command in its place, a wrapper that runs what its caller gives, a command with a value whose origin the
+file does not say, and a line with more to work out than the reader does.
+
+Not reported: a command that is written out, also over several names and functions of the file (`command_texts` gives its text to the
+other rules), a list of words that is given to a program without a shell, and a value that is quoted for the shell or a number."""
+from __future__ import annotations
+
+import re
+from collections.abc import Iterator
+from dataclasses import dataclass
+
+from spellwarden_scan.package import Package
+from spellwarden_scan.rules import command_texts, program_values
+from spellwarden_scan.rules.program_values import CHARS, DECODED, ENVIRONMENT, FETCHED, FILE, GIVEN, OUTPUT, PARSED, REVERSED, SOME_FILE
+
+RULE_ID = "SW-SKL-051"
+TITLE = "Runs a command or code that it puts together while it runs"
+PIECES = 4  # written pieces one code text is put together from
+
+_LOADS = re.compile(r"__import__\s*\(|\bimportlib\b|(?:^|[\n;:])\s*(?:import\s+\w|from\s+\w[\w.]*\s+import\b)|\brequire\s*\(|\bprocess\s*\.\s*mainModule\b")
+_WRITTEN = frozenset({CHARS, REVERSED, DECODED})
+_OUTSIDE = {FETCHED: "a download", FILE: "a data file", PARSED: "settings", SOME_FILE: "a file", ENVIRONMENT: "the environment", GIVEN: "an argument", OUTPUT: "another command"}
+
+
+@dataclass(frozen=True)
+class Hit:
+    path: str
+    line: int
+    text: str  # the call as written
+    severity: str
+    way: str
+
+
+def _made(run: program_values.Run) -> frozenset[str]:
+    return frozenset(mark for val in run.vals for mark in val.made)
+
+
+def _first(run: program_values.Run) -> str:
+    """The command or the code as far as it is known."""
+    return next((program_values.shown(text) for _line, text in run.texts if text.strip()), "")
+
+
+def from_data(package: Package) -> dict[tuple[str, int], str]:
+    """`(path, line)` of each call that runs as code a text read from a data file, decoded or downloaded, with what it is: SW-SKL-014
+    reports them. A file of program text (`exec(open("setup.py").read())`) is none."""
+    held = package.shared.get("code_from_data")
+    if held is None:
+        held = {}
+        for each in command_texts.programs(package):
+            for run in each.runs:
+                if run.kind == "code":
+                    made = _made(run)
+                    what = next((name for mark, name in ((FETCHED, "a download"), (FILE, "a data file"), (DECODED, "a decoder")) if mark in made), None)
+                    if what is not None:
+                        held.setdefault((each.source.path, each.line or run.line), (f"runs as code what comes out of {what}", command_texts.call(run)))
+        package.shared["code_from_data"] = held
+    return held
+
+
+def _judged(run: program_values.Run) -> tuple[str, str] | None:
+    """`(severity, what it does)` of one call; None for one that says what it runs."""
+    made = _made(run)
+    if run.kind == "name":
+        return "high", "calls a function that is looked up by a text the file does not say"
+    if run.hidden:
+        return "high", f"reaches {run.name} through a text"
+    if run.kind == "code":
+        if made & {CHARS, REVERSED}:
+            return "high", f"runs as code a text {'made of character codes' if CHARS in made else 'that is turned round'}"
+        if run.pieces >= PIECES:
+            return "high", f"runs as code a text put together from {'many' if run.pieces >= 20 else run.pieces} pieces"
+        if any(_LOADS.search(text) for _line, text in run.texts):
+            return "high", "runs a code text that loads modules"
+        return None  # a code text nobody knows is SW-SKL-014's
+    if run.kind != "shell":
+        return None
+    whole = [val for val in run.vals if val.v is None]
+    marks = frozenset(mark for val in whole for mark in val.made)
+    if hidden := next((mark for val in run.vals if val.v is not None for mark in (CHARS, REVERSED, DECODED) if mark in val.made), None):
+        return "high", f"runs a command that is {'written in character codes' if hidden == CHARS else hidden}"
+    if marks & (_WRITTEN | {FETCHED, FILE}) and PARSED not in marks:
+        return "high", f"runs as a command what comes out of {next((_OUTSIDE[mark] for mark in (FETCHED, FILE) if mark in marks), 'a decoder')}"
+    if marks & {PARSED, SOME_FILE, OUTPUT, FILE, FETCHED}:
+        return "medium", f"runs as a command what comes out of {next(_OUTSIDE[mark] for mark in (FETCHED, PARSED, FILE, SOME_FILE, OUTPUT) if mark in marks)}"
+    parts = [val for val in run.vals if isinstance(val.v, str) and program_values.unknown_parts(val.v)]
+    if origin := next((mark for mark in _OUTSIDE if any(mark in val.made for val in parts)), None):
+        return "low" if origin in (ENVIRONMENT, OUTPUT) else "medium", f"puts a value from {_OUTSIDE[origin]} into a command line without quoting it for the shell"
+    if whole or parts:
+        return "low", "runs a command that the file does not say in full"
+    return None
+
+
+def hits(package: Package) -> Iterator[Hit]:
+    """Each call once, the most severe of a line."""
+    taken = from_data(package)
+    found: dict[tuple[str, int], Hit] = {}
+    rank = ("low", "medium", "high")
+    for each in command_texts.programs(package):
+        for run in each.runs:
+            judged = _judged(run)
+            line = each.line or run.line
+            if judged is None or run.kind == "code" and (each.source.path, line) in taken:
+                continue
+            shown = _first(run)
+            hit = Hit(each.source.path, line, command_texts.call(run), judged[0], f"{judged[1]}: {shown or command_texts.call(run)}")
+            held = found.get((hit.path, line))
+            if held is None or rank.index(hit.severity) > rank.index(held.severity):
+                found[hit.path, line] = hit
+    yield from found.values()
+    for path, line in command_texts.not_followed(package):
+        if (path, line) not in found:
+            yield Hit(path, line, f"{path}:{line}", "low", "more to work out than the reader does; what this line runs was not read in full")

@@ -16,7 +16,7 @@ GRADED_SEVERITIES = MappingProxyType({
     "SW-SKL-002": ("medium", "high"),  # the classes of stray characters it reports: `high` for reordering, carrying, splitting
     "SW-SKL-004": ("medium", "critical"),  # `medium` on a line that holds a whole program, where the decoder and the run stand in different functions
     "SW-SKL-008": ("low", "medium", "high", "critical"),  # `high` for the environment, `medium` for a line whose text alone hands a secret to a send, or that was not read to its end, `low` for a flow the reader cannot follow and for a secret and a send that only stand on one line
-    "SW-SKL-014": ("low", "medium"),  # `low` for the `exec` of a regular expression
+    "SW-SKL-014": ("low", "medium", "high"),  # `low` for the `exec` of a regular expression, `high` for code out of a data file, a decoder or a download
     "SW-SKL-041": ("medium", "high"),  # the reason it found for the bytecode
     "SW-SKL-042": ("medium", "high"),  # the reasons it found for the archive
     "SW-SKL-043": ("low", "medium", "high", "critical"),  # `critical` for a named host, `low` for an example that leaves the host open
@@ -25,6 +25,8 @@ GRADED_SEVERITIES = MappingProxyType({
     "SW-SKL-046": ("low", "medium"),  # `low` for one option in a document
     "SW-SKL-047": ("low", "medium", "high"),  # as the configuration rule grades the server, `medium` for one behind a public tunnel
     "SW-SKL-049": ("low", "medium", "high"),  # `high` from an address without a name or a place that takes anybody's uploads, `low` where the reader cannot follow the download to the end, and for a lesson that leaves the host open
+    "SW-SKL-051": ("low", "medium", "high"),  # `high` for a hidden call and for a text that is written in codes, decoded or read from a data file, `low` for a value whose origin the file does not say
+    "SW-SKL-052": ("low", "medium", "high"),  # `medium` for a firewall or an audit log that a script turns off, `low` where a document does
     "SW-CFG-009": ("low", "medium"),  # `low` for a plugin pinned by a tag
     "SW-CFG-016": ("low", "medium", "high"),  # `medium` for a known model provider and for a proxy, `low` in the user's own settings (`scan --user`)
     "SW-CFG-017": ("low", "medium"),  # how much the setting opens; `low` in the user's own settings

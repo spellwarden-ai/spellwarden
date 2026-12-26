@@ -393,6 +393,14 @@
     "SW-SKL-049": {
       "first_released": "2.0.0",
       "title": "Runs code that it downloads"
+    },
+    "SW-SKL-051": {
+      "first_released": "2.0.0",
+      "title": "Runs a command or code that it puts together while it runs"
+    },
+    "SW-SKL-052": {
+      "first_released": "2.0.0",
+      "title": "Encrypts or destroys files, or turns off what protects them"
     }
   }
 }

@@ -25,6 +25,9 @@ _spec.loader.exec_module(record)
 RECORDED = json.loads(record.GOLDEN.read_text(encoding="utf-8"))
 # 2.0.0: the address of this program is written in pieces, which SW-SKL-037 cannot read; SW-SKL-049 follows the download to its start
 CHANGED_BY_FLOWS = ("disguise/joined/SW-SKL-037/positive/true", "disguise/joined/SW-SKL-037/positive/false")
+# 2.0.0: `exec` of what a decoder gives is high under SW-SKL-014
+CHANGED_BY_DECODED_CODE = tuple(f"disguise/encoding-{depth}/{case}/{normalise}" for depth in (1, 2) for case in ("SW-SKL-014/positive", "SW-SKL-014/negative", "SW-SKL-037/positive")
+                                for normalise in ("true", "false"))
 GROUPS = ("fixture/", "disguise/", "generated/", "lines/")
 
 
@@ -68,7 +71,7 @@ def test_the_findings_equal_those_of_1_23_0(prefix):
     and `golden_1_34_0.CHANGED_BY_CLASS_WORDS`, whose evidence is cut at its length cap earlier with the class words in it. 1.41.0: and
     `golden_1_41_0.CHANGED_BY_PLAIN_SPELLINGS`, which gain the one SW-SKL-009 finding for an install whose quote characters hid it."""
     wrong = _differences(prefix)
-    expected = [case for case in (*CHANGED_1_23_0_CASES, *CHANGED_BY_CLASS_WORDS, *CHANGED_BY_PLAIN_SPELLINGS, *CHANGED_BY_FLOWS) if case.startswith(prefix)]
+    expected = [case for case in (*CHANGED_1_23_0_CASES, *CHANGED_BY_CLASS_WORDS, *CHANGED_BY_PLAIN_SPELLINGS, *CHANGED_BY_FLOWS, *CHANGED_BY_DECODED_CODE) if case.startswith(prefix)]
     assert sorted(wrong) == sorted(expected), f"{len(wrong)} cases differ: {wrong[:5]}"
 
 

@@ -76,6 +76,7 @@ class Place:
     written: str = ""
     depth: int = 0
     nested: bool = False  # its lines are not lines of the file: every one is `first_line`
+    every: bool = False  # the texts its commands run are read whatever words they hold, not only those with a word of `WANTED`
 
     @functools.cached_property
     def rows(self) -> list[str]:
@@ -243,6 +244,7 @@ def places(package: Package) -> list[Place]:
         for unit in package.text_files:
             if unit.path in holding and unit.path in documents:
                 found.extend(_spans(unit, package))
+                found.extend(_outside_fences(unit, package))
                 found.extend(_shell(unit.path, block.text, block.first_line, True, package)
                              for block in skill._indented_blocks(package, unit.path) if wanted(block.text))
     for place in list(found):
@@ -252,8 +254,27 @@ def places(package: Package) -> list[Place]:
                     inner = _shell(place.path, command, place.line(row), place.document, package)
                     inner.nested, inner.depth = True, 1
                     found.append(inner)
+    found.extend(_put_together(package, documents, found))
     package.shared["attack_places"] = found
     return found
+
+
+def _put_together(package: Package, documents: set[str], held: list[Place]) -> Iterator[Place]:
+    """2.0.0: the commands a program puts together from its names and functions, and the programs in the texts it runs as code
+    (`command_texts`), where none of the places above holds the same text."""
+    from spellwarden_scan.rules import command_texts  # here: it reads commands with this module
+
+    known = {(place.path, place.first_line, place.text) for place in held if place.nested}
+    for each in command_texts.programs(package):
+        path, document = each.source.path, each.source.path in documents
+        if each.line and wanted(each.source.text):
+            lang = "python" if each.source.lang == "python" else "javascript"
+            yield Place(path, lang, each.source.text, each.line, document, each.source, "", 1, True)
+        for command in command_texts.commands(each):
+            key = (path, command.line, command.text)
+            if key not in known and wanted(command.text):
+                known.add(key)
+                yield command_texts.place(package, *key, document)
 
 
 # --- the commands a program hands to a process ----------------------------------------------------------------------------------
@@ -566,6 +587,26 @@ def _of_file(path: str, text: str, package: Package) -> Iterator[Place]:
                     command = command[1:-1]
                 run = _YAML_RUNS.match(line) is not None or runs and item and key is None and under in _CI_KEYS
                 yield _shell(path, command, row + 1, not run, package)
+
+
+_ALONE = re.compile(r"[ \t]{0,12}(?:(?:[-*+]|\d{1,3}[.)])[ \t]{1,4})?(?=(?:sudo[ \t]+)?(?:/(?:usr/)?bin/)?(?:(?:ba|z|da|k)?sh[ \t]+-|python[\d.]*[ \t]+-c\b|perl[ \t]+-|php[ \t]+-r|ruby[ \t]+-|node[ \t]+-e|(?:nc|ncat|netcat|socat|mkfifo|telnet)[ \t]+\S))")
+
+
+def _outside_fences(unit: Any, package: Package) -> Iterator[Place]:
+    """The commands of a Markdown file that no fence, span or indented block of the text itself holds: a fence inside a blockquote, and
+    a line that is a command of its own, such as the one below a numbered step."""
+    from spellwarden_scan.rules import context
+
+    blocks = [block for block in package.code_blocks if block.path == unit.path]
+    fenced = {number for block in blocks for number in range(block.first_line - 1, block.first_line + block.line_count + 1)}
+    for block in context.quoted_blocks(unit, blocks):
+        fenced.update(range(block.first_line - 1, block.first_line + block.line_count + 1))
+        if wanted(block.text):
+            lang = FENCES.get(block.language)
+            yield Place(unit.path, lang, block.text, block.first_line, True) if lang is not None else _shell(unit.path, block.text, block.first_line, True, package)
+    for number, line in enumerate(unit.lines, 1):
+        if number not in fenced and len(line) <= textmap.LINE_MAX and (start := _ALONE.match(line)) is not None and wanted(line):
+            yield _shell(unit.path, line[start.end():], number, True, package)
 
 
 def _spans(unit: Any, package: Package) -> Iterator[Place]:
@@ -1125,18 +1166,18 @@ def _inside(step: Step) -> Iterator[Step]:
         texts.append((_TIMES.sub("", step.fed), "a schedule"))
     read = place.facts.setdefault("read", set())  # a command that is given once for each value of a name holds the same text each time
     inline = inline_program(step)
-    if inline is not None and (step.line, inline) not in read and wanted(inline[1]):
+    if inline is not None and (step.line, inline) not in read and (place.every or wanted(inline[1])):
         read.add((step.line, inline))
         lang, text = inline
         source = textmap.Source(place.path, lang, lang, text, step.line, place.source.meter) if lang in ("python", "javascript") else None
-        written = Place(place.path, lang, text, step.line, place.document, source, "", place.depth + 1, True)
+        written = Place(place.path, lang, text, step.line, place.document, source, "", place.depth + 1, True, place.every)
         place.facts.setdefault("programs", []).append(written)
         texts.extend((command, "") for _row, command in commands_of(written))
     for text, target in texts:
-        if (step.line, text, target) not in read and wanted(text):
+        if (step.line, text, target) not in read and (place.every or wanted(text)):
             read.add((step.line, text, target))
             source = textmap.Source(place.path, "bash", "bash", text, step.line, place.source.meter)
-            inner = Place(place.path, "bash", text, step.line, place.document, source, target, place.depth + 1, True)
+            inner = Place(place.path, "bash", text, step.line, place.document, source, target, place.depth + 1, True, place.every)
             yield from steps(inner)
             place.facts.setdefault("programs", []).extend(inner.facts.get("programs", ()))
             if inner.facts.get("past"):
