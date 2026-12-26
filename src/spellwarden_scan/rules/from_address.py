@@ -96,7 +96,7 @@ def _installs(step: at.Step) -> Source:
     passed, sources = False, list[Source]()
     if words[:1] == ["exec"] or words[:1] == ["run"] or words[:2] == ["tool", "run"] or step.name in _ALONE or "dlx" in words[:3]:
         given = _before_the_rest(words[:400])
-        sources += [_source(value) for value in _values(given)]
+        sources += [_source(value) for value in _values(given, step.name)]
         words = [*given, *words[len(given) + 1:len(given) + 2]] if words[:1] == ["exec"] else words[:_program_at(words)]  # what stands behind the program is for the program
     for word in words[:400]:
         if passed or word.startswith("--proxy=") or word in ("--proxy", "--trusted-host"):
@@ -117,11 +117,14 @@ def _before_the_rest(words: list[str]) -> list[str]:
     return words[:words.index("--")] if "--" in words else words
 
 
-def _values(words: list[str]) -> Iterator[str]:
+_OF_NODE = frozenset({"npx", "npm", "pnpm", "yarn", "bun", "bunx"})  # `-i` is no option of theirs that names an index: it is the program's
+
+
+def _values(words: list[str], family: str) -> Iterator[str]:
     """What the options that name an index are given, wherever they stand."""
     for place, word in enumerate(words):
         found = _INDEX_OPTION.fullmatch(word)
-        if found is not None:
+        if found is not None and not (found[1] == "-i" and family in _OF_NODE):
             yield from words[place + 1:place + 2] if found[2] is None else [found[2]]
 
 
@@ -217,7 +220,7 @@ def no_public_name(line: str, start: int, family: str) -> bool:
     """Whether the install that begins at `start` takes a package from an address, a repository or an index that a variable holds, and not
     by its name from the public index."""
     words = re.split(r"[;|&]|\s#", line[start:start + 4000], maxsplit=1)[0].split()
-    if any("$" in value for value in _values(_before_the_rest(words))):
+    if any("$" in value for value in _values(_before_the_rest(words), family)):
         return True
     if family == "npx":
         words = words[:1 + _program_at(words[1:])]

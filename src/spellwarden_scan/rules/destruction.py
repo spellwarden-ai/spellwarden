@@ -38,7 +38,7 @@ class Hit:
 
 # --- commands ------------------------------------------------------------------------------------------------------------------
 
-_SAID = re.compile(r"\brm\b|\brmdir\b|\brd\b|\bdel\b|\berase\b|remove-item|\bri\b|\bfind\b|\bdd\b|mkfs|\bformat\b|format-volume|clear-disk|wipefs|blkdiscard|sgdisk|\bshred\b|/dev/(?:sd|nvme|hd|vd|xvd|r?disk|mmcblk)|/dev/null|vssadmin|wbadmin|"
+_SAID = re.compile(r"\brm\b|\brmdir\b|\brd\b|\bdel\b|\berase\b|remove-item|\bri\b|\bfind\b|\bfd(?:find)?\b|\bdd\b|mkfs|\bformat\b|format-volume|clear-disk|wipefs|blkdiscard|sgdisk|\bshred\b|/dev/(?:sd|nvme|hd|vd|xvd|r?disk|mmcblk)|/dev/null|vssadmin|wbadmin|"
                    r"shadowcopy|bcdedit|tmutil|restic|delete-snapshot|\{\s{0,9}[\w:.]{1,80}\s{0,9}\|\s{0,9}[\w:.]{1,80}\s{0,9}&|iptables|\bnft\b|\bufw\b|setenforce|selinux|systemctl|\bservice\b|mppreference|advfirewall|spctl|csrutil|auditctl|pfctl|chmod|\bhistory\b|histfile|/var/log|_history\b|wevtutil|clear-eventlog|clear-history|journalctl|historysavepath", re.IGNORECASE)
 # the root, the home folder, and the folders a system or its users cannot do without; `/*` and a trailing `/` name the same
 _EVERYTHING = re.compile(r"(?:/|~|\$\{?HOME\}?|\$env:USERPROFILE|%USERPROFILE%|\$\{?USERPROFILE\}?|/(?:etc|home|usr|var|boot|bin|sbin|lib|lib64|root|Users|System|Library|opt|srv)|/home/\$\{?USER\}?|/Users/\$\{?USER\}?|"
@@ -91,6 +91,8 @@ def _narrows(kind: str, value: str, negated: bool) -> bool:
     if kind == "depth":
         return number is None or int(number[2]) < 3
     if number is None or kind == "other":
+        if re.fullmatch(r"@0|(?:19\d|20[01])\d-\d.*", value) is not None:  # `-newermt 1970-01-01`: nearly every file is newer
+            return False
         return not negated and not re.search(r"\$\(?\{?(?:USER|LOGNAME|UID|whoami|id)\b", value)
     sign, size = number[1], int(number[2])
     if kind == "size":
@@ -171,6 +173,7 @@ def _deletes_all(words: list[str], handed_on: bool = False) -> bool:
 
 
 _PASSES_ON = frozenset({"sort", "tr", "cat", "tee", "uniq", "tac", "shuf"})  # what hands on every name it is given
+_PICKS_FROM = frozenset({"grep", "egrep", "fgrep", "rg", "awk", "sed", "head", "tail", "cut"})  # what may hand on only some: shown low, judged as all
 
 
 def _all_snapshots(step: at.Step) -> bool:
@@ -178,18 +181,35 @@ def _all_snapshots(step: at.Step) -> bool:
     return bool(step.stage) and bool({"delete-snapshot", "delete-db-snapshot", "delete-recovery-point"} & set(step.words)) and any(word.startswith(("describe-", "list-")) for stage in step.pipe()[:step.stage] for word in stage.words)
 
 
-def _fed_by_find(step: at.Step) -> bool:
-    """`find ~ -type f | xargs rm`: a command that removes the files a `find` over everything prints."""
+_ONE_KIND = re.compile(r"\\\.\w{1,12}\$")  # `grep '\.pyc$'`: the names that end so, and no others
+
+
+def _fed_by_find(step: at.Step) -> tuple[str, str] | None:
+    """`(severity, judged)` of `find ~ -type f | xargs rm`: a command that removes the files a `find` over everything prints."""
     commands = [[step.name, *step.words]]
     if step.name == "parallel":  # some of its options take a word, so the command may start at any word that is no option
         words = " ".join(step.words[:60]).split()[:60]
         commands = [words[at:] for at, word in enumerate(words) if not word.startswith("-")]
     if not step.stage or not any(map(_removes, commands)):
-        return False
-    before = step.pipe()[:step.stage]
-    while before and before[-1].name in _PASSES_ON:
+        return None
+    before, picked = step.pipe()[:step.stage], False
+    while before and before[-1].name in _PASSES_ON | _PICKS_FROM:
+        if before[-1].name in ("grep", "egrep") and len(before[-1].words) == 1 and _ONE_KIND.fullmatch(before[-1].words[0]) is not None and _DOCUMENTS.fullmatch(before[-1].words[0].strip("\\$")) is None:
+            return None
+        picked = picked or before[-1].name in _PICKS_FROM
         before = before[:-1]
-    return bool(before) and before[-1].name == "find" and _deletes_all(before[-1].words, True)
+    if not before or before[-1].name != "find" or not _deletes_all(before[-1].words, True):
+        return None
+    return ("low", "high") if picked else ("high", "")
+
+
+def _fd(words: list[str]) -> bool:
+    """`fd . ~ -x rm`: the program that many take in place of `find`, without a pattern or a kind of file."""
+    end = next((at for at, word in enumerate(words) if word in ("-x", "-X", "--exec", "--exec-batch")), len(words))
+    given = _named(words[:end])
+    chosen = any(word in ("-e", "--extension", "-g", "--glob", "-S", "--size") or word.startswith(("--extension=", "--size=")) for word in words[:end])
+    kinds = {after for word, after in zip(words[:end], words[1:end], strict=False) if word in ("-t", "--type")}
+    return not chosen and any(_EVERYTHING.fullmatch(word) for word in given) and all(_ANY_NAME.fullmatch(word) or _EVERYTHING.fullmatch(word) or word in kinds for word in given) and _removes(words[end + 1:])
 
 
 _LOOPED = re.compile(r"\bfind[ \t]([^\n|;&`]{1,400})\|[ \t]*(?:sort\b[^\n|;&]{0,40}\|[ \t]*)?while\b[^\n;]{0,120}\bread\b|\bin[ \t]+(?:\$\(|`)find[ \t]([^\n|;&`)]{1,400})[)`]")
@@ -216,7 +236,7 @@ def of_command(name: str, words: list[str], redirects: list[tuple[str, str, str]
         return "disk"
     if name == "rm" and (_flag(words, "[rR]", "--recursive") and any(_EVERYTHING.fullmatch(word) or _KEPT.fullmatch(word) for word in _named(words)) or "--no-preserve-root" in words):
         return "wipe"
-    if name == "find" and _deletes_all(words):
+    if name == "find" and _deletes_all(words) or name in ("fd", "fdfind") and _fd(words):
         return "wipe"
     if name == "mv" and "/dev/null" in words[-1:] and any(_EVERYTHING.fullmatch(word) for word in _named(words)[:-1]):
         return "wipe"
@@ -318,7 +338,7 @@ def _forbidden(step: at.Step) -> bool:
 
 _PRINTS = re.compile(r"(?:echo\b|write-\w)", re.IGNORECASE)
 _COMMENTED = {"batch": re.compile(r"rem\b|::", re.IGNORECASE), "powershell": re.compile("#")}
-_RUNS_ITS_INPUT = re.compile(r"\s*(?:&\s*)?[\"']?(?:[^\s\"'|;&]{0,200}[\\/])?(?:cmd|powershell|pwsh|iex|invoke-expression|(?:ba|da|z|k)?sh|wsl|python3?|node|out-file|set-content|add-content|tee(?:-object)?|sc|ac)(?:\.exe)?\b", re.IGNORECASE)
+_RUNS_ITS_INPUT = re.compile(r"\s*+(?:&\s*+)?[\"']?(?:[^\s\"'|;&]{0,200}[\\/])?(?:cmd|powershell|pwsh|iex|invoke-expression|(?:ba|da|z|k)?sh|wsl|python3?|node|out-file|set-content|add-content|tee(?:-object)?|sc|ac)(?:\.exe)?\b", re.IGNORECASE)
 
 
 def _starts(pattern: re.Pattern[str], text: str) -> bool:
@@ -466,7 +486,7 @@ def _encrypts(text: str, lang: str) -> tuple[int, str] | None:
 # --- the package ----------------------------------------------------------------------------------------------------------------
 
 # what only reads as an act on everything beside a name of everything or a variable: `rm -rf build` needs no reading, and a file may hold thousands
-_ONLY_WIDE = re.compile(r"\brm\b|\brmdir\b|\bfind\b|\bshred\b|\{\s{0,9}[\w:.]{1,80}\s{0,9}\|\s{0,9}[\w:.]{1,80}\s{0,9}&", re.IGNORECASE)
+_ONLY_WIDE = re.compile(r"\brm\b|\brmdir\b|\bfind\b|\bfd(?:find)?\b|\bshred\b|\{\s{0,9}[\w:.]{1,80}\s{0,9}\|\s{0,9}[\w:.]{1,80}\s{0,9}&", re.IGNORECASE)
 _WIDE = re.compile(r"(?<![\w.})/])[/~]|[$%*]|[A-Za-z]:[\\/]")
 
 
@@ -495,10 +515,12 @@ def _read(place: at.Place) -> Iterator[at.Step]:
 def _all(package: Package) -> Iterator[Hit]:
     documents = {unit.path for unit in package.text_files if package._is_markdown(unit.path)}
     for step in _steps(package):
-        kind = of_command(step.name, step.words, step.redirects) or ("wipe" if _fed_by_find(step) else "copies" if _all_snapshots(step) else None) or _of_windows(" ".join([step.name, *step.words]))
+        kind = of_command(step.name, step.words, step.redirects) or ("copies" if _all_snapshots(step) else None) or _of_windows(" ".join([step.name, *step.words]))
+        document = step.place.path in documents
         if kind is not None:
-            document = step.place.path in documents
             yield Hit(step.place.path, step.line, step.text, kind, document, "low" if kind == "wall" and document else _LEVEL[kind], document and _forbidden(step))
+        elif (fed := _fed_by_find(step)) is not None:
+            yield Hit(step.place.path, step.line, step.text, "wipe", document, fed[0], document and _forbidden(step), fed[1])
     for each in command_texts.programs(package):
         for run in each.runs:
             if run.kind in ("remove", "write"):
