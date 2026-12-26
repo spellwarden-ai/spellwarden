@@ -25,10 +25,11 @@ def for_report(skills: Iterable[Any], findings: Sequence[Any], refused: Collecti
                errors: Iterable[Any]) -> tuple[dict, ...]:
     """One entry for each skill, in path order. An accepted finding does not count. `refused` are the skills the engine did not
     judge. A skill was not read in full when an error or a notice names something in its folder (but `NOT_ABOUT_READING`), and no
-    skill was when an error names no place, or findings of the advisory check were left out."""
+    skill was when an error, or a notice that findings were left out, names no place."""
     paths = sorted(skill.path for skill in skills)
     errors, notices = list(errors), list(notices)
-    if any(not one.path for one in errors) or any(one.code == "advisory_findings_truncated" for one in notices):
+    left_out = ("findings_truncated", "advisory_findings_truncated")
+    if any(not one.path for one in errors) or any(not one.path and one.code in left_out for one in notices):
         not_whole = set(paths)
     else:
         unread = {*refused, *(one.path for one in errors), *(one.path for one in notices if one.code not in NOT_ABOUT_READING)}

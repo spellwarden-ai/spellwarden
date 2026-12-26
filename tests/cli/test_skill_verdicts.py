@@ -102,7 +102,8 @@ def test_what_was_not_judged_or_not_kept_takes_the_mild_verdict_away(make_repo, 
 @pytest.mark.parametrize("notices, errors, whole", [
     ([("text_read_with_errors", "s/a/x.md"), ("some_new_notice", "s/ab/x.md"), ("some_new_notice", "")], [], True),
     ([("some_new_notice", "s/a/x.md")], [], False), ([("non_utf8_path", "s/a/x")], [], False), ([("symlink_skipped", "s/a/x")], [], False),
-    ([("advisory_findings_truncated", "")], [], False), ([], [("unreadable", "s/a")], False), ([], [("time_limit", "")], False),
+    ([("advisory_findings_truncated", "")], [], False), ([("findings_truncated", "")], [], False),
+    ([], [("unreadable", "s/a")], False), ([], [("time_limit", "")], False),
     ([], [("unreadable", "other/x.json")], True),
 ])
 def test_a_notice_about_a_skill_means_not_read_in_full_unless_it_is_known_not_to(notices, errors, whole):
