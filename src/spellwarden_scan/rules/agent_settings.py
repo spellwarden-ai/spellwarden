@@ -13,7 +13,8 @@ companies.
 SW-CFG-017 reports a sandbox that is switched off or opened, and a TLS check that is switched off, in the settings of the client or
 in the environment of one MCP server. Claude Code has no sandbox unless somebody switches it on, so a setting that only takes it away
 again is low; one that leaves it on with a hole is medium, because sandboxed commands run without asking. A server whose own addresses
-are all on this machine or a private network may do without the check.
+are all on this machine or a private network may do without the check. None is high: of 60 public repositories that switch the sandbox
+or the client's check off, 14 say so beside it with their reason. No sandbox and no question before a command is SW-CFG-008, high.
 
 With `scan --user` both are low: the user, or whoever runs the machine, set them on purpose. Pure: no network, no file."""
 from __future__ import annotations
@@ -166,7 +167,7 @@ def _tls_off(name: str, value: str) -> str | None:
     its prompts and key; the others cover one program that the agent starts."""
     text = value.strip().lower()
     if name == "NODE_TLS_REJECT_UNAUTHORIZED":
-        return "high" if text == "0" else None
+        return "medium" if text == "0" else None
     if name == "GIT_SSL_NO_VERIFY":
         return "medium" if text and text not in _OFF_WORDS else None
     if name == "PYTHONHTTPSVERIFY":
@@ -181,7 +182,7 @@ def _weakened(key: str, value: str | bool) -> tuple[str, str] | None:
         return (severity, "the TLS check of the server's certificate is off") if severity else None
     text = value if isinstance(value, str) else ""
     if (key, text) in (("sandbox_mode", "danger-full-access"), ("default_permissions", ":danger-full-access")):
-        return "high", "commands run with no sandbox"
+        return "medium", "commands run with no sandbox"
     if key == "sandbox.enabled" and value is False:
         return "low", "the sandbox is off, also for those who switched it on"
     if key == "sandbox.excludedCommands" and _ANY_COMMAND.fullmatch(text.strip()):

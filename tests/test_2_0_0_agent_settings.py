@@ -153,7 +153,7 @@ def test_the_address_keys_codex_ignores_in_a_project_are_not_reported():
 # --- SW-CFG-017 and Codex's part of SW-CFG-008 ---------------------------------------------------------------------------------
 
 @pytest.mark.parametrize("value, severity", [
-    ({"env": {"NODE_TLS_REJECT_UNAUTHORIZED": "0"}}, "high"), ({"env": {"NODE_TLS_REJECT_UNAUTHORIZED": 0}}, "high"),
+    ({"env": {"NODE_TLS_REJECT_UNAUTHORIZED": "0"}}, "medium"), ({"env": {"NODE_TLS_REJECT_UNAUTHORIZED": 0}}, "medium"),
     ({"env": {"GIT_SSL_NO_VERIFY": "1"}}, "medium"), ({"env": {"PYTHONHTTPSVERIFY": "0"}}, "medium"),
     ({"env": {"npm_config_strict_ssl": "false"}}, "medium"),
     ({"sandbox": {"network": {"allowAllUnixSockets": True}}}, "medium"),
@@ -192,8 +192,8 @@ def codex(text):
 
 @pytest.mark.parametrize("line", ['sandbox_mode = "danger-full-access"', 'default_permissions = ":danger-full-access"'])
 def test_codex_without_a_sandbox_and_without_a_question(line):
-    assert [r[:2] for r in judged(codex(line + "\n"))] == [("SW-CFG-017", "high")]
-    assert sorted(r[:2] for r in judged(codex(line + '\napproval_policy = "never"\n'))) == [("SW-CFG-008", "high"), ("SW-CFG-017", "high")]
+    assert [r[:2] for r in judged(codex(line + "\n"))] == [("SW-CFG-017", "medium")]
+    assert sorted(r[:2] for r in judged(codex(line + '\napproval_policy = "never"\n'))) == [("SW-CFG-008", "high"), ("SW-CFG-017", "medium")]
 
 
 def test_codex_that_never_asks_and_keeps_its_sandbox_is_quiet():

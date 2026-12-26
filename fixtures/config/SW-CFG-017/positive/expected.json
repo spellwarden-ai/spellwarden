@@ -2,7 +2,7 @@
  "findings": [
   {
    "rule_id": "SW-CFG-017",
-   "severity": "high",
+   "severity": "medium",
    "path": ".claude/settings.json",
    "line": 3
   },

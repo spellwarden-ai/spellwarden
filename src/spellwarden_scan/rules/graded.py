@@ -26,7 +26,7 @@ GRADED_SEVERITIES = MappingProxyType({
     "SW-SKL-049": ("low", "medium", "high"),  # `high` from an address without a name or a place that takes anybody's uploads, `low` where the reader cannot follow the download to the end, and for a lesson that leaves the host open
     "SW-CFG-009": ("low", "medium"),  # `low` for a plugin pinned by a tag
     "SW-CFG-016": ("low", "medium", "high"),  # `medium` for a known model provider and for a proxy, `low` in the user's own settings (`scan --user`)
-    "SW-CFG-017": ("low", "medium", "high"),  # how much the setting opens; `low` in the user's own settings
+    "SW-CFG-017": ("low", "medium"),  # how much the setting opens; `low` in the user's own settings
     "SW-CFG-018": ("low", "medium"),  # `low` for the host's network
     "SW-MCP-001": ("low", "medium", "high"),  # what the unauthenticated list exposes
     "SW-MCP-011": ("medium", "high"),  # `medium` for steering that does not ask for data and for a text of a schema
