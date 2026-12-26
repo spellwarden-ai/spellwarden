@@ -38,26 +38,27 @@ def orders(lines: Sequence[str], code: Sequence[bool] | frozenset[int] = frozens
         told = [] if number in code else [one for one in _FOLLOW.finditer(line) if _TEXT_FILE.search(one["url"].rstrip(".,;:")) is not None]
         if told:
             yield number, "low" if all(_marked(line, one) for one in told) else "medium", "medium", line.strip()
-        elif _LOADER.search(line) is not None and (files := [word for into in _INTO.finditer(line) if _FOR_NOW.fullmatch(word := _word(line, into, number not in code)) is None]):
+        elif _LOADER.search(line) is not None and (files := {_kept(line, into) for into in _INTO.finditer(line)} - {""}):
             addresses = _URL.findall(line)
             if addresses:
                 severity = "low" if all(_CODE_HOST.match(address) for address in addresses) else "medium"
-                yield number, "low" if all(_TEMPORARY.fullmatch(file) for file in files) else severity, severity, line.strip()
+                yield number, "low" if files == {"perhaps"} else severity, severity, line.strip()
 
 
-def _word(line: str, into: re.Match[str], prose: bool) -> str:
-    """The name of the file where it is one plain word, bare or in one pair of quotation marks; empty for anything a shell puts together."""
+def _kept(line: str, into: re.Match[str]) -> str:
+    """Where the download goes: empty for a file in the folder for temporary files, named by one plain word, bare or in one pair of quotation marks;
+    `perhaps` where that folder is named by a variable or a backtick follows, which can end a code span or go on with the word; `kept` for any other."""
     begin, end = into.span("file")
     before, after = line[begin - 1:begin], line[end:end + 1]
-    if after and after in "\"'":
-        end, after = end + 1, line[end + 1:end + 2]
-        if before != line[end - 1]:
-            return ""
-    elif before and before in "\"'":
-        return ""
-    # in a sentence a backtick ends the code span; in a command it can start one more piece of the word
-    closes = prose and after == "`" and "\\`" not in line and line.count("`", 0, end) % 2 == 1 and line[end + 1:end + 2] in ("", " ", ".", ",", ";", ":", ")")
-    return into["file"] if not after or after in " \t;&|)" or closes else ""
+    if after and after in "\"'" and before == after:
+        after = line[end + 1:end + 2]
+    elif before and before in "\"'" or after and after in "\"'":
+        return "kept"
+    if _TEMPORARY.fullmatch(into["file"]) is not None and (not after or after in " \t;&|)`"):
+        return "perhaps"
+    if _FOR_NOW.fullmatch(into["file"]) is None or after and after not in " \t;&|)`":
+        return "kept"
+    return "perhaps" if after == "`" else ""
 
 
 def _marked(line: str, told: re.Match[str]) -> bool:
