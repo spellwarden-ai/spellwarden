@@ -19,7 +19,7 @@ from typing import Any
 
 from spellwarden_scan.deadline import TimeLimit
 from spellwarden_scan.package import Package
-from spellwarden_scan.rules import attack_text, drop_hosts, textmap, textread
+from spellwarden_scan.rules import attack_text, drop_hosts, flow_pages, textmap, textread
 from spellwarden_scan.rules import flow_values as fv
 from spellwarden_scan.rules.flow_values import END, HOLE, NOTHING, Value
 
@@ -351,6 +351,8 @@ class Reading:
         """A command text a program hands to a shell; its unknown parts carry what the text carries. `own`: the shell that reads it as its
         own next line (`eval`, `trap`)."""
         self.run(line, command, lang="shell")
+        if own is not None and command.of("network") and any(_ASSIGNED.search(text) for text in command.texts):  # `eval "NAME=$value"`: the value can hold more than one
+            self.run(line, Value(origins=tuple(replace(origin, grade=fv.UNSURE) for origin in command.of("network"))))
         found = []
         for text in command.texts:
             if not text.strip() or text.startswith(HOLE) and text.endswith(END) and text.count(HOLE) == 1:
@@ -436,6 +438,9 @@ _CODE = re.compile(rf"""(?P<string>\"\"\".*?(?:\"\"\"|\Z)|\'\'\'.*?(?:\'\'\'|\Z)
 _COMMAND = re.compile(
     rf"(?:\A|[\n;&|({{`]|\$\(|\b(?:then|do|else|if|while|until)[ \t])[ \t]*(?:(?:[A-Za-z_]\w*=(?:\"[^\"\n]*\"|'[^'\n]*'|[^\s;&|\"']*)|sudo|doas|exec|eval|nohup|time|env|command|builtin|setsid|nice|then|do|else|!|\{{|\()[ \t]+(?:-\w+[ \t]+)*)*"
     rf"(?:(?:\S*/)?(?:ba|z|da|k|a)?sh[ \t]+-\w*c[ \t]+)?[\"']?{HOLE}(?P<hole>[^{END}]*){END}(?!/)")
+
+
+_ASSIGNED = re.compile(rf"(?:\A|[\n;&|])[ \t]*(?:export[ \t]+)?[A-Za-z_]\w*=[\"']?{HOLE}")
 
 
 def _leading_holes(text: str) -> list[str]:
@@ -1494,13 +1499,6 @@ class Shell(Reading):
 
 # --- the readings of a package -------------------------------------------------------------------------------------------
 
-# what a script of a web page has no use for
-_NODE = re.compile(r"\brequire\(|\bprocess\.|child_process|[\"']node:|\bfrom\s+[\"'](?:fs|path|os|https?|vm)[\"']|\b(?:Deno|Bun)\.|__dirname|^#!", re.MULTILINE)
-_SCRIPT = re.compile(r"<script\b[^>]{0,400}?\bsrc\s*=\s*[\"']?([^\"'\s>]{1,300})", re.IGNORECASE)
-_IMPORTS = re.compile(r"(?:\bfrom|\bimport)\s*\(?\s*[\"'](\.{0,2}/[^\"'\s]{1,300})[\"']|\bimportScripts\(\s*[\"']([^\"'\s]{1,300})[\"']")
-_PAGES = (".html", ".htm", ".xhtml", ".vue", ".svelte")
-
-
 def _wanted(text: str) -> bool:
     """Whether a text names both ends of a flow; no other text is parsed for this reader."""
     if fv.SEND_WORDS.search(text) is not None and (fv.PATH_WORDS.search(text) is not None or fv.ENVIRONMENT_WORDS.search(text) is not None):
@@ -1536,71 +1534,30 @@ def hits(package: Package) -> list[Hit]:
     return held
 
 
-def _pages(package: Package) -> set[str]:
-    """The scripts that run in a web page: an HTML file of the package loads them, the manifest of a browser extension names them, or one
-    of those imports them. Never one that another file starts with Node."""
-    held = package.shared.get("flow_pages")
-    if held is not None:
-        return held
-    scripts = {unit.path: unit for unit in package.text_files if re.search(r"\.(?:jsx?|tsx?)$", unit.path)}
-    found: set[str] = set()
-
-    def load(name: str, start: str) -> None:
-        name = re.sub(r"[?#].*$", "", name)
-        folder = start.rpartition("/")[0]
-        parts = [] if name.startswith("/") or not folder else folder.split("/")
-        for part in name.split("/"):
-            if part == "..":
-                parts = parts[:-1]
-            elif part not in ("", "."):
-                parts.append(part)
-        path = "/".join(parts)
-        whole = next((one for one in (path, path + ".js", path + ".ts", path + "/index.js", re.sub(r"\.js$", ".ts", path)) if one in scripts), None)
-        if whole is not None and whole not in found:
-            found.add(whole)
-            waiting.append(whole)
-
-    waiting: list[str] = []
-    for unit in package.text_files if scripts else ():
-        if unit.path.lower().endswith(_PAGES):
-            for match in [*_SCRIPT.finditer(unit.text), *_IMPORTS.finditer(unit.text)]:
-                load(match[1] or match[2], unit.path)
-        elif unit.path.rpartition("/")[2] == "manifest.json" and '"manifest_version"' in unit.text:
-            for name in re.findall(r"\"([^\"\s]{1,300}\.[jt]sx?)\"", unit.text):
-                load("/" + name if "/" not in unit.path else name, unit.path)
-    while waiting:
-        path = waiting.pop()
-        for match in _IMPORTS.finditer(scripts[path].text):
-            load(match[1] or match[2], path)
-    if found:
-        names = sorted({re.escape(path.rpartition("/")[2]) for path in found})
-        for start in range(0, len(names), 100):
-            started = re.compile(rf"\b(?:node|bun|deno|tsx|ts-node|require|spawn|fork|exec\w*)\b[^\n]{{0,120}}?(?<![\w-])({'|'.join(names[start:start + 100])})(?![\w.-])")
-            for unit in package.text_files:
-                if not unit.path.lower().endswith(_PAGES):
-                    run = {match[1] for match in started.finditer(unit.text)}
-                    found -= {path for path in found if path.rpartition("/")[2] in run} if run else set()
-    package.shared["flow_pages"] = found
-    return found
+_MARK = re.compile(r"[\"'`\\#/]")
 
 
-def _shortened(line: str) -> str | None:
-    """A line that is too long for a grammar, without its comments and with its long strings cut; None when that is not enough."""
-    found, end = [], 0
-    for match in _LONG.finditer(line):
-        found.append(line[end:match.start()])
-        end = match.end()
-        text = match[0]
-        if text[0] in "\"'`":
-            found.append(text if len(text) <= 200 else text[:100].rstrip("\\") + text[0])
-        elif text[0] not in "/#":
-            found.append(text)
-    found.append(line[end:])
-    short = "".join(found)
-    return short if len(short) <= textmap.LINE_MAX else None
+def _shortened(line: str, lang: str) -> str:
+    """A line that is too long for a grammar without the comment at its end, empty when it has none or what is left is too long. The
+    quotes before the comment are read; the comment itself is cut only when no program can stand in it: it has no quote, no bracket,
+    no assignment and none of the words a flow is found by."""
+    script, quote, at = lang not in ("bash", "python"), "", 0
+    while (match := _MARK.search(line, at)) is not None:
+        at, mark = match.end(), match[0]
+        if mark == "\\":
+            at += 1
+        elif quote:
+            quote = "" if mark == quote else quote
+        elif mark in "\"'`":
+            quote = mark
+        elif script and line.startswith("//", match.start()) or not script and mark == "#" and (lang == "python" or not match.start() or line[match.start() - 1] in " \t;"):
+            kept, gone = line[:match.start()], line[match.start():]
+            return "" if len(kept) > textmap.LINE_MAX or re.search(r"[\"'`()\[\]{}<>=;$\\|&]", gone) or _matters(gone) else kept
+    return ""
 
 
-_LONG = re.compile(r"\"(?:\\.|[^\"\\])*\"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`|/\*.*?\*/|(?:(?<=[\s;])|^)(?:\#|//).*$")
+def _matters(line: str) -> bool:
+    return fv.tells(line) or fv.SEND_WORDS.search(line) is not None or fv.RUN_WORDS.search(line) is not None
 
 
 def _whole(package: Package) -> list[tuple[textmap.Source, int]]:
@@ -1620,14 +1577,18 @@ def _whole(package: Package) -> list[tuple[textmap.Source, int]]:
             rows, lost = source.text.split("\n"), []
             for row, line in gone.items():
                 at = row - source.first_line
+                if package.meter is not None:
+                    package.meter.tick(len(line), source.path)
                 if at < len(rows) and not rows[at]:
-                    rows[at] = _shortened(line) or ""
-                    if not rows[at] and (fv.tells(line) or fv.SEND_WORDS.search(line) or fv.RUN_WORDS.search(line)):
+                    rows[at] = _shortened(line, source.lang)
+                    if not rows[at] and _matters(line):
                         lost.append(row)
             found.append((textmap.Source(source.path, source.lang, source.kind, "\n".join(rows), source.first_line, source.meter), min(lost, default=0)))
         else:
             found.append((source, 0))
     for block in package.code_blocks:
+        if package.meter is not None and not block.language:
+            package.meter.tick(len(block.text), block.path)
         if not block.language and _wanted(block.text) and len(max(block.text.split("\n"), key=len)) <= textmap.LINE_MAX:
             for lang in ("bash", "python"):
                 text = textmap._DOLLAR.sub(r"\1  ", block.text) if lang == "bash" else block.text
@@ -1656,7 +1617,7 @@ def _hits(package: Package) -> Iterator[Hit]:
         lost = min((row for _, row in texts if row), default=0)
         if not _wanted(whole):
             continue
-        page = first.lang not in ("bash", "python") and (first.path.lower().endswith(_PAGES) or first.path in _pages(package)) and _NODE.search(whole) is None
+        page = first.lang not in ("bash", "python") and fv.RUN_WORDS.search(whole) is not None and first.path in flow_pages.pages(package)
         state = State(first.path, package._is_markdown(first.path), package.meter, first.first_line, page=page)
         try:
             _follow(state, [source for source, _ in texts])

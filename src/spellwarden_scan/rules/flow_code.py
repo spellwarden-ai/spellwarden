@@ -1083,13 +1083,16 @@ class Code(Reading):
             return replace(fv.join(args[1:3]), texts=(), name="", target=None)
         if name in _SILENT or _HASHES.match(name):
             return NOTHING
+        if name in ("crypto.publicEncrypt", "crypto.privateEncrypt"):  # the key, then the text
+            return Value(origins=fv.join(args[1:]).origins)
         if _TOKENS.match(name):  # the content is signed, not hidden
             does = name.rpartition(".")[2]
             if "()" in name:  # `new jose.SignJWT(content).setProtectedHeader(header).sign(key)`
-                return Value(origins=fv.join((receiver or NOTHING, *(() if does in ("sign", "encrypt") else (*args, *named.values())))).origins)
+                ends = does in ("sign", "encrypt")
+                return Value(origins=fv.join((receiver or NOTHING, *(() if ends else (*args, *named.values())))).origins, name="" if ends else name[:name.index("()") + 2])
             keyed = does in ("sign", "encode", "encrypt", "decode", "verify", "decrypt")  # the second is the key, which is not in what comes back
             given = [arg for at, arg in enumerate(args) if at != 1 or not keyed]
-            return Value(origins=fv.join((*given, *(value for key, value in named.items() if key != "key" or not keyed))).origins)
+            return Value(origins=fv.join((*given, *(value for key, value in named.items() if key != "key" or not keyed))).origins, name=name + "()" if node.type == "new_expression" else "")
         if name == "Object.keys":
             return replace(first.graded(fv.KEYS), name="<entries>", target=None)
         if name in ("list", "set", "sorted", "tuple", "iter", "enumerate") and first.name in _ENVIRONMENTS:
@@ -1395,7 +1398,7 @@ class Code(Reading):
         if receiver.name == "<pattern>":
             return self.picked(fv.join(args[:1]), receiver, method, args[1:]) if method in ("exec", "findall", "finditer", "match", "search", "fullmatch", "split") else replace(fv.join(args[:2]), texts=(), name="", target=None) if method in ("sub", "subn") else NOTHING
         if method == "update" and _CIPHERS.search(receiver.name) or method in ("encrypt", "encrypt_and_digest", "seal"):
-            return Value(origins=fv.join((*args, *named.values())).origins)  # the text stands first, second or last, as the library has it
+            return Value(origins=fv.join((*(args[:1] if receiver.name.startswith(("crypto-js.", "CryptoJS.")) else args), *named.values())).origins)  # the text stands first, second or last, as the library has it
         if receiver.name.endswith("ConfigParser()"):
             if method in ("read", "read_file", "readfp", "read_string"):
                 self.add(node, self.parsed(fv.join((Value(origins=first.origins), self.read(first, line)))), line)
