@@ -3,7 +3,9 @@
 A severity says how much one finding matters. It does not say what a reader of the whole skill should think: its findings can
 all be of practices that many careful authors share. So the skill rules are of three kinds. `ATTACK` rules find what a
 careful author has no reason to write, `COMMON` rules what many careful authors do, and every other rule something that needs a
-reason. The verdict is the strongest that a finding gives. The same findings always give the same verdict; no model takes part.
+reason. The verdict is the strongest that a finding gives. A finding that was high and is shown at low for how its line reads, a
+quotation for one, asks for a closer look and is no sign of an attack. The same findings always give the same verdict; no model
+takes part.
 
 It stands beside the findings: it changes no severity, no exit code, no baseline and no lock file. No verdict says that a skill
 is safe, and a skill that was not read whole never gets a mild one."""
@@ -50,7 +52,9 @@ def of_finding(finding: Finding) -> str:
     """The verdict that this finding gives alone. A rule that is in no list, such as an organisation's own, needs a reason."""
     rank = SEVERITY_RANK[finding.severity]
     if rank > SEVERITY_RANK["medium"]:
-        return NOTHING_STRONG
+        # shown milder for how it reads, which is no proof: what was high before still wants a reader
+        marked = SEVERITY_RANK[finding.fail_severity()] <= SEVERITY_RANK["high"]
+        return LOOK_CLOSER if marked and finding.rule_id not in COMMON else NOTHING_STRONG
     if finding.rule_id in COMMON:
         return COMMON_RISKS
     return ATTACK_SIGNS if finding.rule_id in ATTACK and rank <= SEVERITY_RANK["high"] else LOOK_CLOSER
