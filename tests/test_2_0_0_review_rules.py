@@ -213,7 +213,7 @@ def test_a_removal_from_the_table_installs_nothing():
     {".gitlab-ci.yml": "a:\n  script:\n    - docker run -v /:/host --privileged alpine chroot /host sh\n"},
 ])
 def test_a_way_out_of_a_container_is_read_in_every_form(files):
-    assert found(files, "SW-SKL-046")[0] in ("high", "medium")
+    assert found(files, "SW-SKL-046")[0] == "medium"
 
 
 @pytest.mark.parametrize("files", [

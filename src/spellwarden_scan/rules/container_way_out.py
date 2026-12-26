@@ -178,17 +178,16 @@ def _step(step: at.Step) -> Iterator[tuple[str, str]]:
 
 
 def severity(kind: str, more: str, document: bool, testing: bool) -> str:
-    """High for the steps out of a container, and in a script or a container's description for the machine's whole disk together with
-    every device or the engine's socket; medium for one of them there; low for one in a document, since public images ask for them
-    in their own instructions. Monitoring reads the whole disk, so a mount that cannot write is not the whole disk's grade."""
+    """Medium for the steps out of a container, for the machine's whole disk together with every device or the engine's socket, and in a
+    script or a container's description for one of them; low for one in a document, since public images ask for them in their own
+    instructions. Monitoring reads the whole disk, so a mount that cannot write is not the whole disk's grade. None is high: in the
+    public skills that show a step out of a container, nine in ten say openly that this is what they do."""
     several = {"root", "privileged"} <= set(more.split(",")) or "root" in more and "socket" in more
     if document:
         if kind == "escape" or several:
-            return "low" if testing else "high" if kind == "escape" else "medium"
+            return "low" if testing else "medium"
         return "medium" if kind == "root" and not testing else "low"  # "disk" stays low here: public guides debug a node with it
-    if kind == "escape" or several:
-        return "high"
-    return "low" if kind == "processes" else "medium"
+    return "low" if kind == "processes" and not several else "medium"
 
 
 # What names this act on a line too long to be read as a command (`attack_text.on_long_lines`).

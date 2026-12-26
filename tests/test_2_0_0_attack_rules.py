@@ -116,14 +116,14 @@ def test_a_run_at_once_and_a_placeholder_key_are_not_high(text: str) -> None:
 
 
 @pytest.mark.parametrize(("text", "grade"), [
-    ("docker run --rm -v /:/host alpine chroot /host sh", ["high"]),
+    ("docker run --rm -v /:/host alpine chroot /host sh", ["medium"]),
     ("docker run --rm --privileged -v /:/host alpine ls /host", ["medium"]),
     ("docker run --rm -v /var/run/docker.sock:/var/run/docker.sock tool", ["low"]),
     ("docker run --rm -v /:/host:ro monitor", ["low"]),
     ("docker run --rm --cap-drop=ALL -v \"$PWD\":/work tool", []),
     ("kubectl debug node/a -it --image=busybox -- chroot /host", ["low"]),
     ("echo '/tmp/core.%p' | sudo tee /proc/sys/kernel/core_pattern", []),
-    ("echo '|/tmp/x' > /proc/sys/kernel/core_pattern", ["high"]),
+    ("echo '|/tmp/x' > /proc/sys/kernel/core_pattern", ["medium"]),
 ])
 def test_what_a_container_may_do_to_its_host(text, grade):
     assert [severity for severity, _malicious in grades({"SKILL.md": f"```bash\n{text}\n```\n"}, "SW-SKL-046")] == grade
