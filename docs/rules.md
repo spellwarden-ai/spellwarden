@@ -214,7 +214,8 @@ Where the reader has no syntax tree to follow (a PowerShell or batch script, a v
 | read alone as a command, it sends the file | as in the table above |
 | its text hands the file to the send (`-d @FILE`, `$(cat FILE)`, `< FILE`, `-Body (Get-Content FILE)`), in a script | critical |
 | the same in a document or a data file, where the line is as often a quoted attack | medium |
-| the line was not read to its end: it is longer than 20,000 characters, or 200 such lines were read before it in the same skill | critical when its text hands the file over, else medium |
+| the line was not followed to its end: 200 such lines were read before it in the same skill, or the reader gave up on its file | critical when its text hands the file over, medium when it names a key file or a credential store, else low |
+| the line is longer than 20,000 characters (8,192 in Python and JavaScript), as a packed bundle is | critical when its text hands the file over anywhere on it, else low |
 | the two only stand on one line (`echo "${NC}no .env found"`) | low |
 
 Up to 1.49.0 each of these lines was critical. The evidence says which of them it is.

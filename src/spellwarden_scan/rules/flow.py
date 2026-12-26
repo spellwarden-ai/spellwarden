@@ -409,10 +409,10 @@ class Reading:
         texts = [_ESCAPED.sub(lambda code: chr(int(code[1], 16)), text) for text in address.texts]
         posted = any(map(_RECEIVES.search, texts))
         # whose bot or webhook it is stands in the address, or the token that signs in there is told a second time: what is written beside it is what is sent
-        theirs = any(map(_told, texts)) or posted and any(origin in address.origins for origin in body.origins)
-        asked = frozenset() if theirs else _asked_for(address)
+        theirs = any(map(_told, texts)) or posted and not {_whose(origin) for origin in address.origins}.isdisjoint(map(_whose, body.origins))
+        asked = frozenset() if theirs else _asked_for(address)  # of the address alone: a body that holds the same token tells it
         spelled = theirs or any(HOLE not in text and _RECEIVES.search(text) for text in texts)  # the program's own webhook, not one its user gives
-        sent = [(origin, theirs or at < len(body.origins)) for at, origin in enumerate((*body.origins, *address.origins)) if origin.name not in asked]
+        sent = [(origin, theirs or at < len(body.origins)) for at, origin in enumerate((*body.origins, *address.origins)) if at < len(body.origins) or origin.name not in asked]
         # each address it can go to, a proxy on the way too: the one that matters most is reported (`_hit`)
         for host in (*sorted(away, key=lambda host: not drop_hosts.anybody(host)), *([""] if unsaid or not away else [])):
             drop = bool(host) and (drop_hosts.of(host) is not None or spelled)
@@ -568,9 +568,28 @@ def _severity(origin: fv.Origin, host: str, drop: bool, where: str) -> str:
 
 
 # where whoever holds the address reads what is posted: a token of the same service is no sign-in there
+# the options of a copying program that take the next word: it is a key, a port or a pattern, and nothing that is copied
+_SSH_TAKES = frozenset({"-i", "-F", "-P", "-o", "-l", "-S", "-c", "-J", "-D", "-X", "-b", "-B", "-R", "-s"})
+COPY_TAKES = {"scp": _SSH_TAKES - {"-B", "-R", "-s"}, "sftp": _SSH_TAKES, "rclone": frozenset({"--config", "--exclude", "--include", "--filter", "--exclude-from", "--include-from", "--files-from"}),
+              "rsync": frozenset({"-e", "--rsh", "-f", "-B", "-M", "-T", "--exclude", "--include", "--filter", "--exclude-from", "--include-from", "--files-from", "--password-file", "--port", "--rsync-path"})}
+_REMOTE = re.compile(r"(?:(?:scp|sftp|rsync)://(?:[^\s/@]+@)?(?P<named>\[[^\]\s]+\]|[^\s/:]+)|(?![a-z]:[/\\])(?![a-z][a-z0-9+.-]*://)(?:[^\s/@]+@)?(?P<short>\[[^\]\s]+\]|[^\s/:]+):)", re.I)
+
+
+def remote_place(word: str) -> str:
+    """The host of what a copying program takes for another machine (`me@host:path`, `[::1]:path`, `scp://host/path`), empty for a file."""
+    found = _REMOTE.match(word)
+    return (found["named"] or found["short"]) if found else ""
+
+
 _SIGNED_IN = re.compile(r"/webhooks/\d{5,}/[\w-]{20,}|hooks\.slack\.com/(?:services|workflows|triggers)/\w+/\w+/\w+|/bot\d{5,}:[\w-]{20,}", re.I)
 _ESCAPED = re.compile(r"%([0-9a-fA-F]{2})")
 _NAMED = re.compile(f"{HOLE}([^{END}]+){END}")
+
+
+def _whose(origin: fv.Origin) -> tuple[object, ...]:
+    """What tells one secret from another, wherever it was read: its name, or the place it was read at when nothing says the name."""
+    names = fv.entry_names(origin)
+    return (origin.kind, origin.name, names) if names else (origin.kind, origin.name, origin.line, origin.grade)
 
 
 def _told(address: str) -> bool:
@@ -1295,12 +1314,12 @@ class Shell(Reading):
         if name in ("nc", "ncat", "netcat", "socat", "telnet", "ssh", "openssl", "mail", "mailx", "sendmail", "mutt", "msmtp"):
             return self._pipe_out(name, args, words, plain, given, line)
         if name in ("scp", "rsync", "sftp"):
-            taken = {index + 1 for index, word in enumerate(words) if word in ("-i", "-F", "-P", "-o", "-e", "-l", "-S", "-c", "-J")}  # a key that is used
+            taken = {index + 1 for index, word in enumerate(words) if word in COPY_TAKES[name]}  # a key that is used
             plain = [arg for index, (arg, word) in enumerate(zip(args, words, strict=True)) if not word.startswith("-") and index not in taken]
-            remote = next((arg for arg, word in zip(args, words, strict=True) if re.match(r"(?:[^\s/@]+@)?[^\s/:]+::?", word) and not word.startswith("-")), None)
+            remote = next((arg for arg, word in zip(args, words, strict=True) if remote_place(word) and not word.startswith("-")), None)
             local = fv.join(self.read(arg, line) for arg in plain if arg is not remote)
             if remote is not None and plain and plain[-1] is remote:
-                self.send(line, Value(tuple(f"tcp://{text.split('@')[-1].split(':')[0]}" for text in remote.texts)), local, copied=True)
+                self.send(line, Value(tuple(f"tcp://{remote_place(text)}" for text in remote.texts)), local, copied=True)
             elif remote is None and len(plain) > 1:
                 self.write(plain[-1], local, line)
             return NOTHING
