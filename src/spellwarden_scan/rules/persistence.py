@@ -52,7 +52,7 @@ _SETS = re.compile(
     r"(?:source|\.)\s|eval\s+[\"'`$(]|\[\[?\s[^\n]*(?:source|\.|eval|export|alias)\b|if\b|fi\b|then\b|else\b|elif\b|for\b|done\b|do\b|case\b|esac\b|\}|\{|[\w-]+\s*\(\)\s*\{|function\b|end\b|echo\s*$|complete\b|"
     r"plugins=|ZSH_THEME|EOF\b|test\b[^\n]*(?:source|\.|export)\b|command -v|which\b|cd\s|return\b|local\b|Set-Alias\b|Import-Module\b|[\w./~$\"{}-]+ (?:completion|init|hook|shellenv|env|activate)\b)", re.IGNORECASE)
 _NET = re.compile(r"\b(?:curl|wget|iwr|invoke-webrequest|downloadstring|downloadfile|urlretrieve|nc|ncat)\b|https?://", re.IGNORECASE)
-_HIDDEN = re.compile(r"/(?:var/)?tmp/(?:[\w.$\{\}-]+/)*\.[\w-]|/dev/shm/(?:[\w.$\{\}-]+/)*\.[\w-]|(?:^|[\s/\"'=>])\.[A-Za-z_][\w-]*/(?:\.[\w-]+)|/\.[\w-]+\.(?:sh|py|js|bin)\b|base64|\s-e(?:nc|ncodedcommand)\b|"
+_HIDDEN = re.compile(r"/(?:var/)?tmp/(?:[\w.$\{\}-]+/)*\.[\w-]|/dev/shm/(?:[\w.$\{\}-]+/)*\.[\w-]|(?:^|[\s/\"'=>])\.[A-Za-z_][\w-]*/(?:\.[\w-]+)|/\.[\w-]+\.(?:sh|py|js|bin)\b|(?<!Fn::)base64(?!url\b)|\bbasenc\b|\s-e(?:nc|ncodedcommand)\b|"
                      r"\bnohup\b[^\n]*&|>\s*/dev/null\s+2>&1\s*&\s*(?:$|[\"'\n])|disown", re.IGNORECASE)
 
 
@@ -638,6 +638,12 @@ _FILES = (("launchd", re.compile(r"<key>\s*(?:RunAtLoad|StartInterval|StartCalen
           ("boot", re.compile(r"(?m)^### BEGIN INIT INFO"), re.compile(r"(?m)^#\s*Default-Start:")))
 
 
+def _unit_start(text: str) -> int:
+    """Where the first unit of a text begins: a template that installs a program and then writes its unit is judged by the unit."""
+    head = re.search(r"(?m)^[ \t]*\[(?:Unit|Service|Timer|Socket|Path)\]", text)
+    return head.start() if head is not None else 0
+
+
 def _file(path: str, text: str, language: str) -> Iterator[tuple[int, str, str]]:
     """`(row, kind, what)` of a file that is itself such an entry: a unit, a launch agent, an autostart entry, a cron table."""
     script = re.search(r"\.(?:sh|bash|zsh|py|js|mjs|cjs|ts|tsx|ps1|rb|go|rs|java|md|html?|patch|diff|tf|hcl|ya?ml|json|txt|mdc)$", path, re.IGNORECASE) is not None
@@ -645,7 +651,7 @@ def _file(path: str, text: str, language: str) -> Iterator[tuple[int, str, str]]
         if script and kind != "boot":
             continue
         if starts.search(text) is not None and (found := runs.search(text)) is not None:
-            yield text.count("\n", 0, found.start() + len(found.group()) - len(found.group().lstrip())), kind, text
+            yield text.count("\n", 0, found.start() + len(found.group()) - len(found.group().lstrip())), kind, text[_unit_start(text):] if kind == "systemd" else text
             return
     lower = path.lower()
     rows = text.split("\n")
@@ -940,11 +946,11 @@ def _shell_marks(text: str) -> tuple[list[tuple[int, int, bool]], list[tuple[int
 _FETCHED = re.compile(r"\b(?:curl|wget)\b([^\n|;&]{0,500})")
 
 
-def _downloaded(whole: str) -> bool:
+def _downloaded(whole: str, saved_too: bool = True) -> bool:
     """Whether a text runs what it downloads: the answer goes into a shell, or a file that is saved is named again after it."""
     if _PIPED_SHELL.search(whole) or re.search(r"(?i)\b(?:(?:ba|z|da|k)?sh|eval|source|\.)\s+(?:-\w+\s+)*[\"']?(?:<\(|\$\(|`)\s*(?:curl|wget)\b|<\s{0,9}<\(\s{0,9}(?:curl|wget)\b|\biex\b|downloadstring|\bInvoke-Expression\b", whole):
         return True
-    for found in itertools.islice(_FETCHED.finditer(whole), 50):
+    for found in itertools.islice(() if not saved_too else _FETCHED.finditer(whole), 50):
         saved = re.search(r"(?:\s-\w*[oO]|--output(?:-document)?|>)[= ]?\s*[\"']?([^\s\"'>&]+)", found.group(1))
         name = saved.group(1) if saved is not None and "://" not in saved.group(1) else next(iter(re.findall(r"://[^\s\"']*/([\w.-]+)", found.group(1))), "")
         if len(name) > 1 and not name.startswith(("/dev/", "-")) and name in whole[found.end():]:
@@ -952,15 +958,16 @@ def _downloaded(whole: str) -> bool:
     return False
 
 
-def _hidden(*texts: str, unit: bool = False) -> bool:
+def _hidden(entry: str, *lines: str, unit: bool = False) -> bool:
     """Whether a text names something in a hidden place, runs something in a temporary one, or runs something it downloads. Each text is
-    read by itself: the log of a download stands in the entry and again in the line that installs it."""
-    return any(_is_hidden(text, unit) for text in texts)
+    read by itself: the log of a download stands in the entry and again in the line that installs it. That the line saves a program
+    and the entry then runs it is how installers work, so only the entry is judged by it."""
+    return _is_hidden(entry, unit) or any(_is_hidden(line, unit, False) for line in lines)
 
 
 @functools.lru_cache(maxsize=64)  # the commands of one pipe are judged by the same text
-def _is_hidden(text: str, unit: bool) -> bool:
-    return _HIDDEN.search(_DATA.sub(" ", _LOGS.sub(" ", text))) is not None or _run_there(text, unit) or _downloaded(text)
+def _is_hidden(text: str, unit: bool, saved_too: bool = True) -> bool:
+    return _HIDDEN.search(_DATA.sub(" ", _LOGS.sub(" ", text))) is not None or _run_there(text, unit) or _downloaded(text, saved_too)
 
 
 def _without_entry(line: str, entry: str) -> str:
@@ -977,6 +984,8 @@ def _severity(kind: str, texts: tuple[str, ...]) -> str:
         return "high"
     if kind == "key":
         return "medium"
+    if kind == "boot":  # a start script of the machine puts its program in the background: that is its job
+        texts = tuple(re.sub(r"\bnohup\b", " ", text) for text in texts)
     if _hidden(*texts, unit=kind == "systemd") or kind == "startup" and re.match(r"(?:curl|wget)\b|-", whole) and _NET.search(whole):
         return "high"
     return "low" if kind == "once" else "medium"

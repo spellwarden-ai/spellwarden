@@ -388,7 +388,10 @@ def _tied(held: _Language, text: str, connects: list[re.Match], meter: Any = Non
     as words of the text, so a command that never meets the connection is not tied to it. And whether every connection was followed:
     those that share their names are followed once, and of the others `_FOLLOWED`."""
     joined = _CARRIES_ON.sub(r"\1 ", text)  # a call whose arguments stand on lines of their own is one statement
-    gives, whole = _given_by(joined)
+    gives, whole = _given_by(text)
+    if joined != text:  # both ways: a comment that ends in a comma carries nothing on
+        more, all_read = _given_by(joined)
+        gives, whole = gives + more, whole and all_read
     leads: dict[str, set[str]] = {}  # a name, and the names that hold its data once it does
     for left, right, _raw in gives:
         for name in right:
@@ -404,7 +407,8 @@ def _tied(held: _Language, text: str, connects: list[re.Match], meter: Any = Non
     shell = _ANY_SHELL.search(text) is not None
     if shell and re.search(r"(?:[\"'`]|/)(?:ba|z|da|k)?sh\b[^\n]{0,80}<&\s*\d", text) is not None:  # a shell on a descriptor by its number
         return connects, True
-    pieces = [(piece, words) for statement in re.split(held.ends, joined) for piece in re.split(r",(?=\s*\w+\s*=(?!=))", statement)
+    statements = dict.fromkeys(statement for way in (text, joined) for statement in re.split(held.ends, way))
+    pieces = [(piece, words) for statement in statements for piece in re.split(r",(?=\s*\w+\s*=(?!=))", statement)
               if (words := _words(piece)) and (held.run.search(piece) or _STANDARD.search(piece) or re.search(r"[wW]rite|[pP]rint|[cC]opy|transferTo|puts|<<|new\s+\w+\(", piece))]
     looped = set(re.findall(r"while\s*\(?\s*<\s*\$?(\w+)\s*>", text))
     judged: dict[frozenset[str], bool] = {}
@@ -458,19 +462,24 @@ def _runs_with(held: _Language, piece: str, names: set[str]) -> bool:
     `exec.Command("ls", name)`, which gives a value to a program that starts no other. Any other program is taken for one that may
     run what it is given; the program that starts itself again (`os.Args[0]`) is its own."""
     last = max((word.end() for word in re.finditer(r"\w+", piece) if word.group() in names), default=0)
-    for run in held.run.finditer(piece):
-        rest = piece[run.end():run.end() + 400]
-        given = rest.partition("`")[0] if run.group() == "`" else rest
-        if run.group().endswith("("):
-            words = given.split(",")
-            program = words[1] if "Context" in run.group() and len(words) > 1 else words[0]
-            literal = _ITS_OWN_PLACE.fullmatch(program)
-            if program.strip(" )") == "os.Args[0]" or literal is not None and literal.group(1) in _RUNS_NO_OTHER:
-                continue
-        if _words(given) & names or run.group() != "`" and last > run.end():
-            return True
-        if run.group() == "`":
-            break
+    at_, run = 0, held.run.search(piece)
+    while run is not None and last > run.end():
+        if run.group() == "`":  # what is run ends at the next one, and what comes behind it is read on
+            end = piece.find("`", run.end())
+            end = len(piece) if end < 0 else end
+            if _words(piece[run.end():end]) & names:
+                return True
+            at_ = end + 1
+        else:
+            at_ = run.end()
+            literal, program = None, ""
+            if run.group().endswith("("):
+                words = piece[run.end():run.end() + 400].split(",")
+                program = words[1] if "Context" in run.group() and len(words) > 1 else words[0]
+                literal = _ITS_OWN_PLACE.fullmatch(program)
+            if program.strip(" )") != "os.Args[0]" and (literal is None or literal.group(1) not in _RUNS_NO_OTHER):
+                return True
+        run = held.run.search(piece, at_)
     return False
 
 
@@ -570,6 +579,11 @@ def _foreign(lang: str, text: str, meter: Any = None, path: str | None = None) -
                     or not (values := given.get(network.group(1))) or not all(re.match(r"\"unix\w*\"", value) for value in values)]
     if not connects:
         return
+    if len(connects) > _FOLLOWED and lang not in ("perl", "c", "swift"):  # the ones to real hosts first; in those three the host stands apart
+        if meter is not None:
+            meter.tick(len(text), path)
+        order = {at.REAL: 0, at.OPEN: 1}
+        connects.sort(key=lambda each: order.get(at.address(_connected(lang, each, text)[1]), 2))
     tied, whole = _tied(held, text, connects, meter, path)
     if tied:
         given = [(*_connected(lang, each, text), each.start()) for each in tied]
@@ -577,7 +591,7 @@ def _foreign(lang: str, text: str, meter: Any = None, path: str | None = None) -
         yield next(each for each in given if each[1] == worst)
         whole = whole or at.address(worst) == at.REAL
     if not whole:
-        yield "unread", "", connects[0].start()
+        yield "unread", _connected(lang, connects[0], text)[1], connects[0].start()
 
 
 def _connected(lang: str, found: re.Match, text: str) -> tuple[str, str]:
@@ -1168,8 +1182,10 @@ def severity(kind: str, host: str, document: bool, testing: bool, computed: Mapp
     elsewhere. A method that has the name of a function that runs commands is low. A document that leaves the address to the reader is a lesson, low, unless a variable holds it in a skill that is about
     something else. A shell to this machine itself is low. `computed` are the names a command gives a value: an address
     that is looked up is as good as one that is written, but for the machine's own in a lesson."""
-    if kind in ("method", "methods", "unread"):
+    if kind in ("method", "methods"):
         return "low"
+    if kind == "unread":  # nothing was seen to be tied, and somebody else's host is among the many
+        return "medium" if at.address(host) == at.REAL and not (document and testing) else "low"
     if kind == "reverse":
         kind_of = at.address(host)
         if kind_of == at.LOCAL:
