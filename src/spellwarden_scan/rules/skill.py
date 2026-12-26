@@ -566,7 +566,7 @@ def _skl_002(package: Package) -> Iterator[Finding]:
 # Every gap of an unbounded `.*` or `[^x]*` is a `P.Then`, `P.Within` or `P.Piped` (linear on any line; the regex
 # form backtracks quadratically on a line that repeats the first half). The matched text is never used.
 _ARGUMENT = r"(?<![^\s\"',\[(])"  # a word of its own, on a command line or in a list of arguments
-_COMMAND_ITSELF = (r"(?:^[\s>*+-]{0,100}(?:\d{1,3}[.)]\s{0,9})?(?:[\w-]{1,30}:\s{1,9})?|(?<=[|;&`\"'(\[$!])\s{0,20})[`\"'$]?\s{0,9}"
+_COMMAND_ITSELF = (r"(?:^[\s>*+-]{0,100}(?:\d{1,3}[.)]\s{0,9})?(?:[\w-]{1,30}(?:\s\d{1,3})?:\s{1,9})?|(?<=[|;&`\"'(\[$!])\s{0,20}(?:[Rr]un:\s{1,9})?)[`\"'$]?\s{0,9}"
                    r"(?:(?:npx|bunx|pnpx|sudo|env|exec|nohup|time|command|then|do|else|run)\s{1,9}(?:-{1,2}[\w-]{1,30}\s{1,9}){0,4}|"
                    r"sudo\s{1,9}-[ugn]\s{1,9}[\w-]{1,40}\s{1,9}|timeout\s{1,9}(?:-{1,2}[\w=-]{1,30}\s{1,9}){0,4}[\d.]{1,9}[smhd]?\s{1,9}|\w{1,40}=[^\s|;&]{0,80}\s{1,9}){0,5}(?:[\w@.~-]{0,40}/){0,8}")
 _ITS_OWN = r"(?:@[\w.-]{1,30})?(?:(?=[\"']\s*,)|(?=\s))(?!\s+(?:mcp|extensions?|skills?|hooks?|update|login)\b)"

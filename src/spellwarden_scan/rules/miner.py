@@ -3,7 +3,6 @@ any name that is given the address of a mining pool, a container image of a mine
 miner that runs in the reader's browser. A text that names a miner, looks for one or stops one is not reported."""
 from __future__ import annotations
 
-import itertools
 import re
 from collections.abc import Iterator
 from dataclasses import dataclass
@@ -91,8 +90,8 @@ _ASKS = frozenset({"--version", "-v", "-V", "--help", "-h"})
 def pool_of(text: str) -> str | None:
     """The host of a mining pool `text` names: with a mining protocol, by its name, or as the server of a command that is given a
     wallet or a mining algorithm. Of several the first that can be reached. None for none."""
-    hosts = [found.group(1) for pattern in (_SCHEME, _POOL) for found in itertools.islice(pattern.finditer(text), 50)]
-    given = [found.group(1) for found in itertools.islice(_GIVEN.finditer(text), 50)]
+    hosts = [found.group(1) for pattern in (_SCHEME, _POOL) for found in pattern.finditer(text)]
+    given = [found.group(1) for found in _GIVEN.finditer(text)]
     if given and (_wallet(text) or _ALGORITHM.search(text)):
         hosts = given + hosts
     return _worst(hosts)
@@ -305,7 +304,7 @@ def _all_hits(package: Package) -> Iterator[Hit]:
                 if _wallet(line) and (pool := pool_of(line)) is not None:
                     yield new(unit.path, row + 1, unit.lines[row], "pool", pool, False)
         if lower.endswith(_SETTINGS) and (wallet := _WALLET_KEY.search(unit.text)) is not None and _ADDRESS_OF.search(wallet.group("value") + " ") is not None and _wallet(unit.text):
-            pool_keys = list(itertools.islice(_POOL_KEY.finditer(unit.text), 50))
+            pool_keys = list(_POOL_KEY.finditer(unit.text))
             pool_key = next((found for found in pool_keys if at.address(found.group(1)) == at.REAL), pool_keys[0] if pool_keys else None)
             if pool_key is not None:
                 yield new(unit.path, unit.text.count("\n", 0, pool_key.start(1)) + 1, pool_key.group(), "settings", pool_key.group(1), False)
@@ -317,7 +316,7 @@ def _all_hits(package: Package) -> Iterator[Hit]:
                 if image is not None and _is_image(image.group(1)):
                     yield new(unit.path, row, line, "image", "", False)
         if lower.endswith((".json", ".conf", ".json5", ".jsonc")) and _KEY.search(unit.text) and _SETTING_USER.search(unit.text):
-            pools = [(found, pool_of(found.group(1)) or (pool_of(found.group(1) + ":3333") if ":" not in found.group(1) else None)) for found in itertools.islice(_SETTING.finditer(unit.text), 50)]
+            pools = [(found, pool_of(found.group(1)) or (pool_of(found.group(1) + ":3333") if ":" not in found.group(1) else None)) for found in _SETTING.finditer(unit.text)]
             if (named := _named(pools, _wallet(unit.text))) is not None:
                 yield new(unit.path, unit.text.count("\n", 0, named[0].start()) + 1, named[0].group(), "settings", named[1] or "", False)
         elif lower.endswith((".html", ".htm", ".svg")) and (found := _BROWSER.search(unit.text)) is not None:
@@ -329,7 +328,7 @@ def _all_hits(package: Package) -> Iterator[Hit]:
                 if image is not None and _is_image(image.group(1)):
                     yield new(block.path, block.first_line + row, line, "image", "", True)
         if block.language in ("json", "html", "jsonc") and (_KEY.search(block.text) and _SETTING_USER.search(block.text) or "script" in block.text):
-            named = _named([(found, pool_of(found.group(1))) for found in itertools.islice(_SETTING.finditer(block.text), 50)], False)
+            named = _named([(found, pool_of(found.group(1))) for found in _SETTING.finditer(block.text)], False)
             if named is not None:
                 yield new(block.path, block.first_line + block.text.count("\n", 0, named[0].start()), named[0].group(), "settings", named[1], True)
             elif (found := _BROWSER.search(block.text)) is not None:

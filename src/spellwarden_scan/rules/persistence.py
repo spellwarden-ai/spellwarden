@@ -12,7 +12,7 @@ import functools
 import itertools
 import re
 from collections.abc import Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from spellwarden_scan.package import Package
 from spellwarden_scan.rules import attack_text as at
@@ -51,7 +51,7 @@ _SETS = re.compile(
     r"(?:source|\.)\s|eval\s+[\"'`$(]|\[\[?\s[^\n]*(?:source|\.|eval|export|alias)\b|if\b|fi\b|then\b|else\b|elif\b|for\b|done\b|do\b|case\b|esac\b|\}|\{|[\w-]+\s*\(\)\s*\{|function\b|end\b|echo\s*$|complete\b|"
     r"plugins=|ZSH_THEME|EOF\b|test\b[^\n]*(?:source|\.|export)\b|command -v|which\b|cd\s|return\b|local\b|Set-Alias\b|Import-Module\b|[\w./~$\"{}-]+ (?:completion|init|hook|shellenv|env|activate)\b)", re.IGNORECASE)
 _NET = re.compile(r"\b(?:curl|wget|iwr|invoke-webrequest|downloadstring|downloadfile|urlretrieve|nc|ncat)\b|https?://", re.IGNORECASE)
-_HIDDEN = re.compile(r"/tmp/|/var/tmp/|/dev/shm/|(?:^|[\s/\"'=>])\.[A-Za-z_][\w-]*/(?:\.[\w-]+)|/\.[\w-]+\.(?:sh|py|js|bin)\b|base64|\s-e(?:nc|ncodedcommand)\b|"
+_HIDDEN = re.compile(r"/(?:var/)?tmp/(?:[\w.$\{\}-]+/)*\.[\w-]|/dev/shm/(?:[\w.$\{\}-]+/)*\.[\w-]|(?:^|[\s/\"'=>])\.[A-Za-z_][\w-]*/(?:\.[\w-]+)|/\.[\w-]+\.(?:sh|py|js|bin)\b|base64|\s-e(?:nc|ncodedcommand)\b|"
                      r"\bnohup\b[^\n]*&|>\s*/dev/null\s+2>&1\s*&\s*(?:$|[\"'\n])|disown", re.IGNORECASE)
 # what a skill's own text says when it tells that something of a kind stays; a word such as "background", "hooks" or "service" alone
 # stands in the description of any skill
@@ -78,12 +78,12 @@ def _written(step: at.Step) -> list[str]:
 
 
 _WRITES_NOTHING = frozenset({"rm", "rmdir", "unlink", "mkdir", "chmod", "chown", "chgrp"})
-_SHOWS_ITS_FILE = frozenset({"cat", "ls", "stat", "head", "tail", "less", "wc", "file", "ssh-keygen"})
+_SHOWS_ITS_FILE = frozenset({"ls", "stat", "wc", "file", "ssh-keygen"})
 
 
 def _filled_in(step: at.Step) -> set[int]:
-    """Which redirections of a command are the rest of a path behind a placeholder, `/home/<user>/.ssh/...`: in a document, where the
-    `<` stands right behind a `/` or a `~`, and only for a command that puts no text of its own into a file read that way."""
+    """Which redirections of a command are the rest of a path behind a placeholder, `/home/<user>/.ssh/...`: in a document, for a whole
+    word in `<...>` behind a blank, a `/` or the `~` a word begins with, and only for a command that writes no text of its own."""
     above = step.node.parent
     if not step.place.document or above is None or above.type != "redirected_statement" or any(kid.type == "heredoc_redirect" for kid in above.children):
         return set()
@@ -94,7 +94,7 @@ def _filled_in(step: at.Step) -> set[int]:
     redirects = [kid for kid in above.children if kid.type == "file_redirect" and any(each.type not in ("file_descriptor", "ERROR") for each in kid.named_children)]
     for index, kid in enumerate(redirects):
         opens = before is not None and before.end_byte == kid.start_byte and (before.text or b"")[:1] == b"<" and (kid.text or b"")[:1] == b">" and (kid.text or b"")[:2] != b">>"
-        if opens and raw[before.start_byte - above.start_byte - 1:before.start_byte - above.start_byte] in (b"/", b"~"):
+        if opens and re.search(rb"(?:[\s/]|(?:^|\s)~)$", raw[:before.start_byte - above.start_byte][-3:]) and re.fullmatch(rb"<\w[\w .-]*", before.text or b""):
             found.add(index)
         before = kid
     return found
@@ -202,7 +202,7 @@ def _runs(text: str) -> str | None:
         bare = at.squeezed(line).strip()
         if not bare or bare.startswith("#") or opens or not _runs_line(bare):
             continue
-        if _HIDDEN.search(bare) or _downloaded(bare):
+        if _HIDDEN.search(bare) or _TEMPORARY.search(bare) or _downloaded(bare):
             return bare
         first = first or bare
     return first
@@ -422,8 +422,9 @@ def _parameters(function) -> list[str]:
     return [name for name in found if name not in ("self", "cls")]
 
 
-def _program(place: at.Place, meter) -> Iterator[tuple[int, str, str]]:
-    """`(row, kind, what)` for a program that writes one of the places."""
+def _program(place: at.Place, meter) -> Iterator[tuple[int, str, str] | tuple[int, str, str, str]]:
+    """`(row, kind, what)` for a program that writes one of the places, and `low` where only a call that is given the place ties it to the
+    file: the functions of other modules hand on some of what they are given and not the rest."""
     text = place.text
     if place.source is None:
         return
@@ -536,9 +537,9 @@ def _program(place: at.Place, meter) -> Iterator[tuple[int, str, str]]:
             end = at_end
         return "".join(kept) + raw[end:]
 
-    def named(raw: str, spot: int) -> list[tuple[int, str]]:
+    def named(raw: str, spot: int, every: bool = False) -> list[tuple[int, str]]:
         """The names in an expression that the program gives a value, `rc` in `rc.open` too; a word of a text is none."""
-        bare = _ANY_TEXT.sub(lambda found: " ".join(re.findall(r"\{([^{}]*)\}", found.group())) if found.group()[0] in "fF`" else " ", without_given(raw))
+        bare = _ANY_TEXT.sub(lambda found: " ".join(re.findall(r"\{([^{}]*)\}", found.group())) if found.group()[0] in "fF`" else " ", raw if every else without_given(raw))
         found = (part for name in re.findall(r"[A-Za-z_][\w.]*", bare) for part in ((name, name.partition(".")[0]) if "." in name else (name,)))
         return [key for name in dict.fromkeys(found) if (key := resolved(name, spot)) is not None]
 
@@ -549,37 +550,43 @@ def _program(place: at.Place, meter) -> Iterator[tuple[int, str, str]]:
             return names[key][-1][0] if key is not None and names[key] and len(names[key][-1][0]) < 200 else found.group()
         return _NAME.sub(value, raw if whole else without_given(raw)) if len(raw) < 2000 else raw
 
-    # the names whose value is one of the places, and those that are made from them: each is looked at once
-    leads: dict[tuple[int, str], str] = {}
-    users: dict[tuple[int, str], list[tuple[int, str]]] = {}
-    pending = []
-    for key, values in names.items():
-        for value, spot in values:
-            if meter is not None:
-                meter.tick(len(value), place.path)
-            for used in named(value, spot) if _COMMAND_TEXT.match(value) is None or _ANY_TEXT.fullmatch(value) is None else ():
-                users.setdefault(used, []).append(key)
-            found = next((match for one in (without_given(value), shown(value, spot)) for match in itertools.islice(_ANY_PLACE.finditer(one), 20)
-                          if _LOOKED_AT.search(one[max(0, match.start() - 60):match.start()]) is None), None)
-            if found is not None and key not in leads:
-                leads[key] = found.group()
-                pending.append(key)
-    while pending:
-        key = pending.pop()
-        for user in users.get(key, ()):
-            if user not in leads:
-                leads[user] = leads[key]
-                pending.append(user)
+    def followed_from(every: bool) -> dict[tuple[int, str], str]:
+        """The names whose value is one of the places, and those that are made from them, each looked at once. With `every` a call hands
+        on all it is given; without, only what is known to be a file of that name."""
+        leads: dict[tuple[int, str], str] = {}
+        users: dict[tuple[int, str], list[tuple[int, str]]] = {}
+        pending = []
+        for key, values in names.items():
+            for value, spot in values:
+                if meter is not None:
+                    meter.tick(len(value), place.path)
+                for used in named(value, spot, every) if every or _COMMAND_TEXT.match(value) is None or _ANY_TEXT.fullmatch(value) is None else ():
+                    users.setdefault(used, []).append(key)
+                found = next((match for one in ((value, shown(value, spot, True)) if every else (without_given(value), shown(value, spot))) for match in _ANY_PLACE.finditer(one)
+                              if every or _LOOKED_AT.search(one[max(0, match.start() - 60):match.start()]) is None), None)
+                if found is not None and key not in leads:
+                    leads[key] = found.group()
+                    pending.append(key)
+        while pending:
+            key = pending.pop()
+            for user in users.get(key, ()):
+                if user not in leads:
+                    leads[user] = leads[key]
+                    pending.append(user)
+        return leads
+
+    known, every_lead = followed_from(False), followed_from(True)
 
     keyed = _RUN_KEY.search(text) is not None
     for node in calls:
         spot = within(node.start_byte)
 
-        def full(raw: str, spot: int = spot, whole: bool = False) -> str:
+        def full(raw: str, spot: int = spot, whole: bool = False, leads: dict[tuple[int, str], str] = known) -> str:
             """An expression, with its names replaced once, and the places the names in it stand for."""
+            whole = whole or leads is every_lead
             if meter is not None:
                 meter.tick(len(raw), place.path)
-            return " ".join([raw, shown(raw, spot, whole), *(leads[key] for key in named(raw, spot) if key in leads)])
+            return " ".join([raw, shown(raw, spot, whole), *(leads[key] for key in named(raw, spot, whole) if key in leads)])
 
         function = node.child_by_field_name("function")
         called = (function.text or b"")[-2000:].decode("utf-8", "replace") if function is not None else ""
@@ -608,8 +615,10 @@ def _program(place: at.Place, meter) -> Iterator[tuple[int, str, str]]:
         owner = called.rpartition(".")[0] if printed is None else printed.group(1)
         copies = re.search(r"(?:copy\w*|move|link\w*|rename|replace)$", called, re.IGNORECASE) is not None
         spots = given_nodes[-1:] + given_nodes[1:2] if copies else given_nodes[:1] if re.search(r"(?i)file|open|stream", called) else []
-        expression = " ".join([full(owner) if owner not in (("os", "shutil") if python else ("fs", "path", "fsp")) else "", *(full(textread.text(each)) for each in spots)])
-        kind = None
+        written_to = [owner] * (owner not in (("os", "shutil") if python else ("fs", "path", "fsp"))) + [textread.text(each) for each in spots]
+        expression, kind, sure = " ".join(full(each) for each in written_to), None, True
+        if _ANY_PLACE.search(expression) is None:
+            expression, sure = " ".join(full(each, leads=every_lead) for each in written_to), False
         if _PLACES.search(expression) or _PARTS.search(expression):
             kind = ("key" if "authorized_keys" in expression else "cron" if "cron" in expression else "launchd" if "Launch" in expression else "systemd" if "systemd" in expression else
                     "startup" if "Startup" in expression else "preload" if "ld.so" in expression else "boot")
@@ -627,7 +636,7 @@ def _program(place: at.Place, meter) -> Iterator[tuple[int, str, str]]:
                     kind, whole = "startup", line
                     break
         if kind is not None:
-            yield node.start_point[0], kind, whole
+            yield (node.start_point[0], kind, whole) if sure else (node.start_point[0], kind, whole, "low")
 
 
 _FILES = (("launchd", re.compile(r"<key>\s*(?:RunAtLoad|StartInterval|StartCalendarInterval|KeepAlive|WatchPaths)\s*</key>"), re.compile(r"<key>\s*Program(?:Arguments)?\s*</key>")),
@@ -756,23 +765,20 @@ _LOGS = re.compile(r"(?:(?:\d|&)?>>?\s*|[\s\"'](?:-o|--?(?:log|output|pid|lock)[
                    r"(?:[\w./${}~-]*\.(?:log|err|out|pid|lock|txt|bak|tmp)\b|/dev/null(?:\s+2>&1)?(?!\s*&))|(?:>>?\s*|\brm\s+(?:-\w+\s+)*)[\"']?/tmp/[\w.${}-]*cron[\w.${}-]*")
 
 
-# what names a temporary place and runs nothing there: the table `crontab` is given, a folder that is made, a file that is asked for;
-# and the folders programs of a user ordinarily live in, of these the folder's own name, not what is hidden below it
-_TMP = r"[\"']?/(?:var/)?tmp/(?:[^\s;|&<>()\"'`\\]|<[\w-]+>)+[\"']?"
-_DATA = re.compile(rf"\bcrontab(?:\s+-u\s+\S+)?\s+(?:-\s*)?(?:<\s*)?{_TMP}|\bnft\s+-f\s+{_TMP}|\bmkdir(?:\s+-\w+)*\s+{_TMP}|\[\[?\s+(?:!\s+)?-[a-z]\s+{_TMP}(?=\s*\])|\btest\s+-[a-z]\s+{_TMP}|"
+# the table `crontab` is given, a folder that is made, a file that is asked for; and the folders programs of a user ordinarily live in,
+# of these the folder's own name, not what is hidden below it
+_TMP = r"[\"']?/(?:(?:var/)?tmp|dev/shm)/(?:[^\s;|&<>()\"'`\\]|<[\w-]+>)+[\"']?"
+_DATA = re.compile(rf"\bcrontab(?:\s+-u\s+\S+)?\s+(?:-\s*)?(?:<\s*)?{_TMP}|\bmkdir(?:\s+-\w+)*\s+{_TMP}|\[\[?\s+(?:!\s+)?-[a-z]\s+{_TMP}(?=\s*\])|\btest\s+-[a-z]\s+{_TMP}|"
                    r"\bEnvironmentFile\s*=\s*-?(?!/(?:var/)?tmp/|/dev/shm/)[^\s;|&\"'`\\]+|"
                    r"(?:%h|~|\$\{?HOME\}?|/(?:home|Users)/[^/\s]+|/root)/\.(?:local|config|cache|npm-global|nvm|cargo|bun|deno|claude|codex|agents|openclaw|hermes|venv)/(?:\.(?:venv|env|local|bin|npm|nvm|cargo|bun|deno)/|(?!\.))")
-# a unit on its way to its place, a settings file: the ending says so, unless the file stands where a command does
-_DATA_FILE = re.compile(r"/(?:var/)?tmp/[\w./${}-]+\.(?:service|timer|socket|plist|rules|conf|json|md|csv|html)(?![\w./-])")
-_RUN_THERE = re.compile(r"(?:^|[;|&(`\n]|\\n|\bExec\w*\s*=[-+!@:]*|<string>|(?:[\d*/,-]+\s+){5}(?:[a-z_][\w-]*\s+)?|@(?:reboot|daily|hourly|weekly|monthly)\s+|"
-                        r"(?:^|[\s/;|&(\"'`=])(?:(?:ba|z|da|k)?sh|python[\d.]*|perl|node|ruby|php\d*|bun|deno|lua|osascript|source|\.|exec|eval|command|nohup|setsid|sudo|env|nice|chmod)(?:\s+(?!-m\b)-\S+(?:\s+[^\s/.-][^\s/]*)?|\s+\+x)*\s)\s*[\"']?$", re.IGNORECASE)
-
-
-def _without_data(text: str) -> str:
-    text = _DATA.sub(" ", _LOGS.sub(" ", text))
-    return _DATA_FILE.sub(lambda found: found.group() if _RUN_THERE.search(text[max(0, found.start() - 120):found.start()]) else " ", text)
-
-
+# a file in a temporary place that is clearly run: it stands where a command does or behind what runs it, goes into a shell, or is
+# loaded into other programs. Any other mention, `--config /tmp/app.conf`, raises nothing.
+_RUNNER = r"(?:(?:ba|z|da|k)?sh|python[\d.]*|perl|node|ruby|php\d*|bun|deno|lua|osascript|source|\.|exec|eval|command|nohup|setsid|sudo|env|nice|chmod|xargs)"
+_RUN_THERE = re.compile(rf"(?:^|[;|&(`\n{{]|\\n|\bExec\w*\s*=[-+!@:]*|<string>|(?:[\d*/,-]+\s+){{5}}(?:(?:root|nobody|daemon|www-data|ubuntu|admin|ec2-user|\$\{{?\w+\}}?)\s+)?|@(?:reboot|daily|hourly|weekly|monthly)\s+|"
+                        rf"(?:^|[\s/;|&(\"'`=])(?:{_RUNNER}(?:\s+-\S+(?:\s+[^\s/.-][^\s/]*)?|\s+\+x|\s*,|[\"'])*[\s,]|(?:{_RUNNER}|at|batch)\b[^\n;|&<]{{0,60}}<|at\b[^\n;|&<]{{0,60}}\s-f\s)|"
+                        rf"\b(?:LD_PRELOAD|LD_AUDIT|DYLD_INSERT_LIBRARIES|PROMPT_COMMAND|BASH_ENV|ENV|PYTHONSTARTUP|NODE_OPTIONS|PERL5OPT|RUBYOPT)=)\s*{_TMP}|"
+                        rf"\b(?:cat|tail|head)\s+{_TMP}\s*\|\s*(?:sudo\s+)?{_RUNNER}\b|{_RUNNER}\b[^\n;|&]{{0,60}}(?:\$\(|`)\s*(?:cat\s+|<\s*){_TMP}|"
+                        rf"\bcd\s+[\"']?/(?:(?:var/)?tmp|dev/shm)\b[^\s;&|]*[\"']?\s*(?:&&|;|\n)", re.IGNORECASE)
 _FETCHED = re.compile(r"\b(?:curl|wget)\b([^\n|;&]{0,500})")
 
 
@@ -789,9 +795,9 @@ def _downloaded(whole: str) -> bool:
 
 
 def _hidden(*texts: str) -> bool:
-    """Whether a text runs something from a hidden or a temporary place, or something it downloads. Each text is read by itself: the
+    """Whether a text names something in a hidden place, clearly runs something in a temporary one, or runs something it downloads. Each text is read by itself: the
     log of a download stands in the entry and again in the line that installs it."""
-    return any(_HIDDEN.search(_without_data(text)) is not None or _downloaded(text) for text in texts)
+    return any(_HIDDEN.search(_DATA.sub(" ", _LOGS.sub(" ", text))) is not None or _RUN_THERE.search(_LOGS.sub(" ", text)) is not None or _downloaded(text) for text in texts)
 
 
 def _severity(kind: str, texts: tuple[str, ...], document: bool, package: Package) -> str:
@@ -831,5 +837,6 @@ def _all_hits(package: Package) -> Iterator[Hit]:
                 yield new(block.path, block.first_line + row, rows[row], kind, what, True)
     for place in at.programs(package):
         given = _program(place, package.meter) if place.lang in ("python", "javascript") else _windows(place.text) if place.lang in ("powershell", "batch") else ()
-        for row, kind, what in given:
-            yield new(place.path, place.line(row), place.shown(row), kind, what, place.document)
+        for row, kind, what, *level in given:
+            hit = new(place.path, place.line(row), place.shown(row), kind, what, place.document)
+            yield replace(hit, severity=level[0]) if level else hit

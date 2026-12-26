@@ -1059,8 +1059,13 @@ def written_text(step: Step) -> str | None:
         words = [word for word in step.words if not re.fullmatch(r"-[neE]+", word)]
         text = " ".join(words)
         if step.name == "printf" and len(words) > 1 and (holes := len(_HOLE.findall(words[0]))):  # the format once for each group of values
-            values = iter(words[1:201])
-            text = "".join(_HOLE.sub(lambda _found: next(values, ""), words[0]) for _round in range(0, min(len(words) - 1, 200), holes))
+            rounds = -(-(len(words) - 1) // holes)
+            size = len(words[0]) * rounds + len(text)
+            if size <= 4 * len(text):  # a format that would grow past that stays beside its values
+                if step.place.source is not None and step.place.source.meter is not None:
+                    step.place.source.meter.tick(size, step.place.path)
+                values = iter(words[1:])
+                text = "".join(_HOLE.sub(lambda _found: next(values, ""), words[0]) for _round in range(rounds))
         return text.replace("\\n", "\n").replace("\\x27", "'") if step.name == "printf" or "-e" in step.words else text
     if step.name in ("cat", "tee") and step.fed is not None:
         return step.fed

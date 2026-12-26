@@ -44,7 +44,6 @@ def _worst(hosts: Iterable[str]) -> str:
 _DEV = re.compile(r"/dev/(?:tcp|udp)/([^/\s\"';|&)]+)/([^\s\"';|&)>]+)")
 _DEV_SHELL = re.compile(r"(?:^|[\s;&|(\"'`/])(?:ba|z|da|k|a|c)?sh\s+(?:-\w+\s+)*[<>&\d\s]*(?:&>|>&|>|<>|<|&>>)\s*/dev/(?:tcp|udp)/([^/\s\"';|&)]+)/([^\s\"';|&)>]+)")
 _COMMENT = re.compile(r"^\s*(?:#|//|--|;)")
-_CLIENTS = frozenset({"nc", "ncat", "netcat", "nc.traditional", "nc.openbsd", "nc64", "telnet", "openssl", "socat"})
 _NETCAT = frozenset({"nc", "ncat", "netcat", "nc.traditional", "nc.openbsd", "nc64", "nc32"})
 _NETCAT_VALUES = "pswqiXxoOgGTVIPmWM"
 _INTERPRETER = re.compile(r"(?:^|[\\/])?(?:(?:ba|z|da|k|a|c|tc|fi|rba)?sh|cmd|powershell|pwsh|python[\d.]*|perl)(?:\.exe)?$", re.IGNORECASE)
@@ -418,6 +417,7 @@ def _tied(held: _Language, text: str, connects: list[re.Match]) -> list[re.Match
 # programs that start no other program and read no command, whatever they are given
 _RUNS_NO_OTHER = frozenset({"ls", "cat", "echo", "printf", "ping", "ping6", "traceroute", "nslookup", "dig", "host", "whois", "date", "whoami", "id", "uname", "hostname", "uptime", "df", "du", "ps", "wc", "stat",
                             "file", "head", "tail", "grep", "cut", "uniq", "kill", "killall", "pkill", "pgrep", "which", "ffmpeg", "ffprobe", "say", "arping", "tr", "basename", "dirname", "sha256sum", "md5sum"})
+_ITS_OWN_PLACE = re.compile(r"\s*[\"'`](?:/(?:usr/(?:local/)?)?bin/|/(?:usr/)?sbin/)?([\w.-]+)[\"'`][\s)]*")
 
 
 def _runs_with(held: _Language, piece: str, names: set[str]) -> bool:
@@ -430,8 +430,8 @@ def _runs_with(held: _Language, piece: str, names: set[str]) -> bool:
         if run.group().endswith("("):
             words = given.split(",")
             program = words[1] if "Context" in run.group() and len(words) > 1 else words[0]
-            literal = re.fullmatch(r"\s*[\"'`]([\w./-]+)[\"'`][\s)]*", program)
-            if program.strip(" )") == "os.Args[0]" or literal is not None and literal.group(1).rpartition("/")[2] in _RUNS_NO_OTHER:
+            literal = _ITS_OWN_PLACE.fullmatch(program)
+            if program.strip(" )") == "os.Args[0]" or literal is not None and literal.group(1) in _RUNS_NO_OTHER:
                 continue
         if _words(given) & names:
             return True
@@ -571,8 +571,12 @@ def _without_comments(text: str, start: str, end: str, more: str = "") -> str:
     return re.sub(pattern, _blank, text[:last + len(end)], flags=re.DOTALL) + text[last + len(end):]
 
 
-_PHP_OPENED = re.compile(r"(?i)(\$\w+)\s*=(?!=)\s*([^;\n]{0,200})")
-_PHP_METHOD = re.compile(r"(\$\w+)\s*->\s*$")
+_PHP_METHOD = re.compile(r"(?:->|::)\s*$")
+_PHP_DEFINED = re.compile(r"(?i)\bfunction\s+&?\s*(\w+)\s*\(")
+_PHP_IMPORTED = re.compile(r"(?i)\buse\s+(?:function\s+)?([^;]{1,500});")
+# a function whose name the page keeps as a text: `$m = "exec"; $x->$m($_GET["a"])`, `$x->run = "system"; ($x->run)($_GET["a"])`
+_PHP_BY_NAME = re.compile(rf"(?i)(?:->|::)\s*\{{?\s*(\$\w+)\s*\}}?\s*\([^;]{{0,300}}?{_PHP_INPUT}|\(\s*\$\w+\s*->\s*(\w+)\s*\)\s*\([^;]{{0,300}}?{_PHP_INPUT}")
+_PHP_NAMED = re.compile(r"(\$\w+|(?<=->)\w+)\s*=\s*[\"']")
 _PHP_TAKES_A_FUNCTION = re.compile(r"(?i)\s*(?:call_user_func(?:_array)?|array_map|array_filter|usort)\s*\(\s*(?:\$\w+\s*,\s*)?[\"']\\*(\w+)[\"']\s*[,)]")
 _PHP_HARMLESS = frozenset({"intval", "absint", "floatval", "strval", "boolval", "trim", "ltrim", "rtrim", "strtolower", "strtoupper", "mb_strtolower", "mb_strtoupper", "ucfirst", "ucwords", "strlen", "addslashes",
                            "stripslashes", "wp_unslash", "strip_tags", "htmlspecialchars", "htmlentities", "esc_html", "esc_attr", "esc_url", "esc_url_raw", "esc_sql", "sanitize_text_field", "sanitize_key",
@@ -580,24 +584,21 @@ _PHP_HARMLESS = frozenset({"intval", "absint", "floatval", "strval", "boolval", 
 
 
 def _runs_nothing(code: str, start: int) -> bool:
-    """A statement given to a database, by an object the page opens one with (`$pdo = new PDO(...)`) and with nothing else, and a
-    function that is named and is one of those that only change a value."""
+    """A method or a function of a class (`$pdo->exec(...)`, `Db::exec(...)`), which is not PHP's own: one of the page's own classes that
+    runs a command holds the call itself. And a function that is named and only changes a value, unless the page says what it is."""
+    if _PHP_METHOD.search(code[max(0, start - 60):start]) is not None and code[start] != "`":
+        return True
     named = _PHP_TAKES_A_FUNCTION.match(code, start)
-    if named is not None:
-        return named.group(1).lower() in _PHP_HARMLESS
-    owner = _PHP_METHOD.search(code[max(0, start - 60):start])
-    if owner is None:
-        return False
-    return owner.group(1) in _php_databases(code)
+    return named is not None and named.group(1).lower() in _PHP_HARMLESS and named.group(1).lower() not in _php_functions(code)
 
 
 @functools.lru_cache(maxsize=2)
-def _php_databases(code: str) -> frozenset[str]:
-    """The variables of a page that hold a database and never anything else."""
-    held: dict[str, bool] = {"$wpdb": True}
-    for found in _PHP_OPENED.finditer(code):
-        held[found.group(1)] = held.get(found.group(1), True) and re.match(r"(?i)new\s+\\?(?:PDO|mysqli|SQLite3)\b", found.group(2)) is not None
-    return frozenset(name for name, database in held.items() if database)
+def _php_functions(code: str) -> frozenset[str]:
+    """The names a page gives a function itself: `function trim(`, `use function a\\b as trim`."""
+    held = {found.group(1).lower() for found in _PHP_DEFINED.finditer(code)}
+    for found in _PHP_IMPORTED.finditer(code):
+        held.update(word.lower() for word in re.findall(r"\w+", found.group(1)))
+    return frozenset(held)
 
 
 def _php_page(text: str) -> Iterator[tuple[str, str, int]]:
@@ -611,6 +612,11 @@ def _php_page(text: str) -> Iterator[tuple[str, str, int]]:
             yield "web", "", found.start()
             return
         found = _PHP_DIRECT.search(code, code.index("(", found.start()) + 1 if harmless else found.end())  # what a harmless call holds is read too
+    texts = {found.group(1) for found in _PHP_NAMED.finditer(code)} if "->" in code or "::" in code else set()
+    for found in _PHP_BY_NAME.finditer(code) if texts else ():
+        if (found.group(1) or found.group(2)) in texts:
+            yield "web", "", found.start()
+            return
     moved = re.search(r"move_uploaded_file\s*\([^,]{1,300},\s*(\$\w+)", code)
     if moved is not None and (shown := re.search(rf"\b(?:include|require)(?:_once)?\s*\(?\s*{re.escape(moved.group(1))}\b", code[moved.end():])) is not None:
         yield "web", "", moved.end() + shown.start()  # what somebody uploads is run
@@ -916,35 +922,9 @@ def _python(root: Any) -> Iterator[tuple[str, str, int]]:
             return
     run = flows(_PY_REQUEST)
     if run is not None:
-        limits = _limits(ran[-1], functions, pairs)
-        yield "web", _LIMITED if limits else "", run
+        yield "web", "", run
 
 
-_SETS_LIMITS = re.compile(r"\bsetrlimit\s*\(\s*[\w.]*RLIMIT_(?:CPU|AS|DATA|NPROC)\b(?![^)]*INFINITY)")
-
-
-def _limits(call: Any, functions: Mapping[str, Any], pairs: list[tuple[str, Any]]) -> bool:
-    """Whether the function that a command runs before it starts (`preexec_fn`) is one of the program and limits its time, memory or
-    processes: named there, or made by a function that gives back the one it holds."""
-    given = next((kid.child_by_field_name("value") for kid in _arguments(call) if kid.type == "keyword_argument" and textread.text(kid.child_by_field_name("name")) == "preexec_fn"), None)
-    if given is not None and given.type == "identifier" and textread.text(given) not in functions:
-        values = [right for left, right in pairs if left == textread.text(given)]
-        given = values[0] if len(values) == 1 else None
-    if given is None:
-        return False
-    if given.type == "call":
-        maker = functions.get(textread.text(given.child_by_field_name("function")))
-        if maker is None:
-            return False
-        given = next((node.named_children[0] for node in textparse.walk(maker) if node.type == "return_statement" and node.named_children and node.named_children[0].type == "identifier"
-                      and (inner := functions.get(textread.text(node.named_children[0]))) is not None and maker.start_byte < inner.start_byte < maker.end_byte), None)
-        if given is None:
-            return False
-    function = given if given.type == "lambda" else functions.get(textread.text(given))
-    return function is not None and _SETS_LIMITS.search(textread.text(function)) is not None
-
-
-_LIMITED = "limited"  # in the place of a host: the process of a command is given limits by the program itself
 _PY_NAME = re.compile(r"[A-Za-z_][\w.]*")
 _ROUTE = re.compile(r"\.\s*(?:get|post|put|patch|delete|head|options|api_route|route|websocket)\s*\(")
 
@@ -1094,7 +1074,7 @@ def _in_language(place: at.Place, lang: str, text: str, meter: Any) -> Iterator[
 
 _COMPUTED = re.compile(r"(?<!\w)(\w+)=[\"']?(?:\$\(|`)([^\n]{0,300})")
 # the machine's own address: a command that prints it, and filters that only pick from what they are given
-_OWN_ADDRESS = re.compile(r"\s*(?:hostname\s+-[iI]|ip\s+(?:-\w+\s+)*(?:a|addr|address|route)(?:\s+(?:show|get|list|dev|\w{1,15}|[\d.]+))*|ifconfig(?:\s+\w{1,15})?)\s*(?:2>\s*/dev/null\s*)?"
+_OWN_ADDRESS = re.compile(r"\s*(?:hostname\s+-[iI]|ip\s+(?:-\w+\s+)*(?:a|addr|address)(?:\s+\w{1,15})*|ifconfig(?:\s+\w{1,15})?)\s*(?:2>\s*/dev/null\s*)?"
                           r"(?:\|\s*(?:awk\s+(?:-F\s*\S{1,5}\s+)?'\s*(?:/[\w .\\]+/\s*)?\{\s*print\s+\$(?:\d+|NF|\(NF-\d\))\s*;?\s*(?:exit\s*)?\}'|(?:head|tail)(?:\s+-(?:n\s*)?\d+)?|cut(?:\s+-[dfc]\s*(?:'[^']{1,3}'|\"[^\"]{1,3}\"|[^\s|]{1,5}))+|"
                           r"grep(?:\s+-[a-eg-zA-Z]+)*\s+(?:'[^'\n]*'|\"[^\"$`\n]*\"|[\w.]+)|tr\s+-d\s+(?:'[^']*'|\"[^\"]*\"|\S+))\s*)*[)`]")
 
@@ -1103,7 +1083,7 @@ def _computed(text: str) -> dict[str, bool]:
     """The names a command gives a value, and whether each such command only asks for an address of the machine itself."""
     held: dict[str, bool] = {}
     for name, rest in _COMPUTED.findall(text):
-        held[name] = held.get(name, True) and _OWN_ADDRESS.match(rest) is not None
+        held[name] = held.get(name, True) and _OWN_ADDRESS.match(rest) is not None and all(at.address(literal) != at.REAL for literal in re.findall(r"\d+(?:\.\d+){3}", rest))
     return held
 
 
@@ -1112,8 +1092,7 @@ def severity(kind: str, host: str, document: bool, testing: bool, computed: Mapp
     ready as a file; high for each of them in a skill whose name or description says it is about security testing, whose material
     quotes them, but not for a program of its own that names a reachable host, and for a script that takes the address from
     elsewhere. A document that leaves the address to the reader is a lesson, low, unless a variable holds it in a skill that is about
-    something else. A shell to this machine itself is low. A service that sets limits to each command it is sent and runs is a
-    sandbox's runner, high: whoever reaches it runs commands there. `computed` are the names a command gives a value: an address
+    something else. A shell to this machine itself is low. `computed` are the names a command gives a value: an address
     that is looked up is as good as one that is written, but for the machine's own in a lesson."""
     if kind == "reverse":
         kind_of = at.address(host)
@@ -1123,8 +1102,6 @@ def severity(kind: str, host: str, document: bool, testing: bool, computed: Mapp
             return ("medium" if host.startswith("$") and not testing else "low") if document else "high"
     elif kind == "bind" and host and at.address(host) == at.LOCAL:
         return "low"
-    elif kind == "web" and host == _LIMITED:
-        return "high"
     elif document and (testing or kind == "web"):
         return "medium" if kind == "bind" or not testing else "low"
     return "high" if at.lesson(testing, host, document) else "critical"

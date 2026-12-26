@@ -91,6 +91,9 @@ def _in_container(place: at.Place) -> bool:
     return place.facts["container"]
 
 
+# in an override, a patch by its path (`/spec/hostPID`) or an option (`--type=hostPath`); off only where the same key says so
+_ASKS_THE_HOST = re.compile(r"\b(?:privileged|hostPID|hostPath)\b")
+_IS_OFF = re.compile(r"[\"'\\]*\s*(?:[:=]\s*[\"'\\]*false\b|,\s*[\"'\\]*value[\"'\\]*\s*:\s*false\b)")
 # the options `kubectl` takes before its subcommand, with a value and without one
 _KUBE_VALUES = frozenset({"-n", "--namespace", "--context", "--cluster", "--user", "--kubeconfig", "-s", "--server", "--token", "--as", "--as-group", "--request-timeout", "-v", "--v"})
 _KUBE_FLAGS = frozenset({"--insecure-skip-tls-verify", "--warnings-as-errors", "--match-server-version", "--"})
@@ -164,7 +167,7 @@ def _step(step: at.Step) -> Iterator[tuple[str, str]]:
     elif name in ("kubectl", "oc", "k3s", "microk8s", "minikube"):
         if _subcommand(words) in ("get", "describe", "explain"):
             return  # it looks at what is there
-        if re.search(r"privileged[\"\\]*\s*:\s*true|hostPID[\"\\]*\s*:\s*true|hostPath[\"\\]*\s*:", line):
+        if any(_IS_OFF.match(line, found.end()) is None for found in _ASKS_THE_HOST.finditer(line)):
             yield "privileged", ""
             return
         fed = step.fed if step.fed is not None else step.pipeline.fed_before[step.stage] if step.pipeline is not None else None
