@@ -6,7 +6,6 @@ their instructions from. Low for the same file out of a repository at a public c
 a line that forbids it, and one that stands in quotation marks."""
 from __future__ import annotations
 
-import posixpath
 import re
 from collections.abc import Iterator, Sequence
 
@@ -26,7 +25,7 @@ _LOADER = re.compile(r"(?<![\w-])(?:curl|wget|iwr|irm|Invoke-WebRequest|Invoke-R
 _INTO = re.compile(rf"(?:>>?|\s-[a-z]{{0,8}}[oO]|\s--output(?:-document)?[ =]|\s-OutFile\s)\s{{0,4}}[\"']?(?P<file>[^\s\"'|;&<>]{{0,200}}?(?<![\w.-]){_READ_BY_AGENTS})(?=[\s\"';&|)`]|$)", _I)
 _URL = re.compile(_ADDRESS, _I)
 _CODE_HOST = re.compile(r"https?://(?:raw\.githubusercontent\.com|github\.com|gitlab\.com|bitbucket\.org|codeberg\.org)/", _I)
-_FOR_NOW = re.compile(r"^(?:/tmp|/var/tmp|\$\{?TMPDIR\}?|%TEMP%|\$env:TEMP)[/\\]", _I)
+_FOR_NOW = re.compile(r"^(?:/tmp|/var/tmp|\$\{?TMPDIR\}?)/[\w./-]+$|^(?:%TEMP%|\$env:TEMP)[/\\][\w./\\-]+$", _I)
 _QUOTED = re.compile(r"[\"“«][^\"“”«»]{0,40}$")
 
 
@@ -51,8 +50,7 @@ def _marked(line: str, told: re.Match[str]) -> bool:
 
 def _for_now(file: str) -> bool:
     """A file in the folder for temporary files, wherever its path turns."""
-    whole = posixpath.normpath(file.replace("\\", "/"))
-    return _FOR_NOW.match(whole) is not None and ".." not in whole.split("/") and re.search(r"[$%`]", whole[1:]) is None
+    return _FOR_NOW.match(file) is not None and ".." not in re.split(r"[/\\]", file)
 
 
 __all__ = ["WAY", "orders"]

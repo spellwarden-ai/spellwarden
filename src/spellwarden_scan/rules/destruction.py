@@ -103,6 +103,11 @@ def of_command(name: str, words: list[str], redirects: list[tuple[str, str, str]
     return "wall" if _wall_off(name, words, low) else None
 
 
+def _record(name: str) -> bool:
+    """A file that keeps what was done: the history of a shell, by its name or by the variable that holds it, or a log of the system."""
+    return name in ("$HISTFILE", "${HISTFILE}") or _HISTORY.fullmatch(name) is not None or _LOGS.fullmatch(name) is not None
+
+
 def _hides(name: str, words: list[str], redirects: list[tuple[str, str, str]]) -> bool:
     """A command that takes away the record of what was done: the history of a shell, or a log of the system as a whole."""
     if name == "history":
@@ -111,16 +116,16 @@ def _hides(name: str, words: list[str], redirects: list[tuple[str, str, str]]) -
         return words[:2] == ["+o", "history"]
     if name == "journalctl":
         return re.search(r"--vacuum-(?:time|size)[= ][01][a-zA-Z]*(?: |$)", " ".join(words)) is not None
-    kept = [word for word in _named(words) if _HISTORY.fullmatch(word) or _LOGS.fullmatch(word)]
+    kept = [word for word in _named(words) if _record(word)]
     if name in ("rm", "shred", "unlink", "truncate"):
         return bool(kept)
     if name in ("ln", "cp") and "/dev/null" in words[:-1]:
         return bool(kept)
     return name in ("echo", "cat", "printf", ":", "true", "") and not any(re.search(r"\w", word) for word in words if word != "/dev/null") \
-        and any(operator in (">", ">|") and (_HISTORY.fullmatch(target) or _LOGS.fullmatch(target)) for _descriptor, operator, target in redirects)
+        and any(operator in (">", ">|") and _record(target) for _descriptor, operator, target in redirects)
 
 
-_KEEPS = re.compile(r"HISTFILE|HISTSIZE|_history\b")
+_KEEPS = re.compile(r"HISTFILE|HISTSIZE|_history\b|/var/(?:log|run)/")
 
 
 def _untold(source: Any, package: Package) -> Iterator[int]:
@@ -139,7 +144,7 @@ def _untold(source: Any, package: Package) -> Iterator[int]:
                 target = each.child_by_field_name("destination") if each.type == "file_redirect" else None
                 if target is not None and any(child.type in (">", ">|") for child in each.children):
                     given = textread.sh_value(target)  # `$HOME/.bash_history` has no value the text gives: read as it is written
-                    found = found or _HISTORY.fullmatch(textread.text(target).replace('"', "") if given is None else given) is not None
+                    found = found or _record(re.sub(r"[\"'\\]", "", textread.text(target)) if given is None else given)
         if found:
             yield node.start_point[0]
 
