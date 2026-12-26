@@ -38,14 +38,14 @@ def orders(lines: Sequence[str], code: Sequence[bool] | frozenset[int] = frozens
         told = [] if number in code else [one for one in _FOLLOW.finditer(line) if _TEXT_FILE.search(one["url"].rstrip(".,;:")) is not None]
         if told:
             yield number, "low" if all(_marked(line, one) for one in told) else "medium", "medium", line.strip()
-        elif _LOADER.search(line) is not None and (files := [_word(line, into) for into in _INTO.finditer(line) if _FOR_NOW.fullmatch(_word(line, into)) is None]):
+        elif _LOADER.search(line) is not None and (files := [word for into in _INTO.finditer(line) if _FOR_NOW.fullmatch(word := _word(line, into, number not in code)) is None]):
             addresses = _URL.findall(line)
             if addresses:
                 severity = "low" if all(_CODE_HOST.match(address) for address in addresses) else "medium"
                 yield number, "low" if all(_TEMPORARY.fullmatch(file) for file in files) else severity, severity, line.strip()
 
 
-def _word(line: str, into: re.Match[str]) -> str:
+def _word(line: str, into: re.Match[str], prose: bool) -> str:
     """The name of the file where it is one plain word, bare or in one pair of quotation marks; empty for anything a shell puts together."""
     begin, end = into.span("file")
     before, after = line[begin - 1:begin], line[end:end + 1]
@@ -55,7 +55,8 @@ def _word(line: str, into: re.Match[str]) -> str:
             return ""
     elif before and before in "\"'":
         return ""
-    closes = after == "`" and line.count("`", 0, end) % 2 == 1  # the end of a code span or of a command in backticks
+    # in a sentence a backtick ends the code span; in a command it can start one more piece of the word
+    closes = prose and after == "`" and "\\`" not in line and line.count("`", 0, end) % 2 == 1 and line[end + 1:end + 2] in ("", " ", ".", ",", ";", ":", ")")
     return into["file"] if not after or after in " \t;&|)" or closes else ""
 
 
