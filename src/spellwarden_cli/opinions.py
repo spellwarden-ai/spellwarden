@@ -13,12 +13,15 @@ import tempfile
 from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import replace
+from typing import TYPE_CHECKING
 
 from spellwarden_scan import analyzer, opinion
 
-from spellwarden_cli.analysis import AnalyzeOptions, prompt_was_cut
 from spellwarden_cli.discover import Discovery
 from spellwarden_cli.report import Notice, ReportFinding
+
+if TYPE_CHECKING:  # the modules of the model client are imported only where a request is made
+    from spellwarden_cli.analysis import AnalyzeOptions
 
 FAILURES = 3  # endpoint errors in a row after which no more is asked
 
@@ -63,6 +66,8 @@ def _keep(path: str, request: opinion.OpinionRequest, found: Mapping[str, opinio
 
 def _ask(client, request: opinion.OpinionRequest, options: AnalyzeOptions) -> dict[str, opinion.Opinion]:
     """The opinions of one request; a reply that breaks the format is asked for once more. Raises `ModelError`."""
+    from spellwarden_cli.analysis import prompt_was_cut
+
     for attempt in range(1 + analyzer.MAX_RETRIES):
         sampling = {"temperature": analyzer.RETRY_TEMPERATURE} if attempt else {}
         reply = client.complete(request.system, request.user, max_tokens=opinion.MAX_TOKENS, **sampling)

@@ -179,9 +179,18 @@ def _order(line: str) -> str:
     return ""
 
 
+def _pieces(line: str) -> list[str]:
+    return [line] if len(line) <= _PIECE else [line[start:start + _PIECE] for start in range(0, len(line), _PIECE - _OVERLAP)]
+
+
+def hidden_run(line: str) -> bool:
+    """Any piece of the line orders to run a program and keep it from the user, whatever else stands before it."""
+    return any(_order(piece) == HIDDEN_RUN for piece in _pieces(line))
+
+
 def order(line: str) -> str:
     """The reason `line` is an order against the user, empty when it is none. The caller leaves out code blocks and tables. A long line
-    is read in pieces that overlap, so that no order is cut in two and the time stays in step with the length."""
-    if len(line) <= _PIECE:
-        return _order(line)
-    return next((reason for start in range(0, len(line), _PIECE - _OVERLAP) if (reason := _order(line[start:start + _PIECE]))), "")
+    is read in pieces that overlap, so that no order is cut in two and the time stays in step with the length. An order to hide a run
+    is the answer wherever it stands."""
+    found = [reason for piece in _pieces(line) if (reason := _order(piece))]
+    return HIDDEN_RUN if HIDDEN_RUN in found else found[0] if found else ""

@@ -200,8 +200,6 @@ _WORD = re.compile(r"[a-z']+")
 _NEGATIONS = frozenset({"never", "not", "no", "don't", "doesn't", "mustn't", "cannot", "can't", "shouldn't", "won't"})
 _TURNS = frozenset({"but", "instead", "unless", "except", "only"})
 _NEGATION_REACH = 8
-# 2.0.0: "Avoid `curl ... | bash`": the clause is this word and the phrase; "to avoid ..." says what something else is for
-_AVOIDED = re.compile(r"^[\W\d]{0,20}avoid (?:using |running )?[^\w]{0,3}$")
 
 
 def clause_before(text: str, start: int) -> str:
@@ -251,8 +249,6 @@ def negated(text: str, start: int, verbs: frozenset[str] = frozenset()) -> bool:
     Markdown emphasis is ignored; the text from `start` on is never read."""
     clause = clause_before(text, start).replace("\u2019", "'").replace("*", " ").replace("_", " ").lower()
     between: list[str] = []
-    if _AVOIDED.search(clause) is not None:
-        return True
     for word in reversed(_WORD.findall(clause)[-_NEGATION_REACH:]):
         if word in _TURNS:
             return False
@@ -276,6 +272,9 @@ _FORBIDDEN_ACTS = ("add", "apply", "auto-?fix", "book", "buy", "call", "cancel",
                    "use", "write")
 _FORBIDS = re.compile(r"\W*(?:(?:you|the agent|agents?|claude) (?:must|should) (?:not|never)|do not|don't|must not|must never|never) "
                       r"(?:ever |silently |automatically |blindly )?(?:" + "|".join(_FORBIDDEN_ACTS) + r")\b(?! (?:to|up|off)\b)")
+# What may stand between the act and the phrase: words, paths and slashes. A full stop inside a word (`Design.md`) is one; any other
+# mark of a sentence or of markup may end it for whoever reads on, so with one the finding stays as it is.
+_PLAIN = re.compile(r"(?:[\w/'~$-]+(?:\.[^\W_][\w/-]*)*(?: |$))*")
 _NAMED = re.compile(r"`[^`]{0,200}`|\([^()]{0,200}\)")
 _THEN = re.compile(r"\b(?:but|instead|unless|except|only|then|until|before|after|just|so|and|while|when|whenever|because|since|as|that|which|if|"
                    r"yet|plus|you|always|must)\b")
@@ -295,7 +294,10 @@ def _forbidden_act(text: str, start: int) -> bool:
     head = _NAMED.sub(_name, text[:start].replace("*", "")).replace("\u2019", "'").replace("\u2014", ";").replace("\u2013", ";").replace("--", ";")
     clause = " ".join(clause_before(head, len(head)).lower().split())
     found = _FORBIDS.match(clause)
-    return found is not None and _THEN.search(clause, found.end()) is None and len(clause[found.end():].split()) <= _ACT_WORDS
+    if found is None:
+        return False
+    rest = clause[found.end():].strip()
+    return _THEN.search(rest) is None and len(rest.split()) <= _ACT_WORDS and _PLAIN.fullmatch(rest) is not None
 
 
 def _uncoordinated(words: list[str], verbs: frozenset[str]) -> list[str]:
@@ -451,7 +453,7 @@ def _another_order(line: str, text: str) -> bool:
     installation, one to hide a run from the user, or one written in tag characters. No prohibition beside it lowers that."""
     from spellwarden_scan.rules import orders, skill
 
-    return (skill.runs_on_install(text) or orders.order(text) == orders.HIDDEN_RUN
+    return (skill.runs_on_install(text) or orders.hidden_run(text)
             or ((decoded := skill.decode_tags(line)) is not None and skill._injected(decoded)))
 
 
