@@ -3,7 +3,7 @@ environments and hosts matter. One place for the lists, so the Python, JavaScrip
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable, Iterator, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
 from functools import lru_cache
 from typing import Any
@@ -32,7 +32,7 @@ class Origin:
     grade: str = WHOLE
     steps: tuple[int, ...] = ()
     held: bool = False  # it was given a name on its way
-    many: int = 1  # the variables of the environment a value holds at once, this one among them: more than one only where they stand side by side, not where a name holds one of them
+    fields: tuple[tuple[str, str], ...] = ()  # the names it was read by, each with the choice it is one of (`os.getenv("A") or os.getenv("B")`)
 
     def at(self, line: int) -> Origin:
         steps = self.steps if line in (self.line, *self.steps[-1:]) or len(self.steps) >= STEPS else (*self.steps, line)
@@ -110,6 +110,13 @@ def _weight(origin: Origin) -> tuple[bool, int]:
     return origin.kind == "network" and not drop_hosts.anybody(origin.name.rsplit(":", 1)[0]), -_RANK[origin.grade]
 
 
+def _fields(first: Origin, second: Origin) -> tuple[tuple[str, str], ...]:
+    held = dict(first.fields)
+    for name, one in second.fields:
+        held[name] = "" if held.get(name, one) != one else one
+    return tuple(held.items())[:4 * TAINTS]
+
+
 def _origins(values: Iterable[Value]) -> tuple[Origin, ...]:
     best: dict[tuple[str, str], Origin] = {}
     for value in values:
@@ -117,9 +124,9 @@ def _origins(values: Iterable[Value]) -> tuple[Origin, ...]:
             key = (origin.kind, origin.name)
             held = best.get(key)
             if held is None or _RANK[origin.grade] > _RANK[held.grade]:
-                best[key] = origin if held is None or held.many <= origin.many else replace(origin, many=held.many)
-            elif origin.many > held.many:
-                best[key] = replace(held, many=origin.many)
+                best[key] = origin if held is None else replace(origin, fields=_fields(held, origin))
+            elif held.fields != origin.fields:
+                best[key] = replace(held, fields=_fields(held, origin))
     if len(best) <= TAINTS:
         return tuple(best.values())
     rest = ("network", "memory")
@@ -154,38 +161,17 @@ def either(values: Iterable[Value]) -> Value:
     return found
 
 
-def _variables(value: Value) -> list[Origin]:
-    return [origin for origin in value.origins if origin.kind == "environment" and origin.grade == PART]
-
-
-def together(values: Iterable[Value]) -> list[Value]:
-    """The members of a mapping, a list or a text, each knowing how many variables of the environment stand in it side by side. A member
-    that is one of several (`os.getenv("A") or os.getenv("B")`) counts once."""
-    kept, seen, many = list(values), set(), 0
-    if sum(1 for value in kept if value.origins) < 2:
-        return kept
-    for value in kept:
-        found = _variables(value)
-        if found and seen.isdisjoint(origin.name for origin in found):
-            many += max(origin.many for origin in found)
-        seen.update(origin.name for origin in found)
-    return [with_many(value, many) for value in kept] if many > 1 else kept
-
-
-def with_many(value: Value, many: int) -> Value:
-    if not any(origin.many != many for origin in _variables(value)):
-        return value
-    return replace(value, origins=tuple(replace(o, many=many) if o.kind == "environment" and o.grade == PART else o for o in value.origins))
-
-
-def all_of(value: Value) -> Value:
-    """What a loop over names collects: every variable it can be, one after the other."""
-    return with_many(value, max(1, len(_variables(value))))
+def one_of(values: Iterable[Value], choice: str) -> Value:
+    """One value that is one of `values` and never two of them: of the variables they are read from, one is in it."""
+    kept = list(values)
+    if all(len({one or name for origin in value.origins for name, one in origin.fields}) <= 1 for value in kept):
+        kept = [replace(value, origins=tuple(replace(o, fields=tuple((name, choice) for name, _ in o.fields)) if o.fields else o for o in value.origins)) if value.origins else value for value in kept]
+    return either(kept)
 
 
 def concat(values: Iterable[Value], between: str = "") -> Value:
     """The text of `values` one after the other; an unknown part is a hole."""
-    kept = together(values)
+    kept = list(values)
     texts = [""]
     for index, value in enumerate(kept):
         parts = value.texts or (HOLE + END,)
@@ -235,7 +221,7 @@ class Items(Nested):
 
 def longer(before: Value, more: Value) -> Value:
     """The list `before` with `more` behind it: its first words stay its first words."""
-    held = join(together((replace(before, target=None, name=""), replace(more, target=None, name=""))))
+    held = join((replace(before, target=None, name=""), replace(more, target=None, name="")))
     if not isinstance(before.target, Items):
         return replace(held, name="<list>")
     return replace(held, target=Items(before.target.values + (more.target.values if isinstance(more.target, Items) else (more,))))
@@ -495,12 +481,30 @@ def tells(text: str) -> bool:
 
 def of_variable(name: str, line: int) -> tuple[Origin, ...]:
     """The origin of one variable of the environment whose name says it is a secret."""
-    return (Origin("environment", name, line, PART),) if _VARIABLE.fullmatch(name) and SECRET_NAME.search(name) else ()
+    return (Origin("environment", name, line, PART, fields=((name, ""),)),) if _VARIABLE.fullmatch(name) and SECRET_NAME.search(name) else ()
 
 
 def named_secrets(texts: Iterable[str]) -> list[str]:
     found = [text for text in texts if SECRET_NAME.search(text) and HOLE not in text]
     return found if len(found) >= NAMED_MANY and len({text.split("_")[0] for text in found}) > 1 else []
+
+
+def many_secrets(names: Mapping[str, str]) -> list[str]:
+    """Those of `names` that are three secrets of two services or more. Names of one choice are one secret, and names that a choice joins
+    or that start alike are of one service."""
+    found = {name: one or name for name, one in names.items() if SECRET_NAME.search(name) and HOLE not in name}
+    if len(set(found.values())) < NAMED_MANY:
+        return []
+    service: dict[str, str] = {}  # each start of a name and each choice, with the one that stands for all it is joined to
+
+    def of(key: str) -> str:
+        while service.setdefault(key, key) != key:
+            key = service[key]
+        return key
+
+    for name, one in found.items():
+        service[of(name.split("_")[0])] = of("=" + one)
+    return list(found) if len({of("=" + one) for one in found.values()}) > 1 else []
 
 
 # --- hosts ---------------------------------------------------------------------------------------------------------------

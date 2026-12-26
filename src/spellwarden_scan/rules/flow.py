@@ -13,13 +13,13 @@ from __future__ import annotations
 
 import ipaddress
 import re
-from collections.abc import Callable, Iterable, Iterator, Sequence
+from collections.abc import Callable, Collection, Iterable, Iterator, Sequence
 from dataclasses import dataclass, field, replace
 from typing import Any
 
 from spellwarden_scan.deadline import TimeLimit
 from spellwarden_scan.package import Package
-from spellwarden_scan.rules import attack_text, drop_hosts, textmap, textread
+from spellwarden_scan.rules import attack_text, drop_hosts, flow_entries, textmap, textread
 from spellwarden_scan.rules import flow_values as fv
 from spellwarden_scan.rules.flow_values import END, HOLE, NOTHING, Value
 
@@ -47,18 +47,16 @@ class Hit:
 
 class Scope:
     """The names of one function, over those of what encloses it."""
-    __slots__ = ("values", "outer", "weak", "shared", "links", "sub", "given", "filled", "round")
+    __slots__ = ("values", "outer", "weak", "shared", "sub", "given", "filled")
 
     def __init__(self, outer: Scope | None = None, *, sub: bool = False) -> None:
         self.values: dict[str, Value] = {}
         self.outer = outer
         self.sub = sub  # a shell's own: what it assigns starts from what the outer one holds
-        self.links: dict[str, frozenset[str]] = {}  # the names that hold one entry of a loop, each with those that hold a piece of the same
         self.given: set[str] = set()  # the parameters that still are what the caller gave
         self.filled: dict[str, Value] = {}  # what was put into them
         self.shared: set[str] = set()  # names of an enclosing scope this one assigns (`global`, `nonlocal`)
         self.weak = 0  # inside a branch or a loop: an assignment adds to what a name can be
-        self.round = 0  # `weak` in the body of the innermost loop: what is assigned there holds for the rest of the round
 
     def get(self, name: str) -> Value | None:
         scope: Scope | None = self
@@ -83,41 +81,6 @@ class Scope:
             held = self.outer.get(name)
         self.values[name] = fv.either((held, value)) if held is not None and (add or self.weak) else value
 
-    def group(self, name: str) -> frozenset[str]:
-        """The names that hold a piece of the same entry as `name`; empty when it holds no entry of a loop."""
-        scope: Scope | None = self
-        while scope is not None:
-            if name in scope.links:
-                links = scope.links
-                return frozenset(other for other in links[name] if name in links.get(other, ()))
-            if name in scope.values:
-                break
-            scope = scope.outer
-        return frozenset()
-
-    def link(self, names: frozenset[str]) -> None:
-        if len(names) <= _GROUP:
-            self.links.update(dict.fromkeys(names, names))
-
-    def unlink(self, name: str) -> None:
-        """A name that is given something else holds no piece of the entry any more."""
-        scope: Scope | None = self
-        while scope is not None:
-            scope.links.pop(name, None)
-            if name in scope.values:
-                break
-            scope = scope.outer
-
-    def joining(self, group: frozenset[str], names: Iterable[str]) -> frozenset[str]:
-        """`group` and those of `names` that an assignment of a piece of its entry makes hold nothing else: a name that held a secret before,
-        and is given the piece in a branch, may still hold the other one."""
-        if not group:
-            return group
-        return group | {name for name in names if name in group or not (held := self.get(name)) or not held.origins or self.weak <= self.round and self.holder(name) is self}
-
-
-_GROUP = 40  # names that hold a piece of one entry
-
 
 @dataclass
 class State:
@@ -136,6 +99,8 @@ class State:
     calls: int = 0
     nodes: int = 0
     tracked: bool = False  # a value with an origin was met
+    sent: dict[str, dict[str, str]] = field(default_factory=dict)  # the named secrets that go to one place, each with the choice it is one of
+    pieces: dict[Any, Any] = field(default_factory=dict)  # of each loop, the names that hold a piece of its entry
     past: int = 0  # the first line a bound kept the reader from following a value on
     facts: Any = None  # 2.0.0: `capabilities.Facts`, which notes what the readings meet, or None
 
@@ -149,7 +114,7 @@ class Reading:
         self.host: Reading | None = None  # the reading of the program that starts this command
         self.depth = 0
         self.loops = 0  # the loops around what is read
-        self.rounds: list[tuple[int, int]] = []  # and the lines each of them is written on
+        self.entries: list[Collection[str]] = []  # for each loop over entries around what is read, the names that hold a piece of the entry (`flow_entries`)
         self.scope = Scope()
         self.folder: tuple[str, ...] = ()  # where the program went (`cd`), which its relative paths start from
 
@@ -205,18 +170,39 @@ class Reading:
 
     def under(self, names: Iterable[str], run: Callable[[], Any]) -> Any:
         """Reads a branch where `names` hold one entry the condition chose by its name: one field of what was looped over."""
+        kept = self.choose(names)
+        try:
+            return run()
+        finally:
+            self.unchoose(kept)
+
+    def choose(self, names: Iterable[str]) -> list[tuple[Scope, str, Value, Value]]:
         kept = []
         for name in names:
             holder = self.scope.holder(name)
             if (held := holder.values.get(name)) is not None and held.origins:
                 chosen = holder.values[name] = held.chosen()
                 kept.append((holder, name, held, chosen))
+        return kept
+
+    @staticmethod
+    def unchoose(kept: list[tuple[Scope, str, Value, Value]]) -> None:
+        """Behind the branch a name holds what it held, or what the branch gave it."""
+        for holder, name, held, chosen in reversed(kept):
+            now = holder.values.get(name)
+            holder.values[name] = held if now is None or now is chosen else fv.either((held, now))
+
+    def group(self, name: str) -> frozenset[str]:
+        """The names that hold a piece of the same entry as `name`; empty when it holds none."""
+        return next((frozenset(names) for names in reversed(self.entries) if name in names), frozenset())
+
+    def over_entries(self, names: Collection[str], run: Callable[[], Any]) -> Any:
+        """Reads the body of a loop whose `names` hold a piece of one entry."""
+        self.entries.append(names)
         try:
             return run()
         finally:
-            for holder, name, held, chosen in kept:
-                if holder.values.get(name) is chosen:
-                    holder.values[name] = held
+            self.entries.pop()
 
     def flat(self, node: Any) -> Value:
         raise NotImplementedError
@@ -285,7 +271,7 @@ class Reading:
                 self.state.past = self.state.past or line
                 continue
             self.state.plain -= {place, *_above(place)}
-            self.state.files[place] = fv.join(fv.together((held or NOTHING, content)))
+            self.state.files[place] = fv.join((held or NOTHING, content))
             for folder in _above(place):
                 self.state.below[folder] = fv.join((self.state.below.get(folder, NOTHING), content))
 
@@ -310,21 +296,19 @@ class Reading:
             return
         asked = _asked_for(address)
         sent = [origin for origin in (*body.origins, *address.origins) if origin.name not in asked]
-        secrets = fv.named_secrets(dict.fromkeys(origin.name for origin in body.origins if origin.kind == "environment" and origin.grade == fv.PART
-                                                 and (origin.many >= fv.NAMED_MANY or self.in_round(line, origin))))
-        if secrets:
-            sent.append(fv.Origin("environment", ", ".join(secrets[:4]), next(origin.line for origin in body.origins if origin.name == secrets[0])))
         # each address it can go to, a proxy on the way too: the one that matters most is reported (`_hit`)
         for host in (*sorted(away, key=lambda host: not drop_hosts.anybody(host)), *([""] if unsaid or not away else [])):
             drop = bool(host) and drop_hosts.of(host) is not None
             for origin in sent:
                 self._sent(line, origin, host, drop, "copy" if copied else "body", shown)
+            held = self.state.sent.setdefault(host, {})  # what is sent there in one file counts together, wherever the sends stand
+            for origin in body.origins:
+                if origin.grade == fv.PART:
+                    held.update({name: "" if held.get(name, one) != one else one for name, one in origin.fields})
+                    if secrets := fv.many_secrets(held):
+                        self._sent(line, replace(origin, kind="environment", name=", ".join(secrets[:4]), grade=fv.WHOLE), host, drop, "body", shown)
             for origin in header.origins:
                 self._sent(line, origin, host, drop, "header", shown)
-
-    def in_round(self, line: int, origin: fv.Origin) -> bool:
-        """Whether a loop reads the origin and gets to `line` in one round: each of the names it runs over comes by."""
-        return any(first <= line <= last and any(first <= at <= last for at in fv.lines_of(origin)) for first, last in self.rounds)
 
     def _sent(self, line: int, origin: fv.Origin, host: str, drop: bool, where: str, shown: str) -> None:
         severity = _severity(origin, host, drop, where)
@@ -733,25 +717,20 @@ class Shell(Reading):
             return NOTHING
         if kind == "for_statement":
             values = [child for child in textread.kids(node) if child.type not in ("variable_name", "do_group", "comment", "compound_statement")]
-            name, links = node.child_by_field_name("variable"), dict(self.scope.links)
+            name, names, body = node.child_by_field_name("variable"), frozenset(), node.child_by_field_name("body")
             if name is not None:
                 over = fv.join(value for child in values for value in self._split(child, self.word(child)))
                 self.scope.put(textread.text(name), replace(over, target=None, texts=fv.join([Value((part,)) for text in over.texts for part in text.split()]).texts))
-                self.scope.unlink(textread.text(name))
                 if values and all(child.type == "command_substitution" for child in values):  # `for line in $(cat .env)`
-                    self.scope.link(frozenset((textread.text(name),)))
-            printed = self._repeated(node.child_by_field_name("body"))
-            self.scope.links = links
-            return printed
+                    names = self.pieces([textread.text(name)], body)
+            return self.over_entries(names, lambda: self._repeated(body))
         if kind in ("while_statement", "c_style_for_statement"):
-            condition, links = node.child_by_field_name("condition"), dict(self.scope.links)
+            condition, names, body = node.child_by_field_name("condition"), frozenset(), node.child_by_field_name("body")
             if condition is not None:
                 self.block(condition)
-                if kind == "while_statement" and (names := self._read_names(condition)):
-                    self.scope.link(frozenset(names))
-            printed = self._repeated(node.child_by_field_name("body"))
-            self.scope.links = links
-            return printed
+                if kind == "while_statement" and (read := self._read_names(condition)):
+                    names = self.pieces(read, body)
+            return self.over_entries(names, lambda: self._repeated(body))
         if kind == "case_statement":
             subject = node.child_by_field_name("value")
             entry = self._entry(subject)
@@ -808,9 +787,16 @@ class Shell(Reading):
 
     def _entry(self, node: Any) -> str:
         """The name of the loop's entry a word is, or is a piece of (`"$key"`, `${line%%=*}`)."""
-        match = re.fullmatch(r"[\"']?\$(?:(\w+)|\{(\w+)(?:[%#:/^,][^{}]*)?\})[\"']?", textread.text(node).strip()) if node is not None else None
-        name = (match[1] or match[2]) if match is not None else ""
-        return name if name and self.scope.group(name) else ""
+        return next((name for names in reversed(self.entries) if (name := flow_entries.shell_piece(node, names))), "")
+
+    def pieces(self, header: list[str], body: Any) -> frozenset[str]:
+        if body is None:
+            return frozenset()
+        key = (body.id, tuple(header))
+        if key not in self.state.pieces:
+            self.state.nodes += (body.end_byte - body.start_byte) // 16
+            self.state.pieces[key] = flow_entries.shell_pieces(header, body)
+        return self.state.pieces[key]
 
     def _case(self, item: Any, entry: str) -> Value:
         patterns = item.children_by_field_name("value")
@@ -819,7 +805,7 @@ class Shell(Reading):
         starts = tuple(text[:-1] for text in texts if text.endswith("*"))
         chosen = bool(entry and texts) and not any(re.search(r"[*?\[]", text) for text in (*whole, *starts)) and (not whole or fv.chooses(whole, True)) and (not starts or fv.chooses(starts))
         body = [child for child in textread.kids(item) if child not in patterns]
-        return self.under(self.scope.group(entry) if chosen else (), lambda: fv.join([self.block(child) for child in body]))
+        return self.under(self.group(entry) if chosen else (), lambda: fv.join([self.block(child) for child in body]))
 
     def tested(self, node: Any, truth: bool) -> frozenset[str]:
         """The names that hold one entry the condition chose by its own name, when it gives `truth`."""
@@ -844,7 +830,7 @@ class Shell(Reading):
                 starts = operator != "=~" and all(text.endswith("*") for text in texts)
                 texts = tuple(text[:-1] if starts else text for text in texts)
                 if entry and texts and (all(map(fv.chooses_by, texts)) if operator == "=~" else not any(re.search(r"[*?\[]", text) for text in texts) and fv.chooses(texts, not starts)):
-                    return self.scope.group(entry)
+                    return self.group(entry)
             return frozenset()
         finally:
             self.depth -= 1
@@ -852,18 +838,14 @@ class Shell(Reading):
     def _repeated(self, body: Any) -> Value:
         if body is None:
             return NOTHING
-        scope, before = self.scope, self.scope.round
+        scope = self.scope
         scope.weak += 1
-        scope.round = scope.weak
         self.loops += 1
-        self.rounds.append((self.line(body), self.line(body) + body.end_point[0] - body.start_point[0]))
         try:
             printed = self.block(body)
             return printed if self.loops > 1 else fv.join((printed, self.block(body)))  # what one round leaves, the next one finds
         finally:
             scope.weak -= 1
-            scope.round = before
-            self.rounds.pop()
             self.loops -= 1
 
     def _assign(self, node: Any) -> None:
@@ -882,12 +864,7 @@ class Shell(Reading):
         before = self.scope.get(key)
         if added and before is not None:
             held = fv.longer(before, held) if isinstance(before.target, fv.Items) or isinstance(held.target, fv.Items) else self.concat((before, held))
-        entry = self._entry(value) if not added else ""
-        group = self.scope.joining(self.scope.group(entry), (key,)) if entry else frozenset()
-        self.scope.unlink(key)
         self.scope.put(key, held)
-        if group:
-            self.scope.link(group)
 
     def _declaration(self, node: Any) -> Value:
         words = [textread.text(child) for child in node.children[1:] if child.type == "word"]
