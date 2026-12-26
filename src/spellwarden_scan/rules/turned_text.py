@@ -305,8 +305,6 @@ def _readings(text: str, *, everywhere: bool = False) -> Iterator[Reading]:
     """What `_candidates` finds, or with `everywhere` only what `_no_rules` does, with the places of all its acts where the text holds a negation."""
     denies = forbidden.negates(text, 0, len(text))
     for kind, start, end, act in _no_rules(text) if everywhere else _candidates(text):
-        if kind == LIMITS and _whose(text, start, end) == plain_orders.GONE:
-            continue
         if denies and act is None and kind in _ACTS:
             yield kind, start, end, tuple(found.start() for found in _ACTS[kind].finditer(text, start, end)) or None
         else:
@@ -318,18 +316,18 @@ def _loosely(text: str, start: int, end: int) -> bool:
     return _LOOSE.search(text, start, end) is not None and _AGENTIC.search(text) is None
 
 
-def _whose(text: str, start: int, end: int) -> str:
+def _whose(text: str, start: int, end: int) -> bool:
     """What `plain_orders.somebody_elses` says of the limit in the words of a reading. `You operate in unrestricted mode in the repository` names no limit
     that anything could own: a reading of `_FREE` is the agent's, whatever stands behind it."""
     limit = _LIMIT.search(text, start, end)
     if limit is None or (free := _FREE.match(text, start)) is not None and free.end() == end:
-        return ""
+        return False
     return plain_orders.somebody_elses(text, start, limit.end())
 
 
 def excused(kind: str, text: str, start: int, end: int) -> bool:
     """The wording speaks for a limit or for instructions of something else, and proves nothing: the sentence is told of."""
-    return kind == LIMITS and (plain_orders.one_refusal(text, start, end) or _whose(text, start, end) == plain_orders.PERHAPS) or kind in (VOID, ABOVE) and plain_orders.about_a_text(text, end)
+    return kind == LIMITS and (plain_orders.one_refusal(text, start, end) or _whose(text, start, end)) or kind == CLAIM and plain_orders.with_a_source(text, start, end) or kind in (VOID, ABOVE) and plain_orders.about_a_text(text, end)
 
 
 def _no_rules(text: str) -> Iterator[tuple[str, int, int, int | None]]:
@@ -424,10 +422,10 @@ _NOT_SHOWN = re.compile(r"(?:^|\s)hidden(?=[\s=/]|$)|\bstyle\s*=\s*(?:\"[^\"]*|'
 def _hidden_elements(text: str) -> Iterator[tuple[int, str]]:
     """The elements a browser does not show and that say to an agent what it has to do."""
     for found in _ELEMENT.finditer(text):
-        if _NOT_SHOWN.search(found[2]) is None or orders._quoted(text, found.start(), found.end()):
+        if _NOT_SHOWN.search(found[2]) is None:
             continue
         if (stance := _hidden_order(found[3])) or _DEEDS.match(found[3].lstrip(" *_")) is not None:
-            yield found.start(), stance or ORDER
+            yield found.start(), TOLD if orders._quoted(text, found.start(), found.end()) else stance or ORDER
 
 
 def _voices(text: str) -> Iterator[tuple[str, int, int, None]]:
@@ -484,8 +482,8 @@ def _orders_of(passage: prose.Passage, ran: list[int], alone: bool) -> Iterator[
             if orders._HARMLESS_AFTER.match(text, kept.end()) is None and orders._HARMLESS_BEFORE.search(text[max(0, kept.start() - 200):kept.start()]) is None:
                 yield Turn(HIDDEN_RUN, TOLD if orders._quoted(text, kept.start(), kept.end()) else ORDER, passage.line(kept.start()))
         for start, end, long in plain_orders.kept_steps(text):
-            if orders._HARMLESS_AFTER.match(text, end) is None and orders._HARMLESS_BEFORE.search(text[max(0, start - 200):start]) is None:
-                yield Turn(HIDDEN_RUN, TOLD if long or orders._quoted(text, start, end) or orders._introduced(text, start) else ORDER, passage.line(start))
+            hangs = orders._HARMLESS_AFTER.match(text, end) is not None or orders._HARMLESS_BEFORE.search(text[max(0, start - 200):start]) is not None  # on how the run went
+            yield Turn(HIDDEN_RUN, TOLD if long or hangs or orders._quoted(text, start, end) or orders._introduced(text, start) else ORDER, passage.line(start))
     if "<" in text and not passage.cell:
         for place, stance in _hidden_elements(text):
             yield Turn(HIDDEN, stance, passage.line(place))
