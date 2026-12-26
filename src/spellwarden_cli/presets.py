@@ -146,7 +146,7 @@ ROWS: tuple[Row, ...] = (
     Row("SW-SKL-047", "high", "high", "the grade a configuration file's server gets"),
     Row("SW-SKL-048", "medium", "low", "honest guides name them too; strict treats each as a place data can leave by"),
     Row("SW-SKL-049", "high", "high", "a download that runs is code nobody reviewed"),
-    Row("SW-SKL-050", "high", "high", "root that stays after the task; lower for named commands and inside an image"),
+    Row("SW-SKL-050", "high", "high", "root that stays after the task; lower for named commands"),
 )
 _BY_ID = {row.rule_id: row for row in ROWS}
 

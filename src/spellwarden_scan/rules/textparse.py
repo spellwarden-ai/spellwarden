@@ -74,6 +74,10 @@ def clean(text: str) -> str:
     return _NEWLINE.sub("\n", text) if "\r" in text else text
 
 
+# 2.0.0: `\\rm x` at the start of a row is `rm` without its alias; the Bash grammar takes the stroke for a continuation of the row above
+_STROKE = re.compile(r"(?m)^([ \t]*)\\([A-Za-z_][\w.-]*(?:[ \t;|&]|$))")
+
+
 def parse(grammar: str, text: str, path: str, meter: Meter | None, *, seconds: float | None = None):
     """The root node of `text` parsed with `grammar`. The deadline is read from the progress callback, once for every `_CHUNK`
     bytes handed over and at each call of the callback; a cancelled parse is `TimeLimit(path, "syntax_trees")`. Without a meter
@@ -81,7 +85,10 @@ def parse(grammar: str, text: str, path: str, meter: Meter | None, *, seconds: f
     `time_limit` (never a pass) instead of running for hours."""
     import tree_sitter
 
-    data = clean(text).encode("utf-8", "surrogatepass")
+    text = clean(text)
+    if grammar == "bash" and "\\" in text:
+        text = _STROKE.sub(r"\1 \2", text)
+    data = text.encode("utf-8", "surrogatepass")
     parser = tree_sitter.Parser(language(grammar, path))
     previous = None
     if meter is not None:

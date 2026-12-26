@@ -986,7 +986,7 @@ def _command(node: Any, place: Place, names: _Names, around: _Around, pick: dict
                 name, words = textread.base_name(first[0]), [*first[1:], *words]
         elif not name:
             name = textread.base_name(first[0] if first else "")
-    name = name.lower()
+    name = name.lower() if ":" in name else name.lower().replace("\\", "")  # `\\rm` is `rm` without its alias; a path of Windows keeps its strokes
     if name == "busybox" and words:
         name, words = textread.base_name(words[0]).lower(), words[1:]
     redirects, fed, outer, opened = _redirects(node, word, around)

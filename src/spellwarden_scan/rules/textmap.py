@@ -1218,32 +1218,52 @@ def _by_name(name: str) -> tuple[str, str, str] | None:
     return None
 
 
-_IMAGE_FROM = re.compile(r"[ \t]*FROM[ \t]+\S", re.IGNORECASE)
-_IMAGE_WORD = re.compile(r"[ \t]*(?:ADD|ARG|CMD|COPY|ENTRYPOINT|ENV|EXPOSE|HEALTHCHECK|LABEL|MAINTAINER|ONBUILD|RUN|SHELL|STOPSIGNAL|USER|VOLUME|WORKDIR)[ \t]", re.IGNORECASE)
+_IMAGE_WORD = re.compile(r"[ \t]*(ADD|ARG|CMD|COPY|ENTRYPOINT|ENV|EXPOSE|FROM|HEALTHCHECK|LABEL|MAINTAINER|ONBUILD|RUN|SHELL|STOPSIGNAL|USER|VOLUME|WORKDIR)[ \t]+(\S.*)$", re.IGNORECASE)
+_SHELL_WORDS = re.compile(r"[;|&`]|\$\(")
 
 
-def image_start(text: str) -> str:
-    """How a text begins as a Dockerfile, by its first lines that are neither blank nor a comment: `image` for `FROM` with an image,
-    after `ARG` lines only, `part` for another instruction, empty for a line that is none."""
-    held = False  # the line before it goes on
-    for line in text.split("\n"):
-        goes_on = held
-        held = line.rstrip().endswith("\\")
-        if goes_on or not (word := line.strip()) or word.startswith("#"):
-            held = held and goes_on
+def only_an_image(text: str) -> bool:
+    """Whether a text can be nothing but a Dockerfile: it has no `#!` line, starts with `FROM` or `ARG`, and every row belongs to an
+    instruction, to a line that goes on, to the body of a heredoc or to a comment. A shell that is given any other text runs part of it,
+    so that one is read as a shell script too. The same holds for a blank or a comment inside a line that goes on, which ends it for a
+    shell, and for an instruction Docker hands to no shell that a shell would run a part of (`LABEL a=b; command`)."""
+    if text.startswith("#!"):
+        return False
+    rows = text.split("\n")
+    terminators = _Terminators(rows) if "<<" in text else None
+    first, row = True, 0
+    while row < len(rows):
+        line = rows[row].rstrip("\r")
+        row += 1
+        if not line.strip() or line.lstrip().startswith("#"):
             continue
-        if _IMAGE_FROM.match(line) is not None:
-            return "image"
-        if _IMAGE_WORD.match(line) is None:
-            return ""
-        if word[:3].upper() != "ARG":
-            return "part"
-    return ""
+        found = _IMAGE_WORD.match(line)
+        if found is None or first and found[1].upper() not in ("FROM", "ARG"):
+            return False
+        first = False
+        parts = [found[2]]
+        while line.endswith("\\") and row < len(rows):
+            line = rows[row].rstrip("\r")
+            row += 1
+            if not line.strip() or line.lstrip().startswith("#"):
+                return False
+            parts.append(line)
+        if line.endswith("\\") or _CONTINUED.search(line):
+            return False
+        whole = "\n".join(parts)
+        if found[1].upper() not in ("RUN", "ENV", "ARG") and _SHELL_WORDS.search(whole) is not None:
+            return False
+        for tabs, delimiter in _heredoc_operators(whole) if terminators is not None and "<<" in whole else ():
+            stop = terminators.find(delimiter, tabs, row)
+            if stop < 0:
+                return False
+            row = stop + 1
+    return True
 
 
 def _beside_its_name(unit: TextFile) -> tuple[str, str, str] | None:
     """2.0.0: the second reading of a file whose name says what it is and whose text says otherwise, None for any other. The `#!` line
-    names the program that runs it, whatever its name, and a Dockerfile starts with an instruction: such a file is read both ways."""
+    names the program that runs it, whatever its name, and a file named Dockerfile may be no Dockerfile: such a file is read both ways."""
     path = unit.path.rpartition(SEPARATOR)[2]
     name = path.rpartition("/")[2].lower()
     whole = _by_name(name)
@@ -1252,7 +1272,7 @@ def _beside_its_name(unit: TextFile) -> tuple[str, str, str] | None:
     found = shebang_reading(unit.text.split("\n", 1)[0].rstrip("\r")) if unit.text.startswith("#!") else None
     if found is not None:
         return found[0], found[1], ""
-    if name in DOCKER_FILES and unit.text.strip() and not image_start(unit.text):
+    if name in DOCKER_FILES and unit.text.strip() and not only_an_image(unit.text):
         return "bash", "bash", ""
     return None
 
