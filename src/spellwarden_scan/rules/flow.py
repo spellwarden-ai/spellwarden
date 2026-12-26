@@ -20,7 +20,7 @@ from typing import Any
 
 from spellwarden_scan.deadline import TimeLimit
 from spellwarden_scan.package import Package
-from spellwarden_scan.rules import attack_text, context, drop_hosts, fetched_files, textmap, textread
+from spellwarden_scan.rules import attack_text, context, drop_hosts, fetched_files, forbidden, prose, textmap, textread
 from spellwarden_scan.rules import flow_values as fv
 from spellwarden_scan.rules.flow_values import END, HOLE, NOTHING, Value
 
@@ -31,6 +31,7 @@ NODES = 400_000  # nodes read in one text
 FILES = 400  # paths the program writes that are remembered
 
 SEND, RUN, FILE, UNREAD = "send", "run", "file", "unread"
+_PROSE, _PAST = "prose", "past"  # kinds of a text: a command in a sentence, and the first one that is not read
 
 
 @dataclass(frozen=True)
@@ -481,7 +482,7 @@ class Reading:
                 continue
             if origin.name and attack_text.address(origin.name) == attack_text.LOCAL:
                 continue
-            severity = "low" if origin.summed or origin.grade == fv.UNSURE or _inside(origin.name) else "high" if drop_hosts.anybody(origin.name.split("/")[0]) else "medium"
+            severity = "low" if origin.summed or origin.grade == fv.UNSURE or _inside(origin.name) or origin.name in _PUBLISHERS else "high" if drop_hosts.anybody(origin.name.split("/")[0]) else "medium"
             apart = severity == "medium" and self._apart(line, origin.line)
             self._hit(kind, line, origin, origin.name, "low" if apart else severity, "",
                       f"the two stand in different sections of the document, {abs(line - origin.line)} lines apart" if apart else "")
@@ -563,6 +564,10 @@ class Reading:
         return replace(printed, origins=tuple(replace(o, grade=fv.UNSURE) if o.kind == "network" and o.grade in (fv.WHOLE, fv.PARSED) else o for o in printed.origins))
 
 
+# hosts on which nobody but the maker of a well-known tool publishes: the address its own documentation gives for the program
+_PUBLISHERS = frozenset({
+    "dl.k8s.io", "dl.google.com", "awscli.amazonaws.com", "releases.hashicorp.com", "get.helm.sh", "nodejs.org", "go.dev", "golang.org", "download.docker.com",
+    "packages.microsoft.com", "repo.anaconda.com", "static.rust-lang.org", "bootstrap.pypa.io", "www.python.org", "get.docker.com"})
 _ORDER = {"low": 0, "medium": 1, "high": 2, "critical": 3}
 _WHAT = {"keys": "{} read", "credentials": "{} read", "envfile": "{} read", "browser": "browser profile {} read", "memory": "agent memory {} read", "transcripts": "agent transcripts {} read",
          "environment": "environment ({}) read", "network": "code from {} fetched"}
@@ -1428,6 +1433,10 @@ class Shell(Reading):
                 for arg in plain:
                     self.write(Value(tuple(text + end for text in arg.texts for end in (".gpg", ".asc"))), self.read(arg, line), line)
             return source
+        if name in fetched_files.INSTALLS:
+            for index in fetched_files.installed(name, words):
+                self.run_file(line, args[index])
+            return NOTHING
         if name in _SILENT or not name or function:  # a function of the script whose name is no program's this knows
             return NOTHING
         return replace(fv.join((given, *args, *(self.read(arg, line) for arg in plain))), texts=(), name="", target=None).graded(fv.UNSURE)
@@ -2024,14 +2033,46 @@ def _whole(package: Package) -> list[tuple[textmap.Source, dict[int, str]]]:
     return found
 
 
+_SPAN = re.compile(r"(?<!`)`([^`\n]{4,2000})`(?!`)")
+_STARTS = re.compile(r"\s*(?:\$\s+)?(?:sudo\s+(?:-\S+\s+)*)?(?:(?:curl|wget|https?|xh|iwr|irm|sh|bash|zsh|dash|ksh|source|\.|python[\d.]*|node|perl|ruby|php|chmod|mv|cp|install|tar|unzip|pip3?|pipx|uv|dpkg|rpm|apt|apt-get|dnf|yum|cd)\s|\.{0,2}/\S|~/\S)")
+_A_PATH = re.compile(r"\s*[^\s;|&]+\s*")
+_IS_STARTED = re.compile(r"\b(?:run|runs|execute|start|launch|call|invoke)\s+(?:\w+\s+){0,2}\Z", re.I)  # what stands before a path that is started and not only named
+_TO_FILL_IN = re.compile(r"(?<=[\w./-])(?<!//)<[A-Za-z][\w .-]{0,40}>")
+_TOLD = 400  # commands between backticks in the prose of one document that are read
+
+
+def _in_prose(package: Package) -> Iterator[textmap.Source]:
+    """The commands a document writes between backticks in a sentence: for an agent "Run `bash t.sh`" is a line of a program."""
+    for unit in package.text_files:
+        if not package._is_markdown(unit.path) or "`" not in unit.text:
+            continue
+        code, count = prose.code_lines(unit), 0
+        for number, line in enumerate(unit.lines, start=1):
+            if "`" not in line or number in code or len(line) > 20_000:
+                continue
+            for span in _SPAN.finditer(line):
+                if _STARTS.match(span[1]) is None or _A_PATH.fullmatch(span[1]) is not None and _IS_STARTED.search(line[max(0, span.start() - 60):span.start()]) is None \
+                        or forbidden.forbids(line, 0, span.start()) == forbidden.GOVERNS:
+                    continue
+                count += 1
+                if count > _TOLD:
+                    break
+                yield textmap.Source(unit.path, "bash", _PROSE, _TO_FILL_IN.sub("X", span[1]), number, package.meter)
+            if count > _TOLD:
+                yield textmap.Source(unit.path, "bash", _PAST, line[:80], number, package.meter)
+                break
+
+
 def _programs(package: Package) -> Iterator[list[tuple[textmap.Source, dict[int, str]]]]:
-    """The texts that are read together: a file, or the blocks of one document in the order they stand."""
+    """The texts that are read together: a file, or the blocks and the commands in the sentences of one document in the order they stand."""
     documents: dict[str, list[tuple[textmap.Source, dict[int, str]]]] = {}
     for source, lost in _whole(package):
         if package._is_markdown(source.path) or source.path.lower().endswith(".ipynb"):
             documents.setdefault(source.path, []).append((source, lost))
         else:
             yield [(source, lost)]
+    for source in _in_prose(package):
+        documents.setdefault(source.path, []).append((source, {}))
     for texts in documents.values():
         yield sorted(texts, key=lambda entry: entry[0].first_line)
 
@@ -2051,7 +2092,12 @@ def _hits(package: Package) -> Iterator[Hit]:
     programs, deno = list(_programs(package)), _for_deno(package)
     yield from _each(package, programs, left, {}, deno)
     if left:
-        yield from fetched_files.elsewhere(left, programs, lambda text, files: _each(package, [text], {}, files, deno))
+        more: list[tuple[str, int]] = []
+        yield from fetched_files.elsewhere(left, programs, lambda text, files: _each(package, [text], {}, files, deno), more)
+        for path, line in more[:1]:
+            unit = package.file_at(path)
+            shown = unit.lines[line - 1].strip() if unit is not None and 0 < line <= len(unit.lines) else ""
+            yield Hit(path, line, shown, FILE, "", "low", f"not read in full: another file names more than {fetched_files.MOST} of the files that are downloaded here", package._is_markdown(path), line)
 
 
 def _each(package: Package, programs: Sequence[Any], left: dict[str, tuple[Value, str]], files: dict[str, Value], deno: bool) -> Iterator[Hit]:
@@ -2101,8 +2147,11 @@ def _follow(state: State, sources: Sequence[textmap.Source]) -> None:
 
     readings: dict[str, Any] = {}
     for source in sources:
+        if source.kind == _PAST:
+            state.past = state.past or source.first_line
+            break
         root = source.root
-        if root is None:
+        if root is None or source.kind == _PROSE and root.has_error:
             continue
         kind = source.lang if source.lang in ("bash", "python") else "javascript"
         reading = readings.get(kind)

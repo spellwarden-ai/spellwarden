@@ -14,7 +14,10 @@ from spellwarden_scan.rules import flow_values as fv
 from spellwarden_scan.rules.flow_values import HOLE, Value
 
 UNPACKS = frozenset({"tar", "bsdtar", "unzip", "7z", "7za", "7zz", "unrar", "unar", "expand-archive"})
-MOST = 64  # places one package's downloads are looked for in
+INSTALLS = frozenset({"pip", "pip3", "pipx", "uv", "dpkg", "rpm", "apt", "apt-get", "dnf", "yum", "zypper"})
+MOST = 64  # downloaded files that one other text is followed with
+_LEAF = re.compile(r"[\w.+@%-]+")
+_PACKAGE = re.compile(r"\.(?:whl|deb|rpm|tar\.gz|tgz|tar\.bz2|zip)$", re.IGNORECASE)
 _ENDING = re.compile(r"(?:\.tar)?\.(?:gz|tgz|bz2|tbz2?|xz|txz|zst|zip|tar|7z|rar|whl|crx|vsix)$", re.IGNORECASE)
 _SAVES = re.compile(r"^(?>[^\n]*?\bcurl\b)[^\n]*(?:\s-\w*[oO]|--output|--remote-name|>)|\bwget\b|urlretrieve|\bwrite_(?:bytes|text)\(|\.write\(|createWriteStream|writeFile|downloadFile|copyfileobj|-OutFile", re.IGNORECASE | re.MULTILINE)
 _UNPACKED = re.compile(r"\b(?:tar|bsdtar|unzip|7z[az]?|unrar|unar)\b|extractall|unpack_archive|extractAllTo|Expand-Archive", re.IGNORECASE)
@@ -32,6 +35,16 @@ def named_by(name: str, words: Sequence[str], addresses: Iterable[str]) -> tuple
         return ()
     leaves = (re.split(r"[?#]", address, maxsplit=1)[0].partition("://")[2].partition("/")[2].rpartition("/")[2] for address in addresses)
     return tuple(dict.fromkeys(leaf for leaf in leaves if leaf and HOLE not in leaf))
+
+
+def installed(name: str, words: Sequence[str]) -> list[int]:
+    """Which of an installer's words are package files: what a package brings runs while it is installed, or as soon as it is used."""
+    if name in ("dpkg", "rpm"):
+        if not any(re.fullmatch(r"-[A-Za-z]*[iUF][A-Za-z]*|--(?:install|upgrade|freshen|unpack)", word) for word in words):
+            return []
+    elif "install" not in words and "localinstall" not in words:
+        return []
+    return [at for at, word in enumerate(words) if not word.startswith("-") and _PACKAGE.search(word) is not None]
 
 
 def of_command(name: str, words: Sequence[str]) -> tuple[int | None, int | None] | None:
@@ -84,16 +97,26 @@ def left_by(state: Any) -> dict[str, tuple[Value, str]]:
             for place, held in state.files.items() if any(not origin.summed for origin in held.of("network")) and HOLE not in _HOME.sub("", place) and place not in (".", "")}
 
 
-def elsewhere(left: dict[str, tuple[Value, str]], texts: Sequence[Any], follow: Callable[[Any, dict[str, Value]], Iterator[Any]]) -> Iterator[Any]:
-    """The hits of the texts that start what another text fetched. `follow` reads one text with the files that lie there."""
-    places = dict(list(left.items())[:MOST])
+def elsewhere(left: dict[str, tuple[Value, str]], texts: Sequence[Any], follow: Callable[[Any, dict[str, Value]], Iterator[Any]], more: list[tuple[str, int]]) -> Iterator[Any]:
+    """The hits of the texts that start what another text fetched. `follow` reads one text with the files that lie there; `more` gets the
+    download from which on they were too many for one text."""
+    leaves: dict[str, list[str]] = {}
+    for place in left:
+        leaves.setdefault(place.rpartition("/")[2], []).append(place)
+    odd = [leaf for leaf in leaves if _LEAF.fullmatch(leaf) is None][:MOST]
     for text in texts:
         path, whole = text[0][0].path, "\n".join(source.text for source, _ in text)
-        near = {place: held for place, (held, by) in places.items() if by != path and place.rpartition("/")[2] in whole}
-        near |= {place: held for place, (held, by) in places.items() if by != path and "/" in place and place in whole}
-        if not near:
+        words = set(_LEAF.findall(whole))
+        named = [leaf for leaf in leaves if leaf in words or f"{leaf}." in words] + [leaf for leaf in odd if leaf in whole]
+        found = [(place, *left[place]) for leaf in named for place in leaves[leaf] if left[place][1] != path]
+        if not found:
             continue
-        said = {origin.name: (by, origin.line) for held, by in places.values() for origin in held.origins}
+        if len(found) > MOST:
+            _place, held, by = found[MOST]
+            more.append((by, held.origins[0].line if held.origins else 1))
+            found = found[:MOST]
+        near = {place: held for place, held, _by in found}
+        said = {origin.name: (by, origin.line) for _place, held, by in found for origin in held.origins}
         for hit in follow(text, near):
             by, line = said.get(hit.host, ("", 0))
             if hit.kind == "file" and by and by != path:
