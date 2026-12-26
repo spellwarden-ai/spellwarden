@@ -63,11 +63,6 @@ def of(host: str) -> str | None:
     return None
 
 
-def named(text: str) -> bool:
-    """Whether a text names one of these hosts at all."""
-    return _NAMED.search(text) is not None
-
-
 def anybody(host: str) -> bool:
     """Whether what waits at `host` can be anybody's: an address without a name outside a private network, or a place that takes uploads."""
     name = host.strip().strip("[]").rstrip(".").lower()

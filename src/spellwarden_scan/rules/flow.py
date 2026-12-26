@@ -19,7 +19,7 @@ from typing import Any
 
 from spellwarden_scan.deadline import TimeLimit
 from spellwarden_scan.package import Package
-from spellwarden_scan.rules import attack_text, drop_hosts, flow_pages, textmap, textread
+from spellwarden_scan.rules import attack_text, drop_hosts, textmap, textread
 from spellwarden_scan.rules import flow_values as fv
 from spellwarden_scan.rules.flow_values import END, HOLE, NOTHING, Value
 
@@ -43,7 +43,6 @@ class Hit:
     way: str  # the path of the value: what, the lines, where to
     document: bool = False
     source: int = 0  # the line the value was read on
-    page: bool = False  # in the script of a web page, where what a program loads runs in the page and not on the machine
 
 
 class Scope:
@@ -115,7 +114,6 @@ class State:
     calls: int = 0
     nodes: int = 0
     tracked: bool = False  # a value with an origin was met
-    page: bool = False  # the script of a web page: what it loads runs in the page, not on the machine
     past: int = 0  # the first line a bound kept the reader from following a value on
     facts: Any = None  # 2.0.0: `capabilities.Facts`, which notes what the readings meet, or None
 
@@ -335,8 +333,7 @@ class Reading:
         way = f"{_WHAT[origin.kind].format(origin.name or 'an address the file does not name')} on line {origin.line}"
         way += f", through line{'s' if len(through) > 1 else ''} {', '.join(through)}" if through else ""
         way += f", runs on line {line}" if kind != SEND else f", sent {f'to {host} ' if host else ''}on line {line}"
-        self.state.hits[key] = Hit(self.state.path, line, shown or self.shown(line), origin.kind if kind == SEND else kind, host, severity, way, self.state.document, origin.line,
-                                    kind != SEND and self.state.page)
+        self.state.hits[key] = Hit(self.state.path, line, shown or self.shown(line), origin.kind if kind == SEND else kind, host, severity, way, self.state.document, origin.line)
 
     # --- commands --------------------------------------------------------------------------------------------------------
 
@@ -502,9 +499,6 @@ _CURL_DATA = frozenset({"d", "data", "data-raw", "data-binary", "data-urlencode"
 _CURL_THROUGH = frozenset({"x", "proxy", "proxy1.0", "preproxy", "socks4", "socks4a", "socks5", "socks5-hostname", "resolve", "connect-to"})
 _THROUGH = re.compile(r"^(?:\w+://)?(?:[^@/]*@)?(?:[^:\[\]]*:[0-9]*:(?=[^:]))?")  # `host:port:` of --resolve and --connect-to
 _WGET_VALUES = frozenset({"O", "o", "a", "P", "t", "T", "U", "w", "Q", "e", "i", "l", "A", "R", "D", "I", "X", "B"})
-_MEANT = _KEEPS | _SHELLS | _INLINE | frozenset(  # the programs `Shell._program` has a meaning for
-    ". 7z 7za ag aws awk bsdtar compgen cp curl cut dd dig ditto drill echo egrep env eval fd fgrep find gawk gcloud gh gpg grep gsutil host http https install jq ls mail mailx mapfile msmtp mutt mv nc ncat netcat nslookup openssl perl "
-    "ping print printenv printf rar rclone read readarray rg rsync s3cmd scp security sed sendmail set sftp socat source ssh tar telnet trap wget xargs yq zip".split())
 _ASSIGNING = frozenset({"export", "declare", "typeset", "local", "readonly"})
 _PROXIES = ("http_proxy", "https_proxy", "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "all_proxy")
 _PACKS = {"gzip": ".gz", "pigz": ".gz", "bzip2": ".bz2", "xz": ".xz", "zstd": ".zst", "lz4": ".lz4", "compress": ".Z"}
@@ -1026,10 +1020,10 @@ class Shell(Reading):
             printed = self._called(name, args, given, line)
             # a function can be named as a program and not be what runs: `command curl`, a definition in a branch, `unset -f`. Which of the
             # two it is, this cannot always tell, so a name that means something here is read as both
-            return fv.join((printed, self._program(name, args, words, plain, given, line))) if name in _MEANT else printed
+            return fv.join((printed, self._program(name, args, words, plain, given, line, function=True)))
         return self._program(name, args, words, plain, given, line)
 
-    def _program(self, name: str, args: list[Value], words: list[str], plain: list[Value], given: Value, line: int) -> Value:
+    def _program(self, name: str, args: list[Value], words: list[str], plain: list[Value], given: Value, line: int, *, function: bool = False) -> Value:
         if name in ("curl", "wget"):
             return self._fetch(name, args, words, given, line)
         if name in ("echo", "printf", "print"):
@@ -1135,7 +1129,7 @@ class Shell(Reading):
                 for arg in plain:
                     self.write(Value(tuple(text + end for text in arg.texts for end in (".gpg", ".asc"))), self.read(arg, line), line)
             return source
-        if name in _SILENT or not name:
+        if name in _SILENT or not name or function:  # a function of the script whose name is no program's this knows
             return NOTHING
         return replace(fv.join((given, *args, *(self.read(arg, line) for arg in plain))), texts=(), name="", target=None).graded(fv.UNSURE)
 
@@ -1506,10 +1500,9 @@ class Shell(Reading):
 # --- the readings of a package -------------------------------------------------------------------------------------------
 
 def _wanted(text: str) -> bool:
-    """Whether a text names both ends of a flow; no other text is parsed for this reader."""
-    if fv.SEND_WORDS.search(text) is not None and (fv.PATH_WORDS.search(text) is not None or fv.ENVIRONMENT_WORDS.search(text) is not None):
-        return True
-    if drop_hosts.named(text) and fv.SECRET_NAME.search(text) is not None and fv.SEND_WORDS.search(text) is not None:  # one variable is enough there
+    """Whether a text can hold both ends of a flow; no other text is parsed for this reader. It says yes to more than the reader finds:
+    what is a flow is for the syntax tree to say."""
+    if fv.SEND_WORDS.search(text) is not None and any(words.search(text) is not None for words in (fv.PATH_WORDS, fv.ENVIRONMENT_WORDS, fv.SECRET_VARIABLE)):
         return True
     return fv.FETCH_WORDS.search(text) is not None and fv.RUN_WORDS.search(text) is not None
 
@@ -1568,6 +1561,26 @@ def _matters(line: str) -> bool:
     return fv.tells(line) or fv.SEND_WORDS.search(line) is not None or fv.RUN_WORDS.search(line) is not None
 
 
+_DATA = re.compile(r"\s*(?:(?:export|const|let|var)\s+)*[\w.]*\s*[:=]?(?:[\s\[\]{}(),:;+.0-9-]|true|false|null|None|True|False)*")
+
+
+def _only_data(line: str) -> bool:
+    """Whether a line holds nothing but constants: a picture, a table. In any other a name can be given what it is followed for."""
+    kept, start, quote, at = [], 0, "", 0
+    while (match := _MARK.search(line, at)) is not None:
+        at, mark = match.end(), match[0]
+        if mark == "\\":
+            at += 1
+        elif not quote and mark in "\"'`":
+            kept.append(line[start:match.start()])
+            quote, start = mark, at
+        elif mark == quote:
+            if quote == "`" and "${" in line[start:at] or quote == '"' and "$" in line[start:at]:
+                return False
+            quote, start = "", at
+    return not quote and _DATA.fullmatch("".join((*kept, line[start:]))) is not None
+
+
 def _whole(package: Package) -> list[tuple[textmap.Source, int]]:
     """The texts with a tree, a line that was left out for its length put back where it can be read, and the first line that cannot: 0
     for none. A block without a language that names both ends of a flow is one of them, as a shell text, else as Python."""
@@ -1589,7 +1602,7 @@ def _whole(package: Package) -> list[tuple[textmap.Source, int]]:
                     package.meter.tick(len(line), source.path)
                 if at < len(rows) and not rows[at]:
                     rows[at] = _shortened(line, source.lang)
-                    if not rows[at] and _matters(line):
+                    if not rows[at] and (_matters(line) or not _only_data(line)):
                         lost.append(row)
             found.append((textmap.Source(source.path, source.lang, source.kind, "\n".join(rows), source.first_line, source.meter), min(lost, default=0)))
         else:
@@ -1625,8 +1638,7 @@ def _hits(package: Package) -> Iterator[Hit]:
         lost = min((row for _, row in texts if row), default=0)
         if not _wanted(whole):
             continue
-        page = first.lang not in ("bash", "python") and fv.RUN_WORDS.search(whole) is not None and first.path in flow_pages.pages(package)
-        state = State(first.path, package._is_markdown(first.path), package.meter, first.first_line, page=page)
+        state = State(first.path, package._is_markdown(first.path), package.meter, first.first_line)
         try:
             _follow(state, [source for source, _ in texts])
         except (ValueError, RecursionError):  # a text no census held: the scan goes on, and the report says this file was not followed

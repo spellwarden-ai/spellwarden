@@ -284,7 +284,7 @@ SEND_WORDS = re.compile(
     r"[Ww]eb[Hh]ook|\brclone\b|\bgsutil\b|\bs3cmd\b|\bstorage\s+cp\b|\baws\s+s3|\bgit\s+push\b|\bxh\b|\.submit\(|\.ajax\(|slack|telegram|discord")
 FETCH_WORDS = re.compile(r"requests|ftplib|httpx|aiohttp|urlopen|urllib|http\.client|HTTPS?Connection|\bsocket|\bcurl\b|\bwget\b|\bfetch\b|axios|\bgot\b|\bky\b|superagent|needle|\bhttps?\b\s*[.(\"']|"
                          r"XMLHttpRequest|WebSocket|websocket|\.get\(|\.recv|[\"'](?:node:)?(?:net|tls)[\"']|\bimport\(\s*[\"'`]https?:")
-RUN_WORDS = re.compile(r"\bexec|startfile|\bchmod\b|(?:^|[;&|{(])[ \t]{0,20}\.[ \t]+[\w/~$\"'.]|\beval\b|system|popen|Popen|subprocess|child_process|spawn|Function|runIn|\bvm\b|runpy|import_module|__import__|InteractiveInterpreter|\.constructor\b|(?:pickle|marshal|dill)\.loads?|\brequire\(\s*(?:[^'\"\s]|['\"]\.{0,2}/)|\bimport\(|"
+RUN_WORDS = re.compile(r"\bexec|startfile|\bchmod\b|(?:^|[\s`;|&(])\.[ \t]+\S|\beval\b|system|popen|Popen|subprocess|child_process|spawn|Function|runIn|\bvm\b|runpy|import_module|__import__|InteractiveInterpreter|\.constructor\b|(?:pickle|marshal|dill)\.loads?|\brequire\(\s*(?:[^'\"\s]|['\"]\.{0,2}/)|\bimport\(|"
                        r"(?:^|[\s;|&(/])(?:ba|z|da|k)?sh\b|\bsource\b|\b(?:python[\d.]*|node|perl|ruby|php)\s+(?:-|<<)", re.MULTILINE)
 
 
@@ -322,6 +322,7 @@ def readable(text: str) -> str:
 
 SECRET_WORDS = re.compile(r"(?<![A-Z0-9]_)(?:api[_-]?)?(?:key|token|secret|passw(?:or)?d|pass|cred(?:ential)?s?|auth|private)(?![A-Za-z]{3}|_[A-Z]{3})", _I)
 _NAMED = re.compile(r"^\^?[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+=?\$?$")
+SECRET_VARIABLE = re.compile(r"\$\{?!?\w{0,80}?(?:KEY|TOKEN|SECRET|PASS|CRED|AUTH|PRIVATE|DATABASE_URL|DSN)", _I)
 SECRET_NAME = re.compile(r"KEY|TOKEN|SECRET|PASS|CRED|AUTH|PRIVATE|DATABASE_URL|DSN", _I)
 _VARIABLE = re.compile(r"[A-Z][A-Z0-9_]{2,80}")
 NAMED_MANY = 3  # this many named secrets of two or more services, read in one loop, are a search and not a client's configuration

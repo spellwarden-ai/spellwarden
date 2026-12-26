@@ -5,7 +5,7 @@ import time
 
 import pytest
 
-from spellwarden_scan import RuleSet, SkillScanResult, capabilities, scan_skill_package, skill_capabilities
+from spellwarden_scan import RuleSet, SkillScanResult, capabilities, known_programs, scan_skill_package, skill_capabilities
 from spellwarden_scan.deadline import Deadline
 
 HEAD = "---\nname: x\ndescription: y\n---\n# x\n"
@@ -277,3 +277,14 @@ def test_a_fault_of_the_reader_leaves_the_text_unread(monkeypatch):
     assert of(summary(block(".exe --help\nkubectl get pods")), "program") == ["kubectl"]
     monkeypatch.setattr("spellwarden_scan.capabilities.Facts.program", fault)
     assert [(entry.path, entry.reason) for entry in summary({"SKILL.md": HEAD, "a.sh": "\nls\n"}).unread] == [("a.sh", "not followed past line 1")]
+
+
+def test_every_known_program_is_known_by_its_own_name():
+    facts = capabilities.Facts([])
+    names = known_programs.NAMES | capabilities._PLAIN | capabilities._CHANGES
+    assert [name for name in sorted(names) if not facts.known(name)] == []
+
+
+def test_a_document_is_a_shell_of_its_own():
+    files = {"SKILL.md": HEAD + "```bash\nacmectl login\n```\n", "scripts/a.sh": "acmectl() { :; }\nacmectl x\n"}
+    assert of(summary(files), "program") == ["acmectl"]

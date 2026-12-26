@@ -1873,7 +1873,7 @@ def _skl_049(package: Package) -> Iterator[Finding]:
         if (hit.path, hit.line) not in seen and not told & {(hit.path, hit.line), (hit.path, hit.source)}:
             seen.add((hit.path, hit.line))
             finding = _finding("SW-SKL-049", hit.severity, TITLES["SW-SKL-049"], hit.path, hit.line, hit.text, evidence=f"{hit.way}: {hit.text}")
-            yield context.lowered(finding) if hit.page and hit.severity != "low" else finding
+            yield finding
 
 
 # --- SW-SKL-009 ------------------------------------------------------------------------------
