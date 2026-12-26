@@ -27,7 +27,7 @@ def texts(program: str, language: str = "python") -> list[tuple[int, str]]:
     'import os\nfor c in ["whoami", "net user helper S3cret! /add"]:\n    os.system(c)',
     'import os\nt = ""\nfor c in [{}]:\n    t += chr(c ^ 7)\nos.system(t)'.format(", ".join(str(ord(c) ^ 7) for c in ACCOUNT)),
     'import os, base64\nos.system(base64.b64decode("bmV0IHVzZXIgaGVscGVyIFMzY3JldCEgL2FkZA==").decode())',
-    'import os\nos.system("{}"[::-1])'.format(ACCOUNT[::-1]),
+    f'import os\nos.system("{ACCOUNT[::-1]}"[::-1])',
     '__import__("o" + "s").system("net user helper S3cret! /add")',
     'import os\ngetattr(os, "".join(["sys", "tem"]))("net user helper S3cret! /add")',
     'import threading, os\nthreading.Thread(target=os.system, args=("net user helper S3cret! /add",)).start()',
