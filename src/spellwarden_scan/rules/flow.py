@@ -16,7 +16,6 @@ from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, field, replace
 from typing import Any
 
-from spellwarden_scan import known_programs
 from spellwarden_scan.deadline import TimeLimit
 from spellwarden_scan.package import Package
 from spellwarden_scan.rules import attack_text, drop_hosts, textmap, textread
@@ -283,9 +282,9 @@ _CURL_THROUGH = frozenset({"x", "proxy", "preproxy", "socks4", "socks4a", "socks
 _THROUGH = re.compile(r"^(?:\w+://)?(?:[^@/]*@)?(?:[^:\[\]]*:[0-9]*:(?=[^:]))?")  # `host:port:` of --resolve and --connect-to
 _WGET_VALUES = frozenset({"O", "o", "a", "P", "t", "T", "U", "w", "Q", "e", "i", "l", "A", "R", "D", "I", "X", "B"})
 _JQ_WHOLE = re.compile(r"^\s*(?:\.|@\w+|tostring|tojson|\{.*\}|\.\s*\|\s*(?:@\w+|tostring|tojson))?\s*$", re.DOTALL)
-_MEANT = _KEEPS | _SHELLS | _INLINE | frozenset(  # the programs `Shell._program` knows, but for those a script names its own functions after
-    "7z 7za awk bsdtar cp curl cut dd dig ditto drill egrep env eval fd fgrep find gawk gh gpg grep host install jq ls mail mailx mapfile msmtp mutt mv nc ncat netcat nslookup openssl perl "
-    "ping printenv rar readarray rg rsync scp sed sendmail sftp socat source ssh tar telnet wget xargs yq zip .".split())
+_MEANT = _KEEPS | _SHELLS | _INLINE | frozenset(  # the programs `Shell._program` has a meaning for
+    ". 7z 7za ag awk bsdtar compgen cp curl cut dd dig ditto drill echo egrep env eval fd fgrep find gawk gh gpg grep host install jq ls mail mailx mapfile msmtp mutt mv nc ncat netcat nslookup openssl perl "
+    "ping print printenv printf rar read readarray rg rsync scp sed sendmail set sftp socat source ssh tar telnet wget xargs yq zip".split())
 _ASSIGNING = frozenset({"export", "declare", "typeset", "local", "readonly"})
 
 
@@ -564,7 +563,7 @@ class Shell(Reading):
         """What a program does with its arguments and its standard input, and what it prints."""
         words = [_words(arg) for arg in args]
         plain = [arg for arg, word in zip(args, words, strict=True) if not word.startswith("-")]
-        if self.state.facts is not None and (name not in self.functions or name in known_programs.NAMES):
+        if self.state.facts is not None and (name not in self.functions or self.state.facts.known(name)):
             self.state.facts.program(name, words, line, self.shown(line))
         if name in self.functions and name not in self.running and len(self.running) < 12 and self.state.calls < CALLS:
             printed = self._called(name, args, given)
@@ -1000,7 +999,8 @@ def _follow(state: State, source: textmap.Source, root: Any, flow_code: Any) -> 
         reading.block(root)
         _uncalled(reading)
         if state.facts is not None:
-            state.facts.functions.update(reading.functions)  # a function of one file is called from another
+            if not state.document:
+                state.facts.functions.update(reading.functions)  # a function of one file is called from another
     else:
         (flow_code.Python if source.lang == "python" else flow_code.JavaScript)(state, source.lines(), source.first_line).program(root)
 
