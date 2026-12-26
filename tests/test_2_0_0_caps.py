@@ -32,9 +32,17 @@ def test_a_worse_finding_takes_the_place_of_the_last_of_the_mildest():
     assert kept(found[:2] + found[3:4], 10, 2) == ([("A", "low", 1), ("A", "low", 2)], 1)
 
 
-def test_what_a_threshold_judges_decides_before_what_is_shown():
-    found = [finding("A", "medium", 1), finding("A", "low", 2, "high"), finding("A", "low", 3)]
-    assert kept(found, 10, 1) == ([("A", "low", 2)], 2)
+def test_of_those_shown_mildly_the_one_judged_worst_stays():
+    found = [finding("A", "medium", 1), finding("A", "low", 2, "high"), finding("A", "low", 3), finding("A", "medium", 4)]
+    assert kept(found, 10, 1) == ([("A", "low", 2)], 3)
+    assert kept(found, 10, 2) == ([("A", "medium", 1), ("A", "low", 2)], 2)
+
+
+def test_many_that_are_shown_mildly_do_not_push_out_one_that_is_shown_as_severe():
+    found = [finding("A", "low", number, "critical") for number in range(300)]
+    for at in (0, 150, 300):
+        lines, left_out = kept(found[:at] + [finding("A", "high", 999)] + found[at:], 500, 100)
+        assert ("A", "high", 999) in lines and len(lines) == 100 and left_out == 201 and ("A", "low", 0) in lines
 
 
 def test_under_the_cap_of_all_rules_too():

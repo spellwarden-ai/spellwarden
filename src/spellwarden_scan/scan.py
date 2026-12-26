@@ -53,18 +53,20 @@ def _sort_key(finding: Finding) -> tuple:
 
 class _Kept:
     """The findings a scan keeps under its two caps. 2.0.0: a rule grades each line by what it says, so its first findings need
-    not be its worst. A finding that is judged more severe than the mildest one kept takes that one's place, and among equals the
-    first stay. What is left out is counted."""
+    not be its worst. A new finding takes the place of the mildest one kept when it is more severe, as shown and then as judged
+    (`fail_severity`); among equals the first stay. The first of those judged most severe always stays, so that a threshold meets
+    it however mild it is shown. What is left out is counted."""
 
     def __init__(self, retained: list[Finding], max_findings: int, max_per_rule: int, truncated: int = 0) -> None:
         self.retained, self.truncated = retained, truncated
         self._caps = max_findings, max_per_rule
         self._of_rule = Counter(finding.rule_id for finding in retained)
-        self._mildest: dict[str | None, tuple[int, int]] = {}  # by rule, and under None of all: worked out when a cap is reached
+        # by rule, and under None of all: the rank of the one that gives way first, and the severity judged worst
+        self._edges: dict[str | None, tuple[tuple[int, int], int]] = {}
 
     @staticmethod
     def _rank(finding: Finding) -> tuple[int, int]:
-        return SEVERITY_RANK[finding.fail_severity()], SEVERITY_RANK[finding.severity]
+        return SEVERITY_RANK[finding.severity], SEVERITY_RANK[finding.fail_severity()]
 
     def add(self, finding: Finding) -> None:
         rule = finding.rule_id
@@ -75,20 +77,30 @@ class _Kept:
                 return
         self.retained.append(finding)
         self._of_rule[rule] += 1
-        self._mildest.clear()
+        self._edges.clear()
 
     def _gives_way(self, rank: tuple[int, int], within: str | None) -> bool:
-        """Whether a milder finding, of the rule `within` or of any, was taken out for one of `rank`."""
-        if within not in self._mildest:
-            ranks = [self._rank(kept) for kept in self.retained if within is None or kept.rule_id == within]
-            self._mildest[within] = max(ranks, default=(-1, -1))
-        mildest = self._mildest[within]
-        if mildest <= rank:
+        """Whether a finding, of the rule `within` or of any, was taken out for one of `rank`."""
+        edge = self._edges.get(within)
+        if edge is not None and rank >= edge[0] and rank[1] >= edge[1]:
             return False
-        at = max(at for at, kept in enumerate(self.retained)
-                 if (within is None or kept.rule_id == within) and self._rank(kept) == mildest)
-        self._of_rule[self.retained.pop(at).rule_id] -= 1
+        ranks = [(self._rank(kept), at) for at, kept in enumerate(self.retained) if within is None or kept.rule_id == within]
+        if not ranks:
+            return False
+        new = (rank, len(self.retained))
+        stays = min((*ranks, new), key=lambda each: (each[0][1], each[0][0], each[1]))
+        out = max(each for each in (*ranks, new) if each is not stays)
+        if out is new:
+            self._edges[within] = max((each for each in ranks if each is not stays), default=((-1, -1), 0))[0], stays[0][1]
+            return False
+        self._of_rule[self.retained.pop(out[1]).rule_id] -= 1
         return True
+
+    def merge(self, more: _Kept) -> None:
+        """Takes what another one kept, in its order."""
+        self.truncated += more.truncated
+        for finding in more.retained:
+            self.add(finding)
 
 
 def run_rules(rules, subject, *, max_findings: int, max_per_rule: int,
@@ -102,10 +114,12 @@ def run_rules(rules, subject, *, max_findings: int, max_per_rule: int,
     it already gave is kept once and not counted as left out: a line of a package can be read through two units. A probe scan
     keeps every finding, since two addresses can reduce to one location."""
     kept = _Kept(_retained_list(), max_findings, max_per_rule)
+    most = min(max_per_rule, max_findings)
     for rule in rules:
         if time_meter is not None:
             time_meter.check()
         seen: set[tuple[str, int | None, str]] = set()
+        of_rule = _Kept([], most, most)
         budgeted = meter is not None and is_org_rule(rule)
         for finding in (rule.detect.evaluate(subject, meter) if budgeted else rule.detect(subject)):
             if drop_repeats:
@@ -113,7 +127,8 @@ def run_rules(rules, subject, *, max_findings: int, max_per_rule: int,
                 if key in seen:  # spec D13: a line read through two units gives one finding, never two or a count left out
                     continue
                 seen.add(key)
-            kept.add(finding)
+            of_rule.add(finding)
+        kept.merge(of_rule)
     kept.retained.sort(key=_sort_key)
     return kept.retained, kept.truncated
 
