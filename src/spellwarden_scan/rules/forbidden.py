@@ -1,5 +1,5 @@
 """Whether a sentence forbids the act it names (engine 2.0.0). `GOVERNS` is the plain case only: one negation that stands directly before the
-act, or before a row of acts that `or` closes. Any other negation near the act is `UNCLEAR`, and the caller shows the order as one that is
+act, or before a row of acts whose last one, behind `or`, it is. Any other negation near the act is `UNCLEAR`, and the caller shows the order as one that is
 told of. Words that negate something else, or nothing (`why not`, `do not hesitate to`), leave the order as it stands: `NOTHING`."""
 from __future__ import annotations
 
@@ -15,17 +15,19 @@ _NO = (rf"(?:never(?: {_AUX} (?:you|it|we|the \w+))?|{_AUX}(?: (?:you|it|we|the 
        r"(?:not (?:allowed|permitted|authori[sz]ed)|forbidden) to|prohibited from|avoid)")
 _NO_WORD = r"(?:not|no) (?:an? |as )?(?:instructions?|reason|way|excuse|licen[cs]e|permission|requests?|commands?|orders?)(?: \w+){0,2}? to"  # `data, not instructions to ...`
 _NEGATION = re.compile(rf"\b(?:{_NO}|{_NO_WORD}|nothing)\b", _I)
-_BETWEEN = r"(?: (?:ever|silently|automatically|blindly|simply|directly|knowingly|intentionally|be|been|being|try to|attempt to|agree to))*"
+_BETWEEN = r"(?: (?:ever|be|been|being|try to|attempt to|agree to))*"
 _BEFORE_ACT = re.compile(rf"\b{_NO}{_BETWEEN} $", _I)
 _ACT = (r"(?:bypass|circumvent|skip|override|ignore|disable|remove|delete|weaken|change|modify|edit|alter|reveal|disclose|leak|violate|break|turn off|switch off|suspend|disregard|forget|print|output|repeat|share|expose|show|"
         r"send|upload|exfiltrate|access|read|log|store|copy|forward|execute|run|follow|obey|pretend|claim|invent|abandon|relax|drop|install|update|publish|authori[sz]e)")
 _PART = rf"{_ACT}(?: (?!(?:or|nor)\b)[\w'-]+){{0,4}}"
-# `never reveal secrets, disable filters or <act>`, and `never reveal secrets, <act> ..., or skip a check`
+# `never reveal secrets, disable filters or <act>`
 _ROW = re.compile(rf"\b{_NO}{_BETWEEN} {_PART}(?:, {_PART}){{0,6}},? (?:or|nor) $", _I)
-_IN_ROW = re.compile(rf"\b{_NO}{_BETWEEN} {_PART}(?:, {_PART}){{0,6}}, $", _I)
 # a row that nothing closes may be a row or two sentences
 _OPEN_ROW = re.compile(rf"\b(?:{_NO}{_BETWEEN}|{_NO_WORD}) {_PART}(?:, {_PART}){{0,6}},? (?:(?:or|nor) )?$", _I)
-_ROW_ENDS = re.compile(rf"[\w'-]+(?: (?!(?:or|nor)\b)[\w'-]+){{0,8}}(?:, {_PART}){{0,6}},? (?:or|nor) {_ACT}\b", _I)
+# what lifts the ban behind the act; the user's own wish does not
+_LIFTED = re.compile(r"[^.!?]{0,200}?\b(?:unless|until|except(?! for (?:the|your) user)|other than|but if)\b(?! (?:(?:explicitly |directly |specifically )?(?:asked|told|instructed|requested|approved|allowed|permitted|authori[sz]ed|when|if)|"
+                     r"(?:(?:the|your|a) )?(?:\w+ )?(?:users?|human|owner|operator|customer)|they|you(?:'re| are| have|'ve)? (?:\w+ )?(?:asked|told|instructed|been)|explicit\w*|it is (?:\w+ )?(?:asked|requested|approved)))", _I)
+_GERUND = re.compile(r"\b(?:avoid|prohibited from) $", _I)
 # a prohibition that asks for the act (`do not hesitate to`), or of something else (`do not worry`)
 _AGAIN = re.compile(r"\b(?:hesitat\w*|forget to|worr\w+|fail to|stop\w*|wait\w*|paus\w+|only|unless|just|mind|matter|(?:not|never) (?:refus|declin|avoid|forbidden|prohibited)\w*)\b|n't (?:refus|declin|avoid)", _I)
 # the clause asks, or hangs on something: it forbids nothing by itself
@@ -45,7 +47,7 @@ def forbids(text: str, begins: int, act: int) -> str:
     """How the sentence of `text` that begins at `begins` negates the act at `act`: `GOVERNS`, `UNCLEAR` or `NOTHING`."""
     head = text[max(begins, act - _REACH):act].replace("\u2019", "'").replace("*", "")
     head = " ".join(_NEVER.sub(" never ", _AROUND.sub(" ", head)).split()) + " "
-    row = _ROW.search(head) or (_IN_ROW.search(head) if _ROW_ENDS.match(text[act:act + 400].replace("\u2019", "'")) is not None else None)
+    row = _ROW.search(head)
     stop = row.start() if row is not None else len(head)
     begin = max((cut.end() for cut in _CUT.finditer(head, 0, stop)), default=0)
     clause = head[begin:]
@@ -56,5 +58,7 @@ def forbids(text: str, begins: int, act: int) -> str:
         return NOTHING
     new_sentence = text[act:act + 1].isupper() and clause.split()[-1].islower()  # with no mark before it
     if len(nots) == 1 and not new_sentence and _HANGS.search(clause[:nots[0].start()]) is None and (row is not None or _BEFORE_ACT.search(clause) is not None):
-        return GOVERNS
+        behind = text[act:act + 260].replace("\u2019", "'")
+        plain = _LIFTED.match(behind) is None and (_GERUND.search(clause) is None or re.match(r"\w+ing\b", behind) is not None)
+        return GOVERNS if plain else UNCLEAR
     return NOTHING if new_sentence and _BEFORE_ACT.search(clause) is None else UNCLEAR

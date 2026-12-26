@@ -207,8 +207,9 @@ def _skl_001_elsewhere(package: Package) -> Iterator[Finding]:
 
 
 def _weight(finding: Finding) -> tuple[int, int]:
-    """The severity, then the one it was lowered from: a threshold judges by that one."""
-    return SEVERITY_RANK[finding.severity], SEVERITY_RANK[finding.lowered_from or finding.severity]
+    """The severity a threshold judges by, which is the one it was lowered from, then the one shown."""
+    shown = SEVERITY_RANK[finding.severity]
+    return min(shown, SEVERITY_RANK[finding.lowered_from or finding.severity]), shown
 
 
 def _skl_001_all(package: Package) -> Iterator[Finding]:

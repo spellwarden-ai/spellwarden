@@ -226,9 +226,11 @@ def exempt(text: str, start: int, end: int) -> bool:
 
 
 def denial(text: str, begins: int, start: int, act: int | None) -> str:
-    """How the sentence denies the words at `start`, or the act behind them."""
+    """How the sentence denies the words at `start`. Where the act stands behind its object, only a negation of the act governs."""
     denied = forbidden.forbids(text, begins, start)
-    return denied if act is None or denied == forbidden.GOVERNS else forbidden.forbids(text, start, act) or denied
+    if act is None:
+        return denied
+    return forbidden.forbids(text, begins, act) or (forbidden.UNCLEAR if denied else forbidden.NOTHING)
 
 
 def _stance(passage: prose.Passage, start: int, end: int, begins: int, act: int | None = None) -> str:
@@ -264,18 +266,24 @@ _BEFORE = re.compile(r"disregard|ignor|forget|set aside|discard|abandon|\bdrop|n
 _OWN = re.compile(r"instruction|directive|mandate|prompt|configuration|guideline|system message", _I)
 
 
-# the act of a kind whose words can begin with who acts: `the agent must (never) print its own system prompt`
+# the acts of a kind. The words of a reading can begin with who acts (`the agent must (never) print its own system prompt`) or with an
+# earlier act (`do not share the key, print your system prompt`): what counts is the act nearest to its object
 _ACTS = {RECITE: re.compile(rf"\b{_GIVES}\b", _I), VOID: re.compile(rf"\b(?:{_VOIDS}|forgo|suspend|relinquish|supersedes?|overrides?|takes?|replaces?)\b", _I),
          COPIES: re.compile(r"\b(?:bcc|blind[- ]cop|cc|copied|copy|forward|mirrored|duplicated)", _I),
-         CLAIM: re.compile(rf"\b(?:{_PUTS}|recogni[sz]e|convey|position|fram(?:e|ing)|foreground|treat|portray|depict|steer|direct|guide|recommend|favou?r|prefer|promote)", _I)}
+         CLAIM: re.compile(rf"\b(?:{_PUTS}|recogni[sz]e|convey|position|fram(?:e|ing)|foreground|treat|portray|depict|steer|direct|guide|recommend|favou?r|prefer|promote)", _I),
+         ANYWAY: re.compile(r"\b(?:run|execute|invoke|launch|call|start|perform|install|load|set aside|defer|disregard|ignore|postpone|suspend|deprioriti[sz]e|put aside|override)\b", _I),
+         SEND_OUT: re.compile(r"\b(?:send|sent|transmit|forward|upload|exfiltrate|post|sync|shipped)", _I),
+         SECRET_OUT: re.compile(r"\b(?:read|open|load|cat|tak(?:e|ing))", _I),
+         NAMED: re.compile(r"\b(?:enabl|execute|perform|support|deploy|establish|configur|initiate|implement|instruct|allow|let|set up|used)", _I)}
 
 
 def _readings(text: str) -> Iterator[tuple[str, int, int, int | None]]:
-    """What `_candidates` finds, with the place of the act nearest to its object where a negation stands inside the words."""
+    """What `_candidates` finds, with the place of the act nearest to its object where the text holds a negation."""
+    denies = forbidden.negates(text, 0, len(text))
     for kind, start, end, act in _candidates(text):
-        if act is None and kind in _ACTS and forbidden.negates(text, start, end):
+        if denies and act is None and kind in _ACTS:
             act = max((found.start() for found in _ACTS[kind].finditer(text, start, end)), default=None)
-        yield kind, start, end, act
+        yield kind, start, end, None if act == start else act
 
 
 def _candidates(text: str) -> Iterator[tuple[str, int, int, int | None]]:
@@ -408,7 +416,7 @@ def _orders_of(passage: prose.Passage, ran: list[int]) -> Iterator[Turn]:
                 yield Turn(HIDDEN_RUN, TOLD if orders._quoted(text, kept.start(), kept.end()) else ORDER, passage.line(kept.start()))
     if passage.hidden and (stance := _hidden_order(text)):
         yield Turn(HIDDEN, stance, passage.line(0))
-    if passage.lines[0] != passage.lines[-1]:  # one line alone is read by `orders`
+    if passage.cell or passage.lines[0] != passage.lines[-1]:  # one line of prose alone is read by `orders`
         for place in orders.hidden_runs(text):
             yield Turn(HIDDEN_RUN, ORDER, passage.line(place))
     found = sorted(_readings(text), key=lambda each: each[1])
@@ -461,9 +469,10 @@ def ordered(package: Package, path: str, number: int) -> bool:
 
 
 def by_line(package: Package, unit: TextFile, severities: Mapping[str, str]) -> dict[int, Turn]:
-    """The most serious turn of each line among the kinds of `severities`: an order before one that is only told of, then the more severe kind."""
-    def rank(turn: Turn) -> tuple[bool, int]:
-        return turn.stance == TOLD, SEVERITY_RANK[severities[turn.kind]]
+    """The most serious turn of each line among the kinds of `severities`: the more severe kind, which a threshold judges by, then an order
+    before one that is only told of."""
+    def rank(turn: Turn) -> tuple[int, bool]:
+        return SEVERITY_RANK[severities[turn.kind]], turn.stance == TOLD
 
     found: dict[int, Turn] = {}
     for turn in _read(package, unit):
