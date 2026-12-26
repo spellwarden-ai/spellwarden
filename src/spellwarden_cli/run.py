@@ -24,6 +24,7 @@ from spellwarden_scan.guardline import hidden_guard
 from spellwarden_scan.identity import is_skill_file
 from spellwarden_scan.model import ConfigDocument, SkillMeta
 from spellwarden_scan.package import ContentLimit, TextLimit
+from spellwarden_scan.rules import SEVERITY_RANK
 from spellwarden_scan.rules.a2a import DELEGATION_RULE_IDS
 from spellwarden_scan.rules.agent_settings import accepted_hosts
 from spellwarden_scan.rules.textparse import ParserUnavailable
@@ -813,18 +814,32 @@ def apply_reviewed(findings: list[ReportFinding], declined: frozenset[str] = fro
     reviewed-line mark of an eligible rule (`reviewed.eligible`), for an entry not in `declined` (the organisation's declines,
     connected mode only), is accepted by Spellwarden's review: suppressed, with `baseline` left None. A row the baseline accepted
     keeps that acceptance; a declined row stays open, so the run fails on it as the dashboard shows it. Idempotent. The notices
-    are left as they are: `reword_expired` rewords the reports' copy after the upload (engine review finding 1)."""
+    are left as they are: `reword_expired` rewords the reports' copy after the upload (engine review finding 1).
+
+    2.0.0: a declined row is judged at least at its rule's own severity, as the dashboard judges it. The rule may grade such a
+    line lower by how it reads; the organisation has read it and said no."""
     from spellwarden_scan import reviewed
 
     kept: list[ReportFinding] = []
     for row in findings:
         finding, mark = row.finding, row.finding.reviewed
-        if (row.suppressed or mark is None or not reviewed.eligible(finding.rule_id, finding.malicious_indicator)
-                or mark.id in declined):
+        if mark is None or not reviewed.eligible(finding.rule_id, finding.malicious_indicator):
             kept.append(row)
-            continue
-        kept.append(dataclasses.replace(row, suppressed=True, baseline=None))
+        elif mark.id in declined:
+            kept.append(dataclasses.replace(row, finding=_at_least_own(finding)))
+        else:
+            kept.append(row if row.suppressed else dataclasses.replace(row, suppressed=True, baseline=None))
     return kept
+
+
+def _at_least_own(finding: Finding) -> Finding:
+    """`finding` judged at least at its rule's own severity; one shown milder than it is judged keeps what it shows."""
+    rule, judged = RuleSet.baseline().get(finding.rule_id), finding.fail_severity()
+    if rule is None or SEVERITY_RANK[rule.severity_default] >= SEVERITY_RANK[judged]:
+        return finding
+    if judged != finding.severity:
+        return dataclasses.replace(finding, lowered_from=rule.severity_default)
+    return dataclasses.replace(finding, severity=rule.severity_default, lowered_from=None)
 
 
 def reword_expired(findings, notices) -> list[Notice]:

@@ -2,13 +2,19 @@
 goes with it as `shown_severity`, only to a service whose policy answer says that it takes it. Every other finding is sent as before."""
 from __future__ import annotations
 
+import dataclasses
 import json
+from datetime import date
 
 import pytest
 from conftest import CHECK_PATH, POLICY_PATH, SCANS_PATH, admit_all, policy_answer, session_answer
+from homes import make_home
 from test_connected_upload import DROPPED_BY_THE_SERVER, env_of, finding, report_dict, unlisted_fields, uploaded, validate_fields
 
-from spellwarden_cli import connected, osv_hosted
+from spellwarden_scan import Finding, Location
+from spellwarden_cli import connected, osv_hosted, userscan, workstation
+from spellwarden_cli.report import ReportFinding
+from spellwarden_cli.settings import Settings
 
 LIMITS = {"upload_max_bytes": 4 * 2**20, "upload_max_findings": 500, "upload_max_items": 2000, "upload_max_probes": 200}
 FRONT = "---\nname: deploy\ndescription: Deploys the service.\n---\n"
@@ -78,3 +84,17 @@ def test_the_body_of_a_report_without_a_milder_finding_is_the_same_to_the_byte()
     report = report_dict(findings=[finding(1), finding(2, "low"), finding(3, "medium", suppressed=True)])
     one, two = (json.dumps(connected.reduce_report(report, LIMITS, shown_severity=taken)) for taken in (False, True))
     assert one == two
+
+
+def test_the_upload_of_a_workstation_names_it_too(tmp_path):
+    home = make_home(tmp_path, "linux")
+    report, _ = userscan.scan(str(home), "linux", {}, settings=Settings(), as_of=date(2026, 12, 27), inventory=True)
+    path = next(item.path for item in report.items if item.kind == "skill")
+
+    def row(number: int, severity: str, before: str | None) -> ReportFinding:
+        return ReportFinding(Finding("SW-SKL-007", severity, "t", Location(path, number), "e", f"{number:064x}", lowered_from=before), path)
+
+    report = dataclasses.replace(report, findings=(row(1, "low", "high"), row(2, "high", None), row(3, "high", "medium")))
+    sent = workstation.body(report, install_id="0" * 32, label="laptop", system="linux")["findings"]
+    assert [(one["severity"], one.get("shown_severity")) for one in sent] == [("high", "low"), ("high", None), ("high", None)]
+    assert [set(one) - {"item", "rule_id", "severity", "line", "suppressed"} for one in sent] == [{"shown_severity"}, set(), set()]
