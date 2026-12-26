@@ -1217,7 +1217,7 @@ def started(step: Step, given: str = "") -> Iterator[Step]:
         for word in words:
             if own is None:
                 own = [] if word in ("-exec", "-execdir", "-ok", "-okdir") else None
-            elif word in (";", "\\;", "+"):
+            elif word in (";", "\\;") or word == "+" and own[-1:] == ["{}"]:
                 starts.append(own)
                 own = None
             else:

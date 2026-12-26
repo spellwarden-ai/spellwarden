@@ -178,12 +178,17 @@ def _powershell(words: list[str]) -> Call:
     return call
 
 
-def call_of(step: at.Step) -> Call | None:
-    """What a command sends and where to; None for a command that talks to nobody."""
+_AUTHORITY = re.compile(r"(?:(?:https?|ftp|tcp|udp|gopher|telnet|dict):/{1,3})?(?:[^\s/@?#]*@)?(\[[^\]\s]*\]|\$\{[^}\s]*\}|[^\s/:?#]*)", re.IGNORECASE)
+
+
+def host_of(address: str) -> str:
+    """The host of an address as a command takes it, with or without `http://`."""
+    found = _AUTHORITY.match(address.strip("\"' "))
+    return found[1].lower().strip("[]").rstrip(".") if found is not None else ""
+
+
+def _call(step: at.Step, words: list[str]) -> Call | None:
     name = step.name
-    if name not in SENDERS:
-        return None
-    words = _rejoined(step.words)
     if name in SOCKET or name in NAMES:
         own, skip = [], False
         for word in words:
@@ -206,3 +211,20 @@ def call_of(step: at.Step) -> Call | None:
     else:
         call = _powershell(words)
     return call if call.addresses or call.outputs else None
+
+
+def call_of(step: at.Step) -> Call | None:
+    """What a command sends, where to and which files it writes; None for a command that talks to nobody and writes nothing. The words
+    are read with their substitutions joined and as they stand: a bracket inside a quotation joins what does not belong together."""
+    if step.name not in SENDERS:
+        return None
+    joined = _rejoined(step.words)
+    first = _call(step, joined)
+    if joined == step.words:
+        return first
+    second = _call(step, step.words)
+    if first is None or second is None:
+        return first or second
+    more = [one for one in second.addresses if at.address(host_of(one)) == at.REAL]
+    return Call(*([*dict.fromkeys((*one, *other))] for one, other in ((first.addresses, more), (first.data, second.data), (first.files, second.files), (first.outputs, second.outputs))),
+                posts=first.posts or second.posts)

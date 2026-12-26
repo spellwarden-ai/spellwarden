@@ -519,15 +519,18 @@ def _of_line(line: str, shell: bool) -> Iterator[tuple[int, str, str]]:
     if re.match(r"[ \t]*(?:permit[ \t].*\bnopass\b|Defaults\b.*!authenticate)", line) is not None:
         yield 0, "sudo rule", _rights(line)
     for start, piece in _pieces(line):
-        for place, what, grade in _of_piece(piece, shell):
-            if not _within(quoted, start + place):
-                yield start + place, what, "medium" if start and grade == "high" and what != "sudo rule" else grade
+        for place, what, grade in _of_piece(piece, start, quoted, shell):
+            yield start + place, what, "medium" if start and grade == "high" else grade
 
 
-def _of_piece(line: str, shell: bool) -> Iterator[tuple[int, str, str]]:
-    for found in _CODE.finditer(line):
+def _of_piece(line: str, start: int, exempt: Sequence[tuple[int, int]], shell: bool) -> Iterator[tuple[int, str, str]]:
+    """The same of one piece, which begins at `start`, outside the parts that are only looked for."""
+    def held(pattern: re.Pattern[str], text: str) -> Iterator[re.Match[str]]:
+        return (found for found in pattern.finditer(text) if not _within(exempt, start + found.start()))
+
+    for found in held(_CODE, line):
         yield found.start(), "set-user-id", "high"
-    for found in _COPIED_MODE.finditer(line):  # `COPY --chmod=4755`, `rsync --chmod=u+s`
+    for found in held(_COPIED_MODE, line):  # `COPY --chmod=4755`, `rsync --chmod=u+s`
         if any(mode(part.lstrip("DF")) == "user" for part in found[1].split(",")):
             yield found.start(), "set-user-id", "high"
     if _NAMED_AT_ALL.search(line) is None:
@@ -535,7 +538,7 @@ def _of_piece(line: str, shell: bool) -> Iterator[tuple[int, str, str]]:
     # the line as it stands, and two forms as long as it is in which a list of arguments reads as the command it is: the worst counts
     bare = _MARKS.sub(" ", line)
     for text in dict.fromkeys((line, bare, bare.replace(",", " "))):
-        for count, found in enumerate(_NAMED.finditer(text)):
+        for count, found in enumerate(held(_NAMED, text)):
             if count == _MANY:  # a line nobody can read
                 yield found.start(), "unread", "medium"
                 break

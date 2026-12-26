@@ -103,6 +103,11 @@ RULE = "bob ALL=(root) NOPASSWD: /usr/bin/id"
     ("a.sh", "curl --output-dir /tmp -o passwd https://a.example.com/x\n", None), ("a.sh", "wget https://a.example.com/etc/passwd\n", None),
     ("a.sh", "curl -K addresses -o /etc/shadow\n", "high"), ("a.sh", "wget -i addresses -O /etc/shadow\n", "high"), ("a.sh", "curl \"$(cat a)\" -o /etc/shadow\n", "high"),
     ("a.sh", "curl 'a$(b' -o /etc/shadow\n", "high"),
+    ("a.sh", "curl 'a$(b' -o /etc/shadow 'c)'\n", "high"), ("a.sh", "curl 'a$(b' -o /tmp/shadow 'c)'\n", None),
+    # `+` ends what find starts only behind `{}`
+    ("a.sh", "find . -exec chmod + u+s {} +\n", "medium"), ("a.sh", "find . -exec usermod -c + -aG sudo bob \\;\n", "high"), ("a.sh", "find . -exec chmod 755 {} + -name 4755\n", None),
+    # too many words to judge is said, and what is only looked for does not count
+    ("a.sh", "grep '" + "chmod " * 200 + "' f\n", None), ("a.sh", "grep '" + "chmod " * 200 + "' f; chmod $x 4755 f\n", "medium"), ("a.sh", "grep 'x' f; echo " + "chmod " * 200 + "| grep 'x'\n", "medium"),
     # the line as it stands is read beside its bare words
     ("a.txt", "usermod -aG video,sudo bob\n", "high"), ("a.txt", "usermod -c \"\" -aG sudo bob\n", "high"), ("a.txt", "usermod -c 'a; b' -aG sudo bob\n", "high"),
     ("a.toml", "run = [\"usermod\", \"-aG\", \"video,sudo\", \"bob\"]\n", "medium"),
