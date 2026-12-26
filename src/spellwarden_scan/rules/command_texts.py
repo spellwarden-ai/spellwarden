@@ -18,18 +18,25 @@ from dataclasses import dataclass
 from itertools import chain, islice
 from typing import Any
 
-from spellwarden_scan.package import Package
+from spellwarden_scan.package import Package, SecondView
 from spellwarden_scan.rules import attack_text, program_values, textmap, textparse
 from spellwarden_scan.rules.value_ledger import Pool, pool
 
+_QUOTED = re.compile(r"[\s&;|<>()'\"`#]")  # a word a shell would not take as one
 NESTED = 3  # programs inside programs
 MOST = 2000  # commands of one text
+GIVEN = 300_000  # characters of the commands of one package that other rules read, about what a long script has
 NEAR = 2000  # characters behind the start of a command in which its program is looked for
 _LANGUAGES = {"py": "python", "python3": "python", "js": "javascript", "mjs": "javascript", "cjs": "javascript", "jsx": "javascript", "node": "javascript", "ts": "typescript",
               "sh": "bash", "shell": "bash", "zsh": "bash", "console": "bash"}
 _CAN_RUN = re.compile(r"subprocess|\bos\b|popen|\bpty\b|child_process|exec|eval|spawn|system|__import__|import_module|getattr|builtins|__dict__|sys\s*\.\s*modules|globals|globalThis|constructor|"
-                      r"\bFunction\b|\bvm\b|commands|shelljs|require\s*\(\s*+(?![\"'`][^\"'`]*[\"'`]\s*\))|\bimport\s*\(|rmtree|rimraf|rmSync|\bfs\b|/dev/", re.IGNORECASE)
+                      r"\bFunction(?:Type)?\b|\b(?:global|window|self)\s*\[|\bvm\b|commands|shelljs|require\s*\(\s*+(?![\"'`][^\"'`]*[\"'`]\s*\))|\bimport\s*\(|rmtree|rimraf|rmSync|\bfs\b|/dev/", re.IGNORECASE)
 _INLINE = re.compile(r"\b(?:python[\d.]*|node|nodejs|bun)\b", re.IGNORECASE)
+
+
+def _can_run(text: str) -> bool:
+    """Whether a program can start something. A name can be written with a backslash (`\\x65xec`), so a text that has one is read."""
+    return _CAN_RUN.search(text) is not None or "\\" in text
 
 
 @dataclass(frozen=True)
@@ -54,7 +61,7 @@ class Read:
 
 def read(source: textmap.Source, line: int = 0, shared: Pool | None = None) -> Read:
     """The calls of one Python or JavaScript text that start a process or run code."""
-    if _CAN_RUN.search(source.text) is None and "\\" not in source.text or source.root is None:
+    if not _can_run(source.text) or source.root is None:
         return Read(source, (), 0, line)
     try:
         program = program_values.Program(source, shared)
@@ -78,7 +85,7 @@ def inside(held: Read, shared: Pool, depth: int = 0) -> Iterator[Read]:
             continue
         for line, text in run.texts:
             text = program_values.shown(text)
-            if text not in seen and _CAN_RUN.search(text) is not None:
+            if text not in seen and _can_run(text):
                 seen.add(text)
                 if depth >= NESTED:
                     yield Read(held.source, (), line, held.line or line)
@@ -124,7 +131,7 @@ def _of_shell(source: textmap.Source, past: list[int]) -> Iterator[Command]:
     if ended:
         past.append(source.first_line)
     for step in held:
-        yield Command(step.line, " ".join([step.name, *(textmap.quote(word) if re.search(r"\s", word) else word for word in step.words)]))
+        yield Command(step.line, " ".join([step.name, *(textmap.quote(word) if _QUOTED.search(word) else word for word in step.words)]))
 
 
 def _inline(source: textmap.Source, shared: Pool, line: int = 0) -> Iterator[Read]:
@@ -199,6 +206,13 @@ def not_followed(package: Package) -> list[tuple[str, int]]:
     return package.shared["command_texts_past"]
 
 
+def stopped(package: Package, path: str, line: int) -> None:
+    """Records a place where a reader of these commands left something out."""
+    held = package.shared["command_texts_past"]
+    if (path, line) not in held:
+        held.append((path, line))
+
+
 def programs(package: Package) -> list[Read]:
     """Every Python and JavaScript program of a package, those inside others included, read once."""
     held = package.shared.get("command_programs")
@@ -214,15 +228,52 @@ def programs(package: Package) -> list[Read]:
     return held
 
 
+def given(package: Package) -> list[tuple[Read, Command]]:
+    """The commands of the programs of a package that other rules read, each with its program, and the texts its shell scripts decode and
+    run (`decoded_shell`). One that has no room is left out, and
+    its place is said (`not_followed`)."""
+    held = package.shared.get("commands_given")
+    if held is None:
+        held, left, seen = [], GIVEN, set()
+        out: dict[tuple[str, int], None] = {}
+        for each in programs(package):
+            for command in commands(each):
+                key = (each.source.path, command.line, command.text)
+                if key in seen:
+                    continue
+                seen.add(key)
+                if len(command.text) > left:
+                    out[each.source.path, command.line] = None
+                    continue
+                left -= len(command.text)
+                held.append((each, command))
+        if getattr(package, "origin", None) is None or isinstance(package, SecondView):  # a view of decoded texts holds them itself
+            from spellwarden_scan.rules import decoded_shell  # here: it reads commands with this module
+
+            package.shared["decoded_shell"], more = decoded_shell.of(package, held)
+            out.update(dict.fromkeys(more))
+            for made in package.shared["decoded_shell"]:
+                key = (made.source.path, made.line, made.text or "")
+                if made.text and key not in seen and not decoded_shell.in_view(package, made):
+                    seen.add(key)
+                    if len(made.text) > left:
+                        out[key[:2]] = None
+                        continue
+                    left -= len(made.text)
+                    held.append((Read(made.source, (), 0), Command(made.line, made.text)))
+        package.shared.update(commands_given=held, commands_left_out=list(out))
+    return held
+
+
 def of_package(package: Package) -> list[tuple[str, int, str]]:
     """`(path, line, command)` for every command the programs of a package start."""
     held = package.shared.get("command_texts")
     if held is None:
         found: dict[tuple[str, int, str], None] = {}
         past = [(each.source.path, each.line or each.past) for each in programs(package) if each.past]
-        for each in programs(package):
-            for command in commands(each):
-                found[each.source.path, command.line, command.text] = None
+        for each, command in given(package):
+            found[each.source.path, command.line, command.text] = None
+        past.extend(package.shared["commands_left_out"])
         for source in textmap.sources(package):
             if source.lang == "bash" and "$" in source.text:
                 ended: list[int] = []

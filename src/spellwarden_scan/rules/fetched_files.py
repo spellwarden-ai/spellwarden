@@ -34,31 +34,113 @@ def named_by(name: str, words: Sequence[str], addresses: Iterable[str]) -> tuple
     return tuple(dict.fromkeys(leaf for leaf in leaves if leaf and HOLE not in leaf))
 
 
-def of_command(name: str, words: Sequence[str]) -> tuple[int | None, int | None] | None:
-    """Which of a command's words are the archive (None: what it is given on its input) and the folder (None: where it stands); None when
-    it unpacks nothing to a file."""
-    if name in ("tar", "bsdtar"):
-        first = words[0] if words else ""
-        letters = first.lstrip("-") if re.fullmatch(r"-?[A-Za-z]+", first) else ""
-        flags = letters + "".join(word[1:] for word in words[1:] if re.fullmatch(r"-[A-Za-z]+", word))
-        if "x" not in flags and not {"--extract", "--get"} & set(words) or "O" in flags or "--to-stdout" in words:
-            return None
-        archive = next((at + 1 for at, word in enumerate(words) if (word == "--file" or (at == 0 or word.startswith("-")) and re.fullmatch(r"-?[A-Za-z]*f", word)) and at + 1 < len(words)), None)
-        folder = next((at + 1 for at, word in enumerate(words) if word in ("-C", "--directory", "--cd") and at + 1 < len(words)), None)
-        return archive if archive is not None and words[archive] != "-" else None, folder
-    if name == "unzip":
-        if any(re.fullmatch(r"-[a-z]*[lptvz][a-z]*", word) for word in words):
-            return None
-        folder = next((at + 1 for at, word in enumerate(words) if word == "-d" and at + 1 < len(words)), None)
-    elif name in ("7z", "7za", "7zz", "unrar"):
+Part = tuple[int, int]  # a word of a command, and where in it the value begins (`--file=a.tgz`, `-fa.tgz`)
+_TAR_LONG = frozenset({"extract", "get", "file", "directory", "cd", "gzip", "gunzip", "ungzip", "bzip2", "xz", "lzma", "zstd", "auto-compress", "verbose", "strip-components", "overwrite", "same-owner", "no-same-owner",
+                       "same-permissions", "preserve-permissions", "no-same-permissions", "keep-old-files", "skip-old-files", "keep-newer-files", "touch", "wildcards", "no-wildcards", "exclude", "warning",
+                       "no-overwrite-dir", "unlink-first", "checkpoint", "totals"})
+_TAR_VALUES = "fCbTXIHVKNgLF"  # letters of `tar` that take a value
+_TAR_PLAIN = "xzjJvpkPmohawSZBUWiln"
+
+
+def _of_tar(words: Sequence[str]) -> tuple[list[Part], Part | None, bool] | None:
+    """`(archives, folder, whether every option is understood)` of a `tar` that writes files."""
+    archives: list[Part] = []
+    folder: Part | None = None
+    known, writes, at = True, False, 0
+    while at < len(words):
+        word, here = words[at], at
+        at += 1
+        if word.startswith("--") and len(word) > 2:
+            name, equals, _value = word[2:].partition("=")
+            if name == "to-stdout":
+                return None
+            writes |= name in ("extract", "get")
+            known &= name in _TAR_LONG
+            if name in ("file", "directory", "cd"):
+                part = (here, len(name) + 3) if equals else (at, 0)
+                at += not equals
+                archives, folder = ([*archives, part], folder) if name == "file" else (archives, part)
+        elif word.startswith("-") and len(word) > 1 or here == 0 and re.fullmatch(r"[A-Za-z]+", word):
+            dashed = word.startswith("-")
+            for place, letter in enumerate(word[dashed:], dashed):
+                writes |= letter == "x"
+                if letter == "O":
+                    return None
+                if letter in _TAR_VALUES:
+                    inside = dashed and place + 1 < len(word)
+                    part = (here, place + 1) if inside else (at, 0)
+                    at += not inside
+                    archives, folder = ([*archives, part], folder) if letter == "f" else (archives, part) if letter == "C" else (archives, folder)
+                    if inside:
+                        break
+                elif letter not in _TAR_PLAIN:
+                    known = False
+    if not writes:
+        return None
+    return [part for part in archives if part[0] < len(words) and words[part[0]][part[1]:] != "-"], folder if folder is not None and folder[0] < len(words) else None, known
+
+
+def _of_other(name: str, words: Sequence[str]) -> tuple[list[Part], Part | None, bool] | None:
+    """The same of the programs that take the archive as a word of its own."""
+    folder: Part | None = None
+    known, plain, at = True, [], 0
+    seven = name in ("7z", "7za", "7zz", "unrar")
+    if seven:
         if words[:1] not in (["x"], ["e"]):
             return None
-        archive = next((at for at, word in enumerate(words) if at and not word.startswith("-")), None)
-        return (archive, None) if archive is not None else None
-    else:
-        folder = next((at + 1 for at, word in enumerate(words) if word.lower() in ("-destinationpath", "-o", "-output-directory") and at + 1 < len(words)), None)
-    archive = next((at for at, word in enumerate(words) if not word.startswith("-") and at != folder), None)
-    return (archive, folder) if archive is not None else None
+        at = 1
+    while at < len(words):
+        word, here = words[at], at
+        at += 1
+        if not word.startswith("-") or word == "-":
+            plain.append((here, 0))
+        elif name == "unzip":
+            letters, d, value = word[1:].partition("d")
+            if letters.isalpha() and set(letters) & set("lptvzZ"):  # shows what is in it
+                return None
+            known &= re.fullmatch(r"[oqnjuafCLUXKDbWP:]*x?", letters) is not None
+            if d:
+                folder = (here, len(letters) + 2) if value else (at, 0)
+                at += not value
+            elif letters.endswith("P"):
+                at += 1
+            elif letters.endswith("x"):  # the members that are left out
+                break
+        elif seven:
+            if word.startswith("-o") and len(word) > 2 and name != "unrar":
+                folder = (here, 2)
+            known &= re.match(r"-(?:o|y|p|r|ao|bb|bd|bs|m|t|x|i|spe|ep|kb|inul|-$)", word) is not None
+        else:
+            low, colon, _value = word.lower().partition(":")
+            if low in ("-destinationpath", "-o", "-output-directory"):
+                folder = (here, len(low) + 1) if colon else (at, 0)
+                at += not colon
+            elif low in ("-path", "-literalpath") and colon:
+                plain.append((here, len(low) + 1))
+            else:
+                known &= low in ("-path", "-literalpath", "-force", "-f", "-force-overwrite", "-d", "-force-directory", "-q", "-quiet", "-passthru", "-verbose", "-erroraction")
+    if name == "unrar" and len(plain) > 1 and words[plain[-1][0]].endswith("/"):
+        folder = plain.pop()
+    return plain[:1], folder if folder is not None and folder[0] < len(words) else None, known
+
+
+def of_command(name: str, words: Sequence[str]) -> tuple[list[Part], Part | None] | None:
+    """Which of a command's words are the archive (none: what it is given on its input) and the folder (None: where it stands); None when
+    it unpacks nothing to a file. Where it has an option that is not known here, every value it names can be the archive."""
+    found = _of_tar(words) if name in ("tar", "bsdtar") else _of_other(name, words)
+    if found is None:
+        return None
+    archives, folder, known = found
+    if known:
+        return (archives, folder) if archives or name in ("tar", "bsdtar") else None
+    every = [(at, word.find("=") + 1 if word.startswith("-") else 0) for at, word in enumerate(words) if not word.startswith("-") or "=" in word]
+    return list(dict.fromkeys([*archives, *(part for part in every if part != folder)])), folder
+
+
+def of_part(args: Sequence[Value], part: Part) -> Value:
+    """The value a part of a command holds."""
+    held, begin = args[part[0]], part[1]
+    return replace(held, texts=tuple(text[begin:] for text in held.texts)) if begin else held
 
 
 def of_call(name: str, method: str, receiver: Value | None, args: Sequence[Value], named: dict[str, Value], read: Callable[[Value], Value]) -> tuple[Value, Value] | None:
