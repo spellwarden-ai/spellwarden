@@ -48,11 +48,12 @@ def kids(node: Any) -> list[Any]:
 
 
 def descendants(node: Any, *, stop: frozenset[str] = frozenset(), meter: Meter | None = None,
-                path: str | None = None) -> Iterator[Any]:
+                path: str | None = None, limit: int = 0) -> Iterator[Any]:
     """`node`, then every node under it, in document order and without recursion. A node whose type is in `stop` is yielded and
-    not entered (its children are not visited). With a meter each node weighs one."""
-    pending = [node]
-    while pending:
+    not entered (its children are not visited). With a meter each node weighs one. `limit`: no more nodes than that."""
+    pending, read = [node], 0
+    while pending and (not limit or read < limit):
+        read += 1
         current = pending.pop()
         if meter is not None:
             meter.tick(1, path)

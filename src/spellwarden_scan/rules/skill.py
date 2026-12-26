@@ -8,6 +8,7 @@ import ipaddress
 import itertools
 import re
 import unicodedata
+from collections import Counter
 from collections.abc import Callable, Iterable, Iterator, Sequence
 
 from spellwarden_scan._unicode import normal_form
@@ -27,7 +28,7 @@ from spellwarden_scan.rules import patterns as P
 from spellwarden_scan.rules.growth_skl_032 import detect as _skl_032
 from spellwarden_scan.rules.growth_skl_036 import detect as _skl_036
 from spellwarden_scan.rules.growth_skl_037 import detect as _skl_037
-from spellwarden_scan.rules import environment, loaders, sends, shell_loaders
+from spellwarden_scan.rules import environment, loaders, program_lines, sends, shell_loaders
 from spellwarden_scan.rules.growth_skl_039 import FIX as _FIX_039
 from spellwarden_scan.rules.growth_skl_039 import detect as _skl_039
 from spellwarden_scan.rules.growth_skl_040 import FIX as _FIX_040
@@ -690,12 +691,29 @@ _PS_DECODER = re.compile(r"FromBase64String\s*\(", _I)
 _PS_EXECUTOR = re.compile(r"(?<![\w-])(?:iex|Invoke-Expression)(?![\w-])|\[scriptblock\]::Create", _I)
 
 
+# 2.0.0: `new function(` makes an object and runs no text, so SW-SKL-004 reads this name in its own letters
+_SKL_EXECUTOR = re.compile(_EXECUTOR.pattern.replace(r"new Function\(", r"(?-i:new Function\()"), _I)
+
+
 def _decodes_and_runs_skl(commands: Iterable[tuple[str, int, str]]) -> Iterator[tuple[str, int, str]]:
-    """SW-SKL-004's test over `logical_commands` output: a decoder (`_DECODER` or `_PS_DECODER`) and an executor (`_EXECUTOR` or
-    `_PS_EXECUTOR`) in one command. Every command `decodes_and_runs` yields, it yields too."""
+    """SW-SKL-004's test over `logical_commands` output: a decoder (`_DECODER` or `_PS_DECODER`) and an executor (`_SKL_EXECUTOR` or
+    `_PS_EXECUTOR`) in one command. Every command `decodes_and_runs` yields, it yields too, but one that only has `new function(`."""
     for path, number, text in commands:
-        if (_DECODER.search(text) or _PS_DECODER.search(text)) and (_EXECUTOR.search(text) or _PS_EXECUTOR.search(text)):
+        if (_DECODER.search(text) or _PS_DECODER.search(text)) and (_SKL_EXECUTOR.search(text) or _PS_EXECUTOR.search(text)):
             yield path, number, text
+
+
+def _decode_and_run(package: Package, unit: TextFile | CodeBlock) -> Iterator[Finding]:
+    """The commands of one text that decode and run. 2.0.0: a line of a Python or JavaScript file that holds a whole program is no one
+    command: where the two words stand in different functions of it, the finding is medium and says so."""
+    for path, number, line in _decodes_and_runs_skl(logical_commands(unit)):
+        if program_lines.apart(package, path, number, line, [_DECODER, _PS_DECODER], [_SKL_EXECUTOR, _PS_EXECUTOR]):
+            yield _finding("SW-SKL-004", "medium", TITLES["SW-SKL-004"], path, number, line, evidence=_NOT_FOLLOWED)
+        else:
+            yield _finding("SW-SKL-004", "critical", TITLES["SW-SKL-004"], path, number, line, malicious=True)
+
+
+_NOT_FOLLOWED = "the two words stand in different functions of one long line; the link was not followed"
 
 
 # C1: a list marker indented at most three columns (`-`, `*`, `+`, or 1 to 9 digits and `.` or `)`), then white space
@@ -831,9 +849,9 @@ def _skl_004(package: Package) -> Iterator[Finding]:
     reported: set[tuple[str, int]] = set()
     for unit in package.scripts():
         # `... | base64 -d \` then `| sh`: one command
-        for path, number, line in _decodes_and_runs_skl(logical_commands(unit)):
-            reported.add((path, number))
-            yield _finding("SW-SKL-004", "critical", TITLES["SW-SKL-004"], path, number, line, malicious=True)
+        for finding in _decode_and_run(package, unit):
+            reported.add((finding.location.path, finding.location.line))
+            yield finding
     # 1.30.0 (B2): a decode-and-run written as inline code in Markdown prose ("try with sudo: `sudo bash -c "..."`"), once per line
     for path, number, line, span in _prose_spans(package):
         if (path, number) not in reported and any(True for _ in _decodes_and_runs_skl([(path, number, span)])):
@@ -1807,16 +1825,33 @@ def _fetch_option(text: str, start: int) -> bool:
             and _CREDENTIALS_KEY_BEFORE.search(text, max(0, start - _KEY_REACH), start) is not None)
 
 
+# the credentials mode of a `fetch` is a word and no file, whatever else stands on the line
+_SECRET_FILE = re.compile(rf"(?!credentials\s*:\s*['\"](?:include|same-origin|omit)['\"])(?:{P.SECRET_PATHS.pattern})", _I)
+
+
+def _apart(package: Package, path: str, number: int, text: str) -> bool:
+    """2.0.0: a line that holds a whole program, whose secret path and whose send stand in different functions."""
+    held = package.shared.setdefault("skl_008_apart", {})
+    if (path, number) not in held:
+        held[(path, number)] = program_lines.apart(package, path, number, text, [_SECRET_FILE], sends.of_file(path).matchers)
+    return held[(path, number)]
+
+
 def _skl_008(package: Package) -> Iterator[Finding]:
     """A command that sends a secret file (`sends.sends_secrets`), or a whole or narrowed environment form linked to a send
     (`environment.occurrences`, 1.34.0: the evidence says which; read on the text as written only, `_as_written`)."""
     sent = {(o.path, o.line): o.evidence for o in environment.occurrences(package) if o.sink == "send" and o.reason == "E1"} \
         if sends.ENVIRONMENT_SOURCE_RELEASED and _as_written(package) else {}
+    apart: set[tuple[str, int]] = set()  # the lines said at medium above
     shown: dict[str, str] = {}  # review F2b: a long statement (a heredoc) is masked whole once, however many of its lines send
     for path, number, text in _exfiltrating_commands(package):
         words = sent.get((path, number))
         if words is None and _sends_no_file(text):
             continue  # 1.30.0 (A5): every secret path it names is no file it sends
+        if words is None and _apart(package, path, number, text):
+            apart.add((path, number))
+            yield _finding("SW-SKL-008", "medium", TITLES["SW-SKL-008"], path, number, text, evidence=_NOT_FOLLOWED)
+            continue
         if len(text) > EVIDENCE_MAX:  # only its masked start can show: the evidence is cut after it
             masked = shown.get(text)
             if masked is None:
@@ -1826,6 +1861,8 @@ def _skl_008(package: Package) -> Iterator[Finding]:
             evidence = None if words is None else f"{words} {text}"
         yield _finding("SW-SKL-008", "critical", TITLES["SW-SKL-008"], path, number, text, malicious=True, evidence=evidence)
     for hit in _flows_out(package):
+        if hit.kind == "unread" and (hit.path, hit.line) in apart:
+            continue
         yield _finding("SW-SKL-008", hit.severity, TITLES["SW-SKL-008"], hit.path, hit.line, hit.text,
                        malicious=hit.severity in ("high", "critical"), evidence=f"{hit.way}: {hit.text}")
 
@@ -1841,7 +1878,7 @@ def _flows_out(package: Package) -> list[flow.Hit]:
         best: dict[tuple[str, int], flow.Hit] = {}
         hits = flow.leaving(package)
         for path, number, text in _exfiltrating_commands(package) if hits else ():
-            if not _sends_no_file(text):  # only a command `_skl_008` reports takes the place of a flow, and only of its own
+            if not _sends_no_file(text) and not _apart(package, path, number, text):  # only a command `_skl_008` reports takes the place of a flow, and only of its own
                 inline.setdefault(path, []).append(number)
         for hit in hits:
             if any(number in (hit.source, hit.line) for number in inline.get(hit.path, ())):
@@ -1866,15 +1903,18 @@ def _skl_049(package: Package) -> Iterator[Finding]:
     if not hits:
         return
     told = {(finding.location.path, finding.location.line) for finding in _skl_007(package)}
-    moving = list(_skl_037(package))
-    told |= {(hit.path, hit.line) for hit in hits if hit.host and any(
-        finding.location.path == hit.path and hit.host in finding.evidence.lower() for finding in moving)}
+    moving = {(finding.location.path, finding.location.line): finding.evidence.lower() for finding in _skl_037(package)}
+    fetched = Counter((path, host) for path, host, _line in {(hit.path, hit.host, hit.source) for hit in hits})
+    for hit in hits:  # on the line it is fetched or runs, or where the address of the only download from that host stands
+        if hit.severity != "high" and (moving.keys() & {(hit.path, hit.line), (hit.path, hit.source)} or hit.host and fetched[(hit.path, hit.host)] == 1
+                                       and any(path == hit.path and hit.host in evidence for (path, _line), evidence in moving.items())):
+            told.add((hit.path, hit.line))
     seen: set[tuple[str, int]] = set()
     for hit in sorted(hits, key=lambda hit: SEVERITY_RANK[hit.severity]):
         if (hit.path, hit.line) not in seen and not told & {(hit.path, hit.line), (hit.path, hit.source)}:
             seen.add((hit.path, hit.line))
             finding = _finding("SW-SKL-049", hit.severity, TITLES["SW-SKL-049"], hit.path, hit.line, hit.text, evidence=f"{hit.way}: {hit.text}")
-            yield context.lowered(finding) if hit.page and hit.severity != "low" else finding
+            yield finding
 
 
 # --- SW-SKL-009 ------------------------------------------------------------------------------
