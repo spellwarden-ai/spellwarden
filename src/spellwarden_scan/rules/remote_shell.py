@@ -1155,7 +1155,19 @@ _ON_A_LONG_LINE = re.compile(
 _RUNS_A_PROGRAM = re.compile(r"child_process|\bsubprocess\b|\bos\W{1,4}(?:system|popen|exec|spawn|dup2)|\bpty\b|/bin/(?:ba|z|da|k)?sh\b|\bDeno\W{1,4}(?:Command|run)\b|\bBun\W{1,4}spawn")
 _REACHES_A_HOST = re.compile(
     r"\bsocket\W{1,4}(?:socket|create_connection)\b|\bnet\b[\"'\])]{0,4}\W{1,6}(?:connect|createConnection|Socket|createServer)\b|"
-    r"(?:from|require\s?\(|import\s?\(?)\s?[\"'](?:node:)?(?:net|tls|dgram)[\"']|\b(?:nc|ncat|netcat|socat|telnet)\s")
+    r"(?:from|require\s?\(|import\s?\(?)\s?[\"']?(?:node:)?(?:net|tls|dgram)\b|\b(?:nc|ncat|netcat|socat|telnet)\s")
+
+
+_SERVES = re.compile(r"(?i)\bapp\w{0,40}\.run\(|\buvicorn\b|\.listen\(|serve_forever|ListenAndServe|HTTPServer\(|\bgunicorn\b|\bflask run\b|\bphp -S\b|"
+                     r"\bweb\.run_app\(|\bstart_server\(|\bDeno\.serve\b|\bBun\.serve\b")
+_PAGE_ROWS = 10
+
+
+def _whole(place: at.Place, text: str) -> bool:
+    """A web shell a document gives whole: a page of a few lines or a program that starts its server. A snippet that hands a request to
+    a command and serves nothing is how a guide shows the mistake: 56 of the 76 texts in public skills."""
+    page = any(mark in text or mark in place.text and len(place.rows) <= _PAGE_ROWS for mark in ("<?", "<%"))
+    return page or _SERVES.search(place.text) is not None
 
 
 def hits(package: Package) -> Iterator[Hit]:
@@ -1185,7 +1197,10 @@ def _all_hits(package: Package) -> Iterator[Hit]:
             text = "a method of this name; what it runs is not shown: " + text.strip()
         elif kind == "methods":
             text = f"more than {_METHODS} lines of this file give a request to a method with the name of a function that runs commands: this one and those behind it are not listed"
-        return Hit(place.path, line, text, kind, host, place.document, severity(kind, host, place.document, testing, computed[place.path]))
+        grade = severity(kind, host, place.document, testing, computed[place.path])
+        if kind == "web" and place.document and not _whole(place, text):
+            grade = "low"
+        return Hit(place.path, line, text, kind, host, place.document, grade)
 
     for step in at.all_steps(package):
         for kind, host in _shell_hits(step):

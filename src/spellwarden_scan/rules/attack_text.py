@@ -1176,9 +1176,12 @@ def on_long_lines(package: Package, words: re.Pattern[str], also: re.Pattern[str
             continue
         if package.meter is not None:
             package.meter.tick(len(source.text), source.path)
-        for text in (source.text, _QUOTING.sub("", source.text)):
+        texts = (source.text, _QUOTING.sub("", source.text))
+        if also is not None and not any(also.search(text) for text in texts):
+            continue
+        for text in texts:
             found = words.search(text)
-            if found is not None and (also is None or also.search(text) is not None):
+            if found is not None:
                 yield source.path, source.first_line, text[max(0, found.start() - 40):found.end() + 80].strip(), package._is_markdown(source.path)
                 break
 
