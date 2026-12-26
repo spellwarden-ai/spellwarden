@@ -55,7 +55,8 @@ def _word(line: str, into: re.Match[str]) -> str:
             return ""
     elif before and before in "\"'":
         return ""
-    return into["file"] if not after or after in " \t;&|)`" else ""
+    closes = after == "`" and line.count("`", 0, end) % 2 == 1  # the end of a code span or of a command in backticks
+    return into["file"] if not after or after in " \t;&|)" or closes else ""
 
 
 def _marked(line: str, told: re.Match[str]) -> bool:

@@ -125,7 +125,7 @@ def _hides(name: str, words: list[str], redirects: list[tuple[str, str, str]]) -
         and any(operator in (">", ">|") and _record(target) for _descriptor, operator, target in redirects)
 
 
-_KEEPS = re.compile(r"HIST|\bunset\b|(?:^|[\n;&|({])\s{0,40}\d?>")
+_KEEPS = re.compile(r"HIST|\bunset\b|>")
 _ANSI = re.compile(r"\$'((?:[^'\\]|\\.)*)'", re.S)
 
 
