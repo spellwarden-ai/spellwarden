@@ -184,28 +184,33 @@ def follow(
     ]
 
 
+# what `references.find` knows a line to give a file to
+_LANGUAGES = ("sh", "py", "js", "ps1", "pl", "rb", "php")
+
+
 def _judge(
     entry: Followed, rules: RuleSet, deadline: Deadline | None, scan: Mapping[str, Any]
 ) -> tuple[list[ReportFinding], str | None]:
     """The findings of one fetched file, moved to the line that names it, and why it was not judged to its end. What a reading
     found stays when another part, or the other reading, could not be read.
 
-    The file is read in every way it could be meant: as a text, by its name, and as a shell script, Python and JavaScript. The
+    The file is read in every way it could be meant: as a text, by its name, and in every language of `_LANGUAGES`. The
     agent can read it or give it to any interpreter, and neither its name, its first line nor the line that names it is proof
-    of which. A reading in a language that the name does not say reports high and critical findings only: read in the wrong
-    language, an ordinary file gives a few of the lesser ones. A line that two readings report is one finding, at the more
+    of which. Read in the wrong language an ordinary file gives a few lesser findings, so a reading in a language that the
+    name does not say reports from medium up, and from high up for a file of prose. Every one counts when a line of the item
+    runs the address: that can only add findings, so nothing the item says takes one away. A line that two readings report is one finding, at the more
     severe of the two."""
     ref, content = entry.reference, entry.content or b""
     name = re.sub(r"[^\w.-]", "_", ref.address.partition("?")[0].rsplit("/", 1)[-1])[-100:] or "file"
     script = references.SCRIPT.search(name) is not None
-    readings = [(name, True, True)]  # the name it is read under, whether as a text, and whether every finding counts
+    readings = [(name, True, "low")]  # the name it is read under, whether as a text, and the least severity that counts
     if script or content.startswith(b"#!"):
-        readings.append((name, False, True))
-    unnamed = not script and references.PROSE.search(name) is None
-    readings += [(f"{name}.{ending}", False, unnamed and ending == "sh") for ending in ("sh", "py", "js")]
+        readings.append((name, False, "low"))
+    least = "low" if ref.run else "medium" if references.PROSE.search(name) is None else "high"
+    readings += [(f"{name}.{ending}", False, least) for ending in _LANGUAGES]
     rows: dict[tuple, ReportFinding] = {}
     reason = None
-    for path, as_text, every in readings:
+    for path, as_text, least in readings:
         try:
             result = scan_skill_package(
                 {path: content},
@@ -226,7 +231,7 @@ def _judge(
         if result.programs_unread or result.org_rules_incomplete:
             reason = "a part of it could not be read"
         for finding in result.findings:
-            if not every and SEVERITY_RANK[finding.severity] > SEVERITY_RANK["high"]:
+            if SEVERITY_RANK[finding.severity] > SEVERITY_RANK[least]:
                 continue
             key = (finding.rule_id, finding.location.line, finding.evidence)
             before = rows.get(key)

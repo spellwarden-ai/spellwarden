@@ -20,6 +20,8 @@ Such a finding counts like any other: it has a severity, it can fail the build, 
 - An address whose line runs it, whatever its name: `curl … | sh`, `bash <(curl …)`, `irm … | iex`.
 - A page of GitHub, GitLab or Gist that shows a file: the file itself is fetched.
 
+A fetched file is read as text and as a program in each language the scanner knows (shell, Python, JavaScript, PowerShell, Perl, Ruby, PHP), because neither its name nor its first line says who will run it. Read in a language its name does not say, it reports from medium up, and Markdown and other prose from high up. When your content itself gives the file to a program (`curl … | bash`), every finding of every reading counts.
+
 One step only: an address inside a fetched file is not followed. Links to pages, API calls and what a web page loads are not references.
 
 ## What it does on the network

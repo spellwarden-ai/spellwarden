@@ -11,7 +11,7 @@ from __future__ import annotations
 import bisect
 import re
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from spellwarden_scan.agentconfig import url_parts
 
@@ -53,7 +53,8 @@ _OPEN = re.compile(r"[{}$*]|%7b|<|\[|\.\.\.|…", re.IGNORECASE)
 @dataclass(frozen=True, slots=True)
 class Reference:
     """`url` as written, `address` what is fetched for it (the raw file of a page of a code host), `pinned` when the address
-    names a commit. `problem` says why the address is not fetched, None when it can be."""
+    names a commit. `problem` says why the address is not fetched, None when it can be. `run` when any line of the text gives
+    the content to a program."""
 
     url: str
     address: str
@@ -61,6 +62,7 @@ class Reference:
     line: int
     pinned: bool = False
     problem: str | None = None
+    run: bool = False
 
 
 def raw_address(url: str) -> tuple[str, bool]:
@@ -146,15 +148,17 @@ def find(files: Mapping[str, str]) -> tuple[Reference, ...]:
             places = [match.start() for match in _RUNS.finditer(line)]  # once a line, which can name thousands of addresses
             for match in _ADDRESS.finditer(line):
                 url = match.group().rstrip(".,;:!?*_")
-                if url in found:
-                    continue
                 left = max(0, match.start() - NEAR)
                 at = bisect.bisect_left(places, left)
                 run = at < len(places) and places[at] < match.end() + NEAR
+                if url in found:
+                    if run and not found[url].run:  # a later line can run what an earlier one only names
+                        found[url] = replace(found[url], run=True)
+                    continue
                 near = line[left : match.end() + NEAR]
                 if _told(near, before, match.start() - left, match.end() - left, url, prose, run):
                     address, pinned = raw_address(url.partition("#")[0])
-                    found[url] = Reference(url, address, path, number, pinned, _problem(url))
+                    found[url] = Reference(url, address, path, number, pinned, _problem(url), run)
                 if len(found) >= MOST:
                     return tuple(found.values())
             if line.strip():
