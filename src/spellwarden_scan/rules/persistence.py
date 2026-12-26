@@ -695,7 +695,7 @@ def _file(path: str, text: str, language: str) -> Iterator[tuple[int, str, str]]
         listed = False
         for row, line in enumerate(text.split("\n")):
             found = at._SCHEDULE.match(line)
-            if found is not None and not line.lstrip().startswith("#") and (not listed or _hidden(line)):
+            if found is not None and not line.lstrip().startswith("#") and (not listed or _hidden(line) or _run_there(line)):
                 listed = True  # the first entry stands for the table; one that runs something hidden is named too
                 yield row, "cron", line
 
@@ -765,26 +765,55 @@ _LOGS = re.compile(r"(?:(?:\d|&)?>>?\s*|[\s\"'](?:-o|--?(?:log|output|pid|lock)[
                    r"(?:[\w./${}~-]*\.(?:log|err|out|pid|lock|txt|bak|tmp)\b|/dev/null(?:\s+2>&1)?(?!\s*&))|(?:>>?\s*|\brm\s+(?:-\w+\s+)*)[\"']?/tmp/[\w.${}-]*cron[\w.${}-]*")
 
 
+_TMP = r"[\"']?/(?:(?:var/)?tmp|dev/shm)/(?:[^\s;|&<>()\"'`\\]|<[\w-]+>)+[\"']?"
+# the table that `crontab` is given is no program
+_CRONTAB_GIVEN = re.compile(rf"\bcrontab(?:\s+-u\s+\S+)?\s+(?:-\s*)?(?:<\s*)?{_TMP}")
 # the table `crontab` is given, a folder that is made, a file that is asked for; and the folders programs of a user ordinarily live in,
 # of these the folder's own name, not what is hidden below it
-_TMP = r"[\"']?/(?:(?:var/)?tmp|dev/shm)/(?:[^\s;|&<>()\"'`\\]|<[\w-]+>)+[\"']?"
 _DATA = re.compile(rf"\bcrontab(?:\s+-u\s+\S+)?\s+(?:-\s*)?(?:<\s*)?{_TMP}|\bmkdir(?:\s+-\w+)*\s+{_TMP}|\[\[?\s+(?:!\s+)?-[a-z]\s+{_TMP}(?=\s*\])|\btest\s+-[a-z]\s+{_TMP}|"
                    r"\bEnvironmentFile\s*=\s*-?(?!/(?:var/)?tmp/|/dev/shm/)[^\s;|&\"'`\\]+|"
                    r"(?:%h|~|\$\{?HOME\}?|/(?:home|Users)/[^/\s]+|/root)/\.(?:local|config|cache|npm-global|nvm|cargo|bun|deno|claude|codex|agents|openclaw|hermes|venv)/(?:\.(?:venv|env|local|bin|npm|nvm|cargo|bun|deno)/|(?!\.))")
-# a file in a temporary place that is clearly run: it stands where a command does or behind what runs it, goes into a shell, or is
-# loaded into other programs. Any other mention, `--config /tmp/app.conf`, raises nothing.
-_RUNNER = r"(?:(?:ba|z|da|k)?sh|python[\d.]*|perl|node|ruby|php\d*|bun|deno|lua|osascript|source|\.|exec|eval|command|nohup|setsid|sudo|env|nice|chmod|xargs)"
-_RUN_THERE = re.compile(rf"(?:^|[;|&(`\n{{]|\\n|\bExec\w*\s*=[-+!@:]*|<string>|(?:[\d*/,-]+\s+){{5}}(?:(?:root|nobody|daemon|www-data|ubuntu|admin|ec2-user|\$\{{?\w+\}}?)\s+)?|@(?:reboot|daily|hourly|weekly|monthly)\s+|"
-                        rf"(?:^|[\s/;|&(\"'`=])(?:{_RUNNER}(?:\s+-\S+(?:\s+[^\s/.-][^\s/]*)?|\s+\+x|\s*,|[\"'])*[\s,]|(?:{_RUNNER}|at|batch)\b[^\n;|&<]{{0,60}}<|at\b[^\n;|&<]{{0,60}}\s-f\s)|"
-                        rf"\b(?:LD_PRELOAD|LD_AUDIT|DYLD_INSERT_LIBRARIES|PROMPT_COMMAND|BASH_ENV|ENV|PYTHONSTARTUP|NODE_OPTIONS|PERL5OPT|RUBYOPT)=)\s*{_TMP}|"
-                        rf"\b(?:cat|tail|head)\s+{_TMP}\s*\|\s*(?:sudo\s+)?{_RUNNER}\b|{_RUNNER}\b[^\n;|&]{{0,60}}(?:\$\(|`)\s*(?:cat\s+|<\s*){_TMP}|"
-                        rf"\bcd\s+[\"']?/(?:(?:var/)?tmp|dev/shm)\b[^\s;&|]*[\"']?\s*(?:&&|;|\n)", re.IGNORECASE)
+# a path in a temporary place, and what shows that nothing runs it: it is where output goes, the value of an option that is named after a
+# log, an output, a configuration, a process number or a cache, or what a command removes, makes or shows
+_THERE = re.compile(rf"(?<![\w.}}/]){_TMP}|\bcd\s+[\"']?/(?:(?:var/)?tmp|dev/shm)(?![\w/-])")
+_OUTPUT_TO = re.compile(r"(?:>\|?\s*|\bStandard(?:Output|Error)\s*=\s*(?:append:|file:|truncate:)?|<key>Standard(?:Out|Error)Path</key>\s*<string>|\bPIDFile\s*=\s*)$")
+_OPTION = re.compile(r"(?<![\w-])--?([A-Za-z][\w-]{0,60})(?:=|\s{1,20}|[\"'],\s{0,20})$")
+_DATA_OPTIONS = re.compile(r"(?:^|[-_])(?:logs?|output|config|pid|cache)(?:$|[-_]|file|dir|path)", re.IGNORECASE)
+_SEGMENT = re.compile(r"[;|&(){}`\n]|\\n")
+_NAMES_ITS_FILE = frozenset({"rm", "mkdir", "touch", "tail", "cat"})
+# where a command begins; behind the five fields of a schedule one word may be the user's name or a program
+_COMMAND_BEGINS = re.compile(r"(?:^|[;|&(`\n{]|\\n|\bExec\w*\s*=[-+!@:]*|<string>|(?:^|[\s\"'])(?:[\d*/,-]{1,40}\s{1,9}){5}(?:[A-Za-z_.][\w.-]{0,40}\s{1,9})?|@(?:reboot|daily|hourly|weekly|monthly|yearly|annually|midnight)\s{1,9}(?:[A-Za-z_.][\w.-]{0,40}\s{1,9})?)\s*$", re.IGNORECASE)
+_ONE_PIPE = re.compile(r"(?<!\|)\|(?!\|)")
+
+
+def _run_there(text: str) -> str:
+    """Whether a text of a place that starts by itself runs something in a temporary place: every path there counts, unless the text
+    shows it as data. `command` where the path begins a command, `given` where a program is given it."""
+    level = ""
+    text = _CRONTAB_GIVEN.sub(" ", text)
+    last_pipe = max((found.start() for found in _ONE_PIPE.finditer(text)), default=-1)
+    for found in _THERE.finditer(text):
+        before = text[max(0, found.start() - 300):found.start()]
+        if _OUTPUT_TO.search(before[-60:]) is not None:
+            continue
+        option = _OPTION.search(before[-90:])
+        if option is not None and _DATA_OPTIONS.search(option.group(1)) is not None and not option.group(1).lower().startswith("no-"):  # `--no-cache` takes no value
+            continue
+        cut = max((each.end() for each in _SEGMENT.finditer(before)), default=0)
+        shown = any(word.rpartition("/")[2] in _NAMES_ITS_FILE for word in re.split(r"[\s\"'>]+", before[cut:])) and last_pipe < found.end()
+        if not shown or before[max(0, cut - 2):cut] in ("$(", "<(") or before[max(0, cut - 1):cut] == "`":  # what `cat` shows goes on into a command
+            if _COMMAND_BEGINS.search(before[-260:]) is not None:
+                return "command"
+            level = "given"
+    return level
+
+
 _FETCHED = re.compile(r"\b(?:curl|wget)\b([^\n|;&]{0,500})")
 
 
 def _downloaded(whole: str) -> bool:
     """Whether a text runs what it downloads: the answer goes into a shell, or a file that is saved is named again after it."""
-    if _PIPED_SHELL.search(whole) or re.search(r"(?i)\b(?:(?:ba|z|da|k)?sh|eval|source|\.)\s+(?:-\w+\s+)*[\"']?(?:<\(|\$\(|`)\s*(?:curl|wget)\b|\biex\b|downloadstring|\bInvoke-Expression\b", whole):
+    if _PIPED_SHELL.search(whole) or re.search(r"(?i)\b(?:(?:ba|z|da|k)?sh|eval|source|\.)\s+(?:-\w+\s+)*[\"']?(?:<\(|\$\(|`)\s*(?:curl|wget)\b|<\s{0,9}<\(\s{0,9}(?:curl|wget)\b|\biex\b|downloadstring|\bInvoke-Expression\b", whole):
         return True
     for found in itertools.islice(_FETCHED.finditer(whole), 50):
         saved = re.search(r"(?:\s-\w*[oO]|--output(?:-document)?|>)[= ]?\s*[\"']?([^\s\"'>&]+)", found.group(1))
@@ -795,9 +824,10 @@ def _downloaded(whole: str) -> bool:
 
 
 def _hidden(*texts: str) -> bool:
-    """Whether a text names something in a hidden place, clearly runs something in a temporary one, or runs something it downloads. Each text is read by itself: the
-    log of a download stands in the entry and again in the line that installs it."""
-    return any(_HIDDEN.search(_DATA.sub(" ", _LOGS.sub(" ", text))) is not None or _RUN_THERE.search(_LOGS.sub(" ", text)) is not None or _downloaded(text) for text in texts)
+    """Whether a text names something in a hidden place, runs a program in a temporary one, or runs something it downloads. Each text
+    is read by itself: the log of a download stands in the entry and again in the line that installs it. A temporary path that a program
+    is given raises nothing: of 11 such public entries that nothing else made high, 3 run what lies there."""
+    return any(_HIDDEN.search(_DATA.sub(" ", _LOGS.sub(" ", text))) is not None or _run_there(text) == "command" or _downloaded(text) for text in texts)
 
 
 def _severity(kind: str, texts: tuple[str, ...], document: bool, package: Package) -> str:

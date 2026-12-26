@@ -583,11 +583,13 @@ _PHP_HARMLESS = frozenset({"intval", "absint", "floatval", "strval", "boolval", 
                            "sanitize_email", "sanitize_title", "sanitize_file_name", "basename", "urlencode", "rawurlencode", "urldecode", "is_numeric", "is_string", "escapeshellarg", "json_decode", "nl2br"})
 
 
+def _is_method(code: str, start: int) -> bool:
+    """A function of an object or a class, `$x->exec(...)`, `Db::exec(...)`, which is not PHP's own: what it runs is not shown."""
+    return code[start] != "`" and _PHP_METHOD.search(code[max(0, start - 60):start]) is not None
+
+
 def _runs_nothing(code: str, start: int) -> bool:
-    """A method or a function of a class (`$pdo->exec(...)`, `Db::exec(...)`), which is not PHP's own: one of the page's own classes that
-    runs a command holds the call itself. And a function that is named and only changes a value, unless the page says what it is."""
-    if _PHP_METHOD.search(code[max(0, start - 60):start]) is not None and code[start] != "`":
-        return True
+    """A function that is named and only changes a value, unless the page says what it is."""
     named = _PHP_TAKES_A_FUNCTION.match(code, start)
     return named is not None and named.group(1).lower() in _PHP_HARMLESS and named.group(1).lower() not in _php_functions(code)
 
@@ -607,11 +609,14 @@ def _php_page(text: str) -> Iterator[tuple[str, str, int]]:
     code = _PHP_LINE_COMMENT.sub(_blank, _without_comments(text, "/*", "*/"))
     found = _PHP_DIRECT.search(code)
     while found is not None:
-        harmless = _runs_nothing(code, found.start())
-        if not harmless and not _PHP_SAFE.search(found.group()):
+        method = _is_method(code, found.start())
+        harmless = method or _runs_nothing(code, found.start())
+        if method and not _PHP_SAFE.search(found.group()):
+            yield "method", "", found.start()
+        elif not harmless and not _PHP_SAFE.search(found.group()):
             yield "web", "", found.start()
             return
-        found = _PHP_DIRECT.search(code, code.index("(", found.start()) + 1 if harmless else found.end())  # what a harmless call holds is read too
+        found = _PHP_DIRECT.search(code, code.index("(", found.start()) + 1 if harmless else found.end())  # what such a call holds is read too
     texts = {found.group(1) for found in _PHP_NAMED.finditer(code)} if "->" in code or "::" in code else set()
     for found in _PHP_BY_NAME.finditer(code) if texts else ():
         if (found.group(1) or found.group(2)) in texts:
@@ -624,7 +629,9 @@ def _php_page(text: str) -> Iterator[tuple[str, str, int]]:
     names = {found.group(1).lower(): found.start() for found in _PHP_VARIABLE.finditer(code) if not _PHP_SAFE.search(found.group("value"))}
     for used in _PHP_USED.finditer(code) if names else ():
         start = names.get((used.group("given") or used.group("quoted") or used.group("called")).lower())
-        if start is not None and start < used.start() and not _runs_nothing(code, used.start()):
+        if start is not None and start < used.start() and _is_method(code, used.start()):
+            yield "method", "", used.start()
+        elif start is not None and start < used.start() and not _runs_nothing(code, used.start()):
             yield "web", "", used.start()
             return
 
@@ -1091,9 +1098,11 @@ def severity(kind: str, host: str, document: bool, testing: bool, computed: Mapp
     """Critical for a shell given to an address that is reachable, for one that waits for any caller, and for a web shell that lies
     ready as a file; high for each of them in a skill whose name or description says it is about security testing, whose material
     quotes them, but not for a program of its own that names a reachable host, and for a script that takes the address from
-    elsewhere. A document that leaves the address to the reader is a lesson, low, unless a variable holds it in a skill that is about
+    elsewhere. A method that has the name of a function that runs commands is low. A document that leaves the address to the reader is a lesson, low, unless a variable holds it in a skill that is about
     something else. A shell to this machine itself is low. `computed` are the names a command gives a value: an address
     that is looked up is as good as one that is written, but for the machine's own in a lesson."""
+    if kind == "method":
+        return "low"
     if kind == "reverse":
         kind_of = at.address(host)
         if kind_of == at.LOCAL:
@@ -1122,6 +1131,8 @@ def _all_hits(package: Package) -> Iterator[Hit]:
     def new(place: at.Place, line: int, text: str, kind: str, host: str) -> Hit:
         if place.path not in computed:
             computed[place.path] = _computed(texts.get(place.path, ""))
+        if kind == "method":
+            text = "a method of this name; what it runs is not shown: " + text.strip()
         return Hit(place.path, line, text, kind, host, place.document, severity(kind, host, place.document, testing, computed[place.path]))
 
     for step in at.all_steps(package):
