@@ -40,8 +40,44 @@ class Hit:
 # --- what the machine says about itself ------------------------------------------------------------------------------------
 
 _OPENED = re.compile(r"(?<!^@)(?<!=@)(?:\$\(|`|<\()")  # after a leading `@` it names the file that is sent
-_SUBSTITUTIONS = 200  # of one text, of those that hold a word that matters
+_SUBSTITUTIONS = 200  # of one command
+_MOST_SUBSTITUTIONS = 1000  # of the names one file gives a value
+_NEXT_LINE = re.compile(r"\\\r?\n")
 _BREAKS = re.compile(r"[\"'\\]")  # `who"am"i` is one word to a shell
+_PLAIN = re.compile(r"[A-Za-z0-9 \t./-]*")
+Facts = tuple[frozenset[str], frozenset[str]]
+_NOTHING: Facts = (frozenset(), frozenset())
+
+
+@dataclass
+class Budget:
+    """The substitutions that are still read, and whether there were more; the meter hears of each before it is read. Those that show a
+    word that matters are counted apart from the others, so that many of the others keep none of them from being read."""
+    left: int
+    others: int
+    meter: Meter | None = None
+    path: str = ""
+    past: bool = False
+
+    def facts(self, inner: str) -> Facts:
+        """What a substitution tells. One of plain words without a word that matters tells nothing and costs nothing; a sign that can put
+        a word together (a quotation, a variable, a backslash) makes it one that is read."""
+        inner = _NEXT_LINE.sub("", inner)
+        if _PLAIN.fullmatch(inner) is not None and _TELLING.search(inner) is None:
+            return _NOTHING
+        shown = _TELLING.search(_BREAKS.sub("", inner)) is not None
+        if not (self.left if shown else self.others):
+            self.past = True
+            return _NOTHING
+        if shown:
+            self.left -= 1
+        else:
+            self.others -= 1
+        if self.meter is not None:
+            self.meter.tick(len(inner), self.path)
+        return _facts(inner)
+
+
 _MUCH = frozenset({"env", "printenv", "ls", "ps", "ifconfig", "ipconfig", "netstat", "ss", "history", "crontab", "systeminfo", "lsof", "arp", "last", "lastlog", "dir", "tasklist", "tree", "get-process",
                    "get-childitem", "gci", "dpkg", "rpm", "lshw", "dmidecode", "system_profiler"})
 _LITTLE = frozenset({"hostname", "whoami", "id", "uname", "who", "w", "hostnamectl", "logname", "sw_vers", "lsb_release", "dscl", "users", "groups", "nproc", "lscpu", "df", "free", "mount", "pwd"})
@@ -86,11 +122,8 @@ def _facts(text: str) -> tuple[frozenset[str], frozenset[str]]:
     return frozenset(much), frozenset(little)
 
 
-PAST = "this file names more commands that send something than the reader follows"
-Facts = tuple[frozenset[str], frozenset[str]]
-_NOTHING: Facts = (frozenset(), frozenset())
+PAST = "this file names more commands that send something, or more in one command, than the reader follows"
 _SPACES = re.compile(r"[ \t]{2,}")
-_MOST_NAMES = 1000  # substitutions of one file that are read, of those that hold a word that matters
 _TELLING = re.compile(r"(?<![\w-])(?:" + "|".join(sorted(map(re.escape, (*_MUCH, *_LITTLE, "ip", "git", "cat")))) + r")(?![\w-])", re.IGNORECASE)
 _GIVEN = re.compile(r"(?<![\w.$-])([A-Za-z_]\w{0,60})=[\"']?(?=\$\(|`)")
 _PROGRAM_FACT = re.compile(
@@ -98,20 +131,12 @@ _PROGRAM_FACT = re.compile(
     r"environ(?:\.get)?[\[(]\s*[\"'](?:USER|USERNAME|LOGNAME)[\"']|process\.env\.(?:USER|USERNAME|LOGNAME)\b)|(?:check_output|run|popen|getoutput|execSync)\(\s*\[?[\"'](whoami|hostname|id|uname -a|env|printenv|ifconfig|ip a\w*|ps aux|ls)\b)")
 
 
-def names_of(text: str) -> dict[str, Facts]:
+def names_of(text: str, budget: Budget) -> dict[str, Facts]:
     """The names a text gives what the machine says about itself."""
     found: dict[str, Facts] = {}
     text = _SPACES.sub(" ", text)
-    count = 0
     for given in _GIVEN.finditer(text):
-        inner = _value(text, given.end(), text[given.end() - 1])
-        if _TELLING.search(_BREAKS.sub("", inner)) is None:
-            continue
-        count += 1
-        if count > _MOST_NAMES:
-            found[PAST] = _NOTHING
-            break
-        facts = tuple(map(frozenset, _said([inner], {})))
+        facts = tuple(map(frozenset, _said([_value(text, given.end(), text[given.end() - 1])], {}, budget)))
         if facts[0] or facts[1]:  # a name that is given twice holds either
             found[given[1]] = tuple(one | other for one, other in zip(facts, found.get(given[1], _NOTHING), strict=True))
     for given in _PROGRAM_FACT.finditer(text):
@@ -152,13 +177,13 @@ def _closing(text: str, start: int) -> int:
 _USED = re.compile(r"\$\{?([A-Za-z_]\w*)")
 
 
-def _said(texts: list[str], names: Mapping[str, Facts]) -> tuple[set[str], set[str]]:
+def _said(texts: list[str], names: Mapping[str, Facts], budget: Budget) -> tuple[set[str], set[str]]:
     much: set[str] = set()
     little: set[str] = set()
     for text in texts:
         text = _SPACES.sub(" ", text)[:20_000]
-        place = count = 0
-        while count < _SUBSTITUTIONS and (opened := _OPENED.search(text, place)) is not None:
+        place = 0
+        while (budget.left or budget.others) and (opened := _OPENED.search(text, place)) is not None:
             end = text.find("`", opened.end(), opened.end() + 2000) if opened[0] == "`" else _closing(text, opened.end() - 1)
             if end < 0:  # never closed: what follows is read, and the next opening too
                 place = opened.end()
@@ -166,10 +191,7 @@ def _said(texts: list[str], names: Mapping[str, Facts]) -> tuple[set[str], set[s
             else:
                 inner = text[opened.end():end]
                 place = end + 1
-            if _TELLING.search(_BREAKS.sub("", inner)) is None:
-                continue
-            count += 1
-            more = _facts(inner)
+            more = budget.facts(inner)
             much |= more[0]
             little |= more[1]
         for used in _USED.finditer(text) if names else ():
@@ -179,7 +201,7 @@ def _said(texts: list[str], names: Mapping[str, Facts]) -> tuple[set[str], set[s
     return much, little
 
 
-def _in_name(address: str, names: Mapping[str, Facts]) -> tuple[set[str], set[str]]:
+def _in_name(address: str, names: Mapping[str, Facts], budget: Budget) -> tuple[set[str], set[str]]:
     """What stands in front of a domain in a name that is looked up (`$(whoami).collect.example`)."""
     start = scheme.end() if (scheme := re.match(r"\w{1,12}://", address)) is not None else 0
     place, last = start, -1
@@ -202,7 +224,7 @@ def _in_name(address: str, names: Mapping[str, Facts]) -> tuple[set[str], set[st
     if last < 0 or re.match(r"[\w-]{0,60}\.[a-z0-9-]{1,63}\.?[a-z]", address[last:last + 200], re.IGNORECASE) is None \
             or re.match(r"[\w.-]{0,200}\.(?:local|localdomain|internal|lan|home|corp|arpa|test|localhost)\.?(?![\w.-])", address[last:last + 260], re.IGNORECASE):
         return set(), set()
-    much, little = _said([address[start:last]], names)
+    much, little = _said([address[start:last]], names, budget)
     if re.search(r"(?:\$\(|`)[^`]*\b(?:cat|base64|xxd|od|head|tail|env)\b", address[start:last]):
         much.add("a file")
     return much, little
@@ -228,10 +250,15 @@ _LISTED = re.compile(r"\$\((?:ls|dir|gci|get-childitem|tree)\b", re.IGNORECASE) 
 
 def _of_call(step: at.Step, call: Call, names: Mapping[str, Facts], meter: Meter | None = None) -> Iterator[tuple[str, str, str, str]]:
     """`(kind, host, severity, what)` of one call."""
+    budget = Budget(_SUBSTITUTIONS, _SUBSTITUTIONS, meter, step.place.path)
+    cut: list[str] = []
     if (mark := _MARK.search(step.text[:4000])) is not None:  # `whoami | xargs -I{} curl https://.../{}`: what the pipe gives stands there
         given = "".join(text for text in _fed(step) if _LISTED.match(text) is None)
         if given:
-            call = replace(call, addresses=[at.put(one, mark[1], given) for one in call.addresses[:50]], data=[at.put(one, mark[1], given) for one in call.data[:50]])
+            call = replace(call, addresses=[at.put(one, mark[1], given, cut) if n < 50 else one for n, one in enumerate(call.addresses)],
+                           data=[at.put(one, mark[1], given, cut) if n < 50 else one for n, one in enumerate(call.data)])
+            if len(call.addresses) > 50 or len(call.data) > 50:
+                cut.append(step.name)
             if meter is not None:
                 meter.tick(sum(map(len, (*call.addresses, *call.data))), step.place.path)
     hosts = [host_of(address) for address in call.addresses]
@@ -243,15 +270,19 @@ def _of_call(step: at.Step, call: Call, names: Mapping[str, Facts], meter: Meter
     if looked_up or "$" in "".join(hosts) or "`" in "".join(hosts):
         much = little = frozenset()
         for address in call.addresses:
-            more = _in_name(address, names)
+            more = _in_name(address, names, budget)
             much, little = much | more[0], little | more[1]
         if much or little:
             named = ", ".join(sorted({*much, *little})[:4])
             yield "facts", "", "medium" if not looked_up and not much and little == {"hostname"} else "high", f"what this machine says about itself ({named}) stands in the name that is asked for"
         if looked_up:
+            if budget.past or cut:
+                yield "past", "", "low", PAST
             return
     fed = _fed(step) if step.name in _SOCKET or any(file in ("-", "/dev/stdin", ".") for file in call.files) else []
-    much, little = _said([*(address.partition("?")[2] or address.partition("//")[2] for address in call.addresses), *call.data, *fed], names)
+    much, little = _said([*(address.partition("?")[2] or address.partition("//")[2] for address in call.addresses), *call.data, *fed], names, budget)
+    if budget.past or cut:
+        yield "past", "", "low", PAST
     count = len(much) * 2 + len(little)
     host = next((one for one in away if drop_hosts.anybody(one)), next(iter(away), ""))
     drop = bool(host) and drop_hosts.anybody(host)
@@ -274,15 +305,17 @@ def _of_call(step: at.Step, call: Call, names: Mapping[str, Facts], meter: Meter
 
 def of_step(step: at.Step, names: Mapping[str, Facts] | None = None, meter: Meter | None = None) -> list[tuple[str, str, str, str]]:
     if step.name in STARTERS:
-        given = " ".join(_fed(step))[:2000] if step.name == "xargs" else ""
-        return [hit for inner in at.started(step, given) if inner.name in SENDERS for hit in of_step(inner, names, meter)]
+        given = " ".join(_fed(step)) if step.name == "xargs" else ""
+        cut: list[str] = []
+        inside = [*at.started(step, given, cut)]
+        return [hit for inner in inside if inner.name in SENDERS for hit in of_step(inner, names, meter)] + ([("past", "", "low", PAST)] if cut else [])
     call = call_of(step)
     return [*_of_call(step, call, names or {}, meter)] if call is not None else []
 
 
 def of_text(package: Package, path: str, line: int, text: str, *, document: bool = False) -> Iterator[Hit]:
     """The same of one command text, wherever it was put together: every hit is on `line`."""
-    names = names_of(text)
+    names = names_of(text, Budget(_MOST_SUBSTITUTIONS, _MOST_SUBSTITUTIONS))
     for step in at.steps_of_text(package, path, line, text, document=document):
         for kind, host, severity, way in of_step(step, names):
             yield Hit(path, line, step.text.strip(), kind, host, severity, way)
@@ -380,7 +413,7 @@ def _piped_from(line: str, start: int) -> int:
     opened = max(before.rfind(mark) for mark in ("`", "\"", "'", ": "))
     begin = start - len(before) + opened + 1
     told = _TELLING.search(line, begin, start)
-    return told.start() if told is not None else start
+    return told.start() if told is not None else begin
 
 
 def _spoken(package: Package) -> Iterator[tuple[str, int, str | None, bool]]:
@@ -434,8 +467,9 @@ def hits(package: Package) -> list[Hit]:
     def add(path: str, line: int, text: str, step: at.Step) -> None:
         if path not in names:
             unit = package.file_at(path)
-            names[path] = names_of(unit.text) if unit is not None else {}
-            if PAST in names[path]:
+            budget = Budget(_MOST_SUBSTITUTIONS, _MOST_SUBSTITUTIONS, package.meter, path)
+            names[path] = names_of(unit.text, budget) if unit is not None else {}
+            if budget.past:
                 held.append(Hit(path, 1, unit.lines[0].strip() if unit is not None and unit.lines else "", "past", "", "low", PAST))
         for kind, host, severity, way in of_step(step, names[path], package.meter):
             place = seen.get((path, line, kind, host))

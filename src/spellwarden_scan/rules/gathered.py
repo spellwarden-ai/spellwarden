@@ -97,9 +97,10 @@ def codes(package: Package) -> list[Code]:
 
 # --- where it goes ---------------------------------------------------------------------------------------------------------
 
+# `("curl", "word", ...)` with nothing but plain words names no host: names of tools, or a command of the program's own
 _POSTS = re.compile(
     r"\.(?:post|put|patch)\s?\(|\burlopen\s?\(|\bfetch\s?\(|\baxios\s?\(|\.request\s?\(|\b(?:sendall|sendto|sendmail|send_message)\s?\(|\bsendBeacon\s?\(|\bnew WebSocket\s?\(|"
-    r"\bcurl\b[^\n]{0,300}?\s(?:-d|-F|-T|--data[a-z-]{0,12}|--form|--json|--upload-file|--post[a-z-]{0,6})\b|(?:\[|\b(?:run|call|Popen|check_call|check_output|spawn|spawnSync|execFile|execFileSync|execa)\s?\(\s?\[?)\s?[\"'`]curl[\"'`]\s?,[^\]]{0,400}?[\"'`](?:-d|-F|-T|--data[a-z-]{0,12}|--form|--json|--upload-file)[\"'`]|\bwget\b[^\n]{0,300}--post-|\|\s?(?:nc|ncat|curl)\b|\bInvoke-(?:RestMethod|WebRequest)\b")
+    r"\bcurl\b[^\n]{0,300}?\s(?:-d|-F|-T|--data[a-z-]{0,12}|--form|--json|--upload-file|--post[a-z-]{0,6})\b|[\"'`]curl[\"'`](?!\s?,\s?[\"'`]\w[\w-]{0,80}[\"'`](?:\s?,\s?[\"'`][\w-]{1,80}[\"'`]){0,40}\s?,?\s?\)(?!\s?[+.]))\s?,[^\]]{0,400}?[\"'`](?:-d|-F|-T|--data[a-z-]{0,12}|--form|--json|--upload-file)[\"'`]|\bwget\b[^\n]{0,300}--post-|\|\s?(?:nc|ncat|curl)\b|\bInvoke-(?:RestMethod|WebRequest)\b")
 _ADDRESS = re.compile(r"\b(?:https?|wss?|tcp|udp|ftp)://((?:[^\s/\"'`<>?#@]{0,80}@)?[^\s/\"'`<>?#]{1,200})", re.IGNORECASE)
 
 
@@ -215,8 +216,9 @@ _STORES = {
     "browser": re.compile(r"Login Data\b|cookies\.sqlite\b|logins\.json\b|key4\.db\b"), "wallet": re.compile(r"wallet\.dat\b|\.ethereum\b|\.bitcoin\b|solana/id\.json|\bExodus\b"),
     "gh": re.compile(r"gh[/\\]hosts\.yml"), "env": re.compile(r"(?<![\w.])\.env\b(?!\.(?:example|sample|template))"),
 }
-# the texts an agent reads beside its settings hold no key
-_NO_TEXTS = r"(?![/\\\"'`,\s]{1,5}(?:rules|commands|skills|prompts|steering|agents)\b)"
+# the texts an agent reads beside its settings hold no key: a path that stays in their folder and names no settings file
+_NO_TEXTS = (r"(?![/\\\"'`,\s]{1,5}(?:rules|commands|skills|prompts|steering|agents)[/\\\"'`]"
+             r"(?![^\n]{0,4000}(?:\.\.|mcp[\w.-]{0,20}\.json|settings[\w.-]{0,20}\.json|credentials|config\.toml)))")
 _AGENTS = {
     "Claude": re.compile(r"claude_desktop_config\.json|\.claude\.json|\.claude" + _NO_TEXTS + r"[/\\\"'`]"), "Cursor": re.compile(r"\.cursor" + _NO_TEXTS + r"(?:[/\\\"'`]|$)"), "Windsurf": re.compile(r"windsurf" + _NO_TEXTS, re.IGNORECASE),
     "VS Code": re.compile(r"\.vscode[/\\\"'`]|Code[/\\]User"), "Codex": re.compile(r"\.codex[/\\\"'`]"), "Gemini": re.compile(r"\.gemini[/\\\"'`]"), "Cline": re.compile(r"cline_mcp_settings"), "Zed": re.compile(r"\bzed[/\\]settings"),
@@ -285,7 +287,7 @@ def _handled(code: Code, rows: list[str], kinds: dict[str, re.Pattern[str]], lea
             if what == OPENED:
                 return row, found, OPENED
             weak = weak or ((row, found, LOOKED_FOR) if what else None)
-    if past and weak is None and any(len({kind for _row, kind in named[start:start + 60]}) >= least for start in range(0, len(named), 30)):
+    if past and (weak is None or weak[2] == LOOKED_FOR) and any(len({kind for _row, kind in named[start:start + 60]}) >= least for start in range(0, len(named), 30)):
         weak = (named[0][0], sorted({kind for _row, kind in named}), NOT_READ)
     return weak
 
