@@ -117,6 +117,10 @@ def parse(grammar: str, text: str, path: str, meter: Meter | None, *, seconds: f
     import tree_sitter
 
     data = clean(text).encode("utf-8", "surrogatepass")
+    if data.count(0) > 1000:  # a text of another encoding, whose own reading is a text beside it: the grammars need the square of the zero bytes
+        data = data.replace(b"\0", b" ")
+    if grammar == "bash" and len(data) > 20_000 and not data.endswith(b"\n"):  # without it the grammar keeps every state to the end of the text (1 GB for 400 KB)
+        data += b"\n"
     parser = tree_sitter.Parser(language(grammar, path))
     previous = None
     if meter is not None:
