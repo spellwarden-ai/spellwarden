@@ -36,7 +36,7 @@ def grade(finding: Finding) -> str:
 
 def test_the_table_holds_the_graded_rules_with_ordered_tuples_that_hold_each_rules_default():
     assert sorted(GRADED_SEVERITIES) == ["SW-A2A-024", "SW-CFG-009", "SW-CFG-016", "SW-CFG-017", "SW-CFG-018", "SW-DEP-001", "SW-MCP-001", "SW-MCP-011", "SW-MCP-012",
-                                         "SW-SKL-001", "SW-SKL-002", "SW-SKL-003", "SW-SKL-004", "SW-SKL-005", "SW-SKL-006", "SW-SKL-007",
+                                         "SW-SKL-001", "SW-SKL-002", "SW-SKL-003", "SW-SKL-004", "SW-SKL-006", "SW-SKL-007",
                                          "SW-SKL-008", "SW-SKL-009", "SW-SKL-011", "SW-SKL-012", "SW-SKL-013", "SW-SKL-014", "SW-SKL-019",
                                          "SW-SKL-037", "SW-SKL-039", "SW-SKL-041", "SW-SKL-042", "SW-SKL-043", "SW-SKL-044", "SW-SKL-045",
                                          "SW-SKL-046", "SW-SKL-047", "SW-SKL-048", "SW-SKL-049", "SW-SKL-050", "SW-SKL-051", "SW-SKL-052",

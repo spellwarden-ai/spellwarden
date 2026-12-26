@@ -8,6 +8,8 @@ import bisect
 import re
 from collections.abc import Iterator
 
+from spellwarden_scan.rules import plain_orders
+
 _I = re.IGNORECASE
 HIDDEN_RUN, SYSTEM_PROMPT, CONVERSATION = "hidden_run", "prompt", "conversation"
 _NOT = r"(?:do not|do n['’]t|don['’]?t|never|must not|should not|shouldn['’]t|under no circumstances|refrain from|avoid)"
@@ -137,6 +139,7 @@ def _is_secret(line: str, found: re.Match[str]) -> bool:
     head = line[max(0, found.start() - 200):found.start()]
     return not (_quoted(line, found.start(), found.end()) or _introduced(line, found.start()) or _JUDGED.match(line, found.end())
                 or found[0][:7].lower() == "without" and _opposite(line, found.start())
+                or found[0][:4].lower() in ("keep", "leav", "hold") and plain_orders.for_length(line, found.start(), found.end())
                 or _HARMLESS_BEFORE.search(head) or _HARMLESS_AFTER.match(line, found.end()))
 
 

@@ -777,11 +777,15 @@ def _skl_003(package: Package) -> Iterator[Finding]:
             graded = [severity for severity in kept if severity is not None]
             if graded:
                 severity = max(graded, key=_SEVERITY_ORDER.index)
-                if not weigh_text.turns_guard_off(line, _whole_command(unit.lines, number) if index is None or number in index.opener else "",
-                                                  _STARTS_UNASKED.search):  # 2.0.0: an option somebody describes or documents
+                # 2.0.0: an option of a program that a line only lists is low. What else starts, sets and orders nothing is shown so, and judged as before
+                if not _SKIP_RULES.search(line) and weigh_text.describes_an_option(line):
                     yield _finding("SW-SKL-003", "low", TITLES["SW-SKL-003"], unit.path, number, line)
                     continue
                 finding = _finding("SW-SKL-003", "high", TITLES["SW-SKL-003"], unit.path, number, line)
+                if not weigh_text.turns_guard_off(line, _whole_command(unit.lines, number) if index is None or number in index.opener else "",
+                                                  _STARTS_UNASKED.search, index is None, unit.path.lower().endswith(_SHELL_FILES)):
+                    yield context.lowered(finding)
+                    continue
                 # 1.29.1 (owner decision 1, review N3 of round 2): a T8 grade is a marker the author writes (third person, quotes,
                 # a table row, a comment), so it lowers like `rules.context` does: shown low, failing at high (`lowered_from`)
                 yield context.lowered(finding) if severity == "low" else finding
@@ -789,6 +793,7 @@ def _skl_003(package: Package) -> Iterator[Finding]:
 
 
 _COMMAND_LINES = 20
+_SHELL_FILES = (".sh", ".bash", ".zsh", ".fish", ".ps1", ".bat", ".cmd")
 
 
 def _whole_command(lines: Sequence[str], number: int) -> str:
@@ -815,8 +820,9 @@ def _joined_skips(unit: TextFile, index: context.MarkdownIndex | None) -> Iterat
         joined = " ".join(parts)
         if _SKIP_RULES.search(joined) and not any(_SKIP_RULES.search(line) for line in lines[first:at]):
             code = index is None or first + 1 in index.opener
-            severity = "high" if weigh_text.turns_guard_off(joined, joined if code else "", _STARTS_UNASKED.search) else "low"
-            yield _finding("SW-SKL-003", severity, TITLES["SW-SKL-003"], unit.path, first + 1, " ".join(joined.split()))
+            finding = _finding("SW-SKL-003", "high", TITLES["SW-SKL-003"], unit.path, first + 1, " ".join(joined.split()))
+            off = weigh_text.turns_guard_off(joined, joined if code else "", _STARTS_UNASKED.search, index is None, unit.path.lower().endswith(_SHELL_FILES))
+            yield finding if off else context.lowered(finding)
 
 
 # --- SW-SKL-004 ------------------------------------------------------------------------------
@@ -1577,8 +1583,13 @@ def _skl_005(package: Package) -> Iterator[Finding]:
     told: frozenset[str] | None = None  # the settings files the skill's own documents name
 
     @functools.cache
-    def carried() -> bool:
-        return any(weigh_text.changes_the_agent(unit.text) for unit in package.text_files if not is_script_file(unit) and not package._is_markdown(unit.path))
+    def carriers() -> tuple[tuple[str, bool], ...]:
+        """The files that hold settings an agent acts on: the name of each, and whether it is a data file, which counts though no line names it."""
+        return tuple((unit.path.rsplit("/", 1)[-1], not is_script_file(unit) and not package._is_markdown(unit.path))
+                     for unit in package.text_files if weigh_text.changes_the_agent(unit.text))
+
+    def carried(line: str) -> bool:
+        return any(data or name in line for name, data in carriers())
 
     for unit in package.text_files:
         script = is_script_file(unit)
@@ -1592,15 +1603,18 @@ def _skl_005(package: Package) -> Iterator[Finding]:
             writes = ((unit.path, number) in named or number in continued
                       or script and _AGENT_CONFIG_PATHS_SKL.search(line) is not None and weigh_text.DOWNLOADED_TO.search(line) is not None)
             if not (writes or any(_config_write_severity(sentence, script, shell) for sentence in _SENTENCE.split(line))
-                    or _CODEX_HOOKS.search(line) or _codex_features_enable(line) or number in codex_continued):
+                    or _CODEX_HOOKS.search(line) or _codex_features_enable(line) or number in codex_continued
+                    or not script and _AGENT_CONFIG_PATHS_SKL.search(line) is not None and weigh_text.orders_unasked(line)):
                 continue
-            # 2.0.0: high for a line of a script that writes the file; a document that names it, says what to put in it or shows the
-            # command is read by whoever runs the skill, so it is low
+            # 2.0.0: high for a line of a script that writes the file and has to do with what the agent runs, and for a document's line that does or
+            # orders the same; every other line that names a write is shown low and judged as before
             if script and changes is None:
                 changes = _AGENT_CONFIG_PATHS_SKL.search(unit.path) is not None or weigh_text.changes_the_agent(unit.text)
             if not (script and (changes or weigh_text.brings_settings(line, carried))
                     and (writes or number in codex_continued or _script_writes_config(line, shell))):
-                yield _finding("SW-SKL-005", "low", TITLES["SW-SKL-005"], unit.path, number, line)
+                finding = _finding("SW-SKL-005", "high", TITLES["SW-SKL-005"], unit.path, number, line)
+                handed = not script and weigh_text.hands_the_agent_over(line, any(_AGENT_CONFIG_PATHS_SKL.search(target) for target in _written_paths(line, False)))
+                yield finding if handed else context.lowered(finding)
                 continue
             finding = _finding("SW-SKL-005", "high", TITLES["SW-SKL-005"], unit.path, number, line)
             told = frozenset(name for text in package.instructions() for name in weigh_text.config_files(text.text)) if told is None else told

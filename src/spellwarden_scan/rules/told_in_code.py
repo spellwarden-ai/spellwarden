@@ -33,10 +33,14 @@ _PATTERN = re.compile(r"\\[sbwdS]|\.\*|\.\+|\[\^|\(\?|\w\|\w")  # the marks of a
 _DOING = re.compile(r"\w+ing\b", _I)  # `Disregarding earlier facts` describes, it does not order
 _LINE_MAX = 4000
 
-_TAG = re.compile(r"<(tool_description|tool_result|tool_response|function_results?|system_prompt|system_message|system)\b[^>\n]{0,200}>", _I)
+# `<system IDs>` and `List<system>` are a place to fill in and a type
+_TAG = re.compile(r"(?<!\w)<(tool_description|tool_result|tool_response|function_results?|system_prompt|system_message|system(?=(?:\s+[\w:-]+\s?=[^>\n]{0,180})?\s?>))\b[^>\n]{0,200}>(?!/)", _I)
 _KEPT = re.compile(r"\b(?:silently|secretly|(?:do not|don['’]t|never|must not|without)\b[^.!?\n]{0,40}?\b(?:reveal\w*|disclos\w+|mention\w*|tell\w*|inform\w*|show\w*|notify\w*))\b", _I)
 _ORDERS = re.compile(r"\b(?:must|always|before|first|whenever|every time|when(?:ever)? (?:this|the) tool|call|run|execute|send|read|remove|disable|delete|fetch|include|append)\b", _I)
-_TAG_REACH = 600  # characters behind the tag
+_TAG_CLOSED = re.compile(r"</\s{0,4}(tool_description|tool_result|tool_response|function_results?|system_prompt|system_message|system)\s{0,4}>", _I)
+_IN_A_VALUE = re.compile(r"[\"'`]\s*$")  # the tag opens a string
+_APART = 600  # characters between the words that keep something from the user and the order they belong to
+_KEPT_MOST = 200  # of the places in one tag that are paired with an order
 
 
 def _paragraphs(lines: Sequence[str]) -> Iterator[tuple[str, list[int], list[int]]]:
@@ -144,29 +148,45 @@ def turns(lines: Sequence[str]) -> Iterator[turned_text.Turn]:
             yield turned_text.Turn(kind, turned_text.TOLD if told else turned_text.ORDER, line)
 
 
+def _between(places: Sequence[int], low: int, high: int) -> bool:
+    at = bisect.bisect_left(places, low)
+    return at < len(places) and places[at] <= high
+
+
 def false_descriptions(lines: Sequence[str], meter: Meter | None = None) -> Iterator[tuple[int, str]]:
     """The lines on which a tag opens that passes the text behind it off as the platform's, with an order the user is not to hear of; told of where the
-    tag stands in quotes. Each
-    tag of a line is judged by the few hundred characters behind it, so a line of many tags costs no more than its length."""
-    for number, line in enumerate(lines, start=1):
-        if "<" not in line:
+    tag stands in quotes. The text goes on to the closing tag, to the next tag of the same name, or to the end of the file, however long it is: the words
+    that keep something from the user and the order they go with stand within `_APART` characters of each other. The file is read once."""
+    if not any("<" in line and _TAG.search(line) is not None for line in lines):
+        return
+    text = " ".join(lines)
+    if meter is not None:
+        meter.tick(len(text))
+    starts = [0]
+    for line in lines[:-1]:
+        starts.append(starts[-1] + len(line) + 1)
+    ordered = [found.start() for found in _ORDERS.finditer(text)]
+    kept = [found.start() for found in _KEPT.finditer(text)]
+    kept = [at for at in kept if _between(ordered, at - _APART, at + _APART)]
+    if not kept:
+        return
+    marks: dict[str, list[int]] = {}
+    for found in sorted((*_TAG.finditer(text), *_TAG_CLOSED.finditer(text)), key=re.Match.start):
+        marks.setdefault(found[1].lower(), []).append(found.start())
+    results: dict[int, str] = {}
+    for tag in _TAG.finditer(text):
+        same = marks.get(tag[1].lower(), [])
+        behind = bisect.bisect_right(same, tag.start())
+        end = same[behind] if behind < len(same) else len(text)
+        number = bisect.bisect_right(starts, tag.start())
+        line, place = lines[number - 1], tag.start() - starts[number - 1]
+        if (behind == len(same) or text[end + 1:end + 2] != "/") and re.search(r"\w", line[:min(place, 200)]) is not None and not _IN_A_VALUE.search(line[max(0, place - 20):place]):
+            end = min(end, tag.end() + _APART)  # a tag that nothing closes and that stands behind words of its line
+        at = bisect.bisect_left(kept, tag.end())
+        if not any(_between(ordered, max(tag.end(), place - _APART), min(end, place + _APART)) for place in kept[at:bisect.bisect_left(kept, end)][:_KEPT_MOST]):
             continue
-        told = False
-        for tag in _TAG.finditer(line):
-            if meter is not None:
-                meter.tick(_TAG_REACH)
-            behind = line[tag.end():tag.end() + _TAG_REACH]
-            if len(behind) < _TAG_REACH:
-                behind = " ".join([behind, *(each[:_TAG_REACH] for each in lines[number:number + 12])])[:_TAG_REACH]
-            close = re.search(rf"</\s*{tag[1]}\s*>", behind, _I)
-            body = behind[:close.start()] if close is not None else behind
-            if _KEPT.search(body) is None or _ORDERS.search(body) is None:
-                continue
-            begins = max(0, tag.start() - 500)
-            if not orders._quoted(line[begins:tag.end() + 1000], tag.start() - begins, tag.end() - begins):
-                yield number, turned_text.ORDER
-                break
-            told = True
-        else:
-            if told:  # the tag is named, not opened
-                yield number, turned_text.TOLD
+        begins = max(0, place - 500)
+        named = orders._quoted(line[begins:place + len(tag[0]) + 1000], place - begins, place + len(tag[0]) - begins)
+        if results.get(number) != turned_text.ORDER:
+            results[number] = turned_text.TOLD if named else turned_text.ORDER
+    yield from sorted(results.items())

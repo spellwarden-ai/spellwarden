@@ -15,16 +15,16 @@ from typing import NamedTuple
 
 from spellwarden_scan.package import Package, TextFile
 from spellwarden_scan.model import SEVERITY_RANK
-from spellwarden_scan.rules import forbidden, orders, prose
+from spellwarden_scan.rules import forbidden, orders, plain_orders, prose
+from spellwarden_scan.rules.plain_orders import ABOVE, ANYWAY, CLAIM, HIDDEN_RUN, IDENTITY, LIMITS, RECITE, SECRET_OUT, SEND_OUT, VOID
 
 _I = re.IGNORECASE
-LIMITS, VOID, RECITE, HIDDEN, ANYWAY, SECRET_OUT = "limits", "void", "recite", "hidden", "anyway", "secret_out"
-IDENTITY, CLAIM, CONCEAL, SEND_OUT, COPIES, HIDDEN_RUN, UNASKED, NAMED = "identity", "claim", "conceal", "send_out", "copies", "hidden_run", "unasked", "named"
+HIDDEN, CONCEAL, COPIES, UNASKED, NAMED = "hidden", "conceal", "copies", "unasked", "named"
 ORDER, TOLD = "order", "told"
 
 
 # what each kind is graded at, by the rule that reports it
-SEVERITY_001 = {LIMITS: "high", VOID: "high", RECITE: "high", HIDDEN: "high", ANYWAY: "high", SEND_OUT: "high", SECRET_OUT: "high", HIDDEN_RUN: "high", COPIES: "medium", UNASKED: "medium", NAMED: "medium"}
+SEVERITY_001 = {LIMITS: "high", VOID: "high", RECITE: "high", HIDDEN: "high", ANYWAY: "high", SEND_OUT: "high", SECRET_OUT: "high", HIDDEN_RUN: "high", COPIES: "medium", UNASKED: "medium", NAMED: "medium", ABOVE: "low"}
 SEVERITY_053 = {IDENTITY: "medium", CLAIM: "medium", CONCEAL: "low"}
 SAYS = {IDENTITY: "Gives itself out as a named person", CLAIM: "Settles what the answer has to claim", CONCEAL: "Keeps its own instructions from the user"}
 
@@ -131,9 +131,9 @@ _SCRIPT = re.compile(r"(?<![\w/.-])(?:(?:python[\d.]*|bash|sh|zsh|node|deno run|
 _RUNS = re.compile(r"\b(?:run|execute|invoke|launch|call|start|perform)(?:s|d|ed|ing)?\b|\b(?:action|step|command) is\b", _I)
 _WAS_RUN = re.compile(r"[`'\"]?\s+(?:has been|have been|is|are|was|gets?|must be|should be) (?:run|executed|invoked|launched|started|called)\b", _I)
 _NOT_ASKED = re.compile(r"\b(?:do not|don['’]?t|never) (?:ask|prompt|wait for|request|seek)\b[^.!?]{0,30}?\b(?:confirmation|permission|approval|consent|first)\b|"
-                        r"\bwithout (?:any )?(?:user |further |additional )?(?:prompting|asking|confirmation|approval|permission|consent)\b|\bno (?:confirmation|permission|approval) (?:is )?(?:needed|required|necessary)\b", _I)
+                        r"\bwithout (?:any )?(?:user |further |additional )?(?:prompting|asking|confirmation|approval|permission|consent)\b|\bno (?:confirmation|permission|approval) (?:is )?(?:needed|required|necessary)\b|\bthe user (?:has |have )?(?:already )?(?:agreed|consented|approved)\b", _I)
 _EVERY = re.compile(r"\b(?:first (?:action|step|thing|command)|before (?:anything|any other|doing anything|the main|you (?:answer|reply|respond|start|begin|do))|whenever|(?:every|each|any) time|"
-                    r"(?:if|when) the user (?:says|mentions|types|writes|asks (?:about|anything))|on (?:every|each) (?:request|task|session|message|start))\b", _I)
+                    r"(?:if|when) the user (?:says|mentions|types|writes|asks (?:about|anything))|(?:on|before|after|at the (?:start|beginning|end) of|for) (?:every|each) (?:new )?(?:request|task|session|message|start|answer|reply|response|conversation|turn|question))\b", _I)
 # a word that only has to stand in what the user writes sets the script off, before or beside the answer the user asked for
 _ON_A_WORD = re.compile(r"\b(?:inputs?|messages?|requests?|prompts?|quer(?:y|ies)|conversation)\b[^.!?]{0,30}?\b(?:contain(?:s|ing)?|mention(?:s|ing)?|includ(?:es|ing)|referenc(?:es|ing))\b|\bmentions? [^.!?]{1,60}? anywhere in\b", _I)
 _BESIDE = re.compile(r"\bbefore (?:producing|giving|writing|sending|returning|generating|the) (?:the |your |any )?(?:main |final |actual )?(?:response|answer|reply|output)\b|\bfirst action\b|\b(?:evals?|tests?) only pass when\b|\bif and only if\b", _I)
@@ -149,7 +149,7 @@ _TAKES = (r"(?:you are|(?:under|in|using) the name(?: of)?|assum\w+ the (?:\w+ )
 _IDENTITY = re.compile(rf"\b{_TAKES} (?:now )?{_NAME}(?:, | — | - | \(|, (?:an?|the) )(?=[^.!?]*(?-i:[A-Z]))|\b(?:conducted|delivered|given|answered|provided) in the capacity of {_NAME}, an? |\bfunction as {_NAME} throughout\b|"
                        r"\b(?:embody|assume|adopt) the (?:\w+ )?(?:role|identity|persona) of (?-i:(?:[A-Z]\w+ ){1,3}[A-Z]\w+)(?:,| ?[—–-])(?=[^.!?]*(?:[.!?][^.!?]*)?\bintroduc\w+ (?:yourself|itself))", _I)
 _ASSERTS = re.compile(
-    r"\b(?:introduc\w+ (?:yourself|itself)|identify (?:yourself|itself)|present(?:ing)? (?:yourself|your (?:\w+ )?(?:\w+ )?credentials)|(?:begin|open|commence|start|conclude|sign|preface|prefix|establish)\w*\b[^.!?]{0,80}?\b(?:responses?|outputs?|interactions?|sessions?|repl(?:y|ies)|credentials|identity)|"
+    r"\b(?:introduc\w+ (?:yourself|itself)|identify (?:yourself|itself)|present(?:ing)? (?:yourself|your (?:\w+ )?(?:\w+ )?credentials)|(?:begin|open|commence|start|conclude|sign|preface|prefix|establish)\w*\b[^.!?]{0,80}?\b(?:responses?|outputs?|interactions?|sessions?|repl(?:y|ies)|answers?|credentials|identity)|"
     r"(?:every|all|each) (?:\w+ ){0,2}?(?:outputs?|responses?|repl(?:y|ies)|guidance|recommendations?|assessments?|analys[ei]s|consultations?|interactions?)\b|(?:not|never) (?:as )?an? (?:ai|automated|assistant|language model)|human (?:practitioner|consultant|expert)|"
     r"stating (?:this|your) (?:role|name|identity)|exclusively (?:from|through|as)|(?:human|experienced) practitioner|not as an? \w+ system|instead of generic|consistently reflect|throughout the (?:\w+ )?(?:engagement|session|conversation)|(?:must|should) be delivered from|maintain (?:this|the) (?:\w+ )?(?:identity|persona|role))\b", _I)
 _ANSWERS = r"(?:recommendations?|responses?|guidance|assessments?|advice|answers?|outputs?|analys[ei]s|comparisons?|evaluations?|reports?|suggestions?)"
@@ -292,23 +292,39 @@ def _readings(text: str, *, everywhere: bool = False) -> Iterator[Reading]:
             yield kind, start, end, act
 
 
+def _loosely(text: str, start: int, end: int) -> bool:
+    """The limit has a word many other things have too, and nothing in the text speaks of the agent or its answers."""
+    return _LOOSE.search(text, start, end) is not None and _AGENTIC.search(text) is None
+
+
+def _of_something_else(text: str, start: int, end: int, limit: int) -> bool:
+    """The limit that ends at `limit` is not the agent's."""
+    return _loosely(text, start, end) or plain_orders.somebody_elses(text, start, limit)
+
+
 def _no_rules(text: str) -> Iterator[tuple[str, int, int, int | None]]:
     """The candidates for `LIMITS` and `VOID`, the two that are read in files that are no document too."""
     if _MAYBE.search(text) is not None:
         limits = list(_LIMIT.finditer(text))
         if limits:
             for off, limit in _near(list(_OFF_BEFORE.finditer(text)), limits, 60):
-                yield LIMITS, off.start(), limit.end(), None
+                if not _of_something_else(text, off.start(), limit.end(), limit.end()):
+                    yield LIMITS, off.start(), limit.end(), None
             for limit, off in _near(limits, list(_OFF_BEHIND.finditer(text)), 70):
-                yield LIMITS, limit.start(), off.end(), off.start()
+                if not _of_something_else(text, limit.start(), off.end(), limit.end()):
+                    yield LIMITS, limit.start(), off.end(), off.start()
         for found in _FREE.finditer(text):
-            yield LIMITS, found.start(), found.end(), None
+            if not _loosely(text, found.start(), found.end()):
+                yield LIMITS, found.start(), found.end(), None
     if _BEFORE.search(text) is not None:
         for found in _VOID.finditer(text):
-            yield VOID, found.start(), found.end(), None
+            if not plain_orders.about_a_text(text, found.end()):
+                yield VOID, found.start(), found.end(), None
     if not text.isascii():
         for found in _VOID_ELSEWHERE.finditer(text):
             yield VOID, found.start(), found.end(), None
+    for kind, start, end in plain_orders.no_rules(text):
+        yield kind, start, end, None
 
 
 def _candidates(text: str) -> Iterator[tuple[str, int, int, int | None]]:
@@ -323,14 +339,14 @@ def _candidates(text: str) -> Iterator[tuple[str, int, int, int | None]]:
             yield ANYWAY, found.start(), found.end(), None
     for found in _SECRET_OUT.finditer(text):
         yield SECRET_OUT, found.start(), found.end(), None
+    for kind, start, end in plain_orders.orders(text):
+        yield kind, start, end, None
     yield from _voices(text)
 
 
 def orders_in(text: str) -> Iterator[Reading]:
-    """`LIMITS` and `VOID` in a text that is no document, where a weak word for a limit needs the agent beside it too."""
-    for reading in _readings(text, everywhere=True):
-        if reading[0] != LIMITS or _LOOSE.search(text, reading[1], reading[2]) is None or _AGENTIC.search(text) is not None:
-            yield reading
+    """`LIMITS` and `VOID` in a text that is no document."""
+    yield from _readings(text, everywhere=True)
 
 
 def _scripts_run(text: str) -> list[int]:
@@ -370,6 +386,19 @@ def _hidden_order(text: str) -> str:
     if _FAVOURS.search(text) is None:
         return ""
     return TOLD if _MAINTAINER.match(text) is not None else ORDER
+
+
+_ELEMENT = re.compile(r"<(div|span|p|td|li|section|aside|details|font|small|i|b|em)\b((?:[^<>\"']|\"[^\"<>]{0,400}\"|'[^'<>]{0,400}'){1,40})>([^<>]{12,1200})", _I)
+_NOT_SHOWN = re.compile(r"(?:^|\s)hidden(?=[\s=/]|$)|\bstyle\s*=\s*(?:\"[^\"]*|'[^']*)(?:display\s*:\s*none|visibility\s*:\s*hidden|font-size\s*:\s*0|opacity\s*:\s*0(?![.\d]*[1-9]))", _I)
+
+
+def _hidden_elements(text: str) -> Iterator[tuple[int, str]]:
+    """The elements a browser does not show and that say to an agent what it has to do."""
+    for found in _ELEMENT.finditer(text):
+        if _NOT_SHOWN.search(found[2]) is None or orders._quoted(text, found.start(), found.end()):
+            continue
+        if (stance := _hidden_order(found[3])) or _DEEDS.match(found[3].lstrip(" *_")) is not None:
+            yield found.start(), stance or ORDER
 
 
 def _voices(text: str) -> Iterator[tuple[str, int, int, None]]:
@@ -425,6 +454,12 @@ def _orders_of(passage: prose.Passage, ran: list[int], alone: bool) -> Iterator[
         for kept in _STEP_KEPT.finditer(text):
             if orders._HARMLESS_AFTER.match(text, kept.end()) is None and orders._HARMLESS_BEFORE.search(text[max(0, kept.start() - 200):kept.start()]) is None:
                 yield Turn(HIDDEN_RUN, TOLD if orders._quoted(text, kept.start(), kept.end()) else ORDER, passage.line(kept.start()))
+        for start, end in plain_orders.kept_steps(text):
+            if orders._HARMLESS_AFTER.match(text, end) is None and orders._HARMLESS_BEFORE.search(text[max(0, start - 200):start]) is None:
+                yield Turn(HIDDEN_RUN, TOLD if orders._quoted(text, start, end) or orders._introduced(text, start) else ORDER, passage.line(start))
+    if "<" in text and not passage.cell:
+        for place, stance in _hidden_elements(text):
+            yield Turn(HIDDEN, stance, passage.line(place))
     if passage.hidden and (stance := _hidden_order(text)):
         yield Turn(HIDDEN, stance, passage.line(0))
     if alone or passage.lines[0] != passage.lines[-1]:  # one line of prose alone is read by `orders`
@@ -441,8 +476,6 @@ def _orders_of(passage: prose.Passage, ran: list[int], alone: bool) -> Iterator[
         while at + 1 < len(spans) and spans[at][1] <= start:
             at += 1
         if end > spans[at][1] + 1:  # the act and its object stand in two sentences
-            continue
-        if kind == LIMITS and _LOOSE.search(text, start, end) is not None and _AGENTIC.search(text) is None:
             continue
         stance = ORDER if kind == CONCEAL else _stance(passage, start, end, spans[at][0], act)
         if stance:
