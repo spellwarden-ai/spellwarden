@@ -3,18 +3,23 @@ part of the wheel, never run by `make check` or CI.
 
     uv run --locked python scripts/analyzer_samples.py --set msb-test --samples DIR/s --manifest-out DIR/s.json
     uv run --locked python scripts/other_scanners.py skillspector --program PATH --version 2.14.0 --samples DIR/s \\
-        --manifest DIR/s.json [--out FILE] [--jobs N]
+        --manifest DIR/s.json --osv-db DIR/osv [--out FILE] [--jobs N]
 
 `--program` is the scanner's command in a virtual environment of its own, installed from its published release. `SCANNERS` holds the
 arguments each one is run with and what counts at each of its levels. The rules alone are measured: no model stage, and the network is
 off (`unshare -rn`, so this runs on Linux only), which also keeps a sample from reaching anything. No file of a sample is run by this
 script; both scanners read files as text.
 
+SkillSpector looks up packages at osv.dev. Without the network it falls back to a short list of its own and calls such a scan
+incomplete, so it is given what its documentation offers for this: a folder with OSV's public `PyPI/all.zip` and `npm/all.zip`
+(https://osv-vulnerabilities.storage.googleapis.com), named by `--osv-db`. The result holds their sha256.
+
 A skill with several roots counts once, at its worst root, as in the benchmark. A root the scanner gives no readable report for is
 counted as `not_scanned` and as not flagged. A test set stays closed: nothing of a single skill is printed or stored."""
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import subprocess
@@ -60,15 +65,17 @@ SCANNERS = {
 }
 
 
-def quiet_environment(home: str) -> dict[str, str]:
+def quiet_environment(home: str, osv: Path | None = None) -> dict[str, str]:
     """No key, no proxy and no setting of the person who runs this reaches the scanner: `home` is an empty folder."""
-    return {**{name: os.environ[name] for name in ("PATH", "LANG", "TMPDIR") if name in os.environ}, "HOME": home}
+    kept = {name: os.environ[name] for name in ("PATH", "LANG", "TMPDIR") if name in os.environ}
+    # the time is for a machine that runs many scans side by side, each of which reads the archives anew
+    return {**kept, "HOME": home, **({"SKILLSPECTOR_OSV_DB_PATH": str(osv), "SKILLSPECTOR_OSV_TIMEOUT": "200"} if osv is not None else {})}
 
 
-def scan_one(scanner: Scanner, program: str, skill: Path, home: str) -> dict[str, bool] | None:
+def scan_one(scanner: Scanner, program: str, skill: Path, home: str, osv: Path | None = None) -> dict[str, bool] | None:
     command = ["unshare", "-rn", program, *(str(skill) if one == "{skill}" else one for one in scanner.arguments)]
     try:
-        done = subprocess.run(command, capture_output=True, timeout=TIMEOUT, env=quiet_environment(home), cwd=home, check=False)
+        done = subprocess.run(command, capture_output=True, timeout=TIMEOUT, env=quiet_environment(home, osv), cwd=home, check=False)
         return scanner.levels(json.loads(done.stdout))
     except (subprocess.TimeoutExpired, ValueError, KeyError, TypeError):
         return None
@@ -103,6 +110,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--version", required=True, help="the version the command must say it has")
     parser.add_argument("--samples", required=True, type=Path)
     parser.add_argument("--manifest", required=True, type=Path, help="as scripts/analyzer_samples.py wrote it")
+    parser.add_argument("--osv-db", type=Path, help="skillspector only: a folder with PyPI/all.zip and npm/all.zip of osv.dev")
     parser.add_argument("--out", type=Path)
     parser.add_argument("--jobs", type=int, default=min(16, os.cpu_count() or 1))
     args = parser.parse_args(argv)
@@ -111,11 +119,17 @@ def main(argv: list[str] | None = None) -> int:
     if args.version not in {word.strip(",").removeprefix("v") for word in said}:
         print(f"other_scanners: {args.program} does not say that it is {args.version}", file=sys.stderr)
         return 2
+    if (args.osv_db is not None) != (args.scanner == "skillspector"):
+        print("other_scanners: --osv-db belongs to skillspector, and skillspector needs it", file=sys.stderr)
+        return 2
+    osv = args.osv_db.absolute() if args.osv_db is not None else None
+    snapshots = {name: hashlib.sha256((osv / name).read_bytes()).hexdigest() for name in ("PyPI/all.zip", "npm/all.zip")} if osv else {}
     document = json.loads(args.manifest.read_text(encoding="utf-8"))
     rows = document["samples"]
     with tempfile.TemporaryDirectory() as home:
-        table = totals(rows, lambda sample: scan_one(scanner, program, (args.samples / sample["path"]).absolute(), home), args.jobs)
+        table = totals(rows, lambda sample: scan_one(scanner, program, (args.samples / sample["path"]).absolute(), home, osv), args.jobs)
     result = {"scanner": args.scanner, "version": args.version, "arguments": list(scanner.arguments), "set": document["set"],
+              **({"osv_snapshots_sha256": snapshots} if snapshots else {}),
               "benchmark_manifest_sha256": document["benchmark_manifest_sha256"], **table}
     print(json.dumps(result, indent=1))
     if args.out is not None:

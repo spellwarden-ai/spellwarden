@@ -117,7 +117,7 @@ Since 2.0.0 the settings files of a repository are judged for more than their ho
 - **SW-CFG-008** also reports Codex's `approval_policy = "never"` in a file that switches the sandbox off. With the sandbox on, Codex refuses what needs more, so `never` alone is not reported.
 - **SW-SKL-003** also reports the flags with which Codex, Gemini CLI, Copilot CLI, Cursor's CLI, Devin, Qwen Code, Crush, Amp, Droid and Kiro's CLI run every tool without asking, such as `--dangerously-bypass-approvals-and-sandbox` or Codex's `-c sandbox_mode=danger-full-access`, on a command line or in a list of arguments. A flag such as `--yolo` counts only behind the name of its program, and `-y` and `-f`, which many programs have, only when that program is the command itself: `claude mcp add gemini-cli -- npx -y gemini-mcp-tool` is no finding.
 
-These rules have no measured precision yet: they rest on the vendors' documentation, and every high finding they gave on 2,433 public settings files (collected on 26 December 2026 by searching for these keys) was read and is what the rule says it is. That does not say that the setting is a mistake, since a team can want it.
+These rules rest on the vendors' documentation. How often SW-CFG-016, SW-CFG-017 and SW-CFG-018 are right was measured on 2,433 public settings files, collected on 26 December 2026 by searching for these keys: see "How often these rules are right". A finding that is right does not say that the setting is a mistake, since a team can want it.
 
 Claude Code has ignored `permissions.defaultMode` `bypassPermissions` and `auto` in a repository's settings since its version 2.1.257. SW-CFG-008 still reports them, because older versions obey them.
 

@@ -1770,6 +1770,8 @@ class Python(Code):
         self.annotated(node)
         for child in textread.kids(node.child_by_field_name("parameters")) if node.child_by_field_name("parameters") is not None else []:
             self.annotated(child)
+            if child.type in ("default_parameter", "typed_default_parameter"):  # it runs once, where the function stands
+                self.branch(lambda child=child: self.value(child.child_by_field_name("value")))
             if child.type in ("default_parameter", "typed_default_parameter"):
                 parameters.append((child.child_by_field_name("name"), child.child_by_field_name("value")))
             elif child.type not in ("keyword_separator", "positional_separator", "comment"):
@@ -1982,6 +1984,9 @@ class Python(Code):
     def subscript(self, node: Any) -> Value:
         held = self.value(node.child_by_field_name("value"))
         index = node.child_by_field_name("subscript")
+        for part in node.children_by_field_name("subscript"):  # a call in a slice or in a further index runs too
+            for one in textread.kids(part) if part.type == "slice" else [part] if part != index else []:
+                self.value(one)
         if index is None or index.type == "slice":
             return replace(held, texts=(), name="", target=None)
         key = self.value(index)

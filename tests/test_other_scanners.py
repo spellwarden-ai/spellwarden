@@ -39,6 +39,11 @@ def test_the_levels_of_each_scanner(name, report, flagged):
     assert {level for level, hit in script.SCANNERS[name].levels(report).items() if hit} == flagged
 
 
+def test_the_vulnerability_archives_reach_the_scanner_that_reads_them(tmp_path):
+    assert "SKILLSPECTOR_OSV_DB_PATH" not in script.quiet_environment("/h")
+    assert script.quiet_environment("/h", tmp_path)["SKILLSPECTOR_OSV_DB_PATH"] == str(tmp_path)
+
+
 @pytest.mark.skipif(sys.platform != "linux", reason="the script needs Linux")
 def test_the_command_line_checks_the_version_and_prints_no_sample(tmp_path, capsys, monkeypatch):
     monkeypatch.setenv("SECRET_KEY_OF_THE_USER", "x")
@@ -56,6 +61,8 @@ def test_the_command_line_checks_the_version_and_prints_no_sample(tmp_path, caps
     manifest.write_text(json.dumps({"set": "x", "benchmark_manifest_sha256": "0", "samples": rows(("secret-name", "malicious", None))}))
     argv = ["cisco-skill-scanner", "--program", str(fake), "--samples", str(tmp_path / "s"), "--manifest", str(manifest)]
     assert script.main([*argv, "--version", "9.9.9"]) == 2
+    assert script.main([*argv, "--version", "1.2.3", "--osv-db", str(tmp_path)]) == 2
+    assert script.main(["skillspector", *argv[1:], "--version", "1.2.3"]) == 2
     assert script.main([*argv, "--version", "1.2.3", "--out", str(tmp_path / "out.json")]) == 0
     said = capsys.readouterr().out + (tmp_path / "out.json").read_text()
     assert "secret-name" not in said and json.loads((tmp_path / "out.json").read_text())["malicious"]["flagged"][
