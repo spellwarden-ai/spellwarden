@@ -565,6 +565,8 @@ class Shell(Reading):
             return Value(origins=(fv.Origin("environment", "all of it", line),))
         if name == "printenv":
             return NOTHING
+        if name == "dirname" and plain and re.fullmatch(rf"{HOLE}(?:0|BASH_SOURCE){fv.END}", _words(plain[0])):
+            return Value((fv.hole("SCRIPT_DIR"),))
         if name in ("read", "mapfile", "readarray"):
             for word in words:
                 if re.fullmatch(r"[A-Za-z_]\w*", word):
@@ -976,7 +978,7 @@ def _follow(state: State, source: textmap.Source, root: Any, flow_code: Any) -> 
         reading.block(root)
         _uncalled(reading)
         if state.facts is not None:
-            state.facts.own.update(reading.functions)  # a function of one file is called from another
+            state.facts.defines(reading.functions, source.text, source.first_line)  # a function of one file is called from another
     else:
         (flow_code.Python if source.lang == "python" else flow_code.JavaScript)(state, source.lines(), source.first_line).program(root)
 

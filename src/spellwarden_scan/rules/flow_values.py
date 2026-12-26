@@ -200,7 +200,7 @@ def named_secrets(texts: Iterable[str]) -> list[str]:
 
 # --- hosts ---------------------------------------------------------------------------------------------------------------
 
-_URL = re.compile(rf"(?:^|[\s\"'=])(?:https?|wss?|ftp|tcp|udp)://(?:[^/\s@{HOLE}]*@)?(\[[^\]]+\]|[^/\s:?#\"'\\]+)", _I)
+_URL = re.compile(r"(?:^|[\s\"'=])(?:https?|wss?|ftp|tcp|udp)://([^/\s?#\"']*)", _I)  # the whole authority: name, password, host, port
 # the services an origin's secrets belong to: sent there, they are used
 _OWN = (
     (re.compile(r"\.aws|\.boto|\.s3cfg", _I), ("amazonaws.com", "aws.amazon.com")), (re.compile(r"gcloud", _I), ("googleapis.com", "google.com")),
@@ -214,8 +214,20 @@ _OWN = (
 
 def hosts(value: Value) -> list[str]:
     """The hosts the texts of an address name; a host that is a hole is `$NAME`."""
-    found = [readable(match.group(1)).strip("[]").lower() for text in value.texts for match in [_URL.search(text)] if match]
+    found = [host for text in value.texts for match in [_URL.search(text)] if match for host in hosts_of(match.group(1))]
     return list(dict.fromkeys(found))
+
+
+def hosts_of(authority: str) -> list[str]:
+    """The host of an address's authority: what stands behind the last `@`, without the port. Two when a backslash is in it, since one
+    program reads the host before it and another the one behind the `@` that follows."""
+    before, slash, after = authority.partition("\\")
+    found = []
+    for part in (before, after.rpartition("@")[2] if slash and "@" in after else ""):
+        host = readable(part.rpartition("@")[2]).lower()
+        host = host[1:].split("]", 1)[0] if host.startswith("[") else host.split(":", 1)[0]
+        found += [host] if host else []
+    return found
 
 
 # names under those domains that anybody can rent, or read what is sent to
