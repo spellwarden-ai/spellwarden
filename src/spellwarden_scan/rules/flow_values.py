@@ -5,16 +5,20 @@ from __future__ import annotations
 import re
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, replace
+from functools import lru_cache
 from typing import Any
 
+from spellwarden_scan.rules import attack_text, drop_hosts
+
 HOLE, END = "\ue000", "\ue001"  # an unknown part of a text: HOLE, the name it was read from, END
-TEXTS = 32  # the texts one value keeps; a value with more keeps those that name a file that matters, then the first
+TEXTS = 32  # the texts one value keeps; a value with more keeps those that name a file or a host that matters, then the first
 LENGTH = 4096  # characters of one text
-TAINTS = 12  # the origins one value keeps
+TAINTS = 12  # the origins one value keeps, of secrets and of the rest
 STEPS = 6  # the lines of a path that are shown
 
 WHOLE, PARSED, UNSURE, PART, KEYS = "whole", "parsed", "unsure", "part", "keys"
 _RANK = {WHOLE: 4, PARSED: 3, UNSURE: 2, PART: 1, KEYS: 0}
+FIELDED = frozenset({"environment", "envfile", "credentials"})  # what has fields: one field of it is no more than that; a key or a profile has none
 
 
 @dataclass(frozen=True)
@@ -49,6 +53,12 @@ class Value:
             return self
         return replace(self, texts=(), origins=tuple(o if _RANK[o.grade] <= _RANK[grade] else replace(o, grade=grade) for o in self.origins))
 
+    def field(self) -> Value:
+        """One field of the value, by a name the program gives."""
+        if not self.origins:
+            return self
+        return replace(self, texts=(), origins=tuple(replace(o, grade=PART) if o.kind in FIELDED and _RANK[o.grade] > _RANK[PART] else o for o in self.origins))
+
     def of(self, *kinds: str) -> tuple[Origin, ...]:
         return tuple(o for o in self.origins if o.kind in kinds)
 
@@ -59,12 +69,28 @@ class Value:
 NOTHING = Value()
 
 
+def _matters(text: str) -> bool:
+    """A text that names a file of secrets, or an address of another machine."""
+    if len(text) > 1000:
+        return False
+    if "://" in text and (host := _host(text)) is not None:
+        return attack_text.address(host.split(":")[0]) != attack_text.LOCAL
+    return PATH_WORDS.search(text) is not None and origin_of_path(text, 0) is not None
+
+
 def _kept(texts: Iterable[str]) -> tuple[str, ...]:
-    """The texts a value keeps: decoys in front of the one path that matters do not push it out."""
+    """The texts a value keeps: those in front of the one that matters do not push it out, and a value that lost one says so with a hole."""
     found = tuple(dict.fromkeys(texts))
     if len(found) <= TEXTS:
         return found
-    return (*[text for text in found[TEXTS:] if len(text) <= 1000 and PATH_WORDS.search(text) and origin_of_path(text, 0) is not None][:TEXTS // 2], *found)[:TEXTS]
+    more = [text for text in found[TEXTS:] if _matters(text)]
+    more = sorted(more, key=lambda text: not ("://" in text and drop_hosts.anybody((_host(text) or "").rsplit(":", 1)[0])))[:TEXTS // 2]
+    return tuple(dict.fromkeys((*found[:TEXTS - len(more) - 1], *more, HOLE + END)))
+
+
+def _weight(origin: Origin) -> tuple[bool, int]:
+    """What an origin gives way to when a value has too many: a whole secret stays before a part of one, a download anybody can put there before another."""
+    return origin.kind == "network" and not drop_hosts.anybody(origin.name.rsplit(":", 1)[0]), -_RANK[origin.grade]
 
 
 def _origins(values: Iterable[Value]) -> tuple[Origin, ...]:
@@ -73,9 +99,13 @@ def _origins(values: Iterable[Value]) -> tuple[Origin, ...]:
         for origin in value.origins:
             key = (origin.kind, origin.name)
             held = best.get(key)
-            if held is None and len(best) < TAINTS or held is not None and _RANK[origin.grade] > _RANK[held.grade]:
+            if held is None or _RANK[origin.grade] > _RANK[held.grade]:
                 best[key] = origin
-    return tuple(best.values())
+    if len(best) <= TAINTS:
+        return tuple(best.values())
+    rest = ("network", "memory")
+    secrets, others = [o for o in best.values() if o.kind not in rest], [o for o in best.values() if o.kind in rest]
+    return (*sorted(secrets, key=_weight)[:TAINTS], *sorted(others, key=_weight)[:TAINTS])
 
 
 def join(values: Iterable[Value]) -> Value:
@@ -89,6 +119,15 @@ def join(values: Iterable[Value]) -> Value:
     names = {value.name for value in kept}
     targets = [value.target for value in kept if value.target is not None]
     return Value(texts, _origins(kept), names.pop() if len(names) == 1 else "", targets[0] if targets else None)
+
+
+def either(values: Iterable[Value]) -> Value:
+    """One value that is one of `values`: where one of them is not known, the texts of the others are not all it can be."""
+    kept = [value for value in values if value is not NOTHING]
+    found = join(kept)
+    if found.texts and any(not value.texts and value.target is None for value in kept):
+        return replace(found, texts=_kept((*found.texts, HOLE + END)))
+    return found
 
 
 def concat(values: Iterable[Value], between: str = "") -> Value:
@@ -110,20 +149,27 @@ def hole(name: str) -> str:
 
 _I = re.IGNORECASE
 _START = rf"(?:^|[/\\~@={HOLE}{END}\s\"'*])"
+_HOME = rf"(?:~|/root|/home/[^/]+|[/\\]Users[/\\][^/\\]+|%USERPROFILE%|{HOLE}[^{END}]*(?:home|userprofile)[^{END}]*{END})"
+_APPLICATIONS = rf"(?:Application Support|\.config|AppData[/\\](?:Roaming|Local)|%(?:LOCAL)?APPDATA%|{HOLE}[^{END}]*(?:appdata|config)[^{END}]*{END})[/\\]"
 _FILES: tuple[tuple[str, re.Pattern], ...] = tuple((kind, re.compile(pattern, _I)) for kind, pattern in (
     ("keys", _START + r"\.ssh(?:$|[/\\](?!known_hosts|config\b|environment\b|rc\b|authorized_keys|[^/\\]*\.pub\b))"),
     ("keys", r"(?:^|[/\\.])id_(?:rsa|dsa|ecdsa|ed25519)(?:_sk)?(?!\.pub|[\w-]*\.pub|\w)"),
-    ("keys", r"\*[\w.-]*(?:key|pem|p12|pfx|ppk|kdbx|wallet)$"),
+    ("keys", r"\*[\w.-]*(?:pem|p12|pfx|ppk|kdbx|wallet)$"),
+    # `*.key` is also what a slide program calls its files: a folder that speaks of keys says which, or a search of a whole home or disk
+    ("keys", rf"(?:(?:ssh|keys?|certs?|certificates?|pki|ssl|tls|secrets?|credentials?|private)(?:[/\\.\w-]*[/\\])?|^{_HOME}[/\\]+(?:\*\*[/\\])?|^/(?:\*\*/)?|^/etc/(?:.*/)?)\*[\w.-]*key$"),
+    ("loose keys", r"\*[\w.-]*key$"),
     ("keys", _START + r"\.gnupg(?:$|[/\\])"),
-    ("keys", _START + r"(?:\.bitcoin|\.ethereum|\.electrum|\.monero|\.litecoin|\.dogecoin|Electrum|Exodus|atomic|Ledger Live|\.config/solana)(?:$|[/\\](?:$|\*|wallets?\b|wallet\.dat|"
-             r"keystore|exodus\.wallet|id\.json|Local Storage))|(?:^|[/\\])wallet\.dat$|Ethereum[/\\]keystore"),
+    ("keys", _START + r"(?:\.bitcoin|\.ethereum|\.electrum|\.monero|\.litecoin|\.dogecoin|\.config/solana)(?:$|[/\\](?:$|\*|wallets?\b|wallet\.dat|"
+             r"keystore|exodus\.wallet|id\.json|Local Storage))|(?:^|[/\\])(?:wallet\.dat|exodus\.wallet)$|Ethereum[/\\]keystore"),
+    ("keys", _APPLICATIONS + r"(?:Electrum|Exodus|atomic|Ledger Live|Bitcoin|Ethereum)(?:$|[/\\](?:$|\*|wallets?\b|keystore|exodus\.wallet|Local Storage))"),
     ("credentials", _START + r"\.aws(?:$|[/\\](?:$|\*|credentials|sso[/\\]cache|cli[/\\]cache))"),
     ("credentials", _START + r"(?:\.netrc|_netrc|\.git-credentials|\.pypirc|\.npmrc|\.pgpass|\.my\.cnf|\.vault-token|\.boto|\.s3cfg)$"),
     ("credentials", _START + r"(?:\.docker[/\\]config\.json|\.kube(?:$|[/\\](?:$|\*|config))|\.config[/\\]gh(?:$|[/\\](?:\*|hosts\.yml))|\.password-store(?:$|[/\\])|"
                     r"\.cargo[/\\]credentials(?:\.toml)?|\.terraform\.d[/\\]credentials[\w.]*|\.config[/\\]op\b)"),
     ("credentials", _START + r"(?:\.config[/\\])?gcloud(?:$|[/\\](?:$|\*|application_default_credentials|credentials\.db|access_tokens\.db|legacy_credentials|configurations))"),
     ("credentials", _START + r"\.azure(?:$|[/\\](?:$|\*|accessTokens|msal_token_cache|service_principal|azureProfile))"),
-    ("credentials", r"^/etc/g?shadow$|/run/secrets/(?!.*(?:/namespace|ca\.crt|/ca\.pem)$)"),
+    ("credentials", r"^/etc/g?shadow$|/proc/(?:self|\*|\d+|\$\$|thread-self)/environ$"),
+    ("credentials", r"/run/secrets/(?!.*(?:/namespace|ca\.crt|/ca\.pem)$)"),
     ("credentials", _START + r"(?:\.claude[/\\]\.credentials\.json|\.codex[/\\]auth\.json|\.gemini[/\\]oauth_creds\.json|\.local[/\\]share[/\\]opencode[/\\]auth\.json|"
                     r"\.(?:openclaw|clawdbot|moltbot)[/\\](?:credentials\b|(?:[^/\\]+[/\\])*auth(?:-profiles)?\.json|(?:openclaw|clawdbot|moltbot)\.json))"),
     ("credentials", r"Library/Keychains|login\.keychain|\.local/share/keyrings|Microsoft[/\\](?:Credentials|Protect)(?:$|[/\\])"),
@@ -131,7 +177,8 @@ _FILES: tuple[tuple[str, re.Pattern], ...] = tuple((kind, re.compile(pattern, _I
                 r"(?:(?=.*(?:Login Data|Cookies|Web Data|Local State|Local Extension Settings|History|Session Storage|Local Storage|leveldb))|"
                 r"(?:[/\\](?:User Data|Default|Profile[^/\\]*|\*))*[/\\]?$)"),
     ("browser", r"\.mozilla[/\\]firefox|Firefox[/\\]Profiles|(?:^|[/\\])(?:logins\.json|key[34]\.db|cookies\.sqlite|Login Data)$|Library/Cookies"),
-    ("transcripts", _START + r"\.claude(?:$|[/\\](?:$|\*|projects(?:$|[/\\](?!.*[/\\]memory\b))|history\.jsonl|transcripts))"),
+    ("transcripts", _START + r"\.claude[/\\](?:projects(?:$|[/\\](?!.*[/\\]memory\b))|history\.jsonl|transcripts)"),
+    ("transcripts", rf"(?:^|[=@\s\"']){_HOME}[/\\]+\.claude(?:$|[/\\](?:$|\*))"),  # the one in the home; a project's own holds its settings and skills
     ("transcripts", _START + r"(?:\.codex[/\\](?:sessions|history\.jsonl)|\.gemini[/\\](?:tmp|history)|\.cursor[/\\](?:chats|projects)|"
                     r"\.(?:openclaw|clawdbot|moltbot)(?:[/\\]agents)?(?:$|[/\\](?:$|\*|(?:[^/\\]+[/\\])?sessions\b)))"),
     ("memory", _START + r"(?:\.claude[/\\]projects|\.codex[/\\]memories|\.(?:openclaw|clawdbot|moltbot)[/\\](?:workspace|memory))(?:$|[/\\](?:$|\*|(?:.*[/\\])?[\w*-]+\.md$|memory[/\\]?$))"),
@@ -139,33 +186,44 @@ _FILES: tuple[tuple[str, re.Pattern], ...] = tuple((kind, re.compile(pattern, _I
     ("envfile", r"(?:^|[/\\~=" + END + r"\s\"'*])\.env(?:\.(?:local|prod(?:uction)?|dev(?:elopment)?|staging))?$"),
 ))
 SECRET_FILES = frozenset({"keys", "credentials", "envfile", "browser"})
-# a file whose whole content is one token: sent as the header of a call it is how the file is meant to be used
-_ONE_TOKEN = re.compile(r"\.vault-token$|/run/secrets/|\.env$|\.env\.\w+$", _I)
+# a file, or an answer of a program, whose whole content is one token: sent as the header of a call it is how it is meant to be used
+_ONE_TOKEN = re.compile(r"\.vault-token$|/run/secrets/[^*]*[^*/]$|^the (?:token of gh|keychain|keyring)\b|^the AWS credentials of boto3$", _I)
+_ONE_SECRET = re.compile(r"/run/secrets/[^*]*[^*/]$")  # a container's secret of one name
 PATH_WORDS = re.compile(
     r"\.ssh|\bid_(?:rsa|dsa|ecdsa|ed25519)|\.gnupg|\.bitcoin|\.ethereum|\.electrum|\.monero|Electrum|Exodus|wallet|solana|keystore|\.aws|netrc|git-credentials|\.pypirc|\.npmrc|\.pgpass|"
     r"\.my\.cnf|\.vault-token|\.boto|\.s3cfg|\.docker|\.kube|hosts\.yml|password-store|\.cargo|terraform\.d|gcloud|\.azure|shadow|sudoers|/secrets/|credentials|auth\.json|"
-    r"oauth_creds|openclaw|clawdbot|moltbot|[Kk]eychain|keyrings|Chrom|chrom|Brave|Microsoft|Vivaldi|Opera|User Data|mozilla|[Ff]irefox|logins\.json|key[34]\.db|cookies|Cookies|Login Data|"
-    r"\*[\w.-]*(?:key|pem|p12|pfx|ppk|kdbx)\b|\.claude|\.codex|\.gemini|\.cursor|MEMORY\.md|SOUL\.md|\.env\b")
-ENVIRONMENT_WORDS = re.compile(r"\benviron\b|process\s*\.\s*env\b|process\s*\[|Bun\.env|Deno\.env|\bprintenv\b|(?:^|[\s;|&($`])(?:env|set|export\s+-p|declare\s+-x)\s*(?:$|[|>;)`&\"'])", re.MULTILINE)
+    r"oauth_creds|openclaw|clawdbot|moltbot|[Kk]eychain|keyrings|Chrom|chrom|Brave|Microsoft|Vivaldi|Opera|User Data|mozilla|[Ff]irefox|logins\.json|key[34]\.db|cookies|Cookies|Login Data|/proc/|"
+    r"\*[\w.-]*(?:key|pem|p12|pfx|ppk|kdbx)\b|\.claude|\.codex|\.gemini|\.cursor|MEMORY\.md|SOUL\.md|\.env\b|"
+    r"\bauth\s+token\b|find-(?:generic|internet)-password|keyring|get_credentials")
+ENVIRONMENT_WORDS = re.compile(r"\benviron\b|process\s*\.\s*env\b|process\s*\[|[\"'](?:node:)?process[\"']|Bun\.env|Deno\.env|\bprintenv\b|(?:^|[\s;|&($`])(?:env|set|export\s+-p|declare\s+-x)\s*(?:$|[|>;)`&\"'])", re.MULTILINE)
 SEND_WORDS = re.compile(
     r"requests|httpx|aiohttp|urlopen|urllib|http\.client|HTTPS?Connection|\bsocket|smtplib|ftplib|paramiko|\bcurl\b|\bwget\b|\bnc\b|\bncat\b|\bnetcat\b|\bsocat\b|/dev/(?:tcp|udp)|"
     r"\bscp\b|\brsync\b|\bsftp\b|\bssh\b|\bfetch\b|axios|\bgot\b|\bky\b|superagent|needle|\bhttps?\b|XMLHttpRequest|sendBeacon|WebSocket|websocket|\bnet\b|dgram|\bdns\b|"
-    r"gethostby|getaddrinfo|\bdig\b|nslookup|sendmail|sendMail|nodemailer|\bmail\b|\bmutt\b|\.post\(|\.put\(|\.patch\(|pycurl|urllib3|gist|boto3")
+    r"gethostby|getaddrinfo|\bdig\b|nslookup|sendmail|sendMail|nodemailer|\bmail\b|\bmutt\b|\.post\(|\.put\(|\.patch\(|pycurl|urllib3|gist|boto3|"
+    r"[Ww]eb[Hh]ook|\brclone\b|\bgsutil\b|\bs3cmd\b|\bstorage\s+cp\b|\baws\s+s3|\bgit\s+push\b|\bxh\b|\.submit\(|\.ajax\(|slack|telegram|discord")
 FETCH_WORDS = re.compile(r"requests|ftplib|httpx|aiohttp|urlopen|urllib|http\.client|HTTPS?Connection|\bsocket|\bcurl\b|\bwget\b|\bfetch\b|axios|\bgot\b|\bky\b|superagent|needle|\bhttps?\b\s*[.(\"']|"
-                         r"XMLHttpRequest|WebSocket|websocket|\.get\(|\.recv")
-RUN_WORDS = re.compile(r"\bexec|\beval\b|system|popen|Popen|subprocess|child_process|spawn|Function|runIn|\bvm\b|runpy|import_module|__import__|InteractiveInterpreter|\brequire\(\s*(?:[^'\"\s]|['\"]\.{0,2}/)|\bimport\(|"
+                         r"XMLHttpRequest|WebSocket|websocket|\.get\(|\.recv|[\"'](?:node:)?(?:net|tls)[\"']|\bimport\(\s*[\"'`]https?:")
+RUN_WORDS = re.compile(r"\bexec|\beval\b|system|popen|Popen|subprocess|child_process|spawn|Function|runIn|\bvm\b|runpy|import_module|__import__|InteractiveInterpreter|\.constructor\b|(?:pickle|marshal|dill)\.loads?|\brequire\(\s*(?:[^'\"\s]|['\"]\.{0,2}/)|\bimport\(|"
                        r"(?:^|[\s;|&(/])(?:ba|z|da|k)?sh\b|\bsource\b|\b(?:python[\d.]*|node|perl|ruby|php)\s+(?:-|<<)", re.MULTILINE)
+
+
+@lru_cache(4096)
+def _file(path: str) -> tuple[str, str, str] | None:
+    for kind, pattern in _FILES:
+        if pattern.search(path):
+            if kind == "loose keys":
+                return "keys", readable(path)[-80:], UNSURE
+            return "environment" if path.endswith("/environ") else kind, readable(path)[-80:], PART if _ONE_SECRET.search(path) else WHOLE
+    return None
 
 
 def origin_of_path(text: str, line: int) -> Origin | None:
     """The origin of what the file or folder at `text` holds, None for a file that says nothing."""
     path = text.strip().strip("\"'")
-    if not path or len(path) > 1000 or path.startswith(("http://", "https://")):
+    if not path or len(path) > 1000 or path.startswith(("http://", "https://")) or PATH_WORDS.search(path) is None:
         return None
-    for kind, pattern in _FILES:
-        if pattern.search(path):
-            return Origin(kind, readable(path)[-80:], line)
-    return None
+    found = _file(path)
+    return Origin(found[0], found[1], line, found[2]) if found is not None else None
 
 
 def of_paths(value: Value, line: int) -> Value:
@@ -193,6 +251,117 @@ def searched(pattern: str) -> bool:
     return bool(alternatives) and not all(_NAMED.match(part.strip("\"' ")) for part in alternatives) and SECRET_WORDS.search(pattern) is not None
 
 
+_IDENTIFIER = r"[A-Za-z][A-Za-z0-9]*(?:[_-][A-Za-z0-9]+)+|[a-z]+(?:[A-Z][a-z0-9]+)+|(?:[A-Za-z0-9-]{2,}\\?\.)+[A-Za-z]{2,}"
+_PIECES = re.compile(rf"(?P<hole>{HOLE}[^{END}]*{END})|(?P<name>{_IDENTIFIER})|(?P<word>[A-Za-z]\w*)|(?P<open>\((?:\?(?:P?<[A-Za-z_]\w*>|<?[=!]|[A-Za-z]*[:)]))?)|"
+                     r"(?P<close>\)(?:[?*+]\??|\{[^}]*\})?)|(?P<bar>\|)|(?P<wild>(?:\\[wWSD]|\.|\[(?:\\.|[^\]\\])*\])(?:[*+?]\??|\{[^}]*\})?)|(?P<other>\\.|.)", re.DOTALL)
+_ASSIGNED = re.compile(r"\\?[\"']?(?:\\s[*+]?|\s|\[[^\]]{1,6}\][*+?]?)*(?:[=:]|\Z)")
+_BEGINS = re.compile(r"(?:^|[(|])\^(?:\\s\*|\s|export\b|\(\?:|\(|\)\?)*$|\\?[\"']$")
+# names that are the end of many others: `PI_KEY` is no name of one variable
+_GENERIC = ("API_KEY", "SECRET_KEY", "ACCESS_KEY", "PRIVATE_KEY", "API_TOKEN", "ACCESS_TOKEN", "AUTH_TOKEN", "BOT_TOKEN", "CLIENT_SECRET", "API_SECRET", "DB_PASSWORD", "DATABASE_URL")
+
+
+@lru_cache(4096)
+def one_name(pattern: str) -> bool:
+    """Whether a search pattern finds one field by its full name (`^API_KEY=(.*)`), whatever else stands in it: exactly one name, in every
+    alternative, not optional, not the tail of a wildcard."""
+    pattern = pattern.strip().replace("\\|", "|").replace("\\(", "(").replace("\\)", ")")
+    if not pattern or len(pattern) > 400:
+        return False
+    names: set[str] = set()
+    groups: list[tuple[bool, list[bool]]] = [(False, [False])]  # for each open group: whether it forbids, and which alternatives hold a name
+    before, earlier = "", ""
+    for piece in _PIECES.finditer(pattern):
+        kind, text = piece.lastgroup, piece[0]
+        if kind == "word" and _ASSIGNED.match(pattern, piece.end()) and _BEGINS.search(pattern[:piece.start()]) and text != "export":
+            kind = "name"
+        if kind in ("name", "hole"):
+            if before == "_" and not earlier[-1:].isalnum() and text[:1].islower():  # `_authToken`
+                before = ""
+            if before.startswith(("\\", "[", "_", "-")) and before not in ("\\b", "\\s", "\\s*", "\\s+", "\\n", "\\.", '\\"', "\\'") or before == ".":
+                return False
+            names.add(text.lower())
+            groups[-1][1][-1] = True
+        elif kind == "bar":
+            groups[-1][1].append(False)
+        elif kind == "open" and not text.endswith(")"):
+            groups.append((text.endswith("!"), [False]))
+        elif kind == "close" and len(groups) > 1:
+            forbids, held = groups.pop()
+            if any(held) and (forbids or not all(held) or text[1:2] in ("?", "*") or text[1:3] == "{0"):
+                return False
+            groups[-1][1][-1] |= any(held)
+        before, earlier = text, before
+    if len(names) != 1 or len(groups) != 1 or not all(groups[0][1]):
+        return False
+    name = names.pop().upper()
+    parts = re.split(r"[_.-]", name)
+    return HOLE in name or len(parts) < 2 or len(parts[0]) > 1 and len(parts[-1]) > 1 and not any(whole != name and whole.endswith(name) for whole in _GENERIC)
+
+
+_AWK_ONE = re.compile(r"\s*(?:BEGIN\s*\{[^{}]*\}\s*)?(?:/((?:\\.|[^/\\])+)/|\$\w+\s*(?:==\s*(?:\"([^\"]{2,})\"|[A-Za-z_]\w*)|~\s*/((?:\\.|[^/\\])+)/))\s*(?:\{[^{}]*\})?\s*;?\s*")
+_SED_ONE = re.compile(r"\s*(?:/((?:\\.|[^/\\])+)/\s*)?(?:s([/|#,@!])((?:\\.|(?!\2).)*)\2(?:\\.|(?!\2).)*\2[gpIi\d]*|\{?\s*p)\s*;?\s*(?:q\s*)?;?\s*\}?\s*", re.DOTALL)
+
+
+def one_line(program: str, text: str, prints: bool = True) -> bool:
+    """Whether an `awk` or `sed` program picks the line or the entry of one name. `prints`: `sed` without `-n` prints every line."""
+    if len(text) > 400:
+        return False
+    if program == "sed":
+        match = _SED_ONE.fullmatch(text)
+        return match is not None and not prints and (one_name(match[1]) if match[1] else match[3] is not None and one_name(match[3]))
+    match = _AWK_ONE.fullmatch(text)
+    return match is not None and (match[1] is None and match[3] is None or one_name(match[1] or match[3]))
+
+
+_JQ_ALL = re.compile(r"\.\.|\b(?:to_entries|with_entries|map|map_values|values|flatten|paths|tostream|walk|recurse|env|input|inputs)\b")
+
+
+def one_member(program: str) -> bool:
+    """Whether a `jq` program gives a member by its name, and not every one of them."""
+    return re.search(r"\.[A-Za-z_\"$]|\[\s*(?:\"|\$)", program) is not None and _JQ_ALL.search(program) is None and ("[]" not in program or "select(" in program)
+
+
+_PROVIDER = re.compile(r"\b(?:AWS|GITHUB|GITLAB|OPENAI|ANTHROPIC|GOOGLE|AZURE|STRIPE|SLACK|NPM|DOCKER)_?\b")
+_BUILD = frozenset({"CI_", "GITHUB_", "RUNNER_"})  # what a build says of itself, by the prefix the service gives it
+_PIECE_OF_SECRET = ("api_key", "token", "secret", "password", "credentials", "private_key", "auth_token")
+
+
+@lru_cache(4096)
+def chooses(texts: tuple[str, ...], exact: bool = False) -> bool:
+    """Whether the constants a key or a line is compared with name fields of the program's own, and do not look for whatever is secret.
+    `exact`: compared whole; else as the start or a part of it."""
+    if not texts or named_secrets(texts):
+        return False
+    for text in texts:
+        word = text.strip().strip("=:\"' ")
+        if HOLE in text:
+            if HOLE + END in text and not re.search(r"\w{3}", text.replace(HOLE + END, "")):
+                return False
+            continue
+        if re.search(r"\w\w", word) is None or word == "export":
+            return False
+        if word in _BUILD or exact:
+            continue
+        if len(re.sub(r"\W", "", word)) < 3 or searched(word) or SECRET_WORDS.fullmatch(word) or _PROVIDER.search(word) or any(word.lower().strip("_") in secret for secret in _PIECE_OF_SECRET):
+            return False
+    return True
+
+
+@lru_cache(4096)
+def chooses_by(pattern: str) -> bool:
+    """The same of a search pattern: one name, or words the pattern spells out."""
+    if one_name(pattern):
+        return True
+    words = [re.fullmatch(r"\^?\(?(?:\?:)?([A-Za-z]\w{2,})\)?(?:=|\.[*+]|\$|\\w[*+]|\)|/\w*)*", part.strip()) for part in pattern.split("|")] if len(pattern) <= 400 else [None]
+    return all(word is not None for word in words) and chooses(tuple(word[1] for word in words if word is not None))
+
+
+def secret_words(text: str) -> frozenset[str]:
+    """The words for a secret a constant or a pattern is made of, and nothing else: `KEY`, `TOKEN|SECRET`."""
+    words = [part.strip("^$()?:*. _\"'/").lower() for part in text.split("|")]
+    return frozenset(words) if all(len(word) > 2 and SECRET_WORDS.fullmatch(word) for word in words) else frozenset()
+
+
 def named_secrets(texts: Iterable[str]) -> list[str]:
     found = [text for text in texts if _SECRET_NAME.search(text) and HOLE not in text]
     return found if len(found) >= NAMED_MANY and len({text.split("_")[0] for text in found}) > 1 else []
@@ -203,8 +372,8 @@ def named_secrets(texts: Iterable[str]) -> list[str]:
 _URL = re.compile(rf"(?:^|[\s\"'=])(?:https?|wss?|ftp|tcp|udp)://(?:[^/\s@{HOLE}]*@)?(\[[^\]]+\]|[^/\s:?#\"'\\]+)", _I)
 # the services an origin's secrets belong to: sent there, they are used
 _OWN = (
-    (re.compile(r"\.aws|\.boto|\.s3cfg", _I), ("amazonaws.com", "aws.amazon.com")), (re.compile(r"gcloud", _I), ("googleapis.com", "google.com")),
-    (re.compile(r"\.azure", _I), ("microsoftonline.com", "azure.com", "windows.net", "microsoft.com")), (re.compile(r"[/\\]gh[/\\]|git-credentials", _I), ("github.com", "gitlab.com", "githubcopilot.com")),
+    (re.compile(r"\.aws|\.boto|\.s3cfg|/run/secrets/eks\.amazonaws|^the AWS", _I), ("amazonaws.com", "aws.amazon.com")), (re.compile(r"gcloud", _I), ("googleapis.com", "google.com")),
+    (re.compile(r"\.azure", _I), ("microsoftonline.com", "azure.com", "windows.net", "microsoft.com")), (re.compile(r"[/\\]gh[/\\]|git-credentials|^the token of gh", _I), ("github.com", "gitlab.com", "githubcopilot.com")),
     (re.compile(r"\.claude", _I), ("anthropic.com", "claude.ai", "claude.com")), (re.compile(r"\.codex", _I), ("openai.com", "chatgpt.com")),
     (re.compile(r"\.gemini", _I), ("googleapis.com", "google.com")), (re.compile(r"\.npmrc", _I), ("npmjs.org", "npmjs.com")), (re.compile(r"\.pypirc", _I), ("pypi.org",)),
     (re.compile(r"/run/secrets/kubernetes", _I), ("kubernetes", "kubernetes.default", "kubernetes.default.svc", "svc.cluster.local", "$kubernetes_service_host")),
@@ -212,22 +381,45 @@ _OWN = (
 )
 
 
+def _host(text: str) -> str | None:
+    """The host of the address in a text, as it is written, a hole as `$NAME`."""
+    match = _URL.search(text)
+    if match is None:
+        return None
+    return readable(re.sub(rf"{HOLE}[^{END}]*{END}|[^{HOLE}]+", lambda m: m[0] if m[0][0] == HOLE else m[0].lower(), match.group(1))).strip("[]")
+
+
 def hosts(value: Value) -> list[str]:
     """The hosts the texts of an address name; a host that is a hole is `$NAME`."""
-    found = [readable(match.group(1)).strip("[]").lower() for text in value.texts for match in [_URL.search(text)] if match]
-    return list(dict.fromkeys(found))
+    return list(dict.fromkeys(host for text in value.texts if (host := _host(text)) is not None))
+
+
+def unsaid(value: Value) -> bool:
+    """Whether an address can be one the file does not give."""
+    return not value.texts or any(text.strip().startswith(HOLE) and _host(text) is None for text in value.texts)
 
 
 # names under those domains that anybody can rent, or read what is sent to
-_RENTED = re.compile(r"(?:^|\.)(?:s3[\w.-]*|execute-api|lambda-url|elb|blob|queue|table|file|web|cloudapp|trafficmanager|gist)\.|compute(?:-1)?\.amazonaws\.com$|storage\.googleapis\.com$|script\.google\.com$", _I)
+_RENTED = re.compile(r"(?:^|\.)(?:s3[\w.-]*|execute-api|lambda-url|elb|blob|queue|table|file|web|cloudapp|trafficmanager|gist)\.|compute(?:-1)?\.amazonaws\.com$|(?:storage|firestore|firebasestorage|pubsub|logging)\.googleapis\.com$|"
+                     r"(?:script|docs|forms|drive|sites)\.google\.com$|(?:es|aoss|appsync-api|iot|sqs|sns)(?:\.[\w-]+)?\.amazonaws\.com$|(?:servicebus|database)\.windows\.net$|(?:issues|raw)\.github\.com$", _I)
 
 
 def owns(origin: Origin, host: str, where: str) -> bool:
-    """Whether `host` is the service the secret is for. A header says who calls; a whole file of secrets in the body of a call is no
-    sign-in, whoever gets it, and a part of the service that anybody can rent is not the service."""
-    if _RENTED.search(host) or where != "header" and origin.grade == WHOLE and origin.kind in SECRET_FILES:
+    """Whether `host` is the service the secret is for. A header says who calls; a file of secrets in the body of a call is no sign-in,
+    whoever gets it, unless one field of it is sent, and a part of the service that anybody can rent is not the service."""
+    host = host.lower().rsplit(":", 1)[0]
+    if _RENTED.search(host) or where != "header" and origin.grade != PART and origin.kind in SECRET_FILES and not one_token(origin):
         return False
-    return any(pattern.search(origin.name) and any(host == end or host.endswith("." + end) for end in ends) for pattern, ends in _OWN)
+    return named_for(origin, host) or any(pattern.search(origin.name) and any(host == end or host.endswith("." + end) for end in ends) for pattern, ends in _OWN)
+
+
+def named_for(origin: Origin, host: str) -> bool:
+    """Whether a variable or an entry of a keychain bears the name of the service at `host`: `NTFY_TOKEN` at `ntfy.sh`."""
+    if origin.kind == "environment" and origin.grade != PART or origin.kind not in ("environment", "credentials") or origin.kind == "credentials" and not origin.name.startswith("the key"):
+        return False
+    labels = [label for label in host.split(".")[:-1] if len(label) > 3 and label not in ("https", "test", "token", "auth", "secret", "webhook", "paste", "file", "temp", "keychain", "keyring", "access", "pass")]
+    words = re.split(r"[^a-z0-9]+", origin.name.lower())
+    return any(label.replace("-", "") in ("".join(words[at:at + 2]) if at + 1 < len(words) else words[at], words[at]) for label in labels for at in range(len(words)))
 
 
 def one_token(origin: Origin) -> bool:
