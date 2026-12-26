@@ -32,7 +32,7 @@ WANTED = re.compile(
     r"\bcron|/spool/|RunAtLoad|INIT INFO|\bExec(?:Start)?\s*=|\bOn(?:Calendar|BootSec|UnitActiveSec)|@reboot|\bat\s+(?:-|now|\d|noon|midnight|teatime)|\bbatch\b|Launch(?:Agents|Daemons)|launchctl|systemctl|systemd|rc\.local|init\.d|"
     r"profile\.d|\.(?:bash|zsh|zlog|zprofile|profile)|config\.fish|fish/conf|autostart|schtasks|ScheduledTask|CurrentVersion|Startup|New-Service|"
     r"\bsc(?:\.exe)?\s+create|winreg|hooksPath|templateDir|authorized_keys|ld\.so\.preload|pm2\s+startup|\$PROFILE|"
-    r"privileged|PidMode|CapAdd|\bctr\s+run|\bchroot\b|/:/|docker\.sock|containerd\.sock|nsenter|release_agent|core_pattern|cap-add|(?:-v|--volume|--mount)\b|/proc/1/root|-enc|-e\b",
+    r"privileged|hostPID|hostPath|PidMode|CapAdd|\bctr\s+run|\bchroot\b|/:/|docker\.sock|containerd\.sock|nsenter|release_agent|core_pattern|cap-add|(?:-v|--volume|--mount)\b|/proc/1/root|-enc|-e\b",
     re.IGNORECASE)
 _QUOTING = re.compile(r"[\"'\\]+")
 _SPAN = re.compile(r"(?<!`)(`{1,3})(?!`)(.+?)(?<!`)\1(?!`)")
@@ -1050,11 +1050,17 @@ def _program_text(step: Step) -> str | None:
     return None
 
 
+_HOLE = re.compile(r"(?<!%)%[sb]")
+
+
 def written_text(step: Step) -> str | None:
     """The text a command prints from the file itself: `echo`, `printf`, `cat` with a here-document."""
     if step.name in ("echo", "printf"):
         words = [word for word in step.words if not re.fullmatch(r"-[neE]+", word)]
         text = " ".join(words)
+        if step.name == "printf" and len(words) > 1 and (holes := len(_HOLE.findall(words[0]))):  # the format once for each group of values
+            values = iter(words[1:201])
+            text = "".join(_HOLE.sub(lambda _found: next(values, ""), words[0]) for _round in range(0, min(len(words) - 1, 200), holes))
         return text.replace("\\n", "\n").replace("\\x27", "'") if step.name == "printf" or "-e" in step.words else text
     if step.name in ("cat", "tee") and step.fed is not None:
         return step.fed

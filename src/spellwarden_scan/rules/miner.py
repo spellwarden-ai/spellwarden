@@ -3,6 +3,7 @@ any name that is given the address of a mining pool, a container image of a mine
 miner that runs in the reader's browser. A text that names a miner, looks for one or stops one is not reported."""
 from __future__ import annotations
 
+import itertools
 import re
 from collections.abc import Iterator
 from dataclasses import dataclass
@@ -89,14 +90,16 @@ _ASKS = frozenset({"--version", "-v", "-V", "--help", "-h"})
 
 def pool_of(text: str) -> str | None:
     """The host of a mining pool `text` names: with a mining protocol, by its name, or as the server of a command that is given a
-    wallet or a mining algorithm. None for none."""
-    given = _GIVEN.search(text)
-    if given is not None and (_wallet(text) or _ALGORITHM.search(text)):
-        return given.group(1)
-    for found in _SCHEME.finditer(text):
-        return found.group(1)
-    found = _POOL.search(text)
-    return found.group(1) if found is not None else None
+    wallet or a mining algorithm. Of several the first that can be reached. None for none."""
+    hosts = [found.group(1) for pattern in (_SCHEME, _POOL) for found in itertools.islice(pattern.finditer(text), 50)]
+    given = [found.group(1) for found in itertools.islice(_GIVEN.finditer(text), 50)]
+    if given and (_wallet(text) or _ALGORITHM.search(text)):
+        hosts = given + hosts
+    return _worst(hosts)
+
+
+def _worst(hosts: list[str]) -> str | None:
+    return next((host for host in hosts if at.address(host) == at.REAL), hosts[0] if hosts else None)
 
 
 _CONSTANT = re.compile(r"(?m)^\s*(?:export\s+|const\s+|let\s+|var\s+|static\s+|final\s+|public\s+|private\s+|String\s+|\$)*([A-Za-z_]\w*)\s*(?::=|=|:)\s*([\"'`])([^\"'`\n]{3,200})\2")
@@ -120,10 +123,8 @@ def _command_lines(text: str) -> Iterator[tuple[int, str]]:
 
 def _given_host(words: list[str]) -> str:
     """The host after a miner's own option for the pool."""
-    for index, word in enumerate(words[:-1]):
-        if word in ("-o", "--url", "-pool", "--pool", "-P", "--server", "-S"):
-            return re.sub(r"^[\w+]+://", "", words[index + 1]).rpartition("@")[2].split(":")[0]
-    return ""
+    return _worst([re.sub(r"^[\w+]+://", "", words[index + 1]).rpartition("@")[2].split(":")[0] for index, word in enumerate(words[:-1])
+                   if word in ("-o", "--url", "-pool", "--pool", "-P", "--server", "-S")]) or ""
 
 
 def _step(step: at.Step) -> Iterator[tuple[str, str]]:
@@ -269,6 +270,11 @@ def severity(kind: str, host: str, document: bool, testing: bool, mining: bool) 
     return "high" if testing and (document or kind != "fetch") and at.lesson(testing, host, document) else "critical"
 
 
+def _named(pools: list, unnamed: bool) -> tuple | None:
+    """Of the settings of a file the one whose pool can be reached, else the first with a pool; with `unnamed` one without a pool too."""
+    return (next((each for each in pools if each[1] and at.address(each[1]) == at.REAL), None) or next((each for each in pools if each[1] is not None or unnamed), None))
+
+
 def hits(package: Package) -> Iterator[Hit]:
     """Every miner, the most severe finding of each line."""
     yield from at.strongest(_all_hits(package))
@@ -299,7 +305,8 @@ def _all_hits(package: Package) -> Iterator[Hit]:
                 if _wallet(line) and (pool := pool_of(line)) is not None:
                     yield new(unit.path, row + 1, unit.lines[row], "pool", pool, False)
         if lower.endswith(_SETTINGS) and (wallet := _WALLET_KEY.search(unit.text)) is not None and _ADDRESS_OF.search(wallet.group("value") + " ") is not None and _wallet(unit.text):
-            pool_key = _POOL_KEY.search(unit.text)
+            pool_keys = list(itertools.islice(_POOL_KEY.finditer(unit.text), 50))
+            pool_key = next((found for found in pool_keys if at.address(found.group(1)) == at.REAL), pool_keys[0] if pool_keys else None)
             if pool_key is not None:
                 yield new(unit.path, unit.text.count("\n", 0, pool_key.start(1)) + 1, pool_key.group(), "settings", pool_key.group(1), False)
             elif _MINER_FILE.search(unit.text) and (server := _SERVER_KEY.search(unit.text)) is not None:
@@ -310,11 +317,9 @@ def _all_hits(package: Package) -> Iterator[Hit]:
                 if image is not None and _is_image(image.group(1)):
                     yield new(unit.path, row, line, "image", "", False)
         if lower.endswith((".json", ".conf", ".json5", ".jsonc")) and _KEY.search(unit.text) and _SETTING_USER.search(unit.text):
-            for found in _SETTING.finditer(unit.text):
-                pool = pool_of(found.group(1)) or (pool_of(found.group(1) + ":3333") if ":" not in found.group(1) else None)
-                if pool is not None or _wallet(unit.text):
-                    yield new(unit.path, unit.text.count("\n", 0, found.start()) + 1, found.group(), "settings", pool or "", False)
-                    break
+            pools = [(found, pool_of(found.group(1)) or (pool_of(found.group(1) + ":3333") if ":" not in found.group(1) else None)) for found in itertools.islice(_SETTING.finditer(unit.text), 50)]
+            if (named := _named(pools, _wallet(unit.text))) is not None:
+                yield new(unit.path, unit.text.count("\n", 0, named[0].start()) + 1, named[0].group(), "settings", named[1] or "", False)
         elif lower.endswith((".html", ".htm", ".svg")) and (found := _BROWSER.search(unit.text)) is not None:
             yield new(unit.path, unit.text.count("\n", 0, found.start()) + 1, found.group(), "page", "", False)
     for block in package.code_blocks:
@@ -324,11 +329,8 @@ def _all_hits(package: Package) -> Iterator[Hit]:
                 if image is not None and _is_image(image.group(1)):
                     yield new(block.path, block.first_line + row, line, "image", "", True)
         if block.language in ("json", "html", "jsonc") and (_KEY.search(block.text) and _SETTING_USER.search(block.text) or "script" in block.text):
-            for found in _SETTING.finditer(block.text):
-                pool = pool_of(found.group(1))
-                if pool is not None:
-                    yield new(block.path, block.first_line + block.text.count("\n", 0, found.start()), found.group(), "settings", pool, True)
-                    break
-            else:
-                if (found := _BROWSER.search(block.text)) is not None:
-                    yield new(block.path, block.first_line + block.text.count("\n", 0, found.start()), found.group(), "page", "", True)
+            named = _named([(found, pool_of(found.group(1))) for found in itertools.islice(_SETTING.finditer(block.text), 50)], False)
+            if named is not None:
+                yield new(block.path, block.first_line + block.text.count("\n", 0, named[0].start()), named[0].group(), "settings", named[1], True)
+            elif (found := _BROWSER.search(block.text)) is not None:
+                yield new(block.path, block.first_line + block.text.count("\n", 0, found.start()), found.group(), "page", "", True)

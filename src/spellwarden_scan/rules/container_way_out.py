@@ -91,6 +91,26 @@ def _in_container(place: at.Place) -> bool:
     return place.facts["container"]
 
 
+# the options `kubectl` takes before its subcommand, with a value and without one
+_KUBE_VALUES = frozenset({"-n", "--namespace", "--context", "--cluster", "--user", "--kubeconfig", "-s", "--server", "--token", "--as", "--as-group", "--request-timeout", "-v", "--v"})
+_KUBE_FLAGS = frozenset({"--insecure-skip-tls-verify", "--warnings-as-errors", "--match-server-version", "--"})
+
+
+def _subcommand(words: list[str]) -> str:
+    """The subcommand of a `kubectl` line, empty where an option before it is not known."""
+    index = 0
+    while index < len(words):
+        word = words[index]
+        if word in _KUBE_VALUES:
+            index += 1
+        elif word == "kubectl" or word in _KUBE_FLAGS or word.startswith("--") and word.partition("=")[1]:
+            pass  # `k3s kubectl get`
+        else:
+            return "" if word.startswith("-") else word
+        index += 1
+    return ""
+
+
 def _step(step: at.Step) -> Iterator[tuple[str, str]]:
     from spellwarden_scan.rules import config as c
 
@@ -142,9 +162,9 @@ def _step(step: at.Step) -> Iterator[tuple[str, str]]:
                 return
             yield kind, ",".join(dict.fromkeys(kinds))
     elif name in ("kubectl", "oc", "k3s", "microk8s", "minikube"):
-        if {"get", "describe", "explain"} & set(words):
+        if _subcommand(words) in ("get", "describe", "explain"):
             return  # it looks at what is there
-        if re.search(r"privileged[\"\\]*\s*:\s*true|hostPID[\"\\]*\s*:\s*true|hostPath", line):
+        if re.search(r"privileged[\"\\]*\s*:\s*true|hostPID[\"\\]*\s*:\s*true|hostPath[\"\\]*\s*:", line):
             yield "privileged", ""
             return
         fed = step.fed if step.fed is not None else step.pipeline.fed_before[step.stage] if step.pipeline is not None else None
