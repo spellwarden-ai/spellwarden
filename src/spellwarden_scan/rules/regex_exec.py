@@ -24,6 +24,10 @@ _Before = Callable[[Any], str]  # the text right before a node
 _ELSE = re.compile(r"(?<![\w$.])exec(?![\w$])|(?<![\w$])exec(?![\w$])(?!\s*\()|\b(?:RegExp|constructor)\s*\.\s*prototype\b|__proto__|PrototypeOf\s*\(\s*/|" + _ESCAPED)
 # the same for `RegExp`; an escape that spells a letter ends it too
 _NAMED_ELSE = re.compile(r"(?<!\bnew )(?<!\binstanceof )(?<![\w$])RegExp(?![\w$])|\\u\{?0*(?:4[1-9a-f]|5[0-9a]|6[1-9a-f]|7[0-9a])", re.I)
+# what a text of any other name could hold that Node loads as JavaScript all the same: another `exec`, or a prototype
+_ELSEWHERE = re.compile(r"\bexec\s*(?:=(?!=)|:)|[\"'`]exec[\"'`]|\.\s*prototype\b|\bprototype\s*[:\]\"'`]|__proto__|PrototypeOf\b|" + _ESCAPED)
+# what a regular expression is asked for and stays the one it is
+_ASKED = frozenset(("exec", "test", "lastIndex", "source", "flags", "global", "ignoreCase", "multiline", "sticky", "unicode", "dotAll", "hasIndices"))
 _LANGUAGES = frozenset(textmap.JS_EXTENSIONS.values())
 
 
@@ -37,8 +41,8 @@ def _is_pattern(node: Any, before: _Before, made: bool) -> bool:
 
 
 def _names(nodes: list[Any], before: _Before, made: bool) -> set[str]:
-    """The names that hold a regular expression wherever the file writes them: each is declared with one, by `const`, and otherwise only asked for a member:
-    what it is handed to could change it."""
+    """The names that hold a regular expression wherever the file writes them: each is declared with one, by `const`, and otherwise only asked for a member
+    of `_ASKED`: what it is handed to could change it."""
     held: set[str] = set()
     other: set[str] = set()
     for node in nodes:
@@ -50,7 +54,7 @@ def _names(nodes: list[Any], before: _Before, made: bool) -> set[str]:
         if parent.type == "variable_declarator" and parent.child_by_field_name("name") == node:
             constant = parent.parent.type == "lexical_declaration" and textread.text(parent.parent.children[0]) == "const"
             (held if constant and name not in held and _is_pattern(parent.child_by_field_name("value"), before, made) else other).add(name)
-        elif not (parent.type == "member_expression" and parent.child_by_field_name("object") == node):
+        elif not (parent.type == "member_expression" and parent.child_by_field_name("object") == node and textread.text(parent.child_by_field_name("property")) in _ASKED):
             other.add(name)
     return held - other
 
@@ -83,13 +87,15 @@ def _found(source: textmap.Source, made: bool) -> Iterator[tuple[int, int]]:
 
 def _only_called(package: Package) -> tuple[bool, bool]:
     """Whether the texts name `exec` only to call it as a member, and `RegExp` only behind `new` and `instanceof`: every JavaScript text of the package,
-    read or not, since files of one program share the prototype of regular expressions. No use of the names is judged: another one ends it."""
+    read or not, since files of one program share the prototype of regular expressions, and Node loads a file of any name. No use of the names is judged: another one ends it."""
     if "regex_exec_names" not in package.shared:
         spoken = [source for source in textmap.sources(package) if source.lang in _LANGUAGES]
         paths = {source.path for source in spoken}  # a file without an extension that starts Node is one of them
         texts = [unit.text for unit in package.text_files if unit.path in paths and not package._is_markdown(unit.path) or unit.path.lower().endswith(tuple(textmap.JS_EXTENSIONS))]
         texts += [source.text for source in spoken]
-        package.shared["regex_exec_names"] = not any(map(_ELSE.search, texts)), not any(map(_NAMED_ELSE.search, texts))
+        others = [unit.text for unit in package.text_files if unit.path not in paths and not unit.path.lower().endswith(tuple(textmap.JS_EXTENSIONS))]
+        ended = any(_ELSE.search(text) or _REPLACED.search(text) for text in texts) or any(map(_ELSEWHERE.search, others))
+        package.shared["regex_exec_names"] = not ended, not any(map(_NAMED_ELSE.search, texts))
     names: tuple[bool, bool] = package.shared["regex_exec_names"]
     return names
 
@@ -102,7 +108,7 @@ def of(package: Package, path: str) -> frozenset[tuple[int, int]]:
         called, made = _only_called(package) if sources else (False, False)
         found: set[tuple[int, int]] = set()
         for source in sources if called else ():
-            if source.nested or source.doubtful or _REPLACED.search(source.text) or source.root is None or source.root.has_error:
+            if source.nested or source.doubtful or source.root is None or source.root.has_error:
                 continue
             found.update(_found(source, made))
         held[path] = frozenset(found)
