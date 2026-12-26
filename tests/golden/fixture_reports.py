@@ -58,8 +58,9 @@ FIXTURES_CHANGED_IN_1_30_0 = ("fixtures/orgrules/skills/raw-ip",)
 # of 1.17.0 to 1.20.0 keep the root; their tests skip it, and tests/golden/1.18.0/html-escape.html is the report as 1.34.0 writes it.
 FIXTURES_CHANGED_IN_1_34_0 = ("fixtures/html-escape",)
 # The fixture roots whose reports 2.0.0 changes: both skills of SW-SKL-032 name an address at a paste site, which SW-SKL-048 reports at
-# low. The positive one is skipped since 1.22.0. The records of 1.17.0 to 1.20.0 keep the root; their tests skip it.
-FIXTURES_CHANGED_IN_2_0_0 = ("fixtures/skills/SW-SKL-032/negative",)
+# low. The positive one is skipped since 1.22.0. The negative skill of SW-SKL-037 compares the checksum of a program it downloads and
+# starts it, which SW-SKL-049 reports at low. The records of 1.17.0 to 1.20.0 keep the roots; their tests skip them.
+FIXTURES_CHANGED_IN_2_0_0 = ("fixtures/skills/SW-SKL-032/negative", "fixtures/skills/SW-SKL-037/negative")
 
 
 def clean_environment(extra: Mapping[str, str] | None = None) -> dict[str, str]:

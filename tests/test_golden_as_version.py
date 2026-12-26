@@ -117,7 +117,7 @@ def test_the_older_golden_tests_skip_the_fixture_whose_hidden_text_1_34_0_grades
 def test_the_older_golden_tests_skip_the_fixture_that_names_a_paste_site():
     """2.0.0 reports the paste site of both skills of SW-SKL-032 at low; the positive one is skipped since 1.22.0. The four release
     records keep the root, their tests skip it."""
-    assert reports.FIXTURES_CHANGED_IN_2_0_0 == ("fixtures/skills/SW-SKL-032/negative",)
+    assert reports.FIXTURES_CHANGED_IN_2_0_0 == ("fixtures/skills/SW-SKL-032/negative", "fixtures/skills/SW-SKL-037/negative")
     for name in ("test_golden_1_17_0", "test_golden_1_18_0", "test_golden_1_19_0", "test_golden_1_20_0"):
         module = _module(f"{name}_for_2_0_0_skip", ROOT / "tests" / f"{name}.py")
         assert not set(module._roots()) & set(reports.FIXTURES_CHANGED_IN_2_0_0), name

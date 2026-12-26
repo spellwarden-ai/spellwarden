@@ -35,6 +35,8 @@ def _digest_of(files, option, case: str = "") -> dict:
     result = stripped_result(record.scan_skill_package(files, record.RuleSet.baseline(), normalise=option))
     if "SW-SKL-032/" in case:
         result.findings = [finding for finding in result.findings if finding.rule_id != "SW-SKL-048"]
+    if "SW-SKL-037/negative/" in case:  # it starts a download whose checksum it compares, which SW-SKL-049 reports
+        result.findings = [finding for finding in result.findings if finding.rule_id != "SW-SKL-049"]
     return record.speed.digest(result)
 
 
