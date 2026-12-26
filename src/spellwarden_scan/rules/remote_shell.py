@@ -364,55 +364,87 @@ def _words(text: str) -> set[str]:
     return set(re.findall(r"\w+", text)) - _NO_NAME
 
 
-def _tied(held: _Language, text: str, connects: list[re.Match]) -> list[re.Match]:
+_FOLLOWED = 64  # connections with names of their own that are followed in one program; more than these are said ("unread")
+_CARRIES_ON = re.compile(r"([,(])[ \t]*\r?\n\s*")
+
+
+def _given_by(text: str) -> tuple[list[tuple[set[str], set[str], str]], bool]:
+    """`(left names, right words, right text)` of every assignment, and whether each was read whole. The pattern shows 300 characters of
+    a value; the rest of a longer one is read too, up to a total for the program."""
+    gives, spare = [], 200_000
+    for found in _GIVES.finditer(text):
+        raw = found.group(2)
+        if len(raw) == 300 and spare > 0:
+            end = re.compile(r"[;\n]").search(text, found.end() + 300, found.end() + 300 + spare)
+            raw = text[found.end():end.start() if end is not None else found.end() + 300 + spare]
+            spare -= len(raw)
+        gives.append((_words(found.group(1)), _words(re.split(r",\s*\w+\s*=(?!=)", raw)[0]), raw))
+    return gives, spare > 0
+
+
+def _tied(held: _Language, text: str, connects: list[re.Match], meter: Any = None, path: str | None = None) -> tuple[list[re.Match], bool]:
     """The connections whose data becomes a command, or whose ends are a shell's own input: `conn` in `cmd.Stdin = conn`, `line` in
     `exec.Command("sh", "-c", line)` after `line = reader.ReadString(...)` after `reader = bufio.NewReader(conn)`. Names are followed
-    as words of the text, so a command that never meets the connection is not tied to it."""
-    gives = [(_words(found.group(1)), _words(re.split(r",\s*\w+\s*=(?!=)", found.group(2))[0]), found.group(2)) for found in _GIVES.finditer(text)]
-    fills = [(found.group(1) or "", _words(found.group(2))) for found in _FILLS.finditer(text)]
-    adds = [(found.group(1), _words(found.group(2))) for found in _ADDS.finditer(text)]
+    as words of the text, so a command that never meets the connection is not tied to it. And whether every connection was followed:
+    those that share their names are followed once, and of the others `_FOLLOWED`."""
+    joined = _CARRIES_ON.sub(r"\1 ", text)  # a call whose arguments stand on lines of their own is one statement
+    gives, whole = _given_by(joined)
+    leads: dict[str, set[str]] = {}  # a name, and the names that hold its data once it does
+    for left, right, _raw in gives:
+        for name in right:
+            leads.setdefault(name, set()).update(left)
+    for found in _FILLS.finditer(joined):
+        given = _words(found.group(2))
+        for name in given | ({found.group(1)} if found.group(1) else set()):
+            leads.setdefault(name, set()).update(given)
+    for found in _ADDS.finditer(joined):
+        for name in _words(found.group(2)):
+            leads.setdefault(name, set()).add(found.group(1))
     typed = {next(filter(None, found.groups())) for found in _TYPED.finditer(text)}
     shell = _ANY_SHELL.search(text) is not None
-    numbered = shell and re.search(r"(?:[\"'`]|/)(?:ba|z|da|k)?sh\b[^\n]{0,80}<&\s*\d", text) is not None  # a shell on a descriptor by its number
-    if numbered:
-        return connects[:8]
-    pieces = [(piece, words) for whole in re.split(held.ends, text) for piece in re.split(r",(?=\s*\w+\s*=(?!=))", whole)
+    if shell and re.search(r"(?:[\"'`]|/)(?:ba|z|da|k)?sh\b[^\n]{0,80}<&\s*\d", text) is not None:  # a shell on a descriptor by its number
+        return connects, True
+    pieces = [(piece, words) for statement in re.split(held.ends, joined) for piece in re.split(r",(?=\s*\w+\s*=(?!=))", statement)
               if (words := _words(piece)) and (held.run.search(piece) or _STANDARD.search(piece) or re.search(r"[wW]rite|[pP]rint|[cC]opy|transferTo|puts|<<|new\s+\w+\(", piece))]
+    looped = set(re.findall(r"while\s*\(?\s*<\s*\$?(\w+)\s*>", text))
+    judged: dict[frozenset[str], bool] = {}
+
+    def becomes_a_command(seeds: frozenset[str]) -> bool:
+        names, open_ = set(seeds), list(seeds)
+        while open_:
+            fresh = leads.get(open_.pop(), set()) - names
+            names |= fresh
+            open_ += fresh
+        inputs = set().union(*(left for left, right, raw in gives if not right & names and _INPUT_OF.search(raw))) - names
+        if looped & names:
+            names.add("$_")
+        return any(words & names and (_runs_with(held, piece, names) or shell and (_STANDARD.search(piece) or words & inputs or any(owner not in names for owner in _DIRECT_INPUT.findall(piece)))) or "$_" in names and re.search(r"(?:system|exec|qx|`)\W{0,3}\$_", piece)
+                   for piece, words in pieces)
+
     found = []
-    for connect in connects[:8]:
+    for connect in connects:
         before = text[max(0, connect.start() - 160):connect.start()]
         named = re.search(r"([\w$]+)(?:\s*,\s*\w+)?\s*(?::\s*\w+\s*)?(?::=|=)\s*[^=;\n]{0,100}$", before)
         own = re.search(r"(\w+)$", before) if re.match(r"[.:]connect", connect.group()) else None
         after = text[connect.end():connect.end() + 80]
         first = re.findall(r"\w+", after.partition(")")[0])[:2 if connect.group().startswith("accept") else 1] if re.fullmatch(r"\w+\s*\(", connect.group()) else []
-        seeds = {name.lstrip("$") for name in ([named.group(1)] if named else []) + ([own.group(1)] if own else []) + first} | typed
         end = re.search(r"[;\n}]", text[connect.end():connect.end() + 2000])
         start = max((match.end() for match in re.finditer(r"[;\n{}]", before)), default=0)
         around = before[start:] + text[connect.start():connect.end() + (end.start() if end else 300)][:2000]
         if held.run.search(around) and (_STANDARD.search(around) or re.search(r"=>\s*TCPSocket", around)):
             found.append(connect)
             continue
-        names, inputs = seeds - _NO_NAME, set()
-        for _round in range(6):
-            size = len(names) + len(inputs)
-            for left, right, raw in gives:
-                if right & names:
-                    names |= left
-                elif _INPUT_OF.search(raw):
-                    inputs |= left
-            for owner, given in fills:
-                if owner in names or given & names:
-                    names |= given
-            names.update(owner for owner, given in adds if given & names)
-            if len(names) + len(inputs) == size:
-                break
-        if any(re.search(rf"while\s*\(?\s*<\s*\$?{re.escape(name)}\s*>", text) for name in itertools.islice(names, 20)):
-            names.add("$_")
-        inputs -= names
-        if any(words & names and (_runs_with(held, piece, names) or shell and (_STANDARD.search(piece) or words & inputs or any(owner not in names for owner in _DIRECT_INPUT.findall(piece)))) or "$_" in names and re.search(r"(?:system|exec|qx|`)\W{0,3}\$_", piece)
-               for piece, words in pieces):
+        seeds = frozenset(({name.lstrip("$") for name in ([named.group(1)] if named else []) + ([own.group(1)] if own else []) + first} | typed) - _NO_NAME)
+        if seeds not in judged:
+            if len(judged) == _FOLLOWED:
+                whole = False
+                continue
+            if meter is not None:
+                meter.tick(len(text), path)
+            judged[seeds] = becomes_a_command(seeds)
+        if judged[seeds]:
             found.append(connect)
-    return found
+    return found, whole
 
 
 # programs that start no other program and read no command, whatever they are given
@@ -425,16 +457,17 @@ def _runs_with(held: _Language, piece: str, names: set[str]) -> bool:
     """Whether what is run in a statement holds one of the names: `c.puts `ls`` runs a command of the program's own, and so does
     `exec.Command("ls", name)`, which gives a value to a program that starts no other. Any other program is taken for one that may
     run what it is given; the program that starts itself again (`os.Args[0]`) is its own."""
+    last = max((word.end() for word in re.finditer(r"\w+", piece) if word.group() in names), default=0)
     for run in held.run.finditer(piece):
-        rest = piece[run.end():]
-        given = rest.partition("`")[0] if run.group() == "`" else rest[:400]
+        rest = piece[run.end():run.end() + 400]
+        given = rest.partition("`")[0] if run.group() == "`" else rest
         if run.group().endswith("("):
             words = given.split(",")
             program = words[1] if "Context" in run.group() and len(words) > 1 else words[0]
             literal = _ITS_OWN_PLACE.fullmatch(program)
             if program.strip(" )") == "os.Args[0]" or literal is not None and literal.group(1) in _RUNS_NO_OTHER:
                 continue
-        if _words(given) & names:
+        if _words(given) & names or run.group() != "`" and last > run.end():
             return True
         if run.group() == "`":
             break
@@ -535,13 +568,16 @@ def _foreign(lang: str, text: str, meter: Any = None, path: str | None = None) -
                 given.setdefault(name, []).append(found.group(2))
         connects = [found for found in connects if (network := re.match(r"net\.Listen\s*\(\s*([a-zA-Z_]\w*)\s*,", found.group())) is None
                     or not (values := given.get(network.group(1))) or not all(re.match(r"\"unix\w*\"", value) for value in values)]
-    if len(connects) > 8:  # the ones to real hosts first: only so many are followed
-        connects.sort(key=lambda each: at.address(_connected(lang, each, text)[1]) != at.REAL)
-    tied = _tied(held, text, connects) if connects else []
+    if not connects:
+        return
+    tied, whole = _tied(held, text, connects, meter, path)
     if tied:
         given = [(*_connected(lang, each, text), each.start()) for each in tied]
         worst = _worst(host for _kind, host, _start in given)
         yield next(each for each in given if each[1] == worst)
+        whole = whole or at.address(worst) == at.REAL
+    if not whole:
+        yield "unread", "", connects[0].start()
 
 
 def _connected(lang: str, found: re.Match, text: str) -> tuple[str, str]:
@@ -1132,7 +1168,7 @@ def severity(kind: str, host: str, document: bool, testing: bool, computed: Mapp
     elsewhere. A method that has the name of a function that runs commands is low. A document that leaves the address to the reader is a lesson, low, unless a variable holds it in a skill that is about
     something else. A shell to this machine itself is low. `computed` are the names a command gives a value: an address
     that is looked up is as good as one that is written, but for the machine's own in a lesson."""
-    if kind in ("method", "methods"):
+    if kind in ("method", "methods", "unread"):
         return "low"
     if kind == "reverse":
         kind_of = at.address(host)
@@ -1209,6 +1245,8 @@ def _all_hits(package: Package) -> Iterator[Hit]:
             text = "a method of this name; what it runs is not shown: " + text.strip()
         elif kind == "methods":
             text = f"more than {_METHODS} lines of this file give a request to a method with the name of a function that runs commands: this one and those behind it are not listed"
+        elif kind == "unread":
+            text = "this program opens more connections, or gives more names a value, than are followed: whether one of them is a shell's was not read"
         grade = severity(kind, host, place.document, testing, computed[place.path])
         if kind == "web" and place.document and not _whole(place, text) and not starts_a_server(place.path):
             grade = "low"
