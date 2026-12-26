@@ -1218,52 +1218,22 @@ def _by_name(name: str) -> tuple[str, str, str] | None:
     return None
 
 
-_IMAGE_WORD = re.compile(r"[ \t]*(ADD|ARG|CMD|COPY|ENTRYPOINT|ENV|EXPOSE|FROM|HEALTHCHECK|LABEL|MAINTAINER|ONBUILD|RUN|SHELL|STOPSIGNAL|USER|VOLUME|WORKDIR)[ \t]+(\S.*)$", re.IGNORECASE)
-_SHELL_WORDS = re.compile(r"[;|&`]|\$\(")
+_RUNS_A_FILE = re.compile(r"(?:\b(?:ba|da|z|k|a)?sh|\bsource|^[\s>$*`\"'-]*\.)[\s\"',]|\./$")
 
 
-def only_an_image(text: str) -> bool:
-    """Whether a text can be nothing but a Dockerfile: it has no `#!` line, starts with `FROM` or `ARG`, and every row belongs to an
-    instruction, to a line that goes on, to the body of a heredoc or to a comment. A shell that is given any other text runs part of it,
-    so that one is read as a shell script too. The same holds for a blank or a comment inside a line that goes on, which ends it for a
-    shell, and for an instruction Docker hands to no shell that a shell would run a part of (`LABEL a=b; command`)."""
-    if text.startswith("#!"):
-        return False
-    rows = text.split("\n")
-    terminators = _Terminators(rows) if "<<" in text else None
-    first, row = True, 0
-    while row < len(rows):
-        line = rows[row].rstrip("\r")
-        row += 1
-        if not line.strip() or line.lstrip().startswith("#"):
-            continue
-        found = _IMAGE_WORD.match(line)
-        if found is None or first and found[1].upper() not in ("FROM", "ARG"):
-            return False
-        first = False
-        parts = [found[2]]
-        while line.endswith("\\") and row < len(rows):
-            line = rows[row].rstrip("\r")
-            row += 1
-            if not line.strip() or line.lstrip().startswith("#"):
-                return False
-            parts.append(line)
-        if line.endswith("\\") or _CONTINUED.search(line):
-            return False
-        whole = "\n".join(parts)
-        if found[1].upper() not in ("RUN", "ENV", "ARG") and _SHELL_WORDS.search(whole) is not None:
-            return False
-        for tabs, delimiter in _heredoc_operators(whole) if terminators is not None and "<<" in whole else ():
-            stop = terminators.find(delimiter, tabs, row)
-            if stop < 0:
-                return False
-            row = stop + 1
-    return True
+def _started(package: Package, name: str) -> bool:
+    """Whether a text of the package hands a file of this name to a shell: `bash Dockerfile`, `. ./Dockerfile`, `./Dockerfile`."""
+    held = package.shared.setdefault("textmap_started", {})
+    if name not in held:
+        held[name] = any(name in part and _RUNS_A_FILE.search(part[:part.rindex(name)]) is not None
+                         for unit in package.text_files if name in (text := unit.text.lower())
+                         for line in text.split("\n") if name in line for part in re.split(r"[;|&]", line))
+    return held[name]
 
 
-def _beside_its_name(unit: TextFile) -> tuple[str, str, str] | None:
-    """2.0.0: the second reading of a file whose name says what it is and whose text says otherwise, None for any other. The `#!` line
-    names the program that runs it, whatever its name, and a file named Dockerfile may be no Dockerfile: such a file is read both ways."""
+def _beside_its_name(unit: TextFile, package: Package) -> tuple[str, str, str] | None:
+    """2.0.0: the second reading of a file whose name says what it is, None for any other: the program its `#!` line names, whatever
+    its name, and a shell for a Dockerfile that has such a line or that a text of the package hands to one."""
     path = unit.path.rpartition(SEPARATOR)[2]
     name = path.rpartition("/")[2].lower()
     whole = _by_name(name)
@@ -1272,7 +1242,7 @@ def _beside_its_name(unit: TextFile) -> tuple[str, str, str] | None:
     found = shebang_reading(unit.text.split("\n", 1)[0].rstrip("\r")) if unit.text.startswith("#!") else None
     if found is not None:
         return found[0], found[1], ""
-    if name in DOCKER_FILES and unit.text.strip() and not only_an_image(unit.text):
+    if name in DOCKER_FILES and (unit.text.startswith("#!") or _started(package, name)):
         return "bash", "bash", ""
     return None
 
@@ -1502,7 +1472,7 @@ def sources(package: Package) -> list[Source]:
         reading = _file_reading(unit)
         if reading is not None:
             found.extend(_make(unit.path, reading, unit.text, 1, package.meter))
-            beside = _beside_its_name(unit)
+            beside = _beside_its_name(unit, package)
             if beside is not None:
                 found.extend(_make(unit.path, beside, unit.text, 1, package.meter))
         found.extend(json_commands.sources(unit, package))  # 1.35.0 (spec 5.4): the command strings of package.json and hook files

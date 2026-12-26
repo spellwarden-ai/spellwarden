@@ -12,6 +12,7 @@ import bisect
 import functools
 import ipaddress
 import itertools
+import posixpath
 import re
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, replace
@@ -1178,6 +1179,71 @@ def steps_of_text(package: Package | None, path: str, line: int, text: str, *, d
         yield from steps(place)
     except RecursionError:  # as in `all_steps`
         return
+
+
+def whole_path(target: str, folder: str = "") -> str:
+    """A path as the system takes it: from the folder the command stands in, without `.`, `..` and double strokes."""
+    target = target.strip("\"'")
+    if not target:
+        return ""
+    if folder and not target.startswith(("/", "~", "$")):
+        target = f"{folder}/{target}"
+    target = posixpath.normpath(target[:1000])
+    return "/" + target.lstrip("/") if target.startswith("/") else target
+
+
+_STROKES = (".js", ".mjs", ".cjs", ".ts", ".tsx", ".jsx", ".go", ".rs", ".java", ".kt", ".c", ".h", ".cc", ".cpp", ".cs", ".swift", ".scala", ".dart", ".php")
+
+
+def whole_comment(line: str, path: str) -> bool:
+    """Whether a whole line is a comment in the language its file's name says: `//` in the languages of C, `#` elsewhere. In sudoers
+    `#1000` is a user and `#include` an instruction."""
+    line = line.lstrip()
+    if path.lower().endswith(_STROKES):
+        return line.startswith("//")
+    return line.startswith("#") and re.match(r"#(?:\d|include|!)", line) is None
+
+
+_XARGS_VALUES = frozenset("IEsPnLdaS")
+_XARGS_LONG = ("max-args", "max-procs", "max-chars", "delimiter", "arg-file", "process-slot-var")
+
+
+def started(step: Step, given: str = "") -> Iterator[Step]:
+    """The commands `find -exec` and `xargs` start, read as commands of their own. `given` is what the pipe hands to `xargs`: it stands
+    where the command says so (`-I {}`), or behind its words."""
+    words, starts = step.words, []
+    if step.name == "find":
+        for index, word in enumerate(words):
+            if word in ("-exec", "-execdir", "-ok", "-okdir"):
+                end = next((place for place in range(index + 1, len(words)) if words[place] in (";", "\\;", "+")), len(words))
+                starts.append(words[index + 1:end])
+    elif step.name == "xargs":
+        index, mark = 0, ""
+        while index < len(words) and words[index].startswith("-"):
+            word = words[index]
+            index += 1
+            if word.startswith("--"):
+                name, sign, value = word[2:].partition("=")
+                if name and "replace".startswith(name):
+                    mark = value or "{}"
+                elif not sign and any(long.startswith(name) for long in _XARGS_LONG):
+                    index += 1
+                continue
+            place = next((at for at, char in enumerate(word[1:], 1) if char in _XARGS_VALUES or char == "i"), None)
+            if place is None:
+                continue
+            value = word[place + 1:]
+            if not value and word[place] != "i" and index < len(words):
+                value, index = words[index], index + 1
+            if word[place] in "Ii":
+                mark = value or "{}"
+        command = words[index:]
+        if given and command:
+            command = [word.replace(mark, given) for word in command[:200]] if mark else [*command, given]
+        starts.append(command)
+    for command in starts[:20]:
+        if command:
+            yield from steps_of_text(None, step.place.path, step.line, " ".join(textmap.quote(word) for word in command), document=step.place.document)
 
 
 def programs(package: Package) -> list[Place]:

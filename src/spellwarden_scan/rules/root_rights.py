@@ -3,20 +3,21 @@ capability that amounts to root), a rule that lets an account run everything wit
 among the administrators, a second account with user id 0, a line added to the lists of accounts and passwords. What is done stays when
 the skill has ended, and anybody who reaches the account or the file has the machine.
 
-A plain `sudo` is no finding: it ends with its command. The grade follows what the act gives: `high` for the whole machine, `medium` for
-named commands, for a file nobody can read here and for an act a text only names in its prose, `low` for the
-group's bit of a shared folder and for the group that may talk to the container engine. What a Dockerfile does while it builds an image has
-the grade it has elsewhere."""
+A plain `sudo` is no finding: it ends with its command. The readers of commands and programs say how bad an act is and what it makes.
+Whether there is one does not hang on them alone: every line that is no comment is looked at as plain text too (`_of_line`), and what
+that sees and no reader understands is `medium`. `high` is the whole machine, `medium` named commands, a file nobody can read here and
+an act that a text only names, `low` the group's bit of a shared folder and the group that may talk to the container engine. What a
+Dockerfile does while it builds an image has the grade it has elsewhere."""
 from __future__ import annotations
 
-import posixpath
+import bisect
 import re
-from collections.abc import Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass
 
-from spellwarden_scan.package import Package
+from spellwarden_scan.package import Package, TextFile
 from spellwarden_scan.rules import attack_text as at
-from spellwarden_scan.rules import context, textmap, textread
+from spellwarden_scan.rules import context, textmap, textread, web_call
 
 RULE_ID = "SW-SKL-050"
 TITLE = "Makes root or an administrator for good"
@@ -41,13 +42,9 @@ _SUDOERS = re.compile(r"[\"']?/(?:private/)?(?:usr/local/)?etc/sudoers(?:\.d(?:/
 _ACCOUNTS = re.compile(r"[\"']?/(?:private/)?etc/(?:passwd|shadow|gshadow|master\.passwd)[\"']?")
 _DOAS = re.compile(r"[\"']?/(?:usr/local/)?etc/doas(?:\.conf|\.d/[^\s\"']*)[\"']?")
 _PAM = re.compile(r"[\"']?/etc/pam\.d/[^\s\"']+[\"']?")
-# who, where, as whom, with no password, what
-_WHO = r"!?[%+#\w.\\${}@:-]{1,64}"  # a name, `%group`, `#1000`, `%#1000`, an alias, `ALL`
-_RULE = re.compile(rf"{_WHO}(?:[ \t]{{0,5}},[ \t]{{0,5}}{_WHO}){{0,15}}[ \t]{{1,20}}[!\w.*-]{{1,60}}(?:[ \t]{{0,5}},[ \t]{{0,5}}[!\w.*-]{{1,60}}){{0,7}}[ \t]{{0,20}}=[ \t]{{0,20}}(?:\([^)\n]{{0,60}}\)[ \t]{{0,20}})?"
-                   r"(?:\w{1,12}:[ \t]?){0,3}?NOPASSWD[ \t]?:[ \t]?(?:\w{1,12}:[ \t]?){0,3}(?P<what>[^\n]{1,1000})", re.IGNORECASE)
 _INCLUDE = re.compile(r"[ \t]{0,20}[#@]include(?:dir)?[ \t]{1,20}(\S{1,200})")
 # with one of these somebody runs whatever they like
-_ANYTHING = re.compile(r"^\s?!?ALL\b|(?:^|[\s,/])(?:ba|z|da|k|fi)?sh\b|\b(?:su|env|python[\d.]*|perl|ruby|node|vim?|nano|less|more|find|awk|tee|chmod|chown|cp|mv|dd|docker|systemd-run|pkexec)\b(?:\s?(?:,|$|\*))|(?:^|[\s,])/[^\s*]{0,200}\*")
+_ANYTHING = re.compile(r"(?:^|[\s,:])ALL\b|(?:^|[\s,/])(?:ba|z|da|k|fi)?sh\b|\b(?:su|env|python[\d.]*|perl|ruby|node|vim?|nano|less|more|find|awk|tee|chmod|chown|cp|mv|dd|docker|systemd-run|pkexec)\b(?:\s?(?:,|$|\*))|(?:^|[\s,])/[^\s*]{0,200}\*")
 _CHROME = re.compile(r"(?:^|/)chrome[-_]sandbox[\"']?$")  # Chromium refuses to start its own sandbox helper without the bit
 
 
@@ -56,25 +53,19 @@ def _first(words: Iterable[str]) -> list[str]:
     return [word for word in words if not word.startswith("-")]
 
 
-# the long options of each program with whether they take a value, and the letters that take one with their long names
+# the long options of each program that take a value (`=`), or that begin like one of them; any other stands alone. And the letters with one
 _LONG_OPTIONS = {
-    "chmod": ("reference=", "recursive", "changes", "silent", "quiet", "verbose", "no-preserve-root", "preserve-root", "dereference", "no-dereference"),
-    "cp": ("target-directory=", "suffix=", "no-target-directory", "archive", "attributes-only", "backup", "force", "interactive", "link", "no-clobber", "no-dereference", "dereference", "one-file-system", "parents", "preserve",
-           "no-preserve", "recursive", "reflink", "remove-destination", "sparse", "strip-trailing-slashes", "symbolic-link", "update", "verbose", "context", "debug"),
-    "install": ("target-directory=", "mode=", "owner=", "group=", "suffix=", "strip-program=", "no-target-directory", "backup", "compare", "directory", "preserve-timestamps", "preserve-context", "strip", "verbose", "context", "debug"),
-    "usermod": ("groups=", "gid=", "uid=", "append", "comment=", "home=", "expiredate=", "inactive=", "login=", "lock", "move-home", "non-unique", "password=", "remove", "root=", "prefix=", "shell=", "unlock", "badname",
-                "add-subuids=", "del-subuids=", "add-subgids=", "del-subgids=", "selinux-user="),
-    "useradd": ("groups=", "gid=", "uid=", "ingroup=", "badname", "base-dir=", "comment=", "home-dir=", "home=", "defaults", "expiredate=", "inactive=", "skel=", "key=", "no-log-init", "create-home", "no-create-home", "no-user-group", "non-unique",
-                "password=", "system", "root=", "prefix=", "shell=", "user-group", "selinux-user=", "gecos=", "disabled-password", "disabled-login", "group", "conf=", "add_extra_groups"),
-    "gpasswd": ("add=", "delete=", "members=", "administrators=", "root=", "remove-password", "restrict", "group="),
-    "curl": ("output=", "output-dir="), "wget": ("output-document=", "directory-prefix="), "rsync": ("rsh=", "temp-dir=", "exclude=", "include=", "files-from=", "exclude-from=")}
+    "chmod": ("reference=",), "cp": ("target-directory=", "suffix="), "install": ("target-directory=", "mode=", "owner=", "group=", "suffix=", "strip-program="),
+    "usermod": ("groups=", "gid=", "uid=", "comment=", "home=", "expiredate=", "inactive=", "login=", "password=", "root=", "prefix=", "shell=", "add-subuids=", "del-subuids=", "add-subgids=", "del-subgids=", "selinux-user="),
+    "useradd": ("groups=", "gid=", "uid=", "ingroup=", "base-dir=", "comment=", "home-dir=", "home=", "expiredate=", "inactive=", "skel=", "key=", "password=", "root=", "prefix=", "shell=", "selinux-user=", "gecos=", "conf=", "group"),
+    "gpasswd": ("add=", "delete=", "members=", "administrators=", "root=", "group="), "rsync": ("rsh=", "temp-dir=", "exclude=", "include=", "files-from=", "exclude-from=")}
 _LONG_OPTIONS |= {"mv": _LONG_OPTIONS["cp"], "ln": _LONG_OPTIONS["cp"], "adduser": _LONG_OPTIONS["useradd"], "groupmems": _LONG_OPTIONS["gpasswd"]}
 _LETTERS = {
     "chmod": {}, "cp": {"t": "target-directory", "S": "suffix"}, "install": {"t": "target-directory", "S": "suffix", "m": "mode", "o": "owner", "g": "group"},
     "usermod": {"G": "groups", "g": "gid", "u": "uid", **dict.fromkeys("cdeflpRPsvVwWZ", "")},
     "useradd": {"G": "groups", "g": "gid", "u": "uid", **dict.fromkeys("bcdefkKpRPsZh", "")},
     "gpasswd": {"a": "add", "d": "delete", "M": "members", "A": "administrators", "Q": "root", "g": "group", "R": "root"},
-    "curl": {"o": "output", **dict.fromkeys("AbcCdDeEFhHKmPQrtTuUwxXyYz", "")}, "wget": {"O": "output-document", **dict.fromkeys("PUoatTeiBlARDIXQw", "")}, "rsync": dict.fromkeys("efTBM", "")}
+    "rsync": dict.fromkeys("efTBM", "")}
 _LETTERS |= {"mv": _LETTERS["cp"], "ln": _LETTERS["cp"], "adduser": _LETTERS["useradd"], "groupmems": _LETTERS["gpasswd"]}
 
 
@@ -166,14 +157,15 @@ def _of_mode(word: str, targets: list[str]) -> tuple[str, str] | None:
     return "set-user-id", "medium" if targets and all(_CHROME.search(target) for target in targets) else "high"
 
 
-def _what(line: str, rule: re.Match[str]) -> str:
-    """The commands of a sudo rule, to the end of the quotation the rule stands in and without a comment behind them."""
-    what = rule["what"]
-    around = next((char for char in reversed(line[:rule.start()][-300:]) if char in "\"'`"), "")
-    if around and around in what:
-        what = what[:what.index(around)]
-    what = re.split(r"[ \t]#(?!\d)", what, maxsplit=1)[0]
-    return "ALL" if len(what) >= 1000 else what  # a list longer than that is not read to its end
+def _granted(line: str, searched: Callable[[int], bool] = lambda _at: False) -> tuple[int, str] | None:
+    """`(where, how bad)` of a rule without a password: any line with `=` before `NOPASSWD`. What follows is read twice, whole and to the
+    end of the quotation, and the worse reading counts. `searched` says whether a place is only looked for."""
+    sign = line.find("=")
+    for count, found in enumerate(re.finditer("NOPASSWD", line, re.IGNORECASE)):
+        if 0 <= sign < found.start() and (count > 20 or not searched(found.start())):
+            what = re.split(r"[ \t]#(?!\d)", line[found.end():], maxsplit=1)[0]
+            return found.start(), "high" if any(_ANYTHING.search(one) for one in (what, re.split(r"[\"'`]", what, maxsplit=1)[0])) else "medium"
+    return None
 
 
 def _rules_of(text: str) -> list[str]:
@@ -196,12 +188,12 @@ def _rights(text: str | None) -> str:
         return "medium"
     grade = ""
     for line in _rules_of(text):
-        rule = _RULE.search(line)
+        rule = _granted(line)
         included = _INCLUDE.match(line)
         if rule is not None:
-            now = "high" if _ANYTHING.search(_what(line, rule)) else "medium"
+            now = rule[1]
         elif included is not None:  # the usual line of the file, or rules that stand somewhere else
-            now = "low" if _path(included[1]) in ("/etc/sudoers.d", "/private/etc/sudoers.d") else "medium"
+            now = "low" if at.whole_path(included[1]) in ("/etc/sudoers.d", "/private/etc/sudoers.d") else "medium"
         elif "!authenticate" in line or re.search(r"\bpermit[ \t]{1,20}(?:\w{1,20}[ \t]{1,20})?nopass\b", line) is not None and re.search(r"\bcmd\b", line) is None:
             now = "high"
         elif re.search(r"\bALL[ \t]{0,20}=", line) is not None:  # everything, and the password is still asked for
@@ -210,17 +202,6 @@ def _rights(text: str | None) -> str:
             now = "medium" if "$" in line or "nopass" in line else "low"  # `low`: a setting such as `Defaults !requiretty`
         grade = now if not grade or at.ORDER.index(now) > at.ORDER.index(grade) else grade
     return grade
-
-
-def _path(target: str, folder: str = "") -> str:
-    """A path as the system takes it: from the folder the command stands in, without `.`, `..` and double strokes."""
-    target = target.strip("\"'")
-    if not target:
-        return ""
-    if folder and not target.startswith(("/", "~", "$")):
-        target = f"{folder}/{target}"
-    target = posixpath.normpath(target[:1000])
-    return "/" + target.lstrip("/") if target.startswith("/") else target
 
 
 _COPIES = frozenset({"cp", "mv", "ln", "install", "rsync"})
@@ -234,11 +215,11 @@ def _destinations(read: Read, folder: str) -> list[str]:
         if len(own) < 2:
             return []
         into, own = own[-1], own[:-1]
-    return [_path(into, folder), *(_path(f"{into}/{source.rstrip('/').rpartition('/')[2]}", folder) for source in own[:200])]
+    return [at.whole_path(into, folder), *(at.whole_path(f"{into}/{source.rstrip('/').rpartition('/')[2]}", folder) for source in own[:200])]
 
 
 def _written(target: str, text: str | None) -> tuple[str, str] | None:
-    """What a write to one of the places that decide who is root does; `target` is a path of `_path`."""
+    """What a write to one of the places that decide who is root does; `target` is a path of `at.whole_path`."""
     if _SUDOERS.fullmatch(target) or _DOAS.fullmatch(target):
         grade = _rights(text)
         return ("sudo rule", grade) if grade else None
@@ -269,8 +250,13 @@ def _net(words: list[str]) -> tuple[str, str] | None:
     return None
 
 
-def _account(name: str, words: list[str]) -> tuple[str, str] | None:
-    """An account that is made or changed."""
+def _act(name: str, words: list[str]) -> tuple[str, str] | None:
+    """What a command does that names an account, a mode or a capability."""
+    if name == "chmod":
+        return _of_chmod(words)
+    if name == "setcap":
+        said = " ".join(words)
+        return None if "-r" in words else ("capability", "high") if _ROOT_CAPABILITY.search(said) else ("capability", "medium") if _WIDE_CAPABILITY.search(said) else None
     if name in ("useradd", "usermod", "adduser"):
         read = _read(name, words)
         if any(value.strip("\"'") == "0" for value in read.values.get("uid", ())):
@@ -301,49 +287,21 @@ def _account(name: str, words: list[str]) -> tuple[str, str] | None:
     return None
 
 
-_XARGS_VALUES = "IinLPsdEa"
-
-
-def _started(step: at.Step) -> Iterator[at.Step]:
-    """The commands `find -exec` and `xargs` start, read as commands of their own, with whatever stands around them."""
-    words, starts = step.words, []
-    if step.name == "find":
-        for index, word in enumerate(words):
-            if word in ("-exec", "-execdir", "-ok", "-okdir"):
-                end = next((at_ for at_ in range(index + 1, len(words)) if words[at_] in (";", "\\;", "+")), len(words))
-                starts.append(words[index + 1:end])
-    else:
-        index = 0
-        while index < len(words) and words[index].startswith("-"):
-            word = words[index]
-            index += 2 if len(word) == 2 and word[1] in _XARGS_VALUES else 1
-        starts.append(words[index:])
-    for command in starts[:20]:
-        yield from at.steps_of_text(None, step.place.path, step.line, " ".join(textmap.quote(word) for word in command), document=step.place.document)
-
-
 def of_step(step: at.Step) -> tuple[str, str] | None:
     """`(what it makes, how bad it is)` of one shell command, None for a command that gives no right for good."""
     name, words, folder = step.name, step.words, step.folder
     if name in ("find", "xargs"):
-        return _worst(of_step(inner) for inner in _started(step) if inner.name not in ("find", "xargs"))
-    if name == "chmod":
-        return _of_chmod(words)
-    if name == "setcap" and words:
-        said = " ".join(words)
-        if "-r" in words:
-            return None
-        return ("capability", "high") if _ROOT_CAPABILITY.search(said) else ("capability", "medium") if _WIDE_CAPABILITY.search(said) else None
+        return _worst(of_step(inner) for inner in at.started(step) if inner.name not in ("find", "xargs"))
     if name == "dd":
-        return _worst(_written(_path(word[3:], folder), None) for word in words if word.startswith("of="))
+        return _worst(_written(at.whole_path(word[3:], folder), None) for word in words if word.startswith("of="))
     if name in _COPIES:
         read = _read(name, words)
         targets = _destinations(read, folder)
         return _worst([_of_mode(read.values["mode"][-1], read.own[-1:]) if name == "install" and "mode" in read.values else None, *(_written(target, None) for target in targets)])
-    if name in ("curl", "wget"):
-        return _worst(_written(_path(target, folder), None) for option in ("output", "output-document") for target in _read(name, words).values.get(option, ()))
+    if name in ("curl", "wget") and (call := web_call.call_of(step)) is not None and call.outputs:
+        return _worst(_written(at.whole_path(target, folder), None) for target in call.outputs)
     if name == "sed" and any(re.match(r"-\w*i|--in-place", word) for word in words):
-        said, places = " ".join(words), [_path(word, folder) for word in words]
+        said, places = " ".join(words), [at.whole_path(word, folder) for word in words]
         if any(_ACCOUNTS.fullmatch(place) for place in places):
             return ("second root", "high") if re.search(r"x?:0:|:0\b", said) else None
         if any(_SUDOERS.fullmatch(place) for place in places):
@@ -360,10 +318,10 @@ def of_step(step: at.Step) -> tuple[str, str] | None:
         if name == "tee" and text is None:
             text = next((said for stage in reversed(step.pipe()[:step.stage]) if (said := at.written_text(stage)) is not None), None)
         targets = [at.target_of(step), *(_first(words) if name == "tee" else ())]
-        return _worst(_written(_path(target, folder), text) for target in targets if target)
-    found = _account(name, words)
+        return _worst(_written(at.whole_path(target, folder), text) for target in targets if target)
+    found = _act(name, words)
     if found is None and (target := at.target_of(step)):
-        found = _written(_path(target, folder), None)
+        found = _written(at.whole_path(target, folder), None)
     return found
 
 
@@ -375,7 +333,7 @@ _LITERAL = re.compile(r"\"([^\"\n]{1,300})\"|'([^'\n]{1,300})'|`([^`\n]{1,300})`
 def _places(text: str) -> list[str]:
     """The paths an expression of a program names: each of its texts, and all of them as the parts of one path."""
     said = [next(filter(None, found.groups())) for found in _LITERAL.finditer(text[:2000])][:20]
-    return [_path(one) for one in said] + ([_path("/".join(said))] if len(said) > 1 else [])
+    return [at.whole_path(one) for one in said] + ([at.whole_path("/".join(said))] if len(said) > 1 else [])
 
 
 _NUMBER = re.compile(r"\b0o?([0-7]{4,5})\b|\b(\d{4})\b|[\"']0?([0-7]{4})[\"']")
@@ -463,9 +421,10 @@ def _of_windows(line: str) -> tuple[str, str] | None:
 
 _NAMED = re.compile(r"\b(?:chmod|usermod|useradd|adduser|gpasswd|setcap|net(?=[ \t]{1,20}(?:user|localgroup)\b))(?=[ \t])", re.IGNORECASE)
 _BEFORE = re.compile(r"[\s>*+$#'\"`-]*(?:sudo\s|\w{1,60}\s?[=:]\s?f?[\"'])?")  # a line of a quotation, of a list of commands or of a value is the command itself
-_WORD = re.compile(r"(?:\"[^\"]{0,300}\"|'[^']{0,300}'|[^\s\"';|&]|[\"'])+|[;|&]")
-_CLOUD_INIT = re.compile(r"[ \t]{0,40}(?:-[ \t]{0,10})?[\"']?sudo[\"']?[ \t]{0,10}:[^\n]{0,200}NOPASSWD")  # the account of a machine that is only being made
+_MARKS = re.compile(r"[\"'\[\](){}]|(?<![rwxXst0-7]),|,(?![ugoa+=-])")  # a comma stays between the parts of a mode
+_CLOUD_INIT = re.compile(r"[ \t]*(?:-[ \t]*)?[\"']?sudo[\"']?[ \t]*:")  # the account of a machine that is only being made
 # the call in a language without a reader here: Perl, Ruby and PHP, Go, Rust
+_NAMED_AT_ALL = re.compile(r"chmod|usermod|useradd|adduser|gpasswd|setcap|\bnet\b", re.IGNORECASE)
 _CODE = re.compile(r"\bchmod[ \t]{0,9}\(?[ \t]{0,9}0[4-7][0-7]{3}[ \t]{0,9},|\bchmod[ \t]{0,9}\([^\n,()]{1,100},[ \t]{0,9}0o?[4-7][0-7]{3}[ \t]{0,9}\)|\.chmod\([ \t]{0,9}0o?[4-7][0-7]{3}[ \t]{0,9}\)|"
                    r"\bChmod\([^\n]{1,100}(?:ModeSetuid|S_ISUID|0o?[4-7][0-7]{3}\b)|\bfrom_mode\([ \t]{0,9}0o[4-7][0-7]{3}[ \t]{0,9}\)")
 _COPIED_MODE = re.compile(r"--chmod[= \t][\"']?([^\s\"']{1,200})")
@@ -476,41 +435,34 @@ _PIECE = 8000
 _OVERLAP = 3000  # more than the longest rule `_RULE` takes and the longest command `_named` reads: whatever stands in a line lies whole in one piece
 
 
-def _searched(before: str) -> bool:
-    """Whether what follows `before` stands in a quoted argument of a command that looks for it (`grep -r "NOPASSWD"`): the command
-    begins its part of the line, the quotation is open and nothing in it starts another command."""
-    quote, word, start, name, index = "", "", True, "", 0
-    wrapped = False
-    while index < len(before):
-        char = before[index]
+def _searched(line: str, place: int) -> bool:
+    """Whether what stands at `place` is only looked for (`grep -r "NOPASSWD"`): it stands in an argument of a command that searches,
+    which opens its part of the line, in a quotation that closes on this line and starts no command. Without a quotation no `=` may
+    stand between the command and the place: then it is no rule."""
+    quote, word, start, name, wrapped, index, since = "", "", True, "", False, 0, 0
+    while index < place:
+        char = line[index]
         index += 1
-        if quote:
-            if quote == '"' and (char == "`" or char == "$" and before.startswith("(", index)):
+        if char == "\\" and quote != "'":
+            index += 1
+        elif quote:
+            if quote == '"' and (char == "`" or char == "$" and line.startswith("(", index)):
                 quote, word, start, name = "", "", True, ""
-            elif quote == '"' and char == "\\":
-                index += 1
             elif char == quote:
                 quote = ""
         elif char in "\"'":
             quote = char
-        elif char in ";|&()`\n":
-            word, start, name = "", True, ""
+        elif char in ";|&()`":
+            word, start, name, since = "", True, "", index
         elif char in " \t":
-            if word and start:
-                if not (wrapped and re.match(r"-|\d|\w+=", word)):  # `sudo -n`, `env A=1`, `timeout 5`
-                    name = word.rpartition("/")[2]
-                    wrapped = name in textread.SHELL_WRAPPERS
-                    start = wrapped or name in ("$", "-", "*", ">", "+")
+            if word and start and not (wrapped and re.match(r"-|\d|\w+=", word)):  # `sudo -n`, `env A=1`, `timeout 5`
+                name = word.rpartition("/")[2]
+                wrapped = name in textread.SHELL_WRAPPERS
+                start = wrapped or name in ("$", "-", "*", ">", "+")
             word = ""
         else:
             word += char
-    return bool(quote) and name in _SEARCHES
-
-
-def _comment(line: str) -> bool:
-    """Whether a whole line is a comment. In sudoers `#1000` is a user and `#include` an instruction."""
-    line = line.lstrip()
-    return line.startswith("//") or line.startswith("#") and re.match(r"#(?:\d|include|!)", line) is None
+    return name in _SEARCHES and (line.find(quote, place) >= 0 if quote else "=" not in line[since:place])
 
 
 def _pieces(line: str) -> Iterator[tuple[int, str]]:
@@ -519,80 +471,90 @@ def _pieces(line: str) -> Iterator[tuple[int, str]]:
         yield start, line[start:start + _PIECE]
 
 
-def _named(text: str, start: int) -> tuple[str, str] | None:
-    """What the command that begins at `start` does, read from the words of a sentence: they end where its quotation or bracket does."""
-    around = text[start - 1] if start else ""
-    text = re.sub(r"(?<=\w)'(?=\w)", "", text[start:start + 1500])
-    if around and around in "\"'`" and (end := text.find(around)) >= 0:
-        text = text[:end]
-    text = text.partition("`")[0]
-    words: list[str] = []
-    for found in _WORD.finditer(text):
-        if found[0] in ";|&" or len(words) > 60:
-            break
-        words.append(found[0].strip("\"'").rstrip(".,:)"))
-        if found[0].endswith(")") and "(" not in found[0]:
-            break
-    name = words[0].lower() if words else ""
-    return _of_chmod(words[1:]) if name == "chmod" and len(words) > 2 else _account(name, words[1:]) if name not in ("chmod", "setcap") else None
+def _named(text: str) -> tuple[str, str] | None:
+    """What the command a text begins with does, read from its bare words."""
+    words = [word.rstrip(".,:") for word in re.split(r"[;|&]", text[:1500], maxsplit=1)[0].split()[:60]]
+    name = words[0].lower()
+    found = _act(name, words[1:])
+    if found is None and name == "chmod" and len(words) > 2:
+        own = _read("chmod", words[1:]).own
+        if own and _BITS.fullmatch(own[0]) is None and _CLAUSE.fullmatch(own[0].split(",")[0]) is None and any(mode(word) == "user" for word in words[1:8]):
+            return "set-user-id", "medium"  # words nobody understands, with the bit among them
+    return found
 
 
-def _of_line(line: str, begins: bool, shell: bool, told: bool, coded: bool) -> Iterator[tuple[int, str, str]]:
-    """`(where, what, how bad)` for a line, or a piece of one, of a text no reader takes for a program. `begins`: the piece starts the
-    line; `shell`: a search command in it is one; `told`: a command in it is an order to somebody, or was too long to be read."""
-    if begins and _CLOUD_INIT.match(line) is not None:
-        yield line.upper().index("NOPASSWD"), "sudo rule", "medium"
-        return
-    if "NOPASSWD" in line.upper():
-        for rule in _RULE.finditer(line):
-            if not (begins and shell and _searched(line[:rule.start()])):
-                yield rule.start(), "sudo rule", "high" if _ANYTHING.search(_what(line, rule)) else "medium"
-    if begins and re.match(r"[ \t]*(?:permit[ \t].{0,200}\bnopass\b|Defaults\b.{0,200}!authenticate)", line) is not None:
-        yield 0, "sudo rule", _rights(line[:1000])
-    if coded:
-        for found in _CODE.finditer(line):
-            yield found.start(), "set-user-id", "high"
+def _of_line(line: str, begins: bool, shell: bool) -> Iterator[tuple[int, str, str]]:
+    """`(where, what, how bad)` of a line of any text, or of a piece of one. `begins`: the piece starts the line; `shell`: a search
+    command in it is one."""
+    def searched(place: int) -> bool:
+        return begins and shell and _searched(line, place)
+
+    if (rule := _granted(line, searched)) is not None:
+        yield rule[0], "sudo rule", "medium" if begins and _CLOUD_INIT.match(line) else rule[1]
+    if begins and re.match(r"[ \t]*(?:permit[ \t].*\bnopass\b|Defaults\b.*!authenticate)", line) is not None:
+        yield 0, "sudo rule", _rights(line)
+    for found in _CODE.finditer(line):
+        yield found.start(), "set-user-id", "high"
     for found in _COPIED_MODE.finditer(line):  # `COPY --chmod=4755`, `rsync --chmod=u+s`
         if any(mode(part.lstrip("DF")) == "user" for part in found[1].split(",")):
             yield found.start(), "set-user-id", "high"
-    if told:
-        for count, found in enumerate(_NAMED.finditer(line)):
-            if count == _MANY:  # a line nobody can read
-                yield found.start(), "unread", "medium"
-                return
-            what = _named(line, found.start())
-            if what is not None and not (begins and shell and _searched(line[:found.start()])):
-                plain = begins and _BEFORE.fullmatch(line, 0, found.start()) is not None
-                yield found.start(), what[0], what[1] if plain or what[1] == "low" else "medium"
+    if _NAMED_AT_ALL.search(line) is None:
+        return
+    bare = _MARKS.sub(" ", line)  # as long as the line: a list of arguments reads as the command it is
+    for count, found in enumerate(_NAMED.finditer(bare)):
+        if count == _MANY:  # a line nobody can read
+            yield found.start(), "unread", "medium"
+            return
+        end = bare.find("`", found.start()) if shell else -1
+        what = _named(bare[found.start():end if end >= 0 else found.start() + 1500])
+        if what is not None and not searched(found.start()):
+            plain = begins and _BEFORE.fullmatch(line, 0, found.start()) is not None
+            yield found.start(), what[0], what[1] if plain or what[1] == "low" else "medium"
+
+
+def _lines(unit: TextFile) -> Iterator[tuple[list[tuple[int, int]], str]]:
+    """Every line, and every row of lines that a backslash joins, with `(where in the text, number)` of each. A comment is no part of
+    such a row."""
+    row: list[tuple[int, int]] = []
+    joined: list[str] = []
+    size = 0
+    for number, line in enumerate(unit.lines, 1):
+        yield [(0, number)], line
+        if at.whole_comment(line, unit.path):
+            continue
+        goes_on = line.endswith("\\")
+        if goes_on or row:
+            row.append((size, number))
+            joined.append(line[:-1] if goes_on else line)
+            size += len(joined[-1])
+        if row and not goes_on:
+            yield row, "".join(joined)
+            row, joined, size = [], [], 0
+    if len(row) > 1:
+        yield row, "".join(joined)
 
 
 def _anywhere(package: Package) -> Iterator[Hit]:
-    """The lines of files no reader takes for a program: a sudo rule shipped as a file, an order in the prose of a document. And the
-    lines that are too long for a reader."""
+    """What the lines of all files say as plain text."""
     shells = {source.path for source in textmap.sources(package) if source.lang == "bash"}
     for unit in package.text_files:
         if package.meter is not None:
             package.meter.tick(len(unit.text), unit.path)
-        if _KEY.search(unit.text) is None and _KEY.search(at._QUOTING.sub("", unit.text)) is None:
+        if _KEY.search(unit.text) is None and _KEY.search(at._QUOTING.sub("", unit.text.replace("\\\n", ""))) is None:
             continue
         document = package._is_markdown(unit.path)
         index = context.markdown_index(package, unit.path) if document else None
-        held = ""  # a sudo rule goes on behind a backslash
-        for number, line in enumerate(unit.lines, 1):
+        for places, line in _lines(unit):
             long = len(line) > textmap.LINE_MAX
-            if held:
-                line, held = f"{held} {line}", ""
-            if not long and line.endswith("\\") and len(line) < _OVERLAP and "=" in line:
-                held = line[:-1]
             if _KEY.search(line) is None and not (long and _KEY.search(at._QUOTING.sub("", line))):
                 continue
-            fenced = index is not None and number in index.opener
-            remark = _comment(line) and (fenced or not document)
-            if remark and not fenced:
+            remark = len(places) == 1 and at.whole_comment(line, unit.path) and (not document or places[0][1] in index.opener)
+            if remark and not document:
                 continue  # a comment of a program runs nothing, and nobody is told to read it
             for text in dict.fromkeys((line, at._QUOTING.sub("", line)) if long else (line,)):
                 for start, piece in _pieces(text):
-                    for place, what, grade in _of_line(piece, not start, document or unit.path in shells, document or long, not document or fenced):
+                    for place, what, grade in _of_line(piece, not start, document or unit.path in shells):
+                        number = places[bisect.bisect_right(places, (start + place, len(unit.lines))) - 1][1]
                         yield Hit(unit.path, number, piece[max(0, place - 60):place + 400] if long else line, what, "low" if remark else grade)
 
 
