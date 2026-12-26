@@ -671,7 +671,7 @@ PACKAGE_LIMITS = ArchiveLimits(max_compressed=64 * 2**20, max_uncompressed=300 *
 
 
 def read_package(data: bytes, wanted: Callable[[Iterable[str]], Collection[str]],
-                 limits: ArchiveLimits = PACKAGE_LIMITS) -> tuple[tuple[str, bytes], ...]:
+                 limits: ArchiveLimits = PACKAGE_LIMITS, *, links: bool = False) -> tuple[tuple[str, bytes], ...]:
     """The files of an npm or PyPI archive (a gzip-compressed tar or a zip) that `wanted` picks from their names, held in memory.
     `(name, content)` pairs as they stand in it: a name can stand twice, and installers differ on which one wins. A file
     over `limits.max_file` is cut to its first bytes past the bound, so the caller sees that it is too large. Raises
@@ -696,7 +696,7 @@ def read_package(data: bytes, wanted: Callable[[Iterable[str]], Collection[str]]
         for member in tar:
             if len(members) >= limits.max_files:
                 raise ArchiveError("too_many_files", f"more than {limits.max_files} files")
-            if member.isreg():
+            if member.isreg() or (links and (member.issym() or member.islnk())):
                 members.append(member)
         if raw[tar.offset:].strip(b"\0"):
             raise ArchiveError("bad_zip", "the archive goes on after its end")  # another reader can see files there
@@ -704,7 +704,12 @@ def read_package(data: bytes, wanted: Callable[[Iterable[str]], Collection[str]]
         held = []
         for member in members:
             if member.name in chosen:
-                file = tar.extractfile(member)
+                try:
+                    file = tar.extractfile(member)
+                except KeyError:
+                    raise ArchiveError("symlink", "a link whose target is not in the archive", "dangling") from None
+                if file is None and not member.isreg():
+                    raise ArchiveError("symlink", "a link to a folder", "directory")
                 held.append((member.name, file.read(limits.max_file + 1) if file is not None else b""))
     except (tarfile.TarError, ValueError, EOFError, OSError, RecursionError, OverflowError) as exc:
         if isinstance(exc, ArchiveError):

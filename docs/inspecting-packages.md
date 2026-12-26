@@ -53,6 +53,8 @@ A package without a hash or an exact version is not fetched, because nobody can 
 spellwarden scan . --inspect-packages --assume-public-registry
 ```
 
+A file that an installation runs is read whatever it is called. Compiled programs are not judged; when the installation starts one, the notice says so.
+
 Of a Python package the source archive and one wheel are read. When it has wheels for several systems, the notice says that the others were not read.
 
 When the registry sends an archive with another hash than your lock file holds, it is not read, and the notice `package_hash_mismatch` says so.

@@ -215,13 +215,53 @@ def test_what_is_not_read_is_said():
     big = inside.judge("npm", npm(**{"install.js": "//" + "x" * inside.FILE_MAX}), RULES)
     assert big.not_read == ("a file that it runs is larger than 2 MiB",)
     late = inside.judge("npm", npm(**{"install.js": SENDS}), RULES, deadline=Deadline.after(0))
-    assert late.not_read == (inside.TIME,)
+    assert inside.TIME in late.not_read
     many = {"scripts": {"install": "npm run x", **{f"s{n}": "echo" for n in range(inside.SCRIPTS_MAX)}}}
     assert "than are followed" in inside.judge("npm", {"package/package.json": json.dumps(many).encode()}, RULES).not_read[0]
     chain = npm("node f0.js", **{f"f{n}.js": f"require('./f{n + 1}')" for n in range(8)})
     assert "more files than are followed" in inside.judge("npm", chain, RULES).not_read[0]
     wide = npm("node a.js", **{"a.js": "".join(f"require('./m{n}');" for n in range(90))}, **{f"m{n}.js": "1" for n in range(90)})
     assert "more files than are followed" in inside.judge("npm", wide, RULES).not_read[0]
+
+
+@pytest.mark.parametrize("start, more", [
+    ("node readme.md", {}), ("node a.js", {"a.js": "require('./readme.md')"}), ("node a.js", {"a.js": "const p = fork('./readme.md')"}),
+    ("node a.js", {"a.js": "spawn('node', ['readme.md'])"}), ("node a.JS", {"a.JS": "import './readme.md'"}),
+])
+def test_a_program_under_any_name_is_read_or_said(start, more):
+    files = npm(start, **more)
+    names = [*files, "package/readme.md", "package/other.md"]
+    judged = inside.judge("npm", files, RULES, names=names)
+    assert judged.missed == {"readme.md"} and judged.not_read == ("it runs a file of a kind that is not read",)
+    assert inside.wanted(names, judged.missed) - inside.wanted(names) == {"package/readme.md"}
+    whole = inside.judge("npm", {**files, "package/readme.md": SENDS.encode()}, RULES, names=names)
+    assert whole.not_read == () and [one.path for one in whole.seen] == ["readme.md"]
+
+
+def test_a_compiled_program_is_said_and_data_is_not():
+    assert inside.judge("npm", npm("./run", run="\x7fELF\0\0"), RULES).not_read == ("it runs a compiled program",)
+    files = npm("node a.js", **{"a.js": "require('./x.json'); fs.readFileSync('./notes.txt')"})
+    assert inside.judge("npm", files, RULES, names=[*files, "package/x.json", "package/notes.txt"]).not_read == ()
+
+
+def test_the_links_of_a_python_archive_are_followed():
+    def archive(link, target):
+        out = io.BytesIO()
+        with tarfile.open(fileobj=out, mode="w") as tar:
+            for name, kind in (("p-1.0/real.txt", None), ("p-1.0/d/x.py", None), (link, target)):
+                info = tarfile.TarInfo(name)
+                if kind is None:
+                    info.size = 1
+                    tar.addfile(info, io.BytesIO(b"1"))
+                else:
+                    info.type, info.linkname = tarfile.SYMTYPE, kind
+                    tar.addfile(info)
+        return gzip.compress(out.getvalue())
+    assert ("p-1.0/setup.py", b"1") in read_package(archive("p-1.0/setup.py", "real.txt"), every, links=True)
+    assert ("p-1.0/setup.py", b"1") not in read_package(archive("p-1.0/setup.py", "real.txt"), every)  # as npm does
+    for target in ("d", "gone", "/etc/passwd"):
+        with pytest.raises(ArchiveError):
+            read_package(archive("p-1.0/setup.py", target), every, links=True)
 
 
 def test_a_glob_is_matched_in_one_pass():

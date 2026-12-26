@@ -18,7 +18,7 @@ import bisect
 import json
 import posixpath
 import re
-from collections.abc import Iterable, Mapping
+from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass, replace
 
 from spellwarden_scan.deadline import Deadline, TimeLimit
@@ -37,6 +37,7 @@ FILES_MAX = 60
 START_MAX = 2**20
 STARTS_MAX = 20
 SCRIPTS_MAX = 2_000  # npm scripts of one package
+GLOBS_MAX = 50  # names with a `*` in them
 TIME = "the time for its code was used up"
 _DEPTH = 4  # how many files deep a script is followed to the files of its package
 _NEAR = 4000  # characters between the question who the machine is and the connection: a library holds both somewhere
@@ -45,6 +46,13 @@ _LIBRARY = 64 * 2**10  # a Python file that a script only imports and that is la
 _HOOKS = ("preinstall", "install", "postinstall")
 _CODE = (".js", ".cjs", ".mjs", ".ts", ".py", ".sh", ".bash", ".bat", ".cmd", ".ps1", ".node.js")
 _NAMED = re.compile(r"[\"'`]((?:\.{1,2}/)*[\w@+-][\w./@+-]{0,200})[\"'`]")
+_RUNS = re.compile(  # what is run whatever it is called: `node readme.md` runs a program
+    r"(?:\brequire\s*\(|\bimport\s*\(?|\bfrom|\bfork\s*\(|\bexec(?:file)?\s*\([^\n\"'`]{0,60}|\brun_path\s*\()\s*"
+    r"[\"'`]([^\"'`\n]{1,200})[\"'`]"
+    r"|\b(?:node|python3?|sh|bash|bun|deno[ ]run)(?:\.exe)?[\"'`,\s\[(]{1,10}([\w./\\@+-]{1,200})",
+    re.IGNORECASE,
+)
+_DATA = (".json", ".d.ts", ".css")
 _WORD = re.compile(r"[\w./@+\\-]{1,300}")
 _IMPORTS = re.compile(
     r"^[ \t]*(?:from[ \t]+(\.{0,2}[\w.]+)[ \t]+import|import[ \t]+([\w.]+(?:[ \t]*,[ \t]*[\w.]+){0,20}))", re.MULTILINE
@@ -101,15 +109,23 @@ class Seen:
 class Judged:
     seen: tuple[Seen, ...]
     not_read: tuple[str, ...]  # in words: what of the package was not judged
+    missed: frozenset[str] = frozenset()  # files that it runs and that were not handed over; see `wanted`
 
 
-def wanted(names: Iterable[str]) -> frozenset[str]:
-    """The files of an archive worth reading, by name: the programs, and what says which of them run."""
-    ends = (*_CODE, ".pth", ".toml", ".gyp", ".cfg")
+def wanted(names: Iterable[str], missed: Collection[str] = ()) -> frozenset[str]:
+    """The files of an archive worth reading, by name: the programs, what says which of them run, and those that an earlier
+    `judge` missed."""
+    ends = (*_CODE, ".pth", ".toml", ".gyp", ".cfg", "package.json")
+    also = tuple(f"/{name.casefold()}" for name in missed)
     return frozenset(
         name
         for name in names
-        if name.lower().endswith(ends) or name.endswith("package.json") or "." not in posixpath.basename(name)
+        if name.lower().endswith(ends)
+        or "." not in posixpath.basename(name)
+        or (
+            also
+            and "/".join(("", *(part for part in name.replace("\\", "/").split("/") if part != "."))).casefold().endswith(also)
+        )
     )
 
 
@@ -124,36 +140,45 @@ def _text(content: bytes) -> str:
 
 
 class _Files(dict[str, bytes]):
-    """The files of a package by name; `find` also finds a name in other case, as macOS and Windows do."""
+    """The files of a package by name; `find` also finds a name in other case, as macOS and Windows do. `missed` holds the files
+    of the archive that were asked for and not handed over."""
 
-    def __init__(self, files: Mapping[str, bytes]) -> None:
+    def __init__(self, files: Mapping[str, bytes], names: Iterable[str] = ()) -> None:
         super().__init__(files)
         self._folded = {name.casefold(): name for name in files}
+        self._others = {folded: name for name in names if (folded := name.casefold()) not in self._folded}
+        self.missed: set[str] = set()
 
     def find(self, name: str) -> str | None:
-        return name if name in self else self._folded.get(name.casefold())
+        found = name if name in self else self._folded.get(name.casefold())
+        if found is None and (other := self._others.get(name.casefold())) is not None:
+            self.missed.add(other)
+        return found
 
     def text(self, name: str) -> str:
         found = self.find(name)
         return _text(self[found]) if found is not None else ""
 
 
-def _views(ecosystem: str, held: Iterable[tuple[str, bytes]]) -> list[_Files]:
+def _views(ecosystem: str, held: Iterable[tuple[str, bytes]], names: Collection[str] = ()) -> list[_Files]:
     """The files as installers unpack them. Of two of one name the first or the last wins, the same way for the whole archive; a
     backslash is a letter or, on Windows, a separator; there and on macOS two names that differ in case are one."""
     held = list(held)
-    views: list[dict[str, bytes]] = []
-    for windows in (False, True) if any("\\" in name for name, _content in held) else (False,):
-        rows = []
-        for name, content in held:
+    views: list[tuple[dict[str, bytes], list[str]]] = []
+    for windows in (False, True) if any("\\" in name for name in (*names, *(name for name, _content in held))) else (False,):
+
+        def unpacked(name: str, windows: bool = windows) -> str:
             parts = (name.replace("\\", "/") if windows else name).split("/")
             # npm drops exactly the first part, whatever it is
-            parts = [part for part in (parts[1:] if ecosystem == "npm" else parts) if part not in ("", ".")]
-            if parts:
-                rows.append(("/".join(parts), content))
+            return "/".join(part for part in (parts[1:] if ecosystem == "npm" else parts) if part not in ("", "."))
+
+        rows = [(name, content) for raw, content in held if (name := unpacked(raw))]
+        others = [name for raw in names if (name := unpacked(raw))]
         last, spelt = dict(rows), {name.casefold(): name for name, _content in reversed(rows)}
-        views += [last, dict(reversed(rows)), {spelt[name.casefold()]: content for name, content in rows}]
-    return [_Files(view) for at, view in enumerate(views) if view not in views[:at]]
+        for view in (last, dict(reversed(rows)), {spelt[name.casefold()]: content for name, content in rows}):
+            if all(view != before for before, _others in views):
+                views.append((view, others))
+    return [_Files(view, others) for view, others in views]
 
 
 def _matches(glob: str, name: str) -> bool:
@@ -183,12 +208,13 @@ def _scripts(files: _Files) -> tuple[dict, dict[str, str], bool]:
     held = {hook: scripts[hook] for hook in _HOOKS if hook in scripts}
     if not held or len(scripts) > SCRIPTS_MAX:
         return package, held, bool(held)
-    waiting, asked = list(held.values()), set()
+    waiting, asked, starred = list(held.values()), set(), 0
     while waiting:
         words = set(re.split(r"[\s;&|\"'`()]+", waiting.pop())) - asked  # `npm run x`, `yarn x`, `node --run x`, `run-s x:*`
         asked |= words
         globs = [word for word in words if "*" in word]
-        if len(asked) > SCRIPTS_MAX:
+        starred += len(globs)
+        if len(asked) > SCRIPTS_MAX or starred > GLOBS_MAX or any(len(glob) > 200 for glob in globs):
             return package, held, True
         for name in scripts:
             if name in words or any(_matches(glob, name) for glob in globs):
@@ -206,28 +232,33 @@ def _file(files: _Files, base: str, name: str) -> str | None:
     return next((one for end in ends if (one := files.find(path + end)) is not None), None)
 
 
-def _follow(files: _Files, starts: Iterable[str], top: str) -> tuple[dict[str, int], bool]:
+def _is_code(name: str) -> bool:
+    return name.lower().endswith(_CODE) or "." not in posixpath.basename(name)
+
+
+def _follow(files: _Files, starts: Iterable[str], top: str, deadline: Deadline | None = None) -> tuple[dict[str, int], bool]:
     """`starts` and the files of the package that they name in a string or import, a few steps deep: path to steps, and whether a
     bound left some out."""
     order = list(dict.fromkeys(starts))
     depth, left_out = dict.fromkeys(order, 0), len(order) > FILES_MAX
     for path in order:  # grows while it is walked
+        if deadline is not None and deadline.expired():
+            return {path: depth[path] for path in order[:FILES_MAX]}, True
         if len(files[path]) > FILE_MAX:
             continue  # said by `judge`
         text, base = _text(files[path]), posixpath.dirname(path)
-        names = [match.group(1) for match in _NAMED.finditer(text)]
-        if path.endswith((".py", ".pth")):
+        names = {match.group(1): False for match in _NAMED.finditer(text)}  # to whether it is run whatever its kind
+        if path.lower().endswith((".py", ".pth")):
             for match in _IMPORTS.finditer(text):
-                names += [one.strip().lstrip(".").replace(".", "/") for one in (match.group(1) or match.group(2)).split(",")]
-        for name in dict.fromkeys(names):
+                for one in (match.group(1) or match.group(2)).split(","):
+                    names.setdefault(one.strip().lstrip(".").replace(".", "/"), False)
+        names |= {match.group(1) or match.group(2): True for match in _RUNS.finditer(text)}
+        for name, runs in names.items():
+            if not name or (not runs and not _is_code(name) and "." in posixpath.basename(name)):
+                continue
             for at in dict.fromkeys((base, top)):
-                one = _file(files, at, name) if name else None
-                if (
-                    one is None
-                    or one in depth
-                    or one.endswith(".d.ts")
-                    or not (one.endswith(_CODE) or "." not in posixpath.basename(one))
-                ):
+                one = _file(files, at, name)
+                if one is None or one in depth or one.lower().endswith(_DATA) or not (runs or _is_code(one)):
                     continue
                 if depth[path] >= _DEPTH or len(order) >= FILES_MAX:
                     left_out = True
@@ -237,7 +268,7 @@ def _follow(files: _Files, starts: Iterable[str], top: str) -> tuple[dict[str, i
     return {path: depth[path] for path in order[:FILES_MAX]}, left_out
 
 
-def at_install(ecosystem: str, files: _Files) -> tuple[dict[str, int], dict[str, str], bool]:
+def at_install(ecosystem: str, files: _Files, deadline: Deadline | None = None) -> tuple[dict[str, int], dict[str, str], bool]:
     """`(the files an installation runs and how many steps from its start, the npm scripts by name, whether a bound left some
     out)`."""
     if ecosystem == "npm":
@@ -247,11 +278,11 @@ def at_install(ecosystem: str, files: _Files) -> tuple[dict[str, int], dict[str,
         ]
         if (gyp := files.find("binding.gyp")) is not None:  # npm builds it when no script says otherwise, and it can run commands
             starts.append(gyp)
-        paths, left_out = _follow(files, [one for one in starts if one.casefold() != "package.json"], "")
+        paths, left_out = _follow(files, [one for one in starts if not one.lower().endswith(_DATA)], "", deadline)
         return paths, scripts, left_out or cut
     top = _top(files)
     starts = [name for name in (files.find(f"{top}setup.py"),) if name is not None]
-    starts += sorted(name for name in files if name.endswith(".pth"))
+    starts += sorted(name for name in files if name.lower().endswith(".pth"))
     backend = re.search(r"^\s*backend-path\s*=\s*\[([^\]]{0,300})\]", files.text(f"{top}pyproject.toml"), re.MULTILINE)
     if backend is not None:
         for folder in re.findall(r"[\"']([^\"']+)[\"']", backend.group(1)):
@@ -259,9 +290,9 @@ def at_install(ecosystem: str, files: _Files) -> tuple[dict[str, int], dict[str,
             starts += sorted(
                 name
                 for name in files
-                if name.endswith(".py") and posixpath.dirname(name) in (under, "" if under == "." else under)
+                if name.lower().endswith(".py") and posixpath.dirname(name) in (under, "" if under == "." else under)
             )
-    paths, left_out = _follow(files, starts, top)
+    paths, left_out = _follow(files, starts, top, deadline)
     return paths, {}, left_out
 
 
@@ -303,7 +334,9 @@ def _behaviours(texts: Mapping[str, str], steps: Mapping[str, int], deadline: De
     """What the texts do, and whether the time was used up before the last."""
     seen: list[Seen] = []
     texts = {
-        path: text for path, text in texts.items() if not (steps.get(path) and path.endswith(".py")) or len(text) <= _LIBRARY
+        path: text
+        for path, text in texts.items()
+        if not (steps.get(path) and path.lower().endswith(".py")) or len(text) <= _LIBRARY
     }
     for path, text in texts.items():
         if deadline is not None and deadline.expired():
@@ -322,7 +355,7 @@ def _behaviours(texts: Mapping[str, str], steps: Mapping[str, int], deadline: De
                     "high", path, _line(text, first.start() if first else 0), "is scrambled, so that nobody can read what it does"
                 )
             )
-        if path.endswith(".pth") and (match := _PTH.search(text)) is not None:
+        if path.lower().endswith(".pth") and (match := _PTH.search(text)) is not None:
             seen.append(Seen("high", path, _line(text, match.start()), "runs code each time Python starts"))
         for match in _HOST.finditer(text):
             if (kind := drop_hosts.of(match.group(1))) is not None:
@@ -344,16 +377,22 @@ def worst_first(seen: Iterable[Seen]) -> tuple[Seen, ...]:
 
 
 def judge(
-    ecosystem: str, held: Mapping[str, bytes] | Iterable[tuple[str, bytes]], rules: RuleSet, *, deadline: Deadline | None = None
+    ecosystem: str,
+    held: Mapping[str, bytes] | Iterable[tuple[str, bytes]],
+    rules: RuleSet,
+    *,
+    deadline: Deadline | None = None,
+    names: Collection[str] = (),
 ) -> Judged:
     """What the code of one archive (`archive.read_package`) does that an ordinary package does not, worst first, at most one for
-    each file and rule. Never raises for what the package holds."""
-    each = [
-        _judge(ecosystem, files, rules, deadline)
-        for files in _views(ecosystem, held.items() if isinstance(held, Mapping) else held)
-    ]
-    not_read = dict.fromkeys(why for one in each for why in one.not_read)
-    return Judged(worst_first(one for judged in each for one in judged.seen), tuple(not_read) if each else ("it holds no file",))
+    each file and rule. `names`: every file of the archive, so that one it runs and that was not handed over is said. Never raises
+    for what the package holds."""
+    views = _views(ecosystem, held.items() if isinstance(held, Mapping) else held, names)
+    each = [_judge(ecosystem, files, rules, deadline) for files in views]
+    not_read = tuple(dict.fromkeys(why for one in each for why in one.not_read)) if each else ("it holds no file",)
+    return Judged(
+        worst_first(one for judged in each for one in judged.seen), not_read, frozenset().union(*(one.missed for one in each))
+    )
 
 
 def _judge(ecosystem: str, files: _Files, rules: RuleSet, deadline: Deadline | None) -> Judged:
@@ -366,9 +405,11 @@ def _judge(ecosystem: str, files: _Files, rules: RuleSet, deadline: Deadline | N
     elif not any(name.split("/", 1)[0].endswith(".dist-info") for name in files):
         if not any(files.find(f"{_top(files)}{name}") for name in ("setup.py", "pyproject.toml")):
             not_read.append("it has no setup.py or pyproject.toml where an installer looks for one")
-    paths, scripts, left_out = at_install(ecosystem, files)
+    paths, scripts, left_out = at_install(ecosystem, files, deadline)
     if left_out:
         not_read.append(f"its installation runs more files than are followed ({FILES_MAX} files, {_DEPTH} steps)")
+    if any(b"\0" in files[path][:1024] and not path.lower().endswith((*_CODE, ".pth")) for path in paths):
+        not_read.append("it runs a compiled program")
     texts = {path: _text(files[path]) for path in paths}
     texts |= {f"package.json ({name})": command for name, command in scripts.items()}
     seen, late = _behaviours(texts, paths, deadline)
@@ -408,4 +449,7 @@ def _judge(ecosystem: str, files: _Files, rules: RuleSet, deadline: Deadline | N
                 if SEVERITY_RANK[finding.severity] <= SEVERITY_RANK["high"]:
                     seen.append(Seen(severity, path, finding.location.line or 1, finding.title, finding.rule_id))
     seen = [replace(one, severity="medium") if paths.get(one.path, 0) > 1 else one for one in seen]
-    return Judged(worst_first(seen), tuple(dict.fromkeys(not_read)))
+    missed = frozenset(name for name in files.missed if not name.lower().endswith(_DATA))
+    if missed:
+        not_read.append("it runs a file of a kind that is not read")
+    return Judged(worst_first(seen), tuple(dict.fromkeys(not_read)), missed)

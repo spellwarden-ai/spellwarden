@@ -50,6 +50,8 @@ UNKNOWN = (
     "own is right for all of these, add --assume-public-registry"
 )
 OTHER_ARCHIVES = "its archives for other systems"
+_ARCHIVE = {"too_large": "the archive is larger than is read", "too_many_files": "the archive is larger than is read",
+            "symlink": "the archive holds a link that is not followed"}
 TIME = "the time for all packages was used up"
 FORK_MESSAGE = (
     "--inspect-packages is off on a pull or merge request from a fork or Dependabot, as --probe is: whoever opened it "
@@ -163,19 +165,31 @@ def _fetch(fetcher: Any, package: _Package) -> tuple[list[bytes], bool] | Except
 # --- the phase --------------------------------------------------------------------------------------------------------------
 
 
+def _judge_one(ecosystem: str, data: bytes, rules: RuleSet, deadline: Deadline) -> inside.Judged:
+    names: list[str] = []
+    missed: frozenset[str] = frozenset()
+
+    def wanted(every: Iterable[str]) -> frozenset[str]:
+        names[:] = every
+        return inside.wanted(names, missed)
+
+    links = ecosystem != "npm"  # npm leaves the links of an archive out, pip makes them
+    judged = inside.judge(ecosystem, read_package(data, wanted, links=links), rules, deadline=deadline, names=names)
+    if judged.missed:  # a program under a name that no program has, found in what runs it
+        missed = judged.missed
+        judged = inside.judge(ecosystem, read_package(data, wanted, links=links), rules, deadline=deadline, names=names)
+    return judged
+
+
 def _judge(package: _Package, archives: Sequence[bytes], more: bool, rules: RuleSet, deadline: Deadline) -> inside.Judged:
     seen: list[inside.Seen] = []
     not_read: list[str] = [OTHER_ARCHIVES] if more else []
     for data in archives:
         try:
-            files = read_package(data, inside.wanted)
+            judged = _judge_one(package.ecosystem, data, rules, deadline)
         except ArchiveError as exc:
-            not_read.append(
-                "the archive is larger than is read" if exc.code in ("too_large", "too_many_files") else "the archive is damaged"
-            )
+            not_read.append(_ARCHIVE.get(exc.code, "the archive is damaged"))
             continue
-        try:
-            judged = inside.judge(package.ecosystem, files, rules, deadline=deadline)
         except Exception:  # noqa: BLE001 -- a fault on one package leaves it unread and the others judged
             not_read.append("the scanner failed on it (an internal fault: please report the package)")
             continue
