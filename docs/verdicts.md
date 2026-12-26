@@ -1,6 +1,6 @@
 # The verdict on each skill
 
-Since 2.0.0. A severity says how much one finding matters. It does not say what to think of the whole skill: most skills with a finding at medium only install a package without a version. So a scan also gives one verdict in words for each skill, worked out from its open findings together.
+Since 2.0.0. A severity says how much one finding matters. It does not say what to think of the whole skill, whose findings can all be of practices that many careful authors share. So a scan also gives one verdict in words for each skill, worked out from its open findings together.
 
 ```text
 Verdict on each skill (from its findings together; none says that a skill is safe)
