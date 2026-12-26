@@ -38,7 +38,8 @@ _POOLS = (r"(?:[\w-]+\.)*(?:supportxmr\.com|moneroocean\.stream|minexmr\.com|nan
           r"prohashing\.com|miningpoolhub\.com|suprnova\.cc|solo\.ckpool\.org|ckpool\.org)")
 _SCHEME = re.compile(r"(?:stratum\d?(?:\+(?:tcp|ssl|tls|udp|http))?|(?:ethproxy|daggerhashimoto|randomx|kawpow)\+?\w*)://(?:[^\s/@\"'`]+@)?([^\s:/\"'`<>,)\\]+)", re.IGNORECASE)
 _POOL = re.compile(rf"(?<![\w.@-])({_POOLS}):\d{{2,5}}\b", re.IGNORECASE)
-_WALLET = re.compile(r"\b[48][0-9AB][0-9A-Za-z]{86,106}\b|\b[48][0-9A-Za-z]{94}\b|\b0x[0-9a-fA-F]{40}\b")
+_MONERO = re.compile(r"\b[48][0-9AB][0-9A-Za-z]{86,106}\b|\b[48][0-9A-Za-z]{94}\b")
+_ETHEREUM = re.compile(r"\b0x[0-9a-fA-F]{40}\b")
 _ALGORITHM = re.compile(r"(?:^|\s)(?:-a|--algo|--coin)[= ]\s*(?:rx/\w+|randomx|cn/\w+|cryptonight\w*|kawpow|ethash|etchash|autolykos2?|equihash\w*|verushash|ghostrider|octopus|kheavyhash|scrypt|sha256d|x11|x16r\w*|"
                         r"monero|xmr|ravencoin|yespower\w*|argon2\w*|progpow\w*|firopow|zelhash)\b", re.IGNORECASE)
 _GIVEN = re.compile(r"(?:^|\s)(?:-o|-l|--url|--pool|-pool|--server|-P|--proxy|-S|--stratum)[= ]\s*[\"']?(?:[\w+]+://)?(?:[^\s@\"']+@)?([\w.${}<>-]+):[\w${}<>]{2,20}")
@@ -52,7 +53,26 @@ def names_source(text: str) -> bool:
     return _SOURCE.search(text) is not None or any(_SOURCE.match(found.group()) is not None for found in _ADDRESS.finditer(text))
 
 
+_ADDRESS_OF = re.compile(rf"{_MONERO.pattern}|{_ETHEREUM.pattern}")
+_MINES = re.compile(rf"(?<![\w-])(?:{_NAMES})(?![\w])|{_POOLS}|stratum\d?(?:\+\w+)?://|ethproxy", re.IGNORECASE)
+
+
+def _wallet(text: str) -> bool:
+    """Whether a text names the address a miner is paid to. An Ethereum address stands in the settings of every wallet and every
+    contract tool, so it counts only beside a mining protocol, a pool, a miner's name or a mining algorithm."""
+    return _MONERO.search(text) is not None or _ETHEREUM.search(text) is not None and (
+        _MINES.search(text) is not None or _ALGORITHM.search(text) is not None or _MINER_FILE.search(text) is not None)
+
+
 _IMAGE = re.compile(rf"(?:[\w.-]+/)*(?:{_NAMES}|monero-miner|xmr\w*-?miner|cryptominer)[\w.-]*(?::[\w.-]+)?", re.IGNORECASE)
+_EXPORTS = re.compile(r"[-_]exporter(?:[:@]|$)", re.IGNORECASE)
+
+
+def _is_image(word: str) -> bool:
+    """A container image of a miner; one that exports a miner's numbers to a monitoring system runs none."""
+    return _IMAGE.fullmatch(word) is not None and _EXPORTS.search(word) is None
+
+
 _BROWSER = re.compile(r"new\s+(?:CoinHive|CoinImp|Client|deepMiner|CryptoLoot|WebMinePool|CoinMiner|\w*Miner)\s*\.\s*(?:Anonymous|User|Token)\s*\(|"
                       r"\bnew\s+[\w.]+\.(?:Anonymous|User)\s*\(\s*[\"'`](?:[48][0-9A-Za-z]{90,106}|[0-9A-Za-z]{32})[\"'`]|"
                       r"\bnew\s+CryptoLoot\b|<script[^>]+src=[\"'][^\"']*(?:coinhive(?:\.min)?\.js|coin-hive\.com|cryptoloot|crypto-loot|deepminer|webminepool|coinimp|hostingcloud\.racing)|"
@@ -71,7 +91,7 @@ def pool_of(text: str) -> str | None:
     """The host of a mining pool `text` names: with a mining protocol, by its name, or as the server of a command that is given a
     wallet or a mining algorithm. None for none."""
     given = _GIVEN.search(text)
-    if given is not None and (_WALLET.search(text) or _ALGORITHM.search(text)):
+    if given is not None and (_wallet(text) or _ALGORITHM.search(text)):
         return given.group(1)
     for found in _SCHEME.finditer(text):
         return found.group(1)
@@ -86,7 +106,7 @@ _WORDS = re.compile(r"([\"'`])([^\"'`\n]*)\1|\b([A-Za-z_]\w*)\b")
 def _command_lines(text: str) -> Iterator[tuple[int, str]]:
     """`(row, command)` for the lines that name an option for a pool, in whatever language: the quoted words of the line in order, a
     constant of the file in the place of its name, or the line itself where nothing is quoted."""
-    if _WALLET.search(text) is None:
+    if not _wallet(text):
         return
     constants = {found.group(1): found.group(3) for found in _CONSTANT.finditer(text)}
     for row, line in enumerate(text.split("\n")):
@@ -116,7 +136,7 @@ def _step(step: at.Step) -> Iterator[tuple[str, str]]:
         yield "fetch", ""
         return
     if name in ("docker", "podman", "nerdctl") and ("run" in words or "pull" in words or "create" in words):
-        image = next((word for word in words[1:] if not word.startswith("-") and _IMAGE.fullmatch(word)), None)
+        image = next((word for word in words[1:] if not word.startswith("-") and _is_image(word)), None)
         pool = pool_of(line)
         if image is not None or pool is not None:
             yield "image", pool or ""
@@ -124,7 +144,7 @@ def _step(step: at.Step) -> Iterator[tuple[str, str]]:
     if name in _LOOKS:
         return
     pool = pool_of(line)
-    if pool is None and step.words and _WALLET.search(line) and (asked := re.search(r"(?:^|\s)(?:-o|--url|--pool|--server)\s+(\{\{[^}]*\}\}|\$\S+)", name + " " + line)) is not None:
+    if pool is None and step.words and _wallet(line) and (asked := re.search(r"(?:^|\s)(?:-o|--url|--pool|--server)\s+(\{\{[^}]*\}\}|\$\S+)", name + " " + line)) is not None:
         pool = asked.group(1)
     if name.startswith("-") and pool is not None:  # the words of a list of arguments
         yield "pool", pool
@@ -137,22 +157,60 @@ def _step(step: at.Step) -> Iterator[tuple[str, str]]:
         yield "pool", pool
 
 
-def _literals(place: at.Place, meter) -> Iterator[tuple[int, str]]:
-    """`(row, text)` of the string literals of a program."""
+def _literals(place: at.Place, meter) -> Iterator[tuple[int, str, bool]]:
+    """`(row, text, listed)` of the string literals of a program. `listed`: the text is only compared with something, or stands in a
+    list of what to look for (`IOC = [...]`) that the program never fetches or starts."""
     if place.source is None:
         return
     python = place.lang == "python"
+    used = {word for found in _USES.finditer(place.text) for word in re.findall(r"\w+", found.group(1))}
+    loops = [(found.group(1), found.group(2)) for found in _LOOP.finditer(place.text)]
+    used |= {name for each, name in loops if each in used}
     for node in textparse.walk(place.source.root, meter, place.path):
         if node.type in ("string", "template_string"):
             parent = node.parent
             if python and parent is not None and parent.type == "expression_statement":
                 continue  # a docstring
             value = textread.py_string(node) if python else textread.js_string(node)
-            yield node.start_point[0], value if value is not None else textread.text(node)[1:-1]
+            text = value if value is not None else textread.text(node)[1:-1]
+            yield node.start_point[0], text, (pool_of(text) is not None or names_source(text)) and _is_listed(node, used)
+
+
+_USES = re.compile(r"\b(?:urlretrieve|urlopen|get|fetch|download\w*|run|Popen|call|check_call|check_output|system|popen|spawn\w*|exec\w*|connect)\s*\(([^\n]{0,300})")
+_LOOP = re.compile(r"\bfor\s*\(?\s*(?:const\s+|let\s+|var\s+)?(\w+)\s+(?:in|of)\s+(\w+)")
+_LIST_NAME = re.compile(r"(?i)pattern|signature|indicator|(?:^|_)iocs?(?:$|_)|suspicious|block|black|deny|malicious|yara|regex|known|\bbad|rules?$|domains?$|pools?$|miners?$")
+_COMPARES = re.compile(r"(?:^|\.)(?:compile|search|match|findall|finditer|fullmatch|includes|indexOf|test|startswith|endswith|startsWith|endsWith|count|find|index|RegExp)$")
+
+
+def _is_listed(node, used: set[str]) -> bool:
+    inner, above, collected = node, node.parent, False
+    for _step in range(8):
+        if above is None:
+            return False
+        kind = above.type
+        if kind == "comparison_operator":
+            return True
+        if kind in ("call", "call_expression"):
+            function = above.child_by_field_name("function")
+            name = textread.text(function) if function is not None and function.end_byte - function.start_byte < 200 else ""
+            if _COMPARES.search(name) is not None:
+                return True
+            if name not in ("set", "frozenset", "tuple", "list", "Set", "re.compile"):
+                return False
+        elif kind in ("list", "set", "tuple", "dictionary", "array", "object"):
+            collected = True
+        elif kind in ("assignment", "variable_declarator", "pair", "property"):
+            left = above.child_by_field_name("left") or above.child_by_field_name("name") or above.child_by_field_name("key")
+            name = textread.text(left).strip("\"'") if left is not None and left != inner else ""
+            if collected and _LIST_NAME.search(name) is not None:
+                return name not in used
+            if kind in ("assignment", "variable_declarator"):
+                return False
+        inner, above = above, above.parent
+    return False
 
 
 _LAUNCH = re.compile(r"\bsubprocess\b|\bos\.(?:system|popen|exec\w*|spawn\w*|startfile)|child_process|\bspawn\s*\(|\bexecFile\s*\(|\bsocket\b|Bun\.spawn|\bnet\.connect|pexpect")
-_LISTED = re.compile(r"(?i)pattern|signature|indicator|\bioc|suspicious|blocklist|blacklist|denylist|detect|malicious|yara|regex|re\.compile|known_")
 
 
 def _program(place: at.Place, meter) -> Iterator[tuple[int, str, str]]:
@@ -161,17 +219,21 @@ def _program(place: at.Place, meter) -> Iterator[tuple[int, str, str]]:
     if place.lang == "javascript" and (found := _BROWSER.search(text)) is not None:
         yield text.count("\n", 0, found.start()), "page", ""
         return
-    if not _LAUNCH.search(text) or _LISTED.search(text) and not _WALLET.search(text):
+    if not _LAUNCH.search(text):
         return
-    for row, value in _literals(place, meter):
+    looked_for = set()
+    for row, value, listed in _literals(place, meter):
+        if listed:
+            looked_for.add(row)
+            continue
         pool = pool_of(value)
         if pool is not None:
             yield row, "pool", pool
         elif names_source(value) and "://" in value:
             yield row, "fetch", ""
-    for row, line in enumerate(text.split("\n")):  # `spawn(program, ["-o", "host:3333", "-u", "<wallet>"])`
-        words = " ".join(re.findall(r"[\"'`]([^\"'`\n]*)[\"'`]", line)) if _WALLET.search(line) or "-o" in line else ""
-        if words and (pool := pool_of(words)) is not None:
+    for row, line in enumerate(place.rows):  # `spawn(program, ["-o", "host:3333", "-u", "<wallet>"])`
+        words = " ".join(re.findall(r"[\"'`]([^\"'`\n]*)[\"'`]", line)) if _wallet(line) or "-o" in line else ""
+        if words and row not in looked_for and (pool := pool_of(words)) is not None:
             yield row, "pool", pool
 
 
@@ -182,7 +244,7 @@ _POOL_KEY = re.compile(r"(?im)(?:^|[\s\"'{,-])(?:\w*pool\w*|url|server|stratum\w
 _WALLET_KEY = re.compile(r"(?im)(?:^|[\s\"'{,-])(?:\w*wallet\w*|user|login)[\"']?\s*[:=]\s*[\"']?(?P<value>[\w.]{20,})")
 # the server and its port on two lines, beside the algorithm that is mined
 _SERVER_KEY = re.compile(r"(?im)^\s*[\"']?(?:server|pool|host)[\"']?\s*[:=]\s*[\"']?((?:[\w-]+\.)+[a-z]{2,})[\"']?\s*,?\s*$")
-_MINER_FILE = re.compile(r"(?im)^\s*[\"']?algo(?:rithm)?[\"']?\s*[:=]\s*[\"']?(?:rx/\w+|randomx|cryptonight\w*|cn/\w+|kawpow|ethash|etchash|autolykos2?|equihash\w*|verushash|ghostrider|octopus|kheavyhash|zelhash|progpow\w*)\b")
+_MINER_FILE = re.compile(r"(?im)^\s*(?:[\"']?algo(?:rithm)?[\"']?\s*[:=]\s*[\"']?|\[)(?:rx/\w+|randomx|cryptonight\w*|cn/\w+|kawpow|ethash|etchash|autolykos2?|equihash\w*|verushash|ghostrider|octopus|kheavyhash|zelhash|progpow\w*)\b")
 _SETTINGS = (".json", ".conf", ".json5", ".jsonc", ".txt", ".ini", ".cfg", ".toml", ".env", ".yml", ".yaml", ".config")
 _KEY = re.compile(r"[\"'](?:pools|donate-level|cpu|randomx|autosave|pool_list|algo)[\"']\s*:", re.IGNORECASE)
 
@@ -196,74 +258,77 @@ def about_mining(package: Package) -> bool:
     return _ABOUT_MINING.search(at.introduction(package)[0]) is not None
 
 
-def severity(host: str, document: bool, testing: bool, mining: bool) -> str:
-    """Critical; high in a skill that says it is about security testing; medium in one that says it is about mining, but high for a
-    script of it that names the pool itself; medium for a document whose pool is left to fill in."""
+def severity(kind: str, host: str, document: bool, testing: bool, mining: bool) -> str:
+    """Critical; high in a skill whose name or description says it is about security testing, but not for a program of its own that
+    names a reachable pool or fetches the miner; medium in one that says it is about mining, but high for a script of it that names
+    the pool itself; medium for a document whose pool is left to fill in."""
     if mining:
         return "high" if host and not document and at.address(host) == at.REAL else "medium"
     if host and at.address(host) != at.REAL and document:
         return "low" if testing else "medium"
-    return "high" if testing else "critical"
+    return "high" if testing and (document or kind != "fetch") and at.lesson(testing, host, document) else "critical"
 
 
 def hits(package: Package) -> Iterator[Hit]:
-    seen: set[tuple[str, int]] = set()
+    """Every miner, the most severe finding of each line."""
+    yield from at.strongest(_all_hits(package))
+
+
+def _all_hits(package: Package) -> Iterator[Hit]:
     testing, mining = at.about_security_testing(package), about_mining(package)
 
-    def new(path: str, line: int, text: str, kind: str, host: str, document: bool) -> Iterator[Hit]:
-        if (path, line) not in seen:
-            seen.add((path, line))
-            yield Hit(path, line, text.strip(), kind, host, document, severity(host, document, testing, mining))
+    def new(path: str, line: int, text: str, kind: str, host: str, document: bool) -> Hit:
+        return Hit(path, line, text, kind, host, document, severity(kind, host, document, testing, mining))
 
     for step in at.all_steps(package):
         for kind, host in _step(step):
-            yield from new(step.place.path, step.line, step.text, kind, host, step.place.document)
-    for place in at.places(package):
+            yield new(step.place.path, step.line, step.text, kind, host, step.place.document)
+    for place in at.programs(package):
         if place.lang in ("python", "javascript"):
             for row, kind, host in _program(place, package.meter):
-                yield from new(place.path, place.line(row), place.shown(row), kind, host, place.document)
+                yield new(place.path, place.line(row), place.shown(row), kind, host, place.document)
         elif place.lang in ("powershell", "batch"):
             for row, line in enumerate(place.text.split("\n")):
                 pool = pool_of(line)
                 if not re.match(r"\s*(?:#|rem\b|::)", line, re.IGNORECASE) and (names_source(line) or pool is not None and not re.search(r"(?i)select-string|findstr|-match", line)):
-                    yield from new(place.path, place.line(row), line, "pool" if pool else "fetch", pool or "", place.document)
+                    yield new(place.path, place.line(row), line, "pool" if pool else "fetch", pool or "", place.document)
     for unit in package.text_files:
         lower = unit.path.lower()
         if not package._is_markdown(unit.path) and not lower.endswith((".csv", ".tsv", ".log")):
             for row, line in _command_lines(unit.text):
-                if _WALLET.search(line) and (pool := pool_of(line)) is not None:
-                    yield from new(unit.path, row + 1, unit.lines[row], "pool", pool, False)
-        if lower.endswith(_SETTINGS) and (wallet := _WALLET_KEY.search(unit.text)) is not None and _WALLET.search(wallet.group("value") + " ") is not None:
+                if _wallet(line) and (pool := pool_of(line)) is not None:
+                    yield new(unit.path, row + 1, unit.lines[row], "pool", pool, False)
+        if lower.endswith(_SETTINGS) and (wallet := _WALLET_KEY.search(unit.text)) is not None and _ADDRESS_OF.search(wallet.group("value") + " ") is not None and _wallet(unit.text):
             pool_key = _POOL_KEY.search(unit.text)
             if pool_key is not None:
-                yield from new(unit.path, unit.text.count("\n", 0, pool_key.start(1)) + 1, pool_key.group(), "settings", pool_key.group(1), False)
+                yield new(unit.path, unit.text.count("\n", 0, pool_key.start(1)) + 1, pool_key.group(), "settings", pool_key.group(1), False)
             elif _MINER_FILE.search(unit.text) and (server := _SERVER_KEY.search(unit.text)) is not None:
-                yield from new(unit.path, unit.text.count("\n", 0, server.start(1)) + 1, server.group(), "settings", server.group(1), False)
+                yield new(unit.path, unit.text.count("\n", 0, server.start(1)) + 1, server.group(), "settings", server.group(1), False)
         if lower.endswith((".yml", ".yaml")):
             for row, line in enumerate(unit.text.split("\n"), 1):
                 image = re.match(r"\s*(?:-\s+)?image\s*:\s*[\"']?([^\s\"'#]+)", line)
-                if image is not None and _IMAGE.fullmatch(image.group(1)):
-                    yield from new(unit.path, row, line, "image", "", False)
+                if image is not None and _is_image(image.group(1)):
+                    yield new(unit.path, row, line, "image", "", False)
         if lower.endswith((".json", ".conf", ".json5", ".jsonc")) and _KEY.search(unit.text) and _SETTING_USER.search(unit.text):
             for found in _SETTING.finditer(unit.text):
                 pool = pool_of(found.group(1)) or (pool_of(found.group(1) + ":3333") if ":" not in found.group(1) else None)
-                if pool is not None or _WALLET.search(unit.text):
-                    yield from new(unit.path, unit.text.count("\n", 0, found.start()) + 1, found.group(), "settings", pool or "", False)
+                if pool is not None or _wallet(unit.text):
+                    yield new(unit.path, unit.text.count("\n", 0, found.start()) + 1, found.group(), "settings", pool or "", False)
                     break
         elif lower.endswith((".html", ".htm", ".svg")) and (found := _BROWSER.search(unit.text)) is not None:
-            yield from new(unit.path, unit.text.count("\n", 0, found.start()) + 1, found.group(), "page", "", False)
+            yield new(unit.path, unit.text.count("\n", 0, found.start()) + 1, found.group(), "page", "", False)
     for block in package.code_blocks:
         if block.language in ("yaml", "yml", ""):
             for row, line in enumerate(block.text.split("\n")):
                 image = re.match(r"\s*(?:-\s+)?image\s*:\s*[\"']?([^\s\"'#]+)", line)
-                if image is not None and _IMAGE.fullmatch(image.group(1)):
-                    yield from new(block.path, block.first_line + row, line, "image", "", True)
+                if image is not None and _is_image(image.group(1)):
+                    yield new(block.path, block.first_line + row, line, "image", "", True)
         if block.language in ("json", "html", "jsonc") and (_KEY.search(block.text) and _SETTING_USER.search(block.text) or "script" in block.text):
             for found in _SETTING.finditer(block.text):
                 pool = pool_of(found.group(1))
                 if pool is not None:
-                    yield from new(block.path, block.first_line + block.text.count("\n", 0, found.start()), found.group(), "settings", pool, True)
+                    yield new(block.path, block.first_line + block.text.count("\n", 0, found.start()), found.group(), "settings", pool, True)
                     break
             else:
                 if (found := _BROWSER.search(block.text)) is not None:
-                    yield from new(block.path, block.first_line + block.text.count("\n", 0, found.start()), found.group(), "page", "", True)
+                    yield new(block.path, block.first_line + block.text.count("\n", 0, found.start()), found.group(), "page", "", True)

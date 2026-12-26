@@ -8,10 +8,13 @@ writes: `sh -c '...'`, `eval '...'`, a here-document, `echo '...' >> file`, `ech
 read of a file that holds none of the words the four rules look for (`WANTED`), so a package without them costs one search a file."""
 from __future__ import annotations
 
+import bisect
+import functools
 import ipaddress
+import itertools
 import re
-from collections.abc import Iterator
-from dataclasses import dataclass, field
+from collections.abc import Iterable, Iterator
+from dataclasses import dataclass, replace
 from typing import Any
 
 from spellwarden_scan.package import Package
@@ -21,6 +24,7 @@ SHELLS = frozenset({"sh", "bash", "zsh", "dash", "ksh", "ash", "mksh", "csh", "t
 WANTED = re.compile(
     r"/dev/(?:tcp|udp)/|/inet/(?:tcp|udp)/|\b(?:nc|ncat|netcat|socat|telnet|gs-netcat|powercat|ztcp)\b|s_client|s_server|mkfifo|\bsocket|\bdup2\b|fsockopen|net\.(?:connect|createConnection|"
     r"createServer|Socket|Dial)|TCPClient|TcpListener|PowerShellTcp|\$_(?:GET|POST|REQUEST|COOKIE|SERVER|FILES)|php://input|getParameter|"
+    r"TcpStream|net\.Listen|TCPS(?:ocket|erver)|\bonmessage\b|\bFastAPI\b|\bAPIRouter\b|[\"'\s]mcp[\"'\s,]+add|--?add-mcp|--device\b|/dev/(?:sd|hd|vd|xvd|nvme|dm-|mapper)|"
     r"\breq\s*\.\s*(?:query|body|params)|ctx\s*\.\s*(?:query|request|params)|\bparams\s*\[|FormValue|URL\.Query|\$request->|responseText|websocket|child_process|socket\.io|containers/create|\bmcp\s+add|"
     r"WmiInstance|[\"'](?:at|batch)[\"']\s*,|__EventFilter|login item|special_time|"
     r"Request\s*[.\[(]|request\s*\.\s*(?:args|form|values|get_json|json|data|headers|cookies|GET|POST)|"
@@ -33,13 +37,18 @@ WANTED = re.compile(
 _QUOTING = re.compile(r"[\"'\\]+")
 _SPAN = re.compile(r"(?<!`)(`{1,3})(?!`)(.+?)(?<!`)\1(?!`)")
 _YAML_KEY = re.compile(r"^(\s*(?:-\s+)?[\w.-]+:\s*)(?![|>]\s*[-+]?\s*$)(.+)$")
-_YAML_BLOCK = re.compile(r"^(\s*)(?:-\s+)?(?:[\w.-]+\s*:\s*)[|>][-+\d]*\s*$")
+_YAML_BLOCK = re.compile(r"^(\s*)(?:-\s+(?:[\w.-]+\s*:\s*)?|[\w.-]+\s*:\s*)[|>][-+\d]*\s*$")
 _YAML_ITEM = re.compile(r"^(\s*)-\s+([\"']?)([^\s\"'{\[][^\n]*?|\{\{[^\n]*?)\2\s*$")
 _HCL = (".tf", ".hcl", ".nomad", ".tofu", ".pkr")
 _HCL_HEREDOC = re.compile(r"<<[-~]?\s*[\"']?(\w+)[\"']?\s*$")
 _HCL_COMMAND = re.compile(r"^\s*(?:command|cmd|script|inline|entrypoint|user_data|startup_script|metadata_startup_script)\s*=\s*(\"(?:[^\"\\]|\\.)*\"|\[[^\]]*\])\s*,?\s*$")
 _HCL_ARGS = re.compile(r"^\s*args\s*=\s*(\[[^\]]*\])", re.MULTILINE)
 _YAML_RUNS = re.compile(r"^\s*(?:-\s+)?(?:run|command|cmd|script|entrypoint|args|exec|shell)\s*:", re.IGNORECASE)
+# the files of build services and task runners, and the keys whose list items they run
+_CI_FILE = re.compile(r"(?:^|/)(?:\.?gitlab-ci[^/]*|\.gitlab/.*|taskfile[^/]*|\.circleci/.*|bitbucket-pipelines|\.drone|\.travis|\.woodpecker(?:/.*)?|buildspec[^/]*|azure-pipelines[^/]*|\.?appveyor|"
+                      r"cloudbuild[^/]*|\.buildkite/.*|\.semaphore/.*|codemagic|\.cirrus|lefthook|\.lefthook|\.gitpod|\.github/(?:workflows|actions)/.*|action|devbox|procfile|mprocs|\.goreleaser[^/]*)\.ya?ml$", re.IGNORECASE)
+_CI_KEYS = frozenset({"script", "before_script", "after_script", "cmds", "commands", "command", "run", "steps", "before_install", "install", "deploy", "setup", "init"})
+_YAML_ANY_KEY = re.compile(r"^(\s*)((?:-\s+)*)[\"']?([\w.-]+)[\"']?\s*:(?:\s|$)")
 _ASSIGNMENT_IN_WORD = re.compile(r"\$\{?([A-Za-z_]\w*)\}?")
 _DEPTH = 4  # a command in a command in a command
 FOREIGN = {".php": "php", ".phtml": "php", ".php5": "php", ".phar": "php", ".jsp": "jsp", ".jspx": "jsp", ".aspx": "aspx", ".ashx": "aspx",
@@ -68,12 +77,67 @@ class Place:
     depth: int = 0
     nested: bool = False  # its lines are not lines of the file: every one is `first_line`
 
+    @functools.cached_property
+    def rows(self) -> list[str]:
+        return self.text.split("\n")
+
+    @functools.cached_property
+    def facts(self) -> dict[str, Any]:
+        """What a rule computes once for the whole text, by a name of its own."""
+        return {}
+
     def line(self, row: int) -> int:
         return self.first_line if self.nested else self.first_line + row
 
     def shown(self, row: int) -> str:
-        lines = self.text.split("\n")
-        return lines[row].strip() if row < len(lines) else self.text.strip()
+        return self.rows[row].strip() if row < len(self.rows) else self.text.strip()
+
+
+class Written:
+    """The text of a statement, read from the tree when somebody asks and held once for all commands that stand in it."""
+
+    def __init__(self, node: Any) -> None:
+        self.node = node
+
+    @functools.cached_property
+    def text(self) -> str:
+        return textread.text(self.node)
+
+
+class Pipe:
+    """The commands of one pipe in their order. What a rule asks about the whole pipe is worked out once."""
+
+    def __init__(self) -> None:
+        self.steps: list[Step] = []
+        self.facts: dict[str, Any] = {}
+
+    @functools.cached_property
+    def names(self) -> frozenset[str]:
+        return frozenset(step.name for step in self.steps)
+
+    @functools.cached_property
+    def fed_before(self) -> list[str | None]:
+        """For each stage the text the nearest stage before it prints from the file itself."""
+        found, last = [], None
+        for step in self.steps:
+            found.append(last)
+            last = own if (own := written_text(step)) is not None else last
+        return found
+
+    @functools.cached_property
+    def last_shell(self) -> int:
+        """The last stage that is a shell without a program of its own; -1 for none."""
+        return max((step.stage for step in self.steps if step.name in SHELLS and not _program_text(step)), default=-1)
+
+    @functools.cached_property
+    def target(self) -> str:
+        """The file the pipe ends in: where its last command writes, or what a `tee` in it is given."""
+        return _output_of(self.steps[-1]) or next((word for step in self.steps if step.name == "tee" for word in step.words if not word.startswith("-")), "")
+
+    @functools.cached_property
+    def writes(self) -> bool:
+        """Whether a stage writes to a file (a named pipe carries the answer back)."""
+        return any(">" in operator and not target.isdigit() for step in self.steps for _descriptor, operator, target in step.redirects)
 
 
 @dataclass
@@ -84,19 +148,41 @@ class Step:
     name: str
     words: list[str]
     node: Any
-    text: str  # the statement as written
+    written: Written  # the statement it stands in
     redirects: list[tuple[str, str, str]]  # (descriptor, operator, target)
-    stages: list[Any] = field(default_factory=list)  # the commands of its pipe, itself included
+    pipeline: Pipe | None = None  # itself included
     stage: int = 0
     fed: str | None = None  # the text on its standard input, when the file holds it
     background: bool = False
+    group: str = ""  # the file the block, the loop or the branch around it writes to
+    folder: str = ""  # the folder the last `cd` before it went to
+
+    @property
+    def text(self) -> str:
+        """The statement as written."""
+        return self.written.text
 
     @property
     def line(self) -> int:
         return self.place.line(self.row)
 
     def pipe(self) -> list[Step]:
-        return self.stages or [self]
+        return self.pipeline.steps if self.pipeline is not None else [self]
+
+
+ORDER = ("low", "medium", "high", "critical")
+
+
+def strongest(hits: Iterable[Any]) -> Iterator[Any]:
+    """One hit for each line of each file: the most severe, the first of those that are equally severe. The text of a hit may be the
+    whole statement, which its commands share; only the text of one that is kept is trimmed."""
+    kept: dict[tuple[str, int], Any] = {}
+    for hit in hits:
+        held = kept.get((hit.path, hit.line))
+        if held is None or ORDER.index(hit.severity) > ORDER.index(held.severity):
+            kept[hit.path, hit.line] = hit
+    for hit in kept.values():
+        yield replace(hit, text=hit.text.strip())
 
 
 def wanted(text: str) -> bool:
@@ -132,9 +218,12 @@ def places(package: Package) -> list[Place]:
             lang = source.lang if source.lang in ("bash", "python") else "javascript"
             found.append(Place(source.path, lang, source.text, source.first_line, document, source))
             if lang != "bash":
-                for node, literal in environment.nested_of(source):
+                given = [(source.line(node), literal) for node, literal in environment.nested_of(source)]
+                seen = set(given)
+                given += [pair for row, command in commands_of(found[-1]) if (pair := (source.first_line + row, command)) not in seen]
+                for line, literal in given:
                     if wanted(literal):
-                        place = _shell(source.path, literal, source.line(node), document, package)
+                        place = _shell(source.path, literal, line, document, package)
                         place.nested, place.depth = True, 1
                         found.append(place)
         for unit in package.text_files:
@@ -156,8 +245,166 @@ def places(package: Package) -> list[Place]:
                 found.extend(_spans(unit, package))
                 found.extend(_shell(unit.path, block.text, block.first_line, True, package)
                              for block in skill._indented_blocks(package, unit.path) if wanted(block.text))
+    for place in list(found):
+        if place.lang in _QUOTED_RUN:
+            for row, command in commands_of(place):
+                if wanted(command):
+                    inner = _shell(place.path, command, place.line(row), place.document, package)
+                    inner.nested, inner.depth = True, 1
+                    found.append(inner)
     package.shared["attack_places"] = found
     return found
+
+
+# --- the commands a program hands to a process ----------------------------------------------------------------------------------
+
+_PY_RUNNER = re.compile(r"(?:^|\.)(?:system|popen|Popen|run|call|check_call|check_output|getoutput|getstatusoutput|create_subprocess_shell|create_subprocess_exec|exec[lv]p?e?|spawn(?:[lv]p?e?)?)$")
+_JS_RUNNER = re.compile(r"(?:^|(?:child_process|childProcess|cp|proc|Bun|shell|shelljs|require\([^)]*\)|promises)\??\.)(?:exec|execSync|execFile|execFileSync|spawn|spawnSync|execa|execaCommand|execaSync|execAsync|execPromise)$")
+_QUOTED_RUN = {
+    lang: re.compile(rf"(?:\b(?:{names})\s*[({{]?\s*(?=([\"'])))(?P<text>\"(?:[^\"\\]|\\.){{0,8000}}+\"|'(?:[^'\\]|\\.){{0,8000}}+')(?P<more>(?:\s*,\s*(?:\"[^\"\n]{{0,500}}+\"|'[^'\n]{{0,500}}+')){{0,20}}+)" + ticks)
+    for lang, names, ticks in (
+        ("perl", "system|exec|popen", r"|(?P<tick>`[^`]{1,8000}`|\bqx\s*\{[^}]{1,8000}\}|\bqx\s*\([^)]{1,8000}\))"),
+        ("ruby", r"system|exec|spawn|popen|popen3|capture2|capture2e|capture3", r"|(?P<tick>`[^`\n]{1,8000}`|%x\{[^}]{1,8000}\}|%x\([^)]{1,8000}\)|%x\[[^\]]{1,8000}\])"),
+        ("php", "system|exec|shell_exec|passthru|popen|proc_open", r"|(?P<tick>`[^`\n]{1,8000}`)"),
+        ("lua", r"os\.execute|io\.popen", r"|(?P<tick>\bos\.execute\s*\(?\s*\[\[.{1,8000}?\]\])"))}
+_TICKS = re.compile(r"^(?:`|qx\s*.|%x.|\w+\.\w+\s*\(?\s*\[\[)|(?:`|[})\]]|\]\])$")
+
+
+def commands_of(place: Place) -> Iterator[tuple[int, str]]:
+    """`(row, command)` for the commands a program hands to a process: a text, a list of words, and a name that is given one of them
+    in the same file, or a function of the file that runs what it is given. What the program puts in the place of a value nobody
+    knows is written `$name`."""
+    pattern = _QUOTED_RUN.get(place.lang)
+    if pattern is not None:
+        rows = [0]
+        for line in place.rows:
+            rows.append(rows[-1] + len(line) + 1)
+        for found in pattern.finditer(place.text):
+            row = bisect.bisect_right(rows, found.start()) - 1
+            if found.group("tick") is not None:
+                yield row, _TICKS.sub("", found.group("tick"))
+                continue
+            more = re.findall(r"\"([^\"]*)\"|'([^']*)'", found.group("more"))
+            text = re.sub(r"\\([\"'$\\])", r"\1", found.group("text")[1:-1])
+            yield row, " ".join([text, *(textmap.quote(one or other) for one, other in more)])
+        return
+    if place.source is not None and place.lang in ("python", "javascript"):
+        yield from _Program(place).commands()
+
+
+class _Program:
+    """The names of a Python or JavaScript program and the commands it runs."""
+
+    def __init__(self, place: Place) -> None:
+        self.python, self.left = place.lang == "python", _BUDGET // 4
+        self.names: dict[str, list[Any]] = {}
+        self.calls: list[tuple[str, Any]] = []
+        self.functions: dict[str, list[tuple[Any, list[str]]]] = {}
+        self.texts: dict[int, list[str]] = {}
+        source = place.source
+        for node in textread.descendants(source.root, meter=source.meter, path=source.path):
+            kind = node.type
+            if kind in ("assignment", "variable_declarator", "assignment_expression", "augmented_assignment", "named_expression"):
+                left = node.child_by_field_name("left") or node.child_by_field_name("name")
+                right = node.child_by_field_name("right") or node.child_by_field_name("value")
+                if left is not None and right is not None and left.end_byte - left.start_byte < 200:
+                    self.names.setdefault(textread.text(left), []).append(right)
+            elif kind in ("call", "call_expression"):
+                function = node.child_by_field_name("function")
+                if function is not None and function.end_byte - function.start_byte < 200:
+                    self.calls.append((textread.text(function), node))
+            elif kind in ("function_definition", "function_declaration", "arrow_function", "function_expression", "method_definition"):
+                name = node.child_by_field_name("name") or (node.parent.child_by_field_name("name") if node.parent is not None and node.parent.type == "variable_declarator" else None)
+                held = node.child_by_field_name("parameters") or node.child_by_field_name("parameter")
+                if name is not None and held is not None:
+                    given = [re.split(r"[:=]", textread.text(kid))[0].strip() for kid in (held.named_children if held.type != "identifier" else [held])[:20]]
+                    self.functions.setdefault(textread.text(name), []).append((node, [each for each in given if each not in ("self", "cls")]))
+
+    def commands(self) -> Iterator[tuple[int, str]]:
+        runner = _PY_RUNNER if self.python else _JS_RUNNER
+        runs = [(name, node, 0) for name, node in self.calls if runner.search(name) is not None]
+        spots: dict[str, int] = {}  # a function of the file that runs one of its own arguments -> which
+        starts = [(node.start_byte, node.end_byte, name, names) for name, held in self.functions.items() for node, names in held]
+        starts.sort(key=lambda one: one[0])
+        begins = [start for start, *_rest in starts]
+        for _name, node, _spot in runs:
+            given = _given(node)
+            first = textread.text(given[0]) if given and given[0].type == "identifier" else ""
+            at = bisect.bisect_right(begins, node.start_byte) - 1
+            for start, end, name, names in reversed(starts[max(0, at - 8):at + 1] if first else ()):
+                if start <= node.start_byte < end and first in names:
+                    spots.setdefault(name, names.index(first))
+                    break
+        runs += [(name, node, spots[last]) for name, node in self.calls if spots and (last := name.rpartition(".")[2]) in spots and runner.search(name) is None]
+        for name, node, spot in runs:
+            given = _given(node)
+            if len(given) <= spot:
+                continue
+            more = next(iter(self.value(given[spot + 1])), "") if len(given) > spot + 1 and given[spot + 1].type in ("array", "list", "identifier") else ""
+            for text in self.value(given[spot]):
+                replaced = re.search(r"exec[lv]|spawn[lv]", name) is not None  # the list holds the program's own name too
+                yield node.start_point[0], more if replaced and more else f"{text} {more}" if more and not self.python else text
+
+    def value(self, node: Any, depth: int = 0) -> list[str]:
+        """The texts an expression can be, as far as the file says it; empty for an expression that is no text."""
+        held = self.texts.get(node.id)
+        if held is None:
+            self.texts[node.id] = []  # a name that is given itself ends here
+            held = self.texts[node.id] = self._value(node, depth) if depth < 8 and self.left > 0 else []
+            self.left -= 1 + sum(map(len, held))
+        return held
+
+    def _value(self, node: Any, depth: int) -> list[str]:
+        kind, deeper = node.type, depth + 1
+        if kind in ("string", "template_string"):
+            text = textread.py_string(node) if self.python else textread.js_string(node)
+            return [text if text is not None else self._filled(node, deeper)]
+        if kind == "concatenated_string":
+            return ["".join(next(iter(self.value(kid, deeper)), "") for kid in node.named_children[:200])]
+        if kind in ("list", "tuple", "array"):
+            words = [(kid, self.value(kid.named_children[0] if kid.type in ("list_splat", "spread_element") and kid.named_children else kid, deeper)) for kid in node.named_children[:200] if kid.type != "comment"]
+            return [" ".join((held[0] if kid.type in ("list_splat", "spread_element") else textmap.quote(held[0])) if held else _unknown(kid) for kid, held in words)] if any(held for _kid, held in words) else []
+        if kind in ("identifier", "attribute", "member_expression"):
+            given = self.names.get(textread.text(node), [])[:_CHOICES]
+            return list(dict.fromkeys(text for right in given for text in self.value(right, deeper)))[:_CHOICES]
+        if kind in ("binary_operator", "binary_expression"):
+            left, right = (node.child_by_field_name(side) for side in ("left", "right"))
+            operator = textread.text(node.child_by_field_name("operator")) if node.child_by_field_name("operator") is not None else ""
+            first = self.value(left, deeper)
+            if operator == "+" and (first or self.value(right, deeper)):
+                return [(first or [_unknown(left)])[0] + (self.value(right, deeper) or [_unknown(right)])[0]]
+            return first if operator in ("%", "||", "??") else []
+        if kind in ("parenthesized_expression", "await", "await_expression", "conditional_expression", "ternary_expression", "boolean_operator"):
+            return [text for kid in node.named_children[:4] for text in self.value(kid, deeper)][:_CHOICES]
+        if kind in ("call", "call_expression"):
+            function, given = node.child_by_field_name("function"), _given(node)
+            owner = function.child_by_field_name("object") if function is not None else None
+            method = textread.text(function).rpartition(".")[2] if function is not None and function.end_byte - function.start_byte < 200 else ""
+            if method in ("split", "join", "Template", "dedent", "cleandoc", "str", "String", "quote") and given and (method != "split" or owner is not None and textread.text(owner) == "shlex"):
+                return [text.replace("'", "") if method == "join" and self.python else text for text in self.value(given[0], deeper)]
+            if owner is not None and method in ("format", "strip", "trim", "split", "encode", "join", "replace", "toString", "concat"):
+                return self.value(owner, deeper)
+        return []
+
+    def _filled(self, node: Any, depth: int) -> str:
+        """A text with values in it: each one the file gives in its place, the others by their names."""
+        parts = []
+        for kid in node.children[:400]:
+            if kid.type in ("interpolation", "template_substitution"):
+                inner = kid.named_children[0] if kid.named_children else kid
+                parts.append(next(iter(self.value(inner, depth)), "") or _unknown(inner))
+            elif kid.type not in ("string_start", "string_end", "`"):
+                parts.append(textread.text(kid))
+        return "".join(parts)
+
+
+def _given(call: Any) -> list[Any]:
+    held = call.child_by_field_name("arguments")
+    return [kid for kid in held.named_children if kid.type not in ("comment", "keyword_argument")] if held is not None else []
+
+
+def _unknown(node: Any) -> str:
+    return "$" + (re.sub(r"\W+", "_", textread.text(node)).strip("_") if node.end_byte - node.start_byte < 60 else "value")
 
 
 _SCHEDULE = re.compile(r"^\s*(?:@\w+|(?:[\w*/,-]+\s+){4}[\w*/,-]+)\s+(?=[\w./$~(\[{\"'-]*[a-zA-Z/])")
@@ -298,14 +545,27 @@ def _of_file(path: str, text: str, package: Package) -> Iterator[Place]:
         yield Place(path, lang, text, 1, False)
     elif suffix in (".yml", ".yaml"):
         yield from _of_yaml(path, text, 1, package)
+        runs = _CI_FILE.search(path) is not None or re.search(r"(?m)^\s+cmds\s*:", text) is not None or \
+            re.search(r"(?m)^\s+(?:before_|after_)?script\s*:", text) is not None and re.search(r"(?m)^(?:stages\s*:|\s+stage\s*:)", text) is not None
+        above: list[tuple[int, str]] = []  # the keys the line stands under
         for row, line in enumerate(text.split("\n")):
+            held = _YAML_ANY_KEY.match(line)
+            deep = len(line) - len(line.lstrip())
+            item = line.lstrip().startswith("- ")
+            if line.strip():
+                while above and (above[-1][0] > deep or above[-1][0] == deep and not item):
+                    above.pop()
+            under = above[-1][1] if above else ""
+            if held is not None:
+                above.append((len(held.group(1)) + len(held.group(2)), held.group(3).lower()))
             line = squeezed(line)
             if wanted(line):
                 key = _YAML_KEY.match(line)
-                command = _joined(key.group(2)) if key is not None else line.strip()
+                command = _joined(key.group(2) if key is not None else re.sub(r"^\s*(?:-\s+)+", "", line).strip())
                 if len(command) > 1 and command[0] == command[-1] and command[0] in "\"'":
                     command = command[1:-1]
-                yield _shell(path, command, row + 1, _YAML_RUNS.match(line) is None, package)
+                run = _YAML_RUNS.match(line) is not None or runs and item and key is None and under in _CI_KEYS
+                yield _shell(path, command, row + 1, not run, package)
 
 
 def _spans(unit: Any, package: Package) -> Iterator[Place]:
@@ -325,21 +585,233 @@ def _spans(unit: Any, package: Package) -> Iterator[Place]:
 
 # --- the commands of a shell text ---------------------------------------------------------------------------------------------
 
-def _resolvers(place: Place) -> Any:
-    names: dict[str, list[tuple[int, Any]]] = {}
-    source = place.source
-    for node in textread.descendants(source.root, meter=source.meter, path=source.path):
-        if node.type == "variable_assignment" and node.child_by_field_name("name") is not None and node.child_by_field_name("value") is not None:
-            names.setdefault(textread.text(node.child_by_field_name("name")), []).append((node.end_byte, node.child_by_field_name("value")))
+_BUDGET = 4_000_000  # characters of values put in the place of names, and commands read again for another value, in one text
+_CHOICES = 16  # values of a name that is given more than one
+_CALL = re.compile(r"[A-Za-z_][\w:.-]*")
+_ARRAY = re.compile(r"\"?\$\{([A-Za-z_]\w*)\[(?:[@*]|(\d{1,4}))\]\}\"?")
+_ALL_GIVEN = re.compile(r"\"?\$(?:[@*]|\{[@*]\})\"?")
+_NOT_ALWAYS = frozenset({"if_statement", "elif_clause", "else_clause", "case_item", "while_statement", "for_statement", "c_style_for_statement"})
+_LOCAL = frozenset({"local", "declare", "typeset"})
+_DEFAULT = re.compile(r"\$\{[\w@*]+:?[-=]")
 
-    def at(position: int, depth: int = 0) -> textread.Resolver:
-        def value(name: str) -> str | None:
-            for end, node in reversed(names.get(name, ())):
-                if end <= position:
-                    return textread.sh_value(node, at(end - 1, depth + 1)) if depth < 6 else None
+
+@dataclass(frozen=True)
+class _Value:
+    """What a name holds: one text, a list of words, or several of them, of which `key` says what decides."""
+    options: tuple[Any, ...]
+    key: Any = None
+
+
+class _Names:
+    """The values a shell text gives its names: assignments, the words of a `for` loop, and what a function of the text is called with.
+    A name that is only sometimes given a new value may hold either; a rule sees each of them. Each value is worked out once, in
+    the order of the text. When the budget is gone, a name stays as written and `past` is true."""
+
+    def __init__(self, source: textmap.Source) -> None:
+        self.source, self.left, self.past = source, _BUDGET, False
+        self.ends: dict[str, list[int]] = {}
+        self.given: dict[str, list[tuple[int, bool, bool, _Value]]] = {}  # (function, only there, only sometimes, value)
+        self.starts: list[int] = []  # of the functions
+        self.functions: list[tuple[int, int, str]] = []  # (end, the function around it, name)
+        self.calls: dict[int, list[tuple[str, ...]]] = {}
+        self.folders: list[tuple[int, float, str]] = []  # (position, where it stops to hold, folder)
+        self._read()
+
+    def spend(self, cost: int) -> bool:
+        self.left -= cost
+        self.past = self.past or self.left < 0
+        return self.left >= 0
+
+    def _read(self) -> None:
+        source, assigned, calls, moves = self.source, [], [], []
+        nested: list[int] = []
+        pending = [(source.root, False, float("inf"), False)]
+        while pending:
+            node, sometimes, until, local = pending.pop()
+            if source.meter is not None:
+                source.meter.tick(1, source.path)
+            kind = node.type
+            if kind == "function_definition":
+                while nested and self.functions[nested[-1]][0] <= node.start_byte:
+                    nested.pop()
+                name = node.child_by_field_name("name")
+                self.starts.append(node.start_byte)
+                self.functions.append((node.end_byte, nested[-1] if nested else -1, textread.text(name) if name is not None else ""))
+                nested.append(len(self.functions) - 1)
+                sometimes = False
+            elif kind == "variable_assignment":
+                assigned.append((node.end_byte, node, sometimes, local))
+            elif kind == "for_statement":
+                assigned.append((node.start_byte, node, sometimes, False))
+            elif kind == "command":
+                called = node.child_by_field_name("name")
+                word = textread.text(called) if called is not None and called.end_byte - called.start_byte < 200 else ""
+                if word == "cd":
+                    moves.append((node.end_byte, until, node))
+                elif _CALL.fullmatch(word):
+                    calls.append((word, node))
+            elif kind in ("subshell", "command_substitution"):
+                until = min(until, node.end_byte)
+            elif kind == "declaration_command":
+                local = bool(node.children) and textread.text(node.children[0]) in _LOCAL
+            sometimes = sometimes or kind in _NOT_ALWAYS
+            children = node.children
+            for index in range(len(children) - 1, -1, -1):
+                pending.append((children[index], sometimes or kind == "list" and index > 0, until, local))
+        assigned.sort(key=lambda one: one[0])
+        by_name: dict[str, list[Any]] = {}
+        known = {name for _end, _around, name in self.functions}
+        for word, node in calls:
+            if word in known:
+                by_name.setdefault(word, []).append(node)
+        # a function's own words are the ones of its calls, which stand below it: read, look at the calls, read again
+        for _round in range(3 if by_name else 1):
+            self.ends, self.given = {}, {}
+            for end, node, sometimes, local in assigned:
+                self._assign(end, node, sometimes, local)
+            if not by_name:
+                break
+            before = self.calls
+            self.calls = {at: list(itertools.islice((words for call in by_name[name][:_CHOICES] for words in self._called(call)), _CHOICES))
+                          for at, (_end, _around, name) in enumerate(self.functions) if name in by_name}
+            if self.calls == before:
+                break
+            self.past = self.past or any(len(found) > _CHOICES and any(wanted(textread.text(call)) for call in found[_CHOICES:]) for found in by_name.values())
+        for end, until, node in moves:
+            words = self._words(node, {}, {})
+            self.folders.append((end, until, words[0] if len(words) == 1 and words[0] not in ("-", "..") else ""))
+        self.folders.sort()
+
+    def _called(self, command: Any) -> Iterator[tuple[str, ...]]:
+        """What a call gives a function, once for each value of the first name with several (`for rc in a b; do add "$rc"; done`)."""
+        used: dict[Any, int] = {}
+        yield self._words(command, {}, used)
+        for key, count in itertools.islice(used.items(), 1):
+            yield from (self._words(command, {key: pick}, {}) for pick in range(1, count))
+
+    def _words(self, command: Any, pick: dict[Any, int], used: dict[Any, int]) -> tuple[str, ...]:
+        resolve = self.at(command.start_byte, pick, used)
+        return tuple(self.word(kid, resolve) for kid in textread.kids(command) if kid.type not in ("command_name", "file_redirect", "variable_assignment"))
+
+    def word(self, node: Any, resolve: textread.Resolver) -> str:
+        """`word_of`, within the budget."""
+        return word_of(node, resolve) if self.spend(node.end_byte - node.start_byte) else ""
+
+    def function_at(self, position: int) -> int:
+        at = bisect.bisect_right(self.starts, position) - 1
+        while at >= 0 and self.functions[at][0] <= position and self.spend(1):
+            at = self.functions[at][1]
+        return at
+
+    def _assign(self, end: int, node: Any, sometimes: bool, local: bool) -> None:
+        function = self.function_at(node.start_byte)
+        if node.type == "for_statement":
+            name = textread.text(node.child_by_field_name("variable"))
+            position = node.start_byte
+            found: list[Any] = []
+            for each in node.children_by_field_name("value"):
+                if not self.spend(1):
+                    break
+                held = self._value(each, position)
+                found.extend(held.options)
+            value = _Value(tuple(dict.fromkeys(found)), node.id) if found else None
+        else:
+            name = textread.text(node.child_by_field_name("name"))
+            held = node.child_by_field_name("value")
+            value = self._value(held, node.start_byte) if held is not None else _Value(("",))
+            if value is not None and any(textread.text(kid) == "+=" for kid in node.children[:3]):
+                before = self.lookup(name, node.start_byte)
+                value = _Value((_joined_values(before.options[0], value.options[0]),)) if before is not None and self.spend(_size(before.options[0])) else value
+        if value is not None:
+            self.ends.setdefault(name, []).append(end)
+            self.given.setdefault(name, []).append((function, local, sometimes, value))
+
+    def _value(self, node: Any, position: int) -> _Value:
+        """The value of a word, an array or a text; as written where a part of it is not known."""
+        used: dict[Any, int] = {}
+        first = self._text(node, position, {}, used)
+        if not used:
+            return _Value((first,))
+        key, count = next(iter(used.items()))
+        return _Value((first, *(self._text(node, position, {key: pick}, {}) for pick in range(1, count) if self.spend(1))), key)
+
+    def _text(self, node: Any, position: int, pick: dict[Any, int], used: dict[Any, int]) -> Any:
+        resolve = self.at(position, pick, used)
+        if node.type == "array":
+            return tuple(self.word(kid, resolve) for kid in textread.kids(node))
+        value = textread.sh_value(node, resolve) if self.spend(node.end_byte - node.start_byte) else None
+        if value is not None:
+            return value if len(value) <= 200 or self.spend(len(value)) else ""
+        if node.end_byte - node.start_byte > 10_000 or (raw := node.text) and (b"$(" in raw or b"`" in raw or b"<(" in raw):
             return None
+        return self.word(node, resolve)
+
+    def lookup(self, name: str, position: int) -> _Value | None:
+        """What `name` holds at `position`: the last value it was given, with those before it that a branch may have left in place."""
+        ends = self.ends.get(name)
+        if ends is None:
+            return None
+        last = at = bisect.bisect_right(ends, position) - 1
+        function = self.function_at(position) if self.functions else -1
+        found: list[_Value] = []
+        while at >= 0 and len(found) < _CHOICES and self.spend(1):
+            home, local, sometimes, value = self.given[name][at]
+            at -= 1
+            if local and home != function:
+                continue
+            found.append(value)
+            if not sometimes and (home == function or home == -1):
+                break
+        if not found:
+            return None
+        if len(found) == 1:
+            return found[0]
+        options = tuple(dict.fromkeys(option for value in found for option in value.options))[:_CHOICES]
+        return _Value(options, (name, last)) if len(options) > 1 else _Value(options)
+
+    def at(self, position: int, pick: dict[Any, int], used: dict[Any, int]) -> textread.Resolver:
+        """The value of a name at a place of the text. `pick` chooses among several values, `used` learns which names have several."""
+        def value(name: str) -> str | None:
+            held = self.held(name, position, pick, used)
+            if held is None or not self.spend(_size(held) + 1):
+                return None
+            return held if isinstance(held, str) else " ".join(held)
         return value
-    return at
+
+    def held(self, name: str, position: int, pick: dict[Any, int], used: dict[Any, int]) -> Any:
+        if name.isdigit() or name in ("@", "*"):
+            function = self.function_at(position)
+            calls = self.calls.get(function)
+            if not calls:
+                return None
+            if len(calls) > 1:
+                used["call", function] = len(calls)
+            words = calls[min(pick.get(("call", function), 0), len(calls) - 1)]
+            if name in ("@", "*"):
+                return words
+            return words[int(name) - 1] if len(name) < 3 and 0 < int(name) <= len(words) else None
+        found = self.lookup(name, position)
+        if found is None:
+            return None
+        if len(found.options) > 1:
+            used[found.key] = len(found.options)
+        return found.options[min(pick.get(found.key, 0), len(found.options) - 1)]
+
+    def folder(self, position: int) -> str:
+        at = bisect.bisect_right(self.folders, (position, float("inf"), "")) - 1
+        while at >= 0 and self.folders[at][1] <= position and self.spend(1):
+            at -= 1
+        return self.folders[at][2] if at >= 0 else ""
+
+
+def _size(value: Any) -> int:
+    return len(value) if isinstance(value, str) else sum(map(len, value)) if value is not None else 0
+
+
+def _joined_values(before: Any, after: Any) -> Any:
+    if isinstance(before, tuple) or isinstance(after, tuple):
+        return (before if isinstance(before, tuple) else (before,) if before else ()) + (after if isinstance(after, tuple) else (after,) if after else ())
+    return (before or "") + (after or "")
 
 
 def word_of(node: Any, resolve: textread.Resolver) -> str:
@@ -353,85 +825,206 @@ def word_of(node: Any, resolve: textread.Resolver) -> str:
     return _ASSIGNMENT_IN_WORD.sub(lambda match: resolve(match.group(1)) or match.group(), raw.replace('"', "").replace("'", ""))
 
 
-def _redirects(node: Any, resolve: textread.Resolver, index: dict[int, Any]) -> tuple[list[tuple[str, str, str]], str | None, Any]:
-    """The redirections of a command, those of the statements around it included, its here-document, and the outermost statement."""
+_THROUGH = frozenset({"redirected_statement", "negated_command", "subshell", "compound_statement", "while_statement", "do_group", "list"})
+_ENDS_GROUP = frozenset({"command_substitution", "process_substitution"})
+
+
+class _Around:
+    """What stands around the commands of one tree: the pipe, the redirections, the file a block writes to. Each node is climbed once."""
+
+    def __init__(self, source: textmap.Source) -> None:
+        self.index = textread.parent_index(source.root, source.meter, source.path)
+        self.pipes: dict[int, Any] = {}
+        self.groups: dict[int, Any] = {}
+        self.written: dict[int, Written] = {}
+
+    def pipe(self, node: Any) -> Any:
+        """The outermost pipe a command is a stage of: `a | b 2>&1 | c` nests one in a redirected statement of the other."""
+        path, found = [], None
+        above = self.index[node.id]
+        while above is not None:
+            if above.id in self.pipes:
+                found = self.pipes[above.id]
+                break
+            if above.type != "pipeline" and above.type not in _THROUGH:
+                break
+            path.append(above)
+            above = self.index[above.id]
+        for passed in reversed(path):
+            found = found or (passed if passed.type == "pipeline" else None)
+            self.pipes[passed.id] = found
+        return found
+
+    def group(self, node: Any) -> Any:
+        """The node of the file that the nearest statement around `node` writes to; None for none."""
+        path, found, inner = [], None, node
+        above = self.index[node.id]
+        while above is not None and above.type not in _ENDS_GROUP:
+            if (inner.id, 0) in self.groups:
+                found = self.groups[inner.id, 0]
+                break
+            path.append(inner)
+            if above.type == "redirected_statement" and above.child_by_field_name("body") == inner:
+                found = next((kids[-1] for child in above.children if child.type == "file_redirect" and _writes_out(child)
+                              and (kids := [kid for kid in child.named_children if kid.type not in ("file_descriptor", "ERROR")])), None)
+                if found is not None:
+                    break
+            inner, above = above, self.index[above.id]
+        for passed in path:
+            self.groups[passed.id, 0] = found
+        return found
+
+    def statement(self, node: Any) -> Written:
+        return self.written.setdefault(node.id, Written(node))
+
+
+def _writes_out(redirect: Any) -> bool:
+    """`>`, `>>` or `&>` of the standard output to a file."""
+    descriptor = next((textread.text(kid) for kid in redirect.children if kid.type == "file_descriptor"), "1")
+    raw = textread.text(redirect)
+    return descriptor == "1" and ">" in raw and "/dev/null" not in raw and re.search(r">&\s*\d", raw) is None
+
+
+def _redirects(node: Any, word: Any, around: _Around) -> tuple[list[tuple[str, str, str]], str | None, Any, Any]:
+    """The redirections of a command, those of the statements around it that it ends included, its here-document, the outermost
+    statement, and the pipe a here-document opens (`cat <<EOF | sh`)."""
     found: list[tuple[str, str, str]] = []
-    fed, outer, inner = None, node, node
-    for above in textread.ancestors(node, index):
+    fed, outer, inner, direct, pipe = None, node, node, True, None
+    for above in textread.ancestors(node, around.index):
         if above.type == "redirected_statement":
+            if above.children[0] != inner:
+                break
             for child in above.children:
                 if child.type == "file_redirect":
                     descriptor = next((textread.text(kid) for kid in child.children if kid.type == "file_descriptor"), "")
                     operator = next((textread.text(kid) for kid in child.children if not kid.is_named and "<" in textread.text(kid) or ">" in textread.text(kid)), "")
                     targets = [kid for kid in child.named_children if kid.type not in ("file_descriptor", "ERROR")]
                     if targets:
-                        found.append((descriptor, operator, word_of(targets[0], resolve)))
+                        found.append((descriptor, operator, word(targets[0])))
                 elif child.type == "heredoc_redirect":
-                    if fed is None and inner is node or above.children and above.children[0] is node:
+                    if fed is None and direct:
                         body = next((kid for kid in child.children if kid.type == "heredoc_body"), None)
                         fed = textread.text(body) if body is not None else fed
                     for kid in child.children:  # `cat <<EOF > file`, `cat <<EOF | sh`
                         if kid.type == "file_redirect" and kid.named_children:
-                            found.append(("", ">>" if ">>" in textread.text(kid) else ">", word_of(kid.named_children[-1], resolve)))
+                            found.append(("", ">>" if ">>" in textread.text(kid) else ">", word(kid.named_children[-1])))
+                        elif kid.type == "pipeline" and direct:
+                            pipe = kid
                 elif child.type == "herestring_redirect" and child.named_children:
-                    fed = word_of(child.named_children[-1], resolve)
-        elif above.type not in ("pipeline", "negated_command"):
+                    fed = word(child.named_children[-1])
+        elif above.type in ("pipeline", "list"):
+            if above.children[-1] != inner:
+                break
+            direct = direct and above.type == "list"
+        elif above.type != "negated_command":
             break
-        inner = outer = above
-    return found, fed, outer
+        inner = above
+        if above.type != "list":
+            outer = above
+    return found, fed, outer, pipe
+
+
+def _words(node: Any, value: str | None, names: _Names, pick: dict[Any, int], used: dict[Any, int]) -> list[str]:
+    """The words one argument gives: several for a list of the text (`"${ARGS[@]}"`, `"$@"`) and for a name without quotes."""
+    if node.type in ("string", "expansion", "simple_expansion", "concatenation") and node.end_byte - node.start_byte < 200:
+        raw = textread.text(node)
+        found = _ARRAY.fullmatch(raw)
+        if found is not None or _ALL_GIVEN.fullmatch(raw):
+            held = names.held(found.group(1) if found is not None else "@", node.start_byte, pick, used)
+            if isinstance(held, tuple) and names.spend(_size(held)):
+                return list(held) if found is None or found.group(2) is None else list(held[int(found.group(2)):][:1])
+        bare = node.type != "string" and not any(kid.type in ("string", "raw_string") for kid in node.children)
+        if value is not None and bare and re.search(r"\s", value):
+            return value.split() if "'" not in value and '"' not in value else [match.group(1) or match.group(2) or match.group(3) or "" for match in _SPLIT.finditer(value)]
+    return [value if value is not None else ""]
+
+
+_SPLIT = re.compile(r"\"([^\"]*)\"|'([^']*)'|(\S+)")
+
+
+def _command(node: Any, place: Place, names: _Names, around: _Around, pick: dict[Any, int], used: dict[Any, int]) -> tuple[Step, Any] | None:
+    """The step of a command node, and the node of its pipe."""
+    resolve = names.at(node.start_byte, pick, used)
+    cmd = textread.shell_command(node, resolve)
+    if cmd is None:
+        return None
+
+    def word(each: Any) -> str:
+        return names.word(each, resolve)
+
+    def of(each: Any, value: str | None) -> list[str]:
+        value = value if value is not None else word(each)
+        if _DEFAULT.search(value if len(value) < 200 else "") is None and len(value) < 40 and address(value) == LOCAL and _DEFAULT.search(raw := textread.text(each)):
+            value = raw.strip("\"'")  # `${1:-localhost}`: this machine only when nobody says another
+        return _words(each, value, names, pick, used)
+
+    words = [each for arg, value in zip(cmd.args, cmd.words, strict=False) for each in of(arg, value)]
+    name = cmd.name or ""
+    if cmd.head is not None and (not name or cmd.head.type != "word"):
+        head = cmd.head.named_children[0] if cmd.head.type == "command_name" and cmd.head.named_children else cmd.head
+        first = _words(head, resolved if (resolved := textread.sh_value(head, resolve)) is not None else word(head), names, pick, used)
+        if len(first) > 1:  # a name that holds a whole command, or the start of one
+            line = " ".join(textmap.quote(each) for each in (*first, *words))
+            inner = textread.shell_command(_first_command(line, place), None) if names.spend(20 * len(line)) and textread.base_name(first[0]) in textread.SHELL_WRAPPERS else None
+            if inner is not None and inner.name:
+                name, words = inner.name, [each or "" for each in inner.words]
+            else:
+                name, words = textread.base_name(first[0]), [*first[1:], *words]
+        elif not name:
+            name = textread.base_name(first[0] if first else "")
+    name = name.lower()
+    if name == "busybox" and words:
+        name, words = textread.base_name(words[0]).lower(), words[1:]
+    redirects, fed, outer, opened = _redirects(node, word, around)
+    group = around.group(outer)
+    step = Step(place, node.start_point[0], name.removesuffix(".exe"), words, node, around.statement(outer), redirects, fed=fed,
+                group=word(group) if group is not None else "", folder=names.folder(node.start_byte))
+    return step, around.pipe(node) or opened
+
+
+def _first_command(line: str, place: Place) -> Any:
+    root = textmap.Source(place.path, "bash", "bash", line, 1, place.source.meter).root
+    return next((node for node in textread.descendants(root) if node.type == "command"), root)
 
 
 def steps(place: Place) -> Iterator[Step]:
-    """Every command of a shell place, and of the texts its commands run or write."""
+    """Every command of a shell place, and of the texts its commands run or write. A command that works on a name with several values
+    is given once for each of them."""
     source = place.source
     if source is None or place.lang != "bash":
         return
-    at = _resolvers(place)
-    index = textread.parent_index(source.root, source.meter, source.path)
+    names, around = _Names(source), _Around(source)
     data, first = source.root.text or b"", source.root.start_byte
-    by_pipe: dict[int, list[Step]] = {}
+    pipes: dict[int, Pipe] = {}
     found: list[Step] = []
     for node in textread.descendants(source.root, meter=source.meter, path=source.path):
         if node.type != "command":
             continue
-        resolve = at(node.start_byte)
-        cmd = textread.shell_command(node, resolve)
-        if cmd is None:
+        used: dict[Any, int] = {}
+        built = _command(node, place, names, around, {}, used)
+        if built is None:
             continue
-        words = [value if value is not None else word_of(arg, resolve) for arg, value in zip(cmd.args, cmd.words, strict=False)]
-        name = (cmd.name or "").lower()
-        if not name and cmd.head is not None:
-            name = textread.base_name(word_of(cmd.head, resolve)).lower()
-        if name == "busybox" and words:
-            name, words = textread.base_name(words[0]).lower(), words[1:]
-        redirects, fed, outer = _redirects(node, resolve, index)
-        step = Step(place, node.start_point[0], name.removesuffix(".exe"), words, node, textread.text(outer), redirects, fed=fed)
-        follower = data[outer.end_byte - first:outer.end_byte - first + 40].lstrip(b" \t")  # the bytes: `next_sibling` costs the depth
+        step, pipe = built
+        end = step.written.node.end_byte
+        follower = data[end - first:end - first + 40].lstrip(b" \t")  # the bytes: `next_sibling` costs the depth
         step.background = follower[:1] == b"&" and follower[1:2] not in (b"&", b">")
-        pipe = _pipe_of(node, index)
         if pipe is not None:
-            stages = by_pipe.setdefault(pipe.id, [])
-            step.stages, step.stage = stages, len(stages)
-            stages.append(step)
+            step.pipeline = pipes.setdefault(pipe.id, Pipe())
+            step.stage = len(step.pipeline.steps)
+            step.pipeline.steps.append(step)
         found.append(step)
+        for picks in itertools.islice(itertools.product(*(range(count) for count in used.values())), 1, None) if used else ():
+            if not names.spend(200 + node.end_byte - node.start_byte):
+                break
+            other = _command(node, place, names, around, dict(zip(used, picks, strict=True)), {})
+            if other is not None and (other[0].words, other[0].name, other[0].redirects, other[0].group) != (step.words, step.name, step.redirects, step.group):
+                found.append(replace(other[0], background=step.background, pipeline=step.pipeline, stage=step.stage))
+    if names.past:
+        place.facts["past"] = True
     for step in found:
         yield step
         if place.depth < _DEPTH:
             yield from _inside(step)
-
-
-def _pipe_of(node: Any, index: dict[int, Any]) -> Any:
-    """The outermost pipe a command is a stage of: `a | b 2>&1 | c` nests one in a redirected statement of the other."""
-    pipe = None
-    for above in textread.ancestors(node, index):
-        if above.type == "pipeline":
-            pipe = above
-        elif above.type not in ("redirected_statement", "negated_command", "subshell", "compound_statement", "while_statement", "do_group", "list"):
-            break
-    return pipe
-
-
-_RUNS_WORD = {"eval": 0, "watch": 0}
 
 
 def _program_text(step: Step) -> str | None:
@@ -462,61 +1055,113 @@ def written_text(step: Step) -> str | None:
     return None
 
 
-def target_of(step: Step) -> str:
-    """The file the output of a command goes to, through a pipe into `tee` too; empty for none."""
+def _output_of(step: Step) -> str:
+    """The file a command's own redirections, or those of the block around it, send its output to."""
     for _descriptor, operator, target in step.redirects:
         if ">" in operator and not target.isdigit() and target != "/dev/null":
             return target
-    for other in step.pipe():
-        if other.name == "tee":
-            return next((word for word in other.words if not word.startswith("-")), "")
-    return ""
+    return step.group
+
+
+def target_of(step: Step) -> str:
+    """The file the output of a command goes to, through the rest of its pipe too; empty for none."""
+    return step.pipeline.target if step.pipeline is not None else _output_of(step)
+
+
+_TIMES = re.compile(r"(?m)^\s*(?:@\w+|(?:[\d*/,-]+\s+){5})")
+_INLINE = {"python": ("c", "python"), "perl": ("e", "perl"), "ruby": ("e", "ruby"), "php": ("r", "php"), "lua": ("e", "lua"),
+           "node": ("e", "javascript"), "nodejs": ("e", "javascript"), "bun": ("e", "javascript")}
+
+
+def inline_program(step: Step) -> tuple[str, str] | None:
+    """`(language, program)` of an interpreter that is given its program as a word, or on its standard input."""
+    held = _INLINE.get(step.name.rstrip("0123456789."))
+    if held is None:
+        return None
+    flag, lang = held
+    if lang in ("perl", "ruby", "lua", "python"):  # `ruby -rsocket -e'...'`
+        joined = next((index for index, word in enumerate(step.words) if len(word) > 8 and re.match(rf"-[a-zA-Z]{{0,3}}{flag}[^\w=]|-{flag}\w+[\s.(;]", word)), None)
+        if joined is not None:
+            return lang, " ".join([*step.words[:joined], step.words[joined].partition(flag)[2], *step.words[joined + 1:]])
+    for index, word in enumerate(step.words[:-1]):
+        if word in ("--eval", "--print") or re.fullmatch(rf"-\w*{flag}", word):
+            return lang, " ".join(step.words[:index] + step.words[index + 1:]) if lang in ("perl", "ruby") else step.words[index + 1]
+    return (lang, step.fed) if step.fed else None
 
 
 def _inside(step: Step) -> Iterator[Step]:
+    place = step.place
     texts: list[tuple[str, str]] = []
     program = _program_text(step)
     if program:
         texts.append((program, ""))
     held = written_text(step)
     if held:
-        reader = next((other for other in step.pipe()[step.stage + 1:] if other.name in SHELLS and not _program_text(other)), None)
         target = target_of(step)
-        if reader is not None:
+        if step.pipeline is not None and step.pipeline.last_shell > step.stage:
             texts.append((held, ""))
         elif target:
             texts.append((held, target))
-        elif any(other.name in ("crontab", "at", "batch") for other in step.pipe()):
-            texts.append((re.sub(r"(?m)^\s*(?:@\w+|(?:[\d*/,-]+\s+){5})", "", held), "a schedule"))
+        elif step.pipeline is not None and step.pipeline.names & {"crontab", "at", "batch"}:
+            texts.append((_TIMES.sub("", held), "a schedule"))
     if step.name == "crontab" and step.fed:
-        texts.append((re.sub(r"(?m)^\s*(?:@\w+|(?:[\d*/,-]+\s+){5})", "", step.fed), "a schedule"))
+        texts.append((_TIMES.sub("", step.fed), "a schedule"))
+    inline = inline_program(step)
+    if inline is not None and wanted(inline[1]):
+        lang, text = inline
+        source = textmap.Source(place.path, lang, lang, text, step.line, place.source.meter) if lang in ("python", "javascript") else None
+        written = Place(place.path, lang, text, step.line, place.document, source, "", place.depth + 1, True)
+        place.facts.setdefault("programs", []).append(written)
+        texts.extend((command, "") for _row, command in commands_of(written))
     for text, target in texts:
         if wanted(text):
-            source = textmap.Source(step.place.path, "bash", "bash", text, step.line, step.place.source.meter)
-            inner = Place(step.place.path, "bash", text, step.line, step.place.document, source, target, step.place.depth + 1, True)
+            source = textmap.Source(place.path, "bash", "bash", text, step.line, place.source.meter)
+            inner = Place(place.path, "bash", text, step.line, place.document, source, target, place.depth + 1, True)
             yield from steps(inner)
+            place.facts.setdefault("programs", []).extend(inner.facts.get("programs", ()))
+            if inner.facts.get("past"):
+                place.facts["past"] = True
 
 
 def all_steps(package: Package) -> list[Step]:
     """Every command of every shell place, once for each package or view."""
     held = package.shared.get("attack_steps")
     if held is None:
-        held = []
+        held, programs = [], []
+        past: dict[str, Place] = {}
         for place in places(package):
             if place.lang == "bash":
                 try:
                     held.extend(steps(place))
                 except RecursionError:  # a nesting no person writes: SW-SKL-039 and SW-SKL-040 report the file
-                    continue
-        package.shared["attack_steps"] = held
+                    pass
+                programs.extend(place.facts.get("programs", ()))
+            if place.facts.get("past"):
+                past.setdefault(place.path, place)
+        package.shared.update(attack_steps=held, attack_programs=programs, attack_past=list(past.values()))
     return held
 
 
+def programs(package: Package) -> list[Place]:
+    """The places in a language of their own: files, code blocks, and the programs a shell command holds (`python3 -c '...'`)."""
+    all_steps(package)
+    return [place for place in places(package) if place.lang != "bash"] + package.shared["attack_programs"]
+
+
+def not_read(package: Package) -> list[Place]:
+    """The first place of each file in which a bound ended the reading of names."""
+    all_steps(package)
+    return package.shared["attack_past"]
+
+
+# phrases that name the trade: the material of such a skill quotes what it teaches. A single word ("payload", "detection", "attack")
+# stands in the description of any skill
 _TESTING = re.compile(
-    r"\b(?:pen[- ]?test\w*|penetration[- ]test\w*|red[- ]?team\w*|ctf|capture the flag|bug[- ]?bount\w*|exploit\w*|payloads?|(?:reverse|bind)[- ]shells?|web ?shells?|pivot\w*|"
-    r"privilege escalation|privesc|post-?exploitation|offensive|offsec|oscp|hack(?:ing|er|thebox|the box|tricks)\w*|tryhackme|vulnerabilit\w+|vulnhub|malware|"
-    r"att&ck|mitre|threat[- ]hunt\w*|incident response|forensic\w*|injection|rce|lfi|ssrf|ssti|xxe|deseriali[sz]ation|security (?:audit|review|scan\w*|test\w*|"
-    r"research\w*|assessment)|yara|detection|write-?ups?|attack\w*|adversar\w+|lateral movement|persistence|waf|bypass\w*|poison\w*|supply[- ]chain|0day|cves?|backdoor\w*|c2|evasion)\b|渗透|漏洞|攻击|红队|安全|攻防|提权|反弹", re.IGNORECASE)
+    r"\b(?:pen[- ]?test(?:s|er|ers|ing)?|penetration[- ]test\w*|(?:red|purple)[- ]?team\w*|ctfs?|capture[- ]the[- ]flag|bug[- ]?bount\w*|(?:reverse|bind|web)[- ]?shells?|exploit(?:ation)?[- ](?:dev\w*|writing|write-?ups?|research|chains?|poc)|"
+    r"(?:binary|web|vulnerability|kernel|browser|post)[- ]?exploitation|exploit(?:ing|s)? (?:\w+ )?(?:vulnerabilit\w+|cves?)|privilege[- ]escalation|privesc|offensive[- ]security|offsec|oscp|ethical hack\w*|hackthebox|"
+    r"hack the box|tryhackme|vulnhub|hacktricks|malware[- ](?:analys\w+|research\w*|reverse\w*|development|triage)|shellcode|security[- ](?:testing|tests?|research\w*|assessments?)|vulnerability[- ](?:research\w*|assessments?)|"
+    r"adversar(?:y|ial)[- ](?:emulation|simulation)|attack simulation|threat[- ]hunt\w*|incident response|lateral movement|command[- ]and[- ]control|c2 (?:frameworks?|servers?|infrastructure)|mitre att&ck)\b|"
+    r"渗透测试|渗透|红队|漏洞利用|漏洞挖掘|反弹\s*shell|提权|攻防演练|恶意软件分析|安全测试|网络攻防", re.IGNORECASE)
 
 
 def _introduction(lines: Any) -> tuple[str, str]:
@@ -541,9 +1186,14 @@ def _introduction(lines: Any) -> tuple[str, str]:
 
 
 def about_security_testing(package: Package) -> bool:
-    """Whether the skill's name or description says it is about attacks, tests or their detection. It never silences a finding: what
-    is critical elsewhere is high there."""
+    """Whether the skill's name or description names the trade of testing security. It never silences a finding: what is critical
+    elsewhere is high there, and a program file of its own that names a host somebody can reach is not lowered (`lesson`)."""
     return _TESTING.search("\n".join(introduction(package))) is not None
+
+
+def lesson(testing: bool, host: str, document: bool) -> bool:
+    """Whether what a skill says about itself may lower a finding: not for a program that names a reachable host itself."""
+    return testing and (document or address(host) != REAL)
 
 
 def introduction(package: Package) -> tuple[str, str]:

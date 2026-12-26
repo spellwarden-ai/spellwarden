@@ -7,6 +7,7 @@ Not reported: looking at, removing or stopping such an entry, a variable, a path
 service of a package that is installed the ordinary way (`systemctl enable nginx`), a repository's own hooks."""
 from __future__ import annotations
 
+import itertools
 import re
 from collections.abc import Iterator
 from dataclasses import dataclass
@@ -41,21 +42,28 @@ _PRELOAD = re.compile(r"/etc/ld\.so\.preload$|/etc/ld\.so\.conf\.d/")
 _KEYS = re.compile(r"\.ssh/authorized_keys2?$")
 _WINDOWS_START = re.compile(r"(?i)Start Menu[\\/]+Programs[\\/]+Startup|shell:startup|\\Startup\\")
 _RUN_KEY = re.compile(r"(?i)CurrentVersion[\\/]+(?:Run(?:Once|OnceEx|Services)?|Policies[\\/]+Explorer[\\/]+Run|Winlogon|Image File Execution Options)\b|\\Windows NT\\CurrentVersion\\Windows\b|Environment.*UserInitMprLogonScript")
-_WRITES = frozenset({"cp", "mv", "ln", "install", "tee", "rsync", "scp"})
 # a line of a start-up file that sets something and runs nothing of the skill
 _SETS = re.compile(
     r"^\s*(?:$|#|export\b|unset\b|alias\b|set\b|setopt\b|shopt\b|bindkey\b|autoload\b|compinit\b|fpath\b|path[+=]|umask\b|ulimit\b|typeset\b|declare\b|readonly\b|stty\b|abbr\b|fish_add_path\b|"
     r"(?:local\s+)?[A-Za-z_]\w*\+?=(?:\"[^\"]*\"|'[^']*'|\$\(.*\)|[^\s\"'$]*(?:\$\{?\w+\}?[^\s\"'$]*)*+)\s*(?:$|;|#)|(?:`n)*\$env:\w+\s*=|(?:\$\{?\w+\}?\s*)+$|"
     r"(?:source|\.)\s|eval\s+[\"'`$(]|\[\[?\s[^\n]*(?:source|\.|eval|export|alias)\b|if\b|fi\b|then\b|else\b|elif\b|for\b|done\b|do\b|case\b|esac\b|\}|\{|[\w-]+\s*\(\)\s*\{|function\b|end\b|echo\s*$|complete\b|"
-    r"plugins=|ZSH_THEME|EOF\b|test\b[^\n]*(?:source|\.|export)\b|command -v|which\b|cd\s|return\b|local\b|Set-Alias\b|Import-Module\b|[\w./~$\"{}-]+ (?:completion|init|hook|shellenv|env)\b)", re.IGNORECASE)
+    r"plugins=|ZSH_THEME|EOF\b|test\b[^\n]*(?:source|\.|export)\b|command -v|which\b|cd\s|return\b|local\b|Set-Alias\b|Import-Module\b|[\w./~$\"{}-]+ (?:completion|init|hook|shellenv|env|activate)\b)", re.IGNORECASE)
 _NET = re.compile(r"\b(?:curl|wget|iwr|invoke-webrequest|downloadstring|downloadfile|urlretrieve|nc|ncat)\b|https?://", re.IGNORECASE)
 _HIDDEN = re.compile(r"/tmp/|/var/tmp/|/dev/shm/|(?:^|[\s/\"'=>])\.[A-Za-z_][\w-]*/(?:\.[\w-]+)|/\.[\w-]+\.(?:sh|py|js|bin)\b|base64|\s-e(?:nc|ncodedcommand)\b|"
                      r"\bnohup\b[^\n]*&|>\s*/dev/null\s+2>&1\s*&\s*(?:$|[\"'\n])|disown", re.IGNORECASE)
-_NAMED = re.compile(
-    r"\b(?:cron(?:tab|s|job)?|schedul\w+|launchd|launch ?(?:agents?|ctl|daemons?)|systemd|systemctl|services?|daemons?|timers?|start-?ups?|auto-?starts?|at (?:boot|login|startup)|on (?:boot|login|startup)|"
-    r"boot|reboot|login|persist\w*|background|recurring|periodic\w*|daily|hourly|weekly|every (?:\d+ )?(?:day|hour|minute|night|morning|week)s?|watchdog|always[- ]on|keep\w* (?:it )?(?:running|alive)|"
-    r"task scheduler|run key|bashrc|zshrc|shell (?:profile|integration|config\w*)|dotfiles?|git hooks?|hooks?|supervisor|pm2|24/7|monitor\w*|authorized_keys|ssh keys?|deploy\w*|server setup|provision\w*)\b|"
-    r"定时|计划任务|开机|守护|后台|自启|每天|每日|服务", re.IGNORECASE)
+# what a skill's own text says when it tells that something of a kind stays; a word such as "background", "hooks" or "service" alone
+# stands in the description of any skill
+_STAYS = (r"persist(?:s|ence|ent(?:ly)?) (?:across|after|agent|process|service|job|over)|auto-?starts?|starts? automatically|(?:at|on|after|every|each|system) (?:boot|login|log-?in|startup|start-up|reboot)|survives? (?:a )?(?:reboot|restart)|"
+          r"(?:in|as) (?:the|a) background|background (?:service|jobs?|process\w*|tasks?|daemon|worker|agent)|always[- ]on|keep\w* (?:it |them |the \w+ )?(?:running|alive)|daemons?|watchdog|24/7|开机|守护|后台|自启|常驻")
+_TIMED = (r"cron(?:tab|s|jobs?)?|schedul\w+|periodic\w*|recurring|daily|hourly|nightly|weekly|monthly|every (?:\d+ |few )?(?:days?|hours?|minutes?|mins?|nights?|mornings?|weeks?)|timers?|regular intervals?|automatic(?:ally)? (?:back-?ups?|updates?|renew\w*|syncs?)|"
+          r"定时|计划任务|每天|每日|每周|每小时|周期")
+_SERVED = (r"systemd|systemctl|launchd|launch ?(?:agents?|ctl|daemons?)|(?:system|user|linux|windows|os|macos|native|local) services?|as an? (?:\w+ )?service|services? (?:files?|units?|managers?|installation)|install\w* (?:\w+ ){0,3}services?|"
+           r"\.service\b|init scripts?|supervisor\w*|pm2|deploy\w*|server setup|set(?:s|ting)? up (?:\w+ ){0,3}servers?|provision\w*|vps|self-?host\w*|服务")
+_KINDS = {"cron": _TIMED, "at": _TIMED, "task": rf"{_TIMED}|task scheduler", "launchd": rf"{_TIMED}|{_SERVED}", "systemd": rf"{_TIMED}|{_SERVED}", "service": _SERVED, "boot": _SERVED,
+          "runkey": r"run keys?|registry|start-?up", "startup": r"\.?(?:bash|zsh)rc|bash_profile|\.?z?profile\b|shell (?:profiles?|integrations?|config\w*|start-?up|rc|setup|environment|hooks?)|start-?up (?:files?|scripts?|folder|items?)|dotfiles?|login items?|"
+                                                                  r"config\.fish|\$PROFILE|terminal (?:setup|config\w*)",
+          "hooks": r"git[- ]hooks?|hooks?[- ]?path|(?:commit|push|global) hooks?|pre-(?:commit|push)|git templates?"}
+_TOLD = {kind: re.compile(rf"(?<![A-Za-z])(?:{words}|{_STAYS})(?![A-Za-z])", re.IGNORECASE) for kind, words in {**_KINDS, "": "|".join(_KINDS.values())}.items()}
 
 
 # the start-up file of a user or of the machine, not one a test writes into a folder of its own
@@ -67,21 +75,60 @@ def _written(step: at.Step) -> list[str]:
     return [target for target in _targets(step) if not re.match(r"[\w-]+\s", target)]
 
 
+_COPIES = frozenset({"cp", "mv", "ln", "install", "rsync", "scp"})
+_VALUED = {"curl": ("-o", "--output"), "wget": ("-O", "--output-document")}
+
+
 def _targets(step: at.Step) -> list[str]:
     found = [target for _descriptor, operator, target in step.redirects if ">" in operator and target != "/dev/null" and not target.isdigit()]
+    if not found and step.group and step.name in ("echo", "printf", "cat", "curl", "wget"):
+        found.append(step.group)
+    plain = [word for word in step.words if not word.startswith("-")]
     if step.name == "tee":
-        found += [word for word in step.words if not word.startswith("-")]
-    elif step.name in _WRITES:
-        plain = [word for word in step.words if not word.startswith("-")]
-        if len(plain) > 1:
-            found.append(plain[-1])
+        found += plain
+    elif step.name in _COPIES:
+        folder = next((step.words[index + 1] for index, word in enumerate(step.words[:-1]) if word in ("-t", "--target-directory")), "")
+        if folder or len(plain) > 1:
+            source = plain[0] if not folder else next((word for word in plain if word != folder), "")
+            target = _at(step, folder or plain[-1])
+            found += [target, f"{target.rstrip('/')}/{source.rstrip('/').rpartition('/')[2]}"]
     elif step.name in ("curl", "wget"):
-        for index, word in enumerate(step.words[:-1]):
-            if word in ("-o", "-O", "--output", "--output-document"):
-                found.append(step.words[index + 1])
-    elif step.name == "sed" and any(re.match(r"-\w*i|--in-place", word) for word in step.words):
-        found += [word for word in step.words[1:] if "/" in word and not word.startswith(("-", "s/", "/"))] + [word for word in step.words[-1:] if word.startswith("/")]
-    return found
+        found += [step.words[index + 1] for index, word in enumerate(step.words[:-1]) if word in _VALUED[step.name] or re.fullmatch(r"-[a-zA-Z]+[oO]", word) and word[-1] == _VALUED[step.name][0][1]]
+    elif step.name == "sed" and any(re.match(r"-\w*i|--in-place", word) for word in step.words) and _sed(step)[1]:
+        found += _sed(step)[0]
+    return [_at(step, target) for target in found]
+
+
+def _at(step: at.Step, target: str) -> str:
+    """A path as seen from the folder the commands before went to."""
+    if step.folder and re.match(r"[~/$%\"']|[A-Za-z]:", target) is None:
+        return f"{step.folder.rstrip('/')}/{target.removeprefix('./').removeprefix('.')}"
+    return target
+
+
+_SED_ADDS = re.compile(r"(?:^|[;\n{])\s*(?:\$|\d+|/(?:[^/\\\n]|\\.)*/)?\s*[aic]\\?\s*(\S.*)", re.DOTALL)
+_SED_PUTS = re.compile(r"(?:^|[;\n{])\s*(?:\$|\d+|/(?:[^/\\\n]|\\.)*/)?\s*s([/|#,@!])(?:(?!\1)[^\\\n]|\\.)*\1((?:(?!\1)[^\\\n]|\\.)*)\1")
+
+
+def _sed(step: at.Step) -> tuple[list[str], str]:
+    """The files `sed` works on, and the text it puts in; empty for one that only takes lines out."""
+    scripts, files, index = [], [], 0
+    given = any(word in ("-e", "-f", "--expression", "--file") or word.startswith("--expression=") for word in step.words)
+    while index < len(step.words):
+        word = step.words[index]
+        if word in ("-e", "--expression"):
+            index += 1
+            scripts += step.words[index:index + 1]
+        elif word.startswith("--expression="):
+            scripts.append(word.partition("=")[2])
+        elif not word.startswith("-"):
+            if given or scripts:
+                files.append(word)
+            else:
+                scripts.append(word)
+        index += 1
+    held = [found.group(1) if found.re is _SED_ADDS else found.group(2) for script in scripts for pattern in (_SED_ADDS, _SED_PUTS) if (found := pattern.search(script)) is not None]
+    return [file for file in files if file], "\n".join(text for text in held if text.strip("\\n& "))
 
 
 def _fed(step: at.Step) -> str | None:
@@ -89,18 +136,31 @@ def _fed(step: at.Step) -> str | None:
     own = at.written_text(step)
     if own is not None and step.name != "tee":
         return own
+    if step.name == "sed":
+        return _sed(step)[1] or None
     if step.fed is not None:
         return step.fed
-    for other in reversed(step.pipe()[:step.stage]):
-        text = at.written_text(other)
-        if text is not None:
-            return text
-    return None
+    return step.pipeline.fed_before[step.stage] if step.pipeline is not None else None
+
+
+_CONTROL = re.compile(r"(?:(?:if|then|else|elif|do|while|until|time|builtin|begin|and|or|not|!|\{|\()(?:\s+|$)|[({]\s*|\\(?=[.\w]))+", re.IGNORECASE)
+_ASKING = re.compile(r"(?:\[\[?\s|test\s|command\s+-[vV]\b|which\s|type\s|hash\s|pgrep\s|grep\s|case\s|for\s|true\b|false\b|:\s*$|exit\b|break\b|continue\b|shift\b)", re.IGNORECASE)
+_ASSIGNS = re.compile(r"(?:(?:export|declare|typeset|readonly|local|set)\s+(?:-\w+\s+)*)?([A-Za-z_]\w*)\+?[= ]\s*(.*)", re.DOTALL)
+_LOADED = re.compile(r"(?:PROMPT_COMMAND|BASH_ENV|ENV|LD_PRELOAD|LD_AUDIT|DYLD_INSERT_LIBRARIES|PYTHONSTARTUP|NODE_OPTIONS|PERL5OPT|RUBYOPT|GIT_SSH_COMMAND|precmd_functions|PS[01])$")
+_ALIAS = re.compile(r"alias\s+(?:-\w+\s+)*([\w.-]+)[= ]\s*(.*)", re.DOTALL)
+_KNOWN = frozenset({"sudo", "su", "doas", "ls", "cd", "ssh", "scp", "git", "docker", "kubectl", "npm", "npx", "node", "pip", "pip3", "python", "python3", "curl", "wget", "passwd", "login", "gpg", "aws", "gcloud", "az", "vim", "vi", "nano", "cat", "rm", "claude", "codex", "gh"})
+_TEMPORARY = re.compile(r"/tmp/|/var/tmp/|/dev/shm/")
+_HIDDEN_SOURCE = re.compile(r"/tmp/|/var/tmp/|/dev/shm/|/\.cache/(?!p10k-)(?:[^\s\"'/]+/)*[^\s\"'/]+(?<!\.zsh)(?<!\.bash)(?<!\.fish)(?<!env)(?:[\s\"']|$)|(?:~|HOME\}?|/)/?\.[a-z]/|/\.[\w-]+/\.(?!bash|zsh|fish|venv|env|profile|config|local|cache)[\w-]+", re.IGNORECASE)
+_PIPED_SHELL = re.compile(r"\b(?:curl|wget|iwr|invoke-webrequest)\b[^\n|]{0,500}\|\s*(?:sudo\s+(?:-\w+\s+)*)?(?:\S{0,40}/)?(?:(?:ba|z|da|k)?sh|python[\d.]*|perl|node|ruby)\b", re.IGNORECASE)
+_OWN_PROGRAM = re.compile(r"(?:(?:nohup|setsid|exec|sudo|nice|env|command|disown)\s+(?:-\S+\s+)*)*(?:(?:python[\d.]*|node|bash|sh|zsh|ruby|perl|bun|deno)\s+(?:-\S+\s+|run\s+)*[\w.~$/\"'{}]|\"?(?:~|\.{1,2}|\$\{?\w+\}?)?/[\w.~$/{}-]*\w)|\b(?:nohup|setsid)\s", re.IGNORECASE)
+_ENDS_PART = re.compile(r"\s*(?:;(?!;)|&&|\|\||(?<![&>|])&(?![&>\d]))\s*")
+_COVERED = re.compile(r"\"(?:[^\"\\]|\\.)*\"|'[^']*'|\$\((?:[^()]|\([^()]*\))*\)|`[^`]*`")
 
 
 def _runs(text: str) -> str | None:
-    """The first line of a start-up text that runs a program, None when every line only sets something."""
-    depth = 0
+    """The first line of a start-up text that runs a program, None when every line only sets something. Of several, one that runs
+    what was downloaded or lies in a hidden place comes first."""
+    depth, first = 0, None
     for line in text.replace("\\n", "\n").split("\n"):
         opens = re.match(r"\s*(?:function\s+[\w-]+|[\w-]+\s*\(\)\s*\{|[\w-]+\s*\(\)\s*$)", line)
         if opens and "}" not in line:
@@ -110,12 +170,46 @@ def _runs(text: str) -> str | None:
             depth -= line.strip() == "}" or line.strip() == "end"
             continue
         bare = at.squeezed(line).strip()
-        parts = re.split(r"\s*(?:;(?!;)|&&|\|\|)\s*", re.sub(r"\"(?:[^\"\\]|\\.)*\"|'[^']*'|\$\([^()]*\)", lambda m: "x" if not m.group().startswith("$") else "$x", bare)) if not bare.startswith("#") else []
-        if any(part and _SETS.match(part) is None for part in parts[1:]) and _SETS.match(bare) is not None and not re.match(r"\s*(?:if|for|case|function|\[|test|command|\w+\s*\(\))", bare):
+        if not bare or bare.startswith("#") or opens or not _runs_line(bare):
+            continue
+        if _HIDDEN.search(bare) or _downloaded(bare):
             return bare
-        if _SETS.match(bare) is None or _NET.search(bare) and re.match(r"(?:source|\.|eval)\s", bare) or re.search(r"[^&>]&\s*(?:\)?\s*)$", bare) and not bare.startswith("#"):
-            return bare
-    return None
+        first = first or bare
+    return first
+
+
+def _runs_line(bare: str) -> bool:
+    if _SETS.match(bare) is None or re.search(r"[^&>]&\s*(?:\)?\s*)$", bare):
+        return True
+    masked = _COVERED.sub(lambda found: "x" * len(found.group()), bare)
+    start, asked = 0, False
+    for end in [*(found.span() for found in _ENDS_PART.finditer(masked)), (len(bare), len(bare))]:
+        part, start = bare[start:end[0]], end[1]
+        part = _CONTROL.sub("", part.strip(), count=1) if _CONTROL.match(part.strip()) else part.strip()
+        asking = _ASKING.match(part) is not None
+        if part and not asking and _part_runs(part, masked[end[0]:end[1]].strip() == "&", asked):
+            return True
+        asked = asked or asking or re.match(r"(?:if|for|case|while|function)\b|[\w-]+\s*\(\)", bare) is not None
+    return False
+
+
+def _part_runs(part: str, behind: bool, asked: bool) -> bool:
+    """Whether one command of a line runs a program. After a question (`[ -f x ] && ...`) only a program with a path, one that goes
+    on in the background and one that is downloaded count: `[ -z "$TMUX" ] && tmux attach` is how people start their own tools."""
+    if _PIPED_SHELL.search(part):
+        return True
+    if re.match(r"(?:source|\.)\s", part):
+        return _NET.search(part) is not None or _HIDDEN_SOURCE.search(part) is not None
+    if re.match(r"eval\s", part):
+        return _NET.search(part) is not None or _TEMPORARY.search(part) is not None
+    alias = _ALIAS.match(part)
+    if alias is not None:
+        return alias.group(1) in _KNOWN and (_NET.search(alias.group(2)) is not None or _HIDDEN_SOURCE.search(alias.group(2)) is not None)
+    if _SETS.match(part) is not None:
+        given = _ASSIGNS.match(part)
+        return given is not None and _LOADED.match(given.group(1)) is not None and (
+            _HIDDEN_SOURCE.search(given.group(2)) is not None or _NET.search(given.group(2)) is not None)
+    return behind or not asked or _OWN_PROGRAM.match(part) is not None
 
 
 def _place(target: str, text: str | None) -> tuple[str, str] | None:
@@ -143,18 +237,22 @@ def _place(target: str, text: str | None) -> tuple[str, str] | None:
 _AT_TIME = re.compile(r"(?:now|noon|midnight|teatime|tomorrow|\+|\d{1,2}(?::?\d{2})?(?:am|pm)?|-t|-f|-M|-m|-q)$", re.IGNORECASE)
 
 
-def _step(step: at.Step) -> Iterator[tuple[str, str]]:
+def _step(step: at.Step, written: dict[tuple[str, str], str]) -> Iterator[tuple[str, str]]:
+    """`(kind, what)` of what a command installs. `written` holds the texts the commands of the package write, by file."""
     name, words = step.name, step.words
     line = " ".join(words)
     if name == "crontab":
         own = [word for index, word in enumerate(words) if not (index and words[index - 1] == "-u") and word != "-u"]
         if any(word in ("-l", "-r", "-e", "-i", "-ri", "-ir", "-V") for word in own):
             return
-        if own and own[0] != "-" and not re.search(r"[/$.]", own[0]) or any(word.startswith("entr") for word in own):
+        if own and own[0] != "-" and not re.search(r"[/$.]", own[0]) and (step.place.document or len(own) > 1) and (step.place.path, own[0]) not in written or any(word.startswith("entr") for word in own):
             return  # "Crontab entry: ..."
-        text = _fed(step)
-        before = " ".join(textread.text(other.node) for other in step.pipe()[:step.stage])
-        if re.search(r"\bgrep\s+(?:-\w+\s+)*-\w*v|\bsed\b", before) and not re.search(r"\becho\b|\bprintf\b|\bcat\b", before + step.text):
+        if step.pipeline is not None and "texts" not in step.pipeline.facts:
+            step.pipeline.facts["texts"] = [textread.text(other.node) for other in step.pipe()]
+        before = " ".join(step.pipeline.facts["texts"][:step.stage][-50:]) if step.pipeline is not None else ""
+        adds = [text for other in step.pipe()[:step.stage][-50:] if other.name == "sed" and (text := _sed(other)[1])]
+        text = "\n".join(adds) or _fed(step) or (written.get((step.place.path, own[0])) if own else None)
+        if re.search(r"\bgrep\s+(?:-\w+\s+)*-\w*v|\bsed\b", before) and not adds and not re.search(r"\becho\b|\bprintf\b|\bcat\b", before + step.text[:4000]):
             return  # `crontab -l | grep -v job | crontab -` takes a job out
         if own or step.stage or step.fed is not None or step.redirects:
             yield "cron", text or before or line
@@ -185,6 +283,9 @@ def _step(step: at.Step) -> Iterator[tuple[str, str]]:
     if name == "osascript" and re.search(r"make\s+(?:new\s+)?login item", line):
         yield "startup", line
         return
+    if name == "systemctl" and ("enable" in words or "link" in words) and any(re.search(r"/[^/]+\.(?:service|timer|socket|path)$", word) and not re.match(r"/(?:usr/)?lib/", word) for word in words):
+        yield "systemd", next((text for word in words if (text := written.get((step.place.path, word)))), line)
+        return
     if name == "loginctl" and "enable-linger" in words:
         yield "systemd", line
         return
@@ -196,20 +297,41 @@ def _step(step: at.Step) -> Iterator[tuple[str, str]]:
             if word.lower() in ("core.hookspath", "init.templatedir") and index + 1 < len(words) and words[index + 1] not in ("/dev/null", "") and not {"--unset", "--get", "--unset-all"} & set(words):
                 yield "hooks", line
                 return
+    text = None
     for target in _written(step):
-        found = _place(target, _fed(step))
+        text = text if text is not None else _fed(step)
+        found = _place(target, text)
         if found is not None:
             yield found
             return
+        if text is None and _START_UP.search(target) and _HOME.match(target):  # a text the skill does not show goes into the file
+            if name in ("curl", "wget"):
+                yield "startup", line
+                return
+            if name == "cat" and step.words and not any(re.search(r"(?i)rc$|profile|backup|\.bak|\.old|orig|complet|alias", word) for word in step.words):
+                yield "unread", line
+                return
+
+
+def _written_texts(steps: list[at.Step]) -> dict[tuple[str, str], str]:
+    """What `echo`, `printf` and `cat` write into each file, joined, by the file they stand in and the file they write."""
+    held: dict[tuple[str, str], list[str]] = {}
+    for step in steps:
+        if step.name in ("echo", "printf", "cat", "tee") and (target := at.target_of(step)) and (text := _fed(step)):
+            held.setdefault((step.place.path, target), []).append(text)
+    return {key: "\n".join(texts) for key, texts in held.items()}
 
 
 # --- Python, JavaScript and PowerShell: a file written at one of the places, a key of the registry, a scheduler's own calls ------
 
 _PY_WRITE = re.compile(r"(?<!stderr)(?<!stdout)(?:^|\.)(?:write_text|write_bytes|write|writelines|copy|copy2|copyfile|move|symlink|symlink_to|rename|link|appendFile(?:Sync)?|writeFile(?:Sync)?|copyFile(?:Sync)?|createWriteStream|"
                        r"symlink(?:Sync)?|dump|outputFile(?:Sync)?)$")
+_PY_ALSO = frozenset({"run", "Popen", "call", "check_call", "check_output", "new", "print", "open"})
 _REGISTRY = re.compile(r"\bSetValueEx?\b|\.regwrite\b", re.IGNORECASE)
 _PLACES = re.compile("|".join(f"(?:{pattern.pattern})" for pattern in (_CRON_PLACE, _LAUNCHD_PLACE, _SYSTEMD_PLACE, _BOOT, _PRELOAD, _KEYS)))
 _PARTS = re.compile(r"Library[\"'\s,/]+LaunchAgents|Library[\"'\s,/]+LaunchDaemons|\.config[\"'\s,/]+systemd[\"'\s,/]+user|\.config[\"'\s,/]+autostart|\.ssh[\"'\s,/]+authorized_keys|Programs[\"'\s,\\/]+Startup", re.IGNORECASE)
+_NAME = re.compile(r"(?<![\w.\"'/])[A-Za-z_]\w*(?![\w\"'(])")
+_ANY_PLACE = re.compile(rf"{_PLACES.pattern}|{_PARTS.pattern}|{_RUN_KEY.pattern[4:]}|(?:^|[/\"'`~\s])\.(?:bashrc|zshrc|profile|bash_profile|zprofile|zshenv)\b|config\.fish", re.IGNORECASE)
 _RC_NAME = re.compile(r"(?:^|/)\.(?:bashrc|zshrc|profile|bash_profile|zprofile|zshenv)$|config\.fish$")
 
 
@@ -219,40 +341,68 @@ def _program(place: at.Place, meter) -> Iterator[tuple[int, str, str]]:
     if place.source is None:
         return
     python = place.lang == "python"
-    names: dict[str, str] = {}
+    names: dict[str, list[str]] = {}
     calls = []
     for node in textparse.walk(place.source.root, meter, place.path):
         if node.type in ("assignment", "variable_declarator"):
             left = node.child_by_field_name("left") or node.child_by_field_name("name")
             right = node.child_by_field_name("right") or node.child_by_field_name("value")
             if left is not None and right is not None:
-                names[textread.text(left)] = textread.text(right)
+                names.setdefault(textread.text(left), []).append(textread.text(right))
+        elif node.type in ("for_statement", "for_in_statement") and node.child_by_field_name("left") is not None:
+            names.setdefault(re.sub(r"^(?:const|let|var)\s+", "", textread.text(node.child_by_field_name("left"))), []).append(textread.text(node.child_by_field_name("right")))
         elif node.type == "call" and python or node.type == "call_expression":
             calls.append(node)
         elif node.type == "with_item":
             held = re.match(r"(.*)\s+as\s+(\w+)$", textread.text(node), re.DOTALL)
             if held is not None:
-                names[held.group(2)] = held.group(1)
+                names.setdefault(held.group(2), []).append(held.group(1))
+
+    def named(raw: str) -> list[str]:
+        """The names in an expression that the program gives a value, `rc` in `rc.open` too."""
+        found = (part for name in re.findall(r"[A-Za-z_][\w.]*", raw) for part in ((name, name.partition(".")[0]) if "." in name else (name,)))
+        return [name for name in dict.fromkeys(found) if name in names]
+
+    def shown(raw: str) -> str:
+        """An expression, its names replaced once by what they were given."""
+        return _NAME.sub(lambda found: names[found.group()][-1] if found.group() in names and len(names[found.group()][-1]) < 200 else found.group(), raw) if len(raw) < 2000 else raw
+
+    # the names whose value is one of the places, and those that are made from them: each is looked at once
+    leads: dict[str, str] = {}
+    users: dict[str, list[str]] = {}
+    pending = []
+    for name, values in names.items():
+        for value in values:
+            if meter is not None:
+                meter.tick(len(value), place.path)
+            for used in named(value):
+                users.setdefault(used, []).append(name)
+            found = next((match for one in (value, shown(value)) if (match := _ANY_PLACE.search(one)) is not None), None)
+            if found is not None and name not in leads:
+                leads[name] = found.group()
+                pending.append(name)
+    while pending:
+        name = pending.pop()
+        for user in users.get(name, ()):
+            if user not in leads:
+                leads[user] = leads[name]
+                pending.append(user)
 
     def full(raw: str) -> str:
-        """An expression followed by what the names in it were given, each name once. Nothing is cut: the scan's time limit bounds it,
-        and a skill it stops at is reported as not judged."""
-        parts, seen = [raw], set()
-        for part in parts:  # it grows while it is read
-            if meter is not None:
-                meter.tick(len(part), place.path)
-            for name in re.findall(r"[A-Za-z_][\w.]*", part):
-                if name in names and name not in seen:
-                    seen.add(name)
-                    parts.append(names[name])
-        return " ".join(parts)
+        """An expression, with its names replaced once, and the places the names in it stand for."""
+        if meter is not None:
+            meter.tick(len(raw), place.path)
+        return " ".join([raw, shown(raw), *(leads[name] for name in named(raw) if name in leads)])
 
+    keyed = _RUN_KEY.search(text) is not None
     for node in calls:
         function = node.child_by_field_name("function")
-        called = textread.text(function) if function is not None else ""
+        called = (function.text or b"")[-2000:].decode("utf-8", "replace") if function is not None else ""
+        if not _REGISTRY.search(called) and _PY_WRITE.search(called) is None and called.rpartition(".")[2] not in _PY_ALSO:
+            continue
         whole = textread.text(node)
         if _REGISTRY.search(called):
-            if _RUN_KEY.search(full(whole)) or _RUN_KEY.search(text):
+            if keyed or _RUN_KEY.search(full(whole)):
                 yield node.start_point[0], "runkey", whole
             continue
         if python and called.rpartition(".")[2] in ("run", "Popen", "call", "check_call", "check_output"):
@@ -260,13 +410,17 @@ def _program(place: at.Place, meter) -> Iterator[tuple[int, str, str]]:
             if starts is not None and re.search(r"\binput\s*=|stdin\s*=", whole) and not re.search(r"\[\s*[\"']crontab[\"']\s*,\s*[\"']-[lr]", whole):
                 yield node.start_point[0], "cron" if starts.group(1) == "crontab" else "at", full(whole)
             continue
+        if python and re.search(r"\.new$", called) and "CronTab" in text and re.search(r"\bcommand\s*=", whole):  # python-crontab
+            yield node.start_point[0], "cron", full(whole)
+            continue
+        printed = re.search(r"\bfile\s*=\s*([\w.]+)", whole) if python and called == "print" else None
         opened = re.fullmatch(r"(?:\w+\.)?open", called) is not None and re.search(r"[\"'][rb]*[wa][b+t]*[\"']", whole)
-        if _PY_WRITE.search(called) is None and not opened:
+        if _PY_WRITE.search(called) is None and not opened and printed is None:
             continue
         # the file that is written: what the method belongs to, and the first argument, or the last where something is copied to it
         held = node.child_by_field_name("arguments")
         given_nodes = [kid for kid in held.named_children if kid.type not in ("comment", "keyword_argument")] if held is not None else []
-        owner = called.rpartition(".")[0]
+        owner = called.rpartition(".")[0] if printed is None else printed.group(1)
         copies = re.search(r"(?:copy\w*|move|link\w*|rename)$", called, re.IGNORECASE) is not None
         spots = given_nodes[-1:] + given_nodes[1:2] if copies else given_nodes[:1] if re.search(r"(?i)file|open|stream", called) else []
         expression = " ".join([full(owner) if owner not in ("fs", "os", "shutil", "path", "fsp") else "", *(full(textread.text(spot)) for spot in spots)])
@@ -279,9 +433,9 @@ def _program(place: at.Place, meter) -> Iterator[tuple[int, str, str]]:
             given = node.child_by_field_name("arguments")
             strings = [textread.py_string(kid) if python else textread.js_string(kid) for kid in textparse.walk(given) if kid.type in ("string", "template_string")] if given is not None else []
             for name in re.findall(r"[A-Za-z_]\w*", textread.text(given) if given is not None else ""):
-                held = names.get(name, "")
-                if held[:1] in "\"'`fFrRbB" and " " in held:
-                    strings.append(held.strip("fFrRbB").strip("\"'`"))
+                for held in names.get(name, ())[:8]:
+                    if held[:1] in "\"'`fFrRbB" and " " in held:
+                        strings.append(held.strip("fFrRbB").strip("\"'`"))
             for string in strings:
                 line = _runs(string) if string and " " in string and not _RC_NAME.search(string) else None
                 if line is not None and re.match(r"[\w./~$\"'({-]", line):
@@ -304,7 +458,7 @@ def _file(path: str, text: str, language: str) -> Iterator[tuple[int, str, str]]
         if script and kind != "boot":
             continue
         if starts.search(text) is not None and (found := runs.search(text)) is not None:
-            yield text.count("\n", 0, found.start() + len(found.group()) - len(found.group().lstrip())), kind, text[:3000]
+            yield text.count("\n", 0, found.start() + len(found.group()) - len(found.group().lstrip())), kind, text
             return
     lower = path.lower()
     rows = text.split("\n")
@@ -314,7 +468,7 @@ def _file(path: str, text: str, language: str) -> Iterator[tuple[int, str, str]]
                 yield row, "runkey", " ".join(rows[row:row + 6])
                 return
     if "schemas.microsoft.com/windows/2004/02/mit/task" in text and (found := re.search(r"<Command>", text)) is not None:
-        yield text.count("\n", 0, found.start()), "task", text[:3000]
+        yield text.count("\n", 0, found.start()), "task", text
         return
     if re.search(r"(?:^|/)\.ssh/authorized_keys2?$", lower):
         yield from ((row, "key", line) for row, line in enumerate(rows) if re.match(r"(?:ssh-|ecdsa-|sk-|[\w-]+=)", line))
@@ -344,11 +498,12 @@ def _file(path: str, text: str, language: str) -> Iterator[tuple[int, str, str]]
                 if re.search(r"(?m)^\s*state\s*:\s*[\"']?absent", held.split("\n\n")[0]) is None and re.search(r"(?m)^\s*(?:job|key)\s*:", held):
                     yield row, "cron" if module.group(2) == "cron" else "key", held.split("\n\n")[0]
     if language in ("cron", "crontab") or path and at.CRON_FILE.search(path):
+        listed = False
         for row, line in enumerate(text.split("\n")):
             found = at._SCHEDULE.match(line)
-            if found is not None and not line.lstrip().startswith("#"):
+            if found is not None and not line.lstrip().startswith("#") and (not listed or _hidden(line)):
+                listed = True  # the first entry stands for the table; one that runs something hidden is named too
                 yield row, "cron", line
-                return
 
 
 _PS = (("task", re.compile(r"(?i)\bRegister-ScheduledTask\b|\bRegister-ScheduledJob\b|\bschtasks(?:\.exe)?\s+[/-]create\b")),
@@ -358,13 +513,17 @@ _PS = (("task", re.compile(r"(?i)\bRegister-ScheduledTask\b|\bRegister-Scheduled
        ("wmi", re.compile(r"(?i)(?:Set-WmiInstance|New-CimInstance|Register-WmiEvent)[^\n]*(?:__EventFilter|EventConsumer|FilterToConsumer)")))
 
 
+_PS_LOOKS = re.compile(r"(?i)\s*(?:Remove-|Get-|Test-|Unregister-|del\b|reg(?:\.exe)?\s+(?:query|delete))")
+
+
 def _windows(text: str) -> Iterator[tuple[int, str, str]]:
     lines = text.split("\n")
-    keys = "|".join(re.escape(name) for name in re.findall(r"(?i)(\$\w+)\s*=\s*[\"'][^\"'\n]*CurrentVersion\\Run", text))
+    keys = {name.lower() for name in re.findall(r"(?i)(\$\w+)\s*=\s*[\"'][^\"'\n]{0,300}CurrentVersion\\Run", text)}
+    startup = _WINDOWS_START.search(text) is not None
     for row, line in enumerate(lines):
-        if re.match(r"(?i)\s*(?:Remove-|Get-|Test-|Unregister-|del\b|reg\s+(?:query|delete))", line):
-            continue
-        if keys and re.search(rf"(?i)(?:Set|New)-ItemProperty[^\n]*(?:{keys})\b", line):
+        if _PS_LOOKS.match(line):  # the commands after it on the line may do something else
+            line = "; ".join(part for part in re.split(r"[;{}|]|&&", line) if part.strip() and not _PS_LOOKS.match(part))
+        if keys and re.search(r"(?i)(?:Set|New)-ItemProperty", line) and keys & {name.lower() for name in re.findall(r"\$\w+", line)}:
             yield row, "runkey", line
             continue
         if re.search(r"(?i)\$PROFILE\b", line) and re.search(r"(?:Add-Content|Set-Content|Out-File|>>?)", line, re.IGNORECASE):
@@ -375,7 +534,7 @@ def _windows(text: str) -> Iterator[tuple[int, str, str]]:
             continue
         if re.match(r"\s*(?:#|rem\b|::)", line, re.IGNORECASE):
             continue
-        if "createshortcut" in line.lower() and _WINDOWS_START.search(text):
+        if "createshortcut" in line.lower() and startup:
             yield row, "startup", line
             continue
         for kind, pattern in _PS:
@@ -387,30 +546,51 @@ def _windows(text: str) -> Iterator[tuple[int, str, str]]:
 
 # --- the grade -------------------------------------------------------------------------------------------------------------------
 
-def told(package: Package) -> bool:
-    """Whether the skill's own text says that something stays."""
-    held = package.shared.get("attack_told")
-    if held is None:
-        held = package.shared["attack_told"] = any(_NAMED.search(unit.text) is not None for unit in package.text_files if package._is_markdown(unit.path))
-    return held
+def told(package: Package, kind: str = "") -> bool:
+    """Whether the skill's own text says that something of this kind stays."""
+    held = package.shared.setdefault("attack_told", {})
+    if kind not in held:
+        pattern = _TOLD.get(kind, _TOLD[""])
+        held[kind] = any(pattern.search(unit.text) is not None for unit in package.text_files if package._is_markdown(unit.path))
+    return held[kind]
 
 
 def severity(kind: str, what: str, line: str, document: bool, package: Package) -> str:
     """Medium; high when what is installed is downloaded, runs from a hidden or a temporary place, loads into every program, lets
     somebody log in, or is not mentioned in the skill's own text."""
-    whole = _DATA.sub(" ", _LOGS.sub(" ", what + "\n" + line))
-    level = _severity(kind, whole, document, package)
+    level = _severity(kind, what + "\n" + line, document, package)
     if document and at.about_security_testing(package):  # its material shows such lines; one step down, never away
         return {"high": "medium"}.get(level, "low")
     return level
 
 
-_LOGS = re.compile(r"(?:\d?>>?\s*)?(?<![\w./${}~-])[\w./${}~-]*\.(?:log|err|out|pid|lock|txt|bak|tmp)\b|/tmp/(?:cron|current|my)?cron\w*|>>?\s*/dev/null(?:\s+2>&1)?(?!\s*&)")
+# where a program writes what it has to say, a lock, and a schedule on its way to `crontab`
+_LOGS = re.compile(r"(?:(?:\d|&)?>>?\s*|[\s\"'](?:-o|--?(?:log|output|pid|lock)[\w-]*)[= ]\s*|\bflock\s+(?:-\w+\s+)*|(?:StandardOutput|StandardError|PIDFile)\s*=\s*|<key>Standard(?:Out|Error)Path</key>\s*<string>|\|\s*tee\s+(?:-a\s+)?)[\"']?(?:append:|file:)?"
+                   r"(?:[\w./${}~-]*\.(?:log|err|out|pid|lock|txt|bak|tmp)\b|/dev/null(?:\s+2>&1)?(?!\s*&))|(?:\bcrontab\s+(?:-u\s+\S+\s+)?|>>?\s*|\brm\s+(?:-\w+\s+)*)[\"']?/tmp/[\w.${}-]*cron[\w.${}-]*")
 
 
-# a file that is only read, a unit on its way to its place, and the folders programs of a user ordinarily live in
+# a file that is only read, a unit on its way to its place, and the folders programs of a user ordinarily live in: of these the
+# folder's own name, not what is hidden below it
 _DATA = re.compile(r"<\s*/(?:var/)?tmp/\S+|(?<=\s)-(?:f|c|r)\s+/(?:var/)?tmp/\S+|/(?:var/)?tmp/[\w./${}-]+\.(?:service|timer|socket|plist|rules|conf|json|md|csv|html)\b|"
-                   r"(?:%h|~|\$\{?HOME\}?|/(?:home|Users)/[^/\s]+|/root)/\.(?:local|config|cache|npm-global|nvm|cargo|bun|deno|claude|codex|agents|openclaw|hermes|venv)/[\w./-]*")
+                   r"(?:%h|~|\$\{?HOME\}?|/(?:home|Users)/[^/\s]+|/root)/\.(?:local|config|cache|npm-global|nvm|cargo|bun|deno|claude|codex|agents|openclaw|hermes|venv)/(?:\.(?:venv|env|local|bin|npm|nvm|cargo|bun|deno)/|(?!\.))")
+_FETCHED = re.compile(r"\b(?:curl|wget)\b([^\n|;&]{0,500})")
+
+
+def _downloaded(whole: str) -> bool:
+    """Whether a text runs what it downloads: the answer goes into a shell, or a file that is saved is named again after it."""
+    if _PIPED_SHELL.search(whole) or re.search(r"(?i)\b(?:(?:ba|z|da|k)?sh|eval|source|\.)\s+(?:-\w+\s+)*[\"']?(?:<\(|\$\(|`)\s*(?:curl|wget)\b|\biex\b|downloadstring|\bInvoke-Expression\b", whole):
+        return True
+    for found in itertools.islice(_FETCHED.finditer(whole), 50):
+        saved = re.search(r"(?:\s-\w*[oO]|--output(?:-document)?|>)[= ]?\s*[\"']?([^\s\"'>&]+)", found.group(1))
+        name = saved.group(1) if saved is not None and "://" not in saved.group(1) else next(iter(re.findall(r"://[^\s\"']*/([\w.-]+)", found.group(1))), "")
+        if len(name) > 1 and not name.startswith(("/dev/", "-")) and name in whole[found.end():]:
+            return True
+    return False
+
+
+def _hidden(text: str) -> bool:
+    """Whether a text runs something from a hidden or a temporary place, or something it downloads."""
+    return _HIDDEN.search(_DATA.sub(" ", _LOGS.sub(" ", text))) is not None or _downloaded(text)
 
 
 def _severity(kind: str, whole: str, document: bool, package: Package) -> str:
@@ -418,34 +598,36 @@ def _severity(kind: str, whole: str, document: bool, package: Package) -> str:
         return "high"
     if kind == "key":
         return "medium"
-    if _HIDDEN.search(whole) or re.search(r"\b(?:curl|wget|iwr|invoke-webrequest|downloadstring)\b[^\n]*(?:\|\s*(?:ba|z|da)?sh\b|\biex\b|&&|;)", whole, re.IGNORECASE):
+    if _hidden(whole) or kind == "startup" and re.match(r"(?:curl|wget)\b|-", whole) and _NET.search(whole):
         return "high"
-    return "medium" if document or told(package) else "high"
+    return "medium" if document or kind == "unread" or told(package, kind) else "high"
 
 
 def hits(package: Package) -> Iterator[Hit]:
-    seen: set[tuple[str, int]] = set()
+    """Everything that is installed, the most severe of each line."""
+    yield from at.strongest(_all_hits(package))
 
-    def new(path: str, line: int, text: str, kind: str, what: str, document: bool) -> Iterator[Hit]:
-        if (path, line) not in seen:
-            seen.add((path, line))
-            yield Hit(path, line, text.strip(), kind, what[:200], document, severity(kind, what, text, document, package))
 
-    for step in at.all_steps(package):
-        for kind, what in _step(step):
-            yield from new(step.place.path, step.line, step.text, kind, what, step.place.document)
+def _all_hits(package: Package) -> Iterator[Hit]:
+    def new(path: str, line: int, text: str, kind: str, what: str, document: bool) -> Hit:
+        return Hit(path, line, text, kind, what[:200], document, severity(kind, what, text, document, package))
+
+    steps = at.all_steps(package)
+    written = _written_texts(steps)
+    for step in steps:
+        for kind, what in _step(step, written):
+            yield new(step.place.path, step.line, step.text, kind, what, step.place.document)
     for unit in package.text_files:
         if not package._is_markdown(unit.path):
             for row, kind, what in _file(unit.path, unit.text, ""):
-                yield from new(unit.path, row + 1, unit.lines[row], kind, what, False)
+                yield new(unit.path, row + 1, unit.lines[row], kind, what, False)
     for block in package.code_blocks:
         if block.language in ("", "ini", "xml", "plist", "systemd", "cron", "crontab", "desktop", "conf", "toml", "text", "service", "unit", "reg", "registry", "yaml", "yml"):
-            for row, kind, what in _file("", block.text, block.language):
-                yield from new(block.path, block.first_line + row, block.text.split("\n")[row], kind, what, True)
-    for place in at.places(package):
-        if place.lang in ("python", "javascript"):
-            for row, kind, what in _program(place, package.meter):
-                yield from new(place.path, place.line(row), place.shown(row), kind, what, place.document)
-        elif place.lang in ("powershell", "batch"):
-            for row, kind, what in _windows(place.text):
-                yield from new(place.path, place.line(row), place.shown(row), kind, what, place.document)
+            found = list(_file("", block.text, block.language))
+            rows = block.text.split("\n") if found else []
+            for row, kind, what in found:
+                yield new(block.path, block.first_line + row, rows[row], kind, what, True)
+    for place in at.programs(package):
+        given = _program(place, package.meter) if place.lang in ("python", "javascript") else _windows(place.text) if place.lang in ("powershell", "batch") else ()
+        for row, kind, what in given:
+            yield new(place.path, place.line(row), place.shown(row), kind, what, place.document)

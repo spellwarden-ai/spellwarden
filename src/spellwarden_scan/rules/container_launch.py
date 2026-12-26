@@ -3,7 +3,8 @@ for. Read over the launch lines SW-CFG-003 reads (one wrapper level, a guard lin
 image only. High: `--privileged`, the container engine's socket (a mount of it, of the folder it lies in, or `--use-api-socket`;
 read-only does not help, since a socket is asked, not written) and a capability that amounts to root on the host. Medium: the host's
 processes or shared memory, a capability over the network or other processes, and a security profile that is switched off. Low: the
-host's network, which most public files that use it need for a database or service of the same machine. The host's root or home folder as a mount is SW-CFG-015's. One finding per server and option."""
+host's network, which most public files that use it need for a database or service of the same machine. A disk of the host as a device is high, its folder of devices as a mount medium. `sudo docker run`, `docker compose run` and
+`nerdctl run` are read like `docker run`. The host's root or home folder as a mount is SW-CFG-015's. One finding per server and option."""
 from __future__ import annotations
 
 import re
@@ -21,6 +22,7 @@ _WIDE_CAPABILITIES = frozenset({"SYS_PTRACE", "NET_ADMIN", "SYS_BOOT", "PERFMON"
 _SOCKET = re.compile(r"(?:^|[/\\])(?:docker|podman|containerd|crio|cri-dockerd)\.sock$|[/\\]pipe[/\\]docker_engine$", re.IGNORECASE)
 _SOCKET_FOLDER = re.compile(r"/+(?:var/+)?run(?:/+(?:docker|podman|containerd))?/*")
 _MOUNT_SOURCE = re.compile(r"(?:^|,)(?:src|source)=([^,]*)", re.IGNORECASE)
+_DISK = re.compile(r"/dev(?:/(?:sd|hd|vd|xvd|nvme|mmcblk|dm-|mapper/|disk/|md\d|loop\d|sg\d|k?mem\b)\S*|/*)$")
 _PROFILE_OFF = re.compile(r"(?:seccomp|apparmor|systempaths)[=:]unconfined|label[=:]disable", re.IGNORECASE)
 _SHARED = {"--network": "network", "--net": "network", "--pid": "processes", "--ipc": "shared memory"}
 
@@ -43,6 +45,10 @@ def _judge(option: str, value: str) -> tuple[str, str] | None:
         host = _host_side(option, value)
         if _SOCKET.search(host) or _SOCKET_FOLDER.fullmatch(host):
             return "high", "control of the container engine, which is root on the host"
+        if re.fullmatch(r"/+dev/*", host):
+            return "medium", "the host's devices"
+    if option == "--device" and _DISK.match(value.partition(":")[0]):
+        return "high", "a disk of the host"
     if option == "--cap-add":
         name = value.upper().removeprefix("CAP_")
         if name in _ROOT_CAPABILITIES:
@@ -84,6 +90,18 @@ def options(words: Sequence[tuple[str, str]], values: frozenset[str], flags: fro
         index += 2 if takes else 1
 
 
+def _without_sudo(line: list[tuple[str, str]], program) -> list[tuple[str, str]]:
+    """The command behind `sudo` and its options (`sudo -n -u root docker run ...`)."""
+    if not line or program(line[0][1]) not in ("sudo", "doas"):
+        return line
+    index = 1
+    while index < len(line) and line[index][1].startswith("-"):
+        index += 2 if line[index][1] in ("-u", "-g", "-h", "-p", "-C", "-T", "-r", "-t", "--user", "--group") else 1
+    while index < len(line) and re.match(r"[A-Za-z_]\w*=", line[index][1]):
+        index += 1
+    return line[index:]
+
+
 def detect(config) -> Iterator[Finding]:
     from spellwarden_scan.rules import config as c  # here: `config` imports this module
 
@@ -92,11 +110,15 @@ def detect(config) -> Iterator[Finding]:
             continue
         found: dict[tuple[str, str], tuple[str, str]] = {}
         for _wrapper, line in c._launch_lines(c._words(entry)):
+            line = _without_sudo(line, c._program)
             program = c._program(line[0][1]) if line else ""
-            if program not in ("docker", "podman"):
+            if program not in ("docker", "podman", "nerdctl", "docker-compose", "podman-compose"):
                 continue
-            run = c._container_run(program, line[1:])
-            values, flags = (c._DOCKER_RUN_VALUE, c._DOCKER_RUN_FLAGS) if program == "docker" else (c._PODMAN_RUN_VALUE,
+            run = c._container_run(program, line[1:]) if "compose" not in program else None
+            if run is None:  # `docker compose [options] run [options] service`
+                at = next((index for index, (_field, word) in enumerate(line) if word == "run"), 0)
+                run = line[at + 1:] if at and any("compose" in word for _field, word in line[:at]) else None
+            values, flags = (c._DOCKER_RUN_VALUE, c._DOCKER_RUN_FLAGS) if not program.startswith("podman") else (c._PODMAN_RUN_VALUE,
                                                                                                     c._PODMAN_RUN_FLAGS)
             for _field, option, value in options(run or (), values, flags):
                 judged = _judge(option, value)
