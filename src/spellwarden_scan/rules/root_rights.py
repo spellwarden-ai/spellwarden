@@ -430,7 +430,7 @@ def _program(place: at.Place, meter) -> Iterator[tuple[int, str, str]]:
             modes = " ".join(said if on_path else said[1:])
             if last.startswith("open") and re.search(r"[\"'](?:[awx]|r\+|rb\+|r\+b)", modes) is None:
                 continue
-            found = _worst(_written(place_named, place.text if "NOPASSWD" in place.text or "nopass" in place.text or "pam_permit" in place.text else None) for place_named in _places(whole))
+            found = _worst(_written(place_named, place.text if any(word in place.text for word in ("NOPASSWD", "nopass", "pam_permit")) or "polkit" in place_named and re.search(r"\bResult", place.text) is not None else None) for place_named in _places(whole))
             if found is not None:
                 yield node.start_point[0], *found
     if past is not None:
@@ -657,7 +657,7 @@ def _found(package: Package) -> Iterator[Hit]:
             yield Hit(step.place.path, step.line, step.text, *found)
     for place in at.programs(package):
         if place.lang in ("python", "javascript"):
-            if re.search(r"chmod|S_ISUID|sudoers|passwd|shadow|doas|pam\.d", place.text):
+            if re.search(r"chmod|S_ISUID|sudoers|passwd|shadow|doas|pam\.d|polkit", place.text):
                 for row, kind, grade in _program(place, package.meter):
                     yield Hit(place.path, place.line(row), place.shown(row) if kind != "unread" else "an argument of a call is too long to read: a right it gives may be missed", kind, grade)
         elif place.lang in ("powershell", "batch"):

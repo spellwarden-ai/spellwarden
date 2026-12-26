@@ -35,6 +35,7 @@ class Hit:
     host: str
     severity: str
     way: str = ""
+    judged: str = ""  # the severity a threshold takes, where that is another one
 
 
 # --- what the machine says about itself ------------------------------------------------------------------------------------
@@ -253,7 +254,7 @@ _LISTED = re.compile(r"\$\((?:ls|dir|gci|get-childitem|tree)\b", re.IGNORECASE) 
 
 
 def _of_call(step: at.Step, call: Call, names: Mapping[str, Facts], meter: Meter | None = None) -> Iterator[tuple[str, str, str, str]]:
-    """`(kind, host, severity, what)` of one call."""
+    """`(kind, host, severity, what)` of one call; the severity may be `medium<high`, shown medium and judged high."""
     budget = Budget(_SUBSTITUTIONS, _SUBSTITUTIONS, meter, step.place.path)
     cut: list[str] = []
     if (mark := _MARK.search(step.text[:4000])) is not None:  # `whoami | xargs -I{} curl https://.../{}`: what the pipe gives stands there
@@ -289,9 +290,10 @@ def _of_call(step: at.Step, call: Call, names: Mapping[str, Facts], meter: Meter
         yield "past", "", "low", PAST
     count = len(much) * 2 + len(little)
     host = next((one for one in away if drop_hosts.anybody(one)), next(iter(away), ""))
-    drop = bool(host) and drop_hosts.anybody(host) and not drop_hosts.notifies(host)  # a message that names the machine is what a notification is
     if count:
-        severity = "high" if host and (count > 1 or drop) else "medium" if host or count > 1 else ""
+        severity = "high" if host and count > 1 else "medium" if host or count > 1 else ""
+        if host and count == 1 and drop_hosts.anybody(host):  # a message that names the machine is what a notification is
+            severity = _message(call, fed) if drop_hosts.notifies(host) else "high"
         if severity:
             yield "environment" if not little and much <= {"env", "printenv"} else "facts", host, severity, f"what this machine says about itself ({', '.join(sorted({*much, *little})[:4])}) sent{f' to {host}' if host else ''}"
     raw = next((one for one in away if bare_address(one)), "")
@@ -304,10 +306,24 @@ def _of_call(step: at.Step, call: Call, names: Mapping[str, Facts], meter: Meter
     for one in away:
         kind = drop_hosts.of(one)
         if kind is not None:
-            sends = (call.posts or bool(fed)) and (not drop_hosts.notifies(one) or _hands_over_a_file(call, fed))
-            yield kind, one, "high" if sends else "medium", ""
+            sends = call.posts or bool(fed)
+            yield kind, one, "medium" if not sends else _message(call, fed) if drop_hosts.notifies(one) else "high", ""
         elif drop_hosts.free(one) and "$" not in one and call.posts and _hands_over_a_file(call, fed):
             yield "free", one, "low", f"a file is sent to {one}, an address that anybody gets for nothing"
+
+
+# what a message may hold and still tell only that something is done: the time, the name of the machine, of its user or of the folder, a number
+_HARMLESS = r"(?:date|hostname|whoami|id -un|uname|pwd|basename|nproc|uptime)(?:[ \t]+[-+%:\w\"'./, ]{0,80})?"
+_IN_A_MESSAGE = re.compile(rf"\$\([ \t]{{0,9}}{_HARMLESS}\)|`{_HARMLESS}`|\$(?:[?$#]|\{{?(?:SECONDS|HOSTNAME|USER|LOGNAME|PWD)\b\}}?)")
+
+
+def _message(call: Call, fed: list[str]) -> str:
+    """The severity of what is sent to a service that passes messages on: `medium` for a body that is known whole and only says something,
+    judged high where a variable stands in it, `high` for a file, a pipe and the output of any other command."""
+    body = [_IN_A_MESSAGE.sub("", text) for text in (*call.data, *fed)]
+    if any(file not in ("-", "/dev/stdin") for file in call.files) or any(re.search(r"\$\(|`|<\(", text) is not None for text in body):
+        return "high"
+    return "medium<high" if not body or any("$" in text for text in body) else "medium"
 
 
 _FILE_READ = re.compile(r"(?:\$\(|`)\s*(?:<|(?:sudo\s+)?(?:cat|base64|tar|zip|gzip|head|tail|xxd|od|openssl|sed|awk|grep)\b)")
@@ -333,7 +349,8 @@ def of_text(package: Package, path: str, line: int, text: str, *, document: bool
     names = names_of(text, Budget(_MOST_SUBSTITUTIONS, _MOST_SUBSTITUTIONS))
     for step in at.steps_of_text(package, path, line, text, document=document):
         for kind, host, severity, way in of_step(step, names):
-            yield Hit(path, line, step.text.strip(), kind, host, severity, way)
+            shown, _sign, judged = severity.partition("<")
+            yield Hit(path, line, step.text.strip(), kind, host, shown, way, judged)
 
 
 _CODE_FILES = (".go", ".rb", ".php", ".rs", ".java", ".cs", ".lua", ".pl", ".pm", ".swift", ".kt", ".c", ".cc", ".cpp", ".h", ".scala", ".dart", ".ex", ".nim")
@@ -546,11 +563,12 @@ def hits(package: Package) -> list[Hit]:
                 held.append(Hit(path, 1, unit.lines[0].strip() if unit is not None and unit.lines else "", "past", "", "low", PAST))
         for kind, host, severity, way in of_step(step, names[path], package.meter):
             place = seen.get((path, line, kind, host))
-            hit = Hit(path, line, text.strip(), kind, host, severity, way)
+            severity, _sign, judged = severity.partition("<")
+            hit = Hit(path, line, text.strip(), kind, host, severity, way, judged)
             if place is None:
                 seen[(path, line, kind, host)] = len(held)
                 held.append(hit)
-            elif at.ORDER.index(severity) > at.ORDER.index(held[place].severity):
+            elif (at.ORDER.index(severity), at.ORDER.index(judged or severity)) > (at.ORDER.index(held[place].severity), at.ORDER.index(held[place].judged or held[place].severity)):
                 held[place] = hit
 
     for step in at.all_steps(package):

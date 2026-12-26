@@ -1,7 +1,10 @@
 """2.0.0: what SW-SKL-008, 011, 012, 013, 039 and 048 say about values, stores and sends, each beside the harmless line next to it."""
+import ast
+import pathlib
+
 import pytest
 
-from spellwarden_scan import RuleSet, scan_skill_package
+from spellwarden_scan import RuleSet, rules, scan_skill_package
 
 RULES = RuleSet.baseline()
 HEAD = "---\nname: helper\ndescription: Helps.\nlicense: MIT\nmetadata:\n  version: 1.0.0\n---\n\n# Helper\n\n"
@@ -64,3 +67,23 @@ def test_stray_characters_that_stand_apart_are_low(line, expected):
     ("const run = eval;\nconst $eval = run;\n$eval(code)\n", "medium"), ("const $eval = globalThis['eval'];\n$eval(code)\n", "medium"), ("const t = await page.$eval(sel, (e) => e.textContent)\n", "low")])
 def test_a_longer_name_for_eval_runs_code_where_it_is_given_eval(text, expected):
     assert graded("014", "a.js", text) == expected
+
+
+def test_every_value_of_a_line_is_looked_at():
+    assert graded("011", "run.sh", "A_TOKEN='your-token-here' DB_PASSWORD='Harbor2024'\n") == "medium<critical"
+    assert graded("011", "run.sh", "DB_PWD='your-token-here' API_PWD='Harbor2024'\n") == "medium<critical"
+
+
+def test_no_module_gives_a_name_two_meanings():
+    """A second assignment under a name leaves the first one dead, or gives another function what it was not written for. A name that is made
+    from its own first value is one name."""
+    twice = []
+    for path in sorted(pathlib.Path(rules.__file__).parent.glob("*.py")):
+        seen: set[str] = set()
+        for node in ast.parse(path.read_text(encoding="utf-8")).body:
+            targets = node.targets if isinstance(node, ast.Assign) else [node.target] if isinstance(node, ast.AnnAssign) else []
+            names = [target.id for target in targets if isinstance(target, ast.Name)] + ([node.name] if isinstance(node, (ast.FunctionDef, ast.ClassDef)) else [])
+            used = {name.id for name in ast.walk(node.value) if isinstance(name, ast.Name)} if targets and node.value is not None else set()
+            twice += [(path.name, name) for name in names if name in seen and name not in used]
+            seen.update(names)
+    assert twice == []

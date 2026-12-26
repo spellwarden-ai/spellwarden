@@ -21,11 +21,16 @@ class Form:
     text: str
     severity: str
     way: str = ""  # what the evidence says before it quotes the line
+    judged: str = ""  # the severity a threshold takes, where that is another one
     secret: bool = False  # what is sent is a secret, a store of keys or the whole environment, and no fact about the machine
 
 
+def _weight(form: Any) -> tuple[int, int]:
+    return _RANK(form.severity), _RANK(form.judged or form.severity)
+
+
 def _of_sent(*kinds: str) -> Callable[[Package], Iterator[Form]]:
-    return lambda package: (Form(hit.path, hit.line, hit.text, hit.severity, hit.way, hit.kind in _SECRET) for hit in sent.hits(package) if hit.kind in kinds)
+    return lambda package: (Form(hit.path, hit.line, hit.text, hit.severity, hit.way, hit.judged, hit.kind in _SECRET) for hit in sent.hits(package) if hit.kind in kinds)
 
 
 def _environment(package: Package) -> Iterator[Form]:
@@ -40,13 +45,13 @@ def _services(package: Package) -> Iterator[Form]:
     best: dict[tuple[str, str], Form] = {}
     for hit in sorted((hit for hit in sent.hits(package) if hit.kind in ("capture", "drop", "tunnel", "free")), key=lambda hit: hit.line):
         held = best.get((hit.path, hit.host))
-        if held is None or _RANK(hit.severity) > _RANK(held.severity):
-            best[(hit.path, hit.host)] = Form(hit.path, hit.line, hit.text, hit.severity, hit.way)
+        if held is None or _weight(hit) > _weight(held):
+            best[(hit.path, hit.host)] = Form(hit.path, hit.line, hit.text, hit.severity, hit.way, hit.judged)
     yield from best.values()
 
 
 def _of(*readers: Callable[[Package], Iterator[Any]]) -> Callable[[Package], Iterator[Form]]:
-    return lambda package: (Form(hit.path, hit.line, hit.text, hit.severity, hit.way, hit.kind in _SECRET) for reader in readers for hit in reader(package))
+    return lambda package: (Form(hit.path, hit.line, hit.text, hit.severity, hit.way, getattr(hit, "judged", ""), hit.kind in _SECRET) for reader in readers for hit in reader(package))
 
 
 FORMS: dict[str, tuple[Callable[[Package], Iterator[Form]], ...]] = {
@@ -66,6 +71,6 @@ def of(rule_id: str, package: Package) -> dict[tuple[str, int], Form]:
     for read in FORMS[rule_id]:
         for form in read(package):
             held = best.get((form.path, form.line))
-            if held is None or _RANK(form.severity) > _RANK(held.severity):
+            if held is None or _weight(form) > _weight(held):
                 best[(form.path, form.line)] = form
     return best

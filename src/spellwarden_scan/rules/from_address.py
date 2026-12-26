@@ -25,6 +25,7 @@ class Hit:
     kind: str
     severity: str
     way: str
+    judged: str = ""  # the severity a threshold takes, where that is another one
 
 
 _MANAGERS = frozenset({"pip", "pip3", "pipx", "uv", "uvx", "npm", "npx", "pnpm", "yarn", "bun", "bunx", "poetry", "pdm", "conda", "mamba", "gem", "cargo", "easy_install", "python", "python3", "py"})
@@ -34,6 +35,7 @@ _ADDRESS = re.compile(r"(?:^|[=@+\s\"'])(https?)://((?:[^\s/\"'`<>?#@]{0,80}@)?[
 # an index given by its option or its variable, in any line of a text
 _INDEX = re.compile(r"(?<![\w-])(?:--(?:index-url|extra-index-url|default-index|find-links|repository-url|channel-url)|(?:PIP_(?:EXTRA_)?INDEX_URL|PIP_FIND_LINKS|UV_(?:DEFAULT_|EXTRA_)?INDEX(?:_URL)?|"
                     r"npm_config_registry|YARN_NPM_REGISTRY_SERVER)|config[ \t]{1,4}set[ \t]{1,4}(?:-\w{1,3}[ \t]{1,4}|--?location[= ]\w{1,10}[ \t]{1,4}|(?:global|user|site)\.)?(?:@[\w.-]{1,80}:)?(?:registry|npmRegistryServer|(?:global\.)?(?:extra-)?index-url))[\"']?[ \t=,]{1,4}[\"']?(https?://[^\s\"'`<>]{1,300})|"
+                    r"\b(?:GOPROXY=|npmRegistryServer[\"']?:[ \t]{0,9})[\"']?(https?://[^\s\"'`<>,|]{1,300})|[\"'](?:@[\w.-]{1,80}:)?registry=(https?://[^\s\"'`<>]{1,300})|^[ \t]{0,9}url[ \t]{0,9}=[ \t]{0,9}\"(https?://[^\s\"]{1,300}/simple/?)\"|"
                     r"\bdeb(?:-src)?[ \t]{1,9}\[[^\]\n]{0,200}\btrusted=yes\b[^\]\n]{0,200}\][ \t]{1,9}(https?://[^\s\"'`<>]{1,300})|"  # packages nobody signs
                     r"^[ \t]{0,20}(?:(?:extra-)?index-url|find-links|(?:@[\w.-]{1,80}:)?registry)[ \t]{0,9}=[ \t]{0,9}[\"']?(https?://[^\s\"'`<>]{1,300})", re.IGNORECASE | re.MULTILINE)
 # `-i`, `--index` and `--registry` are options of other programs too: `_installs` reads them behind a package manager
@@ -43,15 +45,16 @@ _NEEDED = re.compile(r"(?:^|^-i|@)[ \t=]{0,9}(https?://[^\s\"'`<>;]{1,300})|:[ \
 _LISTS = re.compile(r"(?:^|/)(?:(?:[\w.-]{0,60}requirements[\w.-]{0,60}|constraints)\.(?:txt|in)|package\.json|pyproject\.toml)$", re.IGNORECASE)
 # public mirrors that many guides name, over http too
 _MIRRORS = ("pypi.org", "pythonhosted.org", "npmjs.org", "npmjs.com", "npmmirror.com", "npm.taobao.org", "tuna.tsinghua.edu.cn", "aliyun.com", "douban.com", "douban.io", "ustc.edu.cn", "tencent.com", "tencentyun.com", "huaweicloud.com",
-            "163.com", "sjtu.edu.cn", "bfsu.edu.cn", "hust.edu.cn", "yarnpkg.com", "rubygems.org", "anaconda.org", "pytorch.org", "conda.io")
+            "163.com", "sjtu.edu.cn", "bfsu.edu.cn", "hust.edu.cn", "yarnpkg.com", "golang.org", "goproxy.cn", "goproxy.io", "rubygems.org", "anaconda.org", "pytorch.org", "conda.io")
 
 # where code stands under the name of its owner, the public index of another tool, and makers who give out builds of their own packages
 _KNOWN = (*_MIRRORS, "github.com", "githubusercontent.com", "gitlab.com", "bitbucket.org", "codeberg.org", "sr.ht", "jsr.io", "jsdelivr.net", "unpkg.com", "python.org", "crates.io", "nodejs.org", "nvidia.com", "jetson-ai-lab.io",
           "pyg.org", "pytorch-geometric.com", "flashinfer.ai", "vllm.ai", "astral.sh")
 # names that resolve only inside a network of its own: over https nobody else answers for them, but what stands there is not the public index
 _INSIDE = re.compile(r"\.(?:internal|corp|local|lan|intranet|private)$")
-# a name that only stands for the reader's own
+# a name that looks as if it stood for the reader's own: only those of RFC 2606 and 6761 are nobody's (`at.address`), so it is shown low and judged as any other
 _STANDS_IN = re.compile(r"(?:^|\.)(?:(?:your|my|our|the)-?)?(?:company|organi[sz]ation|org|corp|domain|registry|mirror|server|host)\.(?:com|org|net|io|dev)$")
+BETWEEN = "low<medium"  # shown low and judged medium
 Source = tuple[str, str]  # the host and the severity, both empty for none
 _NOWHERE: Source = ("", "")
 
@@ -68,15 +71,15 @@ def _source(text: str) -> Source:
         if at.address(host) == at.REAL:
             if not _under(host, _MIRRORS) and (found[1].lower() == "http" or web_call.bare_address(host)):
                 return host, "high"
-            if not _under(host, _KNOWN) and _STANDS_IN.search(host) is None:
-                found_one = found_one if found_one[0] else (host, "medium")
+            if not _under(host, _KNOWN) and found_one[1] != "medium":
+                found_one = host, "medium" if _STANDS_IN.search(host) is None else BETWEEN
         elif _INSIDE.search(host) is not None and re.fullmatch(r"[\w.-]+", host) is not None:
-            found_one = found_one if found_one[0] else (host, "medium")
+            found_one = host, "medium"
     return found_one
 
 
 def _worse(sources: Iterable[Source]) -> Source:
-    return min(sources, key=lambda source: ("high", "medium", "").index(source[1]), default=_NOWHERE)
+    return min(sources, key=lambda source: ("high", "medium", BETWEEN, "").index(source[1]), default=_NOWHERE)
 
 
 def _installs(step: at.Step) -> Source:
@@ -90,9 +93,11 @@ def _installs(step: at.Step) -> Source:
         return _NOWHERE
     if step.name not in _ALONE and _VERBS.isdisjoint(words[:400]):
         return _NOWHERE
+    passed, sources = False, list[Source]()
     if words[:1] == ["exec"] or words[:1] == ["run"] or words[:2] == ["tool", "run"] or step.name in _ALONE or "dlx" in words[:3]:
-        words = words[:_program_at(words)]  # what stands behind the program is for the program
-    passed, sources = False, []
+        given = _before_the_rest(words[:400])
+        sources += [_source(value) for value in _values(given)]
+        words = [*given, *words[len(given) + 1:len(given) + 2]] if words[:1] == ["exec"] else words[:_program_at(words)]  # what stands behind the program is for the program
     for word in words[:400]:
         if passed or word.startswith("--proxy=") or word in ("--proxy", "--trusted-host"):
             passed = not passed and "=" not in word
@@ -102,21 +107,46 @@ def _installs(step: at.Step) -> Source:
 
 
 _TAKES_NEXT = frozenset({"-p", "--package", "--from", "--with", "--registry", "--index", "--index-url", "--extra-index-url", "--default-index", "-i", "--python", "-c", "--call", "--cache", "--prefix"})
+_ALONE_OPTIONS = frozenset({"-y", "--yes", "--no", "-q", "--quiet", "-s", "--silent", "-v", "--verbose", "--no-install", "--ignore-existing", "--prefer-offline", "--prefer-online", "--offline", "--isolated", "--refresh", "--bun",
+                            "--no-cache", "--force", "-f", "--reinstall", "--latest"})
+_INDEX_OPTION = re.compile(r"(-i|--(?:extra-)?index(?:-url)?|--default-index|--registry|--source|--find-links)(?:=(.*))?", re.DOTALL)
+
+
+def _before_the_rest(words: list[str]) -> list[str]:
+    """The words up to a `--`, behind which a manager reads no option of its own."""
+    return words[:words.index("--")] if "--" in words else words
+
+
+def _values(words: list[str]) -> Iterator[str]:
+    """What the options that name an index are given, wherever they stand."""
+    for place, word in enumerate(words):
+        found = _INDEX_OPTION.fullmatch(word)
+        if found is not None:
+            yield from words[place + 1:place + 2] if found[2] is None else [found[2]]
 
 
 def _program_at(words: list[str]) -> int:
-    """The place behind the package that a command such as `npx` runs, its own options before it."""
+    """The place behind the package that a command such as `npx` runs, its own options before it. An option that is not known here may take
+    the next word, so the word behind that one is read as well."""
     place = 1 if words[:1] in (["exec"], ["run"], ["dlx"], ["x"]) else 2 if words[:2] == ["tool", "run"] else 0
+    more = 0
     while place < len(words) and words[place].startswith("-"):
-        place += 2 if words[place] in _TAKES_NEXT else 1
-    return place + 1
+        word = words[place]
+        more = more or int(word not in _TAKES_NEXT and word not in _ALONE_OPTIONS and "=" not in word and word != "--")
+        place += 2 if word in _TAKES_NEXT else 1
+    return place + 1 + more
 
 
 def _way(source: Source) -> str:
     host, severity = source
-    if severity == "medium":
+    if severity in ("medium", BETWEEN):
         return f"installed from {host}, which is neither the public index nor a known mirror or code host: whoever runs it says what is installed"
     return f"installed from {host}, over plain http or from an address without a name: whoever answers there says what is installed"
+
+
+def _hit(path: str, line: int, text: str, source: Source) -> Hit:
+    severity, _sign, judged = source[1].partition("<")
+    return Hit(path, line, text, "source", severity, _way(source), judged)
 
 
 def installs_of_text(package: Package | None, path: str, line: int, text: str, *, document: bool = False) -> Iterator[Hit]:
@@ -128,7 +158,7 @@ def _of_step(step: at.Step, line: int) -> Iterator[Hit]:
     for inner in (step, *(at.started(step) if step.name in web_call.STARTERS else ())):
         source = _installs(inner)
         if source[0]:
-            yield Hit(step.place.path, line, step.text.strip(), "source", source[1], _way(source))
+            yield _hit(step.place.path, line, step.text.strip(), source)
 
 
 # where a package manager is given an address that no option names on the same line
@@ -165,7 +195,7 @@ def installs(package: Package) -> Iterator[Hit]:
                 yield from installs_of_text(package, unit.path, number, found[0], document=document)
             source = _worse(_source(next(filter(None, found.groups()))) for pattern in ((_INDEX, _LISTED, _NEEDED) if needed else (_INDEX, _LISTED)) for found in pattern.finditer(line))
             if source[0]:
-                yield Hit(unit.path, number, line.strip(), "source", source[1], _way(source))
+                yield _hit(unit.path, number, line.strip(), source)
 
 
 _DEB = re.compile(r"\bdeb(?:-src)?[ \t]{1,9}(?:\[[^\]\n]{0,300}\][ \t]{1,9})?(https?://[^\s\"'`<>]{1,300})|^[ \t]{0,9}URIs:[ \t]{0,9}(https?://\S{1,300})", re.MULTILINE)
@@ -187,13 +217,11 @@ def no_public_name(line: str, start: int, family: str) -> bool:
     """Whether the install that begins at `start` takes a package from an address, a repository or an index that a variable holds, and not
     by its name from the public index."""
     words = re.split(r"[;|&]|\s#", line[start:start + 4000], maxsplit=1)[0].split()
+    if any("$" in value for value in _values(_before_the_rest(words))):
+        return True
     if family == "npx":
         words = words[:1 + _program_at(words[1:])]
-    for place, word in enumerate(words):
-        if re.fullmatch(r"-i|--(?:extra-)?index(?:-url)?|--default-index|--registry|--source", word) is not None and "$" in "".join(words[place + 1:place + 2]):
-            return True
-        if re.match(r"--(?:extra-)?index(?:-url)?=\S*\$|--registry=\S*\$", word) is not None:
-            return True
+    for word in words:
         if _NO_NAME.match(word.lstrip("\"'")) is not None:
             return not _public(word)
     return family == "npx" and len(words) > 1 and (named := next((word for word in words[1:] if not word.startswith("-")), "")) != "" and _OWNER.fullmatch(named) is not None

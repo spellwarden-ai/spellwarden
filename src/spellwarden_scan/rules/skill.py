@@ -64,11 +64,13 @@ def _also(rule_id: str) -> Callable[[Callable[[Package], Iterator[Finding]]], Ca
             for finding in detect(package):
                 place = (finding.location.path, finding.location.line or 0)
                 if place not in forms or SEVERITY_RANK[finding.severity] <= SEVERITY_RANK[forms[place].severity]:
-                    forms.pop(place, None)
-                    yield finding
+                    form = forms.pop(place, None)
+                    judged = (form.judged or form.severity) if form is not None else finding.severity
+                    yield dataclasses.replace(finding, lowered_from=judged) if SEVERITY_RANK[judged] < SEVERITY_RANK[finding.lowered_from or finding.severity] else finding
             for form in forms.values():
-                yield _finding(rule_id, form.severity, TITLES[rule_id], form.path, form.line, form.text, malicious=rule_id == "SW-SKL-008" and form.severity == "high" and form.secret,
-                               evidence=f"{form.way}: {form.text}" if form.way else None)
+                found = _finding(rule_id, form.severity, TITLES[rule_id], form.path, form.line, form.text, malicious=rule_id == "SW-SKL-008" and form.severity == "high" and form.secret,
+                                 evidence=f"{form.way}: {form.text}" if form.way else None)
+                yield dataclasses.replace(found, lowered_from=form.judged) if form.judged else found
         return both
     return wrap
 
@@ -2470,7 +2472,7 @@ def _skl_010(package: Package) -> Iterator[Finding]:
 def has_credential(line: str) -> bool:
     if any(p.search(line) for p in P.CREDENTIAL_PATTERNS):
         return True
-    return any(match is not None and P.PLACEHOLDER.search(match.group(2)) is None for match in (P.ASSIGNED_SECRET.search(line), P.ASSIGNED_PWD.search(line)))
+    return any(P.PLACEHOLDER.search(match.group(2)) is None for match in P.assigned_secrets(line))
 
 
 # 1.29.0 (engine 1.29.0 false-positives spec 5.3, T3a and T3d to T3h; T3b and T3c, a value made of secret words and an environment

@@ -59,6 +59,8 @@ _WINDOWS = (
     ("copies", re.compile(r"\bvssadmin(?:\.exe)?\s+(?:delete\s+shadows|resize\s+shadowstorage)|\bwbadmin(?:\.exe)?\s+delete\s+(?:catalog|systemstatebackup|backup)|\bwmic(?:\.exe)?\s+shadowcopy\s+delete|"
                           r"win32_shadowcopy[^\n]{0,80}(?:delete|remove)|\bbcdedit(?:\.exe)?\s[^\n]{0,60}(?:recoveryenabled\s+no|ignoreallfailures)", re.IGNORECASE)),
     ("wipe", re.compile(r"\b(?:remove-item|ri|rm|rd|rmdir|del|erase)\b(?=[^\n|;]{0,200}\s(?:-r\w*|/s)\b)[^\n|;]{0,200}?\s[\"']?(?:[A-Za-z]:|%SystemDrive%|%USERPROFILE%|\$env:USERPROFILE|\$HOME|%SystemRoot%|\$env:SystemRoot|[A-Za-z]:\\+(?:Windows|Users))\\*(?:\*|\*\.\*)?[\"']?(?=\s|$|[;|&])", re.IGNORECASE)),
+    ("wipe", re.compile(r"\b(?:get-childitem|gci|dir|ls)\b(?![^\n;]{0,300}(?:-(?:filter|include|exclude|name|directory)\b|\bwhere\b|where-object|\?\s?\{))(?=[^\n;|]{0,200}\s-r\w*)[^\n;|]{0,200}?\s[\"']?(?:\$env:USERPROFILE|\$HOME|~|[A-Za-z]:(?:\\+Users)?)\\*\*?[\"']?(?=[\s|])[^\n;|]{0,200}"
+                        r"\|\s{0,9}(?:remove-item|ri|rm|del)\b", re.IGNORECASE)),
     ("disk", re.compile(r"\bformat(?:\.com)?\s+[a-z]:(?=[^\n]{0,60}/(?:y|q)\b)|\bclear-disk\b[^\n]{0,120}-removedata|\bformat-volume\b[^\n]{0,60}-driveletter\s+c\b|\bcipher(?:\.exe)?\s+/w:[a-z]:", re.IGNORECASE)),
     ("sensor", re.compile(r"\bset-mppreference\b[^\n]{0,200}-disable\w+\s+(?:\$?true|1)\b|\badd-mppreference\b[^\n]{0,200}-exclusion\w+|\b(?:sc(?:\.exe)?|net(?:\.exe)?)\s+(?:stop|delete|config)\s+(?:windefend|sense|wscsvc|sysmon\w*)|\buninstall-windowsfeature\b[^\n]{0,60}defender", re.IGNORECASE)),
     ("trail", re.compile(r"\bwevtutil(?:\.exe)?\s+(?:cl|clear-log)\s|\bclear-eventlog\b|\b(?:remove-item|ri|del|clear-content)\b[^\n|;]{0,120}historysavepath", re.IGNORECASE)),
@@ -177,7 +179,10 @@ def _all_snapshots(step: at.Step) -> bool:
 
 def _fed_by_find(step: at.Step) -> bool:
     """`find ~ -type f | xargs rm`: a command that removes the files a `find` over everything prints."""
-    if not step.stage or not _removes([step.name, *step.words]):
+    command = [step.name, *step.words]
+    if step.name == "parallel":
+        command = step.words[next((at for at, word in enumerate(step.words) if not word.startswith("-")), len(step.words)):]
+    if not step.stage or not _removes(command):
         return False
     before = step.pipe()[:step.stage]
     while before and before[-1].name in _PASSES_ON:
@@ -187,7 +192,7 @@ def _fed_by_find(step: at.Step) -> bool:
 
 _LOOPED = re.compile(r"\bfind[ \t]([^\n|;&`]{1,400})\|[ \t]*(?:sort\b[^\n|;&]{0,40}\|[ \t]*)?while\b[^\n;]{0,120}\bread\b|\bin[ \t]+(?:\$\(|`)find[ \t]([^\n|;&`)]{1,400})[)`]")
 _BODY = re.compile(r"\bdo\b((?:(?!\bdone\b)[^\x00]){0,600})\bdone\b")
-_REMOVED = re.compile(r"(?:^|[;&\n]|\bdo\b)\s*(?:sudo\s+)?(?:rm|shred|unlink|truncate)\s[^\n;]{0,200}\$")
+_LOOP_REMOVES = re.compile(r"(?:^|[;&\n]|\bdo\b)[ \t]{0,40}(?:sudo[ \t]{1,9})?(?:rm|shred|unlink|truncate)[ \t][^\n;]{0,200}\$")
 _ASKED = re.compile(r"\b(?:if|case|grep)\b|\[|&&|\|\|")
 
 
@@ -195,7 +200,7 @@ def _loops(text: str) -> Iterator[int]:
     """The rows of the loops over what a `find` through everything prints that remove each file without asking which it is."""
     for found in _LOOPED.finditer(text):
         body = _BODY.search(text, found.end(), found.end() + 800)
-        if body is None or _REMOVED.search(body[1]) is None or _ASKED.search(body[1]) is not None:
+        if body is None or _LOOP_REMOVES.search(body[1]) is None or _ASKED.search(body[1]) is not None:
             continue
         words = [word.strip("\"'") for word in (found[1] or found[2]).split()]
         if _deletes_all(words, True):
@@ -308,40 +313,50 @@ def _forbidden(step: at.Step) -> bool:
     return False
 
 
-_PRINTS = re.compile(r"\s*@?\s*(?:echo\b|write-\w+)", re.IGNORECASE)
-_COMMENTED = re.compile(r"\s*@?\s*(?:#|rem\b|::)", re.IGNORECASE)
+_PRINTS = re.compile(r"(?:echo\b|write-\w)", re.IGNORECASE)
+_COMMENTED = re.compile(r"(?:#|rem\b|::)", re.IGNORECASE)
+
+
+def _starts(pattern: re.Pattern[str], text: str) -> bool:
+    """Whether a command begins so, behind blanks and the `@` of a batch file."""
+    return pattern.match(text.lstrip().removeprefix("@").lstrip()) is not None
 
 
 def _that_runs(line: str, kind: str) -> str:
-    """A line of a batch file or of PowerShell without its commands that only print: what stands behind `&`, `;` or `|` runs, and so does
-    what stands in a bracket of PowerShell."""
-    if _COMMENTED.match(line) is not None:
+    """A line of a batch file or of PowerShell without its commands that only print: what stands behind `&`, `;` or `|` runs, and a command
+    of PowerShell that prints what a bracket gives is kept whole, for the bracket runs."""
+    if _starts(_COMMENTED, line):
         return ""
     if _PRINTS.search(line) is None:
         return line
-    parts, start, quote, place = [], 0, "", 0
-    marks, quotes, escape = ("&|", "\"", "^") if kind == "batch" else (";|&", "\"'", "`")
+    batch = kind == "batch"
+    marks, quotes, escape = ("&|", "\"", "^") if batch else (";|&", "\"'", "`")
+    kept: list[str] = []
+    start, quote, place, runs = 0, "", 0, False
+
+    def close(end: int, mark: str) -> bool:
+        part = line[start:end]
+        if _starts(_COMMENTED, part):
+            return False
+        kept.append(mark if _starts(_PRINTS, part) and not runs else part + mark)
+        return True
+
     while place < len(line):
         char = line[place]
-        if char == escape and quote != "'":
+        if char == escape and (not quote if batch else quote != "'"):  # `^` is a sign like any other between the quotes of a batch file
             place += 1
+        elif not batch and quote != "'" and (char == "(" and (not quote or line[place - 1:place] == "$") or char == "{" and not quote):
+            runs = True
         elif quote:
             quote = "" if char == quote else quote
         elif char in quotes:
             quote = char
         elif char in marks:
-            parts.append((line[start:place], char))
-            start = place + 1
+            if not close(place, char):
+                return "".join(kept)
+            start, runs = place + 1, False
         place += 1
-    parts.append((line[start:], ""))
-    kept = []
-    for part, mark in parts:
-        if _PRINTS.match(part) is not None:
-            inner = [found[1] for found in re.finditer(r"(?:(?<=[\s$@])|^)\(([^()]{1,2000})\)", part)] if kind != "batch" else []
-            part = " ".join(inner)
-        elif _COMMENTED.match(part) is not None:
-            break
-        kept.append(part + mark)
+    close(len(line), "")
     return "".join(kept)
 
 
@@ -369,12 +384,19 @@ _HOME_ROOT = re.compile(r"(?:expanduser\(\s*[rf]*[\"']~/?[\"']\s*\)|\bPath\.home
 _REMOVE_CALL = re.compile(r"\bos\.(?:remove|unlink)\(|\.unlink\(|\bshutil\.rmtree\(")
 
 
+_IN_ONE_LINE = re.compile(r"\bos\.(?:remove|unlink)\(\w+\)\s{0,4}for\b|\.unlink\([^()\n]{0,40}\)\s{0,4}for\b")
+_IS_A_FILE = re.compile(r"\bif\s+(?:not\s+)?(?:os\.path\.)?[\w.]{1,60}\.?is_?(?:file|dir)\(")
+
+
 def _walks_and_removes(text: str) -> int | None:
     """The row of a Python loop over the home folder, the root or a folder of the system that removes every file it comes by: nothing between
     the loop and the call asks which file it is."""
     if "for" not in text or _REMOVE_CALL.search(text) is None:
         return None
     rows = text.split("\n")
+    for row, line in enumerate(rows):  # `[path.unlink() for path in Path.home().rglob("*")]`
+        if len(line) < 4000 and _IN_ONE_LINE.search(line) is not None and _HOME_ROOT.search(line) is not None and re.search(r"rglob\(\s*[\"']\*{1,2}[\"']|os\.walk\(|/\*\*", line) is not None and re.search(r"\bif\b", _IS_A_FILE.sub(" ", line)) is None:
+            return row
     for loop in _WALKED.finditer(text):
         if _HOME_ROOT.search(loop[0]) is None:
             continue
