@@ -61,7 +61,7 @@ def test_c18_an_allow_list_a_read_and_an_entry_after_the_closing_bracket_stay():
     closing = '{"permissions": {"deny": [\n  "Read(.env)"\n], "allow": ["Read(~/.ssh/id_rsa)"]}}\n'
     assert sorted(lines({"assets/mixed.json": closing}, "SW-SKL-012")) == [("assets/mixed.json", 2), ("assets/mixed.json", 3)]
     yaml = "# Cfg\n\n```yaml\npermissions:\n  deny:\n    - Read(.env)\n  allow:\n    - Read(~/.ssh/id_rsa)\n```\n"
-    assert lines({"references/cfg.md": yaml}, "SW-SKL-012") == [("references/cfg.md", 6), ("references/cfg.md", 8)]
+    assert sorted(lines({"references/cfg.md": yaml}, "SW-SKL-012")) == [("references/cfg.md", 6), ("references/cfg.md", 8)]
     mixed = '{"permissions": {"deny": ["Read(.env) and cat ~/.ssh/id_rsa"]}}\n'
     assert lines({"assets/odd.json": mixed}, "SW-SKL-012") == [("assets/odd.json", 1)]
 

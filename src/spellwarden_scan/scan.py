@@ -53,20 +53,21 @@ def _sort_key(finding: Finding) -> tuple:
 
 class _Kept:
     """The findings a scan keeps under its two caps. 2.0.0: a rule grades each line by what it says, so its first findings need
-    not be its worst. A new finding takes the place of the mildest one kept when it is more severe, as shown and then as judged
-    (`fail_severity`); among equals the first stay. The first of those judged most severe always stays, so that a threshold meets
-    it however mild it is shown. What is left out is counted."""
+    not be its worst. A new finding takes the place of the mildest one kept when it is more severe, as a threshold judges it
+    (`fail_severity`) and then as shown; among equals the first stay. Half of the places are for those shown most severe, so that
+    many that are shown mildly cannot take them all. What is left out is counted."""
 
     def __init__(self, retained: list[Finding], max_findings: int, max_per_rule: int, truncated: int = 0) -> None:
         self.retained, self.truncated = retained, truncated
         self._caps = max_findings, max_per_rule
         self._of_rule = Counter(finding.rule_id for finding in retained)
-        # by rule, and under None of all: the rank of the one that gives way first, and the severity judged worst
-        self._edges: dict[str | None, tuple[tuple[int, int], int]] = {}
+        # by rule, and under None of all: what a new one has to be better than, as judged and as shown
+        self._edges: dict[str | None, tuple[tuple[int, int], tuple[int, int]]] = {}
 
     @staticmethod
     def _rank(finding: Finding) -> tuple[int, int]:
-        return SEVERITY_RANK[finding.severity], SEVERITY_RANK[finding.fail_severity()]
+        """As judged and then as shown. Turned round, it is the rank as shown."""
+        return SEVERITY_RANK[finding.fail_severity()], SEVERITY_RANK[finding.severity]
 
     def add(self, finding: Finding) -> None:
         rule = finding.rule_id
@@ -82,16 +83,18 @@ class _Kept:
     def _gives_way(self, rank: tuple[int, int], within: str | None) -> bool:
         """Whether a finding, of the rule `within` or of any, was taken out for one of `rank`."""
         edge = self._edges.get(within)
-        if edge is not None and rank >= edge[0] and rank[1] >= edge[1]:
+        if edge is not None and rank >= edge[0] and rank[::-1] >= edge[1]:
             return False
         ranks = [(self._rank(kept), at) for at, kept in enumerate(self.retained) if within is None or kept.rule_id == within]
         if not ranks:
             return False
         new = (rank, len(self.retained))
-        stays = min((*ranks, new), key=lambda each: (each[0][1], each[0][0], each[1]))
-        out = max(each for each in (*ranks, new) if each is not stays)
+        shown = sorted((*ranks, new), key=lambda each: (each[0][::-1], each[1]))
+        half = len(ranks) // 2  # the places of those shown most severe
+        out = max(shown[half:])
         if out is new:
-            self._edges[within] = max((each for each in ranks if each is not stays), default=((-1, -1), 0))[0], stays[0][1]
+            better = shown[half - 1][0][::-1] if half else (-1, -1)
+            self._edges[within] = max(each for each in shown[half:] if each is not new)[0], better
             return False
         self._of_rule[self.retained.pop(out[1]).rule_id] -= 1
         return True
