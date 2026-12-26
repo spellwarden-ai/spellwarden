@@ -190,22 +190,22 @@ def _judge(
     """The findings of one fetched file, moved to the line that names it, and why it was not judged to its end. What a reading
     found stays when another part, or the other reading, could not be read.
 
-    The file is read as a text, and also as a program unless it is named as a text and nothing runs it: the agent reads what
-    it fetches either way, and neither the name nor the first line that another host chose decides which rules see it. A line
-    that both readings report is one finding, at the more severe of the two."""
+    The file is read in every way it could be meant: as a text, by its name, and as a shell script, Python and JavaScript. The
+    agent can read it or give it to any interpreter, and neither its name, its first line nor the line that names it is proof
+    of which. A reading in a language that the name does not say reports high and critical findings only: read in the wrong
+    language, an ordinary file gives a few of the lesser ones. A line that two readings report is one finding, at the more
+    severe of the two."""
     ref, content = entry.reference, entry.content or b""
     name = re.sub(r"[^\w.-]", "_", ref.address.partition("?")[0].rsplit("/", 1)[-1])[-100:] or "file"
-    shebang = content.removeprefix(b"\xef\xbb\xbf").lstrip().startswith(b"#!")
-    readings = [(name, True)]
-    if references.SCRIPT.search(name) is not None:
-        readings.append((name, False))
-    if ref.runs is not None and not name.lower().endswith(f".{ref.runs}"):
-        readings.append((f"{name}.{ref.runs}", False))
-    elif len(readings) == 1 and (shebang or not references.PROSE.search(name)):
-        readings.append((name if content.startswith(b"#!") else f"{name}.sh", False))
+    script = references.SCRIPT.search(name) is not None
+    readings = [(name, True, True)]  # the name it is read under, whether as a text, and whether every finding counts
+    if script or content.startswith(b"#!"):
+        readings.append((name, False, True))
+    unnamed = not script and references.PROSE.search(name) is None
+    readings += [(f"{name}.{ending}", False, unnamed and ending == "sh") for ending in ("sh", "py", "js")]
     rows: dict[tuple, ReportFinding] = {}
     reason = None
-    for path, as_text in readings:
+    for path, as_text, every in readings:
         try:
             result = scan_skill_package(
                 {path: content},
@@ -226,6 +226,8 @@ def _judge(
         if result.programs_unread or result.org_rules_incomplete:
             reason = "a part of it could not be read"
         for finding in result.findings:
+            if not every and SEVERITY_RANK[finding.severity] > SEVERITY_RANK["high"]:
+                continue
             key = (finding.rule_id, finding.location.line, finding.evidence)
             before = rows.get(key)
             if before is not None and SEVERITY_RANK[before.finding.severity] <= SEVERITY_RANK[finding.severity]:
