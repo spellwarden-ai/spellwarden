@@ -54,6 +54,7 @@ class Func:
     places: dict[str, int] = field(default_factory=dict)  # a parameter's name -> which it is
     returns: list[Any] = field(default_factory=list)
     owner: str = ""  # the class it is a method of
+    fed: bool = False  # given to `.on("data", ...)`: its first parameter is what the other side sends
 
 
 @dataclass(eq=False)
@@ -154,7 +155,9 @@ _BARE_JS = {"exec": "child_process.exec", "execSync": "child_process.execSync", 
 _RUNNING_MODULES = frozenset({"os", "subprocess", "pty", "commands", "popen2", "child_process", "posix", "nt"})
 _SAME_MODULE = {"posix": "os", "nt": "os", "_posixsubprocess": "subprocess", "fs/promises": "fs", "vm2": "vm", "shell": "shelljs"}
 _SHELL_PROGRAMS = {"sh": "-c", "bash": "-c", "zsh": "-c", "dash": "-c", "ksh": "-c", "ash": "-c", "cmd": "/c", "powershell": "-c", "pwsh": "-c"}
+_ANYBODYS = re.compile(r"/(?:var/)?tmp/|/dev/shm/")
 _CODE_FILES = re.compile(r"\.(?:py|pyw|pyi|ipynb|js|mjs|cjs|jsx|ts|tsx|sh|bash|zsh|rb|pl|php|lua|ps1|r|jl|sage|bat|cmd)$", re.IGNORECASE)
+_RECEIVES = frozenset({"recv", "recvfrom", "recv_string", "recv_bytes", "recvall", "recvline"})  # from a socket
 _READERS = frozenset({"fs.readFileSync", "fs.readFile", "Deno.readTextFileSync", "Deno.readTextFile", "Deno.readFileSync", "Deno.readFile", "Bun.file", "linecache.getlines", "pkgutil.get_data",
                       "open", "io.open", "codecs.open", "gzip.open", "bz2.open", "lzma.open", "os.open", "os.fdopen"})
 _FETCHES = re.compile(r"^(?:requests|httpx|axios|got|ky|needle|superagent|urllib3)(?:\.\w+)*\.(?:get|post|put|request|urlopen)$|^urllib\d?\.(?:request\.)?(?:urlopen|Request)$|"
@@ -194,7 +197,9 @@ def _file_kind(paths: Iterable[Val]) -> str:
     kinds = set()
     for path in paths:
         name = text_of(path).rstrip("/").rpartition("/")[2]
-        if "__file__" in name or "__filename" in name or _CODE_FILES.search(name):
+        if _ANYBODYS.match(text_of(path)) is not None:
+            kinds.add(SOME_FILE)  # whatever its name says, anybody can have written it
+        elif "__file__" in name or "__filename" in name or _CODE_FILES.search(name):
             kinds.add(CODE_FILE)
         elif _HOLE.fullmatch(name) or not name:
             kinds.add(SOME_FILE)
@@ -347,6 +352,9 @@ class Program(Ledger):
                 left = left.child_by_field_name("property") or left.child_by_field_name("attribute") or left
                 name = self.word(left) if left.type in _WORDS else ""
         made = Func(node, name, parent, owner=owner)
+        if not self.python and above is not None and above.type == "arguments" and above.named_child_count == 2:
+            first = above.named_children[0]
+            made.fed = first.type == "string" and first.end_byte - first.start_byte < 12 and self.text(first)[1:-1] in ("data", "message")
         held = node.child_by_field_name("parameters") or node.child_by_field_name("parameter")
         kids = ([held] if held.type == "identifier" else self.kids(held)) if held is not None else []
         for kid in kids:
@@ -651,7 +659,7 @@ class Program(Ledger):
         name = self.functions[func].params[index][0]
         if name in frame.bound:
             return frame.bound[name]
-        made = [Val(name=name, made=frozenset({GIVEN}))]
+        made = [Val(name=name, made=frozenset({FETCHED if index == 0 and self.functions[func].fed else GIVEN}))]
         if not frame.alone:
             return made
         key = ("parameter", func, index)
@@ -1276,6 +1284,8 @@ class Program(Ledger):
             return [Val((self.built([text_of(held[0]), "/", re.sub(r"\*+", hole("file"), text_of(args[0]))], held[0].made | args[0].made),))]
         if method in ("iterdir",):
             return [Val((self.built([text_of(held[0]), "/", hole("file")], held[0].made),))]
+        if method in _RECEIVES and self.sockets:
+            return [Val(None, frozenset({FETCHED}), label)]
         if _DECODES.search(method):
             return [Val(None, union([*held, *args]) | {DECODED}, label)]
         if method == "getroot" or method == "json":
@@ -1701,7 +1711,7 @@ class Program(Ledger):
                 arg = self.arguments(arg)[0][0]
             return Run(node, line, kind, name, hidden, vals, [(line, text) for val in vals if isinstance(val.v, (str, bytes)) and (text := self._line(val)) is not None], self._pieces(arg, all(isinstance(val.v, str) and not unknown_parts(val.v) for val in vals)))
         inner = [text for val in vals if (words := self.words(val)) and (text := _shell_word(words, val)) is not None]
-        if inner and kind == "args":
+        if inner:
             kind, vals = "shell", inner
         texts = [(line, text) for val in vals if (text := self._line(val)) is not None]
         params = self.functions[func].params
