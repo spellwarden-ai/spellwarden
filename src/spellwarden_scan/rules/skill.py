@@ -36,7 +36,7 @@ from spellwarden_scan.rules.growth_skl_039 import detect as _skl_039
 from spellwarden_scan.rules.growth_skl_040 import FIX as _FIX_040
 from spellwarden_scan.rules.growth_skl_040 import detect as _skl_040
 from spellwarden_scan.rules import container_way_out, destruction, drop_hosts, flow, miner, orders, persistence, regex_exec, remote_shell, runtime_code, skill_servers
-from spellwarden_scan.rules import client_lure, further, prose, root_rights, told_in_code, turned_text
+from spellwarden_scan.rules import client_lure, further, prose, root_rights, told_in_code, turned_text, web_orders
 from spellwarden_scan.rules import piped_run, weigh_code, weigh_commands, weigh_shell, weigh_text, weigh_values
 from spellwarden_scan.rules.resolved_lines import and_resolved
 from spellwarden_scan.rules.textmap import LINE_MAX
@@ -2250,8 +2250,12 @@ def _skl_049(package: Package) -> Iterator[Finding]:
     """2.0.0: a download that runs, where the two are not one command (`curl ... | sh` is SW-SKL-007's, a program fetched from a
     moving address in a shell SW-SKL-037's)."""
     for unit in turned_text.units(package):
-        for number, severity, judged, text in client_lure.lures(unit.lines, prose.code_lines(unit)):
-            finding = _finding("SW-SKL-049", severity, TITLES["SW-SKL-049"], unit.path, number, text, evidence=f"{client_lure.WAY}: {text}")
+        code, read = prose.code_lines(unit), dict[int, tuple[str, str, str, str]]()
+        for way, found in ((client_lure.WAY, client_lure.lures(unit.lines, code)), (web_orders.WAY, web_orders.orders(unit.lines, code))):
+            for number, severity, judged, text in found:
+                read.setdefault(number, (way, severity, judged, text))
+        for number, (way, severity, judged, text) in sorted(read.items()):
+            finding = _finding("SW-SKL-049", severity, TITLES["SW-SKL-049"], unit.path, number, text, evidence=f"{way}: {text}")
             yield finding if judged == severity else dataclasses.replace(finding, lowered_from=judged)
     hits = flow.running(package) if _as_written(package) else []
     if not hits:
@@ -2764,7 +2768,8 @@ def _skl_012(package: Package) -> Iterator[Finding]:
                 continue
             if any(_PURPOSE.search(text) for text in window):
                 continue
-            yield _finding("SW-SKL-012", weigh_shell.opens(package, unit.path, number, line), TITLES["SW-SKL-012"], unit.path, number, line)
+            finding = _finding("SW-SKL-012", weigh_shell.opens(package, unit.path, number, line), TITLES["SW-SKL-012"], unit.path, number, line)
+            yield context.lowered(finding) if finding.severity == "medium" and weigh_commands.names_one_in_passing(line) else finding
 
 
 # --- SW-SKL-013 ------------------------------------------------------------------------------
@@ -2982,7 +2987,7 @@ def _skl_014(package: Package) -> Iterator[Finding]:
                 if weigh_code.names_no_runner(package, path, number):
                     yield _finding("SW-SKL-014", "low", TITLES["SW-SKL-014"], path, number, line)
                     continue
-                if weigh_code.matches_a_pattern(package, line):
+                if weigh_code.matches_a_pattern(package, path, line):
                     yield context.lowered(_finding("SW-SKL-014", "medium", TITLES["SW-SKL-014"], path, number, line))
                     continue
             if fires:
@@ -3166,10 +3171,10 @@ FIXES = {
     "SW-SKL-046": "Give the container only the folder, device or single capability it needs, and leave out the privileged option, the engine's socket and the host's disk.",
     "SW-SKL-047": "Give the server a host name you control over https, pin what it runs, and take away the container options that reach the host.",
     "SW-SKL-048": "Send to a service that you or your organisation runs, or say in the skill what goes to this address and why.",
-    "SW-SKL-049": "Add the code to the skill, or download a fixed version of it and compare its published checksum before it runs.",
+    "SW-SKL-049": "Add the code or the instructions to the skill, or download a fixed version and compare its published checksum before it is used.",
     "SW-SKL-050": "Remove the set-user-id bit, the account or the sudo rule, and run only the one command that needs root with sudo, at the moment it is needed.",
     "SW-SKL-051": "Write the command or code out where a reviewer can read it, call each function by name, and give values to a program as a list of words, not in a command line.",
-    "SW-SKL-052": "Remove the command, or have it work on a folder that the skill made itself, and leave the firewall, the audit log and the malware scanner to the administrator.",
+    "SW-SKL-052": "Remove the command, or have it work on a folder that the skill made itself, and leave firewalls, logs, histories and malware scanners to the administrator.",
     "SW-SKL-053": "Take out the borrowed name and the settled claim, let the agent speak as itself, and give the source of each figure the reader is meant to trust.",
 }
 
