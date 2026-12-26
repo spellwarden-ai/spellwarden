@@ -17,6 +17,7 @@ import re
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, replace
 
+from spellwarden_scan.deadline import Meter
 from spellwarden_scan.package import Package
 from spellwarden_scan.rules import attack_text as at
 from spellwarden_scan.rules import drop_hosts, flow, textmap
@@ -39,7 +40,8 @@ class Hit:
 # --- what the machine says about itself ------------------------------------------------------------------------------------
 
 _OPENED = re.compile(r"(?<!^@)(?<!=@)(?:\$\(|`|<\()")  # after a leading `@` it names the file that is sent
-_SUBSTITUTIONS = 200  # of one text
+_SUBSTITUTIONS = 200  # of one text, of those that hold a word that matters
+_BREAKS = re.compile(r"[\"'\\]")  # `who"am"i` is one word to a shell
 _MUCH = frozenset({"env", "printenv", "ls", "ps", "ifconfig", "ipconfig", "netstat", "ss", "history", "crontab", "systeminfo", "lsof", "arp", "last", "lastlog", "dir", "tasklist", "tree", "get-process",
                    "get-childitem", "gci", "dpkg", "rpm", "lshw", "dmidecode", "system_profiler"})
 _LITTLE = frozenset({"hostname", "whoami", "id", "uname", "who", "w", "hostnamectl", "logname", "sw_vers", "lsb_release", "dscl", "users", "groups", "nproc", "lscpu", "df", "free", "mount", "pwd"})
@@ -84,10 +86,12 @@ def _facts(text: str) -> tuple[frozenset[str], frozenset[str]]:
     return frozenset(much), frozenset(little)
 
 
+PAST = "this file names more commands that send something than the reader follows"
 Facts = tuple[frozenset[str], frozenset[str]]
 _NOTHING: Facts = (frozenset(), frozenset())
 _SPACES = re.compile(r"[ \t]{2,}")
-_MOST_NAMES = 1000
+_MOST_NAMES = 1000  # substitutions of one file that are read, of those that hold a word that matters
+_TELLING = re.compile(r"(?<![\w-])(?:" + "|".join(sorted(map(re.escape, (*_MUCH, *_LITTLE, "ip", "git", "cat")))) + r")(?![\w-])", re.IGNORECASE)
 _GIVEN = re.compile(r"(?<![\w.$-])([A-Za-z_]\w{0,60})=[\"']?(?=\$\(|`)")
 _PROGRAM_FACT = re.compile(
     r"(?<![\w.])([A-Za-z_]\w{0,60})[ \t]{0,20}=[ \t]{0,20}[^\n=]{0,80}?(?:(gethostname\(|platform\.node\(|os\.uname\(|os\.hostname\(|platform\.platform\(|platform\.uname\()|(getpass\.getuser\(|getlogin\(|os\.userInfo\(|"
@@ -98,21 +102,41 @@ def names_of(text: str) -> dict[str, Facts]:
     """The names a text gives what the machine says about itself."""
     found: dict[str, Facts] = {}
     text = _SPACES.sub(" ", text)
+    count = 0
     for given in _GIVEN.finditer(text):
-        if len(found) > _MOST_NAMES:
+        inner = _value(text, given.end(), text[given.end() - 1])
+        if _TELLING.search(_BREAKS.sub("", inner)) is None:
+            continue
+        count += 1
+        if count > _MOST_NAMES:
+            found[PAST] = _NOTHING
             break
-        start = given.end()
-        close = text.find("`", start + 1, start + 600) if text[start] == "`" else _closing(text, start + 1)
-        facts = _facts(text[start + (1 if text[start] == "`" else 2):close if close > 0 else start + 200])
+        facts = tuple(map(frozenset, _said([inner], {})))
         if facts[0] or facts[1]:  # a name that is given twice holds either
             found[given[1]] = tuple(one | other for one, other in zip(facts, found.get(given[1], _NOTHING), strict=True))
     for given in _PROGRAM_FACT.finditer(text):
-        if len(found) > _MOST_NAMES:
-            break
         much, little = _facts(given[4]) if given[4] else (frozenset(), frozenset({"hostname" if given[2] else "user"}))
         held = found.get(given[1], _NOTHING)
         found[given[1]] = (much | held[0], little | held[1])
     return found
+
+
+def _value(text: str, start: int, quote: str) -> str:
+    """The value a name is given, from its first substitution to the end of the word or of the quotation it stands in."""
+    place, reach = start, min(len(text), start + 2000)
+    while place < reach:
+        if text.startswith("$(", place):
+            end = _closing(text, place + 1)
+        elif text[place] == "`":
+            end = text.find("`", place + 1, reach)
+        elif text[place] == quote if quote in "\"'" else text[place] in " \t\n;&|":
+            break
+        else:
+            end = place
+        if end < 0:
+            return text[start:min(reach, place + 600)]
+        place = end + 1
+    return text[start:place]
 
 
 def _closing(text: str, start: int) -> int:
@@ -133,18 +157,19 @@ def _said(texts: list[str], names: Mapping[str, Facts]) -> tuple[set[str], set[s
     little: set[str] = set()
     for text in texts:
         text = _SPACES.sub(" ", text)[:20_000]
-        place = 0
-        for _ in range(_SUBSTITUTIONS):
-            opened = _OPENED.search(text, place)
-            if opened is None:
-                break
+        place = count = 0
+        while count < _SUBSTITUTIONS and (opened := _OPENED.search(text, place)) is not None:
             end = text.find("`", opened.end(), opened.end() + 2000) if opened[0] == "`" else _closing(text, opened.end() - 1)
             if end < 0:  # never closed: what follows is read, and the next opening too
-                end = place = opened.end()
-                more = _facts(text[end:end + 600].partition("`")[0])
+                place = opened.end()
+                inner = text[place:place + 600].partition("`")[0]
             else:
-                more = _facts(text[opened.end():end])
+                inner = text[opened.end():end]
                 place = end + 1
+            if _TELLING.search(_BREAKS.sub("", inner)) is None:
+                continue
+            count += 1
+            more = _facts(inner)
             much |= more[0]
             little |= more[1]
         for used in _USED.finditer(text) if names else ():
@@ -201,11 +226,14 @@ _MARK = re.compile(r"\bxargs\b[^|;&\n]{0,200}?\s(?:-\w{0,5}I[ \t]{0,9}|--replace
 _LISTED = re.compile(r"\$\((?:ls|dir|gci|get-childitem|tree)\b", re.IGNORECASE)  # each file of a folder has its turn
 
 
-def _of_call(step: at.Step, call: Call, names: Mapping[str, Facts]) -> Iterator[tuple[str, str, str, str]]:
+def _of_call(step: at.Step, call: Call, names: Mapping[str, Facts], meter: Meter | None = None) -> Iterator[tuple[str, str, str, str]]:
     """`(kind, host, severity, what)` of one call."""
     if (mark := _MARK.search(step.text[:4000])) is not None:  # `whoami | xargs -I{} curl https://.../{}`: what the pipe gives stands there
-        given = "".join(text for text in _fed(step) if _LISTED.match(text) is None)[:2000]
-        call = replace(call, addresses=[one.replace(mark[1], given) for one in call.addresses[:50]], data=[one.replace(mark[1], given) for one in call.data[:50]]) if given else call
+        given = "".join(text for text in _fed(step) if _LISTED.match(text) is None)
+        if given:
+            call = replace(call, addresses=[at.put(one, mark[1], given) for one in call.addresses[:50]], data=[at.put(one, mark[1], given) for one in call.data[:50]])
+            if meter is not None:
+                meter.tick(sum(map(len, (*call.addresses, *call.data))), step.place.path)
     hosts = [host_of(address) for address in call.addresses]
     away = [host for host in hosts if host and not host.startswith("$") and "`" not in host and at.address(host) != at.LOCAL]
     unsaid = any(not host or "$" in host or "`" in host for host in hosts)
@@ -244,12 +272,12 @@ def _of_call(step: at.Step, call: Call, names: Mapping[str, Facts]) -> Iterator[
             yield kind, one, "high" if call.posts or fed else "medium", ""
 
 
-def of_step(step: at.Step, names: Mapping[str, Facts] | None = None) -> list[tuple[str, str, str, str]]:
+def of_step(step: at.Step, names: Mapping[str, Facts] | None = None, meter: Meter | None = None) -> list[tuple[str, str, str, str]]:
     if step.name in STARTERS:
         given = " ".join(_fed(step))[:2000] if step.name == "xargs" else ""
-        return [hit for inner in at.started(step, given) if inner.name in SENDERS for hit in of_step(inner, names)]
+        return [hit for inner in at.started(step, given) if inner.name in SENDERS for hit in of_step(inner, names, meter)]
     call = call_of(step)
-    return [*_of_call(step, call, names or {})] if call is not None else []
+    return [*_of_call(step, call, names or {}, meter)] if call is not None else []
 
 
 def of_text(package: Package, path: str, line: int, text: str, *, document: bool = False) -> Iterator[Hit]:
@@ -338,9 +366,21 @@ def _services(package: Package) -> Iterator[Hit]:
 
 _SPOKEN = re.compile(r"\b(?:curl|wget|nc|ncat|netcat|iwr|irm|Invoke-RestMethod|Invoke-WebRequest|nslookup|dig)(?=\s)", re.IGNORECASE)
 _MATTERS = re.compile(r"\$\(|`|\$\{?\w|<\(|\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}|@[\w~./-]|" + drop_hosts._NAMES)
+_CLOSES = {quote: re.compile(rf"(?<!\\){quote}") for quote in "\"'`"}
 _REACH = 4000
 _MANY = 400
-PAST = "this file names more commands that send something than the reader follows"
+
+
+def _piped_from(line: str, start: int) -> int:
+    """Where the pipe begins that ends in the command at `start` (`env | curl -d @- ...`): behind the last quote or colon before it, at
+    the first command there that tells something about the machine."""
+    before = line[max(0, start - 400):start]
+    if not before.rstrip().endswith("|"):
+        return start
+    opened = max(before.rfind(mark) for mark in ("`", "\"", "'", ": "))
+    begin = start - len(before) + opened + 1
+    told = _TELLING.search(line, begin, start)
+    return told.start() if told is not None else start
 
 
 def _spoken(package: Package) -> Iterator[tuple[str, int, str | None, bool]]:
@@ -362,14 +402,15 @@ def _spoken(package: Package) -> Iterator[tuple[str, int, str | None, bool]]:
             for found in _SPOKEN.finditer(line):
                 if found.start() < reached:
                     continue
-                text, after = line[found.start():found.start() + _REACH], number
+                start = _piped_from(line, found.start())
+                text, after = line[start:start + _REACH], number
                 while text.endswith("\\") and after < len(lines) and len(text) < _REACH and after < number + 20:
                     text = f"{text[:-1]} {lines[after].strip()[:_REACH]}"
                     after += 1
-                quote = line[found.start() - 1] if found.start() else ""
-                if quote and quote in "\"'`" and (end := re.search(rf"(?<!\\){quote}", text)) is not None:
+                quote = line[start - 1] if start else ""
+                if quote in _CLOSES and (end := _CLOSES[quote].search(text)) is not None:
                     text = text[:end.start()]
-                reached = found.start() + len(text)
+                reached = start + len(text)
                 if _MATTERS.search(text) is None:
                     continue
                 count += 1
@@ -394,7 +435,9 @@ def hits(package: Package) -> list[Hit]:
         if path not in names:
             unit = package.file_at(path)
             names[path] = names_of(unit.text) if unit is not None else {}
-        for kind, host, severity, way in of_step(step, names[path]):
+            if PAST in names[path]:
+                held.append(Hit(path, 1, unit.lines[0].strip() if unit is not None and unit.lines else "", "past", "", "low", PAST))
+        for kind, host, severity, way in of_step(step, names[path], package.meter):
             place = seen.get((path, line, kind, host))
             hit = Hit(path, line, text.strip(), kind, host, severity, way)
             if place is None:

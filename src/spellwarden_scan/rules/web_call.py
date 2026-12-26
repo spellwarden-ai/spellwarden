@@ -33,15 +33,15 @@ _CALLER = frozenset({"H", "header", "A", "user-agent", "b", "cookie", "e", "refe
 
 def _rejoined(words: list[str]) -> list[str]:
     """The words of a command with a substitution that was split at its spaces (`x=$(hostname | base64)`) in one piece again."""
-    found: list[str] = []
+    found: list[list[str]] = []
     depth = 0
     for word in words:
         if depth > 0:
-            found[-1] = f"{found[-1]} {word}"
+            found[-1].append(word)
         else:
-            found.append(word)
+            found.append([word])
         depth = max(0, depth + (word.count("(") - word.count(")") if "$(" in word or depth else 0))
-    return words if depth else found  # a bracket that never closes joins nothing
+    return words if depth else [" ".join(parts) for parts in found]  # a bracket that never closes joins nothing
 
 
 _CURL_NAMES = ("url", "request", "output", "output-dir", "remote-name", "remote-name-all", *(name for name in (*_BODY, *_UPLOAD, *_CALLER) if len(name) > 1))

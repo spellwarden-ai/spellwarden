@@ -6,7 +6,7 @@ from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from typing import Any
 
-from spellwarden_scan.package import Package, SecondView
+from spellwarden_scan.package import Package, SecondView, View
 from spellwarden_scan.rules import from_address, gathered, sent
 
 
@@ -27,8 +27,10 @@ def _of_sent(*kinds: str) -> Callable[[Package], Iterator[Form]]:
 
 
 def _environment(package: Package) -> Iterator[Form]:
-    """What `env` prints, sent: read on the text as written, since no shell takes another letter for one of `env`."""
-    return _of_sent("environment")(package) if getattr(package, "origin", None) is None or isinstance(package, SecondView) else iter(())
+    """What `env` prints, sent: read in the text as written and in what an encoded text holds. The folded view repeats the written text
+    with other letters put for those that look like them, and no shell takes such a letter for one of `env`."""
+    repeats = isinstance(package, View) and not isinstance(package, SecondView) and not package.decoded
+    return iter(()) if repeats else _of_sent("environment")(package)
 
 
 def _services(package: Package) -> Iterator[Form]:

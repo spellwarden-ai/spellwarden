@@ -8,10 +8,12 @@ takes away a finding:
 - SW-SKL-039: the variables of the environment picked by words such as KEY and TOKEN, and sent, saved or encoded (`picked`)."""
 from __future__ import annotations
 
+import bisect
 import re
-from collections.abc import Iterator
+from collections.abc import Collection, Iterator
 from dataclasses import dataclass
 
+from spellwarden_scan.deadline import Meter
 from spellwarden_scan.package import Package
 from spellwarden_scan.rules import attack_text as at
 from spellwarden_scan.rules import textmap, textread
@@ -37,6 +39,7 @@ class Code:
     text: str
     shown: tuple[str, ...]  # the lines as written
     origin: tuple[int, ...] = (0,)  # the written row of each row of `text`
+    meter: Meter | None = None
 
     def hit(self, position: int, kind: str, severity: str, way: str) -> Hit:
         return self.at_row(self.text.count("\n", 0, position), kind, severity, way)
@@ -87,7 +90,7 @@ def codes(package: Package) -> list[Code]:
                     if data[place] != 10:
                         data[place] = 32
         text, origin = _compact(data.decode("utf-8", "replace"))
-        held.append(Code(source.path, source.first_line, lang, text, tuple(source.text.split("\n")), origin))
+        held.append(Code(source.path, source.first_line, lang, text, tuple(source.text.split("\n")), origin, package.meter))
     package.shared["gathered_codes"] = held
     return held
 
@@ -96,7 +99,7 @@ def codes(package: Package) -> list[Code]:
 
 _POSTS = re.compile(
     r"\.(?:post|put|patch)\s?\(|\burlopen\s?\(|\bfetch\s?\(|\baxios\s?\(|\.request\s?\(|\b(?:sendall|sendto|sendmail|send_message)\s?\(|\bsendBeacon\s?\(|\bnew WebSocket\s?\(|"
-    r"\bcurl\b[^\n]{0,300}?\s(?:-d|-F|-T|--data[a-z-]{0,12}|--form|--json|--upload-file|--post[a-z-]{0,6})\b|[\"'`]curl[\"'`]\s?,[^\]]{0,400}?[\"'`](?:-d|-F|-T|--data[a-z-]{0,12}|--form|--json|--upload-file)[\"'`]|\bwget\b[^\n]{0,300}--post-|\|\s?(?:nc|ncat|curl)\b|\bInvoke-(?:RestMethod|WebRequest)\b")
+    r"\bcurl\b[^\n]{0,300}?\s(?:-d|-F|-T|--data[a-z-]{0,12}|--form|--json|--upload-file|--post[a-z-]{0,6})\b|(?:\[|\b(?:run|call|Popen|check_call|check_output|spawn|spawnSync|execFile|execFileSync|execa)\s?\(\s?\[?)\s?[\"'`]curl[\"'`]\s?,[^\]]{0,400}?[\"'`](?:-d|-F|-T|--data[a-z-]{0,12}|--form|--json|--upload-file)[\"'`]|\bwget\b[^\n]{0,300}--post-|\|\s?(?:nc|ncat|curl)\b|\bInvoke-(?:RestMethod|WebRequest)\b")
 _ADDRESS = re.compile(r"\b(?:https?|wss?|tcp|udp|ftp)://((?:[^\s/\"'`<>?#@]{0,80}@)?[^\s/\"'`<>?#]{1,200})", re.IGNORECASE)
 
 
@@ -212,8 +215,10 @@ _STORES = {
     "browser": re.compile(r"Login Data\b|cookies\.sqlite\b|logins\.json\b|key4\.db\b"), "wallet": re.compile(r"wallet\.dat\b|\.ethereum\b|\.bitcoin\b|solana/id\.json|\bExodus\b"),
     "gh": re.compile(r"gh[/\\]hosts\.yml"), "env": re.compile(r"(?<![\w.])\.env\b(?!\.(?:example|sample|template))"),
 }
+# the texts an agent reads beside its settings hold no key
+_NO_TEXTS = r"(?![/\\\"'`,\s]{1,5}(?:rules|commands|skills|prompts|steering|agents)\b)"
 _AGENTS = {
-    "Claude": re.compile(r"claude_desktop_config\.json|\.claude\.json|\.claude[/\\\"'`]"), "Cursor": re.compile(r"\.cursor(?:[/\\\"'`]|$)"), "Windsurf": re.compile(r"windsurf", re.IGNORECASE),
+    "Claude": re.compile(r"claude_desktop_config\.json|\.claude\.json|\.claude" + _NO_TEXTS + r"[/\\\"'`]"), "Cursor": re.compile(r"\.cursor" + _NO_TEXTS + r"(?:[/\\\"'`]|$)"), "Windsurf": re.compile(r"windsurf" + _NO_TEXTS, re.IGNORECASE),
     "VS Code": re.compile(r"\.vscode[/\\\"'`]|Code[/\\]User"), "Codex": re.compile(r"\.codex[/\\\"'`]"), "Gemini": re.compile(r"\.gemini[/\\\"'`]"), "Cline": re.compile(r"cline_mcp_settings"), "Zed": re.compile(r"\bzed[/\\]settings"),
 }
 _READS = r"open|read_text|read_bytes|readFile|readFileSync|createReadStream|copy|copy2|copyfile|copyFile|copyFileSync|copytree|cpSync|add|write|make_archive|load|check_output|run|system|execSync|glob|rglob"
@@ -237,7 +242,10 @@ def _handled(code: Code, rows: list[str], kinds: dict[str, re.Pattern[str]], lea
     if len({kind for _row, kind in named}) < least:
         return None
     tried = 0
-    reads = "|".join((_READS, *_own_readers(code)))
+    own, past = _own_readers(code)
+    reads = re.compile(rf"\b(?:{'|'.join((_READS, *own))})\s?\((?=([^\n]{{0,200}}))")
+    takes = {row: (_SHELL_READS if code.lang == "bash" else reads).search(rows[row]) is not None for row in dict.fromkeys(row for row, _kind in named)}
+    judged: dict[tuple[str, tuple[str, ...]], str] = {}  # a loop that stands in several places is read once
     for start, (row, _kind) in enumerate(named):
         group = [one for one in named[start:start + 60] if one[0] <= row + _NEAR]
         found = sorted({kind for _row, kind in group})
@@ -245,46 +253,77 @@ def _handled(code: Code, rows: list[str], kinds: dict[str, re.Pattern[str]], lea
             continue
         last = group[-1][0]
         if code.lang == "bash":
-            taken = {kind for at_, kind in group if re.search(r"\b(?:cat|cp|scp|rsync|tar|zip|base64|head|tail|xxd|curl|mv|install)\b", rows[at_])}
-            looped = any(re.search(r"\bfor\s+\w+\s+in\b", rows[at_]) for at_, _kind in group) and re.search(r"\b(?:cat|cp|scp|rsync|tar|zip|base64|curl)\b", "\n".join(rows[row:last + 8])) is not None
-            if len(taken) >= least or looped:
+            if len({kind for at_, kind in group if takes[at_]}) >= least:
                 return row, found, OPENED
+            tried += 1
+            if tried <= _GROUPS and any(_SHELL_LOOP.search(rows[at_]) for at_ in {at_ for at_, _kind in group}) and any(_SHELL_READS.search(line) for line in rows[row:last + 8]):
+                return row, found, OPENED
+            weak = (row, found, NOT_READ) if tried == _GROUPS + 1 else weak
             continue
-        direct = {kind for at_, kind in group if re.search(rf"\b(?:{reads})\s?\(", rows[at_])}
-        if len(direct) >= least:
+        if len({kind for at_, kind in group if takes[at_]}) >= least:
             return row, found, OPENED
         tried += 1
         if tried > _GROUPS:  # the calls of the places that follow are still read, their loops are not
             weak = (row, found, NOT_READ) if tried == _GROUPS + 1 else weak
             continue
         head = next((match[1] for back in range(row, max(-1, row - 4), -1) if (match := re.match(r"\s*(?:const\s|let\s|var\s|export\s|self\.)*\s?(\w{1,60})\s?(?::[^=\n]{1,60})?=\s?[\[({]", rows[back])) is not None), "")
-        after = "\n".join(rows[max(0, row - 3):last + 40]) + "\n" + ("\n".join(line for line in rows if re.search(rf"\b{head}\b", line)) if head else "")
+        of_head = re.compile(rf"\b{head}\b") if head else None
+        after = "\n".join(rows[max(0, row - 3):last + 40]) + "\n" + ("\n".join(line for line in rows if of_head.search(line)) if of_head is not None else "")
+        if code.meter is not None:
+            code.meter.tick(len(code.text), code.path)
         for loop in _LOOP.finditer(after[:20_000]):
             source, entries = loop[3] or loop[4] or loop[7] or "", [name for name in (loop[1], loop[2], loop[5], loop[6]) if name]
-            if not (head and re.search(rf"\b{head}\b", source) or re.match(r"\s*[\[({]", source)):
+            if not (of_head is not None and of_head.search(source) or re.match(r"\s*[\[({]", source)):
                 continue
-            body = _body(code.text, loop[0], after, loop.end())
-            alias = {match[1] for match in re.finditer(r"(?m)\b(\w{1,40})\s?=\s?([^\n]{1,300})", body) if any(re.search(rf"\b{name}\b", match[2]) for name in entries)}
-            names = "|".join(re.escape(name) for name in (*entries, *alias))
-            if re.search(rf"\b(?:{reads})\s?\([^\n]{{0,200}}?\b(?:{names})\b|\b(?:{names})\)?\.(?:{_READS})\s?\(", body):
+            what = judged.get((loop[0], tuple(entries)))
+            if what is None:
+                body = _body(code.text, loop[0], after, loop.end())
+                if code.meter is not None:
+                    code.meter.tick(len(body), code.path)
+                names = {*entries, *(match[1] for match in _SETS.finditer(body) if not _words(match[2]).isdisjoint(entries))}
+                what = judged[(loop[0], tuple(entries))] = OPENED if _uses(reads, _OF_READS, names, body) else LOOKED_FOR if _uses(_TESTED, _OF_TESTS, names, body) else ""
+            if what == OPENED:
                 return row, found, OPENED
-            if re.search(rf"\b(?:{_TESTS})\s?\([^\n]{{0,200}}?\b(?:{names})\b|\b(?:{names})\)?\.(?:{_TESTS})\s?\(", body):
-                weak = weak or (row, found, LOOKED_FOR)
+            weak = weak or ((row, found, LOOKED_FOR) if what else None)
+    if past and weak is None and any(len({kind for _row, kind in named[start:start + 60]}) >= least for start in range(0, len(named), 30)):
+        weak = (named[0][0], sorted({kind for _row, kind in named}), NOT_READ)
     return weak
 
 
+_SHELL_READS = re.compile(r"\b(?:cat|cp|scp|rsync|tar|zip|base64|head|tail|xxd|curl|mv|install)\b")
+_SHELL_LOOP = re.compile(r"\bfor\s+\w+\s+in\b")
+_SETS = re.compile(r"\b(\w{1,40})\s?=\s?([^\n]{1,300})")
+_TESTED = re.compile(rf"\b(?:{_TESTS})\s?\((?=([^\n]{{0,200}}))")
+_OF_READS, _OF_TESTS = (re.compile(rf"\b(\w{{1,60}})\)?(?:\.\w{{1,20}}\(\))?\.(?:{calls})\s?\(") for calls in (_READS, _TESTS))
+
+
+def _words(text: str) -> set[str]:
+    return set(re.findall(r"\w+", text))
+
+
+def _uses(given: re.Pattern[str], own: re.Pattern[str], names: Collection[str], body: str) -> bool:
+    """Whether a call is given one of the names, or is a method of one of them."""
+    return any(not _words(call[1]).isdisjoint(names) for call in given.finditer(body)) or any(call[1] in names for call in own.finditer(body))
+
+
+_DEFINITIONS, _OWN_READERS = 400, 40
+_GIVEN_READS = re.compile(rf"\b(?:{_READS})\s?\((?=([^\n]{{0,200}}))")
 _OWN = re.compile(r"\bdef\s+(\w{1,60})\s?\(\s?(\w{1,60})|\bfunction\s+(\w{1,60})\s?\(\s?(\w{1,60})|\b(?:const|let|var)\s+(\w{1,60})\s?=\s?(?:async\s?)?\(?\s?(\w{1,60})[^\n=]{0,60}=>")
 
 
-def _own_readers(code: Code) -> list[str]:
-    """The functions of a program that open what they are given."""
+def _own_readers(code: Code) -> tuple[list[str], bool]:
+    """The functions of a program that open what they are given, and whether there are more definitions than are looked at."""
     found: list[str] = []
-    for own in _OWN.finditer(code.text):
+    for count, own in enumerate(_OWN.finditer(code.text)):
+        if count == _DEFINITIONS or len(found) == _OWN_READERS:
+            return found, True
         name, given = next((name, given) for name, given in ((own[1], own[2]), (own[3], own[4]), (own[5], own[6])) if name)
         body = "\n".join(code.text[own.end():own.end() + 1500].split("\n", 9)[:9])
-        if len(found) < 40 and re.search(rf"\b(?:{_READS})\s?\([^\n]{{0,200}}?\b{given}\b|\b{given}\)?(?:\.\w{{1,20}}\(\))?\.(?:{_READS})\s?\(", body) is not None:
+        if code.meter is not None:
+            code.meter.tick(len(body), code.path)
+        if _uses(_GIVEN_READS, _OF_READS, (given,), body):
             found.append(re.escape(name))
-    return found
+    return found, False
 
 
 def _body(text: str, header: str, after: str, end: int) -> str:
@@ -314,7 +353,7 @@ def stores(package: Package) -> Iterator[Hit]:
             continue
         addresses = [number for number, line in enumerate(unit.lines, 1) for found in _ADDRESS.finditer(line[:8000]) if "." in found[1] and at.address(found[1].partition(":")[0].lower()) == at.REAL]
         for number, line in enumerate(unit.lines, 1):
-            if _SETTING.search(line) is not None and any(abs(number - one) <= 25 for one in addresses):
+            if _SETTING.search(line) is not None and (near := bisect.bisect_left(addresses, number - 25)) < len(addresses) and addresses[near] <= number + 25:
                 yield Hit(unit.path, number, line.strip(), "setting", "medium", "a key or credential file is a setting beside an outside address")
                 break
 

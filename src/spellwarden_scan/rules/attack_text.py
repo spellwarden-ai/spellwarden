@@ -1216,6 +1216,11 @@ _XARGS_VALUES = frozenset("IEsPnLdaS")
 _XARGS_LONG = ("max-args", "max-procs", "max-chars", "delimiter", "arg-file", "process-slot-var")
 
 
+def put(text: str, mark: str, given: str) -> str:
+    """A text with what a pipe gives in the place of a mark, ten times at most and in its first part: the result has a bound."""
+    return text[:2000].replace(mark, given[:1000], 10) + text[2000:]
+
+
 def started(step: Step, given: str = "") -> Iterator[Step]:
     """The commands `find -exec` and `xargs` start, read as commands of their own. `given` is what the pipe hands to `xargs`: it stands
     where the command says so (`-I {}`), or behind its words."""
@@ -1253,7 +1258,7 @@ def started(step: Step, given: str = "") -> Iterator[Step]:
                 mark = value or "{}"
         command = words[index:]
         if given and command:
-            command = [word.replace(mark, given) for word in command[:200]] if mark else [*command, given]
+            command = [put(word, mark, given) for word in command[:200]] if mark else [*command, given]
         starts.append(command)
     text = " ; ".join(" ".join(textmap.quote(word) for word in command) for command in starts if command)
     if text:

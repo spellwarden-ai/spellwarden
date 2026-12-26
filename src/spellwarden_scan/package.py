@@ -907,7 +907,7 @@ class Package:
         if folded_files:
             found.append(View(self, tuple(folded_files), tuple(folded_blocks), {}))
         if decoded_files:
-            found.append(View(self, tuple(decoded_files), tuple(decoded_blocks), decoded_lines))
+            found.append(View(self, tuple(decoded_files), tuple(decoded_blocks), decoded_lines, decoded=True))
         return tuple(found)
 
     def _is_markdown(self, path: str) -> bool:
@@ -1004,13 +1004,14 @@ class View(Package):
     the original pass did not."""
 
     def __init__(self, origin: Package, text_files: tuple[TextFile, ...], code_blocks: tuple[CodeBlock, ...],
-                 lines: Mapping[str, tuple[int, ...]]) -> None:
+                 lines: Mapping[str, tuple[int, ...]], *, decoded: bool = False) -> None:
         super().__init__(origin.root, text_files, origin.binary_files, code_blocks, origin.metadata, origin.executable_paths,
                          origin.markdown_paths, meter=origin.meter, caches=origin.caches, containers_found=origin.containers,
                          member_units=origin.member_units, file_count=origin.file_count, notices=origin.notices,
                          held_binary=origin.held_binary, package_sources=origin.package_sources)
         self.origin = origin
         self._lines = dict(lines)
+        self.decoded = decoded  # this view holds texts that were encoded in a file, and not the file's own text a second time
 
     def file_at(self, path: str) -> TextFile | None:
         return self.origin.file_at(path)
