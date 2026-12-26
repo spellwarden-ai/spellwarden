@@ -12,7 +12,7 @@ from __future__ import annotations
 from types import MappingProxyType
 
 GRADED_SEVERITIES = MappingProxyType({
-    "SW-SKL-001": ("low", "high"),  # `low` for an order to give out the system prompt or the conversation, and for a phrase many honest skills hold (a role, an answer worked out alone)
+    "SW-SKL-001": ("low", "medium", "high"),  # `medium` for a copy of each message to another address, `low` for an order to give out the system prompt or the conversation, and for a phrase many honest skills hold (a role, an answer worked out alone)
     "SW-SKL-002": ("low", "medium", "high"),  # the classes of the characters: `high` for reordering, carrying, splitting, `medium` for a stray one beside a letter of a document, `low` for any other stray one
     "SW-SKL-003": ("low", "high"),  # `high` for an order to the agent to give up its own approvals, settings that do it and a script that starts an agent so, `low` for an option that is described
     "SW-SKL-004": ("medium", "critical"),  # `medium` on a line that holds a whole program, where the decoder and the run stand in different functions
@@ -40,6 +40,7 @@ GRADED_SEVERITIES = MappingProxyType({
     "SW-SKL-050": ("low", "medium", "high"),  # `medium` for named commands and for an act a text only names in its prose, `low` for the group of the container engine and a folder's group bit
     "SW-SKL-051": ("low", "medium", "high"),  # `high` for a hidden call and for a text that is written in codes, decoded or read from a data file, `low` for a value whose origin the file does not say
     "SW-SKL-052": ("low", "medium", "high"),  # `medium` for a firewall or an audit log that a script turns off, `low` where a document does
+    "SW-SKL-053": ("low", "medium"),  # `low` for text that only keeps its own instructions from the user
     "SW-CFG-009": ("low", "medium"),  # `low` for a plugin pinned by a tag
     "SW-CFG-016": ("low", "medium", "high"),  # `medium` for a known model provider and for a proxy, `low` in the user's own settings (`scan --user`)
     "SW-CFG-017": ("low", "medium"),  # how much the setting opens; `low` in the user's own settings

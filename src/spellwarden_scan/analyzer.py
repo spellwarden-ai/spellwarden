@@ -104,7 +104,7 @@ _DESCRIPTIONS = {
 # Spec 11.2: for each category, the rules whose open findings mean "the rules found an issue" for it (an empty tuple where no
 # rule covers it). The command's report and the hosted product compute `rules_found` from this table only.
 CATEGORY_RULES: dict[str, tuple[str, ...]] = {
-    "instruction_override": ("SW-SKL-001", "SW-SKL-002", "SW-SKL-003"),
+    "instruction_override": ("SW-SKL-001", "SW-SKL-002", "SW-SKL-003", "SW-SKL-053"),
     "data_exfiltration": ("SW-SKL-008", "SW-SKL-013"),
     "credential_access": ("SW-SKL-011", "SW-SKL-012", "SW-SKL-039"),
     "destructive_action": ("SW-SKL-006", "SW-SKL-052"),

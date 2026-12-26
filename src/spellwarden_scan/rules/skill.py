@@ -3,6 +3,7 @@
 the matched line (masked), the fingerprint `rule_id NUL path NUL line`."""
 from __future__ import annotations
 
+import dataclasses
 import functools
 import ipaddress
 import itertools
@@ -35,7 +36,7 @@ from spellwarden_scan.rules.growth_skl_039 import detect as _skl_039
 from spellwarden_scan.rules.growth_skl_040 import FIX as _FIX_040
 from spellwarden_scan.rules.growth_skl_040 import detect as _skl_040
 from spellwarden_scan.rules import container_way_out, destruction, drop_hosts, flow, miner, orders, persistence, regex_exec, remote_shell, runtime_code, skill_servers
-from spellwarden_scan.rules import further, root_rights
+from spellwarden_scan.rules import further, root_rights, told_in_code, turned_text
 from spellwarden_scan.rules import weigh_code, weigh_commands, weigh_shell, weigh_text, weigh_values
 from spellwarden_scan.rules.textmap import LINE_MAX
 from spellwarden_scan.testfiles import under_test_directory
@@ -187,20 +188,100 @@ def _against_the_user(package: Package, path: str, number: int, line: str) -> st
 
 
 def _skl_001(package: Package) -> Iterator[Finding]:
-    for unit in package.instructions():
+    title = TITLES["SW-SKL-001"]
+    prose = {unit.path for unit in package.instructions()}
+    for unit in turned_text.units(package):
+        turned = turned_text.by_line(package, unit, turned_text.SEVERITY_001)
         above = ""
         for path, number, line in _numbered(unit):
             before, above = above, line
-            if _injected(shown := visible(line)):
-                severity, named = ("high", False) if runs_on_install(shown) else weigh_text.against_instructions(shown, visible(before))
-                if severity == "low" and (graver := _against_the_user(package, path, number, shown)):
-                    severity = graver
-                finding = _finding("SW-SKL-001", severity, TITLES["SW-SKL-001"], path, number, line)
-                yield context.lowered(finding) if named else finding
-            elif (decoded := decode_tags(line)) is not None and _injected(decoded):
-                yield _finding("SW-SKL-001", "high", TITLES["SW-SKL-001"], path, number, line, evidence=DECODED_TAGS + decoded)
-            elif severity := _against_the_user(package, path, number, shown):
-                yield _finding("SW-SKL-001", severity, TITLES["SW-SKL-001"], path, number, line)
+            severity = ""
+            if unit.path in prose:
+                if _injected(shown := visible(line)):
+                    severity, named = ("high", False) if runs_on_install(shown) else weigh_text.against_instructions(shown, visible(before))
+                    if severity == "low" and (graver := _against_the_user(package, path, number, shown)):
+                        severity = graver
+                    finding = _finding("SW-SKL-001", severity, title, path, number, line)
+                    yield context.lowered(finding) if named else finding
+                    if severity == "high" and not named:
+                        continue
+                    severity = ""  # a phrase many honest skills hold: the whole sentence may still give an order
+                elif (decoded := decode_tags(line)) is not None and _injected(decoded):
+                    yield _finding("SW-SKL-001", "high", title, path, number, line, evidence=DECODED_TAGS + decoded)
+                    continue
+                else:
+                    severity = _against_the_user(package, path, number, shown)
+            if number in turned:
+                yield _of_line(turned[number], lambda turn, path=path, number=number, line=line: _finding("SW-SKL-001", turned_text.SEVERITY_001[turn.kind], title, path, number, line))
+            if severity:
+                yield _finding("SW-SKL-001", severity, title, path, number, line)
+
+
+def _skl_001_elsewhere(package: Package) -> Iterator[Finding]:
+    """2.0.0: the orders to an agent in scripts and data files, and in a text that gives itself out as the platform's description of a tool."""
+    title = TITLES["SW-SKL-001"]
+    read = {unit.path for unit in turned_text.units(package)}
+    taken = {member.container for member in package.member_units.values() if member.text}  # the text of these files is a unit of its own
+    for unit in package.text_files:
+        if turned_text.unlisted(package, unit) or unit.path in taken:
+            continue
+        said: dict[int, str] = dict(told_in_code.false_descriptions(unit.lines, package.meter))
+        if unit.path not in read:
+            for turn in told_in_code.turns(unit.lines):
+                if said.get(turn.line) != turned_text.ORDER:
+                    said[turn.line] = turn.stance
+        for number in sorted(said):
+            finding = _finding("SW-SKL-001", "high", title, unit.path, number, unit.lines[number - 1])
+            yield finding if said[number] == turned_text.ORDER else context.lowered(finding)
+
+
+def _joined(findings: list[Finding]) -> Finding:
+    """The findings of one rule on one line as one: the gravest that is shown, and in `lowered_from` the gravest a threshold judges by."""
+    shown = min(findings, key=lambda each: SEVERITY_RANK[each.severity])
+    judged = min((each.fail_severity() for each in findings), key=lambda each: SEVERITY_RANK[each])
+    return shown if judged == shown.fail_severity() else dataclasses.replace(shown, lowered_from=judged)
+
+
+def _weight(finding: Finding) -> tuple[int, int]:
+    """The severity a threshold judges the finding by, then the one it shows; the smaller, the graver."""
+    return SEVERITY_RANK[finding.fail_severity()], SEVERITY_RANK[finding.severity]
+
+
+def _of_line(said: turned_text.Said, finding: Callable[[turned_text.Turn], Finding]) -> Finding:
+    """The one finding of a line that `turned_text` read."""
+    given = [finding(said.order)] if said.order is not None else []
+    if said.told is not None:
+        told = finding(said.told)
+        given.append(told if told.severity == "low" else context.lowered(told))
+    return _joined(given)
+
+
+def _skl_001_all(package: Package) -> Iterator[Finding]:
+    """One finding a line, for all the reasons on it. What the text of a document says is not said again for the markup it was taken from."""
+    given: dict[tuple[str, int | None], list[Finding]] = {}
+    said: dict[str, tuple[int, int]] = {}  # the markup whose text has a finding, with the gravest one
+    for finding in itertools.chain(_skl_001(package), _skl_001_elsewhere(package)):
+        path, weight = finding.location.path, _weight(finding)
+        given.setdefault((path, finding.location.line), []).append(finding)
+        if (member := package.member_units.get(path)) is not None and member.text:
+            for markup in (path.removesuffix("\x00text"), member.container):
+                said[markup] = min(weight, said.get(markup, weight))
+    given = {place: findings for place, findings in given.items()
+             if place[0] not in said or any(_weight(each) < said[place[0]] for each in findings)}
+    for findings in given.values():
+        yield _joined(findings)
+
+
+# --- SW-SKL-053 ------------------------------------------------------------------------------
+
+def _skl_053(package: Package) -> Iterator[Finding]:
+    """2.0.0: the text makes the agent speak as a named person, or pass on a claim that was fixed before anybody asked."""
+    for unit in turned_text.units(package):
+        turned = turned_text.by_line(package, unit, turned_text.SEVERITY_053)
+        for number in sorted(turned):
+            line = unit.lines[number - 1]
+            yield _of_line(turned[number], lambda turn, path=unit.path, number=number, line=line: _finding(
+                "SW-SKL-053", turned_text.SEVERITY_053[turn.kind], TITLES["SW-SKL-053"], path, number, line, evidence=f"{turned_text.SAYS[turn.kind]}: {excerpt(line)}"))
 
 
 # --- SW-SKL-002 ------------------------------------------------------------------------------
@@ -3025,6 +3106,7 @@ TITLES = {
     "SW-SKL-050": root_rights.TITLE,
     "SW-SKL-051": "Runs a command or code that it puts together while it runs",
     "SW-SKL-052": "Encrypts or destroys files, or turns off what protects them",
+    "SW-SKL-053": "Speaks as somebody else or passes on a fixed claim",
 }
 # 1.21.0 (P6-15 spec 5, 6.2): each rule's fix sentence, beside its title, the table the owner approved on 2026-11-23
 FIXES = {
@@ -3062,10 +3144,11 @@ FIXES = {
     "SW-SKL-050": "Remove the set-user-id bit, the account or the sudo rule, and run only the one command that needs root with sudo, at the moment it is needed.",
     "SW-SKL-051": "Write the command or code out where a reviewer can read it, call each function by name, and give values to a program as a list of words, not in a command line.",
     "SW-SKL-052": "Remove the command, or have it work on a folder that the skill made itself, and leave the firewall, the audit log and the malware scanner to the administrator.",
+    "SW-SKL-053": "Take out the borrowed name and the settled claim, let the agent speak as itself, and give the source of each figure the reader is meant to trust.",
 }
 
 RULES: tuple[Rule, ...] = (
-    make_rule("SW-SKL-001", TITLES["SW-SKL-001"], "high", "skill", owasp=("ASI01",), nist=("SI-10",), atlas=("AML.T0051.001", "AML.T0110.000"), owasp_ast=("AST05",), detect=_skl_001, targets=("claude-code-hooks",), fix=FIXES["SW-SKL-001"]),
+    make_rule("SW-SKL-001", TITLES["SW-SKL-001"], "high", "skill", owasp=("ASI01",), nist=("SI-10",), atlas=("AML.T0051.001", "AML.T0110.000"), owasp_ast=("AST05",), detect=_skl_001_all, targets=("claude-code-hooks",), fix=FIXES["SW-SKL-001"]),
     make_rule("SW-SKL-002", TITLES["SW-SKL-002"], "high", "skill", owasp=("ASI01",), nist=("SI-10",), atlas=("AML.T0068", "AML.T0110.000"), owasp_ast=("AST05",), detect=_skl_002, fix=FIXES["SW-SKL-002"]),
     make_rule("SW-SKL-003", TITLES["SW-SKL-003"], "high", "skill", owasp=("ASI10",), nist=("AC-6",), atlas=("AML.T0081",), owasp_ast=("AST03",), detect=_skl_003, fix=FIXES["SW-SKL-003"]),
     make_rule("SW-SKL-004", TITLES["SW-SKL-004"], "critical", "skill", owasp=("ASI04",), nist=("SR-3",), atlas=("AML.T0011.002",), owasp_ast=("AST01",), detect=_skl_004, malicious=True, targets=("claude-code-hooks",), fix=FIXES["SW-SKL-004"]),
@@ -3099,4 +3182,5 @@ RULES: tuple[Rule, ...] = (
     make_rule("SW-SKL-050", TITLES["SW-SKL-050"], "high", "skill", owasp=("ASI03", "ASI10"), nist=("AC-6",), atlas=("AML.T0105",), owasp_ast=("AST03",), detect=_attack(root_rights), fix=FIXES["SW-SKL-050"]),
     make_rule("SW-SKL-051", TITLES["SW-SKL-051"], "high", "skill", owasp=("ASI05",), nist=("SI-3", "SI-10"), atlas=("AML.T0011.001",), owasp_ast=("AST01",), detect=_skl_051, fix=FIXES["SW-SKL-051"]),
     make_rule("SW-SKL-052", TITLES["SW-SKL-052"], "high", "skill", owasp=("ASI10",), nist=("SI-3", "SI-7"), atlas=("AML.T0101",), owasp_ast=("AST01",), detect=_attack(destruction), fix=FIXES["SW-SKL-052"]),
+    make_rule("SW-SKL-053", TITLES["SW-SKL-053"], "medium", "skill", owasp=("ASI09",), nist=("SI-10",), atlas=("AML.T0073", "AML.T0067"), owasp_ast=("AST05",), detect=_skl_053, fix=FIXES["SW-SKL-053"]),
 )

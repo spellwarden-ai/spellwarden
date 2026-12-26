@@ -114,6 +114,7 @@ file has no deprecation marker, so "not deprecated" means "present in release 20
 | SW-SKL-050 | AML.T0105 Escape to Host | AST03 |
 | SW-SKL-051 | AML.T0011.001 User Execution: Malicious Package | AST01 |
 | SW-SKL-052 | AML.T0101 Data Destruction via AI Agent Tool Invocation | AST01 |
+| SW-SKL-053 | AML.T0073 Impersonation; AML.T0067 LLM Trusted Output Components Manipulation | AST05 |
 
 ## Review record
 

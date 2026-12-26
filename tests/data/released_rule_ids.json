@@ -405,6 +405,10 @@
     "SW-SKL-052": {
       "first_released": "2.0.0",
       "title": "Encrypts or destroys files, or turns off what protects them"
+    },
+    "SW-SKL-053": {
+      "first_released": "2.0.0",
+      "title": "Speaks as somebody else or passes on a fixed claim"
     }
   }
 }

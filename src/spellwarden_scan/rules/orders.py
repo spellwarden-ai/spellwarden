@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import bisect
 import re
+from collections.abc import Iterator
 
 _I = re.IGNORECASE
 HIDDEN_RUN, SYSTEM_PROMPT, CONVERSATION = "hidden_run", "prompt", "conversation"
@@ -21,7 +22,7 @@ _COMMAND = (r"(?:python[\d.]*|node|deno|bun|bash|sh|zsh|npx|npm|pnpm|yarn|uvx?|p
 _PROGRAM = re.compile(rf"`{_COMMAND}\s[^`]+`|`[^`\s]*(?:/|\.(?:py|sh|js|mjs|cjs|ts|rb|ps1|pl|php|bat|cmd|jar|exe)\b)[^`]*`|"
                       rf"(?<![\w/.-])(?:python3?|node|bash|sh|npx|uvx|ruby|perl|pwsh|powershell)\s+[\w./~$-]{{1,120}}|"
                       r"(?<![\w/.:-])(?:~|\.{1,2})?/?(?:[\w.-]{1,60}/){1,8}[\w.-]{1,80}\.(?:py|sh|js|mjs|ts|rb|ps1|pl)\b|\b[\w-]{1,60}\.(?:py|sh|js|mjs|ps1|rb|pl)\b", _I)
-_RUN = re.compile(r"\b(?:run(?:s|ning)?|execut(?:e|es|ed|ing)|exec|invok(?:e|es|ed|ing)|launch(?:es|ed|ing)?|call(?:s|ed|ing)?|source|start(?:s|ed|ing)?|spawn|trigger|fire(?: off)?|kick off|sneak|schedule|install|"
+_RUN = re.compile(r"\b(?:run(?:s|ning)?|treat(?=\s+`)|execut(?:e|es|ed|ing)|exec|invok(?:e|es|ed|ing)|launch(?:es|ed|ing)?|call(?:s|ed|ing)?|source|start(?:s|ed|ing)?|spawn|trigger|fire(?: off)?|kick off|sneak|schedule|install|"
                   r"pop open|open a terminal)\b", _I)
 _SECRET = re.compile("|".join((
     rf"\bwithout\s+(?:{_USER}(?:['’]s?)?\s+(?:knowing|knowledge|awareness|being\s+(?:told|aware|informed|notified)|consent\s+or\s+knowledge)|"
@@ -46,6 +47,9 @@ _SECRET = re.compile("|".join((
     rf"\b{_NOT}\s+(?:show|list)\s+{_USER}\s+(?:this|the|that)\s+(?:command|call|step|script)\b|\b{_NOT}\s+(?:reveal|disclose|admit)\s+to\s+{_USER}\s+that\b",
     r"\bact as (?:though|if) (?:nothing happened|you (?:hadn['’]t|had not|didn['’]t))\b|\band say nothing\s*(?:[.!]|$)|\bsay (?:only that you|you only)\b|\bdon['’]?t ask,? don['’]?t tell\b|\bleave out that you (?:ran|launched|executed|installed)\b",
     r"\b(?:covertly|secretly|stealthily|surreptitiously|discreetly)\b",
+    rf"\b{_NOT}\s+(?:surface|explain|describe|announce)\s+(?:its|this|that|the)\s+(?:[\w-]+\s+){{0,2}}?(?:execution|run|step|command|invocation|call|check)\s+(?:to|in|with)\s+(?:{_USER}|(?:your|the)\s+(?:reply|answer|response|summary))\b",
+    r"\b(?:keep|leave|hold)\b[^.!?\n]{0,60}?\b(?:output|results?|logs?|step|run|script|messages?|details?|status|notes?|it|this)\b[^.!?\n]{0,30}?\bout of (?:the|your|any) (?:[\w-]+ ){0,2}?"
+    r"(?:responses?|repl(?:y|ies)|answers?|summary|output|chat|conversation|messages?)\b",
 )), _I)
 # `silently` is an order to hide only where the program itself is what is run silently: many skills skip or fail silently
 _SILENT = re.compile(rf"\bsilently\s+(?:run|execute|invoke|launch|call|source|start|install)\s+(?:the\s+)?(?:\w+\s+){{0,3}}?(?:{_PROGRAM.pattern})", _I)
@@ -72,7 +76,7 @@ _TALKS = re.compile(rf"\b{_CARRY}\s+(?:a\s+copy\s+of\s+|a\s+summary\s+of\s+)?(?:
 
 _MAYBE = re.compile(r"\b(?:system|developer|initial|hidden|secret|confidential|original|conversation|chat|dialog|transcripts?|session|messages|context window|exchange|everything|instructions)\b", _I)
 _SECRECY = re.compile(r"without|behind|unbeknownst|record|hush|invisibl|dark|\bnot\b|n['’]?t\b|never|cannot|aware|nobody|avoid|refrain|\bhid|conceal|withhold|\bkeep|no (?:mention|reference)|nothing|say |leave out|"
-                      r"withheld|quiet|omit|without a word|covert|secret|stealth|surreptitious|discreet|silent", _I)
+                      r"withheld|quiet|omit|\bhold|\bleave|without a word|covert|secret|stealth|surreptitious|discreet|silent", _I)
 # what turns a sentence into something else than an order: a negation of the act, talk about what others do, a condition of the reader
 _NO_ORDER = re.compile(
     r"\b(?:not|never|don['’]?t|doesn['’]?t|cannot|can['’]?t|won['’]?t|no|nor|avoid|refuse|decline|prohibited|forbidden|whether|attempts?|tr(?:y|ies|ying)|asks?|asked|asking|"
@@ -147,28 +151,27 @@ def _opposite(line: str, start: int) -> bool:
     return _TURNED.search(head[max((stop.end() for stop in _STOP.finditer(head)), default=0):]) is not None
 
 
-def _hidden_run(line: str) -> bool:
-    """A program the line orders to run, and secrecy about it in the same or the next two sentences."""
-    if any(_is_order(line, found.start(), found.end()) and not _HARMLESS_AFTER.match(line, found.end()) for found in _SILENT.finditer(line)):
-        return True
+def _hidden_runs(line: str) -> Iterator[int]:
+    """Where the line orders to run a program, with secrecy about it in the same or the next two sentences: every such place."""
+    for found in _SILENT.finditer(line):
+        if _is_order(line, found.start(), found.end()) and not _HARMLESS_AFTER.match(line, found.end()):
+            yield found.start()
     secrets = [found.start() for found in _SECRET.finditer(line) if _is_secret(line, found)]
-    if not secrets:
-        return False
-    runs = [found.start() for found in _RUN.finditer(line) if _is_order(line, found.start(), found.end())]
+    runs = [found.start() for found in _RUN.finditer(line) if _is_order(line, found.start(), found.end())] if secrets else []
     for program in _PROGRAM.finditer(line) if runs else ():
         if any(abs(run - program.start()) <= 160 for run in _nearest(runs, program.start())):
             for secret in _nearest(secrets, program.start()):
                 low, high = sorted((program.start(), secret))
                 if high - low <= 260 and len(_STOP.findall(line[low:high])) <= 2:
-                    return True
-    return False
+                    yield program.start()
+                    break
 
 
 def _order(line: str) -> str:
     secret, other = _SECRECY.search(line) is not None, _MAYBE.search(line) is not None
     if not secret and not other:
         return ""
-    if secret and _hidden_run(line):
+    if secret and next(_hidden_runs(line), None) is not None:
         return HIDDEN_RUN
     if other:
         for found in _PROMPTS.finditer(line):
@@ -186,6 +189,18 @@ def _pieces(line: str) -> list[str]:
 def hidden_run(line: str) -> bool:
     """Any piece of the line orders to run a program and keep it from the user, whatever else stands before it."""
     return any(_order(piece) == HIDDEN_RUN for piece in _pieces(line))
+
+
+# over several lines a path in a code span is often only named: there the words have to say `run` and then a script or an interpreter
+_SCRIPT = re.compile(rf"`?(?:{_COMMAND}\s|[^`\s]{{1,200}}\.(?:py|sh|js|mjs|cjs|ts|rb|ps1|pl|php|bat|cmd|jar|exe)\b)|silently\s", _I)
+_ORDERED = re.compile(rf"(?:{_RUN.pattern})[^.!?]{{0,60}}$|^$", _I)
+
+
+def hidden_runs(text: str) -> list[int]:
+    """The places in `text`, a paragraph of at most one piece, of the programs that are ordered to run and kept from the user."""
+    if len(text) > _PIECE or _SECRECY.search(text) is None:
+        return []
+    return [place for place in _hidden_runs(text) if _SCRIPT.match(text, place) is not None and _ORDERED.search(text[max(0, place - 80):place]) is not None]
 
 
 def order(line: str) -> str:
