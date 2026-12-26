@@ -317,6 +317,7 @@ def readable(text: str) -> str:
 SECRET_WORDS = re.compile(r"(?<![A-Z0-9]_)(?:api[_-]?)?(?:key|token|secret|passw(?:or)?d|pass|cred(?:ential)?s?|auth|private)(?![A-Za-z]{3}|_[A-Z]{3})", _I)
 _NAMED = re.compile(r"^\^?[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+=?\$?$")
 _SECRET_NAME = re.compile(r"KEY|TOKEN|SECRET|PASS|CRED|AUTH|PRIVATE|DATABASE_URL|DSN", _I)
+_VARIABLE = re.compile(r"[A-Z][A-Z0-9_]{2,80}")
 NAMED_MANY = 3  # this many named secrets of two or more services, read in one loop, are a search and not a client's configuration
 
 
@@ -440,6 +441,11 @@ def secret_words(text: str) -> frozenset[str]:
 def tells(text: str) -> bool:
     """Whether a text names something that matters to a flow: a file of secrets, the environment, a call to another machine."""
     return PATH_WORDS.search(text) is not None or ENVIRONMENT_WORDS.search(text) is not None or FETCH_WORDS.search(text) is not None
+
+
+def of_variable(name: str, line: int) -> tuple[Origin, ...]:
+    """The origin of one variable of the environment whose name says it is a secret."""
+    return (Origin("environment", name, line, PART),) if _VARIABLE.fullmatch(name) and _SECRET_NAME.search(name) else ()
 
 
 def named_secrets(texts: Iterable[str]) -> list[str]:
