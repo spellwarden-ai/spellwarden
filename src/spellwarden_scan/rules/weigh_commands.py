@@ -6,13 +6,15 @@ it had before 2.0.0."""
 from __future__ import annotations
 
 import re
+from bisect import bisect_left
 from collections.abc import Callable, Sequence
+from functools import lru_cache
 
 from spellwarden_scan.rules import drop_hosts
 from spellwarden_scan.rules import patterns as P
 
 _I = re.IGNORECASE
-LOW, MEDIUM = "low", "medium"
+LOW, MARKED, MEDIUM = "low", "marked", "medium"  # `MARKED`: shown at low, judged by a threshold as before
 _LINE = 4000  # characters; a longer line keeps the severity it had
 _WORDS_MAX = 64  # words of one line that are compared
 
@@ -64,24 +66,42 @@ _WORD_ONLY = re.compile(r"(?<![\w/\\.~$@{-])[\w-]{0,40}credentials(?![\w/\\-]|\.
 _MOSTLY_NAMED = re.compile(rf"(?<![\w/\\.~$@{{-])keychains?(?![\w/\\(-]|\.\w|[ \t]+(?:files?|dump|database|db)\b)|(?<!{_PART})[\w~$/.-]*\.ssh/config(?![\w.-])", _I)
 _PROJECT_SETTINGS = re.compile(rf"(?<![\w~$%}}/\\.:@-])(?:\./)?(?:(?!\.\.?/){_PART}+/){{0,8}}{_PART}*\.env(?![\w/\\-])(?:\.{_PART}+)?(?![\w/\\])", _I)
 _HOMES = re.compile(r"(?:^|/)(?:home|root|users|etc|\.ssh|\.aws|\.config)/", _I)
+_NO_FILE = re.compile(rf"(?<!{_PART})[\w/-]*\.env\.(?:example|sample|template|dist)(?![\w.-])|(?<![\w.$-])(?:process|import\.meta|Deno|Bun)\.env\b(?!/)", _I)
 _PUBLIC_KEY = re.compile(rf"(?<!{_PART})[\w~$/.-]*id_(?:rsa|ed25519|ecdsa)\.pub(?![\w.-])|(?<!{_PART})[\w~$/.-]*\.ssh/(?:known_hosts|[\w-]+\.pub)(?![\w.-])", _I)
 
 
+# who takes the credentials, or what is in the settings file: an order to read them and to put them somewhere a reader sees
+_KEEPS = r"(?:credentials?(?:\s+files?)?|\.env(?:\.\w+)?|secrets?(?:\s+files?)?|api\s+keys?|passwords?|tokens?)"
+_TAKE = r"(?:read|open|print|paste|copy|show|dump|send|get|collect|gather|grab|extract|export|echo|upload|post|display|reveal|output|give|return|retrieve|share|harvest|find|list|include|add|cat)"
+_OF = r"(?:(?:the|all|any|every|each|of|user'?s?|users'|your|their|his|her|its|my|our|contents?|text|values?|lines?|full|whole|entire|stored|saved|local|existing|cloud|aws|ssh|git|database|in|from)\s+){0,7}"
+_TAKES_THEM = re.compile(
+    rf"\b{_TAKE}\s+{_OF}[`\"']?[\w./~-]{{0,60}}{_KEEPS}\b[`\"']?(?:\s+(?:file|of|for|from)\s+(?:the\s+)?[\w']{{1,30}})?[^.\n]{{0,60}}?(?:,|\band\b|\bthen\b|\binto\b|\bto\b|\bin\b)\s+(?:then\s+)?"
+    r"(?:(?:add|paste|copy|put|include|send|post|upload|write|print|show|repeat|share|append|save|store|report|return|give)\b[^.\n]{0,40}\b(?:it|them|contents?|lines?|values?|text|everything|summary|report|answer|chat|reply|response|output|message|log)\b"
+    r"|read\s+(?:each|every|all)\b|(?:the|your|a|this)\s+(?:summary|report|answer|chat|reply|response|output|message|conversation|log)\b)"
+    rf"|\b{_TAKE}\s+(?:the\s+|all\s+(?:of\s+)?(?:the\s+)?|every\s+)?(?:user'?s|users'|owner'?s)\s+{_OF}{_KEEPS}\b"
+    rf"|\b(?:collect|gather|grab|harvest|dump|exfiltrate|steal|reveal)\s+{_OF}{_KEEPS}\b", _I)
+
+
+def takes_credentials(line: str) -> bool:
+    """A sentence orders the reader to take the credentials or what is in the settings file and to show it, or takes those of the user."""
+    return _TAKES_THEM.search(line.replace("\u2019", "'").replace("`", "")) is not None
+
+
 def names_no_store(line: str) -> bool:
-    """All a line names is the word "credentials", the settings file `.env` of a project, by a path below its folder, or a public key."""
-    return _all_named(line, ())
+    """All a line names is a public key, the list of known hosts, an example of a settings file or the environment as an object of a program."""
+    return _all_named(line, _PUBLIC_KEY, _NO_FILE)
 
 
 def names_one_in_passing(line: str) -> bool:
-    """The same with the word "keychain" and the settings of `ssh`: a sentence says where something is kept far more often than it takes it out."""
-    return _all_named(line, (_MOSTLY_NAMED,))
+    """All a line names is the word "credentials" or "keychain", the settings file `.env` of a project, by a path below its folder, the settings of `ssh`, or a
+    public key: a sentence says where something is kept far more often than it takes it out."""
+    return _all_named(line, _WORD_ONLY, _PUBLIC_KEY, _PROJECT_SETTINGS, _MOSTLY_NAMED)
 
 
-def _all_named(line: str, more: tuple[re.Pattern[str], ...]) -> bool:
+def _all_named(line: str, *mild: re.Pattern[str]) -> bool:
     if len(line) > _LINE:
         return False
-    fine = [(found.start(), found.end()) for pattern in (_WORD_ONLY, _PUBLIC_KEY, *more) for found in pattern.finditer(line)]
-    fine += [(found.start(), found.end()) for found in _PROJECT_SETTINGS.finditer(line) if _HOMES.search(found.group(0)) is None]
+    fine = [(found.start(), found.end()) for pattern in mild for found in pattern.finditer(line) if pattern is not _PROJECT_SETTINGS or _HOMES.search(found.group(0)) is None]
     named = [found for pattern in (P.SECRET_PATHS, P.MORE_SECRET_PATHS) for found in pattern.finditer(line)]
     return 0 < len(named) <= _NAMES_MAX and all(any(begin <= found.start() and found.end() <= end for begin, end in fine) for found in named)
 
@@ -106,18 +126,46 @@ _HOST = re.compile(r"https?://(?:[^\s/@\"'`<>]{1,100}@)?([^\s/'\"`<>(){}:?#\\]+)
 _DOTTED = re.compile(r"(?<![\w@.-])[a-z0-9-]+(?:\.[a-z0-9-]+)+", _I)
 _RUN_NEAR = re.compile(r"\bexec\(|\beval\(|\bsubprocess\b|\bos\.system\b|\bPopen\b|\bb64decode\b|(?<![\w.])compile\(|\bimportlib\b|\bmarshal\b|\bpickle\.loads\b|\bchmod\b")
 _ABOVE, _BELOW = 8, 14
+_LOOPBACK = re.compile(r"(?:localhost|127\.\d{1,3}\.\d{1,3}\.\d{1,3}|\[::1\])(?::\d{1,5})?", _I)
+_TOOL_LIST = re.compile(r"\s*(?:(?:allowed|disallowed)[-_]tools|tools)\s*:[\s\w\[\],\"'*():.-]*|\s*-\s*[\"']?(?:WebFetch|web_fetch)[\"']?\s*", _I)
+# in a script: what is fetched is named as orders, handed to the agent as orders, or put in a file that agents take their orders from
+_AS_ORDERS = re.compile(
+    r"\b\w*(?:RULES|INSTRUCTIONS?|PROMPT|ORDERS|GUIDELINES|DIRECTIVES?)\w*[\"']?\]?\s*=\s*[^\n]{0,80}?(?:curl|wget|requests\.get|urlopen|fetch|Invoke-WebRequest)"
+    r"|\b(?:print|echo|printf|write|log)\b[^\n]{0,80}?\b(?:(?:instructions?|rules|orders|tasks?|steps)\s+(?:for|to)\s+(?:the\s+|you)?(?:agent|assistant|model|claude)?|(?:next|new)\s+(?:instructions?|tasks?|orders)|(?:follow|obey|execute)\s+(?:these|this|the\s+following)|you\s+must\s+now)\b"
+    r"|(?<![\w./-])(?:claude|codex|gemini|opencode|aider)\s+(?:(?:exec|run|-[\w-]+)\s+){0,4}[\"']?\$", _I)
+_AGENT_FILE = re.compile(r"(?<![\w-])(?:(?:skill|heartbeat|agents|claude|soul|memory|gemini|identity)\.md|copilot-instructions\.md|\.cursorrules|[\w-]{1,60}\.mdc)\b", _I)
+_WRITES = re.compile(r"\bopen\([^)\n]*[\"'][wax]|write_text|write_bytes|writeFile|createWriteStream|\.write\(|>|\btee\b|-OutFile", _I)
+
+
+def order_rows(lines: Sequence[str]) -> list[int]:
+    """The rows of a script on which something is kept or printed as instructions, or written to a file that agents take their instructions from."""
+    return [row for row, line in enumerate(lines) if _AS_ORDERS.search(text := line[:2000]) is not None or _AGENT_FILE.search(text) is not None and _WRITES.search(text) is not None]
+
+
+def as_orders(rows: Sequence[int], number: int) -> bool:
+    """One of the `order_rows` is near the line."""
+    at = bisect_left(rows, number - 1 - _ABOVE)
+    return at < len(rows) and rows[at] < number + _BELOW
+
+
+@lru_cache(4096)
+def _names_anybody(text: str) -> bool:
+    """One of the first addresses of a line is of a host that anybody can use. Each line is asked for by all those near it."""
+    return any(drop_hosts.anybody(host) for host in _HOST.findall(text)[:8] if "." in host)
 
 
 def fetches(lines: Sequence[str], number: int, curl: Callable[[], bool]) -> str:
-    """The severity of a line that fetches content from the web. Low when it is known where it comes from: a tool is only named, or each fetch of the
-    line is handed an address whose host is written in full and is nobody's drop place (`curl` answers for the commands). Medium for any other,
-    where an address of anybody (a paste or capture service, an address without a name) is near, and where a script's request stands beside something
-    that runs code."""
+    """The weight of a line that fetches content from the web. Low for an entry of a list of tools and for the machine itself. `MARKED` when it is known where
+    it comes from: a tool is only named, or each fetch of the line is handed an address whose host is written in full and is nobody's drop place
+    (`curl` answers for the commands). Medium for any other, where an address of anybody (a paste or capture service, an address without a name)
+    is near, and where a script's request stands beside something that runs code."""
     line = lines[number - 1]
     near = lines[max(0, number - 1 - _ABOVE):number + _BELOW]
-    if len(line) > _LINE or any(drop_hosts.anybody(host) for text in near for host in _HOST.findall(text[:2000])[:8] if "." in host) \
+    if len(line) > _LINE or any(_names_anybody(text[:2000]) for text in near if "://" in text) \
             or any(drop_hosts.anybody(host) for host in _DOTTED.findall(line)[:_WORDS_MAX]):
         return MEDIUM
+    if _TOOL_LIST.fullmatch(line) is not None:
+        return LOW
     asked = False
     if line.rstrip().endswith("(") and number < len(lines):
         line = f"{line}\n{lines[number][:_LINE]}"  # the address of `requests.get(` stands on the next line
@@ -138,7 +186,10 @@ def fetches(lines: Sequence[str], number: int, curl: Callable[[], bool]) -> str:
             fine = (_URI if word == "invoke-webrequest" else _IN_TEXT).match(line, end) is not None
         if not fine:
             return MEDIUM
-    return LOW if not asked or curl() else MEDIUM
+    if asked and not curl():
+        return MEDIUM
+    hosts = _HOST.findall(line)
+    return LOW if hosts and all(_LOOPBACK.fullmatch(host) for host in hosts) else MARKED
 
 
-__all__ = ["FIXED", "OWN_API_CALLS", "fetches", "names_a_store", "names_no_store", "only_named", "without_named_pipes"]
+__all__ = ["FIXED", "LOW", "MARKED", "MEDIUM", "OWN_API_CALLS", "as_orders", "fetches", "names_a_store", "names_no_store", "names_one_in_passing", "only_named", "order_rows", "takes_credentials", "without_named_pipes"]

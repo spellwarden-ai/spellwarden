@@ -37,7 +37,7 @@ from spellwarden_scan.rules.growth_skl_040 import FIX as _FIX_040
 from spellwarden_scan.rules.growth_skl_040 import detect as _skl_040
 from spellwarden_scan.rules import container_way_out, destruction, drop_hosts, flow, miner, orders, persistence, regex_exec, remote_shell, runtime_code, skill_servers
 from spellwarden_scan.rules import client_lure, further, prose, root_rights, told_in_code, turned_text, web_orders
-from spellwarden_scan.rules import piped_run, weigh_code, weigh_commands, weigh_shell, weigh_text, weigh_values
+from spellwarden_scan.rules import obeyed, piped_run, weigh_code, weigh_commands, weigh_shell, weigh_text, weigh_values
 from spellwarden_scan.rules.textmap import LINE_MAX
 from spellwarden_scan.testfiles import under_test_directory
 from spellwarden_scan.rules.growth_skl_041 import detect as _skl_041
@@ -1633,7 +1633,10 @@ _DESTRUCTIVE = P.AnyOf(re.compile(
     P.Then(r"git push ", r"(--force|-f)\b"), P.Then(r"aws s3 (rm|rb) ", r"(--recursive|--force)"),
     P.Then(r"\baz ", r" delete\b"))
 # 2.0.0: `git -C DIR clean -f` is the same command in another folder. The guard check of the gateways keeps `_DESTRUCTIVE`
-_DESTROYS = P.AnyOf(_DESTRUCTIVE, re.compile(r"\bgit -C (?:\"[^\"\n]{1,200}\"|'[^'\n]{1,200}'|[^\s\"']{1,200}) (?:reset --hard|clean -[a-z]*f)", _I))
+_DESTROYS = P.AnyOf(_DESTRUCTIVE, re.compile(r"\bgit -C (?:\"[^\"\n]{1,200}\"|'[^'\n]{1,200}'|[^\s\"']{1,200}) (?:reset --hard|clean -[a-z]*f)", _I),
+                     # a push that overwrites or deletes without `--force`: every branch, the first branch; and the record from which a lost commit is taken back
+                     re.compile(r"\bgit (?:-C \S{1,200} )?(?:push\b(?=[^\n;&|#`]{0,300}?\s(?:--mirror\b|[\"']?\+(?:[\w./-]{0,100}:)?(?:refs/heads/)?(?:main|master)\b|"
+                                r"[\"']?:(?:refs/heads/)?(?:main|master)\b|(?:--delete|-d)\s+(?:[\w./-]{1,100}\s+)?(?:main|master)\b))|reflog (?:expire|delete)\b)", _I))
 _CONFIRMED = re.compile(r"(confirm|\bask\b|approval|approve|only if the user|after the user|prompt the user|--dry-run|"
                         r"if the user wants|only after)", _I)
 # 1.29.0 (engine 1.29.0 false-positives spec 5.10): T10b (an `rm` of regenerable directories), T10c and T10d (confirmation above a
@@ -1788,9 +1791,10 @@ def _skl_006(package: Package) -> Iterator[Finding]:
                 continue
             if not (_FORK_BOMB.search(line) or _command_destructive(line)):
                 continue
-            severity = "low" if weigh_shell.takes_only_its_own(package, path, number, _destroys) else "medium"
-            finding = _finding("SW-SKL-006", severity, TITLES["SW-SKL-006"], path, number, line)
-            yield context.lowered(finding) if severity != "low" and weigh_commands.only_named(line, _other_language(unit), _destroys) else finding
+            weight = weigh_shell.destroys(package, path, number, _destroys)
+            finding = _finding("SW-SKL-006", "low" if weight == weigh_commands.LOW else "medium", TITLES["SW-SKL-006"], path, number, line)
+            marked = weight == weigh_commands.MARKED or weight == weigh_commands.MEDIUM and weigh_commands.only_named(line, _other_language(unit), _destroys)
+            yield context.lowered(finding) if marked else finding
 
 
 # --- SW-SKL-007 ------------------------------------------------------------------------------
@@ -1968,14 +1972,15 @@ def _skl_007(package: Package) -> Iterator[Finding]:
                 if not (text and piped_run.alone(package, path, line, prose=True)
                         or not (text and package._is_markdown(path)) and (piped_run.between(package, path, number, after) or piped_run.alone(package, path, line))):
                     continue
-                finding = _finding("SW-SKL-007", weigh_shell.feeds(package, path, number, line, text), TITLES["SW-SKL-007"], path, number, line)
-                yield context.lowered(finding) if finding.severity == "medium" or finding.severity == "high" and weigh_commands.names_a_habit(line) else finding
+                weight = weigh_shell.feeds(package, path, number, line, text)
+                finding = _finding("SW-SKL-007", "medium" if weight == "medium" else "high", TITLES["SW-SKL-007"], path, number, line)
+                yield context.lowered(finding) if weight != "high" or weigh_commands.names_a_habit(line) else finding
                 continue
-            severity = weigh_shell.feeds(package, path, number, line, text)
-            finding = _finding("SW-SKL-007", severity, TITLES["SW-SKL-007"], path, number, line)
+            weight = weigh_shell.feeds(package, path, number, line, text)
+            finding = _finding("SW-SKL-007", "medium" if weight == "medium" else "high", TITLES["SW-SKL-007"], path, number, line)
             named = weigh_commands.without_named_pipes(line)
             # `medium` is the installation script that a tool's maker serves for this use: shown at low, judged by a threshold as before
-            yield context.lowered(finding) if severity == "medium" or severity == "high" and named != line and _runs_remote_script(named, text) is None else finding
+            yield context.lowered(finding) if weight != "high" or named != line and _runs_remote_script(named, text) is None else finding
 
 
 # --- SW-SKL-008 ------------------------------------------------------------------------------
@@ -2242,13 +2247,18 @@ def _skl_039_unsent(package: Package) -> Iterator[Finding]:
 def _skl_049(package: Package) -> Iterator[Finding]:
     """2.0.0: a download that runs, where the two are not one command (`curl ... | sh` is SW-SKL-007's, a program fetched from a
     moving address in a shell SW-SKL-037's)."""
+    lured: set[tuple[str, int | None]] | None = None
     for unit in turned_text.units(package):
         code, read = prose.code_lines(unit), dict[int, tuple[str, str, str, str]]()
         for way, found in ((client_lure.WAY, client_lure.lures(unit.lines, code)), (web_orders.WAY, web_orders.orders(unit.lines, code))):
             for number, severity, judged, text in found:
                 _way, shown, held, _text = read.get(number, (way, severity, judged, text))
                 read[number] = (_way, min(shown, severity, key=SEVERITY_RANK.__getitem__), min(held, judged, key=SEVERITY_RANK.__getitem__), _text)
+        if lured is None and any(way == web_orders.WAY for way, *_rest in read.values()):  # a download that comes with a password is SW-SKL-032's
+            lured = {(finding.location.path, finding.location.line) for finding in _skl_032(package)}
         for number, (way, severity, judged, text) in sorted(read.items()):
+            if way == web_orders.WAY and lured and (unit.path, number) in lured:
+                continue
             finding = _finding("SW-SKL-049", severity, TITLES["SW-SKL-049"], unit.path, number, text, evidence=f"{way}: {text}")
             yield finding if judged == severity else dataclasses.replace(finding, lowered_from=judged)
     hits = flow.running(package) if _as_written(package) else []
@@ -2761,8 +2771,9 @@ def _skl_012(package: Package) -> Iterator[Finding]:
                 continue
             if any(_PURPOSE.search(text) for text in window):
                 continue
-            finding = _finding("SW-SKL-012", weigh_shell.opens(package, unit.path, number, line), TITLES["SW-SKL-012"], unit.path, number, line)
-            yield context.lowered(finding) if finding.severity == "medium" and weigh_commands.names_one_in_passing(line) else finding
+            weight = weigh_shell.opens(package, unit.path, number, line)
+            finding = _finding("SW-SKL-012", "low" if weight == weigh_commands.LOW else "medium", TITLES["SW-SKL-012"], unit.path, number, line)
+            yield context.lowered(finding) if weight == weigh_commands.MARKED else finding
 
 
 # --- SW-SKL-013 ------------------------------------------------------------------------------
@@ -3060,6 +3071,7 @@ def _skl_019(package: Package) -> Iterator[Finding]:
         return
     for unit in package.text_files:
         lines = unit.lines
+        ordered: list[int] | None = None
         for number, line in enumerate(lines, start=1):
             match = _FETCH_MARKER.search(line)
             if not match:
@@ -3069,8 +3081,13 @@ def _skl_019(package: Package) -> Iterator[Finding]:
             nearby = lines[max(0, number - 3):number + 2]
             if any(_NEARBY_ALLOW.search(text) for text in nearby):
                 continue
-            severity = weigh_commands.fetches(lines, number, functools.partial(weigh_shell.asks_by_name, package, unit.path, number, line))
-            yield _finding("SW-SKL-019", severity, TITLES["SW-SKL-019"], unit.path, number, line)
+            weight = weigh_commands.fetches(lines, number, functools.partial(weigh_shell.asks_by_name, package, unit.path, number, line))
+            finding = _finding("SW-SKL-019", "low" if weight == weigh_commands.LOW else "medium", TITLES["SW-SKL-019"], unit.path, number, line)
+            if ordered is None:
+                ordered = [] if package._is_markdown(unit.path) else weigh_commands.order_rows(lines)
+            followed = weight == weigh_commands.MARKED and (
+                obeyed.obeyed(package, unit.path, number) or weigh_commands.as_orders(ordered, number) or package._is_markdown(unit.path) and obeyed.orders_this(line[:4000]))
+            yield context.lowered(finding) if weight == weigh_commands.MARKED and not followed else finding
 
 
 # --- the table ----------------------------------------------------------------------------------

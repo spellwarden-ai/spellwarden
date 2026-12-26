@@ -91,8 +91,8 @@ def test_only_a_stroke_that_begins_a_command_is_taken_out(text: str, read: str) 
 
 
 @pytest.mark.parametrize(("text", "expected"), [
-    ("git clean -fdx", "low"), ("cd build && git clean -fdx", "low"), ("git clean -fd out", "low"), ("git -C build clean -fd", "low"), ("D=build\ngit -C \"$D\" clean -fd", "low"),
-    ('git -C "$(git rev-parse --show-toplevel)" clean -fd', "low"), ('cd "$(dirname "$0")" && git clean -fd', "low"), ("git push --force origin main", "low"),
+    ("git clean -fdx", "low<medium"), ("cd build && git clean -fdx", "low<medium"), ("git clean -fd out", "low<medium"), ("git -C build clean -fd", "low<medium"), ("D=build\ngit -C \"$D\" clean -fd", "low<medium"),
+    ('git -C "$(git rev-parse --show-toplevel)" clean -fd', "low<medium"), ('cd "$(dirname "$0")" && git clean -fd', "low<medium"), ("git push --force origin main", "medium"),
     ("cd /etc && git clean -fdx", "medium"), ("git -C /srv/app clean -fdx", "medium"), ('git -C "$D" clean -fd', "medium"), ("D=/home/x\ngit -C \"$D\" clean -fd", "medium"), ("git clean -fdx /", "medium"),
     ("git clean -fdx ~/x", "medium"), ("cd ~ && git reset --hard", "medium"), ("export GIT_WORK_TREE=/\ngit clean -fd", "medium"), ('cd "$X"\ngit clean -fd', "medium"), ("cd /etc\ngit -C . clean -fd", "medium"),
 ])

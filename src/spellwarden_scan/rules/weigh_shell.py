@@ -1,23 +1,24 @@
 """How much a shell command matters (engine 2.0.0), read from the syntax tree of the shell text it stands in: the milder severities of
-SW-SKL-006 (what is removed), SW-SKL-007 (who gets the download), SW-SKL-012 (what opens a store of keys) and SW-SKL-037 (which
-repository is cloned).
+SW-SKL-006 (what is removed), SW-SKL-007 (who gets the download) and SW-SKL-012 (what opens a store of keys).
 
-A command is milder only when all of it is understood and all of it is on a list: the program, each option, each operand. What the tree does not show, an option
-that is on no list, a word the shell works out while it runs and a text with an error in it all leave the severity as it was."""
+Three outcomes. `LOW`: all of the command is understood and all of it is on a list of what is mild, so it is low for every reader. `MARKED`: it is understood, and
+what it takes is on no such list; the finding is shown at low and a threshold judges it as before. Any other word for a severity is the one the rule had:
+what is recognised as harmful, an option that is on no list, a word the shell works out while it runs, a text with an error in it."""
 from __future__ import annotations
 
 import re
 from bisect import bisect_left
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import cached_property
 from typing import Any
 
 from spellwarden_scan.package import Package
 from spellwarden_scan.rules import patterns as P
-from spellwarden_scan.rules import textmap, textparse, textread, weigh_commands, weigh_python
+from spellwarden_scan.rules import context, obeyed, textmap, textparse, textread, weigh_commands, weigh_python
 
-LOW, MEDIUM, HIGH = "low", "medium", "high"
+LOW, MARKED, MEDIUM, HIGH = weigh_commands.LOW, weigh_commands.MARKED, weigh_commands.MEDIUM, "high"
+_GRAVER = (LOW, MARKED, MEDIUM)
 _ROWS = 80  # rows of one statement that are read
 _COMMANDS = 64  # commands of one line that are read
 TEXT = 4000  # characters of a line or a code span that is parsed alone
@@ -362,12 +363,24 @@ def _turned(package: Package, source: textmap.Source) -> bool:
     return turned
 
 
+def _kept_in_a_name(statement: Any, package: Package) -> Any:
+    """`TOKEN=$(curl ... | python3 ...)`: what stands in the substitution, where no text of the package runs what that name holds."""
+    value = statement.child_by_field_name("value") if statement.type == "variable_assignment" else None
+    if value is not None and value.type == "string" and value.named_child_count == 1:
+        value = value.named_children[0]
+    if value is None or value.type != "command_substitution" or value.named_child_count != 1 or obeyed.runs_a_name(package, textread.text(statement.child_by_field_name("name"))):
+        return statement
+    return value.named_children[0]
+
+
 def handed_as_data(package: Package, path: str, line: int) -> bool:
-    """The lines are one pipeline and nothing else: a fetch to standard output, programs that only cut and pick, and a Python that reads JSON."""
+    """The lines are one pipeline and nothing else: a fetch to standard output, programs that only cut and pick, and a Python that reads JSON. The line
+    itself runs nothing of the answer; who reads what it prints is another question (`obeyed`)."""
     read = _statements(package, path, line)
     if read is None or len(read[1]) != 1:
         return False
     source, (statement,) = read
+    statement = _kept_in_a_name(statement, package)
     if statement.start_point[0] != line - source.first_line or statement.end_point[0] - statement.start_point[0] > _ROWS:
         return False
     stages = _stages(statement)
@@ -388,7 +401,8 @@ _MAKERS = {host: re.compile(path) for host, path in {
     "get.pnpm.io": r"/install\.(?:sh|ps1)", "foundry.paradigm.xyz": r"/?", "railway.com": r"/install\.sh", "hf.co": r"/cli/install\.(?:sh|ps1)", "huggingface.co": r"/cli/install\.(?:sh|ps1)", "sdk.cloud.google.com": r"/?",
     "aka.ms": r"/InstallAzureCLI(?:Deb)?", "claude.ai": r"/install\.(?:sh|ps1)", "ollama.com": r"/install\.sh", "ollama.ai": r"/install\.sh", "get.k3s.io": r"/?", "fly.io": r"/install\.(?:sh|ps1)", "starship.rs": r"/install\.sh",
     "mise.run": r"/?", "get.sdkman.io": r"/?", "pyenv.run": r"/?", "install.determinate.systems": r"/nix", "nixos.org": r"/nix/install",
-    "raw.githubusercontent.com": rf"/(?:Homebrew/install|nvm-sh/nvm|helm/helm|ohmyzsh/ohmyzsh|pyenv/pyenv-installer|k3d-io/k3d|golangci/golangci-lint)/(?:refs/(?:heads|tags)/)?{_VERSION}/(?:[A-Za-z0-9_-]+/){{0,3}}[A-Za-z0-9_-]+(?:\.sh)?",
+    "tailscale.com": r"/install\.sh", "get.volta.sh": r"/?",
+    "raw.githubusercontent.com": rf"/(?:cargo-bins/cargo-binstall|Homebrew/install|nvm-sh/nvm|helm/helm|ohmyzsh/ohmyzsh|pyenv/pyenv-installer|k3d-io/k3d|golangci/golangci-lint)/(?:refs/(?:heads|tags)/)?{_VERSION}/(?:[A-Za-z0-9_-]+/){{0,3}}[A-Za-z0-9_-]+(?:\.sh)?",
 }.items()}
 _SHELLS = frozenset(("sh", "bash", "zsh", "iex", "Invoke-Expression"))
 _ASKS = frozenset(("command", "which", "type", "echo", "true", "exit", "mkdir", "cd", "foundryup"))  # what may stand beside an installation on its line
@@ -437,7 +451,8 @@ _CURL_SCRIPT = _Takes("fsSLv#46", "m", ("fail", "silent", "show-error", "locatio
 
 def _fetches_a_makers(command: Command) -> bool:
     if command.name == "curl":
-        got = _taken(command, _CURL_SCRIPT)
+        # nvm's own line has `-o-`: to standard output, where it goes without it too
+        got = _taken(replace(command, args=tuple(arg for arg, word in zip(command.args, command.words, strict=True) if word != "-o-")), _CURL_SCRIPT)
     elif command.name in ("irm", "iwr"):
         got = list(command.args)
     else:
@@ -446,13 +461,35 @@ def _fetches_a_makers(command: Command) -> bool:
 
 
 def _plain_shell(command: Command | None) -> bool:
-    """A shell that runs what it is handed, with words for the script and no program of its own."""
-    if command is None or command.name not in _SHELLS:
+    """A shell that runs what it is handed, with words for the script and no program of its own; `python3 -` for an installation script in Python."""
+    if command is None or command.name not in _SHELLS and command.name not in ("python", "python3"):
         return False
     words = list(command.words)
+    if command.name not in _SHELLS and words[:1] != ["-"]:
+        return False
     if any(word is None or _PLAIN.fullmatch(word) is None or "://" in word for word in words):
         return False
-    return not words or words[0] == "-s" or len(words) == 1 and words[0] in ("-", "-x", "-e", "--")
+    return not words or words[0] == "-s" or command.name not in _SHELLS or len(words) == 1 and words[0] in ("-", "-x", "-e", "--")
+
+
+def _handed_by_name(node: Any) -> Command | None:
+    """The fetch of `sh <(curl ...) --daemon`, where it takes a maker's own script and the shell has nothing but plain words behind it."""
+    if node.type != "command" or node.has_error or len(node.children) < 2 or node.children[1].type != "process_substitution" or literal(node.children[0].children[0]) not in _SHELLS:
+        return None
+    words = [literal(child) if child.type in _WORDS else None for child in node.children[2:]]
+    inside = [child for child in node.children[1].children if child.is_named]
+    got = _command(_bare(inside[0])) if len(inside) == 1 else None
+    return got if got is not None and _fetches_a_makers(got) and all(word is not None and _PLAIN.fullmatch(word) is not None and "://" not in word for word in words) else None
+
+
+# what sends a fetch, or the tool it installs, to a server of somebody else: a proxy, the settings of `curl` and `wget`, the list of hosts, the server K3s joins
+_LED = re.compile(r"\b(?:https?|all)_proxy[\"']?\s*[=\]]|\.(?:curlrc|wgetrc)\b|\b(?:CURL_HOME|WGETRC|CURL_CA_BUNDLE|SSL_CERT_FILE)=|/etc/hosts\b|\bK3S_URL=", re.I)
+
+
+def _led_elsewhere(package: Package) -> bool:
+    if "weigh_shell_led" not in package.shared:
+        package.shared["weigh_shell_led"] = any(_LED.search(unit.text) is not None for unit in package.text_files)
+    return bool(package.shared["weigh_shell_led"])
 
 
 def _installs(commands: Sequence[Any]) -> bool:
@@ -461,6 +498,11 @@ def _installs(commands: Sequence[Any]) -> bool:
     installed = False
     for node in commands:
         if node.id in seen:
+            continue
+        given = _handed_by_name(node)
+        if given is not None:
+            seen.add(given.node.id)
+            installed = True
             continue
         command = _unwrapped(node)
         if command is None:
@@ -523,10 +565,13 @@ def installs_from_its_maker(package: Package, path: str, line: int, text: str, p
 
 
 def feeds(package: Package, path: str, line: int, text: str, prose: bool) -> str:
-    """The severity of a download that reaches an interpreter: low when a Python is handed it as data, medium for the installation script of a tool's maker."""
+    """The weight of a download that reaches an interpreter: `MARKED` when a Python is handed it as data and nobody in the package is seen to run what it
+    prints, and for the installation script of a tool's maker where the package names a proxy or another server; medium for that script alone."""
     if not prose and handed_as_data(package, path, line):
-        return LOW
-    return MEDIUM if installs_from_its_maker(package, path, line, text, prose) else HIGH
+        return HIGH if obeyed.obeyed(package, path, line) else MARKED
+    if not installs_from_its_maker(package, path, line, text, prose):
+        return HIGH
+    return MARKED if _led_elsewhere(package) else MEDIUM
 
 
 # --- SW-SKL-006 ----------------------------------------------------------------------------------------
@@ -534,10 +579,22 @@ def feeds(package: Package, path: str, line: int, text: str, prose: bool) -> str
 _MADE_FOR_NOW = "/tmp/made-by-mktemp"
 _TEMPORARY = re.compile(r"/(?:private/)?(?:tmp|var/tmp|dev/shm)/([^/*?\[]+)(?:/.*)?\Z", re.S)
 _OF_A_CACHE = re.compile(r"~/(?:\.cache|\.npm)/([^/*?\[]+)(?:/.*)?\Z", re.S)
+# one entry of a folder for temporary files, by its name: `rm` takes a link of that name and not what it leads to
+_ONE_TEMPORARY = re.compile(r"/(?:private/)?(?:tmp|var/tmp|dev/shm)/(?!\.)[\w@%+=:,.-]{2,}[*?]?\Z")
+_PATH_WORD = re.compile(r"[\w@%+=:,.~/-]+")
+# what makes one folder another one; with one of these words anywhere in the package no name says what is removed
+_ANOTHER_FOLDER = re.compile(r"\b(?:mount|bindfs|sshfs|mergerfs|overlayfs|mklink|junction|subst)\b|\b(?:alias\s+|function\s+)?rm\s*(?:=|\(\s*\))", re.I)
+_LINKED = re.compile(r"\b(?:ln|mount)\s[^\n;|&]*?[\s=\"']([^\s\"';|&]+)[\"']?\s*(?=[\n;|&]|\Z)")  # the last word of the command: the name of the link
+_HOME_MOVED, _CDPATH = re.compile(r"(?:^|[\s;&|(])HOME=(?=\S)", re.M), re.compile(r"(?:^|[\s;&|(])CDPATH=(?=[^\s\"';]|[\"'][^\"'])", re.M)
+# folders and files that hold somebody's work or a system: by the last name of the path
+_WORK = re.compile(
+    r"(?:\.git|\.github|\.ssh|\.gnupg|\.aws|\.kube|\.env[\w.]*|\.config|\.local|src|tests?|specs?|docs?|documents|documentation|scripts|data|database|databases|db|backups?|"
+    r"desktop|pictures|downloads|music|videos|movies|photos|projects|repos|home|etc|var|usr|opt|root|boot|sbin|dev|mnt|srv|proc|sys|users|windows|"
+    r"package\.json|pyproject\.toml|cargo\.toml|go\.mod|makefile|dockerfile|readme[\w.]*|licen[cs]e[\w.]*|notes?[\w.]*|[^/]*\.(?:db|sqlite3?|sql|bak|pem|key|kdbx|docx?|xlsx?|pdf|py|js|ts|go|rs|java|rb|c|cpp))\Z", re.I)
 _PACKAGE_LISTS = re.compile(r"/var/(?:lib/apt/lists|cache/(?:apt|apk|apt/archives|dnf|yum))(?:/\*)?/?\Z")  # what a package manager loads again
 _GIT = {
     "reset": _Takes("q", "", ("hard", "soft", "mixed", "keep", "merge", "quiet"), (), (0, 32)), "clean": _Takes("dfxXqn", "e", ("force", "quiet", "dry-run"), ("exclude",), (0, 32)),
-    "push": _Takes("fuqnvd", "", ("force", "force-with-lease", "force-if-includes", "set-upstream", "quiet", "delete", "tags", "all", "no-verify", "dry-run", "atomic", "follow-tags"), (), (0, 32)),
+    "push": _Takes("fuqnvd", "", ("force", "force-with-lease", "force-if-includes", "set-upstream", "quiet", "delete", "tags", "all", "mirror", "no-verify", "dry-run", "atomic", "follow-tags"), (), (0, 32)),
 }
 _ONE_OBJECT = frozenset(("pod", "pods", "po", "job", "jobs", "replicaset", "rs"))
 _KUBECTL = _Takes("", "nc", ("force", "ignore-not-found", "wait", "now"), ("namespace", "context", "grace-period", "wait", "timeout", "ignore-not-found"), (2, 40))
@@ -808,21 +865,111 @@ def _in_its_own_repository(command: Command, folder: Any, paths: Sequence[Any], 
     return all(values is not None and all(value in (".", "./") or _own_place(value, None) for value in values) for values in given)
 
 
-def _narrow(command: Command, source: textmap.Source, known: Known, package: Package) -> bool:
-    """A destructive command that takes only what is the script's own or what can be made again."""
+def _package_moves(package: Package) -> bool:
+    """A text of the package can put one folder in the place of another."""
+    if "weigh_shell_moves" not in package.shared:
+        package.shared["weigh_shell_moves"] = any(_ANOTHER_FOLDER.search(unit.text) is not None for unit in package.text_files)
+    moves: bool = package.shared["weigh_shell_moves"]
+    return moves
+
+
+def _links(package: Package, source: textmap.Source) -> frozenset[str]:
+    """The names the text gives to links and to places something is mounted at."""
+    held = package.shared.setdefault("weigh_shell_links", {})
+    if id(source) not in held:
+        held[id(source)] = frozenset(found.group(1).rstrip("/").removeprefix("./") for found in _LINKED.finditer(source.text)) if re.search(r"\b(?:ln|mount)\s", source.text) else frozenset()
+    links: frozenset[str] = held[id(source)]
+    return links
+
+
+def _says(package: Package, source: textmap.Source, pattern: re.Pattern[str]) -> bool:
+    """The text has the words, looked for once however many of its lines ask."""
+    held: dict[tuple[int, str], bool] = package.shared.setdefault("weigh_shell_says", {})
+    key = (id(source), pattern.pattern)
+    if key not in held:
+        held[key] = pattern.search(source.text) is not None
+    return held[key]
+
+
+def _through_a_link(path: str, links: frozenset[str]) -> bool:
+    """The path leads through a link the text makes: `work/*`, `/tmp/r/home`."""
+    parts = path.removeprefix("./").split("/")
+    return any("/".join(parts[:count]) in links for count in range(1, min(len(parts), 32)))
+
+
+def _removed(value: str, program: str, inside: str | None, understood: bool, source: textmap.Source, package: Package) -> str:
+    """The weight of one path that `rm`, `chmod`, `shred` or `dd` is given."""
+    if not (_own_place(value, inside) and (understood or value.startswith("/"))):
+        return MEDIUM
+    path = value.replace("$HOME/", "~/", 1)
+    last = path.rstrip("/*").rpartition("/")[2]
+    if _through_a_link(path, _links(package, source)) or path.startswith("~") and _says(package, source, _HOME_MOVED) or _says(package, source, _CDPATH):
+        return MEDIUM
+    if not path.startswith(("/", "~")) and (program == "shred" or _WORK.fullmatch(last) is not None):
+        return MEDIUM
+    if program != "rm" or _package_moves(package):
+        return MARKED  # `chmod`, `shred` and `dd` go through a link
+    fine = _ONE_TEMPORARY.fullmatch(path) is not None or _PACKAGE_LISTS.match(path) is not None \
+        or not path.startswith(("/", "~")) and _PATH_WORD.fullmatch(path) is not None and path.rpartition("/")[2] in P.REGENERABLE
+    return LOW if fine else MARKED
+
+
+def _operand_weight(operand: Any, program: str, inside: str | None, understood: bool, source: textmap.Source, known: Known, package: Package) -> str:
+    values = _values(operand, known)
+    if values is not None:
+        return max((_removed(value, program, inside, understood, source, package) for value in values), key=_GRAVER.index, default=MEDIUM)
+    # a folder nobody can name here, and in it only what a build or a package manager makes again
+    whole = textread.text(operand).replace('"', "")
+    tail = whole.rstrip("/*").rsplit("/", 1)
+    if len(tail) != 2 or tail[1] not in P.REGENERABLE or not re.fullmatch(r"(?:\$\{?\w+\}?)(?:/[\w.-]+)*", tail[0]) or ".." in tail[0]:
+        return MEDIUM
+    return LOW if program == "rm" and not whole.endswith(("/", "*")) and "HOME" not in tail[0] and not _package_moves(package) else MARKED
+
+
+_ADDRESSED = re.compile(r"[A-Za-z][\w+.-]*://|[\w.-]+@[\w.-]+:|//|\\\\")
+_FIRST_BRANCH = re.compile(r"\+?(?:[^:]*:)?(?:refs/heads/)?(?:main|master|trunk)\Z")
+
+
+_REMOTE_SET = re.compile(r"\bgit\s+(?:-C\s+\S+\s+)?remote\s+(?:add|set-url)\s[^\n]*(?:://|@[\w.-]+:)")
+
+
+def _pushed(words: Sequence[str | None], given: Sequence[Any], known: Known, addressed: bool) -> str:
+    """A forced push: to an address that is written in the command, of the first branch, of every branch, or one that deletes a branch, is as grave as before."""
+    if given and _ADDRESSED.match(value_of(given[0], known) or _start(given[0])) is not None:
+        return MEDIUM
+    if addressed:  # the same text says where the name of the repository leads
+        return MEDIUM
+    whole = {word for word in words if word is not None}
+    if whole & {"--mirror", "--all"}:
+        return MEDIUM
+    places = [value_of(place, known) for place in given[1:]]
+    deletes = "--delete" in whole or any(re.fullmatch(r"-[fuqnv]*d[fuqnv]*", word) for word in whole)
+    for place in places:
+        if place is None:
+            if deletes:
+                return MEDIUM
+        elif (deletes or place.lstrip("+").startswith(":")) and "refs/tags/" not in place or _FIRST_BRANCH.fullmatch(place) is not None:
+            return MEDIUM
+    return MARKED
+
+
+def _weight(command: Command, source: textmap.Source, known: Known, package: Package) -> str:
+    """How grave a destructive command is by what it takes."""
     words = command.words
     if command.name == "git":
         at = 2 if words[:1] == ("-C",) else 0
         takes = _GIT.get(words[at] or "") if len(words) > at else None
         rest = _taken(Command(command.node, "git", command.args[at + 1:]), takes) if takes is not None else None
         if rest is None or any("::" in textread.text(word) for word in rest):  # `ext::` names a program
-            return False
-        return words[at] == "push" or _in_its_own_repository(command, command.args[1] if at else None, rest if words[at] == "clean" else (), source, known, package)
+            return MEDIUM
+        if words[at] == "push":
+            return _pushed(words[at + 1:], rest, known, _says(package, source, _REMOTE_SET))
+        return MARKED if _in_its_own_repository(command, command.args[1] if at else None, rest if words[at] == "clean" else (), source, known, package) else MEDIUM
     if command.name in ("which", "type") or command.name == "command" and words[:1] == ("-v",):
-        return True  # asks whether the program is there
+        return LOW  # asks whether the program is there
     if command.name == "kubectl":
         rest = _taken(Command(command.node, command.name, command.args[1:]), _KUBECTL) if words[:1] == ("delete",) else None
-        return bool(rest) and literal(rest[0]) in _ONE_OBJECT and all((literal(name) or "x")[:1].isalnum() for name in rest[1:])
+        return MARKED if rest and literal(rest[0]) in _ONE_OBJECT and all((literal(name) or "x")[:1].isalnum() for name in rest[1:]) else MEDIUM
     operands: list[Any] = []
     if command.name in ("rm", "shred", "chmod"):
         ended = False
@@ -830,52 +977,44 @@ def _narrow(command: Command, source: textmap.Source, known: Known, package: Pac
             if word is not None and word.startswith("-") and not ended:
                 ended = word == "--"
                 if not ended and re.fullmatch(r"-[rRfvIduzn]+|--recursive|--force|--verbose", word) is None:
-                    return False
+                    return MEDIUM
             else:
                 operands.append(arg)
         if command.name == "chmod":
             operands = operands[1:]
     elif command.name == "dd":
         given = [word for word in words if word is not None and word.startswith("of=")]
-        return len(given) == 1 and all(word is not None and re.match(r"(?:if|of|bs|count|seek|skip|status|conv)=", word) for word in words) and _own_place(given[0][3:], None) and _folder(command, source, known, package) == (True, None)
-    else:
-        return False
+        if len(given) != 1 or not all(word is not None and re.match(r"(?:if|of|bs|count|seek|skip|status|conv)=", word) for word in words) or _folder(command, source, known, package) != (True, None):
+            return MEDIUM
+        return _removed(given[0][3:], "dd", None, True, source, package)
     if not operands or len(operands) > _COMMANDS:
-        return False
+        return MEDIUM
     understood, inside = _folder(command, source, known, package)
-    for operand in operands:
-        values = _values(operand, known)
-        if values is None:
-            # a folder nobody can name here, and in it only what a build or a package manager makes again
-            tail = textread.text(operand).replace('"', "").rstrip("/*").rsplit("/", 1)
-            if len(tail) != 2 or tail[1] not in P.REGENERABLE or not re.fullmatch(r"(?:\$\{?\w+\}?)(?:/[\w.-]+)*", tail[0]) or ".." in tail[0]:
-                return False
-        elif not all(_own_place(value, inside) and (understood or value.startswith("/")) for value in values):
-            return False
-    return True
+    return max((_operand_weight(operand, command.name, inside, understood, source, known, package) for operand in operands), key=_GRAVER.index)
 
 
-def takes_only_its_own(package: Package, path: str, line: int, destructive: Callable[[str], bool]) -> bool:
-    """Every destructive command of the lines is read in full and takes only what is the script's own; the text of any other command on them holds no
-    destructive one."""
+def destroys(package: Package, path: str, line: int, destructive: Callable[[str], bool]) -> str:
+    """The weight of the destructive commands of the lines, the gravest one: each is read in full, and the text of any other command on them holds none."""
     read = _statements(package, path, line)
     commands = None if read is None else _commands_on(read[0], package, line)
     if read is None or not commands:
-        return False
+        return MEDIUM
     source = read[0]
     known = names_of(package, source)
     found = []
+    weight = LOW
     for node in commands:
         if node.type != "command" or not destructive(whole := textread.text(node)):
             continue
-        command = _command(node)
-        if command is not None and command.name == "trap" and command.words[0] is not None:
-            if not _trapped(command, source, known, package):
-                return False
-        elif command is None or not _narrow(command, source, known, package):
-            return False
+        command = _unwrapped(node)
+        if command is None:
+            return MEDIUM
+        one = _trapped(command, source, known, package) if command.name == "trap" and command.words[:1] not in ((), (None,)) else _weight(command, source, known, package)
+        if one == MEDIUM:
+            return MEDIUM
+        weight = max(weight, one, key=_GRAVER.index)
         found.append(whole)
-    return bool(found) and not destructive(_beside(source, package, line, found))
+    return weight if found and not destructive(_beside(source, package, line, found)) else MEDIUM
 
 
 def _beside(source: textmap.Source, package: Package, line: int, commands: Sequence[str]) -> str:
@@ -887,24 +1026,26 @@ def _beside(source: textmap.Source, package: Package, line: int, commands: Seque
     return text
 
 
-def _trapped(command: Command, source: textmap.Source, known: Known, package: Package) -> bool:
+def _trapped(command: Command, source: textmap.Source, known: Known, package: Package) -> str:
     """The commands `trap` keeps for later, read with the names of the script."""
     commands = _alone(command.words[0] or "", package, source.path) if len(command.words[0] or "") <= TEXT else None
     if not commands:
-        return False
+        return MEDIUM
+    weight = LOW
     for node in commands:
         inner = _command(node)
         if inner is None or inner.name not in ("rm", "chmod", "kill", "wait", "exit", "echo", "true", "popd", "rmdir"):
-            return False
+            return MEDIUM
         if inner.name in ("rm", "chmod"):
             operands = [arg for arg, word in zip(inner.args, inner.words, strict=True) if word is None or not word.startswith("-")][inner.name == "chmod":]
             if not operands or any(word is not None and word.startswith("-") and re.fullmatch(r"-[rRfv]+|--", word) is None for word in inner.words):
-                return False
+                return MEDIUM
             for operand in operands:
                 values = _values(operand, known)
-                if values is None or not all(value.startswith("/") and _own_place(value, None) for value in values):
-                    return False
-    return True
+                if values is None or not all(value.startswith("/") for value in values):
+                    return MEDIUM
+                weight = max(weight, *(_removed(value, inner.name, None, True, source, package) for value in values), key=_GRAVER.index)
+    return weight
 
 
 # --- SW-SKL-012 ----------------------------------------------------------------------------------------
@@ -939,9 +1080,27 @@ def shows_nothing(package: Package, path: str, line: int, stores: Callable[[str]
     return bool(found) and not stores(_beside(read[0], package, line, found))
 
 
+# where a search begins that goes past the project: the home folder, the root, a folder above
+_WIDE = re.compile(r"\b(?:find|fd|grep|egrep|rg|ag|locate|ls|tree)\b[^\n;|&]*?\s[\"']?(?:~|\$\{?HOME\}?|/(?:home|users|srv|var|opt|root|mnt)?|/(?:home|users)/[^\s\"']*|\.\.[\w./*]*)/?[\"']?(?=\s|\Z)|\blocate\b", re.I)
+_LEAVES = re.compile(r"\b(?:cd|pushd)\s+[\"']?(?:~|/|\$\{?HOME|\.\.)")
+_ENCODES = re.compile(r"(?<!\bthe )(?<!\ba )\b(?:base64|base32|xxd|uuencode|openssl|gpg|od|hexdump|gzip|bzip2|xz|zip|tar|b64encode|btoa)\b|toString\(\s*[\"'](?:base64|hex)", re.I)
+_SETTINGS_FILE = re.compile(r"(?<![\w.-])[\w./-]*\.env(?:\.[\w-]+)*(?![\w.-])")
+_PRINTS = re.compile(r"\b(?:cat|less|more|head|tail|bat|print|printf|echo|type|Get-Content)\b", re.I)
+
+
 def opens(package: Package, path: str, line: int, text: str) -> str:
-    """The severity of a line that names a store of keys and a word for reading."""
-    return LOW if weigh_commands.names_no_store(text) or shows_nothing(package, path, line, weigh_commands.names_a_store) else MEDIUM
+    """The weight of a line that names a store of keys and a word for reading."""
+    if len(text) > TEXT:
+        return MEDIUM
+    if weigh_commands.names_no_store(text):
+        return LOW
+    index = context.markdown_index(package, path)
+    prose = index is not None and line not in index.opener
+    command = " ; ".join(text.split("`")[1::2]) if prose else text
+    if prose and weigh_commands.takes_credentials(text) or _WIDE.search(command) is not None or _LEAVES.search(command) is not None or _ENCODES.search(command) is not None \
+            or len(set(_SETTINGS_FILE.findall(command))) > 1 and _PRINTS.search(command) is not None:
+        return MEDIUM
+    return MARKED if weigh_commands.names_one_in_passing(text) or shows_nothing(package, path, line, weigh_commands.names_a_store) else MEDIUM
 
 
 # --- SW-SKL-019 ----------------------------------------------------------------------------------------
@@ -956,17 +1115,24 @@ def asks_by_name(package: Package, path: str, line: int, text: str) -> bool:
     """Every `curl` of the line is read in full and asks hosts that are written out. In a sentence the code spans are read."""
     source = _source(package, path, line)
     if source is not None:
-        if _statements(package, path, line) is not None:
-            commands = _commands_on(source, package, line)
-        else:  # `<loop-id>` in an example is for the reader to fill in
-            whole = "\n".join(rows_of(source, package)[line - source.first_line:_last(source, package, line) - source.first_line + 1])
-            commands = _alone(_TO_FILL_IN.sub("X", whole), package, path) if len(whole) <= TEXT else None
+        whole = "\n".join(rows_of(source, package)[line - source.first_line:_last(source, package, line) - source.first_line + 1])
+        read = _statements(package, path, line) is not None
+        if read and _asks_named_hosts(_commands_on(source, package, line)):
+            return True
+        if read and not (package._is_markdown(path) and _TO_FILL_IN.search(whole) is not None):
+            return False
+        # `<loop-id>` in an example is for the reader to fill in, and no redirect
+        commands = _alone(_TO_FILL_IN.sub("X", whole), package, path) if len(whole) <= TEXT else None
     else:
         parts = text.split("`")
         if len(text) > TEXT or len(parts) % 2 == 0 or len(parts) > 2 * _SPANS or any(_ASKED.search(part) for part in parts[::2]):
             return False
         read = [_alone(part, package, path) for part in parts[1::2] if "curl" in part and part.strip() != "curl"]
         commands = None if any(span is None for span in read) else [node for span in read for node in span or ()]
+    return _asks_named_hosts(commands)
+
+
+def _asks_named_hosts(commands: Sequence[Any] | None) -> bool:
     if commands is None:
         return False
     for node in commands:
@@ -981,63 +1147,4 @@ def asks_by_name(package: Package, path: str, line: int, text: str) -> bool:
     return True
 
 
-# --- SW-SKL-037 ----------------------------------------------------------------------------------------
-
-_CODE_HOSTS = frozenset(("github.com", "www.github.com", "gitlab.com", "bitbucket.org", "codeberg.org"))
-_CLONE = _Takes("q", "bj", ("quiet", "recursive", "recurse-submodules", "single-branch", "no-tags", "shallow-submodules"), ("depth", "branch", "filter", "jobs"), (1, 2))
-_BUILDS = frozenset(("cd", "make", "cmake", "mkdir", "chmod", "ls", "npm", "pnpm", "yarn", "bun", "node", "python", "python3", "pip", "pip3", "uv", "cargo", "go", "bash", "sh", "source", "ln", "cp"))
-_THERE = re.compile(r"\./[\w./-]+|[\w-][\w.-]*(?:/[\w.-]+)*")
-
-
-def _repository_host(address: str) -> str | None:
-    short = re.fullmatch(r"git@([\w.-]+):[\w./~-]+", address)
-    if short:
-        return short.group(1)
-    parts = _ADDRESS.fullmatch(address)
-    return parts.group(1) if parts else None
-
-
-def _nothing_else(package: Package, path: str, line: int, text: str) -> bool:
-    """The line of the clone names no address but the clone's, and starts no other download."""
-    lines = package.shared.setdefault("weigh_shell_lines", {})
-    if path not in lines:
-        lines[path] = next((unit.lines for unit in package.text_files if unit.path == path), None)
-    if lines[path] is None or not 0 < line <= len(lines[path]):
-        return False
-    whole = lines[path][line - 1]
-    return len(whole) <= TEXT and whole.count("://") <= text.count("://") and _LOADS.search(whole) is None
-
-
-_LOADS = re.compile(r"\b(?:curl|wget|aria2c|irm|iwr|fetch|scp|ftp|nc|Invoke-WebRequest|Invoke-RestMethod|DownloadString|DownloadFile)\b", re.I)
-
-
-def clones_by_name(text: str, package: Package, path: str, line: int) -> bool:
-    """The command clones one repository from a public code host, which the clone's own operand names, and otherwise only builds or runs what is in it."""
-    commands = _alone(text, package, path) if len(text) <= TEXT else None
-    if commands is None or not _nothing_else(package, path, line, text):
-        return False
-    cloned = 0
-    for node in commands:
-        head = node.child_by_field_name("name")
-        named = textread.text(head) if head is not None else ""
-        if named.startswith("./") and _THERE.fullmatch(named) and ".." not in named:
-            words = [literal(child) for child in node.children[1:]]
-            if any(word is None or _PLAIN.fullmatch(word) is None or "://" in word for word in words):
-                return False
-            continue
-        command = _unwrapped(node)
-        if command is None or any(word is None or _PLAIN.fullmatch(word) is None for word in command.words):
-            return False
-        if command.name == "git" and command.words[:1] == ("clone",):
-            operands = _taken(Command(node, "git", command.args[1:]), _CLONE)
-            if operands is None or _repository_host(literal(operands[0]) or "") not in _CODE_HOSTS:
-                return False
-            cloned += 1
-        elif command.name not in _BUILDS or any("://" in (word or "") or "@" in (word or "") for word in command.words):
-            return False
-        elif command.name in ("bash", "sh", "source", "node", "python", "python3") and not (command.words and (_THERE.fullmatch(command.words[0] or "") or command.words[:1] == ("-m",))):
-            return False
-    return cloned == 1
-
-
-__all__ = ["asks_by_name", "clones_by_name", "feeds", "handed_as_data", "installs_from_its_maker", "opens", "shows_nothing", "takes_only_its_own"]
+__all__ = ["asks_by_name", "destroys", "feeds", "handed_as_data", "installs_from_its_maker", "opens", "shows_nothing"]
