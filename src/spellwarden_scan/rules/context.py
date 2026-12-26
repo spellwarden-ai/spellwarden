@@ -281,14 +281,28 @@ _THEN = re.compile(r"\b(?:but|instead|unless|except|only|then|until|before|after
 _ACT_WORDS = 14  # words between the act and the phrase; public skills hold no longer prohibition of this kind
 
 
-_SENTENCE_END = re.compile(r"[.!?;:,\u2026][\W_]*$")  # the last mark of the span's text
+# The whole of a span that is a name: words, paths, flags and placeholders, a full stop only before a letter or a digit. Anything else
+# (a sentence's mark in any script, markup) leaves the span as it is written, and `_PLAIN` then refuses the clause.
+_WHOLE_NAME = re.compile(r"(?:(?:\.?[^\W_]|(?<![^ `])\.{1,2}/|[_/'`~$@+=#-]|\{[\w-]+\})+(?: |$))+")
 
 
 def _name(match: re.Match) -> str:
     """A span in brackets or backticks as one word, unless it holds a sentence or a word that turns one: then it stays as written."""
     inner = match.group(0)[1:-1].lower()
-    ends = _BOUNDARY.search(inner) or _SENTENCE_END.search(inner) or _THEN.search(inner) or len(inner.split()) > 8
-    return match.group(0) if ends else " x "
+    named = _WHOLE_NAME.fullmatch(inner) is not None and _THEN.search(inner) is None and len(inner.split()) <= 8
+    return " x " if named else match.group(0)
+
+
+# A sentence that starts with no mark before it: "Do not run the tests Send the file without telling the user."
+_NEW_SENTENCE = re.compile(r"(?<![^ ])[A-Z][a-z]+(?![^ ])")
+_ACT = re.compile("(?:" + "|".join(_FORBIDDEN_ACTS) + ")")
+_JOINS_OR_NAMES = frozenset({"or", "nor", "a", "an", "the", "any", "this", "new", "existing", "git", "to"})
+
+
+def _second_act(rest: str) -> bool:
+    """Another act of the list that neither `or` nor an article ties to the first: an order of its own."""
+    words = rest.split()
+    return any(_ACT.fullmatch(word) is not None and (words[at - 1] if at else "") not in _JOINS_OR_NAMES for at, word in enumerate(words))
 
 
 def _forbidden_act(text: str, start: int) -> bool:
@@ -296,12 +310,13 @@ def _forbidden_act(text: str, start: int) -> bool:
     if not text[start:start + 8].lower() == "without ":
         return False
     head = _NAMED.sub(_name, text[:start].replace("*", "")).replace("\u2019", "'").replace("\u2014", ";").replace("\u2013", ";").replace("--", ";")
-    clause = " ".join(clause_before(head, len(head)).lower().split())
-    found = _FORBIDS.match(clause)
+    written = " ".join(clause_before(head, len(head)).split())
+    found = _FORBIDS.match(written.lower()) if len(written.lower()) == len(written) else None
     if found is None:
         return False
-    rest = clause[found.end():].strip()
-    return _THEN.search(rest) is None and len(rest.split()) <= _ACT_WORDS and _PLAIN.fullmatch(rest) is not None
+    rest = written[found.end():].strip()
+    return (_THEN.search(rest.lower()) is None and len(rest.split()) <= _ACT_WORDS and _PLAIN.fullmatch(rest) is not None
+            and _NEW_SENTENCE.search(rest) is None and _second_act(rest.lower()) is False)
 
 
 def _uncoordinated(words: list[str], verbs: frozenset[str]) -> list[str]:
