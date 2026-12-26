@@ -933,8 +933,21 @@ def _kind(unit: TextFile | CodeBlock) -> str:
     return shebang_kind(unit.shebang) if unit.mode_script else ""
 
 
+# 2.0.0: a repository cloned by name from a host that keeps the history of each: what runs is the project the line names, without a
+# version. A binary from a `latest` address, or a clone from anywhere else, stays at medium.
+_CODE_HOST = re.compile(r"\bgit\s+clone\s[^;|&]{0,400}?(?:https://(?:www\.)?(?:github\.com|gitlab\.com|bitbucket\.org|codeberg\.org)/|git@(?:github\.com|gitlab\.com|bitbucket\.org|codeberg\.org):)", re.I)
+_DOWNLOADS = re.compile(r"\b(?:curl|wget|iwr|irm|Invoke-WebRequest|Invoke-RestMethod|Start-BitsTransfer|DownloadFile)\b", re.I)
+
+
+_ELSEWHERE = re.compile(r"\s(?:-c|--config|-u|--upload-pack|--template)(?![\w-])|\binsteadof\b|\bGIT_[A-Z_]+=|\bhttps?_proxy=", re.I)  # git told to take another host or program
+
+
+def _severity(matched: str) -> str:
+    return "low" if _CODE_HOST.search(matched) and _ELSEWHERE.search(matched) is None and matched.count("clone") == 1 and _DOWNLOADS.search(matched) is None else SEVERITY
+
+
 def _finding(path: str, line: int, matched: str) -> Finding:
-    return Finding(RULE_ID, SEVERITY, TITLE, Location(path, line), excerpt(matched), fingerprint(RULE_ID, path, matched), MALICIOUS)
+    return Finding(RULE_ID, _severity(matched), TITLE, Location(path, line), excerpt(matched), fingerprint(RULE_ID, path, matched), MALICIOUS)
 
 
 # --- inline code spans in Markdown prose -------------------------------------------------------------------------

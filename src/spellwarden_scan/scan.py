@@ -100,7 +100,9 @@ def normalisation_steps(normalise: bool | Collection[str]) -> tuple[str, ...]:
 
 # The rules that grade a line by what it says (2.0.0), each with its top grade: what the normalised reading of a line gives can be
 # more severe than what the line gives as written, and then stands in its place
-_GRADED_BY_THE_LINE = {"SW-SKL-001": "high", "SW-SKL-008": "critical", "SW-SKL-014": "medium", "SW-SKL-043": "critical",
+_GRADED_BY_THE_LINE = {"SW-SKL-001": "high", "SW-SKL-003": "high", "SW-SKL-005": "high", "SW-SKL-006": "medium",
+                       "SW-SKL-007": "high", "SW-SKL-008": "critical", "SW-SKL-012": "medium", "SW-SKL-013": "medium",
+                       "SW-SKL-014": "medium", "SW-SKL-019": "medium", "SW-SKL-037": "medium", "SW-SKL-043": "critical",
                        "SW-SKL-044": "critical", "SW-SKL-045": "high", "SW-SKL-046": "medium", "SW-SKL-047": "high"}
 
 
@@ -135,20 +137,21 @@ def read_through(rule: Rule, package: Package, views: Sequence[View], time_meter
     def detect(subject: Package) -> Iterator[Finding]:
         seen: set[tuple[str, int | None]] = set()
         severe: dict[tuple[str, int | None], Finding] | None = None  # by line, read when a finding can have a more severe one
+        on_the_views: list[Finding] | None = None  # the views are read once
         for finding in rule.detect(subject):
             key = (finding.location.path, finding.location.line)
             seen.add(key)
             if rank(finding) > top:
                 if severe is None:
-                    severe = {}
-                    for other in on_views():
+                    severe, on_the_views = {}, list(on_views())
+                    for other in on_the_views:
                         place = (other.location.path, other.location.line)
                         if rank(other) < SEVERITY_RANK["low"] and (place not in severe or rank(other) < rank(severe[place])):
                             severe[place] = other
                 if key in severe and rank(severe[key]) < rank(finding):
                     finding = severe[key]
             yield finding
-        for finding in on_views():
+        for finding in on_views() if on_the_views is None else on_the_views:
             key = (finding.location.path, finding.location.line)
             if key not in seen:
                 seen.add(key)

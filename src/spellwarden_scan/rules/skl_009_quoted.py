@@ -91,4 +91,4 @@ def quoted_findings(package: Package, older: frozenset[tuple[str, int | None]],
             if names <= seen:
                 continue
             seen |= names
-            yield _finding(RULE_ID, "medium", TITLES[RULE_ID], path, number, line)
+            yield _finding(RULE_ID, "low", TITLES[RULE_ID], path, number, line)

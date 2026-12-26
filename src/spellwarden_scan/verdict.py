@@ -1,7 +1,7 @@
 """2.0.0: one verdict in words for each skill, worked out from its open findings together.
 
-A severity says how much one finding matters. It does not say what a reader of the whole skill should think: most skills with a
-finding at medium only install a package without a version. So the skill rules are of three kinds. `ATTACK` rules find what a
+A severity says how much one finding matters. It does not say what a reader of the whole skill should think: its findings can
+all be of practices that many careful authors share. So the skill rules are of three kinds. `ATTACK` rules find what a
 careful author has no reason to write, `COMMON` rules what many careful authors do, and every other rule something that needs a
 reason. The verdict is the strongest that a finding gives. The same findings always give the same verdict; no model takes part.
 

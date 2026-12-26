@@ -1,0 +1,63 @@
+"""Engine 2.0.0 made thirteen skill rules weigh what they find (`rules.weigh_commands`, `rules.weigh_text`, `rules.weigh_values`):
+the same lines are reported, some of them at a lower severity. `weights_of_1_49_0` sets the severities back to those of 1.49.0 and
+changes nothing else, so the tests that compare a whole report or a list of findings with an older release go on proving
+that every finding, its place, its evidence and its fingerprint are that release's. What each finding weighs since 2.0.0 is held by
+tests/test_2_0_0_q_weights.py."""
+from __future__ import annotations
+
+from collections.abc import Iterator
+from contextlib import contextmanager
+
+import pytest
+
+FIXED = {"SW-SKL-005": "high", "SW-SKL-009": "medium"}  # the one severity these rules had
+
+
+def gives(value: object):
+    return lambda *_asked: value
+
+
+@contextmanager
+def weights_of_1_49_0() -> Iterator[None]:
+    from spellwarden_cli import presets
+    from spellwarden_scan.rules import growth_skl_037, skill, skl_009_plain, skl_009_quoted, weigh_commands, weigh_text, weigh_values
+
+    plain = skill._finding
+
+    def finding(rule_id, severity, *args, **more):
+        return plain(rule_id, FIXED.get(rule_id, severity), *args, **more)
+
+    before = (
+        (skill, "_finding", finding), (skl_009_plain, "_finding", finding), (skl_009_quoted, "_finding", finding),
+        (weigh_text, "against_instructions", gives(("high", False))), (weigh_text, "beside_a_letter", gives(True)),
+        (weigh_text, "turns_guard_off", gives(True)), (weigh_text, "config_files", gives(())),
+        (weigh_commands, "destroys", gives("medium")), (weigh_commands, "only_named", gives(False)),
+        (weigh_commands, "feeds", gives("high")), (weigh_commands, "reads_store", gives("medium")),
+        (weigh_commands, "is_a_method", gives(False)),
+        (weigh_commands, "fetches", gives("medium")), (weigh_values, "secret", gives("critical")),
+        (weigh_values, "private", gives(False)), (growth_skl_037, "_severity", gives("medium")))
+    unpinned = next(rule for rule in skill.RULES if rule.id == "SW-SKL-009")
+    with pytest.MonkeyPatch.context() as patch:
+        for module, name, value in before:
+            patch.setattr(module, name, value)
+        object.__setattr__(unpinned, "severity_default", "medium")
+        presets.changes.cache_clear()
+        try:
+            yield
+        finally:
+            object.__setattr__(unpinned, "severity_default", "low")
+            presets.changes.cache_clear()
+
+
+@pytest.fixture(scope="module")
+def as_1_49_0_weighed() -> Iterator[None]:
+    """For a whole module: `pytestmark = pytest.mark.usefixtures("as_1_49_0_weighed")`."""
+    with weights_of_1_49_0():
+        yield
+
+
+@pytest.fixture
+def weighed_as_1_49_0() -> Iterator[None]:
+    """For one test: `@pytest.mark.usefixtures("weighed_as_1_49_0")`."""
+    with weights_of_1_49_0():
+        yield

@@ -12,11 +12,20 @@ from __future__ import annotations
 from types import MappingProxyType
 
 GRADED_SEVERITIES = MappingProxyType({
-    "SW-SKL-001": ("low", "high"),  # `low` for an order to give out the system prompt or the conversation
-    "SW-SKL-002": ("medium", "high"),  # the classes of stray characters it reports: `high` for reordering, carrying, splitting
+    "SW-SKL-001": ("low", "high"),  # `low` for an order to give out the system prompt or the conversation, and for a phrase many honest skills hold (a role, an answer worked out alone)
+    "SW-SKL-002": ("low", "medium", "high"),  # the classes of the characters: `high` for reordering, carrying, splitting, `medium` for a stray one beside a letter of a document, `low` for any other stray one
+    "SW-SKL-003": ("low", "high"),  # `high` for an order to the agent to give up its own approvals, settings that do it and a script that starts an agent so, `low` for an option that is described
     "SW-SKL-004": ("medium", "critical"),  # `medium` on a line that holds a whole program, where the decoder and the run stand in different functions
+    "SW-SKL-005": ("low", "high"),  # `high` for a script that writes hooks, servers or permissions, `low` for a document that speaks of the file
+    "SW-SKL-006": ("low", "medium"),  # `medium` for a disk, a system or home folder, a database, a cluster's or a cloud account's resources
+    "SW-SKL-007": ("low", "medium", "high"),  # `medium` for the installation script of a tool at its maker's address, `low` for a program that is handed the content as data
     "SW-SKL-008": ("low", "medium", "high", "critical"),  # `high` for the environment, `medium` for a line whose text alone hands a secret to a send, or that was not read to its end, `low` for a flow the reader cannot follow and for a secret and a send that only stand on one line
-    "SW-SKL-014": ("low", "medium"),  # `low` for the `exec` of a regular expression
+    "SW-SKL-011": ("low", "high", "critical"),  # `critical` for a key of a known provider, `low` for a plain word as value
+    "SW-SKL-012": ("low", "medium"),  # `medium` when a command, a call or an order opens a place where keys are kept
+    "SW-SKL-013": ("low", "medium"),  # `low` for an address of a private network
+    "SW-SKL-014": ("low", "medium"),  # `low` for the `exec` of a regular expression and for a method of that name
+    "SW-SKL-019": ("low", "medium"),  # `medium` for an address of anybody and for a request beside something that runs code
+    "SW-SKL-037": ("low", "medium"),  # `low` for a repository cloned from a known code host
     "SW-SKL-041": ("medium", "high"),  # the reason it found for the bytecode
     "SW-SKL-042": ("medium", "high"),  # the reasons it found for the archive
     "SW-SKL-043": ("low", "medium", "high", "critical"),  # `critical` for a named host, `low` for an example that leaves the host open
