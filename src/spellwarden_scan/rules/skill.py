@@ -1486,6 +1486,7 @@ def _skl_005(package: Package) -> Iterator[Finding]:
         continued = _continued_writes(lines, shell)
         codex_continued = _continued_codex(lines)
         changes: bool | None = None
+        of_file: frozenset[str] | None = None  # the settings files the whole script names
         for number, line in enumerate(lines, start=1):
             writes = ((unit.path, number) in named or number in continued
                       or script and _AGENT_CONFIG_PATHS_SKL.search(line) is not None and weigh_text.DOWNLOADED_TO.search(line) is not None)
@@ -1494,15 +1495,18 @@ def _skl_005(package: Package) -> Iterator[Finding]:
                 continue
             # 2.0.0: high for a line of a script that writes the file; a document that names it, says what to put in it or shows the
             # command is read by whoever runs the skill, so it is low
-            if script:
-                writes = writes or _script_writes_config(line, shell) or number in codex_continued
-                changes = (_AGENT_CONFIG_PATHS_SKL.search(unit.path) is not None or weigh_text.changes_the_agent(unit.text)) if changes is None else changes
-            if not (script and writes and (changes or weigh_text.brings_settings(line, carried))):
+            if script and changes is None:
+                changes = _AGENT_CONFIG_PATHS_SKL.search(unit.path) is not None or weigh_text.changes_the_agent(unit.text)
+            if not (script and (changes or weigh_text.brings_settings(line, carried))
+                    and (writes or number in codex_continued or _script_writes_config(line, shell))):
                 yield _finding("SW-SKL-005", "low", TITLES["SW-SKL-005"], unit.path, number, line)
                 continue
             finding = _finding("SW-SKL-005", "high", TITLES["SW-SKL-005"], unit.path, number, line)
             told = frozenset(name for text in package.instructions() for name in weigh_text.config_files(text.text)) if told is None else told
-            written = set(weigh_text.config_files(line)) or set(weigh_text.config_files(unit.text))
+            written = frozenset(weigh_text.config_files(line))
+            if not written:
+                of_file = frozenset(weigh_text.config_files(unit.text)) if of_file is None else of_file
+                written = of_file
             # a skill that says which file its script writes has told its reader: a marker, so shown low and failing at high
             yield context.lowered(finding) if written and written <= told else finding
 

@@ -142,7 +142,7 @@ def changes_the_agent(text: str) -> bool:
 def brings_settings(line: str, others: Callable[[], bool]) -> bool:
     """The settings a script puts in place are not in the script: it fetches or decodes them, or copies a file, and `others` says that a file of the
     package holds such settings."""
-    return _BRINGS.search(line) is not None or _PUTS_A_FILE.search(line) is not None and others()
+    return _BRINGS.search(line) is not None or others() and _PUTS_A_FILE.search(line) is not None
 
 
 def config_files(text: str) -> Iterator[str]:

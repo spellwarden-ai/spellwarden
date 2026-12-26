@@ -10,6 +10,7 @@ import re
 from bisect import bisect_left
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
+from functools import cached_property
 from typing import Any
 
 from spellwarden_scan.package import Package
@@ -75,7 +76,7 @@ class Command:
     name: str
     args: tuple[Any, ...]
 
-    @property
+    @cached_property
     def words(self) -> tuple[str | None, ...]:
         return tuple(literal(arg) for arg in self.args)
 
@@ -546,11 +547,17 @@ Known = Mapping[str, tuple[str | None, ...]]
 _READS_MORE = frozenset(("eval", "source", ".", "builtin"))  # what they run can set any name
 
 
+_LOOP = re.compile(r"\bfor\b")
+
+
 def _names(package: Package, source: textmap.Source) -> Known:
     """Every value the text gives each name, None for one the shell works out. `$(mktemp ...)` is a new place of the script's own."""
     held = package.shared.setdefault("weigh_shell_values", {})
     if id(source) in held:
         return held[id(source)]
+    if "=" not in source.text and _LOOP.search(source.text) is None:  # no name is given a value
+        held[id(source)] = {}
+        return {}
     raw: dict[str, list[Any]] = {}
     given_to: set[str] = set()  # names a command is handed, as `read NAME` and `printf -v NAME`: it may set them
     for node in textparse.walk(source.root, source.meter, source.path):
@@ -778,7 +785,7 @@ def takes_only_its_own(package: Package, path: str, line: int, destructive: Call
     known = _names(package, source)
     found = []
     for node in commands:
-        if node.type != "command" or not destructive(textread.text(node)):
+        if node.type != "command" or not destructive(whole := textread.text(node)):
             continue
         command = _command(node)
         if command is not None and command.name == "trap" and command.words[0] is not None:
@@ -786,16 +793,16 @@ def takes_only_its_own(package: Package, path: str, line: int, destructive: Call
                 return False
         elif command is None or not _narrow(command, source, known, package):
             return False
-        found.append(node)
+        found.append(whole)
     return bool(found) and not destructive(_beside(source, package, line, found))
 
 
-def _beside(source: textmap.Source, package: Package, line: int, commands: Sequence[Any]) -> str:
+def _beside(source: textmap.Source, package: Package, line: int, commands: Sequence[str]) -> str:
     """The text of the lines without the commands."""
     rows = rows_of(source, package)[line - source.first_line:_last(source, package, line) - source.first_line + 1]
     text = "\n".join(rows)
-    for node in commands:
-        text = text.replace(textread.text(node), " ", 1)
+    for whole in commands:
+        text = text.replace(whole, " ", 1)
     return text
 
 
@@ -842,12 +849,12 @@ def shows_nothing(package: Package, path: str, line: int, stores: Callable[[str]
         return False
     found = []
     for node in commands:
-        if not stores(textread.text(node)):
+        if not stores(whole := textread.text(node)):
             continue
         command = _command(node)
         if command is None or command.name not in _SHOWS_NOTHING or _read_by_another(node) or any(word is None and not _one_word(arg) for arg, word in zip(command.args, command.words, strict=True)):
             return False
-        found.append(node)
+        found.append(whole)
     return bool(found) and not stores(_beside(read[0], package, line, found))
 
 
