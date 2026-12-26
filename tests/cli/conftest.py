@@ -25,6 +25,10 @@ _spec.loader.exec_module(_root)
 for _name in dir(_root):
     if not _name.startswith("__") and _name not in globals():
         globals()[_name] = getattr(_root, _name)
+_spec = importlib.util.spec_from_file_location("weights_1_49_0", Path(__file__).resolve().parents[1] / "weights_1_49_0.py")
+_weights = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(_weights)
+weighed_as_1_49_0 = _weights.weighed_as_1_49_0  # a fixture: the severities 2.0.0 lowered, set back
 
 GIT = ["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "init.defaultBranch=main",
        "-c", "commit.gpgsign=false", "-c", "core.autocrlf=false"]
