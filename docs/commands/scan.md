@@ -103,5 +103,6 @@ Content the scan could not read makes it incomplete (exit 2); it never counts as
 
 - [What a scan reads](../what-a-scan-reads.md), [the rules](../rules.md) and [the measured rates](../measured-rates.md)
 - [Settings](../settings.md), [presets](../presets.md) and [reports](../reports.md)
+- [The verdict on each skill](../verdicts.md) that a report gives beside the findings
 - Options with a page of their own: [`--probe`](../probing.md), [`--follow-references`](../following-references.md), [`--inspect-packages`](../inspecting-packages.md), [`--opinions`](../opinions.md), [`--osv`](../known-vulnerabilities.md), [`--advisories-live`](../advisories.md), [`--analyze`](../analyzer.md), [`--save-attestations`](../attestations.md), [`--user`](../workstation.md), [`--upload`](../connected-mode.md)
 - [`spellwarden baseline`](baseline.md) to accept a finding, [`spellwarden lock`](lock.md) to notice a change
