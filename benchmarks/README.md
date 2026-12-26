@@ -67,6 +67,12 @@ checked byte by byte against `manifest.json`, and writes it as skill directories
 directory it is given, files of mode 0600 without an executable mode, directories of mode 0700), printing counts and paths
 only. It is not in the wheel or the sdist.
 
+The same skill directories serve one more development script, `scripts/other_scanners.py` (since 2.0.0). It runs a named version of
+another scanner over one set and prints totals: how many malicious and how many harmless skills that scanner flags at each of its own
+levels, and how many it gave no readable report for. Only the other scanner's rules are measured, without a model stage and without a
+network, so a figure here can differ from what its authors measure with either. It holds the exact arguments of each scanner. It needs
+Linux, prints and stores nothing about a single skill, and is not in the wheel or the sdist. Delete the skill directories afterwards.
+
 `run --entry-out FILE` writes the measured entry, which holds the ids of the missed malicious skills. Exit codes: 0 when the
 table was produced, 1 when `--verify` or a check found a difference or `--expect-found` was not met, 2 when nothing was measured
 (a fetch failed, a sample changed, the manifest is broken or missing, the installed version is not the expected one). A skill
@@ -466,3 +472,4 @@ After the measurement, one signed commit for each rule, on the branch of the wor
 - `build_manifest.py`: turns the frozen measurement manifests into `manifest.json`; run once, never by `make check` or CI.
 - `../fixtures/community/`: the community corpus. `rule_benchmark.py` reads it in memory and writes nothing to it; the format is read by
   `../scripts/community_corpus.py`.
+- `../scripts/other_scanners.py`: totals of another scanner over one set, development only.
