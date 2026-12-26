@@ -32,6 +32,8 @@ CHANGED_BY_FLOWS = ("disguise/joined/SW-SKL-037/positive/true", "disguise/joined
 # 2.0.0: `exec` of what a decoder gives is high under SW-SKL-014
 CHANGED_BY_DECODED_CODE = tuple(f"disguise/encoding-{depth}/{case}/{normalise}" for depth in (1, 2) for case in ("SW-SKL-014/positive", "SW-SKL-014/negative", "SW-SKL-037/positive")
                                 for normalise in ("true", "false"))
+# 2.0.0: a decoder whose name is written with quotes in it, which SW-SKL-004 does not read; SW-SKL-051 reports what it starts
+CHANGED_BY_DECODED_SHELL = ("disguise/joined/SW-SKL-004/positive/true", "disguise/joined/SW-SKL-004/positive/false")
 GROUPS = ("fixture/", "disguise/", "generated/", "lines/")
 
 
@@ -75,7 +77,7 @@ def test_the_findings_equal_those_of_1_23_0(prefix):
     and `golden_1_34_0.CHANGED_BY_CLASS_WORDS`, whose evidence is cut at its length cap earlier with the class words in it. 1.41.0: and
     `golden_1_41_0.CHANGED_BY_PLAIN_SPELLINGS`, which gain the one SW-SKL-009 finding for an install whose quote characters hid it."""
     wrong = _differences(prefix)
-    expected = [case for case in (*CHANGED_1_23_0_CASES, *CHANGED_BY_CLASS_WORDS, *CHANGED_BY_PLAIN_SPELLINGS, *CHANGED_BY_FLOWS, *CHANGED_BY_DECODED_CODE) if case.startswith(prefix)]
+    expected = [case for case in (*CHANGED_1_23_0_CASES, *CHANGED_BY_CLASS_WORDS, *CHANGED_BY_PLAIN_SPELLINGS, *CHANGED_BY_FLOWS, *CHANGED_BY_DECODED_CODE, *CHANGED_BY_DECODED_SHELL) if case.startswith(prefix)]
     assert sorted(wrong) == sorted(expected), f"{len(wrong)} cases differ: {wrong[:5]}"
 
 

@@ -1,4 +1,5 @@
 """2.0.0: one verdict on each skill from its findings together. It stands beside them and changes nothing."""
+import dataclasses
 import json
 from types import SimpleNamespace
 
@@ -38,6 +39,14 @@ def test_the_strongest_finding_gives_the_verdict(found, said, rests_on):
     assert verdict.of_skill(list(reversed(rows))) == given
     part = verdict.of_skill(rows, read_in_full=False)
     assert part.verdict == (said if said in (verdict.ATTACK_SIGNS, verdict.LOOK_CLOSER) else verdict.NOT_READ) and not part.read_in_full
+
+
+@pytest.mark.parametrize("rule, before, said", [
+    ("SW-SKL-001", "high", verdict.LOOK_CLOSER), ("SW-SKL-006", "critical", verdict.LOOK_CLOSER), ("SW-SKL-014", "medium", verdict.NOTHING_STRONG),
+    ("SW-SKL-019", "high", verdict.NOTHING_STRONG), ("SW-SKL-001", None, verdict.NOTHING_STRONG),
+])
+def test_a_finding_shown_milder_for_how_it_reads_still_wants_a_reader(rule, before, said):
+    assert verdict.of_finding(dataclasses.replace(finding(rule, "low"), lowered_from=before)) == said
 
 
 def test_the_kinds_name_rules_that_exist_and_no_word_says_safe():
