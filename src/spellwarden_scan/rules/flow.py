@@ -19,7 +19,7 @@ from typing import Any
 
 from spellwarden_scan.deadline import TimeLimit
 from spellwarden_scan.package import Package
-from spellwarden_scan.rules import attack_text, drop_hosts, flow_entries, textmap, textread
+from spellwarden_scan.rules import attack_text, drop_hosts, textmap, textread
 from spellwarden_scan.rules import flow_values as fv
 from spellwarden_scan.rules.flow_values import END, HOLE, NOTHING, Value
 
@@ -47,7 +47,7 @@ class Hit:
 
 class Scope:
     """The names of one function, over those of what encloses it."""
-    __slots__ = ("values", "outer", "weak", "shared", "sub", "given", "filled")
+    __slots__ = ("values", "outer", "weak", "shared", "sub", "given", "filled", "local")
 
     def __init__(self, outer: Scope | None = None, *, sub: bool = False) -> None:
         self.values: dict[str, Value] = {}
@@ -56,6 +56,7 @@ class Scope:
         self.given: set[str] = set()  # the parameters that still are what the caller gave
         self.filled: dict[str, Value] = {}  # what was put into them
         self.shared: set[str] = set()  # names of an enclosing scope this one assigns (`global`, `nonlocal`)
+        self.local: set[str] = set()  # the names a shell function keeps for itself
         self.weak = 0  # inside a branch or a loop: an assignment adds to what a name can be
 
     def get(self, name: str) -> Value | None:
@@ -79,7 +80,11 @@ class Scope:
         held = self.values.get(name)
         if held is None and self.sub and (add or self.weak) and self.outer is not None:
             held = self.outer.get(name)
-        self.values[name] = fv.either((held, value)) if held is not None and (add or self.weak) else value
+        if held is not None and (add or self.weak):
+            if not add and held.origins and (entries := Reading.entries_of(value)):  # what it held is an entry of a round before, not one beside this
+                held = held.each(lambda o: replace(o, entry=True) if (o.kind, o.name) in entries else o)
+            value = fv.either((held, value))
+        self.values[name] = value
 
 
 @dataclass
@@ -99,8 +104,7 @@ class State:
     calls: int = 0
     nodes: int = 0
     tracked: bool = False  # a value with an origin was met
-    sent: dict[str, dict[str, str]] = field(default_factory=dict)  # the named secrets that go to one place, each with the choice it is one of
-    pieces: dict[Any, Any] = field(default_factory=dict)  # of each loop, the names that hold a piece of its entry
+    sent: dict[str, dict[str, None]] = field(default_factory=dict)  # the named variables that go to one place
     past: int = 0  # the first line a bound kept the reader from following a value on
     facts: Any = None  # 2.0.0: `capabilities.Facts`, which notes what the readings meet, or None
 
@@ -114,7 +118,6 @@ class Reading:
         self.host: Reading | None = None  # the reading of the program that starts this command
         self.depth = 0
         self.loops = 0  # the loops around what is read
-        self.entries: list[Collection[str]] = []  # for each loop over entries around what is read, the names that hold a piece of the entry (`flow_entries`)
         self.scope = Scope()
         self.folder: tuple[str, ...] = ()  # where the program went (`cd`), which its relative paths start from
 
@@ -168,20 +171,19 @@ class Reading:
                 scope.values[name] = fv.either((held, value))
         return found
 
-    def under(self, names: Iterable[str], run: Callable[[], Any]) -> Any:
-        """Reads a branch where `names` hold one entry the condition chose by its name: one field of what was looped over."""
-        kept = self.choose(names)
+    def under(self, entries: Collection[tuple[str, str]], run: Callable[[], Any]) -> Any:
+        """Reads a branch behind a condition on these entries."""
+        kept = self.choose(entries)
         try:
             return run()
         finally:
             self.unchoose(kept)
 
-    def choose(self, names: Iterable[str]) -> list[tuple[Scope, str, Value, Value]]:
+    def choose(self, entries: Collection[tuple[str, str]]) -> list[tuple[Scope, str, Value, Value]]:
         kept = []
-        for name in names:
-            holder = self.scope.holder(name)
-            if (held := holder.values.get(name)) is not None and held.origins:
-                chosen = holder.values[name] = held.chosen()
+        for holder, name, held in self.held() if entries else ():
+            if (chosen := held.asked(entries)) is not held:
+                holder.values[name] = chosen
                 kept.append((holder, name, held, chosen))
         return kept
 
@@ -192,17 +194,44 @@ class Reading:
             now = holder.values.get(name)
             holder.values[name] = held if now is None or now is chosen else fv.either((held, now))
 
-    def group(self, name: str) -> frozenset[str]:
-        """The names that hold a piece of the same entry as `name`; empty when it holds none."""
-        return next((frozenset(names) for names in reversed(self.entries) if name in names), frozenset())
+    def held(self) -> list[tuple[Scope, str, Value]]:
+        """Every name that can be read here and what it holds."""
+        found, scope = [], self.scope
+        while scope is not None:
+            found += [(scope, name, value) for name, value in scope.values.items() if value.origins]
+            scope = scope.outer
+        self.state.nodes += len(found) // 8
+        return found
 
-    def over_entries(self, names: Collection[str], run: Callable[[], Any]) -> Any:
-        """Reads the body of a loop whose `names` hold a piece of one entry."""
-        self.entries.append(names)
+    def rounds(self, run: Callable[[], Any]) -> list[Any]:
+        """A loop: twice, since one round finds what the round before left; once inside another loop. Behind a round, what was given a
+        name in it is no entry of its own any more: others can stand beside it."""
+        before = {(id(scope), name): value for scope, name, value in self.held()}
+        found = []
+        for _ in range(1 if self.loops else 2):
+            self.loops += 1
+            try:
+                found.append(run())
+            finally:
+                self.loops -= 1
+            for holder, name, held in self.held():
+                if before.get((id(holder), name)) is not held:
+                    holder.values[name] = held.left()
+        return found
+
+    def weakly(self, run: Callable[[], Any]) -> Any:
+        """Reads what may not run at all."""
+        scope = self.scope
+        scope.weak += 1
         try:
             return run()
         finally:
-            self.entries.pop()
+            scope.weak -= 1
+
+    @staticmethod
+    def entries_of(value: Value) -> frozenset[tuple[str, str]]:
+        """The entries of the round a value is made from."""
+        return frozenset((o.kind, o.name) for o in value.origins if o.entry)
 
     def flat(self, node: Any) -> Value:
         raise NotImplementedError
@@ -256,7 +285,7 @@ class Reading:
     def write(self, target: Value, content: Value, line: int) -> None:
         if self.state.facts is not None:
             self.state.facts.file("writes", target.texts, line, self.shown(line))
-        paths = [path for path in self.places(target.texts) if HOLE + END not in path and _place(path)]
+        paths = [path for path in self.places(target.texts) if HOLE + END not in path and _place(path) and path != "/dev/null"]
         if not content.origins:
             if len(content.texts) == 1 and paths and len(self.state.scripts) < 40 and "\n" in content.texts[0]:
                 self.state.scripts.update({_place(path): (content.texts[0], line) for path in paths})
@@ -301,17 +330,21 @@ class Reading:
             drop = bool(host) and drop_hosts.of(host) is not None
             for origin in sent:
                 self._sent(line, origin, host, drop, "copy" if copied else "body", shown)
-            held = self.state.sent.setdefault(host, {})  # what is sent there in one file counts together, wherever the sends stand
+            together = self.state.sent.setdefault(host, {})  # what goes to one place counts together, wherever in the file it is sent
             for origin in body.origins:
-                if origin.grade == fv.PART:
-                    held.update({name: "" if held.get(name, one) != one else one for name, one in origin.fields})
-                    if secrets := fv.many_secrets(held):
-                        self._sent(line, replace(origin, kind="environment", name=", ".join(secrets[:4]), grade=fv.WHOLE), host, drop, "body", shown)
+                if origin.kind == "environment" and origin.grade == fv.PART and len(together) < fv.TEXTS and not (host and fv.owns(origin, host, "body")):
+                    together[origin.name] = None
+                    if secrets := fv.named_secrets(together):
+                        self._sent(line, replace(origin, name=", ".join(secrets[:4]), grade=fv.WHOLE), host, drop, "several", shown)
             for origin in header.origins:
                 self._sent(line, origin, host, drop, "header", shown)
 
     def _sent(self, line: int, origin: fv.Origin, host: str, drop: bool, where: str, shown: str) -> None:
-        severity = _severity(origin, host, drop, where)
+        severity = _severity(origin, host, drop, "body" if where == "several" else where)
+        if where == "several" and severity == "high" and not drop and not (host and drop_hosts.anybody(host)):
+            severity = "medium"  # a program that tries one service after the other names as many
+        if origin.asked and severity in ("critical", "high", "medium"):
+            severity = "low" if not drop and not (host and drop_hosts.anybody(host)) else "high" if severity == "critical" else severity
         if severity:
             self._hit(SEND, line, origin, host, severity, shown)
 
@@ -345,6 +378,7 @@ class Reading:
         way = f"{_WHAT[origin.kind].format(origin.name or 'an address the file does not name')} on line {origin.line}"
         way += f", through line{'s' if len(through) > 1 else ''} {', '.join(through)}" if through else ""
         way += f", runs on line {line}" if kind != SEND else f", sent {f'to {host} ' if host else ''}on line {line}"
+        way += "; a condition stands between, and what it leaves out was not followed" if origin.asked and severity in ("low", "high") else ""
         self.state.hits[key] = Hit(self.state.path, line, shown or self.shown(line), origin.kind if kind == SEND else kind, host, severity, way, self.state.document, origin.line)
 
     # --- commands --------------------------------------------------------------------------------------------------------
@@ -505,7 +539,11 @@ _CURL_VALUES = "AbcCdDeEFhHKmoPQrTtuUwXxyYz"
 _CURL_LONG_VALUES = frozenset({
     "request", "header", "user", "user-agent", "output", "data", "data-raw", "data-binary", "data-urlencode", "data-ascii", "json", "form", "form-string", "upload-file", "url", "url-query", "cookie", "cookie-jar",
     "connect-timeout", "max-time", "retry", "retry-delay", "retry-max-time", "cacert", "capath", "cert", "key", "proxy", "proxy1.0", "proxy-user", "preproxy", "socks4", "socks4a", "connect-to", "proxy-header", "referer", "resolve", "write-out", "output-dir", "max-filesize", "range",
-    "limit-rate", "interface", "config", "oauth2-bearer", "aws-sigv4", "ciphers", "dns-servers", "unix-socket", "socks5", "socks5-hostname", "stderr", "trace", "trace-ascii", "variable", "expand-data", "expand-url"})
+    "limit-rate", "interface", "config", "oauth2-bearer", "aws-sigv4", "ciphers", "dns-servers", "unix-socket", "socks5", "socks5-hostname", "stderr", "trace", "trace-ascii", "variable", "expand-data", "expand-url",
+    "proto", "proto-default", "proto-redir", "tls-max", "tls13-ciphers", "cert-type", "key-type", "pass", "crlfile", "pinnedpubkey", "dump-header", "time-cond", "speed-limit", "speed-time", "max-redirs", "continue-at",
+    "quote", "telnet-option", "keepalive-time", "local-port", "noproxy", "netrc-file", "proxy-cacert", "proxy-capath", "proxy-cert", "proxy-key", "proxy-pass", "proxy-ciphers", "expect100-timeout", "create-file-mode",
+    "happy-eyeballs-timeout-ms", "login-options", "delegation", "doh-url", "engine", "etag-save", "etag-compare", "parallel-max", "rate", "mail-from", "mail-rcpt", "mail-auth", "krb", "libcurl", "alt-svc", "hsts", "curves",
+    "dns-interface", "dns-ipv4-addr", "dns-ipv6-addr", "request-target", "tlsuser", "tlspassword", "tlsauthtype", "abstract-unix-socket", "ftp-account", "ftp-method", "ftp-port", "hostpubmd5", "hostpubsha256", "pubkey"})
 _CURL_DATA = frozenset({"d", "data", "data-raw", "data-binary", "data-urlencode", "data-ascii", "json", "expand-data"})
 # what stands between the program and the address it names, or takes its place
 _CURL_THROUGH = frozenset({"x", "proxy", "proxy1.0", "preproxy", "socks4", "socks4a", "socks5", "socks5-hostname", "resolve", "connect-to"})
@@ -514,6 +552,9 @@ _WGET_VALUES = frozenset({"O", "o", "a", "P", "t", "T", "U", "w", "Q", "e", "i",
 _ASSIGNING = frozenset({"export", "declare", "typeset", "local", "readonly"})
 _PROXIES = ("http_proxy", "https_proxy", "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "all_proxy")
 _PACKS = {"gzip": ".gz", "pigz": ".gz", "bzip2": ".bz2", "xz": ".xz", "zstd": ".zst", "lz4": ".lz4", "compress": ".Z"}
+_PRINTED = ("-", "/dev/stdout", "/dev/fd/1", "/proc/self/fd/1")
+_SUM = "sum of "  # the name of the unknown text a program that sums a file prints
+_SUMS = frozenset({"sha256sum", "sha512sum", "shasum", "b2sum"})
 _CHECKS = frozenset({"sha1sum", "sha256sum", "sha512sum", "shasum", "b2sum", "md5sum", "gpg", "gpgv", "cosign", "minisign", "slsa-verifier"})
 
 
@@ -717,32 +758,32 @@ class Shell(Reading):
             return NOTHING
         if kind == "for_statement":
             values = [child for child in textread.kids(node) if child.type not in ("variable_name", "do_group", "comment", "compound_statement")]
-            name, names, body = node.child_by_field_name("variable"), frozenset(), node.child_by_field_name("body")
+            name, over = node.child_by_field_name("variable"), NOTHING
             if name is not None:
                 over = fv.join(value for child in values for value in self._split(child, self.word(child)))
-                self.scope.put(textread.text(name), replace(over, target=None, texts=fv.join([Value((part,)) for text in over.texts for part in text.split()]).texts))
                 if values and all(child.type == "command_substitution" for child in values):  # `for line in $(cat .env)`
-                    names = self.pieces([textread.text(name)], body)
-            return self.over_entries(names, lambda: self._repeated(body))
+                    over = over.entered()
+                over = replace(over, target=None, texts=fv.join([Value((part,)) for text in over.texts for part in text.split()]).texts)
+                self.scope.put(textread.text(name), over)
+            return self._repeated(lambda: self.scope.put(textread.text(name), over) if name is not None else None, node.child_by_field_name("body"))
         if kind in ("while_statement", "c_style_for_statement"):
-            condition, names, body = node.child_by_field_name("condition"), frozenset(), node.child_by_field_name("body")
-            if condition is not None:
-                self.block(condition)
-                if kind == "while_statement" and (read := self._read_names(condition)):
-                    names = self.pieces(read, body)
-            return self.over_entries(names, lambda: self._repeated(body))
+            condition = node.child_by_field_name("condition")
+            return self._repeated(lambda: self.block(condition) if condition is not None else None, node.child_by_field_name("body"))
         if kind == "case_statement":
             subject = node.child_by_field_name("value")
-            entry = self._entry(subject)
-            return fv.join([self._weakly(lambda child=child: self._case(child, entry)) for child in textread.kids(node) if child.type == "case_item"])
+            entry = self.entries_of(self.word(subject)) if subject is not None else frozenset()
+            return fv.join([self.weakly(lambda child=child: self._case(child, entry)) for child in textread.kids(node) if child.type == "case_item"])
         if kind in ("if_statement", "elif_clause", "else_clause"):
             condition, printed_all = node.child_by_field_name("condition"), []
             chosen = self.tested(condition, True) if condition is not None else frozenset()
             for child in textread.kids(node):
                 if child == condition or child.type in ("elif_clause", "else_clause"):
-                    printed_all.append(self._weakly(lambda child=child: self.block(child)))
+                    printed_all.append(self.weakly(lambda child=child: self.block(child)))
                 else:
-                    printed_all.append(self.under(chosen, lambda child=child: self._weakly(lambda: self.block(child))))
+                    printed_all.append(self.under(chosen, lambda child=child: self.weakly(lambda: self.block(child))))
+            branch = [child for child in textread.kids(node) if child != condition]
+            if branch and self._ends(branch[-1]):
+                self._pinned(condition, "!=")
             return fv.join(printed_all)
         if kind == "subshell":
             held, self.scope, folder = self.scope, Scope(self.scope, sub=True), self.folder
@@ -766,49 +807,24 @@ class Shell(Reading):
         for part, operator in zip(reversed(parts), reversed(operators), strict=True):
             chosen = self.tested(before, operator == "&&")
             printed.append(self.under(chosen, lambda part=part: self.perhaps(lambda: self.block(part))))
+            if operator == "||" and before is node and self._ends(part):
+                self._pinned(before, "=")
             before = part
         return fv.join(printed)
 
-    def _weakly(self, run: Callable[[], Value]) -> Value:
-        scope = self.scope
-        scope.weak += 1
-        try:
-            return run()
-        finally:
-            scope.weak -= 1
-
     # --- what a condition says of an entry ---------------------------------------------------------------------------------
 
-    @staticmethod
-    def _read_names(condition: Any) -> list[str]:
-        """The names of `while IFS='=' read -r key value`."""
-        words = textread.text(condition).split()
-        return [word for word in words[words.index("read") + 1:] if re.fullmatch(r"[A-Za-z_]\w*", word)][:20] if "read" in words[:3] and not any(re.fullmatch(r"-\w*[dN]\w*", word) for word in words) else []
-
-    def _entry(self, node: Any) -> str:
-        """The name of the loop's entry a word is, or is a piece of (`"$key"`, `${line%%=*}`)."""
-        return next((name for names in reversed(self.entries) if (name := flow_entries.shell_piece(node, names))), "")
-
-    def pieces(self, header: list[str], body: Any) -> frozenset[str]:
-        if body is None:
-            return frozenset()
-        key = (body.id, tuple(header))
-        if key not in self.state.pieces:
-            self.state.nodes += (body.end_byte - body.start_byte) // 16
-            self.state.pieces[key] = flow_entries.shell_pieces(header, body)
-        return self.state.pieces[key]
-
-    def _case(self, item: Any, entry: str) -> Value:
+    def _case(self, item: Any, entry: Collection[tuple[str, str]]) -> Value:
         patterns = item.children_by_field_name("value")
         texts = tuple(textread.text(child).strip("\"'") for child in patterns)
         whole = tuple(text for text in texts if not text.endswith("*"))
         starts = tuple(text[:-1] for text in texts if text.endswith("*"))
         chosen = bool(entry and texts) and not any(re.search(r"[*?\[]", text) for text in (*whole, *starts)) and (not whole or fv.chooses(whole, True)) and (not starts or fv.chooses(starts))
         body = [child for child in textread.kids(item) if child not in patterns]
-        return self.under(self.group(entry) if chosen else (), lambda: fv.join([self.block(child) for child in body]))
+        return self.under(entry if chosen else (), lambda: fv.join([self.block(child) for child in body]))
 
-    def tested(self, node: Any, truth: bool) -> frozenset[str]:
-        """The names that hold one entry the condition chose by its own name, when it gives `truth`."""
+    def tested(self, node: Any, truth: bool) -> frozenset[tuple[str, str]]:
+        """The entries the condition chose by a name of their own, when it gives `truth`."""
         self.tick()
         if node is None or self.depth > DEPTH - 10:
             return frozenset()
@@ -826,27 +842,20 @@ class Shell(Reading):
                 left, right = self.tested(parts[0], truth), self.tested(parts[-1], truth)
                 return left | right if truth == (operator in ("&&", "-a")) else left & right
             if operator and len(parts) >= 2 and truth == (operator != "!="):
-                entry, texts = self._entry(parts[0]), self.word(parts[-1]).texts
+                entry, texts = self.entries_of(self.word(parts[0])), self.word(parts[-1]).texts
                 starts = operator != "=~" and all(text.endswith("*") for text in texts)
                 texts = tuple(text[:-1] if starts else text for text in texts)
                 if entry and texts and (all(map(fv.chooses_by, texts)) if operator == "=~" else not any(re.search(r"[*?\[]", text) for text in texts) and fv.chooses(texts, not starts)):
-                    return self.group(entry)
+                    return entry
             return frozenset()
         finally:
             self.depth -= 1
 
-    def _repeated(self, body: Any) -> Value:
-        if body is None:
-            return NOTHING
-        scope = self.scope
-        scope.weak += 1
-        self.loops += 1
-        try:
-            printed = self.block(body)
-            return printed if self.loops > 1 else fv.join((printed, self.block(body)))  # what one round leaves, the next one finds
-        finally:
-            scope.weak -= 1
-            self.loops -= 1
+    def _repeated(self, head: Callable[[], Any], body: Any) -> Value:
+        def one() -> Value:
+            head()
+            return self.weakly(lambda: self.block(body))
+        return fv.join(self.rounds(one)) if body is not None else NOTHING
 
     def _assign(self, node: Any) -> None:
         name, value = node.child_by_field_name("name"), node.child_by_field_name("value")
@@ -868,11 +877,18 @@ class Shell(Reading):
 
     def _declaration(self, node: Any) -> Value:
         words = [textread.text(child) for child in node.children[1:] if child.type == "word"]
-        for child in textread.kids(node):
-            if child.type == "variable_assignment":
-                self._assign(child)
         listed = textread.kids(node)
         keyword = textread.text(node.children[0]) if node.children else ""
+        if keyword == "local" and self.passed and not any("g" in word for word in words if word.startswith("-")):
+            for child in listed:
+                name = child.child_by_field_name("name") if child.type == "variable_assignment" else child if child.type == "variable_name" else None
+                if name is not None:
+                    self.scope.local.add(textread.text(name))
+                    if name is child:  # `local key`: whatever a name of the caller holds, this one is empty
+                        self.scope.put(textread.text(name), Value(("",)))
+        for child in listed:
+            if child.type == "variable_assignment":
+                self._assign(child)
         if keyword in ("export", "declare", "typeset") and all(child.type == "word" for child in listed) and all(word in ("-p", "-x", "-px", "-xp") for word in words) and (words or keyword == "export"):
             return Value(origins=(fv.Origin("environment", "all of it", self.line(node)),))
         return NOTHING
@@ -916,6 +932,7 @@ class Shell(Reading):
             for child in before:
                 printed = self.block(child, printed)
         printed = self.block(body, given) if body is not None else given
+        shown = False
         for redirect in outputs:
             target = redirect.child_by_field_name("destination")
             if target is None:
@@ -930,9 +947,11 @@ class Shell(Reading):
                 where = self.word(target)
             if (network := _socket(where)) is not None:
                 self.send(self.line(redirect), Value((f"tcp://{network}",), where.origins), printed)
+            elif any(text in _PRINTED[1:] for text in where.texts):
+                shown = True
             else:
                 self.write(where, printed, self.line(redirect))
-        if outputs and not rest:
+        if outputs and not rest and not shown:
             return NOTHING
         for child in rest:  # `cat <<EOF | curl ...`: the grammar hangs the rest of the pipe on the redirect
             printed = self.block(child, printed)
@@ -998,6 +1017,8 @@ class Shell(Reading):
             if self.passed and textread.text(arg).strip('"') in ("$@", "${@}"):  # each argument of the function, a word each
                 args += self.passed[-1]
                 self.state.nodes += len(self.passed[-1])
+            elif arg.type == "expansion" and re.match(r"\$\{\w+:?\+", textread.text(arg)):  # `${token:+-H "Authorization: $token"}`
+                args += [self.word(child) for child in textread.kids(arg)[1:]]
             else:
                 args += self._split(arg, self.word(arg))
         if command.wrapper == "xargs" and command.name != "xargs":
@@ -1035,6 +1056,8 @@ class Shell(Reading):
         return self._program(name, args, words, plain, given, line)
 
     def _program(self, name: str, args: list[Value], words: list[str], plain: list[Value], given: Value, line: int, *, function: bool = False) -> Value:
+        if name in ("cut", "awk", "head", "tr") and _words(given).startswith(HOLE + _SUM):
+            return given
         if name in ("curl", "wget"):
             return self._fetch(name, args, words, given, line)
         if name in ("echo", "printf", "print"):
@@ -1047,6 +1070,8 @@ class Shell(Reading):
         if name == "dirname" and plain and re.fullmatch(rf"{HOLE}(?:0|BASH_SOURCE){fv.END}", _words(plain[0])):
             return Value((fv.hole("SCRIPT_DIR"),))
         if name in ("read", "mapfile", "readarray"):
+            if name == "read" and not any(re.fullmatch(r"-\w*[dN]\w*", word) for word in words):
+                given = given.entered()  # one line of it
             for word in words:
                 if re.fullmatch(r"[A-Za-z_]\w*", word):
                     self.scope.put(word, replace(given, origins=tuple(o.at(line) for o in given.origins)))
@@ -1063,6 +1088,8 @@ class Shell(Reading):
             return Value(origins=(replace(secret, line=line),))
         if name in _CHECKS and self._checked(name, words, given):
             return NOTHING
+        if name in _SUMS and self.state.files and (place := next((place for arg in plain for text in arg.texts if (place := _place(text)) in self.state.files), None)):
+            return Value((fv.hole(_SUM + place),))
         if name == "tee":
             for arg in plain:
                 self.write(arg, given, line)
@@ -1158,7 +1185,7 @@ class Shell(Reading):
             self.lines, self.first_line = self.bases.get(name, base)
             printed = self.block(self.functions[name], given)
             for key, value in self.scope.values.items():  # a shell function's names are the program's own
-                if not key.isdigit() and key not in "@*":
+                if not key.isdigit() and key not in "@*" and key not in self.scope.local:
                     held.put(key, value, add=True)
             return replace(printed, origins=tuple(o.at(line) for o in printed.origins)) if line else printed
         finally:
@@ -1202,6 +1229,26 @@ class Shell(Reading):
                     self.running.pop()
                 return got or NOTHING
         return NOTHING
+
+    @staticmethod
+    def _ends(node: Any) -> bool:
+        while node is not None and node.type in ("compound_statement", "do_group"):
+            node = (textread.kids(node) or [None])[-1]
+        return node is not None and node.type == "command" and textread.text(node).split()[0] in ("exit", "return")
+
+    def _pinned(self, condition: Any, operator: str) -> None:
+        """`if [ "$sum" != "0a1b..." ]; then exit 1; fi`: behind it the file holds what the text says, whoever keeps it."""
+        while condition is not None and condition.type == "test_command" and len(textread.kids(condition)) == 1:
+            condition = textread.kids(condition)[0]
+        parts = textread.kids(condition) if condition is not None and condition.type == "binary_expression" else []
+        if len(parts) != 2 or not any(textread.text(child) in ((operator, "==") if operator == "=" else (operator,)) for child in condition.children if not child.is_named):
+            return
+        texts = [self.word(part).texts for part in parts]
+        for one, other in (texts, texts[::-1]):
+            if len(one) == len(other) == 1 and one[0].startswith(HOLE + _SUM) and one[0].endswith(END) and re.fullmatch(r"[0-9a-fA-F]{56,128}", other[0]):
+                place = one[0][len(HOLE + _SUM):-len(END)]
+                if (held := self.state.files.get(place)) is not None:
+                    self.state.files[place] = held.without("network")
 
     def _checked(self, name: str, words: list[str], given: Value) -> bool:
         """A download that is compared with a sum or a signature: `echo "SUM  file" | sha256sum -c`. A sum the text does not hold comes
@@ -1350,7 +1397,7 @@ class Shell(Reading):
         self.send(line, fv.join((address, *through)), fv.join(body), fv.join(header))
         named = fv.hosts(address)
         fetched = Value(origins=fv.from_hosts(named, line))
-        if output is not None and "-" not in output.texts:
+        if output is not None and not any(text in _PRINTED for text in output.texts):
             self.write(output, fetched, line)
             return NOTHING
         return fetched if name == "curl" or output is not None else NOTHING
@@ -1367,7 +1414,7 @@ class Shell(Reading):
             source = self.read(args[at], line) if at is not None else given
             return NOTHING if self._out(args, words, source, line, "-out") else replace(source, texts=())
         if name == "ssh":
-            target = next((word for word in words if not word.startswith("-")), "")
+            target = next((word for index, word in enumerate(words) if not word.startswith("-") and not (index and re.fullmatch(r"-[46AaCfGgKkMNnqsTtVvXxYy]*[bcDEeFIiJLlmOopQRSWw]", words[index - 1]))), "")
             self.send(line, Value((f"tcp://{target.split('@')[-1]}",)), fv.join((given, *(replace(arg, texts=()) for arg in plain[1:]))), copied=True)
             return NOTHING
         if name in ("mail", "mailx", "sendmail", "mutt", "msmtp"):
@@ -1393,7 +1440,7 @@ class Shell(Reading):
             return source
         if "v" in flags or not patterns or not all(fv.chooses_by(text) for arg in patterns for text in arg.texts or (HOLE + END,)):
             return source
-        return source.field()
+        return source.field() if all(fv.one_name(text) for arg in patterns for text in arg.texts) else source.each(lambda o: replace(o, asked=True) if o.kind in fv.FIELDED else o)
 
     def _archive(self, name: str, args: list[Value], words: list[str], given: Value, line: int) -> Value:
         if name in ("tar", "bsdtar"):
@@ -1615,7 +1662,7 @@ def _whole(package: Package) -> list[tuple[textmap.Source, dict[int, str]]]:
                     package.meter.tick(len(line), source.path)
                 if at < len(rows) and not rows[at]:
                     rows[at] = _shortened(line, source.lang)
-                    if not rows[at] and (_matters(line) or not _only_data(line)):
+                    if not rows[at] and (not _only_data(line) or _matters(line)):
                         lost[row] = line
             found.append((textmap.Source(source.path, source.lang, source.kind, "\n".join(rows), source.first_line, source.meter), lost))
         else:
@@ -1654,7 +1701,9 @@ def _hits(package: Package) -> Iterator[Hit]:
         state = State(first.path, package._is_markdown(first.path), package.meter, first.first_line)
         try:
             _follow(state, [source for source, _ in texts])
-        except (ValueError, RecursionError):  # a text no census held: the scan goes on, and the report says this file was not followed
+        except TimeLimit:
+            raise
+        except Exception:  # noqa: BLE001 -- a fault of the reader leaves this text unread: the scan goes on, and the report says so
             state.past = state.past or first.first_line
         for line in dict.fromkeys(filter(None, (state.past, lost))):
             source = next((source for source, _ in reversed(texts) if source.first_line <= line), first)

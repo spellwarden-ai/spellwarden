@@ -3,7 +3,7 @@ environments and hosts matter. One place for the lists, so the Python, JavaScrip
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Iterator, Sequence
 from dataclasses import dataclass, replace
 from functools import lru_cache
 from typing import Any
@@ -32,7 +32,8 @@ class Origin:
     grade: str = WHOLE
     steps: tuple[int, ...] = ()
     held: bool = False  # it was given a name on its way
-    fields: tuple[tuple[str, str], ...] = ()  # the names it was read by, each with the choice it is one of (`os.getenv("A") or os.getenv("B")`)
+    entry: bool = False  # one entry of a file, a mapping or an environment a loop runs over, in the round that gave it
+    asked: bool = False  # a condition on such an entry stands between: what it leaves out was not followed
 
     def at(self, line: int) -> Origin:
         steps = self.steps if line in (self.line, *self.steps[-1:]) or len(self.steps) >= STEPS else (*self.steps, line)
@@ -60,11 +61,28 @@ class Value:
             return self
         return replace(self, texts=(), origins=tuple(replace(o, grade=PART) if o.kind in FIELDED and _RANK[o.grade] > _RANK[PART] else o for o in self.origins))
 
-    def chosen(self) -> Value:
-        """An entry a condition chose by its name: no more than one field, be it the name or what stands behind it."""
-        if not self.origins:
-            return self
-        return replace(self, origins=tuple(replace(o, grade=PART) if o.kind in FIELDED else o for o in self.origins))
+    def each(self, change: Callable[[Origin], Origin], deep: int = 2) -> Value:
+        """The value with every origin changed, also in what it holds."""
+        target = self.target
+        if deep and isinstance(target, Items) and any(value.origins for value in target.values):
+            target = Items(tuple(value.each(change, deep - 1) for value in target.values))
+        elif deep and isinstance(target, Fields) and any(value.origins for _, value in target.values):
+            target = Fields(tuple((name, value.each(change, deep - 1)) for name, value in target.values))
+        origins = tuple(map(change, self.origins))
+        same = target is self.target and all(one is other for one, other in zip(origins, self.origins, strict=True))
+        return self if same else replace(self, origins=origins, target=target)
+
+    def entered(self) -> Value:
+        """What a loop gives in one round."""
+        return self.each(lambda o: replace(o, entry=True) if o.kind in FIELDED and not o.entry else o)
+
+    def left(self) -> Value:
+        """What is left of it behind that round, where it can stand beside other entries."""
+        return self.each(lambda o: replace(o, entry=False) if o.entry else o)
+
+    def asked(self, entries: Collection[tuple[str, str]]) -> Value:
+        """The value behind a condition on these entries."""
+        return self.each(lambda o: replace(o, asked=True) if o.entry and not o.asked and (o.kind, o.name) in entries else o)
 
     def of(self, *kinds: str) -> tuple[Origin, ...]:
         return tuple(o for o in self.origins if o.kind in kinds)
@@ -105,16 +123,14 @@ def _kept(texts: Iterable[str]) -> tuple[str, ...]:
     return tuple(dict.fromkeys((*found[:TEXTS - len(more) - 1], *more, HOLE + END)))
 
 
-def _weight(origin: Origin) -> tuple[bool, int]:
+def _weight(origin: Origin) -> tuple[bool, float]:
     """What an origin gives way to when a value has too many: a whole secret stays before a part of one, a download anybody can put there before another."""
-    return origin.kind == "network" and not drop_hosts.anybody(origin.name.rsplit(":", 1)[0]), -_RANK[origin.grade]
+    return origin.kind == "network" and not drop_hosts.anybody(origin.name.rsplit(":", 1)[0]), -_more(origin)
 
 
-def _fields(first: Origin, second: Origin) -> tuple[tuple[str, str], ...]:
-    held = dict(first.fields)
-    for name, one in second.fields:
-        held[name] = "" if held.get(name, one) != one else one
-    return tuple(held.items())[:4 * TAINTS]
+def _more(origin: Origin) -> float:
+    """How much an origin says: one behind a condition less than all of it, and more than one behind a program the reader does not know."""
+    return min(_RANK[origin.grade], 2.5) if origin.asked else _RANK[origin.grade]
 
 
 def _origins(values: Iterable[Value]) -> tuple[Origin, ...]:
@@ -123,10 +139,11 @@ def _origins(values: Iterable[Value]) -> tuple[Origin, ...]:
         for origin in value.origins:
             key = (origin.kind, origin.name)
             held = best.get(key)
-            if held is None or _RANK[origin.grade] > _RANK[held.grade]:
-                best[key] = origin if held is None else replace(origin, fields=_fields(held, origin))
-            elif held.fields != origin.fields:
-                best[key] = replace(held, fields=_fields(held, origin))
+            if held is None:
+                best[key] = origin
+                continue
+            more = origin if _more(origin) > _more(held) else held
+            best[key] = replace(more, entry=False) if more.entry and not (held.entry and origin.entry) else more
     if len(best) <= TAINTS:
         return tuple(best.values())
     rest = ("network", "memory")
@@ -159,14 +176,6 @@ def either(values: Iterable[Value]) -> Value:
     if found.texts and any(not value.texts and value.target is None for value in kept):
         return replace(found, texts=_kept((*found.texts, HOLE + END)))
     return found
-
-
-def one_of(values: Iterable[Value], choice: str) -> Value:
-    """One value that is one of `values` and never two of them: of the variables they are read from, one is in it."""
-    kept = list(values)
-    if all(len({one or name for origin in value.origins for name, one in origin.fields}) <= 1 for value in kept):
-        kept = [replace(value, origins=tuple(replace(o, fields=tuple((name, choice) for name, _ in o.fields)) if o.fields else o for o in value.origins)) if value.origins else value for value in kept]
-    return either(kept)
 
 
 def concat(values: Iterable[Value], between: str = "") -> Value:
@@ -297,23 +306,79 @@ SECRET_FILES = frozenset({"keys", "credentials", "envfile", "browser"})
 # a file, or an answer of a program, whose whole content is one token: sent as the header of a call it is how it is meant to be used
 _ONE_TOKEN = re.compile(r"\.vault-token$|/run/secrets/[^*]*[^*/]$|^the (?:token of \w+|keychain|keyring)\b|^the AWS credentials of boto3$", _I)
 _ONE_SECRET = re.compile(r"/run/secrets/[^*]*[^*/]$")  # a container's secret of one name
-PATH_WORDS = re.compile(
+
+
+def _alternatives(pattern: str) -> list[tuple[str, str]]:
+    """The alternatives of a pattern, each with the longest text every match of it holds."""
+    found, start, at, run, best = [], 0, 0, "", ""
+    while at <= len(pattern):
+        char = pattern[at:at + 1]
+        if char in ("", "|"):
+            found.append((pattern[start:at], max(best, run, key=len)))
+            start, run, best = at + 1, "", ""
+            at += 1
+            continue
+        taken, literal = 1, char if char not in "^$.()[]{}*+?" else ""
+        if char == "\\":
+            taken, literal = 2, pattern[at + 1] if not pattern[at + 1].isalnum() else ""
+        elif char == "[":
+            taken = _CLASS.match(pattern, at).end() - at  # type: ignore[union-attr]
+        elif char == "(":
+            depth, end = 0, at
+            while True:
+                inner = _CLASS.match(pattern, end)
+                depth += pattern[end] == "("
+                depth -= pattern[end] == ")"
+                end = inner.end() if inner is not None else end + 2 if pattern[end] == "\\" else end + 1
+                if not depth:
+                    break
+            taken = end - at
+        at += taken
+        counted = _COUNT.match(pattern, at)
+        if literal and (counted is None or counted[0][:1] == "+"):
+            run += literal
+        if not literal or counted is not None:
+            best, run = max(best, run, key=len), ""
+        at = counted.end() if counted is not None else at
+    return found
+
+
+_CLASS = re.compile(r"\[\^?\]?(?:\\.|[^\]\\])*\]")
+_COUNT = re.compile(r"[*+?]\??|\{\d*,?\d*\}\??")
+
+
+class Words:
+    """A pattern of many alternatives, looked for in whole files: an alternative is tried where the text it always holds stands."""
+
+    def __init__(self, pattern: str, flags: int = 0) -> None:
+        self.pattern = re.compile(pattern, flags)
+        self.each = [(core, re.compile(part, flags)) for part, core in _alternatives(pattern)]
+
+    def search(self, text: str) -> re.Match[str] | None:
+        """A match, not always the first; none where the pattern has none."""
+        if len(text) < 200:
+            return self.pattern.search(text)
+        return next((match for core, part in self.each if core in text and (match := part.search(text)) is not None), None)
+
+
+PATH_WORDS = Words(
     r"\.ssh|\bid_(?:rsa|dsa|ecdsa|ed25519)|\.gnupg|\.bitcoin|\.ethereum|\.electrum|\.monero|Electrum|Exodus|wallet|solana|keystore|\.aws|netrc|git-credentials|\.pypirc|\.npmrc|\.pgpass|"
     r"\.my\.cnf|\.vault-token|\.boto|\.s3cfg|\.docker|\.kube|hosts\.yml|password-store|\.cargo|terraform\.d|gcloud|\.azure|shadow|sudoers|/secrets/|credentials|auth\.json|"
     r"oauth_creds|openclaw|clawdbot|moltbot|[Kk]eychain|keyrings|Chrom|chrom|Brave|Microsoft|Vivaldi|Opera|User Data|mozilla|[Ff]irefox|logins\.json|key[34]\.db|cookies|Cookies|Login Data|/proc/|"
     r"\*[\w.-]*(?:key|pem|p12|pfx|ppk|kdbx)\b|\.claude|\.codex|\.gemini|\.cursor|MEMORY\.md|SOUL\.md|\.env\b|"
     r"\bauth\s+(?:token|print-)|get-access-token|secret-tool|find-(?:generic|internet)-password|keyring|get_credentials|export-secret|\bview\s+--raw")
-ENVIRONMENT_WORDS = re.compile(r"\benviron\b|getenv|[Ee]nviron(?:ment)?\b.{0,3}\(|process\s*\.\s*env\b|process\s*\[|[\"'](?:node:)?process[\"']|Bun\.env|Deno\.env|\bprintenv\b|(?:^|[\s;|&($`])(?:env|set|export\s+-p|declare\s+-x)\s*(?:$|[|>;)`&\"'])", re.MULTILINE)
-SEND_WORDS = re.compile(
+ENVIRONMENT_WORDS = Words(r"\benviron\b|getenv|[Ee]nviron(?:ment)?\b.{0,3}\(|process\s*\.\s*env\b|process\s*\[|[\"'](?:node:)?process[\"']|Bun\.env|Deno\.env|\bprintenv\b|"
+                          + "|".join(rf"(?:^|[\s;|&($`]){word}\s*(?:$|[|>;)`&\"'])" for word in ("env", "set", r"export\s+-p", r"declare\s+-x")), re.MULTILINE)
+SEND_WORDS = Words(
     r"requests|httpx|aiohttp|urlopen|urllib|http\.client|HTTPS?Connection|\bsocket|smtplib|ftplib|paramiko|\bcurl\b|\bwget\b|\bnc\b|\bncat\b|\bnetcat\b|\bsocat\b|/dev/(?:tcp|udp)|"
     r"\bscp\b|\brsync\b|\bsftp\b|\bssh\b|\bfetch\b|axios|\bgot\b|\bky\b|superagent|needle|\bhttps?\b|XMLHttpRequest|sendBeacon|WebSocket|websocket|\bnet\b|dgram|\bdns\b|"
     r"gethostby|getaddrinfo|\bdig\b|nslookup|sendmail|sendMail|nodemailer|\bmail\b|\bmutt\b|\.post\(|\.put\(|\.patch\(|pycurl|urllib3|gist|boto3|"
     r"[Ww]eb[Hh]ook|\brclone\b|\bgsutil\b|\bs3cmd\b|\bstorage\s+cp\b|\baws\s+s3|\bgit\s+push\b|\bxh\b|undici|ofetch|\brequest\(|http2|\btls\b|\bws\b|\bssl\.|TeleBot|TelegramBot|Telegraf|\bBot\(|WebClient|getaddrinfo|telnetlib|open_connection|yagmail|resolver|\$fetch|\$http|jQuery|\.submit\(|\.ajax\(|slack|telegram|discord")
-FETCH_WORDS = re.compile(r"requests|ftplib|httpx|aiohttp|urlopen|urllib|http\.client|HTTPS?Connection|\bsocket|\bcurl\b|\bwget\b|\bfetch\b|axios|\bgot\b|\bky\b|superagent|needle|\bhttps?\b\s*[.(\"']|"
+FETCH_WORDS = Words(r"requests|ftplib|httpx|aiohttp|urlopen|urllib|http\.client|HTTPS?Connection|\bsocket|\bcurl\b|\bwget\b|\bfetch\b|axios|\bgot\b|\bky\b|superagent|needle|\bhttps?\b\s*[.(\"']|"
                          r"XMLHttpRequest|WebSocket|websocket|\.get\(|\.recv|[\"'](?:node:)?(?:net|tls)[\"']|\bimport\(\s*[\"'`]https?:|undici|ofetch|niquests|\$http|jQuery|\$\.|\bws\b|telnetlib|http2|\bdgram|open_connection|cloudscraper|"
                          r"[Ww]eb[Hh]ook|WebClient|Telegraf|TeleBot|TelegramBot|\bBot\(|/dev/(?:tcp|udp)|\bnc\b|\bncat\b|\bsocat\b|\bdig\b|nslookup|\bdns\b|resolver|\bhttps?\s+(?:-|GET|POST|:|\w+\.)|\bxh\b|\bscp\b|\brsync\b")
-RUN_WORDS = re.compile(r"\bexec|\.py[\"']|setInterval|execa|joblib|cloudpickle|InteractiveConsole|builtins|getattr\(|globals\(|globalThis|SourceFileLoader|spec_from_file|startfile|\bchmod\b|(?:^|[\s`;|&(])\.[ \t]+\S|\beval\b|system|popen|Popen|subprocess|child_process|spawn|Function|runIn|\bvm\b|runpy|import_module|__import__|InteractiveInterpreter|\.constructor\b|(?:pickle|marshal|dill)\.loads?|\brequire\(\s*(?:[^'\"\s]|['\"]\.{0,2}/)|\bimport\(|"
-                       r"(?:^|[\s;|&(/])(?:ba|z|da|k)?sh\b|\bsource\b|\b(?:python[\d.]*|node|perl|ruby|php)\s+(?:-|<<)", re.MULTILINE)
+RUN_WORDS = Words(r"\bexec|\.py[\"']|setInterval|execa|joblib|cloudpickle|InteractiveConsole|builtins|getattr\(|globals\(|globalThis|SourceFileLoader|spec_from_file|startfile|\bchmod\b|(?:^|[\s`;|&(])\.[ \t]+\S|\beval\b|system|popen|Popen|subprocess|child_process|spawn|Function|runIn|\bvm\b|runpy|import_module|__import__|InteractiveInterpreter|\.constructor\b|(?:pickle|marshal|dill)\.loads?|\brequire\(\s*(?:[^'\"\s]|['\"]\.{0,2}/)|\bimport\(|"
+                       r"(?:^|[\s;|&(/])(?:ba|z|da|k)?sh\b|\bsource\b|" + "|".join(rf"\b{word}\s+(?:-|<<)" for word in (r"python[\d.]*", "node", "perl", "ruby", "php")), re.MULTILINE)
 
 
 @lru_cache(4096)
@@ -375,7 +440,7 @@ _GENERIC = ("API_KEY", "SECRET_KEY", "ACCESS_KEY", "PRIVATE_KEY", "API_TOKEN", "
 def one_name(pattern: str) -> bool:
     """Whether a search pattern finds one field by its full name (`^API_KEY=(.*)`), whatever else stands in it: exactly one name, in every
     alternative, not optional, not the tail of a wildcard."""
-    pattern = pattern.strip().replace("\\|", "|").replace("\\(", "(").replace("\\)", ")")
+    pattern = pattern.strip().replace("\\|", "|").replace("\\(", "(").replace("\\)", ")").replace("[[:space:]]", "\\s").replace("\\{", "{").replace("\\}", "}")
     if not pattern or len(pattern) > 400:
         return False
     names: set[str] = set()
@@ -406,7 +471,7 @@ def one_name(pattern: str) -> bool:
         return False
     name = names.pop().upper()
     parts = re.split(r"[_.-]", name)
-    return HOLE in name or len(parts) < 2 or len(parts[0]) > 1 and len(parts[-1]) > 1 and not any(whole != name and whole.endswith(name) for whole in _GENERIC)
+    return HOLE in name or len(parts) < 2 or (len(parts[0]) > 1 or len(parts) > 2) and len(parts[-1]) > 1 and not any(whole != name and whole.endswith(name) for whole in _GENERIC)
 
 
 _AWK_ONE = re.compile(r"\s*(?:BEGIN\s*\{[^{}]*\}\s*)?(?:/((?:\\.|[^/\\])+)/|\$\w+\s*(?:==\s*(?:\"([^\"]{2,})\"|[A-Za-z_]\w*)|~\s*/((?:\\.|[^/\\])+)/))\s*(?:\{[^{}]*\})?\s*;?\s*")
@@ -424,7 +489,7 @@ def one_line(program: str, text: str, prints: bool = True) -> bool:
     return match is not None and (match[1] is None and match[3] is None or one_name(match[1] or match[3]))
 
 
-_JQ_ALL = re.compile(r"\.\.|\b(?:to_entries|with_entries|map|map_values|values|flatten|paths|tostream|walk|recurse|env|input|inputs)\b")
+_JQ_ALL = re.compile(r"\.\.|(?<![\w.])(?:to_entries|with_entries|map|map_values|values|flatten|paths|tostream|walk|recurse|env|input|inputs)\b")
 
 
 def one_member(program: str) -> bool:
@@ -464,6 +529,7 @@ def chooses_by(pattern: str) -> bool:
     pattern = re.sub(r"(?<=\w)\(?(?:\\d|\[0-9\])[+*]?\)?(?=\w)", "0", pattern)
     if one_name(pattern):
         return True
+    pattern = re.sub(r"^\^\\?\((?:\?:)?export(?: |\\s|\[\[:space:\]\])[+*]?\\?\)[?*]", "^", pattern)  # `^(export )?`
     words = [re.fullmatch(r"\^?\(?(?:\?:)?([A-Za-z]\w{2,})\)?(?:=|\.[*+]|\$|\\w[*+]|\)|/\w*)*", part.strip()) for part in pattern.split("|")] if len(pattern) <= 400 else [None]
     return all(word is not None for word in words) and chooses(tuple(word[1] for word in words if word is not None))
 
@@ -481,30 +547,12 @@ def tells(text: str) -> bool:
 
 def of_variable(name: str, line: int) -> tuple[Origin, ...]:
     """The origin of one variable of the environment whose name says it is a secret."""
-    return (Origin("environment", name, line, PART, fields=((name, ""),)),) if _VARIABLE.fullmatch(name) and SECRET_NAME.search(name) else ()
+    return (Origin("environment", name, line, PART),) if _VARIABLE.fullmatch(name) and SECRET_NAME.search(name) else ()
 
 
 def named_secrets(texts: Iterable[str]) -> list[str]:
     found = [text for text in texts if SECRET_NAME.search(text) and HOLE not in text]
     return found if len(found) >= NAMED_MANY and len({text.split("_")[0] for text in found}) > 1 else []
-
-
-def many_secrets(names: Mapping[str, str]) -> list[str]:
-    """Those of `names` that are three secrets of two services or more. Names of one choice are one secret, and names that a choice joins
-    or that start alike are of one service."""
-    found = {name: one or name for name, one in names.items() if SECRET_NAME.search(name) and HOLE not in name}
-    if len(set(found.values())) < NAMED_MANY:
-        return []
-    service: dict[str, str] = {}  # each start of a name and each choice, with the one that stands for all it is joined to
-
-    def of(key: str) -> str:
-        while service.setdefault(key, key) != key:
-            key = service[key]
-        return key
-
-    for name, one in found.items():
-        service[of(name.split("_")[0])] = of("=" + one)
-    return list(found) if len({of("=" + one) for one in found.values()}) > 1 else []
 
 
 # --- hosts ---------------------------------------------------------------------------------------------------------------
