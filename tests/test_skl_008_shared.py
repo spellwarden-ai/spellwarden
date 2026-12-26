@@ -63,7 +63,7 @@ def test_skl_008_lines_still_returns_the_set_it_returned():
 
 
 @pytest.mark.parametrize("environment_source, kept", [
-    (False, ["skl_008"]),  # 1.34.0 as released: the environment source is withdrawn (spec 14.3), the list alone, as in 1.33.0
+    (False, ["skl_008", "text_sources"]),  # 1.34.0 as released: the environment source is withdrawn (spec 14.3); 2.0.0: the flow reader reads the text sources
     (True, ["environment", "skl_008", "text_sources"]),  # switched on, the rule also reads the text sources and the environment occurrences
 ])
 def test_the_list_is_kept_on_the_subject_and_filled_when_a_rule_needs_it(monkeypatch, environment_source, kept):
@@ -72,7 +72,8 @@ def test_the_list_is_kept_on_the_subject_and_filled_when_a_rule_needs_it(monkeyp
     assert package.shared == {}
     skill.skl_008_lines(package)
     # each kept on the package once
-    assert sorted(package.shared) == kept
+    # 2.0.0: beside them what grades each line, `flow_hits` of the flow reader and the `skl_008_` tables
+    assert sorted(key for key in package.shared if not key.startswith(("flow_", "skl_008_", "program_lines"))) == kept
     assert package.shared["skl_008"] == [("docs/note-1.md", 3, SEND)]
     again = skill._exfiltrating_commands(package)
     assert again is package.shared["skl_008"]

@@ -595,6 +595,7 @@ def one_line_of(pattern: str, lead: bool = False) -> bool:
     if _EVERY_CHARACTER.search(pattern):
         return False
     groups: list[bool] = []  # for each open group: whether something in it can take the end of a line
+    loose: list[bool] = []  # and whether it is one of several, or only looks: then no quote in it has to be there
     taken = ended = False  # a value was read; and white space behind it
     quote, before, wide = "", "", False  # the quotes the piece before has to be, that piece, and whether it can take the end of a line
     for piece in _ATOM.finditer(pattern):
@@ -608,13 +609,18 @@ def one_line_of(pattern: str, lead: bool = False) -> bool:
         if kind in ("flags", "edge", "bar"):
             before, wide = text, False
             quote = quote if kind == "edge" else ""
+            if kind == "bar" and loose:
+                loose[-1] = True
             continue
         if kind == "open":
             groups.append(False)
+            loose.append(text.endswith(("=", "!")))
             before, wide = text, False
             continue
         if kind == "close":
             wide = groups.pop() if groups else False
+            if loose and loose.pop():
+                quote = ""
             if wide and groups:
                 groups[-1] = True
             before = text

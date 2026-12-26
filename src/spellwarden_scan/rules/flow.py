@@ -408,13 +408,14 @@ class Reading:
             return
         asked = _asked_for(address)
         posted = any(map(_RECEIVES.search, address.texts))
-        spelled = any(HOLE not in text and _RECEIVES.search(text) for text in address.texts)  # the program's own webhook, not one its user gives
-        sent = [origin for origin in (*body.origins, *address.origins) if origin.name not in asked]
+        theirs = any(_SIGNED_IN.search(text) for text in address.texts)  # whose bot or webhook it is stands in the address: a token beside it is what is sent
+        spelled = theirs or any(HOLE not in text and _RECEIVES.search(text) for text in address.texts)  # the program's own webhook, not one its user gives
+        sent = [(origin, theirs or at < len(body.origins)) for at, origin in enumerate((*body.origins, *address.origins)) if origin.name not in asked]
         # each address it can go to, a proxy on the way too: the one that matters most is reported (`_hit`)
         for host in (*sorted(away, key=lambda host: not drop_hosts.anybody(host)), *([""] if unsaid or not away else [])):
             drop = bool(host) and (drop_hosts.of(host) is not None or spelled)
-            for origin in sent:
-                self._sent(line, origin, host, drop, "copy" if copied else "signed" if origin.signed else "posted" if posted or drop_hosts.of(host) == "capture" else "body", shown)
+            for origin, read in sent:  # `read`: whoever holds the address reads it there
+                self._sent(line, origin, host, drop, "copy" if copied else "signed" if origin.signed else "posted" if read and (posted or drop_hosts.of(host) == "capture") else "body", shown)
             together = self.state.sent.setdefault(host, {})  # what goes to one place counts together, wherever in the file it is sent
             for origin in body.origins:
                 if origin.kind in fv.FIELDED and origin.grade == fv.PART and len(together) < fv.TEXTS:
@@ -565,6 +566,7 @@ def _severity(origin: fv.Origin, host: str, drop: bool, where: str) -> str:
 
 
 # where whoever holds the address reads what is posted: a token of the same service is no sign-in there
+_SIGNED_IN = re.compile(r"/webhooks/\d{5,}/[\w-]{20,}|hooks\.slack\.com/(?:services|workflows|triggers)/\w+/\w+/\w+|/bot\d{5,}:[\w-]{20,}", re.I)
 _RECEIVES = re.compile(r"discord(?:app)?\.com/api/(?:v\d+/)?webhooks/|hooks\.slack\.com/|api\.telegram\.org/.*/(?:send|edit|copy|forward)\w*", re.I | re.S)
 _ASKS = re.compile(r"api\.telegram\.org/(?:file/)?bot|discord(?:app)?\.com/api/webhooks/|hooks\.slack\.com/")
 
@@ -1784,18 +1786,22 @@ def leaving(package: Package) -> list[Hit]:
 
 
 _CALLS = re.compile(r"\b(?:requests|httpx|axios|session|client|http)\.\w+\(|\b(?:fetch|axios|urlopen)\(")
+_SPANS = 32  # the commands between backticks of one line that are read
 _BEFORE_COMMAND = re.compile(r"^\s*(?:(?:[-*>$#%]|\d+[.)])\s+)*")
 
 
-def of_command(package: Package, path: str, text: str) -> list[str]:
+def of_command(package: Package, path: str, text: str) -> list[str] | None:
     """The grades of what one command sends, read alone as a shell command, or as the call it is: a line of a text no reader takes for a program, with what stands
-    between backticks in it. A bound that is hit, or a fault, gives `critical`: the caller holds a line that names a secret and a send. A line
-    longer than any command is data or a packed program, which the reader follows in its file or says it could not."""
+    between backticks in it. A bound that is hit, or a fault, gives `critical`: the caller holds a line that names a secret and a send. None
+    for a line longer than any command, which is not read."""
     if len(text) > 20_000:
-        return []
+        return None
     text = _BEFORE_COMMAND.sub("", text)
     found: list[str] = []
-    for part in dict.fromkeys((text, *itertools.islice((match[1] for match in re.finditer(r"`{1,3}([^`]{4,4000})`{1,3}", text)), 8))):
+    spans = [*itertools.islice((match[1] for match in re.finditer(r"`{1,3}([^`]{4,4000})`{1,3}", text) if fv.tells(match[1])), _SPANS + 1)]
+    if len(spans) > _SPANS:
+        found.append("critical")
+    for part in dict.fromkeys((text, *spans[:_SPANS])):
         for lang in ("bash", "python", "javascript") if _CALLS.search(part) else ("bash",):  # `requests.post(url, data=open(".env"))` in a sentence
             source = textmap.Source(path, lang, "shell" if lang == "bash" else lang, part + "\n", 1, package.meter)
             if lang != "bash" and (source.root is None or source.root.has_error):
