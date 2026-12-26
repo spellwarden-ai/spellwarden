@@ -25,8 +25,9 @@ _ESCAPE = re.compile(r"\\u[0-9a-fA-F]{4}|\\x[0-9a-fA-F]{2}|\\[nrt0]")
 _WORDY = re.compile(r"[A-Za-z]*\d{0,4}")
 _HUMPS = re.compile(r"[A-Z]+(?![a-z])|[A-Z]?[a-z]+")
 _PUBLIC = re.compile(r"0x[0-9a-fA-F]{40}")  # an account or a contract on a chain, which everybody can read
-_EXPRESSION = re.compile(r"%?[A-Za-z_][\w.]*\([^()]*\)%?")
+_EXPRESSION = re.compile(r"%?([A-Za-z_][\w.]*)\(([^()]*)\)%?")
 _VOWELS = frozenset("aeiouyAEIOUY")
+_CONSONANTS = re.compile(r"[b-df-hj-np-tv-xz]{6}", re.I)
 
 
 def _word(part: str) -> bool:
@@ -37,13 +38,16 @@ def _word(part: str) -> bool:
     humps = _HUMPS.findall(letters)
     if len(humps) > 2 and len(letters) < 3 * len(humps):
         return False  # `qXbRtZpL`: the case changes at every other letter
-    return len(letters) < 12 or sum(char in _VOWELS for char in letters) * 6 >= len(letters)
+    return len(letters) < 5 or sum(char in _VOWELS for char in letters) * 6 >= len(letters) and _CONSONANTS.search(letters) is None
 
 
 def generated(value: str) -> bool:
     """`value` can be a secret somebody made: not one or a few plain words, no public address and no expression that names one."""
-    if _PUBLIC.fullmatch(value) or _EXPRESSION.fullmatch(value):
+    if _PUBLIC.fullmatch(value):
         return False
+    call = _EXPRESSION.fullmatch(value)  # `getenv(NAME)`: the name and what it is handed are judged like any other value
+    if call:
+        value = f"{call.group(1)}-{call.group(2)}"
     return not all(_word(part) for part in _PARTS.split(_ESCAPE.sub("-", value)) if part)
 
 

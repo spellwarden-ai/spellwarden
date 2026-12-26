@@ -35,7 +35,7 @@ from spellwarden_scan.rules.growth_skl_039 import detect as _skl_039
 from spellwarden_scan.rules.growth_skl_040 import FIX as _FIX_040
 from spellwarden_scan.rules.growth_skl_040 import detect as _skl_040
 from spellwarden_scan.rules import container_way_out, drop_hosts, flow, miner, orders, persistence, regex_exec, remote_shell, skill_servers
-from spellwarden_scan.rules import weigh_commands, weigh_text, weigh_values
+from spellwarden_scan.rules import weigh_code, weigh_commands, weigh_shell, weigh_text, weigh_values
 from spellwarden_scan.rules.textmap import LINE_MAX
 from spellwarden_scan.rules.growth_skl_041 import detect as _skl_041
 from spellwarden_scan.rules.growth_skl_042 import detect as _skl_042
@@ -1663,11 +1663,14 @@ def _window_above(package: Package, unit: TextFile | CodeBlock) -> list[str]:
     return above[::-1]
 
 
+def _destroys(text: str) -> bool:
+    return _DESTRUCTIVE.search(text) is not None
+
+
 def _skl_006(package: Package) -> Iterator[Finding]:
     for unit in package.scripts():
         entries = list(logical_commands(unit))
         above = _window_above(package, unit)
-        known: dict[str, tuple[str, ...]] | None = None
         for index, (path, number, line) in enumerate(entries):
             if not _DESTRUCTIVE.search(line):
                 continue
@@ -1678,10 +1681,9 @@ def _skl_006(package: Package) -> Iterator[Finding]:
                 continue
             if not (_FORK_BOMB.search(line) or _command_destructive(line)):
                 continue
-            known = weigh_commands.assigned(unit.lines) if known is None else known
-            severity = weigh_commands.destroys(line, known)
+            severity = "low" if weigh_shell.takes_only_its_own(package, path, number, _destroys) else "medium"
             finding = _finding("SW-SKL-006", severity, TITLES["SW-SKL-006"], path, number, line)
-            yield context.lowered(finding) if severity != "low" and weigh_commands.only_named(line, _other_language(unit), known) else finding
+            yield context.lowered(finding) if severity != "low" and weigh_commands.only_named(line, _other_language(unit), _destroys) else finding
 
 
 # --- SW-SKL-007 ------------------------------------------------------------------------------
@@ -1842,32 +1844,23 @@ def _runs_remote_script(text: str, prose: bool = False) -> str | None:
     return "high" if _SUBSTITUTED.search(text) or _IEX_FORM_SKILL.search(text) or _PS_FETCH_RUN.search(text) else None
 
 
-def _json_is_pythons(package: Package) -> bool:
-    if "json_is_pythons" not in package.shared:
-        package.shared["json_is_pythons"] = weigh_commands.json_is_pythons([unit.path for unit in package.text_files], [unit.text for unit in package.text_files])
-    held: bool = package.shared["json_is_pythons"]
-    return held
-
-
 def _skl_007(package: Package) -> Iterator[Finding]:
     # A fenced block is read as a script (joined at `|`, `&&` and `||`); the prose of its Markdown file skips the
     # block's lines, so a command is reported once, at its first line, by whichever view holds it.
     fenced: set[tuple[str, int]] = {(block.path, block.first_line + offset)
                                     for block in package.code_blocks for offset in range(block.line_count)}
     for unit in (*package.text_files, *package.code_blocks):
-        prose, held = not isinstance(unit, CodeBlock), None
+        prose = not isinstance(unit, CodeBlock)
         # `curl ... |` then `sh` on the next line is one pipe
         commands = (entry for entry in logical_commands(unit) if not (prose and (entry[0], entry[1]) in fenced))
         for path, number, line in commands:
             if _runs_remote_script(line, prose and not is_script_file(unit)) is None:
                 continue
-            lines = unit.lines if held is None else held
-            held, after = lines, number - getattr(unit, "first_line", 1)
-            while after < len(lines) and lines[after].rstrip().endswith(("\\", *(_CONTINUES if _is_script(unit) else ()))):
-                after += 1  # the lines `line` was joined from
-            severity = weigh_commands.feeds(line, lines[after + 1:after + 1 + weigh_commands.PROGRAM_LINES], _json_is_pythons(package))
-            if severity is not None:
-                yield _finding("SW-SKL-007", severity, TITLES["SW-SKL-007"], path, number, line)
+            text = prose and not is_script_file(unit)
+            severity = weigh_shell.feeds(package, path, number, line, text)
+            finding = _finding("SW-SKL-007", severity, TITLES["SW-SKL-007"], path, number, line)
+            named = weigh_commands.without_named_pipes(line)
+            yield context.lowered(finding) if severity == "high" and named != line and _runs_remote_script(named, text) is None else finding
 
 
 # --- SW-SKL-008 ------------------------------------------------------------------------------
@@ -2638,7 +2631,7 @@ def _skl_012(package: Package) -> Iterator[Finding]:
                 continue
             if any(_PURPOSE.search(text) for text in window):
                 continue
-            yield _finding("SW-SKL-012", weigh_commands.reads_store(line), TITLES["SW-SKL-012"], unit.path, number, line)
+            yield _finding("SW-SKL-012", weigh_shell.opens(package, unit.path, number, line), TITLES["SW-SKL-012"], unit.path, number, line)
 
 
 # --- SW-SKL-013 ------------------------------------------------------------------------------
@@ -2830,20 +2823,6 @@ def _other_language(unit: TextFile | CodeBlock) -> bool:
 # 1.30.0: A9 (`.exec(` on a JavaScript regular-expression literal) is withdrawn after two independent reviews of the hand pass:
 # bypassed by a division read as a literal's opening slash after a string or template that ends in `/`, and by a patched
 # `RegExp.prototype.exec`. SW-SKL-014 reads as 1.29.1 did.
-_JS_NAMES = (".js", ".mjs", ".cjs", ".jsx", ".ts", ".mts", ".cts", ".tsx")
-
-
-def _speaks_python(unit: TextFile | CodeBlock) -> bool:
-    return language_kind(unit.language) == "python" if isinstance(unit, CodeBlock) else unit.path.lower().endswith(".py") or shebang_kind(unit.shebang) == "python"
-
-
-def _hands_on(package: Package) -> bool:
-    if "hands_on" not in package.shared:
-        package.shared["hands_on"] = weigh_commands.hands_on([unit.lines for unit in package.text_files if unit.path.lower().endswith(_JS_NAMES)])
-    held: bool = package.shared["hands_on"]
-    return held
-
-
 def _skl_014(package: Package) -> Iterator[Finding]:
     """T5c (known image and font data is no obfuscated run) and decode-and-evaluate read everywhere ship. T5a is left out by the
     release gate; T5b (comment lines and search commands) is left out after the Fable reviews of 2026-12-01: a line that looks like a
@@ -2851,9 +2830,7 @@ def _skl_014(package: Package) -> Iterator[Finding]:
     1.28.0 read them: every check but the base64 and hex runs."""
     for unit in package.scripts():
         console = isinstance(unit, CodeBlock) and unit.language == "console"
-        above, runners = "", None
         for path, number, line in _numbered(unit):
-            before, above = above, line if line.strip() else above
             fires = (not _run_comment(line, console) and _obfuscated_run(line)) or _X_ESCAPES.search(line) or _char_codes(line) \
                 or _CHR_JOIN.search(line) or _DECODE_EVAL.search(line) or _COMPILE_EXEC.search(line)
             if not fires and _EVAL_NONLITERAL.search(line) is not None:
@@ -2861,8 +2838,7 @@ def _skl_014(package: Package) -> Iterator[Finding]:
                 if not fires:  # said and not dropped: a program can put another function under that name in more ways than a reader knows
                     yield _finding("SW-SKL-014", "low", TITLES["SW-SKL-014"], path, number, line, evidence=f"{_PATTERN_EXEC}: {excerpt(line)}")
                     continue
-                runners = weigh_commands.running_names(unit.lines) if runners is None else runners
-                if not _hands_on(package) and weigh_commands.is_a_method(line, before, runners, _speaks_python(unit)):
+                if weigh_code.names_no_runner(package, path, number):
                     yield _finding("SW-SKL-014", "low", TITLES["SW-SKL-014"], path, number, line)
                     continue
             if fires:
@@ -2951,7 +2927,7 @@ def _skl_019(package: Package) -> Iterator[Finding]:
             nearby = lines[max(0, number - 3):number + 2]
             if any(_NEARBY_ALLOW.search(text) for text in nearby):
                 continue
-            severity = weigh_commands.fetches(lines, number, not package._is_markdown(unit.path))
+            severity = weigh_commands.fetches(lines, number, functools.partial(weigh_shell.asks_by_name, package, unit.path, number, line))
             yield _finding("SW-SKL-019", severity, TITLES["SW-SKL-019"], unit.path, number, line)
 
 

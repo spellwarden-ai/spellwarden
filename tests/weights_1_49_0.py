@@ -1,4 +1,4 @@
-"""Engine 2.0.0 made thirteen skill rules weigh what they find (`rules.weigh_commands`, `rules.weigh_text`, `rules.weigh_values`):
+"""Engine 2.0.0 made thirteen skill rules weigh what they find (the modules `rules.weigh_*`):
 the same lines are reported, some of them at a lower severity. `weights_of_1_49_0` sets the severities back to those of 1.49.0 and
 changes nothing else, so the tests that compare a whole report or a list of findings with an older release go on proving
 that every finding, its place, its evidence and its fingerprint are that release's. What each finding weighs since 2.0.0 is held by
@@ -20,7 +20,7 @@ def gives(value: object):
 @contextmanager
 def weights_of_1_49_0() -> Iterator[None]:
     from spellwarden_cli import presets
-    from spellwarden_scan.rules import growth_skl_037, skill, skl_009_plain, skl_009_quoted, weigh_commands, weigh_text, weigh_values
+    from spellwarden_scan.rules import skill, skl_009_plain, skl_009_quoted, weigh_code, weigh_commands, weigh_shell, weigh_text, weigh_values
 
     plain = skill._finding
 
@@ -31,11 +31,11 @@ def weights_of_1_49_0() -> Iterator[None]:
         (skill, "_finding", finding), (skl_009_plain, "_finding", finding), (skl_009_quoted, "_finding", finding),
         (weigh_text, "against_instructions", gives(("high", False))), (weigh_text, "beside_a_letter", gives(True)),
         (weigh_text, "turns_guard_off", gives(True)), (weigh_text, "config_files", gives(())),
-        (weigh_commands, "destroys", gives("medium")), (weigh_commands, "only_named", gives(False)),
-        (weigh_commands, "feeds", gives("high")), (weigh_commands, "reads_store", gives("medium")),
-        (weigh_commands, "is_a_method", gives(False)),
+        (weigh_shell, "takes_only_its_own", gives(False)), (weigh_commands, "only_named", gives(False)),
+        (weigh_shell, "feeds", gives("high")), (weigh_commands, "without_named_pipes", lambda line: line), (weigh_shell, "opens", gives("medium")),
+        (weigh_code, "names_no_runner", gives(False)), (weigh_shell, "clones_by_name", gives(False)),
         (weigh_commands, "fetches", gives("medium")), (weigh_values, "secret", gives("critical")),
-        (weigh_values, "private", gives(False)), (growth_skl_037, "_severity", gives("medium")))
+        (weigh_values, "private", gives(False)))
     unpinned = next(rule for rule in skill.RULES if rule.id == "SW-SKL-009")
     with pytest.MonkeyPatch.context() as patch:
         for module, name, value in before:

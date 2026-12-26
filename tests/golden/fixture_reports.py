@@ -67,7 +67,7 @@ FIXTURES_CHANGED_IN_2_0_0 = ("fixtures/skills/SW-SKL-032/negative", "fixtures/sk
 # 2.0.0 lowered the finding each of these fixtures expects. `expected.json` is a file of the scanned folder too, so a repository built for
 # a comparison with an older release holds it as that release had it: the severity it had, for the one line that changed.
 EXPECTED_BEFORE_2_0_0 = {"fixtures/skills/SW-SKL-003/positive": ("SW-SKL-003", "high"), "fixtures/skills/SW-SKL-005/positive": ("SW-SKL-005", "high"),
-                         "fixtures/skills/SW-SKL-006/positive": ("SW-SKL-006", "medium"), "fixtures/skills/SW-SKL-009/positive": ("SW-SKL-009", "medium"),
+                         "fixtures/skills/SW-SKL-009/positive": ("SW-SKL-009", "medium"),
                          "fixtures/skills/SW-SKL-019/positive": ("SW-SKL-019", "medium"), "fixtures/skills/SW-SKL-044/positive": ("SW-SKL-019", "medium")}
 
 

@@ -1,0 +1,134 @@
+"""Whose `exec` and `eval` a line of a program writes (engine 2.0.0), read from the syntax tree: SW-SKL-014 is low only for the name of a function
+that is defined there, for a longer name (`$eval`) and for the `exec` of a regular expression that the file itself writes down. The method of any
+other object, a line outside the tree and a file that may put another function under the name leave the severity as it was."""
+from __future__ import annotations
+
+import re
+from typing import Any
+
+from spellwarden_scan.package import Package
+from spellwarden_scan.rules import regex_exec, textmap, textparse, textread, weigh_shell
+
+_WRITTEN = re.compile(rb"(?<![\w])(?:eval|exec)\s*\(")
+_CALLS = 32  # of one line that are judged
+_JS = frozenset(textmap.JS_EXTENSIONS.values())
+_DEFINITIONS = frozenset(("function_declaration", "generator_function_declaration", "function_signature", "method_definition", "method_signature", "abstract_method_signature", "function_definition"))
+_SEARCHES = frozenset(("match", "matchAll", "replace", "replaceAll", "search", "split"))  # what a string takes a regular expression for
+# a function put under the name `exec`, on whatever object
+_PUT = re.compile(r"\.\s*exec\s*=(?!=)|\[\s*[\"'`]exec[\"'`]\s*\]\s*=(?!=)|\bdefinePropert(?:y|ies)\([^\n]{0,200}\bexec\b|\bassign\([^\n]{0,200}(?:\bexec\b|child_process)")
+# a prototype used for anything but a member with another name (`Object.prototype.toString`), and an escape that spells a letter of `exec`
+_PROTOTYPE = re.compile(r"\.\s*prototype\b(?!\s*\.\s*(?!exec\b)\w|\s*,\s*[\"'](?!exec\b)\w+[\"'])|\[\s*[\"'`]prototype[\"'`]|[\"']prototype[\"']\s*[:,)]|[{,]\s*prototype\s*[,:}]|__proto__|PrototypeOf\b|" + regex_exec._ESCAPED)
+_ARROW = re.compile(r"(?:^|\r|\u2028|\u2029|\*/)[^\S\r\n\u2028\u2029]*-->", re.M)  # starts a comment in JavaScript, which the grammar does not know
+
+
+def _read(package: Package, path: str, line: int) -> textmap.Source | None:
+    """The one program a line belongs to, when its tree has no error."""
+    held = package.shared.get("weigh_code_sources")
+    if held is None:
+        held = package.shared["weigh_code_sources"] = {}
+        for source in textmap.sources(package):
+            for at in range(source.first_line, source.first_line + source.text.count("\n") + 1):
+                held.setdefault((source.path, at), []).append(source)
+    found = held.get((path, line), [])
+    if len(found) != 1 or found[0].lang not in _JS | {"python"} or found[0].nested or found[0].doubtful:
+        return None
+    return None if found[0].root is None or found[0].root.has_error else found[0]
+
+
+def _unpatched(package: Package) -> bool:
+    """No program of the package changes a prototype, and none puts something under the name `exec`."""
+    if "weigh_code_unpatched" not in package.shared:
+        texts = [source.text for source in textmap.sources(package) if source.lang in _JS]
+        others = [unit.text for unit in package.text_files if not package._is_markdown(unit.path)]
+        package.shared["weigh_code_unpatched"] = not any(_PROTOTYPE.search(text) or _PUT.search(text) for text in texts) and not any(_PUT.search(text) for text in others)
+    held: bool = package.shared["weigh_code_unpatched"]
+    return held
+
+
+def _commented(package: Package, source: textmap.Source) -> bool:
+    held = package.shared.setdefault("weigh_code_commented", {})
+    if id(source) not in held:
+        held[id(source)] = _ARROW.search(source.text) is not None
+    found: bool = held[id(source)]
+    return found
+
+
+def _patterns(package: Package, source: textmap.Source) -> frozenset[str]:
+    """The names of a file that only ever hold a regular expression it writes down, and that nothing is put on."""
+    held = package.shared.setdefault("weigh_code_patterns", {})
+    if id(source) in held:
+        return held[id(source)]
+    made = regex_exec._only_called(package)[1]
+    good: set[str] = set()
+    bad: set[str] = set()
+    for node in textparse.walk(source.root, source.meter, source.path):
+        if node.type in ("shorthand_property_identifier_pattern", "with_statement"):
+            bad.add(textread.text(node) if node.type != "with_statement" else "")
+        if node.type != "identifier":
+            continue
+        name, outer = textread.text(node), node.parent
+        kind = outer.type
+        if kind == "variable_declarator" and outer.child_by_field_name("name") == node:
+            value = outer.child_by_field_name("value")
+            if value is not None:
+                (good if _pattern(package, source, value, made) else bad).add(name)
+        elif kind == "assignment_expression" and outer.child_by_field_name("left") == node:
+            (good if _pattern(package, source, outer.child_by_field_name("right"), made) else bad).add(name)
+        elif kind == "member_expression" and outer.child_by_field_name("object") == node:
+            if textread.text(outer.child_by_field_name("property")) not in regex_exec._ASKED:
+                bad.add(name)
+        elif kind == "arguments":
+            called = outer.parent.child_by_field_name("function")
+            member = called.child_by_field_name("property") if called is not None and called.type == "member_expression" else None
+            if member is None or textread.text(member) not in _SEARCHES:
+                bad.add(name)
+        elif kind not in _USED:
+            bad.add(name)
+    held[id(source)] = frozenset() if "" in bad else frozenset(good - bad)
+    return held[id(source)]
+
+
+# where a name is only read and nothing else gets hold of what it stands for
+_USED = frozenset(("binary_expression", "unary_expression", "expression_statement", "template_substitution"))
+
+
+def _pattern(package: Package, source: textmap.Source, node: Any, made: bool) -> bool:
+    held = package.shared.setdefault("weigh_code_bytes", {})
+    if id(source) not in held:
+        held[id(source)] = source.root.text
+    data, first = held[id(source)], source.root.start_byte
+
+    def before(at: Any) -> str:
+        begin = at.start_byte - first
+        return data[max(0, begin - 60):begin].decode("utf-8", "replace")
+    return regex_exec._is_pattern(node, before, made)
+
+
+def names_no_runner(package: Package, path: str, line: int) -> bool:
+    """Every `exec(` and `eval(` of the line is the name of a function defined there, a longer name, or the `exec` of a regular expression."""
+    source = _read(package, path, line)
+    if source is None:
+        return False
+    row = line - source.first_line
+    text = weigh_shell.rows_of(source, package)[row].encode("utf-8", "surrogatepass")
+    found = list(_WRITTEN.finditer(text))
+    if not found or len(found) > _CALLS:
+        return False
+    for each in found:
+        node = source.root.descendant_for_point_range((row, each.start()), (row, each.start() + 4))
+        if node is None or node.type not in ("identifier", "property_identifier"):
+            return False
+        if textread.text(node) not in ("eval", "exec"):
+            continue
+        outer = node.parent
+        if outer.type in _DEFINITIONS and outer.child_by_field_name("name") == node:
+            continue
+        if source.lang == "python" or outer.type != "member_expression" or textread.text(node) != "exec" or not _unpatched(package) or _commented(package, source):
+            return False
+        asked = outer.child_by_field_name("object")
+        if not (_pattern(package, source, asked, regex_exec._only_called(package)[1]) or asked.type == "identifier" and textread.text(asked) in _patterns(package, source)):
+            return False
+    return True
+
+
+__all__ = ["names_no_runner"]
