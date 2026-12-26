@@ -36,7 +36,7 @@ from spellwarden_scan.rules.growth_skl_039 import detect as _skl_039
 from spellwarden_scan.rules.growth_skl_040 import FIX as _FIX_040
 from spellwarden_scan.rules.growth_skl_040 import detect as _skl_040
 from spellwarden_scan.rules import container_way_out, destruction, drop_hosts, flow, miner, orders, persistence, regex_exec, remote_shell, runtime_code, skill_servers
-from spellwarden_scan.rules import further, root_rights, told_in_code, turned_text
+from spellwarden_scan.rules import client_lure, further, prose, root_rights, told_in_code, turned_text
 from spellwarden_scan.rules import weigh_code, weigh_commands, weigh_shell, weigh_text, weigh_values
 from spellwarden_scan.rules.textmap import LINE_MAX
 from spellwarden_scan.testfiles import under_test_directory
@@ -2232,6 +2232,9 @@ def _skl_039_unsent(package: Package) -> Iterator[Finding]:
 def _skl_049(package: Package) -> Iterator[Finding]:
     """2.0.0: a download that runs, where the two are not one command (`curl ... | sh` is SW-SKL-007's, a program fetched from a
     moving address in a shell SW-SKL-037's)."""
+    for unit in turned_text.units(package):
+        for number, severity, text in client_lure.lures(unit.lines, prose.code_lines(unit)):
+            yield _finding("SW-SKL-049", severity, TITLES["SW-SKL-049"], unit.path, number, text, evidence=f"{client_lure.WAY}: {text}")
     hits = flow.running(package) if _as_written(package) else []
     if not hits:
         return
