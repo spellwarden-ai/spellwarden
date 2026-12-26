@@ -680,7 +680,7 @@ class Shell(Reading):
         self.functions: dict[str, Any] = {}
         self.running: list[str] = []
         self.passed: list[list[Value]] = []  # the arguments of each function that runs
-        self.refs: dict[str, tuple[str, ...]] = {}  # the names a name stands for (`local -n`)
+        self.refs: dict[str, tuple[str, ...]] = {}  # the other names of a variable (`local -n`), each with those it was tied to
         self.firm: set[str] = set()  # the names that take no other value (`readonly`)
         self.given = NOTHING  # the standard input of the loop or the function that is read
         self.read_through: set[str] = set()
@@ -972,10 +972,13 @@ class Shell(Reading):
                 self.firm.add(re.split(r"\W", textread.text(child))[0])
             if child.type == "variable_assignment":
                 self._assign(child)
-                if any(re.fullmatch(r"-\w*n\w*", word) for word in words) and child.child_by_field_name("name") is not None:  # `local -n out=$1`: another name of the variable `$1` names
+                if keyword in ("local", "declare", "typeset") and any(re.fullmatch(r"-\w*n\w*", word) for word in words) and child.child_by_field_name("name") is not None:  # `local -n out=$1`: another name of the variable `$1` names
                     name = textread.text(child.child_by_field_name("name"))
-                    self.refs[name] = tuple(text for text in (self.scope.get(name) or NOTHING).texts if text != name and text not in self.refs)
-                    self.keep(name, fv.join(held for text in self.refs[name] if (held := self.scope.get(text)) is not None))
+                    tied = {re.split(r"\W", text)[0] for text in (self.scope.get(name) or NOTHING).texts} - {name, ""}
+                    for one, other in [pair for text in sorted(tied) for pair in ((name, text), (text, name))]:
+                        self.refs[one] = tuple(dict.fromkeys((*self.refs.get(one, ()), other)))
+                    if found := [held for text in sorted(tied) if (held := self.scope.get(text)) is not None]:
+                        self.scope.put(name, fv.join(found), add=True)
         if keyword in ("export", "declare", "typeset") and all(child.type == "word" for child in listed) and all(word in ("-p", "-x", "-px", "-xp") for word in words) and (words or keyword == "export"):
             return Value(origins=(fv.Origin("environment", "all of it", self.line(node)),))
         return NOTHING
@@ -1253,14 +1256,21 @@ class Shell(Reading):
         return replace(fv.join((given, *args, *(self.read(arg, line) for arg in plain))), texts=(), name="", target=None).graded(fv.UNSURE)
 
     def keep(self, name: str, value: Value) -> None:
-        """A shell function's names are the program's own: what it gives them, those that called it find too."""
+        """A shell function's names are the program's own: what it gives them, those that called it find too. The other names of
+        the variable get it beside what they hold, since a tie may be of another function, or of a line that did not run."""
         super().keep(name, value)
-        outer = self.scope.outer
-        while outer is not None:
-            outer.put(name, value.left(), add=True)
-            outer = outer.outer
-        for other in self.refs.get(name, ()):
-            self.keep(other, value)
+        done, todo = {name}, [name]
+        while todo:
+            one = todo.pop()
+            scope = self.scope if one != name else self.scope.outer
+            while scope is not None:
+                scope.put(one, value.left(), add=True)
+                scope = scope.outer
+            for other in self.refs.get(one, ()):
+                self.tick()
+                if other not in done:
+                    done.add(other)
+                    todo.append(other)
 
     def _called(self, name: str, args: list[Value], given: Value, line: int = 0) -> Value:
         self.state.calls += 1

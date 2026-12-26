@@ -372,15 +372,15 @@ class Code(Reading):
             self.outside[-1][1][(id(holder), name)] = (holder, name, value)
 
     @staticmethod
-    def now(holder: Any, name: str) -> Value | None:
-        """What a name of a scope, or an attribute of an object, holds by now."""
-        return holder.every(name) if isinstance(holder, Scope) else holder.get(name) if holder is not None else None
+    def now(holder: Any, name: str) -> tuple[Value | None, Value | None]:
+        """What a name of a scope, or an attribute of an object, holds by now, and what it held before."""
+        return (holder.values.get(name), holder.gone.get(name)) if isinstance(holder, Scope) else (holder.get(name) if holder is not None else None, None)
 
     def stale(self, seen: dict[Any, Any]) -> bool:
         """Whether something a function took from outside itself, or left there, is no longer what it was."""
         if len(seen) >= 80:
             return True
-        return any(self.scope.get(name) is not None if holder is None else not _same(self.now(holder, name), value) for holder, name, value in seen.values())
+        return any(self.scope.get(name) is not None if holder is None else not all(map(_same, self.now(holder, name), value)) for holder, name, value in seen.values())
 
     def named(self, name: str) -> Value:
         held = self.found(name)
@@ -1906,6 +1906,8 @@ class Python(Code):
             return self.comprehension(node)
         if kind == "assignment":
             right = node.child_by_field_name("right")
+            if right is None:  # `name: str` alone gives the name nothing
+                return NOTHING
             value = self.value(right)
             self.given_to(node, lambda: self.bind(node.child_by_field_name("left"), value, self.line(node)))
             return value
