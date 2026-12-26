@@ -18,7 +18,7 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 
 from spellwarden_scan.package import Package
-from spellwarden_scan.rules import command_texts, program_values
+from spellwarden_scan.rules import command_texts, program_values, resolved_lines
 from spellwarden_scan.rules.program_values import CHARS, DECODED, ENVIRONMENT, FETCHED, FILE, GIVEN, OUTPUT, PARSED, REVERSED, SOME_FILE
 
 RULE_ID = "SW-SKL-051"
@@ -93,7 +93,7 @@ def _judged(run: program_values.Run) -> tuple[str, str] | None:
     parts = [val for val in run.vals if isinstance(val.v, str) and program_values.unknown_parts(val.v)]
     if origin := next((mark for mark in _OUTSIDE if any(mark in val.made for val in parts)), None):
         return "low" if origin in (ENVIRONMENT, OUTPUT) else "medium", f"puts a value from {_OUTSIDE[origin]} into a command line without quoting it for the shell"
-    if whole or parts:
+    if any(program_values.CUT not in val.made for val in (*whole, *parts)):  # what a bound left out is said once for the file
         return "low", "runs a command that the file does not say in full"
     return None
 
@@ -115,6 +115,9 @@ def hits(package: Package) -> Iterator[Hit]:
             if held is None or rank.index(hit.severity) > rank.index(held.severity):
                 found[hit.path, line] = hit
     yield from found.values()
-    for path, line in command_texts.not_followed(package):
-        if (path, line) not in found:
+    resolved_lines.of(package)  # it has a bound of its own
+    said: set[str] = set()
+    for path, line in sorted(command_texts.not_followed(package)):
+        if path not in said and (path, line) not in found:  # once for a file, at the first such line
+            said.add(path)
             yield Hit(path, line, f"{path}:{line}", "low", "more to work out than the reader does; what this line runs was not read in full")

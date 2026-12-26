@@ -15,7 +15,7 @@ from typing import Any
 BUDGET = 3_000_000  # characters, and `UNIT` for each value, worked out in one text
 UNIT = 8  # what one value, or one place in a list, costs
 DEPTH = 55  # expressions, names and calls inside each other
-CHOICES = 64  # values one expression can have
+CHOICES = 256  # values one expression can have
 ELEMENTS = 20_000  # parts of one node, and elements of a list that is walked
 TEXT = 200_000  # characters of one text
 BITS = 256  # of a number

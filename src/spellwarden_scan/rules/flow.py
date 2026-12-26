@@ -1390,8 +1390,10 @@ class Shell(Reading):
             self.write(plain[-1], fv.join(self.read(arg, line) for arg in plain[:-1]), line)
             return NOTHING
         if name in fetched_files.UNPACKS and (found := fetched_files.of_command(name, words)) is not None:
-            archive, folder = found
-            self.unpack(given if archive is None else self.read(args[archive], line), args[folder] if folder is not None else Value(fetched_files.stems(args[archive].texts if archive is not None else ())), line)
+            archives, folder = [fetched_files.of_part(args, part) for part in found[0]], found[1]
+            held = [value for archive in archives if (value := self.read(archive, line)).of("network")] if archives else [given]
+            stems = Value(fetched_files.stems(text for archive in archives for text in archive.texts))
+            self.unpack(fv.join(held) if held else NOTHING, fetched_files.of_part(args, folder) if folder is not None else stems, line)
             return NOTHING
         if name in ("tar", "bsdtar", "zip", "7z", "7za", "rar"):
             return self._archive(name, args, words, given, line)

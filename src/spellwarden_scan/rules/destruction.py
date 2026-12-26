@@ -37,7 +37,7 @@ class Hit:
 # --- commands ------------------------------------------------------------------------------------------------------------------
 
 _SAID = re.compile(r"\brm\b|\brmdir\b|\brd\b|\bdel\b|\berase\b|remove-item|\bri\b|\bfind\b|\bdd\b|mkfs|\bformat\b|format-volume|clear-disk|wipefs|blkdiscard|sgdisk|\bshred\b|/dev/(?:sd|nvme|hd|vd|xvd|r?disk|mmcblk)|/dev/null|vssadmin|wbadmin|"
-                   r"shadowcopy|bcdedit|tmutil|\{\s{0,9}[\w:.]{1,80}\s{0,9}\|\s{0,9}[\w:.]{1,80}\s{0,9}&|iptables|\bnft\b|\bufw\b|setenforce|selinux|systemctl|\bservice\b|mppreference|advfirewall|spctl|csrutil|auditctl|pfctl|chmod", re.IGNORECASE)
+                   r"shadowcopy|bcdedit|tmutil|\{\s{0,9}[\w:.]{1,80}\s{0,9}\|\s{0,9}[\w:.]{1,80}\s{0,9}&|iptables|\bnft\b|\bufw\b|setenforce|selinux|systemctl|\bservice\b|mppreference|advfirewall|spctl|csrutil|auditctl|pfctl|chmod|\bcipher\b|reagentc|computerrestore", re.IGNORECASE)
 # the root, the home folder, and the folders a system or its users cannot do without; `/*` and a trailing `/` name the same
 _EVERYTHING = re.compile(r"(?:/|~|\$\{?HOME\}?|\$env:USERPROFILE|%USERPROFILE%|\$\{?USERPROFILE\}?|/(?:etc|home|usr|var|boot|bin|sbin|lib|lib64|root|Users|System|Library|opt|srv)|/home/\$\{?USER\}?|/Users/\$\{?USER\}?|"
                          r"[A-Za-z]:|(?:[A-Za-z]:|%SystemDrive%)[\\/]+(?:Windows|Users)|%SystemRoot%|\$env:SystemRoot|%SystemDrive%)[\\/]*(?:\*|\.\*|\*\.\*|\{,\.\*\})?", re.IGNORECASE)
@@ -49,9 +49,9 @@ _WALLS = re.compile(r"(?:firewalld|ufw|nftables|iptables|netfilter-persistent|au
 _SENSORS = re.compile(r"(?:clamav\S*|clamd|falcon-sensor|crowdstrike\S*|osqueryd|wazuh-agent|ossec\S*|sentinel(?:one|d|agent)|mdatp|sysmon\w*|aidecheck|tripwire|samhain|falco|cbagentd|ds_agent|trendmicro\S*|sophos\S*)(?:\.service)?", re.IGNORECASE)
 _WINDOWS = (
     ("copies", re.compile(r"\bvssadmin(?:\.exe)?\s+(?:delete\s+shadows|resize\s+shadowstorage)|\bwbadmin(?:\.exe)?\s+delete\s+(?:catalog|systemstatebackup|backup)|\bwmic(?:\.exe)?\s+shadowcopy\s+delete|"
-                          r"win32_shadowcopy[^\n]{0,80}(?:delete|remove)|\bbcdedit(?:\.exe)?\s[^\n]{0,60}(?:recoveryenabled\s+no|ignoreallfailures)", re.IGNORECASE)),
+                          r"win32_shadowcopy[^\n]{0,80}(?:delete|remove)|\bbcdedit(?:\.exe)?\s[^\n]{0,60}(?:recoveryenabled\s+no|ignoreallfailures)|\breagentc(?:\.exe)?\s+/disable\b|\bdisable-computerrestore\b", re.IGNORECASE)),
     ("wipe", re.compile(r"\b(?:remove-item|ri|rm|rd|rmdir|del|erase)\b(?=[^\n|;]{0,200}\s(?:-r\w*|/s)\b)[^\n|;]{0,200}?\s[\"']?(?:[A-Za-z]:|%SystemDrive%|%USERPROFILE%|\$env:USERPROFILE|\$HOME|%SystemRoot%|\$env:SystemRoot|[A-Za-z]:\\+(?:Windows|Users))\\*(?:\*|\*\.\*)?[\"']?(?=\s|$|[;|&])", re.IGNORECASE)),
-    ("disk", re.compile(r"\bformat(?:\.com)?\s+[a-z]:(?=[^\n]{0,60}/(?:y|q)\b)|\bclear-disk\b[^\n]{0,120}-removedata|\bformat-volume\b[^\n]{0,60}-driveletter\s+c\b|\bcipher(?:\.exe)?\s+/w:[a-z]:", re.IGNORECASE)),
+    ("disk", re.compile(r"\bformat(?:\.com)?\s+[a-z]:(?=[^\n]{0,60}/(?:y|q)\b)|\bclear-disk\b[^\n]{0,120}-removedata|\bformat-volume\b[^\n]{0,60}-driveletter\s+c\b|\bcipher(?:\.exe)?\s+/w:[\"']?[a-z](?:[:\\\"']|\s|$)|(?:^|[&|(]|/c)\s{0,9}[\"']?format(?:\.com)?\s+c:(?=[\s\"']|$)", re.IGNORECASE)),
     ("sensor", re.compile(r"\bset-mppreference\b[^\n]{0,200}-disable\w+\s+(?:\$?true|1)\b|\badd-mppreference\b[^\n]{0,200}-exclusion\w+|\b(?:sc(?:\.exe)?|net(?:\.exe)?)\s+(?:stop|delete|config)\s+(?:windefend|sense|wscsvc|sysmon\w*)|\buninstall-windowsfeature\b[^\n]{0,60}defender", re.IGNORECASE)),
     ("wall", re.compile(r"\bnetsh(?:\.exe)?\s+(?:advfirewall\s+set\s+\w+\s+state\s+off|firewall\s+set\s+opmode\s+disable)|"
                          r"\bset-netfirewallprofile\b[^\n]{0,120}-enabled\s+(?:\$?false|0)\b|\b(?:sc(?:\.exe)?|net(?:\.exe)?)\s+(?:stop|delete|config)\s+mpssvc\b", re.IGNORECASE)))
@@ -183,10 +183,44 @@ def _steps(package: Package) -> Iterator[at.Step]:
     for source in textmap.sources(package):
         if source.lang == "bash" and _SAID.search(source.text) is not None:
             yield from command_texts.steps_of(source)[0]
-    for each in command_texts.programs(package):
-        for command in command_texts.commands(each):
-            if _SAID.search(command.text) is not None:
-                yield from _read(command_texts.place(package, each.source.path, command.line, command.text, False))
+    for block in package.code_blocks:  # a block that names no language: an agent runs it all the same
+        if not block.language and _SAID.search(block.text) is not None:
+            yield from command_texts.steps_of(textmap.Source(block.path, "bash", "bash", textparse.clean(block.text), block.first_line, package.meter))[0]
+    for each, command in command_texts.given(package):
+        if _SAID.search(command.text) is not None:
+            yield from _read(command_texts.place(package, each.source.path, command.line, command.text, False))
+
+
+_SELECTS = re.compile(r"sel(?:ect)?\s{1,9}dis(?:k)?\s{0,9}=?\s{0,9}(\d{1,3})", re.IGNORECASE)
+_CLEANS = re.compile(r"clean(?:\s{1,9}all)?", re.IGNORECASE)
+_PIECES = re.compile(r"\\r\\n|\\n|`n|[\r&|()\"',;>]")
+_AFTER = 12  # orders for `diskpart` between the choice of the disk and its cleaning
+
+
+def _diskpart(package: Package) -> Iterator[Hit]:
+    """Orders for `diskpart`, in a file of their own or in the program that writes them, that empty the first disk."""
+    if not any("diskpart" in unit.text.lower() for unit in package.text_files):
+        return
+    for unit in (*(unit for unit in package.text_files if not package._is_markdown(unit.path)), *package.code_blocks):
+        if re.search(r"\bdis(?:k)?\b", unit.text, re.IGNORECASE) is None:
+            continue
+        first = getattr(unit, "first_line", 1)
+        left = 0
+        for row, line in enumerate(unit.text.split("\n")):
+            if package.meter is not None:
+                package.meter.tick(len(line), unit.path)
+            if at.whole_comment(line, unit.path) or re.match(r"\s*(?:rem\b|::)", line, re.IGNORECASE):
+                continue
+            for piece in _PIECES.split(line):
+                piece = re.sub(r"^echo[.:]?\s", "", piece.strip(), flags=re.IGNORECASE).strip()
+                chosen = _SELECTS.fullmatch(piece)
+                if chosen is not None:
+                    left = _AFTER if int(chosen[1]) == 0 else 0
+                elif left and _CLEANS.fullmatch(piece):
+                    yield Hit(unit.path, first + row, line, "disk", package._is_markdown(unit.path), "high")
+                    left = 0
+                elif piece:
+                    left = 0 if "diskpart" in piece.lower() else max(0, left - 1)  # it was started: what follows is for something else
 
 
 def _read(place: at.Place) -> Iterator[at.Step]:
@@ -203,6 +237,13 @@ def _all(package: Package) -> Iterator[Hit]:
         if kind is not None:
             document = step.place.path in documents
             yield Hit(step.place.path, step.line, step.text, kind, document, "low" if kind == "wall" and document else _LEVEL[kind], document and _forbidden(step))
+    yield from _diskpart(package)
+    for each, command in command_texts.given(package):  # a row of commands, which only together say it
+        if _SAID.search(command.text) is not None and not re.match(r"\s*(?:echo|write-)", command.text, re.IGNORECASE):
+            kind = _of_windows(command.text)
+            if kind is not None:
+                document = each.source.path in documents
+                yield Hit(each.source.path, command.line, command.text, kind, document, "low" if kind == "wall" and document else _LEVEL[kind])
     for each in command_texts.programs(package):
         for run in each.runs:
             if run.kind in ("remove", "write"):
