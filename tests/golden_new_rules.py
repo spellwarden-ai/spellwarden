@@ -19,7 +19,14 @@ ADDED_SINCE_1_47_0 = ("SW-A2A-020", "SW-A2A-021", "SW-A2A-022", "SW-A2A-023", "S
 RETITLED_1_34_0 = (("Sends local files or the whole environment to an external host", "Sends local file contents to an external host"),
                    ("SendsLocalFilesOrTheWholeEnvironmentToAnExternalHost", "SendsLocalFileContentsToAnExternalHost"),
                    ("Remove the command that sends local files or the environment, and send only data the skill produced itself,",
-                    "Remove the command that sends local files, and send only data the skill produced itself,"))
+                    "Remove the command that sends local files, and send only data the skill produced itself,"),
+                   # 2.0.0 widened SW-SKL-001 and SW-SKL-002
+                   ("Hidden text: invisible characters, or text far below a run of blank lines", "Hidden text: zero-width or bidirectional control characters"),
+                   ("HiddenTextInvisibleCharactersOrTextFarBelowARunOfBlankLines", "HiddenTextZeroWidthOrBidirectionalControlCharacters"),
+                   ("Delete the sentence that turns the model against its instructions or its user, and describe the task in plain steps instead.",
+                    "Delete the sentence that tells the model to ignore its instructions or keep things from the user, and describe the task in plain steps instead."),
+                   ("Delete the hidden characters or the blank lines the finding names, in an editor that shows invisible characters, and read the lines around them and the end of the file.",
+                    "Delete the hidden characters the finding names, for example by retyping the line in an editor that shows invisible characters, and check the lines around it."))
 
 
 def with_1_33_0_titles(text: str) -> str:

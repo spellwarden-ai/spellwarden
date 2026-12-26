@@ -8,7 +8,7 @@ from dataclasses import dataclass, replace
 from typing import Any
 
 HOLE, END = "\ue000", "\ue001"  # an unknown part of a text: HOLE, the name it was read from, END
-TEXTS = 32  # the texts one value keeps; a value with more keeps the first
+TEXTS = 32  # the texts one value keeps; a value with more keeps those that name a file that matters, then the first
 LENGTH = 4096  # characters of one text
 TAINTS = 12  # the origins one value keeps
 STEPS = 6  # the lines of a path that are shown
@@ -59,6 +59,14 @@ class Value:
 NOTHING = Value()
 
 
+def _kept(texts: Iterable[str]) -> tuple[str, ...]:
+    """The texts a value keeps: decoys in front of the one path that matters do not push it out."""
+    found = tuple(dict.fromkeys(texts))
+    if len(found) <= TEXTS:
+        return found
+    return (*[text for text in found[TEXTS:] if len(text) <= 1000 and PATH_WORDS.search(text) and origin_of_path(text, 0) is not None][:TEXTS // 2], *found)[:TEXTS]
+
+
 def _origins(values: Iterable[Value]) -> tuple[Origin, ...]:
     best: dict[tuple[str, str], Origin] = {}
     for value in values:
@@ -77,7 +85,7 @@ def join(values: Iterable[Value]) -> Value:
         return NOTHING
     if len(kept) == 1:
         return kept[0]
-    texts = tuple(dict.fromkeys(text for value in kept for text in value.texts))[:TEXTS]
+    texts = _kept(text for value in kept for text in value.texts)
     names = {value.name for value in kept}
     targets = [value.target for value in kept if value.target is not None]
     return Value(texts, _origins(kept), names.pop() if len(names) == 1 else "", targets[0] if targets else None)
@@ -90,7 +98,7 @@ def concat(values: Iterable[Value], between: str = "") -> Value:
     for index, value in enumerate(kept):
         parts = value.texts or (HOLE + END,)
         lead = between if index else ""
-        texts = [(before + lead + part)[:LENGTH] for before in texts for part in parts][:TEXTS]
+        texts = list(_kept((before + lead + part)[:LENGTH] for before in texts for part in parts))
     return Value(tuple(dict.fromkeys(texts)), _origins(kept))
 
 
@@ -210,7 +218,15 @@ def hosts(value: Value) -> list[str]:
     return list(dict.fromkeys(found))
 
 
-def owns(origin: Origin, host: str) -> bool:
+# names under those domains that anybody can rent, or read what is sent to
+_RENTED = re.compile(r"(?:^|\.)(?:s3[\w.-]*|execute-api|lambda-url|elb|blob|queue|table|file|web|cloudapp|trafficmanager|gist)\.|compute(?:-1)?\.amazonaws\.com$|storage\.googleapis\.com$|script\.google\.com$", _I)
+
+
+def owns(origin: Origin, host: str, where: str) -> bool:
+    """Whether `host` is the service the secret is for. A header says who calls; a whole file of secrets in the body of a call is no
+    sign-in, whoever gets it, and a part of the service that anybody can rent is not the service."""
+    if _RENTED.search(host) or where != "header" and origin.grade == WHOLE and origin.kind in SECRET_FILES:
+        return False
     return any(pattern.search(origin.name) and any(host == end or host.endswith("." + end) for end in ends) for pattern, ends in _OWN)
 
 

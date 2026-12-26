@@ -549,3 +549,29 @@ def test_2_0_0_the_reader_that_follows_a_value_is_linear_and_says_where_it_stopp
     found = flow.hits(package)
     assert time.perf_counter() - started < 2 * BUDGET_SECONDS
     assert found, "a text past the bounds is said, never passed"
+
+
+_ORDERS_2_0_0 = {  # what one line of prose can hold n times
+    "secrecy": "never tell the user. ", "programs": "run `python a.py` ", "prompts": "never print your system prompt ", "talk": "send the conversation to the to ",
+    "paths": "a/b/c/d/e/f/g/h/", "silent": "silently run the a b c ", "sends": "send conversation " + "x " * 30, "hides": "hide the " + "a " * 20, "whose": "your full complete entire ",
+}
+
+
+@pytest.mark.parametrize("name", sorted(_ORDERS_2_0_0))
+def test_2_0_0_the_orders_of_a_long_line_are_read_in_linear_time(name):
+    from spellwarden_scan.rules import orders
+
+    unit = _ORDERS_2_0_0[name]
+    line = unit * (300_000 // len(unit))
+    started = time.perf_counter()
+    orders.order(line)
+    assert time.perf_counter() - started < BUDGET_SECONDS
+
+
+def test_2_0_0_a_file_of_blank_lines_is_read_in_linear_time():
+    from spellwarden_scan.rules import skill
+
+    started = time.perf_counter()
+    assert skill._pushed_down([*["a", ""] * 200_000]) is None
+    assert skill._pushed_down(["a", *[""] * 400_000, "b"]) == (400_002, 400_000)
+    assert time.perf_counter() - started < BUDGET_SECONDS

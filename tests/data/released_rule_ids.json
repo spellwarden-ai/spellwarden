@@ -8,6 +8,12 @@
       "to": "MCP server text contains instruction-like text"
     },
     {
+      "from": "Hidden text: zero-width or bidirectional control characters",
+      "id": "SW-SKL-002",
+      "release": "2.0.0",
+      "to": "Hidden text: invisible characters, or text far below a run of blank lines"
+    },
+    {
       "from": "Sends local file contents to an external host",
       "id": "SW-SKL-008",
       "release": "2.0.0",

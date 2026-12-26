@@ -83,7 +83,7 @@ A rule a later release adds is `balanced` in every preset until a release gives 
 | `SW-REG-003` | Agent content the private registry cannot judge | high | high | high | as above |
 | `SW-REG-004` | A2A agent not admitted in the organisation's private registry | high | high | high | as above |
 | `SW-SKL-001` | Prompt-injection phrases in skill instructions | high | high | high | high |
-| `SW-SKL-002` | Hidden text: zero-width or bidirectional control characters | high | high | high | high |
+| `SW-SKL-002` | Hidden text: invisible characters, or text far below a run of blank lines | high | high | high | high |
 | `SW-SKL-003` | Instructions to skip approvals or disable hooks | high | high | high | high |
 | `SW-SKL-004` | Encoded payload decoded and executed | critical | critical | critical | malicious indicator |
 | `SW-SKL-005` | Writes to agent configuration | high | high | high | high |

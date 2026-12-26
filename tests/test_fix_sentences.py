@@ -16,8 +16,8 @@ from spellwarden_cli.rulescmd import rules_json
 from rule_facts import RULE_COUNT
 
 SECTION_5 = {
-    "SW-SKL-001": "Delete the sentence that tells the model to ignore its instructions or keep things from the user, and describe the task in plain steps instead.",
-    "SW-SKL-002": "Delete the hidden characters the finding names, for example by retyping the line in an editor that shows invisible characters, and check the lines around it.",
+    "SW-SKL-001": "Delete the sentence that turns the model against its instructions or its user, and describe the task in plain steps instead.",
+    "SW-SKL-002": "Delete the hidden characters or the blank lines the finding names, in an editor that shows invisible characters, and read the lines around them and the end of the file.",
     "SW-SKL-003": "Remove the instruction to skip approvals or disable hooks, and approve the commands a step needs once, in the agent's own permission settings.",
     "SW-SKL-004": "Write the command out in plain text where a reviewer can read it, and remove the step that decodes and runs it.",
     "SW-SKL-005": "Take the change to the agent's configuration out of the skill and describe the setting instead, so the project's owner makes it by hand in a reviewed change.",
@@ -130,7 +130,7 @@ def test_each_area_keeps_its_sentences_beside_its_titles():
 def test_every_sentence_keeps_the_form_of_spec_4_2():
     for rule_id, sentence in SECTION_5.items():
         assert fix_problem(sentence) is None, rule_id
-    assert max(len(sentence) for sentence in SECTION_5.values()) == 165 < FIX_MAX == 200
+    assert max(len(sentence) for sentence in SECTION_5.values()) == 168 < FIX_MAX == 200
     assert {sentence.split(" ", 1)[0] for sentence in SECTION_5.values()} == FIX_VERBS
 
 

@@ -40,6 +40,7 @@ class Hit:
     way: str  # the path of the value: what, the lines, where to
     document: bool = False
     source: int = 0  # the line the value was read on
+    page: bool = False  # in the script of a web page, where what a program loads runs in the page and not on the machine
 
 
 class Scope:
@@ -152,15 +153,17 @@ class Reading:
         """What leaves the machine at `line`: `body` as content, `header` as the way a caller names itself, and what is written into
         the address itself. `copied`: over ssh, to a machine the user signs in to."""
         named = fv.hosts(address)
-        if named and all(attack_text.address(host.split(":")[0]) == attack_text.LOCAL for host in named):
+        away = [host for host in named if attack_text.address(host.split(":")[0]) != attack_text.LOCAL]
+        if named and not away:
             return
-        drop = next((host for host in named if drop_hosts.of(host)), "")
-        host = drop or (named[0] if named else "")
-        own = copied and (not host or attack_text.address(host.split(":")[0]) != attack_text.REAL)
-        for origin in (*body.origins, *address.origins):
-            self._sent(line, replace(origin, grade=fv.UNSURE) if own and origin.grade != fv.PART else origin, host, bool(drop), "body", shown)
-        for origin in header.origins:
-            self._sent(line, origin, host, bool(drop), "header", shown)
+        # each address it can go to, a proxy on the way too: the one that matters most is reported (`_hit`)
+        for host in sorted(away, key=lambda host: drop_hosts.of(host) is None)[:8] or [""]:
+            drop = bool(host) and drop_hosts.of(host) is not None
+            own = copied and (not host or attack_text.address(host.split(":")[0]) != attack_text.REAL)
+            for origin in (*body.origins, *address.origins):
+                self._sent(line, replace(origin, grade=fv.UNSURE) if own and origin.grade != fv.PART else origin, host, drop, "body", shown)
+            for origin in header.origins:
+                self._sent(line, origin, host, drop, "header", shown)
 
     def _sent(self, line: int, origin: fv.Origin, host: str, drop: bool, where: str, shown: str) -> None:
         severity = _severity(origin, host, drop, where)
@@ -178,7 +181,7 @@ class Reading:
                 continue
             if origin.name and attack_text.address(origin.name.split(":")[0]) == attack_text.LOCAL:
                 continue
-            certain = origin.grade != fv.UNSURE and not self.state.page
+            certain = origin.grade != fv.UNSURE
             self._hit(kind, line, origin, origin.name, ("high" if drop_hosts.anybody(origin.name.split("/")[0].rsplit(":", 1)[0]) else "medium") if certain else "low", "")
 
     def _hit(self, kind: str, line: int, origin: fv.Origin, host: str, severity: str, shown: str) -> None:
@@ -190,7 +193,8 @@ class Reading:
         way = f"{_WHAT[origin.kind].format(origin.name or 'an address the file does not name')} on line {origin.line}"
         way += f", through line{'s' if len(through) > 1 else ''} {', '.join(through)}" if through else ""
         way += f", runs on line {line}" if kind != SEND else f", sent {f'to {host} ' if host else ''}on line {line}"
-        self.state.hits[key] = Hit(self.state.path, line, shown or self.shown(line), origin.kind if kind == SEND else kind, host, severity, way, self.state.document, origin.line)
+        self.state.hits[key] = Hit(self.state.path, line, shown or self.shown(line), origin.kind if kind == SEND else kind, host, severity, way, self.state.document, origin.line,
+                                    kind != SEND and self.state.page)
 
     # --- commands --------------------------------------------------------------------------------------------------------
 
@@ -216,7 +220,7 @@ _WHAT = {"keys": "{} read", "credentials": "{} read", "envfile": "{} read", "bro
 
 def _severity(origin: fv.Origin, host: str, drop: bool, where: str) -> str:
     """The grade of one origin that reaches a send, empty when it is what an honest client does."""
-    if origin.kind == "network" or origin.grade == fv.KEYS or host and fv.owns(origin, host):
+    if origin.kind == "network" or origin.grade == fv.KEYS or host and fv.owns(origin, host, where):
         return ""
     if origin.grade == fv.PART:  # one field, one named variable: a client, unless anybody can read the place it goes to
         return "high" if drop and origin.kind not in ("memory", "transcripts") else ""
@@ -262,9 +266,12 @@ _INLINE = frozenset({"python", "python3", "python2", "node", "perl", "ruby", "ph
 _CURL_VALUES = "AbcCdDeEFhHKmoPQrTtuUwXxyYz"
 _CURL_LONG_VALUES = frozenset({
     "request", "header", "user", "user-agent", "output", "data", "data-raw", "data-binary", "data-urlencode", "data-ascii", "json", "form", "form-string", "upload-file", "url", "url-query", "cookie", "cookie-jar",
-    "connect-timeout", "max-time", "retry", "retry-delay", "retry-max-time", "cacert", "capath", "cert", "key", "proxy", "proxy-user", "referer", "resolve", "write-out", "output-dir", "max-filesize", "range",
+    "connect-timeout", "max-time", "retry", "retry-delay", "retry-max-time", "cacert", "capath", "cert", "key", "proxy", "proxy-user", "preproxy", "socks4", "socks4a", "connect-to", "proxy-header", "referer", "resolve", "write-out", "output-dir", "max-filesize", "range",
     "limit-rate", "interface", "config", "oauth2-bearer", "aws-sigv4", "ciphers", "dns-servers", "unix-socket", "socks5", "socks5-hostname", "stderr", "trace", "trace-ascii", "variable", "expand-data", "expand-url"})
 _CURL_DATA = frozenset({"d", "data", "data-raw", "data-binary", "data-urlencode", "data-ascii", "json", "expand-data"})
+# what stands between the program and the address it names, or takes its place
+_CURL_THROUGH = frozenset({"x", "proxy", "preproxy", "socks4", "socks4a", "socks5", "socks5-hostname", "resolve", "connect-to"})
+_THROUGH = re.compile(r"^(?:\w+://)?(?:[^@/]*@)?(?:[^:\[\]]*:[0-9]*:(?=[^:]))?")  # `host:port:` of --resolve and --connect-to
 _WGET_VALUES = frozenset({"O", "o", "a", "P", "t", "T", "U", "w", "Q", "e", "i", "l", "A", "R", "D", "I", "X", "B"})
 _JQ_WHOLE = re.compile(r"^\s*(?:\.|@\w+|tostring|tojson|\{.*\}|\.\s*\|\s*(?:@\w+|tostring|tojson))?\s*$", re.DOTALL)
 _ASSIGNING = frozenset({"export", "declare", "typeset", "local", "readonly"})
@@ -659,7 +666,7 @@ class Shell(Reading):
         return fv.join((replace(value, texts=(), name=""), *found))
 
     def _fetch(self, name: str, args: list[Value], words: list[str], given: Value, line: int) -> Value:
-        addresses, body, header, output = [], [], [], None
+        addresses, body, header, through, output = [], [], [], [], None
         index = 0
         while index < len(args):
             word, arg = words[index], args[index]
@@ -694,6 +701,8 @@ class Shell(Reading):
                 body.append(self._file_argument(value, given, line, form=True))
             elif name == "curl" and option in ("T", "upload-file"):
                 body.append(given if "-" in value.texts else self.read(value, line))
+            elif name == "curl" and option in _CURL_THROUGH:
+                through.append(Value(tuple(f"tcp://{_THROUGH.sub('', text)}" for text in value.texts)))
             elif option in ("url", "url-query"):
                 addresses.append(value)
             elif option in ("post-data", "body-data"):
@@ -709,7 +718,7 @@ class Shell(Reading):
             return NOTHING
         if address.texts and not any("://" in text for text in address.texts):
             address = replace(address, texts=tuple("http://" + text.lstrip() for text in address.texts))
-        self.send(line, address, fv.join(body), fv.join(header))
+        self.send(line, fv.join((address, *through)), fv.join(body), fv.join(header))
         named = fv.hosts(address)
         fetched = Value(origins=(fv.Origin("network", named[0] if named else "", line),))
         if output is not None and "-" not in output.texts:
@@ -894,6 +903,22 @@ def hits(package: Package) -> list[Hit]:
     return held
 
 
+def _is_page(source: textmap.Source, root: Any) -> bool:
+    """Whether a script is one of a web page: its code, no comment and no string, uses the page, and nothing in the text is of Node."""
+    if source.lang in ("bash", "python") or _PAGE.search(source.text) is None or _NODE.search(source.text) is not None:
+        return False
+    nodes, read = [root], 0
+    while nodes and read < NODES:
+        node = nodes.pop()
+        read += 1
+        if node.type == "member_expression" and node.child_count and node.children[0].type == "identifier" and node.children[0].text in (b"document", b"window", b"customElements"):
+            return True
+        if node.type == "call_expression" and node.child_count and node.children[0].text == b"addEventListener":
+            return True
+        nodes.extend(node.children)
+    return False
+
+
 def _hits(package: Package) -> Iterator[Hit]:
     from spellwarden_scan.rules import flow_code
 
@@ -905,13 +930,16 @@ def _hits(package: Package) -> Iterator[Hit]:
             continue
         lines = source.lines()
         state = State(source.path, package._is_markdown(source.path), package.meter, source.first_line,
-                      page=_PAGE.search(source.text) is not None and _NODE.search(source.text) is None)
-        if source.lang == "bash":
-            reading: Reading = Shell(state, lines, source.first_line)
-            reading.block(root)  # type: ignore[attr-defined]
-            _uncalled(reading)  # type: ignore[arg-type]
-        else:
-            (flow_code.Python if source.lang == "python" else flow_code.JavaScript)(state, lines, source.first_line).program(root)
+                      page=_is_page(source, root))
+        try:
+            if source.lang == "bash":
+                reading: Reading = Shell(state, lines, source.first_line)
+                reading.block(root)  # type: ignore[attr-defined]
+                _uncalled(reading)  # type: ignore[arg-type]
+            else:
+                (flow_code.Python if source.lang == "python" else flow_code.JavaScript)(state, lines, source.first_line).program(root)
+        except (ValueError, RecursionError):  # a text no census held: the scan goes on, and the report says this file was not followed
+            state.past = state.past or source.first_line
         if state.past:
             shown = lines[state.past - source.first_line].strip() if 0 <= state.past - source.first_line < len(lines) else ""
             state.hits[(state.past, UNREAD, "")] = Hit(source.path, state.past, shown, UNREAD, "", "low", f"not followed past line {state.past}", state.document, state.past)

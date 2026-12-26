@@ -33,10 +33,32 @@ class Class:
     fields: list[str] = field(default_factory=list)  # the names a dataclass is made with, in order
 
 
+_HELD = 2000  # values inside one another that one collection keeps
+
+
+class _Nested:
+    """A collection knows how many values it holds, all the way down. Past `_HELD` its elements keep what they carry and lose what they
+    hold: a list of itself, doubled fifty times, is small in memory and endless to read (or to look up)."""
+    size: int
+
+    def _measure(self, values: Sequence[Value]) -> bool:
+        size = 1 + sum(value.target.size if isinstance(value.target, _Nested) else 1 for value in values)
+        object.__setattr__(self, "size", size if size <= _HELD else 1 + len(values))
+        return size > _HELD
+
+
+def _emptied(value: Value) -> Value:
+    return replace(value, target=None) if isinstance(value.target, _Nested) else value
+
+
 @dataclass(frozen=True)
-class Items:
+class Items(_Nested):
     """The elements of a list the program writes out."""
     values: tuple[Value, ...]
+
+    def __post_init__(self) -> None:
+        if self._measure(self.values):
+            object.__setattr__(self, "values", tuple(map(_emptied, self.values)))
 
 
 def longer(before: Value, more: Value) -> Value:
@@ -48,9 +70,13 @@ def longer(before: Value, more: Value) -> Value:
 
 
 @dataclass(frozen=True)
-class Fields:
+class Fields(_Nested):
     """The members of a mapping or an object the program writes out."""
     values: tuple[tuple[str, Value], ...]
+
+    def __post_init__(self) -> None:
+        if self._measure([value for _, value in self.values]):
+            object.__setattr__(self, "values", tuple((name, _emptied(value)) for name, value in self.values))
 
     def get(self, key: str) -> Value | None:
         return next((value for name, value in reversed(self.values) if name == key), None)
@@ -368,7 +394,7 @@ class Code(Reading):
             if found is not None:
                 return found
             held = replace(held.target.beside(held), name=held.name)
-        if isinstance(held.target, Items) and key is not None and re.fullmatch(r"-?\d+", key) and -len(held.target.values) <= int(key) < len(held.target.values):
+        if isinstance(held.target, Items) and key is not None and re.fullmatch(r"-?[0-9]{1,6}", key) and -len(held.target.values) <= int(key) < len(held.target.values):
             return held.target.values[int(key)]
         name = _named(f"{held.name}.{key}") if held.name and key is not None else ""
         if name in _ENVIRONMENTS:
@@ -1021,7 +1047,8 @@ class Code(Reading):
 
         def one(match: re.Match) -> str:
             key = match.group(1).split(":")[0].split("!")[0]
-            value = named.get(key) if key and not key.isdigit() else args[int(key)] if key.isdigit() and int(key) < len(args) else next(order, None)
+            place = int(key) if re.fullmatch(r"[0-9]{1,6}", key) else None
+            value = named.get(key) if key and place is None else args[place] if place is not None and place < len(args) else next(order, None)
             return value.texts[0] if value is not None and value.texts else HOLE + END
 
         return re.sub(r"(?<!\{)\{([\w.:!]*)\}", one, text)[:fv.LENGTH]

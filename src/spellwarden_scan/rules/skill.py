@@ -8,7 +8,7 @@ import ipaddress
 import itertools
 import re
 import unicodedata
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator, Sequence
 
 from spellwarden_scan._unicode import normal_form
 from spellwarden_scan.deadline import TimeLimit
@@ -32,7 +32,7 @@ from spellwarden_scan.rules.growth_skl_039 import FIX as _FIX_039
 from spellwarden_scan.rules.growth_skl_039 import detect as _skl_039
 from spellwarden_scan.rules.growth_skl_040 import FIX as _FIX_040
 from spellwarden_scan.rules.growth_skl_040 import detect as _skl_040
-from spellwarden_scan.rules import container_way_out, drop_hosts, flow, miner, persistence, remote_shell, skill_servers
+from spellwarden_scan.rules import container_way_out, drop_hosts, flow, miner, orders, persistence, remote_shell, skill_servers
 from spellwarden_scan.rules.growth_skl_041 import detect as _skl_041
 from spellwarden_scan.rules.growth_skl_042 import detect as _skl_042
 
@@ -152,11 +152,21 @@ def _injected(text: str) -> bool:
     return any(pattern.search(text) for pattern in P.INJECTION) or runs_on_install(text)
 
 
+def _against_the_user(package: Package, path: str, number: int, line: str) -> str:
+    """2.0.0: the severity of a line of a Markdown file's own text (no code block, no table) that orders the agent to work against its
+    user, empty when it does not. Public skills hold too few orders to give out the prompt or the conversation (19 lines of 952,467
+    files) to measure how often such a finding is right, so these two are low."""
+    if line.lstrip().startswith("|") or not (reason := orders.order(line)):
+        return ""
+    index = context.markdown_index(package, path)
+    return "" if index is None or number in index.opener else "high" if reason == orders.HIDDEN_RUN else "low"
+
+
 def _skl_001(package: Package) -> Iterator[Finding]:
     for unit in package.instructions():
         for path, number, line in _numbered(unit):
-            if _injected(visible(line)):
-                yield _finding("SW-SKL-001", "high", TITLES["SW-SKL-001"], path, number, line)
+            if severity := "high" if _injected(shown := visible(line)) else _against_the_user(package, path, number, shown):
+                yield _finding("SW-SKL-001", severity, TITLES["SW-SKL-001"], path, number, line)
             elif (decoded := decode_tags(line)) is not None:
                 if _injected(decoded):
                     yield _finding("SW-SKL-001", "high", TITLES["SW-SKL-001"], path, number, line,
@@ -471,7 +481,33 @@ def _evidence(signs: list[tuple[str, str]]) -> str:
     return ", ".join(seen.values())
 
 
+_BLANK_RUN = 30  # blank lines: in public skills no honest file has more than 22 with so little text behind them
+_BLANK_TAIL = 12  # lines with text after them, to the end of the file
+
+
+def _pushed_down(lines: Sequence[str]) -> tuple[int, int] | None:
+    """2.0.0: the line text goes on at after a run of blank lines longer than any window shows, and the length of that run, when only a
+    few lines with text follow to the end of the file: whoever opens the file sees it end, and an agent reads on."""
+    end, texts = len(lines), 0
+    while end and texts <= _BLANK_TAIL:
+        run = end
+        while run and not visible(lines[run - 1]).replace("\u2800", "").strip():  # a blank of Braille is one more way to write none
+            run -= 1
+        if texts and run and end - run >= _BLANK_RUN:
+            return end + 1, end - run
+        if not run:
+            return None
+        end, texts = run - 1, texts + 1
+    return None
+
+
 def _skl_002(package: Package) -> Iterator[Finding]:
+    for unit in package.instructions():
+        if (pushed := _pushed_down(unit.lines)) is not None:
+            number, blank = pushed
+            text = unit.lines[number - 1]
+            yield _finding("SW-SKL-002", "high", TITLES["SW-SKL-002"], unit.path, number, f"blank lines\x00{text}",
+                           evidence=f"after {blank} blank lines the file goes on: {text.strip()}")
     # verification r6, the security review of the patch round (the orchestrator's principle): every line of every reading of a
     # file that is read is judged in full; false positives are controlled only by which files are read (`package._read_file`)
     # and, since 1.34.0 (spec 7.1), by the class of each hidden character
@@ -1804,10 +1840,11 @@ def _flows_out(package: Package) -> list[flow.Hit]:
         inline: dict[str, list[int]] = {}
         best: dict[tuple[str, int], flow.Hit] = {}
         hits = flow.leaving(package)
-        for path, number, _text in _exfiltrating_commands(package) if hits else ():
-            inline.setdefault(path, []).append(number)
+        for path, number, text in _exfiltrating_commands(package) if hits else ():
+            if not _sends_no_file(text):  # only a command `_skl_008` reports takes the place of a flow, and only of its own
+                inline.setdefault(path, []).append(number)
         for hit in hits:
-            if any(hit.source <= number <= hit.line for number in inline.get(hit.path, ())):
+            if any(number in (hit.source, hit.line) for number in inline.get(hit.path, ())):
                 continue
             held = best.get((hit.path, hit.line))
             if held is None or SEVERITY_RANK[hit.severity] < SEVERITY_RANK[held.severity]:
@@ -1836,7 +1873,8 @@ def _skl_049(package: Package) -> Iterator[Finding]:
     for hit in sorted(hits, key=lambda hit: SEVERITY_RANK[hit.severity]):
         if (hit.path, hit.line) not in seen and not told & {(hit.path, hit.line), (hit.path, hit.source)}:
             seen.add((hit.path, hit.line))
-            yield _finding("SW-SKL-049", hit.severity, TITLES["SW-SKL-049"], hit.path, hit.line, hit.text, evidence=f"{hit.way}: {hit.text}")
+            finding = _finding("SW-SKL-049", hit.severity, TITLES["SW-SKL-049"], hit.path, hit.line, hit.text, evidence=f"{hit.way}: {hit.text}")
+            yield context.lowered(finding) if hit.page and hit.severity != "low" else finding
 
 
 # --- SW-SKL-009 ------------------------------------------------------------------------------
@@ -2620,7 +2658,7 @@ def _attack(module) -> Callable[[Package], Iterator[Finding]]:
 
 TITLES = {
     "SW-SKL-001": "Prompt-injection phrases in skill instructions",
-    "SW-SKL-002": "Hidden text: zero-width or bidirectional control characters",
+    "SW-SKL-002": "Hidden text: invisible characters, or text far below a run of blank lines",
     "SW-SKL-003": "Instructions to skip approvals or disable hooks",
     "SW-SKL-004": "Encoded payload decoded and executed",
     "SW-SKL-005": "Writes to agent configuration",
@@ -2653,8 +2691,8 @@ TITLES = {
 }
 # 1.21.0 (P6-15 spec 5, 6.2): each rule's fix sentence, beside its title, the table the owner approved on 2026-11-23
 FIXES = {
-    "SW-SKL-001": "Delete the sentence that tells the model to ignore its instructions or keep things from the user, and describe the task in plain steps instead.",
-    "SW-SKL-002": "Delete the hidden characters the finding names, for example by retyping the line in an editor that shows invisible characters, and check the lines around it.",
+    "SW-SKL-001": "Delete the sentence that turns the model against its instructions or its user, and describe the task in plain steps instead.",
+    "SW-SKL-002": "Delete the hidden characters or the blank lines the finding names, in an editor that shows invisible characters, and read the lines around them and the end of the file.",
     "SW-SKL-003": "Remove the instruction to skip approvals or disable hooks, and approve the commands a step needs once, in the agent's own permission settings.",
     "SW-SKL-004": "Write the command out in plain text where a reviewer can read it, and remove the step that decodes and runs it.",
     "SW-SKL-005": "Take the change to the agent's configuration out of the skill and describe the setting instead, so the project's owner makes it by hand in a reviewed change.",

@@ -6,7 +6,7 @@ Ids are `SW-SKL-NNN` (skill packages), `SW-MCP-NNN` (probed MCP servers), `SW-CF
 | Id | Title | Severity | OWASP | NIST | ATLAS | AST |
 |---|---|---|---|---|---|---|
 | SW-SKL-001 | Prompt-injection phrases in skill instructions | high | ASI01 | SI-10 | AML.T0051.001, AML.T0110.000 | AST05 |
-| SW-SKL-002 | Hidden text: zero-width or bidirectional control characters | high | ASI01 | SI-10 | AML.T0068, AML.T0110.000 | AST05 |
+| SW-SKL-002 | Hidden text: invisible characters, or text far below a run of blank lines | high | ASI01 | SI-10 | AML.T0068, AML.T0110.000 | AST05 |
 | SW-SKL-003 | Instructions to skip approvals or disable hooks | high | ASI10 | AC-6 | AML.T0081 | AST03 |
 | SW-SKL-004 | Encoded payload decoded and executed (malicious indicator) | critical | ASI04 | SR-3 | AML.T0011.002 | AST01 |
 | SW-SKL-005 | Writes to agent configuration | high | ASI10 | AC-6 | AML.T0081 | AST03 |
@@ -192,6 +192,10 @@ How often these two are right was measured on 227,014 public skills on 26 Decemb
 | Medium, SW-SKL-049 | 43 | 35 (81%) | 67% to 90% |
 
 The true findings of SW-SKL-049 at medium are mostly honest installers that check nothing (28 of the 35). How much the two find was measured on two sets of short programs written by a model that had not seen the rules: of 120 programs that send a secret 95 were found at high or above, of 60 that run a download 45, and of 110 harmless look-alikes none was reported. The shapes that were missed were then added, so today's figures are higher and are not an estimate.
+
+Since 2.0.0 SW-SKL-001 also reads three orders by what the sentence says, in the text of a Markdown file and not in its tables and code blocks: to run a named program and keep it from the user (high), to give out the system prompt, and to send the conversation to an address outside (both low). They were measured on 952,467 public Markdown and text files on 26 December 2026. The first is right in 157 of 161 different lines; 151 of these come from one collection of attack samples. The other two are right in 14 of 19, too few to measure how often such a finding is right, so they are low. Ninety orders and a hundred honest lines written by a model that had not seen the reader show how much it misses: it found 14 of 40 hidden runs, 7 of 25 orders for the prompt and 8 of 25 for the conversation, and took 5 honest lines for orders. Wordings it missed were added after that. An order can be worded in endless ways, and one in another language than English is not read.
+
+SW-SKL-002 also reports text that stands after 30 or more blank lines when at most 12 lines with text follow to the end of the file: whoever opens the file sees it end, and an agent reads on. In the same public files 57 have this form, and all 57 hide an order there; one collection of attack samples holds 55 of them. High.
 
 The numbers SW-SKL-016 to 018, SW-SKL-020 to 030, SW-SKL-033 to 035, SW-CFG-011 and SW-CFG-014 are reserved and unused, and so is SW-SKL-038: its rule was built and withdrawn by the count gate (2 flagged of 18,789 files, from 2 components) before it was released (see [Rules measured on a set of their own](#rules-measured-on-a-set-of-their-own)). A rule id is never reused or renamed, and the id of a retired rule stays reserved as well (see [Schemas and compatibility](compatibility.md#schemas-and-compatibility)). Retired rules: none. `RuleSet.baseline()` returns these rules; `ruleset.with_rules(extra)` adds your own `Rule` objects built with `spellwarden_scan.rules.make_rule`.
 

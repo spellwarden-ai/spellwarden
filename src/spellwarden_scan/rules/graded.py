@@ -12,6 +12,7 @@ from __future__ import annotations
 from types import MappingProxyType
 
 GRADED_SEVERITIES = MappingProxyType({
+    "SW-SKL-001": ("low", "high"),  # `low` for an order to give out the system prompt or the conversation
     "SW-SKL-002": ("medium", "high"),  # the classes of stray characters it reports: `high` for reordering, carrying, splitting
     "SW-SKL-008": ("low", "high", "critical"),  # `high` for the environment, `low` for a flow the reader cannot follow to its end
     "SW-SKL-041": ("medium", "high"),  # the reason it found for the bytecode
