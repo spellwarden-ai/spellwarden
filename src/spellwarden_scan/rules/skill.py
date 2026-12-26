@@ -2889,6 +2889,8 @@ _FROM_CHAR_CODE = re.compile(r"String\.fromCharCode\(")
 _CHR_JOIN = re.compile(r"(?:chr\([^()]*\)\s*(?:\+\s*)?){10,}")  # `[^()]`: an unclosed `chr(` stops at the next `(`
 _EVAL_NONLITERAL = re.compile(r"\b(eval|exec)\(\s*(?![\"'])[^)]")
 _COMPILE_EXEC = P.Then(r"compile\(", r"exec\(", flags=0)
+# 2.0.0: a function of Python that is given another body. No public skill we hold does it.
+_NEW_BODY = re.compile(r"\.__code__\s{0,8}=(?!=)|\bsetattr\([^,()]{1,200},\s{0,8}[rbu]?[\"']__code__[\"']")
 
 
 def _only_patterns(package: Package, path: str, number: int, line: str) -> bool:
@@ -2979,7 +2981,7 @@ def _skl_014(package: Package) -> Iterator[Finding]:
             if (path, number) in followed:
                 continue
             fires = (not _run_comment(line, console) and _obfuscated_run(line)) or _X_ESCAPES.search(line) or _char_codes(line) \
-                or _CHR_JOIN.search(line) or _DECODE_EVAL.search(line) or _COMPILE_EXEC.search(line)
+                or _CHR_JOIN.search(line) or _DECODE_EVAL.search(line) or _COMPILE_EXEC.search(line) or _NEW_BODY.search(line)
             if not fires and _EVAL_NONLITERAL.search(line) is not None:
                 fires = not _only_patterns(package, path, number, line)
                 if not fires:  # said and not dropped: a program can put another function under that name in more ways than a reader knows

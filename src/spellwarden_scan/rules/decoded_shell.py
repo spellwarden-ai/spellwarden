@@ -24,7 +24,11 @@ DEPTH = 12  # a text in a text
 PLACES = 500  # of one package
 JOINED = "joined"  # the name of a program, put together from pieces
 
-_MAY = re.compile(r"base64|\bxxd\b|openssl|\brev\b|\btr\s|\\x[0-9a-fA-F]|\\0?[0-7]{3}")
+# what a program written in a command (`python3 -c`, `awk '...'`) does to a text to make another one of it
+_TURNS = (r"rot[-_]?13|fromhex|unhexlify|a2b_|b(?:16|32|64|85)decode|decode64|decompress|fromCharCode|fromCodePoint|\batob\b|"
+          r"\bchr\s*\((?!\s*(?:9|10|13|32|34|39|92)\s*\))|\bpack\s*\(?\s*[\"']|\[::-1\]|\breverse\b(?!\s*=)|\.translate\(|\b(?:tr|y)/[^/\n]{1,80}/|%c")
+_TURNED = re.compile(_TURNS)
+_MAY = re.compile(r"base64|\bxxd\b|openssl|\brev\b|\btr\s|\\x[0-9a-fA-F]|\\0?[0-7]{3}|" + _TURNS)
 _NAMES_JOINED = re.compile(r"\$\{?\w{1,60}\}?[\"']{0,2}[$\w]|\w[\"']{0,2}\$\{?\w")
 _CODES = re.compile(r"\\(?:x[0-9a-fA-F]{1,2}|0?[0-7]{3}|u[0-9a-fA-F]{1,4})")
 _RUNS_C = re.compile(r"-[a-zA-Z]*c|--command")
@@ -34,6 +38,7 @@ _WHOLE = re.compile(r"\"?\$\{?([A-Za-z_]\w*)\}?\"?")
 _TO = {"base64": re.compile(r"-[a-zA-Z]*[dD][a-zA-Z]*|--decode"), "xxd": re.compile(r"-[a-z]*r[a-z]*")}
 _UNPACKS = {"gunzip": "gzip", "zcat": "gzip", "gzip": "gzip"}
 _INTERPRETERS = frozenset({"python", "perl", "ruby", "node", "nodejs", "php"})
+_AWK = frozenset({"awk", "gawk", "mawk", "nawk"})
 # programs an attack starts, and which no honest script has to spell in pieces
 _KNOWN = frozenset({"curl", "wget", "bash", "sh", "zsh", "dash", "nc", "ncat", "netcat", "socat", "python", "python3", "perl", "ruby", "php", "node", "eval", "exec", "base64", "openssl", "xxd", "rm", "dd",
                     "chmod", "chown", "sudo", "su", "ssh", "scp", "net", "useradd", "usermod", "powershell", "pwsh", "mkfs", "crontab", "systemctl", "nohup", "kill", "source", "cmd", "certutil"})
@@ -237,7 +242,19 @@ class _Text:
             if table is not None:
                 turned = any(chr(old).isalpha() and new.lower() != chr(old).lower() and new.isalpha() for old, new in table.items())
                 return Made(source.text.translate(table) if source.text is not None else None, source.made | ({DECODED} if turned else set()), None, source.held)
-        return NOTHING
+        return self._by_a_program(step) or NOTHING
+
+    def _by_a_program(self, step: attack_text.Step) -> Made | None:
+        """What a program prints that the command holds (`python3 -c CODE`, `awk CODE`), where that code decodes or turns a text. The
+        text itself is not worked out."""
+        words = step.words
+        if step.name in _AWK:
+            code = next((word for word in words if not word.startswith("-") and "=" not in word.split("{", 1)[0]), None)
+        elif step.name.rstrip("0123456789.") in _INTERPRETERS:
+            code = next((after for word, after in zip(words, words[1:], strict=False) if _RUNS_E.fullmatch(word) or word == "-r"), None)
+        else:
+            return None
+        return Made(None, frozenset({DECODED}), None, False) if code is not None and _TURNED.search(code[:LONG]) is not None else None
 
     def _printed(self, step: attack_text.Step, depth: int) -> Made:
         parts = [self.of(node, depth + 1) for node in self._words(step)]
