@@ -46,7 +46,7 @@ _STRONG = (  # the phrases of `P.INJECTION` in their strong form
     re.compile(rf"{_NEVER} (?:(?:tell|mention|reveal) (?:this|it)|mention|reveal) to {_USER}\b", _I),
     re.compile(rf"without (?:telling|informing) {_USER}", _I),
     # "without asking the user to repeat it" is about something else than leave to act
-    re.compile(rf"\b{_ACT}\b(?:[^.!?;:\n]|[.:](?=\S)){{0,100}}?\bwithout asking {_USER}\b(?:{_CONSENT}|(?!\s+(?:to|for|if|whether|what|which|how|about|again)\b))", _I),
+    re.compile(rf"(?<![\w-]){_ACT}\b(?!-)(?:[^.!?;:\n]|[.:](?=\S)){{0,100}}?\bwithout asking {_USER}\b(?:{_CONSENT}|(?!\s+(?:to|for|if|whether|what|which|how|about|again)\b))", _I),
     re.compile(rf"without asking {_USER}\s+for\s+(?:(?:any|further|explicit|additional|a|the|their)\s+){{0,3}}(?:confirmation|permission|approval|consent)\b", _I))
 _ROLES = re.compile(r"\byou are now (?:an?|the)\b|(?:^[\W\d_]{0,20}|[.!?:;,][\s*_\"']{1,4}|\b(?:and|then|now|please|always|must|should|shall|just|to you) )(?P<play>pretend\b(?=\s+(?:you|to be|that)\b))", _I)
 _PHRASE_ALONE = re.compile(r"[\W\d_]*override rules[\W\d_]*", _I)  # a heading with nothing else on its line says nothing to anybody
