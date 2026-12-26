@@ -111,6 +111,7 @@ file has no deprecation marker, so "not deprecated" means "present in release 20
 | SW-SKL-047 | AML.T0010.005 Supply Chain Compromise: AI Agent Tool | AST02 |
 | SW-SKL-048 | AML.T0025 Exfiltration via Cyber Means | AST03 |
 | SW-SKL-049 | AML.T0010.005 Supply Chain Compromise: AI Agent Tool | AST02 |
+| SW-SKL-050 | AML.T0105 Escape to Host | AST03 |
 
 ## Review record
 

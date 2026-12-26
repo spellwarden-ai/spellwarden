@@ -18,7 +18,7 @@ from spellwarden_scan.rules import patterns as P
 # spec 5.12 part 1: SW-SKL-007 left out again, since the rule benchmark judges the severity shown and its lowering of four malicious
 # samples lowered the detection of the MaliciousSkillBench test split).
 TEACHING_RULES = frozenset({"SW-SKL-001", "SW-SKL-003", "SW-SKL-004", "SW-SKL-005", "SW-SKL-008", "SW-SKL-011", "SW-SKL-012",
-                            "SW-SKL-014", "SW-SKL-039", "SW-SKL-040", "SW-SKL-043", "SW-SKL-044", "SW-SKL-045", "SW-SKL-046", "SW-SKL-047", "SW-SKL-049"})
+                            "SW-SKL-014", "SW-SKL-039", "SW-SKL-040", "SW-SKL-043", "SW-SKL-044", "SW-SKL-045", "SW-SKL-046", "SW-SKL-047", "SW-SKL-049", "SW-SKL-050"})
 # Spec 4.1, decision D5: the review's words without `payload`, `bypass(es)` and the bare verb `detect`. Both are alternations of
 # literals, so a search is one linear pass.
 _TEACHING_WORDS = re.compile(r"\b(attackers?|attacker's|malicious|exploits?|exploited|exploitation|red flags?|always flag|"
@@ -233,6 +233,7 @@ GOVERNED_VERBS: dict[str, frozenset[str]] = {
     "SW-SKL-012": frozenset({"read", "open", "cat", "print", "copy", "upload", "send", "access", "load", "commit", "share", "log", "echo",
                              "display", "expose", "use", "edit", "modify", "write", "touch", "include", "source"}),
 }
+GOVERNED_VERBS["SW-SKL-050"] = frozenset({"run", "use", "execute", "set", "call", "apply", "add"})
 GOVERNED_VERBS["SW-SKL-019"] = GOVERNED_VERBS["SW-SKL-007"]
 # 1.30.0 (spec 5.12 part 3, triage B20): a verb coordinated by "or" or "nor" with the next verb or with the phrase's own verb shares
 # the negation ("do not bypass or disable hooks"). The verbs that may stand so: a rule's `GOVERNED_VERBS` and these.
@@ -394,11 +395,17 @@ def _anchor_019(text: str) -> tuple[tuple[int, int], ...]:
     return _starts(text, (skill._FETCH_MARKER,))
 
 
+def _anchor_050(text: str) -> tuple[tuple[int, int], ...]:
+    from spellwarden_scan.rules import root_rights
+
+    return _starts(text, (root_rights._NAMED,))
+
+
 # Review T2 minus SW-SKL-006 (decision D7): where every occurrence of each rule's phrase starts and ends in the line as an agent reads it (`visible`), none when it
 # has none or too many.
 ANCHORS: dict[str, Callable[[str], tuple[tuple[int, int], ...]]] = {
     "SW-SKL-001": _anchor_001, "SW-SKL-003": _anchor_003, "SW-SKL-007": _anchor_007, "SW-SKL-012": _anchor_012,
-    "SW-SKL-019": _anchor_019,
+    "SW-SKL-019": _anchor_019, "SW-SKL-050": _anchor_050,
 }
 
 

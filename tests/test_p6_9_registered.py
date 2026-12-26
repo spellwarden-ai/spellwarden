@@ -98,5 +98,5 @@ def test_each_new_rule_has_a_preset_row_that_follows_its_measured_severity():
     assert {row.rule_id for row in presets.ROWS} == {rule.id for rule in BASELINE if not rule.id.startswith("SW-ORG-")}
 
 
-def test_the_analyzer_category_of_agent_configuration_changes_holds_the_two_rules_of_2_0_0():
-    assert CATEGORY_RULES["excessive_permission"] == ("SW-SKL-005", "SW-SKL-036", "SW-SKL-045", "SW-SKL-046")
+def test_the_analyzer_category_of_agent_configuration_changes_holds_the_three_rules_of_2_0_0():
+    assert CATEGORY_RULES["excessive_permission"] == ("SW-SKL-005", "SW-SKL-036", "SW-SKL-045", "SW-SKL-046", "SW-SKL-050")

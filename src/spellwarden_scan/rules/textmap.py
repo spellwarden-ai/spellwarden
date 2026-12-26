@@ -1238,9 +1238,11 @@ def _file_reading(unit: TextFile) -> tuple[str, str, str] | None:
     if name.endswith(NOT_READ_EXTENSIONS):
         return None
     whole = _by_name(name)
-    if whole is not None:
+    # 2.0.0: a script that only bears the name of a Dockerfile runs as its first line says
+    named_only = name in DOCKER_FILES and unit.text.startswith("#!") and re.search(r"(?mi)^\s*FROM\s+\S", unit.text) is None
+    if whole is not None and not named_only:
         return whole
-    if (unit.mode_script or "." not in name.lstrip(".")) and unit.text.startswith("#!"):
+    if (unit.mode_script or named_only or "." not in name.lstrip(".")) and unit.text.startswith("#!"):
         found = shebang_reading(unit.text.split("\n", 1)[0].rstrip("\r"))
         if found is not None:
             return found[0], found[1], ""

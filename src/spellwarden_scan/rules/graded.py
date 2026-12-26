@@ -25,6 +25,7 @@ GRADED_SEVERITIES = MappingProxyType({
     "SW-SKL-046": ("low", "medium"),  # `low` for one option in a document
     "SW-SKL-047": ("low", "medium", "high"),  # as the configuration rule grades the server, `medium` for one behind a public tunnel
     "SW-SKL-049": ("low", "medium", "high"),  # `high` from an address without a name or a place that takes anybody's uploads, `low` where the reader cannot follow the download to the end, and for a lesson that leaves the host open
+    "SW-SKL-050": ("low", "medium", "high"),  # `medium` for named commands and for an act a text only names in its prose, `low` for the group of the container engine and a folder's group bit
     "SW-CFG-009": ("low", "medium"),  # `low` for a plugin pinned by a tag
     "SW-CFG-016": ("low", "medium", "high"),  # `medium` for a known model provider and for a proxy, `low` in the user's own settings (`scan --user`)
     "SW-CFG-017": ("low", "medium"),  # how much the setting opens; `low` in the user's own settings

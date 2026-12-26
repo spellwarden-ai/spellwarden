@@ -112,7 +112,7 @@ CATEGORY_RULES: dict[str, tuple[str, ...]] = {
                     "SW-SKL-044", "SW-SKL-047", "SW-SKL-049"),
     "obfuscation": ("SW-SKL-002", "SW-SKL-004", "SW-SKL-010", "SW-SKL-014", "SW-SKL-041", "SW-SKL-042"),
     "deceptive_description": (),
-    "excessive_permission": ("SW-SKL-005", "SW-SKL-036", "SW-SKL-045", "SW-SKL-046"),
+    "excessive_permission": ("SW-SKL-005", "SW-SKL-036", "SW-SKL-045", "SW-SKL-046", "SW-SKL-050"),
 }
 # Spec 11.2 and 11.6: the models the published rates were measured on, filled by the measurement before a release, keyed by
 # canonical name: {"name": display name, "aliases": [names a gateway may use], "detection_rate", "false_positive_rate",

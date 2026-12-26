@@ -393,6 +393,10 @@
     "SW-SKL-049": {
       "first_released": "2.0.0",
       "title": "Runs code that it downloads"
+    },
+    "SW-SKL-050": {
+      "first_released": "2.0.0",
+      "title": "Makes root or an administrator for good"
     }
   }
 }
