@@ -406,10 +406,12 @@ class Reading:
         unsaid = fv.unsaid(address)
         if named and not away and not unsaid:
             return
-        asked = _asked_for(address)
-        posted = any(map(_RECEIVES.search, address.texts))
-        theirs = any(_SIGNED_IN.search(text) for text in address.texts)  # whose bot or webhook it is stands in the address: a token beside it is what is sent
-        spelled = theirs or any(HOLE not in text and _RECEIVES.search(text) for text in address.texts)  # the program's own webhook, not one its user gives
+        texts = [_ESCAPED.sub(lambda code: chr(int(code[1], 16)), text) for text in address.texts]
+        posted = any(map(_RECEIVES.search, texts))
+        # whose bot or webhook it is stands in the address, or the token that signs in there is told a second time: what is written beside it is what is sent
+        theirs = any(map(_told, texts)) or posted and any(origin in address.origins for origin in body.origins)
+        asked = frozenset() if theirs else _asked_for(address)
+        spelled = theirs or any(HOLE not in text and _RECEIVES.search(text) for text in texts)  # the program's own webhook, not one its user gives
         sent = [(origin, theirs or at < len(body.origins)) for at, origin in enumerate((*body.origins, *address.origins)) if origin.name not in asked]
         # each address it can go to, a proxy on the way too: the one that matters most is reported (`_hit`)
         for host in (*sorted(away, key=lambda host: not drop_hosts.anybody(host)), *([""] if unsaid or not away else [])):
@@ -567,6 +569,16 @@ def _severity(origin: fv.Origin, host: str, drop: bool, where: str) -> str:
 
 # where whoever holds the address reads what is posted: a token of the same service is no sign-in there
 _SIGNED_IN = re.compile(r"/webhooks/\d{5,}/[\w-]{20,}|hooks\.slack\.com/(?:services|workflows|triggers)/\w+/\w+/\w+|/bot\d{5,}:[\w-]{20,}", re.I)
+_ESCAPED = re.compile(r"%([0-9a-fA-F]{2})")
+_NAMED = re.compile(f"{HOLE}([^{END}]+){END}")
+
+
+def _told(address: str) -> bool:
+    """Whether whoever holds an address reads the secret in it: a bot or a webhook is spelled in it, or what signs in stands in its query too."""
+    path, _, query = address.replace("#", "?").partition("?")
+    return _SIGNED_IN.search(address) is not None or _RECEIVES.search(address) is not None and not set(_NAMED.findall(path)).isdisjoint(_NAMED.findall(query))
+
+
 _RECEIVES = re.compile(r"discord(?:app)?\.com/api/(?:v\d+/)?webhooks/|hooks\.slack\.com/|api\.telegram\.org/.*/(?:send|edit|copy|forward)\w*", re.I | re.S)
 _ASKS = re.compile(r"api\.telegram\.org/(?:file/)?bot|discord(?:app)?\.com/api/webhooks/|hooks\.slack\.com/")
 

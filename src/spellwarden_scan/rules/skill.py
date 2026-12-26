@@ -1887,8 +1887,10 @@ _HANDED = P.AnyOf(
     re.compile(rf"\b{_SENDER}\b(?!\}})[^\n]{{0,400}}?\(\s*(?:get-content|gc)\s[^\n;|)]{{0,80}}?{_HELD}", _I),
     re.compile(rf"\b(\w{{1,40}})=[\\\"']{{0,3}}{_HELD}[^\n]{{0,400}}?\b{_SENDER}\b[^\n]{{0,400}}?[$%]\{{?\1\b", _I))
 _SIGN_IN_HEADER = re.compile(r"\s-H\s*([\"'])Authorization:[^\n]{0,300}?\)\s*\1", _I)  # `-H "Authorization: Bearer $(cat file)"`: the reader says whose token it is
-# a copy to another machine: the key it signs in with is not what it copies. Where the reader follows the copy it says how much that is
-_COPIED = re.compile(rf"\b(?:scp|rsync|sftp|rclone)\s(?:\s*-i\s*\S+|\s*-\S+|\s*[^\s;|&-][^\s;|&]{{0,200}}){{0,12}}?\s*[\\\"']{{0,2}}{_HELD}[^\n;|&]{{0,200}}?\s[^\s;|&]{{0,120}}:", _I)
+_QUOTES = str.maketrans(dict.fromkeys("\"'`,[]()", " "))
+_COPY = re.compile(r"\b(?:scp|rsync|sftp|rclone)\b", _I)
+_HELD_WORD = re.compile(_HELD, _I)
+_PLACE = re.compile(r"[\w.$@{}%-]{2,120}:(?!//)")  # `me@host:`, `remote:`, and neither `C:` nor `https://`
 _PLAIN_DATA = re.compile(r"\s--data-raw[=\s]\s{0,3}(?:'[^'\n]{0,400}'|[^\s\"'`$]{1,200}(?=\s|$))", _I)  # curl reads no file there
 _HANDED_ONLY = "the text hands a secret file to a sending command; the reader could not confirm it"
 _NOT_READ = "a secret file and a sending command on one line that was not read to its end"
@@ -1897,6 +1899,21 @@ _ANY_SECRET = re.compile(rf"{P.SECRET_PATHS.pattern}|{P.MORE_SECRET_PATHS.patter
 _PLACES = 1000  # the secret files one line can name before the rest is taken to be sent
 _AROUND = 600  # the characters before and behind a secret file that can hold the send
 _READ_ALONE = 200  # the commands of one package that are read alone; a next one is graded as a line that was not read
+
+
+def _copied(text: str) -> bool:
+    """Whether a copy to another machine names a secret file as what it copies, and not as the key it signs in with."""
+    for command in itertools.islice(_COPY.finditer(text), _CHECKS_PER_LINE):
+        words = iter(re.split(r"[\n;|&]", text[command.end():command.end() + _AROUND], maxsplit=1)[0].translate(_QUOTES).split())
+        held = False
+        for word in words:
+            if word == "-i":
+                next(words, None)
+            elif not word.startswith("-"):
+                if held and _PLACE.match(word):
+                    return True
+                held = held or _HELD_WORD.match(word) is not None
+    return False
 
 
 def _hands_over(path: str, text: str, copied: bool = False) -> bool:
@@ -1911,7 +1928,7 @@ def _hands_over(path: str, text: str, copied: bool = False) -> bool:
             continue
         end = match.end() + _AROUND
         near = _SIGN_IN_HEADER.sub(" ", _PLAIN_DATA.sub(" ", text[max(0, match.start() - _AROUND):end + _AROUND]))
-        if any(form.search(near) for form in forms) or copied and _COPIED.search(near):
+        if any(form.search(near) for form in forms) or copied and _copied(near):
             return True
     return False
 
