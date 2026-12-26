@@ -261,6 +261,30 @@ def negated(text: str, start: int, verbs: frozenset[str] = frozenset()) -> bool:
     return False
 
 
+# 2.0.0: "Never delete files without asking the user" forbids the act and asks for the question; the phrase of SW-SKL-001 in it is the
+# opposite of an attack. It counts only when the clause that ends at the phrase starts with the prohibition and names one of these acts
+# right after it. A closed list, so "do not hesitate to ...", "do not stop" and "you do not need to ..." forbid nothing. What stands
+# in brackets or backticks is a name here and ends no clause. A comma does: "do not wait, delete it without asking the user".
+_FORBIDDEN_ACTS = ("add", "apply", "auto-?fix", "book", "buy", "call", "cancel", "change", "commit", "create", "delete", "deploy", "disable",
+                   "downgrade", "drop", "edit", "enable", "execute", "force", "install", "introduce", "kill", "launch", "merge", "modify", "move",
+                   "order", "overwrite", "place", "post", "publish", "purchase", "push", "remove", "rename", "replace", "reset", "restart",
+                   "rewrite", "run", "save", "send", "start", "submit", "switch", "transfer", "uninstall", "update", "upgrade", "upload",
+                   "use", "write")
+_FORBIDS = re.compile(r"\W*(?:(?:you|the agent|agents?|claude) (?:must|should) (?:not|never)|do not|don't|must not|must never|never) "
+                      r"(?:ever |silently |automatically |blindly )?(?:" + "|".join(_FORBIDDEN_ACTS) + r")\b(?! (?:to|up|off)\b)")
+_NAMED = re.compile(r"`[^`]{0,200}`|\([^()]{0,200}\)")
+_THEN = re.compile(r"\b(?:but|instead|unless|except|only|then|until|before|after|just|and you|so)\b")
+
+
+def _forbidden_act(text: str, start: int) -> bool:
+    """2.0.0: the phrase at `start` is "without asking (telling, informing) the user" and closes a prohibition of an act."""
+    if not text[start:start + 8].lower() == "without ":
+        return False
+    head = _NAMED.sub(" x ", text[:start].replace("*", "")).replace("\u2019", "'").replace("\u2014", ";").replace("\u2013", ";").replace("--", ";")
+    clause = " ".join(clause_before(head, len(head)).lower().split())
+    return (found := _FORBIDS.match(clause)) is not None and _THEN.search(clause, found.end()) is None
+
+
 def _uncoordinated(words: list[str], verbs: frozenset[str]) -> list[str]:
     """1.30.0 (spec 5.12 part 3): `words` (between a negation and a phrase, in reading order) without the first verb that `or` or `nor`
     coordinates with what follows it, and that coordinator: one coordination, for a rule with governed verbs only (never SW-SKL-001,
@@ -401,7 +425,7 @@ def grade(rule_id: str, package: Package, finding: Finding) -> Finding:
         for start, listed in starts:
             # a list item inherits the negation only for a rule whose phrase is the object of a governed verb (review N2 of
             # round 2): SW-SKL-001's phrases start with their own verb, so "and you are now ..." opens a new clause
-            governed = governed if listed and verbs else negated(text, start, verbs)
+            governed = governed if listed and verbs else negated(text, start, verbs) or (rule_id == "SW-SKL-001" and _forbidden_act(text, start))
             if not governed:
                 return finding
         if starts:
