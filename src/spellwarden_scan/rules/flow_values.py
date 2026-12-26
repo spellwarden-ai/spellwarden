@@ -73,8 +73,8 @@ def _matters(text: str) -> bool:
     """A text that names a file of secrets, or an address of another machine."""
     if len(text) > 1000:
         return False
-    if "://" in text and (host := _host(text)) is not None:
-        return attack_text.address(host.split(":")[0]) != attack_text.LOCAL
+    if "://" in text and (named := _hosts_in(text)):
+        return any(attack_text.address(host) != attack_text.LOCAL for host in named)
     return PATH_WORDS.search(text) is not None and origin_of_path(text, 0) is not None
 
 
@@ -84,7 +84,7 @@ def _kept(texts: Iterable[str]) -> tuple[str, ...]:
     if len(found) <= TEXTS:
         return found
     more = [text for text in found[TEXTS:] if _matters(text)]
-    more = sorted(more, key=lambda text: not ("://" in text and drop_hosts.anybody((_host(text) or "").rsplit(":", 1)[0])))[:TEXTS // 2]
+    more = sorted(more, key=lambda text: not ("://" in text and any(map(drop_hosts.anybody, _hosts_in(text)))))[:TEXTS // 2]
     return tuple(dict.fromkeys((*found[:TEXTS - len(more) - 1], *more, HOLE + END)))
 
 
@@ -369,7 +369,7 @@ def named_secrets(texts: Iterable[str]) -> list[str]:
 
 # --- hosts ---------------------------------------------------------------------------------------------------------------
 
-_URL = re.compile(rf"(?:^|[\s\"'=])(?:https?|wss?|ftp|tcp|udp)://(?:[^/\s@{HOLE}]*@)?(\[[^\]]+\]|[^/\s:?#\"'\\]+)", _I)
+_URL = re.compile(r"(?:^|[\s\"'=])(?:https?|wss?|ftp|tcp|udp)://([^/\s?#\"']*)", _I)  # the whole authority: name, password, host, port
 # the services an origin's secrets belong to: sent there, they are used
 _OWN = (
     (re.compile(r"\.aws|\.boto|\.s3cfg|/run/secrets/eks\.amazonaws|^the AWS", _I), ("amazonaws.com", "aws.amazon.com")), (re.compile(r"gcloud", _I), ("googleapis.com", "google.com")),
@@ -381,22 +381,37 @@ _OWN = (
 )
 
 
-def _host(text: str) -> str | None:
-    """The host of the address in a text, as it is written, a hole as `$NAME`."""
+def _hosts_in(text: str) -> list[str]:
     match = _URL.search(text)
-    if match is None:
-        return None
-    return readable(re.sub(rf"{HOLE}[^{END}]*{END}|[^{HOLE}]+", lambda m: m[0] if m[0][0] == HOLE else m[0].lower(), match.group(1))).strip("[]")
+    return hosts_of(match.group(1)) if match is not None else []
 
 
 def hosts(value: Value) -> list[str]:
     """The hosts the texts of an address name; a host that is a hole is `$NAME`."""
-    return list(dict.fromkeys(host for text in value.texts if (host := _host(text)) is not None))
+    return list(dict.fromkeys(host for text in value.texts for host in _hosts_in(text)))
 
 
 def unsaid(value: Value) -> bool:
     """Whether an address can be one the file does not give."""
-    return not value.texts or any(text.strip().startswith(HOLE) and _host(text) is None for text in value.texts)
+    return not value.texts or any(text.strip().startswith(HOLE) and not _hosts_in(text) for text in value.texts)
+
+
+def from_hosts(named: list[str], line: int) -> tuple[Origin, ...]:
+    """Where a download comes from: each host it can come from, this machine only when there is no other."""
+    away = [host for host in named if attack_text.address(host) != attack_text.LOCAL]
+    return tuple(Origin("network", host, line) for host in sorted(away or named or [""], key=lambda host: not drop_hosts.anybody(host))[:8])
+
+
+def hosts_of(authority: str) -> list[str]:
+    """The host of an address's authority: what stands behind the last `@`, without the port. Two when a backslash is in it, since one
+    program reads the host before it and another the one behind the `@` that follows."""
+    before, slash, after = authority.partition("\\")
+    found = []
+    for part in (before, after.rpartition("@")[2] if slash and "@" in after else ""):
+        host = readable(re.sub(rf"{HOLE}[^{END}]*{END}|[^{HOLE}]+", lambda m: m[0] if m[0][0] == HOLE else m[0].lower(), part.rpartition("@")[2]))
+        host = host[1:].split("]", 1)[0] if host.startswith("[") else host.split(":", 1)[0]
+        found += [host] if host else []
+    return found
 
 
 # names under those domains that anybody can rent, or read what is sent to

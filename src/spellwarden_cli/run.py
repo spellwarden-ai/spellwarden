@@ -332,7 +332,7 @@ def scan(options: ScanOptions) -> Report:
     lock = check_lock(options, found, errors, probes=probes if options.settings.probe else None, notices=notices)
     from spellwarden_cli import can_do  # here, like `lockfile`
 
-    summaries, changes = can_do.for_report(options, context, found.skills, refused, deadline=deadline)
+    summaries, changes = can_do.for_report(options, context, found.skills, deadline=deadline)
     skill_lints = skill_lint(found, refused)
     if skill_lints is not None:
         notices.append(lint_notice(skill_lints))

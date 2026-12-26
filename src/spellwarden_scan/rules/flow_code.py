@@ -839,7 +839,7 @@ class Code(Reading):
 
     def answer(self, address: Value, line: int) -> Value:
         named = fv.hosts(address)
-        return Value(address.texts if address.texts and not named else (), (Origin("network", named[0] if named else "", line),), "<response>")
+        return Value(address.texts if address.texts and not named else (), fv.from_hosts(named, line), "<response>")
 
     @staticmethod
     def option_address(args: list[Value], listed: dict[str, Value]) -> Value:

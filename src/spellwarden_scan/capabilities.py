@@ -56,49 +56,9 @@ _PLAIN = frozenset(
     wc which while whoami xargs xxd yes """.split()
 )
 _ASKS = frozenset(
-    {
-        "[",
-        "[[",
-        "test",
-        "echo",
-        "printf",
-        "cd",
-        "pushd",
-        "export",
-        "dirname",
-        "basename",
-        "realpath",
-        "readlink",
-        "which",
-        "command",
-        "type",
-        "local",
-        "declare",
-        "alias",
-        "cp",
-        "mv",
-        "install",
-        "tee",
-        "scp",
-        "rsync",
-        "sftp",
-        "curl",
-        "wget",
-        "find",
-        "grep",
-        "egrep",
-        "fgrep",
-        "rg",
-        "sed",
-        "awk",
-        "gawk",
-        "set",
-        "eval",
-        "for",
-        "hash",
-        "gh",
-        "git",
-    }
+    """
+    [ [[ test echo printf cd pushd export dirname basename realpath readlink which command type local declare alias cp mv
+    install tee scp rsync sftp curl wget find grep egrep fgrep rg sed awk gawk set eval for hash gh git """.split()
 )
 _CHANGES = frozenset({"rm", "rmdir", "mkdir", "touch", "chmod", "chown", "ln", "shred", "truncate", "unlink", "mkfifo", "tee"})
 _NO_PROGRAM = re.compile(
@@ -111,77 +71,23 @@ _PROGRAM = re.compile(r"[A-Za-z0-9_][\w.+-]{0,63}")
 _VARIABLE = re.compile(r"[A-Za-z][A-Za-z0-9_]{1,99}")
 # what every shell sets: no input a skill asks for
 _COMMON = frozenset(
-    {
-        "HOME",
-        "PATH",
-        "PWD",
-        "OLDPWD",
-        "USER",
-        "LOGNAME",
-        "SHELL",
-        "TERM",
-        "LANG",
-        "LC_ALL",
-        "TMPDIR",
-        "TMP",
-        "TEMP",
-        "IFS",
-        "BASH_SOURCE",
-        "RANDOM",
-        "SECONDS",
-        "LINENO",
-        "HOSTNAME",
-        "OSTYPE",
-        "EDITOR",
-        "PS1",
-        "FUNCNAME",
-        "PIPESTATUS",
-        "OPTARG",
-        "OPTIND",
-        "REPLY",
-        "UID",
-        "EUID",
-        "BASH_VERSION",
-        "BASH_VERSINFO",
-        "COLUMNS",
-        "LINES",
-        "PPID",
-        "SHLVL",
-        "DISPLAY",
-        "NODE_ENV",
-        "USERPROFILE",
-        "APPDATA",
-        "LOCALAPPDATA",
-        "USERNAME",
-        "HOMEPATH",
-        "HOMEDRIVE",
-        "SYSTEMROOT",
-        "WINDIR",
-        "PYTHONPATH",
-        "ARGUMENTS",
-        "CLAUDE_PLUGIN_ROOT",
-        "CLAUDE_SKILL_DIR",
-        "SKILL_DIR",
-        "SKILL_ROOT",
-        "CLAUDE_PROJECT_DIR",
-        "CI",
-        "DEBUG",
-        "NO_COLOR",
-        "FORCE_COLOR",
-    }
+    """
+    HOME PATH PWD OLDPWD USER LOGNAME SHELL TERM LANG LC_ALL TMPDIR TMP TEMP IFS BASH_SOURCE RANDOM SECONDS LINENO HOSTNAME
+    OSTYPE EDITOR PS1 FUNCNAME PIPESTATUS OPTARG OPTIND REPLY UID EUID BASH_VERSION BASH_VERSINFO COLUMNS LINES PPID SHLVL
+    DISPLAY NODE_ENV USERPROFILE APPDATA LOCALAPPDATA USERNAME HOMEPATH HOMEDRIVE SYSTEMROOT WINDIR PYTHONPATH ARGUMENTS
+    CLAUDE_PLUGIN_ROOT CLAUDE_SKILL_DIR SKILL_DIR SKILL_ROOT CLAUDE_PROJECT_DIR CI DEBUG NO_COLOR FORCE_COLOR """.split()
 )
 _ROOTS = re.compile(
     r"/(?:etc|var|opt|usr|home|Users|root|Library|Applications|System|proc|sys|run|mnt|media|srv|boot|lib|dev|private|Volumes|workspace|workspaces|app|data)(?=/|$)"
 )
-_NOWHERE = re.compile(
-    r"/dev/(?:null|stdin|stdout|stderr|fd\b|tty|tcp|udp|zero|u?random)|/(?:usr/(?:local/)?)?s?bin/|/(?:private/)?(?:var/)?tmp(?:/|$)|/opt/homebrew/bin/"
-)
-_TEMPORARY = re.compile(
-    r"\$(?:\{)?[\w.]*(?:tmp|temp|getcwd|cwd|scriptDir|script_dir|SCRIPT_DIR|dirname|SKILL_DIR|SKILL_ROOT|CLAUDE_PLUGIN_ROOT|CLAUDE_SKILL_DIR)",
-    re.IGNORECASE,
-)
+_NOWHERE = re.compile(r"/dev/(?:null|stdin|stdout|stderr|fd\b|tty|tcp|udp|zero|u?random)|/(?:private/)?(?:var/)?tmp(?:/|$)")
+_PROGRAMS = re.compile(r"/(?:usr/(?:local/)?)?s?bin/|/opt/homebrew/bin/")  # read there: a program that is started
+_TEMPORARY = re.compile(r"\$\{?[\w.]*(?:tmp|temp|getcwd|cwd)", re.IGNORECASE)
+# the folder of the file that names it, and the folder of the skill
+_FILES_FOLDER = re.compile(r"^\$\{?(?:0(?![0-9])|BASH_SOURCE\b|[\w.]*(?:script_?dir|dirname))\w*\}?(?=/|$)", re.IGNORECASE)
+_SKILLS_FOLDER = re.compile(r"^\$\{?\w*(?:SKILL_DIR|SKILL_ROOT|CLAUDE_PLUGIN_ROOT)\}?(?=/|$)", re.IGNORECASE)
 _HOME = re.compile(r"^(?:\$\{?(?:HOME|USERPROFILE|homedir)\}?|%USERPROFILE%)(?=$|[/\\])", re.IGNORECASE)
-_URLS = re.compile(rf"(?:https?|wss?|ftp|ssh|git)://(?:[^/\s@{fv.HOLE}]*@)?(\[[^\]\s]+\]|[^/\s:?#\"'\\<>)]+)", re.IGNORECASE)
+_URLS = re.compile(r"(?:https?|wss?|ftp|ssh|git)://([^/\s?#\"'<>)]*)", re.IGNORECASE)  # the authority
 _HOST = re.compile(r"(?=.*[a-z0-9])[a-z0-9_*-]+(?:\.[a-z0-9_-]+)*\.?|[0-9a-f:.]+", re.IGNORECASE)
 
 # other languages a skill's programs are written in, which the reader does not follow
@@ -227,25 +133,50 @@ _LANGUAGES = {
 _MANIFESTS = {"package.json": "package-json", "requirements.txt": "requirements", "pyproject.toml": "pyproject"}
 
 
-def _outside(text: str, source: str) -> str | None:
-    """The path `text` names when it lies outside the skill's folder, None when it is inside, no path, or a temporary file."""
+def _normal(path: str) -> tuple[int, str]:
+    """How many folders `path` climbs above where it starts, and the rest of it, without `.`, `..` and doubled slashes."""
+    climbs, parts = 0, []
+    for part in path.split("/"):
+        if part == "..":
+            if parts:
+                parts.pop()
+            else:
+                climbs += 1
+        elif part not in ("", "."):
+            parts.append(part)
+    return climbs, "/".join(parts)
+
+
+def _outside(text: str, source: str, *, certain: bool, written: bool) -> str | None:
+    """The path `text` names when it lies outside the skill's folder, None when it is inside, no path, or a temporary file.
+    `certain`: the call can only mean a file, so every absolute path is one (`/v1/items` in a command's words is not)."""
     path = fv.readable(text).strip().strip("\"'")
-    if not path or len(path) > 200 or re.search(r"[\n{}()|;<>\"'`]|://", path):
+    if not path or re.search(r"[\n{}()|;<>\"'`]|://", path):
         return None
     path = _HOME.sub("~", path)
     if re.match(r"[A-Za-z]:[\\/]|%\w+%[\\/]", path):
-        return path.rstrip("\\/") or path
-    path = re.sub(r"/{2,}", "/", path.split(":", 1)[0])
-    if path.endswith(".tmp"):
-        return None
+        return _short(path.rstrip("\\/") or path)
+    path = path.split(":", 1)[0]
     if path == "~" or path.startswith("~/"):
-        return path.rstrip("/")
+        climbs, rest = _normal(path[2:])
+        return _short("/".join(["~", *[".."] * climbs, *([rest] if rest else [])]))
     if path.startswith("/"):
-        return path.rstrip("/") if _ROOTS.match(path) and not _NOWHERE.match(path) else None
-    if path.startswith("../"):
-        climbs = len(re.match(r"(?:\.\./)+", path)[0]) // 3  # type: ignore[index]
-        return path.rstrip("/") if climbs > source.count("/") else None
-    return None
+        path = "/" + _normal(path)[1]
+        if _NOWHERE.match(path) or not written and _PROGRAMS.match(path) or not certain and not _ROOTS.match(path):
+            return None
+        return _short(path)
+    depth = source.count("/")
+    if _SKILLS_FOLDER.match(path):
+        path, depth = _SKILLS_FOLDER.sub(".", path), 0
+    path = _FILES_FOLDER.sub(".", path)
+    if path.startswith("$"):
+        return None
+    climbs, rest = _normal(path)
+    return _short("../" * climbs + rest) if climbs > depth else None
+
+
+def _short(path: str) -> str:
+    return path if len(path) <= 200 else path[:197] + "..."
 
 
 class Facts:
@@ -253,9 +184,15 @@ class Facts:
     unresolved."""
 
     def __init__(self, files: Iterable[str]) -> None:
-        self.own = {path.rsplit("/", 1)[-1] for path in files}  # a program of the skill itself
+        self.files = frozenset(files)
+        self.names = frozenset(path.rsplit("/", 1)[-1] for path in self.files)
+        self.functions: dict[str, set[str]] = {}  # the shell functions each file defines
+        self.sources: dict[str, dict[str, int]] = {}  # the files of the skill each file sources whatever happens, and where
+        self.certain = True  # whether the command that is noted runs whenever its program does
+        self.started: dict[tuple[str, str], int] = {}  # each program in each file, its first line
         self.path = ""
         self.document = False
+        self.typed: set[tuple[str, str]] = set()  # the programs of `started` that a document tells its reader to start
         self.broken: frozenset[int] = frozenset()  # the lines of a document's block that are not all shell
         self.found: dict[tuple[str, str], tuple[str, int]] = {}
         self.many: dict[str, int] = {}
@@ -290,19 +227,18 @@ class Facts:
     def program(self, name: str, words: Sequence[str], line: int, shown: str) -> None:
         """A command of a shell, or of a process another program starts: its name, and what its words say."""
         readable = [fv.readable(word) for word in words[:200]]
+        if name == "$" and self.document:  # a prompt: the reading without it has the command
+            return
         if not name or fv.HOLE in name:
-            if not (readable[:1] == ["-m"] or _TEMPORARY.search(shown)):
-                self.cannot("program", line, shown)
+            self.cannot("program", line, shown)
             if readable[:1] == ["-m"]:  # `[sys.executable, "-m", "pip", "install", ...]`
                 self.installs(readable[1] if len(readable) > 1 else "", readable[2:], line)
             return
         name = name.removesuffix(".exe")
         if self.document and not self._typed(name, readable, line, shown):
             return
-        if name not in _PLAIN and name not in self.own and _PROGRAM.fullmatch(name):
-            self.add("program", name, line)
-            if self.document:
-                self.direct.setdefault(name, (self.path, line))
+        if name not in _PLAIN and _PROGRAM.fullmatch(name) and not self._of_skill(name, shown):
+            self.start(name, line)
         if name in ("python", "python3", "py") and readable[:1] == ["-m"] and len(readable) > 1:
             self.installs(readable[1], readable[2:], line)
         else:
@@ -311,7 +247,8 @@ class Facts:
             return
         for word in words[:200]:
             for match in _URLS.finditer(word):
-                self.host(fv.readable(match.group(1)), line, shown)
+                for name_of_host in fv.hosts_of(match.group(1)):
+                    self.host(name_of_host, line, shown)
         if name == "git" and (
             remote := next((match for word in readable if (match := re.fullmatch(r"[\w.-]+@([\w.-]+):[\w./~-]+", word))), None)
         ):
@@ -320,10 +257,79 @@ class Facts:
             self.variable(readable[0], line)
         if name in ("source", "."):
             self.file("reads", words[:1], line, shown)
+            if self.certain and not self.document and words:
+                self._sourced(words[0], line)
         elif name in _CHANGES:
             self.file("writes", [word for word in words if not word.startswith("-")], line, "")
         elif name not in _ASKS:
             self.file("reads", [word.partition("=")[2] if word.startswith("-") else word for word in words], line, "")
+
+    def start(self, name: str, line: int) -> None:
+        key = (name, self.path)
+        if key in self.started or len(self.started) < 20 * MAX_ITEMS:
+            self.started[key] = min(line, self.started.get(key, line))
+            if self.document:
+                self.typed.add(key)
+        else:
+            self.many["program"] = self.many.get("program", 0) + 1
+
+    def _of_skill(self, name: str, shown: str) -> bool:
+        """Whether the command is a file of the skill: a script by its name, any other file only by the path that leads to it."""
+        if name not in self.names:
+            return False
+        if re.search(r"\.(?:sh|bash|zsh|py|js|mjs|cjs|ts|rb|pl)$", name):
+            return re.search(rf"(?:^|[\s\"'=(;|&])[~/][\w./~-]*(?<=/){re.escape(name)}(?![\w./-])", shown) is None
+        for match in re.finditer(rf"([\w./-]*/){re.escape(name)}(?![\w./-])", shown):
+            climbs, rest = _normal(match[1] + name)
+            if not match[1].startswith("/") and shown[max(0, match.start() - 1) : match.start()] not in ("}", "~", "$"):
+                if any(path == rest or path.endswith("/" + rest) for path in self.files):
+                    return True
+        return False
+
+    def defines(self, names: Iterable[str]) -> None:
+        """The functions a shell file defines whatever happens. A block of a document is a shell of its own."""
+        if not self.document:
+            self.functions.setdefault(self.path, set()).update(names)
+
+    def _sourced(self, word: str, line: int) -> None:
+        """A file of the skill that this one runs in its own shell."""
+        path, folder = fv.readable(word).strip("\"'"), self.path.rpartition("/")[0]
+        if _SKILLS_FOLDER.match(path):
+            places = [_SKILLS_FOLDER.sub(".", path)]
+        elif _FILES_FOLDER.match(path):
+            places = [folder + "/" + _FILES_FOLDER.sub(".", path)]
+        else:
+            places = [folder + "/" + path, path] if not path.startswith(("/", "~", "$")) else []
+        found = {rest for climbs, rest in map(_normal, places) if not climbs and rest in self.files}
+        if len(found) == 1:
+            held = self.sources.setdefault(self.path, {})
+            held[found.pop()] = line
+
+    def programs(self) -> None:
+        """The programs found, without the functions of the files that a file sourced before."""
+        known: dict[str, set[str]] = {}
+        for (name, path), line in sorted(self.started.items(), key=lambda entry: (_order((entry[0][1], entry[1])), entry[0][0])):
+            for other, since in self.sources.get(path, {}).items():
+                if other not in known:
+                    known[other] = self._functions_of(other)
+                if since < line and name in known[other]:
+                    break
+            else:
+                self.add("program", name, line, path)
+                if (name, path) in self.typed:
+                    self.direct.setdefault(name, (path, line))
+
+    def _functions_of(self, path: str) -> set[str]:
+        """The shell functions a file leaves to the one that sources it: its own and those of the files it sources."""
+        found: set[str] = set()
+        seen, waiting = {path}, [path]
+        while waiting:
+            here = waiting.pop()
+            found |= self.functions.get(here, set())
+            more = [other for other in self.sources.get(here, ()) if other not in seen]
+            seen.update(more)
+            waiting += more
+        return found
 
     def _typed(self, name: str, words: Sequence[str], line: int, shown: str) -> bool:
         """Whether a block of a document shows a command here: such blocks also hold output, tables, requests and slash
@@ -360,11 +366,18 @@ class Facts:
         texts = list(texts)
         unknown = not texts
         for text in texts:
-            path = _outside(text, self.path)
+            # `<workspace>/x` in a document: a blank its reader fills in
+            blank = self.document and re.search(rf"<[^<>\n]{{1,80}}>[\"']?{re.escape(text)}", shown) is not None
+            path = _outside(text, self.path, certain=bool(shown) and not blank, written=kind == "writes")
             if path is not None:
                 self.add(kind, path, line)
             elif text.startswith(fv.HOLE):
-                unknown = unknown or _TEMPORARY.search(fv.readable(text)) is None
+                named = fv.readable(text)
+                if _SKILLS_FOLDER.match(named) or _FILES_FOLDER.match(named):
+                    continue
+                unknown = unknown or _TEMPORARY.match(named) is None or _normal(named.partition("/")[2])[0] > 0
+            elif re.search(r"[\n{}()|;<>\"'`]", text) and re.match(r"\s*(?:/|~|\.\./)", text):  # a path this cannot name
+                unknown = True
         if unknown and shown:
             self.cannot(kind, line, shown)
 
@@ -551,6 +564,7 @@ def _of_package(package: Package) -> SkillCapabilities:
     for (path, name), line in facts.variables.items():
         if (path, name) not in facts.assigned:
             facts.add("variable", name, line, path)
+    facts.programs()
     notes = _tools(package, facts)
     return _summary(package, facts, notes)
 
@@ -583,7 +597,7 @@ def _summary(package: Package, facts: Facts, notes: list[str]) -> SkillCapabilit
         names = sorted(
             (name, place)
             for (held, name), place in facts.found.items()
-            if held == kind and not (kind == "program" and name in facts.own)
+            if held == kind
         )
         left_out += max(0, len(names) - MAX_ITEMS)
         items += [SkillCapability(kind, name, shown(path), line) for name, (path, line) in names[:MAX_ITEMS]]
@@ -618,6 +632,7 @@ def _manifests(package: Package, facts: Facts) -> None:
 def _servers(package: Package, facts: Facts) -> None:
     from spellwarden_scan.rules import skill_servers
 
+    facts.document = False  # a declaration, not a block that shows commands
     for document, line in skill_servers.documents(package):
         facts.path = document.path
         for server in document.servers:
@@ -664,7 +679,7 @@ def _tools(package: Package, facts: Facts) -> list[str]:
         return []
     granted = [match[1].strip() for tool in tools if (match := re.fullmatch(r"Bash\((.*)\)", tool))]
     covered = {re.split(r"[\s:*]", grant, maxsplit=1)[0].rsplit("/", 1)[-1] for grant in granted}
-    outside = sorted(name for name in facts.direct if name not in covered and name not in facts.own)
+    outside = sorted(name for name in facts.direct if name not in covered)
     if not outside:
         return []
     listed = ", ".join(outside[:10]) + (f" and {len(outside) - 10} more" if len(outside) > 10 else "")

@@ -10,7 +10,7 @@ from __future__ import annotations
 from collections.abc import Callable, Iterable, Mapping
 from typing import Any
 
-from spellwarden_scan import SkillCapabilities, capabilities, skill_capabilities
+from spellwarden_scan import SkillCapabilities, SkillUnread, capabilities, skill_capabilities
 from spellwarden_scan.deadline import Deadline, TimeLimit
 from spellwarden_scan.frontmatter import FrontmatterLimit
 from spellwarden_scan.package import TextLimit
@@ -21,9 +21,9 @@ from spellwarden_cli import lockread
 BLOCK = "capabilities"
 
 
-def of_skill(skill: Any, *, deadline: Deadline | None = None) -> SkillCapabilities | None:
-    """The summary of one discovered skill, its paths as the repository writes them; None when the engine did not read the skill,
-    which the scan reports as an error."""
+def of_skill(skill: Any, *, deadline: Deadline | None = None) -> SkillCapabilities:
+    """The summary of one discovered skill, its paths as the repository writes them. A skill the engine did not read is an
+    entry of `unread`, never an empty summary."""
     try:
         found = skill_capabilities(
             skill.engine_files(),  # without the unlisted caches, as the hash in the lock
@@ -31,8 +31,9 @@ def of_skill(skill: Any, *, deadline: Deadline | None = None) -> SkillCapabiliti
             executable_paths=skill.engine_executable(),
             deadline=deadline,
         )
-    except (FrontmatterLimit, TextLimit, TimeLimit, ParserUnavailable):
-        return None
+    except (FrontmatterLimit, TextLimit, TimeLimit, ParserUnavailable) as exc:
+        why = "the time limit was reached" if isinstance(exc, TimeLimit) else "the scan did not read this skill"
+        return SkillCapabilities(unread=(SkillUnread(skill.path, why),))
     return SkillCapabilities.from_dict(
         {
             **found.to_dict(),
@@ -46,10 +47,7 @@ def of_skill(skill: Any, *, deadline: Deadline | None = None) -> SkillCapabiliti
 
 def lock_block(skills: Iterable[Any]) -> dict:
     """What `spellwarden lock` writes. A skill the engine did not read is kept with its own path as unread."""
-    kept = {}
-    for skill in skills:
-        found = of_skill(skill)
-        kept[skill.path] = capabilities.names(found) if found is not None else {"unread": [skill.path]}
+    kept = {skill.path: capabilities.names(of_skill(skill)) for skill in skills}
     return {"reader": capabilities.READER, "skills": dict(sorted(kept.items()))}
 
 
@@ -87,7 +85,7 @@ def reader_of(options: Any, context: Any) -> tuple[Callable[[str, int], bytes] |
 
 
 def for_report(
-    options: Any, context: Any, skills: Iterable[Any], refused: Mapping[str, str], *, deadline: Deadline | None = None
+    options: Any, context: Any, skills: Iterable[Any], *, deadline: Deadline | None = None
 ) -> tuple[tuple[dict, ...] | None, tuple[dict, ...]]:
     """`(the summaries, the changes)`. Summaries only when the setting asks for them; changes when the lock to compare with holds
     a `capabilities` block. A skill whose content is the locked one is not read again for a comparison."""
@@ -100,15 +98,11 @@ def for_report(
     summaries: list[dict] = []
     changes: list[dict] = []
     for skill in skills:
-        if skill.path in refused:
-            continue
         before = stored[0].get(skill.path) if stored is not None else None
         same = stored is not None and stored[1].get(skill.path) == lockfile.skill_hash(skill)
         if not options.settings.capabilities and (stored is None or same):
             continue
         found = of_skill(skill, deadline=deadline)
-        if found is None:
-            continue
         if options.settings.capabilities:
             summaries.append({"skill": skill.path, **found.to_dict()})
         if stored is not None and where is not None and not same:

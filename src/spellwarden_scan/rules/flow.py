@@ -297,7 +297,10 @@ class Shell(Reading):
         self.scope = Scope()
         self.holes = NOTHING  # what the holes of a command another program built carry
         self.functions: dict[str, Any] = {}
+        self.sure: set[str] = set()  # those of `functions` that are defined whatever happens
+        self.inner = 0  # inside a subshell, or behind `&&` and `||`: what is defined there may not be
         self.running: list[str] = []
+        self.passed: list[list[Value]] = []  # the arguments of each function that runs
         self.given = NOTHING  # the standard input of the loop or the function that is read
 
     # --- words -----------------------------------------------------------------------------------------------------------
@@ -376,7 +379,11 @@ class Shell(Reading):
         inner = [child for child in node.children if child.is_named]
         if inner and all(child.type == "file_redirect" for child in inner):  # `$(< file)`
             return fv.join(self.read(self.word(child.child_by_field_name("destination")), self.line(node)) for child in inner if child.child_by_field_name("destination") is not None)
-        return fv.join(self.block(child) for child in inner)
+        self.inner += 1
+        try:
+            return fv.join([self.block(child) for child in inner])
+        finally:
+            self.inner -= 1
 
     # --- statements ------------------------------------------------------------------------------------------------------
 
@@ -402,17 +409,30 @@ class Shell(Reading):
             return NOTHING
         if kind == "pipeline":
             printed: Value = self.given
-            for child in textread.kids(node):
-                printed = self.block(child, printed)
+            self.inner += 1
+            try:
+                for child in textread.kids(node):
+                    printed = self.block(child, printed)
+            finally:
+                self.inner -= 1
             return printed
         if kind == "redirected_statement":
             return self._redirected(node)
         if kind == "function_definition":
             name = node.child_by_field_name("name")
-            self.functions[textread.text(name) if name is not None else ""] = node.child_by_field_name("body")
+            called = textread.text(name) if name is not None else ""
+            self.functions[called] = node.child_by_field_name("body")
+            (self.sure.add if self.certain() else self.sure.discard)(called)
             return NOTHING
         if kind == "declaration_command":
             return self._declaration(node)
+        if kind == "unset_command":
+            words = [textread.text(child) for child in node.children[1:]]
+            for word in words:
+                self.sure.discard(word)
+                if self.certain() and "-v" not in words:
+                    self.functions.pop(word, None)
+            return NOTHING
         if kind in ("comment", "heredoc_body", "heredoc_start", "word", "ERROR") and kind != "ERROR":
             return NOTHING
         if kind == "for_statement":
@@ -433,7 +453,20 @@ class Shell(Reading):
                 return fv.join([self.block(child) for child in textread.kids(node) if not (kind.startswith("case") and child.type in ("word", "string", "raw_string", "simple_expansion", "expansion", "extglob_pattern", "concatenation"))])
             finally:
                 self.scope.weak -= 1
-        return fv.join([self.block(child) for child in textread.kids(node)])
+        children = textread.kids(node)
+        printed_all = []
+        for index, child in enumerate(children):
+            maybe = kind == "subshell" or kind == "list" and index > 0
+            self.inner += maybe
+            try:
+                printed_all.append(self.block(child))
+            finally:
+                self.inner -= maybe
+        return fv.join(printed_all)
+
+    def certain(self) -> bool:
+        """Whether what is read here runs in this shell whenever the program does."""
+        return not (self.inner or self.scope.weak or self.running)
 
     def _repeated(self, body: Any) -> Value:
         if body is None:
@@ -546,16 +579,26 @@ class Shell(Reading):
             name = command.name or ""
         if command.wrapper and not command.args and name == "env":
             return Value(origins=(fv.Origin("environment", "all of it", self.line(node)),))
-        return self.command(name, [self.word(arg) for arg in command.args], given, self.line(node))
+        # `command curl` and `/usr/bin/curl` are the program, whatever function has its name
+        real = command.wrapper not in (None, "", "time") or command.head is not None and "/" in textread.text(command.head)
+        args: list[Value] = []
+        for arg in command.args:
+            if self.passed and textread.text(arg).strip('"') in ("$@", "${@}") and len(args) < 100:  # each argument of the function, a word each
+                args += self.passed[-1][:100]
+            else:
+                args.append(self.word(arg))
+        return self.command(name, args, given, self.line(node), real=real)
 
-    def command(self, name: str, args: list[Value], given: Value, line: int) -> Value:
+    def command(self, name: str, args: list[Value], given: Value, line: int, *, real: bool = False) -> Value:
         """What a program does with its arguments and its standard input, and what it prints."""
         words = [_words(arg) for arg in args]
         plain = [arg for arg, word in zip(args, words, strict=True) if not word.startswith("-")]
-        if name in self.functions and name not in self.running and len(self.running) < 12 and self.state.calls < CALLS:
-            return self._called(name, args, given)
-        if self.state.facts is not None and name not in self.functions:
+        own = name in self.functions and not real
+        if self.state.facts is not None and not (own and name in self.sure):
+            self.state.facts.certain = self.certain()
             self.state.facts.program(name, words, line, self.shown(line))
+        if own and name not in self.running and len(self.running) < 12 and self.state.calls < CALLS:
+            return self._called(name, args, given)
         if name in ("curl", "wget"):
             return self._fetch(name, args, words, given, line)
         if name in ("echo", "printf", "print"):
@@ -565,6 +608,8 @@ class Shell(Reading):
             return Value(origins=(fv.Origin("environment", "all of it", line),))
         if name == "printenv":
             return NOTHING
+        if name == "dirname" and plain and re.fullmatch(rf"{HOLE}(?:0|BASH_SOURCE){fv.END}", _words(plain[0])):
+            return Value((fv.hole("SCRIPT_DIR"),))
         if name in ("read", "mapfile", "readarray"):
             for word in words:
                 if re.fullmatch(r"[A-Za-z_]\w*", word):
@@ -642,6 +687,7 @@ class Shell(Reading):
     def _called(self, name: str, args: list[Value], given: Value) -> Value:
         self.state.calls += 1
         self.running.append(name)
+        self.passed.append(args)
         held, self.scope = self.scope, Scope(self.scope)
         for index, arg in enumerate(args[:9], 1):
             self.scope.values[str(index)] = arg
@@ -655,6 +701,7 @@ class Shell(Reading):
         finally:
             self.scope = held
             self.running.pop()
+            self.passed.pop()
 
     def _out(self, args: list[Value], words: list[str], content: Value, line: int, *options: str) -> bool:
         """Writes `content` to the file an option such as `-o` names."""
@@ -733,7 +780,7 @@ class Shell(Reading):
             address = replace(address, texts=tuple("http://" + text.lstrip() for text in address.texts))
         self.send(line, fv.join((address, *through)), fv.join(body), fv.join(header))
         named = fv.hosts(address)
-        fetched = Value(origins=(fv.Origin("network", named[0] if named else "", line),))
+        fetched = Value(origins=fv.from_hosts(named, line))
         if output is not None and "-" not in output.texts:
             self.write(output, fetched, line)
             return NOTHING
@@ -976,7 +1023,7 @@ def _follow(state: State, source: textmap.Source, root: Any, flow_code: Any) -> 
         reading.block(root)
         _uncalled(reading)
         if state.facts is not None:
-            state.facts.own.update(reading.functions)  # a function of one file is called from another
+            state.facts.defines(reading.sure)  # a function of one file is called from another
     else:
         (flow_code.Python if source.lang == "python" else flow_code.JavaScript)(state, source.lines(), source.first_line).program(root)
 

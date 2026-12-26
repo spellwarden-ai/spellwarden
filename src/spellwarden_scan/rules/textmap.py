@@ -1354,8 +1354,8 @@ def _make(path: str, reading: tuple[str, str, str], text: str, first_line: int, 
         text = _procfile(text)
     elif via == "session":
         text = _session(text)
-    elif lang == "bash" and not via and "$ " in text:  # 2.0.0: a block marked `bash` that shows the prompt too; no shell runs `$ x`
-        text = _DOLLAR.sub(r"\1  ", text)
+    elif lang == "bash" and not via and "$ " in text and (typed := _DOLLAR.sub(r"\1  ", text)) != text:
+        extra.append(typed)  # 2.0.0: a block marked `bash` that shows the prompt too, read a second time without it
     elif via == "dockerfile":
         raw = text
         bodies: set[int] = set()

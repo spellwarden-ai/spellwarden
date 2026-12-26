@@ -18,6 +18,7 @@ echo x >> ~/.bashrc
 terraform apply
 cat /etc/hosts
 find . -exec shellcheck {} \\;
+. "$(dirname "$0")/lib.sh"
 helper
 """
 PYTHON = """import os, subprocess, requests, sys
@@ -55,7 +56,7 @@ def block(text: str, more: str = "") -> dict:
 
 def test_every_kind_is_read_in_the_three_languages():
     found = summary({"SKILL.md": HEAD, "scripts/a.sh": SHELL, "scripts/lib.sh": "helper() { nmap 192.0.2.1; }\n", "scripts/b.py": PYTHON, "scripts/c.js": SCRIPT, "tool.go": "package main"})
-    assert of(found, "program") == ["curl", "ffmpeg", "gh", "kubectl", "nmap", "python3", "shellcheck", "terraform"]  # `helper` is a function of another file
+    assert of(found, "program") == ["curl", "ffmpeg", "gh", "kubectl", "nmap", "python3", "shellcheck", "terraform"]  # `helper` is a function of the file it sources
     assert of(found, "host") == ["hooks.example.com", "js.example.com", "llm.example.org"]
     assert of(found, "reads") == ["../../../other/x", "/etc/hosts"]
     assert of(found, "writes") == ["~/.acme/state.json", "~/.bashrc", "~/.cache/acme", "~/.x/y"]
@@ -190,3 +191,76 @@ def test_the_summary_is_quick(text):
     start = time.perf_counter()
     summary({"SKILL.md": HEAD, "a.sh": text})
     assert time.perf_counter() - start < 6
+
+
+@pytest.mark.parametrize(("files", "programs"), [
+    ({"scripts/a.sh": "nmap 192.0.2.1\n", "scripts/b.sh": "nmap() { :; }\n"}, ["nmap"]),  # a function no file here sources
+    ({"scripts/a.sh": ". ./b.sh\nnmap 192.0.2.1\n", "scripts/b.sh": "nmap() { :; }\n"}, []),
+    ({"scripts/a.sh": "curl() { command curl -s \"$@\"; }\ncurl x\n"}, ["curl"]),  # a function that starts the program of its name
+    ({"scripts/a.sh": "curl() { :; }\nunset -f curl\ncurl x\n"}, ["curl"]),
+    ({"scripts/a.sh": "curl() { command -p curl -s; }\ncurl x\n"}, ["curl"]), ({"scripts/a.sh": "curl() { env A=1 /usr/bin/curl -s; }\ncurl x\n"}, ["curl"]),
+    ({"scripts/a.sh": "nmap x\nnmap() { :; }\n"}, ["nmap"]), ({"scripts/a.sh": "if false; then\n nmap() { :; }\nfi\nnmap x\n"}, ["nmap"]),
+    ({"scripts/a.sh": "( nmap() { :; } )\nnmap x\n"}, ["nmap"]), ({"scripts/a.sh": "false && nmap() { :; }\nnmap x\n"}, ["nmap"]),
+    ({"scripts/a.sh": "main() {\n helper\n}\nhelper() { :; }\nmain\n"}, []),
+    ({"scripts/a.sh": ". ./b.sh\nnmap x\n", "scripts/b.sh": "true\n", "other/b.sh": "nmap() { :; }\n"}, ["nmap"]),
+    ({"scripts/a.sh": "nmap x\n. ./b.sh\n", "scripts/b.sh": "nmap() { :; }\n"}, ["nmap"]),
+    ({"scripts/a.sh": "if false; then . ./b.sh; fi\nnmap x\n", "scripts/b.sh": "nmap() { :; }\n"}, ["nmap"]),
+    ({"scripts/a.sh": "/opt/tools/run.sh x\n", "scripts/run.sh": "true\n"}, ["run.sh"]),
+    ({"scripts/a.sh": "nmap 192.0.2.1\n", "docs/nmap": "notes"}, ["nmap"]),  # a file of the skill that has a program's name
+    ({"scripts/a.sh": "/usr/bin/nmap 192.0.2.1\n", "bin/nmap": "x"}, ["nmap"]),
+    ({"scripts/a.sh": "./bin/acme run\n", "bin/acme": "x"}, []),
+    ({"scripts/a.sh": "./helper.sh\n", "scripts/helper.sh": "true\n"}, []),
+])
+def test_what_the_skill_holds_hides_no_program(files, programs):
+    assert of(summary({"SKILL.md": HEAD, **files}), "program") == programs
+
+
+@pytest.mark.parametrize(("address", "host"), [
+    ("https://user:pw@files.example.com:8443/x", "files.example.com"), ("https://good.example.com@bad.example.net/x", "bad.example.net"),
+    ("https://$TOKEN@bad.example.net/x", "bad.example.net"), ("https://good.example.com:$P@bad.example.net/x", "bad.example.net"),
+    ("https://a@b@bad.example.net/x", "bad.example.net"), ("http://[2001:db8::1]:80/x", "2001:db8::1"), ("https://bad.example.net?x=@good.example.com", "bad.example.net"),
+])
+def test_the_host_of_an_address_with_a_name_in_it(address, host):
+    assert host in of(summary({"SKILL.md": HEAD, "scripts/a.sh": f'curl "{address}"\n'}), "host")
+    assert "good.example.com" not in of(summary({"SKILL.md": HEAD, "scripts/a.sh": f'curl "{address}"\n'}), "host")
+
+
+@pytest.mark.parametrize(("path", "name"), [
+    ("/tmp/../etc/passwd", "/etc/passwd"), ("/dev/null/../../etc/passwd", "/etc/passwd"), ("./../../../secrets", "../../../secrets"), ("a/../../../../x", "../../../x"),
+    ("~/./.ssh//config", "~/.ssh/config"), ("/secrets/token", "/secrets/token"), ("/" + "a" * 300, "/" + "a" * 196 + "..."), ("/tmp/x", None), ("data/../x.json", None),
+])
+def test_a_path_is_read_as_the_system_reads_it(path, name):
+    assert of(summary({"SKILL.md": HEAD, "scripts/b.py": f"open({path!r}).read()\n"}), "reads") == ([name] if name else [])
+
+
+def test_a_program_in_a_temporary_folder_is_said():
+    found = summary({"SKILL.md": HEAD, "scripts/a.sh": '"$TMP_TOOL" --run\n'})
+    assert [(entry.kind, entry.line) for entry in found.unresolved] == [("program", 1)]
+
+
+def test_a_path_from_the_scripts_own_folder_that_leaves_the_skill_is_said():
+    found = summary({"SKILL.md": HEAD, "scripts/a.sh": '. "$SCRIPT_DIR/../lib/x"\n. "$SCRIPT_DIR/../../../x"\n'})
+    assert [(item.kind, item.name, item.line) for item in found.items if item.kind != "variable"] == [("reads", "../../../x", 2)] and not found.unresolved
+    found = summary({"SKILL.md": HEAD, "scripts/a.sh": '. "$TMPDIR/x"\n. "$TMPDIR/../x"\n'})
+    assert [(entry.kind, entry.line) for entry in found.unresolved] == [("reads", 2)]
+
+
+def test_a_blank_the_reader_fills_in_is_no_path_of_the_system():
+    assert not of(summary(block("cp a.json <workspace>/iteration-N/a.json")), "writes")
+    assert of(summary(block("cat <x>/etc/cron.d/y")), "writes") == ["/etc/cron.d/y"]  # what a shell writes, whatever it looks like
+    assert of(summary(block("echo x > /iteration-N")), "writes") == ["/iteration-N"]
+
+
+def test_a_backslash_in_an_address_names_both_hosts():
+    found = summary({"SKILL.md": HEAD, "scripts/b.py": "import requests\nrequests.get('https://good.example.com\\\\@bad.example.net/x')\n"})
+    assert of(found, "host") == ["bad.example.net", "good.example.com"]
+
+
+def test_the_reading_with_a_prompt_does_not_replace_the_block():
+    found = summary(block("$ kubectl get pods\ncat <<EOF\n$ x\nEOF\nterraform apply"))
+    assert {"kubectl", "terraform"} <= set(of(found, "program"))
+
+
+def test_the_program_of_a_server_is_listed_whatever_it_is_called():
+    text = HEAD + '```json\n{"mcpServers": {"x": {"command": "/opt/Tool", "args": ["serve"]}}}\n```\n\n```bash\nls\n```\n'
+    assert of(summary({"SKILL.md": text}), "program") == ["Tool"]
