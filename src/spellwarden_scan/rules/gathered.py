@@ -165,7 +165,7 @@ def _without_children(text: str) -> str:
 
 
 def profile(package: Package) -> Iterator[Hit]:
-    """One program that reads the name of the machine or of the user, and with it two more things about them and the place it runs in, or
+    """One program that reads the name of the machine or of the user, and with it one more thing about them or the place it runs in, or
     the whole environment, or that lists the names of all variables, and posts to an outside host."""
     for code in codes(package):
         who = [name for name, pattern in _WHO.items() if pattern.search(code.text) is not None] if code.lang != "bash" else []
@@ -173,7 +173,7 @@ def profile(package: Package) -> Iterator[Hit]:
             continue
         text = _without_children(code.text)
         got = [name for name, pattern in _WHERE.items() if pattern.search(text) is not None]
-        if who and (len(who) + len(got) > 2 and got or "the whole environment" in got) or "the names in the environment" in got:
+        if who and got or "the names in the environment" in got:
             yield code.hit(send[0], "profile", "medium", f"the program reads {', '.join((*who, *got)[:4])}, and sends to {send[1]}")
 
 

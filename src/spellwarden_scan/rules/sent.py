@@ -194,6 +194,8 @@ def _said(texts: list[str], names: Mapping[str, Facts], budget: Budget) -> tuple
             more = budget.facts(inner)
             much |= more[0]
             little |= more[1]
+        if not budget.left and not budget.others and _OPENED.search(text, place) is not None:
+            budget.past = True
         for used in _USED.finditer(text) if names else ():
             more = names.get(used[1], (frozenset(), frozenset()))
             much |= more[0]
@@ -410,7 +412,7 @@ def _piped_from(line: str, start: int) -> int:
     before = line[max(0, start - 400):start]
     if not before.rstrip().endswith("|"):
         return start
-    opened = max(before.rfind(mark) for mark in ("`", "\"", "'", ": "))
+    opened = max([before.rfind(": "), *(before.rfind(mark) for mark in "`\"'" if before.count(mark) % 2)])  # one that is closed again opens nothing
     begin = start - len(before) + opened + 1
     told = _TELLING.search(line, begin, start)
     return told.start() if told is not None else begin
@@ -443,6 +445,9 @@ def _spoken(package: Package) -> Iterator[tuple[str, int, str | None, bool]]:
                 quote = line[start - 1] if start else ""
                 if quote in _CLOSES and (end := _CLOSES[quote].search(text)) is not None:
                     text = text[:end.start()]
+                if start + len(text) <= found.start():  # the quotation ended before the command
+                    text = line[found.start():found.start() + _REACH]
+                    start = found.start()
                 reached = start + len(text)
                 if _MATTERS.search(text) is None:
                     continue

@@ -326,6 +326,9 @@ def _mask_auth_headers(text: str) -> str:
     return "".join(out)
 
 
+_SUDO_COMMAND = re.compile(r"(?:ALL|!?/[\w.*/-]{1,200}),?")
+
+
 def _mask_value(match: re.Match) -> str:
     """Any value assigned to a secret-like name, quoted or not and of any length, becomes `***` (a short or
     letters-only password is still a password); a placeholder such as `$TOKEN` or `<your-key>` stays readable."""
@@ -337,6 +340,9 @@ def _mask_value(match: re.Match) -> str:
         return match.group(0)
     if match.group(1).lower() == "credentials" and closed and len(quote) == 1 and inner in _FETCH_MODES:
         return match.group(0)  # 1.30.0 (spec 5.5): a fetch credentials mode (`credentials: 'include'`) is no secret
+    before = match.string[max(0, match.start() - 2):match.start()]
+    if match.group(1) == "PASSWD" and before == "NO" and _SUDO_COMMAND.fullmatch(value):
+        return match.group(0)  # 2.0.0: `NOPASSWD: /usr/bin/x` names a command that needs no password
     if not quote and _SEPARATORS_ONLY.fullmatch(value):  # `NAME= ;`: an empty value, then the next command (r3:N3)
         return match.group(0)
     # A quoted value is masked to its closing quote; one never closed, to the end of the line.
