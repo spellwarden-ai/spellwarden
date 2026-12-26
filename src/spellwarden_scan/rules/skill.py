@@ -1866,9 +1866,8 @@ def _skl_049(package: Package) -> Iterator[Finding]:
     if not hits:
         return
     told = {(finding.location.path, finding.location.line) for finding in _skl_007(package)}
-    moving = list(_skl_037(package))
-    told |= {(hit.path, hit.line) for hit in hits if hit.host and any(
-        finding.location.path == hit.path and hit.host in finding.evidence.lower() for finding in moving)}
+    moving = {(finding.location.path, finding.location.line) for finding in _skl_037(package)}  # on the line it is fetched, or runs
+    told |= {(hit.path, hit.line) for hit in hits if hit.severity != "high" and moving & {(hit.path, hit.line), (hit.path, hit.source)}}
     seen: set[tuple[str, int]] = set()
     for hit in sorted(hits, key=lambda hit: SEVERITY_RANK[hit.severity]):
         if (hit.path, hit.line) not in seen and not told & {(hit.path, hit.line), (hit.path, hit.source)}:

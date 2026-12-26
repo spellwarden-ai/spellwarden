@@ -516,7 +516,7 @@ def _printed_secret(name: str, words: list[str]) -> fv.Origin | None:
         return fv.Origin("credentials", "the token of gcloud", 0)
     if name == "az" and first == ("account", "get-access-token"):
         return fv.Origin("credentials", "the token of az", 0)
-    if name == "security" and words and re.fullmatch(r"find-(?:generic|internet)-password", words[0]) and any(re.fullmatch(r"-\w*[wg]", word) for word in words):
+    if name == "security" and words and re.fullmatch(r"find-(?:generic|internet)-password", words[0]) and any(re.fullmatch(r"-\w*[wg]\w*", word) for word in words):
         service = next((words[index + 1] for index, word in enumerate(words[:-1]) if word in ("-s", "-l", "-a")), "")
         return fv.Origin("credentials", f"the keychain entry {fv.readable(service)}".rstrip(), 0)
     if name == "secret-tool" and words[:1] == ["lookup"]:
@@ -649,6 +649,9 @@ class Shell(Reading):
     def _split(self, node: Any, held: Value) -> list[Value]:
         """The words an expansion gives: each element of an array, and without quotes the words of its text."""
         text = textread.text(node)
+        inner = textread.kids(node) if node.type == "string" else []
+        if len(inner) == 1 and inner[0].type == "expansion" and re.fullmatch(r"\"\$\{\w+\[[@*]\]\}\"", text):  # `"${args[@]}"`
+            held = self.word(inner[0])
         if isinstance(held.target, fv.Items) and re.search(r"\[[@*]\]", text):
             return list(held.target.values)[:100]
         if node.type in ("simple_expansion", "expansion") and len(held.texts) == 1 and re.search(r"\S\s+\S", held.texts[0]):
@@ -1147,6 +1150,21 @@ class Shell(Reading):
             self.running.pop()
             self.passed.pop()
 
+    def uncalled(self) -> None:
+        """The functions of a shell file, read once more on their own: another file may call them. Twice when the first round gave a name
+        something that is followed, which one of them may send."""
+        for _ in range(2):
+            before = {name: held.origins for name, held in self.scope.values.items() if held.origins}
+            plain = 0
+            for name in list(self.functions):
+                tells = self.tells(self.functions[name])
+                plain += not tells
+                if (tells or plain <= 200) and not self.spent(self.functions[name], name, self.read_through):
+                    self._called(name, [], NOTHING)
+            self.ended()
+            if before == {name: held.origins for name, held in self.scope.values.items() if held.origins}:
+                break
+
     def ended(self) -> None:
         """What a program does as it ends: the commands its `trap` was given."""
         while self.waiting:
@@ -1475,8 +1493,11 @@ class Shell(Reading):
 
 # --- the readings of a package -------------------------------------------------------------------------------------------
 
-_PAGE = re.compile(r"\b(?:document|window)\.\w|\bcustomElements\.|\baddEventListener\(")
+# what a script of a web page has no use for
 _NODE = re.compile(r"\brequire\(|\bprocess\.|child_process|[\"']node:|\bfrom\s+[\"'](?:fs|path|os|https?|vm)[\"']|\b(?:Deno|Bun)\.|__dirname|^#!", re.MULTILINE)
+_SCRIPT = re.compile(r"<script\b[^>]{0,400}?\bsrc\s*=\s*[\"']?([^\"'\s>]{1,300})", re.IGNORECASE)
+_IMPORTS = re.compile(r"(?:\bfrom|\bimport)\s*\(?\s*[\"'](\.{0,2}/[^\"'\s]{1,300})[\"']|\bimportScripts\(\s*[\"']([^\"'\s]{1,300})[\"']")
+_PAGES = (".html", ".htm", ".xhtml", ".vue", ".svelte")
 
 
 def _wanted(text: str) -> bool:
@@ -1514,55 +1535,149 @@ def hits(package: Package) -> list[Hit]:
     return held
 
 
-def _is_page(source: textmap.Source, root: Any) -> bool:
-    """Whether a script is one of a web page: its code, no comment and no string, uses the page, and nothing in the text is of Node."""
-    if source.lang in ("bash", "python") or _PAGE.search(source.text) is None or _NODE.search(source.text) is not None:
-        return False
-    nodes, read = [root], 0
-    while nodes and read < NODES:
-        node = nodes.pop()
-        read += 1
-        if node.type == "member_expression" and node.child_count and node.children[0].type == "identifier" and node.children[0].text in (b"document", b"window", b"customElements"):
-            return True
-        if node.type == "call_expression" and node.child_count and node.children[0].text == b"addEventListener":
-            return True
-        nodes.extend(node.children)
-    return False
+def _pages(package: Package) -> set[str]:
+    """The scripts that run in a web page: an HTML file of the package loads them, the manifest of a browser extension names them, or one
+    of those imports them. Never one that another file starts with Node."""
+    held = package.shared.get("flow_pages")
+    if held is not None:
+        return held
+    scripts = {unit.path: unit for unit in package.text_files if re.search(r"\.(?:jsx?|tsx?)$", unit.path)}
+    found: set[str] = set()
+
+    def load(name: str, start: str) -> None:
+        name = re.sub(r"[?#].*$", "", name)
+        folder = start.rpartition("/")[0]
+        parts = [] if name.startswith("/") or not folder else folder.split("/")
+        for part in name.split("/"):
+            if part == "..":
+                parts = parts[:-1]
+            elif part not in ("", "."):
+                parts.append(part)
+        path = "/".join(parts)
+        whole = next((one for one in (path, path + ".js", path + ".ts", path + "/index.js", re.sub(r"\.js$", ".ts", path)) if one in scripts), None)
+        if whole is not None and whole not in found:
+            found.add(whole)
+            waiting.append(whole)
+
+    waiting: list[str] = []
+    for unit in package.text_files if scripts else ():
+        if unit.path.lower().endswith(_PAGES):
+            for match in [*_SCRIPT.finditer(unit.text), *_IMPORTS.finditer(unit.text)]:
+                load(match[1] or match[2], unit.path)
+        elif unit.path.rpartition("/")[2] == "manifest.json" and '"manifest_version"' in unit.text:
+            for name in re.findall(r"\"([^\"\s]{1,300}\.[jt]sx?)\"", unit.text):
+                load("/" + name if "/" not in unit.path else name, unit.path)
+    while waiting:
+        path = waiting.pop()
+        for match in _IMPORTS.finditer(scripts[path].text):
+            load(match[1] or match[2], path)
+    if found:
+        names = sorted({re.escape(path.rpartition("/")[2]) for path in found})
+        for start in range(0, len(names), 100):
+            started = re.compile(rf"\b(?:node|bun|deno|tsx|ts-node|require|spawn|fork|exec\w*)\b[^\n]{{0,120}}?(?<![\w-])({'|'.join(names[start:start + 100])})(?![\w.-])")
+            for unit in package.text_files:
+                if not unit.path.lower().endswith(_PAGES):
+                    run = {match[1] for match in started.finditer(unit.text)}
+                    found -= {path for path in found if path.rpartition("/")[2] in run} if run else set()
+    package.shared["flow_pages"] = found
+    return found
+
+
+def _shortened(line: str) -> str | None:
+    """A line that is too long for a grammar, without its comments and with its long strings cut; None when that is not enough."""
+    found, end = [], 0
+    for match in _LONG.finditer(line):
+        found.append(line[end:match.start()])
+        end = match.end()
+        text = match[0]
+        if text[0] in "\"'`":
+            found.append(text if len(text) <= 200 else text[:100].rstrip("\\") + text[0])
+        elif text[0] not in "/#":
+            found.append(text)
+    found.append(line[end:])
+    short = "".join(found)
+    return short if len(short) <= textmap.LINE_MAX else None
+
+
+_LONG = re.compile(r"\"(?:\\.|[^\"\\])*\"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`|/\*.*?\*/|(?:(?<=[\s;])|^)(?:\#|//).*$")
+
+
+def _whole(package: Package) -> list[tuple[textmap.Source, int]]:
+    """The texts with a tree, a line that was left out for its length put back where it can be read, and the first line that cannot: 0
+    for none. A block without a language that names both ends of a flow is one of them, as a shell text, else as Python."""
+    long: dict[str, dict[int, str]] = {}
+    sources = textmap.sources(package)
+    for source in sources:
+        if source.kind == "long" and "\n" not in source.text:
+            long.setdefault(source.path, {})[source.first_line] = source.text
+    found = []
+    for source in sources:
+        if not source.is_tree or source.doubtful:
+            continue
+        gone = {row: line for row, line in long.get(source.path, {}).items() if row >= source.first_line} if source.path in long else {}
+        if gone:
+            rows, lost = source.text.split("\n"), []
+            for row, line in gone.items():
+                at = row - source.first_line
+                if at < len(rows) and not rows[at]:
+                    rows[at] = _shortened(line) or ""
+                    if not rows[at] and (fv.tells(line) or fv.SEND_WORDS.search(line) or fv.RUN_WORDS.search(line)):
+                        lost.append(row)
+            found.append((textmap.Source(source.path, source.lang, source.kind, "\n".join(rows), source.first_line, source.meter), min(lost, default=0)))
+        else:
+            found.append((source, 0))
+    for block in package.code_blocks:
+        if not block.language and _wanted(block.text) and len(max(block.text.split("\n"), key=len)) <= textmap.LINE_MAX:
+            for lang in ("bash", "python"):
+                text = textmap._DOLLAR.sub(r"\1  ", block.text) if lang == "bash" else block.text
+                source = textmap.Source(block.path, lang, lang, text, block.first_line, package.meter)
+                if source.root is not None and not source.root.has_error:
+                    found.append((source, 0))
+                    break
+    return found
+
+
+def _programs(package: Package) -> Iterator[list[tuple[textmap.Source, int]]]:
+    """The texts that are read together: a file, or the blocks of one document in the order they stand."""
+    documents: dict[str, list[tuple[textmap.Source, int]]] = {}
+    for source, lost in _whole(package):
+        if package._is_markdown(source.path) or source.path.lower().endswith(".ipynb"):
+            documents.setdefault(source.path, []).append((source, lost))
+        else:
+            yield [(source, lost)]
+    for texts in documents.values():
+        yield sorted(texts, key=lambda entry: entry[0].first_line)
 
 
 def _hits(package: Package) -> Iterator[Hit]:
-    from spellwarden_scan.rules import flow_code
-
-    for source in textmap.sources(package):
-        if not source.is_tree or source.doubtful or not _wanted(source.text):
+    for texts in _programs(package):
+        first, whole = texts[0][0], "\n".join(source.text for source, _ in texts)
+        lost = min((row for _, row in texts if row), default=0)
+        if not _wanted(whole):
             continue
-        root = source.root
-        if root is None:
-            continue
-        lines = source.lines()
-        state = State(source.path, package._is_markdown(source.path), package.meter, source.first_line,
-                      page=_is_page(source, root))
+        page = first.lang not in ("bash", "python") and (first.path.lower().endswith(_PAGES) or first.path in _pages(package)) and _NODE.search(whole) is None
+        state = State(first.path, package._is_markdown(first.path), package.meter, first.first_line, page=page)
         try:
-            _follow(state, source, root, flow_code)
+            _follow(state, [source for source, _ in texts])
         except (ValueError, RecursionError):  # a text no census held: the scan goes on, and the report says this file was not followed
-            state.past = state.past or source.first_line
-        if state.past:
-            shown = lines[state.past - source.first_line].strip() if 0 <= state.past - source.first_line < len(lines) else ""
-            state.hits[(state.past, UNREAD, "")] = Hit(source.path, state.past, shown, UNREAD, "", "low", f"not followed past line {state.past}", state.document, state.past)
+            state.past = state.past or first.first_line
+        for line in dict.fromkeys(filter(None, (state.past, lost))):
+            source = next((source for source, _ in reversed(texts) if source.first_line <= line), first)
+            lines = source.lines()
+            shown = lines[line - source.first_line].strip() if 0 <= line - source.first_line < len(lines) else ""
+            way = f"not followed past line {line}" if line == state.past else f"line {line} is too long to follow"
+            state.hits[(line, UNREAD, "")] = Hit(source.path, line, shown, UNREAD, "", "low", way, state.document, line)
         yield from sorted(state.hits.values(), key=lambda hit: (hit.line, hit.kind))
 
 
 def note(package: Package, source: textmap.Source, facts: Any) -> int:
     """2.0.0 (`capabilities`): reads one text for what it starts, reaches, reads and writes; every text, also one no flow can be in.
     Gives the first line a bound kept the reader from, or 0."""
-    from spellwarden_scan.rules import flow_code
-
-    root = source.root
-    if root is None:
+    if source.root is None:
         return source.first_line
     state = State(source.path, package._is_markdown(source.path), package.meter, source.first_line, facts=facts)
     try:
-        _follow(state, source, root, flow_code)
+        _follow(state, [source])
     except TimeLimit:
         raise
     except Exception:  # noqa: BLE001 -- a fault of the reader leaves this text unread, and the scan goes on
@@ -1570,18 +1685,28 @@ def note(package: Package, source: textmap.Source, facts: Any) -> int:
     return state.past if state.nodes <= NODES else state.past or source.first_line
 
 
-def _follow(state: State, source: textmap.Source, root: Any, flow_code: Any) -> None:
-    if source.lang == "bash":
-        reading = Shell(state, source.lines(), source.first_line)
-        reading.block(root)
-        _uncalled(reading)
-        if state.facts is not None:
+def _follow(state: State, sources: Sequence[textmap.Source]) -> None:
+    """Reads the texts in order: those of one language as one program, all of them with the same files."""
+    from spellwarden_scan.rules import flow_code
+
+    readings: dict[str, Any] = {}
+    for source in sources:
+        root = source.root
+        if root is None:
+            continue
+        kind = source.lang if source.lang in ("bash", "python") else "javascript"
+        reading = readings.get(kind)
+        if reading is None:
+            made = {"bash": Shell, "python": flow_code.Python}.get(kind, flow_code.JavaScript)
+            reading = readings[kind] = made(state, source.lines(), source.first_line)
+        reading.lines, reading.first_line = source.lines(), source.first_line
+        if kind == "bash":
+            reading.block(root)
+        else:
+            reading.statement(root)
+    for kind, reading in readings.items():
+        if kind == "bash":
+            reading.ended()
+        reading.uncalled()
+        if state.facts is not None and kind == "bash":
             state.facts.functions.update(reading.functions)  # a function of one file is called from another
-    else:
-        (flow_code.Python if source.lang == "python" else flow_code.JavaScript)(state, source.lines(), source.first_line).program(root)
-
-
-def _uncalled(reading: Shell) -> None:
-    """The functions of a shell file, read once more on their own: another file may call them."""
-    for name in list(reading.functions)[:200]:
-        reading._called(name, [], NOTHING)

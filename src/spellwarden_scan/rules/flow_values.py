@@ -397,7 +397,7 @@ def one_member(program: str) -> bool:
     return re.search(r"\.[A-Za-z_\"$]|\[\s*(?:\"|\$)", program) is not None and _JQ_ALL.search(program) is None and ("[]" not in program or "select(" in program)
 
 
-_PROVIDER = re.compile(r"\b(?:AWS|GITHUB|GITLAB|OPENAI|ANTHROPIC|GOOGLE|AZURE|STRIPE|SLACK|NPM|DOCKER)_?\b")
+_PROVIDER = re.compile(r"\b(?:AWS|GITHUB|GITLAB|OPENAI|ANTHROPIC|GOOGLE|AZURE|STRIPE|SLACK|NPM|DOCKER)_?(?![\w.])", _I)
 _BUILD = frozenset({"CI_", "GITHUB_", "RUNNER_"})  # what a build says of itself, by the prefix the service gives it
 _PIECE_OF_SECRET = ("api_key", "token", "secret", "password", "credentials", "private_key", "auth_token")
 

@@ -393,6 +393,8 @@ class Code(Reading):
         held = self.found(name)
         if held is None:
             return Value(name=_named(name))
+        if held.name in _ENVIRONMENTS and not held.origins:  # `from os import environ`; the line it is used on
+            return self.environment(held.name, 0)
         if held.texts or held.name or held.target is not None:
             return held
         return replace(held, texts=(fv.hole(name),))
@@ -521,7 +523,7 @@ class Code(Reading):
             return Value((program,))
         if held.name == "<process>" and key == "stdin":
             return held
-        if key == "constructor" and (isinstance(held.target, Function) or held.name == "Object.getPrototypeOf()"):
+        if key == "constructor" and (isinstance(held.target, Function) or held.name in ("Object.getPrototypeOf()", "Function")):
             return Value(name="Function")
         if key == "__dict__" and isinstance(held.target, Class):
             return self.everything_of(held.target)
