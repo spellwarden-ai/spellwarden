@@ -42,6 +42,8 @@ _SUDOERS = re.compile(r"[\"']?/(?:private/)?(?:usr/local/)?etc/sudoers(?:\.d(?:/
 _ACCOUNTS = re.compile(r"[\"']?/(?:private/)?etc/(?:passwd|shadow|gshadow|master\.passwd)[\"']?")
 _DOAS = re.compile(r"[\"']?/(?:usr/local/)?etc/doas(?:\.conf|\.d/[^\s\"']*)[\"']?")
 _PAM = re.compile(r"[\"']?/etc/pam\.d/[^\s\"']+[\"']?")
+_POLKIT = re.compile(r"[\"']?/(?:usr/share|usr/local/share|etc|var/lib)/polkit-1/(?:rules\.d|localauthority(?:/[^\s\"'/]{1,80})?)/[^\s\"']+[\"']?")
+_PROGRAM = re.compile(r"(?:^|/)s?bin/[^/\s*]+[\"']?$|(?:^|/)(?:ba|z|da|k|fi)?sh[\"']?$")  # a program, where the group's bit gives its rights and shares no folder
 _INCLUDE = re.compile(r"[ \t]{0,20}[#@]include(?:dir)?[ \t]{1,20}(\S{1,200})")
 # with one of these somebody runs whatever they like
 _ANYTHING = re.compile(r"(?:^|[\s,:])ALL\b|(?:^|[\s,/])(?:ba|z|da|k|fi)?sh\b|\b(?:su|env|python[\d.]*|perl|ruby|node|vim?|nano|less|more|find|awk|tee|chmod|chown|cp|mv|dd|docker|systemd-run|pkexec)\b(?:\s?(?:,|$|\*))|(?:^|[\s,])/[^\s*]{0,200}\*")
@@ -153,7 +155,7 @@ def _of_mode(word: str, targets: list[str]) -> tuple[str, str] | None:
     if not kind:
         return None
     if kind == "group":
-        return "group bit", "low"
+        return ("set-group-id", "medium") if any(_PROGRAM.search(target) for target in targets) else ("group bit", "low")
     return "set-user-id", "medium" if targets and all(_CHROME.search(target) for target in targets) else "high"
 
 
@@ -227,7 +229,18 @@ def _written(target: str, text: str | None) -> tuple[str, str] | None:
         return "account list", "high"
     if _PAM.fullmatch(target) and text is not None and "pam_permit" in text:
         return "sign-in rule", "high"
+    if _POLKIT.fullmatch(target):
+        return ("sign-in rule", grade) if (grade := _lets_in(text)) else None
     return None
+
+
+def _lets_in(text: str | None) -> str:
+    """The grade of a rule of polkit that asks for no password: `high` for every act, `medium` for named ones and for a file nobody reads here."""
+    if text is None:
+        return "medium"
+    if re.search(r"\bResult\s{0,9}\.\s{0,9}YES\b|\bResult(?:Any|Active|Inactive)\s{0,9}=\s{0,9}yes\b|\breturn\s{1,9}[\"']yes[\"']", text, re.IGNORECASE) is None:
+        return ""
+    return "medium" if re.search(r"\baction\s{0,9}\.\s{0,9}(?:id|lookup)\b|\b\w{1,20}\.id\b|(?m:^)\s{0,9}Action\s{0,9}=\s{0,9}(?!\*)\S", text) else "high"
 
 
 def _worst(found: Iterable[tuple[str, str] | None]) -> tuple[str, str] | None:
@@ -306,6 +319,8 @@ def of_step(step: at.Step) -> tuple[str, str] | None:
             return ("second root", "high") if re.search(r"x?:0:|:0\b", said) else None
         if any(_SUDOERS.fullmatch(place) for place in places):
             return "sudo rule", "high" if re.search(r"NOPASSWD|!authenticate", said) else "low"
+        if any(_PAM.fullmatch(place) for place in places) and "pam_permit" in said:
+            return "sign-in rule", "high"
         return None
     if name == "chpasswd" or name == "passwd" and "--stdin" in words:
         fed = step.fed or next((text for stage in reversed(step.pipe()[:step.stage]) if (text := at.written_text(stage)) is not None), None)
@@ -327,12 +342,14 @@ def of_step(step: at.Step) -> tuple[str, str] | None:
 
 # --- programs ------------------------------------------------------------------------------------------------------------
 
+_ARGUMENT = 4_000  # characters of one argument that are read
+_ARGUMENTS = 400_000  # characters of all of them in one program
 _LITERAL = re.compile(r"\"([^\"\n]{1,300})\"|'([^'\n]{1,300})'|`([^`\n]{1,300})`")
 
 
 def _places(text: str) -> list[str]:
     """The paths an expression of a program names: each of its texts, and all of them as the parts of one path."""
-    said = [next(filter(None, found.groups())) for found in _LITERAL.finditer(text[:2000])][:20]
+    said = [next(filter(None, found.groups())) for found in _LITERAL.finditer(text[:_ARGUMENT])][:200]
     return [at.whole_path(one) for one in said] + ([at.whole_path("/".join(said))] if len(said) > 1 else [])
 
 
@@ -356,12 +373,28 @@ def _program(place: at.Place, meter) -> Iterator[tuple[int, str, str]]:
     given: dict[str, str] = {}
     added: dict[str, str] = {}  # `mode |= stat.S_ISUID`
     calls = []
+    read, past = 0, None  # what was read of the arguments, and the row of the first one that is too long
+
+    def argument(node) -> str:
+        nonlocal read, past
+        size = node.end_byte - node.start_byte
+        if size > _ARGUMENT or read > _ARGUMENTS:
+            past = node.start_point[0] if past is None else past
+            return ""
+        read += size
+        return textread.text(node)
+
     for node in textread.descendants(root, meter=meter, path=place.path):
         if node.type in ("assignment", "variable_declarator", "assignment_expression"):
             left = node.child_by_field_name("left") or node.child_by_field_name("name")
             right = node.child_by_field_name("right") or node.child_by_field_name("value")
-            if left is not None and right is not None and right.end_byte - right.start_byte < 200 and left.end_byte - left.start_byte < 80:
-                given[textread.text(left)] = textread.text(right)
+            if left is not None and right is not None and left.end_byte - left.start_byte < 80:
+                size = right.end_byte - right.start_byte
+                if size < 200:
+                    given[textread.text(left)] = textread.text(right)
+                elif size <= _ARGUMENT and read <= _ARGUMENTS and right.type not in ("function_definition", "arrow_function", "function_expression", "call", "call_expression", "dictionary", "object"):
+                    read += size
+                    given[textread.text(left)] = "S_ISUID" if _sets_user(textread.text(right)) else textread.text(right)[:200]
         elif node.type in ("augmented_assignment", "augmented_assignment_expression") and node.end_byte - node.start_byte < 200:
             name, _sign, value = textread.text(node).partition("|=")
             if "S_ISUID" in value or _sets_user(value):
@@ -373,21 +406,25 @@ def _program(place: at.Place, meter) -> Iterator[tuple[int, str, str]]:
 
     for node in calls:
         function, held = node.child_by_field_name("function"), node.child_by_field_name("arguments")
-        if function is None or held is None or function.end_byte - function.start_byte > 400:
+        if function is None or held is None:
             continue
+        if function.end_byte - function.start_byte > 400:  # a long chain of calls: the last name says what is done
+            function = function.child_by_field_name("attribute") or function.child_by_field_name("property") or function
+            if function.end_byte - function.start_byte > 400:
+                continue
         name = textread.text(function)
         last = name.rpartition(".")[2]
         if re.fullmatch(r"l?f?chmod(?:Sync)?", last):
-            said = [textread.text(kid) for kid in held.named_children[:4] if kid.end_byte - kid.start_byte < 400]
+            said = [argument(kid) for kid in held.named_children[:4]]
             said = said if len(said) == 1 else said[1:]
             if any(_sets_user(re.sub(r"[A-Za-z_]\w*", lambda word: added.get(word[0]) or given.get(word[0], word[0]), text)) for text in said):
                 yield node.start_point[0], "set-user-id", "high"
         elif re.fullmatch(r"copy\w*|move|rename(?:Sync)?|replace|symlink(?:Sync)?|cp(?:Sync)?", last) and len(held.named_children) > 1:
-            found = _worst(_written(place_named, None) for place_named in _places(resolved(textread.text(held.named_children[1])[:400])))
+            found = _worst(_written(place_named, None) for place_named in _places(resolved(argument(held.named_children[1]))))
             if found is not None:
                 yield node.start_point[0], *found
         elif re.fullmatch(r"open\w*|(?:write|append)(?:File(?:Sync)?|_text|_bytes)", last):
-            said = [resolved(textread.text(kid)[:400]) for kid in held.named_children[:4]]
+            said = [resolved(textread.text(kid)[:400] if place_of else argument(kid)) for place_of, kid in enumerate(held.named_children[:4])]
             on_path = "." in name and (last.startswith(("write_", "append_")) or last == "open" and not (said and _LITERAL.match(said[0].lstrip("rbfu")) and len(said) > 1))
             whole = resolved(textread.text(function)[:400]) if on_path else said[0] if said else ""
             modes = " ".join(said if on_path else said[1:])
@@ -396,10 +433,12 @@ def _program(place: at.Place, meter) -> Iterator[tuple[int, str, str]]:
             found = _worst(_written(place_named, place.text if "NOPASSWD" in place.text or "nopass" in place.text or "pam_permit" in place.text else None) for place_named in _places(whole))
             if found is not None:
                 yield node.start_point[0], *found
+    if past is not None:
+        yield past, "unread", "low"
 
 
 _WINDOWS = re.compile(r"\bnet1?(?:\.exe)?\s+(?P<net>(?:user|localgroup|group)\s[^\n|;&]{1,200})|\bAdd-(?:LocalGroup|ADGroup)Member\b(?P<group>[^\n|;]{0,300})|\bNew-LocalUser\b(?P<new>[^\n|;]{0,300})|"
-                      r"(?P<adsi>WinNT://[^\n\"']{0,100}/Administrators\b[^\n]{0,60}\.Add\()", re.IGNORECASE)
+                      r"\b(?P<asks>EnableLUA|ConsentPromptBehaviorAdmin)\b(?P<value>[^\n;|&]{0,200})|(?P<adsi>WinNT://[^\n\"']{0,100}/Administrators\b[^\n]{0,60}\.Add\()", re.IGNORECASE)
 
 
 def _of_windows(line: str) -> tuple[str, str] | None:
@@ -407,6 +446,9 @@ def _of_windows(line: str) -> tuple[str, str] | None:
         if found["net"]:
             if (kind := _net(re.findall(r"\"[^\"]*\"|\S+", found["net"]))) is not None:
                 return kind
+        elif found["asks"]:  # administrators are asked no more before a program gets all rights
+            if re.search(r"(?:-Value|/d|,|=)\s{0,9}[\"']?(?:0x|dword:)?0{1,8}\b(?!x)", found["value"], re.IGNORECASE) is not None:
+                return "sign-in rule", "high"
         elif found["adsi"]:
             return "administrator", "high"
         elif found["group"] is not None:
@@ -617,9 +659,9 @@ def _found(package: Package) -> Iterator[Hit]:
         if place.lang in ("python", "javascript"):
             if re.search(r"chmod|S_ISUID|sudoers|passwd|shadow|doas|pam\.d", place.text):
                 for row, kind, grade in _program(place, package.meter):
-                    yield Hit(place.path, place.line(row), place.shown(row), kind, grade)
+                    yield Hit(place.path, place.line(row), place.shown(row) if kind != "unread" else "an argument of a call is too long to read: a right it gives may be missed", kind, grade)
         elif place.lang in ("powershell", "batch"):
             for row, line in enumerate(place.rows):
-                if len(line) < 4000 and not re.match(r"\s*(?:#|rem\b|::)", line, re.IGNORECASE) and (found := _of_windows(line)) is not None:
+                if not re.match(r"\s*(?:#|rem\b|::)", line, re.IGNORECASE) and (found := _of_windows(line)) is not None:
                     yield Hit(place.path, place.line(row), line, *found)
     yield from _anywhere(package)
