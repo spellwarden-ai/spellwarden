@@ -277,8 +277,8 @@ class Advisories:
         return [found[identifier] for identifier in sorted(found)]
 
     def in_launch(self, words: Iterable[str]) -> list[Hit]:
-        """One hit for each advisory that lists a host or an address the words of a server's launch, or its address, name. A word is
-        read by its lines (a script of several lines), and without the tabs and line ends a client leaves out of an address."""
+        """One hit for each advisory that lists a host or an address the words of a server's launch, or its address, name. A word
+        is read by its lines (a script of several lines), and without the tabs and line ends a client leaves out of an address."""
         found: dict[str, Hit] = {}
         words = list(words)
         texts = [line for word in words for line in (*_LINE_END.split(word), _LEFT_OUT.sub("", word))]
