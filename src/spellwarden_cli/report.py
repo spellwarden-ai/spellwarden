@@ -127,7 +127,10 @@ NOTICE_CODES = ("no_agent_content", "git_unavailable", "exec_bits_unknown", "sym
                 # 1.47.0: a request scanned with `--config`, whose base revision has a settings file that cannot be read
                 "a2a_base_settings_unread",
                 # 1.47.0: a remote agent a policy or the registry gate judges, whose card `--probe` was to read and did not
-                "a2a_card_not_checked")
+                "a2a_card_not_checked",
+                # 2.0.0: the files on other hosts of --follow-references
+                "references_fork_disabled", "reference_not_judged", "reference_not_pinned", "reference_not_locked",
+                "reference_changed")
 # 1.37.0: what the advisory check says of itself. Every output shows these, also one that has no list of notices, and none is
 # uploaded to a service that does not take advisory findings
 ADVISORY_NOTICES = ("advisories_live", "advisories_not_looked_up", "advisories_cache_unused", "advisories_feed_disagrees",
@@ -138,7 +141,8 @@ DELEGATION_NOTICES = ("a2a_caller_unknown", "a2a_policy_missing", "a2a_policy_ig
 # What every output shows, also one that has no list of notices: those of the advisory check, that a server was judged only in
 # part, that the card of a judged agent was not checked, and those of a delegation policy. All but the first kind are uploaded
 # like any other notice.
-EVERY_OUTPUT_NOTICES = (*ADVISORY_NOTICES, "probe_not_judged", "a2a_card_not_checked", *DELEGATION_NOTICES)
+EVERY_OUTPUT_NOTICES = (*ADVISORY_NOTICES, "probe_not_judged", "a2a_card_not_checked", "reference_not_judged",
+                         *DELEGATION_NOTICES)
 SHIPPED_NOT_KEPT = " more findings of the shipped advisories were not kept"
 
 
@@ -232,6 +236,8 @@ def member_text(location: Location) -> str:
     if location.member is None:
         return ""
     line = f", line {location.member_line}" if location.member_line is not None else ""
+    if location.line is not None:  # 2.0.0: a file on another host, which this line refers to (--follow-references)
+        return f" (then {location.member}{line})"
     return f" (member {location.member}{line})"
 
 
@@ -446,6 +452,8 @@ class Report:
     # since the lock file, empty when nothing did or the lock holds no such block. Facts: neither changes the exit code
     capabilities: tuple[dict, ...] | None = None
     capability_changes: tuple[dict, ...] = ()
+    # 2.0.0: the files on other hosts the content refers to (`references.run_phase`), None without --follow-references
+    references: tuple[dict, ...] | None = None
     # 1.18.0: the preset applied, `{"name", "source", "changed", "off"}` (`presets.apply`), for strict or low-noise only; None
     # without a preset or with balanced, and then not serialised, so such a report is byte-identical to 1.17.0's.
     preset: dict | None = None
@@ -552,6 +560,8 @@ def to_json_dict(report: Report) -> dict:
         document["capabilities"] = [dict(entry) for entry in report.capabilities]
     if report.capability_changes:
         document["capability_changes"] = [dict(entry) for entry in report.capability_changes]
+    if report.references is not None:
+        document["references"] = [dict(entry) for entry in report.references]
     if report.preset is not None:
         document["preset"] = dict(report.preset)
     if report.dependencies is not None:

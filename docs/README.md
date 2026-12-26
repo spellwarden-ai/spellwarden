@@ -46,6 +46,7 @@ The [README](../README.md) is the short version. These pages hold everything els
 ## Go further
 
 - [Probing](probing.md): ask a running MCP server what it offers
+- [Following what a skill refers to](following-references.md): judge the files on other hosts that a skill fetches
 - [The pin guard](pin-guard.md): `spellwarden guard` in detail
 - [Known vulnerabilities](known-vulnerabilities.md): `--osv` and `--osv-db`
 - [Advisories](advisories.md): skills and servers known to be bad

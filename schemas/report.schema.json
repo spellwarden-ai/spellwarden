@@ -26,6 +26,8 @@
                      "items": {"$ref": "#/$defs/capabilities_entry"}},
     "capability_changes": {"type": "array", "description": "Scanner 2.0.0: what changed in what a skill can do since the lock file, only when something did.",
                            "items": {"$ref": "#/$defs/capability_change"}},
+    "references": {"type": "array", "description": "With --follow-references (scanner 2.0.0): each file on another host that a skill or an instruction file tells the agent to follow or run. A finding in one stands at the line that names it, with the address as its member.",
+                   "items": {"$ref": "#/$defs/reference"}},
     "lint": {"type": "array", "description": "Repository scans with skills (scanner 1.17.0): the description lint of each skill, informational.",
              "items": {"$ref": "#/$defs/lint_entry"}},
     "upload_truncated": {"type": "integer", "minimum": 0, "description": "Findings left out of the upload body to fit its caps."},
@@ -332,10 +334,18 @@
                                                  "properties": {"order": {"type": "integer"}, "key": {"type": "string"}, "text": {"type": "string"}}}}
       }
     },
+    "reference": {
+      "type": "object",
+      "required": ["item", "path", "line", "url", "pinned", "status", "reason", "sha256", "findings"],
+      "properties": {"item": {"type": "string"}, "path": {"type": "string"}, "line": {"type": "integer", "minimum": 1}, "url": {"type": "string"},
+                     "pinned": {"type": "boolean", "description": "Whether the address names a commit, so that its content cannot change."},
+                     "status": {"enum": ["judged", "not_judged"]}, "reason": {"type": ["string", "null"], "description": "Why it was not judged."},
+                     "sha256": {"type": ["string", "null"], "pattern": "^[0-9a-f]{64}$"}, "findings": {"type": "integer", "minimum": 0}}
+    },
     "change": {
       "type": "object",
       "required": ["kind", "path"],
-      "properties": {"kind": {"enum": ["document", "mcp-server", "plugin", "plugin-dir", "skill", "instructions", "mcp-tools"]}, "path": {"type": "string"}}
+      "properties": {"kind": {"enum": ["document", "mcp-server", "plugin", "plugin-dir", "skill", "instructions", "mcp-tools", "reference"]}, "path": {"type": "string"}}
     },
     "lock": {
       "type": "object",

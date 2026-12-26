@@ -170,6 +170,9 @@ def _add_scan(commands) -> None:
                       help="follow a linked directory in an instruction folder and judge its files under the link's path, and "
                            "read an instruction file that is a link to a link (off by default; give lock and baseline the same "
                            "argument)")
+    scan.add_argument("--follow-references", action="store_true",
+                      help="fetch the text files and scripts on other hosts that a skill or an instruction file tells the agent "
+                           "to follow or run, and judge them too (off by default: it makes network calls)")
     # 1.24.0 (speed and deadline spec 10.1): a limit on the engine's reading of skills and instruction files, and on the
     # judging of what a probed server sent, where reaching it is a notice and not exit 2; there is no
     # environment variable and no settings key for it, so a file in the repository cannot raise or remove it
@@ -338,6 +341,7 @@ def _scan_report(args: argparse.Namespace, context, credentials: Credentials,
                               as_of_given=args.as_of is not None, scope=scope, config=args.config,
                               analyze=_analyze_options(args, model_key), staged=staged,
                               follow_links=getattr(args, "follow_links", False),
+                              follow_references=getattr(args, "follow_references", False),
                               time_limit=getattr(args, "time_limit", None), osv_cache=getattr(args, "osv_cache", None),
                               source=(args.repo, args.commit) if getattr(args, "repo", None) is not None else None,
                               advisories_cache=getattr(args, "advisories_cache", None),
@@ -561,6 +565,7 @@ def _usage_problem(args: argparse.Namespace, outputs: list[tuple[str, str | None
     for flag, given in (("PATH", args.path is not None), ("--locked", args.locked), ("--baseline", args.baseline is not None),
                         ("--config", args.config is not None), ("--preset", getattr(args, "preset", None) is not None),
                         ("--follow-links", getattr(args, "follow_links", False)),
+                        ("--follow-references", getattr(args, "follow_references", False)),
                         ("--time-limit", getattr(args, "time_limit", None) is not None),
                         ("--osv", getattr(args, "osv", None) is not None),
                         ("--osv-db", getattr(args, "osv_db", None) is not None),

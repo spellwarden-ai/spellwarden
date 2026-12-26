@@ -106,7 +106,7 @@ More, with the settings for forks and other CI services: [Use it in CI](https://
 
 - **A pass is not a promise of safety.** It means that no rule fired at the severity you chose. Rules match patterns, and text written another way can pass them. We measure on public sets how much the rules find and how often they are wrong, and publish it for every release: [measured rates](https://github.com/spellwarden-ai/spellwarden/blob/main/docs/measured-rates.md).
 - **It does not watch an agent at run time**, apart from `spellwarden guard`, which holds back changed tool definitions.
-- **It never runs what it scans.** It opens no connection to what your content names unless you ask for it with `--probe`.
+- **It never runs what it scans.** It opens no connection to what your content names unless you ask for it with `--probe` or `--follow-references`.
 - **Content it could not read is never a pass.** The scan then ends as incomplete, with exit code 2: [Limits](https://github.com/spellwarden-ai/spellwarden/blob/main/docs/limits.md).
 
 What leaves your machine: nothing of your content, unless you turn on an option that says so. In CI the scanner sends one small [usage ping](https://github.com/spellwarden-ai/spellwarden/blob/main/docs/usage-ping.md), which `--no-telemetry` turns off.

@@ -196,7 +196,9 @@ def test_notice_and_error_codes_are_todays_plus_the_closed_lists_of_spec_6_9():
         # 1.47.0: a request scanned with --config whose base revision's settings file cannot be read
         "a2a_base_settings_unread",
         # 1.47.0: a judged agent whose card the probe phase did not reach in time
-        "a2a_card_not_checked")
+        "a2a_card_not_checked",
+        # 2.0.0: `--follow-references`
+        "references_fork_disabled", "reference_not_judged", "reference_not_pinned", "reference_not_locked", "reference_changed")
     assert ERROR_CODES == TODAYS_ERROR_CODES + (
         "connected_config", "connected_key_invalid", "connected_no_credential", "connected_auth", "connected_subscription",
         "connected_ci_key_required", "connected_forbidden", "connected_rate_limited", "connected_unavailable",
@@ -229,8 +231,8 @@ def test_notice_and_error_codes_are_todays_plus_the_closed_lists_of_spec_6_9():
 def test_every_output_shows_the_advisory_checks_notices_a_server_not_judged_in_full_and_those_of_a_delegation_policy():
     from spellwarden_cli.report import ADVISORY_NOTICES, DELEGATION_NOTICES, EVERY_OUTPUT_NOTICES, of_advisory_check
 
-    assert EVERY_OUTPUT_NOTICES == (*ADVISORY_NOTICES, "probe_not_judged", "a2a_card_not_checked", *DELEGATION_NOTICES)
-    for code in ("probe_not_judged", "a2a_card_not_checked", *DELEGATION_NOTICES):
+    assert EVERY_OUTPUT_NOTICES == (*ADVISORY_NOTICES, "probe_not_judged", "a2a_card_not_checked", "reference_not_judged", *DELEGATION_NOTICES)
+    for code in ("probe_not_judged", "a2a_card_not_checked", "reference_not_judged", *DELEGATION_NOTICES):
         assert code not in ADVISORY_NOTICES and not of_advisory_check(code, "any words")
 
 

@@ -32,6 +32,7 @@ Wrote .spellwarden/lock.json with 3 items.
 | `--check` | Compare without writing; exit 3 when absent or stale. |
 | `--probe` | Also probe the configured remote servers (public https only) and pin the hashes of the tool lists they send. |
 | `--follow-links` | Follow a linked directory in an instruction folder and an instruction file that is a link to a link, as `scan --follow-links` does. |
+| `--follow-references` | Also fetch the text files and scripts on other hosts that the content tells the agent to follow or run, and keep their hashes. Not with `--check`. See [Following what a skill refers to](../following-references.md). |
 | `--approve ITEM` | Start the configured stdio server ITEM (such as .mcp.json#orders), read what it sends and pin each definition for spellwarden guard; repeat for more servers. Not with --check. |
 
 ## Exit codes

@@ -17,6 +17,8 @@ probe keeps them, with the notice `probe_list_incomplete` (a change past the cut
 1.16.2 (docs/limits.md): a discovery error (the errors that make `scan` exit 2) leaves `lock` without a lock written and
 `lock --check` without a comparison, both exit 2 (`_incomplete`); a remote server under `--probe` stays a warning.
 
+2.0.0: the block `references` holds the hashes of the files on other hosts (`references.lock_block`), written by
+`lock --follow-references`; a later `lock` without the option keeps those whose address is still named.
 2.0.0: the block `capabilities` beside `items` holds what each skill can do (`can_do.lock_block`). No comparison reads it: a lock
 is stale by its items alone, and a scanner before 2.0.0 reads the file as it did.
 
@@ -450,6 +452,9 @@ def add_parser(commands_: argparse._SubParsersAction) -> None:
     parser.add_argument("--follow-links", action="store_true", dest="follow_links",
                         help="Follow a linked directory in an instruction folder and an instruction file that is a link to a "
                              "link, as `scan --follow-links` does.")
+    parser.add_argument("--follow-references", action="store_true", dest="follow_references",
+                        help="Also fetch the text files and scripts on other hosts that the content tells the agent to follow or "
+                             "run, and keep their hashes. Not with --check.")
     parser.add_argument("--approve", action="append", default=[], metavar="ITEM",
                         help="Start the configured stdio server ITEM (such as .mcp.json#orders), read what it sends and pin "
                              "each definition for spellwarden guard; repeat for more servers. Not with --check.")
@@ -484,9 +489,35 @@ def _approval_failed(exc) -> int:
     return code
 
 
+def _references(root: str, found: Discovery, *, fetch: bool) -> dict:
+    """The block `references`: what `--follow-references` fetched, else the stored hashes whose address is still named."""
+    from spellwarden_cli import references
+
+    try:
+        before = references.stored(_read(root))
+    except LockUnreadable:
+        before = None
+    if fetch:
+        notices: list[Notice] = []
+        followed = references.follow(found, notices)
+        for notice in notices:
+            _warn(f"{notice.path}: {notice.message}")
+        for entry in followed:
+            if entry.content is None:
+                _warn(f"{entry.reference.path}:{entry.reference.line}: {entry.shown} is not locked: {entry.reason}")
+    elif before:
+        followed = [references.Followed(item, reference) for item, reference in references.of_items(found)[0]]
+    else:
+        return {}
+    return references.lock_block(followed, before)
+
+
 def cmd_lock(args: argparse.Namespace) -> int:
     if args.check and args.approve:  # 1.31.0 (plan decision P9): an approval writes the lock, a check never does
         return commands.fail("--approve cannot be combined with --check")
+    if args.check and args.follow_references:
+        return commands.fail("--follow-references cannot be combined with --check: `spellwarden scan --locked "
+                             "--follow-references` compares the files on other hosts")
     try:
         root = commands.scan_root(args.path)
         settings = commands.settings_for(root, os.environ)
@@ -519,9 +550,12 @@ def cmd_lock(args: argparse.Namespace) -> int:
         now_iso = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
         pins = probe_pins(found, pins, now_iso=now_iso)
     computed = with_pins(computed, pins.values())
-    from spellwarden_cli import can_do  # here, not at the top: only a written lock holds the block
+    from spellwarden_cli import can_do, references  # here, not at the top: only a written lock holds these blocks
 
     computed[can_do.BLOCK] = can_do.lock_block(found.skills)
+    referred = _references(root, found, fetch=args.follow_references)
+    if referred:
+        computed[references.BLOCK] = referred
     data = render_lock(computed)
     if len(data) > lockread.LOCK_MAX_BYTES:  # 2.0.0: the facts give way, never the hashes
         del computed[can_do.BLOCK]

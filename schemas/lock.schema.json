@@ -12,7 +12,9 @@
     "capabilities": {"type": "object", "additionalProperties": false, "required": ["reader", "skills"],
                      "description": "Scanner 2.0.0. reader rises when a release reads capabilities another way; skills holds the names by the skill's path.",
                      "properties": {"reader": {"type": "integer", "minimum": 1},
-                                    "skills": {"type": "object", "additionalProperties": {"$ref": "#/$defs/capability_names"}}}}
+                                    "skills": {"type": "object", "additionalProperties": {"$ref": "#/$defs/capability_names"}}}},
+    "references": {"type": "object", "description": "Scanner 2.0.0, written by lock --follow-references: by the path of a skill or an instruction file, the SHA-256 of each file on another host that it tells the agent to follow or run.",
+                   "additionalProperties": {"type": "object", "additionalProperties": {"$ref": "#/$defs/sha256"}}}
   },
   "$defs": {
     "names": {"type": "array", "minItems": 1, "maxItems": 200, "items": {"type": "string"}},

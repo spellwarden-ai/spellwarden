@@ -339,7 +339,7 @@ def test_a_lock_item_of_an_unknown_kind_is_unreadable(kind, tmp_path, make_repo,
 def test_the_lock_kinds_are_the_ones_the_scanner_writes_and_the_schemas_list():
     report_schema = json.loads((SCHEMAS / "report.schema.json").read_text(encoding="utf-8"))
     lock_schema = json.loads((SCHEMAS / "lock.schema.json").read_text(encoding="utf-8"))
-    assert set(report_schema["$defs"]["change"]["properties"]["kind"]["enum"]) == lockfile.KINDS
+    assert set(report_schema["$defs"]["change"]["properties"]["kind"]["enum"]) == lockfile.KINDS | {"reference"}  # 2.0.0: the lock's block `references`
     assert {branch["properties"]["kind"]["const"] for branch in lock_schema["$defs"]["item"]["oneOf"]} == lockfile.KINDS
 
 

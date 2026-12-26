@@ -76,6 +76,8 @@ class ScanOptions:
     staged: files.StagedIndex | None = None
     # Engine 1.20.0 (scan selection, 7.20.1): `--follow-links`, a linked directory in an instruction folder is followed
     follow_links: bool = False
+    # 2.0.0: `--follow-references`, the files on other hosts that agent content tells the agent to follow or run are judged too
+    follow_references: bool = False
     # 1.24.0 (speed and deadline spec 10.1): `--time-limit`, seconds from the start of the scan; None: no limit
     time_limit: float | None = None
     # 1.31.0 (engine 1.31.0 spec 5.1, 5.10): `--osv-cache DIR`, where the online lookup keeps the records it fetched; None: none
@@ -277,6 +279,14 @@ def scan(options: ScanOptions) -> Report:
     remote = agents_module.RemotePhase(trust=agents_module.load_trust(a2a, notices, errors))
     # 1.47.0: whether a policy or the registry gate judges the agents of this run, which then do not wait behind the servers
     agents_judged = policy is not None or (state is not None and connected.gate_covers_agents(state))
+    followed = follow_references(options, found, notices, deadline)
+    referred = None
+    if followed is not None:
+        from spellwarden_cli import references
+
+        budget = {"org_rule_budget": org_budget()} if org_budget is not None else {}
+        referred = references.run_phase(followed, rules, findings, notices, deadline=deadline,
+                                        scan={"package_sources": options.settings.package_sources, **budget})
     probes = run_probes(options, found, rules, findings, notices, org_budget=org_budget, remote=remote, deadline=deadline,
                         keep_cards=policy is not None, agents_apart=agents_judged)
     if agents_judged:
@@ -330,6 +340,9 @@ def scan(options: ScanOptions) -> Report:
     # In connected mode the organisation's declines for this scan root keep their rows open (owner decision O1)
     findings = apply_reviewed(findings, declined=state.reviewed_declined if state is not None else frozenset())
     lock = check_lock(options, found, errors, probes=probes if options.settings.probe else None, notices=notices)
+    if followed:
+        lock = references.against_lock(followed, options.root, lock, notices, locked=options.locked,
+                                       read=options.staged.read if options.staged is not None else None)
     from spellwarden_cli import can_do  # here, like `lockfile`
 
     summaries, changes = can_do.for_report(options, context, found.skills, deadline=deadline)
@@ -350,7 +363,8 @@ def scan(options: ScanOptions) -> Report:
         agents=tuple(agent_reports), root_name=os.path.basename(options.root), details=scan_details(found),
         connected=({**connected.report_block(state, context), "registry": registry}
                    if state is not None and context is not None else None), lint=skill_lints,
-        capabilities=summaries, capability_changes=changes, analysis=analysed, dependencies=dependency_phase.block,
+        capabilities=summaries, capability_changes=changes, references=referred, analysis=analysed,
+        dependencies=dependency_phase.block,
         dependency_files_checked=dependency_phase.checked_files)
     report = report.sorted()
     if state is not None and context is not None and report.connected is not None:
@@ -873,6 +887,22 @@ def check_lock(options: ScanOptions, found: Discovery, errors: list[Notice], *, 
     except lockfile.LockUnreadable as exc:
         errors.append(Notice("lock_unreadable", lockfile.LOCK_PATH, str(exc)))
         return LockState()
+
+
+def follow_references(options: ScanOptions, found: Discovery, notices: list[Notice], deadline: Deadline | None) -> list | None:
+    """2.0.0: what `--follow-references` fetched, None without it or on a pull or merge request from a fork or Dependabot, as for
+    `--probe`: whoever opened it chose the addresses."""
+    if not options.follow_references:
+        return None
+    from spellwarden_cli import ci, net, probing, references  # here, not at the top: only this option loads them
+
+    context = options.context if options.context is not None else ci.detect(options.env)
+    if context.is_request and (context.fork or context.dependabot):
+        notices.append(Notice("references_fork_disabled", "", "--follow-references is off on a pull or merge request from a "
+                                                              "fork or Dependabot: whoever opened it chose the addresses"))
+        return None
+    on_event = probing.event_logger(options.log)
+    return references.follow(found, notices, make_fetcher=lambda: net.Fetcher(on_event=on_event), deadline=deadline)
 
 
 def settings_location(options: ScanOptions, context: CiContext) -> str:
