@@ -282,9 +282,6 @@ _CURL_THROUGH = frozenset({"x", "proxy", "preproxy", "socks4", "socks4a", "socks
 _THROUGH = re.compile(r"^(?:\w+://)?(?:[^@/]*@)?(?:[^:\[\]]*:[0-9]*:(?=[^:]))?")  # `host:port:` of --resolve and --connect-to
 _WGET_VALUES = frozenset({"O", "o", "a", "P", "t", "T", "U", "w", "Q", "e", "i", "l", "A", "R", "D", "I", "X", "B"})
 _JQ_WHOLE = re.compile(r"^\s*(?:\.|@\w+|tostring|tojson|\{.*\}|\.\s*\|\s*(?:@\w+|tostring|tojson))?\s*$", re.DOTALL)
-_MEANT = _KEEPS | _SHELLS | _INLINE | frozenset(  # the programs `Shell._program` has a meaning for
-    ". 7z 7za ag awk bsdtar compgen cp curl cut dd dig ditto drill echo egrep env eval fd fgrep find gawk gh gpg grep host install jq ls mail mailx mapfile msmtp mutt mv nc ncat netcat nslookup openssl perl "
-    "ping print printenv printf rar read readarray rg rsync scp sed sendmail set sftp socat source ssh tar telnet wget xargs yq zip".split())
 _ASSIGNING = frozenset({"export", "declare", "typeset", "local", "readonly"})
 
 
@@ -569,10 +566,10 @@ class Shell(Reading):
             printed = self._called(name, args, given)
             # a function can be named as a program and not be what runs: `command curl`, a definition in a branch, `unset -f`. Which of the
             # two it is, this cannot always tell, so a name that means something here is read as both
-            return fv.join((printed, self._program(name, args, words, plain, given, line))) if name in _MEANT else printed
+            return fv.join((printed, self._program(name, args, words, plain, given, line, function=True)))
         return self._program(name, args, words, plain, given, line)
 
-    def _program(self, name: str, args: list[Value], words: list[str], plain: list[Value], given: Value, line: int) -> Value:
+    def _program(self, name: str, args: list[Value], words: list[str], plain: list[Value], given: Value, line: int, *, function: bool = False) -> Value:
         if name in ("curl", "wget"):
             return self._fetch(name, args, words, given, line)
         if name in ("echo", "printf", "print"):
@@ -654,7 +651,7 @@ class Shell(Reading):
             source = fv.join((given, *(self.read(arg, line) for arg in plain), *(self.read(Value(tuple(text[3:] for text in arg.texts)), line) for arg, word in zip(args, words, strict=True) if word.startswith("if="))))
             self._out(args, words, source, line, "-o", "--output", "of=")
             return source
-        if name in _SILENT or not name:
+        if name in _SILENT or not name or function:  # a function of the script whose name is no program's this knows
             return NOTHING
         return replace(fv.join((given, *args, *(self.read(arg, line) for arg in plain))), texts=(), name="", target=None).graded(fv.UNSURE)
 

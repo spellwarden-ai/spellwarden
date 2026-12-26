@@ -285,14 +285,14 @@ class Facts:
 
     def known(self, name: str) -> bool:
         """Whether the name is one of a program, so that a function of the name does not hide it."""
-        name = re.sub(r"(?:\.exe|(?<=[a-z])[\d.]+)$", "", name) or name
-        return name in known_programs.NAMES or name in _PLAIN or name in _CHANGES
+        bare = re.sub(r"(?:\.exe|(?<=[a-z])[\d.]+)$", "", name)
+        return any(form in known_programs.NAMES or form in _PLAIN or form in _CHANGES for form in (name, bare))
 
     def programs(self) -> None:
         """The programs found, without the functions of the skill's own scripts. A function that has the name of a known program
         hides nothing: whether the function or the program runs depends on where and whether it was defined."""
         for (name, path), line in sorted(self.started.items(), key=lambda entry: (_order((entry[0][1], entry[1])), entry[0][0])):
-            if name not in self.functions or self.known(name):
+            if name not in self.functions or self.known(name) or (name, path) in self.typed:
                 self.add("program", name, line, path)
                 if (name, path) in self.typed:
                     self.direct.setdefault(name, (path, line))
