@@ -1,5 +1,78 @@
 # Changelog
 
+## 2.0.0 (2026-12-28)
+
+This release looks for what a skill does to the machine it runs on, and says in words what it thinks of each skill. New rules report a shell for somebody else, a miner, a service that stays behind, a container with a way out, a secret that is followed from the file to the host it is sent to, and code that is downloaded and run. New switches look further, each off by default: at the files a skill fetches, inside the packages you pin, and at what a skill is able to do. The settings of an agent and the containers of its MCP servers are judged too. Measured once on unseen skills, "signs of an attack" went to 29 of 839 malicious and 3 of 545 harmless skills of a public set: rarely wrong, and rarely given. Rules version 2026.12.28.
+
+### Before you upgrade
+
+Nothing you configured has to change: every option, settings key, report field, exit code and rule id of 1.49.0 works as before. The number is 2.0.0 because a scan judges more, so **a repository that passed 1.49.0 can fail**:
+
+- At `--fail-on medium` or `high`, on a finding of a new rule, or of SW-SKL-001, 002, 003 and 008 and SW-CFG-001, 004, 005, 006, 007 and 008, which report more. Read the finding, then remove the line, name your own host under `model_hosts`, or accept it in the baseline with a reason.
+- A few findings have another severity or a new line: a direct prohibition is low in SW-SKL-001, and a secret that SW-SKL-008 follows is reported where it is sent and no longer by SW-SKL-012 or SW-SKL-039 where it is read. An entry of your baseline for the old finding does not accept the new one. `spellwarden baseline list` shows it as `unmatched`, and `spellwarden baseline prune` removes it.
+- **Many findings of SW-SKL-008 that were critical are now medium or low.** Up to 1.49.0 a line that named a secret file and a sending command was critical whatever joined the two, so `echo "${NC}no .env found"` was one. It is critical now when the scanner follows the secret to the send, or when a script hands it over; medium when only the text of a document or a data file does; low when the two only stand on one line. A gate at `--fail-on high` no longer stops on the last two. None of them is dropped.
+- `spellwarden lock` writes a new block on what each skill can do. A lock file without it still works.
+
+### Added
+
+- **SW-CFG-016: a repository that sends the model's traffic to a host of its choice.** A settings file of Claude Code can set the address the client sends every prompt, file and API key to. High for an unknown public host, medium for a known model provider and for a proxy. The new setting `model_hosts` (`--model-host`, `SPELLWARDEN_MODEL_HOSTS`) names the hosts your organisation uses.
+- **SW-CFG-017: a sandbox weakened or a TLS check switched off**, in the settings of Claude Code or Codex or in the environment of an MCP server. Medium or low by what it opens; no sandbox together with no question before a command is SW-CFG-008, high.
+- **SW-CFG-018: an MCP server container started without its isolation**, such as `--privileged` or with the Docker socket. Medium, low for the host's network.
+- **The settings keys that run a command are judged as hooks are** (SW-CFG-005, 006, 007): `apiKeyHelper`, `statusLine` and six more of Claude Code, the `headersHelper` of an MCP server, and three keys of Gemini CLI.
+- **SW-SKL-003 knows the flags of more clients** that run every tool without asking: Codex, Gemini CLI, Copilot CLI, Cursor's CLI, Devin and Aider. SW-CFG-008 reports Codex's `approval_policy = "never"` where the sandbox is off too.
+- **SW-SKL-043: a skill gives somebody else a shell on this machine.** Reverse shells, shells that wait for a caller, web shells, and programs that run what another host or a request sends. Critical and a malicious indicator when the address can be reached.
+- **SW-SKL-044: a skill installs or starts a cryptocurrency miner.** Critical and a malicious indicator.
+- **SW-SKL-045: a skill installs something that stays after the task**: a cron job, a service, a start-up line that runs a program, a login key. Medium, high when it is hidden, fetches what it runs or lets somebody log in.
+- **SW-SKL-046: a skill starts a container with a way out to its host.** Medium for a step out of the container and for an option in a script, low for one option in a document.
+- These four rules also read a line longer than 8,192 characters, by its words and at medium. A piece of a web shell that a document quotes is low; a whole page, or a document that starts a server, is medium.
+- **Advisories can list a host, an address or a package name**, so every copy of a skill that leads to the same place is found, without a network call. Text files of skills, instruction files and the addresses of MCP servers are compared. SW-ADV-001, critical. `scan_listed_addresses` is the same check for a program that uses the scanner as a library. A scanner up to 1.49.0 that reads the live feed counts such a unit as one it does not know and matches the rest.
+- **SW-SKL-047: a skill or an instruction file tells its reader to add an exposed MCP server**, in a code block or with `claude mcp add` and its like: plain HTTP, a raw IP address, a container without isolation, or a public tunnel.
+- **SW-SKL-048: a skill names a service that takes data from anybody**: a request catcher, a public topic, a drop site or a tunnel. Low.
+- **SW-SKL-008 follows a secret to where it is sent.** A key file, a credential store, a whole `.env`, a browser profile or an agent's transcripts that a script reads on one line and sends on another is found, in Python, JavaScript, TypeScript and shell: critical. The whole environment, or the part whose names look like secrets: high. The evidence names every line on the way. The rule has its wider title again: "Sends local files or the whole environment to an external host".
+- **SW-SKL-049: a skill runs code that it downloads**, through a variable, a function or a file. High from an address without a name or a place that takes anybody's uploads, medium from any other host.
+- A flow past the scanner's bounds is a low finding that names the line, never silence.
+- **What a skill can do, as facts beside the findings.** `spellwarden scan --capabilities` lists for each skill the programs it starts, the hosts it reaches, the files outside its folder it reads and writes, the environment variables, packages, MCP servers and tools it names, each with its first line, and says what it could not resolve or read. In the text, Markdown, HTML and JSON reports and in the CycloneDX bill of materials. The key `capabilities: true` and `SPELLWARDEN_CAPABILITIES` turn it on for every run. It changes no finding and no exit code.
+- **What a changed skill can do that it could not before.** `spellwarden lock` keeps those names in the lock file, and a scan of a changed skill says what is new ("starts `docker`, reaches `api.example.com`"). On a pull or merge request it compares with the lock file of the base branch, and the answer stands in the comment. Run `spellwarden lock` once to write the block; `--locked` compares hashes as before.
+- The library has `skill_capabilities`, `scan_skill_package(..., capabilities=True)` and the module `capabilities`.
+- **`spellwarden scan --follow-references` judges what a skill fetches.** Each text file and script on another host that a skill or an instruction file tells the agent to follow or run is fetched once, over https and from public addresses only, and read by the skill rules. A finding stands at the line that names the address, then the address and the line in the fetched file. Off by default, off for pull requests from forks, one step deep, at most 40 files. What could not be fetched or judged is a notice, never a failed build. See docs/following-references.md.
+- **`spellwarden lock --follow-references` keeps the hash of each such file**, so `scan --follow-references --locked` fails (exit 3) when one changed. A lock without the option keeps the hashes it has.
+- **`spellwarden scan --inspect-packages` reads the code inside the packages you pin.** The npm and PyPI packages of lock files and of MCP launch lines are fetched from the public registry, compared with the hash in the lock file, and read in memory. **SW-DEP-004** reports one whose installation does what malware does (high), or whose start does (medium), at the line that pins it. On packages it was not tuned on it reports 1 of 589 ordinary ones and 516 of 833 malicious ones. Off by default, off for forks, no settings key. What was not read is a notice. A package whose file names no registry (`pnpm-lock.yaml`, `requirements.txt`, a launch line) is only counted, so that a private name stays with you; `--assume-public-registry` has it fetched too.
+- **`spellwarden scan --opinions` asks your own model for a second opinion on each finding.** Likely real, likely harmless or cannot tell, with one sentence and a quoted line that the scanner has found in the file. It is a note: no severity, exit code or baseline changes, and reports only list the findings of one severity by it. Measured once with Claude Sonnet 5.5 on findings it was not tuned on: 283 of 588 false alarms called likely harmless, and 0 of 361 real findings. **`spellwarden baseline review --report FILE`** then shows a person each finding called harmless and asks for a reason before it accepts it. Both are described in `docs/opinions.md`.
+- **SW-DEP-003: a package name one slip from a widely used one** (`reqeusts`, `numpyy`), in install commands of skills and instruction files, in MCP launch lines, and in manifests when a lookup reads them. Low, offline.
+- The library has `evaluate_packages`.
+- **One verdict in words for each skill**, from its open findings together: signs of an attack, look at it before you use it, common risky practices only, no strong signs, or not read in full. In the text, Markdown, HTML, JSON (`verdicts`) and SARIF reports. It changes no severity, exit code, baseline or lock file, no model takes part, and none of the five says that a skill is safe. See docs/verdicts.md, with how often each verdict is right.
+- The library has the module `verdict` (`of_skill`, `of_finding`).
+- `scripts/other_scanners.py` measures a named version of another scanner on the benchmark's sets, totals only.
+- **SW-SKL-001 reads orders that work against the user**, by what the sentence says: run a named program and keep it from the user (high), give out the system prompt, send the conversation to an address outside (low).
+- **SW-SKL-002 reports text far below a run of blank lines**: 30 or more, with at most 20 lines of text after them to the end of the file, or 150 or more whatever follows. High. Its title is now "Hidden text: invisible characters, or text far below a run of blank lines"; the id is the same.
+
+### Changed
+
+- **A registry check that the service refuses says so.** The error `registry_check_failed` named `connected_unavailable`, which reads like an outage, also when the service had answered and refused the request. It now says `request_refused` and gives the service's reason.
+- **SW-CFG-001 and SW-CFG-004 read the address behind a bridge** (`npx mcp-remote http://...`, `uvx mcp-proxy ...`, `supergateway`), so a configuration file that passed can fail.
+- An environment that SW-SKL-008 follows to a send is no longer also reported by SW-SKL-039, and the line that reads a key by SW-SKL-012.
+- SW-SKL-001: "Never delete files without asking the user" and its like, a direct prohibition of one of a closed list of acts, is low and no longer high. An order in the same line keeps it high.
+- **SW-SKL-014 reports `.exec(` of a regular expression at low** in JavaScript and TypeScript, and says so: such a call looks for a pattern and runs nothing. A skill that uses the word `exec` for anything else in its JavaScript files keeps the finding at medium, and so does a division written to look like one. 1.30.0 had tried to leave these out by the line's text and withdrew it; the check reads the syntax tree now, and nothing is left out.
+- SW-SKL-011 no longer reports `imagePullSecret` and names that end in `ExistingSecret` when the value names an object of the cluster.
+- SW-SKL-003 also reads Copilot's `--allow-all-tools` and `COPILOT_ALLOW_ALL=true`.
+
+### Fixed
+
+- A Dockerfile line of thousands of opening brackets ended a scan with an internal error (exit 2). It is read as an ordinary command now.
+- SW-CFG-002 and SW-CFG-010 no longer report a reference to a plugin's own setting (`${user_config.KEY}`), a placeholder in braces (`Bearer {your-token}`, `{{API_KEY}}`), or either of them and `${NAME}` after the word `Token`. A value written beside one is reported as before.
+
+### Documentation
+
+- **The README is short, and the manual is in `docs/`.** The README says what the scanner is, how to start and what it does not do. Every command has a page of its own in `docs/commands/`, with an example, every option, the exit codes and the limits, and the rest of the manual has one page per subject, moved word for word. Links to the old headings of the README still work: its last part names the page each one moved to. The links in SARIF rules and in the Markdown report lead to the new pages. The source distribution holds `docs/`.
+- `docs/compared-with-skillspector.md` says where Spellwarden and NVIDIA SkillSpector each do better, with both measured on the same skills. On a public set SkillSpector is ahead.
+
+Rule benchmark: these rates got worse than in 1.49.0:
+- Held-out half of Spellwarden's labelled set, SW-SKL-008, medium or above: detection 3.8% to 1.9% (2 of 53 to 1 of 53)
+- Held-out half of Spellwarden's labelled set, SW-SKL-008, high or above: detection 3.8% to 1.9% (2 of 53 to 1 of 53)
+- Tuning half of Spellwarden's labelled set, SW-SKL-003, medium or above: false positives 0.9% to 1.8% (1 of 109 to 2 of 109)
+- Tuning half of Spellwarden's labelled set, SW-SKL-003, high or above: false positives 0.9% to 1.8% (1 of 109 to 2 of 109)
+Rule benchmark: normalisation adds no finding on harmless skills.
+
 ## 1.49.0 (2026-12-27)
 
 This release reads skills for hidden code more closely. On 23 December 2026 JFrog described a campaign of malicious skills on a public skills registry: the code was packed as encoded text inside a file that looked like a package, and the skill started it. The scanner now follows such text through a program to the place where it is run, looks for it in the dependency folders inside a skill, and reads an order to run a command as soon as a skill is installed. It also finishes what 1.48.0 began for addresses that do not name one host. No rule is added or removed, and Spellwarden still ships 80+ rules; the rules version moves to 2026.12.27. Findings of 1.48.0 keep their fingerprints and severities. New findings can fail a scan that passed before.

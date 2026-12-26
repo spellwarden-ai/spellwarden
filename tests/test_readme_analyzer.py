@@ -78,8 +78,8 @@ def test_the_measured_rates_are_published_with_the_other_figures_and_the_conditi
     rules = rows["The rules on the same set, medium or above ([table above](#measured-rates), scanner 1.30.0)"]
     assert "36.1% (303 of 839; 32.9% to 39.4%) | 26.2% (143 of 545; 22.7% to 30.1%)" in rules
     benchmark = README[README.index("<!-- benchmark:start -->"):README.index("<!-- benchmark:end -->")]
-    assert ("| MaliciousSkillBench test split (source-disjoint) | 1384 | medium or above | 36.1% (303 of 839; 32.9% to 39.4%) | "
-            "26.2% (143 of 545; 22.7% to 30.1%) | 0 |") in benchmark  # the comparison is the rule benchmark's own row
+    assert ("| MaliciousSkillBench test split (source-disjoint) | 1384 | medium or above | 39.5% (331 of 839; 36.2% to 42.8%) | "
+            "26.2% (143 of 545; 22.7% to 30.1%) | 0 |") in benchmark  # the rule benchmark's own row today: 1.30.0's false positives, more found since 2.0.0
     for needle in (entry["set"], "default sampling (no temperature set)", "on a Claude subscription",
                    "with Claude Sonnet 5 instead of Claude Sonnet 5.5; 60 of them were found",
                    "the published rates count those 65 as not found", "No harmless skill was answered by another model",

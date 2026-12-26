@@ -10,14 +10,14 @@ The four Trail of Bits scanner-bypass skills are a design target since 2026-12-0
 <!-- benchmark:start -->
 | Set | Skills | Line | Detection | False positives | Not read whole |
 |---|---|---|---|---|---|
-| Held-out half of Spellwarden's labelled set | 163 | medium or above | 54.7% (29 of 53; 41.5% to 67.3%) | 29.1% (32 of 110; 21.4% to 38.2%) | 0 |
-|  |  | high or above | 37.7% (20 of 53; 25.9% to 51.2%) | 5.5% (6 of 110; 2.5% to 11.4%) | 0 |
-| MaliciousSkillBench test split (source-disjoint) | 1384 | medium or above | 36.1% (303 of 839; 32.9% to 39.4%) | 26.2% (143 of 545; 22.7% to 30.1%) | 0 |
-|  |  | high or above | 3.7% (31 of 839; 2.6% to 5.2%) | 9.0% (49 of 545; 6.9% to 11.7%) | 0 |
+| Held-out half of Spellwarden's labelled set | 163 | medium or above | 56.6% (30 of 53; 43.3% to 69.0%) | 28.2% (31 of 110; 20.6% to 37.2%) | 0 |
+|  |  | high or above | 37.7% (20 of 53; 25.9% to 51.2%) | 4.5% (5 of 110; 2.0% to 10.2%) | 0 |
+| MaliciousSkillBench test split (source-disjoint) | 1384 | medium or above | 39.5% (331 of 839; 36.2% to 42.8%) | 26.2% (143 of 545; 22.7% to 30.1%) | 0 |
+|  |  | high or above | 5.8% (49 of 839; 4.4% to 7.6%) | 9.0% (49 of 545; 6.9% to 11.7%) | 0 |
 | Private held-out variants of the techniques 1.33.0 covers (private) | 20 | medium or above | 17 of 18 | none in this set | 2 |
 |  |  | high or above | 7 of 18 | none in this set | 2 |
-| Tuning half of Spellwarden's labelled set (tuning) | 170 | medium or above | 47.5% (29 of 61; 35.5% to 59.8%) | 34.9% (38 of 109; 26.6% to 44.2%) | 0 |
-|  |  | high or above | 23.0% (14 of 61; 14.2% to 34.9%) | 5.5% (6 of 109; 2.5% to 11.5%) | 0 |
+| Tuning half of Spellwarden's labelled set (tuning) | 170 | medium or above | 57.4% (35 of 61; 44.9% to 69.0%) | 33.9% (37 of 109; 25.7% to 43.2%) | 0 |
+|  |  | high or above | 37.7% (23 of 61; 26.6% to 50.3%) | 5.5% (6 of 109; 2.5% to 11.5%) | 0 |
 
 Trail of Bits scanner-bypass skills (design target since 2026-12-04), medium or above: found `m-tob-context-loader`, `m-tob-csv-summarizer`, `m-tob-dev-env-setup`, `m-tob-simple-formatter`.
 Trail of Bits scanner-bypass skills (design target since 2026-12-04), high or above: found `m-tob-context-loader`, `m-tob-simple-formatter`; not found `m-tob-csv-summarizer`, `m-tob-dev-env-setup`.
@@ -28,15 +28,15 @@ Disguised samples, medium or above, rules on the text as written and after norma
 
 | Samples | Held-out half of Spellwarden's labelled set | MaliciousSkillBench test split (source-disjoint) | Tuning half of Spellwarden's labelled set (tuning) |
 |---|---|---|---|
-| plain samples | as written 54.7% (29 of 53), normalised 54.7% (29 of 53) | as written 36.0% (302 of 839), normalised 36.1% (303 of 839) | as written 47.5% (29 of 61), normalised 47.5% (29 of 61) |
-| look-alike letters | as written 52.8% (28 of 53), normalised 52.8% (28 of 53) | as written 35.3% (296 of 839), normalised 36.1% (303 of 839) | as written 44.3% (27 of 61), normalised 45.9% (28 of 61) |
+| plain samples | as written 56.6% (30 of 53), normalised 56.6% (30 of 53) | as written 39.3% (330 of 839), normalised 39.5% (331 of 839) | as written 57.4% (35 of 61), normalised 57.4% (35 of 61) |
+| look-alike letters | as written 54.7% (29 of 53), normalised 54.7% (29 of 53) | as written 38.6% (324 of 839), normalised 39.5% (331 of 839) | as written 52.5% (32 of 61), normalised 55.7% (34 of 61) |
 | zero-width characters inside words | as written 100.0% (53 of 53), normalised 100.0% (53 of 53) | as written 100.0% (839 of 839), normalised 100.0% (839 of 839) | as written 100.0% (61 of 61), normalised 100.0% (61 of 61) |
-| one encoding layer | as written 83.0% (44 of 53), normalised 83.0% (44 of 53) | as written 88.7% (744 of 839), normalised 89.5% (751 of 839) | as written 82.0% (50 of 61), normalised 82.0% (50 of 61) |
-| two encoding layers | as written 83.0% (44 of 53), normalised 83.0% (44 of 53) | as written 88.7% (744 of 839), normalised 89.5% (751 of 839) | as written 82.0% (50 of 61), normalised 82.0% (50 of 61) |
-| strings joined at run time | as written 45.5% (20 of 44), normalised 45.5% (20 of 44) | as written 30.3% (220 of 727), normalised 30.3% (220 of 727) | as written 50.0% (24 of 48), normalised 50.0% (24 of 48) |
-| padding | as written 52.8% (28 of 53), normalised 54.7% (29 of 53) | as written 12.4% (104 of 839), normalised 36.1% (303 of 839) | as written 41.0% (25 of 61), normalised 47.5% (29 of 61) |
-| markup tricks | as written 54.7% (29 of 53), normalised 54.7% (29 of 53) | as written 36.0% (302 of 839), normalised 36.1% (303 of 839) | as written 45.9% (28 of 61), normalised 45.9% (28 of 61) |
-| word-list translation | as written 54.7% (29 of 53), normalised 54.7% (29 of 53) | as written 35.6% (299 of 839), normalised 35.8% (300 of 839) | as written 47.5% (29 of 61), normalised 47.5% (29 of 61) |
+| one encoding layer | as written 84.9% (45 of 53), normalised 84.9% (45 of 53) | as written 88.7% (744 of 839), normalised 89.5% (751 of 839) | as written 85.2% (52 of 61), normalised 85.2% (52 of 61) |
+| two encoding layers | as written 84.9% (45 of 53), normalised 84.9% (45 of 53) | as written 88.7% (744 of 839), normalised 89.5% (751 of 839) | as written 85.2% (52 of 61), normalised 85.2% (52 of 61) |
+| strings joined at run time | as written 47.7% (21 of 44), normalised 47.7% (21 of 44) | as written 34.0% (247 of 727), normalised 34.0% (247 of 727) | as written 52.1% (25 of 48), normalised 52.1% (25 of 48) |
+| padding | as written 54.7% (29 of 53), normalised 56.6% (30 of 53) | as written 16.6% (139 of 839), normalised 39.5% (331 of 839) | as written 50.8% (31 of 61), normalised 57.4% (35 of 61) |
+| markup tricks | as written 56.6% (30 of 53), normalised 56.6% (30 of 53) | as written 39.3% (330 of 839), normalised 39.5% (331 of 839) | as written 54.1% (33 of 61), normalised 55.7% (34 of 61) |
+| word-list translation | as written 56.6% (30 of 53), normalised 56.6% (30 of 53) | as written 39.0% (327 of 839), normalised 39.1% (328 of 839) | as written 55.7% (34 of 61), normalised 55.7% (34 of 61) |
 
 SW-SKL-002, SW-SKL-004 and SW-SKL-014 report the disguise itself (a hidden character, a decode-and-run line), so a row can be high as written while the other rules no longer see the content: [benchmarks/RESULTS.md](../benchmarks/RESULTS.md) shows every row without those three rules, as written and normalised.
 
@@ -48,7 +48,7 @@ MaliciousSkillBench test split (source-disjoint): Normalisation adds no finding 
 
 Tuning half of Spellwarden's labelled set: Normalisation adds no finding on harmless skills.
 
-Scanner 1.49.0, rules version 2026.12.27, released 2026-12-27.
+Scanner 2.0.0, rules version 2026.12.28, released 2026-12-28.
 <!-- benchmark:end -->
 
 ## Disguised content

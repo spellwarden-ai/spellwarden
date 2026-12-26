@@ -114,6 +114,24 @@ More, with the settings for forks and other CI services: [Use it in CI](https://
 
 What leaves your machine: nothing of your content, unless you turn on an option that says so. In CI the scanner sends one small [usage ping](https://github.com/spellwarden-ai/spellwarden/blob/main/docs/usage-ping.md), which `--no-telemetry` turns off.
 
+## Spellwarden and SkillSpector
+
+[NVIDIA SkillSpector](https://github.com/NVIDIA/SkillSpector) is the other free scanner people ask about. Neither one replaces the other:
+
+| | Spellwarden | SkillSpector |
+|---|---|---|
+| Made for | a whole repository, on every change | one skill, before you install it |
+| Reads | skills, MCP servers, agent settings, instruction files, agent cards | skills, and snapshots of the MCP Registry |
+| Result | findings, and a verdict in words | findings, and a score from 0 to 100 |
+| Malicious skills found, harmless ones flagged, on a public set | 39.5% and 26.2%, with a finding at medium or above | 38.5% and 11.6%, with a score above 20 |
+| The same on our own set | 56.6% and 28.2% | 47.2% and 22.7% |
+| Follows a secret to where it is sent | Python, JavaScript, TypeScript, shell | Python |
+| Notices a later change | a lock file | an accepted finding comes back |
+| A model reads along | off by default | on by default |
+| In CI | an Action, a GitLab component, a pre-commit hook | exit codes and SARIF |
+
+[The full comparison](https://github.com/spellwarden-ai/spellwarden/blob/main/docs/compared-with-skillspector.md), with every level, the sources, and how to repeat it.
+
 ## Documentation
 
 - **Set it up:** [settings](https://github.com/spellwarden-ai/spellwarden/blob/main/docs/settings.md), [presets](https://github.com/spellwarden-ai/spellwarden/blob/main/docs/presets.md), [lock file, baseline and reviewed lines](https://github.com/spellwarden-ai/spellwarden/blob/main/docs/lock-and-baseline.md), [rules of your own organisation](https://github.com/spellwarden-ai/spellwarden/blob/main/docs/org-rules.md)

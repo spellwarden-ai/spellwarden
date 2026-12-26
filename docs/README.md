@@ -32,6 +32,7 @@ The [README](../README.md) is the short version. These pages hold everything els
 - [Delegation rules](delegation-rules.md): which agents a repository may call
 - [Description lint](description-lint.md): notes on how well a skill's description works
 - [Frameworks](frameworks.md): how the rules map to published frameworks
+- [Spellwarden and SkillSpector](compared-with-skillspector.md): where each of the two scanners is stronger
 
 ## Set it up
 

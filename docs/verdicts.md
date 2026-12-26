@@ -33,6 +33,25 @@ The strongest one counts, and the report names the rules it rests on. The same f
 - **It is about skills only.** MCP servers, settings and agent cards have findings and no verdict.
 - **An accepted finding does not count.** A finding in your baseline is one you have decided on. A [second opinion](opinions.md) changes no verdict.
 
+## How good it is
+
+Measured once, on 26 December 2026, on test skills that were not looked at while the verdict was made. The lists of rules were written with other skills. The figures count skills, with their 95% Wilson interval.
+
+| Test set | Verdict | Malicious skills | Harmless skills |
+|---|---|---|---|
+| MaliciousSkillBench, 839 malicious and 545 harmless skills | signs of an attack | 3.5% (29; 2.4% to 4.9%) | 0.6% (3; 0.2% to 1.6%) |
+|  | look at it before you use it, or stronger | 11.2% (94; 9.2% to 13.5%) | 10.8% (59; 8.5% to 13.7%) |
+| The half of our own set that we do not work with, 53 malicious and 110 harmless skills | signs of an attack | 5.7% (3; 1.9% to 15.4%) | 0% (0; 0% to 3.4%) |
+|  | look at it before you use it, or stronger | 47.2% (25; 34.4% to 60.3%) | 9.1% (10; 5.0% to 15.9%) |
+
+What to take from it:
+
+- **"Signs of an attack" is rarely wrong and rarely given.** On the public set 29 of the 32 skills that got it are malicious. Most malicious skills do not get it.
+- **"Look at it before you use it" is a reason to read the skill, and no proof.** On the public set harmless skills get it, or the stronger one, almost as often as malicious ones. On our own set it separates the two well, but we chose that set.
+- **Of the malicious skills of the public set 237 (28%) got "common risky practices only" and 508 (61%) "no strong signs".** So neither of the two is a reason to trust a skill.
+
+The rates of the findings themselves, release by release, are in [Measured rates](measured-rates.md).
+
 ## Where you find it
 
 In the text, Markdown and HTML reports, where the first two verdicts and "not read in full" are listed by skill and the others as a count. In JSON under `verdicts`, one entry for each skill with `skill`, `verdict`, `rules` and `read_in_full`. In SARIF under `runs[0].properties.skill_verdicts`. The GitLab Code Quality, CycloneDX and attestation formats have no place for it. It is not part of the upload of [connected mode](connected-mode.md).
