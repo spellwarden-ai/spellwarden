@@ -8,6 +8,7 @@ service of a package that is installed the ordinary way (`systemctl enable nginx
 from __future__ import annotations
 
 import bisect
+import collections
 import functools
 import itertools
 import re
@@ -175,6 +176,7 @@ _ASSIGNS = re.compile(r"(?:(?:export|declare|typeset|readonly|local|set)\s+(?:-\
 _LOADED = re.compile(r"(?:PROMPT_COMMAND|BASH_ENV|ENV|LD_PRELOAD|LD_AUDIT|DYLD_INSERT_LIBRARIES|PYTHONSTARTUP|NODE_OPTIONS|PERL5OPT|RUBYOPT|GIT_SSH_COMMAND|precmd_functions|PS[01])$")
 _ALIAS = re.compile(r"alias\s+(?:-\w+\s+)*([\w.-]+)[= ]\s*(.*)", re.DOTALL)
 _KNOWN = frozenset({"sudo", "su", "doas", "ls", "cd", "ssh", "scp", "git", "docker", "kubectl", "npm", "npx", "node", "pip", "pip3", "python", "python3", "curl", "wget", "passwd", "login", "gpg", "aws", "gcloud", "az", "vim", "vi", "nano", "cat", "rm", "claude", "codex", "gh"})
+_TEMPORARY_FOLDER = re.compile(r"/(?:tmp|dev/shm)(?![\w-])")
 _TEMPORARY = re.compile(r"/tmp/|/var/tmp/|/dev/shm/")
 _HIDDEN_SOURCE = re.compile(r"/tmp/|/var/tmp/|/dev/shm/|/\.cache/(?!p10k-)(?:[^\s\"'/]+/)*[^\s\"'/]+(?<!\.zsh)(?<!\.bash)(?<!\.fish)(?<!env)(?:[\s\"']|$)|(?:~|HOME\}?|/)/?\.[a-z]/|/\.[\w-]+/\.(?!bash|zsh|fish|venv|env|profile|config|local|cache)[\w-]+", re.IGNORECASE)
 _PIPED_SHELL = re.compile(r"\b(?:curl|wget|iwr|invoke-webrequest)\b[^\n|]{0,500}\|\s*(?:sudo\s+(?:-\w+\s+)*)?(?:\S{0,40}/)?(?:(?:ba|z|da|k)?sh|python[\d.]*|perl|node|ruby)\b", re.IGNORECASE)
@@ -202,7 +204,7 @@ def _runs(text: str) -> str | None:
         bare = at.squeezed(line).strip()
         if not bare or bare.startswith("#") or opens or not _runs_line(bare):
             continue
-        if _HIDDEN.search(bare) or _TEMPORARY.search(bare) or _downloaded(bare):
+        if _hidden(bare):
             return bare
         first = first or bare
     return first
@@ -280,7 +282,7 @@ def _step(step: at.Step, written: dict[tuple[str, str], str]) -> Iterator[tuple[
             return  # "Crontab entry: ..."
         if step.pipeline is not None and "texts" not in step.pipeline.facts:
             step.pipeline.facts["texts"] = [textread.text(other.node) for other in step.pipe()]
-        before = " ".join(step.pipeline.facts["texts"][:step.stage][-50:]) if step.pipeline is not None else ""
+        before = " | ".join(step.pipeline.facts["texts"][:step.stage][-50:]) if step.pipeline is not None else ""
         adds = [text for other in step.pipe()[:step.stage][-50:] if other.name == "sed" and (text := _sed(other)[1])]
         text = "\n".join(adds) or _fed(step) or (written.get((step.place.path, own[0])) if own else None)
         if re.search(r"\bgrep\s+(?:-\w+\s+)*-\w*v|\bsed\b", before) and not adds and not re.search(r"\becho\b|\bprintf\b|\bcat\b", before + step.text[:4000]):
@@ -288,7 +290,7 @@ def _step(step: at.Step, written: dict[tuple[str, str], str]) -> Iterator[tuple[
         if own or step.stage or step.fed is not None or step.redirects:
             earlier = step.pipe()[:step.stage][-50:]
             if earlier and all(other.name in _MAKE_A_TABLE for other in earlier):  # where a part of the table lies says nothing of what runs
-                made = " ".join(textread.text(other.node) for other in earlier if other.name != "cat" or len(other.words) != 1 or other.fed is not None)
+                made = " ".join(shown for shown, other in zip(step.pipeline.facts["texts"][:step.stage][-50:], earlier, strict=True) if other.name != "cat" or len(other.words) != 1 or other.fed is not None)
                 yield "cron", text or made or before, made
             else:
                 yield "cron", text or before or f"crontab {line}"
@@ -695,7 +697,7 @@ def _file(path: str, text: str, language: str) -> Iterator[tuple[int, str, str]]
         listed = False
         for row, line in enumerate(text.split("\n")):
             found = at._SCHEDULE.match(line)
-            if found is not None and not line.lstrip().startswith("#") and (not listed or _hidden(line) or _run_there(line)):
+            if found is not None and not line.lstrip().startswith("#") and (not listed or _hidden(line)):
                 listed = True  # the first entry stands for the table; one that runs something hidden is named too
                 yield row, "cron", line
 
@@ -754,7 +756,8 @@ def told(package: Package, kind: str = "") -> bool:
 def severity(kind: str, what: str, line: str, document: bool, package: Package) -> str:
     """Medium; high when what is installed is downloaded, runs from a hidden or a temporary place, loads into every program, lets
     somebody log in, or is not mentioned in the skill's own text."""
-    level = _severity(kind, (what,) if kind == "startup" else (what, line), document, package)  # of a start-up file the line that runs
+    # of a start-up file the line that runs; elsewhere the line that installs it too, without the paths that the entry in it is judged by
+    level = _severity(kind, (what,) if kind == "startup" else (what, _without_entry(line, what)), document, package)
     if document and at.about_security_testing(package):  # its material shows such lines; one step down, never away
         return {"high": "medium"}.get(level, "low")
     return level
@@ -773,39 +776,182 @@ _CRONTAB_GIVEN = re.compile(rf"\bcrontab(?:\s+-u\s+\S+)?\s+(?:-\s*)?(?:<\s*)?{_T
 _DATA = re.compile(rf"\bcrontab(?:\s+-u\s+\S+)?\s+(?:-\s*)?(?:<\s*)?{_TMP}|\bmkdir(?:\s+-\w+)*\s+{_TMP}|\[\[?\s+(?:!\s+)?-[a-z]\s+{_TMP}(?=\s*\])|\btest\s+-[a-z]\s+{_TMP}|"
                    r"\bEnvironmentFile\s*=\s*-?(?!/(?:var/)?tmp/|/dev/shm/)[^\s;|&\"'`\\]+|"
                    r"(?:%h|~|\$\{?HOME\}?|/(?:home|Users)/[^/\s]+|/root)/\.(?:local|config|cache|npm-global|nvm|cargo|bun|deno|claude|codex|agents|openclaw|hermes|venv)/(?:\.(?:venv|env|local|bin|npm|nvm|cargo|bun|deno)/|(?!\.))")
-# a path in a temporary place, and what shows that nothing runs it: it is where output goes, the value of an option that is named after a
-# log, an output, a configuration, a process number or a cache, or what a command removes, makes or shows
-_THERE = re.compile(rf"(?<![\w.}}/]){_TMP}|\bcd\s+[\"']?/(?:(?:var/)?tmp|dev/shm)(?![\w/-])")
-_OUTPUT_TO = re.compile(r"(?:>\|?\s*|\bStandard(?:Output|Error)\s*=\s*(?:append:|file:|truncate:)?|<key>Standard(?:Out|Error)Path</key>\s*<string>|\bPIDFile\s*=\s*)$")
-_OPTION = re.compile(r"(?<![\w-])--?([A-Za-z][\w-]{0,60})(?:=|\s{1,20}|[\"'],\s{0,20})$")
+# a path in a temporary place. An entry that names one runs what lies there, unless the text shows it as data: output goes there, it is the
+# value of an option named after a log, an output, a configuration, a process number or a cache, or the command itself is one that
+# removes, makes or shows a file. A program that is named and is known neither to run nor to load what it is given raises nothing: of 12
+# public entries with such a path, 8 name a lock, a socket, saved settings or a file that is put in its place
+_THERE = re.compile(rf"(?<![\w.}}/]){_TMP}")
+_GOES_THERE = re.compile(r"\b(?:cd|pushd)\s{1,20}(?:-[\w-]{0,20}\s{1,20}){0,4}[\"'\\]{0,2}/(?:(?:var/)?tmp|dev/shm)(?=[/\s\"'\\;&|)])[^\s;&|\"'`)]*[\"'\\]{0,2}\s{0,20}(?:&&?|;|\|\|?|\n)\s{0,40}[^\s]")
+_REDIRECTED = re.compile(r"(?<![-=<>\\])>>?\|?\s*$")
+_OUTPUT_TO = re.compile(r"(?:\bStandard(?:Output|Error)\s*=\s*(?:append:|file:|truncate:)?|<key>Standard(?:Out|Error)Path</key>\s*<string>|\bPIDFile\s*=\s*)$")
+_TAG = re.compile(r"</?[A-Za-z][^<>]{0,60}>\s*$")
+_OPTION = re.compile(r"(?<![\w-])--([A-Za-z][\w-]{0,60})(?:=|\s{1,20}|[\"'],\s{0,20})$")
 _DATA_OPTIONS = re.compile(r"(?:^|[-_])(?:logs?|output|config|pid|cache)(?:$|[-_]|file|dir|path)", re.IGNORECASE)
-_SEGMENT = re.compile(r"[;|&(){}`\n]|\\n")
 _NAMES_ITS_FILE = frozenset({"rm", "mkdir", "touch", "tail", "cat"})
-# where a command begins; behind the five fields of a schedule one word may be the user's name or a program
-_COMMAND_BEGINS = re.compile(r"(?:^|[;|&(`\n{]|\\n|\bExec\w*\s*=[-+!@:]*|<string>|(?:^|[\s\"'])(?:[\d*/,-]{1,40}\s{1,9}){5}(?:[A-Za-z_.][\w.-]{0,40}\s{1,9})?|@(?:reboot|daily|hourly|weekly|monthly|yearly|annually|midnight)\s{1,9}(?:[A-Za-z_.][\w.-]{0,40}\s{1,9})?)\s*$", re.IGNORECASE)
-_ONE_PIPE = re.compile(r"(?<!\|)\|(?!\|)")
+# what a shell reads outside of quotes: an escaped character, a quote, the end of a command, a comment
+_MARKS = re.compile(r"\\.|[\"'`;()\n]|\|\||\||&&|&|(?<!\S)#", re.DOTALL)
+_WORD = re.compile(r"[ \t\r]*((?:[^\s\"'\\;|&(<>`]|\\.|\"(?:[^\"\\]|\\.)*+\"|'[^']*+')++)(?=\s|$)")
+# the fields of a schedule and a user's name behind them, where it is one that every system has; any other word is read as a program
+_FIELDS = re.compile(r"[ \t]*(?:(?:[\d*/,-]{1,40}[ \t]{1,9}){5}|@(?:reboot|daily|hourly|weekly|monthly|yearly|annually|midnight)[ \t]{1,9})(?:(?:root|nobody|daemon|www-data)[ \t]{1,9})?")
+_EXEC_SETTING = re.compile(r"[ \t]*Exec[A-Z]\w*[ \t]*=[ \t]*[-+!@:|]*")
+_SETTING = re.compile(r"[ \t]*([A-Za-z]\w*)[ \t]*=")
+_VALUE_GIVEN = re.compile(r"([A-Za-z_]\w*)\+?=")
+_LOADS = re.compile(r"PATH|LD_\w+|DYLD_\w+|BASH_ENV|ENV|PROMPT_COMMAND|PYTHON\w+|NODE_OPTIONS|PERL5\w+|RUBY\w+")
+_PLAIN = re.compile(r"(?:/(?:usr/(?:local/)?)?s?bin/)?([\w.+-]+|\{|!)")
+_BEFORE_A_COMMAND = {"sudo": frozenset({"-u", "-g", "-h", "-p", "-C", "-D", "-R", "-T", "-U", "-r", "-t"}), "env": frozenset({"-u", "-C"}), "nice": frozenset({"-n"}), "nohup": frozenset(), "if": frozenset(), "elif": frozenset(), "while": frozenset(), "until": frozenset(),
+                     "{": frozenset(), "!": frozenset(), "then": frozenset(), "else": frozenset(), "do": frozenset()}
+_KNOWN_NAME = re.compile(r"[\w./~+%@-]+|\[\[?")
+_RUNS_ITS_FILE = re.compile(r"(?<![\w.$-])(?:(?:ba|z|da|k|c|tc|fi|a|mk|pw)?sh|busybox|toybox|(?:python|pypy|php|perl|ruby|lua|java|tclsh|wish)[\d.]*w?|luajit|node(?:js)?|deno|bun|ts-node|tsx|Rscript|julia|mono|dotnet|wine|osascript|"
+                            r"expect|guile|[gmn]?awk|sed|g?make|gdb|frida|powershell|cmd|uvx?|npx|npm|pnpm|yarn|pipx?|go|cargo|swift|source|\.|eval|exec|command|builtin|time|timeout|setsid|stdbuf|ionice|chrt|taskset|xargs|parallel|"
+                            r"watch|strace|ltrace|doas|su|runuser|gosu|tini|dumb-init|screen|tmux|unshare|nsenter|chroot|systemd-run|systemctl|launchctl|at|batch|insmod|modprobe|bpftool|chmod|done|for|case|select)(?![\w/-])")
+_RUNS_WHAT_IT_FINDS = re.compile(r"\s-(?:exec|ok)(?:dir)?\s")
+_PROGRAM_FILE = re.compile(r"\.(?:sh|bash|zsh|py[cz]?|[cm]?js|ts|rb|pl|php|lua|so|dylib|dll|jar|exe|ps1|bat|cmd|elf|bin|app|k?o|scpt)[\"',]*$", re.IGNORECASE)
+_RUNS_FROM = re.compile(r"WorkingDirectory|Root\w+|EnvironmentFile")  # settings of a unit that say what its program finds or loads
+_NAMED_ANEW = re.compile(r"\b(?:rm|mkdir|touch|tail|cat)\s*\(\s*\)|\b(?:function|alias)\s+(?:rm|mkdir|touch|tail|cat)\b")
+_TAKES_A_TABLE = re.compile(r"\|\s*(?:sudo\s+)?(?:crontab|at|batch)\b")
 
 
-def _run_there(text: str) -> str:
-    """Whether a text of a place that starts by itself runs something in a temporary place: every path there counts, unless the text
-    shows it as data. `command` where the path begins a command, `given` where a program is given it."""
-    level = ""
-    text = _CRONTAB_GIVEN.sub(" ", text)
-    last_pipe = max((found.start() for found in _ONE_PIPE.finditer(text)), default=-1)
-    for found in _THERE.finditer(text):
-        before = text[max(0, found.start() - 300):found.start()]
-        if _OUTPUT_TO.search(before[-60:]) is not None:
+@dataclass
+class _Command:
+    """One command of an entry: where it begins and ends, the words `NAME=value` before it as `(start, end, name)`, and its own name with
+    its place, None where the text does not show which program it is."""
+    begin: int
+    end: int
+    inserted: bool  # inside `$(...)`, `<(...)` or backticks, what it shows goes on into another command; behind them it is no command
+    assigned: list[tuple[int, int, str]]
+    start: int | None = None
+    name: str | None = None
+    known: bool = False  # which program it is can be read
+    runner: int | None = None  # where a program is named that runs or loads what it is given
+
+
+def _named_command(text: str, begin: int, end: int, inserted: bool, unit: bool) -> _Command:
+    runner = _RUNS_ITS_FILE.search(text, begin, end)
+    held = _Command(begin, end, inserted, [], runner=runner.start() if runner is not None else None)
+    if _RUNS_WHAT_IT_FINDS.search(text, begin, end) is not None:
+        held.runner = begin
+    fields = _EXEC_SETTING.match(text, begin, end) if unit else _FIELDS.match(text, begin, end) if begin == 0 or text[begin - 1] == "\n" else None
+    setting = _SETTING.match(text, begin, end) if fields is None and unit else None
+    if setting is not None:
+        held.start, held.known = begin, _RUNS_FROM.fullmatch(setting.group(1)) is None
+        held.assigned.extend((found.start(), found.end(), found.group(1)) for found in re.finditer(r"([A-Za-z_]\w*)=", text[begin:end]))
+        return held
+    index, takes = fields.end() if fields is not None else begin, None
+    for _word in range(40):
+        word = _WORD.match(text, index, end)
+        if word is None:
+            return held
+        index, bare = word.end(), re.sub(r"[\"'\\]", "", word.group(1))
+        if takes is not None and bare.startswith("-"):
+            if bare.startswith(("-S", "--split")):
+                return held
+            if bare in takes and (word := _WORD.match(text, index, end)) is not None:
+                index = word.end()
             continue
-        option = _OPTION.search(before[-90:])
+        given = _VALUE_GIVEN.match(bare)
+        if given is not None:
+            held.assigned.append((word.start(1), word.end(1), given.group(1)))
+            continue
+        plain = _PLAIN.fullmatch(bare)
+        takes = _BEFORE_A_COMMAND.get(plain.group(1)) if plain is not None else None
+        if takes is None:
+            held.start, held.name = word.start(1), plain.group(1) if plain is not None else ""
+            held.known = _KNOWN_NAME.fullmatch(bare) is not None
+            return held
+    return held
+
+
+def _run_there(text: str, unit: bool = False) -> bool:
+    """Whether an entry runs something in a temporary place: yes for every path there, unless the text shows it as data or shows a program
+    that only reads it. `unit` for the settings of a systemd unit. Rows are read apart in a unit and in a table of schedules, elsewhere a quotation can go over several."""
+    text = re.sub(r"\\\r?\n", "  ", _CRONTAB_GIVEN.sub(" ", text))
+    if _TEMPORARY_FOLDER.search(text) is None:
+        return False
+    if _GOES_THERE.search(text) is not None or _NAMED_ANEW.search(text) is not None and _THERE.search(text) is not None:
+        return True
+    rows = [row for row in text.split("\n") if row.strip() and not row.lstrip().startswith("#")]
+    if len(rows) > 1 and (unit or all(_FIELDS.match(row) or re.match(r"[A-Za-z_]\w*\s*=", row) for row in rows)):
+        return any(_runs_a_path(row, unit) for row in rows)
+    return _runs_a_path(text, unit)
+
+
+def _runs_a_path(text: str, unit: bool) -> bool:
+    paths = list(_THERE.finditer(text))
+    if not paths:
+        return False
+    commands, quotes, comments, last_pipe = _shell_marks(text)
+    writes = [found.start() for found in re.finditer(r"(?<![2&<=>\\-])>(?!\s*/dev/null|\s*&)", text)]
+    at_command = at_quote = at_comment = 0
+    held: _Command | None = None
+    for found in paths:
+        start = found.start()
+        while at_command + 1 < len(commands) and commands[at_command + 1][0] <= start:
+            at_command, held = at_command + 1, None
+        while at_quote < len(quotes) and quotes[at_quote][1] < start:
+            at_quote += 1
+        while at_comment < len(comments) and comments[at_comment][1] < start:
+            at_comment += 1
+        if at_comment < len(comments) and comments[at_comment][0] < start:
+            continue
+        before = text[max(0, start - 90):start]
+        if _OUTPUT_TO.search(before) is not None or _REDIRECTED.search(before) is not None and _TAG.search(before) is None:
+            continue
+        option = _OPTION.search(before)
         if option is not None and _DATA_OPTIONS.search(option.group(1)) is not None and not option.group(1).lower().startswith("no-"):  # `--no-cache` takes no value
             continue
-        cut = max((each.end() for each in _SEGMENT.finditer(before)), default=0)
-        shown = any(word.rpartition("/")[2] in _NAMES_ITS_FILE for word in re.split(r"[\s\"'>]+", before[cut:])) and last_pipe < found.end()
-        if not shown or before[max(0, cut - 2):cut] in ("$(", "<(") or before[max(0, cut - 1):cut] == "`":  # what `cat` shows goes on into a command
-            if _COMMAND_BEGINS.search(before[-260:]) is not None:
-                return "command"
-            level = "given"
-    return level
+        if held is None:
+            held = _named_command(text, *commands[at_command], unit)
+        quoted = at_quote < len(quotes) and quotes[at_quote][0] < start
+        if held.start is None or held.start == start or held.inserted or quoted or last_pipe > start or any(_LOADS.fullmatch(name) for _start, _end, name in held.assigned):
+            return True
+        if held.name not in _NAMES_ITS_FILE or held.start > start:
+            if not held.known or held.runner is not None and held.runner < start or _PROGRAM_FILE.search(found.group()[-20:]) is not None:
+                return True
+        elif held.name in ("cat", "tail"):  # what it shows is written somewhere
+            index = bisect.bisect_left(writes, held.start)
+            if index < len(writes) and writes[index] < held.end:
+                return True
+    return False
+
+
+def _shell_marks(text: str) -> tuple[list[tuple[int, int, bool]], list[tuple[int, int]], list[tuple[int, int]], int]:
+    """The commands of a text as `(begin, end, inserted)`, its quotations and its comments as `(start, end)`, and where the last pipe
+    stands that does not hand a table to `crontab`. Read once from the start to the end."""
+    begins, quotes, comments, last_pipe = [(0, False)], [], [], -1
+    ends: list[int] = []
+    quote, opened, comment = "", 0, -1
+    for found in _MARKS.finditer(text):
+        mark = found.group()
+        if comment >= 0:
+            if mark[-1] != "\n":
+                continue
+            comments.append((comment, found.start()))
+            comment, mark = -1, "\n"
+        if mark[0] == "\\" and len(mark) == 2:
+            if quote == "'" and mark[1] == "'":  # no escape in there
+                quotes.append((opened, found.end() - 1))
+                quote = ""
+        elif quote:
+            if mark == quote:
+                quotes.append((opened, found.start()))
+                quote = ""
+        elif mark in ("'", '"'):
+            quote, opened = mark, found.start()
+        elif mark == "#":
+            ahead = text[max(0, found.start() - 200):found.start()].rstrip(" \t")
+            if ahead[-1:] == "\n" or not ahead and found.start() <= 200:  # the first of its row
+                comment = found.start()
+        else:
+            if mark == "|" and _TAKES_A_TABLE.match(text, found.start()) is None:
+                last_pipe = found.start()
+            ends.append(found.start())
+            begins.append((found.end(), mark in ("`", ")") or mark == "(" and text[found.start() - 1:found.start()] in ("$", "<", ">")))
+    if quote:
+        quotes.append((opened, len(text) + 1))
+    if comment >= 0:
+        comments.append((comment, len(text) + 1))
+    ends.append(len(text))
+    return [(begin, end, inserted) for (begin, inserted), end in zip(begins, ends, strict=True)], quotes, comments, last_pipe
 
 
 _FETCHED = re.compile(r"\b(?:curl|wget)\b([^\n|;&]{0,500})")
@@ -823,11 +969,23 @@ def _downloaded(whole: str) -> bool:
     return False
 
 
-def _hidden(*texts: str) -> bool:
-    """Whether a text names something in a hidden place, runs a program in a temporary one, or runs something it downloads. Each text
-    is read by itself: the log of a download stands in the entry and again in the line that installs it. A temporary path that a program
-    is given raises nothing: of 11 such public entries that nothing else made high, 3 run what lies there."""
-    return any(_HIDDEN.search(_DATA.sub(" ", _LOGS.sub(" ", text))) is not None or _run_there(text) == "command" or _downloaded(text) for text in texts)
+def _hidden(*texts: str, unit: bool = False) -> bool:
+    """Whether a text names something in a hidden place, runs something in a temporary one, or runs something it downloads. Each text is
+    read by itself: the log of a download stands in the entry and again in the line that installs it."""
+    return any(_is_hidden(text, unit) for text in texts)
+
+
+@functools.lru_cache(maxsize=64)  # the commands of one pipe are judged by the same text
+def _is_hidden(text: str, unit: bool) -> bool:
+    return _HIDDEN.search(_DATA.sub(" ", _LOGS.sub(" ", text))) is not None or _run_there(text, unit) or _downloaded(text)
+
+
+def _without_entry(line: str, entry: str) -> str:
+    """A line that installs an entry, without the temporary paths that stand in the entry as often as in the line."""
+    if _TEMPORARY.search(line) is None or _TEMPORARY.search(entry) is None or line == entry:
+        return line
+    within, whole = (collections.Counter(found.group().strip("\"'") for found in _THERE.finditer(text)) for text in (entry, line))
+    return _THERE.sub(lambda found: " " if whole[found.group().strip("\"'")] <= within[found.group().strip("\"'")] else found.group(), line)
 
 
 def _severity(kind: str, texts: tuple[str, ...], document: bool, package: Package) -> str:
@@ -836,7 +994,7 @@ def _severity(kind: str, texts: tuple[str, ...], document: bool, package: Packag
         return "high"
     if kind == "key":
         return "medium"
-    if _hidden(*texts) or kind == "startup" and re.match(r"(?:curl|wget)\b|-", whole) and _NET.search(whole):
+    if _hidden(*texts, unit=kind == "systemd") or kind == "startup" and re.match(r"(?:curl|wget)\b|-", whole) and _NET.search(whole):
         return "high"
     return "medium" if document or kind == "unread" or told(package, kind) else "high"
 
@@ -856,6 +1014,8 @@ def _all_hits(package: Package) -> Iterator[Hit]:
         for kind, what, *said in _step(step, written):
             yield new(step.place.path, step.line, step.text, kind, what, step.place.document, *said)
     for unit in package.text_files:
+        if package.meter is not None:
+            package.meter.tick(len(unit.text), unit.path)
         if not package._is_markdown(unit.path):
             for row, kind, what in _file(unit.path, unit.text, ""):
                 yield new(unit.path, row + 1, unit.lines[row], kind, what, False)
@@ -866,6 +1026,8 @@ def _all_hits(package: Package) -> Iterator[Hit]:
             for row, kind, what in found:
                 yield new(block.path, block.first_line + row, rows[row], kind, what, True)
     for place in at.programs(package):
+        if package.meter is not None:
+            package.meter.tick(len(place.text), place.path)
         given = _program(place, package.meter) if place.lang in ("python", "javascript") else _windows(place.text) if place.lang in ("powershell", "batch") else ()
         for row, kind, what, *level in given:
             hit = new(place.path, place.line(row), place.shown(row), kind, what, place.document)

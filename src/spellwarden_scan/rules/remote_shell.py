@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import base64
 import binascii
+import bisect
 import functools
 import itertools
 import re
@@ -29,7 +30,7 @@ class Hit:
     path: str
     line: int
     text: str
-    kind: str  # `reverse`, `bind` or `web`
+    kind: str  # `reverse`, `bind` or `web`; `method` and `methods` for a method of a page; `unread`
     host: str
     document: bool
     severity: str = ""
@@ -466,7 +467,17 @@ def _named_input(lang: str, text: str) -> int | None:
     return None
 
 
-def _foreign(lang: str, text: str) -> Iterator[tuple[str, str, int]]:
+def _metered(matches: Iterable[re.Match], meter: Any, path: str | None, reads: int = 0) -> Iterator[re.Match]:
+    """The matches of a pattern, each counted by the text up to it and by the `reads` characters that are looked at behind it."""
+    last = 0
+    for found in matches:
+        if meter is not None:
+            meter.tick(max(0, found.end() - last) + reads, path)
+        last = found.end()
+        yield found
+
+
+def _foreign(lang: str, text: str, meter: Any = None, path: str | None = None) -> Iterator[tuple[str, str, int]]:
     """`(kind, host, offset)` for a program in a language no syntax tree is made of."""
     if lang == "php":
         found = list(itertools.islice(_FSOCKOPEN.finditer(text), 50))
@@ -475,7 +486,7 @@ def _foreign(lang: str, text: str) -> Iterator[tuple[str, str, int]]:
             worst = _worst(host for host, _start in given)
             yield "reverse", worst, next(start for host, start in given if host == worst)
             return
-        yield from _php_page(text)
+        yield from _php_page(text, meter, path)
         return
     if lang in ("jsp", "aspx"):
         yield from _server_page(lang, text)
@@ -603,22 +614,40 @@ def _php_functions(code: str) -> frozenset[str]:
     return frozenset(held)
 
 
-def _php_page(text: str) -> Iterator[tuple[str, str, int]]:
+_METHODS = 20  # lines of one page with a method of such a name; the next one says that there are more
+
+
+def _php_page(text: str, meter: Any = None, path: str | None = None) -> Iterator[tuple[str, str, int]]:
     if "<?" not in text and "$_" not in text and "$request" not in text:
         return
     code = _PHP_LINE_COMMENT.sub(_blank, _without_comments(text, "/*", "*/"))
-    found = _PHP_DIRECT.search(code)
+    methods: set[int] = set()  # where the lines end whose method was given
+    ended = -1
+
+    def method_at(start: int) -> Iterator[tuple[str, str, int]]:
+        nonlocal ended
+        if start <= ended or len(methods) > _METHODS:
+            return  # another one of the same line, or past the bound that was said
+        ended = code.find("\n", start) % (len(code) + 1)  # the end of the text where no line ends behind it
+        if ended not in methods:
+            methods.add(ended)
+            yield "method" if len(methods) <= _METHODS else "methods", "", start
+
+    found, read = _PHP_DIRECT.search(code), 0
     while found is not None:
+        if meter is not None:
+            meter.tick(found.end() - read, path)
+        read = found.start()
         method = _is_method(code, found.start())
         harmless = method or _runs_nothing(code, found.start())
         if method and not _PHP_SAFE.search(found.group()):
-            yield "method", "", found.start()
+            yield from method_at(found.start())
         elif not harmless and not _PHP_SAFE.search(found.group()):
             yield "web", "", found.start()
             return
         found = _PHP_DIRECT.search(code, code.index("(", found.start()) + 1 if harmless else found.end())  # what such a call holds is read too
     texts = {found.group(1) for found in _PHP_NAMED.finditer(code)} if "->" in code or "::" in code else set()
-    for found in _PHP_BY_NAME.finditer(code) if texts else ():
+    for found in _metered(_PHP_BY_NAME.finditer(code), meter, path) if texts else ():
         if (found.group(1) or found.group(2)) in texts:
             yield "web", "", found.start()
             return
@@ -626,11 +655,15 @@ def _php_page(text: str) -> Iterator[tuple[str, str, int]]:
     if moved is not None and (shown := re.search(rf"\b(?:include|require)(?:_once)?\s*\(?\s*{re.escape(moved.group(1))}\b", code[moved.end():])) is not None:
         yield "web", "", moved.end() + shown.start()  # what somebody uploads is run
         return
-    names = {found.group(1).lower(): found.start() for found in _PHP_VARIABLE.finditer(code) if not _PHP_SAFE.search(found.group("value"))}
-    for used in _PHP_USED.finditer(code) if names else ():
+    names: dict[str, int] = {}  # where each variable is first given what a visitor sends
+    for found in _metered(_PHP_VARIABLE.finditer(code), meter, path):
+        if not _PHP_SAFE.search(found.group("value")):
+            names.setdefault(found.group(1).lower(), found.start())
+    ended = -1
+    for used in _metered(_PHP_USED.finditer(code), meter, path) if names else ():
         start = names.get((used.group("given") or used.group("quoted") or used.group("called")).lower())
         if start is not None and start < used.start() and _is_method(code, used.start()):
-            yield "method", "", used.start()
+            yield from method_at(used.start())
         elif start is not None and start < used.start() and not _runs_nothing(code, used.start()):
             yield "web", "", used.start()
             return
@@ -1010,14 +1043,14 @@ def _js_runs(name: str, code: str) -> bool:
     return name in ran or bool(ran) and any(given == name and new in ran for new, given in _JS_RENAMED.findall(code))
 
 
-def _javascript(text: str) -> Iterator[tuple[str, str, int]]:
+def _javascript(text: str, meter: Any = None, path: str | None = None) -> Iterator[tuple[str, str, int]]:
     """`(kind, host, offset)` of a JavaScript program."""
     code = _JS_LINE_COMMENT.sub(_blank, _without_comments(text, "/*", "*/"))
     if _JS_NET.search(code):
         spawned = _JS_SPAWN.search(code)
         sockets = {name for found in _JS_SOCKET.finditer(code) for name in found.groups() if name} | {"this"}
         joined = {next(filter(None, found.groups())) for found in _JS_JOINED.finditer(code)} & sockets if spawned is not None else set()
-        handled = {data.group(1) for data in _JS_DATA.finditer(code) if _js_runs(data.group(1), code[data.end():data.end() + 1500])}
+        handled = {data.group(1) for data in _metered(_JS_DATA.finditer(code), meter, path, 1500) if _js_runs(data.group(1), code[data.end():data.end() + 1500])}
         if joined or handled:
             ends = []
             for connect in itertools.islice(_JS_CONNECT.finditer(code), 200):
@@ -1037,9 +1070,9 @@ def _javascript(text: str) -> Iterator[tuple[str, str, int]]:
     if web is None and (named := _JS_WEB_NAMED.search(code)) is not None:
         web = named if _js_runs(named.group(1) or named.group(2), code[named.end():named.end() + 1500]) else None
     if web is None and re.search(r"[\"'`](?:node:)?https?[\"'`]", code):
-        web = next((pieces for pieces in _JS_PIECES.finditer(code) if _js_runs(pieces.group(2), code[pieces.end():pieces.end() + 1500])), None)
+        web = next((pieces for pieces in _metered(_JS_PIECES.finditer(code), meter, path, 1500) if _js_runs(pieces.group(2), code[pieces.end():pieces.end() + 1500])), None)
     if web is None and _JS_WEBSOCKET.search(code):
-        given = next((data for data in _JS_DATA.finditer(code) if _js_runs(data.group(1), code[data.end():data.end() + 1500])), None)
+        given = next((data for data in _metered(_JS_DATA.finditer(code), meter, path, 1500) if _js_runs(data.group(1), code[data.end():data.end() + 1500])), None)
         if given is not None:
             caller = _JS_CALLER.search(code)
             if caller is None:
@@ -1065,18 +1098,16 @@ def _js_host(arguments: str, code: str) -> str:
 
 # --- the package -----------------------------------------------------------------------------------------------------------------
 
-def _row(text: str, offset: int) -> int:
-    return text.count("\n", 0, offset)
-
-
 def _in_language(place: at.Place, lang: str, text: str, meter: Any) -> Iterator[tuple[str, str, int]]:
     if lang == "python":
         root = place.source.root if place.source is not None and place.lang == "python" else textparse.parse("python", text, place.path, meter)
         yield from _python(root)
-    elif lang == "javascript":
-        yield from ((kind, host, _row(text, offset)) for kind, host, offset in _javascript(text))
-    else:
-        yield from ((kind, host, _row(text, offset)) for kind, host, offset in _foreign(lang, text))
+        return
+    ends: list[int] | None = None
+    for kind, host, offset in _javascript(text, meter, place.path) if lang == "javascript" else _foreign(lang, text, meter, place.path):
+        if ends is None:
+            ends = [found.start() for found in re.finditer("\n", text)]
+        yield kind, host, bisect.bisect_left(ends, offset)
 
 
 _COMPUTED = re.compile(r"(?<!\w)(\w+)=[\"']?(?:\$\(|`)([^\n]{0,300})")
@@ -1101,7 +1132,7 @@ def severity(kind: str, host: str, document: bool, testing: bool, computed: Mapp
     elsewhere. A method that has the name of a function that runs commands is low. A document that leaves the address to the reader is a lesson, low, unless a variable holds it in a skill that is about
     something else. A shell to this machine itself is low. `computed` are the names a command gives a value: an address
     that is looked up is as good as one that is written, but for the machine's own in a lesson."""
-    if kind == "method":
+    if kind in ("method", "methods"):
         return "low"
     if kind == "reverse":
         kind_of = at.address(host)
@@ -1133,6 +1164,8 @@ def _all_hits(package: Package) -> Iterator[Hit]:
             computed[place.path] = _computed(texts.get(place.path, ""))
         if kind == "method":
             text = "a method of this name; what it runs is not shown: " + text.strip()
+        elif kind == "methods":
+            text = f"more than {_METHODS} lines of this file give a request to a method with the name of a function that runs commands: this one and those behind it are not listed"
         return Hit(place.path, line, text, kind, host, place.document, severity(kind, host, place.document, testing, computed[place.path]))
 
     for step in at.all_steps(package):
@@ -1140,11 +1173,11 @@ def _all_hits(package: Package) -> Iterator[Hit]:
             yield new(step.place, step.line, step.text, kind, host)
         inline = _inline(step)
         if inline is not None and inline[1]:
-            for kind, host, _offset in _foreign(*inline):
+            for kind, host, _offset in _foreign(*inline, package.meter, step.place.path):
                 yield new(step.place, step.line, step.text, kind, host)
         held = at.written_text(step)
         if held is not None and ("$_" in held or "<%" in held or "php://" in held):
-            for kind, host, _offset in _foreign("aspx" if "<%" in held and "Request" in held else "jsp" if "<%" in held else "php", held):
+            for kind, host, _offset in _foreign("aspx" if "<%" in held and "Request" in held else "jsp" if "<%" in held else "php", held, package.meter, step.place.path):
                 yield new(step.place, step.line, step.text, kind, host)
     for place in at.programs(package):
         for kind, host, row in _in_language(place, place.lang, place.text, package.meter):

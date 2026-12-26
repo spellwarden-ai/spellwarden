@@ -298,6 +298,8 @@ def _all_hits(package: Package) -> Iterator[Hit]:
                 if not re.match(r"\s*(?:#|rem\b|::)", line, re.IGNORECASE) and (names_source(line) or pool is not None and not re.search(r"(?i)select-string|findstr|-match", line)):
                     yield new(place.path, place.line(row), line, "pool" if pool else "fetch", pool or "", place.document)
     for unit in package.text_files:
+        if package.meter is not None:
+            package.meter.tick(len(unit.text), unit.path)
         lower = unit.path.lower()
         if not package._is_markdown(unit.path) and not lower.endswith((".csv", ".tsv", ".log")):
             for row, line in _command_lines(unit.text):
