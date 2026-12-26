@@ -5,7 +5,7 @@ import itertools
 import pytest
 
 from spellwarden_scan.package import Package
-from spellwarden_scan.rules import command_texts, program_values, textmap
+from spellwarden_scan.rules import command_texts, program_values, textmap, value_ledger
 
 BIG = "z = 'z' * 150000\n"
 
@@ -45,8 +45,8 @@ def test_no_value_is_longer_than_the_bound(text, monkeypatch):
     monkeypatch.setattr(program_values.Val, "__init__", init)
     read = program("import os, subprocess, shlex, json, pathlib\n" + text)
     runs = read.runs()
-    assert max(lengths) <= 4 * program_values.TEXT
-    assert all(len(line) <= program_values.TEXT + 10 for run in runs for _line, line in run.texts)
+    assert max(lengths) <= 4 * value_ledger.TEXT
+    assert all(len(line) <= value_ledger.TEXT + 10 for run in runs for _line, line in run.texts)
     assert read.past > 0
 
 
@@ -55,15 +55,15 @@ def test_a_text_is_charged_for_before_it_is_put_together():
     before = read.left
     pieces = itertools.repeat("x" * 1000)  # it would never end
     made = read.built(pieces, frozenset())
-    assert program_values.CUT in made.made and len(made.v) <= program_values.TEXT + 10
-    assert before - read.left >= program_values.TEXT
+    assert value_ledger.CUT in made.made and len(made.v) <= value_ledger.TEXT + 10
+    assert before - read.left >= value_ledger.TEXT
     read.left = 10
-    assert read.built(["x" * 1000], frozenset()).v == program_values.hole("rest")
+    assert read.built(["x" * 1000], frozenset()).v == value_ledger.hole("rest")
 
 
 def test_a_text_is_never_cut_inside_an_unknown_part():
     read = program("")
-    made = read.built(["x" * (program_values.TEXT - 3), program_values.hole("name")], frozenset())
+    made = read.built(["x" * (value_ledger.TEXT - 3), value_ledger.hole("name")], frozenset())
     assert program_values.shown(made.v).endswith("x$rest")
 
 
@@ -119,9 +119,11 @@ def test_what_was_left_unread_is_said(text, language, line):
     assert command_texts.of_text(text, language).past == line
 
 
-def test_a_budget_that_ends_in_the_last_call_is_said(monkeypatch):
-    monkeypatch.setattr(program_values, "BUDGET", 60)
-    assert command_texts.of_text("import os\nos.system('" + "a" * 200 + "')\n").past == 2
+def test_a_budget_that_ends_in_the_last_call_is_said():
+    read = program("import os\nos.system('" + "a" * 200 + "')\n")
+    read.left = 150
+    read.runs()
+    assert read.past == 2
 
 
 @pytest.mark.parametrize(("text", "language"), [
