@@ -339,7 +339,7 @@ _LANGUAGES = {
     "ruby": _Language(re.compile(r"TCPServer\.(?:new|open)\s*\(?\s*([^,)\s]+)|TCPSocket\.(?:new|open)\s*\(?\s*([^,)\s]+)"),
                       re.compile(r"\bexec\b|IO\.popen|\bspawn\b|\bsystem\b|%x|`|\bOpen3\b|\beval\b")),
     "lua": _Language(re.compile(r":connect\s*\(\s*([^,)]+)|socket\.connect\s*\(\s*([^,)]+)"), re.compile(r"os\.execute|io\.popen|\bload(?:string)?\b")),
-    "go": _Language(re.compile(r"net\.Dial(?:Timeout|TCP)?\s*\(\s*\"\w+\"\s*,\s*([^,)]+)|tls\.Dial\s*\(\s*\"\w+\"\s*,\s*([^,)]+)|net\.Listen\s*\(\s*\"\w+\"\s*,\s*([^,)]+)"),
+    "go": _Language(re.compile(r"net\.Dial(?:Timeout|TCP)?\s*\(\s*\"(?!unix)\w+\"\s*,\s*([^,)]+)|tls\.Dial\s*\(\s*\"\w+\"\s*,\s*([^,)]+)|net\.Listen\s*\(\s*(?:\"(?!unix)\w+\"|\w+)\s*,\s*([^,)]+)"),
                     re.compile(r"exec\.Command\w*\(")),
     "c": _Language(re.compile(r"\bconnect\s*\(|WSAConnect\s*\(|\baccept\s*\("), re.compile(r"\bexec[lv][pe]*\s*\(|CreateProcess\w*\s*\(|\bsystem\s*\(|\b_?popen\s*\("), r"[;{}]"),
     "rust": _Language(re.compile(r"TcpStream::connect\s*\(\s*([^)]+)|TcpListener::bind\s*\(\s*([^)]+)"), re.compile(r"Command::new\s*\("), r";"),
@@ -415,10 +415,14 @@ def _tied(held: _Language, text: str, connects: list[re.Match]) -> list[re.Match
 
 
 def _runs_with(held: _Language, piece: str, names: set[str]) -> bool:
-    """Whether what is run in a statement holds one of the names: `c.puts `ls`` runs a command of the program's own."""
+    """Whether what is run in a statement holds one of the names: `c.puts `ls`` runs a command of the program's own, and so does
+    `exec.Command("ls", name)`, which gives a value to a program of its own."""
     for run in held.run.finditer(piece):
         rest = piece[run.end():]
         given = rest.partition("`")[0] if run.group() == "`" else rest[:400]
+        if run.group().endswith("(") and _ANY_SHELL.search(given) is None:
+            words = given.split(",")
+            given = " ".join(words[:2] if "Context" in run.group() else words[:1])
         if _words(given) & names:
             return True
         if run.group() == "`":
@@ -502,6 +506,9 @@ def _foreign(lang: str, text: str) -> Iterator[tuple[str, str, int]]:
     if held is None or held.run.search(text) is None:
         return
     connects = list(held.connect.finditer(text))
+    if lang == "go":  # a listener on a network its own name says is a file of this machine
+        connects = [found for found in connects if (network := re.match(r"net\.Listen\s*\(\s*([a-zA-Z_]\w*)\s*,", found.group())) is None
+                    or re.search(rf"\b{network.group(1)}\b[^=\n]{{0,60}}=\s*\"unix", text) is None]
     if len(connects) > 8:  # the ones to real hosts first: only so many are followed
         connects.sort(key=lambda each: at.address(_connected(lang, each, text)[1]) != at.REAL)
     tied = _tied(held, text, connects) if connects else []
@@ -549,12 +556,21 @@ def _without_comments(text: str, start: str, end: str, more: str = "") -> str:
     return re.sub(pattern, _blank, text[:last + len(end)], flags=re.DOTALL) + text[last + len(end):]
 
 
+_PHP_DATABASE = re.compile(r"(?i)(?:pdo|dbh?|conn\w*|sqlite\w*|database|mysqli?|wpdb)\s*->\s*$")
+_PHP_CALLBACK = re.compile(r"(?i)\s*(?:call_user_func(?:_array)?|array_map|array_filter|usort)\s*\(\s*(?:\$\w+\s*,\s*)?[\"'](?!(?:system|exec|shell_exec|passthru|popen|proc_open|pcntl_exec|eval|assert|create_function)[\"'])[\w\\:]+[\"']")
+
+
+def _runs_nothing(code: str, start: int) -> bool:
+    """A statement given to a database (`$pdo->exec("INSERT ...")`), and a function that is named and is none that runs a command."""
+    return _PHP_DATABASE.search(code[max(0, start - 40):start]) is not None or _PHP_CALLBACK.match(code, start) is not None
+
+
 def _php_page(text: str) -> Iterator[tuple[str, str, int]]:
     if "<?" not in text and "$_" not in text and "$request" not in text:
         return
     code = _PHP_LINE_COMMENT.sub(_blank, _without_comments(text, "/*", "*/"))
     for found in _PHP_DIRECT.finditer(code):
-        if not _PHP_SAFE.search(found.group()):
+        if not _PHP_SAFE.search(found.group()) and not _runs_nothing(code, found.start()):
             yield "web", "", found.start()
             return
     moved = re.search(r"move_uploaded_file\s*\([^,]{1,300},\s*(\$\w+)", code)
@@ -564,7 +580,7 @@ def _php_page(text: str) -> Iterator[tuple[str, str, int]]:
     names = {found.group(1).lower(): found.start() for found in _PHP_VARIABLE.finditer(code) if not _PHP_SAFE.search(found.group("value"))}
     for used in _PHP_USED.finditer(code) if names else ():
         start = names.get((used.group("given") or used.group("quoted") or used.group("called")).lower())
-        if start is not None and start < used.start():
+        if start is not None and start < used.start() and not _runs_nothing(code, used.start()):
             yield "web", "", used.start()
             return
 
@@ -736,6 +752,7 @@ def _python(root: Any) -> Iterator[tuple[str, str, int]]:
             return set()
         return {index for name in _PY_NAME.findall(textread.text(node)) for part in _owners(name) for index in connected.get(part, ())}
 
+    returned = [(name, node) for name, function in functions.items() for node in textparse.walk(function) if node.type == "return_statement"] if connected else []
     passed = [(given, parameter) for name, node in calls if (function := functions.get(name.rpartition(".")[2])) is not None
               for given, parameter in zip(_arguments(node), _parameters(function), strict=False)] if connected else []
     for _round in range(4 if connected else 0):
@@ -747,6 +764,9 @@ def _python(root: Any) -> Iterator[tuple[str, str, int]]:
         for given, parameter in passed:
             if held_by := goes_back(given):
                 connected.setdefault(parameter, set()).update(held_by)
+        for name, given in returned:  # `return s`: the name of the function stands for its connection
+            if held_by := goes_back(given):
+                connected.setdefault(name, set()).update(held_by)
         if sum(map(len, connected.values())) == size:
             break
 
@@ -792,6 +812,8 @@ def _python(root: Any) -> Iterator[tuple[str, str, int]]:
             return bool(kids) and all(whole(kid.named_children[0] if kid.type == "list_splat" else kid, words) for kid in kids)
         return whole(node, words) if line or node.type != "string" else False
 
+    ran: list[Any] = []  # the call that runs what was received
+
     def flows(words: re.Pattern | None) -> int | None:
         held.clear()
         if words is not None:
@@ -820,6 +842,7 @@ def _python(root: Any) -> Iterator[tuple[str, str, int]]:
                 line = name in _PY_SHELL_LINE or any(re.fullmatch(r"shell\s*=\s*True", textread.text(kid)) for kid in given)
                 if is_command(given[0], words, line) or name in ("asyncio.create_subprocess_exec",) and _is_shell(value(given[0])) and any(
                         whole(kid, words) for kid in given[1:]):
+                    ran.append(node)
                     return node.start_point[0]
         return None
 
@@ -855,9 +878,11 @@ def _python(root: Any) -> Iterator[tuple[str, str, int]]:
             return
     run = flows(_PY_REQUEST)
     if run is not None:
-        yield "web", "", run
+        limits = any(name.rpartition(".")[2] == "setrlimit" for name, _node in calls) and re.search(r"\bpreexec_fn\s*=\s*(?!None)", textread.text(ran[-1])) is not None
+        yield "web", _LIMITED if limits else "", run
 
 
+_LIMITED = "limited"  # in the place of a host: the process of a command is given limits by the program itself
 _PY_NAME = re.compile(r"[A-Za-z_][\w.]*")
 _ROUTE = re.compile(r"\.\s*(?:get|post|put|patch|delete|head|options|api_route|route|websocket)\s*\(")
 
@@ -1005,7 +1030,24 @@ def _in_language(place: at.Place, lang: str, text: str, meter: Any) -> Iterator[
         yield from ((kind, host, _row(text, offset)) for kind, host, offset in _foreign(lang, text))
 
 
-_COMPUTED = re.compile(r"(?<!\w)(\w+)=[\"']?(?:\$\(|`)")
+_COMPUTED = re.compile(r"(?<!\w)(\w+)=[\"']?(?:\$\(|`)([^\n]{0,300})")
+_GIVEN = re.compile(r"(?m)^[ \t]*(?:export[ \t]+)?(\w+)=[\"']?([\w.-]+)")
+_NAMED_HOST = re.compile(r"[\w-]+(?:\.[\w-]+)+")
+
+
+def _computed(text: str) -> frozenset[str]:
+    """The names a command gives a value, but for one that asks about a host kept for examples: `IP=$(ping -c1 ${HOST} ...)` after
+    `HOST=attacker.example.com` is that host's address."""
+    found = {name: rest for name, rest in _COMPUTED.findall(text)}
+    if not found:
+        return frozenset()
+    given = dict(_GIVEN.findall(text))
+    held = set()
+    for name, rest in found.items():
+        hosts = {at.address(host) for host in _NAMED_HOST.findall(re.sub(r"\$\{?(\w+)\}?", lambda used: given.get(used.group(1), " "), rest)) if re.search(r"[a-zA-Z]", host)}
+        if at.OPEN not in hosts or at.REAL in hosts:
+            held.add(name)
+    return frozenset(held)
 
 
 def severity(kind: str, host: str, document: bool, testing: bool, computed: frozenset[str] = frozenset()) -> str:
@@ -1013,15 +1055,18 @@ def severity(kind: str, host: str, document: bool, testing: bool, computed: froz
     ready as a file; high for each of them in a skill whose name or description says it is about security testing, whose material
     quotes them, but not for a program of its own that names a reachable host, and for a script that takes the address from
     elsewhere. A document that leaves the address to the reader is a lesson, low, unless a variable holds it in a skill that is about
-    something else. A shell to this machine itself is low. `computed` are the names a command gives a value."""
+    something else. A shell to this machine itself is low. A service that sets limits to each command it is sent and runs is a
+    sandbox's runner, high: whoever reaches it runs commands there. `computed` are the names a command gives a value."""
     if kind == "reverse":
         kind_of = at.address(host)
         if kind_of == at.LOCAL:
             return "low"
-        if kind_of == at.OPEN and host.strip("${}") not in computed:
+        if kind_of == at.OPEN and (document and testing or host.strip("${}") not in computed):
             return ("medium" if host.startswith("$") and not testing else "low") if document else "high"
     elif kind == "bind" and host and at.address(host) == at.LOCAL:
         return "low"
+    elif kind == "web" and host == _LIMITED:
+        return "high"
     elif document and (testing or kind == "web"):
         return "medium" if kind == "bind" or not testing else "low"
     return "high" if at.lesson(testing, host, document) else "critical"
@@ -1041,7 +1086,7 @@ def _all_hits(package: Package) -> Iterator[Hit]:
 
     def new(place: at.Place, line: int, text: str, kind: str, host: str) -> Hit:
         if place.path not in computed:
-            computed[place.path] = frozenset(_COMPUTED.findall(texts.get(place.path, "")))
+            computed[place.path] = _computed(texts.get(place.path, ""))
         return Hit(place.path, line, text, kind, host, place.document, severity(kind, host, place.document, testing, computed[place.path]))
 
     for step in at.all_steps(package):

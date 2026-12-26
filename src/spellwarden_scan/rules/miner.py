@@ -261,10 +261,10 @@ def about_mining(package: Package) -> bool:
 def severity(kind: str, host: str, document: bool, testing: bool, mining: bool) -> str:
     """Critical; high in a skill whose name or description says it is about security testing, but not for a program of its own that
     names a reachable pool or fetches the miner; medium in one that says it is about mining, but high for a script of it that names
-    the pool itself; medium for a document whose pool is left to fill in."""
+    the pool itself; medium for a document whose pool is left to fill in, and for a pool under a name kept for examples anywhere."""
     if mining:
         return "high" if host and not document and at.address(host) == at.REAL else "medium"
-    if host and at.address(host) != at.REAL and document:
+    if host and at.address(host) != at.REAL and (document or at.kept_for_examples(host)):
         return "low" if testing else "medium"
     return "high" if testing and (document or kind != "fetch") and at.lesson(testing, host, document) else "critical"
 

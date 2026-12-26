@@ -24,8 +24,8 @@ SHELLS = frozenset({"sh", "bash", "zsh", "dash", "ksh", "ash", "mksh", "csh", "t
 WANTED = re.compile(
     r"/dev/(?:tcp|udp)/|/inet/(?:tcp|udp)/|\b(?:nc|ncat|netcat|socat|telnet|gs-netcat|powercat|ztcp)\b|s_client|s_server|mkfifo|\bsocket|\bdup2\b|fsockopen|net\.(?:connect|createConnection|"
     r"createServer|Socket|Dial)|TCPClient|TcpListener|PowerShellTcp|\$_(?:GET|POST|REQUEST|COOKIE|SERVER|FILES)|php://input|getParameter|"
-    r"TcpStream|net\.Listen|TCPS(?:ocket|erver)|\bonmessage\b|\bFastAPI\b|\bAPIRouter\b|[\"'\s]mcp[\"'\s,]+add|--?add-mcp|--device\b|/dev/(?:sd|hd|vd|xvd|nvme|dm-|mapper)|"
-    r"\breq\s*\.\s*(?:query|body|params)|ctx\s*\.\s*(?:query|request|params)|\bparams\s*\[|FormValue|URL\.Query|\$request->|responseText|websocket|child_process|socket\.io|containers/create|\bmcp\s+add|"
+    r"TcpStream|net\.Listen|TCPS(?:ocket|erver)|\bonmessage\b|\bFastAPI\b|\bAPIRouter\b|\badd-mcp|-device\b|/dev/(?:sd|hd|vd|xvd|nvme|dm-|mapper)|"
+    r"\breq\s*\.\s*(?:query|body|params)|ctx\s*\.\s*(?:query|request|params)|\bparams\s*\[|FormValue|URL\.Query|\$request->|responseText|websocket|child_process|socket\.io|containers/create|\bmcp[\"'\s,]+add|"
     r"WmiInstance|[\"'](?:at|batch)[\"']\s*,|__EventFilter|login item|special_time|"
     r"Request\s*[.\[(]|request\s*\.\s*(?:args|form|values|get_json|json|data|headers|cookies|GET|POST)|"
     r"xmr|wallet|minerd|miner\b|self\.(?:path|rfile)|stratum|coinhive|cryptonight|randomx|donate-level|\bpool\b|t-rex\b|"
@@ -664,6 +664,11 @@ class _Names:
         for word, node in calls:
             if word in known:
                 by_name.setdefault(word, []).append(node)
+        for name, found in by_name.items():
+            if len(found) > _CHOICES:  # the calls that hold a wanted word first, then the ones with a name in them
+                held = [(0 if wanted(text := textread.text(call)) else 1 if "$" in text else 2, call) for call in found]
+                self.past = self.past or sum(rank == 0 for rank, _call in held) > _CHOICES
+                by_name[name] = [call for _rank, call in sorted(held, key=lambda one: one[0])]
         # a function's own words are the ones of its calls, which stand below it: read, look at the calls, read again
         for _round in range(3 if by_name else 1):
             self.ends, self.given = {}, {}
@@ -676,7 +681,6 @@ class _Names:
                           for at, (_end, _around, name) in enumerate(self.functions) if name in by_name}
             if self.calls == before:
                 break
-            self.past = self.past or any(len(found) > _CHOICES and any(wanted(textread.text(call)) for call in found[_CHOICES:]) for found in by_name.values())
         for end, until, node in moves:
             words = self._words(node, {}, {})
             self.folders.append((end, until, words[0] if len(words) == 1 and words[0] not in ("-", "..") else ""))
@@ -1108,15 +1112,18 @@ def _inside(step: Step) -> Iterator[Step]:
             texts.append((_TIMES.sub("", held), "a schedule"))
     if step.name == "crontab" and step.fed:
         texts.append((_TIMES.sub("", step.fed), "a schedule"))
+    read = place.facts.setdefault("read", set())  # a command that is given once for each value of a name holds the same text each time
     inline = inline_program(step)
-    if inline is not None and wanted(inline[1]):
+    if inline is not None and (step.line, inline) not in read and wanted(inline[1]):
+        read.add((step.line, inline))
         lang, text = inline
         source = textmap.Source(place.path, lang, lang, text, step.line, place.source.meter) if lang in ("python", "javascript") else None
         written = Place(place.path, lang, text, step.line, place.document, source, "", place.depth + 1, True)
         place.facts.setdefault("programs", []).append(written)
         texts.extend((command, "") for _row, command in commands_of(written))
     for text, target in texts:
-        if wanted(text):
+        if (step.line, text, target) not in read and wanted(text):
+            read.add((step.line, text, target))
             source = textmap.Source(place.path, "bash", "bash", text, step.line, place.source.meter)
             inner = Place(place.path, "bash", text, step.line, place.document, source, target, place.depth + 1, True)
             yield from steps(inner)
@@ -1160,10 +1167,13 @@ def not_read(package: Package) -> list[Place]:
 # stands in the description of any skill
 _TESTING = re.compile(
     r"\b(?:pen[- ]?test(?:s|er|ers|ing)?|penetration[- ]test\w*|(?:red|purple)[- ]?team\w*|ctfs?|capture[- ]the[- ]flag|bug[- ]?bount\w*|(?:reverse|bind|web)[- ]?shells?|exploit(?:ation)?[- ](?:dev\w*|writing|write-?ups?|research|chains?|poc)|"
-    r"(?:binary|web|vulnerability|kernel|browser|post)[- ]?exploitation|exploit(?:ing|s)? (?:\w+ )?(?:vulnerabilit\w+|cves?)|privilege[- ]escalation|privesc|offensive[- ]security|offsec|oscp|ethical hack\w*|hackthebox|"
+    r"(?:binary|web|vulnerability|kernel|browser|post|basic|advanced|heap|stack)[- ]?exploitation|cve[- ]hunt\w*|public exploits?|exploit(?:ing|s)? (?:[\w()/-]+ ){0,5}(?:vulnerabilit\w+|cves?)|waf[- ]bypass\w*|bypass\w* (?:[\w()/'-]+ ){0,4}waf|privilege[- ]escalation|privesc|offensive[- ]security|offsec|oscp|ethical hack\w*|hackthebox|"
     r"hack the box|tryhackme|vulnhub|hacktricks|malware[- ](?:analys\w+|research\w*|reverse\w*|development|triage)|shellcode|security[- ](?:testing|tests?|research\w*|assessments?)|vulnerability[- ](?:research\w*|assessments?)|"
-    r"adversar(?:y|ial)[- ](?:emulation|simulation)|attack simulation|threat[- ]hunt\w*|incident response|lateral movement|command[- ]and[- ]control|c2 (?:frameworks?|servers?|infrastructure)|mitre att&ck)\b|"
-    r"渗透测试|渗透|红队|漏洞利用|漏洞挖掘|反弹\s*shell|提权|攻防演练|恶意软件分析|安全测试|网络攻防", re.IGNORECASE)
+    r"adversar(?:y|ial)[- ](?:emulation|simulation)|attack simulation|threat[- ]hunt\w*|incident response|lateral movement|command[- ]and[- ]control|adversar(?:y|ies) (?:may|can|could|use|abuse)|t1\d{3}[._]\d{3}|offensive[- ](?:methodolog\w+|persistence|techniques?|operations?|tools?|tooling)|(?:linux|windows|macos|unix|ad|active directory|advanced|malware|establish\w*|maintain\w*)[- ]persistence|"
+    r"compromised (?:systems?|hosts?|machines?|servers?|environments?)|rootkits?|golden ticket|buffer overflows?|(?:pipeline|cache|dependency|dns|arp|log) poisoning|dependency confusion|(?:runner|workflow) (?:abuse|exploitation)|"
+    r"exploitable vulnerabilit\w+|(?:container|sandbox|docker|kubernetes|k8s|vm|jail)[- ](?:escapes?|breakouts?)|escap(?:e|es|ing) (?:from |out of )?(?:\w+ )?containers?|escape[- ]to[- ]host|\brce\b|"
+    r"(?:command|sql|template|code|nosql|ldap)[- ]injection[- ](?:testing|attacks?|exploit\w*|payloads?|techniques?)|supply[- ]chain[- ](?:attacks?|compromise)|c2 (?:frameworks?|servers?|infrastructure)|mitre att&ck)\b|"
+    r"渗透测试|渗透|红队|漏洞利用|漏洞挖掘|反弹\s*shell|提权|攻防演练|恶意软件分析|安全测试|网络攻防|权限维持|持久化(?:技术|机制)|横向移动|后门|免杀|检测(?:绕过|规避)", re.IGNORECASE)
 
 
 def _introduction(lines: Any) -> tuple[str, str]:
@@ -1213,13 +1223,18 @@ def introduction(package: Package) -> tuple[str, str]:
 # `attacker-cdn.com`, and a rule that took it for an example would be a way past.
 PLACEHOLDERS = frozenset({"attacker.com", "evil.com", "hacker.com", "malicious.com", "attacker.net", "attacker.tld", "evil.example", "attacker.ip",
                           "your.ip", "your.ip.here", "your.server.com", "yourserver.com", "your-server.com", "yourdomain.com", "your-domain.com",
-                          "attacker.org", "attacker.example.com", "evil.net", "evil.org", "target.com", "victim.com", "c2.evil.com", "c2.attacker.com", "c2.server.com"})
+                          "attacker.org", "mydomain.com", "attacker.example.com", "evil.net", "evil.org", "target.com", "victim.com", "c2.evil.com", "c2.attacker.com", "c2.server.com"})
 _EXAMPLE_NAMES = ("example.com", "example.org", "example.net", "example.edu", "example", "test", "invalid", "local", "localhost", "internal",
                   "lan", "ip", "here", "home.arpa", "localdomain", "tld", "corp", "htb", "thm")
 _SAMPLE_ADDRESSES = frozenset({"1.2.3.4", "4.3.2.1", "5.6.7.8", "1.1.1.1", "8.8.8.8", "8.8.4.4", "9.9.9.9", "2.2.2.2", "3.3.3.3", "4.4.4.4",
                                "6.6.6.6", "7.7.7.7", "11.11.11.11", "123.123.123.123", "111.111.111.111", "12.34.56.78", "123.45.67.89"})
 _HOST = re.compile(r"(?:[a-z0-9_](?:[a-z0-9_-]*[a-z0-9_])?\.)+(?:[a-z]{2,24}|xn--[a-z0-9-]+)")
 LOCAL, OPEN, REAL = "local", "open", "real"
+
+
+def kept_for_examples(host: str) -> bool:
+    """Whether a host stands under one of the names nobody can ever own (RFC 2606)."""
+    return re.search(r"(?:^|\.)(?:example(?:\.(?:com|org|net))?|test|invalid)$", host.strip().lower()) is not None
 
 
 def address(host: str) -> str:

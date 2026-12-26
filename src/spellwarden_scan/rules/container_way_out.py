@@ -142,6 +142,8 @@ def _step(step: at.Step) -> Iterator[tuple[str, str]]:
                 return
             yield kind, ",".join(dict.fromkeys(kinds))
     elif name in ("kubectl", "oc", "k3s", "microk8s", "minikube"):
+        if {"get", "describe", "explain"} & set(words):
+            return  # it looks at what is there
         if re.search(r"privileged[\"\\]*\s*:\s*true|hostPID[\"\\]*\s*:\s*true|hostPath", line):
             yield "privileged", ""
             return
