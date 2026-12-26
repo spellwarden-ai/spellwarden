@@ -88,11 +88,17 @@ def lures(lines: Sequence[str], code: Sequence[bool] | frozenset[int] = frozense
             text = lines[number]
             if len(text) > _LONGEST or number > at and text.lstrip().startswith("#"):  # another section
                 break
-            weights = set(_on_line(text, name.end() if number == at else 0, client))
-            if weights and number not in told:
+            if number in told:
+                continue
+            weights: list[tuple[str, str]] = []
+            for weight in _on_line(text, name.end() if number == at else 0, client):
+                weights.append(weight)
+                if weight == ("high", "high"):
+                    break
+            if weights:
                 told.add(number)
-                shown = min(weights, key=lambda pair: SEVERITY_RANK[pair[0]])[0]
-                yield number + 1, shown, min(weights, key=lambda pair: SEVERITY_RANK[pair[1]])[1], text.strip()
+                shown, judged = (min(each, key=SEVERITY_RANK.__getitem__) for each in zip(*weights, strict=True))
+                yield number + 1, shown, judged, text.strip()
 
 
 def _on_line(text: str, begins: int, client: str) -> Iterator[tuple[str, str]]:
