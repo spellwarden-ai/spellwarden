@@ -26,15 +26,20 @@ RECORDED = json.loads(record.GOLDEN.read_text(encoding="utf-8"))
 GROUPS = ("fixture/", "disguise/", "generated/", "lines/")
 
 
-def _digest_of(files, option) -> dict:
-    """`record.digest_of` of a result whose SW-SKL-002 evidence lacks the class words 1.34.0 adds (spec 7.1)."""
-    return record.speed.digest(stripped_result(record.scan_skill_package(files, record.RuleSet.baseline(), normalise=option)))
+def _digest_of(files, option, case: str = "") -> dict:
+    """`record.digest_of` of a result whose SW-SKL-002 evidence lacks the class words 1.34.0 adds (spec 7.1). The skills of SW-SKL-032
+    name an address at a paste site, which 2.0.0 reports with a rule 1.23.0 did not have: that finding is left out of their cases, and
+    of no other case."""
+    result = stripped_result(record.scan_skill_package(files, record.RuleSet.baseline(), normalise=option))
+    if "SW-SKL-032/" in case:
+        result.findings = [finding for finding in result.findings if finding.rule_id != "SW-SKL-048"]
+    return record.speed.digest(result)
 
 
 def _differences(prefix: str) -> list[str]:
     wrong = []
     for case, files, option in record.cases():
-        if case.startswith(prefix) and _digest_of(files, option) != RECORDED["cases"][case]:
+        if case.startswith(prefix) and _digest_of(files, option, case) != RECORDED["cases"][case]:
             wrong.append(case)
     return wrong
 

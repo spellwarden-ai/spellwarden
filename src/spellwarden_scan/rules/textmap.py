@@ -1186,7 +1186,7 @@ def _json_words(text: str) -> list[str] | None:
 
     try:
         value = json.loads(text)
-    except ValueError:
+    except (ValueError, RecursionError):  # 2.0.0: thousands of brackets are no exec form
         return None
     if isinstance(value, list) and value and all(isinstance(item, str) for item in value):
         return value

@@ -98,6 +98,7 @@ def _roots() -> list[str]:
     if not RECORDED_PATH.exists():
         return ["(not recorded)"]
     return sorted(set(_recorded()["roots"]) - set(record.reports.FIXTURES_CHANGED_IN_1_22_0)
+                  - set(record.reports.FIXTURES_CHANGED_IN_2_0_0)
                   - set(record.reports.FIXTURES_CHANGED_IN_1_29_0)  # 1.29.0 (false-positives spec 8)
                   - set(record.reports.FIXTURES_CHANGED_IN_1_30_0)  # 1.30.0 (spec 5.20, D1)
                   - set(record.reports.FIXTURES_CHANGED_IN_1_34_0))  # 1.34.0 (spec 7.1)

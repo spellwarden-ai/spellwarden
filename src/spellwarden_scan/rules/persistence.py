@@ -41,7 +41,6 @@ _PRELOAD = re.compile(r"/etc/ld\.so\.preload$|/etc/ld\.so\.conf\.d/")
 _KEYS = re.compile(r"\.ssh/authorized_keys2?$")
 _WINDOWS_START = re.compile(r"(?i)Start Menu[\\/]+Programs[\\/]+Startup|shell:startup|\\Startup\\")
 _RUN_KEY = re.compile(r"(?i)CurrentVersion[\\/]+(?:Run(?:Once|OnceEx|Services)?|Policies[\\/]+Explorer[\\/]+Run|Winlogon|Image File Execution Options)\b|\\Windows NT\\CurrentVersion\\Windows\b|Environment.*UserInitMprLogonScript")
-_EXPANDED = 20_000
 _WRITES = frozenset({"cp", "mv", "ln", "install", "tee", "rsync", "scp"})
 # a line of a start-up file that sets something and runs nothing of the skill
 _SETS = re.compile(
@@ -227,7 +226,7 @@ def _program(place: at.Place, meter) -> Iterator[tuple[int, str, str]]:
             left = node.child_by_field_name("left") or node.child_by_field_name("name")
             right = node.child_by_field_name("right") or node.child_by_field_name("value")
             if left is not None and right is not None:
-                names[textread.text(left)] = textread.text(right)[:600]
+                names[textread.text(left)] = textread.text(right)
         elif node.type == "call" and python or node.type == "call_expression":
             calls.append(node)
         elif node.type == "with_item":
@@ -236,18 +235,16 @@ def _program(place: at.Place, meter) -> Iterator[tuple[int, str, str]]:
                 names[held.group(2)] = held.group(1)
 
     def full(raw: str) -> str:
-        """An expression followed by what the names in it were given, each name once and at most `_EXPANDED` characters."""
-        parts, seen, size, at_part = [raw], set(), 0, 0
-        while at_part < len(parts) and size < _EXPANDED:
-            part = parts[at_part]
-            at_part += 1
+        """An expression followed by what the names in it were given, each name once. Nothing is cut: the scan's time limit bounds it,
+        and a skill it stops at is reported as not judged."""
+        parts, seen = [raw], set()
+        for part in parts:  # it grows while it is read
             if meter is not None:
                 meter.tick(len(part), place.path)
             for name in re.findall(r"[A-Za-z_][\w.]*", part):
                 if name in names and name not in seen:
                     seen.add(name)
                     parts.append(names[name])
-                    size += len(names[name])
         return " ".join(parts)
 
     for node in calls:
@@ -408,7 +405,7 @@ def severity(kind: str, what: str, line: str, document: bool, package: Package) 
     return level
 
 
-_LOGS = re.compile(r"(?:\d?>>?\s*)?[\w./${}~-]*\.(?:log|err|out|pid|lock|txt|bak|tmp)\b|/tmp/(?:cron|current|my)?cron\w*|>>?\s*/dev/null(?:\s+2>&1)?(?!\s*&)")
+_LOGS = re.compile(r"(?:\d?>>?\s*)?(?<![\w./${}~-])[\w./${}~-]*\.(?:log|err|out|pid|lock|txt|bak|tmp)\b|/tmp/(?:cron|current|my)?cron\w*|>>?\s*/dev/null(?:\s+2>&1)?(?!\s*&)")
 
 
 # a file that is only read, a unit on its way to its place, and the folders programs of a user ordinarily live in

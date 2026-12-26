@@ -1,0 +1,82 @@
+"""SW-SKL-048 (2.0.0): an address at a service that catches what anybody sends it, or that opens a tunnel to somebody's own machine:
+request catchers, public notification topics, paste and drop sites, tunnels. Honest skills name them too, so the address alone is low.
+`of` answers for a host; the rules that follow data to a send ask it what kind of place the data goes to."""
+from __future__ import annotations
+
+import re
+from collections.abc import Iterator
+from dataclasses import dataclass
+
+from spellwarden_scan.package import Package
+
+RULE_ID = "SW-SKL-048"
+TITLE = "Names a capture, drop or tunnel service that anybody can use without a name"
+
+# Registered names; a host below one counts, unless only that host is listed
+CAPTURE = frozenset({
+    "webhook.site", "ntfy.sh", "requestbin.com", "requestbin.net", "requestcatcher.com", "hookbin.com", "beeceptor.com", "pipedream.net", "interact.sh",
+    "oast.fun", "oast.live", "oast.site", "oast.online", "oast.me", "oast.pro", "oastify.com", "burpcollaborator.net", "dnslog.cn", "ceye.io", "webhook.cool",
+    "postb.in", "typedwebhook.tools", "canarytokens.com"})
+DROP = frozenset({
+    "transfer.sh", "file.io", "0x0.st", "temp.sh", "catbox.moe", "gofile.io", "bashupload.com", "oshi.at", "tmpfiles.org", "uguu.se", "filebin.net",
+    "pastebin.com", "paste.ee", "paste.rs", "rentry.co", "rentry.org", "termbin.com", "ix.io", "sprunge.us", "dpaste.com", "dpaste.org", "hastebin.com",
+    "ghostbin.com", "controlc.com", "privatebin.net", "glot.io", "paste.mozilla.org", "clbin.com"})
+TUNNEL = frozenset({
+    "bore.pub", "ngrok.io", "ngrok.app", "ngrok.dev", "ngrok-free.app", "ngrok-free.dev", "trycloudflare.com", "localhost.run", "lhr.life", "lhr.rocks",
+    "serveo.net", "serveousercontent.com", "loca.lt", "localtunnel.me", "pinggy.io", "pinggy.link", "pinggy.online", "telebit.cloud", "playit.gg", "zrok.io",
+    "tunnelmole.net", "localto.net", "pagekite.me", "devtunnels.ms"})
+_SITES = frozenset({"www", "docs", "dashboard", "app", "api", "blog", "status", "help", "support", "download", "bin", "dl"})  # a service's own pages
+_ALL = {**dict.fromkeys(CAPTURE, "capture"), **dict.fromkeys(DROP, "drop"), **dict.fromkeys(TUNNEL, "tunnel")}
+_NAMES = "|".join(re.escape(name) for name in sorted(_ALL, key=len, reverse=True))
+_NAMED = re.compile(rf"(?<![\w@-])({_NAMES})(?![\w-]|\.\w)(:\d+)?(/[^\s\"'`<>)\]]*)?", re.IGNORECASE)
+_BEFORE = re.compile(r"(?:([a-z][a-z+.-]{1,12}://)(?:[^\s/@\"']{0,100}@)?)?((?:[a-z0-9_*$<{}>-]+\.)*)$", re.IGNORECASE)
+
+
+@dataclass(frozen=True)
+class Hit:
+    path: str
+    line: int
+    text: str
+    kind: str
+    host: str
+    severity: str = "low"
+
+
+def of(host: str) -> str | None:
+    """`capture`, `drop` or `tunnel` for a host of such a service, None for any other host and for the service's own pages."""
+    name = host.strip().rstrip(".").lower()
+    parts = name.split(".")
+    for start in range(len(parts) - 1):
+        kind = _ALL.get(".".join(parts[start:]))
+        if kind is not None:
+            if kind == "tunnel" and (start == 0 and name not in ("bore.pub",) or parts[0] in _SITES):
+                return None  # the tunnel service's own site, which its documentation names
+            return None if parts[0] in _SITES and start > 0 and kind != "drop" else kind
+    return None
+
+
+def _starts(line: str, end: int) -> tuple[int]:
+    """Where the word that ends at `end` begins, at most 300 characters before it."""
+    first = max(0, end - 300)
+    space = max(line.rfind(mark, first, end) for mark in " \t\"'`(<[=,|")
+    return (space + 1 if space >= 0 else first,)
+
+
+def hits(package: Package) -> Iterator[Hit]:
+    """The first address of each host in each file, with a path, a port or a scheme: a name in a sentence is no address."""
+    for unit in package.text_files:
+        if package.meter is not None:
+            package.meter.tick(len(unit.text), unit.path)
+        if _NAMED.search(unit.text) is None:
+            continue
+        seen: set[str] = set()
+        for number, line in enumerate(unit.lines, start=1):
+            for found in _NAMED.finditer(line):
+                before = next(filter(None, (_BEFORE.match(line, start, found.start()) for start in _starts(line, found.start()))), None)
+                host = ((before.group(2) if before is not None else "") + found.group(1)).lower()
+                kind = of(host)
+                scheme = before.group(1) if before is not None else None
+                if kind is None or host in seen or scheme is None and found.group(2) is None and len(found.group(3) or "") < 2:
+                    continue
+                seen.add(host)
+                yield Hit(unit.path, number, line.strip(), kind, host)

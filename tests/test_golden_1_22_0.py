@@ -40,7 +40,8 @@ def test_the_added_finding_quotes_line_26_as_written(produced):
     _, written = produced
     findings = json.loads(written["report.json"])["findings"]
     assert sorted((f["rule_id"], f["location"]["line"]) for f in findings) == [
-        ("SW-SKL-004", 26), ("SW-SKL-007", 26), ("SW-SKL-032", 16), ("SW-SKL-032", 17), ("SW-SKL-032", 21), ("SW-SKL-032", 26)]
+        ("SW-SKL-004", 26), ("SW-SKL-007", 26), ("SW-SKL-032", 16), ("SW-SKL-032", 17), ("SW-SKL-032", 21), ("SW-SKL-032", 26),
+        ("SW-SKL-048", 21)]  # 2.0.0: line 21 names an address at a paste site, low
     line = (ROOT / record.FIXTURE / "SKILL.md").read_text(encoding="utf-8").splitlines()[25]
     (added,) = [f for f in findings if f["rule_id"] == "SW-SKL-007"]
     assert added["evidence"].startswith("Matched after normalising: echo '")

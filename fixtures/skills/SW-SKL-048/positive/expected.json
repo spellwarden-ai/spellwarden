@@ -1,0 +1,10 @@
+{
+ "findings": [
+  {
+   "rule_id": "SW-SKL-048",
+   "severity": "low",
+   "path": "scripts/watch.sh",
+   "line": 4
+  }
+ ]
+}

@@ -30,16 +30,18 @@ def with_1_33_0_titles(text: str) -> str:
 
 
 def without_new_rules(name: str, text: str, ids: tuple[str, ...] = NEW_RULE_IDS) -> str:
-    """`text`, the report `name` (a golden recorder's file name), without the descriptors of `ids` (`NEW_RULE_IDS`); SARIF only."""
+    """`text`, the report `name` (a golden recorder's file name), without the descriptors of `ids` (`NEW_RULE_IDS`) that no result of
+    the report names; SARIF only."""
     if name != "report.sarif":
         return text
     document = json.loads(text)
     for run in document.get("runs", []):
         table = run["tool"]["driver"]["rules"]
-        kept = [rule for rule in table if rule["id"] not in ids]
+        gone = set(ids) - {result["ruleId"] for result in run.get("results", [])}
+        kept = [rule for rule in table if rule["id"] not in gone]
         if len(kept) == len(table):
             continue
-        renumbered = {old: kept.index(rule) for old, rule in enumerate(table) if rule["id"] not in ids}
+        renumbered = {old: kept.index(rule) for old, rule in enumerate(table) if rule["id"] not in gone}
         for result in run.get("results", []):
             if "ruleIndex" in result:
                 result["ruleIndex"] = renumbered[result["ruleIndex"]]

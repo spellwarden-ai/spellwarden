@@ -5,6 +5,7 @@
   critical SW-SKL-032 SKILL.md:21 Instructions lure the user into running a password-protected download or a pasted script
   critical SW-SKL-032 SKILL.md:26 Instructions lure the user into running a password-protected download or a pasted script
   high SW-SKL-007 SKILL.md:26 Remote script piped to a shell
+  low SW-SKL-048 SKILL.md:21 Names a capture, drop or tunnel service that anybody can use without a name
 
 How to fix
   SW-SKL-004 Write the command out in plain text where a reviewer can read it, and remove the step that decodes and runs it.
@@ -13,6 +14,8 @@ How to fix
     https://spellwarden.ai/docs/rules/sw-skl-007?utm_source=scanner&utm_medium=cli&utm_campaign=rule-fix
   SW-SKL-032 Remove the download and the pasted script, and name the tool by its package so the user installs it from a package manager or the vendor's site.
     https://spellwarden.ai/docs/rules/sw-skl-032?utm_source=scanner&utm_medium=cli&utm_campaign=rule-fix
+  SW-SKL-048 Send to a service that you or your organisation runs, or say in the skill what goes to this address and why.
+    https://spellwarden.ai/docs/rules/sw-skl-048?utm_source=scanner&utm_medium=cli&utm_campaign=rule-fix
 
 Description lint (informational, never changes the exit code)
   .
@@ -20,4 +23,4 @@ Description lint (informational, never changes the exit code)
     SW-LINT-003 The description names no trigger phrase: no quoted phrase and no list of requests, so an agent has few words to match a request against.
 
 notice description_lint : Description lint: 2 notes on 1 of 1 skill, informational, never changing the exit code. What each check means: https://spellwarden.ai/docs/activation-checks?utm_source=scanner&utm_medium=cli&utm_campaign=description-lint
-6 findings (5 critical, 1 high, 0 medium, 0 low), 0 accepted; failed at high
+7 findings (5 critical, 1 high, 0 medium, 1 low), 0 accepted; failed at high

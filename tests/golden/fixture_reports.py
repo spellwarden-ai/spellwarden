@@ -57,6 +57,9 @@ FIXTURES_CHANGED_IN_1_30_0 = ("fixtures/orgrules/skills/raw-ip",)
 # word and before a space, which is a stray character: SW-SKL-002 reports it at medium, with the class in its evidence. The records
 # of 1.17.0 to 1.20.0 keep the root; their tests skip it, and tests/golden/1.18.0/html-escape.html is the report as 1.34.0 writes it.
 FIXTURES_CHANGED_IN_1_34_0 = ("fixtures/html-escape",)
+# The fixture roots whose reports 2.0.0 changes: both skills of SW-SKL-032 name an address at a paste site, which SW-SKL-048 reports at
+# low. The positive one is skipped since 1.22.0. The records of 1.17.0 to 1.20.0 keep the root; their tests skip it.
+FIXTURES_CHANGED_IN_2_0_0 = ("fixtures/skills/SW-SKL-032/negative",)
 
 
 def clean_environment(extra: Mapping[str, str] | None = None) -> dict[str, str]:

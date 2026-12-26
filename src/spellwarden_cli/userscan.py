@@ -932,7 +932,8 @@ def scan(home: str, sys_platform: str, env: Mapping[str, str], *, settings: Sett
         probes = run.run_probes(options, found, rules, findings, notices)
         # 1.32.0 (reviewed lines spec 2026-12-07 section 5.5): no baseline and no organisation here, so no decline
         findings = run.apply_reviewed(findings)
-        findings.extend(advisories.check(found, advisories.PACK(), notices))  # 1.37.0: the shipped advisories, no live feed
+        # 1.37.0: the shipped advisories, no live feed
+        findings.extend(advisories.check(found, advisories.PACK(), notices, errors=errors))
     facts = dict(discovered.details)
     for skill in found.skills if hashes else ():
         both = advisories.skill_hashes(found, skill)

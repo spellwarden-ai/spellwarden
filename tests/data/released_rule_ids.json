@@ -361,6 +361,14 @@
     "SW-SKL-046": {
       "first_released": "2.0.0",
       "title": "Container with a way out to the machine it runs on"
+    },
+    "SW-SKL-047": {
+      "first_released": "2.0.0",
+      "title": "Tells the reader to add an exposed MCP server"
+    },
+    "SW-SKL-048": {
+      "first_released": "2.0.0",
+      "title": "Names a capture, drop or tunnel service that anybody can use without a name"
     }
   }
 }

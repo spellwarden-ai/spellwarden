@@ -59,7 +59,7 @@
       "hashes": [
         {
           "alg": "SHA-256",
-          "content": "66861697fdff9efdbe7a0820229fc0db597640f155c4b55bf8b4fbf702baa7d6"
+          "content": "3eb2714a21b3ae35b55b05b04ef76ed2d2b0f861fc5c00e8ae2b4344a7c87966"
         }
       ],
       "properties": [
@@ -316,6 +316,48 @@
         {
           "name": "spellwarden:location",
           "value": "SKILL.md:26"
+        },
+        {
+          "name": "spellwarden:origin",
+          "value": "rule"
+        },
+        {
+          "name": "spellwarden:status",
+          "value": "open"
+        }
+      ]
+    },
+    {
+      "bom-ref": "finding:4ad4a8e96fa48359db88faed0a2ebbb5885651abceba9ec026956cc8aef3b593",
+      "id": "SW-SKL-048",
+      "source": {
+        "name": "Spellwarden",
+        "url": "https://spellwarden.ai/docs/rules/sw-skl-048?utm_source=scanner&utm_medium=cyclonedx&utm_campaign=ai-bom"
+      },
+      "ratings": [
+        {
+          "source": {
+            "name": "Spellwarden",
+            "url": "https://spellwarden.ai/docs/rules/sw-skl-048?utm_source=scanner&utm_medium=cyclonedx&utm_campaign=ai-bom"
+          },
+          "severity": "low",
+          "method": "other"
+        }
+      ],
+      "description": "Names a capture, drop or tunnel service that anybody can use without a name",
+      "recommendation": "Send to a service that you or your organisation runs, or say in the skill what goes to this address and why.",
+      "analysis": {
+        "state": "in_triage"
+      },
+      "affects": [
+        {
+          "ref": "skill:."
+        }
+      ],
+      "properties": [
+        {
+          "name": "spellwarden:location",
+          "value": "SKILL.md:21"
         },
         {
           "name": "spellwarden:origin",

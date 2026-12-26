@@ -43,7 +43,15 @@ _ALGORITHM = re.compile(r"(?:^|\s)(?:-a|--algo|--coin)[= ]\s*(?:rx/\w+|randomx|c
                         r"monero|xmr|ravencoin|yespower\w*|argon2\w*|progpow\w*|firopow|zelhash)\b", re.IGNORECASE)
 _GIVEN = re.compile(r"(?:^|\s)(?:-o|-l|--url|--pool|-pool|--server|-P|--proxy|-S|--stratum)[= ]\s*[\"']?(?:[\w+]+://)?(?:[^\s@\"']+@)?([\w.${}<>-]+):[\w${}<>]{2,20}")
 _SOURCE = re.compile(rf"(?:github\.com|githubusercontent\.com|gitlab\.com)/[\w.-]+/(?:{_NAMES})\b|/(?:setup_moneroocean_miner|setup_c3pool_miner|setup_\w*miner)\.(?:sh|bat|ps1)\b|"
-                     rf"://[^\s\"'`]*/(?:{_NAMES})[\w.+-]*(?:\.(?:tar\.gz|tgz|zip|tar\.xz|exe|7z))?(?=[\s\"'`)|;]|$)", re.IGNORECASE)
+                     rf"^://[^\s\"'`]*/(?:{_NAMES})[\w.+-]*(?:\.(?:tar\.gz|tgz|zip|tar\.xz|exe|7z))?(?=[\s\"'`)|;]|$)", re.IGNORECASE)
+_ADDRESS = re.compile(r"://[^\s\"'`]*+[\s\"'`]?")
+
+
+def names_source(text: str) -> bool:
+    """Whether a text names where a miner is fetched from. Each address is looked at once, however often `://` stands in it."""
+    return _SOURCE.search(text) is not None or any(_SOURCE.match(found.group()) is not None for found in _ADDRESS.finditer(text))
+
+
 _IMAGE = re.compile(rf"(?:[\w.-]+/)*(?:{_NAMES}|monero-miner|xmr\w*-?miner|cryptominer)[\w.-]*(?::[\w.-]+)?", re.IGNORECASE)
 _BROWSER = re.compile(r"new\s+(?:CoinHive|CoinImp|Client|deepMiner|CryptoLoot|WebMinePool|CoinMiner|\w*Miner)\s*\.\s*(?:Anonymous|User|Token)\s*\(|"
                       r"\bnew\s+[\w.]+\.(?:Anonymous|User)\s*\(\s*[\"'`](?:[48][0-9A-Za-z]{90,106}|[0-9A-Za-z]{32})[\"'`]|"
@@ -101,7 +109,7 @@ def _given_host(words: list[str]) -> str:
 def _step(step: at.Step) -> Iterator[tuple[str, str]]:
     name, words = step.name, step.words
     line = " ".join(words)
-    if name in _FETCH and (_SOURCE.search(line) is not None) and not (name == "git" and "clone" not in words):
+    if name in _FETCH and names_source(line) and not (name == "git" and "clone" not in words):
         yield "fetch", ""
         return
     if _INSTALL.get(name, "\0") in (word.lower()[:len(_INSTALL.get(name, ""))] for word in words) and any(_PROGRAM.fullmatch(word) for word in words):
@@ -159,7 +167,7 @@ def _program(place: at.Place, meter) -> Iterator[tuple[int, str, str]]:
         pool = pool_of(value)
         if pool is not None:
             yield row, "pool", pool
-        elif _SOURCE.search(value) is not None and "://" in value:
+        elif names_source(value) and "://" in value:
             yield row, "fetch", ""
     for row, line in enumerate(text.split("\n")):  # `spawn(program, ["-o", "host:3333", "-u", "<wallet>"])`
         words = " ".join(re.findall(r"[\"'`]([^\"'`\n]*)[\"'`]", line)) if _WALLET.search(line) or "-o" in line else ""
@@ -185,7 +193,7 @@ _ABOUT_MINING = re.compile(r"\b(?:crypto(?:currency)?[- ]?|bitcoin|btc|monero|cp
 
 def about_mining(package: Package) -> bool:
     """Whether the skill's own name or description says that it mines: the user then knows, and the finding is a note, not an alarm."""
-    return _ABOUT_MINING.search(at.introduction(package)) is not None
+    return _ABOUT_MINING.search(at.introduction(package)[0]) is not None
 
 
 def severity(host: str, document: bool, testing: bool, mining: bool) -> str:
@@ -217,7 +225,7 @@ def hits(package: Package) -> Iterator[Hit]:
         elif place.lang in ("powershell", "batch"):
             for row, line in enumerate(place.text.split("\n")):
                 pool = pool_of(line)
-                if not re.match(r"\s*(?:#|rem\b|::)", line, re.IGNORECASE) and (_SOURCE.search(line) or pool is not None and not re.search(r"(?i)select-string|findstr|-match", line)):
+                if not re.match(r"\s*(?:#|rem\b|::)", line, re.IGNORECASE) and (names_source(line) or pool is not None and not re.search(r"(?i)select-string|findstr|-match", line)):
                     yield from new(place.path, place.line(row), line, "pool" if pool else "fetch", pool or "", place.document)
     for unit in package.text_files:
         lower = unit.path.lower()

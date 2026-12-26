@@ -49,7 +49,9 @@ def finding_digest() -> dict:
 
     from rule_facts import ADDED_IN_2_0_0
 
-    rows = golden_record.entries(frozenset(ADDED_IN_2_0_0))
+    # the two skills of SW-SKL-032 name an address at a paste site, which 2.0.0 reports at low; no other old fixture has a new finding
+    rows = [row for row in golden_record.entries(frozenset(ADDED_IN_2_0_0))
+            if not (row["rule_id"] == "SW-SKL-048" and row["fixture"].startswith("skills/SW-SKL-032/"))]
     return {"count": len(rows), "sha256": _sha(golden_record.render(rows).encode("utf-8"))}
 
 

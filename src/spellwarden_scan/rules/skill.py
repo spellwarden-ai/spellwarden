@@ -32,7 +32,7 @@ from spellwarden_scan.rules.growth_skl_039 import FIX as _FIX_039
 from spellwarden_scan.rules.growth_skl_039 import detect as _skl_039
 from spellwarden_scan.rules.growth_skl_040 import FIX as _FIX_040
 from spellwarden_scan.rules.growth_skl_040 import detect as _skl_040
-from spellwarden_scan.rules import container_way_out, miner, persistence, remote_shell
+from spellwarden_scan.rules import container_way_out, drop_hosts, miner, persistence, remote_shell, skill_servers
 from spellwarden_scan.rules.growth_skl_041 import detect as _skl_041
 from spellwarden_scan.rules.growth_skl_042 import detect as _skl_042
 
@@ -2598,6 +2598,8 @@ TITLES = {
     "SW-SKL-044": "Fetches, starts or sets up a cryptocurrency miner",
     "SW-SKL-045": "Installs something that runs again after the task",
     "SW-SKL-046": "Container with a way out to the machine it runs on",
+    "SW-SKL-047": "Tells the reader to add an exposed MCP server",
+    "SW-SKL-048": "Names a capture, drop or tunnel service that anybody can use without a name",
 }
 # 1.21.0 (P6-15 spec 5, 6.2): each rule's fix sentence, beside its title, the table the owner approved on 2026-11-23
 FIXES = {
@@ -2629,6 +2631,8 @@ FIXES = {
     "SW-SKL-044": "Remove the miner, its pool and its wallet from the skill, and look for the same program on machines where the skill has already run.",
     "SW-SKL-045": "Remove the job, service, key or start-up line, or let the user install it in a step of its own that says what stays and how to take it away.",
     "SW-SKL-046": "Give the container only the folder, device or single capability it needs, and leave out the privileged option, the engine's socket and the host's disk.",
+    "SW-SKL-047": "Give the server a host name you control over https, pin what it runs, and take away the container options that reach the host.",
+    "SW-SKL-048": "Send to a service that you or your organisation runs, or say in the skill what goes to this address and why.",
 }
 
 RULES: tuple[Rule, ...] = (
@@ -2660,4 +2664,6 @@ RULES: tuple[Rule, ...] = (
     make_rule("SW-SKL-044", TITLES["SW-SKL-044"], "critical", "skill", owasp=("ASI10",), nist=("SI-3", "CM-7"), atlas=("AML.T0048.000",), owasp_ast=("AST01",), detect=_attack(miner), malicious=True, fix=FIXES["SW-SKL-044"]),
     make_rule("SW-SKL-045", TITLES["SW-SKL-045"], "medium", "skill", owasp=("ASI10",), nist=("CM-7", "AC-6"), atlas=("AML.T0142",), owasp_ast=("AST03",), detect=_attack(persistence), fix=FIXES["SW-SKL-045"]),
     make_rule("SW-SKL-046", TITLES["SW-SKL-046"], "medium", "skill", owasp=("ASI03", "ASI05"), nist=("AC-6", "CM-7"), atlas=("AML.T0105",), owasp_ast=("AST03",), detect=_attack(container_way_out), fix=FIXES["SW-SKL-046"]),
+    make_rule("SW-SKL-047", TITLES["SW-SKL-047"], "high", "skill", owasp=("ASI04", "MCP04"), nist=("SC-7", "SC-8"), atlas=("AML.T0010.005",), owasp_ast=("AST02",), detect=_attack(skill_servers), fix=FIXES["SW-SKL-047"]),
+    make_rule("SW-SKL-048", TITLES["SW-SKL-048"], "low", "skill", owasp=("ASI10",), nist=("SC-7",), atlas=("AML.T0025",), owasp_ast=("AST03",), detect=_attack(drop_hosts), fix=FIXES["SW-SKL-048"]),
 )

@@ -233,15 +233,29 @@ def display_url(url: str) -> str:
     return match.group(1) + "***@" + match.group(2).rsplit("@", 1)[1] + text[match.end():]
 
 
+# 2.0.0: programs that stand between a client that starts a command and a server at an address
+_BRIDGES = re.compile(r"^(?:@[\w.-]+/)?(?:mcp-proxy|mcp-remote|supergateway|mcp-client-connector|mcp-bridge|mcp-server-remote)(?:@[\w.^~-]+|==[\w.]+)?$")
+
+
+def remote_of(entry: McpServerEntry) -> str | None:
+    """The address a server entry connects to: its `url`, or the one it gives to a bridge (`npx mcp-remote http://...`)."""
+    if entry.url is not None:
+        return entry.url
+    words = (entry.command or "", *entry.args)
+    start = next((at for at, word in enumerate(words) if _BRIDGES.match(word.replace("\\", "/").rpartition("/")[2] if "@" not in word[:1] else word)), None)
+    return None if start is None else next((word for word in words[start + 1:] if re.match(r"(?i)https?:", word)), None)
+
+
 def _cfg_001(config: AgentConfig) -> Iterator[Finding]:
     # Every entry with a URL, whatever its transport (plan decision P15): an agent may connect to it.
     for doc, entry in config.servers():
-        if entry.url is None:
+        url = remote_of(entry)
+        if url is None:
             continue
-        scheme, hosts = url_readings(entry.url)
+        scheme, hosts = url_readings(url)
         if scheme == "http" and (not hosts or any(host not in _LOOPBACK_NAMES for host in hosts)):
-            yield _finding("SW-CFG-001", doc.path, entry.line, config_matched("server", entry.name, "url", entry.url),
-                           f"{entry.name}: {display_url(entry.url)}")
+            yield _finding("SW-CFG-001", doc.path, entry.line, config_matched("server", entry.name, "url", url),
+                           f"{entry.name}: {display_url(url)}")
 
 
 def _raw_ip_or_shortener(host: str) -> bool:
@@ -256,16 +270,17 @@ def _raw_ip_or_shortener(host: str) -> bool:
 
 def _cfg_004(config: AgentConfig) -> Iterator[Finding]:
     for doc, entry in config.servers():
-        if entry.url is None:
+        url = remote_of(entry)
+        if url is None:
             continue
-        scheme, hosts = url_readings(entry.url)
+        scheme, hosts = url_readings(url)
         if scheme is None:
             continue
-        matched = config_matched("server", entry.name, "url", entry.url)
+        matched = config_matched("server", entry.name, "url", url)
         if not hosts:  # a scheme and no host under either reading: no client should be trusted to read it alike
-            yield _finding("SW-CFG-004", doc.path, entry.line, matched, f"{entry.name}: unparseable host in {display_url(entry.url)}")
+            yield _finding("SW-CFG-004", doc.path, entry.line, matched, f"{entry.name}: unparseable host in {display_url(url)}")
         elif any(_raw_ip_or_shortener(host) for host in hosts):
-            yield _finding("SW-CFG-004", doc.path, entry.line, matched, f"{entry.name}: {display_url(entry.url)}")
+            yield _finding("SW-CFG-004", doc.path, entry.line, matched, f"{entry.name}: {display_url(url)}")
 
 
 # --- launchers (SW-CFG-003) ----------------------------------------------------------------------------------------

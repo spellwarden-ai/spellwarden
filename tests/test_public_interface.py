@@ -53,6 +53,8 @@ NAMES_1_43_0 = ("AdmissionFacts", "ItemFacts", "ScanFacts", "TooManySubjects", "
                 "BundleError", "SigBundle", "dsse_envelope", "key_bundle", "parse_bundle")
 # the marker of a probe whose judging a deadline stopped
 NAMES_PROBE_DEADLINE = ("NotJudged",)
+# 2.0.0: the hosts, addresses and package names of advisories, looked for in the text of files
+NAMES_2_0_0 = ("scan_listed_addresses",)
 # O3 spec 5.4: the names that live in a submodule of the engine, which the package imports so that they are reachable.
 IDENTITY_NAMES = (
     "package_files", "PackageFiles", "package_sha256", "nested_skill_roots", "is_skill_file", "fold_skill_name",
@@ -80,7 +82,7 @@ def test_1_1_0_adds_exactly_the_names_of_spec_5_8():
     assert sorted(spellwarden_scan.__all__) == sorted(NAMES_1_0_0 + NAMES_1_1_0 + NAMES_1_2_0 + NAMES_1_3_0 + NAMES_1_13_0
                                                       + NAMES_1_23_0 + NAMES_1_24_0 + NAMES_1_27_0 + NAMES_1_31_0
                                                       + NAMES_1_32_0 + NAMES_1_34_0 + NAMES_1_41_0 + NAMES_1_43_0
-                                                      + NAMES_PROBE_DEADLINE)
+                                                      + NAMES_PROBE_DEADLINE + NAMES_2_0_0)
     assert len(spellwarden_scan.__all__) == len(set(spellwarden_scan.__all__))
 
 

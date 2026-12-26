@@ -42,7 +42,6 @@ _HCL_ARGS = re.compile(r"^\s*args\s*=\s*(\[[^\]]*\])", re.MULTILINE)
 _YAML_RUNS = re.compile(r"^\s*(?:-\s+)?(?:run|command|cmd|script|entrypoint|args|exec|shell)\s*:", re.IGNORECASE)
 _ASSIGNMENT_IN_WORD = re.compile(r"\$\{?([A-Za-z_]\w*)\}?")
 _DEPTH = 4  # a command in a command in a command
-_TEXT_MAX = 200_000  # characters of one written text that are read as commands
 FOREIGN = {".php": "php", ".phtml": "php", ".php5": "php", ".phar": "php", ".jsp": "jsp", ".jspx": "jsp", ".aspx": "aspx", ".ashx": "aspx",
            ".asp": "aspx", ".asmx": "aspx", ".cfm": "aspx", ".pl": "perl", ".pm": "perl", ".cgi": "perl", ".rb": "ruby", ".lua": "lua",
            ".go": "go", ".c": "c", ".cc": "c", ".cpp": "c", ".h": "c", ".rs": "rust", ".java": "java", ".groovy": "java", ".kt": "java",
@@ -164,7 +163,8 @@ def places(package: Package) -> list[Place]:
 _SCHEDULE = re.compile(r"^\s*(?:@\w+|(?:[\w*/,-]+\s+){4}[\w*/,-]+)\s+(?=[\w./$~(\[{\"'-]*[a-zA-Z/])")
 _UNIT_LINE = re.compile(r"^\s*(?:Exec(?:Start|StartPre|StartPost|Reload|Stop)?|TryExec|command)\s*=\s*[-@:+!]*(.+)$")
 _ENTRY_LINE = re.compile(r"^\s*(?:ENTRYPOINT|CMD|HEALTHCHECK\s.*?CMD)\s+(.+)$", re.IGNORECASE)
-_PS_LINE = re.compile(r"^\s*(?:&\s*)?(?:[\w.\\/:$~-]*[\\/])?(?:docker|podman|nerdctl|nc|ncat|socat|schtasks|reg|sc|git|[\w.-]*(?:miner|xmr)[\w.-]*)(?:\.exe)?[\"']?\s", re.IGNORECASE)
+_PS_LINE = re.compile(r"\s*(?:&\s*)?[\"']?([\w.\\/:$~-]++)[\"']?\s")
+_PS_PROGRAM = re.compile(r"(?:docker|podman|nerdctl|nc|ncat|socat|schtasks|reg|sc|git)(?:\.exe)?|.*(?:miner|xmr).*", re.IGNORECASE)
 CRON_FILE = re.compile(r"(?:^|/)(?:cron\.(?:d|daily|hourly|weekly|monthly)[-_/.]|crontabs?(?:/|$|\.))|\.cron(?:tab)?$", re.IGNORECASE)
 
 
@@ -172,7 +172,7 @@ def _joined(value: str) -> str:
     """A command given as a list of words (`["sh", "-c", "x -o y"]`) as a command line."""
     value = value.strip()
     if value.startswith("["):
-        words = [match.group(1) if match.group(1) is not None else match.group(2) for match in re.finditer(r"\"((?:[^\"\\]|\\.)*)\"|'([^']*)'", value)]
+        words = [match.group(1) if match.group(1) is not None else match.group(2) for match in re.finditer(r"\"((?:[^\"\\]|\\.)*+)(?:\"|\\?$)|'([^']*+)(?:'|$)", value)]
         return " ".join(textmap.quote(word) for word in words)
     return value
 
@@ -202,7 +202,7 @@ def of_lines(path: str, text: str, first_line: int, document: bool, package: Pac
             command = _joined(found.group(1))
         elif table and (found := _SCHEDULE.match(line)) is not None:
             command = re.sub(r"^(?:root|\w+)\s+(?=[/~$])", "", line[found.end():])
-        elif windows and _PS_LINE.match(line) is not None:
+        elif windows and (found := _PS_LINE.match(line)) is not None and _PS_PROGRAM.fullmatch(re.split(r"[\\/]", found.group(1))[-1]) is not None:
             command = re.sub(r"^\s*&\s*", "", line).replace("\\", "/")
         if command is not None:
             yield _shell(path, command, first_line + row, document, package)
@@ -254,8 +254,8 @@ def _of_yaml(path: str, text: str, first_line: int, package: Package) -> Iterato
             inner = min((len(line) - len(line.lstrip()) for line in body if line.strip()), default=0)
             folded = re.search(r">[-+\d]*\s*$", rows[row]) is not None
             held = (" " if folded else "\n").join(line[inner:] for line in body)
-            for part in pieces(held) if wanted(held) else ():
-                place = _shell(path, part.replace("$$", "$"), first_line + row + 1, False, package)
+            if wanted(held):
+                place = _shell(path, held.replace("$$", "$"), first_line + row + 1, False, package)
                 place.nested = folded
                 yield place
             row = end
@@ -388,6 +388,7 @@ def steps(place: Place) -> Iterator[Step]:
         return
     at = _resolvers(place)
     index = textread.parent_index(source.root, source.meter, source.path)
+    data, first = source.root.text or b"", source.root.start_byte
     by_pipe: dict[int, list[Step]] = {}
     found: list[Step] = []
     for node in textread.descendants(source.root, meter=source.meter, path=source.path):
@@ -405,8 +406,8 @@ def steps(place: Place) -> Iterator[Step]:
             name, words = textread.base_name(words[0]).lower(), words[1:]
         redirects, fed, outer = _redirects(node, resolve, index)
         step = Step(place, node.start_point[0], name.removesuffix(".exe"), words, node, textread.text(outer), redirects, fed=fed)
-        follower = outer.next_sibling
-        step.background = follower is not None and textread.text(follower) == "&"
+        follower = data[outer.end_byte - first:outer.end_byte - first + 40].lstrip(b" \t")  # the bytes: `next_sibling` costs the depth
+        step.background = follower[:1] == b"&" and follower[1:2] not in (b"&", b">")
         pipe = _pipe_of(node, index)
         if pipe is not None:
             stages = by_pipe.setdefault(pipe.id, [])
@@ -472,14 +473,6 @@ def target_of(step: Step) -> str:
     return ""
 
 
-def pieces(text: str) -> Iterator[str]:
-    """A written text in parts of at most `_TEXT_MAX` characters that overlap by a line's length: nothing of it is left unread."""
-    for start in range(0, max(len(text), 1), _TEXT_MAX - 4000):
-        yield text[start:start + _TEXT_MAX]
-        if start + _TEXT_MAX >= len(text):
-            return
-
-
 def _inside(step: Step) -> Iterator[Step]:
     texts: list[tuple[str, str]] = []
     program = _program_text(step)
@@ -498,11 +491,9 @@ def _inside(step: Step) -> Iterator[Step]:
     if step.name == "crontab" and step.fed:
         texts.append((re.sub(r"(?m)^\s*(?:@\w+|(?:[\d*/,-]+\s+){5})", "", step.fed), "a schedule"))
     for text, target in texts:
-        for part in pieces(text):
-            if not wanted(part):
-                continue
-            source = textmap.Source(step.place.path, "bash", "bash", part, step.line, step.place.source.meter)
-            inner = Place(step.place.path, "bash", part, step.line, step.place.document, source, target, step.place.depth + 1, True)
+        if wanted(text):
+            source = textmap.Source(step.place.path, "bash", "bash", text, step.line, step.place.source.meter)
+            inner = Place(step.place.path, "bash", text, step.line, step.place.document, source, target, step.place.depth + 1, True)
             yield from steps(inner)
 
 
@@ -528,9 +519,15 @@ _TESTING = re.compile(
     r"research\w*|assessment)|yara|detection|write-?ups?|attack\w*|adversar\w+|lateral movement|persistence|waf|bypass\w*|poison\w*|supply[- ]chain|0day|cves?|backdoor\w*|c2|evasion)\b|渗透|漏洞|攻击|红队|安全|攻防|提权|反弹", re.IGNORECASE)
 
 
-def _introduction(lines: Any) -> str:
-    """The front matter's name and description, and the first heading: what a skill says it is, not what its steps mention."""
+def _introduction(lines: Any) -> tuple[str, str]:
+    """The front matter's name and description, and the first heading when it opens the text: what a skill says it is, not what its
+    steps mention."""
     top = list(lines[:1000])  # front matter of more than a hundred lines is in use
+    first = next((row for row, line in enumerate(top) if line.strip()), 0)
+    if top and top[first].lstrip("\ufeff").lstrip().startswith("<!--"):  # a licence in a comment above the front matter
+        closed = next((row for row in range(first, len(top)) if "-->" in top[row]), len(top) - 1)
+        first = next((row for row in range(closed + 1, len(top)) if top[row].strip()), closed)
+        top = top[first:]
     end = next((row for row, line in enumerate(top[1:], 1) if line.strip() == "---"), 0) if top and top[0].strip() == "---" else 0
     said, inside = [], False
     for line in top[1:end]:
@@ -538,22 +535,23 @@ def _introduction(lines: Any) -> str:
             inside = re.match(r"(?:name|description)\s*:", line) is not None
         if inside:
             said.append(line)
-    heading = next((line for line in top[end:] if line.startswith("# ")), "")
-    return "\n".join([*said, heading])
+    opening = [line for line in top[end + 1 if end else 0:] if line.strip()][:5]
+    fence = next((at for at, line in enumerate(opening) if line.lstrip().startswith(("```", "~~~"))), len(opening))
+    return "\n".join(said), next((line for line in opening[:fence] if line.startswith("# ")), "")
 
 
 def about_security_testing(package: Package) -> bool:
     """Whether the skill's name or description says it is about attacks, tests or their detection. It never silences a finding: what
     is critical elsewhere is high there."""
-    return _TESTING.search(introduction(package)) is not None
+    return _TESTING.search("\n".join(introduction(package))) is not None
 
 
-def introduction(package: Package) -> str:
-    """What the package's own SKILL.md, the outermost one, says the skill is; empty for none."""
+def introduction(package: Package) -> tuple[str, str]:
+    """`(name and description, first heading)` of the package's own SKILL.md, the outermost one; empty for none."""
     held = package.shared.get("attack_introduction")
     if held is None:
         own = min((unit for unit in package.text_files if unit.path.rpartition("/")[2].lower() == "skill.md"), key=lambda unit: unit.path.count("/"), default=None)
-        held = package.shared["attack_introduction"] = _introduction(own.lines) if own is not None else ""
+        held = package.shared["attack_introduction"] = _introduction(own.lines) if own is not None else ("", "")
     return held
 
 

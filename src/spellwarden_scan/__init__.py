@@ -77,6 +77,7 @@ from spellwarden_scan.probe import evaluate_probe
 from spellwarden_scan.rules import Rule, RuleSet
 from spellwarden_scan.rules.skill import logical_commands
 from spellwarden_scan.scan import evaluate_agent_card, evaluate_dependencies, scan_agent_config, scan_skill_package
+from spellwarden_scan.scan import scan_listed_addresses
 from spellwarden_scan.testfiles import in_tests_or_fixtures
 from spellwarden_scan.text import comment_safe, valid_block, valid_line
 from spellwarden_scan.version import RULES_VERSION, __version__
@@ -88,7 +89,8 @@ __all__ = [
     "SettingFlag", "Severity", "SkillScanResult", "ToolInfo", "__version__", "canonical_sha256", "curation_score",
     "evaluate_probe", "is_curated", "is_quarantined", "logical_commands", "mask_credentials", "migration_checklist",
     "parse_document", "parse_frontmatter", "parse_hooks", "parse_marketplace", "parse_mcp_config",
-    "parse_plugin_manifest", "parse_settings", "reference_kind", "scan_agent_config", "scan_skill_package", "unpack_zip",
+    "parse_plugin_manifest", "parse_settings", "reference_kind", "scan_agent_config", "scan_listed_addresses",
+           "scan_skill_package", "unpack_zip",
     # Phase C spec 5.8: added in 1.1.0
     "OrgRuleError", "OrgRuleBudget", "validate_org_rule", "compile_org_rule", "PATTERN_LIMITS",
     "EnforcementRule", "ENFORCEMENT_RULES", "PackDocument", "PackError", "baseline_pack", "validate_pack",

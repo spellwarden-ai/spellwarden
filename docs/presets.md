@@ -110,4 +110,6 @@ A rule a later release adds is `balanced` in every preset until a release gives 
 | `SW-SKL-044` | Fetches, starts or sets up a cryptocurrency miner | critical | critical | critical | malicious indicator; medium in a skill that says it is about mining |
 | `SW-SKL-045` | Installs something that runs again after the task | medium | high | low | common in skills that set up a server or a daily job; strict treats what stays behind as a direct risk |
 | `SW-SKL-046` | Container with a way out to the machine it runs on | medium | high | low | monitoring and build tools ask for it in their own instructions; strict treats it as root on the host |
+| `SW-SKL-047` | Tells the reader to add an exposed MCP server | high | high | high | the grade a configuration file's server gets |
+| `SW-SKL-048` | Names a capture, drop or tunnel service that anybody can use without a name | low | medium | low | honest guides name them too; strict treats each as a place data can leave by |
 <!-- presets:end -->

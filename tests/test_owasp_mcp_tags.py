@@ -43,6 +43,8 @@ MCP_TAGS = {
     "SW-DEP-002": ("MCP04",),
     # 1.37.0: content a published advisory lists
     "SW-ADV-001": ("MCP04",),
+    # 2.0.0: the reader is told to add a server that anybody on the way, or anybody at all, can change
+    "SW-SKL-047": ("MCP04",),
     # MCP06: instructions in content the agent retrieves into its context (here external content fetched without an
     # allowlist). Rules on a skill's own text or an agent card do not read MCP context and carry ASI01 only.
     "SW-SKL-019": ("MCP06",),

@@ -6,9 +6,10 @@ configuration documents. `evaluate_agent_card` (O4 spec 5.2) does it for one A2A
 from __future__ import annotations
 
 import dataclasses
+import re
 from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence
 
-from spellwarden_scan import lint
+from spellwarden_scan import advisories, lint
 from spellwarden_scan import reviewed as reviewed_lines
 from spellwarden_scan.rules.growth_skl_040 import accepted_notice
 from spellwarden_scan.rules.agent_settings import MAX_HOSTS, host_problem
@@ -473,6 +474,37 @@ def scan_skill_package(files: Mapping[str, bytes], rules: RuleSet, *, root: str 
             package.member_units[path].container if path in package.member_units else path
             for path in package.programs_unread | (second.programs_unread if second is not None else set())})),
     )
+
+
+_PROSE = (".md", ".mdx", ".markdown", ".mdc", ".txt", ".rst")
+_CONTAINER = re.compile(rb"PK\x03\x04|PK\x05\x06|\x1f\x8b|BZh|\xfd7zXZ|\x28\xb5\x2f\xfd|%PDF|\xff\xfe|\xfe\xff")
+
+
+def scan_listed_addresses(files: Mapping[str, bytes], listed: advisories.Advisories, *, root: str = "",
+                          markdown_paths: Collection[str] = frozenset(), executable_paths: Collection[str] = frozenset(),
+                          deadline: Deadline | None = None) -> list[tuple[advisories.Hit, Finding]]:
+    """2.0.0: the hosts and addresses an advisory lists in the text files of a skill or in an instruction file: one `SW-ADV-001`
+    for each advisory in each file, at the first line that names one. The files are read as `scan_skill_package` reads them, the
+    members of archives and documents included; that reading is made only when a quick look finds a listed name, a container or a
+    text of two bytes a character. Raises what `scan_skill_package` raises for files it does not read."""
+    if not any(_CONTAINER.match(content) or b"\0" in content[:4] or listed.may_name(content.decode("utf-8", "replace"))
+               for content in files.values()):
+        return []
+    meter = None if deadline is None else Meter(deadline)
+    units: Mapping[str, MemberUnit] = {}
+    found: list[tuple[advisories.Hit, Finding]] = []
+    try:
+        package = Package.build(files, root=root, markdown_paths=markdown_paths, executable_paths=executable_paths, meter=meter)
+        units = package.member_units
+        for unit in package.text_files:
+            if meter is not None:
+                meter.tick(len(unit.text), unit.path)
+            bare = unit.path in markdown_paths or unit.path.lower().endswith(_PROSE) or unit.path in units
+            found.extend((hit, split_member(advisories.finding(hit, unit.path, line), units))
+                         for line, hit in listed.in_text(unit.lines, bare=bare))
+    except (TimeLimit, ParserUnavailable) as exc:
+        raise _outer_limit(exc, units) from None
+    return found
 
 
 def display_path(internal: str) -> str:

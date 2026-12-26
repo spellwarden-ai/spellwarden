@@ -79,7 +79,7 @@ def test_the_older_golden_tests_skip_the_fixture_whose_reports_1_22_0_changes():
     for name in ("test_golden_1_17_0", "test_golden_1_18_0", "test_golden_1_19_0", "test_golden_1_20_0"):
         module = _module(f"{name}_for_1_22_0_skip", ROOT / "tests" / f"{name}.py")
         assert not set(module._roots()) & set(reports.FIXTURES_CHANGED_IN_1_22_0), name
-        assert "fixtures/skills/SW-SKL-032/negative" in module._roots(), name
+        assert "fixtures/skills/SW-SKL-031/negative" in module._roots(), name
         assert set(reports.FIXTURES_CHANGED_IN_1_22_0) <= set(module._recorded()["roots"]), name
 
 
@@ -112,6 +112,16 @@ def test_the_older_golden_tests_skip_the_fixture_whose_hidden_text_1_34_0_grades
         module = _module(f"{name}_for_1_34_0_skip", ROOT / "tests" / f"{name}.py")
         assert not set(module._roots()) & set(reports.FIXTURES_CHANGED_IN_1_34_0), name
         assert set(reports.FIXTURES_CHANGED_IN_1_34_0) <= set(module._recorded()["roots"]), name
+
+
+def test_the_older_golden_tests_skip_the_fixture_that_names_a_paste_site():
+    """2.0.0 reports the paste site of both skills of SW-SKL-032 at low; the positive one is skipped since 1.22.0. The four release
+    records keep the root, their tests skip it."""
+    assert reports.FIXTURES_CHANGED_IN_2_0_0 == ("fixtures/skills/SW-SKL-032/negative",)
+    for name in ("test_golden_1_17_0", "test_golden_1_18_0", "test_golden_1_19_0", "test_golden_1_20_0"):
+        module = _module(f"{name}_for_2_0_0_skip", ROOT / "tests" / f"{name}.py")
+        assert not set(module._roots()) & set(reports.FIXTURES_CHANGED_IN_2_0_0), name
+        assert set(reports.FIXTURES_CHANGED_IN_2_0_0) <= set(module._recorded()["roots"]), name
 
 
 def test_the_selection_fixture_is_a_root_added_after_both_records():

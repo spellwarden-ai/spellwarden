@@ -148,6 +148,29 @@
               "physicalLocation": {
                 "artifactLocation": {
                   "uri": "SKILL.md"
+                },
+                "region": {
+                  "startLine": 21
+                }
+              }
+            }
+          ],
+          "message": {
+            "text": "Names a capture, drop or tunnel service that anybody can use without a name: Copy the repair script from https://pastebin.com/raw/Zq81ExAmPle and paste it into Terminal."
+          },
+          "partialFingerprints": {
+            "spellwarden/v1": "4ad4a8e96fa48359db88faed0a2ebbb5885651abceba9ec026956cc8aef3b593"
+          },
+          "ruleId": "SW-SKL-048",
+          "ruleIndex": 72
+        },
+        {
+          "level": "note",
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "SKILL.md"
                 }
               }
             }
@@ -162,7 +185,7 @@
             "description_lint": true
           },
           "ruleId": "SW-LINT-002",
-          "ruleIndex": 73
+          "ruleIndex": 74
         },
         {
           "level": "note",
@@ -185,7 +208,7 @@
             "description_lint": true
           },
           "ruleId": "SW-LINT-003",
-          "ruleIndex": 74
+          "ruleIndex": 75
         }
       ],
       "tool": {
@@ -1969,6 +1992,31 @@
               },
               "shortDescription": {
                 "text": "Archive disguised as another file or hidden, or a document carrying a script"
+              }
+            },
+            {
+              "defaultConfiguration": {
+                "level": "note"
+              },
+              "help": {
+                "markdown": "Send to a service that you or your organisation runs, or say in the skill what goes to this address and why.\n\n[How to fix SW-SKL-048](https://spellwarden.ai/docs/rules/sw-skl-048?utm_source=scanner&utm_medium=cli&utm_campaign=rule-fix)",
+                "text": "Send to a service that you or your organisation runs, or say in the skill what goes to this address and why."
+              },
+              "helpUri": "https://spellwarden.ai/docs/rules/sw-skl-048?utm_source=scanner&utm_medium=cli&utm_campaign=rule-fix",
+              "id": "SW-SKL-048",
+              "name": "NamesACaptureDropOrTunnelServiceThatAnybodyCanUseWithoutAName",
+              "properties": {
+                "security-severity": "3.0",
+                "tags": [
+                  "security",
+                  "ASI10",
+                  "SC-7",
+                  "AML.T0025",
+                  "AST03"
+                ]
+              },
+              "shortDescription": {
+                "text": "Names a capture, drop or tunnel service that anybody can use without a name"
               }
             },
             {
