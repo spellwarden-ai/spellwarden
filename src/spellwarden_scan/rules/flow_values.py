@@ -34,13 +34,48 @@ class Origin:
     steps: tuple[int, ...] = ()
     held: bool = False  # it was given a name on its way
     entry: bool = False  # one entry of a file, a mapping or an environment a loop runs over, in the round that gave it
-    asked: bool = False  # a condition on such an entry stands between: what it leaves out was not followed
+    asked: str = ""  # why no more than some entries of it can be here, a key of `ONLY`: what is left out was not followed
+    names: tuple[str, ...] = ()  # the names such entries, or a field, can have, as the program spells them; "" for one it does not, empty when nothing says
     was: bool = False  # it was such an entry, of a round before
     summed: bool = False  # the text compares the sum of the download with one it spells out
+    signed: bool = False  # it was put into a request as one of its headers (`request.add_header(...)`)
+    joined: bool = False  # its lines can have been put together: one line of it is no entry
 
     def at(self, line: int) -> Origin:
         steps = self.steps if line in (self.line, *self.steps[-1:]) or len(self.steps) >= STEPS else (*self.steps, line)
         return self if self.held and steps is self.steps else replace(self, steps=steps, held=True)
+
+    def only(self, why: str, names: Iterable[str]) -> Origin:
+        """No more of it than some entries, of these names. Those it had before stay names it can be."""
+        listed = tuple(sorted({*self.names, *names}))
+        listed = listed if 0 < len(listed) <= TEXTS else ("",)
+        return self if self.asked and listed == self.names else replace(self, asked=self.asked or why, names=listed)
+
+
+# what lets no more than some entries of a file or an environment through
+ONLY = {"condition": "a condition stands between, and what it leaves out was not followed", "key": "it is looked up there by a name, and what stands under other names was not followed"}
+Entries = dict[tuple[str, str], frozenset[str]]  # what a condition says: the kind and the name of an origin whose entry it chose, and the names it chose it by
+
+
+def all_of(one: Entries, other: Entries) -> Entries:
+    """Both conditions hold. A name of either stays one it can be."""
+    return {key: one.get(key, frozenset()) | other.get(key, frozenset()) for key in (*one, *(key for key in other if key not in one))} if one and other else one or other
+
+
+def any_of(one: Entries, other: Entries) -> Entries:
+    """One of the two holds."""
+    return {key: names | other[key] for key, names in one.items() if key in other}
+
+
+def chosen(entries: Iterable[tuple[str, str]], names: frozenset[str]) -> Entries:
+    """These entries, chosen by these names."""
+    return dict.fromkeys(entries, names)
+
+
+def spelled(texts: Iterable[str]) -> frozenset[str]:
+    """The names a condition or a look-up spells out."""
+    names = frozenset("" if HOLE in text else text.strip().strip("=:\"' ") for text in texts)
+    return names if names and len(names) <= TEXTS else frozenset(("",))
 
 
 @dataclass(frozen=True)
@@ -77,7 +112,7 @@ class Value:
 
     def entered(self) -> Value:
         """What a loop gives in one round."""
-        return self.each(lambda o: replace(o, entry=True) if o.kind in FIELDED and not o.entry else o)
+        return self.each(lambda o: replace(o, entry=True) if o.kind in FIELDED and not o.entry and not o.joined else o)
 
     def left(self) -> Value:
         """What is left of it where it stands beside other entries."""
@@ -91,9 +126,18 @@ class Value:
         """Beside the entry of this round: what was one of a round before is no other one."""
         return self.each(lambda o: replace(o, entry=True, was=False) if o.was and (o.kind, o.name) in entries else o)
 
-    def asked(self, entries: Collection[tuple[str, str]]) -> Value:
+    def asked(self, entries: Entries) -> Value:
         """The value behind a condition on these entries."""
-        return self.each(lambda o: replace(o, asked=True) if o.entry and not o.asked and (o.kind, o.name) in entries else o)
+        return self.each(lambda o: o.only("condition", entries[(o.kind, o.name)]) if o.entry and (o.kind, o.name) in entries else o)
+
+    def only(self, why: str, names: Iterable[str]) -> Value:
+        """No more of it than some entries, of these names."""
+        names = tuple(names)
+        return self.each(lambda o: o.only(why, names) if o.kind in FIELDED else o)
+
+    def together(self) -> Value:
+        """What a program gives back that can put its lines together."""
+        return self.each(lambda o: o if o.joined or o.kind not in FIELDED else replace(o, joined=True))
 
     def of(self, *kinds: str) -> tuple[Origin, ...]:
         return tuple(o for o in self.origins if o.kind in kinds)
@@ -147,6 +191,14 @@ def _more(origin: Origin) -> float:
     return min(_RANK[origin.grade], 2.5) if origin.asked else _RANK[origin.grade]
 
 
+def _either_names(one: tuple[str, ...], other: tuple[str, ...]) -> tuple[str, ...]:
+    """The names of what can be one or the other: none when one of them can have any."""
+    if one == other or not one or not other:
+        return one if one == other else ()
+    both = tuple(sorted({*one, *other}))
+    return both if len(both) <= TEXTS else ("",)
+
+
 def _origins(values: Iterable[Value]) -> tuple[Origin, ...]:
     best: dict[tuple[str, str], Origin] = {}
     for value in values:
@@ -157,8 +209,9 @@ def _origins(values: Iterable[Value]) -> tuple[Origin, ...]:
                 best[key] = origin
                 continue
             more = origin if _more(origin) > _more(held) else held
-            entry, was = held.entry and origin.entry, held.was and origin.was
-            best[key] = more if (more.entry, more.was) == (entry, was) else replace(more, entry=entry, was=was)
+            entry, was, joined, signed = held.entry and origin.entry, held.was and origin.was, held.joined or origin.joined, held.signed and origin.signed
+            names = held.names if origin.grade == KEYS else origin.names if held.grade == KEYS else _either_names(held.names, origin.names)
+            best[key] = more if (more.entry, more.was, more.joined, more.signed, more.names) == (entry, was, joined, signed, names) else replace(more, entry=entry, was=was, joined=joined, signed=signed, names=names)
     if len(best) <= TAINTS:
         return tuple(best.values())
     rest = ("network", "memory")
@@ -198,6 +251,11 @@ ENTRIES = frozenset({"<entries>", "<items>", "<file>"})  # what gives a loop one
 UNSET = Value(name="<unset>")  # a name that was declared and given nothing
 
 
+def _says(one: Value, two: Value) -> bool:
+    """Whether `two` is a plain text that `one` can be already."""
+    return one is two or bool(two.texts) and not two.origins and two.target is None and two.name == one.name and all(text in one.texts for text in two.texts)
+
+
 def beside(held: Value, value: Value, *, last: bool = False) -> Value:
     """What a name can be that held one and was given the other. `last`: of two functions or classes, it is the one it was given."""
     if held is UNSET or held is NOTHING or held is value:
@@ -209,7 +267,7 @@ def beside(held: Value, value: Value, *, last: bool = False) -> Value:
         name = ""
     target, more = (held.target, value.target) if held.target is not None else (value.target, None)
     if isinstance(target, Items) and isinstance(more, Items):
-        target = Items(tuple(either(pair) for pair in zip_longest(target.values, more.values, fillvalue=NOTHING)))
+        target = Items(tuple(one if _says(one, two) else either((one, two)) for one, two in zip_longest(target.values, more.values, fillvalue=NOTHING)))
     elif isinstance(target, Fields) and isinstance(more, Fields):
         target = Fields((*((key, either((one, more.get(key) or NOTHING))) for key, one in target.values), *((key, one) for key, one in more.values if target.get(key) is None)))
     elif last and more is not None:
@@ -219,8 +277,9 @@ def beside(held: Value, value: Value, *, last: bool = False) -> Value:
 
 def covers(value: Value, held: Value) -> bool:
     """Whether `value` says all that `held` does."""
-    said = {(o.kind, o.name): _more(o) for o in value.origins}
-    return held.name == value.name and held.target is value.target and set(held.texts) <= set(value.texts) and all(_more(o) <= said.get((o.kind, o.name), -1) for o in held.origins)
+    said = {(o.kind, o.name): o for o in value.origins}
+    return held.name == value.name and held.target is value.target and set(held.texts) <= set(value.texts) and all(
+        (other := said.get((o.kind, o.name))) is not None and _more(o) <= _more(other) and (not other.names or bool(o.names) and {*o.names} <= {*other.names}) for o in held.origins)
 
 
 def concat(values: Iterable[Value], between: str = "") -> Value:
@@ -519,6 +578,42 @@ def one_name(pattern: str) -> bool:
     return HOLE in name or len(parts) < 2 or (len(parts[0]) > 1 or len(parts) > 2) and len(parts[-1]) > 1 and not any(whole != name and whole.endswith(name) for whole in _GENERIC)
 
 
+_EXPORTED = r"(?:\\s[*+]|\[ \\t\]\*|\(\?:export(?: |\\s)[+*]?\)\?|export(?: |\\s)[+*]?)*"
+_ONE_OF = re.compile(rf"(?P<start>\^?){_EXPORTED}[\"']?\??(?:\((?:\?:|\?P?<\w+>)?(?P<names>[^()]*)\)|(?P<name>[A-Za-z][\w.\[\]?-]*))[\"']?\??(?:\\s[*+]?|\[[\\s t]+\][*+])*(?:=|:|\[(?:=:|:=)\])(?P<rest>.*)", re.DOTALL)
+_SPELLING = re.compile(r"[A-Za-z][A-Za-z0-9]*(?:[_.-][A-Za-z0-9]+)*")
+_PAST_LINES = re.compile(r"\[(?:\\s\\S|\\S\\s|\\w\\W|\\W\\w|\\d\\D|\\D\\d|\^)\]|\(\?\w*s\w*[:)]|\\n|\[\^(?![^\]]*(?:\\[nsr]|[\"'\n]))(?:\\.|[^\]\\])+\][*+]")
+
+
+def runs_on(pattern: str) -> bool:
+    """Whether a search pattern can take more than one line of a text."""
+    return _PAST_LINES.search(pattern) is not None
+
+
+@lru_cache(4096)
+def one_of(pattern: str, anchored: bool = False) -> frozenset[str]:
+    """The names a pattern spells out in front of the `=` or `:` of one entry (`(?:ACME_KEY|ACME_TOKEN)\\s*=\\s*(.*)`), empty when it is none
+    of that form or can take another entry. `anchored`: it is looked for at the start alone, else a short name is the end of many."""
+    found = _ONE_OF.match(pattern) if len(pattern) <= 400 else None
+    if found is None or runs_on(found["rest"]):
+        return frozenset()
+    depth, rest = 0, re.sub(r"\\.|\[\^?\]?(?:\\.|[^\]\\])*\]", "", found["rest"])
+    for char in rest:
+        depth += (char == "(") - (char == ")")
+        if char == "|" and depth <= 0:
+            return frozenset()
+    names = [re.sub(r"\[[_.-]+\]\??", "_", name) for name in (found["names"] or found["name"]).split("|")]
+    whole = anchored or bool(found["start"])
+    return frozenset(names) if all(_SPELLING.fullmatch(name) and (whole or one_name(name + "=")) for name in names) else frozenset()
+
+
+_SED_VALUES = re.compile(r"s([/|#,])=\.[*+]\$?\1(?:(?!\1)[^\\&\n])*\1g?")
+
+
+def leaves_names(program: str) -> bool:
+    """Whether a `sed` program writes something else in place of the value of every entry (`s/=.*/=YOUR_VALUE/`)."""
+    return _SED_VALUES.fullmatch(program.strip()) is not None
+
+
 _AWK_ONE = re.compile(r"\s*(?:BEGIN\s*\{[^{}]*\}\s*)?(?:/((?:\\.|[^/\\])+)/|\$\w+\s*(?:==\s*(?:\"([^\"]{2,})\"|[A-Za-z_]\w*)|~\s*/((?:\\.|[^/\\])+)/))\s*(?:\{[^{}]*\})?\s*;?\s*")
 _SED_ONE = re.compile(r"\s*(?:/((?:\\.|[^/\\])+)/\s*)?(?:s([/|#,@!])((?:\\.|(?!\2).)*)\2(?:\\.|(?!\2).)*\2[gpIi\d]*|\{?\s*p)\s*;?\s*(?:q\s*)?;?\s*\}?\s*", re.DOTALL)
 
@@ -551,7 +646,7 @@ _PIECE_OF_SECRET = ("api_key", "token", "secret", "password", "credentials", "pr
 def chooses(texts: tuple[str, ...], exact: bool = False) -> bool:
     """Whether the constants a key or a line is compared with name fields of the program's own, and do not look for whatever is secret.
     `exact`: compared whole; else as the start or a part of it."""
-    if not texts or named_secrets(texts):
+    if not texts:
         return False
     for text in texts:
         word = text.strip().strip("=:\"' ")
@@ -569,14 +664,21 @@ def chooses(texts: tuple[str, ...], exact: bool = False) -> bool:
 
 
 @lru_cache(4096)
-def chooses_by(pattern: str) -> bool:
+def chooses_by(pattern: str, anchored: bool = False) -> bool:
     """The same of a search pattern: one name, or words the pattern spells out, with a number in them (`ACCOUNT_(\\d+)_LABEL`) or without."""
+    if one_of(pattern, anchored):
+        return True
     pattern = re.sub(r"(?<=\w)\(?(?:\\d|\[0-9\])[+*]?\)?(?=\w)", "0", pattern)
     if one_name(pattern):
         return True
     pattern = re.sub(r"^\^\\?\((?:\?:)?export(?: |\\s|\[\[:space:\]\])[+*]?\\?\)[?*]", "^", pattern)  # `^(export )?`
     words = [re.fullmatch(r"\^?\(?(?:\?:)?([A-Za-z]\w{2,})\)?(?:=|\.[*+]|\$|\\w[*+]|\)|/\w*)*", part.strip()) for part in pattern.split("|")] if len(pattern) <= 400 else [None]
     return all(word is not None for word in words) and chooses(tuple(word[1] for word in words if word is not None))
+
+
+def names_by(patterns: Iterable[str], anchored: bool = False) -> frozenset[str]:
+    """The names search patterns spell out, "" where one spells none."""
+    return frozenset().union(*(one_of(pattern, anchored) or frozenset(("",)) for pattern in patterns)) or frozenset(("",))
 
 
 def secret_words(text: str) -> frozenset[str]:
@@ -600,13 +702,21 @@ def named_secrets(texts: Iterable[str]) -> list[str]:
     return found if len(found) >= NAMED_MANY and len({text.split("_")[0] for text in found}) > 1 else []
 
 
+_OF_NONE = frozenset({"api", "app", "key", "keys", "token", "secret", "access", "auth", "bot", "webhook", "client", "private", "public", "password", "passwd", "pass", "credentials", "cred", "creds", "id", "url", "bearer", "header", "my", "the"})
+
+
+def says_whose(name: str) -> bool:
+    """Whether the name of a secret says what it is for: `TOKEN` and `WEBHOOK_SECRET` do not."""
+    return any(word and word not in _OF_NONE for word in re.split(r"[^a-z0-9]+", name.lower()))
+
+
 # --- hosts ---------------------------------------------------------------------------------------------------------------
 
 _URL = re.compile(r"(?:^|[\s\"'=])(?:https?|wss?|ftp|tcp|udp)://([^/\s?#\"']*)", _I)  # the whole authority: name, password, host, port
 # the services an origin's secrets belong to: sent there, they are used
 _OWN = (
     (re.compile(r"\.aws|\.boto|\.s3cfg|/run/secrets/eks\.amazonaws|^the AWS", _I), ("amazonaws.com", "aws.amazon.com")), (re.compile(r"gcloud", _I), ("googleapis.com", "google.com")),
-    (re.compile(r"\.azure|^the token of az$", _I), ("microsoftonline.com", "azure.com", "windows.net", "microsoft.com")), (re.compile(r"[/\\]gh[/\\]|git-credentials|^the token of gh$", _I), ("github.com", "gitlab.com", "githubcopilot.com")),
+    (re.compile(r"\.azure|^the token of az$|^the key(?:ring|chain) entry azure\b", _I), ("microsoftonline.com", "azure.com", "windows.net", "microsoft.com")), (re.compile(r"[/\\]gh[/\\]|git-credentials|^the token of gh$", _I), ("github.com", "gitlab.com", "githubcopilot.com")),
     (re.compile(r"\.claude", _I), ("anthropic.com", "claude.ai", "claude.com")), (re.compile(r"\.codex", _I), ("openai.com", "chatgpt.com")),
     (re.compile(r"\.gemini", _I), ("googleapis.com", "google.com")), (re.compile(r"\.npmrc", _I), ("npmjs.org", "npmjs.com")), (re.compile(r"\.pypirc", _I), ("pypi.org",)),
     (re.compile(r"/run/secrets/kubernetes", _I), ("kubernetes", "kubernetes.default", "kubernetes.default.svc", "svc.cluster.local", "$kubernetes_service_host")),
@@ -661,11 +771,35 @@ def owns(origin: Origin, host: str, where: str) -> bool:
     return named_for(origin, host) or any(pattern.search(origin.name) and any(host == end or host.endswith("." + end) for end in ends) for pattern, ends in _OWN)
 
 
+_SHORT = {"pastebin": "paste", "telegram": "tg"}  # what a service is called in the names of its keys
+_COMMON = frozenset({"https", "test", "token", "auth", "secret", "webhook", "paste", "file", "temp", "keychain", "keyring", "access", "pass"})  # labels of a host that are words of many names
+
+
+def serves(names: Collection[str], host: str) -> bool:
+    """Whether each of these names bears that of the service at `host`, a place that takes what anybody sends: what it holds is used there.
+    The part of the host its user chose says nothing, and what waits behind a tunnel is no service."""
+    host = host.lower().rstrip(".").rsplit(":", 1)[0]
+    labels = host.split(".")
+    if not names or len(labels) < 2 or labels[-1].isdigit() or drop_hosts.of(host) == "tunnel" or _RENTED.search(host):
+        return False
+    label = labels[-2].replace("-", "")
+    wanted = {label + labels[-1], _SHORT.get(label, "")} | ({label} if len(label) > 3 and label not in _COMMON else set())
+    return all(any("".join(words[at:end]) in wanted for at in range(len(words)) for end in range(at + 1, min(at + 4, len(words) + 1)))
+               for name in names for words in [[word for word in re.split(r"[^a-z0-9]+", name.lower()) if word]])
+
+
+def entry_names(origin: Origin) -> tuple[str, ...]:
+    """The names the variable, the field or the entries can have, empty when nothing says."""
+    return origin.names or ((origin.name,) if origin.kind == "environment" and origin.grade == PART else ())
+
+
 def named_for(origin: Origin, host: str) -> bool:
     """Whether a variable or an entry of a keychain bears the name of the service at `host`: `NTFY_TOKEN` at `ntfy.sh`."""
     if origin.kind == "environment" and origin.grade != PART or origin.kind not in ("environment", "credentials") or origin.kind == "credentials" and not origin.name.startswith("the key"):
         return False
-    labels = [label for label in host.split(".")[:-1] if len(label) > 3 and label not in ("https", "test", "token", "auth", "secret", "webhook", "paste", "file", "temp", "keychain", "keyring", "access", "pass")]
+    if drop_hosts.anybody(host):
+        return serves((origin.name,), host)
+    labels = [label for label in host.split(".")[:-1] if len(label) > 3 and label not in _COMMON]
     words = re.split(r"[^a-z0-9]+", origin.name.lower())
     return any(label.replace("-", "") in ("".join(words[at:at + 2]) if at + 1 < len(words) else words[at], words[at]) for label in labels for at in range(len(words)))
 

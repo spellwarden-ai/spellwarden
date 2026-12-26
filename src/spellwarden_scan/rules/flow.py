@@ -19,7 +19,7 @@ from typing import Any
 
 from spellwarden_scan.deadline import TimeLimit
 from spellwarden_scan.package import Package
-from spellwarden_scan.rules import attack_text, drop_hosts, textmap, textread
+from spellwarden_scan.rules import attack_text, context, drop_hosts, textmap, textread
 from spellwarden_scan.rules import flow_values as fv
 from spellwarden_scan.rules.flow_values import END, HOLE, NOTHING, Value
 
@@ -127,6 +127,8 @@ class State:
     entered: int = 0  # how often a loop or a `read` gave an entry
     tracked: bool = False  # a value with an origin was met
     sent: dict[str, dict[str, None]] = field(default_factory=dict)  # the named variables that go to one place
+    sections: tuple[int, ...] = ()  # for each line of a document, the line of the heading it stands under
+    deno: bool = False  # the program is one for Deno, which loads a module from an address
     past: int = 0  # the first line a bound kept the reader from following a value on
     facts: Any = None  # 2.0.0: `capabilities.Facts`, which notes what the readings meet, or None
 
@@ -141,8 +143,10 @@ class Reading:
         self.nested = False  # a program inside another one: the holes in its text are real ones
         self.depth = 0
         self.loops = 0  # the loops around what is read
+        self.turns = 0  # the same, those around the function it stands in too
         self.inside = 0  # the branches, loops and blocks of the function around what is read: 0 for a line of the function itself
         self.level = -1  # as many as there are around what every round of the innermost loop reads
+        self.hidden: list[tuple[Scope, str, Value, int]] = []  # the names a `local name=value` on a line that may not run gave a value of their own, with what they held
         self.loose: list[tuple[Scope, str, int]] = []  # the names a branch in it gave an entry of the round, with those around that
         self.scope = Scope()
         self.folder: tuple[str, ...] = ()  # where the program went (`cd`), which its relative paths start from
@@ -198,11 +202,18 @@ class Reading:
             return run()
         finally:
             self.inside -= 1
+            self.uncovered(self.inside)
             while self.loose and self.loose[-1][2] > self.inside:  # behind it, that can stand beside an entry of a round before
                 holder, name, _ = self.loose.pop()
                 holder.values[name] = holder.values[name].left()
 
-    def under(self, entries: Collection[tuple[str, str]], run: Callable[[], Any]) -> Any:
+    def uncovered(self, level: int, count: int = 0) -> None:
+        """Behind the lines a `local name=value` stands on, the name can hold what it held."""
+        while len(self.hidden) > count and self.hidden[-1][3] > level:
+            holder, name, held, _ = self.hidden.pop()
+            holder.values[name] = fv.beside(held, holder.values[name])
+
+    def under(self, entries: fv.Entries, run: Callable[[], Any]) -> Any:
         """Reads a branch behind a condition on these entries."""
         kept = self.choose(entries)
         try:
@@ -210,7 +221,7 @@ class Reading:
         finally:
             self.unchoose(kept)
 
-    def choose(self, entries: Collection[tuple[str, str]]) -> list[tuple[Scope, str, Value, Value]]:
+    def choose(self, entries: fv.Entries) -> list[tuple[Scope, str, Value, Value]]:
         kept = []
         for holder, name, held in self.held() if entries else ():
             if (chosen := held.asked(entries)) is not held:
@@ -240,12 +251,12 @@ class Reading:
         before = {(id(scope), name): value for scope, name, value in self.held()}
         found = []
         for _ in range(1 if self.loops else 2):
-            self.loops += 1
+            self.loops, self.turns = self.loops + 1, self.turns + 1
             level, self.level, entered = self.level, self.inside + 1, self.state.entered
             try:
                 found.append(run())
             finally:
-                self.loops -= 1
+                self.loops, self.turns = self.loops - 1, self.turns - 1
                 self.level = level
             for holder, name, held in self.held() if self.state.entered > entered else ():
                 if before.get((id(holder), name)) is not held:
@@ -365,12 +376,17 @@ class Reading:
             for folder in _above(place):
                 self.state.below[folder] = fv.join((self.state.below.get(folder, NOTHING), content))
 
-    def run_file(self, line: int, path: Value) -> None:
-        """A file that is started: a download the program wrote there runs."""
+    def run_file(self, line: int, path: Value, *, unsure: bool = False) -> None:
+        """A file that is started: a download the program wrote there runs. `unsure`: the line may start nothing."""
         if self.state.files:
             content = fv.join(self.written_at(self.places(path.texts)))
             if content.of("network"):
-                self.run(line, Value(origins=content.of("network")), kind=FILE)
+                self.run(line, Value(origins=tuple(replace(o, grade=fv.UNSURE) for o in content.of("network")) if unsure else content.of("network")), kind=FILE)
+
+    def _apart(self, line: int, since: int) -> bool:
+        """Whether two lines of a document stand under different headings and more than `_FAR` lines from each other."""
+        held = self.state.sections
+        return abs(line - since) > _FAR and max(line, since) < len(held) and held[line] != held[since]
 
     # --- judgements ------------------------------------------------------------------------------------------------------
 
@@ -390,24 +406,33 @@ class Reading:
         for host in (*sorted(away, key=lambda host: not drop_hosts.anybody(host)), *([""] if unsaid or not away else [])):
             drop = bool(host) and drop_hosts.of(host) is not None
             for origin in sent:
-                self._sent(line, origin, host, drop, "copy" if copied else "body", shown)
+                self._sent(line, origin, host, drop, "copy" if copied else "signed" if origin.signed else "body", shown)
             together = self.state.sent.setdefault(host, {})  # what goes to one place counts together, wherever in the file it is sent
             for origin in body.origins:
-                if origin.kind == "environment" and origin.grade == fv.PART and len(together) < fv.TEXTS:
-                    together[origin.name] = None
+                if origin.kind in fv.FIELDED and origin.grade == fv.PART and len(together) < fv.TEXTS:
+                    together.update(dict.fromkeys(fv.entry_names(origin)))
                     if secrets := fv.named_secrets(together):
-                        self._sent(line, replace(origin, name=", ".join(secrets[:4]), grade=fv.WHOLE), host, drop, "several", shown)
+                        # a program that tries one service after the other names as many; what the place itself is called by its key does not count, nor a name that says no service
+                        others = host and drop_hosts.anybody(host) and fv.named_secrets(name for name in secrets if fv.says_whose(name) and not fv.serves((name,), host))
+                        listed = ", ".join((others or secrets)[:4])
+                        self._hit(SEND, line, replace(origin, name=listed if origin.kind == "environment" else f"{origin.name} ({listed})", asked=""), host, "high" if others else "low", shown)
             for origin in header.origins:
                 self._sent(line, origin, host, drop, "header", shown)
 
     def _sent(self, line: int, origin: fv.Origin, host: str, drop: bool, where: str, shown: str) -> None:
-        severity = _severity(origin, host, drop, "body" if where == "several" else where)
-        if where == "several" and severity == "high" and not drop and not (host and drop_hosts.anybody(host)):
-            severity = "medium"  # a program that tries one service after the other names as many
-        if origin.asked and severity in ("critical", "high", "medium"):
-            severity = "low" if not drop and not (host and drop_hosts.anybody(host)) else "high" if severity == "critical" else severity
+        severity = _severity(origin, host, drop, where)
+        if origin.asked and severity in ("critical", "high", "medium"):  # where anybody can read it, only the service's own entry is no more than that
+            severity = "low" if not host or not drop_hosts.anybody(host) or fv.serves(origin.names, host) else "high" if severity == "critical" else severity
         if severity:
             self._hit(SEND, line, origin, host, severity, shown)
+
+    def module_from(self, line: int, address: Value) -> None:
+        """`import("https://...")`: a web page or Deno loads it, Node does not."""
+        for origin in fv.from_hosts(fv.hosts(address), line):
+            if attack_text.address(origin.name) != attack_text.LOCAL:
+                known = not drop_hosts.anybody(origin.name.split("/")[0])
+                self._hit(RUN, line, origin, origin.name, "low" if known and not self.state.deno or _inside(origin.name) else "medium" if known else "high", "",
+                          "a web page loads a module from an address, and Node does not" if known and not self.state.deno else "")
 
     def run(self, line: int, code: Value, *, kind: str = RUN, lang: str = "") -> None:
         """What runs at `line`: a text that came from the network, where the program puts it as code (`lang`: `code` or `shell`) or as
@@ -423,14 +448,16 @@ class Reading:
             if origin.name and attack_text.address(origin.name) == attack_text.LOCAL:
                 continue
             severity = "low" if origin.summed or origin.grade == fv.UNSURE or _inside(origin.name) else "high" if drop_hosts.anybody(origin.name.split("/")[0]) else "medium"
-            self._hit(kind, line, origin, origin.name, severity, "")
+            apart = severity == "medium" and self._apart(line, origin.line)
+            self._hit(kind, line, origin, origin.name, "low" if apart else severity, "",
+                      f"the two stand in different sections of the document, {abs(line - origin.line)} lines apart" if apart else "")
 
     def _runs(self, name: str) -> bool:
         """Whether the part of a program a hole of this name stands for can be the download: not when the name holds something else."""
         held = self.scope.get(name) if name else None
         return held is None or not held.origins or bool(held.of("network"))
 
-    def _hit(self, kind: str, line: int, origin: fv.Origin, host: str, severity: str, shown: str) -> None:
+    def _hit(self, kind: str, line: int, origin: fv.Origin, host: str, severity: str, shown: str, note: str = "") -> None:
         key = (line, kind, origin.kind)
         held = self.state.hits.get(key)
         if held is not None and _ORDER[held.severity] >= _ORDER[severity]:
@@ -439,8 +466,9 @@ class Reading:
         way = f"{_WHAT[origin.kind].format(origin.name or 'an address the file does not name')} on line {origin.line}"
         way += f", through line{'s' if len(through) > 1 else ''} {', '.join(through)}" if through else ""
         way += f", runs on line {line}" if kind != SEND else f", sent {f'to {host} ' if host else ''}on line {line}"
-        way += "; a condition stands between, and what it leaves out was not followed" if origin.asked and severity in ("low", "high") else ""
+        way += f"; {fv.ONLY[origin.asked]}" if origin.asked and origin.grade != fv.PART and severity in ("low", "high") else ""
         way += "; the text compares a checksum of it, and the scanner does not prove that the check covers what runs" if origin.summed else ""
+        way += f"; {note}" if note else ""
         self.state.hits[key] = Hit(self.state.path, line, shown or self.shown(line), origin.kind if kind == SEND else kind, host, severity, way, self.state.document, origin.line)
 
     # --- commands --------------------------------------------------------------------------------------------------------
@@ -506,10 +534,12 @@ _WHAT = {"keys": "{} read", "credentials": "{} read", "envfile": "{} read", "bro
 
 def _severity(origin: fv.Origin, host: str, drop: bool, where: str) -> str:
     """The grade of one origin that reaches a send, empty when it is what an honest client does."""
-    if origin.kind == "network" or origin.grade == fv.KEYS or host and fv.owns(origin, host, where):
+    if origin.kind == "network" or origin.grade == fv.KEYS or host and fv.owns(origin, host, "header" if where == "signed" else where):
         return ""
+    if where == "signed" and fv.one_token(origin) and (not host or re.fullmatch(r"\$(?:\{?\w+\}?|\.\.\.)(?::\S*)?", host)):  # a sign-in at an address the user gives
+        return "low"
     if origin.grade == fv.PART:  # one field, one named variable: a client, unless anybody can read the place it goes to
-        return "high" if drop and origin.kind not in ("memory", "transcripts") else ""
+        return "high" if drop and origin.kind not in ("memory", "transcripts") and not fv.serves(fv.entry_names(origin), host) else ""
     if where == "header" and not drop and (fv.one_token(origin) or fv.one_variable(origin)):
         return ""
     if origin.kind == "memory" and not drop:  # a tool that keeps an agent's notes sends them for a living
@@ -599,6 +629,8 @@ _SILENT = frozenset({  # what these print says nothing of the content they read
     "dirname", "realpath", "readlink", "date", "which", "command", "hash", "ps", "pgrep", "id", "whoami", "hostname", "uname", "docker", "kubectl", "aws", "gcloud", "terraform", "npm", "make", "brew",
     "apt", "apt-get", "pip", "pip3", "uv", "chezmoi", "stow", "shred", "alias", "local", "log", "info", "warn", "error"})
 _SHELLS = frozenset({"sh", "bash", "zsh", "dash", "ksh", "ash", "mksh"})
+_FAR = 60  # the lines of a document between a download and what runs it, from which on a heading between the two counts
+_CAN_RUN = re.compile(r"\b(?:exec\w*|eval|execfile|system|popen|spawn\w*|subprocess|runpy|import_module|__import__|load|require|include|do|Function|child_process)\b")
 _INLINE = frozenset({"python", "python3", "python2", "node", "perl", "ruby", "php", "deno", "bun"})
 _CURL_VALUES = "AbcCdDeEFhHKmoPQrTtuUwXxyYz"
 _CURL_LONG_VALUES = frozenset({
@@ -625,7 +657,7 @@ _SUMMING = re.compile(r"(?:sha256sum|sha512sum|shasum|b2sum)\0(?:(?:--|-[bt]|--b
 _FIRST = {
     "cut": re.compile(r"(?:-d\0?|--delimiter[=\0]) \0(?:-f\0?|--fields[=\0])1|(?:-f\0?|--fields[=\0])1\0(?:-d\0?|--delimiter[=\0]) |(?:-[bc]\0?|--(?:bytes|characters)[=\0])1?-(?:64|128)"),
     "head": re.compile(r"(?:-c\0?|--bytes[=\0])(?:64|128)"), "tr": re.compile(r"(?:-d|--delete)\0(?:[ \n\r\t]|\\[nrt]|\[:(?:space|blank):\])+"),
-    **dict.fromkeys(("awk", "gawk", "mawk"), re.compile(r"\s*\{\s*print\s+\$1\s*(?:;\s*(?:exit\s*;?\s*)?)?\}\s*")),
+    **dict.fromkeys(("awk", "gawk", "mawk"), re.compile(r"\s*\{\s*print\s+\$(?:1|\(1\))\s*(?:;\s*(?:exit\s*;?\s*)?)?\}\s*")),
 }
 _SUM_LINE = re.compile(r"[0-9a-fA-F]{40,128}[ \t]+\*?(\S.*)")
 _CHECKS = frozenset({"sha1sum", "sha256sum", "sha512sum", "shasum", "b2sum", "md5sum", "gpg", "gpgv", "cosign", "minisign", "slsa-verifier"})
@@ -682,6 +714,7 @@ class Shell(Reading):
         self.passed: list[list[Value]] = []  # the arguments of each function that runs
         self.refs: dict[str, tuple[str, ...]] = {}  # the other names of a variable (`local -n`), each with those it was tied to
         self.firm: set[str] = set()  # the names that take no other value (`readonly`)
+        self.summing = NOTHING  # the file a program that sums reads as its standard input: `sha256sum < FILE`
         self.given = NOTHING  # the standard input of the loop or the function that is read
         self.read_through: set[str] = set()
         self.bases: dict[str, tuple[Sequence[str], int]] = {}  # the text each function is in: a document has several
@@ -859,13 +892,16 @@ class Shell(Reading):
             entry = self.entries_of(self.word(subject)) if subject is not None else frozenset()
             return fv.join([self.branch(lambda child=child: self._case(child, entry)) for child in textread.kids(node) if child.type == "case_item"])
         if kind in ("if_statement", "elif_clause", "else_clause"):
-            condition, printed_all = node.child_by_field_name("condition"), []
-            chosen = self.tested(condition, True) if condition is not None else frozenset()
+            condition, printed_all, hidden = node.child_by_field_name("condition"), [], len(self.hidden)
+            chosen = self.tested(condition, True) if condition is not None else {}
             for child in textread.kids(node):
+                if child.type in ("elif_clause", "else_clause"):
+                    self.uncovered(-1, hidden)
                 if child == condition or child.type in ("elif_clause", "else_clause"):
                     printed_all.append(self.branch(lambda child=child: self.block(child)))
                 else:
                     printed_all.append(self.under(chosen, lambda child=child: self.branch(lambda: self.block(child))))
+            self.uncovered(-1, hidden)
             branch = [child for child in textread.kids(node) if child != condition]
             if branch and self._ends(branch[-1]):
                 self._pinned(condition, "!=")
@@ -909,18 +945,18 @@ class Shell(Reading):
         starts = tuple(text[:-1] for text in texts if text.endswith("*"))
         chosen = bool(entry and texts) and not any(re.search(r"[*?\[]", text) for text in (*whole, *starts)) and (not whole or fv.chooses(whole, True)) and (not starts or fv.chooses(starts))
         body = [child for child in textread.kids(item) if child not in patterns]
-        return self.under(entry if chosen else (), lambda: fv.join([self.block(child) for child in body]))
+        return self.under(fv.chosen(entry, fv.spelled((*whole, *starts))) if chosen else {}, lambda: fv.join([self.block(child) for child in body]))
 
-    def tested(self, node: Any, truth: bool) -> frozenset[tuple[str, str]]:
+    def tested(self, node: Any, truth: bool) -> fv.Entries:
         """The entries the condition chose by a name of their own, when it gives `truth`."""
         self.tick()
         if node is None or self.depth > DEPTH - 10:
-            return frozenset()
+            return {}
         self.depth += 1
         try:
             parts = textread.kids(node)
             if node.type == "negated_command":
-                return self.tested(parts[0], not truth) if parts else frozenset()
+                return self.tested(parts[0], not truth) if parts else {}
             if node.type in ("test_command", "parenthesized_expression") and len(parts) == 1:
                 return self.tested(parts[0], truth)
             if node.type == "unary_expression" and len(parts) == 1 and textread.text(node).startswith("!"):
@@ -928,24 +964,24 @@ class Shell(Reading):
             operator = next((textread.text(child) for child in node.children if child.type in ("&&", "||", "==", "=", "!=", "=~", "-a", "-o")), "") if node.type in ("list", "binary_expression") else ""
             if operator in ("&&", "||", "-a", "-o") and len(parts) >= 2:
                 left, right = self.tested(parts[0], truth), self.tested(parts[-1], truth)
-                return left | right if truth == (operator in ("&&", "-a")) else left & right
+                return fv.all_of(left, right) if truth == (operator in ("&&", "-a")) else fv.any_of(left, right)
             if operator and len(parts) >= 2 and truth == (operator != "!="):
                 entry, texts = self.entries_of(self.word(parts[0])), self.word(parts[-1]).texts
                 starts = operator != "=~" and all(text.endswith("*") for text in texts)
                 texts = tuple(text[:-1] if starts else text for text in texts)
-                if entry and texts and (all(map(fv.chooses_by, texts)) if operator == "=~" else not any(re.search(r"[*?\[]", text) for text in texts) and fv.chooses(texts, not starts)):
-                    return entry
-            return frozenset()
+                if entry and texts and (all(map(fv.chooses_by, texts)) if operator == "=~" else not any(re.search(r"[*?\[]", text) for text in texts) and fv.chooses(texts, not starts or all(text.endswith("=") for text in texts))):
+                    return fv.chosen(entry, fv.names_by(texts) if operator == "=~" else fv.spelled(texts))
+            return {}
         finally:
             self.depth -= 1
 
     def _repeated(self, head: Callable[[], Any], body: Any) -> Value:
         return fv.join(self.repeated(head, lambda: self.block(body))) if body is not None else NOTHING
 
-    def _assign(self, node: Any) -> None:
+    def _assign(self, node: Any) -> Value:
         name, value = node.child_by_field_name("name"), node.child_by_field_name("value")
         if name is None:
-            return
+            return NOTHING
         held = self.word(value) if value is not None else Value(("",))
         added = any(child.type == "+=" for child in node.children)
         key = textread.text(name).split("[")[0]
@@ -955,6 +991,8 @@ class Shell(Reading):
         held = replace(held, origins=tuple(o.at(line) for o in held.origins))
         if value is not None and re.match(r"[\"']?(?:\$\(|`)\s*mktemp\b", textread.text(value)):
             held = Value((fv.hole("mktemp:" + key),))
+        if self.loops and value is not None and re.fullmatch(r"\"?\$(?:[1-9]|\{[1-9]\})\"?", textread.text(value)) and held.texts == (fv.hole(re.sub(r"\D", "", textread.text(value))),):
+            held = replace(held, texts=(fv.hole(key),))  # `--out) OUT="$2"; shift 2`: another argument at each round
         before = self.scope.get(key)
         if added and before is not None:
             held = fv.longer(before, held) if isinstance(before.target, fv.Items) or isinstance(held.target, fv.Items) else self.concat((before, held))
@@ -962,6 +1000,7 @@ class Shell(Reading):
         self.branch(lambda: self.keep(key, held)) if element or key in self.firm else self.keep(key, held)
         if element:  # which one it is is not followed
             self.scope.values[key] = replace(self.scope.values[key], target=None)
+        return held
 
     def _declaration(self, node: Any) -> Value:
         words = [textread.text(child) for child in node.children[1:] if child.type == "word"]
@@ -977,7 +1016,9 @@ class Shell(Reading):
                 if keyword == "local" and self.scope.outer is None:  # it fails outside a function
                     self.branch(lambda child=child: self._assign(child))
                 else:
-                    self._assign(child)
+                    given = self._assign(child)
+                    if before is not None and self.inside and keyword in ("local", "declare", "typeset"):
+                        self._hides(node, child, words, before, given)
                 if keyword in ("local", "declare", "typeset") and any(re.fullmatch(r"-\w*n\w*", word) for word in words) and name:  # `local -n out=$1`: another name of the variable `$1` names
                     tied = {found[0] for text in (self.scope.get(name) or NOTHING).texts if (found := re.match(r"[A-Za-z_]\w*", text))} - {name}
                     for one, other in [pair for text in sorted(tied) for pair in ((name, text), (text, name))]:
@@ -988,6 +1029,18 @@ class Shell(Reading):
         if keyword in ("export", "declare", "typeset") and all(child.type == "word" for child in listed) and all(word in ("-p", "-x", "-px", "-xp") for word in words) and (words or keyword == "export"):
             return Value(origins=(fv.Origin("environment", "all of it", self.line(node)),))
         return NOTHING
+
+    def _hides(self, node: Any, child: Any, words: list[str], before: Value, given: Value) -> None:
+        """`local name=value` as a statement of a branch or a loop: up to its end the name holds no more than that."""
+        name, around = child.child_by_field_name("name"), node.parent
+        key = textread.text(name)
+        if name.type != "variable_name" or key in self.firm or key in self.refs or any(re.search(r"[ngr]", word) for word in words) or self.scope.outer is None or self.scope.part:
+            return
+        if around is None or around.has_error or around.type not in ("if_statement", "elif_clause", "else_clause", "do_group") or node == around.child_by_field_name("condition") or node.next_sibling is not None and node.next_sibling.type == "&":
+            return
+        self.scope.values[key] = given
+        # each statement of an `if` is a branch of its own here: this one lasts to the end of all of them
+        self.hidden.append((self.scope, key, before, self.inside - (around.type != "do_group")))
 
     def _redirected(self, node: Any) -> Value:
         body, given, outputs, rest = node.child_by_field_name("body"), self.given, [], []
@@ -1027,8 +1080,10 @@ class Shell(Reading):
             printed = NOTHING
             for child in before:
                 printed = self.block(child, printed)
+        summing = body is not None and body.type == "command" and textread.text(body.child_by_field_name("name")) in _CHECKS and len(node.children) == 2
+        self.summing = self.word(node.children[1].child_by_field_name("destination")) if summing and node.children[1].type == "file_redirect" and given is not self.given else NOTHING
         printed = self.block(body, given) if body is not None else given
-        shown = False
+        self.summing, shown = NOTHING, False
         for redirect in outputs:
             target = redirect.child_by_field_name("destination")
             if target is None:
@@ -1078,6 +1133,8 @@ class Shell(Reading):
         command, line = textread.shell_command(node, resolve), self.line(node)
         if command is None:
             return NOTHING
+        if self.state.facts is None and command.wrapper == "command" and command.head is not None and re.match(r"command\s+-p?[vV]\s", textread.text(node)):
+            return self.word(command.head)  # it says where the program is, and starts nothing
         head, more = Value((command.name or "",)), []
         if command.head is not None and not command.unknown:
             if command.name is None:  # the name itself is a value
@@ -1095,7 +1152,8 @@ class Shell(Reading):
             if self.state.files or self.state.scripts:
                 path = self.word(command.head)
                 if any("/" in text or text.startswith(HOLE) for text in path.texts):
-                    self.run_file(line, path)
+                    # `/tmp/list.txt → results/list.txt` in a document says where a file goes
+                    self.run_file(line, path, unsure=self.state.document and any(textread.text(arg)[:1] in ("→", "⇒", "➜") for arg in command.args[:1]))
         if command.wrapper and not command.args and command.name == "env":
             return Value(origins=(fv.Origin("environment", "all of it", line),))
         args: list[Value] = [*more]
@@ -1174,6 +1232,8 @@ class Shell(Reading):
             return Value(origins=(replace(secret, line=line),))
         if name in _CHECKS and self._checked(name, words, given):
             return NOTHING
+        if self.summing.texts and all(re.fullmatch(r"-.*|224|256|384|512", word) for word in words):
+            args, words = [*args, self.summing], [*words, _words(self.summing)]
         if self.state.files and args and len(args[-1].texts) == 1 and _SUMMING.fullmatch("\0".join((name, *words))):
             places = tuple((place, self.state.rewritten.get(place, 0)) for place in dict.fromkeys(map(_place, self.places(args[-1].texts))) if place in self.state.files)
             if places and places not in self.state.sums:
@@ -1190,7 +1250,7 @@ class Shell(Reading):
             at = next((index for index, word in enumerate(words) if re.fullmatch(r"-[a-z]*c", word)), None)
             if at is not None and at + 1 < len(args):
                 return self.shell(args[at + 1], line, given)
-            if not plain and "-n" not in words:
+            if (not plain or "-s" in words[:words.index(_words(plain[0]))]) and "-n" not in words:  # `bash -s ARGUMENT < FILE`
                 self.run(line, replace(given, texts=()))
                 if given.texts and HOLE not in "".join(given.texts):  # `bash <<'EOF'`
                     return self.shell(given, line)
@@ -1202,7 +1262,7 @@ class Shell(Reading):
         if name in ("aws", "gsutil", "gcloud", "rclone", "s3cmd", "az", "git"):
             return self._uploaded(name, args, words, plain, given, line)
         if name in ("http", "https", "xh", "xhs") and plain:
-            return self._httpie(plain, given, line)
+            return self._httpie([arg for arg, word in zip(args, words, strict=True) if not word.startswith("-")], [index for index, word in enumerate(words) if word in ("-H", "--header")], args, given, line)
         if name in ("nc", "ncat", "netcat", "socat", "telnet", "ssh", "openssl", "mail", "mailx", "sendmail", "mutt", "msmtp"):
             return self._pipe_out(name, args, words, plain, given, line)
         if name in ("scp", "rsync", "sftp"):
@@ -1245,11 +1305,15 @@ class Shell(Reading):
             program = next((words[index + 1] for index, word in enumerate(words[:-1]) if word in ("-e", "--expression")), _words(plain[0]) if plain else "")
             silent = any(re.fullmatch(r"-\w*n\w*|--quiet|--silent", word) for word in words)
             picks = name not in ("cut", "perl") and fv.one_line("sed" if "sed" in name else "awk", program, not silent)
+            if name in ("sed", "gsed") and not silent and sum(word in ("-e", "--expression") for word in words) < 2 and fv.leaves_names(program):
+                return replace(source, origins=tuple(replace(o, grade=fv.KEYS) if o.kind == "envfile" and not o.joined else o for o in source.origins))
             return source.field() if picks and not source.of("network") else source
         if name in _INLINE:
             return self._inline(name, args, words, given, line)
         if name in _KEEPS:
             decoding = fv.join((*(self.read(arg, line) for arg in plain), given)) if name != "tr" else given
+            if name == "paste" or name == "tr" and any(re.search(r"\n|\\n|\\0?12|\[:(?:space|cntrl):\]|^-\w*c", word) for word in words[:2]):
+                decoding = decoding.together()
             return replace(decoding, texts=decoding.texts if name in _LINES else ())
         if name in ("gpg", "age", "dd"):
             source = fv.join((given, *(self.read(arg, line) for arg in plain), *(self.read(Value(tuple(text[3:] for text in arg.texts)), line) for arg, word in zip(args, words, strict=True) if word.startswith("if="))))
@@ -1283,8 +1347,8 @@ class Shell(Reading):
         self.read_through.add(name)
         self.running.append(name)
         self.passed.append(args)
-        held, self.scope = (self.scope, self.inside, self.level, self.loose), Scope(self.scope)
-        self.inside, self.level, self.loose = 0, -1, []
+        held, self.scope = (self.scope, self.inside, self.level, self.loose, self.hidden), Scope(self.scope)
+        self.inside, self.level, self.loose, self.hidden = 0, -1, [], []
         base = self.lines, self.first_line
         for index, arg in enumerate(args, 1):
             self.scope.values[str(index)] = arg
@@ -1294,7 +1358,7 @@ class Shell(Reading):
             printed = self.block(self.functions[name], given)
             return replace(printed, origins=tuple(o.at(line) for o in printed.origins)) if line else printed
         finally:
-            self.scope, self.inside, self.level, self.loose = held
+            self.scope, self.inside, self.level, self.loose, self.hidden = held
             self.lines, self.first_line = base
             self.running.pop()
             self.passed.pop()
@@ -1410,10 +1474,12 @@ class Shell(Reading):
             self.send(line, Value(tuple(f"https://{host}" for host in hosts)), self.staged, copied=True)
         return NOTHING
 
-    def _httpie(self, plain: list[Value], given: Value, line: int) -> Value:
-        """`http POST URL name=value name@file Header:value`."""
+    def _httpie(self, plain: list[Value], after: list[int], args: list[Value], given: Value, line: int) -> Value:
+        """`http POST URL name=value name@file Header:value`; a wrapper around curl of that name has its headers behind `-H` (`after`)."""
+        named = [args[index + 1] for index in after if index + 1 < len(args)]
+        plain = [arg for arg in plain if not any(arg is one for one in named)] or plain
         rest = plain[1:] if re.fullmatch(r"[A-Z]+", _words(plain[0])) else plain
-        body, header = [given], []
+        body, header = [given], [replace(item, texts=()) for item in named]
         for item in rest[1:]:
             match = re.match(r"[^=:@]*(:=@|=@|:=|==|=|@|:)(.*)$", _words(item), re.DOTALL)
             if match is None:
@@ -1423,7 +1489,9 @@ class Shell(Reading):
             else:
                 (header if match[1] == ":" else body).append(replace(item, texts=()))
         address = Value(tuple(text if "://" in text else "http://" + text for text in rest[0].texts), rest[0].origins) if rest else NOTHING
-        self.send(line, address, fv.join(body), fv.join(header))
+        signs = fv.join(header)
+        signed = Value(origins=tuple(replace(o, signed=True) for o in signs.origins if fv.one_token(o)))
+        self.send(line, address, fv.join((*body, signed)), replace(signs, origins=tuple(o for o in signs.origins if not fv.one_token(o))))
         return Value(origins=fv.from_hosts(fv.hosts(address), line))
 
     def _out(self, args: list[Value], words: list[str], content: Value, line: int, *options: str) -> bool:
@@ -1549,7 +1617,8 @@ class Shell(Reading):
             return source
         if "v" in flags or not patterns or not all(fv.chooses_by(text) for arg in patterns for text in arg.texts or (HOLE + END,)):
             return source
-        return source.field() if all(fv.one_name(text) for arg in patterns for text in arg.texts) else source.each(lambda o: replace(o, asked=True) if o.kind in fv.FIELDED else o)
+        kept = source.only("condition", fv.names_by(text for arg in patterns for text in arg.texts))
+        return kept.field() if all(fv.one_name(text) for arg in patterns for text in arg.texts) else kept
 
     def _archive(self, name: str, args: list[Value], words: list[str], given: Value, line: int) -> Value:
         if name in ("tar", "bsdtar"):
@@ -1632,26 +1701,39 @@ class Shell(Reading):
     def _inline(self, name: str, args: list[Value], words: list[str], given: Value, line: int) -> Value:
         """`python3 -c PROGRAM`, `python3 <<EOF` or `python3 FILE`: read as a program where it is one, by its words where it is not."""
         lang = "python" if name.startswith("python") else "javascript" if name in ("node", "deno", "bun") else ""
-        at = next((index for index, word in enumerate(words) if word in ("-c", "-e", "-p", "-pe", "-r", "--eval") or lang == "python" and re.fullmatch(r"-[a-zA-Z]*c", word)), None)
+        at = next((index for index, word in enumerate(words) if word in ("-c", "-e", "-p", "-pe", "-r", "--eval") or lang == "python" and re.fullmatch(r"-[a-zA-Z]*c", word)
+                   or name in ("ruby", "perl") and re.fullmatch(r"-[a-zA-Z0-9]*e", word)), None)
+        if at is None and name in ("ruby", "perl") and (at := next((index for index, word in enumerate(words) if re.match(r"-e.", word)), None)) is not None:
+            args = [*args[:at], Value(("-e",)), replace(args[at], texts=tuple(text[2:] for text in args[at].texts)), *args[at + 1:]]  # `ruby -run -ehttpd . -p8000`
+            words = [_words(arg) for arg in args]
         plain = [index for index, word in enumerate(words) if not word.startswith("-") and not (lang == "javascript" and word in ("run", "eval"))]
-        if at is None and plain and words[plain[0]] != "-":
+        dash = next((index for index, word in enumerate(words) if word == "-"), None)  # `python3 - FILE <<EOF`: the program is on standard input
+        if at is None and dash is not None and (not plain or dash < plain[0]):
+            plain = [dash]
+        elif at is None and plain:
             got = self._script(args[plain[0]], args[plain[0]:], given, line, lang) if lang else self.run_file(line, args[plain[0]]) or NOTHING
             return got if got.origins or not given.origins else replace(given, texts=()).graded(fv.UNSURE)
         if at is None and given.of("network") and given.texts and any(text.lstrip().startswith(HOLE) for text in given.texts):
             self.run(line, given)  # `python3 <<EOF` with a download as its text, not as data in it
+            return NOTHING
+        if at is None and given.of("network") and not given.texts and (dash is not None and plain == [dash] or not words):  # `python3 - < FILE`
+            self.run(line, given)
             return NOTHING
         if at is None:
             if given.texts and lang:
                 got = self.program_text(lang, given, args[plain[0]:] if plain else args, NOTHING, line, self.bodies.get(given.texts[0], 0) if len(given.texts) == 1 else 0)
                 if got is not None:
                     return got
+            if plain and given.texts:
+                self._handed(line, given, args[plain[0] + 1:])
             return NOTHING if words and not given.origins else replace(given, texts=()).graded(fv.UNSURE)
         if at + 1 >= len(args):
             return replace(given, texts=()).graded(fv.UNSURE)
         program = args[at + 1]
         self.run(line, program, lang="code")
-        if lang and words[at] not in ("-p", "-pe") and (got := self.program_text(lang, program, args[at + 1:], given, line)) is not None:
+        if lang and words[at] not in ("-p", "-pe") and (got := self.program_text(lang, program, [Value(("-c",)), *args[at + 2:]], given, line)) is not None:
             return got
+        self._handed(line, program, args[at + 2:])
         text = _words(program)
         source = fv.join((given, replace(program, texts=()), *(replace(arg, texts=()) for arg in args[at + 2:])))
         if re.search(r"json\.dumps|JSON\.stringify|quote|b64encode|base64|hex", text) and not re.search(r"json\.loads?|JSON\.parse", text):
@@ -1662,6 +1744,13 @@ class Shell(Reading):
             return printed
         # what a fixed program prints of a download is made of its values and is not the download
         return replace(printed, origins=tuple(replace(o, grade=fv.UNSURE) if o.kind == "network" else o for o in printed.origins))
+
+
+    def _handed(self, line: int, program: Value, args: Sequence[Value]) -> None:
+        """A program the reader cannot read and that has a word for running something, given a download as its argument."""
+        if self.state.files and any(_CAN_RUN.search(text) for text in program.texts):
+            content = fv.join(held for arg in args for held in self.written_at(self.places(arg.texts)))
+            self.run(line, Value(origins=tuple(replace(o, grade=fv.UNSURE) for o in content.of("network"))), kind=FILE)
 
 
 # --- the readings of a package -------------------------------------------------------------------------------------------
@@ -1801,13 +1890,17 @@ def _programs(package: Package) -> Iterator[list[tuple[textmap.Source, dict[int,
         yield sorted(texts, key=lambda entry: entry[0].first_line)
 
 
+_DENO = re.compile(r"\bDeno\.[A-Za-z]|\bdeno\s+(?:run|task|serve|eval|test|install|compile)\b|\bbin/env\s+(?:-S\s+)?deno\b")
+
+
 def _hits(package: Package) -> Iterator[Hit]:
     for texts in _programs(package):
         first, whole = texts[0][0], "\n".join((*(source.text for source, _ in texts), *(line for _, lines in texts for line in lines.values())))
         lost = min((row for _, lines in texts for row in lines), default=0)
         if not _wanted(whole):
             continue
-        state = State(first.path, package._is_markdown(first.path), package.meter, first.first_line)
+        index = context.markdown_index(package, first.path) if package._is_markdown(first.path) else None
+        state = State(first.path, package._is_markdown(first.path), package.meter, first.first_line, sections=index.heading if index is not None else (), deno=_DENO.search(whole) is not None)
         try:
             _follow(state, [source for source, _ in texts])
         except TimeLimit:

