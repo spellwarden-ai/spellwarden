@@ -204,6 +204,9 @@ def programs(package: Package) -> list[Read]:
     held = package.shared.get("command_programs")
     if held is None:
         held, shared = [], _shared(package)
+        for unit in package.text_files:
+            if package.meter is not None and unit.text:
+                package.meter.tick(len(unit.text), unit.path)
         for source in textmap.sources(package):
             if source.is_tree:
                 held.extend(_all_inside(source, shared))
