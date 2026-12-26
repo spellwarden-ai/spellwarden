@@ -42,7 +42,7 @@ These rates are for that model only. With another one the notice says "Unmeasure
 
 ## What is sent, and where
 
-Only findings of the skill rules (`SW-SKL`) at medium or above are asked about, in skills and instruction files, and none that you have accepted already. For each skill with such a finding the model gets the first 16,000 characters of `SKILL.md`, 25 lines on each side of each finding, and the list of findings. Text that looks like a credential is masked first. A file where that would join lines is not asked about. Nothing goes to Spellwarden, and the opinions stay out of the upload of [connected mode](connected-mode.md).
+Only findings of the skill rules (`SW-SKL`) at medium or above are asked about, in skills and instruction files, and none that you have accepted already. For each skill with such a finding the model gets the first 16,000 characters of `SKILL.md`, 25 lines on each side of each finding, and the list of findings. Text that looks like a credential is masked first. A file where that would join lines is not asked about; if it is `SKILL.md`, the whole skill is not. Nothing goes to Spellwarden, and the opinions stay out of the upload of [connected mode](connected-mode.md).
 
 A skill costs one request for each 10 findings, at most 4 requests, and one more for an answer in the wrong format. `--analyze-cache DIR` keeps the answers, so the same question is not paid for twice. After three endpoint errors in a row no more is asked.
 

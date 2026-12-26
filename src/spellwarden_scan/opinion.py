@@ -198,7 +198,7 @@ def build_requests(
     """The requests for the findings of one item, the most severe first, whatever their number at most `REQUESTS` of them. `files`
     are the item's texts by the path a finding names, `main` the path of the skill file or of the instruction file, `titles` what
     each rule reports. A finding inside an archive, in a file that is no text, or in one where hiding a
-    credential would move the lines, is not asked about."""
+    credential would move the lines, is not asked about, and nothing is when that is true of the main file."""
     texts: dict[str, list[str] | None] = {}
     chosen: list[Finding] = []
     seen: set[str] = set()
@@ -219,6 +219,8 @@ def build_requests(
             chosen.append(finding)
     if main in files and main not in texts:
         texts[main] = _masked_lines(files[main])
+    if main in texts and texts[main] is None:  # the model must not judge a skill whose own text it cannot see
+        return []
     chosen = sorted(
         chosen[: PER_REQUEST * REQUESTS], key=lambda one: (one.location.path != main, one.location.path, one.location.line)
     )

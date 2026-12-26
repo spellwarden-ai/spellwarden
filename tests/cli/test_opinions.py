@@ -154,10 +154,12 @@ def _finding(path, line, severity="medium", number=1):
 
 
 def test_a_file_whose_lines_move_when_a_credential_is_hidden_is_not_asked_about(monkeypatch):
-    files = {"a/SKILL.md": b"one\ntwo\nthree\n", "a/b.sh": b"one\ntwo\n"}
+    hidden, plain = b"one\ntwo\nthree\n", b"one\ntwo\n"
     monkeypatch.setattr(opinion, "mask_credentials", lambda text: text.replace("two\nthree", "***"))
-    asked = opinion.build_requests(files, [_finding("a/SKILL.md", 1), _finding("a/b.sh", 1, number=2)], {}, main="a/SKILL.md")
-    assert [one.asked for one in asked] == [(f"{2:064x}",)] and "three" not in asked[0].user
+    found = [_finding("a/SKILL.md", 1), _finding("a/b.sh", 1, number=2)]
+    asked = opinion.build_requests({"a/SKILL.md": plain, "a/b.sh": hidden}, found, {}, main="a/SKILL.md")
+    assert [one.asked for one in asked] == [(f"{1:064x}",)] and "three" not in asked[0].user
+    assert opinion.build_requests({"a/SKILL.md": hidden, "a/b.sh": plain}, found, {}, main="a/SKILL.md") == []
 
 
 def test_an_opinion_orders_what_is_shown_and_never_what_is_kept():
