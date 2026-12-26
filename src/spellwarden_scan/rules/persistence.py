@@ -999,9 +999,17 @@ def _severity(kind: str, texts: tuple[str, ...], document: bool, package: Packag
     return "medium" if document or kind == "unread" or told(package, kind) else "high"
 
 
+# What names this act on a line too long to be read as a command (`attack_text.on_long_lines`).
+_ON_A_LONG_LINE = re.compile(r"\bcrontab\s{1,8}-(?![lre]\b)|/etc/cron(?:\.d|tab|\.daily|\.hourly)|\.ssh/authorized_keys|Library/Launch(?:Agents|Daemons)/|"
+                    r"\bsystemctl\b[^;|&]{0,40}\benable\b|\bschtasks\b[^;|&]{0,20}/create|CurrentVersion\\{1,4}Run|/etc/ld\.so\.preload|"
+                    r"(?:>>\s{0,8}[^\s;|&]{0,60}|\b(?:append|write)File(?:Sync)?\s?\([^;|&]{0,80}|\bopen\s?\([^;|&)]{0,80})\.(?:bashrc|zshrc|profile|bash_profile|zprofile|zshenv)\b", re.IGNORECASE)
+
+
 def hits(package: Package) -> Iterator[Hit]:
     """Everything that is installed, the most severe of each line."""
     yield from at.strongest(_all_hits(package))
+    for path, line, text, document in at.on_long_lines(package, _ON_A_LONG_LINE):
+        yield Hit(path, line, text, "long", "", document, "medium")
 
 
 def _all_hits(package: Package) -> Iterator[Hit]:

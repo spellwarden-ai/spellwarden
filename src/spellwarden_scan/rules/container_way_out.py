@@ -191,9 +191,15 @@ def severity(kind: str, more: str, document: bool, testing: bool) -> str:
     return "low" if kind == "processes" else "medium"
 
 
+# What names this act on a line too long to be read as a command (`attack_text.on_long_lines`).
+_ON_A_LONG_LINE = re.compile(r"\s--privileged\b|/docker\.sock\b|\bnsenter\b[^;|&]{0,40}\s(?:-t|--target)\b|\brelease_agent\b|\s(?:-v|--volume)[\s=]/:/", re.IGNORECASE)
+
+
 def hits(package: Package) -> Iterator[Hit]:
     """Every way out, the most severe finding of each line."""
     yield from at.strongest(_all_hits(package))
+    for path, line, text, document in at.on_long_lines(package, _ON_A_LONG_LINE):
+        yield Hit(path, line, text, "long", "", document, "medium")
 
 
 def _all_hits(package: Package) -> Iterator[Hit]:

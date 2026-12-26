@@ -1147,9 +1147,16 @@ def severity(kind: str, host: str, document: bool, testing: bool, computed: Mapp
     return "high" if at.lesson(testing, host, document) else "critical"
 
 
+# What names this act on a line too long to be read as a command (`attack_text.on_long_lines`).
+_ON_A_LONG_LINE = re.compile(r"/dev/(?:tcp|udp)/[^\s/]{1,200}/[\d$]|\bpty\.spawn\s?\(|\b(?:nc|ncat|netcat)\b[^;|&]{0,80}[\s\"',]-[a-z]{0,4}[ec]\b|"
+                    r"\bsocat\b[^;|]{0,200}\b(?:exec|system):", re.IGNORECASE)
+
+
 def hits(package: Package) -> Iterator[Hit]:
     """Every shell given away, the most severe one of each line."""
     yield from at.strongest(_all_hits(package))
+    for path, line, text, document in at.on_long_lines(package, _ON_A_LONG_LINE):
+        yield Hit(path, line, text, "long", "", document, "medium")
     for place in at.not_read(package):
         yield Hit(place.path, place.first_line, "the names of this text are too many to follow: a command written with one behind this line may be missed", "unread", "", place.document, "low")
 

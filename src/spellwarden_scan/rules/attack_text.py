@@ -1168,6 +1168,21 @@ def programs(package: Package) -> list[Place]:
     return [place for place in places(package) if place.lang != "bash"] + package.shared["attack_programs"]
 
 
+def on_long_lines(package: Package, words: re.Pattern[str]) -> Iterator[tuple[str, int, str, bool]]:
+    """`(path, line, the text around it, whether it is a document)` of each line too long for a syntax tree (`textmap.LINE_MAX`) that
+    holds `words`, as written or without its quotes and backslashes: no command is read there, so its words alone count (medium)."""
+    for source in textmap.sources(package):
+        if source.kind != "long" or len(source.text) <= textmap.LINE_MAX:
+            continue
+        if package.meter is not None:
+            package.meter.tick(len(source.text), source.path)
+        for text in (source.text, _QUOTING.sub("", source.text)):
+            found = words.search(text)
+            if found is not None:
+                yield source.path, source.first_line, text[max(0, found.start() - 40):found.end() + 80].strip(), package._is_markdown(source.path)
+                break
+
+
 def not_read(package: Package) -> list[Place]:
     """The first place of each file in which a bound ended the reading of names."""
     all_steps(package)

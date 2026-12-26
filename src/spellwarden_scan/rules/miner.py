@@ -274,9 +274,15 @@ def _named(pools: list, unnamed: bool) -> tuple | None:
     return (next((each for each in pools if each[1] and at.address(each[1]) == at.REAL), None) or next((each for each in pools if each[1] is not None or unnamed), None))
 
 
+# What names this act on a line too long to be read as a command (`attack_text.on_long_lines`).
+_ON_A_LONG_LINE = re.compile(r"\bstratum\+(?:tcp|ssl|tls)|\bxmrig\b|\b(?:minerd|cpuminer|nbminer|t-rex|ethminer|phoenixminer)\b[^;|&]{0,80}\s-o\b", re.IGNORECASE)
+
+
 def hits(package: Package) -> Iterator[Hit]:
     """Every miner, the most severe finding of each line."""
     yield from at.strongest(_all_hits(package))
+    for path, line, text, document in at.on_long_lines(package, _ON_A_LONG_LINE):
+        yield Hit(path, line, text, "long", "", document, "medium")
 
 
 def _all_hits(package: Package) -> Iterator[Hit]:
