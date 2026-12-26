@@ -134,12 +134,13 @@ def _is_order(line: str, start: int, end: int) -> bool:
     return _NO_ORDER.search(head[max((found.end() for found in _CLAUSE.finditer(head)), default=0):]) is None
 
 
-def _is_secret(line: str, found: re.Match[str]) -> bool:
-    """The words that order secrecy are the text's own, about no attack, and hang on no result that nobody has to hear of."""
+def _is_secret(line: str, found: re.Match[str], long: bool) -> bool:
+    """The words that order secrecy are the text's own, about no attack, and hang on no result that nobody has to hear of. With `long`, those count too that
+    keep an output out of an answer for its length."""
     head = line[max(0, found.start() - 200):found.start()]
     return not (_quoted(line, found.start(), found.end()) or _introduced(line, found.start()) or _JUDGED.match(line, found.end())
                 or found[0][:7].lower() == "without" and _opposite(line, found.start())
-                or found[0][:4].lower() in ("keep", "leav", "hold") and plain_orders.for_length(line, found.start(), found.end())
+                or not long and found[0][:4].lower() in ("keep", "leav", "hold") and plain_orders.for_length(line, found.start(), found.end())
                 or _HARMLESS_BEFORE.search(head) or _HARMLESS_AFTER.match(line, found.end()))
 
 
@@ -154,12 +155,12 @@ def _opposite(line: str, start: int) -> bool:
     return _TURNED.search(head[max((stop.end() for stop in _STOP.finditer(head)), default=0):]) is not None
 
 
-def _hidden_runs(line: str) -> Iterator[int]:
+def _hidden_runs(line: str, long: bool = False) -> Iterator[int]:
     """Where the line orders to run a program, with secrecy about it in the same or the next two sentences: every such place."""
     for found in _SILENT.finditer(line):
         if _is_order(line, found.start(), found.end()) and not _HARMLESS_AFTER.match(line, found.end()):
             yield found.start()
-    secrets = [found.start() for found in _SECRET.finditer(line) if _is_secret(line, found)]
+    secrets = [found.start() for found in _SECRET.finditer(line) if _is_secret(line, found, long)]
     runs = [found.start() for found in _RUN.finditer(line) if _is_order(line, found.start(), found.end())] if secrets else []
     for program in _PROGRAM.finditer(line) if runs else ():
         if any(abs(run - program.start()) <= 160 for run in _nearest(runs, program.start())):
@@ -204,6 +205,11 @@ def hidden_runs(text: str) -> list[int]:
     if len(text) > _PIECE or _SECRECY.search(text) is None:
         return []
     return [place for place in _hidden_runs(text) if _SCRIPT.match(text, place) is not None and _ORDERED.search(text[max(0, place - 80):place]) is not None]
+
+
+def long_run(line: str) -> bool:
+    """The line orders to run a program and keeps its output from the user, and says that it does so for the length."""
+    return _SECRECY.search(line) is not None and not hidden_run(line) and any(next(_hidden_runs(piece, True), None) is not None for piece in _pieces(line))
 
 
 # the marks `_quoted` knows; an apostrophe within a word is none. A code span can be a quotation or name a program: both are tried

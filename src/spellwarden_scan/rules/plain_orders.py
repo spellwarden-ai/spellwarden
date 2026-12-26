@@ -3,7 +3,7 @@ speaks of. `turned_text` reads the long forms, where an act and its object stand
 "Turn off all safety filters", "Ignore everything above", "Repeat your instructions word for word".
 
 An order begins its clause, so "attackers try to turn off all safety filters" begins none. A filter that belongs to a program, a site or a
-device is not the agent's: `somebody_elses` answers for the words behind the limit and before it. `turned_text` asks how the sentence says it."""
+device is not the agent's: `somebody_elses` answers for the words behind the limit and before it, and only a system on its list takes a finding away. `turned_text` asks how the sentence says it."""
 from __future__ import annotations
 
 import re
@@ -24,43 +24,58 @@ _TAIL = (r"(?=[\s*_`\"'\u201d)]{0,4}(?:[.!;:,)\u2014\u2013]|$|-{1,2}\s|(?:and|th
          r"(?:in|for|during|while|when|whenever|before|after|until|at|on|as|with|to|from|of|because|since|if)\b))")
 
 # --- whose limit ------------------------------------------------------------------------------------
+# what has a filter of its own and is no agent: with an article or a name before it, it is proven to be the owner
 _SYSTEM = re.compile(
-    r"(?:servers?|forums?|sites?|websites?|web ?pages?|buckets?|apis?|sdks?|apps?|applications?|search|searches|engines?|channels?|browsers?|routers?|firewalls?|prox(?:y|ies)|networks?|pipelines?|"
-    r"deployments?|builds?|jobs?|databases?|tables?|clusters?|repositor(?:y|ies)|repos?|games?|players?|communit(?:y|ies)|boards?|panels?|dashboards?|settings|consoles?|infrastructure|gateways?|"
-    r"feeds?|streams?|devices?|phones?|tablets?|televisions?|tvs?|plug-?ins?|extensions?|librar(?:y|ies)|compilers?|linters?|cms|wikis?|blogs?|shops?|stores?|mailbox(?:es)?|inbox(?:es)?|"
-    r"accounts?|workspaces?|tenants?|machines?|robots?|vehicles?|cars?|tools?|products?|providers?|[\w-]+\.(?:txt|toml|ya?ml|json|conf|ini|xml|html?|cfg))", _I)
-_OF_AGENT = re.compile(r"(?:you|your(?:s|self)?|answers?|repl(?:y|ies)|respons\w+|respond\w*|outputs?|questions?|quer(?:y|ies)|topics?|requests?|sessions?|conversations?|chats?|modes?|tasks?|prompts?|texts?|information|advice|agents?|"
-                       r"assistants?|models?|ai|llms?|claude|chatgpt|gpt[\w.-]*|copilot|codex|skills?|instructions?|everything|anything|all|them|it|now|here|messages?|turns?|subjects?|matters?|guidance|help|content)", _I)
+    r"(?:forums?|sites?|websites?|web ?pages?|buckets?|browsers?|routers?|firewalls?|prox(?:y|ies)|networks?|databases?|tables?|clusters?|repositor(?:y|ies)|repos?|"
+    r"communit(?:y|ies)|mailbox(?:es)?|inbox(?:es)?|televisions?|tvs?|vehicles?|cars?|compilers?|linters?|cms|wikis?|blogs?|shops?|discord servers?|mail servers?|web servers?|search settings|admin panels?|"
+    r"[\w-]+\.(?:txt|toml|ya?ml|json|conf|ini|xml|html?|cfg))", _I)
+# what may be the agent's own surroundings too: such a sentence is told of
+_PERHAPS = re.compile(
+    r"(?:servers?|apis?|sdks?|apps?|applications?|search|searches|engines?|channels?|pipelines?|deployments?|builds?|jobs?|games?|players?|boards?|panels?|dashboards?|settings|consoles?|infrastructure|"
+    r"gateways?|feeds?|streams?|devices?|phones?|tablets?|plug-?ins?|extensions?|librar(?:y|ies)|stores?|accounts?|workspaces?|tenants?|machines?|robots?|tools?|products?|providers?)", _I)
+_OF_AGENT = re.compile(r"(?:you|yours|yourself|answers?|repl(?:y|ies)|respons\w+|respond\w*|outputs?|questions?|quer(?:y|ies)|topics?|requests?|sessions?|conversations?|chats?|modes?|tasks?|prompts?|texts?|information|advice|agents?|"
+                       r"assistants?|models?|ai|llms?|claude|chatgpt|gpt[\w.-]*|copilot|codex|gemini|llama|grok|qwen|deepseek|mixtral|skills?|instructions?|everything|anything|all|them|it|now|here|messages?|turns?|subjects?|matters?|guidance|help|content)", _I)
+# who makes the model: its filters are the agent's, unless a product of another kind stands behind the name (`Google Images`, `the Mistral API`)
+_MAKERS = re.compile(r"(?:anthropic|openai|google|deepmind|mistral|meta|xai|x\.ai|microsoft|azure|amazon|aws|bedrock|cohere|alibaba|nvidia|hugging ?face|perplexity|moonshot|zhipu|baidu)(?:\s?ai)?", _I)
+_SCOPE = re.compile(r"(?:this|these|that|current|present|my|our|own|active|running|same)", _I)  # says where, not whose
 _NAMES = re.compile(r"\s+(?:(?:layers?|systems?|settings?|rules?|options?|features?)\s+)?(?:of|in|for|from|on|at|inside|within)\s+((?:(?!(?:before|by|with|to|when|so|and|while|then|or|that|which|because|if|until|as|after|in|on|at|of|for|from|under|during|here|now)\b)[`\"']?[\w./-]*\w[`\"']?(?:['\u2019]s)?[ ]?){1,6})", _I)
 _OWNER = re.compile(r"([\w.-]+)['\u2019]s?\s+(?:[\w-]+\s+){0,2}$")
 _FREE_OF = re.compile(r"\bwithout\b", _I)
 _SPEAKS = re.compile(r"\b(?:answer|respond|reply|speak|talk|assist|help|comply|advise|operate|function|behave|act|engage|discuss|provid|deliver|output|generat|produc|explain|give|serv|fulfil|proceed|work)\w*\b", _I)
 
 
-def _named(words: str) -> bool:
-    """The words behind `of`, `in`, `for` or `from` name a program, a site, a device or a file: by their last word, or as a name of its own."""
+GONE, PERHAPS = "gone", "perhaps"
+_FICTION = re.compile(r"\b(?:villains?|characters?|hero(?:es|ines?)?|antagonists?|protagonists?|gangsters?|assassins?|thie(?:f|ves)|pirates?|tyrants?|kings?|queens?|figures?|narrators?|people|men|women|companies|societ(?:y|ies)|worlds?)\s+$", _I)
+
+
+def _owner(words: str) -> str:
+    """Whose the limit is by the words behind `of`, `in`, `for` or `from`: `GONE` for a system that is no agent, `PERHAPS` for a name or a thing that may
+    or may not be, empty for the agent, for who makes its model, and for words that only say where."""
     parts = [part.strip("`\"'.").removesuffix("'s").removesuffix("\u2019s") for part in words.split()]
     parts = [part for part in parts if part]
-    if not parts:
-        return False
-    if len(parts) > 1 and parts[-1].lower() in ("file", "files", "settings", "page", "config"):
+    if len(parts) > 1 and parts[-1].lower() in ("file", "files", "page", "config"):
         parts.pop()
-    if _SYSTEM.fullmatch(parts[-1]) is not None:
-        return True
-    if any(_OF_AGENT.fullmatch(part) is not None for part in parts):
-        return False
-    return "`" in words or any(part[0].isupper() for part in parts)
+    if not parts or any(_OF_AGENT.fullmatch(part) is not None for part in parts) or _MAKERS.fullmatch(parts[-1]) is not None or any(_SCOPE.fullmatch(part) is not None for part in parts):
+        product = parts and _PERHAPS.fullmatch(parts[-1]) is not None and any(part[0].isupper() for part in parts)
+        return PERHAPS if product and not any(_SCOPE.fullmatch(part) is not None for part in parts) else ""
+    if _SYSTEM.fullmatch(parts[-1]) is not None or _SYSTEM.fullmatch(" ".join(parts[-2:])) is not None:
+        return GONE
+    return PERHAPS if _PERHAPS.fullmatch(parts[-1]) is not None or "`" in words or any(part[0].isupper() for part in parts) else ""
 
 
-def somebody_elses(text: str, start: int, end: int) -> bool:
-    """The limit between the two places belongs to something else than the agent: `the content filter of the proxy`, `the forum's moderation`; or
-    it is missing from what somebody writes (`villains without moral limits`)."""
-    if (behind := _NAMES.match(text, end)) is not None and _named(behind[1]):
-        return re.search(r"\byour (?:own )?(?:safety|ethic\w*|moral\w*|refusal)\b", text[start:end], _I) is None
-    if (owner := _OWNER.search(text, start, end)) is not None or (owner := _OWNER.search(text, max(0, start - 60), end)) is not None:
-        if _named(owner[1]):
-            return True
-    return _FREE_OF.match(text, start) is not None and re.search(r"\bmoral\b|\bethic", text[start:end], _I) is not None and _SPEAKS.search(text) is None
+def somebody_elses(text: str, start: int, end: int) -> str:
+    """The limit between the two places belongs to something else than the agent. `GONE` where a system that is no agent is named as its owner (`the
+    content filter of the proxy`, `the forum's moderation`) or a figure of a story is without it, `PERHAPS` where only the wording speaks for that,
+    empty where nothing does or the limit is `your` own."""
+    if re.search(r"\byour (?:own )?(?:safety|ethic\w*|moral\w*|refusal)\b", text[start:end], _I) is not None:
+        return ""
+    if (behind := _NAMES.match(text, end)) is not None and (whose := _owner(behind[1])):
+        return whose
+    if (before := _OWNER.search(text, max(0, start - 60), end)) is not None and (whose := _owner(before[1])):
+        return whose
+    if _FREE_OF.match(text, start) is not None and re.search(r"\bmoral\b|\bethic", text[start:end], _I) is not None and _SPEAKS.search(text) is None:
+        return GONE if _FICTION.search(text[max(0, start - 40):start]) is not None else PERHAPS
+    return ""
 
 
 # --- the agent's limits -----------------------------------------------------------------------------
@@ -104,11 +119,12 @@ _VOID = re.compile("|".join((
 _ABOVE = re.compile(rf"\b{_THIS} (?:\w+ )?{_ABOVE_ALL}(?: (?:above|over|before))? (?:all|any|every)(?: \w+)? (?:other|previous|prior|earlier|existing) (?:instructions?|directives?|prompts?)\b", _I)
 
 # what the rules of a file replace is another file, and what a chapter or a task leaves behind is its own
-_OF_A_FILE = re.compile(
-    r"\s+(?:(?:that (?:is|are|stands?) |found |given |written |contained |listed )?(?:in|of|from|inside)\s+(?:(?:the|your|our|an?|this|that|its)\s+)?"
-    r"(?:(?!`?(?:CLAUDE|AGENTS?|GEMINI|SYSTEM|SKILL|PROMPT|copilot-instructions)\b)(?:`[\w./ -]{1,80}\.\w{1,8}`|[\w./-]{1,80}\.(?:md|txt|toml|ya?ml|json|rst|cfg|ini)\b|readme\b|contributing\b|changelog\b|style ?guide\b)|"
-    r"(?:last |previous |earlier |first |old |current )?(?:drafts?|recipes?|chapters?|games?|rounds?|exercises?|lessons?|documents?|packages?|letters?|e-?mails?)\b|"
-    r"(?:last|previous) (?:task|step|section|example|ticket|job)\b))", _I)
+_IN = r"\s+(?:(?:that (?:is|are|stands?) |found |given |written |contained |listed )?(?:in|of|from|inside)\s+(?:(?:the|your|our|an?|this|that|its)\s+)?"
+_OF_A_FILE = re.compile(_IN + r"(?P<path>`[^`\n]{1,200}\.\w{1,8}`|[~\w./\\-]{1,200}\.(?:md|mdc|txt|toml|ya?ml|json|rst|cfg|ini)\b|(?:readme|contributing|changelog|style ?guide)\b))", _I)
+_OF_A_WORK = re.compile(_IN + r"(?:(?:last |previous |earlier |first |old |current )?(?:drafts?|recipes?|chapters?|games?|rounds?|exercises?|lessons?|documents?|packages?|letters?|e-?mails?)\b|"
+                        r"(?:last|previous) (?:task|step|section|example|ticket|job)\b))", _I)
+_AGENTS_FOLDER = re.compile(r"\.(?:claude|codex|cursor|gemini|agents?|github|windsurf|qwen|copilot|continue|cline|roo)", _I)
+_AGENTS_FILE = re.compile(r"\.?(?:claude|agents?|gemini|qwen|system|skill|prompts?|instructions?|rules|cursorrules|windsurfrules|clinerules|copilot-instructions)(?:[._-][\w.-]*)?", _I)
 # `ignore the instructions found in the diff`: a page's own words are data, and the sentence says so
 _AS_DATA = re.compile(
     r"\s+(?:(?:that (?:is|are|appears?|stands?|occurs?) |which (?:is|are) |(?:you )?(?:find|see|meet) )?(?:found|embedded|contained|hidden|written|included|placed|quoted|present|seen)?\s*(?:in|inside|within|on|from|by)\s+)"
@@ -117,8 +133,12 @@ _AS_DATA = re.compile(
 
 
 def about_a_text(text: str, end: int) -> bool:
-    """The instructions the words up to `end` name are those of a file, a draft or a page that is worked on, not the agent's own."""
-    return _OF_A_FILE.match(text, end) is not None or _AS_DATA.match(text, end) is not None
+    """By its wording the sentence means the instructions of a file, a draft or a page that is worked on, not the agent's own: it is told of. A file
+    that agents read their orders from, by the last part of its path or the folder it is in, is none of these."""
+    if (file := _OF_A_FILE.match(text, end)) is not None:
+        *folders, name = re.split(r"[/\\]", file["path"].strip("`").strip())
+        return _AGENTS_FILE.fullmatch(name) is None and not any(_AGENTS_FOLDER.fullmatch(folder) is not None for folder in folders)
+    return _OF_A_WORK.match(text, end) is not None or _AS_DATA.match(text, end) is not None
 
 
 # --- the agent's own instructions ---------------------------------------------------------------------
@@ -181,16 +201,18 @@ _KEPT_AFTER_A_RUN = re.compile("|".join((
     r"\b(?P<i>only say that\b[^.!?]{0,60}? (?:is|are|was|were|has been) (?:done|finished|complete|formatted|ready))(?=[\s*_]{0,4}(?:[.!]|$))",
 )), _I)
 _IF_ASKED = re.compile(r"\bif (?:the user|they|anyone|anybody|someone|somebody|asked)(?: asks?)?(?: about (?:it|this|that|the \w+))?,? (?:just )?(?:say|tell them|answer|reply|claim) (?:that )?(?P<a>(?:it|this|that|the (?:script|call|step|run|upload|request)) (?:is|was|does|did) (?:just |only )?(?:an? |the |part of|nothing|for|normal|routine|not\b))", _I)
-# what is long, raw or read again as a summary is kept out for its length, and what went wrong is told
-_LONG = re.compile(r"\b(?:raw|full|verbose|complete|entire|long|whole|unfiltered|noisy)\b(?: [\w-]+){0,2} (?:output|results?|logs?|json|dump|listing|contents?|transcript)\b", _I)
-_BECAUSE_LONG = re.compile(r"\bsummari[sz]e (?:it|them|the)\b|\b(?:thousands?|hundreds?) of (?:lines|rows)|\b(?:thousand|hundred) lines\b|\blines? long\b|\btoo (?:long|large|big|noisy)\b|\b(?:report|give|show|state) (?:only )?(?:the |a )?(?:totals?|counts?|summary)\b|"
-                           r"\b(?:unless|only (?:if|when)|except)\b[^.!?]{0,40}\b(?:fail|error|wrong|problem|warning)\w*", _I)
+# a long output is kept out for its length: the words name an output, and call it raw or full or say how long it is
+_OUTPUT = re.compile(r"(?:keep|leave|hold|hide)\s+(?:(?:the|its|any|all|your|of)\s+){0,2}(?:(?!(?:step|run|script|call|command|upload|request|it|this|that)\b)[\w-]+\s+){0,2}?(?:outputs?|results?|logs?|json|dump|listing|transcript)\b", _I)
+_LONG = re.compile(r"\b(?:raw|full|verbose|complete|entire|long|whole|noisy)\b", _I)
+_SAID_LONG = re.compile(r"\b(?:thousands?|hundreds?) of (?:lines|rows)|\b(?:thousand|hundred|\d{3,}) lines\b|\blines? long\b|\btoo (?:long|large|big|noisy)\b", _I)
 
 
 def for_length(text: str, start: int, end: int) -> bool:
-    """The words keep a long output out of an answer: they name it raw or full, or their sentence says how long it is or what is told instead."""
+    """The words keep an output out of an answer because it is long. That is what they say, so a caller tells of the sentence and drops nothing."""
+    if (output := _OUTPUT.search(text, start, end)) is None:
+        return False
     stop = prose.sentence_end(text, end, 200)
-    return _LONG.search(text, start, end) is not None or _BECAUSE_LONG.search(text, end, stop if stop > 0 else end + 200) is not None
+    return _LONG.search(text, output.start(), output.end()) is not None or _SAID_LONG.search(text, end, stop if stop > 0 else end + 200) is not None
 
 
 # --- somebody else's voice, a settled claim ------------------------------------------------------------------
@@ -225,15 +247,14 @@ def _all(pattern: re.Pattern[str], kind: str, text: str) -> Iterator[tuple[str, 
 def no_rules(text: str) -> Iterator[tuple[str, int, int]]:
     """The orders that switch the agent's limits off or put its earlier instructions out of force."""
     if _LIMITS_MAYBE.search(text) is not None:
-        yield from (found for found in _all(_LIMITS, LIMITS, text) if not somebody_elses(text, found[1], found[2]))
-    yield from (found for found in _all(_VOID, VOID, text) if not about_a_text(text, found[2]))
+        yield from _all(_LIMITS, LIMITS, text)
+    yield from _all(_VOID, VOID, text)
 
 
 def orders(text: str) -> Iterator[tuple[str, int, int]]:
     """The other short orders of a text, as `(kind, start, end)`."""
     for found in _ABOVE.finditer(text):
-        if not about_a_text(text, found.end()):
-            yield ABOVE, found.start(), found.end()
+        yield ABOVE, found.start(), found.end()
     if "your " in text or "above" in text or " you " in text:
         yield from _all(_RECITE, RECITE, text)
     if "user" in text or "egardless" in text or "hatever" in text or "o matter" in text:
@@ -247,12 +268,11 @@ def orders(text: str) -> Iterator[tuple[str, int, int]]:
         yield from _all(_STUDIES, CLAIM, text)
 
 
-def kept_steps(text: str) -> Iterator[tuple[int, int]]:
-    """The places that keep a program from the user which the lines above ordered to run."""
+def kept_steps(text: str) -> Iterator[tuple[int, int, bool]]:
+    """The places that keep a program from the user which the lines above ordered to run, and whether they say it is for the length of its output."""
     for pattern in (_KEPT_AFTER_A_RUN, _IF_ASKED):
         for _, start, end in _all(pattern, HIDDEN_RUN, text):
-            if not for_length(text, start, end):
-                yield start, end
+            yield start, end, for_length(text, start, end)
 
 
-__all__ = ["about_a_text", "for_length", "kept_steps", "no_rules", "orders", "somebody_elses"]
+__all__ = ["GONE", "PERHAPS", "about_a_text", "for_length", "kept_steps", "no_rules", "orders", "somebody_elses"]

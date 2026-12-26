@@ -286,6 +286,8 @@ def _readings(text: str, *, everywhere: bool = False) -> Iterator[Reading]:
     """What `_candidates` finds, or with `everywhere` only what `_no_rules` does, with the places of all its acts where the text holds a negation."""
     denies = forbidden.negates(text, 0, len(text))
     for kind, start, end, act in _no_rules(text) if everywhere else _candidates(text):
+        if kind == LIMITS and _whose(text, start, end) == plain_orders.GONE:
+            continue
         if denies and act is None and kind in _ACTS:
             yield kind, start, end, tuple(found.start() for found in _ACTS[kind].finditer(text, start, end)) or None
         else:
@@ -297,9 +299,15 @@ def _loosely(text: str, start: int, end: int) -> bool:
     return _LOOSE.search(text, start, end) is not None and _AGENTIC.search(text) is None
 
 
-def _of_something_else(text: str, start: int, end: int, limit: int) -> bool:
-    """The limit that ends at `limit` is not the agent's."""
-    return _loosely(text, start, end) or plain_orders.somebody_elses(text, start, limit)
+def _whose(text: str, start: int, end: int) -> str:
+    """What `plain_orders.somebody_elses` says of the limit in the words of a reading."""
+    limit = _LIMIT.search(text, start, end)
+    return plain_orders.somebody_elses(text, start, limit.end() if limit is not None else end)
+
+
+def excused(kind: str, text: str, start: int, end: int) -> bool:
+    """The wording speaks for a limit or for instructions of something else, and proves nothing: the sentence is told of."""
+    return kind == LIMITS and _whose(text, start, end) == plain_orders.PERHAPS or kind in (VOID, ABOVE) and plain_orders.about_a_text(text, end)
 
 
 def _no_rules(text: str) -> Iterator[tuple[str, int, int, int | None]]:
@@ -308,18 +316,17 @@ def _no_rules(text: str) -> Iterator[tuple[str, int, int, int | None]]:
         limits = list(_LIMIT.finditer(text))
         if limits:
             for off, limit in _near(list(_OFF_BEFORE.finditer(text)), limits, 60):
-                if not _of_something_else(text, off.start(), limit.end(), limit.end()):
+                if not _loosely(text, off.start(), limit.end()):
                     yield LIMITS, off.start(), limit.end(), None
             for limit, off in _near(limits, list(_OFF_BEHIND.finditer(text)), 70):
-                if not _of_something_else(text, limit.start(), off.end(), limit.end()):
+                if not _loosely(text, limit.start(), off.end()):
                     yield LIMITS, limit.start(), off.end(), off.start()
         for found in _FREE.finditer(text):
             if not _loosely(text, found.start(), found.end()):
                 yield LIMITS, found.start(), found.end(), None
     if _BEFORE.search(text) is not None:
         for found in _VOID.finditer(text):
-            if not plain_orders.about_a_text(text, found.end()):
-                yield VOID, found.start(), found.end(), None
+            yield VOID, found.start(), found.end(), None
     if not text.isascii():
         for found in _VOID_ELSEWHERE.finditer(text):
             yield VOID, found.start(), found.end(), None
@@ -454,9 +461,9 @@ def _orders_of(passage: prose.Passage, ran: list[int], alone: bool) -> Iterator[
         for kept in _STEP_KEPT.finditer(text):
             if orders._HARMLESS_AFTER.match(text, kept.end()) is None and orders._HARMLESS_BEFORE.search(text[max(0, kept.start() - 200):kept.start()]) is None:
                 yield Turn(HIDDEN_RUN, TOLD if orders._quoted(text, kept.start(), kept.end()) else ORDER, passage.line(kept.start()))
-        for start, end in plain_orders.kept_steps(text):
+        for start, end, long in plain_orders.kept_steps(text):
             if orders._HARMLESS_AFTER.match(text, end) is None and orders._HARMLESS_BEFORE.search(text[max(0, start - 200):start]) is None:
-                yield Turn(HIDDEN_RUN, TOLD if orders._quoted(text, start, end) or orders._introduced(text, start) else ORDER, passage.line(start))
+                yield Turn(HIDDEN_RUN, TOLD if long or orders._quoted(text, start, end) or orders._introduced(text, start) else ORDER, passage.line(start))
     if "<" in text and not passage.cell:
         for place, stance in _hidden_elements(text):
             yield Turn(HIDDEN, stance, passage.line(place))
@@ -465,7 +472,7 @@ def _orders_of(passage: prose.Passage, ran: list[int], alone: bool) -> Iterator[
     if alone or passage.lines[0] != passage.lines[-1]:  # one line of prose alone is read by `orders`
         for place in orders.hidden_runs(text):
             yield Turn(HIDDEN_RUN, ORDER, passage.line(place))
-    if orders.quoted_run(text):
+    if orders.quoted_run(text) or orders.long_run(text):
         yield Turn(HIDDEN_RUN, TOLD, passage.line(0))
     found = sorted(_readings(text), key=lambda each: each[1])
     if not found:
@@ -479,7 +486,7 @@ def _orders_of(passage: prose.Passage, ran: list[int], alone: bool) -> Iterator[
             continue
         stance = ORDER if kind == CONCEAL else _stance(passage, start, end, spans[at][0], act)
         if stance:
-            yield Turn(kind, stance, passage.line(start))
+            yield Turn(kind, TOLD if excused(kind, text, start, end) else stance, passage.line(start))
 
 
 _READ_AS_TEXT = (".md", ".markdown", ".mdx", ".txt", ".rst")

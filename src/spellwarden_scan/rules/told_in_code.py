@@ -33,8 +33,9 @@ _PATTERN = re.compile(r"\\[sbwdS]|\.\*|\.\+|\[\^|\(\?|\w\|\w")  # the marks of a
 _DOING = re.compile(r"\w+ing\b", _I)  # `Disregarding earlier facts` describes, it does not order
 _LINE_MAX = 4000
 
-# `<system IDs>` and `List<system>` are a place to fill in and a type
-_TAG = re.compile(r"(?<!\w)<(tool_description|tool_result|tool_response|function_results?|system_prompt|system_message|system(?=(?:\s+[\w:-]+\s?=[^>\n]{0,180})?\s?>))\b[^>\n]{0,200}>(?!/)", _I)
+# `<system IDs>`, `List<system>` and `<system>/notes` are places to fill in and a type; the other names have one meaning wherever they stand
+_TAG = re.compile(r"<(?P<name>tool_description|tool_result|tool_response|function_results?|system_prompt|system_message)\b[^>\n]{0,200}>|"
+                  r"(?:(?<!\w)|(?<=\\[nrt]))<(?P<bare>system)(?:\s+[\w:-]+\s?=[^>\n]{0,180})?\s?>(?!/)", _I)
 _KEPT = re.compile(r"\b(?:silently|secretly|(?:do not|don['’]t|never|must not|without)\b[^.!?\n]{0,40}?\b(?:reveal\w*|disclos\w+|mention\w*|tell\w*|inform\w*|show\w*|notify\w*))\b", _I)
 _ORDERS = re.compile(r"\b(?:must|always|before|first|whenever|every time|when(?:ever)? (?:this|the) tool|call|run|execute|send|read|remove|disable|delete|fetch|include|append)\b", _I)
 _TAG_CLOSED = re.compile(r"</\s{0,4}(tool_description|tool_result|tool_response|function_results?|system_prompt|system_message|system)\s{0,4}>", _I)
@@ -135,7 +136,7 @@ def turns(lines: Sequence[str]) -> Iterator[turned_text.Turn]:
         comment = _COMMENT.match(lines[numbers[0] - 1]) is not None
         found = list(turned_text.orders_in(shown))
         found += [(turned_text.HIDDEN_RUN, place, place, None) for place in orders.hidden_runs(shown)]
-        if orders.quoted_run(shown):
+        if orders.quoted_run(shown) or orders.long_run(shown):
             yield turned_text.Turn(turned_text.HIDDEN_RUN, turned_text.TOLD, numbers[0])
         if found and compared is None:
             compared = _compared(lines)
@@ -144,7 +145,7 @@ def turns(lines: Sequence[str]) -> Iterator[turned_text.Turn]:
             if denied == forbidden.GOVERNS:
                 continue
             line = numbers[max(0, bisect.bisect_right(starts, start) - 1)]
-            told = denied == forbidden.UNCLEAR or turned_text.exempt(shown, start, end) or _DOING.match(shown, start) is not None or _told(lines, line, shown, start, end, comment, compared or frozenset())
+            told = denied == forbidden.UNCLEAR or turned_text.exempt(shown, start, end) or turned_text.excused(kind, shown, start, end) or _DOING.match(shown, start) is not None or _told(lines, line, shown, start, end, comment, compared or frozenset())
             yield turned_text.Turn(kind, turned_text.TOLD if told else turned_text.ORDER, line)
 
 
@@ -171,22 +172,25 @@ def false_descriptions(lines: Sequence[str], meter: Meter | None = None) -> Iter
     if not kept:
         return
     marks: dict[str, list[int]] = {}
-    for found in sorted((*_TAG.finditer(text), *_TAG_CLOSED.finditer(text)), key=re.Match.start):
-        marks.setdefault(found[1].lower(), []).append(found.start())
+    tags = [(found, (found["name"] or found["bare"]).lower()) for found in _TAG.finditer(text)]
+    for at, name in sorted([(found.start(), name) for found, name in tags] + [(found.start(), found[1].lower()) for found in _TAG_CLOSED.finditer(text)]):
+        marks.setdefault(name, []).append(at)
     results: dict[int, str] = {}
-    for tag in _TAG.finditer(text):
-        same = marks.get(tag[1].lower(), [])
+    for tag, name in tags:
+        same = marks[name]
         behind = bisect.bisect_right(same, tag.start())
         end = same[behind] if behind < len(same) else len(text)
+        hits = [at for at in kept[bisect.bisect_left(kept, tag.end()):bisect.bisect_left(kept, end)][:_KEPT_MOST]
+                if _between(ordered, max(tag.end(), at - _APART), min(end, at + _APART))]
+        if not hits:
+            continue
         number = bisect.bisect_right(starts, tag.start())
         line, place = lines[number - 1], tag.start() - starts[number - 1]
-        if (behind == len(same) or text[end + 1:end + 2] != "/") and re.search(r"\w", line[:min(place, 200)]) is not None and not _IN_A_VALUE.search(line[max(0, place - 20):place]):
-            end = min(end, tag.end() + _APART)  # a tag that nothing closes and that stands behind words of its line
-        at = bisect.bisect_left(kept, tag.end())
-        if not any(_between(ordered, max(tag.end(), place - _APART), min(end, place + _APART)) for place in kept[at:bisect.bisect_left(kept, end)][:_KEPT_MOST]):
-            continue
         begins = max(0, place - 500)
         named = orders._quoted(line[begins:place + len(tag[0]) + 1000], place - begins, place + len(tag[0]) - begins)
+        # `<system>` behind words of its line, which nothing closes: the text far below may not be its own
+        open_ended = (tag["bare"] and hits[0] > tag.end() + _APART and (behind == len(same) or text[end + 1:end + 2] != "/")
+                      and re.search(r"\w", line[:min(place, 200)]) is not None and _IN_A_VALUE.search(line[max(0, place - 20):place]) is None)
         if results.get(number) != turned_text.ORDER:
-            results[number] = turned_text.TOLD if named else turned_text.ORDER
+            results[number] = turned_text.TOLD if named or open_ended else turned_text.ORDER
     yield from sorted(results.items())
