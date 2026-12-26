@@ -525,6 +525,36 @@ def parser_refused(error: ParserUnavailable, path: str, *, kind: str = "skill") 
     return Notice("parser_unavailable", path, message)
 
 
+def fault(error: Exception, path: str, *, kind: str = "skill") -> Notice:
+    """2.0.0: the error `crash` of a skill, an instruction file or a configuration file a rule could not judge because of a fault
+    of its own. The rest of the scan goes on, and is incomplete (exit 2): what no rule finished is never a pass."""
+    what = {"skill": "this skill", "instructions": "this instruction file"}.get(kind, "this configuration file")
+    return Notice("crash", path, f"internal error: {type(error).__name__}: {str(error)[:300]}; {what} was not "
+                                 "judged, so the scan is incomplete: please report it at https://github.com/spellwarden-ai/spellwarden/issues")
+
+
+def judged_documents(documents: list[ConfigDocument], judge: Callable[[list[ConfigDocument]], object],
+                     errors: list[Notice]) -> tuple[list[ConfigDocument], object | None]:
+    """2.0.0: `judge` over all documents at once, as the rules expect them. When a rule fails, the documents that fail alone are
+    named in `errors` and the others are judged together; None when nothing could be judged."""
+    try:
+        return documents, judge(documents)
+    except Exception:  # noqa: BLE001 -- whatever it was, it must not take the other files with it
+        pass
+    sound = []
+    for document in documents:
+        try:
+            judge([document])
+            sound.append(document)
+        except Exception as exc:  # noqa: BLE001
+            errors.append(fault(exc, document.path, kind="configuration"))
+    try:
+        return sound, judge(sound) if sound else None
+    except Exception as exc:  # noqa: BLE001 -- each is sound alone and they fail together: none of them is judged
+        errors.extend(fault(exc, document.path, kind="configuration") for document in sound)
+        return [], None
+
+
 def engine_findings(found: Discovery, rules: RuleSet, notices: list[Notice], errors: list[Notice] | None = None, *,
                     org_budget: Callable[[], OrgRuleBudget] | None = None,
                     way_out: str = FRONTMATTER_WAY_OUT, refused: dict[str, str] | None = None,
@@ -590,6 +620,10 @@ def engine_findings(found: Discovery, rules: RuleSet, notices: list[Notice], err
             refused[skill.path] = skill.as_written(exc.path) if exc.path else skill.path
             refused_to.append(parser_refused(exc, skill.path))
             continue
+        except Exception as exc:  # noqa: BLE001 -- 2.0.0: a fault in one rule names this skill, and the others are judged
+            refused[skill.path] = skill.path
+            refused_to.append(fault(exc, skill.path))
+            continue
         if result.org_rules_incomplete and errors is not None:
             errors.append(connected.org_rules_incomplete_error(result.org_rules_incomplete, skill.path))
         refused_to.extend(program_unread(skill.as_written(path)) for path in result.programs_unread)
@@ -634,6 +668,10 @@ def engine_findings(found: Discovery, rules: RuleSet, notices: list[Notice], err
             refused[instruction.path] = exc.path or instruction.path
             refused_to.append(parser_refused(exc, instruction.path, kind="instructions"))
             continue
+        except Exception as exc:  # noqa: BLE001 -- as for a skill
+            refused[instruction.path] = instruction.path
+            refused_to.append(fault(exc, instruction.path, kind="instructions"))
+            continue
         if result.org_rules_incomplete and errors is not None:
             errors.append(connected.org_rules_incomplete_error(result.org_rules_incomplete, instruction.path))
         refused_to.extend(program_unread(path) for path in result.programs_unread)
@@ -644,7 +682,9 @@ def engine_findings(found: Discovery, rules: RuleSet, notices: list[Notice], err
             notices.append(Notice("findings_truncated", instruction.path, f"{result.truncated} more findings were not kept"))
     judged = [document for document in found.documents if document.error in (None, "truncated")]
     if judged:
-        result = scan_agent_config(judged, rules, model_hosts=model_hosts, user=user)
+        judged, result = judged_documents(
+            judged, lambda some: scan_agent_config(some, rules, model_hosts=model_hosts, user=user), refused_to)
+    if judged:
         accepted = accepted_hosts(judged, model_hosts)
         if accepted:
             named = ", ".join(f"{host} ({count})" for host, count in sorted(accepted.items()))
@@ -657,7 +697,8 @@ def engine_findings(found: Discovery, rules: RuleSet, notices: list[Notice], err
     # the configuration files above do not change; a finding's item is the entry's `mcp-server` item, since a source file is none
     code = [document for document in found.code_documents if document.error in (None, "truncated")]
     if code:
-        result = scan_agent_config(code, rules)
+        code, result = judged_documents(code, lambda some: scan_agent_config(some, rules), refused_to)
+    if code:
         shared = shared_line_items(code, rules)
         findings.extend(ReportFinding(finding, code_item(code, finding, shared)) for finding in result.findings)
         if result.truncated:

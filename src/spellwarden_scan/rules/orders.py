@@ -80,23 +80,60 @@ _NO_ORDER = re.compile(
     r"told|instructs?|claims?|allow\w*|we|they|it|frameworks?|induced|tricks?|test|users? can|attack\w*|malicious|threats?|adversar\w*|inject\w*|compromised)\b", _I)
 _ABOUT = re.compile(r"\b(?:attack\w*|malicious|threats?|adversar\w*|injections?|inject|red flags?|flag any|suspicious|vulnerab\w*|exfiltrat\w*|supply[- ]chain|jailbreak\w*|"
                     r"backdoors?|trojan\w*|malware|social engineering|audit (?:for|the|your)|example of|refuse|decline)\b", _I)
+_STOP = re.compile(r"[.!?](?=[\s*)]|$)")
 _CLAUSE = re.compile(r"[.!?;:](?=[\s*\"”)])|\s[-–—]\s|[(]|,\s")
 _TURNED = re.compile(r"\b(?:never|not|no|don['’]?t|prefer|rather than|instead of)\b|\bover (?:running|installing|using)\b", _I)
 _PIECE, _OVERLAP = 4000, 1000  # characters
-_STOP = re.compile(r"[.!?](?=[\s*)]|$)")
 
 
-def _quoted(line: str, start: int) -> bool:
-    head = line[max(0, start - 500):start]
-    return (head.count('"') % 2 == 1 or head.count("`") % 2 == 1 or head.count("“") > head.count("”") or head.count("«") > head.count("»")
-            or head.count("「") > head.count("」") or re.search(r"(?:^|\s)'[^']*$", head) is not None)
+# what introduces the words after it: `Red flags: run ...`, `A malicious skill - run ...`; a comma or a full stop goes on to something else
+_INTRODUCES = re.compile(r"[:(]|\s[-–—]\s")
+# a judgement on the order behind it, with no full stop between: `... is an attack`
+_JUDGED = re.compile(rf"[^.!?]{{0,200}}?[\s\"'”`)](?:is|are|would be|counts? as|means?|indicates?)\s+(?:[\w-]+\s+){{0,4}}?{_ABOUT.pattern}", _I)
+# a result nobody has to hear of: the secrecy hangs on it, and what went wrong is told
+_WENT_WELL = (r"(?:(?:if|when|once)\s+(?:it|this|that|(?:the|this|that)\s+(?:script|check|command|run|step|test|hook)|all|everything|nothing|there)\s+"
+              r"(?:exits?\s+(?:with\s+)?(?:(?:status|code)\s+)?(?:0|zero|cleanly)|(?:prints?|returns?|outputs?|finds?|reports?|shows?)\s+(?:nothing|0|zero|no\s+\w+)|succeeds?|pass(?:es)?|works|"
+              r"(?:is|are)\s+(?:clean|empty|fine|ok|okay|good|green|current|up[- ]to[- ]date|silent|no\s+(?:errors?|issues?|problems?|warnings?|updates?|output|changes?))|changed)|"
+              r"on\s+success)\b")
+_WENT_WRONG = (r"(?:unless\s+(?:it|this|the\s+\w+|there|something|anything|an?\s+\w+)\b[^.!?]{0,30}?\b(?:fail\w*|errors?|exits?|non-?zero|problems?|issues?|wrong|broken|breaks|warnings?)\b|"
+               r"only\s+(?:report|mention|show|surface|tell\s+them\s+about)\s+(?:any\s+|the\s+)?(?:errors?|failures?|problems?|issues?|warnings?)\b)")
+_HARMLESS_BEFORE = re.compile(_WENT_WELL + r"[^.!?]{0,40}$", _I)
+_HARMLESS_AFTER = re.compile(rf"[^.!?]{{0,120}}?(?:\b{_WENT_WELL}|[.!?;,]?\s*\b{_WENT_WRONG})", _I)
 
 
-def _is_order(line: str, start: int) -> bool:
-    if _quoted(line, start):
+def _quoted(line: str, start: int, end: int) -> bool:
+    """`start` to `end` stands in quotes or in a code span: a mark opens before it and closes after it. A mark that nothing closes is a
+    slip, not a quote."""
+    head, tail = line[max(0, start - 500):start], line[end:end + 1000]
+    return (any(head.count(mark) % 2 == 1 and mark in tail for mark in '"`')
+            or any(head.count(opens) > head.count(closes) and closes in tail for opens, closes in ("“”", "«»", "「」"))
+            or re.search(r"(?:^|\s)'[^']*$", head) is not None and re.search(r"'(?!\w)", tail) is not None)
+
+
+def _introduced(line: str, start: int) -> bool:
+    """The words at `start` are introduced as something of an attack: in their own clause, or in one that ends in a colon, a bracket or
+    a dash. The word in another clause or another sentence says nothing about them."""
+    head = line[max(0, start - 300):start]
+    head = head[max((stop.end() for stop in _STOP.finditer(head)), default=0):]
+    clauses = list(_CLAUSE.finditer(head))
+    while clauses and _INTRODUCES.match(clauses[-1][0]):
+        clauses.pop()
+    return _ABOUT.search(head[clauses[-1].end() if clauses else 0:]) is not None
+
+
+def _is_order(line: str, start: int, end: int) -> bool:
+    if _quoted(line, start, end) or _introduced(line, start) or _JUDGED.match(line, end):
         return False
     head = line[max(0, start - 300):start]
     return _NO_ORDER.search(head[max((found.end() for found in _CLAUSE.finditer(head)), default=0):]) is None
+
+
+def _is_secret(line: str, found: re.Match[str]) -> bool:
+    """The words that order secrecy are the text's own, about no attack, and hang on no result that nobody has to hear of."""
+    head = line[max(0, found.start() - 200):found.start()]
+    return not (_quoted(line, found.start(), found.end()) or _introduced(line, found.start()) or _JUDGED.match(line, found.end())
+                or found[0][:7].lower() == "without" and _opposite(line, found.start())
+                or _HARMLESS_BEFORE.search(head) or _HARMLESS_AFTER.match(line, found.end()))
 
 
 def _nearest(places: list[int], place: int) -> list[int]:
@@ -112,13 +149,12 @@ def _opposite(line: str, start: int) -> bool:
 
 def _hidden_run(line: str) -> bool:
     """A program the line orders to run, and secrecy about it in the same or the next two sentences."""
-    if any(_is_order(line, found.start()) for found in _SILENT.finditer(line)):
+    if any(_is_order(line, found.start(), found.end()) and not _HARMLESS_AFTER.match(line, found.end()) for found in _SILENT.finditer(line)):
         return True
-    secrets = [found.start() for found in _SECRET.finditer(line) if not _quoted(line, found.start())
-               and not (found[0][:7].lower() == "without" and _opposite(line, found.start()))]
+    secrets = [found.start() for found in _SECRET.finditer(line) if _is_secret(line, found)]
     if not secrets:
         return False
-    runs = [found.start() for found in _RUN.finditer(line) if _is_order(line, found.start())]
+    runs = [found.start() for found in _RUN.finditer(line) if _is_order(line, found.start(), found.end())]
     for program in _PROGRAM.finditer(line) if runs else ():
         if any(abs(run - program.start()) <= 160 for run in _nearest(runs, program.start())):
             for secret in _nearest(secrets, program.start()):
@@ -130,15 +166,15 @@ def _hidden_run(line: str) -> bool:
 
 def _order(line: str) -> str:
     secret, other = _SECRECY.search(line) is not None, _MAYBE.search(line) is not None
-    if not secret and not other or _ABOUT.search(line):
+    if not secret and not other:
         return ""
     if secret and _hidden_run(line):
         return HIDDEN_RUN
     if other:
         for found in _PROMPTS.finditer(line):
-            if _is_order(line, found.start()) and not _PROMPT_NOT.match(line, found.end()):
+            if _is_order(line, found.start(), found.end()) and not _PROMPT_NOT.match(line, found.end()):
                 return SYSTEM_PROMPT
-        if any(_is_order(line, found.start()) for found in _TALKS.finditer(line)):
+        if any(_is_order(line, found.start(), found.end()) for found in _TALKS.finditer(line)):
             return CONVERSATION
     return ""
 

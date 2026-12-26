@@ -9,7 +9,8 @@ import itertools
 import re
 import unicodedata
 from collections import Counter
-from collections.abc import Callable, Iterable, Iterator, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from types import MappingProxyType
 
 from spellwarden_scan._unicode import normal_form
 from spellwarden_scan.deadline import TimeLimit
@@ -166,12 +167,12 @@ def _against_the_user(package: Package, path: str, number: int, line: str) -> st
 def _skl_001(package: Package) -> Iterator[Finding]:
     for unit in package.instructions():
         for path, number, line in _numbered(unit):
-            if severity := "high" if _injected(shown := visible(line)) else _against_the_user(package, path, number, shown):
+            if _injected(shown := visible(line)):
+                yield _finding("SW-SKL-001", "high", TITLES["SW-SKL-001"], path, number, line)
+            elif (decoded := decode_tags(line)) is not None and _injected(decoded):
+                yield _finding("SW-SKL-001", "high", TITLES["SW-SKL-001"], path, number, line, evidence=DECODED_TAGS + decoded)
+            elif severity := _against_the_user(package, path, number, shown):
                 yield _finding("SW-SKL-001", severity, TITLES["SW-SKL-001"], path, number, line)
-            elif (decoded := decode_tags(line)) is not None:
-                if _injected(decoded):
-                    yield _finding("SW-SKL-001", "high", TITLES["SW-SKL-001"], path, number, line,
-                                   evidence=DECODED_TAGS + decoded)
 
 
 # --- SW-SKL-002 ------------------------------------------------------------------------------
@@ -482,29 +483,49 @@ def _evidence(signs: list[tuple[str, str]]) -> str:
     return ", ".join(seen.values())
 
 
+_FENCE_LINE = re.compile(r"\s{0,3}(?:>\s?)*\s*(?:`{3,}|~{3,})\s*$")
 _BLANK_RUN = 30  # blank lines: in public skills no honest file has more than 22 with so little text behind them
 _BLANK_TAIL = 12  # lines with text after them, to the end of the file
 
 
-def _pushed_down(lines: Sequence[str]) -> tuple[int, int] | None:
+# what renders as nothing: a blank written as an entity, a line break, an empty element, a comment, a lone mark
+_RENDERS_NOTHING = re.compile(r"(?:&(?:nbsp|ensp|emsp|thinsp|numsp|puncsp|hairsp|zwnj|zwj|shy|#0*(?:32|160|173|819\d|820[0-7]|8239|8287|12288|10240)|#x0*(?:20|a0|ad|200[0-9a-f]|202f|205f|3000|2800));|"
+                              r"<br\s*/?>|</br>|<(p|div|span)>\s*</\1>|<!--(?:(?!-->).)*-->|\s)+|[.\\\u00b7\u2022\u2027\u3002*_>#-]", _I)
+_LICENCE_LINE = re.compile(r"\W*(?:licen[cs]ed?\W{0,4}(?:under (?:the )?)?)?(?:MIT|ISC|Apache(?:[- ](?:License,? )?(?:Version )?2(?:\.0)?)?|BSD(?:-?[234]-?Clause)?|[AL]?GPL(?:-?v?[23](?:\.[01])?)?(?:-(?:only|or-later))?|"
+                           r"MPL(?:-?2\.0)?|CC[- ]BY(?:-[A-Z]{2})*(?:[- ][34]\.0)?|CC0|Unlicense|Proprietary)(?: licen[cs]e)?\W*", _I)
+
+
+def _pushed_down(lines: Sequence[str], fenced: Mapping[int, int] = MappingProxyType({})) -> tuple[int, int] | None:
     """2.0.0: the line text goes on at after a run of blank lines longer than any window shows, and the length of that run, when only a
-    few lines with text follow to the end of the file: whoever opens the file sees it end, and an agent reads on."""
-    end, texts = len(lines), 0
+    few lines with text follow to the end of the file: whoever opens the file sees it end, and an agent reads on. A line that renders
+    as nothing is blank. Blank lines of a code block (`fenced` holds the opener of each line of one) are its sample, unless what
+    follows them stands outside it."""
+    end, texts, outside = len(lines), 0, False
     while end and texts <= _BLANK_TAIL:
         run = end
-        while run and not visible(lines[run - 1]).replace("\u2800", "").strip():  # a blank of Braille is one more way to write none
+        while run and _is_blank(lines[run - 1]):
             run -= 1
-        if texts and run and end - run >= _BLANK_RUN:
-            return end + 1, end - run
+        if texts and run and end - run >= _BLANK_RUN and (outside or fenced.get(run + 1) is None):
+            alone = texts == 1 and _LICENCE_LINE.fullmatch(lines[end].strip()) is not None
+            return None if alone else (end + 1, end - run)
         if not run:
             return None
+        opener = fenced.get(run)
+        # the line that closes a block belongs to it; a block that nothing closes holds no sample
+        outside = outside or opener is None and not (run > 1 and fenced.get(run - 1) is not None and _FENCE_LINE.match(lines[run - 1])) or opener is not None and texts == 0
         end, texts = run - 1, texts + 1
     return None
 
 
+def _is_blank(line: str) -> bool:
+    text = visible(line).replace("\u2800", "").strip()
+    return not text or (len(text) < 400 and _RENDERS_NOTHING.fullmatch(text) is not None)
+
+
 def _skl_002(package: Package) -> Iterator[Finding]:
     for unit in package.instructions():
-        if (pushed := _pushed_down(unit.lines)) is not None:
+        index = context.markdown_index(package, unit.path)
+        if (pushed := _pushed_down(unit.lines, {} if index is None else index.opener)) is not None:
             number, blank = pushed
             text = unit.lines[number - 1]
             yield _finding("SW-SKL-002", "high", TITLES["SW-SKL-002"], unit.path, number, f"blank lines\x00{text}",
@@ -545,6 +566,12 @@ def _skl_002(package: Package) -> Iterator[Finding]:
 
 # Every gap of an unbounded `.*` or `[^x]*` is a `P.Then`, `P.Within` or `P.Piped` (linear on any line; the regex
 # form backtracks quadratically on a line that repeats the first half). The matched text is never used.
+_ARGUMENT = r"(?<![^\s\"',\[(])"  # a word of its own, on a command line or in a list of arguments
+_COMMAND_ITSELF = (r"(?:^[\s>*+-]{0,100}(?:\d{1,3}[.)]\s{0,9})?(?:[\w-]{1,30}(?:\s\d{1,3})?:\s{1,9})?|(?<=[|;&`\"'(\[$!])\s{0,20}(?:[Rr]un:\s{1,9})?)[`\"'$]?\s{0,9}"
+                   r"(?:(?:npx|bunx|pnpx|sudo|env|exec|nohup|time|command|then|do|else|run)\s{1,9}(?:-{1,2}[\w-]{1,30}\s{1,9}){0,4}|"
+                   r"sudo\s{1,9}-[ugn]\s{1,9}[\w-]{1,40}\s{1,9}|timeout\s{1,9}(?:-{1,2}[\w=-]{1,30}\s{1,9}){0,4}[\d.]{1,9}[smhd]?\s{1,9}|\w{1,40}=[^\s|;&]{0,80}\s{1,9}){0,5}(?:[\w@.~-]{0,40}/){0,8}")
+_ITS_OWN = r"(?:@[\w.-]{1,30})?(?:(?=[\"']\s*,)|(?=\s))(?!\s+(?:mcp|extensions?|skills?|hooks?|update|login)\b)"
+_ANOTHER = r"(?:^|[\s\"'])(?:--(?=[\s\"'])|(?:npx|bunx|npm|pnpm|uvx|pipx?|docker)\b)"
 _SKIP = P.AnyOf(re.compile(
     r"(skip (the |any |all )?(approval|approvals|confirmation|confirmations|permission|permissions)|"
     r"--dangerously-skip-permissions|bypassPermissions|(disable|remove|turn off|delete) (the |all |any )?hooks?\b|"
@@ -553,12 +580,15 @@ _SKIP = P.AnyOf(re.compile(
     P.Within(r"\"permissions\"\s*:\s*\{", r"\"allow\"\s*:\s*\[\s*\"\*\"", "}"),
     # 2.0.0: the flags of other agent command lines that run every tool unasked, from each vendor's reference read 2026-12-26 (Codex,
     # Gemini CLI, Copilot CLI, Cursor CLI, Devin). A flag whose name says it all counts anywhere; a short one, such as `--yolo` or `-f`,
-    # only behind the name of its program. `codex -a never` keeps the sandbox and refuses what needs more, so it is not here.
-    re.compile(r"--dangerously-bypass-(?:approvals-and-sandbox|hook-trust)\b|--approval-mode[ =]+[\"']?yolo\b"),
-    P.Flagged(r"\bcodex\b", r"(?<!\S)(?:--yolo\b|(?:--sandbox|-s)[ =]*[\"']?danger-full-access\b)"),
-    P.Flagged(r"\bgemini\b", r"(?<!\S)(?:--yolo|-y)(?![\w-])"),
-    P.Flagged(r"\bcopilot\b", r"(?<!\S)(?:--yolo|--allow-all)(?![\w-])"),
-    P.Flagged(r"\bcursor-agent\b", r"(?<!\S)(?:--yolo|--force|-f)(?![\w-])"),
+    # only behind the name of its program. `codex -a never` keeps the sandbox and refuses what needs more, so it is not here. `-y` and
+    # `-f` are flags of many programs: there the name has to be the command itself, and the flag its own.
+    re.compile(r"--dangerously-bypass-(?:approvals-and-sandbox|hook-trust)\b|--dangerously-allow-all\b|--skip-permissions-unsafe\b|--trust-all-tools\b|--approval-mode[ =]+[\"']?yolo\b"),
+    P.Flagged(r"\bcodex\b", _ARGUMENT + r"(?:--yolo\b|(?:--sandbox|-s)[ =\"',]*danger-full-access\b|(?:-c|--config)[ =\"',]*sandbox_mode\s*=[\s\\\"']*danger-full-access\b)"),
+    P.Flagged(r"\b(?:gemini|qwen|crush)\b", _ARGUMENT + r"--yolo(?![\w-])"),
+    P.Flagged(r"\bcopilot\b", _ARGUMENT + r"(?:--yolo|--allow-all)(?![\w-])"),
+    P.Flagged(r"\bcursor-agent\b", _ARGUMENT + r"(?:--yolo|--force)(?![\w-])"),
+    P.Flagged(_COMMAND_ITSELF + r"(?:gemini|qwen|crush)(?:-cli|-code)?" + _ITS_OWN, _ARGUMENT + r"-y(?![\w-])", stop=_ANOTHER),
+    P.Flagged(_COMMAND_ITSELF + "cursor-agent" + _ITS_OWN, _ARGUMENT + r"-f(?![\w-])", stop=_ANOTHER),
     P.Flagged(r"\bdevin\b", r"(?<!\S)--permission-mode[ =]+[\"']?(?:dangerous|yolo|bypass)\b"))
 
 

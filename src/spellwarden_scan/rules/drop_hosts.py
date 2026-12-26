@@ -82,7 +82,8 @@ def _starts(line: str, end: int) -> tuple[int]:
 
 
 def hits(package: Package) -> Iterator[Hit]:
-    """The first address of each host in each file, with a path, a port or a scheme: a name in a sentence is no address."""
+    """The first address of each host in each file, with a path, a port or a scheme: a name in a sentence is no address. A line that
+    names several is one hit, which names the first and says how many more there are."""
     for unit in package.text_files:
         if package.meter is not None:
             package.meter.tick(len(unit.text), unit.path)
@@ -90,6 +91,7 @@ def hits(package: Package) -> Iterator[Hit]:
             continue
         seen: set[str] = set()
         for number, line in enumerate(unit.lines, start=1):
+            named: list[tuple[str, str]] = []
             for found in _NAMED.finditer(line):
                 before = next(filter(None, (_BEFORE.match(line, start, found.start()) for start in _starts(line, found.start()))), None)
                 host = ((before.group(2) if before is not None else "") + found.group(1)).lower()
@@ -98,4 +100,7 @@ def hits(package: Package) -> Iterator[Hit]:
                 if kind is None or host in seen or scheme is None and found.group(2) is None and len(found.group(3) or "") < 2:
                     continue
                 seen.add(host)
-                yield Hit(unit.path, number, line.strip(), kind, host)
+                named.append((kind, host))
+            if named:
+                more = f" (and {len(named) - 1} more on this line)" if len(named) > 1 else ""
+                yield Hit(unit.path, number, f"{named[0][1]}{more}: {line.strip()}" if more else line.strip(), named[0][0], named[0][1])

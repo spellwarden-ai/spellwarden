@@ -98,18 +98,25 @@ def normalisation_steps(normalise: bool | Collection[str]) -> tuple[str, ...]:
     return tuple(step for step in CANDIDATE_STEPS if step in normalise)
 
 
+# The rules that grade a line by what it says (2.0.0), each with its top grade: what the normalised reading of a line gives can be
+# more severe than what the line gives as written, and then stands in its place
+_GRADED_BY_THE_LINE = {"SW-SKL-001": "high", "SW-SKL-008": "critical", "SW-SKL-043": "critical", "SW-SKL-044": "critical",
+                       "SW-SKL-045": "high", "SW-SKL-046": "high", "SW-SKL-047": "high"}
+
+
 def read_through(rule: Rule, package: Package, views: Sequence[View], time_meter: Meter | None = None) -> Rule:
     """`rule` with a detector that yields its findings on `package` unchanged, then (spec 6.5.6) its findings on each view at a
     line where it has none yet, each moved to the original line it stands for and rewritten to quote that line as written:
     evidence `EVIDENCE_PREFIX` and the line, fingerprint from the line. A finding without a line is dropped. With a `time_meter`
-    (1.24.0) the clock is read before the rule's pass over each view."""
+    (1.24.0) the clock is read before the rule's pass over each view. 2.0.0: for a rule of `_GRADED_BY_THE_LINE`, a view's finding
+    takes the place of a less severe one of the same line."""
     texts = {unit.path: unit.lines for unit in package.text_files}
+    top = SEVERITY_RANK[_GRADED_BY_THE_LINE.get(rule.id, "low")]
 
-    def detect(subject: Package) -> Iterator[Finding]:
-        seen: set[tuple[str, int | None]] = set()
-        for finding in rule.detect(subject):
-            seen.add((finding.location.path, finding.location.line))
-            yield finding
+    def rank(finding: Finding) -> int:
+        return SEVERITY_RANK[finding.severity]
+
+    def on_views() -> Iterator[Finding]:
         for view in views:
             if time_meter is not None:
                 time_meter.check()
@@ -117,14 +124,35 @@ def read_through(rule: Rule, package: Package, views: Sequence[View], time_meter
                 path, line = finding.location.path, finding.location.line
                 original = view.original_line(path, line) if line is not None else None
                 lines = texts.get(path, ())
-                if original is None or not 1 <= original <= len(lines) or (path, original) in seen:
+                if original is None or not 1 <= original <= len(lines):
                     continue
-                seen.add((path, original))
                 text = lines[original - 1]
                 # 1.29.1 (round-3 review P1): every other field survives, `lowered_from` included
                 yield dataclasses.replace(finding, rule_id=rule.id, location=Location(path, original),
                                           evidence=bounded_evidence(EVIDENCE_PREFIX + text),
                                           fingerprint=fingerprint(rule.id, path, text))
+
+    def detect(subject: Package) -> Iterator[Finding]:
+        seen: set[tuple[str, int | None]] = set()
+        severe: dict[tuple[str, int | None], Finding] | None = None  # by line, read when a finding can have a more severe one
+        for finding in rule.detect(subject):
+            key = (finding.location.path, finding.location.line)
+            seen.add(key)
+            if rank(finding) > top:
+                if severe is None:
+                    severe = {}
+                    for other in on_views():
+                        place = (other.location.path, other.location.line)
+                        if rank(other) < SEVERITY_RANK["low"] and (place not in severe or rank(other) < rank(severe[place])):
+                            severe[place] = other
+                if key in severe and rank(severe[key]) < rank(finding):
+                    finding = severe[key]
+            yield finding
+        for finding in on_views():
+            key = (finding.location.path, finding.location.line)
+            if key not in seen:
+                seen.add(key)
+                yield finding
 
     return dataclasses.replace(rule, detect=detect)
 

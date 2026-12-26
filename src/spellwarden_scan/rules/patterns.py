@@ -71,20 +71,23 @@ class Piped:
 
 class Flagged:
     """A `flag` behind the name of the `program` it belongs to, in one command: the line is cut at `|`, `;` and `&`, and in each part
-    the flag is searched after the first program name (2.0.0). One pass over the line."""
+    the flag is searched after the first program name, and before `stop` when that is given (2.0.0). One pass over the line."""
 
-    __slots__ = ("program", "flag")
+    __slots__ = ("program", "flag", "stop")
 
-    def __init__(self, program: str, flag: str, flags: int = 0) -> None:
+    def __init__(self, program: str, flag: str, flags: int = 0, stop: str | None = None) -> None:
         self.program, self.flag = re.compile(program, flags), re.compile(flag, flags)
+        self.stop = re.compile(stop, flags) if stop is not None else None
 
     def search(self, text: str, pos: int = 0):
         while pos <= len(text):
             cut = _COMMAND_END.search(text, pos)
             end = cut.start() if cut else len(text)
             named = self.program.search(text, pos, end)
-            if named is not None and (match := self.flag.search(text, named.end(), end)):
-                return match
+            if named is not None:
+                stop = self.stop.search(text, named.end(), end) if self.stop is not None else None
+                if match := self.flag.search(text, named.end(), stop.start() if stop is not None else end):
+                    return match
             pos = end + 1
         return None
 

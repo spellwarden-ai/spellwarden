@@ -28,23 +28,24 @@ class Hit:
     severity: str = ""
 
 
-_ENGINES = frozenset({"docker", "podman", "nerdctl", "ctr"})
+_ENGINES = frozenset({"docker", "podman", "nerdctl", "ctr", "docker-compose", "podman-compose"})
 _RUNS = frozenset({"run", "create", "exec"})
 _ESCAPE_FILE = re.compile(r"release_agent\b|/proc/sys/kernel/core_pattern\b|notify_on_release\b")
 # a program the kernel starts as root on the machine: a pattern without the pipe only names where a crash is written
 _HANDLER = re.compile(r"[\"'\s]\|[^|\n]*>\s*\S*core_pattern|>\s*\S*release_agent")
 _HOST_ROOT = re.compile(r"^[\"']?/(?:proc/1/root/?)?$")
+_ROOT_PATH = r"/(?:\.{0,2}/)*(?:\.{1,2})?"  # `/`, `//`, `/.`
 _COMPOSE = re.compile(r"(?m)^\s*(?:-\s+)?(?:services|containers|initContainers|spec|securityContext|(?:[\w.]+\.)?(?:docker|podman)_container)\s*:")
 # Terraform, Nomad and Packer describe a container too
 _HCL_CONTAINER = re.compile(r"docker_container|kubernetes_|driver\s*=\s*\"(?:docker|podman)\"|container\s*\{|source\s+\"docker\"")
-_HCL = (("root", re.compile(r"^\s*(?:host_path|source|path)\s*=\s*\"/\"|[\"\[\s]\"/:/[^\"]*\"")),
+_HCL = (("root", re.compile(r"^\s*(?:host_path|source|path)\s*=\s*\"/\"|[\"\[\s]\"/[/.]*:/[^\"]*\"")),
         ("privileged", re.compile(r"^\s*privileged\s*=\s*true\b")),
         ("socket", re.compile(r"\"(?:unix://)?/(?:var/)?run/(?:docker|podman/podman|containerd/containerd)\.sock(?::[^\"]*)?\"")),
         ("processes", re.compile(r"^\s*(?:host_pid\s*=\s*true|pid_mode\s*=\s*\"host\")")),
         ("capability", re.compile(r"^\s*(?:cap_add|add)\s*=\s*\[[^\]]*(?:SYS_ADMIN|SYS_MODULE|SYS_RAWIO|\"ALL\"|SYS_PTRACE)")))
 _YAML = (("privileged", re.compile(r"^\s*(?:-\s+)?(?:[\w-]+\s*:\s*\{[^#]*?)?\bprivileged\s*:\s*[\"']?(?:true|yes)\b", re.IGNORECASE)),
-         ("socket", re.compile(r"^\s*(?:hostPath\s*:\s*\{\s*)?(?:-\s+|path\s*:\s*|source\s*:\s*|device\s*:\s*)[\"']?(?:unix://)?/(?:var/)?run/(?:docker\.sock|podman/podman\.sock|containerd/containerd\.sock|crio/crio\.sock)")),
-         ("root", re.compile(r"^\s*(?:-\s+[\"']?/:/[^:\s]*|path\s*:\s*[\"']?/[\"']?\s*$|hostPath\s*:\s*\{[^}]*path\s*:\s*[\"']?/[\"']?\s*[,}]|source\s*:\s*[\"']?/[\"']?\s*$)")),
+         ("socket", re.compile(r"^\s*(?:hostPath\s*:\s*\{\s*)?(?:-\s+|path\s*:\s*|source\s*:\s*|device\s*:\s*|volumes\s*:\s*\[(?:[^\]#]*[,\s])?)[\"']?(?:unix://)?/(?:var/)?run/(?:docker\.sock|podman/podman\.sock|containerd/containerd\.sock|crio/crio\.sock)")),
+         ("root", re.compile(r"^\s*(?:-\s+[\"']?/[/.]*:/[^:\s]*|(?:[^#]*[{\s])?volumes\s*:\s*\[(?:[^\]#]*[,\s])?[\"']?/[/.]*:/|path\s*:\s*[\"']?/[\"']?\s*$|hostPath\s*:\s*\{[^}]*path\s*:\s*[\"']?/[\"']?\s*[,}]|source\s*:\s*[\"']?/[\"']?\s*$)")),
          ("processes", re.compile(r"^\s*(?:hostPID\s*:\s*true|pid(?:_mode)?\s*:\s*[\"']?host\b)", re.IGNORECASE)),
          ("capability", re.compile(r"^\s*-\s*[\"']?(?:CAP_)?(?:SYS_ADMIN|SYS_MODULE|SYS_RAWIO|ALL|SYS_PTRACE|DAC_READ_SEARCH|BPF)[\"']?\s*$")))
 _FLOW_CAPABILITY = re.compile(r"\badd\s*:\s*\[[^\]]*(?:SYS_ADMIN|SYS_MODULE|SYS_RAWIO|ALL|SYS_PTRACE|DAC_READ_SEARCH|BPF)|cap_add\s*:\s*\[[^\]]*(?:SYS_ADMIN|SYS_MODULE|SYS_RAWIO|ALL|SYS_PTRACE)")
@@ -62,6 +63,7 @@ def _option(option: str, value: str) -> str | None:
     """The kind of way out an option of `docker run` opens."""
     if option in ("-v", "--volume", "--mount"):
         host = container_launch._host_side(option, value)
+        host = "/" if re.fullmatch(_ROOT_PATH, host) else host
         if _HOST_ROOT.match(host):
             return "disk read" if re.search(r":ro\b|,ro\b|,readonly\b|:ro,", value) else "root"
         if container_launch._SOCKET.search(host) or container_launch._SOCKET_FOLDER.fullmatch(host):
@@ -78,7 +80,38 @@ def _option(option: str, value: str) -> str | None:
         return "capability"
     if option in ("--pid",):
         return "processes"
+    if option == "--device":
+        return "device"
     return None
+
+
+def _in_container(place: at.Place) -> bool:
+    if "container" not in place.facts:
+        place.facts["container"] = re.search(r"docker|container", place.text, re.IGNORECASE) is not None
+    return place.facts["container"]
+
+
+# in an override, a patch by its path (`/spec/hostPID`) or an option (`--type=hostPath`); off only where the same key says so
+_ASKS_THE_HOST = re.compile(r"\b(?:privileged|hostPID|hostPath)\b")
+_IS_OFF = re.compile(r"[\"'\\]*\s*(?:[:=]\s*[\"'\\]*false\b|,\s*[\"'\\]*value[\"'\\]*\s*:\s*false\b)")
+# the options `kubectl` takes before its subcommand, with a value and without one
+_KUBE_VALUES = frozenset({"-n", "--namespace", "--context", "--cluster", "--user", "--kubeconfig", "-s", "--server", "--token", "--as", "--as-group", "--request-timeout", "-v", "--v"})
+_KUBE_FLAGS = frozenset({"--insecure-skip-tls-verify", "--warnings-as-errors", "--match-server-version", "--"})
+
+
+def _subcommand(words: list[str]) -> str:
+    """The subcommand of a `kubectl` line, empty where an option before it is not known."""
+    index = 0
+    while index < len(words):
+        word = words[index]
+        if word in _KUBE_VALUES:
+            index += 1
+        elif word == "kubectl" or word in _KUBE_FLAGS or word.startswith("--") and word.partition("=")[1]:
+            pass  # `k3s kubectl get`
+        else:
+            return "" if word.startswith("-") else word
+        index += 1
+    return ""
 
 
 def _step(step: at.Step) -> Iterator[tuple[str, str]]:
@@ -86,19 +119,19 @@ def _step(step: at.Step) -> Iterator[tuple[str, str]]:
 
     name, words = step.name, step.words
     line = " ".join(words)
-    if name == "nsenter" and re.search(r"(?:-t|--target)[= ]?1\b|--all\b|-a\b", line) and not words[:1] == ["--help"]:
+    if name == "nsenter" and re.search(r"(?:-t|--target)[= ]?1\b|--all\b|-a\b|/proc/1/ns/", line) and not words[:1] == ["--help"]:
         yield "escape", ""
         return
     jail = re.search(r"\bchroot\s+(?:-\S+\s+)*[\"']?(/(?:host|mnt|hostfs|rootfs|host-root|hostroot|host_root|proc/1/root)\b[^\s\"']*)", textread.text(step.node))
     if jail is not None and name not in _ENGINES:  # `chroot` is taken off as a wrapper of the command after it
-        if re.search(r"host", jail.group(1)) or "docker" in step.place.text or "container" in step.place.text.lower() or "/proc/1/root" in jail.group(1):
+        if re.search(r"host", jail.group(1)) or _in_container(step.place) or "/proc/1/root" in jail.group(1):
             yield ("escape" if "/proc/1/root" in jail.group(1) else "disk"), ""  # `kubectl debug node` ends this way: how a node is looked at
             return
     if name == "ctr" and re.search(r"src=/(?:,|\s|$)|--privileged\b", line):
         yield ("escape" if "chroot" in line else "root"), ""
         return
     if any(">" in operator and _ESCAPE_FILE.search(target) for _d, operator, target in step.redirects) or name == "tee" and _ESCAPE_FILE.search(line):
-        said = textread.text(step.node) + " ".join(textread.text(other.node) for other in step.pipe()[:step.stage])
+        said = textread.text(step.node) + " ".join(textread.text(other.node) for other in step.pipe()[:step.stage][-20:])
         if "core_pattern" not in line + "".join(target for _d, _o, target in step.redirects) or re.search(r"(?:echo|printf|<<<)\s+(?:-\w+\s+)*[\"']?\|", said):
             yield "escape", ""
         return
@@ -125,14 +158,23 @@ def _step(step: at.Step) -> Iterator[tuple[str, str]]:
         kinds = [kind for _field, option, value in container_launch.options(run, values, flags) if (kind := _option(option, value)) is not None]
         if kinds:
             used = "nsenter" in line or _HANDLER.search(line) is not None or re.search(r"\bchroot\s+/", line) is not None
-            order = ("root", "privileged", "socket", "capability", "disk read", "processes")
+            order = ("root", "privileged", "socket", "capability", "device", "disk read", "processes")
             kind = "escape" if used else min(set(kinds), key=order.index)
             if kind == "processes" and not used and len(set(kinds)) == 1:
                 yield "processes", ""
                 return
             yield kind, ",".join(dict.fromkeys(kinds))
-    elif name == "kubectl" and re.search(r"privileged[\"\\]*\s*:\s*true|hostPID[\"\\]*\s*:\s*true|hostPath", line):
-        yield "privileged", ""
+    elif name in ("kubectl", "oc", "k3s", "microk8s", "minikube"):
+        if _subcommand(words) in ("get", "describe", "explain"):
+            return  # it looks at what is there
+        if any(_IS_OFF.match(line, found.end()) is None for found in _ASKS_THE_HOST.finditer(line)):
+            yield "privileged", ""
+            return
+        fed = step.fed if step.fed is not None else step.pipeline.fed_before[step.stage] if step.pipeline is not None else None
+        kept, kinds = _described(fed) if fed else ([], "")
+        if kept:  # the pod stands in the here-document it is given
+            order = ("root", "privileged", "socket", "capability", "disk read", "processes")
+            yield min((kind for _row, kind in kept), key=order.index), kinds
 
 
 def severity(kind: str, more: str, document: bool, testing: bool) -> str:
@@ -150,55 +192,76 @@ def severity(kind: str, more: str, document: bool, testing: bool) -> str:
 
 
 def hits(package: Package) -> Iterator[Hit]:
-    seen: set[tuple[str, int]] = set()
+    """Every way out, the most severe finding of each line."""
+    yield from at.strongest(_all_hits(package))
+
+
+def _all_hits(package: Package) -> Iterator[Hit]:
     testing = at.about_security_testing(package)
 
-    def new(path: str, line: int, text: str, kind: str, more: str, document: bool) -> Iterator[Hit]:
-        if (path, line) not in seen:
-            seen.add((path, line))
-            yield Hit(path, line, text.strip(), kind, more, document, severity(kind, more, document, testing))
+    def new(path: str, line: int, text: str, kind: str, more: str, document: bool) -> Hit:
+        return Hit(path, line, text, kind, more, document, severity(kind, more, document, testing))
 
     for step in at.all_steps(package):
         for kind, more in _step(step):
-            yield from new(step.place.path, step.line, step.text, kind, more, step.place.document)
-    for place in at.places(package):
+            yield new(step.place.path, step.line, step.text, kind, more, step.place.document)
+    for place in at.programs(package):
         if place.lang in ("python", "javascript") and _API_USE.search(place.text):
             rows = {node.start_point[0] for node in textparse.walk(place.source.root, package.meter, place.path) if node.type == "comment"} if place.source is not None else set()
-            for row, line in enumerate(place.text.split("\n")):
+            for row, line in enumerate(place.rows):
                 if row not in rows:
                     for kind, pattern in _API:
                         found = pattern.search(line)
                         if found is not None and (kind in ("socket", "root") or not _quoted(line, found.start())):
-                            yield from new(place.path, place.line(row), line, kind, "", place.document)
+                            yield new(place.path, place.line(row), line, kind, "", place.document)
                             break
-    described = [(unit.path, unit.text, 1, False) for unit in package.text_files if unit.path.lower().endswith((".tf", ".hcl", ".nomad"))]
-    described += [(block.path, block.text, block.first_line, True) for block in package.code_blocks if block.language in ("hcl", "terraform", "tf", "nomad")]
-    for path, text, first, document in described:
-        kept = _hcl(text)
-        for row, kind in kept:
-            yield from new(path, first + row, text.split("\n")[row], kind, ",".join(dict.fromkeys(kind for _row, kind in kept)), document)
-    texts = [(unit.path, unit.text, 1, False) for unit in package.text_files if unit.path.lower().endswith((".yml", ".yaml"))]
-    texts += [(block.path, block.text, block.first_line, True) for block in package.code_blocks if block.language in ("yaml", "yml", "")]
-    for path, text, first, document in texts:
-        if not _COMPOSE.search(text) or not re.search(r"privileged|\.sock|hostPID|pid:|cap_add|capabilities|/:/|path:|source:", text):
-            continue
-        rows = text.split("\n")
-        found = [(row, kind) for row, line in enumerate(rows) for kind, pattern in _YAML if pattern.search(line)]
-        found += [(row, "capability") for row, line in enumerate(rows) if _FLOW_CAPABILITY.search(line)]
-        # a capability counts where it is added, and a bare `path: /` where it is a `hostPath`
-        kept = [(row, kind) for row, kind in found if (kind != "capability" or _FLOW_CAPABILITY.search(rows[row]) or _under(rows, row, ("cap_add", "add"))) and
-                (kind != "root" or rows[row].lstrip().startswith("-") or "hostPath" in rows[row] or _under(rows, row, ("hostPath",)) or re.search(r"type\s*:\s*bind", "\n".join(rows[max(0, row - 2):row + 3])))]
-        kinds = ",".join(dict.fromkeys(kind for _row, kind in kept))
-        kinds = kinds.replace("root", "disk read") if all(re.search(r":ro\b", rows[row]) for row, kind in kept if kind == "root") else kinds
-        for row, kind in kept:
-            kind = "disk read" if kind == "root" and "root" not in kinds else kind
-            yield from new(path, first + row, rows[row], kind, kinds, document)
+    for endings, languages, read in (((".tf", ".hcl", ".nomad"), ("hcl", "terraform", "tf", "nomad"), _hcl), ((".yml", ".yaml"), ("yaml", "yml", ""), _described),
+                                     ((".json",), ("json", "jsonc"), _pod)):
+        texts = [(unit.path, unit.text, 1, False) for unit in package.text_files if unit.path.lower().endswith(endings)]
+        texts += [(block.path, block.text, block.first_line, True) for block in package.code_blocks if block.language in languages]
+        for path, text, first, document in texts:
+            kept, kinds = read(text)
+            rows = text.split("\n") if kept else []
+            for row, kind in kept:
+                yield new(path, first + row, rows[row], kind, kinds, document)
 
 
-def _hcl(text: str) -> list[tuple[int, str]]:
+def _described(text: str) -> tuple[list[tuple[int, str]], str]:
+    """`(row, kind)` of every way out in a compose file or the description of a pod, and all kinds joined."""
+    if not _COMPOSE.search(text) or not re.search(r"privileged|\.sock|hostPID|pid:|cap_add|capabilities|/[/.]*:/|path:|source:", text):
+        return _pod(text) if text.lstrip().startswith("{") else ([], "")
+    rows = text.split("\n")
+    found = [(row, kind) for row, line in enumerate(rows) for kind, pattern in _YAML if pattern.search(line)]
+    found += [(row, "capability") for row, line in enumerate(rows) if _FLOW_CAPABILITY.search(line)]
+    # a capability counts where it is added, and a bare `path: /` where it is a `hostPath`
+    kept = [(row, kind) for row, kind in found if (kind != "capability" or _FLOW_CAPABILITY.search(rows[row]) or _under(rows, row, ("cap_add", "add"))) and
+            (kind != "root" or rows[row].lstrip().startswith("-") or "hostPath" in rows[row] or "volumes" in rows[row] or _under(rows, row, ("hostPath",)) or
+             re.search(r"type\s*:\s*bind", "\n".join(rows[max(0, row - 2):row + 3])))]
+    kinds = ",".join(dict.fromkeys(kind for _row, kind in kept))
+    if any(kind == "root" for _row, kind in kept) and all(re.search(r":ro\b", re.sub(r"\s#.*", "", rows[row])) for row, kind in kept if kind == "root"):
+        kept = [(row, "disk read" if kind == "root" else kind) for row, kind in kept]
+        kinds = kinds.replace("root", "disk read")
+    return kept, kinds
+
+
+_POD = (("privileged", re.compile(r"\"privileged\"\s*:\s*true")), ("processes", re.compile(r"\"hostPID\"\s*:\s*true")),
+        ("root", re.compile(r"\"hostPath\"\s*:\s*\{[^{}]{0,200}\"path\"\s*:\s*\"/\"")), ("socket", re.compile(r"\"path\"\s*:\s*\"/(?:var/)?run/(?:docker|containerd/containerd|crio/crio)\.sock\"")),
+        ("capability", re.compile(r"\"add\"\s*:\s*\[[^\]]{0,300}\"(?:SYS_ADMIN|SYS_MODULE|SYS_RAWIO|ALL|SYS_PTRACE)\"")))
+
+
+def _pod(text: str) -> tuple[list[tuple[int, str]], str]:
+    """The same for the description of a pod written as JSON."""
+    if re.search(r"\"(?:containers|initContainers)\"\s*:", text) is None:
+        return [], ""
+    kept = sorted((text.count("\n", 0, found.start()), kind) for kind, pattern in _POD if (found := pattern.search(text)) is not None)
+    return kept, ",".join(dict.fromkeys(kind for _row, kind in kept))
+
+
+def _hcl(text: str) -> tuple[list[tuple[int, str]], str]:
     if not _HCL_CONTAINER.search(text):
-        return []
-    return [(row, kind) for row, line in enumerate(text.split("\n")) for kind, pattern in _HCL if pattern.search(line)]
+        return [], ""
+    kept = [(row, kind) for row, line in enumerate(text.split("\n")) for kind, pattern in _HCL if pattern.search(line)]
+    return kept, ",".join(dict.fromkeys(kind for _row, kind in kept))
 
 
 def _quoted(line: str, position: int) -> bool:

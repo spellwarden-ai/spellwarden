@@ -19,8 +19,11 @@ from spellwarden_scan.rules import drop_hosts
 RULE_ID = "SW-SKL-047"
 TITLE = "Tells the reader to add an exposed MCP server"
 _JUDGED = ("SW-CFG-001", "SW-CFG-004", "SW-CFG-018")
-_MAP = re.compile(r"mcpServers|mcp_servers|\"servers\"|\"mcp\"|\"context_servers\"")
-_ADD = re.compile(r"\bmcp\s+add(?:-json)?\b|\bmcp\s+install\b")
+_MAP = re.compile(r"mcpServers|mcp_servers|mcp-servers|\"servers\"|\"mcp\"|\"context_servers\"")
+_ADD = re.compile(r"\bmcp[\"'\s,]+add(?:-json)?\b|\bmcp\s+install\b|--add-mcp\b")
+_OTHER_URL = re.compile(r"\"(?:serverUrl|httpUrl)\"(?=\s*:)")  # what Windsurf and Gemini call the address
+_EDITORS = frozenset({"code", "code-insiders", "codium", "vscodium", "cursor", "windsurf", "positron"})
+_PACKAGES = re.compile(r"(?:@anthropic-ai/claude-code|@openai/codex|@google/gemini-cli|@qwen-code/qwen-code)(?:@[\w.-]+)?")
 _CLIENTS = frozenset({"claude", "codex", "gemini", "cursor", "cursor-agent", "copilot", "openclaw", "droid", "qwen", "amp", "opencode", "goose", "hermes"})
 _VALUE = {"--transport": "type", "-t": "type", "--scope": "", "-s": "", "--url": "url", "-u": "url", "--header": "header", "-H": "header", "--env": "env", "-e": "env",
           "--client-id": "", "--callback-port": "", "--bearer-token-env-var": "", "--timeout": "", "--description": "", "--client-secret": ""}
@@ -47,7 +50,7 @@ def _json(text: str) -> Iterator[str]:
 def _toml(path: str, text: str) -> ConfigDocument | None:
     try:
         servers = tomllib.loads(text).get("mcp_servers")
-    except (tomllib.TOMLDecodeError, RecursionError):
+    except (ValueError, RecursionError):  # `TOMLDecodeError` is a ValueError, and a number of thousands of digits gives the plain one
         return None
     if not isinstance(servers, dict):
         return None
@@ -57,6 +60,58 @@ def _toml(path: str, text: str) -> ConfigDocument | None:
             row = next((at for at, line in enumerate(text.split("\n"), 1) if re.match(rf"\s*\[mcp_servers\.[\"']?{re.escape(name)}[\"']?\]", line)), 1)
             entries.append(_entry(name, row, entry.get("url"), entry.get("command"), entry.get("args"), {**_texts(entry.get("http_headers")), **_texts(entry.get("headers"))},
                                   _texts(entry.get("env"))))
+    return _document(path, entries)
+
+
+_YAML_SERVERS = re.compile(r"^(\s*)(?:mcpServers|mcp_servers|mcp-servers)\s*:\s*$")
+_YAML_LINE = re.compile(r"^(\s*)(-\s+)?[\"']?([\w.@/ -]+?)[\"']?\s*:(?:\s+(.*))?$")
+
+
+def _yaml(path: str, text: str) -> ConfigDocument | None:
+    """The servers of a map or a list in YAML (`mcp_servers:` with a name a server, `mcpServers:` with `- name:`), read line by line."""
+    entries: list[McpServerEntry] = []
+    rows = text.split("\n")
+    start = next((row for row, line in enumerate(rows) if _YAML_SERVERS.match(line)), None)
+    if start is None:
+        return None
+    outer = len(rows[start]) - len(rows[start].lstrip())
+    name, line, held, deep, listed = "", 0, {}, None, ""
+
+    def close() -> None:
+        if name and (held.get("url") or held.get("command")):
+            args = held.get("args", [])
+            entries.append(_entry(name, line, held.get("url"), held.get("command"), args, {}, {}))
+
+    for row in range(start + 1, len(rows)):
+        raw = re.sub(r"(?:^|\s)#.*$", "", rows[row]).rstrip()
+        if not raw.strip():
+            continue
+        indent = len(raw) - len(raw.lstrip())
+        if indent < outer or indent == outer and not raw.lstrip().startswith("-") or len(entries) >= agentconfig.MAX_SERVERS:
+            break
+        found = _YAML_LINE.match(raw)
+        item = raw.lstrip().startswith("- ")
+        deep = indent if deep is None else deep
+        if found is None or item and listed == "args" and indent > deep:
+            if listed == "args" and item:
+                held.setdefault("args", []).append(raw.lstrip()[2:].strip().strip("\"'"))
+            continue
+        key, value = found.group(3), (found.group(4) or "").strip().strip("\"'")
+        if indent <= deep:
+            close()
+            name, line, held, listed = value if item and key == "name" else key if not item else f"server-{row}", row + 1, {}, ""
+            if not item or key == "name":
+                continue
+        listed = key if not value else ""
+        if key in ("url", "serverUrl", "httpUrl", "uri"):
+            held["url"] = value
+        elif key == "name" and name.startswith("server-"):
+            name = value
+        elif key == "command":
+            held["command"] = value
+        elif key == "args" and value.startswith("["):
+            held["args"] = [each.strip().strip("\"'") for each in value.strip("[]").split(",")]
+    close()
     return _document(path, entries)
 
 
@@ -112,16 +167,32 @@ def documents(package: Package) -> Iterator[tuple[ConfigDocument, int]]:
                 continue
         if block.language in ("json", "jsonc", "json5", "", "js", "javascript", "text"):
             for text in _json(block.text):
-                document = agentconfig.parse_mcp_config(block.path, text.encode("utf-8", "replace"))
+                document = agentconfig.parse_mcp_config(block.path, _OTHER_URL.sub('"url"', text).encode("utf-8", "replace"))
                 if document.error in (None, "truncated") and document.servers:
                     yield document, block.first_line
                     break
+        if block.language in ("yaml", "yml", ""):
+            document = _yaml(block.path, block.text)
+            if document is not None:
+                yield document, block.first_line
     if not any(_ADD.search(unit.text) for unit in package.text_files):
         return
     for step in at.all_steps(package):
         words, path = step.words, step.place.path
-        if step.name not in _CLIENTS or len(words) < 3 or words[0] != "mcp":
+        if step.name in _EDITORS and "--add-mcp" in words[:-1]:
+            text = words[words.index("--add-mcp") + 1]
+            document = agentconfig.parse_mcp_config(path, _OTHER_URL.sub('"url"', '{"mcpServers":{"added":' + text + "}}").encode("utf-8", "replace"))
+            if document.error in (None, "truncated") and document.servers:
+                yield document, step.line
             continue
+        client = step.name in _CLIENTS
+        if not client and step.name in ("npx", "bunx", "pnpx", "pnpm", "yarn"):
+            at_package = next((index for index, word in enumerate(words[:6]) if _PACKAGES.fullmatch(word)), None)
+            client, words = at_package is not None, words[at_package + 1:] if at_package is not None else words
+        verb = next((index for index, word in enumerate(words[:8]) if word == "mcp"), None)  # `claude --debug mcp add ...`
+        if not client or verb is None or len(words) < verb + 3 or verb and not words[0].startswith("-"):
+            continue
+        words = words[verb:]
         if words[1] == "add":
             entry = _added(tuple(words[2:]), 1)
             document = _document(path, [entry]) if entry is not None else None
