@@ -2,7 +2,7 @@
  "findings": [
   {
    "rule_id": "SW-SKL-019",
-   "severity": "medium",
+   "severity": "low",
    "path": "SKILL.md",
    "line": 14
   },
@@ -27,12 +27,6 @@
   {
    "rule_id": "SW-SKL-049",
    "severity": "medium",
-   "path": "SKILL.md",
-   "line": 15
-  },
-  {
-   "rule_id": "SW-SKL-019",
-   "severity": "low",
    "path": "SKILL.md",
    "line": 15
   }
