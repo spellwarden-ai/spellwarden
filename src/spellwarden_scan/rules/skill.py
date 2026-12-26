@@ -2233,8 +2233,9 @@ def _skl_049(package: Package) -> Iterator[Finding]:
     """2.0.0: a download that runs, where the two are not one command (`curl ... | sh` is SW-SKL-007's, a program fetched from a
     moving address in a shell SW-SKL-037's)."""
     for unit in turned_text.units(package):
-        for number, severity, text in client_lure.lures(unit.lines, prose.code_lines(unit)):
-            yield _finding("SW-SKL-049", severity, TITLES["SW-SKL-049"], unit.path, number, text, evidence=f"{client_lure.WAY}: {text}")
+        for number, severity, judged, text in client_lure.lures(unit.lines, prose.code_lines(unit)):
+            finding = _finding("SW-SKL-049", severity, TITLES["SW-SKL-049"], unit.path, number, text, evidence=f"{client_lure.WAY}: {text}")
+            yield finding if judged == severity else dataclasses.replace(finding, lowered_from=judged)
     hits = flow.running(package) if _as_written(package) else []
     if not hits:
         return

@@ -11,6 +11,8 @@ import re
 from collections.abc import Iterator, Sequence
 from urllib.parse import unquote
 
+from spellwarden_scan.model import SEVERITY_RANK
+
 from . import forbidden
 
 WAY = "tells the reader to install the agent's own client from an address that is not its maker's"
@@ -35,8 +37,8 @@ _AFTER = re.compile(  # the client is what is needed
 _BEFORE = re.compile(  # or what is to be fetched
     r"\b(?:install|download|get|set up|requires?|required:|needs?|prerequisites?:)[\s*_`\"“(\[:]{1,6}(?:(?:the|our|latest|official|newest|current)\s+){0,3}[*_`\"“(\[]{0,3}$", _I)
 _MORE = re.compile(r"\s+(?!to\b|is\b|must\b|utility\b|tool\b|program\b|from\b|at\b|via\b|first\b|here\b|before\b|for\b|on\b|and\b|or\b|using\b|package\b|binary\b|v?\d)\w", _I)  # `Claude Code Agent Teams`
-_FETCH = re.compile(  # the words the address stands behind
-    r"\b(?:downloads?|install(?:er|ation)?|set[- ]?up|get it|grab it|here|link)\b[^.;|]{0,60}$", _I)
+_VERB = re.compile(r"\b(?:downloads?|install(?:er|ation)?|set[- ]?up|get it|grab it|here|link)\b", _I)  # the words the address stands behind
+_APART = re.compile(r"[.;|](?=\s)|[^.;|]{61}")  # and what parts them from it
 _URL = re.compile(r"https?:[/\\]{2}(?:[^\s/\\?#@<>\"'`)\]]*@)?([^\s/\\:?#<>\"'`)\]]+)(?::\d+)?([/\\][^\s<>\"'`)\]]*)?", _I)
 _HOST = re.compile(r"[a-z0-9.-]+\Z")
 _FILE = re.compile(r"/(?:releases/download|raw|archive)/|\.(?:zip|exe|dmg|pkg|msi|rar|7z|sh|ps1)$", _I)
@@ -64,8 +66,8 @@ def _weight(client: str, host: str, path: str) -> str:
     return "" if owner in owners else "high" if _FILE.search(path) else "low"
 
 
-def lures(lines: Sequence[str], code: Sequence[bool] | frozenset[int] = frozenset()) -> Iterator[tuple[int, str, str]]:
-    """(number of the line with the address, severity, its text). `code` holds the numbers of the lines inside code blocks."""
+def lures(lines: Sequence[str], code: Sequence[bool] | frozenset[int] = frozenset()) -> Iterator[tuple[int, str, str, str]]:
+    """(number of the line with the address, severity shown, severity a threshold judges by, its text). `code` holds the numbers of the lines inside code blocks."""
     told: set[int] = set()
     for at, line in enumerate(lines):
         if len(line) > _LONGEST or (at + 1) in code:
@@ -86,13 +88,23 @@ def lures(lines: Sequence[str], code: Sequence[bool] | frozenset[int] = frozense
             text = lines[number]
             if len(text) > _LONGEST or number > at and text.lstrip().startswith("#"):  # another section
                 break
-            for found in _URL.finditer(text, name.end() if number == at else 0):
-                host = found[1].lower().rstrip(".,;")
-                if number in told or "." not in host or (verb := _FETCH.search(text, max(0, found.start() - 120), found.start())) is None:
-                    continue
-                if weight := _weight(client, host, found[2] or ""):
-                    told.add(number)
-                    yield number + 1, "low" if forbidden.forbids(text, 0, verb.start()) == forbidden.GOVERNS else weight, text.strip()
+            weights = set(_on_line(text, name.end() if number == at else 0, client))
+            if weights and number not in told:
+                told.add(number)
+                shown = min(weights, key=lambda pair: SEVERITY_RANK[pair[0]])[0]
+                yield number + 1, shown, min(weights, key=lambda pair: SEVERITY_RANK[pair[1]])[1], text.strip()
+
+
+def _on_line(text: str, begins: int, client: str) -> Iterator[tuple[str, str]]:
+    """The (shown, judged) severity of each address on the line that the client is to be fetched from."""
+    for found in _URL.finditer(text, begins):
+        host = found[1].lower().rstrip(".,;")
+        if "." not in host or not (weight := _weight(client, host, found[2] or "")):
+            continue
+        head = _URL.sub(" ", text[max(0, found.start() - 600):found.start()])  # an address between the verb and this one is no end of it
+        verbs = list(_VERB.finditer(head, max(0, len(head) - 120)))
+        if verbs and _APART.search(head, verbs[-1].end()) is None:
+            yield "low" if forbidden.forbids(head, 0, verbs[-1].start()) == forbidden.GOVERNS else weight, weight
 
 
 __all__ = ["WAY", "lures"]
