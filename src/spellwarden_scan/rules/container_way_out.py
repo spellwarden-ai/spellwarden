@@ -192,7 +192,9 @@ def severity(kind: str, more: str, document: bool, testing: bool) -> str:
 
 
 # What names this act on a line too long to be read as a command (`attack_text.on_long_lines`).
-_ON_A_LONG_LINE = re.compile(r"\s--privileged\b|/docker\.sock\b|\bnsenter\b[^;|&]{0,40}\s(?:-t|--target)\b|\brelease_agent\b|\s(?:-v|--volume)[\s=]/:/", re.IGNORECASE)
+_ON_A_LONG_LINE = re.compile(
+    r"(?:^|[\s\"'`,\[(])--privileged\b|\bprivileged[\"']?\s{0,4}[:=]\s{0,4}[\"']?true\b|/docker\.sock\b|\bnsenter\b|\brelease_agent\b|/proc/1/root\b|\bcore_pattern\b|"
+    r"(?:^|[\s\"'`,\[(])(?:-v|--volume)[\s=,\"'`]{1,6}/:/|[\"'`]/:/[\w/]", re.IGNORECASE)
 
 
 def hits(package: Package) -> Iterator[Hit]:

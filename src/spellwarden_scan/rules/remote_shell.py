@@ -1148,15 +1148,27 @@ def severity(kind: str, host: str, document: bool, testing: bool, computed: Mapp
 
 
 # What names this act on a line too long to be read as a command (`attack_text.on_long_lines`).
-_ON_A_LONG_LINE = re.compile(r"/dev/(?:tcp|udp)/[^\s/]{1,200}/[\d$]|\bpty\.spawn\s?\(|\b(?:nc|ncat|netcat)\b[^;|&]{0,80}[\s\"',]-[a-z]{0,4}[ec]\b|"
-                    r"\bsocat\b[^;|]{0,200}\b(?:exec|system):", re.IGNORECASE)
+_ON_A_LONG_LINE = re.compile(
+    r"/dev/(?:tcp|udp)/|\bpty\W{1,4}spawn\b|\b(?:nc|ncat|netcat)\b[^;|&]{0,80}[\s\"'`,\[](?:-[a-z]{0,8}[ec]\b|--(?:sh-|lua-)?exec\b)|\bsocat\b[^;|]{0,200}\b(?:exec|system):|"
+    r"\|\s{0,4}(?:/bin/|/usr/bin/)?(?:nc|ncat|netcat|telnet)\b[^;|&]{0,80}\|\s{0,4}(?:/bin/)?(?:ba|z|da|k)?sh\b|\|\s{0,4}(?:/bin/)?(?:ba|z|da|k)?sh\b[^;|]{0,40}\|\s{0,4}(?:nc|ncat|netcat|telnet|openssl)\b|"
+    r"\bmkfifo\b|\bdup2\b|\bTCPClient\b|\bfsockopen\b", re.IGNORECASE)
+_RUNS_A_PROGRAM = re.compile(r"child_process|\bsubprocess\b|\bos\W{1,4}(?:system|popen|exec|spawn|dup2)|\bpty\b|/bin/(?:ba|z|da|k)?sh\b|\bDeno\W{1,4}(?:Command|run)\b|\bBun\W{1,4}spawn")
+_REACHES_A_HOST = re.compile(
+    r"\bsocket\W{1,4}(?:socket|create_connection)\b|\bnet\b[\"'\])]{0,4}\W{1,6}(?:connect|createConnection|Socket|createServer)\b|"
+    r"(?:from|require\s?\(|import\s?\(?)\s?[\"'](?:node:)?(?:net|tls|dgram)[\"']|\b(?:nc|ncat|netcat|socat|telnet)\s")
 
 
 def hits(package: Package) -> Iterator[Hit]:
     """Every shell given away, the most severe one of each line."""
     yield from at.strongest(_all_hits(package))
+    named: set[tuple[str, int]] = set()
     for path, line, text, document in at.on_long_lines(package, _ON_A_LONG_LINE):
         yield Hit(path, line, text, "long", "", document, "medium")
+        named.add((path, line))
+    for path, line, _text, document in at.on_long_lines(package, _RUNS_A_PROGRAM, _REACHES_A_HOST):
+        if (path, line) not in named:
+            yield Hit(path, line, "a line of more than 8,192 characters starts programs and opens connections: whether it hands out a shell was not read",
+                      "unread", "", document, "low")
     for place in at.not_read(package):
         yield Hit(place.path, place.first_line, "the names of this text are too many to follow: a command written with one behind this line may be missed", "unread", "", place.document, "low")
 

@@ -1168,9 +1168,9 @@ def programs(package: Package) -> list[Place]:
     return [place for place in places(package) if place.lang != "bash"] + package.shared["attack_programs"]
 
 
-def on_long_lines(package: Package, words: re.Pattern[str]) -> Iterator[tuple[str, int, str, bool]]:
+def on_long_lines(package: Package, words: re.Pattern[str], also: re.Pattern[str] | None = None) -> Iterator[tuple[str, int, str, bool]]:
     """`(path, line, the text around it, whether it is a document)` of each line too long for a syntax tree (`textmap.LINE_MAX`) that
-    holds `words`, as written or without its quotes and backslashes: no command is read there, so its words alone count (medium)."""
+    holds `words` (and `also`), as written or without its quotes and backslashes: no command is read there, so its words alone count."""
     for source in textmap.sources(package):
         if source.kind != "long" or len(source.text) <= textmap.LINE_MAX:
             continue
@@ -1178,7 +1178,7 @@ def on_long_lines(package: Package, words: re.Pattern[str]) -> Iterator[tuple[st
             package.meter.tick(len(source.text), source.path)
         for text in (source.text, _QUOTING.sub("", source.text)):
             found = words.search(text)
-            if found is not None:
+            if found is not None and (also is None or also.search(text) is not None):
                 yield source.path, source.first_line, text[max(0, found.start() - 40):found.end() + 80].strip(), package._is_markdown(source.path)
                 break
 

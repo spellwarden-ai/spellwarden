@@ -1000,9 +1000,10 @@ def _severity(kind: str, texts: tuple[str, ...], document: bool, package: Packag
 
 
 # What names this act on a line too long to be read as a command (`attack_text.on_long_lines`).
-_ON_A_LONG_LINE = re.compile(r"\bcrontab\s{1,8}-(?![lre]\b)|/etc/cron(?:\.d|tab|\.daily|\.hourly)|\.ssh/authorized_keys|Library/Launch(?:Agents|Daemons)/|"
-                    r"\bsystemctl\b[^;|&]{0,40}\benable\b|\bschtasks\b[^;|&]{0,20}/create|CurrentVersion\\{1,4}Run|/etc/ld\.so\.preload|"
-                    r"(?:>>\s{0,8}[^\s;|&]{0,60}|\b(?:append|write)File(?:Sync)?\s?\([^;|&]{0,80}|\bopen\s?\([^;|&)]{0,80})\.(?:bashrc|zshrc|profile|bash_profile|zprofile|zshenv)\b", re.IGNORECASE)
+_ON_A_LONG_LINE = re.compile(
+    r"\bcrontab\b(?![\s\"'`,\[]{1,6}-[lre]\b)[\s\"'`,\[]{1,6}[^\s\"'`,;|&)]|/etc/cron|/var/spool/cron|\.ssh/authorized_keys|\bLaunch(?:Agents|Daemons)/|"
+    r"\bsystemctl\b[^;|&]{0,60}\benable\b|\bschtasks\b[^;|&]{0,40}/create|CurrentVersion\\{1,4}Run|/etc/ld\.so\.preload|"
+    r"(?:>>\s{0,8}[^\s;|&]{0,60}|\btee\b[^;|&]{0,60}|\b(?:append|write)File(?:Sync)?\s?\([^;|&]{0,80}|\bopen\s?\([^;|&)]{0,80})\.(?:bashrc|zshrc|profile|bash_profile|zprofile|zshenv)\b", re.IGNORECASE)
 
 
 def hits(package: Package) -> Iterator[Hit]:
