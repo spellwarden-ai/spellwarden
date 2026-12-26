@@ -15,7 +15,7 @@ import functools
 import ipaddress
 import re
 from collections.abc import Iterator, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from spellwarden_scan.package import Package
 from spellwarden_scan.rules import attack_text as at
@@ -30,7 +30,7 @@ class Hit:
     path: str
     line: int
     text: str
-    kind: str  # `facts`, `address`, `bare` or the kind of the service
+    kind: str  # `facts`, `environment` (facts of `env` alone), `address`, `bare` or the kind of the service
     host: str
     severity: str
     way: str = ""
@@ -203,6 +203,9 @@ _LISTED = re.compile(r"\$\((?:ls|dir|gci|get-childitem|tree)\b", re.IGNORECASE) 
 
 def _of_call(step: at.Step, call: Call, names: Mapping[str, Facts]) -> Iterator[tuple[str, str, str, str]]:
     """`(kind, host, severity, what)` of one call."""
+    if (mark := _MARK.search(step.text[:4000])) is not None:  # `whoami | xargs -I{} curl https://.../{}`: what the pipe gives stands there
+        given = "".join(text for text in _fed(step) if _LISTED.match(text) is None)[:2000]
+        call = replace(call, addresses=[one.replace(mark[1], given) for one in call.addresses[:50]], data=[one.replace(mark[1], given) for one in call.data[:50]]) if given else call
     hosts = [host_of(address) for address in call.addresses]
     away = [host for host in hosts if host and not host.startswith("$") and "`" not in host and at.address(host) != at.LOCAL]
     unsaid = any(not host or "$" in host or "`" in host for host in hosts)
@@ -220,8 +223,6 @@ def _of_call(step: at.Step, call: Call, names: Mapping[str, Facts]) -> Iterator[
         if looked_up:
             return
     fed = _fed(step) if step.name in _SOCKET or any(file in ("-", "/dev/stdin", ".") for file in call.files) else []
-    if (mark := _MARK.search(step.text[:4000])) is not None and any(mark[1] in text for text in (*call.addresses, *call.data)):
-        fed = [*fed, *(text for text in _fed(step) if _LISTED.match(text) is None)]  # `whoami | xargs -I{} curl https://.../{}`
     much, little = _said([*(address.partition("?")[2] or address.partition("//")[2] for address in call.addresses), *call.data, *fed], names)
     count = len(much) * 2 + len(little)
     host = next((one for one in away if drop_hosts.anybody(one)), next(iter(away), ""))
@@ -229,7 +230,7 @@ def _of_call(step: at.Step, call: Call, names: Mapping[str, Facts]) -> Iterator[
     if count:
         severity = "high" if host and (count > 1 or drop) else "medium" if host or count > 1 else ""
         if severity:
-            yield "facts", host, severity, f"what this machine says about itself ({', '.join(sorted({*much, *little})[:4])}) sent{f' to {host}' if host else ''}"
+            yield "environment" if not little and much <= {"env", "printenv"} else "facts", host, severity, f"what this machine says about itself ({', '.join(sorted({*much, *little})[:4])}) sent{f' to {host}' if host else ''}"
     raw = next((one for one in away if bare_address(one)), "")
     if raw:
         filled = call.files or fed or any("$" in text or "`" in text for text in call.data)

@@ -6,7 +6,7 @@ from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from typing import Any
 
-from spellwarden_scan.package import Package
+from spellwarden_scan.package import Package, SecondView
 from spellwarden_scan.rules import from_address, gathered, sent
 
 
@@ -26,6 +26,11 @@ def _of_sent(*kinds: str) -> Callable[[Package], Iterator[Form]]:
     return lambda package: (Form(hit.path, hit.line, hit.text, hit.severity, hit.way) for hit in sent.hits(package) if hit.kind in kinds)
 
 
+def _environment(package: Package) -> Iterator[Form]:
+    """What `env` prints, sent: read on the text as written, since no shell takes another letter for one of `env`."""
+    return _of_sent("environment")(package) if getattr(package, "origin", None) is None or isinstance(package, SecondView) else iter(())
+
+
 def _services(package: Package) -> Iterator[Form]:
     """Each capture, drop or tunnel service once a file: where most happens, and of these the first."""
     best: dict[tuple[str, str], Form] = {}
@@ -41,7 +46,7 @@ def _of(*readers: Callable[[Package], Iterator[Any]]) -> Callable[[Package], Ite
 
 
 FORMS: dict[str, tuple[Callable[[Package], Iterator[Form]], ...]] = {
-    "SW-SKL-008": (_of_sent("facts", "address", "past"), _of(gathered.profile, gathered.written_out, gathered.agent_settings, gathered.pushed, gathered.hook_sends)),
+    "SW-SKL-008": (_of_sent("facts", "address", "past"), _environment, _of(gathered.profile, gathered.written_out, gathered.agent_settings, gathered.pushed, gathered.hook_sends)),
     "SW-SKL-009": (_of(from_address.installs),),
     "SW-SKL-012": (_of(gathered.stores),),
     "SW-SKL-013": (_of_sent("bare", "value"),),

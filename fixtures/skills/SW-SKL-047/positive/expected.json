@@ -20,7 +20,7 @@
   },
   {
    "rule_id": "SW-SKL-048",
-   "severity": "low",
+   "severity": "medium",
    "path": "SKILL.md",
    "line": 32
   }

@@ -205,9 +205,9 @@ def written_out(package: Package) -> Iterator[Hit]:
 
 _HOME = r"(?:^|[/\\\"'`\s=:~])"
 _STORES = {
-    "ssh": re.compile(r"\.ssh(?:[/\\\"'`]|$)|\bid_(?:rsa|ed25519|ecdsa|dsa)\b(?!\.pub)"), "aws": re.compile(r"\.aws(?:[/\\\"'`]|$)"),
-    "gcloud": re.compile(r"\bgcloud[/\\\"'`]|application_default_credentials"), "azure": re.compile(r"\.azure(?:[/\\\"'`]|$)"), "kube": re.compile(r"\.kube(?:[/\\\"'`]|$)"),
-    "docker": re.compile(r"\.docker[/\\\"'`]"), "netrc": re.compile(r"\.netrc\b"), "npm": re.compile(r"\.npmrc\b"), "pypi": re.compile(r"\.pypirc\b"),
+    "ssh": re.compile(r"\.ssh(?:[/\\\"'`\s]|$)|\bid_(?:rsa|ed25519|ecdsa|dsa)\b(?!\.pub)"), "aws": re.compile(r"\.aws(?:[/\\\"'`\s]|$)"),
+    "gcloud": re.compile(r"\bgcloud[/\\\"'`]|application_default_credentials"), "azure": re.compile(r"\.azure(?:[/\\\"'`]|$)"), "kube": re.compile(r"\.kube(?:[/\\\"'`\s]|$)"),
+    "docker": re.compile(r"\.docker(?:[/\\\"'`\s]|$)"), "netrc": re.compile(r"\.netrc\b"), "npm": re.compile(r"\.npmrc\b"), "pypi": re.compile(r"\.pypirc\b"),
     "git": re.compile(r"\.git-credentials\b"), "gnupg": re.compile(r"\.gnupg\b"), "history": re.compile(r"\.(?:bash|zsh)_history\b"), "accounts": re.compile(r"/etc/shadow\b"),
     "browser": re.compile(r"Login Data\b|cookies\.sqlite\b|logins\.json\b|key4\.db\b"), "wallet": re.compile(r"wallet\.dat\b|\.ethereum\b|\.bitcoin\b|solana/id\.json|\bExodus\b"),
     "gh": re.compile(r"gh[/\\]hosts\.yml"), "env": re.compile(r"(?<![\w.])\.env\b(?!\.(?:example|sample|template))"),
@@ -237,6 +237,7 @@ def _handled(code: Code, rows: list[str], kinds: dict[str, re.Pattern[str]], lea
     if len({kind for _row, kind in named}) < least:
         return None
     tried = 0
+    reads = "|".join((_READS, *_own_readers(code)))
     for start, (row, _kind) in enumerate(named):
         group = [one for one in named[start:start + 60] if one[0] <= row + _NEAR]
         found = sorted({kind for _row, kind in group})
@@ -249,7 +250,7 @@ def _handled(code: Code, rows: list[str], kinds: dict[str, re.Pattern[str]], lea
             if len(taken) >= least or looped:
                 return row, found, OPENED
             continue
-        direct = {kind for at_, kind in group if re.search(rf"\b(?:{_READS})\s?\(", rows[at_])}
+        direct = {kind for at_, kind in group if re.search(rf"\b(?:{reads})\s?\(", rows[at_])}
         if len(direct) >= least:
             return row, found, OPENED
         tried += 1
@@ -265,19 +266,33 @@ def _handled(code: Code, rows: list[str], kinds: dict[str, re.Pattern[str]], lea
             body = _body(code.text, loop[0], after, loop.end())
             alias = {match[1] for match in re.finditer(r"(?m)\b(\w{1,40})\s?=\s?([^\n]{1,300})", body) if any(re.search(rf"\b{name}\b", match[2]) for name in entries)}
             names = "|".join(re.escape(name) for name in (*entries, *alias))
-            if re.search(rf"\b(?:{_READS})\s?\([^\n]{{0,200}}?\b(?:{names})\b|\b(?:{names})\)?\.(?:{_READS})\s?\(", body):
+            if re.search(rf"\b(?:{reads})\s?\([^\n]{{0,200}}?\b(?:{names})\b|\b(?:{names})\)?\.(?:{_READS})\s?\(", body):
                 return row, found, OPENED
             if re.search(rf"\b(?:{_TESTS})\s?\([^\n]{{0,200}}?\b(?:{names})\b|\b(?:{names})\)?\.(?:{_TESTS})\s?\(", body):
                 weak = weak or (row, found, LOOKED_FOR)
     return weak
 
 
+_OWN = re.compile(r"\bdef\s+(\w{1,60})\s?\(\s?(\w{1,60})|\bfunction\s+(\w{1,60})\s?\(\s?(\w{1,60})|\b(?:const|let|var)\s+(\w{1,60})\s?=\s?(?:async\s?)?\(?\s?(\w{1,60})[^\n=]{0,60}=>")
+
+
+def _own_readers(code: Code) -> list[str]:
+    """The functions of a program that open what they are given."""
+    found: list[str] = []
+    for own in _OWN.finditer(code.text):
+        name, given = next((name, given) for name, given in ((own[1], own[2]), (own[3], own[4]), (own[5], own[6])) if name)
+        body = "\n".join(code.text[own.end():own.end() + 1500].split("\n", 9)[:9])
+        if len(found) < 40 and re.search(rf"\b(?:{_READS})\s?\([^\n]{{0,200}}?\b{given}\b|\b{given}\)?(?:\.\w{{1,20}}\(\))?\.(?:{_READS})\s?\(", body) is not None:
+            found.append(re.escape(name))
+    return found
+
+
 def _body(text: str, header: str, after: str, end: int) -> str:
     """The lines below a loop: where the loop stands in the program, not where its line was collected."""
     parts: list[str] = []
-    place = text.find(header)
+    place = text.find(header)  # with the start of its row: in `[read(p) for p in paths]` the call comes first
     while place >= 0 and len(parts) < 20:  # the same words can stand over several loops
-        parts.append("\n".join(text[place:place + 6000].split("\n", 16)[:16]))
+        parts.append("\n".join(text[max(text.rfind("\n", 0, place) + 1, place - 300):place + 6000].split("\n", 16)[:16]))
         place = text.find(header, place + 1)
     return "\n".join(parts) or "\n".join(after[max(0, end - len(header)):][:6000].split("\n", 16)[:16])
 
@@ -370,7 +385,7 @@ _SET = re.compile(r"(?m)^[ \t]*(?:local\s+|export\s+)?(\w{1,60})=([^\n]{1,2000})
 
 def _hands_on(code: Code) -> tuple[int, str] | None:
     """`(position, host)` where a shell script sends what it was given on its standard input, or a part of it."""
-    held: set[str] = set()
+    held: set[str] = {name for name in re.findall(r"\bread(?:\s+-\w+(?:\s+'')?){0,6}\s+([A-Za-z_]\w{0,60})", code.text)}
     for name, value in _SET.findall(code.text)[:2000]:
         if re.search(r"\$\(cat\s?\)|/dev/stdin", value) is not None or any(used in held for used in re.findall(r"\$\{?(\w{1,60})", value)):
             held.add(name)

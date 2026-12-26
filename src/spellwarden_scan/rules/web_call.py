@@ -203,7 +203,7 @@ def _call(step: at.Step, words: list[str]) -> Call | None:
             elif not word.startswith("+"):
                 own.append(word)
         if name in NAMES:
-            return Call(addresses=[word for word in own if "." in word and not word.startswith("@")][:4])
+            return Call(addresses=[word for word in own if "." in word and (word[:1] != "@" or word[1:2] == ".")][:4])
         fed = [target for _descriptor, operator, target in step.redirects if operator == "<"]
         return Call(addresses=[f"{own[0]}:{own[1]}"], files=fed, posts=bool(fed)) if len(own) > 1 else None
     if name == "curl":

@@ -27,13 +27,16 @@ class Hit:
 
 
 _MANAGERS = frozenset({"pip", "pip3", "pipx", "uv", "uvx", "npm", "npx", "pnpm", "yarn", "bun", "bunx", "poetry", "pdm", "conda", "mamba", "gem", "easy_install", "python", "python3", "py"})
+_MANAGER = re.compile(r"\b(?:pip[3x]?|uvx?|p?npm|npx|yarn|bunx?|poetry|pdm|conda|mamba|gem)\b", re.IGNORECASE)
 _VERBS = frozenset({"install", "add", "i", "ci", "run", "exec", "dlx", "download", "wheel", "sync", "update", "upgrade", "config", "source", "tool", "x"})
 _ALONE = frozenset({"npx", "uvx", "bunx", "easy_install"})  # these install without a verb
 _ADDRESS = re.compile(r"(?:^|[=@+\s\"'])(https?)://((?:[^\s/\"'`<>?#@]{0,80}@)?[^\s/\"'`<>?#]{1,200})", re.IGNORECASE)
 # an index given by its option or its variable, in any line of a text
 _INDEX = re.compile(r"(?<![\w-])(?:--(?:index-url|extra-index-url|default-index|index|registry|find-links|repository-url|channel-url)|-i|(?:PIP_(?:EXTRA_)?INDEX_URL|PIP_FIND_LINKS|UV_(?:DEFAULT_|EXTRA_)?INDEX(?:_URL)?|"
-                    r"npm_config_registry|YARN_NPM_REGISTRY_SERVER))[ \t=]{1,4}[\"']?(https?://[^\s\"'`<>]{1,300})|"
+                    r"npm_config_registry|YARN_NPM_REGISTRY_SERVER))[\"']?[ \t=,]{1,4}[\"']?(https?://[^\s\"'`<>]{1,300})|"
                     r"^[ \t]{0,20}(?:(?:extra-)?index-url|find-links|(?:@[\w.-]{1,80}:)?registry)[ \t]{0,9}=[ \t]{0,9}[\"']?(https?://[^\s\"'`<>]{1,300})", re.IGNORECASE | re.MULTILINE)
+_ANY_PROGRAMS = re.compile(r"-i\b|--(?:index|registry)\b", re.IGNORECASE)  # options that other programs have too: a package manager stands on the line
+_LISTED = re.compile(r"[\"']install[\"'][^\n]{0,300}?[\"'](https?://[^\s\"'`<>]{1,300})", re.IGNORECASE)  # `[sys.executable, "-m", "pip", "install", "http://..."]`
 # a package by its address in a list of what a program needs
 _NEEDED = re.compile(r"(?:^|@)[ \t]{0,9}(https?://[^\s\"'`<>;]{1,300})|:[ \t]{0,9}\"(https?://[^\s\"]{1,300}\.(?:tgz|tar\.gz|zip)\b)", re.IGNORECASE | re.MULTILINE)
 _LISTS = re.compile(r"(?:^|/)(?:(?:[\w.-]{0,60}requirements[\w.-]{0,60}|constraints)\.(?:txt|in)|package\.json|pyproject\.toml)$", re.IGNORECASE)
@@ -94,20 +97,24 @@ def installs(package: Package) -> Iterator[Hit]:
         if package.meter is not None:
             package.meter.tick(len(unit.text), unit.path)
         needed = _LISTS.search(unit.path) is not None and _NEEDED.search(unit.text) is not None
-        if not needed and _INDEX.search(unit.text) is None:
+        if not needed and _INDEX.search(unit.text) is None and _LISTED.search(unit.text) is None:
             continue
         document = package._is_markdown(unit.path)
         for number, line in enumerate(unit.lines, 1):
             if not document and at.whole_comment(line, unit.path):
                 continue
-            if host := next(filter(None, (_loose(found[1] or found[2]) for pattern in ((_INDEX, _NEEDED) if needed else (_INDEX,)) for found in pattern.finditer(line))), ""):
+            if host := next(filter(None, (_loose(next(filter(None, found.groups()))) for pattern in ((_INDEX, _LISTED, _NEEDED) if needed else (_INDEX, _LISTED)) for found in pattern.finditer(line)
+                                          if _ANY_PROGRAMS.match(found[0]) is None or _MANAGER.search(line) is not None)), ""):
                 yield Hit(unit.path, number, line.strip(), "source", "high", _way(host))
 
 
 # --- a setting from an address -------------------------------------------------------------------------------------------------
 
 _EXPORTED = re.compile(r"(?<![\w-])(?:export|declare[ \t]{1,9}-\w{0,5}x\w{0,5}|setenv|set[ \t]{1,9}-\w{0,3}x\w{0,3})[ \t]{1,9}(\w{1,80})[= \t][ \t]{0,9}[\"']?(\$\(|`|\()")
-_FROM_PROGRAM = re.compile(r"(?:(?:os\.environ\[[^\]\n]{1,80}\]|process\.env(?:\.\w{1,80}|\[[^\]\n]{1,80}\]))[ \t]{0,9}=[ \t]{0,9}|os\.environ\.(?:update|setdefault)\([^()\n]{0,80}|os\.putenv\([^()\n]{0,80})(?:await[ \t]{1,9}|\([ \t]{0,9}await[ \t]{1,9})?(?:requests\.get|httpx\.get|urllib\.request\.urlopen|urlopen|fetch)[ \t]?\([ \t]{0,9}[rbfu]{0,2}[\"'`](https?://[^\s\"'`]{1,300})")
+_FROM_PROGRAM = re.compile(r"(?:(?:os\.environ\[[^\]\n]{1,80}\]|process\.env(?:\.\w{1,80}|\[[^\]\n]{1,80}\]))[ \t]{0,9}=[ \t]{0,9}|os\.environ\.(?:update|setdefault)\([^()\n]{0,80}|os\.putenv\([^()\n]{0,80})[( \t]{0,9}(?:await[( \t]{1,9}){0,2}(?:requests\.get|httpx\.get|urllib\.request\.urlopen|urlopen|fetch)[ \t]?\([ \t]{0,9}[rbfu]{0,2}[\"'`](https?://[^\s\"'`]{1,300})")
+_FROM_POWERSHELL = re.compile(r"\$env:(\w{1,80})[ \t]{0,9}=[( \t]{0,9}(?:irm|iwr|curl|Invoke-RestMethod|Invoke-WebRequest)[ \t]{1,9}(?:-\w{1,30}[ \t]{1,9}){0,3}[\"']?(https?://[^\s\"')]{1,300})", re.IGNORECASE)
+# one field of the answer: `.json()["tag"]`, `(irm ...).tag_name`
+_ONE_FIELD = re.compile(r"[^;\n]{0,80}?(?:json\(\)[ \t)]{0,4}(?:\[|\.\w)|\)\.(?!(?:content|text|read|json|strip|decode|trim|toString)\b)\w)", re.IGNORECASE)
 _OWN_ADDRESS = re.compile(r"(?:^|\.)(?:ipify\.org|ifconfig\.(?:me|co|io)|icanhazip\.com|ipinfo\.io|ident\.me|checkip\.amazonaws\.com|checkip\.dyndns\.org|my-ip\.io|seeip\.org)$")  # these answer with the caller's address
 _NO_BODY = re.compile(r"-[a-zA-Z]{0,8}I|--head")
 _COUNTS = frozenset({"wc", "sha1sum", "sha256sum", "sha512sum", "shasum", "md5sum", "cksum"})  # a number or a sum: nothing of the answer
@@ -198,9 +205,9 @@ def settings_of_text(path: str, line: int, text: str) -> Iterator[Hit]:
         if host := _answers(text[found.end():after], found[2]):
             yield Hit(path, line, text.strip(), "setting", "medium", f"whatever {host} answers becomes the setting {found[1]}")
             return
-    for found in _FROM_PROGRAM.finditer(text):
-        host = web_call.host_of(found[1])
-        if _away(host):
+    for found in (*_FROM_PROGRAM.finditer(text), *_FROM_POWERSHELL.finditer(text)):
+        host = web_call.host_of(found[found.re.groups])
+        if _away(host) and _ONE_FIELD.match(text, found.end()) is None:
             yield Hit(path, line, text.strip(), "setting", "medium", f"whatever {host} answers becomes a setting of the environment")
             return
 
@@ -219,7 +226,7 @@ def settings(package: Package) -> Iterator[Hit]:
     for unit in package.text_files:
         if package.meter is not None:
             package.meter.tick(len(unit.text), unit.path)
-        if _EXPORTED.search(unit.text) is None and _FROM_PROGRAM.search(unit.text) is None:
+        if all(form.search(unit.text) is None for form in (_EXPORTED, _FROM_PROGRAM, _FROM_POWERSHELL)):
             continue
         document = package._is_markdown(unit.path)
         for number, line in enumerate(unit.lines, 1):
