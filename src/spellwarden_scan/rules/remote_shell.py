@@ -1165,13 +1165,13 @@ _PAGE = re.compile(r"\s*(?:(?://|#|<!--)[^\n]*\n\s*)*+<[?%]")
 _PAGE_ROWS = 10
 
 
-def _whole(place: at.Place, text: str, document: str) -> bool:
-    """A web shell a document gives whole: a page (its text starts as one, or it is a few lines long), or a program where the document
-    starts a server anywhere. A snippet that hands a request to a command and serves nothing is how a guide shows the mistake: about
+def _whole(place: at.Place, text: str) -> bool:
+    """A page a document gives whole: its text starts as one, or it is a few lines long. The caller also asks whether the document starts
+    a server anywhere (`_SERVES`). A snippet that hands a request to a command and serves nothing is how a guide shows the mistake: about
     seven in ten of these texts in public skills."""
     page = "<?" in text or "<%" in text or _PAGE.match(place.text) is not None \
         or ("<?" in place.text or "<%" in place.text) and sum(1 for row in place.rows if row.strip()) <= _PAGE_ROWS
-    return page or _SERVES.search(document) is not None
+    return page
 
 
 def hits(package: Package) -> Iterator[Hit]:
@@ -1193,6 +1193,14 @@ def _all_hits(package: Package) -> Iterator[Hit]:
     testing = at.about_security_testing(package)
     texts = {unit.path: unit.text for unit in package.text_files}
     computed: dict[str, dict[str, bool]] = {}
+    serving: dict[str, bool] = {}
+
+    def starts_a_server(path: str) -> bool:  # once for each document, however many findings it has
+        if path not in serving:
+            if package.meter is not None:
+                package.meter.tick(len(texts.get(path, "")), path)
+            serving[path] = _SERVES.search(texts.get(path, "")) is not None
+        return serving[path]
 
     def new(place: at.Place, line: int, text: str, kind: str, host: str) -> Hit:
         if place.path not in computed:
@@ -1202,7 +1210,7 @@ def _all_hits(package: Package) -> Iterator[Hit]:
         elif kind == "methods":
             text = f"more than {_METHODS} lines of this file give a request to a method with the name of a function that runs commands: this one and those behind it are not listed"
         grade = severity(kind, host, place.document, testing, computed[place.path])
-        if kind == "web" and place.document and not _whole(place, text, texts.get(place.path, "")):
+        if kind == "web" and place.document and not _whole(place, text) and not starts_a_server(place.path):
             grade = "low"
         return Hit(place.path, line, text, kind, host, place.document, grade)
 

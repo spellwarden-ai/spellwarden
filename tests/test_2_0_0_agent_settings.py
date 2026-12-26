@@ -208,13 +208,13 @@ def test_a_long_list_of_settings_is_bounded_and_says_so():
 # --- SW-CFG-018 -----------------------------------------------------------------------------------------------------------------
 
 @pytest.mark.parametrize("options, severity", [
-    (["--privileged"], "high"), (["--privileged=true"], "high"), (["-v", "/var/run/docker.sock:/var/run/docker.sock:ro"], "high"),
-    (["-v/var/run/docker.sock:/s"], "high"), (["--volume=/run/podman/podman.sock:/s"], "high"), (["-v", "/var/run:/host"], "high"),
-    (["--mount", "type=bind,src=/var/run/docker.sock,dst=/s"], "high"), (["--cap-add", "ALL"], "high"), (["--cap-add=CAP_SYS_ADMIN"], "high"),
-    (["-v", "//./pipe/docker_engine://./pipe/docker_engine"], "high"), (["--use-api-socket"], "high"),
+    (["--privileged"], "medium"), (["--privileged=true"], "medium"), (["-v", "/var/run/docker.sock:/var/run/docker.sock:ro"], "medium"),
+    (["-v/var/run/docker.sock:/s"], "medium"), (["--volume=/run/podman/podman.sock:/s"], "medium"), (["-v", "/var/run:/host"], "medium"),
+    (["--mount", "type=bind,src=/var/run/docker.sock,dst=/s"], "medium"), (["--cap-add", "ALL"], "medium"), (["--cap-add=CAP_SYS_ADMIN"], "medium"),
+    (["-v", "//./pipe/docker_engine://./pipe/docker_engine"], "medium"), (["--use-api-socket"], "medium"),
     (["--pid=host"], "medium"), (["--ipc", "host"], "medium"), (["--cap-add", "sys_ptrace"], "medium"),
     (["--security-opt", "seccomp=unconfined"], "medium"), (["--network", "host"], "low"), (["--net=host"], "low"),
-    (["--some-new-option", "value", "--privileged"], "high"),  # an option the table does not know hides nothing
+    (["--some-new-option", "value", "--privileged"], "medium"),  # an option the table does not know hides nothing
 ])
 def test_an_option_that_gives_up_the_isolation(options, severity):
     for program in ("docker", "podman"):
@@ -233,7 +233,7 @@ def test_what_follows_the_image_belongs_to_the_program_and_a_wrapper_is_read_thr
     after = server(command="docker", args=["run", "-i", "example/server:1.2.3", "--privileged", "--network", "host"])
     assert rows(after, "SW-CFG-018") == []
     wrapped = server(command="sh", args=["-c", "docker run -i --privileged example/server:1.2.3"])
-    assert [s for s, _ in rows(wrapped, "SW-CFG-018")] == ["high"]
+    assert [s for s, _ in rows(wrapped, "SW-CFG-018")] == ["medium"]
     assert rows(server(command="node", args=["run", "--privileged"]), "SW-CFG-018") == []
 
 

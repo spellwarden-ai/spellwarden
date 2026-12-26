@@ -284,8 +284,10 @@ def _step(step: at.Step, written: dict[tuple[str, str], str]) -> Iterator[tuple[
         return
     if name == "batch" and step.stage and step.pipe()[step.stage - 1].name.startswith("-"):
         return  # `--mode ec2|batch`: no command has such a name
-    if name == "at" and words == ["now"]:
-        return  # it runs at once and never again
+    if name == "at" and words == ["now"]:  # it runs once, at once: low, unless the job it is given shows more
+        if step.stage or step.fed is not None or step.redirects:
+            yield "once", _fed(step) or ""
+        return
     if name in ("at", "batch") and (name == "batch" and (not words or words[0] in ("-f", "-m", "-M", "-q")) or name == "at" and any(_AT_TIME.match(word) for word in words) and all(_AT_TIME.match(word) or word in ("minutes", "minute", "hour", "hours", "days", "day", "week", "weeks", "min", "am", "pm", "next", "today") for word in words if "/" not in word)):
         if step.stage or step.fed is not None or "-f" in words or any(operator == "<" and (name == "at" or not step.place.document or re.search(r"[/.$]", target)) for _d, operator, target in step.redirects):  # `batch <dir>` of another tool
             yield "at", _fed(step) or line
@@ -738,7 +740,7 @@ def severity(kind: str, what: str, line: str, document: bool, package: Package) 
     somebody log in. That the skill's own text does not mention it is no reason: in public skills most such services are announced
     by the script itself, and few of these findings were attacks."""
     # of a start-up file the line that runs; elsewhere the line that installs it too, without the paths that the entry in it is judged by
-    level = _severity(kind, (what,) if kind == "startup" else (what, _without_entry(line, what)))
+    level = _severity(kind, (what,) if kind in ("startup", "once") else (what, _without_entry(line, what)))
     if document and at.about_security_testing(package):  # its material shows such lines; one step down, never away
         return {"high": "medium"}.get(level, "low")
     return level
@@ -977,7 +979,7 @@ def _severity(kind: str, texts: tuple[str, ...]) -> str:
         return "medium"
     if _hidden(*texts, unit=kind == "systemd") or kind == "startup" and re.match(r"(?:curl|wget)\b|-", whole) and _NET.search(whole):
         return "high"
-    return "medium"
+    return "low" if kind == "once" else "medium"
 
 
 # What names this act on a line too long to be read as a command (`attack_text.on_long_lines`).

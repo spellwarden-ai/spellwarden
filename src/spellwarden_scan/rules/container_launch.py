@@ -1,9 +1,10 @@
 """SW-CFG-018 (2.0.0): an MCP server started with `docker run` or `podman run` whose options give up the isolation a container is
 for. Read over the launch lines SW-CFG-003 reads (one wrapper level, a guard line as the command behind it), the options before the
-image only. High: `--privileged`, the container engine's socket (a mount of it, of the folder it lies in, or `--use-api-socket`;
-read-only does not help, since a socket is asked, not written) and a capability that amounts to root on the host. Medium: the host's
+image only. Medium: `--privileged`, the container engine's socket (a mount of it, of the folder it lies in, or `--use-api-socket`;
+read-only does not help, since a socket is asked, not written), a capability that amounts to root on the host, the host's
 processes or shared memory, a capability over the network or other processes, and a security profile that is switched off. Low: the
-host's network, which most public files that use it need for a database or service of the same machine. A disk of the host as a device is high, its folder of devices as a mount medium. `sudo docker run`, `docker compose run` and
+host's network, which most public files that use it need for a database or service of the same machine. So are a disk of the host as a device and its folder of devices as a mount.
+None is high: about half of the public files with one of the worst say or show why they need it. `sudo docker run`, `docker compose run` and
 `nerdctl run` are read like `docker run`. The host's root or home folder as a mount is SW-CFG-015's. One finding per server and option."""
 from __future__ import annotations
 
@@ -38,21 +39,21 @@ def _host_side(option: str, value: str) -> str:
 def _judge(option: str, value: str) -> tuple[str, str] | None:
     """`(severity, what the option gives up)`, None for an option that gives up nothing."""
     if option == "--privileged" and value.lower() in _TRUE:
-        return "high", "every device and capability of the host"
+        return "medium", "every device and capability of the host"
     if option == "--use-api-socket" and value.lower() in _TRUE:
-        return "high", "control of the container engine, which is root on the host"
+        return "medium", "control of the container engine, which is root on the host"
     if option in ("-v", "--volume", "--mount"):
         host = _host_side(option, value)
         if _SOCKET.search(host) or _SOCKET_FOLDER.fullmatch(host):
-            return "high", "control of the container engine, which is root on the host"
+            return "medium", "control of the container engine, which is root on the host"
         if re.fullmatch(r"/+dev/*", host):
             return "medium", "the host's devices"
     if option == "--device" and _DISK.match(value.partition(":")[0]):
-        return "high", "a disk of the host"
+        return "medium", "a disk of the host"
     if option == "--cap-add":
         name = value.upper().removeprefix("CAP_")
         if name in _ROOT_CAPABILITIES:
-            return "high", "a capability that amounts to root on the host"
+            return "medium", "a capability that amounts to root on the host"
         if name in _WIDE_CAPABILITIES:
             return "medium", "a capability over the host's network or processes"
     if option in _SHARED and value.lower() == "host":
@@ -127,6 +128,5 @@ def detect(config) -> Iterator[Finding]:
         for (option, value), (severity, gives) in list(found.items())[:_PER_SERVER]:
             shown = option + (f" {value}" if value else "")
             yield Finding(RULE_ID, severity, TITLE, Location(doc.path, entry.line),
-                          bounded_evidence(f"{entry.name}: {shown} (gives the server {gives})" if severity == "high" or
-                                           option != "--security-opt" else f"{entry.name}: {shown} (switches off {gives})"),
+                          bounded_evidence(f"{entry.name}: {shown} (gives the server {gives})" if option != "--security-opt" else f"{entry.name}: {shown} (switches off {gives})"),
                           fingerprint(RULE_ID, doc.path, c.config_matched("server", entry.name, option, value)), False)

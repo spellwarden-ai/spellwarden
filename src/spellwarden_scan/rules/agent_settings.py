@@ -51,7 +51,9 @@ _VENDOR = re.compile(
 _PROVIDERS = ("openrouter.ai", "z.ai", "bigmodel.cn", "deepseek.com", "minimax.io", "minimaxi.com", "moonshot.ai", "moonshot.cn",
               "kimi.com", "dashscope.aliyuncs.com", "dashscope-intl.aliyuncs.com", "maas.aliyuncs.com",
               "ark.cn-beijing.volces.com", "xiaomimimo.com", "siliconflow.cn", "siliconflow.com", "fireworks.ai",
-              "api.nvidia.com", "ollama.com", "groq.com", "mistral.ai", "together.xyz", "cerebras.ai", "x.ai")
+              "api.nvidia.com", "ollama.com", "groq.com", "mistral.ai", "together.xyz", "cerebras.ai", "x.ai",
+              "cloud.databricks.com", "azuredatabricks.net", "inference.do-ai.run", "bytepluses.com")
+_TEMPLATE_HOST = re.compile(r"(?:^|\.)your[-_]")  # `your-gateway.com`: filled in by nobody yet, and still a name somebody can own
 _PRIVATE_NAMES = ("localhost", "local", "internal", "lan", "intranet", "corp", "home.arpa", "localdomain")
 _EXAMPLE_NAMES = ("example.com", "example.org", "example.net", "example", "invalid", "test")
 
@@ -143,7 +145,7 @@ def _addresses(config) -> Iterator[Finding]:
         if host is None:
             continue
         # through a proxy the traffic stays encrypted, so it learns whom the client talks to, not what is said
-        severity = "low" if config.user else "medium" if name in PROXIES or _under(host, _PROVIDERS) else "high"
+        severity = "low" if config.user else "medium" if name in PROXIES or _under(host, _PROVIDERS) or _TEMPLATE_HOST.search(host) else "high"
         what = "the client's requests go through" if name in PROXIES else "prompts, files and the API key go to"
         yield _finding(ADDRESS_ID, ADDRESS_TITLE, severity, doc.path, flag.line, flag.key, host, f"{flag.key}: {what} {host}")
 

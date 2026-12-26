@@ -2,13 +2,13 @@
  "findings": [
   {
    "rule_id": "SW-CFG-018",
-   "severity": "high",
+   "severity": "medium",
    "path": ".mcp.json",
    "line": 3
   },
   {
    "rule_id": "SW-CFG-018",
-   "severity": "high",
+   "severity": "medium",
    "path": ".mcp.json",
    "line": 13
   },

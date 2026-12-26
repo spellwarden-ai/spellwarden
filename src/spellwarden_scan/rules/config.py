@@ -69,7 +69,7 @@ FIXES = {
 _SEVERITY = {"SW-CFG-001": "high", "SW-CFG-002": "critical", "SW-CFG-003": "medium", "SW-CFG-004": "medium",
              "SW-CFG-005": "high", "SW-CFG-006": "critical", "SW-CFG-007": "critical", "SW-CFG-008": "high",
              "SW-CFG-009": "medium", "SW-CFG-010": "high", "SW-CFG-012": "high", "SW-CFG-013": "high",
-             "SW-CFG-015": growth_cfg_015.SEVERITY, "SW-CFG-016": "high", "SW-CFG-017": "high", "SW-CFG-018": "high"}
+             "SW-CFG-015": growth_cfg_015.SEVERITY, "SW-CFG-016": "high", "SW-CFG-017": "high", "SW-CFG-018": "medium"}
 _MALICIOUS = frozenset({"SW-CFG-006", "SW-CFG-007"})
 
 
@@ -1124,5 +1124,5 @@ RULES: tuple[Rule, ...] = (
     make_rule("SW-CFG-015", TITLES["SW-CFG-015"], growth_cfg_015.SEVERITY, "config", owasp=growth_cfg_015.OWASP, nist=growth_cfg_015.NIST, atlas=growth_cfg_015.ATLAS, detect=_cfg_015, fix=FIXES["SW-CFG-015"]),
     make_rule("SW-CFG-016", TITLES["SW-CFG-016"], "high", "config", owasp=("ASI10",), nist=("SC-7",), atlas=("AML.T0081",), detect=agent_settings.detect_addresses, fix=FIXES["SW-CFG-016"]),
     make_rule("SW-CFG-017", TITLES["SW-CFG-017"], "high", "config", owasp=("ASI10",), nist=("AC-6", "SC-7"), atlas=("AML.T0081",), detect=agent_settings.detect_safeguards, fix=FIXES["SW-CFG-017"]),
-    make_rule("SW-CFG-018", TITLES["SW-CFG-018"], "high", "config", owasp=("MCP02", "ASI03"), nist=("AC-6",), atlas=("AML.T0053",), detect=container_launch.detect, fix=FIXES["SW-CFG-018"]),
+    make_rule("SW-CFG-018", TITLES["SW-CFG-018"], "medium", "config", owasp=("MCP02", "ASI03"), nist=("AC-6",), atlas=("AML.T0053",), detect=container_launch.detect, fix=FIXES["SW-CFG-018"]),
 )

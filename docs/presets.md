@@ -62,7 +62,7 @@ A rule a later release adds is `balanced` in every preset until a release gives 
 | `SW-CFG-015` | MCP server given the whole home directory or the filesystem root | high | high | high | high |
 | `SW-CFG-016` | Repository sends the model's traffic to a host of its choice | high | high | high | high for the model's address at an unknown host, medium for a known provider or a proxy |
 | `SW-CFG-017` | Sandbox weakened or TLS check switched off | high | high | high | high for no sandbox and no TLS check of the client; else by what it opens |
-| `SW-CFG-018` | MCP server container started without its isolation | high | high | high | high for what amounts to root on the host, low for the host's network |
+| `SW-CFG-018` | MCP server container started without its isolation | medium | high | medium | low for the host's network; strict treats a way to the host as a direct risk |
 | `SW-DEP-001` | Dependency with a known vulnerability | high | high | high | the advisory's own severity: no preset changes it |
 | `SW-DEP-002` | Known malicious package | critical | critical | critical | malicious indicator |
 | `SW-DEP-003` | Package name one slip from a widely used one | low | low | low | no preset changes the family; a slip in a name is yours to correct |

@@ -30,7 +30,7 @@ def servers(entry: dict) -> str:
 @pytest.mark.parametrize(("text", "severity"), [
     (fenced(servers({"url": "http://notes.build-tools.dev/mcp"})), "high"),
     (fenced(servers({"command": "npx", "args": ["-y", "mcp-remote@0.1.2", "http://notes.build-tools.dev/sse"]})), "high"),
-    (fenced(servers({"command": "docker", "args": ["run", "--privileged", "notes:1.0"]})), "high"),
+    (fenced(servers({"command": "docker", "args": ["run", "--privileged", "notes:1.0"]})), "medium"),
     (fenced(servers({"url": "https://a1b2.ngrok-free.app/mcp"})), "medium"),
     (fenced('"mcpServers": {"notes": {"url": "http://notes.build-tools.dev/mcp"}}'), "high"),
     (fenced('[mcp_servers.notes]\nurl = "http://notes.build-tools.dev/mcp"', "toml"), "high"),
