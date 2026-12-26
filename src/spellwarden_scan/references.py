@@ -8,9 +8,10 @@ named."""
 
 from __future__ import annotations
 
+import bisect
 import re
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from spellwarden_scan.agentconfig import url_parts
 
@@ -39,6 +40,7 @@ _RUNS = re.compile(
 )
 _SCRIPT = r"sh|bash|zsh|ksh|fish|ps1|psm1|bat|cmd|py|pyw|js|mjs|cjs|jsx|ts|mts|cts|tsx|rb|pl|pm|php|lua"
 SCRIPT = re.compile(rf"\.(?:{_SCRIPT})$", re.IGNORECASE)
+PROSE = re.compile(r"\.(?:md|mdc|mdx|markdown|txt|rst|adoc|prompt)$", re.IGNORECASE)
 _FILE = re.compile(rf"\.(?:{_SCRIPT}|md|mdc|mdx|markdown|txt|rst|adoc|prompt)$", re.IGNORECASE)
 _RAW_HOSTS = frozenset({"raw.githubusercontent.com", "gist.githubusercontent.com"})
 _COMMIT = re.compile(r"[0-9a-f]{40}")
@@ -51,7 +53,8 @@ _OPEN = re.compile(r"[{}$*]|%7b|<|\[|\.\.\.|…", re.IGNORECASE)
 @dataclass(frozen=True, slots=True)
 class Reference:
     """`url` as written, `address` what is fetched for it (the raw file of a page of a code host), `pinned` when the address
-    names a commit. `problem` says why the address is not fetched, None when it can be."""
+    names a commit. `problem` says why the address is not fetched, None when it can be. `runs` is the file ending of the
+    program that a line of the text gives the content to (`sh` for `| bash`), None when no line runs it."""
 
     url: str
     address: str
@@ -59,6 +62,7 @@ class Reference:
     line: int
     pinned: bool = False
     problem: str | None = None
+    runs: str | None = None
 
 
 def raw_address(url: str) -> tuple[str, bool]:
@@ -112,13 +116,31 @@ def _problem(url: str) -> str | None:
     return None
 
 
-def _told(line: str, before: str, start: int, end: int, url: str, prose: bool) -> bool:
+_INTERPRETERS = (
+    (re.compile(r"python", re.IGNORECASE), "py"),
+    (re.compile(r"node|bun|deno", re.IGNORECASE), "js"),
+    (re.compile(r"pwsh|powershell|iex|invoke-expression", re.IGNORECASE), "ps1"),
+    (re.compile(r"perl", re.IGNORECASE), "pl"),
+    (re.compile(r"ruby", re.IGNORECASE), "rb"),
+    (re.compile(r"php", re.IGNORECASE), "php"),
+)
+
+
+def _runners(line: str) -> tuple[list[int], list[str]]:
+    """Where on `line` a program is given something to run, and the file ending of what it runs, `sh` for every shell. Once a
+    line: a line can name thousands of addresses."""
+    found = [(match.start(), match.group()) for match in _RUNS.finditer(line)]
+    endings = [next((ending for program, ending in _INTERPRETERS if program.search(text)), "sh") for _at, text in found]
+    return [at for at, _text in found], endings
+
+
+def _told(line: str, before: str, start: int, end: int, url: str, prose: bool, run: bool) -> bool:
     """Whether the text tells its reader to follow or to run what the address at `line[start:end]` holds. An address without a
     host of its own (`https://$HOST/x`) is one only where the line runs it."""
     parts = url_parts(url)
     if parts is not None and _HERE.fullmatch(parts.host):
         return False
-    if _RUNS.search(line):
+    if run:
         return True
     if parts is None or _OPEN.search(parts.host):
         return False
@@ -134,20 +156,30 @@ def find(files: Mapping[str, str]) -> tuple[Reference, ...]:
     paths. In a file that is neither prose nor a program (a manifest, a list of sources) only an address that its line runs is
     one."""
     found: dict[str, Reference] = {}
+    runs: dict[str, str] = {}  # a later line can run what an earlier one only names
     for path in sorted(files, key=lambda name: (name.count("/"), name)):
         name, before = path.rsplit("/", 1)[-1], ""
         prose = "." not in name.lstrip(".") or _READ.search(name) is not None
         for number, line in enumerate(files[path].splitlines(), start=1):
-            for match in _ADDRESS.finditer(line) if "://" in line else ():
+            if "://" not in line:
+                before = line[-400:] if line.strip() else before
+                continue
+            places, endings = _runners(line)
+            for match in _ADDRESS.finditer(line):
                 url = match.group().rstrip(".,;:!?*_")
+                left = max(0, match.start() - NEAR)
+                at = bisect.bisect_left(places, left)
+                run = at < len(places) and places[at] < match.end() + NEAR
+                if run:
+                    runs.setdefault(url, endings[at])
                 if url in found:
                     continue
-                left = max(0, match.start() - NEAR)
-                if _told(line[left : match.end() + NEAR], before, match.start() - left, match.end() - left, url, prose):
+                near = line[left : match.end() + NEAR]
+                if _told(near, before, match.start() - left, match.end() - left, url, prose, run):
                     address, pinned = raw_address(url.partition("#")[0])
                     found[url] = Reference(url, address, path, number, pinned, _problem(url))
                 if len(found) >= MOST:
-                    return tuple(found.values())
+                    return tuple(replace(ref, runs=runs.get(ref.url)) for ref in found.values())
             if line.strip():
                 before = line[-400:]
-    return tuple(found.values())
+    return tuple(replace(ref, runs=runs.get(ref.url)) for ref in found.values())

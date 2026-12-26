@@ -27,7 +27,7 @@ from spellwarden_scan import RuleSet, mask_credentials, references, scan_skill_p
 from spellwarden_scan.deadline import Deadline, TimeLimit
 from spellwarden_scan.evidence import fingerprint
 from spellwarden_scan.frontmatter import FrontmatterLimit
-from spellwarden_scan.model import Location
+from spellwarden_scan.model import SEVERITY_RANK, Location
 from spellwarden_scan.package import TextLimit
 from spellwarden_scan.rules.textparse import ParserUnavailable
 
@@ -190,22 +190,30 @@ def _judge(
     """The findings of one fetched file, moved to the line that names it, and why it was not judged to its end. What a reading
     found stays when another part, or the other reading, could not be read.
 
-    The file is read as a text, and a script also as a program: the agent reads what it fetches either way, and a name or a
-    first line that another host chose does not decide which rules see it."""
+    The file is read as a text, and also as a program unless it is named as a text and nothing runs it: the agent reads what
+    it fetches either way, and neither the name nor the first line that another host chose decides which rules see it. A line
+    that both readings report is one finding, at the more severe of the two."""
     ref, content = entry.reference, entry.content or b""
     name = re.sub(r"[^\w.-]", "_", ref.address.partition("?")[0].rsplit("/", 1)[-1])[-100:] or "file"
-    program = references.SCRIPT.search(name) is not None or content.startswith(b"#!")
-    rows: dict[str, ReportFinding] = {}
+    shebang = content.removeprefix(b"\xef\xbb\xbf").lstrip().startswith(b"#!")
+    readings = [(name, True)]
+    if references.SCRIPT.search(name) is not None:
+        readings.append((name, False))
+    if ref.runs is not None and not name.lower().endswith(f".{ref.runs}"):
+        readings.append((f"{name}.{ref.runs}", False))
+    elif len(readings) == 1 and (shebang or not references.PROSE.search(name)):
+        readings.append((name if content.startswith(b"#!") else f"{name}.sh", False))
+    rows: dict[tuple, ReportFinding] = {}
     reason = None
-    for as_text in (True, False) if program else (True,):
+    for path, as_text in readings:
         try:
             result = scan_skill_package(
-                {name: content},
+                {path: content},
                 rules,
                 root="",
                 kind="instructions",
-                markdown_paths=frozenset({name}) if as_text else frozenset(),
-                executable_paths=frozenset() if as_text else frozenset({name}),
+                markdown_paths=frozenset({path}) if as_text else frozenset(),
+                executable_paths=frozenset() if as_text else frozenset({path}),
                 **scan,
                 **({"deadline": deadline} if deadline is not None else {}),
             )
@@ -218,10 +226,15 @@ def _judge(
         if result.programs_unread or result.org_rules_incomplete:
             reason = "a part of it could not be read"
         for finding in result.findings:
+            key = (finding.rule_id, finding.location.line, finding.evidence)
+            before = rows.get(key)
+            if before is not None and SEVERITY_RANK[before.finding.severity] <= SEVERITY_RANK[finding.severity]:
+                continue
             place = Location(ref.path, ref.line, entry.shown, finding.location.line)
             own = fingerprint(finding.rule_id, ref.path, f"{ref.url}\0{finding.fingerprint}")
-            moved = dataclasses.replace(finding, location=place, fingerprint=own, reviewed=None)
-            rows.setdefault(own, ReportFinding(moved, entry.item))
+            if before is not None:
+                own = before.finding.fingerprint
+            rows[key] = ReportFinding(dataclasses.replace(finding, location=place, fingerprint=own, reviewed=None), entry.item)
     return list(rows.values()), reason
 
 
