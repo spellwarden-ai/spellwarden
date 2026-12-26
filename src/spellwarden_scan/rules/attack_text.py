@@ -286,11 +286,11 @@ def _put_together(package: Package, documents: set[str], held: list[Place]) -> I
         if each.line and wanted(each.source.text):
             lang = "python" if each.source.lang == "python" else "javascript"
             yield Place(path, lang, each.source.text, each.line, document, each.source, "", 1, True)
-        for command in command_texts.commands(each):
-            key = (path, command.line, command.text)
-            if key not in known and wanted(command.text):
-                known.add(key)
-                yield command_texts.place(package, *key, document)
+    for each, command in command_texts.given(package):
+        key = (each.source.path, command.line, command.text)
+        if key not in known and wanted(command.text):
+            known.add(key)
+            yield command_texts.place(package, *key, key[0] in documents)
 
 
 # --- the commands a program hands to a process ----------------------------------------------------------------------------------

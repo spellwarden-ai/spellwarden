@@ -139,7 +139,8 @@ _GRADED_BY_THE_LINE = {
     "SW-SKL-001": "high", "SW-SKL-003": "high", "SW-SKL-005": "high", "SW-SKL-006": "medium", "SW-SKL-007": "high",
     "SW-SKL-008": "critical", "SW-SKL-009": "high", "SW-SKL-012": "high", "SW-SKL-013": "medium", "SW-SKL-014": "high",
     "SW-SKL-019": "medium", "SW-SKL-037": "medium", "SW-SKL-039": "high", "SW-SKL-043": "critical", "SW-SKL-044": "critical",
-    "SW-SKL-045": "high", "SW-SKL-046": "medium", "SW-SKL-047": "high", "SW-SKL-048": "high", "SW-SKL-052": "high",
+    "SW-SKL-045": "high", "SW-SKL-046": "medium", "SW-SKL-047": "high", "SW-SKL-048": "high", "SW-SKL-049": "high",
+    "SW-SKL-052": "high",
     "SW-SKL-053": "medium"}
 
 
@@ -155,6 +156,8 @@ def read_through(rule: Rule, package: Package, views: Sequence[View], time_meter
     def rank(finding: Finding) -> int:
         return SEVERITY_RANK[finding.severity]
 
+    shown: dict[tuple[str, int], tuple[str, str]] = {}  # evidence and fingerprint of a line, made once
+
     def on_views() -> Iterator[Finding]:
         for view in views:
             if time_meter is not None:
@@ -165,11 +168,13 @@ def read_through(rule: Rule, package: Package, views: Sequence[View], time_meter
                 lines = texts.get(path, ())
                 if original is None or not 1 <= original <= len(lines):
                     continue
-                text = lines[original - 1]
+                if (path, original) not in shown:
+                    text = lines[original - 1]
+                    shown[path, original] = bounded_evidence(EVIDENCE_PREFIX + text), fingerprint(rule.id, path, text)
+                evidence, print_ = shown[path, original]
                 # 1.29.1 (round-3 review P1): every other field survives, `lowered_from` included
                 yield dataclasses.replace(finding, rule_id=rule.id, location=Location(path, original),
-                                          evidence=bounded_evidence(EVIDENCE_PREFIX + text),
-                                          fingerprint=fingerprint(rule.id, path, text))
+                                          evidence=evidence, fingerprint=print_)
 
     def detect(subject: Package) -> Iterator[Finding]:
         seen: set[tuple[str, int | None]] = set()
