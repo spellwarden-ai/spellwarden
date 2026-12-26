@@ -45,7 +45,13 @@ The malicious ones come from Datadog's public collection. Of the 400 of npm, 179
 - An entry of a lock file with a hash: `package-lock.json`, `yarn.lock` (version 1), `pnpm-lock.yaml`, `uv.lock`, `poetry.lock`, `Pipfile.lock`, and `requirements.txt` with `--hash`.
 - A package that an MCP server's launch line names with an exact version (`npx -y name@1.2.3`).
 
-A package without a hash or an exact version is not fetched, because nobody can say that you get the same one. A package that comes from another registry is not asked for at the public one, so its name stays with you. Some lock files do not say where a package comes from (`pnpm-lock.yaml`, `requirements.txt`, a launch line). Those packages are asked for only when no settings file of npm, Yarn, pnpm, Bun, pip or uv in the repository or your home folder, and no variable such as `PIP_INDEX_URL`, names another registry.
+A package without a hash or an exact version is not fetched, because nobody can say that you get the same one. A package that comes from another registry is not asked for at the public one, so its name stays with you.
+
+`pnpm-lock.yaml`, `requirements.txt` and a launch line do not say which registry a package comes from. By default those packages are not fetched either: the notice counts them. When all of them come from npm or PyPI, say so with `--assume-public-registry`:
+
+```bash
+spellwarden scan . --inspect-packages --assume-public-registry
+```
 
 Of a Python package the source archive and one wheel are read. When it has wheels for several systems, the notice says that the others were not read.
 

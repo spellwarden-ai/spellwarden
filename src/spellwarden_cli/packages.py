@@ -19,7 +19,6 @@ import threading
 import time
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
-from pathlib import Path
 from typing import Any
 
 from spellwarden_scan import RuleSet, inside, misspelt
@@ -46,7 +45,10 @@ MISMATCHES = 10
 NO_HASH = "no hash of the archive in the file that names it"
 NO_VERSION = "no exact version named"
 ELSEWHERE = "from another registry than npm's or PyPI's own"
-UNKNOWN = "no registry named in the lock file, and {} names another one than the public one, which would learn the name"
+UNKNOWN = (
+    "the file does not say which registry it comes from, and asking the public one would tell it the name; when npm's or PyPI's "
+    "own is right for all of these, add --assume-public-registry"
+)
 OTHER_ARCHIVES = "its archives for other systems"
 TIME = "the time for all packages was used up"
 FORK_MESSAGE = (
@@ -61,45 +63,6 @@ _REASONS = {
     "request_timeout": "the registry did not answer in time",
     "private_address": "the registry's name leads to a private address here",
 }
-
-
-# Where npm, yarn, pnpm, bun, pip and uv read which registry to ask, in a repository and in the home folder
-_SETTINGS = {
-    ".npmrc": "npm",
-    ".yarnrc": "npm",
-    ".yarnrc.yml": "npm",
-    "bunfig.toml": "npm",
-    ".bunfig.toml": "npm",
-    "pnpm-workspace.yaml": "npm",
-    "pip.conf": "PyPI",
-    "pip.ini": "PyPI",
-    "uv.toml": "PyPI",
-}
-_HOME = (
-    ".npmrc",
-    ".yarnrc",
-    ".yarnrc.yml",
-    ".bunfig.toml",
-    ".config/pnpm/rc",
-    ".pip/pip.conf",
-    ".config/pip/pip.conf",
-    ".config/uv/uv.toml",
-    "pip/pip.ini",
-    "Library/Application Support/pip/pip.conf",
-)
-_SYSTEM = ("/etc/pip.conf", "/etc/npmrc", "/usr/etc/npmrc", "/usr/local/etc/npmrc", "/etc/uv/uv.toml")
-_VARIABLE = re.compile(
-    r"(npm_config_(?:.*:)?registry|yarn_(?:npm_)?registry\w*|bun_config_registry)|(pip_(?:extra_)?index_url"
-    r"|pip_find_links|uv_(?:default_|extra_)?index(?:_url)?|uv_find_links|pipenv_pypi_mirror)",
-    re.IGNORECASE,
-)
-_WHERE = re.compile(
-    r"[\"']?[\w@:./-]*(?:registry\w*|index(?:[-_]url)?|find[-_]links|mirror)[\"']?\s*[=: ]\s*[^\s\[{#]", re.IGNORECASE
-)
-_PROXY = re.compile(r"[\"']?[\w-]*proxy", re.IGNORECASE)
-_ADDRESS = re.compile(r"https?://([^\s/\"'>]+)", re.IGNORECASE)
-_PUBLIC_HOSTS = frozenset(("registry.npmjs.org", "registry.yarnpkg.com", "pypi.org", "pypi.python.org", "files.pythonhosted.org"))
-_SETTINGS_MAX = 2**20
 
 
 class _Problem(Exception):
@@ -125,55 +88,6 @@ class _Package:
 
 
 # --- the registries -------------------------------------------------------------------------------------------------------
-
-
-def _names_another(text: str) -> bool:
-    """Whether the settings of a package manager name a registry that is not the public one. A registry in a form not read here,
-    such as a variable, counts: the answer decides whether the name of a package may leave the machine."""
-    for line in text.splitlines():
-        line = line.strip()
-        if line.startswith(("#", ";", "//")) or _PROXY.match(line) is not None:
-            continue
-        hosts = [host.rpartition("@")[2].partition(":")[0].lower() for host in _ADDRESS.findall(line)]
-        if any(host not in _PUBLIC_HOSTS for host in hosts) or (not hosts and _WHERE.match(line) is not None):
-            return True
-    return False
-
-
-def other_registries(found: Discovery, environ: Mapping[str, str], home: Path | None) -> dict[str, str]:
-    """The ecosystems for which a variable, the repository or this machine names another registry than the public one, and where
-    (never what: an address can hold a sign-in). What cannot be read could name one."""
-    others: dict[str, str] = {}
-    for name, value in environ.items():
-        match = _VARIABLE.fullmatch(name)
-        if match is not None and value.strip() and _names_another(f"registry = {value}"):
-            others.setdefault("npm" if match.group(1) else "PyPI", name)
-    fileset = found.fileset
-
-    def look(ecosystem: str, shown: str, read: Callable[[], str]) -> None:
-        try:
-            if ecosystem not in others and _names_another(read()):
-                others[ecosystem] = shown
-        except Exception:  # noqa: BLE001
-            others[ecosystem] = shown
-
-    for path in sorted((*fileset.paths(), *fileset.too_large)) if fileset is not None else ():
-        ecosystem = _SETTINGS.get(path.rpartition("/")[2])
-        if ecosystem is not None:
-            look(ecosystem, path, lambda at=path: fileset.read(at).decode("utf-8", "replace"))
-    places = [(home / name, f"~/{name}") for name in _HOME] if home is not None else []
-    for path, shown in (*places, *((Path(name), name) for name in _SYSTEM)):
-        ecosystem = "PyPI" if re.search(r"/(?:\.?pip|uv)/|/pip\.conf$", shown) else "npm"
-        look(ecosystem, shown, lambda at=path: _settings_text(at))
-    return others
-
-
-def _settings_text(path: Path) -> str:
-    if not path.is_file():
-        return ""
-    if path.stat().st_size > _SETTINGS_MAX:
-        raise OSError("larger than a settings file is")
-    return path.read_text("utf-8", "replace")
 
 
 def _get(fetcher: Any, address: str, most: int) -> bytes:
@@ -271,7 +185,7 @@ def _judge(package: _Package, archives: Sequence[bytes], more: bool, rules: Rule
 
 
 def _packages(
-    listed: Sequence[Dependency], archives: Mapping[tuple[str, str, str], PinnedArchive], others: Mapping[str, str]
+    listed: Sequence[Dependency], archives: Mapping[tuple[str, str, str], PinnedArchive], assume_public: bool
 ) -> list[_Package]:
     """Each package once, those first whose installation runs code or that a server starts."""
     found: dict[tuple[str, str, str], _Package] = {}
@@ -296,8 +210,8 @@ def _packages(
     for package in found.values():
         if package.problem == NO_HASH and (package.hashes or any(one.origin in ("launch", "code") for one in package.places)):
             package.problem = None
-        if package.problem is None and package.public is None and package.ecosystem in others:
-            package.problem = UNKNOWN.format(others[package.ecosystem])
+        if package.problem is None and package.public is None and not assume_public:
+            package.problem = UNKNOWN
         if package.problem is None and not (_VERSION.fullmatch(package.version) and _NPM_NAME.fullmatch(package.name)):
             package.problem = "the name or the version is not one that a registry takes"
     return sorted(found.values(), key=lambda one: not one.first)
@@ -372,12 +286,7 @@ def inspect(
     errors.extend(error for error in own_errors if error not in errors)
     if gathered is None:
         return None
-    try:
-        home = Path.home()
-    except RuntimeError:
-        home = None
-    others = other_registries(found, options.env, home)
-    packages = _packages(gathered.dependencies, gathered.archives, others)
+    packages = _packages(gathered.dependencies, gathered.archives, options.assume_public_registry)
     problems: dict[str, list[_Package]] = {}
     for package in packages:
         if package.problem is not None:

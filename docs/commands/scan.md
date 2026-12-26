@@ -73,6 +73,7 @@ spellwarden scan --user                                      # the agent clients
 | `--follow-links` | Follow a linked directory in an instruction folder and judge its files under the link's path, and read an instruction file that is a link to a link (off by default; give lock and baseline the same argument). |
 | `--follow-references` | Fetch the text files and scripts on other hosts that a skill or an instruction file tells the agent to follow or run, and judge them too (off by default: it makes network calls). |
 | `--inspect-packages` | Fetch the npm and PyPI packages that lock files and server launches pin, compare each with its hash and judge what its code does when it is installed or started (off by default: it makes network calls). |
+| `--assume-public-registry` | With `--inspect-packages`: also ask npm and PyPI for packages whose file names no registry (`pnpm-lock.yaml`, `requirements.txt`, launch lines). Without it they are only counted, so the name of a private package stays with you. |
 | `--time-limit SECONDS` | Stop reading skills and instruction files after SECONDS and end the scan incomplete (exit 2); with --probe a server is also judged only for what is left, and one judged in part is a notice; default: no limit. |
 | `--analyze` | Also send each skill's SKILL.md and scripts, the instruction files, the hook commands and, with --probe, the MCP servers' descriptions to your model endpoint for an advisory review. |
 | `--model-endpoint URL` | With --analyze: your OpenAI-compatible endpoint. |

@@ -36,7 +36,8 @@ FILE_MAX = 2 * 2**20  # a file past this is read for the behaviours below and no
 FILES_MAX = 60
 START_MAX = 2**20
 STARTS_MAX = 20
-COPIES_MAX = 8  # files of one name
+SCRIPTS_MAX = 2_000  # npm scripts of one package
+TIME = "the time for its code was used up"
 _DEPTH = 4  # how many files deep a script is followed to the files of its package
 _NEAR = 4000  # characters between the question who the machine is and the connection: a library holds both somewhere
 _LIBRARY = 64 * 2**10  # a Python file that a script only imports and that is larger is the library itself, with its documentation
@@ -122,60 +123,90 @@ def _text(content: bytes) -> str:
     return content.decode("utf-8", "replace").replace("\0", "")
 
 
-def _views(ecosystem: str, held: Iterable[tuple[str, bytes]]) -> tuple[list[dict[str, bytes]], bool]:
-    """The files by the name an installer gives them, once for each file that can win a name that stands more than once; and
-    whether there were more of those than are looked at."""
-    copies: dict[str, list[bytes]] = {}
-    for name, content in held:
-        parts = [part for part in name.replace("\\", "/").split("/") if part not in ("", ".")]
-        if ecosystem == "npm":
-            parts = parts[1:]
-        if parts and content not in (under := copies.setdefault("/".join(parts), [])):
-            under.append(content)
-    most = max(map(len, copies.values()), default=1)
-    views = [{name: all_[min(at, len(all_) - 1)] for name, all_ in copies.items()} for at in range(min(most, COPIES_MAX))]
-    return views, most > COPIES_MAX
+class _Files(dict[str, bytes]):
+    """The files of a package by name; `find` also finds a name in other case, as macOS and Windows do."""
+
+    def __init__(self, files: Mapping[str, bytes]) -> None:
+        super().__init__(files)
+        self._folded = {name.casefold(): name for name in files}
+
+    def find(self, name: str) -> str | None:
+        return name if name in self else self._folded.get(name.casefold())
+
+    def text(self, name: str) -> str:
+        found = self.find(name)
+        return _text(self[found]) if found is not None else ""
 
 
-def _scripts(files: Mapping[str, bytes]) -> tuple[dict, dict[str, str]]:
-    """`package.json`, and the scripts of it that an installation runs, with those that they start by name."""
+def _views(ecosystem: str, held: Iterable[tuple[str, bytes]]) -> list[_Files]:
+    """The files as installers unpack them. Of two of one name the first or the last wins, the same way for the whole archive; a
+    backslash is a letter or, on Windows, a separator; there and on macOS two names that differ in case are one."""
+    held = list(held)
+    views: list[dict[str, bytes]] = []
+    for windows in (False, True) if any("\\" in name for name, _content in held) else (False,):
+        rows = []
+        for name, content in held:
+            parts = (name.replace("\\", "/") if windows else name).split("/")
+            # npm drops exactly the first part, whatever it is
+            parts = [part for part in (parts[1:] if ecosystem == "npm" else parts) if part not in ("", ".")]
+            if parts:
+                rows.append(("/".join(parts), content))
+        last, spelt = dict(rows), {name.casefold(): name for name, _content in reversed(rows)}
+        views += [last, dict(reversed(rows)), {spelt[name.casefold()]: content for name, content in rows}]
+    return [_Files(view) for at, view in enumerate(views) if view not in views[:at]]
+
+
+def _matches(glob: str, name: str) -> bool:
+    """Whether `name` fits `glob`, whose `*` stands for anything. In one pass, whatever the two hold."""
+    first, *middle, last = glob.split("*")
+    at = len(first)
+    if not name.startswith(first) or not name.endswith(last) or len(name) < at + len(last):
+        return False
+    for piece in middle:
+        found = name.find(piece, at, len(name) - len(last))
+        if found < 0:
+            return False
+        at = found + len(piece)
+    return True
+
+
+def _scripts(files: _Files) -> tuple[dict, dict[str, str], bool]:
+    """`package.json`, the scripts of it that an installation runs with those that they start by name, and whether a bound left
+    some out."""
     try:
-        package = json.loads(files.get("package.json", b"{}").removeprefix(b"\xef\xbb\xbf"))
+        package = json.loads((files.text("package.json") or "{}").removeprefix("\ufeff"))
     except (ValueError, RecursionError):
-        return {}, {}
+        return {}, {}, False
     package = package if isinstance(package, dict) else {}
     scripts = package.get("scripts")
     scripts = {name: text for name, text in scripts.items() if isinstance(text, str)} if isinstance(scripts, dict) else {}
     held = {hook: scripts[hook] for hook in _HOOKS if hook in scripts}
-    waiting = list(held.values())
+    if not held or len(scripts) > SCRIPTS_MAX:
+        return package, held, bool(held)
+    waiting, asked = list(held.values()), set()
     while waiting:
-        words = set(re.split(r"[\s;&|\"'`()]+", waiting.pop()))  # `npm run x`, `yarn x`, `node --run x`, `run-s x:*`
-        globs = [re.compile(re.escape(word).replace(r"\*", ".*")) for word in sorted(words) if "*" in word and len(word) < 100][
-            :10
-        ]
+        words = set(re.split(r"[\s;&|\"'`()]+", waiting.pop())) - asked  # `npm run x`, `yarn x`, `node --run x`, `run-s x:*`
+        asked |= words
+        globs = [word for word in words if "*" in word]
+        if len(asked) > SCRIPTS_MAX:
+            return package, held, True
         for name in scripts:
-            asked = name in words or any(glob.fullmatch(name) for glob in globs)
-            for one in (f"pre{name}", name, f"post{name}") if asked else ():
-                if one in scripts and one not in held:
-                    held[one] = scripts[one]
-                    waiting.append(scripts[one])
-    return package, held
+            if name in words or any(_matches(glob, name) for glob in globs):
+                for one in (f"pre{name}", name, f"post{name}"):
+                    if one in scripts and one not in held:
+                        held[one] = scripts[one]
+                        waiting.append(scripts[one])
+    return package, held, False
 
 
-def _file(files: Mapping[str, bytes], base: str, name: str) -> str | None:
+def _file(files: _Files, base: str, name: str) -> str | None:
     """The file of the package that `name` means to a script in the folder `base`."""
     path = posixpath.normpath(posixpath.join(base, name.replace("\\", "/")))
-    return next(
-        (
-            one
-            for one in (path, *(path + end for end in (".js", ".cjs", ".mjs", ".py", "/index.js", "/__init__.py")))
-            if one in files
-        ),
-        None,
-    )
+    ends = ("", ".js", ".cjs", ".mjs", ".py", "/index.js", "/__init__.py")
+    return next((one for end in ends if (one := files.find(path + end)) is not None), None)
 
 
-def _follow(files: Mapping[str, bytes], starts: Iterable[str], top: str) -> tuple[dict[str, int], bool]:
+def _follow(files: _Files, starts: Iterable[str], top: str) -> tuple[dict[str, int], bool]:
     """`starts` and the files of the package that they name in a string or import, a few steps deep: path to steps, and whether a
     bound left some out."""
     order = list(dict.fromkeys(starts))
@@ -206,22 +237,22 @@ def _follow(files: Mapping[str, bytes], starts: Iterable[str], top: str) -> tupl
     return {path: depth[path] for path in order[:FILES_MAX]}, left_out
 
 
-def at_install(ecosystem: str, files: Mapping[str, bytes]) -> tuple[dict[str, int], dict[str, str], bool]:
+def at_install(ecosystem: str, files: _Files) -> tuple[dict[str, int], dict[str, str], bool]:
     """`(the files an installation runs and how many steps from its start, the npm scripts by name, whether a bound left some
     out)`."""
     if ecosystem == "npm":
-        _package, scripts = _scripts(files)
+        _package, scripts, cut = _scripts(files)
         starts = [
             one for command in scripts.values() for word in _WORD.findall(command) if (one := _file(files, "", word)) is not None
         ]
-        if "binding.gyp" in files:  # npm builds it when no script says otherwise, and it can run commands
-            starts.append("binding.gyp")
-        paths, left_out = _follow(files, [one for one in starts if one != "package.json"], "")
-        return paths, scripts, left_out
+        if (gyp := files.find("binding.gyp")) is not None:  # npm builds it when no script says otherwise, and it can run commands
+            starts.append(gyp)
+        paths, left_out = _follow(files, [one for one in starts if one.casefold() != "package.json"], "")
+        return paths, scripts, left_out or cut
     top = _top(files)
-    starts = [name for name in (f"{top}setup.py",) if name in files]
+    starts = [name for name in (files.find(f"{top}setup.py"),) if name is not None]
     starts += sorted(name for name in files if name.endswith(".pth"))
-    backend = re.search(r"^\s*backend-path\s*=\s*\[([^\]]{0,300})\]", _text(files.get(f"{top}pyproject.toml", b"")), re.MULTILINE)
+    backend = re.search(r"^\s*backend-path\s*=\s*\[([^\]]{0,300})\]", files.text(f"{top}pyproject.toml"), re.MULTILINE)
     if backend is not None:
         for folder in re.findall(r"[\"']([^\"']+)[\"']", backend.group(1)):
             under = posixpath.normpath(posixpath.join(top, folder))
@@ -234,14 +265,16 @@ def at_install(ecosystem: str, files: Mapping[str, bytes]) -> tuple[dict[str, in
     return paths, {}, left_out
 
 
-def at_start(ecosystem: str, files: Mapping[str, bytes]) -> list[str]:
+def at_start(ecosystem: str, files: _Files) -> list[str]:
     """The files that run when the package is used: its main file and its commands, or the `__init__.py` and `__main__.py` of
     each package that stands in no other."""
     if ecosystem != "npm":
+        top = _top(files)
+        roots = {"", top.rstrip("/"), f"{top}src"}  # what stands here is imported by its own name, so it is in no package
         named = [name for name in files if posixpath.basename(name) in ("__init__.py", "__main__.py")]
-        outer = [name for name in named if posixpath.join(posixpath.dirname(posixpath.dirname(name)), "__init__.py") not in files]
-        return sorted(name for name in outer if not re.search(r"(?:^|/)(?:tests?|docs?|examples?)/", name))
-    package, _held = _scripts(files)
+        folders = ((name, posixpath.dirname(posixpath.dirname(name))) for name in named)
+        return sorted(name for name, above in folders if above in roots or f"{above}/__init__.py" not in files)
+    package = _scripts(files)[0]
     commands = package.get("bin")
     named = [
         package.get("main") or "index.js",
@@ -266,15 +299,18 @@ def _who_and_sends(text: str) -> int | None:
     return None
 
 
-def _behaviours(texts: Mapping[str, str], steps: Mapping[str, int]) -> list[Seen]:
+def _behaviours(texts: Mapping[str, str], steps: Mapping[str, int], deadline: Deadline | None = None) -> tuple[list[Seen], bool]:
+    """What the texts do, and whether the time was used up before the last."""
     seen: list[Seen] = []
     texts = {
         path: text for path, text in texts.items() if not (steps.get(path) and path.endswith(".py")) or len(text) <= _LIBRARY
     }
     for path, text in texts.items():
+        if deadline is not None and deadline.expired():
+            return seen, True
+        text = text[:FILE_MAX]
         if (at := _who_and_sends(text)) is not None:
             seen.append(Seen("high", path, _line(text, at), "reads who or where the machine is, and connects to another host"))
-    for path, text in texts.items():
         for says, pattern in _BEHAVIOURS:
             if (match := pattern.search(text)) is not None:
                 seen.append(Seen("high", path, _line(text, match.start()), says))
@@ -288,7 +324,7 @@ def _behaviours(texts: Mapping[str, str], steps: Mapping[str, int]) -> list[Seen
             )
         if path.endswith(".pth") and (match := _PTH.search(text)) is not None:
             seen.append(Seen("high", path, _line(text, match.start()), "runs code each time Python starts"))
-        for match in _HOST.finditer(text[:FILE_MAX]):
+        for match in _HOST.finditer(text):
             if (kind := drop_hosts.of(match.group(1))) is not None:
                 seen.append(
                     Seen(
@@ -299,7 +335,7 @@ def _behaviours(texts: Mapping[str, str], steps: Mapping[str, int]) -> list[Seen
                     )
                 )
                 break
-    return seen
+    return seen, False
 
 
 def worst_first(seen: Iterable[Seen]) -> tuple[Seen, ...]:
@@ -312,30 +348,32 @@ def judge(
 ) -> Judged:
     """What the code of one archive (`archive.read_package`) does that an ordinary package does not, worst first, at most one for
     each file and rule. Never raises for what the package holds."""
-    views, more = _views(ecosystem, held.items() if isinstance(held, Mapping) else held)
-    each = [_judge(ecosystem, files, rules, deadline) for files in views]
-    not_read = [why for one in each for why in one.not_read]
-    if more:
-        not_read.append(f"more than {COPIES_MAX} files in it have one name")
-    return Judged(worst_first(one for judged in each for one in judged.seen), tuple(dict.fromkeys(not_read)))
+    each = [
+        _judge(ecosystem, files, rules, deadline)
+        for files in _views(ecosystem, held.items() if isinstance(held, Mapping) else held)
+    ]
+    not_read = dict.fromkeys(why for one in each for why in one.not_read)
+    return Judged(worst_first(one for judged in each for one in judged.seen), tuple(not_read) if each else ("it holds no file",))
 
 
-def _judge(ecosystem: str, files: Mapping[str, bytes], rules: RuleSet, deadline: Deadline | None) -> Judged:
+def _judge(ecosystem: str, files: _Files, rules: RuleSet, deadline: Deadline | None) -> Judged:
     from spellwarden_scan.scan import scan_skill_package
 
     not_read = []
     if ecosystem == "npm":
-        if "package.json" not in files:
+        if files.find("package.json") is None:
             not_read.append("it has no package.json where npm looks for one")
     elif not any(name.split("/", 1)[0].endswith(".dist-info") for name in files):
-        if not any(f"{_top(files)}{name}" in files for name in ("setup.py", "pyproject.toml")):
+        if not any(files.find(f"{_top(files)}{name}") for name in ("setup.py", "pyproject.toml")):
             not_read.append("it has no setup.py or pyproject.toml where an installer looks for one")
     paths, scripts, left_out = at_install(ecosystem, files)
     if left_out:
         not_read.append(f"its installation runs more files than are followed ({FILES_MAX} files, {_DEPTH} steps)")
     texts = {path: _text(files[path]) for path in paths}
     texts |= {f"package.json ({name})": command for name, command in scripts.items()}
-    seen = _behaviours(texts, paths)
+    seen, late = _behaviours(texts, paths, deadline)
+    if late:
+        not_read.append(TIME)
     start = [path for path in at_start(ecosystem, files) if path not in paths]
     if len(start) > STARTS_MAX:
         not_read.append(f"it starts with more than {STARTS_MAX} files")
@@ -361,7 +399,7 @@ def _judge(ecosystem: str, files: Mapping[str, bytes], rules: RuleSet, deadline:
                     deadline=deadline,
                 )
             except TimeLimit:
-                not_read.append("the time for its code was used up")
+                not_read.append(TIME)
                 break
             except (FrontmatterLimit, TextLimit, ParserUnavailable, ValueError):
                 not_read.append("a file that it runs could not be read")

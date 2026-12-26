@@ -183,10 +183,12 @@ def test_what_a_python_installation_runs():
 
 def test_a_name_that_stands_more_than_once_is_judged_each_way():
     ordinary, harmful = npm("echo hi"), npm("node x.js", **{"x.js": SENDS})
-    for order in ([ordinary, harmful], [harmful, ordinary], [ordinary, harmful, ordinary]):
+    for order in ([ordinary, harmful], [harmful, ordinary], [harmful, ordinary, harmful]):
         assert says([pair for files in order for pair in files.items()]) != []
-    many = [("package/package.json", b"{}" + b" " * n) for n in range(inside.COPIES_MAX + 1)]
-    assert inside.judge("npm", many, RULES).not_read == ("more than 8 files in it have one name",)
+    odd = [("package/package.json", b"{}"), *harmful.items(), ("package/x.js", b"1")]  # the last manifest starts, the first file
+    assert says(odd + [("package/x.js", SENDS.encode())]) != []
+    assert says({"package/Package.json": harmful["package/package.json"], "package/X.js": SENDS.encode()}) != []  # macOS, Windows
+    assert says({"package\\package.json": harmful["package/package.json"], "package\\x.js": SENDS.encode()}) != []  # Windows
     assert says({**ordinary, "package/x.js#2": SENDS.encode()}) == []  # a name of its own
 
 
@@ -194,7 +196,10 @@ def test_the_files_are_taken_as_the_installer_takes_them():
     files = npm("node x.js", **{"x.js": SENDS})
     moved = {name.replace("package/", f"{n}/", 1): body for n, (name, body) in enumerate(files.items())}
     assert says(moved) != []  # npm drops the first folder of each name, whatever it is
-    assert says({f"./{name}": body for name, body in files.items()}) != []
+    dotted = {name.replace("package/", "package/./"): body for name, body in files.items()}
+    assert says(dotted) != []
+    below = {f"./{name}": body for name, body in files.items()}  # npm drops the `.` alone, so nothing stands where it looks
+    assert inside.judge("npm", below, RULES).not_read == ("it has no package.json where npm looks for one",)
     assert inside.judge("npm", {"package/lib/package.json": b"{}"}, RULES).not_read == ("it has no package.json where npm looks for one",)
     assert inside.judge("PyPI", {"p/x.py": b""}, RULES).not_read == ("it has no setup.py or pyproject.toml where an installer looks for one",)
 
@@ -210,11 +215,28 @@ def test_what_is_not_read_is_said():
     big = inside.judge("npm", npm(**{"install.js": "//" + "x" * inside.FILE_MAX}), RULES)
     assert big.not_read == ("a file that it runs is larger than 2 MiB",)
     late = inside.judge("npm", npm(**{"install.js": SENDS}), RULES, deadline=Deadline.after(0))
-    assert late.not_read == ("the time for its code was used up",) and late.seen  # what the texts showed stays
+    assert late.not_read == (inside.TIME,)
+    many = {"scripts": {"install": "npm run x", **{f"s{n}": "echo" for n in range(inside.SCRIPTS_MAX)}}}
+    assert "than are followed" in inside.judge("npm", {"package/package.json": json.dumps(many).encode()}, RULES).not_read[0]
     chain = npm("node f0.js", **{f"f{n}.js": f"require('./f{n + 1}')" for n in range(8)})
     assert "more files than are followed" in inside.judge("npm", chain, RULES).not_read[0]
     wide = npm("node a.js", **{"a.js": "".join(f"require('./m{n}');" for n in range(90))}, **{f"m{n}.js": "1" for n in range(90)})
     assert "more files than are followed" in inside.judge("npm", wide, RULES).not_read[0]
+
+
+def test_a_glob_is_matched_in_one_pass():
+    for glob, name, fits in [("x:*", "x:a", True), ("*", "", True), ("a*a", "a", False), ("a*b*c", "a1b2c", True), ("a*b*c", "acb", False)]:
+        assert inside._matches(glob, name) is fits
+    started = time.perf_counter()
+    assert not inside._matches("*a" * 50 + "*b", "a" * 200_000)
+    assert time.perf_counter() - started < 1
+
+
+def test_a_package_folder_beside_setup_py_or_called_tests_is_a_start():
+    base = {"p-1.0/setup.py": b"", "p-1.0/__init__.py": b"", "p-1.0/evil/__init__.py": b"1", "p-1.0/tests/__init__.py": b"1"}
+    files = inside._Files(base)
+    assert inside.at_start("PyPI", files) == ["p-1.0/__init__.py", "p-1.0/evil/__init__.py", "p-1.0/tests/__init__.py"]
+    assert inside.at_start("PyPI", inside._Files({**base, "p-1.0/evil/sub/__init__.py": b"1"})) == inside.at_start("PyPI", files)
 
 
 def test_a_zero_byte_hides_nothing():
@@ -232,7 +254,7 @@ def test_the_judge_is_quick_on_a_hostile_text():
     for text in ("a." * 400_000, "_0x" * 300_000, "exec(" * 200_000, "powershell " * 90_000, "'./a" * 200_000, "os.hostname()" * 80_000):
         started = time.monotonic()
         inside._behaviours({"a.js": text}, {})
-        inside.at_install("npm", {**npm("node a.js"), "package/a.js": text.encode()})
+        inside.at_install("npm", inside._views("npm", {**npm("node a.js"), "package/a.js": text.encode()}.items())[0])
         assert time.monotonic() - started < 3, text[:12]
 
 

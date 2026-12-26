@@ -177,6 +177,10 @@ def _add_scan(commands) -> None:
                       help="fetch the npm and PyPI packages that lock files and server launches pin, compare each with its "
                            "hash and judge what its code does when it is installed or started (off by default: it makes "
                            "network calls)")
+    scan.add_argument("--assume-public-registry", action="store_true",
+                      help="with --inspect-packages: ask npm's and PyPI's own registry also for packages whose file names no "
+                           "registry (pnpm-lock.yaml, requirements.txt, launch lines); without it they are only counted, so that "
+                           "the name of a private package stays here")
     # 1.24.0 (speed and deadline spec 10.1): a limit on the engine's reading of skills and instruction files, and on the
     # judging of what a probed server sent, where reaching it is a notice and not exit 2; there is no
     # environment variable and no settings key for it, so a file in the repository cannot raise or remove it
@@ -347,6 +351,7 @@ def _scan_report(args: argparse.Namespace, context, credentials: Credentials,
                               follow_links=getattr(args, "follow_links", False),
                               follow_references=getattr(args, "follow_references", False),
                               inspect_packages=getattr(args, "inspect_packages", False),
+                              assume_public_registry=getattr(args, "assume_public_registry", False),
                               time_limit=getattr(args, "time_limit", None), osv_cache=getattr(args, "osv_cache", None),
                               source=(args.repo, args.commit) if getattr(args, "repo", None) is not None else None,
                               advisories_cache=getattr(args, "advisories_cache", None),

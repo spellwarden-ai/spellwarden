@@ -80,6 +80,8 @@ class ScanOptions:
     follow_references: bool = False
     # 2.0.0: `--inspect-packages`, the code inside the packages that the repository pins is fetched and judged too
     inspect_packages: bool = False
+    # 2.0.0: `--assume-public-registry`, the user's word that packages whose file names no registry are npm's or PyPI's own
+    assume_public_registry: bool = False
     # 1.24.0 (speed and deadline spec 10.1): `--time-limit`, seconds from the start of the scan; None: no limit
     time_limit: float | None = None
     # 1.31.0 (engine 1.31.0 spec 5.1, 5.10): `--osv-cache DIR`, where the online lookup keeps the records it fetched; None: none
