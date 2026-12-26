@@ -47,7 +47,7 @@ def _json(text: str) -> Iterator[str]:
 def _toml(path: str, text: str) -> ConfigDocument | None:
     try:
         servers = tomllib.loads(text).get("mcp_servers")
-    except (tomllib.TOMLDecodeError, RecursionError):
+    except (ValueError, RecursionError):  # `TOMLDecodeError` is a ValueError, and a number of thousands of digits gives the plain one
         return None
     if not isinstance(servers, dict):
         return None
