@@ -141,7 +141,7 @@ _ARGS = frozenset({
     "pty.spawn", "os.execv", "os.execve", "os.execvp", "os.execvpe", "os.execl", "os.execle", "os.execlp", "os.execlpe", "os.spawnv", "os.spawnve", "os.spawnvp", "os.spawnvpe", "os.spawnl",
     "os.spawnle", "os.spawnlp", "os.spawnlpe", "os.posix_spawn", "os.posix_spawnp", "child_process.spawn", "child_process.spawnSync", "child_process.execFile", "child_process.execFileSync",
     "execa.execa", "execa.execaSync", "execa.default", "cross-spawn", "cross-spawn.sync", "Bun.spawn", "Bun.spawnSync"})
-_CODE = frozenset({"exec", "eval", "Function", "vm.runInNewContext", "vm.runInThisContext", "vm.runInContext", "vm.Script", "vm.compileFunction"})
+_CODE = frozenset({"exec", "eval", "Function", "vm.runInNewContext", "vm.runInThisContext", "vm.runInContext", "vm.Script", "vm.compileFunction", "types.FunctionType", "types.LambdaType"})
 _REMOVES = frozenset({"shutil.rmtree", "os.remove", "os.unlink", "os.rmdir", "os.removedirs", "fs.rm", "fs.rmSync", "fs.rmdir", "fs.rmdirSync", "fs.unlink", "fs.unlinkSync", "fs.remove", "fs.removeSync",
                       "fs-extra.remove", "fs-extra.removeSync", "fs-extra.emptyDirSync", "rimraf", "rimraf.sync", "rimraf.rimraf", "rimraf.rimrafSync", "Deno.remove", "Deno.removeSync"})
 _WRITES = frozenset({"open", "io.open", "os.open", "fs.openSync", "fs.open", "fs.writeFileSync", "fs.writeFile", "fs.createWriteStream"})
@@ -1444,6 +1444,8 @@ class Program(Ledger):
         kind = node.type
         if kind == "identifier":
             return self._named(self.word(node), node, frame, depth)
+        if kind == "import":  # `import("child_process")`
+            return "import", False
         if kind in ("parenthesized_expression", "await_expression", "await", "non_null_expression", "as_expression") and node.named_children:
             return self.callee(node.named_children[-1] if node.named_children[0].type == "sequence_expression" else node.named_children[0], frame, depth + 1)
         if kind == "sequence_expression":  # `(0, eval)(text)`
@@ -1532,7 +1534,7 @@ class Program(Ledger):
                     return None, False
                 return _normal(".".join([base, *map(str, made.pick)])), hidden
             if name in self.functions[func].places:
-                return None, False
+                return self._loaded(func, name, depth)
             func = self.functions[func].parent
         if name in self.aliases:
             return _normal(self.aliases[name]), False
@@ -1548,6 +1550,18 @@ class Program(Ledger):
         if name in _GLOBALS and not self.python:
             return "<names>", False
         return name, False
+
+    def _loaded(self, func: int, name: str, depth: int) -> tuple[str | None, bool]:
+        """The module a function is given: `m` in `import("child_process").then(m => m.exec(line))`."""
+        around = self.functions[func].node.parent if not self.python and self.functions[func].places[name] == 0 else None
+        call = around.parent if around is not None and around.type == "arguments" else None
+        function = call.child_by_field_name("function") if call is not None and call.type == "call_expression" else None
+        if function is None or function.type != "member_expression" or self.word(function.child_by_field_name("property")) != "then":
+            return None, False
+        loads = function.child_by_field_name("object")
+        if loads is None or loads.type != "call_expression" or loads.child_by_field_name("function").type != "import":
+            return None, False
+        return self.callee(loads, self.frame(self.functions[func].parent), depth + 1)
 
     def _called(self, node: Any, frame: Frame, depth: int) -> tuple[str | None, bool]:
         """A call that gives a module or a function."""
@@ -1569,12 +1583,12 @@ class Program(Ledger):
             return "<names>", True
         if not given:
             return None, False
-        if name in ("__import__", "importlib.import_module", "importlib.__import__", "require", "process.mainModule.require", "module.require", "module.constructor._load", "Module._load", "process.binding"):
+        if name in ("__import__", "importlib.import_module", "importlib.__import__", "import", "require", "process.mainModule.require", "module.require", "module.constructor._load", "Module._load", "process.binding"):
             text = self.text_from(given[0], frame)
             if text is None:
                 return None, False
             module = _module(text)
-            return _normal(module.split(".")[0] if name == "__import__" else module), hidden or name != "require" or given[0].type not in ("string", "template_string")
+            return _normal(module.split(".")[0] if name == "__import__" else module), hidden or name not in ("require", "import") or given[0].type not in ("string", "template_string")
         if name in ("getattr", "Reflect.get", "inspect.getattr_static") and len(given) > 1:
             base, _under = self.callee(given[0], frame, depth + 1)
             if base is None:

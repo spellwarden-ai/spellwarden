@@ -18,7 +18,7 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 
 from spellwarden_scan.package import Package
-from spellwarden_scan.rules import command_texts, program_values, resolved_lines
+from spellwarden_scan.rules import command_texts, decoded_shell, program_values, resolved_lines
 from spellwarden_scan.rules.program_values import CHARS, DECODED, ENVIRONMENT, FETCHED, FILE, GIVEN, OUTPUT, PARSED, REVERSED, SOME_FILE
 
 RULE_ID = "SW-SKL-051"
@@ -98,6 +98,21 @@ def _judged(run: program_values.Run) -> tuple[str, str] | None:
     return None
 
 
+def decoded(package: Package) -> list[decoded_shell.Decoded]:
+    """What the shell texts of a package decode, turn round or put together and run."""
+    command_texts.given(package)
+    return package.shared.get("decoded_shell", [])
+
+
+def _of_shell(made: decoded_shell.Decoded) -> tuple[str, str]:
+    shown = f": {made.text if made.text and made.text.strip() else made.statement}"
+    if made.how == decoded_shell.JOINED:
+        return "high", f"puts the name of the program it runs together from pieces{shown}"
+    if made.text is None and not made.held:
+        return "medium", f"runs as a command what comes out of a decoder{shown}"
+    return "high", f"runs a command that is {'written in character codes' if made.how == CHARS else made.how}{shown}"
+
+
 def hits(package: Package) -> Iterator[Hit]:
     """Each call once, the most severe of a line."""
     taken = from_data(package)
@@ -114,6 +129,14 @@ def hits(package: Package) -> Iterator[Hit]:
             held = found.get((hit.path, line))
             if held is None or rank.index(hit.severity) > rank.index(held.severity):
                 found[hit.path, line] = hit
+    shell = {(made.source.path, made.line): made for made in reversed(decoded(package)) if (made.source.path, made.line) not in found}
+    if shell:
+        from spellwarden_scan.rules import skill  # here: it holds this rule
+
+        payloads = {(finding.location.path, finding.location.line) for finding in skill._skl_004(package)}  # said there, as critical
+        for place, made in shell.items():
+            if place not in payloads:
+                found[place] = Hit(*place, made.statement[:2000], *_of_shell(made))
     yield from found.values()
     resolved_lines.of(package)  # it has a bound of its own
     said: set[str] = set()

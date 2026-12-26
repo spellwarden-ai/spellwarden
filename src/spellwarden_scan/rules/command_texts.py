@@ -18,7 +18,7 @@ from dataclasses import dataclass
 from itertools import chain, islice
 from typing import Any
 
-from spellwarden_scan.package import Package
+from spellwarden_scan.package import Package, SecondView
 from spellwarden_scan.rules import attack_text, program_values, textmap, textparse
 from spellwarden_scan.rules.value_ledger import Pool, pool
 
@@ -30,7 +30,7 @@ NEAR = 2000  # characters behind the start of a command in which its program is 
 _LANGUAGES = {"py": "python", "python3": "python", "js": "javascript", "mjs": "javascript", "cjs": "javascript", "jsx": "javascript", "node": "javascript", "ts": "typescript",
               "sh": "bash", "shell": "bash", "zsh": "bash", "console": "bash"}
 _CAN_RUN = re.compile(r"subprocess|\bos\b|popen|\bpty\b|child_process|exec|eval|spawn|system|__import__|import_module|getattr|builtins|__dict__|sys\s*\.\s*modules|globals|globalThis|constructor|"
-                      r"\bFunction\b|\bvm\b|commands|shelljs|require\s*\(\s*+(?![\"'`][^\"'`]*[\"'`]\s*\))|\bimport\s*\(|rmtree|rimraf|rmSync|\bfs\b|/dev/", re.IGNORECASE)
+                      r"\bFunction(?:Type)?\b|\b(?:global|window|self)\s*\[|\bvm\b|commands|shelljs|require\s*\(\s*+(?![\"'`][^\"'`]*[\"'`]\s*\))|\bimport\s*\(|rmtree|rimraf|rmSync|\bfs\b|/dev/", re.IGNORECASE)
 _INLINE = re.compile(r"\b(?:python[\d.]*|node|nodejs|bun)\b", re.IGNORECASE)
 
 
@@ -229,7 +229,8 @@ def programs(package: Package) -> list[Read]:
 
 
 def given(package: Package) -> list[tuple[Read, Command]]:
-    """The commands of the programs of a package that other rules read, each with its program. One that has no room is left out, and
+    """The commands of the programs of a package that other rules read, each with its program, and the texts its shell scripts decode and
+    run (`decoded_shell`). One that has no room is left out, and
     its place is said (`not_followed`)."""
     held = package.shared.get("commands_given")
     if held is None:
@@ -246,6 +247,20 @@ def given(package: Package) -> list[tuple[Read, Command]]:
                     continue
                 left -= len(command.text)
                 held.append((each, command))
+        if getattr(package, "origin", None) is None or isinstance(package, SecondView):  # a view of decoded texts holds them itself
+            from spellwarden_scan.rules import decoded_shell  # here: it reads commands with this module
+
+            package.shared["decoded_shell"], more = decoded_shell.of(package, held)
+            out.update(dict.fromkeys(more))
+            for made in package.shared["decoded_shell"]:
+                key = (made.source.path, made.line, made.text or "")
+                if made.text and key not in seen and not decoded_shell.in_view(package, made):
+                    seen.add(key)
+                    if len(made.text) > left:
+                        out[key[:2]] = None
+                        continue
+                    left -= len(made.text)
+                    held.append((Read(made.source, (), 0), Command(made.line, made.text)))
         package.shared.update(commands_given=held, commands_left_out=list(out))
     return held
 
