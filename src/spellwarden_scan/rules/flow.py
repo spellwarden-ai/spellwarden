@@ -149,6 +149,7 @@ class Reading:
         self.host: Reading | None = None  # the reading of the program that starts this command
         self.depth = 0
         self.loops = 0  # the loops around what is read
+        self.rounds: list[tuple[int, int]] = []  # and the lines each of them is written on
         self.scope = Scope()
         self.folder: tuple[str, ...] = ()  # where the program went (`cd`), which its relative paths start from
 
@@ -284,7 +285,7 @@ class Reading:
                 self.state.past = self.state.past or line
                 continue
             self.state.plain -= {place, *_above(place)}
-            self.state.files[place] = fv.join((held or NOTHING, content))
+            self.state.files[place] = fv.join(fv.together((held or NOTHING, content)))
             for folder in _above(place):
                 self.state.below[folder] = fv.join((self.state.below.get(folder, NOTHING), content))
 
@@ -309,7 +310,8 @@ class Reading:
             return
         asked = _asked_for(address)
         sent = [origin for origin in (*body.origins, *address.origins) if origin.name not in asked]
-        secrets = fv.named_secrets(dict.fromkeys(origin.name for origin in body.origins if origin.kind == "environment" and origin.grade == fv.PART))
+        secrets = fv.named_secrets(dict.fromkeys(origin.name for origin in body.origins if origin.kind == "environment" and origin.grade == fv.PART
+                                                 and (origin.many >= fv.NAMED_MANY or self.in_round(line, origin))))
         if secrets:
             sent.append(fv.Origin("environment", ", ".join(secrets[:4]), next(origin.line for origin in body.origins if origin.name == secrets[0])))
         # each address it can go to, a proxy on the way too: the one that matters most is reported (`_hit`)
@@ -319,6 +321,10 @@ class Reading:
                 self._sent(line, origin, host, drop, "copy" if copied else "body", shown)
             for origin in header.origins:
                 self._sent(line, origin, host, drop, "header", shown)
+
+    def in_round(self, line: int, origin: fv.Origin) -> bool:
+        """Whether a loop reads the origin and gets to `line` in one round: each of the names it runs over comes by."""
+        return any(first <= line <= last and any(first <= at <= last for at in fv.lines_of(origin)) for first, last in self.rounds)
 
     def _sent(self, line: int, origin: fv.Origin, host: str, drop: bool, where: str, shown: str) -> None:
         severity = _severity(origin, host, drop, where)
@@ -850,12 +856,14 @@ class Shell(Reading):
         scope.weak += 1
         scope.round = scope.weak
         self.loops += 1
+        self.rounds.append((self.line(body), self.line(body) + body.end_point[0] - body.start_point[0]))
         try:
             printed = self.block(body)
             return printed if self.loops > 1 else fv.join((printed, self.block(body)))  # what one round leaves, the next one finds
         finally:
             scope.weak -= 1
             scope.round = before
+            self.rounds.pop()
             self.loops -= 1
 
     def _assign(self, node: Any) -> None:

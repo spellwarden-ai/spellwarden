@@ -354,6 +354,8 @@ class Code(Reading):
         scope.weak += 1
         scope.round = scope.weak
         self.loops += 1
+        if body is not None:
+            self.rounds.append((self.line(body), self.line(body) + body.end_point[0] - body.start_point[0]))
         try:
             self.statement(body)
             if self.loops == 1:
@@ -361,6 +363,8 @@ class Code(Reading):
         finally:
             scope.weak -= 1
             scope.round = before
+            if body is not None:
+                self.rounds.pop()
             self.loops -= 1
 
     # --- names -----------------------------------------------------------------------------------------------------------
@@ -462,6 +466,7 @@ class Code(Reading):
         if path is None:
             return
         value = Value(value.texts, tuple(o.at(line) for o in value.origins), target=value.target if isinstance(value.target, Function) else None)
+        value = value if key else self.grown(value, line)
         own, value = value, self.sealed(replace(value, target=None)) if key else replace(value, target=None)
         head, _, rest = path.partition(".")
         first = self.scope.get(head)
@@ -495,8 +500,13 @@ class Code(Reading):
             other.values[held.target.name] = self.mixed(other.values.get(held.target.name, NOTHING), value)
         self.noticed(holder.values, head, holder.values[head])
 
+    def grown(self, value: Value, line: int) -> Value:
+        """What a loop puts together at `line`, a name at a time (`found[name] = os.environ[name]`): all it can be, side by side."""
+        return fv.all_of(value) if any(self.in_round(line, origin) for origin in value.origins) else value
+
     @staticmethod
     def mixed(held: Value, value: Value) -> Value:
+        held, value = fv.together((held, value))
         both = fv.join((held, value))
         if isinstance(held.target, Items):  # a list that grows in a loop keeps its first words
             return replace(both, name=held.name, target=Items((*held.target.values, value)))
@@ -570,6 +580,7 @@ class Code(Reading):
 
     def element(self, held: Value) -> Value:
         """What a loop over `held` gives at each round."""
+        held = fv.with_many(held, 1)
         if held.name in _ENVIRONMENTS:
             return replace(held.graded(fv.KEYS), name="")
         if held.name == "<items>":  # a key and what stands behind it
@@ -587,15 +598,12 @@ class Code(Reading):
             if over:
                 grade = fv.PART if all(o.grade == fv.PART for o in over) else fv.PARSED
                 return Value(origins=(Origin("environment", "searched", line, grade),))
-            secrets = fv.named_secrets(key.texts)
-            if secrets:
-                return Value(origins=(Origin("environment", ", ".join(secrets[:4]), line, fv.PARSED),))
             if self.state.facts is not None:
                 for text in key.texts:
                     self.state.facts.variable(text, line)
             if len(key.texts) == 1 and HOLE not in key.texts[0]:
                 return self.member(held, key.texts[0], line)
-            return Value(tuple(fv.hole(text) for text in key.texts if HOLE not in text) or (HOLE + END,))
+            return Value(tuple(fv.hole(text) for text in key.texts if HOLE not in text) or (HOLE + END,), tuple(origin for text in key.texts for origin in fv.of_variable(text, line))[:fv.TAINTS])
         if fv.named_secrets(key.texts) or any(o.grade != fv.PART for o in over):
             return replace(held, texts=(), name="", target=None)
         return self.member(replace(held, target=None) if len(key.texts) != 1 or HOLE in key.texts[0] else held, key.texts[0] if len(key.texts) == 1 else "one of them", line) if key.texts or over else self.member(held, None, line)
@@ -965,7 +973,7 @@ class Code(Reading):
         if name in _LOOKUPS:
             self.send(line, NOTHING, Value(origins=first.origins))
             return NOTHING
-        everything = fv.join((*args, *named.values()))
+        everything = fv.join((*args, *(fv.together(named.values()) if name == "dict" else named.values())))
         sent = self.sends(name, receiver, receiver_node, method, args, named, line)
         if sent is not None:
             if sent.name not in _SOCKETS or sent.name in ("http.request()", "https.request()"):
@@ -1115,6 +1123,8 @@ class Code(Reading):
             if isinstance(first.target, Function):
                 return self.call_function(first.target, [self.element(arg) for arg in args[1:]], {})
             return replace(fv.join(args[1:]), name="", target=None)
+        if name == "next" and args:
+            return replace(fv.with_many(first, 1), name="", target=None)
         if name == "iter" and isinstance(first.target, Function):  # `iter(lambda: file.read(4096), b"")`
             return replace(self.call_function(first.target, [], {}), texts=(), name="", target=None)
         if name in _CLOUD:
@@ -1507,11 +1517,18 @@ class Code(Reading):
         if method in ("map", "forEach", "flatMap", "reduce", "find", "some", "every") and args:
             element = self.element(receiver)
             if method == "find":
-                return replace(self.filtered(receiver, first), name="")
+                return replace(fv.with_many(self.filtered(receiver, first), 1), name="")
             if isinstance(first.target, (Function, Bound)) or first.name and first.name not in _MARKS:
                 given = [NOTHING, element] if method == "reduce" else [element]
                 entries = method != "reduce" and receiver.origins and receiver.name in _ENTRIES
+                mapped = method in ("map", "flatMap") and not receiver.origins
+                body = first.target.body if isinstance(first.target, Function) and method == "forEach" else None
+                if body is not None:
+                    self.rounds.append((self.line(body), self.line(body) + body.end_point[0] - body.start_point[0]))
                 got = self.call_function(first.target, given, {}, entry=bool(entries)) if isinstance(first.target, Function) else self.invoke(first, given, {}, node)
+                if body is not None:
+                    self.rounds.pop()
+                got = fv.all_of(got) if mapped else got
                 return replace(fv.join((got, *args[1:])), name="<entries>" if entries and self.gives_entry(first.target) else "") if method in ("map", "flatMap", "reduce") else NOTHING
             return replace(receiver, texts=(), name="", target=None)
         if method in ("join", "format"):
@@ -1879,7 +1896,7 @@ class Python(Code):
         if kind == "call":
             return self.call(node)
         if kind in ("list", "tuple", "set", "expression_list"):
-            values = self.elements(node)
+            values = tuple(fv.together(self.elements(node)))
             joined = fv.join(values)
             return Value(joined.texts, joined.origins, target=Items(values))
         if kind == "dictionary":
@@ -1891,7 +1908,7 @@ class Python(Code):
                     rest.append(key)
                 else:
                     rest.append(self.value(child))
-            joined = fv.join((*(self.sealed(value) for _, value in fields), *rest))
+            joined = fv.join(fv.together((*(self.sealed(value) for _, value in fields), *rest)))
             return Value(origins=joined.origins, target=Fields(tuple(fields)))
         if kind == "conditional_expression":
             parts = textread.kids(node)
@@ -1912,7 +1929,7 @@ class Python(Code):
             self.derived(left, right, pieces)
             return value
         if kind == "augmented_assignment":
-            left, value = node.child_by_field_name("left"), self.value(node.child_by_field_name("right"))
+            left, value = node.child_by_field_name("left"), self.grown(self.value(node.child_by_field_name("right")), self.line(node))
             before = self.value(left)
             self.bind(left, longer(before, value) if isinstance(before.target, Items) or isinstance(value.target, Items) else self.concat((before, value)) if before.texts or value.texts
                       else fv.join((replace(before, target=None), replace(value, target=None))), self.line(node))
@@ -1967,7 +1984,7 @@ class Python(Code):
         return held
 
     def subscript(self, node: Any) -> Value:
-        held = self.value(node.child_by_field_name("value"))
+        held = fv.with_many(self.value(node.child_by_field_name("value")), 1)
         index = node.child_by_field_name("subscript")
         if index is None or index.type == "slice":
             return replace(held, texts=(), name="", target=None)
@@ -1987,6 +2004,7 @@ class Python(Code):
                     for one in over.target.values:
                         self.bind(clauses[0].child_by_field_name("left"), one, self.line(clauses[0]))
                         made.append(self.value(node.child_by_field_name("body")))
+                    made = fv.together(made)
                     joined = fv.join(made)
                     return Value(joined.texts, joined.origins, target=Items(tuple(made)))
             entries = False
@@ -2001,7 +2019,7 @@ class Python(Code):
                         self.value(part)
                     self.narrow(self.tested(child, True))
             body = node.child_by_field_name("body")
-            got = self.value(body)
+            got = fv.all_of(self.value(body))
             if entries and node.type != "dictionary_comprehension" and self.entry(body):
                 return Value(got.texts, got.origins, "<entries>")
             if node.type == "dictionary_comprehension" and any(o.kind in _NARROWS for o in got.origins):
@@ -2295,7 +2313,7 @@ class JavaScript(Code):
         if kind == "class":
             return self.define_class(node)
         if kind == "array":
-            values = self.elements(node)
+            values = tuple(fv.together(self.elements(node)))
             joined = fv.join(values)
             return Value(joined.texts, joined.origins, target=Items(values))
         if kind == "object":
@@ -2307,7 +2325,7 @@ class JavaScript(Code):
             self.derived(left, right, pieces)
             return value
         if kind == "augmented_assignment_expression":
-            left, value = node.child_by_field_name("left"), self.value(node.child_by_field_name("right"))
+            left, value = node.child_by_field_name("left"), self.grown(self.value(node.child_by_field_name("right")), self.line(node))
             before = self.value(left)
             operator = next((textread.text(child) for child in node.children if child.type.endswith("=")), "+=")
             if operator in ("||=", "&&=", "??="):
@@ -2377,7 +2395,7 @@ class JavaScript(Code):
                 if isinstance(inner.target, Fields):
                     fields += inner.target.values
                 rest.append(inner)
-        joined = fv.join((*(self.sealed(value) for _, value in fields), *rest))
+        joined = fv.join(fv.together((*(self.sealed(value) for _, value in fields), *rest)))
         return Value(origins=joined.origins, target=Fields(tuple(fields)))
 
     def arguments(self, node: Any) -> tuple[list[Value], list[Any]]:

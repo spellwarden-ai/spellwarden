@@ -32,6 +32,7 @@ class Origin:
     grade: str = WHOLE
     steps: tuple[int, ...] = ()
     held: bool = False  # it was given a name on its way
+    many: int = 1  # the variables of the environment a value holds at once, this one among them: more than one only where they stand side by side, not where a name holds one of them
 
     def at(self, line: int) -> Origin:
         steps = self.steps if line in (self.line, *self.steps[-1:]) or len(self.steps) >= STEPS else (*self.steps, line)
@@ -116,7 +117,9 @@ def _origins(values: Iterable[Value]) -> tuple[Origin, ...]:
             key = (origin.kind, origin.name)
             held = best.get(key)
             if held is None or _RANK[origin.grade] > _RANK[held.grade]:
-                best[key] = origin
+                best[key] = origin if held is None or held.many <= origin.many else replace(origin, many=held.many)
+            elif origin.many > held.many:
+                best[key] = replace(held, many=origin.many)
     if len(best) <= TAINTS:
         return tuple(best.values())
     rest = ("network", "memory")
@@ -151,9 +154,38 @@ def either(values: Iterable[Value]) -> Value:
     return found
 
 
+def _variables(value: Value) -> list[Origin]:
+    return [origin for origin in value.origins if origin.kind == "environment" and origin.grade == PART]
+
+
+def together(values: Iterable[Value]) -> list[Value]:
+    """The members of a mapping, a list or a text, each knowing how many variables of the environment stand in it side by side. A member
+    that is one of several (`os.getenv("A") or os.getenv("B")`) counts once."""
+    kept, seen, many = list(values), set(), 0
+    if sum(1 for value in kept if value.origins) < 2:
+        return kept
+    for value in kept:
+        found = _variables(value)
+        if found and seen.isdisjoint(origin.name for origin in found):
+            many += max(origin.many for origin in found)
+        seen.update(origin.name for origin in found)
+    return [with_many(value, many) for value in kept] if many > 1 else kept
+
+
+def with_many(value: Value, many: int) -> Value:
+    if not any(origin.many != many for origin in _variables(value)):
+        return value
+    return replace(value, origins=tuple(replace(o, many=many) if o.kind == "environment" and o.grade == PART else o for o in value.origins))
+
+
+def all_of(value: Value) -> Value:
+    """What a loop over names collects: every variable it can be, one after the other."""
+    return with_many(value, max(1, len(_variables(value))))
+
+
 def concat(values: Iterable[Value], between: str = "") -> Value:
     """The text of `values` one after the other; an unknown part is a hole."""
-    kept = list(values)
+    kept = together(values)
     texts = [""]
     for index, value in enumerate(kept):
         parts = value.texts or (HOLE + END,)
@@ -203,7 +235,7 @@ class Items(Nested):
 
 def longer(before: Value, more: Value) -> Value:
     """The list `before` with `more` behind it: its first words stay its first words."""
-    held = join((replace(before, target=None, name=""), replace(more, target=None, name="")))
+    held = join(together((replace(before, target=None, name=""), replace(more, target=None, name=""))))
     if not isinstance(before.target, Items):
         return replace(held, name="<list>")
     return replace(held, target=Items(before.target.values + (more.target.values if isinstance(more.target, Items) else (more,))))
