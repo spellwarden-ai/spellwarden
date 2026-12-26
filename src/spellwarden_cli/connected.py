@@ -759,7 +759,8 @@ DEPENDENCY_PREFIX = "SW-DEP-"
 # against its own lookup of advisories
 OWN_DEPENDENCY_RULES = "SW-DEP-003, SW-DEP-004"
 # 2.0.0: blocks of the report that the service does not read
-REPORT_ONLY_BLOCKS = ("lint", "analysis", "opinions", "references", "inspected_packages", "capabilities", "capability_changes")
+REPORT_ONLY_BLOCKS = ("lint", "analysis", "opinions", "verdicts", "references", "inspected_packages", "capabilities",
+                      "capability_changes")
 
 
 def dependency_notice(report: Report, *, sent: bool = False) -> Notice | None:

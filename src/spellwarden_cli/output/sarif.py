@@ -263,6 +263,9 @@ def render(report: Report) -> str:
     run = document["runs"][0]
     if report.preset is not None:  # 1.18.0: absent otherwise, so a scan without a preset writes the SARIF file of 1.17.0
         run["properties"] = {"preset": dict(report.preset)}
+    if report.verdicts is not None:  # 2.0.0
+        run.setdefault("properties", {})["skill_verdicts"] = [
+            {**entry, "skill": escape.message(entry["skill"])} for entry in report.verdicts]
     if any(entry.notes for entry in report.lint or ()):  # absent otherwise, so a report without notes is unchanged
         run["tool"]["driver"]["rules"].extend(_lint_rule(note_id) for note_id in lint.LINT_IDS)
         run["results"].extend(_lint_results(report, len(rules)))

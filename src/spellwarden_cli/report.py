@@ -478,6 +478,8 @@ class Report:
     # read, spec:Q4: `analysis.incomplete_analysis_is_scan_error`).
     analysis: tuple[dict, ...] | None = None
     opinions: dict | None = None  # 2.0.0: what `--opinions` asked and got (`opinions.give`); None without it
+    # 2.0.0: the verdict on each skill (`skill_verdicts.for_report`), None without a skill. It never changes the exit code
+    verdicts: tuple[dict, ...] | None = None
     # 2.0.0: what each skill can do (`can_do.for_report`), one entry per skill, None unless asked for; and what changed in it
     # since the lock file, empty when nothing did or the lock holds no such block. Facts: neither changes the exit code
     capabilities: tuple[dict, ...] | None = None
@@ -590,6 +592,8 @@ def to_json_dict(report: Report) -> dict:
         document["analysis"] = [dict(entry) for entry in report.analysis]
     if report.opinions is not None:
         document["opinions"] = dict(report.opinions)
+    if report.verdicts is not None:
+        document["verdicts"] = [dict(entry) for entry in report.verdicts]
     if report.capabilities is not None:
         document["capabilities"] = [dict(entry) for entry in report.capabilities]
     if report.capability_changes:

@@ -15,7 +15,7 @@ from typing import TYPE_CHECKING
 from spellwarden_scan.capabilities import in_words
 from spellwarden_scan.gate import GATE_REASONS
 
-from spellwarden_cli import can_do, escape, instruction_files, presets
+from spellwarden_cli import can_do, escape, instruction_files, presets, skill_verdicts
 from spellwarden_cli.output import agents as agent_view
 from spellwarden_cli.output import report_link as report_forms
 from spellwarden_cli.output import reviewed as reviewed_view
@@ -391,6 +391,18 @@ def _lock(report: Report) -> list[str]:
     return lines + [""]
 
 
+def _verdicts(report: Report) -> list[str]:
+    """2.0.0: the verdict on each skill; those with a mild one are only counted."""
+    if not report.verdicts:
+        return []
+    named = skill_verdicts.named(report.verdicts)
+    lines = [f"**{skill_verdicts.HEADING}:**", ""]
+    lines += [f"- {_code(entry['skill'])}: {_text(skill_verdicts.words(entry))}" for entry in named[:MAX_ROWS]]
+    if len(named) > MAX_ROWS:
+        lines.append(f"- and {len(named) - MAX_ROWS} more skills in the JSON report")
+    return [*lines, *(f"- {line}" for line in skill_verdicts.counted(report.verdicts)), ""]
+
+
 def _capabilities(report: Report) -> list[str]:
     """2.0.0: what changed in what a skill can do, open, since a reviewer decides on it; the full summaries stay collapsed."""
     lines: list[str] = []
@@ -612,7 +624,7 @@ def render(report: Report, links: MarkdownLinks = LOCAL_LINKS) -> str:
     lines += _findings(report, outside, inside, medium) + _instruction_files(report)
     # 1.28.0 (spec 5.3): errors, and since 1.45.0 what was not judged, stay above the collapsed block
     lines += _errors(report) + _not_judged(report) + _not_checked(report) + _in_tests(report, inside, medium)
-    lines += _lock(report) + _capabilities(report) + _probes(report) + _agents(report) + _lint(report, medium)
+    lines += _verdicts(report) + _lock(report) + _capabilities(report) + _probes(report) + _agents(report) + _lint(report, medium)
     lines += _analysis(report, medium)
     reviewed_rows = reviewed_view.rows(report)
     baselined = accepted - len(reviewed_rows)  # 1.32.0: the baseline sentence counts the baseline's acceptances only

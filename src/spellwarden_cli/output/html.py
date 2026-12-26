@@ -20,7 +20,7 @@ from collections import Counter
 from spellwarden_scan.capabilities import in_words
 from spellwarden_scan.rules import RULE_ID_RE
 
-from spellwarden_cli import can_do, escape, presets
+from spellwarden_cli import can_do, escape, presets, skill_verdicts
 from spellwarden_cli.output import agents as agent_view
 from spellwarden_cli.output import markdown
 from spellwarden_cli.output import report_link as report_forms
@@ -262,6 +262,16 @@ def _lock(report: Report) -> list[str]:
     return parts
 
 
+def _verdicts(report: Report) -> list[str]:
+    """2.0.0: the verdict on each skill; those with a mild one are only counted."""
+    if not report.verdicts:
+        return []
+    return [f"<h2>{_e(skill_verdicts.HEADING)}</h2>", "<ul>",
+            *(f"<li><code>{_e(entry['skill'])}</code>: {_e(skill_verdicts.words(entry))}</li>"
+              for entry in skill_verdicts.named(report.verdicts)),
+            *(f"<li>{_e(line)}</li>" for line in skill_verdicts.counted(report.verdicts)), "</ul>"]
+
+
 def _capabilities(report: Report) -> list[str]:
     """2.0.0: what changed in what a skill can do, then what each skill can do."""
     parts: list[str] = []
@@ -386,6 +396,7 @@ def render(report: Report, *, report_link: bool = False, invite: bool = False) -
               *(f"<tr><td>{severity}</td><td>{counts[severity]}</td></tr>" for severity in SEVERITIES),
               f"<tr><td>accepted</td><td>{len(report.findings) - len(open_findings)}</td></tr>",
               *_in_tests_row(open_findings), "</table>"]
+    parts += _verdicts(report)
     parts += _notices(report) + _clients(report) + _findings(report) + _items(report) + _probes(report) + _agents(report)
     parts += _lock(report) + _capabilities(report) + _lint(report) + _analysis(report)
     parts += _dashboard(report, invite) + _report_link(report, report_link)

@@ -9,7 +9,7 @@ from collections import Counter
 
 from spellwarden_scan.capabilities import in_words as _in_words
 
-from spellwarden_cli import can_do, clients, instruction_files, presets
+from spellwarden_cli import can_do, clients, instruction_files, presets, skill_verdicts
 from spellwarden_cli.escape import log_lines, terminal
 from spellwarden_cli.output import agents as agent_view
 from spellwarden_cli.output import report_link as report_forms
@@ -157,6 +157,14 @@ def connected_lines(report: Report) -> list[str]:
         lines.append(f"{len(sections)} section{'s' if len(sections) > 1 else ''} of the organisation's pack "
                      f"{'were' if len(sections) > 1 else 'was'} not applied: {ids}")
     return lines
+
+
+def verdict_lines(report: Report) -> list[str]:
+    """2.0.0: the verdict on each skill; those with a mild one are only counted."""
+    if not report.verdicts:
+        return []
+    named = [f"  {terminal(entry['skill'])}: {skill_verdicts.words(entry)}" for entry in skill_verdicts.named(report.verdicts)]
+    return [skill_verdicts.HEADING, *named, *(f"  {line}" for line in skill_verdicts.counted(report.verdicts)), ""]
 
 
 def capability_lines(report: Report) -> list[str]:
@@ -385,6 +393,7 @@ def render(report: Report, *, report_link: bool = False) -> str:
             for change in changes:
                 lines.append(f"  {label} {terminal(change['kind'])} {terminal(change['path'])}")
         lines.append("")
+    lines.extend(verdict_lines(report))
     lines.extend(capability_lines(report))
     for probe in report.probes:
         detail = probe.skip_reason if probe.status == "skipped" else (

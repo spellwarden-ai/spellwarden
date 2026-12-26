@@ -352,7 +352,7 @@ def scan(options: ScanOptions) -> Report:
     if followed:
         lock = references.against_lock(followed, options.root, lock, notices, locked=options.locked,
                                        read=options.staged.read if options.staged is not None else None)
-    from spellwarden_cli import can_do  # here, like `lockfile`
+    from spellwarden_cli import can_do, skill_verdicts  # here, like `lockfile`
 
     summaries, changes = can_do.for_report(options, context, found.skills, deadline=deadline)
     skill_lints = skill_lint(found, refused)
@@ -377,6 +377,7 @@ def scan(options: ScanOptions) -> Report:
         agents=tuple(agent_reports), root_name=os.path.basename(options.root), details=scan_details(found),
         connected=({**connected.report_block(state, context), "registry": registry}
                    if state is not None and context is not None else None), lint=skill_lints,
+        verdicts=skill_verdicts.for_report(found.skills, findings, refused, notices, errors) or None,
         capabilities=summaries, capability_changes=changes, references=referred, analysis=analysed, opinions=second,
         dependencies=dependency_phase.block, inspected_packages=inspected,
         dependency_files_checked=dependency_phase.checked_files)

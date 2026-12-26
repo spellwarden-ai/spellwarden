@@ -359,6 +359,25 @@ def older_exports_with_the_1_40_0_sentence(request, monkeypatch):
         monkeypatch.setattr(module, "build", lambda *args, **kwargs: restored(real(*args, **kwargs)))
 
 
+# the modules that hold a report to one recorded before 2.0.0
+_RECORDED_BEFORE_VERDICTS = {"test_advisories_scan", "test_analysis_off", "test_attestation_ci_formats", "test_attestation_output",
+                             "test_html_report", "test_preset_goldens", "test_pycache_listings"}
+
+
+@pytest.fixture(autouse=True, scope="module")
+def recorded_reports_without_verdicts(request):
+    """2.0.0 adds one block to a report, the verdict on each skill. Left out, a report is the one recorded earlier."""
+    name = request.module.__name__.rsplit(".", 1)[-1]
+    if name not in _RECORDED_BEFORE_VERDICTS and not name.startswith("test_golden_"):
+        yield
+        return
+    from spellwarden_cli import skill_verdicts
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(skill_verdicts, "for_report", lambda *_args: ())
+        yield
+
+
 @pytest.fixture(autouse=True)
 def account_stand_in(monkeypatch):
     """Spec 24, E6 amended: the guard and `pins pull` find the organisation directory from the account (the password database,
