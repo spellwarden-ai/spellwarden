@@ -20,7 +20,7 @@ GRADED_SEVERITIES = MappingProxyType({
     "SW-SKL-042": ("medium", "high"),  # the reasons it found for the archive
     "SW-SKL-043": ("low", "medium", "high", "critical"),  # `critical` for a named host, `low` for an example that leaves the host open
     "SW-SKL-044": ("low", "medium", "high", "critical"),  # `medium` in a skill that says it is about mining
-    "SW-SKL-045": ("low", "medium", "high"),  # `high` for what is downloaded, hidden or not mentioned in the skill's text
+    "SW-SKL-045": ("low", "medium", "high"),  # `high` for what is downloaded, hidden or lets somebody log in
     "SW-SKL-046": ("low", "medium", "high"),  # `high` for a step out of the container
     "SW-SKL-047": ("low", "medium", "high"),  # as the configuration rule grades the server, `medium` for one behind a public tunnel
     "SW-SKL-049": ("low", "medium", "high"),  # `high` from an address without a name or a place that takes anybody's uploads, `low` where the reader cannot follow the download to the end, and for a lesson that leaves the host open

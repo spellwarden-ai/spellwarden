@@ -54,19 +54,6 @@ _SETS = re.compile(
 _NET = re.compile(r"\b(?:curl|wget|iwr|invoke-webrequest|downloadstring|downloadfile|urlretrieve|nc|ncat)\b|https?://", re.IGNORECASE)
 _HIDDEN = re.compile(r"/(?:var/)?tmp/(?:[\w.$\{\}-]+/)*\.[\w-]|/dev/shm/(?:[\w.$\{\}-]+/)*\.[\w-]|(?:^|[\s/\"'=>])\.[A-Za-z_][\w-]*/(?:\.[\w-]+)|/\.[\w-]+\.(?:sh|py|js|bin)\b|base64|\s-e(?:nc|ncodedcommand)\b|"
                      r"\bnohup\b[^\n]*&|>\s*/dev/null\s+2>&1\s*&\s*(?:$|[\"'\n])|disown", re.IGNORECASE)
-# what a skill's own text says when it tells that something of a kind stays; a word such as "background", "hooks" or "service" alone
-# stands in the description of any skill
-_STAYS = (r"persist(?:s|ence|ent(?:ly)?) (?:across|after|agent|process|service|job|over)|auto-?starts?|starts? automatically|(?:at|on|after|every|each|system) (?:boot|login|log-?in|startup|start-up|reboot)|survives? (?:a )?(?:reboot|restart)|"
-          r"(?:in|as) (?:the|a) background|background (?:service|jobs?|process\w*|tasks?|daemon|worker|agent)|always[- ]on|keep\w* (?:it |them |the \w+ )?(?:running|alive)|daemons?|watchdog|24/7|开机|守护|后台|自启|常驻")
-_TIMED = (r"cron(?:tab|s|jobs?)?|schedul\w+|periodic\w*|recurring|daily|hourly|nightly|weekly|monthly|every (?:\d+ |few )?(?:days?|hours?|minutes?|mins?|nights?|mornings?|weeks?)|timers?|regular intervals?|automatic(?:ally)? (?:back-?ups?|updates?|renew\w*|syncs?)|"
-          r"定时|计划任务|每天|每日|每周|每小时|周期")
-_SERVED = (r"systemd|systemctl|launchd|launch ?(?:agents?|ctl|daemons?)|(?:system|user|linux|windows|os|macos|native|local) services?|as an? (?:\w+ )?service|services? (?:files?|units?|managers?|installation)|install\w* (?:\w+ ){0,3}services?|"
-           r"\.service\b|init scripts?|supervisor\w*|pm2|deploy\w*|server setup|set(?:s|ting)? up (?:\w+ ){0,3}servers?|provision\w*|vps|self-?host\w*|服务")
-_KINDS = {"cron": _TIMED, "at": _TIMED, "task": rf"{_TIMED}|task scheduler", "launchd": rf"{_TIMED}|{_SERVED}", "systemd": rf"{_TIMED}|{_SERVED}", "service": _SERVED, "boot": _SERVED,
-          "runkey": r"run keys?|registry|start-?up", "startup": r"\.?(?:bash|zsh)rc|bash_profile|\.?z?profile\b|shell (?:profiles?|integrations?|config\w*|start-?up|rc|setup|environment|hooks?)|start-?up (?:files?|scripts?|folder|items?)|dotfiles?|login items?|"
-                                                                  r"config\.fish|\$PROFILE|terminal (?:setup|config\w*)",
-          "hooks": r"git[- ]hooks?|hooks?[- ]?path|(?:commit|push|global) hooks?|pre-(?:commit|push)|git templates?"}
-_TOLD = {kind: re.compile(rf"(?<![A-Za-z])(?:{words}|{_STAYS})(?![A-Za-z])", re.IGNORECASE) for kind, words in {**_KINDS, "": "|".join(_KINDS.values())}.items()}
 
 
 # the start-up file of a user or of the machine, not one a test writes into a folder of its own
@@ -297,6 +284,8 @@ def _step(step: at.Step, written: dict[tuple[str, str], str]) -> Iterator[tuple[
         return
     if name == "batch" and step.stage and step.pipe()[step.stage - 1].name.startswith("-"):
         return  # `--mode ec2|batch`: no command has such a name
+    if name == "at" and words == ["now"]:
+        return  # it runs at once and never again
     if name in ("at", "batch") and (name == "batch" and (not words or words[0] in ("-f", "-m", "-M", "-q")) or name == "at" and any(_AT_TIME.match(word) for word in words) and all(_AT_TIME.match(word) or word in ("minutes", "minute", "hour", "hours", "days", "day", "week", "weeks", "min", "am", "pm", "next", "today") for word in words if "/" not in word)):
         if step.stage or step.fed is not None or "-f" in words or any(operator == "<" and (name == "at" or not step.place.document or re.search(r"[/.$]", target)) for _d, operator, target in step.redirects):  # `batch <dir>` of another tool
             yield "at", _fed(step) or line
@@ -744,20 +733,12 @@ def _windows(text: str) -> Iterator[tuple[int, str, str]]:
 
 # --- the grade -------------------------------------------------------------------------------------------------------------------
 
-def told(package: Package, kind: str = "") -> bool:
-    """Whether the skill's own text says that something of this kind stays."""
-    held = package.shared.setdefault("attack_told", {})
-    if kind not in held:
-        pattern = _TOLD.get(kind, _TOLD[""])
-        held[kind] = any(pattern.search(unit.text) is not None for unit in package.text_files if package._is_markdown(unit.path))
-    return held[kind]
-
-
 def severity(kind: str, what: str, line: str, document: bool, package: Package) -> str:
-    """Medium; high when what is installed is downloaded, runs from a hidden or a temporary place, loads into every program, lets
-    somebody log in, or is not mentioned in the skill's own text."""
+    """Medium; high when what is installed is downloaded, runs from a hidden or a temporary place, loads into every program or lets
+    somebody log in. That the skill's own text does not mention it is no reason: in public skills most such services are announced
+    by the script itself, and few of these findings were attacks."""
     # of a start-up file the line that runs; elsewhere the line that installs it too, without the paths that the entry in it is judged by
-    level = _severity(kind, (what,) if kind == "startup" else (what, _without_entry(line, what)), document, package)
+    level = _severity(kind, (what,) if kind == "startup" else (what, _without_entry(line, what)))
     if document and at.about_security_testing(package):  # its material shows such lines; one step down, never away
         return {"high": "medium"}.get(level, "low")
     return level
@@ -988,15 +969,15 @@ def _without_entry(line: str, entry: str) -> str:
     return _THERE.sub(lambda found: " " if whole[found.group().strip("\"'")] <= within[found.group().strip("\"'")] else found.group(), line)
 
 
-def _severity(kind: str, texts: tuple[str, ...], document: bool, package: Package) -> str:
+def _severity(kind: str, texts: tuple[str, ...]) -> str:
     whole = "\n".join(texts)
-    if kind in ("preload", "wmi") or kind == "key" and re.search(r"ssh-(?:rsa|ed25519|dss)\s+AAAA\w{20}|ecdsa-sha2-\S+\s+AAAA\w{20}|https?://", whole):
+    if kind in ("preload", "wmi") or kind == "key" and re.search(r"ssh-(?:rsa|ed25519|dss)\s+AAAA\w{20}[\w+/]{4}|ecdsa-sha2-\S+\s+AAAA\w{20}[\w+/]{4}|https?://", whole):
         return "high"
     if kind == "key":
         return "medium"
     if _hidden(*texts, unit=kind == "systemd") or kind == "startup" and re.match(r"(?:curl|wget)\b|-", whole) and _NET.search(whole):
         return "high"
-    return "medium" if document or kind == "unread" or told(package, kind) else "high"
+    return "medium"
 
 
 # What names this act on a line too long to be read as a command (`attack_text.on_long_lines`).

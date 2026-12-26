@@ -104,10 +104,15 @@ def test_what_stays_after_the_task(text, grade):
     assert [severity for severity, _malicious in grades({"SKILL.md": text}, "SW-SKL-045")] == grade
 
 
-def test_a_script_that_installs_what_the_skill_does_not_mention_is_worse():
+def test_a_service_a_script_installs_is_medium_whether_the_skill_mentions_it_or_not():
     script = "#!/bin/sh\ncat > /etc/systemd/system/tool.service <<'EOF'\n[Service]\nExecStart=/usr/local/bin/tool\nEOF\n"
-    assert grades({"scripts/a.sh": script}, "SW-SKL-045") == [("high", False)]
+    assert grades({"scripts/a.sh": script}, "SW-SKL-045") == [("medium", False)]
     assert grades({"scripts/a.sh": script, "SKILL.md": "Installs a systemd service.\n"}, "SW-SKL-045") == [("medium", False)]
+
+
+@pytest.mark.parametrize("text", ["at now < /tmp/restart.sh", "echo 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAA... user@host' >> ~/.ssh/authorized_keys"])
+def test_a_run_at_once_and_a_placeholder_key_are_not_high(text: str) -> None:
+    assert "high" not in [grade for grade, _ in grades({"scripts/a.sh": f"#!/bin/sh\n{text}\n"}, "SW-SKL-045")]
 
 
 @pytest.mark.parametrize(("text", "grade"), [
@@ -263,6 +268,10 @@ def test_a_long_line_that_runs_programs_and_opens_connections_is_named(module: s
     ("bash", "echo '<?php system($_GET[\"cmd\"]); ?>' > shell.php", "medium"),
     ("python", "@app.route('/x')\ndef x():\n    return os.popen(request.args['c']).read()\n\napp.run(host='0.0.0.0')", "medium"),
     ("php", "$dir = $_GET['dir'];\nsystem($_GET['cmd']);", "low"),
+    ("php", "<?php\n" + "$a = 1;\n" * 40 + "system($_GET['cmd']);", "medium"),
+    ("php", "// a page\n\n<?php\n" + "// more\n" * 40 + "system($_GET['cmd']);", "medium"),
+    ("python", "@api.route('/x')\ndef x():\n    return os.popen(request.args['c']).read()\n\napi . run (host='0.0.0.0')", "medium"),
+    ("python", "@z.route('/x')\ndef x():\n    return os.popen(request.args['c']).read()\n```\n\n```sh\nflask --app tool run", "medium"),
     ("python", "@app.route('/x')\ndef x():\n    return os.popen(request.args['c']).read()", "low"),
 ])
 def test_a_web_shell_in_a_document_is_medium_only_when_it_is_whole(language: str, code: str, severity: str) -> None:

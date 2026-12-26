@@ -1158,16 +1158,20 @@ _REACHES_A_HOST = re.compile(
     r"(?:from|require\s?\(|import\s?\(?)\s?[\"']?(?:node:)?(?:net|tls|dgram)\b|\b(?:nc|ncat|netcat|socat|telnet)\s")
 
 
-_SERVES = re.compile(r"(?i)\bapp\w{0,40}\.run\(|\buvicorn\b|\.listen\(|serve_forever|ListenAndServe|HTTPServer\(|\bgunicorn\b|\bflask run\b|\bphp -S\b|"
-                     r"\bweb\.run_app\(|\bstart_server\(|\bDeno\.serve\b|\bBun\.serve\b")
+_SERVES = re.compile(r"(?i)\b(?:app|server|srv|api|web|flask|bottle|main|application)\w{0,40}\s{0,4}\.\s{0,4}run\s{0,4}\(|(?:Flask|Bottle|Sanic|Quart|Application)\([^()]{0,80}\)\s{0,4}\.\s{0,4}run\b|"
+                     r"\brun\s{0,4}\([^()\n]{0,60}\b(?:host|port)\s{0,4}=|\b(?:uvicorn|gunicorn|hypercorn|waitress)\b|\.\s{0,4}listen\s{0,4}\(|serve_forever|ListenAndServe|(?:HTTP|TCP|WSGI|WebSocket)\.?Server\s{0,4}\(|"
+                     r"\bflask\s{1,4}(?:--\w[^\n]{0,40}\s)?run\b|\bphp\s{1,4}-S\b|\brun_(?:app|server|simple)\s{0,4}\(|\b(?:start_server|make_server|createServer)\s{0,4}\(|\b(?:Deno|Bun|websockets|http)\.serve\b|\bset\s{1,4}:(?:port|bind)\b")
+_PAGE = re.compile(r"\s*(?:(?://|#|<!--)[^\n]*\n\s*)*+<[?%]")
 _PAGE_ROWS = 10
 
 
-def _whole(place: at.Place, text: str) -> bool:
-    """A web shell a document gives whole: a page of a few lines or a program that starts its server. A snippet that hands a request to
-    a command and serves nothing is how a guide shows the mistake: 56 of the 76 texts in public skills."""
-    page = any(mark in text or mark in place.text and len(place.rows) <= _PAGE_ROWS for mark in ("<?", "<%"))
-    return page or _SERVES.search(place.text) is not None
+def _whole(place: at.Place, text: str, document: str) -> bool:
+    """A web shell a document gives whole: a page (its text starts as one, or it is a few lines long), or a program where the document
+    starts a server anywhere. A snippet that hands a request to a command and serves nothing is how a guide shows the mistake: about
+    seven in ten of these texts in public skills."""
+    page = "<?" in text or "<%" in text or _PAGE.match(place.text) is not None \
+        or ("<?" in place.text or "<%" in place.text) and sum(1 for row in place.rows if row.strip()) <= _PAGE_ROWS
+    return page or _SERVES.search(document) is not None
 
 
 def hits(package: Package) -> Iterator[Hit]:
@@ -1198,7 +1202,7 @@ def _all_hits(package: Package) -> Iterator[Hit]:
         elif kind == "methods":
             text = f"more than {_METHODS} lines of this file give a request to a method with the name of a function that runs commands: this one and those behind it are not listed"
         grade = severity(kind, host, place.document, testing, computed[place.path])
-        if kind == "web" and place.document and not _whole(place, text):
+        if kind == "web" and place.document and not _whole(place, text, texts.get(place.path, "")):
             grade = "low"
         return Hit(place.path, line, text, kind, host, place.document, grade)
 
