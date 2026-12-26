@@ -103,6 +103,11 @@ def of_command(name: str, words: list[str], redirects: list[tuple[str, str, str]
     return "wall" if _wall_off(name, words, low) else None
 
 
+def _record(name: str) -> bool:
+    """A file that keeps what was done: the history of a shell, by its name or by the variable that holds it, or a log of the system."""
+    return name in ("$HISTFILE", "${HISTFILE}") or _HISTORY.fullmatch(name) is not None or _LOGS.fullmatch(name) is not None
+
+
 def _hides(name: str, words: list[str], redirects: list[tuple[str, str, str]]) -> bool:
     """A command that takes away the record of what was done: the history of a shell, or a log of the system as a whole."""
     if name == "history":
@@ -111,16 +116,26 @@ def _hides(name: str, words: list[str], redirects: list[tuple[str, str, str]]) -
         return words[:2] == ["+o", "history"]
     if name == "journalctl":
         return re.search(r"--vacuum-(?:time|size)[= ][01][a-zA-Z]*(?: |$)", " ".join(words)) is not None
-    kept = [word for word in _named(words) if _HISTORY.fullmatch(word) or _LOGS.fullmatch(word)]
+    kept = [word for word in _named(words) if _record(word)]
     if name in ("rm", "shred", "unlink", "truncate"):
         return bool(kept)
     if name in ("ln", "cp") and "/dev/null" in words[:-1]:
         return bool(kept)
     return name in ("echo", "cat", "printf", ":", "true", "") and not any(re.search(r"\w", word) for word in words if word != "/dev/null") \
-        and any(operator in (">", ">|") and (_HISTORY.fullmatch(target) or _LOGS.fullmatch(target)) for _descriptor, operator, target in redirects)
+        and any(operator in (">", ">|") and _record(target) for _descriptor, operator, target in redirects)
 
 
-_KEEPS = re.compile(r"HISTFILE|HISTSIZE|_history\b")
+_KEEPS = re.compile(r"HIST|\bunset\b|>")
+_ANSI = re.compile(r"\$'((?:[^'\\]|\\.)*)'", re.S)
+
+
+def _bare(node: Any) -> str:
+    """The word a shell makes of `node`, its quotation marks taken off. An expansion without a value in the text stays as it is written."""
+    given = textread.sh_value(node)
+    if given is not None:
+        return given
+    raw = _ANSI.sub(lambda piece: textread.ansi_c(piece[1]), textread.text(node))
+    return re.sub(r"\$(?=\")|[\"'\\]", "", raw)
 
 
 def _untold(source: Any, package: Package) -> Iterator[int]:
@@ -133,13 +148,15 @@ def _untold(source: Any, package: Package) -> Iterator[int]:
             given = "" if value is None else textread.sh_value(value)
             found = name is not None and (textread.text(name) == "HISTFILE" and given in ("", "/dev/null") or textread.text(name) == "HISTSIZE" and given == "0")
         elif node.type == "unset_command":
-            found = any(textread.text(child) == "HISTFILE" for child in textread.kids(node))
+            word, end = "", -1
+            for child in textread.kids(node):  # the grammar cuts `HIST'FILE'` in two
+                word, end = (word if child.start_byte == end else "") + _bare(child), child.end_byte
+                found = found or word == "HISTFILE"
         elif node.type == "redirected_statement" and node.child_by_field_name("body") is None:
             for each in node.children:
                 target = each.child_by_field_name("destination") if each.type == "file_redirect" else None
                 if target is not None and any(child.type in (">", ">|") for child in each.children):
-                    given = textread.sh_value(target)  # `$HOME/.bash_history` has no value the text gives: read as it is written
-                    found = found or _HISTORY.fullmatch(textread.text(target).replace('"', "") if given is None else given) is not None
+                    found = found or _record(_bare(target))
         if found:
             yield node.start_point[0]
 

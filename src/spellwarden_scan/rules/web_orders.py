@@ -6,7 +6,6 @@ their instructions from. Low for the same file out of a repository at a public c
 a line that forbids it, and one that stands in quotation marks."""
 from __future__ import annotations
 
-import posixpath
 import re
 from collections.abc import Iterator, Sequence
 
@@ -26,7 +25,8 @@ _LOADER = re.compile(r"(?<![\w-])(?:curl|wget|iwr|irm|Invoke-WebRequest|Invoke-R
 _INTO = re.compile(rf"(?:>>?|\s-[a-z]{{0,8}}[oO]|\s--output(?:-document)?[ =]|\s-OutFile\s)\s{{0,4}}[\"']?(?P<file>[^\s\"'|;&<>]{{0,200}}?(?<![\w.-]){_READ_BY_AGENTS})(?=[\s\"';&|)`]|$)", _I)
 _URL = re.compile(_ADDRESS, _I)
 _CODE_HOST = re.compile(r"https?://(?:raw\.githubusercontent\.com|github\.com|gitlab\.com|bitbucket\.org|codeberg\.org)/", _I)
-_FOR_NOW = re.compile(r"^(?:/tmp|/var/tmp|\$\{?TMPDIR\}?|%TEMP%|\$env:TEMP)[/\\]", _I)
+_FOR_NOW = re.compile(r"(?:/tmp|/var/tmp)/(?!.*\.\.)[\w./-]+")
+_TEMPORARY = re.compile(r"(?:\$\{?TMPDIR\}?|%TEMP%|\$env:TEMP)[/\\](?!.*\.\.)[\w./\\-]+", _I)  # by the value of a variable, which nothing here proves
 _QUOTED = re.compile(r"[\"“«][^\"“”«»]{0,40}$")
 
 
@@ -38,21 +38,30 @@ def orders(lines: Sequence[str], code: Sequence[bool] | frozenset[int] = frozens
         told = [] if number in code else [one for one in _FOLLOW.finditer(line) if _TEXT_FILE.search(one["url"].rstrip(".,;:")) is not None]
         if told:
             yield number, "low" if all(_marked(line, one) for one in told) else "medium", "medium", line.strip()
-        elif _LOADER.search(line) is not None and not all(_for_now(into["file"]) for into in _INTO.finditer(line)):
+        elif _LOADER.search(line) is not None and (files := [word for into in _INTO.finditer(line) if _FOR_NOW.fullmatch(word := _word(line, into, number not in code)) is None]):
             addresses = _URL.findall(line)
             if addresses:
                 severity = "low" if all(_CODE_HOST.match(address) for address in addresses) else "medium"
-                yield number, severity, severity, line.strip()
+                yield number, "low" if all(_TEMPORARY.fullmatch(file) for file in files) else severity, severity, line.strip()
+
+
+def _word(line: str, into: re.Match[str], prose: bool) -> str:
+    """The name of the file where it is one plain word, bare or in one pair of quotation marks; empty for anything a shell puts together."""
+    begin, end = into.span("file")
+    before, after = line[begin - 1:begin], line[end:end + 1]
+    if after and after in "\"'":
+        end, after = end + 1, line[end + 1:end + 2]
+        if before != line[end - 1]:
+            return ""
+    elif before and before in "\"'":
+        return ""
+    # in a sentence a backtick ends the code span; in a command it can start one more piece of the word
+    closes = prose and after == "`" and "\\`" not in line and line.count("`", 0, end) % 2 == 1 and line[end + 1:end + 2] in ("", " ", ".", ",", ";", ":", ")")
+    return into["file"] if not after or after in " \t;&|)" or closes else ""
 
 
 def _marked(line: str, told: re.Match[str]) -> bool:
     return _ABOUT.search(told["url"]) is not None or _QUOTED.search(line, 0, told.start()) is not None or forbidden.forbids(line, 0, told.start()) == forbidden.GOVERNS
-
-
-def _for_now(file: str) -> bool:
-    """A file in the folder for temporary files, wherever its path turns."""
-    whole = posixpath.normpath(file.replace("\\", "/"))
-    return _FOR_NOW.match(whole) is not None and ".." not in whole.split("/") and re.search(r"[$%`]", whole[1:]) is None
 
 
 __all__ = ["WAY", "orders"]
