@@ -274,7 +274,7 @@ def _all(package: Package) -> Iterator[Hit]:
             bomb = _BOMB.search(text)
             if bomb is not None and source.lang == "bash":
                 yield _of_row(source, (text.count("\n", 0, bomb.start()), "high"), 0, source.path in documents, "bomb")
-            if source.lang == "bash" and source.root is not None and _KEEPS.search(text) is not None:
+            if source.lang == "bash" and source.root is not None and _KEEPS.search(re.sub(r"[\"'\\]", "", text)) is not None:
                 rows = source.text.split("\n")
                 for row in _untold(source, package):
                     yield Hit(source.path, source.first_line + row, rows[row].strip() if row < len(rows) else "", "trail", source.path in documents, _LEVEL["trail"])
