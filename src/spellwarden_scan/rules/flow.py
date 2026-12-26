@@ -47,16 +47,19 @@ class Hit:
 
 class Scope:
     """The names of one function, over those of what encloses it."""
-    __slots__ = ("values", "outer", "weak", "shared", "sub", "given", "filled", "local")
+    __slots__ = ("values", "outer", "weak", "shared", "sub", "given", "filled", "local", "left", "inner", "maybe")
 
-    def __init__(self, outer: Scope | None = None, *, sub: bool = False) -> None:
+    def __init__(self, outer: Scope | None = None, *, sub: bool = False, inner: bool = False) -> None:
         self.values: dict[str, Value] = {}
         self.outer = outer
         self.sub = sub  # a shell's own: what it assigns starts from what the outer one holds
         self.given: set[str] = set()  # the parameters that still are what the caller gave
         self.filled: dict[str, Value] = {}  # what was put into them
-        self.shared: set[str] = set()  # names of an enclosing scope this one assigns (`global`, `nonlocal`)
-        self.local: set[str] = set()  # the names a shell function keeps for itself
+        self.inner = inner  # a block of the function around it, which keeps the names it declares
+        self.shared: dict[str, bool] = {}  # names of an enclosing scope this one assigns (`global`, `nonlocal`), and whether it is the outermost one
+        self.local: dict[str, int] = {}  # the names a shell function keeps for itself, with the branches around the line that says so
+        self.left: dict[str, Value] = {}  # what it gave the others, which its caller finds
+        self.maybe = 0  # inside what may not run, or runs in a shell of its own
         self.weak = 0  # inside a branch or a loop: an assignment adds to what a name can be
 
     def get(self, name: str) -> Value | None:
@@ -76,15 +79,39 @@ class Scope:
             scope = scope.outer
         return self
 
-    def put(self, name: str, value: Value, *, add: bool = False) -> None:
-        held = self.values.get(name)
+    def whole(self) -> Scope:
+        """The scope of the function a block is in."""
+        scope = self
+        while scope.inner and scope.outer is not None:
+            scope = scope.outer
+        return scope
+
+    def outermost(self) -> Scope:
+        scope = self
+        while scope.outer is not None:
+            scope = scope.outer
+        return scope
+
+    def put(self, name: str, value: Value, *, add: bool = False, again: bool = False) -> bool:
+        """`add`: the name can still hold what it held. `again`: in a loop, where what it held can be the entry of a round before; gives
+        whether it was."""
+        held, marked = self.values.get(name), False
+        if self.sub and name not in self.local:
+            self.left[name] = fv.either((self.left.get(name, NOTHING), value.left())) if add or self.weak or self.maybe else value.left()
         if held is None and self.sub and (add or self.weak) and self.outer is not None:
             held = self.outer.get(name)
         if held is not None and (add or self.weak):
-            if not add and held.origins and (entries := Reading.entries_of(value)):  # what it held is an entry of a round before, not one beside this
-                held = held.each(lambda o: replace(o, entry=True) if (o.kind, o.name) in entries else o)
+            if again and held.origins and (entries := Reading.entries_of(value)):
+                now = held.again(entries)
+                held, marked = now, now is not held
             value = fv.either((held, value))
         self.values[name] = value
+        return marked
+
+    def close(self) -> None:
+        """Behind a branch, a `local` in it says nothing."""
+        while self.local and next(reversed(self.local.values())) > self.weak + self.maybe:
+            self.local.popitem()
 
 
 @dataclass
@@ -95,6 +122,9 @@ class State:
     meter: Any
     first_line: int
     files: dict[str, Value] = field(default_factory=dict)  # what the program wrote, by the place
+    rewritten: dict[str, int] = field(default_factory=dict)  # how often it wrote there again
+    sums: dict[tuple[tuple[str, int], ...], int] = field(default_factory=dict)  # the places it took the sum of, each with that number
+    summed: list[tuple[tuple[str, int], ...]] = field(default_factory=list)  # the same in their order
     below: dict[str, Value] = field(default_factory=dict)  # and all of it below each folder
     plain: set[str] = field(default_factory=set)  # the temporary files that hold a text the program spells out
     scripts: dict[str, tuple[str, int]] = field(default_factory=dict)  # the programs it writes, each with the line its text starts on
@@ -116,8 +146,11 @@ class Reading:
         self.state, self.lines, self.first_line = state, lines, first_line
         self.fixed = fixed  # the line of the file every line of a nested command is on
         self.host: Reading | None = None  # the reading of the program that starts this command
+        self.nested = False  # a program inside another one: the holes in its text are real ones
         self.depth = 0
         self.loops = 0  # the loops around what is read
+        self.level = -1  # the branches around what every round of the innermost of them reads
+        self.loose: list[tuple[Scope, str, int]] = []  # the names a branch in it gave an entry of the round, with the branches around that
         self.scope = Scope()
         self.folder: tuple[str, ...] = ()  # where the program went (`cd`), which its relative paths start from
 
@@ -125,6 +158,10 @@ class Reading:
 
     def line(self, node: Any) -> int:
         return self.fixed or self.first_line + node.start_point[0]
+
+    def plain(self, text: str) -> str:
+        """A text of the file; what stands for an unknown part is no character of it."""
+        return text if self.nested or HOLE not in text and END not in text else text.replace(HOLE, "\ufffd").replace(END, "\ufffd")
 
     def tick(self) -> None:
         self.state.nodes += 1
@@ -165,7 +202,12 @@ class Reading:
         """Reads what may not run, or may stop half way: a name it gives a value can still hold what it held before."""
         scope, before = self.scope, dict(self.scope.values)
         self.state.nodes += len(before) // 8
-        found = run()
+        scope.maybe += 1
+        try:
+            found = run()
+        finally:
+            scope.maybe -= 1
+            scope.close()
         for name, value in list(scope.values.items()):
             if (held := before.get(name)) is not None and held is not value:
                 scope.values[name] = fv.either((held, value))
@@ -210,14 +252,39 @@ class Reading:
         found = []
         for _ in range(1 if self.loops else 2):
             self.loops += 1
+            level, self.level = self.level, self.branched() + 1
             try:
                 found.append(run())
             finally:
                 self.loops -= 1
+                self.level = level
             for holder, name, held in self.held():
                 if before.get((id(holder), name)) is not held:
-                    holder.values[name] = held.left()
+                    holder.values[name] = held.before()
         return found
+
+    def branched(self) -> int:
+        """The branches and loops of the function around what is read."""
+        scope, found = self.scope, self.scope.weak
+        while (scope.inner or scope.sub) and scope.outer is not None:
+            scope = scope.outer
+            found += scope.weak
+        return found
+
+    def keep(self, name: str, value: Value, holder: Scope | None = None, *, add: bool = False) -> None:
+        """Gives a name of this function a value."""
+        holder = holder or self.scope
+        if holder.put(name, value, add=add, again=self.level >= 0) and (around := self.branched()) > self.level:
+            self.loose.append((holder, name, around))
+
+    def close(self) -> None:
+        """Behind a branch, what it gave a name can stand beside an entry of a round before."""
+        self.scope.close()
+        if self.loose:
+            around = self.branched()
+            while self.loose and self.loose[-1][2] > around:
+                holder, name, _ = self.loose.pop()
+                holder.values[name] = holder.values[name].left()
 
     def weakly(self, run: Callable[[], Any]) -> Any:
         """Reads what may not run at all."""
@@ -227,6 +294,7 @@ class Reading:
             return run()
         finally:
             scope.weak -= 1
+            self.close()
 
     @staticmethod
     def entries_of(value: Value) -> frozenset[tuple[str, str]]:
@@ -286,6 +354,9 @@ class Reading:
         if self.state.facts is not None:
             self.state.facts.file("writes", target.texts, line, self.shown(line))
         paths = [path for path in self.places(target.texts) if HOLE + END not in path and _place(path) and path != "/dev/null"]
+        for place in map(_place, paths):
+            if place in self.state.files:
+                self.state.rewritten[place] = self.state.rewritten.get(place, 0) + 1
         if not content.origins:
             if len(content.texts) == 1 and paths and len(self.state.scripts) < 40 and "\n" in content.texts[0]:
                 self.state.scripts.update({_place(path): (content.texts[0], line) for path in paths})
@@ -332,7 +403,7 @@ class Reading:
                 self._sent(line, origin, host, drop, "copy" if copied else "body", shown)
             together = self.state.sent.setdefault(host, {})  # what goes to one place counts together, wherever in the file it is sent
             for origin in body.origins:
-                if origin.kind == "environment" and origin.grade == fv.PART and len(together) < fv.TEXTS and not (host and fv.owns(origin, host, "body")):
+                if origin.kind == "environment" and origin.grade == fv.PART and len(together) < fv.TEXTS:
                     together[origin.name] = None
                     if secrets := fv.named_secrets(together):
                         self._sent(line, replace(origin, name=", ".join(secrets[:4]), grade=fv.WHOLE), host, drop, "several", shown)
@@ -361,7 +432,7 @@ class Reading:
                 continue
             if origin.name and attack_text.address(origin.name) == attack_text.LOCAL:
                 continue
-            severity = "low" if origin.grade == fv.UNSURE or _inside(origin.name) else "high" if drop_hosts.anybody(origin.name.split("/")[0]) else "medium"
+            severity = "low" if origin.summed or origin.grade == fv.UNSURE or _inside(origin.name) else "high" if drop_hosts.anybody(origin.name.split("/")[0]) else "medium"
             self._hit(kind, line, origin, origin.name, severity, "")
 
     def _runs(self, name: str) -> bool:
@@ -379,6 +450,7 @@ class Reading:
         way += f", through line{'s' if len(through) > 1 else ''} {', '.join(through)}" if through else ""
         way += f", runs on line {line}" if kind != SEND else f", sent {f'to {host} ' if host else ''}on line {line}"
         way += "; a condition stands between, and what it leaves out was not followed" if origin.asked and severity in ("low", "high") else ""
+        way += "; the text compares a checksum of it, and the scanner does not prove that the check covers what runs" if origin.summed else ""
         self.state.hits[key] = Hit(self.state.path, line, shown or self.shown(line), origin.kind if kind == SEND else kind, host, severity, way, self.state.document, origin.line)
 
     # --- commands --------------------------------------------------------------------------------------------------------
@@ -405,7 +477,7 @@ class Reading:
                     self.state.past = line
                 continue
             reading = Shell(self.state, text.split("\n"), 1, fixed=line)
-            reading.depth, reading.host, reading.folder = self.depth + 1, self, self.folder
+            reading.depth, reading.host, reading.folder, reading.nested = self.depth + 1, self, self.folder, True
             reading.holes = replace(command, texts=(), name="", target=None)
             if own is not None:
                 reading.scope, reading.functions, reading.running, reading.open = own.scope, own.functions, own.running, own.open
@@ -424,7 +496,7 @@ class Reading:
             if root is None or root.has_error:
                 return None
             reading = (flow_code.Python if lang == "python" else flow_code.JavaScript)(self.state, text.split("\n"), first or 1, fixed=0 if first else line)
-            reading.depth, reading.host, reading.folder = self.depth + 1, None if first else self, self.folder
+            reading.depth, reading.host, reading.folder, reading.nested = self.depth + 1, None if first else self, self.folder, True
             reading.holes, reading.given, reading.words = Value(origins=program.origins), given, tuple(args)
             reading.program(root)
             found.append(fv.join(reading.printed))
@@ -510,6 +582,9 @@ _TEMPORARY = re.compile(HOLE + r"(?:tmp_path|tmpdir|tmp_path_factory|(?:mkdtemp|
 
 def _place(path: str) -> str:
     path = path.strip().strip("\"'").removeprefix("./")
+    if "//" in path or "/." in path:  # the same place, written another way
+        path = re.sub(r"(?<!:)/(?:\.?/)+", "/", path)
+        path = re.sub(rf"(?:^|(?<=/))(?!\.\./)[^/{HOLE}]+/\.\./", "", path)
     return re.sub(r"/(?:\*[^/]*/?|\.)?$", "", path).rstrip("/")
 
 
@@ -553,8 +628,15 @@ _ASSIGNING = frozenset({"export", "declare", "typeset", "local", "readonly"})
 _PROXIES = ("http_proxy", "https_proxy", "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "all_proxy")
 _PACKS = {"gzip": ".gz", "pigz": ".gz", "bzip2": ".bz2", "xz": ".xz", "zstd": ".zst", "lz4": ".lz4", "compress": ".Z"}
 _PRINTED = ("-", "/dev/stdout", "/dev/fd/1", "/proc/self/fd/1")
-_SUM = "sum of "  # the name of the unknown text a program that sums a file prints
-_SUMS = frozenset({"sha256sum", "sha512sum", "shasum", "b2sum"})
+_SUM = "sum of "  # the name of the unknown text a program that sums a file prints, with the number `State.sums` gives it
+_SUMMING = re.compile(r"(?:sha256sum|sha512sum|shasum|b2sum)\0(?:(?:--|-[bt]|--binary|--text|(?:-a\0?|--algorithm[=\0])(?:224|256|384|512))\0)*[^\0]+")
+# the first field or the first 64 or 128 characters of its line, as they are
+_FIRST = {
+    "cut": re.compile(r"(?:-d\0?|--delimiter[=\0]) \0(?:-f\0?|--fields[=\0])1|(?:-f\0?|--fields[=\0])1\0(?:-d\0?|--delimiter[=\0]) |(?:-[bc]\0?|--(?:bytes|characters)[=\0])1?-(?:64|128)"),
+    "head": re.compile(r"(?:-c\0?|--bytes[=\0])(?:64|128)"), "tr": re.compile(r"(?:-d|--delete)\0(?:[ \n\r\t]|\\[nrt]|\[:(?:space|blank):\])+"),
+    **dict.fromkeys(("awk", "gawk", "mawk"), re.compile(r"\s*\{\s*print\s+\$1\s*(?:;\s*(?:exit\s*;?\s*)?)?\}\s*")),
+}
+_SUM_LINE = re.compile(r"[0-9a-fA-F]{40,128}[ \t]+\*?(\S.*)")
 _CHECKS = frozenset({"sha1sum", "sha256sum", "sha512sum", "shasum", "b2sum", "md5sum", "gpg", "gpgv", "cosign", "minisign", "slsa-verifier"})
 
 
@@ -583,6 +665,14 @@ def _socket(place: Value) -> str | None:
     """The host of `/dev/tcp/HOST/PORT`."""
     match = re.match(r"/dev/(?:tcp|udp)/([^/]+)/", _words(place))
     return match[1] if match is not None else None
+
+
+UNSAID = Value((HOLE + END,))
+
+
+def _summed(value: Value) -> bool:
+    """Whether a value can be the sum of a file."""
+    return any(text.startswith(HOLE + _SUM) for text in value.texts)
 
 
 def _words(value: Value) -> str:
@@ -665,11 +755,13 @@ class Shell(Reading):
             return self._held(Value((value,))) if value is not None else NOTHING
         text = textread.text(node)
         if "{" in text and (braces := re.fullmatch(r"([^{}]*)\{([^{}]*,[^{}]*)\}([^{}]*)", text)):
-            return Value(tuple(f"{braces[1]}{part}{braces[3]}" for part in braces[2].split(",")[:fv.TEXTS]))
+            return Value(tuple(self.plain(f"{braces[1]}{part}{braces[3]}") for part in braces[2].split(",")[:fv.TEXTS]))
         return self._held(Value((textread._unslash(text),)))
 
     def _held(self, value: Value) -> Value:
-        """A literal of a command another program built: its holes carry what that program put in."""
+        """A literal; in a command another program built its holes carry what that program put in."""
+        if not self.nested and any(HOLE in text or END in text for text in value.texts):
+            value = replace(value, texts=tuple(map(self.plain, value.texts)))
         return replace(value, origins=self.holes.origins) if self.holes.origins and any(HOLE in text for text in value.texts) else value
 
     def _variable(self, node: Any) -> Value:
@@ -683,6 +775,8 @@ class Shell(Reading):
             held = fv.join(value for key in "123456789" if (value := self.scope.get(key)) is not None)
         if held is not None and node.type == "expansion" and textread.text(node).startswith("${#"):
             return NOTHING  # its length
+        if held is not None and node.type == "expansion" and _summed(held) and not re.fullmatch(r"\$\{\w+(?:\[0\])?\}", textread.text(node)):
+            return UNSAID  # a part of it
         if held is None or held is NOTHING:
             if self.state.facts is not None and held is None and name.isupper():
                 self.state.facts.variable(name, self.line(node))
@@ -741,8 +835,14 @@ class Shell(Reading):
             return NOTHING
         if kind == "pipeline":
             printed: Value = self.given
-            for child in textread.kids(node):
-                printed = self.block(child, printed)
+            scope = self.scope
+            scope.maybe += 1
+            try:
+                for child in textread.kids(node):
+                    printed = self.block(child, printed)
+            finally:
+                scope.maybe -= 1
+                scope.close()
             return printed
         if kind == "redirected_statement":
             return self._redirected(node)
@@ -764,8 +864,7 @@ class Shell(Reading):
                 if values and all(child.type == "command_substitution" for child in values):  # `for line in $(cat .env)`
                     over = over.entered()
                 over = replace(over, target=None, texts=fv.join([Value((part,)) for text in over.texts for part in text.split()]).texts)
-                self.scope.put(textread.text(name), over)
-            return self._repeated(lambda: self.scope.put(textread.text(name), over) if name is not None else None, node.child_by_field_name("body"))
+            return self._repeated(lambda: self.keep(textread.text(name), over) if name is not None else None, node.child_by_field_name("body"))
         if kind in ("while_statement", "c_style_for_statement"):
             condition = node.child_by_field_name("condition")
             return self._repeated(lambda: self.block(condition) if condition is not None else None, node.child_by_field_name("body"))
@@ -873,19 +972,17 @@ class Shell(Reading):
         before = self.scope.get(key)
         if added and before is not None:
             held = fv.longer(before, held) if isinstance(before.target, fv.Items) or isinstance(held.target, fv.Items) else self.concat((before, held))
-        self.scope.put(key, held)
+        self.keep(key, held)
 
     def _declaration(self, node: Any) -> Value:
         words = [textread.text(child) for child in node.children[1:] if child.type == "word"]
         listed = textread.kids(node)
         keyword = textread.text(node.children[0]) if node.children else ""
-        if keyword == "local" and self.passed and not any("g" in word for word in words if word.startswith("-")):
+        if keyword == "local" and self.passed and not any(re.search("[gn]", word) for word in words if word.startswith("-")):
             for child in listed:
                 name = child.child_by_field_name("name") if child.type == "variable_assignment" else child if child.type == "variable_name" else None
                 if name is not None:
-                    self.scope.local.add(textread.text(name))
-                    if name is child:  # `local key`: whatever a name of the caller holds, this one is empty
-                        self.scope.put(textread.text(name), Value(("",)))
+                    self.scope.local.setdefault(textread.text(name), self.scope.weak + self.scope.maybe)
         for child in listed:
             if child.type == "variable_assignment":
                 self._assign(child)
@@ -901,7 +998,7 @@ class Shell(Reading):
                 rest = [child for child in redirect.children if child.is_named and child.type not in ("heredoc_start", "heredoc_body", "heredoc_end", "file_redirect")]
                 if inner is not None:
                     parts = [self.word(child) for child in inner.children if child.is_named and child.type != "heredoc_content"]
-                    text = textread.text(inner)
+                    text = self.plain(textread.text(inner))
                     if not parts and not self.fixed:
                         self.bodies[text] = self.line(inner)
                     given = Value((re.sub(r"\$\{?(\w+)\}?", lambda m: fv.hole(m[1]), text),), fv.join(parts).origins) if parts else Value((text,))
@@ -1056,8 +1153,8 @@ class Shell(Reading):
         return self._program(name, args, words, plain, given, line)
 
     def _program(self, name: str, args: list[Value], words: list[str], plain: list[Value], given: Value, line: int, *, function: bool = False) -> Value:
-        if name in ("cut", "awk", "head", "tr") and _words(given).startswith(HOLE + _SUM):
-            return given
+        if _summed(given) and (name in _FIRST or name in _LINES and name not in ("cat", "tee")):
+            return given if name in _FIRST and _FIRST[name].fullmatch("\0".join(words)) else UNSAID
         if name in ("curl", "wget"):
             return self._fetch(name, args, words, given, line)
         if name in ("echo", "printf", "print"):
@@ -1074,7 +1171,7 @@ class Shell(Reading):
                 given = given.entered()  # one line of it
             for word in words:
                 if re.fullmatch(r"[A-Za-z_]\w*", word):
-                    self.scope.put(word, replace(given, origins=tuple(o.at(line) for o in given.origins)))
+                    self.keep(word, UNSAID if _summed(given) else replace(given, origins=tuple(o.at(line) for o in given.origins)))
             return NOTHING
         if name in ("grep", "egrep", "fgrep", "rg", "ag"):
             return self._grep(args, words, given, line)
@@ -1088,8 +1185,12 @@ class Shell(Reading):
             return Value(origins=(replace(secret, line=line),))
         if name in _CHECKS and self._checked(name, words, given):
             return NOTHING
-        if name in _SUMS and self.state.files and (place := next((place for arg in plain for text in arg.texts if (place := _place(text)) in self.state.files), None)):
-            return Value((fv.hole(_SUM + place),))
+        if self.state.files and args and len(args[-1].texts) == 1 and _SUMMING.fullmatch("\0".join((name, *words))):
+            places = tuple((place, self.state.rewritten.get(place, 0)) for place in dict.fromkeys(map(_place, self.places(args[-1].texts))) if place in self.state.files)
+            if places and places not in self.state.sums:
+                self.state.sums[places] = len(self.state.summed)
+                self.state.summed.append(places)
+            return Value((fv.hole(f"{_SUM}{self.state.sums[places]}"),)) if places else NOTHING
         if name == "tee":
             for arg in plain:
                 self.write(arg, given, line)
@@ -1177,6 +1278,7 @@ class Shell(Reading):
         self.running.append(name)
         self.passed.append(args)
         held, self.scope = self.scope, Scope(self.scope, sub=True)
+        level, loose, self.level, self.loose = self.level, self.loose, -1, []
         base = self.lines, self.first_line
         for index, arg in enumerate(args, 1):
             self.scope.values[str(index)] = arg
@@ -1184,12 +1286,11 @@ class Shell(Reading):
         try:
             self.lines, self.first_line = self.bases.get(name, base)
             printed = self.block(self.functions[name], given)
-            for key, value in self.scope.values.items():  # a shell function's names are the program's own
-                if not key.isdigit() and key not in "@*" and key not in self.scope.local:
-                    held.put(key, value, add=True)
+            for key, value in self.scope.left.items():  # a shell function's names are the program's own
+                held.put(key, value, add=True)
             return replace(printed, origins=tuple(o.at(line) for o in printed.origins)) if line else printed
         finally:
-            self.scope = held
+            self.scope, self.level, self.loose = held, level, loose
             self.lines, self.first_line = base
             self.running.pop()
             self.passed.pop()
@@ -1237,7 +1338,7 @@ class Shell(Reading):
         return node is not None and node.type == "command" and textread.text(node).split()[0] in ("exit", "return")
 
     def _pinned(self, condition: Any, operator: str) -> None:
-        """`if [ "$sum" != "0a1b..." ]; then exit 1; fi`: behind it the file holds what the text says, whoever keeps it."""
+        """`if [ "$sum" != "0a1b..." ]; then exit 1; fi`: the text compares the sum of a file with one it spells out."""
         while condition is not None and condition.type == "test_command" and len(textread.kids(condition)) == 1:
             condition = textread.kids(condition)[0]
         parts = textread.kids(condition) if condition is not None and condition.type == "binary_expression" else []
@@ -1245,22 +1346,26 @@ class Shell(Reading):
             return
         texts = [self.word(part).texts for part in parts]
         for one, other in (texts, texts[::-1]):
-            if len(one) == len(other) == 1 and one[0].startswith(HOLE + _SUM) and one[0].endswith(END) and re.fullmatch(r"[0-9a-fA-F]{56,128}", other[0]):
-                place = one[0][len(HOLE + _SUM):-len(END)]
-                if (held := self.state.files.get(place)) is not None:
-                    self.state.files[place] = held.without("network")
+            if len(one) == len(other) == 1 and (taken := re.fullmatch(rf"{HOLE}{_SUM}(\d+){END}", one[0])) and re.fullmatch(r"[0-9a-fA-F]{56,128}", other[0]):
+                places = self.state.summed[int(taken[1])]
+                if all(self.state.rewritten.get(place, 0) == count for place, count in places):
+                    self._compared([place for place, _ in places])
 
     def _checked(self, name: str, words: list[str], given: Value) -> bool:
-        """A download that is compared with a sum or a signature: `echo "SUM  file" | sha256sum -c`. A sum the text does not hold comes
-        from where the file comes from, which says nothing for a place that can be anybody's."""
+        """Whether a program compares a file with a sum or a signature. `echo "SUM  file" | sha256sum -c` spells the sum out; one from
+        another file can come from where the download comes from."""
         if not any(word in ("-c", "--check", "--verify", "verify", "verify-blob", "-V", "-Vm") or re.fullmatch(r"-\w*c\w*", word) and "sum" in name for word in words):
             return False
-        text = " ".join((*given.texts, *words))
-        for place, held in list(self.state.files.items()):
-            spelled = re.search(rf"\b[0-9a-f]{{40,128}}\b[ *]+(?:\S*/)?{re.escape(place.rpartition('/')[2])}(?![\w.-])", text) is not None
-            if held.of("network") and (spelled or not any(drop_hosts.anybody(o.name) for o in held.of("network"))):
-                self.state.files[place] = held.without("network")
+        if "sum" in name and given.texts:
+            lines = [[found for line in text.replace("\\n", "\n").splitlines() if (found := _SUM_LINE.fullmatch(line.strip()))] for text in given.texts]
+            named = [{_place(path) for found in listed for path in self.places([found[1]])} for listed in lines]
+            self._compared(place for place in set.intersection(*named) if HOLE + END not in place)
         return True
+
+    def _compared(self, places: Iterable[str]) -> None:
+        for place in places:
+            if (held := self.state.files.get(place)) is not None:
+                self.state.files[place] = held.each(lambda o: o if o.summed or o.kind != "network" else replace(o, summed=True))
 
     def _uploaded(self, name: str, args: list[Value], words: list[str], plain: list[Value], given: Value, line: int) -> Value:
         """A copy into a bucket, a remote drive or a repository the user signs in to."""

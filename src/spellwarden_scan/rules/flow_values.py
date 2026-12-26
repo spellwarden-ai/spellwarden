@@ -34,6 +34,8 @@ class Origin:
     held: bool = False  # it was given a name on its way
     entry: bool = False  # one entry of a file, a mapping or an environment a loop runs over, in the round that gave it
     asked: bool = False  # a condition on such an entry stands between: what it leaves out was not followed
+    was: bool = False  # it was such an entry, of a round before
+    summed: bool = False  # the text compares the sum of the download with one it spells out
 
     def at(self, line: int) -> Origin:
         steps = self.steps if line in (self.line, *self.steps[-1:]) or len(self.steps) >= STEPS else (*self.steps, line)
@@ -77,8 +79,16 @@ class Value:
         return self.each(lambda o: replace(o, entry=True) if o.kind in FIELDED and not o.entry else o)
 
     def left(self) -> Value:
-        """What is left of it behind that round, where it can stand beside other entries."""
-        return self.each(lambda o: replace(o, entry=False) if o.entry else o)
+        """What is left of it where it stands beside other entries."""
+        return self.each(lambda o: replace(o, entry=False, was=False) if o.entry or o.was else o)
+
+    def before(self) -> Value:
+        """What is left of it behind that round."""
+        return self.each(lambda o: replace(o, entry=False, was=True) if o.entry else o)
+
+    def again(self, entries: Collection[tuple[str, str]]) -> Value:
+        """Beside the entry of this round: what was one of a round before is no other one."""
+        return self.each(lambda o: replace(o, entry=True, was=False) if o.was and (o.kind, o.name) in entries else o)
 
     def asked(self, entries: Collection[tuple[str, str]]) -> Value:
         """The value behind a condition on these entries."""
@@ -129,7 +139,10 @@ def _weight(origin: Origin) -> tuple[bool, float]:
 
 
 def _more(origin: Origin) -> float:
-    """How much an origin says: one behind a condition less than all of it, and more than one behind a program the reader does not know."""
+    """How much an origin says: one behind a condition less than all of it, and more than one behind a program the reader does not know;
+    a download whose sum is compared less than any other."""
+    if origin.summed:
+        return min(_RANK[origin.grade], .5)
     return min(_RANK[origin.grade], 2.5) if origin.asked else _RANK[origin.grade]
 
 
@@ -143,7 +156,8 @@ def _origins(values: Iterable[Value]) -> tuple[Origin, ...]:
                 best[key] = origin
                 continue
             more = origin if _more(origin) > _more(held) else held
-            best[key] = replace(more, entry=False) if more.entry and not (held.entry and origin.entry) else more
+            entry, was = held.entry and origin.entry, held.was and origin.was
+            best[key] = more if (more.entry, more.was) == (entry, was) else replace(more, entry=entry, was=was)
     if len(best) <= TAINTS:
         return tuple(best.values())
     rest = ("network", "memory")

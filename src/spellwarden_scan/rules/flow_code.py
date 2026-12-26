@@ -205,6 +205,9 @@ def _named(name: str) -> str:
     return name
 
 
+_LINE_END = re.compile(r"(?:(?:\\r|\r)(?:\\n|\n)\|)?(?:(?:\\r|\r)\?)?(?:\\n|\n)\+?(?:\|(?:\\r|\r))?|\[(?:\\r|\r)?(?:\\n|\n)(?:\\r|\r)?\]\+?")  # what every file of lines is parted by, as a text or a pattern
+DECLARES, HOISTS, ASSIGNS = range(3)  # a name of the block, one of the function, or one that is there (JavaScript)
+_FUNCTIONS = frozenset({"function_declaration", "function_expression", "function", "arrow_function", "method_definition", "generator_function", "generator_function_declaration"})
 _ENDS = frozenset({"expression_statement", "lexical_declaration", "variable_declaration", "return_statement", "assignment"})
 _MISSING = Value(name="<missing>")
 
@@ -239,7 +242,7 @@ class Code(Reading):
         self.given = NOTHING  # its standard input
         self.words: tuple[Value, ...] = ()  # and its arguments
         self.printed: list[Value] = []
-        self.declares = True  # whether an assignment makes the name in this scope (a JavaScript one gives a value to the name it finds)
+        self.declares = DECLARES  # where what is bound puts its names
         self.resolved: list[list[Value]] = []  # what the promises that are being made resolve with
         self.pipes: dict[str, Value] = {}  # the file an archive or a stream is piped into, by the name of the stream
         self.listeners: dict[str, list[Value]] = {}  # the functions that wait for an event, by its name
@@ -322,6 +325,7 @@ class Code(Reading):
 
     def spelled(self, text: str) -> Value:
         """A text the program spells out; the holes of a program another one built carry what that one put in."""
+        text = self.plain(text)
         text = text if len(text) <= fv.LENGTH else text[:fv.LENGTH] + HOLE + END  # what is cut off is not known
         return Value((text,), self.holes.origins if self.holes.origins and HOLE in text else ())
 
@@ -354,6 +358,7 @@ class Code(Reading):
                 self.statement(node)
         finally:
             self.scope.weak -= 1
+            self.close()
 
     def repeated(self, body: Any, head: Callable[[], None] = lambda: None) -> None:
         """A loop: `head` gives its names what a round begins with."""
@@ -404,10 +409,21 @@ class Code(Reading):
     def put(self, name: str, value: Value, line: int) -> None:
         if value.origins:
             value = replace(value, origins=tuple(o.at(line) for o in value.origins))
-        holder = self.scope.holder(name) if name in self.scope.shared or not self.declares else self.scope
+        if name in self.scope.shared or self.declares == ASSIGNS:
+            holder = self.scope.holder(name)
+            if self.scope.shared.get(name) or name not in holder.values:  # `global`, or a name no line declares
+                holder = self.scope.outermost()
+        else:
+            holder = self.scope.whole() if self.declares == HOISTS else self.scope
+        scope, weak = self.scope, 0
+        while scope is not holder and scope.inner and scope.outer is not None:
+            weak += scope.weak
+            scope = scope.outer
         holder.given.discard(name)
-        holder.put(name, value, add=holder is not self.scope)
-        if holder is not self.scope:
+        if scope is holder:
+            self.keep(name, value, holder, add=weak > 0)
+        else:
+            holder.put(name, value, add=True)
             self.noticed(holder.values, name, holder.values[name])
 
     def related(self, made: Class, bases: Iterable[Any]) -> None:
@@ -820,11 +836,11 @@ class Code(Reading):
         self.state.calls += 1
         self.read_through.add(id(function.node))
         self.running.append(id(function.node))
-        before, self.scope = (self.scope, self.owner, self.lines, self.first_line, self.loops), Scope(function.closure)
+        before, self.scope = (self.scope, self.owner, self.lines, self.first_line, self.loops, self.level, self.loose, self.declares), Scope(function.closure)
         self.owner = me or function.owner
         if function.lines:
             self.lines, self.first_line = function.lines, function.first_line
-        self.loops = 0
+        self.loops, self.level, self.loose, self.declares = 0, -1, [], DECLARES
         self.outside.append((self.scope, {}))
         self.returned.append([])
         own = self.scope
@@ -856,7 +872,7 @@ class Code(Reading):
             else:
                 self.statement(function.body)
         finally:
-            self.scope, self.owner, self.lines, self.first_line, self.loops = before
+            self.scope, self.owner, self.lines, self.first_line, self.loops, self.level, self.loose, self.declares = before
             self.running.pop()
             returned = self.returned.pop()
             seen = {place: (holder, name, holder.get(name) if holder is not None else None) for place, (holder, name, _) in self.outside.pop()[1].items()}
@@ -1069,7 +1085,7 @@ class Code(Reading):
         if name in _PARSES:
             return replace(self.parsed(fv.join((everything, self.read(first, line) if name == "xml.etree.ElementTree.parse" else NOTHING))), name="<words>" if name == "shlex.split" else "")
         if name in ("re.search", "re.match", "re.findall", "re.finditer", "re.split", "re.fullmatch"):
-            return self.picked(fv.join(args[1:2]), first, name.rpartition(".")[2], args[2:])
+            return self.picked(fv.join(args[1:2]), first, name.rpartition(".")[2], [*args[2:], *named.values()])
         if name in ("re.sub", "re.subn"):
             return replace(fv.join(args[1:3]), texts=(), name="", target=None)
         if name in _SILENT or _HASHES.match(name):
@@ -1175,7 +1191,7 @@ class Code(Reading):
         if not pattern.texts:
             return replace(found, origins=tuple(replace(o, grade=fv.UNSURE) if o.kind in _NARROWS and o.grade in (fv.WHOLE, fv.PARSED) else o for o in found.origins))
         if method == "split":
-            return replace(found, name="<entries>" if all(re.search(r"\\n|\n", text) for text in pattern.texts) else "")
+            return replace(found, name="<entries>" if not flags and all(map(_LINE_END.fullmatch, pattern.texts)) else "")
         by_line = all(re.match(r"/?(?:\(\?m\))?\^", text) and not re.search(r"\(\?\w*s|\[\\s\\S\]|\[\\S\\s\]|\[\^|\\n", text) for text in pattern.texts) and not any(re.search(r"\.(?:S|DOTALL)$", flag.name) for flag in flags)
         return replace(found, name="<entries>") if by_line and method in ("findall", "finditer", "matchAll") else found
 
@@ -1189,7 +1205,8 @@ class Code(Reading):
         buffer = self.keywords.get("fileobj") or (nodes[0] if nodes else None)
         if buffer is not None and buffer.type == "identifier" and (not path.texts or path.texts[0].startswith(HOLE)):
             alias = Alias(self.identifier(buffer))
-        return Value(path.texts, held.origins, "<file>", alias)
+        ends = named.get("newline", NOTHING).texts  # `newline="\\r"`: the whole file can be one line
+        return Value(path.texts, held.origins, "<file>" if not held.origins or all(text in ("", "\n") for text in ends) else "", alias)
 
     def written(self, target: Value, node: Any, content: Value, line: int) -> None:
         """Something is written through a handle: into the file it stands for, or into the buffer."""
@@ -1546,7 +1563,7 @@ class Code(Reading):
                 return replace(receiver, texts=(), name="", target=None)
             if method in ("split", "rsplit") and first.texts and all(fv.one_name(text) for text in first.texts):  # `text.split("API_KEY=")[1]`
                 return replace(receiver.field(), name="", target=None)
-            lines = method in ("split", "rsplit") and bool(first.texts) and all(re.search(r"\\n|\n", text) for text in first.texts)
+            lines = method in ("split", "rsplit") and bool(first.texts) and all(map(_LINE_END.fullmatch, first.texts)) and (isinstance(self, JavaScript) or len(args) == 1 and not named)
             return replace(self.parsed(receiver), name="<entries>" if lines else "<words>" if method == "split" and (not args or first.texts == (" ",)) else "", target=None)
         return None
 
@@ -1701,7 +1718,7 @@ class Python(Code):
         elif kind in ("import_statement", "import_from_statement"):
             self.imported(node)
         elif kind in ("global_statement", "nonlocal_statement"):
-            self.scope.shared |= {self.identifier(child) for child in textread.kids(node)}
+            self.scope.shared |= {self.identifier(child): kind == "global_statement" for child in textread.kids(node)}
         elif kind == "match_statement":
             self.branches(part for clause in textread.descendants(node.child_by_field_name("body") or node, stop=frozenset({"block"})) if clause.type == "block" for part in [clause])
         elif kind in ("assert_statement", "delete_statement", "raise_statement", "print_statement", "exec_statement"):
@@ -2065,6 +2082,29 @@ class JavaScript(Code):
 
     # --- statements ------------------------------------------------------------------------------------------------------
 
+    def within(self, inner: bool, run: Callable[[], None]) -> None:
+        """Reads a block, whose `let` and `const` are its own (`inner`)."""
+        held = self.scope
+        self.scope = Scope(held, inner=True) if inner else held
+        try:
+            run()
+        finally:
+            self.scope = held
+
+    def binding(self, how: int, run: Callable[[], None]) -> None:
+        held, self.declares = self.declares, how
+        try:
+            run()
+        finally:
+            self.declares = held
+
+    def counted(self, node: Any, first: Any) -> None:
+        self.statement(first)
+        condition = node.child_by_field_name("condition")
+        if condition is not None:
+            self.value(condition)
+        self.repeated(node.child_by_field_name("body"))
+
     def _statement(self, node: Any) -> None:
         kind = node.type
         if kind in ("program", "statement_block", "ERROR", "export_statement", "labeled_statement", "class_static_block"):
@@ -2072,15 +2112,22 @@ class JavaScript(Code):
             for child in children:  # a function is known in its whole block
                 if child.type in ("function_declaration", "generator_function_declaration"):
                     self.define(child)
-            self.row(children)
+            inner = kind == "statement_block" and any(child.type in ("lexical_declaration", "class_declaration") for child in children) and (node.parent is None or node.parent.type not in _FUNCTIONS)
+            self.within(inner, lambda: self.row(children))
         elif kind in ("expression_statement", "throw_statement"):
             for child in textread.kids(node):
                 self.value(child)
         elif kind in ("lexical_declaration", "variable_declaration"):
             for child in textread.kids(node):
-                if child.type == "variable_declarator" and child.child_by_field_name("value") is not None:
-                    name, given = child.child_by_field_name("name"), child.child_by_field_name("value")
-                    self.bind(name, self.value(given), self.line(child))
+                if child.type != "variable_declarator":
+                    continue
+                name, given = child.child_by_field_name("name"), child.child_by_field_name("value")
+                if given is not None:
+                    held = self.value(given)
+                    self.binding(HOISTS if kind == "variable_declaration" else DECLARES, lambda name=name, held=held, child=child: self.bind(name, held, self.line(child)))
+                elif name is not None and name.type == "identifier":  # `let key;`: what is assigned to it further in is this one
+                    scope, text = self.scope.whole() if kind == "variable_declaration" else self.scope, textread.js_identifier(name)
+                    scope.values.setdefault(text, Value(name=_named(text)))
         elif kind in ("function_declaration", "generator_function_declaration"):
             name = node.child_by_field_name("name")
             if name is None or not isinstance((self.scope.get(textread.js_identifier(name)) or NOTHING).target, Function):
@@ -2104,13 +2151,12 @@ class JavaScript(Code):
             if operator is not None and textread.text(operator) == "in":
                 held = replace(held.graded(fv.KEYS), name="<entries>")
             left, body = node.child_by_field_name("left"), node.child_by_field_name("body")
-            self.repeated(body, lambda: self.heads(left, self.element(held), self.line(node)))
+            word = node.child_by_field_name("kind")
+            how = ASSIGNS if word is None else HOISTS if textread.text(word) == "var" else DECLARES
+            self.within(how == DECLARES, lambda: self.repeated(body, lambda: self.binding(how, lambda: self.heads(left, self.element(held), self.line(node)))))
         elif kind in ("for_statement", "while_statement", "do_statement"):
-            self.statement(node.child_by_field_name("initializer"))
-            condition = node.child_by_field_name("condition")
-            if condition is not None:
-                self.value(condition)
-            self.repeated(node.child_by_field_name("body"))
+            first = node.child_by_field_name("initializer")
+            self.within(first is not None and first.type == "lexical_declaration", lambda: self.counted(node, first))
         elif kind == "try_statement":
             self.perhaps(lambda: self.statement(node.child_by_field_name("body")))
             for clause in ("handler", "finalizer"):
@@ -2126,7 +2172,7 @@ class JavaScript(Code):
                 parts = textread.kids(clause)
                 entry = self.entry(subject) if at and parts and self.state.tracked else frozenset()
                 chosen = entry if entry and (texts := self.constant(parts[0])) and fv.chooses(texts, True) else ()
-                self.under(chosen, lambda parts=parts[at:]: self.branches(parts))
+                self.under(chosen, lambda parts=parts[at:]: self.within(any(part.type == "lexical_declaration" for part in parts), lambda: self.branches(parts)))
         elif kind == "return_statement":
             found = [self.value(child) for child in textread.kids(node)]
             if self.returned:
@@ -2153,7 +2199,7 @@ class JavaScript(Code):
         self.defined.append(function)
         name = node.child_by_field_name("name")
         if name is not None and not method:
-            self.scope.put(textread.js_identifier(name), Value(target=function))
+            self.scope.whole().put(textread.js_identifier(name), Value(target=function))
         return function
 
     def parameter(self, pattern: Any) -> str:
@@ -2323,11 +2369,7 @@ class JavaScript(Code):
         return fv.join([self.value(child) for child in textread.kids(node) if child.type not in ("type_identifier", "predefined_type", "type_arguments", "generic_type")])
 
     def assign(self, pattern: Any, value: Value, line: int) -> None:
-        self.declares = False
-        try:
-            self.bind(pattern, value, line)
-        finally:
-            self.declares = True
+        self.binding(ASSIGNS, lambda: self.bind(pattern, value, line))
 
     def binary(self, node: Any) -> Value:
         parts, operators = [], []
