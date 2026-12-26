@@ -13,7 +13,7 @@ from spellwarden_scan.evidence import mask_location, redacted_address, redacted_
 from spellwarden_scan.model import Finding, McpScanResult, NotJudged, ProbeResult
 from spellwarden_scan.orgrules import BudgetMeter, OrgRuleBudget, is_org_rule
 from spellwarden_scan.rules import Rule, RuleSet
-from spellwarden_scan.scan import _sort_key, run_rules
+from spellwarden_scan.scan import _Kept, _sort_key, run_rules
 from spellwarden_scan.version import RULES_VERSION, __version__
 
 SPEC_BASELINE = "2026-07-28"
@@ -257,17 +257,12 @@ def _run_until(check: StopCheck, ordered: tuple[Rule, ...], probe: ProbeResult, 
     `run_rules`, so a call that is not stopped keeps, counts and sorts them as `run_rules` does."""
     from spellwarden_scan.rules import mcp  # here: rules.mcp imports this module
 
-    held: dict[str, list[Finding]] = {rule.id: [] for rule in ordered}
     most = min(max_per_rule, max_findings)  # no rule can have more in the result, and a server can cause tens of thousands
-    truncated = 0
+    held = {rule.id: _Kept([], most, most) for rule in ordered}
 
     def hold(rule: Rule, findings: Iterable[Finding]) -> None:
-        nonlocal truncated
         for finding in findings:
-            if len(held[rule.id]) < most:
-                held[rule.id].append(finding)
-            else:
-                truncated += 1
+            held[rule.id].add(finding)
 
     waiting: list[Rule] = []  # the rules under the clock that have not run to their end, in the order of the work
     for rule in ordered:
@@ -297,13 +292,11 @@ def _run_until(check: StopCheck, ordered: tuple[Rule, ...], probe: ProbeResult, 
             break
         del waiting[0]
 
-    retained: list[Finding] = []
+    kept = _Kept([], max_findings, max_per_rule, sum(each.truncated for each in held.values()))
     for rule in ordered:
-        for finding in held[rule.id]:
-            if len(retained) < max_findings:
-                retained.append(finding)
-            else:
-                truncated += 1
+        for finding in held[rule.id].retained:
+            kept.add(finding)
+    retained, truncated = kept.retained, kept.truncated
     retained.sort(key=_sort_key)
     if not (unfinished := [*gave_up, *waiting]):
         return retained, truncated, None

@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import dataclasses
 import re
+from collections import Counter
 from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence
 
 from spellwarden_scan import advisories, lint
@@ -50,6 +51,46 @@ def _sort_key(finding: Finding) -> tuple:
     return (SEVERITY_RANK[finding.severity], finding.rule_id, finding.location.path, finding.location.line or 0)
 
 
+class _Kept:
+    """The findings a scan keeps under its two caps. 2.0.0: a rule grades each line by what it says, so its first findings need
+    not be its worst. A finding that is judged more severe than the mildest one kept takes that one's place, and among equals the
+    first stay. What is left out is counted."""
+
+    def __init__(self, retained: list[Finding], max_findings: int, max_per_rule: int, truncated: int = 0) -> None:
+        self.retained, self.truncated = retained, truncated
+        self._caps = max_findings, max_per_rule
+        self._of_rule = Counter(finding.rule_id for finding in retained)
+        self._mildest: dict[str | None, tuple[int, int]] = {}  # by rule, and under None of all: worked out when a cap is reached
+
+    @staticmethod
+    def _rank(finding: Finding) -> tuple[int, int]:
+        return SEVERITY_RANK[finding.fail_severity()], SEVERITY_RANK[finding.severity]
+
+    def add(self, finding: Finding) -> None:
+        rule = finding.rule_id
+        within = rule if self._of_rule[rule] >= self._caps[1] else None
+        if within is not None or len(self.retained) >= self._caps[0]:
+            self.truncated += 1
+            if not self._gives_way(self._rank(finding), within):
+                return
+        self.retained.append(finding)
+        self._of_rule[rule] += 1
+        self._mildest.clear()
+
+    def _gives_way(self, rank: tuple[int, int], within: str | None) -> bool:
+        """Whether a milder finding, of the rule `within` or of any, was taken out for one of `rank`."""
+        if within not in self._mildest:
+            ranks = [self._rank(kept) for kept in self.retained if within is None or kept.rule_id == within]
+            self._mildest[within] = max(ranks, default=(-1, -1))
+        mildest = self._mildest[within]
+        if mildest <= rank:
+            return False
+        at = max(at for at, kept in enumerate(self.retained)
+                 if (within is None or kept.rule_id == within) and self._rank(kept) == mildest)
+        self._of_rule[self.retained.pop(at).rule_id] -= 1
+        return True
+
+
 def run_rules(rules, subject, *, max_findings: int, max_per_rule: int,
               meter: BudgetMeter | None = None, time_meter: Meter | None = None,
               drop_repeats: bool = False) -> tuple[list[Finding], int]:
@@ -60,12 +101,10 @@ def run_rules(rules, subject, *, max_findings: int, max_per_rule: int,
     With `drop_repeats` (1.28.0, spec D13; only `scan_skill_package` passes it) a rule's finding at a path, line and fingerprint
     it already gave is kept once and not counted as left out: a line of a package can be read through two units. A probe scan
     keeps every finding, since two addresses can reduce to one location."""
-    retained = _retained_list()
-    truncated = 0
+    kept = _Kept(_retained_list(), max_findings, max_per_rule)
     for rule in rules:
         if time_meter is not None:
             time_meter.check()
-        kept_for_rule = 0
         seen: set[tuple[str, int | None, str]] = set()
         budgeted = meter is not None and is_org_rule(rule)
         for finding in (rule.detect.evaluate(subject, meter) if budgeted else rule.detect(subject)):
@@ -74,13 +113,9 @@ def run_rules(rules, subject, *, max_findings: int, max_per_rule: int,
                 if key in seen:  # spec D13: a line read through two units gives one finding, never two or a count left out
                     continue
                 seen.add(key)
-            if kept_for_rule >= max_per_rule or len(retained) >= max_findings:
-                truncated += 1
-                continue
-            retained.append(finding)
-            kept_for_rule += 1
-    retained.sort(key=_sort_key)
-    return retained, truncated
+            kept.add(finding)
+    kept.retained.sort(key=_sort_key)
+    return kept.retained, kept.truncated
 
 
 def normalisation_steps(normalise: bool | Collection[str]) -> tuple[str, ...]:
@@ -284,30 +319,27 @@ def join_quoted_scoped(retained: list[Finding], truncated: int, package: Package
                        gave: set[tuple[str, int | None]] | None = None) -> tuple[list[Finding], int]:
     """1.40.0: the one call of the SW-SKL-009 unit for a quoted scoped npm name (`rules.skl_009_quoted`), after `run_rules` and
     before the exit steps. Its findings join `retained` only while the result holds fewer findings of the rule than `max_per_rule`
-    and fewer in all than `max_findings`; any other is counted in `truncated` like a finding `run_rules` leaves out, so it never
-    pushes a finding of the older reading out. `rule` is the scan's own SW-SKL-009 with its detector replaced by the unit's, so a
-    reading note reaches the finding as it reaches the rule's others. The result is sorted again; the clock is read before the
-    unit and ticked by the lines it reads. A finding of the older reading that a cap left out is already counted by `run_rules`:
-    `reported` holds the `(path, line)` of every finding the rule gave `run_rules` (`recorded`), kept or not, and those lines are
-    the unit's `older` too, so a line is counted once, as without the unit. `gave` (1.41.0) is a set that receives the
-    `(path, line)` of every finding the unit gives, kept or left out, for the unit that runs after it (`join_plain_spellings`)."""
+    and fewer in all than `max_findings`; any other is counted in `truncated` like a finding `run_rules` leaves out, and
+    since 2.0.0 it takes a place only from one that is judged milder (`_Kept`). `rule` is the scan's own
+    SW-SKL-009 with its detector replaced by the unit's, so a reading note reaches the finding as it reaches the rule's others.
+    The result is sorted again; the clock is read before the unit and ticked by the lines it reads. A finding
+    of the older reading that a cap left out is already counted by `run_rules`: `reported` holds the `(path, line)` of every
+    finding the rule gave `run_rules` (`recorded`), kept or not, and those lines are the unit's `older` too, so a line is
+    counted once, as without the unit. `gave` (1.41.0) is a set that receives the `(path, line)` of every finding the unit
+    gives, kept or left out, for the unit that runs after it (`join_plain_spellings`)."""
     if time_meter is not None:
         time_meter.check()
     older = frozenset((finding.location.path, finding.location.line) for finding in retained if finding.rule_id == QUOTED_RULE_ID)
     older |= frozenset(reported)
     tick = time_meter.tick if time_meter is not None else None
     unit = noted(dataclasses.replace(rule, detect=lambda subject: quoted_findings(subject, older, tick)), notes)
-    kept = sum(1 for finding in retained if finding.rule_id == QUOTED_RULE_ID)
+    kept = _Kept(retained, max_findings, max_per_rule, truncated)
     for finding in unit.detect(package):
         if gave is not None:
             gave.add((finding.location.path, finding.location.line))
-        if kept >= max_per_rule or len(retained) >= max_findings:
-            truncated += 1
-            continue
-        retained.append(finding)
-        kept += 1
+        kept.add(finding)
     retained.sort(key=_sort_key)
-    return retained, truncated
+    return retained, kept.truncated
 
 
 def join_plain_spellings(retained: list[Finding], truncated: int, package: Package, rule: Rule, notes: Mapping[str, str], *,
@@ -325,15 +357,11 @@ def join_plain_spellings(retained: list[Finding], truncated: int, package: Packa
     older |= frozenset(reported)
     tick = time_meter.tick if time_meter is not None else None
     unit = noted(dataclasses.replace(rule, detect=lambda subject: plain_findings(subject, older, tick)), notes)
-    kept = sum(1 for finding in retained if finding.rule_id == QUOTED_RULE_ID)
+    kept = _Kept(retained, max_findings, max_per_rule, truncated)
     for finding in unit.detect(package):
-        if kept >= max_per_rule or len(retained) >= max_findings:
-            truncated += 1
-            continue
-        retained.append(finding)
-        kept += 1
+        kept.add(finding)
     retained.sort(key=_sort_key)
-    return retained, truncated
+    return retained, kept.truncated
 
 
 SCAN_KINDS = ("skill", "instructions")
