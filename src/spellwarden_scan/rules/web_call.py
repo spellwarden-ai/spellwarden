@@ -41,7 +41,7 @@ def _rejoined(words: list[str]) -> list[str]:
         else:
             found.append(word)
         depth = max(0, depth + (word.count("(") - word.count(")") if "$(" in word or depth else 0))
-    return found
+    return words if depth else found  # a bracket that never closes joins nothing
 
 
 _CURL_NAMES = ("url", "request", "output", "output-dir", "remote-name", "remote-name-all", *(name for name in (*_BODY, *_UPLOAD, *_CALLER) if len(name) > 1))
@@ -205,4 +205,4 @@ def call_of(step: at.Step) -> Call | None:
         call.posts = bool(call.data or call.files)
     else:
         call = _powershell(words)
-    return call if call.addresses else None
+    return call if call.addresses or call.outputs else None

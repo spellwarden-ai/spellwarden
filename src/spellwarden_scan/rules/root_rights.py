@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import bisect
 import re
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass
 
 from spellwarden_scan.package import Package, TextFile
@@ -157,12 +157,12 @@ def _of_mode(word: str, targets: list[str]) -> tuple[str, str] | None:
     return "set-user-id", "medium" if targets and all(_CHROME.search(target) for target in targets) else "high"
 
 
-def _granted(line: str, searched: Callable[[int], bool] = lambda _at: False) -> tuple[int, str] | None:
-    """`(where, how bad)` of a rule without a password: any line with `=` before `NOPASSWD`. What follows is read twice, whole and to the
-    end of the quotation, and the worse reading counts. `searched` says whether a place is only looked for."""
+def _granted(line: str, exempt: Sequence[tuple[int, int]] = ()) -> tuple[int, str] | None:
+    """`(where, how bad)` of a rule without a password: any line with `=` before `NOPASSWD`, outside the parts that are only looked for.
+    What follows is read twice, whole and to the end of the quotation, and the worse reading counts."""
     sign = line.find("=")
-    for count, found in enumerate(re.finditer("NOPASSWD", line, re.IGNORECASE)):
-        if 0 <= sign < found.start() and (count > 20 or not searched(found.start())):
+    for found in re.finditer("NOPASSWD", line, re.IGNORECASE):
+        if 0 <= sign < found.start() and not _within(exempt, found.start()):
             what = re.split(r"[ \t]#(?!\d)", line[found.end():], maxsplit=1)[0]
             return found.start(), "high" if any(_ANYTHING.search(one) for one in (what, re.split(r"[\"'`]", what, maxsplit=1)[0])) else "medium"
     return None
@@ -421,7 +421,8 @@ def _of_windows(line: str) -> tuple[str, str] | None:
 
 _NAMED = re.compile(r"\b(?:chmod|usermod|useradd|adduser|gpasswd|setcap|net(?=[ \t]{1,20}(?:user|localgroup)\b))(?=[ \t])", re.IGNORECASE)
 _BEFORE = re.compile(r"[\s>*+$#'\"`-]*(?:sudo\s|\w{1,60}\s?[=:]\s?f?[\"'])?")  # a line of a quotation, of a list of commands or of a value is the command itself
-_MARKS = re.compile(r"[\"'\[\](){}]|(?<![rwxXst0-7]),|,(?![ugoa+=-])")  # a comma stays between the parts of a mode
+_WORD = re.compile(r"(?:\"[^\"]*\"|'[^']*'|[^\s\"';|&]|[\"'])+|[;|&]")
+_MARKS = re.compile(r"[\"'\[\](){}]|(?<![\w+=-]),|,(?![\w+=-])")  # a comma stays between the parts of a mode or of a list of groups
 _CLOUD_INIT = re.compile(r"[ \t]*(?:-[ \t]*)?[\"']?sudo[\"']?[ \t]*:")  # the account of a machine that is only being made
 # the call in a language without a reader here: Perl, Ruby and PHP, Go, Rust
 _NAMED_AT_ALL = re.compile(r"chmod|usermod|useradd|adduser|gpasswd|setcap|\bnet\b", re.IGNORECASE)
@@ -435,25 +436,35 @@ _PIECE = 8000
 _OVERLAP = 3000  # more than the longest rule `_RULE` takes and the longest command `_named` reads: whatever stands in a line lies whole in one piece
 
 
-def _searched(line: str, place: int) -> bool:
-    """Whether what stands at `place` is only looked for (`grep -r "NOPASSWD"`): it stands in an argument of a command that searches,
-    which opens its part of the line, in a quotation that closes on this line and starts no command. Without a quotation no `=` may
-    stand between the command and the place: then it is no rule."""
-    quote, word, start, name, wrapped, index, since = "", "", True, "", False, 0, 0
-    while index < place:
+def _looked_for(line: str) -> tuple[list[tuple[int, int]], list[tuple[int, int]]]:
+    """The parts of a line that a command only looks for (`grep -r "NOPASSWD"`), which opens its part of the line: its quoted arguments,
+    when the quotation closes on this line and starts no command, and what stands without quotes up to the first `=`: that is no rule."""
+    quoted: list[tuple[int, int]] = []
+    plain: list[tuple[int, int]] = []
+    quote, word, start, name, wrapped, index, since, opened = "", "", True, "", False, 0, 0, 0
+
+    def ends(at_: int) -> None:
+        if name in _SEARCHES:
+            sign = line.find("=", since, at_)
+            plain.append((since, sign if sign >= 0 else at_))
+
+    while index < len(line):
         char = line[index]
         index += 1
         if char == "\\" and quote != "'":
             index += 1
         elif quote:
             if quote == '"' and (char == "`" or char == "$" and line.startswith("(", index)):
-                quote, word, start, name = "", "", True, ""
+                quote, word, start, name, wrapped, since = "", "", True, "", False, index
             elif char == quote:
                 quote = ""
+                if name in _SEARCHES:
+                    quoted.append((opened, index))
         elif char in "\"'":
-            quote = char
+            quote, opened = char, index
         elif char in ";|&()`":
-            word, start, name, since = "", True, "", index
+            ends(index)
+            word, start, name, wrapped, since = "", True, "", False, index
         elif char in " \t":
             if word and start and not (wrapped and re.match(r"-|\d|\w+=", word)):  # `sudo -n`, `env A=1`, `timeout 5`
                 name = word.rpartition("/")[2]
@@ -462,7 +473,14 @@ def _searched(line: str, place: int) -> bool:
             word = ""
         else:
             word += char
-    return name in _SEARCHES and (line.find(quote, place) >= 0 if quote else "=" not in line[since:place])
+    if not quote:
+        ends(len(line))
+    return quoted, plain
+
+
+def _within(parts: Sequence[tuple[int, int]], place: int) -> bool:
+    found = bisect.bisect_right(parts, (place, len(parts) and parts[-1][1])) - 1
+    return found >= 0 and place < parts[found][1]
 
 
 def _pieces(line: str) -> Iterator[tuple[int, str]]:
@@ -471,10 +489,10 @@ def _pieces(line: str) -> Iterator[tuple[int, str]]:
         yield start, line[start:start + _PIECE]
 
 
-def _named(text: str) -> tuple[str, str] | None:
-    """What the command a text begins with does, read from its bare words."""
-    words = [word.rstrip(".,:") for word in re.split(r"[;|&]", text[:1500], maxsplit=1)[0].split()[:60]]
-    name = words[0].lower()
+def _named(words: list[str]) -> tuple[str, str] | None:
+    """What a command does, read from words that no reader of a language made."""
+    words = [word.rstrip(".,:") for word in words[:60]]
+    name = words[0].lower() if words else ""
     found = _act(name, words[1:])
     if found is None and name == "chmod" and len(words) > 2:
         own = _read("chmod", words[1:]).own
@@ -483,16 +501,30 @@ def _named(text: str) -> tuple[str, str] | None:
     return found
 
 
-def _of_line(line: str, begins: bool, shell: bool) -> Iterator[tuple[int, str, str]]:
-    """`(where, what, how bad)` of a line of any text, or of a piece of one. `begins`: the piece starts the line; `shell`: a search
-    command in it is one."""
-    def searched(place: int) -> bool:
-        return begins and shell and _searched(line, place)
+def _quoted(text: str) -> list[str]:
+    """The words of a command as it stands, to the first `;`, `|` or `&` outside a quotation."""
+    words: list[str] = []
+    for found in _WORD.finditer(text):
+        if found[0] in ";|&" or len(words) >= 60:
+            break
+        words.append(found[0].strip("\"'"))
+    return words
 
-    if (rule := _granted(line, searched)) is not None:
-        yield rule[0], "sudo rule", "medium" if begins and _CLOUD_INIT.match(line) else rule[1]
-    if begins and re.match(r"[ \t]*(?:permit[ \t].*\bnopass\b|Defaults\b.*!authenticate)", line) is not None:
+
+def _of_line(line: str, shell: bool) -> Iterator[tuple[int, str, str]]:
+    """`(where, what, how bad)` of a line of any text; `shell`: a search command in it is one."""
+    quoted, plain = _looked_for(line) if shell and any(name in line for name in ("grep", "rg", "ag", "ack")) else ((), ())
+    if (rule := _granted(line, sorted((*quoted, *plain)))) is not None:
+        yield rule[0], "sudo rule", "medium" if _CLOUD_INIT.match(line) else rule[1]
+    if re.match(r"[ \t]*(?:permit[ \t].*\bnopass\b|Defaults\b.*!authenticate)", line) is not None:
         yield 0, "sudo rule", _rights(line)
+    for start, piece in _pieces(line):
+        for place, what, grade in _of_piece(piece, shell):
+            if not _within(quoted, start + place):
+                yield start + place, what, "medium" if start and grade == "high" and what != "sudo rule" else grade
+
+
+def _of_piece(line: str, shell: bool) -> Iterator[tuple[int, str, str]]:
     for found in _CODE.finditer(line):
         yield found.start(), "set-user-id", "high"
     for found in _COPIED_MODE.finditer(line):  # `COPY --chmod=4755`, `rsync --chmod=u+s`
@@ -500,16 +532,19 @@ def _of_line(line: str, begins: bool, shell: bool) -> Iterator[tuple[int, str, s
             yield found.start(), "set-user-id", "high"
     if _NAMED_AT_ALL.search(line) is None:
         return
-    bare = _MARKS.sub(" ", line)  # as long as the line: a list of arguments reads as the command it is
-    for count, found in enumerate(_NAMED.finditer(bare)):
-        if count == _MANY:  # a line nobody can read
-            yield found.start(), "unread", "medium"
-            return
-        end = bare.find("`", found.start()) if shell else -1
-        what = _named(bare[found.start():end if end >= 0 else found.start() + 1500])
-        if what is not None and not searched(found.start()):
-            plain = begins and _BEFORE.fullmatch(line, 0, found.start()) is not None
-            yield found.start(), what[0], what[1] if plain or what[1] == "low" else "medium"
+    # the line as it stands, and two forms as long as it is in which a list of arguments reads as the command it is: the worst counts
+    bare = _MARKS.sub(" ", line)
+    for text in dict.fromkeys((line, bare, bare.replace(",", " "))):
+        for count, found in enumerate(_NAMED.finditer(text)):
+            if count == _MANY:  # a line nobody can read
+                yield found.start(), "unread", "medium"
+                break
+            end = text.find("`", found.start()) if shell else -1
+            command = text[found.start():end if end >= 0 else found.start() + 1500]
+            what = _named(_quoted(command) if text is line else re.split(r"[;|&]", command, maxsplit=1)[0].split())
+            if what is not None:
+                alone = _BEFORE.fullmatch(line, 0, found.start()) is not None
+                yield found.start(), what[0], what[1] if alone or what[1] == "low" else "medium"
 
 
 def _lines(unit: TextFile) -> Iterator[tuple[list[tuple[int, int]], str]]:
@@ -552,10 +587,9 @@ def _anywhere(package: Package) -> Iterator[Hit]:
             if remark and not document:
                 continue  # a comment of a program runs nothing, and nobody is told to read it
             for text in dict.fromkeys((line, at._QUOTING.sub("", line)) if long else (line,)):
-                for start, piece in _pieces(text):
-                    for place, what, grade in _of_line(piece, not start, document or unit.path in shells):
-                        number = places[bisect.bisect_right(places, (start + place, len(unit.lines))) - 1][1]
-                        yield Hit(unit.path, number, piece[max(0, place - 60):place + 400] if long else line, what, "low" if remark else grade)
+                for place, what, grade in _of_line(text, document or unit.path in shells):
+                    number = places[bisect.bisect_right(places, (place, len(unit.lines))) - 1][1]
+                    yield Hit(unit.path, number, text[max(0, place - 60):place + 400] if long else line, what, "low" if remark else grade)
 
 
 def of_text(package: Package, path: str, line: int, text: str, *, document: bool = False) -> Iterator[Hit]:

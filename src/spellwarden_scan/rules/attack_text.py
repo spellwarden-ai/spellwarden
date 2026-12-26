@@ -1213,10 +1213,16 @@ def started(step: Step, given: str = "") -> Iterator[Step]:
     where the command says so (`-I {}`), or behind its words."""
     words, starts = step.words, []
     if step.name == "find":
-        for index, word in enumerate(words):
-            if word in ("-exec", "-execdir", "-ok", "-okdir"):
-                end = next((place for place in range(index + 1, len(words)) if words[place] in (";", "\\;", "+")), len(words))
-                starts.append(words[index + 1:end])
+        own: list[str] | None = None
+        for word in words:
+            if own is None:
+                own = [] if word in ("-exec", "-execdir", "-ok", "-okdir") else None
+            elif word in (";", "\\;", "+"):
+                starts.append(own)
+                own = None
+            else:
+                own.append(word)
+        starts += [own] if own else []
     elif step.name == "xargs":
         index, mark = 0, ""
         while index < len(words) and words[index].startswith("-"):
@@ -1241,9 +1247,9 @@ def started(step: Step, given: str = "") -> Iterator[Step]:
         if given and command:
             command = [word.replace(mark, given) for word in command[:200]] if mark else [*command, given]
         starts.append(command)
-    for command in starts[:20]:
-        if command:
-            yield from steps_of_text(None, step.place.path, step.line, " ".join(textmap.quote(word) for word in command), document=step.place.document)
+    text = " ; ".join(" ".join(textmap.quote(word) for word in command) for command in starts if command)
+    if text:
+        yield from steps_of_text(None, step.place.path, step.line, text, document=step.place.document)
 
 
 def programs(package: Package) -> list[Place]:

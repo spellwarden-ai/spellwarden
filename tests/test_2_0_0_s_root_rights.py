@@ -172,7 +172,7 @@ def test_no_cut_of_a_long_line_hides_a_rule(rule: str):
     for edge in (step, root_rights._PIECE, 2 * step, step + root_rights._PIECE):
         for offset in range(edge - len(rule) - 2, edge + 3, 1 if len(rule) < 100 else 13):
             line = " " * offset + rule + " " + "z " * ((size - offset) // 2)
-            found = [hit for start, piece in root_rights._pieces(line) for hit in root_rights._of_line(piece, not start, False)]
+            found = [*root_rights._of_line(line, False)]
             assert "chmod" in rule and found or "high" in {hit[2] for hit in found}, offset
 
 
