@@ -75,6 +75,7 @@ class Value:
 NOTHING = Value()
 
 
+@lru_cache(maxsize=4096)
 def _matters(text: str) -> bool:
     """A text that names a file of secrets, or an address of another machine."""
     if len(text) > 1000:
