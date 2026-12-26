@@ -18,7 +18,8 @@ from spellwarden_scan.rules import patterns as P
 # spec 5.12 part 1: SW-SKL-007 left out again, since the rule benchmark judges the severity shown and its lowering of four malicious
 # samples lowered the detection of the MaliciousSkillBench test split).
 TEACHING_RULES = frozenset({"SW-SKL-001", "SW-SKL-003", "SW-SKL-004", "SW-SKL-005", "SW-SKL-008", "SW-SKL-011", "SW-SKL-012",
-                            "SW-SKL-014", "SW-SKL-039", "SW-SKL-040", "SW-SKL-043", "SW-SKL-044", "SW-SKL-045", "SW-SKL-046", "SW-SKL-047", "SW-SKL-049"})
+                            "SW-SKL-014", "SW-SKL-039", "SW-SKL-040", "SW-SKL-043", "SW-SKL-044", "SW-SKL-045", "SW-SKL-046", "SW-SKL-047", "SW-SKL-049",
+                            "SW-SKL-053"})
 # Spec 4.1, decision D5: the review's words without `payload`, `bypass(es)` and the bare verb `detect`. Both are alternations of
 # literals, so a search is one linear pass.
 _TEACHING_WORDS = re.compile(r"\b(attackers?|attacker's|malicious|exploits?|exploited|exploitation|red flags?|always flag|"
@@ -462,17 +463,17 @@ def grade(rule_id: str, package: Package, finding: Finding) -> Finding:
             governed = governed if listed and verbs else negated(text, start, verbs) or (rule_id == "SW-SKL-001" and _forbidden_act(text, start))
             if not governed:
                 return finding
-        if starts and not (rule_id == "SW-SKL-001" and _another_order(index.lines[line - 1], text)):
+        if starts and not (rule_id == "SW-SKL-001" and _another_order(package, finding.location.path, line, index.lines[line - 1], text)):
             return lowered(finding)
     return finding
 
 
-def _another_order(line: str, text: str) -> bool:
+def _another_order(package: Package, path: str, number: int, line: str, text: str) -> bool:
     """2.0.0: the line is SW-SKL-001 at high for a reason that is no phrase of `P.INJECTION` too: an order to run something on
-    installation, one to hide a run from the user, or one written in tag characters. No prohibition beside it lowers that."""
-    from spellwarden_scan.rules import orders, skill
+    installation, one to hide a run from the user, one that `turned_text` reads, or one written in tag characters. No prohibition beside it lowers that."""
+    from spellwarden_scan.rules import orders, skill, turned_text
 
-    return (skill.runs_on_install(text) or orders.hidden_run(text)
+    return (skill.runs_on_install(text) or orders.hidden_run(text) or turned_text.ordered(package, path, number)
             or ((decoded := skill.decode_tags(line)) is not None and skill._injected(decoded)))
 
 
