@@ -21,7 +21,7 @@ _SEND = P.AnyOf(
 # of a command (something it is given follows it) or as the first word of a list of them (`["nc", host, port]`)
 _CODE_FILES = (".py", ".pyw", ".js", ".mjs", ".cjs", ".jsx", ".ts", ".mts", ".cts", ".tsx")
 _SEND_IN_CODE = P.AnyOf(
-    re.compile(r"\b(?:nc|ncat|netcat)(?:\s+(?!(?:in|of|instanceof|as|is|and|or|not|if|else|for|extends|implements)\b)[-\w$.{\"'`<\\]|\s*<\s*[~./$]|[\"']\s*[,\]])|"
+    re.compile(r"\b(?:nc|ncat|netcat)(?:\s+(?!(?:in|of|instanceof|as|is|and|or|not|if|else|for|extends|implements)(?:\s|$))[-\w$.%{\"'`<\\]|\s*<\s*[~./$]|(?<![\\\\]nc)[\"'`]\s*[,\]+)])|"
                r"requests\.(post|put)\(|axios\.(post|put)\(", _I), *_SEND.matchers[1:])
 
 
