@@ -1200,6 +1200,10 @@ class Code(Reading):
     def written(self, target: Value, node: Any, content: Value, line: int) -> None:
         """Something is written through a handle: into the file it stands for, or into the buffer."""
         self.write(target, content, line)
+        if isinstance(target.target, Alias) and (node is None or node.type != "identifier"):  # `csv.writer(buffer).writerow(row)`
+            holder = self.scope.holder(target.target.name)
+            holder.values[target.target.name] = self.mixed(holder.values.get(target.target.name, NOTHING), Value(origins=tuple(o.at(line) for o in content.origins)))
+            self.noticed(holder.values, target.target.name, holder.values[target.target.name])
         if node is not None:
             self.add(node, Value(origins=content.origins), line)
 

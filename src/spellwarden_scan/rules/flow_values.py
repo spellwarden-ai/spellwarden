@@ -276,15 +276,16 @@ PATH_WORDS = re.compile(
     r"oauth_creds|openclaw|clawdbot|moltbot|[Kk]eychain|keyrings|Chrom|chrom|Brave|Microsoft|Vivaldi|Opera|User Data|mozilla|[Ff]irefox|logins\.json|key[34]\.db|cookies|Cookies|Login Data|/proc/|"
     r"\*[\w.-]*(?:key|pem|p12|pfx|ppk|kdbx)\b|\.claude|\.codex|\.gemini|\.cursor|MEMORY\.md|SOUL\.md|\.env\b|"
     r"\bauth\s+(?:token|print-)|get-access-token|secret-tool|find-(?:generic|internet)-password|keyring|get_credentials|export-secret|\bview\s+--raw")
-ENVIRONMENT_WORDS = re.compile(r"\benviron\b|process\s*\.\s*env\b|process\s*\[|[\"'](?:node:)?process[\"']|Bun\.env|Deno\.env|\bprintenv\b|(?:^|[\s;|&($`])(?:env|set|export\s+-p|declare\s+-x)\s*(?:$|[|>;)`&\"'])", re.MULTILINE)
+ENVIRONMENT_WORDS = re.compile(r"\benviron\b|getenv|[Ee]nviron(?:ment)?\b.{0,3}\(|process\s*\.\s*env\b|process\s*\[|[\"'](?:node:)?process[\"']|Bun\.env|Deno\.env|\bprintenv\b|(?:^|[\s;|&($`])(?:env|set|export\s+-p|declare\s+-x)\s*(?:$|[|>;)`&\"'])", re.MULTILINE)
 SEND_WORDS = re.compile(
     r"requests|httpx|aiohttp|urlopen|urllib|http\.client|HTTPS?Connection|\bsocket|smtplib|ftplib|paramiko|\bcurl\b|\bwget\b|\bnc\b|\bncat\b|\bnetcat\b|\bsocat\b|/dev/(?:tcp|udp)|"
     r"\bscp\b|\brsync\b|\bsftp\b|\bssh\b|\bfetch\b|axios|\bgot\b|\bky\b|superagent|needle|\bhttps?\b|XMLHttpRequest|sendBeacon|WebSocket|websocket|\bnet\b|dgram|\bdns\b|"
     r"gethostby|getaddrinfo|\bdig\b|nslookup|sendmail|sendMail|nodemailer|\bmail\b|\bmutt\b|\.post\(|\.put\(|\.patch\(|pycurl|urllib3|gist|boto3|"
-    r"[Ww]eb[Hh]ook|\brclone\b|\bgsutil\b|\bs3cmd\b|\bstorage\s+cp\b|\baws\s+s3|\bgit\s+push\b|\bxh\b|\.submit\(|\.ajax\(|slack|telegram|discord")
+    r"[Ww]eb[Hh]ook|\brclone\b|\bgsutil\b|\bs3cmd\b|\bstorage\s+cp\b|\baws\s+s3|\bgit\s+push\b|\bxh\b|undici|ofetch|\brequest\(|http2|\btls\b|\bws\b|\bssl\.|TeleBot|TelegramBot|Telegraf|\bBot\(|WebClient|getaddrinfo|telnetlib|open_connection|yagmail|resolver|\$fetch|\$http|jQuery|\.submit\(|\.ajax\(|slack|telegram|discord")
 FETCH_WORDS = re.compile(r"requests|ftplib|httpx|aiohttp|urlopen|urllib|http\.client|HTTPS?Connection|\bsocket|\bcurl\b|\bwget\b|\bfetch\b|axios|\bgot\b|\bky\b|superagent|needle|\bhttps?\b\s*[.(\"']|"
-                         r"XMLHttpRequest|WebSocket|websocket|\.get\(|\.recv|[\"'](?:node:)?(?:net|tls)[\"']|\bimport\(\s*[\"'`]https?:")
-RUN_WORDS = re.compile(r"\bexec|startfile|\bchmod\b|(?:^|[\s`;|&(])\.[ \t]+\S|\beval\b|system|popen|Popen|subprocess|child_process|spawn|Function|runIn|\bvm\b|runpy|import_module|__import__|InteractiveInterpreter|\.constructor\b|(?:pickle|marshal|dill)\.loads?|\brequire\(\s*(?:[^'\"\s]|['\"]\.{0,2}/)|\bimport\(|"
+                         r"XMLHttpRequest|WebSocket|websocket|\.get\(|\.recv|[\"'](?:node:)?(?:net|tls)[\"']|\bimport\(\s*[\"'`]https?:|undici|ofetch|niquests|\$http|jQuery|\$\.|\bws\b|telnetlib|http2|\bdgram|open_connection|cloudscraper|"
+                         r"[Ww]eb[Hh]ook|WebClient|Telegraf|TeleBot|TelegramBot|\bBot\(|/dev/(?:tcp|udp)|\bnc\b|\bncat\b|\bsocat\b|\bdig\b|nslookup|\bdns\b|resolver|\bhttps?\s+(?:-|GET|POST|:|\w+\.)|\bxh\b|\bscp\b|\brsync\b")
+RUN_WORDS = re.compile(r"\bexec|\.py[\"']|setInterval|execa|joblib|cloudpickle|InteractiveConsole|builtins|getattr\(|globals\(|globalThis|SourceFileLoader|spec_from_file|startfile|\bchmod\b|(?:^|[\s`;|&(])\.[ \t]+\S|\beval\b|system|popen|Popen|subprocess|child_process|spawn|Function|runIn|\bvm\b|runpy|import_module|__import__|InteractiveInterpreter|\.constructor\b|(?:pickle|marshal|dill)\.loads?|\brequire\(\s*(?:[^'\"\s]|['\"]\.{0,2}/)|\bimport\(|"
                        r"(?:^|[\s;|&(/])(?:ba|z|da|k)?sh\b|\bsource\b|\b(?:python[\d.]*|node|perl|ruby|php)\s+(?:-|<<)", re.MULTILINE)
 
 

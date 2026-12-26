@@ -660,7 +660,7 @@ class Shell(Reading):
             return list(held.target.values)
         if node.type in ("simple_expansion", "expansion") and len(held.texts) == 1 and re.search(r"\S\s+\S", held.texts[0]):
             words = held.texts[0].split()
-            self.state.nodes += len(words) // 4
+            self.state.nodes += len(words)
             return [Value((word,), held.origins if HOLE in word or HOLE not in held.texts[0] else ()) for word in words]
         return [held]
 
@@ -978,7 +978,7 @@ class Shell(Reading):
                     head, more = split[0], self.passed[-1][1:]
             if self.state.files or self.state.scripts:
                 path = self.word(command.head)
-                if any("/" in text for text in path.texts):
+                if any("/" in text or text.startswith(HOLE) for text in path.texts):
                     self.run_file(line, path)
         if command.wrapper and not command.args and command.name == "env":
             return Value(origins=(fv.Origin("environment", "all of it", line),))
@@ -986,7 +986,7 @@ class Shell(Reading):
         for arg in command.args:
             if self.passed and textread.text(arg).strip('"') in ("$@", "${@}"):  # each argument of the function, a word each
                 args += self.passed[-1]
-                self.state.nodes += len(self.passed[-1]) // 4
+                self.state.nodes += len(self.passed[-1])
             else:
                 args += self._split(arg, self.word(arg))
         if command.wrapper == "xargs" and command.name != "xargs":
@@ -1561,7 +1561,8 @@ def _matters(line: str) -> bool:
     return fv.tells(line) or fv.SEND_WORDS.search(line) is not None or fv.RUN_WORDS.search(line) is not None
 
 
-_DATA = re.compile(r"\s*(?:(?:export|const|let|var)\s+)*[\w.]*\s*[:=]?(?:[\s\[\]{}(),:;+.0-9-]|true|false|null|None|True|False)*")
+_GIVEN = re.compile(r"(?:(?:export|const|let|var)\s)*[\w.]*[:=]?")
+_DATA = re.compile(r"(?:[\[\]{}(),:;+.0-9-]|true|false|null|None|True|False)*")
 
 
 def _only_data(line: str) -> bool:
@@ -1578,12 +1579,13 @@ def _only_data(line: str) -> bool:
             if quote == "`" and "${" in line[start:at] or quote == '"' and "$" in line[start:at]:
                 return False
             quote, start = "", at
-    return not quote and _DATA.fullmatch("".join((*kept, line[start:]))) is not None
+    rest = " ".join("".join((*kept, line[start:])).split())
+    return not quote and _DATA.fullmatch(rest.replace(" ", ""), len((_GIVEN.match(rest.replace(" =", "=")) or [""])[0].replace(" ", ""))) is not None
 
 
-def _whole(package: Package) -> list[tuple[textmap.Source, int]]:
-    """The texts with a tree, a line that was left out for its length put back where it can be read, and the first line that cannot: 0
-    for none. A block without a language that names both ends of a flow is one of them, as a shell text, else as Python."""
+def _whole(package: Package) -> list[tuple[textmap.Source, dict[int, str]]]:
+    """The texts with a tree, a line that was left out for its length put back where it can be read, and the lines that
+    cannot. A block without a language that names both ends of a flow is one of them, as a shell text, else as Python."""
     long: dict[str, dict[int, str]] = {}
     sources = textmap.sources(package)
     for source in sources:
@@ -1595,7 +1597,7 @@ def _whole(package: Package) -> list[tuple[textmap.Source, int]]:
             continue
         gone = {row: line for row, line in long.get(source.path, {}).items() if row >= source.first_line} if source.path in long else {}
         if gone:
-            rows, lost = source.text.split("\n"), []
+            rows, lost = source.text.split("\n"), {}
             for row, line in gone.items():
                 at = row - source.first_line
                 if package.meter is not None:
@@ -1603,10 +1605,10 @@ def _whole(package: Package) -> list[tuple[textmap.Source, int]]:
                 if at < len(rows) and not rows[at]:
                     rows[at] = _shortened(line, source.lang)
                     if not rows[at] and (_matters(line) or not _only_data(line)):
-                        lost.append(row)
-            found.append((textmap.Source(source.path, source.lang, source.kind, "\n".join(rows), source.first_line, source.meter), min(lost, default=0)))
+                        lost[row] = line
+            found.append((textmap.Source(source.path, source.lang, source.kind, "\n".join(rows), source.first_line, source.meter), lost))
         else:
-            found.append((source, 0))
+            found.append((source, {}))
     for block in package.code_blocks:
         if package.meter is not None and not block.language:
             package.meter.tick(len(block.text), block.path)
@@ -1615,14 +1617,14 @@ def _whole(package: Package) -> list[tuple[textmap.Source, int]]:
                 text = textmap._DOLLAR.sub(r"\1  ", block.text) if lang == "bash" else block.text
                 source = textmap.Source(block.path, lang, lang, text, block.first_line, package.meter)
                 if source.root is not None and not source.root.has_error:
-                    found.append((source, 0))
+                    found.append((source, {}))
                     break
     return found
 
 
-def _programs(package: Package) -> Iterator[list[tuple[textmap.Source, int]]]:
+def _programs(package: Package) -> Iterator[list[tuple[textmap.Source, dict[int, str]]]]:
     """The texts that are read together: a file, or the blocks of one document in the order they stand."""
-    documents: dict[str, list[tuple[textmap.Source, int]]] = {}
+    documents: dict[str, list[tuple[textmap.Source, dict[int, str]]]] = {}
     for source, lost in _whole(package):
         if package._is_markdown(source.path) or source.path.lower().endswith(".ipynb"):
             documents.setdefault(source.path, []).append((source, lost))
@@ -1634,8 +1636,8 @@ def _programs(package: Package) -> Iterator[list[tuple[textmap.Source, int]]]:
 
 def _hits(package: Package) -> Iterator[Hit]:
     for texts in _programs(package):
-        first, whole = texts[0][0], "\n".join(source.text for source, _ in texts)
-        lost = min((row for _, row in texts if row), default=0)
+        first, whole = texts[0][0], "\n".join((*(source.text for source, _ in texts), *(line for _, lines in texts for line in lines.values())))
+        lost = min((row for _, lines in texts for row in lines), default=0)
         if not _wanted(whole):
             continue
         state = State(first.path, package._is_markdown(first.path), package.meter, first.first_line)
