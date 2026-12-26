@@ -7,6 +7,8 @@ from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, replace
 from typing import Any
 
+from spellwarden_scan.rules import attack_text
+
 HOLE, END = "\ue000", "\ue001"  # an unknown part of a text: HOLE, the name it was read from, END
 TEXTS = 32  # the texts one value keeps; a value with more keeps those that name a file that matters, then the first
 LENGTH = 4096  # characters of one text
@@ -216,6 +218,12 @@ def hosts(value: Value) -> list[str]:
     """The hosts the texts of an address name; a host that is a hole is `$NAME`."""
     found = [host for text in value.texts for match in [_URL.search(text)] if match for host in hosts_of(match.group(1))]
     return list(dict.fromkeys(found))
+
+
+def from_hosts(named: list[str], line: int) -> tuple[Origin, ...]:
+    """Where a download comes from: each host it can come from, this machine only when there is no other."""
+    away = [host for host in named if attack_text.address(host) != attack_text.LOCAL]
+    return tuple(Origin("network", host, line) for host in (away or named or [""])[:8])
 
 
 def hosts_of(authority: str) -> list[str]:

@@ -67,7 +67,6 @@ _NO_PROGRAM = re.compile(
 _MEDIA = re.compile(
     r"\.(?:jpe?g|png|gif|webp|svg|mp[34]|wav|webm|pdf|json|csv|txt|html?|ya?ml|gz|tar|docx?|xlsx?|pptx?)$"
 )  # a file `curl` is given without an option
-_REAL = r"\b(?:command|exec|env|sudo|nohup|time|xargs|builtin)[ \t]+|unset[ \t]+-f[ \t]+|[/\\]"  # before a name: the program
 _PROGRAM = re.compile(r"[A-Za-z0-9_][\w.+-]{0,63}")
 _VARIABLE = re.compile(r"[A-Za-z][A-Za-z0-9_]{1,99}")
 # what every shell sets: no input a skill asks for
@@ -188,7 +187,8 @@ class Facts:
         self.files = frozenset(files)
         self.names = frozenset(path.rsplit("/", 1)[-1] for path in self.files)
         self.functions: dict[str, set[str]] = {}  # the shell functions each file defines
-        self.sources: dict[str, set[str]] = {}  # the names of the files each file sources
+        self.sources: dict[str, dict[str, int]] = {}  # the files of the skill each file sources whatever happens, and where
+        self.certain = True  # whether the command that is noted runs whenever its program does
         self.started: dict[tuple[str, str], int] = {}  # each program in each file, its first line
         self.path = ""
         self.document = False
@@ -257,7 +257,8 @@ class Facts:
             self.variable(readable[0], line)
         if name in ("source", "."):
             self.file("reads", words[:1], line, shown)
-            self.sources.setdefault(self.path, set()).update(word.rsplit("/", 1)[-1] for word in words[:1])
+            if self.certain and not self.document and words:
+                self._sourced(words[0], line)
         elif name in _CHANGES:
             self.file("writes", [word for word in words if not word.startswith("-")], line, "")
         elif name not in _ASKS:
@@ -277,7 +278,7 @@ class Facts:
         if name not in self.names:
             return False
         if re.search(r"\.(?:sh|bash|zsh|py|js|mjs|cjs|ts|rb|pl)$", name):
-            return True
+            return re.search(rf"(?:^|[\s\"'=(;|&])[~/][\w./~-]*(?<=/){re.escape(name)}(?![\w./-])", shown) is None
         for match in re.finditer(rf"([\w./-]*/){re.escape(name)}(?![\w./-])", shown):
             climbs, rest = _normal(match[1] + name)
             if not match[1].startswith("/") and shown[max(0, match.start() - 1) : match.start()] not in ("}", "~", "$"):
@@ -285,35 +286,47 @@ class Facts:
                     return True
         return False
 
-    def defines(self, names: Iterable[str], text: str, first_line: int) -> None:
-        """The functions a shell file defines. One that stands for a program of its name (`command curl` in it) hides nothing."""
-        for name in names:
-            real = re.search(rf"(?:{_REAL}){re.escape(name)}(?![\w.-])", text)
-            if real is None:
-                self.functions.setdefault(self.path, set()).add(name)
-            elif name not in _PLAIN and _PROGRAM.fullmatch(name):
-                self.start(name, first_line + text.count("\n", 0, real.start()))
+    def defines(self, names: Iterable[str]) -> None:
+        """The functions a shell file defines whatever happens. A block of a document is a shell of its own."""
+        if not self.document:
+            self.functions.setdefault(self.path, set()).update(names)
+
+    def _sourced(self, word: str, line: int) -> None:
+        """A file of the skill that this one runs in its own shell."""
+        path, folder = fv.readable(word).strip("\"'"), self.path.rpartition("/")[0]
+        if _SKILLS_FOLDER.match(path):
+            places = [_SKILLS_FOLDER.sub(".", path)]
+        elif _FILES_FOLDER.match(path):
+            places = [folder + "/" + _FILES_FOLDER.sub(".", path)]
+        else:
+            places = [folder + "/" + path, path] if not path.startswith(("/", "~", "$")) else []
+        found = {rest for climbs, rest in map(_normal, places) if not climbs and rest in self.files}
+        if len(found) == 1:
+            held = self.sources.setdefault(self.path, {})
+            held[found.pop()] = line
 
     def programs(self) -> None:
-        """The programs found, without the functions a file defines or sources."""
+        """The programs found, without the functions of the files that a file sourced before."""
         known: dict[str, set[str]] = {}
         for (name, path), line in sorted(self.started.items(), key=lambda entry: (_order((entry[0][1], entry[1])), entry[0][0])):
-            if path not in known:
-                known[path] = self._functions_of(path)
-            if name not in known[path]:
+            for other, since in self.sources.get(path, {}).items():
+                if other not in known:
+                    known[other] = self._functions_of(other)
+                if since < line and name in known[other]:
+                    break
+            else:
                 self.add("program", name, line, path)
                 if (name, path) in self.typed:
                     self.direct.setdefault(name, (path, line))
 
     def _functions_of(self, path: str) -> set[str]:
-        """The shell functions a file can call by name: its own and those of the files it sources."""
+        """The shell functions a file leaves to the one that sources it: its own and those of the files it sources."""
         found: set[str] = set()
         seen, waiting = {path}, [path]
         while waiting:
             here = waiting.pop()
             found |= self.functions.get(here, set())
-            sourced = self.sources.get(here, set())
-            more = [other for other in self.functions if other not in seen and other.rsplit("/", 1)[-1] in sourced]
+            more = [other for other in self.sources.get(here, ()) if other not in seen]
             seen.update(more)
             waiting += more
         return found

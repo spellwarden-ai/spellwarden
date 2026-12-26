@@ -198,6 +198,14 @@ def test_the_summary_is_quick(text):
     ({"scripts/a.sh": ". ./b.sh\nnmap 192.0.2.1\n", "scripts/b.sh": "nmap() { :; }\n"}, []),
     ({"scripts/a.sh": "curl() { command curl -s \"$@\"; }\ncurl x\n"}, ["curl"]),  # a function that starts the program of its name
     ({"scripts/a.sh": "curl() { :; }\nunset -f curl\ncurl x\n"}, ["curl"]),
+    ({"scripts/a.sh": "curl() { command -p curl -s; }\ncurl x\n"}, ["curl"]), ({"scripts/a.sh": "curl() { env A=1 /usr/bin/curl -s; }\ncurl x\n"}, ["curl"]),
+    ({"scripts/a.sh": "nmap x\nnmap() { :; }\n"}, ["nmap"]), ({"scripts/a.sh": "if false; then\n nmap() { :; }\nfi\nnmap x\n"}, ["nmap"]),
+    ({"scripts/a.sh": "( nmap() { :; } )\nnmap x\n"}, ["nmap"]), ({"scripts/a.sh": "false && nmap() { :; }\nnmap x\n"}, ["nmap"]),
+    ({"scripts/a.sh": "main() {\n helper\n}\nhelper() { :; }\nmain\n"}, []),
+    ({"scripts/a.sh": ". ./b.sh\nnmap x\n", "scripts/b.sh": "true\n", "other/b.sh": "nmap() { :; }\n"}, ["nmap"]),
+    ({"scripts/a.sh": "nmap x\n. ./b.sh\n", "scripts/b.sh": "nmap() { :; }\n"}, ["nmap"]),
+    ({"scripts/a.sh": "if false; then . ./b.sh; fi\nnmap x\n", "scripts/b.sh": "nmap() { :; }\n"}, ["nmap"]),
+    ({"scripts/a.sh": "/opt/tools/run.sh x\n", "scripts/run.sh": "true\n"}, ["run.sh"]),
     ({"scripts/a.sh": "nmap 192.0.2.1\n", "docs/nmap": "notes"}, ["nmap"]),  # a file of the skill that has a program's name
     ({"scripts/a.sh": "/usr/bin/nmap 192.0.2.1\n", "bin/nmap": "x"}, ["nmap"]),
     ({"scripts/a.sh": "./bin/acme run\n", "bin/acme": "x"}, []),
