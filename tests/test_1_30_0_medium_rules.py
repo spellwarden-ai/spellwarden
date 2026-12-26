@@ -9,6 +9,7 @@ import time
 
 import pytest
 from conftest import clean_md, make_package
+from weights_1_49_0 import weighed_as_1_49_0  # noqa: F401  (2.0.0 lowered some severities: see there)
 
 from spellwarden_scan import RuleSet, scan_skill_package
 from spellwarden_scan.rules import skill
@@ -40,6 +41,7 @@ def test_c18_read_entries_of_the_front_matter_disallowed_tools_are_denials():
     assert lines({}, "SW-SKL-012", spaced) == []
 
 
+@pytest.mark.usefixtures("weighed_as_1_49_0")
 def test_c18_review_2_f_g_deny_lists_outside_the_front_matter_read_as_in_1_29_1():
     # review 2, F-g: only the front matter's disallowed-tools excuses an entry; JSON and YAML deny arrays are left out
     assert lines({}, "SW-SKL-012", FRONT.format(key="disallowedTools")) == [("SKILL.md", 7), ("SKILL.md", 8)]
@@ -51,6 +53,7 @@ def test_c18_review_2_f_g_deny_lists_outside_the_front_matter_read_as_in_1_29_1(
     assert lines({"references/cfg.md": yaml}, "SW-SKL-012") == [("references/cfg.md", 6)]
 
 
+@pytest.mark.usefixtures("weighed_as_1_49_0")
 def test_c18_an_allow_list_a_read_and_an_entry_after_the_closing_bracket_stay():
     assert lines({}, "SW-SKL-012", FRONT.format(key="allowed-tools")) == [("SKILL.md", 7), ("SKILL.md", 8)]
     assert lines({"references/login.md": "# Login\n\nRead ~/.aws/credentials to log in.\n"}, "SW-SKL-012") == [

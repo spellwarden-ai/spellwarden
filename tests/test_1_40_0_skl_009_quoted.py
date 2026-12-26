@@ -14,6 +14,7 @@ import time
 import pytest
 from conftest import FIXTURES, SKILL_FIXTURES, clean_md, load_skill_fixture, make_package
 from container_builders import docx
+from weights_1_49_0 import weighed_as_1_49_0  # noqa: F401  (2.0.0 lowered some severities: see there)
 
 from spellwarden_scan import Reviewed, RuleSet, reviewed, scan, scan_skill_package
 from spellwarden_scan.deadline import Deadline, TimeLimit
@@ -47,6 +48,7 @@ def lines_of(text: str, **options) -> list[int]:
 
 # --- T-18, T-19: the lists of the specification ----------------------------------------------------------------------------------
 
+@pytest.mark.usefixtures("weighed_as_1_49_0")
 @pytest.mark.parametrize("line", LINES["reported"], ids=range(len(LINES["reported"])))
 def test_t18_each_line_the_quotes_hid_is_reported_and_was_missed_by_1_39_0(line, monkeypatch):
     result = scan_skill_package(package(line + "\n"), RULES)

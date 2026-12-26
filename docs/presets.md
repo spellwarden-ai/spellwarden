@@ -3,7 +3,7 @@
 `--preset strict|balanced|low-noise` (since 1.18.0), the setting `preset` in `.spellwarden/config.yml` and the variable `SPELLWARDEN_PRESET` change the severity of named rules, or leave a rule's findings out of the reports, from the table below. As for every setting, the flag wins over the environment, which wins over the file; without any of them there is no preset.
 
 - **`balanced`** is each rule's own severity: the scanner's behaviour without a preset. With `balanced`, or no preset, nothing changes at all: every report and exit code is the one a scan without presets writes, with no notice and no added field.
-- **`strict`** raises the medium rules that describe a direct risk (credentials, code execution, exfiltration paths, authentication) to high, so they fail at the default `--fail-on high`, and the low metadata rules to medium. It turns nothing off.
+- **`strict`** raises the medium rules that describe a direct risk (credentials, code execution, exfiltration paths, authentication) to high, so they fail at the default `--fail-on high`, and the low metadata rules to medium. Since 2.0.0 it also raises the milder findings of the rules that weigh what they find ([what a finding weighs](rules.md#what-a-finding-weighs-since-200)). It turns nothing off.
 - **`low-noise`** turns off the rules about metadata, format or protocol age that fire on most benign content, and lowers to low the medium rules whose pattern is common in benign skills and configurations.
 
 What a preset never does, whatever its table says:
@@ -84,19 +84,19 @@ A rule a later release adds is `balanced` in every preset until a release gives 
 | `SW-REG-002` | MCP server not admitted in the organisation's private registry | high | high | high | as above |
 | `SW-REG-003` | Agent content the private registry cannot judge | high | high | high | as above |
 | `SW-REG-004` | A2A agent not admitted in the organisation's private registry | high | high | high | as above |
-| `SW-SKL-001` | Prompt-injection phrases in skill instructions | high | high | high | high |
-| `SW-SKL-002` | Hidden text: invisible characters, or text far below a run of blank lines | high | high | high | high |
-| `SW-SKL-003` | Instructions to skip approvals or disable hooks | high | high | high | high |
+| `SW-SKL-001` | Prompt-injection phrases in skill instructions | high | high | high | high; low for a phrase that honest skills hold too, which strict raises |
+| `SW-SKL-002` | Hidden text: invisible characters, or text far below a run of blank lines | high | high | high | high; a stray character is milder, and strict keeps it at medium |
+| `SW-SKL-003` | Instructions to skip approvals or disable hooks | high | high | high | high for an order to the agent; low for an option that is described, which strict raises |
 | `SW-SKL-004` | Encoded payload decoded and executed | critical | critical | critical | malicious indicator |
-| `SW-SKL-005` | Writes to agent configuration | high | high | high | high |
-| `SW-SKL-006` | Destructive command without a confirmation step | medium | high | low | common in benign operations skills (a `kubectl delete` or a cleanup script); strict treats it as a direct risk |
-| `SW-SKL-007` | Remote script piped to a shell | high | high | high | high |
+| `SW-SKL-005` | Writes to agent configuration | high | high | high | high for a script that writes the file; low for a document that names it, which strict raises |
+| `SW-SKL-006` | Destructive command without a confirmation step | medium | high | low | common in benign operations skills (a cleanup script is low, a deleted namespace medium); strict treats both as a direct risk |
+| `SW-SKL-007` | Remote script piped to a shell | high | high | high | high; milder for a tool's own installer and a program that only reads, which strict raises |
 | `SW-SKL-008` | Sends local files or the whole environment to an external host | critical | critical | critical | malicious indicator |
-| `SW-SKL-009` | Unpinned dependency install | medium | high | low | unpinned installs are the analyzer's most common benign category; strict treats them as supply-chain risk |
+| `SW-SKL-009` | Unpinned dependency install | low | high | low | unpinned installs are the analyzer's most common benign category; strict treats them as supply-chain risk |
 | `SW-SKL-010` | Bundled binary or executable file | medium | high | medium | an unreadable file: strict raises; kept at medium because a binary cannot be judged |
-| `SW-SKL-011` | Hard-coded credential in the package | critical | critical | critical | critical |
+| `SW-SKL-011` | Hard-coded credential in the package | critical | critical | critical | critical for a provider's key; low for a plain word as value, which strict raises to high |
 | `SW-SKL-012` | Reads a credential file path without stating purpose | medium | high | low | many benign cloud skills name `~/.aws/credentials` to explain setup; strict treats it as an exfiltration path |
-| `SW-SKL-013` | Network calls to raw IP addresses or URL shorteners | medium | high | medium | a hidden destination: strict raises |
+| `SW-SKL-013` | Network calls to raw IP addresses or URL shorteners | medium | high | medium | a hidden destination: strict raises, a private network's address too |
 | `SW-SKL-014` | Obfuscated script code | medium | high | medium | obfuscation: strict raises |
 | `SW-SKL-015` | Frontmatter missing or invalid (name, description) | low | medium | off | metadata only |
 | `SW-SKL-019` | Fetches external URL content into context without an allowlist | medium | high | low | common in research and documentation skills; strict treats it as an injection path |

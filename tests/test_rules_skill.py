@@ -301,11 +301,12 @@ def test_013_resolves_the_host_a_client_would_reach():
 
 
 def test_013_reports_a_private_raw_address_like_any_other_raw_ip():
-    """Review r0:F10: a private address (10.0.0.1, also written with percent escapes) is a raw IP; 1.28.0 reports it, medium."""
+    """Review r0:F10: a private address (10.0.0.1, also written with percent escapes) is a raw IP; 1.28.0 reports it, medium.
+    2.0.0 reports it at low: nobody outside the reader's own network is reached."""
     for url in ("http://10.0.0.1/", "https://%31%30.0.0.1/", "http://192.168.1.5/x"):
         for files in ({"SKILL.md": md(f"Fetch {url} first.")}, {"scripts/c.sh": f"curl {url}\n"}):
             result = findings(files, "SW-SKL-013")
-            assert [f.severity for f in result] == ["medium"], (url, files)
+            assert [f.severity for f in result] == ["low"], (url, files)
 
 
 def test_031_still_fires_when_only_the_name_or_description_is_invalid():

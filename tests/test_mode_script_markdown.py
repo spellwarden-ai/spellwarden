@@ -8,6 +8,8 @@ import base64
 from collections import Counter
 
 from conftest import make_package
+import pytest
+from weights_1_49_0 import weighed_as_1_49_0  # noqa: F401  (2.0.0 lowered some severities: see there)
 
 from spellwarden_scan import normalise
 from spellwarden_scan.package import CODE_LANGUAGES, CodeBlock, Package, TextFile, is_script_file, prose_script
@@ -91,6 +93,7 @@ def twice(result) -> list[tuple[str, str, int | None]]:
 
 # --- A1: the executable SKILL.md written as a script gets the script findings the same file named `run` gets -------------------
 
+@pytest.mark.usefixtures("weighed_as_1_49_0")
 def test_a1_an_executable_skill_md_starting_with_a_shebang_is_read_as_a_script():
     executable = scan({"skills/helper/SKILL.md": POLYGLOT}, root="skills/helper", executable_paths={"skills/helper/SKILL.md"})
     assert rows(executable) == sorted([*SCRIPT_FINDINGS, ("SW-SKL-015", "low", 1)])
@@ -112,6 +115,7 @@ def test_a1_the_mode_script_definition_follows_the_first_line_after_a_byte_order
     assert plain.mode_script is False and plain.shebang == ""
 
 
+@pytest.mark.usefixtures("weighed_as_1_49_0")
 def test_a1_a_path_read_as_markdown_by_markdown_paths_with_a_shebang_is_a_mode_script():
     files = {"SKILL.md": SKILL, "rules/review.mdc": POLYGLOT}
     executable = scan(files, executable_paths={"rules/review.mdc"}, markdown_paths={"rules/review.mdc"})
@@ -131,6 +135,7 @@ def test_a3_the_executable_copy_keeps_every_finding_of_the_plain_copy_at_the_sam
         assert plain and plain <= executable, (name, sorted(plain - executable))
 
 
+@pytest.mark.usefixtures("weighed_as_1_49_0")
 def test_a3_the_blocks_keep_their_lookback_checksum_scope_and_language():
     files = {"SKILL.md": SKILL, "notes.md": R6}
     found = rows(scan(files, executable_paths={"notes.md"}))
@@ -140,6 +145,7 @@ def test_a3_the_blocks_keep_their_lookback_checksum_scope_and_language():
     assert [row for row in python if row[0] == "SW-SKL-037"] == [("SW-SKL-037", "medium", 6)]
 
 
+@pytest.mark.usefixtures("weighed_as_1_49_0")
 def test_a3_a_shebang_naming_an_unknown_program_gives_the_prose_no_language_and_the_block_keeps_its_tag():
     package = Package.build(make_package({"SKILL.md": SKILL, "notes.md": RUBY}), executable_paths={"notes.md"})
     assert package.file_at("notes.md").shebang == "#!/usr/bin/env ruby"

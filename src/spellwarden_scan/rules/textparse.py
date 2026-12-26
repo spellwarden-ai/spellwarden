@@ -21,7 +21,7 @@ GRAMMARS = ("bash", "python", "javascript", "typescript", "tsx")
 _LANGUAGES: dict[str, Any] = {}
 _NEWLINE = re.compile(r"\r\n|\r")
 PARSE_SECONDS = 5.0  # the longest one parse runs when the scan has no deadline of its own: a grammar can read some lines in quadratic time
-_CHUNK = 2**12  # bytes handed to the parser at a time: a node's `.text` reads back one chunk too, so a small chunk keeps it cheap
+_CHUNK = 2**10  # bytes handed to the parser at a time: a node's `.text` reads back one chunk too, so a small chunk keeps it cheap
 
 
 class ParserUnavailable(RuntimeError):

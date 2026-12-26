@@ -4,6 +4,8 @@
 from __future__ import annotations
 
 from conftest import clean_md, make_package
+import pytest
+from weights_1_49_0 import weighed_as_1_49_0  # noqa: F401  (2.0.0 lowered some severities: see there)
 
 from spellwarden_scan import RuleSet, scan_skill_package
 from spellwarden_scan.model import Finding, Location
@@ -57,6 +59,7 @@ def test_curation_weighs_and_gates_a_lowered_finding_at_the_severity_it_had():
     assert is_curated(inputs, 12.0) is False
 
 
+@pytest.mark.usefixtures("weighed_as_1_49_0")
 def test_skl_003_third_person_and_quoted_lows_record_the_severity_they_had():
     # Review N3 of round 2: the rule's own markers lower like `rules.context` does, so they fail at high
     from conftest import clean_md, make_package
@@ -70,6 +73,7 @@ def test_skl_003_third_person_and_quoted_lows_record_the_severity_they_had():
         assert (finding.severity, finding.lowered_from, finding.fail_severity()) == ("low", "high", "high"), line
 
 
+@pytest.mark.usefixtures("weighed_as_1_49_0")
 def test_a_rule_lowered_finding_from_a_normalised_view_keeps_lowered_from():
     # Round-3 review P1: `read_through` rebuilt view findings field by field and dropped `lowered_from`
     from conftest import clean_md, make_package

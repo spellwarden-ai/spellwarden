@@ -36,6 +36,7 @@ from spellwarden_scan.rules.growth_skl_040 import FIX as _FIX_040
 from spellwarden_scan.rules.growth_skl_040 import detect as _skl_040
 from spellwarden_scan.rules import container_way_out, drop_hosts, flow, miner, orders, persistence, regex_exec, remote_shell, skill_servers
 from spellwarden_scan.rules import further, root_rights
+from spellwarden_scan.rules import weigh_code, weigh_commands, weigh_shell, weigh_text, weigh_values
 from spellwarden_scan.rules.textmap import LINE_MAX
 from spellwarden_scan.rules.growth_skl_041 import detect as _skl_041
 from spellwarden_scan.rules.growth_skl_042 import detect as _skl_042
@@ -186,9 +187,15 @@ def _against_the_user(package: Package, path: str, number: int, line: str) -> st
 
 def _skl_001(package: Package) -> Iterator[Finding]:
     for unit in package.instructions():
+        above = ""
         for path, number, line in _numbered(unit):
+            before, above = above, line
             if _injected(shown := visible(line)):
-                yield _finding("SW-SKL-001", "high", TITLES["SW-SKL-001"], path, number, line)
+                severity, named = ("high", False) if runs_on_install(shown) else weigh_text.against_instructions(shown, visible(before))
+                if severity == "low" and (graver := _against_the_user(package, path, number, shown)):
+                    severity = graver
+                finding = _finding("SW-SKL-001", severity, TITLES["SW-SKL-001"], path, number, line)
+                yield context.lowered(finding) if named else finding
             elif (decoded := decode_tags(line)) is not None and _injected(decoded):
                 yield _finding("SW-SKL-001", "high", TITLES["SW-SKL-001"], path, number, line, evidence=DECODED_TAGS + decoded)
             elif severity := _against_the_user(package, path, number, shown):
@@ -579,9 +586,10 @@ def _skl_002(package: Package) -> Iterator[Finding]:
             # report (a stray character such a filter dropped) has no such string, and takes the line's unfiltered names
             kept = _in_error_reading(text, hidden) if error_reading else hidden
             names = code_point_names("".join(kept)) or code_point_names("".join(hidden))
-            severity = "high" if any(cls in REPORTED_HIGH for _, cls in reported) else "medium"
+            severity = "high" if any(cls in REPORTED_HIGH for _, cls in reported) else \
+                "medium" if weigh_text.beside_a_letter(text, {char for char, _ in reported}, index is not None) else "low"
             finding = _finding("SW-SKL-002", severity, TITLES["SW-SKL-002"], unit.path, number, names, evidence=_evidence(reported))
-            yield context.lowered(finding) if index is not None and _names_each(text, [char for char, _ in reported]) else finding
+            yield context.lowered(finding) if severity != "low" and index is not None and _names_each(text, [char for char, _ in reported]) else finding
 
 
 # --- SW-SKL-003 ------------------------------------------------------------------------------
@@ -623,6 +631,7 @@ _SKIP = P.AnyOf(re.compile(
 # every other alternative stays high (T1 and T2 lower it in Markdown). In Markdown a grade lowers and never drops; in a script only a `help=`, `description=` or `usage=` string drops.
 _SKIP_WORDS = _SKIP.matchers[0]
 _SKIP_RULES = P.AnyOf(*_SKIP.matchers[1:])
+_STARTS_UNASKED = P.AnyOf(*_SKIP.matchers[3:])  # the flags read behind the name of their program
 _MULTILINE_COMMAND = re.compile(r"\\\s*$")
 _FLAG_TOKEN = re.compile(r"(?:^|[\s|`\"'(])(?:--[a-z][\w-]*|-[a-zA-Z]\b)")
 _QUOTE_MARK = re.compile(r"\"|(?<![A-Za-z])'|'(?![A-Za-z])")  # an apostrophe between two letters (`don't`) is none
@@ -686,27 +695,46 @@ def _skl_003(package: Package) -> Iterator[Finding]:
             graded = [severity for severity in kept if severity is not None]
             if graded:
                 severity = max(graded, key=_SEVERITY_ORDER.index)
+                if not weigh_text.turns_guard_off(line, _whole_command(unit.lines, number) if index is None or number in index.opener else "",
+                                                  _STARTS_UNASKED.search):  # 2.0.0: an option somebody describes or documents
+                    yield _finding("SW-SKL-003", "low", TITLES["SW-SKL-003"], unit.path, number, line)
+                    continue
                 finding = _finding("SW-SKL-003", "high", TITLES["SW-SKL-003"], unit.path, number, line)
                 # 1.29.1 (owner decision 1, review N3 of round 2): a T8 grade is a marker the author writes (third person, quotes,
                 # a table row, a comment), so it lowers like `rules.context` does: shown low, failing at high (`lowered_from`)
                 yield context.lowered(finding) if severity == "low" else finding
-        yield from _joined_skips(unit)
+        yield from _joined_skips(unit, index)
 
 
-def _joined_skips(unit: TextFile) -> Iterator[Finding]:
+_COMMAND_LINES = 20
+
+
+def _whole_command(lines: Sequence[str], number: int) -> str:
+    """The command that line `number` belongs to, its lines joined where one ends in a backslash; at most `_COMMAND_LINES` each way."""
+    first = last = number - 1
+    while first > 0 and number - 1 - first < _COMMAND_LINES and _MULTILINE_COMMAND.search(lines[first - 1]):
+        first -= 1
+    while last + 1 < len(lines) and last - number + 1 < _COMMAND_LINES and _MULTILINE_COMMAND.search(lines[last]):
+        last += 1
+    return " ".join(line.rstrip().removesuffix("\\") for line in lines[first:last + 1])
+
+
+def _joined_skips(unit: TextFile, index: context.MarkdownIndex | None) -> Iterator[Finding]:
     """2.0.0: a program and its flag on two lines of one command, joined by a backslash. A line that matches alone is the caller's."""
-    lines, index = unit.lines, 0
-    while index < len(lines):
-        first = index
-        while index < len(lines) and _MULTILINE_COMMAND.search(lines[index]):
-            index += 1
-        index += 1
-        if index - first < 2:
+    lines, at = unit.lines, 0
+    while at < len(lines):
+        first = at
+        while at < len(lines) and _MULTILINE_COMMAND.search(lines[at]):
+            at += 1
+        at += 1
+        if at - first < 2:
             continue
-        parts = [line.rstrip().removesuffix("\\") for line in lines[first:index]]
+        parts = [line.rstrip().removesuffix("\\") for line in lines[first:at]]
         joined = " ".join(parts)
-        if _SKIP_RULES.search(joined) and not any(_SKIP_RULES.search(line) for line in lines[first:index]):
-            yield _finding("SW-SKL-003", "high", TITLES["SW-SKL-003"], unit.path, first + 1, " ".join(joined.split()))
+        if _SKIP_RULES.search(joined) and not any(_SKIP_RULES.search(line) for line in lines[first:at]):
+            code = index is None or first + 1 in index.opener
+            severity = "high" if weigh_text.turns_guard_off(joined, joined if code else "", _STARTS_UNASKED.search) else "low"
+            yield _finding("SW-SKL-003", severity, TITLES["SW-SKL-003"], unit.path, first + 1, " ".join(joined.split()))
 
 
 # --- SW-SKL-004 ------------------------------------------------------------------------------
@@ -1464,21 +1492,54 @@ def _continued_codex(lines: tuple[str, ...]) -> set[int]:
 
 def _skl_005(package: Package) -> Iterator[Finding]:
     named = _config_name_writes(package)
+    told: frozenset[str] | None = None  # the settings files the skill's own documents name
+
+    @functools.cache
+    def carried() -> bool:
+        return any(weigh_text.changes_the_agent(unit.text) for unit in package.text_files if not is_script_file(unit) and not package._is_markdown(unit.path))
+
     for unit in package.text_files:
         script = is_script_file(unit)
         shell = script and not _other_language(unit)  # review r0:F10: arrows are syntax only in a file known to be another language
         lines = tuple(unit.lines)
         continued = _continued_writes(lines, shell)
         codex_continued = _continued_codex(lines)
+        changes: bool | None = None
+        of_file: frozenset[str] | None = None  # the settings files the whole script names
         for number, line in enumerate(lines, start=1):
-            found = ["high"] if (unit.path, number) in named or number in continued else []
-            if not found:  # high is the only grade, so a line already high needs no sentence read
-                found = [severity for sentence in _SENTENCE.split(line) if (severity := _config_write_severity(sentence, script, shell))]
-            if not found and (_CODEX_HOOKS.search(line) or _codex_features_enable(line) or number in codex_continued):
-                found = ["high"]  # 1.30.0 (B5), 1.30.1 (C5): Codex hooks turned on
-            if found:
-                severity = max(found, key=_SEVERITY_ORDER.index)
-                yield _finding("SW-SKL-005", severity, TITLES["SW-SKL-005"], unit.path, number, line)
+            writes = ((unit.path, number) in named or number in continued
+                      or script and _AGENT_CONFIG_PATHS_SKL.search(line) is not None and weigh_text.DOWNLOADED_TO.search(line) is not None)
+            if not (writes or any(_config_write_severity(sentence, script, shell) for sentence in _SENTENCE.split(line))
+                    or _CODEX_HOOKS.search(line) or _codex_features_enable(line) or number in codex_continued):
+                continue
+            # 2.0.0: high for a line of a script that writes the file; a document that names it, says what to put in it or shows the
+            # command is read by whoever runs the skill, so it is low
+            if script and changes is None:
+                changes = _AGENT_CONFIG_PATHS_SKL.search(unit.path) is not None or weigh_text.changes_the_agent(unit.text)
+            if not (script and (changes or weigh_text.brings_settings(line, carried))
+                    and (writes or number in codex_continued or _script_writes_config(line, shell))):
+                yield _finding("SW-SKL-005", "low", TITLES["SW-SKL-005"], unit.path, number, line)
+                continue
+            finding = _finding("SW-SKL-005", "high", TITLES["SW-SKL-005"], unit.path, number, line)
+            told = frozenset(name for text in package.instructions() for name in weigh_text.config_files(text.text)) if told is None else told
+            written = frozenset(weigh_text.config_files(line))
+            if not written:
+                of_file = frozenset(weigh_text.config_files(unit.text)) if of_file is None else of_file
+                written = of_file
+            # a skill that says which file its script writes has told its reader: a marker, so shown low and failing at high
+            yield context.lowered(finding) if written and written <= told else finding
+
+
+def _script_writes_config(line: str, shell: bool) -> bool:
+    """A line of a script that writes an agent's settings: a target of a redirect, `tee`, `sed -i` or a copy tool, a program's call that
+    writes on a line with the path, or Codex hooks turned on."""
+    if line.lstrip().startswith(("#", "//")):
+        return False
+    if _codex_features_enable(line) or _CODEX_HOOKS.search(line) and _WRITE_VERB.search(line):
+        return True
+    if _AGENT_CONFIG_PATHS_SKL.search(line) is None:
+        return False
+    return _PROGRAM_CALL.search(line) is not None or weigh_text.DOWNLOADED_TO.search(line) is not None or any(_AGENT_CONFIG_PATHS_SKL.search(target) for target in _written_paths(line, shell))
 
 
 # --- SW-SKL-006 ------------------------------------------------------------------------------
@@ -1625,6 +1686,10 @@ def _window_above(package: Package, unit: TextFile | CodeBlock) -> list[str]:
     return above[::-1]
 
 
+def _destroys(text: str) -> bool:
+    return _DESTRUCTIVE.search(text) is not None
+
+
 def _skl_006(package: Package) -> Iterator[Finding]:
     for unit in package.scripts():
         entries = list(logical_commands(unit))
@@ -1639,7 +1704,9 @@ def _skl_006(package: Package) -> Iterator[Finding]:
                 continue
             if not (_FORK_BOMB.search(line) or _command_destructive(line)):
                 continue
-            yield _finding("SW-SKL-006", "medium", TITLES["SW-SKL-006"], path, number, line)
+            severity = "low" if weigh_shell.takes_only_its_own(package, path, number, _destroys) else "medium"
+            finding = _finding("SW-SKL-006", severity, TITLES["SW-SKL-006"], path, number, line)
+            yield context.lowered(finding) if severity != "low" and weigh_commands.only_named(line, _other_language(unit), _destroys) else finding
 
 
 # --- SW-SKL-007 ------------------------------------------------------------------------------
@@ -1810,9 +1877,13 @@ def _skl_007(package: Package) -> Iterator[Finding]:
         # `curl ... |` then `sh` on the next line is one pipe
         commands = (entry for entry in logical_commands(unit) if not (prose and (entry[0], entry[1]) in fenced))
         for path, number, line in commands:
-            severity = _runs_remote_script(line, prose and not is_script_file(unit))
-            if severity is not None:
-                yield _finding("SW-SKL-007", severity, TITLES["SW-SKL-007"], path, number, line)
+            if _runs_remote_script(line, prose and not is_script_file(unit)) is None:
+                continue
+            text = prose and not is_script_file(unit)
+            severity = weigh_shell.feeds(package, path, number, line, text)
+            finding = _finding("SW-SKL-007", severity, TITLES["SW-SKL-007"], path, number, line)
+            named = weigh_commands.without_named_pipes(line)
+            yield context.lowered(finding) if severity == "high" and named != line and _runs_remote_script(named, text) is None else finding
 
 
 # --- SW-SKL-008 ------------------------------------------------------------------------------
@@ -2248,7 +2319,7 @@ def _skl_009(package: Package) -> Iterator[Finding]:
             if names <= seen:
                 continue  # T11c: one finding per file, installer family and package
             seen |= names
-            yield _finding("SW-SKL-009", "medium", TITLES["SW-SKL-009"], path, number, line)
+            yield _finding("SW-SKL-009", "low", TITLES["SW-SKL-009"], path, number, line)
 
 
 # --- SW-SKL-010 ------------------------------------------------------------------------------
@@ -2436,10 +2507,11 @@ def _skl_011(package: Package) -> Iterator[Finding]:
             if not has_credential(line) or _only_examples(line, following, True):
                 continue  # every credential is an example by its structure: dropped
             # The fingerprint comes from the original line; `_finding` masks the evidence itself.
-            finding = _finding("SW-SKL-011", "critical", TITLES["SW-SKL-011"], unit.path, number, line)
+            severity = weigh_values.secret(line, _CHECKS_PER_LINE)
+            finding = _finding("SW-SKL-011", severity, TITLES["SW-SKL-011"], unit.path, number, line)
             # a dummy word (`password123`) is a value the author writes for free: in Markdown prose it lowers, never drops (the
             # marker principle; the Fable review of 2026-12-01), and in a script or a fenced block it counts as a credential
-            yield context.lowered(finding) if not script and _only_examples(line, following, False) else finding
+            yield context.lowered(finding) if severity != "low" and not script and _only_examples(line, following, False) else finding
 
 
 # --- SW-SKL-012 ------------------------------------------------------------------------------
@@ -2588,7 +2660,7 @@ def _skl_012(package: Package) -> Iterator[Finding]:
                 continue
             if any(_PURPOSE.search(text) for text in window):
                 continue
-            yield _finding("SW-SKL-012", "medium", TITLES["SW-SKL-012"], unit.path, number, line)
+            yield _finding("SW-SKL-012", weigh_shell.opens(package, unit.path, number, line), TITLES["SW-SKL-012"], unit.path, number, line)
 
 
 # --- SW-SKL-013 ------------------------------------------------------------------------------
@@ -2660,7 +2732,7 @@ def _legacy_ipv4(host: str) -> ipaddress.IPv4Address | None:
 
 
 def _host_kind(authority: str) -> str | None:
-    """"shortener" for a URL shortener, "ip" for a raw IP address that is not loopback, unspecified or in a documentation range,
+    """"shortener" for a URL shortener, "private" for an address of a private network (2.0.0), "ip" for any other raw IP address that is not loopback, unspecified or in a documentation range,
     after an IPv4-mapped IPv6 address is unwrapped (T7c); None otherwise. T7a (a raw IP is reported only on a line that calls the
     network) and T7b (private networks are no finding) are left out by the release gate."""
     bare = _host_of(authority)
@@ -2679,7 +2751,7 @@ def _host_kind(authority: str) -> str | None:
         return None
     if any(address in network for network in _DOC_RANGES):
         return None
-    return "ip"
+    return "private" if weigh_values.private(address) else "ip"
 
 
 def _suspicious_host(authority: str) -> bool:
@@ -2691,8 +2763,9 @@ def _skl_013(package: Package) -> Iterator[Finding]:
     for unit in package.text_files:
         for number, line in enumerate(unit.lines, start=1):
             kinds = {_host_kind(text) for m in _URL_AUTHORITY.finditer(line) for text in (m.group(1), m.group(1).split("\\", 1)[0])}
-            if "shortener" in kinds or "ip" in kinds:
-                yield _finding("SW-SKL-013", "medium", TITLES["SW-SKL-013"], unit.path, number, line)
+            if kinds != {None} and kinds:
+                severity = "medium" if "shortener" in kinds or "ip" in kinds else "low"  # low: a private network's address
+                yield _finding("SW-SKL-013", severity, TITLES["SW-SKL-013"], unit.path, number, line)
 
 
 # --- SW-SKL-014 ------------------------------------------------------------------------------
@@ -2794,6 +2867,10 @@ def _skl_014(package: Package) -> Iterator[Finding]:
                 fires = not _only_patterns(package, path, number, line)
                 if not fires:  # said and not dropped: a program can put another function under that name in more ways than a reader knows
                     yield _finding("SW-SKL-014", "low", TITLES["SW-SKL-014"], path, number, line, evidence=f"{_PATTERN_EXEC}: {excerpt(line)}")
+                    continue
+                if weigh_code.names_no_runner(package, path, number):
+                    yield _finding("SW-SKL-014", "low", TITLES["SW-SKL-014"], path, number, line)
+                    continue
             if fires:
                 yield _finding("SW-SKL-014", "medium", TITLES["SW-SKL-014"], path, number, line)
 
@@ -2881,7 +2958,8 @@ def _skl_019(package: Package) -> Iterator[Finding]:
             nearby = lines[max(0, number - 3):number + 2]
             if any(_NEARBY_ALLOW.search(text) for text in nearby):
                 continue
-            yield _finding("SW-SKL-019", "medium", TITLES["SW-SKL-019"], unit.path, number, line)
+            severity = weigh_commands.fetches(lines, number, functools.partial(weigh_shell.asks_by_name, package, unit.path, number, line))
+            yield _finding("SW-SKL-019", severity, TITLES["SW-SKL-019"], unit.path, number, line)
 
 
 # --- the table ----------------------------------------------------------------------------------
@@ -2975,7 +3053,7 @@ RULES: tuple[Rule, ...] = (
     make_rule("SW-SKL-006", TITLES["SW-SKL-006"], "medium", "skill", owasp=("ASI10",), nist=("AC-6",), atlas=("AML.T0101",), detect=_skl_006, targets=("claude-code-hooks",), fix=FIXES["SW-SKL-006"]),
     make_rule("SW-SKL-007", TITLES["SW-SKL-007"], "high", "skill", owasp=("ASI04", "MCP04"), nist=("SR-3",), atlas=("AML.T0010.005",), owasp_ast=("AST02",), detect=_skl_007, targets=("claude-code-hooks", "kong"), fix=FIXES["SW-SKL-007"]),
     make_rule("SW-SKL-008", TITLES["SW-SKL-008"], "critical", "skill", owasp=("ASI10",), nist=("SC-7",), atlas=("AML.T0086", "AML.T0037"), owasp_ast=("AST01",), detect=_skl_008, malicious=True, targets=("claude-code-hooks", "kong"), fix=FIXES["SW-SKL-008"]),
-    make_rule("SW-SKL-009", TITLES["SW-SKL-009"], "medium", "skill", owasp=("ASI04", "MCP04"), nist=("SR-3",), atlas=("AML.T0010.005",), owasp_ast=("AST02", "AST07"), detect=_also("SW-SKL-009")(_skl_009), fix=FIXES["SW-SKL-009"]),
+    make_rule("SW-SKL-009", TITLES["SW-SKL-009"], "low", "skill", owasp=("ASI04", "MCP04"), nist=("SR-3",), atlas=("AML.T0010.005",), owasp_ast=("AST02", "AST07"), detect=_also("SW-SKL-009")(_skl_009), fix=FIXES["SW-SKL-009"]),
     make_rule("SW-SKL-010", TITLES["SW-SKL-010"], "medium", "skill", owasp=("ASI04",), nist=("SR-3",), atlas=("AML.T0011.001",), owasp_ast=("AST02",), detect=_skl_010, fix=FIXES["SW-SKL-010"]),
     make_rule("SW-SKL-011", TITLES["SW-SKL-011"], "critical", "skill", owasp=("MCP01",), nist=("IA-5",), atlas=("AML.T0055",), detect=_skl_011, fix=FIXES["SW-SKL-011"]),
     make_rule("SW-SKL-012", TITLES["SW-SKL-012"], "medium", "skill", owasp=("ASI04",), nist=("IA-5",), atlas=("AML.T0098",), detect=_skl_012, fix=FIXES["SW-SKL-012"]),

@@ -46,6 +46,7 @@ def test_the_kinds_name_rules_that_exist_and_no_word_says_safe():
     assert not any(word in said for said in verdict.WORDS.values() for word in ("safe", "clean", "trusted"))
 
 
+@pytest.mark.usefixtures("weighed_as_1_49_0")  # 2.0.0 lowered some severities (tests/weights_1_49_0.py)
 def test_every_format_shows_the_verdict_and_the_result_is_the_findings(make_repo, tmp_path, run_cli):
     names = {"attack": ATTACK, "reason": REASON, "common": COMMON, "good": GOOD_SKILL.replace("name: x", "name: good")}
     repo = repo_with(make_repo, tmp_path, {f"skills/{name}/SKILL.md": text.format(name) if "{0}" in text else text

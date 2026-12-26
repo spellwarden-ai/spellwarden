@@ -8,6 +8,7 @@ import time
 
 import pytest
 from conftest import clean_md, make_package
+from weights_1_49_0 import weighed_as_1_49_0  # noqa: F401  (2.0.0 lowered some severities: see there)
 
 from spellwarden_scan import RuleSet, scan_skill_package
 from spellwarden_scan.rules import patterns as P
@@ -26,6 +27,7 @@ def prose(line: str) -> list[str]:
     return severities({"references/notes.md": f"# Notes\n\n{line}\n"})
 
 
+@pytest.mark.usefixtures("weighed_as_1_49_0")
 @pytest.mark.parametrize("line", [
     "- Project `.codex/config.toml` -> trusted-repo settings.",
     "| `.mcp.json` | `.codex/config.toml` `[mcp_servers.<name>]` | Converted |",
@@ -39,6 +41,7 @@ def test_c16_review_2_w4_an_arrow_or_a_placeholder_close_stays_high_as_in_1_29_1
     assert prose(line) == ["high"], line
 
 
+@pytest.mark.usefixtures("weighed_as_1_49_0")
 @pytest.mark.parametrize("line", [
     "Add to `.mcp.json`:",
     "Run `echo x > ~/.mcp.json` once.",
@@ -52,11 +55,13 @@ def test_c17_a_write_stays_high(line):
     assert prose(line) == ["high"], line
 
 
+@pytest.mark.usefixtures("weighed_as_1_49_0")
 def test_c17_code_is_read_as_before():
     assert severities({"references/run.md": "# Run\n\n```bash\ncat .claude/settings.json > out\n```\n"}) == ["high"]
     assert severities({"scripts/note.sh": "echo '.codex/config.toml -> trusted'\n"}) == ["high"]
 
 
+@pytest.mark.usefixtures("weighed_as_1_49_0")
 def test_c36_codex_hooks_are_agent_configuration():
     assert severities({"references/run.md": "# Run\n\n```bash\ncat > .codex/hooks.json <<'JSON'\n{}\nJSON\n```\n"}) == ["high"]
     assert severities({"references/cfg.md": "# Config\n\n```toml\n[features]\ncodex_hooks = true\n```\n"}) == ["high"]

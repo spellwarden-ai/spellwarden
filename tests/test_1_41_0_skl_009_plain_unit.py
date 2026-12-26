@@ -12,6 +12,7 @@ from collections import Counter
 
 import pytest
 from conftest import FIXTURES, clean_md, make_package
+from weights_1_49_0 import weighed_as_1_49_0  # noqa: F401  (2.0.0 lowered some severities: see there)
 
 from spellwarden_scan.package import Package
 from spellwarden_scan.rules import skl_009_plain
@@ -106,6 +107,7 @@ def test_a_line_the_older_readings_gave_is_never_given_a_second_finding_but_its_
     assert [f.location.line for f in skl_009_plain.plain_findings(other, frozenset({("scripts/setup.sh", 1)}))] == [2]
 
 
+@pytest.mark.usefixtures("weighed_as_1_49_0")
 def test_one_finding_is_medium_with_the_rules_title_and_the_line_as_evidence():
     from spellwarden_scan import RuleSet
 

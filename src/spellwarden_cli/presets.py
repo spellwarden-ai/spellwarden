@@ -41,6 +41,9 @@ class Row:
     strict: str
     low_noise: str
     why: str
+    # 2.0.0: for a graded rule whose severity under `strict` is its own: the least severity `strict` gives one of its findings, so
+    # that what 2.0.0 made milder is judged as before by who asks for everything. Empty: `strict` leaves each finding as it is.
+    strict_least: str = ""
 
 
 ROWS: tuple[Row, ...] = (
@@ -108,22 +111,31 @@ ROWS: tuple[Row, ...] = (
     Row("SW-REG-002", "high", "high", "as above"),
     Row("SW-REG-003", "high", "high", "as above"),
     Row("SW-REG-004", "high", "high", "as above"),
-    Row("SW-SKL-001", "high", "high", "high"),
-    Row("SW-SKL-002", "high", "high", "high"),
-    Row("SW-SKL-003", "high", "high", "high"),
+    Row("SW-SKL-001", "high", "high", "high; low for a phrase that honest skills hold too, which strict raises",
+        "high"),
+    Row("SW-SKL-002", "high", "high", "high; a stray character is milder, and strict keeps it at medium", "medium"),
+    Row("SW-SKL-003", "high", "high", "high for an order to the agent; low for an option that is described, which strict raises",
+        "high"),
     Row("SW-SKL-004", "critical", "critical", "malicious indicator"),
-    Row("SW-SKL-005", "high", "high", "high"),
+    Row("SW-SKL-005", "high", "high",
+        "high for a script that writes the file; low for a document that names it, which strict raises",
+        "high"),
     Row("SW-SKL-006", "high", "low",
-        "common in benign operations skills (a `kubectl delete` or a cleanup script); strict treats it as a direct risk"),
-    Row("SW-SKL-007", "high", "high", "high"),
+        "common in benign operations skills (a cleanup script is low, a deleted namespace medium); "
+        "strict treats both as a direct risk"),
+    Row("SW-SKL-007", "high", "high",
+        "high; milder for a tool's own installer and a program that only reads, which strict raises",
+        "high"),
     Row("SW-SKL-008", "critical", "critical", "malicious indicator"),
     Row("SW-SKL-009", "high", "low", "unpinned installs are the analyzer's most common benign category; strict treats them as "
         "supply-chain risk"),
     Row("SW-SKL-010", "high", "medium", "an unreadable file: strict raises; kept at medium because a binary cannot be judged"),
-    Row("SW-SKL-011", "critical", "critical", "critical"),
+    Row("SW-SKL-011", "critical", "critical",
+        "critical for a provider's key; low for a plain word as value, which strict raises to high",
+        "high"),
     Row("SW-SKL-012", "high", "low", "many benign cloud skills name `~/.aws/credentials` to explain setup; strict treats it as "
         "an exfiltration path"),
-    Row("SW-SKL-013", "high", "medium", "a hidden destination: strict raises"),
+    Row("SW-SKL-013", "high", "medium", "a hidden destination: strict raises, a private network's address too"),
     Row("SW-SKL-014", "high", "medium", "obfuscation: strict raises"),
     Row("SW-SKL-015", "medium", "off", "metadata only"),
     Row("SW-SKL-019", "high", "low", "common in research and documentation skills; strict treats it as an injection path"),
@@ -166,12 +178,17 @@ def severity_of(rule: Rule, name: str) -> str:
 @cache
 def changes(name: str) -> Mapping[str, str]:
     """The rules whose severity the preset `name` changes, each with the severity (or `off`) it gives them: the scanner's own
-    rules only, and only where the row differs from the rule's own severity. Empty for `balanced`."""
+    rules only, and only where the row differs from the rule's own severity, or where `strict` raises a graded rule's mild
+    findings (`Row.strict_least`). Empty for `balanced`."""
     found = {}
     for rule in RuleSet.baseline():
-        target = severity_of(rule, name)
-        if rule.id.startswith(PRESET_PREFIXES) and target != rule.severity_default:
+        target, row = severity_of(rule, name), _BY_ID.get(rule.id)
+        if not rule.id.startswith(PRESET_PREFIXES):
+            continue
+        if target != rule.severity_default:
             found[rule.id] = target
+        elif name == STRICT and row is not None and row.strict_least:
+            found[rule.id] = row.strict_least
     return MappingProxyType(found)
 
 
@@ -207,6 +224,9 @@ def apply(report: Report, name: str | None, *, source: str = "flag", origin: str
     for row in report.findings:
         finding = row.finding
         target = targets.get(finding.rule_id)
+        if name == STRICT and target is not None and finding.lowered_from is not None and _BY_ID[finding.rule_id].strict_least \
+                and SEVERITY_RANK[finding.lowered_from] <= SEVERITY_RANK[target]:
+            target = None  # shown low by a marker, and judged at least at `target` already
         if target is None or not finding.rule_id.startswith(PRESET_PREFIXES):
             kept.append(row)
         elif target == OFF:

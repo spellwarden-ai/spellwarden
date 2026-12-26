@@ -7,12 +7,15 @@ behaviour tests here and in `test_1_38_1_sw_skl_009.py`. Synthetic lines only.""
 from __future__ import annotations
 
 from conftest import clean_md, make_package
+import pytest
+from weights_1_49_0 import weighed_as_1_49_0  # noqa: F401  (2.0.0 lowered some severities: see there)
 
 from spellwarden_scan import RuleSet, scan_skill_package
 
 RULES = RuleSet.baseline()
 
 
+@pytest.mark.usefixtures("weighed_as_1_49_0")
 def test_a_prose_line_that_only_names_the_fetch_tool_is_medium_again():
     result = scan_skill_package(make_package({"SKILL.md": clean_md() + "Use WebFetch for the docs.\n"}), RULES)
     assert [(f.severity, f.lowered_from) for f in result.findings if f.rule_id == "SW-SKL-019"] == [("medium", None)]

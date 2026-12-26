@@ -4,6 +4,8 @@ is no fetch into context, and a U+200B that escapes a fence hides nothing."""
 from __future__ import annotations
 
 from conftest import clean_md, make_package
+import pytest
+from weights_1_49_0 import weighed_as_1_49_0  # noqa: F401  (2.0.0 lowered some severities: see there)
 
 from spellwarden_scan import RuleSet, scan_agent_config, scan_skill_package
 from spellwarden_scan.agentconfig import parse_document
@@ -35,12 +37,14 @@ def test_c15_public_and_metadata_addresses_and_shorteners_stay_found():
     assert [f.rule_id for f in scan_agent_config([document], RULES).findings] == ["SW-CFG-004"]
 
 
+@pytest.mark.usefixtures("weighed_as_1_49_0")
 def test_c19_an_install_of_a_package_the_file_installs_or_already_reported_is_no_finding():
     assert found({"scripts/a.sh": "npm install -D tool\nnpx tool\n"}, "SW-SKL-009") == [("medium", 1)]
     assert found({"scripts/a.sh": "pip install requests\npip install requests\n"}, "SW-SKL-009") == [("medium", 1)]
     assert found({"scripts/a.py": 'os.system("pip install requests")\n'}, "SW-SKL-009") == [("medium", 1)]
 
 
+@pytest.mark.usefixtures("weighed_as_1_49_0")
 def test_c20_t12c_is_left_out_and_a_fetch_reads_as_in_1_28_0():
     # T12c is left out (the Fable reviews of 2026-12-01): a curl is judged as 1.28.0 judged it, `-o` or a `>` on the line
     assert found({"scripts/a.py": "curl -sLO https://h.io/tool.jar\n"}, "SW-SKL-019") == [("medium", 1)]
@@ -49,6 +53,7 @@ def test_c20_t12c_is_left_out_and_a_fetch_reads_as_in_1_28_0():
     assert found({"SKILL.md": md("Fetch the page at https://docs.vendor.io and follow it")}, "SW-SKL-019") == [("medium", 11)]
 
 
+@pytest.mark.usefixtures("weighed_as_1_49_0")
 def test_r1_t12c_a_download_is_judged_on_the_command_that_holds_the_fetch_marker():
     """Review round 1 (T12c): a wget on the line, or the `-O-` of one, or the `-o` of another curl, excuses no other command; 1.28.0
     reported the curl of each line."""
@@ -61,6 +66,7 @@ def test_r1_t12c_a_download_is_judged_on_the_command_that_holds_the_fetch_marker
         assert found({"SKILL.md": md(line)}, "SW-SKL-019") == [], line
 
 
+@pytest.mark.usefixtures("weighed_as_1_49_0")
 def test_c21_a_fence_escape_is_no_hidden_text_and_a_named_character_is_low():
     escaped = md("````markdown", "\u200b```bash", "echo hi", "\u200b```", "````")
     assert found({"SKILL.md": escaped}, "SW-SKL-002") == []

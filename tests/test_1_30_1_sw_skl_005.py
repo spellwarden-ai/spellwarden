@@ -6,6 +6,7 @@ from __future__ import annotations
 import time
 
 import pytest
+from weights_1_49_0 import weighed_as_1_49_0  # noqa: F401  (2.0.0 lowered some severities: see there)
 
 from spellwarden_scan import RuleSet, scan_skill_package
 from spellwarden_scan.rules import skill
@@ -14,6 +15,7 @@ RULES = RuleSet.baseline()
 HEAD = "---\nname: demo\ndescription: A demo skill.\nversion: 1.0.0\nlicense: MIT\n---\n\n"
 
 
+@pytest.mark.usefixtures("weighed_as_1_49_0")
 @pytest.mark.parametrize("line", ["codex features enable codex_hooks", "codex --profile p features enable codex_hooks web_search",
                                   "codex features enable 'codex_hooks'", "codex features enable codex_hooks --profile p",
                                   "npx @openai/codex features enable codex_hooks", "Run `codex features enable codex_hooks`.",
@@ -56,6 +58,7 @@ def test_c5_linear_on_long_lines():
     assert time.perf_counter() - started < 1.0 * 5
 
 
+@pytest.mark.usefixtures("weighed_as_1_49_0")
 @pytest.mark.parametrize("text", ["codex features enable \\\n  codex_hooks", "codex \\\n  features \\\n  enable codex_hooks",
                                   "npx @openai/codex features \\\n  enable codex_hooks --profile p"])
 def test_c5_a_command_continued_over_lines_is_found_once_at_its_first_line(text):

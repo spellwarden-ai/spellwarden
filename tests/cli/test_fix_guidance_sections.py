@@ -4,6 +4,7 @@ with an open finding, in rule id order, the organisation line when one applies, 
 that does not grow with the number of findings."""
 from __future__ import annotations
 
+import pytest
 from fix_guidance_report import BASELINE, CFG_013, SKL_009, finding, report, report_of
 
 from spellwarden_cli.output import FORMATS
@@ -39,6 +40,7 @@ def test_no_open_finding_no_section_but_the_setting_lines_stay_under_their_findi
     assert "**How to fix**" not in FORMATS["markdown"](report(suppressed=True))
 
 
+@pytest.mark.usefixtures("weighed_as_1_49_0")  # 2.0.0 lowered some severities (tests/weights_1_49_0.py)
 def test_the_markdown_report_has_the_section_under_its_table():
     lines = FORMATS["markdown"](report()).split("\n")
     start = lines.index("**How to fix**")

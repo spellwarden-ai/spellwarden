@@ -8,7 +8,7 @@ SPELLWARDEN_MODEL_KEY=... spellwarden scan . --opinions --model-endpoint https:/
 
 ```text
 skills/deploy
-  medium SW-SKL-009 skills/deploy/SKILL.md:14 Installs a package without a fixed version
+  low SW-SKL-009 skills/deploy/SKILL.md:14 Installs a package without a fixed version
     Second opinion, likely harmless: The line is an example of what not to do. (skills/deploy/SKILL.md:13 "Never write:")
 ```
 

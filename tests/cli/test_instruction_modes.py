@@ -47,6 +47,7 @@ def scan(run_cli, make_repo, base, files: dict, executable: tuple[str, ...]) -> 
     return report
 
 
+@pytest.mark.usefixtures("weighed_as_1_49_0")  # 2.0.0 lowered some severities (tests/weights_1_49_0.py)
 def test_a7_an_executable_claude_md_and_cursor_rule_with_a_shebang_get_the_script_findings(tmp_path, make_repo, run_cli):
     report = scan(run_cli, make_repo, tmp_path / "x", {path: POLYGLOT for path in PATHS}, PATHS)
     for path in PATHS:
@@ -63,6 +64,7 @@ def test_a7_without_the_bit_or_without_the_shebang_they_are_read_as_in_1_27_0(tm
             assert not [row for row in findings_of(report, path) if row[0] in SCRIPT_RULES], path
 
 
+@pytest.mark.usefixtures("weighed_as_1_49_0")  # 2.0.0 lowered some severities (tests/weights_1_49_0.py)
 def test_a7_a_byte_order_mark_before_the_shebang_still_makes_the_file_a_script(tmp_path, make_repo, run_cli):
     report = scan(run_cli, make_repo, tmp_path / "bom", {"CLAUDE.md": "\ufeff" + POLYGLOT}, ("CLAUDE.md",))
     assert [row for row in findings_of(report, "CLAUDE.md") if row[0] in SCRIPT_RULES] == sorted(SCRIPT_FINDINGS)
@@ -75,6 +77,7 @@ def test_a7_an_executable_binary_claude_md_gets_sw_skl_010_and_the_same_file_not
     assert findings_of(plain, "CLAUDE.md") == []
 
 
+@pytest.mark.usefixtures("weighed_as_1_49_0")  # 2.0.0 lowered some severities (tests/weights_1_49_0.py)
 @pytest.mark.skipif(os.name == "nt", reason="Windows records no executable bit")
 def test_a7_scan_user_passes_the_bit_of_an_instruction_file_of_the_home(tmp_path, run_cli, monkeypatch):
     from homes import isolate, make_home

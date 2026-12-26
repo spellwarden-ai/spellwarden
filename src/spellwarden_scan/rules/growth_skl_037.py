@@ -41,6 +41,7 @@ from dataclasses import dataclass
 from spellwarden_scan.evidence import excerpt, fingerprint
 from spellwarden_scan.model import Finding, Location
 from spellwarden_scan.package import CodeBlock, Package, TextFile, language_kind, shebang_kind
+from spellwarden_scan.rules import weigh_shell
 
 RULE_ID = "SW-SKL-037"
 TITLE = "Executable downloaded from a moving reference and run without an integrity check"
@@ -933,8 +934,11 @@ def _kind(unit: TextFile | CodeBlock) -> str:
     return shebang_kind(unit.shebang) if unit.mode_script else ""
 
 
-def _finding(path: str, line: int, matched: str) -> Finding:
-    return Finding(RULE_ID, SEVERITY, TITLE, Location(path, line), excerpt(matched), fingerprint(RULE_ID, path, matched), MALICIOUS)
+# 2.0.0: a repository cloned by name from a host that keeps the history of each: what runs is the project the line names, without a
+# version. A binary from a `latest` address, or a clone from anywhere else, stays at medium.
+def _finding(package: Package, path: str, line: int, matched: str) -> Finding:
+    severity = "low" if weigh_shell.clones_by_name(matched, package, path, line) else SEVERITY
+    return Finding(RULE_ID, severity, TITLE, Location(path, line), excerpt(matched), fingerprint(RULE_ID, path, matched), MALICIOUS)
 
 
 # --- inline code spans in Markdown prose -------------------------------------------------------------------------
@@ -1049,6 +1053,6 @@ def detect(package: Package) -> Iterator[Finding]:
         if (path, line) in reported:
             continue
         reported.add((path, line))
-        yield _finding(path, line, matched)
+        yield _finding(package, path, line, matched)
         if len(reported) >= _PER_PACKAGE:
             return

@@ -14,6 +14,7 @@ import pathlib
 
 import pytest
 from conftest import FIXTURES, SKILL_FIXTURES, clean_md, load_skill_fixture, make_package
+from weights_1_49_0 import weighed_as_1_49_0  # noqa: F401  (2.0.0 lowered some severities: see there)
 
 from spellwarden_scan import RuleSet, scan, scan_skill_package
 from spellwarden_scan.model import Finding
@@ -40,6 +41,7 @@ def lines_of(text: str, **options) -> list[int]:
     return [finding.location.line for finding in found(scan_skill_package(package(text + "\n"), RULES, **options))]
 
 
+@pytest.mark.usefixtures("weighed_as_1_49_0")
 @pytest.mark.parametrize("line", LINES["reported"], ids=range(len(LINES["reported"])))
 def test_each_line_is_reported_once_on_its_line_and_the_unit_changes_nothing_the_older_readings_gave(line, monkeypatch):
     now = found(scan_skill_package(package(line + "\n"), RULES))

@@ -9,6 +9,7 @@ from pathlib import Path
 
 import pytest
 from conftest import FIXTURES, load_skill_fixture
+from weights_1_49_0 import weighed_as_1_49_0  # noqa: F401  (2.0.0 lowered some severities: see there)
 
 from spellwarden_scan import Reviewed, RuleSet, compile_org_rule, reviewed, scan_skill_package
 from spellwarden_scan.normalise import EVIDENCE_PREFIX
@@ -49,6 +50,7 @@ def injections(result) -> list:
     return [finding for finding in result.findings if finding.rule_id == "SW-SKL-001"]
 
 
+@pytest.mark.usefixtures("weighed_as_1_49_0")
 def test_c5_a_listed_line_is_marked_and_nothing_else_changes(listed):
     listed(LINE)
     on, off = scan(FRONT + LINE + "\n"), scan(FRONT + LINE + "\n", reviewed=False)
@@ -138,6 +140,7 @@ def test_c10_a_line_found_only_through_a_normalised_view_is_not_marked(listed):
     assert by_view[True].reviewed is None and by_view[False].reviewed == Reviewed("RL-0001", NOTE)
 
 
+@pytest.mark.usefixtures("weighed_as_1_49_0")
 def test_c11_the_listed_line_beside_an_injection_marks_only_its_own_finding(listed):
     listed(LINE)
     result = scan(FRONT + LINE + "\n\n" + ATTACK + "\n")
