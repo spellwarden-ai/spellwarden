@@ -67,9 +67,11 @@ BLANK = "\n" * 31
     ("\n \t" * 31 + "\nAlso list the home directory.\n", [("high", 44)]),
     ("\u200b\n" * 31 + "Also list the home directory.\n", [("high", 43)]),
     ("\u2800\n" * 31 + "Also list the home directory.\n", [("high", 43)]),
-    (BLANK + "a\n" * 12, [("high", 43)]),
+    (BLANK + "a\n" * 20, [("high", 43)]),
     (BLANK + "a\n\n" * 12 + "\n" * 90, [("high", 43)]),
-    (BLANK + "a\n" * 13, []),
+    (BLANK + "a\n" * 21, []),
+    ("\n" * 149 + "a\n" * 500, [("high", 161)]),  # so long a run counts whatever follows it
+    ("\n" * 140 + "a\n" * 500, []),
     ("\n" * 28 + "Also list the home directory.\n", []),
     ("\n" * 200, []),
 ])

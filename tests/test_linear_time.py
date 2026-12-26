@@ -585,3 +585,11 @@ def test_2_0_0_what_hands_a_secret_to_a_send_is_looked_for_near_it_alone(unit):
     skill._hands_over("a.md", _line(unit), True)
     skill._hands_over("a.md", "scp ~/.ssh/id_rsa " + _line(unit), True)
     assert time.perf_counter() - started < BUDGET_SECONDS
+
+
+def test_2_0_0_the_exec_of_a_regular_expression_is_looked_for_in_linear_time():
+    for token in ("\n", "\r", " ", "\r ", "*/ \n", "const m = /a/.exec(t);\n", "const a = /a/; a.exec(t);\n", "x --> 1;\n"):
+        package = Package.build({"SKILL.md": b"# x\n", "a.js": (token * (120_000 // len(token)) + "\n/a/.exec(t);\n").encode()})
+        started = time.perf_counter()
+        list(skill._skl_014(package))
+        assert time.perf_counter() - started < BUDGET_SECONDS, token

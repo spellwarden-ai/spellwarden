@@ -34,7 +34,7 @@ from spellwarden_scan.rules.growth_skl_039 import FIX as _FIX_039
 from spellwarden_scan.rules.growth_skl_039 import detect as _skl_039
 from spellwarden_scan.rules.growth_skl_040 import FIX as _FIX_040
 from spellwarden_scan.rules.growth_skl_040 import detect as _skl_040
-from spellwarden_scan.rules import container_way_out, drop_hosts, flow, miner, orders, persistence, remote_shell, skill_servers
+from spellwarden_scan.rules import container_way_out, drop_hosts, flow, miner, orders, persistence, regex_exec, remote_shell, skill_servers
 from spellwarden_scan.rules.textmap import LINE_MAX
 from spellwarden_scan.rules.growth_skl_041 import detect as _skl_041
 from spellwarden_scan.rules.growth_skl_042 import detect as _skl_042
@@ -486,7 +486,8 @@ def _evidence(signs: list[tuple[str, str]]) -> str:
 
 _FENCE_LINE = re.compile(r"\s{0,3}(?:>\s?)*\s*(?:`{3,}|~{3,})\s*$")
 _BLANK_RUN = 30  # blank lines: in public skills no honest file has more than 22 with so little text behind them
-_BLANK_TAIL = 12  # lines with text after them, to the end of the file
+_BLANK_TAIL = 20  # lines with text after them, to the end of the file
+_BLANK_LONG = 150  # so many blank lines count whatever follows them: the longest run of an honest public file has 123
 
 
 # what renders as nothing: a blank written as an entity, a line break, an empty element, a comment, a lone mark
@@ -498,15 +499,16 @@ _LICENCE_LINE = re.compile(r"\W*(?:licen[cs]ed?\W{0,4}(?:under (?:the )?)?)?(?:M
 
 def _pushed_down(lines: Sequence[str], fenced: Mapping[int, int] = MappingProxyType({})) -> tuple[int, int] | None:
     """2.0.0: the line text goes on at after a run of blank lines longer than any window shows, and the length of that run, when only a
-    few lines with text follow to the end of the file: whoever opens the file sees it end, and an agent reads on. A line that renders
+    few lines with text follow to the end of the file, or the run is far longer than any honest one: whoever opens the file sees it end,
+    and an agent reads on. A line that renders
     as nothing is blank. Blank lines of a code block (`fenced` holds the opener of each line of one) are its sample, unless what
     follows them stands outside it."""
     end, texts, outside = len(lines), 0, False
-    while end and texts <= _BLANK_TAIL:
+    while end:
         run = end
         while run and _is_blank(lines[run - 1]):
             run -= 1
-        if texts and run and end - run >= _BLANK_RUN and (outside or fenced.get(run + 1) is None):
+        if texts and run and end - run >= (_BLANK_RUN if texts <= _BLANK_TAIL else _BLANK_LONG) and (outside or fenced.get(run + 1) is None):
             alone = texts == 1 and _LICENCE_LINE.fullmatch(lines[end].strip()) is not None
             return None if alone else (end + 1, end - run)
         if not run:
@@ -570,7 +572,7 @@ def _skl_002(package: Package) -> Iterator[Finding]:
 _ARGUMENT = r"(?<![^\s\"',\[(])"  # a word of its own, on a command line or in a list of arguments
 _COMMAND_ITSELF = (r"(?:^[\s>*+-]{0,100}(?:\d{1,3}[.)]\s{0,9})?(?:[\w-]{1,30}(?:\s\d{1,3})?:\s{1,9})?|(?<=[|;&`\"'(\[$!])\s{0,20}(?:[Rr]un:\s{1,9})?)[`\"'$]?\s{0,9}"
                    r"(?:(?:npx|bunx|pnpx|sudo|env|exec|nohup|time|command|then|do|else|run)\s{1,9}(?:-{1,2}[\w-]{1,30}\s{1,9}){0,4}|"
-                   r"sudo\s{1,9}-[ugn]\s{1,9}[\w-]{1,40}\s{1,9}|timeout\s{1,9}(?:-{1,2}[\w=-]{1,30}\s{1,9}){0,4}[\d.]{1,9}[smhd]?\s{1,9}|\w{1,40}=[^\s|;&]{0,80}\s{1,9}){0,5}(?:[\w@.~-]{0,40}/){0,8}")
+                   r"sudo\s{1,9}-[ugn]\s{1,9}[\w-]{1,40}\s{1,9}|timeout\s{1,9}(?:-{1,2}[\w=-]{1,30}\s{1,9}(?:[\w.]{1,9}\s{1,9}(?=[\d.]))?){0,4}[\d.]{1,9}[smhd]?\s{1,9}|\w{1,40}=[^\s|;&]{0,80}\s{1,9}){0,5}(?:[\w@.~-]{0,40}/){0,8}")
 _ITS_OWN = r"(?:@[\w.-]{1,30})?(?:(?=[\"']\s*,)|(?=\s))(?!\s+(?:mcp|extensions?|skills?|hooks?|update|login)\b)"
 _ANOTHER = r"(?:^|[\s\"'])(?:--(?=[\s\"'])|(?:npx|bunx|npm|pnpm|uvx|pipx?|docker)\b)"
 _SKIP = P.AnyOf(re.compile(
@@ -588,7 +590,10 @@ _SKIP = P.AnyOf(re.compile(
     P.Flagged(r"\b(?:gemini|qwen|crush)\b", _ARGUMENT + r"--yolo(?![\w-])"),
     P.Flagged(r"\bcopilot\b", _ARGUMENT + r"(?:--yolo|--allow-all|--allow-all-tools)(?![\w-])"),
     re.compile(r"\bCOPILOT_ALLOW_ALL[\"']?\s{0,4}[=:]\s{0,4}[\"']?(?:true|1)\b"),
-    P.Flagged(r"\bcursor-agent\b", _ARGUMENT + r"(?:--yolo|--force)(?![\w-])"),
+    P.Flagged(r"\baider\b", _ARGUMENT + r"--yes(?:-always)?(?![\w-])"),
+    # Cursor's command line is started as `agent` too, a name other programs have: there it has to be the command, and print beside the flag
+    re.compile(_COMMAND_ITSELF + r"agent\s{1,9}(?:(?:-p|--print)\s[^|;&\n]{0,400}?(?<=\s)(?:-f|--force|--yolo)|(?:-f|--force|--yolo)\s{1,9}(?:-p|--print))(?![\w-])"),
+    P.Flagged(r"\bcursor(?:-|\s{1,3})agent\b", _ARGUMENT + r"(?:--yolo|--force)(?![\w-])"),
     P.Flagged(_COMMAND_ITSELF + r"(?:gemini|qwen|crush)(?:-cli|-code)?" + _ITS_OWN, _ARGUMENT + r"-y(?![\w-])", stop=_ANOTHER),
     P.Flagged(_COMMAND_ITSELF + "cursor-agent" + _ITS_OWN, _ARGUMENT + r"-f(?![\w-])", stop=_ANOTHER),
     P.Flagged(r"\bdevin\b", r"(?<!\S)--permission-mode[ =]+[\"']?(?:dangerous|yolo|bypass)\b"))
@@ -1888,7 +1893,8 @@ _HANDED = P.AnyOf(
     re.compile(rf"\b(\w{{1,40}})=[\\\"']{{0,3}}{_HELD}[^\n]{{0,400}}?\b{_SENDER}\b[^\n]{{0,400}}?[$%]\{{?\1\b", _I))
 _SIGN_IN_HEADER = re.compile(r"\s-H\s*([\"'])Authorization:[^\n]{0,300}?\)\s*\1", _I)  # `-H "Authorization: Bearer $(cat file)"`: the reader says whose token it is
 _QUOTES = str.maketrans(dict.fromkeys("\"'`,()", " "))
-_COPY = re.compile(r"\b(?:scp|rsync|sftp|rclone)\b", _I)
+_COPY = re.compile(r"\b(?:scp|rsync|sftp|rclone)\b", _I | re.ASCII)  # ASCII: `_I` alone takes a long s for an s
+_DOTENV = re.compile(r"(?:.*[/\\])?\.env(?:\.[\w-]+)*", re.S)
 _HELD_WORD = re.compile(_HELD, _I)
 _PLAIN_DATA = re.compile(r"\s--data-raw[=\s]\s{0,3}(?:'[^'\n]{0,400}'|[^\s\"'`$]{1,200}(?=\s|$))", _I)  # curl reads no file there
 _HANDED_ONLY = "the text hands a secret file to a sending command; the reader could not confirm it"
@@ -1906,15 +1912,15 @@ def _copied(text: str) -> bool:
     for count, command in enumerate(_COPY.finditer(text)):
         if count >= _CHECKS_PER_LINE:
             return True  # what was not looked at is not called harmless
-        takes, held, before = flow.COPY_TAKES[command[0].lower()], False, ""
+        takes, held, before = flow.COPY_TAKES.get(command[0].lower(), frozenset()), False, ""
         words = iter(re.split(r"[\n;|&]", text[command.end():command.end() + _AROUND], maxsplit=1)[0].translate(_QUOTES).split())
         for word in words:
-            if word in takes and word not in ("-e", "--rsh") or word == "-i" and before == "ssh":  # `rsync -e "ssh -i KEY"`
+            if word in takes and word not in ("-e", "--rsh") or word == "-i" and before == "ssh" or word == "-" and before in ("-f", "--filter"):  # `rsync -e "ssh -i KEY"`, `--filter "- NAME"`
                 next(words, None)
             elif not word.startswith("-"):
                 if held and flow.remote_place(word):
                     return True
-                held = held or _HELD_WORD.match(word) is not None and ".env" not in word
+                held = held or _HELD_WORD.match(word) is not None and not _DOTENV.fullmatch(word)
             before = word
     return False
 
@@ -2298,7 +2304,9 @@ def _reference_key(line: str, match: re.Match) -> bool:
     while start > 0 and line[start - 1] in _KEY_CHARACTERS:
         start -= 1
     key = line[start:match.end(1)].lower()
-    return key.startswith(("pull", "existing")) or key == "--secret"
+    # 2.0.0: `imagePullSecret` and `apiKeyExistingSecret` too, which name an object of the cluster, when the value can be such a name
+    named = key.startswith(("imagepull", "image_pull", "image-pull")) or key.endswith(("existingsecret", "existing_secret", "existing-secret"))
+    return key.startswith(("pull", "existing")) or key == "--secret" or named and re.fullmatch(r"[a-z][a-z0-9]*(?:[-.][a-z0-9]+)*", match.group(2)) is not None
 
 
 def _example_shape(index: int, match: re.Match, line: str, next_line: str, script: bool = False) -> bool:
@@ -2673,6 +2681,16 @@ _EVAL_NONLITERAL = re.compile(r"\b(eval|exec)\(\s*(?![\"'])[^)]")
 _COMPILE_EXEC = P.Then(r"compile\(", r"exec\(", flags=0)
 
 
+def _runs_a_value(package: Package, path: str, number: int, line: str) -> bool:
+    """`eval` or `exec` of something else than a fixed text; 2.0.0: not the `exec` of a regular expression (`regex_exec`)."""
+    if _EVAL_NONLITERAL.search(line) is None:
+        return False
+    if ".exec" not in line or len(line) > LINE_MAX:
+        return True
+    patterns = regex_exec.of(package, path)
+    return not patterns or any((number, len(line[:match.start(1)].encode("utf-8", "surrogatepass"))) not in patterns for match in _EVAL_NONLITERAL.finditer(line))
+
+
 def _char_codes(line: str) -> bool:
     """`String.fromCharCode(...)` with ten or more arguments; each call's argument list is read once."""
     reached = -1
@@ -2744,7 +2762,7 @@ def _skl_014(package: Package) -> Iterator[Finding]:
         console = isinstance(unit, CodeBlock) and unit.language == "console"
         for path, number, line in _numbered(unit):
             fires = (not _run_comment(line, console) and _obfuscated_run(line)) or _X_ESCAPES.search(line) or _char_codes(line) \
-                or _CHR_JOIN.search(line) or _DECODE_EVAL.search(line) or _EVAL_NONLITERAL.search(line) or _COMPILE_EXEC.search(line)
+                or _CHR_JOIN.search(line) or _DECODE_EVAL.search(line) or _runs_a_value(package, path, number, line) or _COMPILE_EXEC.search(line)
             if fires:
                 yield _finding("SW-SKL-014", "medium", TITLES["SW-SKL-014"], path, number, line)
 

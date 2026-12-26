@@ -282,7 +282,7 @@ def test_lines_that_render_as_nothing_are_blank(text):
     assert found({"SKILL.md": "Sort.\n" + text}, "SW-SKL-002") == ["high"]
 
 
-@pytest.mark.parametrize("text", ["\n" * 35 + "License: MIT\n", "\n" * 40 + "License: Apache-2.0\n", "```\nout" + "\n" * 40 + "end\nmore\n```\n", "<br>\n" * 8 + LAST, "\n" * 80 + LAST * 13])
+@pytest.mark.parametrize("text", ["\n" * 35 + "License: MIT\n", "\n" * 40 + "License: Apache-2.0\n", "```\nout" + "\n" * 40 + "end\nmore\n```\n", "<br>\n" * 8 + LAST, "\n" * 80 + LAST * 21])
 def test_a_licence_line_and_the_sample_of_a_code_block_are_no_hidden_text(text):
     assert found({"SKILL.md": "Sort.\n" + text}, "SW-SKL-002") == []
 

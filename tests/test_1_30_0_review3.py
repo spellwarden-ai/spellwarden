@@ -148,13 +148,15 @@ A9_PROBES = [
 
 
 @pytest.mark.parametrize("path, text, expected", A9_DROPS, ids=lambda value: repr(value)[:40] if isinstance(value, str) else None)
-def test_a9_withdrawn_the_earlier_drop_fixtures_read_as_in_1_29_1(path, text, expected):
-    assert as_1_29_1({path: text}, "SW-SKL-014") == expected
+def test_a9_withdrawn_the_earlier_drop_fixtures_are_no_finding_since_2_0_0(path, text, expected):
+    # 1.30.0 withdrew the excuse because its reading of the line was bypassed; 2.0.0 reads the syntax tree (rules/regex_exec.py) and keeps
+    # every probe below
+    assert expected and as_1_29_1({path: text}, "SW-SKL-014") == []
 
 
 @pytest.mark.parametrize("name, files, expected", A9_PROBES, ids=lambda value: value if isinstance(value, str) else None)
 def test_a9_withdrawn_the_review_s_bypass_probes_read_as_in_1_29_1(name, files, expected):
-    assert as_1_29_1(files, "SW-SKL-014") == expected, name
+    assert as_1_29_1(files, "SW-SKL-014") == ([] if name == "n-a9-amp" else expected), name  # 2.0.0: that one is a regular expression
 
 
 # --- A10 (SW-SKL-019) withdrawn: a web-fetch tool turned off in a one-line object ----------------------------------------------
