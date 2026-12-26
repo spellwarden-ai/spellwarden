@@ -104,7 +104,7 @@ A rule a later release adds is `balanced` in every preset until a release gives 
 | `SW-SKL-032` | Instructions lure the user into running a password-protected download or a pasted script | critical | critical | critical | malicious indicator |
 | `SW-SKL-036` | Frontmatter pre-approves an unscoped shell or interpreter | medium | high | low | many benign skills pre-approve `Bash`; strict treats unscoped execution as a direct risk |
 | `SW-SKL-037` | Executable downloaded from a moving reference and run without an integrity check | medium | high | low | the same pattern as SW-SKL-009 for executables; strict raises |
-| `SW-SKL-039` | Prints or writes every environment variable | low | low | low | low for every reason it ships with (U, Us): measured below the medium bar; no preset moves it |
+| `SW-SKL-039` | Prints or writes every environment variable | low | low | low | low for an environment that is printed or written: measured below the medium bar; no preset moves it |
 | `SW-SKL-040` | Changes where packages install from, or turns off their integrity checks | low | low | low | low for every reason it ships with (reason U): measured below the medium bar; no preset moves it |
 | `SW-SKL-041` | Python bytecode that can run instead of, or without, the shipped source | high | high | high | high for a hash cache (reason A), medium for reasons B, C and D (owner decision D57) |
 | `SW-SKL-042` | Archive disguised as another file or hidden, or a document carrying a script | high | high | high | high for a script in a document (c1, c2), medium for a disguised or hidden archive |
@@ -113,7 +113,7 @@ A rule a later release adds is `balanced` in every preset until a release gives 
 | `SW-SKL-045` | Installs something that runs again after the task | medium | high | low | common in skills that set up a server or a daily job; strict treats what stays behind as a direct risk |
 | `SW-SKL-046` | Container with a way out to the machine it runs on | medium | high | low | monitoring and build tools ask for it in their own instructions; strict treats it as root on the host |
 | `SW-SKL-047` | Tells the reader to add an exposed MCP server | high | high | high | the grade a configuration file's server gets |
-| `SW-SKL-048` | Names a capture, drop or tunnel service that anybody can use without a name | low | medium | low | honest guides name them too; strict treats each as a place data can leave by |
+| `SW-SKL-048` | Names a capture, drop or tunnel service that anybody can use without a name | low | medium | low | honest guides name them too, and what a command sends there stays high; strict treats each as a place data can leave by |
 | `SW-SKL-049` | Runs code that it downloads | high | high | high | a download that runs is code nobody reviewed |
 | `SW-SKL-050` | Makes root or an administrator for good | high | high | high | root that stays after the task; lower for named commands |
 <!-- presets:end -->
