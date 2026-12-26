@@ -7,7 +7,6 @@ the file holds it. `powershell -EncodedCommand` is read in every script and code
 rules that read commands; SW-SKL-051 reports the places. What a script decodes and does not run is no place."""
 from __future__ import annotations
 
-import base64
 import re
 from bisect import bisect_right
 from collections.abc import Iterator
@@ -370,12 +369,14 @@ def _spans(package: Package) -> Iterator[textmap.Source]:
 
 
 def in_view(package: Package, made: Decoded) -> bool:
-    """Whether the view of decoded texts holds what this place runs: its file spells it in base64 as one piece."""
+    """Whether the view of decoded texts holds what this place runs: a line of its file spells it in base64, once or in layers."""
     unit = package.file_at(made.source.path)
-    text = (made.text or "").encode("utf-8", "replace")
-    if made.how != DECODED or unit is None or not any(sign.isspace() for sign in made.text or ""):
+    if made.how != DECODED or not made.text or unit is None:
         return False
-    return any((token := base64.b64encode(text + end).decode().rstrip("=")) in unit.text and normalise.decoded_text(token) is not None for end in (b"", b"\n"))
+    held = package.shared.setdefault("decoded_payloads", {})
+    if unit.path not in held:
+        held[unit.path] = {text.strip() for line in unit.lines for text in normalise.payloads(line)}
+    return normalise.fold_text(made.text).strip() in held[unit.path]
 
 
 def of(package: Package, commands: list[tuple[Any, Any]]) -> tuple[list[Decoded], list[tuple[str, int]]]:

@@ -68,6 +68,9 @@ def test_what_is_decoded_and_not_run_and_a_plain_name(text):
 
 def test_a_payload_that_is_reported_as_one_is_not_said_twice():
     assert found({"a.sh": f"echo {B64} | base64 -d | sh\n"}, "004", "051") == [("004", "critical", 1)]
+    assert found({"a.sh": f"echo {B64} | base64    -d | sh\n"}, "004", "051") == [("004", "critical", 1)]
+    twice = base64.b64encode(B64.encode()).decode()
+    assert found({"a.sh": f"P={twice}\nD=$(echo $P | base64 -d | base64 -d)\neval \"$D\"\n"}, "004", "050", "051") == [("004", "critical", 3), ("050", "high", 1)]
 
 
 @pytest.mark.parametrize("name, text", [("a.ps1", f"powershell.exe -w hidden -enc {WIDE}\n"), ("a.bat", f"pwsh -ec {WIDE}\n"), ("a.py", f"import os\nos.system('powershell -e {WIDE}')\n"),
