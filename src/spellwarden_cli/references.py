@@ -194,12 +194,12 @@ def _judge(
     """The findings of one fetched file, moved to the line that names it, and why it was not judged to its end. What a reading
     found stays when another part, or the other reading, could not be read.
 
-    The file is read in every way it could be meant: as a text, by its name, and in every language of `_LANGUAGES`. The
-    agent can read it or give it to any interpreter, and neither its name, its first line nor the line that names it is proof
-    of which. Read in the wrong language an ordinary file gives a few lesser findings, so a reading in a language that the
-    name does not say reports from medium up, and from high up for a file of prose. Every one counts when a line of the item
-    runs the address: that can only add findings, so nothing the item says takes one away. A line that two readings report is one finding, at the more
-    severe of the two."""
+    The file is read in every way it could be meant: as a text, by its name, and in every language of `_LANGUAGES`. The agent
+    can read it or give it to any interpreter, and neither its name, its first line nor the line that names it is proof of
+    which. Read in the wrong language an ordinary file gives a few lesser findings, so a reading in a language that the name
+    does not say reports from medium up, and from high up for a file of prose. Every one counts when a line of the item runs
+    the address: that can only add findings, so nothing the item says takes one away. A line that two readings report is one
+    finding, at the more severe of the two."""
     ref, content = entry.reference, entry.content or b""
     name = re.sub(r"[^\w.-]", "_", ref.address.partition("?")[0].rsplit("/", 1)[-1])[-100:] or "file"
     script = references.SCRIPT.search(name) is not None
