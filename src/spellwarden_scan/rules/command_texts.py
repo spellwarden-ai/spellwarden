@@ -7,7 +7,7 @@ it. A list of words comes as one line, each word quoted where a shell needs it; 
 line inside a text that is run as code, or in the program of `python3 -c '...'` or of a here-document, is given too, on the line where
 that program starts to run.
 
-`of_package(package)` gives the same for every program of a package, as `(path, line, text)`, worked out once; `not_followed(package)`
+The list has `past`, the first line a bound ended the reading at, 0 for none. `of_package(package)` gives the same for every program of a package, as `(path, line, text)`, worked out once; `not_followed(package)`
 the places where a bound ended that."""
 from __future__ import annotations
 
@@ -34,6 +34,11 @@ class Command:
     text: str
 
 
+class Commands(list[Command]):
+    """The commands of one text; `past` is the first line of which something was left unread, 0 when all of it was read."""
+    past: int = 0
+
+
 @dataclass(frozen=True)
 class Read:
     """One program with the calls that run something, in the order of the text; `past` is the first line a bound ended the reading at."""
@@ -47,9 +52,11 @@ def read(source: textmap.Source, line: int = 0) -> Read:
     """The calls of one Python or JavaScript text that start a process or run code."""
     if _CAN_RUN.search(source.text) is None and "\\" not in source.text or source.root is None:
         return Read(source, (), 0, line)
-    program = program_values.Program(source)
-    runs = tuple(program.runs())
-    return Read(source, runs, program.past, line)
+    try:
+        program = program_values.Program(source)
+        return Read(source, tuple(program.runs()), program.past, line)
+    except program_values.FAULTS:  # one text that sets off a fault ends the reading of no other
+        return Read(source, (), source.first_line, line)
 
 
 def _source(text: str, language: str, line: int, meter: Any, path: str) -> textmap.Source:
@@ -58,10 +65,8 @@ def _source(text: str, language: str, line: int, meter: Any, path: str) -> textm
 
 
 def inside(held: Read, depth: int = 0) -> Iterator[Read]:
-    """A program and the ones in the texts it runs as code."""
+    """A program and the ones in the texts it runs as code. Of those that are too deep inside each other the place is given."""
     yield held
-    if depth >= NESTED:
-        return
     language = "python" if held.source.lang == "python" else "javascript"
     seen = set()
     for run in held.runs:
@@ -71,6 +76,9 @@ def inside(held: Read, depth: int = 0) -> Iterator[Read]:
             text = program_values.shown(text)
             if text not in seen and _CAN_RUN.search(text) is not None:
                 seen.add(text)
+                if depth >= NESTED:
+                    yield Read(held.source, (), line, held.line or line)
+                    return
                 yield from inside(read(_source(text, language, 1, held.source.meter, held.source.path), held.line or line), depth + 1)
 
 
@@ -81,8 +89,9 @@ def commands(held: Read) -> Iterator[Command]:
                 yield Command(held.line or line, program_values.shown(text))
 
 
-def _of_shell(source: textmap.Source) -> Iterator[Command]:
-    """The commands of a shell text with the values of its variables, and those of the programs it holds."""
+def _of_shell(source: textmap.Source, past: list[int]) -> Iterator[Command]:
+    """The commands of a shell text with the values of its variables, and those of the programs it holds; `past` gets the lines of
+    which something was left unread."""
     place = attack_text.Place(source.path, "bash", source.text, source.first_line, False, source)
     try:
         for step in attack_text.steps(place):
@@ -90,31 +99,39 @@ def _of_shell(source: textmap.Source) -> Iterator[Command]:
             inline = attack_text.inline_program(step) if _INLINE.match(step.name) else None
             if inline is not None and inline[0] in ("python", "javascript"):
                 for each in inside(read(_source(inline[1], inline[0], 1, source.meter, source.path), step.line)):
+                    if each.past:
+                        past.append(step.line)
                     yield from commands(each)
-    except RecursionError:  # a nesting no person writes: SW-SKL-039 and SW-SKL-040 report the file
-        return
+    except program_values.FAULTS:
+        past.append(source.first_line)
 
 
-def of_source(source: textmap.Source) -> list[Command]:
-    if source.lang == "bash":
-        found = _of_shell(source)
-    elif source.is_tree:
-        found = (command for each in inside(read(source)) for command in commands(each))
-    else:
-        return []
+def _of_program(source: textmap.Source, past: list[int]) -> Iterator[Command]:
+    for each in inside(read(source)):
+        if each.past:
+            past.append(each.line or each.past)
+        yield from commands(each)
+
+
+def of_source(source: textmap.Source) -> Commands:
     kept: dict[Command, None] = {}
-    for command in found:
-        if len(kept) >= MOST:
-            break
-        kept[command] = None
-    return list(kept)
+    past: list[int] = []
+    if source.is_tree:
+        for command in (_of_shell if source.lang == "bash" else _of_program)(source, past):
+            if len(kept) >= MOST:
+                past.append(command.line)
+                break
+            kept[command] = None
+    found = Commands(kept)
+    found.past = min(past, default=0)
+    return found
 
 
-def of_text(text: str, language: str = "python", *, line: int = 1, meter: Any = None, path: str = "") -> list[Command]:
+def of_text(text: str, language: str = "python", *, line: int = 1, meter: Any = None, path: str = "") -> Commands:
     """The commands of one text; `language` is a name of a language or of a fence (`python`, `js`, `sh`), `line` the line it starts on."""
     language = _LANGUAGES.get(language.lower(), language.lower())
     if language not in textparse.GRAMMARS:
-        return []
+        return Commands()
     return of_source(_source(text, language, line, meter, path))
 
 
@@ -148,10 +165,10 @@ def of_package(package: Package) -> list[tuple[str, int, str]]:
         for source in textmap.sources(package):
             if source.lang == "bash" and ("$" in source.text or _INLINE.search(source.text) is not None):
                 given = of_source(source)
-                if len(given) >= MOST:
-                    past.append((source.path, given[-1].line))
+                if given.past:
+                    past.append((source.path, given.past))
                 for command in given:
                     found[source.path, command.line, command.text] = None
-        package.shared["command_texts_past"] = past
+        package.shared["command_texts_past"] = list(dict.fromkeys(past))
         held = package.shared["command_texts"] = list(found)
     return held
