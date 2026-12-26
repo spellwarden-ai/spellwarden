@@ -37,8 +37,8 @@ def test_a_fenced_code_block_in_a_rule_file_is_read_when_its_path_is_listed(name
 
 
 def test_only_the_listed_paths_are_read_as_markdown():
-    files = {".cursor/rules/a.mdc": BLOCK, ".cursor/rules/b.mdc": BLOCK}
-    assert found(files, markdown_paths={".cursor/rules/b.mdc"}) == [("SW-SKL-007", ".cursor/rules/b.mdc", 4)]
+    package = Package.build(make_package({".cursor/rules/a.mdc": BLOCK, ".cursor/rules/b.mdc": BLOCK}), markdown_paths={".cursor/rules/b.mdc"})
+    assert [f.path for f in package.instructions()] == [block.path for block in package.code_blocks] == [".cursor/rules/b.mdc"]
 
 
 def test_a_markdown_file_is_read_as_before_with_or_without_the_list():
