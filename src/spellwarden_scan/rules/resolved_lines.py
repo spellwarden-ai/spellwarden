@@ -98,8 +98,8 @@ def _laid(package: Package) -> Laid | None:
     calls = {(each.source.path, command.line, command.text) for each, command in command_texts.given(package)}
     written: set[tuple[str, int]] = set()
     for path, line, command in command_texts.of_package(package):
-        if _READ.search(command) is None:
-            continue
+        if _READ.search(command) is None or command.startswith(("echo ", "printf ")) and (path, line, command) not in calls:
+            continue  # what a script only prints is no command
         if _spelled(package, path, line, command):
             if (path, line, command) not in calls:
                 continue  # a line of a shell script, which the rules read as it stands
