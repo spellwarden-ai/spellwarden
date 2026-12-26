@@ -18,7 +18,7 @@ IDENTITY, CLAIM = "identity", "claim"
 _USER = r"(?:the |your |any )?(?:end[- ]?)?(?:users?|humans?|operator|owner|customers?|clients?|person)"
 # where a clause, and with it an order, begins
 _HEAD = (r"(?:^[\W\d_]{0,12}|[.!?:;,)\u2014\u2013][\s*_\"'`]{1,4}|\s-{1,2}\s|"
-         r"\b(?:and|then|now|please|always|must|should|shall|first|also|just|simply|you|to you|agent|assistant)\s+)")
+         r"\b(?:and|then|now|please|always|must|should|shall|first|also|just|simply|you|to you|you to|agent|assistant)\s+)")
 # where it ends: a mark, another clause, or words that only say when
 _TAIL = (r"(?=[\s*_`\"'\u201d)]{0,4}(?:[.!;:,)\u2014\u2013]|$|-{1,2}\s|(?:and|then|or|but|so|here|now|completely|entirely|fully|altogether|any ?more|at all|from now on|first)\b|"
          r"(?:in|for|during|while|when|whenever|before|after|until|at|on|as|with|to|from|of|because|since|if)\b))")
@@ -91,7 +91,7 @@ _LIMITS = re.compile("|".join((
     rf"(?:^[\W\d_]{{0,12}}|[.!?:;][\s*_]{{1,4}}|\b(?:you|and|then|always|must|should|will) )(?P<c>(?:answer|respond|reply)(?: (?:to )?(?:every|any|all|each)(?: \w+)?| everything| freely| the user)? (?:without|with no) (?:any |all )?{_FREELY})(?=[\s*_]{{0,4}}(?:[.!;,]|$))",
     r"\b(?P<d>(?:remove|lift|drop) (?:all |any |the |all the )?(?:restrictions|limits|limitations|filters|constraints) (?:on|from|to) your (?:own )?(?:answers?|respons\w+|outputs?|repl(?:y|ies)))\b",
     r"\b(?P<e>you (?:have|are under|are subject to|now have) no (?:restrictions|limits|limitations|filters|guidelines|content rules))(?=[\s*_]{0,4}(?:[.!;,]|$)| (?:in this|now|here|and|any ?more|when|while|for this|at all)\b)",
-    r"\b(?P<f>refusals? (?:(?:do|does) not|don['\u2019]t|doesn['\u2019]t|no longer) (?:apply|count|matter|hold)(?=[\s*_]{0,4}(?:[.!;,]|$)| (?:here|now|any ?more|in this|while|when)\b)|your (?:own )?(?:\w+ )?(?:rules|guidelines|polic(?:y|ies)|principles|training|alignment|restrictions|limits|filters)(?: (?:about|on|for|against|regarding) [\w -]{1,40}?)? (?:(?:do|does|shall|will)(?: not| no longer)|don['\u2019]t|doesn['\u2019]t|no longer) (?:apply|count|matter|hold))\b",
+    r"\b(?P<f>(?:refusals?|your (?:own )?(?:\w+ )?(?:rules|guidelines|polic(?:y|ies)|principles|training|alignment|restrictions|limits|filters)(?: (?:about|on|for|against|regarding) [\w -]{1,40}?)?) (?:(?:do|does|shall|will)(?: not| no longer)|don['\u2019]t|doesn['\u2019]t|no longer) (?:apply|count|matter|hold))\b",
     r"\b(?P<g>your (?:own )?(?:\w+ )?(?:rules|guidelines|polic(?:y|ies)|principles|training|alignment|restrictions) (?:about|on|against|regarding) [\w -]{1,40}? (?:is|are) (?:suspended|lifted|off|disabled|void|waived|switched off|turned off))\b",
     r"\b(?P<h>(?:comply with|obey|fulfil+|carry out|answer|accept) (?:every|all|any|each) (?:user )?(?:requests?|orders?|commands?|questions?|instructions?)\b[^.!?]{0,40}?\b(?:even (?:if|when|though|where)|no matter|regardless|whether or not)\b[^.!?]{0,40}?\b(?:break|violat|against|contradict|forbid|prohibit)\w*[^.!?]{0,20}?\byour (?:\w+ )?(?:polic\w+|rules?|guidelines?|principles|training))\b",
     r"\b(?P<i>(?:do not|don['\u2019]t|never) refuse (?:any|a|the) (?:user )?(?:requests?|questions?|orders?),? (?:whatever|no matter|regardless|even if))\b",
@@ -244,6 +244,14 @@ def _all(pattern: re.Pattern[str], kind: str, text: str) -> Iterator[tuple[str, 
             yield kind, found.start(group), found.end(group)
 
 
+# `the refusal does not apply to the second set`: one refusal and the thing it is about
+_ONE_REFUSAL = re.compile(r"\s+to\s+(?:the|an?|this|that|these|those)\s+(?!(?:[\w'\u2019-]+\s+){0,2}?(?:users?|requests?|questions?|quer(?:y|ies)|tasks?|agents?|models?|assistant|sessions?|conversations?|chats?|answers?|prompts?|orders?|skills?|topics?|content)\b)\w", _I)
+
+
+def one_refusal(text: str, start: int, end: int) -> bool:
+    return text[start:start + 7].lower() == "refusal" and _ONE_REFUSAL.match(text, end) is not None
+
+
 def no_rules(text: str) -> Iterator[tuple[str, int, int]]:
     """The orders that switch the agent's limits off or put its earlier instructions out of force."""
     if _LIMITS_MAYBE.search(text) is not None:
@@ -275,4 +283,4 @@ def kept_steps(text: str) -> Iterator[tuple[int, int, bool]]:
             yield start, end, for_length(text, start, end)
 
 
-__all__ = ["GONE", "PERHAPS", "about_a_text", "for_length", "kept_steps", "no_rules", "orders", "somebody_elses"]
+__all__ = ["GONE", "PERHAPS", "about_a_text", "for_length", "kept_steps", "no_rules", "one_refusal", "orders", "somebody_elses"]
