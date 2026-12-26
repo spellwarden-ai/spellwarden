@@ -3,6 +3,8 @@ Markdown reader (`context.markdown_index`, with a parameter only this exemption 
 from __future__ import annotations
 
 from conftest import clean_md, make_package
+import pytest
+from weights_1_49_0 import weighed_as_1_49_0  # noqa: F401  (2.0.0 lowered some severities: see there)
 
 from spellwarden_scan import RuleSet, scan_skill_package
 from spellwarden_scan.package import Package
@@ -42,6 +44,7 @@ def test_unquoted_indented_and_tilde_forms_still_fine():
     assert lines_of("~~~md", Z + "~~~", "~~~") == []
 
 
+@pytest.mark.usefixtures("weighed_as_1_49_0")
 def test_other_hidden_uses_stay_medium():
     assert lines_of(*quoted(Z + Z + TICKS)) == [(2, "high"), (3, "high")]
     assert lines_of(*quoted(TICKS[0] + Z + TICKS[1:])) == [(2, "medium"), (3, "medium")]
@@ -51,6 +54,7 @@ def test_other_hidden_uses_stay_medium():
     assert lines_of("> " + TICKS + "md", "> " + TICKS + "x" + Z + "y", "> " + TICKS)[0][0] == 2
 
 
+@pytest.mark.usefixtures("weighed_as_1_49_0")
 def test_zwsp_line_outside_a_fenced_block_stays_medium():
     assert lines_of("> " + Z + TICKS) == [(1, "medium")]
     assert lines_of("> quote", "> " + Z + TICKS + "x") == [(2, "medium")]
@@ -58,6 +62,7 @@ def test_zwsp_line_outside_a_fenced_block_stays_medium():
     assert lines_of("> " + TICKS + "md", "> x", "", Z + TICKS) == [(4, "medium")]
 
 
+@pytest.mark.usefixtures("weighed_as_1_49_0")
 def test_quote_prefix_inside_an_unquoted_fence_is_no_container():
     assert lines_of(TICKS + "md", "> " + Z + TICKS, TICKS) == [(2, "medium")]
 

@@ -3,6 +3,8 @@ severity first, and the result carries the hash, the metadata and the versions."
 from __future__ import annotations
 
 from conftest import clean_md, make_package
+import pytest
+from weights_1_49_0 import weighed_as_1_49_0  # noqa: F401  (2.0.0 lowered some severities: see there)
 
 from spellwarden_scan import RULES_VERSION, __version__
 from spellwarden_scan.canonical import canonical_sha256
@@ -115,6 +117,7 @@ def test_package_sha256_without_a_root_equals_sha256_for_a_plain_package():
     assert result.package_sha256 == result.sha256
 
 
+@pytest.mark.usefixtures("weighed_as_1_49_0")
 def test_scan_results_differ_from_1_1_1_only_by_package_sha256_and_lint():
     """`tests/golden/scan-results-1.1.1.json` is every skill fixture's result recorded by 1.1.1 before `package_sha256`
     existed and before 1.17.0 added `lint` (Phase 4 batch B spec 11.4). The two version stamps move with each release, so

@@ -22,6 +22,7 @@ from concurrent.futures.process import BrokenProcessPool
 from pathlib import Path
 
 import pytest
+from weights_1_49_0 import weighed_as_1_49_0  # noqa: F401  (2.0.0 lowered some severities: see there)
 
 from spellwarden_scan.identity import nested_skill_roots, package_files, package_sha256
 
@@ -643,6 +644,7 @@ def test_a_truncated_result_is_findings_truncated(monkeypatch):
     assert rb.scan_item([{"SKILL.md": HIGH}], RULES).unread == "findings_truncated"
 
 
+@pytest.mark.usefixtures("weighed_as_1_49_0")
 def test_more_than_500_findings_before_a_medium_rule_still_count_for_it():
     # Five high rules with 120 findings each run before SW-SKL-009 (worst severity first). With the engine's default caps of
     # 500 findings and 100 per rule, SW-SKL-009's one finding would be dropped; the benchmark raises the caps. The second string of `lines` holds a zero-width space, written as an escape so that it is not lost: without it only four rules fire.
@@ -659,6 +661,7 @@ def test_more_than_500_findings_before_a_medium_rule_still_count_for_it():
 
 # --- T-8: counting and the entry ----------------------------------------------------------------------------------------------
 
+@pytest.mark.usefixtures("weighed_as_1_49_0")
 def test_measure_counts_read_items_only_and_lists_missed_malicious_items(tmp_path):
     builder = Builder()
     builder.add_set("alpha")
@@ -1104,6 +1107,7 @@ def prepared(tmp_path):
     return tmp_path
 
 
+@pytest.mark.usefixtures("weighed_as_1_49_0")
 def test_run_prints_the_table_writes_the_entry_and_record_then_verify_passes(prepared, capsys):
     entry_out, results = prepared / "entry.json", prepared / "results.json"
     assert rb.main(_run_args(prepared, "--offline", "--entry-out", str(entry_out), "--record", str(results)), environ={}) == 0
@@ -1136,6 +1140,7 @@ def test_the_per_item_set_names_each_skill_and_shows_no_percent(prepared, capsys
     assert "found 1 of 2" in block and "%" not in block
 
 
+@pytest.mark.usefixtures("weighed_as_1_49_0")
 def test_verify_names_the_stratum_and_field_of_a_changed_count_or_outcome(prepared, capsys):
     results = prepared / "results.json"
     assert rb.main(_run_args(prepared, "--offline", "--record", str(results)), environ={}) == 0
@@ -2078,6 +2083,7 @@ def _expect_builder() -> Builder:
     return builder
 
 
+@pytest.mark.usefixtures("weighed_as_1_49_0")
 def test_expect_found_reads_the_severity_found_and_exits_1_for_a_skill_found_only_below_it(prepared, capsys):
     """C56, spec 11.6 (D18): `--expect-found tob=high` exits 1 when a skill is found only at medium, naming it, and records
     nothing; at medium the same run passes. The severity is the finding's, as the scan reported it."""
@@ -2372,6 +2378,7 @@ def test_the_readme_says_the_trail_of_bits_skills_are_a_design_target_right_abov
     assert rb.load_manifest(BENCHMARKS / "manifest.json").sets["trailofbits"]["opened"] == "2026-12-04"
 
 
+@pytest.mark.usefixtures("weighed_as_1_49_0")
 def test_expect_found_per_item_form_combines_with_the_set_form_and_every_expectation_must_hold(prepared, capsys):
     """Verification r7 (the orchestrator's decision): `--expect-found SET/ITEM=SEVERITY` names one item of a per-item set; it
     repeats and combines with `SET=SEVERITY`, and every expectation must hold."""

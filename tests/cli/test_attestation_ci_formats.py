@@ -287,6 +287,7 @@ def test_a_refused_name_writes_none_of_the_four_and_ends_as_an_internal_error(tw
 
 # --- a run without them -----------------------------------------------------------------------------------------------------
 
+@pytest.mark.usefixtures("weighed_as_1_49_0")  # 2.0.0 lowered some severities (tests/weights_1_49_0.py)
 def test_a_run_without_them_is_what_it_was(monkeypatch):
     def refused(*_args, **_kwargs):
         raise AssertionError("a run that asks for no statement built one")

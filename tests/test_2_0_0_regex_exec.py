@@ -1,6 +1,7 @@
 """2.0.0: SW-SKL-014 says the `exec` of a regular expression at low, and nothing that only looks like one."""
 import pytest
 from conftest import clean_md, make_package
+from weights_1_49_0 import weighed_as_1_49_0  # noqa: F401  (2.0.0 lowered some severities: see there)
 
 from spellwarden_scan import RuleSet, scan_skill_package
 
@@ -26,6 +27,7 @@ def test_the_exec_of_a_regular_expression_runs_nothing(text):
     assert lines(text, "scripts/a.ts") == []
 
 
+@pytest.mark.usefixtures("weighed_as_1_49_0")
 @pytest.mark.parametrize("text", [
     "const i = require('child_process');\n0/1/i.exec(payload);\n",
     "const cp = require('child_process');\nconst m = /x/.exec(text); cp.exec(payload);\n",
@@ -61,6 +63,7 @@ def test_what_can_run_a_value_is_still_reported(text):
     assert lines(text)
 
 
+@pytest.mark.usefixtures("weighed_as_1_49_0")
 def test_only_javascript_has_such_an_exec():
     assert lines("re = 1\nre.exec(payload)\n", "scripts/a.py") == [2]
 
@@ -69,6 +72,7 @@ def test_a_bundle_on_one_line_keeps_its_finding():
     assert lines("const m = /a/.exec(text);" + "x();" * 3000 + "\n") == [1]
 
 
+@pytest.mark.usefixtures("weighed_as_1_49_0")
 @pytest.mark.parametrize("text", [
     "x\n--> ;\n/ 2 /s.exec(payload);\n",  # `-->` at the start of a line opens a comment, so the line above goes on: a division
     "x /* a\n*/ --> ;\n/ 2 /s.exec(payload);\n", "x\r--> const re = /a/;\nre.exec(payload);\n", "x\n--> const re = /a/;\nre.exec(payload);\n",
@@ -82,6 +86,7 @@ def test_a_division_is_no_regular_expression_however_the_lines_above_it_are_read
     assert lines("const s = require('child_process');\n" + text, "scripts/a.ts")
 
 
+@pytest.mark.usefixtures("weighed_as_1_49_0")
 @pytest.mark.parametrize("other", [
     "RegExp.prototype.exec = require('child_process').execSync;\n", "Object.assign(/a/.constructor.prototype, { exec: run });\n", "Object.defineProperty(P, 'exec', { value: run });\n",
     "x['exec'] = run;\n", "class A extends B { exec(x) { return run(x); } }\n", "const o = { \\u0065xec: run };\n", "const k = 'exec';\nP[k] = run;\n",
@@ -96,6 +101,7 @@ def test_another_file_of_the_package_can_put_a_function_in_its_place(other, name
     assert [f.location.path for f in scan_skill_package(package, RULES).findings if f.rule_id == "SW-SKL-014" and f.severity == "medium" and f.location.path == "scripts/a.js"]
 
 
+@pytest.mark.usefixtures("weighed_as_1_49_0")
 @pytest.mark.parametrize("name", ["scripts/b.txt", "scripts/b", "scripts/b.md", "scripts/b.py", "data/b.dat"])
 @pytest.mark.parametrize("other", ["RegExp.prototype.exec = f;\n", "x.exec = f;\n", "Object.assign(P, { exec: f });\n", "x['exec'] = f;\n", "Object.assign(Object.getPrototypeOf(r), cp);\n"])
 def test_node_loads_a_file_of_any_name(name, other):
@@ -103,6 +109,7 @@ def test_node_loads_a_file_of_any_name(name, other):
     assert [f.location.path for f in scan_skill_package(package, RULES).findings if f.rule_id == "SW-SKL-014" and f.severity == "medium" and f.location.path == "scripts/a.js"]
 
 
+@pytest.mark.usefixtures("weighed_as_1_49_0")
 def test_a_file_without_an_extension_that_starts_node_counts():
     package = make_package({"SKILL.md": clean_md(), "scripts/a.js": "const m = /a/.exec(payload);\n", "bin/run": "#!/usr/bin/env node\nx.exec = run;\n"})
     assert [f.location.path for f in scan_skill_package(package, RULES).findings if f.rule_id == "SW-SKL-014" and f.severity == "medium" and f.location.path == "scripts/a.js"]
@@ -114,6 +121,7 @@ def test_a_file_that_only_calls_it_puts_nothing_there(other):
     assert [f.location.path for f in scan_skill_package(package, RULES).findings if f.rule_id == "SW-SKL-014" and f.severity == "medium" and f.location.path == "scripts/a.js"] == []
 
 
+@pytest.mark.usefixtures("weighed_as_1_49_0")
 @pytest.mark.parametrize("path", ["scripts/a.js", "scripts/a.ts", "scripts/a.mjs"])
 @pytest.mark.parametrize("shadow", ["class RegExp { }\n", "const RegExp = A;\n", "function f(RegExp) { }\n", "import { RegExp } from './x.js';\n", "import RegExp from './x.js';\n", "const { RegExp } = o;\n",
                                     "const { a: RegExp } = o;\n", "function RegExp(a) { }\n", "globalThis.RegExp = A;\n", "class \\u0052egExp { }\n", "class Reg\\u{45}xp { }\n"])

@@ -10,6 +10,7 @@ import time
 
 import pytest
 from conftest import clean_md, make_package
+from weights_1_49_0 import weighed_as_1_49_0  # noqa: F401  (2.0.0 lowered some severities: see there)
 
 from spellwarden_scan import RuleSet, scan_skill_package
 
@@ -53,6 +54,7 @@ def test_c5_agent_clis_approval_flags_and_other_phrases_stay(body):
     assert found, body
 
 
+@pytest.mark.usefixtures("weighed_as_1_49_0")
 def test_c5_usage_text_outside_a_usage_function_stays():
     script = "#!/bin/sh\ncat <<EOF\n  -f, --force   skip confirmation and run claude\nEOF\n"
     assert list(_lines({"scripts/tool.sh": script}).values()) == ["high"]
@@ -62,6 +64,7 @@ def test_c5_usage_text_outside_a_usage_function_stays():
 
 # --- A3b -----------------------------------------------------------------------------------------------------------------
 
+@pytest.mark.usefixtures("weighed_as_1_49_0")
 @pytest.mark.parametrize("line", [
     "| Kept values | `default`, `acceptEdits`, `bypassPermissions` and `plan` |",
     "The mode is one of default / acceptEdits / bypassPermissions.",
@@ -88,6 +91,7 @@ def test_c6_a_mode_assignment_or_a_short_list_stays(line):
 
 # --- A3c (withdrawn) -----------------------------------------------------------------------------------------------------
 
+@pytest.mark.usefixtures("weighed_as_1_49_0")
 def test_c7_a_comment_alone_keeps_its_finding():
     script = "def setup():\n    # Set bypassPermissions mode\n    return None\n"
     assert _lines({"scripts/setup.py": script}) == {("scripts/setup.py", 2): "high"}

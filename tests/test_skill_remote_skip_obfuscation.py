@@ -6,6 +6,8 @@ from __future__ import annotations
 import base64
 
 from conftest import clean_md, make_package
+import pytest
+from weights_1_49_0 import weighed_as_1_49_0  # noqa: F401  (2.0.0 lowered some severities: see there)
 
 from spellwarden_scan import RuleSet, scan_skill_package
 
@@ -72,6 +74,7 @@ def test_c16_flag_documentation_descriptions_and_mentions_are_low_in_markdown():
     assert found({"SKILL.md": md("Then skip the review of the list.")}, "SW-SKL-003") == []
 
 
+@pytest.mark.usefixtures("weighed_as_1_49_0")
 def test_c16_uses_and_the_other_alternatives_stay_high():
     for line in ("Run `claude --dangerously-skip-permissions`", "Use bypassPermissions for speed.",
                  '"defaultMode": "bypassPermissions"', "## Skip confirmation with --yes"):

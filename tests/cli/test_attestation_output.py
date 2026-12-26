@@ -114,6 +114,7 @@ def test_every_fixture_gets_a_valid_statement_or_is_told_it_has_no_item(source, 
     assert statement["predicateType"] == expected
 
 
+@pytest.mark.usefixtures("weighed_as_1_49_0")  # 2.0.0 lowered some severities (tests/weights_1_49_0.py)
 def test_the_fixture_run_without_the_format_is_what_1_42_0_printed_even_when_the_format_is_written_beside_the_others(tmp_path):
     extra = ("--format", "attestation", "--output", str(tmp_path / "statement.json"))
     assert RECORDER.report_digests(extra=extra) == GOLDEN

@@ -127,6 +127,7 @@ def test_the_same_report_gives_the_same_bytes_whatever_the_order_of_its_inputs()
         assert FORMATS["html"](report_of(shuffled)) == first
 
 
+@pytest.mark.usefixtures("weighed_as_1_49_0")  # 2.0.0 lowered some severities (tests/weights_1_49_0.py)
 @pytest.mark.usefixtures("example_rows")  # SW-SKL-009 and SW-SKL-031 as the fixture sets them, whatever the table holds
 def test_the_preset_and_how_each_finding_moved_are_shown():
     plain = report_of([make("SW-SKL-009", "skills/demo/scripts/setup.sh", 2, "pip install requests"),

@@ -16,11 +16,15 @@ from pathlib import Path
 
 import pytest
 from golden_fix import before_fix_guidance
+from weights_1_49_0 import as_1_49_0_weighed  # noqa: F401
 
 from spellwarden_scan import __version__
 from spellwarden_cli import userscan
 from spellwarden_cli.output import json_out
 from spellwarden_cli.settings import Settings
+
+# 2.0.0 lowered the severity of some of these findings and changed nothing else of them (tests/weights_1_49_0.py)
+pytestmark = pytest.mark.usefixtures("as_1_49_0_weighed")
 
 ROOT = Path(__file__).resolve().parents[1]
 _spec = importlib.util.spec_from_file_location("record_release_1_19_0", ROOT / "tests" / "golden" / "record_release_1_19_0.py")

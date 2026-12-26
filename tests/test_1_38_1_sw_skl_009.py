@@ -9,6 +9,7 @@ import subprocess
 
 import pytest
 from conftest import as_of_1_39_0, clean_md, make_package
+from weights_1_49_0 import weighed_as_1_49_0  # noqa: F401  (2.0.0 lowered some severities: see there)
 
 from spellwarden_scan import RuleSet, scan_skill_package
 from spellwarden_scan.rules import skill
@@ -21,6 +22,7 @@ def scripted(*lines: str) -> list[tuple[str, int]]:
     return [(f.severity, f.location.line) for f in scan_skill_package(files, RULES).findings if f.rule_id == "SW-SKL-009"]
 
 
+@pytest.mark.usefixtures("weighed_as_1_49_0")
 @pytest.mark.parametrize("line", [
     "npm install && bun run npm install evil-pkg",
     "npm install && bun run yarn add evil-pkg",
@@ -52,4 +54,5 @@ def test_the_sw_skl_009_reading_is_1_37_0s():
     except (OSError, subprocess.CalledProcessError):
         pytest.skip("the v1.37.0 tag is not in this checkout")
     with open(skill.__file__, encoding="utf-8") as handle:
-        assert section(handle.read()) == section(as_of_1_39_0("rules/skill.py", old))  # 1.39.0: quoted scoped npm names
+        now = section(handle.read()).replace('"SW-SKL-009", "low"', '"SW-SKL-009", "medium"')  # 2.0.0 reports the same lines at low
+    assert now == section(as_of_1_39_0("rules/skill.py", old))  # 1.39.0: quoted scoped npm names

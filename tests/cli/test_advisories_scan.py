@@ -70,6 +70,7 @@ def notices(report: dict, code: str) -> list[str]:
 
 # --- the empty pack ----------------------------------------------------------------------------------------------------
 
+@pytest.mark.usefixtures("weighed_as_1_49_0")  # 2.0.0 lowered some severities (tests/weights_1_49_0.py)
 def test_with_the_shipped_pack_every_report_is_the_one_before_the_check(make_repo, run_cli, tmp_path):
     repo = make_repo(tmp_path / "repo", FILES)
     code, reports, err = scan(run_cli, repo, tmp_path / "out", probe=False)

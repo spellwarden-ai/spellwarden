@@ -9,6 +9,7 @@ import time
 
 import pytest
 from conftest import clean_md, credential, make_package
+from weights_1_49_0 import weighed_as_1_49_0  # noqa: F401  (2.0.0 lowered some severities: see there)
 
 from spellwarden_scan import RuleSet, scan_skill_package
 from spellwarden_scan.evidence import mask_credentials
@@ -81,6 +82,7 @@ def test_c14_three_more_placeholder_shapes_give_no_sw_skl_011(line):
     assert found({"scripts/conf.py": line + "\n"}, "SW-SKL-011") == [], line
 
 
+@pytest.mark.usefixtures("weighed_as_1_49_0")
 @pytest.mark.parametrize("line", [
     'password = "password123"',
     'secret = "super-secret-password"',

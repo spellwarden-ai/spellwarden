@@ -14,8 +14,12 @@ import pytest
 from golden_fix import without_fix_guidance
 from golden_links import without_links_back
 from golden_new_rules import as_1_33_0
+from weights_1_49_0 import as_1_49_0_weighed  # noqa: F401
 
 from spellwarden_scan import RuleSet
+
+# 2.0.0 lowered the severity of some of these findings and changed nothing else of them (tests/weights_1_49_0.py)
+pytestmark = pytest.mark.usefixtures("as_1_49_0_weighed")
 
 ROOT = Path(__file__).resolve().parents[1]
 _spec = importlib.util.spec_from_file_location("record_1_21_0", ROOT / "tests" / "golden" / "record_1_21_0.py")

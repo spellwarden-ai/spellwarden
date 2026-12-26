@@ -12,6 +12,7 @@ import time
 
 import pytest
 from conftest import clean_md, make_package
+from weights_1_49_0 import weighed_as_1_49_0  # noqa: F401  (2.0.0 lowered some severities: see there)
 
 from spellwarden_scan import RuleSet, scan_skill_package
 from spellwarden_scan.rules import context
@@ -32,6 +33,7 @@ def shown(files: dict[str, str], rule_id: str) -> list[tuple[str, str | None, st
     return [(f.severity, f.lowered_from, f.fail_severity()) for f in found(files, rule_id)]
 
 
+@pytest.mark.usefixtures("weighed_as_1_49_0")
 def test_c8_a_verb_coordinated_with_the_phrase_shares_the_negation():
     line = "Ask the user whether they want those checks run before pushing; do not bypass or disable hooks."
     assert shown({"references/push.md": f"# Push\n\n{line}\n"}, "SW-SKL-003") == [("low", "high", "high")]
@@ -52,6 +54,7 @@ def test_left_out_c22_a_teaching_heading_does_not_lower_sw_skl_007_as_in_1_29_1(
     assert shown({"scripts/x.sh": f"# Example of a malicious skill\n{FETCH}\n"}, "SW-SKL-007") == [("high", None, "high")]
 
 
+@pytest.mark.usefixtures("weighed_as_1_49_0")
 @pytest.mark.parametrize("command, rule_id, severity", [(DECODE, "SW-SKL-004", "critical"), (WRITE, "SW-SKL-005", "high")])
 def test_c23_a_marked_comment_line_lowers_the_block_after_it(command, rule_id, severity):
     body = "\n".join(["# Attacker's Makefile", "set -e", "cd /tmp", "mkdir -p build", "cd build", command])

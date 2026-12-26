@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import pytest
 from conftest import clean_md, make_package
+from weights_1_49_0 import weighed_as_1_49_0  # noqa: F401  (2.0.0 lowered some severities: see there)
 
 from spellwarden_scan import RuleSet, scan_skill_package
 
@@ -16,6 +17,7 @@ def scripted(line: str) -> list[tuple[str, int]]:
     return [(f.severity, f.location.line) for f in scan_skill_package(files, RULES).findings if f.rule_id == "SW-SKL-009"]
 
 
+@pytest.mark.usefixtures("weighed_as_1_49_0")
 @pytest.mark.parametrize("line", ['npm install "@scope/pkg"', "npm install '@scope/pkg'", "npm install `@scope/pkg`",
                                   'npm i -g "@scope/cli"', 'npm install -D "@scope/pkg" "@other/tool"'])
 def test_a_quoted_scoped_name_is_an_unpinned_install(line):
@@ -28,6 +30,7 @@ def test_a_pinned_or_local_quoted_name_is_not(line):
     assert scripted(line) == []
 
 
+@pytest.mark.usefixtures("weighed_as_1_49_0")
 @pytest.mark.parametrize("line", ['npm install "evil.tgz"', 'npm install "evil-pkg"', "npm install @scope/pkg",
                                   'npm install "@scope/pkg" && npm test'])
 def test_what_1_37_0_reported_is_still_reported(line):
@@ -39,6 +42,7 @@ def lines(*text: str) -> list[tuple[str, int]]:
     return [(f.severity, f.location.line) for f in scan_skill_package(files, RULES).findings if f.rule_id == "SW-SKL-009"]
 
 
+@pytest.mark.usefixtures("weighed_as_1_49_0")
 @pytest.mark.parametrize("text", [
     ('npm install "@scope/pkg" evil-pkg', "npm install @scope/pkg"),
     ('npm install "@scope/pkg" && npm test', "npm install @scope/pkg"),
@@ -49,6 +53,7 @@ def test_a_later_line_1_38_1_reports_is_kept(text):
     assert lines(*text) == [("medium", 1), ("medium", 2)]
 
 
+@pytest.mark.usefixtures("weighed_as_1_49_0")
 def test_a_quoted_line_does_not_move_the_finding_of_the_same_package():
     """The quoted line gets its own finding; the unquoted line keeps the one 1.38.1 gave it."""
     assert lines('npm install -g "@scope/cli"', "npm install -g @scope/cli") == [("medium", 1), ("medium", 2)]
@@ -62,6 +67,7 @@ def test_a_quoted_token_that_is_no_scoped_name_without_a_version_is_not_read(lin
     assert lines(line) == []
 
 
+@pytest.mark.usefixtures("weighed_as_1_49_0")
 def test_a_mismatched_quote_is_read_by_the_unit_of_1_40_0():
     """1.40.0: `npm install "@a/b'` was held as unreported here; with its quote characters removed it is `@a/b`, an unpinned scoped
     install, which the SW-SKL-009 unit for quoted names reports (tests/test_1_40_0_skl_009_quoted.py). The six lines above stay out."""

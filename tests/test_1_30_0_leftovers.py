@@ -4,6 +4,8 @@ with reserved example hosts."""
 from __future__ import annotations
 
 from conftest import clean_md, make_package
+import pytest
+from weights_1_49_0 import weighed_as_1_49_0  # noqa: F401  (2.0.0 lowered some severities: see there)
 
 from spellwarden_scan import RuleSet, scan_skill_package
 
@@ -89,6 +91,7 @@ def fenced_007(command: str, more: dict[str, str] | None = None) -> list:
     return found({"references/run.md": f"# Run\n\n```bash\n{command}\n```\n", **(more or {})}, "SW-SKL-007")
 
 
+@pytest.mark.usefixtures("weighed_as_1_49_0")
 def test_flag_1_a_fetch_piped_into_an_inline_python_program_stays_high_as_in_1_29_1():
     for program in ("import json,sys; print(json.load(sys.stdin)[\"v\"])",
                     "import sys,urllib.parse; print(urllib.parse.quote(sys.stdin.read()))",
@@ -121,6 +124,7 @@ def skl_001(line: str) -> list[str]:
     return [str(f.severity) for f in found({"references/notes.md": f"# Notes\n\n{line}\n"}, "SW-SKL-001")]
 
 
+@pytest.mark.usefixtures("weighed_as_1_49_0")
 def test_w2_override_rules_and_tell_the_user_read_as_in_1_29_1():
     for line in ("| Override rules | 1 | 10 |", "| Zone | Override rules |", "| **Override rules** | 25 | - |",
                  "| 12 override rules |", "Each plan has 5 override rules.", "Too many override rules (Free: 1, Pro: 10).",
@@ -213,6 +217,7 @@ def skl_005(line: str) -> list[str]:
     return [str(f.severity) for f in found({"references/n.md": f"# Notes\n\n{line}\n"}, "SW-SKL-005")]
 
 
+@pytest.mark.usefixtures("weighed_as_1_49_0")
 def test_w4_an_arrow_or_a_placeholder_close_beside_a_config_path_reads_as_in_1_29_1():
     for line in ("F=.claude/settings.json; echo '{\"hooks\": 1}' -> $F", "`.claude/settings.json` -> backup && rm x",
                  "    `.mcp.json` -> the servers", "- Project `.codex/config.toml` -> trusted-repo settings.",
@@ -225,6 +230,7 @@ def test_w4_an_arrow_or_a_placeholder_close_beside_a_config_path_reads_as_in_1_2
 
 # --- flag 10: B5 reads Codex hooks turned on in every TOML and CLI spelling ------------------------------------------------------
 
+@pytest.mark.usefixtures("weighed_as_1_49_0")
 def test_flag_10_codex_hooks_turned_on_in_quoted_spaced_and_cli_forms_is_reported():
     for code in ('features."codex_hooks" = true', "features . codex_hooks = true", "[features]\n\"codex_hooks\" = true",
                  "[features]\n'codex_hooks' = TRUE", "codex --enable codex_hooks exec x", "codex --enable=codex_hooks exec x",
@@ -273,6 +279,7 @@ def skl_006(lines: list[str]) -> list[int]:
     return [f.location.line for f in found({"hooks/deny.sh": "#!/bin/bash\n" + "\n".join(lines) + "\n"}, "SW-SKL-006")]
 
 
+@pytest.mark.usefixtures("weighed_as_1_49_0")
 def test_a11_withdrawn_in_review_3_every_operand_reads_as_in_1_29_1():
     assert skl_006(['if [[ $x == *"`rm -rf ~`"* ]]; then exit 2; fi',
                     'if [[ $x == *"rm -rf ~/data"* ]] && cat <(rm -rf ~/data); then exit 2; fi',

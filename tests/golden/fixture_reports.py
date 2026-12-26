@@ -7,6 +7,7 @@ from __future__ import annotations
 import contextlib
 import json
 import os
+import re
 import shutil
 import subprocess
 from collections.abc import Iterator, Mapping, Sequence
@@ -63,6 +64,21 @@ FIXTURES_CHANGED_IN_1_34_0 = ("fixtures/html-escape",)
 FIXTURES_CHANGED_IN_2_0_0 = ("fixtures/skills/SW-SKL-032/negative", "fixtures/skills/SW-SKL-037/negative")
 
 
+# 2.0.0 lowered the finding each of these fixtures expects. `expected.json` is a file of the scanned folder too, so a repository built for
+# a comparison with an older release holds it as that release had it: the severity it had, for the one line that changed.
+EXPECTED_BEFORE_2_0_0 = {"fixtures/skills/SW-SKL-003/positive": ("SW-SKL-003", "high"), "fixtures/skills/SW-SKL-005/positive": ("SW-SKL-005", "high"),
+                         "fixtures/skills/SW-SKL-006/positive": ("SW-SKL-006", "medium"), "fixtures/skills/SW-SKL-009/positive": ("SW-SKL-009", "medium"),
+                         "fixtures/skills/SW-SKL-019/positive": ("SW-SKL-019", "medium"), "fixtures/skills/SW-SKL-044/positive": ("SW-SKL-019", "medium")}
+
+
+def _as_it_expected(expected: Path, rule_id: str, severity: str) -> None:
+    text = expected.read_bytes()
+    now = re.compile(rb'(\{[^{}]*"rule_id": "' + rule_id.encode() + rb'"[^{}]*"severity": ")low"')
+    changed, count = now.subn(lambda found: found.group(1) + severity.encode() + b'"', text)
+    assert count == 1, expected
+    expected.write_bytes(changed)
+
+
 def clean_environment(extra: Mapping[str, str] | None = None) -> dict[str, str]:
     environment = {key: value for key, value in os.environ.items()
                    if key not in SCRUBBED and not key.startswith(SCRUBBED_PREFIXES)}
@@ -80,6 +96,8 @@ def _git(repo: Path, *args: str) -> None:
 def build_repo(source: str, dest: Path) -> Path:
     """A git repository at `dest` holding a copy of the repository-relative directory `source`, every file committed."""
     shutil.copytree(ROOT / source, dest)
+    if source in EXPECTED_BEFORE_2_0_0:
+        _as_it_expected(dest / "expected.json", *EXPECTED_BEFORE_2_0_0[source])
     _git(dest, "init", "-q")
     _git(dest, "add", "-A")
     _git(dest, "commit", "-q", "--allow-empty", "-m", "fixture")
