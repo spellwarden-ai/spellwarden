@@ -52,6 +52,18 @@ _SSH = re.compile(r"\bgit@([a-z0-9.-]{4,253}):([^\s\"'`<>(){}|]{1,400})|"
                   r"(?<![\w/:])(github|gitlab|bitbucket):([\w.-]{1,100}/[^\s\"'`<>(){}|]{1,300})")
 _BARE = re.compile(r"(?<![\w@./:\\\[-])((?:[a-z0-9_-]{1,63}\.){1,8}[a-z][a-z0-9-]{1,62}|(?:\d{1,3}\.){3}\d{1,3})"
                    r"(?![\w\[-]|\.\w)(:\d{1,5})?(/[^\s\"'`<>(){}|]{0,1000})?")
+# Where a program or a settings file writes a host as a value: after a quote or `=`, behind a setting that names a host or a
+# command that opens a connection
+_VALUE_BEFORE = re.compile(r"[\"'`=]$|(?<![\w-])(?:host(?:name)?|server|domain|endpoint|ur[li]|addr(?:ess)?|proxy)[\"']?"
+                           r"\s{0,9}[:=]\s{0,9}$")
+_CONNECTS = re.compile(r"(?<![\w-])(?:curl|wget|nc|ncat|netcat|socat|telnet|ssh|scp|sftp|rsync|sshfs|openssl|ping|nslookup|dig|"
+                       r"host|iwr|irm|invoke-webrequest|invoke-restmethod|aria2c|http|xh)(?![\w-])[^|;&#]*$")
+_HELD = re.compile(r"(?:/dev/(?:tcp|udp)/|(?<![\w.+-])[\w.+-]{1,64}@)"
+                   r"((?:[a-z0-9_-]{1,63}\.){1,8}[a-z][a-z0-9-]{1,62}|(?:\d{1,3}\.){3}\d{1,3})(?![\w\[-]|\.\w)")
+# A repository of GitHub named without its host
+_SHORT = re.compile(r"(?<![\w-])(?:skills?\s{1,9}add|plugin\s{1,9}marketplace\s{1,9}add|"
+                    r"gh\s{1,9}(?:repo\s{1,9}(?:clone|fork|view|sync)|(?:skill|extension)\s{1,9}install)|degit|uses:|npx)\s{1,9}"
+                    r"(?:-{1,2}[\w-]{1,20}\s{1,9}){0,4}[\"']?([\w-]{1,39}/[\w.-]{1,100})(?![\w/])")
 _PERCENT = re.compile(r"%([0-9a-f]{2})", re.IGNORECASE)
 _UNSEEN = re.compile("[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180e"
                      "\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufe00-\ufe0f\ufeff]")
@@ -118,7 +130,7 @@ def address_keys(host: str, path: str) -> Iterator[str]:
         elif segment not in ("", "."):
             segments.append(segment)
     host = host.removeprefix("www.")
-    if host == "api.github.com" and segments[:1] == ["repos"]:
+    if host == "api.github.com" and segments[:1] == ["repos"] or host == "cdn.jsdelivr.net" and segments[:1] == ["gh"]:
         host, segments = "github.com", segments[1:]
     host = _ALIASES.get(host, host)
     built = f"url:{host}"
@@ -136,9 +148,15 @@ def _keys(host: str, path: str) -> Iterator[str]:
     yield from address_keys(host, path)
 
 
+def _behind(pattern: re.Pattern[str], line: str, start: int) -> bool:
+    """Whether what stands before `start` ends as the pattern says; a bounded part of the line is read."""
+    return pattern.search(line[max(0, start - 200):start]) is not None
+
+
 def of_line(line: str, *, bare: bool) -> Iterator[str]:
-    """The keys of every host and address a folded line names. `bare` takes a name that stands alone (Markdown); without it a
-    name needs a scheme, a port or a path, since a program's `a.b` is no host."""
+    """The keys of every host and address a folded line names. `bare` takes every name that stands alone (Markdown). Without it a
+    name of two parts has to be written as a value (`HOST=a.example`, `"a.example"`, `curl a.example`): a program's `a.b` is an
+    attribute. The caller compares the names with the listed ones only."""
     from spellwarden_scan.rules.skill import _host_of  # the rules import much; only a text with a listed name comes here
 
     line = _IDLE.sub(lambda found: found.group()[0] if found.group()[0] != "." else "", line)
@@ -168,8 +186,15 @@ def of_line(line: str, *, bare: bool) -> Iterator[str]:
         host = found.group(1) or {"bitbucket": "bitbucket.org"}.get(found.group(3), f"{found.group(3)}.com")
         yield from _keys(host, found.group(2) or found.group(4))
     for found in _BARE.finditer(line):
-        if bare or found.group(2) or len(found.group(3) or "") > 1:
-            yield from _keys(found.group(1), found.group(3) or "")
+        host = found.group(1)
+        if (bare or found.group(2) or len(found.group(3) or "") > 1 or host.count(".") > 1 or "-" in host
+                or _behind(_VALUE_BEFORE, line, found.start()) or _behind(_CONNECTS, line, found.start())):
+            yield from _keys(host, found.group(3) or "")
+    for found in _HELD.finditer(line):
+        if "/dev/" in found.group() or _behind(_CONNECTS, line, found.start()):
+            yield from host_keys(found.group(1))
+    for found in _SHORT.finditer(line):
+        yield from address_keys("github.com", found.group(1))
 
 
 def needles(keys: Iterable[str]) -> tuple[str, ...]:

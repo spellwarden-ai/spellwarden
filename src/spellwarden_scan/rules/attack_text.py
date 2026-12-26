@@ -154,7 +154,7 @@ class Step:
     stage: int = 0
     fed: str | None = None  # the text on its standard input, when the file holds it
     background: bool = False
-    group: str = ""  # the file the block, the loop or the branch around it writes to
+    group: str = ""  # the file the block, the loop or the branch around it writes to, or its connection
     folder: str = ""  # the folder the last `cd` before it went to
 
     @property
@@ -865,7 +865,7 @@ class _Around:
                 break
             path.append(inner)
             if above.type == "redirected_statement" and above.child_by_field_name("body") == inner:
-                found = next((kids[-1] for child in above.children if child.type == "file_redirect" and _writes_out(child)
+                found = next((kids[0] for child in above.children if child.type == "file_redirect" and _writes_out(child)
                               and (kids := [kid for kid in child.named_children if kid.type not in ("file_descriptor", "ERROR")])), None)
                 if found is not None:
                     break
@@ -879,9 +879,11 @@ class _Around:
 
 
 def _writes_out(redirect: Any) -> bool:
-    """`>`, `>>` or `&>` of the standard output to a file."""
+    """`>`, `>>` or `&>` of the standard output to a file, or any redirection that is a connection."""
     descriptor = next((textread.text(kid) for kid in redirect.children if kid.type == "file_descriptor"), "1")
     raw = textread.text(redirect)
+    if "/dev/tcp/" in raw or "/dev/udp/" in raw:
+        return True
     return descriptor == "1" and ">" in raw and "/dev/null" not in raw and re.search(r">&\s*\d", raw) is None
 
 

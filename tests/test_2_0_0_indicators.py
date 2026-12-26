@@ -48,9 +48,11 @@ def test_another_host_and_a_written_apart_one_are_not(text):
     assert lines(HOST, text) == []
 
 
-def test_a_name_alone_counts_in_prose_only():
-    assert lines(HOST, "Get it at cli-downloads.vercel.app.") == [1]
-    assert lines(HOST, "blocked = ['cli-downloads.vercel.app']", bare=False) == []
+def test_a_name_alone_counts_in_prose_and_as_a_value_of_a_program():
+    short = pack({"kind": "host", "host": "downloads.example"})
+    assert lines(short, "Get it at downloads.example.") == [1]
+    assert lines(short, "host = ['downloads.example']", bare=False) == [1]
+    assert lines(short, "size = downloads.example + 1", bare=False) == []  # an attribute
 
 
 @pytest.mark.parametrize("text", [

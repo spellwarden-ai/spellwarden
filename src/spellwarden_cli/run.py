@@ -497,11 +497,11 @@ def parser_refused(error: ParserUnavailable, path: str, *, kind: str = "skill") 
 
 
 def fault(error: Exception, path: str, *, kind: str = "skill") -> Notice:
-    """2.0.0: the error `crash` of a skill, an instruction file or a configuration file a rule could not judge because of a fault of
-    its own. The rest of the scan goes on, and is incomplete (exit 2): what no rule finished is never a pass."""
+    """2.0.0: the error `crash` of a skill, an instruction file or a configuration file a rule could not judge because of a fault
+    of its own. The rest of the scan goes on, and is incomplete (exit 2): what no rule finished is never a pass."""
     what = {"skill": "this skill", "instructions": "this instruction file"}.get(kind, "this configuration file")
-    return Notice("crash", path, f"internal error: {type(error).__name__}: {str(error)[:300]}; {what} was not judged, so the scan is incomplete: "
-                                 "please report it at https://github.com/spellwarden-ai/spellwarden/issues")
+    return Notice("crash", path, f"internal error: {type(error).__name__}: {str(error)[:300]}; {what} was not "
+                                 "judged, so the scan is incomplete: please report it at https://github.com/spellwarden-ai/spellwarden/issues")
 
 
 def judged_documents(documents: list[ConfigDocument], judge: Callable[[list[ConfigDocument]], object],
@@ -653,7 +653,8 @@ def engine_findings(found: Discovery, rules: RuleSet, notices: list[Notice], err
             notices.append(Notice("findings_truncated", instruction.path, f"{result.truncated} more findings were not kept"))
     judged = [document for document in found.documents if document.error in (None, "truncated")]
     if judged:
-        judged, result = judged_documents(judged, lambda some: scan_agent_config(some, rules, model_hosts=model_hosts, user=user), refused_to)
+        judged, result = judged_documents(
+            judged, lambda some: scan_agent_config(some, rules, model_hosts=model_hosts, user=user), refused_to)
     if judged:
         accepted = accepted_hosts(judged, model_hosts)
         if accepted:

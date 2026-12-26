@@ -161,6 +161,10 @@ def _shell_hits(step: at.Step) -> Iterator[tuple[str, str]]:
             if _descriptor_used(step, _descriptor or "0"):
                 yield "reverse", dev.group(1)
                 return
+    dev = _DEV.search(step.group) if step.group else None  # `{ sh; } >& /dev/tcp/H/P 0>&1`
+    if dev is not None and _reads_input(step):
+        yield "reverse", dev.group(1)
+        return
     if step.pipeline is not None and _reads_input(step):
         piped = _piped(step.pipeline)
         if piped.client is not None and (piped.first < step.stage or piped.copied < step.stage or step.pipeline.writes):
@@ -1026,6 +1030,8 @@ def severity(kind: str, host: str, document: bool, testing: bool, computed: froz
 def hits(package: Package) -> Iterator[Hit]:
     """Every shell given away, the most severe one of each line."""
     yield from at.strongest(_all_hits(package))
+    for place in at.not_read(package):
+        yield Hit(place.path, place.first_line, "the names of this text are too many to follow: a command written with one behind this line may be missed", "unread", "", place.document, "low")
 
 
 def _all_hits(package: Package) -> Iterator[Hit]:

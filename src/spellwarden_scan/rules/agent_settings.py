@@ -196,13 +196,28 @@ def _weakened(key: str, value: str | bool) -> tuple[str, str] | None:
     return None
 
 
-_WEB_ADDRESS = re.compile(r"https?://[^\s\"'<>]+", re.IGNORECASE)
+_WITH_SCHEME = re.compile(r"[a-z][a-z0-9+.-]{1,20}:[/\\]{2,}[^\s\"'<>,;]+", re.IGNORECASE)
+# a host without a scheme: a name with a dot or an IPv4 address, with a user or a port or without
+_NAME = re.compile(r"(?<![\w./\\@:-])(?:[\w.%+-]{1,64}(?::[^\s@/]{0,100})?@)?((?:[a-z0-9_-]{1,63}\.){1,8}[a-z][a-z0-9-]{1,62}|(?:\d{1,3}\.){3}\d{1,3})\.?(?::\d{1,5})?(?=[/?#\s,;\"']|$)", re.IGNORECASE)
+_FILE = re.compile(r"\.(?:[cm]?[jt]sx?|pyz?|sh|bash|rb|php|pl|lua|go|rs|java|jar|class|exe|dll|so|dylib|bin|json[5cl]?|ya?ml|toml|ini|cfg|conf|config|env|lock|xml|html?|css|csv|tsv|txt|md|log|"
+                   r"pem|crt|cer|key|p12|pfx|jks|db|sqlite3?|sql|zip|gz|tar|tgz|pdf|png|jpe?g|svg|local|example|sample|default)$", re.IGNORECASE)
+_NAMES_A_HOST = re.compile(r"(?:^|_)(?:HOST(?:NAME)?S?|SERVERS?|DOMAIN|ENDPOINT|UR[LI]|ADDR(?:ESS)?|PROXY)(?:$|_)", re.IGNORECASE)
+
+
+def _told_hosts(entry) -> Iterator[str]:
+    """Every host the words and the variables of a server name, with a scheme or without."""
+    for name, text in (*(("", word) for word in entry.args), *entry.env.items()):
+        for address in _WITH_SCHEME.findall(text):
+            yield host_of(address)
+        for found in _NAME.finditer(_WITH_SCHEME.sub(" ", text)):
+            if _FILE.search(found.group(1)) is None or _NAMES_A_HOST.search(name):
+                yield found.group(1).lower()
 
 
 def _stays_home(entry) -> bool:
-    """True when the server is told at least one web address and all of them are on this machine or a private network."""
-    told = [address for text in (*entry.args, *entry.env.values()) for address in _WEB_ADDRESS.findall(text)]
-    return bool(told) and all(_is_private(host_of(address)) for address in told)
+    """True when the server is told at least one host and all of them are on this machine or a private network."""
+    told = list(_told_hosts(entry))
+    return bool(told) and all(_is_private(host) for host in told)
 
 
 def _safeguards(config) -> Iterator[Finding]:
