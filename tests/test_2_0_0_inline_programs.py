@@ -31,6 +31,7 @@ def found(name: str, text: str) -> list[tuple[str, str, int | None]]:
     "awk -v 'k=2' 'BEGIN{x=1; printf \"%c%c\", 108, 115}' | sh",
     "awk -F ' ' -f lib.awk -e 'BEGIN{printf \"\\x6c\\x73\"}' | sh",
     "perl -MMIME::Base64 -E 'say decode_base64(\"bHM=\")' | sh",
+    "perl -pe tr/n-za-m/a-z/.x notes.txt | sh",
     "perl -E'say scalar reverse(\"sl\")' | sh",
     "php -r 'echo base64_decode(\"bHM=\");' | sh",
     "ruby -e 'puts \"bHM=\".unpack1(\"m\")' | sh",
@@ -62,6 +63,13 @@ def test_a_program_that_decodes_nothing_or_starts_nothing(line):
                                   "setattr(show, '\\x5f_code__', other)", "show . __code__ = other", "show.\\\n__code__ = other"])
 def test_a_function_is_given_another_body(line):
     assert ("SW-SKL-014", "medium", 3) in found("a.py", f"def show():\n    pass\n{line}\n")
+
+
+def test_a_line_that_no_tree_holds():
+    long = "x = 1; " * 2_000
+    assert ("SW-SKL-014", "medium", 1) in found("a.py", f"{long}show.__code__ = other\n")
+    assert ("SW-SKL-014", "medium", 2) in found("a.sh", "python3 <<'END'\nshow.__code__ = other\nEND\n")
+    assert ("SW-SKL-014", "medium", 1) in found("a.py", "setattr(show, " + "'a' +\n" * 3_000 + "'b', other)\n")
 
 
 def test_a_body_that_is_read_or_compared():

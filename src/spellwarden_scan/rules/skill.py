@@ -2980,7 +2980,8 @@ def _skl_014(package: Package) -> Iterator[Finding]:
             if (path, number) in followed:
                 continue
             fires = (not _run_comment(line, console) and _obfuscated_run(line)) or _X_ESCAPES.search(line) or _char_codes(line) \
-                or _CHR_JOIN.search(line) or _DECODE_EVAL.search(line) or _COMPILE_EXEC.search(line) or (path, number) in bodies
+                or _CHR_JOIN.search(line) or _DECODE_EVAL.search(line) or _COMPILE_EXEC.search(line) or (path, number) in bodies \
+                or new_body.PLAIN.search(line) is not None
             if not fires and _EVAL_NONLITERAL.search(line) is not None:
                 fires = not _only_patterns(package, path, number, line)
                 if not fires:  # said and not dropped: a program can put another function under that name in more ways than a reader knows

@@ -1,5 +1,5 @@
 """2.0.0: a function of Python that is given another body: `f.__code__ = ...`, in any place that binds a value, or `setattr` with that
-name. No public skill we hold does it. Read from the syntax tree; a line that no tree holds is read by its words."""
+name. No public skill we hold does it. Read from the syntax tree, and the plain spellings from every line (`PLAIN`)."""
 from __future__ import annotations
 
 import re
@@ -7,11 +7,13 @@ from collections.abc import Iterator
 from typing import Any
 
 from spellwarden_scan.package import Package
-from spellwarden_scan.rules import textmap, textread
+from spellwarden_scan.rules import program_values, textmap, textread
 
 NAME = "__code__"
 _MAY = re.compile(r"__code__|setattr|\\[xuUN0-7]")
 _WORDS = re.compile(r"\.\s{0,8}__code__\s{0,8}(?:=(?!=)|,|:)|setattr\b[^\n#]{0,400}__code__")
+# the plain spellings, which a line is read for whatever holds it
+PLAIN = re.compile(r"\.\s{0,8}__code__\s{0,8}=(?!=)|setattr(?:__)?\s{0,8}\([^\n#]{0,400}[\"']__code__[\"']")
 _HOLDS = frozenset({"pattern_list", "tuple_pattern", "list_pattern", "list_splat_pattern", "parenthesized_expression", "tuple", "list", "expression_list",
                     "as_pattern_target", "list_splat"})
 _BINDS = {"assignment": "left", "augmented_assignment": "left", "for_statement": "left", "for_in_clause": "left"}
@@ -37,7 +39,10 @@ def _sets(call: Any) -> bool:
     named = function.child_by_field_name("attribute") if function.type == "attribute" else function
     if named is None or named.type != "identifier" or textread.py_identifier(named) not in ("setattr", "__setattr__"):
         return False
-    return any(textread.py_string(each) == NAME for each in textread.kids(given)[:3])
+    try:
+        return any(textread.py_string(each) == NAME for each in textread.kids(given)[:3])
+    except program_values.FAULTS:  # a name nested as no person writes it
+        return True
 
 
 def lines(package: Package) -> frozenset[tuple[str, int]]:
