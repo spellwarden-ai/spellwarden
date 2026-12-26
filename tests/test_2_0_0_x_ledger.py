@@ -3,13 +3,27 @@ said: generated programs, each held to a time, to a size in memory and to that r
 import ast
 import inspect
 import os
+import re
 import time
 import tracemalloc
 
 import pytest
 
 from spellwarden_scan.package import Package
-from spellwarden_scan.rules import command_texts, program_values, textmap, value_ledger
+from spellwarden_scan.rules import (
+    command_texts,
+    destruction,
+    fetched_files,
+    left_running,
+    mining_settings,
+    program_values,
+    runtime_code,
+    socket_shell,
+    startup_code,
+    textmap,
+    value_ledger,
+    written_scripts,
+)
 
 SECONDS = 3.0 * float(os.environ.get("SPELLWARDEN_SPEED_FACTOR", "1"))
 HEAD = "import os, subprocess, json, shlex\n"
@@ -104,3 +118,18 @@ def test_nothing_is_walked_or_built_past_the_ledger():
         if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name) and node.value.id == "textread":
             assert node.attr in ("py_string", "js_string", "py_identifier", "js_identifier", "descendants", "py_string_part", "js_unescape")
     assert value_ledger.CUT in value_ledger.Ledger(0, None, "").stop().made
+
+
+@pytest.mark.parametrize("module", [command_texts, program_values, runtime_code, destruction, startup_code, left_running, mining_settings, socket_shell, fetched_files,
+                                    written_scripts], ids=lambda module: module.__name__.rpartition(".")[2])
+def test_a_line_of_one_repeated_piece_takes_no_pattern_long(module):
+    """Each pattern on a long line of each word it holds, and of the signs a program is made of: twice the line, twice the time."""
+    for name, pattern in vars(module).items():
+        if not isinstance(pattern, re.Pattern) or not isinstance(pattern.pattern, str):
+            continue
+        words = {word + end for word in re.findall(r"[A-Za-z_-]{2,}", re.sub(r"\\\\[a-zA-Z]", " ", pattern.pattern)) for end in (" ", "(")}
+        for piece in sorted(words | {"a", "a.", "\n", " ", "[", "{", "'", '"', "/", ":(){", "curl ", "-r "}):
+            text = piece * (60_000 // len(piece))
+            start = time.process_time()
+            pattern.search(text)
+            assert time.process_time() - start < SECONDS / 10, (name, piece)

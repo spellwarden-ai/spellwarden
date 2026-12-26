@@ -104,23 +104,36 @@ def call(run: program_values.Run) -> str:
     return (run.node.text or b"")[:2000].decode("utf-8", "replace")
 
 
+def steps_of(source: textmap.Source) -> tuple[list[attack_text.Step], bool]:
+    """Every command of a shell text and of the texts its commands run, walked once, and whether something of it was left unread."""
+    if source._steps is None:
+        place = attack_text.Place(source.path, "bash", source.text, source.first_line, False, source, every=True)
+        found, ended = [], False
+        try:
+            for step in attack_text.steps(place):
+                found.append(step)
+        except program_values.FAULTS:  # a nesting no person writes, too: SW-SKL-039 and SW-SKL-040 report the file
+            ended = True
+        source._steps = found, ended or bool(place.facts.get("past"))
+    return source._steps
+
+
 def _of_shell(source: textmap.Source, past: list[int]) -> Iterator[Command]:
     """The commands of a shell text with the values of its variables; `past` gets the lines of which something was left unread."""
-    place = attack_text.Place(source.path, "bash", source.text, source.first_line, False, source, every=True)
-    try:
-        for step in attack_text.steps(place):
-            yield Command(step.line, " ".join([step.name, *(textmap.quote(word) if re.search(r"\s", word) else word for word in step.words)]))
-    except program_values.FAULTS:
+    held, ended = steps_of(source)
+    if ended:
         past.append(source.first_line)
+    for step in held:
+        yield Command(step.line, " ".join([step.name, *(textmap.quote(word) if re.search(r"\s", word) else word for word in step.words)]))
 
 
 def _inline(source: textmap.Source, shared: Pool, line: int = 0) -> Iterator[Read]:
     """The programs a shell text gives to an interpreter (`python3 -c "..."`, `node -e "..."`, a here-document). One that stands in the
     text as it is run keeps its own lines; any other has the line of its command."""
     starts = [0, *(found.end() for found in re.finditer("\n", source.text))]
-    place = attack_text.Place(source.path, "bash", source.text, source.first_line, False, source, every=True)
+    held, _ended = steps_of(source)
     try:
-        for step in attack_text.steps(place):
+        for step in held:
             inline = attack_text.inline_program(step) if _INLINE.match(step.name) else None
             if inline is not None and inline[0] in ("python", "javascript"):
                 begin = starts[min(max(step.line - source.first_line, 0), len(starts) - 1)]

@@ -1006,7 +1006,7 @@ def _command(node: Any, place: Place, names: _Names, around: _Around, pick: dict
 
     def of(each: Any, value: str | None) -> list[str]:
         value = value if value is not None else word(each)
-        if _DEFAULT.search(value if len(value) < 200 else "") is None and len(value) < 40 and address(value) == LOCAL and _DEFAULT.search(raw := textread.text(each)):
+        if each.type not in ("word", "raw_string", "number") and _DEFAULT.search(value if len(value) < 200 else "") is None and len(value) < 40 and address(value) == LOCAL and _DEFAULT.search(raw := textread.text(each)):
             value = raw.strip("\"'")  # `${1:-localhost}`: this machine only when nobody says another
         return _words(each, value, names, pick, used)
 

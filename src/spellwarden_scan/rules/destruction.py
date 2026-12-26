@@ -180,14 +180,13 @@ def _encrypts(text: str, lang: str) -> tuple[int, str] | None:
 
 def _steps(package: Package) -> Iterator[at.Step]:
     """The commands of each shell text and of each program that hold a word of this rule."""
-    documents = {unit.path for unit in package.text_files if package._is_markdown(unit.path)}
     for source in textmap.sources(package):
         if source.lang == "bash" and _SAID.search(source.text) is not None:
-            yield from _read(at.Place(source.path, "bash", source.text, source.first_line, source.path in documents, source, every=True))
+            yield from command_texts.steps_of(source)[0]
     for each in command_texts.programs(package):
         for command in command_texts.commands(each):
             if _SAID.search(command.text) is not None:
-                yield from _read(command_texts.place(package, each.source.path, command.line, command.text, each.source.path in documents))
+                yield from _read(command_texts.place(package, each.source.path, command.line, command.text, False))
 
 
 def _read(place: at.Place) -> Iterator[at.Step]:
@@ -202,7 +201,7 @@ def _all(package: Package) -> Iterator[Hit]:
     for step in _steps(package):
         kind = of_command(step.name, step.words, step.redirects) or _of_windows(" ".join([step.name, *step.words]))
         if kind is not None:
-            document = step.place.document
+            document = step.place.path in documents
             yield Hit(step.place.path, step.line, step.text, kind, document, "low" if kind == "wall" and document else _LEVEL[kind], document and _forbidden(step))
     for each in command_texts.programs(package):
         for run in each.runs:

@@ -51,7 +51,7 @@ def found(package: Package) -> Iterator[tuple[str, int, str]]:
     to everybody. A folder with the sticky bit (`1777`) is none: its files stay their owners'."""
     for source in textmap.sources(package):
         if source.lang == "bash" and "chmod" in source.text and _SAID.search(source.text) is not None:
-            opened, step = _of(at.steps(at.Place(source.path, "bash", source.text, source.first_line, False, source, every=True)))
+            opened, step = _of(command_texts.steps_of(source)[0])
             if opened and step is not None:
                 yield source.path, step.line, step.text
     for each in command_texts.programs(package):
