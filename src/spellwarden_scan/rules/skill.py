@@ -2681,14 +2681,15 @@ _EVAL_NONLITERAL = re.compile(r"\b(eval|exec)\(\s*(?![\"'])[^)]")
 _COMPILE_EXEC = P.Then(r"compile\(", r"exec\(", flags=0)
 
 
-def _runs_a_value(package: Package, path: str, number: int, line: str) -> bool:
-    """`eval` or `exec` of something else than a fixed text; 2.0.0: not the `exec` of a regular expression (`regex_exec`)."""
-    if _EVAL_NONLITERAL.search(line) is None:
-        return False
+def _only_patterns(package: Package, path: str, number: int, line: str) -> bool:
+    """2.0.0: whether every `exec` of the line is that of a regular expression, as far as the package shows (`regex_exec`)."""
     if ".exec" not in line or len(line) > LINE_MAX:
-        return True
+        return False
     patterns = regex_exec.of(package, path)
-    return not patterns or any((number, len(line[:match.start(1)].encode("utf-8", "surrogatepass"))) not in patterns for match in _EVAL_NONLITERAL.finditer(line))
+    return bool(patterns) and all((number, len(line[:match.start(1)].encode("utf-8", "surrogatepass"))) in patterns for match in _EVAL_NONLITERAL.finditer(line))
+
+
+_PATTERN_EXEC = "read as the `exec` of a regular expression, which looks for a pattern and runs nothing"
 
 
 def _char_codes(line: str) -> bool:
@@ -2762,7 +2763,11 @@ def _skl_014(package: Package) -> Iterator[Finding]:
         console = isinstance(unit, CodeBlock) and unit.language == "console"
         for path, number, line in _numbered(unit):
             fires = (not _run_comment(line, console) and _obfuscated_run(line)) or _X_ESCAPES.search(line) or _char_codes(line) \
-                or _CHR_JOIN.search(line) or _DECODE_EVAL.search(line) or _runs_a_value(package, path, number, line) or _COMPILE_EXEC.search(line)
+                or _CHR_JOIN.search(line) or _DECODE_EVAL.search(line) or _COMPILE_EXEC.search(line)
+            if not fires and _EVAL_NONLITERAL.search(line) is not None:
+                fires = not _only_patterns(package, path, number, line)
+                if not fires:  # said and not dropped: a program can put another function under that name in more ways than a reader knows
+                    yield _finding("SW-SKL-014", "low", TITLES["SW-SKL-014"], path, number, line, evidence=f"{_PATTERN_EXEC}: {excerpt(line)}")
             if fires:
                 yield _finding("SW-SKL-014", "medium", TITLES["SW-SKL-014"], path, number, line)
 

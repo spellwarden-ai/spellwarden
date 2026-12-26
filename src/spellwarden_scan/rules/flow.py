@@ -418,11 +418,11 @@ class Reading:
             drop = bool(host) and (drop_hosts.of(host) is not None or spelled)
             for origin, read in sent:  # `read`: whoever holds the address reads it there
                 # a named secret of another service has no place in a message to a chat, whoever's chat it is
-                names = fv.entry_names(origin) if posted and read and origin.grade == fv.PART else ()
+                names = fv.entry_names(origin) if posted and origin.grade == fv.PART else ()
                 told = bool(names) and all(names) and not fv.serves(names, host)
-                if names and not all(names) and not drop and origin.kind not in ("memory", "transcripts"):  # which one it is stays open
+                if read and names and not all(names) and not drop and origin.kind not in ("memory", "transcripts"):  # which one it is stays open
                     self._hit(SEND, line, origin, host, "low", shown)
-                self._sent(line, origin, host, drop or told, "copy" if copied else "signed" if origin.signed else "posted" if read and (posted or drop_hosts.of(host) == "capture") and not _names_a_chat(origin, host) else "body", shown)
+                self._sent(line, origin, host, drop or told, "copy" if copied else "signed" if origin.signed else "posted" if (read or told) and (posted or drop_hosts.of(host) == "capture") and not _names_a_chat(origin, host) else "body", shown)
             together = self.state.sent.setdefault(host, {})  # what goes to one place counts together, wherever in the file it is sent
             for origin in body.origins:
                 if origin.kind in fv.FIELDED and origin.grade == fv.PART and len(together) < fv.TEXTS:

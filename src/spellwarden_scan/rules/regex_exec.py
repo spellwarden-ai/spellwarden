@@ -1,4 +1,4 @@
-"""2.0.0: `.exec(` of a regular expression in JavaScript and TypeScript looks for a pattern and runs nothing. SW-SKL-014 leaves such a line out when
+"""2.0.0: `.exec(` of a regular expression in JavaScript and TypeScript looks for a pattern and runs nothing. SW-SKL-014 says such a line at low when
 the syntax tree shows the regular expression: `0/1/i.exec(command)` reads like one and is none. It does so only in a package whose JavaScript
 files name `exec` for nothing but such calls, so that nothing can have put another function there by its name. A program that builds the name could as well
 call it by that, which this rule never read: nothing is lost there."""
