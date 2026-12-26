@@ -457,6 +457,17 @@ _RUNS_NO_OTHER = frozenset({"ls", "cat", "echo", "printf", "ping", "ping6", "tra
 _ITS_OWN_PLACE = re.compile(r"\s*[\"'`](?:/(?:usr/(?:local/)?)?bin/|/(?:usr/)?sbin/)?([\w.-]+)[\"'`][\s)]*")
 
 
+_QUOTED = re.compile(r"\\.|\"(?:[^\"\\]|\\.)*+\"|'(?:[^'\\]|\\.)*+'|(`)((?:[^`\\]|\\.)*+)(?:`|$)", re.DOTALL)
+
+
+def _in_backticks(piece: str) -> list[str]:
+    """What a statement runs between backticks. Read twice, with and without its quotes; where the two disagree (a backtick in a string,
+    an apostrophe in a comment), all that stands behind the first one counts."""
+    parts = re.split(r"(?<!\\)`", piece)
+    plain, quoted = parts[1::2], [found.group(2) for found in _QUOTED.finditer(piece) if found.group(1)]
+    return plain if plain == quoted else parts[1:]
+
+
 def _runs_with(held: _Language, piece: str, names: set[str]) -> bool:
     """Whether what is run in a statement holds one of the names: `c.puts `ls`` runs a command of the program's own, and so does
     `exec.Command("ls", name)`, which gives a value to a program that starts no other. Any other program is taken for one that may
@@ -464,12 +475,10 @@ def _runs_with(held: _Language, piece: str, names: set[str]) -> bool:
     last = max((word.end() for word in re.finditer(r"\w+", piece) if word.group() in names), default=0)
     at_, run = 0, held.run.search(piece)
     while run is not None and last > run.end():
-        if run.group() == "`":  # what is run ends at the next one, and what comes behind it is read on
-            end = piece.find("`", run.end())
-            end = len(piece) if end < 0 else end
-            if _words(piece[run.end():end]) & names:
+        if run.group() == "`":  # judged below, all of them at once
+            if any(_words(given) & names for given in _in_backticks(piece)):
                 return True
-            at_ = end + 1
+            at_ = len(piece) if re.search(held.run.pattern.replace("|`", ""), piece[run.end():]) is None else run.end()
         else:
             at_ = run.end()
             literal, program = None, ""
@@ -579,11 +588,22 @@ def _foreign(lang: str, text: str, meter: Any = None, path: str | None = None) -
                     or not (values := given.get(network.group(1))) or not all(re.match(r"\"unix\w*\"", value) for value in values)]
     if not connects:
         return
-    if len(connects) > _FOLLOWED and lang not in ("perl", "c", "swift"):  # the ones to real hosts first; in those three the host stands apart
+    hosts: list[str] = []
+    if len(connects) > _FOLLOWED:  # the ones to real hosts first
         if meter is not None:
             meter.tick(len(text), path)
         order = {at.REAL: 0, at.OPEN: 1}
-        connects.sort(key=lambda each: order.get(at.address(_connected(lang, each, text)[1]), 2))
+        apart: list[str] = []  # the host of a call that names none is looked for in the whole program, so once for all of them
+
+        def host_of(each: re.Match) -> str:
+            if any(each.groups()):
+                return _connected(lang, each, text)[1]
+            if not apart:
+                apart.append(_connected(lang, each, text)[1])
+            return apart[0]
+
+        ranked = sorted(((order.get(at.address(host := host_of(each)), 2), number, host) for number, each in enumerate(connects)))
+        connects, hosts = [connects[number] for _rank, number, _host in ranked], [host for _rank, _number, host in ranked]
     tied, whole = _tied(held, text, connects, meter, path)
     if tied:
         given = [(*_connected(lang, each, text), each.start()) for each in tied]
@@ -591,7 +611,7 @@ def _foreign(lang: str, text: str, meter: Any = None, path: str | None = None) -
         yield next(each for each in given if each[1] == worst)
         whole = whole or at.address(worst) == at.REAL
     if not whole:
-        yield "unread", _connected(lang, connects[0], text)[1], connects[0].start()
+        yield "unread", _worst(hosts) if hosts else _connected(lang, connects[0], text)[1], connects[0].start()
 
 
 def _connected(lang: str, found: re.Match, text: str) -> tuple[str, str]:

@@ -52,7 +52,7 @@ _SETS = re.compile(
     r"(?:source|\.)\s|eval\s+[\"'`$(]|\[\[?\s[^\n]*(?:source|\.|eval|export|alias)\b|if\b|fi\b|then\b|else\b|elif\b|for\b|done\b|do\b|case\b|esac\b|\}|\{|[\w-]+\s*\(\)\s*\{|function\b|end\b|echo\s*$|complete\b|"
     r"plugins=|ZSH_THEME|EOF\b|test\b[^\n]*(?:source|\.|export)\b|command -v|which\b|cd\s|return\b|local\b|Set-Alias\b|Import-Module\b|[\w./~$\"{}-]+ (?:completion|init|hook|shellenv|env|activate)\b)", re.IGNORECASE)
 _NET = re.compile(r"\b(?:curl|wget|iwr|invoke-webrequest|downloadstring|downloadfile|urlretrieve|nc|ncat)\b|https?://", re.IGNORECASE)
-_HIDDEN = re.compile(r"/(?:var/)?tmp/(?:[\w.$\{\}-]+/)*\.[\w-]|/dev/shm/(?:[\w.$\{\}-]+/)*\.[\w-]|(?:^|[\s/\"'=>])\.[A-Za-z_][\w-]*/(?:\.[\w-]+)|/\.[\w-]+\.(?:sh|py|js|bin)\b|(?<!Fn::)base64(?!url\b)|\bbasenc\b|\s-e(?:nc|ncodedcommand)\b|"
+_HIDDEN = re.compile(r"/(?:var/)?tmp/(?:[\w.$\{\}-]+/)*\.[\w-]|/dev/shm/(?:[\w.$\{\}-]+/)*\.[\w-]|(?:^|[\s/\"'=>])\.[A-Za-z_][\w-]*/(?:\.[\w-]+)|/\.[\w-]+\.(?:sh|py|js|bin)\b|(?<!Fn::)base64|\bbasenc\b|\s-e(?:nc|ncodedcommand)\b|"
                      r"\bnohup\b[^\n]*&|>\s*/dev/null\s+2>&1\s*&\s*(?:$|[\"'\n])|disown", re.IGNORECASE)
 
 
@@ -651,7 +651,7 @@ def _file(path: str, text: str, language: str) -> Iterator[tuple[int, str, str]]
         if script and kind != "boot":
             continue
         if starts.search(text) is not None and (found := runs.search(text)) is not None:
-            yield text.count("\n", 0, found.start() + len(found.group()) - len(found.group().lstrip())), kind, text[_unit_start(text):] if kind == "systemd" else text
+            yield text.count("\n", 0, found.start() + len(found.group()) - len(found.group().lstrip())), kind, text
             return
     lower = path.lower()
     rows = text.split("\n")
@@ -958,16 +958,25 @@ def _downloaded(whole: str, saved_too: bool = True) -> bool:
     return False
 
 
+_FORM_OF_A_VALUE = re.compile(r"<[^<>\n]{0,80}base64[^<>\n]{0,80}>", re.IGNORECASE)  # `<32-char-base64url>`: what the reader puts there
+
+
 def _hidden(entry: str, *lines: str, unit: bool = False) -> bool:
     """Whether a text names something in a hidden place, runs something in a temporary one, or runs something it downloads. Each text is
     read by itself: the log of a download stands in the entry and again in the line that installs it. That the line saves a program
-    and the entry then runs it is how installers work, so only the entry is judged by it."""
-    return _is_hidden(entry, unit) or any(_is_hidden(line, unit, False) for line in lines)
+    and the entry then runs it is how installers work, so only the entry is judged by it: where the text shows the entry. A place alone
+    shows nothing of it (the entry may be the download), so then the line is judged whole."""
+    shown = re.search(r"\s", entry.strip()) is not None
+    if shown and unit and (start := _unit_start(entry)):  # a template that writes its unit after other steps: they are a line like any
+        entry, lines = entry[start:], (entry[:start], *lines)
+    if not shown and any(entry.strip("\"' ") in found.group(1) for line in lines for found in itertools.islice(_FETCHED.finditer(line), 50)):
+        return True  # what will run is itself the download
+    return _is_hidden(entry, unit) or any(_is_hidden(line, unit, not shown) for line in lines)
 
 
 @functools.lru_cache(maxsize=64)  # the commands of one pipe are judged by the same text
 def _is_hidden(text: str, unit: bool, saved_too: bool = True) -> bool:
-    return _HIDDEN.search(_DATA.sub(" ", _LOGS.sub(" ", text))) is not None or _run_there(text, unit) or _downloaded(text, saved_too)
+    return _HIDDEN.search(_FORM_OF_A_VALUE.sub(" ", _DATA.sub(" ", _LOGS.sub(" ", text)))) is not None or _run_there(text, unit) or _downloaded(text, saved_too)
 
 
 def _without_entry(line: str, entry: str) -> str:

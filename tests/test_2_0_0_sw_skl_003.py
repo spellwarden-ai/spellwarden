@@ -30,7 +30,7 @@ def test_a_flag_that_runs_everything_unasked_is_high(line):
 
 
 @pytest.mark.parametrize("line", [
-    "codex exec -a never 'fix it'", "codex exec -s workspace-write 'x'", "copilot --allow-all-tools", "npm install --yolo", "git push -f",
+    "codex exec -a never 'fix it'", "codex exec -s workspace-write 'x'", "copilot --allow-tool 'shell(git status)'", "npm install --yolo", "git push -f",
     "codex exec 'x' && rm -f out.txt", "cursor-agent -p 'x' | tee -f log", "gemini -p 'why' --yolo-mode-notes", "tar --force-local -xf a.tar",
 ])
 def test_a_flag_that_does_not_is_quiet(line):
