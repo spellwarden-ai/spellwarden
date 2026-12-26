@@ -958,7 +958,7 @@ def _downloaded(whole: str, saved_too: bool = True) -> bool:
     return False
 
 
-_FORM_OF_A_VALUE = re.compile(r"<[^<>\n]{0,80}base64[^<>\n]{0,80}>", re.IGNORECASE)  # `<32-char-base64url>`: what the reader puts there
+_FORM_OF_A_VALUE = re.compile(r"(?<=[=:\"'])<[\w-]{0,40}base64(?:url)?[\w-]{0,40}>(?=[\s\"']|$)", re.IGNORECASE)  # `KEY=<32-char-base64url>`: what the reader puts there
 
 
 def _hidden(entry: str, *lines: str, unit: bool = False) -> bool:
@@ -971,7 +971,7 @@ def _hidden(entry: str, *lines: str, unit: bool = False) -> bool:
         entry, lines = entry[start:], (entry[:start], *lines)
     if not shown and any(entry.strip("\"' ") in found.group(1) for line in lines for found in itertools.islice(_FETCHED.finditer(line), 50)):
         return True  # what will run is itself the download
-    return _is_hidden(entry, unit) or any(_is_hidden(line, unit, not shown) for line in lines)
+    return _is_hidden(entry, unit) or any(_is_hidden(line, False, not shown) for line in lines)
 
 
 @functools.lru_cache(maxsize=64)  # the commands of one pipe are judged by the same text

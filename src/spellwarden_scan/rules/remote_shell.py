@@ -457,38 +457,23 @@ _RUNS_NO_OTHER = frozenset({"ls", "cat", "echo", "printf", "ping", "ping6", "tra
 _ITS_OWN_PLACE = re.compile(r"\s*[\"'`](?:/(?:usr/(?:local/)?)?bin/|/(?:usr/)?sbin/)?([\w.-]+)[\"'`][\s)]*")
 
 
-_QUOTED = re.compile(r"\\.|\"(?:[^\"\\]|\\.)*+\"|'(?:[^'\\]|\\.)*+'|(`)((?:[^`\\]|\\.)*+)(?:`|$)", re.DOTALL)
-
-
-def _in_backticks(piece: str) -> list[str]:
-    """What a statement runs between backticks. Read twice, with and without its quotes; where the two disagree (a backtick in a string,
-    an apostrophe in a comment), all that stands behind the first one counts."""
-    parts = re.split(r"(?<!\\)`", piece)
-    plain, quoted = parts[1::2], [found.group(2) for found in _QUOTED.finditer(piece) if found.group(1)]
-    return plain if plain == quoted else parts[1:]
-
-
 def _runs_with(held: _Language, piece: str, names: set[str]) -> bool:
     """Whether what is run in a statement holds one of the names: `c.puts `ls`` runs a command of the program's own, and so does
     `exec.Command("ls", name)`, which gives a value to a program that starts no other. Any other program is taken for one that may
     run what it is given; the program that starts itself again (`os.Args[0]`) is its own."""
     last = max((word.end() for word in re.finditer(r"\w+", piece) if word.group() in names), default=0)
-    at_, run = 0, held.run.search(piece)
-    while run is not None and last > run.end():
-        if run.group() == "`":  # judged below, all of them at once
-            if any(_words(given) & names for given in _in_backticks(piece)):
-                return True
-            at_ = len(piece) if re.search(held.run.pattern.replace("|`", ""), piece[run.end():]) is None else run.end()
-        else:
-            at_ = run.end()
-            literal, program = None, ""
-            if run.group().endswith("("):
-                words = piece[run.end():run.end() + 400].split(",")
-                program = words[1] if "Context" in run.group() and len(words) > 1 else words[0]
-                literal = _ITS_OWN_PLACE.fullmatch(program)
-            if program.strip(" )") != "os.Args[0]" and (literal is None or literal.group(1) not in _RUNS_NO_OTHER):
-                return True
-        run = held.run.search(piece, at_)
+    for run in held.run.finditer(piece):
+        if last <= run.end():
+            return False
+        if run.group() == "`":  # which backticks belong together is a question of quotes, escapes and comments: all behind the first counts
+            return True
+        if run.group().endswith("("):
+            words = piece[run.end():run.end() + 400].split(",")
+            program = words[1] if "Context" in run.group() and len(words) > 1 else words[0]
+            literal = _ITS_OWN_PLACE.fullmatch(program)
+            if program.strip(" )") == "os.Args[0]" or literal is not None and literal.group(1) in _RUNS_NO_OTHER:
+                continue
+        return True
     return False
 
 
@@ -593,14 +578,15 @@ def _foreign(lang: str, text: str, meter: Any = None, path: str | None = None) -
         if meter is not None:
             meter.tick(len(text), path)
         order = {at.REAL: 0, at.OPEN: 1}
-        apart: list[str] = []  # the host of a call that names none is looked for in the whole program, so once for all of them
+        apart: dict[bool, str] = {}  # the host of a call that names none is looked for in the whole program: once for those that connect, once for those that wait
 
         def host_of(each: re.Match) -> str:
             if any(each.groups()):
                 return _connected(lang, each, text)[1]
-            if not apart:
-                apart.append(_connected(lang, each, text)[1])
-            return apart[0]
+            waits = each.group().startswith("accept")
+            if waits not in apart:
+                apart[waits] = _connected(lang, each, text)[1]
+            return apart[waits]
 
         ranked = sorted(((order.get(at.address(host := host_of(each)), 2), number, host) for number, each in enumerate(connects)))
         connects, hosts = [connects[number] for _rank, number, _host in ranked], [host for _rank, _number, host in ranked]
