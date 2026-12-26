@@ -493,6 +493,11 @@ def _dq_unescape(raw: str) -> str:
     return re.sub(r'\\([$`"\\\n])', r"\1", raw) if "\\" in raw else raw
 
 
+def _is_default(node: Any) -> bool:
+    """The sign between a name and its default; the text of a long node is not read for it."""
+    return node.end_byte - node.start_byte <= 2 and text(node) in (":-", "-", ":=", "=")
+
+
 def _expansion(node: Any, resolve: Resolver | None) -> str | None:
     """`${NAME}` and its defaults: `${NAME:-URL}`, `${NAME-URL}` and `${NAME:=URL}` give the value of NAME, or the default (a
     literal) when NAME has no value; the default is the value the shell uses when the name is unset or empty. Any other form is
@@ -502,19 +507,18 @@ def _expansion(node: Any, resolve: Resolver | None) -> str | None:
     if len(names) != 1:
         return None
     name = text(names[0])
-    operator = next((text(child) for child in inner if child.type == "operator" or text(child) in (":-", "-", ":=", "=")), None)
+    operator = next((text(child) for child in inner if child.type == "operator" or _is_default(child)), None)
     value = resolve(name) if resolve is not None else None
     if operator is None:
         return value
     if operator not in (":-", "-", ":=", "="):
         return None
-    index = inner.index(next(child for child in inner if text(child) == operator))
+    index = next(number for number, child in enumerate(inner) if _is_default(child))
     rest = inner[index + 1:]
-    default = "".join(filter(None, (sh_value(child) for child in rest))) if rest and all(sh_value(child) is not None for child in rest) \
-        else ("" if not rest else None)
     if value:
         return value
-    return default
+    values = [sh_value(child) for child in rest]  # each once: a default inside a default is read again by every one around it
+    return None if None in values else "".join(values)  # type: ignore[arg-type]
 
 
 def base_name(path: str) -> str:

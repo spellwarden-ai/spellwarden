@@ -1,9 +1,12 @@
 """2.0.0: what a scanned program can make the reader of its commands do: no text grows past the bound, no fault of one text ends the
 reading of another, and what was left unread is said."""
 import itertools
+import os
+import time
 
 import pytest
 
+from spellwarden_scan import RuleSet, scan_skill_package
 from spellwarden_scan.package import Package
 from spellwarden_scan.rules import command_texts, program_values, textmap, value_ledger
 
@@ -110,8 +113,8 @@ for _level in range(6):
     ("import os\ndef f(c):\n    os.system(c)\n" + "f('a')\n" * 70, "python", 3),
     ("import os\nx = getattr(os, 'sys' + 'tem' * 100000)\nx('id')\n", "python", 3),
     ("\n" + NEST, "python", 2),
-    (f"echo a\npython3 - <<'EOF'\n{NEST}\nEOF\n", "sh", 2),
-    ("echo a\npython3 - <<'EOF'\nimport os\nos.system('a' * 300000)\nEOF\n", "sh", 2),
+    (f"echo a\npython3 - <<'EOF'\n{NEST}\nEOF\n", "sh", 3),
+    ("echo a\npython3 - <<'EOF'\nimport os\nos.system('a' * 300000)\nEOF\n", "sh", 4),
     ("const cp = require('child_process');\ncp.exec('a'.repeat(3));\ncp.exec('" + "a" * 250_000 + "');\n", "js", 3),
     ("import os\n" + "os.system('a')\n" * 1 + "".join(f"os.system('a{n}')\n" for n in range(2100)), "python", 2002),
 ])
@@ -170,3 +173,11 @@ def test_a_mark_of_the_reader_in_a_scanned_text_is_no_mark():
 
 def test_an_unknown_number_in_a_quoted_word():
     assert command_texts.of_text("import subprocess\nsubprocess.run(['a', f'b c{int(n)}'])\n")[0].text == "a 'b c$n'"
+
+
+@pytest.mark.parametrize("depth", [40, 300, 4000])
+def test_a_default_inside_a_default_is_read_once(depth):
+    text = "A=" + "${B:-" * depth + "x" + "}" * depth + "\nrm -rf $A/\n"
+    start = time.process_time()
+    scan_skill_package({"SKILL.md": b"---\nname: a\ndescription: b\n---\n", "a.sh": text.encode()}, RuleSet.baseline())
+    assert time.process_time() - start < 3 * float(os.environ.get("SPELLWARDEN_SPEED_FACTOR", "1"))
