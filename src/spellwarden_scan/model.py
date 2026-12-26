@@ -693,12 +693,13 @@ class ConfigScanResult(_Model):
 @dataclass(frozen=True, slots=True)
 class PinnedArchive(_Model):
     """2.0.0: the hashes a lock file holds for the archives of one package and version, each `<algorithm>-<lower case hex>`.
-    `public` is false when the file names a registry other than the public one: its package is not asked for there, because the
-    question alone would tell the public registry the name of a private package. `runs_on_install` when an npm lock says so."""
+    `public` is false when the file names a registry other than the public one, None when it names none: a package of
+    another registry is not asked for at the public one, because the question alone would tell it the name of a private
+    package. `runs_on_install` when an npm lock says so."""
     name: str
     version: str
     hashes: tuple[str, ...]
-    public: bool = True
+    public: bool | None = None
     runs_on_install: bool = False
 
 

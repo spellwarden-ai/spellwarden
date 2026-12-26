@@ -53,6 +53,12 @@ def lock(archives, **more):
     return json.dumps({"name": "x", "lockfileVersion": 3, "packages": {"": {"name": "x"}, **rows}}, indent=1)
 
 
+@pytest.fixture(autouse=True)
+def no_settings_of_this_machine(monkeypatch):
+    monkeypatch.setattr(packages.Path, "home", lambda: packages.Path("/nonexistent"))
+    monkeypatch.setattr(packages, "_SYSTEM", ())
+
+
 @pytest.fixture
 def run(tmp_path, make_repo, run_cli):
     """Scans a repository that holds `files`; without `files`, the one of the call before."""
@@ -77,7 +83,7 @@ def test_a_package_with_a_harmful_install_script_is_found(run, monkeypatch):
     assert code == 1
     [finding] = of(document, "SW-DEP-004")
     assert finding["severity"] == "high" and finding["location"]["path"] == LOCK
-    assert finding["location"]["member"] == "npm:evil@1.0.0/package/install.js"
+    assert finding["location"]["member"] == "npm:evil@1.0.0/install.js"
     assert document["inspected_packages"] == {"packages": 2, "inspected": 2, "not_inspected": 0, "complete": True}
     assert host.calls[0] == address("evil") or len(host.calls) == 2  # those with an install script are asked for first
     assert "package_not_inspected" not in codes(document)
@@ -104,6 +110,47 @@ def test_a_private_registry_is_not_asked_and_its_names_do_not_leave(run, monkeyp
     assert (code, host.calls) == (0, [])
     [notice] = [one for one in document["notices"] if one["code"] == "package_not_inspected"]
     assert "from another registry" in notice["message"] and "ours 1.0.0" in notice["message"]
+
+
+@pytest.mark.parametrize("name, text, asked", [
+    (".npmrc", "registry=https://npm.corp.example/\n", False), ("sub/.npmrc", "@acme:registry = https://npm.corp.example\n", False),
+    (".npmrc", "registry=${REGISTRY}\n", False), (".yarnrc.yml", "npmRegistryServer: 'https://npm.corp.example'\n", False),
+    ("pnpm-workspace.yaml", "registries:\n  default: https://npm.corp.example/\n", False),
+    (".npmrc", "registry=https://registry.npmjs.org.corp.example/\n", False),
+    (".npmrc", "# registry=https://npm.corp.example/\nregistry=https://registry.npmjs.org/\nsave-exact=true\n", True),
+    ("pip.conf", "[global]\nextra-index-url =\n    https://pypi.corp.example/simple\n", True),  # another ecosystem's
+])
+def test_a_package_whose_registry_nobody_names_is_not_asked_for_when_another_one_is_set(run, monkeypatch, name, text, asked):
+    host = Host(monkeypatch, {address("p"): ORDINARY})
+    files = {LOCK: lock({"p": ORDINARY}, p={"resolved": None}), name: text}
+    code, document = run(files, "--inspect-packages")
+    assert code == 0 and host.calls == ([address("p")] if asked else [])
+    if not asked:
+        assert any(f"and {name} names another one" in one["message"] for one in document["notices"])
+
+
+def test_a_registry_in_the_home_folder_or_in_a_variable_counts(tmp_path):
+    found = SimpleNamespace(fileset=None)
+    (tmp_path / ".npmrc").write_text("//registry.npmjs.org/:_authToken=x\n", encoding="utf-8")
+    assert packages.other_registries(found, {"NPM_CONFIG_REGISTRY": "https://registry.npmjs.org/", "HTTPS_PROXY": "http://p"}, tmp_path) == {}
+    (tmp_path / ".npmrc").write_text("registry=https://npm.corp.example\n", encoding="utf-8")
+    assert packages.other_registries(found, {}, tmp_path) == {"npm": "~/.npmrc"}
+    for name in ("PIP_INDEX_URL", "UV_DEFAULT_INDEX", "PIP_EXTRA_INDEX_URL"):
+        assert packages.other_registries(found, {name: "https://u:p@pypi.corp.example/simple"}, None) == {"PyPI": name}
+
+
+def test_the_archives_for_other_systems_are_said(run, monkeypatch):
+    archive = tgz({"p-1.0/setup.py": b"from setuptools import setup\nsetup()\n"})
+    digest = hashlib.sha256(archive).hexdigest()
+    file = "https://files.pythonhosted.org/packages/p-1.0.tar.gz"
+    rows = [{"packagetype": "sdist", "filename": "p-1.0.tar.gz", "url": file, "digests": {"sha256": digest}},
+            *({"packagetype": "bdist_wheel", "filename": f"p-{n}.whl", "url": file, "digests": {"sha256": digest}} for n in "ab")]
+    Host(monkeypatch, {"https://pypi.org/pypi/p/1.0/json": json.dumps({"urls": rows}).encode(), file: archive})
+    lockfile = f'version = 1\n[[package]]\nname = "p"\nversion = "1.0"\nsource = {{ registry = "https://pypi.org/simple" }}\n' \
+               f'sdist = {{ url = "{file}", hash = "sha256:{digest}" }}\n'
+    code, document = run({"uv.lock": lockfile}, "--inspect-packages")
+    assert code == 0 and document["inspected_packages"]["complete"] is False
+    assert any(packages.OTHER_ARCHIVES in one["message"] for one in document["notices"])
 
 
 def test_a_fork_asks_nothing(run, tmp_path, monkeypatch):

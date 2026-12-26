@@ -9,7 +9,7 @@ spellwarden scan . --inspect-packages
 With the option, the scanner fetches the npm and PyPI packages that your repository pins, compares each with the hash in your lock file, and reads what its code does when it is installed and when it starts. A package that does what malware does is SW-DEP-004, at the line that pins it, followed by the file inside the package:
 
 ```text
-high SW-DEP-004 package-lock.json:7 (then npm:evil@1.0.0/package/install.js, line 1)
+high SW-DEP-004 package-lock.json:7 (then npm:evil@1.0.0/install.js, line 1)
 ```
 
 Nothing is installed, run or written to disk: an archive is read in memory.
@@ -45,7 +45,9 @@ The malicious ones come from Datadog's public collection. Of the 400 of npm, 179
 - An entry of a lock file with a hash: `package-lock.json`, `yarn.lock` (version 1), `pnpm-lock.yaml`, `uv.lock`, `poetry.lock`, `Pipfile.lock`, and `requirements.txt` with `--hash`.
 - A package that an MCP server's launch line names with an exact version (`npx -y name@1.2.3`).
 
-A package without a hash or an exact version is not fetched, because nobody can say that you get the same one. A package that comes from another registry is not asked for at the public one, so its name stays with you.
+A package without a hash or an exact version is not fetched, because nobody can say that you get the same one. A package that comes from another registry is not asked for at the public one, so its name stays with you. Some lock files do not say where a package comes from (`pnpm-lock.yaml`, `requirements.txt`, a launch line). Those packages are asked for only when no settings file of npm, Yarn, pnpm, Bun, pip or uv in the repository or your home folder, and no variable such as `PIP_INDEX_URL`, names another registry.
+
+Of a Python package the source archive and one wheel are read. When it has wheels for several systems, the notice says that the others were not read.
 
 When the registry sends an archive with another hash than your lock file holds, it is not read, and the notice `package_hash_mismatch` says so.
 
@@ -53,7 +55,7 @@ When the registry sends an archive with another hash than your lock file holds, 
 
 Off by default, and there is no settings key for it. It is off on a pull or merge request from a fork or Dependabot (notice `packages_fork_disabled`). The scanner connects to `registry.npmjs.org`, `pypi.org` and `files.pythonhosted.org` and to nothing else, over `https`. They see your IP address and the names and versions you ask for, as they do when you install.
 
-At most 1,000 packages a scan, 300 seconds for all of them and 15 seconds for the code of one. Those whose installation runs code come first. A package that was not read to its end is in the notice `package_not_inspected`, with the reason, and the report's block `inspected_packages` counts them. That never fails the build by itself, and it is no sign that the package is harmless.
+At most 1,000 packages a scan, 64 MiB an archive, 300 seconds for all of them and 15 seconds for the code of one. Those whose installation runs code come first. A package that was not read to its end is in the notice `package_not_inspected`, with the reason, and the report's block `inspected_packages` counts them. That never fails the build by itself, and it is no sign that the package is harmless.
 
 ## A name one slip from another
 

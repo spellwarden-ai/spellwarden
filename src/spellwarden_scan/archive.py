@@ -666,15 +666,15 @@ def read_named(data: bytes, names: tuple[str, ...], limits: ArchiveLimits = DEFA
 
 
 # 2.0.0: an archive of a package registry. Past one of the bounds the archive is not read at all, and the caller says so
-PACKAGE_LIMITS = ArchiveLimits(max_compressed=30 * 2**20, max_uncompressed=200 * 2**20, max_files=20_000, max_file=10 * 2**20,
+PACKAGE_LIMITS = ArchiveLimits(max_compressed=64 * 2**20, max_uncompressed=300 * 2**20, max_files=20_000, max_file=10 * 2**20,
                                max_path=1000, max_entries=60_000, max_document=0)
 
 
 def read_package(data: bytes, wanted: Callable[[Iterable[str]], Collection[str]],
-                 limits: ArchiveLimits = PACKAGE_LIMITS) -> dict[str, bytes]:
+                 limits: ArchiveLimits = PACKAGE_LIMITS) -> tuple[tuple[str, bytes], ...]:
     """The files of an npm or PyPI archive (a gzip-compressed tar or a zip) that `wanted` picks from their names, held in memory.
-    A name that stands twice keeps both contents, the later ones as `<name>#2`, because installers differ on which one wins. A
-    file over `limits.max_file` is cut to its first bytes past the bound, so the caller sees that it is too large. Raises
+    `(name, content)` pairs as they stand in it: a name can stand twice, and installers differ on which one wins. A file
+    over `limits.max_file` is cut to its first bytes past the bound, so the caller sees that it is too large. Raises
     `ArchiveError` for an archive that is damaged, encrypted or past a bound, never for a name: nothing is written anywhere."""
     if data[:4] == b"PK\x03\x04":
         archive, infos = _open(data, limits)
@@ -686,7 +686,7 @@ def read_package(data: bytes, wanted: Callable[[Iterable[str]], Collection[str]]
             if info.filename in chosen:
                 content, total = _read_entry(archive, info, limits, total)
                 held.append((info.filename, content))
-        return _numbered(held)
+        return tuple(held)
     if len(data) > limits.max_compressed:
         raise ArchiveError("too_large", "compressed size over the limit")
     raw = _gunzip(data, limits.max_uncompressed)
@@ -710,17 +710,7 @@ def read_package(data: bytes, wanted: Callable[[Iterable[str]], Collection[str]]
         if isinstance(exc, ArchiveError):
             raise
         raise ArchiveError("bad_zip", "the tar archive is damaged") from exc
-    return _numbered(held)
-
-
-def _numbered(held: list[tuple[str, bytes]]) -> dict[str, bytes]:
-    files: dict[str, bytes] = {}
-    count: dict[str, int] = {}
-    for name, content in held:
-        name = name.removeprefix("./")
-        count[name] = count.get(name, 0) + 1
-        files[name if count[name] == 1 else f"{name}#{count[name]}"] = content
-    return files
+    return tuple(held)
 
 
 def _gunzip(data: bytes, limit: int) -> bytes:

@@ -103,13 +103,14 @@ class _Collector:
         if key not in self.found:
             self.found[key] = Dependency(self.ecosystem, name, version, self.path, line, self.origin)
 
-    def pin(self, name: str, version: str, hashes: tuple[str, ...], *, public: bool = True, runs: bool = False) -> None:
+    def pin(self, name: str, version: str, hashes: tuple[str, ...], *, public: bool | None = None, runs: bool = False) -> None:
         """What the file pins of the archives of a package it was given with `add`. Two entries of one package add up, and one
-        that names another registry decides."""
+        that names another registry decides. `public`: None when the file does not say which registry it is."""
         held = self.archives.get((name, version))
         if held is not None:
             hashes = tuple(dict.fromkeys((*held.hashes, *hashes)))
-            public, runs = public and held.public, runs or held.runs_on_install
+            public = False if False in (public, held.public) else None if None in (public, held.public) else True
+            runs = runs or held.runs_on_install
         self.archives[(name, version)] = PinnedArchive(name, version, hashes, public, runs)
 
     def skip(self, name: object = None) -> None:
@@ -182,7 +183,7 @@ def _integrity(value: object) -> tuple[str, ...]:
 def _pin_npm(found: _Collector, name: str, version: str, resolved: object, integrity: object, runs: bool = False) -> None:
     """The archive npm installs is the one the address names, when it names one."""
     name, version = _tarball(resolved) or (name, version)
-    public = not isinstance(resolved, str) or _NPM_HOSTS.match(resolved) is not None
+    public = _NPM_HOSTS.match(resolved) is not None if isinstance(resolved, str) else None
     found.pin(name, version, _integrity(integrity), public=public, runs=runs)
 
 
@@ -630,7 +631,7 @@ def _requirements(path: str, text: str) -> ManifestRead:
     includes: list[str] = []
     refused: list[str] = []
     pinned: list[tuple[str, tuple[str, ...]]] = []
-    public = True
+    public = None  # pip can have another index in its own settings
     for line, logical in _logical_lines(text):
         if not logical:
             continue
@@ -647,7 +648,7 @@ def _requirements(path: str, text: str) -> ManifestRead:
                 elif option == "--editable":
                     found.skip()
                 elif option in ("--index-url", "--pypi-url", "--extra-index-url", "--find-links"):
-                    public = public and _PYPI_HOSTS.match(value) is not None
+                    public = public if _PYPI_HOSTS.match(value) is not None else False
             continue
         spec = " ".join(words[:cut]).strip()
         if _PATH_OR_URL.match(spec):
@@ -864,6 +865,10 @@ def _pipfile_lock(path: str, document: Any) -> ManifestRead:
     if not isinstance(document, Obj):
         raise _Refusal("not_json")
     found = _Collector(path, "PyPI", "lockfile")
+    meta = document.get("_meta")
+    sources = meta.get("sources") if isinstance(meta, dict) and isinstance(meta.get("sources"), list) else []
+    public = {str(one.get("name")): _PYPI_HOSTS.match(str(one.get("url"))) is not None for one in sources
+              if isinstance(one, dict)}
     for section in ("default", "develop"):
         packages = document.get(section)
         if not isinstance(packages, Obj):
@@ -878,7 +883,8 @@ def _pipfile_lock(path: str, document: Any) -> ManifestRead:
             if pinned:
                 hashes = entry.get("hashes") if isinstance(entry.get("hashes"), list) else []
                 found.pin(name, pinned, tuple(held for one in hashes for held in _hex_hash(one)),
-                          public=entry.get("index") in (None, "pypi"))
+                          public=public.get(entry["index"], False) if isinstance(entry.get("index"), str)
+                          else all(public.values()) if public else None)
     return found.result()
 
 

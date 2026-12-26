@@ -17,8 +17,9 @@ import queue
 import re
 import threading
 import time
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 
 from spellwarden_scan import RuleSet, inside, misspelt
@@ -45,6 +46,8 @@ MISMATCHES = 10
 NO_HASH = "no hash of the archive in the file that names it"
 NO_VERSION = "no exact version named"
 ELSEWHERE = "from another registry than npm's or PyPI's own"
+UNKNOWN = "no registry named in the lock file, and {} names another one than the public one, which would learn the name"
+OTHER_ARCHIVES = "its archives for other systems"
 TIME = "the time for all packages was used up"
 FORK_MESSAGE = (
     "--inspect-packages is off on a pull or merge request from a fork or Dependabot, as --probe is: whoever opened it "
@@ -58,6 +61,45 @@ _REASONS = {
     "request_timeout": "the registry did not answer in time",
     "private_address": "the registry's name leads to a private address here",
 }
+
+
+# Where npm, yarn, pnpm, bun, pip and uv read which registry to ask, in a repository and in the home folder
+_SETTINGS = {
+    ".npmrc": "npm",
+    ".yarnrc": "npm",
+    ".yarnrc.yml": "npm",
+    "bunfig.toml": "npm",
+    ".bunfig.toml": "npm",
+    "pnpm-workspace.yaml": "npm",
+    "pip.conf": "PyPI",
+    "pip.ini": "PyPI",
+    "uv.toml": "PyPI",
+}
+_HOME = (
+    ".npmrc",
+    ".yarnrc",
+    ".yarnrc.yml",
+    ".bunfig.toml",
+    ".config/pnpm/rc",
+    ".pip/pip.conf",
+    ".config/pip/pip.conf",
+    ".config/uv/uv.toml",
+    "pip/pip.ini",
+    "Library/Application Support/pip/pip.conf",
+)
+_SYSTEM = ("/etc/pip.conf", "/etc/npmrc", "/usr/etc/npmrc", "/usr/local/etc/npmrc", "/etc/uv/uv.toml")
+_VARIABLE = re.compile(
+    r"(npm_config_(?:.*:)?registry|yarn_(?:npm_)?registry\w*|bun_config_registry)|(pip_(?:extra_)?index_url"
+    r"|pip_find_links|uv_(?:default_|extra_)?index(?:_url)?|uv_find_links|pipenv_pypi_mirror)",
+    re.IGNORECASE,
+)
+_WHERE = re.compile(
+    r"[\"']?[\w@:./-]*(?:registry\w*|index(?:[-_]url)?|find[-_]links|mirror)[\"']?\s*[=: ]\s*[^\s\[{#]", re.IGNORECASE
+)
+_PROXY = re.compile(r"[\"']?[\w-]*proxy", re.IGNORECASE)
+_ADDRESS = re.compile(r"https?://([^\s/\"'>]+)", re.IGNORECASE)
+_PUBLIC_HOSTS = frozenset(("registry.npmjs.org", "registry.yarnpkg.com", "pypi.org", "pypi.python.org", "files.pythonhosted.org"))
+_SETTINGS_MAX = 2**20
 
 
 class _Problem(Exception):
@@ -77,11 +119,61 @@ class _Package:
     version: str
     places: list[Dependency] = field(default_factory=list)
     hashes: tuple[str, ...] = ()
+    public: bool | None = None  # as `PinnedArchive.public`, over all the files that name it
     first: bool = False  # an installation runs code of it, or a server starts it
     problem: str | None = None
 
 
 # --- the registries -------------------------------------------------------------------------------------------------------
+
+
+def _names_another(text: str) -> bool:
+    """Whether the settings of a package manager name a registry that is not the public one. A registry in a form not read here,
+    such as a variable, counts: the answer decides whether the name of a package may leave the machine."""
+    for line in text.splitlines():
+        line = line.strip()
+        if line.startswith(("#", ";", "//")) or _PROXY.match(line) is not None:
+            continue
+        hosts = [host.rpartition("@")[2].partition(":")[0].lower() for host in _ADDRESS.findall(line)]
+        if any(host not in _PUBLIC_HOSTS for host in hosts) or (not hosts and _WHERE.match(line) is not None):
+            return True
+    return False
+
+
+def other_registries(found: Discovery, environ: Mapping[str, str], home: Path | None) -> dict[str, str]:
+    """The ecosystems for which a variable, the repository or this machine names another registry than the public one, and where
+    (never what: an address can hold a sign-in). What cannot be read could name one."""
+    others: dict[str, str] = {}
+    for name, value in environ.items():
+        match = _VARIABLE.fullmatch(name)
+        if match is not None and value.strip() and _names_another(f"registry = {value}"):
+            others.setdefault("npm" if match.group(1) else "PyPI", name)
+    fileset = found.fileset
+
+    def look(ecosystem: str, shown: str, read: Callable[[], str]) -> None:
+        try:
+            if ecosystem not in others and _names_another(read()):
+                others[ecosystem] = shown
+        except Exception:  # noqa: BLE001
+            others[ecosystem] = shown
+
+    for path in sorted((*fileset.paths(), *fileset.too_large)) if fileset is not None else ():
+        ecosystem = _SETTINGS.get(path.rpartition("/")[2])
+        if ecosystem is not None:
+            look(ecosystem, path, lambda at=path: fileset.read(at).decode("utf-8", "replace"))
+    places = [(home / name, f"~/{name}") for name in _HOME] if home is not None else []
+    for path, shown in (*places, *((Path(name), name) for name in _SYSTEM)):
+        ecosystem = "PyPI" if re.search(r"/(?:\.?pip|uv)/|/pip\.conf$", shown) else "npm"
+        look(ecosystem, shown, lambda at=path: _settings_text(at))
+    return others
+
+
+def _settings_text(path: Path) -> str:
+    if not path.is_file():
+        return ""
+    if path.stat().st_size > _SETTINGS_MAX:
+        raise OSError("larger than a settings file is")
+    return path.read_text("utf-8", "replace")
 
 
 def _get(fetcher: Any, address: str, most: int) -> bytes:
@@ -104,19 +196,19 @@ def _matches(data: bytes, hashes: Iterable[str]) -> bool:
     )
 
 
-def _npm(fetcher: Any, package: _Package) -> list[bytes]:
+def _npm(fetcher: Any, package: _Package) -> tuple[list[bytes], bool]:
     base = package.name.rsplit("/", 1)[-1]
     data = _get(
         fetcher, f"https://registry.npmjs.org/{package.name}/-/{base}-{package.version}.tgz", PACKAGE_LIMITS.max_compressed
     )
     if package.hashes and not _matches(data, package.hashes):
         raise _WrongHash
-    return [data]
+    return [data], False
 
 
-def _pypi(fetcher: Any, package: _Package) -> list[bytes]:
+def _pypi(fetcher: Any, package: _Package) -> tuple[list[bytes], bool]:
     """The source archive, whose `setup.py` an installation can run, and one wheel: the one for every platform when there is
-    one."""
+    one. And whether the package has more archives: another system installs one that is not read here."""
     listed = _get(fetcher, f"https://pypi.org/pypi/{normalise('PyPI', package.name)}/{package.version}/json", JSON_MAX)
     try:
         files = [one for one in json.loads(listed)["urls"] if isinstance(one["url"], str) and one["url"].startswith(_FILES_HOST)]
@@ -142,10 +234,10 @@ def _pypi(fetcher: Any, package: _Package) -> list[bytes]:
         if not _matches(data, [digest]):
             raise _WrongHash
         archives.append(data)
-    return archives
+    return archives, len(rows) > len(chosen)
 
 
-def _fetch(fetcher: Any, package: _Package) -> list[bytes] | Exception:
+def _fetch(fetcher: Any, package: _Package) -> tuple[list[bytes], bool] | Exception:
     try:
         return (_npm if package.ecosystem == "npm" else _pypi)(fetcher, package)
     except (_Problem, _WrongHash) as exc:
@@ -157,9 +249,9 @@ def _fetch(fetcher: Any, package: _Package) -> list[bytes] | Exception:
 # --- the phase --------------------------------------------------------------------------------------------------------------
 
 
-def _judge(package: _Package, archives: Sequence[bytes], rules: RuleSet, deadline: Deadline) -> inside.Judged:
+def _judge(package: _Package, archives: Sequence[bytes], more: bool, rules: RuleSet, deadline: Deadline) -> inside.Judged:
     seen: list[inside.Seen] = []
-    not_read: list[str] = []
+    not_read: list[str] = [OTHER_ARCHIVES] if more else []
     for data in archives:
         try:
             files = read_package(data, inside.wanted)
@@ -174,11 +266,13 @@ def _judge(package: _Package, archives: Sequence[bytes], rules: RuleSet, deadlin
             not_read.append("the scanner failed on it (an internal fault: please report the package)")
             continue
         seen.extend(judged.seen)
-        not_read.extend("a file that the installation runs could not be read whole" for _one in judged.not_read[:1])
-    return inside.Judged(inside.worst_first(seen), tuple(not_read))
+        not_read.extend(judged.not_read)
+    return inside.Judged(inside.worst_first(seen), tuple(dict.fromkeys(not_read)))
 
 
-def _packages(listed: Sequence[Dependency], archives: dict[tuple[str, str, str], PinnedArchive]) -> list[_Package]:
+def _packages(
+    listed: Sequence[Dependency], archives: Mapping[tuple[str, str, str], PinnedArchive], others: Mapping[str, str]
+) -> list[_Package]:
     """Each package once, those first whose installation runs code or that a server starts."""
     found: dict[tuple[str, str, str], _Package] = {}
     for one in listed:
@@ -189,10 +283,11 @@ def _packages(listed: Sequence[Dependency], archives: dict[tuple[str, str, str],
         package.places.append(one)
         pinned = archives.get((one.path, one.name, version))
         launched = one.origin in ("launch", "code")
+        package.public = package.public or (pinned.public if pinned is not None else None)
         package.first = package.first or launched or (pinned is not None and pinned.runs_on_install)
         if not version:
             package.problem = NO_VERSION
-        elif pinned is not None and not pinned.public:
+        elif pinned is not None and pinned.public is False:
             package.problem = ELSEWHERE  # said by one file, it holds for the name in all of them
         elif pinned is not None and pinned.hashes:
             package.hashes = tuple(dict.fromkeys((*package.hashes, *pinned.hashes)))
@@ -201,6 +296,8 @@ def _packages(listed: Sequence[Dependency], archives: dict[tuple[str, str, str],
     for package in found.values():
         if package.problem == NO_HASH and (package.hashes or any(one.origin in ("launch", "code") for one in package.places)):
             package.problem = None
+        if package.problem is None and package.public is None and package.ecosystem in others:
+            package.problem = UNKNOWN.format(others[package.ecosystem])
         if package.problem is None and not (_VERSION.fullmatch(package.version) and _NPM_NAME.fullmatch(package.name)):
             package.problem = "the name or the version is not one that a registry takes"
     return sorted(found.values(), key=lambda one: not one.first)
@@ -208,7 +305,7 @@ def _packages(listed: Sequence[Dependency], archives: dict[tuple[str, str, str],
 
 def _all(
     packages: Sequence[_Package], make_fetcher: Callable[[], Any], end: float
-) -> Iterable[tuple[_Package, list[bytes] | Exception]]:
+) -> Iterable[tuple[_Package, tuple[list[bytes], bool] | Exception]]:
     """Each package with its archives as they come. At most `PARALLEL` wait to be judged, so that the memory held is bounded."""
     todo: queue.SimpleQueue = queue.SimpleQueue()
     done: queue.Queue = queue.Queue(maxsize=PARALLEL)
@@ -275,7 +372,12 @@ def inspect(
     errors.extend(error for error in own_errors if error not in errors)
     if gathered is None:
         return None
-    packages = _packages(gathered.dependencies, gathered.archives)
+    try:
+        home = Path.home()
+    except RuntimeError:
+        home = None
+    others = other_registries(found, options.env, home)
+    packages = _packages(gathered.dependencies, gathered.archives, others)
     problems: dict[str, list[_Package]] = {}
     for package in packages:
         if package.problem is not None:
@@ -300,7 +402,7 @@ def inspect(
         if left <= 0:
             problems.setdefault(TIME, []).append(package)
             continue
-        judged = _judge(package, answer, rules, Deadline.after(min(left, PACKAGE_SECONDS)))
+        judged = _judge(package, *answer, rules, Deadline.after(min(left, PACKAGE_SECONDS)))
         inspected.extend((place, judged) for place in package.places)
         whole += not judged.not_read
         for reason in judged.not_read:
