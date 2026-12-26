@@ -17,7 +17,6 @@ from collections.abc import Callable, Iterable, Iterator, Sequence
 from dataclasses import dataclass, field, replace
 from typing import Any
 
-from spellwarden_scan import known_programs
 from spellwarden_scan.deadline import TimeLimit
 from spellwarden_scan.package import Package
 from spellwarden_scan.rules import attack_text, drop_hosts, textmap, textread
@@ -218,7 +217,7 @@ class Reading:
                 continue
             found.append(path)
             if self.folder and not path.startswith(("/", "~", HOLE)) and "://" not in path:
-                found += [f"{folder.rstrip('/')}/{path.removeprefix('./')}" for folder in self.folder[:4]]
+                found += [f"{folder.rstrip('/')}/{path.removeprefix('./')}" for folder in self.folder]
         return found
 
     def read(self, value: Value, line: int) -> Value:
@@ -375,7 +374,7 @@ class Reading:
         from spellwarden_scan.rules import flow_code
 
         found = []
-        for text in program.texts[:8]:
+        for text in program.texts:
             root = self.tree(lang, text) if text.strip() and self.depth <= DEPTH - 30 else None
             if root is None or root.has_error:
                 return None
@@ -498,9 +497,9 @@ _CURL_DATA = frozenset({"d", "data", "data-raw", "data-binary", "data-urlencode"
 _CURL_THROUGH = frozenset({"x", "proxy", "proxy1.0", "preproxy", "socks4", "socks4a", "socks5", "socks5-hostname", "resolve", "connect-to"})
 _THROUGH = re.compile(r"^(?:\w+://)?(?:[^@/]*@)?(?:[^:\[\]]*:[0-9]*:(?=[^:]))?")  # `host:port:` of --resolve and --connect-to
 _WGET_VALUES = frozenset({"O", "o", "a", "P", "t", "T", "U", "w", "Q", "e", "i", "l", "A", "R", "D", "I", "X", "B"})
-_MEANT = _KEEPS | _SHELLS | _INLINE | frozenset(  # the programs `Shell._program` knows, but for those a script names its own functions after
-    "7z 7za aws awk bsdtar cp curl cut dd dig ditto drill egrep env eval fd fgrep find gawk gcloud gh gpg grep gsutil host install jq ls mail mailx mapfile msmtp mutt mv nc ncat netcat nslookup openssl perl "
-    "ping printenv rar rclone readarray rg rsync s3cmd scp security sed sendmail sftp socat source ssh tar telnet wget xargs yq zip .".split())
+_MEANT = _KEEPS | _SHELLS | _INLINE | frozenset(  # the programs `Shell._program` has a meaning for
+    ". 7z 7za ag aws awk bsdtar compgen cp curl cut dd dig ditto drill echo egrep env eval fd fgrep find gawk gcloud gh gpg grep gsutil host http https install jq ls mail mailx mapfile msmtp mutt mv nc ncat netcat nslookup openssl perl "
+    "ping print printenv printf rar rclone read readarray rg rsync s3cmd scp security sed sendmail set sftp socat source ssh tar telnet trap wget xargs yq zip".split())
 _ASSIGNING = frozenset({"export", "declare", "typeset", "local", "readonly"})
 _PROXIES = ("http_proxy", "https_proxy", "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "all_proxy")
 _PACKS = {"gzip": ".gz", "pigz": ".gz", "bzip2": ".bz2", "xz": ".xz", "zstd": ".zst", "lz4": ".lz4", "compress": ".Z"}
@@ -653,9 +652,10 @@ class Shell(Reading):
         if len(inner) == 1 and inner[0].type == "expansion" and re.fullmatch(r"\"\$\{\w+\[[@*]\]\}\"", text):  # `"${args[@]}"`
             held = self.word(inner[0])
         if isinstance(held.target, fv.Items) and re.search(r"\[[@*]\]", text):
-            return list(held.target.values)[:100]
+            return list(held.target.values)
         if node.type in ("simple_expansion", "expansion") and len(held.texts) == 1 and re.search(r"\S\s+\S", held.texts[0]):
-            words = held.texts[0].split()[:100]
+            words = held.texts[0].split()
+            self.state.nodes += len(words) // 4
             return [Value((word,), held.origins if HOLE in word or HOLE not in held.texts[0] else ()) for word in words]
         return [held]
 
@@ -970,7 +970,7 @@ class Shell(Reading):
                 if len(split) > 1:  # `C='curl -s'; $C URL`
                     head, more = split[0], split[1:]
                 elif textread.text(inner).strip('"') in ("$@", "${@}", "$*") and self.passed:
-                    head, more = split[0], self.passed[-1][1:100]
+                    head, more = split[0], self.passed[-1][1:]
             if self.state.files or self.state.scripts:
                 path = self.word(command.head)
                 if any("/" in text for text in path.texts):
@@ -979,14 +979,15 @@ class Shell(Reading):
             return Value(origins=(fv.Origin("environment", "all of it", line),))
         args: list[Value] = [*more]
         for arg in command.args:
-            if self.passed and textread.text(arg).strip('"') in ("$@", "${@}") and len(args) < 100:  # each argument of the function, a word each
-                args += self.passed[-1][:100]
+            if self.passed and textread.text(arg).strip('"') in ("$@", "${@}"):  # each argument of the function, a word each
+                args += self.passed[-1]
+                self.state.nodes += len(self.passed[-1]) // 4
             else:
                 args += self._split(arg, self.word(arg))
         if command.wrapper == "xargs" and command.name != "xargs":
             args, given = self._placed(node, args, given), NOTHING
-        names = list(dict.fromkeys(text.rsplit("/", 1)[-1] for text in head.texts[:8])) or [HOLE + END]
-        return fv.join([self.command(name, args, given, line) for name in names[:4]])
+        names = list(dict.fromkeys(text.rsplit("/", 1)[-1] for text in head.texts)) or [HOLE + END]
+        return fv.join([self.command(name, args, given, line) for name in names])
 
     def _placed(self, node: Any, args: list[Value], given: Value) -> list[Value]:
         """The arguments of the command `xargs` starts: what it reads stands where the `{}` of its `-I` is, or behind the others."""
@@ -1008,7 +1009,7 @@ class Shell(Reading):
         """What a program does with its arguments and its standard input, and what it prints."""
         words = [_words(arg) for arg in args]
         plain = [arg for arg, word in zip(args, words, strict=True) if not word.startswith("-")]
-        if self.state.facts is not None and (name not in self.functions or name in known_programs.NAMES):
+        if self.state.facts is not None and (name not in self.functions or self.state.facts.known(name)):
             self.state.facts.program(name, words, line, self.shown(line))
         if name in self.functions and name not in self.running and len(self.running) < 12 and not self.spent(self.functions[name], name, self.read_through):
             printed = self._called(name, args, given, line)
@@ -1134,7 +1135,7 @@ class Shell(Reading):
         self.passed.append(args)
         held, self.scope = self.scope, Scope(self.scope, sub=True)
         base = self.lines, self.first_line
-        for index, arg in enumerate(args[:9], 1):
+        for index, arg in enumerate(args, 1):
             self.scope.values[str(index)] = arg
         self.scope.values["@"] = self.scope.values["*"] = fv.join(args)
         try:
@@ -1708,5 +1709,5 @@ def _follow(state: State, sources: Sequence[textmap.Source]) -> None:
         if kind == "bash":
             reading.ended()
         reading.uncalled()
-        if state.facts is not None and kind == "bash":
+        if state.facts is not None and kind == "bash" and not state.document:
             state.facts.functions.update(reading.functions)  # a function of one file is called from another

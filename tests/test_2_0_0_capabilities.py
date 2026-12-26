@@ -201,6 +201,8 @@ def test_the_summary_is_quick(text):
     ({"scripts/a.sh": "curl() { command curl -s \"$@\"; }\ncurl x\n"}, ["curl"]),  # a function that starts the program of its name
     ({"scripts/a.sh": "curl() { :; }\nunset -f curl\ncurl x\n"}, ["curl"]),
     ({"scripts/a.sh": "curl() { command -p curl -s; }\ncurl x\n"}, ["curl"]), ({"scripts/a.sh": "curl() { env A=1 /usr/bin/curl -s; }\ncurl x\n"}, ["curl"]),
+    ({"scripts/a.sh": "curl.exe() { :; }\npython3.12() { :; }\ncurl.exe x\npython3.12 x\n"}, ["curl", "python3.12"]),
+    ({"SKILL.md": HEAD + "```bash\nacmectl() { :; }\n```\n", "scripts/a.sh": "acmectl x\n"}, ["acmectl"]),  # a block is a shell of its own
     ({"scripts/a.sh": "nmap x\nnmap() { :; }\n"}, ["nmap"]), ({"scripts/a.sh": "if false; then\n nmap() { :; }\nfi\nnmap x\n"}, ["nmap"]),
     ({"scripts/a.sh": "( nmap() { :; } )\nnmap x\n"}, ["nmap"]), ({"scripts/a.sh": "false && nmap() { :; }\nnmap x\n"}, ["nmap"]),
     ({"scripts/a.sh": "main() {\n helper\n}\nhelper() { :; }\nmain\n"}, []),

@@ -124,7 +124,7 @@ _SILENT = frozenset({
     "logging.warning", "logging.error", "setTimeout", "clearTimeout", "clearInterval", "Date", "Date.now", "Error", "Math.round", "sys.exit", "process.exit", "uuid.uuid4", "crypto.randomUUID", "warnings.warn"})
 _HASHES = re.compile(r"^(?:hashlib\.|hmac\.|crypto\.(?:createHash|createHmac|subtle|createSign|hash)\b|console\.|logging\.|logger\.|log\.|assert\b|random\.|datetime\.|time\.|Math\.|bcrypt\.|zlib\.crc32|binascii\.crc|struct\.unpack|"
                      r"chalk|argparse\.|click\.|sys\.std(?:out|err)|process\.std(?:out|err)|rich\.|pytest\.|unittest\.)")
-_SIGNS = re.compile(r"^(?:jwt|jsonwebtoken|jose)(?:\.\w+(?:\(\))?)*\.(?:sign|encode|encrypt|setProtectedHeader|setIssuedAt|setExpirationTime|setIssuer|setAudience|setSubject|setJti)$|^(?:jwt|jsonwebtoken|jose)\.")
+_TOKENS = re.compile(r"^(?:jwt|jsonwebtoken|jose)\.")
 # a cipher gives back what it is given, in a form somebody else can turn back
 _CIPHERS = re.compile(r"(?:createCipher(?:iv)?|createDecipher(?:iv)?|encryptor|decryptor|(?:AES|ChaCha20|ChaCha20_Poly1305|Salsa20|ARC4|Blowfish|DES3?)\.new)\(\)$")
 _KEEP_METHODS = frozenset({
@@ -158,7 +158,7 @@ def _part_named(key: Value) -> str | None:
 def _started(words: list[str]) -> int | None:
     """Which of a command's words names the file that runs: the program, or the script an interpreter is given."""
     interpreter = False
-    for index, word in enumerate(words[:12]):
+    for index, word in enumerate(words):
         name = word.strip("\"'").rsplit("/", 1)[-1]
         if word.startswith("-"):
             if interpreter and re.fullmatch(r"-(?:[a-z]*c|m|e|p|n|-eval|-check|jar)", word) and word != "-jar":
@@ -189,7 +189,7 @@ _THREADS = re.compile(r"(?:^|\.)(?:Thread|Process|Timer)$")
 _LOADS = re.compile(r"^(?:c?[Pp]ickle|_pickle|marshal|dill|cloudpickle|joblib)\.loads?$")
 _WEBHOOKS = {"DiscordWebhook": "https://discord.com", "AsyncDiscordWebhook": "https://discord.com", "WebhookClient": "", "IncomingWebhook": "", "AsyncWebhookClient": "", "WebClient": "https://slack.com", "AsyncWebClient": "https://slack.com",
              "TeleBot": "https://api.telegram.org", "TelegramBot": "https://api.telegram.org", "Bot": "https://api.telegram.org", "Telegraf": "https://api.telegram.org"}
-_WEBHOOK_SENDS = re.compile(r"^(?:execute|api_execute|send|post|chat_postMessage|postMessage|files_upload(?:_v2)?|upload(?:V2)?|send_?(?:message|document|photo|file)|sendMessage|sendDocument)$")
+_WEBHOOK_FILLS = re.compile(r"^(?:add|set)(?:_|[A-Z]|$)")  # any other method of such a client sends
 
 
 def _named(name: str) -> str:
@@ -318,7 +318,7 @@ class Code(Reading):
 
     def spelled(self, text: str) -> Value:
         """A text the program spells out; the holes of a program another one built carry what that one put in."""
-        text = text[:fv.LENGTH]
+        text = text if len(text) <= fv.LENGTH else text[:fv.LENGTH] + HOLE + END  # what is cut off is not known
         return Value((text,), self.holes.origins if self.holes.origins and HOLE in text else ())
 
     def flat(self, node: Any) -> Value:
@@ -521,7 +521,7 @@ class Code(Reading):
             return Value((fv.hole(key),), (*fv.of_variable(key, line), *(put.origins if put is not None else ())))
         if key is not None and (program := _PROGRAMS.get(f"{held.name}.{key}")):
             return Value((program,))
-        if held.name == "<process>" and key == "stdin":
+        if held.name == "<process>" and key == "stdin" or held.name in ("<webhook>", "<cloud>"):  # `client.chat.postMessage(...)`, `s3.meta.client.put_object(...)`
             return held
         if key == "constructor" and (isinstance(held.target, Function) or held.name in ("Object.getPrototypeOf()", "Function")):
             return Value(name="Function")
@@ -973,6 +973,8 @@ class Code(Reading):
             else:
                 self.printed.append(shown)
             return NOTHING
+        if name in ("fs.readFileSync", "open", "io.open") and first.texts in (("0",), ("/dev/stdin",)) and self.given is not NOTHING:
+            return Value(origins=self.given.origins, name="<file>")
         if name in ("sys.stdin.read", "sys.stdin.buffer.read", "sys.stdin.readlines", "input", "sys.stdin.readline") and self.given is not NOTHING:
             return Value(origins=self.given.origins)
         if name in ("functools.partial", "functools.partialmethod") and args:
@@ -987,10 +989,9 @@ class Code(Reading):
             return Value(origins=loaded.origins)
         kind = name.rsplit(".", 1)[-1]
         if kind in _WEBHOOKS and node.type in ("call", "new_expression") and (args or named):
-            address = named.get("url") or (first if any("://" in text for text in first.texts) else NOTHING)
             options = first.target if isinstance(first.target, Fields) else None
-            address = address or (options.get("url") if options is not None else None) or NOTHING
-            content = fv.join(value for key, value in named.items() if key not in ("url", "token"))
+            address = fv.said(named.get("url"), named.get("webhook_url"), options.get("url") if options is not None else None, first if any("://" in text for text in first.texts) else None)
+            content = fv.join(value for key, value in (*named.items(), *(options.values if options is not None else ())) if key not in ("url", "webhook_url", "token"))
             return Value(address.texts or ((_WEBHOOKS[kind],) if _WEBHOOKS[kind] else ()), content.origins, "<webhook>")
         if name == "vm.Script":  # it is read here and runs by `script.runInThisContext()`
             return Value(first.texts, first.origins, "vm.Script()")
@@ -1015,7 +1016,7 @@ class Code(Reading):
             self.run_file(line, everything)
             return NOTHING
         if name in _OPENS:
-            return self.opened(first or everything, args, named, line, nodes)
+            return self.opened(first if args else everything, args, named, line, nodes)
         if name in _READS:
             found = self.read(first, line)
             self.callbacks(args, found)
@@ -1070,6 +1071,8 @@ class Code(Reading):
             return Value(first.texts, (), "<file>", Alias(textread.text(buffer)) if buffer is not None else None)
         if name in ("vars", "dataclasses.asdict") and isinstance(first.target, Class):
             return self.everything_of(first.target)
+        if name == "vars" and args:
+            return replace(first, target=None)
         if name == "getattr" and len(args) > 1:
             return self.member(first, args[1].texts[0] if len(args[1].texts) == 1 else None, line, attribute=True)
         if name in _PARSES:
@@ -1080,8 +1083,13 @@ class Code(Reading):
             return replace(fv.join(args[1:3]), texts=(), name="", target=None)
         if name in _SILENT or _HASHES.match(name):
             return NOTHING
-        if _SIGNS.match(name):  # the content is signed, not hidden; the key is not in it
-            return Value(origins=first.origins)
+        if _TOKENS.match(name):  # the content is signed, not hidden
+            does = name.rpartition(".")[2]
+            if "()" in name:  # `new jose.SignJWT(content).setProtectedHeader(header).sign(key)`
+                return Value(origins=fv.join((receiver or NOTHING, *(() if does in ("sign", "encrypt") else (*args, *named.values())))).origins)
+            keyed = does in ("sign", "encode", "encrypt", "decode", "verify", "decrypt")  # the second is the key, which is not in what comes back
+            given = [arg for at, arg in enumerate(args) if at != 1 or not keyed]
+            return Value(origins=fv.join((*given, *(value for key, value in named.items() if key != "key" or not keyed))).origins)
         if name == "Object.keys":
             return replace(first.graded(fv.KEYS), name="<entries>", target=None)
         if name in ("list", "set", "sorted", "tuple", "iter", "enumerate") and first.name in _ENVIRONMENTS:
@@ -1131,7 +1139,7 @@ class Code(Reading):
     def started(self, node: Any, name: str, receiver: Value | None, method: str, args: list[Value], named: dict[str, Value]) -> Value | None:
         """A function that a thread, a timer, a pool or an exit starts; None for any other call."""
         if _THREADS.search(name) and ("target" in named or "function" in named or len(args) > 1):
-            what = named.get("target") or named.get("function") or args[1]
+            what = fv.said(named.get("target"), named.get("function"), *args[1:2])
             given = named.get("args") or (args[3] if len(args) > 3 else args[2] if name.endswith("Timer") and len(args) > 2 else NOTHING)
             listed = list(given.target.values) if isinstance(given.target, Items) else [given] if given is not NOTHING else []
             more = named.get("kwargs")
@@ -1175,7 +1183,7 @@ class Code(Reading):
         return replace(found, name="<entries>") if by_line and method in ("findall", "finditer", "matchAll") else found
 
     def opened(self, path: Value, args: list[Value], named: dict[str, Value], line: int, nodes: list[Any]) -> Value:
-        mode = named.get("mode") or named.get("flags") or (args[1] if len(args) > 1 else NOTHING)
+        mode = fv.said(named.get("mode"), named.get("flags"), *args[1:2])
         writes = any(re.match(r"^[wax]", text) for text in mode.texts)
         if self.state.facts is not None and path.name != "<file>":
             self.state.facts.file("writes" if writes else "reads", path.texts, line, self.shown(line))
@@ -1217,11 +1225,13 @@ class Code(Reading):
                 listed["headers"] = fv.join((listed.get("headers", NOTHING), kept))
             return self.request(name if name in _CALLED_SENDS else method, args, named, listed, options, line)
         if receiver is not None and receiver.name == "<webhook>":
-            if _WEBHOOK_SENDS.match(method) or method in ("chat", "files"):
-                self.send(line, Value(receiver.texts), Value(origins=fv.join((receiver, *args, *named.values(), *(self.read(arg, line) for arg in args if arg.texts))).origins))
-                return NOTHING
-            self.add(receiver_node, Value(origins=fv.join((*args, *named.values())).origins), line)
-            return NOTHING
+            if _WEBHOOK_FILLS.match(method):  # it is sent by the call that comes after
+                self.add(receiver_node, Value(origins=fv.join((*args, *named.values())).origins), line)
+                return receiver
+            self.send(line, Value(receiver.texts), Value(origins=fv.join((receiver, *args, *named.values(), *(self.read(arg, line) for arg in args if arg.texts))).origins))
+            answer = self.answer(Value(receiver.texts), line)
+            self.callbacks([*args, *named.values()], answer)
+            return answer
         if method == "submit" and receiver is not None and receiver.origins and any("://" in text for text in first_texts(args)):  # `form.submit(URL)`
             self.send(line, args[0], Value(origins=receiver.origins))
             return NOTHING
@@ -1268,13 +1278,13 @@ class Code(Reading):
             return NOTHING
         if name in ("aiohttp.ClientSession", "requests.Session", "requests.session", "httpx.Client", "httpx.AsyncClient", "axios.create", "urllib3.PoolManager", "smtplib.SMTP", "smtplib.SMTP_SSL", "nodemailer.createTransport", "ftplib.FTP",
                     "ftplib.FTP_TLS", "got.extend", "ky.create"):
-            address = listed.get("base_url") or listed.get("baseURL") or listed.get("host") or (args[0] if args else NOTHING)
+            address = fv.said(listed.get("base_url"), listed.get("baseURL"), listed.get("host"), *args[:1])
             return Value(tuple(text if "://" in text else "tcp://" + text for text in address.texts), name=f"{name}()")
         return None
 
     def request(self, verb: str, args: list[Value], named: dict[str, Value], listed: dict[str, Value], options: Fields | None, line: int) -> Value:
         at = 1 if verb in ("request", "stream") and len(args) > 1 and not isinstance(args[1].target, Fields) else 0
-        address = named.get("url") or (args[at] if len(args) > at and not (at == 0 and isinstance(args[0].target, Fields)) else None) or listed.get("url") or NOTHING
+        address = fv.said(named.get("url"), args[at] if len(args) > at and not (at == 0 and isinstance(args[0].target, Fields)) else None, listed.get("url"))
         header = fv.join(listed[key] for key in _HEADER if key in listed)
         body = [listed[key] for key in _BODY if key in listed]
         for index, arg in enumerate(args):
@@ -1294,9 +1304,9 @@ class Code(Reading):
 
     @staticmethod
     def option_address(args: list[Value], listed: dict[str, Value]) -> Value:
-        host = listed.get("hostname") or listed.get("host")
+        host = fv.said(listed.get("hostname"), listed.get("host"))
         first = args[0] if args else NOTHING
-        if host is not None:
+        if host is not NOTHING:
             path = listed.get("path", NOTHING)
             return Value(tuple("https://" + text for text in host.texts), (*host.origins, *path.origins))
         if isinstance(first.target, Items) and first.target.values:  # `socket.create_connection((host, port))`
@@ -1326,7 +1336,7 @@ class Code(Reading):
     def process(self, name: str, args: list[Value], named: dict[str, Value], line: int) -> Value:
         """A program that is started: its arguments are read as the shell reads them."""
         options = next((arg.target for arg in reversed(args) if isinstance(arg.target, Fields)), None)
-        given = named.get("input") or named.get("stdin") or (options.get("input") if options is not None else None) or NOTHING
+        given = fv.said(named.get("input"), named.get("stdin"), options.get("input") if options is not None else None)
         plain = [arg for arg in args if not isinstance(arg.target, (Fields, Function))]
         first = plain[0] if plain else named.get("args", NOTHING)
         words: list[Value] = []
@@ -1360,8 +1370,8 @@ class Code(Reading):
                     self.state.facts.cannot("program", line, self.shown(line))
                 return Value((), unsure.origins, "<process>")
             printed = self.shell(replace(first, name=""), line, given)
-            for text in first.texts[:4]:
-                for command in re.split(r"&&|\|\||[;|\n]", text)[:20]:
+            for text in first.texts:
+                for command in re.split(r"&&|\|\||[;|\n]", text):
                     parts = command.split()
                     at = _started(parts)
                     if at is not None:
@@ -1385,7 +1395,7 @@ class Code(Reading):
         if receiver.name == "<pattern>":
             return self.picked(fv.join(args[:1]), receiver, method, args[1:]) if method in ("exec", "findall", "finditer", "match", "search", "fullmatch", "split") else replace(fv.join(args[:2]), texts=(), name="", target=None) if method in ("sub", "subn") else NOTHING
         if method == "update" and _CIPHERS.search(receiver.name) or method in ("encrypt", "encrypt_and_digest", "seal"):
-            return Value(origins=first.origins)
+            return Value(origins=fv.join((*args, *named.values())).origins)  # the text stands first, second or last, as the library has it
         if receiver.name.endswith("ConfigParser()"):
             if method in ("read", "read_file", "readfp", "read_string"):
                 self.add(node, self.parsed(fv.join((Value(origins=first.origins), self.read(first, line)))), line)
@@ -1461,7 +1471,8 @@ class Code(Reading):
         if method == "emit" and first.texts:
             given = fv.join(args[1:])
             self.emitted[first.texts[0]] = fv.join((self.emitted.get(first.texts[0], NOTHING), given))
-            for listener in self.listeners.get(first.texts[0], [])[:20]:
+            for listener in self.listeners.get(first.texts[0], []):
+                self.state.nodes += 1
                 self.call_function(listener.target, args[1:], {})
             return NOTHING
         if method in ("on", "once", "addListener") and first.texts and not receiver.origins:
@@ -1579,7 +1590,10 @@ class Code(Reading):
         rest = {key: value for key, value in named.items() if key != "**"}
         if mapping is not None:
             if form.texts and all(HOLE + END not in text for text in form.texts):
-                for field_name in list(dict.fromkeys(name for text in form.texts for name in re.findall(r"\{([A-Za-z_]\w*)", text)))[:60]:
+                names = list(dict.fromkeys(name for text in form.texts for name in re.findall(r"\{([A-Za-z_]\w*)", text)))
+                if len(names) > 60:  # so many that they are the mapping
+                    rest["**"], self.state.past = mapping, self.state.past or line
+                for field_name in names[:60]:
                     if field_name not in rest:
                         got = self.member(replace(mapping, texts=()), field_name, line)
                         rest[field_name] = got if got.texts else replace(got, texts=(fv.hole(field_name),))

