@@ -136,7 +136,7 @@ def test_the_commands_other_rules_read_have_a_bound_that_is_said():
 
 def test_what_is_written_on_the_line_keeps_the_judgement_of_the_line():
     line = '/bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"'
-    assert found("SW-SKL-007", {"SKILL.md": f"{HEAD}\n```bash\n{line}\n```\n"}) == [("medium", 11)]
+    assert found("SW-SKL-007", {"SKILL.md": f"{HEAD}\n```bash\n{line}\n```\n"}) == [("low", 11)]  # the installation script of a tool's maker
 
 
 def test_the_blocks_of_a_document_are_read_apart():

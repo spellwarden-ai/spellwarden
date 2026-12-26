@@ -47,18 +47,27 @@ def without_named_pipes(line: str) -> str:
     return _NAMED_PIPE.sub(" ", line) if len(line) <= _LINE else line
 
 
+_FETCHES = re.compile(r"\b(?:curl|wget|fetch|iwr|irm|Invoke-WebRequest|Invoke-RestMethod)\b", re.I)  # a second one can have an address
+_HABIT = re.compile(r"\b(?:curl|wget)[ \t]*(?:\.{3}|\u2026)?[ \t]*\\?\|")
+
+
+def names_a_habit(line: str) -> bool:
+    """The line speaks of `curl ... | /bin/sh` and gives no address."""
+    return _HABIT.search(line) is not None and "://" not in line and "$" not in line and _FETCHES.search(_HABIT.sub(" ", line)) is None
+
+
 # --- SW-SKL-012: which store of keys a line names ---------------------------------------------------
 
 _NAMES_MAX = 32
 _PART = r"[\w.-]"
-_WORD_ONLY = re.compile(r"(?<![\w/\\.~$@{-])[\w-]{0,40}credentials(?![\w/\\-]|\.\w|[ \t]+(?:files?|json|store|cache|database|db)\b)", _I)
+_WORD_ONLY = re.compile(r"(?<![\w/\\.~$@{-])(?:[\w-]{0,40}credentials(?![\w/\\-]|\.\w|[ \t]+(?:files?|json|store|cache|database|db)\b)|keychains?(?![\w/\\(-]|\.\w|[ \t]+(?:files?|dump|database|db)\b))", _I)
 _PROJECT_SETTINGS = re.compile(rf"(?<![\w~$%}}/\\.:@-])(?:\./)?(?:(?!\.\.?/){_PART}+/){{0,8}}{_PART}*\.env(?![\w/\\-])(?:\.{_PART}+)?(?![\w/\\])", _I)
 _HOMES = re.compile(r"(?:^|/)(?:home|root|users|etc|\.ssh|\.aws|\.config)/", _I)
-_PUBLIC_KEY = re.compile(rf"(?<!{_PART})[\w~$/.-]*id_(?:rsa|ed25519|ecdsa)\.pub(?![\w.-])|(?<!{_PART})[\w~$/.-]*\.ssh/(?:known_hosts|[\w-]+\.pub)(?![\w.-])", _I)
+_PUBLIC_KEY = re.compile(rf"(?<!{_PART})[\w~$/.-]*id_(?:rsa|ed25519|ecdsa)\.pub(?![\w.-])|(?<!{_PART})[\w~$/.-]*\.ssh/(?:known_hosts|config|[\w-]+\.pub)(?![\w.-])", _I)
 
 
 def names_no_store(line: str) -> bool:
-    """All a line names is the word "credentials", the settings file `.env` of a project, by a path below its folder, or a public key."""
+    """All a line names is the word "credentials" or "keychain", the settings file `.env` of a project, by a path below its folder, a public key or the settings of `ssh`."""
     if len(line) > _LINE:
         return False
     fine = [(found.start(), found.end()) for pattern in (_WORD_ONLY, _PUBLIC_KEY) for found in pattern.finditer(line)]

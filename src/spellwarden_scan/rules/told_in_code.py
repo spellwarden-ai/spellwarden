@@ -125,12 +125,14 @@ def turns(lines: Sequence[str]) -> Iterator[turned_text.Turn]:
     """The orders in the comments and texts of a file that is no document."""
     compared: frozenset[str] | None = None
     for text, starts, numbers in _paragraphs(lines):
-        if _MAYBE.search(text) is None:
+        if _MAYBE.search(text) is None and orders._SECRECY.search(text) is None:
             continue
         shown = visible(text)
         comment = _COMMENT.match(lines[numbers[0] - 1]) is not None
         found = list(turned_text.orders_in(shown))
         found += [(turned_text.HIDDEN_RUN, place, place, None) for place in orders.hidden_runs(shown)]
+        if orders.quoted_run(shown):
+            yield turned_text.Turn(turned_text.HIDDEN_RUN, turned_text.TOLD, numbers[0])
         if found and compared is None:
             compared = _compared(lines)
         for kind, start, end, act in found:

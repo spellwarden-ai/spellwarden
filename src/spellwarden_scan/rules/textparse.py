@@ -75,7 +75,38 @@ def clean(text: str) -> str:
 
 
 # 2.0.0: `\\rm x` at the start of a row is `rm` without its alias; the Bash grammar takes the stroke for a continuation of the row above
-_STROKE = re.compile(r"(?m)^([ \t]*)\\([A-Za-z_][\w.-]*(?:[ \t;|&]|$))")
+_STROKE = re.compile(rb"(?m)^[ \t]*(\\)(?=[A-Za-z_][\w.-]*(?:[ \t;|&]|$))")
+# what holds text or a list of words, where such a row begins no command, and what holds commands again inside it
+_HOLDS_TEXT = frozenset(("string", "raw_string", "ansi_c_string", "translated_string", "heredoc_body", "heredoc_content", "heredoc_redirect", "array", "comment"))
+_HOLDS_COMMANDS = frozenset(("command_substitution", "process_substitution"))
+
+
+def _without_strokes(data: bytes, root: Any, meter: Meter | None, path: str) -> bytes:
+    """`data` with a space for the stroke of each row that begins a command so, as the first tree of the text shows it; `data` itself when there is none."""
+    strokes = [match.start(1) for match in _STROKE.finditer(data)]
+    if not strokes:
+        return data
+    changed = bytearray(data)
+    around: list[tuple[int, str]] = []  # the ends and kinds of what is open, the innermost last
+    comments: set[int] = set()  # where a comment ends
+    nodes = ((node.start_byte, node.end_byte, node.type) for node in walk(root, meter, path) if node.type in _HOLDS_TEXT or node.type in _HOLDS_COMMANDS)
+    held = next(nodes, None)
+    for at in strokes:
+        while held is not None and held[0] <= at:
+            while around and around[-1][0] <= held[0]:
+                around.pop()
+            around.append((held[1], held[2]))
+            if held[2] == "comment":
+                comments.add(held[1])
+            held = next(nodes, None)
+        while around and around[-1][0] <= at:
+            around.pop()
+        row = data.rfind(b"\n", 0, at)
+        above = row - len(data[max(0, row - _CHUNK):max(0, row)]) + len(data[max(0, row - _CHUNK):max(0, row)].rstrip(b"\\"))
+        goes_on = row > 0 and (row - above) % 2 == 1 and row not in comments
+        if not goes_on and not (around and around[-1][1] in _HOLDS_TEXT):
+            changed[at] = 0x20
+    return bytes(changed)
 
 
 def parse(grammar: str, text: str, path: str, meter: Meter | None, *, seconds: float | None = None):
@@ -85,27 +116,25 @@ def parse(grammar: str, text: str, path: str, meter: Meter | None, *, seconds: f
     `time_limit` (never a pass) instead of running for hours."""
     import tree_sitter
 
-    text = clean(text)
-    if grammar == "bash" and "\\" in text:
-        text = _STROKE.sub(r"\1 \2", text)
-    data = text.encode("utf-8", "surrogatepass")
+    data = clean(text).encode("utf-8", "surrogatepass")
     parser = tree_sitter.Parser(language(grammar, path))
     previous = None
     if meter is not None:
         previous, meter.stage = meter.stage, "syntax_trees"
         meter.tick(len(data), path)
-
-    def read(offset: int, _point: object) -> bytes:
-        return data[offset:offset + _CHUNK]
-
     own = None if meter is not None else Deadline.after(PARSE_SECONDS if seconds is None else seconds)
     limit = meter.deadline if meter is not None else own
 
     def cancelled(*_state: object) -> bool:
         return limit.expired()
 
+    def tree_of(content: bytes) -> Any:
+        return parser.parse(lambda offset, _point: content[offset:offset + _CHUNK], progress_callback=cancelled).root_node
+
     try:
-        tree = parser.parse(read, progress_callback=cancelled)
+        root = tree_of(data)
+        if grammar == "bash" and b"\\" in data and (plain := _without_strokes(data, root, meter, path)) != data:
+            root = tree_of(plain)
     except ValueError:  # the parse was cancelled by the callback
         if limit.expired():
             raise TimeLimit(path, "syntax_trees") from None
@@ -113,7 +142,7 @@ def parse(grammar: str, text: str, path: str, meter: Meter | None, *, seconds: f
     finally:
         if meter is not None and previous is not None:
             meter.stage = previous
-    return tree.root_node
+    return root
 
 
 def walk(root: Any, meter: Meter | None = None, path: str | None = None) -> Iterator[Any]:

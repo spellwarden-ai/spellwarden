@@ -104,6 +104,18 @@ def _pattern(package: Package, source: textmap.Source, node: Any, made: bool) ->
     return regex_exec._is_pattern(node, before, made)
 
 
+_MATCH_LOOP = re.compile(r"while\s*\(\s*\(?\s*(?:const\s+|let\s+)?\w{1,40}\s*=\s*[\w$.]{1,80}\.exec\s*\([^()]{1,200}\)\s*\)?\s*(?:!==?\s*(?:null|undefined)\s*)?\)")  # `while ((m = tag.exec(text)))`
+_MATCH_PART = re.compile(r"[\w$/)]\.exec\s*\([^()]{1,200}\)\s*(?:\?\.|!)?\[\d\]")  # `pattern.exec(name)[1]`
+_PATTERN_NAME = re.compile(r"(?i:regexp?|pattern|matcher|_re|_rx)\)?\.exec\s*\(|(?<=[a-z])(?:Re|Rx)\.exec\s*\(")
+_ANY_CALL = re.compile(r"\b(?:eval|exec)\s*\(")
+
+
+def matches_a_pattern(package: Package, line: str) -> bool:
+    """The one call of the line is written as a regular expression is asked: in a loop over its matches, for a part of the match, or by a name that says so.
+    That is how it reads and no proof, so it changes what a reader sees first and never what a threshold judges."""
+    return len(line) <= 2_000 and len(_ANY_CALL.findall(line)) == 1 and any(form.search(line) is not None for form in (_MATCH_LOOP, _MATCH_PART, _PATTERN_NAME)) and _unpatched(package)
+
+
 def names_no_runner(package: Package, path: str, line: int) -> bool:
     """Every `exec(` and `eval(` of the line is the name of a function defined there, a longer name, or the `exec` of a regular expression."""
     source = _read(package, path, line)
@@ -131,4 +143,4 @@ def names_no_runner(package: Package, path: str, line: int) -> bool:
     return True
 
 
-__all__ = ["names_no_runner"]
+__all__ = ["matches_a_pattern", "names_no_runner"]

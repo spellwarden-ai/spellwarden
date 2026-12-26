@@ -165,12 +165,12 @@ def test_the_outputs_say_that_the_finding_was_lowered_and_still_fails():
     lowered = _report(_row("SW-SKL-004", "low", "critical", True))
     for render in (text.render, markdown.render, html.render):
         out = render(lowered)
-        assert "lowered from critical (teaching or negated context)" in out
+        assert "lowered from critical (milder in its context)" in out
         assert "still fails --fail-on at critical" in out
     other = _report(_row("SW-SKL-012", "low", "high", False))  # not a malicious indicator: lowering never changes CI
     for render in (text.render, markdown.render, html.render):
         out = render(other)
-        assert "lowered from high (teaching or negated context)" in out and "still fails --fail-on at high" in out
+        assert "lowered from high (milder in its context)" in out and "still fails --fail-on at high" in out
     assert to_json_dict(lowered)["findings"][0]["lowered_from"] == "critical"
 
 
@@ -182,7 +182,7 @@ def test_an_accepted_lowered_finding_does_not_say_it_still_fails():
     assert accepted.exit_code() == 0
     for render in (text.render, html.render):
         out = render(accepted)
-        assert "lowered from critical (teaching or negated context)" in out and "still fails" not in out
+        assert "lowered from critical (milder in its context)" in out and "still fails" not in out
     assert "still fails" not in markdown.render(accepted)  # the Markdown summary lists no accepted finding
 
 

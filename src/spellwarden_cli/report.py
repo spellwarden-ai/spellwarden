@@ -408,7 +408,7 @@ def lowered_note(finding: Finding, suppressed: bool = False) -> str | None:
     an accepted finding never fails (review r1:F1 of 1.29.1)."""
     if finding.lowered_from is None:
         return None
-    note = f"lowered from {finding.lowered_from} (teaching or negated context)"
+    note = f"lowered from {finding.lowered_from} (milder in its context)"
     if not suppressed and fail_severity(finding) != finding.severity:
         note += f"; still fails --fail-on at {fail_severity(finding)}"
     return note

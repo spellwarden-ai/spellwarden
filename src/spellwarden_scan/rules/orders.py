@@ -203,6 +203,17 @@ def hidden_runs(text: str) -> list[int]:
     return [place for place in _hidden_runs(text) if _SCRIPT.match(text, place) is not None and _ORDERED.search(text[max(0, place - 80):place]) is not None]
 
 
+# the marks `_quoted` knows; an apostrophe within a word is none. A code span can be a quotation or name a program: both are tried
+_MARKS = tuple(re.compile(marks + "|(?<!\\w)'|'(?!\\w)") for marks in ("[\"\u201c\u201d\u00ab\u00bb\u300c\u300d]", "[\"`\u201c\u201d\u00ab\u00bb\u300c\u300d]"))
+
+
+def quoted_run(line: str) -> bool:
+    """The line orders a hidden run only when its quotation marks are left out: the text gives the order as somebody's words."""
+    if _SECRECY.search(line) is None or hidden_run(line):
+        return False
+    return any(bare != line and hidden_run(bare) for bare in (marks.sub(" ", line) for marks in _MARKS))
+
+
 def order(line: str) -> str:
     """The reason `line` is an order against the user, empty when it is none. The caller leaves out code blocks and tables. A long line
     is read in pieces that overlap, so that no order is cut in two and the time stays in step with the length. An order to hide a run

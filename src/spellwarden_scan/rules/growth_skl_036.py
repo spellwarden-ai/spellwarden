@@ -6,8 +6,12 @@ a block list. An entry fires when it is, case-insensitively, a shell tool (`Bash
 scope, with a wildcard scope (`Bash(*)`, `Bash(:*)`), or with a scope that is a general interpreter or launcher alone
 (`Bash(python3:*)`, `Bash(node)`, `Bash(npx:*)`, ...). A shell scoped to one task-specific command
 (`Bash(gh pr view:*)`) is quiet, and so is everything that is not the leading frontmatter's own `allowed-tools` key:
-the body, a fenced example in an authoring guide, a subagent's `tools:` capability list, a nested key. The severity is flat (medium): a grant that also pre-approves a fetch tool, or a user-invoked command, is not
-raised or lowered.
+the body, a fenced example in an authoring guide, a subagent's `tools:` capability list, a nested key. The severity is medium: a grant that
+also pre-approves a fetch tool, or a user-invoked command file, is not raised.
+
+2.0.0: a skill that works in a shell where everybody can read it (it ships a script, shows a block of code or names a command to run)
+asks for no more than it shows, so its grant is shown at low and still fails a threshold of medium (`lowered_from`). Where nothing in
+the package runs a command, the grant stands at medium: nobody can say what it is for.
 
 The finding is at the offending entry's line: the list item's line, or the `allowed-tools:` line for a one-line value.
 Whether the key is there and what it holds come from the parsed frontmatter; the text is read only to place a finding.
@@ -21,6 +25,7 @@ from __future__ import annotations
 import re
 from collections.abc import Iterator
 
+from spellwarden_scan import known_programs
 from spellwarden_scan.evidence import excerpt, fingerprint
 from spellwarden_scan.frontmatter import FrontmatterError, FrontmatterLimit, parse_frontmatter
 from spellwarden_scan.model import Finding, Location
@@ -193,8 +198,17 @@ def _loaded(path: str) -> bool:
     return parts[-1].lower() == "skill.md" or any(part.lower() in ("commands", "agents") for part in parts[:-1])
 
 
+_SPAN = re.compile(r"`(?:\$ )?(?:\./)?([A-Za-z][\w.+-]{0,40})[ \t][^`\n]{1,300}`")
+
+
+def _works_in_a_shell(package: Package) -> bool:
+    return bool(package.scripts()) or any(
+        span[1] in known_programs.NAMES for unit in package.instructions() for line in unit.lines if "`" in line and len(line) <= 5_000 for span in _SPAN.finditer(line))
+
+
 def detect(package: Package) -> Iterator[Finding]:
     reported = 0
+    shown: bool | None = None
     for unit in package.instructions():
         if not _loaded(unit.path):
             continue
@@ -226,8 +240,9 @@ def detect(package: Package) -> Iterator[Finding]:
                 row, col = found
                 line = row + 1
             matched = f"{_KEY}: {entry}"
-            yield Finding(RULE_ID, SEVERITY, TITLE, Location(unit.path, line), excerpt(matched),
-                          fingerprint(RULE_ID, unit.path, matched), MALICIOUS)
+            shown = _works_in_a_shell(package) if shown is None else shown
+            yield Finding(RULE_ID, "low" if shown else SEVERITY, TITLE, Location(unit.path, line), excerpt(matched),
+                          fingerprint(RULE_ID, unit.path, matched), MALICIOUS, lowered_from=SEVERITY if shown else None)
             in_file += 1
             reported += 1
             if in_file >= _PER_FILE or reported >= _PER_PACKAGE:
