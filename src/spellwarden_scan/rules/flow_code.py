@@ -1844,6 +1844,7 @@ class Python(Code):
             else:
                 self.add(base, value, line, self.identifier(attribute) if attribute is not None else "")
         elif kind == "subscript":
+            self.subscript(pattern)  # what its parts call runs
             index = pattern.child_by_field_name("subscript")
             key = self.value(index) if index is not None else NOTHING
             self.add(pattern.child_by_field_name("value"), value, line, key.texts[0] if len(key.texts) == 1 and HOLE not in key.texts[0] else "")
