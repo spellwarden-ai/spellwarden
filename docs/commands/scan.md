@@ -72,6 +72,7 @@ spellwarden scan --user                                      # the agent clients
 | `--staged` | Scan what is staged in the git index only, never untracked files or unstaged changes; sends nothing to Spellwarden (what the pre-commit hook runs). |
 | `--follow-links` | Follow a linked directory in an instruction folder and judge its files under the link's path, and read an instruction file that is a link to a link (off by default; give lock and baseline the same argument). |
 | `--follow-references` | Fetch the text files and scripts on other hosts that a skill or an instruction file tells the agent to follow or run, and judge them too (off by default: it makes network calls). |
+| `--inspect-packages` | Fetch the npm and PyPI packages that lock files and server launches pin, compare each with its hash and judge what its code does when it is installed or started (off by default: it makes network calls). |
 | `--time-limit SECONDS` | Stop reading skills and instruction files after SECONDS and end the scan incomplete (exit 2); with --probe a server is also judged only for what is left, and one judged in part is a notice; default: no limit. |
 | `--analyze` | Also send each skill's SKILL.md and scripts, the instruction files, the hook commands and, with --probe, the MCP servers' descriptions to your model endpoint for an advisory review. |
 | `--model-endpoint URL` | With --analyze: your OpenAI-compatible endpoint. |
@@ -100,5 +101,5 @@ Content the scan could not read makes it incomplete (exit 2); it never counts as
 
 - [What a scan reads](../what-a-scan-reads.md), [the rules](../rules.md) and [the measured rates](../measured-rates.md)
 - [Settings](../settings.md), [presets](../presets.md) and [reports](../reports.md)
-- Options with a page of their own: [`--probe`](../probing.md), [`--follow-references`](../following-references.md), [`--osv`](../known-vulnerabilities.md), [`--advisories-live`](../advisories.md), [`--analyze`](../analyzer.md), [`--save-attestations`](../attestations.md), [`--user`](../workstation.md), [`--upload`](../connected-mode.md)
+- Options with a page of their own: [`--probe`](../probing.md), [`--follow-references`](../following-references.md), [`--inspect-packages`](../inspecting-packages.md), [`--osv`](../known-vulnerabilities.md), [`--advisories-live`](../advisories.md), [`--analyze`](../analyzer.md), [`--save-attestations`](../attestations.md), [`--user`](../workstation.md), [`--upload`](../connected-mode.md)
 - [`spellwarden baseline`](baseline.md) to accept a finding, [`spellwarden lock`](lock.md) to notice a change

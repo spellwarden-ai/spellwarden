@@ -232,6 +232,9 @@ INLINE = {
     ("bytecode", "value.length <= 4096 else value"): "the same: a longer product stays unfolded, as CPython keeps it",
     ("bytecode", "@functools.lru_cache(maxsize=256)"): "a memory reuse, never a cut",
     ("containers", "_METHODS = frozenset({"): "the ZIP compression method numbers (format, APPNOTE 4.4.5)",
+    ("archive", "PACKAGE_LIMITS = ArchiveLimits(max_compressed="): "2.0.0: a registry's archive past them is refused, and the notice "
+                                                                   "`package_not_inspected` says so (tests/test_2_0_0_packages.py)",
+    ("archive", "max_path=1000, max_entries=60_000"): "the same limits, their second line",
     ("containers", "max_path=1024"): "a member name past 1,024 bytes is unsafe_path: the refusal member_unsafe",
     ("containers", "[0-9A-Fa-f]{1,6}|#0*[0-9]{1,7}"): "past U+10FFFF a reference is no character; `_undecoded` refuses the part "
                                                     "(test_y16)",

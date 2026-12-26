@@ -194,6 +194,14 @@
       "first_released": "1.31.0",
       "title": "Known malicious package"
     },
+    "SW-DEP-003": {
+      "first_released": "2.0.0",
+      "title": "Package name one slip from a widely used one"
+    },
+    "SW-DEP-004": {
+      "first_released": "2.0.0",
+      "title": "Package whose code does what malware does"
+    },
     "SW-MCP-001": {
       "first_released": "1.0.0",
       "title": "Server lists tools without authentication"

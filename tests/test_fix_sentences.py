@@ -81,6 +81,8 @@ SECTION_5 = {
     # 1.31.0 (engine 1.31.0 spec 5.8): the two dependency rules
     "SW-DEP-001": "Update the package to the fixed version the finding names, or remove it, and change the lock file through a reviewed change.",
     "SW-DEP-002": "Remove the package, treat every machine that installed it as compromised, and rotate the credentials it could reach.",
+    "SW-DEP-003": "Replace the name with the one you mean, or accept the finding with a reason when this package is the one you mean.",
+    "SW-DEP-004": "Remove the package, or pin a version without that code, and read the file the finding names before anybody installs it.",
     "SW-ADV-001": "Stop loading this content and use a version the advisory does not list: a package of the same name from another registry can be other content, so compare its hash.",
     "SW-REG-001": "Request the skill's admission to your organisation's private registry with the link in the report, or take the skill out of the change.",
     "SW-REG-002": "Request the MCP server's admission to your organisation's private registry with the link in the report, or take the server out of the change.",

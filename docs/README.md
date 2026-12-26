@@ -49,6 +49,7 @@ The [README](../README.md) is the short version. These pages hold everything els
 - [Following what a skill refers to](following-references.md): judge the files on other hosts that a skill fetches
 - [The pin guard](pin-guard.md): `spellwarden guard` in detail
 - [Known vulnerabilities](known-vulnerabilities.md): `--osv` and `--osv-db`
+- [The code inside packages](inspecting-packages.md): `--inspect-packages`, and names one slip from another
 - [Advisories](advisories.md): skills and servers known to be bad
 - [The model-assisted analyzer](analyzer.md): `--analyze`, with a hosted or a local model
 - [Signed attestations](attestations.md): statements others can check

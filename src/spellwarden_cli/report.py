@@ -130,7 +130,9 @@ NOTICE_CODES = ("no_agent_content", "git_unavailable", "exec_bits_unknown", "sym
                 "a2a_card_not_checked",
                 # 2.0.0: the files on other hosts of --follow-references
                 "references_fork_disabled", "reference_not_judged", "reference_not_pinned", "reference_not_locked",
-                "reference_changed")
+                "reference_changed",
+                # 2.0.0: the packages of --inspect-packages
+                "packages_fork_disabled", "package_not_inspected", "package_hash_mismatch")
 # 1.37.0: what the advisory check says of itself. Every output shows these, also one that has no list of notices, and none is
 # uploaded to a service that does not take advisory findings
 ADVISORY_NOTICES = ("advisories_live", "advisories_not_looked_up", "advisories_cache_unused", "advisories_feed_disagrees",
@@ -142,7 +144,7 @@ DELEGATION_NOTICES = ("a2a_caller_unknown", "a2a_policy_missing", "a2a_policy_ig
 # part, that the card of a judged agent was not checked, and those of a delegation policy. All but the first kind are uploaded
 # like any other notice.
 EVERY_OUTPUT_NOTICES = (*ADVISORY_NOTICES, "probe_not_judged", "a2a_card_not_checked", "reference_not_judged",
-                         *DELEGATION_NOTICES)
+                         "package_not_inspected", "package_hash_mismatch", *DELEGATION_NOTICES)
 SHIPPED_NOT_KEPT = " more findings of the shipped advisories were not kept"
 
 
@@ -454,6 +456,8 @@ class Report:
     capability_changes: tuple[dict, ...] = ()
     # 2.0.0: the files on other hosts the content refers to (`references.run_phase`), None without --follow-references
     references: tuple[dict, ...] | None = None
+    # 2.0.0: what --inspect-packages read (`packages.inspect`), None without it
+    inspected_packages: dict | None = None
     # 1.18.0: the preset applied, `{"name", "source", "changed", "off"}` (`presets.apply`), for strict or low-noise only; None
     # without a preset or with balanced, and then not serialised, so such a report is byte-identical to 1.17.0's.
     preset: dict | None = None
@@ -560,6 +564,8 @@ def to_json_dict(report: Report) -> dict:
         document["capabilities"] = [dict(entry) for entry in report.capabilities]
     if report.capability_changes:
         document["capability_changes"] = [dict(entry) for entry in report.capability_changes]
+    if report.inspected_packages is not None:
+        document["inspected_packages"] = dict(report.inspected_packages)
     if report.references is not None:
         document["references"] = [dict(entry) for entry in report.references]
     if report.preset is not None:

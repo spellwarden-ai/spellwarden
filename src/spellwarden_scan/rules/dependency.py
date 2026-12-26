@@ -3,15 +3,19 @@ and a known malicious package (SW-DEP-002), judged from OSV records. `Dependency
 built: per dependency, the matched records grouped by alias closure (two records that share any id are one group). A group that
 holds a `MAL-` id is one SW-DEP-002 finding, any other group one SW-DEP-001 finding at the most severe of its records' ratings
 (spec 5.7). Each detector yields its findings worst first, then by path, line, normalised name and representative id, so the cap
-of `run_rules` keeps the worst."""
+of `run_rules` keeps the worst.
+
+2.0.0 adds two that need no record: a name one slip from a widely used one (SW-DEP-003, `misspelt.py`) and a package whose own
+code does what malware does (SW-DEP-004, `inside.py`), for the packages `--inspect-packages` fetched."""
 from __future__ import annotations
 
 import json
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 
-from spellwarden_scan import osv
+from spellwarden_scan import misspelt, osv
 from spellwarden_scan.evidence import bounded_evidence, fingerprint
+from spellwarden_scan.inside import Judged
 from spellwarden_scan.model import SEVERITY_RANK, Advisory, Dependency, Finding, Location
 from spellwarden_scan.rules import Rule, make_rule
 from spellwarden_scan.versions import version_key
@@ -19,12 +23,17 @@ from spellwarden_scan.versions import version_key
 TITLES = {
     "SW-DEP-001": "Dependency with a known vulnerability",
     "SW-DEP-002": "Known malicious package",
+    "SW-DEP-003": "Package name one slip from a widely used one",
+    "SW-DEP-004": "Package whose code does what malware does",
 }
 FIXES = {
     "SW-DEP-001": "Update the package to the fixed version the finding names, or remove it, and change the lock file through a "
                   "reviewed change.",
     "SW-DEP-002": "Remove the package, treat every machine that installed it as compromised, and rotate the credentials it "
                   "could reach.",
+    "SW-DEP-003": "Replace the name with the one you mean, or accept the finding with a reason when this package is the one you mean.",
+    "SW-DEP-004": "Remove the package, or pin a version without that code, and read the file the finding names before anybody "
+                  "installs it.",
 }
 PREFIX_ORDER = ("GHSA-", "PYSEC-", "OSV-", "CVE-")
 MAX_ALIASES = 20
@@ -71,6 +80,8 @@ class DependencySubject:
     """What the `dependency` rules see: the groups, and where the records came from (`osv.dev`, `offline` or `spellwarden`)."""
     groups: tuple[Group, ...]
     lookup: str
+    named: tuple[Dependency, ...] = ()  # 2.0.0: whose names SW-DEP-003 compares
+    inspected: tuple[tuple[Dependency, Judged], ...] = ()  # 2.0.0: whose code was read
 
 
 def _sort_key(group: Group, severity: str) -> tuple:
@@ -139,12 +150,50 @@ def _dep_002(subject: DependencySubject) -> Iterator[Finding]:
     return _detect(subject, True, "SW-DEP-002")
 
 
+def _own_fingerprint(rule_id: str, dependency: Dependency, version: str) -> str:
+    matched = [dependency.ecosystem, osv.normalise(dependency.ecosystem, dependency.name), version]
+    return fingerprint(rule_id, dependency.path, json.dumps(matched + ([dependency.server] if dependency.server is not None else [])))
+
+
+def _dep_003(subject: DependencySubject) -> Iterator[Finding]:
+    """One for each file, server and name, at its first line. A new version of the package is the same finding."""
+    seen: set[str] = set()
+    for dependency in sorted(subject.named, key=lambda one: (one.path, one.line or 0, one.name)):
+        popular = misspelt.meant(dependency.ecosystem, dependency.name)
+        mark = _own_fingerprint("SW-DEP-003", dependency, "*")
+        if popular is not None and mark not in seen:
+            seen.add(mark)
+            evidence = f"{dependency.name} ({dependency.ecosystem}) is one slip from {popular}, a widely used package"
+            yield Finding("SW-DEP-003", "low", TITLES["SW-DEP-003"], Location(dependency.path, dependency.line),
+                          bounded_evidence(evidence), mark, False)
+
+
+def _dep_004(subject: DependencySubject) -> Iterator[Finding]:
+    """One for each file, server, package and version: the worst thing its code does, and how many more there are."""
+    rows: dict[str, Finding] = {}
+    for dependency, judged in subject.inspected:
+        if not judged.seen:
+            continue
+        worst, version = judged.seen[0], dependency.version or "*"
+        says = f"{worst.rule_id}, {worst.says}" if worst.rule_id is not None else worst.says
+        more = f"; {len(judged.seen) - 1} more like it in the package" if len(judged.seen) > 1 else ""
+        where = Location(dependency.path, dependency.line, f"{dependency.ecosystem}:{dependency.name}@{version}/{worst.path}", worst.line)
+        mark = _own_fingerprint("SW-DEP-004", dependency, version)
+        rows.setdefault(mark, Finding("SW-DEP-004", worst.severity, TITLES["SW-DEP-004"], where,
+                                      bounded_evidence(f"{dependency.name} {version} ({dependency.ecosystem}): {says}{more}"), mark, False))
+    yield from sorted(rows.values(), key=lambda one: (SEVERITY_RANK[one.severity], one.location.path, one.location.line or 0, one.evidence))
+
+
 RULES: tuple[Rule, ...] = (
     make_rule("SW-DEP-001", TITLES["SW-DEP-001"], "high", "dependency", owasp=("ASI04", "MCP04"), nist=("SR-3",),
               atlas=("AML.T0010.001",), owasp_ast=("AST02",), detect=_dep_001, fix=FIXES["SW-DEP-001"]),
     make_rule("SW-DEP-002", TITLES["SW-DEP-002"], "critical", "dependency", owasp=("ASI04", "MCP04"), nist=("SI-3", "SR-3"),
               atlas=("AML.T0010.001", "AML.T0011.001"), owasp_ast=("AST01", "AST02"), detect=_dep_002, malicious=True,
               fix=FIXES["SW-DEP-002"]),
+    make_rule("SW-DEP-003", TITLES["SW-DEP-003"], "low", "dependency", owasp=("ASI04", "MCP04"), nist=("SR-3",),
+              atlas=("AML.T0010.001",), owasp_ast=("AST02",), detect=_dep_003, fix=FIXES["SW-DEP-003"]),
+    make_rule("SW-DEP-004", TITLES["SW-DEP-004"], "high", "dependency", owasp=("ASI04", "MCP04"), nist=("SI-3", "SR-3"),
+              atlas=("AML.T0010.001", "AML.T0011.001"), owasp_ast=("AST01", "AST02"), detect=_dep_004, fix=FIXES["SW-DEP-004"]),
 )
 
 

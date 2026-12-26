@@ -78,6 +78,8 @@ class ScanOptions:
     follow_links: bool = False
     # 2.0.0: `--follow-references`, the files on other hosts that agent content tells the agent to follow or run are judged too
     follow_references: bool = False
+    # 2.0.0: `--inspect-packages`, the code inside the packages that the repository pins is fetched and judged too
+    inspect_packages: bool = False
     # 1.24.0 (speed and deadline spec 10.1): `--time-limit`, seconds from the start of the scan; None: no limit
     time_limit: float | None = None
     # 1.31.0 (engine 1.31.0 spec 5.1, 5.10): `--osv-cache DIR`, where the online lookup keeps the records it fetched; None: none
@@ -247,7 +249,7 @@ def scan(options: ScanOptions) -> Report:
         policy_notices.extend(_without_the_base(options, context) or delegation.policy_of_the_config_file(a2a, options.root))
     found = discover.discover(fileset, listed_cards=a2a.cards, agents_configured=bool(a2a.agents or added),
                               instructions=options.settings.instructions, follow_links=options.follow_links, deadline=deadline,
-                              dependencies=dependencies.active(options, hosted=hosted_lookup),
+                              dependencies=dependencies.active(options, hosted=hosted_lookup) or options.inspect_packages,
                               lookup_chosen_by_server=dependencies.choice(options, hosted_lookup) == "hosted",
                               vendored=(lambda path: files.selected(path, options.settings)) if options.vendored else None,
                               vendored_folder=lambda path: nested_repositories.left_out(path, options.settings))
@@ -329,6 +331,10 @@ def scan(options: ScanOptions) -> Report:
         hosted_records = osv_hosted.SpellwardenRecords(state.client, state.session.org["slug"])
     dependency_phase = dependencies.run_phase(options, found, rules, findings, notices, errors, deadline=deadline,
                                               hosted=hosted_records)
+    from spellwarden_cli import packages  # 2.0.0
+
+    packages.check_names(found, rules, findings, notices, deadline)
+    inspected = packages.inspect(options, found, rules, findings, notices, errors, deadline=deadline)
     # 1.37.0: the advisory check, which costs nothing while no advisory is listed
     findings.extend(advisories.run_phase(options, found, notices, errors=errors, deadline=deadline))
     # 1.28.0 (spec 5.1): every finding source is gathered, so the findings in tests and fixtures are marked here, once, before the
@@ -364,7 +370,7 @@ def scan(options: ScanOptions) -> Report:
         connected=({**connected.report_block(state, context), "registry": registry}
                    if state is not None and context is not None else None), lint=skill_lints,
         capabilities=summaries, capability_changes=changes, references=referred, analysis=analysed,
-        dependencies=dependency_phase.block,
+        dependencies=dependency_phase.block, inspected_packages=inspected,
         dependency_files_checked=dependency_phase.checked_files)
     report = report.sorted()
     if state is not None and context is not None and report.connected is not None:

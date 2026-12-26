@@ -691,6 +691,18 @@ class ConfigScanResult(_Model):
 
 
 @dataclass(frozen=True, slots=True)
+class PinnedArchive(_Model):
+    """2.0.0: the hashes a lock file holds for the archives of one package and version, each `<algorithm>-<lower case hex>`.
+    `public` is false when the file names a registry other than the public one: its package is not asked for there, because the
+    question alone would tell the public registry the name of a private package. `runs_on_install` when an npm lock says so."""
+    name: str
+    version: str
+    hashes: tuple[str, ...]
+    public: bool = True
+    runs_on_install: bool = False
+
+
+@dataclass(frozen=True, slots=True)
 class ManifestRead(_Model):
     """`read_manifest`'s answer for one file (engine 1.31.0 spec 5.3): the dependencies it names (an unpinned requirement with
     `version` None), the count of unpinned entries among them, the count of entries that name no registry version (a path, a
@@ -712,6 +724,8 @@ class ManifestRead(_Model):
     # members, links and git sources too; a pyproject.toml's Poetry and `[tool.uv].dev-dependencies` names): the command
     # compares the direct requirements of a manifest with the names of the lock beside it
     names: tuple[str, ...] = ()
+    # 2.0.0: what the file pins of the archives themselves, for `--inspect-packages`
+    archives: tuple[PinnedArchive, ...] = field(default=(), compare=False)
 
 
 @dataclass(frozen=True, slots=True)

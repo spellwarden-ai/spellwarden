@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import posixpath
 from collections.abc import Callable, Collection, Mapping, Sequence
+from dataclasses import dataclass
 from datetime import date
 from typing import NamedTuple, Protocol
 
@@ -19,7 +20,7 @@ from spellwarden_scan import RuleSet
 from spellwarden_scan.deadline import Deadline
 from spellwarden_scan.guardline import hidden_guard
 from spellwarden_scan.manifests import FORMAT_WORDS, manifest_format, read_manifest
-from spellwarden_scan.model import Dependency, ManifestRead
+from spellwarden_scan.model import Dependency, ManifestRead, PinnedArchive
 from spellwarden_scan.osv import OsvRecord, normalise
 from spellwarden_scan.rules.dependency import finding_fingerprint
 from spellwarden_scan.rules.config import launch_requirement_files, launched_packages
@@ -43,7 +44,7 @@ REASONS = {"not_json": "it is not valid JSON", "not_toml": "it is not valid TOML
            "reader_failed": "the scanner's reader failed on it (an internal fault: please report the file's shape)"}
 
 
-def _forked(options) -> bool:
+def forked(options) -> bool:
     from spellwarden_cli import ci  # here, like run.run_probes: ci imports main inside run_gitlab
 
     context = options.context if options.context is not None else ci.detect(options.env)
@@ -62,7 +63,7 @@ def choice(options, hosted: bool = False) -> str | None:
     if settings.osv_db is not None:
         return "database"
     if settings.osv is True:
-        return None if _forked(options) else "online"
+        return None if forked(options) else "online"
     if settings.osv is False:
         return None
     return "hosted" if hosted else None
@@ -77,7 +78,7 @@ def _plural(count: int, one: str, many: str | None = None) -> str:
     return f"{count} {one if count == 1 else (many or one + 's')}"
 
 
-def _item_of(path: str, skills: Sequence[SkillPackage]) -> str:
+def item_of(path: str, skills: Sequence[SkillPackage]) -> str:
     """The skill directory holding `path` (the deepest), else the file's own path (spec 5.12 step 4)."""
     best = None
     for skill in skills:
@@ -115,6 +116,7 @@ class _Collected:
         self.uncheckable = 0  # entries with nothing to look up: not registry versions, docker images, unsent words
         self.unread_sources = 0  # a file named by -r or --with-requirements that is not read, a package.json without a lock
         self.partial: set[str] = set()  # files with an entry not looked up or an include not read (r1:F1)
+        self.archives: dict[tuple[str, str, str], PinnedArchive] = {}  # 2.0.0: by file, name and version
         self.includers: dict[str, set[str]] = {}  # an included file -> the files (or launch documents) that include it
 
     def checked_files(self, checked: set[tuple]) -> frozenset[str]:
@@ -223,10 +225,11 @@ def _read_manifests(found: Discovery, collected: _Collected, notices: list[Notic
         collected.files.add(path)
         ecosystem = result.dependencies[0].ecosystem if result.dependencies else ("npm" if kind in _NPM_FORMATS else "PyPI")
         held[path] = {normalise(ecosystem, name) for name in result.names}
+        collected.archives.update({(path, one.name, one.version): one for one in result.archives})
         if path in locks_of:
             pending.append((path, result))
             continue
-        item = _item_of(path, found.skills)
+        item = item_of(path, found.skills)
         for dependency in result.dependencies:
             collected.add(dependency, item)
         collected.uncheckable += result.not_registry
@@ -252,7 +255,7 @@ def _read_manifests(found: Discovery, collected: _Collected, notices: list[Notic
         for named in result.includes:
             _include(path, named, listed, too_large, seen, queue, collected, notices, errors)
     for path, result in pending:
-        _against_locks(path, result, locks_of[path], held, collected, notices, _item_of(path, found.skills))
+        _against_locks(path, result, locks_of[path], held, collected, notices, item_of(path, found.skills))
 
 
 _NPM_FORMATS = ("package-lock", "yarn", "pnpm", "package-json")
@@ -489,6 +492,37 @@ def _gather(found: Discovery, notices: list[Notice], errors: list[Notice], deadl
     return collected, keys, unversioned
 
 
+@dataclass(frozen=True)
+class Gathered:
+    """2.0.0: what `--inspect-packages` reads of `_gather`: the packages, what the lock files pin of their archives, and the count
+    of places that can name packages and were not read or name no registry version."""
+
+    dependencies: Sequence[Dependency]
+    archives: Mapping[tuple[str, str, str], PinnedArchive]
+    unread: int
+    items: Mapping[tuple[str, int | None], str]
+
+    def item_at(self, path: str, line: int | None) -> str:
+        return self.items.get((path, line), path)
+
+
+def gather(found: Discovery, notices: list[Notice], errors: list[Notice], deadline: Deadline | None, *,
+           sent_to: str) -> Gathered | None:
+    gathered = _gather(found, notices, errors, deadline, sent_to=sent_to)
+    if gathered is None:
+        return None
+    collected = gathered[0]
+    items = {(one.path, one.line): collected.items[key] for key, one in collected.first.items()}
+    return Gathered(collected.dependencies, collected.archives, collected.unread_sources + collected.uncheckable, items)
+
+
+def launched(found: Discovery) -> list[Dependency]:
+    """2.0.0: the packages the servers of `found` start, for a check that sends nothing anywhere."""
+    collected = _Collected()
+    _launches(found, collected, [], sent_to=None)
+    return collected.dependencies
+
+
 def check_found(found: Discovery, rules: RuleSet, source: RecordSource, *, as_of: date,
                 deadline: Deadline | None = None) -> DependencyCheck:
     """1.34.0 (added in 1.34.0; engine 1.34.0 spec 12.2 E1): the phase of spec 5.12 over `found` with the records of `source`, the
@@ -554,7 +588,7 @@ def run_phase(options, found: Discovery, rules: RuleSet, findings: list[ReportFi
     (`Phase`). Appends to `findings`, `notices` and `errors`. `hosted` (1.34.0) is Spellwarden's own record source of a connected
     run whose policy allows it; `choice` decides whether it is used."""
     settings = options.settings
-    if settings.osv and _forked(options):
+    if settings.osv and forked(options):
         notices.append(Notice("osv_fork_disabled", "", FORK_MESSAGE))
     mode = choice(options, hosted is not None)
     if mode is None:

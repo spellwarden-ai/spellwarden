@@ -39,6 +39,7 @@ from spellwarden_scan.rules.config import AgentConfig
 from spellwarden_scan.rules.skl_009_plain import plain_findings
 from spellwarden_scan.rules.skl_009_quoted import RULE_ID as QUOTED_RULE_ID
 from spellwarden_scan.rules.skl_009_quoted import quoted_findings
+from spellwarden_scan.inside import Judged
 from spellwarden_scan.rules.dependency import DependencySubject, Group, groups_of
 from spellwarden_scan.version import RULES_VERSION, __version__
 
@@ -653,6 +654,17 @@ def evaluate_dependencies(dependencies: Sequence[Dependency], records: Mapping[t
                                     max_per_rule=max_findings)
     return DependencyScanResult(findings=tuple(retained), truncated=truncated, rules_version=RULES_VERSION,
                                 scanner_version=__version__, unread=tuple(sorted(unread)))
+
+
+def evaluate_packages(named: Sequence[Dependency], inspected: Sequence[tuple[Dependency, Judged]], rules: RuleSet, *,
+                      max_findings: int = DEPENDENCY_MAX_FINDINGS) -> DependencyScanResult:
+    """2.0.0: the `dependency` rules that need no record: over the names of `named` (SW-DEP-003) and over what `inside.judge` saw
+    in the code of `inspected` (SW-DEP-004)."""
+    subject = DependencySubject((), "", tuple(named), tuple(inspected))
+    retained, truncated = run_rules(rules.ordered_for_scan("dependency"), subject, max_findings=max_findings,
+                                    max_per_rule=max_findings)
+    return DependencyScanResult(findings=tuple(retained), truncated=truncated, rules_version=RULES_VERSION,
+                                scanner_version=__version__)
 
 
 A2A_MAX_FINDINGS = 500

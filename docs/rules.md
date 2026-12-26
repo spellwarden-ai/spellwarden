@@ -95,6 +95,8 @@ Ids are `SW-SKL-NNN` (skill packages), `SW-MCP-NNN` (probed MCP servers), `SW-CF
 | SW-A2A-024 | Agent card changed since it was approved | high | ASI07, ASI03 | SI-7 | AML.T0109, AML.T0110.000 |  |
 | SW-DEP-001 | Dependency with a known vulnerability | high | ASI04, MCP04 | SR-3 | AML.T0010.001 | AST02 |
 | SW-DEP-002 | Known malicious package (malicious indicator) | critical | ASI04, MCP04 | SI-3, SR-3 | AML.T0010.001, AML.T0011.001 | AST01, AST02 |
+| SW-DEP-003 | Package name one slip from a widely used one | low | ASI04, MCP04 | SR-3 | AML.T0010.001 | AST02 |
+| SW-DEP-004 | Package whose code does what malware does | high | ASI04, MCP04 | SI-3, SR-3 | AML.T0010.001, AML.T0011.001 | AST01, AST02 |
 | SW-ADV-001 | Matches a Spellwarden advisory | critical | ASI04, MCP04 | SR-3 | AML.T0010.001 | AST02 |
 <!-- rules:end -->
 

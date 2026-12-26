@@ -1,0 +1,17 @@
+{
+  "note": "Two names with a slip of the hand. Neither is ever installed.",
+  "findings": [
+    {
+      "rule_id": "SW-DEP-003",
+      "severity": "low",
+      "path": "requirements.txt",
+      "line": 2
+    },
+    {
+      "rule_id": "SW-DEP-003",
+      "severity": "low",
+      "path": "requirements.txt",
+      "line": 3
+    }
+  ]
+}

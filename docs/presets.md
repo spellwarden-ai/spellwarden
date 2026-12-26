@@ -65,6 +65,8 @@ A rule a later release adds is `balanced` in every preset until a release gives 
 | `SW-CFG-018` | MCP server container started without its isolation | high | high | high | high for what amounts to root on the host, low for the host's network |
 | `SW-DEP-001` | Dependency with a known vulnerability | high | high | high | the advisory's own severity: no preset changes it |
 | `SW-DEP-002` | Known malicious package | critical | critical | critical | malicious indicator |
+| `SW-DEP-003` | Package name one slip from a widely used one | low | low | low | no preset changes the family; a slip in a name is yours to correct |
+| `SW-DEP-004` | Package whose code does what malware does | high | high | high | no preset changes the family; the severity says when the code runs |
 | `SW-MCP-001` | Server lists tools without authentication | high | high | high | high: never lowered, although it fires on 16,546 census hosts, most of them public read-only servers by design; the largest remaining source of MCP noise |
 | `SW-MCP-002` | Static key authentication instead of OAuth | medium | high | medium | authentication: strict raises |
 | `SW-MCP-003` | OAuth dynamic client registration (deprecated; use Client ID Metadata Documents) | medium | medium | low | protocol migration; 5,366 census hosts (63% of OAuth servers) |

@@ -19,7 +19,7 @@ from spellwarden_cli import can_do, escape, instruction_files, presets
 from spellwarden_cli.output import agents as agent_view
 from spellwarden_cli.output import report_link as report_forms
 from spellwarden_cli.output import reviewed as reviewed_view
-from spellwarden_cli.output.dependencies import advisory_url, advisory_words, lookup_line
+from spellwarden_cli.output.dependencies import advisory_url, advisory_words, inspected_line, lookup_line
 from spellwarden_cli.output.fixes import ORG_LINE, rule_fixes
 from spellwarden_cli.output.notices import about_an_unjudged_signature
 from spellwarden_cli.output.text import (
@@ -593,6 +593,9 @@ def render(report: Report, links: MarkdownLinks = LOCAL_LINKS) -> str:
     dependency_line = lookup_line(report)
     if dependency_line is not None:  # 1.31.0 (spec 8.4): whole, never `_text`, which cuts at a table cell's length (CELL_MAX)
         lines += [escape.markdown(dependency_line), ""]
+    code_line = inspected_line(report)
+    if code_line is not None:  # 2.0.0
+        lines += [escape.markdown(code_line), ""]
     for notice in report.notices:  # 1.37.0: this report lists no such notice, and what was not looked up must not look clean
         if notice.code in ADVISORY_NOTICES:
             lines += [escape.markdown(notice.message[:1].upper() + notice.message[1:] + "."), ""]

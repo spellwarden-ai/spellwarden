@@ -88,6 +88,8 @@ ROWS: tuple[Row, ...] = (
     Row("SW-CFG-018", "high", "high", "high for what amounts to root on the host, low for the host's network"),
     Row("SW-DEP-001", "high", "high", "the advisory's own severity: no preset changes it"),
     Row("SW-DEP-002", "critical", "critical", "malicious indicator"),
+    Row("SW-DEP-003", "low", "low", "no preset changes the family; a slip in a name is yours to correct"),
+    Row("SW-DEP-004", "high", "high", "no preset changes the family; the severity says when the code runs"),
     Row("SW-MCP-001", "high", "high", "high: never lowered, although it fires on 16,546 census hosts, most of them public "
         "read-only servers by design; the largest remaining source of MCP noise"),
     Row("SW-MCP-002", "high", "medium", "authentication: strict raises"),

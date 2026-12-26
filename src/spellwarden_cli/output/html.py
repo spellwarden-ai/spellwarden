@@ -25,7 +25,7 @@ from spellwarden_cli.output import agents as agent_view
 from spellwarden_cli.output import markdown
 from spellwarden_cli.output import report_link as report_forms
 from spellwarden_cli.output import reviewed as reviewed_view
-from spellwarden_cli.output.dependencies import advisory_url, advisory_words, lookup_line
+from spellwarden_cli.output.dependencies import advisory_url, advisory_words, inspected_line, lookup_line
 from spellwarden_cli.output.text import (
     analysis_kind,
     analysis_name,
@@ -367,6 +367,9 @@ def render(report: Report, *, report_link: bool = False, invite: bool = False) -
     dependency_line = lookup_line(report)
     if dependency_line is not None:  # 1.31.0 (spec 8.4)
         parts.append(f'<p class="dependencies">{_e(dependency_line)}</p>')
+    code_line = inspected_line(report)
+    if code_line is not None:  # 2.0.0
+        parts.append(f'<p class="dependencies">{_e(code_line)}</p>')
     parts += ['<table class="counts">', "<tr><th>Severity</th><th>Open findings</th></tr>",
               *(f"<tr><td>{severity}</td><td>{counts[severity]}</td></tr>" for severity in SEVERITIES),
               f"<tr><td>accepted</td><td>{len(report.findings) - len(open_findings)}</td></tr>",

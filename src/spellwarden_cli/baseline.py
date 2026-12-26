@@ -33,6 +33,8 @@ CONNECTED_PREFIXES = (REG_PREFIX, "SW-ORG-")
 # compared with a report that ran no lookup (no `--osv-db`) cannot judge such an entry: it keeps it and lists it as `lookup`.
 # 1.37.0: so does an SW-ADV entry: its finding may come from the live feed, the CI job's address or a later version's advisories.
 LOOKUP_PREFIXES = ("SW-DEP-", ADVISORY_PREFIX)
+# 2.0.0: these commands fetch nothing, so what only the live feed or a fetched package gives is never called gone
+NEVER_JUDGED = (ADVISORY_PREFIX, "SW-DEP-004")
 DEFAULT_DAYS = 90
 PRUNE_GRACE_DAYS = 30
 REASON_MAX = 1000
@@ -265,7 +267,7 @@ def entry_state(entry: Entry, *, as_of: date, current: Mapping[str, Finding],
             return "policy"
         if is_connected_rule(entry.rule):
             return "connected"
-        judged = entry.path in checked_files and not entry.rule.startswith(ADVISORY_PREFIX)
+        judged = entry.path in checked_files and not entry.rule.startswith(NEVER_JUDGED)
         return "lookup" if is_lookup_rule(entry.rule) and not judged else "unmatched"
     return "active"
 
@@ -439,7 +441,7 @@ def _judged(report, entry: Entry) -> bool:
     """Whether an SW-DEP entry that matches no finding is judged: the scan looked up every package of the file it names, with
     nothing of that file left unread (review r1:F1). One file that could not be checked elsewhere in the repository (a docker
     launch, a git dependency, a package.json without a lock) no longer keeps a stale entry for a fully checked lock."""
-    return entry.path in report.dependency_files_checked and not entry.rule.startswith(ADVISORY_PREFIX)
+    return entry.path in report.dependency_files_checked and not entry.rule.startswith(NEVER_JUDGED)
 
 
 def cmd_prune(args: argparse.Namespace) -> int:

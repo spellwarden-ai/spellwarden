@@ -754,6 +754,11 @@ LOCAL_NOTICES = ("description_lint", "model_assisted", "analysis_incomplete", "a
 REPORT_ONLY_FINDING_KEYS = ("tags", "fix", "rule_url", "fix_lines", "in_tests", "lowered_from", "reviewed", "from_feed")
 # 1.31.0 (engine 1.31.0 spec 5.12, D28): the rules whose findings the upload leaves out until the hosted contract admits them
 DEPENDENCY_PREFIX = "SW-DEP-"
+# 2.0.0: those that name no advisory. They stay on the machine whatever the policy answer says: the service would hold each
+# against its own lookup of advisories
+OWN_DEPENDENCY_RULES = "SW-DEP-003, SW-DEP-004"
+# 2.0.0: blocks of the report that the service does not read
+REPORT_ONLY_BLOCKS = ("lint", "analysis", "references", "inspected_packages", "capabilities", "capability_changes")
 
 
 def dependency_notice(report: Report, *, sent: bool = False) -> Notice | None:
@@ -761,13 +766,16 @@ def dependency_notice(report: Report, *, sent: bool = False) -> Notice | None:
     upload, so the body carries it (review osv m5), and kept in the report when the upload went through. It never changes the
     exit code. `sent` (1.34.0): the policy answer says the server takes SW-DEP findings, so none stayed behind and there is no
     notice."""
-    count = sum(1 for row in report.findings if row.finding.rule_id.startswith(DEPENDENCY_PREFIX))
-    if not count or sent:
+    rows = [row.finding for row in report.findings if row.finding.rule_id.startswith(DEPENDENCY_PREFIX)]
+    known = 0 if sent else sum(1 for finding in rows if finding.advisory is not None)
+    own = sum(1 for finding in rows if finding.advisory is None)
+    if not known and not own:
         return None
-    noun = "finding" if count == 1 else "findings"
-    verb = "is" if count == 1 else "are"
-    return Notice("dependency_findings_not_uploaded", "", f"{count} known-vulnerability {noun} (SW-DEP) {verb} in this report "
-                  f"and {'was' if count == 1 else 'were'} not uploaded: the service does not accept them yet")
+    groups = ((known, "known-vulnerability", "SW-DEP"), (own, "package", OWN_DEPENDENCY_RULES))
+    parts = [f"{count} {what} {'finding' if count == 1 else 'findings'} ({rules})" for count, what, rules in groups if count]
+    one = known + own == 1
+    return Notice("dependency_findings_not_uploaded", "", f"{' and '.join(parts)} {'is' if one else 'are'} in this report "
+                  f"and {'was' if one else 'were'} not uploaded: the service does not accept them yet")
 
 
 # 1.37.0: the findings of the advisory check, left out until the policy answer says the server takes them
@@ -904,7 +912,7 @@ def reduce_report(report_dict: dict, limits: dict, envelope: dict | None = None,
     # 1.31.0 (engine 1.31.0 spec 5.12): the hosted contract's rule-id pattern did not admit SW-DEP, so those findings and the
     # `dependencies` block stay with the report on the machine (`dependency_notice` says how many), unless the policy answer
     # says the server takes them (1.34.0, `dependency_findings`)
-    left_out = ("lint", "analysis") if dependency_findings else ("lint", "analysis", "dependencies")
+    left_out = REPORT_ONLY_BLOCKS if dependency_findings else (*REPORT_ONLY_BLOCKS, "dependencies")
     report = {key: value for key, value in report_dict.items() if key not in left_out}
     cut: list[str] = []
     # `tags` (1.13.0) and `fix`, `rule_url` and `fix_lines` (1.21.0, P6-15 spec 6.10) come from `rule_id` and the rule's own
@@ -912,7 +920,8 @@ def reduce_report(report_dict: dict, limits: dict, envelope: dict | None = None,
     # 1.29.1 (owner decision 1, review F6): ranked by the severity a finding fails at, which `lowered_from` (dropped here) carries
     held_back = tuple(prefix for prefix, taken in ((DEPENDENCY_PREFIX, dependency_findings), (ADVISORY_PREFIX, advisory_findings))
                       if not taken)
-    ranked = sorted((f for f in report_dict["findings"] if not f["rule_id"].startswith(held_back)),
+    ranked = sorted((f for f in report_dict["findings"] if not f["rule_id"].startswith(held_back)
+                     and not (f["rule_id"].startswith(DEPENDENCY_PREFIX) and f.get("advisory") is None)),
                     key=_fail_rank)  # stable: report order
     # and the body's `severity` is that severity (review N2 of round 2): the server judges a lowered finding at what it fails at
     fed = [finding.get("from_feed") is True for finding in ranked]

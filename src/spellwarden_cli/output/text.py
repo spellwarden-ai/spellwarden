@@ -14,7 +14,7 @@ from spellwarden_cli.escape import log_lines, terminal
 from spellwarden_cli.output import agents as agent_view
 from spellwarden_cli.output import report_link as report_forms
 from spellwarden_cli.output import reviewed as reviewed_view
-from spellwarden_cli.output.dependencies import advisory_url, advisory_words, lookup_line
+from spellwarden_cli.output.dependencies import advisory_url, advisory_words, inspected_line, lookup_line
 from spellwarden_cli.output.fixes import ORG_LINE, rule_fixes
 from spellwarden_cli.report import (
     FREE_MODE_NOTICES,
@@ -406,6 +406,9 @@ def render(report: Report, *, report_link: bool = False) -> str:
     dependency_line = lookup_line(report)
     if dependency_line is not None:  # 1.31.0 (spec 8.4)
         lines.append(terminal(dependency_line))
+    code_line = inspected_line(report)
+    if code_line is not None:  # 2.0.0
+        lines.append(terminal(code_line))
     for notice in report.notices:
         lines.append(f"notice {notice.code} {terminal(notice.path)}: {terminal(notice.message)}")
     for error in report.errors:

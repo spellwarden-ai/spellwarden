@@ -41,6 +41,8 @@ MCP_TAGS = {
     # MCP04 also: a dependency with a known vulnerability or a malicious-package record (SW-DEP-001, SW-DEP-002, 1.31.0).
     "SW-DEP-001": ("MCP04",),
     "SW-DEP-002": ("MCP04",),
+    "SW-DEP-003": ("MCP04",),  # 2.0.0: a name one slip from another package, and a package whose own code attacks
+    "SW-DEP-004": ("MCP04",),
     # 1.37.0: content a published advisory lists
     "SW-ADV-001": ("MCP04",),
     # 2.0.0: the reader is told to add a server that anybody on the way, or anybody at all, can change

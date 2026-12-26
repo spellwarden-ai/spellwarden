@@ -34,6 +34,7 @@ PATH_MAX = 200
 REMOTE_NOTICES = frozenset({"probe_list_incomplete", "probe_not_judged", "probe_skipped", "probe_fork_disabled",
                             "a2a_fetch_failed", "a2a_card_not_checked", "a2a_keys_unavailable", "osv_lookup_incomplete",
                             "osv_record_unread", "reference_not_judged", "references_fork_disabled",
+                            "package_not_inspected", "package_hash_mismatch", "packages_fork_disabled",
                             "osv_not_looked_up", "osv_fork_disabled", "advisories_not_looked_up"})
 OUTPUT_NOTICES = frozenset({"findings_truncated"})
 # the words of the limit that stopped an item from being read in full, by the error's code

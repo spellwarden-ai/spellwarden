@@ -82,6 +82,7 @@ from spellwarden_scan.rules.skill import logical_commands
 from spellwarden_scan.scan import (
     evaluate_agent_card,
     evaluate_dependencies,
+    evaluate_packages,
     scan_agent_config,
     scan_skill_package,
     skill_capabilities,
@@ -124,6 +125,7 @@ __all__ = [
     # engine 1.31.0 spec 6.2: added in 1.31.0
     "codeservers",
     # engine 1.31.0 spec 5.9: added in 1.31.0
+    "evaluate_packages",  # 2.0.0
     "evaluate_dependencies", "Dependency", "Advisory", "DependencyScanResult", "read_manifest", "launched_packages", "osv",
     # engine 1.31.0 spec 5.1: added in 1.31.0
     "ToolPin", "PinError", "read_pins",

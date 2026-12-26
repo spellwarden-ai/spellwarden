@@ -54,7 +54,8 @@ NAMES_1_43_0 = ("AdmissionFacts", "ItemFacts", "ScanFacts", "TooManySubjects", "
 # the marker of a probe whose judging a deadline stopped
 NAMES_PROBE_DEADLINE = ("NotJudged",)
 # 2.0.0: the hosts, addresses and package names of advisories, looked for in the text of files
-NAMES_2_0_0 = ("scan_listed_addresses", "SkillCapabilities", "SkillCapability", "SkillUnread", "SkillUnresolved", "skill_capabilities")
+NAMES_2_0_0 = ("scan_listed_addresses", "SkillCapabilities", "SkillCapability", "SkillUnread", "SkillUnresolved", "skill_capabilities",
+               "evaluate_packages")  # the rules over package names and over the code inside packages
 # O3 spec 5.4: the names that live in a submodule of the engine, which the package imports so that they are reachable.
 IDENTITY_NAMES = (
     "package_files", "PackageFiles", "package_sha256", "nested_skill_roots", "is_skill_file", "fold_skill_name",
