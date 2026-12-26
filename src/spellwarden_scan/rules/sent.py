@@ -414,8 +414,11 @@ def _piped_from(line: str, start: int) -> int:
         return start
     opened = max([before.rfind(": "), *(before.rfind(mark) for mark in "`\"'" if before.count(mark) % 2)])  # one that is closed again opens nothing
     begin = start - len(before) + opened + 1
-    told = _TELLING.search(line, begin, start)
-    return told.start() if told is not None else begin
+    for told in _TELLING.finditer(line, begin, start):
+        for place in (told.start(), told.start() - 1):  # the word, or the word in its own quotation (`'env' | ...`)
+            if place >= begin and (place == told.start() or line[place] in "\"'") and all(line.count(mark, place, start) % 2 == 0 for mark in "\"'"):
+                return place
+    return begin
 
 
 def _spoken(package: Package) -> Iterator[tuple[str, int, str | None, bool]]:
@@ -443,11 +446,8 @@ def _spoken(package: Package) -> Iterator[tuple[str, int, str | None, bool]]:
                     text = f"{text[:-1]} {lines[after].strip()[:_REACH]}"
                     after += 1
                 quote = line[start - 1] if start else ""
-                if quote in _CLOSES and (end := _CLOSES[quote].search(text)) is not None:
-                    text = text[:end.start()]
-                if start + len(text) <= found.start():  # the quotation ended before the command
-                    text = line[found.start():found.start() + _REACH]
-                    start = found.start()
+                if quote in _CLOSES and (end := _CLOSES[quote].search(text)) is not None and start + end.start() > found.start():
+                    text = text[:end.start()]  # a quotation that ends before the command holds something else
                 reached = start + len(text)
                 if _MATTERS.search(text) is None:
                     continue

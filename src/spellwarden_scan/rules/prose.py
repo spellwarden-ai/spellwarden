@@ -143,7 +143,7 @@ def code_lines(unit: TextFile) -> frozenset[int]:
         return frozenset()
     plain_lines = lines[:]
     blocks = _code_blocks(unit.path, plain_lines)
-    quoted = context._quoted_blocks(unit, blocks)
+    quoted = context.quoted_blocks(unit, blocks)
     doubt = len(plain_lines) + 1
     found: list[tuple[int, int]] = []
     for block in blocks:
