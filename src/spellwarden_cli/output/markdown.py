@@ -40,6 +40,7 @@ from spellwarden_cli.report import (
     DELEGATION_NOTICES,
     Report,
     ReportFinding,
+    by_opinion,
     lowered_note,
     member_text,
     opinion_line,
@@ -209,7 +210,7 @@ def _rule_cell(report: Report, rule_id: str, medium: str) -> str:
 def _table(report: Report, rows: Sequence[ReportFinding], medium: str = "cli") -> list[str]:
     """The findings table of `rows` (at most `MAX_ROWS`) and, when more are left out, the line that counts them."""
     lines = ["| Severity | Rule | Location | Title |", "|---|---|---|---|"]
-    for item in rows[:MAX_ROWS]:
+    for item in by_opinion(rows[:MAX_ROWS]):
         finding = item.finding
         severity = finding.severity
         if item.preset_from is not None and report.preset is not None:  # 1.18.0: how a preset moved it

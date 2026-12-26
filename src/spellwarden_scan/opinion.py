@@ -153,8 +153,8 @@ def _masked_lines(data: bytes) -> list[str] | None:
     except UnicodeDecodeError:
         return None
     lines, masked = _lines(text), _lines(mask_credentials(text))
-    # a value over several lines can be masked to one: then line by line, so that the numbers stay those of the findings
-    return masked if len(masked) == len(lines) else [mask_credentials(line) for line in lines]
+    # a value over several lines can be masked to one, and then no line has the number that a finding names: not asked about
+    return masked if len(masked) == len(lines) else None
 
 
 def _shown(line: str, most: int) -> str:
@@ -197,7 +197,8 @@ def build_requests(
 ) -> list[OpinionRequest]:
     """The requests for the findings of one item, the most severe first, whatever their number at most `REQUESTS` of them. `files`
     are the item's texts by the path a finding names, `main` the path of the skill file or of the instruction file, `titles` what
-    each rule reports. A finding inside an archive, or in a file that is no text, is not asked about."""
+    each rule reports. A finding inside an archive, in a file that is no text, or in one where hiding a
+    credential would move the lines, is not asked about."""
     texts: dict[str, list[str] | None] = {}
     chosen: list[Finding] = []
     seen: set[str] = set()
@@ -292,6 +293,7 @@ def parse_opinions(reply: str, request: OpinionRequest) -> tuple[dict[str, Opini
             or not isinstance(row.get("reason"), str)
             or type(quote.get("line")) is not int
             or not isinstance(quote.get("text"), str)
+            or not isinstance(quote.get("path"), str)
             or quote.get("path") not in request.lines
         ):
             continue

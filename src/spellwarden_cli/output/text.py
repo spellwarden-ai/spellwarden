@@ -21,6 +21,7 @@ from spellwarden_cli.report import (
     ProbeReport,
     Report,
     ReportFinding,
+    by_opinion,
     left_out,
     lowered_note,
     member_text,
@@ -324,7 +325,7 @@ def _item_blocks(report: Report, rows: tuple[ReportFinding, ...], scopes: dict[s
         by_item.setdefault(rf.item, []).append(rf)
     for item in sorted(by_item):
         lines.append(terminal(item))
-        for rf in by_item[item]:
+        for rf in by_opinion(by_item[item]):
             f = rf.finding
             line = "-" if f.location.line is None else str(f.location.line)
             if rf.accepted_by_review:  # 1.32.0 (spec 2026-12-07 section 5.5): the entry here, its note on the next line

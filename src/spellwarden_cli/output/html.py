@@ -36,7 +36,16 @@ from spellwarden_cli.output.text import (
     passed,
     retried,
 )
-from spellwarden_cli.report import Report, ReportFinding, lowered_note, member_text, opinion_line, rule_fix, split_in_tests
+from spellwarden_cli.report import (
+    Report,
+    ReportFinding,
+    by_opinion,
+    lowered_note,
+    member_text,
+    opinion_line,
+    rule_fix,
+    split_in_tests,
+)
 
 CSP = "default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'"
 RULE_DOCS = "https://spellwarden.ai/docs/rules/{}?utm_source=scanner&utm_medium=html-report&utm_campaign=rule-docs"
@@ -182,7 +191,7 @@ def _item_sections(report: Report, rows: tuple[ReportFinding, ...], number: int)
         by_item.setdefault(row.item, []).append(row)
     for item in sorted(by_item):
         parts += ['<section class="item">', f"<h3>{_e(item)}</h3>"]
-        for row in by_item[item]:
+        for row in by_opinion(by_item[item]):
             number += 1
             parts += _finding(report, row, number)
         parts.append("</section>")

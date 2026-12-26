@@ -425,10 +425,16 @@ def opinion_line(rf: ReportFinding) -> str | None:
             f"({quote['path']}:{quote['line']} \"{quote['text']}\")")
 
 
+def by_opinion(rows: Iterable[ReportFinding]) -> list[ReportFinding]:
+    """The rows as a report shows them: within one severity likely real first and likely harmless last. Only for rows that are all
+    shown, after any cut: what a model says never decides which finding is left out."""
+    return sorted(rows, key=lambda rf: (SEVERITY_RANK[fail_severity(rf.finding)],
+                                        OPINION_ORDER[rf.opinion["opinion"]] if rf.opinion is not None else 1))
+
+
 def finding_order(rf: ReportFinding) -> tuple:
     f = rf.finding
-    second = OPINION_ORDER[rf.opinion["opinion"]] if rf.opinion is not None else 1
-    return (SEVERITY_RANK[fail_severity(f)], second, f.rule_id, f.location.path, f.location.line or 0, f.fingerprint, rf.item)
+    return (SEVERITY_RANK[fail_severity(f)], f.rule_id, f.location.path, f.location.line or 0, f.fingerprint, rf.item)
 
 
 def _notice_order(notice: Notice) -> tuple:

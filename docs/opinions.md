@@ -22,7 +22,7 @@ skills/deploy
 
 Each opinion has one sentence and a quoted line. The scanner looks the quote up in the file; when it is not there, the finding has no opinion, and the notice `second_opinion` counts it.
 
-An opinion is a note. It changes no severity, no exit code, no `--fail-on` result and no baseline. Reports list the findings of one severity by it: likely real first, likely harmless last.
+An opinion is a note. It changes no severity, no exit code, no `--fail-on` result and no baseline. The text, Markdown and HTML reports list the findings of one severity by it: likely real first, likely harmless last. Where a report shows only part of the findings, the opinion has no say in which.
 
 ## How good it is
 
@@ -42,7 +42,7 @@ These rates are for that model only. With another one the notice says "Unmeasure
 
 ## What is sent, and where
 
-Only findings of the skill rules (`SW-SKL`) at medium or above are asked about, in skills and instruction files, and none that you have accepted already. For each skill with such a finding the model gets the first 16,000 characters of `SKILL.md`, 25 lines on each side of each finding, and the list of findings. Text that looks like a credential is masked first. Nothing goes to Spellwarden, and the opinions stay out of the upload of [connected mode](connected-mode.md).
+Only findings of the skill rules (`SW-SKL`) at medium or above are asked about, in skills and instruction files, and none that you have accepted already. For each skill with such a finding the model gets the first 16,000 characters of `SKILL.md`, 25 lines on each side of each finding, and the list of findings. Text that looks like a credential is masked first. A file where that would join lines is not asked about. Nothing goes to Spellwarden, and the opinions stay out of the upload of [connected mode](connected-mode.md).
 
 A skill costs one request for each 10 findings, at most 4 requests, and one more for an answer in the wrong format. `--analyze-cache DIR` keeps the answers, so the same question is not paid for twice. After three endpoint errors in a row no more is asked.
 
