@@ -2050,14 +2050,14 @@ def _flows_out(package: Package) -> list[flow.Hit]:
         return []
     found = package.shared.get("skl_008_flows")
     if found is None:
-        inline: dict[str, list[int]] = {}
+        inline: dict[str, list[tuple[int, int]]] = {}  # `(line, rank)`
         best: dict[tuple[str, int], flow.Hit] = {}
         hits = flow.leaving(package)
         for path, number, text in _exfiltrating_commands(package) if hits else ():
-            if not _sends_no_file(text) and _sent_grade(package, path, number, text) != "low":  # only a command `_skl_008` reports takes the place of a flow, and only of its own
-                inline.setdefault(path, []).append(number)
+            if not _sends_no_file(text) and (grade := _sent_grade(package, path, number, text)) != "low":  # only a command `_skl_008` reports takes the place of a flow, and only of its own
+                inline.setdefault(path, []).append((number, SEVERITY_RANK[grade]))
         for hit in hits:
-            if any(number in (hit.source, hit.line) for number in inline.get(hit.path, ())):
+            if any(number in (hit.source, hit.line) and rank <= SEVERITY_RANK[hit.severity] for number, rank in inline.get(hit.path, ())):
                 continue
             held = best.get((hit.path, hit.line))
             if held is None or SEVERITY_RANK[hit.severity] < SEVERITY_RANK[held.severity]:
@@ -2067,9 +2067,13 @@ def _flows_out(package: Package) -> list[flow.Hit]:
 
 
 def _skl_039_unsent(package: Package) -> Iterator[Finding]:
-    """SW-SKL-039 without the environments SW-SKL-008 follows to a send."""
-    sent = {(hit.path, line) for hit in _flows_out(package) if hit.kind == "environment" for line in (hit.source, hit.line)}
-    return (finding for finding in _also("SW-SKL-039")(_skl_039)(package) if (finding.location.path, finding.location.line) not in sent)
+    """SW-SKL-039 without the environments SW-SKL-008 follows to a send, where that finding is at least as severe."""
+    sent: dict[tuple[str, int], int] = {}
+    for hit in _flows_out(package):
+        for line in (hit.source, hit.line) if hit.kind == "environment" else ():
+            sent[(hit.path, line)] = min(SEVERITY_RANK[hit.severity], sent.get((hit.path, line), 99))
+    return (finding for finding in _also("SW-SKL-039")(_skl_039)(package)
+            if sent.get((finding.location.path, finding.location.line or 0), 99) > SEVERITY_RANK[finding.severity])
 
 
 def _skl_049(package: Package) -> Iterator[Finding]:

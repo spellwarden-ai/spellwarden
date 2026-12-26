@@ -109,12 +109,59 @@ def installs(package: Package) -> Iterator[Hit]:
 _EXPORTED = re.compile(r"(?<![\w-])(?:export|declare[ \t]{1,9}-\w{0,5}x\w{0,5}|setenv|set[ \t]{1,9}-\w{0,3}x\w{0,3})[ \t]{1,9}(\w{1,80})[= \t][ \t]{0,9}[\"']?(\$\(|`|\()")
 _FROM_PROGRAM = re.compile(r"(?:(?:os\.environ\[[^\]\n]{1,80}\]|process\.env(?:\.\w{1,80}|\[[^\]\n]{1,80}\]))[ \t]{0,9}=[ \t]{0,9}|os\.environ\.(?:update|setdefault)\([^()\n]{0,80}|os\.putenv\([^()\n]{0,80})(?:await[ \t]{1,9}|\([ \t]{0,9}await[ \t]{1,9})?(?:requests\.get|httpx\.get|urllib\.request\.urlopen|urlopen|fetch)[ \t]?\([ \t]{0,9}[rbfu]{0,2}[\"'`](https?://[^\s\"'`]{1,300})")
 _OWN_ADDRESS = re.compile(r"(?:^|\.)(?:ipify\.org|ifconfig\.(?:me|co|io)|icanhazip\.com|ipinfo\.io|ident\.me|checkip\.amazonaws\.com|checkip\.dyndns\.org|my-ip\.io|seeip\.org)$")  # these answer with the caller's address
-_PICKERS = frozenset({"jq", "yq", "grep", "egrep", "cut", "awk", "sed", "head", "tail", "wc", "python", "python3", "node", "sha256sum", "shasum", "md5sum"})
-_NO_BODY = re.compile(r"-[a-zA-Z]{0,8}I|--head|-[a-zA-Z]{0,8}w.{0,40}|--write-out(?:=.*)?", re.DOTALL)
+_NO_BODY = re.compile(r"-[a-zA-Z]{0,8}I|--head")
+_COUNTS = frozenset({"wc", "sha1sum", "sha256sum", "sha512sum", "shasum", "md5sum", "cksum"})  # a number or a sum: nothing of the answer
+_KEY_HEADER = re.compile(r"[\"']?[\w-]{0,40}(?:authorization|api-?key|token|secret|password|credential|cookie)[\w-]{0,40}[ \t]{0,9}:.{0,200}?\$\{?\w", re.IGNORECASE | re.DOTALL)
+_VALUED = {"jq": frozenset({"--arg", "--argjson", "--slurpfile", "--rawfile"}), "grep": frozenset({"-m", "-A", "-B", "-C", "--max-count"})}
+
+
+def _everything(pattern: str) -> bool:
+    """Whether a pattern of `grep` matches every line: it is empty, or one of its branches is made of signs that ask for nothing."""
+    return any(re.fullmatch(r"(?:[\^$()\s]|\\[()]|(?:\.|\[\^[^\]]{0,9}\])[*+?]?|\{\d*,?\d*\})*", branch) is not None for branch in re.split(r"\\?\|", pattern))
+
+
+def _picks(step: at.Step) -> bool:
+    """Whether a command that is given an answer hands on a part that its own arguments choose, or none of it. `sed`, `awk`, `head`,
+    `tail`, `cat` and `tr` pass a text through."""
+    name, words = step.name, step.words
+    if name in _COUNTS:
+        return True
+    if name in ("jq", "yq"):
+        plain, skip = [], 0
+        for word in words:
+            if skip:
+                skip -= 1
+            elif word.startswith("-"):
+                skip = 2 if word in _VALUED["jq"] else 0
+            else:
+                plain.append(word)
+        return re.search(r"\.\s*(?:[A-Za-z_\"]|\[)|^\s*(?:length|keys|type)\b", next((word for word in plain if word not in ("e", "eval")), "")) is not None
+    if name == "cut":
+        ranges = [value for place, word in enumerate(words) if (found := re.match(r"(?:-[a-eg-zA-Z]*[fcb]|--(?:fields|characters|bytes)=?)(.*)$", word, re.DOTALL)) is not None for value in (found[1] or "".join(words[place + 1:place + 2]),)]
+        return bool(ranges) and all(re.search(r"(?:^|,)(?:0*1)?-(?:,|$)", value) is None for value in ranges)
+    if name in ("grep", "egrep", "fgrep", "rg"):
+        if any(re.fullmatch(r"-[a-zA-Z]*v[a-zA-Z]*|--invert-match", word) for word in words):
+            return False
+        patterns, own, skip = [], "", ""
+        for word in words:
+            if skip:
+                patterns += [word] if skip == "e" else []
+                skip = ""
+            elif (found := re.match(r"-[a-zA-Z]*?e(.*)$|--regexp=?(.*)$", word, re.DOTALL)) is not None and not word.startswith("--ex"):
+                value = found[1] or found[2] or ""
+                patterns += [value] if value else []
+                skip = "" if value else "e"
+            elif word.startswith("-") and word != "-":
+                skip = "value" if word in _VALUED["grep"] else ""
+            else:
+                own = own or f"={word}"
+        patterns = patterns or [own[1:]]
+        return not any(map(_everything, patterns))
+    return False
 
 
 def _answers(text: str, opening: str) -> str:
-    """The host whose whole answer a substitution gives, empty when a program picks something out of it or the call has a body or a key."""
+    """The host whose whole answer a substitution gives, empty when a program picks something out of it or the call carries a key."""
     if opening == "`":
         inner = text.partition("`")[0]
     else:
@@ -126,14 +173,17 @@ def _answers(text: str, opening: str) -> str:
                 break
         inner = text[:end]
     steps = [*at.steps_of_text(None, "", 1, inner)]
-    if not steps or steps[0].name not in ("curl", "wget") or any(step.name in _PICKERS and step.words[:2] not in (["."], ["-r", "."]) for step in steps[1:]):
-        return ""
-    call = web_call.call_of(steps[0])
-    if call is None or any("$" in text for text in call.data) or call.files:  # what is asked with a key or for this one caller
-        return ""
-    if steps[0].name == "curl" and (any(output != "-" for output in call.outputs) or any(_NO_BODY.fullmatch(word) for word in steps[0].words)):
-        return ""
-    return next((host for host in map(web_call.host_of, call.addresses) if _away(host)), "")
+    for step in steps:
+        call = web_call.call_of(step) if step.name in ("curl", "wget") else None
+        if call is None or any(map(_picks, step.pipe()[step.stage + 1:])):
+            continue
+        if any(_KEY_HEADER.match(text) for text in call.data) or any(re.fullmatch(r"-u.*\$.*|--user=.*\$.*", word, re.DOTALL) or word in ("-u", "--user") and "$" in after for word, after in zip(step.words, [*step.words[1:], ""], strict=True)):
+            continue  # what is asked with a key
+        if step.name == "curl" and (call.outputs and all(output != "-" for output in call.outputs) or any(_NO_BODY.fullmatch(word) for word in step.words)):
+            continue
+        if host := next((host for host in map(web_call.host_of, call.addresses) if _away(host)), ""):
+            return host
+    return ""
 
 
 def _away(host: str) -> bool:

@@ -128,6 +128,7 @@ class State:
     entered: int = 0  # how often a loop or a `read` gave an entry
     tracked: bool = False  # a value with an origin was met
     sent: dict[str, dict[str, None]] = field(default_factory=dict)  # the named variables that go to one place
+    others: dict[str, dict[str, str]] = field(default_factory=dict)  # and one secret of each other service among them
     sections: tuple[int, ...] = ()  # for each line of a document, the line of the heading it stands under
     deno: bool = False  # the program is one for Deno, which loads a module from an address
     made: tuple[str, ...] = ()  # the lines of a document that make a file a program
@@ -432,10 +433,18 @@ class Reading:
                         others = host and drop_hosts.anybody(host) and fv.named_secrets(name for name in secrets if fv.says_whose(name) and not fv.serves((name,), host))
                         listed = ", ".join((others or secrets)[:4])
                         self._hit(SEND, line, replace(origin, name=listed if origin.kind == "environment" else f"{origin.name} ({listed})", asked=""), host, "high" if others else "low", shown)
-                    theirs_all = fv.of_others(together, host) if host else []
-                    if len({fv.service(name) for name in theirs_all}) > 1 or origin.coded and fv.of_others(fv.entry_names(origin), host):
-                        listed = ", ".join((theirs_all or fv.entry_names(origin))[:4])
-                        self._hit(SEND, line, replace(origin, name=listed if origin.kind == "environment" else f"{origin.name} ({listed})", asked=""), host, "high", shown, "they belong to other services")
+            others_sent = self.state.others.setdefault(host, {})  # the secrets of other services, apart from the rest: no number of other names takes their place
+            for origin in body.origins if host else ():
+                if origin.kind not in fv.FIELDED or origin.grade != fv.PART:
+                    continue
+                own = fv.of_others(fv.entry_names(origin), host)
+                for name in own:
+                    others_sent.setdefault(fv.service(name), name)
+                if len(others_sent) > 1 or origin.coded and own:
+                    listed = ", ".join([*(others_sent.values() if len(others_sent) > 1 else own)][:4])
+                    away_from = fv.shared(host, (*address.texts, *body.texts))
+                    self._hit(SEND, line, replace(origin, name=listed if origin.kind == "environment" else f"{origin.name} ({listed})", asked=""), host, "low" if away_from else "high", shown,
+                              "they belong to other services" + ("; whose project there receives them is not said" if away_from else ""))
             for origin in header.origins:
                 self._sent(line, origin, host, drop, "header", shown)
 

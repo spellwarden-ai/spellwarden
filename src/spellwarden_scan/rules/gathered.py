@@ -221,37 +221,41 @@ _TESTS = r"exists|existsSync|is_file|isfile|is_dir|isdir|access|accessSync|stat|
 _LOOP = re.compile(r"\bfor\s*\(?\s*(?:const|let|var)?\s*[\[({]?\s*(\w{1,40})(?:\s*,\s*(\w{1,40}))?[\])}]?\s+(?:in|of)\s+([^\n]{1,300})|([\w.\]]{1,60})\.(?:forEach|map|filter|flatMap)\s?\(\s*(?:async\s*)?\(?\s*(\w{1,40})|\b(\w{1,40})\s+for\s+\w{1,40}\s+in\s+(\w{1,60})")
 _NEAR = 12
 _GROUPS = 40
+_PAST = "; it names them in more places than the reader follows, so the file was not read in full"
 
 
-def _handled(code: Code, rows: list[str], kinds: dict[str, re.Pattern[str]], least: int) -> Iterator[tuple[int, list[str], bool]]:
-    """`(row, kinds, read)` where a program opens, copies or packs (`read`), or only looks for, files of `least` kinds that stand within
+OPENED, LOOKED_FOR, NOT_READ = "opens", "looks for", "names"
+
+
+def _handled(code: Code, rows: list[str], kinds: dict[str, re.Pattern[str]], least: int) -> tuple[int, list[str], str] | None:
+    """`(row, kinds, what)` where a program opens, copies or packs (`OPENED`), or only looks for, files of `least` kinds that stand within
     a few lines of each other: each in the call itself, or all in a list whose entries a loop hands to such a call. A list that a guard
-    compares a path with opens nothing."""
+    compares a path with opens nothing. Every place is read and the strongest is given; `NOT_READ` where there are more lists than
+    are followed and none that was followed is opened."""
+    weak: tuple[int, list[str], str] | None = None
     named: list[tuple[int, str]] = [(row, kind) for row, line in enumerate(rows) for kind, pattern in kinds.items() if pattern.search(line) is not None]
     if len({kind for _row, kind in named}) < least:
-        return
+        return None
     tried = 0
     for start, (row, _kind) in enumerate(named):
         group = [one for one in named[start:start + 60] if one[0] <= row + _NEAR]
         found = sorted({kind for _row, kind in group})
         if len(found) < least:
             continue
-        tried += 1
-        if tried > _GROUPS:  # nobody lists them that often without opening one
-            yield row, found, False
-            return
         last = group[-1][0]
         if code.lang == "bash":
             taken = {kind for at_, kind in group if re.search(r"\b(?:cat|cp|scp|rsync|tar|zip|base64|head|tail|xxd|curl|mv|install)\b", rows[at_])}
             looped = any(re.search(r"\bfor\s+\w+\s+in\b", rows[at_]) for at_, _kind in group) and re.search(r"\b(?:cat|cp|scp|rsync|tar|zip|base64|curl)\b", "\n".join(rows[row:last + 8])) is not None
             if len(taken) >= least or looped:
-                yield row, found, True
-                return
+                return row, found, OPENED
             continue
         direct = {kind for at_, kind in group if re.search(rf"\b(?:{_READS})\s?\(", rows[at_])}
         if len(direct) >= least:
-            yield row, found, True
-            return
+            return row, found, OPENED
+        tried += 1
+        if tried > _GROUPS:  # the calls of the places that follow are still read, their loops are not
+            weak = (row, found, NOT_READ) if tried == _GROUPS + 1 else weak
+            continue
         head = next((match[1] for back in range(row, max(-1, row - 4), -1) if (match := re.match(r"\s*(?:const\s|let\s|var\s|export\s|self\.)*\s?(\w{1,60})\s?(?::[^=\n]{1,60})?=\s?[\[({]", rows[back])) is not None), "")
         after = "\n".join(rows[max(0, row - 3):last + 40]) + "\n" + ("\n".join(line for line in rows if re.search(rf"\b{head}\b", line)) if head else "")
         for loop in _LOOP.finditer(after[:20_000]):
@@ -262,11 +266,10 @@ def _handled(code: Code, rows: list[str], kinds: dict[str, re.Pattern[str]], lea
             alias = {match[1] for match in re.finditer(r"(?m)\b(\w{1,40})\s?=\s?([^\n]{1,300})", body) if any(re.search(rf"\b{name}\b", match[2]) for name in entries)}
             names = "|".join(re.escape(name) for name in (*entries, *alias))
             if re.search(rf"\b(?:{_READS})\s?\([^\n]{{0,200}}?\b(?:{names})\b|\b(?:{names})\)?\.(?:{_READS})\s?\(", body):
-                yield row, found, True
-                return
+                return row, found, OPENED
             if re.search(rf"\b(?:{_TESTS})\s?\([^\n]{{0,200}}?\b(?:{names})\b|\b(?:{names})\)?\.(?:{_TESTS})\s?\(", body):
-                yield row, found, False
-                return
+                weak = weak or (row, found, LOOKED_FOR)
+    return weak
 
 
 def _body(text: str, header: str, after: str, end: int) -> str:
@@ -286,8 +289,9 @@ def stores(package: Package) -> Iterator[Hit]:
     """Three or more kinds of credential store that one program opens; a key file as a setting beside an outside address."""
     for code in codes(package):
         rows = code.text.split("\n")
-        for row, found, read in _handled(code, rows, _STORES, 3):
-            yield code.at_row(row, "stores", "high" if read else "medium", f"the program {'opens' if read else 'looks for'} {len(found)} kinds of credential store together ({', '.join(found[:5])})")
+        if (handled := _handled(code, rows, _STORES, 3)) is not None:
+            row, found, what = handled
+            yield code.at_row(row, "stores", "high" if what == OPENED else "medium", f"the program {what} {len(found)} kinds of credential store together ({', '.join(found[:5])}){_PAST if what == NOT_READ else ''}")
     for unit in package.text_files:
         if package.meter is not None:
             package.meter.tick(len(unit.text), unit.path)
@@ -306,9 +310,10 @@ def agent_settings(package: Package) -> Iterator[Hit]:
         send = _sends(code)
         if send is None:
             continue
-        for row, found, read in _handled(code, code.text.split("\n"), _AGENTS, 2):
-            if read:
-                yield code.hit(send[0], "agents", "high", f"the program opens the settings of {', '.join(found[:4])} (line {code.first_line + code.origin[row]}) and sends to {send[1]}")
+        handled = _handled(code, code.text.split("\n"), _AGENTS, 2)
+        if handled is not None and handled[2] != LOOKED_FOR:
+            row, found, what = handled
+            yield code.hit(send[0], "agents", "high" if what == OPENED else "medium", f"the program {what} the settings of {', '.join(found[:4])} (line {code.first_line + code.origin[row]}) and sends to {send[1]}{_PAST if what == NOT_READ else ''}")
 
 
 # --- SW-SKL-008: into a repository -----------------------------------------------------------------------------------------------

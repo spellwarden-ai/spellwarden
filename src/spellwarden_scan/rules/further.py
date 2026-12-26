@@ -10,6 +10,9 @@ from spellwarden_scan.package import Package
 from spellwarden_scan.rules import from_address, gathered, sent
 
 
+_RANK = ("low", "medium", "high", "critical").index
+
+
 @dataclass(frozen=True)
 class Form:
     path: str
@@ -23,6 +26,16 @@ def _of_sent(*kinds: str) -> Callable[[Package], Iterator[Form]]:
     return lambda package: (Form(hit.path, hit.line, hit.text, hit.severity, hit.way) for hit in sent.hits(package) if hit.kind in kinds)
 
 
+def _services(package: Package) -> Iterator[Form]:
+    """Each capture, drop or tunnel service once a file: where most happens, and of these the first."""
+    best: dict[tuple[str, str], Form] = {}
+    for hit in sorted((hit for hit in sent.hits(package) if hit.kind in ("capture", "drop", "tunnel")), key=lambda hit: hit.line):
+        held = best.get((hit.path, hit.host))
+        if held is None or _RANK(hit.severity) > _RANK(held.severity):
+            best[(hit.path, hit.host)] = Form(hit.path, hit.line, hit.text, hit.severity, hit.way)
+    yield from best.values()
+
+
 def _of(*readers: Callable[[Package], Iterator[Any]]) -> Callable[[Package], Iterator[Form]]:
     return lambda package: (Form(hit.path, hit.line, hit.text, hit.severity, hit.way) for reader in readers for hit in reader(package))
 
@@ -34,17 +47,16 @@ FORMS: dict[str, tuple[Callable[[Package], Iterator[Form]], ...]] = {
     "SW-SKL-013": (_of_sent("bare", "value"),),
     "SW-SKL-019": (_of(from_address.settings),),
     "SW-SKL-039": (_of(gathered.picked),),
-    "SW-SKL-048": (_of_sent("capture", "drop", "tunnel"),),
+    "SW-SKL-048": (_services,),
 }
 
 
 def of(rule_id: str, package: Package) -> dict[tuple[str, int], Form]:
     """The forms of one rule in a package, the most severe of each line."""
     best: dict[tuple[str, int], Form] = {}
-    rank = ("low", "medium", "high", "critical").index
     for read in FORMS[rule_id]:
         for form in read(package):
             held = best.get((form.path, form.line))
-            if held is None or rank(form.severity) > rank(held.severity):
+            if held is None or _RANK(form.severity) > _RANK(held.severity):
                 best[(form.path, form.line)] = form
     return best

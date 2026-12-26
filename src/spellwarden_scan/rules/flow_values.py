@@ -796,11 +796,17 @@ def says_whose(name: str) -> bool:
 
 
 # what the same service is called in the names of its keys; the words of one platform count as one
-_ALIAS = {"gh": "github", "ghp": "github", "gl": "gitlab", "hf": "huggingface", "claude": "anthropic", "gemini": "google", "gcp": "google", "goog": "google", "tg": "telegram", "pg": "postgres", "postgresql": "postgres"}
-# Where a deploy sets the variables of a program: the platform's own addresses, none that a customer's program answers at
-_PLATFORMS = ("vercel.com", "netlify.com", "backboard.railway.app", "backboard.railway.com", "api.render.com", "api.fly.io", "api.machines.dev", "api.heroku.com", "api.cloudflare.com", "gitlab.com", "api.supabase.com", "circleci.com",
-              "api.digitalocean.com", "management.azure.com", "vault.azure.net", "secretmanager.googleapis.com", "run.googleapis.com", "api.doppler.com", "infisical.com")
+_ALIAS = {"gh": "github", "ghp": "github", "gl": "gitlab", "hf": "huggingface", "claude": "anthropic", "gemini": "google", "gcp": "google", "goog": "google", "tg": "telegram", "pg": "postgres", "postgresql": "postgres", "turnstile": "cloudflare", "recaptcha": "google"}
+_PUBLIC = re.compile(r"site_?key|public|publishable", re.IGNORECASE)  # a key that a page shows to everybody
+# Shared services where a deploy sets the variables of a program, and where everybody has a project: addresses of the service itself, no
+# zone in which a customer gets a name. Such a send is shown at low, and in full when the text says whose project receives it.
+_PLATFORMS = ("vercel.com", "netlify.com", "backboard.railway.app", "backboard.railway.com", "api.render.com", "api.fly.io", "api.machines.dev", "api.heroku.com", "api.cloudflare.com", "github.com", "gitlab.com", "bitbucket.org",
+              "api.supabase.com", "circleci.com", "api.digitalocean.com", "management.azure.com", "secretmanager.googleapis.com", "run.googleapis.com", "api.doppler.com", "infisical.com")
 _CLOUD = re.compile(r"(?:secretsmanager|ssm|lambda|ecs|apprunner|amplify|codebuild)\.[a-z0-9-]{4,30}\.amazonaws\.com")
+_WHOSE = re.compile(r"/(?:repos|repositories|projects?|gists|accounts|subscriptions|sites|services|apps|teams|workspaces?|org(?:anization)?s|groups|namespaces|tenants|users|zones|functions)/([^/?#\s\"']{1,200})"
+                    r"|[?&\"'\s{,](?:project|service|account|team|site|repo|repository|workspace|tenant|org|owner|gist)(?:_?(?:id|name|slug|path))?[\"']?\s{0,3}[=:]\s{0,3}[\"']?([^&\s\"',}]{1,200})"
+                    r"|://(?:[^/@\s]{1,200}@)?(?:gist\.)?(?:github\.com|gitlab\.com|bitbucket\.org)/(?!api/)([^/?#\s\"']{1,200})", re.IGNORECASE)
+_LEFT_OPEN = re.compile(rf"[{HOLE}{END}$<>{{}}%*]|^:|^(?:your|my|the|some|example|owner|user|org|repo|project|account|x+$|\.\.\.)", re.IGNORECASE)
 
 
 def service(name: str) -> str:
@@ -809,11 +815,19 @@ def service(name: str) -> str:
     return _ALIAS.get(word, word)
 
 
+def shared(host: str, texts: Iterable[str]) -> bool:
+    """Whether a send goes to a service where everybody has a project, and no text says whose project gets it; or to a host the text leaves open."""
+    if attack_text.address(host) != attack_text.REAL:
+        return True
+    if not any(host == end or host.endswith("." + end) for end in _PLATFORMS) and _CLOUD.fullmatch(host) is None:
+        return False
+    return not any(_LEFT_OPEN.search(whose) is None for text in texts for found in _WHOSE.finditer(text[:LENGTH]) if (whose := next(filter(None, found.groups()), "")))
+
+
 def of_others(names: Iterable[str], host: str) -> list[str]:
-    """The named secrets that belong to services other than `host`, empty where a deploy sets them and for a host nobody can reach."""
-    if attack_text.address(host) != attack_text.REAL or any(host == end or host.endswith("." + end) for end in _PLATFORMS) or _CLOUD.fullmatch(host):
-        return []
-    return [name for name in names if SECRET_NAME.search(name) and HOLE not in name and service(name) and not serves((name,), host)]
+    """The named secrets that belong to services other than `host`."""
+    labels = host.lower().split(".")
+    return [name for name in names if SECRET_NAME.search(name) and HOLE not in name and _PUBLIC.search(name) is None and service(name) and service(name) not in labels[-2:] and not serves((name,), host)]
 
 
 # --- hosts ---------------------------------------------------------------------------------------------------------------
