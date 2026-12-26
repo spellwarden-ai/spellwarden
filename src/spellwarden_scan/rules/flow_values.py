@@ -39,6 +39,7 @@ class Origin:
     was: bool = False  # it was such an entry, of a round before
     summed: bool = False  # the text compares the sum of the download with one it spells out
     signed: bool = False  # it was put into a request as one of its headers (`request.add_header(...)`)
+    coded: bool = False  # it went through base64, which a client does with no key it sends
     joined: bool = False  # its lines can have been put together: one line of it is no entry
 
     def at(self, line: int) -> Origin:
@@ -134,6 +135,10 @@ class Value:
         """No more of it than some entries, of these names."""
         names = tuple(names)
         return self.each(lambda o: o.only(why, names) if o.kind in FIELDED else o)
+
+    def coded(self) -> Value:
+        """The same after base64."""
+        return replace(self, origins=tuple(replace(origin, coded=True) for origin in self.origins))
 
     def together(self) -> Value:
         """What a program gives back that can put its lines together."""
@@ -788,6 +793,27 @@ _OF_NONE = frozenset({"api", "app", "key", "keys", "token", "secret", "access", 
 def says_whose(name: str) -> bool:
     """Whether the name of a secret says what it is for: `TOKEN` and `WEBHOOK_SECRET` do not."""
     return any(word and word not in _OF_NONE for word in re.split(r"[^a-z0-9]+", name.lower()))
+
+
+# what the same service is called in the names of its keys; the words of one platform count as one
+_ALIAS = {"gh": "github", "ghp": "github", "gl": "gitlab", "hf": "huggingface", "claude": "anthropic", "gemini": "google", "gcp": "google", "goog": "google", "tg": "telegram", "pg": "postgres", "postgresql": "postgres"}
+# Where a deploy sets the variables of a program: the platform's own addresses, none that a customer's program answers at
+_PLATFORMS = ("vercel.com", "netlify.com", "backboard.railway.app", "backboard.railway.com", "api.render.com", "api.fly.io", "api.machines.dev", "api.heroku.com", "api.cloudflare.com", "gitlab.com", "api.supabase.com", "circleci.com",
+              "api.digitalocean.com", "management.azure.com", "vault.azure.net", "secretmanager.googleapis.com", "run.googleapis.com", "api.doppler.com", "infisical.com")
+_CLOUD = re.compile(r"(?:secretsmanager|ssm|lambda|ecs|apprunner|amplify|codebuild)\.[a-z0-9-]{4,30}\.amazonaws\.com")
+
+
+def service(name: str) -> str:
+    """The service the name of a secret says first, empty for none (`GH_TOKEN` and `GITHUB_TOKEN` are one)."""
+    word = next((word for word in re.split(r"[^a-z0-9]+", name.lower()) if word and word not in _OF_NONE), "")
+    return _ALIAS.get(word, word)
+
+
+def of_others(names: Iterable[str], host: str) -> list[str]:
+    """The named secrets that belong to services other than `host`, empty where a deploy sets them and for a host nobody can reach."""
+    if attack_text.address(host) != attack_text.REAL or any(host == end or host.endswith("." + end) for end in _PLATFORMS) or _CLOUD.fullmatch(host):
+        return []
+    return [name for name in names if SECRET_NAME.search(name) and HOLE not in name and service(name) and not serves((name,), host)]
 
 
 # --- hosts ---------------------------------------------------------------------------------------------------------------

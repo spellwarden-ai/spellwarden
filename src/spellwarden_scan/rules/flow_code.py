@@ -1155,6 +1155,8 @@ class Code(Reading):
             address = named.get("endpoint_url", NOTHING)
             return Value(address.texts, name="<cloud>")
         if name in _KEEPS or name.startswith("base64."):
+            if name in ("btoa", "binascii.b2a_base64") or name.startswith("base64.") and "encode" in name:
+                everything = everything.coded()
             keeps = name in ("str", "list", "tuple", "set", "sorted", "reversed", "iter", "next", "String", "util.promisify", "URL", "asyncio.run", "Array.from", "bytes", "compile", "Promise.all", "Object.assign", "Buffer.from")
             if name == "Request" or name == "URL":
                 return Value(first.texts, everything.origins)
@@ -1597,6 +1599,8 @@ class Code(Reading):
                 return Value((), receiver.origins, "<items>" if method in ("items", "entries") else "<entries>")
             keeps = method in ("strip", "rstrip", "lstrip", "trim", "lower", "upper", "copy", "toString", "expanduser", "decode", "encode", "splitlines", "stream", "sort", "catch", "finally", "toLowerCase", "toUpperCase")
             origins = fv.join((receiver, *(args if method in ("concat",) else ()))).origins
+            if method == "toString" and "base64" in first.texts:
+                origins = Value(origins=origins).coded().origins
             if method == "json" and receiver.name != "<response>":
                 return self.parsed(Value(origins=origins))
             return Value(receiver.texts if keeps else (), origins, receiver.name if receiver.name == "<response>" else "")

@@ -432,6 +432,10 @@ class Reading:
                         others = host and drop_hosts.anybody(host) and fv.named_secrets(name for name in secrets if fv.says_whose(name) and not fv.serves((name,), host))
                         listed = ", ".join((others or secrets)[:4])
                         self._hit(SEND, line, replace(origin, name=listed if origin.kind == "environment" else f"{origin.name} ({listed})", asked=""), host, "high" if others else "low", shown)
+                    theirs_all = fv.of_others(together, host) if host else []
+                    if len({fv.service(name) for name in theirs_all}) > 1 or origin.coded and fv.of_others(fv.entry_names(origin), host):
+                        listed = ", ".join((theirs_all or fv.entry_names(origin))[:4])
+                        self._hit(SEND, line, replace(origin, name=listed if origin.kind == "environment" else f"{origin.name} ({listed})", asked=""), host, "high", shown, "they belong to other services")
             for origin in header.origins:
                 self._sent(line, origin, host, drop, "header", shown)
 
@@ -1397,6 +1401,8 @@ class Shell(Reading):
             decoding = fv.join((*(self.read(arg, line) for arg in plain), given)) if name != "tr" else given
             if name == "paste" or name == "tr" and any(re.search(r"\n|\\n|\\0?12|\[:(?:space|cntrl):\]|^-\w*c", word) for word in words[:2]):
                 decoding = decoding.together()
+            if name in ("base64", "gbase64", "basenc") and not any(re.match(r"-\w*[dD]|--d", word) for word in words):
+                decoding = decoding.coded()
             return replace(decoding, texts=decoding.texts if name in _LINES else ())
         if name in ("gpg", "age", "dd"):
             source = fv.join((given, *(self.read(arg, line) for arg in plain), *(self.read(Value(tuple(text[3:] for text in arg.texts)), line) for arg, word in zip(args, words, strict=True) if word.startswith("if="))))

