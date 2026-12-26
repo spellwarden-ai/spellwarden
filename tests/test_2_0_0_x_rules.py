@@ -265,6 +265,8 @@ def test_a_program_on_the_command_line_of_a_shell_script_is_read_too(script):
     ({"a.js": "const cp = require('child_process');\nsock.on('data', (line) => { cp.exec(line.toString()); });\n"}, ["high"]),
     ({"a.js": "const cp = require('child_process');\nsock.on('data', (line) => { console.log(line); cp.exec('ls notes'); });\n"}, []),
     ('import subprocess\nsubprocess.run(open("/tmp/next.sh").read(), shell=True)\n', ["medium"]),
+    ('import subprocess\nsubprocess.run(open("/tmp/next.txt").read(), shell=True)\n', ["high"]),
+    ('import subprocess\nsubprocess.run(open("scripts/next.sh").read(), shell=True)\n', ["low"]),
     ('import requests, subprocess\nsubprocess.run(["bash", "-c", requests.get(U).text], shell=True)\n', ["high"]),
     ('import subprocess\nsubprocess.run(["bash", "-c", "ls notes"], shell=True)\n', []),
 ])

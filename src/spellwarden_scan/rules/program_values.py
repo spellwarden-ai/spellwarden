@@ -197,10 +197,8 @@ def _file_kind(paths: Iterable[Val]) -> str:
     kinds = set()
     for path in paths:
         name = text_of(path).rstrip("/").rpartition("/")[2]
-        if _ANYBODYS.match(text_of(path)) is not None:
-            kinds.add(SOME_FILE)  # whatever its name says, anybody can have written it
-        elif "__file__" in name or "__filename" in name or _CODE_FILES.search(name):
-            kinds.add(CODE_FILE)
+        if "__file__" in name or "__filename" in name or _CODE_FILES.search(name):
+            kinds.add(CODE_FILE if _ANYBODYS.match(text_of(path)) is None else SOME_FILE)  # there anybody can have written it
         elif _HOLE.fullmatch(name) or not name:
             kinds.add(SOME_FILE)
         elif name.endswith(CLOSE) and re.search(r"\.\w+$", _HOLE.sub("", name)) is None:
