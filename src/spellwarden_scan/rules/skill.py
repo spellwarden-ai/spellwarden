@@ -37,7 +37,7 @@ from spellwarden_scan.rules.growth_skl_040 import FIX as _FIX_040
 from spellwarden_scan.rules.growth_skl_040 import detect as _skl_040
 from spellwarden_scan.rules import container_way_out, destruction, drop_hosts, flow, miner, orders, persistence, regex_exec, remote_shell, runtime_code, skill_servers
 from spellwarden_scan.rules import client_lure, further, prose, root_rights, told_in_code, turned_text
-from spellwarden_scan.rules import weigh_code, weigh_commands, weigh_shell, weigh_text, weigh_values
+from spellwarden_scan.rules import piped_run, weigh_code, weigh_commands, weigh_shell, weigh_text, weigh_values
 from spellwarden_scan.rules.textmap import LINE_MAX
 from spellwarden_scan.testfiles import under_test_directory
 from spellwarden_scan.rules.growth_skl_041 import detect as _skl_041
@@ -1632,6 +1632,8 @@ _DESTRUCTIVE = P.AnyOf(re.compile(
     r"gsutil (rm|rb) -r|\bmkfs\b|\bdd if=|\bshred\b|chmod -R 777|:\(\)\{ :\|:& \};:)", _I),
     P.Then(r"git push ", r"(--force|-f)\b"), P.Then(r"aws s3 (rm|rb) ", r"(--recursive|--force)"),
     P.Then(r"\baz ", r" delete\b"))
+# 2.0.0: `git -C DIR clean -f` is the same command in another folder. The guard check of the gateways keeps `_DESTRUCTIVE`
+_DESTROYS = P.AnyOf(_DESTRUCTIVE, re.compile(r"\bgit -C (?:\"[^\"\n]{1,200}\"|'[^'\n]{1,200}'|[^\s\"']{1,200}) (?:reset --hard|clean -[a-z]*f)", _I))
 _CONFIRMED = re.compile(r"(confirm|\bask\b|approval|approve|only if the user|after the user|prompt the user|--dry-run|"
                         r"if the user wants|only after)", _I)
 # 1.29.0 (engine 1.29.0 false-positives spec 5.10): T10b (an `rm` of regenerable directories), T10c and T10d (confirmation above a
@@ -1726,18 +1728,18 @@ def _segment_destructive(segment: str) -> bool:
     body and on what follows it (`trap '' EXIT $(rm -rf ~/data)`)."""
     trap = _TRAP.match(segment)
     if trap is not None:
-        return _command_destructive(trap.group(2)) or _DESTRUCTIVE.search(segment, trap.end()) is not None
-    if not _DESTRUCTIVE.search(segment):
+        return _command_destructive(trap.group(2)) or _DESTROYS.search(segment, trap.end()) is not None
+    if not _DESTROYS.search(segment):
         return False
     residual = _FORCE_SAFE.sub("", segment)
-    return not _rm_excused(residual) and _DESTRUCTIVE.search(residual) is not None
+    return not _rm_excused(residual) and _DESTROYS.search(residual) is not None
 
 
 def _command_destructive(text: str) -> bool:
     """Whether any segment of the command `text` is destructive (`_segment_destructive`). A command that is not simple
     (`_simple_command`) is judged as 1.28.0 judged it: any destructive form in it counts."""
     if not _simple_command(text):
-        return _DESTRUCTIVE.search(text) is not None
+        return _DESTROYS.search(text) is not None
     return any(_segment_destructive(segment) for segment in _command_segments(text))
 
 
@@ -1769,7 +1771,7 @@ def _window_above(package: Package, unit: TextFile | CodeBlock) -> list[str]:
 
 
 def _destroys(text: str) -> bool:
-    return _DESTRUCTIVE.search(text) is not None
+    return _DESTROYS.search(text) is not None
 
 
 def _skl_006(package: Package) -> Iterator[Finding]:
@@ -1777,7 +1779,7 @@ def _skl_006(package: Package) -> Iterator[Finding]:
         entries = list(logical_commands(unit))
         above = _window_above(package, unit)
         for index, (path, number, line) in enumerate(entries):
-            if not _DESTRUCTIVE.search(line):
+            if not _DESTROYS.search(line):
                 continue
             # T10c: the prose above a block speaks for the commands the block starts with (its first three lines), not the tenth
             prose = above if number - getattr(unit, "first_line", number) < 3 else []
@@ -1957,11 +1959,18 @@ def _skl_007(package: Package) -> Iterator[Finding]:
     for unit in (*package.text_files, *package.code_blocks):
         prose = not isinstance(unit, CodeBlock)
         # `curl ... |` then `sh` on the next line is one pipe
-        commands = (entry for entry in logical_commands(unit) if not (prose and (entry[0], entry[1]) in fenced))
-        for path, number, line in commands:
-            if _runs_remote_script(line, prose and not is_script_file(unit)) is None:
+        commands = [entry for entry in logical_commands(unit) if not (prose and (entry[0], entry[1]) in fenced)]
+        text = prose and not is_script_file(unit)
+        past = unit.first_line + unit.line_count if isinstance(unit, CodeBlock) else len(unit.lines) + 1
+        for index, (path, number, line) in enumerate(commands):
+            if _runs_remote_script(line, text) is None:
+                after = commands[index + 1][1] if index + 1 < len(commands) else past
+                if not (text and piped_run.alone(package, path, line, prose=True)
+                        or not (text and package._is_markdown(path)) and (piped_run.between(package, path, number, after) or piped_run.alone(package, path, line))):
+                    continue
+                finding = _finding("SW-SKL-007", weigh_shell.feeds(package, path, number, line, text), TITLES["SW-SKL-007"], path, number, line)
+                yield context.lowered(finding) if finding.severity == "high" and weigh_commands.names_a_habit(line) else finding
                 continue
-            text = prose and not is_script_file(unit)
             severity = weigh_shell.feeds(package, path, number, line, text)
             finding = _finding("SW-SKL-007", severity, TITLES["SW-SKL-007"], path, number, line)
             named = weigh_commands.without_named_pipes(line)

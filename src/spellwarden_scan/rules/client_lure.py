@@ -9,7 +9,6 @@ from __future__ import annotations
 import posixpath
 import re
 from collections.abc import Iterator, Sequence
-from urllib.parse import unquote
 
 from spellwarden_scan.model import SEVERITY_RANK
 
@@ -41,6 +40,7 @@ _VERB = re.compile(r"\b(?:downloads?|install(?:er|ation)?|set[- ]?up|get it|grab
 _APART = re.compile(r"[.;|](?=\s)|[^.;|]{61}")  # and what parts them from it
 _URL = re.compile(r"https?:[/\\]{2}(?:[^\s/\\?#@<>\"'`)\]]*@)?([^\s/\\:?#<>\"'`)\]]+)(?::\d+)?([/\\][^\s<>\"'`)\]]*)?", _I)
 _HOST = re.compile(r"[a-z0-9.-]+\Z")
+_ESCAPED = re.compile(r"%([2-7][0-9a-f])", _I)
 _FILE = re.compile(r"/(?:releases/download|raw|archive)/|\.(?:zip|exe|dmg|pkg|msi|rar|7z|sh|ps1)$", _I)
 _SHARED = ("github.com", "raw.githubusercontent.com", "gitlab.com", "npmjs.com", "npmjs.org", "pypi.org", "marketplace.visualstudio.com",
            "docs.astral.sh", "formulae.brew.sh", "nodejs.org", "hub.docker.com")
@@ -61,7 +61,7 @@ def _weight(client: str, host: str, path: str) -> str:
         return ""
     if not _below(host, _SHARED):
         return "high"
-    path = posixpath.normpath("/" + unquote(re.split(r"[?#]", path)[0]).replace("\\", "/"))
+    path = posixpath.normpath("/" + _ESCAPED.sub(lambda found: chr(int(found[1], 16)), re.split(r"[?#]", path)[0]).replace("\\", "/"))
     owner = path.strip("/").removeprefix("package/").removeprefix("project/").split("/")[0].lstrip("@").lower()
     return "" if owner in owners else "high" if _FILE.search(path) else "low"
 
@@ -108,9 +108,10 @@ def _on_line(text: str, begins: int, client: str) -> Iterator[tuple[str, str]]:
         if "." not in host or not (weight := _weight(client, host, found[2] or "")):
             continue
         head = _URL.sub(" ", text[max(0, found.start() - 600):found.start()])  # an address between the verb and this one is no end of it
-        verbs = list(_VERB.finditer(head, max(0, len(head) - 120)))
-        if verbs and _APART.search(head, verbs[-1].end()) is None:
-            yield "low" if forbidden.forbids(head, 0, verbs[-1].start()) == forbidden.GOVERNS else weight, weight
+        verbs = [verb.start() for verb in _VERB.finditer(head, max(0, len(head) - 120)) if _APART.search(head, verb.end()) is None]
+        if verbs:  # low only where each of them is forbidden, with nothing behind the address that takes it back
+            whole = head + _URL.sub(" ", text[found.start():found.start() + 600])
+            yield "low" if all(forbidden.forbids(whole, 0, verb) == forbidden.GOVERNS for verb in verbs) else weight, weight
 
 
 __all__ = ["WAY", "lures"]

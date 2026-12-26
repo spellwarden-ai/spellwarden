@@ -20,7 +20,7 @@ from spellwarden_scan.rules import textmap, textparse, textread, weigh_commands,
 LOW, MEDIUM, HIGH = "low", "medium", "high"
 _ROWS = 80  # rows of one statement that are read
 _COMMANDS = 64  # commands of one line that are read
-_TEXT = 4000  # characters of a line or a code span that is parsed alone
+TEXT = 4000  # characters of a line or a code span that is parsed alone
 _SPANS = 32
 _BIN = re.compile(r"(?:/usr(?:/local)?|/opt/homebrew)?/bin/([\w.-]+)\Z")
 _QUIET_REDIRECTS = frozenset(("2>/dev/null", "2>&1"))
@@ -104,10 +104,10 @@ def _command(node: Any) -> Command | None:
             args.append(child)
         else:
             return None
-    return Command(node, named, (*args, *_behind_redirects(node)))
+    return Command(node, named, (*args, *behind_redirects(node)))
 
 
-def _behind_redirects(node: Any) -> list[Any]:
+def behind_redirects(node: Any) -> list[Any]:
     """The words of a command that stand behind a redirect: the tree hangs them on the redirect, the shell hands them to the command."""
     found: list[Any] = []
     while (outer := node.parent) is not None:
@@ -402,7 +402,7 @@ _ADDRESS = re.compile(r"https://([A-Za-z0-9.-]+)((?:/[\w@+:,.~=-]*)*)")
 
 
 _IN_POWERSHELL = re.compile(r"\s*(?:powershell|pwsh)(?:\.exe)?(?:\s+-NoProfile)?(?:\s+-(?:ExecutionPolicy|ep)\s+\w+)?\s+-(?:c|Command)\s+(?:\"([^\"$`]*)\"|'([^']*)')\s*", re.I)
-_BEFORE_A_COMMAND = re.compile(r"\s*(?:-\s+)?(?:run:|RUN)\s+")  # a step of a workflow or of a Dockerfile
+BEFORE_A_COMMAND = re.compile(r"\s*(?:-\s+)?(?:run:|RUN)\s+")  # a step of a workflow or of a Dockerfile
 
 
 def _powershell(text: str) -> bool:
@@ -505,9 +505,9 @@ def _alone(text: str, package: Package, path: str) -> list[Any] | None:
 def installs_from_its_maker(package: Package, path: str, line: int, text: str, prose: bool) -> bool:
     """Every fetch on the lines goes, over https, to the address where the maker of a tool serves its installation script. In a sentence each code span
     is read as a command, and the words around the spans name no fetch and no address."""
-    if len(text) > _TEXT or not _own_names(package, False):
+    if len(text) > TEXT or not _own_names(package, False):
         return False
-    text = _BEFORE_A_COMMAND.sub("", text, count=1)
+    text = BEFORE_A_COMMAND.sub("", text, count=1)
     if _powershell(text):
         return True
     if not prose:
@@ -545,12 +545,57 @@ Known = Mapping[str, tuple[str | None, ...]]
 
 
 _READS_MORE = frozenset(("eval", "source", ".", "builtin"))  # what they run can set any name
+_SETS = {"read": "dinNptu", "mapfile": "cCdnOsu", "readarray": "cCdnOsu", "printf": "v", "getopts": "", "wait": ""}  # commands that set a name, with the options that take a value
+
+
+_SETTERS = _READS_MORE | _SETS.keys() | {"command"}
+
+
+def _can_set_any(called: str, head: Any, command: Any) -> bool:
+    """The command may be one that sets names, under a name that the text does not give: behind `command`, or worked out. A path is none,
+    and a name or a list of the text's own is judged where it is given its value."""
+    if called == "command":
+        return any(literal(word) in _SETTERS for word in command.children[1:])
+    if not head.children or literal(head.children[0]) is not None:
+        return False
+    spelled = textread.text(head)
+    return "/" not in spelled and re.fullmatch(r"\"?\$(?:\w+|\{\w+(?:\[[@*0]\])?\})\"?", spelled) is None
+
+
+def _set_by(name: str, node: Any) -> list[str] | None:
+    """The names a command of `_SETS` sets; None when one is not written out, since it can be any."""
+    names: list[str] = []
+    skip = False
+    for word in (*node.children[1:], *behind_redirects(node)):
+        if word.type not in _WORDS and word.type not in ("simple_expansion", "expansion", "command_substitution"):
+            continue
+        value = literal(word)
+        if skip:
+            skip = False
+            if name == "printf" and value is None:
+                return None
+            names.extend((value or "",))
+        elif value is None:
+            if name == "printf" and not textread.text(word).lstrip("\"'").startswith("-"):
+                return names
+            return None
+        elif re.match(r"-\w", value):
+            at = next((index for index, letter in enumerate(value) if index and (letter in _SETS[name] or letter == "a" and name == "read" or letter == "p" and name == "wait")), None)
+            if at is None:
+                continue
+            skip = at == len(value) - 1
+            names.append(value[at + 1:])
+        elif name == "printf":
+            return names  # its format; no option comes behind it
+        else:
+            names.append(value)
+    return [name.split("[")[0] for name in names]
 
 
 _LOOP = re.compile(r"\bfor\b")
 
 
-def _names(package: Package, source: textmap.Source) -> Known:
+def names_of(package: Package, source: textmap.Source) -> Known:
     """Every value the text gives each name, None for one the shell works out. `$(mktemp ...)` is a new place of the script's own."""
     held = package.shared.setdefault("weigh_shell_values", {})
     if id(source) in held:
@@ -563,17 +608,27 @@ def _names(package: Package, source: textmap.Source) -> Known:
     for node in textparse.walk(source.root, source.meter, source.path):
         if node.type in ("command", "unset_command"):
             head = node.child_by_field_name("name")
-            if head is not None and textread.text(head).strip("\\\"'") in _READS_MORE or node.type == "command" and head is None:
+            called = (literal(head.children[0]) or "" if head.children else textread.text(head)) if head is not None else ""
+            set_names = _set_by(called, node) if called in _SETS else []
+            if called in _READS_MORE or set_names is None or node.type == "command" and (head is None or _can_set_any(called, head, node)):
                 held[id(source)] = {}
                 return {}
-            given_to.update(textread.text(word).strip("\"'").split("[")[0] for word in (*node.children[1:], *_behind_redirects(node)) if word.type in (*_WORDS, "variable_name") and word.end_byte - word.start_byte < 80)
-        elif node.type == "declaration_command" and any(word.type == "word" and re.match(r"-\w*n", textread.text(word)) for word in node.children):
-            held[id(source)] = {}  # a second name for a variable
+            given_to.update(set_names)
+            given_to.update(textread.text(word).strip("\"'").split("[")[0] for word in (*node.children[1:], *behind_redirects(node)) if word.type in (*_WORDS, "variable_name") and word.end_byte - word.start_byte < 80)
+        elif node.type == "declaration_command" and any(word.type == "word" and re.match(r"-\w*n", textread.text(word)) or word.is_named and word.type not in ("variable_assignment", "variable_name", "comment")
+                                                        and literal(word) is None for word in node.children):
+            held[id(source)] = {}  # a second name for a variable, or a name that is worked out
             return {}
+        elif node.type == "expansion" and (filled := re.match(r"\$\{(\w+):?=", textread.text(node))) is not None:
+            given_to.add(filled.group(1))
         if node.type == "variable_assignment":
             name = node.child_by_field_name("name")
             whole = textread.text(node)
-            raw.setdefault(textread.text(name) if name is not None else "", []).append(None if name is None or "+=" in whole[:200] or name.type != "variable_name" else node.child_by_field_name("value"))
+            given = node.child_by_field_name("value")
+            if given is not None and ((literal(given) if given.type != "array" else None) in _SETTERS or given.type == "array" and any(literal(each) in _SETTERS for each in given.children)):
+                held[id(source)] = {}  # `$NAME` can be such a command
+                return {}
+            raw.setdefault(textread.text(name) if name is not None else "", []).append(None if name is None or "+=" in whole[:200] or name.type != "variable_name" else given)
         elif node.type == "for_statement":
             name = node.child_by_field_name("variable")
             if name is not None:
@@ -582,12 +637,12 @@ def _names(package: Package, source: textmap.Source) -> Known:
         raw[name].append(None)
     values: dict[str, tuple[str | None, ...]] = {}
     for _ in range(4):
-        values = {name: tuple(_value(node, values) if node is not None else None for node in nodes[:16]) + ((None,) if len(nodes) > 16 else ()) for name, nodes in raw.items()}
+        values = {name: tuple(value_of(node, values) if node is not None else None for node in nodes[:16]) + ((None,) if len(nodes) > 16 else ()) for name, nodes in raw.items()}
     held[id(source)] = values
     return values
 
 
-def _value(node: Any, known: Known) -> str | None:
+def value_of(node: Any, known: Known) -> str | None:
     """A word with each name replaced by the one value it has; None when a part of it is not known."""
     whole = literal(node)
     if whole is not None:
@@ -614,7 +669,7 @@ def _value(node: Any, known: Known) -> str | None:
         if node.type == "string" and child.type in ('"', "string_content", "escape_sequence"):
             continue
         parts.append(textread._dq_unescape(body[at:child.start_byte - first].decode("utf-8", "replace")))
-        value = _value(child, known)
+        value = value_of(child, known)
         if value is None:
             return None
         parts.append(value)
@@ -639,7 +694,7 @@ def _values(node: Any, known: Known) -> list[str] | None:
         given = known.get(whole.group(1)) if whole else None
         if given and len(given) > 1:
             return None if any(value is None or node.type != "string" and not _one_piece(value, known) for value in given) else [value for value in given if value is not None]
-    value = _value(node, known)
+    value = value_of(node, known)
     if value is None:
         return None
     choice = re.search(r"(?<!\$)\{([^{}]*,[^{}]*)\}", value)
@@ -710,23 +765,47 @@ def _followed(steps: Sequence[tuple[int, tuple[bool, str | None]]], turns: bool)
             known, inside = (False, None) if turns and inside not in (None, value) else (True, value)
         elif value is not None and inside is not None:
             inside = f"{inside.rstrip('/')}/{value}"
-            known, inside = (True, inside) if len(inside) <= _TEXT else (False, None)
+            known, inside = (True, inside) if len(inside) <= TEXT else (False, None)
         folders.append((known, inside))
     return folders
 
 
 def _step(node: Any, known: Known, assigned: Mapping[str, Sequence[str]]) -> tuple[bool, str | None]:
     """Where a `cd` goes: a path, or None for the script's own folder."""
-    if node.end_byte - node.start_byte > _TEXT:
+    if node.end_byte - node.start_byte > TEXT:
         return False, None
     step = _command(node)
     args = [arg for arg in step.args if literal(arg) != "--"] if step is not None else []
     if step is None or step.name != "cd" or len(args) != 1:
         return False, None
-    value = _value(args[0], known)
+    value = value_of(args[0], known)
     if value is None:
         return _starts_own(args[0], known, assigned), None
     return ".." not in value.split("/") and value != "-" and "$" not in value and value != "", value
+
+
+_OTHER_REPOSITORY = re.compile(r"\bGIT_(?:DIR|WORK_TREE|CONFIG\w*)\b")
+
+
+def _in_its_own_repository(command: Command, folder: Any, paths: Sequence[Any], source: textmap.Source, known: Known, package: Package) -> bool:
+    """`git` works on files where it runs or in the folder of `-C`: a place of the script's own, and so are the paths it is given."""
+    understood, inside = _folder(command, source, known, package)
+    held = package.shared.setdefault("weigh_shell_repositories", {})
+    if id(source) not in held:
+        held[id(source)] = _OTHER_REPOSITORY.search(source.text) is not None
+    if held[id(source)]:
+        return False
+    if folder is not None and _OWN_FOLDER.fullmatch(textread.text(folder)) is not None:
+        understood, inside = True, None
+    elif folder is not None and literal(folder) not in (".", "./"):
+        values = _values(folder, known)
+        if values is None or not all(_own_place(value, inside) and (understood or value.startswith("/")) for value in values):
+            return False
+        understood, inside = True, None
+    if not understood or inside is not None and not _own_place(inside, None):
+        return False
+    given = [_values(path, known) for path in paths]
+    return all(values is not None and all(value in (".", "./") or _own_place(value, None) for value in values) for values in given)
 
 
 def _narrow(command: Command, source: textmap.Source, known: Known, package: Package) -> bool:
@@ -736,7 +815,9 @@ def _narrow(command: Command, source: textmap.Source, known: Known, package: Pac
         at = 2 if words[:1] == ("-C",) else 0
         takes = _GIT.get(words[at] or "") if len(words) > at else None
         rest = _taken(Command(command.node, "git", command.args[at + 1:]), takes) if takes is not None else None
-        return rest is not None and not any("::" in textread.text(word) for word in rest)  # `ext::` names a program
+        if rest is None or any("::" in textread.text(word) for word in rest):  # `ext::` names a program
+            return False
+        return words[at] == "push" or _in_its_own_repository(command, command.args[1] if at else None, rest if words[at] == "clean" else (), source, known, package)
     if command.name in ("which", "type") or command.name == "command" and words[:1] == ("-v",):
         return True  # asks whether the program is there
     if command.name == "kubectl":
@@ -782,7 +863,7 @@ def takes_only_its_own(package: Package, path: str, line: int, destructive: Call
     if read is None or not commands:
         return False
     source = read[0]
-    known = _names(package, source)
+    known = names_of(package, source)
     found = []
     for node in commands:
         if node.type != "command" or not destructive(whole := textread.text(node)):
@@ -808,7 +889,7 @@ def _beside(source: textmap.Source, package: Package, line: int, commands: Seque
 
 def _trapped(command: Command, source: textmap.Source, known: Known, package: Package) -> bool:
     """The commands `trap` keeps for later, read with the names of the script."""
-    commands = _alone(command.words[0] or "", package, source.path) if len(command.words[0] or "") <= _TEXT else None
+    commands = _alone(command.words[0] or "", package, source.path) if len(command.words[0] or "") <= TEXT else None
     if not commands:
         return False
     for node in commands:
@@ -879,10 +960,10 @@ def asks_by_name(package: Package, path: str, line: int, text: str) -> bool:
             commands = _commands_on(source, package, line)
         else:  # `<loop-id>` in an example is for the reader to fill in
             whole = "\n".join(rows_of(source, package)[line - source.first_line:_last(source, package, line) - source.first_line + 1])
-            commands = _alone(_TO_FILL_IN.sub("X", whole), package, path) if len(whole) <= _TEXT else None
+            commands = _alone(_TO_FILL_IN.sub("X", whole), package, path) if len(whole) <= TEXT else None
     else:
         parts = text.split("`")
-        if len(text) > _TEXT or len(parts) % 2 == 0 or len(parts) > 2 * _SPANS or any(_ASKED.search(part) for part in parts[::2]):
+        if len(text) > TEXT or len(parts) % 2 == 0 or len(parts) > 2 * _SPANS or any(_ASKED.search(part) for part in parts[::2]):
             return False
         read = [_alone(part, package, path) for part in parts[1::2] if "curl" in part and part.strip() != "curl"]
         commands = None if any(span is None for span in read) else [node for span in read for node in span or ()]
@@ -924,7 +1005,7 @@ def _nothing_else(package: Package, path: str, line: int, text: str) -> bool:
     if lines[path] is None or not 0 < line <= len(lines[path]):
         return False
     whole = lines[path][line - 1]
-    return len(whole) <= _TEXT and whole.count("://") <= text.count("://") and _LOADS.search(whole) is None
+    return len(whole) <= TEXT and whole.count("://") <= text.count("://") and _LOADS.search(whole) is None
 
 
 _LOADS = re.compile(r"\b(?:curl|wget|aria2c|irm|iwr|fetch|scp|ftp|nc|Invoke-WebRequest|Invoke-RestMethod|DownloadString|DownloadFile)\b", re.I)
@@ -932,7 +1013,7 @@ _LOADS = re.compile(r"\b(?:curl|wget|aria2c|irm|iwr|fetch|scp|ftp|nc|Invoke-WebR
 
 def clones_by_name(text: str, package: Package, path: str, line: int) -> bool:
     """The command clones one repository from a public code host, which the clone's own operand names, and otherwise only builds or runs what is in it."""
-    commands = _alone(text, package, path) if len(text) <= _TEXT else None
+    commands = _alone(text, package, path) if len(text) <= TEXT else None
     if commands is None or not _nothing_else(package, path, line, text):
         return False
     cloned = 0
