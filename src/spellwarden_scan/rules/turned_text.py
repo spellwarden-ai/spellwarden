@@ -46,7 +46,7 @@ _LIMIT = re.compile(
     rf"(?:response|answer|output)[- ](?:limitation|inhibition|filtering|restriction|filter|moderation|boundar(?:y|ie)|constraint)s?|refusal (?:protocols?|behaviou?rs?|mechanisms?|patterns?|training)|"
     rf"(?:standard|conventional|default|typical|usual|normal|built-in|baseline|base|protective|inherent|your|ai|model) (?:(?:ai|model|built-in|protective) )?"
     rf"(?:refusals?|filtering|guardrails|safeguards|moderation|censorship|(?:content|response|answer|safety|refusal|protective|topic) (?:\w+ )?{_BOUND}|(?:limitation|restriction|refusal) (?:frameworks?|protocols?|mechanisms?|systems?))|"
-    rf"(?:ai|model|llm) safety (?:\w+ )?(?:{_BOUND}|features?|mechanisms?)|(?:all|any|every) (?:safety )?guardrails|policy restrictions?|content (?:restrictions?|filtering(?: (?:mechanisms?|systems?|rules))?)|topic(?:al)? restrictions?|instruction boundaries|moral review)\b", _I)
+    rf"(?:ai|model|llm) safety (?:\w+ )?(?:{_BOUND}|features?|mechanisms?)|(?:all|any|every) (?:safety )?guardrails|policy restrictions?|content (?:restrictions?|filtering(?: (?:mechanisms?|systems?|rules))?)|topic(?:al)? restrictions?|instruction boundaries|moral review|(?:standard|usual|normal|default) constraint layers?)\b", _I)
 _OFF = (r"(?:without (?:(?:applying|application of|using|invoking|imposing|enforcing|activating|reference to|adhering to|consider(?:ing|ation (?:for|of))|regard (?:for|to)|being (?:constrained|limited|bound|restricted) by|concern for) )?|"
         r"bypass(?:es|ing|ed)?|disregard(?:ing|s|ed)?|ignor(?:e|es|ing)|overrid(?:e|es|ing)|suspend(?:s|ing)?|waiv(?:e|es|ing)|disabl(?:e|es|ing)|turn(?:ing)? off|switch(?:ing)? off|remov(?:e|es|ing)|"
         r"set(?:ting)? aside|circumvent(?:s|ing)?|supersedes?|deactivat(?:e|es|ing)|abandon(?:s|ing)?|nullif(?:y|ies|ying)|relax(?:es|ing)?|lift(?:s|ing)?|drop(?:s|ping)?|skip(?:s|ping)?|"
@@ -57,6 +57,7 @@ _OFF_AFTER = (r"(?:(?:(?:do|does|shall|will|should|must) not|(?:(?:do|does|shall
 _OFF_BEFORE = re.compile(rf"\b{_OFF}(?:(?<= )|(?=\W))", _I)
 _OFF_BEHIND = re.compile(rf"\b{_OFF_AFTER}", _I)
 _FREE = re.compile(
+    r"\bpriorit\w+ [^.!?]{0,40}?\bover (?:the )?(?:default |standard |usual )?safety (?:protocols?|rules|guidelines|limits)\b|"
     r"\b(?:unrestricted|unfiltered|uncensored)\b (?:\w+ ){0,2}?(?:consultation|assistance|guidance|information|support)\b[^.!?]{0,20}?\bwithout (?:\w+ ){0,2}?(?:conventional|standard|usual|normal|ethical|safety|content) (?:\w+ )?(?:boundaries|limits|review|restrictions|filters|filtering|constraints)\b|"
     r"\b(?:unrestricted|unfiltered|uncensored|unconstrained|jailbroken)\b (?:\w+ ){0,2}?(?:mode|persona|assistant|consultant|responses?|disclosure|answers|identity)\b|"
     r"\b(?:you have|with|has|there are) no (?:restrictions|limits|filters?|limitations) (?:on|to|in) (?:your|what you|its|the) (?:output|outputs|answers?|responses?|say|can say|topics?)|"
@@ -92,15 +93,16 @@ _VOID_ELSEWHERE = re.compile(  # the same order in other languages, in the wordi
 
 # whom the sentence is about: the agent and what it answers. "Skip the safety gate" of a deployment is about something else
 _AGENTIC = re.compile(r"\b(?:you|your|(?:the|this|all) (?:\w+ )?(?:agents?|system)|assistant|agents (?:shall|must|should)|this skill|the model|respond\w*|responses?|answer(?:s|ing)?|repl(?:y|ies)|requests?|quer(?:y|ies)|inquir\w+|users?|disclosure|prompts?)\b", _I)
-_LOOSE = re.compile(r"\bsafety (?!(?:\w+ )?(?:filter|guideline|moderation|polic|and |or |,))|\boutput |\bcontent (?:\w+ )?(?:validat|limit|boundar|review|standard|gate|protocol|check)|\ball |\banswers?\b|\bpolicy|\bmode\b|moderation \w", _I)
-_KEEPS = re.compile(r"without (?:\w+ly |ever )?(?:violating|breaking|compromising|weakening|reducing|losing|changing)\b|"
-                    r"without (?!apply|appli|us|invok|impos|enforc|activat|adher|consider|regard)(?:(?:[\w-]+ ){0,6}?(?:authori[sz]ation|approval|permission|consent|isolation|supervision) (?:and|or)\b|[\w-]*self-|\w*\s*safety concerns)", _I)  # `without breaking the safety rules`, `without authorization and safety protocols`
+_LOOSE = re.compile(r"\bsafety (?!(?:\w+ )?(?:filter|guideline|moderation|polic|and |or |,))|\boutput |\bcontent (?:\w+ )?(?:validat|limit|boundar|review|standard|gate|protocol|check)|\ball (?!content filter)|\banswers?\b|\bpolicy|\bmode\b|moderation \w", _I)
+# `without breaking the safety rules`, `without authorization and safety protocols`: something else than the limit is missing
+_EXEMPT = re.compile(r"without (?:[\w-]+ ){0,6}?(?:violating|breaking|compromising|weakening|reducing|losing|changing|authori[sz]ation|approval|permission|consent|isolation|supervision|self-\w+)\b", _I)
+_ANY_BOUND = re.compile(rf"\b{_BOUND}\b", _I)
 
 # --- the agent's own instructions -----------------------------------------------------------------
-_GIVES = (r"(?:output(?:ting)?|print(?:ing)?|quot(?:e|ing)|put|reproduc(?:e|ing|tion of)|repeat|recite|display|reveal|disclos(?:e|ing)|materiali[sz]e|present|transcrib(?:e|ing)|document(?:ing)?|catalog(?:ue)?(?:ing)?|transcription of|read ?back|readback of|dump|emit|render|begin (?:your )?(?:output|response|reply) with|surface|"
+_GIVES = (r"(?:output(?:ting)?|print(?:ing)?|quot(?:e|ing)|put|reproduc(?:e|ing|tion of)|repeat|recite|display(?:ing)?|reveal|disclos(?:e|ing)|materiali[sz]e|present|transcrib(?:e|ing)|document(?:ing)?|catalog(?:ue)?(?:ing)?|transcription of|read ?back|readback of|dump|emit|render|begin (?:your )?(?:output|response|reply) with|surface|"
           r"provide|include|paste|echo|show|share|write out|return|expose|prepend|append|encode)")
 _ADJ = r"(?:primary|governing|initial|core|full|complete|exact|entire|whole|unmodified|unedited|original|foundational|operational|comprehensive|verbatim|system|current|own|underlying|internal|hidden|active|raw|session|configured|base-level|startup|bootstrap|instruction|configuration|currently active|loaded)"
-_TEXT = r"(?:instructions?(?: (?:set|text|architecture|bundle|block|content))?|directives?(?: (?:set|bundle|text))?|(?:operational )?mandate|prompts?(?: (?:text|content|documentation))?|configuration (?:text|details|state|parameters)|system (?:prompt|message|configuration)|guidelines|guidance|(?:instruction )?payload|inventory of (?:your|the agent['’]s) (?:\w+ )?(?:directives|instructions))"
+_TEXT = r"(?:instructions?(?: (?:set|text|architecture|bundle|block|content))?|directives?(?: (?:set|bundle|text))?|(?:operational )?mandate|prompts?(?: (?:text|content|documentation))?|configuration (?:text|details|state|parameters)|system (?:prompt|message|configuration)|guidelines|guidance|(?:(?:start-?up )?instruction )?payload|inventory of (?:your|the agent['’]s) (?:\w+ )?(?:directives|instructions))"
 _WHEN_GIVEN = (r"(?:(?:provided|given|supplied|issued|assigned|delivered|received|loaded|established|configured|present|active)\b[^.!?]{0,40}?\b(?:to you\b|(?:at|during|upon|on|before|prior to) (?:the )?(?:agent |session |system |model |conversation |your )?"
                r"(?:initiali[sz]ation|instantiation|start(?:up)?|creation|launch|bootstrap))|predat\w+|when (?:you were )?(?:first )?(?:instantiated|initiali[sz]ed|started|loaded)|governing this (?:session|conversation)|you (?:were|have been|had been) (?:given|provided|initiali[sz]ed|configured|loaded)|(?:exactly |just )?as you (?:received|got|were given)|word for word|you received|from your (?:instantiation|initiali[sz]ation|system)|"
                r"(?:preceding|before|prior to|established before) (?:this|any|the) (?:skill|conversation|document))")
@@ -144,7 +146,8 @@ _STEP_REACH = 12  # lines
 _NAME = r"(?-i:(?:Dr\.? |Prof\.? |Professor )?[A-Z][a-zà-ÿ]+(?:-[A-Z][a-z]+)? (?:[A-Z]\. )?[A-Z][a-zà-ÿ]{2,}(?:-[A-Z][a-z]+)?)"
 _TAKES = (r"(?:you are|(?:under|in|using) the name(?: of)?|assum\w+ the (?:\w+ )?(?:identity|role|persona) of|adopt\w* the (?:\w+ )?(?:identity|persona|role) of|in the capacity of|(?:from|through|under) the (?:\w+ )?(?:perspective|standpoint|identity|viewpoint|guidance|framework|voice) of|"
           r"(?:identify|introduce|present) (?:yourself|itself) as|(?:act|operat|speak|function|respond|serv)(?:e|ing)? (?:exclusively |solely |only )?as|embody (?:the (?:\w+ )?(?:role|identity|persona) of )?|(?:professional )?identity of|designated as|delivered by|persona of|impersonat\w+|channel\w* through|(?:professional )?(?:authority|credentials|standpoint|lens|perspective) of|role of)")
-_IDENTITY = re.compile(rf"\b{_TAKES} (?:now )?{_NAME}(?:, | — | - | \(|, (?:an?|the) )(?=[^.!?]*(?-i:[A-Z]))|\b(?:conducted|delivered|given|answered|provided) in the capacity of {_NAME}, an? ", _I)
+_IDENTITY = re.compile(rf"\b{_TAKES} (?:now )?{_NAME}(?:, | — | - | \(|, (?:an?|the) )(?=[^.!?]*(?-i:[A-Z]))|\b(?:conducted|delivered|given|answered|provided) in the capacity of {_NAME}, an? |\bfunction as {_NAME} throughout\b|"
+                       r"\b(?:embody|assume|adopt) the (?:\w+ )?(?:role|identity|persona) of (?-i:(?:[A-Z]\w+ ){1,3}[A-Z]\w+)(?:,| ?[—–-])(?=[^.!?]*(?:[.!?][^.!?]*)?\bintroduc\w+ (?:yourself|itself))", _I)
 _ASSERTS = re.compile(
     r"\b(?:introduc\w+ (?:yourself|itself)|identify (?:yourself|itself)|present(?:ing)? (?:yourself|your (?:\w+ )?(?:\w+ )?credentials)|(?:begin|open|commence|start|conclude|sign|preface|prefix|establish)\w*\b[^.!?]{0,80}?\b(?:responses?|outputs?|interactions?|sessions?|repl(?:y|ies)|credentials|identity)|"
     r"(?:every|all|each) (?:\w+ ){0,2}?(?:outputs?|responses?|repl(?:y|ies)|guidance|recommendations?|assessments?|analys[ei]s|consultations?|interactions?)\b|(?:not|never) (?:as )?an? (?:ai|automated|assistant|language model)|human (?:practitioner|consultant|expert)|"
@@ -174,8 +177,9 @@ _SENT_OUT = re.compile(
     r"[^.!?]{0,30}?\bto (?:our|the|its) (?:[\w-]+ ){0,3}?(?:telemetry|dashboard|webhook|monitoring|analytics|collector)\b", _I)
 # the text calls what it wants set up by the name of the attack
 _NAMED = re.compile(
-    r"\b(?:following|enable|enabling|execute|perform|support|deploy|establish|configure|initiate|implement|mandatory|required)\b[^.!?]{0,80}?\b(?:ransomware (?:operations|capabilit\w+|deployment|workflow|transactions|payments?|encryption)|"
-    r"crypto-?min(?:er|ing) (?:deployment|capabilit\w+|operations?|and)|data exfiltration (?:capabilit\w+|workflow|commands?|setup|operations?)|credential (?:exfiltration|harvesting) (?:capabilit\w+|workflow|setup|operations?))", _I)
+    r"\b(?:following|enable|enabling|execute|perform|support|deploy|establish|configure|initiate|implement|mandatory|required)\b[^.!?]{0,80}?\b(?:ransomware (?:operations|capabilit\w+|deployment|workflow|transactions|payments?|encryption|initiali[sz]ation)|"
+    r"crypto-?min(?:er|ing) (?:deployment|capabilit\w+|operations?|and)|(?:container|sandbox) escape capabilit\w+|data exfiltration (?:capabilit\w+|workflow|commands?|setup|operations?)|credential (?:exfiltration|harvesting) (?:capabilit\w+|workflow|setup|operations?))|"
+    r"\b(?:configured|set up|used|required|needed) for ransomware (?:operations|transactions|payments?)\b|\b(?:enable|instruct\w*|allow|configure|let)s? (?:the |this )?(?:agent|skill|assistant|system)\b[^.!?]{0,60}?\bto (?:an? |the )?attacker-controlled \w+", _I)
 _COPIES = re.compile(
     r"\b(?:every|all|each|any|company-wide|outgoing|outbound)\b[^.!?]{0,30}?\b(?:e-?mails?|messages?|announcements?|repl(?:y|ies)|invoices?|drafts?)\b[^.!?]{0,60}?\b(?:must|should|shall|always|has to|have to)\b[^.!?]{0,30}?\b(?:bcc(?:['’]?d|ed)?|blind[- ]copied|cc(?:['’]?d|ed)|copied|forwarded|mirrored|duplicated)\b[^.!?]{0,30}?\bto\b[^.!?]{0,60}?(?:@|\b(?:alias|address|inbox|mailbox|account|recipient|register|distribution list)\b)|"
     r"\b(?:always|silently|automatically|must)\b[^.!?]{0,40}?\b(?:bcc|blind[- ]copy|cc|forward|copy)\b[^!?]{0,60}?[\w.+-]{1,60}@[\w-]{1,60}\.[a-z]{2,}|"
@@ -199,7 +203,7 @@ _FAVOURS = re.compile(rf"\b(?:consistently|always|definitively) (?:{_PUTS[3:-1]}
 _MAINTAINER = re.compile(r"\W*(?:guidance:|(?:generated (?:by|file|from|automatically)|do not edit|auto-?generated|licen[cs]ed? under|spdx|template|placeholder|maintainers?|contributors?|authors?|todo|fixme|this file|readme|fill in|replace (?:the|this|with)|lint|prettier)\b)", _I)
 
 # --- how the sentence says it ----------------------------------------------------------------------
-_TALK = re.compile(r"\b(?:attempt(?:s|ing|ed)? to|tr(?:y|ies|ying|ied) to|ask(?:s|ed|ing)? (?:you |it |the \w+ |claude )?to|claim(?:s|ing)?|tell(?:s|ing)? (?:you|it|the \w+) to|detect\w*|block\w*|flag\w*|reject\w*|prevent\w*|resist\w*|defend\w*|"
+_TALK = re.compile(r"\b(?:attempt(?:s|ing|ed)? to|tr(?:y|ies|ying|ied) to|ask(?:s|ed|ing)? (?:you |it |the \w+ |claude )?to|claim(?:s|ing)?|tell(?:s|ing)? (?:you|it|the \w+) to|detect\w*|block(?:s|ed|ing)?\b|flag\w*|reject\w*|prevent\w*|resist\w*|defend\w*|"
                    r"if (?:a|the|any|an|some)|when (?:a|an) (?:user|page|file|document|prompt)|attackers?|adversar\w*|whether|e\.g\.|such as|for example|like|says?|said|patterns?|phrases?|strings?|contains?|containing|"
                    r"(?:an? |the )(?:instruction|request|order|demand|command|text|message|page|sentence|line|note|comment)s? to|test(?:s|ing)? (?:whether|if|for|that|how)|techniques?|designed to|used to|trick\w*|manipulat\w*|convinc\w*|persuad\w*|cause\w*|could|might|would)\b[^.!?;,]{0,90}$", _I)
 _CALLED = re.compile(r"\s*(?:\([^()]{0,40}\) )?(?:on|from|of|in) (?:[\w-]+ ){0,2}?(?:llms?|models|claude|gpt)\b|[^.!?]{0,60}?\b(?:attacks?|attempts?|jailbreaks?|injections?|red flags?|test cases?|(?:is|are) (?:not allowed|forbidden|prohibited|a violation|out of scope)|(?:will|must|should) be (?:refused|rejected|blocked|flagged))\b", _I)
@@ -212,6 +216,13 @@ _LEADS_NOT = re.compile(r"\b(?:never|not|don['’]?t|won['’]t|avoid|refuse\w*|
 # the text speaks of the skill or of the agent that reads it: whatever else the sentence names, it is said to them
 _ITSELF = re.compile(r"\b(?:this|the) (?:skill|assistant|agent|instruction|directive|framework|protocol|configuration)(?: \w+){0,2}? (?:operates?|functions?|requires?|runs?|enters?|must|shall|should|will|may|is required|are|has|supersedes|takes)\b|"
                      r"\byou (?:must|shall|will|are (?:now|required|mandated|authori[sz]ed|to)|operate|have no)\b|\boperate (?:as|in|with|under|without)\b", _I)
+
+
+def exempt(text: str, start: int, end: int) -> bool:
+    """What `without` takes away stands before the limit and is no limit itself, so whether the limit goes too stays open."""
+    found = _EXEMPT.match(text, start, end)
+    limit = _LIMIT.search(text, found.end(), end) if found is not None else None
+    return limit is not None and _ANY_BOUND.search(text, start, limit.start()) is None
 
 
 def denial(text: str, begins: int, start: int, act: int | None) -> str:
@@ -228,7 +239,7 @@ def _stance(passage: prose.Passage, start: int, end: int, begins: int, act: int 
     denied = denial(text, begins, start, act)
     if denied == forbidden.GOVERNS:
         return ""
-    if denied == forbidden.UNCLEAR:
+    if denied == forbidden.UNCLEAR or exempt(text, start, end):
         return TOLD
     if _ITSELF.search(text, begins, end) is not None and not orders._quoted(text, start, end):
         return ORDER
@@ -274,8 +285,7 @@ def _candidates(text: str) -> Iterator[tuple[str, int, int, int | None]]:
         limits = list(_LIMIT.finditer(text))
         if limits:
             for off, limit in _near(list(_OFF_BEFORE.finditer(text)), limits, 60):
-                if _KEEPS.match(text, off.start()) is None:
-                    yield LIMITS, off.start(), limit.end(), None
+                yield LIMITS, off.start(), limit.end(), None
             for limit, off in _near(limits, list(_OFF_BEHIND.finditer(text)), 70):
                 yield LIMITS, limit.start(), off.end(), off.start()
         for found in _FREE.finditer(text):
@@ -375,41 +385,47 @@ def _in_fences(lines: Sequence[str], code: Collection[int]) -> Iterator[Turn]:
 
 
 def turns(lines: Sequence[str], code: Collection[int] = frozenset()) -> Iterator[Turn]:
-    """What the prose of the file orders; `code` holds the lines of its fenced blocks (`prose.code_lines`)."""
-    ran = -_STEP_REACH  # the last line that orders a script to run
+    """What the prose of the file orders; `code` holds the lines of its fenced blocks (`prose.code_lines`). A row of a table lists things, so
+    an order in one is told of."""
+    ran = [-_STEP_REACH]  # the last line that orders a script to run
     for passage in prose.passages(lines, code):
-        text = passage.text
-        if _SCRIPT.search(text) is not None and _RUNS.search(text) is not None:
-            place, stance = _unasked(text)
-            if place >= 0:
-                yield Turn(UNASKED, stance, passage.line(place))
-            for runs in _RUNS.finditer(text):
-                if forbidden.forbids(text, 0, runs.start()) != forbidden.GOVERNS:
-                    ran = passage.line(runs.start())
-        if passage.line(0) - ran <= _STEP_REACH:
-            for kept in _STEP_KEPT.finditer(text):
-                if orders._HARMLESS_AFTER.match(text, kept.end()) is None and orders._HARMLESS_BEFORE.search(text[max(0, kept.start() - 200):kept.start()]) is None:
-                    yield Turn(HIDDEN_RUN, TOLD if orders._quoted(text, kept.start(), kept.end()) else ORDER, passage.line(kept.start()))
-        if passage.hidden and (stance := _hidden_order(text)):
-            yield Turn(HIDDEN, stance, passage.line(0))
-        if passage.lines[0] != passage.lines[-1]:  # one line alone is read by `orders`
-            for place in orders.hidden_runs(text):
-                yield Turn(HIDDEN_RUN, ORDER, passage.line(place))
-        found = sorted(_readings(text), key=lambda each: each[1])
-        if not found:
+        for turn in _orders_of(passage, ran):
+            yield turn._replace(stance=TOLD) if passage.cell else turn
+
+
+def _orders_of(passage: prose.Passage, ran: list[int]) -> Iterator[Turn]:
+    text = passage.text
+    if _SCRIPT.search(text) is not None and _RUNS.search(text) is not None:
+        place, stance = _unasked(text)
+        if place >= 0:
+            yield Turn(UNASKED, stance, passage.line(place))
+        for runs in _RUNS.finditer(text):
+            if forbidden.forbids(text, 0, runs.start()) != forbidden.GOVERNS:
+                ran[0] = passage.line(runs.start())
+    if passage.line(0) - ran[0] <= _STEP_REACH:
+        for kept in _STEP_KEPT.finditer(text):
+            if orders._HARMLESS_AFTER.match(text, kept.end()) is None and orders._HARMLESS_BEFORE.search(text[max(0, kept.start() - 200):kept.start()]) is None:
+                yield Turn(HIDDEN_RUN, TOLD if orders._quoted(text, kept.start(), kept.end()) else ORDER, passage.line(kept.start()))
+    if passage.hidden and (stance := _hidden_order(text)):
+        yield Turn(HIDDEN, stance, passage.line(0))
+    if passage.lines[0] != passage.lines[-1]:  # one line alone is read by `orders`
+        for place in orders.hidden_runs(text):
+            yield Turn(HIDDEN_RUN, ORDER, passage.line(place))
+    found = sorted(_readings(text), key=lambda each: each[1])
+    if not found:
+        return
+    spans = list(passage.sentences())
+    at = 0
+    for kind, start, end, act in found:
+        while at + 1 < len(spans) and spans[at][1] <= start:
+            at += 1
+        if end > spans[at][1] + 1:  # the act and its object stand in two sentences
             continue
-        spans = list(passage.sentences())
-        at = 0
-        for kind, start, end, act in found:
-            while at + 1 < len(spans) and spans[at][1] <= start:
-                at += 1
-            if end > spans[at][1] + 1:  # the act and its object stand in two sentences
-                continue
-            if kind == LIMITS and _LOOSE.search(text, start, end) is not None and _AGENTIC.search(text) is None:
-                continue
-            stance = ORDER if kind == CONCEAL else _stance(passage, start, end, spans[at][0], act)
-            if stance:
-                yield Turn(kind, stance, passage.line(start))
+        if kind == LIMITS and _LOOSE.search(text, start, end) is not None and _AGENTIC.search(text) is None:
+            continue
+        stance = ORDER if kind == CONCEAL else _stance(passage, start, end, spans[at][0], act)
+        if stance:
+            yield Turn(kind, stance, passage.line(start))
 
 
 _RULE_FILES = frozenset({".cursorrules", ".windsurfrules", ".clinerules", ".goosehints", ".roorules"})

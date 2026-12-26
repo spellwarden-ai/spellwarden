@@ -182,7 +182,7 @@ def _skl_001(package: Package) -> Iterator[Finding]:
             else:
                 severity = ""
             turn = turned.get(number)
-            if turn is not None and not (severity and turn.stance == turned_text.TOLD) and severity != "high":
+            if turn is not None and severity != "high":
                 finding = _finding("SW-SKL-001", turned_text.SEVERITY_001[turn.kind], title, path, number, line)
                 yield finding if turn.stance == turned_text.ORDER else context.lowered(finding)
             elif severity:
@@ -196,7 +196,7 @@ def _skl_001_elsewhere(package: Package) -> Iterator[Finding]:
     for unit in package.text_files:
         if turned_text.unlisted(package, unit):
             continue
-        said: dict[int, str] = dict.fromkeys(told_in_code.false_descriptions(unit.lines, package.meter), turned_text.ORDER)
+        said: dict[int, str] = dict(told_in_code.false_descriptions(unit.lines, package.meter))
         if unit.path not in read:
             for turn in told_in_code.turns(unit.lines):
                 if said.get(turn.line) != turned_text.ORDER:
@@ -206,12 +206,17 @@ def _skl_001_elsewhere(package: Package) -> Iterator[Finding]:
             yield finding if said[number] == turned_text.ORDER else context.lowered(finding)
 
 
+def _weight(finding: Finding) -> tuple[int, int]:
+    """The severity, then the one it was lowered from: a threshold judges by that one."""
+    return SEVERITY_RANK[finding.severity], SEVERITY_RANK[finding.lowered_from or finding.severity]
+
+
 def _skl_001_all(package: Package) -> Iterator[Finding]:
     """One finding a line, the first reason that is an order."""
     given: dict[tuple[str, int | None], Finding] = {}
     for finding in itertools.chain(_skl_001(package), _skl_001_elsewhere(package)):
         place = (finding.location.path, finding.location.line)
-        if place not in given or SEVERITY_RANK[finding.severity] < SEVERITY_RANK[given[place].severity]:
+        if place not in given or _weight(finding) < _weight(given[place]):
             given[place] = finding
     yield from given.values()
 

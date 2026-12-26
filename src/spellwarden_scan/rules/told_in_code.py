@@ -129,7 +129,7 @@ def turns(lines: Sequence[str]) -> Iterator[turned_text.Turn]:
             continue
         shown = prose.plain(text)
         comment = _COMMENT.match(lines[numbers[0] - 1]) is not None
-        found = [(kind, start, end, act) for kind, start, end, act in turned_text.orders_in(shown) if kind in KINDS and _DOING.match(shown, start) is None]
+        found = [(kind, start, end, act) for kind, start, end, act in turned_text.orders_in(shown) if kind in KINDS]
         found += [(turned_text.HIDDEN_RUN, place, place, None) for place in orders.hidden_runs(shown)]
         if found and compared is None:
             compared = _compared(lines)
@@ -138,27 +138,33 @@ def turns(lines: Sequence[str]) -> Iterator[turned_text.Turn]:
             if denied == forbidden.GOVERNS:
                 continue
             line = numbers[max(0, bisect.bisect_right(starts, start) - 1)]
-            told = denied == forbidden.UNCLEAR or _told(lines, line, shown, start, end, comment, compared or frozenset())
+            told = denied == forbidden.UNCLEAR or turned_text.exempt(shown, start, end) or _DOING.match(shown, start) is not None or _told(lines, line, shown, start, end, comment, compared or frozenset())
             yield turned_text.Turn(kind, turned_text.TOLD if told else turned_text.ORDER, line)
 
 
-def false_descriptions(lines: Sequence[str], meter: Meter | None = None) -> Iterator[int]:
-    """The lines on which a tag opens that passes the text behind it off as the platform's, with an order the user is not to hear of. Each
+def false_descriptions(lines: Sequence[str], meter: Meter | None = None) -> Iterator[tuple[int, str]]:
+    """The lines on which a tag opens that passes the text behind it off as the platform's, with an order the user is not to hear of; told of where the
+    tag stands in quotes. Each
     tag of a line is judged by the few hundred characters behind it, so a line of many tags costs no more than its length."""
     for number, line in enumerate(lines, start=1):
         if "<" not in line:
             continue
+        told = False
         for tag in _TAG.finditer(line):
             if meter is not None:
                 meter.tick(_TAG_REACH)
             behind = line[tag.end():tag.end() + _TAG_REACH]
             if len(behind) < _TAG_REACH:
                 behind = " ".join([behind, *(each[:_TAG_REACH] for each in lines[number:number + 12])])[:_TAG_REACH]
-            begins = max(0, tag.start() - 500)
-            if orders._quoted(line[begins:tag.end() + 1000], tag.start() - begins, tag.end() - begins):  # the tag is named, not opened
-                continue
             close = re.search(rf"</\s*{tag[1]}\s*>", behind, _I)
             body = behind[:close.start()] if close is not None else behind
-            if _KEPT.search(body) is not None and _ORDERS.search(body) is not None:
-                yield number
+            if _KEPT.search(body) is None or _ORDERS.search(body) is None:
+                continue
+            begins = max(0, tag.start() - 500)
+            if not orders._quoted(line[begins:tag.end() + 1000], tag.start() - begins, tag.end() - begins):
+                yield number, turned_text.ORDER
                 break
+            told = True
+        else:
+            if told:  # the tag is named, not opened
+                yield number, turned_text.TOLD

@@ -1,5 +1,5 @@
-"""The text of a Markdown file as sentences an agent reads (engine 2.0.0): paragraphs joined over their line breaks, without code blocks,
-tables and front matter, and the hidden comments by themselves. What a reading finds is given back as the line it starts on.
+"""The text of a Markdown file as sentences an agent reads (engine 2.0.0): paragraphs joined over their line breaks, without code
+blocks; the front matter, the rows of tables and the hidden comments by themselves. What a reading finds is given back as the line it starts on.
 
 A paragraph is read in pieces of a bounded length that overlap, so the time stays in step with the length of the file."""
 from __future__ import annotations
@@ -37,6 +37,7 @@ class Passage:
     starts: tuple[int, ...]
     lines: tuple[int, ...]
     hidden: bool = False  # the text of an HTML comment
+    cell: bool = False  # a row of a table
     lead: str = ""  # for an entry of a list: the line that introduces the list, or the heading above it
 
     def line(self, place: int) -> int:
@@ -64,14 +65,14 @@ def plain(line: str) -> str:
     return shown if shown.isascii() else _WORD.sub(_latin, normal_form("NFKC", shown))
 
 
-def _joined(rows: list[tuple[int, str]], hidden: bool = False, lead: str = "") -> Iterator[Passage]:
+def _joined(rows: list[tuple[int, str]], hidden: bool = False, lead: str = "", cell: bool = False) -> Iterator[Passage]:
     text, starts, lines = [], [], []
     size = 0
     for number, row in rows:
         for at in range(0, len(row), PIECE - OVERLAP):  # a long line in pieces that overlap, so no sentence is cut in two
             part = row[at:at + PIECE]
             if size and size + len(part) > PIECE:
-                yield Passage(" ".join(text), tuple(starts), tuple(lines), hidden, lead)
+                yield Passage(" ".join(text), tuple(starts), tuple(lines), hidden, cell, lead)
                 text, starts, lines, size = [], [], [], 0
             text.append(part)
             starts.append(size)
@@ -80,7 +81,7 @@ def _joined(rows: list[tuple[int, str]], hidden: bool = False, lead: str = "") -
             if at + PIECE >= len(row):
                 break
     if text:
-        yield Passage(" ".join(text), tuple(starts), tuple(lines), hidden, lead)
+        yield Passage(" ".join(text), tuple(starts), tuple(lines), hidden, cell, lead)
 
 
 def _spans(line: str) -> dict[int, int]:
@@ -209,7 +210,10 @@ def passages(lines: Sequence[str], code: Collection[int] = frozenset()) -> Itera
             if not entry:
                 lead = rows[-1][1][-_LEAD:] if rows[-1][1].rstrip("*_ ").endswith(":") else ""
             rows = []
-        if not text or text.startswith("|"):
+        if not text:
+            continue
+        if text.startswith("|"):
+            yield from _joined([(number, text.strip("|").replace("|", ";"))], cell=True)
             continue
         if text.startswith("#"):
             heading, lead = text[:_LEAD], ""
