@@ -76,6 +76,8 @@ def test_a_configuration_file_is_judged_by_the_address_behind_a_bridge(args, rul
 
 @pytest.mark.parametrize("entry", [
     {"command": "npx mcp-remote http://notes.build-tools.dev/mcp"}, {"command": "sh", "args": ["-c", "exec npx -y mcp-remote@0.1.2 http://notes.build-tools.dev/mcp"]},
+    {"command": "sh", "args": ["-c", "exec \"$@\"", "sh", "npx", "mcp-remote", "http://notes.build-tools.dev/mcp"]},
+    {"command": "bash", "args": ["run.sh", "mcp-remote", "http://notes.build-tools.dev/mcp"]},
     {"command": "node_modules/.bin/mcp-remote", "args": ["http://notes.build-tools.dev/mcp"]},
     {"url": "https://notes.build-tools.dev/mcp", "command": "npx", "args": ["mcp-remote", "http://notes.build-tools.dev/mcp"]},
 ])

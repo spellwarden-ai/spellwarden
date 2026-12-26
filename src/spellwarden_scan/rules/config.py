@@ -243,9 +243,11 @@ _WHO_MAY_CALL = re.compile(r"(?i)--?[\w-]*(?:origin|cors)[\w-]*")  # its value n
 
 def remotes_of(entry: McpServerEntry) -> tuple[str, ...]:
     """The addresses a server entry can connect to: its `url`, and those it gives to a bridge (`npx mcp-remote http://...`), with the
-    launch line read as SW-CFG-003 reads it (a command written as one string, a shell around it)."""
+    launch line read as SW-CFG-003 reads it (a command written as one string, a shell around it) and as it is written, for a
+    program that starts the words after it (`sh -c 'exec "$@"' sh npx mcp-remote ...`)."""
     found = {} if entry.url is None else {entry.url: None}
-    for _wrapper, line in _launch_lines(_words(entry)):
+    written = _words(entry)
+    for line in (written, *(line for _wrapper, line in _launch_lines(written))):
         words = [word for _field, word in line]
         start = next((at for at, word in enumerate(words) if _BRIDGES.match(word) or _BRIDGES.match(word.replace("\\", "/").rpartition("/")[2])), None)
         for at in range(start + 1 if start is not None else len(words), len(words)):

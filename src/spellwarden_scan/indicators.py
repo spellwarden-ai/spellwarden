@@ -159,6 +159,9 @@ def of_line(line: str, *, bare: bool) -> Iterator[str]:
         path = _REST.match(line, end)
         rest = path.group() if path is not None else ""
         yield from _keys(_host_of(line[first:end][:_HOST_MAX]), rest)
+        cut = _PUNCTUATION.search(line, first, min(end, first + _HOST_MAX)) if first > start else None
+        if cut is not None:  # `(https://user@a.example)`
+            yield from _keys(_host_of(line[first:cut.start()]), "")
         if rest[:1] == "\\":  # curl takes `\\` for a part of the user name
             yield from _keys(_host_of(re.split(r"[/?#]", rest, maxsplit=1)[0]), "")
     for found in _SSH.finditer(line):

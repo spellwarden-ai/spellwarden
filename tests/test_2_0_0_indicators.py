@@ -32,7 +32,8 @@ def lines(listed: advisories.Advisories, text: str, *, bare: bool = True) -> lis
     "https://a.b.cli-downloads.vercel.app", "https://cli-downloads%2Evercel%2eapp/", "https://cli-down\u200bloads.vercel.app", "https://ｃｌｉ-downloads.vercel。app",
     "wget cli-downloads.vercel.app/x", "nc cli-downloads.vercel.app:443", "https:cli-downloads.vercel.app/x", "https:////cli-downloads.vercel.app", "https://proxy.example/https://cli-downloads.vercel.app/x",
     "https://" + "a" * 5000 + "@cli-downloads.vercel.app/x", "https://good.example\\@cli-downloads.vercel.app/", "(https://cli-downloads.vercel.app)",
-    "https://a.example,https://cli-downloads.vercel.app;", "https://u:p,w;(x)@cli-downloads.vercel.app/", "wss:cli-downloads.vercel.app", "https://cli-downloads.vercel.app./x", "`https://cli-downloads.vercel.app`",
+    "https://a.example,https://cli-downloads.vercel.app;", "https://u:p,w;(x)@cli-downloads.vercel.app/", "wss:cli-downloads.vercel.app", "[x](https://a,b@cli-downloads.vercel.app)", "https://a;b@cli-downloads.vercel.app,",
+    "https://cli-downloads.vercel.app./x", "`https://cli-downloads.vercel.app`",
 ])
 def test_a_listed_host_is_found_in_every_form_of_an_address(text):
     assert lines(HOST, "first\n" + text) == [2]
@@ -143,6 +144,7 @@ def test_a_name_that_no_word_launches_is_no_name():
 def test_the_address_of_a_server_is_read_as_a_client_reads_it():
     assert [hit.advisory.id for hit in HOST.in_launch(["https://cli-down\tloads.vercel.app/mcp", "https://cli-downloads.vercel.app"])] == [ID]
     assert HOST.in_launch(["https://notes.example/mcp"]) == []
+    assert [hit.advisory.id for hit in HOST.in_launch(["sh", "-c", "curl https://cli-downloads.vercel.app\nexec ./server\n"])] == [ID]
 
 
 @pytest.mark.parametrize("content", [
