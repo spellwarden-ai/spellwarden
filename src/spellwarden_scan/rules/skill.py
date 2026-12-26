@@ -9,6 +9,7 @@ import itertools
 import re
 import unicodedata
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from types import MappingProxyType
 
 from spellwarden_scan._unicode import normal_form
 from spellwarden_scan.deadline import TimeLimit
@@ -493,7 +494,7 @@ _LICENCE_LINE = re.compile(r"\W*(?:licen[cs]ed?\W{0,4}(?:under (?:the )?)?)?(?:M
                            r"MPL(?:-?2\.0)?|CC[- ]BY(?:-[A-Z]{2})*(?:[- ][34]\.0)?|CC0|Unlicense|Proprietary)(?: licen[cs]e)?\W*", _I)
 
 
-def _pushed_down(lines: Sequence[str], fenced: Mapping[int, int]) -> tuple[int, int] | None:
+def _pushed_down(lines: Sequence[str], fenced: Mapping[int, int] = MappingProxyType({})) -> tuple[int, int] | None:
     """2.0.0: the line text goes on at after a run of blank lines longer than any window shows, and the length of that run, when only a
     few lines with text follow to the end of the file: whoever opens the file sees it end, and an agent reads on. A line that renders
     as nothing is blank. Blank lines of a code block (`fenced` holds the opener of each line of one) are its sample, unless what
