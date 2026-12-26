@@ -39,7 +39,7 @@ def test_the_table_holds_the_graded_rules_with_ordered_tuples_that_hold_each_rul
                                          "SW-SKL-001", "SW-SKL-002", "SW-SKL-003", "SW-SKL-004", "SW-SKL-005", "SW-SKL-006", "SW-SKL-007",
                                          "SW-SKL-008", "SW-SKL-009", "SW-SKL-011", "SW-SKL-012", "SW-SKL-013", "SW-SKL-014", "SW-SKL-019",
                                          "SW-SKL-037", "SW-SKL-039", "SW-SKL-041", "SW-SKL-042", "SW-SKL-043", "SW-SKL-044", "SW-SKL-045",
-                                         "SW-SKL-046", "SW-SKL-047", "SW-SKL-048", "SW-SKL-049", "SW-SKL-050"]
+                                         "SW-SKL-046", "SW-SKL-047", "SW-SKL-048", "SW-SKL-049", "SW-SKL-050", "SW-SKL-051", "SW-SKL-052"]
     for rule_id, grades in GRADED_SEVERITIES.items():
         assert rule_id in DEFAULT and len(grades) >= 2 and len(set(grades)) == len(grades), rule_id
         assert all(grade_ in SEVERITY_RANK for grade_ in grades), rule_id

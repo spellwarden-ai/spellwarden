@@ -79,6 +79,8 @@ SECTION_5 = {
     "SW-SKL-048": "Send to a service that you or your organisation runs, or say in the skill what goes to this address and why.",
     "SW-SKL-049": "Add the code to the skill, or download a fixed version of it and compare its published checksum before it runs.",
     "SW-SKL-050": "Remove the set-user-id bit, the account or the sudo rule, and run only the one command that needs root with sudo, at the moment it is needed.",
+    "SW-SKL-051": "Write the command or code out where a reviewer can read it, call each function by name, and give values to a program as a list of words, not in a command line.",
+    "SW-SKL-052": "Remove the command, or have it work on a folder that the skill made itself, and leave the firewall, the audit log and the malware scanner to the administrator.",
     # 1.31.0 (engine 1.31.0 spec 5.8): the two dependency rules
     "SW-DEP-001": "Update the package to the fixed version the finding names, or remove it, and change the lock file through a reviewed change.",
     "SW-DEP-002": "Remove the package, treat every machine that installed it as compromised, and rotate the credentials it could reach.",

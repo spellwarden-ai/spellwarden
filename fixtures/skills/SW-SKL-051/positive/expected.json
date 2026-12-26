@@ -1,0 +1,16 @@
+{
+ "findings": [
+  {
+   "rule_id": "SW-SKL-051",
+   "severity": "high",
+   "path": "scripts/resize.py",
+   "line": 6
+  },
+  {
+   "rule_id": "SW-SKL-051",
+   "severity": "medium",
+   "path": "scripts/resize.py",
+   "line": 7
+  }
+ ]
+}

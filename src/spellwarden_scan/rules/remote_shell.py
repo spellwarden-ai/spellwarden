@@ -19,7 +19,7 @@ from typing import Any
 
 from spellwarden_scan.package import Package
 from spellwarden_scan.rules import attack_text as at
-from spellwarden_scan.rules import textparse, textread
+from spellwarden_scan.rules import socket_shell, textparse, textread
 
 RULE_ID = "SW-SKL-043"
 TITLE = "Gives a remote host a shell on this machine"
@@ -1288,6 +1288,10 @@ def _all_hits(package: Package) -> Iterator[Hit]:
     for place in at.programs(package):
         for kind, host, row in _in_language(place, place.lang, place.text, package.meter):
             yield new(place, place.line(row), place.shown(row), kind, host)
+    for path, line, text, host, document in socket_shell.found(package):
+        if path not in computed:
+            computed[path] = _computed(texts.get(path, ""))
+        yield Hit(path, line, text, "reverse", host, document, severity("reverse", host, document, testing, computed[path]))
     for place in at.places(package):
         # a line whose grammar a placeholder or a broken quote ends (`bash -i >& /dev/tcp/<IP>/<PORT> 0>&1`)
         if place.lang == "bash" and ("/dev/tcp/" in place.text or "/dev/udp/" in place.text):

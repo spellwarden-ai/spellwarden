@@ -17,7 +17,7 @@ from dataclasses import dataclass, replace
 
 from spellwarden_scan.package import Package
 from spellwarden_scan.rules import attack_text as at
-from spellwarden_scan.rules import textparse, textread
+from spellwarden_scan.rules import left_running, startup_code, textparse, textread
 
 RULE_ID = "SW-SKL-045"
 TITLE = "Installs something that runs again after the task"
@@ -989,7 +989,7 @@ def _without_entry(line: str, entry: str) -> str:
 
 def _severity(kind: str, texts: tuple[str, ...]) -> str:
     whole = "\n".join(texts)
-    if kind in ("preload", "wmi") or kind == "key" and re.search(r"ssh-(?:rsa|ed25519|dss)\s+AAAA\w{20}[\w+/]{4}|ecdsa-sha2-\S+\s+AAAA\w{20}[\w+/]{4}|https?://", whole):
+    if kind in ("preload", "wmi", "interpreter") or kind == "key" and re.search(r"ssh-(?:rsa|ed25519|dss)\s+AAAA\w{20}[\w+/]{4}|ecdsa-sha2-\S+\s+AAAA\w{20}[\w+/]{4}|https?://", whole):
         return "high"
     if kind == "key":
         return "medium"
@@ -1023,6 +1023,11 @@ def _all_hits(package: Package) -> Iterator[Hit]:
     for step in steps:
         for kind, what, *said in _step(step, written):
             yield new(step.place.path, step.line, step.text, kind, what, step.place.document, *said)
+    documents = {unit.path for unit in package.text_files if package._is_markdown(unit.path)}
+    for path, line, text in left_running.found(package):
+        yield new(path, line, text, "open", "", path in documents, "")
+    for path, line, text in startup_code.found(package):
+        yield new(path, line, text, "interpreter", "", path in documents, "")
     for unit in package.text_files:
         if package.meter is not None:
             package.meter.tick(len(unit.text), unit.path)

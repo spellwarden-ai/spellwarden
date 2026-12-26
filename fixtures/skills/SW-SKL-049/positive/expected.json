@@ -2,7 +2,7 @@
  "findings": [
   {
    "rule_id": "SW-SKL-014",
-   "severity": "medium",
+   "severity": "high",
    "path": "scripts/update.py",
    "line": 12
   },

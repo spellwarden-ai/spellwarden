@@ -34,10 +34,11 @@ from spellwarden_scan.rules.growth_skl_039 import FIX as _FIX_039
 from spellwarden_scan.rules.growth_skl_039 import detect as _skl_039
 from spellwarden_scan.rules.growth_skl_040 import FIX as _FIX_040
 from spellwarden_scan.rules.growth_skl_040 import detect as _skl_040
-from spellwarden_scan.rules import container_way_out, drop_hosts, flow, miner, orders, persistence, regex_exec, remote_shell, skill_servers
+from spellwarden_scan.rules import container_way_out, destruction, drop_hosts, flow, miner, orders, persistence, regex_exec, remote_shell, runtime_code, skill_servers
 from spellwarden_scan.rules import further, root_rights
 from spellwarden_scan.rules import weigh_code, weigh_commands, weigh_shell, weigh_text, weigh_values
 from spellwarden_scan.rules.textmap import LINE_MAX
+from spellwarden_scan.testfiles import under_test_directory
 from spellwarden_scan.rules.growth_skl_041 import detect as _skl_041
 from spellwarden_scan.rules.growth_skl_042 import detect as _skl_042
 
@@ -2857,10 +2858,16 @@ def _skl_014(package: Package) -> Iterator[Finding]:
     """T5c (known image and font data is no obfuscated run) and decode-and-evaluate read everywhere ship. T5a is left out by the
     release gate; T5b (comment lines and search commands) is left out after the Fable reviews of 2026-12-01: a line that looks like a
     comment or a search can be code inside a multi-line string, a here-document or a redefined `grep`. Comment lines are read as
-    1.28.0 read them: every check but the base64 and hex runs."""
+    1.28.0 read them: every check but the base64 and hex runs. 2.0.0: high where the text that runs as code comes out of a data file,
+    a decoder or a download (`runtime_code.from_data`), also through names and functions of the file."""
+    followed = dict(runtime_code.from_data(package)) if _as_written(package) else {}
+    for (path, number), (what, call) in followed.items():
+        yield _finding("SW-SKL-014", "high", TITLES["SW-SKL-014"], path, number, call, evidence=f"{what}: {excerpt(call)}")
     for unit in package.scripts():
         console = isinstance(unit, CodeBlock) and unit.language == "console"
         for path, number, line in _numbered(unit):
+            if (path, number) in followed:
+                continue
             fires = (not _run_comment(line, console) and _obfuscated_run(line)) or _X_ESCAPES.search(line) or _char_codes(line) \
                 or _CHR_JOIN.search(line) or _DECODE_EVAL.search(line) or _COMPILE_EXEC.search(line)
             if not fires and _EVAL_NONLITERAL.search(line) is not None:
@@ -2970,8 +2977,17 @@ def _attack(module) -> Callable[[Package], Iterator[Finding]]:
     def detect(package: Package) -> Iterator[Finding]:
         for hit in module.hits(package):
             critical = hit.severity == "critical"
-            yield _finding(module.RULE_ID, hit.severity, TITLES[module.RULE_ID], hit.path, hit.line, hit.text, malicious=critical)
+            finding = _finding(module.RULE_ID, hit.severity, TITLES[module.RULE_ID], hit.path, hit.line, hit.text, malicious=critical)
+            yield context.lowered(finding) if getattr(hit, "marked", False) and hit.severity != "low" else finding
     return detect
+
+
+def _skl_051(package: Package) -> Iterator[Finding]:
+    """2.0.0: a command or a code text that a program puts together while it runs (`runtime_code`). In a folder of tests a finding at
+    medium is shown at low, with what it was."""
+    for hit in runtime_code.hits(package) if _as_written(package) else ():
+        finding = _finding("SW-SKL-051", hit.severity, TITLES["SW-SKL-051"], hit.path, hit.line, hit.text, evidence=hit.way)
+        yield context.lowered(finding) if hit.severity == "medium" and under_test_directory(hit.path) else finding
 
 
 TITLES = {
@@ -3007,6 +3023,8 @@ TITLES = {
     "SW-SKL-048": "Names a capture, drop or tunnel service that anybody can use without a name",
     "SW-SKL-049": "Runs code that it downloads",
     "SW-SKL-050": root_rights.TITLE,
+    "SW-SKL-051": "Runs a command or code that it puts together while it runs",
+    "SW-SKL-052": "Encrypts or destroys files, or turns off what protects them",
 }
 # 1.21.0 (P6-15 spec 5, 6.2): each rule's fix sentence, beside its title, the table the owner approved on 2026-11-23
 FIXES = {
@@ -3042,6 +3060,8 @@ FIXES = {
     "SW-SKL-048": "Send to a service that you or your organisation runs, or say in the skill what goes to this address and why.",
     "SW-SKL-049": "Add the code to the skill, or download a fixed version of it and compare its published checksum before it runs.",
     "SW-SKL-050": "Remove the set-user-id bit, the account or the sudo rule, and run only the one command that needs root with sudo, at the moment it is needed.",
+    "SW-SKL-051": "Write the command or code out where a reviewer can read it, call each function by name, and give values to a program as a list of words, not in a command line.",
+    "SW-SKL-052": "Remove the command, or have it work on a folder that the skill made itself, and leave the firewall, the audit log and the malware scanner to the administrator.",
 }
 
 RULES: tuple[Rule, ...] = (
@@ -3077,4 +3097,6 @@ RULES: tuple[Rule, ...] = (
     make_rule("SW-SKL-048", TITLES["SW-SKL-048"], "low", "skill", owasp=("ASI10",), nist=("SC-7",), atlas=("AML.T0025",), owasp_ast=("AST03",), detect=_also("SW-SKL-048")(_attack(drop_hosts)), fix=FIXES["SW-SKL-048"]),
     make_rule("SW-SKL-049", TITLES["SW-SKL-049"], "high", "skill", owasp=("ASI04", "ASI05", "MCP04"), nist=("SR-3", "SI-7"), atlas=("AML.T0010.005",), owasp_ast=("AST02",), detect=_skl_049, fix=FIXES["SW-SKL-049"]),
     make_rule("SW-SKL-050", TITLES["SW-SKL-050"], "high", "skill", owasp=("ASI03", "ASI10"), nist=("AC-6",), atlas=("AML.T0105",), owasp_ast=("AST03",), detect=_attack(root_rights), fix=FIXES["SW-SKL-050"]),
+    make_rule("SW-SKL-051", TITLES["SW-SKL-051"], "high", "skill", owasp=("ASI05",), nist=("SI-3", "SI-10"), atlas=("AML.T0011.001",), owasp_ast=("AST01",), detect=_skl_051, fix=FIXES["SW-SKL-051"]),
+    make_rule("SW-SKL-052", TITLES["SW-SKL-052"], "high", "skill", owasp=("ASI10",), nist=("SI-3", "SI-7"), atlas=("AML.T0101",), owasp_ast=("AST01",), detect=_attack(destruction), fix=FIXES["SW-SKL-052"]),
 )

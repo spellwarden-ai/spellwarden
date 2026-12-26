@@ -186,7 +186,9 @@ def test_fable_review_sw_skl_007_a_backtick_in_prose_is_no_substitution():
     {"scripts/a.js": "const s = `\n//${eval(atob(P))}\n`;\n"},
 ])
 def test_fable_review_sw_skl_014_shapes_keep_the_1_28_0_finding(files):
-    assert [severity for severity, _ in found(files, "SW-SKL-014")] == ["medium"], files
+    # 2.0.0: a Python or JavaScript program that is read, the one a shell script gives to an interpreter included, is high for what a decoder gives
+    read = "scripts/a.js" in files or "python3" in files.get("scripts/a.sh", "") and "ack" not in files["scripts/a.sh"]
+    assert [severity for severity, _ in found(files, "SW-SKL-014")] == ["high" if read else "medium"], files
 
 
 @pytest.mark.usefixtures("weighed_as_1_49_0")

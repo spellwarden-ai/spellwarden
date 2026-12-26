@@ -397,6 +397,14 @@
     "SW-SKL-050": {
       "first_released": "2.0.0",
       "title": "Makes root or an administrator for good"
+    },
+    "SW-SKL-051": {
+      "first_released": "2.0.0",
+      "title": "Runs a command or code that it puts together while it runs"
+    },
+    "SW-SKL-052": {
+      "first_released": "2.0.0",
+      "title": "Encrypts or destroys files, or turns off what protects them"
     }
   }
 }

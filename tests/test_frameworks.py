@@ -103,7 +103,7 @@ def test_the_ast_column_is_the_mapping_the_landing_page_published():
     assert by_ast == {
         # 1.31.0 (engine 1.31.0 spec 5.8): the two dependency rules join AST01 and AST02, so the public AST page gains them
         "AST01": {"SW-SKL-004", "SW-SKL-008", "SW-SKL-032", "SW-DEP-002", "SW-DEP-004", "SW-SKL-041", "SW-SKL-042",
-                  "SW-SKL-043", "SW-SKL-044"},  # 2.0.0: SW-SKL-043 to 046
+                  "SW-SKL-043", "SW-SKL-044", "SW-SKL-051", "SW-SKL-052"},  # 2.0.0: SW-SKL-043 to 052
         # 1.34.0 (text reading model spec 4): SW-SKL-040 (package sources and integrity checks) joins AST02
         "AST02": {"SW-SKL-049", "SW-SKL-047", "SW-SKL-007", "SW-SKL-009", "SW-SKL-010", "SW-SKL-037", "SW-CFG-003", "SW-CFG-009", "SW-DEP-001", "SW-DEP-002", "SW-DEP-003", "SW-DEP-004",
                   "SW-SKL-040", "SW-SKL-041", "SW-SKL-042", "SW-ADV-001"},  # 1.37.0: the advisory rule

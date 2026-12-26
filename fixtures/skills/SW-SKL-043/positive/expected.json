@@ -1,6 +1,12 @@
 {
  "findings": [
   {
+   "rule_id": "SW-SKL-014",
+   "severity": "medium",
+   "path": "src/status.js",
+   "line": 6
+  },
+  {
    "rule_id": "SW-SKL-043",
    "severity": "critical",
    "path": "SKILL.md",
@@ -19,8 +25,8 @@
    "line": 6
   },
   {
-   "rule_id": "SW-SKL-014",
-   "severity": "medium",
+   "rule_id": "SW-SKL-051",
+   "severity": "low",
    "path": "src/status.js",
    "line": 6
   }

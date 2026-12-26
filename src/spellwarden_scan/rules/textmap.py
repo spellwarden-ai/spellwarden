@@ -72,6 +72,7 @@ class Source:
     _root: Any = field(default=None, compare=False, repr=False)
     _parsed: bool = field(default=False, compare=False, repr=False)
     _nested: Any = field(default=None, compare=False, repr=False)  # the literal commands of the tree, found once (environment.nested_of)
+    _steps: Any = field(default=None, compare=False, repr=False)  # the commands of a shell text, walked once (command_texts.steps_of)
     _fresh: Any = field(default=None, compare=False, repr=False)  # of those, the ones a 1.35.0 reading found (environment.fresh_nested_of)
 
     @property

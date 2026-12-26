@@ -9,7 +9,7 @@ from dataclasses import dataclass, field, replace
 from typing import Any
 
 from spellwarden_scan.rules import flow_values as fv
-from spellwarden_scan.rules import textread
+from spellwarden_scan.rules import fetched_files, textread
 from spellwarden_scan.rules.flow import DEPTH, FILE, NODES, Reading, Scope, Shell, State
 from spellwarden_scan.rules.flow_values import END, HOLE, NOTHING, Alias, Fields, Items, Origin, Value, longer
 
@@ -147,7 +147,7 @@ _RUNS = frozenset({"exec", "eval", "execfile", "Function", "vm.runInNewContext",
                    "code.InteractiveInterpreter().runcode", "code.InteractiveConsole().push", "builtins.exec", "builtins.eval", "importlib.import_module", "__import__", "import", "require", "setInterval"})
 _PROGRAMS = {"sys.executable": "python3", "process.execPath": "node", "process.argv0": "node"}
 _WRAPPERS = frozenset({"sudo", "nohup", "env", "exec", "time", "nice", "setsid", "stdbuf", "command"})
-_INTERPRETER = re.compile(r"(?:ba|z|da|k|a)?sh$|(?:python|pypy|node|bun|deno|ruby|perl|php|pwsh|powershell|osascript|java|tsx)[\d.]*(?:\.exe)?$", re.I)
+_INTERPRETER = re.compile(r"(?:ba|z|da|k|a)?sh$|(?:python|pypy|node|bun|deno|ruby|perl|php|pwsh|powershell|osascript|java|tsx)[\d.]*w?(?:\.exe)?$", re.I)
 
 
 def _part_named(key: Value) -> str | None:
@@ -159,7 +159,7 @@ def _started(words: list[str]) -> int | None:
     """Which of a command's words names the file that runs: the program, or the script an interpreter is given."""
     interpreter = False
     for index, word in enumerate(words):
-        name = word.strip("\"'").rsplit("/", 1)[-1]
+        name = word.strip("\"'").replace("\\", "/").rsplit("/", 1)[-1]
         if word.startswith("-"):
             if interpreter and re.fullmatch(r"-(?:[a-z]*c|m|e|p|n|-eval|-check|jar)", word) and word != "-jar":
                 return None
@@ -994,6 +994,8 @@ class Code(Reading):
         if name in _LOOKUPS:
             self.send(line, NOTHING, Value(origins=first.origins))
             return NOTHING
+        if (unpacked := fetched_files.of_call(name, method, receiver, args, named, lambda path: self.read(path, line))) is not None:
+            self.unpack(*unpacked, line)
         everything = fv.join((*args, *named.values()))
         sent = self.sends(name, receiver, receiver_node, method, args, named, line)
         if sent is not None:
@@ -1250,7 +1252,7 @@ class Code(Reading):
         writes = any(re.match(r"^[wax]", text) for text in mode.texts)
         if self.state.facts is not None and path.name != "<file>":
             self.state.facts.file("writes" if writes else "reads", path.texts, line, self.shown(line))
-        held = NOTHING if writes else self.read(path, line) if path.name != "<file>" else path
+        held = NOTHING if writes else named["fileobj"] if "fileobj" in named else self.read(path, line) if path.name != "<file>" else path
         alias = None
         buffer = self.keywords.get("fileobj") or (nodes[0] if nodes else None)
         if buffer is not None and buffer.type == "identifier" and (not path.texts or path.texts[0].startswith(HOLE)):

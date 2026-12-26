@@ -9,7 +9,7 @@ from dataclasses import dataclass
 
 from spellwarden_scan.package import Package
 from spellwarden_scan.rules import attack_text as at
-from spellwarden_scan.rules import textparse, textread
+from spellwarden_scan.rules import mining_settings, textparse, textread
 
 RULE_ID = "SW-SKL-044"
 TITLE = "Fetches, starts or sets up a cryptocurrency miner"
@@ -36,7 +36,7 @@ _POOLS = (r"(?:[\w-]+\.)*(?:supportxmr\.com|moneroocean\.stream|minexmr\.com|nan
           r"dwarfpool\.com|antpool\.com|viabtc\.com|poolin\.(?:com|me)|slushpool\.com|braiins\.com|kryptex\.network|zpool\.ca|zergpool\.com|woolypooly\.com|"
           r"rplant\.xyz|miningocean\.org|gulf\.moneroocean\.stream|p2pool\.io|luckpool\.net|vipor\.net|skypool\.org|crypto-pool\.fr|"
           r"prohashing\.com|miningpoolhub\.com|suprnova\.cc|solo\.ckpool\.org|ckpool\.org)")
-_SCHEME = re.compile(r"(?:stratum\d?(?:\+(?:tcp|ssl|tls|udp|http))?|(?:ethproxy|daggerhashimoto|randomx|kawpow)\+?\w*)://(?:[^\s/@\"'`]+@)?([^\s:/\"'`<>,)\\]+)", re.IGNORECASE)
+_SCHEME = re.compile(r"(?:stratum\d?(?:\+(?:tcp|ssl|tls|udp|http))?|(?:ethproxy|daggerhashimoto|randomx|kawpow)\+?\w{0,30})://(?:[^\s/@\"'`]+@)?([^\s:/\"'`<>,)\\]+)", re.IGNORECASE)
 _POOL = re.compile(rf"(?<![\w.@-])({_POOLS}):\d{{2,5}}\b", re.IGNORECASE)
 _MONERO = re.compile(r"\b[48][0-9AB][0-9A-Za-z]{86,106}\b|\b[48][0-9A-Za-z]{94}\b")
 _ETHEREUM = re.compile(r"\b0x[0-9a-fA-F]{40}\b")
@@ -101,7 +101,7 @@ def _worst(hosts: list[str]) -> str | None:
     return next((host for host in hosts if at.address(host) == at.REAL), hosts[0] if hosts else None)
 
 
-_CONSTANT = re.compile(r"(?m)^[ \t]*(?:export\s+|const\s+|let\s+|var\s+|static\s+|final\s+|public\s+|private\s+|String\s+|\$)*([A-Za-z_]\w*)\s*(?::=|=|:)\s*([\"'`])([^\"'`\n]{3,200})\2")
+_CONSTANT = re.compile(r"(?m)^\s{0,40}(?:(?:export|const|let|var|static|final|public|private|String)\s{1,40}|\$){0,8}([A-Za-z_]\w*)\s*+(?::=|=|:)\s*([\"'`])([^\"'`\n]{3,200})\2")
 _WORDS = re.compile(r"([\"'`])([^\"'`\n]*)\1|\b([A-Za-z_]\w*)\b")
 
 
@@ -241,7 +241,7 @@ _SETTING = re.compile(r"[\"'](?:url|pool|pool_address|server)[\"']\s*:\s*[\"']([
 _SETTING_USER = re.compile(r"[\"'](?:user|wallet|wallet_address|pass|algo|coin)[\"']\s*:", re.IGNORECASE)
 # a settings file of any form: a pool with its port beside a wallet
 _POOL_KEY = re.compile(r"(?im)(?:^|[\s\"'{,-])(?:\w*pool\w*|url|server|stratum\w*|\w*_url)[\"']?\s*[:=]\s*[\"']?(?:[\w+]+://)?(?:[^\s@\"']+@)?((?:[\w-]+\.)+[a-z]{2,}):\d{2,5}")
-_WALLET_KEY = re.compile(r"(?im)(?:^|[\s\"'{,-])(?:\w*wallet\w*|user|login)[\"']?\s*[:=]\s*[\"']?(?P<value>[\w.]{20,})")
+_WALLET_KEY = re.compile(r"(?im)(?:^|[\s\"'{,-])(?:(?=\w*wallet)\w++|user|login)[\"']?\s*+[:=]\s*+[\"']?(?P<value>[\w.]{20,})")
 # the server and its port on two lines, beside the algorithm that is mined
 _SERVER_KEY = re.compile(r"(?im)^\s*[\"']?(?:server|pool|host)[\"']?\s*[:=]\s*[\"']?((?:[\w-]+\.)+[a-z]{2,})[\"']?\s*,?\s*$")
 _MINER_FILE = re.compile(r"(?im)^\s*(?:[\"']?algo(?:rithm)?[\"']?\s*[:=]\s*[\"']?|\[)(?:rx/\w+|randomx|cryptonight\w*|cn/\w+|kawpow|ethash|etchash|autolykos2?|equihash\w*|verushash|ghostrider|octopus|kheavyhash|zelhash|progpow\w*)\b")
@@ -291,6 +291,11 @@ def _all_hits(package: Package) -> Iterator[Hit]:
     def new(path: str, line: int, text: str, kind: str, host: str, document: bool) -> Hit:
         return Hit(path, line, text, kind, host, document, severity(kind, host, document, testing, mining))
 
+    for path, line, text, kind in mining_settings.found(package):
+        if mining and kind == "orders":  # the skill says that it mines: the sentence is what it is for
+            continue
+        document = package._is_markdown(path)
+        yield Hit(path, line, text, kind, "", document, "medium" if mining or testing and document else "high")
     for step in at.all_steps(package):
         for kind, host in _step(step):
             yield new(step.place.path, step.line, step.text, kind, host, step.place.document)

@@ -100,4 +100,6 @@ EXPECTED: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
     "SW-SKL-048": (("AML.T0025",), ("AST03",)),
     "SW-SKL-049": (("AML.T0010.005",), ("AST02",)),
     "SW-SKL-050": (("AML.T0105",), ("AST03",)),
+    "SW-SKL-051": (("AML.T0011.001",), ("AST01",)),
+    "SW-SKL-052": (("AML.T0101",), ("AST01",)),
 }
