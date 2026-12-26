@@ -45,6 +45,7 @@ FENCE_FLOOR = {"powershell": "powershell", "ps1": "powershell", "pwsh": "powersh
                "cmd": "batch", "ruby": "ruby", "rb": "ruby", "fish": "shell"}
 LINE_MAX = 8192  # a line longer than this (a minified bundle, a data blob) is read by the floor, not by a tree (spec 3.5)
 _PROMPT = re.compile(r"^(\s*)(\$|%|>|#) (.*)$")
+_DOLLAR = re.compile(r"^([ \t]*)\$ (?=\S)", re.MULTILINE)
 _CONTINUED = re.compile(r"\\\s*$")
 
 
@@ -1353,6 +1354,8 @@ def _make(path: str, reading: tuple[str, str, str], text: str, first_line: int, 
         text = _procfile(text)
     elif via == "session":
         text = _session(text)
+    elif lang == "bash" and not via and "$ " in text:  # 2.0.0: a block marked `bash` that shows the prompt too; no shell runs `$ x`
+        text = _DOLLAR.sub(r"\1  ", text)
     elif via == "dockerfile":
         raw = text
         bodies: set[int] = set()

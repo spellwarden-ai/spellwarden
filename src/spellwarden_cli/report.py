@@ -442,6 +442,10 @@ class Report:
     # without it (not serialised). Advisory: its verdicts never change the exit code (for a skill the analyzer could not
     # read, spec:Q4: `analysis.incomplete_analysis_is_scan_error`).
     analysis: tuple[dict, ...] | None = None
+    # 2.0.0: what each skill can do (`can_do.for_report`), one entry per skill, None unless asked for; and what changed in it
+    # since the lock file, empty when nothing did or the lock holds no such block. Facts: neither changes the exit code
+    capabilities: tuple[dict, ...] | None = None
+    capability_changes: tuple[dict, ...] = ()
     # 1.18.0: the preset applied, `{"name", "source", "changed", "off"}` (`presets.apply`), for strict or low-noise only; None
     # without a preset or with balanced, and then not serialised, so such a report is byte-identical to 1.17.0's.
     preset: dict | None = None
@@ -544,6 +548,10 @@ def to_json_dict(report: Report) -> dict:
         document["lint"] = [entry.to_dict() for entry in report.lint]
     if report.analysis is not None:
         document["analysis"] = [dict(entry) for entry in report.analysis]
+    if report.capabilities is not None:
+        document["capabilities"] = [dict(entry) for entry in report.capabilities]
+    if report.capability_changes:
+        document["capability_changes"] = [dict(entry) for entry in report.capability_changes]
     if report.preset is not None:
         document["preset"] = dict(report.preset)
     if report.dependencies is not None:

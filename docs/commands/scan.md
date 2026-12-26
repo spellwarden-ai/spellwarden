@@ -48,6 +48,8 @@ spellwarden scan --user                                      # the agent clients
 | `--no-probe-private` | Do not probe private addresses, whatever the settings say. |
 | `--reviewed` | Accept the findings of lines Spellwarden reviewed as harmless (the default). |
 | `--no-reviewed` | Count the findings of reviewed lines like any other finding. |
+| `--capabilities` | Add what each skill can do to the reports: the programs it starts, the hosts it reaches, the files outside its folder, the variables, packages and tools it names (facts, never findings). |
+| `--no-capabilities` | Leave what each skill can do out, whatever the settings say. |
 | `--package-source URL` | A package source your organisation accepts for SW-SKL-040, https://host or https://host/path-prefix (repeatable; SPELLWARDEN_PACKAGE_SOURCES, comma separated, and the key package_sources do the same). |
 | `--model-host HOST` | A host your organisation sends its model traffic to, so SW-CFG-016 does not report it (repeatable; SPELLWARDEN_MODEL_HOSTS, comma separated, and the key model_hosts do the same). |
 | `--osv` | Look the dependencies up at OSV.dev (off by default): each package name and version is sent to OSV.dev, a Google service. |

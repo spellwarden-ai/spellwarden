@@ -9,7 +9,7 @@ from pathlib import Path
 import jsonschema
 import pytest
 
-from spellwarden_cli import commands, discover, files, lockfile
+from spellwarden_cli import can_do, commands, discover, files, lockfile
 from spellwarden_cli.settings import Settings
 
 SCHEMAS = Path(__file__).resolve().parents[2] / "schemas"
@@ -92,7 +92,10 @@ def test_the_lock_file_is_byte_identical_across_runs_and_listing_orders(tmp_path
     found = _discovery(repo)
     shuffled = dataclasses.replace(found, documents=tuple(reversed(found.documents)), skills=tuple(reversed(found.skills)),
                                    plugin_dirs=tuple(reversed(found.plugin_dirs)), items=tuple(reversed(found.items)))
-    assert lockfile.render_lock(lockfile.compute_lock(shuffled)) == lockfile.render_lock(lockfile.compute_lock(found)) == first
+    def rendered(discovery) -> bytes:
+        return lockfile.render_lock({**lockfile.compute_lock(discovery), can_do.BLOCK: can_do.lock_block(discovery.skills)})
+
+    assert rendered(shuffled) == rendered(found) == first
 
 
 def test_moving_a_skill_keeps_its_hash_and_changes_its_path(tmp_path, make_repo):
@@ -216,7 +219,8 @@ def test_a_scanner_upgrade_does_not_make_the_lock_stale(tmp_path, make_repo, run
     repo = _repo(tmp_path, make_repo)
     assert run_cli(["lock", str(repo)])[0] == 0
     document = json.loads((repo / lockfile.LOCK_PATH).read_text(encoding="utf-8"))
-    assert set(document) == {"lock_version", "items"}
+    assert set(document) == {"lock_version", "items", "capabilities"}
+    assert set(document["capabilities"]) == {"reader", "skills"}  # 2.0.0: `reader` rises when the reading changes, never with a release
     assert not any("version" in key for item in document["items"] for key in item)
     import spellwarden_cli
     import spellwarden_scan.version

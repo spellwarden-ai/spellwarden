@@ -19,7 +19,8 @@ egress=...)` takes an `EgressSnapshot` of a private registry's hosts for the Clo
 reads a server address as the origin the export admits), and `coverage_items` gives the coverage table of a target as data. Since
 1.43.0 `scan_statement` and `admission_statement` write the in-toto statements of signed attestations (the modules `attestation`
 and `sigbundle`), `check_statement` checks them, and `canonical_chunks` gives the bytes a package hash is taken over. Since 1.47.0
-`a2a_cardhash` hashes an agent card into parts and compares them with those of an approved card."""
+`a2a_cardhash` hashes an agent card into parts and compares them with those of an approved card. Since 2.0.0 `skill_capabilities`
+says what a skill can do (the programs it starts, the hosts it reaches, ...) and `capabilities.change` what a new version adds."""
 from __future__ import annotations
 
 from spellwarden_scan.a2a import CARD_FORMATS as A2A_CARD_FORMATS
@@ -36,6 +37,7 @@ from spellwarden_scan import a2a_cardhash, cyclonedx, frameworks, gate, identity
 from spellwarden_scan import lint  # noqa: F401 (`spellwarden_scan.lint`, the description lint: Phase 4 batch B spec 11.4, 1.17.0)
 from spellwarden_scan import analyzer  # noqa: F401 (`spellwarden_scan.analyzer`, the analyzer's interface: Phase 4 batch B spec 11.2)
 from spellwarden_scan import codeservers  # MCP servers declared in agent framework code (engine 1.31.0 spec 6.2)
+from spellwarden_scan import capabilities  # noqa: F401 (`spellwarden_scan.capabilities`, what a skill can do and what changed: 2.0.0)
 from spellwarden_scan import advisories  # noqa: F401 (`spellwarden_scan.advisories`, the advisory matcher and the shipped pack: 1.37.0)
 from spellwarden_scan import osv  # OSV records and their matcher (engine 1.31.0 spec 5.6)
 from spellwarden_scan.manifests import read_manifest
@@ -64,6 +66,7 @@ from spellwarden_scan.model import (
 )
 from spellwarden_scan.model import Advisory, Dependency, DependencyScanResult
 from spellwarden_scan.model import Reviewed
+from spellwarden_scan.model import SkillCapabilities, SkillCapability, SkillUnread, SkillUnresolved
 from spellwarden_scan.reviewed import REVIEW_ACCEPTOR
 from spellwarden_scan.checklist import migration_checklist
 from spellwarden_scan.curation import curation_score, is_curated, is_quarantined
@@ -76,7 +79,13 @@ from spellwarden_scan.packs import (
 from spellwarden_scan.probe import evaluate_probe
 from spellwarden_scan.rules import Rule, RuleSet
 from spellwarden_scan.rules.skill import logical_commands
-from spellwarden_scan.scan import evaluate_agent_card, evaluate_dependencies, scan_agent_config, scan_skill_package
+from spellwarden_scan.scan import (
+    evaluate_agent_card,
+    evaluate_dependencies,
+    scan_agent_config,
+    scan_skill_package,
+    skill_capabilities,
+)
 from spellwarden_scan.scan import scan_listed_addresses
 from spellwarden_scan.testfiles import in_tests_or_fixtures
 from spellwarden_scan.text import comment_safe, valid_block, valid_line
@@ -126,4 +135,6 @@ __all__ = [
     "BundleError", "SigBundle", "dsse_envelope", "key_bundle", "parse_bundle",
     # the marker of a probe whose judging a deadline stopped
     "NotJudged",
+    # what a skill can do: added in 2.0.0
+    "SkillCapabilities", "SkillCapability", "SkillUnread", "SkillUnresolved", "skill_capabilities",
 ]

@@ -17,6 +17,9 @@ probe keeps them, with the notice `probe_list_incomplete` (a change past the cut
 1.16.2 (docs/limits.md): a discovery error (the errors that make `scan` exit 2) leaves `lock` without a lock written and
 `lock --check` without a comparison, both exit 2 (`_incomplete`); a remote server under `--probe` stays a warning.
 
+2.0.0: the block `capabilities` beside `items` holds what each skill can do (`can_do.lock_block`). No comparison reads it: a lock
+is stale by its items alone, and a scanner before 2.0.0 reads the file as it did.
+
 1.31.0 (engine 1.31.0 spec 6.9, 6.11): `spellwarden lock --approve ITEM` (`approve.py`) starts a configured stdio server, reads
 every definition it sends and pins them as an `mcp-tools` item of format 2 (`spellwarden_scan.pins`), which `lock` and
 `lock --probe` keep like any other pin; `lock --probe` still writes format 1 for remote servers."""
@@ -94,6 +97,11 @@ def _package_hash(directory: str, package: Mapping[str, bytes], links: Mapping[s
     return hashlib.sha256(b"spellwarden-package-links\x00" + text.encode("ascii")).hexdigest()
 
 
+def skill_hash(skill) -> str:
+    """The hash a skill's item holds."""
+    return _package_hash(skill.path, skill.files, skill.links, skill.own)
+
+
 def declared_pin(source: PluginSource) -> str | None:
     """The 40-hex commit the marketplace declares (5.6): `sha`, or a 40-hex `ref` when there is no `sha`."""
     if not has_declared_pin(source):
@@ -123,7 +131,7 @@ def compute_lock(found: Discovery) -> dict:
                                                                                      directory.links, directory.own)})
     for skill in found.skills:
         items.append({"kind": "skill", "path": skill.path, "name": skill.name,
-                      "sha256": _package_hash(skill.path, skill.files, skill.links, skill.own)})
+                      "sha256": skill_hash(skill)})
     for document in found.code_documents:  # 1.31.0 (spec 6.5, D25): each declaration's hash, no `document` item for its file
         items.extend({"kind": "mcp-server", "path": f"{document.path}#{server.name}", "sha256": server.raw_sha256}
                      for server in document.servers)
@@ -511,7 +519,16 @@ def cmd_lock(args: argparse.Namespace) -> int:
         now_iso = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
         pins = probe_pins(found, pins, now_iso=now_iso)
     computed = with_pins(computed, pins.values())
+    from spellwarden_cli import can_do  # here, not at the top: only a written lock holds the block
+
+    computed[can_do.BLOCK] = can_do.lock_block(found.skills)
     data = render_lock(computed)
+    if len(data) > lockread.LOCK_MAX_BYTES:  # 2.0.0: the facts give way, never the hashes
+        del computed[can_do.BLOCK]
+        data = render_lock(computed)
+        _warn(f"{LOCK_PATH} holds no capabilities: with them it would be larger than {lockread.LOCK_MAX_BYTES:,} bytes, the "
+              "largest "
+              "lock file the commands read, so a later scan cannot say what a skill can do that it could not before")
     if approval is not None:
         limit = lockread.LOCK_MAX_BYTES
         if len(data) > limit:  # 1.31.0 review m3: a lock no command can read is never written

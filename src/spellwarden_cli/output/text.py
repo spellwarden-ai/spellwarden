@@ -7,7 +7,9 @@ from __future__ import annotations
 import re
 from collections import Counter
 
-from spellwarden_cli import clients, instruction_files, presets
+from spellwarden_scan.capabilities import in_words as _in_words
+
+from spellwarden_cli import can_do, clients, instruction_files, presets
 from spellwarden_cli.escape import log_lines, terminal
 from spellwarden_cli.output import agents as agent_view
 from spellwarden_cli.output import report_link as report_forms
@@ -152,6 +154,36 @@ def connected_lines(report: Report) -> list[str]:
         ids = ", ".join(terminal(str(entry["id"])) for entry in sections)
         lines.append(f"{len(sections)} section{'s' if len(sections) > 1 else ''} of the organisation's pack "
                      f"{'were' if len(sections) > 1 else 'was'} not applied: {ids}")
+    return lines
+
+
+def capability_lines(report: Report) -> list[str]:
+    """2.0.0: what changed in what a skill can do since the lock file, then, when asked for, what each skill can do."""
+    lines: list[str] = []
+    if report.capability_changes:
+        lines.append(can_do.change_heading(report.capability_changes))
+        for change in report.capability_changes:
+            lines.append(f"  {terminal(change['skill'])}{' (new skill)' if change['new_skill'] else ''}")
+            if change["added"]:
+                lines.append(f"    new: {terminal(_in_words(can_do.pairs(change['added'])))}")
+            if change["removed"]:
+                lines.append(f"    gone: {terminal(_in_words(can_do.pairs(change['removed'])))}")
+            lines.extend(f"    not known: {terminal(text)}" for text in change["uncertain"])
+        if other := can_do.other_reader(report.capability_changes):
+            lines.append(f"  {terminal(other)}")
+        lines.append("")
+    if report.capabilities:
+        lines.append(can_do.HEADING)
+        for summary in report.capabilities:
+            lines.append(f"  {terminal(summary['skill'])}")
+            for verb, listed in can_do.grouped(summary):
+                lines.append(f"    {verb}: " + ", ".join(f"{terminal(item['name'])} ({terminal(item['path'])}:{item['line']})"
+                                                         for item in listed))
+            lines.extend(f"    {terminal(text)}" for text in (*can_do.not_known(summary), *summary["notes"]))
+            if not (summary["items"] or summary["unresolved"] or summary["unread"]):
+                lines.append("    nothing the scanner follows: no program, host, file outside the skill, variable, package "
+                             "or tool")
+        lines.append("")
     return lines
 
 
@@ -348,6 +380,7 @@ def render(report: Report, *, report_link: bool = False) -> str:
             for change in changes:
                 lines.append(f"  {label} {terminal(change['kind'])} {terminal(change['path'])}")
         lines.append("")
+    lines.extend(capability_lines(report))
     for probe in report.probes:
         detail = probe.skip_reason if probe.status == "skipped" else (
             probe.result.migration_status if probe.result is not None else "")

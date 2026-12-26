@@ -105,6 +105,11 @@ def _add_scan(commands) -> None:
                           help="accept the findings of lines Spellwarden reviewed as harmless (the default)")
     reviewed.add_argument("--no-reviewed", dest="reviewed", action="store_false",
                           help="count the findings of reviewed lines like any other finding")
+    can_do = scan.add_mutually_exclusive_group()
+    can_do.add_argument("--capabilities", dest="capabilities", action="store_true", default=None,
+                        help="add what each skill can do to the reports: the programs it starts, the hosts it reaches, the files "
+                             "outside its folder, the variables, packages and tools it names (facts, never findings)")
+    can_do.add_argument("--no-capabilities", dest="capabilities", action="store_false")
     # 1.34.0 (engine 1.34.0 spec 5): the package sources the organisation accepts for SW-SKL-040
     scan.add_argument("--package-source", dest="package_sources", action="append", default=None, metavar="URL",
                       help="a package source your organisation accepts for SW-SKL-040, https://host or https://host/path-prefix "
@@ -275,7 +280,7 @@ def _scan_report(args: argparse.Namespace, context, credentials: Credentials,
     flags = Flags(fail_on=args.fail_on, probe=args.probe, probe_private=args.probe_private,
                   telemetry=False if args.no_telemetry else None, upload=args.upload, preset=getattr(args, "preset", None),
                   osv=getattr(args, "osv", None), osv_db=getattr(args, "osv_db", None),
-                  reviewed=getattr(args, "reviewed", None),
+                  reviewed=getattr(args, "reviewed", None), capabilities=getattr(args, "capabilities", None),
                   package_sources=tuple(args.package_sources) if getattr(args, "package_sources", None) else None,
                   model_hosts=tuple(args.model_hosts) if getattr(args, "model_hosts", None) else None,
                   advisories_live=getattr(args, "advisories_live", None))

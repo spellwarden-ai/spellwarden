@@ -17,9 +17,10 @@ from __future__ import annotations
 
 from collections import Counter
 
+from spellwarden_scan.capabilities import in_words
 from spellwarden_scan.rules import RULE_ID_RE
 
-from spellwarden_cli import escape, presets
+from spellwarden_cli import can_do, escape, presets
 from spellwarden_cli.output import agents as agent_view
 from spellwarden_cli.output import markdown
 from spellwarden_cli.output import report_link as report_forms
@@ -249,6 +250,35 @@ def _lock(report: Report) -> list[str]:
     return parts
 
 
+def _capabilities(report: Report) -> list[str]:
+    """2.0.0: what changed in what a skill can do, then what each skill can do."""
+    parts: list[str] = []
+    if report.capability_changes:
+        parts += [f"<h2>{_e(can_do.change_heading(report.capability_changes))}</h2>", "<ul>"]
+        for change in report.capability_changes:
+            told = [f"{label}: {_e(in_words(can_do.pairs(change[key]), quote=''))}"
+                    for label, key in (("new", "added"), ("gone", "removed")) if change[key]]
+            told += [f"not known: {_e(text)}" for text in change["uncertain"]]
+            new = " (new skill)" if change["new_skill"] else ""
+            parts.append(f"<li><code>{_e(change['skill'])}</code>{new}: {'; '.join(told)}</li>")
+        parts.append("</ul>")
+        if other := can_do.other_reader(report.capability_changes):
+            parts.append(f"<p>{_e(other)}</p>")
+    if report.capabilities:
+        parts += [f"<h2>{_e(can_do.HEADING)}</h2>"]
+        for summary in report.capabilities:
+            parts += [f"<h3><code>{_e(summary['skill'])}</code></h3>", "<table>",
+                      "<tr><th>It</th><th>What</th><th>First line</th></tr>"]
+            parts += [f"<tr><td>{_e(verb)}</td><td><code>{_e(item['name'])}</code></td>"
+                      f"<td>{_e(item['path'])}:{item['line']}</td></tr>"
+                      for verb, listed in can_do.grouped(summary) for item in listed]
+            parts.append("</table>")
+            told = [*can_do.not_known(summary), *summary["notes"]]
+            if told:
+                parts += ["<ul>", *(f"<li>{_e(text)}</li>" for text in told), "</ul>"]
+    return parts
+
+
 def _lint(report: Report) -> list[str]:
     entries = [entry for entry in report.lint or () if entry.notes or entry.left_out]
     if not entries:
@@ -342,6 +372,7 @@ def render(report: Report, *, report_link: bool = False, invite: bool = False) -
               f"<tr><td>accepted</td><td>{len(report.findings) - len(open_findings)}</td></tr>",
               *_in_tests_row(open_findings), "</table>"]
     parts += _notices(report) + _clients(report) + _findings(report) + _items(report) + _probes(report) + _agents(report)
-    parts += _lock(report) + _lint(report) + _analysis(report) + _dashboard(report, invite) + _report_link(report, report_link)
+    parts += _lock(report) + _capabilities(report) + _lint(report) + _analysis(report)
+    parts += _dashboard(report, invite) + _report_link(report, report_link)
     parts += ["</main>", "</body>", "</html>"]
     return escape.log_lines("\n".join(parts) + "\n")

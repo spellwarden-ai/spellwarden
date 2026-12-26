@@ -24,7 +24,7 @@ from spellwarden_scan.rules.package_sources import MAX_SOURCES, valid_source
 CONFIG_PATH = ".spellwarden/config.yml"
 FAIL_ON = ("critical", "high", "medium", "low", "never")
 _KEYS = ("version", "include", "exclude", "fail-on", "probe", "telemetry", "connected", "a2a", "instructions", "preset", "osv",
-         "reviewed", "package_sources", "advisories", "model_hosts")
+         "reviewed", "package_sources", "advisories", "model_hosts", "capabilities")
 _A2A_KEYS = ("cards", "keys", "agents", "policy")
 A2A_MAX_CARDS = 50
 A2A_MAX_AGENTS = 20
@@ -69,6 +69,7 @@ class Flags:
     package_sources: tuple[str, ...] | None = None  # --package-source URL, repeatable (1.34.0, engine 1.34.0 spec 5)
     advisories_live: bool | None = None  # --advisories-live / --no-advisories-live (1.37.0)
     model_hosts: tuple[str, ...] | None = None  # --model-host HOST, repeatable (2.0.0)
+    capabilities: bool | None = None  # --capabilities / --no-capabilities (2.0.0)
 
 
 @dataclass(frozen=True)
@@ -129,6 +130,8 @@ class Settings:
     # 1.32.0 (reviewed lines spec 2026-12-07 section 5.5): accept the findings of the lines on the shipped list of reviewed lines
     # (`--no-reviewed`, `SPELLWARDEN_REVIEWED=false` or the key `reviewed: false` count them); on by default
     reviewed: bool = True
+    # 2.0.0: what each skill can do, in every report (`--capabilities`, `SPELLWARDEN_CAPABILITIES`, the key `capabilities`)
+    capabilities: bool = False
     # 1.34.0 (engine 1.34.0 spec 5): the package sources the organisation accepts for SW-SKL-040, `https://host` or
     # `https://host/path-prefix` each: the flag `--package-source` (repeatable), `SPELLWARDEN_PACKAGE_SOURCES` (comma separated),
     # the key `package_sources` (at most 100 entries), the first that is given, then none
@@ -204,6 +207,7 @@ def load_settings(root: str, *, config: str | None, flags: Flags, env: Mapping[s
     osv = explicit_osv if explicit_osv is not None else values.get("osv")
     osv_db = flags.osv_db or (env.get("SPELLWARDEN_OSV_DB") or "").strip() or None
     reviewed = _first(flags.reviewed, _env_flag(env, "SPELLWARDEN_REVIEWED"), values.get("reviewed"), True)
+    capabilities = _first(flags.capabilities, _env_flag(env, "SPELLWARDEN_CAPABILITIES"), values.get("capabilities"), False)
     package_sources = _package_sources(flags, env, values)
     model_hosts = _model_hosts(flags, env, values)
     # 1.37.0: as for OSV, `--no-advisories-live` or `SPELLWARDEN_ADVISORIES_LIVE=false` wins, whichever source says on. The key
@@ -219,7 +223,7 @@ def load_settings(root: str, *, config: str | None, flags: Flags, env: Mapping[s
                     connected=connected, a2a=a2a, instructions=values.get("instructions", True), preset=preset,
                     preset_source=preset_source,
                     preset_origin=presets.origin_of(preset_source, config) if preset_source is not None else None,
-                    osv=osv, no_osv=no_osv, osv_db=osv_db, reviewed=reviewed,
+                    osv=osv, no_osv=no_osv, osv_db=osv_db, reviewed=reviewed, capabilities=capabilities,
                     package_sources=package_sources, model_hosts=model_hosts,
                     advisories_live=live_origin is not None, advisories_live_origin=live_origin)
 
@@ -530,7 +534,7 @@ def _validate(document: object, name: str) -> dict:
         raise SettingsError(f"{name}: `fail-on` must be one of {', '.join(FAIL_ON)}")
     if "preset" in document and document["preset"] not in presets.PRESETS:
         raise SettingsError(f"{name}: `preset` must be one of {', '.join(presets.PRESETS)}")
-    for key in ("probe", "telemetry", "instructions", "osv", "reviewed"):
+    for key in ("probe", "telemetry", "instructions", "osv", "reviewed", "capabilities"):
         if key in document and not isinstance(document[key], bool):
             raise SettingsError(f"{name}: `{key}` must be true or false")
     if "package_sources" in document:

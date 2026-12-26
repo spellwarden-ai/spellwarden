@@ -118,6 +118,11 @@ _READS = frozenset({"fs.readFileSync", "fs.readFile", "Deno.readTextFile", "Deno
 _WRITES = frozenset({"fs.writeFileSync", "fs.writeFile", "fs.appendFileSync", "fs.appendFile", "Bun.write", "Deno.writeTextFile", "Deno.writeTextFileSync", "Deno.writeFile", "fs.outputFile", "fs.outputFileSync"})
 _COPIES = frozenset({"shutil.copy", "shutil.copy2", "shutil.copyfile", "shutil.copytree", "shutil.move", "os.rename", "os.replace", "fs.copyFileSync", "fs.copyFile", "fs.cpSync", "fs.cp", "fs.renameSync", "fs.rename", "fs.copySync",
                      "fs.copy"})
+# 2.0.0 (`capabilities`): calls that change a file, and the names an address is given under
+_CHANGES_FILES = frozenset({"os.remove", "os.unlink", "os.rmdir", "os.removedirs", "shutil.rmtree", "os.makedirs", "os.mkdir", "os.chmod", "os.chown", "os.truncate", "fs.unlinkSync", "fs.unlink", "fs.rmSync", "fs.rm",
+                            "fs.rmdirSync", "fs.mkdirSync", "fs.mkdir", "fs.chmodSync", "fs.chmod", "fs.ensureDirSync", "fs.ensureDir", "fs.removeSync", "fs.remove", "Deno.remove", "Deno.mkdir"})
+_CHANGES_PATH = frozenset({"unlink", "rmdir", "mkdir", "chmod", "touch", "write_text", "write_bytes"})
+_ADDRESSES = frozenset({"base_url", "baseURL", "baseUrl", "endpoint", "endpoint_url", "api_base", "api_url", "apiUrl", "url", "uri", "server_url", "host", "webhook", "webhook_url"})
 _JOINS = frozenset({"os.path.join", "posixpath.join", "ntpath.join", "path.join", "path.resolve", "path.posix.join", "path.win32.join"})
 _SAME_PATH = frozenset({"os.path.expanduser", "os.path.expandvars", "os.path.abspath", "os.path.realpath", "os.path.normpath", "os.fspath", "os.path.normcase", "path.normalize", "fs.realpathSync", "untildify", "expandTilde"})
 _PATHS = frozenset({"pathlib.Path", "pathlib.PosixPath", "pathlib.PurePath", "pathlib.WindowsPath", "pathlib.PurePosixPath", "anyio.Path"})
@@ -386,6 +391,8 @@ class Code(Reading):
         if held.name in _ENVIRONMENTS:
             if key is None:
                 return NOTHING
+            if self.state.facts is not None:
+                self.state.facts.variable(key, line)
             return Value((fv.hole(key),))
         if key is not None and (program := _PROGRAMS.get(f"{held.name}.{key}")):
             return Value((program,))
@@ -430,6 +437,9 @@ class Code(Reading):
             secrets = fv.named_secrets(key.texts)
             if secrets:
                 return Value(origins=(Origin("environment", ", ".join(secrets[:4]), line),))
+            if self.state.facts is not None:
+                for text in key.texts:
+                    self.state.facts.variable(text, line)
             return Value(tuple(fv.hole(text) for text in key.texts if HOLE not in text) or (HOLE + END,))
         return NOTHING
 
@@ -570,6 +580,8 @@ class Code(Reading):
                 return self.call_function(owner.methods[method], args, named)
         name = _named(held.name)
         first = args[0] if args else NOTHING
+        if self.state.facts is not None:
+            self.noted(name, receiver, method, args, named, line)
         if name == "<resolve>":
             if self.resolved:
                 self.resolved[-1] += [replace(first, origins=tuple(o.at(line) for o in first.origins))]
@@ -695,6 +707,16 @@ class Code(Reading):
         carried = fv.join((*(() if receiver is None or receiver.name else (receiver,)), *args, *named.values()))
         return replace(Value(first.texts if name.endswith("Path") else (), carried.graded(fv.UNSURE).origins), name=f"{name}()" if name else "")
 
+    def noted(self, name: str, receiver: Value | None, method: str, args: list[Value], named: dict[str, Value], line: int) -> None:
+        """2.0.0 (`capabilities`): what a call says beside the flow: a file it changes, the address a client is made for."""
+        changed = args[0] if name in _CHANGES_FILES and args else receiver if receiver is not None and receiver.name == "<path>" and method in _CHANGES_PATH else None
+        if changed is not None:
+            self.state.facts.file("writes", changed.texts, line, self.shown(line))
+        fields = [entry for arg in args if isinstance(arg.target, Fields) for entry in arg.target.values]
+        for key, value in (*named.items(), *fields):
+            if key in _ADDRESSES and any("://" in text for text in value.texts):
+                self.state.facts.hosts(value, line, self.shown(line))
+
     def callbacks(self, args: Iterable[Value], given: Value) -> list[Value]:
         given = replace(given, texts=() if given.origins and given.name == "<response>" else given.texts, name=given.name if given.name in ("<response>", "<file>") else "", target=None)
         return [self.call_function(arg.target, [], {}, given) for arg in args if isinstance(arg.target, Function)]
@@ -712,6 +734,8 @@ class Code(Reading):
     def opened(self, path: Value, args: list[Value], named: dict[str, Value], line: int, nodes: list[Any]) -> Value:
         mode = named.get("mode") or named.get("flags") or (args[1] if len(args) > 1 else NOTHING)
         writes = any(re.match(r"^[wax]", text) for text in mode.texts)
+        if self.state.facts is not None and path.name != "<file>":
+            self.state.facts.file("writes" if writes else "reads", path.texts, line, self.shown(line))
         held = NOTHING if writes else self.read(path, line) if path.name != "<file>" else path
         alias = None
         buffer = self.keywords.get("fileobj") or (nodes[0] if nodes else None)
@@ -862,10 +886,14 @@ class Code(Reading):
         shell = Shell(self.state, self.lines, self.first_line, fixed=line)
         shell.depth, shell.host = self.depth, self
         if (words[0] if words else first).name == "<list>":  # words that are not known, the program among them
+            if self.state.facts is not None:
+                self.state.facts.cannot("program", line, self.shown(line))
             return Value((), fv.join(words or [first]).graded(fv.UNSURE).origins, "<process>")
         if words:
             head = words[0]
             self.run(line, replace(head, target=None))
+            if self.state.facts is not None and not head.texts:
+                self.state.facts.cannot("program", line, self.shown(line))
             program = (head.texts[0] if head.texts else HOLE + END).rsplit("/", 1)[-1]
             at = _started([word.texts[0] if word.texts else HOLE for word in words])
             if at is not None:
@@ -875,6 +903,8 @@ class Code(Reading):
             if not (_SHELL_PROCESS.search(name) or "shell" in named or options is not None and options.get("shell") is not None or first.name == "<words>" or first.texts):
                 unsure = first.graded(fv.UNSURE)
                 self.run(line, replace(unsure, texts=(), target=None))
+                if self.state.facts is not None:
+                    self.state.facts.cannot("program", line, self.shown(line))
                 return Value((), unsure.origins, "<process>")
             printed = self.shell(replace(first, name=""), line, given)
             for text in first.texts[:4]:

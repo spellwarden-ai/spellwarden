@@ -253,7 +253,8 @@ LOCK_ITEM_KINDS_1_0_0 = 5
 
 def _required_by_1_0_0_alternatives(name: str) -> set[tuple]:
     return {entry for entry in _required_fields(_current_schema(name))
-            if not (name == "lock" and entry[0][:3] == ("$defs", "item", "oneOf") and entry[0][3] >= LOCK_ITEM_KINDS_1_0_0)}
+            if not (name == "lock" and (entry[0][:3] == ("$defs", "item", "oneOf") and entry[0][3] >= LOCK_ITEM_KINDS_1_0_0
+                                        or entry[0] == ("properties", "capabilities")))}  # 2.0.0: an optional block no 1.0.0 lock holds
 
 
 @pytest.mark.parametrize("name", ["settings", "baseline", "lock"])

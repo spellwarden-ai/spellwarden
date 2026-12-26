@@ -248,6 +248,43 @@ class ScanNotice(_Model):
 
 
 @dataclass(frozen=True, slots=True)
+class SkillCapability(_Model):
+    """2.0.0: one thing a skill can do (`capabilities.KINDS`) and the first line that says so."""
+    kind: str
+    name: str
+    path: str
+    line: int
+
+
+@dataclass(frozen=True, slots=True)
+class SkillUnresolved(_Model):
+    """2.0.0: a program, a host or a file the skill's text does not name (a variable holds it): the first line of that kind in the
+    file."""
+    kind: str
+    path: str
+    line: int
+    text: str
+
+
+@dataclass(frozen=True, slots=True)
+class SkillUnread(_Model):
+    """2.0.0: a program the summary does not cover, and why."""
+    path: str
+    reason: str
+
+
+@dataclass(frozen=True, slots=True)
+class SkillCapabilities(_Model):
+    """2.0.0: what a skill can do, as facts (`capabilities.of_package`): never a finding, never part of the exit code. `left_out`
+    counts what is past the limits; `notes` say where `allowed-tools` and the summary disagree."""
+    items: tuple[SkillCapability, ...] = ()
+    unresolved: tuple[SkillUnresolved, ...] = ()
+    unread: tuple[SkillUnread, ...] = ()
+    left_out: int = 0
+    notes: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
 class SkillScanResult(_Model):
     findings: tuple[Finding, ...]
     truncated: int
@@ -273,10 +310,12 @@ class SkillScanResult(_Model):
     # 1.49.0: the programs that were too large or too dense to be searched for a decoded and run payload. The findings of the rest
     # are kept, and the scan is incomplete; written by `to_dict` only when set
     programs_unread: tuple[str, ...] = ()
+    # 2.0.0: what the skill can do, when the caller asked for it; written by `to_dict` only when set
+    capabilities: SkillCapabilities | None = None
 
     def to_dict(self) -> dict:
         data = _without_empty_incomplete(_Model.to_dict(self))
-        for key in ("notices", "on_disk", "unlisted", "programs_unread"):
+        for key in ("notices", "on_disk", "unlisted", "programs_unread", "capabilities"):
             if not data.get(key):
                 data.pop(key, None)
         return data
@@ -752,6 +791,10 @@ _NESTED: dict[tuple[str, str], tuple[str, type]] = {
     ("SkillScanResult", "metadata"): ("one", Metadata),
     ("SkillScanResult", "lint"): ("many", LintNote),
     ("SkillScanResult", "notices"): ("many", ScanNotice),
+    ("SkillScanResult", "capabilities"): ("one", SkillCapabilities),
+    ("SkillCapabilities", "items"): ("many", SkillCapability),
+    ("SkillCapabilities", "unresolved"): ("many", SkillUnresolved),
+    ("SkillCapabilities", "unread"): ("many", SkillUnread),
     ("ProbeResult", "auth_server_metadata"): ("one", AuthServerMetadata),
     ("ProbeResult", "tools"): ("many", ToolInfo),
     ("ProbeResult", "prompts"): ("many", PromptInfo),
@@ -781,4 +824,4 @@ _TUPLE_FIELDS = frozenset({"problems", "grant_types_supported", "deprecated_feat
                            "unsigned_members", "lists_read", "lists_cut", "lists_doubtful", "entries_unsettled", "lists_apart",
                            "other_instructions", "schemas_dropped", "schemas_unreadable", "aliases",
                            "includes", "not_read", "rules",
-                           "names", "unread"})  # review osv M5, m7
+                           "names", "unread", "notes"})  # review osv M5, m7

@@ -89,6 +89,7 @@ class State:
     tracked: bool = False  # a value with an origin was met
     page: bool = False  # the script of a web page: what it loads runs in the page, not on the machine
     past: int = 0  # the first line a bound kept the reader from following a value on
+    facts: Any = None  # 2.0.0: `capabilities.Facts`, which notes what the readings meet, or None
 
 
 class Reading:
@@ -130,6 +131,8 @@ class Reading:
 
     def read(self, value: Value, line: int) -> Value:
         """The content of the file `value` names: what the program wrote to it, or what a file of that name holds."""
+        if self.state.facts is not None:
+            self.state.facts.file("reads", value.texts, line, "")
         found = [fv.of_paths(value, line)] if value.texts else []
         if self.state.files:
             for text in value.texts:
@@ -139,6 +142,8 @@ class Reading:
         return replace(fv.join(found), name="", target=None) if found else NOTHING
 
     def write(self, target: Value, content: Value, line: int) -> None:
+        if self.state.facts is not None:
+            self.state.facts.file("writes", target.texts, line, self.shown(line))
         if not content.origins:
             return
         content = replace(content, texts=(), name="", target=None, origins=tuple(o.at(line) for o in content.origins))
@@ -153,6 +158,8 @@ class Reading:
         """What leaves the machine at `line`: `body` as content, `header` as the way a caller names itself, and what is written into
         the address itself. `copied`: over ssh, to a machine the user signs in to."""
         named = fv.hosts(address)
+        if self.state.facts is not None:
+            self.state.facts.hosts(address, line, shown or self.shown(line))
         away = [host for host in named if attack_text.address(host.split(":")[0]) != attack_text.LOCAL]
         if named and not away:
             return
@@ -357,6 +364,8 @@ class Shell(Reading):
         if held is not None and node.type == "expansion" and textread.text(node).startswith("${#"):
             return NOTHING  # its length
         if held is None or held is NOTHING:
+            if self.state.facts is not None and held is None and name.isupper():
+                self.state.facts.variable(name, self.line(node))
             defaults = [child for child in node.children if child.is_named and child.type not in ("variable_name", "special_variable_name", "subscript")] if node.type == "expansion" else []
             if defaults and re.match(r"\$\{\w+:?[-=]", textread.text(node)):
                 return fv.concat(self.word(child) for child in defaults)
@@ -443,6 +452,8 @@ class Shell(Reading):
         held = self.word(value) if value is not None else Value(("",))
         added = any(child.type == "+=" for child in node.children)
         key = textread.text(name).split("[")[0]
+        if self.state.facts is not None:
+            self.state.facts.assign(key, textread.text(value) if value is not None else "")
         line = self.line(node)
         held = replace(held, origins=tuple(o.at(line) for o in held.origins))
         if "mktemp" in textread.text(node):
@@ -543,6 +554,8 @@ class Shell(Reading):
         plain = [arg for arg, word in zip(args, words, strict=True) if not word.startswith("-")]
         if name in self.functions and name not in self.running and len(self.running) < 12 and self.state.calls < CALLS:
             return self._called(name, args, given)
+        if self.state.facts is not None and name not in self.functions:
+            self.state.facts.program(name, words, line, self.shown(line))
         if name in ("curl", "wget"):
             return self._fetch(name, args, words, given, line)
         if name in ("echo", "printf", "print"):
@@ -932,18 +945,40 @@ def _hits(package: Package) -> Iterator[Hit]:
         state = State(source.path, package._is_markdown(source.path), package.meter, source.first_line,
                       page=_is_page(source, root))
         try:
-            if source.lang == "bash":
-                reading: Reading = Shell(state, lines, source.first_line)
-                reading.block(root)  # type: ignore[attr-defined]
-                _uncalled(reading)  # type: ignore[arg-type]
-            else:
-                (flow_code.Python if source.lang == "python" else flow_code.JavaScript)(state, lines, source.first_line).program(root)
+            _follow(state, source, root, flow_code)
         except (ValueError, RecursionError):  # a text no census held: the scan goes on, and the report says this file was not followed
             state.past = state.past or source.first_line
         if state.past:
             shown = lines[state.past - source.first_line].strip() if 0 <= state.past - source.first_line < len(lines) else ""
             state.hits[(state.past, UNREAD, "")] = Hit(source.path, state.past, shown, UNREAD, "", "low", f"not followed past line {state.past}", state.document, state.past)
         yield from sorted(state.hits.values(), key=lambda hit: (hit.line, hit.kind))
+
+
+def note(package: Package, source: textmap.Source, facts: Any) -> int:
+    """2.0.0 (`capabilities`): reads one text for what it starts, reaches, reads and writes; every text, also one no flow can be in.
+    Gives the first line a bound kept the reader from, or 0."""
+    from spellwarden_scan.rules import flow_code
+
+    root = source.root
+    if root is None:
+        return source.first_line
+    state = State(source.path, package._is_markdown(source.path), package.meter, source.first_line, facts=facts)
+    try:
+        _follow(state, source, root, flow_code)
+    except (ValueError, RecursionError):
+        state.past = state.past or source.first_line
+    return state.past if state.nodes <= NODES else state.past or source.first_line
+
+
+def _follow(state: State, source: textmap.Source, root: Any, flow_code: Any) -> None:
+    if source.lang == "bash":
+        reading = Shell(state, source.lines(), source.first_line)
+        reading.block(root)
+        _uncalled(reading)
+        if state.facts is not None:
+            state.facts.own.update(reading.functions)  # a function of one file is called from another
+    else:
+        (flow_code.Python if source.lang == "python" else flow_code.JavaScript)(state, source.lines(), source.first_line).program(root)
 
 
 def _uncalled(reading: Shell) -> None:

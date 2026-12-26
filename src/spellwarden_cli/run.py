@@ -330,6 +330,9 @@ def scan(options: ScanOptions) -> Report:
     # In connected mode the organisation's declines for this scan root keep their rows open (owner decision O1)
     findings = apply_reviewed(findings, declined=state.reviewed_declined if state is not None else frozenset())
     lock = check_lock(options, found, errors, probes=probes if options.settings.probe else None, notices=notices)
+    from spellwarden_cli import can_do  # here, like `lockfile`
+
+    summaries, changes = can_do.for_report(options, context, found.skills, refused, deadline=deadline)
     skill_lints = skill_lint(found, refused)
     if skill_lints is not None:
         notices.append(lint_notice(skill_lints))
@@ -347,7 +350,8 @@ def scan(options: ScanOptions) -> Report:
         agents=tuple(agent_reports), root_name=os.path.basename(options.root), details=scan_details(found),
         connected=({**connected.report_block(state, context), "registry": registry}
                    if state is not None and context is not None else None), lint=skill_lints,
-        analysis=analysed, dependencies=dependency_phase.block, dependency_files_checked=dependency_phase.checked_files)
+        capabilities=summaries, capability_changes=changes, analysis=analysed, dependencies=dependency_phase.block,
+        dependency_files_checked=dependency_phase.checked_files)
     report = report.sorted()
     if state is not None and context is not None and report.connected is not None:
         # O3 spec 6.7: after the exit code is decided and before any output is written, so every output carries the

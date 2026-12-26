@@ -10,6 +10,7 @@ import re
 from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence
 
 from spellwarden_scan import advisories, lint
+from spellwarden_scan import capabilities as can_do
 from spellwarden_scan import reviewed as reviewed_lines
 from spellwarden_scan.rules.growth_skl_040 import accepted_notice
 from spellwarden_scan.rules.agent_settings import MAX_HOSTS, host_problem
@@ -24,7 +25,7 @@ from spellwarden_scan.evidence import EVIDENCE_MAX, bounded_evidence, fingerprin
 from spellwarden_scan.identity import package_files, package_hashes, package_sha256
 from spellwarden_scan.model import (
     SEVERITY_RANK, A2aScanResult, CardOrigin, ConfigDocument, ConfigScanResult, Dependency, DependencyScanResult, Finding,
-    Location, SignatureOutcome, SkillMeta, SkillScanResult,
+    Location, SignatureOutcome, SkillCapabilities, SkillMeta, SkillScanResult,
 )
 from spellwarden_scan.normalise import CANDIDATE_STEPS, EVIDENCE_PREFIX, STEPS
 from spellwarden_scan.normalise import RULES as NORMALISED_RULES
@@ -316,7 +317,7 @@ def scan_skill_package(files: Mapping[str, bytes], rules: RuleSet, *, root: str 
                        on_disk: Collection[str] = frozenset(), unlisted: Collection[str] = frozenset(),
                        source_times: Mapping[str, int] | None = None,
                        package_sources: Sequence[str] = (),
-                       vendored: Mapping[str, bytes] | None = None) -> SkillScanResult:
+                       vendored: Mapping[str, bytes] | None = None, capabilities: bool = False) -> SkillScanResult:
     """`kind` is `"skill"` (the default) or `"instructions"`; any other value is a `ValueError`. With `"instructions"`
     the package is an instruction file such as AGENTS.md, so SW-SKL-015 and SW-SKL-031 (`INSTRUCTION_SKIPPED_RULES`)
     are not run and every other skill rule is. `org_rule_budget` bounds the time org rules may take (Phase C spec 5.2.2);
@@ -360,7 +361,8 @@ def scan_skill_package(files: Mapping[str, bytes], rules: RuleSet, *, root: str 
     reads none. The build
     raises `package.ContentLimit` (a `TextLimit`) for a container or bytecode cache it does not read. A finding inside a
     container comes back with `Location.path` the container, `line` None, `member` and `member_line` set, and never a
-    reviewed mark; no path, evidence or exception text holds the internal separator."""
+    reviewed mark; no path, evidence or exception text holds the internal separator. `capabilities` (2.0.0) adds what the skill
+    can do to the result, as facts; it changes no finding, and what stops it (the deadline too) is said in the summary."""
     if kind not in SCAN_KINDS:
         raise ValueError(f"kind must be one of {', '.join(SCAN_KINDS)}, not {kind!r}")
     if len(package_sources) > MAX_SOURCES:
@@ -473,7 +475,17 @@ def scan_skill_package(files: Mapping[str, bytes], rules: RuleSet, *, root: str 
         programs_unread=tuple(sorted({
             package.member_units[path].container if path in package.member_units else path
             for path in package.programs_unread | (second.programs_unread if second is not None else set())})),
+        capabilities=can_do.of_package(package) if capabilities else None,
     )
+
+
+def skill_capabilities(files: Mapping[str, bytes], *, root: str = "", executable_paths: Collection[str] = frozenset(),
+                       deadline: Deadline | None = None) -> SkillCapabilities:
+    """2.0.0: what a skill can do, without judging it: the summary `scan_skill_package(..., capabilities=True)` gives. Raises what
+    `Package.build` raises for content it does not read (`TextLimit`, `ContentLimit`, `FrontmatterLimit`, `TimeLimit`)."""
+    meter = Meter(deadline) if deadline is not None else None
+    package = Package.build(files, root=root, executable_paths=executable_paths, meter=meter)
+    return can_do.of_package(package)
 
 
 _PROSE = (".md", ".mdx", ".markdown", ".mdc", ".txt", ".rst")

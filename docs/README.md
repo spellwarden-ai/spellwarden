@@ -25,6 +25,7 @@ The [README](../README.md) is the short version. These pages hold everything els
 - [What it checks and what it does not](what-it-checks.md): the scope, and Spellwarden at run time
 - [What a scan reads](what-a-scan-reads.md): every file and format, instruction files included
 - [The rules](rules.md): every rule with its severity and mappings, and rules measured on a set of their own
+- [What a skill can do](capabilities.md): programs, hosts, files and packages, and what a new version adds
 - [Measured rates](measured-rates.md): detection and false alarms on public sets, and on disguised content
 - [Limits](limits.md): sizes, counts and what an incomplete scan means
 - [A2A agent cards](agent-cards.md): what is checked on a card and its signature

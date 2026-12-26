@@ -8,13 +8,14 @@ server is escaped (spec 6.13)."""
 from __future__ import annotations
 
 import re
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
+from spellwarden_scan.capabilities import in_words
 from spellwarden_scan.gate import GATE_REASONS
 
-from spellwarden_cli import escape, instruction_files, presets
+from spellwarden_cli import can_do, escape, instruction_files, presets
 from spellwarden_cli.output import agents as agent_view
 from spellwarden_cli.output import report_link as report_forms
 from spellwarden_cli.output import reviewed as reviewed_view
@@ -385,6 +386,44 @@ def _lock(report: Report) -> list[str]:
     return lines + [""]
 
 
+def _capabilities(report: Report) -> list[str]:
+    """2.0.0: what changed in what a skill can do, open, since a reviewer decides on it; the full summaries stay collapsed."""
+    lines: list[str] = []
+    changes = report.capability_changes
+    if changes:
+        lines += [f"**{_text(can_do.change_heading(changes))}:**", ""]
+        for change in changes[:MAX_ROWS]:
+            told = [f"{label}: {_doings(change[key])}" for label, key in (("new", "added"), ("gone", "removed")) if change[key]]
+            new = " (new skill)" if change["new_skill"] else ""
+            lines.append(f"- {_code(change['skill'])}{new}: {'; '.join(told) or 'no new capability by name'}")
+            lines += [f"  - not known: {_text(text)}" for text in change["uncertain"][:5]]
+            if len(change["uncertain"]) > 5:
+                lines.append(f"  - and {len(change['uncertain']) - 5} more in the JSON report")
+        if len(changes) > MAX_ROWS:
+            lines.append(f"- and {len(changes) - MAX_ROWS} more skills in the JSON report")
+        if other := can_do.other_reader(changes):
+            lines += ["", _text(other)]
+        lines.append("")
+    if report.capabilities:
+        lines += ["<details>", f"<summary>{can_do.HEADING}</summary>", ""]
+        for summary in report.capabilities[:MAX_ROWS]:
+            lines.append(f"- {_code(summary['skill'])}: {_doings(summary['items']) or 'nothing the scanner follows'}")
+            missing = can_do.not_known(summary)
+            lines += [f"  - {_text(text)}" for text in (*missing[:5], *summary["notes"])]
+            if len(missing) > 5:
+                lines.append(f"  - and {len(missing) - 5} more in the JSON report")
+        if len(report.capabilities) > MAX_ROWS:
+            lines.append(f"- and {len(report.capabilities) - MAX_ROWS} more skills in the JSON report")
+        lines += ["", "</details>", ""]
+    return lines
+
+
+def _doings(entries: Sequence[Mapping]) -> str:
+    """`reaches `api.example.com`, starts `docker``: at most 12 names, each as code."""
+    shown = [(kind, _code(name)) for kind, name in can_do.pairs(entries[:12])]
+    return in_words(shown, quote="") + (f" and {len(entries) - 12} more" if len(entries) > 12 else "")
+
+
 def _probes(report: Report) -> list[str]:
     if not report.probes:
         return []
@@ -565,7 +604,7 @@ def render(report: Report, links: MarkdownLinks = LOCAL_LINKS) -> str:
     lines += _findings(report, outside, inside, medium) + _instruction_files(report)
     # 1.28.0 (spec 5.3): errors, and since 1.45.0 what was not judged, stay above the collapsed block
     lines += _errors(report) + _not_judged(report) + _not_checked(report) + _in_tests(report, inside, medium)
-    lines += _lock(report) + _probes(report) + _agents(report) + _lint(report, medium)
+    lines += _lock(report) + _capabilities(report) + _probes(report) + _agents(report) + _lint(report, medium)
     lines += _analysis(report, medium)
     reviewed_rows = reviewed_view.rows(report)
     baselined = accepted - len(reviewed_rows)  # 1.32.0: the baseline sentence counts the baseline's acceptances only
