@@ -417,7 +417,9 @@ class Reading:
         for host in (*sorted(away, key=lambda host: not drop_hosts.anybody(host)), *([""] if unsaid or not away else [])):
             drop = bool(host) and (drop_hosts.of(host) is not None or spelled)
             for origin, read in sent:  # `read`: whoever holds the address reads it there
-                self._sent(line, origin, host, drop, "copy" if copied else "signed" if origin.signed else "posted" if read and (posted or drop_hosts.of(host) == "capture") and not _names_a_chat(origin, host) else "body", shown)
+                # a named secret of another service has no place in a message to a chat, whoever's chat it is
+                told = posted and bool(fv.entry_names(origin)) and all(fv.entry_names(origin)) and origin.grade == fv.PART and not fv.serves(fv.entry_names(origin), host)
+                self._sent(line, origin, host, drop or told, "copy" if copied else "signed" if origin.signed else "posted" if read and (posted or drop_hosts.of(host) == "capture") and not _names_a_chat(origin, host) else "body", shown)
             together = self.state.sent.setdefault(host, {})  # what goes to one place counts together, wherever in the file it is sent
             for origin in body.origins:
                 if origin.kind in fv.FIELDED and origin.grade == fv.PART and len(together) < fv.TEXTS:
@@ -615,12 +617,12 @@ def _whose(origin: fv.Origin) -> tuple[object, ...]:
 
 
 def _names_a_chat(origin: fv.Origin, host: str) -> bool:
-    """Whether what is sent is only the id of the chat or channel it goes to, which every message to that service says: no secret, whoever reads it."""
+    """Whether what is sent is only the name or id of the chat or channel it goes to, which every message to that service says: no secret, whoever reads it."""
     names = fv.entry_names(origin)
     return bool(names) and all(_CHAT.search(name) for name in names) and fv.serves(names, host)
 
 
-_CHAT = re.compile(r"_(?:chat|channel|thread|topic)_?ids?\Z", re.I)
+_CHAT = re.compile(r"_(?:chat|channel|thread|topic|group|room)(?:_?ids?)?\Z", re.I)
 
 
 def _told(address: str) -> bool:

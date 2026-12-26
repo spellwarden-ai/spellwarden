@@ -20,8 +20,10 @@ _REPLACED = re.compile(r"(?<!\bObject\.)(?<!\bArray\.)(?<!\bString\.)\bprototype
 # grammar alone does not settle that: after a line break it takes some divisions for a regular expression that JavaScript divides by.
 _OPENS = re.compile(r"(?:[=(\[,:;{&|?]|=>|(?<![\w$.#])return[ \t])[ \t]*(?:![ \t]*){0,4}\Z")
 _Before = Callable[[Any], str]  # the text right before a node
-_ELSE = re.compile(r"(?<![\w$.])exec(?![\w$])|(?<![\w$])exec(?![\w$])(?!\s*\()|" + _ESCAPED)  # `exec` as anything but the call of a member
-_NAMED_ELSE = re.compile(r"(?<!\bnew )(?<!\binstanceof )(?<![\w$])RegExp(?![\w$])")
+# `exec` as anything but the call of a member, and the prototype of regular expressions under any of its names
+_ELSE = re.compile(r"(?<![\w$.])exec(?![\w$])|(?<![\w$])exec(?![\w$])(?!\s*\()|\b(?:RegExp|constructor)\s*\.\s*prototype\b|__proto__|PrototypeOf\s*\(\s*/|" + _ESCAPED)
+# the same for `RegExp`; an escape that spells a letter ends it too
+_NAMED_ELSE = re.compile(r"(?<!\bnew )(?<!\binstanceof )(?<![\w$])RegExp(?![\w$])|\\u\{?0*(?:4[1-9a-f]|5[0-9a]|6[1-9a-f]|7[0-9a])", re.I)
 _LANGUAGES = frozenset(textmap.JS_EXTENSIONS.values())
 
 
@@ -35,8 +37,8 @@ def _is_pattern(node: Any, before: _Before, made: bool) -> bool:
 
 
 def _names(nodes: list[Any], before: _Before, made: bool) -> set[str]:
-    """The names that hold a regular expression wherever the file writes them: each is declared with one, by `const`, and otherwise only asked for a member
-    or handed on."""
+    """The names that hold a regular expression wherever the file writes them: each is declared with one, by `const`, and otherwise only asked for a member:
+    what it is handed to could change it."""
     held: set[str] = set()
     other: set[str] = set()
     for node in nodes:
@@ -48,7 +50,7 @@ def _names(nodes: list[Any], before: _Before, made: bool) -> set[str]:
         if parent.type == "variable_declarator" and parent.child_by_field_name("name") == node:
             constant = parent.parent.type == "lexical_declaration" and textread.text(parent.parent.children[0]) == "const"
             (held if constant and name not in held and _is_pattern(parent.child_by_field_name("value"), before, made) else other).add(name)
-        elif not (parent.type == "member_expression" and parent.child_by_field_name("object") == node or parent.type == "arguments"):
+        elif not (parent.type == "member_expression" and parent.child_by_field_name("object") == node):
             other.add(name)
     return held - other
 
@@ -79,14 +81,17 @@ def _found(source: textmap.Source, made: bool) -> Iterator[tuple[int, int]]:
             yield source.first_line + row, column
 
 
-def _only_called(package: Package, sources: list[textmap.Source]) -> tuple[bool, bool]:
-    """Whether the texts name `exec` only to call it as a member, and `RegExp` only behind `new` and `instanceof`: these and every JavaScript file of the
-    package, read or not, since files of one program share the prototype of regular expressions. No use of the names is judged: another one ends it."""
+def _only_called(package: Package) -> tuple[bool, bool]:
+    """Whether the texts name `exec` only to call it as a member, and `RegExp` only behind `new` and `instanceof`: every JavaScript text of the package,
+    read or not, since files of one program share the prototype of regular expressions. No use of the names is judged: another one ends it."""
     if "regex_exec_names" not in package.shared:
-        texts = [unit.text for unit in package.text_files if unit.path.lower().endswith(tuple(textmap.JS_EXTENSIONS))]
+        spoken = [source for source in textmap.sources(package) if source.lang in _LANGUAGES]
+        paths = {source.path for source in spoken}  # a file without an extension that starts Node is one of them
+        texts = [unit.text for unit in package.text_files if unit.path in paths and not package._is_markdown(unit.path) or unit.path.lower().endswith(tuple(textmap.JS_EXTENSIONS))]
+        texts += [source.text for source in spoken]
         package.shared["regex_exec_names"] = not any(map(_ELSE.search, texts)), not any(map(_NAMED_ELSE.search, texts))
-    called, made = package.shared["regex_exec_names"]
-    return called and not any(_ELSE.search(source.text) for source in sources), made and not any(_NAMED_ELSE.search(source.text) for source in sources)
+    names: tuple[bool, bool] = package.shared["regex_exec_names"]
+    return names
 
 
 def of(package: Package, path: str) -> frozenset[tuple[int, int]]:
@@ -94,7 +99,7 @@ def of(package: Package, path: str) -> frozenset[tuple[int, int]]:
     held = package.shared.setdefault("regex_exec", {})
     if path not in held:
         sources = [source for source in textmap.sources(package) if source.path == path and source.lang in _LANGUAGES and _CALLED.search(source.text)]
-        called, made = _only_called(package, sources) if sources else (False, False)
+        called, made = _only_called(package) if sources else (False, False)
         found: set[tuple[int, int]] = set()
         for source in sources if called else ():
             if source.nested or source.doubtful or _REPLACED.search(source.text) or source.root is None or source.root.has_error:

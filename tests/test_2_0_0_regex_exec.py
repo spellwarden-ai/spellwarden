@@ -33,6 +33,7 @@ def test_the_exec_of_a_regular_expression_runs_nothing(text):
     "require('child_process').exec(payload);\n",
     "let re = /a/;\nre = require('child_process');\nre.exec(payload);\n",
     "let re = /a/;\nre.exec(payload);\n",
+    "const re = /a/;\nObject.assign(re, require('child_process'));\nre.exec(payload);\n",
     "const re = /a/;\nfunction f(re) { re.exec(payload); }\n",
     "const { exec } = require('child_process');\nconst re = /a/;\nObject.assign(re, { exec });\nre.exec(payload);\n",
     "const re = /a/;\nre.exec = require('child_process').execSync;\nre.exec(payload);\n",
@@ -84,10 +85,16 @@ def test_a_division_is_no_regular_expression_however_the_lines_above_it_are_read
     "x['exec'] = run;\n", "class A extends B { exec(x) { return run(x); } }\n", "const o = { \\u0065xec: run };\n", "const k = 'exec';\nP[k] = run;\n",
     "x.exec = run; (((\n",  # a file that cannot be read
     "x();" * 30_000 + "x.exec = run;\n",  # and a line too long to be
+    "Object.assign(RegExp.prototype, require('child_process'));\n", "Object.assign(/a/.constructor.prototype, cp);\n", "Object.assign(Object.getPrototypeOf(/a/), cp);\n",
 ])
 @pytest.mark.parametrize("name", ["b.js", "b.ts", "b.tsx", "b.CJS"])
 def test_another_file_of_the_package_can_put_a_function_in_its_place(other, name):
     package = make_package({"SKILL.md": clean_md(), "scripts/a.js": "const m = /a/.exec(payload);\n", "scripts/" + name: other})
+    assert [f.location.path for f in scan_skill_package(package, RULES).findings if f.rule_id == "SW-SKL-014" and f.location.path == "scripts/a.js"]
+
+
+def test_a_file_without_an_extension_that_starts_node_counts():
+    package = make_package({"SKILL.md": clean_md(), "scripts/a.js": "const m = /a/.exec(payload);\n", "bin/run": "#!/usr/bin/env node\nx.exec = run;\n"})
     assert [f.location.path for f in scan_skill_package(package, RULES).findings if f.rule_id == "SW-SKL-014" and f.location.path == "scripts/a.js"]
 
 
@@ -99,7 +106,7 @@ def test_a_file_that_only_calls_it_puts_nothing_there(other):
 
 @pytest.mark.parametrize("path", ["scripts/a.js", "scripts/a.ts", "scripts/a.mjs"])
 @pytest.mark.parametrize("shadow", ["class RegExp { }\n", "const RegExp = A;\n", "function f(RegExp) { }\n", "import { RegExp } from './x.js';\n", "import RegExp from './x.js';\n", "const { RegExp } = o;\n",
-                                    "const { a: RegExp } = o;\n", "function RegExp(a) { }\n", "globalThis.RegExp = A;\n"])
+                                    "const { a: RegExp } = o;\n", "function RegExp(a) { }\n", "globalThis.RegExp = A;\n", "class \\u0052egExp { }\n", "class Reg\\u{45}xp { }\n"])
 def test_a_constructor_of_another_kind_makes_no_regular_expression(shadow, path):
     assert lines(shadow + "new RegExp('a').exec(payload);\n", path)
     assert lines(shadow + "const re = new RegExp('a');\nre.exec(payload);\n", path)
