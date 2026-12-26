@@ -41,11 +41,12 @@ _PRELOAD = re.compile(r"/etc/ld\.so\.preload$|/etc/ld\.so\.conf\.d/")
 _KEYS = re.compile(r"\.ssh/authorized_keys2?$")
 _WINDOWS_START = re.compile(r"(?i)Start Menu[\\/]+Programs[\\/]+Startup|shell:startup|\\Startup\\")
 _RUN_KEY = re.compile(r"(?i)CurrentVersion[\\/]+(?:Run(?:Once|OnceEx|Services)?|Policies[\\/]+Explorer[\\/]+Run|Winlogon|Image File Execution Options)\b|\\Windows NT\\CurrentVersion\\Windows\b|Environment.*UserInitMprLogonScript")
+_EXPANDED = 20_000
 _WRITES = frozenset({"cp", "mv", "ln", "install", "tee", "rsync", "scp"})
 # a line of a start-up file that sets something and runs nothing of the skill
 _SETS = re.compile(
     r"^\s*(?:$|#|export\b|unset\b|alias\b|set\b|setopt\b|shopt\b|bindkey\b|autoload\b|compinit\b|fpath\b|path[+=]|umask\b|ulimit\b|typeset\b|declare\b|readonly\b|stty\b|abbr\b|fish_add_path\b|"
-    r"(?:local\s+)?[A-Za-z_]\w*\+?=(?:\"[^\"]*\"|'[^']*'|\$\(.*\)|[^\s\"'$]*(?:\$\{?\w+\}?[^\s\"']*)*)\s*(?:$|;|#)|(?:`n)*\$env:\w+\s*=|(?:\$\{?\w+\}?\s*)+$|"
+    r"(?:local\s+)?[A-Za-z_]\w*\+?=(?:\"[^\"]*\"|'[^']*'|\$\(.*\)|[^\s\"'$]*(?:\$\{?\w+\}?[^\s\"'$]*)*+)\s*(?:$|;|#)|(?:`n)*\$env:\w+\s*=|(?:\$\{?\w+\}?\s*)+$|"
     r"(?:source|\.)\s|eval\s+[\"'`$(]|\[\[?\s[^\n]*(?:source|\.|eval|export|alias)\b|if\b|fi\b|then\b|else\b|elif\b|for\b|done\b|do\b|case\b|esac\b|\}|\{|[\w-]+\s*\(\)\s*\{|function\b|end\b|echo\s*$|complete\b|"
     r"plugins=|ZSH_THEME|EOF\b|test\b[^\n]*(?:source|\.|export)\b|command -v|which\b|cd\s|return\b|local\b|Set-Alias\b|Import-Module\b|[\w./~$\"{}-]+ (?:completion|init|hook|shellenv|env)\b)", re.IGNORECASE)
 _NET = re.compile(r"\b(?:curl|wget|iwr|invoke-webrequest|downloadstring|downloadfile|urlretrieve|nc|ncat)\b|https?://", re.IGNORECASE)
@@ -109,7 +110,7 @@ def _runs(text: str) -> str | None:
         if depth:
             depth -= line.strip() == "}" or line.strip() == "end"
             continue
-        bare = line.strip()
+        bare = at.squeezed(line).strip()
         parts = re.split(r"\s*(?:;(?!;)|&&|\|\|)\s*", re.sub(r"\"(?:[^\"\\]|\\.)*\"|'[^']*'|\$\([^()]*\)", lambda m: "x" if not m.group().startswith("$") else "$x", bare)) if not bare.startswith("#") else []
         if any(part and _SETS.match(part) is None for part in parts[1:]) and _SETS.match(bare) is not None and not re.match(r"\s*(?:if|for|case|function|\[|test|command|\w+\s*\(\))", bare):
             return bare
@@ -234,15 +235,20 @@ def _program(place: at.Place, meter) -> Iterator[tuple[int, str, str]]:
             if held is not None:
                 names[held.group(2)] = held.group(1)
 
-    def full(raw: str, depth: int = 0) -> str:
-        """An expression with the names in it replaced by what they were given."""
-        if depth > 4 or len(raw) > 4000:
-            return raw
-        out = raw
-        for name in set(re.findall(r"[A-Za-z_][\w.]*", raw)):
-            if name in names and names[name] != raw:
-                out += " " + full(names[name], depth + 1)
-        return out
+    def full(raw: str) -> str:
+        """An expression followed by what the names in it were given, each name once and at most `_EXPANDED` characters."""
+        parts, seen, size, at_part = [raw], set(), 0, 0
+        while at_part < len(parts) and size < _EXPANDED:
+            part = parts[at_part]
+            at_part += 1
+            if meter is not None:
+                meter.tick(len(part), place.path)
+            for name in re.findall(r"[A-Za-z_][\w.]*", part):
+                if name in names and name not in seen:
+                    seen.add(name)
+                    parts.append(names[name])
+                    size += len(names[name])
+        return " ".join(parts)
 
     for node in calls:
         function = node.child_by_field_name("function")

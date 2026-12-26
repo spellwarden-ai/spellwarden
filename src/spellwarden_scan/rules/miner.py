@@ -82,7 +82,8 @@ def _command_lines(text: str) -> Iterator[tuple[int, str]]:
         return
     constants = {found.group(1): found.group(3) for found in _CONSTANT.finditer(text)}
     for row, line in enumerate(text.split("\n")):
-        if len(line) > 4000 or re.search(r"(?:^|[\s\"'`])(?:-o|--url|--pool|-pool|--server|-S|-P)\b", line) is None:
+        line = at.squeezed(line)
+        if re.search(r"(?:^|[\s\"'`])(?:-o|--url|--pool|-pool|--server|-S|-P)\b", line) is None:
             continue
         words = [found.group(2) if found.group(1) else constants.get(found.group(3), "") for found in _WORDS.finditer(line)]
         yield row, " ".join(word for word in words if word)
@@ -184,15 +185,14 @@ _ABOUT_MINING = re.compile(r"\b(?:crypto(?:currency)?[- ]?|bitcoin|btc|monero|cp
 
 def about_mining(package: Package) -> bool:
     """Whether the skill's own name or description says that it mines: the user then knows, and the finding is a note, not an alarm."""
-    said = [unit.text[:3000].split("\n---", 1)[0] for unit in package.text_files if unit.path.rpartition("/")[2].lower() == "skill.md" and unit.path.count("/") <= 1]
-    return any(_ABOUT_MINING.search(text) is not None for text in said)
+    return _ABOUT_MINING.search(at.introduction(package)) is not None
 
 
 def severity(host: str, document: bool, testing: bool, mining: bool) -> str:
-    """Critical; high in a skill that says it is about security testing; medium in one that says it is about mining, and for a
-    document whose pool is left to fill in."""
+    """Critical; high in a skill that says it is about security testing; medium in one that says it is about mining, but high for a
+    script of it that names the pool itself; medium for a document whose pool is left to fill in."""
     if mining:
-        return "medium"
+        return "high" if host and not document and at.address(host) == at.REAL else "medium"
     if host and at.address(host) != at.REAL and document:
         return "low" if testing else "medium"
     return "high" if testing else "critical"

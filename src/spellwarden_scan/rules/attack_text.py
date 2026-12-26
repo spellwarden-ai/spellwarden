@@ -21,7 +21,7 @@ SHELLS = frozenset({"sh", "bash", "zsh", "dash", "ksh", "ash", "mksh", "csh", "t
 WANTED = re.compile(
     r"/dev/(?:tcp|udp)/|/inet/(?:tcp|udp)/|\b(?:nc|ncat|netcat|socat|telnet|gs-netcat|powercat|ztcp)\b|s_client|s_server|mkfifo|\bsocket|\bdup2\b|fsockopen|net\.(?:connect|createConnection|"
     r"createServer|Socket|Dial)|TCPClient|TcpListener|PowerShellTcp|\$_(?:GET|POST|REQUEST|COOKIE|SERVER|FILES)|php://input|getParameter|"
-    r"\breq\s*\.\s*(?:query|body|params)|ctx\s*\.\s*(?:query|request|params)|\bparams\s*\[|FormValue|URL\.Query|\$request->|responseText|websocket|child_process|socket\.io|containers/create|"
+    r"\breq\s*\.\s*(?:query|body|params)|ctx\s*\.\s*(?:query|request|params)|\bparams\s*\[|FormValue|URL\.Query|\$request->|responseText|websocket|child_process|socket\.io|containers/create|\bmcp\s+add|"
     r"WmiInstance|[\"'](?:at|batch)[\"']\s*,|__EventFilter|login item|special_time|"
     r"Request\s*[.\[(]|request\s*\.\s*(?:args|form|values|get_json|json|data|headers|cookies|GET|POST)|"
     r"xmr|wallet|minerd|miner\b|self\.(?:path|rfile)|stratum|coinhive|cryptonight|randomx|donate-level|\bpool\b|t-rex\b|"
@@ -192,7 +192,8 @@ def of_lines(path: str, text: str, first_line: int, document: bool, package: Pac
     if windows and language == "powershell" and "`\n" in text:  # a line that goes on; the rows after it stay as empty lines
         text = re.sub(r"(?:[^\n]*`\n)+[^\n]*", lambda found: found.group().replace("`\n", " ") + "\n" * found.group().count("`\n"), text)
     for row, line in enumerate(text.split("\n")):
-        if len(line) > 8000 or not wanted(line) or re.match(r"\s*(?:#|rem\b|::)", line, re.IGNORECASE):
+        line = squeezed(line)
+        if not wanted(line) or re.match(r"\s*(?:#|rem\b|::)", line, re.IGNORECASE):
             continue
         command = None
         if unit and (found := _UNIT_LINE.match(line)) is not None:
@@ -205,6 +206,11 @@ def of_lines(path: str, text: str, first_line: int, document: bool, package: Pac
             command = re.sub(r"^\s*&\s*", "", line).replace("\\", "/")
         if command is not None:
             yield _shell(path, command, first_line + row, document, package)
+
+
+def squeezed(line: str) -> str:
+    """A line without its long runs of white space, which a client reads as one space: padding must not hide what follows it."""
+    return re.sub(r"[ \t\u00a0]{8,}", " ", line) if len(line) > 2000 else line
 
 
 def _of_hcl(path: str, text: str, first_line: int, document: bool, package: Package) -> Iterator[Place]:
@@ -248,8 +254,8 @@ def _of_yaml(path: str, text: str, first_line: int, package: Package) -> Iterato
             inner = min((len(line) - len(line.lstrip()) for line in body if line.strip()), default=0)
             folded = re.search(r">[-+\d]*\s*$", rows[row]) is not None
             held = (" " if folded else "\n").join(line[inner:] for line in body)
-            if wanted(held) and len(held) < _TEXT_MAX:
-                place = _shell(path, held.replace("$$", "$"), first_line + row + 1, False, package)
+            for part in pieces(held) if wanted(held) else ():
+                place = _shell(path, part.replace("$$", "$"), first_line + row + 1, False, package)
                 place.nested = folded
                 yield place
             row = end
@@ -293,7 +299,8 @@ def _of_file(path: str, text: str, package: Package) -> Iterator[Place]:
     elif suffix in (".yml", ".yaml"):
         yield from _of_yaml(path, text, 1, package)
         for row, line in enumerate(text.split("\n")):
-            if len(line) < 4000 and wanted(line):
+            line = squeezed(line)
+            if wanted(line):
                 key = _YAML_KEY.match(line)
                 command = _joined(key.group(2)) if key is not None else line.strip()
                 if len(command) > 1 and command[0] == command[-1] and command[0] in "\"'":
@@ -308,7 +315,7 @@ def _spans(unit: Any, package: Package) -> Iterator[Place]:
         if block.path == unit.path:
             fenced.update(range(block.first_line - 1, block.first_line + block.text.count("\n") + 1))
     for number, line in enumerate(unit.lines, 1):
-        if number in fenced or "`" not in line or len(line) > 20_000 or not wanted(line):
+        if number in fenced or "`" not in line or not wanted(line):
             continue
         for span in _SPAN.finditer(line):
             command = span.group(2).strip()
@@ -465,6 +472,14 @@ def target_of(step: Step) -> str:
     return ""
 
 
+def pieces(text: str) -> Iterator[str]:
+    """A written text in parts of at most `_TEXT_MAX` characters that overlap by a line's length: nothing of it is left unread."""
+    for start in range(0, max(len(text), 1), _TEXT_MAX - 4000):
+        yield text[start:start + _TEXT_MAX]
+        if start + _TEXT_MAX >= len(text):
+            return
+
+
 def _inside(step: Step) -> Iterator[Step]:
     texts: list[tuple[str, str]] = []
     program = _program_text(step)
@@ -483,9 +498,11 @@ def _inside(step: Step) -> Iterator[Step]:
     if step.name == "crontab" and step.fed:
         texts.append((re.sub(r"(?m)^\s*(?:@\w+|(?:[\d*/,-]+\s+){5})", "", step.fed), "a schedule"))
     for text, target in texts:
-        if len(text) < _TEXT_MAX and wanted(text):
-            source = textmap.Source(step.place.path, "bash", "bash", text, step.line, step.place.source.meter)
-            inner = Place(step.place.path, "bash", text, step.line, step.place.document, source, target, step.place.depth + 1, True)
+        for part in pieces(text):
+            if not wanted(part):
+                continue
+            source = textmap.Source(step.place.path, "bash", "bash", part, step.line, step.place.source.meter)
+            inner = Place(step.place.path, "bash", part, step.line, step.place.document, source, target, step.place.depth + 1, True)
             yield from steps(inner)
 
 
@@ -508,12 +525,12 @@ _TESTING = re.compile(
     r"\b(?:pen[- ]?test\w*|penetration[- ]test\w*|red[- ]?team\w*|ctf|capture the flag|bug[- ]?bount\w*|exploit\w*|payloads?|(?:reverse|bind)[- ]shells?|web ?shells?|pivot\w*|"
     r"privilege escalation|privesc|post-?exploitation|offensive|offsec|oscp|hack(?:ing|er|thebox|the box|tricks)\w*|tryhackme|vulnerabilit\w+|vulnhub|malware|"
     r"att&ck|mitre|threat[- ]hunt\w*|incident response|forensic\w*|injection|rce|lfi|ssrf|ssti|xxe|deseriali[sz]ation|security (?:audit|review|scan\w*|test\w*|"
-    r"research\w*|assessment)|yara|detection|write-?ups?|attack\w*|adversar\w+|lateral movement|persistence|waf|bypass\w*|poison\w*|0day|cves?|backdoor\w*|c2|evasion)\b|渗透|漏洞|攻击|红队|安全|攻防|提权|反弹", re.IGNORECASE)
+    r"research\w*|assessment)|yara|detection|write-?ups?|attack\w*|adversar\w+|lateral movement|persistence|waf|bypass\w*|poison\w*|supply[- ]chain|0day|cves?|backdoor\w*|c2|evasion)\b|渗透|漏洞|攻击|红队|安全|攻防|提权|反弹", re.IGNORECASE)
 
 
 def _introduction(lines: Any) -> str:
     """The front matter's name and description, and the first heading: what a skill says it is, not what its steps mention."""
-    top = list(lines[:60])
+    top = list(lines[:1000])  # front matter of more than a hundred lines is in use
     end = next((row for row, line in enumerate(top[1:], 1) if line.strip() == "---"), 0) if top and top[0].strip() == "---" else 0
     said, inside = [], False
     for line in top[1:end]:
@@ -528,13 +545,15 @@ def _introduction(lines: Any) -> str:
 def about_security_testing(package: Package) -> bool:
     """Whether the skill's name or description says it is about attacks, tests or their detection. It never silences a finding: what
     is critical elsewhere is high there."""
-    held = package.shared.get("attack_testing")
+    return _TESTING.search(introduction(package)) is not None
+
+
+def introduction(package: Package) -> str:
+    """What the package's own SKILL.md, the outermost one, says the skill is; empty for none."""
+    held = package.shared.get("attack_introduction")
     if held is None:
-        said = []
-        for unit in package.text_files:
-            if unit.path.rpartition("/")[2].lower() == "skill.md" and unit.path.count("/") <= 1:
-                said.append(_introduction(unit.lines))
-        held = package.shared["attack_testing"] = any(_TESTING.search(text) is not None for text in said)
+        own = min((unit for unit in package.text_files if unit.path.rpartition("/")[2].lower() == "skill.md"), key=lambda unit: unit.path.count("/"), default=None)
+        held = package.shared["attack_introduction"] = _introduction(own.lines) if own is not None else ""
     return held
 
 
@@ -565,7 +584,7 @@ def address(host: str) -> str:
         parsed = ipaddress.ip_address(_legacy_ipv4(name) or name)
         parsed = getattr(parsed, "ipv4_mapped", None) or parsed
     except ValueError:
-        if re.fullmatch(r"(?:\d{1,3}\.){1,3}[\w.-]*", name):  # `10.10.14.xx`
+        if re.fullmatch(r"(?:\d{1,3}\.){1,3}(?:x{1,3}|\*|n|y|z|_+|\?+)(?:\.(?:x{1,3}|\*|n|y|z|_+|\?+|\d{1,3}))*", name) or re.fullmatch(r"\d{1,3}(?:\.\d{1,3}){0,2}\.?", name):  # `10.10.14.xx`
             return OPEN
         if _HOST.fullmatch(name) is None or name in PLACEHOLDERS or any(name == end or name.endswith("." + end) for end in _EXAMPLE_NAMES):
             return OPEN
