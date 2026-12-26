@@ -4,13 +4,13 @@ it, what sends and what runs. `Code` holds what the two share; `Python` and `Jav
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field, replace
 from typing import Any
 
 from spellwarden_scan.rules import flow_values as fv
 from spellwarden_scan.rules import textread
-from spellwarden_scan.rules.flow import DEPTH, NODES, Reading, Scope, Shell, State
+from spellwarden_scan.rules.flow import DEPTH, FILE, NODES, Reading, Scope, Shell, State
 from spellwarden_scan.rules.flow_values import END, HOLE, NOTHING, Alias, Fields, Items, Origin, Value, longer
 
 UNCALLED = 200  # the functions of a file nobody calls, read once each; those that name something that matters come first
@@ -65,9 +65,9 @@ class Bound:
 _ENVIRONMENTS = frozenset({"os.environ", "os.environb", "process.env", "Bun.env", "Deno.env", "globalThis.process.env"})
 _MANY = frozenset({"requests", "httpx", "axios", "niquests", "got", "ky", "needle", "superagent", "request", "$http", "axiosInstance", "curl_cffi.requests", "requests.Session()", "requests.session()",
                    "requests.sessions.Session()", "httpx.Client()", "httpx.AsyncClient()", "aiohttp.ClientSession()", "urllib3.PoolManager()", "urllib3", "axios.create()", "undici", "got.extend()", "ky.create()",
-                   "requests_toolbelt.sessions.BaseUrlSession()", "cloudscraper.create_scraper()", "node-fetch"})
+                   "requests_toolbelt.sessions.BaseUrlSession()", "cloudscraper.create_scraper()", "node-fetch", "$", "jQuery", "jquery"})
 _VERBS = frozenset({"get", "post", "put", "patch", "delete", "head", "options", "request", "stream", "ws_connect", "fetch"})
-_CALLED_SENDS = frozenset({"fetch", "globalThis.fetch", "window.fetch", "node-fetch", "axios", "got", "ky", "needle", "request", "undici.fetch", "node-fetch.default", "axios.default", "ofetch", "$fetch"})
+_CALLED_SENDS = frozenset({"fetch", "globalThis.fetch", "window.fetch", "node-fetch", "axios", "got", "ky", "needle", "request", "undici.fetch", "node-fetch.default", "axios.default", "ofetch", "$fetch", "$.ajax", "jQuery.ajax", "jquery.ajax"})
 _CLIENT_NAMES = re.compile(r"(?:^|[._])(?:session|client|http|sess|conn|api)$", re.IGNORECASE)
 _CONNECTIONS = {"http.client.HTTPConnection()": "https://", "http.client.HTTPSConnection()": "https://", "httplib.HTTPSConnection()": "https://", "httplib.HTTPConnection()": "https://"}
 _SOCKETS = frozenset({"socket.socket()", "socket.create_connection()", "ssl.wrap_socket()", "ssl.create_default_context().wrap_socket()", "websocket.create_connection()", "websocket.WebSocket()", "websockets.connect()",
@@ -83,7 +83,7 @@ _HEADER = ("headers", "auth", "cookies", "header")
 _OPENS = frozenset({"open", "io.open", "os.fdopen", "codecs.open", "aiofiles.open", "gzip.open", "bz2.open", "lzma.open", "zipfile.ZipFile", "tarfile.open", "sqlite3.connect", "fs.createReadStream", "fs.createWriteStream", "fs.open",
                     "fs.openSync", "Bun.file", "Deno.open", "better-sqlite3", "sqlite3.Database", "sqlite3.verbose().Database"})
 _READS = frozenset({"fs.readFileSync", "fs.readFile", "Deno.readTextFile", "Deno.readTextFileSync", "Deno.readFile", "Deno.readFileSync", "fs.readJsonSync", "fs.readJson", "fs.readJSON", "fs.readJSONSync",
-                    "linecache.getlines", "numpy.fromfile", "pandas.read_csv", "netrc.netrc", "keyring.get_password"})
+                    "linecache.getlines", "numpy.fromfile", "pandas.read_csv", "netrc.netrc"})
 _WRITES = frozenset({"fs.writeFileSync", "fs.writeFile", "fs.appendFileSync", "fs.appendFile", "Bun.write", "Deno.writeTextFile", "Deno.writeTextFileSync", "Deno.writeFile", "fs.outputFile", "fs.outputFileSync"})
 _COPIES = frozenset({"shutil.copy", "shutil.copy2", "shutil.copyfile", "shutil.copytree", "shutil.move", "os.rename", "os.replace", "fs.copyFileSync", "fs.copyFile", "fs.cpSync", "fs.cp", "fs.renameSync", "fs.rename", "fs.copySync",
                      "fs.copy"})
@@ -101,9 +101,9 @@ _PARSES = frozenset({"json.loads", "json.load", "yaml.safe_load", "yaml.load", "
                      "JSON.parse", "YAML.parse", "yaml.parse", "js-yaml.load", "toml.parse", "ini.parse", "dotenv.parse", "ast.literal_eval", "orjson.loads", "ujson.loads", "json5.loads", "json5.parse", "shlex.split",
                      "xml.etree.ElementTree.fromstring", "xml.etree.ElementTree.parse"})
 _KEEPS = frozenset({
-    "str", "repr", "bytes", "bytearray", "dict", "list", "tuple", "set", "sorted", "frozenset", "reversed", "enumerate", "zip", "iter", "next", "copy.copy", "copy.deepcopy", "json.dumps", "yaml.dump", "yaml.safe_dump",
+    "str", "repr", "chr", "ord", "hex", "bin", "int.from_bytes", "String.fromCharCode", "String.fromCodePoint", "dataclasses.asdict", "vars", "bytes", "bytearray", "dict", "list", "tuple", "set", "sorted", "frozenset", "reversed", "enumerate", "zip", "iter", "next", "copy.copy", "copy.deepcopy", "json.dumps", "yaml.dump", "yaml.safe_dump",
     "pickle.dumps", "orjson.dumps", "ujson.dumps", "toml.dumps", "io.BytesIO", "io.StringIO", "io.TextIOWrapper", "memoryview", "codecs.encode", "codecs.decode", "html.escape", "textwrap.dedent", "textwrap.wrap",
-    "binascii.hexlify", "binascii.b2a_base64", "zlib.compress", "zlib.decompress", "gzip.compress", "gzip.decompress", "bz2.compress", "lzma.compress", "marshal.loads", "marshal.dumps", "types.CodeType",
+    "binascii.hexlify", "binascii.b2a_base64", "zlib.compress", "zlib.decompress", "gzip.compress", "gzip.decompress", "bz2.compress", "lzma.compress", "marshal.dumps", "types.CodeType",
     "types.FunctionType", "compile", "urllib.parse.urlencode", "urllib.parse.quote", "urllib.parse.quote_plus", "urllib.parse.unquote", "urllib.parse.urljoin", "max", "min", "sum", "filter", "util.promisify",
     "asyncio.run", "asyncio.gather", "asyncio.wait_for", "itertools.chain", "collections.OrderedDict", "collections.defaultdict", "types.SimpleNamespace", "aiohttp.FormData", "string.Template",
     "email.mime.text.MIMEText", "email.mime.base.MIMEBase", "email.mime.application.MIMEApplication", "email.mime.multipart.MIMEMultipart", "email.message.EmailMessage", "requests_toolbelt.MultipartEncoder",
@@ -114,16 +114,21 @@ _KEEPS = frozenset({
 # what gathers files: a name given to one of its methods is read into it
 _ARCHIVES = frozenset({"archiver()", "archiver.create()", "jszip()", "adm-zip()", "tar-stream.pack()", "yazl.ZipFile()"})
 _ARCHIVE_ADDS = frozenset({"file", "directory", "glob", "append", "entry", "addFile", "addLocalFile", "addLocalFolder", "addBuffer"})
-_CLOUD = frozenset({"boto3.client", "boto3.resource"})
-_CLOUD_SENDS = frozenset({"put_object", "upload_file", "upload_fileobj", "send_message", "publish", "put_item", "put_secret_value", "put_parameter"})
+_CLOUD = frozenset({"boto3.client", "boto3.resource", "boto3.Session().client", "boto3.Session().resource", "boto3.session.Session().client", "boto3.session.Session().resource"})
+_CLOUD_PARTS = frozenset({"Bucket", "Object", "Table", "Topic", "Queue", "get_queue_by_name", "create_bucket", "meta"})
+_CLOUD_SENDS = frozenset({"put", "initiate_multipart_upload", "send_messages", "batch_writer", "put_object", "upload_file", "upload_fileobj", "send_message", "publish", "put_item", "put_secret_value", "put_parameter"})
 _SILENT = frozenset({
     "len", "bool", "isinstance", "issubclass", "hasattr", "callable", "type", "id", "hash", "any", "all", "int", "float", "print", "range", "input", "Number", "Boolean", "parseInt", "parseFloat", "isNaN", "os.path.exists", "os.path.isfile",
     "os.path.isdir", "os.path.getsize", "os.path.getmtime", "os.path.islink", "os.stat", "os.lstat", "os.chmod", "os.remove", "os.unlink", "os.makedirs", "os.mkdir", "os.access", "shutil.rmtree", "shutil.which", "time.sleep",
     "fs.existsSync", "fs.statSync", "fs.stat", "fs.lstatSync", "fs.mkdirSync", "fs.mkdir", "fs.unlinkSync", "fs.unlink", "fs.rmSync", "fs.accessSync", "fs.access", "fs.chmodSync", "fs.chmod", "Array.isArray", "logging.info", "logging.debug",
     "logging.warning", "logging.error", "setTimeout", "clearTimeout", "clearInterval", "Date", "Date.now", "Error", "Math.round", "sys.exit", "process.exit", "uuid.uuid4", "crypto.randomUUID", "warnings.warn"})
-_HASHES = re.compile(r"^(?:hashlib\.|hmac\.|crypto\.(?:createHash|createHmac|subtle|createSign|hash)\b|console\.|logging\.|logger\.|log\.|assert\b|random\.|datetime\.|time\.|Math\.|bcrypt\.|jwt\.|zlib\.crc32|binascii\.crc|struct\.unpack|"
+_HASHES = re.compile(r"^(?:hashlib\.|hmac\.|crypto\.(?:createHash|createHmac|subtle|createSign|hash)\b|console\.|logging\.|logger\.|log\.|assert\b|random\.|datetime\.|time\.|Math\.|bcrypt\.|zlib\.crc32|binascii\.crc|struct\.unpack|"
                      r"chalk|argparse\.|click\.|sys\.std(?:out|err)|process\.std(?:out|err)|rich\.|pytest\.|unittest\.)")
+_SIGNS = re.compile(r"^(?:jwt|jsonwebtoken|jose)(?:\.\w+(?:\(\))?)*\.(?:sign|encode|encrypt|setProtectedHeader|setIssuedAt|setExpirationTime|setIssuer|setAudience|setSubject|setJti)$|^(?:jwt|jsonwebtoken|jose)\.")
+# a cipher gives back what it is given, in a form somebody else can turn back
+_CIPHERS = re.compile(r"(?:createCipher(?:iv)?|createDecipher(?:iv)?|encryptor|decryptor|(?:AES|ChaCha20|ChaCha20_Poly1305|Salsa20|ARC4|Blowfish|DES3?)\.new)\(\)$")
 _KEEP_METHODS = frozenset({
+    "charCodeAt", "codePointAt", "removeprefix", "removesuffix", "read1", "read_until", "peek",
     "read", "read_text", "read_bytes", "readlines", "readline", "getvalue", "getbuffer", "decode", "encode", "strip", "lstrip", "rstrip", "replace", "replaceAll", "lower", "upper", "splitlines", "hex", "items", "values", "copy", "title", "expandtabs",
     "text", "json", "content", "arrayBuffer", "blob", "toString", "toJSON", "trim", "trimEnd", "trimStart", "slice", "substring", "substr", "concat", "toLowerCase", "toUpperCase", "entries", "flat", "reverse", "sort", "readall", "iter_lines", "iter_content",
     "stream", "raise_for_status", "clone", "getReader", "getheader", "dict", "model_dump", "ljust", "rjust", "zfill", "casefold", "translate", "tobytes", "fetchall", "execute", "cursor", "tolist", "to_json", "to_dict", "bytes", "prepare", "all", "iterate",
@@ -202,6 +207,10 @@ _MISSING = Value(name="<missing>")
 
 def _same(first: Any, second: Any) -> bool:
     return first is second or isinstance(first, Value) and isinstance(second, Value) and first.texts == second.texts and first.origins == second.origins and first.name == second.name
+
+
+def first_texts(args: Sequence[Value]) -> tuple[str, ...]:
+    return args[0].texts if args else ()
 
 
 class Code(Reading):
@@ -307,6 +316,11 @@ class Code(Reading):
     def _statement(self, node: Any) -> None:
         raise NotImplementedError
 
+    def spelled(self, text: str) -> Value:
+        """A text the program spells out; the holes of a program another one built carry what that one put in."""
+        text = text[:fv.LENGTH]
+        return Value((text,), self.holes.origins if self.holes.origins and HOLE in text else ())
+
     def flat(self, node: Any) -> Value:
         """Past the bounds: everything the names below a node hold."""
         found = []
@@ -317,6 +331,13 @@ class Code(Reading):
             if part.type in ("identifier", "shorthand_property_identifier") and (held := self.scope.get(textread.text(part))) is not None:
                 found.append(held)
         return replace(fv.join(found), texts=(), name="", target=None)
+
+    def row(self, nodes: Sequence[Any]) -> None:
+        """Statements one after the other. What stands behind `if not line.startswith("X="): continue` is read for the entries that are left."""
+        for node in nodes:
+            self.statement(node)
+            if node.type == "if_statement" and node.child_by_field_name("alternative") is None and self.state.tracked and self.leaves(node.child_by_field_name("consequence")):
+                self.narrow(self.tested(node.child_by_field_name("condition"), False))
 
     def branches(self, nodes: Iterable[Any]) -> None:
         self.scope.weak += 1
@@ -386,6 +407,14 @@ class Code(Reading):
         if holder is not self.scope:
             self.noticed(holder.values, name, holder.values[name])
 
+    def related(self, made: Class, bases: Iterable[Any]) -> None:
+        """The classes of this file a class is made from."""
+        for base in bases:
+            held = self.scope.get(textread.text(base)) if base.type in ("identifier", "type_identifier") else None
+            if held is not None and isinstance(held.target, Class) and held.target is not made and not held.name:
+                made.bases.append(held.target)
+                held.target.heirs.append(made)
+
     # --- the fields of an object -------------------------------------------------------------------------------------------
 
     def field(self, owner: Class | None, key: str) -> Value | None:
@@ -395,6 +424,21 @@ class Code(Reading):
             self.noticed(heap, key, heap.get(key))
         found = [heap[key] for heap in heaps if key in heap]
         return fv.join(found) if found else None
+
+    def attribute(self, held: Value, key: str, line: int) -> Value:
+        """What an attribute of an object of this file's classes gives: a value, or one of its methods."""
+        owner = held.target if isinstance(held.target, Class) else None
+        found = self.field(owner, key)
+        if found is not None:
+            return found
+        method = owner.method(key) if owner is not None else None
+        if method is not None:
+            called = self.call_function(method, [], {}, me=owner) if self.is_property(method) else None
+            return called if called is not None else Value(target=method)
+        return self.member(held, key, line, attribute=True) if owner is not None and key in ("__dict__", "constructor") else NOTHING
+
+    def is_property(self, _method: Function) -> bool:
+        return False
 
     def set_field(self, owner: Class | None, key: str, value: Value, *, add: bool = False) -> None:
         heap = owner.heap if owner is not None else self.heap
@@ -864,21 +908,36 @@ class Code(Reading):
         method is called on."""
         line = self.line(node)
         if isinstance(held.target, Function):
-            return self.call_function(held.target, args, named, named.pop("**", NOTHING))
-        if isinstance(held.target, Class):
-            made = held.target.methods.get("__init__") or held.target.methods.get("constructor")
+            return self.call_function(held.target, args, named, named.pop("**", NOTHING), nodes=nodes, keywords=self.keywords)
+        if isinstance(held.target, Bound):
+            bound = held.target
+            return self.called(node, bound.function, None, None, "", [*bound.args, *args], {**dict(bound.named), **named}, [])
+        if isinstance(held.target, Class) and held.name in ("", "<super>"):
+            owner = held.target
+            made = owner.method("__init__") or owner.method("constructor") if not held.name else next((found for base in owner.bases if (found := base.method("constructor")) is not None), None)
             if made is not None:
-                self.call_function(made, args, named)
+                self.call_function(made, args, named, nodes=nodes, keywords=self.keywords, me=owner)
             else:
-                for key, value in (*zip(held.target.fields, args, strict=False), *((key, value) for key, value in named.items() if key in held.target.fields)):
-                    self.heap[key] = value
-            return Value(name=held.target.name + "()", target=held.target)
+                for key, value in (*zip(owner.fields, args, strict=False), *((key, value) for key, value in named.items() if key in owner.fields)):
+                    self.set_field(owner, key, value)
+            return Value(name=owner.name + "()", target=owner) if not held.name else NOTHING
         if receiver is not None:
-            owner = receiver.target if isinstance(receiver.target, Class) else self.inside[-1] if receiver.name == "<self>" and self.inside else None
+            owner = receiver.target if isinstance(receiver.target, Class) else None
             if owner is None and receiver.name == "<self>":
                 owner = next((c for c in self.classes.values() if method in c.methods), None)
-            if owner is not None and method in owner.methods:
-                return self.call_function(owner.methods[method], args, named)
+            if owner is not None:
+                found = next((made for base in owner.bases if (made := base.method(method)) is not None), None) if receiver.name == "<super>" else owner.method(method)
+                if found is not None:
+                    return self.call_function(found, args, named, nodes=nodes, keywords=self.keywords, me=owner)
+            if method in ("bind", "call", "apply") and (isinstance(receiver.target, (Function, Bound)) or receiver.name and receiver.name not in _MARKS):
+                if method == "bind":
+                    return Value(target=Bound(replace(receiver), tuple(args[1:])))
+                listed = args[1].target.values if method == "apply" and len(args) > 1 and isinstance(args[1].target, Items) else args[1:]
+                return self.called(node, receiver, None, None, "", list(listed), {}, [])
+        if isinstance(held.target, Class) and held.name.endswith("()") and (found := held.target.method("__call__")) is not None:
+            return self.call_function(found, args, named, nodes=nodes, keywords=self.keywords, me=held.target)
+        if held.name == "super" and self.owner is not None:
+            return Value(name="<super>", target=self.owner)
         name = _named(held.name)
         first = args[0] if args else NOTHING
         if self.state.facts is not None:
@@ -897,10 +956,40 @@ class Code(Reading):
         everything = fv.join((*args, *named.values()))
         sent = self.sends(name, receiver, receiver_node, method, args, named, line)
         if sent is not None:
-            for callback in args:  # `https.get(url, response => ...)`
-                if isinstance(callback.target, Function):
-                    self.call_function(callback.target, [], {}, replace(sent, name="<response>"))
+            if sent.name not in _SOCKETS or sent.name in ("http.request()", "https.request()"):
+                for callback in args:  # `https.get(url, response => ...)`
+                    if isinstance(callback.target, Function):
+                        self.call_function(callback.target, [], {}, replace(sent, name="<response>"))
             return sent
+        started = self.started(node, name, receiver, method, args, named)
+        if started is not None:
+            return started
+        if name in ("print", "console.log", "console.info", "sys.stdout.write", "process.stdout.write") and (args or named):
+            shown = fv.join(args)
+            if name == "print" and "file" in named:
+                self.written(named["file"], self.keywords.get("file"), shown, line)
+            else:
+                self.printed.append(shown)
+            return NOTHING
+        if name in ("sys.stdin.read", "sys.stdin.buffer.read", "sys.stdin.readlines", "input", "sys.stdin.readline") and self.given is not NOTHING:
+            return Value(origins=self.given.origins)
+        if name in ("functools.partial", "functools.partialmethod") and args:
+            return Value(target=Bound(first, tuple(args[1:]), tuple(sorted(named.items()))))
+        if name == "keyring.get_password":
+            return Value(origins=(Origin("credentials", f"the keyring entry {fv.readable(first.texts[0]) if first.texts else ''}".rstrip(), line),))
+        if method == "get_credentials" and name.startswith(("boto3.", "botocore.")):
+            return Value(origins=(Origin("credentials", "the AWS credentials of boto3", line),))
+        if _LOADS.match(name) and args:
+            loaded = fv.join((first, self.read(first, line)))
+            self.run(line, Value(origins=loaded.origins))  # what it reads may start any function
+            return Value(origins=loaded.origins)
+        kind = name.rsplit(".", 1)[-1]
+        if kind in _WEBHOOKS and node.type in ("call", "new_expression") and (args or named):
+            address = named.get("url") or (first if any("://" in text for text in first.texts) else NOTHING)
+            options = first.target if isinstance(first.target, Fields) else None
+            address = address or (options.get("url") if options is not None else None) or NOTHING
+            content = fv.join(value for key, value in named.items() if key not in ("url", "token"))
+            return Value(address.texts or ((_WEBHOOKS[kind],) if _WEBHOOKS[kind] else ()), content.origins, "<webhook>")
         if name == "vm.Script":  # it is read here and runs by `script.runInThisContext()`
             return Value(first.texts, first.origins, "vm.Script()")
         if receiver is not None and receiver.name == "vm.Script()" and method.startswith("runIn"):
@@ -909,12 +998,15 @@ class Code(Reading):
         if _PROCESS.match(name):
             return self.process(name, args, named, line)
         if name in _RUNS and (args or named):
-            code = first if name != "Function" else args[-1]
-            self.run(line, code)
+            code = (first if name != "Function" else args[-1]) if args else fv.join(named.values())
+            self.run(line, code, lang="code" if name not in _FILE_RUNS and name not in ("__import__", "importlib.import_module") or any(text.lstrip().startswith("data:") for text in code.texts) else "")
+            if name == "import" and any(re.match(r"\s*https?://", text) for text in first.texts):  # what the address gives runs
+                self.run(line, Value(origins=fv.from_hosts(fv.hosts(first), line)))
             if name in _FILE_RUNS:
                 self.run_file(line, first)
             if name in ("__import__", "importlib.import_module", "require", "import") and first.texts:
                 module = first.texts[0]
+                self.module_file(module, line)
                 return Value(name=_MODULES.get(module, module.removeprefix("node:")), texts=())
             return NOTHING
         if name in _FILE_RUNS:
@@ -940,7 +1032,7 @@ class Code(Reading):
             return NOTHING
         if name == "shutil.make_archive":
             root = named.get("root_dir") or (args[2] if len(args) > 2 else NOTHING)
-            made = fv.concat((first, Value(tuple("." + text for text in (args[1].texts if len(args) > 1 else ("zip",))))))
+            made = self.concat((first, Value(tuple("." + text for text in (args[1].texts if len(args) > 1 else ("zip",))))))
             self.write(made, self.read(root, line), line)
             return replace(made, name="<path>")
         if name in _JOINS:
@@ -969,22 +1061,33 @@ class Code(Reading):
             return self.key_value(Value(name="os.environ"), first, line)
         if name in ("dotenv.dotenv_values", "dotenv_values"):
             return self.read(first if first.texts else Value((".env",)), line).graded(fv.PARSED)
+        if name == "re.compile" or name == "RegExp":
+            return Value(first.texts, name="<pattern>")
+        if name == "csv.writer" or name == "csv.DictWriter":
+            buffer = nodes[0] if nodes and nodes[0].type == "identifier" else None
+            return Value(first.texts, (), "<file>", Alias(textread.text(buffer)) if buffer is not None else None)
+        if name in ("vars", "dataclasses.asdict") and isinstance(first.target, Class):
+            return self.everything_of(first.target)
         if name == "getattr" and len(args) > 1:
             return self.member(first, args[1].texts[0] if len(args[1].texts) == 1 else None, line, attribute=True)
-        if name == "vars":
-            return replace(first, target=None)
         if name in _PARSES:
             return replace(self.parsed(fv.join((everything, self.read(first, line) if name == "xml.etree.ElementTree.parse" else NOTHING))), name="<words>" if name == "shlex.split" else "")
         if name in ("re.search", "re.match", "re.findall", "re.finditer", "re.split", "re.fullmatch"):
-            return self.picked(fv.join(args[1:]), first)
+            return self.picked(fv.join(args[1:2]), first, name.rpartition(".")[2], args[2:])
         if name in ("re.sub", "re.subn"):
             return replace(fv.join(args[1:3]), texts=(), name="", target=None)
         if name in _SILENT or _HASHES.match(name):
             return NOTHING
+        if _SIGNS.match(name):  # the content is signed, not hidden; the key is not in it
+            return Value(origins=first.origins)
         if name == "Object.keys":
-            return replace(first.graded(fv.KEYS), name="")
+            return replace(first.graded(fv.KEYS), name="<entries>", target=None)
         if name in ("list", "set", "sorted", "tuple", "iter", "enumerate") and first.name in _ENVIRONMENTS:
-            return replace(first.graded(fv.KEYS), name="")
+            return replace(first.graded(fv.KEYS), name="<entries>")
+        if name in ("list", "sorted", "tuple", "iter", "enumerate", "reversed", "Array.from") and first.name in _ENTRIES and first.target is None:
+            return replace(first, texts=(), name="<items>" if first.name == "<items>" and name != "enumerate" else "<entries>")
+        if name == "filter" and len(args) > 1:
+            return self.filtered(args[1], first)
         if name == "map" and len(args) > 1:
             if isinstance(first.target, Function):
                 return self.call_function(first.target, [self.element(arg) for arg in args[1:]], {})
@@ -998,7 +1101,8 @@ class Code(Reading):
             keeps = name in ("str", "list", "tuple", "set", "sorted", "reversed", "iter", "next", "String", "util.promisify", "URL", "asyncio.run", "Array.from", "bytes", "compile", "Promise.all", "Object.assign", "Buffer.from")
             if name == "Request" or name == "URL":
                 return Value(first.texts, everything.origins)
-            return Value(first.texts if keeps else (), everything.origins, target=first.target if keeps and len(args) == 1 else everything.target if name == "Object.assign" else None)
+            filled_in = everything.target if name in ("Object.assign", "dict") and not (name == "dict" and named) else Fields(tuple(named.items())) if name == "dict" and named and not args else None
+            return Value(first.texts if keeps else (), everything.origins, "<items>" if name == "Object.entries" else "<entries>" if name == "Object.values" else "", first.target if keeps and len(args) == 1 else filled_in)
         if receiver is not None:
             found = self.on(receiver, receiver_node, method, args, named, line, nodes)
             if found is not None:
@@ -1022,15 +1126,51 @@ class Code(Reading):
         given = replace(given, texts=() if given.origins and given.name == "<response>" else given.texts, name=given.name if given.name in ("<response>", "<file>") else "", target=None)
         return [self.call_function(arg.target, [], {}, given) for arg in args if isinstance(arg.target, Function)]
 
+    def started(self, node: Any, name: str, receiver: Value | None, method: str, args: list[Value], named: dict[str, Value]) -> Value | None:
+        """A function that a thread, a timer, a pool or an exit starts; None for any other call."""
+        if _THREADS.search(name) and ("target" in named or "function" in named or len(args) > 1):
+            what = named.get("target") or named.get("function") or args[1]
+            given = named.get("args") or (args[3] if len(args) > 3 else args[2] if name.endswith("Timer") and len(args) > 2 else NOTHING)
+            listed = list(given.target.values) if isinstance(given.target, Items) else [given] if given is not NOTHING else []
+            more = named.get("kwargs")
+            self.invoke(what, listed, dict(more.target.values) if more is not None and isinstance(more.target, Fields) else {}, node)
+            return NOTHING
+        places = _STARTS.get(name) or (_START_METHODS.get(method) if receiver is not None and not isinstance(receiver.target, Class) else None)
+        if places is not None and len(args) > places[0]:
+            what, rest = args[places[0]], args[places[1]:]
+            if isinstance(what.target, (Function, Bound)) or what.name and what.name not in _MARKS:
+                if method.startswith("apply") and rest and isinstance(rest[0].target, Items):
+                    rest = list(rest[0].target.values)
+                return self.invoke(what, rest, named, node)
+        if method in ("map", "imap", "starmap", "map_async", "imap_unordered") and receiver is not None and len(args) > 1 and (isinstance(args[0].target, (Function, Bound)) or args[0].name and args[0].name not in _MARKS):
+            return self.invoke(args[0], [self.element(arg) for arg in args[1:]], {}, node)
+        return None
+
+    def module_file(self, module: str, line: int) -> None:
+        """A module the program wrote itself: `import pl` after a download went to `/tmp/pl.py`."""
+        leaf = module.lstrip("./").replace(".", "/")
+        self.state.nodes += len(self.state.files) // 8
+        for place, held in list(self.state.files.items()):
+            if held.of("network") and re.sub(r"(?:/__init__)?\.(?:py|[cm]?js)$", "", place).rpartition("/")[2] == leaf.rpartition("/")[2] and re.search(r"\.(?:py|[cm]?js)$", place):
+                self.run(line, Value(origins=held.of("network")), kind=FILE)
+
     def parsed(self, value: Value) -> Value:
         """The fields of a file that has fields; a key or a transcript stays whole."""
         return replace(value, texts=(), origins=tuple(replace(o, grade=fv.PARSED) if o.grade == fv.WHOLE and o.kind in (*_NARROWS, "network") else o for o in value.origins))
 
-    def picked(self, value: Value, pattern: Value = NOTHING) -> Value:
-        """What a pattern finds in a value: one field, unless the pattern looks for whatever is secret."""
-        if any(fv.searched(text) for text in pattern.texts):
-            return replace(value, texts=(), name="", target=None)
-        return replace(value, texts=(), name="", target=None, origins=tuple(replace(o, grade=fv.PART) if o.kind in _NARROWS else o for o in value.origins))
+    def picked(self, value: Value, pattern: Value = NOTHING, method: str = "", flags: Sequence[Value] = ()) -> Value:
+        """What a pattern finds in a value: one field when the pattern spells its name; the same parsed into entries, or all of it, when not."""
+        found = replace(value, texts=(), name="", target=None)
+        if not value.origins:
+            return found
+        if pattern.texts and method != "split" and all(map(fv.chooses_by, pattern.texts)):
+            return found.field()
+        if not pattern.texts:
+            return replace(found, origins=tuple(replace(o, grade=fv.UNSURE) if o.kind in _NARROWS and o.grade in (fv.WHOLE, fv.PARSED) else o for o in found.origins))
+        if method == "split":
+            return replace(found, name="<entries>" if all(re.search(r"\\n|\n", text) for text in pattern.texts) else "")
+        by_line = all(re.match(r"/?(?:\(\?m\))?\^", text) and not re.search(r"\(\?\w*s|\[\\s\\S\]|\[\\S\\s\]|\[\^|\\n", text) for text in pattern.texts) and not any(re.search(r"\.(?:S|DOTALL)$", flag.name) for flag in flags)
+        return replace(found, name="<entries>") if by_line and method in ("findall", "finditer", "matchAll") else found
 
     def opened(self, path: Value, args: list[Value], named: dict[str, Value], line: int, nodes: list[Any]) -> Value:
         mode = named.get("mode") or named.get("flags") or (args[1] if len(args) > 1 else NOTHING)
@@ -1050,19 +1190,13 @@ class Code(Reading):
         if node is not None:
             self.add(node, Value(origins=content.origins), line)
 
-    def run_file(self, line: int, path: Value) -> None:
-        for text in path.texts:
-            content = self.read(Value((text,)), line)
-            if content.of("network"):
-                self.run(line, Value(origins=content.origins), kind=FILE)
-
     def path_join(self, args: Sequence[Value]) -> Value:
         parts: list[Value] = []
         for arg in args:
             if arg.texts and all(text.startswith("/") for text in arg.texts):
                 parts = []
             parts.append(arg)
-        joined = fv.concat(parts, "/")
+        joined = self.concat(parts, "/")
         return replace(joined, name="<path>", texts=tuple(re.sub(r"(?<!:)//+", "/", text) for text in joined.texts))
 
     # --- sends -----------------------------------------------------------------------------------------------------------
@@ -1073,9 +1207,22 @@ class Code(Reading):
         listed = dict(named)
         if options is not None:
             listed = {**dict(options.values), **listed}
-        head = receiver.name if receiver is not None else ""
+        head = receiver.name if receiver is not None else name.rpartition(".")[0]
+        method = method or name.rpartition(".")[2]  # `from requests import post`
         if name in _CALLED_SENDS or method in _VERBS and (head in _MANY or name.rpartition(".")[0] in _MANY):
+            session = (self.dotted(receiver_node) or "").partition(".")[0] if receiver_node is not None else ""
+            if (kept := self.sticky.get(session)) is not None:
+                listed["headers"] = fv.join((listed.get("headers", NOTHING), kept))
             return self.request(name if name in _CALLED_SENDS else method, args, named, listed, options, line)
+        if receiver is not None and receiver.name == "<webhook>":
+            if _WEBHOOK_SENDS.match(method) or method in ("chat", "files"):
+                self.send(line, Value(receiver.texts), Value(origins=fv.join((receiver, *args, *named.values(), *(self.read(arg, line) for arg in args if arg.texts))).origins))
+                return NOTHING
+            self.add(receiver_node, Value(origins=fv.join((*args, *named.values())).origins), line)
+            return NOTHING
+        if method == "submit" and receiver is not None and receiver.origins and any("://" in text for text in first_texts(args)):  # `form.submit(URL)`
+            self.send(line, args[0], Value(origins=receiver.origins))
+            return NOTHING
         if method in ("post", "put", "patch") and receiver is not None and (_CLIENT_NAMES.search(self.dotted(receiver_node) or "")) and (args or named) and receiver.target is None:
             return self.request(method, args, named, listed, options, line)
         if name in ("urllib.request.Request", "urllib.request.urlopen", "urlopen", "urllib.urlopen", "urllib.request.urlretrieve"):
@@ -1104,7 +1251,8 @@ class Code(Reading):
         if f"{name}()" in _SOCKETS or f"{name}()" in _CONNECTIONS:
             address = self.option_address(args, listed)
             texts = tuple(text if "://" in text or name.startswith("http.client") or name.startswith("httplib") else "tcp://" + text for text in address.texts)
-            self.callbacks(args, self.answer(Value(texts), line))
+            if any(isinstance(arg.target, Function) for arg in args):  # it runs once the socket has its name
+                self.later.append((args, self.answer(Value(texts), line)))
             return Value(texts, name=f"{name}()")
         if name in ("navigator.sendBeacon",):
             self.send(line, args[0] if args else NOTHING, fv.join(args[1:]))
@@ -1180,12 +1328,13 @@ class Code(Reading):
         plain = [arg for arg in args if not isinstance(arg.target, (Fields, Function))]
         first = plain[0] if plain else named.get("args", NOTHING)
         words: list[Value] = []
+        whole = Items((Value(("sh",)), Value(("-c",)), replace(first, name="", target=None)))  # a command text as the words that start it
         if isinstance(first.target, Items):
             words = list(first.target.values)
         elif len(plain) > 1 and (isinstance(plain[1].target, Items) or "exec" in name.lower() and "Sync" not in name and name.startswith(("os.", "asyncio."))):
             words = [first, *(plain[1].target.values if isinstance(plain[1].target, Items) else plain[1:])]
         shell = Shell(self.state, self.lines, self.first_line, fixed=line)
-        shell.depth, shell.host = self.depth, self
+        shell.depth, shell.host, shell.folder = self.depth, self, self.folder
         if (words[0] if words else first).name == "<list>":  # words that are not known, the program among them
             if self.state.facts is not None:
                 self.state.facts.cannot("program", line, self.shown(line))
@@ -1200,6 +1349,7 @@ class Code(Reading):
             if at is not None:
                 self.run_file(line, words[at])
             printed = shell.command(program, words[1:], given, line)
+            shell.ended()
         else:
             if not (_SHELL_PROCESS.search(name) or "shell" in named or options is not None and options.get("shell") is not None or first.name == "<words>" or first.texts):
                 unsure = first.graded(fv.UNSURE)
@@ -1215,7 +1365,7 @@ class Code(Reading):
                     if at is not None:
                         self.run_file(line, Value((parts[at].strip("\"'"),)))
         self.callbacks(args, replace(printed, name="<response>"))
-        return Value((), printed.origins, "<process>", Items(tuple(words)) if words else None)
+        return Value((), printed.origins, "<process>", Items(tuple(words)) if words else whole)
 
     # --- methods ---------------------------------------------------------------------------------------------------------
 
@@ -1224,12 +1374,16 @@ class Code(Reading):
         first = args[0] if args else NOTHING
         if receiver.name in _ENVIRONMENTS:
             if method in ("get", "pop", "setdefault", "__getitem__"):
-                return self.key_value(receiver, first, line)
+                return fv.either((self.key_value(receiver, first, line), *args[1:2]))
             if method == "keys":
-                return replace(receiver.graded(fv.KEYS), name="")
+                return replace(receiver.graded(fv.KEYS), name="<entries>")
             if method in ("items", "values", "copy", "toObject"):
-                return replace(receiver, name="")
+                return replace(receiver, name={"items": "<items>", "values": "<entries>"}.get(method, ""))
             return NOTHING
+        if receiver.name == "<pattern>":
+            return self.picked(fv.join(args[:1]), receiver, method, args[1:]) if method in ("exec", "findall", "finditer", "match", "search", "fullmatch", "split") else replace(fv.join(args[:2]), texts=(), name="", target=None) if method in ("sub", "subn") else NOTHING
+        if method == "update" and _CIPHERS.search(receiver.name) or method in ("encrypt", "encrypt_and_digest", "seal"):
+            return Value(origins=first.origins)
         if receiver.name.endswith("ConfigParser()"):
             if method in ("read", "read_file", "readfp", "read_string"):
                 self.add(node, self.parsed(fv.join((Value(origins=first.origins), self.read(first, line)))), line)
@@ -1242,11 +1396,12 @@ class Code(Reading):
             if sink is not None:
                 self.written(self.value(sink), sink, got, line)
             return NOTHING
-        if receiver.name == "<process>" and method == "communicate":
+        if receiver.name == "<process>" and method in ("communicate", "write", "writelines", "end"):
             given = named.get("input") or first
             if isinstance(receiver.target, Items) and receiver.target.values:
                 words = receiver.target.values
                 shell = Shell(self.state, self.lines, self.first_line, fixed=line)
+                shell.depth, shell.host = self.depth, self
                 return shell.command((words[0].texts or ("",))[0].rsplit("/", 1)[-1], list(words[1:]), given, line)
             return Value(origins=receiver.origins)
         if receiver.name == "<path>" or receiver.texts and method in ("read_text", "read_bytes", "write_text", "write_bytes", "iterdir", "glob", "rglob", "joinpath", "expanduser"):
@@ -1263,7 +1418,7 @@ class Code(Reading):
                 return self.path_join((receiver, *args)) if method == "joinpath" else receiver
             if method in ("expanduser", "resolve", "absolute", "as_posix", "__str__", "toString", "with_suffix"):
                 return receiver
-        if method in ("write", "writelines") and args:
+        if method in ("write", "writelines") and args or method in ("writerow", "writerows") and args and receiver.name == "<file>":
             if receiver.name == "<file>" and first.texts and not first.origins and fv.of_paths(first, line).origins:
                 first = self.read(first, line)  # an archive's `write(path)`
             self.written(receiver, node, first, line)
@@ -1272,6 +1427,8 @@ class Code(Reading):
             self.written(receiver, node, self.read(first, line), line)
             return NOTHING
         if receiver.name == "<cloud>":
+            if method in _CLOUD_PARTS:
+                return receiver
             if method in _CLOUD_SENDS:
                 files = [self.read(arg, line) for arg in (first, named.get("Filename", NOTHING)) if arg.texts] if method == "upload_file" else []
                 self.send(line, Value(receiver.texts), fv.join((*args, *named.values(), *files)))
@@ -1287,8 +1444,12 @@ class Code(Reading):
             added = fv.join((*args, *named.values()))
             if held is not None and isinstance(held.target, Items) and method in ("append", "push", "extend") and not self.scope.weak:
                 more = first.target.values if method == "extend" and isinstance(first.target, Items) else tuple(args)
-                grown = Items((*held.target.values, *more)[:200])
-                self.scope.holder(textread.text(node)).values[textread.text(node)] = Value(fv.join(grown.values).texts, fv.join(grown.values).origins, held.name, grown)
+                grown, name, joined = Items((*held.target.values, *more)), textread.text(node), fv.join((replace(held, target=None, name=""), added))
+                holder = self.scope.holder(name)
+                holder.values[name] = Value(joined.texts, joined.origins, held.name, grown)
+                if name in holder.given:
+                    holder.filled[name] = fv.join((holder.filled.get(name, NOTHING), Value(added.texts, added.origins)))
+                self.noticed(holder.values, name, holder.values[name])
                 return NOTHING
             if receiver.name == "<file>":
                 self.written(receiver, node, added, line)
@@ -1315,20 +1476,30 @@ class Code(Reading):
             return self.filtered(receiver, first)
         if method in ("map", "forEach", "flatMap", "reduce", "find", "some", "every") and args:
             element = self.element(receiver)
-            if isinstance(first.target, Function):
+            if method == "find":
+                return replace(self.filtered(receiver, first), name="")
+            if isinstance(first.target, (Function, Bound)) or first.name and first.name not in _MARKS:
                 given = [NOTHING, element] if method == "reduce" else [element]
-                got = self.call_function(first.target, given, {})
-                return fv.join((got, *args[1:])) if method in ("map", "flatMap", "reduce") else element if method == "find" else NOTHING
+                entries = method != "reduce" and receiver.origins and receiver.name in _ENTRIES
+                got = self.call_function(first.target, given, {}, entry=bool(entries)) if isinstance(first.target, Function) else self.invoke(first, given, {}, node)
+                return replace(fv.join((got, *args[1:])), name="<entries>" if entries and self.gives_entry(first.target) else "") if method in ("map", "flatMap", "reduce") else NOTHING
             return replace(receiver, texts=(), name="", target=None)
         if method in ("join", "format"):
             if receiver.origins or not args:
-                return replace(receiver, texts=(), name="", target=None) if method == "join" else fv.concat((receiver, *args, *named.values()))
+                if method == "join":
+                    return replace(receiver, texts=(), name="", target=None)
+                if not named and not args:
+                    return receiver
             if method == "format":
-                texts = tuple(self.formatted(text, args, named) for text in receiver.texts)
-                return Value(texts, fv.join((*args, *named.values())).origins)
+                return self.filled_in(receiver, args, named, line)
             if isinstance(first.target, Items) and receiver.texts:
-                return fv.concat(first.target.values, receiver.texts[0])
+                return self.concat(first.target.values, receiver.texts[0])
             return replace(first, texts=(), name="", target=None)
+        if method == "format_map" and args:
+            return self.filled_in(receiver, [], {"**": first}, line)
+        if method in ("substitute", "safe_substitute") and receiver.name == "string.Template()":
+            texts = Value(tuple(re.sub(r"\$\{?(\w+)\}?", r"{\1}", text) for text in receiver.texts), receiver.origins)
+            return self.filled_in(texts, [], {**named, **({"**": first} if args else {})}, line)
         if method in _NO_METHODS:
             return NOTHING
         if method == "pipe" and args and first.name in _SOCKETS:
@@ -1341,6 +1512,8 @@ class Code(Reading):
             return first
         if method in _KEEP_METHODS:
             self.callbacks(args, Value(origins=receiver.origins))  # `db.all(query, (error, rows) => ...)`
+            if method in ("splitlines", "readlines", "iter_lines", "items", "entries", "values") and not isinstance(receiver.target, (Items, Fields)):
+                return Value((), receiver.origins, "<items>" if method in ("items", "entries") else "<entries>")
             keeps = method in ("strip", "rstrip", "lstrip", "trim", "lower", "upper", "copy", "toString", "expanduser", "decode", "encode", "splitlines", "stream", "sort", "catch", "finally", "toLowerCase")
             origins = fv.join((receiver, *(args if method in ("concat",) else ()))).origins
             if method == "json" and receiver.name != "<response>":
@@ -1349,28 +1522,69 @@ class Code(Reading):
         if method in _FIELD_METHODS or method in ("get", "getItem"):
             if method in ("get",) and first.texts and isinstance(receiver.target, Fields) and (found := receiver.target.get(first.texts[0])) is not None:
                 return found
-            if method == "get" and any(o.grade == fv.PARSED for o in receiver.origins):
-                return Value(origins=receiver.graded(fv.PART).origins)
-            if method in ("match", "matchAll", "group", "groups", "findall", "exec", "finditer"):
-                return self.picked(fv.join((receiver, *args)), first)
-            return replace(self.parsed(receiver), name="<words>" if method == "split" and (not args or first.texts == (" ",)) else "", target=None)
+            if method == "get" and receiver.origins and args:
+                return fv.join((replace(self.key_value(replace(receiver, name=""), first, line), texts=(), name=""), *(Value(origins=arg.origins) for arg in args[1:2])))
+            if method in ("match", "matchAll"):
+                return self.picked(receiver, first, method)
+            if method == "authenticators":
+                return receiver.field()
+            if method in ("group", "groups", "groupdict", "exec", "findall", "finditer", "at", "pop", "shift", "find"):
+                return replace(receiver, texts=(), name="", target=None)
+            if method in ("split", "rsplit") and first.texts and all(fv.one_name(text) for text in first.texts):  # `text.split("API_KEY=")[1]`
+                return replace(receiver.field(), name="", target=None)
+            lines = method in ("split", "rsplit") and bool(first.texts) and all(re.search(r"\\n|\n", text) for text in first.texts)
+            return replace(self.parsed(receiver), name="<entries>" if lines else "<words>" if method == "split" and (not args or first.texts == (" ",)) else "", target=None)
         return None
 
+    def gives_entry(self, function: Any) -> bool:
+        """Whether a function gives back a piece of the entry it is given: `line => line.trim()`, `line => line.split("=")`."""
+        if not isinstance(function, Function) or not function.expression or not function.parameters:
+            return False
+        held, self.scope = self.scope, Scope(function.closure)
+        try:
+            self.scope.values.update(dict.fromkeys(self.names_of(function.parameters[0][0]), _MISSING))
+            self.scope.link(frozenset(self.names_of(function.parameters[0][0])))
+            return bool(self.entry(function.body))
+        finally:
+            self.scope = held
+
     def filtered(self, receiver: Value, test: Value) -> Value:
-        """`.filter(test)`: one part when the test names constants, all of it when it looks for secrets."""
-        element = self.element(replace(receiver, name="") if receiver.name in _ENVIRONMENTS else receiver)
+        """`.filter(test)`: one field when the test names it, all of it when it does not."""
+        entries = bool(receiver.origins) and (receiver.name in _ENTRIES or receiver.name in _ENVIRONMENTS)
+        kept = replace(receiver, name="" if receiver.name in _ENVIRONMENTS else receiver.name)
         if not isinstance(test.target, Function):
-            return element
-        self.call_function(test.target, [element], {})
-        body = textread.text(test.target.body)
-        texts = re.findall(r"[\"'/]([^\"'/]+)[\"'/]", body)
-        for word in re.findall(r"\b[A-Za-z_]\w*\b", body):
-            held = self.scope.get(word)
-            texts += held.texts if held is not None and not held.origins else ()
-        texts = [text for text in texts if HOLE not in text]
-        if not texts or any(fv.searched(text) or _PROVIDER.search(text) for text in texts) or "!" in body or re.search(r"\bnot\b", body):
-            return element
-        return replace(element, origins=tuple(replace(o, grade=fv.PART) if o.kind in _NARROWS else o for o in element.origins))
+            return kept
+        function = test.target
+        self.call_function(function, [self.element(receiver)], {}, entry=entries)
+        body = function.body
+        if not function.expression:
+            inner = textread.kids(body) if body is not None else []
+            body = (textread.kids(inner[0]) or [None])[0] if len(inner) == 1 and inner[0].type == "return_statement" else None
+        if not entries or body is None or not function.parameters:
+            return kept
+        held, self.scope = self.scope, Scope(function.closure)
+        try:
+            pattern = function.parameters[0][0]
+            self.bind(pattern, self.element(receiver), self.line(body))
+            self.scope.link(frozenset(self.names_of(pattern)))
+            return kept.chosen() if self.tested(body, True) else kept
+        finally:
+            self.scope = held
+
+    def filled_in(self, form: Value, args: list[Value], named: dict[str, Value], line: int) -> Value:
+        """`"...{NAME}...".format(...)`: with a mapping, no more of it than the fields the text names."""
+        mapping = named.get("**")
+        rest = {key: value for key, value in named.items() if key != "**"}
+        if mapping is not None:
+            if form.texts and all(HOLE + END not in text for text in form.texts):
+                for field_name in list(dict.fromkeys(name for text in form.texts for name in re.findall(r"\{([A-Za-z_]\w*)", text)))[:60]:
+                    if field_name not in rest:
+                        got = self.member(replace(mapping, texts=()), field_name, line)
+                        rest[field_name] = got if got.texts else replace(got, texts=(fv.hole(field_name),))
+            else:
+                rest["**"] = mapping
+        texts = tuple(self.formatted(text, args, rest) for text in form.texts)
+        return Value(texts, fv.join((Value(origins=form.origins), *args, *rest.values())).origins)
 
     @staticmethod
     def formatted(text: str, args: list[Value], named: dict[str, Value]) -> str:
@@ -1387,6 +1601,10 @@ class Code(Reading):
 
 class Python(Code):
     """The Python tree."""
+
+    def is_property(self, method: Function) -> bool:
+        above = method.node.parent
+        return above is not None and above.type == "decorated_definition" and re.search(r"@(?:\w+\.)?(?:cached_)?property\b", textread.text(above.children[0])) is not None
 
     def receiver(self, pattern: Any) -> bool:
         return textread.text(pattern) in ("self", "cls")
@@ -1413,8 +1631,7 @@ class Python(Code):
     def _statement(self, node: Any) -> None:
         kind = node.type
         if kind in ("module", "block"):
-            for child in textread.kids(node):
-                self.statement(child)
+            self.row(textread.kids(node))
         elif kind == "expression_statement":
             for child in textread.kids(node):
                 self.value(child)
@@ -1423,17 +1640,20 @@ class Python(Code):
         elif kind == "if_statement":
             condition = node.child_by_field_name("condition")
             self.value(condition)
-            self.under(condition, lambda: self.branches([node.child_by_field_name("consequence")]))
+            self.under(self.tested(condition, True), lambda: self.branches([node.child_by_field_name("consequence")]))
+            others = self.tested(condition, False)
             for clause in node.children_by_field_name("alternative"):
                 test = clause.child_by_field_name("condition")
                 self.value(test)
                 body = clause.child_by_field_name("consequence") or clause.child_by_field_name("body")
-                self.under(test, lambda body=body: self.branches([body]))  # type: ignore[misc]
+                self.under(others | self.tested(test, True), lambda body=body: self.branches([body]))
+                others |= self.tested(test, False)
         elif kind == "for_statement":
-            self.scope.weak += 1
-            self.bind(node.child_by_field_name("left"), self.element(self.value(node.child_by_field_name("right"))), self.line(node))
-            self.scope.weak -= 1
+            over, left, links = self.value(node.child_by_field_name("right")), node.child_by_field_name("left"), dict(self.scope.links)
+            self.bind(left, self.element(over), self.line(node))
+            self.looped(left, over)
             self.repeated(node.child_by_field_name("body"))
+            self.scope.links = links
             self.branches([node.child_by_field_name("alternative")])
         elif kind == "while_statement":
             self.value(node.child_by_field_name("condition"))
@@ -1441,7 +1661,7 @@ class Python(Code):
         elif kind == "try_statement":
             for child in textread.kids(node):
                 if child.type == "block":
-                    self.statement(child)
+                    self.perhaps(lambda child=child: self.statement(child))
                 else:
                     self.branches(part for part in textread.kids(child) if part.type == "block")
         elif kind == "with_statement":
@@ -1472,8 +1692,7 @@ class Python(Code):
                 if kind == "exec_statement":
                     self.run(self.line(node), held)
         elif kind == "ERROR":
-            for child in textread.kids(node):
-                self.statement(child)
+            self.row(textread.kids(node))
 
     def decorated(self, node: Any) -> None:
         """A function under a decorator of this file is what the decorator gives back."""
@@ -1509,7 +1728,7 @@ class Python(Code):
         elif inner is not None:
             self.entered(self.value(inner))
 
-    def define(self, node: Any, method: bool = False) -> Function:
+    def define(self, node: Any, method: bool = False, owner: Class | None = None) -> Function:
         parameters = []
         for child in textread.kids(node.child_by_field_name("parameters")) if node.child_by_field_name("parameters") is not None else []:
             if child.type in ("default_parameter", "typed_default_parameter"):
@@ -1517,7 +1736,7 @@ class Python(Code):
             elif child.type not in ("keyword_separator", "positional_separator", "comment"):
                 parameters.append((child, None))
         name = node.child_by_field_name("name")
-        function = Function(node, parameters, node.child_by_field_name("body"), self.scope, node.type == "lambda", method)
+        function = Function(node, parameters, node.child_by_field_name("body"), self.scope, node.type == "lambda", method, owner or self.owner, self.lines, self.first_line)
         self.defined.append(function)
         if name is not None and not method:
             self.scope.put(textread.py_identifier(name), Value(target=function))
@@ -1528,23 +1747,25 @@ class Python(Code):
         made = Class(name)
         self.classes[name] = made
         self.scope.put(name, Value(target=made))
+        self.related(made, textread.kids(node.child_by_field_name("superclasses")) if node.child_by_field_name("superclasses") is not None else [])
         for child in textread.kids(node.child_by_field_name("body")):
             child = child.child_by_field_name("definition") if child.type == "decorated_definition" else child
             if child is not None and child.type == "function_definition":
-                made.methods[textread.py_identifier(child.child_by_field_name("name"))] = self.define(child, method=True)
+                made.methods[textread.py_identifier(child.child_by_field_name("name"))] = self.define(child, method=True, owner=made)
             elif child is not None and child.type == "expression_statement":
                 for part in textread.kids(child):
                     if part.type == "assignment" and (left := part.child_by_field_name("left")) is not None and left.type == "identifier":
                         if part.child_by_field_name("type") is not None:
                             made.fields.append(textread.text(left))
                         if part.child_by_field_name("right") is not None:
-                            self.heap[textread.text(left)] = self.value(part.child_by_field_name("right"))
-        if "__init__" in made.methods:
-            self.call_function(made.methods["__init__"], [], {})
+                            self.set_field(made, textread.text(left), self.value(part.child_by_field_name("right")))
 
     def imported(self, node: Any) -> None:
         module = node.child_by_field_name("module_name")
         head = textread.text(module) + "." if module is not None else ""
+        if self.state.files:
+            for part in [module] if module is not None else node.children_by_field_name("name"):
+                self.module_file(textread.text((part.child_by_field_name("name") or part) if part.type == "aliased_import" else part), self.line(node))
         for child in node.children_by_field_name("name"):
             alias = child.child_by_field_name("alias") if child.type == "aliased_import" else None
             name = textread.text(child.child_by_field_name("name")) if child.type == "aliased_import" else textread.text(child)
@@ -1570,18 +1791,17 @@ class Python(Code):
             held = value.target.values if isinstance(value.target, Items) and len(value.target.values) == len(parts) else [replace(value, name="", target=None)] * len(parts)
             for part, one in zip(parts, held, strict=True):
                 self.bind(part, one, line)
-            self.together(parts)
         elif kind == "attribute":
             base, attribute = pattern.child_by_field_name("object"), pattern.child_by_field_name("attribute")
-            if base is not None and attribute is not None and self.value(base).name == "<self>":
-                key = textread.text(attribute)
-                value = replace(value, origins=tuple(o.at(line) for o in value.origins))
-                self.heap[key] = fv.join((self.heap[key], value)) if key in self.heap and value is not self.heap[key] else value
+            held = self.value(base) if base is not None else NOTHING
+            if attribute is not None and held.name == "<self>":
+                self.set_field(held.target, textread.text(attribute), replace(value, origins=tuple(o.at(line) for o in value.origins)))
             else:
                 self.add(base, value, line, textread.text(attribute) if attribute is not None else "")
         elif kind == "subscript":
             index = pattern.child_by_field_name("subscript")
-            self.add(pattern.child_by_field_name("value"), value, line, textread.py_string(index) or "" if index is not None else "")
+            key = self.value(index) if index is not None else NOTHING
+            self.add(pattern.child_by_field_name("value"), value, line, key.texts[0] if len(key.texts) == 1 and HOLE not in key.texts[0] else "")
         elif kind in ("list_splat_pattern", "list_splat"):
             for part in textread.kids(pattern):
                 self.bind(part, value, line)
@@ -1595,20 +1815,22 @@ class Python(Code):
         if kind == "string":
             text = textread.py_string(node)
             if text is not None:
-                return Value((text[:fv.LENGTH],))
+                return self.spelled(text)
             parts = []
             for child in node.children:
                 if child.type == "string_content":
-                    parts.append(Value((textread.py_string_part(child),)))
+                    parts.append(self.spelled(textread.py_string_part(child)))
                 elif child.type == "interpolation":
                     parts.append(self.value(child.child_by_field_name("expression")))
-            return fv.concat(parts)
+            return self.concat(parts)
         if kind == "concatenated_string":
-            return fv.concat(self.value(child) for child in textread.kids(node))
+            return self.concat(self.value(child) for child in textread.kids(node))
         if kind == "binary_operator":
             return self.binary(node)
         if kind == "boolean_operator":
-            return fv.join((self.value(node.child_by_field_name("left")), self.value(node.child_by_field_name("right"))))
+            left, right = node.child_by_field_name("left"), node.child_by_field_name("right")
+            held, truth = self.value(left), textread.text(node.child_by_field_name("operator")) == "and"
+            return fv.either((held, self.under(self.tested(left, truth), lambda: self.perhaps(lambda: self.value(right)))))
         if kind in ("comparison_operator", "not_operator"):
             for child in textread.kids(node):
                 self.value(child)
@@ -1616,10 +1838,8 @@ class Python(Code):
         if kind == "attribute":
             held = self.value(node.child_by_field_name("object"))
             key = textread.py_identifier(node.child_by_field_name("attribute"))
-            if held.name == "<self>":
-                return self.heap.get(key, NOTHING)
-            if isinstance(held.target, Class) and key in self.heap:  # what an object of a class of this file holds
-                return self.heap[key]
+            if held.name == "<self>" or isinstance(held.target, Class):
+                return self.attribute(held, key, self.line(node))
             return self.member(held, key, self.line(node), attribute=True)
         if kind == "subscript":
             return self.subscript(node)
@@ -1628,7 +1848,7 @@ class Python(Code):
         if kind in ("list", "tuple", "set", "expression_list"):
             values = self.elements(node)
             joined = fv.join(values)
-            return Value(joined.texts, joined.origins, target=Items(values[:200]))
+            return Value(joined.texts, joined.origins, target=Items(values))
         if kind == "dictionary":
             fields, rest = [], []
             for child in textread.kids(node):
@@ -1639,10 +1859,13 @@ class Python(Code):
                 else:
                     rest.append(self.value(child))
             joined = fv.join((*(self.sealed(value) for _, value in fields), *rest))
-            return Value(origins=joined.origins, target=Fields(tuple(fields[:200])))
+            return Value(origins=joined.origins, target=Fields(tuple(fields)))
         if kind == "conditional_expression":
             parts = textread.kids(node)
-            return fv.join((self.value(parts[0]), self.value(parts[-1]))) if len(parts) > 2 else NOTHING
+            if len(parts) < 3:
+                return NOTHING
+            self.value(parts[1])
+            return fv.either((self.under(self.tested(parts[1], True), lambda: self.value(parts[0])), self.under(self.tested(parts[1], False), lambda: self.value(parts[2]))))
         if kind == "lambda":
             return Value(target=self.define(node))
         if kind in ("list_comprehension", "generator_expression", "set_comprehension", "dictionary_comprehension"):
@@ -1657,12 +1880,13 @@ class Python(Code):
         if kind == "augmented_assignment":
             left, value = node.child_by_field_name("left"), self.value(node.child_by_field_name("right"))
             before = self.value(left)
-            self.bind(left, longer(before, value) if isinstance(before.target, Items) or isinstance(value.target, Items) else fv.concat((before, value)) if before.texts or value.texts
+            self.bind(left, longer(before, value) if isinstance(before.target, Items) or isinstance(value.target, Items) else self.concat((before, value)) if before.texts or value.texts
                       else fv.join((replace(before, target=None), replace(value, target=None))), self.line(node))
             return value
         if kind == "named_expression":
             value = self.value(node.child_by_field_name("value"))
             self.bind(node.child_by_field_name("name"), value, self.line(node))
+            self.derived(node.child_by_field_name("name"), node.child_by_field_name("value"))
             return value
         if kind == "pair":
             return fv.join(self.value(child) for child in textread.kids(node))
@@ -1687,10 +1911,14 @@ class Python(Code):
             if operator == "/" and (held.texts or held.name == "<path>"):
                 held = self.path_join((held, other))
             elif operator == "+" and not isinstance(held.target, Items):
-                held = fv.concat((held, other)) if held.texts or other.texts else Value(origins=fv.join((held, other)).origins)
+                held = self.concat((held, other)) if held.texts or other.texts else Value(origins=fv.join((held, other)).origins)
             elif operator == "+":
                 held = longer(held, other)
             elif operator == "%" and held.texts:
+                if re.search(r"%\(\w+\)", held.texts[0]):  # `"%(NAME)s" % mapping`
+                    form = Value(tuple(re.sub(r"%\((\w+)\)[-#0-9.]*[sdrxif]", r"{\1}", text) for text in held.texts), held.origins)
+                    held = self.filled_in(form, [], {"**": other}, self.line(part))
+                    continue
                 values = list(other.target.values) if isinstance(other.target, Items) else [other]
                 order = iter(values)
 
@@ -1709,7 +1937,7 @@ class Python(Code):
         if index is None or index.type == "slice":
             return replace(held, texts=(), name="", target=None)
         key = self.value(index)
-        if held.name in _ENVIRONMENTS and not (len(key.texts) == 1 and HOLE not in key.texts[0]):
+        if (held.name in _ENVIRONMENTS or key.of(*_NARROWS)) and not (len(key.texts) == 1 and HOLE not in key.texts[0]):
             return self.key_value(held, key, self.line(node))
         return self.member(held, key.texts[0] if len(key.texts) == 1 and HOLE not in key.texts[0] else _part_named(key), self.line(node))
 
@@ -1726,16 +1954,23 @@ class Python(Code):
                         made.append(self.value(node.child_by_field_name("body")))
                     joined = fv.join(made)
                     return Value(joined.texts, joined.origins, target=Items(tuple(made)))
-            tests = []
-            for child in textread.kids(node):
+            entries = False
+            for child in clauses:
                 if child.type == "for_in_clause":
-                    self.bind(child.child_by_field_name("left"), self.element(self.value(child.child_by_field_name("right"))), self.line(child))
-                elif child.type == "if_clause":
-                    tests.append(child)
-            for test in tests:
-                for name, value in self.narrowed(test).items():
-                    self.scope.values[name] = value
-            got = self.value(node.child_by_field_name("body"))
+                    left, over = child.child_by_field_name("left"), self.value(child.child_by_field_name("right"))
+                    self.bind(left, self.element(over), self.line(child))
+                    self.looped(left, over)
+                    entries = bool(self.scope.links)
+                else:
+                    for part in textread.kids(child):
+                        self.value(part)
+                    self.narrow(self.tested(child, True))
+            body = node.child_by_field_name("body")
+            got = self.value(body)
+            if entries and node.type != "dictionary_comprehension" and self.entry(body):
+                return Value(got.texts, got.origins, "<entries>")
+            if node.type == "dictionary_comprehension" and any(o.kind in _NARROWS for o in got.origins):
+                return self.parsed(Value(got.texts, got.origins))
             return Value(got.texts, got.origins, "<list>" if node.type == "list_comprehension" else "")
         finally:
             self.scope = held
@@ -1749,7 +1984,7 @@ class Python(Code):
             receiver, method = self.value(base), textread.py_identifier(function.child_by_field_name("attribute"))
             name = _named(f"{receiver.name}.{method}") if receiver.name and receiver.name not in _MARKS else ""
             held = Value(name=name)
-            if receiver.name == "<self>" and (stored := self.heap.get(method)) is not None:
+            if (receiver.name == "<self>" or isinstance(receiver.target, Class)) and (stored := self.field(receiver.target if isinstance(receiver.target, Class) else None, method)) is not None:
                 held = stored
         else:
             held = self.value(function)
@@ -1765,11 +2000,16 @@ class Python(Code):
                 named[key] = self.value(child.child_by_field_name("value"))
                 keywords[key] = child.child_by_field_name("value")
             elif child.type == "dictionary_splat":
-                named["**"] = fv.join((named.get("**", NOTHING), *(self.value(part) for part in textread.kids(child))))
+                inner = fv.join(self.value(part) for part in textread.kids(child))
+                if isinstance(inner.target, Fields) and all(name for name, _ in inner.target.values):
+                    named.update(inner.target.values)
+                else:
+                    named["**"] = fv.join((named.get("**", NOTHING), inner))
             elif child.type == "list_splat":
                 inner = fv.join(self.value(part) for part in textread.kids(child))
-                args += inner.target.values if isinstance(inner.target, Items) else [inner]
-                nodes.append(child)
+                spread = list(inner.target.values) if isinstance(inner.target, Items) else [inner]
+                args += spread
+                nodes += [child] * len(spread)
             elif child.type != "comment":
                 args.append(self.value(child))
                 nodes.append(child)
@@ -1801,8 +2041,7 @@ class JavaScript(Code):
             for child in children:  # a function is known in its whole block
                 if child.type in ("function_declaration", "generator_function_declaration"):
                     self.define(child)
-            for child in children:
-                self.statement(child)
+            self.row(children)
         elif kind in ("expression_statement", "throw_statement"):
             for child in textread.kids(node):
                 self.value(child)
@@ -1819,24 +2058,26 @@ class JavaScript(Code):
         elif kind in ("class_declaration", "class", "abstract_class_declaration"):
             self.define_class(node)
         elif kind == "if_statement":
+            others: frozenset[str] = frozenset()
             while node is not None and node.type == "if_statement":  # `else if` nests to the right
                 condition = node.child_by_field_name("condition")
                 self.value(condition)
-                self.under(condition, lambda node=node: self.branches([node.child_by_field_name("consequence")]))  # type: ignore[misc]
+                self.under(others | self.tested(condition, True), lambda node=node: self.branches([node.child_by_field_name("consequence")]))
+                others |= self.tested(condition, False)
                 other = node.child_by_field_name("alternative")
                 node = (textread.kids(other) or [None])[0] if other is not None else None
             if node is not None:
-                self.branches([node])
+                self.under(others, lambda: self.branches([node]))
         elif kind == "for_in_statement":
             held = self.value(node.child_by_field_name("right"))
             operator = node.child_by_field_name("operator")
             if operator is not None and textread.text(operator) == "in":
-                held = replace(held.graded(fv.KEYS), name="")
-            left = node.child_by_field_name("left")
-            self.scope.weak += 1
+                held = replace(held.graded(fv.KEYS), name="<entries>")
+            left, links = node.child_by_field_name("left"), dict(self.scope.links)
             self.bind(left, self.element(held), self.line(node))
-            self.scope.weak -= 1
+            self.looped(left, held)
             self.repeated(node.child_by_field_name("body"))
+            self.scope.links = links
         elif kind in ("for_statement", "while_statement", "do_statement"):
             self.statement(node.child_by_field_name("initializer"))
             condition = node.child_by_field_name("condition")
@@ -1844,7 +2085,7 @@ class JavaScript(Code):
                 self.value(condition)
             self.repeated(node.child_by_field_name("body"))
         elif kind == "try_statement":
-            self.statement(node.child_by_field_name("body"))
+            self.perhaps(lambda: self.statement(node.child_by_field_name("body")))
             for clause in ("handler", "finalizer"):
                 part = node.child_by_field_name(clause)
                 if part is not None:
@@ -1856,7 +2097,9 @@ class JavaScript(Code):
             for clause in clauses:
                 at = clause.type == "switch_case"
                 parts = textread.kids(clause)
-                self.under(subject if at else None, lambda parts=parts[at:]: self.branches(parts), *parts[:1])
+                entry = self.entry(subject) if at and parts and self.state.tracked else ""
+                chosen = self.scope.group(entry) if entry and (texts := self.constant(parts[0])) and fv.chooses(texts, True) else ()
+                self.under(chosen, lambda parts=parts[at:]: self.branches(parts))
         elif kind == "return_statement":
             found = [self.value(child) for child in textread.kids(node)]
             if self.returned:
@@ -1867,7 +2110,7 @@ class JavaScript(Code):
         elif kind not in ("comment", "empty_statement", "interface_declaration", "type_alias_declaration", "break_statement", "continue_statement"):
             self.value(node)
 
-    def define(self, node: Any, method: bool = False) -> Function:
+    def define(self, node: Any, method: bool = False, owner: Class | None = None) -> Function:
         parameters = []
         listed = node.child_by_field_name("parameters")
         single = node.child_by_field_name("parameter")
@@ -1879,7 +2122,7 @@ class JavaScript(Code):
             elif child.type != "comment":
                 parameters.append((child, None))
         body = node.child_by_field_name("body")
-        function = Function(node, [pair for pair in parameters if pair[0] is not None], body, self.scope, body is not None and body.type != "statement_block", method)
+        function = Function(node, [pair for pair in parameters if pair[0] is not None], body, self.scope, body is not None and body.type != "statement_block", method, owner or self.owner, self.lines, self.first_line)
         self.defined.append(function)
         name = node.child_by_field_name("name")
         if name is not None and not method:
@@ -1895,15 +2138,20 @@ class JavaScript(Code):
         self.classes[made.name] = made
         if name is not None:
             self.scope.put(made.name, Value(target=made))
+        heritage = next((child for child in node.children if child.type == "class_heritage"), None)
+        if heritage is not None:
+            self.related(made, [part for part in textread.descendants(heritage, limit=30) if part.type == "identifier"][:1])
         body = node.child_by_field_name("body")
         for child in textread.kids(body) if body is not None else []:
             key = child.child_by_field_name("name") or child.child_by_field_name("property")
             if child.type == "method_definition" and key is not None:
-                made.methods[textread.text(key)] = self.define(child, method=True)
+                made.methods[textread.text(key)] = self.define(child, method=True, owner=made)
             elif child.type in ("field_definition", "public_field_definition") and key is not None and child.child_by_field_name("value") is not None:
-                self.heap[textread.text(key)] = self.value(child.child_by_field_name("value"))
-        if "constructor" in made.methods:
-            self.call_function(made.methods["constructor"], [], {})
+                before, self.owner = self.owner, made  # `send = () => fetch(URL, {body: this.data})`
+                try:
+                    self.set_field(made, textread.text(key), self.value(child.child_by_field_name("value")))
+                finally:
+                    self.owner = before
         return Value(target=made)
 
     def module(self, node: Any) -> str:
@@ -1945,25 +2193,23 @@ class JavaScript(Code):
             held = value.target.values if isinstance(value.target, Items) else ()
             for index, part in enumerate(parts):
                 self.bind(part, held[index] if index < len(held) else replace(value, name="", target=None), line)
-            self.together(parts)
         elif kind == "assignment_pattern":
-            self.bind(pattern.child_by_field_name("left"), fv.join((value, self.value(pattern.child_by_field_name("right")))), line)
+            self.bind(pattern.child_by_field_name("left"), fv.either((value, self.value(pattern.child_by_field_name("right")))), line)
         elif kind == "rest_pattern":
             for part in textread.kids(pattern):
                 self.bind(part, value, line)
         elif kind == "member_expression":
             base, prop = pattern.child_by_field_name("object"), pattern.child_by_field_name("property")
-            if base is not None and base.type == "this" and prop is not None:
-                key = textread.text(prop)
-                value = replace(value, origins=tuple(o.at(line) for o in value.origins))
-                self.heap[key] = fv.join((self.heap[key], value)) if key in self.heap else value
+            if base is not None and prop is not None and (held := self.value(base)).name == "<self>":
+                self.set_field(held.target, textread.text(prop), replace(value, origins=tuple(o.at(line) for o in value.origins)))
             elif base is not None and textread.text(pattern) not in ("module.exports",):
                 self.add(base, value, line, textread.text(prop) if prop is not None else "")
                 if isinstance(value.target, Function) and prop is not None and textread.text(prop) in ("onmessage", "onload", "onreadystatechange"):
                     self.callbacks([value], self.answer(NOTHING, line))
         elif kind == "subscript_expression":
             index = pattern.child_by_field_name("index")
-            self.add(pattern.child_by_field_name("object"), value, line, textread.js_string(index) or "" if index is not None else "")
+            key = self.value(index) if index is not None else NOTHING
+            self.add(pattern.child_by_field_name("object"), value, line, key.texts[0] if len(key.texts) == 1 and HOLE not in key.texts[0] else "")
 
     # --- expressions -----------------------------------------------------------------------------------------------------
 
@@ -1972,33 +2218,36 @@ class JavaScript(Code):
         if kind in ("identifier", "shorthand_property_identifier"):
             return self.named(textread.js_identifier(node))
         if kind == "this":
-            return Value(name="<self>")
+            return Value(name="<self>", target=self.owner)
+        if kind == "super":
+            return Value(name="<super>", target=self.owner)
         if kind == "string":
-            return Value(((textread.js_string(node) or "")[:fv.LENGTH],))
+            return self.spelled(textread.js_string(node) or "")
         if kind == "template_string":
             parts = []
             for child in node.children:
                 if child.type in ("string_fragment", "escape_sequence"):
-                    parts.append(Value((textread.js_unescape(textread.text(child)),)))
+                    parts.append(self.spelled(textread.js_unescape(textread.text(child))))
                 elif child.type == "template_substitution":
                     parts.append(fv.join(self.value(part) for part in textread.kids(child)))
-            return fv.concat(parts)
+            return self.concat(parts)
         if kind == "binary_expression":
             return self.binary(node)
         if kind == "ternary_expression":
-            return fv.join((self.value(node.child_by_field_name("consequence")), self.value(node.child_by_field_name("alternative"))))
+            condition = node.child_by_field_name("condition")
+            self.value(condition)
+            return fv.either((self.under(self.tested(condition, True), lambda: self.value(node.child_by_field_name("consequence"))),
+                              self.under(self.tested(condition, False), lambda: self.value(node.child_by_field_name("alternative")))))
         if kind == "member_expression":
             held = self.value(node.child_by_field_name("object"))
             key = textread.js_identifier(node.child_by_field_name("property"))
-            if held.name == "<self>":
-                return self.heap.get(key, NOTHING)
-            if isinstance(held.target, Class) and key in self.heap:  # what an object of a class of this file holds
-                return self.heap[key]
+            if held.name == "<self>" or isinstance(held.target, Class):
+                return self.attribute(held, key, self.line(node))
             return self.member(held, key, self.line(node), attribute=True)
         if kind == "subscript_expression":
             held, key = self.value(node.child_by_field_name("object")), self.value(node.child_by_field_name("index"))
             constant = key.texts[0] if len(key.texts) == 1 and HOLE not in key.texts[0] else None
-            if held.name in _ENVIRONMENTS and constant is None:
+            if constant is None and (held.name in _ENVIRONMENTS or key.of(*_NARROWS)):
                 return self.key_value(held, key, self.line(node))
             return self.member(held, constant or _part_named(key), self.line(node))
         if kind == "call_expression":
@@ -2012,7 +2261,7 @@ class JavaScript(Code):
         if kind == "array":
             values = self.elements(node)
             joined = fv.join(values)
-            return Value(joined.texts, joined.origins, target=Items(values[:200]))
+            return Value(joined.texts, joined.origins, target=Items(values))
         if kind == "object":
             return self.object(node)
         if kind == "assignment_expression":
@@ -2022,7 +2271,11 @@ class JavaScript(Code):
         if kind == "augmented_assignment_expression":
             left, value = node.child_by_field_name("left"), self.value(node.child_by_field_name("right"))
             before = self.value(left)
-            self.assign(left, fv.concat((before, value)) if (before.texts or value.texts) and not isinstance(before.target, Items) else fv.join((before, value)), self.line(node))
+            operator = next((textread.text(child) for child in node.children if child.type.endswith("=")), "+=")
+            if operator in ("||=", "&&=", "??="):
+                self.assign(left, fv.either((before, value)), self.line(node))
+                return value
+            self.assign(left, self.concat((before, value)) if (before.texts or value.texts) and not isinstance(before.target, Items) else fv.join((before, value)), self.line(node))
             return value
         if kind in ("unary_expression", "update_expression"):
             for child in textread.kids(node):
@@ -2038,7 +2291,7 @@ class JavaScript(Code):
                 self.returned[-1] += found
             return NOTHING
         if kind in ("comment", "regex", "true", "false", "null", "undefined", "type_annotation", "predefined_type", "type_identifier", "type_arguments"):
-            return Value((textread.text(node).strip("/"),)) if kind == "regex" else NOTHING
+            return Value((re.sub(r"/[a-z]*$", "", textread.text(node)).removeprefix("/"),), name="<pattern>") if kind == "regex" else NOTHING
         return fv.join([self.value(child) for child in textread.kids(node) if child.type not in ("type_identifier", "predefined_type", "type_arguments", "generic_type")])
 
     def assign(self, pattern: Any, value: Value, line: int) -> None:
@@ -2054,13 +2307,18 @@ class JavaScript(Code):
             parts.append(node.child_by_field_name("right"))
             operators.append(textread.text(node.child_by_field_name("operator")))
             node = node.child_by_field_name("left")
-        held = self.value(node)
+        held, before = self.value(node), node
         for part, operator in zip(reversed(parts), reversed(operators), strict=True):
+            if operator in ("||", "&&", "??"):
+                chosen = self.tested(before, operator == "&&") if operator != "??" and before is node else frozenset()
+                other = self.under(chosen, lambda part=part: self.perhaps(lambda: self.value(part)))
+                held = fv.either((held, other)) if operator != "&&" else other
+                continue
             other = self.value(part)
             if operator == "+":
-                held = fv.concat((held, other)) if held.texts or other.texts else Value(origins=fv.join((held, other)).origins)
-            elif operator in ("||", "&&", "??"):
-                held = fv.join((held, other)) if operator != "&&" else other
+                held = self.concat((held, other)) if held.texts or other.texts else Value(origins=fv.join((held, other)).origins)
+            elif operator in ("^", "|", "&", "<<", ">>", ">>>", "-", "*", "/", "%"):
+                held = Value(origins=fv.join((held, other)).origins)
             else:
                 held = NOTHING
         return held
@@ -2082,7 +2340,7 @@ class JavaScript(Code):
                     fields += inner.target.values
                 rest.append(inner)
         joined = fv.join((*(self.sealed(value) for _, value in fields), *rest))
-        return Value(origins=joined.origins, target=Fields(tuple(fields[:200])))
+        return Value(origins=joined.origins, target=Fields(tuple(fields)))
 
     def arguments(self, node: Any) -> tuple[list[Value], list[Any]]:
         args: list[Value] = []
@@ -2092,8 +2350,9 @@ class JavaScript(Code):
         for child in textread.kids(node) if node is not None else []:
             if child.type == "spread_element":
                 inner = fv.join(self.value(part) for part in textread.kids(child))
-                args += inner.target.values if isinstance(inner.target, Items) else [inner]
-                nodes.append(child)
+                spread = list(inner.target.values) if isinstance(inner.target, Items) else [inner]
+                args += spread
+                nodes += [child] * len(spread)
             elif child.type != "comment":
                 args.append(self.value(child))
                 nodes.append(child)
@@ -2111,7 +2370,7 @@ class JavaScript(Code):
             if receiver.name == "" and base.type == "identifier" and self.scope.get(textread.text(base)) is None:
                 name = _named(f"{textread.text(base)}.{method}")
             held = Value(name=name)
-            if receiver.name == "<self>" and (stored := self.heap.get(method)) is not None:
+            if (receiver.name == "<self>" or isinstance(receiver.target, Class)) and (stored := self.field(receiver.target if isinstance(receiver.target, Class) else None, method)) is not None:
                 held = stored
             elif isinstance(receiver.target, Fields) and (stored := receiver.target.get(method)) is not None and isinstance(stored.target, Function):
                 held = stored

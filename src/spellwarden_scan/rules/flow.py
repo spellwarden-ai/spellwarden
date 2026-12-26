@@ -1065,7 +1065,7 @@ class Shell(Reading):
         if name in ("aws", "gsutil", "gcloud", "rclone", "s3cmd", "az", "git"):
             return self._uploaded(name, args, words, plain, given, line)
         if name in ("http", "https", "xh", "xhs") and plain:
-            return self._httpie(plain, words, given, line)
+            return self._httpie(plain, given, line)
         if name in ("nc", "ncat", "netcat", "socat", "telnet", "ssh", "openssl", "mail", "mailx", "sendmail", "mutt", "msmtp"):
             return self._pipe_out(name, args, words, plain, given, line)
         if name in ("scp", "rsync", "sftp"):
@@ -1219,7 +1219,7 @@ class Shell(Reading):
             self.send(line, Value(tuple(f"https://{host}" for host in hosts)), self.staged, copied=True)
         return NOTHING
 
-    def _httpie(self, plain: list[Value], words: list[str], given: Value, line: int) -> Value:
+    def _httpie(self, plain: list[Value], given: Value, line: int) -> Value:
         """`http POST URL name=value name@file Header:value`."""
         rest = plain[1:] if re.fullmatch(r"[A-Z]+", _words(plain[0])) else plain
         body, header = [given], []
