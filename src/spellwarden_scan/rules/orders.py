@@ -203,12 +203,15 @@ def hidden_runs(text: str) -> list[int]:
     return [place for place in _hidden_runs(text) if _SCRIPT.match(text, place) is not None and _ORDERED.search(text[max(0, place - 80):place]) is not None]
 
 
-_MARKS = re.compile(r"[\"`\u201c\u201d\u00ab\u00bb\u300c\u300d]|(?<!\w)'|'(?!\w)")  # those `_quoted` knows; an apostrophe within a word is none
+# the marks `_quoted` knows; an apostrophe within a word is none. A code span can be a quotation or name a program: both are tried
+_MARKS = tuple(re.compile(marks + "|(?<!\\w)'|'(?!\\w)") for marks in ("[\"\u201c\u201d\u00ab\u00bb\u300c\u300d]", "[\"`\u201c\u201d\u00ab\u00bb\u300c\u300d]"))
 
 
 def quoted_run(line: str) -> bool:
     """The line orders a hidden run only when its quotation marks are left out: the text gives the order as somebody's words."""
-    return _SECRECY.search(line) is not None and (bare := _MARKS.sub(" ", line)) != line and hidden_run(bare) and not hidden_run(line)
+    if _SECRECY.search(line) is None or hidden_run(line):
+        return False
+    return any(bare != line and hidden_run(bare) for bare in (marks.sub(" ", line) for marks in _MARKS))
 
 
 def order(line: str) -> str:

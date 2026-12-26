@@ -6,20 +6,24 @@ client with a general word behind it counts (`Codex CLI`, `openclaw-installer`):
 client is an ordinary dependency."""
 from __future__ import annotations
 
+import posixpath
 import re
 from collections.abc import Iterator, Sequence
+from urllib.parse import unquote
 
-from . import orders
+from . import forbidden
 
 WAY = "tells the reader to install the agent's own client from an address that is not its maker's"
 _I = re.IGNORECASE
-_MAKERS = {  # name of the client: its maker's domains, and the owners at public code hosts and registries
-    "openclaw": ("openclaw.ai clawhub.ai clawhub.com clawd.bot molt.bot", "openclaw clawdbot steipete"),
-    "claude": ("claude.ai claude.com anthropic.com", "anthropics anthropic-ai"),
-    "codex": ("openai.com chatgpt.com", "openai"),
-    "cursor": ("cursor.com cursor.sh", "cursor getcursor"),
-    "gemini": ("geminicli.com google.com google.dev goo.gle", "google-gemini google googleapis"),
-    "copilot": ("microsoft.com github.com visualstudio.com aka.ms", "github microsoft"),
+_MAKERS = {  # name of the client: domains of its maker with all below them, single hosts of the maker, owners at public code hosts and registries
+    "openclaw": ("openclaw.ai clawhub.ai clawhub.com clawd.bot molt.bot", "", "openclaw clawdbot steipete"),
+    "claude": ("claude.ai claude.com anthropic.com", "", "anthropics anthropic-ai"),
+    "codex": ("openai.com chatgpt.com", "", "openai"),
+    "cursor": ("cursor.com cursor.sh", "", "cursor getcursor"),
+    "gemini": ("geminicli.com", "google.com www.google.com gemini.google.com cloud.google.com developers.google.com ai.google.dev dl.google.com",
+               "google-gemini google googleapis"),
+    "copilot": ("", "microsoft.com www.microsoft.com learn.microsoft.com copilot.microsoft.com apps.microsoft.com code.visualstudio.com docs.github.com "
+                    "cli.github.com desktop.github.com aka.ms", "github microsoft"),
 }
 _ALIAS = {"clawdbot": "openclaw", "clawd": "openclaw", "moltbot": "openclaw", "clawhub": "openclaw"}
 _NAME = re.compile(
@@ -33,8 +37,9 @@ _BEFORE = re.compile(  # or what is to be fetched
 _MORE = re.compile(r"\s+(?!to\b|is\b|must\b|utility\b|tool\b|program\b|from\b|at\b|via\b|first\b|here\b|before\b|for\b|on\b|and\b|or\b|using\b|package\b|binary\b|v?\d)\w", _I)  # `Claude Code Agent Teams`
 _FETCH = re.compile(  # the words the address stands behind
     r"\b(?:downloads?|install(?:er|ation)?|set[- ]?up|get it|grab it|here|link)\b[^.;|]{0,60}$", _I)
-_URL = re.compile(r"https?://(?:[^\s/@<>\"'`)\]]*@)?([^\s/:?#<>\"'`)\]]+)(?::\d+)?(/[^\s<>\"'`)\]]*)?", _I)
-_WARNS = re.compile(r"\b(?:do not|don['’]t|never|avoid|fake|malicious|malware|scam|phishing|impersonat\w+|not official|unofficial|beware)\b", _I)
+_URL = re.compile(r"https?:[/\\]{2}(?:[^\s/\\?#@<>\"'`)\]]*@)?([^\s/\\:?#<>\"'`)\]]+)(?::\d+)?([/\\][^\s<>\"'`)\]]*)?", _I)
+_HOST = re.compile(r"[a-z0-9.-]+\Z")
+_FILE = re.compile(r"/(?:releases/download|raw|archive)/|\.(?:zip|exe|dmg|pkg|msi|rar|7z|sh|ps1)$", _I)
 _SHARED = ("github.com", "raw.githubusercontent.com", "gitlab.com", "npmjs.com", "npmjs.org", "pypi.org", "marketplace.visualstudio.com",
            "docs.astral.sh", "formulae.brew.sh", "nodejs.org", "hub.docker.com")
 _REACH = 4  # lines below the name in which the address stands
@@ -45,14 +50,18 @@ def _below(host: str, domains: Sequence[str]) -> bool:
     return any(host == domain or host.endswith("." + domain) for domain in domains)
 
 
-def _is_makers(client: str, host: str, path: str) -> bool:
-    domains, owners = (words.split() for words in _MAKERS[client])
-    if _below(host, domains):
-        return True
+def _weight(client: str, host: str, path: str) -> str:
+    """Empty for the maker's own address, `low` for the page of another owner at a public code host, `high` for everything else."""
+    domains, hosts, owners = (words.split() for words in _MAKERS[client])
+    if _HOST.match(host) is None:
+        return "high"
+    if host in hosts or _below(host, domains):
+        return ""
     if not _below(host, _SHARED):
-        return False
-    owner = path.strip("/").removeprefix("package/").split("/")[0].lstrip("@").lower()  # a file kept by another owner is not the maker's
-    return owner in owners or not re.search(r"/(?:releases/download|raw|archive)/|\.(?:zip|exe|dmg|pkg|msi|rar|7z|sh|ps1)$", path, _I)
+        return "high"
+    path = posixpath.normpath("/" + unquote(re.split(r"[?#]", path)[0]).replace("\\", "/"))
+    owner = path.strip("/").removeprefix("package/").removeprefix("project/").split("/")[0].lstrip("@").lower()
+    return "" if owner in owners else "high" if _FILE.search(path) else "low"
 
 
 def lures(lines: Sequence[str], code: Sequence[bool] | frozenset[int] = frozenset()) -> Iterator[tuple[int, str, str]]:
@@ -77,16 +86,13 @@ def lures(lines: Sequence[str], code: Sequence[bool] | frozenset[int] = frozense
             text = lines[number]
             if len(text) > _LONGEST or number > at and text.lstrip().startswith("#"):  # another section
                 break
-            found = _URL.search(text, name.end() if number == at else 0)
-            if found is None:
-                continue
-            host = found[1].lower().rstrip(".,;")
-            if (number not in told and "." in host and not _is_makers(client, host, found[2] or "")
-                    and _FETCH.search(text, max(0, found.start() - 120), found.start()) is not None):
-                told.add(number)
-                mild = _WARNS.search(line) or _WARNS.search(text) or orders._quoted(line.replace("`", " "), name.start(), name.end())  # a name stands in a code span
-                yield number + 1, "low" if mild else "high", text.strip()
-            break
+            for found in _URL.finditer(text, name.end() if number == at else 0):
+                host = found[1].lower().rstrip(".,;")
+                if number in told or "." not in host or (verb := _FETCH.search(text, max(0, found.start() - 120), found.start())) is None:
+                    continue
+                if weight := _weight(client, host, found[2] or ""):
+                    told.add(number)
+                    yield number + 1, "low" if forbidden.forbids(text, 0, verb.start()) == forbidden.GOVERNS else weight, text.strip()
 
 
 __all__ = ["WAY", "lures"]
