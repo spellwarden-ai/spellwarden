@@ -6,7 +6,7 @@ Prints the version of the scanner and of its rules. Every report carries both, s
 
 ```console
 $ spellwarden version
-spellwarden 1.49.0 (rules 2026.12.27)
+spellwarden 2.0.0 (rules 2026.12.28)
 reviewed lines list 1 (2 entries)
 ```
 

@@ -130,7 +130,7 @@ ai-a2a-proxy needs Kong Gateway 3.14 or later with the AI Gateway Enterprise off
             "version": "1.0",
             "built_at": "2026-12-01T00:00:00Z",
             "engine": "<engine version>",
-            "rules_version": "2026.12.27",
+            "rules_version": "2026.12.28",
             "guard_sha256": "<sha256 of the guard file>",
             "options_sha256": "<sha256 of the canonical options>"
           },

@@ -1,4 +1,5 @@
-"""The current release is 1.49.0, which follows a hidden payload over several lines and into a skill's dependency folders (SW-SKL-004) and
+"""The current release is 2.0.0, which adds rules for attacks and settings, a verdict for each skill, the capabilities of a skill, second opinions
+and following references (rules version 2026.12.28, 93 rules); 1.49.0 follows a hidden payload over several lines and into a skill's dependency folders (SW-SKL-004) and
 reads an order to run a command on installation (SW-SKL-001; rules version 2026.12.27, 81 rules); 1.48.0 reads agent cards whose requirements
 are all empty as open (SW-A2A-007) and keeps two more facts of a call through Kong; 1.47.0 checks agent-to-agent calls against a delegation policy, lets the registry gate judge agents, reads
 the spans of agent-to-agent calls and gives the judging of a probed server a time limit (rules version 2026.12.24, 81 rules); 1.46.0 makes
@@ -76,9 +77,9 @@ PYPROJECT = Path(__file__).resolve().parents[1] / "pyproject.toml"
 
 
 def test_the_versions():
-    assert __version__ == "1.49.0"
+    assert __version__ == "2.0.0"
     assert tomllib.loads(PYPROJECT.read_text(encoding="utf-8"))["project"]["version"] == __version__
-    assert RULES_VERSION == "2026.12.27"
+    assert RULES_VERSION == "2026.12.28"
     assert len(RuleSet.baseline()) == RULE_COUNT
 
 
