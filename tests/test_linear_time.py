@@ -577,3 +577,10 @@ def test_2_0_0_a_file_of_blank_lines_is_read_in_linear_time():
     assert skill._pushed_down([*["a", ""] * 200_000]) is None
     assert skill._pushed_down(["a", *[""] * 400_000, "b"]) == (400_002, 400_000)
     assert time.perf_counter() - started < BUDGET_SECONDS
+
+
+@pytest.mark.parametrize("unit", ["curl -d ", "cat ~/.aws/", "curl $(cat ", "nc < ", "a=~/.ssh/ curl ", 'open("~/.ssh', "curl $(cat ~/.aws/", "/etc/passwd ", "credentials "])
+def test_2_0_0_what_hands_a_secret_to_a_send_is_looked_for_near_it_alone(unit):
+    started = time.perf_counter()
+    skill._hands_over("a.md", _line(unit))
+    assert time.perf_counter() - started < BUDGET_SECONDS

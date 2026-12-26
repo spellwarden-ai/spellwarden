@@ -205,6 +205,7 @@ def _named(name: str) -> str:
     return name
 
 
+_FLAGS = re.compile(r"(?:flags\s*=\s*)?(?:(?:re\.)?(?:I|IGNORECASE|M|MULTILINE|A|ASCII|U|UNICODE)|\s*\|\s*)+|0|[\"'`][dgimuy]*[\"'`]")
 _LINE_END = re.compile(r"(?:(?:\\r|\r)(?:\\n|\n)\|)?(?:(?:\\r|\r)\?)?(?:\\n|\n)\+?(?:\|(?:\\r|\r))?|\[(?:\\r|\r)?(?:\\n|\n)(?:\\r|\r)?\]\+?")  # what every file of lines is parted by, as a pattern; as a text it is the character alone
 _BLOCKS = frozenset({"statement_block", "labeled_statement", "ERROR"})  # as one statement of others
 _ENDS = frozenset({"expression_statement", "lexical_declaration", "variable_declaration", "return_statement", "assignment"})
@@ -1103,7 +1104,8 @@ class Code(Reading):
         if name in ("dotenv.dotenv_values", "dotenv_values"):
             return self.read(first if first.texts else Value((".env",)), line).graded(fv.PARSED)
         if name == "re.compile" or name == "RegExp":
-            return Value(first.texts, name="<pattern>")
+            flags = [node for node in (*nodes[1:], *self.keywords.values()) if node is not None]
+            return Value(first.texts if self.keeps_lines(flags) else tuple("(?s)" + text for text in first.texts), name="<pattern>")
         if name == "csv.writer" or name == "csv.DictWriter":
             buffer = nodes[0] if nodes and nodes[0].type == "identifier" else None
             return Value(first.texts, (), "<file>", Alias(self.identifier(buffer)) if buffer is not None else None)
@@ -1116,7 +1118,9 @@ class Code(Reading):
         if name in _PARSES:
             return replace(self.parsed(fv.join((everything, self.read(first, line) if name == "xml.etree.ElementTree.parse" else NOTHING))), name="<words>" if name == "shlex.split" else "")
         if name in ("re.search", "re.match", "re.findall", "re.finditer", "re.split", "re.fullmatch"):
-            return self.picked(fv.join(args[1:2]), first, name.rpartition(".")[2], [*args[2:], *named.values()])
+            flags = [node for node in (*nodes[2:], *self.keywords.values()) if node is not None]
+            pattern = first if self.keeps_lines(flags) or name == "re.split" else replace(first, texts=tuple("(?s)" + text for text in first.texts))
+            return self.picked(fv.join(args[1:2]), pattern, name.rpartition(".")[2], [*args[2:], *named.values()])
         if name in ("re.sub", "re.subn"):
             return replace(fv.join(args[1:3]), texts=(), name="", target=None)
         if name in _SILENT or _HASHES.match(name):
@@ -1219,12 +1223,17 @@ class Code(Reading):
         """The fields of a file that has fields; a key or a transcript stays whole."""
         return replace(value, texts=(), origins=tuple(replace(o, grade=fv.PARSED) if o.grade == fv.WHOLE and o.kind in (*_NARROWS, "network") else o for o in value.origins))
 
+    @staticmethod
+    def keeps_lines(flags: Sequence[Any]) -> bool:
+        """Whether the flags of a search are among those that let `.` stop at the end of a line: anything the text does not spell is not."""
+        return all(_FLAGS.fullmatch(textread.text(node)) for node in flags)
+
     def picked(self, value: Value, pattern: Value = NOTHING, method: str = "", flags: Sequence[Value] = ()) -> Value:
         """What a pattern finds in a value: one field when the pattern spells its name; the same parsed into entries, or all of it, when not."""
         found = replace(value, texts=(), name="", target=None)
         if not value.origins:
             return found
-        if pattern.texts and method != "split" and all(map(fv.chooses_by, pattern.texts)):
+        if pattern.texts and method != "split" and all(fv.chooses_by(text) and fv.of_one_line(text) for text in pattern.texts):
             kept = found.only("condition", fv.names_by(pattern.texts))
             return kept.field() if all(map(fv.one_name, pattern.texts)) else kept
         if not pattern.texts:
@@ -2400,7 +2409,10 @@ class JavaScript(Code):
                 self.returned[-1] += found
             return NOTHING
         if kind in ("comment", "regex", "true", "false", "null", "undefined", "type_annotation", "predefined_type", "type_identifier", "type_arguments"):
-            return Value((re.sub(r"/[a-z]*$", "", textread.text(node)).removeprefix("/"),), name="<pattern>") if kind == "regex" else NOTHING
+            if kind != "regex":
+                return NOTHING
+            pattern, _, flags = textread.text(node).removeprefix("/").rpartition("/")
+            return Value((("(?s)" if "s" in flags else "") + pattern,), name="<pattern>")
         return fv.join([self.value(child) for child in textread.kids(node) if child.type not in ("type_identifier", "predefined_type", "type_arguments", "generic_type")])
 
     def assigning(self, run: Callable[[], None], there: bool = True) -> None:

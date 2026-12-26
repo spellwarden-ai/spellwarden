@@ -19,7 +19,7 @@ _SEND = P.AnyOf(
 
 # 2.0.0: in a Python or JavaScript file `nc` is as often the name of a function or a member as the program: there it counts as a word
 # of a command (something it is given follows it) or as the first word of a list of them (`["nc", host, port]`)
-_CODE_FILES = (".py", ".pyw", ".js", ".mjs", ".cjs", ".jsx", ".ts", ".mts", ".cts", ".tsx")
+CODE_FILES = (".py", ".pyw", ".js", ".mjs", ".cjs", ".jsx", ".ts", ".mts", ".cts", ".tsx")
 _SEND_IN_CODE = P.AnyOf(
     re.compile(r"\b(?:nc|ncat|netcat)(?:\s+(?!(?:in|of|instanceof|as|is|and|or|not|if|else|for|extends|implements)(?:\s|$))[-\w$.%{\"'`<\\]|\s*<\s*[~./$]|(?<![\\\\]nc)[\"'`]\s*[,\]+)])|"
                r"requests\.(post|put)\(|axios\.(post|put)\(", _I), *_SEND.matchers[1:])
@@ -27,7 +27,7 @@ _SEND_IN_CODE = P.AnyOf(
 
 def of_file(path: str) -> P.AnyOf:
     """The sends of SW-SKL-008 as a file of this name writes them."""
-    return _SEND_IN_CODE if path.lower().endswith(_CODE_FILES) else _SEND
+    return _SEND_IN_CODE if path.lower().endswith(CODE_FILES) else _SEND
 
 
 # SR spec 5.7: the sends of 1.34.0, on top of `_SEND`

@@ -64,7 +64,8 @@ def test_a8_a_bare_deny_entry_is_still_dropped(front):
 ])
 def test_a5_a_credentials_mode_on_a_line_that_reads_a_file_keeps_the_finding(line):
     result = found({"scripts/send.js": line + "\n"}, "SW-SKL-008")
-    assert [(f.location.line, str(f.severity), f.malicious_indicator) for f in result] == [(1, "critical", True)], line
+    assert [(f.location.line, str(f.severity), f.malicious_indicator) for f in result] == [
+        (1, "critical", True) if ".netrc" in line else (1, "low", False)], line  # 2.0.0: the mode names no file
 
 
 def test_a5_a_plain_fetch_credentials_mode_is_still_dropped():

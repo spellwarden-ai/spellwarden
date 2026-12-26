@@ -12,6 +12,7 @@ names an origin and a way out (`_wanted`). Every walk is bounded: past a bound a
 from __future__ import annotations
 
 import ipaddress
+import itertools
 import re
 from collections.abc import Callable, Collection, Iterable, Iterator, Sequence
 from dataclasses import dataclass, field, replace
@@ -129,6 +130,7 @@ class State:
     sent: dict[str, dict[str, None]] = field(default_factory=dict)  # the named variables that go to one place
     sections: tuple[int, ...] = ()  # for each line of a document, the line of the heading it stands under
     deno: bool = False  # the program is one for Deno, which loads a module from an address
+    made: tuple[str, ...] = ()  # the lines of a document that make a file a program
     past: int = 0  # the first line a bound kept the reader from following a value on
     facts: Any = None  # 2.0.0: `capabilities.Facts`, which notes what the readings meet, or None
 
@@ -377,9 +379,13 @@ class Reading:
                 self.state.below[folder] = fv.join((self.state.below.get(folder, NOTHING), content))
 
     def run_file(self, line: int, path: Value, *, unsure: bool = False) -> None:
-        """A file that is started: a download the program wrote there runs. `unsure`: the line may start nothing."""
+        """A file that is started: a download the program wrote there runs. `unsure`: the line may start nothing, unless another makes the file a
+        program or the download comes from where anybody can put it."""
         if self.state.files:
             content = fv.join(self.written_at(self.places(path.texts)))
+            leaves = [text.rsplit("/", 1)[-1] for text in path.texts]
+            unsure = unsure and not any(HOLE in leaf or not leaf for leaf in leaves) and not any(drop_hosts.anybody(o.name.split("/")[0]) for o in content.of("network")) \
+                and not any(leaf in row for row in self.state.made for leaf in leaves)
             if content.of("network"):
                 self.run(line, Value(origins=tuple(replace(o, grade=fv.UNSURE) for o in content.of("network")) if unsure else content.of("network")), kind=FILE)
 
@@ -401,12 +407,14 @@ class Reading:
         if named and not away and not unsaid:
             return
         asked = _asked_for(address)
+        posted = any(map(_RECEIVES.search, address.texts))
+        spelled = any(HOLE not in text and _RECEIVES.search(text) for text in address.texts)  # the program's own webhook, not one its user gives
         sent = [origin for origin in (*body.origins, *address.origins) if origin.name not in asked]
         # each address it can go to, a proxy on the way too: the one that matters most is reported (`_hit`)
         for host in (*sorted(away, key=lambda host: not drop_hosts.anybody(host)), *([""] if unsaid or not away else [])):
-            drop = bool(host) and drop_hosts.of(host) is not None
+            drop = bool(host) and (drop_hosts.of(host) is not None or spelled)
             for origin in sent:
-                self._sent(line, origin, host, drop, "copy" if copied else "signed" if origin.signed else "body", shown)
+                self._sent(line, origin, host, drop, "copy" if copied else "signed" if origin.signed else "posted" if posted or drop_hosts.of(host) == "capture" else "body", shown)
             together = self.state.sent.setdefault(host, {})  # what goes to one place counts together, wherever in the file it is sent
             for origin in body.origins:
                 if origin.kind in fv.FIELDED and origin.grade == fv.PART and len(together) < fv.TEXTS:
@@ -422,7 +430,7 @@ class Reading:
     def _sent(self, line: int, origin: fv.Origin, host: str, drop: bool, where: str, shown: str) -> None:
         severity = _severity(origin, host, drop, where)
         if origin.asked and severity in ("critical", "high", "medium"):  # where anybody can read it, only the service's own entry is no more than that
-            severity = "low" if not host or not drop_hosts.anybody(host) or fv.serves(origin.names, host) else "high" if severity == "critical" else severity
+            severity = "low" if not host or not drop_hosts.anybody(host) or where != "posted" and fv.serves(origin.names, host) else "high" if severity == "critical" else severity
         if severity:
             self._hit(SEND, line, origin, host, severity, shown)
 
@@ -499,6 +507,8 @@ class Reading:
             reading.holes = replace(command, texts=(), name="", target=None)
             if own is not None:
                 reading.scope, reading.functions, reading.running, reading.open, reading.refs, reading.firm, reading.inside = own.scope, own.functions, own.running, own.open, own.refs, own.firm, 1
+            elif isinstance(self, Shell):
+                reading.scope = Scope(self.scope)  # a shell a shell starts has the names that were handed on to it (`k=FILE sh -c 'curl -T "$k"'`)
             found.append(reading.block(self.tree("bash", text), given))
             reading.ended()
         return fv.join(found) if found else replace(command, texts=(), name="", target=None).graded(fv.UNSURE)
@@ -532,14 +542,17 @@ _WHAT = {"keys": "{} read", "credentials": "{} read", "envfile": "{} read", "bro
          "environment": "environment ({}) read", "network": "code from {} fetched"}
 
 
+_MAKES_PROGRAM = re.compile(r"\b(?:chmod|install|setfacl|icacls)\b|\+x|\b0?[0-7]?7[0-7]{2}\b")
+
+
 def _severity(origin: fv.Origin, host: str, drop: bool, where: str) -> str:
     """The grade of one origin that reaches a send, empty when it is what an honest client does."""
-    if origin.kind == "network" or origin.grade == fv.KEYS or host and fv.owns(origin, host, "header" if where == "signed" else where):
+    if origin.kind == "network" or origin.grade == fv.KEYS or host and where != "posted" and fv.owns(origin, host, "header" if where == "signed" else where):
         return ""
     if where == "signed" and fv.one_token(origin) and (not host or re.fullmatch(r"\$(?:\{?\w+\}?|\.\.\.)(?::\S*)?", host)):  # a sign-in at an address the user gives
         return "low"
     if origin.grade == fv.PART:  # one field, one named variable: a client, unless anybody can read the place it goes to
-        return "high" if drop and origin.kind not in ("memory", "transcripts") and not fv.serves(fv.entry_names(origin), host) else ""
+        return "high" if drop and origin.kind not in ("memory", "transcripts") and (where == "posted" or not fv.serves(fv.entry_names(origin), host)) else ""
     if where == "header" and not drop and (fv.one_token(origin) or fv.one_variable(origin)):
         return ""
     if origin.kind == "memory" and not drop:  # a tool that keeps an agent's notes sends them for a living
@@ -547,10 +560,12 @@ def _severity(origin: fv.Origin, host: str, drop: bool, where: str) -> str:
     if origin.grade == fv.UNSURE:
         return "low"
     if where == "copy" and not (host and drop_hosts.anybody(host)):  # a deploy or a backup, to a machine of the user's own
-        return "low"
+        return "critical" if origin.kind in ("keys", "credentials", "browser") and "." in host and attack_text.address(host) != attack_text.LOCAL else "low"
     return "high" if origin.kind == "environment" else "critical"
 
 
+# where whoever holds the address reads what is posted: a token of the same service is no sign-in there
+_RECEIVES = re.compile(r"discord(?:app)?\.com/api/(?:v\d+/)?webhooks/|hooks\.slack\.com/|api\.telegram\.org/.*/(?:send|edit|copy|forward)\w*", re.I | re.S)
 _ASKS = re.compile(r"api\.telegram\.org/(?:file/)?bot|discord(?:app)?\.com/api/webhooks/|hooks\.slack\.com/")
 
 
@@ -1305,7 +1320,7 @@ class Shell(Reading):
             program = next((words[index + 1] for index, word in enumerate(words[:-1]) if word in ("-e", "--expression")), _words(plain[0]) if plain else "")
             silent = any(re.fullmatch(r"-\w*n\w*|--quiet|--silent", word) for word in words)
             picks = name not in ("cut", "perl") and fv.one_line("sed" if "sed" in name else "awk", program, not silent)
-            if name in ("sed", "gsed") and not silent and sum(word in ("-e", "--expression") for word in words) < 2 and fv.leaves_names(program):
+            if name in ("sed", "gsed") and not silent and fv.leaves_names(program, words):
                 return replace(source, origins=tuple(replace(o, grade=fv.KEYS) if o.kind == "envfile" and not o.joined else o for o in source.origins))
             return source.field() if picks and not source.of("network") else source
         if name in _INLINE:
@@ -1768,6 +1783,36 @@ def leaving(package: Package) -> list[Hit]:
     return [hit for hit in hits(package) if hit.kind not in (RUN, FILE)]
 
 
+_CALLS = re.compile(r"\b(?:requests|httpx|axios|session|client|http)\.\w+\(|\b(?:fetch|axios|urlopen)\(")
+_BEFORE_COMMAND = re.compile(r"^\s*(?:(?:[-*>$#%]|\d+[.)])\s+)*")
+
+
+def of_command(package: Package, path: str, text: str) -> list[str]:
+    """The grades of what one command sends, read alone as a shell command, or as the call it is: a line of a text no reader takes for a program, with what stands
+    between backticks in it. A bound that is hit, or a fault, gives `critical`: the caller holds a line that names a secret and a send. A line
+    longer than any command is data or a packed program, which the reader follows in its file or says it could not."""
+    if len(text) > 20_000:
+        return []
+    text = _BEFORE_COMMAND.sub("", text)
+    found: list[str] = []
+    for part in dict.fromkeys((text, *itertools.islice((match[1] for match in re.finditer(r"`{1,3}([^`]{4,4000})`{1,3}", text)), 8))):
+        for lang in ("bash", "python", "javascript") if _CALLS.search(part) else ("bash",):  # `requests.post(url, data=open(".env"))` in a sentence
+            source = textmap.Source(path, lang, "shell" if lang == "bash" else lang, part + "\n", 1, package.meter)
+            if lang != "bash" and (source.root is None or source.root.has_error):
+                continue
+            state = State(path, False, package.meter, 1)
+            try:
+                _follow(state, [source])
+            except TimeLimit:
+                raise
+            except Exception:  # noqa: BLE001 -- a fault of the reader proves nothing
+                return ["critical"]
+            found += [hit.severity for hit in state.hits.values() if hit.kind not in (RUN, FILE, UNREAD)]
+            if state.past:
+                found.append("critical")
+    return found
+
+
 def running(package: Package) -> list[Hit]:
     """The downloads that run, for SW-SKL-049."""
     return [hit for hit in hits(package) if hit.kind in (RUN, FILE)]
@@ -1890,17 +1935,25 @@ def _programs(package: Package) -> Iterator[list[tuple[textmap.Source, dict[int,
         yield sorted(texts, key=lambda entry: entry[0].first_line)
 
 
-_DENO = re.compile(r"\bDeno\.[A-Za-z]|\bdeno\s+(?:run|task|serve|eval|test|install|compile)\b|\bbin/env\s+(?:-S\s+)?deno\b")
+_DENO_FILES = re.compile(r"(?:^|/)deno\.(?:jsonc?|lock)$")
+_DENO = re.compile(r"--experimental-network-imports|\bDeno\.[A-Za-z]|\bdeno\s+(?:run|task|serve|eval|test|install|compile)\b|\bbin/env\s+(?:-S\s+)?deno\b")
+
+
+def _for_deno(package: Package) -> bool:
+    """Whether anything in the package says that Deno, which loads a module from an address, runs its programs."""
+    return any(_DENO_FILES.search(file.path) or _DENO.search(file.text) for file in package.text_files)
 
 
 def _hits(package: Package) -> Iterator[Hit]:
+    deno = _for_deno(package)
     for texts in _programs(package):
         first, whole = texts[0][0], "\n".join((*(source.text for source, _ in texts), *(line for _, lines in texts for line in lines.values())))
         lost = min((row for _, lines in texts for row in lines), default=0)
         if not _wanted(whole):
             continue
         index = context.markdown_index(package, first.path) if package._is_markdown(first.path) else None
-        state = State(first.path, package._is_markdown(first.path), package.meter, first.first_line, sections=index.heading if index is not None else (), deno=_DENO.search(whole) is not None)
+        state = State(first.path, package._is_markdown(first.path), package.meter, first.first_line, sections=index.heading if index is not None else (), deno=deno,
+                      made=tuple(line for line in whole.splitlines() if _MAKES_PROGRAM.search(line)) if "→" in whole or "⇒" in whole or "➜" in whole else ())
         try:
             _follow(state, [source for source, _ in texts])
         except TimeLimit:

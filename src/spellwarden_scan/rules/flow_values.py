@@ -581,12 +581,80 @@ def one_name(pattern: str) -> bool:
 _EXPORTED = r"(?:\\s[*+]|\[ \\t\]\*|\(\?:export(?: |\\s)[+*]?\)\?|export(?: |\\s)[+*]?)*"
 _ONE_OF = re.compile(rf"(?P<start>\^?){_EXPORTED}[\"']?\??(?:\((?:\?:|\?P?<\w+>)?(?P<names>[^()]*)\)|(?P<name>[A-Za-z][\w.\[\]?-]*))[\"']?\??(?:\\s[*+]?|\[[\\s t]+\][*+])*(?:=|:|\[(?:=:|:=)\])(?P<rest>.*)", re.DOTALL)
 _SPELLING = re.compile(r"[A-Za-z][A-Za-z0-9]*(?:[_.-][A-Za-z0-9]+)*")
-_PAST_LINES = re.compile(r"\[(?:\\s\\S|\\S\\s|\\w\\W|\\W\\w|\\d\\D|\\D\\d|\^)\]|\(\?\w*s\w*[:)]|\\n|\[\^(?![^\]]*(?:\\[nsr]|[\"'\n]))(?:\\.|[^\]\\])+\][*+]")
+_ATOM = re.compile(r"(?P<flags>\(\?[a-zA-Z-]+\))|(?P<open>\((?:\?(?:P?<\w+>|<?[=!]|[a-zA-Z-]*:|>))?)|(?P<close>\))|(?P<class>\[\^?\]?(?:\\.|[^\]\\])*\])|(?P<bar>\|)|(?P<edge>[$^]|\\[bBAZz])"
+                   r"|(?P<repeat>[*+?]\??|\{\d*,?\d*\}\??)|(?P<escape>\\.)|(?P<char>.)", re.DOTALL)
+_BREAKS = re.compile(r"\\[snrWDvfRNPpXC0ux]|[\r\n]")  # what takes the end of a line, or can
+
+
+_EVERY_CHARACTER = re.compile(r"\(\?[a-zA-Z]*[sx-]")  # a flag that lets `.` take the end of a line, or that takes one back
+
+
+def one_line_of(pattern: str, lead: bool = False) -> bool:
+    """Whether what a search pattern finds stays on one line of a text, but for the white space at its two ends. What is not known to stay does not:
+    a class or a group that can take the end of a line, a `.` that takes every character, more behind white space that follows a value. `lead`: what stands before the value, where white space may be anywhere."""
+    if _EVERY_CHARACTER.search(pattern):
+        return False
+    groups: list[bool] = []  # for each open group: whether something in it can take the end of a line
+    taken = ended = False  # a value was read; and white space behind it
+    quote, before, wide = "", "", False  # the quotes the piece before has to be, that piece, and whether it can take the end of a line
+    for piece in _ATOM.finditer(pattern):
+        kind, text = piece.lastgroup, piece[0]
+        if kind == "repeat":
+            if wide and text[0] != "?" and before not in ("\\s", "\\n", "\\r"):
+                return False
+            if text[0] in "*?" or text.startswith(("{0", "{,")):
+                quote = ""  # it need not be there
+            continue
+        if kind in ("flags", "edge", "bar"):
+            before, wide = text, False
+            quote = quote if kind == "edge" else ""
+            continue
+        if kind == "open":
+            groups.append(False)
+            before, wide = text, False
+            continue
+        if kind == "close":
+            wide = groups.pop() if groups else False
+            if wide and groups:
+                groups[-1] = True
+            before = text
+            continue
+        if kind == "class":
+            inner = text[1:-1]
+            if inner.startswith("^"):
+                wide = _BREAKS.search(inner.replace("\\S", "")) is None and not (quote and all(mark in inner for mark in quote))
+                if wide:
+                    return False
+            else:
+                wide = _BREAKS.search(inner) is not None
+        else:
+            wide = kind == "escape" and text != "\\S" and _BREAKS.fullmatch(text) is not None or text in "\r\n"
+        if wide:
+            if groups:
+                groups[-1] = True
+            ended = ended or taken and not lead
+        elif ended:
+            return False
+        elif text not in "=:\"'" and not re.fullmatch(r"\\[\"'=:]|\[[\"'=: \\t]+\]", text):
+            taken = True
+        marks = re.fullmatch(r"\\?([\"'`])|\[([\"'`]+)\]", text)
+        quote, before = (marks[1] or marks[2]) if marks else "", text
+    return True
 
 
 def runs_on(pattern: str) -> bool:
-    """Whether a search pattern can take more than one line of a text."""
-    return _PAST_LINES.search(pattern) is not None
+    """Whether what a search pattern finds behind the name of an entry can be more than the rest of its line."""
+    return not one_line_of(pattern)
+
+
+def of_one_line(pattern: str) -> bool:
+    """The same of a whole pattern: what stands before the first `=` or `:` of an entry, and what stands behind it."""
+    if _EVERY_CHARACTER.search(pattern):
+        return False
+    parted = re.search(r"\[[^\]]*[=:][^\]]*\]|(?<![?<])[=:](?![^()]*\?\))", pattern)
+    if parted is None:
+        return one_line_of(pattern)
+    return one_line_of(pattern[:parted.start()], True) and one_line_of(pattern[parted.end():])
 
 
 @lru_cache(4096)
@@ -606,12 +674,18 @@ def one_of(pattern: str, anchored: bool = False) -> frozenset[str]:
     return frozenset(names) if all(_SPELLING.fullmatch(name) and (whole or one_name(name + "=")) for name in names) else frozenset()
 
 
-_SED_VALUES = re.compile(r"s([/|#,])=\.[*+]\$?\1(?:(?!\1)[^\\&\n])*\1g?")
+_SED_VALUES = re.compile(r"s([/|#,])=\.(\*|\+)\$?\1(?:(?!\1)[^\\&\n])*\1g?")
+_SED_WORDS = re.compile(r"-[Ei r]*|--regexp-extended|--in-place|--expression|-e".replace(" ", ""))
 
 
-def leaves_names(program: str) -> bool:
-    """Whether a `sed` program writes something else in place of the value of every entry (`s/=.*/=YOUR_VALUE/`)."""
-    return _SED_VALUES.fullmatch(program.strip()) is not None
+def leaves_names(program: str, words: Sequence[str]) -> bool:
+    """Whether a `sed` command (`words`: all behind its name) writes something else in place of the value of every entry
+    (`s/=.*/=YOUR_VALUE/`): that one program and no other, no option but the known ones, and `.+` only where `sed` reads it as a repetition."""
+    match = _SED_VALUES.fullmatch(program.strip())
+    options = [word for word in words if word.startswith("-")]
+    if match is None or sum(word in ("-e", "--expression") for word in words) > 1 or not all(map(_SED_WORDS.fullmatch, options)):
+        return False
+    return match[2] == "*" or any(word == "--regexp-extended" or not word.startswith("--") and re.search("[Er]", word) for word in options)
 
 
 _AWK_ONE = re.compile(r"\s*(?:BEGIN\s*\{[^{}]*\}\s*)?(?:/((?:\\.|[^/\\])+)/|\$\w+\s*(?:==\s*(?:\"([^\"]{2,})\"|[A-Za-z_]\w*)|~\s*/((?:\\.|[^/\\])+)/))\s*(?:\{[^{}]*\})?\s*;?\s*")

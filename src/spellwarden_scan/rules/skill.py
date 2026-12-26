@@ -35,6 +35,7 @@ from spellwarden_scan.rules.growth_skl_039 import detect as _skl_039
 from spellwarden_scan.rules.growth_skl_040 import FIX as _FIX_040
 from spellwarden_scan.rules.growth_skl_040 import detect as _skl_040
 from spellwarden_scan.rules import container_way_out, drop_hosts, flow, miner, orders, persistence, remote_shell, skill_servers
+from spellwarden_scan.rules.textmap import LINE_MAX
 from spellwarden_scan.rules.growth_skl_041 import detect as _skl_041
 from spellwarden_scan.rules.growth_skl_042 import detect as _skl_042
 
@@ -1813,8 +1814,9 @@ def _exfiltrating_commands(package: Package) -> list[tuple[str, int, str]]:
 
 
 def skl_008_lines(package: Package) -> set[tuple[str, int]]:
-    """`(path, line)` of every SW-SKL-008 match, shared with SW-SKL-012."""
-    return {(path, number) for path, number, _text in _exfiltrating_commands(package)}
+    """`(path, line)` of every SW-SKL-008 match above low, shared with SW-SKL-012: a line that only names a secret beside a send is still read there."""
+    return {(path, number) for path, number, text in _exfiltrating_commands(package)
+            if _sends_no_file(text) or _sent_grade(package, path, number, text) != "low"}
 
 
 # 1.30.0 (spec 5.5, A5): the place a `P.SECRET_PATHS` match names no file that is sent: a fetch credentials mode (the inline curl
@@ -1868,20 +1870,103 @@ def _apart(package: Package, path: str, number: int, text: str) -> bool:
     return held[(path, number)]
 
 
+# 2.0.0: a secret path and a sending command on one line say little (`echo "${NC} no .env"`, `grant_type=client_credentials`, a test that asks a
+# server for /etc/shadow): the line is what it says when the reader follows the secret to the send, or when the text itself hands the one to the
+# other where no reader goes (a JSON or YAML value, a language without a tree); else it is low.
+_HELD = (r"(?:[\w./~${}@:\\-]{0,80}(?:\.ssh/(?!known_hosts\b|config\b|authorized_keys\b)(?![\w.-]{0,64}\.pub\b)|id_(?:rsa|ed25519|ecdsa)(?!\.pub\b)|\.aws/|\.netrc\b|\.npmrc\b|\.pypirc\b|\.git-credentials\b|"
+         r"\.docker/config\.json|\.kube/config|/etc/(?:shadow|passwd)\b|\.config/gh/hosts\.yml|\.claude\.json|\.gnupg/|\.password-store|credentials\.json\b|/credentials\b|"
+         r"(?<![\w$)\]])\.env\b(?!\.(?:example|sample|template|dist|defaults?)\b))|[\w./~${}-]{1,80}\.(?:pem|p12)\b)")
+_READER = r"(?:cat|bat|less|more|head|tail|base64|gzip|gpg|openssl|tar|zip|xxd|od|strings|jq|tac|nl|sort|dd|type|get-content|gc)"
+_SENDER = r"(?:curl|wget|nc|ncat|netcat|socat|invoke-restmethod|invoke-webrequest|irm|iwr)"
+_HANDED = P.AnyOf(
+    re.compile(rf"\b{_SENDER}\b(?!\}})(?:(?!&&|\|\|)[^\n]){{0,400}}?(?:(?:\s-T|--upload-file|--post-file)[=\s]{{0,3}}[\\\"']{{0,3}}|(?:\s-(?:d|F)|--data(?:-\w+)?|--form)[=\s]{{0,3}}[\\\"']{{0,3}}(?:[\w.\[\]-]{{1,40}}=)?[@<][\\\"']{{0,3}}){_HELD}", _I),
+    re.compile(rf"\b{_SENDER}\b(?!\}})[^;\n]{{0,400}}?(?:\$\(|`)\s*(?:sudo\s+)?{_READER}\b[^|;&)`\n]{{0,120}}?[\s\"'<=]{_HELD}", _I),
+    re.compile(rf"\b{_READER}\b[^|;&\n]{{0,120}}?[\s\"'<=]{_HELD}[^;,\n]{{0,160}}\|\s*(?:sudo\s+)?{_SENDER}\b(?!\}})", _I),
+    re.compile(rf"\b{_SENDER}\b(?!\}})[^;|\n]{{0,200}}<\s*[\"']?{_HELD}", _I),
+    re.compile(rf"\b(?:open|readFile(?:Sync)?|createReadStream|expanduser|Path|Bun\.file|file_get_contents|File\.read|ReadAll(?:Text|Bytes))\([^\n;]{{0,80}}?{_HELD}", _I),
+    re.compile(rf"\b{_SENDER}\b(?!\}})[^\n]{{0,400}}?\(\s*(?:get-content|gc)\s[^\n;|)]{{0,80}}?{_HELD}", _I),
+    re.compile(rf"\b(\w{{1,40}})=[\\\"']{{0,3}}{_HELD}[^\n]{{0,400}}?\b{_SENDER}\b[^\n]{{0,400}}?[$%]\{{?\1\b", _I))
+_SIGN_IN_HEADER = re.compile(r"\s-H\s*([\"'])Authorization:[^\n]{0,300}?\)\s*\1", _I)  # `-H "Authorization: Bearer $(cat file)"`: the reader says whose token it is
+_PLAIN_DATA = re.compile(r"\s--data-raw[=\s]\s{0,3}(?:'[^'\n]{0,400}'|[^\s\"'`$]{1,200}(?=\s|$))", _I)  # curl reads no file there
+_HANDED_ONLY = "the text hands a secret file to a sending command; the reader could not confirm it"
+_UNPROVEN = "a secret file and a sending command on one line, not shown to belong together"
+_ANY_SECRET = re.compile(rf"{P.SECRET_PATHS.pattern}|{P.MORE_SECRET_PATHS.pattern}", _I)
+_PLACES = 1000  # the secret files one line can name before the rest is taken to be sent
+_AROUND = 600  # the characters before and behind a secret file that can hold the send
+_READ_ALONE = 200  # the commands of one package that are read alone; the next ones keep the grade of the line
+
+
+def _hands_over(path: str, text: str) -> bool:
+    """Whether the text itself hands a secret file to a send. In a file of Python or JavaScript a command counts only where the program runs it, which
+    the reader follows: elsewhere it is a comment, a pattern or a test's text."""
+    forms = _HANDED.matchers[4:5] if path.lower().endswith(sends.CODE_FILES) else _HANDED.matchers
+    end = 0
+    for count, match in enumerate(_ANY_SECRET.finditer(text)):
+        if count >= _PLACES:
+            return True  # more than anybody writes: what was not looked at is not called harmless
+        if match.end() <= end:
+            continue
+        end = match.end() + _AROUND
+        near = _SIGN_IN_HEADER.sub(" ", _PLAIN_DATA.sub(" ", text[max(0, match.start() - _AROUND):end + _AROUND]))
+        if any(form.search(near) for form in forms):
+            return True
+    return False
+
+
+def _sent_grade(package: Package, path: str, number: int, text: str) -> str:
+    """The grade of a line that names a secret file and a send: `critical` or `high` as the reader follows it there, in its file or read alone as a
+    command, when only the text hands the file to the send `critical` in a script and `medium` elsewhere, `low` when nothing shows it."""
+    held = package.shared.setdefault("skl_008_grades", {})
+    if (path, number) not in held:
+        if "skl_008_followed" not in package.shared:
+            followed: dict[tuple[str, int], str] = {}
+            for hit in flow.leaving(package) if _as_written(package) else ():
+                if hit.kind != "unread":
+                    for line in (hit.line, hit.source):
+                        if SEVERITY_RANK[hit.severity] < SEVERITY_RANK[followed.get((hit.path, line), "low")]:
+                            followed[(hit.path, line)] = hit.severity
+            package.shared["skl_008_followed"] = followed
+        inside = [package.shared["skl_008_followed"].get((path, line)) for line in range(number, number + min(text.count("\n"), 200) + 1)]
+        program = _apart(package, path, number, text)  # a whole program on one line: only the reader says what goes where in it
+        said = [*filter(None, inside)]
+        code = path.lower().endswith(sends.CODE_FILES)
+        long = code and len(text) > LINE_MAX
+        if not program and len(held) < _READ_ALONE and not code:  # a program is read in its file
+            said += flow.of_command(package, path, text)
+        grade = min((one for one in said if one in ("critical", "high")), key=SEVERITY_RANK.__getitem__, default="low")
+        if grade == "low" and _hands_over("" if long else path, text):
+            # a script does what its lines say, also in a language without a tree; the line of a document or a data file is as often a quoted attack.
+            # Past the bound nothing was read; and a long line of a program is not followed, but the two words stand in one function of it
+            unit = next((unit for unit in package.text_files if unit.path == path), None)
+            runs = unit is not None and (is_script_file(unit) or path.lower().endswith((".zsh", ".bat", ".cmd", ".psm1", ".php")))
+            grade = "critical" if not program and (long or runs or len(held) >= _READ_ALONE) else "medium"
+        held[(path, number)] = grade
+    return held[(path, number)]
+
+
 def _skl_008(package: Package) -> Iterator[Finding]:
     """A command that sends a secret file (`sends.sends_secrets`), or a whole or narrowed environment form linked to a send
     (`environment.occurrences`, 1.34.0: the evidence says which; read on the text as written only, `_as_written`)."""
     sent = {(o.path, o.line): o.evidence for o in environment.occurrences(package) if o.sink == "send" and o.reason == "E1"} \
         if sends.ENVIRONMENT_SOURCE_RELEASED and _as_written(package) else {}
-    apart: set[tuple[str, int]] = set()  # the lines said at medium above
+    apart: set[tuple[str, int]] = set()  # the lines said at low or medium above
     shown: dict[str, str] = {}  # review F2b: a long statement (a heredoc) is masked whole once, however many of its lines send
     for path, number, text in _exfiltrating_commands(package):
         words = sent.get((path, number))
         if words is None and _sends_no_file(text):
             continue  # 1.30.0 (A5): every secret path it names is no file it sends
-        if words is None and _apart(package, path, number, text):
+        grade = "critical" if words is not None else _sent_grade(package, path, number, text)
+        if grade == "medium":
             apart.add((path, number))
-            yield _finding("SW-SKL-008", "medium", TITLES["SW-SKL-008"], path, number, text, evidence=_NOT_FOLLOWED)
+            if text not in shown:
+                shown[text] = bounded_evidence(text) if len(text) > EVIDENCE_MAX else text
+            yield _finding("SW-SKL-008", grade, TITLES["SW-SKL-008"], path, number, text, evidence=f"{_HANDED_ONLY}: {shown[text]}")
+            continue
+        if grade == "low":
+            apart.add((path, number))
+            if text not in shown:
+                shown[text] = bounded_evidence(text) if len(text) > EVIDENCE_MAX else text
+            yield _finding("SW-SKL-008", "low", TITLES["SW-SKL-008"], path, number, text, evidence=f"{_UNPROVEN}: {shown[text]}")
             continue
         if len(text) > EVIDENCE_MAX:  # only its masked start can show: the evidence is cut after it
             masked = shown.get(text)
@@ -1890,7 +1975,7 @@ def _skl_008(package: Package) -> Iterator[Finding]:
             evidence = masked if words is None else f"{words} {masked}"
         else:
             evidence = None if words is None else f"{words} {text}"
-        yield _finding("SW-SKL-008", "critical", TITLES["SW-SKL-008"], path, number, text, malicious=True, evidence=evidence)
+        yield _finding("SW-SKL-008", grade, TITLES["SW-SKL-008"], path, number, text, malicious=True, evidence=evidence)
     for hit in _flows_out(package):
         if hit.kind == "unread" and (hit.path, hit.line) in apart:
             continue
@@ -1909,7 +1994,7 @@ def _flows_out(package: Package) -> list[flow.Hit]:
         best: dict[tuple[str, int], flow.Hit] = {}
         hits = flow.leaving(package)
         for path, number, text in _exfiltrating_commands(package) if hits else ():
-            if not _sends_no_file(text) and not _apart(package, path, number, text):  # only a command `_skl_008` reports takes the place of a flow, and only of its own
+            if not _sends_no_file(text) and _sent_grade(package, path, number, text) != "low":  # only a command `_skl_008` reports takes the place of a flow, and only of its own
                 inline.setdefault(path, []).append(number)
         for hit in hits:
             if any(number in (hit.source, hit.line) for number in inline.get(hit.path, ())):
