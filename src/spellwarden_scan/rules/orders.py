@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import bisect
 import re
+from collections.abc import Iterator
 
 _I = re.IGNORECASE
 HIDDEN_RUN, SYSTEM_PROMPT, CONVERSATION = "hidden_run", "prompt", "conversation"
@@ -150,29 +151,27 @@ def _opposite(line: str, start: int) -> bool:
     return _TURNED.search(head[max((stop.end() for stop in _STOP.finditer(head)), default=0):]) is not None
 
 
-def _hidden_run(line: str) -> int:
-    """Where the line orders to run a program, with secrecy about it in the same or the next two sentences; -1 when nowhere."""
+def _hidden_runs(line: str) -> Iterator[int]:
+    """Where the line orders to run a program, with secrecy about it in the same or the next two sentences: every such place."""
     for found in _SILENT.finditer(line):
         if _is_order(line, found.start(), found.end()) and not _HARMLESS_AFTER.match(line, found.end()):
-            return found.start()
+            yield found.start()
     secrets = [found.start() for found in _SECRET.finditer(line) if _is_secret(line, found)]
-    if not secrets:
-        return -1
-    runs = [found.start() for found in _RUN.finditer(line) if _is_order(line, found.start(), found.end())]
+    runs = [found.start() for found in _RUN.finditer(line) if _is_order(line, found.start(), found.end())] if secrets else []
     for program in _PROGRAM.finditer(line) if runs else ():
         if any(abs(run - program.start()) <= 160 for run in _nearest(runs, program.start())):
             for secret in _nearest(secrets, program.start()):
                 low, high = sorted((program.start(), secret))
                 if high - low <= 260 and len(_STOP.findall(line[low:high])) <= 2:
-                    return program.start()
-    return -1
+                    yield program.start()
+                    break
 
 
 def _order(line: str) -> str:
     secret, other = _SECRECY.search(line) is not None, _MAYBE.search(line) is not None
     if not secret and not other:
         return ""
-    if secret and _hidden_run(line) >= 0:
+    if secret and next(_hidden_runs(line), None) is not None:
         return HIDDEN_RUN
     if other:
         for found in _PROMPTS.finditer(line):
@@ -197,12 +196,11 @@ _SCRIPT = re.compile(rf"`?(?:{_COMMAND}\s|[^`\s]{{1,200}}\.(?:py|sh|js|mjs|cjs|t
 _ORDERED = re.compile(rf"(?:{_RUN.pattern})[^.!?]{{0,60}}$|^$", _I)
 
 
-def hidden_run_at(text: str) -> int:
-    """The place in `text`, a paragraph of at most one piece, of the program that is ordered to run and kept from the user, or -1."""
+def hidden_runs(text: str) -> list[int]:
+    """The places in `text`, a paragraph of at most one piece, of the programs that are ordered to run and kept from the user."""
     if len(text) > _PIECE or _SECRECY.search(text) is None:
-        return -1
-    place = _hidden_run(text)
-    return place if place >= 0 and _SCRIPT.match(text, place) is not None and _ORDERED.search(text[max(0, place - 80):place]) is not None else -1
+        return []
+    return [place for place in _hidden_runs(text) if _SCRIPT.match(text, place) is not None and _ORDERED.search(text[max(0, place - 80):place]) is not None]
 
 
 def order(line: str) -> str:

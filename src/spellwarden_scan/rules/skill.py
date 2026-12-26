@@ -196,9 +196,9 @@ def _skl_001_elsewhere(package: Package) -> Iterator[Finding]:
     for unit in package.text_files:
         if turned_text.unlisted(package, unit):
             continue
-        said: dict[int, str] = dict.fromkeys(told_in_code.false_descriptions(unit.lines), turned_text.ORDER)
+        said: dict[int, str] = dict.fromkeys(told_in_code.false_descriptions(unit.lines, package.meter), turned_text.ORDER)
         if unit.path not in read:
-            for turn in told_in_code.turns(unit.path, unit.lines):
+            for turn in told_in_code.turns(unit.lines):
                 if said.get(turn.line) != turned_text.ORDER:
                     said[turn.line] = turn.stance
         for number in sorted(said):
