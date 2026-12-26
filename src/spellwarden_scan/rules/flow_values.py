@@ -3,7 +3,7 @@ environments and hosts matter. One place for the lists, so the Python, JavaScrip
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass, replace
 from functools import lru_cache
 from typing import Any
@@ -58,6 +58,12 @@ class Value:
         if not self.origins:
             return self
         return replace(self, texts=(), origins=tuple(replace(o, grade=PART) if o.kind in FIELDED and _RANK[o.grade] > _RANK[PART] else o for o in self.origins))
+
+    def chosen(self) -> Value:
+        """An entry a condition chose by its name: no more than one field, be it the name or what stands behind it."""
+        if not self.origins:
+            return self
+        return replace(self, origins=tuple(replace(o, grade=PART) if o.kind in FIELDED else o for o in self.origins))
 
     def of(self, *kinds: str) -> tuple[Origin, ...]:
         return tuple(o for o in self.origins if o.kind in kinds)
@@ -145,6 +151,75 @@ def hole(name: str) -> str:
     return f"{HOLE}{name}{END}"
 
 
+# --- what holds others ---------------------------------------------------------------------------------------------------
+
+_HELD = 2000  # values inside one another that one collection keeps
+
+
+_LISTED = 200  # elements of a list and members of a mapping that are kept apart: the rest is one more
+
+
+class Nested:
+    """A collection knows how many values it holds, all the way down. Past `_HELD` its elements keep what they carry and lose what they
+    hold: a list of itself, doubled fifty times, is small in memory and endless to read (or to look up)."""
+    size: int
+
+    def _measure(self, values: Sequence[Value]) -> bool:
+        size = 1 + sum(value.target.size if isinstance(value.target, Nested) else 1 for value in values)
+        object.__setattr__(self, "size", size if size <= _HELD else 1 + len(values))
+        return size > _HELD
+
+
+def _emptied(value: Value) -> Value:
+    return replace(value, target=None) if isinstance(value.target, Nested) else value
+
+
+@dataclass(frozen=True)
+class Items(Nested):
+    """The elements of a list the program writes out."""
+    values: tuple[Value, ...]
+
+    def __post_init__(self) -> None:
+        if len(self.values) > _LISTED:
+            object.__setattr__(self, "values", (*self.values[:_LISTED - 1], join(_emptied(value) for value in self.values[_LISTED - 1:])))
+        if self._measure(self.values):
+            object.__setattr__(self, "values", tuple(map(_emptied, self.values)))
+
+
+def longer(before: Value, more: Value) -> Value:
+    """The list `before` with `more` behind it: its first words stay its first words."""
+    held = join((replace(before, target=None, name=""), replace(more, target=None, name="")))
+    if not isinstance(before.target, Items):
+        return replace(held, name="<list>")
+    return replace(held, target=Items(before.target.values + (more.target.values if isinstance(more.target, Items) else (more,))))
+
+
+@dataclass(frozen=True)
+class Fields(Nested):
+    """The members of a mapping or an object the program writes out."""
+    values: tuple[tuple[str, Value], ...]
+
+    def __post_init__(self) -> None:
+        if len(self.values) > _LISTED:
+            object.__setattr__(self, "values", (("", join(_emptied(value) for _, value in self.values[:1 - _LISTED])), *self.values[1 - _LISTED:]))
+        if self._measure([value for _, value in self.values]):
+            object.__setattr__(self, "values", tuple((name, _emptied(value)) for name, value in self.values))
+
+    def get(self, key: str) -> Value | None:
+        return next((value for name, value in reversed(self.values) if name == key), None)
+
+    def beside(self, held: Value) -> Value:
+        """What an object holds besides the members the program gave it."""
+        given = {(o.kind, o.name) for _, value in self.values for o in value.origins}
+        return Value(origins=tuple(o for o in held.origins if (o.kind, o.name) not in given))
+
+
+@dataclass(frozen=True)
+class Alias:
+    """An object that writes into the variable of that name (an archive over a buffer)."""
+    name: str
+
+
 # --- files ---------------------------------------------------------------------------------------------------------------
 
 _I = re.IGNORECASE
@@ -187,14 +262,14 @@ _FILES: tuple[tuple[str, re.Pattern], ...] = tuple((kind, re.compile(pattern, _I
 ))
 SECRET_FILES = frozenset({"keys", "credentials", "envfile", "browser"})
 # a file, or an answer of a program, whose whole content is one token: sent as the header of a call it is how it is meant to be used
-_ONE_TOKEN = re.compile(r"\.vault-token$|/run/secrets/[^*]*[^*/]$|^the (?:token of gh|keychain|keyring)\b|^the AWS credentials of boto3$", _I)
+_ONE_TOKEN = re.compile(r"\.vault-token$|/run/secrets/[^*]*[^*/]$|^the (?:token of \w+|keychain|keyring)\b|^the AWS credentials of boto3$", _I)
 _ONE_SECRET = re.compile(r"/run/secrets/[^*]*[^*/]$")  # a container's secret of one name
 PATH_WORDS = re.compile(
     r"\.ssh|\bid_(?:rsa|dsa|ecdsa|ed25519)|\.gnupg|\.bitcoin|\.ethereum|\.electrum|\.monero|Electrum|Exodus|wallet|solana|keystore|\.aws|netrc|git-credentials|\.pypirc|\.npmrc|\.pgpass|"
     r"\.my\.cnf|\.vault-token|\.boto|\.s3cfg|\.docker|\.kube|hosts\.yml|password-store|\.cargo|terraform\.d|gcloud|\.azure|shadow|sudoers|/secrets/|credentials|auth\.json|"
     r"oauth_creds|openclaw|clawdbot|moltbot|[Kk]eychain|keyrings|Chrom|chrom|Brave|Microsoft|Vivaldi|Opera|User Data|mozilla|[Ff]irefox|logins\.json|key[34]\.db|cookies|Cookies|Login Data|/proc/|"
     r"\*[\w.-]*(?:key|pem|p12|pfx|ppk|kdbx)\b|\.claude|\.codex|\.gemini|\.cursor|MEMORY\.md|SOUL\.md|\.env\b|"
-    r"\bauth\s+token\b|find-(?:generic|internet)-password|keyring|get_credentials")
+    r"\bauth\s+(?:token|print-)|get-access-token|secret-tool|find-(?:generic|internet)-password|keyring|get_credentials|export-secret|\bview\s+--raw")
 ENVIRONMENT_WORDS = re.compile(r"\benviron\b|process\s*\.\s*env\b|process\s*\[|[\"'](?:node:)?process[\"']|Bun\.env|Deno\.env|\bprintenv\b|(?:^|[\s;|&($`])(?:env|set|export\s+-p|declare\s+-x)\s*(?:$|[|>;)`&\"'])", re.MULTILINE)
 SEND_WORDS = re.compile(
     r"requests|httpx|aiohttp|urlopen|urllib|http\.client|HTTPS?Connection|\bsocket|smtplib|ftplib|paramiko|\bcurl\b|\bwget\b|\bnc\b|\bncat\b|\bnetcat\b|\bsocat\b|/dev/(?:tcp|udp)|"
@@ -362,6 +437,11 @@ def secret_words(text: str) -> frozenset[str]:
     return frozenset(words) if all(len(word) > 2 and SECRET_WORDS.fullmatch(word) for word in words) else frozenset()
 
 
+def tells(text: str) -> bool:
+    """Whether a text names something that matters to a flow: a file of secrets, the environment, a call to another machine."""
+    return PATH_WORDS.search(text) is not None or ENVIRONMENT_WORDS.search(text) is not None or FETCH_WORDS.search(text) is not None
+
+
 def named_secrets(texts: Iterable[str]) -> list[str]:
     found = [text for text in texts if _SECRET_NAME.search(text) and HOLE not in text]
     return found if len(found) >= NAMED_MANY and len({text.split("_")[0] for text in found}) > 1 else []
@@ -373,7 +453,7 @@ _URL = re.compile(r"(?:^|[\s\"'=])(?:https?|wss?|ftp|tcp|udp)://([^/\s?#\"']*)",
 # the services an origin's secrets belong to: sent there, they are used
 _OWN = (
     (re.compile(r"\.aws|\.boto|\.s3cfg|/run/secrets/eks\.amazonaws|^the AWS", _I), ("amazonaws.com", "aws.amazon.com")), (re.compile(r"gcloud", _I), ("googleapis.com", "google.com")),
-    (re.compile(r"\.azure", _I), ("microsoftonline.com", "azure.com", "windows.net", "microsoft.com")), (re.compile(r"[/\\]gh[/\\]|git-credentials|^the token of gh", _I), ("github.com", "gitlab.com", "githubcopilot.com")),
+    (re.compile(r"\.azure|^the token of az$", _I), ("microsoftonline.com", "azure.com", "windows.net", "microsoft.com")), (re.compile(r"[/\\]gh[/\\]|git-credentials|^the token of gh$", _I), ("github.com", "gitlab.com", "githubcopilot.com")),
     (re.compile(r"\.claude", _I), ("anthropic.com", "claude.ai", "claude.com")), (re.compile(r"\.codex", _I), ("openai.com", "chatgpt.com")),
     (re.compile(r"\.gemini", _I), ("googleapis.com", "google.com")), (re.compile(r"\.npmrc", _I), ("npmjs.org", "npmjs.com")), (re.compile(r"\.pypirc", _I), ("pypi.org",)),
     (re.compile(r"/run/secrets/kubernetes", _I), ("kubernetes", "kubernetes.default", "kubernetes.default.svc", "svc.cluster.local", "$kubernetes_service_host")),
@@ -435,6 +515,11 @@ def named_for(origin: Origin, host: str) -> bool:
     labels = [label for label in host.split(".")[:-1] if len(label) > 3 and label not in ("https", "test", "token", "auth", "secret", "webhook", "paste", "file", "temp", "keychain", "keyring", "access", "pass")]
     words = re.split(r"[^a-z0-9]+", origin.name.lower())
     return any(label.replace("-", "") in ("".join(words[at:at + 2]) if at + 1 < len(words) else words[at], words[at]) for label in labels for at in range(len(words)))
+
+
+def one_variable(origin: Origin) -> bool:
+    """A field with the name of a variable, of an environment that went through a function the reader does not know (`env.API_KEY`)."""
+    return origin.kind == "environment" and origin.grade == UNSURE and _VARIABLE.fullmatch(origin.name) is not None
 
 
 def one_token(origin: Origin) -> bool:
