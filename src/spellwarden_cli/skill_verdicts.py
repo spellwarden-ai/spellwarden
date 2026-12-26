@@ -9,16 +9,30 @@ from typing import Any
 from spellwarden_scan import verdict
 
 HEADING = "Verdict on each skill (from its findings together; none says that a skill is safe)"
+# The notices that can name a skill's folder and say nothing of how much of it was judged. Every other one takes the mild
+# verdicts away, so that a new notice does so until somebody has decided that it need not.
+NOT_ABOUT_READING = frozenset({
+    "a2a_card_not_checked", "attestation_not_available", "baseline_expired", "baseline_mismatch", "file_missing",
+    "framework_declaration_computed", "osv_not_looked_up", "osv_record_unread", "package_hash_mismatch", "package_not_inspected",
+    "probe_list_incomplete", "probe_not_judged", "probe_skipped", "reference_changed", "reference_not_config",
+    "reference_not_judged", "reference_not_locked", "reference_not_pinned", "reg_baseline_from_base", "skill_name_case",
+    "text_read_with_errors", "tools_changed", "tools_not_compared", "upload_paths_scan_root",
+})
 NAMED = (verdict.ATTACK_SIGNS, verdict.LOOK_CLOSER, verdict.NOT_READ)  # each such skill by name, the others as a count
 
 
 def for_report(skills: Iterable[Any], findings: Sequence[Any], refused: Collection[str], notices: Iterable[Any],
                errors: Iterable[Any]) -> tuple[dict, ...]:
     """One entry for each skill, in path order. An accepted finding does not count. `refused` are the skills the engine did not
-    judge; an error in a skill's folder, or a notice that something in it was not judged, says that it was not read in full."""
+    judge. A skill was not read in full when an error or a notice names something in its folder (but `NOT_ABOUT_READING`), and no
+    skill was when an error names no place, or findings of the advisory check were left out."""
     paths = sorted(skill.path for skill in skills)
-    unread = {*refused, *(error.path for error in errors), *(one.path for one in notices if one.code in verdict.NOT_READ_NOTICES)}
-    not_whole = {owner for path in unread for owner in _owners(path, paths)}
+    errors, notices = list(errors), list(notices)
+    if any(not one.path for one in errors) or any(one.code == "advisory_findings_truncated" for one in notices):
+        not_whole = set(paths)
+    else:
+        unread = {*refused, *(one.path for one in errors), *(one.path for one in notices if one.code not in NOT_ABOUT_READING)}
+        not_whole = {owner for path in unread if path for owner in _owners(path, paths)}
     held: dict[str, list] = {path: [] for path in paths}
     for row in findings:
         if row.item in held and not row.suppressed:

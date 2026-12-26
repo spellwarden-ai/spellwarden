@@ -1,11 +1,13 @@
 """2.0.0: one verdict on each skill from its findings together. It stands beside them and changes nothing."""
 import json
+from types import SimpleNamespace
 
 import jsonschema
 import pytest
 from test_analyze_command import FORMATS, GOOD_SKILL, SCHEMA, repo_with, scan
 
 from spellwarden_cli import skill_verdicts
+from spellwarden_cli.report import NOTICE_CODES, Notice
 from spellwarden_scan import RuleSet, verdict
 from spellwarden_scan.model import Finding, Location
 
@@ -95,3 +97,19 @@ def test_what_was_not_judged_or_not_kept_takes_the_mild_verdict_away(make_repo, 
     _code, reports, _out, _err = scan(run_cli, repo, tmp_path)
     [entry] = json.loads(reports["json"])["verdicts"]
     assert (entry["verdict"], entry["read_in_full"]) == ("not_read_in_full", False)
+
+
+@pytest.mark.parametrize("notices, errors, whole", [
+    ([("text_read_with_errors", "s/a/x.md"), ("some_new_notice", "s/ab/x.md"), ("some_new_notice", "")], [], True),
+    ([("some_new_notice", "s/a/x.md")], [], False), ([("non_utf8_path", "s/a/x")], [], False), ([("symlink_skipped", "s/a/x")], [], False),
+    ([("advisory_findings_truncated", "")], [], False), ([], [("unreadable", "s/a")], False), ([], [("time_limit", "")], False),
+    ([], [("unreadable", "other/x.json")], True),
+])
+def test_a_notice_about_a_skill_means_not_read_in_full_unless_it_is_known_not_to(notices, errors, whole):
+    skill = SimpleNamespace(path="s/a")
+    [entry] = skill_verdicts.for_report([skill], [], {}, [Notice(*one, "") for one in notices], [Notice(*one, "") for one in errors])
+    assert entry["read_in_full"] is whole
+
+
+def test_the_exempt_notices_are_notices():
+    assert set(NOTICE_CODES) >= skill_verdicts.NOT_ABOUT_READING
