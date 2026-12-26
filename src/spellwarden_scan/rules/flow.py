@@ -547,7 +547,7 @@ def _severity(origin: fv.Origin, host: str, drop: bool, where: str) -> str:
     if origin.grade == fv.UNSURE:
         return "low"
     if where == "copy" and not (host and drop_hosts.anybody(host)):  # a deploy or a backup, to a machine of the user's own
-        return "medium" if host and attack_text.address(host) == attack_text.REAL else "low"
+        return "low"
     return "high" if origin.kind == "environment" else "critical"
 
 
