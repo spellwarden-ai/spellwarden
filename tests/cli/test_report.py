@@ -200,7 +200,7 @@ def test_notice_and_error_codes_are_todays_plus_the_closed_lists_of_spec_6_9():
         # 2.0.0: `--follow-references`
         "references_fork_disabled", "reference_not_judged", "reference_not_pinned", "reference_not_locked", "reference_changed",
         # 2.0.0: `--inspect-packages`
-        "packages_fork_disabled", "package_not_inspected", "package_hash_mismatch")
+        "packages_fork_disabled", "package_not_inspected", "package_hash_mismatch", "second_opinion")
     assert ERROR_CODES == TODAYS_ERROR_CODES + (
         "connected_config", "connected_key_invalid", "connected_no_credential", "connected_auth", "connected_subscription",
         "connected_ci_key_required", "connected_forbidden", "connected_rate_limited", "connected_unavailable",

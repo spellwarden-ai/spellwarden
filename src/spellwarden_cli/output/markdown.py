@@ -42,6 +42,7 @@ from spellwarden_cli.report import (
     ReportFinding,
     lowered_note,
     member_text,
+    opinion_line,
     split_in_tests,
 )
 
@@ -224,6 +225,9 @@ def _table(report: Report, rows: Sequence[ReportFinding], medium: str = "cli") -
             title += f" ({record}, {_text(words)})"
         if finding.rule_id == CALLER_RULE:  # 1.47.0: every refused call is at the settings file, so the row says which one it is
             title += f": {_code_cell(item.item.removeprefix('a2a-agent:'))}"
+        second = opinion_line(item)
+        if second is not None:
+            title += f"<br>{_text(second)}"
         lines.append(f"| {severity} | {_rule_cell(report, finding.rule_id, medium)} | {_code_cell(_location(item))} | "
                      f"{title} |")
     if len(rows) > MAX_ROWS:

@@ -24,6 +24,7 @@ from spellwarden_cli.report import (
     left_out,
     lowered_note,
     member_text,
+    opinion_line,
     split_in_tests,
 )
 
@@ -344,6 +345,9 @@ def _item_blocks(report: Report, rows: tuple[ReportFinding, ...], scopes: dict[s
             note = lowered_note(f, rf.suppressed)
             if note is not None:  # 1.29.1: a lowered finding says what it was and that it still fails at that severity
                 lines.append(f"    {note}")
+            second = opinion_line(rf)
+            if second is not None:
+                lines.append(f"    {terminal(second)}")
             if item in scopes:
                 lines.append(f"    {terminal(scopes[item])}")
             if f.fix_lines is not None:  # 1.21.0 (P6-15 spec 6.5): the setting lines, text to copy

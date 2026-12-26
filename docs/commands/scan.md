@@ -76,10 +76,11 @@ spellwarden scan --user                                      # the agent clients
 | `--assume-public-registry` | With `--inspect-packages`: also ask npm and PyPI for packages whose file names no registry (`pnpm-lock.yaml`, `requirements.txt`, launch lines). Without it they are only counted, so the name of a private package stays with you. |
 | `--time-limit SECONDS` | Stop reading skills and instruction files after SECONDS and end the scan incomplete (exit 2); with --probe a server is also judged only for what is left, and one judged in part is a notice; default: no limit. |
 | `--analyze` | Also send each skill's SKILL.md and scripts, the instruction files, the hook commands and, with --probe, the MCP servers' descriptions to your model endpoint for an advisory review. |
-| `--model-endpoint URL` | With --analyze: your OpenAI-compatible endpoint. |
-| `--model NAME` | With --analyze: the model name the endpoint expects. |
+| `--opinions` | Also ask your model endpoint for a second opinion on each SW-SKL finding at medium or above: likely real, likely harmless or cannot tell; a note beside the finding, which changes no result. |
+| `--model-endpoint URL` | With --analyze or --opinions: your OpenAI-compatible endpoint. |
+| `--model NAME` | With --analyze or --opinions: the model name the endpoint expects. |
 | `--analyze-max-bytes N` | With --analyze: the bound of what one skill, or one other item, may send (default 120000). |
-| `--analyze-cache DIR` | With --analyze: keep analysed results in DIR and reuse them. |
+| `--analyze-cache DIR` | With --analyze or --opinions: keep the model's results in DIR and reuse them. |
 | `--quiet` | Print only the requested outputs and errors. |
 | `--verbose` | Print network events and timings to stderr. |
 
@@ -102,5 +103,5 @@ Content the scan could not read makes it incomplete (exit 2); it never counts as
 
 - [What a scan reads](../what-a-scan-reads.md), [the rules](../rules.md) and [the measured rates](../measured-rates.md)
 - [Settings](../settings.md), [presets](../presets.md) and [reports](../reports.md)
-- Options with a page of their own: [`--probe`](../probing.md), [`--follow-references`](../following-references.md), [`--inspect-packages`](../inspecting-packages.md), [`--osv`](../known-vulnerabilities.md), [`--advisories-live`](../advisories.md), [`--analyze`](../analyzer.md), [`--save-attestations`](../attestations.md), [`--user`](../workstation.md), [`--upload`](../connected-mode.md)
+- Options with a page of their own: [`--probe`](../probing.md), [`--follow-references`](../following-references.md), [`--inspect-packages`](../inspecting-packages.md), [`--opinions`](../opinions.md), [`--osv`](../known-vulnerabilities.md), [`--advisories-live`](../advisories.md), [`--analyze`](../analyzer.md), [`--save-attestations`](../attestations.md), [`--user`](../workstation.md), [`--upload`](../connected-mode.md)
 - [`spellwarden baseline`](baseline.md) to accept a finding, [`spellwarden lock`](lock.md) to notice a change

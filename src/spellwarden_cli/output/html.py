@@ -36,7 +36,7 @@ from spellwarden_cli.output.text import (
     passed,
     retried,
 )
-from spellwarden_cli.report import Report, ReportFinding, lowered_note, member_text, rule_fix, split_in_tests
+from spellwarden_cli.report import Report, ReportFinding, lowered_note, member_text, opinion_line, rule_fix, split_in_tests
 
 CSP = "default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'"
 RULE_DOCS = "https://spellwarden.ai/docs/rules/{}?utm_source=scanner&utm_medium=html-report&utm_campaign=rule-docs"
@@ -125,6 +125,9 @@ def _finding(report: Report, row: ReportFinding, number: int) -> list[str]:
         baseline = row.baseline or {}
         until = f" until {baseline['expires']}" if baseline.get("expires") else ""
         lines.append(f'<p class="accepted">Accepted by the baseline{_e(until)}: {_e(baseline.get("reason", ""))}</p>')
+    second = opinion_line(row)
+    if second is not None:
+        lines.append(f'<p class="opinion">{_e(second)}</p>')
     if link:
         sentence = rule_fix(report.rules.get(f.rule_id))
         if sentence is not None:  # 1.21.0 (P6-15 spec 6.7): the rule's fix sentence and, for three rules, the lines to write

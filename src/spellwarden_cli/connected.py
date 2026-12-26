@@ -744,21 +744,22 @@ def _cap(report: dict, name: str, limit: int, cut: list[str]) -> None:
 
 # 1.17.0 (Phase 4 batch B spec 11.3, 11.4): the notices of the description lint and the analyzer stay with the report on the
 # machine, like their sections
-LOCAL_NOTICES = ("description_lint", "model_assisted", "analysis_incomplete", "analyzer_no_key")
+LOCAL_NOTICES = ("description_lint", "second_opinion", "model_assisted", "analysis_incomplete", "analyzer_no_key")
 
 
 # The keys of a report finding that the upload document leaves out (`reduce_report`); `in_tests` (1.28.0, spec 5.5) is
 # presentation only, so the upload body stays byte-identical to 1.27.0's; `lowered_from` (1.29.1) stays with the report on the
 # machine: the hosted server validates the body, and the scanner has already answered what `--fail-on` needs from it. 1.32.0
 # (reviewed lines spec 2026-12-07 section 5.6): `reviewed` too; the server finds review candidates itself, from the fingerprint
-REPORT_ONLY_FINDING_KEYS = ("tags", "fix", "rule_url", "fix_lines", "in_tests", "lowered_from", "reviewed", "from_feed")
+REPORT_ONLY_FINDING_KEYS = ("tags", "fix", "rule_url", "fix_lines", "in_tests", "lowered_from", "reviewed", "from_feed",
+                            "opinion")
 # 1.31.0 (engine 1.31.0 spec 5.12, D28): the rules whose findings the upload leaves out until the hosted contract admits them
 DEPENDENCY_PREFIX = "SW-DEP-"
 # 2.0.0: those that name no advisory. They stay on the machine whatever the policy answer says: the service would hold each
 # against its own lookup of advisories
 OWN_DEPENDENCY_RULES = "SW-DEP-003, SW-DEP-004"
 # 2.0.0: blocks of the report that the service does not read
-REPORT_ONLY_BLOCKS = ("lint", "analysis", "references", "inspected_packages", "capabilities", "capability_changes")
+REPORT_ONLY_BLOCKS = ("lint", "analysis", "opinions", "references", "inspected_packages", "capabilities", "capability_changes")
 
 
 def dependency_notice(report: Report, *, sent: bool = False) -> Notice | None:

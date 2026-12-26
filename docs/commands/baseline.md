@@ -3,6 +3,7 @@
 Accepts findings you have looked at, each with a reason and an end date, in `.spellwarden/baseline.yml`. An accepted finding stays in every report, marked with its reason, and no longer fails the scan. When its date passes it counts again, so nothing is accepted for ever.
 
 - `baseline add` accepts findings: one by its fingerprint, or all current ones when you start with Spellwarden in an existing repository.
+- `baseline review` goes through the findings that a model called likely harmless ([second opinion](../opinions.md)) and asks you about each one.
 - `baseline list` shows every entry and its state.
 - `baseline prune` removes entries that match nothing any more or that ended more than 30 days ago.
 
@@ -33,6 +34,16 @@ $ spellwarden scan
 | `--finding-path PATH` | With --rule: the finding's path, kept in the entry. |
 | `--expires YYYY-MM-DD` | The last day the entries count. |
 | `--days N` | Expiry after N days (default 90; 30 for a malicious indicator or an advisory match). |
+| `--as-of YYYY-MM-DD` | The evaluation date (default: today in UTC). |
+| `--follow-links` | Follow a linked directory in an instruction folder and an instruction file that is a link to a link, as `scan --follow-links` does. |
+| `--osv-db DIR` | Look the dependencies up in the offline OSV database in DIR, as `scan --osv-db` does, so SW-DEP findings can be accepted and kept; no network call. |
+
+### `spellwarden baseline review`
+
+| Option | What it does |
+|---|---|
+| `PATH` | The scan root (default: the current directory). |
+| `--report FILE` | The JSON report of a `scan --opinions` of this folder. |
 | `--as-of YYYY-MM-DD` | The evaluation date (default: today in UTC). |
 | `--follow-links` | Follow a linked directory in an instruction folder and an instruction file that is a link to a link, as `scan --follow-links` does. |
 | `--osv-db DIR` | Look the dependencies up in the offline OSV database in DIR, as `scan --osv-db` does, so SW-DEP findings can be accepted and kept; no network call. |

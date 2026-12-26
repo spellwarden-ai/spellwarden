@@ -52,6 +52,7 @@ The [README](../README.md) is the short version. These pages hold everything els
 - [The code inside packages](inspecting-packages.md): `--inspect-packages`, and names one slip from another
 - [Advisories](advisories.md): skills and servers known to be bad
 - [The model-assisted analyzer](analyzer.md): `--analyze`, with a hosted or a local model
+- [A second opinion on findings](opinions.md): `--opinions`, and `baseline review`
 - [Signed attestations](attestations.md): statements others can check
 - [Workstations](workstation.md): `scan --user` and its upload
 - [Connected mode](connected-mode.md): the hosted product's policy, registry gate and uploads

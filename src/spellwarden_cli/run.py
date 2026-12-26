@@ -71,6 +71,7 @@ class ScanOptions:
     scope: str | None = ""  # the scan root below its work tree (`ci.scan_scope`, P41); None: outside the grammar of 8.4
     config: str | None = None  # the `--config` argument (O4 spec 6.5: where findings on remote agents point), None without it
     analyze: AnalyzeOptions | None = None  # 1.17.0 (Phase 4 batch B spec 11.3): `--analyze` and its flags; None without it
+    opinions: AnalyzeOptions | None = None  # 2.0.0: `--opinions`, with the flags of the model endpoint
     # 1.19.0: `--staged`, the git index the files, the settings, the baseline and the lock come from (nothing is sent to
     # Spellwarden); None: the working tree
     staged: files.StagedIndex | None = None
@@ -357,6 +358,11 @@ def scan(options: ScanOptions) -> Report:
     skill_lints = skill_lint(found, refused)
     if skill_lints is not None:
         notices.append(lint_notice(skill_lints))
+    second = None
+    if options.opinions is not None:
+        from spellwarden_cli import opinions  # here, like `analysis`
+
+        findings, second = opinions.give(found, findings, options.opinions, {rule.id: rule.title for rule in rules}, notices)
     analysed = None
     if options.analyze is not None:
         from spellwarden_cli import analysis  # here: a scan without --analyze imports neither it nor the model client
@@ -371,7 +377,7 @@ def scan(options: ScanOptions) -> Report:
         agents=tuple(agent_reports), root_name=os.path.basename(options.root), details=scan_details(found),
         connected=({**connected.report_block(state, context), "registry": registry}
                    if state is not None and context is not None else None), lint=skill_lints,
-        capabilities=summaries, capability_changes=changes, references=referred, analysis=analysed,
+        capabilities=summaries, capability_changes=changes, references=referred, analysis=analysed, opinions=second,
         dependencies=dependency_phase.block, inspected_packages=inspected,
         dependency_files_checked=dependency_phase.checked_files)
     report = report.sorted()

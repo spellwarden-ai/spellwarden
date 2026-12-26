@@ -132,7 +132,9 @@ NOTICE_CODES = ("no_agent_content", "git_unavailable", "exec_bits_unknown", "sym
                 "references_fork_disabled", "reference_not_judged", "reference_not_pinned", "reference_not_locked",
                 "reference_changed",
                 # 2.0.0: the packages of --inspect-packages
-                "packages_fork_disabled", "package_not_inspected", "package_hash_mismatch")
+                "packages_fork_disabled", "package_not_inspected", "package_hash_mismatch",
+                # 2.0.0: `--opinions`
+                "second_opinion")
 # 1.37.0: what the advisory check says of itself. Every output shows these, also one that has no list of notices, and none is
 # uploaded to a service that does not take advisory findings
 ADVISORY_NOTICES = ("advisories_live", "advisories_not_looked_up", "advisories_cache_unused", "advisories_feed_disagrees",
@@ -213,6 +215,9 @@ class ReportFinding:
     in_tests: bool = False
     # 1.37.0: a match only the live advisory feed gives, not the advisories the scanner ships; serialised only when true
     from_feed: bool = False
+    # 2.0.0: the second opinion of the user's model under `--opinions` (`spellwarden_scan.opinion.Opinion.to_dict`). Beside the
+    # finding only: it orders the findings of one severity and is never part of `exit_code()`
+    opinion: dict | None = None
 
     @property
     def accepted_by_review(self) -> bool:
@@ -228,6 +233,8 @@ class ReportFinding:
             entry["in_tests"] = True
         if self.from_feed:
             entry["from_feed"] = True
+        if self.opinion is not None:
+            entry["opinion"] = self.opinion
         return entry
 
 
@@ -405,9 +412,23 @@ def lowered_note(finding: Finding, suppressed: bool = False) -> str | None:
     return note
 
 
+OPINION_WORDS = {"real": "likely real", "harmless": "likely harmless", "unsure": "cannot tell"}
+OPINION_ORDER = {"real": 0, "unsure": 1, "harmless": 2}
+
+
+def opinion_line(rf: ReportFinding) -> str | None:
+    """What every report says of a finding's second opinion; each writer escapes it."""
+    if rf.opinion is None:
+        return None
+    quote = rf.opinion["quote"]
+    return (f"Second opinion, {OPINION_WORDS[rf.opinion['opinion']]}: {rf.opinion['reason']} "
+            f"({quote['path']}:{quote['line']} \"{quote['text']}\")")
+
+
 def finding_order(rf: ReportFinding) -> tuple:
     f = rf.finding
-    return (SEVERITY_RANK[fail_severity(f)], f.rule_id, f.location.path, f.location.line or 0, f.fingerprint, rf.item)
+    second = OPINION_ORDER[rf.opinion["opinion"]] if rf.opinion is not None else 1
+    return (SEVERITY_RANK[fail_severity(f)], second, f.rule_id, f.location.path, f.location.line or 0, f.fingerprint, rf.item)
 
 
 def _notice_order(notice: Notice) -> tuple:
@@ -450,6 +471,7 @@ class Report:
     # without it (not serialised). Advisory: its verdicts never change the exit code (for a skill the analyzer could not
     # read, spec:Q4: `analysis.incomplete_analysis_is_scan_error`).
     analysis: tuple[dict, ...] | None = None
+    opinions: dict | None = None  # 2.0.0: what `--opinions` asked and got (`opinions.give`); None without it
     # 2.0.0: what each skill can do (`can_do.for_report`), one entry per skill, None unless asked for; and what changed in it
     # since the lock file, empty when nothing did or the lock holds no such block. Facts: neither changes the exit code
     capabilities: tuple[dict, ...] | None = None
@@ -560,6 +582,8 @@ def to_json_dict(report: Report) -> dict:
         document["lint"] = [entry.to_dict() for entry in report.lint]
     if report.analysis is not None:
         document["analysis"] = [dict(entry) for entry in report.analysis]
+    if report.opinions is not None:
+        document["opinions"] = dict(report.opinions)
     if report.capabilities is not None:
         document["capabilities"] = [dict(entry) for entry in report.capabilities]
     if report.capability_changes:

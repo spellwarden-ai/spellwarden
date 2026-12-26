@@ -12,6 +12,7 @@ spellwarden lock [PATH] --approve ITEM [--approve ITEM]... [--probe] [--follow-l
 spellwarden guard --item ITEM [--lock PATH] -- COMMAND [ARG]...
 spellwarden baseline add [PATH] (--fingerprint FP... | --all) --reason TEXT [--expires YYYY-MM-DD | --days N] [--follow-links] [--osv-db DIR]
 spellwarden baseline add [PATH] --fingerprint FP --rule SW-REG-NNN|SW-ORG-NNN|SW-DEP-NNN|SW-ADV-NNN|SW-A2A-020|SW-A2A-021|SW-A2A-022|SW-A2A-023 [--finding-path PATH] --reason TEXT [--expires YYYY-MM-DD | --days N] [--follow-links]
+spellwarden baseline review [PATH] --report FILE [--follow-links] [--osv-db DIR]
 spellwarden baseline prune [PATH] [--follow-links] [--osv-db DIR]
 spellwarden baseline list [PATH] [--follow-links] [--osv-db DIR]
 spellwarden osv download DIR [--ecosystem npm|PyPI]...

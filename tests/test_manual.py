@@ -12,7 +12,7 @@ from manual import README, ROOT, SECTIONS, _lines, manual, slug
 from spellwarden_cli.main import build_parser
 
 BLOB = "https://github.com/spellwarden-ai/spellwarden/blob/main/"
-COMMANDS = {"scan": "scan", "lock": "lock", "baseline add": "baseline", "baseline list": "baseline", "baseline prune": "baseline",
+COMMANDS = {"scan": "scan", "lock": "lock", "baseline add": "baseline", "baseline list": "baseline", "baseline prune": "baseline", "baseline review": "baseline",
             "guard": "guard", "rules": "rules", "hash": "hash", "verify": "verify", "osv download": "osv-download",
             "otel normalise": "otel-normalise", "pins pull": "pins-pull", "ci comment": "ci-comment", "ci-run": "ci-run",
             "version": "version"}

@@ -193,11 +193,15 @@ def _add_scan(commands) -> None:
     scan.add_argument("--analyze", action="store_true",
                       help="also send each skill's SKILL.md and scripts, the instruction files, the hook commands and, with "
                            "--probe, the MCP servers' descriptions to your model endpoint for an advisory review")
-    scan.add_argument("--model-endpoint", metavar="URL", help="with --analyze: your OpenAI-compatible endpoint")
-    scan.add_argument("--model", metavar="NAME", help="with --analyze: the model name the endpoint expects")
+    scan.add_argument("--opinions", action="store_true",
+                      help="also ask your model endpoint for a second opinion on each SW-SKL finding at medium or above: likely "
+                           "real, likely harmless or cannot tell; a note beside the finding, which changes no result")
+    scan.add_argument("--model-endpoint", metavar="URL", help="with --analyze or --opinions: your OpenAI-compatible endpoint")
+    scan.add_argument("--model", metavar="NAME", help="with --analyze or --opinions: the model name the endpoint expects")
     scan.add_argument("--analyze-max-bytes", type=int, metavar="N",
                       help="with --analyze: the bound of what one skill, or one other item, may send (default 120000)")
-    scan.add_argument("--analyze-cache", metavar="DIR", help="with --analyze: keep analysed results in DIR and reuse them")
+    scan.add_argument("--analyze-cache", metavar="DIR",
+                      help="with --analyze or --opinions: keep the model's results in DIR and reuse them")
     talk = scan.add_mutually_exclusive_group()
     talk.add_argument("--quiet", action="store_true", help="print only the requested outputs and errors")
     talk.add_argument("--verbose", action="store_true", help="print network events and timings to stderr")
@@ -347,7 +351,8 @@ def _scan_report(args: argparse.Namespace, context, credentials: Credentials,
                               env=dict(os.environ), log=log, context=context, revision=source, credentials=credentials,
                               api_url=api_url if overridden and staged is None else None,
                               as_of_given=args.as_of is not None, scope=scope, config=args.config,
-                              analyze=_analyze_options(args, model_key), staged=staged,
+                              analyze=_analyze_options(args, model_key),
+                              opinions=_analyze_options(args, model_key, "opinions"), staged=staged,
                               follow_links=getattr(args, "follow_links", False),
                               follow_references=getattr(args, "follow_references", False),
                               inspect_packages=getattr(args, "inspect_packages", False),
@@ -370,9 +375,10 @@ def _scan_report(args: argparse.Namespace, context, credentials: Credentials,
     return report, telemetry
 
 
-def _analyze_options(args: argparse.Namespace, key: Secret | None):
-    """The `AnalyzeOptions` of `--analyze`, None without it (then `analysis` is not imported: spec 11.3, off by default)."""
-    if not getattr(args, "analyze", False):
+def _analyze_options(args: argparse.Namespace, key: Secret | None, flag: str = "analyze"):
+    """The `AnalyzeOptions` of `--analyze` or `--opinions`, None without it
+    (then `analysis` is not imported: spec 11.3, off by default)."""
+    if not getattr(args, flag, False):
         return None
     from spellwarden_cli import analysis  # here: only a scan with --analyze imports it
 
@@ -505,15 +511,17 @@ def _analyze_problem(args: argparse.Namespace) -> str | None:
     """Phase 4 batch B spec 11.3: what `--analyze` and its flags need, as argparse would word a usage error."""
     flags = (("--model-endpoint", args.model_endpoint is not None), ("--model", args.model is not None),
              ("--analyze-max-bytes", args.analyze_max_bytes is not None), ("--analyze-cache", args.analyze_cache is not None))
+    asked = "--analyze" if args.analyze else "--opinions"
     if not args.analyze:
         for flag, given in flags:
-            if given:
+            if given and (flag == "--analyze-max-bytes" or not args.opinions):
                 return f"{flag} needs --analyze"
-        return None
+        if not args.opinions:
+            return None
     if args.user:
-        return "--analyze reads a repository's skills and cannot be used with --user"
+        return f"{asked} reads a repository's skills and cannot be used with --user"
     if args.model_endpoint is None or not args.model:
-        return "--analyze needs --model-endpoint and --model"
+        return f"{asked} needs --model-endpoint and --model"
     from spellwarden_cli.model_client import endpoint_problem  # under --analyze only
 
     problem = endpoint_problem(args.model_endpoint)

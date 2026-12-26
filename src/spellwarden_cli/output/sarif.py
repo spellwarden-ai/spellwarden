@@ -98,6 +98,11 @@ def _result(report: Report, item: ReportFinding, index: dict[str, int], instruct
         result.setdefault("properties", {})["lowered_from"] = finding.lowered_from
     if item.in_tests:  # 1.28.0 (spec 5.6): presentation only; level, fingerprints and suppressions are unchanged
         result.setdefault("properties", {})["in_tests"] = True
+    if item.opinion is not None:  # 2.0.0: a note beside the finding; level and suppressions are unchanged
+        said = item.opinion
+        result.setdefault("properties", {})["second_opinion"] = {
+            "opinion": said["opinion"], "reason": escape.message(said["reason"]),
+            "quote": {name: escape.message(held) if isinstance(held, str) else held for name, held in said["quote"].items()}}
     if finding.fix_lines is not None:  # 1.21.0 (P6-15 spec 6.8): the setting lines, text to copy; never a SARIF `fixes` object
         result.setdefault("properties", {})["fix_lines"] = finding.fix_lines.to_dict()
     if finding.advisory is not None:  # 1.31.0 (spec 8.4)
