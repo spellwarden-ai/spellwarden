@@ -597,8 +597,14 @@ class Shell(Reading):
                 return Value((name,))
             return printed if printed.texts else replace(printed, texts=(fv.hole(""),))
         if kind == "string":
-            return self.concat(self._held(Value((textread._dq_unescape(textread.text(child)),))) if child.type in ("string_content", "escape_sequence") else self.word(child)
-                             for child in node.children if child.type != '"')
+            raw, end, parts = node.text or b"", node.start_byte, []
+            for child in node.children:
+                if child.start_byte > end:  # the line ends between two pieces are no nodes
+                    parts.append(Value((raw[end - node.start_byte:child.start_byte - node.start_byte].decode("utf-8", "replace"),)))
+                end = child.end_byte
+                if child.type != '"':
+                    parts.append(self._held(Value((textread._dq_unescape(textread.text(child)),))) if child.type in ("string_content", "escape_sequence") else self.word(child))
+            return self.concat(parts)
         if kind == "concatenation":
             return self.concat(self.word(child) for child in node.children)
         if kind == "array":
@@ -1502,6 +1508,8 @@ class Shell(Reading):
 def _wanted(text: str) -> bool:
     """Whether a text names both ends of a flow; no other text is parsed for this reader."""
     if fv.SEND_WORDS.search(text) is not None and (fv.PATH_WORDS.search(text) is not None or fv.ENVIRONMENT_WORDS.search(text) is not None):
+        return True
+    if drop_hosts.named(text) and fv.SECRET_NAME.search(text) is not None and fv.SEND_WORDS.search(text) is not None:  # one variable is enough there
         return True
     return fv.FETCH_WORDS.search(text) is not None and fv.RUN_WORDS.search(text) is not None
 

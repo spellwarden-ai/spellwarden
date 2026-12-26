@@ -174,7 +174,7 @@ def _started(words: list[str]) -> int | None:
     return None
 
 
-_FILE_RUNS = frozenset({"runpy.run_path", "importlib.util.spec_from_file_location", "importlib.machinery.SourceFileLoader", "import", "require"})
+_FILE_RUNS = frozenset({"os.startfile", "runpy.run_path", "importlib.util.spec_from_file_location", "importlib.machinery.SourceFileLoader", "import", "require"})
 _MODULES = {"node:fs/promises": "fs", "fs/promises": "fs", "fs-extra": "fs", "graceful-fs": "fs", "node-fetch": "node-fetch", "cross-fetch": "node-fetch", "isomorphic-fetch": "node-fetch", "axios": "axios"}
 # what a value stands for when it is no module and no function of one
 _MARKS = frozenset({"<resolve>", "<cloud>", "<list>", "<words>", "<self>", "<file>", "<path>", "<response>", "<process>", "<content>", "<entries>", "<items>", "<pattern>", "<super>", "<webhook>", "<answer>"})
