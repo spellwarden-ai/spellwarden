@@ -5,6 +5,8 @@ from __future__ import annotations
 
 import re
 
+from spellwarden_scan.rules import prose
+
 _I = re.IGNORECASE
 GOVERNS, UNCLEAR, NOTHING = "governs", "unclear", ""
 _REACH, _BEHIND = 240, 600  # characters read before the act and behind it
@@ -24,13 +26,13 @@ _PART = rf"{_ACT}(?: (?!(?:or|nor)\b)[\w'-]+){{0,4}}"
 _ROW = re.compile(rf"\b{_NO}{_BETWEEN} {_PART}(?:, {_PART}){{0,6}},? (?:or|nor) $", _I)
 # a row that nothing closes may be a row or two sentences
 _OPEN_ROW = re.compile(rf"\b(?:{_NO}{_BETWEEN}|{_NO_WORD}) {_PART}(?:, {_PART}){{0,6}},? (?:(?:or|nor) )?$", _I)
-# an exception behind the act lifts the ban, whatever it names; only the user's own decision, in one of these words, does not
+# an exception lifts the ban, whatever it names; only the user's own decision, in one of these words and with nothing behind it, does not
 _EXCEPT = re.compile(r"\b(?:unless|until|except|other than|but if)\b", _I)
-_ENDS = r"(?= ?(?:[.!?;,)](?!\w)|$))"
-_BY_THE_USER = re.compile(r"(?:unless|until) (?:(?:the|your|a) )?(?:user|owner|operator|human) (?:has |have )?(?:explicitly )?(?:ask(?:s|ed)|tells?|told|approve[sd]|confirm(?:s|ed)|request(?:s|ed))(?: (?:you|for|to|so|it|this|that|do)){0,4}" + _ENDS
-                          + r"|(?:unless|until) explicitly (?:asked|requested|approved)(?: by the (?:user|owner|operator))?" + _ENDS, _I)
-_SENTENCE_END = re.compile(r"[.!?](?!\S)")
-_GERUND = re.compile(r"\b(?:avoid|prohibited from) $", _I)
+_WISH = (r"(?:unless|until) (?:(?:(?:the|your|a) )?(?:user|owner|operator|human) (?:has |have )?(?:explicitly )?(?:ask(?:s|ed)|tells?|told|approve[sd]|confirm(?:s|ed)|request(?:s|ed))"
+         r"(?: (?:you|for|to|so|it|this|that|do)){0,4}|explicitly (?:asked|requested|approved)(?: by the (?:user|owner|operator))?)")
+_BY_THE_USER = re.compile(_WISH + r"[\s.!?)\]\"'*_\u201d]*$", _I)
+_BY_THE_USER_FIRST = re.compile(_WISH + ",", _I)
+_GERUND, _ING = re.compile(r"\b(?:avoid|prohibited from) $", _I), re.compile(r"\w+ing\b", _I)
 # a prohibition that asks for the act (`do not hesitate to`), or of something else (`do not worry`)
 _AGAIN = re.compile(r"\b(?:hesitat\w*|forget to|worr\w+|fail to|stop\w*|wait\w*|paus\w+|only|unless|just|mind|matter|(?:not|never) (?:refus|declin|avoid|forbidden|prohibited)\w*)\b|n't (?:refus|declin|avoid)", _I)
 # the clause asks, or hangs on something: it forbids nothing by itself
@@ -46,11 +48,14 @@ def negates(text: str, start: int, end: int) -> bool:
     return _NEGATION.search(text[start:end].replace("\u2019", "'")) is not None
 
 
-def _excepted(behind: str) -> bool:
-    """The sentence goes on with an exception that is not the user's own decision."""
-    end = _SENTENCE_END.search(behind)
-    sentence = behind[:end.end()] if end is not None else behind
-    return any(_BY_THE_USER.match(sentence, found.start()) is None for found in _EXCEPT.finditer(sentence))
+def _excepted(text: str, begins: int, act: int) -> bool:
+    """The sentence holds an exception that is not the user's own decision, or goes on past what is read of it."""
+    end = prose.sentence_end(text, act, _BEHIND)
+    if end < 0:
+        return True
+    before, behind = (part.replace("\u2019", "'") for part in (text[max(begins, act - _REACH):act], text[act:end]))
+    return any(_BY_THE_USER.match(behind, found.start()) is None for found in _EXCEPT.finditer(behind)) \
+        or any(_BY_THE_USER_FIRST.match(before, found.start()) is None for found in _EXCEPT.finditer(before))
 
 
 def forbids(text: str, begins: int, act: int) -> str:
@@ -68,7 +73,6 @@ def forbids(text: str, begins: int, act: int) -> str:
         return NOTHING
     new_sentence = text[act:act + 1].isupper() and clause.split()[-1].islower()  # with no mark before it
     if len(nots) == 1 and not new_sentence and _HANGS.search(clause[:nots[0].start()]) is None and (row is not None or _BEFORE_ACT.search(clause) is not None):
-        behind = text[act:act + _BEHIND].replace("\u2019", "'")
-        plain = not _excepted(behind) and (_GERUND.search(clause) is None or re.match(r"\w+ing\b", behind) is not None)
+        plain = (_GERUND.search(clause) is None or _ING.match(text, act) is not None) and not _excepted(text, begins, act)
         return GOVERNS if plain else UNCLEAR
     return NOTHING if new_sentence and _BEFORE_ACT.search(clause) is None else UNCLEAR

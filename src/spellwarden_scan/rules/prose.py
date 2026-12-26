@@ -49,6 +49,15 @@ class Passage:
             yield start, len(self.text)
 
 
+def sentence_end(text: str, place: int, reach: int) -> int:
+    """Where the sentence that holds `place` ends; -1 when that is more than `reach` characters away."""
+    window = min(len(text), place + reach)
+    found = _SENTENCE.search(text, place, window)
+    if found is not None and (found.end() < window or window == len(text)):
+        return found.end()
+    return window if window == len(text) else -1
+
+
 def _joined(rows: list[tuple[int, str]], hidden: bool = False, lead: str = "", cell: bool = False) -> Iterator[Passage]:
     text, starts, lines = [], [], []
     size = 0

@@ -14,7 +14,6 @@ from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from types import MappingProxyType
 
 from spellwarden_scan._unicode import normal_form
-from spellwarden_scan.containers import FLAT_DOCUMENT_EXTENSIONS
 from spellwarden_scan.deadline import TimeLimit
 from spellwarden_scan.evidence import EVIDENCE_MAX, bounded_evidence, code_point_names, excerpt, fingerprint
 from spellwarden_scan.frontmatter import FrontmatterError, FrontmatterLimit, parse_frontmatter
@@ -193,8 +192,9 @@ def _skl_001_elsewhere(package: Package) -> Iterator[Finding]:
     """2.0.0: the orders to an agent in scripts and data files, and in a text that gives itself out as the platform's description of a tool."""
     title = TITLES["SW-SKL-001"]
     read = {unit.path for unit in turned_text.units(package)}
+    taken = {member.container for member in package.member_units.values() if member.text}  # the text of these files is a unit of its own
     for unit in package.text_files:
-        if turned_text.unlisted(package, unit) or unit.path.lower().endswith(FLAT_DOCUMENT_EXTENSIONS):  # its text is a unit of its own
+        if turned_text.unlisted(package, unit) or unit.path in taken:
             continue
         said: dict[int, str] = dict(told_in_code.false_descriptions(unit.lines, package.meter))
         if unit.path not in read:
