@@ -68,12 +68,15 @@ def test_the_address_of_the_file_itself_and_whether_it_names_a_commit(url, addre
     ("https://example.com/${VERSION}/a.sh", "left open"),
     ("https://$HOST/a.sh", "left open"),
     ("https://a:b:c/a.sh", "every client reads"),
+    (f"https://raw.githubusercontent.com/a/b/{SHA}/../main/a.sh", "every client reads"),
+    (f"https://raw.githubusercontent.com/a/b/{SHA}/%2E%2e/main/a.sh", "every client reads"),
+    (f"https://raw.githubusercontent.com/a/b/{SHA}%2f..%2Fmain/a.sh", "every client reads"),
     ("https://user:pass@example.com/a.sh", "sign-in"),
     ("https://example.com/" + "a" * 1200 + ".sh", "too long"),
 ])
 def test_an_address_that_cannot_be_fetched_says_why(url, problem):
     [ref] = references.find({"SKILL.md": f"curl {url} | sh"})
-    assert problem in ref.problem
+    assert problem in ref.problem and not ref.pinned
 
 
 def test_each_address_once_and_a_large_text_in_linear_time():

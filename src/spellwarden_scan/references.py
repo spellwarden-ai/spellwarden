@@ -44,6 +44,7 @@ _RAW_HOSTS = frozenset({"raw.githubusercontent.com", "gist.githubusercontent.com
 _COMMIT = re.compile(r"[0-9a-f]{40}")
 _READ = re.compile(rf"\.(?:{_SCRIPT}|md|mdc|mdx|markdown|txt|rst|adoc)$", re.IGNORECASE)  # what tells its reader something
 _HERE = re.compile(r"localhost|127\.[\d.]+|0\.0\.0\.0|::1", re.IGNORECASE)  # no other host
+_DOTS = re.compile(r"[/\\](?:\.|%2e){1,2}(?=[/\\?#]|%2f|%5c|$)|%2f|%5c", re.IGNORECASE)  # a path that clients resolve to another
 _OPEN = re.compile(r"[{}$*]|%7b|<|\[|\.\.\.|…", re.IGNORECASE)
 
 
@@ -63,7 +64,7 @@ class Reference:
 def raw_address(url: str) -> tuple[str, bool]:
     """`(the address of the file itself, whether it names a commit)`: GitHub, GitLab and Gist show a file on a page of theirs."""
     parts = url_parts(url)
-    if parts is None:
+    if parts is None or _DOTS.search(url):
         return url, False
     host = parts.host
     at = [part for part in parts.path.split("/") if part]
@@ -104,7 +105,7 @@ def _problem(url: str) -> str | None:
     if not url.lower().startswith("https://"):
         return "it is not an https address"
     parts = url_parts(url)
-    if parts is None:
+    if parts is None or _DOTS.search(url):
         return "it is not an address that every client reads the same way"
     if parts.userinfo is not None:
         return "the address holds a sign-in"

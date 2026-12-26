@@ -50,8 +50,13 @@ _REASONS = {
 
 def shown(url: str) -> str:
     """`url` with its credentials masked, each part of the path and each pair of the query on its own: a long path in one piece
-    reads like a random token, and so does the commit that pins a file."""
-    parts = re.split(r"([/?&#])", url)
+    reads like a random token, and so does the commit that pins a file. A sign-in before the host is masked whole."""
+    scheme, mark, rest = url.partition("://")
+    end = next((at for at, letter in enumerate(rest) if letter in "/?#"), len(rest))
+    sign_in, at_sign, _host = rest[:end].rpartition("@")
+    if at_sign:
+        rest = "***" + rest[len(sign_in) :]
+    parts = re.split(r"([/?&#])", scheme + mark + rest)
     return "".join(part if re.fullmatch(r"[/?&#]?|[0-9a-f]{40}", part) else mask_credentials(part) for part in parts)
 
 
@@ -185,7 +190,8 @@ def _judge(
     """The findings of one fetched file, moved to the line that names it, and why it was not judged."""
     ref, content = entry.reference, entry.content or b""
     name = re.sub(r"[^\w.-]", "_", ref.address.partition("?")[0].rsplit("/", 1)[-1])[-100:] or "file"
-    script = references.SCRIPT.search(name) is not None or content.startswith(b"#!")
+    script = references.SCRIPT.search(name) is not None
+    runs = script or content.startswith(b"#!")  # beside its reading as a text: what is fetched does not choose how it is read
     try:
         result = scan_skill_package(
             {name: content},
@@ -193,7 +199,7 @@ def _judge(
             root="",
             kind="instructions",
             markdown_paths=frozenset() if script else frozenset({name}),
-            executable_paths=frozenset({name}) if script else frozenset(),
+            executable_paths=frozenset({name}) if runs else frozenset(),
             **scan,
             **({"deadline": deadline} if deadline is not None else {}),
         )
