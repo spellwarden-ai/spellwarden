@@ -51,7 +51,8 @@ def _marked(line: str, told: re.Match[str]) -> bool:
 
 def _for_now(file: str) -> bool:
     """A file in the folder for temporary files, wherever its path turns."""
-    return _FOR_NOW.match(posixpath.normpath(file)) is not None
+    whole = posixpath.normpath(file.replace("\\", "/"))
+    return _FOR_NOW.match(whole) is not None and ".." not in whole.split("/") and re.search(r"[$%`]", whole[1:]) is None
 
 
 __all__ = ["WAY", "orders"]

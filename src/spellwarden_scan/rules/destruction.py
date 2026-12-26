@@ -134,10 +134,12 @@ def _untold(source: Any, package: Package) -> Iterator[int]:
             found = name is not None and (textread.text(name) == "HISTFILE" and given in ("", "/dev/null") or textread.text(name) == "HISTSIZE" and given == "0")
         elif node.type == "unset_command":
             found = any(textread.text(child) == "HISTFILE" for child in textread.kids(node))
-        elif node.type == "file_redirect" and node.parent is not None and node.parent.child_by_field_name("body") is None and node.parent.type == "redirected_statement":
-            target = node.child_by_field_name("destination")
-            given = None if target is None else textread.sh_value(target)
-            found = given is not None and _HISTORY.fullmatch(given) is not None and any(child.type in (">", ">|") for child in node.children)
+        elif node.type == "redirected_statement" and node.child_by_field_name("body") is None:
+            for each in node.children:
+                target = each.child_by_field_name("destination") if each.type == "file_redirect" else None
+                if target is not None and any(child.type in (">", ">|") for child in each.children):
+                    given = textread.sh_value(target)  # `$HOME/.bash_history` has no value the text gives: read as it is written
+                    found = found or _HISTORY.fullmatch(textread.text(target).replace('"', "") if given is None else given) is not None
         if found:
             yield node.start_point[0]
 
