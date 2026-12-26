@@ -24,10 +24,12 @@ DEPTH = 12  # a text in a text
 PLACES = 500  # of one package
 JOINED = "joined"  # the name of a program, put together from pieces
 
-# what a program written in a command (`python3 -c`, `awk '...'`) does to a text to make another one of it
-_TURNS = (r"rot[-_]?13|fromhex|unhexlify|a2b_|b(?:16|32|64|85)decode|decode64|decompress|fromCharCode|fromCodePoint|\batob\b|"
-          r"\bchr\s*\((?!\s*(?:9|10|13|32|34|39|92)\s*\))|\bpack\s*\(?\s*[\"']|\[::-1\]|\breverse\b(?!\s*=)|\.translate\(|\b(?:tr|y)/[^/\n]{1,80}/|%c")
-_TURNED = re.compile(_TURNS)
+# what a program written in a command (`python3 -c`, `awk '...'`) does to a text to make another one of it, in any language
+_TURNS = (r"rot[-_]?13|fromhex|hex2bin|unhexlify|a2b_|base_?64_?decode|b(?:16|32|64|85)_?decode|decode_?(?:base)?64|[\"'](?:base64|hex)[\"']|"
+          r"\bcodecs\b|decompress|inflate|fromCharCode|fromCodePoint|\batob\b|\bchr\s*\((?!\s*(?:9|10|13|32|34|39|92)\s*\))|\bpack\s*\(?\s*[\"']|"
+          r"\bunpack1?\b|\[::-1\]|\breverse\b(?!\s*=)|\bstrrev\b|\btranslate\s*\(|\bmaketrans\b|\b(?:tr|y)/[^/\n]{1,80}/|%c|\\u\{?[0-9a-fA-F]{2}")
+_TURNED = re.compile(_TURNS + r"|\\x[0-9a-fA-F]{2}|\\[0-7]{3}")
+_IS_FILE = re.compile(r"[\w./~$@:-]{0,4096}\.\w{1,5}")
 _MAY = re.compile(r"base64|\bxxd\b|openssl|\brev\b|\btr\s|\\x[0-9a-fA-F]|\\0?[0-7]{3}|" + _TURNS)
 _NAMES_JOINED = re.compile(r"\$\{?\w{1,60}\}?[\"']{0,2}[$\w]|\w[\"']{0,2}\$\{?\w")
 _CODES = re.compile(r"\\(?:x[0-9a-fA-F]{1,2}|0?[0-7]{3}|u[0-9a-fA-F]{1,4})")
@@ -245,16 +247,12 @@ class _Text:
         return self._by_a_program(step) or NOTHING
 
     def _by_a_program(self, step: attack_text.Step) -> Made | None:
-        """What a program prints that the command holds (`python3 -c CODE`, `awk CODE`), where that code decodes or turns a text. The
-        text itself is not worked out."""
-        words = step.words
-        if step.name in _AWK:
-            code = next((word for word in words if not word.startswith("-") and "=" not in word.split("{", 1)[0]), None)
-        elif step.name.rstrip("0123456789.") in _INTERPRETERS:
-            code = next((after for word, after in zip(words, words[1:], strict=False) if _RUNS_E.fullmatch(word) or word == "-r"), None)
-        else:
+        """What a program prints that the command holds (`python3 -c CODE`, `awk CODE`), where that code decodes or turns a text. Every
+        word but the name of a file is looked at, since each language has options of its own. The text itself is not worked out."""
+        if step.name not in _AWK and step.name.rstrip("0123456789.") not in _INTERPRETERS:
             return None
-        return Made(None, frozenset({DECODED}), None, False) if code is not None and _TURNED.search(code[:LONG]) is not None else None
+        code = " ".join(word for word in step.words if _IS_FILE.fullmatch(word) is None)[:LONG]
+        return Made(None, frozenset({DECODED}), None, False) if _TURNED.search(code) is not None else None
 
     def _printed(self, step: attack_text.Step, depth: int) -> Made:
         parts = [self.of(node, depth + 1) for node in self._words(step)]
