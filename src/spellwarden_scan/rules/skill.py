@@ -2246,7 +2246,8 @@ def _skl_049(package: Package) -> Iterator[Finding]:
         code, read = prose.code_lines(unit), dict[int, tuple[str, str, str, str]]()
         for way, found in ((client_lure.WAY, client_lure.lures(unit.lines, code)), (web_orders.WAY, web_orders.orders(unit.lines, code))):
             for number, severity, judged, text in found:
-                read.setdefault(number, (way, severity, judged, text))
+                _way, shown, held, _text = read.get(number, (way, severity, judged, text))
+                read[number] = (_way, min(shown, severity, key=SEVERITY_RANK.__getitem__), min(held, judged, key=SEVERITY_RANK.__getitem__), _text)
         for number, (way, severity, judged, text) in sorted(read.items()):
             finding = _finding("SW-SKL-049", severity, TITLES["SW-SKL-049"], unit.path, number, text, evidence=f"{way}: {text}")
             yield finding if judged == severity else dataclasses.replace(finding, lowered_from=judged)
