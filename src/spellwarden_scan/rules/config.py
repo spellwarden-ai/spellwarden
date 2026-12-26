@@ -117,8 +117,13 @@ def _finding(rule_id: str, path: str, line: int, matched: str, evidence: str, se
 
 # `name_tokens` and `secret_named` live in `patterns.py`, shared with evidence masking (r2:F7).
 _REFERENCE = re.compile(r"\$\{[A-Za-z_][A-Za-z0-9_]*\}|\$\{env:[A-Za-z_][A-Za-z0-9_]*\}|\$\{input:[A-Za-z0-9_.-]+\}"
-                        r"|\$[A-Za-z_][A-Za-z0-9_]*")
+                        r"|\$[A-Za-z_][A-Za-z0-9_]*|\$\{user_config\.[A-Za-z_][A-Za-z0-9_]*\}")
+# 2.0.0: a name in braces that stands for the value (`{your-token}`, `{{API_KEY}}`), letters only like `<your-token>`.
+_BRACED = re.compile(r"\{[A-Za-z][A-Za-z _-]*\}|\{\{ ?[A-Za-z][A-Za-z_-]* ?\}\}")
 _SCHEME = re.compile(r"(Bearer|Basic)\s+(.*)", re.IGNORECASE | re.DOTALL)
+# 2.0.0: other scheme words. They only let the reference or placeholder behind them be seen: a literal behind one is reported by
+# SW-CFG-010 as before, and never becomes the critical SW-CFG-002.
+_OTHER_SCHEME = re.compile(r"(?:Token|Api-?Key)\s+(.*)", re.IGNORECASE | re.DOTALL)
 
 
 def is_reference(value: str) -> bool:
@@ -126,7 +131,7 @@ def is_reference(value: str) -> bool:
 
 
 def is_placeholder(value: str) -> bool:
-    return P.PLACEHOLDER_VALUE.fullmatch(value) is not None
+    return P.PLACEHOLDER_VALUE.fullmatch(value) is not None or _BRACED.fullmatch(value) is not None
 
 
 def _literal(value: str) -> str:
@@ -183,7 +188,9 @@ def _cfg_010(config: AgentConfig) -> Iterator[Finding]:
             if not name or not secret_named(name) or _cfg_002_fires(name, value, header):
                 continue
             literal = _literal(value)
-            if len(literal) < 8 or is_reference(literal) or is_placeholder(literal):
+            other = _OTHER_SCHEME.fullmatch(literal)
+            named = other.group(1).strip() if other else literal
+            if len(literal) < 8 or is_reference(named) or is_placeholder(named):
                 continue
             yield _finding("SW-CFG-010", doc.path, entry.line, config_matched("server", entry.name, field, value),
                            f"{entry.name}: {field} holds a literal value (***)")
