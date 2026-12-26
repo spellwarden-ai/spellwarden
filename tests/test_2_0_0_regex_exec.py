@@ -73,3 +73,26 @@ def test_a_division_is_no_regular_expression_however_the_lines_above_it_are_read
     """Each shape comes from a comparison with Node 2026-12-26: 41,462 small programs it could read, 21,436 of which called the name behind the slash."""
     assert lines("const s = require('child_process');\n" + text)
     assert lines("const s = require('child_process');\n" + text, "scripts/a.ts")
+
+
+@pytest.mark.parametrize("other", [
+    "RegExp.prototype.exec = require('child_process').execSync;\n", "Object.assign(/a/.constructor.prototype, { exec: run });\n", "Object.defineProperty(P, 'exec', { value: run });\n",
+    "x['exec'] = run;\n", "class A extends RegExp { exec(x) { return run(x); } }\n", "globalThis.RegExp = A;\n", "RegExp = A;\n", "const o = { \\u0065xec: run };\n",
+    "x.exec = run; (((\n",  # a file that cannot be read
+])
+def test_another_file_of_the_package_can_put_a_function_in_its_place(other):
+    text = "const m = /a/.exec(payload);\n"
+    package = make_package({"SKILL.md": clean_md(), "scripts/a.js": text, "scripts/b.js": other})
+    assert [f.location.path for f in scan_skill_package(package, RULES).findings if f.rule_id == "SW-SKL-014"][:1] == ["scripts/a.js"]
+
+
+@pytest.mark.parametrize("other", ["spawn('docker', ['exec', name]);\n", "const m = /b/.exec(text) instanceof Array;\n", "const re = new RegExp('a'); const s = RegExp('b').source; x instanceof RegExp;\n",
+                                   "import { exec } from 'node:child_process';\n", "const [a = x.exec(b)] = [];\n"])
+def test_a_file_that_only_uses_the_name_puts_nothing_there(other):
+    package = make_package({"SKILL.md": clean_md(), "scripts/a.js": "const m = /a/.exec(payload);\n", "scripts/b.js": other})
+    assert [f.location.path for f in scan_skill_package(package, RULES).findings if f.rule_id == "SW-SKL-014" and f.location.path == "scripts/a.js"] == []
+
+
+@pytest.mark.parametrize("shadow", ["class RegExp { }\n", "const RegExp = A;\n", "function f(RegExp) { }\n", "import { RegExp } from './x.js';\n", "import RegExp from './x.js';\n", "const { RegExp } = o;\n", "const { a: RegExp } = o;\n"])
+def test_a_constructor_of_another_kind_makes_no_regular_expression(shadow):
+    assert lines(shadow + "new RegExp('a').exec(payload);\n")

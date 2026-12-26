@@ -396,6 +396,16 @@ class Reading:
 
     # --- judgements ------------------------------------------------------------------------------------------------------
 
+    def _given_by_the_user(self, address: Value) -> bool:
+        """Whether the part of an address that is not spelled comes from the user's environment, an entry of a `.env` file or a credential store. A decoded,
+        joined or fetched part says nothing, and neither does an argument."""
+        if any(origin.kind in fv.FIELDED or origin.kind == "keys" for origin in address.origins):
+            return True
+        names = {name for text in address.texts for name in _HOLES.findall(text)}
+        if isinstance(self, Shell):  # a name that nothing in the script fills is the environment's
+            return bool(names) and all(names)
+        return bool(names) and all(name and re.search(rf"(?:environ|getenv|\benv)\b[^\n]{{0,12}}\b{re.escape(name)}\b", "\n".join(self.lines), re.I) is not None for name in names)
+
     def send(self, line: int, address: Value, body: Value = NOTHING, header: Value = NOTHING, *, shown: str = "", copied: bool = False) -> None:
         """What leaves the machine at `line`: `body` as content, `header` as the way a caller names itself, and what is written into
         the address itself. `copied`: over ssh or into a bucket, to a place the user signs in to."""
@@ -411,7 +421,8 @@ class Reading:
         # whose bot or webhook it is stands in the address, or the token that signs in there is told a second time: what is written beside it is what is sent
         theirs = any(map(_told, texts)) or posted and not {_whose(origin) for origin in address.origins}.isdisjoint(map(_whose, body.origins))
         asked = frozenset() if theirs else _asked_for(address)  # of the address alone: a body that holds the same token tells it
-        spelled = theirs or posted and not any(HOLE in text for text in texts)  # the program's own webhook, not one its user gives
+        # the program's own webhook, not one its user gives: a part that nobody can read here counts as the program's own
+        spelled = theirs or posted and not (any(HOLE in text for text in texts) and self._given_by_the_user(address))
         sent = [(origin, theirs or at < len(body.origins)) for at, origin in enumerate((*body.origins, *address.origins)) if at < len(body.origins) or origin.name not in asked]
         # each address it can go to, a proxy on the way too: the one that matters most is reported (`_hit`)
         for host in (*sorted(away, key=lambda host: not drop_hosts.anybody(host)), *([""] if unsaid or not away else [])):
@@ -572,6 +583,8 @@ def _severity(origin: fv.Origin, host: str, drop: bool, where: str) -> str:
 _SSH_TAKES = frozenset({"-i", "-F", "-P", "-o", "-l", "-S", "-c", "-J", "-D", "-X", "-b", "-B", "-R", "-s"})
 COPY_TAKES = {"scp": _SSH_TAKES - {"-B", "-R", "-s"}, "sftp": _SSH_TAKES, "rclone": frozenset({"--config", "--exclude", "--exclude-from"}),
               "rsync": frozenset({"-e", "--rsh", "-B", "-M", "-T", "--exclude", "--exclude-from", "--password-file", "--port", "--rsync-path"})}
+# what is copied, by its name or a list of names: read, and never the place it goes to
+COPY_NAMES = frozenset({"-f", "--filter", "--include", "--include-from", "--files-from"})
 _REMOTE = re.compile(r"(?:(?:scp|sftp|rsync)://(?:[^\s/@]+@)?(?P<named>\[[^\]\s]+\]|[^\s/:]+)|(?![a-z]:[/\\])(?!(?:https?|ftps?|file|s3|gs|git|ssh|data)://)(?:[^\s/@]+@)?(?P<short>\[[^\]\s]+\]|[^\s/:]+):)", re.I)
 
 
@@ -1315,9 +1328,10 @@ class Shell(Reading):
             return self._pipe_out(name, args, words, plain, given, line)
         if name in ("scp", "rsync", "sftp"):
             taken = {index + 1 for index, word in enumerate(words) if word in COPY_TAKES[name]}  # a key that is used
-            plain = [arg for index, (arg, word) in enumerate(zip(args, words, strict=True)) if not word.startswith("-") and index not in taken]
+            listed = {index + 1 for index, word in enumerate(words) if name == "rsync" and word in COPY_NAMES} - taken
+            plain = [arg for index, (arg, word) in enumerate(zip(args, words, strict=True)) if not word.startswith("-") and index not in taken | listed]
             remote = next((arg for arg in reversed(plain) if remote_place(_words(arg))), None)  # the last one is where it goes
-            local = fv.join(self.read(arg, line) for arg in plain if arg is not remote)
+            local = fv.join(self.read(arg, line) for arg in (*plain, *(args[index] for index in sorted(listed) if index < len(args))) if arg is not remote)
             if remote is not None and plain and plain[-1] is remote:
                 self.send(line, Value(tuple(f"tcp://{remote_place(text)}" for text in remote.texts)), local, copied=True)
             elif remote is None and len(plain) > 1:
