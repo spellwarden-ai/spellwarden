@@ -971,18 +971,19 @@ class Shell(Reading):
             if keyword == "readonly" or any(re.fullmatch(r"-\w*r\w*", word) for word in words):
                 self.firm.add(re.split(r"\W", textread.text(child))[0])
             if child.type == "variable_assignment":
-                before = self.scope.get(textread.text(child.child_by_field_name("name")))
+                place = child.child_by_field_name("name")
+                name = textread.text(place).split("[")[0] if place is not None else ""  # as `_assign` keeps it
+                before = self.scope.get(name)
                 if keyword == "local" and self.scope.outer is None:  # it fails outside a function
                     self.branch(lambda child=child: self._assign(child))
                 else:
                     self._assign(child)
-                if keyword in ("local", "declare", "typeset") and any(re.fullmatch(r"-\w*n\w*", word) for word in words) and child.child_by_field_name("name") is not None:  # `local -n out=$1`: another name of the variable `$1` names
-                    name = textread.text(child.child_by_field_name("name"))
+                if keyword in ("local", "declare", "typeset") and any(re.fullmatch(r"-\w*n\w*", word) for word in words) and name:  # `local -n out=$1`: another name of the variable `$1` names
                     tied = {found[0] for text in (self.scope.get(name) or NOTHING).texts if (found := re.match(r"[A-Za-z_]\w*", text))} - {name}
                     for one, other in [pair for text in sorted(tied) for pair in ((name, text), (text, name))]:
                         self.refs[one] = tuple(dict.fromkeys((*self.refs.get(one, ()), other)))
                     # it holds what the variable does, never that variable's name, and beside it what it held: a tie can fail
-                    now = fv.join(held for text in sorted(tied) if (held := self.scope.get(text)) is not None) if tied else self.scope.values[name]
+                    now = fv.join(held for text in sorted(tied) if (held := self.scope.get(text)) is not None) if tied else self.scope.get(name) or NOTHING
                     self.scope.values[name] = fv.beside(now, before) if before is not None else now
         if keyword in ("export", "declare", "typeset") and all(child.type == "word" for child in listed) and all(word in ("-p", "-x", "-px", "-xp") for word in words) and (words or keyword == "export"):
             return Value(origins=(fv.Origin("environment", "all of it", self.line(node)),))

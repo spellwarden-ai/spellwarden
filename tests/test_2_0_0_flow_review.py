@@ -537,6 +537,8 @@ ONE = [
     ("a tie of a name that takes no other value", SH, SKEY + "readonly key\nflag=x\ndeclare -n key=flag\n" + SSEND),
     ("a tie that fails", SH, SKEY + "flag=x\nlocal -n key=flag\n" + SSEND),
     ("a tie to itself", SH, SKEY + "declare -n key=key\n" + SSEND),
+    ("a tie of an element", SH, SKEY + "declare -n a[0]=x\n" + SSEND),
+    ("a tie of its own element", SH, SKEY + "declare -n key[0]=x\n" + SSEND),
     ("a tie to no name", SH, SKEY + "declare -n key=1x\n" + SSEND),
     ("a local outside a function", SH, SKEY + "local key=x\n" + SSEND),
     ("a send in the place that is written", PY, PKEY + "held[0, " + PSEND.strip() + "] = 1\n"),
