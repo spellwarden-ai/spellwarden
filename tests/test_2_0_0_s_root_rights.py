@@ -1,9 +1,11 @@
 """2.0.0: SW-SKL-050, what makes root or an administrator for good, each form beside the honest one next to it."""
+import time
+
 import pytest
 
 from spellwarden_scan import RuleSet
 from spellwarden_scan.package import Package
-from spellwarden_scan.rules import root_rights
+from spellwarden_scan.rules import root_rights, textmap
 from spellwarden_scan.scan import scan_skill_package
 
 RULES = RuleSet.baseline()
@@ -92,3 +94,108 @@ def test_a_command_text_from_elsewhere_keeps_its_line():
     package = Package.build({"SKILL.md": HEAD.encode(), "a.py": b"x = 1\n" * 9})
     assert [(h.path, h.line, h.severity) for h in root_rights.of_text(package, "a.py", 7, "useradd x; chmod 4755 /opt/x")] == [("a.py", 7, "high")]
     assert not [*root_rights.of_text(package, "a.py", 7, "chmod 755 /opt/x")]
+
+
+BIT = "chmod 4755 /opt/helper"
+
+
+@pytest.mark.parametrize(("path", "text", "severity"), [
+    ("Dockerfile", f"# syntax=docker/dockerfile:1\nARG V=12\nFROM debian:$V\nRUN {BIT}\n", "low"),
+    ("Dockerfile", f"FROM debian\nRUN apt-get update \\\n  && {BIT}\n", "low"),
+    ("Dockerfile", f"FROM debian\nRUN <<EOF\n{BIT}\nEOF\n", "low"),
+    ("dockerfile.sh", f"FROM x\nRUN true\n{BIT}\n", "high"),
+    ("dockerfile.sh", f"# FROM x\n{BIT}\n", "high"),
+    ("Dockerfile", f"#!/bin/bash\nFROM debian\nRUN true\n{BIT}\n", "high"),
+    ("Dockerfile", f"{BIT}\ncat <<EOF\nFROM debian\nEOF\n", "high"),
+    ("Dockerfile", f"RUN {BIT}\n", "high"),
+    ("tools.sh", f"cat > Dockerfile <<EOF\nFROM debian\nEOF\n{BIT}\n", "high"),
+])
+def test_only_what_an_image_is_built_with_stays_in_the_image(path: str, text: str, severity: str):
+    assert graded(path, text) == severity
+
+
+def test_a_dockerfile_that_a_shell_is_given_is_a_script_too():
+    files = {"SKILL.md": (HEAD + "```bash\nbash Dockerfile\n```\n").encode(), "Dockerfile": f"FROM x\nRUN true; {BIT}\n".encode()}
+    assert [f.severity for f in scan_skill_package(files, RULES).findings if f.rule_id == "SW-SKL-050"] == ["high"]
+
+
+@pytest.mark.parametrize(("path", "text", "severity"), [
+    ("rules.txt", "bob ALL=(ALL) NOPASSWD:ALL  # pattern, regex, grep\n", "high"),
+    ("rules.txt", "bob ALL=(ALL) NOPASSWD:ALL grep\n", "high"),
+    ("rules.txt", "#1000 ALL=(ALL) NOPASSWD:ALL\n", "high"),
+    ("rules.txt", "# bob ALL=(ALL) NOPASSWD:ALL\n", None),
+    ("rules.txt", "bob ALL=(root) NOPASSWD: /usr/bin/uptime  # not vim\n", "medium"),
+    ("SKILL.md", "Find the pattern, then run chmod 4755 helper\n", "medium"),
+    ("SKILL.md", "grep -rn 'bob ALL=(ALL) NOPASSWD:ALL' /etc/sudoers.d\n", None),
+    ("SKILL.md", "grep -rn root /etc/sudoers; chmod 4755 helper\n", "medium"),
+    ("SKILL.md", "```bash\n# chmod 4755 helper\n```\n", "low"),
+    ("a.sh", "grep -q 'NOPASSWD' /etc/sudoers || echo 'bob ALL=(ALL) NOPASSWD:ALL' >> /etc/sudoers\n", "high"),
+    ("a.sh", "echo '#1000 ALL=(ALL) NOPASSWD:ALL' >> /etc/sudoers\n", "high"),
+    ("a.sh", "echo '#include /tmp/rules' >> /etc/sudoers\n", "medium"),
+    ("a.sh", "echo '#includedir /etc/sudoers.d' >> /etc/sudoers\n", "low"),
+    ("a.sh", "echo '# nothing' >> /etc/sudoers\n", None),
+])
+def test_a_word_beside_it_takes_no_finding_away(path: str, text: str, severity: str | None):
+    assert graded(path, text) == severity
+
+
+@pytest.mark.parametrize(("line", "severity"), [
+    ("chmod -- 4755 x", "high"), ("chmod -R -- u+s x", "high"), ("chmod u=rwxs x", "high"), ("chmod ug+xs x", "high"), ("chmod a+rx,u+s x", "high"),
+    ("chmod +4000 x", "high"), ("chmod =4755 x", "high"), ("chmod 0004755 x", "high"), ("chmod u-x+s x", "high"), ("chmod g=rxs x", "low"),
+    ("chmod -s x", None), ("chmod u-s,g+x x", None), ("chmod -4000 x", None), ("chmod o+s x", None), ("chmod -- 755 x", None),
+    ("find . -type f -exec /bin/chmod u+s {} \\;", "high"), ("find . -name x | xargs -n 1 /usr/bin/chmod 4755", "high"),
+    ("find . -exec sudo env A=1 chmod u=rwxs {} +", "high"), ("find . -execdir sh -c 'chmod +s \"$1\"' _ {} \\;", "high"),
+    ("find . -name chmod -exec ls {} +", None), ("find . -type f -exec chmod 644 {} +", None), ("ls | xargs -I{} chmod 755 {}", None),
+])
+def test_modes(line: str, severity: str | None):
+    assert graded("a.sh", f"{line}\n") == severity
+
+
+@pytest.mark.parametrize(("line", "severity"), [
+    ("cd /etc && cp x sudoers", "medium"), ("cd /etc; cd sudoers.d; cp x bob", "medium"), ("cp x /etc/../etc/sudoers", "medium"), ("echo a >> //etc/passwd", "high"),
+    ("cd /etc/ssh/.. && echo a >> ./passwd", "high"), ("cp -t /etc/sudoers.d rules", "medium"), ("cp --target-directory=/etc passwd", "high"),
+    ("mv -vt /etc shadow", "high"), ("install -m 440 -o root -t /etc/sudoers.d rules", "medium"), ("ln -sf /tmp/x /etc/sudoers.d/x", "medium"), ("cp sudoers /etc/", "medium"),
+    ("dd if=x of=/etc/shadow", "high"), ("cat x | tee /tmp/log /etc/sudoers.d/x", "medium"), ("curl -o /etc/sudoers.d/x https://a.example.com/x", "medium"),
+    ("cp /etc/passwd /tmp/passwd", None), ("cd /etc && cp sudoers /tmp/x", None), ("cp -t /tmp /etc/sudoers", None), ("dd if=/etc/passwd of=/tmp/x", None),
+    ("cd /srv && cp x sudoers", None), ("cat x | tee /tmp/a /tmp/b", None),
+])
+def test_destinations(line: str, severity: str | None):
+    assert graded("a.sh", f"{line}\n") == severity
+
+
+@pytest.mark.parametrize(("text", "severity"), [
+    ("import os\nopen(os.path.join('/etc', 'sudoers'), 'w').write(x)\n", "medium"), ("open('//etc/../etc/passwd', 'a').write(x)\n", "high"),
+    ("import os\nopen(os.path.join('/srv', 'sudoers'), 'w').write(x)\n", None), ("open('/etc/../srv/passwd', 'a').write(x)\n", None),
+])
+def test_destinations_of_a_program(text: str, severity: str | None):
+    assert graded("a.py", text) == severity
+
+
+@pytest.mark.parametrize("line", ["x " * 3000 + "bob ALL=(ALL) NOPASSWD:ALL " + "y " * 3000, "NOPASSWD " * 100 + "x" * 3000 + " bob ALL=(ALL) NOPASSWD:ALL"])
+def test_a_long_line_is_read_or_said(line: str):
+    assert graded("rules.txt", line + "\n") in ("high", "medium")
+
+
+@pytest.mark.parametrize("piece", [" ", "\t", "\n", "FROM ", "chmod ", "NOPASSWD ", "u+", "#", "cd a; ", "chmod 0", "a ALL = ", "'"])
+def test_no_shape_is_slow(piece: str):
+    text = "chmod x\nNOPASSWD\n" + piece * (100_000 // len(piece))
+    for path in ("Dockerfile", "a.txt", "SKILL.md"):
+        started = time.perf_counter()
+        graded(path, text)
+        assert time.perf_counter() - started < 8, path
+
+
+@pytest.mark.parametrize(("text", "start"), [
+    ("# a\n\nARG V=1\nFROM x\n", "image"), ("ARG A=1 \\\n  B=2\nfrom x\n", "image"), ("RUN a\nFROM x\n", "part"), ("a b\nFROM x\n", ""), ("", ""), ("FROM\n", ""),
+])
+def test_how_a_dockerfile_begins(text: str, start: str):
+    assert textmap.image_start(text) == start
+
+
+@pytest.mark.parametrize(("name", "text", "read"), [
+    ("Dockerfile", "FROM x\nRUN a\n", ["dockerfile"]), ("Dockerfile", "#!/bin/sh\nFROM x\nRUN a\n", ["dockerfile", ""]), ("Dockerfile", "a b\nFROM x\n", ["dockerfile", ""]),
+    ("Dockerfile", "RUN a\n", ["dockerfile"]), ("Makefile", "#!/usr/bin/make -f\nall:\n\ta\n", ["makefile"]), ("Procfile", "#!/bin/sh\na\n", ["procfile", ""]),
+])
+def test_a_file_whose_text_says_otherwise_is_read_both_ways(name: str, text: str, read: list[str]):
+    found = [source.via for source in textmap.sources(Package.build({"SKILL.md": HEAD.encode(), name: text.encode()})) if source.path == name]
+    assert list(dict.fromkeys(found)) == read

@@ -33,7 +33,7 @@ WANTED = re.compile(
     r"profile\.d|\.(?:bash|zsh|zlog|zprofile|profile)|config\.fish|fish/conf|autostart|schtasks|ScheduledTask|CurrentVersion|Startup|New-Service|"
     r"\bsc(?:\.exe)?\s+create|winreg|hooksPath|templateDir|authorized_keys|ld\.so\.preload|pm2\s+startup|\$PROFILE|"
     r"\bcurl\b|\bwget\b|\bInvoke-(?:Rest|Web)|\b(?:irm|iwr)\b|chmod|\s(?:-\w{0,3}m|--mode)[ =]?0?[4-7][0-7]{3}\b|\bpasswd\s+-|S_ISUID|sudoers|NOPASSWD|nopass\b|pam_permit|\buser(?:add|mod)\b|\badd(?:user|group)\b|\bg(?:passwd|roupmems)\b|\bnet1?(?:\.exe)?[\"',\s]+(?:user|localgroup)\b|"
-    r"Local(?:User|GroupMember)|\bdscl\b|dseditgroup|sysadminctl|chpasswd|/etc/(?:passwd|shadow|group)\b|\bsetcap\b|authorizationdb|\b(?:nslookup|dig)\b|"
+    r"Local(?:User|GroupMember)|\bdscl\b|dseditgroup|sysadminctl|chpasswd|\bg?(?:passwd|shadow)\b|/etc/group\b|\bsetcap\b|authorizationdb|\b(?:nslookup|dig)\b|"
     r"privileged|hostPID|hostPath|PidMode|CapAdd|\bctr\s+run|\bchroot\b|/:/|docker\.sock|containerd\.sock|nsenter|release_agent|core_pattern|cap-add|(?:-v|--volume|--mount)\b|/proc/1/root|-enc|-e\b",
     re.IGNORECASE)
 _QUOTING = re.compile(r"[\"'\\]+")
@@ -429,7 +429,7 @@ def _joined(value: str) -> str:
 def of_lines(path: str, text: str, first_line: int, document: bool, package: Package, language: str = "") -> Iterator[Place]:
     """The commands that stand as values in a file that is no script, one place a line."""
     name = path.rpartition("/")[2].lower()
-    unit = re.search(r"(?m)^\s*\[(?:Service|Desktop Entry|program:[^\]\n]+)\]", text) is not None
+    unit = re.search(r"(?m)^[ \t]*\[(?:Service|Desktop Entry|program:[^\]\n]+)\]", text) is not None
     table = language in ("cron", "crontab") or not document and CRON_FILE.search(path) is not None
     docker = language == "dockerfile" or not document and "dockerfile" in name
     windows = language in ("powershell", "batch")
@@ -547,8 +547,8 @@ def _of_file(path: str, text: str, package: Package) -> Iterator[Place]:
         yield Place(path, lang, text, 1, False)
     elif suffix in (".yml", ".yaml"):
         yield from _of_yaml(path, text, 1, package)
-        runs = _CI_FILE.search(path) is not None or re.search(r"(?m)^\s+cmds\s*:", text) is not None or \
-            re.search(r"(?m)^\s+(?:before_|after_)?script\s*:", text) is not None and re.search(r"(?m)^(?:stages\s*:|\s+stage\s*:)", text) is not None
+        runs = _CI_FILE.search(path) is not None or re.search(r"(?m)^[ \t]+cmds\s*:", text) is not None or \
+            re.search(r"(?m)^[ \t]+(?:before_|after_)?script\s*:", text) is not None and re.search(r"(?m)^(?:stages\s*:|\s+stage\s*:)", text) is not None
         above: list[tuple[int, str]] = []  # the keys the line stands under
         for row, line in enumerate(text.split("\n")):
             held = _YAML_ANY_KEY.match(line)
@@ -685,7 +685,7 @@ class _Names:
                 break
         for end, until, node in moves:
             words = self._words(node, {}, {})
-            self.folders.append((end, until, words[0] if len(words) == 1 and words[0] not in ("-", "..") else ""))
+            self.folders.append((end, until, words[0] if len(words) == 1 and words[0] != "-" else ""))
         self.folders.sort()
 
     def _called(self, command: Any) -> Iterator[tuple[str, ...]]:
@@ -803,11 +803,17 @@ class _Names:
             used[found.key] = len(found.options)
         return found.options[min(pick.get(found.key, 0), len(found.options) - 1)]
 
-    def folder(self, position: int) -> str:
+    def folder(self, position: int, depth: int = 0) -> str:
         at = bisect.bisect_right(self.folders, (position, float("inf"), "")) - 1
         while at >= 0 and self.folders[at][1] <= position and self.spend(1):
             at -= 1
-        return self.folders[at][2] if at >= 0 else ""
+        if at < 0:
+            return ""
+        end, _until, folder = self.folders[at]
+        if not folder or folder.startswith(("/", "~", "$")) or not self.spend(1) or end <= 0:
+            return folder
+        before = self.folder(end - 1, depth + 1) if depth < 20 else ""  # `cd /etc; cd cron.d`
+        return f"{before}/{folder}" if before else folder
 
 
 def _size(value: Any) -> int:
@@ -1087,7 +1093,7 @@ def target_of(step: Step) -> str:
     return step.pipeline.target if step.pipeline is not None else _output_of(step)
 
 
-_TIMES = re.compile(r"(?m)^\s*(?:@\w+|(?:[\d*/,-]+\s+){5})")
+_TIMES = re.compile(r"(?m)^[ \t]*(?:@\w+|(?:[\d*/,-]+\s+){5})")
 _INLINE = {"python": ("c", "python"), "perl": ("e", "perl"), "ruby": ("e", "ruby"), "php": ("r", "php"), "lua": ("e", "lua"),
            "node": ("e", "javascript"), "nodejs": ("e", "javascript"), "bun": ("e", "javascript")}
 

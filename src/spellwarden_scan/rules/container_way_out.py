@@ -35,7 +35,7 @@ _ESCAPE_FILE = re.compile(r"release_agent\b|/proc/sys/kernel/core_pattern\b|noti
 _HANDLER = re.compile(r"[\"'\s]\|[^|\n]*>\s*\S*core_pattern|>\s*\S*release_agent")
 _HOST_ROOT = re.compile(r"^[\"']?/(?:proc/1/root/?)?$")
 _ROOT_PATH = r"/(?:\.{0,2}/)*(?:\.{1,2})?"  # `/`, `//`, `/.`
-_COMPOSE = re.compile(r"(?m)^\s*(?:-\s+)?(?:services|containers|initContainers|spec|securityContext|(?:[\w.]+\.)?(?:docker|podman)_container)\s*:")
+_COMPOSE = re.compile(r"(?m)^[ \t]*(?:-\s+)?(?:services|containers|initContainers|spec|securityContext|(?:[\w.]+\.)?(?:docker|podman)_container)\s*:")
 # Terraform, Nomad and Packer describe a container too
 _HCL_CONTAINER = re.compile(r"docker_container|kubernetes_|driver\s*=\s*\"(?:docker|podman)\"|container\s*\{|source\s+\"docker\"")
 _HCL = (("root", re.compile(r"^\s*(?:host_path|source|path)\s*=\s*\"/\"|[\"\[\s]\"/[/.]*:/[^\"]*\"")),

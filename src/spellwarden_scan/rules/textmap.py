@@ -1218,6 +1218,45 @@ def _by_name(name: str) -> tuple[str, str, str] | None:
     return None
 
 
+_IMAGE_FROM = re.compile(r"[ \t]*FROM[ \t]+\S", re.IGNORECASE)
+_IMAGE_WORD = re.compile(r"[ \t]*(?:ADD|ARG|CMD|COPY|ENTRYPOINT|ENV|EXPOSE|HEALTHCHECK|LABEL|MAINTAINER|ONBUILD|RUN|SHELL|STOPSIGNAL|USER|VOLUME|WORKDIR)[ \t]", re.IGNORECASE)
+
+
+def image_start(text: str) -> str:
+    """How a text begins as a Dockerfile, by its first lines that are neither blank nor a comment: `image` for `FROM` with an image,
+    after `ARG` lines only, `part` for another instruction, empty for a line that is none."""
+    held = False  # the line before it goes on
+    for line in text.split("\n"):
+        goes_on = held
+        held = line.rstrip().endswith("\\")
+        if goes_on or not (word := line.strip()) or word.startswith("#"):
+            held = held and goes_on
+            continue
+        if _IMAGE_FROM.match(line) is not None:
+            return "image"
+        if _IMAGE_WORD.match(line) is None:
+            return ""
+        if word[:3].upper() != "ARG":
+            return "part"
+    return ""
+
+
+def _beside_its_name(unit: TextFile) -> tuple[str, str, str] | None:
+    """2.0.0: the second reading of a file whose name says what it is and whose text says otherwise, None for any other. The `#!` line
+    names the program that runs it, whatever its name, and a Dockerfile starts with an instruction: such a file is read both ways."""
+    path = unit.path.rpartition(SEPARATOR)[2]
+    name = path.rpartition("/")[2].lower()
+    whole = _by_name(name)
+    if whole is None or not whole[2]:
+        return None
+    found = shebang_reading(unit.text.split("\n", 1)[0].rstrip("\r")) if unit.text.startswith("#!") else None
+    if found is not None:
+        return found[0], found[1], ""
+    if name in DOCKER_FILES and unit.text.strip() and not image_start(unit.text):
+        return "bash", "bash", ""
+    return None
+
+
 def _file_reading(unit: TextFile) -> tuple[str, str, str] | None:
     """`(lang, kind, via)` of a text file read whole, None for a file the map does not read: by its extension, by its whole name,
     or, for an extensionless or executable file, by its `#!` line."""
@@ -1238,11 +1277,9 @@ def _file_reading(unit: TextFile) -> tuple[str, str, str] | None:
     if name.endswith(NOT_READ_EXTENSIONS):
         return None
     whole = _by_name(name)
-    # 2.0.0: a script that only bears the name of a Dockerfile runs as its first line says
-    named_only = name in DOCKER_FILES and unit.text.startswith("#!") and re.search(r"(?mi)^\s*FROM\s+\S", unit.text) is None
-    if whole is not None and not named_only:
+    if whole is not None:
         return whole
-    if (unit.mode_script or named_only or "." not in name.lstrip(".")) and unit.text.startswith("#!"):
+    if (unit.mode_script or "." not in name.lstrip(".")) and unit.text.startswith("#!"):
         found = shebang_reading(unit.text.split("\n", 1)[0].rstrip("\r"))
         if found is not None:
             return found[0], found[1], ""
@@ -1445,6 +1482,9 @@ def sources(package: Package) -> list[Source]:
         reading = _file_reading(unit)
         if reading is not None:
             found.extend(_make(unit.path, reading, unit.text, 1, package.meter))
+            beside = _beside_its_name(unit)
+            if beside is not None:
+                found.extend(_make(unit.path, beside, unit.text, 1, package.meter))
         found.extend(json_commands.sources(unit, package))  # 1.35.0 (spec 5.4): the command strings of package.json and hook files
     for block in package.code_blocks:
         reading = _block_reading(block)

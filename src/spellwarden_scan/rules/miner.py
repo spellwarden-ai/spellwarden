@@ -101,7 +101,7 @@ def _worst(hosts: list[str]) -> str | None:
     return next((host for host in hosts if at.address(host) == at.REAL), hosts[0] if hosts else None)
 
 
-_CONSTANT = re.compile(r"(?m)^\s*(?:export\s+|const\s+|let\s+|var\s+|static\s+|final\s+|public\s+|private\s+|String\s+|\$)*([A-Za-z_]\w*)\s*(?::=|=|:)\s*([\"'`])([^\"'`\n]{3,200})\2")
+_CONSTANT = re.compile(r"(?m)^[ \t]*(?:export\s+|const\s+|let\s+|var\s+|static\s+|final\s+|public\s+|private\s+|String\s+|\$)*([A-Za-z_]\w*)\s*(?::=|=|:)\s*([\"'`])([^\"'`\n]{3,200})\2")
 _WORDS = re.compile(r"([\"'`])([^\"'`\n]*)\1|\b([A-Za-z_]\w*)\b")
 
 

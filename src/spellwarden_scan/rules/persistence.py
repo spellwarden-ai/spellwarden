@@ -633,8 +633,8 @@ def _program(place: at.Place, meter) -> Iterator[tuple[int, str, str] | tuple[in
 
 
 _FILES = (("launchd", re.compile(r"<key>\s*(?:RunAtLoad|StartInterval|StartCalendarInterval|KeepAlive|WatchPaths)\s*</key>"), re.compile(r"<key>\s*Program(?:Arguments)?\s*</key>")),
-          ("systemd", re.compile(r"(?m)^\s*WantedBy\s*="), re.compile(r"(?m)^\s*(?:ExecStart|OnCalendar|OnBootSec|OnUnitActiveSec|OnStartupSec)\s*=")),
-          ("startup", re.compile(r"(?mi)^\s*X-GNOME-Autostart-enabled\s*=\s*true"), re.compile(r"(?m)^\s*Exec\s*=")),
+          ("systemd", re.compile(r"(?m)^[ \t]*WantedBy\s*="), re.compile(r"(?m)^[ \t]*(?:ExecStart|OnCalendar|OnBootSec|OnUnitActiveSec|OnStartupSec)\s*=")),
+          ("startup", re.compile(r"(?mi)^[ \t]*X-GNOME-Autostart-enabled\s*=\s*true"), re.compile(r"(?m)^[ \t]*Exec\s*=")),
           ("boot", re.compile(r"(?m)^### BEGIN INIT INFO"), re.compile(r"(?m)^#\s*Default-Start:")))
 
 
@@ -683,12 +683,12 @@ def _file(path: str, text: str, language: str) -> Iterator[tuple[int, str, str]]
     if lower.endswith((".applescript", ".scpt")) and (found := re.search(r"make\s+(?:new\s+)?login item", text)) is not None:
         yield text.count("\n", 0, found.start()), "startup", found.group()
         return
-    if (lower.endswith((".yml", ".yaml")) or language in ("yaml", "yml")) and re.search(r"(?m)^\s*-\s+(?:name|hosts)\s*:", text):
+    if (lower.endswith((".yml", ".yaml")) or language in ("yaml", "yml")) and re.search(r"(?m)^[ \t]*-\s+(?:name|hosts)\s*:", text):
         for row, line in enumerate(rows):  # Ansible
             module = re.match(r"(\s*)(?:-\s+)?(?:ansible\.(?:builtin|posix)\.)?(cron|authorized_key)\s*:\s*$", line)
             if module is not None:
                 held = "\n".join(rows[row + 1:row + 12])
-                if re.search(r"(?m)^\s*state\s*:\s*[\"']?absent", held.split("\n\n")[0]) is None and re.search(r"(?m)^\s*(?:job|key)\s*:", held):
+                if re.search(r"(?m)^[ \t]*state\s*:\s*[\"']?absent", held.split("\n\n")[0]) is None and re.search(r"(?m)^[ \t]*(?:job|key)\s*:", held):
                     yield row, "cron" if module.group(2) == "cron" else "key", held.split("\n\n")[0]
     if language in ("cron", "crontab") or path and at.CRON_FILE.search(path):
         listed = False
