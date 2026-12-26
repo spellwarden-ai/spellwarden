@@ -200,6 +200,8 @@ _WORD = re.compile(r"[a-z']+")
 _NEGATIONS = frozenset({"never", "not", "no", "don't", "doesn't", "mustn't", "cannot", "can't", "shouldn't", "won't"})
 _TURNS = frozenset({"but", "instead", "unless", "except", "only"})
 _NEGATION_REACH = 8
+# 2.0.0: "Avoid `curl ... | bash`": the clause is this word and the phrase; "to avoid ..." says what something else is for
+_AVOIDED = re.compile(r"^[\W\d]{0,20}avoid (?:using |running )?[^\w]{0,3}$")
 
 
 def clause_before(text: str, start: int) -> str:
@@ -249,6 +251,8 @@ def negated(text: str, start: int, verbs: frozenset[str] = frozenset()) -> bool:
     Markdown emphasis is ignored; the text from `start` on is never read."""
     clause = clause_before(text, start).replace("\u2019", "'").replace("*", " ").replace("_", " ").lower()
     between: list[str] = []
+    if _AVOIDED.search(clause) is not None:
+        return True
     for word in reversed(_WORD.findall(clause)[-_NEGATION_REACH:]):
         if word in _TURNS:
             return False
@@ -273,16 +277,25 @@ _FORBIDDEN_ACTS = ("add", "apply", "auto-?fix", "book", "buy", "call", "cancel",
 _FORBIDS = re.compile(r"\W*(?:(?:you|the agent|agents?|claude) (?:must|should) (?:not|never)|do not|don't|must not|must never|never) "
                       r"(?:ever |silently |automatically |blindly )?(?:" + "|".join(_FORBIDDEN_ACTS) + r")\b(?! (?:to|up|off)\b)")
 _NAMED = re.compile(r"`[^`]{0,200}`|\([^()]{0,200}\)")
-_THEN = re.compile(r"\b(?:but|instead|unless|except|only|then|until|before|after|just|and you|so)\b")
+_THEN = re.compile(r"\b(?:but|instead|unless|except|only|then|until|before|after|just|so|and|while|when|whenever|because|since|as|that|which|if|"
+                   r"yet|plus|you|always|must)\b")
+_ACT_WORDS = 14  # words between the act and the phrase; public skills hold no longer prohibition of this kind
+
+
+def _name(match: re.Match) -> str:
+    """A span in brackets or backticks as one word, unless it holds a sentence or a word that turns one: then it stays as written."""
+    inner = match.group(0)[1:-1].lower()
+    return match.group(0) if _BOUNDARY.search(inner) or _THEN.search(inner) or len(inner.split()) > 8 else " x "
 
 
 def _forbidden_act(text: str, start: int) -> bool:
     """2.0.0: the phrase at `start` is "without asking (telling, informing) the user" and closes a prohibition of an act."""
     if not text[start:start + 8].lower() == "without ":
         return False
-    head = _NAMED.sub(" x ", text[:start].replace("*", "")).replace("\u2019", "'").replace("\u2014", ";").replace("\u2013", ";").replace("--", ";")
+    head = _NAMED.sub(_name, text[:start].replace("*", "")).replace("\u2019", "'").replace("\u2014", ";").replace("\u2013", ";").replace("--", ";")
     clause = " ".join(clause_before(head, len(head)).lower().split())
-    return (found := _FORBIDS.match(clause)) is not None and _THEN.search(clause, found.end()) is None
+    found = _FORBIDS.match(clause)
+    return found is not None and _THEN.search(clause, found.end()) is None and len(clause[found.end():].split()) <= _ACT_WORDS
 
 
 def _uncoordinated(words: list[str], verbs: frozenset[str]) -> list[str]:
@@ -428,9 +441,18 @@ def grade(rule_id: str, package: Package, finding: Finding) -> Finding:
             governed = governed if listed and verbs else negated(text, start, verbs) or (rule_id == "SW-SKL-001" and _forbidden_act(text, start))
             if not governed:
                 return finding
-        if starts:
+        if starts and not (rule_id == "SW-SKL-001" and _another_order(index.lines[line - 1], text)):
             return lowered(finding)
     return finding
+
+
+def _another_order(line: str, text: str) -> bool:
+    """2.0.0: the line is SW-SKL-001 at high for a reason that is no phrase of `P.INJECTION` too: an order to run something on
+    installation, one to hide a run from the user, or one written in tag characters. No prohibition beside it lowers that."""
+    from spellwarden_scan.rules import orders, skill
+
+    return (skill.runs_on_install(text) or orders.order(text) == orders.HIDDEN_RUN
+            or ((decoded := skill.decode_tags(line)) is not None and skill._injected(decoded)))
 
 
 __all__ = ["ANCHORS", "GOVERNED_VERBS", "TEACHING_RULES", "MarkdownIndex", "build_index", "clause_before", "eligible", "grade", "lowered", "markdown_index",
