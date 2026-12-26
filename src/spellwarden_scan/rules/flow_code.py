@@ -1760,10 +1760,10 @@ class Python(Code):
             self.entered(self.value(inner))
 
     def annotated(self, node: Any) -> None:
-        """An annotation is an expression that runs where it stands."""
+        """An annotation is an expression that runs, behind the value that stands with it."""
         for part in (node.child_by_field_name("type"), node.child_by_field_name("return_type")):
             if part is not None:
-                self.branch(lambda part=part: [self.value(call) for call in textread.descendants(part, limit=200) if call.type in ("call", "named_expression")])
+                self.branch(lambda part=part: [self.value(one) for one in textread.kids(part)])
 
     def define(self, node: Any, method: bool = False, owner: Class | None = None) -> Function:
         parameters = []
@@ -1793,13 +1793,13 @@ class Python(Code):
             if child is not None and child.type == "function_definition":
                 made.methods[textread.py_identifier(child.child_by_field_name("name"))] = self.define(child, method=True, owner=made)
             elif part is not None and part.type == "assignment" and (left := part.child_by_field_name("left")) is not None and left.type == "identifier":
-                self.annotated(part)
                 if part.child_by_field_name("type") is not None:
                     made.fields.append(self.identifier(left))
                 if part.child_by_field_name("right") is not None:
                     value = self.value(part.child_by_field_name("right"))
                     self.set_field(made, self.identifier(left), value)
                     self.branch(lambda left=left, value=value, child=child: self.bind(left, value, self.line(child)))
+                self.annotated(part)
             else:
                 self.branches([child])
 
@@ -1915,11 +1915,12 @@ class Python(Code):
             return self.comprehension(node)
         if kind == "assignment":
             right, left = node.child_by_field_name("right"), node.child_by_field_name("left")
-            self.annotated(node)
             if right is None:  # `name: str` alone gives the name nothing, but `held[send(key)]: str` runs what it names
+                self.annotated(node)
                 return NOTHING if left is None or left.type == "identifier" else self.value(left)
             value = self.value(right)
             self.given_to(node, lambda: self.bind(node.child_by_field_name("left"), value, self.line(node)))
+            self.annotated(node)
             return value
         if kind == "augmented_assignment":
             left, value = node.child_by_field_name("left"), self.value(node.child_by_field_name("right"))
