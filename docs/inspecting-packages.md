@@ -53,7 +53,7 @@ A package without a hash or an exact version is not fetched, because nobody can 
 spellwarden scan . --inspect-packages --assume-public-registry
 ```
 
-A file that an installation runs is read whatever it is called. Compiled programs are not judged; when the installation starts one, the notice says so.
+A file that an installation runs is read whatever it is called. Compiled programs are not judged; when the installation starts one, the notice says so. Links inside a Python archive are not followed, which the notice says too.
 
 Of a Python package the source archive and one wheel are read. When it has wheels for several systems, the notice says that the others were not read.
 

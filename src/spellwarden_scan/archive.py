@@ -11,6 +11,7 @@ import tarfile
 import zipfile
 import zlib
 from collections.abc import Callable, Collection, Iterable, Iterator
+from typing import NamedTuple
 from dataclasses import dataclass
 
 from spellwarden_scan._unicode import normal_form
@@ -670,8 +671,15 @@ PACKAGE_LIMITS = ArchiveLimits(max_compressed=64 * 2**20, max_uncompressed=300 *
                                max_path=1000, max_entries=60_000, max_document=0)
 
 
+class PackageFiles(NamedTuple):
+    """`files`: `(name, content)` as they stand in the archive. `links`: it holds links, which are never followed; npm leaves
+    them out as well, pip makes them."""
+    files: tuple[tuple[str, bytes], ...]
+    links: bool
+
+
 def read_package(data: bytes, wanted: Callable[[Iterable[str]], Collection[str]],
-                 limits: ArchiveLimits = PACKAGE_LIMITS, *, links: bool = False) -> tuple[tuple[str, bytes], ...]:
+                 limits: ArchiveLimits = PACKAGE_LIMITS) -> PackageFiles:
     """The files of an npm or PyPI archive (a gzip-compressed tar or a zip) that `wanted` picks from their names, held in memory.
     `(name, content)` pairs as they stand in it: a name can stand twice, and installers differ on which one wins. A file
     over `limits.max_file` is cut to its first bytes past the bound, so the caller sees that it is too large. Raises
@@ -686,36 +694,33 @@ def read_package(data: bytes, wanted: Callable[[Iterable[str]], Collection[str]]
             if info.filename in chosen:
                 content, total = _read_entry(archive, info, limits, total)
                 held.append((info.filename, content))
-        return tuple(held)
+        return PackageFiles(tuple(held), False)
     if len(data) > limits.max_compressed:
         raise ArchiveError("too_large", "compressed size over the limit")
     raw = _gunzip(data, limits.max_uncompressed)
     try:
         tar = tarfile.TarFile(fileobj=io.BytesIO(raw), mode="r")
-        members = []
+        members, seen, links = [], 0, False
         for member in tar:
-            if len(members) >= limits.max_files:
+            seen += 1
+            if seen > limits.max_files:
                 raise ArchiveError("too_many_files", f"more than {limits.max_files} files")
-            if member.isreg() or (links and (member.issym() or member.islnk())):
+            if member.isreg():
                 members.append(member)
+            links = links or member.issym() or member.islnk()
         if raw[tar.offset:].strip(b"\0"):
             raise ArchiveError("bad_zip", "the archive goes on after its end")  # another reader can see files there
         chosen = wanted([member.name for member in members])
         held = []
         for member in members:
             if member.name in chosen:
-                try:
-                    file = tar.extractfile(member)
-                except KeyError:
-                    raise ArchiveError("symlink", "a link whose target is not in the archive", "dangling") from None
-                if file is None and not member.isreg():
-                    raise ArchiveError("symlink", "a link to a folder", "directory")
+                file = tar.extractfile(member)
                 held.append((member.name, file.read(limits.max_file + 1) if file is not None else b""))
     except (tarfile.TarError, ValueError, EOFError, OSError, RecursionError, OverflowError) as exc:
         if isinstance(exc, ArchiveError):
             raise
         raise ArchiveError("bad_zip", "the tar archive is damaged") from exc
-    return tuple(held)
+    return PackageFiles(tuple(held), links)
 
 
 def _gunzip(data: bytes, limit: int) -> bytes:

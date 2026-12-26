@@ -18,7 +18,7 @@ import re
 import threading
 import time
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 from spellwarden_scan import RuleSet, inside, misspelt
@@ -50,8 +50,7 @@ UNKNOWN = (
     "own is right for all of these, add --assume-public-registry"
 )
 OTHER_ARCHIVES = "its archives for other systems"
-_ARCHIVE = {"too_large": "the archive is larger than is read", "too_many_files": "the archive is larger than is read",
-            "symlink": "the archive holds a link that is not followed"}
+_ARCHIVE = {"too_large": "the archive is larger than is read", "too_many_files": "the archive is larger than is read"}
 TIME = "the time for all packages was used up"
 FORK_MESSAGE = (
     "--inspect-packages is off on a pull or merge request from a fork or Dependabot, as --probe is: whoever opened it "
@@ -173,11 +172,13 @@ def _judge_one(ecosystem: str, data: bytes, rules: RuleSet, deadline: Deadline) 
         names[:] = every
         return inside.wanted(names, missed)
 
-    links = ecosystem != "npm"  # npm leaves the links of an archive out, pip makes them
-    judged = inside.judge(ecosystem, read_package(data, wanted, links=links), rules, deadline=deadline, names=names)
+    held = read_package(data, wanted)
+    judged = inside.judge(ecosystem, held.files, rules, deadline=deadline, names=names)
     if judged.missed:  # a program under a name that no program has, found in what runs it
         missed = judged.missed
-        judged = inside.judge(ecosystem, read_package(data, wanted, links=links), rules, deadline=deadline, names=names)
+        judged = inside.judge(ecosystem, read_package(data, wanted).files, rules, deadline=deadline, names=names)
+    if held.links and ecosystem != "npm":  # npm leaves the links of an archive out, pip makes them
+        return replace(judged, not_read=(*judged.not_read, "the links in it are not followed"))
     return judged
 
 

@@ -10,6 +10,9 @@ import tarfile
 from types import SimpleNamespace
 
 import pytest
+
+from spellwarden_scan import RuleSet
+from spellwarden_scan.deadline import Deadline
 from test_base_revision import github_env
 from test_base_revision import scan as run_scan
 from test_follow_references import Host, valid
@@ -141,6 +144,18 @@ def test_the_archives_for_other_systems_are_said(run, monkeypatch):
     code, document = run({"uv.lock": lockfile}, "--inspect-packages")
     assert code == 0 and document["inspected_packages"]["complete"] is False
     assert any(packages.OTHER_ARCHIVES in one["message"] for one in document["notices"])
+
+
+def test_the_links_of_a_python_archive_are_said():
+    out = io.BytesIO()
+    with tarfile.open(fileobj=out, mode="w") as tar:
+        tar.addfile(tarfile.TarInfo("p-1.0/setup.py"))
+        link = tarfile.TarInfo("p-1.0/a.py")
+        link.type, link.linkname = tarfile.SYMTYPE, "setup.py"
+        tar.addfile(link)
+    data = gzip.compress(out.getvalue())
+    judged = packages._judge_one("PyPI", data, RuleSet.baseline(), Deadline.after(9))
+    assert judged.not_read == ("the links in it are not followed",)
 
 
 def test_a_fork_asks_nothing(run, tmp_path, monkeypatch):

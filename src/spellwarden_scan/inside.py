@@ -46,13 +46,16 @@ _LIBRARY = 64 * 2**10  # a Python file that a script only imports and that is la
 _HOOKS = ("preinstall", "install", "postinstall")
 _CODE = (".js", ".cjs", ".mjs", ".ts", ".py", ".sh", ".bash", ".bat", ".cmd", ".ps1", ".node.js")
 _NAMED = re.compile(r"[\"'`]((?:\.{1,2}/)*[\w@+-][\w./@+-]{0,200})[\"'`]")
-_RUNS = re.compile(  # what is run whatever it is called: `node readme.md` runs a program
-    r"(?:\brequire\s*\(|\bimport\s*\(?|\bfrom|\bfork\s*\(|\bexec(?:file)?\s*\([^\n\"'`]{0,60}|\brun_path\s*\()\s*"
-    r"[\"'`]([^\"'`\n]{1,200})[\"'`]"
+_LOADS = re.compile(  # what Node loads whatever it is called
+    r"\b(?:require\s{0,20}\(|import\b(?:\s{0,20}\()?|from\b|fork\s{0,20}\()\s{0,20}[\"'`]([^\"'`\n]{1,200})[\"'`]"
+)
+_RUNS = re.compile(  # and what an interpreter runs: `node readme.md` runs a program
+    r"\b(?:exec(?:file)?|run_path)\s{0,20}\([^\n\"'`]{0,60}[\"'`]([^\"'`\n]{1,200})[\"'`]"
     r"|\b(?:node|python3?|sh|bash|bun|deno[ ]run)(?:\.exe)?[\"'`,\s\[(]{1,10}([\w./\\@+-]{1,200})",
     re.IGNORECASE,
 )
-_DATA = (".json", ".d.ts", ".css")
+_COMPILED = (b"\x7fELF", b"MZ", b"\xfe\xed\xfa", b"\xce\xfa\xed\xfe", b"\xcf\xfa\xed\xfe", b"\xca\xfe\xba\xbe")
+_DATA = (".json", ".d.ts", ".css")  # not run by being named or loaded
 _WORD = re.compile(r"[\w./@+\\-]{1,300}")
 _IMPORTS = re.compile(
     r"^[ \t]*(?:from[ \t]+(\.{0,2}[\w.]+)[ \t]+import|import[ \t]+([\w.]+(?:[ \t]*,[ \t]*[\w.]+){0,20}))", re.MULTILINE
@@ -252,13 +255,14 @@ def _follow(files: _Files, starts: Iterable[str], top: str, deadline: Deadline |
             for match in _IMPORTS.finditer(text):
                 for one in (match.group(1) or match.group(2)).split(","):
                     names.setdefault(one.strip().lstrip(".").replace(".", "/"), False)
+        names |= {match.group(1): not match.group(1).lower().endswith(_DATA) for match in _LOADS.finditer(text)}
         names |= {match.group(1) or match.group(2): True for match in _RUNS.finditer(text)}
         for name, runs in names.items():
-            if not name or (not runs and not _is_code(name) and "." in posixpath.basename(name)):
+            if not name or (not runs and (not _is_code(name) or name.lower().endswith(_DATA))):
                 continue
             for at in dict.fromkeys((base, top)):
                 one = _file(files, at, name)
-                if one is None or one in depth or one.lower().endswith(_DATA) or not (runs or _is_code(one)):
+                if one is None or one in depth or not (runs or (_is_code(one) and not one.lower().endswith(_DATA))):
                     continue
                 if depth[path] >= _DEPTH or len(order) >= FILES_MAX:
                     left_out = True
@@ -278,7 +282,7 @@ def at_install(ecosystem: str, files: _Files, deadline: Deadline | None = None) 
         ]
         if (gyp := files.find("binding.gyp")) is not None:  # npm builds it when no script says otherwise, and it can run commands
             starts.append(gyp)
-        paths, left_out = _follow(files, [one for one in starts if not one.lower().endswith(_DATA)], "", deadline)
+        paths, left_out = _follow(files, starts, "", deadline)
         return paths, scripts, left_out or cut
     top = _top(files)
     starts = [name for name in (files.find(f"{top}setup.py"),) if name is not None]
@@ -408,7 +412,10 @@ def _judge(ecosystem: str, files: _Files, rules: RuleSet, deadline: Deadline | N
     paths, scripts, left_out = at_install(ecosystem, files, deadline)
     if left_out:
         not_read.append(f"its installation runs more files than are followed ({FILES_MAX} files, {_DEPTH} steps)")
-    if any(b"\0" in files[path][:1024] and not path.lower().endswith((*_CODE, ".pth")) for path in paths):
+    if any(
+        files[path].startswith(_COMPILED) or (b"\0" in files[path][:1024] and not path.lower().endswith((*_CODE, ".pth")))
+        for path in paths
+    ):
         not_read.append("it runs a compiled program")
     texts = {path: _text(files[path]) for path in paths}
     texts |= {f"package.json ({name})": command for name, command in scripts.items()}
@@ -449,7 +456,7 @@ def _judge(ecosystem: str, files: _Files, rules: RuleSet, deadline: Deadline | N
                 if SEVERITY_RANK[finding.severity] <= SEVERITY_RANK["high"]:
                     seen.append(Seen(severity, path, finding.location.line or 1, finding.title, finding.rule_id))
     seen = [replace(one, severity="medium") if paths.get(one.path, 0) > 1 else one for one in seen]
-    missed = frozenset(name for name in files.missed if not name.lower().endswith(_DATA))
+    missed = frozenset(files.missed)
     if missed:
         not_read.append("it runs a file of a kind that is not read")
     return Judged(worst_first(seen), tuple(dict.fromkeys(not_read)), missed)

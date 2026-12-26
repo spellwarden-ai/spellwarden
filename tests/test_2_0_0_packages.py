@@ -119,13 +119,13 @@ def every(names):
 
 def test_an_archive_is_read_in_memory_with_both_files_of_one_name():
     data = tgz([("package/a.js", b"1"), ("./package/b.js", b"2"), ("package/a.js", b"3")])
-    assert read_package(data, every) == (("package/a.js", b"1"), ("./package/b.js", b"2"), ("package/a.js", b"3"))
+    assert read_package(data, every).files == (("package/a.js", b"1"), ("./package/b.js", b"2"), ("package/a.js", b"3"))
     first, second = tgz({"package/a.js": b"1"}), gzip.compress(b"")
-    assert read_package(first + second, every) == (("package/a.js", b"1"),)
+    assert read_package(first + second, every).files == (("package/a.js", b"1"),)
     out = io.BytesIO()
     with zipfile.ZipFile(out, "w") as archive:
         archive.writestr("p/__init__.py", "x = 1")
-    assert read_package(out.getvalue(), every) == (("p/__init__.py", b"x = 1"),)
+    assert read_package(out.getvalue(), every).files == (("p/__init__.py", b"x = 1"),)
 
 
 @pytest.mark.parametrize("data, limits", [
@@ -244,24 +244,21 @@ def test_a_compiled_program_is_said_and_data_is_not():
     assert inside.judge("npm", files, RULES, names=[*files, "package/x.json", "package/notes.txt"]).not_read == ()
 
 
-def test_the_links_of_a_python_archive_are_followed():
-    def archive(link, target):
-        out = io.BytesIO()
-        with tarfile.open(fileobj=out, mode="w") as tar:
-            for name, kind in (("p-1.0/real.txt", None), ("p-1.0/d/x.py", None), (link, target)):
-                info = tarfile.TarInfo(name)
-                if kind is None:
-                    info.size = 1
-                    tar.addfile(info, io.BytesIO(b"1"))
-                else:
-                    info.type, info.linkname = tarfile.SYMTYPE, kind
-                    tar.addfile(info)
-        return gzip.compress(out.getvalue())
-    assert ("p-1.0/setup.py", b"1") in read_package(archive("p-1.0/setup.py", "real.txt"), every, links=True)
-    assert ("p-1.0/setup.py", b"1") not in read_package(archive("p-1.0/setup.py", "real.txt"), every)  # as npm does
-    for target in ("d", "gone", "/etc/passwd"):
-        with pytest.raises(ArchiveError):
-            read_package(archive("p-1.0/setup.py", target), every, links=True)
+def test_an_archive_with_links_says_so_and_follows_none():
+    out = io.BytesIO()
+    with tarfile.open(fileobj=out, mode="w") as tar:
+        link = tarfile.TarInfo("p-1.0/setup.py")
+        link.type, link.linkname = tarfile.SYMTYPE, "real.txt"
+        tar.addfile(link)
+        tar.addfile(tarfile.TarInfo("p-1.0/a.py"))
+    assert read_package(gzip.compress(out.getvalue()), every) == ((("p-1.0/a.py", b""),), True)
+
+
+def test_what_an_interpreter_is_given_is_followed_whatever_its_kind():
+    files = npm("node a.js", **{"a.js": "execSync('sh x.json'); require('./y.json')"})
+    judged = inside.judge("npm", files, RULES, names=[*files, "package/x.json", "package/y.json"])
+    assert judged.missed == {"x.json"}
+    assert inside.judge("npm", npm("node a.js", **{"a.js": "MZ\0"}), RULES).not_read == ("it runs a compiled program",)
 
 
 def test_a_glob_is_matched_in_one_pass():
@@ -291,7 +288,8 @@ def test_no_package_file_raises(package):
 
 
 def test_the_judge_is_quick_on_a_hostile_text():
-    for text in ("a." * 400_000, "_0x" * 300_000, "exec(" * 200_000, "powershell " * 90_000, "'./a" * 200_000, "os.hostname()" * 80_000):
+    for text in ("a." * 400_000, "_0x" * 300_000, "exec(" * 200_000, "powershell " * 90_000, "'./a" * 200_000, "os.hostname()" * 80_000,
+                 "import" + " " * 1_000_000, "require (" * 90_000, "exec(" + "a" * 900_000, "node ((((" * 90_000):
         started = time.monotonic()
         inside._behaviours({"a.js": text}, {})
         inside.at_install("npm", inside._views("npm", {**npm("node a.js"), "package/a.js": text.encode()}.items())[0])
