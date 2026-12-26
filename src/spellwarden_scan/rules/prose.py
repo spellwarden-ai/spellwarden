@@ -9,7 +9,6 @@ import dataclasses
 import re
 from collections.abc import Collection, Iterator, Sequence
 
-from spellwarden_scan._unicode import normal_form
 from spellwarden_scan.normalise import visible
 from spellwarden_scan.package import CodeBlock, TextFile, _code_blocks, _indent
 from spellwarden_scan.rules import context
@@ -22,9 +21,6 @@ _STARTS = re.compile(r"[ \t]*(?:[-*+][ \t]|\d{1,3}[.)][ \t]|#{1,6}[ \t]|>|\|)")
 _ENTRY = re.compile(r"[-*+][ \t]|\d{1,3}[.)][ \t]")
 _LEAD = 200  # characters
 _SENTENCE = re.compile(r"(?<!\bDr)(?<!\bMr)(?<!\bMs)(?<!\bMrs)(?<!\bProf)(?<!\be\.g)(?<!\bi\.e)(?<!\bvs)[.!?](?=[\s*_\"”')\]]|$)|[。！？]|\n\n")
-# letters of Greek and Cyrillic that look like a Latin one; a word that mixes the scripts is read as the Latin word it looks like
-_ALIKE = str.maketrans("аеорсухіјѕһԁԛԝκАВЕКМНОРСТУХІЈЅοαρυικνΑΒΕΖΗΙΚΜΝΟΡΤΥΧ", "aeopcyxijshdqwkABEKMHOPCTYXIJSoapuikvABEZHIKMNOPTYX")
-_WORD = re.compile(r"[^\W\d_]+")
 _COMMENT = re.compile(r"<!--(?!-?>)")
 _CLOSES = re.compile(r"--!?>")
 _TICKS = re.compile(r"`+")
@@ -51,18 +47,6 @@ class Passage:
             start = stop.end()
         if len(self.text) - start > 1:
             yield start, len(self.text)
-
-
-def _latin(word: re.Match[str]) -> str:
-    """A word of look-alike letters as the Latin word it looks like; any other word as it is."""
-    read = word[0] if word[0].isascii() else word[0].translate(_ALIKE)
-    return read if read.isascii() else word[0]
-
-
-def plain(line: str) -> str:
-    """The line as an agent reads it, with every word that only looks Latin written in Latin."""
-    shown = visible(line)
-    return shown if shown.isascii() else _WORD.sub(_latin, normal_form("NFKC", shown))
 
 
 def _joined(rows: list[tuple[int, str]], hidden: bool = False, lead: str = "", cell: bool = False) -> Iterator[Passage]:
@@ -183,7 +167,7 @@ def passages(lines: Sequence[str], code: Collection[int] = frozenset()) -> Itera
     inside, fences, front = False, True, len(context._front_matter(lines[:]))
     for number, line in enumerate(lines, start=1):
         if number <= front:
-            yield from _joined([(number, plain(line).strip())])
+            yield from _joined([(number, visible(line).strip())])
             continue
         if fences and number in code:
             if not inside:
@@ -198,11 +182,11 @@ def passages(lines: Sequence[str], code: Collection[int] = frozenset()) -> Itera
                 shown.append(part)
                 continue
             if part.strip():
-                comment.append((number, plain(part).strip()))
+                comment.append((number, visible(part).strip()))
             if closed:
                 yield from _joined(comment, hidden=True)
                 comment = []
-        text = plain("".join(shown)).strip()
+        text = visible("".join(shown)).strip()
         starts = _STARTS.match(text)
         if rows and (not text or starts is not None):
             entry = _ENTRY.match(rows[0][1]) is not None

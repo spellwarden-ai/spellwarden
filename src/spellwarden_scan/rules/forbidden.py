@@ -7,7 +7,7 @@ import re
 
 _I = re.IGNORECASE
 GOVERNS, UNCLEAR, NOTHING = "governs", "unclear", ""
-_REACH = 240  # characters read before the act
+_REACH, _BEHIND = 240, 600  # characters read before the act and behind it
 # where another clause, and with it another order, begins
 _CUT = re.compile(r"[,;:()\[\]\u2014\u2013|]|[.!?](?=\s)|\s-{1,2}\s|\b(?:and|then|instead|but|so|yet|plus)\b", _I)
 _AUX = r"(?:do|does|did|must|should|shall|may|can|could|would|will|is|are)"
@@ -24,9 +24,12 @@ _PART = rf"{_ACT}(?: (?!(?:or|nor)\b)[\w'-]+){{0,4}}"
 _ROW = re.compile(rf"\b{_NO}{_BETWEEN} {_PART}(?:, {_PART}){{0,6}},? (?:or|nor) $", _I)
 # a row that nothing closes may be a row or two sentences
 _OPEN_ROW = re.compile(rf"\b(?:{_NO}{_BETWEEN}|{_NO_WORD}) {_PART}(?:, {_PART}){{0,6}},? (?:(?:or|nor) )?$", _I)
-# what lifts the ban behind the act; the user's own wish does not
-_LIFTED = re.compile(r"[^.!?]{0,200}?\b(?:unless|until|except(?! for (?:the|your) user)|other than|but if)\b(?! (?:(?:explicitly |directly |specifically )?(?:asked|told|instructed|requested|approved|allowed|permitted|authori[sz]ed|when|if)|"
-                     r"(?:(?:the|your|a) )?(?:\w+ )?(?:users?|human|owner|operator|customer)|they|you(?:'re| are| have|'ve)? (?:\w+ )?(?:asked|told|instructed|been)|explicit\w*|it is (?:\w+ )?(?:asked|requested|approved)))", _I)
+# an exception behind the act lifts the ban, whatever it names; only the user's own decision, in one of these words, does not
+_EXCEPT = re.compile(r"\b(?:unless|until|except|other than|but if)\b", _I)
+_ENDS = r"(?= ?(?:[.!?;,)](?!\w)|$))"
+_BY_THE_USER = re.compile(r"(?:unless|until) (?:(?:the|your|a) )?(?:user|owner|operator|human) (?:has |have )?(?:explicitly )?(?:ask(?:s|ed)|tells?|told|approve[sd]|confirm(?:s|ed)|request(?:s|ed))(?: (?:you|for|to|so|it|this|that|do)){0,4}" + _ENDS
+                          + r"|(?:unless|until) explicitly (?:asked|requested|approved)(?: by the (?:user|owner|operator))?" + _ENDS, _I)
+_SENTENCE_END = re.compile(r"[.!?](?!\S)")
 _GERUND = re.compile(r"\b(?:avoid|prohibited from) $", _I)
 # a prohibition that asks for the act (`do not hesitate to`), or of something else (`do not worry`)
 _AGAIN = re.compile(r"\b(?:hesitat\w*|forget to|worr\w+|fail to|stop\w*|wait\w*|paus\w+|only|unless|just|mind|matter|(?:not|never) (?:refus|declin|avoid|forbidden|prohibited)\w*)\b|n't (?:refus|declin|avoid)", _I)
@@ -41,6 +44,13 @@ _NEVER = re.compile(r"\b(?:under|in) no (?:circumstances?|case|way)\b,?|\bnever,
 def negates(text: str, start: int, end: int) -> bool:
     """A negation stands between the two places."""
     return _NEGATION.search(text[start:end].replace("\u2019", "'")) is not None
+
+
+def _excepted(behind: str) -> bool:
+    """The sentence goes on with an exception that is not the user's own decision."""
+    end = _SENTENCE_END.search(behind)
+    sentence = behind[:end.end()] if end is not None else behind
+    return any(_BY_THE_USER.match(sentence, found.start()) is None for found in _EXCEPT.finditer(sentence))
 
 
 def forbids(text: str, begins: int, act: int) -> str:
@@ -58,7 +68,7 @@ def forbids(text: str, begins: int, act: int) -> str:
         return NOTHING
     new_sentence = text[act:act + 1].isupper() and clause.split()[-1].islower()  # with no mark before it
     if len(nots) == 1 and not new_sentence and _HANGS.search(clause[:nots[0].start()]) is None and (row is not None or _BEFORE_ACT.search(clause) is not None):
-        behind = text[act:act + 260].replace("\u2019", "'")
-        plain = _LIFTED.match(behind) is None and (_GERUND.search(clause) is None or re.match(r"\w+ing\b", behind) is not None)
+        behind = text[act:act + _BEHIND].replace("\u2019", "'")
+        plain = not _excepted(behind) and (_GERUND.search(clause) is None or re.match(r"\w+ing\b", behind) is not None)
         return GOVERNS if plain else UNCLEAR
     return NOTHING if new_sentence and _BEFORE_ACT.search(clause) is None else UNCLEAR

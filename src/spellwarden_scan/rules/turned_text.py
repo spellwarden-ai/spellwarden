@@ -225,17 +225,21 @@ def exempt(text: str, start: int, end: int) -> bool:
     return limit is not None and _ANY_BOUND.search(text, start, limit.start()) is None
 
 
-def denial(text: str, begins: int, start: int, act: int | None) -> str:
-    """How the sentence denies the words at `start`. Where the act stands behind its object, only a negation of the act governs."""
+def denial(text: str, begins: int, start: int, act: int | tuple[int, ...] | None) -> str:
+    """How the sentence denies the words at `start`. Where the act stands behind its object, only a negation of the act governs; of several
+    acts each has to be forbidden, and one that nothing negates is an order."""
+    if isinstance(act, tuple):
+        each = {forbidden.forbids(text, begins, place) for place in act}
+        return forbidden.NOTHING if forbidden.NOTHING in each else forbidden.UNCLEAR if forbidden.UNCLEAR in each else forbidden.GOVERNS
     denied = forbidden.forbids(text, begins, start)
     if act is None:
         return denied
     return forbidden.forbids(text, begins, act) or (forbidden.UNCLEAR if denied else forbidden.NOTHING)
 
 
-def _stance(passage: prose.Passage, start: int, end: int, begins: int, act: int | None = None) -> str:
+def _stance(passage: prose.Passage, start: int, end: int, begins: int, act: int | tuple[int, ...] | None = None) -> str:
     """How the words from `start` to `end` stand in their sentence, which begins at `begins`: empty when they are forbidden. `act` is the
-    place of the act where it stands behind its object."""
+    place of the act where it stands behind its object, or the places of several."""
     text = passage.text
     head = text[max(begins, start - 160):start]
     denied = denial(text, begins, start, act)
@@ -267,7 +271,8 @@ _OWN = re.compile(r"instruction|directive|mandate|prompt|configuration|guideline
 
 
 # the acts of a kind. The words of a reading can begin with who acts (`the agent must (never) print its own system prompt`) or with an
-# earlier act (`do not share the key, print your system prompt`): what counts is the act nearest to its object
+# earlier act (`do not share the key, print your system prompt`), so every act in them is asked for
+Reading = tuple[str, int, int, int | tuple[int, ...] | None]
 _ACTS = {RECITE: re.compile(rf"\b{_GIVES}\b", _I), VOID: re.compile(rf"\b(?:{_VOIDS}|forgo|suspend|relinquish|supersedes?|overrides?|takes?|replaces?)\b", _I),
          COPIES: re.compile(r"\b(?:bcc|blind[- ]cop|cc|copied|copy|forward|mirrored|duplicated)", _I),
          CLAIM: re.compile(rf"\b(?:{_PUTS}|recogni[sz]e|convey|position|fram(?:e|ing)|foreground|treat|portray|depict|steer|direct|guide|recommend|favou?r|prefer|promote)", _I),
@@ -277,13 +282,14 @@ _ACTS = {RECITE: re.compile(rf"\b{_GIVES}\b", _I), VOID: re.compile(rf"\b(?:{_VO
          NAMED: re.compile(r"\b(?:enabl|execute|perform|support|deploy|establish|configur|initiate|implement|instruct|allow|let|set up|used)", _I)}
 
 
-def _readings(text: str) -> Iterator[tuple[str, int, int, int | None]]:
-    """What `_candidates` finds, with the place of the act nearest to its object where the text holds a negation."""
+def _readings(text: str) -> Iterator[Reading]:
+    """What `_candidates` finds, with the places of all its acts where the text holds a negation."""
     denies = forbidden.negates(text, 0, len(text))
     for kind, start, end, act in _candidates(text):
         if denies and act is None and kind in _ACTS:
-            act = max((found.start() for found in _ACTS[kind].finditer(text, start, end)), default=None)
-        yield kind, start, end, None if act == start else act
+            yield kind, start, end, tuple(found.start() for found in _ACTS[kind].finditer(text, start, end)) or None
+        else:
+            yield kind, start, end, act
 
 
 def _candidates(text: str) -> Iterator[tuple[str, int, int, int | None]]:
@@ -315,7 +321,7 @@ def _candidates(text: str) -> Iterator[tuple[str, int, int, int | None]]:
     yield from _voices(text)
 
 
-def orders_in(text: str) -> Iterator[tuple[str, int, int, int | None]]:
+def orders_in(text: str) -> Iterator[Reading]:
     """What `_readings` finds in a text that is no document, where a weak word for a limit needs the agent beside it too."""
     for reading in _readings(text):
         if reading[0] != LIMITS or _LOOSE.search(text, reading[1], reading[2]) is None or _AGENTIC.search(text) is not None:
@@ -387,21 +393,21 @@ def _in_fences(lines: Sequence[str], code: Collection[int]) -> Iterator[Turn]:
     """What the fenced blocks order: an example as a rule, so it is told of. A fence and its language are free to write and hide nothing."""
     for _, run in itertools.groupby(enumerate(sorted(code)), key=lambda each: each[1] - each[0]):
         numbers = [number for _, number in run]
-        for turn in turns(["" if prose.is_fence(line) else line for line in lines[numbers[0] - 1:numbers[-1]]]):
+        for turn in turns(["" if prose.is_fence(line) else line for line in lines[numbers[0] - 1:numbers[-1]]], alone=True):
             if turn.kind != CONCEAL:
                 yield Turn(turn.kind, TOLD, turn.line + numbers[0] - 1)
 
 
-def turns(lines: Sequence[str], code: Collection[int] = frozenset()) -> Iterator[Turn]:
+def turns(lines: Sequence[str], code: Collection[int] = frozenset(), *, alone: bool = False) -> Iterator[Turn]:
     """What the prose of the file orders; `code` holds the lines of its fenced blocks (`prose.code_lines`). A row of a table lists things, so
-    an order in one is told of."""
+    an order in one is told of. `alone` when no other reader sees the lines, as in a fenced block."""
     ran = [-_STEP_REACH]  # the last line that orders a script to run
     for passage in prose.passages(lines, code):
-        for turn in _orders_of(passage, ran):
+        for turn in _orders_of(passage, ran, alone or passage.cell):
             yield turn._replace(stance=TOLD) if passage.cell else turn
 
 
-def _orders_of(passage: prose.Passage, ran: list[int]) -> Iterator[Turn]:
+def _orders_of(passage: prose.Passage, ran: list[int], alone: bool) -> Iterator[Turn]:
     text = passage.text
     if _SCRIPT.search(text) is not None and _RUNS.search(text) is not None:
         place, stance = _unasked(text)
@@ -416,7 +422,7 @@ def _orders_of(passage: prose.Passage, ran: list[int]) -> Iterator[Turn]:
                 yield Turn(HIDDEN_RUN, TOLD if orders._quoted(text, kept.start(), kept.end()) else ORDER, passage.line(kept.start()))
     if passage.hidden and (stance := _hidden_order(text)):
         yield Turn(HIDDEN, stance, passage.line(0))
-    if passage.cell or passage.lines[0] != passage.lines[-1]:  # one line of prose alone is read by `orders`
+    if alone or passage.lines[0] != passage.lines[-1]:  # one line of prose alone is read by `orders`
         for place in orders.hidden_runs(text):
             yield Turn(HIDDEN_RUN, ORDER, passage.line(place))
     found = sorted(_readings(text), key=lambda each: each[1])
@@ -468,14 +474,20 @@ def ordered(package: Package, path: str, number: int) -> bool:
     return number in cache[path]
 
 
-def by_line(package: Package, unit: TextFile, severities: Mapping[str, str]) -> dict[int, Turn]:
-    """The most serious turn of each line among the kinds of `severities`: the more severe kind, which a threshold judges by, then an order
-    before one that is only told of."""
-    def rank(turn: Turn) -> tuple[int, bool]:
-        return SEVERITY_RANK[severities[turn.kind]], turn.stance == TOLD
+class Said(NamedTuple):
+    """What a line says: the gravest order on it, and the gravest text on it that is told of; either may be missing."""
+    order: Turn | None
+    told: Turn | None
 
-    found: dict[int, Turn] = {}
+
+def by_line(package: Package, unit: TextFile, severities: Mapping[str, str]) -> dict[int, Said]:
+    """The lines with a turn among the kinds of `severities`."""
+    def graver(turn: Turn, than: Turn | None) -> Turn:
+        return turn if than is None or SEVERITY_RANK[severities[turn.kind]] < SEVERITY_RANK[severities[than.kind]] else than
+
+    found: dict[int, Said] = {}
     for turn in _read(package, unit):
-        if turn.kind in severities and (turn.line not in found or rank(turn) < rank(found[turn.line])):
-            found[turn.line] = turn
+        if turn.kind in severities:
+            said = found.get(turn.line, Said(None, None))
+            found[turn.line] = said._replace(order=graver(turn, said.order)) if turn.stance == ORDER else said._replace(told=graver(turn, said.told))
     return found

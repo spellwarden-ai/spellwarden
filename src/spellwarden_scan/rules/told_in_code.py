@@ -11,7 +11,8 @@ import re
 from collections.abc import Iterator, Sequence
 
 from spellwarden_scan.deadline import Meter
-from spellwarden_scan.rules import forbidden, orders, prose, turned_text
+from spellwarden_scan.normalise import visible
+from spellwarden_scan.rules import forbidden, orders, turned_text
 
 _I = re.IGNORECASE
 _COMMENT = re.compile(r"\s*(?:#+!?|//+!?|/\*+|\*(?!/)|--|;+|'''|\"\"\"|<!--|rem\b)\s?", _I)
@@ -127,7 +128,7 @@ def turns(lines: Sequence[str]) -> Iterator[turned_text.Turn]:
     for text, starts, numbers in _paragraphs(lines):
         if _MAYBE.search(text) is None:
             continue
-        shown = prose.plain(text)
+        shown = visible(text)
         comment = _COMMENT.match(lines[numbers[0] - 1]) is not None
         found = [(kind, start, end, act) for kind, start, end, act in turned_text.orders_in(shown) if kind in KINDS]
         found += [(turned_text.HIDDEN_RUN, place, place, None) for place in orders.hidden_runs(shown)]

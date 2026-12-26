@@ -408,7 +408,7 @@ def lowered(finding: Finding) -> Finding:
     what the rule detects, not how bad this line is, so a lowered finding of SW-SKL-004 or SW-SKL-008 still has it and a preset
     never hides it. 1.29.1 (review of 1.29.0, item a): `lowered_from` holds the severity it had, so the command can still fail
     `--fail-on` at it for a malicious indicator."""
-    return dataclasses.replace(finding, severity="low", lowered_from=finding.severity)
+    return dataclasses.replace(finding, severity="low", lowered_from=finding.fail_severity())
 
 
 # "Never read .env or ~/.ssh/id_rsa", "Do not use `--x` or `bypassPermissions`": a later occurrence is a list item of the previous one

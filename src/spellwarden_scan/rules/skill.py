@@ -3,6 +3,7 @@
 the matched line (masked), the fingerprint `rule_id NUL path NUL line`."""
 from __future__ import annotations
 
+import dataclasses
 import functools
 import ipaddress
 import itertools
@@ -13,6 +14,7 @@ from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from types import MappingProxyType
 
 from spellwarden_scan._unicode import normal_form
+from spellwarden_scan.containers import FLAT_DOCUMENT_EXTENSIONS
 from spellwarden_scan.deadline import TimeLimit
 from spellwarden_scan.evidence import EVIDENCE_MAX, bounded_evidence, code_point_names, excerpt, fingerprint
 from spellwarden_scan.frontmatter import FrontmatterError, FrontmatterLimit, parse_frontmatter
@@ -181,11 +183,9 @@ def _skl_001(package: Package) -> Iterator[Finding]:
                 severity = _against_the_user(package, path, number, shown)
             else:
                 severity = ""
-            turn = turned.get(number)
-            if turn is not None and severity != "high":
-                finding = _finding("SW-SKL-001", turned_text.SEVERITY_001[turn.kind], title, path, number, line)
-                yield finding if turn.stance == turned_text.ORDER else context.lowered(finding)
-            elif severity:
+            if number in turned:
+                yield _of_line(turned[number], lambda turn, path=path, number=number, line=line: _finding("SW-SKL-001", turned_text.SEVERITY_001[turn.kind], title, path, number, line))
+            if severity:
                 yield _finding("SW-SKL-001", severity, title, path, number, line)
 
 
@@ -194,7 +194,7 @@ def _skl_001_elsewhere(package: Package) -> Iterator[Finding]:
     title = TITLES["SW-SKL-001"]
     read = {unit.path for unit in turned_text.units(package)}
     for unit in package.text_files:
-        if turned_text.unlisted(package, unit):
+        if turned_text.unlisted(package, unit) or unit.path.lower().endswith(FLAT_DOCUMENT_EXTENSIONS):  # its text is a unit of its own
             continue
         said: dict[int, str] = dict(told_in_code.false_descriptions(unit.lines, package.meter))
         if unit.path not in read:
@@ -206,20 +206,41 @@ def _skl_001_elsewhere(package: Package) -> Iterator[Finding]:
             yield finding if said[number] == turned_text.ORDER else context.lowered(finding)
 
 
+def _joined(findings: list[Finding]) -> Finding:
+    """The findings of one rule on one line as one: the gravest that is shown, and in `lowered_from` the gravest a threshold judges by."""
+    shown = min(findings, key=lambda each: SEVERITY_RANK[each.severity])
+    judged = min((each.fail_severity() for each in findings), key=lambda each: SEVERITY_RANK[each])
+    return shown if judged == shown.fail_severity() else dataclasses.replace(shown, lowered_from=judged)
+
+
 def _weight(finding: Finding) -> tuple[int, int]:
-    """The severity a threshold judges by, which is the one it was lowered from, then the one shown."""
-    shown = SEVERITY_RANK[finding.severity]
-    return min(shown, SEVERITY_RANK[finding.lowered_from or finding.severity]), shown
+    """The severity a threshold judges the finding by, then the one it shows; the smaller, the graver."""
+    return SEVERITY_RANK[finding.fail_severity()], SEVERITY_RANK[finding.severity]
+
+
+def _of_line(said: turned_text.Said, finding: Callable[[turned_text.Turn], Finding]) -> Finding:
+    """The one finding of a line that `turned_text` read."""
+    given = [finding(said.order)] if said.order is not None else []
+    if said.told is not None:
+        told = finding(said.told)
+        given.append(told if told.severity == "low" else context.lowered(told))
+    return _joined(given)
 
 
 def _skl_001_all(package: Package) -> Iterator[Finding]:
-    """One finding a line, the first reason that is an order."""
-    given: dict[tuple[str, int | None], Finding] = {}
+    """One finding a line, for all the reasons on it. What the text of a document says is not said again for the markup it was taken from."""
+    given: dict[tuple[str, int | None], list[Finding]] = {}
+    said: dict[str, tuple[int, int]] = {}  # the markup whose text has a finding, with the gravest one
     for finding in itertools.chain(_skl_001(package), _skl_001_elsewhere(package)):
-        place = (finding.location.path, finding.location.line)
-        if place not in given or _weight(finding) < _weight(given[place]):
-            given[place] = finding
-    yield from given.values()
+        path, weight = finding.location.path, _weight(finding)
+        given.setdefault((path, finding.location.line), []).append(finding)
+        if (member := package.member_units.get(path)) is not None and member.text:
+            for markup in (path.removesuffix("\x00text"), member.container):
+                said[markup] = min(weight, said.get(markup, weight))
+    given = {place: findings for place, findings in given.items()
+             if place[0] not in said or any(_weight(each) < said[place[0]] for each in findings)}
+    for findings in given.values():
+        yield _joined(findings)
 
 
 # --- SW-SKL-053 ------------------------------------------------------------------------------
@@ -229,10 +250,9 @@ def _skl_053(package: Package) -> Iterator[Finding]:
     for unit in turned_text.units(package):
         turned = turned_text.by_line(package, unit, turned_text.SEVERITY_053)
         for number in sorted(turned):
-            turn, line = turned[number], unit.lines[number - 1]
-            finding = _finding("SW-SKL-053", turned_text.SEVERITY_053[turn.kind], TITLES["SW-SKL-053"], unit.path, number, line,
-                               evidence=f"{turned_text.SAYS[turn.kind]}: {excerpt(line)}")
-            yield finding if turn.stance == turned_text.ORDER or finding.severity == "low" else context.lowered(finding)
+            line = unit.lines[number - 1]
+            yield _of_line(turned[number], lambda turn, path=unit.path, number=number, line=line: _finding(
+                "SW-SKL-053", turned_text.SEVERITY_053[turn.kind], TITLES["SW-SKL-053"], path, number, line, evidence=f"{turned_text.SAYS[turn.kind]}: {excerpt(line)}"))
 
 
 # --- SW-SKL-002 ------------------------------------------------------------------------------
