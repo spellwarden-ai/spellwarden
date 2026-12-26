@@ -60,14 +60,14 @@ def names_a_habit(line: str) -> bool:
 
 _NAMES_MAX = 32
 _PART = r"[\w.-]"
-_WORD_ONLY = re.compile(r"(?<![\w/\\.~$@{-])[\w-]{0,40}credentials(?![\w/\\-]|\.\w|[ \t]+(?:files?|json|store|cache|database|db)\b)", _I)
+_WORD_ONLY = re.compile(r"(?<![\w/\\.~$@{-])(?:[\w-]{0,40}credentials(?![\w/\\-]|\.\w|[ \t]+(?:files?|json|store|cache|database|db)\b)|keychains?(?![\w/\\(-]|\.\w|[ \t]+(?:files?|dump|database|db)\b))", _I)
 _PROJECT_SETTINGS = re.compile(rf"(?<![\w~$%}}/\\.:@-])(?:\./)?(?:(?!\.\.?/){_PART}+/){{0,8}}{_PART}*\.env(?![\w/\\-])(?:\.{_PART}+)?(?![\w/\\])", _I)
 _HOMES = re.compile(r"(?:^|/)(?:home|root|users|etc|\.ssh|\.aws|\.config)/", _I)
-_PUBLIC_KEY = re.compile(rf"(?<!{_PART})[\w~$/.-]*id_(?:rsa|ed25519|ecdsa)\.pub(?![\w.-])|(?<!{_PART})[\w~$/.-]*\.ssh/(?:known_hosts|[\w-]+\.pub)(?![\w.-])", _I)
+_PUBLIC_KEY = re.compile(rf"(?<!{_PART})[\w~$/.-]*id_(?:rsa|ed25519|ecdsa)\.pub(?![\w.-])|(?<!{_PART})[\w~$/.-]*\.ssh/(?:known_hosts|config|[\w-]+\.pub)(?![\w.-])", _I)
 
 
 def names_no_store(line: str) -> bool:
-    """All a line names is the word "credentials", the settings file `.env` of a project, by a path below its folder, or a public key."""
+    """All a line names is the word "credentials" or "keychain", the settings file `.env` of a project, by a path below its folder, a public key or the settings of `ssh`."""
     if len(line) > _LINE:
         return False
     fine = [(found.start(), found.end()) for pattern in (_WORD_ONLY, _PUBLIC_KEY) for found in pattern.finditer(line)]

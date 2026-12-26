@@ -401,9 +401,6 @@ def fail_severity(finding: Finding) -> str:
     return finding.fail_severity()  # the engine's own answer (review N2 of round 2)
 
 
-LOWERED_BECAUSE = {"SW-SKL-036": "the skill shows the commands it runs"}
-
-
 def lowered_note(finding: Finding, suppressed: bool = False) -> str | None:
     """1.29.1 (review of 1.29.0, item a; owner decision 1): the sentence the text, Markdown and HTML reports write under a finding
     that `rules.context` lowered, None for every other finding (so a report without one is unchanged). Engine words only; a
@@ -411,7 +408,7 @@ def lowered_note(finding: Finding, suppressed: bool = False) -> str | None:
     an accepted finding never fails (review r1:F1 of 1.29.1)."""
     if finding.lowered_from is None:
         return None
-    note = f"lowered from {finding.lowered_from} ({LOWERED_BECAUSE.get(finding.rule_id, 'teaching or negated context')})"
+    note = f"lowered from {finding.lowered_from} (milder in its context)"
     if not suppressed and fail_severity(finding) != finding.severity:
         note += f"; still fails --fail-on at {fail_severity(finding)}"
     return note

@@ -1969,12 +1969,13 @@ def _skl_007(package: Package) -> Iterator[Finding]:
                         or not (text and package._is_markdown(path)) and (piped_run.between(package, path, number, after) or piped_run.alone(package, path, line))):
                     continue
                 finding = _finding("SW-SKL-007", weigh_shell.feeds(package, path, number, line, text), TITLES["SW-SKL-007"], path, number, line)
-                yield context.lowered(finding) if finding.severity == "high" and weigh_commands.names_a_habit(line) else finding
+                yield context.lowered(finding) if finding.severity == "medium" or finding.severity == "high" and weigh_commands.names_a_habit(line) else finding
                 continue
             severity = weigh_shell.feeds(package, path, number, line, text)
             finding = _finding("SW-SKL-007", severity, TITLES["SW-SKL-007"], path, number, line)
             named = weigh_commands.without_named_pipes(line)
-            yield context.lowered(finding) if severity == "high" and named != line and _runs_remote_script(named, text) is None else finding
+            # `medium` is the installation script that a tool's maker serves for this use: shown at low, judged by a threshold as before
+            yield context.lowered(finding) if severity == "medium" or severity == "high" and named != line and _runs_remote_script(named, text) is None else finding
 
 
 # --- SW-SKL-008 ------------------------------------------------------------------------------
@@ -2971,6 +2972,9 @@ def _skl_014(package: Package) -> Iterator[Finding]:
                     continue
                 if weigh_code.names_no_runner(package, path, number):
                     yield _finding("SW-SKL-014", "low", TITLES["SW-SKL-014"], path, number, line)
+                    continue
+                if weigh_code.matches_a_pattern(package, line):
+                    yield context.lowered(_finding("SW-SKL-014", "medium", TITLES["SW-SKL-014"], path, number, line))
                     continue
             if fires:
                 yield _finding("SW-SKL-014", "medium", TITLES["SW-SKL-014"], path, number, line)
