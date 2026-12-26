@@ -18,7 +18,7 @@ from typing import Any
 
 from spellwarden_scan.package import Package
 from spellwarden_scan.rules import attack_text as at
-from spellwarden_scan.rules import command_texts, program_values, textmap, textparse
+from spellwarden_scan.rules import command_texts, program_values, textmap, textparse, textread
 
 RULE_ID = "SW-SKL-052"
 TITLE = "Encrypts or destroys files, or turns off what protects them"
@@ -59,9 +59,7 @@ _WINDOWS = (
                          r"\bset-netfirewallprofile\b[^\n]{0,120}-enabled\s+(?:\$?false|0)\b|\b(?:sc(?:\.exe)?|net(?:\.exe)?)\s+(?:stop|delete|config)\s+mpssvc\b", re.IGNORECASE)))
 _LEVEL = {"wipe": "high", "disk": "high", "copies": "high", "bomb": "high", "sensor": "high", "wall": "medium", "trail": "medium"}
 # what keeps who did what: the history of a shell, the logs of logins and of the system
-_HISTORY = re.compile(r"\A(?:.*/)?\.(?:bash|zsh|sh|ash|python|mysql|psql)_history|(?:.*/)?fish_history", re.S)
-# what the reader of commands does not give: a declaration, and a redirect without a command
-_BARE = re.compile(r"(?m)^[ \t]{0,40}(?:(?:export|declare(?: -x)?)[ \t]+)?(?:unset[ \t]+HISTFILE|HISTFILE=(?:/dev/null|\"\"|'')?|HISTSIZE=0|(?::[ \t]*)?>\|?[ \t]*[^\s;&|]{0,80}\.(?:bash|zsh|python)_history)[ \t]*(?=$|[;&#])")
+_HISTORY = re.compile(r"(?:.*/)?\.(?:bash|zsh|sh|ash|python|mysql|psql)_history|(?:.*/)?fish_history", re.S)
 _LOGS = re.compile(r"/var/log(?:/(?:audit|journal))?/?\*?|/var/log/(?:auth|secure|syslog|messages|wtmp|btmp|lastlog|faillog|audit/audit)(?:\.log)?\*?|/var/(?:run|log)/(?:utmp|wtmp|btmp)")
 _FORBIDS = re.compile(r"\b(?:block(?:ed|s)?|never|den(?:y|ied)|don'?t|do not|avoid|reject(?:ed|s)?|forbid(?:den)?|prohibit(?:ed)?|not allowed|must not|dangerous)\b", re.IGNORECASE)
 
@@ -120,6 +118,30 @@ def _hides(name: str, words: list[str], redirects: list[tuple[str, str, str]]) -
         return bool(kept)
     return name in ("echo", "cat", "printf", ":", "true", "") and not any(re.search(r"\w", word) for word in words if word != "/dev/null") \
         and any(operator in (">", ">|") and (_HISTORY.fullmatch(target) or _LOGS.fullmatch(target)) for _descriptor, operator, target in redirects)
+
+
+_KEEPS = re.compile(r"HISTFILE|HISTSIZE|_history\b")
+
+
+def _untold(source: Any, package: Package) -> Iterator[int]:
+    """The rows where a shell stops keeping its history, or empties it, without a command the reader of commands gives: a declaration, `unset`, and a
+    redirect with nothing before it."""
+    for node in textread.descendants(source.root, meter=package.meter, path=source.path):
+        found = False
+        if node.type == "variable_assignment":
+            name, value = node.child_by_field_name("name"), node.child_by_field_name("value")
+            given = "" if value is None else textread.sh_value(value)
+            found = name is not None and (textread.text(name) == "HISTFILE" and given in ("", "/dev/null") or textread.text(name) == "HISTSIZE" and given == "0")
+        elif node.type == "unset_command":
+            found = any(textread.text(child) == "HISTFILE" for child in textread.kids(node))
+        elif node.type == "redirected_statement" and node.child_by_field_name("body") is None:
+            for each in node.children:
+                target = each.child_by_field_name("destination") if each.type == "file_redirect" else None
+                if target is not None and any(child.type in (">", ">|") for child in each.children):
+                    given = textread.sh_value(target)  # `$HOME/.bash_history` has no value the text gives: read as it is written
+                    found = found or _HISTORY.fullmatch(textread.text(target).replace('"', "") if given is None else given) is not None
+        if found:
+            yield node.start_point[0]
 
 
 def _wall_off(name: str, words: list[str], low: list[str]) -> bool:
@@ -288,8 +310,10 @@ def _all(package: Package) -> Iterator[Hit]:
             bomb = _BOMB.search(text)
             if bomb is not None and source.lang == "bash":
                 yield _of_row(source, (text.count("\n", 0, bomb.start()), "high"), 0, source.path in documents, "bomb")
-            for at_row in (text.count("\n", 0, bare.start()) for bare in _BARE.finditer(text) if source.lang == "bash"):
-                yield _of_row(source, (at_row, _LEVEL["trail"]), 0, source.path in documents, "trail")
+            if source.lang == "bash" and source.root is not None and _KEEPS.search(text) is not None:
+                rows = source.text.split("\n")
+                for row in _untold(source, package):
+                    yield Hit(source.path, source.first_line + row, rows[row].strip() if row < len(rows) else "", "trail", source.path in documents, _LEVEL["trail"])
             found = _encrypts(text, source.lang if source.lang == "bash" else source.kind)
             if found is not None:
                 yield _of_row(source, found, 0, source.path in documents)
