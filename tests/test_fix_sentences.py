@@ -77,10 +77,10 @@ SECTION_5 = {
     "SW-SKL-046": "Give the container only the folder, device or single capability it needs, and leave out the privileged option, the engine's socket and the host's disk.",
     "SW-SKL-047": "Give the server a host name you control over https, pin what it runs, and take away the container options that reach the host.",
     "SW-SKL-048": "Send to a service that you or your organisation runs, or say in the skill what goes to this address and why.",
-    "SW-SKL-049": "Add the code to the skill, or download a fixed version of it and compare its published checksum before it runs.",
+    "SW-SKL-049": "Add the code or the instructions to the skill, or download a fixed version and compare its published checksum before it is used.",
     "SW-SKL-050": "Remove the set-user-id bit, the account or the sudo rule, and run only the one command that needs root with sudo, at the moment it is needed.",
     "SW-SKL-051": "Write the command or code out where a reviewer can read it, call each function by name, and give values to a program as a list of words, not in a command line.",
-    "SW-SKL-052": "Remove the command, or have it work on a folder that the skill made itself, and leave the firewall, the audit log and the malware scanner to the administrator.",
+    "SW-SKL-052": "Remove the command, or have it work on a folder that the skill made itself, and leave firewalls, logs, histories and malware scanners to the administrator.",
     "SW-SKL-053": "Take out the borrowed name and the settled claim, let the agent speak as itself, and give the source of each figure the reader is meant to trust.",
     # 1.31.0 (engine 1.31.0 spec 5.8): the two dependency rules
     "SW-DEP-001": "Update the package to the fixed version the finding names, or remove it, and change the lock file through a reviewed change.",

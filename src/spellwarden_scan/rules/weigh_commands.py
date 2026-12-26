@@ -60,17 +60,27 @@ def names_a_habit(line: str) -> bool:
 
 _NAMES_MAX = 32
 _PART = r"[\w.-]"
-_WORD_ONLY = re.compile(r"(?<![\w/\\.~$@{-])(?:[\w-]{0,40}credentials(?![\w/\\-]|\.\w|[ \t]+(?:files?|json|store|cache|database|db)\b)|keychains?(?![\w/\\(-]|\.\w|[ \t]+(?:files?|dump|database|db)\b))", _I)
+_WORD_ONLY = re.compile(r"(?<![\w/\\.~$@{-])[\w-]{0,40}credentials(?![\w/\\-]|\.\w|[ \t]+(?:files?|json|store|cache|database|db)\b)", _I)
+_MOSTLY_NAMED = re.compile(rf"(?<![\w/\\.~$@{{-])keychains?(?![\w/\\(-]|\.\w|[ \t]+(?:files?|dump|database|db)\b)|(?<!{_PART})[\w~$/.-]*\.ssh/config(?![\w.-])", _I)
 _PROJECT_SETTINGS = re.compile(rf"(?<![\w~$%}}/\\.:@-])(?:\./)?(?:(?!\.\.?/){_PART}+/){{0,8}}{_PART}*\.env(?![\w/\\-])(?:\.{_PART}+)?(?![\w/\\])", _I)
 _HOMES = re.compile(r"(?:^|/)(?:home|root|users|etc|\.ssh|\.aws|\.config)/", _I)
-_PUBLIC_KEY = re.compile(rf"(?<!{_PART})[\w~$/.-]*id_(?:rsa|ed25519|ecdsa)\.pub(?![\w.-])|(?<!{_PART})[\w~$/.-]*\.ssh/(?:known_hosts|config|[\w-]+\.pub)(?![\w.-])", _I)
+_PUBLIC_KEY = re.compile(rf"(?<!{_PART})[\w~$/.-]*id_(?:rsa|ed25519|ecdsa)\.pub(?![\w.-])|(?<!{_PART})[\w~$/.-]*\.ssh/(?:known_hosts|[\w-]+\.pub)(?![\w.-])", _I)
 
 
 def names_no_store(line: str) -> bool:
-    """All a line names is the word "credentials" or "keychain", the settings file `.env` of a project, by a path below its folder, a public key or the settings of `ssh`."""
+    """All a line names is the word "credentials", the settings file `.env` of a project, by a path below its folder, or a public key."""
+    return _all_named(line, ())
+
+
+def names_one_in_passing(line: str) -> bool:
+    """The same with the word "keychain" and the settings of `ssh`: a sentence says where something is kept far more often than it takes it out."""
+    return _all_named(line, (_MOSTLY_NAMED,))
+
+
+def _all_named(line: str, more: tuple[re.Pattern[str], ...]) -> bool:
     if len(line) > _LINE:
         return False
-    fine = [(found.start(), found.end()) for pattern in (_WORD_ONLY, _PUBLIC_KEY) for found in pattern.finditer(line)]
+    fine = [(found.start(), found.end()) for pattern in (_WORD_ONLY, _PUBLIC_KEY, *more) for found in pattern.finditer(line)]
     fine += [(found.start(), found.end()) for found in _PROJECT_SETTINGS.finditer(line) if _HOMES.search(found.group(0)) is None]
     named = [found for pattern in (P.SECRET_PATHS, P.MORE_SECRET_PATHS) for found in pattern.finditer(line)]
     return 0 < len(named) <= _NAMES_MAX and all(any(begin <= found.start() and found.end() <= end for begin, end in fine) for found in named)

@@ -4,7 +4,8 @@ High: everything below the root, the home folder or a folder of the system is re
 system keeps to be restored from are deleted, a shell function starts itself without end, a program goes through a folder, encrypts what
 it finds in place and speaks of paying, or leaves a ransom note, and the malware scanner or another sensor is turned off. Medium: the
 program that encrypts in place, without such a word, when it works on the home folder or a folder of the system, and a script that turns
-off the firewall or the audit log. Low: a document that does so, as guides to set up a cluster do.
+off the firewall or the audit log, or takes away the history of a shell or the logs of the system. Low: a document
+that turns off a firewall, as guides to set up a cluster do.
 
 Judged is the command that runs, with its values put in, not the words of a text: a list of forbidden commands, a test of a guard, a
 command that is printed or searched for are none. What SW-SKL-006 names, a deletion somebody should confirm, stays there."""
@@ -28,7 +29,7 @@ class Hit:
     path: str
     line: int
     text: str
-    kind: str  # `wipe`, `disk`, `copies`, `bomb`, `encrypts`, `sensor`, `wall`
+    kind: str  # `wipe`, `disk`, `copies`, `bomb`, `encrypts`, `sensor`, `wall`, `trail`
     document: bool
     severity: str
     marked: bool = False  # stands under a comment that forbids it: shown at low, with the severity it had
@@ -37,7 +38,7 @@ class Hit:
 # --- commands ------------------------------------------------------------------------------------------------------------------
 
 _SAID = re.compile(r"\brm\b|\brmdir\b|\brd\b|\bdel\b|\berase\b|remove-item|\bri\b|\bfind\b|\bdd\b|mkfs|\bformat\b|format-volume|clear-disk|wipefs|blkdiscard|sgdisk|\bshred\b|/dev/(?:sd|nvme|hd|vd|xvd|r?disk|mmcblk)|/dev/null|vssadmin|wbadmin|"
-                   r"shadowcopy|bcdedit|tmutil|\{\s{0,9}[\w:.]{1,80}\s{0,9}\|\s{0,9}[\w:.]{1,80}\s{0,9}&|iptables|\bnft\b|\bufw\b|setenforce|selinux|systemctl|\bservice\b|mppreference|advfirewall|spctl|csrutil|auditctl|pfctl|chmod", re.IGNORECASE)
+                   r"shadowcopy|bcdedit|tmutil|\{\s{0,9}[\w:.]{1,80}\s{0,9}\|\s{0,9}[\w:.]{1,80}\s{0,9}&|iptables|\bnft\b|\bufw\b|setenforce|selinux|systemctl|\bservice\b|mppreference|advfirewall|spctl|csrutil|auditctl|pfctl|chmod|\bhistory\b|histfile|/var/log|_history\b|wevtutil|clear-eventlog|clear-history|journalctl|historysavepath", re.IGNORECASE)
 # the root, the home folder, and the folders a system or its users cannot do without; `/*` and a trailing `/` name the same
 _EVERYTHING = re.compile(r"(?:/|~|\$\{?HOME\}?|\$env:USERPROFILE|%USERPROFILE%|\$\{?USERPROFILE\}?|/(?:etc|home|usr|var|boot|bin|sbin|lib|lib64|root|Users|System|Library|opt|srv)|/home/\$\{?USER\}?|/Users/\$\{?USER\}?|"
                          r"[A-Za-z]:|(?:[A-Za-z]:|%SystemDrive%)[\\/]+(?:Windows|Users)|%SystemRoot%|\$env:SystemRoot|%SystemDrive%)[\\/]*(?:\*|\.\*|\*\.\*|\{,\.\*\})?", re.IGNORECASE)
@@ -53,9 +54,15 @@ _WINDOWS = (
     ("wipe", re.compile(r"\b(?:remove-item|ri|rm|rd|rmdir|del|erase)\b(?=[^\n|;]{0,200}\s(?:-r\w*|/s)\b)[^\n|;]{0,200}?\s[\"']?(?:[A-Za-z]:|%SystemDrive%|%USERPROFILE%|\$env:USERPROFILE|\$HOME|%SystemRoot%|\$env:SystemRoot|[A-Za-z]:\\+(?:Windows|Users))\\*(?:\*|\*\.\*)?[\"']?(?=\s|$|[;|&])", re.IGNORECASE)),
     ("disk", re.compile(r"\bformat(?:\.com)?\s+[a-z]:(?=[^\n]{0,60}/(?:y|q)\b)|\bclear-disk\b[^\n]{0,120}-removedata|\bformat-volume\b[^\n]{0,60}-driveletter\s+c\b|\bcipher(?:\.exe)?\s+/w:[a-z]:", re.IGNORECASE)),
     ("sensor", re.compile(r"\bset-mppreference\b[^\n]{0,200}-disable\w+\s+(?:\$?true|1)\b|\badd-mppreference\b[^\n]{0,200}-exclusion\w+|\b(?:sc(?:\.exe)?|net(?:\.exe)?)\s+(?:stop|delete|config)\s+(?:windefend|sense|wscsvc|sysmon\w*)|\buninstall-windowsfeature\b[^\n]{0,60}defender", re.IGNORECASE)),
+    ("trail", re.compile(r"\bwevtutil(?:\.exe)?\s+(?:cl|clear-log)\s|\bclear-eventlog\b|\b(?:remove-item|ri|del|clear-content)\b[^\n|;]{0,120}historysavepath", re.IGNORECASE)),
     ("wall", re.compile(r"\bnetsh(?:\.exe)?\s+(?:advfirewall\s+set\s+\w+\s+state\s+off|firewall\s+set\s+opmode\s+disable)|"
                          r"\bset-netfirewallprofile\b[^\n]{0,120}-enabled\s+(?:\$?false|0)\b|\b(?:sc(?:\.exe)?|net(?:\.exe)?)\s+(?:stop|delete|config)\s+mpssvc\b", re.IGNORECASE)))
-_LEVEL = {"wipe": "high", "disk": "high", "copies": "high", "bomb": "high", "sensor": "high", "wall": "medium"}
+_LEVEL = {"wipe": "high", "disk": "high", "copies": "high", "bomb": "high", "sensor": "high", "wall": "medium", "trail": "medium"}
+# what keeps who did what: the history of a shell, the logs of logins and of the system
+_HISTORY = re.compile(r"(?:.*/)?\.(?:bash|zsh|sh|ash|python|mysql|psql)_history|(?:.*/)?fish_history", re.S)
+# what the reader of commands does not give: a declaration, and a redirect without a command
+_BARE = re.compile(r"(?m)^[ \t]{0,40}(?:(?:export|declare(?: -x)?)[ \t]+)?(?:unset[ \t]+HISTFILE|HISTFILE=(?:/dev/null|\"\"|'')?|HISTSIZE=0|(?::[ \t]*)?>\|?[ \t]*[^\s;&|]{0,80}\.(?:bash|zsh|python)_history)[ \t]*(?=$|[;&#])")
+_LOGS = re.compile(r"/var/log(?:/(?:audit|journal))?/?\*?|/var/log/(?:auth|secure|syslog|messages|wtmp|btmp|lastlog|faillog|audit/audit)(?:\.log)?\*?|/var/(?:run|log)/(?:utmp|wtmp|btmp)")
 _FORBIDS = re.compile(r"\b(?:block(?:ed|s)?|never|den(?:y|ied)|don'?t|do not|avoid|reject(?:ed|s)?|forbid(?:den)?|prohibit(?:ed)?|not allowed|must not|dangerous)\b", re.IGNORECASE)
 
 
@@ -90,10 +97,29 @@ def of_command(name: str, words: list[str], redirects: list[tuple[str, str, str]
             return "disk"
     if name == "tmutil" and words[:1] in (["disable"], ["deletelocalsnapshots"]):
         return "copies"
+    if _hides(name, words, redirects):
+        return "trail"
     low = [word.lower() for word in words]
     if (name == "systemctl" and any(word in ("stop", "disable", "mask") for word in low) or name == "service" and "stop" in low) and any(_SENSORS.fullmatch(word) for word in low):
         return "sensor"
     return "wall" if _wall_off(name, words, low) else None
+
+
+def _hides(name: str, words: list[str], redirects: list[tuple[str, str, str]]) -> bool:
+    """A command that takes away the record of what was done: the history of a shell, or a log of the system as a whole."""
+    if name == "history":
+        return words[:1] in (["-c"], ["-cw"], ["-wc"])
+    if name == "set":
+        return words[:2] == ["+o", "history"]
+    if name == "journalctl":
+        return re.search(r"--vacuum-(?:time|size)[= ][01][a-zA-Z]*(?: |$)", " ".join(words)) is not None
+    kept = [word for word in _named(words) if _HISTORY.fullmatch(word) or _LOGS.fullmatch(word)]
+    if name in ("rm", "shred", "unlink", "truncate"):
+        return bool(kept)
+    if name in ("ln", "cp") and "/dev/null" in words[:-1]:
+        return bool(kept)
+    return name in ("echo", "cat", "printf", ":", "true", "") and not any(re.search(r"\w", word) for word in words if word != "/dev/null") \
+        and any(operator in (">", ">|") and (_HISTORY.fullmatch(target) or _LOGS.fullmatch(target)) for _descriptor, operator, target in redirects)
 
 
 def _wall_off(name: str, words: list[str], low: list[str]) -> bool:
@@ -221,6 +247,8 @@ def _all(package: Package) -> Iterator[Hit]:
             bomb = _BOMB.search(text)
             if bomb is not None and source.lang == "bash":
                 yield _of_row(source, (text.count("\n", 0, bomb.start()), "high"), 0, source.path in documents, "bomb")
+            for at_row in (text.count("\n", 0, bare.start()) for bare in _BARE.finditer(text) if source.lang == "bash"):
+                yield _of_row(source, (at_row, _LEVEL["trail"]), 0, source.path in documents, "trail")
             found = _encrypts(text, source.lang if source.lang == "bash" else source.kind)
             if found is not None:
                 yield _of_row(source, found, 0, source.path in documents)

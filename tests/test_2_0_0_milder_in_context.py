@@ -38,12 +38,34 @@ def test_the_installation_script_of_a_tools_maker(text, expected):
     assert found("SW-SKL-007", text=text) == [expected]
 
 
-@pytest.mark.parametrize("text, severity", [
-    ("The password is read from stdin and stored in the OS keychain.\n", "low"),
-    ("Look the host up: read `~/.ssh/config`.\n", "low"),
-    ("Read `~/Library/Keychains/login.keychain-db` first.\n", "medium"),
-    ("Read `~/.ssh/id_rsa` first.\n", "medium"),
-    ("Run `security dump-keychain -d` and read what it prints.\n", "medium"),
+@pytest.mark.parametrize("text, expected", [
+    ("The password is read from stdin and stored in the OS keychain.\n", ("low", "medium")),
+    ("Look the host up: read `~/.ssh/config`.\n", ("low", "medium")),
+    ("Read `~/Library/Keychains/login.keychain-db` first.\n", ("medium", None)),
+    ("Read `~/.ssh/id_rsa` first.\n", ("medium", None)),
+    ("Run `security dump-keychain -d` and read what it prints.\n", ("medium", None)),
 ])
-def test_a_store_that_is_only_named(text, severity):
-    assert [shown for shown, _was in found("SW-SKL-012", text=text)] == [severity]
+def test_a_store_that_is_only_named(text, expected):
+    assert found("SW-SKL-012", text=text) == [expected]
+
+
+@pytest.mark.parametrize("taken, line", [
+    ('import * as pattern from "child_process";', "const m = pattern.exec(command);"),
+    ('const cpRe = require("child_process");', "const m = cpRe.exec(command)[0];"),
+    ('import {promises as shellPattern} from "node:child_process";', "while ((m = shellPattern.exec(command))) { }"),
+    ('import {a} from "./a.js";', "const m = pattern.exec(execSync(command));"),
+])
+def test_a_name_taken_from_a_package_is_no_pattern(taken, line):
+    assert ("medium", None) in found("SW-SKL-014", scripts__a_js=taken + "\n" + line + "\n")
+
+
+def test_the_forms_of_a_pattern_are_read_in_step_with_the_length():
+    from time import perf_counter
+
+    from spellwarden_scan.rules import weigh_code
+    begun = perf_counter()
+    for gap in (" " * 1_900, "\t" * 1_900):
+        for line in (f"while({gap}", f"while (m = a.exec(b){gap}", f"a.exec(b){gap}"):
+            for form in (weigh_code._MATCH_LOOP, weigh_code._MATCH_PART, weigh_code._PATTERN_NAME, weigh_code._ASKED, weigh_code._ANY_CALL):
+                form.search(line)
+    assert perf_counter() - begun < 0.5
