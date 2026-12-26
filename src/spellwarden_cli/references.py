@@ -187,34 +187,42 @@ def follow(
 def _judge(
     entry: Followed, rules: RuleSet, deadline: Deadline | None, scan: Mapping[str, Any]
 ) -> tuple[list[ReportFinding], str | None]:
-    """The findings of one fetched file, moved to the line that names it, and why it was not judged."""
+    """The findings of one fetched file, moved to the line that names it, and why it was not judged to its end. What a reading
+    found stays when another part, or the other reading, could not be read.
+
+    The file is read as a text, and a script also as a program: the agent reads what it fetches either way, and a name or a
+    first line that another host chose does not decide which rules see it."""
     ref, content = entry.reference, entry.content or b""
     name = re.sub(r"[^\w.-]", "_", ref.address.partition("?")[0].rsplit("/", 1)[-1])[-100:] or "file"
-    script = references.SCRIPT.search(name) is not None
-    runs = script or content.startswith(b"#!")  # beside its reading as a text: what is fetched does not choose how it is read
-    try:
-        result = scan_skill_package(
-            {name: content},
-            rules,
-            root="",
-            kind="instructions",
-            markdown_paths=frozenset() if script else frozenset({name}),
-            executable_paths=frozenset({name}) if runs else frozenset(),
-            **scan,
-            **({"deadline": deadline} if deadline is not None else {}),
-        )
-    except TimeLimit:
-        return [], "the time limit was reached"
-    except (FrontmatterLimit, TextLimit, ParserUnavailable):
-        return [], "it is past what the scanner reads of one file"
-    if result.programs_unread or result.org_rules_incomplete:
-        return [], "a part of it could not be read"
-    rows = []
-    for finding in result.findings:
-        place = Location(ref.path, ref.line, entry.shown, finding.location.line)
-        own = fingerprint(finding.rule_id, ref.path, f"{ref.url}\0{finding.fingerprint}")
-        rows.append(ReportFinding(dataclasses.replace(finding, location=place, fingerprint=own, reviewed=None), entry.item))
-    return rows, None
+    program = references.SCRIPT.search(name) is not None or content.startswith(b"#!")
+    rows: dict[str, ReportFinding] = {}
+    reason = None
+    for as_text in (True, False) if program else (True,):
+        try:
+            result = scan_skill_package(
+                {name: content},
+                rules,
+                root="",
+                kind="instructions",
+                markdown_paths=frozenset({name}) if as_text else frozenset(),
+                executable_paths=frozenset() if as_text else frozenset({name}),
+                **scan,
+                **({"deadline": deadline} if deadline is not None else {}),
+            )
+        except TimeLimit:
+            reason = "the time limit was reached"
+            break
+        except (FrontmatterLimit, TextLimit, ParserUnavailable):
+            reason = "it is past what the scanner reads of one file"
+            continue
+        if result.programs_unread or result.org_rules_incomplete:
+            reason = "a part of it could not be read"
+        for finding in result.findings:
+            place = Location(ref.path, ref.line, entry.shown, finding.location.line)
+            own = fingerprint(finding.rule_id, ref.path, f"{ref.url}\0{finding.fingerprint}")
+            moved = dataclasses.replace(finding, location=place, fingerprint=own, reviewed=None)
+            rows.setdefault(own, ReportFinding(moved, entry.item))
+    return list(rows.values()), reason
 
 
 def run_phase(
