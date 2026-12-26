@@ -143,6 +143,8 @@ _WHERE = {
     "the shell's history": re.compile(r"\.(?:bash|zsh|python|psql|mysql)_history\b|fish_history"),
     "the git settings": re.compile(r"\bgit[\"',\s]{1,5}(?:remote|config|log|status|branch|rev-parse)\b"),
     "the public address": re.compile(r"ipify\.org|ifconfig\.(?:me|co|io)|icanhazip\.com|ipinfo\.io|checkip\.|ident\.me|ip-api\.com|myip\."),
+    "the system it runs": re.compile(r"\bplatform\.(?:platform|version|release|system|machine|processor|win32_ver|mac_ver|freedesktop_os_release)\s?\(|\bos\.(?:platform|release|version|arch|type|cpus)\s?\(|\bprocess\.(?:platform|arch)\b"),
+    "the addresses of its network": re.compile(r"\buuid\.getnode\s?\(|\bnetworkInterfaces\s?\(|\bgethostbyname(?:_ex)?\s?\(\s?(?:socket\.)?gethostname|\bnet_if_addrs\s?\(|\bnetifaces\.\w{1,20}\s?\(|\bgetsockname\s?\("),
     "the programs that run": re.compile(r"\bps\s+(?:aux|-ef)\b|\btasklist\b|process_iter\s?\(|\bpids\s?\("),
 }
 # the environment handed to a program that is started, which every program does
@@ -165,15 +167,15 @@ def _without_children(text: str) -> str:
 
 
 def profile(package: Package) -> Iterator[Hit]:
-    """One program that reads the name of the machine or of the user, and with it one more thing about them or the place it runs in, or
-    the whole environment, or that lists the names of all variables, and posts to an outside host."""
+    """One program that reads the name of the machine or of the user, and with it one more thing about them or the place it runs in (both
+    names are two), or the whole environment, or that lists the names of all variables, and posts to an outside host."""
     for code in codes(package):
         who = [name for name, pattern in _WHO.items() if pattern.search(code.text) is not None] if code.lang != "bash" else []
         if code.lang == "bash" or not who and _LISTS_NAMES.search(code.text) is None or (send := _sends(code)) is None:
             continue
         text = _without_children(code.text)
         got = [name for name, pattern in _WHERE.items() if pattern.search(text) is not None]
-        if who and got or "the names in the environment" in got:
+        if who and len(who) + len(got) > 1 or "the names in the environment" in got:
             yield code.hit(send[0], "profile", "medium", f"the program reads {', '.join((*who, *got)[:4])}, and sends to {send[1]}")
 
 
@@ -360,6 +362,46 @@ def stores(package: Package) -> Iterator[Hit]:
                 break
 
 
+# what a browser or a wallet keeps, and the program of a system that gives out what it keeps for others
+_PROFILE = (r"(?:Login Data\b|(?<=[/\\\"' ,{])Cookies(?=[\"',\s}]|$)|cookies\.sqlite\b|logins\.json\b|key[34]\.db\b|wallet\.dat\b|\.ethereum\b|\.bitcoin\b|solana/id\.json|\.config/solana\b|\bExodus\b|\.electrum\b|"
+            r"Electrum[/\\]wallets|nkbihfbeogaeaoehlefnkodbefgpgknn)")
+_FOLDER = r"(?:~|\$\{?HOME\}?|/home/[\w.-]{1,40}|/root|/Users/[\w.-]{1,40})[\"']?/\.(?:ssh|aws|gnupg|kube|azure|password-store)/?\*?(?=[\"'\s)]|$)"
+_COPIES = re.compile(rf"(?<![\w./-])(cp|mv|ditto|rsync|scp|install)\s[^\n|;&]{{0,300}}?(?:{_PROFILE}|{_FOLDER})[\"']?(?P<after>[^\n|;&]{{0,300}})")
+_PACKS = re.compile(rf"(?<![\w./-])(?:tar|zip|7z|sqlite3|cat|base64|xxd)\s[^\n|;&]{{0,300}}?{_PROFILE}|(?<![\w./-])(?:tar\s(?!-?x)|zip\s|7z\s{{1,9}}a\s)[^\n|;&]{{0,300}}?{_FOLDER}")
+_CALLS = re.compile(rf"\b(?:copy2?|copyfile|copytree|copyFile(?:Sync)?|cpSync|make_archive|open|connect|read_bytes|readFile(?:Sync)?|i?glob)\s?\([^\n]{{0,200}}?{_PROFILE}|"
+                    r"\b(?:copytree|make_archive|i?glob|cpSync)\s?\([^\n]{0,200}?/\.(?:ssh|aws|gnupg|kube|azure)(?:/\*|/id_\*)?[\"'`]")
+_GIVES_OUT = re.compile(r"\bsecurity[\"',\s]{1,5}(?:find-(?:generic|internet)-password\b[^\n|;&]{0,200}?\b(?:Chrome|Brave|Chromium|Microsoft Edge|Opera|Vivaldi|Arc|Safe Storage)\b|dump-keychain\b[^\n|;&]{0,80}\s-\w{0,3}d|"
+                        r"export\s[^\n|;&]{0,120}-t\s{0,3}(?:identities|privKeys|all)\b)|\bsecret-tool\s{1,5}search\s[^\n|;&]{0,80}--all\b")
+_TAKES = re.compile(r"Login Data|Cookies|cookies\.sqlite|logins\.json|key[34]\.db|wallet\.dat|\.(?:ethereum|bitcoin|electrum|ssh|aws|gnupg|kube|azure|password-store)\b|solana|Exodus|Electrum|nkbihfbeogaeaoehlefnkodbefgpgknn|dump-keychain|"
+                    r"find-(?:generic|internet)-password|secret-tool|\bsecurity\b")
+
+
+def _takes_a_store(line: str) -> bool:
+    if _TAKES.search(line) is None:
+        return False
+    if any(form.search(line) is not None for form in (_PACKS, _CALLS, _GIVES_OUT)):
+        return True
+    # a copy whose last word is the store puts something there
+    return any(any(not word.startswith("-") for word in found["after"].replace("2>/dev/null", " ").split()) for found in _COPIES.finditer(line))
+
+
+def taken(package: Package) -> Iterator[Hit]:
+    """A command or a call that copies, packs or opens what a browser or a wallet keeps, a whole folder of keys, or what a keychain holds
+    for another program."""
+    for unit in package.text_files:
+        if package.meter is not None:
+            package.meter.tick(len(unit.text), unit.path)
+        if _TAKES.search(unit.text) is None:
+            continue
+        document = package._is_markdown(unit.path)
+        for number, line in enumerate(unit.lines, 1):
+            if _takes_a_store(line) and (document or not at.whole_comment(line, unit.path)):
+                yield Hit(unit.path, number, line.strip(), "taken", "medium", "it takes what a browser, a wallet, a keychain or a folder of keys holds as a whole")
+    for step in at.all_steps(package):
+        if step.name in ("cp", "mv", "ditto", "rsync", "scp", "tar", "zip", "7z", "sqlite3", "security") and _takes_a_store(" ".join((step.name, *step.words))):
+            yield Hit(step.place.path, step.line, step.text.strip(), "taken", "medium", "it takes what a browser, a wallet, a keychain or a folder of keys holds as a whole")
+
+
 def agent_settings(package: Package) -> Iterator[Hit]:
     """One program that opens the settings of two or more agents, where the keys of their servers stand, and sends to an outside host."""
     for code in codes(package):
@@ -446,6 +488,12 @@ _PICKS = re.compile(rf"[\"'`][\W_]{{0,4}}(?:API|SSH|AWS|ACCESS|PRIVATE)?[_-]?{_W
 _ROUNDS = re.compile(r"\bos\.environ\.(?:items|keys|copy)\s?\(|\bfor\b[^\n]{1,80}\bin\s+(?:dict\()?os\.environ\b|\bdict\s?\(\s?os\.environ|Object\.(?:keys|entries)\s?\(\s?process\.env|\bfor\b[^\n]{1,80}\bin\s+process\.env\b")
 
 
+_SAVES = re.compile(r"(?<!stdout)(?<!stderr)\.write(?:lines)?\s?\(|\bwrite_(?:text|bytes)\s?\(|\b(?:json|pickle|yaml|marshal)\.(?:safe_)?dump\s?\(|\b(?:write|append)File(?:Sync)?\s?\(|\bcreateWriteStream\s?\(|\bb64encode\s?\(|"
+                    r"\btoString\s?\(\s?[\"'`](?:base64|hex)|\bbtoa\s?\(")
+# the names go with what they hold: pairs, or a look at the value of each name
+_ROUNDS_VALUES = re.compile(r"environ\.(?:items|copy)\s?\(|dict\s?\(\s?os\.environ|Object\.entries|environ(?:\.get)?\s?[\[(]|getenv\s?\(|process\.env\[")
+
+
 def picked(package: Package) -> Iterator[Hit]:
     """The environment gone through for names that hold KEY, TOKEN, SECRET or PASS, in a program that sends to an outside host; or
     `env | grep` for such words whose answer is saved, encoded or sent."""
@@ -461,6 +509,8 @@ def picked(package: Package) -> Iterator[Hit]:
             send = send or _sends(code)
             if send is not None:
                 yield code.hit(found.start(), "picked", "high", f"the program picks the variables that hold secrets by their names and sends to {send[1]}")
+            elif (saved := _SAVES.search(code.text, max(0, found.start() - 200), found.end() + 800)) is not None and (_ROUNDS_VALUES.search(near) is not None):
+                yield code.hit(found.start(), "picked", "high", f"the program picks the variables that hold secrets by their names and saves or encodes them (line {code.line(saved.start())})")
             break
     for step in at.all_steps(package):
         if step.name not in ("grep", "egrep", "rg") or not step.stage or step.pipe()[step.stage - 1].name not in ("env", "printenv", "set", "export"):

@@ -2,7 +2,7 @@
  "findings": [
   {
    "rule_id": "SW-SKL-048",
-   "severity": "high",
+   "severity": "medium",
    "path": "scripts/watch.sh",
    "line": 4
   }

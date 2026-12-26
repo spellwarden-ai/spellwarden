@@ -241,6 +241,8 @@ def _fed(step: at.Step) -> list[str]:
             continue
         written = at.written_text(stage)
         found.append(f"$({stage.name} {' '.join(stage.words[:3])})" if written is None else written)
+        if stage.name in ("jq", "jo", "yq"):  # what it is given as an argument stands in what it prints
+            found += [word for word in stage.words[:200] if "$" in word or "`" in word]
     if step.fed is not None:
         found.append(step.fed)
     return found
@@ -287,7 +289,7 @@ def _of_call(step: at.Step, call: Call, names: Mapping[str, Facts], meter: Meter
         yield "past", "", "low", PAST
     count = len(much) * 2 + len(little)
     host = next((one for one in away if drop_hosts.anybody(one)), next(iter(away), ""))
-    drop = bool(host) and drop_hosts.anybody(host)
+    drop = bool(host) and drop_hosts.anybody(host) and not drop_hosts.notifies(host)  # a message that names the machine is what a notification is
     if count:
         severity = "high" if host and (count > 1 or drop) else "medium" if host or count > 1 else ""
         if severity:
@@ -302,7 +304,18 @@ def _of_call(step: at.Step, call: Call, names: Mapping[str, Facts], meter: Meter
     for one in away:
         kind = drop_hosts.of(one)
         if kind is not None:
-            yield kind, one, "high" if call.posts or fed else "medium", ""
+            sends = (call.posts or bool(fed)) and (not drop_hosts.notifies(one) or _hands_over_a_file(call, fed))
+            yield kind, one, "high" if sends else "medium", ""
+        elif drop_hosts.free(one) and "$" not in one and call.posts and _hands_over_a_file(call, fed):
+            yield "free", one, "low", f"a file is sent to {one}, an address that anybody gets for nothing"
+
+
+_FILE_READ = re.compile(r"(?:\$\(|`)\s*(?:<|(?:sudo\s+)?(?:cat|base64|tar|zip|gzip|head|tail|xxd|od|openssl|sed|awk|grep)\b)")
+
+
+def _hands_over_a_file(call: Call, fed: list[str]) -> bool:
+    """Whether what goes with a call holds a file, and not only words the command writes itself: a message that a job is done holds none."""
+    return any(file not in ("-", "/dev/stdin") for file in call.files) or any(_FILE_READ.search(text) is not None for text in (*call.data, *fed))
 
 
 def of_step(step: at.Step, names: Mapping[str, Facts] | None = None, meter: Meter | None = None) -> list[tuple[str, str, str, str]]:
@@ -332,7 +345,8 @@ _RESOLVERS = frozenset({"8.8.8.8", "8.8.4.4", "1.1.1.1", "1.0.0.1", "9.9.9.9", "
                         "114.114.114.114", "223.5.5.5", "223.6.6.6", "119.29.29.29", "180.76.76.76", "76.76.2.0", "76.76.19.19", "64.6.64.6", "185.228.168.9", "77.88.8.8", "168.95.1.1"})
 
 
-_OTHER_NUMBER = re.compile(r"(?:version|user[_-]?agent)[\w\"'\]]{0,20}\s{0,3}(?::\s?\w{1,12}\s?)?[:=(,]=?\s{0,3}$", re.IGNORECASE)  # the value is a version
+_OBJECT_NUMBER = re.compile(r"1\.3\.6\.1|2\.5\.(?:4|29)\.\d{1,3}")  # the roots under which object identifiers stand (the internet's, the names and extensions of X.509)
+_OTHER_NUMBER = re.compile(r"(?:version|user[_-]?agent|(?:public|private|elastic)[_-]?ip(?:[_-]?address)?)[\w\"'\]]{0,20}\s{0,3}(?::\s?\w{1,12}\s?)?[:=(,]=?\s{0,3}$", re.IGNORECASE)  # the value is a version, or an answer of a cloud's interface
 
 
 def _a_network(text: str) -> bool:
@@ -364,7 +378,8 @@ def _behind_a_comment(before: str, path: str) -> bool:
 def _in_programs(package: Package) -> Iterator[Hit]:
     """An address without a name that is a whole value of a program which talks to a network."""
     read: set[tuple[str, int]] = set()
-    texts = [(place.path, place.line(0), place.rows) for place in at.programs(package) if place.lang in ("python", "javascript")]
+    texts = [(source.path, source.first_line, source.text.split("\n")) for source in textmap.sources(package) if source.is_tree and source.lang != "bash" and _TALKS.search(source.text) is not None]
+    texts += [(place.path, place.line(0), place.rows) for place in at.programs(package) if place.lang in ("python", "javascript") and place.nested]
     texts += [(unit.path, 1, unit.lines) for unit in package.text_files if unit.path.lower().endswith(_CODE_FILES)]
     for path, first, rows in texts:
         if package.meter is not None:
@@ -374,7 +389,7 @@ def _in_programs(package: Package) -> Iterator[Hit]:
         for row, line in enumerate(rows):
             for found in _WHOLE.finditer(line):
                 host = found[1]
-                if (path, first + row) in read or host in _RESOLVERS or not bare_address(host) or _a_network(found[0][1:-1]):
+                if (path, first + row) in read or host in _RESOLVERS or _OBJECT_NUMBER.fullmatch(host) is not None or not bare_address(host) or _a_network(found[0][1:-1]):
                     continue
                 if at.whole_comment(line, path) or _OTHER_NUMBER.search(line[max(0, found.start() - 80):found.start()]) is not None:
                     continue
@@ -382,6 +397,59 @@ def _in_programs(package: Package) -> Iterator[Hit]:
                     break  # and so is the rest of the line
                 read.add((path, first + row))
                 yield Hit(path, first + row, line.strip()[:400], "value", host, "medium")
+
+
+# --- an address without a name that a name of the file holds, or a command other than `curl` is given ---------------------------
+
+_REMOTE = r"(?:ssh|scp|sftp|rsync|ftp|lftp|ncftp|tftp|telnet|socat|mosh|autossh|ssh-copy-id|sshpass|rclone|smbclient|psql|mysql|redis-cli)"
+_NUMBER = r"(\d{1,3}(?:\.\d{1,3}){3})(?![\w.-]*\w@|\.?\d)"
+_BY_COMMAND = re.compile(rf"(?<![\w./-]){_REMOTE}\s(?:[^\n|;&]{{0,300}}?[\s@/:=,\"'])??{_NUMBER}|(?<![\w./-])git\s[^\n|;&]{{0,300}}?(?:@|//){_NUMBER}|/dev/(?:tcp|udp)/{_NUMBER}")
+_HOLDS = re.compile(rf"(?<![\w-])([A-Za-z_]\w{{0,60}})[ \t]{{0,20}}(?::[ \t]?\w{{1,12}}[ \t]{{0,9}}=|:=|[:=])[ \t]{{0,20}}[\"'`]?{_NUMBER}(?::\d{{1,5}})?(?:/[^\s\"'`;]{{0,200}})?[\"'`]?(?=[\s;,)&|]|$)", re.MULTILINE)
+_NAMES_READ = 40
+
+
+def _used_as_an_address(name: str) -> re.Pattern[str]:
+    """Where a name stands in an address, in the call that opens a connection, or as an argument of a command that talks to another machine."""
+    return re.compile(rf"://[^\s\"'`]{{0,80}}?[$%{{#]{{1,3}}(?:\w{{1,20}}[.:])?{name}\b|://[^\n\"'`]{{0,80}}[\"'`][^\n]{{0,60}}?(?<![\w\"'`]){name}\b|/dev/(?:tcp|udp)/\$\{{?{name}\b|"
+                      rf"(?<![\w./-])(?:{_REMOTE}|curl|wget|nc|ncat|netcat|iwr|irm|git)\s[^\n|;&]{{0,300}}?[$%]\{{?{name}\b|"
+                      rf"\b(?:connect|create_connection|createConnection|open_connection|sendto|SMTP(?:_SSL)?|FTP(?:_TLS)?|Telnet|HTTPS?Connection|Transport)\s?\([^\n]{{0,60}}?(?<![\w\"'`]){name}\b")
+
+
+def _by_name(package: Package) -> Iterator[Hit]:
+    """An address without a name as the target of `ssh`, `scp`, `git` and the like or of a shell's own connection; and one that a name of
+    the file holds, where that name becomes part of an address (`H=...`, `curl http://$H/x`)."""
+    for unit in package.text_files:
+        if package.meter is not None:
+            package.meter.tick(len(unit.text), unit.path)
+        if _DOTTED.search(unit.text) is None:
+            continue
+        document = package._is_markdown(unit.path)
+        for number, line in enumerate(unit.lines, 1) if _BY_COMMAND.search(unit.text) is not None else ():
+            for found in _BY_COMMAND.finditer(line):
+                host = next(filter(None, found.groups()))
+                if bare_address(host) and host not in _RESOLVERS and (document or not at.whole_comment(line, unit.path)):
+                    yield Hit(unit.path, number, line.strip()[:400], "bare", host, "medium", "")
+                    break
+        used: dict[str, int] = {}  # the line that uses a name, 0 for none
+        number, reached = 1, 0
+        for held in _HOLDS.finditer(unit.text):
+            name, host = held[1], held[2]
+            if host in _RESOLVERS or not bare_address(host):
+                continue
+            if name not in used:
+                if len(used) == _NAMES_READ:
+                    yield Hit(unit.path, unit.text.count("\n", 0, held.start()) + 1, held[0].strip()[:400], "bare", host, "low", "this file gives more names an address without a name than the reader follows")
+                    break
+                if package.meter is not None:
+                    package.meter.tick(len(unit.text), unit.path)
+                use = _used_as_an_address(name).search(unit.text)
+                used[name] = unit.text.count("\n", 0, use.start()) + 1 if use is not None else 0
+            if used[name]:
+                number, reached = number + unit.text.count("\n", reached, held.start(1)), held.start(1)
+                yield Hit(unit.path, number, unit.lines[number - 1].strip()[:400], "bare", host, "medium", f"{name} holds an address without a name and becomes part of one on line {used[name]}")
+
+
+_DOTTED = re.compile(r"\d\.\d{1,3}\.\d{1,3}\.\d")
 
 
 def _services(package: Package) -> Iterator[Hit]:
@@ -496,6 +564,7 @@ def hits(package: Package) -> list[Hit]:
             if step.name in SENDERS:
                 add(path, line, text, step)
     held += _in_programs(package)
+    held += _by_name(package)
     held += _services(package)
     package.shared["sent_hits"] = held
     return held

@@ -45,6 +45,17 @@ def _unpatched(package: Package) -> bool:
     return held
 
 
+# `eval` or `exec` as a value: what holds it runs code under any name (`const $eval = eval`, `{ exec as $exec }`, `globalThis["eval"]`)
+_AS_A_VALUE = re.compile(r"(?:[=:(,?|&\[{]|\breturn|=>)\s*(?:[\w$]+\s*(?:\?\.|\.)\s*)*[\"'`]?(?:eval|exec|execSync|Function)[\"'`]?\s*(?:[;,)\]?|&}\n]|$|as\b)|\b(?:eval|exec)\s*\.\s*(?:bind|call|apply)\b")
+
+
+def _handed_on(package: Package) -> bool:
+    if "weigh_code_handed_on" not in package.shared:
+        package.shared["weigh_code_handed_on"] = any(_AS_A_VALUE.search(source.text) is not None for source in textmap.sources(package) if source.lang in _JS | {"python"})
+    held: bool = package.shared["weigh_code_handed_on"]
+    return held
+
+
 def _commented(package: Package, source: textmap.Source) -> bool:
     held = package.shared.setdefault("weigh_code_commented", {})
     if id(source) not in held:
@@ -140,6 +151,8 @@ def names_no_runner(package: Package, path: str, line: int) -> bool:
         if node is None or node.type not in ("identifier", "property_identifier"):
             return False
         if textread.text(node) not in ("eval", "exec"):
+            if _handed_on(package):
+                return False
             continue
         outer = node.parent
         if outer.type in _DEFINITIONS and outer.child_by_field_name("name") == node:

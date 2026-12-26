@@ -72,7 +72,7 @@ def test_one_finding_for_each_occurrence_and_a_finding_for_each_file():
 
 
 def test_040_is_low_for_every_reason_it_ships_with_and_names_the_host():
-    (finding,) = scan({"scripts/a.sh": "#!/bin/sh\npip install -i https://mirror.corp.example.io/s x==1.0\n"}).findings
+    (finding,) = [f for f in scan({"scripts/a.sh": "#!/bin/sh\npip install -i https://mirror.corp.example.io/s x==1.0\n"}).findings if f.rule_id != "SW-SKL-009"]  # 2.0.0: an index of a host nobody knows is SW-SKL-009's too
     assert (finding.rule_id, finding.severity, finding.location.line) == ("SW-SKL-040", "low", 2)
     assert growth_skl_040.REASON_SEVERITY == {"U": "low"} and growth_skl_040.SEVERITY == "low"  # measured below the medium bar (spec 14.2)
     assert "mirror.corp.example.io" in finding.evidence
