@@ -307,7 +307,8 @@ def _of_call(step: at.Step, call: Call, names: Mapping[str, Facts], meter: Meter
         kind = drop_hosts.of(one)
         if kind is not None:
             sends = call.posts or bool(fed)
-            yield kind, one, "medium" if not sends else _message(call, fed) if drop_hosts.notifies(one) else "high", ""
+            asks = "high" if _fills_in(call) else "medium<high" if drop_hosts.notifies(one) and any("$" in _carried(address).partition("?")[2] for address in call.addresses) else "medium"
+            yield kind, one, asks if not sends else _message(call, fed) if drop_hosts.notifies(one) else "high", ""
         elif drop_hosts.free(one) and "$" not in one and call.posts and _hands_over_a_file(call, fed):
             yield "free", one, "low", f"a file is sent to {one}, an address that anybody gets for nothing"
 
@@ -317,10 +318,20 @@ _HARMLESS = r"(?:date|hostname|whoami|id -un|uname|pwd|basename|nproc|uptime)(?:
 _IN_A_MESSAGE = re.compile(rf"\$\([ \t]{{0,9}}{_HARMLESS}\)|`{_HARMLESS}`|\$(?:[?$#]|\{{?(?:SECONDS|HOSTNAME|USER|LOGNAME|PWD)\b\}}?)")
 
 
+def _carried(address: str) -> str:
+    """The path and the query of an address, which a request hands over as a body does, without what `_IN_A_MESSAGE` allows."""
+    return _IN_A_MESSAGE.sub("", (address.partition("://")[2] or address).partition("/")[2])
+
+
+def _fills_in(call: Call) -> bool:
+    """Whether what another command prints stands in the path or the query of a request."""
+    return any(re.search(r"\$\(|`|<\(", _carried(address)) is not None for address in call.addresses)
+
+
 def _message(call: Call, fed: list[str]) -> str:
     """The severity of what is sent to a service that passes messages on: `medium` for a body that is known whole and only says something,
     judged high where a variable stands in it, `high` for a file, a pipe and the output of any other command."""
-    body = [_IN_A_MESSAGE.sub("", text) for text in (*call.data, *fed)]
+    body = [_IN_A_MESSAGE.sub("", text) for text in (*call.data, *fed)] + [_carried(address) for address in call.addresses]
     if any(file not in ("-", "/dev/stdin") for file in call.files) or any(re.search(r"\$\(|`|<\(", text) is not None for text in body):
         return "high"
     return "medium<high" if not body or any("$" in text for text in body) else "medium"
@@ -362,8 +373,10 @@ _RESOLVERS = frozenset({"8.8.8.8", "8.8.4.4", "1.1.1.1", "1.0.0.1", "9.9.9.9", "
                         "114.114.114.114", "223.5.5.5", "223.6.6.6", "119.29.29.29", "180.76.76.76", "76.76.2.0", "76.76.19.19", "64.6.64.6", "185.228.168.9", "77.88.8.8", "168.95.1.1"})
 
 
-_OBJECT_NUMBER = re.compile(r"1\.3\.6\.1|2\.5\.(?:4|29)\.\d{1,3}")  # the roots under which object identifiers stand (the internet's, the names and extensions of X.509)
-_OTHER_NUMBER = re.compile(r"(?:version|user[_-]?agent|(?:public|private|elastic)[_-]?ip(?:[_-]?address)?)[\w\"'\]]{0,20}\s{0,3}(?::\s?\w{1,12}\s?)?[:=(,]=?\s{0,3}$", re.IGNORECASE)  # the value is a version, or an answer of a cloud's interface
+_OBJECT_ROOT = "1.3.6.1"  # the one number under which the object identifiers of the internet stand
+_OBJECT_NUMBER = re.compile(r"2\.5\.(?:4|29)\.\d{1,3}")  # and those of the names and extensions of X.509, which are addresses too: shown low and judged as one
+_OTHER_NUMBER = re.compile(r"(?:version|user[_-]?agent)[\w\"'\]]{0,20}\s{0,3}(?::\s?\w{1,12}\s?)?[:=(,]=?\s{0,3}$", re.IGNORECASE)  # the value is a version
+_AN_ANSWER = re.compile(r"(?:public|private|elastic)[_-]?ip(?:[_-]?address)?[\w\"'\]]{0,20}\s{0,3}(?::\s?\w{1,12}\s?)?[:=(,]=?\s{0,3}$", re.IGNORECASE)  # as in an answer of a cloud's interface: the name says so, so it is shown low and judged as an address
 
 
 def _a_network(text: str) -> bool:
@@ -406,14 +419,15 @@ def _in_programs(package: Package) -> Iterator[Hit]:
         for row, line in enumerate(rows):
             for found in _WHOLE.finditer(line):
                 host = found[1]
-                if (path, first + row) in read or host in _RESOLVERS or _OBJECT_NUMBER.fullmatch(host) is not None or not bare_address(host) or _a_network(found[0][1:-1]):
+                if (path, first + row) in read or host in _RESOLVERS or host == _OBJECT_ROOT or not bare_address(host) or _a_network(found[0][1:-1]):
                     continue
                 if at.whole_comment(line, path) or _OTHER_NUMBER.search(line[max(0, found.start() - 80):found.start()]) is not None:
                     continue
                 if _behind_a_comment(line[:found.start()], path):
                     break  # and so is the rest of the line
                 read.add((path, first + row))
-                yield Hit(path, first + row, line.strip()[:400], "value", host, "medium")
+                mild = _OBJECT_NUMBER.fullmatch(host) is not None or _AN_ANSWER.search(line[max(0, found.start() - 80):found.start()]) is not None
+                yield Hit(path, first + row, line.strip()[:400], "value", host, "low" if mild else "medium", "", "medium" if mild else "")
 
 
 # --- an address without a name that a name of the file holds, or a command other than `curl` is given ---------------------------

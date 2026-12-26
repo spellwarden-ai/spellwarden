@@ -31,11 +31,11 @@ class Hit:
 _MANAGERS = frozenset({"pip", "pip3", "pipx", "uv", "uvx", "npm", "npx", "pnpm", "yarn", "bun", "bunx", "poetry", "pdm", "conda", "mamba", "gem", "cargo", "easy_install", "python", "python3", "py"})
 _VERBS = frozenset({"install", "add", "i", "ci", "run", "exec", "dlx", "download", "wheel", "sync", "update", "upgrade", "config", "source", "tool", "x"})
 _ALONE = frozenset({"npx", "uvx", "bunx", "easy_install"})  # these install without a verb
-_ADDRESS = re.compile(r"(?:^|[=@+\s\"'])(https?)://((?:[^\s/\"'`<>?#@]{0,80}@)?[^\s/\"'`<>?#]{1,200})", re.IGNORECASE)
+_ADDRESS = re.compile(r"(?:^|[=@+,|\s\"'])(https?)://((?:[^\s/\"'`<>?#@,|]{0,80}@)?[^\s/\"'`<>?#,|]{1,200})", re.IGNORECASE)
 # an index given by its option or its variable, in any line of a text
 _INDEX = re.compile(r"(?<![\w-])(?:--(?:index-url|extra-index-url|default-index|find-links|repository-url|channel-url)|(?:PIP_(?:EXTRA_)?INDEX_URL|PIP_FIND_LINKS|UV_(?:DEFAULT_|EXTRA_)?INDEX(?:_URL)?|"
                     r"npm_config_registry|YARN_NPM_REGISTRY_SERVER)|config[ \t]{1,4}set[ \t]{1,4}(?:-\w{1,3}[ \t]{1,4}|--?location[= ]\w{1,10}[ \t]{1,4}|(?:global|user|site)\.)?(?:@[\w.-]{1,80}:)?(?:registry|npmRegistryServer|(?:global\.)?(?:extra-)?index-url))[\"']?[ \t=,]{1,4}[\"']?(https?://[^\s\"'`<>]{1,300})|"
-                    r"\b(?:GOPROXY=|npmRegistryServer[\"']?:[ \t]{0,9})[\"']?(https?://[^\s\"'`<>,|]{1,300})|[\"'](?:@[\w.-]{1,80}:)?registry=(https?://[^\s\"'`<>]{1,300})|^[ \t]{0,9}url[ \t]{0,9}=[ \t]{0,9}\"(https?://[^\s\"]{1,300}/simple/?)\"|"
+                    r"\bGOPROXY=[\"']?([^\s\"'`<>;&]{1,600})|\bnpmRegistryServer[\"']?:[ \t]{0,9}[\"']?(https?://[^\s\"'`<>]{1,300})|[\"'](?:@[\w.-]{1,80}:)?registry=(https?://[^\s\"'`<>]{1,300})|^[ \t]{0,9}url[ \t]{0,9}=[ \t]{0,9}\"(https?://[^\s\"]{1,300}/simple/?)\"|"
                     r"\bdeb(?:-src)?[ \t]{1,9}\[[^\]\n]{0,200}\btrusted=yes\b[^\]\n]{0,200}\][ \t]{1,9}(https?://[^\s\"'`<>]{1,300})|"  # packages nobody signs
                     r"^[ \t]{0,20}(?:(?:extra-)?index-url|find-links|(?:@[\w.-]{1,80}:)?registry)[ \t]{0,9}=[ \t]{0,9}[\"']?(https?://[^\s\"'`<>]{1,300})", re.IGNORECASE | re.MULTILINE)
 # `-i`, `--index` and `--registry` are options of other programs too: `_installs` reads them behind a package manager
@@ -126,15 +126,15 @@ def _values(words: list[str]) -> Iterator[str]:
 
 
 def _program_at(words: list[str]) -> int:
-    """The place behind the package that a command such as `npx` runs, its own options before it. An option that is not known here may take
-    the next word, so the word behind that one is read as well."""
+    """The place behind the package that a command such as `npx` runs, its own options before it. Behind an option that is not known here
+    nobody can say which word is the package: every word up to a `--` may be it."""
     place = 1 if words[:1] in (["exec"], ["run"], ["dlx"], ["x"]) else 2 if words[:2] == ["tool", "run"] else 0
-    more = 0
-    while place < len(words) and words[place].startswith("-"):
+    while place < len(words) and words[place].startswith("-") and words[place] != "--":
         word = words[place]
-        more = more or int(word not in _TAKES_NEXT and word not in _ALONE_OPTIONS and "=" not in word and word != "--")
+        if word not in _TAKES_NEXT and word not in _ALONE_OPTIONS and word.partition("=")[0] not in _TAKES_NEXT:
+            return max(place + 1, len(_before_the_rest(words)))
         place += 2 if word in _TAKES_NEXT else 1
-    return place + 1 + more
+    return place + 1 + int(words[place:place + 1] == ["--"])
 
 
 def _way(source: Source) -> str:

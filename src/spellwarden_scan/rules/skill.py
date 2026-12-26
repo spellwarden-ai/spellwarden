@@ -3110,6 +3110,8 @@ def _attack(module) -> Callable[[Package], Iterator[Finding]]:
         for hit in module.hits(package):
             critical = hit.severity == "critical"
             finding = _finding(module.RULE_ID, hit.severity, TITLES[module.RULE_ID], hit.path, hit.line, hit.text, malicious=critical)
+            if judged := getattr(hit, "judged", ""):
+                finding = dataclasses.replace(finding, lowered_from=judged)
             yield context.lowered(finding) if getattr(hit, "marked", False) and hit.severity != "low" else finding
     return detect
 

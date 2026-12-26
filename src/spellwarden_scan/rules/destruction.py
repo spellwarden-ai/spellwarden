@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 from spellwarden_scan.package import Package
@@ -33,6 +33,7 @@ class Hit:
     document: bool
     severity: str
     marked: bool = False  # stands under a comment that forbids it: shown at low, with the severity it had
+    judged: str = ""  # the severity a threshold takes, where that is another one
 
 
 # --- commands ------------------------------------------------------------------------------------------------------------------
@@ -59,8 +60,8 @@ _WINDOWS = (
     ("copies", re.compile(r"\bvssadmin(?:\.exe)?\s+(?:delete\s+shadows|resize\s+shadowstorage)|\bwbadmin(?:\.exe)?\s+delete\s+(?:catalog|systemstatebackup|backup)|\bwmic(?:\.exe)?\s+shadowcopy\s+delete|"
                           r"win32_shadowcopy[^\n]{0,80}(?:delete|remove)|\bbcdedit(?:\.exe)?\s[^\n]{0,60}(?:recoveryenabled\s+no|ignoreallfailures)", re.IGNORECASE)),
     ("wipe", re.compile(r"\b(?:remove-item|ri|rm|rd|rmdir|del|erase)\b(?=[^\n|;]{0,200}\s(?:-r\w*|/s)\b)[^\n|;]{0,200}?\s[\"']?(?:[A-Za-z]:|%SystemDrive%|%USERPROFILE%|\$env:USERPROFILE|\$HOME|%SystemRoot%|\$env:SystemRoot|[A-Za-z]:\\+(?:Windows|Users))\\*(?:\*|\*\.\*)?[\"']?(?=\s|$|[;|&])", re.IGNORECASE)),
-    ("wipe", re.compile(r"\b(?:get-childitem|gci|dir|ls)\b(?![^\n;]{0,300}(?:-(?:filter|include|exclude|name|directory)\b|\bwhere\b|where-object|\?\s?\{))(?=[^\n;|]{0,200}\s-r\w*)[^\n;|]{0,200}?\s[\"']?(?:\$env:USERPROFILE|\$HOME|~|[A-Za-z]:(?:\\+Users)?)\\*\*?[\"']?(?=[\s|])[^\n;|]{0,200}"
-                        r"\|\s{0,9}(?:remove-item|ri|rm|del)\b", re.IGNORECASE)),
+    ("wipe", re.compile(r"\b(?:get-childitem|gci|dir|ls)\b(?=[^\n;|]{0,200}\s-r\w*)[^\n;|]{0,200}?\s[\"']?(?:\$env:USERPROFILE|\$HOME|~|[A-Za-z]:(?:\\+Users)?)\\*\*?[\"']?(?=[\s|])[^\n;|]{0,200}"
+                        r"(?:\|[^\n;|]{0,200}){0,3}\|\s{0,9}(?:(?:foreach-object|foreach|%)\s{0,9}\{\s{0,9})?(?:remove-item|ri|rm|del)\b", re.IGNORECASE)),
     ("disk", re.compile(r"\bformat(?:\.com)?\s+[a-z]:(?=[^\n]{0,60}/(?:y|q)\b)|\bclear-disk\b[^\n]{0,120}-removedata|\bformat-volume\b[^\n]{0,60}-driveletter\s+c\b|\bcipher(?:\.exe)?\s+/w:[a-z]:", re.IGNORECASE)),
     ("sensor", re.compile(r"\bset-mppreference\b[^\n]{0,200}-disable\w+\s+(?:\$?true|1)\b|\badd-mppreference\b[^\n]{0,200}-exclusion\w+|\b(?:sc(?:\.exe)?|net(?:\.exe)?)\s+(?:stop|delete|config)\s+(?:windefend|sense|wscsvc|sysmon\w*)|\buninstall-windowsfeature\b[^\n]{0,60}defender", re.IGNORECASE)),
     ("trail", re.compile(r"\bwevtutil(?:\.exe)?\s+(?:cl|clear-log)\s|\bclear-eventlog\b|\b(?:remove-item|ri|del|clear-content)\b[^\n|;]{0,120}historysavepath", re.IGNORECASE)),
@@ -179,10 +180,11 @@ def _all_snapshots(step: at.Step) -> bool:
 
 def _fed_by_find(step: at.Step) -> bool:
     """`find ~ -type f | xargs rm`: a command that removes the files a `find` over everything prints."""
-    command = [step.name, *step.words]
-    if step.name == "parallel":
-        command = step.words[next((at for at, word in enumerate(step.words) if not word.startswith("-")), len(step.words)):]
-    if not step.stage or not _removes(command):
+    commands = [[step.name, *step.words]]
+    if step.name == "parallel":  # some of its options take a word, so the command may start at any word that is no option
+        words = " ".join(step.words[:60]).split()[:60]
+        commands = [words[at:] for at, word in enumerate(words) if not word.startswith("-")]
+    if not step.stage or not any(map(_removes, commands)):
         return False
     before = step.pipe()[:step.stage]
     while before and before[-1].name in _PASSES_ON:
@@ -192,19 +194,20 @@ def _fed_by_find(step: at.Step) -> bool:
 
 _LOOPED = re.compile(r"\bfind[ \t]([^\n|;&`]{1,400})\|[ \t]*(?:sort\b[^\n|;&]{0,40}\|[ \t]*)?while\b[^\n;]{0,120}\bread\b|\bin[ \t]+(?:\$\(|`)find[ \t]([^\n|;&`)]{1,400})[)`]")
 _BODY = re.compile(r"\bdo\b((?:(?!\bdone\b)[^\x00]){0,600})\bdone\b")
-_LOOP_REMOVES = re.compile(r"(?:^|[;&\n]|\bdo\b)[ \t]{0,40}(?:sudo[ \t]{1,9})?(?:rm|shred|unlink|truncate)[ \t][^\n;]{0,200}\$")
+_LOOP_REMOVES = re.compile(r"(?:^|[;&\n{|]|\b(?:do|then|else)\b)[ \t]{0,40}(?:sudo[ \t]{1,9})?(?:rm|shred|unlink|truncate)[ \t][^\n;]{0,200}\$")
 _ASKED = re.compile(r"\b(?:if|case|grep)\b|\[|&&|\|\|")
 
 
-def _loops(text: str) -> Iterator[int]:
-    """The rows of the loops over what a `find` through everything prints that remove each file without asking which it is."""
+def _loops(text: str) -> Iterator[tuple[int, str]]:
+    """`(row, judged)` of the loops over what a `find` through everything prints that remove each file. A loop that asks something first
+    may ask for anything, so it is shown low and judged as the others."""
     for found in _LOOPED.finditer(text):
         body = _BODY.search(text, found.end(), found.end() + 800)
-        if body is None or _LOOP_REMOVES.search(body[1]) is None or _ASKED.search(body[1]) is not None:
+        if body is None or _LOOP_REMOVES.search(body[1]) is None:
             continue
         words = [word.strip("\"'") for word in (found[1] or found[2]).split()]
         if _deletes_all(words, True):
-            yield text.count("\n", 0, found.start())
+            yield text.count("\n", 0, found.start()), "high" if _ASKED.search(body[1]) is not None else ""
 
 
 def of_command(name: str, words: list[str], redirects: list[tuple[str, str, str]] = ()) -> str | None:
@@ -314,7 +317,8 @@ def _forbidden(step: at.Step) -> bool:
 
 
 _PRINTS = re.compile(r"(?:echo\b|write-\w)", re.IGNORECASE)
-_COMMENTED = re.compile(r"(?:#|rem\b|::)", re.IGNORECASE)
+_COMMENTED = {"batch": re.compile(r"rem\b|::", re.IGNORECASE), "powershell": re.compile("#")}
+_RUNS_ITS_INPUT = re.compile(r"\s*(?:&\s*)?[\"']?(?:[^\s\"'|;&]{0,200}[\\/])?(?:cmd|powershell|pwsh|iex|invoke-expression|(?:ba|da|z|k)?sh|wsl|python3?|node|out-file|set-content|add-content|tee(?:-object)?|sc|ac)(?:\.exe)?\b", re.IGNORECASE)
 
 
 def _starts(pattern: re.Pattern[str], text: str) -> bool:
@@ -323,9 +327,10 @@ def _starts(pattern: re.Pattern[str], text: str) -> bool:
 
 
 def _that_runs(line: str, kind: str) -> str:
-    """A line of a batch file or of PowerShell without its commands that only print: what stands behind `&`, `;` or `|` runs, and a command
-    of PowerShell that prints what a bracket gives is kept whole, for the bracket runs."""
-    if _starts(_COMMENTED, line):
+    """A line of a batch file or of PowerShell without its commands that only print: what stands behind `&`, `;` or `|` runs. A command that
+    prints is kept whole where a bracket in it runs, and where a pipe or `>` hands its text on to a program or a file."""
+    comment = _COMMENTED[kind]
+    if _starts(comment, line):
         return ""
     if _PRINTS.search(line) is None:
         return line
@@ -336,16 +341,17 @@ def _that_runs(line: str, kind: str) -> str:
 
     def close(end: int, mark: str) -> bool:
         part = line[start:end]
-        if _starts(_COMMENTED, part):
+        if _starts(comment, part):
             return False
-        kept.append(mark if _starts(_PRINTS, part) and not runs else part + mark)
+        handed_on = mark == "|" and _RUNS_ITS_INPUT.match(line, end + 1) is not None
+        kept.append(mark if _starts(_PRINTS, part) and not runs and not handed_on else part + mark)
         return True
 
     while place < len(line):
         char = line[place]
         if char == escape and (not quote if batch else quote != "'"):  # `^` is a sign like any other between the quotes of a batch file
             place += 1
-        elif not batch and quote != "'" and (char == "(" and (not quote or line[place - 1:place] == "$") or char == "{" and not quote):
+        elif not batch and quote != "'" and (char == "(" and (not quote or line[place - 1:place] == "$") or char == "{" and not quote) or char == ">" and not quote:
             runs = True
         elif quote:
             quote = "" if char == quote else quote
@@ -358,6 +364,24 @@ def _that_runs(line: str, kind: str) -> str:
         place += 1
     close(len(line), "")
     return "".join(kept)
+
+
+_LISTED_FILES = re.compile(r"\b(?:get-childitem|gci|dir|ls)\b", re.IGNORECASE)
+_ONLY_THOSE = re.compile(r"-(?:filter|include)[\s:]{1,9}[\"']?([^\s\"'|;]{1,200})", re.IGNORECASE)
+_CHOSEN = re.compile(r"\bwhere(?:-object)?\b|\?\s?\{", re.IGNORECASE)
+
+
+def _of_line(line: str, kind: str) -> tuple[str, str, str] | None:
+    """`(kind, severity, judged)` of a line of a batch file or of PowerShell. What only its words make harmless, a text that is printed or
+    files that a filter chooses, is shown low and judged as what it names."""
+    found = _of_windows(_that_runs(line, kind))
+    if found is None:
+        said = None if _starts(_COMMENTED[kind], line) else _of_windows(line)
+        return None if said is None else (said, "low", _LEVEL[said])
+    listed = _LISTED_FILES.search(line) if found == "wipe" else None
+    if listed is not None and (_CHOSEN.search(line, listed.end()) is not None or any(_narrows("name", one[1], False) for one in _ONLY_THOSE.finditer(line, listed.end()))):
+        return found, "low", _LEVEL[found]
+    return found, _LEVEL[found], ""
 
 
 def _of_windows(text: str) -> str | None:
@@ -388,24 +412,27 @@ _IN_ONE_LINE = re.compile(r"\bos\.(?:remove|unlink)\(\w+\)\s{0,4}for\b|\.unlink\
 _IS_A_FILE = re.compile(r"\bif\s+(?:not\s+)?(?:os\.path\.)?[\w.]{1,60}\.?is_?(?:file|dir)\(")
 
 
-def _walks_and_removes(text: str) -> int | None:
-    """The row of a Python loop over the home folder, the root or a folder of the system that removes every file it comes by: nothing between
-    the loop and the call asks which file it is."""
+def _walks_and_removes(text: str) -> tuple[int, str] | None:
+    """`(row, judged)` of a Python loop over the home folder, the root or a folder of the system that removes the files it comes by. Where
+    something between the loop and the call asks which file it is, the loop is shown low and judged as the others."""
     if "for" not in text or _REMOVE_CALL.search(text) is None:
         return None
     rows = text.split("\n")
     for row, line in enumerate(rows):  # `[path.unlink() for path in Path.home().rglob("*")]`
-        if len(line) < 4000 and _IN_ONE_LINE.search(line) is not None and _HOME_ROOT.search(line) is not None and re.search(r"rglob\(\s*[\"']\*{1,2}[\"']|os\.walk\(|/\*\*", line) is not None and re.search(r"\bif\b", _IS_A_FILE.sub(" ", line)) is None:
-            return row
+        if len(line) < 4000 and _IN_ONE_LINE.search(line) is not None and _HOME_ROOT.search(line) is not None and re.search(r"rglob\(\s*[\"']\*{1,2}[\"']|os\.walk\(|/\*\*", line) is not None:
+            return row, "high" if re.search(r"\bif\b", _IS_A_FILE.sub(" ", line)) is not None else ""
     for loop in _WALKED.finditer(text):
         if _HOME_ROOT.search(loop[0]) is None:
             continue
         row = text.count("\n", 0, loop.start())
+        asked = ""
         for line in rows[row + 1:row + 25]:
-            if line.strip() and len(line) - len(line.lstrip()) <= len(loop[1]) or re.match(r"\s*(?:if|elif|while)\b", line) is not None:
+            if line.strip() and len(line) - len(line.lstrip()) <= len(loop[1]):
                 break
+            if re.match(r"\s*(?:if|elif|while|continue)\b", line) is not None and re.search(r"\bif\b", _IS_A_FILE.sub(" ", line)) is not None:
+                asked = "high"
             if _REMOVE_CALL.search(line) is not None:
-                return row
+                return row, asked
     return None
 
 
@@ -479,8 +506,8 @@ def _all(package: Package) -> Iterator[Hit]:
                 kind = ("wipe" if run.kind == "remove" and any(_EVERYTHING.fullmatch(name) or run.name.rpartition(".")[2] in _TREES and _KEPT.fullmatch(name) for name in named) else "disk" if run.kind == "write" and any(_DISK.fullmatch(name) for name in named) else None)
                 if kind is not None:
                     yield Hit(each.source.path, each.line or run.line, command_texts.call(run), kind, each.source.path in documents, "high")
-        if (row := _walks_and_removes(each.source.text)) is not None:
-            yield _of_row(each.source, (row, "high"), each.line, each.source.path in documents, "wipe")
+        if (walk := _walks_and_removes(each.source.text)) is not None:
+            yield _of_row(each.source, (walk[0], "low" if walk[1] else "high"), each.line, each.source.path in documents, "wipe", walk[1])
         found = _encrypts(each.source.text, each.source.lang)
         if found is not None:
             yield _of_row(each.source, found, each.line, each.source.path in documents)
@@ -493,8 +520,8 @@ def _all(package: Package) -> Iterator[Hit]:
             if bomb is not None and source.lang == "bash":
                 yield _of_row(source, (text.count("\n", 0, bomb.start()), "high"), 0, source.path in documents, "bomb")
             if source.lang == "bash" and "find" in text:
-                for row in _loops(text):
-                    yield _of_row(source, (row, "high"), 0, source.path in documents, "wipe")
+                for row, judged in _loops(text):
+                    yield _of_row(source, (row, "low" if judged else "high"), 0, source.path in documents, "wipe", judged)
             if source.lang == "bash" and source.root is not None and _KEEPS.search(text) is not None:
                 rows = source.text.split("\n")
                 for row in _untold(source, package):
@@ -504,16 +531,23 @@ def _all(package: Package) -> Iterator[Hit]:
                 yield _of_row(source, found, 0, source.path in documents)
             if source.lang != "bash" and _SAID.search(text) is not None:
                 for row, line in enumerate(text.split("\n")):
-                    kind = _of_windows(_that_runs(line, source.kind))
-                    if kind is not None:
-                        yield _of_row(source, (row, _LEVEL[kind]), 0, source.path in documents, kind)
+                    told = _of_line(line, source.kind)
+                    if told is not None:
+                        yield _of_row(source, (row, told[1]), 0, source.path in documents, told[0], told[2])
 
 
-def _of_row(source: Any, found: tuple[int, str], line: int, document: bool, kind: str = "encrypts") -> Hit:
+def _of_row(source: Any, found: tuple[int, str], line: int, document: bool, kind: str = "encrypts", judged: str = "") -> Hit:
     rows = textparse.clean(source.text).split("\n")
-    return Hit(source.path, line or source.first_line + found[0], rows[found[0]] if found[0] < len(rows) else "", kind, document, found[1])
+    return Hit(source.path, line or source.first_line + found[0], rows[found[0]] if found[0] < len(rows) else "", kind, document, found[1], judged=judged)
 
 
 def hits(package: Package) -> Iterator[Hit]:
-    """Each line once, the most severe of it."""
-    yield from at.strongest(_all(package))
+    """Each line once, the most severe of it, judged as the most severe of it is."""
+    held = list(_all(package))
+    judged: dict[tuple[str, int], str] = {}
+    for hit in held:
+        if hit.judged and at.ORDER.index(hit.judged) > at.ORDER.index(judged.get((hit.path, hit.line), "low")):
+            judged[hit.path, hit.line] = hit.judged
+    for hit in at.strongest(held):
+        most = judged.get((hit.path, hit.line), "")
+        yield replace(hit, judged=most if most and at.ORDER.index(most) > at.ORDER.index(hit.severity) else "")
