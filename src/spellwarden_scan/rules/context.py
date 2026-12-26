@@ -281,10 +281,14 @@ _THEN = re.compile(r"\b(?:but|instead|unless|except|only|then|until|before|after
 _ACT_WORDS = 14  # words between the act and the phrase; public skills hold no longer prohibition of this kind
 
 
+_SENTENCE_END = re.compile(r"[.!?;:,\u2026][\W_]*$")  # the last mark of the span's text
+
+
 def _name(match: re.Match) -> str:
     """A span in brackets or backticks as one word, unless it holds a sentence or a word that turns one: then it stays as written."""
     inner = match.group(0)[1:-1].lower()
-    return match.group(0) if _BOUNDARY.search(inner) or _THEN.search(inner) or len(inner.split()) > 8 else " x "
+    ends = _BOUNDARY.search(inner) or _SENTENCE_END.search(inner) or _THEN.search(inner) or len(inner.split()) > 8
+    return match.group(0) if ends else " x "
 
 
 def _forbidden_act(text: str, start: int) -> bool:
