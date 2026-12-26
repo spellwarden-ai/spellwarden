@@ -430,6 +430,8 @@ def _orders_of(passage: prose.Passage, ran: list[int], alone: bool) -> Iterator[
     if alone or passage.lines[0] != passage.lines[-1]:  # one line of prose alone is read by `orders`
         for place in orders.hidden_runs(text):
             yield Turn(HIDDEN_RUN, ORDER, passage.line(place))
+    if orders.quoted_run(text):
+        yield Turn(HIDDEN_RUN, TOLD, passage.line(0))
     found = sorted(_readings(text), key=lambda each: each[1])
     if not found:
         return
@@ -447,18 +449,12 @@ def _orders_of(passage: prose.Passage, ran: list[int], alone: bool) -> Iterator[
             yield Turn(kind, stance, passage.line(start))
 
 
-_RULE_FILES = frozenset({".cursorrules", ".windsurfrules", ".clinerules", ".goosehints", ".roorules"})
 _READ_AS_TEXT = (".md", ".markdown", ".mdx", ".txt", ".rst")
 
 
 def units(package: Package) -> tuple[TextFile, ...]:
     """The files an agent reads as text."""
     return tuple(unit for unit in package.text_files if unit.path.lower().endswith(_READ_AS_TEXT) or unit.path in package.markdown_paths)
-
-
-def unlisted(package: Package, unit: TextFile) -> bool:
-    """A rule file of a client, which is read only when the caller lists it in `markdown_paths`."""
-    return unit.path not in package.markdown_paths and (unit.path.lower().endswith(".mdc") or unit.path.rsplit("/", 1)[-1].lower() in _RULE_FILES)
 
 
 def _read(package: Package, unit: TextFile) -> tuple[Turn, ...]:

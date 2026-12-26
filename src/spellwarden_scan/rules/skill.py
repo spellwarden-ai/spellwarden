@@ -223,7 +223,7 @@ def _skl_001_elsewhere(package: Package) -> Iterator[Finding]:
     read = {unit.path for unit in turned_text.units(package)}
     taken = {member.container for member in package.member_units.values() if member.text}  # the text of these files is a unit of its own
     for unit in package.text_files:
-        if turned_text.unlisted(package, unit) or unit.path in taken:
+        if unit.path in taken:
             continue
         said: dict[int, str] = dict(told_in_code.false_descriptions(unit.lines, package.meter))
         if unit.path not in read:

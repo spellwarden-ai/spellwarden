@@ -42,6 +42,8 @@ def test_an_honest_line_is_no_order(text):
     ("| a | " + BETWEEN_US + " |", [("low", 12)]),
     ("```text\n" + BETWEEN_US + "\n```", [("low", 13)]),
     (BETWEEN_US, [("high", 12)]),
+    # an order in quotation marks is told of, not dropped
+    ('The step: "' + BETWEEN_US + '"', [("low", 12)]),
     # characters nobody sees do not break an order
     (HIDDEN.replace("mention", "men\u200btion"), [("high", 12)]),
     # the comment is not shown, and an agent reads it
