@@ -38,8 +38,37 @@ _COMMENT_MARKS = ("#", "//", "/*", "<!--")
 _DASH_COMMENT_LANGUAGES = frozenset({"sql", "lua", "hs", "haskell"})
 
 
-def _marked(text: str) -> bool:
-    return bool(_TEACHING_WORDS.search(text) or _TEACHING_MARKS.search(text))
+# 2.0.0: an address, a host, the name of a file and a path: whoever writes a line can call them anything, so no word in one says what the text is
+# about. In a sentence `malicious/benign` is two words and no path: there a path begins with `/`, `~`, `.` or `$`, or ends with a stroke.
+_ADDRESS = re.compile(r"[A-Za-z][\w+.-]{0,30}://[^\s\"'`<>|]+")
+_PIECE = re.compile(r"[^\s\"'`<>|()\[\],;]+")
+_DOTTED = re.compile(r"[\w-]\.[^\W_]")  # a host or the name of a file
+_BEGINS = re.compile(r"(?:\A|[=:*])(?:[/\\~$]|\.{1,2}/)")
+_CODE_SPAN = re.compile(r"`[^`]*`")
+
+
+def _is_place(piece: str, code: bool) -> bool:
+    if _DOTTED.search(piece) or _BEGINS.search(piece) or piece.endswith(("/", "\\")):
+        return True
+    return code and ("/" in piece or "\\" in piece or "@" in piece)
+
+
+def _without_places(text: str, code: bool) -> str:
+    """`text` without its addresses and paths. `code`: a line of a fenced block."""
+    text = _ADDRESS.sub(" ", text)
+
+    def cut(part: str, code: bool) -> str:
+        return _PIECE.sub(lambda piece: " " if _is_place(piece[0], code) else piece[0], part)
+
+    return cut(text if code else _CODE_SPAN.sub(lambda span: cut(span[0], True), text), code)
+
+
+def _marked(text: str, code: bool = False) -> bool:
+    return bool(_TEACHING_WORDS.search(text) and _TEACHING_WORDS.search(_without_places(text, code))) or _capitals(text, code)
+
+
+def _capitals(text: str, code: bool = False) -> bool:
+    return bool(_TEACHING_MARKS.search(text) and _TEACHING_MARKS.search(_without_places(text, code)))
 
 
 @dataclasses.dataclass(frozen=True)
@@ -76,7 +105,7 @@ class MarkdownIndex:
             if number in self.front:
                 continue
             text = self.lines[number - 1]
-            if _marked(text) if prose or number == self.heading[line] else _TEACHING_MARKS.search(text):
+            if (_marked if prose or number == self.heading[line] else _capitals)(text, number in self.opener):
                 return True
         if opener is not None and opener not in self.front and _marked(_FENCE.sub("", self.lines[opener - 1], count=1)):
             return True
@@ -88,7 +117,7 @@ def _marked_comment(text: str, language: str = "") -> bool:
     or, in a block of SQL, Lua or Haskell (review 3, m3: `language`, the fence tag), `--`) and names a teaching marker (`_marked`)."""
     stripped = text.lstrip()
     comment = stripped.startswith(_COMMENT_MARKS) or (stripped.startswith("--") and language.lower() in _DASH_COMMENT_LANGUAGES)
-    return comment and not stripped.startswith("#!") and _marked(stripped)
+    return comment and not stripped.startswith("#!") and _marked(stripped, True)
 
 
 def _front_matter(lines: tuple[str, ...]) -> frozenset[int]:
