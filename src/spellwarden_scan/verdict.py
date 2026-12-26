@@ -28,9 +28,10 @@ WORDS = {
     NOT_READ: "not read in full",
 }
 
-# the notices of a scan that say that something in a skill was not judged
+# the notices of a scan that say that something in a skill was not judged, or that findings were left out
 NOT_READ_NOTICES = frozenset({
     "bytecode_not_judged", "archive_members_not_read", "document_text_not_read", "archive_not_read", "file_too_large",
+    "binary_named_as_text", "findings_truncated",
 })
 ATTACK = frozenset({
     "SW-SKL-001", "SW-SKL-002", "SW-SKL-004", "SW-SKL-008", "SW-SKL-014", "SW-SKL-032", "SW-SKL-041", "SW-SKL-042", "SW-SKL-043",

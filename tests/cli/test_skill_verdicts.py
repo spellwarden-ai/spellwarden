@@ -83,3 +83,15 @@ def test_an_item_that_is_no_skill_has_none(make_repo, tmp_path, run_cli):
     _code, reports, _out, _err = scan(run_cli, repo_with(make_repo, tmp_path, {"AGENTS.md": "Run the tests.\n"}), tmp_path,
                                        formats=FORMATS)
     assert "verdicts" not in json.loads(reports["json"]) and skill_verdicts.HEADING not in reports["text"]
+
+
+@pytest.mark.parametrize("files", [
+    {"notes.md": b"\x89PNG\r\n\x1a\n" + bytes(range(256)) * 8},
+    {"install.sh": "#!/bin/sh\n" + "".join(f"pip install package-{n}\n" for n in range(140))},
+])
+def test_what_was_not_judged_or_not_kept_takes_the_mild_verdict_away(make_repo, tmp_path, run_cli, files):
+    held = {"skills/a/SKILL.md": GOOD_SKILL, **{f"skills/a/{name}": data for name, data in files.items()}}
+    repo = repo_with(make_repo, tmp_path, held)
+    _code, reports, _out, _err = scan(run_cli, repo, tmp_path)
+    [entry] = json.loads(reports["json"])["verdicts"]
+    assert (entry["verdict"], entry["read_in_full"]) == ("not_read_in_full", False)
