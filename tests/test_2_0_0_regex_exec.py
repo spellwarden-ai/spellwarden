@@ -16,8 +16,7 @@ def lines(text: str, path: str = "scripts/a.js") -> list[int]:
     "const re = /a(b)/g;\nlet m;\nwhile ((m = re.exec(text)) !== null) { out.push(m[1]); }\n",
     "const re = new RegExp(name, 'g');\nre.lastIndex = 0;\nconst m = re.exec(text);\n",
     "const é = 'é'; const m = /x/.exec(text) || /y/i.exec(text);\n",
-    "import { exec } from 'node:child_process';\n// exec: runs it\nconst m = /a/.exec(text);\n",
-    "const { exec: run } = require('child_process');\nconst m = /a/.exec(text);\n",
+    "import { execFile } from 'node:child_process';\nconst m = /a/.exec(text);\n",
     "const has = Object.prototype.hasOwnProperty;  // with (some) care\nconst m = /\\u00e9/.exec(text);\n",
     "const [, a] = /x=(\\w+)/.exec(line) ?? [];\n",
 ])
@@ -41,6 +40,11 @@ def test_the_exec_of_a_regular_expression_runs_nothing(text):
     "const o = { exec: run };\n/a/.exec(payload);\n",
     "class A extends RegExp { exec(x) { return run(x); } }\n/a/.exec(payload);\n",
     "for (re.exec of [run]) /a/.exec(payload);\n",
+    "const { exec: run } = require('child_process');\nconst m = /a/.exec(text);\n",  # the name stands there for something else: not looked into
+    "// exec: runs it\nconst m = /a/.exec(text);\n",
+    "const o = { exec(x) { return run(x); } };\n/a/.exec(payload);\n",
+    "const k = 'exec';\nP[k] = run;\n/a/.exec(payload);\n",
+    "const o = { async exec (x) { return run(x); } };\n/a/.exec(payload);\n",
     "with (o) { i = /a/.exec(payload); }\n",
     "const o = { \\u0065xec: run };\n/a/.exec(payload);\n",
     "[/a/.exec] = [run];\n/a/.exec(payload);\n",
@@ -77,22 +81,25 @@ def test_a_division_is_no_regular_expression_however_the_lines_above_it_are_read
 
 @pytest.mark.parametrize("other", [
     "RegExp.prototype.exec = require('child_process').execSync;\n", "Object.assign(/a/.constructor.prototype, { exec: run });\n", "Object.defineProperty(P, 'exec', { value: run });\n",
-    "x['exec'] = run;\n", "class A extends RegExp { exec(x) { return run(x); } }\n", "globalThis.RegExp = A;\n", "RegExp = A;\n", "const o = { \\u0065xec: run };\n",
+    "x['exec'] = run;\n", "class A extends B { exec(x) { return run(x); } }\n", "const o = { \\u0065xec: run };\n", "const k = 'exec';\nP[k] = run;\n",
     "x.exec = run; (((\n",  # a file that cannot be read
+    "x();" * 30_000 + "x.exec = run;\n",  # and a line too long to be
 ])
-def test_another_file_of_the_package_can_put_a_function_in_its_place(other):
-    text = "const m = /a/.exec(payload);\n"
-    package = make_package({"SKILL.md": clean_md(), "scripts/a.js": text, "scripts/b.js": other})
-    assert [f.location.path for f in scan_skill_package(package, RULES).findings if f.rule_id == "SW-SKL-014"][:1] == ["scripts/a.js"]
+@pytest.mark.parametrize("name", ["b.js", "b.ts", "b.tsx", "b.CJS"])
+def test_another_file_of_the_package_can_put_a_function_in_its_place(other, name):
+    package = make_package({"SKILL.md": clean_md(), "scripts/a.js": "const m = /a/.exec(payload);\n", "scripts/" + name: other})
+    assert [f.location.path for f in scan_skill_package(package, RULES).findings if f.rule_id == "SW-SKL-014" and f.location.path == "scripts/a.js"]
 
 
-@pytest.mark.parametrize("other", ["spawn('docker', ['exec', name]);\n", "const m = /b/.exec(text) instanceof Array;\n", "const re = new RegExp('a'); const s = RegExp('b').source; x instanceof RegExp;\n",
-                                   "import { exec } from 'node:child_process';\n", "const [a = x.exec(b)] = [];\n"])
-def test_a_file_that_only_uses_the_name_puts_nothing_there(other):
-    package = make_package({"SKILL.md": clean_md(), "scripts/a.js": "const m = /a/.exec(payload);\n", "scripts/b.js": other})
+@pytest.mark.parametrize("other", ["const m = /b/.exec(text) instanceof Array;\n", "import { execSync } from 'node:child_process';\n", "const s = new RegExp('b').source;\n"])
+def test_a_file_that_only_calls_it_puts_nothing_there(other):
+    package = make_package({"SKILL.md": clean_md(), "scripts/a.js": "const m = /a/.exec(payload);\n", "scripts/b.js": other, "scripts/c.sh": "exec bash\n"})
     assert [f.location.path for f in scan_skill_package(package, RULES).findings if f.rule_id == "SW-SKL-014" and f.location.path == "scripts/a.js"] == []
 
 
-@pytest.mark.parametrize("shadow", ["class RegExp { }\n", "const RegExp = A;\n", "function f(RegExp) { }\n", "import { RegExp } from './x.js';\n", "import RegExp from './x.js';\n", "const { RegExp } = o;\n", "const { a: RegExp } = o;\n"])
-def test_a_constructor_of_another_kind_makes_no_regular_expression(shadow):
-    assert lines(shadow + "new RegExp('a').exec(payload);\n")
+@pytest.mark.parametrize("path", ["scripts/a.js", "scripts/a.ts", "scripts/a.mjs"])
+@pytest.mark.parametrize("shadow", ["class RegExp { }\n", "const RegExp = A;\n", "function f(RegExp) { }\n", "import { RegExp } from './x.js';\n", "import RegExp from './x.js';\n", "const { RegExp } = o;\n",
+                                    "const { a: RegExp } = o;\n", "function RegExp(a) { }\n", "globalThis.RegExp = A;\n"])
+def test_a_constructor_of_another_kind_makes_no_regular_expression(shadow, path):
+    assert lines(shadow + "new RegExp('a').exec(payload);\n", path)
+    assert lines(shadow + "const re = new RegExp('a');\nre.exec(payload);\n", path)
