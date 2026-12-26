@@ -100,8 +100,10 @@ def normalisation_steps(normalise: bool | Collection[str]) -> tuple[str, ...]:
 
 # The rules that grade a line by what it says (2.0.0), each with its top grade: what the normalised reading of a line gives can be
 # more severe than what the line gives as written, and then stands in its place
-_GRADED_BY_THE_LINE = {"SW-SKL-001": "high", "SW-SKL-008": "critical", "SW-SKL-014": "medium", "SW-SKL-043": "critical",
-                       "SW-SKL-044": "critical", "SW-SKL-045": "high", "SW-SKL-046": "medium", "SW-SKL-047": "high"}
+_GRADED_BY_THE_LINE = {
+    "SW-SKL-001": "high", "SW-SKL-008": "critical", "SW-SKL-009": "high", "SW-SKL-012": "high", "SW-SKL-014": "medium",
+    "SW-SKL-039": "high", "SW-SKL-043": "critical", "SW-SKL-044": "critical", "SW-SKL-045": "high", "SW-SKL-046": "medium",
+    "SW-SKL-047": "high", "SW-SKL-048": "high"}
 
 
 def read_through(rule: Rule, package: Package, views: Sequence[View], time_meter: Meter | None = None) -> Rule:

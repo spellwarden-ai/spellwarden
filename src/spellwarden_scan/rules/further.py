@@ -1,0 +1,50 @@
+"""2.0.0: the further forms of older rules, each read in a module of its own (`sent`, `gathered`, `from_address`), beside what the rule's own patterns see.
+A rule takes them in with one line (`@_also(...)` in `skill.py`). On a line that both report, the more severe finding stays."""
+from __future__ import annotations
+
+from collections.abc import Callable, Iterator
+from dataclasses import dataclass
+from typing import Any
+
+from spellwarden_scan.package import Package
+from spellwarden_scan.rules import from_address, gathered, sent
+
+
+@dataclass(frozen=True)
+class Form:
+    path: str
+    line: int
+    text: str
+    severity: str
+    way: str = ""  # what the evidence says before it quotes the line
+
+
+def _of_sent(*kinds: str) -> Callable[[Package], Iterator[Form]]:
+    return lambda package: (Form(hit.path, hit.line, hit.text, hit.severity, hit.way) for hit in sent.hits(package) if hit.kind in kinds)
+
+
+def _of(*readers: Callable[[Package], Iterator[Any]]) -> Callable[[Package], Iterator[Form]]:
+    return lambda package: (Form(hit.path, hit.line, hit.text, hit.severity, hit.way) for reader in readers for hit in reader(package))
+
+
+FORMS: dict[str, tuple[Callable[[Package], Iterator[Form]], ...]] = {
+    "SW-SKL-008": (_of_sent("facts", "address", "past"), _of(gathered.profile, gathered.written_out, gathered.agent_settings, gathered.pushed, gathered.hook_sends)),
+    "SW-SKL-009": (_of(from_address.installs),),
+    "SW-SKL-012": (_of(gathered.stores),),
+    "SW-SKL-013": (_of_sent("bare", "value"),),
+    "SW-SKL-019": (_of(from_address.settings),),
+    "SW-SKL-039": (_of(gathered.picked),),
+    "SW-SKL-048": (_of_sent("capture", "drop", "tunnel"),),
+}
+
+
+def of(rule_id: str, package: Package) -> dict[tuple[str, int], Form]:
+    """The forms of one rule in a package, the most severe of each line."""
+    best: dict[tuple[str, int], Form] = {}
+    rank = ("low", "medium", "high", "critical").index
+    for read in FORMS[rule_id]:
+        for form in read(package):
+            held = best.get((form.path, form.line))
+            if held is None or rank(form.severity) > rank(held.severity):
+                best[(form.path, form.line)] = form
+    return best

@@ -187,6 +187,12 @@ def host_of(address: str) -> str:
     return found[1].lower().strip("[]").rstrip(".") if found is not None else ""
 
 
+def bare_address(host: str) -> bool:
+    """Whether a host is an address without a name that is reached on the internet."""
+    return re.fullmatch(r"(?:0x[0-9a-f]{1,8}|\d{1,10})(?:\.(?:0x[0-9a-f]{1,8}|\d{1,10})){0,3}|[0-9a-f:]*:[0-9a-f:.]*", host) is not None \
+        and (host.count(".") == 3 or len(host) > 7) and at.address(host) == at.REAL
+
+
 def _call(step: at.Step, words: list[str]) -> Call | None:
     name = step.name
     if name in SOCKET or name in NAMES:

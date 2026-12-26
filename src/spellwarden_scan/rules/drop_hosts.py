@@ -81,9 +81,26 @@ def _starts(line: str, end: int) -> tuple[int]:
     return (space + 1 if space >= 0 else first,)
 
 
+def mentioned(text: str) -> re.Match[str] | None:
+    return _NAMED.search(text)
+
+
+def named(line: str) -> Iterator[tuple[str, str]]:
+    """`(kind, host)` of every address of such a service on a line, with a path, a port or a scheme: a name in a sentence is no address."""
+    for found in _NAMED.finditer(line):
+        if re.search(r"[\w.-]/$", line[max(0, found.start() - 2):found.start()]) is not None:
+            continue  # a folder of another host's address
+        before = next(filter(None, (_BEFORE.match(line, start, found.start()) for start in _starts(line, found.start()))), None)
+        host = ((before.group(2) if before is not None else "") + found.group(1)).lower()
+        kind = of(host)
+        scheme = before.group(1) if before is not None else None
+        if kind is not None and (scheme is not None or found.group(2) is not None or len(found.group(3) or "") >= 2):
+            yield kind, host
+
+
 def hits(package: Package) -> Iterator[Hit]:
-    """The first address of each host in each file, with a path, a port or a scheme: a name in a sentence is no address. A line that
-    names several is one hit, which names the first and says how many more there are."""
+    """The first address of each host in each file. A line that names several is one hit, which names the first and says how many more
+    there are."""
     for unit in package.text_files:
         if package.meter is not None:
             package.meter.tick(len(unit.text), unit.path)
@@ -91,16 +108,8 @@ def hits(package: Package) -> Iterator[Hit]:
             continue
         seen: set[str] = set()
         for number, line in enumerate(unit.lines, start=1):
-            named: list[tuple[str, str]] = []
-            for found in _NAMED.finditer(line):
-                before = next(filter(None, (_BEFORE.match(line, start, found.start()) for start in _starts(line, found.start()))), None)
-                host = ((before.group(2) if before is not None else "") + found.group(1)).lower()
-                kind = of(host)
-                scheme = before.group(1) if before is not None else None
-                if kind is None or host in seen or scheme is None and found.group(2) is None and len(found.group(3) or "") < 2:
-                    continue
-                seen.add(host)
-                named.append((kind, host))
-            if named:
-                more = f" (and {len(named) - 1} more on this line)" if len(named) > 1 else ""
-                yield Hit(unit.path, number, f"{named[0][1]}{more}: {line.strip()}" if more else line.strip(), named[0][0], named[0][1])
+            fresh = [(kind, host) for kind, host in dict.fromkeys(named(line)) if host not in seen]
+            seen.update(host for _kind, host in fresh)
+            if fresh:
+                more = f" (and {len(fresh) - 1} more on this line)" if len(fresh) > 1 else ""
+                yield Hit(unit.path, number, f"{fresh[0][1]}{more}: {line.strip()}" if more else line.strip(), fresh[0][0], fresh[0][1])

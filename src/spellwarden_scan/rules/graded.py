@@ -16,7 +16,10 @@ GRADED_SEVERITIES = MappingProxyType({
     "SW-SKL-002": ("medium", "high"),  # the classes of stray characters it reports: `high` for reordering, carrying, splitting
     "SW-SKL-004": ("medium", "critical"),  # `medium` on a line that holds a whole program, where the decoder and the run stand in different functions
     "SW-SKL-008": ("low", "medium", "high", "critical"),  # `high` for the environment, `medium` for a line whose text alone hands a secret to a send, or that was not read to its end, `low` for a flow the reader cannot follow and for a secret and a send that only stand on one line
+    "SW-SKL-009": ("medium", "high"),  # `high` for a package or an index from plain http or from a raw public address
+    "SW-SKL-012": ("medium", "high"),  # `high` for a program that opens three or more kinds of credential store together
     "SW-SKL-014": ("low", "medium"),  # `low` for the `exec` of a regular expression
+    "SW-SKL-039": ("low", "high"),  # `high` for the variables picked by such words as KEY and TOKEN, and saved, encoded or sent
     "SW-SKL-041": ("medium", "high"),  # the reason it found for the bytecode
     "SW-SKL-042": ("medium", "high"),  # the reasons it found for the archive
     "SW-SKL-043": ("low", "medium", "high", "critical"),  # `critical` for a named host, `low` for an example that leaves the host open
@@ -24,6 +27,7 @@ GRADED_SEVERITIES = MappingProxyType({
     "SW-SKL-045": ("low", "medium", "high"),  # `high` for what is downloaded, hidden or lets somebody log in
     "SW-SKL-046": ("low", "medium"),  # `low` for one option in a document
     "SW-SKL-047": ("low", "medium", "high"),  # as the configuration rule grades the server, `medium` for one behind a public tunnel
+    "SW-SKL-048": ("low", "medium", "high"),  # `medium` where a command or a program talks to the service, `high` where a command sends something there
     "SW-SKL-049": ("low", "medium", "high"),  # `high` from an address without a name or a place that takes anybody's uploads, `low` where the reader cannot follow the download to the end, and for a lesson that leaves the host open
     "SW-SKL-050": ("low", "medium", "high"),  # `medium` for named commands and for an act a text only names in its prose, `low` for the group of the container engine and a folder's group bit
     "SW-CFG-009": ("low", "medium"),  # `low` for a plugin pinned by a tag

@@ -35,7 +35,7 @@ from spellwarden_scan.rules.growth_skl_039 import detect as _skl_039
 from spellwarden_scan.rules.growth_skl_040 import FIX as _FIX_040
 from spellwarden_scan.rules.growth_skl_040 import detect as _skl_040
 from spellwarden_scan.rules import container_way_out, drop_hosts, flow, miner, orders, persistence, regex_exec, remote_shell, skill_servers
-from spellwarden_scan.rules import root_rights
+from spellwarden_scan.rules import further, root_rights
 from spellwarden_scan.rules.textmap import LINE_MAX
 from spellwarden_scan.rules.growth_skl_041 import detect as _skl_041
 from spellwarden_scan.rules.growth_skl_042 import detect as _skl_042
@@ -50,6 +50,24 @@ def _finding(rule_id: str, severity: str, title: str, path: str, line: int | Non
     `bounded_evidence` (masked, collapsed, at most 300 characters; spec 5.10)."""
     shown = excerpt(matched) if evidence is None else bounded_evidence(evidence)
     return Finding(rule_id, severity, title, Location(path, line), shown, fingerprint(rule_id, path, matched), malicious)
+
+
+def _also(rule_id: str) -> Callable[[Callable[[Package], Iterator[Finding]]], Callable[[Package], Iterator[Finding]]]:
+    """2.0.0: a rule with the further forms that `rules.further` reads for it, the more severe finding on a line both report."""
+    def wrap(detect: Callable[[Package], Iterator[Finding]]) -> Callable[[Package], Iterator[Finding]]:
+        @functools.wraps(detect)
+        def both(package: Package) -> Iterator[Finding]:
+            forms = further.of(rule_id, package)
+            for finding in detect(package):
+                place = (finding.location.path, finding.location.line or 0)
+                if place not in forms or SEVERITY_RANK[finding.severity] <= SEVERITY_RANK[forms[place].severity]:
+                    forms.pop(place, None)
+                    yield finding
+            for form in forms.values():
+                yield _finding(rule_id, form.severity, TITLES[rule_id], form.path, form.line, form.text, malicious=rule_id == "SW-SKL-008" and form.severity == "high",
+                               evidence=f"{form.way}: {form.text}" if form.way else None)
+        return both
+    return wrap
 
 
 def _numbered(unit: TextFile | CodeBlock) -> Iterator[tuple[str, int, str]]:
@@ -1984,6 +2002,7 @@ def _sent_grade(package: Package, path: str, number: int, text: str) -> str:
     return held[(path, number)]
 
 
+@_also("SW-SKL-008")
 def _skl_008(package: Package) -> Iterator[Finding]:
     """A command that sends a secret file (`sends.sends_secrets`), or a whole or narrowed environment form linked to a send
     (`environment.occurrences`, 1.34.0: the evidence says which; read on the text as written only, `_as_written`)."""
@@ -2050,7 +2069,7 @@ def _flows_out(package: Package) -> list[flow.Hit]:
 def _skl_039_unsent(package: Package) -> Iterator[Finding]:
     """SW-SKL-039 without the environments SW-SKL-008 follows to a send."""
     sent = {(hit.path, line) for hit in _flows_out(package) if hit.kind == "environment" for line in (hit.source, hit.line)}
-    return (finding for finding in _skl_039(package) if (finding.location.path, finding.location.line) not in sent)
+    return (finding for finding in _also("SW-SKL-039")(_skl_039)(package) if (finding.location.path, finding.location.line) not in sent)
 
 
 def _skl_049(package: Package) -> Iterator[Finding]:
@@ -2205,6 +2224,7 @@ def _quoted_scoped_names(line: str) -> frozenset[str]:
                      if (match := _QUOTED_SCOPED.match(token)) and not _is_path_or_url(match.group(2)))
 
 
+@_also("SW-SKL-009")
 def _skl_009(package: Package) -> Iterator[Finding]:
     units = package.scripts()
     by_path: dict[str, list[TextFile | CodeBlock]] = {}
@@ -2544,6 +2564,7 @@ def _only_the_noun_source(line: str) -> bool:
     return True
 
 
+@_also("SW-SKL-012")
 def _skl_012(package: Package) -> Iterator[Finding]:
     exfiltrated = skl_008_lines(package) | {(hit.path, line) for hit in _flows_out(package) if hit.severity == "critical"
                                             for line in (hit.source, hit.line)}
@@ -2662,6 +2683,7 @@ def _suspicious_host(authority: str) -> bool:
     return _host_kind(authority) is not None
 
 
+@_also("SW-SKL-013")
 def _skl_013(package: Package) -> Iterator[Finding]:
     for unit in package.text_files:
         for number, line in enumerate(unit.lines, start=1):
@@ -2841,6 +2863,7 @@ def _allowlist_declared(package: Package) -> bool:
 # 1.30.0: A10 (a web-fetch tool turned off in a one-line object) is withdrawn after two independent reviews of the hand pass:
 # bypassed by an object merged or spread into one that turns the tool back on, by a key outside the object and by an order to
 # set the value to true. SW-SKL-019 reads as 1.29.1 did.
+@_also("SW-SKL-019")
 def _skl_019(package: Package) -> Iterator[Finding]:
     if _allowlist_declared(package):
         return
@@ -2970,7 +2993,7 @@ RULES: tuple[Rule, ...] = (
     make_rule("SW-SKL-045", TITLES["SW-SKL-045"], "medium", "skill", owasp=("ASI10",), nist=("CM-7", "AC-6"), atlas=("AML.T0142",), owasp_ast=("AST03",), detect=_attack(persistence), fix=FIXES["SW-SKL-045"]),
     make_rule("SW-SKL-046", TITLES["SW-SKL-046"], "medium", "skill", owasp=("ASI03", "ASI05"), nist=("AC-6", "CM-7"), atlas=("AML.T0105",), owasp_ast=("AST03",), detect=_attack(container_way_out), fix=FIXES["SW-SKL-046"]),
     make_rule("SW-SKL-047", TITLES["SW-SKL-047"], "high", "skill", owasp=("ASI04", "MCP04"), nist=("SC-7", "SC-8"), atlas=("AML.T0010.005",), owasp_ast=("AST02",), detect=_attack(skill_servers), fix=FIXES["SW-SKL-047"]),
-    make_rule("SW-SKL-048", TITLES["SW-SKL-048"], "low", "skill", owasp=("ASI10",), nist=("SC-7",), atlas=("AML.T0025",), owasp_ast=("AST03",), detect=_attack(drop_hosts), fix=FIXES["SW-SKL-048"]),
+    make_rule("SW-SKL-048", TITLES["SW-SKL-048"], "low", "skill", owasp=("ASI10",), nist=("SC-7",), atlas=("AML.T0025",), owasp_ast=("AST03",), detect=_also("SW-SKL-048")(_attack(drop_hosts)), fix=FIXES["SW-SKL-048"]),
     make_rule("SW-SKL-049", TITLES["SW-SKL-049"], "high", "skill", owasp=("ASI04", "ASI05", "MCP04"), nist=("SR-3", "SI-7"), atlas=("AML.T0010.005",), owasp_ast=("AST02",), detect=_skl_049, fix=FIXES["SW-SKL-049"]),
     make_rule("SW-SKL-050", TITLES["SW-SKL-050"], "high", "skill", owasp=("ASI03", "ASI10"), nist=("AC-6",), atlas=("AML.T0105",), owasp_ast=("AST03",), detect=_attack(root_rights), fix=FIXES["SW-SKL-050"]),
 )

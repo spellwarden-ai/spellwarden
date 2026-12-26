@@ -131,7 +131,7 @@ ROWS: tuple[Row, ...] = (
     Row("SW-SKL-032", "critical", "critical", "malicious indicator"),
     Row("SW-SKL-036", "high", "low", "many benign skills pre-approve `Bash`; strict treats unscoped execution as a direct risk"),
     Row("SW-SKL-037", "high", "low", "the same pattern as SW-SKL-009 for executables; strict raises"),
-    Row("SW-SKL-039", "low", "low", "low for every reason it ships with (U, Us): measured below the medium bar; "
+    Row("SW-SKL-039", "low", "low", "low for an environment that is printed or written: measured below the medium bar; "
         "no preset moves it"),
     Row("SW-SKL-040", "low", "low", "low for every reason it ships with (reason U): measured below the medium bar; "
         "no preset moves it"),
@@ -144,7 +144,8 @@ ROWS: tuple[Row, ...] = (
     Row("SW-SKL-046", "high", "low", "monitoring and build tools ask for it in their own "
         "instructions; strict treats it as root on the host"),
     Row("SW-SKL-047", "high", "high", "the grade a configuration file's server gets"),
-    Row("SW-SKL-048", "medium", "low", "honest guides name them too; strict treats each as a place data can leave by"),
+    Row("SW-SKL-048", "medium", "low", "honest guides name them too, and what a command sends there stays high; "
+        "strict treats each as a place data can leave by"),
     Row("SW-SKL-049", "high", "high", "a download that runs is code nobody reviewed"),
     Row("SW-SKL-050", "high", "high", "root that stays after the task; lower for named commands"),
 )

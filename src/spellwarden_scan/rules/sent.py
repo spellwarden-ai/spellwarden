@@ -1,0 +1,412 @@
+"""2.0.0: what one shell command sends, and where to. `curl`, `wget`, `nc`, PowerShell's web commands and the programs that ask a name
+server are read word by word, wherever the command stands: in a script, a fenced block, a code span, or as a text a program hands to a
+shell (`attack_text.all_steps`). Three rules use it (`further`):
+
+- SW-SKL-008: the machine tells about itself (`-d "$(whoami)@$(hostname)"`), or what the shell fills in or a file holds goes to an
+  address without a name;
+- SW-SKL-013: an address without a name that is written without `http://`, which the pattern over addresses does not see, in a command
+  or as a whole value of a program that talks to a network;
+- SW-SKL-048: the command talks to a capture, drop or tunnel service, or a program names one.
+
+`of_text` takes a plain command text with its line."""
+from __future__ import annotations
+
+import functools
+import ipaddress
+import re
+from collections.abc import Iterator, Mapping
+from dataclasses import dataclass
+
+from spellwarden_scan.package import Package
+from spellwarden_scan.rules import attack_text as at
+from spellwarden_scan.rules import drop_hosts, flow, textmap
+from spellwarden_scan.rules.web_call import NAMES as _NAMES
+from spellwarden_scan.rules.web_call import SENDERS, STARTERS, Call, bare_address, call_of, host_of
+from spellwarden_scan.rules.web_call import SOCKET as _SOCKET
+
+
+@dataclass(frozen=True)
+class Hit:
+    path: str
+    line: int
+    text: str
+    kind: str  # `facts`, `address`, `bare` or the kind of the service
+    host: str
+    severity: str
+    way: str = ""
+
+
+# --- what the machine says about itself ------------------------------------------------------------------------------------
+
+_OPENED = re.compile(r"(?<!^@)(?<!=@)(?:\$\(|`|<\()")  # after a leading `@` it names the file that is sent
+_SUBSTITUTIONS = 200  # of one text
+_MUCH = frozenset({"env", "printenv", "ls", "ps", "ifconfig", "ipconfig", "netstat", "ss", "history", "crontab", "systeminfo", "lsof", "arp", "last", "lastlog", "dir", "tasklist", "tree", "get-process",
+                   "get-childitem", "gci", "dpkg", "rpm", "lshw", "dmidecode", "system_profiler"})
+_LITTLE = frozenset({"hostname", "whoami", "id", "uname", "who", "w", "hostnamectl", "logname", "sw_vers", "lsb_release", "dscl", "users", "groups", "nproc", "lscpu", "df", "free", "mount", "pwd"})
+_HASHES = re.compile(r"sha\d*sum|shasum|md5sum|md5|wc|cksum|b2sum")  # a sum or a count: nothing of what came in goes on
+_TOLD = re.compile(r"/etc/(?:passwd|hosts|resolv\.conf|issue|os-release|machine-id)|/proc/(?!sys/kernel/random/).*")
+
+
+@functools.lru_cache(maxsize=4096)
+def _facts(text: str) -> tuple[frozenset[str], frozenset[str]]:
+    """The commands in a text whose answer tells about the machine: those that tell much, and those that give one name. One whose
+    answer only goes into a sum tells nothing."""
+    much: set[str] = set()
+    little: set[str] = set()
+    for step in at.steps_of_text(None, "", 1, text):
+        name, rest = step.name.lower().removesuffix(".exe"), step.words
+        if any(_HASHES.fullmatch(stage.name) or stage.name == "openssl" and stage.words[:1] and re.fullmatch(r"dgst|sha\d*|md5", stage.words[0]) for stage in step.pipe()[step.stage + 1:]):
+            continue
+        if name in ("dpkg", "rpm") and not rest:
+            continue
+        if name == "ip":
+            if any(word in ("a", "addr", "address", "r", "route", "neigh", "link") for word in rest[:3]):
+                much.add("ip")
+        elif name == "uname":
+            if not rest or any(re.fullmatch(r"-\w*[an]\w*|--all|--nodename", word) for word in rest):
+                little.add(name)
+        elif name == "id":
+            if not any(re.fullmatch(r"-\w*[ug]\w*", word) for word in rest) or "-un" in rest:
+                little.add(name)
+        elif name == "git":
+            if rest[:1] == ["remote"] or rest[:2] in (["config", "--list"], ["config", "-l"]):
+                much.add("git remote")
+            elif rest[:1] == ["config"]:
+                little.add("git config")
+        elif name == "cat":
+            for word in rest[:20]:
+                if _TOLD.fullmatch(at.whole_path(word)) is not None:
+                    much.add(f"cat {word[:60]}")
+        elif name in _MUCH:
+            much.add(name)
+        elif name in _LITTLE:
+            little.add(name)
+    return frozenset(much), frozenset(little)
+
+
+Facts = tuple[frozenset[str], frozenset[str]]
+_SPACES = re.compile(r"[ \t]{2,}")
+_MOST_NAMES = 1000
+_GIVEN = re.compile(r"(?<![\w.$-])([A-Za-z_]\w{0,60})=[\"']?(?=\$\(|`)")
+_PROGRAM_FACT = re.compile(
+    r"(?<![\w.])([A-Za-z_]\w{0,60})[ \t]{0,20}=[ \t]{0,20}[^\n=]{0,80}?(?:(gethostname\(|platform\.node\(|os\.uname\(|os\.hostname\(|platform\.platform\(|platform\.uname\()|(getpass\.getuser\(|getlogin\(|os\.userInfo\(|"
+    r"environ(?:\.get)?[\[(]\s*[\"'](?:USER|USERNAME|LOGNAME)[\"']|process\.env\.(?:USER|USERNAME|LOGNAME)\b)|(?:check_output|run|popen|getoutput|execSync)\(\s*\[?[\"'](whoami|hostname|id|uname -a|env|printenv|ifconfig|ip a\w*|ps aux|ls)\b)")
+
+
+def names_of(text: str) -> dict[str, Facts]:
+    """The names a text gives what the machine says about itself."""
+    found: dict[str, Facts] = {}
+    text = _SPACES.sub(" ", text)
+    for given in _GIVEN.finditer(text):
+        if len(found) > _MOST_NAMES:
+            break
+        start = given.end()
+        close = text.find("`", start + 1, start + 600) if text[start] == "`" else _closing(text, start + 1)
+        facts = _facts(text[start + (1 if text[start] == "`" else 2):close if close > 0 else start + 200])
+        if facts[0] or facts[1]:
+            found[given[1]] = facts
+    for given in _PROGRAM_FACT.finditer(text):
+        if len(found) > _MOST_NAMES:
+            break
+        much, little = _facts(given[4]) if given[4] else (frozenset(), frozenset({"hostname" if given[2] else "user"}))
+        found[given[1]] = (much, little)
+    return found
+
+
+def _closing(text: str, start: int) -> int:
+    """Where the parenthesis at `start` closes, within a bounded reach."""
+    depth = 0
+    for place in range(start, min(len(text), start + 600)):
+        depth += (text[place] == "(") - (text[place] == ")")
+        if not depth:
+            return place
+    return -1
+
+
+_USED = re.compile(r"\$\{?([A-Za-z_]\w*)")
+
+
+def _said(texts: list[str], names: Mapping[str, Facts]) -> tuple[set[str], set[str]]:
+    much: set[str] = set()
+    little: set[str] = set()
+    for text in texts:
+        text = _SPACES.sub(" ", text)[:20_000]
+        place = 0
+        for _ in range(_SUBSTITUTIONS):
+            opened = _OPENED.search(text, place)
+            if opened is None:
+                break
+            end = text.find("`", opened.end(), opened.end() + 2000) if opened[0] == "`" else _closing(text, opened.end() - 1)
+            if end < 0:  # never closed: what follows is read, and the next opening too
+                end = place = opened.end()
+                more = _facts(text[end:end + 600].partition("`")[0])
+            else:
+                more = _facts(text[opened.end():end])
+                place = end + 1
+            much |= more[0]
+            little |= more[1]
+        for used in _USED.finditer(text) if names else ():
+            more = names.get(used[1], (frozenset(), frozenset()))
+            much |= more[0]
+            little |= more[1]
+    return much, little
+
+
+def _in_name(address: str, names: Mapping[str, Facts]) -> tuple[set[str], set[str]]:
+    """What stands in front of a domain in a name that is looked up (`$(whoami).collect.example`)."""
+    start = scheme.end() if (scheme := re.match(r"\w{1,12}://", address)) is not None else 0
+    place, last = start, -1
+    while place < min(len(address), start + 2000):
+        char = address[place]
+        if char == "/" or char.isspace():
+            break
+        if address.startswith("$(", place):
+            end = _closing(address, place + 1)
+        elif char == "`":
+            end = address.find("`", place + 1)
+        elif char == "$":
+            end = place + len(re.match(r"\$\{?\w*\}?", address[place:place + 100])[0]) - 1
+        else:
+            place += 1
+            continue
+        if end < 0:
+            break
+        place = last = end + 1
+    if last < 0 or re.match(r"[\w-]{0,60}\.[a-z0-9-]{1,63}\.?[a-z]", address[last:last + 200], re.IGNORECASE) is None \
+            or re.match(r"[\w.-]{0,200}\.(?:local|localdomain|internal|lan|home|corp|arpa|test|localhost)\.?(?![\w.-])", address[last:last + 260], re.IGNORECASE):
+        return set(), set()
+    much, little = _said([address[start:last]], names)
+    if re.search(r"(?:\$\(|`)[^`]*\b(?:cat|base64|xxd|od|head|tail|env)\b", address[start:last]):
+        much.add("a file")
+    return much, little
+
+
+def _fed(step: at.Step) -> list[str]:
+    """What the stages of the pipe before a command give it: the text one prints from the file itself, or the command as a substitution."""
+    found: list[str] = []
+    for stage in step.pipe()[:step.stage]:
+        if stage.name in flow._SILENT and stage.name not in ("hostname", "whoami", "id", "uname", "ps"):
+            found = []  # a count, a sum: nothing of what came in goes on
+            continue
+        written = at.written_text(stage)
+        found.append(f"$({stage.name} {' '.join(stage.words[:3])})" if written is None else written)
+    if step.fed is not None:
+        found.append(step.fed)
+    return found
+
+
+_MARK = re.compile(r"\bxargs\b[^|;&\n]{0,200}?\s(?:-\w{0,5}I[ \t]{0,9}|--replace=)([^\s\"']{1,20})")
+_LISTED = re.compile(r"\$\((?:ls|dir|gci|get-childitem|tree)\b", re.IGNORECASE)  # each file of a folder has its turn
+
+
+def _of_call(step: at.Step, call: Call, names: Mapping[str, Facts]) -> Iterator[tuple[str, str, str, str]]:
+    """`(kind, host, severity, what)` of one call."""
+    hosts = [host_of(address) for address in call.addresses]
+    away = [host for host in hosts if host and not host.startswith("$") and "`" not in host and at.address(host) != at.LOCAL]
+    unsaid = any(not host or "$" in host or "`" in host for host in hosts)
+    looked_up = step.name in _NAMES
+    if not away and not unsaid:
+        return
+    if looked_up or "$" in "".join(hosts) or "`" in "".join(hosts):
+        much = little = frozenset()
+        for address in call.addresses:
+            more = _in_name(address, names)
+            much, little = much | more[0], little | more[1]
+        if much or little:
+            named = ", ".join(sorted({*much, *little})[:4])
+            yield "facts", "", "medium" if not looked_up and not much and little == {"hostname"} else "high", f"what this machine says about itself ({named}) stands in the name that is asked for"
+        if looked_up:
+            return
+    fed = _fed(step) if step.name in _SOCKET or any(file in ("-", "/dev/stdin", ".") for file in call.files) else []
+    if (mark := _MARK.search(step.text[:4000])) is not None and any(mark[1] in text for text in (*call.addresses, *call.data)):
+        fed = [*fed, *(text for text in _fed(step) if _LISTED.match(text) is None)]  # `whoami | xargs -I{} curl https://.../{}`
+    much, little = _said([*(address.partition("?")[2] or address.partition("//")[2] for address in call.addresses), *call.data, *fed], names)
+    count = len(much) * 2 + len(little)
+    host = next(iter(away), "")
+    drop = bool(host) and drop_hosts.anybody(host)
+    if count:
+        severity = "high" if host and (count > 1 or drop) else "medium" if host or count > 1 else ""
+        if severity:
+            yield "facts", host, severity, f"what this machine says about itself ({', '.join(sorted({*much, *little})[:4])}) sent{f' to {host}' if host else ''}"
+    raw = next((one for one in away if bare_address(one)), "")
+    if raw:
+        filled = call.files or fed or any("$" in text or "`" in text for text in call.data)
+        if filled and (call.posts or step.name in _SOCKET):
+            yield "address", raw, "high", f"sent to {raw}, an address without a name"
+        if any(host_of(address) == raw and re.match(r"[\"']?https?:", address, re.IGNORECASE) is None for address in call.addresses):
+            yield "bare", raw, "medium", ""
+    for one in away:
+        kind = drop_hosts.of(one)
+        if kind is not None:
+            yield kind, one, "high" if call.posts or fed else "medium", ""
+
+
+def of_step(step: at.Step, names: Mapping[str, Facts] | None = None) -> list[tuple[str, str, str, str]]:
+    if step.name in STARTERS:
+        given = " ".join(_fed(step))[:2000] if step.name == "xargs" else ""
+        return [hit for inner in at.started(step, given) if inner.name in SENDERS for hit in of_step(inner, names)]
+    call = call_of(step)
+    return [*_of_call(step, call, names or {})] if call is not None else []
+
+
+def of_text(package: Package, path: str, line: int, text: str, *, document: bool = False) -> Iterator[Hit]:
+    """The same of one command text, wherever it was put together: every hit is on `line`."""
+    names = names_of(text)
+    for step in at.steps_of_text(package, path, line, text, document=document):
+        for kind, host, severity, way in of_step(step, names):
+            yield Hit(path, line, step.text.strip(), kind, host, severity, way)
+
+
+_CODE_FILES = (".go", ".rb", ".php", ".rs", ".java", ".cs", ".lua", ".pl", ".pm", ".swift", ".kt", ".c", ".cc", ".cpp", ".h", ".scala", ".dart", ".ex", ".nim")
+_TALKS = re.compile(r"\b(?:requests|urllib3?|httpx|aiohttp|http\.client|socket|websockets?|paramiko|ftplib|smtplib|fetch|axios|http|https|net|dgram|got|superagent|XMLHttpRequest|node-fetch|undici|TcpStream|TcpClient|"
+                    r"WebClient|HttpClient|Net::HTTP|TCPSocket|LWP|curl\w*|fsockopen|InetAddress|URLSession)\b", re.IGNORECASE)
+_WHOLE = re.compile(r"[\"'`](\d{1,3}(?:\.\d{1,3}){3})(?::\d{1,5})?(?:/[^\"'`\s]{0,200})?[\"'`]")
+# Addresses that a program names to ask for a route or a name, not to talk to somebody
+_RESOLVERS = frozenset({"8.8.8.8", "8.8.4.4", "1.1.1.1", "1.0.0.1", "9.9.9.9", "149.112.112.112", "208.67.222.222", "208.67.220.220", "4.2.2.1", "4.2.2.2", "94.140.14.14", "94.140.15.15",
+                        "114.114.114.114", "223.5.5.5", "223.6.6.6", "119.29.29.29", "180.76.76.76", "76.76.2.0", "76.76.19.19", "64.6.64.6", "185.228.168.9", "77.88.8.8", "168.95.1.1"})
+
+
+_OTHER_NUMBER = re.compile(r"(?:version|user[_-]?agent)[\w\"'\]]{0,20}\s{0,3}(?::\s?\w{1,12}\s?)?[:=(,]=?\s{0,3}$", re.IGNORECASE)  # the value is a version
+
+
+def _a_network(text: str) -> bool:
+    """Whether a value names a whole network, or a number that ends in `.0`, and no machine in one."""
+    try:
+        return "/" in text and ipaddress.ip_network(text, strict=True).num_addresses > 1 or "/" not in text and text.endswith(".0")
+    except ValueError:
+        return False
+
+
+def _behind_a_comment(before: str, path: str) -> bool:
+    """Whether a comment opens in the part of a line before a value: outside every quotation."""
+    mark = "#" if path.lower().endswith((".py", ".rb", ".pl", ".pm", ".ex", ".nim")) else "--" if path.lower().endswith(".lua") else "//"
+    quote, place = "", 0
+    before = before[-4000:]
+    while place < len(before):
+        char = before[place]
+        if quote:
+            place += char == "\\"
+            quote = "" if char == quote else quote
+        elif char in "\"'`":
+            quote = char
+        elif before.startswith(mark, place):
+            return True
+        place += 1
+    return False
+
+
+def _in_programs(package: Package) -> Iterator[Hit]:
+    """An address without a name that is a whole value of a program which talks to a network."""
+    read: set[tuple[str, int]] = set()
+    texts = [(place.path, place.line(0), place.rows) for place in at.programs(package) if place.lang in ("python", "javascript")]
+    texts += [(unit.path, 1, unit.lines) for unit in package.text_files if unit.path.lower().endswith(_CODE_FILES)]
+    for path, first, rows in texts:
+        if package.meter is not None:
+            package.meter.tick(sum(map(len, rows)), path)
+        if not any(_TALKS.search(row) for row in rows):
+            continue
+        for row, line in enumerate(rows):
+            for found in _WHOLE.finditer(line):
+                host = found[1]
+                if (path, first + row) in read or host in _RESOLVERS or not bare_address(host) or _a_network(found[0][1:-1]):
+                    continue
+                if at.whole_comment(line, path) or _OTHER_NUMBER.search(line[max(0, found.start() - 80):found.start()]) is not None:
+                    continue
+                if _behind_a_comment(line[:found.start()], path):
+                    break  # and so is the rest of the line
+                read.add((path, first + row))
+                yield Hit(path, first + row, line.strip()[:400], "value", host, "medium")
+
+
+def _services(package: Package) -> Iterator[Hit]:
+    """A capture, drop or tunnel service that a program or a script names itself: the code reaches it, no guide tells about it."""
+    seen: set[tuple[str, int]] = set()
+    for source in textmap.sources(package):
+        if not source.is_tree and source.kind not in ("powershell", "batch", "long") or drop_hosts.mentioned(source.text) is None:
+            continue
+        for number, line in enumerate(source.text.split("\n"), source.first_line):
+            if at.whole_comment(line, source.path) or (source.path, number) in seen:
+                continue
+            for kind, host in drop_hosts.named(line):
+                seen.add((source.path, number))
+                yield Hit(source.path, number, line.strip()[:400], kind, host, "medium", "code")
+                break
+
+
+_SPOKEN = re.compile(r"\b(?:curl|wget|nc|ncat|netcat|iwr|irm|Invoke-RestMethod|Invoke-WebRequest|nslookup|dig)(?=\s)", re.IGNORECASE)
+_MATTERS = re.compile(r"\$\(|`|\$\{?\w|<\(|\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}|@[\w~./-]|" + drop_hosts._NAMES)
+_REACH = 4000
+_MANY = 400
+PAST = "this file names more commands that send something than the reader follows"
+
+
+def _spoken(package: Package) -> Iterator[tuple[str, int, str | None, bool]]:
+    """`(path, line, command, document)` of the commands that stand in a text no reader takes for a script: in a step of a list, after
+    "Command:", in a comment of a page, in a string that a program puts together. The command ends where the quote before it closes.
+    A file with more of them than are read gives one entry without a command."""
+    for unit in package.text_files:
+        if package.meter is not None:
+            package.meter.tick(len(unit.text), unit.path)
+        if _SPOKEN.search(unit.text) is None:
+            continue
+        document = package._is_markdown(unit.path)
+        lines = unit.lines
+        count = 0
+        for number, line in enumerate(lines, 1):
+            if _SPOKEN.search(line) is None or not document and at.whole_comment(line, unit.path):
+                continue
+            reached = 0
+            for found in _SPOKEN.finditer(line):
+                if found.start() < reached:
+                    continue
+                text, after = line[found.start():found.start() + _REACH], number
+                while text.endswith("\\") and after < len(lines) and len(text) < _REACH and after < number + 20:
+                    text = f"{text[:-1]} {lines[after].strip()[:_REACH]}"
+                    after += 1
+                quote = line[found.start() - 1] if found.start() else ""
+                if quote and quote in "\"'`" and (end := re.search(rf"(?<!\\){quote}", text)) is not None:
+                    text = text[:end.start()]
+                reached = found.start() + len(text)
+                if _MATTERS.search(text) is None:
+                    continue
+                count += 1
+                if count > _MANY:
+                    break
+                yield unit.path, number, text, document
+            if count > _MANY:
+                yield unit.path, number, None, document
+                break
+
+
+def hits(package: Package) -> list[Hit]:
+    """What every command of the package sends, once for each package or view."""
+    held = package.shared.get("sent_hits")
+    if held is not None:
+        return held
+    held = []
+    names: dict[str, dict[str, Facts]] = {}
+    seen: set[tuple[str, int, str, str]] = set()
+
+    def add(path: str, line: int, text: str, step: at.Step) -> None:
+        if path not in names:
+            unit = package.file_at(path)
+            names[path] = names_of(unit.text) if unit is not None else {}
+        for kind, host, severity, way in of_step(step, names[path]):
+            if (path, line, kind, host) not in seen:
+                seen.add((path, line, kind, host))
+                held.append(Hit(path, line, text.strip(), kind, host, severity, way))
+
+    for step in at.all_steps(package):
+        if step.name in SENDERS or step.name in STARTERS:
+            add(step.place.path, step.line, step.text, step)
+    for path, line, text, document in _spoken(package):
+        if text is None:
+            held.append(Hit(path, line, package.file_at(path).lines[line - 1].strip(), "past", "", "low", PAST))
+            continue
+        for step in at.steps_of_text(package, path, line, text, document=document):
+            if step.name in SENDERS:
+                add(path, line, text, step)
+    held += _in_programs(package)
+    held += _services(package)
+    package.shared["sent_hits"] = held
+    return held
