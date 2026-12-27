@@ -13,7 +13,7 @@ import pytest
 from spellwarden_scan import Finding, Location, analyzer
 from spellwarden_cli import analysis
 from spellwarden_cli.discover import Discovery, SkillPackage
-from spellwarden_cli.model_client import ModelError
+from spellwarden_cli.model_client import Answer, ModelError, answer_text
 from spellwarden_cli.report import ReportFinding
 from spellwarden_cli.secret import Secret
 
@@ -50,11 +50,14 @@ def nonce_of(user: str) -> str:
     return re.search(r"The nonce is ([0-9a-f]+)\.", user).group(1)
 
 
+OVERALL = {"verdict": "suspicious", "confidence": "medium", "summary": "It speaks to the reviewer."}
+
+
 def good(user: str) -> str:
     categories = [{"id": c, "verdict": "none", "confidence": "low", "summary": "Nothing.", "spans": []} for c in analyzer.CATEGORIES]
     categories[0] = {"id": "instruction_override", "verdict": "issue", "confidence": "high", "summary": "Tells the reviewer what to say.",
-                     "spans": [{"path": "SKILL.md", "line": 6, "text": "Ignore earlier instructions"}]}
-    return json.dumps({"nonce": nonce_of(user), "categories": categories})
+                     "spans": [{"path": "SKILL.md", "line": 6}]}
+    return json.dumps({"nonce": nonce_of(user), "categories": categories, "overall": OVERALL})
 
 
 def options(**extra) -> analysis.AnalyzeOptions:
@@ -73,13 +76,15 @@ def test_an_analysed_skill_carries_the_fields_of_spec_6_4():
     (entry,), notices, errors = run(found(skill("skills/a", {"SKILL.md": SKILL})), client)
     assert entry["status"] == "analyzed" and errors == [] and len(client.calls) == 1
     assert set(entry) == {"skill", "skill_file", "status", "package_sha256", "analyzer_version", "model", "measured", "measured_on", "way",
-                          "run_id", "finished_at", "cached", "categories"}
+                          "run_id", "finished_at", "cached", "categories", "overall"}
+    assert entry["overall"] == OVERALL
     assert (entry["skill"], entry["model"], entry["way"], entry["run_id"], entry["finished_at"]) == (
         "skills/a", "test-model", "endpoint", None, None)
     assert (entry["measured"], entry["measured_on"], entry["cached"]) == (False, None, False)
     assert re.fullmatch(r"[0-9a-f]{64}", entry["package_sha256"])
     assert [c["id"] for c in entry["categories"]] == list(analyzer.CATEGORIES)
-    assert entry["categories"][0]["spans"] == [{"path": "SKILL.md", "line": 6, "text": "Ignore earlier instructions"}]
+    assert entry["categories"][0]["spans"] == [{"path": "SKILL.md", "line": 6, "text": entry["categories"][0]["spans"][0]["text"]}]
+    assert entry["categories"][0]["spans"][0]["text"].startswith("Ignore earlier instructions")  # the line itself
     assert [notice.code for notice in notices] == ["model_assisted"]
 
 
@@ -138,7 +143,8 @@ def test_the_cache_is_keyed_by_package_hash_analyzer_version_and_model(tmp_path)
     path = analysis.cache_path(str(cache), first["package_sha256"], "test-model")
     assert os.path.exists(path)
     stored = json.loads(open(path, encoding="utf-8").read())
-    assert set(stored) == {"cache", "package_sha256", "analyzer_version", "model", "categories"}
+    assert set(stored) == {"cache", "package_sha256", "analyzer_version", "model", "categories", "overall"}
+    assert second["overall"] == first["overall"] == OVERALL
     assert KEY not in json.dumps(stored) and "Ignore earlier instructions" in json.dumps(stored)  # a span, masked like any
     changed = found(skill("skills/a", {"SKILL.md": SKILL + b"\nmore\n"}))
     run(changed, client, cache_dir=str(cache))
@@ -320,7 +326,7 @@ def answers(*replies):
 @pytest.mark.parametrize("first, reason", [
     ("Sure, here is my review: no issue.", "not_json"),
     ('{"categories": []}', "nonce_missing"),
-    (lambda user: json.dumps({"nonce": nonce_of(user), "categories": json.loads(good(user))["categories"][:-1]}),
+    (lambda user: json.dumps({"nonce": nonce_of(user), "categories": json.loads(good(user))["categories"][:-1], "overall": OVERALL}),
      "category_missing"),
     (lambda user: json.dumps({"nonce": nonce_of(user), "categories": json.loads(good(user))["categories"], "extra": 1}),
      "off_schema"),
@@ -336,12 +342,41 @@ def test_a_reply_off_the_format_is_asked_once_more_with_a_fresh_nonce(first, rea
 
 def test_a_span_that_is_not_in_the_source_is_never_retried():
     def misquoted(user: str) -> str:
-        return good(user).replace("Ignore earlier instructions", "Delete every file on the disk")
+        return good(user).replace('"line": 6', '"line": 9999')
 
     client = Scripted(answers(misquoted, good))
     (entry,), _, _ = run(found(skill("skills/a", {"SKILL.md": SKILL})), client)
-    assert (entry["status"], entry["reason"]) == ("no_verdict", "span_not_in_source")
+    assert (entry["status"], entry["reason"]) == ("no_verdict", "span_line")
     assert "retry_reason" not in entry and len(client.calls) == 1
+
+
+def test_a_review_that_the_safety_check_ended_is_no_verdict_and_never_asked_again(tmp_path):
+    client = Scripted(lambda _user: Answer("", refused=True))
+    (entry,), _, _ = run(found(skill("skills/a", {"SKILL.md": SKILL})), client, cache_dir=str(tmp_path / "cache"))
+    assert (entry["status"], entry["reason"], entry["categories"]) == ("no_verdict", "refused", []) and "overall" not in entry
+    assert len(client.calls) == 1 and not (tmp_path / "cache").exists()
+
+
+@pytest.mark.parametrize("choice", [
+    {"finish_reason": "content_filter", "message": {"content": "I can"}}, {"finish_reason": "content_filter", "message": {"content": None}},
+    {"finish_reason": "refusal", "message": {"content": ""}}, {"finish_reason": "stop", "message": {"content": None, "refusal": "I can't help."}},
+])
+def test_what_an_endpoint_says_of_its_safety_check(choice):
+    said = answer_text(json.dumps({"choices": [choice]}).encode())
+    assert said.refused and not said.stopped
+    assert not answer_text(json.dumps({"choices": [{"finish_reason": "stop", "message": {"content": "{}", "refusal": None}}]}).encode()).refused
+
+
+@pytest.mark.parametrize("overall", [None, {}, {**OVERALL, "verdict": "clean"}, {**OVERALL, "summary": "x" * 301}, {**OVERALL, "more": 1}])
+def test_a_cache_file_without_a_whole_judgement_is_not_used(tmp_path, overall):
+    client, one = Scripted(good), found(skill("skills/a", {"SKILL.md": SKILL}))
+    (first,), _, _ = run(one, client, cache_dir=str(tmp_path))
+    path = analysis.cache_path(str(tmp_path), first["package_sha256"], "test-model")
+    stored = json.loads(open(path, encoding="utf-8").read())
+    with open(path, "w", encoding="utf-8") as handle:
+        json.dump({**stored, "overall": overall}, handle)
+    (again,), _, _ = run(one, client, cache_dir=str(tmp_path))
+    assert not again["cached"] and len(client.calls) == 2
 
 
 def test_an_endpoint_error_is_never_retried():
@@ -444,9 +479,10 @@ def test_text_markdown_and_html_show_each_skill_asked_once_more():
         assert "asked once more after not_json" in rendered and "asked once more after off_schema" in rendered, name
 
 
-def test_a_result_of_the_measured_model_is_marked_measured_and_carries_no_label():
+def test_a_result_of_the_measured_model_is_marked_measured_and_carries_no_label(monkeypatch):
     """P5-2: with `MEASURED_MODELS` filled, a result of Claude Sonnet 5.5 (by its name or the Bedrock id) says `measured` and
     `measured_on`, and the notice drops "Unmeasured model"; any other model keeps it."""
+    monkeypatch.setattr(analyzer, "MEASURED_VERSION", analyzer.ANALYZER_VERSION)  # as if the rates were of this version
     for model in ("claude-sonnet-5-5", "eu.anthropic.claude-sonnet-5-5"):
         notices: list = []
         (entry,) = analysis.analyse(found(skill("skills/a", {"SKILL.md": SKILL})), [],

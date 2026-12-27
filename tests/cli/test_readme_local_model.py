@@ -117,9 +117,10 @@ def test_a_recorded_reply_of_the_real_model_is_read_as_it_was(run_cli, make_repo
     assert {"status": entry["status"], "reason": entry.get("reason"), "issues": issues} == recorded["expected"]
 
 
-def test_the_rates_of_the_local_model_are_in_all_places_or_in_none():
+def test_the_rates_of_the_local_model_are_in_all_places_or_in_none(monkeypatch):
     """The place kept for the measurement's result: the entry of `analyzer.MEASURED_MODELS`, the README's table row and the
     recipe's bullet are filled together, and the marker then goes."""
+    monkeypatch.setattr(analyzer, "MEASURED_VERSION", analyzer.ANALYZER_VERSION)  # as if the rates were of this version
     variant = commands()[-1][-1]
     key = analyzer.is_measured(variant)
     rows = [line for line in README.splitlines() if line.startswith("| ") and "gpt-oss" in line and "%" in line]

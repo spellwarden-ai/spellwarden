@@ -33,6 +33,7 @@ from spellwarden_cli.output.text import (
     client_lines,
     in_part,
     not_done_why,
+    overall_words,
     passed,
     retried,
 )
@@ -333,6 +334,8 @@ def _analysis(report: Report) -> list[str]:
             continue
         cached = ", cached" if entry["cached"] else ""
         parts.append(f"<p>{name}: analysed by {_e(entry['model'])}{cached}{_e(retried(entry))}</p>")
+        if entry.get("overall"):
+            parts.append(f"<p>{_e(overall_words(entry))}: {_e(entry['overall']['summary'])}</p>")
         parts += unseen
         issues = [category for category in entry["categories"] if category["verdict"] == "issue"]
         if not issues:

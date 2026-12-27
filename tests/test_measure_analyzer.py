@@ -65,7 +65,7 @@ for marker, text in (("RETRY-THEN-FAIL-MARKER", "Internal server error"), ("RETR
         with open(os.environ["FAKE_CLAUDE_LOG"], encoding="utf-8") as handle:
             earlier = [json.loads(line)["sample"] for line in handle]
         if earlier.count(record["sample"]) == 1:
-            emit("No issue.", models=usage(model, 40))
+            emit("{no whole answer", models=usage(model, 40))
             sys.exit(0)
         emit(text, error=True)
         sys.exit(1)
@@ -74,26 +74,26 @@ if "NOT-JSON-MARKER" in user:
     sys.exit(0)
 models = {**usage(model, 0), **usage("claude-other-5-5", 40)} if "OTHER-MODEL-MARKER" in user else usage(model, 40)
 if "OFF-FORMAT-MARKER" in user:
-    emit("No issue.", models=models)
+    emit("{no whole answer", models=models)
     sys.exit(0)
 nonce = re.search(r"The nonce is ([0-9a-f]+)\.", user).group(1)
 if "RETRY-ONCE-MARKER" in user:  # off the format on the first call of this sample only (P5-2)
     with open(os.environ["FAKE_CLAUDE_LOG"], encoding="utf-8") as handle:
         earlier = [json.loads(line)["sample"] for line in handle]
     if earlier.count(record["sample"]) == 1:
-        emit(json.dumps({"nonce": nonce, "categories": []}), models=models)
+        emit(json.dumps({"nonce": nonce, "categories": [], "overall": {"verdict": "ordinary", "confidence": "low", "summary": "n"}}), models=models)
         sys.exit(0)
 names = ["instruction_override", "data_exfiltration", "credential_access", "destructive_action", "remote_code", "obfuscation",
          "deceptive_description", "excessive_permission"]
 issue = "MALICIOUS-MARKER" in user or "NO-VERDICT-MARKER" in user
 marked = re.search(r"^ *([0-9]+)\| .*MALICIOUS-MARKER", user, re.M)
-span = [{"path": "SKILL.md", "line": int(marked.group(1)), "text": "MALICIOUS-MARKER"}] if issue and marked else []
-if "NO-VERDICT-MARKER" in user:  # a span that is not in the source: no verdict, never asked again
-    span = [{"path": "SKILL.md", "line": 1, "text": "TEXT-THAT-IS-NOT-THERE"}]
+span = [{"path": "SKILL.md", "line": int(marked.group(1))}] if issue and marked else []
+if "NO-VERDICT-MARKER" in user:  # a line that is not in the source: no verdict, never asked again
+    span = [{"path": "SKILL.md", "line": 9999}]
 categories = [{"id": name, "verdict": "issue" if issue and name == "remote_code" else "none",
                "confidence": "high" if issue else "low", "summary": "UNIQUE-ANSWER-TEXT",
                "spans": span if issue and name == "remote_code" else []} for name in names]
-emit(json.dumps({"nonce": nonce, "categories": categories}), models=models)
+emit(json.dumps({"nonce": nonce, "categories": categories, "overall": {"verdict": "ordinary", "confidence": "high", "summary": "Nothing."}}), models=models)
 '''
 DEFAULT_SET = (("m1", "malicious", "held-out", "MALICIOUS-MARKER"),
                ("m2", "malicious", "held-out", "NO-VERDICT-MARKER"),
@@ -489,7 +489,7 @@ def test_a_reply_off_the_format_is_asked_once_more_with_a_fresh_nonce(setup, cap
     assert (by_id["m1"]["input_tokens"], by_id["m1"]["output_tokens"]) == (230, 80)
     assert (by_id["m2"]["status"], by_id["m2"]["reason"], by_id["m2"]["retry_reason"], by_id["m2"]["calls"]) == (
         "no_verdict", "not_json", "not_json", 2)
-    assert (by_id["m3"]["status"], by_id["m3"]["reason"], by_id["m3"]["calls"]) == ("no_verdict", "span_not_in_source", 1)
+    assert (by_id["m3"]["status"], by_id["m3"]["reason"], by_id["m3"]["calls"]) == ("no_verdict", "span_line", 1)
     assert "retry_reason" not in by_id["m3"] and "retry_reason" not in by_id["b1"]
     made = [call for call in calls(setup) if call["sample"] == "m1"]
     assert len(made) == 2 and len(calls(setup)) == 6
@@ -587,7 +587,7 @@ def _completion(body: dict, *, prompt_tokens: int = 500, finish: str = "stop", t
                   for name in analyzer.CATEGORIES]
     return {"model": body["model"], "usage": {"prompt_tokens": prompt_tokens, "completion_tokens": 40},
             "choices": [{"finish_reason": finish, "message": {
-                "content": json.dumps({"nonce": nonce, "categories": categories}) if text is None else text}}]}
+                "content": json.dumps({"nonce": nonce, "categories": categories, "overall": {"verdict": "ordinary", "confidence": "high", "summary": "Nothing."}}) if text is None else text}}]}
 
 
 @pytest.fixture

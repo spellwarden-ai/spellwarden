@@ -115,11 +115,12 @@ class Answer(str):
     says it read, None when it says none, no whole number above 0, or one that leaves out what came from a cache
     (`_without_cached`), which says nothing of the whole prompt."""
     stopped: bool
+    refused: bool
     prompt_tokens: int | None
 
-    def __new__(cls, text: str, *, stopped: bool = False, prompt_tokens: int | None = None) -> Answer:
+    def __new__(cls, text: str, *, stopped: bool = False, prompt_tokens: int | None = None, refused: bool = False) -> Answer:
         answer = super().__new__(cls, text)
-        answer.stopped, answer.prompt_tokens = stopped, prompt_tokens
+        answer.stopped, answer.prompt_tokens, answer.refused = stopped, prompt_tokens, refused
         return answer
 
 
@@ -140,18 +141,20 @@ def answer_text(body: bytes) -> Answer:
     """The text of an OpenAI chat completion: `choices[0].message.content`, a string or a list of `{"type": "text", "text"}`
     parts joined. Anything else is `ModelError("answer_invalid")`, a body nested deeper than the JSON reader's stack
     included: the endpoint is a remote party, and nothing it sends may end the scan. An answer that stopped at the output limit
-    before any text (`content` null: a model that spent the limit on its reasoning) is the empty text, `stopped`."""
+    before any text (`content` null: a model that spent the limit on its reasoning) is the empty text, `stopped`.
+    2.0.0: `refused` when the endpoint says that its safety check ended the answer (`content_filter`, `refusal`)."""
     try:
         document = json.loads(body.decode("utf-8"))
         choice = document["choices"][0]
         content = choice["message"]["content"]
         stopped = choice.get("finish_reason") == "length"
+        refused = choice.get("finish_reason") in ("content_filter", "refusal") or bool(choice["message"].get("refusal"))
     except (ValueError, UnicodeDecodeError, KeyError, IndexError, TypeError, AttributeError, RecursionError):
         raise ModelError("answer_invalid") from None
     usage = document.get("usage")
     tokens = usage.get("prompt_tokens") if isinstance(usage, dict) and not _without_cached(usage) else None
-    told = {"stopped": stopped, "prompt_tokens": tokens if type(tokens) is int and tokens > 0 else None}
-    if content is None and stopped:
+    told = {"stopped": stopped, "refused": refused, "prompt_tokens": tokens if type(tokens) is int and tokens > 0 else None}
+    if content is None and (stopped or refused):
         return Answer("", **told)
     if isinstance(content, str):
         return Answer(content, **told)

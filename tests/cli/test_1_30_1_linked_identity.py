@@ -149,7 +149,8 @@ def _answer(_handler, body):
     user = body["messages"][1]["content"]
     nonce = re.search(r"The nonce is ([0-9a-f]+)\.", user).group(1)
     categories = [{"id": c, "verdict": "none", "confidence": "low", "summary": "Nothing.", "spans": []} for c in analyzer.CATEGORIES]
-    return 200, {"Content-Type": "application/json"}, completion(json.dumps({"nonce": nonce, "categories": categories}))
+    return 200, {"Content-Type": "application/json"}, completion(json.dumps({"nonce": nonce, "categories": categories,
+        "overall": {"verdict": "ordinary", "confidence": "high", "summary": "Nothing."}}))
 
 
 @pytest.fixture

@@ -8,10 +8,12 @@ of their own (`analysis_items.py`), each with an entry that names its `kind`; an
 published rates are for skills only, so an entry with a `kind` is never `measured`. Imported only under `--analyze`, so a scan
 without it builds no request and imports no module of the model client.
 
-Advisory everywhere (owner decision idea:Q4): an analysis is never a finding, and its verdicts never change the exit code,
-a rule count or a `--fail-on` outcome. A skill the analyzer could not read (past `--analyze-max-bytes`, or a file that is
-not text) is `incomplete` with its limit and the notice `analysis_incomplete`; whether that also makes the scan incomplete
-is decided by `incomplete_analysis_is_scan_error` alone (spec:Q4, D23).
+Advisory everywhere (owner decision idea:Q4): an analysis is never a finding, and its verdicts never change the exit code, a
+rule count or a `--fail-on` outcome. Since 2.0.0 a skill's entry holds `overall`, the model's judgement of the whole, which
+can raise the verdict on the skill in the report (`verdict.with_the_model`), as can a review that the model's own safety
+check ended (`refused`). A skill the analyzer could not read (past `--analyze-max-bytes`, or a file that is not text) is
+`incomplete` with its limit and the notice `analysis_incomplete`; whether that also makes the scan incomplete is decided by
+`incomplete_analysis_is_scan_error` alone (spec:Q4, D23).
 
 An answer the endpoint cut (P6-7): one that stopped at the output limit and fails a check is `no_verdict` with the reason
 `answer_cut`, and one to a prompt the endpoint read in part is `no_verdict` with `prompt_cut`, whatever it says: a model that did
@@ -48,8 +50,8 @@ from spellwarden_cli.secret import Secret
 ANALYZER_GUIDE_URL = ("https://spellwarden.ai/docs/model-assisted-analyzer?utm_source=scanner&utm_medium=cli"
                       "&utm_campaign=analyzer")
 WAY = "endpoint"  # spec 6.4 `way`: the user's own endpoint (the hosted product's ways are `credits` and `gateway`)
-CACHE_VERSION = 1
-ENDPOINT_REASONS = ("endpoint_error", "answer_cut", "prompt_cut")  # the reasons beside `analyzer.REPLY_REASONS`
+CACHE_VERSION = 2  # 2.0.0: `overall` beside the categories of a skill
+ENDPOINT_REASONS = ("endpoint_error", "answer_cut", "prompt_cut", "refused")  # the reasons beside `analyzer.REPLY_REASONS`
 # and those of an item of another kind: nothing of it could be read, or its content raised an error
 ITEM_REASONS = ("not_read", "item_failed")
 LOCAL_GUIDE = "the section \"A local model without an account\" of docs/analyzer.md"
@@ -116,8 +118,10 @@ def cache_path(cache_dir: str, package_hash: str, model: str, version: str = ana
     return os.path.join(cache_dir, f"{digest}.json")
 
 
-def _read_cache(path: str, package_hash: str, model: str, version: str = analyzer.ANALYZER_VERSION) -> list[dict] | None:
-    """The cached categories, or None when there is no usable entry (absent, unreadable, or not this key's)."""
+def _read_cache(path: str, package_hash: str, model: str,
+                version: str = analyzer.ANALYZER_VERSION) -> tuple[list[dict], dict | None] | None:
+    """The cached categories and, of a skill, its `overall`; or None when there is no usable entry
+    (absent, unreadable, or not this key's)."""
     try:
         with open(path, encoding="utf-8") as handle:
             document = json.load(handle)
@@ -130,7 +134,17 @@ def _read_cache(path: str, package_hash: str, model: str, version: str = analyze
     if (not isinstance(categories, list) or not all(_cached_category(entry) for entry in categories)
             or [entry["id"] for entry in categories] != list(analyzer.CATEGORIES)):
         return None
-    return categories
+    overall = document.get("overall")
+    if not _cached_overall(overall) if version == analyzer.ANALYZER_VERSION else overall is not None:
+        return None
+    return categories, overall
+
+
+def _cached_overall(entry: object) -> bool:
+    """An `overall` as `Overall.to_dict()` wrote it, held to the same bounds as a category."""
+    return (isinstance(entry, dict) and set(entry) == {"verdict", "confidence", "summary"}
+            and entry["verdict"] in analyzer.OVERALL and entry["confidence"] in analyzer.CONFIDENCE
+            and _kept_text(entry["summary"], analyzer.SUMMARY_MAX))
 
 
 _CACHED_KEYS = frozenset({"id", "verdict", "confidence", "summary", "spans", "spans_left_out"})
@@ -155,11 +169,11 @@ def _kept_text(text: object, limit: int) -> bool:
 
 
 def _write_cache(path: str, package_hash: str, model: str, categories: list[dict],
-                 version: str = analyzer.ANALYZER_VERSION) -> bool:
+                 version: str = analyzer.ANALYZER_VERSION, overall: dict | None = None) -> bool:
     """Writes the cache file through a temporary file in its directory; False when the directory or the file cannot be
     written. A cache that cannot be kept never ends the scan (advisory, spec 11.3): the notice `model_assisted` says so."""
     document = {"cache": CACHE_VERSION, "package_sha256": package_hash, "analyzer_version": version, "model": model,
-                "categories": categories}
+                "categories": categories, "overall": overall}
     name = None
     try:
         os.makedirs(os.path.dirname(path), exist_ok=True)
@@ -322,8 +336,8 @@ def analyse(found: Discovery, findings: Sequence[ReportFinding], options: Analyz
         cached_path = cache_path(options.cache_dir, package_hash, options.model) if options.cache_dir and package_hash else None
         cached = _read_cache(cached_path, package_hash, options.model) if cached_path else None
         if cached is not None:
-            entries.append(_entry(skill, reported, options, "analyzed", cached=True,
-                                  categories=_with_rules(cached, rules, skill)))
+            entries.append(_entry(skill, reported, options, "analyzed", cached=True, overall=cached[1],
+                                  categories=_with_rules(cached[0], rules, skill)))
             continue
         request = analyzer.build_request(skill.engine_files(), root=_root(skill), max_bytes=options.max_bytes,
                                          executable_paths=skill.engine_executable())
@@ -397,7 +411,7 @@ def _item_entry(item: AnalysisItem, options: AnalyzeOptions, client, rules: dict
     cached_path = cache_path(options.cache_dir, content_hash, options.model, version) if options.cache_dir else None
     cached = _read_cache(cached_path, content_hash, options.model, version) if cached_path else None
     if cached is not None:
-        return {**entry, "status": "analyzed", "cached": True, "categories": placed(cached)}
+        return {**entry, "status": "analyzed", "cached": True, "categories": placed(cached[0])}
     status, categories, told = _ask(client, request, options)
     if status == "analyzed" and cached_path is not None and not _write_cache(cached_path, content_hash, options.model, categories,
                                                                             version):
@@ -442,7 +456,7 @@ def _call(skill: SkillPackage, package_hash: str | None, options: AnalyzeOptions
     if status != "analyzed":
         return _entry(skill, reported, options, status, **told)
     if cached_path is not None and package_hash is not None:
-        if not _write_cache(cached_path, package_hash, options.model, categories):
+        if not _write_cache(cached_path, package_hash, options.model, categories, overall=told.get("overall")):
             unwritten.append(skill.path)
     return _entry(skill, reported, options, "analyzed", categories=_with_rules(categories, rules, skill), **told)
 
@@ -460,6 +474,8 @@ def _ask(client, request: analyzer.AnalyzerRequest, options: AnalyzeOptions) -> 
         except ModelError as error:  # the endpoint's error is never retried
             endpoint = {"code": error.code, "status": error.status, "message": error.message}
             return "not_analyzed", [], {"reason": "endpoint_error", "endpoint": endpoint, **retried}
+        if getattr(reply, "refused", False):  # 2.0.0: stopped by the endpoint's own safety check. It is not asked again
+            return "no_verdict", [], {"reason": "refused", **retried}
         if prompt_was_cut(request, getattr(reply, "prompt_tokens", None)):  # asking again would cut the same prompt
             return "no_verdict", [], {"reason": "prompt_cut", **retried}
         stopped = getattr(reply, "stopped", False)
@@ -474,7 +490,8 @@ def _ask(client, request: analyzer.AnalyzerRequest, options: AnalyzeOptions) -> 
         request = analyzer.retry_request(request)
     if result.status != "analyzed":
         return "no_verdict", [], {"reason": reason, **retried}
-    return "analyzed", [category.to_dict() for category in result.categories], retried
+    whole = {"overall": result.overall.to_dict()} if result.overall is not None else {}
+    return "analyzed", [category.to_dict() for category in result.categories], {**whole, **retried}
 
 
 def _counted(entries: Sequence[dict]) -> str:

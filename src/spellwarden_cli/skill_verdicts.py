@@ -18,11 +18,12 @@ NOT_ABOUT_READING = frozenset({
     "reference_not_judged", "reference_not_locked", "reference_not_pinned", "reg_baseline_from_base", "skill_name_case",
     "text_read_with_errors", "tools_changed", "tools_not_compared", "upload_paths_scan_root",
 })
+MODEL_WORDS = {verdict.MALICIOUS: "the model calls it malicious", verdict.REFUSED: "the model's safety check ended its review"}
 NAMED = (verdict.ATTACK_SIGNS, verdict.LOOK_CLOSER, verdict.NOT_READ)  # each such skill by name, the others as a count
 
 
 def for_report(skills: Iterable[Any], findings: Sequence[Any], refused: Collection[str], notices: Iterable[Any],
-               errors: Iterable[Any]) -> tuple[dict, ...]:
+               errors: Iterable[Any], analysis: Iterable[Mapping] | None = None) -> tuple[dict, ...]:
     """One entry for each skill, in path order. An accepted finding does not count. `refused` are the skills the engine did not
     judge. A skill was not read in full when an error or a notice names something in its folder (but `NOT_ABOUT_READING`), and no
     skill was when an error, or a notice that findings were left out, names no place."""
@@ -38,8 +39,14 @@ def for_report(skills: Iterable[Any], findings: Sequence[Any], refused: Collecti
     for row in findings:
         if row.item in held and not row.suppressed:
             held[row.item].append(row.finding)
-    return tuple({"skill": path, **verdict.of_skill(rows, read_in_full=path not in not_whole).to_dict()}
-                 for path, rows in held.items())
+    reviews = {entry["skill"]: entry for entry in analysis or () if "kind" not in entry}
+
+    def of(path: str, rows: list) -> verdict.SkillVerdict:
+        said, review = verdict.of_skill(rows, read_in_full=path not in not_whole), reviews.get(path) or {}
+        overall = review.get("overall") or {}
+        return verdict.with_the_model(said, overall.get("verdict"), overall.get("confidence"), review.get("reason") == "refused")
+
+    return tuple({"skill": path, **of(path, rows).to_dict()} for path, rows in held.items())
 
 
 def _owners(path: str, skills: Iterable[str]) -> list[str]:
@@ -48,7 +55,8 @@ def _owners(path: str, skills: Iterable[str]) -> list[str]:
 
 def words(entry: Mapping) -> str:
     """The verdict of one skill with the rules it rests on."""
-    said = verdict.WORDS[entry["verdict"]] + (f" ({', '.join(entry['rules'])})" if entry["rules"] else "")
+    why = [*entry["rules"], *([MODEL_WORDS[entry["model"]]] if entry.get("model") else ())]
+    said = verdict.WORDS[entry["verdict"]] + (f" ({', '.join(why)})" if why else "")
     return said if entry["read_in_full"] or entry["verdict"] == verdict.NOT_READ else f"{said}; not read in full"
 
 

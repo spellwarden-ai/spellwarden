@@ -378,7 +378,7 @@ def scan(options: ScanOptions) -> Report:
         agents=tuple(agent_reports), root_name=os.path.basename(options.root), details=scan_details(found),
         connected=({**connected.report_block(state, context), "registry": registry}
                    if state is not None and context is not None else None), lint=skill_lints,
-        verdicts=skill_verdicts.for_report(found.skills, findings, refused, notices, errors) or None,
+        verdicts=skill_verdicts.for_report(found.skills, findings, refused, notices, errors, analysed) or None,
         capabilities=summaries, capability_changes=changes, references=referred, analysis=analysed, opinions=second,
         dependencies=dependency_phase.block, inspected_packages=inspected,
         dependency_files_checked=dependency_phase.checked_files)

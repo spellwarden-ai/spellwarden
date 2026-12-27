@@ -231,6 +231,12 @@ def not_done_why(entry: dict) -> str:
     return why
 
 
+def overall_words(entry: dict) -> str:
+    """2.0.0: the model's judgement of a skill as a whole, with its confidence, or "" where the entry holds none."""
+    said = entry.get("overall")
+    return f"as a whole {said['verdict']} ({said['confidence']} confidence)" if said else ""
+
+
 def retried(entry: dict) -> str:
     """P5-2 review B5: ", asked once more after <reason>" for an analysis whose first reply broke the format, else ""; the
     reason is one of `analyzer.RETRY_REASONS` or `answer_cut`, never text of the reply."""
@@ -291,6 +297,8 @@ def analysis_lines(report: Report) -> list[str]:
             lines += unseen
             continue
         lines.append(f"  {name}: analysed by {terminal(entry['model'])}{cached}{terminal(retried(entry))}")
+        if entry.get("overall"):
+            lines.append(f"    {terminal(overall_words(entry))}: {terminal(entry['overall']['summary'])}")
         quiet = 0
         for category in entry["categories"]:
             if category["verdict"] == "issue":
