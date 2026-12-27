@@ -659,6 +659,9 @@ class _Value:
     key: Any = None
 
 
+_READS_INTO = frozenset({"read", "mapfile", "readarray", "getopts", "printf"})  # commands that give the names among their words a value (`printf -v`)
+
+
 class _Names:
     """The values a shell text gives its names: assignments, the words of a `for` loop, and what a function of the text is called with.
     A name that is only sometimes given a new value may hold either; a rule sees each of them. Each value is worked out once, in
@@ -705,6 +708,8 @@ class _Names:
                 word = textread.text(called) if called is not None and called.end_byte - called.start_byte < 200 else ""
                 if word == "cd":
                     moves.append((node.end_byte, until, node))
+                elif word in _READS_INTO:
+                    assigned.append((node.end_byte, node, True, False))
                 elif _CALL.fullmatch(word):
                     calls.append((word, node))
             elif kind in ("subshell", "command_substitution"):
@@ -766,6 +771,12 @@ class _Names:
 
     def _assign(self, end: int, node: Any, sometimes: bool, local: bool) -> None:
         function = self.function_at(node.start_byte)
+        if node.type == "command":  # what is read is not known: each word may be one of the names, and what a name held before is kept beside it
+            names = itertools.islice((text for kid in textread.kids(node) if re.fullmatch(r"[A-Za-z_]\w{0,60}", text := textread.text(kid)[:80])), _CHOICES)
+            for name in dict.fromkeys(names) or ("REPLY",):
+                self.ends.setdefault(name, []).append(end)
+                self.given.setdefault(name, []).append((function, local, True, _Value((f"${name}",))))
+            return
         if node.type == "for_statement":
             name = textread.text(node.child_by_field_name("variable"))
             position = node.start_byte
@@ -783,6 +794,8 @@ class _Names:
             if value is not None and any(textread.text(kid) == "+=" for kid in node.children[:3]):
                 before = self.lookup(name, node.start_byte)
                 value = _Value((_joined_values(before.options[0], value.options[0]),)) if before is not None and self.spend(_size(before.options[0])) else value
+        if value is None and name and self.lookup(name, node.start_byte) is not None:  # a command gives it a new value: not known, beside the one it had
+            value, sometimes = _Value((f"${name}",)), True
         if value is not None:
             self.ends.setdefault(name, []).append(end)
             self.given.setdefault(name, []).append((function, local, sometimes, value))
