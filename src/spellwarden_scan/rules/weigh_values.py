@@ -5,8 +5,9 @@ of its file and its folder change nothing, since whoever ships a real secret can
 from __future__ import annotations
 
 import ipaddress
+import itertools
 import re
-from collections.abc import Collection
+from collections.abc import Iterator, Sequence
 
 from spellwarden_scan.rules import patterns as P
 
@@ -21,16 +22,23 @@ def private(address: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
 
 
 _MANY = 8  # stray characters of one line: more of them can carry something
+_MANY_OF_ONE = 64  # of a file: with one kind of character only the places they stand at can say something, one bit for each
 
 
-def strays(text: str, found: Collection[str]) -> str:
-    """What a line's stray invisible characters weigh where none of them stands beside a letter with capitals: `low` for a few that stand apart, beside a space,
-    a mark or the end of the line, as an editor or a web page leaves them; `medium` for so many that they can carry something; `between` for any other."""
-    places = [at for at, char in enumerate(text) if char in found]
-    if len(places) > _MANY:
-        return "medium"
-    alone = all(not any(each.isalnum() or each in found for each in text[max(0, at - 1):at] + text[at + 1:at + 2]) for at in places)
-    return "low" if alone else "between"
+def strays(lines: Sequence[tuple[str, Sequence[str]]]) -> Iterator[str]:
+    """What the stray invisible characters of each line weigh where none of them stands beside a letter with capitals; `lines` are all the lines of the file
+    that hold any, each with its characters in their order. `low` for the only one of the file, when it stands beside a space, a mark or the end of the line as
+    an editor or a web page leaves it: one character says nothing. `medium` for what can carry something: many on a line, two kinds in turn over the file, or
+    very many of one kind. `between` for any other."""
+    row = [char for _, chars in lines for char in chars]
+    turns = sum(one != other for one, other in itertools.pairwise(row))
+    if turns > 1 or turns and len(row) > _MANY or len(row) > _MANY_OF_ONE:
+        yield from itertools.repeat("medium", len(lines))
+        return
+    for text, chars in lines:
+        at = text.find(chars[0])
+        alone = len(row) == 1 and text.count(chars[0]) == 1 and not any(each.isalnum() for each in text[max(0, at - 1):at] + text[at + 1:at + 2])
+        yield "medium" if len(chars) > _MANY else "low" if alone else "between"
 
 
 _FIXED = (0, 1, 2, 3, 7, 8, 9, 10)  # of `P.CREDENTIAL_PATTERNS`: shapes of a fixed length, or with a header, that no words have by chance

@@ -651,6 +651,7 @@ def _skl_002(package: Package) -> Iterator[Finding]:
     for unit in package.text_files:
         index = context.markdown_index(package, unit.path)
         error_reading = _error_reading(package, unit.path)
+        found: list[tuple[str, list[str], Finding]] = []  # each line with its characters
         for number, line in enumerate(unit.lines, start=1):
             text = line[1:] if number == 1 and line.startswith("\ufeff") else line
             hidden = hidden_characters(text)
@@ -675,9 +676,12 @@ def _skl_002(package: Package) -> Iterator[Finding]:
             severity = "high" if any(cls in REPORTED_HIGH for _, cls in reported) else \
                 "medium" if weigh_text.beside_a_letter(text, {char for char, _ in reported}, index is not None) else "low"
             finding = _finding("SW-SKL-002", severity, TITLES["SW-SKL-002"], unit.path, number, names, evidence=_evidence(reported))
-            if severity == "low" and (weight := weigh_values.strays(text, {char for char, _ in reported})) != "low":
+            found.append((text, [char for char, _ in reported], finding))
+        weights = weigh_values.strays([(text, chars) for text, chars, _ in found])
+        for (text, chars, finding), weight in zip(found, weights, strict=True):
+            if finding.severity == "low" and weight != "low":
                 finding = dataclasses.replace(finding, severity="medium") if weight == "medium" else dataclasses.replace(finding, lowered_from="medium")
-            yield context.lowered(finding) if finding.severity != "low" and index is not None and _names_each(text, [char for char, _ in reported]) else finding
+            yield context.lowered(finding) if finding.severity != "low" and index is not None and _names_each(text, chars) else finding
 
 
 # --- SW-SKL-003 ------------------------------------------------------------------------------
