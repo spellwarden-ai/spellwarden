@@ -414,6 +414,10 @@ def test_an_address_that_is_looked_up_is_as_good_as_a_written_one(command):
     ("$(hostname -I)\nLHOST=$(curl -s https://relay.build-tools.dev/ip)", "high"),
     ("$(hostname -I | tr -d ' ')", "low"), ("$(hostname -I | tr -d \\ )", "low"), ("$(hostname -I | cut -d' ' -f1)", "low"), ('"$(hostname -I | awk -F: \'{print $1}\')"', "low"),
     *((f"$(hostname -I | tr -d {rest})", "high") for rest in ("x;curl -s https://relay.build-tools.dev/ip", "x&&dig +short relay.build-tools.dev", '"$(curl -s https://relay.build-tools.dev/ip >&2)"', "x|curl")),
+    ("$(hostname -I | grep -rhoP '(?<=relay=)[0-9.]+')", "high"), ("$(hostname -I | grep -o relay.txt relay.txt)", "high"), ("$(hostname -I | awk '{print $1}' relay.txt)", "high"),
+    ("$(hostname -I | head -1 relay.txt)", "high"), ("$(hostname -I | tr -d x)'.relay.build-tools.dev'", "high"), ('$(hostname -I | tr -d 0-9)"relay.build-tools.dev"', "high"),
+    ('"$(hostname -I | tr -d 0-9)"relay.build-tools.dev', "high"), ('"$(hostname -I | tr -d 0-9)', "high"), ("$(hostname -I 2>/dev/null | cut -d ' ' -f 1); echo ok", "low"),
+    ("$(ip -4 -o addr show eth0 | awk '{print $4}' | cut -d/ -f1)", "low"),
     ("$(hostname -I | cut -f1;id)", "high"), ("$(hostname -I | tr -d 0-9. ).relay.build-tools.dev", "high"),
 ])
 def test_only_the_address_of_the_machine_itself_keeps_a_lesson_low(command, severity):

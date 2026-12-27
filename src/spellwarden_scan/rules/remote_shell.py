@@ -1166,18 +1166,70 @@ def _in_language(place: at.Place, lang: str, text: str, meter: Any) -> Iterator[
         yield kind, host, bisect.bisect_left(ends, offset)
 
 
-_COMPUTED = re.compile(r"(?<!\w)(\w+)=[\"']?(?:\$\(|`)([^\n]{0,300})")
-# the machine's own address: a command that prints it, and filters that only pick from what they are given
-_OWN_ADDRESS = re.compile(r"\s*(?:hostname\s+-[iI]|ip\s+(?:-\w+\s+)*(?:a|addr|address)(?:\s+\w{1,15})*|ifconfig(?:\s+\w{1,15})?)\s*(?:2>\s*/dev/null\s*)?"
-                          r"(?>\|\s*(?:awk\s+(?:-F\s*(?:'[^'\n]{1,5}'|\"[^\"$`\\\n]{1,5}\"|[^\s`(){};&|<>$\\'\"]{1,5})\s+)?'\s*(?:/[\w .\\]+/\s*)?\{\s*print\s+\$(?:\d+|NF|\(NF-\d\))\s*;?\s*(?:exit\s*)?\}'|(?:head|tail)(?:\s+-(?:n\s*)?\d+)?|cut(?>\s+-[dfc]\s*(?:'[^'\n]{1,3}'|\"[^\"$`\\\n]{1,3}\"|[^\s`(){};&|<>$\\'\"]{1,5}(?![^\s`)|])))+|"
-                          r"grep(?:\s+-[a-eg-zA-Z]+)*\s+(?:'[^'\n]*'|\"[^\"$`\n]*\"|[\w.]+)|tr\s+-d\s+(?:'[^'\n]*'|\"[^\"$`\n]*\"|(?:\\[^\n]|[^\s`(){};&|<>$\\'\"])+(?![^\s`)|])))\s*)*[)`](?=[\"'\s;]|$)")
+_COMPUTED = re.compile(r"(?<!\w)(\w+)=([\"']?)(\$\(|`)([^\n]{0,300})")
+# the words of a command that prints the machine's own address: plain ones and quoted ones in which the shell works nothing out
+_PLAIN_WORD = re.compile(r"[ \t]*(?:(\|)|((?:[\w./:=,+@%^-]|\\[ .]|'[^'\n]*'|\"[^\"$`\\\n]*\")+)(?=[ \t|)`]))")
+_TO_NOWHERE = re.compile(r"[ \t]+2>[ \t]*/dev/null(?=[ \t|)`])")
+_ONE_FIELD = re.compile(r"\s*(?:/[\w .\\]+/\s*)?\{\s*print\s+\$(?:\d+|NF|\(NF-\d\))\s*;?\s*(?:exit\s*)?\}\s*")
+_ADDRESS_OPTION = re.compile(r"-(?:[46o]|br|brief|o4|4o)")
+
+
+def _only_filters(name: str, words: list[str]) -> bool:
+    """The command picks from what the pipe gives it, prints nothing else and reads no file: each word is one of these options or the one text they take."""
+    if name in ("head", "tail"):
+        return re.fullmatch(r"|-\d+|-n ?\d+", " ".join(words)) is not None
+    if name == "tr":
+        return len(words) == 2 and words[0] == "-d"
+    if name == "cut":
+        return re.fullmatch(r"(?:(?:^| )(?:-d ?(?: |[^ ])|-[fc] ?\d+(?:[-,]\d*)*))+", " ".join(words)) is not None
+    if name == "awk":
+        if len(words) > 1 and words[0] == "-F":
+            words = words[2:]
+        elif len(words) > 1 and re.fullmatch(r"-F.{1,5}", words[0]) is not None:
+            words = words[1:]
+        return len(words) == 1 and _ONE_FIELD.fullmatch(words[0]) is not None
+    if name == "grep":
+        while words and re.fullmatch(r"-[ivoEPFwx]+|-m\d+", words[0]) is not None:
+            words = words[1:]
+        return len(words) == 1 and not words[0].startswith("-")
+    return False
+
+
+def _own_address(quote: str, opened: str, rest: str) -> bool:
+    """The whole value is what one command says of the machine's own address, picked by filters. Whatever is not understood is something else."""
+    stages: list[list[str]] = [[]]
+    at_char, close = 0, ")" if opened == "$(" else "`"
+    while True:
+        nowhere = _TO_NOWHERE.match(rest, at_char)
+        if nowhere is not None and len(stages) == 1:
+            at_char = nowhere.end()
+            continue
+        word = _PLAIN_WORD.match(rest, at_char)
+        if word is None:
+            break
+        if word[1]:
+            stages.append([])
+        else:
+            stages[-1].append(re.sub(r"'([^']*)'|\"([^\"]*)\"|\\(.)", lambda part: part[1] or part[2] or part[3] or "", word[2]))
+        at_char = word.end()
+    if re.fullmatch(rf"[ \t]*{re.escape(close)}{quote}(?:[\s;].*)?", rest[at_char:], re.DOTALL) is None:
+        return False
+    first, *filters = stages
+    if first[:1] == ["hostname"]:
+        own = first[1:] in (["-i"], ["-I"])
+    elif first[:1] == ["ip"]:
+        words = [word for word in first[1:] if _ADDRESS_OPTION.fullmatch(word) is None]
+        own = words[:1] in (["a"], ["addr"], ["address"]) and all(re.fullmatch(r"\w{1,15}", word) is not None for word in words)
+    else:
+        own = first[:1] == ["ifconfig"] and len(first) < 3 and all(re.fullmatch(r"\w{1,15}", word) is not None for word in first)
+    return own and all(stage and _only_filters(stage[0], stage[1:]) for stage in filters)
 
 
 def _computed(text: str) -> dict[str, bool]:
     """The names a command gives a value, and whether each such command only asks for an address of the machine itself."""
     held: dict[str, bool] = {}
-    for name, rest in _COMPUTED.findall(text):
-        held[name] = held.get(name, True) and _OWN_ADDRESS.match(rest) is not None and all(at.address(literal) != at.REAL for literal in re.findall(r"\d+(?:\.\d+){3}", rest))
+    for name, quote, opened, rest in _COMPUTED.findall(text):
+        held[name] = held.get(name, True) and _own_address(quote, opened, rest) and all(at.address(literal) != at.REAL for literal in re.findall(r"\d+(?:\.\d+){3}", rest))
     return held
 
 
