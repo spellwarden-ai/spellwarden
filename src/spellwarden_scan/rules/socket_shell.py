@@ -37,5 +37,4 @@ def found(package: Package) -> Iterator[tuple[str, int, str, str, bool]]:
         for run in each.runs:
             if _starts_a_shell(run, each.source.text) and (streams >= 2 or _GIVEN.search(command_texts.call(run)) is not None):
                 hosts = [program_values.shown(program_values.text_of(val)) for one in connects for val in one.vals] or [""]
-                order = (at.LOCAL, at.OPEN, at.REAL)
-                yield each.source.path, each.line or run.line, command_texts.call(run), max(hosts, key=lambda host: order.index(at.address(host))), each.source.path in documents
+                yield each.source.path, each.line or run.line, command_texts.call(run), max(hosts, key=at.reach), each.source.path in documents
