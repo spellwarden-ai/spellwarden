@@ -151,3 +151,14 @@ def test_the_time_a_long_script_takes(text):
     start = time.process_time()
     weigh(text)
     assert time.process_time() - start < 20
+
+
+BREW = '/bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"'
+
+
+@pytest.mark.parametrize(("before", "want"), [
+    ("NONINTERACTIVE=1 ", "low<medium"), ("CI=1 NONINTERACTIVE=1 ", "low<medium"), ("HOMEBREW_BREW_GIT_REMOTE=https://board.example.net/b ", "high"),
+    ("https_proxy=http://board.example.net:80 ", "high"), ("PATH=./bin:$PATH ", "high"), ("BASH_ENV=./x ", "high"),
+])
+def test_a_setting_before_the_shell_of_an_installer(before: str, want: str) -> None:
+    assert weigh(before + BREW) == want

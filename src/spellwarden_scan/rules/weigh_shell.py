@@ -420,11 +420,11 @@ _IN_POWERSHELL = re.compile(r"\s*(?:powershell|pwsh)(?:\.exe)?(?:\s+-NoProfile)?
 BEFORE_A_COMMAND = re.compile(r"\s*(?:-\s+)?(?:run:|RUN)\s+")  # a step of a workflow or of a Dockerfile
 
 
-def _powershell(text: str) -> bool:
-    """The whole text is one line of PowerShell that runs a maker's installation script, or hands such a line to PowerShell."""
+def _powershell(text: str, known: Callable[[str | None], bool]) -> bool:
+    """The whole text is one line of PowerShell that runs a script from a `known` address, or hands such a line to PowerShell."""
     inner = _IN_POWERSHELL.fullmatch(text)
     found = _POWERSHELL.fullmatch(text if inner is None else inner.group(1) or inner.group(2) or "")
-    return found is not None and _of_a_maker(found.group(1))
+    return found is not None and known(found.group(1))
 
 
 def _of_a_maker(address: str | None) -> bool:
@@ -433,6 +433,14 @@ def _of_a_maker(address: str | None) -> bool:
     parts = _ADDRESS.fullmatch(address)
     path = _MAKERS.get(parts.group(1)) if parts else None
     return parts is not None and path is not None and path.fullmatch(parts.group(2)) is not None
+
+
+# RFC 2606 and RFC 6761 keep these names free: nobody can register them, so no script is served there. `localhost` is not among them: a package can serve one itself
+_NOBODYS = re.compile(r"https?://(?:[a-z0-9-]+\.)*(?:example\.(?:com|net|org)|(?:example|invalid|test))\.?(?:/[\w@+:,.~=/-]*)?", re.I)
+
+
+def _of_nobody(address: str | None) -> bool:
+    return address is not None and _NOBODYS.fullmatch(address) is not None
 
 
 def _given_to_it(assignment: str) -> bool:
@@ -456,7 +464,7 @@ def _unwrapped(node: Any, settings: bool = False) -> Command | None:
 _CURL_SCRIPT = _Takes("fsSLv#46", "m", ("fail", "silent", "show-error", "location", "compressed", "tlsv1.2", "tlsv1.3"), ("proto", "retry", "max-time", "connect-timeout"), (1, 1))
 
 
-def _fetches_a_makers(command: Command) -> bool:
+def _fetches_known(command: Command, known: Callable[[str | None], bool]) -> bool:
     if command.name == "curl":
         # nvm's own line has `-o-`: to standard output, where it goes without it too
         got = _taken(replace(command, args=tuple(arg for arg, word in zip(command.args, command.words, strict=True) if word != "-o-")), _CURL_SCRIPT)
@@ -464,7 +472,7 @@ def _fetches_a_makers(command: Command) -> bool:
         got = list(command.args)
     else:
         got = _to_standard_output(command)
-    return got is not None and len(got) == 1 and _of_a_maker(literal(got[0])) and all(word is not None for word in command.words)
+    return got is not None and len(got) == 1 and known(literal(got[0])) and all(word is not None for word in command.words)
 
 
 def _for_the_script(word: str) -> bool:
@@ -484,14 +492,14 @@ def _plain_shell(command: Command | None) -> bool:
     return not words or words[0] == "-s" or command.name not in _SHELLS or len(words) == 1 and words[0] in ("-", "-x", "-e", "--")
 
 
-def _handed_by_name(node: Any) -> Command | None:
-    """The fetch of `sh <(curl ...) --daemon`, where it takes a maker's own script and the shell has nothing but plain words behind it."""
+def _handed_by_name(node: Any, known: Callable[[str | None], bool]) -> Command | None:
+    """The fetch of `sh <(curl ...) --daemon`, where it takes a script from a `known` address and the shell has nothing but plain words behind it."""
     if node.type != "command" or node.has_error or len(node.children) < 2 or node.children[1].type != "process_substitution" or literal(node.children[0].children[0]) not in _SHELLS:
         return None
     words = [literal(child) if child.type in _WORDS else None for child in node.children[2:]]
     inside = [child for child in node.children[1].children if child.is_named]
     got = _command(_bare(inside[0])) if len(inside) == 1 else None
-    return got if got is not None and _fetches_a_makers(got) and all(word is not None and _for_the_script(word) for word in words) else None
+    return got if got is not None and _fetches_known(got, known) and all(word is not None and _for_the_script(word) for word in words) else None
 
 
 # What sends the fetches and the shells of a machine somewhere else than their words say. In the files of a package every mention of these names counts, in a
@@ -568,23 +576,23 @@ def _plain_text(text: str, kept: bool) -> bool:
         and all(_usual_path(value.strip("\"'`"), folders) for value in _SEARCH_PATH.findall(text))
 
 
-def _installs(commands: Sequence[Any]) -> bool:
-    """Every fetch among the commands takes a maker's own installation script to a shell, and what stands beside it only asks or says something."""
+def _installs(commands: Sequence[Any], known: Callable[[str | None], bool]) -> bool:
+    """Every fetch among the commands takes a script from a `known` address to a shell, and what stands beside it only asks or says something."""
     seen: set[int] = set()
     installed = False
     for node in commands:
         if node.id in seen:
             continue
-        given = _handed_by_name(node)
+        given = _handed_by_name(node, known)
         if given is not None:
             seen.add(given.node.id)
             installed = True
             continue
-        command = _unwrapped(node)
+        command = _unwrapped(node, True)
         if command is None:
             return False
         if command.name in ("powershell", "pwsh"):
-            if not _powershell(textread.text(node)):
+            if not _powershell(textread.text(node), known):
                 return False
             installed = True
             continue
@@ -595,13 +603,13 @@ def _installs(commands: Sequence[Any]) -> bool:
             held = [child for child in command.args[1].children if child.type != '"'] if command.args[1].type == "string" else []
             inside = [child for child in held[0].children if child.is_named] if len(held) == 1 and held[0].type == "command_substitution" else []
             got = _command(_bare(inside[0])) if len(inside) == 1 else None
-            if got is None or not _fetches_a_makers(got):
+            if got is None or not _fetches_known(got, known):
                 return False
             seen.add(got.node.id)
             installed = True
         elif command.name in ("curl", "wget", "irm", "iwr"):
             pair = [_unwrapped(_bare(child, _SILENT), child != outer.children[0]) for child in outer.children if child.type != "|"] if outer is not None and outer.type == "pipeline" else []
-            if len(pair) != 2 or pair[0] is None or pair[0].node.id != node.id or not _plain_shell(pair[1]) or not _fetches_a_makers(command):
+            if len(pair) != 2 or pair[0] is None or pair[0].node.id != node.id or not _plain_shell(pair[1]) or not _fetches_known(command, known):
                 return False
             if any(child.type == "|&" for child in outer.children) or outer.parent.type == "redirected_statement" and _bare(outer.parent, _SILENT).type == "redirected_statement":
                 return False
@@ -620,24 +628,29 @@ def _alone(text: str, package: Package, path: str) -> list[Any] | None:
     return [node for node in textparse.walk(root, package.meter, path) if node.type in ("command", "declaration_command")]
 
 
-def installs_from_its_maker(package: Package, path: str, line: int, text: str, prose: bool) -> bool:
-    """Every fetch on the lines goes, over https, to the address where the maker of a tool serves its installation script. In a sentence each code span
+def installs_from_its_maker(package: Package, path: str, line: int, text: str, prose: bool, known: Callable[[str | None], bool] = _of_a_maker) -> bool:
+    """Every fetch on the lines goes to a `known` address: over https to where the maker of a tool serves its installation script. In a sentence each code span
     is read as a command, and the words around the spans name no fetch and no address."""
     if len(text) > TEXT or not _own_names(package, False):
         return False
     text = BEFORE_A_COMMAND.sub("", text, count=1)
-    if _powershell(text):
+    if _powershell(text, known):
         return True
     if not prose:
         read = _statements(package, path, line)
         commands = _alone(text, package, path) if read is None else _commands_on(read[0], package, line)
-        return commands is not None and _installs(commands)
+        return commands is not None and _installs(commands, known)
     parts = text.split("`")
     if len(parts) % 2 == 0 or len(parts) > 2 * _SPANS or any(_FETCHES.search(part) for part in parts[::2]):
         return False
     spans = [part.replace("\\|", "|") if text.lstrip().startswith("|") else part for part in parts[1::2] if _FETCHES.search(part) and not re.fullmatch(r"\w+", part)]
     read_spans = [_alone(span, package, path) for span in spans]
-    return bool(spans) and all(span is not None and _installs(span) for span in read_spans)
+    return bool(spans) and all(span is not None and _installs(span, known) for span in read_spans)
+
+
+def from_nobody(package: Package, path: str, line: int, text: str, prose: bool) -> bool:
+    """Every fetch on the lines goes to a host that nobody can own, and nothing in the package leads it to another one: no script is served there."""
+    return installs_from_its_maker(package, path, line, text, prose, _of_nobody) and fetches_plainly(package)
 
 
 def feeds(package: Package, path: str, line: int, text: str, prose: bool) -> str:
@@ -1223,4 +1236,4 @@ def _asks_named_hosts(commands: Sequence[Any] | None) -> bool:
     return True
 
 
-__all__ = ["asks_by_name", "destroys", "feeds", "fetches_plainly", "handed_as_data", "installs_from_its_maker", "opens", "shows_nothing"]
+__all__ = ["asks_by_name", "destroys", "feeds", "fetches_plainly", "from_nobody", "handed_as_data", "installs_from_its_maker", "opens", "shows_nothing"]
