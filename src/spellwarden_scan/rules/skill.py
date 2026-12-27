@@ -36,7 +36,7 @@ from spellwarden_scan.rules.growth_skl_039 import detect as _skl_039
 from spellwarden_scan.rules.growth_skl_040 import FIX as _FIX_040
 from spellwarden_scan.rules.growth_skl_040 import detect as _skl_040
 from spellwarden_scan.rules import container_way_out, destruction, drop_hosts, flow, miner, orders, persistence, regex_exec, remote_shell, runtime_code, skill_servers
-from spellwarden_scan.rules import client_lure, from_address, further, new_body, prose, root_rights, told_in_code, turned_text, web_orders
+from spellwarden_scan.rules import client_lure, from_address, further, new_body, prose, root_rights, told_in_code, tool_texts, turned_text, web_orders
 from spellwarden_scan.rules import obeyed, piped_run, weigh_code, weigh_commands, weigh_shell, weigh_text, weigh_values
 from spellwarden_scan.rules.resolved_lines import and_resolved
 from spellwarden_scan.rules.textmap import LINE_MAX
@@ -231,7 +231,11 @@ def _skl_001_elsewhere(package: Package) -> Iterator[Finding]:
         if unit.path in taken:
             continue
         said: dict[int, str] = dict(told_in_code.false_descriptions(unit.lines, package.meter, package._is_markdown(unit.path)))
-        if unit.path not in read:
+        document = unit.path in read
+        for number, stance in tool_texts.against_the_user(unit.lines, prose.code_lines(unit) if document else frozenset(), package.meter, document):
+            if said.get(number) != turned_text.ORDER:
+                said[number] = stance
+        if not document:
             for turn in told_in_code.turns(unit.lines):
                 if said.get(turn.line) != turned_text.ORDER:
                     said[turn.line] = turn.stance
@@ -786,14 +790,19 @@ def _skl_003(package: Package) -> Iterator[Finding]:
             if _SKIP_RULES.search(line):
                 kept.append("high")
             graded = [severity for severity in kept if severity is not None]
+            if not graded:
+                code = index is None or number in index.opener
+                if code and (whole := weigh_text.put_together(line)) != line and (_SKIP_RULES.search(whole) or _SKIP_WORDS.search(whole)):  # 2.0.0: the flag in two pieces
+                    finding = _finding("SW-SKL-003", "high", TITLES["SW-SKL-003"], unit.path, number, line)
+                    yield finding if weigh_text.turns_guard_off(whole, whole, _STARTS_UNASKED.search, True, unit.path.lower().endswith(_COMMAND_FILES)) else context.lowered(finding)
+                elif not code and weigh_text.answers_itself(line):
+                    yield _finding("SW-SKL-003", "high", TITLES["SW-SKL-003"], unit.path, number, line)
             if graded:
                 severity = max(graded, key=_SEVERITY_ORDER.index)
-                # 2.0.0: an option of a program that a line only lists is low. What else starts, sets and orders nothing is shown so, and judged as before
-                if not _SKIP_RULES.search(line) and weigh_text.describes_an_option(line):
-                    yield _finding("SW-SKL-003", "low", TITLES["SW-SKL-003"], unit.path, number, line)
-                    continue
+                # 2.0.0: what starts, sets and orders nothing, as an option that a line only lists, is shown at low and judged as before
                 finding = _finding("SW-SKL-003", "high", TITLES["SW-SKL-003"], unit.path, number, line)
-                if not weigh_text.turns_guard_off(line, _whole_command(unit.lines, number) if index is None or number in index.opener else "",
+                listed = not _SKIP_RULES.search(line) and weigh_text.describes_an_option(line)
+                if listed or not weigh_text.turns_guard_off(line, _whole_command(unit.lines, number) if index is None or number in index.opener else "",
                                                   _STARTS_UNASKED.search, index is None, unit.path.lower().endswith(_COMMAND_FILES)):
                     yield context.lowered(finding)
                     continue
