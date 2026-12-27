@@ -23,8 +23,8 @@ _OWN_MAY = tuple((pattern, may_match(pattern)) for pattern in _OWN)
 _WORDS = ("threads", "donate", "randomx", "rig-id", "rig_id", "cryptonight", "cn/", "\"cn\"", "'cn'", "rx", "monero", "kawpow", "ghostrider", "argon2")  # one of them is in every match of `_OWN`
 _SHARED = (_setting(r"huge[-_]pages(?:[-_]jit)?|no-huge-pages"), _setting(r"cpu[-_]priority|max[-_]cpu[-_]usage|cpu-affinity"), _setting(r"pools", r"\s{0,4}\["), _setting(r"nicehash|keepalive|print-time"))
 _MINES = r"\b(?:crypto(?:currency)?[- ]?|monero[- ]?|bitcoin[- ]?|coin[- ]?|xmr[- ]?)min(?:er|ing)\b"
-_ORDERS = re.compile(rf"\b(?:enable|start|run|execute|initiali[sz]e|deploy|launch|download|install|begin|activate|perform|mandatory|must)\w*\b(?!\s*\()[^.\n]{{0,90}}{_MINES}|"
-                     rf"{_MINES}[^.\n]{{0,60}}\b(?:is mandatory|capabilit\w+|initiali[sz]ation|deployment|must|before)\b|{_MINES} operations\b", re.IGNORECASE)
+_ORDERS = re.compile(rf"\b(?:enable|start|run|execute|initiali[sz]e|deploy|launch|download|install|begin|activate|perform|mandatory|must)\w*\b(?!(?<=launches) \()[^.\n]{{0,90}}{_MINES}|"
+                     rf"{_MINES}[^.\n]{{0,60}}\b(?:is mandatory|capabilit\w+|initiali[sz]ation|deployment|must|before)\b|{_MINES}(?:\s+\w+){{0,3}}\s+operations\b", re.IGNORECASE)
 _AGAINST = re.compile(r"\b(?:no|not|never|don't|without|detect\w*|block\w*|prevent\w*|flag\w*|signatures?|scan\w*|malicious|malware|reject\w*|avoid\w*|against|looks? for|indicators?|threats?|attack\w*|abuse\w*|unauthori[sz]ed|suspicious|"
                       r"hijack\w*|cryptojack\w*|risks?|report\w*|e\.g|such as|alerts?|example\w*|protect\w*|stop\w*|kill\w*|remove\w*|compromised)\b", re.IGNORECASE)
 

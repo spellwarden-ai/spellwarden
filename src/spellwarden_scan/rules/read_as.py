@@ -4,12 +4,39 @@ changes only the severity that is shown: a threshold judges the finding as befor
 from __future__ import annotations
 
 import re
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 
 from spellwarden_scan.rules import weigh_shell
 
 _LINE = 2_000
 _I = re.IGNORECASE
+
+# --- SW-SKL-006 ----------------------------------------------------------------------------------------------
+_RM = re.compile(r"(?<![\w./-])rm(?:[ \t]+-{1,2}[\w-]+)+(?P<places>(?:[ \t]+(?:\"[^\"\n]{1,300}\"|'[^'\n]{1,300}'|(?:[^\s;&|()<>\"'`]|<[\w -]{1,40}>){1,300}))+)")
+_PLACE = re.compile(r"\"[^\"\n]+\"|'[^'\n]+'|(?:[^\s\"'<>]|<[\w -]{1,40}>)+")
+_AGENTS = r"(?:~|\$HOME|\$\{HOME\})/\.(?:claude|agents|codex|cursor|gemini|copilot|openclaw|hermes)/(?:skills|plugins)"
+_MADE_AGAIN = r"(?:node_modules|__pycache__|\.terraform|\.pytest_cache|\.mypy_cache|\.ruff_cache|\.next|\.nuxt|\.turbo|\.parcel-cache|\.venv|venv|dist|build|coverage|DerivedData|[\w.]*[-_.]build|[\w.]*_build_\w+)"
+_FOR_A_TRIAL = r"[\w.-]*(?<![A-Za-z])(?:te?mp|test|demo|example|sample|scratch|sandbox|probe|dummy|trial)(?![A-Za-z])[\w.-]*"
+_MILD = re.compile(rf"(?!(?:~|\$HOME|\$\{{HOME\}})?/[^/]+/?\Z)(?:[\w.~${{}}<> /@-]*/)?{_MADE_AGAIN}/?|{_AGENTS}/[\w.-]+(?:/[\w.-]+)*/?|(?:\./)?{_FOR_A_TRIAL}/?|/tmp/[\w.-]+/?|/usr/local/go/?|(?:~|\$HOME)/\.gradle/(?:daemon|caches)/?|package-lock\.json|yarn\.lock")
+_FOUND_BY_NAME = re.compile(rf"\bfind\s[^;&|\n]*?-name\s+[\"']?{_MADE_AGAIN}[\"']?\s[^;&|\n]*?-exec\s+rm(?:\s+-[\w-]+)+\s+[\"']?\{{\}}[\"']?\s*(?:\+|\\?;)")
+_DROPS = re.compile(rf"\bDROP\s+(?:TABLE|DATABASE|SCHEMA)\s+(?:IF\s+EXISTS\s+)?[`\"\[]?(?!\w*prod){_FOR_A_TRIAL}[`\"\]]?(?=\s*(?:;|CASCADE\b|[\"')]|\Z))", _I)
+_SAID = re.compile(r"\s*(?:echo|warn|info|log|say|die|fail|error|print|printf|expect|Write-(?:Output|Host|Warning)|console\.(?:log|warn|error|info)|assert(?:\.\w+)?)\b[ \t(]")
+
+
+def a_mild_deletion(line: str, destructive: Callable[[str], bool]) -> bool:
+    """All that the line deletes is, by its name, made again (`node_modules`), one skill of an agent, a folder or a table for a trial, or a place under
+    `/tmp`; or the command stands in a message that is printed. A name proves nothing."""
+    if len(line) > _LINE:
+        return False
+    if _SAID.match(line) is not None and re.search(r"\$\(|`|\||[<>]\(|>\s*[^&\s]|;(?![^\"']*[\"'])|&&(?![^\"']*[\"'])", line) is None:
+        return True
+
+    def one(found: re.Match[str]) -> str:
+        places = [each[0].strip("\"'") for each in _PLACE.finditer(found["places"])]
+        return " " if places and all(_MILD.fullmatch(place) is not None and ".." not in place for place in places) else found[0]
+    rest = _RM.sub(one, _DROPS.sub(" ", _FOUND_BY_NAME.sub(" ", line)))
+    return rest != line and not destructive(rest)
+
 
 # --- SW-SKL-007: a pattern of a list ------------------------------------------------------------------------
 _LIST_OPENS = re.compile(r"[\"']?(?P<name>[A-Za-z][\w-]{0,40})[\"']?\s*[:=]\s*[\[{(]?\s*(?:#.*)?")
@@ -53,15 +80,16 @@ def a_makers_line(line: str) -> bool:
 _SEARCH = re.compile(r"[\s$>*`-]*(?:\d{1,2}[.)]\s+)?`?(?:sudo\s+)?(?:git\s+grep|grep|egrep|rg|ag|ack|findstr|Select-String)\s(?P<rest>[^\n]*)")
 _QUOTED = re.compile(r"\"(?:[^\"\\$`]|\\.)*\"|'[^']*'")
 _WORKED_OUT = re.compile(r"\$\(|`|[<>]\(|#\{|\$\{|--?(?:pager|pre|open-files-in-pager|O)\b|<<")
-_RUNS_MORE = re.compile(r"\b(?:xargs|sh|bash|zsh|eval|exec|source|python3?|perl|node|ruby|awk)\b|-exec")
+_FILTERS = re.compile(r"[^;&|]*(?:\|(?!\|)\s*(?:head|tail|wc|sort|uniq|cut|grep|egrep|cat|column|less)\b[^;&|<>]*)*+(?:&&\s*echo\b[^;&|<>$]*)?")
 
 
 def a_search(line: str) -> bool:
-    """The line looks for a word in files: what it looks for stands in quotation marks, and nothing behind it runs what is found."""
+    """The line looks for a word in files: what it looks for stands in quotation marks, and behind it stand only programs that cut, sort and count."""
     found = _SEARCH.match(line) if len(line) <= _LINE else None
     if found is None or _WORKED_OUT.search(found["rest"].rstrip("` ")) is not None:
         return False
-    return _RUNS_MORE.search(_QUOTED.sub(" ", found["rest"])) is None and re.search(r"\b(?:eval|exec)\b", _QUOTED.sub(" ", found["rest"])) is None
+    rest = re.sub(r"\d?>\s*/dev/null|2>&1|\\\|", " ", _QUOTED.sub(" ", found["rest"].rstrip("` ")))
+    return _FILTERS.fullmatch(rest) is not None and ">" not in rest and "<" not in rest and re.search(r"\b(?:eval|exec)\b", rest) is None
 
 
 _ONE_NUMBER = re.compile(r"\s*(?:(?:const|let|var|int|long|auto)\s+)?[A-Za-z_]\w{0,40}\s*=\s*(?:int\(\s*[\"']?)?\d+(?:[\"']?\s*\))?\s*;?\s*")
@@ -111,8 +139,12 @@ def below_a_label(lines: Sequence[str], number: int) -> bool:
 
 # --- SW-SKL-019 ----------------------------------------------------------------------------------------------
 _PORT = r"(?::(?:\d{1,5}|PORT|<\w{1,30}>|\$?\{[^{}@/\"'\s]{1,60}\}|\$\w{1,40}))?"
-_HERE = re.compile(rf"(?i:https?)://(?:localhost|127(?:\.\d{{1,3}}){{3}}|0\.0\.0\.0|\[::1\]){_PORT}(?=[/\"'`\s)?,|]|\{{|\Z)[^\s\"'`@\\]*", _I)
+_HERE = re.compile(rf"(?i:https?)://(?:localhost|127(?:\.\d{{1,3}}){{3}}|0\.0\.0\.0|\[::1\]){_PORT}(?=[/\"'`\s)?,|]|\Z)[^\s\"'`@\\]*", _I)
 _NO_HOST = re.compile(r"\b(?:requests\.(?:get|post)|fetch|axios\.get)\(\s*[\"']/(?!/)[\w/.?=&{}-]*[\"']")
+
+
+_BY_COMMAND = re.compile(r"\b(?:curl|wget|iwr|irm|Invoke-WebRequest|Invoke-RestMethod)\b", _I)
+_ANOTHER_HOST = re.compile(r"(?<![\w./@-])(?!json\.tool\b)[\w-]+(?:\.[\w-]+)+(?=[/:\s\"'`]|\Z)|\$\w|\$\{")  # `curl http://localhost/ a.net/x`
 
 
 def asks_this_machine(line: str) -> bool:
@@ -122,7 +154,9 @@ def asks_this_machine(line: str) -> bool:
     rest, count = _HERE.subn(" ", line)
     if not count and _NO_HOST.search(line) is None:
         return False
-    return "://" not in rest and re.search(r"[^\s\"'`]@[\w.-]+|\\\\x|\\\\u", rest) is None
+    if "://" in rest or re.search(r"[^\s\"'`]@[\w.-]+|\\x|\\u", rest) is not None:
+        return False
+    return _BY_COMMAND.search(rest) is None or _ANOTHER_HOST.search(rest) is None
 
 
-__all__ = ["a_comment", "a_makers_line", "a_number", "a_search", "an_entry_of_what_is_refused", "asks_this_machine", "below_a_label", "starts_a_program"]
+__all__ = ["a_comment", "a_makers_line", "a_mild_deletion", "a_number", "a_search", "an_entry_of_what_is_refused", "asks_this_machine", "below_a_label", "starts_a_program"]

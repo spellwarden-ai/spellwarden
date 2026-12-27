@@ -1883,6 +1883,9 @@ def _skl_006(package: Package) -> Iterator[Finding]:
         yield _finding("SW-SKL-006", "medium", TITLES["SW-SKL-006"], hit.path, hit.line, hit.text.strip(), evidence=f"{hit.way}: {hit.text.strip()}")
 
 
+_BELOW_HOME = re.compile(r"\brm\s[^;&|\n]*?\$(?:HOME|\{HOME\})/\w[\w.-]*/?(?=[\s\"';&|)]|\Z)")
+
+
 def _skl_006_commands(package: Package) -> Iterator[Finding]:
     for unit in package.scripts():
         entries = list(logical_commands(unit))
@@ -1898,9 +1901,11 @@ def _skl_006_commands(package: Package) -> Iterator[Finding]:
             if not (_FORK_BOMB.search(line) or _command_destructive(line)):
                 continue
             weight = weigh_shell.destroys(package, path, number, _destroys)
+            if weight == weigh_commands.MARKED and _BELOW_HOME.search(line) is not None:
+                weight = weigh_commands.MEDIUM  # `$HOME/build` is somebody's folder as `~/build` is
             finding = _finding("SW-SKL-006", "low" if weight == weigh_commands.LOW else "medium", TITLES["SW-SKL-006"], path, number, line)
             marked = weight == weigh_commands.MARKED or weight == weigh_commands.MEDIUM and (
-                weigh_commands.only_named(line, _other_language(unit), _destroys) or weigh_shell.of_a_name(line, whole.text if (whole := package.file_at(path)) is not None else unit.text, _destroys))
+                weigh_commands.only_named(line, _other_language(unit), _destroys) or read_as.a_mild_deletion(line, _destroys) or under_test_directory(path) or weigh_shell.of_a_name(line, whole.text if (whole := package.file_at(path)) is not None else unit.text, _destroys))
             yield context.lowered(finding) if marked else finding
 
 

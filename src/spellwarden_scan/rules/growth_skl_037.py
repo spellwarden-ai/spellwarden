@@ -1046,6 +1046,16 @@ def _unit_hits(package: Package, logical_commands) -> Iterator[tuple[str, int, s
     yield from _span_hits(package, logical_commands)
 
 
+_FOR_PEOPLE = re.compile(r"(?i)(?:readme|contributing|install(?:ation)?|development|changelog)(?:[._-][\w-]{1,12})?\.(?:md|mdx|rst|txt)")
+_FROM_A_CODE_HOST = re.compile(r"\bgit\s+clone\s(?:[^\n;&|]*?\s)?[\"']?(?:https://|git@)(?:github\.com|gitlab\.com|codeberg\.org|bitbucket\.org)[/:][\w.-]+/[\w./-]+")
+
+
+def _a_persons(path: str, text: str) -> bool:
+    """2.0.0: how a person sets up the project: a clone from a code host in a README or a guide for contributors. An agent is not told to follow that
+    file, and nothing proves that it does not, so it marks."""
+    return _FOR_PEOPLE.fullmatch(path.rsplit("/", 1)[-1]) is not None and _FROM_A_CODE_HOST.search(text) is not None
+
+
 def detect(package: Package) -> Iterator[Finding]:
     # Imported here: rules/skill.py imports this module when the rule is registered, so a top-level import would cycle.
     from spellwarden_scan.rules.skill import logical_commands
@@ -1055,7 +1065,7 @@ def detect(package: Package) -> Iterator[Finding]:
         if (path, line) in reported:
             continue
         reported.add((path, line))
-        yield _finding(path, line, matched)
+        yield context.lowered(_finding(path, line, matched)) if _a_persons(path, matched) else _finding(path, line, matched)
         if len(reported) >= _PER_PACKAGE:
             return
     best: dict[tuple[str, int], Finding] = {}  # of several clones on one line, the one that weighs most
@@ -1063,7 +1073,7 @@ def detect(package: Package) -> Iterator[Finding]:
         if (hit.path, hit.line) in reported:
             continue
         found = Finding(RULE_ID, "low" if hit.kind in cloned_files.LOW else SEVERITY, TITLE, Location(hit.path, hit.line), f"{hit.way}: {excerpt(hit.text)}", fingerprint(RULE_ID, hit.path, hit.text), MALICIOUS)
-        found = context.lowered(found) if hit.kind not in cloned_files.LOW and (hit.mild or _TO_FILL_IN.search(hit.text) is not None) else found
+        found = context.lowered(found) if hit.kind not in cloned_files.LOW and (hit.mild or _TO_FILL_IN.search(hit.text) is not None or _a_persons(hit.path, hit.text)) else found
         held = best.get((hit.path, hit.line))
         if held is None or held.severity == "low" and (found.severity != "low" or held.lowered_from is None):
             best[hit.path, hit.line] = found

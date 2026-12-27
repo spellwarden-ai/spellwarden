@@ -20,7 +20,7 @@ def gives(value: object):
 @contextmanager
 def weights_of_1_49_0() -> Iterator[None]:
     from spellwarden_cli import presets
-    from spellwarden_scan.rules import read_as, skill, skl_009_plain, skl_009_quoted, weigh_code, weigh_commands, weigh_shell, weigh_text, weigh_values
+    from spellwarden_scan.rules import growth_skl_037, read_as, skill, skl_009_plain, skl_009_quoted, weigh_code, weigh_commands, weigh_shell, weigh_text, weigh_values
 
     plain = skill._finding
 
@@ -36,7 +36,8 @@ def weights_of_1_49_0() -> Iterator[None]:
         (weigh_shell, "destroys", gives("medium")), (weigh_shell, "of_a_name", gives(False)), (weigh_commands, "only_named", gives(False)),
         (weigh_shell, "feeds", gives("high")), (weigh_commands, "without_named_pipes", lambda line: line), (weigh_shell, "opens", gives("medium")),
         (weigh_code, "names_no_runner", gives(False)), (weigh_code, "only_methods", gives(False)),
-        *((read_as, name, gives(False)) for name in ("a_comment", "a_makers_line", "a_number", "a_search", "an_entry_of_what_is_refused", "asks_this_machine", "below_a_label", "starts_a_program")),
+        (growth_skl_037, "_a_persons", gives(False)),
+        *((read_as, name, gives(False)) for name in ("a_comment", "a_makers_line", "a_mild_deletion", "a_number", "a_search", "an_entry_of_what_is_refused", "asks_this_machine", "below_a_label", "starts_a_program")),
         (weigh_commands, "fetches", gives("medium")), (weigh_values, "secret", gives(("critical", False))),
         (weigh_values, "private", gives(False)))
     unpinned = next(rule for rule in skill.RULES if rule.id == "SW-SKL-009")
