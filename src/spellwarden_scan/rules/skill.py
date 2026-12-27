@@ -2272,7 +2272,7 @@ def _skl_008(package: Package) -> Iterator[Finding]:
             apart.add((path, number))
             if text not in shown:
                 shown[text] = bounded_evidence(text) if len(text) > EVIDENCE_MAX else text
-            milder = _finding("SW-SKL-008", grade, TITLES["SW-SKL-008"], path, number, text, malicious=True, evidence=f"{why}: {shown[text]}")
+            milder = _finding("SW-SKL-008", "medium" if grade == "medium" else "low", TITLES["SW-SKL-008"], path, number, text, malicious=True, evidence=f"{why}: {shown[text]}")
             yield dataclasses.replace(milder, lowered_from="critical")
             continue
         if len(text) > EVIDENCE_MAX:  # only its masked start can show: the evidence is cut after it

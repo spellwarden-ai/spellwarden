@@ -2210,9 +2210,8 @@ def _hits(package: Package) -> Iterator[Hit]:
             unit = package.file_at(path)
             shown = unit.lines[line - 1].strip() if unit is not None and 0 < line <= len(unit.lines) else ""
             yield Hit(path, line, shown, FILE, "", "low", f"{_MISSED}: another file names more than {fetched_files.MOST} of the files that are downloaded here", package._is_markdown(path), line)
-    for path in around.contents.opened:
-        line = around.contents.past[path]
-        yield Hit(path, line, "", UNREAD, "", "low", f"not read in full: a program of the package reads this file, which holds more than {handed.SETTINGS_MAX} characters, more than {handed.SECRETS} secret files, or a form the reader does not know", False, line)
+    for path, line in around.contents.not_read(source.text for texts in programs for source, _ in texts if fv.SEND_WORDS.search(source.text) is not None):
+        yield Hit(path, line, "", UNREAD, "", "low", f"not read in full: a program of the package that sends something names this file, which holds more than {handed.SETTINGS_MAX} characters, more than {handed.SECRETS} secret files, or a form the reader does not know", False, line)
 
 
 def _followed(state: State, sources: Sequence[textmap.Source], start: handed.Start | None = None) -> State:

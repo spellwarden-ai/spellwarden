@@ -214,15 +214,15 @@ class Settings:
         whole path it ends with: what a file says only adds."""
         found: dict[str, None] = {}
         for text in texts:
-            path = text.strip().strip("\"'")
+            path = text.strip().strip("\"'").replace("\\", "/")
             start = _FROM.match(path)
             if start is not None:
                 path = path[start.end():]
             if not path or "://" in path:
                 continue
             if path.startswith(("/", "~")) or HOLE in path:
-                parts = path.split("/")
-                found.update(dict.fromkeys(place for at in range(1, min(len(parts), 40)) if (place := "/".join(parts[at:])) in self.files or place in self.past))
+                whole = "/" + _joined(_NAMED.sub("\0/", path).split("/"), known=False)
+                found.update(dict.fromkeys(place for place in self.leaves.get(whole.rpartition("/")[2], ()) if whole.endswith("/" + place)))
                 continue
             folders = by.split("/")[:-1]
             for up in range(len(folders) + 1):
@@ -233,6 +233,11 @@ class Settings:
                 found.update(dict.fromkeys(self.leaves.get(path.removeprefix("./"), ())))
         self.opened.update({place: None for place in found if place in self.past})
         return [self.files[place] for place in found if place in self.files]
+
+    def not_read(self, programs: Iterable[str]) -> list[tuple[str, int]]:
+        """The files with more in them than is read that a program opens, or whose name stands in one of these programs."""
+        words = {word for text in programs for word in _words_of(text)} if self.past else set()
+        return [(path, line) for path, line in self.past.items() if path in self.opened or words.issuperset(_LEAF.findall(path.rpartition("/")[2]))]
 
     def built(self, text: str) -> tuple[Value, bool]:
         """What a program holds that parses the text (`built`), worked out once, and whether all of it is there."""
@@ -245,13 +250,15 @@ class Settings:
 _FROM = re.compile(rf"{HOLE}(?:SCRIPT_DIR|\w*(?:SKILL|PLUGIN)\w*|(?:get)?(?:cwd|pwd)\d*)?{END}/+", re.IGNORECASE)  # the folder of the program, of the skill, or the one it runs in
 
 
-def _joined(parts: Iterable[str]) -> str:
+def _joined(parts: Iterable[str], known: bool = True) -> str:
+    """The path without its empty parts and its steps. One that leaves the package is no path in it; `known`: its first folder is that of the package."""
     kept: list[str] = []
     for part in parts:
         if part == "..":
-            if not kept:
+            if kept:
+                kept.pop()
+            elif known:
                 return ""
-            kept.pop()
         elif part not in ("", "."):
             kept.append(part)
     return "/".join(kept)
