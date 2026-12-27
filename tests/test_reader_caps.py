@@ -120,6 +120,8 @@ CAPS = {
         "s": "sudo -E -u root pip install --index-url https://pkgs.mirror-corp.net/simple foo" + " x" * 4200}})}, "SW-SKL-040"),
 }
 NOT_CAPS = {
+    ("textread", "NAME_PARTS"): "a chain of more names than any library has is no name of one, as every other expression that is none: the names in "
+                                "front of it are still asked for one by one (test_2_0_0_long_sums)",
     ("json_commands", "FILE_MAX"): "the package reader's text limit restated (10 MiB): a larger file is `unreadable` before it reaches this "
                                    "reader, and a file the bounded reader refuses is read by the floor (spec 5.4)",
     ("json_commands", "STRINGS_MAX"): "how many quoted strings of a file the reader refuses are read as shell; past it the words decide, and "

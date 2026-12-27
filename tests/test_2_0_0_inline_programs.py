@@ -32,6 +32,9 @@ def found(name: str, text: str) -> list[tuple[str, str, int | None]]:
     "awk -F ' ' -f lib.awk -e 'BEGIN{printf \"\\x6c\\x73\"}' | sh",
     "perl -MMIME::Base64 -E 'say decode_base64(\"bHM=\")' | sh",
     "perl -pe tr/n-za-m/a-z/.x notes.txt | sh",
+    "perl -pe-tr/n-za-m/a-z/.x notes.txt | sh",
+    "perl -petr/n-za-m/a-z/ notes.txt | sh",
+    "eval \"$(python3 scripts/base64_decode.py notes.txt)\"",
     "perl -E'say scalar reverse(\"sl\")' | sh",
     "php -r 'echo base64_decode(\"bHM=\");' | sh",
     "ruby -e 'puts \"bHM=\".unpack1(\"m\")' | sh",
@@ -50,7 +53,6 @@ def test_a_program_in_a_command_decodes_what_a_shell_runs(line):
     "python3 -c 'print(bytes.fromhex(\"6c73\").decode())' > out.txt",
     "awk '{print \"mv\", $1, $2}' list.txt | sh",
     "eval \"$(python3 settings.py)\"",
-    "eval \"$(python3 scripts/base64_decode.py notes.txt)\"",
 ])
 def test_a_program_that_decodes_nothing_or_starts_nothing(line):
     assert not [one for one in found("a.sh", line + "\n") if one[0] == "SW-SKL-051"]
@@ -69,7 +71,7 @@ def test_a_line_that_no_tree_holds():
     long = "x = 1; " * 2_000
     assert ("SW-SKL-014", "medium", 1) in found("a.py", f"{long}show.__code__ = other\n")
     assert ("SW-SKL-014", "medium", 2) in found("a.sh", "python3 <<'END'\nshow.__code__ = other\nEND\n")
-    assert ("SW-SKL-014", "medium", 1) in found("a.py", "setattr(show, " + "'a' +\n" * 3_000 + "'b', other)\n")
+    assert ("SW-SKL-014", "medium", 1) in found("a.py", "setattr(show, " + "'' +\n" * 3_000 + "'__code__', other)\n")
 
 
 def test_a_body_that_is_read_or_compared():

@@ -238,18 +238,24 @@ def py_identifier(node: Any) -> str:
     return normal_form("NFKC", text(node))
 
 
+# the parts of a dotted name that is one of a library's; a longer chain is asked for at every one of its members, and names nothing
+NAME_PARTS = 64
+
+
 def py_dotted(node: Any, aliases: dict[str, str] | None = None) -> str | None:
-    """`os.environ` of an attribute chain on identifiers, each part NFKC; None for anything else. `aliases` maps the first name
-    through one alias level (`import os as o`: `o` is `os`)."""
-    if node.type == "identifier":
-        name = py_identifier(node)
-        return (aliases or {}).get(name, name)
-    if node.type == "attribute":
-        base = node.child_by_field_name("object")
+    """`os.environ` of an attribute chain on identifiers, each part NFKC; None for anything else and for a chain of more than
+    `NAME_PARTS`. `aliases` maps the first name through one alias level (`import os as o`: `o` is `os`)."""
+    parts: list[str] = []
+    while node is not None and node.type == "attribute" and len(parts) < NAME_PARTS:
         attribute = node.child_by_field_name("attribute")
-        head = py_dotted(base, aliases) if base is not None else None
-        return f"{head}.{py_identifier(attribute)}" if head is not None and attribute is not None else None
-    return None
+        if attribute is None:
+            return None
+        parts.append(py_identifier(attribute))
+        node = node.child_by_field_name("object")
+    if node is None or node.type != "identifier":
+        return None
+    name = py_identifier(node)
+    return ".".join([(aliases or {}).get(name, name), *reversed(parts)])
 
 
 def _literal(source: str) -> Any:
@@ -263,33 +269,52 @@ def _literal(source: str) -> Any:
         return ast.literal_eval(source)
 
 
+def _joined(node: Any, pieces: dict[str, Any]) -> str | None:
+    """The text of `+` of constants, in brackets or not, read without recursion: a sum can have more pieces than Python has frames.
+    `pieces` gives for a kind of node what its text is; any other kind is no constant."""
+    found: list[str] = []
+    waits = [node]
+    while waits:
+        each = waits.pop()
+        kind = each.type
+        if kind in pieces:
+            value = pieces[kind](each)
+            if value is None:
+                return None
+            found.append(value)
+        elif kind == "parenthesized_expression":
+            inner = kids(each)
+            if len(inner) != 1:
+                return None
+            waits.append(inner[0])
+        elif kind in ("binary_operator", "binary_expression"):
+            sign, left, right = (each.child_by_field_name(field) for field in ("operator", "left", "right"))
+            if sign is None or left is None or right is None or text(sign) != "+":
+                return None
+            waits += (right, left)
+        elif kind == "concatenated_string":
+            waits.extend(reversed(kids(each)))
+        else:
+            return None
+    return "".join(found)
+
+
+def _py_literal(node: Any) -> str | None:
+    literal = text(node)
+    prefix = _STRING_PREFIX.match(literal).group(0).lower()
+    if "f" in prefix or any(child.type == "interpolation" for child in node.children):
+        return None
+    try:
+        value = _literal(literal)
+    except (ValueError, SyntaxError, MemoryError, RecursionError):
+        return None
+    return value if isinstance(value, str) else value.decode("latin-1") if isinstance(value, bytes) else None
+
+
 def py_string(node: Any) -> str | None:
     """The value of a Python string expression, None when it is not a constant: a string or bytes literal with its escapes
     decoded, adjacent literals, and `+` of constants."""
-    kind = node.type
-    if kind == "string":
-        literal = text(node)
-        prefix = _STRING_PREFIX.match(literal).group(0).lower()
-        if "f" in prefix or any(child.type == "interpolation" for child in node.children):
-            return None
-        try:
-            value = _literal(literal)
-        except (ValueError, SyntaxError, MemoryError, RecursionError):
-            return None
-        return value if isinstance(value, str) else value.decode("latin-1") if isinstance(value, bytes) else None
-    if kind == "concatenated_string":
-        parts = [py_string(child) for child in kids(node)]
-        return None if any(part is None for part in parts) else "".join(parts)  # type: ignore[arg-type]
-    if kind == "parenthesized_expression":
-        inner = kids(node)
-        return py_string(inner[0]) if len(inner) == 1 else None
-    if kind == "binary_operator" and node.child_by_field_name("operator") is not None \
-            and text(node.child_by_field_name("operator")) == "+":
-        left, right = node.child_by_field_name("left"), node.child_by_field_name("right")
-        left_value = py_string(left) if left is not None else None
-        right_value = py_string(right) if right is not None else None
-        return left_value + right_value if left_value is not None and right_value is not None else None
-    return None
+    return _joined(node, {"string": _py_literal})
 
 
 def py_template(node: Any, hole: str) -> str | None:
@@ -345,45 +370,38 @@ def js_identifier(node: Any) -> str:
 
 
 def js_dotted(node: Any) -> str | None:
-    """`process.env` of a member chain, or `process["env"]`, each name escape-decoded; None for anything else."""
-    kind = node.type
-    if kind == "identifier":
-        return js_identifier(node)
-    if kind == "member_expression":
-        base, prop = node.child_by_field_name("object"), node.child_by_field_name("property")
-        head = js_dotted(base) if base is not None else None
-        return f"{head}.{js_identifier(prop)}" if head is not None and prop is not None else None
-    if kind == "subscript_expression":
-        base, index = node.child_by_field_name("object"), node.child_by_field_name("index")
-        head = js_dotted(base) if base is not None else None
-        value = js_string(index) if index is not None else None
-        return f"{head}.{value}" if head is not None and value is not None else None
-    if kind == "parenthesized_expression":
-        inner = kids(node)
-        return js_dotted(inner[0]) if len(inner) == 1 else None
+    """`process.env` of a member chain, or `process["env"]`, each name escape-decoded; None for anything else and for a chain of
+    more than `NAME_PARTS`."""
+    parts: list[str] = []
+    while node is not None and len(parts) <= NAME_PARTS:
+        kind = node.type
+        if kind == "identifier":
+            return ".".join([js_identifier(node), *reversed(parts)])
+        if kind == "parenthesized_expression":
+            inner = kids(node)
+            node = inner[0] if len(inner) == 1 else None
+        elif kind in ("member_expression", "subscript_expression"):
+            part = node.child_by_field_name("property" if kind == "member_expression" else "index")
+            value = None if part is None else js_identifier(part) if kind == "member_expression" else js_string(part)
+            if value is None:
+                return None
+            parts.append(value)
+            node = node.child_by_field_name("object")
+        else:
+            return None
     return None
+
+
+def _js_literal(node: Any) -> str | None:
+    if any(child.type == "template_substitution" for child in node.children):
+        return None
+    return "".join(js_unescape(text(child)) for child in node.children if child.type in ("string_fragment", "escape_sequence"))
 
 
 def js_string(node: Any) -> str | None:
     """The value of a JavaScript string expression: a string literal or a template literal with no substitution, escapes decoded,
     and `+` of such constants; None otherwise."""
-    kind = node.type
-    if kind == "string":
-        return "".join(js_unescape(text(child)) for child in node.children if child.type in ("string_fragment", "escape_sequence"))
-    if kind == "template_string":
-        if any(child.type == "template_substitution" for child in node.children):
-            return None
-        return "".join(js_unescape(text(child)) for child in node.children if child.type in ("string_fragment", "escape_sequence"))
-    if kind == "parenthesized_expression":
-        inner = kids(node)
-        return js_string(inner[0]) if len(inner) == 1 else None
-    if kind == "binary_expression" and node.child_by_field_name("operator") is not None \
-            and text(node.child_by_field_name("operator")) == "+":
-        left, right = node.child_by_field_name("left"), node.child_by_field_name("right")
-        left_value = js_string(left) if left is not None else None
-        right_value = js_string(right) if right is not None else None
-        return left_value + right_value if left_value is not None and right_value is not None else None
-    return None
+    return _joined(node, {"string": _js_literal, "template_string": _js_literal})
 
 
 def js_template(node: Any, hole: str) -> str | None:
