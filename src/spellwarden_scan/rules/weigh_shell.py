@@ -354,7 +354,12 @@ def as_it_is_called(package: Package, source: textmap.Source) -> bool:
     """Nothing in the text itself, and no file name of the package, puts something else under the name of a program or a module of Python."""
     if "weigh_shell_files" not in package.shared:
         package.shared["weigh_shell_files"] = not any(_PROGRAM_FILE.match(unit.path) or weigh_python.takes_a_parsers_place(unit.path) for unit in (*package.text_files, *package.binary_files))
-    return package.shared["weigh_shell_files"] and not _turned(package, source) and _MADE_ANEW.search(source.text) is None and _OF_PYTHON.search(source.text) is None
+    if not package.shared["weigh_shell_files"] or _turned(package, source):
+        return False
+    kept = package.shared.setdefault("weigh_shell_texts", {})  # asked for each line of the text
+    if source.text not in kept:
+        kept[source.text] = _MADE_ANEW.search(source.text) is None and _OF_PYTHON.search(source.text) is None
+    return kept[source.text]
 
 
 _USUAL_FOLDER = re.compile(r"\$\{?PATH\}?|(?:\$\{?HOME\}?|~|/usr|/opt|/bin|/sbin)(?:/(?!\.\.?(?:/|\Z))[\w.-]+)*")  # of the search path for programs

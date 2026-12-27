@@ -5,6 +5,7 @@ The milder severity rests on a list of what is known to be mild, or on an addres
 it had before 2.0.0."""
 from __future__ import annotations
 
+import functools
 import re
 from bisect import bisect_left
 from collections.abc import Callable, Sequence
@@ -231,7 +232,7 @@ def _only_named(line: str) -> bool:
 def _asks_how_it_is(line: str, near: Sequence[str]) -> bool:
     """The one address of the line is the one a server answers with how it is, no name is given the answer, nothing takes or keeps it but a program that picks from it, and nothing near it runs one."""
     if line.count("://") != 1 or _HOW_IT_IS.search(line) is None or len(_ANY.findall(line)) != 1 or re.search(r"\b(?:eval|source|\w{0,4}sh)\s|<\(|[&;]\s*\S|^\s*(?:export\s+|const\s+|let\s+|var\s+)?[\w.$]+\s*=|\s(?:-[a-zA-Z]*[oO]|--output|--remote-name|-OutFile)\b(?!\s+/dev/null)", line) is not None \
-            or any(_RUN_NEAR.search(text[:2000]) for text in near):
+            or any(_runs_near(text[:2000]) for text in near):
         return False
     return all(_only_picks(stage) and _UNPACKS.match(stage) is None for stage in _STAGE.split(line)[1:])
 
@@ -248,6 +249,16 @@ def _is_run(line: str, near: Sequence[str], said: bool) -> bool:
     return said and "://" not in line and _CALL_NAMED.search(line) is not None and _RUNS_IT.search(line) is not None
 
 
+@functools.lru_cache(maxsize=1024)  # each line stands near some twenty others
+def _runs_near(text: str) -> bool:
+    return _RUN_NEAR.search(text) is not None
+
+
+@functools.lru_cache(maxsize=1024)
+def _keeps_near(text: str) -> bool:
+    return _KEPT_NEAR.search(text) is not None
+
+
 def _brings_no_page(line: str, near: Sequence[str]) -> bool:
     """The whole line is a pattern that looks for such commands or prints one, or its only request asks for an archive or a signature, for the headers of an answer or for one field of it,
     which nothing near it runs. How it reads and no proof."""
@@ -256,7 +267,7 @@ def _brings_no_page(line: str, near: Sequence[str]) -> bool:
     left = _QUOTED.sub(lambda held: "" if _AS_A_PATTERN.search(held[0]) is not None else held[0], line)
     if left != line and _ANY.search(left) is None and "://" not in left:
         return True
-    if len(_ANY.findall(line)) != 1 or line.count("://") != 1 or re.search(r"\b(?:eval|source|\w{0,4}sh)\s|<\(", line) is not None or any(_RUN_NEAR.search(text[:2000]) for text in near):
+    if len(_ANY.findall(line)) != 1 or line.count("://") != 1 or re.search(r"\b(?:eval|source|\w{0,4}sh)\s|<\(", line) is not None or any(_runs_near(text[:2000]) for text in near):
         return False
     line = next((span for span in _SPAN.findall(line) if _ANY.search(span) is not None), line)  # in a sentence the code span is the command
     if re.search(r"[&;]\s*\S", line) is not None:
@@ -294,7 +305,7 @@ def fetches(lines: Sequence[str], number: int, curl: Callable[[], bool], said: b
         if word in ("webfetch", "web_fetch"):
             fine = _CALLED.match(line, end) is None or _ARGUMENT.match(line, line.index("(", end) + 1) is not None
         elif word.endswith("("):
-            if any(_RUN_NEAR.search(text[:2000]) for text in near):
+            if any(_runs_near(text[:2000]) for text in near):
                 return MEDIUM
             fine = _ARGUMENT.match(line, end) is not None
             if not fine and "://" in line:
@@ -306,7 +317,7 @@ def fetches(lines: Sequence[str], number: int, curl: Callable[[], bool], said: b
             fine = (_URI if word == "invoke-webrequest" else _IN_TEXT).match(line, end) is not None
         shown = shown and fine
     if not shown or asked and not curl():
-        return MEDIUM if any(_RUN_NEAR.search(text[:2000]) or _KEPT_NEAR.search(text[:2000]) for text in near) else OWN_API_CALLS
+        return MEDIUM if any(_runs_near(text[:2000]) or _keeps_near(text[:2000]) for text in near) else OWN_API_CALLS
     hosts = _HOST.findall(line)
     return LOW if hosts and all(_LOOPBACK.fullmatch(host) for host in hosts) else MARKED
 
