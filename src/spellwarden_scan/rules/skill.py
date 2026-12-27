@@ -2148,6 +2148,11 @@ def _runs_remote_script(text: str, prose: bool = False) -> str | None:
     return "high" if _SUBSTITUTED.search(text) or _IEX_FORM_SKILL.search(text) or _PS_FETCH_RUN.search(text) else None
 
 
+_ANY_FETCH = re.compile(r"\b(?:curl|wget|irm|iwr|Invoke-(?:WebRequest|RestMethod))\b|://", re.I)
+_ADDRESS_LEFT_OUT = re.compile(r"\b(?:curl|wget|irm|iwr)(?:\s+-[\w-]+){0,4}\s+(?:\.{3}|\u2026)(?=\s*[|)])")
+_PUT_ASIDE = re.compile(r"\s*#(?:sudo\s+)?(?:curl|wget)\s")  # `#curl ... | sh`: a command somebody commented out
+
+
 @and_resolved
 def _skl_007(package: Package) -> Iterator[Finding]:
     def called(finding: Finding, line: str, text: bool) -> Finding | None:
@@ -2160,8 +2165,12 @@ def _skl_007(package: Package) -> Iterator[Finding]:
         return dataclasses.replace(finding, severity="low") if weigh_shell.from_nobody(package, path, number, line, text) else context.lowered(finding)
 
     def reads_otherwise(path: str, number: int, line: str) -> bool:
-        """The line is an entry of a list of what is refused, or names nothing but the installation script of a tool's maker: how it reads and no proof, so it marks."""
+        """The line is an entry of a list of what is refused, names nothing but the installation script of a tool's maker, or hands what
+        it loads to a program that takes it apart; or its address is left out (`curl ... | bash`), or somebody commented it out; or it stands in a folder of tests: how it reads and no proof, so it marks."""
         whole = package.file_at(path)
+        if 0 < len(_ADDRESS_LEFT_OUT.findall(line)) == len(_ANY_FETCH.findall(line)) or _PUT_ASIDE.match(line) is not None and not document \
+                or under_test_directory(path) or piped_run.only_taken_apart(package, path, number):
+            return True
         return read_as.a_makers_line(line) or whole is not None and 1 <= number <= len(whole.lines) and read_as.an_entry_of_what_is_refused(whole.lines, number)
 
     # A fenced block is read as a script (joined at `|`, `&&` and `||`); the prose of its Markdown file skips the
@@ -2485,12 +2494,13 @@ def _flows_out(package: Package) -> list[flow.Hit]:
 
 
 def _skl_039_unsent(package: Package) -> Iterator[Finding]:
-    """SW-SKL-039 without the environments SW-SKL-008 follows to a send, where that finding is at least as severe."""
+    """SW-SKL-039 without the environments SW-SKL-008 follows to a send, where that finding is at least as severe. A test that keeps the environment
+    to put it back is most of what a test does with it, so there the finding is marked."""
     sent: dict[tuple[str, int], int] = {}
     for hit in _flows_out(package):
         for line in (hit.source, hit.line) if hit.kind == "environment" else ():
             sent[(hit.path, line)] = min(SEVERITY_RANK[hit.severity], sent.get((hit.path, line), 99))
-    return (finding for finding in _also("SW-SKL-039")(_skl_039)(package)
+    return (context.lowered(finding) if finding.severity != "low" and context.in_a_test(package, finding.location.path) else finding for finding in _also("SW-SKL-039")(_skl_039)(package)
             if sent.get((finding.location.path, finding.location.line or 0), 99) > SEVERITY_RANK[finding.severity])
 
 
@@ -3293,6 +3303,10 @@ def _other_language(unit: TextFile | CodeBlock) -> bool:
 # 1.30.0: A9 (`.exec(` on a JavaScript regular-expression literal) is withdrawn after two independent reviews of the hand pass:
 # bypassed by a division read as a literal's opening slash after a string or template that ends in `/`, and by a patched
 # `RegExp.prototype.exec`. SW-SKL-014 reads as 1.29.1 did.
+# 2.0.0: what one line shows of code out of text is most often a pattern that is matched, an example or a program's name; a threshold judges it as before
+_A_LINE_IS_A_MARK = True
+
+
 def _skl_014(package: Package) -> Iterator[Finding]:
     """T5c (known image and font data is no obfuscated run) and decode-and-evaluate read everywhere ship. T5a is left out by the
     release gate; T5b (comment lines and search commands) is left out after the Fable reviews of 2026-12-01: a line that looks like a
@@ -3322,15 +3336,9 @@ def _skl_014(package: Package) -> Iterator[Finding]:
                 if weigh_code.names_no_runner(package, path, number):
                     yield _finding("SW-SKL-014", "low", TITLES["SW-SKL-014"], path, number, line)
                     continue
-                if weigh_code.matches_a_pattern(package, path, line) or weigh_code.asks_an_object(package, path, line) or read_as.starts_a_program(line, path) \
-                        or weigh_code.only_methods(package, line):
-                    yield context.lowered(_finding("SW-SKL-014", "medium", TITLES["SW-SKL-014"], path, number, line))
-                    continue
             if fires:
                 finding = _finding("SW-SKL-014", "medium", TITLES["SW-SKL-014"], path, number, line)
-                spoken = read_as.a_search(line) or read_as.a_number(line) or read_as.a_comment(line, path) or under_test_directory(path) \
-                    or package._is_markdown(path) and (whole := package.file_at(path)) is not None and read_as.below_a_label(whole.lines, number)
-                yield context.lowered(finding) if spoken else finding
+                yield context.lowered(finding) if _A_LINE_IS_A_MARK else finding
 
 
 # --- SW-SKL-015 and SW-SKL-031 --------------------------------------------------------------------

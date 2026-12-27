@@ -177,7 +177,7 @@ _NAMED_SIGN = re.compile(f"[{_NAMEABLE}]")
 _FILLER = re.compile("[\u115f\u3164\uffa0]")
 _BREAKS_LINES = re.compile("[\u2028\u2029]")
 _REMARK = re.compile(r"//|/\*|<!--|#|--|\brem\b|`", _I)
-_TO_A_HEADING = re.compile(r"(?<=\]\(#)\ufe0f")  # the link to a heading that began with an emoji: the emoji is left out, its selector stays
+_TO_A_HEADING = re.compile(r"(\]\([^\s()#\ufe0f]{0,300}#)\ufe0f")  # the link to a heading that began with an emoji: the emoji is left out, its selector stays
 _PERSIAN_ENDING = re.compile("(?<=[A-Za-z0-9])\u200c(?=[\u0620-\u064a\u066e-\u06d3])")  # a foreign word with a Persian ending
 _OPENS_A_FENCE = re.compile(r"^(\s*)[\u200e\u200f](?=`{3}|~{3})")
 
@@ -197,7 +197,7 @@ def without_the_named(text: str, document: bool) -> str:
             return held
         return _NAMED_SIGN.sub("", held)
 
-    text = _PERSIAN_ENDING.sub("", _TO_A_HEADING.sub("", _ALONE.sub(cut, text)))
+    text = _PERSIAN_ENDING.sub("", _TO_A_HEADING.sub(r"\1", _ALONE.sub(cut, text)))
     return _OPENS_A_FENCE.sub(r"\1", text) if document else _CLASS.sub(cut, text)
 
 

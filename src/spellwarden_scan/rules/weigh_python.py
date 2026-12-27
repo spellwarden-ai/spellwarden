@@ -99,4 +99,37 @@ def only_reads(program: str) -> bool:
     return True
 
 
-__all__ = ["names_such_a_file", "only_reads", "takes_a_modules_place"]
+# For a mark, which a threshold judges as before: what a program that takes data apart loads and names. No module here starts a program or opens a connection
+_PARSERS = frozenset((*_MODULES, "unicodedata", "html", "urllib.parse", "collections", "math", "base64", "itertools", "time", "statistics", "string", "xml.etree.ElementTree"))
+_NAMES = frozenset((*_CALLS, *_TYPES, "bool", "abs", "any", "all", "zip", "map", "filter", "reversed", "round", "repr", "ord", "chr", "hex", "tuple", "next", "iter", "type", "format", "bytes", "exit", "quit",
+                    "Exception", "KeyError", "ValueError", "TypeError", "IndexError", "AttributeError", "StopIteration", "SystemExit", "BaseException"))
+
+
+_TAKE_APART = frozenset(("json", "re", "csv", "html", "xml"))
+
+
+@functools.lru_cache(maxsize=256)
+def only_parses(program: str) -> bool:
+    """The program is a constant that names nothing but modules and functions which take data apart: how it reads, and no proof."""
+    tree = _parsed(program)
+    if tree is None:
+        return False
+    nodes = list(ast.walk(tree))
+    bound = {node.id for node in nodes if isinstance(node, ast.Name) and not isinstance(node.ctx, ast.Load)} | {node.arg for node in nodes if isinstance(node, ast.arg)}
+    bound |= {node.name for node in nodes if isinstance(node, (ast.FunctionDef, ast.ExceptHandler)) and node.name}
+    for node in nodes:
+        if isinstance(node, ast.Import):
+            if any(alias.name not in _PARSERS for alias in node.names):
+                return False
+            bound |= {alias.asname or alias.name.partition(".")[0] for alias in node.names}
+        elif isinstance(node, ast.ImportFrom):
+            if node.level or node.module not in _PARSERS:
+                return False
+            bound |= {alias.asname or alias.name for alias in node.names}
+    if not bound & _TAKE_APART:
+        return False  # what it prints is what it was handed
+    return not any(isinstance(node, ast.Attribute) and (node.attr.startswith("_") or node.attr == "modules")
+                   or isinstance(node, ast.Name) and (node.id.startswith("__") or isinstance(node.ctx, ast.Load) and node.id not in bound | _NAMES) for node in nodes)
+
+
+__all__ = ["names_such_a_file", "only_parses", "only_reads", "takes_a_modules_place"]

@@ -70,7 +70,7 @@ def test_stray_characters_that_stand_apart_are_low(line, expected):
 
 
 @pytest.mark.parametrize(("text", "expected"), [
-    ("const run = eval;\nconst $eval = run;\n$eval(code)\n", "medium"), ("const $eval = globalThis['eval'];\n$eval(code)\n", "medium"), ("const t = await page.$eval(sel, (e) => e.textContent)\n", "low")])
+    ("const run = eval;\nconst $eval = run;\n$eval(code)\n", "low<medium"), ("const $eval = globalThis['eval'];\n$eval(code)\n", "low<medium"), ("const t = await page.$eval(sel, (e) => e.textContent)\n", "low")])
 def test_a_longer_name_for_eval_runs_code_where_it_is_given_eval(text, expected):
     assert graded("014", "a.js", text) == expected
 

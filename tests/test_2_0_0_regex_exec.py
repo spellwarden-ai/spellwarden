@@ -136,4 +136,4 @@ def test_the_exec_of_a_regular_expression_stays_in_the_report_at_low():
     assert [(f.severity, f.location.line) for f in found] == [("low", 1)]
     assert found[0].evidence == "read as the `exec` of a regular expression, which looks for a pattern and runs nothing: const m = /a/.exec(text);"
     both = make_package({"SKILL.md": clean_md(), "scripts/a.js": "const m = /a/.exec(text); eval(text);\n"})
-    assert [f.severity for f in scan_skill_package(both, RULES).findings if f.rule_id == "SW-SKL-014"] == ["medium"]
+    assert [(f.severity, f.lowered_from) for f in scan_skill_package(both, RULES).findings if f.rule_id == "SW-SKL-014"] == [("low", "medium")]

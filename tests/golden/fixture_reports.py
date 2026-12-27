@@ -68,6 +68,7 @@ FIXTURES_CHANGED_IN_2_0_0 = ("fixtures/skills/SW-SKL-032/negative", "fixtures/sk
 # a comparison with an older release holds it as that release had it: the severity it had, for the one line that changed.
 EXPECTED_BEFORE_2_0_0 = {"fixtures/skills/SW-SKL-005/positive": ("SW-SKL-005", "high"),
                          "fixtures/skills/SW-SKL-009/positive": ("SW-SKL-009", "medium"),
+                         "fixtures/skills/SW-SKL-014/positive": ("SW-SKL-014", "medium"), "fixtures/skills/SW-SKL-043/positive": ("SW-SKL-014", "medium"),
                          "fixtures/skills/SW-SKL-019/positive": ("SW-SKL-019", "medium"), "fixtures/skills/SW-SKL-044/positive": ("SW-SKL-019", "medium")}
 
 

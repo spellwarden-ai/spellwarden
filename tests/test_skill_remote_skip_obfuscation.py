@@ -22,6 +22,7 @@ def md(*lines: str) -> str:
     return clean_md() + "\n".join(lines) + "\n"
 
 
+@pytest.mark.usefixtures("weighed_as_1_49_0")
 def test_c12_a_comment_and_a_known_asset_are_no_obfuscation():
     svg = base64.b64encode(b'<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24">' + b'<path d="M0 0h24v24H0z"/>' * 10)
     assert found({"scripts/a.js": "icon = '" + svg.decode() + "'\n"}, "SW-SKL-014") == []
@@ -29,6 +30,7 @@ def test_c12_a_comment_and_a_known_asset_are_no_obfuscation():
     assert found({"scripts/a.py": "# eval(x)\n"}, "SW-SKL-014") == [("medium", 1)]
 
 
+@pytest.mark.usefixtures("weighed_as_1_49_0")
 def test_c12_decode_and_evaluate_and_dynamic_code_stay_found():
     for files in ({"scripts/a.js": "eval(payload)\n"}, {"scripts/a.py": "exec(code)\n"}, {"scripts/a.js": 'eval(atob("aGk="))\n'},
                   {"scripts/a.py": 'exec(__import__("base64").b64decode("aGk="))\n'},
@@ -113,6 +115,7 @@ def test_a_reserved_example_host_is_an_address_like_any_other():
         assert found({"scripts/a.sh": line + "\n"}, "SW-SKL-007") == [("high", 1)], line
 
 
+@pytest.mark.usefixtures("weighed_as_1_49_0")
 def test_f2_a_search_prefix_hides_no_decode_and_evaluate_that_comes_after_it():
     """Review round 1, F2: only a segment whose command word is a search command is skipped, not the rest of the line."""
     for line in ("grep -q ok /tmp/f && python3 -c \"import base64;exec(base64.b64decode(open('p').read()))\"",
@@ -152,6 +155,7 @@ def test_r1_f2_an_unbalanced_quote_keeps_the_1_28_0_finding_and_a_real_substitut
     assert found({"scripts/i.sh": '#!/bin/sh\ncurl -s https://a.io/api -H "X-Sig: $(printf x | sh ./sign.sh)"\n'}, "SW-SKL-007") == []
 
 
+@pytest.mark.usefixtures("weighed_as_1_49_0")
 def test_r1_f4_a_search_word_exempts_nothing_that_holds_a_substitution_and_nothing_in_a_script_that_is_no_shell():
     """Review round 1, F4: a search segment is dropped only in a shell unit, only when its first word is a search command followed
     by whitespace, and never when it holds `$(`, a backtick or `<(`; 1.28.0 reported each of these."""

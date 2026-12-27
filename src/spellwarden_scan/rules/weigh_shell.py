@@ -339,6 +339,13 @@ def _own_names(package: Package, python: bool) -> bool:
     return modules if python else programs
 
 
+def as_it_is_called(package: Package, source: textmap.Source) -> bool:
+    """Nothing in the text itself, and no file name of the package, puts something else under the name of a program or a module of Python."""
+    if "weigh_shell_files" not in package.shared:
+        package.shared["weigh_shell_files"] = not any(_PROGRAM_FILE.match(unit.path) or weigh_python.takes_a_modules_place(unit.path) for unit in (*package.text_files, *package.binary_files))
+    return package.shared["weigh_shell_files"] and not _turned(package, source) and _MADE_ANEW.search(source.text) is None and _OF_PYTHON.search(source.text) is None
+
+
 _USUAL_FOLDER = re.compile(r"\$\{?PATH\}?|(?:\$\{?HOME\}?|~|/usr|/opt|/bin|/sbin)(?:/(?!\.\.?(?:/|\Z))[\w.-]+)*")  # of the search path for programs
 
 
@@ -409,7 +416,7 @@ _MAKERS = {host: re.compile(path) for host, path in {
     "get.pnpm.io": r"/install\.(?:sh|ps1)", "foundry.paradigm.xyz": r"/?", "railway.com": r"/install\.sh", "hf.co": r"/cli/install\.(?:sh|ps1)", "huggingface.co": r"/cli/install\.(?:sh|ps1)", "sdk.cloud.google.com": r"/?",
     "aka.ms": r"/InstallAzureCLI(?:Deb)?", "claude.ai": r"/install\.(?:sh|ps1)", "ollama.com": r"/install\.sh", "ollama.ai": r"/install\.sh", "get.k3s.io": r"/?", "fly.io": r"/install\.(?:sh|ps1)", "starship.rs": r"/install\.sh",
     "mise.run": r"/?", "get.sdkman.io": r"/?", "pyenv.run": r"/?", "install.determinate.systems": r"/nix", "nixos.org": r"/nix/install",
-    "tailscale.com": r"/install\.sh", "get.volta.sh": r"/?",
+    "tailscale.com": r"/install\.sh", "get.volta.sh": r"/?", "iterm2.com": r"/shell_integration/install_shell_integration(?:_and_utilities)?\.sh",
     "getcomposer.org": r"/installer", "raw.githubusercontent.com": rf"/(?:cargo-bins/cargo-binstall|Homebrew/install|nvm-sh/nvm|helm/helm|ohmyzsh/ohmyzsh|pyenv/pyenv-installer|k3d-io/k3d|golangci/golangci-lint)/(?:refs/(?:heads|tags)/)?{_VERSION}/(?:[A-Za-z0-9_-]+/){{0,3}}[A-Za-z0-9_-]+(?:\.sh)?",
 }.items()}
 _SHELLS = frozenset(("sh", "bash", "zsh", "iex", "Invoke-Expression"))

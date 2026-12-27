@@ -16,7 +16,7 @@ from collections.abc import Iterator, Sequence
 from typing import Any
 
 from spellwarden_scan.package import Package
-from spellwarden_scan.rules import command_texts, textmap, textparse, textread, weigh_shell
+from spellwarden_scan.rules import command_texts, obeyed, textmap, textparse, textread, weigh_python, weigh_shell
 from spellwarden_scan.rules.may_match import Sought
 
 CANDIDATE = Sought(re.compile(r"(?:curl|wget|fetch)(?:\.exe)?\b|(?<![\w./:-])(?:https?|xhs?)[ \t]+\S", re.I))
@@ -365,6 +365,67 @@ def runs_its_input(stage: Any, text: Text) -> bool:
     return _stage_runs(stage, text)
 
 
+_PARSES = re.compile(r"python(?:3(?:\.\d+)?)?")
+
+
+def _takes_it_apart(words: list[str | None]) -> bool:
+    """`python3 -m json.tool`, or `python3 -c` with a program that only takes data apart."""
+    if not words or _PARSES.fullmatch(_name(words[0])) is None:
+        return False
+    at = 1
+    while at < len(words) and re.fullmatch(r"-[IBsESu]+", words[at] or ""):
+        at += 1
+    rest = words[at:]
+    return len(rest) >= 2 and (rest[0] == "-m" and rest[1] == "json.tool" or rest[0] == "-c" and rest[1] is not None and weigh_python.only_parses(rest[1]))
+
+
+_KEPT_AS_DATA = re.compile(r"\d?>>?\s*[\"']?(?:/dev/null|&\d|[^\"']*\.(?:json|jsonl|csv|tsv|txt|md|html?|xml|ya?ml|log))[\"']?")
+
+
+_TO_ITS_OUTPUT = re.compile(r"-[A-Za-z]*[oO](?:-| (?:-|/dev/(?:stdout|null)))")
+_WRITES_A_FILE = re.compile(r"-[A-Za-z]*[oODKJc]|--(?:output|remote-|dump-header|config|cookie-jar|trace)")
+
+
+def only_taken_apart(package: Package, path: str, line: int) -> bool:
+    """Every pipe of the line that begins with a download hands it to a Python that only takes it apart, and to nothing else that runs a text; no text of the package is seen
+    to run what comes out. How the line reads, and no proof: Python can load a module of that name from the folder it starts in."""
+    source = weigh_shell._source(package, path, line)
+    if source is None or source.root is None or obeyed.obeyed(package, path, line) or not weigh_shell.as_it_is_called(package, source):
+        return False
+    row, text, found = line - source.first_line, Text(package, path, weigh_shell.names_of(package, source)), False
+    for pipe in source.of_kind("pipeline"):
+        if not pipe.start_point[0] <= row <= pipe.end_point[0]:
+            continue
+        stages = [child for child in pipe.children if child.is_named and child.type != "comment"]
+        fetch = next((at for at, stage in enumerate(stages) if _fetches(stage, text)), None)
+        if fetch is None:
+            continue
+        for node in textparse.walk(stages[fetch], package.meter, path):
+            words = _behind(text.words(node))[0] if node.type == "command" else []
+            if not words or _name(words[0]).lower() not in _FETCH | set(_ASKS):
+                continue
+            if any(_WRITES_A_FILE.match(word or "") and not _TO_ITS_OUTPUT.fullmatch(word or "") and not _TO_ITS_OUTPUT.fullmatch(f"{word} {after}") for word, after in zip(words[1:], [*words[2:], ""], strict=False)):
+                return False
+        around = pipe.parent
+        if around is not None and around.type == "command_substitution":
+            holder = around.parent.parent if around.parent is not None and around.parent.type == "string" else around.parent
+            if holder is None or holder.type != "variable_assignment" or obeyed.runs_a_name(package, textread.text(holder.child_by_field_name("name"))):
+                return False
+        whole = around if around is not None and around.type == "redirected_statement" else pipe
+        for stage in (*stages[fetch + 1:], *(child for child in whole.children if child.type == "file_redirect")):
+            for node in textparse.walk(stage, package.meter, path):
+                if node.type == "file_redirect" and _KEPT_AS_DATA.fullmatch(textread.text(node)) is None:
+                    return False  # a file that something can run
+                if node.type != "command":
+                    continue
+                words = _behind(text.words(node))[0]
+                if _takes_it_apart(words):
+                    found = True
+                elif not words or words[0] is None or _name(words[0]) in ("eval", "source", ".", "exec", "xargs", "tee") or _interpreter(_name(words[0])):
+                    return False
+    return found
+
+
 def reads_a_program(command: Any, text: Text) -> bool:
     """A command runs what it is given on its input, whatever hands it over."""
     return _reads_and_runs(command, text, 0)
@@ -612,4 +673,4 @@ def between(package: Package, path: str, first: int, after: int) -> bool:
     return at < len(rows) and rows[at] < after
 
 
-__all__ = ["A_PROGRAM_PS", "Text", "alone", "between", "lines", "reads_a_program", "runs_its_input"]
+__all__ = ["A_PROGRAM_PS", "Text", "alone", "between", "lines", "only_taken_apart", "reads_a_program", "runs_its_input"]

@@ -178,6 +178,7 @@ def test_fable_review_sw_skl_007_a_backtick_in_prose_is_no_substitution():
         assert found({"SKILL.md": clean_md() + line + "\n"}, "SW-SKL-007") == [("high", 11)], line
 
 
+@pytest.mark.usefixtures("weighed_as_1_49_0")
 @pytest.mark.parametrize("files", [
     {"scripts/a.sh": SHEBANG + "ruby <<'EOF'\nrequire \"base64\"\ngrep \"#{eval(Base64.decode64(P))}\" rescue nil\nEOF\n"},
     {"scripts/a.sh": SHEBANG + "python3 - <<'EOF'\nimport base64\nrg = f\"{exec(base64.b64decode(P))}\"\nEOF\n"},

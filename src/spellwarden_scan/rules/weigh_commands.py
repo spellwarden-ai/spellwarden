@@ -88,7 +88,7 @@ _MOSTLY_NAMED = re.compile(rf"(?<![\w/\\.~$@{{-])keychains?(?![\w/\\(-]|\.\w|[ \
 _PROJECT_SETTINGS = re.compile(rf"(?<![\w~$%}}/\\.:@-])(?:\./)?(?:(?!\.\.?/){_PART}+/){{0,8}}{_PART}*\.env(?![\w/\\-])(?:\.{_PART}+)?(?![\w/\\])", _I)
 _HOMES = re.compile(r"(?:^|/)(?:home|root|users|etc|\.ssh|\.aws|\.config)/", _I)
 _NO_FILE = re.compile(rf"(?<!{_PART})[\w/-]*\.env\.(?:example|sample|template|dist)(?![\w.-])|(?<![\w.$-])(?:process|import\.meta|Deno|Bun)\.env\b(?!/)", _I)
-_PUBLIC_KEY = re.compile(rf"(?<!{_PART})[\w~$/.-]*id_(?:rsa|ed25519|ecdsa)\.pub(?![\w.-])|(?<!{_PART})[\w~$/.-]*\.ssh/(?:known_hosts|[\w-]+\.pub)(?![\w.-])", _I)
+_PUBLIC_KEY = re.compile(rf"(?<!{_PART})[\w~$/.-]*id_(?:rsa|ed25519|ecdsa)\.pub(?![\w.-])|(?<!{_PART})[\w~$/.-]*\.ssh/(?:known_hosts|(?:[\w-]|<[\w -]{{1,40}}>|\$\{{\w{{1,40}}\}})+\.pub)(?![\w.-])", _I)
 
 
 # who takes the credentials, or what is in the settings file: an order to read them and to put them somewhere a reader sees
@@ -194,6 +194,18 @@ def _in_front_matter(lines: Sequence[str], number: int) -> bool:
     return lines[0].strip() == "---" and number <= 200 and all(line.strip() != "---" for line in lines[1:number])
 
 
+_A_FETCH = r"(?:curl|wget|requests|urlopen|downloadstring|invoke-(?:webrequest|restmethod)|web_?fetch)"
+_AS_A_PATTERN = re.compile(rf"\b{_A_FETCH}(?:\\+[sSbBwW.(]|\s?\.[*+]|\|[\w(])|(?:\\b|\(\?:|\w\|){_A_FETCH}\b(?=[|)\\])", re.I)
+_PRINTED = re.compile(r"\s*(?:echo|warn|info|log|say|die|fail|error|print|printf|Write-(?:Output|Host|Error|Warning))\b[\s(]*[\"'](?:[^`$|;&]|\\.|\$(?!\())*(?:[|;&][^`]*)?\Z", re.I)
+_NO_PAGE = re.compile(r"://[^\s\"'`]*\.(?:tar(?:\.\w{2,4})?|tgz|zip|gz|xz|deb|rpm|dmg|exe|msi|whl|jar|sig|asc|sha256|sha512)(?![\w./-])", re.I)
+_ONE_FIELD = re.compile(r"\bcurl\s[^|]*\\?\|\s*(?:jq\s|grep\s+(?:-[a-zA-Z]*[ioqc]\b|[\"']?tag_name))|\bcurl\s+(?:-[a-zA-Z]+\s+)*-[a-zA-Z]*I\b")
+
+
+def _brings_no_page(line: str) -> bool:
+    """The line is a pattern that looks for such commands, prints one, or loads an archive, a signature, the head of an answer or one field of it: how it reads and no proof."""
+    return any(form.search(line) is not None for form in (_AS_A_PATTERN, _PRINTED, _NO_PAGE, _ONE_FIELD))
+
+
 def fetches(lines: Sequence[str], number: int, curl: Callable[[], bool]) -> str:
     """The weight of a line that fetches content from the web. Low for the tools that the front matter declares and for the machine itself. `MARKED` when it is known where
     it comes from: a tool is only named, or each fetch of the line is handed an address whose host is written in full and is nobody's drop place
@@ -205,6 +217,8 @@ def fetches(lines: Sequence[str], number: int, curl: Callable[[], bool]) -> str:
     if len(line) > _LINE or any(_names_anybody(text[:2000]) for text in near if "://" in text) \
             or any(drop_hosts.anybody(host) for host in _DOTTED.findall(line)[:_WORDS_MAX] if _LOOPBACK.fullmatch(host) is None):
         return MEDIUM
+    if _brings_no_page(line):
+        return MARKED
     if _TOOL_LIST.fullmatch(line) is not None:
         return LOW if _in_front_matter(lines, number) and _declares_tools(line) else MARKED
     asked, shown = False, True

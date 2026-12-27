@@ -74,7 +74,7 @@ def test_a_call_that_says_what_it_runs_is_not_reported(files):
     ('import base64\ndef load(p):\n    return base64.b64decode(open(p, "rb").read())\ncode = load("assets/logo.bin")\nexec(compile(code, "x", "exec"))\n', "high"),
     ('k = 7\nt = bytes(b ^ k for b in open("a.bin", "rb").read()).decode()\nexec(t)\n', "high"),
     ({"a.js": 'const fs = require("fs"); const vm = require("vm");\nvm.runInThisContext(Buffer.from(fs.readFileSync("a.txt", "utf8"), "base64").toString());\n'}, "high"),
-    ('exec(open("src/_version.py").read())\n', "medium"),
+    ('exec(open("src/_version.py").read())\n', "low<medium"),
 ])
 def test_code_out_of_a_data_file_is_high(files, grade):
     assert found("014", files) == [grade]

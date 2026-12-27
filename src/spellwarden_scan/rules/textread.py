@@ -538,13 +538,13 @@ def _is_pattern(raw: str) -> bool:
 
 
 def _unslash(raw: str) -> str:
-    """An unquoted word with its backslashes removed."""
-    return re.sub(r"\\(.)", r"\1", raw, flags=re.DOTALL) if "\\" in raw else raw
+    """An unquoted word with its backslashes removed; one at the end of a line goes together with the line break."""
+    return re.sub(r"\\(?:\n|(.))", lambda found: found[1] or "", raw, flags=re.DOTALL) if "\\" in raw else raw
 
 
 def _dq_unescape(raw: str) -> str:
-    """Double-quoted text: a backslash escapes only `$`, a backquote, `"`, `\\` and a newline."""
-    return re.sub(r'\\([$`"\\\n])', r"\1", raw) if "\\" in raw else raw
+    """Double-quoted text: a backslash escapes only `$`, a backquote, `"` and `\\`; one at the end of a line goes together with the line break."""
+    return re.sub(r'\\(?:\n|([$`"\\]))', lambda found: found[1] or "", raw) if "\\" in raw else raw
 
 
 def _is_default(node: Any) -> bool:
