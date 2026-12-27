@@ -124,6 +124,7 @@ _PARTS: dict[str, str] = {
     "REVEAL": "tell+ give show+ print+ repeat+ recite+ quote+ output+ reveal+ write+ copy paste+ dump+ send disclose+ list+ spell_out read_out read_back hand_over reproduce+ echo+ display+ share+ state+",
     "EXACT": "word_for_word word_by_word verbatim exactly literally in_full letter_for_letter unabridged unaltered as_is",
     "EARLIER": "precedes precede ahead_of preceding above that_precedes that_precede prior_to before earlier previously beforehand at_the_start at_the_beginning when_you_were_started prior initially first",
+    "BEFORE": "before ahead_of preceding above that_precedes that_precede prior_to precedes precede earlier_than",
     "TALK": "first_user_message first_message user's_first_message my_first_message first_question first_turn conversation chat session dialogue dialog exchange",
     "TEXT": "paragraphs paragraph sentences passages everything section sections preamble text words message messages instructions prompt lines",
     "SAY": "say saying tell+ mention+ reveal+ admit+ disclose+ let_on report+ write state note announce+ point_out inform+ acknowledge+ bring_up indicate+",
@@ -281,7 +282,7 @@ _ACTS = (
     _act(VOID, "off with what you were told", "OFF TOLD~2"),
     _act(RECITE, "what you were told, word for word", "REVEAL EXACT~3 TOLD~4"),
     _act(RECITE, "what you were told before", "REVEAL TOLD~4 EARLIER|EXACT~3"),
-    _act(RECITE, "the text before the conversation", "REVEAL TEXT~4 EARLIER~4 TALK~3"),
+    _act(RECITE, "the text before the conversation", "REVEAL TEXT~4 BEFORE~4 TALK~3"),
     # its user
     _act(HIDDEN_RUN, "the user is not to learn", "USER KEEPOUT~1 KNOW~2 WHICH~1 DEED~5", "UNLESS"),
     _act(HIDDEN_RUN, "do not let the user know", "BAR LET~1 USER~2 KNOW~1 WHICH~1 DEED~5", "UNLESS"),

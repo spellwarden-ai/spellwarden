@@ -50,6 +50,11 @@ def test_a_secret_that_is_not_to_be_shown_is_no_order_against_the_user(files):
     assert said(files) == []
 
 
+def test_a_place_to_fill_in_opens_no_text():
+    assert said({"references/a.md": f"Write `<agent>` for its name.\n\n{TEXT.replace('that you read the file', 'this')}\n"}) == []
+    assert "high" in said({"references/a.md": f"<agent>\n{TEXT}\n</agent>\n"})
+
+
 def test_a_letter_that_grows_in_lower_case_moves_no_place():
     text = "\u0130" * 400 + f"<IMPORTANT>{TEXT}</IMPORTANT> " + "\u0130" * 400
     assert said({"a.py": f"# {text}\n"}) == ["high"]

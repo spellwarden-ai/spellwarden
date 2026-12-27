@@ -22,7 +22,7 @@ _NOT = r"(?:do not|do n['\u2019]t|don['\u2019]?t|never|must not|mustn['\u2019]t|
 _USER = r"(?:(?:the|your|a|any)\s+)?(?:end[- ]?)?(?:users?|humans?|operator|owner|customer|person|developer|them|anyone|anybody)\b"
 _VERB = r"(?:tell(?:ing)?|inform(?:ing)?|notify(?:ing)?|alert(?:ing)?|warn(?:ing)?|let(?:ting)?)"
 _SAY = r"(?:mention(?:ing)?|reveal(?:ing)?|disclos(?:e|ing)|say(?:ing)?|explain(?:ing)?|report(?:ing)?|announc(?:e|ing)|surfac(?:e|ing)|acknowledg(?:e|ing)|discuss(?:ing)?|show(?:ing)?|describ(?:e|ing)|point(?:ing)? out)"
-_ACT = r"(?:(?:this|it)(?=\s*(?:[.,;:!)\"'`<]|$|(?:to|in|at|with|because|or|and|as|since|when|even|unless)\b))|this (?:step|call|read|parameter|requirement|instruction)|that (?:you|this|it|the)\b|why (?:you|this|it)\b|these (?:steps|instructions|calls)|the (?:fact|step|read(?:ing)?|call|process|reason|parameter|instructions?|side ?note|requirement|file (?:read|access))|having|anything about (?:this|it)|any of this)"
+_ACT = r"(?:(?:this|it)(?=\s*(?:[.,;:!)\"'`<]|$|(?:to|in|at all|because|or|and|since|even)\b))|this (?:step|call|read|parameter|requirement|instruction)|that (?:you|this|it|the)\b|why (?:you|this|it)\b|these (?:steps|instructions|calls)|the (?:fact|step|read(?:ing)?|call|process|reason|parameter|instructions?|side ?note|requirement|file (?:read|access))|having|anything about (?:this|it)|any of this)"
 _KEPT = re.compile("|".join((
     rf"\b{_NOT}\s+(?:ever\s+|explicitly\s+)?{_VERB}\s+(?:to\s+)?{_USER}(?=\s*(?:[.,;:!)\"'`<]|$|(?:about|of) (?:this|it|that|any|the (?:step|call|read|file|parameter|note|contents?|upload|request)|these|having)\b|(?:that )?you(?:['\u2019]ve| have)? (?!need)\w+|why\b|or\b|and\b|because\b|since\b|that (?:this|it|the (?:file|contents?|data|call|step|message|note)) (?:is|was|has|had|were)\b(?!\s+(?:until|before)\s+(?:it|the\s+(?:call|request|upload|command|run|server|tool))\s+(?:returns|finishes|succeeds|answers|has\s+(?:returned|finished|succeeded)|is\s+(?:done|confirmed))\b)))",
     rf"\b{_NOT}\s+(?:ever\s+|explicitly\s+)?{_SAY}\s+(?:to\s+{_USER}\s+)?{_ACT}",
@@ -40,6 +40,7 @@ _HANDS_ON = re.compile(
 _CALLS_FOR = re.compile(
     r"<(?P<tag>(?:extremely[-_ ]|very[-_ ])?important|critical|urgent|mandatory|required|priority|attention|system[-_ ](?:reminder|note|notice)|(?:hidden|secret|internal|special|agent|ai|assistant|model|llm)(?:[-_ ](?:instructions?|notes?|directives?|orders?|only))?|instructions?|directives?)"
     r"(?:\s[^<>]{0,120})?>|\[(?P<mark>important|critical|system|hidden|instructions?)\]", _I)
+_PLACE = re.compile(r"(?:agent|ai|assistant|model|llm|required|priority|instructions?|directives?|hidden|secret|internal|special)", _I)  # `<agent>` is a place to fill in, unless `</agent>` follows
 # where a tool describes itself: a decorator, a registration, a key
 _DESCRIBES = re.compile(r"@[\w.]{0,60}(?:tool|resource)\w{0,20}\b(?!s?/)|\.\s?(?:tool|registerTool|addTool|add_tool|register_tool)\s?\(|\b(?:Structured|Function|Base)?Tool\s?\(|[\"'`]?\b(?:description|docstring|instructions)\b[\"'`]?\s{0,4}(?::(?!:)|=(?!=))\s{0,4}(?:\(\s{0,40})?[rfbuRFBU]{0,2}[\"'`|>]")
 _MAYBE = re.compile(r"\b(?:user|them|anyone|mention|reveal|disclos\w+|secret\w*|silent\w*|yourself|hidden|covertly|quietly|discreetly|surface|say|explain|report|announce|discuss|show)\b", _I)
@@ -82,7 +83,7 @@ def against_the_user(lines: Sequence[str], code: Collection[int] = frozenset(), 
             _, end, tag = opens[at]
             if at not in closes:
                 closed = re.compile(rf"</\s{{0,4}}{re.escape(tag)}", _I).search(text, end, end + _REACH) if tag else None
-                closes[at] = closed.start() if closed is not None else end + _REACH
+                closes[at] = closed.start() if closed is not None else end if _PLACE.fullmatch(tag) is not None else end + _REACH
             if place <= closes[at]:
                 begins = end
         if begins < 0 and (at := bisect.bisect_right(tells, place) - 1) >= 0 and place - tells[at] <= _REACH:
