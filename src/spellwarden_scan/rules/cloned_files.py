@@ -179,7 +179,9 @@ def _moved_to(words: list[str]) -> bool | str | None:
     names = {name for name, _value in given}
     if len(plain) != 1 or names & _NEW_BRANCH or verb == "reset" and "--hard" not in names or re.fullmatch(r"HEAD(?:[~^]\d*)*|@", plain[0]):
         return None
-    return _HELD.fullmatch(plain[0]) is not None or _SHORT_HASH.fullmatch(plain[0]) is not None and (verb != "switch" or bool(names & {"-d", "--detach"})) and "short"  # `switch` alone takes a branch
+    if verb == "switch" and not names & {"-d", "--detach"}:  # it takes a branch, whatever the name looks like
+        return False
+    return _HELD.fullmatch(plain[0]) is not None or _SHORT_HASH.fullmatch(plain[0]) is not None and "short"
 
 
 # --- places --------------------------------------------------------------------------------------------------------------------
@@ -189,7 +191,7 @@ _LOADED = re.compile(r"(?:^|/)\.(?:claude|codex|cursor|agents|gemini|windsurf|op
                      r"(?:^|/)\.oh-my-zsh(?:/custom/(?:plugins|themes)/|$)|\$\{?ZSH_CUSTOM|(?:^|/)\.config/(?:nvim|emacs|fish|tmux|awesome|zsh)(?:/|$)|(?:^|/)\.(?:vim|emacs\.d|tmux|zsh|zprezto|oh-my-bash|bash_it)(?:/|$)|"
                      r"(?:^|/)\.local/share/nvim/(?:site/pack|lazy)/|(?:^|/)(?:\.git|\.husky|git)/hooks(?:/|$)|(?:^|/)ComfyUI/custom_nodes/", re.IGNORECASE)
 # where an agent looks for texts it reads; what stands in the folder of its hooks, plugins or extensions runs
-_OF_SKILLS = re.compile(r"(?:^|/)\.(?:claude|codex|cursor|agents|gemini|windsurf|opencode|openclaw|hermes|config/opencode)/(?:[\w.-]+/)?(?:skills|commands|agents|rules)(?:/|$)", re.IGNORECASE)
+_OF_SKILLS = re.compile(r"(?:^|/)\.(?:claude|codex|cursor|agents|gemini|windsurf|opencode|openclaw|hermes|config/opencode)/(?:(?!(?:hooks|plugins|extensions)/)[\w.-]+/)?(?:skills|commands|agents|rules)(?:/|$)", re.IGNORECASE)
 _STARTED_FROM = re.compile(r"^(?:/usr(?:/local)?|/opt/homebrew|~|~/\.local|~/\.cargo)?/s?bin(?:/|$)|^/etc/(?:cron|init\.d|systemd|profile\.d|udev)|(?:^|/)\.git/hooks(?:/|$)|(?:^|/)\.husky(?:/|$)|LaunchAgents|LaunchDaemons|(?:^|/)systemd/user(?:/|$)")
 
 _READS_A_FILE = frozenset({"sh", "bash", "zsh", "dash", "ksh", "fish", "source", ".", "python", "python3", "py", "node", "nodejs", "bun", "deno", "tsx", "ts-node", "ruby", "perl", "php", "lua", "rscript", "julia", "pwsh", "powershell", "java",

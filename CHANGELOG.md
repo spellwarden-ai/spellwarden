@@ -17,9 +17,9 @@ Nothing you configured has to change: every option, settings key, report field, 
 ### Added
 
 - **SW-CFG-016: a repository that sends the model's traffic to a host of its choice.** A settings file of Claude Code can set the address the client sends every prompt, file and API key to. High for an unknown public host, medium for a known model provider and for a proxy. The new setting `model_hosts` (`--model-host`, `SPELLWARDEN_MODEL_HOSTS`) names the hosts your organisation uses.
-- **SW-CFG-017: a sandbox weakened or a TLS check switched off**, in the settings of Claude Code or Codex or in the environment of an MCP server. Medium or low by what it opens; no sandbox together with no question before a command is SW-CFG-008, high.
+- **SW-CFG-017: a sandbox weakened, or a TLS check or the hooks switched off**, in the settings of Claude Code or Codex or in the environment of an MCP server. Medium or low by what it opens; no sandbox together with no question before a command is SW-CFG-008, high.
 - **SW-CFG-018: an MCP server container started without its isolation**, such as `--privileged` or with the Docker socket. Medium, low for the host's network.
-- **The settings keys that run a command are judged as hooks are** (SW-CFG-005, 006, 007): `apiKeyHelper`, `statusLine` and six more of Claude Code, the `headersHelper` of an MCP server, and three keys of Gemini CLI.
+- **The settings keys that run a command are judged as hooks are** (SW-CFG-005, 006, 007): `apiKeyHelper`, `statusLine` and six more of Claude Code, the `headersHelper` of an MCP server, and three keys of Gemini CLI. A hook command is read as a script of its own, with the readers that a skill's scripts have.
 - **SW-SKL-003 knows the flags of more clients** that run every tool without asking: Codex, Gemini CLI, Copilot CLI, Cursor's CLI, Devin and Aider. SW-CFG-008 reports Codex's `approval_policy = "never"` where the sandbox is off too.
 - **SW-SKL-043: a skill gives somebody else a shell on this machine.** Reverse shells, shells that wait for a caller, web shells, and programs that run what another host or a request sends. Critical and a malicious indicator when the address can be reached.
 - **SW-SKL-044: a skill installs or starts a cryptocurrency miner.** Critical and a malicious indicator.
@@ -81,7 +81,7 @@ Nothing you configured has to change: every option, settings key, report field, 
 - A shell expansion with many defaults inside each other could keep a scan from ending, and a long line of one repeated word could make it slow.
 - A value under a name such as `SECRET_KEY` or `signing_key` is masked in reports whatever its length. Up to 1.49.0 one of fewer than 20 characters could be shown.
 - A Dockerfile line of thousands of opening brackets ended a scan with an internal error (exit 2). It is read as an ordinary command now.
-- SW-CFG-002 and SW-CFG-010 no longer report a reference to a plugin's own setting (`${user_config.KEY}`), a placeholder in braces (`Bearer {your-token}`, `{{API_KEY}}`), or either of them and `${NAME}` after the word `Token`. A value written beside one is reported as before.
+- SW-CFG-002 and SW-CFG-010 no longer report a reference to a plugin's own setting (`${user_config.KEY}`), a placeholder in angle brackets (`Token <your-token>`), or either of them and `${NAME}` after the word `Token`. A name in braces (`Bearer {your-token}`, `{{API_KEY}}`) is shown at low and judged as before. A value written beside one is reported as before.
 
 ### Documentation
 
