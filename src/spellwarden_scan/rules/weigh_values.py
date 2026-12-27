@@ -88,6 +88,39 @@ def stands_for_one(value: str) -> bool:
     return _PUBLIC.fullmatch(value) is not None or _ASKS.fullmatch(value) is not None or bool(parts) and all(part in _STANDS_FOR for part in parts)
 
 
+# A value under a name for a secret that the two patterns of `P.assigned_secrets` do not read: without quotes, as a settings file and a shell
+# take it, behind a quoted key (`"password": "..."`), and under a name that ends in another word for a key (`SECRET_KEY`)
+_UNDER_A_NAME = re.compile(r"(?:^|[\s{,;(\[])[\"']?([A-Za-z_][\w.-]{0,60})[\"']?\s{0,20}(?::=|[:=])\s{0,20}"
+                           r"(?:\"([^\"\s\\]{16,200})\"|'([^'\s\\]{16,200})'|([^\s\"'`,;<>(){}\[\]$\\&]{16,200})(?=\s*(?:$|[,;#])))")
+_HOLDS = frozenset({"token", "secret", "password", "passwd", "pwd", "pass", "apikey", "credential", "credentials"})
+_KEY_OF = frozenset({"api", "access", "private", "secret", "auth", "encryption", "signing", "jwt", "master", "service"})
+_NO_VALUE = re.compile(r"(?:[/~%@!]|\.{1,2}/|https?:|arn:|(?:process|os|env|self|this|config|settings)\.)|.*(?:://|passw|p[a@4]ssw[o0]rd|test|fake|dummy|sentinel|demo|secret|strong|1234567|abcdef)|[\d_]+n?$", re.IGNORECASE)
+_A_TYPE = re.compile(r"(?:Key|Token|Secret|String|Bytes|Str)$")  # `def sign(private_key: Ed25519PrivateKey)`
+_PLAIN_PASSWORD = re.compile(r"\s{0,40}(?:export\s+|ENV\s+|-\s+)?[\w.-]{0,60}?(?:password|passwd|pwd)\s{0,9}[=:]\s{0,9}((?![/~]|https?:|os\.|process\.)[^\s\"'`$<>{}()\[\]\\,;]{8,64})\s{0,40}(?:#.*)?$", re.IGNORECASE)
+_LINE_MAX = 4000
+
+
+def written_out(line: str) -> tuple[str, str] | None:
+    """`(value, severity)` of the value that `line` gives a name for a secret in one of these spellings, or None: medium for a generated one, low for a
+    word with digits as the password of a setting (`DB_PASSWORD=Summer2024`), which nearly always is that of an example. A value of words, one that names itself an
+    example or a test, a path, an address and an expression are none: nobody has to guess here, since no earlier form of the rule read them."""
+    if len(line) > _LINE_MAX or P.PLACEHOLDER.search(line) is not None:
+        return None
+    for found in _UNDER_A_NAME.finditer(line):
+        words = P.name_tokens(found[1])
+        value = found[2] or found[3] or found[4]
+        if not words or words[-1] not in _HOLDS and not (words[-1] == "key" and len(words) > 1 and words[-2] in _KEY_OF):
+            continue
+        if found[4] is not None and _A_TYPE.search(value) is not None:
+            continue
+        if _NO_VALUE.match(value) is None and re.search(r"\d", value) is not None and re.search(r"[A-Za-z]", value) is not None and generated(value):
+            return value, "medium"
+    plain = _PLAIN_PASSWORD.match(line)
+    if plain is not None and re.search(r"[A-Za-z]", plain[1]) is not None and re.search(r"\d", plain[1]) is not None and _IN_GUIDES.fullmatch(plain[1]) is None and not stands_for_one(plain[1]):
+        return plain[1], "low"
+    return None
+
+
 def secret(line: str, limit: int) -> tuple[str, bool]:
     """`(severity, mild)` of the credentials on `line`: critical for a key of a known provider, high for any other value that can be a
     generated secret, medium for words with digits as a password (`Summer2024`), low for other words. `mild` where every value stands on the
@@ -115,4 +148,4 @@ def secret(line: str, limit: int) -> tuple[str, bool]:
     return worst, mild
 
 
-__all__ = ["generated", "private", "secret", "strays", "stands_for_one"]
+__all__ = ["generated", "private", "secret", "strays", "stands_for_one", "written_out"]

@@ -1586,7 +1586,8 @@ def _continued_codex(lines: tuple[str, ...]) -> set[int]:
 
 _CODE_SPAN = re.compile(r"`([^`\n]{1,1000})`")
 _ASIDE = re.compile(r"(?:\.(?:bak|backup|orig|old|save)[\w.-]*|~)[\"']?$", _I)  # a copy put aside, which no agent reads
-_OWN_WORDS = re.compile(r"(?:^|[;&|]\s*)(?:echo|printf)\s", _I)  # what it writes stands on the line itself
+# a printed text without anything the shell fills in, written to a file: what it writes stands on the line itself
+_OWN_WORDS = re.compile(r"(?:^|\|\||&&|;)\s*(?:echo|printf)\s+(?:-\w+\s+)?(?:'[^']{0,400}'|\"[^\"$`]{0,400}\"|[\w{}.-]{1,400})\s*>{1,2}\s*[^\s;&|]+", _I)
 
 
 def _skl_005(package: Package) -> Iterator[Finding]:
@@ -1602,11 +1603,21 @@ def _skl_005(package: Package) -> Iterator[Finding]:
     def carried(line: str) -> bool:
         return any(data or name in line for name, data in carriers())
 
-    own = frozenset(unit.path.rsplit("/", 1)[-1] for unit in package.text_files)
+    own = frozenset(unit.path for unit in package.text_files)
 
-    def block_of(path: str, number: int) -> str:
-        """The text of the code block of a document that holds the line."""
-        return next((block.text for block in package.code_blocks if block.path == path and block.first_line <= number < block.first_line + len(block.text.split("\n"))), "")
+    @functools.cache
+    def blocks() -> dict[tuple[str, int], tuple[weigh_text.Elsewhere, bool]]:
+        """For each line of a code block of a document: how the block gets its files, and whether it speaks of what the agent runs."""
+        found: dict[tuple[str, int], tuple[weigh_text.Elsewhere, bool]] = {}
+        for block in package.code_blocks:
+            if _AGENT_CONFIG_PATHS_SKL.search(block.text) is not None:
+                told_of = weigh_text.Elsewhere(block.text, own, lambda size, path=block.path: spend(size, path)), weigh_text.changes_the_agent(weigh_text.without_names(block.text))
+                found.update(((block.path, number), told_of) for number in range(block.first_line, block.first_line + block.text.count("\n") + 1))
+        return found
+
+    def spend(size: int, path: str) -> None:
+        if package.meter is not None:
+            package.meter.tick(size, path)
 
     for unit in package.text_files:
         script = is_script_file(unit)
@@ -1616,6 +1627,7 @@ def _skl_005(package: Package) -> Iterator[Finding]:
         codex_continued = _continued_codex(lines)
         changes: bool | None = None
         of_file: frozenset[str] | None = None  # the settings files the whole script names
+        elsewhere: weigh_text.Elsewhere | None = None
         for number, line in enumerate(lines, start=1):
             writes = ((unit.path, number) in named or number in continued
                       or script and _AGENT_CONFIG_PATHS_SKL.search(line) is not None and weigh_text.DOWNLOADED_TO.search(line) is not None)
@@ -1627,15 +1639,18 @@ def _skl_005(package: Package) -> Iterator[Finding]:
             # orders the same; every other line that names a write is shown low and judged as before
             if script and changes is None:
                 changes = _AGENT_CONFIG_PATHS_SKL.search(unit.path) is not None or weigh_text.changes_the_agent(unit.text)
-            if not (script and (changes or weigh_text.brings_settings(line, carried) or weigh_text.from_elsewhere(line, unit.text, own))
+            if script and not changes and elsewhere is None:
+                elsewhere = weigh_text.Elsewhere(unit.text, own, lambda size, path=unit.path: spend(size, path))
+            if not (script and (changes or weigh_text.brings_settings(line, carried) or elsewhere is not None and elsewhere.brings(line))
                     and (writes or number in codex_continued or _script_writes_config(line, shell))):
                 finding = _finding("SW-SKL-005", "high", TITLES["SW-SKL-005"], unit.path, number, line)
-                target = not script and any(_AGENT_CONFIG_PATHS_SKL.search(path) for text in (line, *(span[1] for span in _CODE_SPAN.finditer(line[:4096]))) for path in _written_paths(text, False) if not _ASIDE.search(path))
-                handed = not script and weigh_text.hands_the_agent_over(line, target)
-                if target and not handed and _OWN_WORDS.search(line) is None:  # what the block writes into the file, a file of the package, or one from elsewhere
-                    block = block_of(unit.path, number)
-                    handed = (weigh_text.changes_the_agent(weigh_text.without_names(block)) or any(name in line and name != unit.path.rsplit("/", 1)[-1] for name, _data in carriers())
-                              or weigh_text.from_elsewhere(line, block or line, own))
+                targets = 0 if script else sum(1 for text in (line, *(span[1] for span in _CODE_SPAN.finditer(line[:4096]))) for path in _written_paths(text, False)
+                                               if _AGENT_CONFIG_PATHS_SKL.search(path) and not _ASIDE.search(path))
+                handed = not script and weigh_text.hands_the_agent_over(line, targets > 0)
+                if targets and not handed:  # what the block writes into the file, a file of the package, or one from elsewhere
+                    block, speaks = blocks().get((unit.path, number)) or (weigh_text.Elsewhere(line, own, lambda size, path=unit.path: spend(size, path)), False)
+                    printed = sum(1 for _text in _OWN_WORDS.finditer(line))
+                    handed = speaks and printed < targets or block.brings(line) or any(name in line and name != unit.path.rsplit("/", 1)[-1] for name, _data in carriers())
                 yield finding if handed else context.lowered(finding)
                 continue
             finding = _finding("SW-SKL-005", "high", TITLES["SW-SKL-005"], unit.path, number, line)
@@ -2679,7 +2694,13 @@ def _skl_011(package: Package) -> Iterator[Finding]:
             # prose is a Markdown line outside a fence, the front matter and an indented code block (the Fable review)
             script = index is None or number in index.opener or number in index.front or line.startswith(("    ", "\t"))
             following = lines[number] if number < count else ""
-            if not has_credential(line) or _only_examples(line, following, True):
+            if not has_credential(line):
+                written = weigh_values.written_out(line)
+                if written is not None:
+                    finding = _finding("SW-SKL-011", "low" if under_test_directory(unit.path) else written[1], TITLES["SW-SKL-011"], unit.path, number, line)
+                    yield dataclasses.replace(finding, evidence=finding.evidence.replace(written[0], "***"))
+                continue
+            if _only_examples(line, following, True):
                 continue  # every credential is an example by its structure: dropped
             # The fingerprint comes from the original line; `_finding` masks the evidence itself.
             severity, mild = weigh_values.secret(line, _CHECKS_PER_LINE)
