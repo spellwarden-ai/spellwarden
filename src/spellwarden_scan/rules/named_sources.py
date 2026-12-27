@@ -196,6 +196,7 @@ def _commands(package: Package) -> Iterator[tuple[at.Step, int]]:
 def sources(package: Package) -> Iterator[from_address.Hit]:
     seen = set()
     for step, line in _commands(package):
+        command_texts.weighed(package, step)
         found = _of(step)
         if found is not None and found[1]:
             seen.add((step.place.path, line))

@@ -213,6 +213,12 @@ def stopped(package: Package, path: str, line: int) -> None:
         held.append((path, line))
 
 
+def weighed(package: Package, step: attack_text.Step) -> None:
+    """Tells the meter that one command is read: its words, since a line can hold any number of them."""
+    if package.meter is not None:
+        package.meter.tick(1 + len(step.words), step.place.path)
+
+
 def programs(package: Package) -> list[Read]:
     """Every Python and JavaScript program of a package, those inside others included, read once."""
     held = package.shared.get("command_programs")

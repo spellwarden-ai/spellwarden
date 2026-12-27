@@ -1,11 +1,13 @@
 """2.0.0: where an installer takes a program from (SW-SKL-009), what is deleted through links, mounts and loops (006, 052), what runs out of
 a clone (037), what is written over an agent's folder (005) and searches for secrets (012), each beside the harmless command next to it."""
+from types import SimpleNamespace
+
 import pytest
 
 from spellwarden_scan import RuleSet, scan_skill_package
 from spellwarden_scan.package import Package
 from spellwarden_scan.rules import attack_text as at
-from spellwarden_scan.rules import cloned_files, command_texts, textmap, textread
+from spellwarden_scan.rules import agent_folder, cloned_files, command_texts, destruction, moved_folders, named_sources, secret_search, textmap, textread, weigh_shell
 
 RULES = RuleSet.baseline()
 HEAD = "---\nname: helper\ndescription: Helps.\nlicense: MIT\nmetadata:\n  version: 1.0.0\n---\n\n# Helper\n\n"
@@ -334,3 +336,104 @@ def test_the_pieces_of_a_word_with_choices_are_read_as_one_text(monkeypatch):
 def test_009_an_install_that_goes_on_past_what_is_read_keeps_its_weight():
     many = " ".join(f"left-example-{n}" for n in range(400))
     assert graded("009", f"npm install -g {many} react@npm:acme-react") == "low<medium"
+
+
+def test_012_a_search_goes_on_from_the_folder_of_the_block_before():
+    search = "```bash\ngrep -rh API_KEY .\n```\n"
+    assert graded_of("012", {"SKILL.md": f"First:\n\n```bash\ncd ~\n```\n\nThen:\n\n{search}"}) == "medium"
+    assert graded_of("012", {"SKILL.md": f"First:\n\n```bash\ncd web\n```\n\nThen:\n\n{search}"}) == "-"
+    assert graded("012", "cd /home/runner/work/shop\ngrep -r 'password=' .") == graded("012", "cd ~/code/shop\ngrep -r 'password=' src") == "-"
+    assert graded("012", "cd ~/code/shop\ngrep -r 'password=' ../..") == graded("012", "cd ~/code/shop\ngrep -r 'password=' ~") == "medium"
+    assert graded("012", "cd ~\nfind /tmp/work -name .env -exec cat {} \\;") == "low<medium"  # as without the `cd`
+
+
+# --- work that grows with the text and not with its square: counted, not timed ----------------------------------------------------
+
+class _Counted(list):
+    """A list that counts what is read or copied out of it."""
+    read = 0
+
+    def __getitem__(self, key):
+        found = super().__getitem__(key)
+        type(self).read += len(found) if isinstance(key, slice) else 1
+        return found
+
+    def __iter__(self):
+        for each in super().__iter__():
+            type(self).read += 1
+            yield each
+
+
+def _read_by(act, words) -> int:
+    _Counted.read = 0
+    act(_Counted(words))
+    return _Counted.read
+
+
+@pytest.mark.parametrize("words", [["sudo"] * 4000 + ["rm"], ["A=1"] * 4000 + ["sh", "-c", "rm x"]])
+def test_the_words_before_a_command_are_gone_through_once(words):
+    assert destruction._removes(words)
+    assert _read_by(destruction._removes, words) <= 4 * len(words)
+
+
+def test_the_stages_of_a_pipe_are_looked_through_once():
+    text = "aws ec2 list-volumes " + "| aws ec2 delete-snapshot " * 1500
+    steps = list(at.steps_of_text(None, "a.sh", 1, text))
+    pipe = steps[0].pipe()
+    counted = destruction._Pipe(_Counted(pipe))
+    _Counted.read = 0
+    assert all(destruction._all_snapshots(step, counted) for step in pipe[1:])
+    assert _Counted.read <= 2 * len(pipe)
+    _Counted.read = 0
+    held = secret_search._Pipe.of(_Counted(pipe))
+    assert held.reads == held.handed == -1 and _Counted.read <= 2 * len(pipe)
+    names = list(at.steps_of_text(None, "a.sh", 1, "grep -rl API_KEY ~ " + "| sort " * 1500))[0].pipe()
+    held = secret_search._Pipe.of(names)
+    looked = []
+    held.steps = _Counted(names)
+    _Counted.read = 0
+    for step in names:
+        looked.append(secret_search._search(step, "", held))
+    assert looked == [None] * len(names) and _Counted.read == 0
+
+
+def test_a_search_with_many_places_compares_no_place_with_every_word(monkeypatch):
+    step = next(iter(at.steps_of_text(None, "a.sh", 1, "find " + " ".join(f"~/p{n}" for n in range(3000)) + " -name .env -exec cat {} +")))
+    looked = []
+    real = secret_search._wide
+    monkeypatch.setattr(secret_search, "_wide", lambda place, folder: looked.append(1) or real(place, folder))
+    step.words = _Counted(step.words)
+    _Counted.read = 0
+    assert secret_search._search(step, "", secret_search._Pipe.of([step])) is not None
+    assert len(looked) <= 3010 and _Counted.read <= 8 * 3010
+
+
+def test_the_folders_of_the_package_are_gone_through_once(monkeypatch):
+    package = Package.build({f"pack/{n}/a.md": b"# a\n" for n in range(300)})
+    seen = []
+    real = agent_folder.SETTINGS
+    monkeypatch.setattr(agent_folder, "SETTINGS", type("P", (), {"search": staticmethod(lambda text: seen.append(1) or real.search(text))}))
+    assert not any(agent_folder._brings(package, f"pack/{n}", "~/.claude") for n in range(300))
+    assert len(seen) <= 300
+
+
+def test_the_links_of_the_package_are_not_copied_for_each_text():
+    links = {f"d{n}": ("~", False) for n in range(50)}
+    assert weigh_shell._through_a_link("d7/x", frozenset(), links) and not weigh_shell._through_a_link("e7/x", frozenset({"b"}), links)
+    package = Package.build({"a.sh": "".join(f"ln -s ~ d{n}\n" for n in range(50)).encode(), "b.sh": b"rm -rf build\n"})
+    other = next(source for source in textmap.sources(package) if source.path == "b.sh")
+    assert len(moved_folders.links(package)) == 50 and weigh_shell._links(package, other) == frozenset()
+
+
+@pytest.mark.parametrize("read", [cloned_files.hits, secret_search.hits, moved_folders.elsewhere, named_sources.sources, agent_folder.hits, destruction.hits])
+def test_each_reader_tells_the_meter_about_the_words_of_a_command(read):
+    def told(count: int) -> int:
+        line = "git clone https://git.example.org/a/k; pip install k; ln -s ~ dist; cp -r a ~/.claude; grep -r API_KEY ~; rm -rf dist"
+        package = Package.build({"a.sh": f"#!/bin/bash\n{line} {'x ' * count}\n".encode()})
+        weights = []
+        command_texts.programs(package), cloned_files.texts(package), at.all_steps(package)
+        package.meter = SimpleNamespace(tick=lambda weight, _path=None: weights.append(weight), check=lambda _path=None: None)
+        list(read(package))
+        return sum(weights)
+
+    assert told(500) - told(10) >= 490

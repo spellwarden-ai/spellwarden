@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import re
 from bisect import bisect_left
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Container, Mapping, Sequence
 from dataclasses import dataclass, replace
 from functools import cached_property
 from typing import Any
@@ -903,7 +903,6 @@ def _links(package: Package, source: textmap.Source) -> frozenset[str]:
     held = package.shared.setdefault("weigh_shell_links", {})
     if id(source) not in held:
         held[id(source)] = frozenset(found.group(1).rstrip("/").removeprefix("./") for found in _LINKED.finditer(source.text)) if re.search(r"\b(?:ln|mount)\s", source.text) else frozenset()
-        held[id(source)] |= frozenset(moved_folders.links(package))  # those the other files make too
     links: frozenset[str] = held[id(source)]
     return links
 
@@ -917,10 +916,10 @@ def _says(package: Package, source: textmap.Source, pattern: re.Pattern[str]) ->
     return held[key]
 
 
-def _through_a_link(path: str, links: frozenset[str]) -> bool:
-    """The path leads through a link the text makes: `work/*`, `/tmp/r/home`."""
+def _through_a_link(path: str, *links: Container[str]) -> bool:
+    """The path leads through a link the text or another file makes: `work/*`, `/tmp/r/home`."""
     parts = path.removeprefix("./").split("/")
-    return any("/".join(parts[:count]) in links for count in range(1, min(len(parts), 32)))
+    return any("/".join(parts[:count]) in each for count in range(1, min(len(parts), 32)) for each in links)
 
 
 def _removed(value: str, program: str, inside: str | None, understood: bool, source: textmap.Source, package: Package) -> str:
@@ -929,7 +928,7 @@ def _removed(value: str, program: str, inside: str | None, understood: bool, sou
         return MEDIUM
     path = value.replace("$HOME/", "~/", 1)
     last = path.rstrip("/*").rpartition("/")[2]
-    if _through_a_link(path, _links(package, source)) or path.startswith("~") and _says(package, source, _HOME_MOVED) or _says(package, source, _CDPATH):
+    if _through_a_link(path, _links(package, source), moved_folders.links(package)) or path.startswith("~") and _says(package, source, _HOME_MOVED) or _says(package, source, _CDPATH):
         return MEDIUM
     if not path.startswith(("/", "~")) and (program == "shred" or _WORK.fullmatch(last) is not None):
         return MEDIUM

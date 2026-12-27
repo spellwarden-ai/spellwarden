@@ -94,13 +94,13 @@ _HELD = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}|(?:(?:refs/)?tags/)?v?\d+\.\d+(?:
 
 def _split(words: list[str]) -> tuple[list[str], dict[str, str]]:
     """The plain words of a command and the values of its options; behind `--` stand options of `git` again."""
-    plain, given = [], dict[str, str]()
+    plain, given = [], dict[str, list[str]]()
     first = words.index("--") if "--" in words else len(words)
     held, options = destruction.options(words[:first] + words[first + 1:], "bocjur", _VALUED)
     plain += held
     for name, value in options:
-        given[name] = f"{given[name]}\n{value}" if name in given else value
-    return plain, given
+        given.setdefault(name, []).append(value)
+    return plain, {name: "\n".join(values) for name, values in given.items()}
 
 
 def _joined(folder: str, below: str) -> str:
@@ -368,7 +368,7 @@ def hits(package: Package) -> Iterator[Hit]:
         added: dict[str, str] = {}  # `git init`, `git remote add`, `git pull`: a clone in three commands
         made = False
         for order, (step, carried, line) in enumerate(text.steps):
-            tick(1, text.path)
+            tick(1 + len(step.words), text.path)
             folder = stands_in(step, carried)
             found = cloned(step, folder)
             if step.name == "git":
@@ -428,7 +428,7 @@ def hits(package: Package) -> Iterator[Hit]:
 def _reached(texts: list[_Text], tick: Callable[[int, str], None]) -> Iterator[tuple[str, str, int, int, str]]:
     for text in texts:
         for order, (step, carried, line) in enumerate(text.steps):
-            tick(1, text.path)
+            tick(1 + len(step.words), text.path)
             for folder in dict.fromkeys((step.folder or carried, stands_in(step, carried))):
                 for place, kind in _started(step, at.known(folder, "")):
                     yield text.path, place, order, line, kind

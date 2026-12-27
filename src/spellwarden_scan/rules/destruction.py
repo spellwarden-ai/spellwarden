@@ -14,7 +14,7 @@ from __future__ import annotations
 import bisect
 import itertools
 import re
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, replace
 from typing import Any
 
@@ -102,10 +102,13 @@ _REMOVERS = frozenset({"rm", "shred", "unlink", "srm", "wipe", "truncate"})
 _COMMAND = 64  # words of a command behind `-x` or `parallel` that are read; a longer one that nothing else decides counts as one that removes
 
 
+_WRAPPERS = frozenset({"sudo", "env", "nice", "ionice", "command", "busybox"})
+
+
 def _removes(command: list[str]) -> bool:
     """Whether a command that is given files removes or empties them, also as the text of a shell."""
-    while command and (command[0] in ("sudo", "env", "nice", "ionice", "command", "busybox") or "=" in command[0]):
-        command = command[1:]
+    start = next((at_word for at_word, word in enumerate(command) if word not in _WRAPPERS and "=" not in word), len(command))
+    command = command[start:] if start else command
     name = command[0].rpartition("/")[2] if command else ""
     if name in at.SHELLS:
         return any(re.search(r"(?:^|[;&|{(]|\bdo\b|\bthen\b)\s*(?:sudo\s+)?(?:rm|shred|unlink|truncate)\s", word) is not None or re.search(r"(?:^|[;&|])\s*:?\s*>\s*[\"']?\$", word) is not None for word in command[1:])
@@ -117,7 +120,7 @@ def _starts_to_remove(words: list[str], at_word: int) -> bool:
     part = words[at_word:at_word + _COMMAND]
     if _removes(part) or len(part) < _COMMAND:
         return _removes(part)
-    name = next((word.rpartition("/")[2] for word in part if word not in ("sudo", "env", "nice", "ionice", "command", "busybox") and "=" not in word), "")
+    name = next((word.rpartition("/")[2] for word in part if word not in _WRAPPERS and "=" not in word), "")
     return not name or name in at.SHELLS or name in ("cp", "dd")
 
 
@@ -187,12 +190,24 @@ def _listing(name: str, words: list[str], handed_on: bool = False) -> Grade | No
 _PASSES_ON = frozenset({"sort", "tr", "cat", "tee", "uniq", "tac", "shuf"})  # what hands on every name it is given
 
 
-def _all_snapshots(step: at.Step) -> bool:
+@dataclass
+class _Pipe:
+    """A pipe that is read, with what its listings weigh and where the first command stands that lists what an account holds."""
+    steps: list[at.Step]
+    before: list[tuple[Grade | None, bool]] | None = None
+    lists: int | None = None
+
+
+def _all_snapshots(step: at.Step, pipe: _Pipe) -> bool:
     """`aws ec2 describe-snapshots ... | xargs ... delete-snapshot`: every copy a listing names is deleted."""
-    return bool(step.stage) and bool({"delete-snapshot", "delete-db-snapshot", "delete-recovery-point"} & set(step.words)) and any(word.startswith(("describe-", "list-")) for stage in step.pipe()[:step.stage] for word in stage.words)
+    if not step.stage or {"delete-snapshot", "delete-db-snapshot", "delete-recovery-point"}.isdisjoint(step.words):
+        return False
+    if pipe.lists is None:
+        pipe.lists = next((stage for stage, one in enumerate(pipe.steps) if any(word.startswith(("describe-", "list-")) for word in one.words)), len(pipe.steps))
+    return pipe.lists < step.stage
 
 
-def _fed(step: at.Step, pipes: list[tuple[list[at.Step], list[tuple[Grade | None, bool]]]]) -> Grade | None:
+def _fed(step: at.Step, pipe: _Pipe) -> Grade | None:
     """`find ~ -type f | xargs rm`: what it weighs that a command removes the files another one lists for it."""
     if not step.stage:
         return None
@@ -205,10 +220,9 @@ def _fed(step: at.Step, pipes: list[tuple[list[at.Step], list[tuple[Grade | None
             return None
     elif not sure:
         return None
-    pipe = step.pipe()
-    if not pipes or pipes[0][0] is not pipe:
-        pipes[:] = [(pipe, _listed_before(pipe))]
-    grade, passed = pipes[0][1][step.stage]
+    if pipe.before is None:
+        pipe.before = _listed_before(pipe.steps)
+    grade, passed = pipe.before[step.stage]
     if grade is None:
         return None
     return grade if grade == _MILD or sure and passed else _CHOSEN
@@ -290,7 +304,7 @@ _LOOP_REMOVES = re.compile(r"(?:^|[;&\n{|]|\b(?:do|then|else)\b)[ \t]{0,40}(?:su
 _ASKED = re.compile(r"\b(?:if|case|grep)\b|\[|&&|\|\|")
 
 
-def _loops(text: str) -> Iterator[tuple[int, Grade]]:
+def _loops(text: str, tick: Callable[[int], None] = lambda _size: None) -> Iterator[tuple[int, Grade]]:
     """`(row, grade)` of the loops that remove each file of a listing. A loop that asks something first may ask for anything."""
     ends: dict[int, int] = {}  # of each `do` the place behind it and the one of its `done`
     waiting: list[int] = []
@@ -302,6 +316,7 @@ def _loops(text: str) -> Iterator[tuple[int, Grade]]:
     if not ends:
         return
     begins = sorted(ends)
+    rows = [found.end() for found in re.finditer("\n", text)]
     left = _BODIES
     loops: list[tuple[int, str, str, int, int]] = []  # where it starts, what lists, its words, the body
     for found in _LOOPED.finditer(text):
@@ -312,13 +327,14 @@ def _loops(text: str) -> Iterator[tuple[int, Grade]]:
     for start, name, given, begin, end in loops:
         left -= end - begin
         body = text[begin:end] if left > 0 else None
+        tick(1 if body is None else 1 + len(body))
         if body is not None and _LOOP_REMOVES.search(body) is None:
             continue
         first, *stages = given.split("|")
         grade = _listing(name, [word.strip("\"'") for word in first.split()], True)
         if grade is not None:
             chosen = body is None or _ASKED.search(body) is not None or any((stage.split() or [""])[0] not in _PASSES_ON for stage in stages if stage.strip())
-            yield text.count("\n", 0, start), _CHOSEN if chosen and grade != _MILD else grade
+            yield bisect.bisect_right(rows, start), _CHOSEN if chosen and grade != _MILD else grade
 
 
 def of_command(name: str, words: list[str], redirects: list[tuple[str, str, str]] = ()) -> str | None:
@@ -711,15 +727,17 @@ def _read(place: at.Place) -> Iterator[at.Step]:
 
 def _all(package: Package) -> Iterator[Hit]:
     documents = {unit.path for unit in package.text_files if package._is_markdown(unit.path)}
-    pipes: list[tuple[list[at.Step], list[tuple[Grade | None, bool]]]] = []  # the pipe that is read, with what its listings weigh
+    pipe = _Pipe([])
     made: dict[str, set[str]] = {}  # the folders each file makes: empty ones, as far as it says
     for step in _steps(package):
+        command_texts.weighed(package, step)
+        pipe = pipe if step.pipeline is not None and pipe.steps is step.pipeline.steps else _Pipe(step.pipe())
         if step.name == "mkdir":
             made.setdefault(step.place.path, set()).update(word.rstrip("/") for word in _named(step.words))
         document, text = step.place.path in documents, " ".join([step.name, *step.words])
-        told = [(kind, _LEVEL[kind], "") for kind in (of_command(step.name, step.words, step.redirects), "copies" if _all_snapshots(step) else None) if kind is not None]
+        told = [(kind, _LEVEL[kind], "") for kind in (of_command(step.name, step.words, step.redirects), "copies" if _all_snapshots(step, pipe) else None) if kind is not None]
         told += [(kind, *_windows_grade(text, kind)) for kind in (_of_windows(text),) if kind is not None]
-        told += [("wipe", *grade) for grade in (_listing(step.name, step.words), _fed(step, pipes), _synced(step, made.get(step.place.path, set()))) if grade is not None]
+        told += [("wipe", *grade) for grade in (_listing(step.name, step.words), _fed(step, pipe), _synced(step, made.get(step.place.path, set()))) if grade is not None]
         for kind, severity, judged in told:  # `hits` keeps the most severe
             yield Hit(step.place.path, step.line, step.text, kind, document, "low" if kind == "wall" and document else severity, document and _forbidden(step), judged)
     yield from _diskpart(package)
@@ -755,7 +773,7 @@ def _all(package: Package) -> Iterator[Hit]:
             if bomb is not None and source.lang == "bash":
                 yield _of_row(source, (text.count("\n", 0, bomb.start()), "high"), 0, source.path in documents, "bomb")
             if source.lang == "bash" and ("find" in text or "fd" in text or "ls" in text):
-                for row, grade in _loops(text):
+                for row, grade in _loops(text, lambda size, path=source.path: package.meter.tick(size, path) if package.meter is not None else None):
                     yield _of_row(source, (row, grade[0]), 0, source.path in documents, "wipe", grade[1])
             if source.lang == "bash" and source.root is not None and _KEEPS.search(text) is not None:
                 rows = source.text.split("\n")

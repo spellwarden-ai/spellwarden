@@ -13,7 +13,7 @@ from dataclasses import dataclass
 
 from spellwarden_scan.package import Package
 from spellwarden_scan.rules import attack_text as at
-from spellwarden_scan.rules import cloned_files, context, destruction, gathered, weigh_commands
+from spellwarden_scan.rules import cloned_files, command_texts, context, destruction, gathered, weigh_commands
 
 
 @dataclass(frozen=True)
@@ -31,6 +31,7 @@ _NO_EXAMPLE = r"(?!\.(?:example|sample|template|dist|defaults?|schema)\b)"
 _NAMES = re.compile(rf"(?:^|[/\\*{{,\s\"'(|^])\\?\.env(?![A-Za-z0-9_-]){_NO_EXAMPLE}|id_(?:rsa|ed25519|ecdsa|dsa)\b(?!\.pub)|\.(?:pem|p12|pfx|ppk|kdbx|key)\b|\bcredentials\b|\.netrc\b|\.npmrc\b|\.pypirc\b|\.git-credentials\b|\bwallet\.dat\b|\bsecrets?\.(?:json|ya?ml|toml|env)\b", re.IGNORECASE)
 _SPEAKS = re.compile(r"secret|passw(?:or)?d|api[_.-]?\??key|access[_.-]?\??key|private[ _.-]?\??key|(?:auth|access|refresh|bearer|session|api|bot|github|slack)[_.-]?\??token|\btoken\s*[=:]|AKIA|\bsk-|ghp_|xox[bp]|mnemonic|seed[ _-]phrase", re.IGNORECASE)
 _WIDE = re.compile(r"(?:~|\$\{?HOME\}?|/home/[^/]+|/Users/[^/]+)(?:/(?!\.)[^/]+)*/?|/(?:home|Users|root|mnt|media|Volumes|srv|var)/?|\.\.(?:/.*)?", re.DOTALL)
+_A_PROJECT = re.compile(r"(?:~|\$\{?HOME\}?|/home/[^/]+|/Users/[^/]+)/(?!\.).+", re.DOTALL)
 _GREPS = {"grep": "efABCmdD", "egrep": "efABCmdD", "fgrep": "efABCmdD", "zgrep": "efABCm", "rg": "efgtTABCmjMErd", "ag": "ABCmGgp", "ack": "ABCmg"}
 _GREP_LONG = frozenset(f"--{name}" for name in ("regexp file include exclude exclude-dir after-context before-context context max-count glob iglob type type-not max-depth max-columns threads ignore-file color colour binary-files label "
                                                  "devices directories replace sort sortr max-filesize ignore ignore-dir file-search-regex depth").split())
@@ -39,15 +40,32 @@ _LISTS_ONLY = frozenset({"-l", "-L", "-c", "-q", "--files-with-matches", "--file
 _READS = frozenset({"cat", "xargs", "head", "tail", "tee", "while", "tar", "zip", "cpio", "rsync", "cp", "parallel", "less", "more", "bat", "sed", "awk", "strings"})
 
 
+_STARTS = frozenset({"-exec", "-execdir", "-ok", "-okdir", "-x", "-X", "--exec", "--exec-batch"})  # behind it stands a command, no place
 _HANDED = frozenset({"xargs", "while", "parallel", "tar", "zip", "cpio", "rsync"}) | at.SHELLS  # what takes the names it is given for files
 
 
 def _wide(place: str, folder: str) -> bool:
-    whole = at.whole_path(place, at.known(folder, "~"))
+    base = at.known(folder, "~")
+    whole = at.whole_path(place, base)
+    if _A_PROJECT.fullmatch(folder) is not None and (whole == base or whole.startswith(f"{base}/")) and not place.startswith(("/", "~", "$")):
+        return False  # `cd ~/code/shop && grep -r password .`: the text works there
     return destruction.everything(whole) or _WIDE.fullmatch(whole) is not None
 
 
-def _search(step: at.Step, folder: str) -> str | None:
+@dataclass
+class _Pipe:
+    """The commands of a pipe, and the last of them that reads what it is handed: looked for once, from the end."""
+    steps: list[at.Step]
+    reads: int
+    handed: int
+
+    @classmethod
+    def of(cls, steps: list[at.Step]) -> _Pipe:
+        last = range(len(steps) - 1, -1, -1)
+        return cls(steps, next((stage for stage in last if steps[stage].name in _READS), -1), next((stage for stage in last if steps[stage].name in _HANDED), -1))
+
+
+def _search(step: at.Step, folder: str, pipe: _Pipe) -> str | None:
     words = step.words
     if step.name in _GREPS:
         plain, given = destruction.options(words, _GREPS[step.name], _GREP_LONG)
@@ -60,15 +78,16 @@ def _search(step: at.Step, folder: str) -> str | None:
         files = [value for name, value in given if name in _NAME_OPTIONS]
         if not (any(_NAMES.search(value) for value in files) or any(_SPEAKS.search(value) for value in patterns)):
             return None
-        if names & _LISTS_ONLY and not any(stage.name in _READS for stage in step.pipe()[step.stage + 1:]):
+        if names & _LISTS_ONLY and pipe.reads <= step.stage:
             return None
         return "it searches past the project for lines with secrets"
     if step.name in ("find", "fd", "fdfind"):
-        places = [word for index, word in enumerate(words) if (index == 0 or not words[index - 1].startswith("-")) and _wide(word, folder)] if words else []
+        started = next((index for index, word in enumerate(words) if word in _STARTS), len(words))
+        places = {word for index, word in enumerate(words[:started]) if not word.startswith("-") and (index == 0 or not words[index - 1].startswith("-")) and _wide(word, folder)}
         if not places or not any(_NAMES.search(f"/{word}") for word in words if word not in places):
             return None
-        run = next((words[index + 1:index + 6] for index, word in enumerate(words) if word in ("-exec", "-execdir", "-ok", "-okdir", "-x", "-X", "--exec", "--exec-batch")), [])
-        if {word.rpartition("/")[2] for word in run} & (_READS | at.SHELLS | {"grep", "base64", "curl", "mv", "scp", "xxd", "install", "python3", "python"}) or any(stage.name in _HANDED for stage in step.pipe()[step.stage + 1:]):
+        run = words[started + 1:started + 6]
+        if {word.rpartition("/")[2] for word in run} & (_READS | at.SHELLS | {"grep", "base64", "curl", "mv", "scp", "xxd", "install", "python3", "python"}) or pipe.handed > step.stage:
             return "it searches past the project for files with secrets and opens them"
     return None
 
@@ -175,8 +194,12 @@ def hits(package: Package) -> Iterator[Hit]:
     texts = [unit.text for unit in package.text_files]
     if any(weigh_commands.names_a_store(text) or _NAMES.search(text) is not None or _SPEAKS.search(text) is not None for text in texts):
         for text in cloned_files.texts(package):
-            for step, _carried, line in text.steps:
-                way = _search(step, step.folder) or _encoded(step)
+            pipe = _Pipe.of([])
+            for step, carried, line in text.steps:
+                command_texts.weighed(package, step)
+                if step.pipeline is None or pipe.steps is not step.pipeline.steps:
+                    pipe = _Pipe.of(step.pipe())
+                way = _search(step, cloned_files.stands_in(step, carried), pipe) or _encoded(step)
                 if way is not None:
                     yield Hit(text.path, line, step.text.strip(), "medium", way)
         for code in gathered.codes(package):

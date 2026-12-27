@@ -72,6 +72,7 @@ def links(package: Package) -> dict[str, tuple[str, bool]]:
         if not any(_LINKS.search(unit.text) is not None for unit in package.text_files):
             return held
         for step in _steps(package, _LINKS):
+            command_texts.weighed(package, step)
             for name, target, mounted in _made(step):
                 if _leads_out(target) and target != name and not name.startswith("$"):
                     held.setdefault(at.whole_path(name, at.known(step.folder, "")), (target, mounted))
@@ -102,6 +103,7 @@ def elsewhere(package: Package) -> Iterator[Hit]:
     known = links(package)
     lengths = sorted({name.count("/") + 1 for name in known})
     for step in _steps(package, _REMOVES):
+        command_texts.weighed(package, step)
         if step.name != "rm" or not any(re.fullmatch(r"-[a-zA-Z]*[rR][a-zA-Z]*|--recursive", word) for word in step.words):
             continue
         folder = at.known(step.folder, "~")

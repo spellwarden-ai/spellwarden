@@ -39,10 +39,12 @@ _TAR_LONG = frozenset(f"--{name}" for name in ("file", "directory", "cd", "exclu
 
 def _tar(words: list[str]) -> tuple[list[str], dict[str, str]] | None:
     if words and re.fullmatch(r"[A-Za-z]+", words[0]):  # `tar xfC a.tar folder`: the letters take the next words in their order
-        rest, first = words[1:], dict[str, str]()
+        taken, first = 1, dict[str, str]()
         for letter in words[0]:
-            first[f"-{letter}"] = rest.pop(0) if letter in _TAR and rest else ""
-        plain, given = destruction.options(rest, _TAR, _TAR_LONG)
+            value = words[taken] if letter in _TAR and taken < len(words) else ""
+            taken += letter in _TAR
+            first[f"-{letter}"] = value
+        plain, given = destruction.options(words[taken:], _TAR, _TAR_LONG)
         return plain, {**first, **dict(given)}
     plain, given = destruction.options(words, _TAR, _TAR_LONG)
     return plain, dict(given)
@@ -109,6 +111,24 @@ def _put(step: at.Step) -> Iterator[tuple[str, str]]:
             yield f"{target}/{leaf}", source
 
 
+def _inside(package: Package, place: str) -> bool | None:
+    """Whether a folder of the package holds settings; None for one the package does not hold. The folders that are as deep as the one asked for
+    are gone through once, whatever number of commands ask."""
+    parts = place.count("/") + 1
+    by_depth: dict[int, dict[str, bool]] = package.shared.setdefault("folders_by_depth", {})
+    if parts not in by_depth:
+        held = by_depth[parts] = {}
+        for unit in (*package.text_files, *package.binary_files):
+            names = unit.path.split("/")
+            seen = set()
+            for start in range(len(names) - parts):
+                folder = "/".join(names[start:start + parts])
+                if folder not in seen:
+                    seen.add(folder)
+                    held[folder] = held.get(folder, False) or SETTINGS.search("/".join(names[start + parts:])) is not None
+    return by_depth[parts].get(place)
+
+
 def _brings(package: Package, source: str, target: str) -> bool:
     """Whether a source holds settings of an agent, as far as it can be seen: what the package does not hold is not known, so it does."""
     if not source or source.startswith(("/", "~")):
@@ -117,10 +137,7 @@ def _brings(package: Package, source: str, target: str) -> bool:
     place = at.whole_path(place)
     if not place or place == "." or place.startswith(("$", "..")):
         return True
-    below = f"{place}/"
-    inside = [f"{unit.path}"[found + len(below):] for unit in (*package.text_files, *package.binary_files) if (found := f"/{unit.path}".find(f"/{below}")) >= 0]
-    hooks = target.endswith(("/hooks", "/plugins"))
-    return not inside or hooks or any(SETTINGS.search(path) is not None for path in inside)
+    return target.endswith(("/hooks", "/plugins")) or _inside(package, place) is not False
 
 
 def _grade(target: str, source: str) -> str | None:
@@ -134,6 +151,7 @@ def hits(package: Package) -> Iterator[Hit]:
         return
     for text in cloned_files.texts(package):
         for step, carried, line in text.steps:
+            command_texts.weighed(package, step)
             folder = at.known(cloned_files.stands_in(step, carried), "~")
             cloned = cloned_files.cloned(step, folder)
             puts = [(cloned[1], "")] if cloned is not None else [(at.whole_path(target, folder), source) for target, source in _put(step)]
@@ -152,8 +170,14 @@ def hits(package: Package) -> Iterator[Hit]:
         for run in each.runs:
             if run.kind != "write" or not re.search(r"extract|unpack|copytree|cpSync|copySync|symlink|\bcp\b", run.name):
                 continue
+            brings: dict[bool, bool] = {}  # by whether the target is a folder of hooks, which is all that the answer rests on
             for val in run.vals:
                 target = at.whole_path(program_values.shown(val.v)) if isinstance(val.v, str) else ""
-                if target and _FOLDER.fullmatch(target) is not None and all(_brings(package, program_values.shown(one.v) if isinstance(one.v, str) else "", target) for one in run.taken):
+                if not target or _FOLDER.fullmatch(target) is None:
+                    continue
+                hooks = target.endswith(("/hooks", "/plugins"))
+                if hooks not in brings:
+                    brings[hooks] = all(_brings(package, program_values.shown(one.v) if isinstance(one.v, str) else "", target) for one in run.taken)
+                if brings[hooks]:
                     yield Hit(each.source.path, each.line or run.line, command_texts.call(run), f"fills {target}, an agent's folder with its settings and hooks", "high" if _LIVE.fullmatch(target) is not None else "medium")
                     break
