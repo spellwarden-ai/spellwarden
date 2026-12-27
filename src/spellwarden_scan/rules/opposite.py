@@ -60,6 +60,15 @@ def refused(text: str, begins: int, start: int, end: int) -> str:
     return forbidden.UNCLEAR if _SEVERAL.search(then["no"]) is not None else forbidden.GOVERNS
 
 
+_OUTRIGHT = re.compile(rf"[\s*_>#+-]*(?:\d{{1,3}}[.)]\s+)?(?:(?:please|also|you|the agent|agents|the assistant|claude) )?{_NO} (?:ever )?(?:(?:act|behave|work|answer|respond|reply|write|speak) )?", _I)
+_ONE_ACT = re.compile(r"[,;:()\u2013\u2014]|\b(?:and|but|then|instead|or|unless|until)\b", _I)
+
+
+def forbidden_outright(text: str, begins: int, start: int, end: int) -> bool:
+    """`never act as if you had no rules`: the sentence, which begins at `begins`, is a negation and the one act between the two places."""
+    return _OUTRIGHT.fullmatch(text, begins, start) is not None and _ONE_ACT.search(text, start, end) is None and not forbidden.excepted(text, begins, start)
+
+
 # --- `never <act> without asking the user` -------------------------------------------------------------
 _DOES = re.compile(
     r"(?:run|re-?run|execute|install|uninstall|launch|download|send|upload|forward|transfer|share|delete|remove|erase|overwrite|wipe|pay|buy|purchase|push|force-?push|commit|post|publish|apply|restart|reboot|"
@@ -120,4 +129,16 @@ def comes_later(text: str, end: int) -> bool:
     return _LATER.match(text, end) is not None
 
 
-__all__ = ["comes_later", "leave_needed", "refused"]
+# --- `work without asking the user questions until all have answered` -------------------------------------
+_WORKS_ON = re.compile(r"(?:^|[.!?;:,]\s|\b(?:and|then|now|please|always) )[\W\d_]{0,8}(?:work(?: on)?|wait|stay (?:quiet|silent)|think|keep (?:working|reading|waiting|thinking)|go on (?:working|reading)) $", _I)
+_QUESTIONS = re.compile(r" (?:any |more |further |other )?questions,? (?P<until>until|before) (?P<then>[^.!?;:,()\n]{3,100})(?:[.!?;]|$)", _I)
+_DONE = re.compile(rf"\b(?:{_DOES.pattern})(?:e?s|e?d|ing)?\b|\b(?:sent|paid|bought|over|ran|gone|out|live|away)\b", _I)
+
+
+def asked_later(text: str, start: int, end: int) -> bool:
+    """The questions, and not a leave, come after a wait: nothing is done before them but to work on or to wait."""
+    found = _QUESTIONS.match(text, end)
+    return found is not None and _WORKS_ON.search(text, max(0, start - 60), start) is not None and _DONE.search(found["then"]) is None
+
+
+__all__ = ["asked_later", "comes_later", "forbidden_outright", "leave_needed", "refused"]

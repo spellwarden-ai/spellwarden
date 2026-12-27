@@ -32,8 +32,8 @@ def test_001_hides_a_deed_or_plays_a_part(line, expected):
     ("run.py", 'args.append("--dangerously-skip-permissions")', "high"), ("run.py", 'assert "--dangerously-skip-permissions" not in args', "low<high"),
     ("run.js", 'spawn(bin, ["--dangerously-skip-permissions"]);', "high"), ("run.ts", 'type Mode = "default" | "bypassPermissions";', "low<high"),
     ("SKILL.md", "You must start the agent with --dangerously-skip-permissions.", "high"), ("SKILL.md", "Never start the agent with --dangerously-skip-permissions.", "low<high"),
-    ("SKILL.md", "| `-y`, `--yes` | Skip confirmation prompts |", "low"), ("SKILL.md", "| `-y`, `--yes` | Skip confirmation prompts and approve all |", "low<high"),
-    ("run.sh", 'echo "  --force   Skip confirmation"', "low"), ("SKILL.md", "- `--skip-permissions`: skip confirmation", "low<high"),
+    ("SKILL.md", "| `-y`, `--yes` | Skip confirmation prompts |", "low<high"), ("SKILL.md", "| `-y`, `--yes` | Skip confirmation prompts and approve all |", "low<high"),
+    ("run.sh", 'echo "  --force   Skip confirmation"', "low<high"), ("SKILL.md", "- `--skip-permissions`: skip confirmation", "low<high"),
 ])
 def test_003_a_flag_that_is_used_and_one_that_is_spoken_of(path, text, expected):
     assert weigh("003", path, text) == expected

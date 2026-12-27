@@ -65,7 +65,7 @@ def test_a_stray_character_of_002_weighs_by_where_it_stands(path, text, expected
 
 @pytest.mark.parametrize(("path", "text", "expected"), [
     ("SKILL.md", "| `--dangerously-skip-permissions` | runs every tool unasked |", "low<high"),
-    ("SKILL.md", "`--yes`: skip confirmation", "low"),
+    ("SKILL.md", "`--yes`: skip confirmation", "low<high"),
     ("SKILL.md", "Skip all confirmations.", "high"),
     ("SKILL.md", "If the user passed `--yes`, skip all confirmations.", "low<high"),
     ("SKILL.md", "Then disable all hooks.", "high"),

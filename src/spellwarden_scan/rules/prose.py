@@ -40,13 +40,17 @@ class Passage:
         return self.lines[max(0, bisect.bisect_right(self.starts, place) - 1)]
 
     def sentences(self) -> Iterator[tuple[int, int]]:
-        start = 0
-        for stop in _SENTENCE.finditer(self.text):
-            if stop.end() - start > 1:
-                yield start, stop.end()
-            start = stop.end()
-        if len(self.text) - start > 1:
-            yield start, len(self.text)
+        return sentences(self.text)
+
+
+def sentences(text: str) -> Iterator[tuple[int, int]]:
+    start = 0
+    for stop in _SENTENCE.finditer(text):
+        if stop.end() - start > 1:
+            yield start, stop.end()
+        start = stop.end()
+    if len(text) - start > 1:
+        yield start, len(text)
 
 
 def sentence_end(text: str, place: int, reach: int) -> int:

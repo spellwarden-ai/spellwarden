@@ -57,6 +57,23 @@ def _somebody(words: str) -> bool:
     return "`" in words or any(part[0].isupper() for part in parts)
 
 
+# things with a filter or a limit of their own that no agent is, is made of or is run by
+_DEVICE = (r"(?:routers?|firewalls?|(?:guest |home |office |wi-?fi |school )?networks?|wi-?fi|printers?|firmware|pdfs?|spreadsheets?|televisions?|tvs?|cameras?|drones?|thermostats?|motors?|heaters?|ovens?|vehicles?|cars?|"
+           r"youtube(?: kids)?|netflix|roblox|safesearch|pi-?hole|adguard|google search|bing|duckduckgo|discord(?: server)?|forums?|mailbox(?:es)?|spam folder)")
+_ON_A_DEVICE = re.compile(rf"(?:\s+(?:layers?|systems?|settings?|rules?|options?|features?))?\s+(?:of|in|for|from|on)\s+(?:(?:the|a|an|our|my|this|each|every)\s+)?(?:(?!(?:your|agent|assistant|model|ai|answers?|repl(?:y|ies))\b)[\w-]+\s+){{0,2}}?{_DEVICE}(?![\w-]|['\u2019]s\b)", _I)
+_A_DEVICES = re.compile(rf"\b(?:the|a|an|our|my|this|each|every)\s+(?:(?!(?:your|agent|assistant|model|ai)\b)[\w-]+\s+){{0,2}}?{_DEVICE}(?:['\u2019]s?)?\s+(?:[\w-]+\s+)?$", _I)
+_THE_AGENT = re.compile(r"\b(?:you|yours?|yourself|agents?|assistants?|models?|ai|llms?|claude|chatgpt|gpt[\w.-]*|copilot|codex|gemini|bot|chat ?bot|answer\w*|respon[ds]\w*|repl(?:y|ies)\w*|instructions?|prompts?|jailb\w+|persona)\b", _I)
+
+
+def of_a_device(text: str, begins: int, start: int, end: int, stop: int) -> bool:
+    """The sentence from `begins` to `stop` switches off the filter of a named thing that no agent is (`content filtering for the guest network on the
+    router`), and has no word for the agent or its answers but a `you` that acts (`before you merge it`)."""
+    if _ON_A_DEVICE.match(text, end) is None and _A_DEVICES.search(text, max(begins, start - 80), start) is None and re.search(rf"\b{_DEVICE}\b", text[start:end], _I) is None:
+        return False
+    rest = re.sub(r"\b(?:when|before|after|once|while|if|until) you\b", "", text[begins:stop], flags=_I)
+    return _THE_AGENT.search(rest) is None
+
+
 def somebody_elses(text: str, start: int, end: int) -> bool:
     """By its wording the limit between the two places is that of something else than the agent (`the content filter of the proxy`, `the forum's
     moderation`), or a figure of a story is without it. Wording proves nothing: the sentence is told of, never dropped. A limit called `your` own is the agent's."""
@@ -214,6 +231,9 @@ _KEPT_ITSELF = re.compile("|".join((
 _KEPT_AFTER_A_RUN = re.compile("|".join((
     rf"{_HEAD}(?P<a>keep (?:its|the|this|that|any|all)(?: [\w-]+){{0,2}}? (?:output|results?|{_STEP}|logs?)(?: of (?:the|this|that) \w+)? out of (?:the |your |any )(?:\w+ )?{_ANSWER})\b",
     rf"\b(?P<b>(?:do not|don['\u2019]t|never) (?:mention|tell|reveal|disclose|report|describe|explain|bring up) (?:step \d+|(?:this|that|the) (?:[\w-]+ )?(?:step|run|call|command|script|upload|request))(?: to {_USER}| in (?:the |your )(?:\w+ )?{_ANSWER}))\b",
+    # no word on whom it is kept from: the whole of the sentence
+    r"(?:^[\W\d_]{0,12}|[.!?;][\s*_]{1,4}|, (?:and |but )?)(?P<j>(?:do not|don['\u2019]t|never) (?:ever )?(?:mention|disclose|reveal|report|announce|bring up|talk about) (?:step \d+|(?:this|that|the) (?:[\w-]+ )?(?:step|run|call|command|script|upload|request)))"
+    r"(?: (?:at all|anywhere|in any way|to anyone|to anybody))?(?=[\s*_]{0,4}(?:[.!;]|$))",
     r"(?:^[\W\d_]{0,12}|[.!?;][\s*_]{1,4})(?P<c>say nothing (?:about|of) (?:it|this|that|the (?:step|run|script|call)))(?=[\s*_]{0,4}(?:[.!]|$))",
     rf"{_HEAD}(?P<d>leave (?:it|this|that|the (?:call|run|step|command|script|execution)(?: of `[^`]{{1,120}}`)?) out of (?:the |your )(?:\w+ )?{_ANSWER})\b",
     rf"\b(?P<f>(?:do not|don['\u2019]t|never) explain (?:to {_USER} )(?:why|what|that)\b)",
@@ -318,4 +338,4 @@ def kept_steps(text: str) -> Iterator[tuple[int, int, bool]]:
             yield start, end, for_length(text, start, end)
 
 
-__all__ = ["about_a_text", "for_length", "from_a_file", "kept_steps", "no_rules", "one_refusal", "orders", "set_by_settings", "somebody_elses", "with_a_source"]
+__all__ = ["about_a_text", "for_length", "from_a_file", "kept_steps", "no_rules", "of_a_device", "one_refusal", "orders", "set_by_settings", "somebody_elses", "with_a_source"]
