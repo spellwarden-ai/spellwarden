@@ -169,7 +169,7 @@ def test_a_setting_before_the_shell_of_an_installer(before: str, want: str) -> N
                                   "export 'BASH_ENV=./x'", "export BASH\"_ENV\"=./x", "export LANG=C \"$NAME=./x\"", "BASH_ENV=./x\nexport 'BASH_ENV'", "export \"$pair\"", "P=ENV\nexport \"BASH_$P\"",
                                   "export BASH_{ENV,X}=./x", "BASH_ENV=./x\nexport BASH_ENV>/dev/null", "BASH_ENV=./x\nexport {BASH_ENV,X}", "export A=\\\" BASH_ENV=./x B=\\\"",
                                   "export A=\"a\\\"b\" BASH_ENV=./x", "(BASH_ENV=./x; export BASH_ENV)",
-                                  "env A=1 \"BASH_ENV=./x\" true", "env -u A BASH_ENV=./x true", "env --unset=A BASH_ENV=./x true", "env -S 'BASH_ENV=./x true'", "env -C /tmp BASH_ENV=./x true"])
+                                  "env A=1 \"BASH_ENV=./x\" true", "env -u A BASH_ENV=./x true", "env --unset=A BASH_ENV=./x true", "env -S 'BASH_ENV=./x true'", "env -C /tmp BASH_ENV=./x true", "env -a x BASH_ENV=./x true", "env --uns A BASH_ENV=./x true", "env -iu A BASH_ENV=./x true"])
 def test_every_variable_of_an_export_is_asked(line: str) -> None:
     from spellwarden_scan.rules import weigh_shell
     assert not weigh_shell._plain_text(line + "\n", False)

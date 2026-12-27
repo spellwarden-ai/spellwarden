@@ -519,7 +519,7 @@ _GIVEN_TOGETHER = re.compile(r"\b(?:export|readonly|(?:declare|typeset|local)(?=
 # a word of such a list that is understood in full: an option, a name, a name with a value; `env` is followed by a command
 _ONE_GIVEN = re.compile(r"[ \t]+(?:--?\w*|([A-Za-z_]\w*)(?:(\+?=)((?:\"[^\"\\\n]*\"|'[^'\n]*'|\$\([^()\"'\\\n]*\)|\$\{\w+\}|[^\s\"'\\;&|<>()`{}])*+))?)(?=[\s;&|]|\Z)")
 _THEN_A_COMMAND = re.compile(r"[ \t]*(?:[;&|\n)`]|[ \t]#|\Z)|[ \t]+[A-Za-z_./~][\w./~+-]*(?=[\s;&|)`,:]|\Z)")
-_TAKES_MORE = re.compile(r"[ \t]-(?:-(?:unset|chdir|split)|\w*[uCSP])")  # options of `env` with a word of their own behind them
+_TAKES_MORE = re.compile(r"[ \t]-(?!(?:-?|[i0v]{1,3}|-ignore-environment|-null|-debug)(?:[ \t]|\Z))")  # any option of `env` but those that surely have no word of their own behind them
 _LIST_ENDS = re.compile(r"[ \t]*(?:[;&|\n]|[ \t]#|\Z)")
 _ALL_GIVEN = re.compile(r"\ballexport\b|\bset\s+-\w*a|\bexport\s+[\"']?\$\(")
 _KEPT = re.compile(r"(?m)^[ \t]*([A-Za-z_]\w*)=(\"[^\"\n]*\"|'[^'\n]*'|[^\s;&|]*)")
@@ -1147,8 +1147,8 @@ def destroys(package: Package, path: str, line: int, destructive: Callable[[str]
 _OF_A_NAME = re.compile(r"\brm(?:[ \t]+-[\w-]+)*(?:[ \t]+(?:\"\$(?:\w+|\{\w+(?::?\?[^}\"\n]*)?\})(?:/[\w.${}/-]*)?\"|\$(?:\w+|\{\w+(?::?\?[^}\"\n]*)?\})(?:/[\w.${}/-]*)?)(?=[\s;&|)'\"]|\Z))++(?=[ \t]*(?:[;&|)'\"\n#]|\d?>|\Z))")
 _OF_THE_USER = re.compile(r"HOME|O?L?D?PWD|USERPROFILE|HOMEPATH|HOMEDRIVE|XDG_\w+|ROOT|USER|LOGNAME")
 _GIVEN_ANYWHERE = re.compile(r"(?<![\w$])([A-Za-z_]\w*)=(\"[^\"\n]*\"|'[^'\n]*'|\$\([^\n]{0,400}\)|[^\s;&|]*)")
-_SET_ELSEWHERE = re.compile(r"\b(?:read|mapfile|readarray|getopts|printf[ \t]+-v|(?:declare|local|typeset)[ \t]+-\w*n)\b[^\n;|&]*")
-_OPERATES = re.compile(r"\$\{(?:HOME|PWD|OLDPWD|USER|LOGNAME)[^}\w]")  # `${HOME%/}`
+_SET_ELSEWHERE = re.compile(r"\b(?:read|mapfile|readarray|getopts|printf[ \t]+-v|(?:declare|local|typeset)[ \t]+-\w*n)\b[^\n]*(?:(?<=\\)\n[^\n]*)*")  # to the end of the line, whatever ends the command
+_OPERATES = re.compile(r"\$\{(?!\w+(?::?\?[^}]*)?\})")  # `${HOME%/}`, `${!NAME}`: what comes out is not worked out
 # what no script of a skill clears away as its own: a whole home, a folder right in it that is no hidden one, a folder at the top of the system, the place it stands in
 _NOT_ITS_OWN = re.compile(r"(?:\.{1,2}|(?:/|[A-Za-z]:)?[\\/]?[\w.-]*|(?:~|\$\{?HOME\}?|/(?:home|Users)/[^/\s]+|/root)(?:/[^./\s][^/\s]*)?|\$\{?\w*PWD\}?|\$\(pwd\)|\$\((?!mktemp\b).*|`(?!mktemp\b).*)/*\*?")
 
@@ -1171,6 +1171,7 @@ def _asked_for(text: str) -> tuple[str, ...]:
 def _its_own(value: str, given: Mapping[str, set[str]]) -> bool:
     if not value or re.match(r"(?:\$\(|`)\s*mktemp\b", value) is not None:
         return True
+    value = re.sub(r"\$\{\w+:?[-=]([^${}]*(?:\$\w+[^${}]*)?)\}", lambda found: found[1], value)  # what it is when nobody says otherwise
     for _ in range(4):  # `B="$A/x"` with `A="$HOME"`
         value = re.sub(r"\$(?:\{(\w+)\}|(\w+))", lambda found: next(iter(held)) if len(held := given.get(found[1] or found[2], ())) == 1 else found[0], value)[:TEXT]
     return len(value.split()) == 1 and "*" not in value and _OPERATES.search(value) is None and _NOT_ITS_OWN.fullmatch(value) is None
