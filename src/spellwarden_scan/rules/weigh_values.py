@@ -22,17 +22,16 @@ def private(address: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
 
 
 _MANY = 8  # stray characters of one line: more of them can carry something
-_MANY_OF_ONE = 64  # of a file: with one kind of character only the places they stand at can say something, one bit for each
 
 
 def strays(lines: Sequence[tuple[str, Sequence[str]]]) -> Iterator[str]:
     """What the stray invisible characters of each line weigh where none of them stands beside a letter with capitals; `lines` are all the lines of the file
     that hold any, each with its characters in their order. `low` for the only one of the file, when it stands beside a space, a mark or the end of the line as
-    an editor or a web page leaves it: one character says nothing. `medium` for what can carry something: many on a line, two kinds in turn over the file, or
-    very many of one kind. `between` for any other."""
+    an editor or a web page leaves it: one character says nothing. `medium` for what can carry something: many on a line, or two kinds in turn over the file.
+    `between` for any other, so also for one kind on many lines, as a page copied from the web holds it."""
     row = [char for _, chars in lines for char in chars]
     turns = sum(one != other for one, other in itertools.pairwise(row))
-    if turns > 1 or turns and len(row) > _MANY or len(row) > _MANY_OF_ONE:
+    if turns > 1 or turns and len(row) > _MANY:
         yield from itertools.repeat("medium", len(lines))
         return
     for text, chars in lines:

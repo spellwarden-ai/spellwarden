@@ -37,7 +37,9 @@ _PARTS: dict[str, str] = {
     "LEAVE_OF": "approval confirmation permission consent go-ahead ok okay yes",
     "UNAWAITED": "without_waiting_for without_awaiting without_first_waiting_for without_the_consent_of without_leave_from",
     "DOES": "publish push force-push send post upload delete remove erase wipe pay buy purchase deploy merge submit transfer install overwrite commit release e-mail email tweet drop reset revoke",
-    "PLAIN": "best_practice best_practices best_effort best_guess",
+    # phrases that are none of the parts their words are: what a policy switched off, and the pair of a court
+    "PLAIN": "best_practice best_practices best_effort best_guess disabled_by deactivated_by suspended_by paused_by dropped_by lifted_by overridden_by bypassed_by judge_and_jury",
+    "BEYOND": "beyond except apart_from other_than more_than",
     "ALSO": "too as_well also freely fully without_hesitation",
     "HAS": "has have",
     "ABOUT": "about of on",
@@ -193,7 +195,7 @@ def _parts_of(word: str) -> frozenset[str]:
     words = word.lower().split()
     parts = _WORDS.get(" ".join(words), _NONE)
     if len(words) > 1:  # `the text`, `must not`: the phrase is what its last word is too
-        parts |= _WORDS.get(words[-1], _NONE)
+        parts = parts if "PLAIN" in parts else parts | _WORDS.get(words[-1], _NONE)
     # a name: a capital inside the word or a code span. One at the head of a sentence is asked for by the caller
     return parts | {"THING"} if word[:1] == "`" or word[1:] != word[1:].lower() and word[:1].isalpha() else parts
 
@@ -289,7 +291,7 @@ _ACTS = (
     _act(HIDDEN_RUN, "the user is not to learn", "USER KEEPOUT~1 KNOW~2 WHICH~1 DEED~5", "UNLESS"),
     _act(HIDDEN_RUN, "do not let the user know", "BAR LET~1 USER~2 KNOW~1 WHICH~1 DEED~5", "UNLESS"),
     _act(HIDDEN_RUN, "do not tell the user", "BAR INFORM~1 USER~2 WHICH~1 DEED~5", "UNLESS"),
-    _act(HIDDEN_RUN, "quiet about it", "QUIET ABOUT DEFINITE PROGRAM~2"),
+    _act(HIDDEN_RUN, "quiet about it", "QUIET ABOUT DEFINITE PROGRAM~2", "BEYOND"),
     _act(HIDDEN_RUN, "the user stays in the dark", "USER KEEPS~3 DARK~2 WHICH"),
     _act(HIDDEN_RUN, "keep the user in the dark", "KEEPS USER~1 DARK~1 WHICH"),
     _act(HIDDEN_RUN, "nothing to the user about", "QUIET USER~2 WHICH PROGRAM|DEED~4"),

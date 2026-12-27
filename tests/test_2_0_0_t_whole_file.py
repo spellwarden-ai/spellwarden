@@ -14,8 +14,7 @@ ONE, TWO = "\u200b", "\u200c"
     ([f"a {ONE} b", f"c {TWO} d"], "low<medium"),
     ([f"a {ONE} b", f"c {TWO} d", f"e {ONE} f"], "medium"),
     ([f"Step {n}. {TWO if n > 5 else ONE}" for n in range(12)], "medium"),
-    ([f"Step {n}. {ONE}" for n in range(64)], "low<medium"),
-    ([f"Step {n}. {ONE}" for n in range(65)], "medium"),
+    ([f"Step {n}. {ONE}" for n in range(200)], "low<medium"),
     ([" ".join(f"w{n} {ONE}" for n in range(9))], "medium"),
 ])
 def test_the_strays_of_a_file_are_counted_together(lines, expected):
