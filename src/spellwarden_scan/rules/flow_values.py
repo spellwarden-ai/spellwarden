@@ -216,8 +216,9 @@ def _origins(values: Iterable[Value]) -> tuple[Origin, ...]:
                 continue
             more = origin if _more(origin) > _more(held) else held
             entry, was, joined, signed = held.entry and origin.entry, held.was and origin.was, held.joined or origin.joined, held.signed and origin.signed
+            maker = held.maker and origin.maker
             names = held.names if origin.grade == KEYS else origin.names if held.grade == KEYS else _either_names(held.names, origin.names)
-            best[key] = more if (more.entry, more.was, more.joined, more.signed, more.names) == (entry, was, joined, signed, names) else replace(more, entry=entry, was=was, joined=joined, signed=signed, names=names)
+            best[key] = more if (more.entry, more.was, more.joined, more.signed, more.names, more.maker) == (entry, was, joined, signed, names, maker) else replace(more, entry=entry, was=was, joined=joined, signed=signed, names=names, maker=maker)
     if len(best) <= TAINTS:
         return tuple(best.values())
     rest = ("network", "memory")

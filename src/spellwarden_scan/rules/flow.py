@@ -1692,7 +1692,7 @@ class Shell(Reading):
                 through.append(Value(tuple(f"tcp://{_THROUGH.sub('', text)}" for text in proxy.texts if text.strip())))
         self.send(line, fv.join((address, *through)), fv.join(body), fv.join(header))
         named = fv.hosts(address)
-        fetched = Value(origins=fv.from_hosts(named, line, not through and not header and not body and fetched_files.of_a_maker(words, address.texts)))
+        fetched = Value(origins=fv.from_hosts(named, line, not through and not header and not body and fetched_files.of_a_maker(args, address.texts)))
         if output is not None and not any(text in _PRINTED for text in output.texts):
             self.write(output, fetched, line)
             return NOTHING

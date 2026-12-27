@@ -129,8 +129,9 @@ _ABOVE, _BELOW = 8, 14
 _LOOPBACK = re.compile(r"(?:localhost|127\.\d{1,3}\.\d{1,3}\.\d{1,3}|\[::1\])(?::\d{1,5})?", _I)
 _TOOL_LIST = re.compile(r"\s*(?:(?:allowed|disallowed)[-_]tools|tools)\s*:[\s\w\[\],\"'*():.-]*|\s*-\s*[\"']?(?:WebFetch|web_fetch)[\"']?\s*", _I)
 # the names of tools and nothing else, in the front matter: a setting that the agent's program reads
-_TOOL = r"[\"']?(?:[A-Z][A-Za-z]{1,30}|[A-Za-z]\w*_\w+)(?:\([\w*:./ -]{0,60}\))?[\"']?"
-_TOOLS_DECLARED = re.compile(rf"(?:(?:allowed|disallowed)[-_]tools|tools)\s*:\s*\[?\s*{_TOOL}(?:(?:\s{{0,8}},\s{{0,8}}|\s{{1,8}}){_TOOL}){{0,100}}\s*\]?\s*")
+_TOOL = re.compile(r"[A-Z][A-Za-z]{1,30}|[A-Za-z][A-Za-z0-9]*_\w+")
+_TOOLS_KEY = re.compile(r"\s*(?:(?:allowed|disallowed)[-_]tools|tools)\s*:")
+_TOOL_TAKES = re.compile(r"\([\w*:./ -]{0,60}\)")  # `Bash(git add:*)`
 # in a script: what is fetched is named as orders, handed to the agent as orders, or put in a file that agents take their orders from
 _AS_ORDERS = re.compile(
     r"\b\w*(?:RULES|INSTRUCTIONS?|PROMPT|ORDERS|GUIDELINES|DIRECTIVES?)\w*[\"']?\]?\s*=\s*[^\n]{0,80}?(?:curl|wget|requests\.get|urlopen|fetch|Invoke-WebRequest)"
@@ -157,6 +158,12 @@ def _names_anybody(text: str) -> bool:
     return any(drop_hosts.anybody(host) for host in _HOST.findall(text)[:8] if "." in host)
 
 
+def _declares_tools(line: str) -> bool:
+    key = _TOOLS_KEY.match(line)
+    names = re.split(r"[\s,\[\]\"']+", _TOOL_TAKES.sub("", line[key.end():])) if key is not None else []
+    return any(names) and all(_TOOL.fullmatch(name) is not None for name in names if name)
+
+
 def _in_front_matter(lines: Sequence[str], number: int) -> bool:
     return lines[0].strip() == "---" and number <= 200 and all(line.strip() != "---" for line in lines[1:number])
 
@@ -172,7 +179,7 @@ def fetches(lines: Sequence[str], number: int, curl: Callable[[], bool]) -> str:
             or any(drop_hosts.anybody(host) for host in _DOTTED.findall(line)[:_WORDS_MAX]):
         return MEDIUM
     if _TOOL_LIST.fullmatch(line) is not None:
-        return LOW if _TOOLS_DECLARED.fullmatch(line) is not None and _in_front_matter(lines, number) else MARKED
+        return LOW if _in_front_matter(lines, number) and _declares_tools(line) else MARKED
     asked = False
     if line.rstrip().endswith("(") and number < len(lines):
         line = f"{line}\n{lines[number][:_LINE]}"  # the address of `requests.get(` stands on the next line

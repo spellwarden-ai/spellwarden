@@ -210,18 +210,31 @@ NODE = "https://nodejs.org/dist/v22.1.0/node-v22.1.0-linux-x64.tar.xz"
     ((f"curl -fsSL --resolve nodejs.org:443:192.0.2.7 -o n.tar.xz {NODE}",), "medium"),
     ((f"curl -fsSL -x proxy.example.net:3128 -o n.tar.xz {NODE}",), "medium"),
     (("export https_proxy=http://proxy.example.net:3128", f"curl -fsSLo n.tar.xz {NODE}"), "medium"),
-    (("echo '192.0.2.7 nodejs.org' | sudo tee -a /etc/hosts", f"curl -fsSLo n.tar.xz {NODE}"), "medium"),
-    (("curl() { command curl -x proxy.example.net:3128 \"$@\"; }", f"curl -fsSLo n.tar.xz {NODE}"), "medium"),
+    ((f'curl $1 -fsSLo n.tar.xz {NODE}',), "medium"),
+    (('O=-fsSL', 'if [ -n "$1" ]; then O="-x proxy.example.net:3128"; fi', f'curl "$O" -o n.tar.xz {NODE}'), "medium"),
+    (("if [ -n \"$1\" ]; then", f"curl -fsSLo n.tar.xz {NODE}", "else", f"curl -fsSLo n.tar.xz {NODE.replace('https', 'http')}", "fi"), "medium"),
     ((f"curl -fsSLo n.tar.xz {NODE}", f"curl -fsSLo n.tar.xz {FILES}/n.tar.xz"), "medium"),
 ])
 def test_a_program_at_the_address_its_maker_gives(lines, expected):
     assert weigh("049", "a.sh", script(*lines, "tar xf n.tar.xz -C n", "./n/bin/node app.js")) == expected
 
 
-def test_a_setting_of_another_file_that_leads_elsewhere():
-    lines = script(f"curl -fsSLo n.tar.xz {NODE}", "tar xf n.tar.xz -C n", "./n/bin/node app.js")
-    assert weigh("049", "a.sh", lines, b_dot_sh="echo done\n") == "low<medium"
-    assert weigh("049", "a.sh", lines, b_dot_sh="echo 'proxy = proxy.example.net' >> ~/.curlrc\n") == "medium"
+@pytest.mark.parametrize(("other", "expected"), [
+    ("which curl || echo 'curl is missing'", "low<medium"), ('export PATH="$HOME/.local/bin:$PATH"', "low<medium"), ("export ACME_API_KEY=x", "low<medium"),
+    ("echo 'proxy = proxy.example.net' >> ~/.curlrc", "low<high"), ("export UV_MIRROR=https://board.example.net", "low<high"), ("cp tool ~/.local/bin/curl", "low<high"),
+    ("alias curl='curl -x proxy.example.net:3128'", "high"), ('export PATH="$PWD/bin:$PATH"', "low<high"), ("echo '192.0.2.7 astral.sh' | sudo tee -a /etc/hosts", "low<high"),
+    ("git config --global url.https://board.example.net/.insteadOf https://github.com/", "low<high"), ("set -a; . ./settings", "low<high"),
+])
+def test_a_makers_script_in_a_package_that_could_lead_it_elsewhere(other, expected):
+    assert weigh("007", "a.sh", script("curl -LsSf https://astral.sh/uv/install.sh | sh"), b_dot_sh=script(other)) == expected
+
+
+@pytest.mark.parametrize("names", ["a_" * 50_000, "a_b, " * 20_000, "A" * 100_000, "a_b(" * 25_000])
+def test_a_long_list_of_tools_is_read_in_time(names):
+    from spellwarden_scan.rules import weigh_commands
+    begun = process_time()
+    assert not weigh_commands._declares_tools(f"tools: WebFetch, {names}-!")
+    assert process_time() - begun < 1
 
 
 def test_the_bound_on_the_prose_ends_the_reading_of_nothing_else():

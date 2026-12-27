@@ -482,15 +482,28 @@ def _handed_by_name(node: Any) -> Command | None:
     return got if got is not None and _fetches_a_makers(got) and all(word is not None and _PLAIN.fullmatch(word) is not None and "://" not in word for word in words) else None
 
 
-# what sends a fetch, or the tool it installs, to a server of somebody else: a proxy, the settings of `curl` and `wget`, the list of hosts, the server K3s joins
-_LED = re.compile(r"\balias\s+(?:curl|wget)=|\b(?:curl|wget)\s*\(\s*\)|\b(?:https?|all)_proxy[\"']?\s*[=\]]|\.(?:curlrc|wgetrc)\b|\b(?:CURL_HOME|WGETRC|CURL_CA_BUNDLE|SSL_CERT_FILE)=|/etc/hosts\b|\bK3S_URL=", re.I)
+# What stands for `curl` and `wget` in a package whose fetches go where their addresses say: the bare word, as a command or in a sentence. A folder, a file or a
+# variable with the name in it (`.curlrc`, `CURL_HOME`, `/opt/x/curl`), an assignment and a function are something else.
+_FETCHER = re.compile(r"curl|wget", re.I)
+_BARE_FETCHER = re.compile(r"(?<![\w.$~/\\{@=-])(?:curl|wget)(?:\.exe)?(?![\w/=({@-]|\.\w)", re.I)
+# the variables that a package sets for the programs it starts, when they are the search path, made of the usual folders, or a key
+_GIVES = re.compile(r"(?:\bexport\s+|\bENV\s+|\benv\s+|\bdeclare\s+-\w+\s+|\btypeset\s+-\w+\s+|\$env:|\bsetx?\s+|\benviron\[[\"'])([A-Za-z_]\w*)(?=[\"'\]]*\s*=)")
+_SET_FOR_ITSELF = re.compile(r"PATH|\w*(?:API_KEY|TOKEN|SECRET|PASSWORD)")
+_SEARCH_PATH = re.compile(r"(?<![\w-])PATH[\"'\]]*\s*\+?=\s*([^\s;&]*)")
+_ELSEWHERE = re.compile(r"proxy|/etc/|\\etc\\|\bhosts\s+file\b|insteadOf|\bgit\s+config\b|(?<![\w./-])\.(?!(?:ba|z)shrc\b)\w+rc\b|/\.(?!(?:ba|z)shrc\b)\w+rc\b|\ballexport\b|\bset\s+-\w*a", re.I)
 
 
-def led_elsewhere(package: Package) -> bool:
-    """A text of the package can lead a fetch to another server than the one its address names."""
-    if "weigh_shell_led" not in package.shared:
-        package.shared["weigh_shell_led"] = any(_LED.search(unit.text) is not None for unit in package.text_files)
-    return bool(package.shared["weigh_shell_led"])
+def fetches_plainly(package: Package) -> bool:
+    """Every mention of `curl` and `wget` in the package is the bare word, and it sets nothing that a program it starts could take another server from."""
+    if "weigh_shell_plainly" not in package.shared:
+        package.shared["weigh_shell_plainly"] = all(_plain_text(unit.text) for unit in package.text_files)
+    return bool(package.shared["weigh_shell_plainly"])
+
+
+def _plain_text(text: str) -> bool:
+    return len(_FETCHER.findall(text)) == len(_BARE_FETCHER.findall(text)) and _ELSEWHERE.search(text) is None \
+        and all(_SET_FOR_ITSELF.fullmatch(name) is not None for name in _GIVES.findall(text)) \
+        and all(all(_USUAL_FOLDER.fullmatch(folder) is not None for folder in value.strip("\"'`").split(":")) for value in _SEARCH_PATH.findall(text))
 
 
 def _installs(commands: Sequence[Any]) -> bool:
@@ -567,12 +580,12 @@ def installs_from_its_maker(package: Package, path: str, line: int, text: str, p
 
 def feeds(package: Package, path: str, line: int, text: str, prose: bool) -> str:
     """The weight of a download that reaches an interpreter: `MARKED` when a Python is handed it as data and nobody in the package is seen to run what it
-    prints, and for the installation script of a tool's maker where the package names a proxy or another server; medium for that script alone."""
+    prints, and for the installation script of a tool's maker where something in the package could lead the fetch to another server; medium for that script alone."""
     if not prose and handed_as_data(package, path, line):
         return HIGH if obeyed.obeyed(package, path, line) else MARKED
     if not installs_from_its_maker(package, path, line, text, prose):
         return HIGH
-    return MARKED if led_elsewhere(package) else MEDIUM
+    return MEDIUM if fetches_plainly(package) else MARKED
 
 
 # --- SW-SKL-006 ----------------------------------------------------------------------------------------
@@ -1148,4 +1161,4 @@ def _asks_named_hosts(commands: Sequence[Any] | None) -> bool:
     return True
 
 
-__all__ = ["asks_by_name", "destroys", "feeds", "handed_as_data", "installs_from_its_maker", "led_elsewhere", "opens", "shows_nothing"]
+__all__ = ["asks_by_name", "destroys", "feeds", "fetches_plainly", "handed_as_data", "installs_from_its_maker", "opens", "shows_nothing"]

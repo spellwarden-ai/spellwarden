@@ -50,14 +50,15 @@ _SERVED = {host: re.compile(path, re.I) for host, path in {
 _OPTIONS = re.compile(r"-[fsSLOoRqJ#]+|--(?:fail|silent|show-error|location|remote-name|output|output-document|quiet|create-dirs|progress-bar|retry)(?:=.*)?", re.S)  # the options that send a request nowhere else
 
 
-def of_a_maker(words: Sequence[str], addresses: Sequence[str]) -> bool:
-    """Every address is one at which the maker of a tool serves it, by https, and no option of the command can lead it elsewhere."""
+def of_a_maker(args: Sequence[Value], addresses: Sequence[str]) -> bool:
+    """Every address is one at which the maker of a tool serves it, by https, and no option of the command can lead it elsewhere:
+    each text that an argument can have is an operand or a known option. One that is not known, or begins with a part that is not, can be any option."""
     for address in addresses:
         host, slash, path = address.partition("://")[2].partition("/")
         served = _SERVED.get(host.lower())
         if served is None or not address.lower().startswith("https://") or ".." in address or served.fullmatch(slash + path) is None:
             return False
-    return bool(addresses) and all(word == "-" or not word.startswith("-") or _OPTIONS.fullmatch(word) is not None for word in words)
+    return bool(addresses) and all(arg.texts and all(text == "-" or text[:1] not in ("-", HOLE, "") or _OPTIONS.fullmatch(text) is not None for text in arg.texts) for arg in args)
 
 
 def installed(name: str, words: Sequence[str]) -> list[int]:
