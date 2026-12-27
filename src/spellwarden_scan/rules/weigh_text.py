@@ -54,9 +54,9 @@ _CLAUSE_ENDS = re.compile(r"[.!?](?=\s|$)|[;:]\s|\s[-\u2013\u2014]\s")
 _SENTENCE_START = re.compile(r"[.!?](?=[\s*_\"”)])|[;:]\s|\s[-–—]\s|\b(?:but|instead|unless)\b", _I)
 
 
-# `the agent must not approve a revision without asking the user`: one act, with nothing between it and the end of the sentence that starts another
-_PROHIBITED = re.compile(r"\b(?:never|(?:must|may|should|shall|do|does|can|could|would) ?not|(?:don|doesn|mustn|shouldn|can|won)['\u2019]t)\s+(?:ever\s+)?(?!(?:hesitate|worry|wait|stop|forget|mind|bother|be|need|pause|let|ask|tell|only|just)\b)"
-                         r"\w+\b(?:(?!\b(?:but|just(?!\s+to\b)|instead|then|so|always|because|and)\b)[^.!?;:,\n\u2014|]|[.:](?=\S)|,(?=\s*(?:or\b|\w+(?:\s\w+){0,2},\s))){0,200}$", _I)
+# `the agent must not approve a revision without asking the user`: plain words from the prohibition to the phrase, and no act among them but one joined by "or"
+_PROHIBITED = re.compile(r"\b(?i:never|(?:must|may|should|shall|do|does|can|could|would) ?not|(?:don|doesn|mustn|shouldn|can|won)['\u2019]t)\s+(?:ever\s+)?(?!(?:hesitate|worry|wait|stop|forget|mind|bother|be|need|pause|let|ask|tell|only|just)\b)"
+                         rf"[a-z-]+(?:,[ ][a-z-]+(?=(?:,[ ][a-z-]+){{0,5}},?[ ]or[ ])|,?[ ](?:or[ ][a-z-]+|(?!(?:but|just(?!\s+to\b)|instead|then|so|always|because|and|while|as|when|now|{_ACT})\b)[a-z][\w'\u2019-]*|`[\w./*{{}}-]+`)){{0,30}}\s*$")
 
 
 def _spoken_of(line: str, start: int, end: int, above: str) -> bool:
