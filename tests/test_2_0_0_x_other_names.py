@@ -87,3 +87,9 @@ def test_other_functions_and_mentions_are_no_finding(path, text):
 def test_many_mentions_are_said_so_often_and_then_once():
     """Many mentions of one name in one text: 64 of them, and that the rest was not read."""
     assert sorted(found("a.py", "T = [\n" + "exec,\n" * 20_000 + "]\n")) == ["low"] + ["medium"] * 64
+
+
+def test_a_name_with_many_values_that_are_no_table_is_read_in_full() -> None:
+    """`lines` holds texts and no functions, so there is nothing to look for in it and no line is said to be past a bound."""
+    text = "def out(a):\n    lines = []\n" + "    lines = lines + [a]\n" * 100 + "    lines.append('x')\n    return lines[len(a) - 1].strip()\n"
+    assert found("a.py", text) == []

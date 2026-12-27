@@ -160,6 +160,7 @@ _GIVEN_ON: dict[str, tuple[str, ...] | None] = {
     "argument_list": None, "arguments": None, "list": None, "tuple": None, "set": None, "array": None, "return_statement": None, "expression_list": None, "conditional_expression": None, "boolean_operator": None,
     "assignment_expression": ("right",), "augmented_assignment_expression": ("right",), "variable_declarator": ("value",), "assignment_pattern": ("right",), "arrow_function": ("body",), "ternary_expression": ("consequence", "alternative"),
     "sequence_expression": None, "object": None, "field_definition": ("value",), "public_field_definition": ("value",)}
+_TABLES = frozenset({"dictionary", "object", "list", "tuple", "array", "expression_list"})
 _LITERALS = frozenset({"array", "string", "template_string", "regex", "object", "number", "arrow_function", "function_expression", "function", "generator_function", "class"})
 _RUNNING_MODULES = frozenset({"os", "subprocess", "pty", "commands", "popen2", "child_process", "posix", "nt"})
 _SAME_MODULE = {"posix": "os", "nt": "os", "_posixsubprocess": "subprocess", "fs/promises": "fs", "vm2": "vm", "shell": "shelljs"}
@@ -1490,9 +1491,8 @@ class Program(Ledger):
             base, hidden = self.callee(owner, frame, depth + 1)
             if base is None or key is None:
                 if owner is not None and key is not None and owner.type in ("identifier", "dictionary", "object", "list", "tuple", "array"):
-                    wanted = self.value(key, frame)[0].v
-                    return self._entry(owner, wanted if isinstance(wanted, (str, int)) else None, frame, depth), False
-                if key is not None and not self.python and self.text_from(key, frame) == "constructor" and self._of_a_function(owner):
+                    return self._entry(owner, key, frame, depth), False
+                if key is not None and not self.python and self._of_a_function(owner) and self.text_from(key, frame) == "constructor":
                     return "Function", True
                 return None, False
             found = self.text_from(key, frame) if key.type != "slice" else None
@@ -1527,21 +1527,24 @@ class Program(Ledger):
             owner = owner.named_children[-1]
         return named is not None and self.word(named) == "constructor" or owner is not None and owner.type in _LITERALS
 
-    def _entry(self, owner: Any, wanted: str | int | None, frame: Frame, depth: int) -> str | None:
-        """A function out of a table the file writes: `{"run": os.system}["run"]`, `[exec][0]`; `wanted` None is any entry of it."""
+    def _entry(self, owner: Any, key: Any, frame: Frame, depth: int) -> str | None:
+        """A function out of a table the file writes: `{"run": os.system}["run"]`, `[exec][0]`; `key` is the word of a member or a node, whose value is
+        worked out for a table only, and any entry counts where that gives none."""
+        def of(table: Any) -> str | None:
+            wanted = key if isinstance(key, str) else self.value(key, frame)[0].v
+            return self._out_of(table, wanted if isinstance(wanted, (str, int)) else None, frame, depth)
+
         if owner.type != "identifier":
-            return self._out_of(owner, wanted, frame, depth)
+            return of(owner)
         name = self.word(owner)
         func = frame.func
         while func >= 0:
-            held = self.defs.get((func, name), [])
-            if len(held) > SITES:
+            tables = [made.node for made in self.defs.get((func, name), []) if made.kind == "=" and made.node.type in _TABLES]
+            if len(tables) > SITES:
                 self.missed = True
-            for made in held[-SITES:]:
-                if made.kind == "=":
-                    found = self._out_of(made.node, wanted, frame, depth)
-                    if found is not None:
-                        return found
+            for table in tables[-SITES:]:
+                if (found := of(table)) is not None:
+                    return found
             func = self.functions[func].parent
         return None
 
