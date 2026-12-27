@@ -954,13 +954,16 @@ def _decode_and_run(package: Package, unit: TextFile | CodeBlock) -> Iterator[Fi
             yield _finding("SW-SKL-004", "critical", TITLES["SW-SKL-004"], path, number, line, malicious=True)
 
 
-_A_PATTERN = re.compile(r"(?<=\s)-[a-zA-Z]*[EP][a-zA-Z]*\s+(?:'[^']*'|\"[^\"$`]*\")")
+_LINE_READ = 4000  # a longer line is no command that somebody wrote to look for one
+_A_PATTERN = re.compile(r"(?<![^\s|;&(])(?:[ef]?grep|rg|\$\{?G(?:REP)?\}?)(?:\s+-[a-zA-Z]{1,8}){1,4}\s+(?:'[^']*'|\"[^\"$`]*\")")
 _INTO_A_FILE = re.compile(r"\b(?:ba|da)?sh\s+-c\s+'base64\s+(?:-d|-D|--decode)\s+(?:[^\s'|;&<>]|<\w{1,40}>)+\s*>\s*(?P<file>[^\s'|;&<>]+)(?:\s*&&\s*chmod\s+[0-6][0-4][0-4]\s+(?P=file))?\s*'")
 
 
 def _names_a_decoder(line: str) -> bool:
     """The decoder of the line stands in a pattern that a search looks for (`grep -E 'mkfifo|base64 -d'`), or writes to a file that nobody can run from
     there. A way of reading, and no proof: for a mark."""
+    if len(line) > _LINE_READ:
+        return False
     rest = _INTO_A_FILE.sub(" ", _A_PATTERN.sub(" ", line))
     return rest != line and _DECODER.search(rest) is None and _PS_DECODER.search(rest) is None
 

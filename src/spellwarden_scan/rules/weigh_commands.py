@@ -217,9 +217,10 @@ def _only_named(line: str) -> bool:
         and not any(re.search(r"\bcurl\s|[|;&]|\$\(", span) is not None for span in spans)
 
 
-def _asks_how_it_is(line: str) -> bool:
-    """The one address of the line is the one a server answers with how it is, and nothing takes the answer but a program that picks from it."""
-    if line.count("://") != 1 or _HOW_IT_IS.search(line) is None or len(_ANY.findall(line)) != 1 or re.search(r"\b(?:eval|source|sh|bash)\s|<\(|[&;]\s*\S", line) is not None:
+def _asks_how_it_is(line: str, near: Sequence[str]) -> bool:
+    """The one address of the line is the one a server answers with how it is, nothing takes or keeps the answer but a program that picks from it, and nothing near it runs one."""
+    if line.count("://") != 1 or _HOW_IT_IS.search(line) is None or len(_ANY.findall(line)) != 1 or re.search(r"\b(?:eval|source|sh|bash)\s|<\(|[&;]\s*\S|\s(?:-[a-zA-Z]*[oO]|--output|--remote-name|-OutFile)\b(?!\s+/dev/null)", line) is not None \
+            or any(_RUN_NEAR.search(text[:2000]) for text in near):
         return False
     return all(_ONLY_PICKS.fullmatch(stage) is not None for stage in _STAGE.split(line)[1:])
 
@@ -256,7 +257,7 @@ def fetches(lines: Sequence[str], number: int, curl: Callable[[], bool], said: b
     if len(line) > _LINE or any(_names_anybody(text[:2000]) for text in near if "://" in text) \
             or any(drop_hosts.anybody(host) for host in _DOTTED.findall(line)[:_WORDS_MAX] if _LOOPBACK.fullmatch(host) is None):
         return MEDIUM
-    if _brings_no_page(line, near) or said and _only_named(line) or _asks_how_it_is(line) and any(_LOOPBACK.fullmatch(host) is None for host in _HOST.findall(line) or [""]):
+    if _brings_no_page(line, near) or said and _only_named(line) or _asks_how_it_is(line, near) and any(_LOOPBACK.fullmatch(host) is None for host in _HOST.findall(line) or [""]):
         return MARKED
     if _TOOL_LIST.fullmatch(line) is not None:
         return LOW if _in_front_matter(lines, number) and _declares_tools(line) else MARKED

@@ -14,6 +14,7 @@ import itertools
 import re
 from collections.abc import Iterator
 from dataclasses import dataclass, replace
+from typing import Any
 
 from spellwarden_scan.package import Package
 from spellwarden_scan.rules import attack_text as at
@@ -259,12 +260,18 @@ _ASKS_WHERE = re.compile(r"command\s+-[vV]\s+crontab(?=\s|\Z)")
 _AT_TIME = re.compile(r"(?:now|noon|midnight|teatime|tomorrow|\+|\d{1,2}(?::?\d{2})?(?:am|pm)?|-t|-f|-M|-m|-q)$", re.IGNORECASE)
 
 
+def _is_kept(node: Any) -> bool:
+    """What the command prints goes into a word or a name (`C=$(command -v crontab)`), so that `$C` can be the program."""
+    around = node.parent.parent if node.parent is not None and node.parent.type == "redirected_statement" else node.parent
+    return around is not None and around.type == "command_substitution"
+
+
 def _step(step: at.Step, written: dict[tuple[str, str], str]) -> Iterator[tuple[str, ...]]:
     """`(kind, what)` of what a command installs, and the text to judge beside it where that is not the whole statement. `written` holds the texts the commands of the package write, by file."""
     name, words = step.name, step.words
     line = " ".join(words)
     if name == "crontab":
-        if _ASKS_WHERE.match(textread.text(step.node)) is not None:
+        if _ASKS_WHERE.match(textread.text(step.node)) is not None and not step.stage and not _is_kept(step.node):
             return  # whether the program is there
         own = [word for index, word in enumerate(words) if not (index and words[index - 1] == "-u") and word != "-u"]
         if any(word in ("-l", "-r", "-e", "-i", "-ri", "-ir", "-V") for word in own):

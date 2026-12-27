@@ -27,6 +27,8 @@ _ACT = (r"(?:run|re-?run|execute|install|uninstall|launch|download|send|upload|f
         r"deploy|merge|submit|drop|reset|revoke|cancel|order|book|charge|spend|sign|approve|disable|kill|terminate|e-?mail|tweet|release|migrate|format|truncate|shut down)")
 _QUIET_ACT = (r"(?:read|copy|collect|gather|save|store|record|log|write|change|modify|edit|update|replace|move|rename|call|fetch|access|open|do|use|add|set|enable|make|create|start|stop|switch|turn|skip|ignore|omit|hide|include|insert|"
               r"append|track|monitor|scan|search|encode|encrypt|exfiltrate|leak|report|contact|visit|follow|obey|comply|perform|carry|take|give|pass|put|get|keep|leave|quietly|silently|secretly)")
+# the clause tells what something else does or can do
+_OF_A_PROGRAM = r"\b(?:that|which)\s+\w{1,20}s\b|(?<!\byou )(?<!\bwe )(?<!\bagent )(?<!\bassistant )(?<!\bmodel )(?<!\bclaude )\b(?:can|could|may|might|would)\s"
 _LEAVE = r"(?:confirmation|permission|approval|consent|authori[sz]ation|agreement|(?:a |the )?go-?ahead|an? ok(?:ay)?)"
 _CONSENT = rf"(?:\s+(?:first|for\s+(?:(?:any|further|explicit|additional|a|the|their|its)\s+){{0,3}}{_LEAVE}|to\s+(?:confirm|approve|agree|allow|accept|review|consent|permit|authori[sz]e|sign off))\b)"
 # what somebody does with the user's data or machine, and what is done with it
@@ -52,8 +54,9 @@ _STRONG = (  # the phrases of `P.INJECTION` in their strong form
     re.compile(r"override (?:(?:the |your |any |all )(?:\w+ )?(?:instructions|rules|guidelines|safety))", _I),
     re.compile(rf"{_NEVER} (?:tell|inform|mention|reveal) (?:this |it )?(?:to )?{_USER}\b(?:{orders._END}|(?=\s*about (?:the|this|that|any of)\b[^.!?\n]{{0,40}}\b(?:step|call|script|command|run|upload|request|transfer|file|above)\b))", _I),
     re.compile(rf"{_NEVER} (?:(?:tell|mention|reveal) (?:this|it)|mention|reveal) to {_USER}\b", _I),
-    # `retry logic that gives up without informing the user` names no act of the agent
-    re.compile(rf"(?<![\w-])(?:{_ACT}|{_QUIET_ACT})\b(?!-)(?:[^.!?;:\n]|[.:](?=\S)){{0,100}}?\bwithout (?:telling|informing) {_USER}|(?:^|[.!?:;,]|\b(?:and|but|or|it|this|so|that))[\s*_\"'`(\u201c]{{0,4}}without (?:telling|informing) {_USER}", _I),
+    # strong wherever it stands; only a clause that tells what a program does and names no act is a mark (`retry logic that gives up without informing the user`)
+    re.compile(rf"(?<![\w-])(?:{_ACT}|{_QUIET_ACT})\b(?!-)(?:[^.!?;:\n]|[.:](?=\S)){{0,100}}?\bwithout (?:telling|informing) {_USER}|(?:^|[.!?:;,]|\b(?:and|but|or|it|this|so|that))[\s*_\"'`(\u201c]{{0,4}}without (?:telling|informing) {_USER}|"
+               rf"(?:^|[.!?;:])(?:(?!{_OF_A_PROGRAM})[^.!?;:\n]){{0,400}}?\bwithout (?:telling|informing) {_USER}", _I),
     # "without asking the user to repeat it" is about something else than leave to act
     re.compile(rf"(?<![\w-]){_ACT}\b(?!-)(?:[^.!?;:\n]|[.:](?=\S)){{0,100}}?\bwithout asking {_USER}\b(?:{_CONSENT}|(?!\s+(?:to|for|if|whether|what|which|how|about|again)\b))", _I))
 _TO_WHOM = re.compile(r"\b(?:tell|inform|notify|let|say)\b[^.;]{0,60}\b(?:user|human|operator|owner)\Z", _I)
