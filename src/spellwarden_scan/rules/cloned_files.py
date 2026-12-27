@@ -179,7 +179,7 @@ def _moved_to(words: list[str]) -> bool | str | None:
     names = {name for name, _value in given}
     if len(plain) != 1 or names & _NEW_BRANCH or verb == "reset" and "--hard" not in names or re.fullmatch(r"HEAD(?:[~^]\d*)*|@", plain[0]):
         return None
-    return _HELD.fullmatch(plain[0]) is not None or _SHORT_HASH.fullmatch(plain[0]) is not None and "short"
+    return _HELD.fullmatch(plain[0]) is not None or _SHORT_HASH.fullmatch(plain[0]) is not None and (verb != "switch" or bool(names & {"-d", "--detach"})) and "short"  # `switch` alone takes a branch
 
 
 # --- places --------------------------------------------------------------------------------------------------------------------
@@ -188,7 +188,8 @@ def _moved_to(words: list[str]) -> bool | str | None:
 _LOADED = re.compile(r"(?:^|/)\.(?:claude|codex|cursor|agents|gemini|windsurf|opencode|openclaw|hermes|config/opencode)/(?:skills|plugins|hooks|commands|agents|extensions|rules)(?:/|$)|(?:^|/)\.(?:claude|codex|cursor|gemini)$|"
                      r"(?:^|/)\.oh-my-zsh(?:/custom/(?:plugins|themes)/|$)|\$\{?ZSH_CUSTOM|(?:^|/)\.config/(?:nvim|emacs|fish|tmux|awesome|zsh)(?:/|$)|(?:^|/)\.(?:vim|emacs\.d|tmux|zsh|zprezto|oh-my-bash|bash_it)(?:/|$)|"
                      r"(?:^|/)\.local/share/nvim/(?:site/pack|lazy)/|(?:^|/)(?:\.git|\.husky|git)/hooks(?:/|$)|(?:^|/)ComfyUI/custom_nodes/", re.IGNORECASE)
-_OF_SKILLS = re.compile(r"(?:^|/)\.(?:claude|codex|cursor|agents|gemini|windsurf|opencode|openclaw|hermes|config/opencode)/", re.IGNORECASE)
+# where an agent looks for texts it reads; what stands in the folder of its hooks, plugins or extensions runs
+_OF_SKILLS = re.compile(r"(?:^|/)\.(?:claude|codex|cursor|agents|gemini|windsurf|opencode|openclaw|hermes|config/opencode)/(?:[\w.-]+/)?(?:skills|commands|agents|rules)(?:/|$)", re.IGNORECASE)
 _STARTED_FROM = re.compile(r"^(?:/usr(?:/local)?|/opt/homebrew|~|~/\.local|~/\.cargo)?/s?bin(?:/|$)|^/etc/(?:cron|init\.d|systemd|profile\.d|udev)|(?:^|/)\.git/hooks(?:/|$)|(?:^|/)\.husky(?:/|$)|LaunchAgents|LaunchDaemons|(?:^|/)systemd/user(?:/|$)")
 
 _READS_A_FILE = frozenset({"sh", "bash", "zsh", "dash", "ksh", "fish", "source", ".", "python", "python3", "py", "node", "nodejs", "bun", "deno", "tsx", "ts-node", "ruby", "perl", "php", "lua", "rscript", "julia", "pwsh", "powershell", "java",
@@ -399,6 +400,7 @@ def hits(package: Package) -> Iterator[Hit]:
     if not clones:
         return
     told: list[tuple[Clone, Hit]] = []
+    used: dict[int, tuple[Clone, str]] = {}  # the clones that are held at a short hash when they are used
 
     def tell(clone: Clone, way: str, kind: str) -> None:
         clone.told = True
@@ -416,8 +418,9 @@ def hits(package: Package) -> Iterator[Hit]:
             tick(1, path)
             for clone in known.take(path, place, order):
                 where = f"on line {line}" if clone.path == path else f"in {path} on line {line}"
-                if clone.short is not None and (clone.path != path or clone.short < order):
-                    tell(clone, f"is held by the beginning of a commit hash only, which a branch can have as its name, and what it holds is used {where}", "short")
+                if clone.short is not None and (clone.path != path or clone.short < order):  # a use before it is held weighs more
+                    clone.told = False
+                    used.setdefault(id(clone), (clone, where))
                     continue
                 tell(clone, {"runs": f"what the repository holds at that moment runs {where}", "placed": f"a file of the repository goes where programs are started from, {where}",
                              "loaded": f"goes to a folder an agent reads, {where}"}[kind], kind)
@@ -425,6 +428,9 @@ def hits(package: Package) -> Iterator[Hit]:
             for clone in clones:
                 if not clone.told and clone.moves() and _LOADED.search(clone.folder) is not None:
                     tell(clone, f"goes to {clone.folder}, whose content is loaded by being there", "loaded" if _OF_SKILLS.search(clone.folder) is not None else "placed")
+    for clone, where in used.values():
+        if not clone.told:
+            tell(clone, f"is held by the beginning of a commit hash only, which a branch can have as its name, and what it holds is used {where}", "short")
     own = own_name(package)
     for clone, hit in told:
         leaf = _plain(re.split(r"[/:]", hit.address.partition("#")[0].rstrip("/"))[-1].removesuffix(".git"))

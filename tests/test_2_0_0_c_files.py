@@ -454,7 +454,16 @@ def test_each_reader_tells_the_meter_about_the_words_of_a_command(read):
 @pytest.mark.parametrize(("text", "want"), [
     (f"git clone {KIT}\ncd kit\ngit checkout 3f9a1c2\nmake", "low"), (f"git clone {KIT}\ncd kit\nmake\ngit checkout 3f9a1c2", "medium"), (f"git clone {KIT}\ncd kit\ngit checkout 3f9a1c2\ngit pull\nmake", "medium"),
     (f"git clone {KIT}\ncd kit\ngit checkout main\ngit checkout 3f9a1c2\nmake", "medium"), (f"git clone {KIT}\ncd kit\ngit checkout defaced\nmake", "medium"),
-    (f"git clone {KIT}\ncd kit\ngit checkout v1.4.2\ngit checkout 3f9a1c2\nmake", "low"), (f"git clone {KIT}\ncd kit\ngit checkout 3f9a1c2\ngit checkout v1.4.2\nmake", "-"),
+    (f"git clone {KIT}\ncd kit\ngit checkout v1.4.2\ngit checkout 3f9a1c2\nmake", "low"), (f"git clone {KIT}\ncd kit\ngit switch 3f9a1c2\nmake", "medium"),
+    (f"git clone {KIT}\ncd kit\ngit switch --detach 3f9a1c2\nmake", "low"), (f"git clone {KIT} ~/.claude/hooks/kit", "medium"), (f"git clone {KIT} ~/.claude/plugins/kit", "medium"),
+    (f"git clone {KIT} ~/.claude/commands/kit", "low"), (f"git clone {KIT}\ncd kit\ngit checkout 3f9a1c2\ngit checkout v1.4.2\nmake", "-"),
 ])
 def test_a_short_hash_holds_a_clone_but_for_a_branch_of_its_name(text: str, want: str) -> None:
     assert graded("037", text) == want
+
+
+def test_a_use_before_the_short_hash_or_of_another_kind_is_not_covered_by_it() -> None:
+    first = f"git clone {KIT}\ncd kit\n"
+    assert graded("037", first + "git checkout 3f9a1c2\nmake\ncd ..\ncp kit/hook ~/.git/hooks/post-commit") == "low"
+    assert graded_of("037", {"scripts/a.sh": first + "git checkout 3f9a1c2\n", "scripts/b.sh": "sh kit/run.sh\n"}) == "low"
+    assert graded_of("037", {"scripts/a.sh": first + "make\ngit checkout 3f9a1c2\nmake install\n"}) == "medium"
