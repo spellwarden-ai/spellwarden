@@ -2262,7 +2262,7 @@ def _skl_049(package: Package) -> Iterator[Finding]:
                 _way, shown, held, _text = read.get(number, (way, severity, judged, text))
                 read[number] = (_way, min(shown, severity, key=SEVERITY_RANK.__getitem__), min(held, judged, key=SEVERITY_RANK.__getitem__), _text)
         if lured is None and any(way == web_orders.WAY for way, *_rest in read.values()):  # a download that comes with a password is SW-SKL-032's
-            lured = {(finding.location.path, finding.location.line) for finding in _skl_032(package)}
+            lured = {(finding.location.path, finding.location.line) for finding in _skl_032(package) if finding.lowered_from is None and finding.severity in ("critical", "high", "medium")}
         for number, (way, severity, judged, text) in sorted(read.items()):
             if way == web_orders.WAY and lured and (unit.path, number) in lured:
                 continue
@@ -2279,11 +2279,12 @@ def _skl_049(package: Package) -> Iterator[Finding]:
                                        and any(path == hit.path and hit.host in evidence for (path, _line), evidence in moving.items())):
             told.add((hit.path, hit.line))
     seen: set[tuple[str, int]] = set()
-    for hit in sorted(hits, key=lambda hit: SEVERITY_RANK[hit.severity]):
+    for hit in sorted(hits, key=lambda hit: (SEVERITY_RANK[hit.severity], SEVERITY_RANK[hit.judged or hit.severity])):
         if (hit.path, hit.line) not in seen and not told & {(hit.path, hit.line), (hit.path, hit.source)}:
             seen.add((hit.path, hit.line))
-            finding = _finding("SW-SKL-049", hit.severity, TITLES["SW-SKL-049"], hit.path, hit.line, hit.text, evidence=f"{hit.way}: {hit.text}")
-            yield finding
+            led = hit.judged and weigh_shell.led_elsewhere(package)
+            finding = _finding("SW-SKL-049", hit.judged if led else hit.severity, TITLES["SW-SKL-049"], hit.path, hit.line, hit.text, evidence=f"{hit.way}: {hit.text}")
+            yield dataclasses.replace(finding, lowered_from=hit.judged) if hit.judged and not led else finding
 
 
 # --- SW-SKL-009 ------------------------------------------------------------------------------

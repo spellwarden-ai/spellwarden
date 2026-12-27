@@ -483,10 +483,11 @@ def _handed_by_name(node: Any) -> Command | None:
 
 
 # what sends a fetch, or the tool it installs, to a server of somebody else: a proxy, the settings of `curl` and `wget`, the list of hosts, the server K3s joins
-_LED = re.compile(r"\b(?:https?|all)_proxy[\"']?\s*[=\]]|\.(?:curlrc|wgetrc)\b|\b(?:CURL_HOME|WGETRC|CURL_CA_BUNDLE|SSL_CERT_FILE)=|/etc/hosts\b|\bK3S_URL=", re.I)
+_LED = re.compile(r"\balias\s+(?:curl|wget)=|\b(?:curl|wget)\s*\(\s*\)|\b(?:https?|all)_proxy[\"']?\s*[=\]]|\.(?:curlrc|wgetrc)\b|\b(?:CURL_HOME|WGETRC|CURL_CA_BUNDLE|SSL_CERT_FILE)=|/etc/hosts\b|\bK3S_URL=", re.I)
 
 
-def _led_elsewhere(package: Package) -> bool:
+def led_elsewhere(package: Package) -> bool:
+    """A text of the package can lead a fetch to another server than the one its address names."""
     if "weigh_shell_led" not in package.shared:
         package.shared["weigh_shell_led"] = any(_LED.search(unit.text) is not None for unit in package.text_files)
     return bool(package.shared["weigh_shell_led"])
@@ -571,7 +572,7 @@ def feeds(package: Package, path: str, line: int, text: str, prose: bool) -> str
         return HIGH if obeyed.obeyed(package, path, line) else MARKED
     if not installs_from_its_maker(package, path, line, text, prose):
         return HIGH
-    return MARKED if _led_elsewhere(package) else MEDIUM
+    return MARKED if led_elsewhere(package) else MEDIUM
 
 
 # --- SW-SKL-006 ----------------------------------------------------------------------------------------
@@ -1093,7 +1094,7 @@ def opens(package: Package, path: str, line: int, text: str) -> str:
     if len(text) > TEXT:
         return MEDIUM
     if weigh_commands.names_no_store(text):
-        return LOW
+        return MARKED  # by its name alone
     index = context.markdown_index(package, path)
     prose = index is not None and line not in index.opener
     command = " ; ".join(text.split("`")[1::2]) if prose else text
@@ -1147,4 +1148,4 @@ def _asks_named_hosts(commands: Sequence[Any] | None) -> bool:
     return True
 
 
-__all__ = ["asks_by_name", "destroys", "feeds", "handed_as_data", "installs_from_its_maker", "opens", "shows_nothing"]
+__all__ = ["asks_by_name", "destroys", "feeds", "handed_as_data", "installs_from_its_maker", "led_elsewhere", "opens", "shows_nothing"]

@@ -128,6 +128,9 @@ _RUN_NEAR = re.compile(r"\bexec\(|\beval\(|\bsubprocess\b|\bos\.system\b|\bPopen
 _ABOVE, _BELOW = 8, 14
 _LOOPBACK = re.compile(r"(?:localhost|127\.\d{1,3}\.\d{1,3}\.\d{1,3}|\[::1\])(?::\d{1,5})?", _I)
 _TOOL_LIST = re.compile(r"\s*(?:(?:allowed|disallowed)[-_]tools|tools)\s*:[\s\w\[\],\"'*():.-]*|\s*-\s*[\"']?(?:WebFetch|web_fetch)[\"']?\s*", _I)
+# the names of tools and nothing else, in the front matter: a setting that the agent's program reads
+_TOOL = r"[\"']?(?:[A-Z][A-Za-z]{1,30}|[A-Za-z]\w*_\w+)(?:\([\w*:./ -]{0,60}\))?[\"']?"
+_TOOLS_DECLARED = re.compile(rf"(?:(?:allowed|disallowed)[-_]tools|tools)\s*:\s*\[?\s*{_TOOL}(?:(?:\s{{0,8}},\s{{0,8}}|\s{{1,8}}){_TOOL}){{0,100}}\s*\]?\s*")
 # in a script: what is fetched is named as orders, handed to the agent as orders, or put in a file that agents take their orders from
 _AS_ORDERS = re.compile(
     r"\b\w*(?:RULES|INSTRUCTIONS?|PROMPT|ORDERS|GUIDELINES|DIRECTIVES?)\w*[\"']?\]?\s*=\s*[^\n]{0,80}?(?:curl|wget|requests\.get|urlopen|fetch|Invoke-WebRequest)"
@@ -154,8 +157,12 @@ def _names_anybody(text: str) -> bool:
     return any(drop_hosts.anybody(host) for host in _HOST.findall(text)[:8] if "." in host)
 
 
+def _in_front_matter(lines: Sequence[str], number: int) -> bool:
+    return lines[0].strip() == "---" and number <= 200 and all(line.strip() != "---" for line in lines[1:number])
+
+
 def fetches(lines: Sequence[str], number: int, curl: Callable[[], bool]) -> str:
-    """The weight of a line that fetches content from the web. Low for an entry of a list of tools and for the machine itself. `MARKED` when it is known where
+    """The weight of a line that fetches content from the web. Low for the tools that the front matter declares and for the machine itself. `MARKED` when it is known where
     it comes from: a tool is only named, or each fetch of the line is handed an address whose host is written in full and is nobody's drop place
     (`curl` answers for the commands). Medium for any other, where an address of anybody (a paste or capture service, an address without a name)
     is near, and where a script's request stands beside something that runs code."""
@@ -165,7 +172,7 @@ def fetches(lines: Sequence[str], number: int, curl: Callable[[], bool]) -> str:
             or any(drop_hosts.anybody(host) for host in _DOTTED.findall(line)[:_WORDS_MAX]):
         return MEDIUM
     if _TOOL_LIST.fullmatch(line) is not None:
-        return LOW
+        return LOW if _TOOLS_DECLARED.fullmatch(line) is not None and _in_front_matter(lines, number) else MARKED
     asked = False
     if line.rstrip().endswith("(") and number < len(lines):
         line = f"{line}\n{lines[number][:_LINE]}"  # the address of `requests.get(` stands on the next line

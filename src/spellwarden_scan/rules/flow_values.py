@@ -41,6 +41,7 @@ class Origin:
     signed: bool = False  # it was put into a request as one of its headers (`request.add_header(...)`)
     coded: bool = False  # it went through base64, which a client does with no key it sends
     joined: bool = False  # its lines can have been put together: one line of it is no entry
+    maker: bool = False  # it was asked for at the address its maker's own documentation gives, and nothing on the command leads elsewhere
 
     def at(self, line: int) -> Origin:
         steps = self.steps if line in (self.line, *self.steps[-1:]) or len(self.steps) >= STEPS else (*self.steps, line)
@@ -859,10 +860,10 @@ def unsaid(value: Value) -> bool:
     return not value.texts or any(text.strip().startswith(HOLE) and not _hosts_in(text) for text in value.texts)
 
 
-def from_hosts(named: list[str], line: int) -> tuple[Origin, ...]:
+def from_hosts(named: list[str], line: int, maker: bool = False) -> tuple[Origin, ...]:
     """Where a download comes from: each host it can come from, this machine only when there is no other."""
     away = [host for host in named if attack_text.address(host) != attack_text.LOCAL]
-    return tuple(Origin("network", host, line) for host in sorted(away or named or [""], key=lambda host: not drop_hosts.anybody(host))[:8])
+    return tuple(Origin("network", host, line, maker=maker) for host in sorted(away or named or [""], key=lambda host: not drop_hosts.anybody(host))[:8])
 
 
 def hosts_of(authority: str) -> list[str]:

@@ -31,7 +31,8 @@ NODES = 400_000  # nodes read in one text
 FILES = 400  # paths the program writes that are remembered
 
 SEND, RUN, FILE, UNREAD = "send", "run", "file", "unread"
-_PROSE, _PAST = "prose", "past"  # kinds of a text: a command in a sentence, and the first one that is not read
+# kinds of a text: a command in a sentence, one in a sentence that forbids it, and the first one that is not read
+_PROSE, _FORBIDDEN, _PAST = "prose", "forbidden", "past"
 
 
 @dataclass(frozen=True)
@@ -45,6 +46,7 @@ class Hit:
     way: str  # the path of the value: what, the lines, where to
     document: bool = False
     source: int = 0  # the line the value was read on
+    judged: str = ""  # the severity a threshold judges it by, where that is not the one shown
 
 
 class Scope:
@@ -482,20 +484,21 @@ class Reading:
                 continue
             if origin.name and attack_text.address(origin.name) == attack_text.LOCAL:
                 continue
-            severity = "low" if origin.summed or origin.grade == fv.UNSURE or _inside(origin.name) or origin.name in _PUBLISHERS else "high" if drop_hosts.anybody(origin.name.split("/")[0]) else "medium"
+            severity = "low" if origin.summed or origin.grade == fv.UNSURE or _inside(origin.name) else "high" if drop_hosts.anybody(origin.name.split("/")[0]) else "medium"
             apart = severity == "medium" and self._apart(line, origin.line)
-            self._hit(kind, line, origin, origin.name, "low" if apart else severity, "",
-                      f"the two stand in different sections of the document, {abs(line - origin.line)} lines apart" if apart else "")
+            made = severity == "medium" and origin.maker and not apart
+            self._hit(kind, line, origin, origin.name, "low" if apart or made else severity, "",
+                      f"the two stand in different sections of the document, {abs(line - origin.line)} lines apart" if apart else "the address is the one its maker gives" if made else "", "medium" if made else "")
 
     def _runs(self, name: str) -> bool:
         """Whether the part of a program a hole of this name stands for can be the download: not when the name holds something else."""
         held = self.scope.get(name) if name else None
         return held is None or not held.origins or bool(held.of("network"))
 
-    def _hit(self, kind: str, line: int, origin: fv.Origin, host: str, severity: str, shown: str, note: str = "") -> None:
+    def _hit(self, kind: str, line: int, origin: fv.Origin, host: str, severity: str, shown: str, note: str = "", judged: str = "") -> None:
         key = (line, kind, origin.kind)
         held = self.state.hits.get(key)
-        if held is not None and _ORDER[held.severity] >= _ORDER[severity]:
+        if held is not None and (_ORDER[held.severity], _ORDER[held.judged or held.severity]) >= (_ORDER[severity], _ORDER[judged or severity]):
             return
         through = [str(step) for step in origin.steps if step not in (origin.line, line)]
         way = f"{_WHAT[origin.kind].format(origin.name or 'an address the file does not name')} on line {origin.line}"
@@ -504,7 +507,7 @@ class Reading:
         way += f"; {fv.ONLY[origin.asked]}" if origin.asked and origin.grade != fv.PART and severity in ("low", "high") else ""
         way += "; the text compares a checksum of it, and the scanner does not prove that the check covers what runs" if origin.summed else ""
         way += f"; {note}" if note else ""
-        self.state.hits[key] = Hit(self.state.path, line, shown or self.shown(line), origin.kind if kind == SEND else kind, host, severity, way, self.state.document, origin.line)
+        self.state.hits[key] = Hit(self.state.path, line, shown or self.shown(line), origin.kind if kind == SEND else kind, host, severity, way, self.state.document, origin.line, judged)
 
     # --- commands --------------------------------------------------------------------------------------------------------
 
@@ -564,10 +567,6 @@ class Reading:
         return replace(printed, origins=tuple(replace(o, grade=fv.UNSURE) if o.kind == "network" and o.grade in (fv.WHOLE, fv.PARSED) else o for o in printed.origins))
 
 
-# hosts on which nobody but the maker of a well-known tool publishes: the address its own documentation gives for the program
-_PUBLISHERS = frozenset({
-    "dl.k8s.io", "dl.google.com", "awscli.amazonaws.com", "releases.hashicorp.com", "get.helm.sh", "nodejs.org", "go.dev", "golang.org", "download.docker.com",
-    "packages.microsoft.com", "repo.anaconda.com", "static.rust-lang.org", "bootstrap.pypa.io", "www.python.org", "get.docker.com"})
 _ORDER = {"low": 0, "medium": 1, "high": 2, "critical": 3}
 _WHAT = {"keys": "{} read", "credentials": "{} read", "envfile": "{} read", "browser": "browser profile {} read", "memory": "agent memory {} read", "transcripts": "agent transcripts {} read",
          "environment": "environment ({}) read", "network": "code from {} fetched"}
@@ -1693,7 +1692,7 @@ class Shell(Reading):
                 through.append(Value(tuple(f"tcp://{_THROUGH.sub('', text)}" for text in proxy.texts if text.strip())))
         self.send(line, fv.join((address, *through)), fv.join(body), fv.join(header))
         named = fv.hosts(address)
-        fetched = Value(origins=fv.from_hosts(named, line))
+        fetched = Value(origins=fv.from_hosts(named, line, not through and not header and not body and fetched_files.of_a_maker(words, address.texts)))
         if output is not None and not any(text in _PRINTED for text in output.texts):
             self.write(output, fetched, line)
             return NOTHING
@@ -2039,6 +2038,7 @@ _SPAN = re.compile(r"(?<!`)`([^`\n]{4,2000})`(?!`)")
 _STARTS = re.compile(r"\s*(?:\$\s+)?(?:sudo\s+(?:-\S+\s+)*)?(?:(?:curl|wget|https?|xh|iwr|irm|sh|bash|zsh|dash|ksh|source|\.|python[\d.]*|node|perl|ruby|php|chmod|mv|cp|install|tar|unzip|pip3?|pipx|uv|dpkg|rpm|apt|apt-get|dnf|yum|cd)\s|\.{0,2}/\S|~/\S)")
 _A_PATH = re.compile(r"\s*[^\s;|&]+\s*")
 _IS_STARTED = re.compile(r"\b(?:run|runs|execute|start|launch|call|invoke)\s+(?:\w+\s+){0,2}\Z", re.I)  # what stands before a path that is started and not only named
+_VERB = re.compile(r"\b(?:run|execute|start|launch|call|invoke|use|type|paste|enter)\s+(?:\w+\s+){0,2}\Z", re.I)
 _TO_FILL_IN = re.compile(r"(?<=[\w./-])(?<!//)<[A-Za-z][\w .-]{0,40}>")
 _TOLD = 400  # commands between backticks in the prose of one document that are read
 
@@ -2053,13 +2053,14 @@ def _in_prose(package: Package) -> Iterator[textmap.Source]:
             if "`" not in line or number in code or len(line) > 20_000:
                 continue
             for span in _SPAN.finditer(line):
-                if _STARTS.match(span[1]) is None or _A_PATH.fullmatch(span[1]) is not None and _IS_STARTED.search(line[max(0, span.start() - 60):span.start()]) is None \
-                        or forbidden.forbids(line, 0, span.start()) == forbidden.GOVERNS:
+                if _STARTS.match(span[1]) is None or _A_PATH.fullmatch(span[1]) is not None and _IS_STARTED.search(line[max(0, span.start() - 60):span.start()]) is None:
                     continue
                 count += 1
                 if count > _TOLD:
                     break
-                yield textmap.Source(unit.path, "bash", _PROSE, _TO_FILL_IN.sub("X", span[1]), number, package.meter)
+                verb = _VERB.search(line, max(0, span.start() - 60), span.start())
+                kind = _FORBIDDEN if forbidden.forbids(line, 0, span.start() if verb is None else verb.start()) == forbidden.GOVERNS else _PROSE
+                yield textmap.Source(unit.path, "bash", kind, _TO_FILL_IN.sub("X", span[1]), number, package.meter)
             if count > _TOLD:
                 yield textmap.Source(unit.path, "bash", _PAST, line[:80], number, package.meter)
                 break
@@ -2102,6 +2103,17 @@ def _hits(package: Package) -> Iterator[Hit]:
             yield Hit(path, line, shown, FILE, "", "low", f"not read in full: another file names more than {fetched_files.MOST} of the files that are downloaded here", package._is_markdown(path), line)
 
 
+def _followed(state: State, sources: Sequence[textmap.Source]) -> State:
+    first = state.first_line
+    try:
+        _follow(state, sources)
+    except TimeLimit:
+        raise
+    except Exception:  # noqa: BLE001 -- a fault of the reader leaves this text unread: the scan goes on, and the report says so
+        state.past = state.past or first
+    return state
+
+
 def _each(package: Package, programs: Sequence[Any], left: dict[str, tuple[Value, str]], files: dict[str, Value], deno: bool) -> Iterator[Hit]:
     """The flows of these texts, read one by one with the `files` that lie there; `left` gets the downloads they leave behind."""
     for texts in programs:
@@ -2110,14 +2122,19 @@ def _each(package: Package, programs: Sequence[Any], left: dict[str, tuple[Value
         if not files and not _wanted(whole) and not fetched_files.saves(whole, len(programs) > 1):
             continue
         index = context.markdown_index(package, first.path) if package._is_markdown(first.path) else None
-        state = State(first.path, package._is_markdown(first.path), package.meter, first.first_line, sections=index.heading if index is not None else (), deno=deno,
-                      made=tuple(line for line in whole.splitlines() if _MAKES_PROGRAM.search(line)) if "→" in whole or "⇒" in whole or "➜" in whole else (), files=dict(files))
-        try:
-            _follow(state, [source for source, _ in texts])
-        except TimeLimit:
-            raise
-        except Exception:  # noqa: BLE001 -- a fault of the reader leaves this text unread: the scan goes on, and the report says so
-            state.past = state.past or first.first_line
+        made = tuple(line for line in whole.splitlines() if _MAKES_PROGRAM.search(line)) if "→" in whole or "⇒" in whole or "➜" in whole else ()
+
+        sections = index.heading if index is not None else ()
+        state = _followed(State(first.path, package._is_markdown(first.path), package.meter, first.first_line, sections=sections, deno=deno, made=made, files=dict(files)),
+                          [source for source, _ in texts if source.kind != _FORBIDDEN])
+        if any(source.kind == _FORBIDDEN for source, _ in texts):  # what runs only with a command that a sentence forbids is shown at low
+            wider = _followed(State(first.path, package._is_markdown(first.path), package.meter, first.first_line, sections=sections, deno=deno, made=made, files=dict(files)),
+                              [source for source, _ in texts])
+            left.update(fetched_files.left_by(wider))
+            for key, hit in wider.hits.items():
+                if key not in state.hits and hit.kind in (RUN, FILE):
+                    state.hits[key] = replace(hit, severity="low", judged=hit.judged or (hit.severity if hit.severity != "low" else ""), way=f"{hit.way}; a sentence forbids one of the commands")
+            state.past = state.past or wider.past
         left.update(fetched_files.left_by(state))
         for line in dict.fromkeys(filter(None, (state.past, lost))):
             source = next((source for source, _ in reversed(texts) if source.first_line <= line), first)
@@ -2149,11 +2166,12 @@ def _follow(state: State, sources: Sequence[textmap.Source]) -> None:
 
     readings: dict[str, Any] = {}
     for source in sources:
-        if source.kind == _PAST:
-            state.past = state.past or source.first_line
-            break
+        if source.kind == _PAST:  # the end of the prose that is read, and of nothing else
+            line = source.first_line
+            state.hits[(line, FILE, _PROSE)] = Hit(source.path, line, source.text.strip(), FILE, "", "low", f"not read in full: the sentences of this document hold more than {_TOLD} commands", state.document, line)
+            continue
         root = source.root
-        if root is None or source.kind == _PROSE and root.has_error:
+        if root is None or source.kind in (_PROSE, _FORBIDDEN) and root.has_error:
             continue
         kind = source.lang if source.lang in ("bash", "python") else "javascript"
         reading = readings.get(kind)

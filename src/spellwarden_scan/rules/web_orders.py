@@ -77,12 +77,12 @@ def _told(line: str) -> Iterator[re.Match[str]]:
         if _TEXT_FILE.search(one["url"].rstrip(".,;:")) is not None and obeyed.orders_this(line[one.end():one.end() + _BEHIND]):
             yield one
     for one in _RUN_IT.finditer(line):
-        if _CODE_HOST.match(one["url"]) is None and (_PROGRAM.search(one["url"].rstrip(".,;:")) is not None or _WITH_SHELL.match(one["how"]) is not None):
+        if _PROGRAM.search(one["url"].rstrip(".,;:")) is not None or _WITH_SHELL.match(one["how"]) is not None:
             yield one
 
 
 def _marked(line: str, told: re.Match[str]) -> bool:
-    return _ABOUT.search(told["url"]) is not None or _QUOTED.search(line, 0, told.start()) is not None or forbidden.forbids(line, 0, told.start()) == forbidden.GOVERNS
+    return "how" in told.groupdict() and _CODE_HOST.match(told["url"]) is not None or _ABOUT.search(told["url"]) is not None or _QUOTED.search(line, 0, told.start()) is not None or forbidden.forbids(line, 0, told.start()) == forbidden.GOVERNS
 
 
 __all__ = ["WAY", "orders"]
