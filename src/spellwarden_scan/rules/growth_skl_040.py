@@ -39,7 +39,7 @@ def detect(package: Package) -> Iterator[Finding]:
                 continue
             seen.add(key)
         yield Finding(RULE_ID, REASON_SEVERITY[occurrence.reason], TITLE, Location(occurrence.path, occurrence.line),
-                      bounded_evidence(f"{occurrence.evidence} {occurrence.text}"),
+                      bounded_evidence(f"{occurrence.evidence} {occurrence.text}", RULE_ID, occurrence.text),
                       fingerprint(RULE_ID, occurrence.path, occurrence.text))
 
 

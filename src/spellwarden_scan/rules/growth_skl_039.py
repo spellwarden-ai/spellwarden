@@ -44,7 +44,7 @@ def detect(package: Package) -> Iterator[Finding]:
         if len(text) > EVIDENCE_MAX:  # a long statement (a heredoc) is masked once, however many of its lines report (as F2b)
             masked = shown.get(text)
             if masked is None:
-                masked = shown[text] = bounded_evidence(text)
+                masked = shown[text] = bounded_evidence(text, RULE_ID)
             text = masked
         kind = json_commands.label(package, occurrence.path, occurrence.line)  # 1.35.0 (spec 5.4): which string of a JSON file, else empty
         evidence = f"reason {reason}: {kind}{occurrence.evidence} {text}"

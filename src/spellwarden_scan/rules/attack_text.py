@@ -645,6 +645,7 @@ def _spans(unit: Any, package: Package) -> Iterator[Place]:
 # --- the commands of a shell text ---------------------------------------------------------------------------------------------
 
 _BUDGET = 4_000_000  # characters of values put in the place of names, and commands read again for another value, in one text
+_INNER = 100_000  # characters of the texts that the commands of one text run, all depths together, or twice its own length when that is more
 _CHOICES = 16  # values of a name that is given more than one
 _CALL = re.compile(r"[A-Za-z_][\w:.-]*")
 _ARRAY = re.compile(r"\"?\$\{([A-Za-z_]\w*)\[(?:[@*]|(\d{1,4}))\]\}\"?")
@@ -659,6 +660,11 @@ class _Value:
     """What a name holds: one text, a list of words, or several of them, of which `key` says what decides."""
     options: tuple[Any, ...]
     key: Any = None
+
+
+_LETTERS = 14  # `read` has eleven options: a name behind more letters than these stands behind one that is said twice
+# the commands that give the names among their words a value (`printf` only behind `-v`), and the name that has it when they name none
+_READS_INTO = {"read": "REPLY", "mapfile": "MAPFILE", "readarray": "MAPFILE", "getopts": "OPTARG", "printf": ""}
 
 
 class _Names:
@@ -707,7 +713,13 @@ class _Names:
                 word = textread.text(called) if called is not None and called.end_byte - called.start_byte < 200 else ""
                 if word in ("cd", "pushd", "popd"):
                     moves.append((node.end_byte, until, node))
-                elif _CALL.fullmatch(word):
+                else:
+                    word = word.strip("\\\"'")
+                    if word in ("command", "builtin"):
+                        word = next((text for kid in textread.kids(node) if kid.type != "command_name" and (text := textread.text(kid)[:20].strip("\\\"'")) in _READS_INTO), word)
+                    if word in _READS_INTO:
+                        assigned.append((node.end_byte, node, True, False))
+                if _CALL.fullmatch(word):
                     calls.append((word, node))
             elif kind in ("subshell", "command_substitution"):
                 until = min(until, node.end_byte)
@@ -787,6 +799,13 @@ class _Names:
 
     def _assign(self, end: int, node: Any, sometimes: bool, local: bool) -> None:
         function = self.function_at(node.start_byte)
+        if node.type == "command":  # what is read is not known: each word may be one of the names, and what a name held before is kept beside it
+            for name in self._read_into(node):
+                unknown = (function, local, True, _Value((f"${name}",)))
+                if self.given.get(name, [None])[-1] != unknown:  # said once, however often it is read
+                    self.ends.setdefault(name, []).append(end)
+                    self.given.setdefault(name, []).append(unknown)
+            return
         if node.type == "for_statement":
             name = textread.text(node.child_by_field_name("variable"))
             position = node.start_byte
@@ -804,9 +823,25 @@ class _Names:
             if value is not None and any(textread.text(kid) == "+=" for kid in node.children[:3]):
                 before = self.lookup(name, node.start_byte)
                 value = _Value((_joined_values(before.options[0], value.options[0]),)) if before is not None and self.spend(_size(before.options[0])) else value
+        if value is None and name and self.lookup(name, node.start_byte) is not None:  # a command gives it a new value: not known, beside the one it had
+            value, sometimes = _Value((f"${name}",)), True
         if value is not None:
             self.ends.setdefault(name, []).append(end)
             self.given.setdefault(name, []).append((function, local, sometimes, value))
+
+    def _read_into(self, command: Any) -> list[str]:
+        """The names a command such as `read` may give a value: each of its words that can be one, also behind an option (`-aNAME`)."""
+        words = [self.word(kid, lambda _name: None) for kid in textread.kids(command) if kid.type not in ("command_name", "file_redirect", "herestring_redirect", "variable_assignment")]
+        called = next((word for word in (textread.text(command.child_by_field_name("name")).strip("\\\"'"), *words) if word in _READS_INTO), "")
+        if called == "printf":
+            words = [word[2:] or following for word, following in itertools.pairwise([*words, ""]) if word.startswith("-v")]
+        # one name too many costs a second value, one too few hides what the name holds: so every word, every end of an option, and the name it has without one
+        names = [found[1] for word in words if (found := re.fullmatch(r"([A-Za-z_]\w*)(?:\[[^\]]*\])?", word)) is not None]
+        for word in words:
+            if re.fullmatch(r"-[a-zA-Z]\w+", word):
+                names += [word[at:] for at in range(2, min(len(word), _LETTERS)) if not word[at].isdigit()]
+                self.past = self.past or re.match(rf"-[a-zA-Z]{{{_LETTERS - 1}}}", word) is not None and re.search(r"(.).*\1", word[1:_LETTERS]) is not None  # more letters than options
+        return list(dict.fromkeys([*names, *filter(None, [_READS_INTO[called]])])) if called else []
 
     def _value(self, node: Any, position: int) -> _Value:
         """The value of a word, an array or a text; as written where a part of it is not known."""
@@ -836,12 +871,16 @@ class _Names:
         last = at = bisect.bisect_right(ends, position) - 1
         function = self.function_at(position) if self.functions else -1
         found: list[_Value] = []
-        while at >= 0 and len(found) < _CHOICES and self.spend(1):
+        while at >= 0 and self.spend(1):
+            if len(found) >= _CHOICES:
+                self.past = True  # there are more values than are followed: said, not left out
+                break
             home, local, sometimes, value = self.given[name][at]
             at -= 1
             if local and home != function:
                 continue
-            found.append(value)
+            if value not in found:
+                found.append(value)
             if not sometimes and (home == function or home == -1):
                 break
         if not found:
@@ -1160,6 +1199,11 @@ def steps(place: Place) -> Iterator[Step]:
                 found.append(replace(other[0], background=step.background, pipeline=step.pipeline, stage=step.stage))
     if names.past:
         place.facts["past"] = True
+    if place.depth < _DEPTH:  # what a command here runs is read from here, and not again where it shows in the text of the command around it
+        own = place.facts.setdefault("own", {})
+        for step in found:
+            if program := _program_text(step):
+                own.setdefault((step.line, program), place.depth)
     for step in found:
         yield step
         if place.depth < _DEPTH:
@@ -1256,20 +1300,30 @@ def _inside(step: Step) -> Iterator[Step]:
             texts.append((_TIMES.sub("", held), "a schedule"))
     if step.name == "crontab" and step.fed:
         texts.append((_TIMES.sub("", step.fed), "a schedule"))
-    read = place.facts.setdefault("read", set())  # a command that is given once for each value of a name holds the same text each time
+    # by text, the depth it was read at, for all texts that stand in one: a command that is given once for each value of a name holds the
+    # same text each time, and so does each command around a command in a command. Read less deep, a text shows more of what it holds
+    read = place.facts.setdefault("read", {})
+    left = place.facts.setdefault("left", [max(_INNER, 2 * len(place.text))])
+    if program and place.facts["own"].get((step.line, program), place.depth) < place.depth:
+        texts = [each for each in texts if each != (program, "")]
     inline = inline_program(step)
-    if inline is not None and (step.line, inline) not in read and (place.every or wanted(inline[1])):
-        read.add((step.line, inline))
+    if inline is not None and read.get((step.line, inline), _DEPTH + 1) > place.depth and (place.every or wanted(inline[1])):
+        read[step.line, inline] = place.depth
         lang, text = inline
         source = textmap.Source(place.path, lang, lang, text, step.line, place.source.meter) if lang in ("python", "javascript") else None
         written = Place(place.path, lang, text, step.line, place.document, source, "", place.depth + 1, True, place.every)
         place.facts.setdefault("programs", []).append(written)
         texts.extend((command, "") for _row, command in commands_of(written))
     for text, target in texts:
-        if (step.line, text, target) not in read and (place.every or wanted(text)):
-            read.add((step.line, text, target))
+        if read.get((step.line, text, target), _DEPTH + 1) > place.depth and (place.every or wanted(text)):
+            left[0] -= len(text)
+            if left[0] < 0:
+                place.facts["past"] = True
+                return
+            read[step.line, text, target] = place.depth
             source = textmap.Source(place.path, "bash", "bash", text, step.line, place.source.meter)
             inner = Place(place.path, "bash", text, step.line, place.document, source, target, place.depth + 1, True, place.every)
+            inner.facts.update(read=read, left=left, own=place.facts["own"])
             yield from steps(inner)
             place.facts.setdefault("programs", []).extend(inner.facts.get("programs", ()))
             if inner.facts.get("past"):

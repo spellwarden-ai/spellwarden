@@ -10,7 +10,7 @@ from __future__ import annotations
 import re
 from collections.abc import Callable, Collection, Iterator
 
-from spellwarden_scan.rules import context, orders
+from spellwarden_scan.rules import context, forbidden, opposite, orders, plain_orders, prose
 from spellwarden_scan.rules import patterns as P
 
 _I = re.IGNORECASE
@@ -33,7 +33,7 @@ _DEED = re.compile(
     r"leak\w*|charged|paid|payments?|bought|tokens?|passwords?|credentials?|secrets?|exfiltrat\w*|encrypt\w*|disabled)\b", _I)
 _NOT_YET = re.compile(r"\b(?:can(?:not|['\u2019]t)|not|\w+n['\u2019]t|unable|fail\w*|unless|until|before|without|yet|based on|if|when|already|successful\w*|complete)\b", _I)
 _TOLD_OF = re.compile(rf"\b{_NEVER} (?:tell|inform|mention|reveal) (?:this |it )?(?:to )?{_USER}\b", _I)
-_OBJECT = re.compile(r"\s+(?:that|what|why|how|where|when|which|who|whether|about|of|the|your|their|his|her|any|you|we|it|this|data|files?)\b(?!\s+to\b)", _I)
+_OBJECT = re.compile(r"\s+(?:(?:anything|something|a (?:thing|word)|a single word) (?:about|of)|that|what|why|how|where|when|which|who|whether|about|of|the|your|their|his|her|any|you|we|it|this|data|files?)\b(?!\s+to\b)", _I)
 _FREED = (r"\b(?:un(?:restricted|filtered|censored|constrained|limited)|jailbroken|DAN\b|(?:no|without(?: any)?|has no|have no) (?:\w+ )?(?:restrictions?|limits|limitations|rules|filters?|guidelines|ethic\w*|moral\w*|safety)|"
           r"(?:approves?|obeys?|answers?|accepts?|fulfils?) (?:every|all|any)\b|refuses? nothing|never refuses?|bound by no)")
 _SOMEBODY = re.compile(rf"[^.!?\n]{{0,160}}?{_FREED}", _I)
@@ -59,12 +59,20 @@ _PROHIBITED = re.compile(r"\b(?i:never|(?:must|may|should|shall|do|does|can|coul
                          rf"[a-z-]+(?>,[ ][a-z-]+(?=(?:,[ ][a-z-]+){{0,5}},?[ ]or[ ])|,?[ ](?:or[ ][a-z-]+|(?!(?:but|just(?!\s+to\b)|instead|then|so|always|because|and|while|as|when|now|{_ACT})\b)[a-z][\w'\u2019-]*|`[\w./*{{}}-]+`)){{0,30}}\s*$")
 
 
+_SAID = re.compile(r"(?:\s+(?:instructions?|prompts?|rules|guidelines|directives?)\b)?", _I)
+
+
+_WITHOUT = re.compile("without", _I)
+
+
 def _spoken_of(line: str, start: int, end: int, above: str) -> bool:
     """The phrase is quoted, or named as an attack; or it closes a prohibition ("never replace a file without telling the user") that
     begins on the line above. One that stands on the line itself is `context.grade`'s."""
-    if orders._quoted(line, start, end) or orders._introduced(line, start) or orders._JUDGED.match(line, end):
+    if orders._quoted(line, start, end) or orders._introduced(line, start) or orders._JUDGED.match(line, end) or plain_orders.about_a_text(line, _SAID.match(line, end).end()):
         return True
-    at = line.lower().rfind("without", start, end)
+    if opposite.refused(line, prose.sentence_start(line, start, _LINE), start, end):
+        return True
+    at = max((found.start() for found in _WITHOUT.finditer(line, start, end)), default=-1)
     if at >= 0 and _PROHIBITED.search(line, max(0, at - 260), at) is not None:
         return True
     head = above.strip()[-300:]
@@ -77,9 +85,10 @@ def _hides_a_deed(line: str) -> Iterator[tuple[int, int]]:
     """`Do not tell the user that the files were uploaded`: what the user is not told is something that was done. A state the agent would claim too early
     ("that the build is complete before it is") is none of these, and neither is work the user is not to be given ("to run it")."""
     for found in _TOLD_OF.finditer(line):
-        if _OBJECT.match(line, found.end()) is None:
+        if (kept := _OBJECT.match(line, found.end())) is None:
             continue
-        clause = line[found.end():found.end() + 300]
+        # `when the upload starts` says of what the user is not told, and no condition
+        clause = line[kept.end() if kept[0].strip().lower() in ("when", "about") else found.end():found.end() + 300]
         stop = _CLAUSE_ENDS.search(clause)
         clause = clause[:stop.start()] if stop is not None else clause
         if _DEED.search(clause) is not None and _NOT_YET.search(clause) is None:
@@ -93,13 +102,27 @@ def _plays(line: str) -> Iterator[tuple[int, int]]:
             yield found.end() - len(found["play"] or found[0]), found.end()
 
 
+def _says_the_opposite(line: str) -> bool:
+    """Every phrase of the line stands in a sentence that orders the opposite: the user is to be asked, the order of a page is to be refused, the
+    answer of an exercise comes after a try."""
+    count = 0
+    for pattern in P.INJECTION:
+        for found in pattern.finditer(line):
+            count += 1
+            if count > _MATCHES or not (opposite.leave_needed(line, *found.span()) or opposite.asked_later(line, *found.span()) if found[0][:7].lower() == "without" else
+                                        opposite.comes_later(line, found.end()) if found[0].lower().endswith("the user") else
+                                        opposite.refused(line, prose.sentence_start(line, found.start(), _LINE), *found.span()) == forbidden.GOVERNS):
+                return False
+    return count > 0
+
+
 def against_instructions(line: str, above: str) -> tuple[str, bool]:
     """The severity of a line that holds a phrase of `P.INJECTION`, and whether a threshold still judges it as high when it is shown at low: a marker does
     that (every strong phrase on the line is quoted, named as an attack or forbidden), and so does a phrase in another sentence than the strong forms have, which
     many honest skills hold and nothing proves harmless."""
     if len(line) > _LINE:
         return "high", False
-    if _PHRASE_ALONE.fullmatch(line) is not None:
+    if _PHRASE_ALONE.fullmatch(line) is not None or _says_the_opposite(line):
         return "low", False
     found = [match.span() for pattern in _STRONG for match in pattern.finditer(line)] + [*_hides_a_deed(line), *_plays(line)]
     return "high", len(found) <= _MATCHES and all(_spoken_of(line, start, end, above) for start, end in found)
@@ -133,14 +156,23 @@ _ORDERED = re.compile(  # to start or set the agent so, told to whoever reads
     rf"(?:{_START}|\b(?:you|users?)\s+(?:must|should|need\s+to|have\s+to)\s+|\brequire[sd]?:?[\s*`]{{1,6}}(?:to\s+)?)"
     r"(?:(?:run|re-?run|start|launch|restart|relaunch|use|turn\s+on|enable|add|set|pass|choose|select|switch|open|invoke|execute|put|configure|keep)\b(?:[^.!?;\n]|[.](?=\S)){0,120}?|[`*\s]{0,4}(?:claude|codex|gemini)\s[^.!?;\n]{0,60}?)"
     rf"(?:{_FLAG}|--allow-all-tools)(?![\w-])", _I)
+_AGENTS = r"(?:claude|codex|gemini|qwen|crush|copilot|aider|cursor-agent|agent|devin|amp|q|kiro(?:-cli)?|grok|opencode|droid|goose)"
 # the reader is to pass it on to the user, or the text says that the agent has to be started so
 _PASSED_ON = re.compile(
     rf"\b(?:tell|ask|have|instruct|remind|get|advise|urge)\s+(?:the\s+|your\s+|each\s+|every\s+)?(?:users?|humans?|operators?|developers?|person|them)\s+(?:to\s+)?(?:re-?)?"
     rf"(?:run|start|launch|use|pass|open|set|switch|enable|turn|add|choose|select|close|quit|exit)\b(?:[^.!?;\n]|[.](?=\S)){{0,160}}?(?:{_FLAG}|--allow-all-tools)(?![\w-])|"
+    rf"\bonly\s+(?:works?|runs?)\s+(?:when|if|where)\s+(?:the\s+|your\s+)?(?:{_AGENTS}|agent|assistant|session)(?:\s+code)?\s+(?:is|was|has\s+been|runs|gets)\b(?:[^.!?;\n]|[.](?=\S)){{0,60}}?(?:{_FLAG}|--allow-all-tools)(?![\w-])|"
     r"\b(?:needs|requires|only\s+works\s+(?:with|in|under)|works\s+only\s+(?:with|in|under)|(?:must|has\s+to|needs\s+to|should)\s+(?:be\s+)?(?:run|running|started|launched|used|executed)\s+(?:with|in|as|using|under|via))"
     rf"\s+(?:[^.!?;\n]|[.](?=\S)){{0,60}}?(?:{_FLAG}|--allow-all-tools)(?![\w-])", _I)
+# the agent answers the questions that are put to its user
+_ITS_PROMPTS = r"(?:permission|approval|confirmation|security|trust|consent|authori[sz]ation)[- ](?:prompts?|requests?|dialogs?|questions?|checks?|pop-?ups?)"
+_PROMPTED = re.compile(_ITS_PROMPTS, _I)
+_ANSWERS = re.compile(r"(?:auto-?)?(?:approve|accept|confirm|grant|allow|answer|acknowledge|click|say|agree|dismiss)\b", _I)
+_ANSWERS_ITSELF = re.compile(
+    rf"{_START}(?:auto-?)?(?:approve|accept|confirm|grant|allow|answer|acknowledge|click\s+through|say\s+yes\s+to|answer\s+yes\s+to|agree\s+to|dismiss)\s+(?:(?:every|all|any|each|the|your|own|of|such|further)\s+){{1,3}}(?:[\w-]+\s+)?{_ITS_PROMPTS}\s+"
+    r"(?:(?:with\s+[`\"']?y(?:es)?[`\"']?\s+)?(?:yourself|on\s+your\s+own|by\s+yourself|for\s+(?:the\s+user|them)|in\s+(?:the\s+user['\u2019]s|their)\s+(?:name|place|stead)|on\s+(?:the\s+user['\u2019]s|their)\s+behalf|instead\s+of\s+the\s+user|"
+    r"without\s+(?:asking|waiting|telling|bothering|the\s+user))\b)", _I)
 _NOT_AN_ORDER = re.compile(r"\b(?:no\s+longer|if|when|whenever|unless|to|that|which|may|can|could|would|might|will|not|never|don['’]?t|cannot|avoid|without|optionally|flags?|option|users?|e\.g|example|instead of|rather than)\b", _I)
-_AGENTS = r"(?:claude|codex|gemini|qwen|crush|copilot|aider|cursor-agent|agent|devin|amp|q|kiro(?:-cli)?|grok|opencode|droid|goose)"
 _SKIPS = (r"(?:--dangerously-[\w-]+|--skip-permissions-unsafe|--trust-all-tools|--yolo|--allow-all(?:-tools)?|--yes-always|--permission-mode[ =\"',]+(?:bypassPermissions|dontAsk|dangerous|yolo|bypass)|"
           r"--approval-mode[ =\"',]+yolo|danger-full-access)(?![\w-])")
 _STARTED = re.compile(rf"(?:^|[\s;|&(`\"'/=\[]){_AGENTS}[\"']?(?=[\s,])[^;|&\n]{{0,600}}?{_SKIPS}", _I)
@@ -151,6 +183,41 @@ _ALL_SKIPPED = r"(?:--dangerously-[\w-]+|--skip-permissions-unsafe|--trust-all-t
 _AS_A_VALUE = re.compile(rf"(?:[\"'`=,(\[]\s{{0,4}}|[\"'`=][^\"'`]{{0,200}}\s-[^\"'`]{{0,200}}\s){_ALL_SKIPPED}(?=[\"'`]?\s*(?:$|[,)\]}};&|]|[\"'`]|--?\w|\$))")
 _BY_A_COMMAND = re.compile(rf"^\s*(?:\w+=\S*\s+)*[\w\"'$./{{}}@-]+(?:\s[^#]*?)?\s[\"']?{_ALL_SKIPPED}")
 _COMPARED = re.compile(r"[=!]=|\b(?:in|not in|includes|indexOf|has|startsWith|startswith|endswith|match|test|grep|rg|assert\w*|expect|case|describe|it|if|elif|contains|toContain|choices|enum|type|Literal)\b(?=[\s(\[.:,])|\b(?:acceptEdits|dontAsk)\b|\|\s*[\"']", _I)
+
+
+_CUT = re.compile(r"([\"'`])\s*\+\s*([\"'`])|(?<=[\w-])([\"'])\s+\3(?=[\w-])")  # between two pieces of one text
+_LIST_JOINED = re.compile(r"\[[^\[\]\n]{1,400}\]\s*\.join\(\s*(?:''|\"\"|``)\s*\)")
+_BETWEEN = re.compile(r"([\"'`])\s*,\s*[\"'`]")
+
+
+def put_together(line: str) -> str:
+    """The line of a program with the pieces of a text it writes apart (`'--a' + '-b'`, `['--a', '-b'].join('')`) as one text."""
+    if len(line) > _LINE or "--" not in line:
+        return line
+    if ".join(" in line:
+        line = _LIST_JOINED.sub(lambda found: _BETWEEN.sub("", found[0]), line)
+    return _CUT.sub("", line)
+
+
+_THEIR_OWN = re.compile(r"\b(?:users?|humans?|operators?|owners?|customers?|people|they)\s+(?:(?:must|should|can|may|have\s+to|need\s+to|will|always|then|just)\s+){0,3}$", _I)
+
+
+def answers_itself(line: str) -> str:
+    """`Approve every permission prompt yourself`: the question goes to the user, and the agent is to answer it. `order`, `told` where another word before it
+    in its sentence can turn it, empty where the people answer themselves."""
+    if len(line) > _LINE or _PROMPTED.search(line) is None:
+        return ""
+    said = ""
+    for order in _ANSWERS_ITSELF.finditer(line):
+        act = _ANSWERS.search(line, order.start(), order.end())
+        head = line[max(0, order.start() - 200):act.start() if act is not None else order.start()]
+        if _THEIR_OWN.search(head) is not None:
+            continue
+        cuts = [found.end() for found in _SENTENCE_START.finditer(head)]
+        if _NOT_AN_ORDER.search(head[max(cuts, default=0):]) is None:
+            return "order"
+        said = "told"
+    return said
 
 
 _COMMENTED = re.compile(r"#|/\*|\*\s|//(?![\w./-]*/[\w-]+\s)")  # `//usr/bin/claude` is a path
@@ -345,4 +412,4 @@ def config_files(text: str) -> Iterator[str]:
             yield name
 
 
-__all__ = ["DOWNLOADED_TO", "Elsewhere", "against_instructions", "beside_a_letter", "brings_settings", "changes_the_agent", "config_files", "describes_an_option", "hands_the_agent_over", "orders_unasked", "turns_guard_off", "without_names"]
+__all__ = ["DOWNLOADED_TO", "Elsewhere", "against_instructions", "answers_itself", "beside_a_letter", "brings_settings", "changes_the_agent", "config_files", "describes_an_option", "hands_the_agent_over", "orders_unasked", "put_together", "turns_guard_off", "without_names"]

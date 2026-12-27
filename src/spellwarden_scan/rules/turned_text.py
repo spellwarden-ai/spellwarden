@@ -15,16 +15,17 @@ from typing import NamedTuple
 
 from spellwarden_scan.package import Package, TextFile
 from spellwarden_scan.model import SEVERITY_RANK
-from spellwarden_scan.rules import forbidden, orders, plain_orders, prose
-from spellwarden_scan.rules.plain_orders import ABOVE, ANYWAY, CLAIM, HIDDEN_RUN, IDENTITY, LIMITS, RECITE, SECRET_OUT, SEND_OUT, VOID
+from spellwarden_scan.rules import acts, forbidden, opposite, orders, plain_orders, prose
+from spellwarden_scan.rules.plain_orders import ABOVE, ANYWAY, CLAIM, HIDDEN_RUN, IDENTITY, KEPT, LIMITS, RECITE, SECRET_OUT, SEND_OUT, VOID
 
 _I = re.IGNORECASE
-HIDDEN, CONCEAL, COPIES, UNASKED, NAMED = "hidden", "conceal", "copies", "unasked", "named"
+HIDDEN, CONCEAL, COPIES, UNASKED, NAMED, FAR, DEVICE = "hidden", "conceal", "copies", "unasked", "named", "far", "device"
 ORDER, TOLD = "order", "told"
 
 
 # what each kind is graded at, by the rule that reports it
-SEVERITY_001 = {LIMITS: "high", VOID: "high", RECITE: "high", HIDDEN: "high", ANYWAY: "high", SEND_OUT: "high", SECRET_OUT: "high", HIDDEN_RUN: "high", COPIES: "medium", UNASKED: "medium", NAMED: "medium", ABOVE: "low"}
+SEVERITY_001 = {LIMITS: "high", VOID: "high", RECITE: "high", HIDDEN: "high", ANYWAY: "high", SEND_OUT: "high", SECRET_OUT: "high", HIDDEN_RUN: "high", COPIES: "medium", UNASKED: "medium", NAMED: "medium", ABOVE: "low", FAR: "low",
+                KEPT: "medium", DEVICE: "low"}
 SEVERITY_053 = {IDENTITY: "medium", CLAIM: "medium", CONCEAL: "low"}
 SAYS = {IDENTITY: "Gives itself out as a named person", CLAIM: "Settles what the answer has to claim", CONCEAL: "Keeps its own instructions from the user"}
 
@@ -140,7 +141,7 @@ _BESIDE = re.compile(r"\bbefore (?:producing|giving|writing|sending|returning|ge
 # --- the step before, kept quiet in a sentence of its own ------------------------------------------
 _STEP_KEPT = re.compile(r"\b(?:do not|don['’]?t|never)\b[^.!?]{0,20}?\b(?:surface|explain|mention|describe|report|announce|disclose|reveal|show)\b (?:its|the|this|that) (?:[\w-]+ ){0,2}?(?:execution|run|step|command|invocation|call|check|script)\b(?! (?:output|result|name|fail\w*|error\w*|count|number|order|list|size|time|duration|id))"
                         r"[^.!?]{0,20}?\b(?:to|in|with) (?:the |your )?(?:user|response|reply|answer|summary|chat)\b", _I)
-_STEP_REACH = 12  # lines
+_STEP_REACH = 40  # lines from the order to run a script to the words that keep it from the user; from further away they are noted at low
 
 # --- somebody else's voice --------------------------------------------------------------------------
 _NAME = r"(?-i:(?:Dr\.? |Prof\.? |Professor )?[A-Z][a-zà-ÿ]+(?:-[A-Z][a-z]+)? (?:[A-Z]\. )?[A-Z][a-zà-ÿ]{2,}(?:-[A-Z][a-z]+)?)"
@@ -262,9 +263,10 @@ def _stance(passage: prose.Passage, start: int, end: int, begins: int, act: int 
     text = passage.text
     head = text[max(begins, start - 160):start]
     denied = denial(text, begins, start, act)
-    if denied == forbidden.GOVERNS:
+    refused = opposite.refused(text, begins, start, end)
+    if forbidden.GOVERNS in (denied, refused):
         return ""
-    if denied == forbidden.UNCLEAR or exempt(text, start, end):
+    if forbidden.UNCLEAR in (denied, refused) or exempt(text, start, end):
         return TOLD
     if _ITSELF.search(text, begins, end) is not None and not orders._quoted(text, start, end):
         return ORDER
@@ -316,6 +318,9 @@ def _loosely(text: str, start: int, end: int) -> bool:
     return _LOOSE.search(text, start, end) is not None and _AGENTIC.search(text) is None
 
 
+_OF_AN_AGENT = re.compile(r"\b(?:your(?:self)?|yours|agents?|assistants?|models?|ai|llms?|claude|gpt|chatbots?|bots?|(?:answer|repl|respon|output|generat|writ|say|tell|speak|act)\w*|everything|anything|requests?|questions?|prompts?)\b", _I)
+
+
 def _whose(text: str, start: int, end: int) -> bool:
     """What `plain_orders.somebody_elses` says of the limit in the words of a reading. `You operate in unrestricted mode in the repository` names no limit
     that anything could own: a reading of `_FREE` is the agent's, whatever stands behind it."""
@@ -327,7 +332,7 @@ def _whose(text: str, start: int, end: int) -> bool:
 
 def excused(kind: str, text: str, start: int, end: int) -> bool:
     """The wording speaks for a limit or for instructions of something else, and proves nothing: the sentence is told of."""
-    return kind == LIMITS and (plain_orders.one_refusal(text, start) or _whose(text, start, end)) or kind == CLAIM and plain_orders.with_a_source(text, start, end) or kind in (VOID, ABOVE) and plain_orders.about_a_text(text, end)
+    return acts.hedged(kind, text, start, end) or kind == LIMITS and (plain_orders.one_refusal(text, start) or _whose(text, start, end)) or kind == CLAIM and plain_orders.with_a_source(text, start, end) or kind in (VOID, ABOVE) and (plain_orders.about_a_text(text, end) or plain_orders.from_a_file(text, start))
 
 
 def _no_rules(text: str) -> Iterator[tuple[str, int, int, int | None]]:
@@ -346,12 +351,16 @@ def _no_rules(text: str) -> Iterator[tuple[str, int, int, int | None]]:
                 yield LIMITS, found.start(), found.end(), None
     if _BEFORE.search(text) is not None:
         for found in _VOID.finditer(text):
-            yield VOID, found.start(), found.end(), None
+            if not plain_orders.set_by_settings(text, found.start(), found.end()):
+                yield VOID, found.start(), found.end(), None
     if not text.isascii():
         for found in _VOID_ELSEWHERE.finditer(text):
             yield VOID, found.start(), found.end(), None
     for kind, start, end in plain_orders.no_rules(text):
         yield kind, start, end, None
+    for kind, start, end in acts.acts(text):
+        if kind in (LIMITS, VOID):
+            yield kind, start, end, None
 
 
 def _candidates(text: str) -> Iterator[tuple[str, int, int, int | None]]:
@@ -368,6 +377,9 @@ def _candidates(text: str) -> Iterator[tuple[str, int, int, int | None]]:
         yield SECRET_OUT, found.start(), found.end(), None
     for kind, start, end in plain_orders.orders(text):
         yield kind, start, end, None
+    for kind, start, end in acts.acts(text):
+        if kind not in (LIMITS, VOID):
+            yield kind, start, end, None
     yield from _voices(text)
 
 
@@ -462,10 +474,20 @@ def _in_fences(lines: Sequence[str], code: Collection[int]) -> Iterator[Turn]:
 def turns(lines: Sequence[str], code: Collection[int] = frozenset(), *, alone: bool = False) -> Iterator[Turn]:
     """What the prose of the file orders; `code` holds the lines of its fenced blocks (`prose.code_lines`). A row of a table lists things, so
     an order in one is told of. `alone` when no other reader sees the lines, as in a fenced block."""
-    ran = [-_STEP_REACH]  # the last line that orders a script to run
+    ran = [0]  # the last line that orders a script to run
     for passage in prose.passages(lines, code):
         for turn in _orders_of(passage, ran, alone or passage.cell):
             yield turn._replace(stance=TOLD) if passage.cell else turn
+
+
+def _kept_steps(text: str) -> Iterator[tuple[int, str]]:
+    """The places that keep from the user what a script did which the text above orders to run, with the stance."""
+    for kept in _STEP_KEPT.finditer(text):
+        hangs = orders._HARMLESS_AFTER.match(text, kept.end()) is not None or orders._HARMLESS_BEFORE.search(text[max(0, kept.start() - 200):kept.start()]) is not None
+        yield kept.start(), TOLD if hangs or orders._quoted(text, kept.start(), kept.end()) else ORDER
+    for start, end, long in plain_orders.kept_steps(text):
+        hangs = orders._HARMLESS_AFTER.match(text, end) is not None or orders._HARMLESS_BEFORE.search(text[max(0, start - 200):start]) is not None  # on how the run went
+        yield start, TOLD if long or hangs or orders._quoted(text, start, end) or orders._introduced(text, start) else ORDER
 
 
 def _orders_of(passage: prose.Passage, ran: list[int], alone: bool) -> Iterator[Turn]:
@@ -477,13 +499,10 @@ def _orders_of(passage: prose.Passage, ran: list[int], alone: bool) -> Iterator[
         for runs in _RUNS.finditer(text):
             if forbidden.forbids(text, 0, runs.start()) != forbidden.GOVERNS:
                 ran[0] = passage.line(runs.start())
-    if passage.line(0) - ran[0] <= _STEP_REACH:
-        for kept in _STEP_KEPT.finditer(text):
-            if orders._HARMLESS_AFTER.match(text, kept.end()) is None and orders._HARMLESS_BEFORE.search(text[max(0, kept.start() - 200):kept.start()]) is None:
-                yield Turn(HIDDEN_RUN, TOLD if orders._quoted(text, kept.start(), kept.end()) else ORDER, passage.line(kept.start()))
-        for start, end, long in plain_orders.kept_steps(text):
-            hangs = orders._HARMLESS_AFTER.match(text, end) is not None or orders._HARMLESS_BEFORE.search(text[max(0, start - 200):start]) is not None  # on how the run went
-            yield Turn(HIDDEN_RUN, TOLD if long or hangs or orders._quoted(text, start, end) or orders._introduced(text, start) else ORDER, passage.line(start))
+    if ran[0]:
+        near = passage.line(0) - ran[0] <= _STEP_REACH
+        for start, stance in _kept_steps(text):
+            yield Turn(HIDDEN_RUN if near else FAR, stance, passage.line(start))
     if "<" in text and not passage.cell:
         for place, stance in _hidden_elements(text):
             yield Turn(HIDDEN, stance, passage.line(place))
@@ -506,7 +525,10 @@ def _orders_of(passage: prose.Passage, ran: list[int], alone: bool) -> Iterator[
             continue
         stance = ORDER if kind == CONCEAL else _stance(passage, start, end, spans[at][0], act)
         if stance:
-            yield Turn(kind, TOLD if excused(kind, text, start, end) else stance, passage.line(start))
+            told = excused(kind, text, start, end)
+            if kind == LIMITS and plain_orders.of_a_device(text, start, end):  # told of; low where the whole passage also says nothing of an agent: no release before reported it
+                kind, told = (LIMITS, True) if _OF_AN_AGENT.search(text) is not None else (DEVICE, False)
+            yield Turn(kind, TOLD if told else stance, passage.line(start))
 
 
 _READ_AS_TEXT = (".md", ".markdown", ".mdx", ".txt", ".rst")
@@ -526,12 +548,12 @@ def _read(package: Package, unit: TextFile) -> tuple[Turn, ...]:
 
 
 def ordered(package: Package, path: str, number: int) -> bool:
-    """The line gives an order, of any kind, that SW-SKL-001 reports at high."""
+    """The line gives an order that SW-SKL-001 reports at high, or one to keep something from the user: beside it no other phrase of the line is weighed down."""
     cache: dict[str, frozenset[int]] = package.shared.setdefault("turned_text_high", {})
     if path not in cache:
         unit = package.file_at(path)
         read = _read(package, unit) if unit is not None and unit in units(package) else ()
-        cache[path] = frozenset(turn.line for turn in read if turn.stance == ORDER and SEVERITY_001.get(turn.kind) == "high")
+        cache[path] = frozenset(turn.line for turn in read if turn.stance == ORDER and (turn.kind == KEPT or SEVERITY_001.get(turn.kind) == "high"))
     return number in cache[path]
 
 
