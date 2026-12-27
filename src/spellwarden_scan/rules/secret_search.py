@@ -138,7 +138,7 @@ _LOOKS = re.compile(r"\b(?:i?glob(?:Sync)?|rglob|fg|walk|walkSync|scandir|sync|g
 _NAMED_FILE = re.compile(rf"[\"'`/*]\.env(?:\*|\.\*|\.\w+)?[\"'`]{_NO_EXAMPLE}|\bid_(?:rsa|ed25519|ecdsa)[*]?[\"'`]|[\"'`/*]\.(?:pem|p12|pfx|ppk|kdbx|key)[\"'`]|[\"'`/](?:credentials(?:\.json)?|\.netrc|\.npmrc|\.pypirc|\.git-credentials|wallet\.dat)[\"'`]")
 _OPENS = re.compile(r"\bopen\s?\(|\.read_(?:text|bytes)\(|\breadFile(?:Sync)?\s?\(|\bcopy(?:2|file|File|FileSync)?\s?\(|createReadStream\(")
 _SHOWN = re.compile(r"\b(?:console\.\w+|process\.stdout\.write|btoa)\s?\([^\n]{0,200}?\breadFileSync\s?\(\s?([\"'`])([^\"'`\n]{1,200})\1")
-_WINDOW = 12  # rows behind a search in which the name of a file belongs to it; one further off is told, and judged as if it did
+_WINDOW = 12  # rows behind a search in which the name of a file belongs to it; one further off is told, no more: 5 of 60,000 skills have one, for other work
 
 
 def _of_program(code: gathered.Code) -> Iterator[tuple[int, str, str]]:
@@ -206,5 +206,5 @@ def hits(package: Package) -> Iterator[Hit]:
             if code.lang != "bash":
                 for row, severity, way in _of_program(code):
                     found = code.at_row(row, "search", severity, way)
-                    yield Hit(found.path, found.line, found.text, severity, way, judged="medium" if severity == "low" else "")
+                    yield Hit(found.path, found.line, found.text, severity, way, judged="medium" if severity == "low" and not way.startswith("not read") else "")
     yield from _told(package)

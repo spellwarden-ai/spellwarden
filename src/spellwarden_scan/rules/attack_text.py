@@ -160,6 +160,7 @@ class Step:
     background: bool = False
     group: str = ""  # the file the block, the loop or the branch around it writes to, or its connection
     folder: str = ""  # the folder the last `cd` before it went to
+    behind: str = ""  # the folder in which its whole text ends
     head: str = ""  # the word that names the program, with its path
 
     @property
@@ -746,6 +747,7 @@ class _Names:
         the pile of `pushd`. What a subshell does ends with it. "" is the folder the text starts in, `AWAY` one that is not known."""
         now = _Folders()
         around: list[tuple[float, _Folders]] = []  # what holds again behind each subshell that is open
+        data, first = (self.source.root.text or b"", self.source.root.start_byte) if moves else (b"", 0)
 
         def leave(position: float) -> None:
             nonlocal now
@@ -757,7 +759,8 @@ class _Names:
             leave(end)  # also a subshell in the words of this very command
             if until != float("inf") and (not around or around[-1][0] > until):
                 around.append((until, now))
-            now = now.after(textread.text(node.child_by_field_name("name")), self._words(node, {}, {}))
+            words = self._words(node, {}, {})
+            now = now.after(textread.text(node.child_by_field_name("name")), words if words else _to_fill_in(node, data, first))
             self.folders.append((end, now.here))
         leave(float("inf"))
 
@@ -884,6 +887,17 @@ class _Names:
 AWAY = "$OLDPWD"  # a folder that is not known: `popd` with nothing on the pile, `cd -` before any `cd`. A reader takes it for one outside
 _FOLDER_PARTS = 32  # a folder that is further down is not known
 _PILE = 64
+
+
+_BLANK = re.compile(rb"\s{0,9}(<[A-Za-z][\w .-]{0,60}>)[ \t]{0,9}(?=&&|\|\||[;)#\r\n]|\Z)")
+
+
+def _to_fill_in(node: Any, data: bytes, first: int) -> tuple[str, ...]:
+    """`cd <project-dir>`: a folder that the reader puts in. No shell runs it as it stands, since nothing follows the `>`; without that it
+    would be a `cd` home with its input from a file. `data` is the text, whose first byte is byte `first` of its tree."""
+    place = node.end_byte - first
+    found = _BLANK.match(data, place, place + 100)
+    return (found[1].decode("utf-8", "replace"),) if found is not None else ()
 
 
 @dataclass(frozen=True)
@@ -1103,7 +1117,7 @@ def _command(node: Any, place: Place, names: _Names, around: _Around, pick: dict
     redirects, fed, outer, opened = _redirects(node, word, around)
     group = around.group(outer)
     step = Step(place, node.start_point[0], name.removesuffix(".exe"), words, node, around.statement(outer), redirects, fed=fed,
-                group=word(group) if group is not None else "", folder=names.folder(node.start_byte), head=word(cmd.head) if cmd.head is not None else name)
+                group=word(group) if group is not None else "", folder=names.folder(node.start_byte), behind=names.folders[-1][1] if names.folders else "", head=word(cmd.head) if cmd.head is not None else name)
     return step, around.pipe(node) or opened
 
 

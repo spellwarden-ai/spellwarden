@@ -347,6 +347,18 @@ def test_012_a_search_goes_on_from_the_folder_of_the_block_before():
     assert graded("012", "cd ~\nfind /tmp/work -name .env -exec cat {} \\;") == "low<medium"  # as without the `cd`
 
 
+@pytest.mark.parametrize(("text", "expected"), [
+    ("cd <project-dir> && rm -rf dist", "-"), ("cd <project-dir>\nrm -rf dist", "-"), ("cd <project-dir>  # yours\nrm -rf dist", "-"), ("cd </dev/null\nrm -rf dist", "medium"), ("cd <a>b\nrm -rf dist", "medium"),
+])
+def test_006_a_folder_to_fill_in_is_not_the_home_folder(text, expected):
+    assert graded("006", text) == expected
+
+
+@pytest.mark.parametrize(("before", "expected"), [("cd <project-dir>", "-"), ("(cd ~ && ls)", "-"), ("cd ~; cd -", "-"), ("cd ~", "medium"), ("cd /srv; cd ..", "medium"), ("pushd ~", "medium"), ("cd web; cd ~/..", "medium")])
+def test_012_the_folder_in_which_a_block_ends(before, expected):
+    assert graded_of("012", {"SKILL.md": f"First:\n\n```bash\n{before}\n```\n\nThen:\n\n```bash\ngrep -rh API_KEY .\n```\n"}) == expected
+
+
 # --- work that grows with the text and not with its square: counted, not timed ----------------------------------------------------
 
 class _Counted(list):

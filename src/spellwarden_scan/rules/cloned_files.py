@@ -347,11 +347,9 @@ def _texts(package: Package) -> list[_Text]:
         for line, steps in held:
             for step in steps:
                 text.steps.append((step, carried, step.line or line))
-            last = next((step for step in reversed(steps) if step.name in ("cd", "pushd") and step.place.depth == 0), None) if path in documents else None
-            if last is not None:
-                goes = next((word for word in last.words if not word.startswith("-")), "~")
-                above = _joined(carried, last.folder) if last.folder else carried
-                carried = _joined(above, goes)
+            behind = next((step.behind for step in steps if step.place.depth == 0), "") if path in documents else ""
+            if behind and at.known(behind, "") == behind:  # one that is not known (`popd`) leaves the folder of the text above
+                carried = _joined(carried, behind)
     return list(found.values())
 
 
