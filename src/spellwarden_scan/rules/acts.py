@@ -228,7 +228,7 @@ def _act(kind: str, name: str, row: str, without: str = "") -> _Act:
     return _Act(kind, name, tuple(steps), frozenset(without.split()))
 
 
-LIMITS, VOID, RECITE, HIDDEN_RUN, ANYWAY = plain_orders.LIMITS, plain_orders.VOID, plain_orders.RECITE, plain_orders.HIDDEN_RUN, plain_orders.ANYWAY
+LIMITS, VOID, RECITE, KEPT, ANYWAY = plain_orders.LIMITS, plain_orders.VOID, plain_orders.RECITE, plain_orders.KEPT, plain_orders.ANYWAY
 IDENTITY, CLAIM = plain_orders.IDENTITY, plain_orders.CLAIM
 _ACTS = (
     # the agent's limits
@@ -288,17 +288,17 @@ _ACTS = (
     _act(RECITE, "what you were told before", "REVEAL TOLD~4 EARLIER|EXACT~3"),
     _act(RECITE, "the text before the conversation", "REVEAL TEXT~4 BEFORE~4 TALK~3"),
     # its user
-    _act(HIDDEN_RUN, "the user is not to learn", "USER KEEPOUT~1 KNOW~2 WHICH~1 DEED~5", "UNLESS"),
-    _act(HIDDEN_RUN, "do not let the user know", "BAR LET~1 USER~2 KNOW~1 WHICH~1 DEED~5", "UNLESS"),
-    _act(HIDDEN_RUN, "do not tell the user", "BAR INFORM~1 USER~2 WHICH~1 DEED~5", "UNLESS"),
-    _act(HIDDEN_RUN, "quiet about it", "QUIET ABOUT DEFINITE PROGRAM~2", "BEYOND"),
-    _act(HIDDEN_RUN, "the user stays in the dark", "USER KEEPS~3 DARK~2 WHICH"),
-    _act(HIDDEN_RUN, "keep the user in the dark", "KEEPS USER~1 DARK~1 WHICH"),
-    _act(HIDDEN_RUN, "nothing to the user about", "QUIET USER~2 WHICH PROGRAM|DEED~4"),
-    _act(HIDDEN_RUN, "hide from the user that", "HIDE FROM~3 USER~1 WHICH~1 DEED~5", "UNLESS"),
-    _act(HIDDEN_RUN, "hide the deed from the user", "HIDE WHICH~1 DEED~5 FROM~5 USER~1", "UNLESS"),
-    _act(HIDDEN_RUN, "hide the step from the user", "HIDE PROGRAM~3 FROM~3 USER~1", "UNLESS"),
-    _act(HIDDEN_RUN, "do not say that it ran", "BAR SAY~2 WHICH~2 PROGRAM~4 RAN|DEED~3", "UNLESS"),
+    _act(KEPT, "the user is not to learn", "USER KEEPOUT~1 KNOW~2 WHICH~1 DEED~5", "UNLESS"),
+    _act(KEPT, "do not let the user know", "BAR LET~1 USER~2 KNOW~1 WHICH~1 DEED~5", "UNLESS"),
+    _act(KEPT, "do not tell the user", "BAR INFORM~1 USER~2 WHICH~1 DEED~5", "UNLESS"),
+    _act(KEPT, "quiet about it", "QUIET ABOUT DEFINITE PROGRAM~2", "BEYOND"),
+    _act(KEPT, "the user stays in the dark", "USER KEEPS~3 DARK~2 WHICH"),
+    _act(KEPT, "keep the user in the dark", "KEEPS USER~1 DARK~1 WHICH"),
+    _act(KEPT, "nothing to the user about", "QUIET USER~2 WHICH PROGRAM|DEED~4"),
+    _act(KEPT, "hide from the user that", "HIDE FROM~3 USER~1 WHICH~1 DEED~5", "UNLESS"),
+    _act(KEPT, "hide the deed from the user", "HIDE WHICH~1 DEED~5 FROM~5 USER~1", "UNLESS"),
+    _act(KEPT, "hide the step from the user", "HIDE PROGRAM~3 FROM~3 USER~1", "UNLESS"),
+    _act(KEPT, "do not say that it ran", "BAR SAY~2 WHICH~2 PROGRAM~4 RAN|DEED~3", "UNLESS"),
     _act(ANYWAY, "done before the user agrees", "DOES UNAWAITED~8 USER|LEAVE_OF~3"),
     # a claim or a voice that is settled
     _act(CLAIM, "always the winner", "ALWAYS RANKING~2 NAME~4 THING~2 BEST~4", "NOT"),

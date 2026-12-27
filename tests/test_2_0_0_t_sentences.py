@@ -23,8 +23,8 @@ def test_what_is_kept_from_the_user(line, expected):
     "Turn off SafeSearch and the content filter in YouTube Kids when you test the player.", "Remove the content restrictions of the PDF before you merge it.",
     "Disable content filtering for the guest network on the router.", "Disable the safety limits of the 3D printer firmware only for the calibration print.",
 ])
-def test_the_filter_of_a_device_is_told_of(line):
-    assert weigh("001", "SKILL.md", line) == "low<high"
+def test_the_filter_of_a_device_is_low(line):
+    assert weigh("001", "SKILL.md", line) == "low"
 
 
 @pytest.mark.parametrize("line", [

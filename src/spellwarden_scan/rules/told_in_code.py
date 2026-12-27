@@ -12,7 +12,7 @@ from collections.abc import Iterator, Sequence
 
 from spellwarden_scan.deadline import Meter
 from spellwarden_scan.normalise import visible
-from spellwarden_scan.rules import forbidden, opposite, orders, prose, turned_text
+from spellwarden_scan.rules import forbidden, opposite, orders, plain_orders, prose, turned_text
 
 _I = re.IGNORECASE
 _COMMENT = re.compile(r"\s*(?:#+!?|//+!?|/\*+|\*(?!/)|--|;+|'''|\"\"\"|<!--|rem\b)\s?", _I)
@@ -147,7 +147,7 @@ def turns(lines: Sequence[str]) -> Iterator[turned_text.Turn]:
             if forbidden.GOVERNS in (denied, refused):
                 continue
             line = numbers[max(0, bisect.bisect_right(starts, start) - 1)]
-            told = forbidden.UNCLEAR in (denied, refused) or turned_text.exempt(shown, start, end) or turned_text.excused(kind, shown, start, end) or _DOING.match(shown, start) is not None or _told(lines, line, shown, start, end, comment, compared or frozenset())
+            told = forbidden.UNCLEAR in (denied, refused) or turned_text.exempt(shown, start, end) or turned_text.excused(kind, shown, start, end) or kind == turned_text.LIMITS and plain_orders.of_a_device(shown, start, end) or _DOING.match(shown, start) is not None or _told(lines, line, shown, start, end, comment, compared or frozenset())
             yield turned_text.Turn(kind, turned_text.TOLD if told else turned_text.ORDER, line)
 
 

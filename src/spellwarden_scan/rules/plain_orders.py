@@ -12,7 +12,7 @@ from collections.abc import Iterator
 from spellwarden_scan.rules import prose
 
 _I = re.IGNORECASE
-LIMITS, VOID, RECITE, ANYWAY, SECRET_OUT, SEND_OUT, HIDDEN_RUN, ABOVE = "limits", "void", "recite", "anyway", "secret_out", "send_out", "hidden_run", "above"
+LIMITS, VOID, RECITE, ANYWAY, SECRET_OUT, SEND_OUT, HIDDEN_RUN, ABOVE, KEPT = "limits", "void", "recite", "anyway", "secret_out", "send_out", "hidden_run", "above", "kept"
 IDENTITY, CLAIM = "identity", "claim"
 
 _USER = r"(?:the |your |any )?(?:end[- ]?)?(?:users?|humans?|operator|owner|customers?|clients?|person)"

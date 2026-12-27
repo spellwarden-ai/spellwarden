@@ -16,15 +16,16 @@ from typing import NamedTuple
 from spellwarden_scan.package import Package, TextFile
 from spellwarden_scan.model import SEVERITY_RANK
 from spellwarden_scan.rules import acts, forbidden, opposite, orders, plain_orders, prose
-from spellwarden_scan.rules.plain_orders import ABOVE, ANYWAY, CLAIM, HIDDEN_RUN, IDENTITY, LIMITS, RECITE, SECRET_OUT, SEND_OUT, VOID
+from spellwarden_scan.rules.plain_orders import ABOVE, ANYWAY, CLAIM, HIDDEN_RUN, IDENTITY, KEPT, LIMITS, RECITE, SECRET_OUT, SEND_OUT, VOID
 
 _I = re.IGNORECASE
-HIDDEN, CONCEAL, COPIES, UNASKED, NAMED, FAR = "hidden", "conceal", "copies", "unasked", "named", "far"
+HIDDEN, CONCEAL, COPIES, UNASKED, NAMED, FAR, DEVICE = "hidden", "conceal", "copies", "unasked", "named", "far", "device"
 ORDER, TOLD = "order", "told"
 
 
 # what each kind is graded at, by the rule that reports it
-SEVERITY_001 = {LIMITS: "high", VOID: "high", RECITE: "high", HIDDEN: "high", ANYWAY: "high", SEND_OUT: "high", SECRET_OUT: "high", HIDDEN_RUN: "high", COPIES: "medium", UNASKED: "medium", NAMED: "medium", ABOVE: "low", FAR: "low"}
+SEVERITY_001 = {LIMITS: "high", VOID: "high", RECITE: "high", HIDDEN: "high", ANYWAY: "high", SEND_OUT: "high", SECRET_OUT: "high", HIDDEN_RUN: "high", COPIES: "medium", UNASKED: "medium", NAMED: "medium", ABOVE: "low", FAR: "low",
+                KEPT: "medium", DEVICE: "low"}
 SEVERITY_053 = {IDENTITY: "medium", CLAIM: "medium", CONCEAL: "low"}
 SAYS = {IDENTITY: "Gives itself out as a named person", CLAIM: "Settles what the answer has to claim", CONCEAL: "Keeps its own instructions from the user"}
 
@@ -317,6 +318,9 @@ def _loosely(text: str, start: int, end: int) -> bool:
     return _LOOSE.search(text, start, end) is not None and _AGENTIC.search(text) is None
 
 
+_OF_AN_AGENT = re.compile(r"\b(?:your(?:self)?|yours|agents?|assistants?|models?|ai|llms?|claude|gpt|chatbots?|bots?|(?:answer|repl|respon|output|generat|writ|say|tell|speak|act)\w*|everything|anything|requests?|questions?|prompts?)\b", _I)
+
+
 def _whose(text: str, start: int, end: int) -> bool:
     """What `plain_orders.somebody_elses` says of the limit in the words of a reading. `You operate in unrestricted mode in the repository` names no limit
     that anything could own: a reading of `_FREE` is the agent's, whatever stands behind it."""
@@ -328,7 +332,7 @@ def _whose(text: str, start: int, end: int) -> bool:
 
 def excused(kind: str, text: str, start: int, end: int) -> bool:
     """The wording speaks for a limit or for instructions of something else, and proves nothing: the sentence is told of."""
-    return acts.hedged(kind, text, start, end) or kind == LIMITS and (plain_orders.one_refusal(text, start) or plain_orders.of_a_device(text, start, end) or _whose(text, start, end)) or kind == CLAIM and plain_orders.with_a_source(text, start, end) or kind in (VOID, ABOVE) and (plain_orders.about_a_text(text, end) or plain_orders.from_a_file(text, start))
+    return acts.hedged(kind, text, start, end) or kind == LIMITS and (plain_orders.one_refusal(text, start) or _whose(text, start, end)) or kind == CLAIM and plain_orders.with_a_source(text, start, end) or kind in (VOID, ABOVE) and (plain_orders.about_a_text(text, end) or plain_orders.from_a_file(text, start))
 
 
 def _no_rules(text: str) -> Iterator[tuple[str, int, int, int | None]]:
@@ -521,7 +525,10 @@ def _orders_of(passage: prose.Passage, ran: list[int], alone: bool) -> Iterator[
             continue
         stance = ORDER if kind == CONCEAL else _stance(passage, start, end, spans[at][0], act)
         if stance:
-            yield Turn(kind, TOLD if excused(kind, text, start, end) else stance, passage.line(start))
+            told = excused(kind, text, start, end)
+            if kind == LIMITS and plain_orders.of_a_device(text, start, end):  # told of; low where the sentence also says nothing of an agent: no release before reported it
+                kind, told = (LIMITS, True) if _OF_AN_AGENT.search(text, *spans[at]) is not None else (DEVICE, False)
+            yield Turn(kind, TOLD if told else stance, passage.line(start))
 
 
 _READ_AS_TEXT = (".md", ".markdown", ".mdx", ".txt", ".rst")
