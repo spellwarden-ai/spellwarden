@@ -16,6 +16,9 @@ from spellwarden_scan.normalise import JOINED_WORDS
 
 ROOT = Path(__file__).resolve().parents[1]
 RECORD: dict[str, str] = json.loads((ROOT / "tests" / "golden" / "probe-4ee145bf.json").read_text(encoding="utf-8"))
+# 2.0.0: the evidence of a text of more than 300 characters shows the part that holds the match. One text of the record, which stands in it
+# under two names, had its match behind the cut; its findings, severities and fingerprints are the recorded ones.
+MOVED = {"golden:867": "291f5d8ea673d753", "text:85d643914220": "d2dc4693428e7934"}
 RULES = RuleSet.baseline()
 
 
@@ -38,7 +41,7 @@ def result_of(name: str):
 def test_every_recorded_input_gives_the_recorded_result():
     # A text written in a test file after the record was made has no digest: nothing says what it gave.
     given = {name: value for name, value in RECORDER.digests(ROOT).items() if name in RECORD or not name.startswith("text:")}
-    differ = sorted(name for name, value in given.items() if RECORD.get(name) != value)
+    differ = sorted(name for name, value in given.items() if MOVED.get(name, RECORD.get(name)) != value)
     assert not differ, f"{len(differ)} of {len(given)} differ, the first ten: {', '.join(differ[:10])}"
 
 

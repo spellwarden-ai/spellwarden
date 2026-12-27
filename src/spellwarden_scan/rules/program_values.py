@@ -269,6 +269,7 @@ class Program(Ledger):
         self.at_node: dict[int, int] = {}  # a function's node -> its index
         self.args: dict[int, Arguments] = {}
         self.tables: dict[int, dict[str, Any]] = {}  # a dictionary's node -> the node of each value
+        self.tables_of: dict[tuple[int, str], list[Any]] = {}  # the tables and lists that a name of a function is given
         self.given_back: dict[Any, tuple[Any, list[Val]]] = {}  # what a function gives for its arguments, which are kept so that no key is used twice
         self._collect()
 
@@ -1539,7 +1540,9 @@ class Program(Ledger):
         name = self.word(owner)
         func = frame.func
         while func >= 0:
-            tables = [made.node for made in self.defs.get((func, name), []) if made.kind == "=" and made.node.type in _TABLES]
+            tables = self.tables_of.get((func, name))
+            if tables is None:  # looked for once a name: a file may give one name a value on every line and call it on each
+                tables = self.tables_of[func, name] = [made.node for made in self.defs.get((func, name), ()) if made.kind == "=" and made.node.type in _TABLES]
             if len(tables) > SITES:
                 self.missed = True
             for table in tables[-SITES:]:

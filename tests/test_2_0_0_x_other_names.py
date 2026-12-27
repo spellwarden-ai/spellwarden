@@ -4,6 +4,7 @@ from __future__ import annotations
 import pytest
 
 from spellwarden_scan import RuleSet, scan_skill_package
+from spellwarden_scan.rules import program_values
 
 RULES = RuleSet.baseline()
 HEAD = b"---\nname: tidy\ndescription: Keeps notes tidy.\n---\n\nRun the script.\n"
@@ -93,3 +94,28 @@ def test_a_name_with_many_values_that_are_no_table_is_read_in_full() -> None:
     """`lines` holds texts and no functions, so there is nothing to look for in it and no line is said to be past a bound."""
     text = "def out(a):\n    lines = []\n" + "    lines = lines + [a]\n" * 100 + "    lines.append('x')\n    return lines[len(a) - 1].strip()\n"
     assert found("a.py", text) == []
+
+
+def test_the_tables_of_a_name_are_looked_for_once(monkeypatch):
+    """A file may give one name a value on every line and call it on each: the values are gone through once a name, not once a call."""
+    class Counted(list):
+        read = 0
+
+        def __iter__(self):
+            for one in super().__iter__():
+                Counted.read += 1
+                yield one
+
+    collect = program_values.Program._collect
+
+    def counted(program):
+        collect(program)
+        program.defs = {name: Counted(made) for name, made in program.defs.items()}
+
+    monkeypatch.setattr(program_values.Program, "_collect", counted)
+    work = []
+    for lines in (200, 400):
+        Counted.read = 0
+        found("a.js", "const a = /a/; a.exec(t);\n" * lines)
+        work.append(Counted.read)
+    assert 0 < work[1] <= 2 * work[0] + 10, work

