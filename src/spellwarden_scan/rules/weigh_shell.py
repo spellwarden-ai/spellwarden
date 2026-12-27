@@ -516,7 +516,7 @@ _IN_ITS_PLACE = re.compile(r"(?<![\w.~${}/-])(?!(?:/usr(?:/local)?|/opt/homebrew
 # the variables that a package sets for the programs it starts
 _GIVES = re.compile(r"(?:\bexport\s+(?:-\w+\s+)?|\bENV\s+|\benv\s+(?:-\w+\s+)*|\b(?:declare|typeset|local)\s+-\w*x\w*\s+|\$env:|\bsetx?\s+(?:-\w+\s+)*|\benviron\[[\"']|\bputenv\([\"'])([A-Za-z_]\w*)[\"'\]]*\s*[=\s,]\s*(\"[^\"\n]*\"|'[^'\n]*'|[^\s;&|]*)")
 _GIVEN_TOGETHER = re.compile(r"\b(?:export|ENV|env|(?:declare|typeset|local|readonly)\s+-\w*x\w*)[ \t]+((?:\"[^\"\n]*\"|'[^'\n]*'|[^\n;&|\"'])*+)")  # `export A=1 B=2 C`
-_ONE_GIVEN = re.compile(r"(?<![\w$\"'=/.-])([A-Za-z_]\w*)(?:=(\"[^\"\n]*\"|'[^'\n]*'|[^\s;&|]*))?")
+_ONE_GIVEN = re.compile(r"(?:\"[^\"\n]*\"|'[^'\n]*'|[^\s\"'])+")
 _ALL_GIVEN = re.compile(r"\ballexport\b|\bset\s+-\w*a|\bexport\s+[\"']?\$\(")
 _KEPT = re.compile(r"(?m)^[ \t]*([A-Za-z_]\w*)=(\"[^\"\n]*\"|'[^'\n]*'|[^\s;&|]*)")
 _AN_ADDRESS = re.compile(r"://|(?<![\w./-])\d{1,3}(?:\.\d{1,3}){3}(?![\w.])|(?<![\w./-])(?:[\w-]+\.)+[a-z]{2,24}(?=[:/]|\Z)|(?<![\w-])@[\w.-]", re.I)
@@ -571,9 +571,17 @@ def _usual_path(value: str, folders: Mapping[str, bool]) -> bool:
 
 def _plain_text(text: str, kept: bool) -> bool:
     given, held = _GIVES.findall(text), _KEPT.findall(text)
+    alone: set[str] = set()
     for together in _GIVEN_TOGETHER.finditer(text.replace("\\\n", " ")):
-        for one in _ONE_GIVEN.finditer(together[1]):  # a name alone hands on the value it has
-            given += [(one[1], one[2])] if one[2] is not None else [pair for pair in held if pair[0] == one[1]]
+        for word in _ONE_GIVEN.findall(together[1]):
+            name, equals, value = re.sub(r"[\"'\\]", "", word).partition("=")
+            if name.startswith(("$", "`")) or equals and re.search(r"[$`]", name) is not None:  # which variable it is, is not shown
+                return False
+            if equals:
+                given.append((name.rstrip("+"), value))
+            else:
+                alone.add(name)  # it hands on the value it has
+    given += [pair for pair in dict.fromkeys(held) if pair[0] in alone]
     folders: dict[str, bool] = {}
     for name, value in (*given, *held):
         folders[name] = folders.get(name, True) and _USUAL_FOLDER.fullmatch(value.strip("\"'")) is not None

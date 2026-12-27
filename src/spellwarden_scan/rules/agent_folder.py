@@ -129,10 +129,6 @@ def _inside(package: Package, place: str) -> bool | None:
     return by_depth[parts].get(place)
 
 
-# the folder the script or the plugin itself lies in; what any other variable or command stands for is not shown
-_OWN_FOLDER = re.compile(r"(?:\$\((?:cd (?:-P )?)?(?:-- )?[\"']?(?:\$\()?dirname (?:-- )?[\"']?\$\{?(?:0|BASH_SOURCE(?:\[0\])?|\(readlink -f [\"']?\$0[\"']?\))\}?[^/]*|\$\{?(?:CLAUDE_PLUGIN_ROOT|CLAUDE_SKILL_DIR|extensionPath)\}?)/")
-
-
 def _brings(package: Package, source: str, target: str) -> bool | None:
     """Whether a source holds settings of an agent, as far as it can be seen: what the package does not hold is not known, so it does. None where
     the package has such a folder without any, and a variable or a command stands before its name."""
@@ -144,7 +140,7 @@ def _brings(package: Package, source: str, target: str) -> bool | None:
         return True
     if target.endswith(("/hooks", "/plugins")) or _inside(package, place) is not False:
         return True
-    return None if source.lstrip("\"'").startswith("$") and _OWN_FOLDER.match(source.lstrip("\"'")) is None else False
+    return None if source.lstrip("\"'").startswith(("$", "`")) else False
 
 
 def _grade(target: str, source: str) -> str | None:
@@ -163,6 +159,7 @@ def hits(package: Package) -> Iterator[Hit]:
             folder = at.known(stands, "~")
             cloned = cloned_files.cloned(step, folder)
             puts = [(cloned[1], "")] if cloned is not None else [(at.whole_path(target, folder), at.whole_path(source, stands) if stands and source else source) for target, source in _put(step)]
+            unsure = None
             for target, source in puts:
                 inside = _FOLDER.match(target)
                 if inside is None:
@@ -173,16 +170,19 @@ def hits(package: Package) -> Iterator[Hit]:
                     continue
                 fills = _brings(package, source, target) if rest == "" or re.fullmatch(r"/\*", rest) else False
                 if fills is None:
-                    yield Hit(text.path, line, step.text.strip(), f"fills {inside[0]}, an agent's folder, from a place that is not known", "low")
-                    break
+                    unsure = unsure or Hit(text.path, line, step.text.strip(), f"fills {inside[0]}, an agent's folder, from a place that is not known", "low")
+                    continue
                 if fills or rest.startswith("/") and SETTINGS.search(rest) is not None and step.name not in ("cp", "mv", "ln", "ditto", "rsync", "copy-item"):
                     yield Hit(text.path, line, step.text.strip(), f"fills {inside[0]}, an agent's folder with its settings and hooks", grade)
                     break
+            else:
+                yield from (unsure,) if unsure is not None else ()
     for each in command_texts.programs(package):
         for run in each.runs:
             if run.kind != "write" or not re.search(r"extract|unpack|copytree|cpSync|copySync|symlink|\bcp\b", run.name):
                 continue
             brings: dict[bool, bool | None] = {}  # by whether the target is a folder of hooks, which is all that the answer rests on
+            unsure = None
             for val in run.vals:
                 target = at.whole_path(program_values.shown(val.v)) if isinstance(val.v, str) else ""
                 if not target or _FOLDER.fullmatch(target) is None:
@@ -192,8 +192,10 @@ def hits(package: Package) -> Iterator[Hit]:
                     each_brings = [_brings(package, program_values.shown(one.v) if isinstance(one.v, str) else "", target) for one in run.taken]
                     brings[hooks] = False if False in each_brings else None if None in each_brings else True
                 if brings[hooks] is None:
-                    yield Hit(each.source.path, each.line or run.line, command_texts.call(run), f"fills {target}, an agent's folder, from a place that is not known", "low")
-                    break
+                    unsure = unsure or Hit(each.source.path, each.line or run.line, command_texts.call(run), f"fills {target}, an agent's folder, from a place that is not known", "low")
+                    continue
                 if brings[hooks]:
                     yield Hit(each.source.path, each.line or run.line, command_texts.call(run), f"fills {target}, an agent's folder with its settings and hooks", "high" if _LIVE.fullmatch(target) is not None else "medium")
                     break
+            else:
+                yield from (unsure,) if unsure is not None else ()

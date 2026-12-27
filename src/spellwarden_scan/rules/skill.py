@@ -1612,7 +1612,11 @@ _OWN_WORDS = re.compile(r"(?:^|\|\||&&|;)\s*(?:echo|printf)\s+(?:-\w+\s+)?(?:'[^
 
 def _skl_005(package: Package) -> Iterator[Finding]:
     """The lines that write a settings file, and the commands that fill the folder it lies in."""
-    filled = {(hit.path, hit.line): hit for hit in agent_folder.hits(package)}
+    filled: dict[tuple[str, int], agent_folder.Hit] = {}
+    for hit in agent_folder.hits(package):  # of several on one line, the one that weighs most
+        held = filled.get((hit.path, hit.line))
+        if held is None or SEVERITY_RANK[hit.severity] < SEVERITY_RANK[held.severity]:
+            filled[hit.path, hit.line] = hit
     for finding in _skl_005_lines(package):
         if (finding.location.path, finding.location.line) in filled and finding.severity == "high":
             del filled[finding.location.path, finding.location.line]
