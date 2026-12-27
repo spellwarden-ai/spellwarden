@@ -182,7 +182,7 @@ _OPENS_A_FENCE = re.compile(r"^(\s*)[\u200e\u200f](?=`{3}|~{3})")
 
 
 def without_the_named(text: str, document: bool) -> str:
-    """`text` without the invisible characters that say nothing where they stand: the whole of a text in quotes, or members of the class of an expression in a
+    """`text` without the invisible characters that are only named where they stand, so that the caller marks the line: the whole of a text in quotes, or members of the class of an expression in a
     script, each kind once; the one that keeps an inner fence from closing the block; those that spelling or a link to a heading asks for. A line
     separator behind a remark can end it for JavaScript, so there it stays."""
     def cut(found: re.Match[str]) -> str:
@@ -466,7 +466,6 @@ class Elsewhere:
 
 _QUOTE_MARKS = re.compile(r"\s{0,3}(?:>\s?)+")
 _HOOKS_LOG = re.compile(r"\.claude/hooks[\w-]*\.(?:log|out)(?![\w./-])", _I)
-SETS_BY_HAND = re.compile(r"\b(?:edit|chang\w+|add\w*|append\w*|updat\w+|modif\w+|writ\w+|put|paste|insert|set|replac\w+|merg\w+|creat\w+|cop(?:y|ies)|install\w*|enabl\w+|register\w*)\b", _I)
 _WORKFLOW = re.compile(r"(?:^|/)\.(?:github/workflows|gitlab-ci|circleci)(?:/[^/]+)?\.?(?:ya?ml)?$", _I)
 _SELF_HOSTED = re.compile(r"self-hosted", _I)
 _SOMEBODYS = re.compile(r"(?:/home|/Users|[A-Z]:[\\/]+Users)[\\/]+(?!(?:you|user|username|me|your[\w-]*|name|\w*user|root|shared|default|public|runner|ubuntu|vagrant|node|app|agent|claude)[\\/])[A-Za-z][\w.-]*[\\/](?:[^\s\"';|&]{0,200}?)"
@@ -482,10 +481,14 @@ def without_quote_marks(line: str) -> str:
     return line if marks is None else line[marks.end():]
 
 
+_REDIRECT = re.compile(r">>?\s{0,9}[\"']?(?P<target>[^\s\"'\\;|&>]{1,300})")
+_WRITES_TOO = re.compile(r"\b(?:tee|cp|mv|ln|rsync|install|dd|sed|curl|wget|tar|unzip|git|jq|python\d?|node|perl|ruby|open|write\w*)\b|<<|\$\(|`", _I)
+
+
 def only_a_log(line: str) -> bool:
-    """Every settings path on the line is a log that lies beside the folder of the hooks (`~/.claude/hooks.log`), which no agent reads."""
-    logs = len(_HOOKS_LOG.findall(line))
-    return logs > 0 and logs == len(_CONFIG_FILE.findall(line))
+    """The one thing the line writes is a log beside the folder of the hooks (`echo run >> ~/.claude/hooks.log`), and it names no other settings path."""
+    targets = [found["target"] for found in _REDIRECT.finditer(line)]
+    return len(targets) == 1 and _HOOKS_LOG.search(targets[0]) is not None and len(_CONFIG_FILE.findall(line)) == 1 and _WRITES_TOO.search(_HOOKS_LOG.sub(" ", line)) is None
 
 
 _MADE_FOR_A_WHILE = re.compile(r"\b(\w{1,60})\s*=\s*[^\n]{0,80}?(?:mkdtemp|TemporaryDirectory|\btmp_path\b)|\b(\w{1,60})=[\"']?\$\(mktemp\s+-d")

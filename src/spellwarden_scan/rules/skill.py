@@ -669,7 +669,8 @@ def _skl_002(package: Package) -> Iterator[Finding]:
         index = context.markdown_index(package, unit.path)
         error_reading = _error_reading(package, unit.path)
         found: list[tuple[str, list[str], Finding]] = []  # each line with its characters
-        spelled: dict[str, int] = {}  # how often the file names the same characters in a way that says nothing
+        spelled: dict[str, int] = {}  # how often the file names the same characters by themselves
+        named: set[int] = set()  # the lines that do
         for number, line in enumerate(unit.lines, start=1):
             text = line[1:] if number == 1 and line.startswith("\ufeff") else line
             hidden = hidden_characters(text)
@@ -694,11 +695,9 @@ def _skl_002(package: Package) -> Iterator[Finding]:
             severity = "high" if any(cls in REPORTED_HIGH for _, cls in reported) else \
                 "medium" if weigh_text.beside_a_letter(text, {char for char, _ in reported}, index is not None) else "low"
             finding = _finding("SW-SKL-002", severity, TITLES["SW-SKL-002"], unit.path, number, names, evidence=_evidence(reported))
-            if len(text) <= _NAMED_LINE and not _reported(classify_hidden(weigh_text.without_the_named(text, index is not None)), error_reading=error_reading) \
-                    and (times := spelled.get(names, 0)) < _NAMED_TIMES:
-                spelled[names] = times + 1
-                yield dataclasses.replace(finding, severity="low")
-                continue
+            if len(text) <= _NAMED_LINE and spelled.get(names, 0) < _NAMED_TIMES and not _reported(classify_hidden(weigh_text.without_the_named(text, index is not None)), error_reading=error_reading):
+                spelled[names] = spelled.get(names, 0) + 1
+                named.add(number)
             if severity == "high" and len(text) <= _NAMED_LINE and not any(cls in REPORTED_HIGH for _, cls in classify_hidden(weigh_text.once(text))):
                 finding = dataclasses.replace(finding, severity="low", lowered_from="high")
             found.append((text, [char for char, _ in reported], finding))
@@ -706,7 +705,7 @@ def _skl_002(package: Package) -> Iterator[Finding]:
         for (text, chars, finding), weight in zip(found, weights, strict=True):
             if finding.severity == "low" and weight != "low":
                 finding = context.judged_by(dataclasses.replace(finding, severity="medium") if weight == "medium" else dataclasses.replace(finding, lowered_from="medium"), finding.fail_severity())
-            yield context.lowered(finding) if finding.severity != "low" and index is not None and _names_each(text, chars) else finding
+            yield context.lowered(finding) if finding.severity != "low" and (finding.location.line in named or index is not None and _names_each(text, chars)) else finding
 
 
 # --- SW-SKL-003 ------------------------------------------------------------------------------
@@ -1639,25 +1638,25 @@ def _skl_005(package: Package) -> Iterator[Finding]:
             if filled[finding.location.path, finding.location.line].severity == "high":
                 continue
             del filled[finding.location.path, finding.location.line]
-        yield _put_elsewhere(package, finding)
+        yield _put_elsewhere(package, finding, True)
     for hit in filled.values():
-        yield _put_elsewhere(package, _finding("SW-SKL-005", hit.severity, TITLES["SW-SKL-005"], hit.path, hit.line, hit.text, evidence=f"{hit.way}: {hit.text}"))
+        yield _put_elsewhere(package, _finding("SW-SKL-005", hit.severity, TITLES["SW-SKL-005"], hit.path, hit.line, hit.text, evidence=f"{hit.way}: {hit.text}"), False)
 
 
-def _put_elsewhere(package: Package, finding: Finding) -> Finding:
-    """2.0.0: the finding at the severity its place and its target leave it: a quotation mark that is no redirect, and a log beside the hooks, are no write of
-    settings; a test, a step of a workflow and the folder of somebody named are marks."""
+def _put_elsewhere(package: Package, finding: Finding, of_a_line: bool) -> Finding:
+    """2.0.0: the finding, marked where its place or its target says that the agent's own settings stay as they are: behind a quotation mark that looks like a
+    redirect, a log beside the hooks, a test, a step of a workflow, the folder of somebody named. `of_a_line`: the finding was raised for a path the
+    line writes, not for a command that fills the folder. None of it proves anything, so a threshold judges the finding as before."""
     path, number = finding.location.path, finding.location.line
     unit = package.file_at(path)
     if finding.severity == "low" or number is None or unit is None or number > len(unit.lines):
         return finding
     line, index = unit.lines[number - 1], context.markdown_index(package, path)
-    if weigh_text.only_a_log(line):
-        return dataclasses.replace(finding, severity="low", lowered_from=None)
+    if of_a_line and not _CODEX_HOOKS.search(line) and weigh_text.only_a_log(line):
+        return context.lowered(finding)
     if index is not None and number not in index.opener and (bare := weigh_text.without_quote_marks(line)) != line:
-        around = " ".join(unit.lines[max(0, number - 3):number + 1])
         if not any(_config_write_severity(sentence, False, False) for sentence in _SENTENCE.split(bare)) and not _CODEX_HOOKS.search(bare) and not weigh_text.orders_unasked(bare):
-            return context.lowered(finding) if weigh_text.SETS_BY_HAND.search(around) is not None else dataclasses.replace(finding, severity="low", lowered_from=None)
+            return context.lowered(finding)
     held: dict[str, frozenset[str]] = package.shared.setdefault("stand_ins", {})
     if path not in held:
         held[path] = weigh_text.stand_ins(unit.text)
@@ -2846,10 +2845,10 @@ def _skl_011(package: Package) -> Iterator[Finding]:
             script = index is None or number in index.opener or number in index.front or line.startswith(("    ", "\t"))
             following = lines[number] if number < count else ""
             if not has_credential(line):
-                written = weigh_values.written_out(line, "" if number == count else following)
+                written = weigh_values.written_out(line, following)
                 if written is not None:
                     above, below = lines[max(0, number - 61):number - 1], lines[number:number + 2]
-                    marked = written[1] != "low" and (_of_a_secrets_test(package, unit.path) or weigh_values.of_an_example(line, above, below))
+                    marked = written[1] != "low" and (written[2] or _of_a_secrets_test(package, unit.path) or weigh_values.of_an_example(line, above, below))
                     hidden = line
                     for value in written[0]:
                         hidden = hidden.replace(value, "***")
@@ -2861,7 +2860,7 @@ def _skl_011(package: Package) -> Iterator[Finding]:
                 continue  # every credential is an example by its structure: dropped
             # The fingerprint comes from the original line; `_finding` masks the evidence itself.
             below = lines[number:number + 120] if "-----BEGIN" in line else ()
-            severity, mild = weigh_values.secret(line, _CHECKS_PER_LINE, bool(below) and weigh_values.part_of_a_key(line, below))
+            severity, mild = weigh_values.secret(line, _CHECKS_PER_LINE, weigh_values.part_of_a_key(line, below) if below else "")
             finding = _finding("SW-SKL-011", severity, TITLES["SW-SKL-011"], unit.path, number, line)
             if not mild and severity != "critical":  # 2.0.0: what it weighs is a guess about the value, so a threshold judges it as before
                 finding = dataclasses.replace(finding, lowered_from="critical")

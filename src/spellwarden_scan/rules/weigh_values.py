@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import hmac
 import ipaddress
 import itertools
 import json
@@ -181,22 +182,25 @@ def an_example(value: str) -> bool:
 
 def _public_key(value: str) -> bool:
     bare = value.lower().removeprefix("0x")
-    return len(bare) == 64 and hashlib.sha256(bare.encode()).hexdigest()[:32] in _LOCAL_CHAIN
+    return len(bare) == 64 and bare.isascii() and hashlib.sha256(bare.encode()).hexdigest()[:32] in _LOCAL_CHAIN
 
 
 def _of_a_thing(name: Sequence[str], value: str, line: str, near: str) -> bool:
-    """What stands under the name is no secret: a digest, the name of a page or a document in an interface, a key everybody has."""
+    """What stands under the name calls itself something else than a secret: a digest, the name of a page or a document in an interface, a key everybody has.
+    The author chose the name and the words beside it, so the caller marks the line."""
     if _DIGEST.match(value) is not None or _BOTS_SAMPLE.fullmatch(value) is not None or _public_key(value):
         return True
-    return name[-1] == "token" and (len(name) > 1 and name[-2] in _NAMES_A_THING or _OF_A_DOCUMENT.search(near or line) is not None)
+    if name[-1] != "token" or len(name) > 1 and name[-2] not in _NAMES_A_THING:  # `access_token`, `auth_token`, `refresh_token`
+        return False
+    return len(name) > 1 or _OF_A_DOCUMENT.search(f"{line}\n{near}") is not None
 
 
 _LONG_AGO = 1767225600  # 1 January 2026, in seconds
 
 
-def _claims(token: str) -> dict:
-    """What a signed token says of itself, empty where it cannot be read."""
-    part = token.split(".")[1]
+def _part(token: str, place: int) -> dict:
+    """What the header (0) or the claims (1) of a signed token say, empty where they cannot be read."""
+    part = token.split(".")[place]
     if len(part) > 8000:
         return {}
     try:
@@ -206,13 +210,22 @@ def _claims(token: str) -> dict:
     return held if isinstance(held, dict) else {}
 
 
+# what the page everybody makes such tokens with signs them with, so that anybody can write the same token
+_SIGNED_WITH = (b"your-256-bit-secret", b"a-string-secret-at-least-256-bits-long", b"secret")
+OF_THE_MANUAL, MARKED = "of the manual", "marked"
+
+
 def _token_kind(token: str) -> str:
-    """`sample` for the token every page about signed tokens shows (John Doe, 1234567890), `expired` for one that ran out long ago."""
-    claims = _claims(token)
-    if claims.get("sub") == "1234567890" and str(claims.get("name", "John Doe")) == "John Doe" and not claims.keys() - {"sub", "name", "iat", "admin", "exp", "role", "user", "email"}:
-        return "sample"
+    """`OF_THE_MANUAL` for the token of John Doe, 1234567890, that is signed with a key everybody knows, or with none: nobody gets anything for it that they
+    could not write themselves. `MARKED` for one with those claims and another signature, and for one that ran out before 2026. Empty for any other."""
+    claims = _part(token, 1)
+    if claims.get("sub") == "1234567890" and claims.get("name", "John Doe") == "John Doe":
+        said, _dot, signature = token.rpartition(".")
+        how = _part(token, 0).get("alg")
+        signed = {base64.urlsafe_b64encode(hmac.digest(key, said.encode(), "sha256")).decode().rstrip("=") for key in _SIGNED_WITH} if how == "HS256" else ()
+        return OF_THE_MANUAL if not claims.keys() - {"sub", "name", "iat", "admin"} and (signature in signed or how == "none") else MARKED
     ends = claims.get("exp")
-    return "expired" if isinstance(ends, int) and not isinstance(ends, bool) and 0 < ends < _LONG_AGO else ""
+    return MARKED if isinstance(ends, int) and not isinstance(ends, bool) and 0 < ends < _LONG_AGO else ""
 
 
 _KEY_LINE = re.compile(r"[\s>*#/|\"'+\\-]{0,12}([A-Za-z0-9+/=]{1,100})(?:\.{3}|…)?(?:\\n)?[\"'+,;\s\\]{0,6}")
@@ -255,36 +268,50 @@ def of_an_example(line: str, above: Sequence[str], below: Sequence[str]) -> bool
     return bool(named) and all(_IS_PASSWORD.search(name) is not None for name in named) and any(_NOBODY.search(row[:_LINE_MAX]) is not None for row in near)
 
 
-def part_of_a_key(line: str, below: Sequence[str]) -> bool:
-    """The header of a private key on `line` with no whole key behind it: nothing, or fewer bytes than the key itself says it has."""
+_ENDS = re.compile(r"[\s>*#/|\"'+\\-]{0,12}-----END [A-Z ]{0,30}PRIVATE KEY")
+_NOTHING = re.compile(r"[\s>*#/|\"'+,;.…\\-]{0,40}")
+_LEAST_KEY = 40  # characters: no private key is shorter
+ABSENT = "absent"
+
+
+def part_of_a_key(line: str, below: Sequence[str]) -> str:
+    """For the header of a private key on `line`: `ABSENT` where every row down to its end was read and holds no key, or fewer bytes than the key itself says
+    it has; `MARKED` where no end follows and no row near it looks like a key; empty for any other, also one that cannot be decoded."""
     head = P.CREDENTIAL_PATTERNS[9].search(line)
     if head is None or P.CREDENTIAL_PATTERNS[9].search(line, head.end()) is not None:
-        return False
-    rest = line[head.end():].strip("\"'`,;) \\")
-    if rest:  # the key goes on behind its header, on one line
-        return False
-    text = ""
+        return ""
+    if line[head.end():].strip("\"'`,;) \\"):  # the key goes on behind its header, on one line
+        return ""
+    text, ended = "", False
     for row in below[:_KEY_ROWS]:
-        found = _KEY_LINE.fullmatch(row)
-        if found is None:
+        if _ENDS.match(row) is not None:
+            ended = True
             break
-        text += found[1]
+        found = _KEY_LINE.fullmatch(row)
+        if found is None and _NOTHING.fullmatch(row) is None:
+            break
+        text += found[1] if found is not None else ""
     text = text.rstrip("=")
-    if len(text) < 40:  # a long run further down can still be the key, unless it is the value of another entry
-        return not any(_LONG_RUN.search(row) is not None and _ANOTHER_ENTRY.match(row) is None for row in below[:8])
-    held = base64.b64decode(text[:len(text) // 4 * 4])
+    if len(text) < _LEAST_KEY:  # a long run further down can still be the key, unless it is the value of another entry
+        return ABSENT if ended else "" if any(_LONG_RUN.search(row) is not None and _ANOTHER_ENTRY.match(row) is None for row in below[:8]) else MARKED
+    try:
+        held = base64.b64decode(text[:len(text) // 4 * 4], validate=True)
+    except ValueError:
+        return ""
     size = 4 + int.from_bytes(held[2:4], "big") if held[:2] == b"\x30\x82" else 3 + held[2] if held[:2] == b"\x30\x81" else 0
-    return size > len(held) + 3
+    return "" if size <= len(held) + 3 else ABSENT if ended else MARKED
 
 
-def written_out(line: str, near: str = "") -> tuple[tuple[str, ...], str] | None:
-    """`(values, severity)` of the values that `line` gives a name for a secret in one of these spellings, or None: medium when one of them is a generated one,
+def written_out(line: str, near: str = "") -> tuple[tuple[str, ...], str, bool] | None:
+    """`(values, severity, marked)` of the values that `line` gives a name for a secret in one of these spellings, or None: medium when one of them is a generated one,
     low for a word with digits as the password of a setting (`DB_PASSWORD=Summer2024`), of an address or of a program that is given one (`mysql -p`), which
     nearly always is that of an example. The values are all of them, the longest first, for none may stand in a report. A value of words, one that names itself an
-    example or a test, a path, an address and an expression are none: nobody has to guess here, since no earlier form of the rule read them."""
+    example or a test, a path, an address and an expression are none: nobody has to guess here, since no earlier form of the rule read them. `marked`: each value at medium is a password
+    made of common words, a rule for the input of a form, or no secret by its name; `near` is the next line."""
     if len(line) > _LINE_MAX:
         return None
     values: dict[str, str] = {}
+    marked: set[str] = set()
     for found in _UNDER_A_NAME.finditer(line):
         words = P.name_tokens(found[1])
         value = found[2] or found[3] or found[4]
@@ -292,10 +319,10 @@ def written_out(line: str, near: str = "") -> tuple[tuple[str, ...], str] | None
             continue
         if P.PLACEHOLDER.search(value) is not None or found[4] is not None and _A_TYPE.search(value) is not None:
             continue
-        if _of_a_thing(words, value, line, near) or _made_up(value) or _RULES.fullmatch(value) is not None:
-            continue
         if _NO_VALUE.match(value) is None and re.search(r"\d", value) is not None and re.search(r"[A-Za-z]", value) is not None and generated(value):
             values[value] = "medium"
+            if _of_a_thing(words, value, line, near) or _made_up(value) or _RULES.fullmatch(value) is not None:
+                marked.add(value)
     plain = _PLAIN_PASSWORD.match(line)
     if plain is not None and P.PLACEHOLDER.search(plain[1]) is None and re.search(r"[A-Za-z]", plain[1]) is not None and re.search(r"\d", plain[1]) is not None and _IN_GUIDES.fullmatch(plain[1]) is None and not stands_for_one(plain[1]):
         values.setdefault(plain[1], "low")
@@ -305,13 +332,14 @@ def written_out(line: str, near: str = "") -> tuple[tuple[str, ...], str] | None
             if len(value) >= 8 and re.search(r"[A-Za-z]", value) is not None and re.search(r"\d", value) is not None and P.PLACEHOLDER.search(value) is None and _IN_GUIDES.fullmatch(value) is None \
                     and not stands_for_one(value) and _NO_VALUE.match(value) is None:
                 values.setdefault(value, "medium" if len(value) >= 16 and generated(value) else "low")
-    return (tuple(sorted(values, key=len, reverse=True)), "medium" if "medium" in values.values() else "low") if values else None
+    medium = {value for value, grade in values.items() if grade == "medium"}
+    return (tuple(sorted(values, key=len, reverse=True)), "medium" if medium else "low", bool(medium) and medium <= marked) if values else None
 
 
-def secret(line: str, limit: int, partial: bool = False) -> tuple[str, bool]:
+def secret(line: str, limit: int, partial: str = "") -> tuple[str, bool]:
     """`(severity, mild)` of the credentials on `line`: critical for a key of a known provider, high for any other value that can be a
     generated secret, medium for words with digits as a password (`Summer2024`), low for other words. `mild` where every value is a call that
-    asks for a setting by its name, a rule for the input of a form, the token of a manual or, with `partial`, the header of a key that is not there.
+    asks for a setting by its name, a token that anybody can write, or the header of a key that is not there (`partial`, from `part_of_a_key`).
     Above `limit` values the line is critical, as before 2.0.0."""
     worst, mild = "low", True
     count = 0
@@ -319,9 +347,10 @@ def secret(line: str, limit: int, partial: bool = False) -> tuple[str, bool]:
         for match in pattern.finditer(line):
             count += 1
             if count <= limit and index == 9 and partial:
+                mild = mild and partial == ABSENT
                 continue
             if count <= limit and index == 10 and (kind := _token_kind(match.group(0))):
-                mild = mild and kind == "sample"
+                mild = mild and kind == OF_THE_MANUAL
                 continue
             if count > limit or index in _FIXED or generated(match.group(0).split("-", 1)[-1]):
                 return "critical", False
@@ -331,11 +360,10 @@ def secret(line: str, limit: int, partial: bool = False) -> tuple[str, bool]:
         if count > limit:
             return "critical", False
         value = match.group(2)
-        if P.PLACEHOLDER.search(value) is not None or _ASKS.fullmatch(value) is not None or _RULES.fullmatch(value) is not None \
-                or (token := P.CREDENTIAL_PATTERNS[10].fullmatch(value)) is not None and _token_kind(token[0]) == "sample":
+        if P.PLACEHOLDER.search(value) is not None or _ASKS.fullmatch(value) is not None or (kind := _token_kind(value) if P.CREDENTIAL_PATTERNS[10].fullmatch(value) is not None else "") == OF_THE_MANUAL:
             continue
         mild = False  # words that stand for a secret (`secure-access-key`) can be one too, and so can the shape of a public address
-        if stands_for_one(value) or an_example(value) or P.CREDENTIAL_PATTERNS[10].fullmatch(value) is not None and _token_kind(value):
+        if stands_for_one(value) or an_example(value) or _RULES.fullmatch(value) is not None or kind:
             continue
         if generated(value):
             worst = "high"

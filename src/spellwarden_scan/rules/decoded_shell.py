@@ -68,6 +68,7 @@ class Decoded:
     text: str | None  # what runs
     how: str  # DECODED, REVERSED, CHARS or JOINED
     held: bool  # whether the package holds what is decoded
+    cut: bool = False  # the text that was decoded is followed by an ellipsis
 
 
 class _Budget:
@@ -366,7 +367,7 @@ def _powershell(source: textmap.Source, first: int, whole: int, budget: _Budget)
         text = data.decode("utf-16-le", "replace") if data else ""
         if text and all(sign.isprintable() and ord(sign) < 0x3000 or sign in "\r\n\t" for sign in text) and budget.text(text, source.path, line) is not None:
             end = source.text.find("\n", found.end())
-            yield Decoded(source, line, source.text[start:end if end >= 0 else None].strip()[:2000], text.replace("\r", ""), DECODED, True)
+            yield Decoded(source, line, source.text[start:end if end >= 0 else None].strip()[:2000], text.replace("\r", ""), DECODED, True, source.text.startswith(("...", "…"), found.end(1)))
 
 
 def _spans(package: Package) -> Iterator[textmap.Source]:
@@ -396,7 +397,7 @@ def in_view(package: Package, made: Decoded) -> bool:
 def of(package: Package, commands: list[tuple[Any, Any]]) -> tuple[list[Decoded], list[tuple[str, int]]]:
     """The places of a package, `commands` being what its programs start, and the places where a bound left something out."""
     budget = _Budget()
-    found: dict[tuple[str, int, str | None, str], Decoded] = {}
+    found: dict[tuple[str, int, str | None, str, bool], Decoded] = {}
 
     def every() -> Iterator[Decoded]:
         spans = list(_spans(package))
@@ -417,7 +418,7 @@ def of(package: Package, commands: list[tuple[Any, Any]]) -> tuple[list[Decoded]
             if len(found) >= PLACES:
                 budget.out[each.source.path, each.line] = None
                 break
-            found.setdefault((each.source.path, each.line, each.text, each.how), each)
+            found.setdefault((each.source.path, each.line, each.text, each.how, each.cut), each)
     except program_values.FAULTS:  # a nesting no person writes
         pass
     return list(found.values()), list(budget.out)
