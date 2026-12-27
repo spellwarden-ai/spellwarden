@@ -177,6 +177,7 @@ def test_a_text_that_was_not_read_to_its_end_is_said_by_the_rule_it_can_be_about
 
 @pytest.mark.parametrize(("form", "is_quoted"), [
     ("%q", True), ("a%% %q", True), ("%-10q", True), ("%%q %s", False), ("%%%s", False), ("%s", False), ("%*q", False), ("%q%", False), ("$F", False),
+    ("%q %s", False), ("%s %q", False), ("%q\\n%q", True), (fv.HOLE + "F" + fv.END + "%q", False), (fv.HOLE + fv.END + " %q", False),
 ])
 def test_what_printf_quotes_is_one_word(form: str, is_quoted: bool) -> None:
     text = fv.Value((), (fv.Origin("network", "a.example", 1),))

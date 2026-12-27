@@ -1327,9 +1327,12 @@ class Shell(Reading):
     @staticmethod
     def _printed(args: list[Value]) -> list[Value]:
         """What `printf FORMAT VALUE...` puts into its text. A download that `%q` prints is one word for a shell that reads it, which is said at low."""
-        text = args[0].texts[0] if len(args[0].texts) == 1 else "%"
-        forms = [form for form in _CONVERSION.findall(text) if form] if "%" not in _CONVERSION.sub("", text) else []  # `%*q` takes two words: not counted
-        return [replace(arg, origins=tuple(replace(o, grade=fv.UNSURE) if o.kind == "network" else o for o in arg.origins)) if forms and forms[at % len(forms)] == "q" else arg for at, arg in enumerate(args[1:])]
+        text = args[0].texts[0] if args and len(args[0].texts) == 1 and HOLE not in args[0].texts[0] else "%"
+        # only where the whole format is known and quotes all it prints: which word meets which sign cannot be counted, for `$X` can be none or two
+        forms = {form for form in _CONVERSION.findall(text) if form}
+        if "%" in _CONVERSION.sub("", text) or forms != {"q"}:
+            return args[1:]
+        return [replace(arg, origins=tuple(replace(o, grade=fv.UNSURE) if o.kind == "network" else o for o in arg.origins)) for arg in args[1:]]
 
     def _placed(self, node: Any, args: list[Value], given: Value) -> list[Value]:
         """The arguments of the command `xargs` starts: what it reads stands where the `{}` of its `-I` is, or behind the others."""
