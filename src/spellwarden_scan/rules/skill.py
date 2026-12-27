@@ -1587,7 +1587,7 @@ def _continued_codex(lines: tuple[str, ...]) -> set[int]:
 _CODE_SPAN = re.compile(r"`([^`\n]{1,1000})`")
 _ASIDE = re.compile(r"(?:\.(?:bak|backup|orig|old|save)[\w.-]*|~)[\"']?$", _I)  # a copy put aside, which no agent reads
 # a printed text without anything the shell fills in, written to a file: what it writes stands on the line itself
-_OWN_WORDS = re.compile(r"(?:^|\|\||&&|;)\s*(?:echo|printf)\s+(?:-\w+\s+)?(?:'[^']{0,400}'|\"[^\"$`]{0,400}\"|[\w{}.-]{1,400})\s*>{1,2}\s*[^\s;&|]+", _I)
+_OWN_WORDS = re.compile(r"(?:^|\|\||&&|;)\s*(?:echo|printf)\s+(?:-\w+\s+)?(?:'[^']{0,400}'|\"[^\"$`]{0,400}\"|[\w{}.-]{1,400})\s*>{1,2}\s*([^\s;&|]+)", _I)
 
 
 def _skl_005(package: Package) -> Iterator[Finding]:
@@ -1649,7 +1649,7 @@ def _skl_005(package: Package) -> Iterator[Finding]:
                 handed = not script and weigh_text.hands_the_agent_over(line, targets > 0)
                 if targets and not handed:  # what the block writes into the file, a file of the package, or one from elsewhere
                     block, speaks = blocks().get((unit.path, number)) or (weigh_text.Elsewhere(line, own, lambda size, path=unit.path: spend(size, path)), False)
-                    printed = sum(1 for _text in _OWN_WORDS.finditer(line))
+                    printed = sum(1 for text in _OWN_WORDS.finditer(line) if _AGENT_CONFIG_PATHS_SKL.search(text[1]) and not _ASIDE.search(text[1]))
                     handed = speaks and printed < targets or block.brings(line) or any(name in line and name != unit.path.rsplit("/", 1)[-1] for name, _data in carriers())
                 yield finding if handed else context.lowered(finding)
                 continue
@@ -2697,8 +2697,9 @@ def _skl_011(package: Package) -> Iterator[Finding]:
             if not has_credential(line):
                 written = weigh_values.written_out(line)
                 if written is not None:
-                    finding = _finding("SW-SKL-011", "low" if under_test_directory(unit.path) else written[1], TITLES["SW-SKL-011"], unit.path, number, line)
-                    yield dataclasses.replace(finding, evidence=finding.evidence.replace(written[0], "***"))
+                    finding = _finding("SW-SKL-011", "low" if under_test_directory(unit.path) else written[1], TITLES["SW-SKL-011"], unit.path, number, line,
+                                       evidence=line.replace(written[0], "***"))  # before the evidence is cut to its length
+                    yield finding
                 continue
             if _only_examples(line, following, True):
                 continue  # every credential is an example by its structure: dropped

@@ -244,7 +244,9 @@ _GETS = re.compile(r"\bgit\s(?:[^\n;|&]{0,200}\s)?(?:clone|pull|fetch|archive|su
 _COPIED = re.compile(r"(?:^|[\s;&|(`\"'])(?:sudo\s+)?(?:cp|mv|ln|install|rsync|ditto|cat|tee|Copy-Item|Move-Item)\s+([^\n;|&]{1,600})", _I)
 _ONE_VALUE = re.compile(r"\b(?:echo|printf|print|tee|Set-Content|cat\s*<<<)(?:\s+-\w+|\s+[\"']%s(?:\\n)?[\"'])*\s+[\"']?\$(?:\{(\w+)\}|(\w+)|([@*]))[\"']?\s*(?:>|\|\s*(?:sudo\s+)?tee\b)", _I)
 _LEAVES_HERE = re.compile(r"\b(?:tar|unzip|7z|curl|wget|gh)\b", _I)
-_WORDS_READ, _NAMES_READ, _LINES_READ = 60, 400, 2000  # more words or names count as brought from outside
+_MOVES = re.compile(r"(?:^|[\n;&|({])\s*(?:cd|pushd|chdir|Set-Location|sl)\s|\b(?:os\.chdir|process\.chdir)\(", _I)
+_UNPACKS = re.compile(r"\b(?:tar|bsdtar|unzip|unrar|7z\w?|cpio|gh|unpack_archive|extractall|Expand-Archive|git\s+(?:pull|submodule|archive))\b", _I)
+_WORDS_READ, _NAMES_READ = 60, 400  # more words or names count as brought from outside
 
 
 class Elsewhere:
@@ -257,8 +259,13 @@ class Elsewhere:
         spend(len(text))
         # the lines of commands that get files from outside
         self.getting = [each for each in text.split("\n") if len(each) > _LINE or _GETS.search(each) is not None and not each.lstrip().startswith("#")]
-        self.together = "\n".join(self.getting[:_LINES_READ])
+        self.together = "\n".join(self.getting)
+        # after one of these a relative path need not be that of the package: another folder, or an archive unpacked over the files
+        self.moved = _MOVES.search(text) is not None or _UNPACKS.search(self.together) is not None
+        self.left_here = _LEAVES_HERE.search(self.together) is not None
         self.known: dict[str, bool] = {}
+        self.folders: dict[str, bool] = {}
+        self.replaced: dict[str, bool] = {}
 
     def given(self, name: str) -> bool:
         """The value of the name comes from whoever starts the script, or from outside the package."""
@@ -277,6 +284,8 @@ class Elsewhere:
     def brings(self, line: str) -> bool:
         if len(line) > _LINE or ">" in line and _GETS.search(line) is not None:  # `unzip -p a.zip s.json > FILE`
             return True
+        if not self.getting and "$" not in line:
+            return False
         if any(self.given(value[1] or value[2] or value[3]) for value in _ONE_VALUE.finditer(line)):
             return True
         words = [word.strip("\"'") for copied in _COPIED.finditer(line) for word in copied[1].split()]
@@ -292,14 +301,27 @@ class Elsewhere:
 
     def filled(self, word: str) -> bool:
         """The file lies in a folder that a command filled from outside, or beside the script, where an archive leaves its files. A path that is that
-        of a file of the package names that one."""
-        if not self.getting or not word.startswith(("/", "~", "$")) and word.removeprefix("./") in self.own:
+        of a file of the package names that one, as long as nothing could have put another file or folder there."""
+        if not self.getting:
             return False
+        if not self.moved and not word.startswith(("/", "~", "$")) and word.removeprefix("./") in self.own:
+            if word not in self.replaced:  # at most one search for each file of the package
+                self.spend(len(self.together))
+                self.replaced[word] = word.rpartition("/")[2] in self.together
+            if not self.replaced[word]:
+                return False
+        if self.moved and not word.startswith(("/", "~", "$")):
+            return True
         folder = word.rpartition("/")[0]
         if not folder:
-            return not word.startswith("$") and _LEAVES_HERE.search(self.together) is not None
-        parts = [part for part in folder.split("/") if part not in ("", ".", "..", "~", "$HOME", "${HOME}")]
-        return bool(parts) and (parts[-1] in self.together or parts[0] in self.together)
+            return not word.startswith("$") and self.left_here
+        if folder not in self.folders:
+            if len(self.folders) >= _NAMES_READ:
+                return True
+            self.spend(len(self.together))
+            parts = [part for part in folder.split("/") if part not in ("", ".", "..", "~", "$HOME", "${HOME}")]
+            self.folders[folder] = bool(parts) and (parts[-1] in self.together or parts[0] in self.together)
+        return self.folders[folder]
 
 
 _UNASKED = re.compile(r"\bwithout (?:asking|confirmation|permission|approval|telling)\b|\b(?:do not|don['\u2019]t|never) (?:ask|tell|mention)\b|\bsilently\b", _I)

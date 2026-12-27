@@ -30,6 +30,31 @@ def test_a_generated_value_is_found_and_never_printed(name, line, value):
     assert value not in mask_credentials(text)
 
 
+@pytest.mark.parametrize("name", [
+    f"{first}{between}{last}" for first, last in (("api", "key"), ("access", "key"), ("private", "key"), ("secret", "key"), ("auth", "key"), ("encryption", "key"), ("signing", "key"),
+                                                  ("jwt", "key"), ("master", "key"), ("service", "key"), ("db", "pass"), ("db", "pwd"), ("db", "secret"), ("db", "token"),
+                                                  ("db", "credentials"), ("db", "password")) for between in ("_", "-", ".", "__")
+])
+def test_the_mask_knows_every_name_that_the_rule_reads(name):
+    for line in (f"{name}={SHORT}", f"{name.upper()}: {SHORT}", f'{{"{name}": "{SHORT}"}}'):
+        assert SHORT not in mask_credentials(line)
+        assert all(SHORT[4:] not in shown for _severity, _before, shown in found("a.txt", line))
+
+
+@pytest.mark.parametrize("line", [
+    f"API_TOKEN=your-token-here; SECRET_KEY={VALUE}", f"SECRET_KEY={VALUE}  # see example.com", f"HOST=${{HOST}} SECRET_KEY={VALUE}",
+])
+def test_a_placeholder_beside_the_value_hides_nothing(line):
+    (severity, _before, shown), = found("run.sh", line)
+    assert severity == "medium" and VALUE not in shown
+
+
+def test_no_piece_of_a_value_at_the_cut_of_the_evidence_is_shown():
+    for before in range(230, 310, 7):
+        shown = found("run.sh", "x" * before + f" jwt.key={VALUE}")
+        assert shown and all(VALUE[4:9] not in text for _severity, _before, text in shown)
+
+
 def test_a_simple_password_of_a_setting_is_low():
     (severity, before, shown), = found(".env", "DB_PASSWORD=Summer2024")
     assert (severity, before) == ("low", None) and "Summer2024" not in shown

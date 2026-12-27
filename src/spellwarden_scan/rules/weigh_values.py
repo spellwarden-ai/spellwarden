@@ -104,19 +104,19 @@ def written_out(line: str) -> tuple[str, str] | None:
     """`(value, severity)` of the value that `line` gives a name for a secret in one of these spellings, or None: medium for a generated one, low for a
     word with digits as the password of a setting (`DB_PASSWORD=Summer2024`), which nearly always is that of an example. A value of words, one that names itself an
     example or a test, a path, an address and an expression are none: nobody has to guess here, since no earlier form of the rule read them."""
-    if len(line) > _LINE_MAX or P.PLACEHOLDER.search(line) is not None:
+    if len(line) > _LINE_MAX:
         return None
     for found in _UNDER_A_NAME.finditer(line):
         words = P.name_tokens(found[1])
         value = found[2] or found[3] or found[4]
         if not words or words[-1] not in _HOLDS and not (words[-1] == "key" and len(words) > 1 and words[-2] in _KEY_OF):
             continue
-        if found[4] is not None and _A_TYPE.search(value) is not None:
+        if P.PLACEHOLDER.search(value) is not None or found[4] is not None and _A_TYPE.search(value) is not None:
             continue
         if _NO_VALUE.match(value) is None and re.search(r"\d", value) is not None and re.search(r"[A-Za-z]", value) is not None and generated(value):
             return value, "medium"
     plain = _PLAIN_PASSWORD.match(line)
-    if plain is not None and re.search(r"[A-Za-z]", plain[1]) is not None and re.search(r"\d", plain[1]) is not None and _IN_GUIDES.fullmatch(plain[1]) is None and not stands_for_one(plain[1]):
+    if plain is not None and P.PLACEHOLDER.search(plain[1]) is None and re.search(r"[A-Za-z]", plain[1]) is not None and re.search(r"\d", plain[1]) is not None and _IN_GUIDES.fullmatch(plain[1]) is None and not stands_for_one(plain[1]):
         return plain[1], "low"
     return None
 

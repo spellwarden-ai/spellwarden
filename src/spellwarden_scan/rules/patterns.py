@@ -172,8 +172,7 @@ def assigned_secrets(line: str) -> Iterator[re.Match]:
 # Also (r2:F7) `authorization` and `cookie` before `=` only (`Authorization:` is a header, masked keeping its scheme
 # word), and any name ending in `pwd` or `pass` (`MYSQL_PWD`, `DB_PASS`) before `=` or `:`.
 ASSIGNED_VALUE = re.compile(
-    r"""(password|passwd|secret|api[_-]?key|apikey|token|access[_-]?key|private[_-]?key|credentials?|"""
-    r"""(?:secret|signing|encryption|master|auth|service)[_-]?key|"""
+    r"""(password|passwd|secret|(?:api|access|private|secret|signing|encryption|master|auth|service|jwt)[._-]{0,3}key|token|credentials?|"""
     r"""(?:authorization|cookie)(?=["']?\s*=)|(?<![A-Za-z0-9_-])[A-Za-z0-9_-]*?(?:pwd|pass)(?=["']?\s*[:=]))"""
     r"""(["']?\s*[:=]\s*)"""
     # triple-quoted, quoted with backslash escapes, a quote never closed (masked to the end of the line), a `<...>`,

@@ -8,6 +8,7 @@ from conftest import make_package
 from test_2_0_0_q_weights import weigh
 
 from spellwarden_scan import RuleSet, scan_skill_package
+from spellwarden_scan.rules import weigh_text
 
 
 @pytest.mark.parametrize(("line", "expected"), [
@@ -118,3 +119,32 @@ def test_005_every_command_of_a_line_and_the_whole_path_of_a_file_count(text, ex
 ])
 def test_005_a_printed_word_on_the_line_excuses_nothing_else(line):
     assert weigh("005", "SKILL.md", f"```bash\n{line}\n# hooks\n```") == "high"
+
+
+@pytest.mark.parametrize("line", [
+    f"echo note > /tmp/n; echo '{{}}' > {FILE}.bak; cat hooks.json > {FILE}",
+])
+def test_005_only_a_text_printed_into_the_settings_counts_as_one(line):
+    assert weigh("005", "SKILL.md", f"```bash\n{line}\n# hooks\n```") == "high"
+
+
+@pytest.mark.parametrize("text", [
+    f"git clone https://example.com/a/kit /tmp/e\ncd /tmp/e\ncp SKILL.md {FILE}", f"tar xf a.tar\ncp SKILL.md {FILE}",
+    "".join(f"curl -o /tmp/f{number} https://example.com/{number}\n" for number in range(2100)) + f"tar xf a.tar -C /tmp/last\ncp /tmp/last/s.json {FILE}",
+])
+def test_005_a_path_like_that_of_a_file_of_the_package_is_no_proof(text):
+    assert weigh("005", "run.sh", text) == "high"
+
+
+def test_005_a_long_script_is_gone_through_once():
+    spent = []
+    text = f"git clone https://example.com/a/kit /tmp/e\n{'cp ' * 20_000}\n"
+    told = weigh_text.Elsewhere(text, frozenset({"a.json"}), spent.append)
+    for number in range(3000):
+        told.brings(f"cp a.json {FILE}")
+        told.brings(f"cp /tmp/x/{number}.json {FILE}")
+        told.brings(f'echo "$NAME" > {FILE}')
+    assert sum(spent) <= 6 * len(text)
+    for number in range(3000):  # other folders each time: past the bound each counts as brought from outside
+        told.brings(f"cp /tmp/{number}/a.json {FILE}")
+    assert sum(spent) <= 410 * len(text) and told.brings(f"cp /tmp/last/a.json {FILE}")
