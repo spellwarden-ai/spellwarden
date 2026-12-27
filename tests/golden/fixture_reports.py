@@ -66,7 +66,7 @@ FIXTURES_CHANGED_IN_2_0_0 = ("fixtures/skills/SW-SKL-032/negative", "fixtures/sk
 
 # 2.0.0 lowered the finding each of these fixtures expects. `expected.json` is a file of the scanned folder too, so a repository built for
 # a comparison with an older release holds it as that release had it: the severity it had, for the one line that changed.
-EXPECTED_BEFORE_2_0_0 = {"fixtures/skills/SW-SKL-003/positive": ("SW-SKL-003", "high"), "fixtures/skills/SW-SKL-005/positive": ("SW-SKL-005", "high"),
+EXPECTED_BEFORE_2_0_0 = {"fixtures/skills/SW-SKL-005/positive": ("SW-SKL-005", "high"),
                          "fixtures/skills/SW-SKL-009/positive": ("SW-SKL-009", "medium"),
                          "fixtures/skills/SW-SKL-019/positive": ("SW-SKL-019", "medium"), "fixtures/skills/SW-SKL-044/positive": ("SW-SKL-019", "medium")}
 
@@ -75,6 +75,7 @@ def _as_it_expected(expected: Path, rule_id: str, severity: str) -> None:
     text = expected.read_bytes()
     now = re.compile(rb'(\{[^{}]*"rule_id": "' + rule_id.encode() + rb'"[^{}]*"severity": ")low"')
     changed, count = now.subn(lambda found: found.group(1) + severity.encode() + b'"', text)
+    changed = re.sub(rb'\n *"lowered_from": "[a-z]+",', b"", changed)  # a marker of 2.0.0
     assert count == 1, expected
     expected.write_bytes(changed)
 
