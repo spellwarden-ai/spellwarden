@@ -323,8 +323,19 @@ def _reads_json(command: Command) -> bool:
         at += 1
     rest = words[at:]
     if len(rest) >= 2 and rest[0] == "-m" and rest[1] == "json.tool":
-        return all(word in ("--sort-keys", "--no-ensure-ascii", "--compact", "--json-lines", "--tab", "--no-indent") or re.fullmatch(r"--indent=\d{1,2}", word or "") for word in rest[2:])
+        return of_the_json_tool(rest[2:])
     return len(rest) == 2 and rest[0] == "-c" and rest[1] is not None and weigh_python.only_reads(rest[1])
+
+
+def picks_only(node: Any) -> bool:
+    """A command that only picks lines and fields of what it is given, with options that are all known."""
+    command = _command(node)
+    return command is not None and command.name in _INERT and _taken(command, _INERT[command.name]) is not None
+
+
+def of_the_json_tool(words: Sequence[str | None]) -> bool:
+    """The words behind `-m json.tool` are options that change how it prints, and no file."""
+    return all(word in ("--sort-keys", "--no-ensure-ascii", "--compact", "--json-lines", "--tab", "--no-indent") or re.fullmatch(r"--indent=\d{1,2}", word or "") for word in words)
 
 
 def _own_names(package: Package, python: bool) -> bool:
@@ -342,7 +353,7 @@ def _own_names(package: Package, python: bool) -> bool:
 def as_it_is_called(package: Package, source: textmap.Source) -> bool:
     """Nothing in the text itself, and no file name of the package, puts something else under the name of a program or a module of Python."""
     if "weigh_shell_files" not in package.shared:
-        package.shared["weigh_shell_files"] = not any(_PROGRAM_FILE.match(unit.path) or weigh_python.takes_a_modules_place(unit.path) for unit in (*package.text_files, *package.binary_files))
+        package.shared["weigh_shell_files"] = not any(_PROGRAM_FILE.match(unit.path) or weigh_python.takes_a_parsers_place(unit.path) for unit in (*package.text_files, *package.binary_files))
     return package.shared["weigh_shell_files"] and not _turned(package, source) and _MADE_ANEW.search(source.text) is None and _OF_PYTHON.search(source.text) is None
 
 

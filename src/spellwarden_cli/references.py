@@ -27,7 +27,7 @@ from spellwarden_scan import RuleSet, mask_credentials, references, scan_skill_p
 from spellwarden_scan.deadline import Deadline, TimeLimit
 from spellwarden_scan.evidence import fingerprint
 from spellwarden_scan.frontmatter import FrontmatterLimit
-from spellwarden_scan.model import SEVERITY_RANK, Location
+from spellwarden_scan.model import SEVERITY_RANK, Finding, Location
 from spellwarden_scan.package import TextLimit
 from spellwarden_scan.rules.textparse import ParserUnavailable
 
@@ -188,6 +188,11 @@ def follow(
 _LANGUAGES = ("sh", "py", "js", "ps1", "pl", "rb", "php")
 
 
+def _ranks(finding: Finding) -> tuple[int, int]:
+    """As a threshold judges it, and as it is shown."""
+    return SEVERITY_RANK[finding.fail_severity()], SEVERITY_RANK[finding.severity]
+
+
 def _judge(
     entry: Followed, rules: RuleSet, deadline: Deadline | None, scan: Mapping[str, Any]
 ) -> tuple[list[ReportFinding], str | None]:
@@ -231,18 +236,28 @@ def _judge(
         if result.programs_unread or result.org_rules_incomplete:
             reason = "a part of it could not be read"
         for finding in result.findings:
-            if SEVERITY_RANK[finding.severity] > SEVERITY_RANK[least]:
+            if SEVERITY_RANK[finding.fail_severity()] > SEVERITY_RANK[least]:
                 continue
             key = (finding.rule_id, finding.location.line, finding.evidence)
             before = rows.get(key)
-            if before is not None and SEVERITY_RANK[before.finding.severity] <= SEVERITY_RANK[finding.severity]:
+            if before is not None and _ranks(before.finding) <= _ranks(finding):
                 continue
             place = Location(ref.path, ref.line, entry.shown, finding.location.line)
             own = fingerprint(finding.rule_id, ref.path, f"{ref.url}\0{finding.fingerprint}")
             if before is not None:
                 own = before.finding.fingerprint
             rows[key] = ReportFinding(dataclasses.replace(finding, location=place, fingerprint=own, reviewed=None), entry.item)
-    return list(rows.values()), reason
+    by_line: dict[tuple[str, int | None], list[Finding]] = {}  # by rule and line of the fetched file
+    for (rule_id, line, _evidence), row in rows.items():
+        by_line.setdefault((rule_id, line), []).append(row.finding)
+
+    def said_in_full(finding: Finding, others: list[Finding]) -> bool:
+        """What one reading only marks, while another shows it as more severe and is judged at least as severely."""
+        judged, shown = _ranks(finding)
+        return any(_ranks(one)[0] <= judged and _ranks(one)[1] < shown for one in others)
+
+    kept = [row for (rule_id, line, _evidence), row in rows.items() if not said_in_full(row.finding, by_line[rule_id, line])]
+    return kept, reason
 
 
 def run_phase(

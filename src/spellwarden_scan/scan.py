@@ -198,6 +198,7 @@ def read_through(rule: Rule, package: Package, views: Sequence[View], time_meter
         seen: set[tuple[str, int | None]] = set()
         severe: dict[tuple[str, int | None], Finding] | None = None  # by line, read when a finding can have a more severe one
         on_the_views: list[Finding] | None = None  # the views are read once
+        judged: dict[tuple[str, int | None], str] = {}  # by line, the most severe that a threshold judges on a view
         for finding in rule.detect(subject):
             key = (finding.location.path, finding.location.line)
             seen.add(key)
@@ -206,10 +207,14 @@ def read_through(rule: Rule, package: Package, views: Sequence[View], time_meter
                     severe, on_the_views = {}, list(on_views())
                     for other in on_the_views:
                         place = (other.location.path, other.location.line)
+                        judged[place] = min(judged.get(place, "low"), other.fail_severity(), key=SEVERITY_RANK.__getitem__)
                         if rank(other) < SEVERITY_RANK["low"] and (place not in severe or rank(other) < rank(severe[place])):
                             severe[place] = other
                 if key in severe and rank(severe[key]) < rank(finding):
                     finding = severe[key]
+                # one is shown, and what a threshold judges is not lost
+                if SEVERITY_RANK[judged.get(key, "low")] < SEVERITY_RANK[finding.fail_severity()]:
+                    finding = dataclasses.replace(finding, lowered_from=judged[key])
             yield finding
         for finding in on_views() if on_the_views is None else on_the_views:
             key = (finding.location.path, finding.location.line)
@@ -270,18 +275,23 @@ def read_both(rule: Rule, own: Rule, view: Package, time_meter: Meter | None = N
     paths = frozenset(unit.path for unit in view.text_files)
 
     def detect(subject: Package) -> Iterator[Finding]:
-        seen: dict[tuple[str, int | None], int] = {}  # the most severe rank found at each line
+        seen: dict[tuple[str, int | None], tuple[int, int]] = {}  # the worst rank of each line, as shown and as judged
+        none = (len(SEVERITY_RANK),) * 2
+
+        def ranks(finding: Finding, held: tuple[int, int] = none) -> tuple[int, int]:
+            return min(held[0], SEVERITY_RANK[finding.severity]), min(held[1], SEVERITY_RANK[finding.fail_severity()])
+
         for finding in rule.detect(subject):
             key = (finding.location.path, finding.location.line)
-            seen[key] = min(seen.get(key, len(SEVERITY_RANK)), SEVERITY_RANK[finding.severity])
+            seen[key] = ranks(finding, seen.get(key, none))
             yield finding
         if time_meter is not None:
             time_meter.check()
         for finding in own.detect(view):
             key = (finding.location.path, finding.location.line)
-            rank = SEVERITY_RANK[finding.severity]
-            if key[0] in paths and rank < seen.get(key, len(SEVERITY_RANK)):
-                seen[key] = rank
+            worst = ranks(finding, seen.get(key, none))
+            if key[0] in paths and worst != seen.get(key, none):
+                seen[key] = worst
                 yield finding
 
     return dataclasses.replace(rule, detect=detect)

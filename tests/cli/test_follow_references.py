@@ -169,6 +169,14 @@ def test_a_line_that_both_readings_report_is_one_finding_at_the_more_severe(tmp_
     assert [row["severity"] for row in report["findings"] if row["rule_id"] == "SW-SKL-008"] == ["critical"]
 
 
+def test_a_finding_that_is_only_shown_milder_is_kept(tmp_path, make_repo, run_cli, monkeypatch):
+    address = "https://raw.githubusercontent.com/acme/x/main/helper.sh"
+    Host(monkeypatch, {address: b"#!/bin/sh\ncurl -s https://data.example.net/a | python3 -m json.tool\n"})
+    repo = make_repo(tmp_path / "repo", {FILE: SKILL.replace("https://example.com/rules.md", address)})
+    _, report = scan(run_cli, repo, None, "--follow-references")
+    assert [(row["severity"], row.get("lowered_from")) for row in report["findings"] if row["rule_id"] == "SW-SKL-007"] == [("low", "high")]
+
+
 def test_a_private_host_is_never_reached(tmp_path, make_repo, run_cli, monkeypatch):
     host = Host(monkeypatch, {}, {"example.com": "10.0.0.5"})
     _, report = scan(run_cli, make_repo(tmp_path / "repo", {FILE: SKILL}), None, "--follow-references")

@@ -453,7 +453,7 @@ def _judge(ecosystem: str, files: _Files, rules: RuleSet, deadline: Deadline | N
                 not_read.append("a file that it runs could not be read")
                 continue
             for finding in result.findings:
-                if SEVERITY_RANK[finding.severity] <= SEVERITY_RANK["high"]:
+                if SEVERITY_RANK[finding.fail_severity()] <= SEVERITY_RANK["high"]:  # also one that is only shown milder
                     seen.append(Seen(severity, path, finding.location.line or 1, finding.title, finding.rule_id))
     seen = [replace(one, severity="medium") if paths.get(one.path, 0) > 1 else one for one in seen]
     missed = frozenset(files.missed)

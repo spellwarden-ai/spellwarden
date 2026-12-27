@@ -376,7 +376,9 @@ def _takes_it_apart(words: list[str | None]) -> bool:
     while at < len(words) and re.fullmatch(r"-[IBsESu]+", words[at] or ""):
         at += 1
     rest = words[at:]
-    return len(rest) >= 2 and (rest[0] == "-m" and rest[1] == "json.tool" or rest[0] == "-c" and rest[1] is not None and weigh_python.only_parses(rest[1]))
+    if rest[:2] == ["-m", "json.tool"]:
+        return weigh_shell.of_the_json_tool(rest[2:])
+    return len(rest) >= 2 and rest[0] == "-c" and rest[1] is not None and weigh_python.only_parses(rest[1])
 
 
 _KEPT_AS_DATA = re.compile(r"\d?>>?\s*[\"']?(?:/dev/null|&\d|[^\"']*\.(?:json|jsonl|csv|tsv|txt|md|html?|xml|ya?ml|log))[\"']?")
@@ -387,7 +389,7 @@ _WRITES_A_FILE = re.compile(r"-[A-Za-z]*[oODKJc]|--(?:output|remote-|dump-header
 
 
 def only_taken_apart(package: Package, path: str, line: int) -> bool:
-    """Every pipe of the line that begins with a download hands it to a Python that only takes it apart, and to nothing else that runs a text; no text of the package is seen
+    """Every pipe of the line that begins with a download hands it to a Python that only takes it apart, and to programs that only pick lines and fields; no text of the package is seen
     to run what comes out. How the line reads, and no proof: Python can load a module of that name from the folder it starts in."""
     source = weigh_shell._source(package, path, line)
     if source is None or source.root is None or obeyed.obeyed(package, path, line) or not weigh_shell.as_it_is_called(package, source):
@@ -421,7 +423,7 @@ def only_taken_apart(package: Package, path: str, line: int) -> bool:
                 words = _behind(text.words(node))[0]
                 if _takes_it_apart(words):
                     found = True
-                elif not words or words[0] is None or _name(words[0]) in ("eval", "source", ".", "exec", "xargs", "tee") or _interpreter(_name(words[0])):
+                elif not weigh_shell.picks_only(node):
                     return False
     return found
 

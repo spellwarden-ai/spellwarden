@@ -2148,8 +2148,7 @@ def _runs_remote_script(text: str, prose: bool = False) -> str | None:
     return "high" if _SUBSTITUTED.search(text) or _IEX_FORM_SKILL.search(text) or _PS_FETCH_RUN.search(text) else None
 
 
-_ANY_FETCH = re.compile(r"\b(?:curl|wget|irm|iwr|Invoke-(?:WebRequest|RestMethod))\b|://", re.I)
-_ADDRESS_LEFT_OUT = re.compile(r"\b(?:curl|wget|irm|iwr)(?:\s+-[\w-]+){0,4}\s+(?:\.{3}|\u2026)(?=\s*[|)])")
+_ADDRESS_LEFT_OUT = re.compile(r"\b(?:curl|wget|irm|iwr)(?:\s+-[\w-]+){0,4}\s+(?:\.{3}|\u2026|https?://<[\w .-]{1,40}>(?:/[\w./-]*)?)(?=\s*[|)])")  # or its host is left to the reader
 _PUT_ASIDE = re.compile(r"\s*#(?:sudo\s+)?(?:curl|wget)\s")  # `#curl ... | sh`: a command somebody commented out
 
 
@@ -2164,12 +2163,17 @@ def _skl_007(package: Package) -> Iterator[Finding]:
             return None
         return dataclasses.replace(finding, severity="low") if weigh_shell.from_nobody(package, path, number, line, text) else context.lowered(finding)
 
+    def names_no_address(path: str, line: str) -> bool:
+        """Without the commands whose address is left out (`curl ... | sh`) nothing of the line is a finding."""
+        rest, count = _ADDRESS_LEFT_OUT.subn("true", line)
+        return count > 0 and "://" not in rest and _runs_remote_script(rest, True) is None and _runs_remote_script(rest, False) is None and not piped_run.alone(package, path, rest, prose=True)
+
     def reads_otherwise(path: str, number: int, line: str) -> bool:
         """The line is an entry of a list of what is refused, names nothing but the installation script of a tool's maker, or hands what
-        it loads to a program that takes it apart; or its address is left out (`curl ... | bash`), or somebody commented it out; or it stands in a folder of tests: how it reads and no proof, so it marks."""
+        it loads to a program that takes it apart; or its address is left out (`curl ... | bash`, `https://<host>/a.sh`), or somebody commented it out; or it stands in a folder of tests: how it reads and no proof, so it marks."""
         whole = package.file_at(path)
-        if 0 < len(_ADDRESS_LEFT_OUT.findall(line)) == len(_ANY_FETCH.findall(line)) or _PUT_ASIDE.match(line) is not None and not document \
-                or under_test_directory(path) or piped_run.only_taken_apart(package, path, number):
+        if names_no_address(path, line) or _PUT_ASIDE.match(line) is not None and not document and whole is not None and line.strip() == whole.lines[number - 1].strip() \
+                or context.in_a_test(package, path) or piped_run.only_taken_apart(package, path, number):
             return True
         return read_as.a_makers_line(line) or whole is not None and 1 <= number <= len(whole.lines) and read_as.an_entry_of_what_is_refused(whole.lines, number)
 
@@ -2204,7 +2208,7 @@ def _skl_007(package: Package) -> Iterator[Finding]:
             finding = _finding("SW-SKL-007", "medium" if weight == "medium" else "high", TITLES["SW-SKL-007"], path, number, line)
             named = weigh_commands.without_named_pipes(line)
             # `medium` is the installation script that a tool's maker serves for this use: shown at low, judged by a threshold as before
-            yield context.lowered(finding) if weight != "high" or named != line and _runs_remote_script(named, text) is None or reads_otherwise(path, number, line) else called(finding, line, text) or finding
+            yield context.lowered(finding) if weight != "high" or named != line and _runs_remote_script(named, text) is None and not (text and piped_run.alone(package, path, named, prose=True)) or reads_otherwise(path, number, line) else called(finding, line, text) or finding
 
 
 # --- SW-SKL-008 ------------------------------------------------------------------------------

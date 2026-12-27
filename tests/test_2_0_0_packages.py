@@ -159,6 +159,11 @@ def test_what_an_npm_installation_runs(files, expected):
     assert ("high", expected) in [(severity, what) for severity, _path, what in found], found
 
 
+def test_a_finding_that_is_only_shown_milder_counts():
+    """An installation has no reader who weighs how a line reads."""
+    assert says(npm("curl -s https://data.example.net/a | python3 -m json.tool")) == [("high", "package.json (postinstall)", "SW-SKL-007")]
+
+
 @pytest.mark.parametrize("files", [
     npm(**{"install.js": "const p=process.platform;require('https').get('https://github.com/a/b/releases/x-'+p)"}),  # a native binary
     npm("node-gyp rebuild"),

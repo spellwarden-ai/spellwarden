@@ -23,7 +23,7 @@ GRADED_SEVERITIES = MappingProxyType({
     "SW-SKL-011": ("low", "medium", "high", "critical"),  # `critical` for a key of a known provider, `medium` for a word with digits as a password, `low` for a plain word as value
     "SW-SKL-012": ("low", "medium", "high"),  # shown low, judged as medium, for a public key, an example of a settings file, and where nothing of a store is shown; `high` for a program that opens three or more kinds of them
     "SW-SKL-013": ("low", "medium"),  # `low` for an address of a private network
-    "SW-SKL-014": ("low", "medium", "high"),  # `low` for the `exec` of a regular expression and for a function of that name that is defined there, `high` for code out of a data file, a decoder or a download
+    "SW-SKL-014": ("low", "medium", "high"),  # `low` for the `exec` of a regular expression and for a function of that name that is defined there, shown low and judged as medium for any other line by itself, `high` for code out of a data file, a decoder or a download
     "SW-SKL-019": ("low", "medium"),  # `low` for this machine and the tools that the front matter declares; shown low, judged as medium, where the host is written out or a tool is only named and nobody follows what is fetched
     "SW-SKL-037": ("low", "medium"),  # shown low, judged as medium, where the owner of the repository is a word to fill in
     "SW-SKL-039": ("low", "high"),  # `high` for the variables picked by such words as KEY and TOKEN, and saved, encoded or sent

@@ -196,14 +196,35 @@ def _in_front_matter(lines: Sequence[str], number: int) -> bool:
 
 _A_FETCH = r"(?:curl|wget|requests|urlopen|downloadstring|invoke-(?:webrequest|restmethod)|web_?fetch)"
 _AS_A_PATTERN = re.compile(rf"\b{_A_FETCH}(?:\\+[sSbBwW.(]|\s?\.[*+]|\|[\w(])|(?:\\b|\(\?:|\w\|){_A_FETCH}\b(?=[|)\\])", re.I)
-_PRINTED = re.compile(r"\s*(?:echo|warn|info|log|say|die|fail|error|print|printf|Write-(?:Output|Host|Error|Warning))\b[\s(]*[\"'](?:[^`$|;&]|\\.|\$(?!\())*(?:[|;&][^`]*)?\Z", re.I)
-_NO_PAGE = re.compile(r"://[^\s\"'`]*\.(?:tar(?:\.\w{2,4})?|tgz|zip|gz|xz|deb|rpm|dmg|exe|msi|whl|jar|sig|asc|sha256|sha512)(?![\w./-])", re.I)
-_ONE_FIELD = re.compile(r"\bcurl\s[^|]*\\?\|\s*(?:jq\s|grep\s+(?:-[a-zA-Z]*[ioqc]\b|[\"']?tag_name))|\bcurl\s+(?:-[a-zA-Z]+\s+)*-[a-zA-Z]*I\b")
+_QUOTED = re.compile(r"\"(?:[^\"\\]|\\.)*\"|'(?:[^'\\]|\\.)*'|`[^`]*`")
+_PRINTED = re.compile(r"\s*(?:echo|printf|print|warn|info|log|say|Write-(?:Output|Host|Error|Warning))(?:\s+-[neE]+)?[\s(]+(?:\"(?:[^\"\\$`]|\\.|\$(?!\())*\"|'[^']*')\s*\)?\s*(?:>&2)?\s*;?\s*", re.I)
+_ADDRESS_OF_A_FILE = re.compile(r"://[^\s\"'`]*\.(?:tar(?:\.\w{2,4})?|tgz|zip|gz|xz|deb|rpm|dmg|exe|msi|whl|jar|sig|asc|sha256|sha512)(?![\w./?#$-])", re.I)
+_ONLY_PICKS = re.compile(r"\s*(?:(?:jq|grep|cut|head|tail|tr|sort|uniq|wc|tar|gunzip|sha256sum|shasum)(?:\s[^&;<>`]*)?)?(?:2?>\s?/dev/null\s*)?[)\"'`]*\s*(?:\\\s*)?")
+_FIELD = re.compile(r"\s*(?:jq|grep|cut)\s")
+_HEADERS = re.compile(r"curl\s+(?:-[a-zA-Z]+\s+)*-[a-zA-Z]*I[a-zA-Z]*\s")
+_SPAN = re.compile(r"`([^`]+)`")
+_STAGE = re.compile(r"(?<!\|)\|(?!\|)")
 
 
-def _brings_no_page(line: str) -> bool:
-    """The line is a pattern that looks for such commands, prints one, or loads an archive, a signature, the head of an answer or one field of it: how it reads and no proof."""
-    return any(form.search(line) is not None for form in (_AS_A_PATTERN, _PRINTED, _NO_PAGE, _ONE_FIELD))
+def _brings_no_page(line: str, near: Sequence[str]) -> bool:
+    """The whole line is a pattern that looks for such commands or prints one, or its only request asks for an archive or a signature, for the headers of an answer or for one field of it,
+    which nothing near it runs. How it reads and no proof."""
+    if _PRINTED.fullmatch(line) is not None:
+        return True
+    left = _QUOTED.sub(lambda held: "" if _AS_A_PATTERN.search(held[0]) is not None else held[0], line)
+    if left != line and _ANY.search(left) is None and "://" not in left:
+        return True
+    if len(_ANY.findall(line)) != 1 or line.count("://") != 1 or re.search(r"\b(?:eval|source|sh|bash)\s|<\(", line) is not None:
+        return False
+    line = next((span for span in _SPAN.findall(line) if _ANY.search(span) is not None), line)  # in a sentence the code span is the command
+    if re.search(r"[&;]\s*\S", line) is not None:
+        return False
+    first, *stages = _STAGE.split(line.replace("\\|", "|"))
+    if not all(_ONLY_PICKS.fullmatch(stage) for stage in stages):
+        return False
+    if _ADDRESS_OF_A_FILE.search(first) is not None:
+        return True
+    return (_HEADERS.search(first) is not None or bool(stages) and _FIELD.match(stages[0]) is not None) and not any(_RUN_NEAR.search(text[:2000]) for text in near)
 
 
 def fetches(lines: Sequence[str], number: int, curl: Callable[[], bool]) -> str:
@@ -217,7 +238,7 @@ def fetches(lines: Sequence[str], number: int, curl: Callable[[], bool]) -> str:
     if len(line) > _LINE or any(_names_anybody(text[:2000]) for text in near if "://" in text) \
             or any(drop_hosts.anybody(host) for host in _DOTTED.findall(line)[:_WORDS_MAX] if _LOOPBACK.fullmatch(host) is None):
         return MEDIUM
-    if _brings_no_page(line):
+    if _brings_no_page(line, near):
         return MARKED
     if _TOOL_LIST.fullmatch(line) is not None:
         return LOW if _in_front_matter(lines, number) and _declares_tools(line) else MARKED
