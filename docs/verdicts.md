@@ -15,9 +15,9 @@ Verdict on each skill (from its findings together; none says that a skill is saf
 | Verdict | In JSON | Given when |
 |---|---|---|
 | signs of an attack | `attack_signs` | A finding at high or critical of a rule that looks for what a careful author has no reason to write, such as a secret that leaves the machine or an instruction that is hidden from you. |
-| look at it before you use it | `look_closer` | A finding at medium or above that needs a reason, such as a script that is downloaded and run. An attack rule at medium is here too, and so is every rule of your own organisation. So is a finding that was high or critical by its rule and is shown milder for how its line reads (the reports say "lowered from high" beside it): the wording is no proof. |
+| look at it before you use it | `look_closer` | A finding at medium or above that needs a reason, such as a script that is downloaded and run. An attack rule at medium is here too, and so is every rule of your own organisation. So is a finding that was high or critical and is shown milder for how its line reads, unless its rule is one of the common practices. |
 | common risky practices only | `common_risks` | The findings at medium or above are all of rules that many careful authors break, such as a package without a version. |
-| no strong signs | `nothing_strong` | No finding at medium or above, and none that is judged as high. |
+| no strong signs | `nothing_strong` | None of the above. |
 | not read in full | `not_read_in_full` | Something in the skill's folder was not read or not judged, and what was read gives neither of the first two. |
 
 The strongest one counts, and the report names the rules it rests on. The same findings always give the same verdict: no model takes part, and there is no score.
@@ -28,7 +28,7 @@ The strongest one counts, and the report names the rules it rests on. The same f
 
 ## What it does not do
 
-- **It never says that a skill is safe.** "No strong signs" means that no rule fired at medium or above, or fired and was marked down from high. Text written another way can pass the rules.
+- **It never says that a skill is safe.** "No strong signs" means that no finding gave a stronger verdict. Text written another way can pass the rules.
 - **It decides nothing.** It changes no severity, no exit code, no `--fail-on` result, no baseline and no lock file.
 - **It is about skills only.** MCP servers, settings and agent cards have findings and no verdict.
 - **An accepted finding does not count.** A finding in your baseline is one you have decided on. A [second opinion](opinions.md) changes no verdict.

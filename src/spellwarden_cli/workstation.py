@@ -170,6 +170,8 @@ def body(report: Report, *, install_id: str, label: str, system: str, reviewed: 
             continue
         row = {"item": numbers[rf.item], "rule_id": rf.finding.rule_id, "severity": rf.finding.fail_severity(),
                "line": rf.finding.location.line, "suppressed": rf.suppressed}
+        if rf.finding.severity != rf.finding.fail_severity():  # 2.0.0: and the milder one the report shows beside it
+            row["shown_severity"] = rf.finding.severity
         mark, path = rf.finding.reviewed, rf.finding.location.path
         if mark is not None and reviewed_lines.eligible(rf.finding.rule_id, rf.finding.malicious_indicator):
             # A review acceptance is never uploaded as the client's own acceptance (spec 5.6, I7): the row goes open, and the
