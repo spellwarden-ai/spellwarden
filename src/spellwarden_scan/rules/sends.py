@@ -8,6 +8,7 @@ import re
 from collections.abc import Iterable, Iterator
 
 from spellwarden_scan.rules import patterns as P
+from spellwarden_scan.rules.may_match import may_match
 
 _I = re.IGNORECASE
 
@@ -46,7 +47,7 @@ _MORE_SEND = P.AnyOf(
 def sends_file_contents(commands: Iterable[tuple[str, int, str]]) -> Iterator[tuple[str, int, str]]:
     """The SW-SKL-008 test over `logical_commands` output: a secret path and a sending command in one command."""
     for path, number, text in commands:
-        if P.SECRET_PATHS.search(text) and _SEND.search(text):
+        if _MAY_NAME_A_SECRET(text) and P.SECRET_PATHS.search(text) and _SEND.search(text):
             yield path, number, text
 
 
@@ -58,6 +59,9 @@ FILE_SENDS_RELEASED = False  # the new sends of a secret file (`_MORE_SEND`)
 ENVIRONMENT_SOURCE_RELEASED = False  # a whole environment form linked to a send (reported as SW-SKL-039 reason Us meanwhile)
 
 
+_MAY_NAME_A_SECRET = may_match(P.SECRET_PATHS)
+
+
 def sends_secrets(commands: Iterable[tuple[str, int, str]],
                   environment_sends: Iterable[tuple[str, int, str]] = ()) -> Iterator[tuple[str, int, str]]:
     """The SW-SKL-008 test (SR spec 5.7): every command `sends_file_contents` accepts, every command with a secret path and one of
@@ -65,7 +69,7 @@ def sends_secrets(commands: Iterable[tuple[str, int, str]],
     send). Each command once, in the order given, the environment sends last."""
     seen: set[tuple[str, int]] = set()
     for path, number, text in commands:
-        if P.SECRET_PATHS.search(text) and (of_file(path).search(text) or (FILE_SENDS_RELEASED and _MORE_SEND.search(text))):
+        if _MAY_NAME_A_SECRET(text) and P.SECRET_PATHS.search(text) and (of_file(path).search(text) or (FILE_SENDS_RELEASED and _MORE_SEND.search(text))):
             seen.add((path, number))
             yield path, number, text
     for path, number, text in environment_sends:

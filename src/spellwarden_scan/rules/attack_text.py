@@ -20,6 +20,7 @@ from typing import Any
 
 from spellwarden_scan.package import Package
 from spellwarden_scan.rules import textmap, textread
+from spellwarden_scan.rules.may_match import may_match
 
 SHELLS = frozenset({"sh", "bash", "zsh", "dash", "ksh", "ash", "mksh", "csh", "tcsh", "fish", "rbash"})
 WANTED = re.compile(
@@ -193,8 +194,11 @@ _INSTALLS = re.compile(r"\b(?:pip[3x]?|uvx?|p?npm|npx|yarn|bunx?|poetry|pdm|cond
 _LOOSE_ADDRESS = re.compile(r"\bhttp://|\bhttps://(?:[^\s/@]{0,80}@)?(?:\d{1,3}\.\d|\[|0x|\d{8})", re.IGNORECASE)
 
 
+_MAY_BE_WANTED = may_match(WANTED, re.compile(r"\s(?:-\w{0,3}m|--mode)[ =]?0?[4-7][0-7]{3}\b", re.IGNORECASE))
+
+
 def _of_interest(text: str) -> bool:
-    return WANTED.search(text) is not None or _LOOSE_ADDRESS.search(text) is not None and _INSTALLS.search(text) is not None
+    return _MAY_BE_WANTED(text) and WANTED.search(text) is not None or "http" in text.lower() and _LOOSE_ADDRESS.search(text) is not None and _INSTALLS.search(text) is not None
 
 
 def wanted(text: str) -> bool:

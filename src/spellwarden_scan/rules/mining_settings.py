@@ -6,6 +6,7 @@ import re
 from collections.abc import Iterator
 
 from spellwarden_scan.package import Package
+from spellwarden_scan.rules.may_match import may_match
 
 # a name of a setting that no other program has, and those that other programs have too
 def _setting(names: str, values: str = "") -> re.Pattern:
@@ -18,6 +19,7 @@ _COIN = r"(?:cryptonight|cn/|rx/|randomx|monero|kawpow|ghostrider|argon2/chukwa)
 _OWN = (_setting(r"max[-_]threads[-_]hint"), _setting(r"donate[-_](?:level|over-proxy)"), _setting(r"randomx(?:-\w+)?", r"\s{0,4}(?:\{|true|\[|-?\d)"), _setting(r"rig[-_]id"),
         re.compile(rf"[\"']?\b(?:algo|coin|algorithm)[\"']?\s{{0,4}}[:=]\s{{0,4}}[\"']?{_COIN}|(?:\s-a|--algo|--coin)[= ]{_COIN}", re.IGNORECASE),
         re.compile(r"[\"'](?:cn|cryptonight|rx/0|rx)[\"']\s{0,4}:\s{0,4}\[\s{0,40}(?:\[?-?\d|\])", re.IGNORECASE))
+_OWN_MAY = tuple((pattern, may_match(pattern)) for pattern in _OWN)
 _WORDS = ("threads", "donate", "randomx", "rig-id", "rig_id", "cryptonight", "cn/", "\"cn\"", "'cn'", "rx", "monero", "kawpow", "ghostrider", "argon2")  # one of them is in every match of `_OWN`
 _SHARED = (_setting(r"huge[-_]pages(?:[-_]jit)?|no-huge-pages"), _setting(r"cpu[-_]priority|max[-_]cpu[-_]usage|cpu-affinity"), _setting(r"pools", r"\s{0,4}\["), _setting(r"nicehash|keepalive|print-time"))
 _MINES = r"\b(?:crypto(?:currency)?[- ]?|monero[- ]?|bitcoin[- ]?|coin[- ]?|xmr[- ]?)min(?:er|ing)\b"
@@ -33,7 +35,7 @@ def found(package: Package) -> Iterator[tuple[str, int, str, str]]:
         if package.meter is not None:
             package.meter.tick(len(unit.text), unit.path)
         whole = unit.text.lower()
-        own = [match for pattern in _OWN if (match := pattern.search(unit.text)) is not None] if any(word in whole for word in _WORDS) else []
+        own = [match for pattern, may in _OWN_MAY if may(unit.text) and (match := pattern.search(unit.text)) is not None] if any(word in whole for word in _WORDS) else []
         if own and len(own) + sum(pattern.search(unit.text) is not None for pattern in _SHARED) >= 2:
             first = min(own, key=lambda match: match.start())
             yield unit.path, unit.text.count("\n", 0, first.start()) + 1, first.group(), "settings"

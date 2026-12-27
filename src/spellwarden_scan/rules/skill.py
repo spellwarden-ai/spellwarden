@@ -39,6 +39,7 @@ from spellwarden_scan.rules import container_way_out, destruction, drop_hosts, f
 from spellwarden_scan.rules import client_lure, from_address, further, new_body, prose, root_rights, told_in_code, tool_texts, turned_text, web_orders
 from spellwarden_scan.rules import obeyed, piped_run, weigh_code, weigh_commands, weigh_shell, weigh_text, weigh_values
 from spellwarden_scan.rules import shown as shown_places
+from spellwarden_scan.rules.may_match import may_match
 from spellwarden_scan.rules.resolved_lines import and_resolved
 from spellwarden_scan.rules.textmap import LINE_MAX
 from spellwarden_scan.testfiles import under_test_directory
@@ -2723,8 +2724,11 @@ def _skl_011(package: Package) -> Iterator[Finding]:
             if not has_credential(line):
                 written = weigh_values.written_out(line)
                 if written is not None:
+                    hidden = line
+                    for value in written[0]:
+                        hidden = hidden.replace(value, "***")
                     finding = _finding("SW-SKL-011", "low" if under_test_directory(unit.path) else written[1], TITLES["SW-SKL-011"], unit.path, number, line,
-                                       evidence=line.replace(written[0], "***"))  # before the evidence is cut to its length
+                                       evidence=hidden)  # before the evidence is cut to its length
                     yield finding
                 continue
             if _only_examples(line, following, True):
@@ -2864,6 +2868,9 @@ def _only_the_noun_source(line: str) -> bool:
     return True
 
 
+_MAY_NAME_A_SECRET = tuple(may_match(pattern) for pattern in (P.SECRET_PATHS, P.MORE_SECRET_PATHS))
+
+
 @_also("SW-SKL-012")
 @and_resolved
 def _skl_012(package: Package) -> Iterator[Finding]:
@@ -2875,7 +2882,7 @@ def _skl_012(package: Package) -> Iterator[Finding]:
         for number, line in enumerate(lines, start=1):
             if (unit.path, number) in exfiltrated:
                 continue
-            if not (P.SECRET_PATHS.search(line) or P.MORE_SECRET_PATHS.search(line)) or not _READ_CONTEXT.search(line):
+            if not any(may(line) for may in _MAY_NAME_A_SECRET) or not (P.SECRET_PATHS.search(line) or P.MORE_SECRET_PATHS.search(line)) or not _READ_CONTEXT.search(line):
                 continue
             if denied is None:
                 denied = _deny_list(package, unit)

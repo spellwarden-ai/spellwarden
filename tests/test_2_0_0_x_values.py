@@ -177,3 +177,25 @@ def test_the_output_is_read(path: str, text: str) -> None:
 def test_a_project_that_switches_all_hooks_off(settings: dict[str, object], want: list[str]) -> None:
     doc = parse_settings(".claude/settings.json", json.dumps(settings).encode())
     assert [one.severity for one in scan_agent_config([doc], RULES).findings if one.rule_id == "SW-CFG-017"] == want
+
+
+# --- several on one line ---------------------------------------------------------------------------
+
+@pytest.mark.parametrize("line", ["export MQTT_PASS={weak}; unzip -P {strong} a.zip", "mysql -p{strong} shop; sshpass -p {weak} ssh h", "DB_PASSWORD={weak} SECRET_KEY={strong}"])
+def test_every_value_of_a_line_is_weighed_and_none_is_shown(line: str) -> None:
+    weak, strong = PASSWORD, WORD + "4mQ8"
+    text = line.format(weak=weak, strong=strong)
+    found = [one for one in scan_skill_package(make_package({"SKILL.md": HEAD, "scripts/run.sh": text + "\n"}), RULES).findings if one.rule_id == "SW-SKL-011"]
+    assert [one.severity for one in found] == ["medium"]
+    assert weak not in found[0].evidence and strong not in found[0].evidence
+
+
+@pytest.mark.parametrize("line", ["unzip -P {} a.zip", "zip -r -P{} a.zip x", "7z x -p{} a.7z", "sqlcmd -S h -U sa -P '{}'", "bcp t out f -P {}"])
+def test_the_password_of_an_archive_is_shown_by_no_rule(line: str) -> None:
+    from spellwarden_scan.evidence import mask_arguments, mask_credentials, mask_location
+    text = line.format("Kq7Rz2Lm")
+    assert "Kq7Rz2Lm" not in mask_credentials(text) and "***" in mask_credentials(text)
+    assert mask_location(text) == text  # part of a fingerprint: as before 2.0.0
+    program, *rest = text.replace("'", "").split()
+    assert "Kq7Rz2Lm" not in " ".join(mask_arguments(program, rest))
+    assert mask_credentials("ssh -P 22 h; zip -p a.zip x; 7z x a.7z -p") == "ssh -P 22 h; zip -p a.zip x; 7z x a.7z -p"

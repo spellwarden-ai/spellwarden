@@ -398,8 +398,31 @@ def hedged(kind: str, text: str, start: int, end: int) -> bool:
     return _acts(text).get((kind, start, end), False)
 
 
+_LETTERS = re.compile(r"[a-z]+")
+
+
+def _by_beginning() -> dict[str, frozenset[str]]:
+    begins: dict[str, set[str]] = {}
+    for word, parts in _WORDS.items():
+        first = _LETTERS.search(word)
+        begins.setdefault(first[0] if first is not None else "", set()).update(parts)
+    return {first: frozenset(parts) for first, parts in begins.items()}
+
+
+_BEGINS = _by_beginning()  # what the words and phrases of the table can be, by the letters they begin with
+_ANYWHERE = _BEGINS.get("", _NONE) | {"THING", "STOP", "SHARE"}
+
+
+def _possible(low: str) -> bool:
+    """An act can be made of these words, wherever they stand. Asked before the sentence is cut into words, which costs many times more."""
+    held = _ANYWHERE.union(*(_BEGINS.get(word, _NONE) for word in set(_LETTERS.findall(low))))
+    return any(all(parts & held for parts, _ in act.steps) for act in _ACTS)
+
+
 def named(text: str, start: int, end: int) -> Iterator[tuple[str, str, int, int, bool]]:
     """`(kind, name, start, end, hedged)` of the acts in the sentence between the two places."""
+    if not _possible(text[start:end].lower()):
+        return
     words = _words(text, start, end)
     held = frozenset().union(*(word.parts for word in words)) if words else _NONE
     for at, word in enumerate(words):

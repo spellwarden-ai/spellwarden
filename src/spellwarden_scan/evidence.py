@@ -80,7 +80,7 @@ def _scoped(program: str, option: str) -> tuple[re.Pattern, re.Pattern]:
 
 # The programs whose options `_mask_commands` reads, and (`_chain_end`) a value never swallows.
 _SCOPED_PROGRAMS = frozenset({"mysql", "mysqldump", "mariadb", "sshpass", "docker", "podman", "redis-cli", "curl",
-                              "smbclient"})
+                              "smbclient", "zip", "unzip", "sqlcmd", "osql", "bcp", "7z", "7za", "7zr"})
 # (command, option, separator kept before the secret or None, at most this many options per command: 0 is all).
 # `sshpass -p` is the first `-p` only (a later one belongs to the wrapped command, `ssh -p 22`); curl's `-b` may end a
 # cluster (`-sb`) and its first `b` takes the rest; smbclient's `-U user%pass` keeps the user name.
@@ -90,6 +90,11 @@ _SCOPED_OPTIONS = (
     (*_scoped("redis-cli", "-a"), None, 0),
     (*_scoped("curl", "-[ac-zA-Z]*+b"), None, 0),
     (*_scoped("smbclient", r"-U|--user=|--user(?=[ \t])"), "%", 0),
+)
+# Since 2.0.0, and in the wide reading of `_masked` only: no fingerprint moves
+_MORE_SCOPED_OPTIONS = (
+    (*_scoped("zip|unzip|sqlcmd|osql|bcp", "-P"), None, 0),
+    (*_scoped("7z[ar]?", "-p(?=[^ \t])"), None, 0),  # 7z takes none from the next word
 )
 # A header that carries a credential (`Authorization`, `Proxy-Authorization`, `Cookie`, `Set-Cookie`): the value is
 # masked to the closing quote of its opening quote (the one after the `:`, else the one before the header name, as in
@@ -289,15 +294,15 @@ def _mask_secret_options(text: str) -> str:
     return "".join(out)
 
 
-def _mask_commands(text: str) -> str:
+def _mask_commands(text: str, wide: bool) -> str:
     """The options that carry a password only inside one program, judged per command (`|`, `;`, `&`): mysql's `-p`
-    and `_SCOPED_OPTIONS`."""
-    return _mask_scoped_options(_MYSQL_COMMAND.sub(_mask_mysql_command, text))
+    and `_SCOPED_OPTIONS`, with `wide` also `_MORE_SCOPED_OPTIONS`."""
+    return _mask_scoped_options(_MYSQL_COMMAND.sub(_mask_mysql_command, text), wide)
 
 
-def _mask_scoped_options(text: str) -> str:
+def _mask_scoped_options(text: str, wide: bool) -> str:
     """`sshpass -p x`, `docker login -p x`, `redis-cli -a x`, `curl -b x`, `smbclient -U user%x` (r2:F7)."""
-    for command, option, separator, count in _SCOPED_OPTIONS:
+    for command, option, separator, count in _SCOPED_OPTIONS + _MORE_SCOPED_OPTIONS if wide else _SCOPED_OPTIONS:
         def in_rest(match: re.Match, option: re.Pattern = option, separator: str | None = separator,
                     count: int = count) -> str:
             rest = _sub_values(option, match.group("rest"), lambda m: m.group("option") + m.group("sep") +
@@ -444,7 +449,8 @@ INTERPRETER = re.compile(
 _ARGUMENT_OPTIONS = {
     **dict.fromkeys(("mysql", "mysqldump", "mariadb"), re.compile(r"-p(?!\Z)")), "sshpass": re.compile(r"-p"),
     "login": re.compile(r"-p"), "redis-cli": re.compile(r"-a"), "curl": re.compile(r"-[ac-zA-Z]*+b"),
-    "smbclient": re.compile(r"-U|--user="),
+    "smbclient": re.compile(r"-U|--user="), **dict.fromkeys(("zip", "unzip", "sqlcmd", "osql", "bcp"), re.compile(r"-P")),
+    **dict.fromkeys(("7z", "7za", "7zr"), re.compile(r"-p(?!\Z)")),
 }
 _USER_ARGUMENT = re.compile(r"(?:-[A-Za-z]*[uU]|--(?:proxy-)?user)\Z|(?:-[uU]|--(?:proxy-)?user=)[^:]*:")
 _LONG_ARGUMENT = re.compile(r"--(?P<name>[A-Za-z0-9][A-Za-z0-9_-]*+)(?:=|\Z)")
@@ -493,7 +499,7 @@ def _masked(text: str, *, name: bool, wide: bool = True, member: bool = False) -
     masked = _mask_auth_headers(masked)
     # Program-scoped options first, on the commands as written: a value masked whole below may swallow a separator
     # and the next command's name (`--token x;docker login -p pw`), and must not hide that command's password.
-    masked = _mask_commands(masked)
+    masked = _mask_commands(masked, wide and not name)
     masked = _sub_values(_USER_OPTION, masked, _mask_user_option, "word")
     masked = _mask_secret_options(masked)
     masked = ASSIGNED_SECRET.sub(_mask_assigned, masked)
@@ -507,7 +513,7 @@ def _masked(text: str, *, name: bool, wide: bool = True, member: bool = False) -
     masked = _sub_values(ASSIGNED_VALUE, masked, _mask_value, 3, rescan=True)
     # And last, on the commands as they now read: a value masked whole that swallowed a separator (`TOKEN=x; tool`)
     # joined two commands, which a second pass would judge as one (r3:N3). This makes one pass the fixed point.
-    masked = _mask_commands(masked)
+    masked = _mask_commands(masked, wide and not name)
     if not wide or name:
         return masked
     # 1.40.0: what these two add runs after every pass of 1.39.0, over its result, so it can only mask more, never less
@@ -515,7 +521,7 @@ def _masked(text: str, *, name: bool, wide: bool = True, member: bool = False) -
     if ":" in masked or "=" in masked:
         closed = _sub_values(ASSIGNED_VALUE_CLOSED, masked, _mask_value, 3, rescan=True)
         # a value masked whole can swallow a separator, as above: the commands are judged again as they now read
-        masked = masked if closed == masked else _mask_commands(closed)
+        masked = masked if closed == masked else _mask_commands(closed, True)
     if not ("+" in masked or "%" in masked):
         return masked
     escaped = _SCHEME_ESCAPED.sub(_scheme_masked, masked)

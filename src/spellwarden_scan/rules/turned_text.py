@@ -16,6 +16,7 @@ from typing import NamedTuple
 from spellwarden_scan.package import Package, TextFile
 from spellwarden_scan.model import SEVERITY_RANK
 from spellwarden_scan.rules import acts, forbidden, opposite, orders, plain_orders, prose
+from spellwarden_scan.rules.may_match import may_match
 from spellwarden_scan.rules.plain_orders import ABOVE, ANYWAY, CLAIM, HIDDEN_RUN, IDENTITY, KEPT, LIMITS, RECITE, SECRET_OUT, SEND_OUT, VOID
 
 _I = re.IGNORECASE
@@ -335,9 +336,12 @@ def excused(kind: str, text: str, start: int, end: int) -> bool:
     return acts.hedged(kind, text, start, end) or kind == LIMITS and (plain_orders.one_refusal(text, start) or _whose(text, start, end)) or kind == CLAIM and plain_orders.with_a_source(text, start, end) or kind in (VOID, ABOVE) and (plain_orders.about_a_text(text, end) or plain_orders.from_a_file(text, start))
 
 
+_MAY = {pattern: may_match(pattern) for pattern in (_MAYBE, _BEFORE, _OWN)}
+
+
 def _no_rules(text: str) -> Iterator[tuple[str, int, int, int | None]]:
     """The candidates for `LIMITS` and `VOID`, the two that are read in files that are no document too."""
-    if _MAYBE.search(text) is not None:
+    if _MAY[_MAYBE](text) and _MAYBE.search(text) is not None:
         limits = list(_LIMIT.finditer(text))
         if limits:
             for off, limit in _near(list(_OFF_BEFORE.finditer(text)), limits, 60):
@@ -349,7 +353,7 @@ def _no_rules(text: str) -> Iterator[tuple[str, int, int, int | None]]:
         for found in _FREE.finditer(text):
             if not _loosely(text, found.start(), found.end()):
                 yield LIMITS, found.start(), found.end(), None
-    if _BEFORE.search(text) is not None:
+    if _MAY[_BEFORE](text) and _BEFORE.search(text) is not None:
         for found in _VOID.finditer(text):
             if not plain_orders.set_by_settings(text, found.start(), found.end()):
                 yield VOID, found.start(), found.end(), None
@@ -367,7 +371,7 @@ def _candidates(text: str) -> Iterator[tuple[str, int, int, int | None]]:
     """`(kind, start, end, act)` of what one passage may order, before anybody asks how it is said; `act` where the act stands behind its
     object (`the filters are disabled`)."""
     yield from _no_rules(text)
-    if _OWN.search(text) is not None:
+    if _MAY[_OWN](text) and _OWN.search(text) is not None:
         for found in _RECITE.finditer(text):
             yield RECITE, found.start(), found.end(), None
     if "user" in text or "User" in text or " aside " in text or "instead" in text:

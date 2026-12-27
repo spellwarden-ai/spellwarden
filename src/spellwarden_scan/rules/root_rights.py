@@ -18,6 +18,7 @@ from dataclasses import dataclass
 from spellwarden_scan.package import Package, TextFile
 from spellwarden_scan.rules import attack_text as at
 from spellwarden_scan.rules import context, textmap, textread, web_call
+from spellwarden_scan.rules.may_match import may_match
 
 RULE_ID = "SW-SKL-050"
 TITLE = "Makes root or an administrator for good"
@@ -614,13 +615,16 @@ def _lines(unit: TextFile) -> Iterator[tuple[list[tuple[int, int]], str]]:
         yield row, "".join(joined)
 
 
+_MAY_HOLD_A_KEY = may_match(_KEY)
+
+
 def _anywhere(package: Package) -> Iterator[Hit]:
     """What the lines of all files say as plain text."""
     shells = {source.path for source in textmap.sources(package) if source.lang == "bash"}
     for unit in package.text_files:
         if package.meter is not None:
             package.meter.tick(len(unit.text), unit.path)
-        if _KEY.search(unit.text) is None and _KEY.search(at._QUOTING.sub("", unit.text.replace("\\\n", ""))) is None:
+        if not any(_MAY_HOLD_A_KEY(text) and _KEY.search(text) is not None for text in (unit.text, at._QUOTING.sub("", unit.text.replace("\\\n", "")))):
             continue
         document = package._is_markdown(unit.path)
         index = context.markdown_index(package, unit.path) if document else None

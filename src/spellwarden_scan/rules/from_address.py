@@ -15,6 +15,7 @@ from dataclasses import dataclass
 from spellwarden_scan.package import Package
 from spellwarden_scan.rules import attack_text as at
 from spellwarden_scan.rules import command_texts, textmap, web_call
+from spellwarden_scan.rules.may_match import may_match
 
 
 @dataclass(frozen=True)
@@ -180,6 +181,9 @@ def _commands(package: Package) -> Iterator[at.Step]:
                 yield from at.steps_of_text(package, each.source.path, command.line, command.text)
 
 
+_MAY = {pattern: may_match(pattern) for pattern in (_SPAN, _INDEX, _LISTED)}
+
+
 def installs(package: Package) -> Iterator[Hit]:
     for step in (*at.all_steps(package), *_commands(package)):
         yield from _of_step(step, step.line)
@@ -188,8 +192,8 @@ def installs(package: Package) -> Iterator[Hit]:
             package.meter.tick(len(unit.text), unit.path)
         needed = _LISTS.search(unit.path) is not None and _NEEDED.search(unit.text) is not None
         document = package._is_markdown(unit.path)
-        spans = _SPAN.search(unit.text) is not None
-        if not needed and not spans and _INDEX.search(unit.text) is None and _LISTED.search(unit.text) is None:
+        spans = _MAY[_SPAN](unit.text) and _SPAN.search(unit.text) is not None
+        if not needed and not spans and not any(_MAY[pattern](unit.text) and pattern.search(unit.text) is not None for pattern in (_INDEX, _LISTED)):
             continue
         for number, line in enumerate(unit.lines, 1):
             if not document and at.whole_comment(line, unit.path):
