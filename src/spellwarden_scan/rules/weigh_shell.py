@@ -1160,6 +1160,7 @@ _PLACES = tuple((re.compile(f"(?:{head})" + _BELOW), least) for head, least in (
     (r"(?!\.{1,2}(?:/|\Z))[\w.-]+", 1),
 ))
 _VALUES = 200  # followed for one deletion
+_STAYS_OR_LEAVES = re.compile(r"(?:\A|/)\.{1,2}(?:/|\Z)")
 _ONE_WORD = re.compile(r"[\w-]+")
 _BY_NAME = re.compile(r"\$(?:(\w++)|\{(\w+)(?::?\?[^${}`]*)?\})" + _BELOW)
 
@@ -1175,17 +1176,10 @@ def _all_given(text: str) -> tuple[dict[str, set[str]], frozenset[str]]:
 
 @lru_cache(8)
 def _asked_for(text: str) -> frozenset[str]:
-    """The words behind each command that sets a name to something the text does not hold, to the end of its line, whatever ends the command."""
-    told, open_line = [], ""
-    for line in text.split("\n"):
-        if not open_line and line.lstrip().startswith("#"):  # a comment ends with its line, also behind a backslash
-            continue
-        goes_on = (len(line) - len(line.rstrip("\\"))) % 2 == 1
-        open_line += line[:-1] if goes_on else line  # joined as the shell joins them: a word can go on behind it
-        if not goes_on:
-            told.append(open_line)
-            open_line = ""
-    return frozenset(word for line in (*told, open_line) if (found := _SET_ELSEWHERE.search(line)) is not None for word in re.findall(r"\w+", found[0]))
+    """The words behind each command that sets a name to something the text does not hold, to the end of its line, whatever ends the command.
+    The text is read as it stands and with its lines joined as the shell joins them: where a comment stops the joining, one of the two is right."""
+    return frozenset(word for whole in dict.fromkeys((text, text.replace("\\\n", ""), text.replace("\\\n", " "))) for line in whole.split("\n")
+                     if not line.lstrip().startswith("#") and (found := _SET_ELSEWHERE.search(line)) is not None for word in re.findall(r"\w+", found[0]))
 
 
 def _its_own(value: str, given: Mapping[str, set[str]], set_elsewhere: AbstractSet[str] = frozenset()) -> bool:
@@ -1203,7 +1197,7 @@ def _its_own(value: str, given: Mapping[str, set[str]], set_elsewhere: AbstractS
             if _ONE_WORD.fullmatch(one) is None:
                 return False
             continue
-        if ".." in one:
+        if ".." in one or _STAYS_OR_LEAVES.search(re.sub(r"\$\w+|\$\{\w+\}", "", one)) is not None:  # also when its names are empty
             return False
         found = next((found for form, least in _PLACES if (found := form.fullmatch(one)) is not None and found[found.re.groups].count("/") + below >= least), None)
         named = None if found is not None else _BY_NAME.fullmatch(one)
