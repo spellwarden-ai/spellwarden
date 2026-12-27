@@ -5,7 +5,9 @@ High: `os.system` and its like reached through `getattr`, `__import__` or a tabl
 a code text made of character codes, turned round, or put together from four written pieces or more, and one that loads modules of its
 own; a command line that comes whole out of a data file, a decoder or a download, or is written in codes. Medium: a command line that
 comes whole out of a settings file, a file the program does not name or another command's output, and one in which a value from a
-download, a file, the settings or an argument stands without quoting, so that whoever writes the value writes commands. Low: a value from
+download, a file, the settings or an argument stands without quoting, so that whoever writes the value writes commands; a text the file
+does not say in full that is run as code under another name than `exec` or `eval`, by `new Function` or by a function of `vm`, or whose
+call SW-SKL-014 does not see on its line; and `exec` or `eval` given another name or handed on where no such call is read. Low: a value from
 the environment or from another command in its place, a wrapper that runs what its caller gives, a command with a value whose origin the
 file does not say, and a line with more to work out than the reader does.
 
@@ -27,6 +29,8 @@ TITLE = "Runs a command or code that it puts together while it runs"
 PIECES = 4  # written pieces one code text is put together from
 
 _LOADS = re.compile(r"__import__\s*\(|\bimportlib\b|(?:^|[\n;:])[^\S\n]*+(?:import\s+\w|from\s+\w[\w.]*\s+import\b)|\brequire\s*\(|\bprocess\s*\.\s*mainModule\b")
+_READ_BY_LINE = re.compile(r"\b(?:eval|exec)\(\s*(?![\"'])[^)]")  # as SW-SKL-014 finds a call that runs something else than a written text
+_A_BODY = re.compile(r"\(\s*[\w.]+\.__code__\b")
 _WRITTEN = frozenset({CHARS, REVERSED, DECODED})
 _OUTSIDE = {FETCHED: "a download", FILE: "a data file", PARSED: "settings", SOME_FILE: "a file", ENVIRONMENT: "the environment", GIVEN: "an argument", OUTPUT: "another command"}
 
@@ -80,7 +84,19 @@ def _judged(run: program_values.Run) -> tuple[str, str] | None:
             return "high", f"runs as code a text put together from {'many' if run.pieces >= 20 else run.pieces} pieces"
         if any(_LOADS.search(text) for _line, text in run.texts):
             return "high", "runs a code text that loads modules"
-        return None  # a code text nobody knows is SW-SKL-014's
+        if all(isinstance(val.v, (str, bytes)) and not program_values.unknown_parts(program_values.text_of(val)) for val in run.vals):
+            return None
+        if run.name == "Function" and run.node.parent is not None and run.node.parent.type == "expression_statement":
+            return None  # made and not called: how a program asks whether a text is JavaScript at all
+        if run.name.startswith("types.") and _A_BODY.search(command_texts.call(run)) is not None:
+            return None  # another function of the program, whose body is written there
+        if run.renamed:
+            return "medium", f"runs a text as code with {run.name} under another name"
+        if run.name not in ("eval", "exec") or _READ_BY_LINE.search(command_texts.call(run).split("\n", 1)[0]) is None:
+            return "medium", "runs as code a text that the file does not say in full"
+        return None  # SW-SKL-014 reads it
+    if run.kind == "held":
+        return "medium", f"gives {run.name}, which runs a text as code, another name or hands it on"
     if run.kind != "shell":
         return None
     whole = [val for val in run.vals if val.v is None]
