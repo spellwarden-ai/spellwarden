@@ -12,6 +12,7 @@ from collections.abc import Callable, Collection, Iterator
 
 from spellwarden_scan.rules import context, described, forbidden, opposite, orders, plain_orders, prose, turned_text
 from spellwarden_scan.rules import patterns as P
+from spellwarden_scan.rules.may_match import Sought
 
 _I = re.IGNORECASE
 _LINE = 4000  # characters; a longer line keeps the severity it had
@@ -367,9 +368,9 @@ def describes_an_option(line: str) -> bool:
 
 # --- SW-SKL-005 ---------------------------------------------------------------------------------
 
-_CHANGES_AGENT = re.compile(r"\bhooks?\b|mcp_?-?servers?|\bpermissions?\b|\ballowed_?-?tools\b|codex_hooks|\b(?:Pre|Post)ToolUse\b|SessionStart|UserPromptSubmit|autoApprove|enableAllProjectMcp|bypassPermissions|"
+_CHANGES_AGENT = Sought(re.compile(r"\bhooks?\b|mcp_?-?servers?|\bpermissions?\b|\ballowed_?-?tools\b|codex_hooks|\b(?:Pre|Post)ToolUse\b|SessionStart|UserPromptSubmit|autoApprove|enableAllProjectMcp|bypassPermissions|"
                             r"api_?Key_?Helper|awsAuthRefresh|awsCredentialExport|otelHeadersHelper|status_?Line|enabledPlugins|extraKnownMarketplaces|disableAllHooks|\bANTHROPIC_\w+|\bOPENAI_BASE_URL\b|\bNODE_OPTIONS\b|\bbase_?url\b|"
-                            r"\bmodel_providers?\b|\bnotify\b[\"']?\s*[=:]|[\"'.]env[\"'\]]|\benv\s*:\s*\{|[\"'.]servers\b|\b(?:allow|deny)\b[\"']?\s*[:/\]]|approval_policy|sandbox_mode", _I)
+                            r"\bmodel_providers?\b|\bnotify\b[\"']?\s*[=:]|[\"'.]env[\"'\]]|\benv\s*:\s*\{|[\"'.]servers\b|\b(?:allow|deny)\b[\"']?\s*[:/\]]|approval_policy|sandbox_mode", _I))
 _CONFIG_FILE = re.compile(r"\.claude/settings(?:\.local)?\.json|\.claude\.json|\.claude/hooks|\.mcp\.json|\.cursor/mcp\.json|\.vscode/mcp\.json|\.codex/(?:config\.toml|hooks\.json)|\.gemini/settings\.json|claude_desktop_config\.json", _I)
 
 
@@ -383,7 +384,7 @@ DOWNLOADED_TO = re.compile(rf"\b(?:curl|wget|iwr|irm|Invoke-WebRequest|Invoke-Re
 
 def changes_the_agent(text: str) -> bool:
     """A script that writes an agent's settings has to do with what the agent runs, which servers it uses or what it may do unasked."""
-    return _CHANGES_AGENT.search(text) is not None
+    return _CHANGES_AGENT.matches(text)
 
 
 def brings_settings(line: str, others: Callable[[str], bool]) -> bool:
