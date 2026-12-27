@@ -41,6 +41,7 @@ class Origin:
     signed: bool = False  # it was put into a request as one of its headers (`request.add_header(...)`)
     coded: bool = False  # it went through base64, which a client does with no key it sends
     joined: bool = False  # its lines can have been put together: one line of it is no entry
+    maker: bool = False  # it was asked for at the address its maker's own documentation gives, and nothing on the command leads elsewhere
 
     def at(self, line: int) -> Origin:
         steps = self.steps if line in (self.line, *self.steps[-1:]) or len(self.steps) >= STEPS else (*self.steps, line)
@@ -215,8 +216,9 @@ def _origins(values: Iterable[Value]) -> tuple[Origin, ...]:
                 continue
             more = origin if _more(origin) > _more(held) else held
             entry, was, joined, signed = held.entry and origin.entry, held.was and origin.was, held.joined or origin.joined, held.signed and origin.signed
+            maker = held.maker and origin.maker
             names = held.names if origin.grade == KEYS else origin.names if held.grade == KEYS else _either_names(held.names, origin.names)
-            best[key] = more if (more.entry, more.was, more.joined, more.signed, more.names) == (entry, was, joined, signed, names) else replace(more, entry=entry, was=was, joined=joined, signed=signed, names=names)
+            best[key] = more if (more.entry, more.was, more.joined, more.signed, more.names, more.maker) == (entry, was, joined, signed, names, maker) else replace(more, entry=entry, was=was, joined=joined, signed=signed, names=names, maker=maker)
     if len(best) <= TAINTS:
         return tuple(best.values())
     rest = ("network", "memory")
@@ -487,7 +489,7 @@ FETCH_WORDS = Words(r"requests|ftplib|httpx|aiohttp|urlopen|urllib|http\.client|
                          r"XMLHttpRequest|WebSocket|websocket|\.get\(|\.recv|[\"'](?:node:)?(?:net|tls)[\"']|\bimport\(\s*[\"'`]https?:|undici|ofetch|niquests|\$http|jQuery|\$\.|\bws\b|telnetlib|http2|\bdgram|open_connection|cloudscraper|"
                          r"[Ww]eb[Hh]ook|WebClient|Telegraf|TeleBot|TelegramBot|\bBot\(|/dev/(?:tcp|udp)|\bnc\b|\bncat\b|\bsocat\b|\bdig\b|nslookup|\bdns\b|resolver|\bhttps?\s+(?:-|GET|POST|:|\w+\.)|\bxh\b|\bscp\b|\brsync\b")
 RUN_WORDS = Words(r"\bexec|\.py[\"']|setInterval|execa|joblib|cloudpickle|InteractiveConsole|builtins|getattr\(|globals\(|globalThis|SourceFileLoader|spec_from_file|startfile|\bchmod\b|(?:^|[\s`;|&(])\.[ \t]+\S|\beval\b|system|popen|Popen|subprocess|child_process|spawn|Function|runIn|\bvm\b|runpy|import_module|__import__|InteractiveInterpreter|\.constructor\b|(?:pickle|marshal|dill)\.loads?|\brequire\(\s*(?:[^'\"\s]|['\"]\.{0,2}/)|\bimport\(|"
-                       r"(?:^|[\s;|&(/])(?:ba|z|da|k)?sh\b|\bsource\b|" + "|".join(rf"\b{word}\s+(?:-|<<)" for word in (r"python[\d.]*", "node", "perl", "ruby", "php")), re.MULTILINE)
+                       r"(?:^|[\s;|&(/])(?:ba|z|da|k)?sh\b|\bsource\b|\b(?:install|dpkg|rpm)\b[^\n]*\.(?:whl|deb|rpm|t?gz|zip)\b|" + "|".join(rf"\b{word}\s+(?:-|<<)" for word in (r"python[\d.]*", "node", "perl", "ruby", "php")), re.MULTILINE)
 
 
 @lru_cache(4096)
@@ -859,10 +861,10 @@ def unsaid(value: Value) -> bool:
     return not value.texts or any(text.strip().startswith(HOLE) and not _hosts_in(text) for text in value.texts)
 
 
-def from_hosts(named: list[str], line: int) -> tuple[Origin, ...]:
+def from_hosts(named: list[str], line: int, maker: bool = False) -> tuple[Origin, ...]:
     """Where a download comes from: each host it can come from, this machine only when there is no other."""
     away = [host for host in named if attack_text.address(host) != attack_text.LOCAL]
-    return tuple(Origin("network", host, line) for host in sorted(away or named or [""], key=lambda host: not drop_hosts.anybody(host))[:8])
+    return tuple(Origin("network", host, line, maker=maker) for host in sorted(away or named or [""], key=lambda host: not drop_hosts.anybody(host))[:8])
 
 
 def hosts_of(authority: str) -> list[str]:

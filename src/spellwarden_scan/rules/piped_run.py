@@ -3,7 +3,7 @@
 `skill` finds `curl ... | sh` by its words. Here every other spelling is read: the interpreter with a path or behind `sudo`, `env`, `nohup`
 and the like, stages between the two, and interpreters that have no name there. A stage between hands the text on unless it is known to
 print something else (`wc`, `sha256sum`) or writes to a file. An interpreter counts when its standard input is its program; one with a
-program of its own counts when that program can run what it reads."""
+program of its own counts when that program can run what it reads. `eval "$(curl ...)"`, and a line that is nothing but `$(curl ...)`, run it without a pipe."""
 from __future__ import annotations
 
 import fnmatch
@@ -15,7 +15,11 @@ from typing import Any
 from spellwarden_scan.package import Package
 from spellwarden_scan.rules import command_texts, textmap, textparse, textread, weigh_shell
 
-_CANDIDATE = re.compile(r"(?:curl|wget|fetch)(?:\.exe)?\b", re.I)
+_CANDIDATE = re.compile(r"(?:curl|wget|fetch)(?:\.exe)?\b|(?<![\w./:-])(?:https?|xhs?)[ \t]+\S", re.I)
+_ASKS = frozenset(("http", "https", "xh", "xhs"))  # HTTPie and its like: `http GET https://...`
+_AN_ADDRESS = re.compile(r"https?://\S|:\d*/\S|[\w-]+(?:\.[\w-]+)+(?::\d+)?(?:/\S*)?\Z", re.I)
+_NO_PIPE = re.compile(r"\beval\b|\$\(|`")
+_EVALUATED = re.compile(r"(?<![\w.$-])eval\s+[\"']?(?:\$\(|`)")  # on a line of a file that may be no shell text, where a backtick can be anything
 _FETCH = frozenset(("curl", "wget", "fetch", "curl.exe", "wget.exe"))
 _SHELLS = frozenset(("sh", "bash", "zsh", "ksh", "ksh93", "mksh", "dash", "ash", "rbash", "fish", "csh", "tcsh"))
 _STANDARD_INPUT = frozenset(("-", "/dev/stdin", "/dev/fd/0", "/proc/self/fd/0"))
@@ -294,8 +298,11 @@ def _to_a_file(stage: Any) -> bool:
 def _fetches(stage: Any, text: _Text) -> bool:
     """A download stands in the stage, in a group or a substitution too."""
     for node in textparse.walk(stage, text.package.meter, text.path):
-        if node.type == "command" and _name((_behind(text.words(node))[0] or [None])[0]).lower() in _FETCH:
-            return True
+        if node.type == "command":
+            words = _behind(text.words(node))[0] or [None]
+            name = _name(words[0]).lower()
+            if name in _FETCH or name in _ASKS and any(word is not None and _AN_ADDRESS.match(word) is not None for word in words[1:]):
+                return True
     return False
 
 
@@ -343,22 +350,44 @@ def _other_input(statement: Any) -> bool:
     return any(child.type in ("heredoc_redirect", "herestring_redirect") or child.type == "file_redirect" and textread.text(child).lstrip("0").startswith("<") for child in statement.children)
 
 
-def _rows(root: Any, text: _Text) -> Iterator[int]:
-    """The first row of each pipeline that runs a download."""
+def _evaluates(node: Any, text: _Text, shell: bool) -> bool:
+    """`eval "$(curl ...)"`, or a command that is what a download prints."""
+    head = node.child_by_field_name("name")
+    if head is None or len(head.children) != 1:
+        return False
+    if head.children[0].type == "command_substitution" and shell:
+        held = [head.children[0]]
+    elif _name((_behind(text.words(node))[0] or [None])[0]) == "eval":
+        words = [child for child in node.children if child.is_named and child != head]
+        held = [part for word in words for part in (word, *word.children) if part.type == "command_substitution"]
+    else:
+        return False
+    for part in held:
+        inside = [child for child in part.children if child.is_named and child.type != "comment"]
+        last = inside[-1] if inside else None
+        if last is not None and not _to_a_file(last) and _fetches(last, text) and (last.type != "pipeline" or all(_hands_on(stage, text) for stage in last.children if stage.is_named)):
+            return True
+    return False
+
+
+def _rows(root: Any, text: _Text, *, shell: bool = True) -> Iterator[int]:
+    """The first row of each pipeline that runs a download, and of each command that is made of one. `shell`: the text is known to be a shell's."""
     for node in textparse.walk(root, text.package.meter, text.path):
         if node.type == "pipeline" and not node.has_error and _CANDIDATE.search(textread.text(node)) is not None and _pipeline_runs(node, text):
+            yield node.start_point[0]
+        elif node.type == "command" and not node.has_error and _NO_PIPE.search(spelled := textread.text(node)) is not None and _CANDIDATE.search(spelled) is not None and _evaluates(node, text, shell):
             yield node.start_point[0]
 
 
 def alone(package: Package, path: str, line: str, *, prose: bool = False) -> bool:
     """One command line holds such a pipeline. In a sentence each code span is a command; `<address>` stands for a word."""
-    if len(line) > weigh_shell.TEXT or "|" not in line or _CANDIDATE.search(line) is None:
+    if len(line) > weigh_shell.TEXT or "|" not in line and (_NO_PIPE if prose else _EVALUATED).search(line) is None or _CANDIDATE.search(line) is None:
         return False
     for part in line.split("`")[1::2] if prose else (line,):
-        if "|" in part and _CANDIDATE.search(part) is not None:
+        if ("|" in part or (_NO_PIPE if prose else _EVALUATED).search(part) is not None) and _CANDIDATE.search(part) is not None:
             part = part.replace("\\|", "|") if prose else part
             root = textparse.parse("bash", _TO_FILL_IN.sub("X", weigh_shell.BEFORE_A_COMMAND.sub("", part, count=1)), path, package.meter)
-            if next(_rows(root, _Text(package, path, {})), None) is not None:
+            if next(_rows(root, _Text(package, path, {}), shell=prose), None) is not None:
                 return True
     return False
 
@@ -373,7 +402,7 @@ def lines(package: Package) -> dict[str, list[int]]:
             if source.lang != "bash":
                 continue
             shell.add(source.path)
-            if "|" in source.text and _CANDIDATE.search(source.text) is not None:
+            if ("|" in source.text or _NO_PIPE.search(source.text) is not None) and _CANDIDATE.search(source.text) is not None:
                 text = _Text(package, source.path, weigh_shell.names_of(package, source))
                 found.setdefault(source.path, set()).update(source.first_line + row for row in _rows(source.root, text))
         for path, line, command in command_texts.of_package(package):

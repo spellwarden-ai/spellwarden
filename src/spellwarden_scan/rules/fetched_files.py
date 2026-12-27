@@ -11,10 +11,13 @@ from dataclasses import replace
 from typing import Any
 
 from spellwarden_scan.rules import flow_values as fv
-from spellwarden_scan.rules.flow_values import HOLE, Value
+from spellwarden_scan.rules.flow_values import END, HOLE, Value
 
 UNPACKS = frozenset({"tar", "bsdtar", "unzip", "7z", "7za", "7zz", "unrar", "unar", "expand-archive"})
-MOST = 64  # places one package's downloads are looked for in
+INSTALLS = frozenset({"pip", "pip3", "pipx", "uv", "dpkg", "rpm", "apt", "apt-get", "dnf", "yum", "zypper"})
+MOST = 64  # downloaded files that one other text is followed with
+_LEAF = re.compile(r"[\w.+@%-]+")
+_PACKAGE = re.compile(r"\.(?:whl|deb|rpm|tar\.gz|tgz|tar\.bz2|zip)$", re.IGNORECASE)
 _ENDING = re.compile(r"(?:\.tar)?\.(?:gz|tgz|bz2|tbz2?|xz|txz|zst|zip|tar|7z|rar|whl|crx|vsix)$", re.IGNORECASE)
 _SAVES = re.compile(r"^(?>[^\n]*?\bcurl\b)[^\n]*(?:\s-\w*[oO]|--output|--remote-name|>)|\bwget\b|urlretrieve|\bwrite_(?:bytes|text)\(|\.write\(|createWriteStream|writeFile|downloadFile|copyfileobj|-OutFile", re.IGNORECASE | re.MULTILINE)
 _UNPACKED = re.compile(r"\b(?:tar|bsdtar|unzip|7z[az]?|unrar|unar)\b|extractall|unpack_archive|extractAllTo|Expand-Archive", re.IGNORECASE)
@@ -32,6 +35,40 @@ def named_by(name: str, words: Sequence[str], addresses: Iterable[str]) -> tuple
         return ()
     leaves = (re.split(r"[?#]", address, maxsplit=1)[0].partition("://")[2].partition("/")[2].rpartition("/")[2] for address in addresses)
     return tuple(dict.fromkeys(leaf for leaf in leaves if leaf and HOLE not in leaf))
+
+
+# Where the maker of a well-known tool serves the program itself, as its documentation writes it: the host, and the path on it
+_PIECE = rf"(?:[\w.+-]|{HOLE}[^{END}/]{{0,200}}{END})+"  # `v1.31.0`, or what a variable holds
+_SERVED = {host: re.compile(path, re.I) for host, path in {
+    "dl.k8s.io": rf"/(?:release/)?{_PIECE}/bin/{_PIECE}/{_PIECE}/{_PIECE}", "get.helm.sh": rf"/helm-{_PIECE}", "awscli.amazonaws.com": rf"/awscli{_PIECE}",
+    "dl.google.com": rf"/(?:go/{_PIECE}|dl/cloudsdk/channels/rapid/downloads/{_PIECE}|linux/direct/{_PIECE}|android/repository/{_PIECE})",
+    "releases.hashicorp.com": rf"/{_PIECE}/{_PIECE}/{_PIECE}", "nodejs.org": rf"/(?:dist|download/release)/{_PIECE}/{_PIECE}", "go.dev": rf"/dl/{_PIECE}", "golang.org": rf"/dl/{_PIECE}",
+    "download.docker.com": rf"/(?:linux|mac|win)/{_PIECE}(?:/{_PIECE}){{1,8}}", "packages.microsoft.com": rf"/config/{_PIECE}/{_PIECE}/packages-microsoft-prod\.(?:deb|rpm)",
+    "repo.anaconda.com": rf"/(?:miniconda|archive)/{_PIECE}", "static.rust-lang.org": rf"/rustup/(?:{_PIECE}/){{1,4}}{_PIECE}", "bootstrap.pypa.io": rf"/(?:pip/{_PIECE}/)?get-pip\.py",
+    "www.python.org": rf"/ftp/python/{_PIECE}/{_PIECE}", "get.docker.com": r"/?",
+}.items()}
+_OPTIONS = re.compile(r"-[fsSLOoRqJ#]+|--(?:fail|silent|show-error|location|remote-name|output|output-document|quiet|create-dirs|progress-bar|retry)(?:=.*)?", re.S)  # the options that send a request nowhere else
+
+
+def of_a_maker(args: Sequence[Value], addresses: Sequence[str]) -> bool:
+    """Every address is one at which the maker of a tool serves it, by https, and no option of the command can lead it elsewhere:
+    each text that an argument can have is an operand or a known option. One that is not known, or begins with a part that is not, can be any option."""
+    for address in addresses:
+        host, slash, path = address.partition("://")[2].partition("/")
+        served = _SERVED.get(host.lower())
+        if served is None or not address.lower().startswith("https://") or ".." in address or served.fullmatch(slash + path) is None:
+            return False
+    return bool(addresses) and all(arg.texts and all(text == "-" or text[:1] not in ("-", HOLE, "") or _OPTIONS.fullmatch(text) is not None for text in arg.texts) for arg in args)
+
+
+def installed(name: str, words: Sequence[str]) -> list[int]:
+    """Which of an installer's words are package files: what a package brings runs while it is installed, or as soon as it is used."""
+    if name in ("dpkg", "rpm"):
+        if not any(re.fullmatch(r"-[A-Za-z]*[iUF][A-Za-z]*|--(?:install|upgrade|freshen|unpack)", word) for word in words):
+            return []
+    elif "install" not in words and "localinstall" not in words:
+        return []
+    return [at for at, word in enumerate(words) if not word.startswith("-") and _PACKAGE.search(word) is not None]
 
 
 Part = tuple[int, int]  # a word of a command, and where in it the value begins (`--file=a.tgz`, `-fa.tgz`)
@@ -166,16 +203,26 @@ def left_by(state: Any) -> dict[str, tuple[Value, str]]:
             for place, held in state.files.items() if any(not origin.summed for origin in held.of("network")) and HOLE not in _HOME.sub("", place) and place not in (".", "")}
 
 
-def elsewhere(left: dict[str, tuple[Value, str]], texts: Sequence[Any], follow: Callable[[Any, dict[str, Value]], Iterator[Any]]) -> Iterator[Any]:
-    """The hits of the texts that start what another text fetched. `follow` reads one text with the files that lie there."""
-    places = dict(list(left.items())[:MOST])
+def elsewhere(left: dict[str, tuple[Value, str]], texts: Sequence[Any], follow: Callable[[Any, dict[str, Value]], Iterator[Any]], more: list[tuple[str, int]]) -> Iterator[Any]:
+    """The hits of the texts that start what another text fetched. `follow` reads one text with the files that lie there; `more` gets the
+    download from which on they were too many for one text."""
+    leaves: dict[str, list[str]] = {}
+    for place in left:
+        leaves.setdefault(place.rpartition("/")[2], []).append(place)
+    odd = [leaf for leaf in leaves if _LEAF.fullmatch(leaf) is None][:MOST]
     for text in texts:
         path, whole = text[0][0].path, "\n".join(source.text for source, _ in text)
-        near = {place: held for place, (held, by) in places.items() if by != path and place.rpartition("/")[2] in whole}
-        near |= {place: held for place, (held, by) in places.items() if by != path and "/" in place and place in whole}
-        if not near:
+        words = set(_LEAF.findall(whole))
+        named = [leaf for leaf in leaves if leaf in words or f"{leaf}." in words] + [leaf for leaf in odd if leaf in whole]
+        found = [(place, *left[place]) for leaf in named for place in leaves[leaf] if left[place][1] != path]
+        if not found:
             continue
-        said = {origin.name: (by, origin.line) for held, by in places.values() for origin in held.origins}
+        if len(found) > MOST:
+            _place, held, by = found[MOST]
+            more.append((by, held.origins[0].line if held.origins else 1))
+            found = found[:MOST]
+        near = {place: held for place, held, _by in found}
+        said = {origin.name: (by, origin.line) for _place, held, by in found for origin in held.origins}
         for hit in follow(text, near):
             by, line = said.get(hit.host, ("", 0))
             if hit.kind == "file" and by and by != path:

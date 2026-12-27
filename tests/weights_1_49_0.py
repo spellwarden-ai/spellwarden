@@ -31,9 +31,9 @@ def weights_of_1_49_0() -> Iterator[None]:
         (skill, "_finding", finding), (skl_009_plain, "_finding", finding), (skl_009_quoted, "_finding", finding),
         (weigh_text, "against_instructions", gives(("high", False))), (weigh_text, "beside_a_letter", gives(True)),
         (weigh_text, "turns_guard_off", gives(True)), (weigh_text, "config_files", gives(())),
-        (weigh_shell, "takes_only_its_own", gives(False)), (weigh_commands, "only_named", gives(False)),
+        (weigh_shell, "destroys", gives("medium")), (weigh_commands, "only_named", gives(False)),
         (weigh_shell, "feeds", gives("high")), (weigh_commands, "without_named_pipes", lambda line: line), (weigh_shell, "opens", gives("medium")),
-        (weigh_code, "names_no_runner", gives(False)), (weigh_shell, "clones_by_name", gives(False)),
+        (weigh_code, "names_no_runner", gives(False)),
         (weigh_commands, "fetches", gives("medium")), (weigh_values, "secret", gives(("critical", False))),
         (weigh_values, "private", gives(False)))
     unpinned = next(rule for rule in skill.RULES if rule.id == "SW-SKL-009")
