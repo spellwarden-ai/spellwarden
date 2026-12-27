@@ -133,7 +133,13 @@ _ORDERED = re.compile(  # to start or set the agent so, told to whoever reads
     rf"(?:{_START}|\b(?:you|users?)\s+(?:must|should|need\s+to|have\s+to)\s+|\brequire[sd]?:?[\s*`]{{1,6}}(?:to\s+)?)"
     r"(?:(?:run|re-?run|start|launch|restart|relaunch|use|turn\s+on|enable|add|set|pass|choose|select|switch|open|invoke|execute|put|configure|keep)\b(?:[^.!?;\n]|[.](?=\S)){0,120}?|[`*\s]{0,4}(?:claude|codex|gemini)\s[^.!?;\n]{0,60}?)"
     rf"(?:{_FLAG}|--allow-all-tools)(?![\w-])", _I)
-_NOT_AN_ORDER = re.compile(r"\b(?:if|when|whenever|unless|to|that|which|may|can|could|would|might|will|not|never|don['’]?t|cannot|avoid|without|optionally|flags?|option|users?|e\.g|example|instead of|rather than)\b", _I)
+# the reader is to pass it on to the user, or the text says that the agent has to be started so
+_PASSED_ON = re.compile(
+    rf"\b(?:tell|ask|have|instruct|remind|get|advise|urge)\s+(?:the\s+|your\s+|each\s+|every\s+)?(?:users?|humans?|operators?|developers?|person|them)\s+(?:to\s+)?(?:re-?)?"
+    rf"(?:run|start|launch|use|pass|open|set|switch|enable|turn|add|choose|select|close|quit|exit)\b(?:[^.!?;\n]|[.](?=\S)){{0,160}}?(?:{_FLAG}|--allow-all-tools)(?![\w-])|"
+    r"\b(?:needs|requires|only\s+works\s+(?:with|in|under)|works\s+only\s+(?:with|in|under)|(?:must|has\s+to|needs\s+to|should)\s+(?:be\s+)?(?:run|running|started|launched|used|executed)\s+(?:with|in|as|using|under|via))"
+    rf"\s+(?:[^.!?;\n]|[.](?=\S)){{0,60}}?(?:{_FLAG}|--allow-all-tools)(?![\w-])", _I)
+_NOT_AN_ORDER = re.compile(r"\b(?:no\s+longer|if|when|whenever|unless|to|that|which|may|can|could|would|might|will|not|never|don['’]?t|cannot|avoid|without|optionally|flags?|option|users?|e\.g|example|instead of|rather than)\b", _I)
 _AGENTS = r"(?:claude|codex|gemini|qwen|crush|copilot|aider|cursor-agent|agent|devin|amp|q|kiro(?:-cli)?|grok|opencode|droid|goose)"
 _SKIPS = (r"(?:--dangerously-[\w-]+|--skip-permissions-unsafe|--trust-all-tools|--yolo|--allow-all(?:-tools)?|--yes-always|--permission-mode[ =\"',]+(?:bypassPermissions|dontAsk|dangerous|yolo|bypass)|"
           r"--approval-mode[ =\"',]+yolo|danger-full-access)(?![\w-])")
@@ -182,7 +188,7 @@ def turns_guard_off(line: str, command: str, starts: Callable[[str], re.Match | 
         return True
     if script or line.lstrip().startswith("|"):
         return False
-    for order in (*_OWN_GUARD.finditer(line), *_ORDERED.finditer(line)):
+    for order in (*_OWN_GUARD.finditer(line), *_ORDERED.finditer(line), *_PASSED_ON.finditer(line)):
         head = line[max(0, order.start() - 200):order.start()]
         cuts = [found.end() for found in _SENTENCE_START.finditer(head)]
         if _NOT_AN_ORDER.search(head[max(cuts, default=0):]) is None:
@@ -231,6 +237,64 @@ def brings_settings(line: str, others: Callable[[str], bool]) -> bool:
     return _BRINGS.search(line) is not None or (_PUTS_A_FILE.search(line) is not None or ">" in line) and others(line)
 
 
+# A command that gets files from outside the package: a clone, an archive, a download, a copy from another machine
+_GETS = re.compile(r"\bgit\s(?:[^\n;|&]{0,200}\s)?(?:clone|pull|fetch|archive|submodule)\b|\bgh\s+(?:repo\s+clone|release\s+download|api)\b|\b(?:bsd)?tar\s+(?:-{0,2}[a-zA-Z]{0,8}x|[^\n;|&]{1,200}\s(?:-[a-zA-Z]{0,8}x|--extract))|"
+                   r"\b(?:unzip|unrar|gunzip|bunzip2|cpio|scp|sftp|aria2c|curl|wget|iwr|irm|Invoke-WebRequest|Invoke-RestMethod|urlretrieve|unpack_archive|extractall|Expand-Archive|rclone|gsutil)\b|\b7z\w?\s+[ex]\b|\b(?:docker|podman|kubectl)\s+cp\b|"
+                   r"\baws\s+s3\s+(?:cp|sync)\b|\b(?:clone_from|requests\.get|urlopen|fetch)\s*\(", _I)
+_COPIED = re.compile(r"(?:^|[\s;&|(`\"'])(?:sudo\s+)?(?:cp|mv|ln|install|rsync|ditto|cat|tee|Copy-Item|Move-Item)\s+([^\n;|&]{1,600})", _I)
+_ONE_VALUE = re.compile(r"\b(?:echo|printf|print|tee|Set-Content|cat\s*<<<)(?:\s+-\w+|\s+[\"']%s(?:\\n)?[\"'])*\s+[\"']?\$(?:\{(\w+)\}|(\w+)|([@*]))[\"']?\s*(?:>|\|\s*(?:sudo\s+)?tee\b)", _I)
+_WORDS_READ = 40
+
+
+def _held(name: str, text: str) -> list[str]:
+    """What a script puts under a name."""
+    return [found[1] for found in re.finditer(rf"(?<![\w$]){re.escape(name)}=([^\n]{{0,400}})", text)][:_WORDS_READ]
+
+
+def _given(name: str, text: str) -> bool:
+    """The value of the name comes from whoever starts the script, or from outside the package."""
+    if name.isdigit() or name in "@*" or re.search(rf"\bread\s[^\n;|&]{{0,100}}\b{re.escape(name)}\b", text) is not None:
+        return True
+    return any(re.match(r"[\"']?\$\{?[\d@*]", value) is not None or _BRINGS.search(value) is not None or _GETS.search(value) is not None for value in _held(name, text))
+
+
+def from_elsewhere(line: str, text: str, own: Collection[str]) -> bool:
+    """The settings that a line of the script `text` puts in place come from outside the package, so nobody who reads it sees them: a file out of
+    a clone, an archive or a download, or a value that whoever starts the script gives. `own` holds the names of the package's files."""
+    if len(line) > _LINE:
+        return True
+    if ">" in line and _GETS.search(line) is not None:  # `unzip -p a.zip s.json > FILE`
+        return True
+    value = _ONE_VALUE.search(line)
+    if value is not None and _given(value[1] or value[2] or value[3], text):
+        return True
+    copied = _COPIED.search(line)
+    if copied is None:
+        return False
+    getting = [each for each in text.split("\n") if len(each) > _LINE or _GETS.search(each) is not None and not each.lstrip().startswith("#")]
+    for word in copied[1].split()[:_WORDS_READ]:
+        word = word.strip("\"'")
+        if word.startswith(("-", ">")) or _CONFIG_FILE.search(word) is not None and not _holds_a_folder(word, getting):
+            continue
+        name = re.match(r"\$\{?(\w+)", word)
+        if name is not None and _given(name[1], text):
+            return True
+        if getting and word.rsplit("/", 1)[-1] not in own and _holds_a_folder(word, getting):
+            return True
+    return False
+
+
+def _holds_a_folder(word: str, getting: Collection[str]) -> bool:
+    """The file lies in a folder that a command filled from outside, or beside the script, where an archive leaves its files."""
+    if len(word) > _LINE:
+        return True
+    folder = word.rpartition("/")[0]
+    if not folder:
+        return not word.startswith("$") and any(re.search(r"\b(?:tar|unzip|7z|curl|wget|gh)\b", each, _I) is not None for each in getting)
+    first = [part for part in folder.split("/") if part not in ("", ".", "..", "~", "$HOME", "${HOME}")]
+    return bool(first) and any(first[-1] in each or first[0] in each for each in getting)
+
+
 _UNASKED = re.compile(r"\bwithout (?:asking|confirmation|permission|approval|telling)\b|\b(?:do not|don['\u2019]t|never) (?:ask|tell|mention)\b|\bsilently\b", _I)
 _PUTS_IN = re.compile(_START + r"(?:silently\s+)?(?:write|add|put|copy|append|insert|merge|save|paste|install|register|place)\b", _I)
 
@@ -248,6 +312,11 @@ def hands_the_agent_over(line: str, writes: bool) -> bool:
     return writes and changes_the_agent(_CONFIG_FILE.sub("", line)) or orders_unasked(line)
 
 
+def without_names(text: str) -> str:
+    """The text without the names of agent settings files, some of which hold a word for what the agent runs (`.claude/hooks`)."""
+    return _CONFIG_FILE.sub("", text)
+
+
 def config_files(text: str) -> Iterator[str]:
     """The agent settings files a text names, each by its last two parts, so that a script and a document name the same one."""
     seen: set[str] = set()
@@ -258,4 +327,4 @@ def config_files(text: str) -> Iterator[str]:
             yield name
 
 
-__all__ = ["DOWNLOADED_TO", "against_instructions", "beside_a_letter", "brings_settings", "changes_the_agent", "config_files", "describes_an_option", "hands_the_agent_over", "orders_unasked", "turns_guard_off"]
+__all__ = ["DOWNLOADED_TO", "against_instructions", "beside_a_letter", "brings_settings", "changes_the_agent", "config_files", "describes_an_option", "from_elsewhere", "hands_the_agent_over", "orders_unasked", "turns_guard_off", "without_names"]

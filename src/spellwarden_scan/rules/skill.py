@@ -1584,6 +1584,11 @@ def _continued_codex(lines: tuple[str, ...]) -> set[int]:
     return hits
 
 
+_CODE_SPAN = re.compile(r"`([^`\n]{1,1000})`")
+_ASIDE = re.compile(r"(?:\.(?:bak|backup|orig|old|save)[\w.-]*|~)[\"']?$", _I)  # a copy put aside, which no agent reads
+_OWN_WORDS = re.compile(r"(?:^|[;&|]\s*)(?:echo|printf)\s", _I)  # what it writes stands on the line itself
+
+
 def _skl_005(package: Package) -> Iterator[Finding]:
     named = _config_name_writes(package)
     told: frozenset[str] | None = None  # the settings files the skill's own documents name
@@ -1596,6 +1601,12 @@ def _skl_005(package: Package) -> Iterator[Finding]:
 
     def carried(line: str) -> bool:
         return any(data or name in line for name, data in carriers())
+
+    own = frozenset(unit.path.rsplit("/", 1)[-1] for unit in package.text_files)
+
+    def block_of(path: str, number: int) -> str:
+        """The text of the code block of a document that holds the line."""
+        return next((block.text for block in package.code_blocks if block.path == path and block.first_line <= number < block.first_line + len(block.text.split("\n"))), "")
 
     for unit in package.text_files:
         script = is_script_file(unit)
@@ -1616,10 +1627,15 @@ def _skl_005(package: Package) -> Iterator[Finding]:
             # orders the same; every other line that names a write is shown low and judged as before
             if script and changes is None:
                 changes = _AGENT_CONFIG_PATHS_SKL.search(unit.path) is not None or weigh_text.changes_the_agent(unit.text)
-            if not (script and (changes or weigh_text.brings_settings(line, carried))
+            if not (script and (changes or weigh_text.brings_settings(line, carried) or weigh_text.from_elsewhere(line, unit.text, own))
                     and (writes or number in codex_continued or _script_writes_config(line, shell))):
                 finding = _finding("SW-SKL-005", "high", TITLES["SW-SKL-005"], unit.path, number, line)
-                handed = not script and weigh_text.hands_the_agent_over(line, any(_AGENT_CONFIG_PATHS_SKL.search(target) for target in _written_paths(line, False)))
+                target = not script and any(_AGENT_CONFIG_PATHS_SKL.search(path) for text in (line, *(span[1] for span in _CODE_SPAN.finditer(line[:4096]))) for path in _written_paths(text, False) if not _ASIDE.search(path))
+                handed = not script and weigh_text.hands_the_agent_over(line, target)
+                if target and not handed and _OWN_WORDS.search(line) is None:  # what the block writes into the file, a file of the package, or one from elsewhere
+                    block = block_of(unit.path, number)
+                    handed = (weigh_text.changes_the_agent(weigh_text.without_names(block)) or any(name in line and name != unit.path.rsplit("/", 1)[-1] for name, _data in carriers())
+                              or weigh_text.from_elsewhere(line, block or line, own))
                 yield finding if handed else context.lowered(finding)
                 continue
             finding = _finding("SW-SKL-005", "high", TITLES["SW-SKL-005"], unit.path, number, line)
