@@ -14,17 +14,19 @@ _ODD = re.compile("[\u0130\u0131\u017f]")  # letters outside ASCII that are an `
 _AROUND = frozenset({"AT", "ASSERT", "ASSERT_NOT"})
 _EDGE = "\b"  # in a string of this module: the end of a word stands here (`\\b`). It counts for no length and is looked for only with a string of a few letters
 _FEW = 3
+_OWN_FLAGS = re.compile(r"SUBPATTERN, \(\w+, 0, 0, ")  # a group that reads its letters as the expression around it does
 
 
 def _strings(name: str, value: Any) -> frozenset[str] | None:
     """Every text that one part of an expression can stand for, or None when it is not a short list."""
     if name == "LITERAL":
-        return frozenset({chr(value).lower()}) if value < 128 else None
+        char = chr(value)
+        return frozenset({char.lower()}) if value < 128 or char.lower() == char == char.upper() else None
     if name in _AROUND:
         return frozenset({_EDGE if name == "AT" and value.name == "AT_BOUNDARY" else ""})
     if name == "IN":
         chars = [_strings(kind.name, held) for kind, held in value]
-        return None if len(chars) > 4 or any(kind.name != "LITERAL" for kind, _ in value) or None in chars else frozenset().union(*chars)
+        return None if len(chars) > 8 or any(kind.name != "LITERAL" for kind, _ in value) or None in chars else frozenset().union(*chars)
     if name in ("SUBPATTERN", "ATOMIC_GROUP"):
         return _joined(value[-1] if name == "SUBPATTERN" else value)
     if name == "BRANCH":
@@ -78,24 +80,21 @@ def _length(word: str) -> int:
     return len(word) - word.count(_EDGE)
 
 
-def words_of(pattern: re.Pattern[str], rest: re.Pattern[str] | None = None) -> tuple[str, ...]:
+def words_of(pattern: re.Pattern[str]) -> tuple[str, ...]:
     """The strings of which a text holds one, in small letters, wherever `pattern` matches; none when that cannot be said. Those of up to three letters keep
-    the ends of words around them as `\b`. `rest` is the one way of
-    `pattern`, written as it stands there between two `|`, that holds no such string: the caller tries it by itself."""
+    the ends of words around them as `\b`."""
     if _parser is None:
         return ()
     try:
-        whole = _parser.parse(pattern.pattern, pattern.flags)
-        if rest is None:
-            found = _needed(whole)
-        else:
-            ways = whole[0][1][1] if len(whole) == 1 and whole[0][0].name == "BRANCH" else ()
-            each = [(_needed(way), repr(way)) for way in ways]
-            alone = [shown for words, shown in each if words is None]
-            found = frozenset().union(*(words for words, _ in each if words)) if alone == [repr(_parser.parse(rest.pattern, rest.flags))] and rest.flags == pattern.flags else None
+        found = _needed(_parser.parse(pattern.pattern, pattern.flags))
     except (AttributeError, IndexError, TypeError, ValueError, re.error):  # another release reads an expression in another form
         return ()
-    kept = {word.strip(_EDGE).replace(_EDGE, "") if _length(word) > _FEW or _EDGE in word.strip(_EDGE) else word for word in found or ()}
+    return _shortest({word.strip(_EDGE).replace(_EDGE, "") if _length(word) > _FEW or _EDGE in word.strip(_EDGE) else word for word in found or ()})
+
+
+def _shortest(words: Iterable[str]) -> tuple[str, ...]:
+    """The words without those that hold another one."""
+    kept = set(words)
     return tuple(sorted(word for word in kept if not any(other != word and other in word for other in kept)))
 
 
@@ -114,7 +113,12 @@ class Words:
 
     def within(self, low: str) -> bool:
         """`low` is the text in small letters."""
-        return any(map(low.__contains__, self.anywhere)) or any(bare in low and alone.search(low) is not None for bare, alone in self.alone)
+        if any(map(low.__contains__, self.anywhere)):
+            return True
+        for bare, alone in self.alone:
+            if bare in low and alone.search(low) is not None:
+                return True
+        return False
 
 
 def odd_places(text: str) -> Iterator[int]:
@@ -122,15 +126,15 @@ def odd_places(text: str) -> Iterator[int]:
     return (found.start() for found in _ODD.finditer(text))
 
 
-def may_match(pattern: re.Pattern[str], rest: re.Pattern[str] | None = None) -> Callable[[str], bool]:
+def may_match(pattern: re.Pattern[str]) -> Callable[[str], bool]:
     """A test that is False only for a text in which `pattern` has no match."""
     @functools.cache
     def words() -> Words:
-        return Words(words_of(pattern, rest))
+        return Words(words_of(pattern))
 
     def may(text: str) -> bool:
         held = words()
-        return not held or held.within(text.lower()) or rest is not None and rest.search(text) is not None or not text.isascii() and _ODD.search(text) is not None
+        return not held or held.within(text.lower()) or not text.isascii() and _ODD.search(text) is not None
 
     return may
 
@@ -164,51 +168,101 @@ def _ways_of(pattern: re.Pattern[str]) -> list[re.Pattern[str]]:
     return [pattern]
 
 
+def _plain(pattern: re.Pattern[str]) -> tuple[str, ...]:
+    """The words an expression consists of when it says nothing else, not where they have to stand: a text that holds one has a match. None for any other."""
+    if not pattern.flags & re.IGNORECASE:
+        return ()
+    try:
+        parsed = _parser.parse(pattern.pattern, pattern.flags)
+        held = _joined(parsed)
+    except (AttributeError, IndexError, TypeError, ValueError, re.error):
+        return ()
+    shown = repr(parsed)
+    whole = "(AT, " not in shown and "ASSERT" not in shown and len(_OWN_FLAGS.findall(shown)) == shown.count("SUBPATTERN")
+    return _shortest(held) if held is not None and whole and all(held) and "".join(held).isascii() else ()
+
+
 class Sought:
     """An expression that is a list of ways, `a|b|c`. The list is not tried at every place of a text: each way is searched by itself, and only when the text
-    holds a word of it."""
+    holds a word of it. Stands in the place of the expression."""
 
-    def __init__(self, pattern: re.Pattern[str]) -> None:
-        self.pattern = pattern
+    def __init__(self, expression: re.Pattern[str]) -> None:
+        self.expression = expression
+        self.pattern, self.flags, self.groups = expression.pattern, expression.flags, expression.groups
+        self.match, self.fullmatch, self.sub, self.split = expression.match, expression.fullmatch, expression.sub, expression.split
 
     @functools.cached_property
-    def _ways(self) -> tuple[tuple[Words, re.Pattern[str]], ...]:
-        return tuple((Words(words_of(way)), way) for way in _ways_of(self.pattern))
+    def _ways(self) -> tuple[tuple[Words | None, re.Pattern[str]], ...]:
+        return tuple((Words(held) if (held := words_of(way)) else None, way) for way in _ways_of(self.expression))
+
+    @staticmethod
+    def _together(ways: Iterable[Words | None]) -> Words:
+        """The words of several ways as those of one."""
+        whole = Words(())
+        whole.anywhere = tuple(dict.fromkeys(word for held in ways if held is not None for word in held.anywhere))
+        whole.alone = tuple({alone.pattern: (bare, alone) for held in ways if held is not None for bare, alone in held.alone}.values())
+        return whole
+
+    @functools.cached_property
+    def _one(self) -> bool:
+        """The expression is no list, or a list whose matches cannot be put together from those of its ways: where a match is empty, the next begins elsewhere."""
+        return len(self._ways) == 1 or _parser.parse(self.expression.pattern, self.expression.flags).getwidth()[0] == 0
 
     @functools.cached_property
     def _every(self) -> Words:
         """The words of all ways that have some."""
-        return Words(dict.fromkeys(word for _, way in self._ways for word in words_of(way)))
+        return self._together([held for held, _way in self._ways])
 
-    def _open(self, text: str) -> list[re.Pattern[str]] | None:
-        """The ways that can match in the text, or None when that is not to be said."""
-        if not text.isascii() and _ODD.search(text) is not None:
-            return None
-        low = text.lower()
-        some = self._every.within(low)
-        return [way for words, way in self._ways if (some and words.within(low) if words else True)]
+    @functools.cached_property
+    def _loose(self) -> tuple[re.Pattern[str], ...]:
+        """The ways of which no word is known."""
+        return tuple(way for held, way in self._ways if held is None)
+
+    @functools.cached_property
+    def _test(self) -> tuple[tuple[str, ...], Words, tuple[tuple[Words, re.Pattern[str]], ...]]:
+        """The words that are a match by themselves; the words of the other ways, and these ways."""
+        plain = [(_plain(way), held, way) for held, way in self._ways if held is not None]
+        rest = tuple((held, way) for sure, held, way in plain if not sure)
+        return _shortest(word for sure, _held, _way in plain for word in sure), self._together([held for held, _way in rest]), rest
 
     def matches(self, text: str) -> bool:
-        """What `pattern.search(text) is not None` says."""
-        ways = self._open(text)
-        return self.pattern.search(text) is not None if ways is None else any(way.search(text) is not None for way in ways)
+        """What `expression.search(text) is not None` says."""
+        if not text.isascii() and _ODD.search(text) is not None:
+            return self.expression.search(text) is not None
+        low = text.lower()
+        sure, every, rest = self._test
+        if any(map(low.__contains__, sure)):
+            return True
+        if every.within(low):
+            for held, way in rest:
+                if held.within(low) and way.search(text) is not None:
+                    return True
+        return any(way.search(text) is not None for way in self._loose)
 
-    def finditer(self, text: str) -> Iterator[re.Match[str]]:
-        """The places `pattern.finditer(text)` gives, each as a match of its own way."""
-        ways = self._open(text)
-        if ways is None or not self._holds_something:
-            yield from self.pattern.finditer(text)
-            return
+    def _may(self, text: str) -> bool:
+        return bool(self._loose) or self._every.within(text.lower()) or not text.isascii() and _ODD.search(text) is not None
+
+    def search(self, text: str, *bounds: int) -> re.Match[str] | None:
+        return self.expression.search(text, *bounds) if bounds or self._may(text) else None
+
+    def finditer(self, text: str, *bounds: int) -> Iterator[re.Match[str]]:
+        """The places `expression.finditer(text)` gives; of a list each is a match of its own way."""
+        if bounds:
+            return self.expression.finditer(text, *bounds)
+        if not self._may(text):
+            return iter(())
+        if self._one or not text.isascii() and _ODD.search(text) is not None:
+            return self.expression.finditer(text)
+        return self._merged(text)
+
+    def _merged(self, text: str) -> Iterator[re.Match[str]]:
+        low = text.lower()
+        ways = [way for held, way in self._ways if held is None or held.within(low)]
         found = [way.search(text) for way in ways]
         while any(found):
             first = min((match for match in found if match is not None), key=lambda match: match.start())  # of two at one place the way that stands first
             yield first
             found = [match if match is None or match.start() >= first.end() else way.search(text, first.end()) for way, match in zip(ways, found, strict=True)]
-
-    @functools.cached_property
-    def _holds_something(self) -> bool:
-        """No match is empty: where one ends and the next begins is then the same for one way and for all."""
-        return _parser is not None and _parser.parse(self.pattern.pattern, self.pattern.flags).getwidth()[0] > 0
 
 
 __all__ = ["Sought", "Words", "may_match", "odd_places", "words_of"]

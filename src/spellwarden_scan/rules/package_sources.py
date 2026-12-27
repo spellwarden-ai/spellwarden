@@ -903,10 +903,9 @@ class _Reader:
 
     # -- shell
     def shell(self, source: textmap.Source, nested_line: int | None = None) -> None:
-        root = source.root
         assignments: list[tuple[int, str, Any]] = []
-        for node in textread.descendants(root, meter=source.meter, path=source.path):
-            if node.type == "variable_assignment" and node.child_by_field_name("name") is not None \
+        for node in source.of_kind("variable_assignment"):
+            if node.child_by_field_name("name") is not None \
                     and node.child_by_field_name("value") is not None:
                 assignments.append((node.end_byte, textread.text(node.child_by_field_name("name")), node.child_by_field_name("value")))
 
@@ -932,7 +931,7 @@ class _Reader:
                 found = headers[unit.id] = environment.header_text(unit)
             return found
 
-        for node in textread.descendants(root, meter=source.meter, path=source.path):
+        for node in source.nodes():
             line = nested_line or source.line(node)
             text = header(node) if node.type in ("command", "variable_assignment", "declaration_command") else ""
             if node.type == "variable_assignment":
@@ -1431,9 +1430,7 @@ def package_separator() -> str:
 
 def _assignments(reader: _Reader, source: textmap.Source) -> None:
     """`os.environ["PIP_INDEX_URL"] = "..."` and `process.env.PIP_INDEX_URL = "..."`: an environment assignment of a claimed name."""
-    for node in textread.descendants(source.root, meter=source.meter, path=source.path):
-        if node.type not in ("assignment", "assignment_expression"):
-            continue
+    for node in source.of_kind("assignment", "assignment_expression"):
         left, right = node.child_by_field_name("left"), node.child_by_field_name("right")
         if left is None or right is None:
             continue
@@ -1533,7 +1530,7 @@ def _bindings(source: textmap.Source) -> tuple[dict[str, Any], dict[str, Any]]:
     """`(names bound exactly once to an expression, names bound by `with open(...) as name`)`: one binding, no more (spec 3.3)."""
     seen: dict[str, list[Any]] = {}
     opened: dict[str, Any] = {}
-    for node in textread.descendants(source.root, meter=source.meter, path=source.path):
+    for node in source.of_kind("assignment", "variable_declarator", "as_pattern"):
         if node.type == "assignment" and node.child_by_field_name("left") is not None \
                 and node.child_by_field_name("left").type == "identifier" and node.child_by_field_name("right") is not None:
             seen.setdefault(textread.py_identifier(node.child_by_field_name("left")), []).append(node.child_by_field_name("right"))
@@ -1568,9 +1565,7 @@ def _writes(reader: _Reader, source: textmap.Source) -> None:
     that file (`_Reader.content`). A content the scanner cannot read as one literal, written to a file only package managers read, is U."""
     lang = "python" if source.lang == "python" else "javascript"
     bindings, opened = _bindings(source)
-    for node in textread.descendants(source.root, meter=source.meter, path=source.path):
-        if node.type not in ("call", "call_expression"):
-            continue
+    for node in source.of_kind("call", "call_expression"):
         function = node.child_by_field_name("function")
         arguments = _arguments(node)
         target, content = None, None

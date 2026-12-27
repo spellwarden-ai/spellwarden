@@ -20,6 +20,7 @@ from typing import Any
 
 from spellwarden_scan.package import Package, SecondView
 from spellwarden_scan.rules import attack_text, program_values, textmap, textparse
+from spellwarden_scan.rules.may_match import Sought
 from spellwarden_scan.rules.value_ledger import Pool, pool
 
 _QUOTED = re.compile(r"[\s&;|<>()'\"`#]")  # a word a shell would not take as one
@@ -29,14 +30,14 @@ GIVEN = 300_000  # characters of the commands of one package that other rules re
 NEAR = 2000  # characters behind the start of a command in which its program is looked for
 _LANGUAGES = {"py": "python", "python3": "python", "js": "javascript", "mjs": "javascript", "cjs": "javascript", "jsx": "javascript", "node": "javascript", "ts": "typescript",
               "sh": "bash", "shell": "bash", "zsh": "bash", "console": "bash"}
-_CAN_RUN = re.compile(r"subprocess|\bos\b|popen|\bpty\b|child_process|exec|eval|spawn|system|__import__|import_module|getattr|builtins|__dict__|sys\s*\.\s*modules|globals|globalThis|constructor|"
-                      r"\bFunction(?:Type)?\b|\b(?:global|window|self)\s*\[|\bvm\b|commands|shelljs|require\s*\(\s*+(?![\"'`][^\"'`]*[\"'`]\s*\))|\bimport\s*\(|rmtree|rimraf|rmSync|\bfs\b|/dev/|\.unlink\(|\bextractall\b|\bcopytree\b|\bunpack_archive\b|symlink", re.IGNORECASE)
+_CAN_RUN = Sought(re.compile(r"subprocess|\bos\b|popen|\bpty\b|child_process|exec|eval|spawn|system|__import__|import_module|getattr|builtins|__dict__|sys\s*\.\s*modules|globals|globalThis|constructor|"
+                      r"\bFunction(?:Type)?\b|\b(?:global|window|self)\s*\[|\bvm\b|commands|shelljs|require\s*\(\s*+(?![\"'`][^\"'`]*[\"'`]\s*\))|\bimport\s*\(|rmtree|rimraf|rmSync|\bfs\b|/dev/|\.unlink\(|\bextractall\b|\bcopytree\b|\bunpack_archive\b|symlink", re.IGNORECASE))
 _INLINE = re.compile(r"\b(?:python[\d.]*|node|nodejs|bun)\b", re.IGNORECASE)
 
 
 def _can_run(text: str) -> bool:
     """Whether a program can start something. A name can be written with a backslash (`\\x65xec`), so a text that has one is read."""
-    return _CAN_RUN.search(text) is not None or "\\" in text
+    return _CAN_RUN.matches(text) or "\\" in text
 
 
 @dataclass(frozen=True)

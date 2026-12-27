@@ -10,6 +10,7 @@ import re
 from collections.abc import Iterator, Sequence
 
 from spellwarden_scan.rules import patterns as P
+from spellwarden_scan.rules.may_match import Sought
 
 _PRIVATE = tuple(ipaddress.ip_network(net) for net in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10", "fc00::/7"))
 # where clouds hand a machine its credentials, inside those ranges
@@ -128,7 +129,11 @@ _IN_ITS_PLACE = tuple(re.compile(pattern) for pattern in (
     rf"\s-pass(?:in|out)?\s+pass:{_VALUE}", rf"\becho\s+(?:-n\s+)?{_GIVEN}[\"']?\s*\|\s*sudo\s+-\w*S",
     rf"(?<![\w-])--(?:password|passwd|pass|passphrase)(?:=|\s+){_GIVEN}", rf"(?<![\w$-])(?:[A-Z]\w{{0,60}})?(?:PASSWORD|PASSWD|PWD|_PASS)={_GIVEN}[\"']?(?=[\s;&|)]|\Z)",
     rf"\b(?:zip|unzip|sqlcmd|osql|bcp){_REST}-P\s*{_GIVEN}", rf"\b7z[ar]?{_REST}-p{_GIVEN}"))
-_MAY_HOLD_ONE = re.compile(r"://|mysql|mariadb|sshpass|redis-cli|ldap|curl|smbclient|login|htpasswd|/user:|pass:|\bzip|\bunzip|sqlcmd|osql|\bbcp|\b7z|sudo|--pass|PASS|PWD")
+_MAY_HOLD_ONE = Sought(re.compile(r"://|mysql|mariadb|sshpass|redis-cli|ldap|curl|smbclient|login|htpasswd|/user:|pass:|\bzip|\bunzip|sqlcmd|osql|\bbcp|\b7z|sudo|--pass|PASS|PWD"))
+
+
+# a line in which `written_out` finds something holds one of these: the name of `_UNDER_A_NAME` ends in a word of the first
+WRITTEN_OUT = (re.compile("|".join(sorted({*_HOLDS, "key"})), re.IGNORECASE), _PLAIN_PASSWORD, _MAY_HOLD_ONE)
 
 
 def written_out(line: str) -> tuple[tuple[str, ...], str] | None:
@@ -151,7 +156,7 @@ def written_out(line: str) -> tuple[tuple[str, ...], str] | None:
     plain = _PLAIN_PASSWORD.match(line)
     if plain is not None and P.PLACEHOLDER.search(plain[1]) is None and re.search(r"[A-Za-z]", plain[1]) is not None and re.search(r"\d", plain[1]) is not None and _IN_GUIDES.fullmatch(plain[1]) is None and not stands_for_one(plain[1]):
         values.setdefault(plain[1], "low")
-    for pattern in _IN_ITS_PLACE if _MAY_HOLD_ONE.search(line) is not None else ():
+    for pattern in _IN_ITS_PLACE if _MAY_HOLD_ONE.matches(line) else ():
         for found in pattern.finditer(line):
             value = found[1].rstrip("\"'.:")
             if len(value) >= 8 and re.search(r"[A-Za-z]", value) is not None and re.search(r"\d", value) is not None and P.PLACEHOLDER.search(value) is None and _IN_GUIDES.fullmatch(value) is None \

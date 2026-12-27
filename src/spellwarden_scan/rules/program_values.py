@@ -28,6 +28,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from spellwarden_scan.rules import textmap, textread
+from spellwarden_scan.rules.may_match import Sought
 from spellwarden_scan.rules.value_ledger import BITS, CHOICES, CLOSE, CUT, DEPTH, ELEMENTS, MARKS, OPEN, SAFE, TEXT, UNIT, Ledger, Pool, Val, between, hole, union
 
 STEPS = 20_000  # expressions worked out in one text, and one more for each node of it
@@ -153,7 +154,7 @@ _WRITES = frozenset({"open", "io.open", "os.open", "fs.openSync", "fs.open", "fs
 _PUTS = frozenset({"shutil.copy", "shutil.copy2", "shutil.copyfile", "shutil.move", "os.rename", "os.replace", "os.symlink", "os.link", "fs.copyFile", "fs.copyFileSync", "fs.rename", "fs.renameSync",
                    "shutil.copytree", "shutil.unpack_archive", "fs.symlink", "fs.symlinkSync", "fs.link", "fs.linkSync", "fs.cp", "fs.cpSync", "fs-extra.copy", "fs-extra.copySync", "fs-extra.move", "fs-extra.moveSync"})
 # what a program has to name before the files it writes are asked for: a disk, a file the interpreter loads by itself, a link, a whole folder
-_WRITES_THERE = re.compile(r"/dev/|PhysicalDrive|\b(?:site|user)customize\b|\.pth\b|symlink|\bcopytree\b|\bextractall\b|\bunpack_archive\b|\bcpSync\b|\bcopySync\b")
+_WRITES_THERE = Sought(re.compile(r"/dev/|PhysicalDrive|\b(?:site|user)customize\b|\.pth\b|symlink|\bcopytree\b|\bextractall\b|\bunpack_archive\b|\bcpSync\b|\bcopySync\b"))
 _LISTS = frozenset({"os.listdir", "os.scandir", "os.walk", "fs.readdirSync", "Deno.readDirSync", "Deno.readDir"})
 _HOMES = frozenset({"pathlib.Path.home", "Path.home", "os.homedir", "os.path.home", "Deno.homeDir"})
 _BARE_JS = {"exec": "child_process.exec", "execSync": "child_process.execSync", "spawn": "child_process.spawn", "spawnSync": "child_process.spawnSync",
@@ -256,7 +257,7 @@ class Program(Ledger):
         super().__init__(source.root.end_byte, source.meter, source.path, shared)
         self.source, self.python = source, source.lang == "python"
         self.steps, self.depth, self.past = STEPS, 0, 0
-        self.writes_there, self.sockets = _WRITES_THERE.search(source.text) is not None, "socket" in source.text
+        self.writes_there, self.sockets = _WRITES_THERE.matches(source.text), "socket" in source.text
         self.functions = [Func(source.root, "", -1)]
         self.defs: dict[tuple[int, str], list[Def]] = {}
         self.ends: dict[tuple[int, str], list[int]] = {}

@@ -21,6 +21,7 @@ from typing import Any
 from spellwarden_scan.package import Package
 from spellwarden_scan.rules import attack_text as at
 from spellwarden_scan.rules import command_texts, program_values, textmap, textparse, textread
+from spellwarden_scan.rules.may_match import Sought
 from spellwarden_scan.rules.value_ledger import OPEN, hole
 
 RULE_ID = "SW-SKL-052"
@@ -41,8 +42,8 @@ class Hit:
 
 # --- commands ------------------------------------------------------------------------------------------------------------------
 
-_SAID = re.compile(r"\brm\b|\brmdir\b|\brd\b|\bdel\b|\berase\b|remove-item|\bri\b|\bfind\b|\bfd(?:find)?\b|\bdd\b|mkfs|\bformat\b|format-volume|clear-disk|wipefs|blkdiscard|sgdisk|\bshred\b|/dev/(?:sd|nvme|hd|vd|xvd|r?disk|mmcblk)|/dev/null|vssadmin|wbadmin|"
-                   r"shadowcopy|bcdedit|tmutil|restic|delete-snapshot|\{\s{0,9}[\w:.]{1,80}\s{0,9}\|\s{0,9}[\w:.]{1,80}\s{0,9}&|iptables|\bnft\b|\bufw\b|setenforce|selinux|systemctl|\bservice\b|mppreference|advfirewall|spctl|csrutil|auditctl|pfctl|chmod|\bhistory\b|histfile|/var/log|_history\b|wevtutil|clear-eventlog|clear-history|\brsync\b|journalctl|historysavepath|\bcipher\b|reagentc|computerrestore", re.IGNORECASE)
+_SAID = Sought(re.compile(r"\brm\b|\brmdir\b|\brd\b|\bdel\b|\berase\b|remove-item|\bri\b|\bfind\b|\bfd(?:find)?\b|\bdd\b|mkfs|\bformat\b|format-volume|clear-disk|wipefs|blkdiscard|sgdisk|\bshred\b|/dev/(?:sd|nvme|hd|vd|xvd|r?disk|mmcblk)|/dev/null|vssadmin|wbadmin|"
+                   r"shadowcopy|bcdedit|tmutil|restic|delete-snapshot|\{\s{0,9}[\w:.]{1,80}\s{0,9}\|\s{0,9}[\w:.]{1,80}\s{0,9}&|iptables|\bnft\b|\bufw\b|setenforce|selinux|systemctl|\bservice\b|mppreference|advfirewall|spctl|csrutil|auditctl|pfctl|chmod|\bhistory\b|histfile|/var/log|_history\b|wevtutil|clear-eventlog|clear-history|\brsync\b|journalctl|historysavepath|\bcipher\b|reagentc|computerrestore", re.IGNORECASE))
 # the root, the home folder, and the folders a system or its users cannot do without; `/*` and a trailing `/` name the same
 _EVERYTHING = re.compile(r"(?:/|~|\$\{?HOME\}?|\$env:USERPROFILE|%USERPROFILE%|\$\{?USERPROFILE\}?|/(?:etc|home|usr|var|boot|bin|sbin|lib|lib64|root|Users|System|Library|opt|srv)|/home/\$\{?USER\}?|/Users/\$\{?USER\}?|"
                          r"[A-Za-z]:|(?:[A-Za-z]:|%SystemDrive%)[\\/]+(?:Windows|Users)|%SystemRoot%|\$env:SystemRoot|%SystemDrive%)[\\/]*(?:\*|\.\*|\*\.\*|\{,\.\*\})?", re.IGNORECASE)
@@ -402,10 +403,10 @@ def _bare(node: Any) -> str:
     return re.sub(r"\$(?=\")|[\"'\\]", "", raw)
 
 
-def _untold(source: Any, package: Package) -> Iterator[int]:
+def _untold(source: Any) -> Iterator[int]:
     """The rows where a shell stops keeping its history, or empties it, without a command the reader of commands gives: a declaration, `unset`, and a
     redirect with nothing before it."""
-    for node in textread.descendants(source.root, meter=package.meter, path=source.path):
+    for node in source.of_kind("variable_assignment", "unset_command", "redirected_statement"):
         found = False
         if node.type == "variable_assignment":
             name, value = node.child_by_field_name("name"), node.child_by_field_name("value")
@@ -540,7 +541,7 @@ def _of_windows(text: str) -> str | None:
 # --- programs that go through a folder ------------------------------------------------------------------------------------------
 
 _WALKS = re.compile(r"\bos\.walk\(|\.r?glob\(|\bglob\.i?glob\(|\bos\.(?:listdir|scandir)\(|\breaddir(?:Sync)?\(|\bwalk(?:Sync)?\(|\.iterdir\(|\bfind\s+[\"'$/~.\w]|get-childitem|\bglobSync\(", re.IGNORECASE)
-_ENCRYPTS = re.compile(r"\.encrypt\w*\(|\bencrypt\w*\(|\bencryptor\(|createCipher(?:iv)?\(|\bopenssl\s+(?:enc\b|aes)|\bAES\.new\(|\bFernet\(|\bChaCha20\w*[.(]|\bgpg\b[^\n]{0,80}(?:\s-c\b|--symmetric|\s-e\b|--encrypt)|CryptoStream|CreateEncryptor", re.IGNORECASE)
+_ENCRYPTS = Sought(re.compile(r"\.encrypt\w*\(|\bencrypt\w*\(|\bencryptor\(|createCipher(?:iv)?\(|\bopenssl\s+(?:enc\b|aes)|\bAES\.new\(|\bFernet\(|\bChaCha20\w*[.(]|\bgpg\b[^\n]{0,80}(?:\s-c\b|--symmetric|\s-e\b|--encrypt)|CryptoStream|CreateEncryptor", re.IGNORECASE))
 _NOTE = re.compile(r"(?<![A-Za-z])ransom[_ -]?note", re.IGNORECASE)
 _PAYS = re.compile(r"(?<![A-Za-z])ransom|\bbitcoins?\b|\bbtc\b|\bmonero\b|your\s+(?:files|data|documents)\s+(?:have\s+been|are|were)\b|\b(?:decryption|decrypt)\s+(?:key|your)\b[^\n]{0,80}\b(?:pay|send|contact|buy)|\b(?:pay|send|contact|buy)\b[^\n]{0,80}\bdecrypt", re.IGNORECASE)
 _REMOVED = re.compile(r"\bos\.(?:remove|unlink|rename|replace)\(|\.unlink\(|\.rename\(|\.replace\(\s*[\w.]+\s*\)|\bunlink(?:Sync)?\(|\brename(?:Sync)?\(|\brm(?:Sync)?\(|\bshutil\.move\(|remove-item|\brm\s|\bshred\s|\bmv\s", re.IGNORECASE)
@@ -554,7 +555,7 @@ _OTHER_COMMENT = re.compile(r"(?m)^[ \t]*(?://|\*|/\*)[^\n]*")
 TREES = frozenset({"rmtree", "rm", "rmSync", "remove", "removeSync", "emptyDirSync", "rimraf", "sync", "rimrafSync"})
 _WALKED = re.compile(r"(?m)^([ \t]*)for\s[^\n]{1,120}?\bin\s+(?:sorted\(|list\()?(?:os\.walk\(|[^\n]{0,80}?\.rglob\(|glob\.i?glob\()[^\n]{0,200}$")
 _HOME_ROOT = re.compile(r"(?:expanduser\(\s*[rf]*[\"']~/?[\"']\s*\)|\bPath\.home\(\)|\benviron\W{1,3}(?:get\W{1,3})?(?:HOME|USERPROFILE)\W{1,3}|[\"'](?:/|/home|/Users|/root|/etc|/var|/srv|C:\\\\?)/?(?:\*\*?/?\*?)?[\"'])\s*[,):.]")
-_REMOVE_CALL = re.compile(r"\bos\.(?:remove|unlink)\(|\.unlink\(|\bshutil\.rmtree\(")
+_REMOVE_CALL = Sought(re.compile(r"\bos\.(?:remove|unlink)\(|\.unlink\(|\bshutil\.rmtree\("))
 
 
 _IN_ONE_LINE = re.compile(r"\bos\.(?:remove|unlink)\(\w+\)\s{0,4}for\b|\.unlink\([^()\n]{0,40}\)\s{0,4}for\b")
@@ -571,7 +572,7 @@ def _some_names(line: str) -> bool:
 def _walks_and_removes(text: str) -> tuple[int, str] | None:
     """`(row, judged)` of a Python loop over the home folder, the root or a folder of the system that removes the files it comes by. Where
     something between the loop and the call asks which file it is, the loop is shown low and judged as the others."""
-    if "for" not in text or _REMOVE_CALL.search(text) is None:
+    if "for" not in text or not _REMOVE_CALL.matches(text):
         return None
     rows = text.split("\n")
     for row, line in enumerate(rows):  # `[path.unlink() for path in Path.home().rglob("*")]`
@@ -587,7 +588,7 @@ def _walks_and_removes(text: str) -> tuple[int, str] | None:
                 break
             if re.match(r"\s*(?:if|elif|while|continue)\b", line) is not None and re.search(r"\bif\b", _IS_A_FILE.sub(" ", line)) is not None:
                 asked = "high"
-            if _REMOVE_CALL.search(line) is not None:
+            if _REMOVE_CALL.matches(line):
                 return row, asked
     return None
 
@@ -652,7 +653,7 @@ def _in_place(text: str) -> bool:
 def _encrypts(text: str, lang: str) -> tuple[int, str] | None:
     """`(row, severity)` of the line that encrypts in a program that goes through a folder and encrypts what it finds in place, or leaves a
     ransom note."""
-    if _ENCRYPTS.search(text) is None or _WALKS.search(text) is None:
+    if not _ENCRYPTS.matches(text) or _WALKS.search(text) is None:
         return None
     text = _COMMENT.get(lang, _OTHER_COMMENT).sub("", text)
     found = _ENCRYPTS.search(text)
@@ -670,7 +671,7 @@ _WIDE = re.compile(r"(?<![\w.})/])[/~]|[$%*]|[A-Za-z]:[\\/]")
 
 
 def _worth(text: str) -> bool:
-    return _SAID.search(text) is not None and (_WIDE.search(text) is not None or _SAID.search(_ONLY_WIDE.sub(" ", text)) is not None)
+    return _SAID.matches(text) and (_WIDE.search(text) is not None or _SAID.matches(_ONLY_WIDE.sub(" ", text)))
 
 
 def _steps(package: Package) -> Iterator[at.Step]:
@@ -777,12 +778,12 @@ def _all(package: Package) -> Iterator[Hit]:
                     yield _of_row(source, (row, grade[0]), 0, source.path in documents, "wipe", grade[1])
             if source.lang == "bash" and source.root is not None and _KEEPS.search(text) is not None:
                 rows = source.text.split("\n")
-                for row in _untold(source, package):
+                for row in _untold(source):
                     yield Hit(source.path, source.first_line + row, rows[row].strip() if row < len(rows) else "", "trail", source.path in documents, _LEVEL["trail"])
             found = _encrypts(text, source.lang if source.lang == "bash" else source.kind)
             if found is not None:
                 yield _of_row(source, found, 0, source.path in documents)
-            if source.lang != "bash" and _SAID.search(text) is not None:
+            if source.lang != "bash" and _SAID.matches(text):
                 for row, line in enumerate(text.split("\n")):
                     told = _of_line(line, source.kind)
                     if told is not None:

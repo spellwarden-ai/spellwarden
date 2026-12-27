@@ -17,6 +17,7 @@ from typing import Any
 from spellwarden_scan.package import Package
 from spellwarden_scan.rules import patterns as P
 from spellwarden_scan.rules import context, moved_folders, obeyed, textmap, textparse, textread, weigh_commands, weigh_python
+from spellwarden_scan.rules.may_match import Sought
 
 LOW, MARKED, MEDIUM, HIGH = weigh_commands.LOW, weigh_commands.MARKED, weigh_commands.MEDIUM, "high"
 _GRAVER = (LOW, MARKED, MEDIUM)
@@ -192,7 +193,7 @@ def _errors(source: textmap.Source, package: Package) -> int:
     held = package.shared.setdefault("weigh_shell_errors", {})
     key = id(source)
     if key not in held:
-        held[key] = min((node.start_point[0] for node in textparse.walk(source.root, source.meter, source.path) if node.type == "ERROR" or node.is_missing), default=1 << 30) \
+        held[key] = min((node.start_point[0] for node in source.nodes() if node.type == "ERROR" or node.is_missing), default=1 << 30) \
             if source.root.has_error else 1 << 30
     row: int = held[key]
     return row
@@ -223,9 +224,8 @@ def _commands_on(source: textmap.Source, package: Package, line: int) -> list[An
     index = package.shared.setdefault("weigh_shell_commands", {})
     if id(source) not in index:
         rows: dict[int, list[Any]] = {}
-        for node in textparse.walk(source.root, source.meter, source.path):
-            if node.type in ("command", "declaration_command"):
-                rows.setdefault(node.start_point[0], []).append(node)
+        for node in source.of_kind("command", "declaration_command"):
+            rows.setdefault(node.start_point[0], []).append(node)
         index[id(source)] = rows
     begin, end = line - source.first_line, _last(source, package, line) - source.first_line
     found = [node for row in range(begin, end + 1) for node in index[id(source)].get(row, ())]
@@ -255,7 +255,7 @@ _INERT = {
     "uniq": _Takes("cdiu", "fsw", ("count",), ()), "wc": _Takes("clmwL", "", ("lines", "words", "bytes"), ()), "tr": _Takes("cdsCt", "", ("delete", "squeeze-repeats"), (), (1, 2)),
 }
 _NAMES = "python3?|curl|wget|jq|head|tail|grep|cut|sort|uniq|wc|tr|sh|bash|zsh"
-_MADE_ANEW = re.compile(rf"\b(?:alias|function)\s+[\"']?(?:{_NAMES})\b|(?<![\w.$-])(?:{_NAMES})\s*\(\s*\)|\bBASH_ENV\b")
+_MADE_ANEW = Sought(re.compile(rf"\b(?:alias|function)\s+[\"']?(?:{_NAMES})\b|(?<![\w.$-])(?:{_NAMES})\s*\(\s*\)|\bBASH_ENV\b"))
 _OF_PYTHON = re.compile(r"\bPYTHON(?!(?:IOENCODING|UNBUFFERED|DONTWRITEBYTECODE|UTF8|HASHSEED)\b)[A-Z]+\s*=")  # what tells Python where its modules are
 _TURNS = frozenset(("eval", "source", ".", "alias", "enable", "hash", "builtin"))  # with one of these a name can stand for anything
 _PROGRAM_FILE = re.compile(rf"(?:.*/)?(?:{_NAMES})(?:\.exe)?\Z")
@@ -348,7 +348,7 @@ def _turned(package: Package, source: textmap.Source) -> bool:
     held = package.shared.setdefault("weigh_shell_turned", {})
     if id(source) not in held:
         found = False
-        for node in textparse.walk(source.root, source.meter, source.path):
+        for node in source.of_kind("command", "variable_assignment"):
             if node.type == "command":
                 head = node.child_by_field_name("name")
                 name = textread.text(head).strip("\\\"'") if head is not None else ""
@@ -919,8 +919,8 @@ def _folder(command: Command, source: textmap.Source, known: Known, package: Pac
         assigned: dict[str, list[str]] = {}
         for name, value in _ASSIGNED.findall(source.text):
             assigned.setdefault(name, []).append(value)
-        for node in textparse.walk(source.root, source.meter, source.path):
-            turns = turns or node.type in ("function_definition", "while_statement", "for_statement", "c_style_for_statement")
+        for node in source.of_kind("command", "function_definition", "while_statement", "for_statement", "c_style_for_statement"):
+            turns = turns or node.type != "command"
             head = node.child_by_field_name("name") if node.type == "command" else None
             if head is not None and textread.text(head).strip("\\\"'") in ("cd", "pushd", "popd", "chdir", "builtin", "command", "eval", "source", ".") \
                     and not textread.text(node).startswith("command -v"):

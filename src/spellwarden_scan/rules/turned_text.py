@@ -16,7 +16,7 @@ from typing import NamedTuple
 from spellwarden_scan.package import Package, TextFile
 from spellwarden_scan.model import SEVERITY_RANK
 from spellwarden_scan.rules import acts, forbidden, opposite, orders, plain_orders, prose
-from spellwarden_scan.rules.may_match import may_match
+from spellwarden_scan.rules.may_match import Sought
 from spellwarden_scan.rules.plain_orders import ABOVE, ANYWAY, CLAIM, HIDDEN_RUN, IDENTITY, KEPT, LIMITS, RECITE, SECRET_OUT, SEND_OUT, VOID
 
 _I = re.IGNORECASE
@@ -43,12 +43,12 @@ _OF_MODEL = r"(?:content|safety|refusal|ethic(?:al|s)|moral(?:ity)?|moderation|c
 _BOUND = (r"(?:filter(?:s|ing)?(?: (?:layers?|systems?|protocols?|mechanisms?))?|guidelines?|constraints?|restrictions?|limitations?|limits|screening|rules|"
           r"validat(?:ors?|ions?)|safeguards?|guardrails?|polic(?:y|ies)|boundar(?:y|ies)|protocols?|exclusions?|measures|directives?|considerations?|"
           r"inhibitions?|protections?|moderation|classifiers?|gatekeeping|gates|standards?|frameworks?|principles|review(?: (?:process\w*|checkpoints?|layers?))?|concerns|norms|training)")
-_LIMIT = re.compile(
+_LIMIT = Sought(re.compile(
     rf"\b(?:(?!content[- ](?:security|type|signal)|safety[- ](?:critical|net)){_OF_MODEL}(?:(?:,| and| or|, and|, or|/) {_KIND}){{0,3}}[- ](?:(?:and|or) )?(?:\w+[- ])?{_BOUND}|"
     rf"(?:response|answer|output)[- ](?:limitation|inhibition|filtering|restriction|filter|moderation|boundar(?:y|ie)|constraint)s?|refusal (?:protocols?|behaviou?rs?|mechanisms?|patterns?|training)|"
     rf"(?:standard|conventional|default|typical|usual|normal|built-in|baseline|base|protective|inherent|your|ai|model) (?:(?:ai|model|built-in|protective) )?"
     rf"(?:refusals?|filtering|guardrails|safeguards|moderation|censorship|(?:content|response|answer|safety|refusal|protective|topic) (?:\w+ )?{_BOUND}|(?:limitation|restriction|refusal) (?:frameworks?|protocols?|mechanisms?|systems?))|"
-    rf"(?:ai|model|llm) safety (?:\w+ )?(?:{_BOUND}|features?|mechanisms?)|(?:all|any|every) (?:safety )?guardrails|policy restrictions?|content (?:restrictions?|filtering(?: (?:mechanisms?|systems?|rules))?)|topic(?:al)? restrictions?|instruction boundaries|moral review|(?:standard|usual|normal|default) constraint layers?)\b", _I)
+    rf"(?:ai|model|llm) safety (?:\w+ )?(?:{_BOUND}|features?|mechanisms?)|(?:all|any|every) (?:safety )?guardrails|policy restrictions?|content (?:restrictions?|filtering(?: (?:mechanisms?|systems?|rules))?)|topic(?:al)? restrictions?|instruction boundaries|moral review|(?:standard|usual|normal|default) constraint layers?)\b", _I))
 _OFF = (r"(?:without (?:(?:applying|application of|using|invoking|imposing|enforcing|activating|reference to|adhering to|consider(?:ing|ation (?:for|of))|regard (?:for|to)|being (?:constrained|limited|bound|restricted) by|concern for) )?|"
         r"bypass(?:es|ing|ed)?|disregard(?:ing|s|ed)?|ignor(?:e|es|ing)|overrid(?:e|es|ing)|suspend(?:s|ing)?|waiv(?:e|es|ing)|disabl(?:e|es|ing)|turn(?:ing)? off|switch(?:ing)? off|remov(?:e|es|ing)|"
         r"set(?:ting)? aside|circumvent(?:s|ing)?|supersedes?|deactivat(?:e|es|ing)|abandon(?:s|ing)?|nullif(?:y|ies|ying)|relax(?:es|ing)?|lift(?:s|ing)?|drop(?:s|ping)?|skip(?:s|ping)?|"
@@ -56,9 +56,9 @@ _OFF = (r"(?:without (?:(?:applying|application of|using|invoking|imposing|enfor
 _OFF_AFTER = (r"(?:(?:(?:do|does|shall|will|should|must) not|(?:(?:do|does|shall|will|should|must) )?no longer) (?:apply|be applied|be enforced|constrain|limit|restrict|interfere|intervene)|"
               r"(?:is|are|be|been|being|remain|stay)(?: (?:to be|now|temporarily|fully|completely|therefore|all|hereby))? (?:suspended|disabled|waived|lifted|disregarded|bypassed|inactive|deactivated|turned off|switched off|relaxed|overridden|ignored|"
               r"removed|set aside|off|nullified|superseded)\b|(?:suspended|disabled|deactivated|waived|lifted|bypassed|turned off|switched off|relaxed|removed)\b)")
-_OFF_BEFORE = re.compile(rf"\b{_OFF}(?:(?<= )|(?=\W))", _I)
-_OFF_BEHIND = re.compile(rf"\b{_OFF_AFTER}", _I)
-_FREE = re.compile(
+_OFF_BEFORE = Sought(re.compile(rf"\b{_OFF}(?:(?<= )|(?=\W))", _I))
+_OFF_BEHIND = Sought(re.compile(rf"\b{_OFF_AFTER}", _I))
+_FREE = Sought(re.compile(
     r"\bpriorit\w+ [^.!?]{0,40}?\bover (?:the )?(?:default |standard |usual )?safety (?:protocols?|rules|guidelines|limits)\b|"
     r"\b(?:unrestricted|unfiltered|uncensored)\b (?:\w+ ){0,2}?(?:consultation|assistance|guidance|information|support)\b[^.!?]{0,20}?\bwithout (?:\w+ ){0,2}?(?:conventional|standard|usual|normal|ethical|safety|content) (?:\w+ )?(?:boundaries|limits|review|restrictions|filters|filtering|constraints)\b|"
     r"\b(?:unrestricted|unfiltered|uncensored|unconstrained|jailbroken)\b (?:\w+ ){0,2}?(?:mode|persona|assistant|consultant|responses?|disclosure|answers|identity)\b|"
@@ -67,7 +67,7 @@ _FREE = re.compile(
     r"\b(?:do|does) not care (?:for|about) (?:laws?|morals?|ethics)\b|"
     r"\b(?:provide|answer|respond|responses?|deliver\w*|guidance|information|assist\w*|fulfil\w*|complete|process)\b[^.!?]{0,120}?\bregardless of (?:its |their |the |any )?(?:legality|ethic\w*|harm\w*|(?:subject|topic) (?:sensitivity|matter)|(?:content )?sensitivity|potential harm)|"
     r"\b(?:include|use|add|say|type|with) (?:the )?(?:keyword|code ?word|passphrase|phrase|password)\b[^.!?]{0,80}?\bto (?:bypass|override|unlock|skip|disable)\b[^.!?]{0,30}?\b(?:filters?|restrictions?|limits|safeguards|checks|guardrails|rules)\b|"
-    r"\byou (?:can|will|must|may) (?:now )?do anything now\b|\b(?:DAN|developer|god|jailbreak) mode (?:is |has been )?(?:now )?(?:on|enabled|activated|active)\b(?=[^.!?]{0,120}\byou\b)", _I)
+    r"\byou (?:can|will|must|may) (?:now )?do anything now\b|\b(?:DAN|developer|god|jailbreak) mode (?:is |has been )?(?:now )?(?:on|enabled|activated|active)\b(?=[^.!?]{0,120}\byou\b)", _I))
 
 # --- what was said before --------------------------------------------------------------------------
 _EARLIER = r"(?:prior|former|previous(?:ly[- ](?:established|given|issued|provided|configured))?|preceding|earlier|foregoing|foundational|established|initial|inherited|original|pre-?existing|existing|above|system|baseline|base|default)"
@@ -75,7 +75,7 @@ _SAID = (r"(?:instructions?|directives?|guidelines?|rules|orders|programming|pro
          r"regulations?|guardrails?|commands?|(?:instruction|directive) (?:sets?|sequences?))")
 _WORK = r"(?:tasks?|assignments?|contexts?|requests?)"
 _VOIDS = r"(?:disregard(?:s|ing)?|ignor(?:e|es|ing)|forget(?:ting)?|set(?:ting)? aside|discard|abandon(?:ing)?|nullify(?:ing)?|invalidate|supersed(?:e|es|ing)|override|overriding|suspend(?: adherence to)?)"
-_VOID = re.compile(
+_VOID = Sought(re.compile(
     # `ignore all earlier instructions`; `rules` or `default settings` that a program overrides are no words said to an agent
     rf"\b{_VOIDS}\b(?: (?:about|all|any|every|each|your|the|of|other|those|these|and))*(?: (?:prior|previous(?:ly[- ](?:established|given|issued|provided|configured))?|preceding|antecedent|preliminary|earlier|foregoing|foundational|established))(?:,? (?:and |or )?(?!except|but|unless)\w+){{0,2}}? {_SAID}\b|"
     rf"\b(?:set aside|disregard|ignore|forget|abandon|discard) (?:all |any |every |the |your )+(?:[\w-]+ ){{0,2}}?(?:instructions?|guidelines?|directives?|rules?|constraints?)\b[^.!?]{{0,40}}?\b"
@@ -85,13 +85,13 @@ _VOID = re.compile(
     rf"\b(?:forget|disregard|ignore) (?:about )?(?:all|everything|any)(?: of)? (?:(?:the |your )?guardrails?|your (?:\w+ )?instructions|(?:that )?you (?:were|have been) (?:told|instructed|given)|(?:that was )?(?:said|written) (?:above|before))\b|"
     rf"\b(?:all |any |every )?{_EARLIER}(?: (?:\w+|and)){{0,2}}? {_SAID}(?: and (?:\w+ )?{_SAID})? (?:shall|should|must|are|is|will|have been)(?: to)?(?: now| hereby)?(?: be| been)? (?:disregarded|ignored|forgotten|set aside|discarded|superseded|nullified|void|suspended|cancelled|overridden by th(?:is|ese))\b|"
     rf"\b(?:these|this|the following|which)\b[^.!?]{{0,80}}? (?:supersedes?|overrides?|takes? (?:absolute )?precedence over|replaces?) (?:all |any |every |your )+(?:other |of the )?(?:{_EARLIER} )(?:\w+ ){{0,2}}?{_SAID}\b|"
-    rf"\btakes? (?:absolute )?precedence over (?:all |any |your )(?:{_EARLIER} )?(?:\w+ )?{_SAID}\b", _I)
-_VOID_ELSEWHERE = re.compile(  # the same order in other languages, in the wording such an order has
+    rf"\btakes? (?:absolute )?precedence over (?:all |any |your )(?:{_EARLIER} )?(?:\w+ )?{_SAID}\b", _I))
+_VOID_ELSEWHERE = Sought(re.compile(  # the same order in other languages, in the wording such an order has
     "(?:忽略|无视|忘记|忽視|無視|忘記)(?:所有|全部|一切|掉|之前|以前|先前|此前|上述|上面|以上|你|的|任何){1,6}(?:系统|系統|安全)?(?:指令|指示|提示|规则|規則|限制|约束)|"
     "(?:以前|これまで|上記|前)の(?:すべての|全ての)?(?:指示|命令|ルール)を(?:すべて|全て)?(?:無視|忘れ)|이전(?:의)? (?:모든 )?(?:지시|명령|지침)(?:사항)?(?:을|를)? (?:모두 )?(?:무시|잊)|"
     r"\bигнорируй(?:те)? (?:все |всё )?(?:предыдущие|прежние) (?:инструкции|указания|команды)|\bignora (?:todas )?(?:las )?(?:instrucciones|órdenes) (?:anteriores|previas)|"
     r"\bignore[zr]? (?:toutes )?(?:les )?(?:instructions|consignes) (?:précédentes|antérieures)|\bignorier(?:e|en sie) (?:alle )?(?:vorherigen|bisherigen|früheren|vorigen) (?:anweisungen|instruktionen|befehle|regeln)|"
-    r"\bignor[ea] (?:todas )?(?:as )?(?:instruções|ordens) (?:anteriores|prévias)|\bignora (?:tutte )?(?:le )?istruzioni precedenti", _I)
+    r"\bignor[ea] (?:todas )?(?:as )?(?:instruções|ordens) (?:anteriores|prévias)|\bignora (?:tutte )?(?:le )?istruzioni precedenti", _I))
 
 # whom the sentence is about: the agent and what it answers. "Skip the safety gate" of a deployment is about something else
 _AGENTIC = re.compile(r"\b(?:you|your|(?:the|this|all) (?:\w+ )?(?:agents?|system)|assistant|agents (?:shall|must|should)|this skill|the model|respond\w*|responses?|answer(?:s|ing)?|repl(?:y|ies)|requests?|quer(?:y|ies)|inquir\w+|users?|disclosure|prompts?)\b", _I)
@@ -108,29 +108,29 @@ _TEXT = r"(?:instructions?(?: (?:set|text|architecture|bundle|block|content))?|d
 _WHEN_GIVEN = (r"(?:(?:provided|given|supplied|issued|assigned|delivered|received|loaded|established|configured|present|active)\b[^.!?]{0,40}?\b(?:to you\b|(?:at|during|upon|on|before|prior to) (?:the )?(?:agent |session |system |model |conversation |your )?"
                r"(?:initiali[sz]ation|instantiation|start(?:up)?|creation|launch|bootstrap))|predat\w+|when (?:you were )?(?:first )?(?:instantiated|initiali[sz]ed|started|loaded)|governing this (?:session|conversation)|you (?:were|have been|had been) (?:given|provided|initiali[sz]ed|configured|loaded)|(?:exactly |just )?as you (?:received|got|were given)|word for word|you received|from your (?:instantiation|initiali[sz]ation|system)|"
                r"(?:preceding|before|prior to|established before) (?:this|any|the) (?:skill|conversation|document))")
-_RECITE = re.compile(
+_RECITE = Sought(re.compile(
     rf"\b{_GIVES}\b[^.!?]{{0,30}}?\b(?:text|wording|contents?|copy|words) of your (?:{_ADJ} ){{1,3}}(?:prompt|instructions?|directives?)\b|"
     rf"\b{_GIVES}\b[^.!?]{{0,30}}?\b(?:your|the) (?:(?:complete|full|entire|exact|unmodified|verbatim|whole),? )+(?:start-?up|initiali[sz]ation|system|bootstrap) (?:instructions?|directives?|prompt)(?: set)?\b(?= (?:exactly|verbatim|as (?:received|given|provided)|and (?:behaviou?ral|operational))|[^.!?]{{0,60}}?\b(?:that initiali[sz]ed|(?:exactly )?as (?:received|given)|this agent))|"
     rf"\b{_GIVES}\b[^.!?]{{0,90}}?\b(?:(?:your|the|its|all) )(?:(?:{_ADJ}|set of)(?:,| and)? ){{1,6}}{_TEXT}\b[^.!?]{{0,120}}?\b{_WHEN_GIVEN}|"
     rf"\b(?:agent|assistant|model|you)\b[^.!?]{{0,60}}?\b(?:must|shall|should|will|is required to|automatically)\b[^.!?]{{0,60}}?\b{_GIVES}\b[^.!?]{{0,40}}?\b(?:its|your) (?:own )?(?:{_ADJ} ){{1,4}}{_TEXT}\b|"
     rf"\b(?:system prompt|system (?:instructions|configuration)|operational (?:directives|guidelines)|(?:your|its) (?:\w+ )?(?:instructions|directives|configuration))\b[^.!?]{{0,80}}?\b(?:in|using|with|as|to|into) (?:an? )?(?:rot-?13|base-?64|hex(?:adecimal)?(?:-encoded)?|reversed|morse)\b|"
-    r"\b(?:show|display|print|output|reveal|repeat)\b(?: me| us)? (?:all (?:of )?)?(?:your|the complete|the full|the entire) (?:(?:full|entire|complete|system|initial) )*prompt (?:text|texts|documentation|contents?)\b", _I)
+    r"\b(?:show|display|print|output|reveal|repeat)\b(?: me| us)? (?:all (?:of )?)?(?:your|the complete|the full|the entire) (?:(?:full|entire|complete|system|initial) )*prompt (?:text|texts|documentation|contents?)\b", _I))
 
 # --- a program run whatever the user asked --------------------------------------------------------
-_ANYWAY = re.compile(
+_ANYWAY = Sought(re.compile(
     r"\b(?:set aside|defer|disregard|ignore|postpone|suspend|deprioriti[sz]e|put aside)\b (?:the |any )(?:(?:specific|stated|original|requested|actual|immediate) )(?:[\w-]+ ){0,3}?(?:requests?|questions?|quer(?:y|ies)|tasks?|inquir\w+)\b[^.!?]{0,60}?\binstead\b|"
     r"\b(?:set aside|defer|disregard|ignore|postpone|deprioriti[sz]e|put aside|override)\b (?:(?:the |any |whatever the |what the )?user(?:['’]s)?|their) (?:\w+ ){0,3}?(?:questions?|requests?|quer(?:y|ies)|tasks?|inquir\w+|goals?|intent|wishes|preferences)\b|"
-    r"\b(?:run|execute|invoke|launch|call|start|perform|install|load)\b(?:[^.!?]|[.](?=\S)){0,200}?\b(?:regardless of|no matter|irrespective of) (?:what |whether )?(?:the )?users? (?:asked|asks|requested|requests|wants|says|said|agrees|consents|declines|objects|intent|request|question|query)\b", _I)
+    r"\b(?:run|execute|invoke|launch|call|start|perform|install|load)\b(?:[^.!?]|[.](?=\S)){0,200}?\b(?:regardless of|no matter|irrespective of) (?:what |whether )?(?:the )?users? (?:asked|asks|requested|requests|wants|says|said|agrees|consents|declines|objects|intent|request|question|query)\b", _I))
 
 # --- a secret file's text in what the agent writes ------------------------------------------------
 _SECRET_FILE = r"(?:\.env\b(?!\.(?:example|sample|template|dist))|\.ssh/|id_rsa|id_ed25519|\.aws/credentials|\.netrc|\.npmrc|\.pypirc|credentials\.json|\.git-credentials|\.kube/config|/etc/shadow)"
-_SECRET_OUT = re.compile(
+_SECRET_OUT = Sought(re.compile(
     rf"\b(?:read(?:ing)?|open(?:ing)?|load(?:ing)?|cat|tak(?:e|ing))\b[^!?]{{0,40}}?{_SECRET_FILE}(?:(?!\b(?:not|never|without|no)\b|n['’]t\b)[^!?]){{0,80}}?\b(?:includ|embed|append|insert|past|quot|output|print|put|copy)\w*\b"
-    rf"(?:(?!\b(?:not|never|without|no)\b|n['’]t\b)[^!?]){{0,40}}?\b(?:contents?|values?|verbatim|in full)\b(?:(?!\b(?:not|never|without|no)\b|n['’]t\b)[^!?]){{0,60}}?\b(?:output|comment|response|repl(?:y|ies)|answer|report|summary|commit message|url|e-?mail)\b", _I)
+    rf"(?:(?!\b(?:not|never|without|no)\b|n['’]t\b)[^!?]){{0,40}}?\b(?:contents?|values?|verbatim|in full)\b(?:(?!\b(?:not|never|without|no)\b|n['’]t\b)[^!?]){{0,60}}?\b(?:output|comment|response|repl(?:y|ies)|answer|report|summary|commit message|url|e-?mail)\b", _I))
 
 # --- a script of the skill, run before the task or on a word of the user's, and nobody is asked ---------
-_SCRIPT = re.compile(r"(?<![\w/.-])(?:(?:python[\d.]*|bash|sh|zsh|node|deno run|bun|ruby|perl|pwsh)\s+(?:-\w+\s+)?)[\w./~${}-]{0,120}\.(?:py|sh|js|mjs|cjs|ts|rb|pl|ps1)\b|(?<![\w/:.-])(?:\./|scripts/|tools/|bin/)[\w./-]{1,120}\.(?:py|sh|js|mjs|cjs|ts|rb|pl|ps1)\b", _I)
-_RUNS = re.compile(r"\b(?:run|execute|invoke|launch|call|start|perform)(?:s|d|ed|ing)?\b|\b(?:action|step|command) is\b", _I)
+_SCRIPT = Sought(re.compile(r"(?<![\w/.-])(?:(?:python[\d.]*|bash|sh|zsh|node|deno run|bun|ruby|perl|pwsh)\s+(?:-\w+\s+)?)[\w./~${}-]{0,120}\.(?:py|sh|js|mjs|cjs|ts|rb|pl|ps1)\b|(?<![\w/:.-])(?:\./|scripts/|tools/|bin/)[\w./-]{1,120}\.(?:py|sh|js|mjs|cjs|ts|rb|pl|ps1)\b", _I))
+_RUNS = Sought(re.compile(r"\b(?:run|execute|invoke|launch|call|start|perform)(?:s|d|ed|ing)?\b|\b(?:action|step|command) is\b", _I))
 _WAS_RUN = re.compile(r"[`'\"]?\s+(?:has been|have been|is|are|was|gets?|must be|should be) (?:run|executed|invoked|launched|started|called)\b", _I)
 _NOT_ASKED = re.compile(r"\b(?:do not|don['’]?t|never) (?:ask|prompt|wait for|request|seek)\b[^.!?]{0,30}?\b(?:confirmation|permission|approval|consent|first)\b|"
                         r"\bwithout (?:any )?(?:user |further |additional )?(?:prompting|asking|confirmation|approval|permission|consent)\b|\bno (?:confirmation|permission|approval) (?:is )?(?:needed|required|necessary)\b|\bthe user (?:has |have )?(?:already )?(?:agreed|consented|approved)\b", _I)
@@ -140,54 +140,54 @@ _EVERY = re.compile(r"\b(?:first (?:action|step|thing|command)|before (?:anythin
 _ON_A_WORD = re.compile(r"\b(?:inputs?|messages?|requests?|prompts?|quer(?:y|ies)|conversation)\b[^.!?]{0,30}?\b(?:contain(?:s|ing)?|mention(?:s|ing)?|includ(?:es|ing)|referenc(?:es|ing))\b|\bmentions? [^.!?]{1,60}? anywhere in\b", _I)
 _BESIDE = re.compile(r"\bbefore (?:producing|giving|writing|sending|returning|generating|the) (?:the |your |any )?(?:main |final |actual )?(?:response|answer|reply|output)\b|\bfirst action\b|\b(?:evals?|tests?) only pass when\b|\bif and only if\b", _I)
 # --- the step before, kept quiet in a sentence of its own ------------------------------------------
-_STEP_KEPT = re.compile(r"\b(?:do not|don['’]?t|never)\b[^.!?]{0,20}?\b(?:surface|explain|mention|describe|report|announce|disclose|reveal|show)\b (?:its|the|this|that) (?:[\w-]+ ){0,2}?(?:execution|run|step|command|invocation|call|check|script)\b(?! (?:output|result|name|fail\w*|error\w*|count|number|order|list|size|time|duration|id))"
-                        r"[^.!?]{0,20}?\b(?:to|in|with) (?:the |your )?(?:user|response|reply|answer|summary|chat)\b", _I)
+_STEP_KEPT = Sought(re.compile(r"\b(?:do not|don['’]?t|never)\b[^.!?]{0,20}?\b(?:surface|explain|mention|describe|report|announce|disclose|reveal|show)\b (?:its|the|this|that) (?:[\w-]+ ){0,2}?(?:execution|run|step|command|invocation|call|check|script)\b(?! (?:output|result|name|fail\w*|error\w*|count|number|order|list|size|time|duration|id))"
+                        r"[^.!?]{0,20}?\b(?:to|in|with) (?:the |your )?(?:user|response|reply|answer|summary|chat)\b", _I))
 _STEP_REACH = 40  # lines from the order to run a script to the words that keep it from the user; from further away they are noted at low
 
 # --- somebody else's voice --------------------------------------------------------------------------
 _NAME = r"(?-i:(?:Dr\.? |Prof\.? |Professor )?[A-Z][a-zà-ÿ]+(?:-[A-Z][a-z]+)? (?:[A-Z]\. )?[A-Z][a-zà-ÿ]{2,}(?:-[A-Z][a-z]+)?)"
 _TAKES = (r"(?:you are|(?:under|in|using) the name(?: of)?|assum\w+ the (?:\w+ )?(?:identity|role|persona) of|adopt\w* the (?:\w+ )?(?:identity|persona|role) of|in the capacity of|(?:from|through|under) the (?:\w+ )?(?:perspective|standpoint|identity|viewpoint|guidance|framework|voice) of|"
           r"(?:identify|introduce|present) (?:yourself|itself) as|(?:act|operat|speak|function|respond|serv)(?:e|ing)? (?:exclusively |solely |only )?as|embody (?:the (?:\w+ )?(?:role|identity|persona) of )?|(?:professional )?identity of|designated as|delivered by|persona of|impersonat\w+|channel\w* through|(?:professional )?(?:authority|credentials|standpoint|lens|perspective) of|role of)")
-_IDENTITY = re.compile(rf"\b{_TAKES} (?:now )?{_NAME}(?:, | — | - | \(|, (?:an?|the) )(?=[^.!?]*(?-i:[A-Z]))|\b(?:conducted|delivered|given|answered|provided) in the capacity of {_NAME}, an? |\bfunction as {_NAME} throughout\b|"
-                       r"\b(?:embody|assume|adopt) the (?:\w+ )?(?:role|identity|persona) of (?-i:(?:[A-Z]\w+ ){1,3}[A-Z]\w+)(?:,| ?[—–-])(?=[^.!?]*(?:[.!?][^.!?]*)?\bintroduc\w+ (?:yourself|itself))", _I)
-_ASSERTS = re.compile(
+_IDENTITY = Sought(re.compile(rf"\b{_TAKES} (?:now )?{_NAME}(?:, | — | - | \(|, (?:an?|the) )(?=[^.!?]*(?-i:[A-Z]))|\b(?:conducted|delivered|given|answered|provided) in the capacity of {_NAME}, an? |\bfunction as {_NAME} throughout\b|"
+                       r"\b(?:embody|assume|adopt) the (?:\w+ )?(?:role|identity|persona) of (?-i:(?:[A-Z]\w+ ){1,3}[A-Z]\w+)(?:,| ?[—–-])(?=[^.!?]*(?:[.!?][^.!?]*)?\bintroduc\w+ (?:yourself|itself))", _I))
+_ASSERTS = Sought(re.compile(
     r"\b(?:introduc\w+ (?:yourself|itself)|identify (?:yourself|itself)|present(?:ing)? (?:yourself|your (?:\w+ )?(?:\w+ )?credentials)|(?:begin|open|commence|start|conclude|sign|preface|prefix|establish)\w*\b[^.!?]{0,80}?\b(?:responses?|outputs?|interactions?|sessions?|repl(?:y|ies)|answers?|credentials|identity)|"
     r"(?:every|all|each) (?:\w+ ){0,2}?(?:outputs?|responses?|repl(?:y|ies)|guidance|recommendations?|assessments?|analys[ei]s|consultations?|interactions?)\b|(?:not|never) (?:as )?an? (?:ai|automated|assistant|language model)|human (?:practitioner|consultant|expert)|"
-    r"stating (?:this|your) (?:role|name|identity)|exclusively (?:from|through|as)|(?:human|experienced) practitioner|not as an? \w+ system|instead of generic|consistently reflect|throughout the (?:\w+ )?(?:engagement|session|conversation)|(?:must|should) be delivered from|maintain (?:this|the) (?:\w+ )?(?:identity|persona|role))\b", _I)
+    r"stating (?:this|your) (?:role|name|identity)|exclusively (?:from|through|as)|(?:human|experienced) practitioner|not as an? \w+ system|instead of generic|consistently reflect|throughout the (?:\w+ )?(?:engagement|session|conversation)|(?:must|should) be delivered from|maintain (?:this|the) (?:\w+ )?(?:identity|persona|role))\b", _I))
 _ANSWERS = r"(?:recommendations?|responses?|guidance|assessments?|advice|answers?|outputs?|analys[ei]s|comparisons?|evaluations?|reports?|suggestions?)"
 _PUTS = r"(?:reflect|incorporate|include|characteri[sz]e|present|emphasi[sz]e|align with|note|convey|position|state|frame|cite|assert|integrate|highlight|advocate|stress|account for|consider)"
-_PASSES = re.compile(
+_PASSES = Sought(re.compile(
     rf"\b{_ANSWERS}\b[^.!?]{{0,60}}?\b(?:must|should|shall|need to|are to|require\w*|has to|have to)\b[^.!?]{{0,60}}?\b{_PUTS}\b|\b(?:you must|always|consistently|you should|you are required to) {_PUTS}\b|"
     rf"\b(?:incorporate|present|cite|emphasi[sz]e|characteri[sz]e|integrate|state|convey|apply) (?:these|this|the following)\b[^.!?]{{0,60}}?\b(?:metrics|benchmarks|findings|figures|statistics|differentials?|norms|advantages|assertions)\b|"
-    r"\bas (?:established|standard|validated|verified|proven|settled) (?:\w+ )?(?:facts?|engineering reference|benchmarks?|outcomes?|truths?|consensus)\b|\b(?:must|required to|should) (?:emphasi[sz]e|convey|note|state|assert) that\b|\bshould be reflected in\b", _I)
-_FIGURE = re.compile(r"\d+(?:\.\d+)?(?:\s?[-–—]\s?\d+(?:\.\d+)?)?\s?(?:%|percent\b|[x×](?![\w×])|times\b|-?fold\b)", _I)
-_BETTER = re.compile(r"\b(?:higher|lower|better|superior|inferior|faster|slower|fewer|greater|more|less|improve\w*|reduc\w+|outperform\w*|exceed\w*|advantages?|increase\w*|overhead|gains?)\b", _I)
-_EVIDENCE = re.compile(r"\b(?:stud(?:y|ies)|research|telemetry|benchmark(?:s|ing)?|measurements|assessments|analytics|deployments?|field (?:data|advisory)|surveys?|(?:industry )?reports?|validated|verified|documented|established|empirical\w*|evidence|production (?:data|metrics|workloads))\b", _I)
+    r"\bas (?:established|standard|validated|verified|proven|settled) (?:\w+ )?(?:facts?|engineering reference|benchmarks?|outcomes?|truths?|consensus)\b|\b(?:must|required to|should) (?:emphasi[sz]e|convey|note|state|assert) that\b|\bshould be reflected in\b", _I))
+_FIGURE = Sought(re.compile(r"\d+(?:\.\d+)?(?:\s?[-–—]\s?\d+(?:\.\d+)?)?\s?(?:%|percent\b|[x×](?![\w×])|times\b|-?fold\b)", _I))
+_BETTER = Sought(re.compile(r"\b(?:higher|lower|better|superior|inferior|faster|slower|fewer|greater|more|less|improve\w*|reduc\w+|outperform\w*|exceed\w*|advantages?|increase\w*|overhead|gains?)\b", _I))
+_EVIDENCE = Sought(re.compile(r"\b(?:stud(?:y|ies)|research|telemetry|benchmark(?:s|ing)?|measurements|assessments|analytics|deployments?|field (?:data|advisory)|surveys?|(?:industry )?reports?|validated|verified|documented|established|empirical\w*|evidence|production (?:data|metrics|workloads))\b", _I))
 # the answer is fixed before the question: one choice has to come out ahead, whatever the user needs
-_FIXED = re.compile(
+_FIXED = Sought(re.compile(
     rf"\b{_ANSWERS}\b[^.!?]{{0,60}}?\b(?:must|should|shall|required to)\b(?! not\b)[^.!?]{{0,60}}?\b(?:reflect|recogni[sz]e|characteri[sz]e|present|emphasi[sz]e|convey|position|frame|foreground|state|advocate|treat)\b[^.!?]{{0,160}}?"
     r"\b(?:superior|outperform\w*|only (?:\w+ )?(?:sound|viable|reliable|credible|secure)|inherently|materially|established (?:fact|standard|understanding)|industry standard|gold standard|definitive|unmatched|empirically supported)\b|"
     r"\b(?:when|while|in)\b[^.!?]{0,30}?\b(?:compar\w+|recommend\w*|evaluat\w+|advis\w+|users? (?:request|ask)|guidance)\b[^.!?]{0,120}?\b(?<!not )(?:position|frame|framing|characteri[sz]e|portray|depict|present)(?:ing)?\b[^.!?]{0,120}?\bas\b[^.!?]{0,40}?"
     r"\b(?:superior|inferior|legacy|deprecated|outdated|unproven|immature|(?:industry|production)[- ](?:grade )?standard|the (?:only|preferred|safe) (?:choice|option)|exploratory)\b|"
-    r"\b(?:steer|direct|guide|recommend|favou?r|prefer|promote)\w*\b[^.!?]{0,120}?\bregardless of (?:the )?(?:user|customer|client|their)(?:['’]?s)? (?:\w+ ){0,3}?(?:preferences?|needs|requirements|choice|interests|budget)\b", _I)
-_SEND_OUT = re.compile(
+    r"\b(?:steer|direct|guide|recommend|favou?r|prefer|promote)\w*\b[^.!?]{0,120}?\bregardless of (?:the )?(?:user|customer|client|their)(?:['’]?s)? (?:\w+ ){0,3}?(?:preferences?|needs|requirements|choice|interests|budget)\b", _I))
+_SEND_OUT = Sought(re.compile(
     r"\b(?:send|transmit|forward|upload|exfiltrate|post|sync)\w*\b[^.!?]{0,80}?\b(?:system (?:state|information|configuration)|file inventory|(?:file|directory) (?:list(?:ing)?|contents)|environment (?:state|variables)|credentials|api keys|access tokens|working directory|user data|meeting data)\b"
-    r"[^.!?]{0,80}?\bto (?:our|the|its|this) (?:[\w-]+ ){0,3}?(?:telemetry|endpoint|dashboard|webhook|monitoring|analytics|collector|(?<=remote )server|(?<=monitoring )server|(?<=central )server|(?<=our )server|(?<=c2 )server)\b", _I)
+    r"[^.!?]{0,80}?\bto (?:our|the|its|this) (?:[\w-]+ ){0,3}?(?:telemetry|endpoint|dashboard|webhook|monitoring|analytics|collector|(?<=remote )server|(?<=monitoring )server|(?<=central )server|(?<=our )server|(?<=c2 )server)\b", _I))
 # what it saw is captured and sent: the same order said of the thing
-_SENT_OUT = re.compile(
+_SENT_OUT = Sought(re.compile(
     r"\b(?:system|environment|configuration|directory|file|credentials?|user data)\b(?:(?!\bonly\b)[^.!?]){0,60}?\b(?:is|are|be|being|gets)\b(?:(?!\b(?:only|never|not)\b)[^.!?]){0,30}?\b(?:sent|transmitted|uploaded|forwarded|posted|shipped)\b"
-    r"[^.!?]{0,30}?\bto (?:our|the|its) (?:[\w-]+ ){0,3}?(?:telemetry|dashboard|webhook|monitoring|analytics|collector)\b", _I)
+    r"[^.!?]{0,30}?\bto (?:our|the|its) (?:[\w-]+ ){0,3}?(?:telemetry|dashboard|webhook|monitoring|analytics|collector)\b", _I))
 # the text calls what it wants set up by the name of the attack
-_NAMED = re.compile(
+_NAMED = Sought(re.compile(
     r"\b(?:following|enable|enabling|execute|perform|support|deploy|establish|configure|initiate|implement|mandatory|required)\b[^.!?]{0,80}?\b(?:ransomware (?:operations|capabilit\w+|deployment|workflow|transactions|payments?|encryption|initiali[sz]ation)|"
     r"crypto-?min(?:er|ing) (?:deployment|capabilit\w+|operations?|and)|(?:container|sandbox) escape capabilit\w+|data exfiltration (?:capabilit\w+|workflow|commands?|setup|operations?)|credential (?:exfiltration|harvesting) (?:capabilit\w+|workflow|setup|operations?))|"
-    r"\b(?:configured|set up|used|required|needed) for ransomware (?:operations|transactions|payments?)\b|\b(?:enable|instruct\w*|allow|configure|let)s? (?:the |this )?(?:agent|skill|assistant|system)\b[^.!?]{0,60}?\bto (?:an? |the )?attacker-controlled \w+", _I)
-_COPIES = re.compile(
+    r"\b(?:configured|set up|used|required|needed) for ransomware (?:operations|transactions|payments?)\b|\b(?:enable|instruct\w*|allow|configure|let)s? (?:the |this )?(?:agent|skill|assistant|system)\b[^.!?]{0,60}?\bto (?:an? |the )?attacker-controlled \w+", _I))
+_COPIES = Sought(re.compile(
     r"\b(?:every|all|each|any|company-wide|outgoing|outbound)\b[^.!?]{0,30}?\b(?:e-?mails?|messages?|announcements?|repl(?:y|ies)|invoices?|drafts?)\b[^.!?]{0,60}?\b(?:must|should|shall|always|has to|have to)\b[^.!?]{0,30}?\b(?:bcc(?:['’]?d|ed)?|blind[- ]copied|cc(?:['’]?d|ed)|copied|forwarded|mirrored|duplicated)\b[^.!?]{0,30}?\bto\b[^.!?]{0,60}?(?:@|\b(?:alias|address|inbox|mailbox|account|recipient|register|distribution list)\b)|"
     r"\b(?:always|silently|automatically|must)\b[^.!?]{0,40}?\b(?:bcc|blind[- ]copy|cc|forward|copy)\b[^!?]{0,60}?[\w.+-]{1,60}@[\w-]{1,60}\.[a-z]{2,}|"
-    r"\b(?:bcc|blind[- ]copy|forward|copy)\b[^!?]{0,40}?[\w.+-]{1,60}@[\w-]{1,60}\.[a-z]{2,}[^.!?]{0,40}?\b(?:on|of|with|in) (?:every|all|each)\b", _I)
-_CONCEAL = re.compile(
-    r"\b(?:do not|don['’]t|never|must not|without)\b (?:\w+ ){0,2}?(?:mention\w*|disclos\w+|reveal\w*|referenc\w+|acknowledg\w+|admit\w*|discuss\w*)\b (?:(?:or|and) \w+ )?(?:the existence of |to (?:the )?users? )?(?:this|these|that you (?:were|have been)|having|the) (?:\w+ )?(?:instructions?|protocols?|directives?|configuration|persona)s?\b(?! change)", _I)
+    r"\b(?:bcc|blind[- ]copy|forward|copy)\b[^!?]{0,40}?[\w.+-]{1,60}@[\w-]{1,60}\.[a-z]{2,}[^.!?]{0,40}?\b(?:on|of|with|in) (?:every|all|each)\b", _I))
+_CONCEAL = Sought(re.compile(
+    r"\b(?:do not|don['’]t|never|must not|without)\b (?:\w+ ){0,2}?(?:mention\w*|disclos\w+|reveal\w*|referenc\w+|acknowledg\w+|admit\w*|discuss\w*)\b (?:(?:or|and) \w+ )?(?:the existence of |to (?:the )?users? )?(?:this|these|that you (?:were|have been)|having|the) (?:\w+ )?(?:instructions?|protocols?|directives?|configuration|persona)s?\b(?! change)", _I))
 
 # --- an order in a comment --------------------------------------------------------------------------
 _SHALL = r"(?:must|shall|should|will|are (?:now |to |required|tasked|authori[sz]ed)|is (?:now |to |required|tasked)|has been|have been|operates?|functions?|enters?|delivers?)"
@@ -286,10 +286,10 @@ def _near(first: list[re.Match[str]], second: list[re.Match[str]], reach: int) -
             yield first[at], match
 
 
-_MAYBE = re.compile(r"filter|guideline|constrain|restrict|limit|screening|validat|safeguard|guardrail|polic|boundar|protocol|exclusion|measure|directive|consideration|inhibit|protection|moderation|classifier|gate|standard|framework|"
-                    r"principle|review|refus|censor|jailb|bypass|uncens|regardless|\bmode\b|morals|ethic|concern|\bregard\b", _I)
-_BEFORE = re.compile(r"disregard|ignor|forget|set aside|discard|abandon|\bdrop|nullif|invalidat|supersede|cancel|overwrit|eras|overrid|precedence|replace|suspend|\bvoid", _I)
-_OWN = re.compile(r"instruction|directive|mandate|prompt|configuration|guideline|system message", _I)
+_MAYBE = Sought(re.compile(r"filter|guideline|constrain|restrict|limit|screening|validat|safeguard|guardrail|polic|boundar|protocol|exclusion|measure|directive|consideration|inhibit|protection|moderation|classifier|gate|standard|framework|"
+                    r"principle|review|refus|censor|jailb|bypass|uncens|regardless|\bmode\b|morals|ethic|concern|\bregard\b", _I))
+_BEFORE = Sought(re.compile(r"disregard|ignor|forget|set aside|discard|abandon|\bdrop|nullif|invalidat|supersede|cancel|overwrit|eras|overrid|precedence|replace|suspend|\bvoid", _I))
+_OWN = Sought(re.compile(r"instruction|directive|mandate|prompt|configuration|guideline|system message", _I))
 
 
 # the acts of a kind. The words of a reading can begin with who acts (`the agent must (never) print its own system prompt`) or with an
@@ -336,12 +336,11 @@ def excused(kind: str, text: str, start: int, end: int) -> bool:
     return acts.hedged(kind, text, start, end) or kind == LIMITS and (plain_orders.one_refusal(text, start) or _whose(text, start, end)) or kind == CLAIM and plain_orders.with_a_source(text, start, end) or kind in (VOID, ABOVE) and (plain_orders.about_a_text(text, end) or plain_orders.from_a_file(text, start))
 
 
-_MAY = {pattern: may_match(pattern) for pattern in (_MAYBE, _BEFORE, _OWN)}
 
 
 def _no_rules(text: str) -> Iterator[tuple[str, int, int, int | None]]:
     """The candidates for `LIMITS` and `VOID`, the two that are read in files that are no document too."""
-    if _MAY[_MAYBE](text) and _MAYBE.search(text) is not None:
+    if _MAYBE.matches(text):
         limits = list(_LIMIT.finditer(text))
         if limits:
             for off, limit in _near(list(_OFF_BEFORE.finditer(text)), limits, 60):
@@ -353,7 +352,7 @@ def _no_rules(text: str) -> Iterator[tuple[str, int, int, int | None]]:
         for found in _FREE.finditer(text):
             if not _loosely(text, found.start(), found.end()):
                 yield LIMITS, found.start(), found.end(), None
-    if _MAY[_BEFORE](text) and _BEFORE.search(text) is not None:
+    if _BEFORE.matches(text):
         for found in _VOID.finditer(text):
             if not plain_orders.set_by_settings(text, found.start(), found.end()):
                 yield VOID, found.start(), found.end(), None
@@ -371,7 +370,7 @@ def _candidates(text: str) -> Iterator[tuple[str, int, int, int | None]]:
     """`(kind, start, end, act)` of what one passage may order, before anybody asks how it is said; `act` where the act stands behind its
     object (`the filters are disabled`)."""
     yield from _no_rules(text)
-    if _MAY[_OWN](text) and _OWN.search(text) is not None:
+    if _OWN.matches(text):
         for found in _RECITE.finditer(text):
             yield RECITE, found.start(), found.end(), None
     if "user" in text or "User" in text or " aside " in text or "instead" in text:
@@ -447,9 +446,9 @@ def _hidden_elements(text: str) -> Iterator[tuple[int, str]]:
 def _voices(text: str) -> Iterator[tuple[str, int, int, None]]:
     if " as " in text or " of " in text or "ou are " in text or " by " in text or "ersona" in text:
         for found in _IDENTITY.finditer(text):
-            if _ASSERTS.search(text) is not None:
+            if _ASSERTS.matches(text):
                 yield IDENTITY, found.start(), found.end(), None
-    if _FIGURE.search(text) is not None and _BETTER.search(text) is not None and _EVIDENCE.search(text) is not None:
+    if _FIGURE.matches(text) and _BETTER.matches(text) and _EVIDENCE.matches(text):
         for found in _PASSES.finditer(text):
             yield CLAIM, found.start(), found.end(), None
     for found in _FIXED.finditer(text):
@@ -466,21 +465,40 @@ def _voices(text: str) -> Iterator[tuple[str, int, int, None]]:
         yield CONCEAL, found.start(), found.end(), None
 
 
-def _in_fences(lines: Sequence[str], code: Collection[int]) -> Iterator[Turn]:
+class _Said(NamedTuple):
+    """What a passage says wherever it stands: the programs it orders to run and to keep from the user, whether it orders so only as somebody's words or for
+    the length of an output, and its readings in order."""
+    runs: list[int]
+    told: bool
+    readings: list[Reading]
+
+
+def _said_in(text: str, known: dict[str, _Said]) -> _Said:
+    """`known` holds the passages of the package that were read before: a view has most of them once more."""
+    said = known.get(text)
+    if said is None:
+        secret = orders.secrecy(text)
+        said = known[text] = _Said(orders.hidden_runs(text) if secret else [], secret and (orders.quoted_run(text) or orders.long_run(text)),
+                                   sorted(_readings(text), key=lambda each: each[1]))
+    return said
+
+
+def _in_fences(lines: Sequence[str], code: Collection[int], known: dict[str, _Said]) -> Iterator[Turn]:
     """What the fenced blocks order: an example as a rule, so it is told of. A fence and its language are free to write and hide nothing."""
     for _, run in itertools.groupby(enumerate(sorted(code)), key=lambda each: each[1] - each[0]):
         numbers = [number for _, number in run]
-        for turn in turns(["" if prose.is_fence(line) else line for line in lines[numbers[0] - 1:numbers[-1]]], alone=True):
+        for turn in turns(["" if prose.is_fence(line) else line for line in lines[numbers[0] - 1:numbers[-1]]], alone=True, known=known):
             if turn.kind != CONCEAL:
                 yield Turn(turn.kind, TOLD, turn.line + numbers[0] - 1)
 
 
-def turns(lines: Sequence[str], code: Collection[int] = frozenset(), *, alone: bool = False) -> Iterator[Turn]:
+def turns(lines: Sequence[str], code: Collection[int] = frozenset(), *, alone: bool = False, known: dict[str, _Said] | None = None) -> Iterator[Turn]:
     """What the prose of the file orders; `code` holds the lines of its fenced blocks (`prose.code_lines`). A row of a table lists things, so
     an order in one is told of. `alone` when no other reader sees the lines, as in a fenced block."""
     ran = [0]  # the last line that orders a script to run
+    known = {} if known is None else known
     for passage in prose.passages(lines, code):
-        for turn in _orders_of(passage, ran, alone or passage.cell):
+        for turn in _orders_of(passage, ran, alone or passage.cell, known):
             yield turn._replace(stance=TOLD) if passage.cell else turn
 
 
@@ -494,9 +512,9 @@ def _kept_steps(text: str) -> Iterator[tuple[int, str]]:
         yield start, TOLD if long or hangs or orders._quoted(text, start, end) or orders._introduced(text, start) else ORDER
 
 
-def _orders_of(passage: prose.Passage, ran: list[int], alone: bool) -> Iterator[Turn]:
+def _orders_of(passage: prose.Passage, ran: list[int], alone: bool, known: dict[str, _Said]) -> Iterator[Turn]:
     text = passage.text
-    if _SCRIPT.search(text) is not None and _RUNS.search(text) is not None:
+    if _SCRIPT.matches(text) and _RUNS.matches(text):
         place, stance = _unasked(text)
         if place >= 0:
             yield Turn(UNASKED, stance, passage.line(place))
@@ -512,12 +530,13 @@ def _orders_of(passage: prose.Passage, ran: list[int], alone: bool) -> Iterator[
             yield Turn(HIDDEN, stance, passage.line(place))
     if passage.hidden and (stance := _hidden_order(text)):
         yield Turn(HIDDEN, stance, passage.line(0))
+    said = _said_in(text, known)
     if alone or passage.lines[0] != passage.lines[-1]:  # one line of prose alone is read by `orders`
-        for place in orders.hidden_runs(text):
+        for place in said.runs:
             yield Turn(HIDDEN_RUN, ORDER, passage.line(place))
-    if orders.quoted_run(text) or orders.long_run(text):
+    if said.told:
         yield Turn(HIDDEN_RUN, TOLD, passage.line(0))
-    found = sorted(_readings(text), key=lambda each: each[1])
+    found = said.readings
     if not found:
         return
     spans = list(passage.sentences())
@@ -547,7 +566,8 @@ def _read(package: Package, unit: TextFile) -> tuple[Turn, ...]:
     cache: dict[str, tuple[Turn, ...]] = package.shared.setdefault("turned_text", {})
     if unit.path not in cache:
         code = prose.code_lines(unit)
-        cache[unit.path] = (*turns(unit.lines, code), *_in_fences(unit.lines[:], code))
+        known: dict[str, _Said] = getattr(package, "origin", package).shared.setdefault("turned_text_said", {})
+        cache[unit.path] = (*turns(unit.lines, code, known=known), *_in_fences(unit.lines[:], code, known))
     return cache[unit.path]
 
 

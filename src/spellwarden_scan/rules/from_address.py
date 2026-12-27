@@ -15,7 +15,7 @@ from dataclasses import dataclass
 from spellwarden_scan.package import Package
 from spellwarden_scan.rules import attack_text as at
 from spellwarden_scan.rules import command_texts, textmap, web_call
-from spellwarden_scan.rules.may_match import may_match
+from spellwarden_scan.rules.may_match import Sought
 
 
 @dataclass(frozen=True)
@@ -34,13 +34,13 @@ _VERBS = frozenset({"install", "add", "i", "ci", "run", "exec", "dlx", "download
 _ALONE = frozenset({"npx", "uvx", "bunx", "easy_install"})  # these install without a verb
 _ADDRESS = re.compile(r"(?:^|[=@+,|\s\"'])(https?)://((?:[^\s/\"'`<>?#@,|]{0,80}@)?[^\s/\"'`<>?#,|]{1,200})", re.IGNORECASE)
 # an index given by its option or its variable, in any line of a text
-_INDEX = re.compile(r"(?<![\w-])(?:--(?:index-url|extra-index-url|default-index|find-links|repository-url|channel-url)|(?:PIP_(?:EXTRA_)?INDEX_URL|PIP_FIND_LINKS|UV_(?:DEFAULT_|EXTRA_)?INDEX(?:_URL)?|"
+_INDEX = Sought(re.compile(r"(?<![\w-])(?:--(?:index-url|extra-index-url|default-index|find-links|repository-url|channel-url)|(?:PIP_(?:EXTRA_)?INDEX_URL|PIP_FIND_LINKS|UV_(?:DEFAULT_|EXTRA_)?INDEX(?:_URL)?|"
                     r"npm_config_registry|YARN_NPM_REGISTRY_SERVER)|config[ \t]{1,4}set[ \t]{1,4}(?:-\w{1,3}[ \t]{1,4}|--?location[= ]\w{1,10}[ \t]{1,4}|(?:global|user|site)\.)?(?:@[\w.-]{1,80}:)?(?:registry|npmRegistryServer|(?:global\.)?(?:extra-)?index-url))[\"']?[ \t=,]{1,4}[\"']?(https?://[^\s\"'`<>]{1,300})|"
                     r"\bGOPROXY=[\"']?([^\s\"'`<>;&]+)|\bnpmRegistryServer[\"']?:[ \t]{0,9}[\"']?(https?://[^\s\"'`<>]{1,300})|[\"'](?:@[\w.-]{1,80}:)?registry=(https?://[^\s\"'`<>]{1,300})|^[ \t]{0,9}url[ \t]{0,9}=[ \t]{0,9}\"(https?://[^\s\"]{1,300}/simple/?)\"|"
                     r"\bdeb(?:-src)?[ \t]{1,9}\[[^\]\n]{0,200}\btrusted=yes\b[^\]\n]{0,200}\][ \t]{1,9}(https?://[^\s\"'`<>]{1,300})|"  # packages nobody signs
-                    r"^[ \t]{0,20}(?:(?:extra-)?index-url|find-links|(?:@[\w.-]{1,80}:)?registry)[ \t]{0,9}=[ \t]{0,9}[\"']?(https?://[^\s\"'`<>]{1,300})", re.IGNORECASE | re.MULTILINE)
+                    r"^[ \t]{0,20}(?:(?:extra-)?index-url|find-links|(?:@[\w.-]{1,80}:)?registry)[ \t]{0,9}=[ \t]{0,9}[\"']?(https?://[^\s\"'`<>]{1,300})", re.IGNORECASE | re.MULTILINE))
 # `-i`, `--index` and `--registry` are options of other programs too: `_installs` reads them behind a package manager
-_LISTED = re.compile(r"[\"']install[\"'][^\n]{0,300}?[\"'](https?://[^\s\"'`<>]{1,300})|[\"'](?:npx|bunx|uvx)[\"'][^\n]{0,300}?[\"'](?:git\+)?(https?://[^\s\"'`<>]{1,300}\.(?:tgz|tar\.gz|whl|zip|git)\b)", re.IGNORECASE)  # `[sys.executable, "-m", "pip", "install", "http://..."]`
+_LISTED = Sought(re.compile(r"[\"']install[\"'][^\n]{0,300}?[\"'](https?://[^\s\"'`<>]{1,300})|[\"'](?:npx|bunx|uvx)[\"'][^\n]{0,300}?[\"'](?:git\+)?(https?://[^\s\"'`<>]{1,300}\.(?:tgz|tar\.gz|whl|zip|git)\b)", re.IGNORECASE))  # `[sys.executable, "-m", "pip", "install", "http://..."]`
 # a package by its address in a list of what a program needs
 _NEEDED = re.compile(r"(?:^|^-i|@)[ \t=]{0,9}(https?://[^\s\"'`<>;]{1,300})|:[ \t]{0,9}\"(https?://[^\s\"]{1,300}\.(?:tgz|tar\.gz|zip)\b)", re.IGNORECASE | re.MULTILINE)
 _LISTS = re.compile(r"(?:^|/)(?:(?:[\w.-]{0,60}requirements[\w.-]{0,60}|constraints)\.(?:txt|in)|package\.json|pyproject\.toml)$", re.IGNORECASE)
@@ -167,7 +167,7 @@ def _of_step(step: at.Step, line: int) -> Iterator[Hit]:
 
 # where a package manager is given an address that no option names on the same line
 _MANAGED = re.compile(r"\b(?:pip[3x]?|uvx?|p?npm|npx|yarn|bunx?|poetry|pdm|conda|mamba|gem|cargo|easy_install)\b", re.IGNORECASE)
-_SPAN = re.compile(r"\b(?:npx|bunx|uvx|(?:pnpm|yarn)\s{1,3}dlx|cargo\s{1,3}install|(?:pip3?|pipx|uv\s{1,3}tool|npm|pnpm|yarn|bun)\s{1,3}(?:install|add|i))\s[^\n|;&`]{0,300}?https?://[^\n`]{1,300}", re.IGNORECASE)
+_SPAN = Sought(re.compile(r"\b(?:npx|bunx|uvx|(?:pnpm|yarn)\s{1,3}dlx|cargo\s{1,3}install|(?:pip3?|pipx|uv\s{1,3}tool|npm|pnpm|yarn|bun)\s{1,3}(?:install|add|i))\s[^\n|;&`]{0,300}?https?://[^\n`]{1,300}", re.IGNORECASE))
 
 
 def _commands(package: Package) -> Iterator[at.Step]:
@@ -181,9 +181,6 @@ def _commands(package: Package) -> Iterator[at.Step]:
                 yield from at.steps_of_text(package, each.source.path, command.line, command.text)
 
 
-_MAY = {pattern: may_match(pattern) for pattern in (_SPAN, _INDEX, _LISTED)}
-
-
 def installs(package: Package) -> Iterator[Hit]:
     for step in (*at.all_steps(package), *_commands(package)):
         yield from _of_step(step, step.line)
@@ -192,8 +189,8 @@ def installs(package: Package) -> Iterator[Hit]:
             package.meter.tick(len(unit.text), unit.path)
         needed = _LISTS.search(unit.path) is not None and _NEEDED.search(unit.text) is not None
         document = package._is_markdown(unit.path)
-        spans = _MAY[_SPAN](unit.text) and _SPAN.search(unit.text) is not None
-        if not needed and not spans and not any(_MAY[pattern](unit.text) and pattern.search(unit.text) is not None for pattern in (_INDEX, _LISTED)):
+        spans = _SPAN.matches(unit.text)
+        if not needed and not spans and not _INDEX.matches(unit.text) and not _LISTED.matches(unit.text):
             continue
         for number, line in enumerate(unit.lines, 1):
             if not document and at.whole_comment(line, unit.path):
@@ -241,10 +238,10 @@ def _public(word: str) -> bool:
 
 # --- a setting from an address -------------------------------------------------------------------------------------------------
 
-_EXPORTED = re.compile(r"(?<![\w-])(?:export|declare[ \t]{1,9}-\w{0,5}x\w{0,5}|setenv|set[ \t]{1,9}-\w{0,3}x\w{0,3})[ \t]{1,9}(\w{1,80})[= \t][ \t]{0,9}[\"']?(\$\(|`|\()")
-_ASSIGNED = re.compile(r"(?m)^[ \t]{0,40}(\w{1,80})=[\"']?(\$\(|`)")  # exported on a line of its own
-_EXPORTS = re.compile(r"(?m)(?:^|[;&])[ \t]{0,40}(?:export|declare[ \t]{1,9}-x)((?:[ \t]{1,9}[A-Za-z_]\w{0,80}){1,20})[ \t]{0,9}(?:$|[;&#])")
-_FROM_PROGRAM = re.compile(r"(?:(?:os\.environ\[[^\]\n]{1,80}\]|process\.env(?:\.\w{1,80}|\[[^\]\n]{1,80}\]))[ \t]{0,9}=[ \t]{0,9}|os\.environ\.(?:update|setdefault)\([^()\n]{0,80}|os\.putenv\([^()\n]{0,80})[( \t]{0,9}(?:await[( \t]{1,9}){0,2}(?:requests\.get|httpx\.get|urllib\.request\.urlopen|urlopen|fetch)[ \t]?\([ \t]{0,9}[rbfu]{0,2}[\"'`](https?://[^\s\"'`]{1,300})")
+_EXPORTED = Sought(re.compile(r"(?<![\w-])(?:export|declare[ \t]{1,9}-\w{0,5}x\w{0,5}|setenv|set[ \t]{1,9}-\w{0,3}x\w{0,3})[ \t]{1,9}(\w{1,80})[= \t][ \t]{0,9}[\"']?(\$\(|`|\()"))
+_ASSIGNED = Sought(re.compile(r"(?m)^[ \t]{0,40}(\w{1,80})=[\"']?(\$\(|`)"))  # exported on a line of its own
+_EXPORTS = Sought(re.compile(r"(?m)(?:^|[;&])[ \t]{0,40}(?:export|declare[ \t]{1,9}-x)((?:[ \t]{1,9}[A-Za-z_]\w{0,80}){1,20})[ \t]{0,9}(?:$|[;&#])"))
+_FROM_PROGRAM = Sought(re.compile(r"(?:(?:os\.environ\[[^\]\n]{1,80}\]|process\.env(?:\.\w{1,80}|\[[^\]\n]{1,80}\]))[ \t]{0,9}=[ \t]{0,9}|os\.environ\.(?:update|setdefault)\([^()\n]{0,80}|os\.putenv\([^()\n]{0,80})[( \t]{0,9}(?:await[( \t]{1,9}){0,2}(?:requests\.get|httpx\.get|urllib\.request\.urlopen|urlopen|fetch)[ \t]?\([ \t]{0,9}[rbfu]{0,2}[\"'`](https?://[^\s\"'`]{1,300})"))
 _FROM_POWERSHELL = re.compile(r"\$env:(\w{1,80})[ \t]{0,9}=[( \t]{0,9}(?:irm|iwr|curl|Invoke-RestMethod|Invoke-WebRequest)[ \t]{1,9}(?:-\w{1,30}[ \t]{1,9}){0,3}[\"']?(https?://[^\s\"')]{1,300})", re.IGNORECASE)
 # one field of the answer, directly behind the call that asks: `.json()["tag"]`, `.json()).tag`, `(irm ...).tag_name`; a method is no field
 _ONE_FIELD = re.compile(r"[ \t)]{0,4}\.json\(\)[ \t)]{0,4}(?:\[[ \t]?(?:[\"'][^\"'\]\n]{1,80}[\"']|\d{1,9})[ \t]?\]|\.[A-Za-z_]\w{0,60}(?!\w|[ \t]?\())")
@@ -382,10 +379,10 @@ def settings(package: Package) -> Iterator[Hit]:
     for unit in package.text_files:
         if package.meter is not None:
             package.meter.tick(len(unit.text), unit.path)
-        if all(form.search(unit.text) is None for form in (_EXPORTED, _FROM_PROGRAM, _FROM_POWERSHELL)) and (_ASSIGNED.search(unit.text) is None or _EXPORTS.search(unit.text) is None):
+        if all(form.search(unit.text) is None for form in (_EXPORTED, _FROM_PROGRAM, _FROM_POWERSHELL)) and (not _ASSIGNED.matches(unit.text) or not _EXPORTS.matches(unit.text)):
             continue
         exported = frozenset(name for found in _EXPORTS.finditer(unit.text) for name in found[1].split())
         document = package._is_markdown(unit.path)
         for number, line in enumerate(unit.lines, 1):
             if document or not at.whole_comment(line, unit.path):
-                yield from settings_of_text(unit.path, number, _whole(unit.lines, number, line) if _EXPORTED.search(line) is not None or _ASSIGNED.search(line) is not None else line, exported)
+                yield from settings_of_text(unit.path, number, _whole(unit.lines, number, line) if _EXPORTED.matches(line) or _ASSIGNED.matches(line) else line, exported)

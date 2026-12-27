@@ -14,9 +14,9 @@ _BEGINS = re.compile(r"[A-Za-z]{0,3}(?:\"\"\"|'''|[\"'`])\\?\s*#!\s*/[\w/]*(?:en
 def found(package: Package) -> Iterator[tuple[str, int, str, bool]]:
     """`(path, line, text, whether its lines are lines of the file too)`."""
     for source in textmap.sources(package):
-        if source.is_tree and source.lang != "bash" and "#!" in source.text and (root := source.root) is not None:
-            for node in textread.descendants(root, meter=source.meter, path=source.path):
-                if node.type not in ("string", "template_string") or _BEGINS.match(raw := textread.text(node)) is None:
+        if source.is_tree and source.lang != "bash" and "#!" in source.text:
+            for node in source.of_kind("string", "template_string"):
+                if _BEGINS.match(raw := textread.text(node)) is None:
                     continue
                 start = raw.index("#!")
                 body = raw[start:].rstrip("\"'`")

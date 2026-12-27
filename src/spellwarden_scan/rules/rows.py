@@ -6,12 +6,12 @@ from __future__ import annotations
 import bisect
 import functools
 from array import array
-from collections.abc import Iterator, Sequence
+from collections.abc import Iterable, Iterator, Sequence
 from typing import Any
 
 from spellwarden_scan.package import CodeBlock, TextFile
 from spellwarden_scan.rules import patterns as P
-from spellwarden_scan.rules.may_match import Words, odd_places, words_of
+from spellwarden_scan.rules.may_match import Sought, Words, odd_places, words_of
 
 
 def _best(ways: Sequence[tuple[str, ...]]) -> tuple[str, ...]:
@@ -33,7 +33,7 @@ def words(matcher: Any) -> tuple[str, ...]:
         return _best([words(matcher.source), words(matcher.sink)])
     if isinstance(matcher, P.Flagged):
         return _best([words(matcher.program), words(matcher.flag)])
-    return words_of(matcher)
+    return words_of(matcher.expression if isinstance(matcher, Sought) else matcher)
 
 
 @functools.lru_cache(maxsize=1024)
@@ -94,11 +94,16 @@ def lines_of(unit: TextFile | CodeBlock) -> tuple[Sequence[str], Rows]:
     return held
 
 
-def numbered(unit: TextFile | CodeBlock, *matchers: Any) -> Iterator[tuple[int, str]]:
-    """`(number, line)` of the lines of a file or a block in which one of `matchers` can match; a line has its number in the file."""
+def numbered(unit: TextFile | CodeBlock, *matchers: Any, also: Iterable[int] = (), longer: int = 0) -> Iterator[tuple[int, str]]:
+    """`(number, line)` of the lines of a file or a block in which one of `matchers` can match, in order; a line has its number in the file. `also` gives
+    the numbers of others, and with `longer` every line of that many characters is one."""
     lines, rows = lines_of(unit)
     first = unit.first_line if isinstance(unit, CodeBlock) else 1
-    for row in rows.holding(*matchers):
+    found = rows.holding(*matchers)
+    more = {number - first for number in also if 0 <= number - first < len(lines)}
+    if longer:
+        more.update(row for row, line in enumerate(lines) if len(line) >= longer)
+    for row in sorted(more.union(found)) if more else found:
         yield first + row, lines[row]
 
 

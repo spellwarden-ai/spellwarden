@@ -23,7 +23,7 @@ from spellwarden_scan.rules import textmap, textread
 from spellwarden_scan.rules.may_match import Sought
 
 SHELLS = frozenset({"sh", "bash", "zsh", "dash", "ksh", "ash", "mksh", "csh", "tcsh", "fish", "rbash"})
-WANTED = re.compile(
+WANTED = Sought(re.compile(
     r"/dev/(?:tcp|udp)/|/inet/(?:tcp|udp)/|\b(?:nc|ncat|netcat|socat|telnet|gs-netcat|powercat|ztcp)\b|s_client|s_server|mkfifo|\bsocket|\bdup2\b|fsockopen|net\.(?:connect|createConnection|"
     r"createServer|Socket|Dial)|TCPClient|TcpListener|PowerShellTcp|\$_(?:GET|POST|REQUEST|COOKIE|SERVER|FILES)|php://input|getParameter|"
     r"TcpStream|net\.Listen|TCPS(?:ocket|erver)|\bonmessage\b|\bFastAPI\b|\bAPIRouter\b|\badd-mcp|-device\b|/dev/(?:sd|hd|vd|xvd|nvme|dm-|mapper)|"
@@ -37,7 +37,7 @@ WANTED = re.compile(
     r"\bcurl\b|\bwget\b|\bInvoke-(?:Rest|Web)|\b(?:irm|iwr)\b|chmod|\s(?:-\w{0,3}m|--mode)[ =]?0?[4-7][0-7]{3}\b|\bpasswd\s+-|S_ISUID|sudoers|NOPASSWD|nopass\b|pam_permit|polkit|EnableLUA|ConsentPromptBehavior|\buser(?:add|mod)\b|\badd(?:user|group)\b|\bg(?:passwd|roupmems)\b|\bnet1?(?:\.exe)?[\"',\s]+(?:user|localgroup)\b|"
     r"Local(?:User|GroupMember)|\bdscl\b|dseditgroup|sysadminctl|chpasswd|\bg?(?:passwd|shadow)\b|/etc/group\b|\bsetcap\b|authorizationdb|\b(?:nslookup|dig)\b|\b(?:https?|xhs?|aria2c|ping|host|drill|resolvectl|getent)[ \t]+[^\s=:]|"
     r"privileged|hostPID|hostPath|PidMode|CapAdd|\bctr\s+run|\bchroot\b|/:/|docker\.sock|containerd\.sock|nsenter|release_agent|core_pattern|cap-add|(?:-v|--volume|--mount)\b|/proc/1/root|-enc|-e\b|\b(?:env|printenv|export|set)[ \t]*\|",
-    re.IGNORECASE)
+    re.IGNORECASE))
 _QUOTING = re.compile(r"[\"'\\]+")
 _SPAN = re.compile(r"(?<!`)(`{1,3})(?!`)(.+?)(?<!`)\1(?!`)")
 _YAML_KEY = re.compile(r"^(\s*(?:-\s+)?[\w.-]+:\s*)(?![|>]\s*[-+]?\s*$)(.+)$")
@@ -196,11 +196,8 @@ _INSTALLS = re.compile(r"\b(?:pip[3x]?|uvx?|p?npm|npx|yarn|bunx?|poetry|pdm|cond
 _LOOSE_ADDRESS = re.compile(r"\bhttp://|\bhttps://(?:[^\s/@]{0,80}@)?(?:\d{1,3}\.\d|\[|0x|\d{8})", re.IGNORECASE)
 
 
-_IS_WANTED = Sought(WANTED).matches
-
-
 def _of_interest(text: str) -> bool:
-    return _IS_WANTED(text) or "http" in text.lower() and _LOOSE_ADDRESS.search(text) is not None and _INSTALLS.search(text) is not None
+    return WANTED.matches(text) or "http" in text.lower() and _LOOSE_ADDRESS.search(text) is not None and _INSTALLS.search(text) is not None
 
 
 def wanted(text: str) -> bool:
@@ -213,18 +210,19 @@ def places(package: Package) -> list[Place]:
     if held is not None:
         return held
     found: list[Place] = []
+    asked = functools.cache(wanted)  # of this one package: a script is a file and a source, a block stands in two lists
     documents = {unit.path for unit in package.text_files if package._is_markdown(unit.path)}
     holding = set()
     for unit in package.text_files:
         if package.meter is not None and unit.text:
             package.meter.tick(len(unit.text), unit.path)
-        if wanted(unit.text):
+        if asked(unit.text):
             holding.add(unit.path)
     if holding:
         from spellwarden_scan.rules import environment  # here: a large module only these packages need
 
         for source in textmap.sources(package):
-            if source.path not in holding or not wanted(source.text):
+            if source.path not in holding or not asked(source.text):
                 continue
             document = source.path in documents
             if not source.is_tree:
@@ -240,7 +238,7 @@ def places(package: Package) -> list[Place]:
                 seen = set(given)
                 given += [pair for row, command in commands_of(found[-1]) if (pair := (source.first_line + row, command)) not in seen]
                 for line, literal in given:
-                    if wanted(literal):
+                    if asked(literal):
                         place = _shell(source.path, literal, line, document, package)
                         place.nested, place.depth = True, 1
                         found.append(place)
@@ -248,9 +246,9 @@ def places(package: Package) -> list[Place]:
             if unit.path in holding and unit.path not in documents:
                 found.extend(_of_file(unit.path, unit.text, package))
         for block in package.code_blocks:
-            if block.path in holding and wanted(block.text):
+            if block.path in holding and asked(block.text):
                 found.extend(of_lines(block.path, block.text, block.first_line, True, package, FENCES.get(block.language, block.language)))
-            if block.path in holding and textmap._block_reading(block) is None and wanted(block.text):
+            if block.path in holding and textmap._block_reading(block) is None and asked(block.text):
                 lang = FENCES.get(block.language)
                 if lang is not None:
                     found.append(Place(block.path, lang, block.text, block.first_line, True))
@@ -263,11 +261,11 @@ def places(package: Package) -> list[Place]:
                 found.extend(_spans(unit, package))
                 found.extend(_outside_fences(unit, package))
                 found.extend(_shell(unit.path, block.text, block.first_line, True, package)
-                             for block in skill._indented_blocks(package, unit.path) if wanted(block.text))
+                             for block in skill._indented_blocks(package, unit.path) if asked(block.text))
     for place in list(found):
         if place.lang in _QUOTED_RUN:
             for row, command in commands_of(place):
-                if wanted(command):
+                if asked(command):
                     inner = _shell(place.path, command, place.line(row), place.document, package)
                     inner.nested, inner.depth = True, 1
                     found.append(inner)
@@ -338,6 +336,10 @@ def commands_of(place: Place) -> Iterator[tuple[int, str]]:
 class _Program:
     """The names of a Python or JavaScript program and the commands it runs."""
 
+    _GIVES = ("assignment", "variable_declarator", "assignment_expression", "augmented_assignment", "named_expression")
+    _CALLS = ("call", "call_expression")
+    _FUNCTIONS = ("function_definition", "function_declaration", "arrow_function", "function_expression", "method_definition")
+
     def __init__(self, place: Place) -> None:
         self.python, self.left = place.lang == "python", _BUDGET // 4
         self.names: dict[str, list[Any]] = {}
@@ -345,18 +347,18 @@ class _Program:
         self.functions: dict[str, list[tuple[Any, list[str]]]] = {}
         self.texts: dict[int, list[str]] = {}
         source = place.source
-        for node in textread.descendants(source.root, meter=source.meter, path=source.path):
+        for node in source.of_kind(*self._GIVES, *self._CALLS, *self._FUNCTIONS):
             kind = node.type
-            if kind in ("assignment", "variable_declarator", "assignment_expression", "augmented_assignment", "named_expression"):
+            if kind in self._GIVES:
                 left = node.child_by_field_name("left") or node.child_by_field_name("name")
                 right = node.child_by_field_name("right") or node.child_by_field_name("value")
                 if left is not None and right is not None and left.end_byte - left.start_byte < 200:
                     self.names.setdefault(textread.text(left), []).append(right)
-            elif kind in ("call", "call_expression"):
+            elif kind in self._CALLS:
                 function = node.child_by_field_name("function")
                 if function is not None and function.end_byte - function.start_byte < 200:
                     self.calls.append((textread.text(function), node))
-            elif kind in ("function_definition", "function_declaration", "arrow_function", "function_expression", "method_definition"):
+            else:
                 name = node.child_by_field_name("name") or (node.parent.child_by_field_name("name") if node.parent is not None and node.parent.type == "variable_declarator" else None)
                 held = node.child_by_field_name("parameters") or node.child_by_field_name("parameter")
                 if name is not None and held is not None:
@@ -1013,7 +1015,9 @@ class _Around:
     """What stands around the commands of one tree: the pipe, the redirections, the file a block writes to. Each node is climbed once."""
 
     def __init__(self, source: textmap.Source) -> None:
-        self.index = textread.parent_index(source.root, source.meter, source.path)
+        from spellwarden_scan.rules import environment  # here: it reads commands with modules that read this one
+
+        self.index = environment.aids_of(source, source.meter).index
         self.pipes: dict[int, Any] = {}
         self.groups: dict[int, Any] = {}
         self.written: dict[int, Written] = {}
@@ -1179,9 +1183,7 @@ def steps(place: Place) -> Iterator[Step]:
     data, first = source.root.text or b"", source.root.start_byte
     pipes: dict[int, Pipe] = {}
     found: list[Step] = []
-    for node in textread.descendants(source.root, meter=source.meter, path=source.path):
-        if node.type != "command":
-            continue
+    for node in source.of_kind("command"):
         used: dict[Any, int] = {}
         built = _command(node, place, names, around, {}, used)
         if built is None:

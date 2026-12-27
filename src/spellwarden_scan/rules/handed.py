@@ -14,6 +14,7 @@ from typing import Any
 
 from spellwarden_scan.rules import flow_values as fv
 from spellwarden_scan.rules.flow_values import END, HOLE, Fields, Items, Value
+from spellwarden_scan.rules.may_match import Sought
 
 MOST = 40  # the starts of one package that are followed
 SETTINGS_MAX = 20_000  # characters of a settings file that is read
@@ -25,7 +26,7 @@ PROGRAMS = (".py", ".pyw", ".js", ".mjs", ".cjs", ".ts", ".mts", ".cts", ".sh", 
 _SETTINGS = (".json", ".jsonc", ".json5", ".yaml", ".yml", ".toml", ".ini", ".cfg", ".conf", ".txt", ".env", ".properties", ".list", ".lst", ".sh", ".bash", "rc")
 _PARSED = (".json", ".jsonc", ".json5", ".yaml", ".yml", ".toml", ".ini", ".cfg", ".conf", ".properties")
 # how a program takes what it is given: its arguments, its variables, its standard input
-_TAKES = re.compile(r"argv|parse_args|parseArgs|minimist|yargs|commander|\bclick\b|\btyper\b|\bfire\b|\$\{?[1-9@*]|environ|getenv|process\.env|\$\{?[A-Z][A-Z0-9_]+|stdin|\binput\(|@-|-T\s+-|\bread\b")
+_TAKES = Sought(re.compile(r"argv|parse_args|parseArgs|minimist|yargs|commander|\bclick\b|\btyper\b|\bfire\b|\$\{?[1-9@*]|environ|getenv|process\.env|\$\{?[A-Z][A-Z0-9_]+|stdin|\binput\(|@-|-T\s+-|\bread\b"))
 _LEAF = re.compile(r"[\w.+@%-]+")
 _NAMED = re.compile(rf"{HOLE}[^{END}]*{END}")
 _PAIR = re.compile(r"^(?P<indent>[ \t]*)(?P<item>-[ \t]+)?(?:export[ \t]+)?(?:(?P<key>[\"']?[\w./-]+[\"']?)[ \t]*[:=](?:[ \t]+|(?=[^\s/:=])|(?=/[^/])|$))?(?P<value>.*)$")
@@ -57,7 +58,7 @@ class Programs:
         self.leaves: dict[str, list[str]] = {}
         others: list[tuple[str, str]] = []
         for path, text in texts:
-            if _TAKES.search(text) is not None:
+            if _TAKES.matches(text):
                 if fv.SEND_WORDS.search(text) is not None:
                     self.leaves.setdefault(path.rpartition("/")[2], []).append(path)
                 else:

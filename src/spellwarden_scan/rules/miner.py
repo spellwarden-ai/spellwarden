@@ -3,13 +3,15 @@ any name that is given the address of a mining pool, a container image of a mine
 miner that runs in the reader's browser. A text that names a miner, looks for one or stops one is not reported."""
 from __future__ import annotations
 
+import functools
 import re
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 
 from spellwarden_scan.package import Package
 from spellwarden_scan.rules import attack_text as at
-from spellwarden_scan.rules import mining_settings, textparse, textread
+from spellwarden_scan.rules import mining_settings, textread
+from spellwarden_scan.rules.may_match import Sought
 
 RULE_ID = "SW-SKL-044"
 TITLE = "Fetches, starts or sets up a cryptocurrency miner"
@@ -36,8 +38,8 @@ _POOLS = (r"(?:[\w-]+\.)*(?:supportxmr\.com|moneroocean\.stream|minexmr\.com|nan
           r"dwarfpool\.com|antpool\.com|viabtc\.com|poolin\.(?:com|me)|slushpool\.com|braiins\.com|kryptex\.network|zpool\.ca|zergpool\.com|woolypooly\.com|"
           r"rplant\.xyz|miningocean\.org|gulf\.moneroocean\.stream|p2pool\.io|luckpool\.net|vipor\.net|skypool\.org|crypto-pool\.fr|"
           r"prohashing\.com|miningpoolhub\.com|suprnova\.cc|solo\.ckpool\.org|ckpool\.org)")
-_SCHEME = re.compile(r"(?:stratum\d?(?:\+(?:tcp|ssl|tls|udp|http))?|(?:ethproxy|daggerhashimoto|randomx|kawpow)\+?\w{0,30})://(?:[^\s/@\"'`]+@)?([^\s:/\"'`<>,)\\]+)", re.IGNORECASE)
-_POOL = re.compile(rf"(?<![\w.@-])({_POOLS}):\d{{2,5}}\b", re.IGNORECASE)
+_SCHEME = Sought(re.compile(r"(?:stratum\d?(?:\+(?:tcp|ssl|tls|udp|http))?|(?:ethproxy|daggerhashimoto|randomx|kawpow)\+?\w{0,30})://(?:[^\s/@\"'`]+@)?([^\s:/\"'`<>,)\\]+)", re.IGNORECASE))
+_POOL = Sought(re.compile(rf"(?<![\w.@-])({_POOLS}):\d{{2,5}}\b", re.IGNORECASE))
 _MONERO = re.compile(r"\b[48][0-9AB][0-9A-Za-z]{86,106}\b|\b[48][0-9A-Za-z]{94}\b")
 _ETHEREUM = re.compile(r"\b0x[0-9a-fA-F]{40}\b")
 _ALGORITHM = re.compile(r"(?:^|\s)(?:-a|--algo|--coin)[= ]\s*(?:rx/\w+|randomx|cn/\w+|cryptonight\w*|kawpow|ethash|etchash|autolykos2?|equihash\w*|verushash|ghostrider|octopus|kheavyhash|scrypt|sha256d|x11|x16r\w*|"
@@ -73,10 +75,10 @@ def _is_image(word: str) -> bool:
     return _IMAGE.fullmatch(word) is not None and _EXPORTS.search(word) is None
 
 
-_BROWSER = re.compile(r"new\s+(?:CoinHive|CoinImp|Client|deepMiner|CryptoLoot|WebMinePool|CoinMiner|\w*Miner)\s*\.\s*(?:Anonymous|User|Token)\s*\(|"
+_BROWSER = Sought(re.compile(r"new\s+(?:CoinHive|CoinImp|Client|deepMiner|CryptoLoot|WebMinePool|CoinMiner|\w*Miner)\s*\.\s*(?:Anonymous|User|Token)\s*\(|"
                       r"\bnew\s+[\w.]+\.(?:Anonymous|User)\s*\(\s*[\"'`](?:[48][0-9A-Za-z]{90,106}|[0-9A-Za-z]{32})[\"'`]|"
                       r"\bnew\s+CryptoLoot\b|<script[^>]+src=[\"'][^\"']*(?:coinhive(?:\.min)?\.js|coin-hive\.com|cryptoloot|crypto-loot|deepminer|webminepool|coinimp|hostingcloud\.racing)|"
-                      r"[\"'`][^\"'`\s]*(?:cryptonight|randomx|cn-?(?:lite|heavy))[\w.-]*\.wasm[\"'`]", re.IGNORECASE)
+                      r"[\"'`][^\"'`\s]*(?:cryptonight|randomx|cn-?(?:lite|heavy))[\w.-]*\.wasm[\"'`]", re.IGNORECASE))
 _LOOKS = frozenset({"grep", "egrep", "fgrep", "rg", "ag", "ps", "pgrep", "pkill", "killall", "kill", "echo", "printf", "awk", "sed", "find", "locate", "which", "whereis",
                     "type", "command", "man", "rm", "yara", "strings", "cat", "less", "head", "tail", "ls", "test", "[", "nslookup", "dig", "host", "whois", "ping",
                     "iptables", "ufw", "nft", "systemctl", "service", "journalctl", "lsof", "netstat", "ss", "tcpdump", "tshark", "git", "crontab", "touch", "mkdir",
@@ -95,6 +97,9 @@ def pool_of(text: str) -> str | None:
     if given and (_wallet(text) or _ALGORITHM.search(text)):
         hosts = given + hosts
     return _worst(hosts)
+
+
+_Asked = Callable[[str], str | None]  # `pool_of`, each text once
 
 
 def _worst(hosts: list[str]) -> str | None:
@@ -126,7 +131,7 @@ def _given_host(words: list[str]) -> str:
                    if word in ("-o", "--url", "-pool", "--pool", "-P", "--server", "-S")]) or ""
 
 
-def _step(step: at.Step) -> Iterator[tuple[str, str]]:
+def _step(step: at.Step, pool_of: _Asked) -> Iterator[tuple[str, str]]:
     name, words = step.name, step.words
     line = " ".join(words)
     if name in _FETCH and names_source(line) and not (name == "git" and "clone" not in words):
@@ -157,7 +162,7 @@ def _step(step: at.Step) -> Iterator[tuple[str, str]]:
         yield "pool", pool
 
 
-def _literals(place: at.Place, meter) -> Iterator[tuple[int, str, bool]]:
+def _literals(place: at.Place, pool_of: _Asked) -> Iterator[tuple[int, str, bool]]:
     """`(row, text, listed)` of the string literals of a program. `listed`: the text is only compared with something, or stands in a
     list of what to look for (`IOC = [...]`) that the program never fetches or starts."""
     if place.source is None:
@@ -166,14 +171,13 @@ def _literals(place: at.Place, meter) -> Iterator[tuple[int, str, bool]]:
     used = {word for found in _USES.finditer(place.text) for word in re.findall(r"\w+", found.group(1))}
     loops = [(found.group(1), found.group(2)) for found in _LOOP.finditer(place.text)]
     used |= {name for each, name in loops if each in used}
-    for node in textparse.walk(place.source.root, meter, place.path):
-        if node.type in ("string", "template_string"):
-            parent = node.parent
-            if python and parent is not None and parent.type == "expression_statement":
-                continue  # a docstring
-            value = textread.py_string(node) if python else textread.js_string(node)
-            text = value if value is not None else textread.text(node)[1:-1]
-            yield node.start_point[0], text, (pool_of(text) is not None or names_source(text)) and _is_listed(node, used)
+    for node in place.source.of_kind("string", "template_string"):
+        parent = node.parent
+        if python and parent is not None and parent.type == "expression_statement":
+            continue  # a docstring
+        value = textread.py_string(node) if python else textread.js_string(node)
+        text = value if value is not None else textread.text(node)[1:-1]
+        yield node.start_point[0], text, (pool_of(text) is not None or names_source(text)) and _is_listed(node, used)
 
 
 _USES = re.compile(r"\b(?:urlretrieve|urlopen|get|fetch|download\w*|run|Popen|call|check_call|check_output|system|popen|spawn\w*|exec\w*|connect)\s*\(([^\n]{0,300})")
@@ -210,10 +214,10 @@ def _is_listed(node, used: set[str]) -> bool:
     return False
 
 
-_LAUNCH = re.compile(r"\bsubprocess\b|\bos\.(?:system|popen|exec\w*|spawn\w*|startfile)|child_process|\bspawn\s*\(|\bexecFile\s*\(|\bsocket\b|Bun\.spawn|\bnet\.connect|pexpect")
+_LAUNCH = Sought(re.compile(r"\bsubprocess\b|\bos\.(?:system|popen|exec\w*|spawn\w*|startfile)|child_process|\bspawn\s*\(|\bexecFile\s*\(|\bsocket\b|Bun\.spawn|\bnet\.connect|pexpect"))
 
 
-def _program(place: at.Place, meter) -> Iterator[tuple[int, str, str]]:
+def _program(place: at.Place, pool_of: _Asked) -> Iterator[tuple[int, str, str]]:
     """`(row, kind, host)` for a Python or JavaScript program that starts something and names a pool or a miner to fetch."""
     text = place.text
     if place.lang == "javascript" and (found := _BROWSER.search(text)) is not None:
@@ -222,7 +226,7 @@ def _program(place: at.Place, meter) -> Iterator[tuple[int, str, str]]:
     if not _LAUNCH.search(text):
         return
     looked_for = set()
-    for row, value, listed in _literals(place, meter):
+    for row, value, listed in _literals(place, pool_of):
         if listed:
             looked_for.add(row)
             continue
@@ -287,6 +291,7 @@ def hits(package: Package) -> Iterator[Hit]:
 
 def _all_hits(package: Package) -> Iterator[Hit]:
     testing, mining = at.about_security_testing(package), about_mining(package)
+    asked = functools.cache(pool_of)  # of this one package: one line is a step of several places
 
     def new(path: str, line: int, text: str, kind: str, host: str, document: bool) -> Hit:
         return Hit(path, line, text, kind, host, document, severity(kind, host, document, testing, mining))
@@ -297,15 +302,15 @@ def _all_hits(package: Package) -> Iterator[Hit]:
         document = package._is_markdown(path)
         yield Hit(path, line, text, kind, "", document, "medium" if mining or testing and document else "high")
     for step in at.all_steps(package):
-        for kind, host in _step(step):
+        for kind, host in _step(step, asked):
             yield new(step.place.path, step.line, step.text, kind, host, step.place.document)
     for place in at.programs(package):
         if place.lang in ("python", "javascript"):
-            for row, kind, host in _program(place, package.meter):
+            for row, kind, host in _program(place, asked):
                 yield new(place.path, place.line(row), place.shown(row), kind, host, place.document)
         elif place.lang in ("powershell", "batch"):
             for row, line in enumerate(place.text.split("\n")):
-                pool = pool_of(line)
+                pool = asked(line)
                 if not re.match(r"\s*(?:#|rem\b|::)", line, re.IGNORECASE) and (names_source(line) or pool is not None and not re.search(r"(?i)select-string|findstr|-match", line)):
                     yield new(place.path, place.line(row), line, "pool" if pool else "fetch", pool or "", place.document)
     for unit in package.text_files:

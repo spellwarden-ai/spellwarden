@@ -31,8 +31,8 @@ import re
 from collections.abc import Callable, Iterator
 
 from spellwarden_scan.model import Finding
-from spellwarden_scan.package import Package
-from spellwarden_scan.rules import named_sources
+from spellwarden_scan.package import CodeBlock, Package, TextFile
+from spellwarden_scan.rules import named_sources, rows
 from spellwarden_scan.rules.skill import TITLES, _finding, logical_commands
 from spellwarden_scan.rules.skl_009_quoted import _STRIP
 from spellwarden_scan.rules.skl_009_quoted import _bins as _installed_by_older
@@ -144,12 +144,21 @@ def names_of(line: str, bins: frozenset[str] = frozenset()) -> tuple[str, frozen
     return ("npx", frozenset(names)) if names else None
 
 
+def _naming(unit: TextFile | CodeBlock, *matchers: re.Pattern[str]) -> Iterator[tuple[str, int, str]]:
+    """The commands of a unit that can name a program of `matchers` once their quote characters are gone. What `_marked` puts beside an `@` joins no word."""
+    held = unit.__dict__.get("_bare_commands")
+    if held is None:
+        commands = list(logical_commands(unit))
+        held = unit.__dict__["_bare_commands"] = commands, rows.Rows([_STRIP.sub("", text) for _path, _number, text in commands])
+    return map(held[0].__getitem__, held[1].holding(*matchers))
+
+
 def _bins(units: list) -> frozenset[str]:
     """The packages a file installs: what the older reading counts as installed, and what this unit reads as an install, in any
     version."""
     names = {name.lower() for name in _installed_by_older(units)}
     for unit in units:
-        for _path, _number, line in logical_commands(unit):
+        for _path, _number, line in _naming(unit, _PROGRAM):
             names |= _installed(_marked(line), _any_name)
     return frozenset(names)
 
@@ -167,11 +176,11 @@ def plain_findings(package: Package, older: frozenset[tuple[str, int | None]],
     bins = {path: _bins(group) for path, group in by_path.items()}
     reported: dict[tuple[str, str], set[str]] = {}
     for unit in units:
-        for path, number, line in logical_commands(unit):
+        for path, number, line in _naming(unit, _PROGRAM, _NPX) if older else ():
             if (path, number) in older and (read := names_of(line, bins[path])) is not None:
                 reported.setdefault((path, read[0]), set()).update(read[1])
     for unit in units:
-        for path, number, line in logical_commands(unit):
+        for path, number, line in _naming(unit, _PROGRAM, _NPX):
             if tick is not None:
                 tick(len(line) + 1, path)
             if (path, number) in older or (read := names_of(line, bins[path])) is None:

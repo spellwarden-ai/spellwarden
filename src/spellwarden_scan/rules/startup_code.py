@@ -11,8 +11,9 @@ from collections.abc import Iterator
 from spellwarden_scan.package import Package
 from spellwarden_scan.rules import attack_text as at
 from spellwarden_scan.rules import command_texts, program_values, textmap, textread
+from spellwarden_scan.rules.may_match import Sought
 
-SAID = re.compile(r"\b(?:site|user)customize\b|\.pth\b|PYTHONSTARTUP")
+SAID = Sought(re.compile(r"\b(?:site|user)customize\b|\.pth\b|PYTHONSTARTUP"))
 _LOADED = re.compile(r"(?:^|[/\\$]|\b)(?:site|user)customize\.py$")
 _PTH = re.compile(r"[\w$.}-]\.pth$")
 _PACKAGES = re.compile(r"site[-_]?packages|dist-packages|usersite|getsitepackages|purelib|platlib", re.IGNORECASE)
@@ -47,7 +48,7 @@ def found(package: Package) -> Iterator[tuple[str, int, str]]:
     """`(path, line, text)` of each place that puts such a file or sets the variable."""
     for each in command_texts.programs(package):
         text = each.source.text
-        if SAID.search(text) is None:
+        if not SAID.matches(text):
             continue
         writes = [run for run in each.runs if run.kind == "write"]
         around = ("site-packages " if _PACKAGES.search(text) is not None else "") + _strings(each.source) if writes else ""
@@ -60,7 +61,7 @@ def found(package: Package) -> Iterator[tuple[str, int, str]]:
             if not line.startswith(("#", "//")):
                 yield each.source.path, each.line or each.source.first_line + row, line
     for source in textmap.sources(package):
-        if source.lang == "bash" and SAID.search(source.text) is not None:
+        if source.lang == "bash" and SAID.matches(source.text):
             for row, line in enumerate(source.text.split("\n")):
                 if _SET.search(line) is not None and not line.lstrip().startswith("#"):
                     yield source.path, source.first_line + row, line.strip()

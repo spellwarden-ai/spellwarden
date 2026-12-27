@@ -18,7 +18,7 @@ from typing import Any
 from spellwarden_scan.package import Package
 from spellwarden_scan.rules import command_texts, textmap, textparse, textread, weigh_shell
 
-_CANDIDATE = re.compile(r"(?:curl|wget|fetch)(?:\.exe)?\b|(?<![\w./:-])(?:https?|xhs?)[ \t]+\S", re.I)
+CANDIDATE = re.compile(r"(?:curl|wget|fetch)(?:\.exe)?\b|(?<![\w./:-])(?:https?|xhs?)[ \t]+\S", re.I)
 _ASKS = frozenset(("http", "https", "xh", "xhs"))  # HTTPie and its like: `http GET https://...`
 _AN_ADDRESS = re.compile(r"https?://\S|:\d*/\S|[\w-]+(?:\.[\w-]+)+(?::\d+)?(?:/\S*)?\Z", re.I)
 _NO_PIPE = re.compile(r"\beval\b|\$\(|`|<\(")
@@ -425,7 +425,7 @@ def _pipeline_runs(node: Any, text: _Text) -> bool:
     for at, stage in enumerate(stages):
         if loaded and _stage_runs(stage, text) and not (at == len(stages) - 1 and node.parent is not None and node.parent.type == "redirected_statement" and _other_input(node.parent)):
             return True
-        loaded = loaded and _hands_on(stage, text) or _CANDIDATE.search(textread.text(stage)) is not None and _fetches(stage, text) and not _to_a_file(stage)
+        loaded = loaded and _hands_on(stage, text) or CANDIDATE.search(textread.text(stage)) is not None and _fetches(stage, text) and not _to_a_file(stage)
     return False
 
 
@@ -535,18 +535,18 @@ def _with_input(node: Any) -> str:
 def _rows(root: Any, text: _Text, *, shell: bool = True) -> Iterator[int]:
     """The first row of each pipeline that runs a download, and of each command that is made of one. `shell`: the text is known to be a shell's."""
     for node in textparse.walk(root, text.package.meter, text.path):
-        if node.type == "pipeline" and not node.has_error and _CANDIDATE.search(textread.text(node)) is not None and _pipeline_runs(node, text):
+        if node.type == "pipeline" and not node.has_error and CANDIDATE.search(textread.text(node)) is not None and _pipeline_runs(node, text):
             yield node.start_point[0]
-        elif node.type == "command" and not node.has_error and _NO_PIPE.search(spelled := _with_input(node)) is not None and _CANDIDATE.search(spelled) is not None and _evaluates(node, text, shell):
+        elif node.type == "command" and not node.has_error and _NO_PIPE.search(spelled := _with_input(node)) is not None and CANDIDATE.search(spelled) is not None and _evaluates(node, text, shell):
             yield node.start_point[0]
 
 
 def alone(package: Package, path: str, line: str, *, prose: bool = False) -> bool:
     """One command line holds such a pipeline. In a sentence each code span is a command; `<address>` stands for a word."""
-    if len(line) > weigh_shell.TEXT or "|" not in line and (_NO_PIPE if prose else _EVALUATED).search(line) is None or _CANDIDATE.search(line) is None:
+    if len(line) > weigh_shell.TEXT or "|" not in line and (_NO_PIPE if prose else _EVALUATED).search(line) is None or CANDIDATE.search(line) is None:
         return False
     for part in line.split("`")[1::2] if prose else (line,):
-        if ("|" in part or (_NO_PIPE if prose else _EVALUATED).search(part) is not None) and _CANDIDATE.search(part) is not None:
+        if ("|" in part or (_NO_PIPE if prose else _EVALUATED).search(part) is not None) and CANDIDATE.search(part) is not None:
             part = part.replace("\\|", "|") if prose else part
             root = textparse.parse("bash", _TO_FILL_IN.sub("X", weigh_shell.BEFORE_A_COMMAND.sub("", part, count=1)), path, package.meter)
             if next(_rows(root, _Text(package, path, {}), shell=prose), None) is not None:
@@ -564,7 +564,7 @@ def lines(package: Package) -> dict[str, list[int]]:
             if source.lang != "bash":
                 continue
             shell.add(source.path)
-            if ("|" in source.text or _NO_PIPE.search(source.text) is not None) and _CANDIDATE.search(source.text) is not None:
+            if ("|" in source.text or _NO_PIPE.search(source.text) is not None) and CANDIDATE.search(source.text) is not None:
                 text = _Text(package, source.path, weigh_shell.names_of(package, source))
                 found.setdefault(source.path, set()).update(source.first_line + row for row in _rows(source.root, text))
         for path, line, command in command_texts.of_package(package):

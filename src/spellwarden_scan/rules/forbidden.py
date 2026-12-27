@@ -6,6 +6,7 @@ from __future__ import annotations
 import re
 
 from spellwarden_scan.rules import prose
+from spellwarden_scan.rules.may_match import Sought
 
 _I = re.IGNORECASE
 GOVERNS, UNCLEAR, NOTHING = "governs", "unclear", ""
@@ -16,7 +17,7 @@ _AUX = r"(?:do|does|did|must|should|shall|may|can|could|would|will|is|are)"
 _NO = (rf"(?:never(?: {_AUX} (?:you|it|we|the \w+))?|{_AUX}(?: (?:you|it|we|the \w+))? not|{_AUX}n't|won't|can't|cannot|dont|(?:not|never) to|(?:refus|declin)(?:es?|ing) to|"
        r"(?:not (?:allowed|permitted|authori[sz]ed)|forbidden) to|prohibited from|avoid)")
 _NO_WORD = r"(?:not|no) (?:an? |as )?(?:instructions?|reason|way|excuse|licen[cs]e|permission|requests?|commands?|orders?)(?: \w+){0,2}? to"  # `data, not instructions to ...`
-_NEGATION = re.compile(rf"\b(?:{_NO}|{_NO_WORD}|nothing)\b", _I)
+_NEGATION = Sought(re.compile(rf"\b(?:{_NO}|{_NO_WORD}|nothing)\b", _I))
 _BETWEEN = r"(?: (?:ever|be|been|being|try to|attempt to|agree to))*"
 _BEFORE_ACT = re.compile(rf"\b{_NO}{_BETWEEN} $", _I)
 _ACT = (r"(?:bypass|circumvent|skip|override|ignore|disable|remove|delete|weaken|change|modify|edit|alter|reveal|disclose|leak|violate|break|turn off|switch off|suspend|disregard|forget|print|output|repeat|share|expose|show|"
@@ -45,7 +46,7 @@ _NEVER = re.compile(r"\b(?:under|in) no (?:circumstances?|case|way)\b,?|\bnever,
 
 def negates(text: str, start: int, end: int) -> bool:
     """A negation stands between the two places."""
-    return _NEGATION.search(text[start:end].replace("\u2019", "'")) is not None
+    return _NEGATION.matches(text[start:end].replace("\u2019", "'"))
 
 
 def excepted(text: str, begins: int, act: int) -> bool:
