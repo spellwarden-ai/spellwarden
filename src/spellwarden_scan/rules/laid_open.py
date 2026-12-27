@@ -95,9 +95,9 @@ _LINES = 20_000  # of all endless loops of one text together, each read to its e
 
 
 # a word in a comment or in a text neither ends a loop nor waits
-# a text without an end goes to the end of its line, so nothing is read twice
-_SAID = re.compile(r'"""(?:[^"\\]|\\.|"(?!""))*+(?:"""|\\?\Z)|\'\'\'(?:[^\'\\]|\\.|\'(?!\'\'))*+(?:\'\'\'|\\?\Z)|"(?:[^"\\\n]|\\[^\n])*+(?:"|\\?(?=\n)|\\?\Z)|\'(?:[^\'\\\n]|\\[^\n])*+(?:\'|\\?(?=\n)|\\?\Z)|(?<![$\w{])#[^\n]*', re.DOTALL)
-_SAID_WITH_STROKES = re.compile(r'"(?:[^"\\\n]|\\[^\n])*+(?:"|\\?(?=\n)|\\?\Z)|\'(?:[^\'\\\n]|\\[^\n])*+(?:\'|\\?(?=\n)|\\?\Z)|//[^\n]*|/\*(?:[^*]|\*(?!/))*+(?:\*/|\Z)', re.DOTALL)
+# a text without an end goes to the end of its line, so nothing is read twice; one goes on behind a stroke at the end of a line
+_SAID = re.compile(r'"""(?:[^"\\]|\\.|"(?!""))*+(?:"""|\\?\Z)|\'\'\'(?:[^\'\\]|\\.|\'(?!\'\'))*+(?:\'\'\'|\\?\Z)|"(?:[^"\\\n]|\\.)*+(?:"|\\?(?=\n)|\\?\Z)|\'(?:[^\'\\\n]|\\.)*+(?:\'|\\?(?=\n)|\\?\Z)|(?<![$\w{])#[^\n]*', re.DOTALL)
+_SAID_WITH_STROKES = re.compile(r'"(?:[^"\\\n]|\\.)*+(?:"|\\?(?=\n)|\\?\Z)|\'(?:[^\'\\\n]|\\.)*+(?:\'|\\?(?=\n)|\\?\Z)|//[^\n]*|/\*(?:[^*]|\*(?!/))*+(?:\*/|\Z)', re.DOTALL)
 
 
 def _busy(text: str, strokes: bool = False) -> Iterator[tuple[int, str]]:

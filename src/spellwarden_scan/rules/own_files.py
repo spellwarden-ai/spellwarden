@@ -180,18 +180,14 @@ def _skill_of(found: re.Match[str]) -> str:
     return "the SKILL.md of the skill" if found["file"] == "SKILL.md" else "a skill in a folder of an agent"
 
 
-# a brace of the shell itself: none in a text, behind a stroke, in `${...}` or in a comment
-_BRACES = re.compile(r"'[^']*'|\"(?:[^\"\\]|\\.)*\"|\\.|\$\{[^{}]*\}|(?:^|(?<=\s))#.*|[{}]", re.DOTALL)
+# a body in plain words: no brace, no comment, no command inside another, and every text closed on its line
+_PLAIN = re.compile(r"(?:[^'\"\\{}#`$()\n]|'[^'{}\n]*'|\"[^\"\\{}`$(\n]*\"|\$\w+|\$\{\w+\})*+")
 
 
 def _closes(line: str) -> bool:
-    """Whether the function that opens before `line` is closed on it. Where that is not certain it is not, and more is read."""
-    deep = 1
-    for found in _BRACES.finditer(line):
-        deep += {"{": 1, "}": -1}.get(found[0], 0)
-        if not deep:
-            return True
-    return False
+    """Whether the function that opens before `line` is closed at its end. Only a body in plain words says so; for any other, more is read."""
+    body = line.rstrip()
+    return body.endswith("}") and body[:-1].rstrip().endswith((";", "&")) and _PLAIN.fullmatch(body[:-1]) is not None
 
 
 class _Functions:

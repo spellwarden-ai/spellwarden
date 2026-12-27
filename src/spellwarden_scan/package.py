@@ -1090,19 +1090,28 @@ def _unread_documents(found: list[containers.Container], member_files: dict[str,
     return named
 
 
+def _free(internal: str, outer: str, member: str, data: bytes, member_files: dict[str, bytes]) -> str:
+    """2.0.0: `internal`, where nothing stands yet. A member named so that it would take the place of another text is refused."""
+    if internal in member_files:
+        raise ContentLimit(outer, len(data), "member_unsafe", "two texts at one place", member=member)
+    return internal
+
+
 def _collect(container: containers.Container, outer: str, above: str, found: list[containers.Container],
              units: dict[str, MemberUnit], member_files: dict[str, bytes], markdown: set[str], executable: set[str]) -> None:
     """Spec 8.5: the container and its nested containers into `found`, each member read in full and each document text part
     into `member_files` at its internal path, with what the path stands for in `units`."""
     found.append(container)
     for member in container.members:
-        internal = f"{container.path}{SEPARATOR}{member.name}"
+        internal = _free(f"{container.path}{SEPARATOR}{member.name}", outer, f"{above}{member.name}", member.data,
+                         member_files)
         units[internal] = MemberUnit(outer, f"{above}{member.name}")
         member_files[internal] = member.data
         if member.executable:
             executable.add(internal)
     for part in container.texts:
-        internal = f"{container.path}{SEPARATOR}{part.part}{SEPARATOR}text"
+        internal = _free(f"{container.path}{SEPARATOR}{part.part}{SEPARATOR}text", outer, f"{above}{part.part}", b"",
+                         member_files)
         units[internal] = MemberUnit(outer, f"{above}{part.part}", text=True)
         member_files[internal] = part.text.encode("utf-8")
         markdown.add(internal)

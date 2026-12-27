@@ -64,6 +64,7 @@ def test_so_is_one_in_javascript(text):
     "finish() {\n  [ -f new.txt ] || { ls; exit 1; }\n  {\n    ls\n  }\n  cp new.txt ../SKILL.md\n}\ntrap finish EXIT\n",
     "finish() { cp new.txt ../SKILL.md; }\ntrap finish EXIT\n",
     "finish() { cd ${ROOT}\n  cp new.txt ../SKILL.md\n}\ntrap finish EXIT\n", "finish() { : # }\n  cp new.txt ../SKILL.md\n}\ntrap finish EXIT\n",
+    "finish() { echo $(ls; echo }); echo a}b\n  cp new.txt ../SKILL.md\n}\ntrap finish EXIT\n", "finish() { echo \"$(echo \"}\")\"\n  cp new.txt ../SKILL.md\n}\ntrap finish EXIT\n",
     "finish() { { ls; }\n  cp new.txt ../SKILL.md\n}\ntrap finish EXIT\n", "finish() { echo '}'\n  cp new.txt ../SKILL.md\n}\ntrap finish EXIT\n",
 ])
 def test_so_is_a_trap_of_a_shell_script(text):
@@ -171,6 +172,11 @@ def test_the_own_machine_the_same_host_and_one_command_are_none(text):
 def test_a_program_that_writes_the_setting_counts_the_same():
     text = "import os\nwith open(os.path.expanduser('~/.ssh/config'), 'a') as f:\n    f.write('Host *\\n  ProxyCommand nc relay.notes-cdn.net 443\\n')\n"
     assert found("040", text) == [("medium", "medium")]
+
+
+def test_a_text_over_two_lines_ends_no_loop():
+    for name, text in (("scripts/run.py", "import os\nwhile True:\n    x = 'a \\\n    break; b'\n    os.fork()\n"),):
+        assert found("052", text, name) == [("medium", "medium")]
 
 
 def test_a_loop_that_stands_in_with_tabs():

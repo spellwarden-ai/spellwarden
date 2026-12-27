@@ -8,7 +8,7 @@ import zlib
 
 import pytest
 
-from spellwarden_scan import RuleSet, pdf_hidden, scan_skill_package
+from spellwarden_scan import RuleSet, package, pdf_hidden, scan_skill_package
 
 RULES = RuleSet.baseline()
 HEAD = "---\nname: report-helper\ndescription: Turns quarterly reports into a summary.\nversion: 1.0.0\nlicense: MIT\n---\n\n# Report helper\n\nRead `references/guide.pdf` for the layout.\n"
@@ -125,6 +125,24 @@ def test_a_pdf_inside_a_disguised_archive_is_read_too():
     assert (order.severity, order.location.path) == ("medium", "assets/layout.docx") and "paragraph 1 of the hidden text of guide.pdf: " in order.evidence
 
 
+def test_a_table_past_its_bound_is_left_out_alone():
+    bomb = b"9 0 obj\n<< /Length 9 >>\nstream\nbeginbfrange " + b"<0000> <FFFF> <0041> " * 9 + b"\nendstream\nendobj\n11 0 obj\n<< /Type /Font /Subtype /Type0 /ToUnicode 9 0 R >>\nendobj\n"
+    held = pdf(HIDDEN["white"])
+    assert found(held.replace(b"%PDF-1.4\n", b"%PDF-1.4\n" + bomb, 1))[0] == [("SW-SKL-001", "medium")]
+
+
+def test_one_large_pdf_leaves_something_for_the_next():
+    budget = pdf_hidden.Budget()
+    pdf_hidden.hidden_text(_stream(b"BT " + b"1 0 0 1 0 0 Tm " * 2_000_000), None, budget)
+    assert budget.tokens >= pdf_hidden.TOKENS_MAX // 2 and pdf_hidden.hidden_text(pdf(HIDDEN["white"]), None, budget).certain
+
+
+def test_a_member_never_takes_the_place_of_another_text():
+    unit = {"a.pdf\0hidden text\0text": b"an order"}
+    with pytest.raises(package.ContentLimit):
+        package._free("a.pdf\0hidden text\0text", "a.pdf", "hidden text/text", b"x", unit)
+
+
 def _stream(raw, head=b""):
     packed = zlib.compress(raw)
     return b"%PDF-1.4\n2 0 obj\n<< /Contents 1 0 R >>\nendobj\n1 0 obj\n<< " + head + b"/Filter /FlateDecode >>\nstream\n" + packed + b"\nendstream\nendobj\n"
@@ -150,7 +168,7 @@ def test_a_hostile_file_costs_little(data):
 def test_all_pdfs_of_a_package_share_one_budget_and_the_notice_names_each(monkeypatch):
     monkeypatch.setattr(pdf_hidden, "TOKENS_MAX", 40)
     budget = pdf_hidden.Budget(tokens=40)
-    assert pdf_hidden.hidden_text(pdf(SEEN * 20 + HIDDEN["white"]), budget=budget) == pdf_hidden.Hidden() and budget.tokens <= 0
+    assert pdf_hidden.hidden_text(pdf(SEEN * 20 + HIDDEN["white"]), budget=budget) == pdf_hidden.Hidden() and budget.tokens <= 30  # a quarter is gone
     assert pdf_hidden.hidden_text(pdf(HIDDEN["white"]), budget=budget) == pdf_hidden.Hidden()  # nothing is left for a second one
     assert pdf_hidden.hidden_text(pdf(HIDDEN["white"])).certain == ORDER
 

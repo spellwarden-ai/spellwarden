@@ -20,6 +20,9 @@ TEXT_KEPT = 200_000  # characters of hidden text of all of them
 OBJECTS_MAX = 50_000
 STRING_MAX = 70_000  # bytes of one text in brackets; the format allows 32,767
 CODES_MAX = 70_000  # characters of the table of one font
+TABLE_STEPS = 2 * CODES_MAX  # characters that the rows of one table may name, the same ones counted again
+TABLES_MAX = 4_000_000  # the same of all tables of a package
+SHARE = 4  # one PDF takes at most this part of what is left for all of them
 NEST_MAX = 28  # graphics states kept inside each other, as the format allows
 
 _OBJECT = re.compile(rb"(?<!\d)(\d{1,9})[\s]{1,4}\d{1,5}[\s]{1,4}obj\b")
@@ -57,6 +60,17 @@ class Budget:
     decoded: int = DECODED_MAX
     tokens: int = TOKENS_MAX
     kept: int = TEXT_KEPT
+    tables: int = TABLES_MAX
+
+    def share(self) -> Budget:
+        """What one PDF may take, so that a large one leaves something for the next."""
+        return Budget(self.decoded // SHARE, self.tokens // SHARE, self.kept // SHARE, self.tables // SHARE)
+
+    def pay(self, had: Budget, left: Budget) -> None:
+        self.decoded -= had.decoded - left.decoded
+        self.tokens -= had.tokens - left.tokens
+        self.kept -= had.kept - left.kept
+        self.tables -= had.tables - left.tables
 
 
 @dataclass(frozen=True)
@@ -119,13 +133,13 @@ def _written(raw: bytes) -> str:
 
 def _codes(table: bytes, budget: Budget) -> _Codes:
     codes = _Codes()
-    at = 0
+    at, steps = 0, min(budget.tables, TABLE_STEPS)
     while (block := _TABLE.search(table, at)) is not None:
         at = table.find(b"end" + block[1], block.end())
         at = len(table) if at < 0 else at
         for row in (_PAIR if block[1] == b"bfchar" else _ROW).finditer(table, block.end(), at):
-            budget.tokens -= 1
-            if len(codes.known) >= CODES_MAX or budget.tokens <= 0:
+            steps, budget.tables = steps - 1, budget.tables - 1
+            if len(codes.known) >= CODES_MAX or steps <= 0:
                 raise _Past
             first = _number(row[1])
             codes.width = max(codes.width, (len(re.sub(rb"\s", b"", row[1])) + 1) // 2)
@@ -133,7 +147,7 @@ def _codes(table: bytes, budget: Budget) -> _Codes:
                 codes.known[first] = _written(row[2])
                 continue
             many = min(max(_number(row[2]) - first + 1, 0), 65536, CODES_MAX - len(codes.known))
-            budget.tokens -= many  # rows may name the same characters again and again
+            steps, budget.tables = steps - many, budget.tables - many  # rows may name the same characters again and again
             if row[4] is not None:
                 listed = zip(range(many), _HEX.findall(row[4]), strict=False)
                 codes.known.update({first + more: _written(each) for more, each in listed})
@@ -363,7 +377,8 @@ def _pages(streams: dict[int, tuple[bytes, bytes]], says: dict[int, bytes]) -> I
 
 def hidden_text(data: bytes, tick: Callable[[int], None] | None = None, budget: Budget | None = None) -> Hidden:
     """The hidden text of the PDF `data`; empty where there is none or where it is not read."""
-    budget, made = budget or Budget(), []
+    whole, made = budget or Budget(), []
+    budget, had = whole.share(), whole.share()
     if len(data) > FILE_MAX or min(budget.decoded, budget.tokens, budget.kept) <= 0:
         return Hidden()
     try:
@@ -384,6 +399,7 @@ def hidden_text(data: bytes, tick: Callable[[int], None] | None = None, budget: 
             page.read()
     except (_Past, OverflowError):
         pass  # the notice says that the PDF was not read as a whole
+    whole.pay(had, budget)
     return Hidden(_lines(made, True), _lines(made, False))
 
 
@@ -396,13 +412,16 @@ def _lines(made: list[list[tuple[str, bool]]], certain: bool) -> str:
 def _fonts(says: dict[int, bytes], streams: dict[int, tuple[bytes, bytes]], budget: Budget) -> dict[str, list[_Codes | None]]:
     """The tables of characters by the name a page gives a font. Two pages may use one name for two fonts: both are kept."""
     tables: dict[int, _Codes | None] = {}
-    made: dict[int, _Codes] = {}  # by the stream: many fonts may name one
+    made: dict[int, _Codes | None] = {}  # by the stream: many fonts may name one
     for number, head in says.items():
         found = _TO_UNICODE.search(head)
         if found is not None and int(found[1]) in streams:
             table = int(found[1])
             if table not in made:
-                made[table] = _codes(streams[table][1], budget)
+                try:
+                    made[table] = _codes(streams[table][1], budget)
+                except _Past:  # this table alone is left out: the pages are read as the bytes stand
+                    made[table] = None
             tables[number] = made[table]
         elif b"/Font" in head and b"/Subtype" in head:
             tables[number] = None
