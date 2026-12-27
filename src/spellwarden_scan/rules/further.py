@@ -7,7 +7,7 @@ from dataclasses import dataclass, replace
 from typing import Any
 
 from spellwarden_scan.package import Package, SecondView, View
-from spellwarden_scan.rules import context, fetched_orders, from_address, gathered, laid_open, named_sources, own_files, secret_search, sent, turned_traffic
+from spellwarden_scan.rules import context, fetched_orders, from_address, gathered, hidden_orders, laid_open, named_sources, own_files, secret_search, sent, turned_traffic
 
 
 _SECRET = frozenset({"environment", "agents", "pushed"})  # of the kinds of `sent.Hit` and `gathered.Hit`
@@ -63,6 +63,7 @@ def _of_a_skill(*readers: Callable[[Package], Iterator[Any]]) -> Callable[[Packa
 
 
 FORMS: dict[str, tuple[Callable[[Package], Iterator[Form]], ...]] = {
+    "SW-SKL-001": (_of(hidden_orders.hits),),
     "SW-SKL-005": (_of_a_skill(own_files.changes, own_files.traps, own_files.orders),),
     "SW-SKL-008": (_of_sent("facts", "address", "past"), _environment, _of(gathered.profile, gathered.written_out, gathered.agent_settings, gathered.pushed, gathered.hook_sends)),
     "SW-SKL-009": (_of(from_address.installs, named_sources.sources),),

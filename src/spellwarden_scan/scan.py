@@ -10,7 +10,7 @@ import re
 from collections import Counter
 from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence
 
-from spellwarden_scan import advisories, lint
+from spellwarden_scan import advisories, lint, pdf_hidden
 from spellwarden_scan import capabilities as can_do
 from spellwarden_scan import reviewed as reviewed_lines
 from spellwarden_scan.rules.growth_skl_040 import accepted_notice
@@ -655,7 +655,8 @@ def split_member(finding: Finding, units: Mapping[str, MemberUnit]) -> Finding:
     line = finding.location.line
     evidence = _displayed(finding.evidence)
     if unit.text and line is not None:
-        evidence = bounded_evidence(f"paragraph {line} of the text of {unit.member}: {evidence}")
+        text = f"its {unit.member}" if unit.member in (pdf_hidden.CERTAIN, pdf_hidden.LIKELY) else f"the text of {unit.member}"
+        evidence = bounded_evidence(f"paragraph {line} of {text}: {evidence}")
     location = Location(unit.container, None, unit.member, line)
     return dataclasses.replace(finding, location=location, evidence=evidence, reviewed=None)
 

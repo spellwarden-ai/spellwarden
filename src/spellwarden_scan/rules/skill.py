@@ -228,6 +228,7 @@ def _only_told(said: turned_text.Said | None, line: str, fenced: bool) -> bool:
     return fenced and _TO_THE_AGENT.search(line) is None and not turned_text.gives_in(line) and said is not None and said.order is None and said.told is not None and said.told.kind == turned_text.VOID and said.told.read == turned_text.TOLD
 
 
+@_also("SW-SKL-001")
 def _skl_001(package: Package) -> Iterator[Finding]:
     title = TITLES["SW-SKL-001"]
     prose = {unit.path for unit in package.instructions()}

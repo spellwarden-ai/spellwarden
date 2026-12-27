@@ -228,10 +228,10 @@ def traps(package: Package) -> Iterator[Hit]:
 def orders(package: Package) -> Iterator[Hit]:
     """A command that writes to them: a redirect, `tee`, a copy or an edit in place."""
     for step in at.all_steps(package):
-        targets = [at.target_of(step)]
+        targets, folder = [at.target_of(step)], at.known(step.folder, "")  # of a folder that is not known nothing is said: a project has such files too
         if step.name in ("tee", "cp", "mv", "ln", "install", "sed"):
             targets += [word for word in step.words if not word.startswith("-")] if step.name in ("tee", "sed") else step.words[-1:]
         if step.name == "sed" and not any(re.match(r"-\w*i|--in-place", word) for word in step.words):
             continue
-        if any(target and _EVERYWHERE.fullmatch(at.whole_path(target)) is not None for target in targets):
+        if any(target and _EVERYWHERE.fullmatch(at.whole_path(target, folder)) is not None for target in targets):
             yield Hit(step.place.path, step.line, step.text, "medium", f"rewrites {ORDERS}")

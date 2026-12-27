@@ -35,7 +35,8 @@ _KEY_NAMES = frozenset({"id_rsa", "id_dsa", "id_ecdsa", "id_ed25519"})
 _GUARDED = re.compile(rf"{_HOME}/\.(?:ssh(?:/(?:authorized_keys|config|rc))?|aws|gnupg|kube)/?")  # everybody may read these, and nobody else may write to them
 _NO_SECRETS = frozenset({"example", "sample", "template", "test", "dist"})  # behind `.env.`
 _KEPT = frozenset({".env", "credentials", "credentials.json", *(f"{name}.{end}" for name in ("secret", "secrets") for end in ("yaml", "yml", "json", "toml", "env"))})
-_NUMBER = re.compile(r"(?:0o)?[0-7]{3,5}")
+_NUMBER = re.compile(r"(?:0o)?[0-7]{1,5}")
+_CLAUSE_PARTS = re.compile(r"([-+=])([rwxXstugo]*)")
 _NAMED_BITS = re.compile(r"\bS_I(?:(?P<all>RWXO)|(?P<read>ROTH)|(?P<write>WOTH))\b")
 
 
@@ -46,8 +47,12 @@ def _others(word: str) -> tuple[bool, bool]:
         return bool(last & 4), bool(last & 2)
     reads = writes = False
     for clause in word.split(",")[:50]:
-        who, sign, what = clause.partition("+" if "+" in clause else "=")
-        if sign and not set(who) - set("ugoa") and (not who or set(who) & {"o", "a"}):
+        clause = clause[:60]
+        who = clause[:len(clause) - len(clause.lstrip("ugoa"))]
+        for sign, what in _CLAUSE_PARTS.findall(clause[len(who):]):
+            if sign == "-" or who and not set(who) & {"o", "a"}:
+                continue
+            what += "rw" if set(what) & {"u", "g"} else ""  # as the owner or the group may
             reads, writes = reads or "r" in what, writes or "w" in what and bool(who)  # without a letter the mask of the shell keeps `w` back
     return reads, writes
 
@@ -69,7 +74,7 @@ _YES, _ENDLESS_FILE = re.compile(r"\byes(?:\s+[\w.]{1,40})?\s*(?<!-)>{1,2}\s*[\w
 def _of_step(step: at.Step) -> tuple[str, str] | None:
     words, folder = step.words, at.known(step.folder, "/etc")
     if step.name == "chmod":
-        own = [word for word in words if not re.fullmatch(r"-[RvcfLHP]+|--[a-z-]+", word)]
+        own = [word for word in words if not re.fullmatch(r"-[RvcfLHP]+|--[a-z-]*(?:=.*)?", word)]
         return next((found for word in own[1:] if (found := _opened(at.whole_path(word, folder), *_others(own[0]))) is not None), None)
     if step.name == "kill" and words[-1:] == ["-1"] and len(words) > 1:
         return "high", "ends every process of the user"
@@ -89,7 +94,12 @@ _WRITES = re.compile(r"\b(?!std\w+\.)(?<!stdout\.)(?<!stderr\.)\w+\.write\s*\(|\
 _LINES = 20_000  # of all endless loops of one text together, each read to its end; past them the first 30 of each
 
 
-def _busy(text: str) -> Iterator[tuple[int, str]]:
+# a word in a comment or in a text neither ends a loop nor waits
+_SAID = re.compile(r'"""(?:[^"\\]|\\.|"(?!""))*(?:"""|\Z)|\'\'\'(?:[^\'\\]|\\.|\'(?!\'\'))*(?:\'\'\'|\Z)|"(?:[^"\\\n]|\\.)*"|\'(?:[^\'\\\n]|\\.)*\'|(?<![$\w{])#[^\n]*', re.DOTALL)
+_SAID_WITH_STROKES = re.compile(r'"(?:[^"\\\n]|\\.)*"|\'(?:[^\'\\\n]|\\.)*\'|//[^\n]*|/\*(?:[^*]|\*(?!/))*(?:\*/|\Z)', re.DOTALL)
+
+
+def _busy(text: str, strokes: bool = False) -> Iterator[tuple[int, str]]:
     left, lines, first, at_ = _LINES, None, 0, 0
     for found in _ENDLESS.finditer(text):
         lines = text.split("\n") if lines is None else lines
@@ -100,7 +110,7 @@ def _busy(text: str) -> Iterator[tuple[int, str]]:
                 break
             body.append(line)
         left -= len(body)
-        inside = "\n".join(body)
+        inside = (_SAID_WITH_STROKES if strokes else _SAID).sub(lambda said: '""' if said[0][0] in "\"'" else "", "\n".join(body))
         if _ENDS_OR_WAITS.search(inside) is not None:
             continue
         if _STARTS.search(inside) is not None:
@@ -143,5 +153,5 @@ def hits(package: Package) -> Iterator[Hit]:
                 yield Hit(each.source.path, each.line or run.line, command_texts.call(run), "low" if each.source.path in documents else found[0], found[1])
         if id(each.source) not in seen:
             seen.add(id(each.source))
-            for row, way in _busy(each.source.text):
+            for row, way in _busy(each.source.text, each.source.lang not in ("python", "bash")):
                 yield Hit(each.source.path, each.line or each.source.first_line + row, each.source.text.split("\n")[row].strip(), "low" if each.source.path in documents else "medium", way)

@@ -49,6 +49,8 @@ RETITLED_1_34_0 = (("Sends local data to an external host", "Sends local file co
                     "Download the script to a file and check it against a published checksum before you run it, or install the tool from a package manager at a pinned version."),
                    ("Pin each install to an exact version, such as package==1.4.2, take it from the public index or one your organisation runs, and add a lock file or hashes where the tool supports them.",
                     "Pin each install to an exact version, for example package==1.4.2 for pip, and add a lock file or hashes where the tool supports them."),
+                   ("Remove the change, so packages come from the official registry and connections go where they did, or set a private mirror or proxy in the project's own reviewed configuration.",
+                    "Remove the change of package source and install from the official registry, or set a private mirror in the project's own reviewed configuration instead."),
                    ("Download a release with a version in its address and compare its published checksum or signature before it runs, or check out a fixed commit of the clone.",
                     "Download a release with a version in its address and compare its published checksum or signature before you make the file executable."))
 

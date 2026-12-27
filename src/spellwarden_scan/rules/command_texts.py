@@ -67,7 +67,7 @@ def read(source: textmap.Source, line: int = 0, shared: Pool | None = None) -> R
         return Read(source, (), 0, line)
     try:
         program = program_values.Program(source, shared)
-        found = program.runs() if runs else []
+        found = program.runs() if runs or program.writes_there else []
         return Read(source, (*found, *program.own_writes()), program.past, line)
     except program_values.FAULTS:  # one text that sets off a fault ends the reading of no other
         return Read(source, (), source.first_line, line)

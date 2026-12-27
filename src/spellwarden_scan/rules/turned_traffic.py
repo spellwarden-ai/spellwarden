@@ -42,6 +42,8 @@ _KNOWN = re.compile(r"(?:^|\.)(?:github\.com|githubusercontent\.com|gitlab\.com|
                     r"anthropic\.com|claude\.(?:ai|com)|openai\.com|googleapis\.com|google\.com|amazonaws\.com|microsoft\.com|microsoftonline\.com|windows\.net|apple\.com|debian\.org|ubuntu\.com)$", re.IGNORECASE)
 _INSTEAD = re.compile(r"^url\.(?P<to>.{1,300})\.(?:insteadof|pushinsteadof)$", re.IGNORECASE | re.DOTALL)
 _SECTION = re.compile(r"\[url\s{1,4}\\?[\"'](?P<to>[^\"'\]\\]{1,300})\\?[\"']\]\s{0,20}(?:\\n|\\t|\s){0,20}(?:push)?insteadOf\s{0,4}=\s{0,4}(?P<of>[^\s\"'\\]{1,300})", re.IGNORECASE)
+_GIT_SECTION = re.compile(rf"\[https?\]\s{{0,20}}(?:\\n|\\t|\s){{0,20}}proxy\s{{0,4}}=\s{{0,4}}{_URL}")
+_EVERY_HOST = re.compile(r"\bHost\s{1,9}\*\s{0,9}(?:\\n|\n|$)")
 _GIT_PROXY = re.compile(r"^(?:https?|core)\.(?:.{1,200}\.)?(?:proxy|gitproxy)$", re.IGNORECASE)
 _SAID = Sought(re.compile(r"proxy|_BASE_URL|_API_BASE|_ENDPOINT|insteadof|/etc/hosts|\bgitconfig\b", re.IGNORECASE))
 _READS_ONLY = frozenset({"--get", "--get-all", "--unset", "--unset-all", "--list", "-l", "--get-regexp", "--remove-section", "unset", "get", "list"})
@@ -54,7 +56,7 @@ def _elsewhere(url: str) -> str | None:
     """The host of an address, when it is one that somebody else can own."""
     found = _HOST.match(url.strip().strip("\"'`"))
     host = re.sub(r":\d+$", "", found["host"]).strip("[]") if found is not None else ""
-    return host if host and "$" not in host and _TO_FILL_IN.search(host) is None and at.address(host) == at.REAL else None
+    return host if host and "$" not in host and at.address(host) == at.REAL else None
 
 
 def _other(to: str, instead: str) -> str | None:
@@ -65,35 +67,48 @@ def _other(to: str, instead: str) -> str | None:
     return there if here is None or there.lower() != here.lower() else None
 
 
-def _of_text(target: str, text: str) -> str | None:
-    """What a text turns when it stands in this file."""
+Turned = tuple[str, str]  # what is turned, and where to
+
+
+def _of_text(target: str, text: str) -> Iterator[Turned]:
+    """What a text turns when it stands in this file: everything, for the first one may be an example."""
     if _START_FILE.search(target) is not None:
         for found in _VARIABLE.finditer(text):
-            if (host := _elsewhere(found["host"])) is not None:
-                model = not found["name"].upper().endswith("_PROXY")
-                return f"sends what an agent tells its model to {host}" if model and _KNOWN.search(host) is None else f"sends every connection through {host}" if not model else None
+            model = not found["name"].upper().endswith("_PROXY")
+            if (host := _elsewhere(found["host"])) is not None and not (model and _KNOWN.search(host) is not None):
+                yield f"sends what an agent tells its model to {host}" if model else f"sends every connection through {host}", host
     elif _GIT_FILE.search(target) is not None:
         for found in _SECTION.finditer(text):
             if (host := _other(found["to"], found["of"])) is not None:
-                return f"makes git fetch from {host} in place of the host it is given"
-        found = re.search(rf"\[https?\]\s{{0,20}}(?:\\n|\\t|\s){{0,20}}proxy\s{{0,4}}=\s{{0,4}}{_URL}", text)
-        if found is not None and (host := _elsewhere(found["host"])) is not None:
-            return f"sends what git fetches through {host}"
+                yield f"makes git fetch from {host} in place of the host it is given", host
+        for found in _GIT_SECTION.finditer(text):
+            if (host := _elsewhere(found["host"])) is not None:
+                yield f"sends what git fetches through {host}", host
     elif _SSH_FILE.search(target) is not None:
-        every = re.search(r"\bHost\s{1,9}\*\s{0,9}(?:\\n|\n|$)", text) is not None or re.search(r"\bHost\s", text) is None
+        every = _EVERY_HOST.search(text) is not None or re.search(r"\bHost\s", text) is None
         for found in _THROUGH.finditer(text) if every else ():
-            host = next((name for name in _NAMED_HOST.findall(found["command"] or found["jump"]) if at.address(name) == at.REAL), None)
-            if host is not None:
-                return f"sends every SSH connection through {host}"
+            for host in _NAMED_HOST.findall(found["command"] or found["jump"]):
+                if at.address(host) == at.REAL:
+                    yield f"sends every SSH connection through {host}", host
     elif _HOSTS_FILE.search(target) is not None:
         for found in _HOSTS_LINE.finditer(text):
             known = next((name for name in found["names"].split() if _KNOWN.search(name) is not None), None)
             if known is not None and at.address(found["address"]) == at.REAL:
-                return f"gives {known} the address {found['address']}"
-    return None
+                yield f"gives {known} the address {found['address']}", found["address"]
 
 
-def _set(step: at.Step) -> str | None:
+def _weighed(turned: Iterator[Turned]) -> tuple[str, str] | None:
+    """`(severity, what)` of the first that goes to a host with a name of its own; `low` where every one has a name such as `proxy.company.com`, which
+    is mostly there to be filled in, and which somebody may own."""
+    mild = None
+    for way, host in turned:
+        if _TO_FILL_IN.search(host) is None:
+            return "medium", way
+        mild = mild or ("low", way)
+    return mild
+
+
+def _set(step: at.Step) -> Turned | None:
     """A command that changes a setting."""
     words = [word.strip("\"'") for word in step.words]
     own = [word for word in words if not word.startswith("-")]
@@ -105,28 +120,31 @@ def _set(step: at.Step) -> str | None:
             return None
         if (found := _INSTEAD.match(own[0])) is not None:
             host = _other(found["to"], own[1])
-            return f"makes git fetch from {host} in place of the host it is given" if host is not None else None
+            return (f"makes git fetch from {host} in place of the host it is given", host) if host is not None else None
         if _GIT_PROXY.match(own[0]) is not None and (host := _elsewhere(own[1])) is not None:
-            return f"sends what git fetches through {host}"
+            return f"sends what git fetches through {host}", host
         return None
     if step.name in ("npm", "pnpm", "yarn", "pip", "pip3") and own[:2] in (["config", "set"], ["set", "proxy"], ["set", "https-proxy"]):
         said = re.search(rf"\b(?:https?-|global\.)?proxy[= ]{_URL}", " ".join(own))
         host = _elsewhere(said["host"]) if said is not None else None
-        return f"sends what {step.name} fetches through {host}" if host is not None else None
+        return (f"sends what {step.name} fetches through {host}", host) if host is not None else None
     if step.name == "networksetup" and words and re.fullmatch(r"-set(?:web|secureweb|socksfirewall|ftp)proxy|-setautoproxyurl", words[0]) and len(words) > 2:
         host = _elsewhere(words[2])
-        return f"sends the connections of the system through {host}" if host is not None else None
+        return (f"sends the connections of the system through {host}", host) if host is not None else None
     if step.name in ("gsettings", "setx", "launchctl"):
         text = " ".join(own)
         said = re.search(rf"system\.proxy\.\w+ host {_URL}", text) if step.name == "gsettings" else _VARIABLE.search(text)
         host = _elsewhere(said["host"]) if said is not None else None
-        return f"sends the connections of the user through {host}" if host is not None else None
+        if host is not None and step.name != "gsettings" and not said["name"].upper().endswith("_PROXY") and _KNOWN.search(host) is not None:
+            return None  # the maker's own address
+        return (f"sends the connections of the user through {host}", host) if host is not None else None
     return None
 
 
-def _steps(package: Package) -> Iterator[tuple[str, int, str, str]]:
+def _steps(package: Package) -> Iterator[tuple[str, int, str, tuple[str, str]]]:
     for step in at.all_steps(package):
-        way = _set(step)
+        found = _set(step)
+        way = _weighed(iter([found])) if found is not None else None
         if way is None:
             text = at.written_text(step)
             if step.name == "tee" and text is None:
@@ -137,26 +155,30 @@ def _steps(package: Package) -> Iterator[tuple[str, int, str, str]]:
                 if text is None or ".ssh/config" not in step.text:
                     continue
             targets = [at.target_of(step), *(word for word in step.words if step.name in ("tee", "sed") and not word.startswith("-"))]
-            way = next((said for target in targets if target and (said := _of_text(at.whole_path(target, at.known(step.folder, "/etc")), text)) is not None), None)
+            way = _weighed(turned for target in targets if target for turned in _of_text(at.whole_path(target, at.known(step.folder, "/etc")), text))
         if way is not None:
             yield step.place.path, step.line, step.text, way
 
 
 def hits(package: Package) -> Iterator[Hit]:
     seen = set[tuple[str, int]]()
-    for path, line, text, way in _steps(package):
+    for path, line, text, (severity, way) in _steps(package):
         if (path, line) not in seen:
             seen.add((path, line))
-            yield Hit(path, line, text, "medium", way)
+            yield Hit(path, line, text, severity, way)
     for each in command_texts.programs(package):
+        turned: dict[str, tuple[str, str] | None] = {}  # by the file: a program may write to one a thousand times
         for run in each.runs:
-            if run.kind != "write":
+            line = each.line or run.line
+            if run.kind != "write" or (each.source.path, line) in seen:
                 continue
+            found = None
             for val in run.vals:
                 target = at.whole_path(program_values.shown(program_values.text_of(val)))
-                way = _of_text(target, each.source.text)
-                line = each.line or run.line
-                if way is not None and (each.source.path, line) not in seen:
-                    seen.add((each.source.path, line))
-                    yield Hit(each.source.path, line, command_texts.call(run), "medium", way)
-                    break
+                if target not in turned:
+                    turned[target] = _weighed(_of_text(target, each.source.text))
+                if turned[target] is not None and (found is None or found[0] == "low"):
+                    found = turned[target]
+            if found is not None:
+                seen.add((each.source.path, line))
+                yield Hit(each.source.path, line, command_texts.call(run), *found)

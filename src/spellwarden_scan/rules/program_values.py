@@ -1863,9 +1863,10 @@ class Program(Ledger):
         if self.python and given and function.type == "attribute" and (end := self.text(function.child_by_field_name("attribute"))) in ("connect", "connect_ex", "create_connection", "dup2"):
             return self._joins(node, end, given, frame)
         if name is None or name == "Function" and self.python or name not in _SHELL and name not in _ARGS and name not in _CODE and not name.endswith(".?"):
-            if self.writes_there and (name in _MODES or function.type == "attribute" and self.text(function.child_by_field_name("attribute")) == "chmod" and len(given) == 1):
-                place = self.value(given[0], frame) if name in _MODES and given else self.value(function.child_by_field_name("object"), frame)
-                bits = given[1] if len(given) > 1 else named.get("mode") if name in _MODES else given[0]
+            if self.writes_there and (name in _MODES or function.type == "attribute" and self.text(function.child_by_field_name("attribute")) == "chmod" and len(given) + ("mode" in named) == 1):
+                there = (given[0] if given else named.get("path")) if name in _MODES else function.child_by_field_name("object")
+                bits = named.get("mode") or (given[1] if len(given) > 1 else None) if name in _MODES else named.get("mode") or given[0]
+                place = self.value(there, frame) if there is not None else []
                 return Run(node, self.source.line(node), "mode", name or "chmod", hidden, place, taken=self.value(bits, frame) if bits is not None else [])
             if name in _REMOVES or self.writes_there and (name in _WRITES or name in _PUTS):
                 return self._works_on(node, name, hidden, given, named, frame)

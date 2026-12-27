@@ -15,6 +15,7 @@ import struct
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, replace
 
+from spellwarden_scan import pdf_hidden
 from spellwarden_scan.archive import (ArchiveError, ArchiveLimits, Head, read_directory, read_heads, read_named, read_starts,
                                       unpack_zip, zip_prefix)
 
@@ -1496,6 +1497,18 @@ def binary_document(path: str, data: bytes) -> bool:
     if name_ext in BINARY_DOCUMENT_EXTENSIONS or name_ext in _DOCUMENT_EXTENSIONS:  # verification r6 Z19: `.odt`, `.epub` too
         return data.startswith(_CFB)
     return False
+
+
+def hidden_in_pdf(path: str, data: bytes, tick: Callable[[int], None] | None = None,
+                  budget: pdf_hidden.Budget | None = None) -> Container | None:
+    """2.0.0: a PDF that holds text it does not show, as a document whose parts are that text; None for any other file. Its other
+    text stays the limit of D41, so the notice names the file all the same."""
+    if b"%PDF-" not in data[:1024]:
+        return None
+    hidden = pdf_hidden.hidden_text(data, tick, budget)
+    named = ((pdf_hidden.CERTAIN, hidden.certain), (pdf_hidden.LIKELY, hidden.likely))
+    parts = tuple(TextPart(name, text) for name, text in named if text)
+    return Container(path, "document", "pdf", (), (), texts=parts, sha256=hashlib.sha256(data).hexdigest()) if parts else None
 
 
 def _biff12(raw: bytes, first: int | None = None) -> bool:

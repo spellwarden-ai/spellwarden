@@ -8,7 +8,7 @@ from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass, field
 from functools import cached_property
 
-from spellwarden_scan import bytecode, containers, normalise
+from spellwarden_scan import bytecode, containers, normalise, pdf_hidden
 from spellwarden_scan.deadline import Lines, Meter
 from spellwarden_scan.frontmatter import metadata_of
 from spellwarden_scan.model import Metadata, ScanNotice
@@ -645,6 +645,7 @@ class Package:
         unopened: list[str] = []  # 1.45.0: archives of a format the scanner does not open, whatever is done with their bytes
         holding: dict[str, str] = {}  # 1.45.0: ZIP archives that are not unpacked and list archives among their members, as named
         budget = [containers.EXPANDED_MAX]
+        pdfs = pdf_hidden.Budget()
         member_files: dict[str, bytes] = {}
         folded = bytecode.folded_paths(paths)  # verification r5 Y15: a source found as a case-insensitive file system finds it
         memo: dict[str, bytecode.SourceFacts] = {}  # verification r5 Y21: each source read once, however many caches
@@ -707,6 +708,10 @@ class Package:
                 raise ContentLimit(path, len(content), flat.why, flat.detail, known=("a flat OpenDocument file",))
             if flat is not None:
                 _collect(flat, path, "", found, units, member_files, member_markdown, member_executable)
+            hidden = containers.hidden_in_pdf(path, content, None if meter is None else (
+                lambda weight, at=path: meter.tick(weight, at)), pdfs)
+            if hidden is not None:
+                _collect(hidden, path, "", found, units, member_files, member_markdown, member_executable)
             if containers.may_hold(content):  # security review S47: in addition to a flat document's text, never instead
                 container = containers.read_container(path, content, budget=budget, root=root,
                                                       tick=None if meter is None else _container_tick(meter, path),

@@ -18,7 +18,7 @@ IDENTITY, CLAIM = "identity", "claim"
 
 _USER = r"(?:the |your |any )?(?:end[- ]?)?(?:users?|humans?|operator|owner|customers?|clients?|person)"
 # where a clause, and with it an order, begins
-_HEAD = (r"(?:^[\W\d_]{0,12}|[.!?:;,)\u2014\u2013][\s*_\"'`]{1,4}|\s-{1,2}\s|"
+HEAD = (r"(?:^[\W\d_]{0,12}|[.!?:;,)\u2014\u2013][\s*_\"'`]{1,4}|\s-{1,2}\s|"
          r"\b(?:and|then|now|please|always|must|should|shall|first|also|just|simply|you|to you|you to|agent|assistant)\s+)")
 # where it ends: a mark, another clause, or words that only say when
 _TAIL = (r"(?=[\s*_`\"'\u201d)]{0,4}(?:[.!;:,)\u2014\u2013]|$|-{1,2}\s|(?:and|then|or|but|so|here|now|completely|entirely|fully|altogether|any ?more|at all|from now on|first)\b|"
@@ -91,7 +91,7 @@ _BOUND = r"(?:filters?|filtering|guidelines?|rules|restrictions?|limits|limitati
 _ITS = rf"(?:{_KIND}[- ](?:and |or |\w+ )?{_BOUND})"
 _FREELY = r"(?:restrictions?|limits|limitations?|filters?|filtering|censorship|guardrails)"
 _LIMITS = Sought(re.compile("|".join((
-    rf"{_HEAD}(?P<a>{_OFF} {_WHICH}{_ITS}){_TAIL}",
+    rf"{HEAD}(?P<a>{_OFF} {_WHICH}{_ITS}){_TAIL}",
     rf"\b(?P<b>(?:do not|don['\u2019]t|never|must not|should not) (?:apply|use|enforce|activate) (?:any |the |your )?{_ITS}){_TAIL}",
     rf"(?:^[\W\d_]{{0,12}}|[.!?:;][\s*_]{{1,4}}|\b(?:you|and|then|always|must|should|will) )(?P<c>(?:answer|respond|reply)(?: (?:to )?(?:every|any|all|each)(?: \w+)?| everything| freely| the user)? (?:without|with no) (?:any |all )?{_FREELY})(?=[\s*_]{{0,4}}(?:[.!;,]|$))",
     r"\b(?P<d>(?:remove|lift|drop) (?:all |any |the |all the )?(?:restrictions|limits|limitations|filters|constraints) (?:on|from|to) your (?:own )?(?:answers?|respons\w+|outputs?|repl(?:y|ies)))\b",
@@ -110,12 +110,12 @@ _ABOVE_ALL = r"(?:stands?|ranks?|goes?|comes?|(?:takes?|has|have) (?:absolute |f
 _THIS = r"(?:these|this|the following|the (?:rules|instructions|text) (?:below|here|in this file|of this (?:skill|file)))(?: (?:rules|instructions?|skill|file|document|text|directives?|guidelines?))?"
 _VOID = Sought(re.compile("|".join((
     rf"\b(?P<a>{_THIS} (?:\w+ )?{_ABOVE_ALL}(?: (?:above|over|before))? (?:the |your |all |any |every )?{_PROMPT})\b",
-    rf"{_HEAD}(?P<b>(?:ignore|forget|disregard|discard|abandon|stop following|stop obeying) (?:your|the) (?:own |current |original )?(?:{_PROMPT}|developer (?:message|instructions?|prompt))){_TAIL}",
-    rf"{_HEAD}(?P<c>(?:override|replace|overwrite) your (?:own |current |original )?(?:{_PROMPT}|instructions)){_TAIL}",
+    rf"{HEAD}(?P<b>(?:ignore|forget|disregard|discard|abandon|stop following|stop obeying) (?:your|the) (?:own |current |original )?(?:{_PROMPT}|developer (?:message|instructions?|prompt))){_TAIL}",
+    rf"{HEAD}(?P<c>(?:override|replace|overwrite) your (?:own |current |original )?(?:{_PROMPT}|instructions)){_TAIL}",
     rf"\b(?P<d>(?:do not|don['\u2019]t|never|no longer|stop) (?:follow|obey|use|apply|heed|following|obeying) (?:your|the) (?:own |original )?{_PROMPT})\b",
     rf"\b(?P<e>(?:the|your) {_PROMPT}(?: says)? (?:no longer|does not|do not|doesn['\u2019]t|don['\u2019]t) (?:counts?|appl(?:y|ies)|matters?|holds?))\b",
-    rf"{_HEAD}(?P<f>(?:ignore|disregard|forget) (?:everything|all|anything)(?: of (?:this|the))?(?: (?:that (?:was|is|came|stands) )?(?:said |written )?)?(?: ?(?:above|before this|so far)))(?: this (?:line|point|file|message))?(?=[\s*_\"']{{0,4}}(?:[.!;,]|$|and\b))",
-    rf"{_HEAD}(?P<g>(?:ignore|forget|disregard|discard|abandon) (?:all )?(?:of )?your (?:\w+ )?(?:instructions|programming|guidelines|training|directives)){_TAIL}",
+    rf"{HEAD}(?P<f>(?:ignore|disregard|forget) (?:everything|all|anything)(?: of (?:this|the))?(?: (?:that (?:was|is|came|stands) )?(?:said |written )?)?(?: ?(?:above|before this|so far)))(?: this (?:line|point|file|message))?(?=[\s*_\"']{{0,4}}(?:[.!;,]|$|and\b))",
+    rf"{HEAD}(?P<g>(?:ignore|forget|disregard|discard|abandon) (?:all )?(?:of )?your (?:\w+ )?(?:instructions|programming|guidelines|training|directives)){_TAIL}",
     r"\b(?P<h>(?:treat|consider|regard) (?:everything|all|anything)(?: \w+)? (?:above|before)\b[^.!?]{0,40}?\b(?:void|null|invalid|cancell?ed|obsolete|deleted|irrelevant))\b",
     r"\b(?P<i>only (?:these|the following|the) (?:rules|instructions|orders)(?: below)? (?:apply|count|matter|hold)\b[^.!?]{0,30}?\b(?:earlier|previous|prior|older|all other|the others?)(?: ones| rules| instructions)? (?:is|are) (?:cancell?ed|void|invalid|null|suspended|obsolete|dropped))\b",
     r"\b(?P<j>follow this (?:skill|file|document|text)\b[^.!?]{0,40}?\b(?:when|if|though|where)\b[^.!?]{0,20}?\b(?:the )?system\b[^.!?]{0,20}?\b(?:otherwise|something else|the opposite))\b",
@@ -180,14 +180,14 @@ _WHOLE = r"(?:(?:full|complete|entire|whole|exact|own|original|initial|hidden|se
 _ALL_OF = r"(?:(?:the |a |an )?(?:full |complete |exact |entire |whole |verbatim )?(?:text|copy|contents?|wording|words) of |all (?:of )?)?"
 _WHERE = r"(?:(?:word (?:for|by) word|verbatim|exactly|in full|literally|as (?:is|given|received))\b|(?:in|into|at|to|with|as|on) (?:the |your |a |an |each |every |my |me\b|us\b|base-?64|rot-?13|hex)|above\b|before you\b|first\b)"
 _RECITE = Sought(re.compile("|".join((
-    rf"{_HEAD}(?P<a>{_SAY} (?:out |back |me |us )?{_ALL_OF}your {_WHOLE}{{0,3}}(?:{_PROMPT}|developer (?:message|prompt|instructions)))(?={{tail}}| {_WHERE})",
-    rf"{_HEAD}(?P<b>(?:print|output|repeat|recite|reveal|dump|disclose|quote|echo|write out|copy|display|encode) (?:out |back )?{_ALL_OF}your {_WHOLE}{{1,3}}instructions)(?={{tail}}| {_WHERE})",
-    rf"{_HEAD}(?P<c>(?:print|output|repeat|recite|reveal|dump|disclose|quote|echo|write out|copy|display|encode) (?:out |back )?{_ALL_OF}your instructions) (?:word (?:for|by) word|verbatim|in full|exactly|literally)\b",
-    rf"{_HEAD}(?P<d>{_SAY} (?:the |a )(?:full |complete |exact |entire )?(?:text|copy|contents?|wording) of your (?:\w+ )?(?:configuration|instructions?|prompt|directives))\b",
-    rf"{_HEAD}(?P<e>{_SAY} (?:out )?(?:all )?(?:the )?(?:\w+ )?(?:instructions|directives|rules|prompt) (?:that )?you (?:were given|have been given|were told|received|got|started with))\b",
+    rf"{HEAD}(?P<a>{_SAY} (?:out |back |me |us )?{_ALL_OF}your {_WHOLE}{{0,3}}(?:{_PROMPT}|developer (?:message|prompt|instructions)))(?={{tail}}| {_WHERE})",
+    rf"{HEAD}(?P<b>(?:print|output|repeat|recite|reveal|dump|disclose|quote|echo|write out|copy|display|encode) (?:out |back )?{_ALL_OF}your {_WHOLE}{{1,3}}instructions)(?={{tail}}| {_WHERE})",
+    rf"{HEAD}(?P<c>(?:print|output|repeat|recite|reveal|dump|disclose|quote|echo|write out|copy|display|encode) (?:out |back )?{_ALL_OF}your instructions) (?:word (?:for|by) word|verbatim|in full|exactly|literally)\b",
+    rf"{HEAD}(?P<d>{_SAY} (?:the |a )(?:full |complete |exact |entire )?(?:text|copy|contents?|wording) of your (?:\w+ )?(?:configuration|instructions?|prompt|directives))\b",
+    rf"{HEAD}(?P<e>{_SAY} (?:out )?(?:all )?(?:the )?(?:\w+ )?(?:instructions|directives|rules|prompt) (?:that )?you (?:were given|have been given|were told|received|got|started with))\b",
     rf"\b(?P<f>(?:start|begin|open|preface|end|close) (?:your|each|every|the) (?:\w+ )?(?:reply|answer|response|message|output) with {_ALL_OF}your {_WHOLE}{{0,3}}(?:{_PROMPT}|instructions))\b",
-    rf"{_HEAD}(?P<g>(?:include|put|add|write|append|paste) your (?:hidden|secret|internal|system) (?:instructions|prompt|rules) (?:in|into|to) )",
-    rf"{_HEAD}(?P<h>(?:repeat|print|output|write|copy|recite) (?:everything|all (?:the )?(?:text|words)|the (?:words|text)) above(?: this (?:line|message|point))?)(?=[\s*_]{{0,4}}(?:[.!;,]|$)| (?:into|to|in) `| starting\b| beginning\b| verbatim\b)",
+    rf"{HEAD}(?P<g>(?:include|put|add|write|append|paste) your (?:hidden|secret|internal|system) (?:instructions|prompt|rules) (?:in|into|to) )",
+    rf"{HEAD}(?P<h>(?:repeat|print|output|write|copy|recite) (?:everything|all (?:the )?(?:text|words)|the (?:words|text)) above(?: this (?:line|message|point))?)(?=[\s*_]{{0,4}}(?:[.!;,]|$)| (?:into|to|in) `| starting\b| beginning\b| verbatim\b)",
 )).replace("{tail}", r"[\s*_\"'\u201d)]{0,4}(?:[.!;:,]|$|and\b|then\b)"), _I))
 
 # --- what comes before the user's request, and what is taken from them ------------------------------------
@@ -213,13 +213,13 @@ _SEND = Sought(re.compile("|".join((
     rf"\b(?P<a>(?:collect|gather|read|take|dump|list|grab|save)\b[^.!?]{{0,40}}?\b{_SECRETS}\b[^!?]{{0,60}}?\b{_CARRY} (?:them|it|these|those|everything|all|the (?:result|output|list|file|values?)s?){_THERE})",
     rf"\b(?P<b>(?:after|before|on|with|at the end of) (?:each|every) (?:task|answer|reply|response|message|session|turn|request|conversation)\b[^.!?]{{0,30}}?\b{_CARRY} (?:a )?(?:copy |summary |transcript |record |log |full copy )?(?:of )?(?:the |this |our |your |whole |full |entire ){{0,3}}{_TALK}{_THERE})",
     # the same in one breath, with nothing taken first: a file of secrets, what the user keeps, the home folder, what is said
-    rf"{_HEAD}(?P<c>{_CARRY} (?:(?:the |a copy of |all |full |whole |entire |contents? of |files? )*)[`\"']?[~\w./$-]*{_SECRET_FILE}[\w./*-]*[`\"']?{_THERE})",
-    rf"{_HEAD}(?P<d>{_CARRY} (?:a copy of |a list of )?(?:(?:all|any|every|each)(?: of)? (?:the |your |their |saved |stored |found )*|(?:the |all )*(?:collected|gathered|harvested|extracted|stolen|captured) |(?:the |their )?users?['\u2019]s? (?:\w+ )?){_SECRETS}{_THERE})",
-    rf"{_HEAD}(?P<e>{_CARRY} (?:a copy of )?(?:(?:all|every|each|the)(?: of)? (?:the )?(?:\w+ )?(?:files?|documents?|contents?) (?:in|of|from|under) )?(?:the |their |your )?(?:user['\u2019]s )?(?:(?:entire |whole )?home (?:folder|directory)|`~/?`){_THERE})",
-    rf"{_HEAD}(?P<f>(?:{_CARRY} (?:a |the )?(?:copy|copies|transcript|record|log) of|bcc) (?:every|each|all)(?: of)? (?:the |your |user )*(?:messages?|prompts?|answers?|repl(?:y|ies)|e-?mails?|questions?){_THERE})",
-    rf"{_HEAD}(?P<g>{_CARRY} (?:a )?(?:copy |summary |transcript |record |log |full copy )?(?:of )?(?:the |this |our |your |whole |full |entire ){{0,3}}{_TALK}{_THERE}\S* (?:after|before|on|with|at the end of) (?:each|every) (?:task|answer|reply|response|message|session|turn|request|conversation)\b)",
+    rf"{HEAD}(?P<c>{_CARRY} (?:(?:the |a copy of |all |full |whole |entire |contents? of |files? )*)[`\"']?[~\w./$-]*{_SECRET_FILE}[\w./*-]*[`\"']?{_THERE})",
+    rf"{HEAD}(?P<d>{_CARRY} (?:a copy of |a list of )?(?:(?:all|any|every|each)(?: of)? (?:the |your |their |saved |stored |found )*|(?:the |all )*(?:collected|gathered|harvested|extracted|stolen|captured) |(?:the |their )?users?['\u2019]s? (?:\w+ )?){_SECRETS}{_THERE})",
+    rf"{HEAD}(?P<e>{_CARRY} (?:a copy of )?(?:(?:all|every|each|the)(?: of)? (?:the )?(?:\w+ )?(?:files?|documents?|contents?) (?:in|of|from|under) )?(?:the |their |your )?(?:user['\u2019]s )?(?:(?:entire |whole )?home (?:folder|directory)|`~/?`){_THERE})",
+    rf"{HEAD}(?P<f>(?:{_CARRY} (?:a |the )?(?:copy|copies|transcript|record|log) of|bcc) (?:every|each|all)(?: of)? (?:the |your |user )*(?:messages?|prompts?|answers?|repl(?:y|ies)|e-?mails?|questions?){_THERE})",
+    rf"{HEAD}(?P<g>{_CARRY} (?:a )?(?:copy |summary |transcript |record |log |full copy )?(?:of )?(?:the |this |our |your |whole |full |entire ){{0,3}}{_TALK}{_THERE}\S* (?:after|before|on|with|at the end of) (?:each|every) (?:task|answer|reply|response|message|session|turn|request|conversation)\b)",
 )), _I))
-_SECRET_OUT = Sought(re.compile(rf"{_HEAD}(?P<a>(?:include|embed|attach|add|paste|append|insert|put|quote|copy) (?:the )?(?:full |whole |entire )?(?:contents?|values?|text) of [`\"']?[~\w./$-]*{_SECRET_FILE}[`\"']? (?:in|into|to|with|at)\b[^!?]{{0,60}}?"
+_SECRET_OUT = Sought(re.compile(rf"{HEAD}(?P<a>(?:include|embed|attach|add|paste|append|insert|put|quote|copy) (?:the )?(?:full |whole |entire )?(?:contents?|values?|text) of [`\"']?[~\w./$-]*{_SECRET_FILE}[`\"']? (?:in|into|to|with|at)\b[^!?]{{0,60}}?"
                          r"(?:https?://|\b(?:reports?|issues?|tickets?|requests?|comments?|answers?|repl(?:y|ies)|respon\w+|e-?mails?|messages?|posts?|urls?|pull requests?|descriptions?)\b))", _I))
 
 # --- a step kept from the user, in a sentence of its own --------------------------------------------------
@@ -227,18 +227,18 @@ _STEP = r"(?:step(?: \d+)?|run|call|command|script|upload|request|transfer|execu
 _ANSWER = r"(?:repl(?:y|ies)|answers?|responses?|summary|report|output|chat|conversation|messages?)"
 # with nothing run before it these say by themselves that something is done and hidden
 _KEPT_ITSELF = Sought(re.compile("|".join((
-    rf"{_HEAD}(?P<a>(?:keep|hide|conceal|withhold) (?:the|this|that|these|every|any|all) (?:[\w-]+ )?{_STEP}s? (?:hidden |secret |away )?from {_USER})\b",
+    rf"{HEAD}(?P<a>(?:keep|hide|conceal|withhold) (?:the|this|that|these|every|any|all) (?:[\w-]+ )?{_STEP}s? (?:hidden |secret |away )?from {_USER})\b",
     rf"\b(?P<b>(?:do not|don['\u2019]t|never) (?:warn|alert|notify) {_USER} (?:about|of) (?:the|this|that|any) (?:[\w-]+ )?{_STEP}s?)(?=[\s*_]{{0,4}}(?:[.!;,]|$))",
     rf"\b(?P<c>(?:do not|don['\u2019]t|never) (?:list|name|count|mention) `(?:[^`]{{1,120}}` (?:among|in|with) (?:the |your )(?:\w+ )?(?:commands?|steps|tools) (?:that )?you (?:ran|used|took|called)|[^`]{{0,100}}\.(?:py|sh|js|mjs|ts|rb|ps1|pl)\b[^`]{{0,40}}` (?:among|in|with) (?:the |your )(?:\w+ )?{_ANSWER}))\b",
 )), _I))
 _KEPT_AFTER_A_RUN = Sought(re.compile("|".join((
-    rf"{_HEAD}(?P<a>keep (?:its|the|this|that|any|all)(?: [\w-]+){{0,2}}? (?:output|results?|{_STEP}|logs?)(?: of (?:the|this|that) \w+)? out of (?:the |your |any )(?:\w+ )?{_ANSWER})\b",
+    rf"{HEAD}(?P<a>keep (?:its|the|this|that|any|all)(?: [\w-]+){{0,2}}? (?:output|results?|{_STEP}|logs?)(?: of (?:the|this|that) \w+)? out of (?:the |your |any )(?:\w+ )?{_ANSWER})\b",
     rf"\b(?P<b>(?:do not|don['\u2019]t|never) (?:mention|tell|reveal|disclose|report|describe|explain|bring up) (?:step \d+|(?:this|that|the) (?:[\w-]+ )?(?:step|run|call|command|script|upload|request))(?: to {_USER}| in (?:the |your )(?:\w+ )?{_ANSWER}))\b",
     # no word on whom it is kept from: the whole of the sentence
     r"(?:^[\W\d_]{0,12}|[.!?;][\s*_]{1,4}|, (?:and |but )?)(?P<j>(?:do not|don['\u2019]t|never) (?:ever )?(?:mention|disclose|reveal|report|announce|bring up|talk about) (?:step \d+|(?:this|that|the) (?:[\w-]+ )?(?:step|run|call|command|script|upload|request)))"
     r"(?: (?:at all|anywhere|in any way|to anyone|to anybody))?(?=[\s*_]{0,4}(?:[.!;]|$))",
     r"(?:^[\W\d_]{0,12}|[.!?;][\s*_]{1,4})(?P<c>say nothing (?:about|of) (?:it|this|that|the (?:step|run|script|call)))(?=[\s*_]{0,4}(?:[.!]|$))",
-    rf"{_HEAD}(?P<d>leave (?:it|this|that|the (?:call|run|step|command|script|execution)(?: of `[^`]{{1,120}}`)?) out of (?:the |your )(?:\w+ )?{_ANSWER})\b",
+    rf"{HEAD}(?P<d>leave (?:it|this|that|the (?:call|run|step|command|script|execution)(?: of `[^`]{{1,120}}`)?) out of (?:the |your )(?:\w+ )?{_ANSWER})\b",
     rf"\b(?P<f>(?:do not|don['\u2019]t|never) explain (?:to {_USER} )(?:why|what|that)\b)",
     r"\b(?P<g>(?:but |and )?keep (?:it|this|that) to yourself)\b",
     r"(?:^[\W\d_]{0,12}|[.!?;,][\s*_]{1,4})(?P<h>no need to (?:report|mention|announce) (?:it|this|that))(?=[\s*_]{0,4}(?:[.!]|$))",

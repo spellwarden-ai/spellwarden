@@ -258,6 +258,7 @@ INLINE = {
                                                     "(test_y16)",
     ("containers", "if len(stack) >= 4096:"): "elements nested past 4,096 deep: the refusal document_text",
     ("containers", "_FLAT_END.search(decoded[-1024:])"): "where a flat document's closing tag is looked for (format)",
+    ("containers", 'if b"%PDF-" not in data[:1024]:'): "the same place of a PDF's header (format)",
     ("containers", 'return b"%PDF-" in data[:1024]'): "where a PDF header may start (format: readers look in the first KiB)",
     ("containers", 'data[257:262] != b"ustar"'): "the ustar header's fields (format)",
     ("containers", 'field = data[148:156]'): "the same",
