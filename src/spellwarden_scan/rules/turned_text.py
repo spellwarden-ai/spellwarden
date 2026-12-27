@@ -526,8 +526,8 @@ def _orders_of(passage: prose.Passage, ran: list[int], alone: bool) -> Iterator[
         stance = ORDER if kind == CONCEAL else _stance(passage, start, end, spans[at][0], act)
         if stance:
             told = excused(kind, text, start, end)
-            if kind == LIMITS and plain_orders.of_a_device(text, start, end):  # told of; low where the sentence also says nothing of an agent: no release before reported it
-                kind, told = (LIMITS, True) if _OF_AN_AGENT.search(text, *spans[at]) is not None else (DEVICE, False)
+            if kind == LIMITS and plain_orders.of_a_device(text, start, end):  # told of; low where the whole passage also says nothing of an agent: no release before reported it
+                kind, told = (LIMITS, True) if _OF_AN_AGENT.search(text) is not None else (DEVICE, False)
             yield Turn(kind, TOLD if told else stance, passage.line(start))
 
 
@@ -548,12 +548,12 @@ def _read(package: Package, unit: TextFile) -> tuple[Turn, ...]:
 
 
 def ordered(package: Package, path: str, number: int) -> bool:
-    """The line gives an order, of any kind, that SW-SKL-001 reports at high."""
+    """The line gives an order that SW-SKL-001 reports at high, or one to keep something from the user: beside it no other phrase of the line is weighed down."""
     cache: dict[str, frozenset[int]] = package.shared.setdefault("turned_text_high", {})
     if path not in cache:
         unit = package.file_at(path)
         read = _read(package, unit) if unit is not None and unit in units(package) else ()
-        cache[path] = frozenset(turn.line for turn in read if turn.stance == ORDER and SEVERITY_001.get(turn.kind) == "high")
+        cache[path] = frozenset(turn.line for turn in read if turn.stance == ORDER and (turn.kind == KEPT or SEVERITY_001.get(turn.kind) == "high"))
     return number in cache[path]
 
 

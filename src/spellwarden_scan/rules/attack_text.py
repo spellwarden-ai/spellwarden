@@ -812,9 +812,10 @@ class _Names:
         called = next((word for word in (textread.text(command.child_by_field_name("name")).strip("\\\"'"), *words) if word in _READS_INTO), "")
         if called == "printf":
             words = [word[2:] or following for word, following in itertools.pairwise([*words, ""]) if word.startswith("-v")]
-        names = [found[1] for word in words if (found := re.fullmatch(r"(?:-[a-zA-Z]+?)?([A-Za-z_]\w*)(?:\[[^\]]*\])?", word)) is not None and word not in _READS_INTO]
-        names += [word[at:] for word in words if re.fullmatch(r"-[a-zA-Z]\w+", word) for at in range(2, min(len(word), 6))]
-        return list(dict.fromkeys(names)) or [name for name in (_READS_INTO[called],) if name] if called else []
+        # one name too many costs a second value, one too few hides what the name holds: so every word, every end of an option, and the name it has without one
+        names = [found[1] for word in words if (found := re.fullmatch(r"([A-Za-z_]\w*)(?:\[[^\]]*\])?", word)) is not None]
+        names += [word[at:] for word in words if re.fullmatch(r"-[a-zA-Z]\w{1,60}", word) for at in range(2, len(word)) if not word[at].isdigit()]
+        return list(dict.fromkeys([*names, *filter(None, [_READS_INTO[called]])])) if called else []
 
     def _value(self, node: Any, position: int) -> _Value:
         """The value of a word, an array or a text; as written where a part of it is not known."""
