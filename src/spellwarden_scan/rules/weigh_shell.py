@@ -1160,7 +1160,7 @@ _PLACES = tuple((re.compile(f"(?:{head})" + _BELOW), least) for head, least in (
     (r"(?!\.{1,2}(?:/|\Z))[\w.-]+", 1),
 ))
 _VALUES = 200  # followed for one deletion
-_PLAIN_PIECE = re.compile(r"(?>[\w.@+/-]|\$\w++|\$\{\w+\})++")
+_ONE_WORD = re.compile(r"[\w-]+")
 _BY_NAME = re.compile(r"\$(?:(\w++)|\{(\w+)(?::?\?[^${}`]*)?\})" + _BELOW)
 
 
@@ -1180,8 +1180,9 @@ def _asked_for(text: str) -> frozenset[str]:
     for line in text.split("\n"):
         if not open_line and line.lstrip().startswith("#"):  # a comment ends with its line, also behind a backslash
             continue
-        open_line += line[:-1] + " " if line.endswith("\\") else line
-        if not line.endswith("\\"):
+        goes_on = (len(line) - len(line.rstrip("\\"))) % 2 == 1
+        open_line += line[:-1] if goes_on else line  # joined as the shell joins them: a word can go on behind it
+        if not goes_on:
             told.append(open_line)
             open_line = ""
     return frozenset(word for line in (*told, open_line) if (found := _SET_ELSEWHERE.search(line)) is not None for word in re.findall(r"\w+", found[0]))
@@ -1198,22 +1199,23 @@ def _its_own(value: str, given: Mapping[str, set[str]], set_elsewhere: AbstractS
         seen.add(item)
         if len(one) > TEXT or len(seen) > _VALUES:
             return False
-        if inside:  # a name in the middle of a path must not lead out of it
-            if _PLAIN_PIECE.fullmatch(one) is None or ".." in one or one == ".":
+        if inside:  # a name in the middle of a path is one plain word, so that it cannot lead out of it
+            if _ONE_WORD.fullmatch(one) is None:
                 return False
-            names, behind = re.findall(r"\$\{?(\w+)", one), one
-        else:
-            found = next((found for form, least in _PLACES if (found := form.fullmatch(one)) is not None and found[found.re.groups].count("/") + below >= least), None)
-            named = None if found is not None else _BY_NAME.fullmatch(one)
-            if found is None and named is None:
+            continue
+        if ".." in one:
+            return False
+        found = next((found for form, least in _PLACES if (found := form.fullmatch(one)) is not None and found[found.re.groups].count("/") + below >= least), None)
+        named = None if found is not None else _BY_NAME.fullmatch(one)
+        if found is None and named is None:
+            return False
+        behind = found[found.re.groups] if found is not None else named[3] if named is not None else ""
+        names = re.findall(r"\$\{?(\w+)", behind)
+        if named is not None:
+            first = named[1] or named[2]
+            if _OF_THE_USER.fullmatch(first) is not None or first in set_elsewhere:
                 return False
-            behind = found[found.re.groups] if found is not None else named[3] if named is not None else ""
-            names = re.findall(r"\$\{?(\w+)", behind)
-            if named is not None:
-                first = named[1] or named[2]
-                if _OF_THE_USER.fullmatch(first) is not None or first in set_elsewhere:
-                    return False
-                open_ones += [(each, min(below + behind.count("/"), 2), False) for each in given.get(first, ())]
+            open_ones += [(each, min(below + behind.count("/"), 2), False) for each in given.get(first, ())]
         if any(_OF_THE_USER.fullmatch(name) is not None or name in set_elsewhere for name in names):
             return False
         open_ones += [(each, 0, True) for name in names for each in given.get(name, ())]
