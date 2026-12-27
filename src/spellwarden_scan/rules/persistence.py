@@ -116,7 +116,7 @@ def _targets(step: at.Step) -> list[str]:
 def _at(step: at.Step, target: str) -> str:
     """A path as seen from the folder the commands before went to."""
     if step.folder and re.match(r"[~/$%\"']|[A-Za-z]:", target) is None:
-        return f"{step.folder.rstrip('/')}/{target.removeprefix('./').removeprefix('.')}"
+        return f"{'~' if step.folder.startswith(at.AWAY) else step.folder.rstrip('/')}/{target.removeprefix('./').removeprefix('.')}"
     return target
 
 

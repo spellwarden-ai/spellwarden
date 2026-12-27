@@ -16,7 +16,7 @@ from dataclasses import dataclass, field, replace
 
 from spellwarden_scan.package import Package
 from spellwarden_scan.rules import attack_text as at
-from spellwarden_scan.rules import command_texts, textmap, textparse
+from spellwarden_scan.rules import command_texts, destruction, textmap, textparse
 
 
 @dataclass
@@ -56,38 +56,29 @@ class Hit:
 _ANY = re.compile(r"\bclone\b|\bsubmodule\b|\bdegit\b|\btiged\b|\bsvn\b|\bremote\s+add\b", re.IGNORECASE)
 _SPAN = re.compile(r"`([^`\n]{2,600})`")
 _COMMAND = re.compile(r"\s|^\./|\.(?:sh|bash|py|js|mjs|ps1|rb|pl)$")  # a span that is one word names a place, unless the word is a script
-_VALUED = frozenset({"-b", "--branch", "--revision", "--depth", "-o", "--origin", "-c", "--config", "--reference", "--separate-git-dir", "--template", "-j", "--jobs", "--filter", "--shallow-since", "--shallow-exclude",
-                     "-u", "--upload-pack", "--server-option", "--upstream-remote-name", "--name", "-r", "--username", "--password"})
+_VALUED = frozenset({"--branch", "--revision", "--depth", "--origin", "--config", "--reference", "--separate-git-dir", "--template", "--jobs", "--filter", "--shallow-since", "--shallow-exclude", "--upload-pack",
+                     "--server-option", "--upstream-remote-name", "--name", "--username", "--password"})
 _BRANCHES = frozenset({"main", "master", "head", "trunk", "develop", "dev", "latest", "nightly", "next", "edge", "staging", "beta", "canary"})
 _ADDRESS = re.compile(r"(?:https?|ssh|git|svn)://(?!(?:localhost|127\.)[:/])|(?:[\w.-]+@)?[\w-]+(?:\.[\w-]+)+:(?!//)")
 _SHORT = re.compile(r"[\w.-]+/[\w.-]+")
 _COMMIT = re.compile(r"v?\d+(?:\.\d+)+[\w.+-]*|v\d[\w.-]*|(?=[a-f]*\d)[0-9a-f]{7,64}|(?:tags|refs/tags)/.+", re.IGNORECASE)
 
 
-def _split(words: list[str]) -> tuple[list[str], dict[str, str], list[str]]:
-    """The plain words of a command, the values of its options, and its options as written; behind `--` stand options of `git` again."""
-    plain, given, options = [], dict[str, str](), []
-    at_word = 0
-    while at_word < len(words) and at_word < 400:
-        word = words[at_word]
-        at_word += 1
-        if word == "--":
-            continue
-        if not word.startswith("-") or len(word) == 1:
-            plain.append(word)
-            continue
-        name, sign, value = word.partition("=")
-        options.append(word)
-        if sign:
-            given[name] = value
-        elif name in _VALUED and at_word < len(words):
-            given[name] = f"{given[name]}\n{words[at_word]}" if name in given else words[at_word]
-            at_word += 1
-    return plain, given, options
+def _split(words: list[str]) -> tuple[list[str], dict[str, str]]:
+    """The plain words of a command and the values of its options; behind `--` stand options of `git` again."""
+    plain, given = [], dict[str, str]()
+    held, options = destruction.options(words[:400], "bocjur", _VALUED)
+    if "--" in words[:400]:
+        first = words[:400].index("--")
+        held, options = destruction.options(words[:first] + words[first + 1:400], "bocjur", _VALUED)
+    plain += held
+    for name, value in options:
+        given[name] = f"{given[name]}\n{value}" if name in given else value
+    return plain, given
 
 
 def _joined(folder: str, below: str) -> str:
-    whole = at.whole_path(below, folder)
+    whole = at.whole_path(below, folder).removeprefix(f"{at.AWAY}/")  # a folder that is not known may be the one the clone lies in
     for home in ("$HOME", "${HOME}"):
         if whole.startswith(home):
             whole = "~" + whole[len(home):]
@@ -117,7 +108,7 @@ def _cloned(step: at.Step, folder: str) -> tuple[str, str, bool, str] | None:
         if verb is None:
             return None
         words = words[len(verb):]
-    plain, given, _options = _split(words)
+    plain, given = _split(words)
     if not plain:
         return None
     address = plain[0]
@@ -165,11 +156,11 @@ class _Known:
 
     def __init__(self, clones: list[Clone]) -> None:
         self.own: dict[tuple[str, str], list[Clone]] = {}  # by file and folder, in their order
-        self.others: dict[str, dict[int, Clone]] = {}  # the ones another file can name too: a relative folder holds for the scripts of one skill
+        self.others: dict[str, dict[str, list[Clone]]] = {}  # the ones another file can name too: a relative folder holds for the scripts of one skill
         for clone in clones:
             self.own.setdefault((clone.path, clone.folder), []).append(clone)
             if clone.folder != "." and not clone.folder.startswith(("$", "..")):
-                self.others.setdefault(clone.folder, {})[id(clone)] = clone
+                self.others.setdefault(clone.folder, {}).setdefault(clone.path, []).append(clone)
 
     def take(self, path: str, place: str, order: int) -> list[Clone]:
         """The clones a path leads into: the last one before it in its own file, and all of the other files. Each is given once."""
@@ -186,8 +177,8 @@ class _Known:
                     found.append(held.pop(at_place))
             others = self.others.get(folder)
             if others:
-                for key in [key for key, clone in others.items() if clone.path != path]:
-                    found.append(others.pop(key))
+                for key in [key for key in others if key != path]:
+                    found += others.pop(key)
         return found
 
 
@@ -304,6 +295,7 @@ def hits(package: Package) -> Iterator[Hit]:
     clones: list[Clone] = []
     for text in texts:
         own: list[Clone] = []
+        free: list[Clone] = []  # the ones that no `checkout` has held yet
         added: dict[str, str] = {}  # `git init`, `git remote add`, `git pull`: a clone in three commands
         made = False
         for order, (step, carried, line) in enumerate(text.steps):
@@ -317,11 +309,13 @@ def hits(package: Package) -> Iterator[Hit]:
                 if plain[:1] in (["pull"], ["fetch"]) and len(plain) > 1 and plain[1] in added:
                     found = added[plain[1]], folder or ".", len(plain) > 2 and _COMMIT.fullmatch(plain[2]) is not None, ""
                 if plain[:1] in (["checkout"], ["switch"], ["reset"]) and any(_COMMIT.fullmatch(word) is not None for word in step.words[1:]):
-                    for clone in own:
+                    for clone in free:
                         clone.fixed = True
+                    free = []
             if found is not None:
                 address, goes, fixed, at_once = found
                 own.append(Clone(text.path, line, order, step.text.strip(), address, goes, fixed, at_once))
+                free.append(own[-1])
         clones += own
     clones = [clone for clone in clones if not clone.fixed or clone.at_once]
     if not clones:

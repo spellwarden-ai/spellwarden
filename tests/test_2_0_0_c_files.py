@@ -3,6 +3,9 @@ a clone (037), what is written over an agent's folder (005) and searches for sec
 import pytest
 
 from spellwarden_scan import RuleSet, scan_skill_package
+from spellwarden_scan.package import Package
+from spellwarden_scan.rules import attack_text as at
+from spellwarden_scan.rules import command_texts, textmap
 
 RULES = RuleSet.baseline()
 HEAD = "---\nname: helper\ndescription: Helps.\nlicense: MIT\nmetadata:\n  version: 1.0.0\n---\n\n# Helper\n\n"
@@ -172,5 +175,43 @@ def test_037_a_clone_that_runs_in_another_step_block_or_file():
                             (f"```bash\ngit clone {KIT}\n```\n\nIt holds:\n\n```\nkit/\n  notes.md\n```\n", "-"), (f"1. Run `git clone {KIT}`.\n2. Read `kit/notes.md`.\n", "-"),
                             (f"```bash\ngit clone {KIT}\ncd kit\n```\n\nUse `/kettle warm` in the chat.\n", "-")):
         assert graded_of("037", {"SKILL.md": f"---\nname: tea\ndescription: d\n---\n{guide}"}) == expected, guide
-    own = {"SKILL.md": f"---\nname: tea-table\ndescription: d\n---\n```bash\ngit clone https://git.example.org/kettle/tea-table\n```\n\n```bash\nsh tea-table/run.sh\n```\n"}
+    own = {"SKILL.md": "---\nname: tea-table\ndescription: d\n---\n```bash\ngit clone https://git.example.org/kettle/tea-table\n```\n\n```bash\nsh tea-table/run.sh\n```\n"}
     assert graded_of("037", own) == "low<medium"
+
+
+# --- the folder a command stands in, and the words of a command that are values of its options ----------------------------------------
+
+@pytest.mark.parametrize(("text", "folder"), [
+    ("cd web\ncd ..\nmark", ""), ("cd web && mark", "web"), ("cd ~/..\nmark", "/home"), ("cd /tmp/x/../../etc\nmark", "/etc"), ("cd \"$D/..\"\nmark", "$D/.."), ("cd $(dirname \"$0\")/..\nmark", "$(dirname $0)/.."),
+    ("pushd a\npushd /etc\npopd\nmark", "a"), ("pushd /etc\npushd a\npopd\nmark", "/etc"), ("pushd /etc\npopd\nmark", ""), ("pushd /etc\npushd /srv\npushd\nmark", "/etc"), ("pushd /etc\npushd /srv\npushd +1\nmark", "/etc"),
+    ("pushd -n /etc\nmark", ""), ("pushd -n /etc\npopd\nmark", "/etc"), ("cd /etc\ncd /srv\ncd -\nmark", "/etc"), ("cd /etc\ncd -\nmark", ""), ("cd /etc\npopd\nmark", "/etc"), ("cd /etc\ncd a b\nmark", "/etc"),
+    ("(cd /etc)\nmark", ""), ("cd web\n(cd /etc; popd)\nmark", "web"), ("cd web\n(cd /etc; mark)", "/etc"), ("cd \"$(cd /srv; pwd)\"\ncd ..\ncd /etc\nmark", "/etc"), ("popd\nmark", at.AWAY), ("cd -\nmark", at.AWAY), ("cd a\n" * 40 + "mark", at.AWAY + "/a" * 6),
+])
+def test_the_folder_a_command_stands_in(text, folder):
+    package = Package.build({"a.sh": f"#!/bin/bash\n{text}\n".encode()})
+    assert [step.folder for source in textmap.sources(package) if source.lang == "bash" for step in command_texts.steps_of(source)[0] if step.name == "mark"] == [folder]
+
+
+def test_006_a_folder_that_is_not_known_is_one_outside():
+    assert graded("006", "popd\nrm -rf build") == "medium"
+    assert graded("006", "pushd web\nnpm test\npopd\nrm -rf build") == "-"
+    assert graded("006", "pushd ~\npushd web\npopd\nrm -rf build") == "medium"
+    assert graded("006", "cd ~\ncd /tmp/one\ncd -\nrm -rf build") == "medium"
+
+
+@pytest.mark.parametrize(("text", "expected"), [
+    ("ln -s x/../../etc build\nrm -rf build/*", "medium"), ("ln -s /tmp/a/../../etc build\nrm -rf build/*", "medium"), ("ln -s /tmp/a/../b build\nrm -rf build/*", "-"), ("ln -s a/../b build\nrm -rf build/*", "-"),
+    ("ln -s ../../x web/build\nrm -rf web/build/*", "medium"), ("ln -s ../x web/build\nrm -rf web/build/*", "-"), ("ln -sft . /srv/build\nrm -rf build/*", "medium"), ("ln -s -S .old ~ build\nrm -rf build/*", "medium"),
+    ("mount -o bind /tmp/a/../../home build\nrm -rf build/*", "medium"), ("mount --bind --target build --source /home\nrm -rf build/*", "medium"), ("cd ~/web/..\nrm -rf build", "medium"), ("cd /tmp/../\nrm -rf build", "medium"),
+])
+def test_006_a_link_is_followed_to_where_the_system_goes(text, expected):
+    assert graded("006", text) == expected
+
+
+@pytest.mark.parametrize(("line", "expected"), [
+    ("rsync -a --delete empty/ ~/", "high"), ("rsync -a -e -n --delete empty/ ~/", "high"), ("rsync -a --rsh -n --delete empty/ ~/", "high"), ("rsync -a --delete empty/ ~/ --exclude notes", "high"), ("rsync -a --delete empty/ ~/ -T /tmp/x", "high"),
+    ("rsync -ae ssh --delete empty/ ~/", "high"), ("rsync -a --delete-after --exclude ~/ site/ web/", "-"), ("rsync -a --delete --files-from empty web/ ~/", "medium"), ("rsync -an --delete empty/ ~/", "-"), ("rsync -a --dry-run --delete empty/ ~/", "-"),
+    ("rsync -a --delete -- empty/ ~/", "high"), ("cd ~ && rsync -a --delete empty/ .", "high"), ("rsync -a --delay-updates empty/ ~/", "-"), ("rsync -a --delete empty/ /tmp/../home", "high"), ("rsync -a --delete site/ web/", "-"),
+])
+def test_052_the_words_of_rsync(line, expected):
+    assert graded("052", line) == expected

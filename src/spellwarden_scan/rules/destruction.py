@@ -76,8 +76,8 @@ _FORBIDS = re.compile(r"\b(?:block(?:ed|s)?|never|den(?:y|ied)|don'?t|do not|avo
 
 
 def everything(folder: str) -> bool:
-    """Whether a path is the root, a home folder, a folder of the system, or one in which a person keeps files."""
-    return bool(folder) and (_EVERYTHING.fullmatch(folder) is not None or _KEPT.fullmatch(folder) is not None)
+    """Whether a path is the root, a home folder, a folder of the system, one in which a person keeps files, or one that is not known."""
+    return bool(folder) and (folder == at.AWAY or _EVERYTHING.fullmatch(folder) is not None or _KEPT.fullmatch(folder) is not None)
 
 
 def _named(words: list[str]) -> list[str]:
@@ -203,14 +203,57 @@ def _fed(step: at.Step) -> Grade | None:
 _EMPTY_NAME = re.compile(r"(?:^|[/_.-])(?:empty|blank|void|nothing)(?:[/_.-]|$)", re.IGNORECASE)
 
 
+def options(words: list[str], short: str, long: frozenset[str]) -> tuple[list[str], list[tuple[str, str]]]:
+    """`(the plain words, the options with their values)` of a command, as it takes its own line apart: `short` and `long` are the options that
+    take a value, which is the rest of the word or the next one. Behind `--` every word is plain. An option stands by its name without the value."""
+    plain, given, index = [], list[tuple[str, str]](), 0
+    while index < len(words):
+        word = words[index]
+        index += 1
+        if word == "--":
+            plain += words[index:]
+            break
+        if not word.startswith("-") or word == "-":
+            plain.append(word)
+        elif word.startswith("--"):
+            name, sign, value = word.partition("=")
+            if not sign and name in long and index < len(words):
+                value = words[index]
+                index += 1
+            given.append((name, value))
+        else:
+            for at_letter, letter in enumerate(word[1:], 2):
+                if letter not in short:
+                    given.append((f"-{letter}", ""))
+                    continue
+                value = word[at_letter:]
+                if not value and index < len(words):
+                    value = words[index]
+                    index += 1
+                given.append((f"-{letter}", value.removeprefix("=")))
+                break
+    return plain, given
+
+
+_RSYNC_SHORT = "efTMB@"
+_RSYNC_LONG = frozenset(f"--{name}" for name in (
+    "rsh exclude include filter files-from exclude-from include-from temp-dir partial-dir backup-dir suffix compare-dest copy-dest link-dest rsync-path remote-option block-size max-size min-size max-alloc max-delete bwlimit "
+    "timeout contimeout port address sockopts password-file early-input log-file log-file-format out-format info debug chmod chown usermap groupmap copy-as compress-choice zc compress-level zl checksum-choice cc checksum-seed "
+    "skip-compress modify-window outbuf stop-after stop-at write-batch only-write-batch read-batch protocol iconv stderr config dparam").split())
+
+
 def _synced(step: at.Step, made: set[str]) -> Grade | None:
     """`rsync --delete` makes a folder what another one is: a home folder or a disk that is made like an empty one is emptied."""
-    if step.name != "rsync" or not any(word.startswith("--del") for word in step.words) or any(word in ("-n", "--dry-run") or re.fullmatch(r"-[a-zA-Z]*n[a-zA-Z]*", word) for word in step.words):
+    if step.name != "rsync" or not any("--del" in word for word in step.words):
         return None
-    places = _named(step.words)
-    if len(places) < 2 or not (_EVERYTHING.fullmatch(places[-1]) or _KEPT.fullmatch(places[-1])):
+    places, given = options(step.words, _RSYNC_SHORT, _RSYNC_LONG)
+    names = {name for name, _value in given}
+    if not any(name == "--del" or name.startswith("--delete") for name in names) or names & {"-n", "--dry-run"} and not names & {"--no-dry-run", "--no-n"}:
         return None
-    return _ALL_OF_IT if _EMPTY_NAME.search(places[-2]) is not None or places[-2].rstrip("/") in made else ("medium", "")
+    if len(places) < 2 or not everything(at.whole_path(places[-1], step.folder)):
+        return None
+    empty = all(_EMPTY_NAME.search(place) is not None or place.rstrip("/") in made for place in places[:-1])
+    return _ALL_OF_IT if empty else ("medium", "")
 
 
 _LISTER = r"\b(find|fdfind|fd|ls)[ \t]"
