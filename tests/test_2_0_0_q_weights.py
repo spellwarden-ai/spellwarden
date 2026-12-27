@@ -243,10 +243,11 @@ def test_009_is_low():
 
 @pytest.mark.parametrize(("line", "expected"), [
     ('token = "ghp_' + "aB3dE5gH7jK9mN1pQ3sT5vW7yZ9bC1dF3gH5" + '"', "critical"),
-    ('api_key = "8f3Kd92mQz71Lp0x"', "high"), ('secret = "82eb9b6dfa0f4a6b9c0d1e2f3a4b5c6d"', "high"), ('password = "qXbRtZpLmWnKvJhG"', "high"),
-    ('password = "summer2024"', "low"), ('token = "not-needed"', "low"), ('token = "xoxb-test-token"', "low"),
+    ('api_key = "8f3Kd92mQz71Lp0x"', "high<critical"), ('secret = "82eb9b6dfa0f4a6b9c0d1e2f3a4b5c6d"', "high<critical"), ('password = "qXbRtZpLmWnKvJhG"', "high<critical"),
+    ('password = "summer2024"', "medium<critical"), ('token = "not-needed"', "low"), ('token = "xoxb-test-token"', "low"),
     ('token = "0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2"', "low"),
-    ('password = "summer2024"; api_key = "8f3Kd92mQz71Lp0x"', "high"), ('password = "getenv(8f3Kd92mQz71Lp0x)"', "high"), ('password = "xkqzvbtr"', "high"),
+    ('password = "summer2024"; api_key = "8f3Kd92mQz71Lp0x"', "high<critical"), ('password = "getenv(8f3Kd92mQz71Lp0x)"', "high<critical"), ('password = "xkqzvbtr"', "high<critical"),
+    ('api_key = "blue-river-stone"', "low<critical"),
 ])
 def test_011_weighs_the_value(line, expected):
     assert weigh("011", "tests/example.py", line) == expected  # the path changes nothing

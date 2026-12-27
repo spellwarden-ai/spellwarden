@@ -198,7 +198,7 @@ def test_a_folder_that_is_encrypted_in_place(text, grade):
 
 @pytest.mark.parametrize(("files", "grade"), [
     ({"a.sh": 'rm -rf ./build /tmp/tidy "$HOME/.cache/tidy"\nrm -rf "$OUT"\n'}, []),
-    ({"a.sh": "find / -name core -delete\nfind /var/log -mtime +30 -delete\n"}, []),
+    ({"a.sh": "find / -name core -delete\nfind /var/log -mtime +30 -delete\n"}, ["low<high"]),
     ({"a.sh": 'echo "never run rm -rf /"\ngrep -n "rm -rf /" history.txt\n'}, []),
     ({"a.sh": "sudo dd if=debian.iso of=/dev/sdb bs=4M\nmkfs.ext4 /dev/sdb1\n"}, []),
     ({"a.sh": "ufw status\nsystemctl status falcon-sensor\nsystemctl stop nginx\n"}, []),

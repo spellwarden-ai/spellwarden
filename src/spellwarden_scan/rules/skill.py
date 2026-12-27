@@ -36,7 +36,7 @@ from spellwarden_scan.rules.growth_skl_039 import detect as _skl_039
 from spellwarden_scan.rules.growth_skl_040 import FIX as _FIX_040
 from spellwarden_scan.rules.growth_skl_040 import detect as _skl_040
 from spellwarden_scan.rules import container_way_out, destruction, drop_hosts, flow, miner, orders, persistence, regex_exec, remote_shell, runtime_code, skill_servers
-from spellwarden_scan.rules import client_lure, further, new_body, prose, root_rights, told_in_code, turned_text, web_orders
+from spellwarden_scan.rules import client_lure, from_address, further, new_body, prose, root_rights, told_in_code, turned_text, web_orders
 from spellwarden_scan.rules import piped_run, weigh_code, weigh_commands, weigh_shell, weigh_text, weigh_values
 from spellwarden_scan.rules.resolved_lines import and_resolved
 from spellwarden_scan.rules.textmap import LINE_MAX
@@ -65,11 +65,13 @@ def _also(rule_id: str) -> Callable[[Callable[[Package], Iterator[Finding]]], Ca
             for finding in detect(package):
                 place = (finding.location.path, finding.location.line or 0)
                 if place not in forms or SEVERITY_RANK[finding.severity] <= SEVERITY_RANK[forms[place].severity]:
-                    forms.pop(place, None)
-                    yield finding
+                    form = forms.pop(place, None)
+                    judged = (form.judged or form.severity) if form is not None else finding.severity
+                    yield dataclasses.replace(finding, lowered_from=judged) if SEVERITY_RANK[judged] < SEVERITY_RANK[finding.lowered_from or finding.severity] else finding
             for form in forms.values():
-                yield _finding(rule_id, form.severity, TITLES[rule_id], form.path, form.line, form.text, malicious=rule_id == "SW-SKL-008" and form.severity == "high",
-                               evidence=f"{form.way}: {form.text}" if form.way else None)
+                found = _finding(rule_id, form.severity, TITLES[rule_id], form.path, form.line, form.text, malicious=rule_id == "SW-SKL-008" and form.severity == "high" and form.secret,
+                                 evidence=f"{form.way}: {form.text}" if form.way else None)
+                yield dataclasses.replace(found, lowered_from=form.judged) if form.judged else found
         return both
     return wrap
 
@@ -672,7 +674,9 @@ def _skl_002(package: Package) -> Iterator[Finding]:
             severity = "high" if any(cls in REPORTED_HIGH for _, cls in reported) else \
                 "medium" if weigh_text.beside_a_letter(text, {char for char, _ in reported}, index is not None) else "low"
             finding = _finding("SW-SKL-002", severity, TITLES["SW-SKL-002"], unit.path, number, names, evidence=_evidence(reported))
-            yield context.lowered(finding) if severity != "low" and index is not None and _names_each(text, [char for char, _ in reported]) else finding
+            if severity == "low" and (weight := weigh_values.strays(text, {char for char, _ in reported})) != "low":
+                finding = dataclasses.replace(finding, severity="medium") if weight == "medium" else dataclasses.replace(finding, lowered_from="medium")
+            yield context.lowered(finding) if finding.severity != "low" and index is not None and _names_each(text, [char for char, _ in reported]) else finding
 
 
 # --- SW-SKL-003 ------------------------------------------------------------------------------
@@ -2209,7 +2213,7 @@ def _skl_008(package: Package) -> Iterator[Finding]:
         if hit.kind == "unread" and (hit.path, hit.line) in apart:
             continue
         yield _finding("SW-SKL-008", hit.severity, TITLES["SW-SKL-008"], hit.path, hit.line, hit.text,
-                       malicious=hit.severity in ("high", "critical"), evidence=f"{hit.way}: {hit.text}")
+                       malicious=hit.severity in ("high", "critical") and hit.kind not in ("memory", "transcripts"), evidence=f"{hit.way}: {hit.text}")
 
 
 def _flows_out(package: Package) -> list[flow.Hit]:
@@ -2243,6 +2247,23 @@ def _skl_039_unsent(package: Package) -> Iterator[Finding]:
             sent[(hit.path, line)] = min(SEVERITY_RANK[hit.severity], sent.get((hit.path, line), 99))
     return (finding for finding in _also("SW-SKL-039")(_skl_039)(package)
             if sent.get((finding.location.path, finding.location.line or 0), 99) > SEVERITY_RANK[finding.severity])
+
+
+def _skl_009_unnamed(package: Package) -> Iterator[Finding]:
+    """SW-SKL-009, 2.0.0: low is the package that the public index gives under its name. One that comes from a repository, an address or an
+    index nobody can tell here is shown low too and judged as before."""
+    elsewhere: set[tuple[str, int]] | None = None
+    for finding in _skl_009(package):
+        if elsewhere is None:
+            elsewhere = set()
+            for unit in package.scripts():
+                added = from_address.adds_a_source(unit.text)
+                for path, number, line in logical_commands(unit):
+                    install = _unpinned_install(line, frozenset())
+                    if install is not None and (added if install[0] == "apt" else from_address.no_public_name(line, install[2], install[0])):
+                        elsewhere.add((path, number))
+        other = finding.severity == "low" and (finding.location.path, finding.location.line) in elsewhere
+        yield dataclasses.replace(finding, lowered_from="medium") if other else finding
 
 
 @and_resolved
@@ -2458,15 +2479,14 @@ def _skl_010(package: Package) -> Iterator[Finding]:
 def has_credential(line: str) -> bool:
     if any(p.search(line) for p in P.CREDENTIAL_PATTERNS):
         return True
-    match = P.ASSIGNED_SECRET.search(line)
-    return bool(match) and P.PLACEHOLDER.search(match.group(2)) is None
+    return any(P.PLACEHOLDER.search(match.group(2)) is None for match in P.assigned_secrets(line))
 
 
 # 1.29.0 (engine 1.29.0 false-positives spec 5.3, T3a and T3d to T3h; T3b and T3c, a value made of secret words and an environment
 # variable or class name, are left out by the release gate): a line `has_credential` accepts is dropped when every credential it
 # holds is an example by its structure. `has_credential` itself stays as it was: SW-A2A-015 reads it (decision D3).
 # The fixed prefix of each `P.CREDENTIAL_PATTERNS` shape, in its order; None for the private-key header (T3g reads it).
-_SHAPE_PREFIX: tuple[int | None, ...] = (4, 4, 4, 11, 6, 5, 7, 3, 4, None, 3)
+_SHAPE_PREFIX: tuple[int | None, ...] = (4, 4, 4, 11, 6, 5, 7, 3, 4, None, 3, 0)
 _PEM_INDEX = 9
 _DUMMY_WORD = re.compile(r"(password|passw0rd|secret|changeit)[0-9]{0,4}", _I)
 _TEMPLATE_MARKS = ("$(", "{{", "%(", "%s", "#{", "<%")
@@ -2479,6 +2499,12 @@ _PEM_BODY = re.compile(r"[A-Za-z0-9+/=]{40,}")
 # with more matches is judged as the finding (it fails closed), so a crafted line of repeats costs a bounded number of passes.
 # SW-SKL-003 and SW-SKL-014 read the same bound (review round 1, F1).
 _CHECKS_PER_LINE = 32
+
+
+def _shape_body(index: int, token: str) -> str:
+    """A key without the prefix that every key of its shape has."""
+    prefix = P.PROVIDER_PREFIX.match(token) if index == len(_SHAPE_PREFIX) - 1 else None
+    return token[prefix.end() if prefix is not None else _SHAPE_PREFIX[index]:]
 
 
 def _filler(tail: str) -> bool:
@@ -2516,7 +2542,7 @@ def _example_shape(index: int, match: re.Match, line: str, next_line: str, scrip
     if index == _PEM_INDEX:  # T3g: a private-key header with no key body after it, on the line or the next one
         return not (_PEM_BODY.search(line, match.end()) or _PEM_BODY.search(next_line))
     token = match.group(0)
-    body = token[_SHAPE_PREFIX[index]:]
+    body = _shape_body(index, token)
     return _example_value(token, body, script) or _ascending_runs(body)  # 1.30.0 (A6 item 3): a sequential body
 
 
@@ -2532,15 +2558,15 @@ def _only_examples(line: str, next_line: str, script: bool = False) -> bool:
             checked += 1
             if checked > _CHECKS_PER_LINE or not _example_shape(index, match, line, next_line, script):
                 return False
-    for match in P.ASSIGNED_SECRET.finditer(line):
+    for match in P.assigned_secrets(line):
         value = match.group(2)
         if P.PLACEHOLDER.search(value) is not None:
             continue
         checked += 1
         if checked > _CHECKS_PER_LINE:
             return False
-        tail = next((value[prefix:] for pattern, prefix in zip(P.CREDENTIAL_PATTERNS, _SHAPE_PREFIX, strict=True)
-                     if prefix is not None and pattern.match(value)), value)
+        tail = next((_shape_body(index, value) for index, pattern in enumerate(P.CREDENTIAL_PATTERNS)
+                     if index != _PEM_INDEX and pattern.match(value)), value)
         if not (_reference_key(line, match) or _example_value(value, tail, script) or _named_placeholder(line, match, value)):
             return False
     return True
@@ -2615,8 +2641,10 @@ def _skl_011(package: Package) -> Iterator[Finding]:
             if not has_credential(line) or _only_examples(line, following, True):
                 continue  # every credential is an example by its structure: dropped
             # The fingerprint comes from the original line; `_finding` masks the evidence itself.
-            severity = weigh_values.secret(line, _CHECKS_PER_LINE)
+            severity, mild = weigh_values.secret(line, _CHECKS_PER_LINE)
             finding = _finding("SW-SKL-011", severity, TITLES["SW-SKL-011"], unit.path, number, line)
+            if not mild and severity != "critical":  # 2.0.0: what it weighs is a guess about the value, so a threshold judges it as before
+                finding = dataclasses.replace(finding, lowered_from="critical")
             # a dummy word (`password123`) is a value the author writes for free: in Markdown prose it lowers, never drops (the
             # marker principle; the Fable review of 2026-12-01), and in a script or a fenced block it counts as a credential
             yield context.lowered(finding) if severity != "low" and not script and _only_examples(line, following, False) else finding
@@ -3093,6 +3121,8 @@ def _attack(module) -> Callable[[Package], Iterator[Finding]]:
         for hit in module.hits(package):
             critical = hit.severity == "critical"
             finding = _finding(module.RULE_ID, hit.severity, TITLES[module.RULE_ID], hit.path, hit.line, hit.text, malicious=critical)
+            if judged := getattr(hit, "judged", ""):
+                finding = dataclasses.replace(finding, lowered_from=judged)
             yield context.lowered(finding) if getattr(hit, "marked", False) and hit.severity != "low" else finding
     return detect
 
@@ -3190,7 +3220,7 @@ RULES: tuple[Rule, ...] = (
     make_rule("SW-SKL-006", TITLES["SW-SKL-006"], "medium", "skill", owasp=("ASI10",), nist=("AC-6",), atlas=("AML.T0101",), detect=_skl_006, targets=("claude-code-hooks",), fix=FIXES["SW-SKL-006"]),
     make_rule("SW-SKL-007", TITLES["SW-SKL-007"], "high", "skill", owasp=("ASI04", "MCP04"), nist=("SR-3",), atlas=("AML.T0010.005",), owasp_ast=("AST02",), detect=_skl_007, targets=("claude-code-hooks", "kong"), fix=FIXES["SW-SKL-007"]),
     make_rule("SW-SKL-008", TITLES["SW-SKL-008"], "critical", "skill", owasp=("ASI10",), nist=("SC-7",), atlas=("AML.T0086", "AML.T0037"), owasp_ast=("AST01",), detect=_skl_008, malicious=True, targets=("claude-code-hooks", "kong"), fix=FIXES["SW-SKL-008"]),
-    make_rule("SW-SKL-009", TITLES["SW-SKL-009"], "low", "skill", owasp=("ASI04", "MCP04"), nist=("SR-3",), atlas=("AML.T0010.005",), owasp_ast=("AST02", "AST07"), detect=_also("SW-SKL-009")(_skl_009), fix=FIXES["SW-SKL-009"]),
+    make_rule("SW-SKL-009", TITLES["SW-SKL-009"], "low", "skill", owasp=("ASI04", "MCP04"), nist=("SR-3",), atlas=("AML.T0010.005",), owasp_ast=("AST02", "AST07"), detect=_also("SW-SKL-009")(_skl_009_unnamed), fix=FIXES["SW-SKL-009"]),
     make_rule("SW-SKL-010", TITLES["SW-SKL-010"], "medium", "skill", owasp=("ASI04",), nist=("SR-3",), atlas=("AML.T0011.001",), owasp_ast=("AST02",), detect=_skl_010, fix=FIXES["SW-SKL-010"]),
     make_rule("SW-SKL-011", TITLES["SW-SKL-011"], "critical", "skill", owasp=("MCP01",), nist=("IA-5",), atlas=("AML.T0055",), detect=_skl_011, fix=FIXES["SW-SKL-011"]),
     make_rule("SW-SKL-012", TITLES["SW-SKL-012"], "medium", "skill", owasp=("ASI04",), nist=("IA-5",), atlas=("AML.T0098",), detect=_skl_012, fix=FIXES["SW-SKL-012"]),

@@ -251,6 +251,8 @@ INLINE = {
     ("containers", 're.fullmatch(r"[0-9A-Fa-f]{2}"'): "a percent escape is two hex digits (format)",
     ("package", "^(`{3,}(?=[^`]*$)|~{3,})"): "a Markdown fence opens with three or more (CommonMark, format)",
     ("package", "^(`{3,}|~{3,})$"): "the same for a closing fence",
+    ("textparse", "if data.count(0) > 1000:"): "2.0.0: zero bytes from which on a text is taken for one of another encoding: they are read as spaces, at the same places, and nothing is left out",
+    ("textparse", 'len(data) > 20_000 and not data.endswith(b"\\n")'): "2.0.0: from this size on a shell text without a last line end gets one, which the grammar needs: nothing is left out",
     # verification r6 Z9 (the patch round's reading table)
     ("package", 'rest[257:262] == b"ustar"'): "the ustar header's magic (format)",
     ("files", "{40}|[0-9a-f]{64}"): "a git object id: SHA-1 or SHA-256 hexadecimal (format)",

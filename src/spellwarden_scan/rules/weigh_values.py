@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import ipaddress
 import re
+from collections.abc import Collection
 
 from spellwarden_scan.rules import patterns as P
 
@@ -17,6 +18,19 @@ _METADATA = frozenset(ipaddress.ip_address(address) for address in ("100.100.100
 def private(address: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
     """The address belongs to a network of the reader's own: nobody outside it is reached. A cloud's metadata address is no such address."""
     return address not in _METADATA and any(address.version == net.version and address in net for net in _PRIVATE)
+
+
+_MANY = 8  # stray characters of one line: more of them can carry something
+
+
+def strays(text: str, found: Collection[str]) -> str:
+    """What a line's stray invisible characters weigh where none of them stands beside a letter with capitals: `low` for a few that stand apart, beside a space,
+    a mark or the end of the line, as an editor or a web page leaves them; `medium` for so many that they can carry something; `between` for any other."""
+    places = [at for at, char in enumerate(text) if char in found]
+    if len(places) > _MANY:
+        return "medium"
+    alone = all(not any(each.isalnum() or each in found for each in text[max(0, at - 1):at] + text[at + 1:at + 2]) for at in places)
+    return "low" if alone else "between"
 
 
 _FIXED = (0, 1, 2, 3, 7, 8, 9, 10)  # of `P.CREDENTIAL_PATTERNS`: shapes of a fixed length, or with a header, that no words have by chance
@@ -51,23 +65,54 @@ def generated(value: str) -> bool:
     return not all(_word(part) for part in _PARTS.split(_ESCAPE.sub("-", value)) if part)
 
 
-def secret(line: str, limit: int) -> str:
-    """The severity of the credentials on `line`: critical for a key of a known provider, high for any other value that can be a secret,
-    low for a plain word (`password123`, `not-needed`). Above `limit` values the line is critical, as before 2.0.0."""
-    worst = "low"
+# What stands where a secret belongs until somebody fills it in: a value made of these words alone holds none. A digit makes it a value
+# somebody chose (`test1234`).
+_STANDS_FOR = frozenset({
+    "xoxb", "xoxp", "ghp", "pk", "sk",  # the beginning of a key, with only such words behind it
+    "a", "an", "any", "api", "apikey", "auth", "bearer", "blank", "change", "changeit", "changeme", "client", "default", "disabled", "dummy", "empty", "enter", "env", "example", "fake", "fill",
+    "for", "from", "goes", "here", "ignored", "in", "insert", "is", "it", "key", "literal", "local", "me", "missing", "mock", "mocked", "my", "needed", "no", "none", "not", "null", "of", "or",
+    "optional", "passwd", "password", "paste", "placeholder", "pwd", "redacted", "removed", "replace", "replaceme", "required", "sample", "secret", "set", "some", "stub", "tbd", "test", "testing",
+    "abc", "access", "bad", "github", "gitlab", "hardcoded", "id", "new", "old", "only", "secure", "conformance", "whs",  # what a guide or a test writes for one
+    "the", "this", "to", "todo", "token", "undefined", "unknown", "unset", "unused", "used", "value", "with", "you", "your"})
+_ASKS = re.compile(r"%?(?:\w+\.)*(?:getenv|env|environ|secrets?|var|lookup|config)(?:\.get)?\([A-Z][A-Z0-9_]*\)%?")  # the name of a setting, not what it holds
+_PASSWORD = re.compile(r"passw(?:or)?d|\w*pwd", re.IGNORECASE)
+
+
+# the passwords that guides and tests write down: shown low, and judged as a value, for somebody may use one
+_IN_GUIDES = re.compile(r"(?:my|test|user|admin|secure|db)?[_-]?(?:passw[o0]rd|pass|pwd|secret|test|admin|user|example|changeme)[_-]?(?:1|12|123|1234|12345|123456)[!@#$]{0,3}", re.IGNORECASE)
+
+
+def stands_for_one(value: str) -> bool:
+    """`value` is no secret: words that stand for one, a public address, or a call that asks for a setting by its name."""
+    parts = [part.lower() for part in _PARTS.split(re.sub(r"(?<=[a-z])(?=[A-Z])", "-", value)) if part]
+    return _PUBLIC.fullmatch(value) is not None or _ASKS.fullmatch(value) is not None or bool(parts) and all(part in _STANDS_FOR for part in parts)
+
+
+def secret(line: str, limit: int) -> tuple[str, bool]:
+    """`(severity, mild)` of the credentials on `line`: critical for a key of a known provider, high for any other value that can be a
+    generated secret, medium for words with digits as a password (`Summer2024`), low for other words. `mild` where every value stands on the
+    list of what holds no secret. Above `limit` values the line is critical, as before 2.0.0."""
+    worst, mild = "low", True
     count = 0
     for index, pattern in enumerate(P.CREDENTIAL_PATTERNS):
         for match in pattern.finditer(line):
             count += 1
             if count > limit or index in _FIXED or generated(match.group(0).split("-", 1)[-1]):
-                return "critical"
-    for match in P.ASSIGNED_SECRET.finditer(line):
+                return "critical", False
+            mild = mild and stands_for_one(match.group(0))
+    for match in P.assigned_secrets(line):
         count += 1
         if count > limit:
-            return "critical"
-        if P.PLACEHOLDER.search(match.group(2)) is None and generated(match.group(2)):
+            return "critical", False
+        value = match.group(2)
+        if P.PLACEHOLDER.search(value) is not None or stands_for_one(value):
+            continue
+        mild = False
+        if generated(value):
             worst = "high"
-    return worst
+        elif worst == "low" and _PASSWORD.fullmatch(match.group(1)) is not None and re.search(r"\d", value) is not None and _IN_GUIDES.fullmatch(value) is None:
+            worst = "medium"
+    return worst, mild
 
 
-__all__ = ["generated", "private", "secret"]
+__all__ = ["generated", "private", "secret", "strays", "stands_for_one"]

@@ -33,6 +33,10 @@ _UPLOADS = frozenset({
     "filebase.io", "ipfs.io", "dweb.link", "pythonanywhere.com", "repl.co", "replit.dev", "replit.app", "glitch.me", "000webhostapp.com", "gist.github.com",
     "gist.githubusercontent.com", "dns.google", "cloudflare-dns.com"})
 _SITES = frozenset({"www", "docs", "dashboard", "app", "api", "blog", "status", "help", "support", "download", "bin", "dl"})  # a service's own pages
+# Where anybody puts up a page or a program of their own for nothing, under a name below the host's
+_FREE = frozenset({"workers.dev", "pages.dev", "vercel.app", "netlify.app", "onrender.com", "deno.dev", "herokuapp.com", "glitch.me", "repl.co", "replit.app", "replit.dev", "web.app", "firebaseapp.com", "fly.dev",
+                   "railway.app", "surge.sh", "github.io", "gitlab.io", "000webhostapp.com", "pythonanywhere.com", "azurewebsites.net", "val.run", "hf.space"})
+_NOTIFIES = frozenset({"ntfy.sh"})
 _PRIVATE = tuple(ipaddress.ip_network(net) for net in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10", "fc00::/7"))
 _ALL = {**dict.fromkeys(CAPTURE, "capture"), **dict.fromkeys(DROP, "drop"), **dict.fromkeys(TUNNEL, "tunnel")}
 _NAMES = "|".join(re.escape(name) for name in sorted(_ALL, key=len, reverse=True))
@@ -61,6 +65,17 @@ def of(host: str) -> str | None:
                 return None  # the tunnel service's own site, which its documentation names
             return None if parts[0] in _SITES and start > 0 and kind != "drop" else kind
     return None
+
+
+def notifies(host: str) -> bool:
+    """Whether a service passes short messages on to whoever knows the topic: a script that says it is done is what it is made for."""
+    return host.strip().rstrip(".").lower() in _NOTIFIES
+
+
+def free(host: str) -> bool:
+    """Whether `host` is an address anybody gets for nothing. Many honest programs live there: only what is sent there counts."""
+    name = host.strip().rstrip(".").lower()
+    return any(name.endswith("." + one) for one in _FREE)
 
 
 def anybody(host: str) -> bool:

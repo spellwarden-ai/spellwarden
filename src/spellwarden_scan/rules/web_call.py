@@ -21,7 +21,7 @@ class Call:
     posts: bool = False
 
 
-_WEB = frozenset({"curl", "wget", "invoke-restmethod", "invoke-webrequest", "irm", "iwr", "http", "https", "xh", "aria2c"})
+_WEB = frozenset({"curl", "wget", "invoke-restmethod", "invoke-webrequest", "irm", "iwr", "http", "https", "xh", "xhs", "aria2c"})
 SOCKET = frozenset({"nc", "ncat", "netcat"})
 NAMES = frozenset({"dig", "nslookup", "host", "drill", "ping", "resolvectl", "getent"})
 SENDERS = _WEB | SOCKET | NAMES
@@ -210,7 +210,7 @@ def _call(step: at.Step, words: list[str]) -> Call | None:
         call = _curl(words)
     elif name in ("wget", "aria2c"):
         call = _wget(words)
-    elif name in ("http", "https", "xh"):
+    elif name in ("http", "https", "xh", "xhs"):
         call = Call(addresses=[word for word in words if not word.startswith("-") and ("." in word.split("/", 3)[0] or "://" in word)][:1],
                     data=[word for word in words if re.match(r"[\w.-]+(?:=|:=|==)", word)], files=[word.partition("@")[2] for word in words if re.match(r"[\w.-]*=?@", word)])
         call.posts = bool(call.data or call.files)

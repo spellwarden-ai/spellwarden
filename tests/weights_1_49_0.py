@@ -34,7 +34,7 @@ def weights_of_1_49_0() -> Iterator[None]:
         (weigh_shell, "takes_only_its_own", gives(False)), (weigh_commands, "only_named", gives(False)),
         (weigh_shell, "feeds", gives("high")), (weigh_commands, "without_named_pipes", lambda line: line), (weigh_shell, "opens", gives("medium")),
         (weigh_code, "names_no_runner", gives(False)), (weigh_shell, "clones_by_name", gives(False)),
-        (weigh_commands, "fetches", gives("medium")), (weigh_values, "secret", gives("critical")),
+        (weigh_commands, "fetches", gives("medium")), (weigh_values, "secret", gives(("critical", False))),
         (weigh_values, "private", gives(False)))
     unpinned = next(rule for rule in skill.RULES if rule.id == "SW-SKL-009")
     with pytest.MonkeyPatch.context() as patch:

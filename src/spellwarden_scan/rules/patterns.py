@@ -4,6 +4,7 @@ unless the rule says otherwise."""
 from __future__ import annotations
 
 import re
+from collections.abc import Iterator
 
 _I = re.IGNORECASE
 
@@ -144,9 +145,28 @@ CREDENTIAL_PATTERNS: tuple[re.Pattern, ...] = tuple(re.compile(p) for p in (
     r"AIza[0-9A-Za-z_-]{35}",
     r"-----BEGIN (RSA |EC |OPENSSH |DSA |PGP )?PRIVATE KEY-----",
     r"(?<![A-Za-z0-9_\-])eyJ[A-Za-z0-9_-]{20,}\.eyJ[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{10,}",
+    # 2.0.0: providers whose keys carry a prefix of their own: OpenAI's keys of a project, a service account or an administrator,
+    # OpenRouter, Stripe (live), Hugging Face, npm, PyPI, SendGrid, DigitalOcean, Groq, Replicate, Linear, Notion, Databricks, Shopify,
+    # xAI, Perplexity, Supabase, HashiCorp Vault. A prefix counts at the start of a word only, with at least the length its keys have.
+    r"(?<![A-Za-z0-9_-])(?:sk-(?:proj|svcacct|admin)-[A-Za-z0-9_-]{40,}|sk-or-(?:v\d-)?[0-9a-f]{40,}|[sr]k_live_[A-Za-z0-9]{16,}|hf_[A-Za-z0-9]{34,}|"
+    r"npm_[A-Za-z0-9]{36,}|pypi-Ag[A-Za-z0-9_-]{50,}|SG\.[A-Za-z0-9_-]{16,32}\.[A-Za-z0-9_-]{32,64}|do[opr]_v1_[0-9a-f]{64}|gsk_[A-Za-z0-9]{40,}|"
+    r"r8_[A-Za-z0-9]{37,}|lin_(?:api|oauth)_[A-Za-z0-9]{40,}|ntn_[A-Za-z0-9]{40,}|dapi[0-9a-f]{32}|shp(?:at|ca|pa|ss)_[0-9a-fA-F]{32}|"
+    r"xai-[A-Za-z0-9]{60,}|pplx-[A-Za-z0-9]{40,}|sbp_[0-9a-f]{40}|sb_secret_[A-Za-z0-9_-]{20,}|hv[sbr]\.[A-Za-z0-9_-]{24,})",
 ))
+# the part of a key of the last of these patterns that every key of its provider has
+PROVIDER_PREFIX = re.compile(r"sk-(?:proj|svcacct|admin)-|sk-or-(?:v\d-)?|[sr]k_live_|do[opr]_v1_|pypi-Ag|SG\.|dapi|lin_(?:api|oauth)_|sb_secret_|hv[sbr]\.|(?:xai|pplx)-|[a-z0-9]{2,5}_")
 # SW-SKL-011: an assignment of a secret-like name to a quoted value that is not a placeholder
 ASSIGNED_SECRET = re.compile(r"""(password|passwd|secret|api[_-]?key|token)\s*[:=]\s*["']([^"'\s]{8,})["']""", _I)
+# 2.0.0: the same for a name that ends in `pwd` (`DB_PWD`), whose value is no path: `PWD` alone is the folder a shell stands in
+ASSIGNED_PWD = re.compile(r"""((?<=[a-z0-9][_-])pwd|(?<![\w$-])(?:db|user|my|root|admin|sql)?pwd)\s*[:=]\s*["']([^"'\s/\\$]{8,})["']""", _I)
+
+
+def assigned_secrets(line: str) -> Iterator[re.Match]:
+    """Every value a line gives a name for a secret."""
+    yield from ASSIGNED_SECRET.finditer(line)
+    yield from ASSIGNED_PWD.finditer(line)
+
+
 # evidence.mask_credentials only: the value of any secret-like assignment, quoted or not and of any length (it is
 # masked whole; SW-SKL-011 still fires on ASSIGNED_SECRET alone, so prose such as `token: see below` stays quiet).
 # Also (r2:F7) `authorization` and `cookie` before `=` only (`Authorization:` is a header, masked keeping its scheme
