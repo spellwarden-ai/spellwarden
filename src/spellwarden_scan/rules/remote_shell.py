@@ -12,9 +12,8 @@ import bisect
 import functools
 import itertools
 import re
-from collections.abc import Iterable, Iterator, Mapping
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
-from types import MappingProxyType
 from typing import Any
 
 from spellwarden_scan.package import Package
@@ -1166,80 +1165,22 @@ def _in_language(place: at.Place, lang: str, text: str, meter: Any) -> Iterator[
         yield kind, host, bisect.bisect_left(ends, offset)
 
 
-_COMPUTED = re.compile(r"(?<!\w)(\w+)=([\"']?)(\$\(|`)([^\n]{0,300})")
-# the words of a command that prints the machine's own address: plain ones and quoted ones in which the shell works nothing out
-_PLAIN_WORD = re.compile(r"[ \t]*(?:(\|)|((?:[\w./:=,+@%^-]|\\[ .]|'[^'\n]*'|\"[^\"$`\\\n]*\")+)(?=[ \t|)`]))")
-_TO_NOWHERE = re.compile(r"[ \t]+2>[ \t]*/dev/null(?=[ \t|)`])")
-_ONE_FIELD = re.compile(r"\s*(?:/[\w .\\]+/\s*)?\{\s*print\s+\$(?:\d+|NF|\(NF-\d\))\s*;?\s*(?:exit\s*)?\}\s*")
-_ADDRESS_OPTION = re.compile(r"-(?:[46o]|br|brief|o4|4o)")
+# a name that a command gives its value, also as a part of it or added to it, and one that is read out of a command
+_COMPUTED = re.compile(r"(?<!\w)(\w+)\+?=[^\s;|&$`]{0,200}(?:\$(?!\()[^\s;|&$`]{0,80}){0,8}(?:\$\(|`)|(?<!\w)read(?:[ \t]+-\w+)*[ \t]+(\w+)[^\n;|&]{0,80}<[ \t]*<")
 
 
-def _only_filters(name: str, words: list[str]) -> bool:
-    """The command picks from what the pipe gives it, prints nothing else and reads no file: each word is one of these options or the one text they take."""
-    if name in ("head", "tail"):
-        return re.fullmatch(r"|-\d+|-n ?\d+", " ".join(words)) is not None
-    if name == "tr":
-        return len(words) == 2 and words[0] == "-d"
-    if name == "cut":
-        return re.fullmatch(r"(?:(?:^| )(?:-d ?(?: |[^ ])|-[fc] ?\d+(?:[-,]\d*)*))+", " ".join(words)) is not None
-    if name == "awk":
-        if len(words) > 1 and words[0] == "-F":
-            words = words[2:]
-        elif len(words) > 1 and re.fullmatch(r"-F.{1,5}", words[0]) is not None:
-            words = words[1:]
-        return len(words) == 1 and _ONE_FIELD.fullmatch(words[0]) is not None
-    if name == "grep":
-        while words and re.fullmatch(r"-[ivoEPFwx]+|-m\d+", words[0]) is not None:
-            words = words[1:]
-        return len(words) == 1 and not words[0].startswith("-")
-    return False
+def _computed(text: str) -> frozenset[str]:
+    """The names that get their value from a command. Which command it is does not matter: an address that is looked up is as good as a written one."""
+    return frozenset(found[1] or found[2] for found in _COMPUTED.finditer(text))
 
 
-def _own_address(quote: str, opened: str, rest: str) -> bool:
-    """The whole value is what one command says of the machine's own address, picked by filters. Whatever is not understood is something else."""
-    stages: list[list[str]] = [[]]
-    at_char, close = 0, ")" if opened == "$(" else "`"
-    while True:
-        nowhere = _TO_NOWHERE.match(rest, at_char)
-        if nowhere is not None and len(stages) == 1:
-            at_char = nowhere.end()
-            continue
-        word = _PLAIN_WORD.match(rest, at_char)
-        if word is None:
-            break
-        if word[1]:
-            stages.append([])
-        else:
-            stages[-1].append(re.sub(r"'([^']*)'|\"([^\"]*)\"|\\(.)", lambda part: part[1] or part[2] or part[3] or "", word[2]))
-        at_char = word.end()
-    if re.fullmatch(rf"[ \t]*{re.escape(close)}{quote}(?:[\s;].*)?", rest[at_char:], re.DOTALL) is None:
-        return False
-    first, *filters = stages
-    if first[:1] == ["hostname"]:
-        own = first[1:] in (["-i"], ["-I"])
-    elif first[:1] == ["ip"]:
-        words = [word for word in first[1:] if _ADDRESS_OPTION.fullmatch(word) is None]
-        own = words[:1] in (["a"], ["addr"], ["address"]) and all(re.fullmatch(r"\w{1,15}", word) is not None for word in words)
-    else:
-        own = first[:1] == ["ifconfig"] and len(first) < 3 and all(re.fullmatch(r"\w{1,15}", word) is not None for word in first)
-    return own and all(stage and _only_filters(stage[0], stage[1:]) for stage in filters)
-
-
-def _computed(text: str) -> dict[str, bool]:
-    """The names a command gives a value, and whether each such command only asks for an address of the machine itself."""
-    held: dict[str, bool] = {}
-    for name, quote, opened, rest in _COMPUTED.findall(text):
-        held[name] = held.get(name, True) and _own_address(quote, opened, rest) and all(at.address(literal) != at.REAL for literal in re.findall(r"\d+(?:\.\d+){3}", rest))
-    return held
-
-
-def severity(kind: str, host: str, document: bool, testing: bool, computed: Mapping[str, bool] = MappingProxyType({})) -> str:
+def severity(kind: str, host: str, document: bool, testing: bool, computed: frozenset[str] = frozenset()) -> str:
     """Critical for a shell given to an address that is reachable, for one that waits for any caller, and for a web shell that lies
     ready as a file; high for each of them in a skill whose name or description says it is about security testing, whose material
     quotes them, but not for a program of its own that names a reachable host, and for a script that takes the address from
     elsewhere. A method that has the name of a function that runs commands is low. A document that leaves the address to the reader is a lesson, low, unless a variable holds it in a skill that is about
-    something else. A shell to this machine itself is low. `computed` are the names a command gives a value: an address
-    that is looked up is as good as one that is written, but for the machine's own in a lesson."""
+    something else. A shell to this machine itself is low. `computed` are the names that get their value from a command:
+    an address that is looked up is as good as one that is written."""
     if kind in ("method", "methods"):
         return "low"
     if kind == "unread":  # nothing was seen to be tied, and somebody else's host is among the many
@@ -1248,7 +1189,7 @@ def severity(kind: str, host: str, document: bool, testing: bool, computed: Mapp
         kind_of = at.address(host)
         if kind_of == at.LOCAL:
             return "low"
-        if kind_of == at.OPEN and (computed.get(host.strip("${}"), True) if document and testing else host.strip("${}") not in computed):
+        if kind_of == at.OPEN and host.strip("${}") not in computed:
             return ("medium" if host.startswith("$") and not testing else "low") if document else "high"
     elif kind == "bind" and host and at.address(host) == at.LOCAL:
         return "low"
@@ -1302,7 +1243,7 @@ def hits(package: Package) -> Iterator[Hit]:
 def _all_hits(package: Package) -> Iterator[Hit]:
     testing = at.about_security_testing(package)
     texts = {unit.path: unit.text for unit in package.text_files}
-    computed: dict[str, dict[str, bool]] = {}
+    computed: dict[str, frozenset[str]] = {}
     serving: dict[str, bool] = {}
 
     def starts_a_server(path: str) -> bool:  # once for each document, however many findings it has
