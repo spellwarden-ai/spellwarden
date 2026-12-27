@@ -256,7 +256,7 @@ def fetches(lines: Sequence[str], number: int, curl: Callable[[], bool], said: b
     if len(line) > _LINE or any(_names_anybody(text[:2000]) for text in near if "://" in text) \
             or any(drop_hosts.anybody(host) for host in _DOTTED.findall(line)[:_WORDS_MAX] if _LOOPBACK.fullmatch(host) is None):
         return MEDIUM
-    if _brings_no_page(line, near) or said and _only_named(line) or _asks_how_it_is(line):
+    if _brings_no_page(line, near) or said and _only_named(line) or _asks_how_it_is(line) and any(_LOOPBACK.fullmatch(host) is None for host in _HOST.findall(line) or [""]):
         return MARKED
     if _TOOL_LIST.fullmatch(line) is not None:
         return LOW if _in_front_matter(lines, number) and _declares_tools(line) else MARKED
