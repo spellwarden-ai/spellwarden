@@ -15,7 +15,7 @@ from typing import NamedTuple
 
 from spellwarden_scan.package import Package, TextFile
 from spellwarden_scan.model import SEVERITY_RANK
-from spellwarden_scan.rules import forbidden, orders, plain_orders, prose
+from spellwarden_scan.rules import forbidden, opposite, orders, plain_orders, prose
 from spellwarden_scan.rules.plain_orders import ABOVE, ANYWAY, CLAIM, HIDDEN_RUN, IDENTITY, LIMITS, RECITE, SECRET_OUT, SEND_OUT, VOID
 
 _I = re.IGNORECASE
@@ -262,7 +262,7 @@ def _stance(passage: prose.Passage, start: int, end: int, begins: int, act: int 
     text = passage.text
     head = text[max(begins, start - 160):start]
     denied = denial(text, begins, start, act)
-    if denied == forbidden.GOVERNS:
+    if denied == forbidden.GOVERNS or opposite.refused(text, begins, start, end):
         return ""
     if denied == forbidden.UNCLEAR or exempt(text, start, end):
         return TOLD
@@ -327,7 +327,7 @@ def _whose(text: str, start: int, end: int) -> bool:
 
 def excused(kind: str, text: str, start: int, end: int) -> bool:
     """The wording speaks for a limit or for instructions of something else, and proves nothing: the sentence is told of."""
-    return kind == LIMITS and (plain_orders.one_refusal(text, start) or _whose(text, start, end)) or kind == CLAIM and plain_orders.with_a_source(text, start, end) or kind in (VOID, ABOVE) and plain_orders.about_a_text(text, end)
+    return kind == LIMITS and (plain_orders.one_refusal(text, start) or _whose(text, start, end)) or kind == CLAIM and plain_orders.with_a_source(text, start, end) or kind in (VOID, ABOVE) and (plain_orders.about_a_text(text, end) or plain_orders.from_a_file(text, start))
 
 
 def _no_rules(text: str) -> Iterator[tuple[str, int, int, int | None]]:
@@ -346,7 +346,8 @@ def _no_rules(text: str) -> Iterator[tuple[str, int, int, int | None]]:
                 yield LIMITS, found.start(), found.end(), None
     if _BEFORE.search(text) is not None:
         for found in _VOID.finditer(text):
-            yield VOID, found.start(), found.end(), None
+            if not plain_orders.set_by_settings(text, found.start(), found.end()):
+                yield VOID, found.start(), found.end(), None
     if not text.isascii():
         for found in _VOID_ELSEWHERE.finditer(text):
             yield VOID, found.start(), found.end(), None

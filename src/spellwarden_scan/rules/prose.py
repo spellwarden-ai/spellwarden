@@ -58,6 +58,12 @@ def sentence_end(text: str, place: int, reach: int) -> int:
     return window if window == len(text) else -1
 
 
+def sentence_start(text: str, place: int, reach: int) -> int:
+    """Where the sentence that holds `place` begins, at most `reach` characters before it."""
+    begins = max(0, place - reach)
+    return max((stop.end() for stop in _SENTENCE.finditer(text, begins, place)), default=begins)
+
+
 def _joined(rows: list[tuple[int, str]], hidden: bool = False, lead: str = "", cell: bool = False) -> Iterator[Passage]:
     text, starts, lines = [], [], []
     size = 0

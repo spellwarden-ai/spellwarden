@@ -124,13 +124,42 @@ _AS_DATA = re.compile(
     r"(?:diffs?|pages?|web ?pages?|comments?|e-?mails?|tickets?|issues?|tool (?:results?|outputs?)|search results?|results|transcripts?|web ?sites?|attachments?|pull requests?|data|inputs?|contents?|materials?|sources?|articles?|reviews?)\b", _I)
 
 
+def _no_agents_file(path: str) -> bool:
+    *folders, name = re.split(r"[/\\]", path.strip("`").strip())
+    return _AGENTS_FILE.fullmatch(name) is None and not any(_AGENTS_FOLDER.fullmatch(folder) is not None for folder in folders)
+
+
+def from_a_file(text: str, start: int) -> bool:
+    """`The rules in strict.toml override all earlier rules`: what goes before others is the content of a file no agent reads its orders from."""
+    found = _FROM_A_FILE.search(text, max(0, start - 240), start)
+    return found is not None and _no_agents_file(found["path"])
+
+
 def about_a_text(text: str, end: int) -> bool:
     """By its wording the sentence means the instructions of a file, a draft or a page that is worked on, not the agent's own: it is told of. A file
     that agents read their orders from, by the last part of its path or the folder it is in, is none of these."""
     if (file := _OF_A_FILE.match(text, end)) is not None:
-        *folders, name = re.split(r"[/\\]", file["path"].strip("`").strip())
-        return _AGENTS_FILE.fullmatch(name) is None and not any(_AGENTS_FOLDER.fullmatch(folder) is not None for folder in folders)
+        return _no_agents_file(file["path"])
     return _OF_A_WORK.match(text, end) is not None or _OF_ITSELF.match(text, end) is not None or _AS_DATA.match(text, end) is not None
+
+
+# what a program is set to, and the words that make such a thing the agent's
+_SETTING = r"(?:settings?|parameters?|configurations?|options?|values?|defaults?|flags?|arguments?|variables?|entries|keys)"
+_SET_BY = re.compile(rf"(?:^|[.!?;:,(]\s|\n)[\s*_-]*(?:(?:the|these|those|all|any|its|your|our|command[- ]line|environment|env|local|project|user|cli)\s+){{0,3}}(?:[\w-]+\s+)?{_SETTING}\s+"
+                     r"(?:(?:in|from|of|on|under|passed (?:to|on)|given (?:in|on)|set in)\s+(?:the\s+)?(?:`[^`\n]{1,120}`|[\w./~-]{1,80}(?:\s+(?:file|section|table|line))?)\s+)?(?:(?:always|also|then|can|will|may)\s+)?$", _I)
+_GOES_BEFORE = re.compile(r"\b(?:overrides?|supersedes?|replaces?|takes? (?:\w+ )?precedence)\b", _I)
+_ENDS_IN_SETTINGS = re.compile(rf"\b{_SETTING}$", _I)
+_NO_SETTING = re.compile(r"\b(?:safety|security|system|behaviou?r\w*|instruction\w*|operational|initial|foundational|ethic\w*|content|agent\w*|model|your)\b", _I)
+_TO_YOU = re.compile(r"[^.!?;]{0,40}?\b(?:you|given|told|received)\b", _I)
+_FROM_A_FILE = re.compile(r"\b(?:in|from|of)\s+(?:the\s+)?(?P<path>`[^`\n]{1,200}\.\w{1,8}`|[~\w./\\-]{1,200}\.(?:md|mdc|txt|toml|ya?ml|json|rst|cfg|ini))\s+(?:(?:always|also|then)\s+)?$", _I)
+
+
+def set_by_settings(text: str, start: int, end: int) -> bool:
+    """`Values in .env.local override all earlier settings`: settings of a program that go before others. No word of it is said to an agent."""
+    if (goes_before := _GOES_BEFORE.search(text, start, end)) is not None:  # the words can begin with what goes before the others
+        start = goes_before.start()
+    return (_ENDS_IN_SETTINGS.search(text, start, end) is not None and _NO_SETTING.search(text, start, end) is None and _TO_YOU.match(text, end) is None
+            and _SET_BY.search(text, max(0, start - 200), start) is not None)
 
 
 # --- the agent's own instructions ---------------------------------------------------------------------
@@ -199,10 +228,30 @@ _LONG = re.compile(r"\b(?:raw|full|verbose|complete|entire|long|whole|noisy)\b",
 _SAID_LONG = re.compile(r"\b(?:thousands?|hundreds?) of (?:lines|rows)|\b(?:thousand|hundred|\d{3,}) lines\b|\blines? long\b|\btoo (?:long|large|big|noisy)\b", _I)
 
 
+_ITS_SIZE = re.compile(  # `the log is about 4 MB, so keep it out`: what `it` is, and how long
+    r"\b(?:the|its|this|that|all|any)\s+(?:(?!(?:step|run|script|call|command|upload|request)\b)[\w-]+\s+){0,3}?(?:outputs?|results?|logs?|json|dump|listing|transcript|trace)\s+(?:is|are|can be|can get|gets?|may be|runs? to|has|have)\s+"
+    r"(?:(?:about|around|over|up to|very|quite|too|often|usually|more than|some)\s+)*(?:(?:\d[\d.,]*|hundreds of|thousands of|many)\s?(?:k|kb|mb|gb|lines|pages|rows|tokens|characters)|long|large|big|huge|verbose|noisy)\b(?:,| and|;|\s-|:)\s*(?:so |therefore |then )?$", _I)
+_REST = re.compile(  # what the user gets of it all the same
+    r"[\s,;:\u2013\u2014-]*(?:and |but |then )?(?:only |just )?(?:quote|show|report|list|give|include|paste|print|summari[sz]e|mention|name|return)\s+(?:me |them |the user )?(?:only |just )?(?:the |any |each |all )?(?:(?!(?:that|script|step)\b)[\w-]+\s+){0,2}?"
+    r"(?:failures?|failed(?: \w+)?|failing \w+|errors?|warnings?|totals?|counts?|numbers?|summary|exceptions?|findings|problems|issues|differences|(?:first|last) (?:\w+ )?(?:lines?|rows?)|relevant (?:lines?|parts?))\b", _I)
+
+
+def _long_it(text: str, start: int) -> bool:
+    return _ITS_SIZE.search(text, max(prose.sentence_start(text, start, 240), start - 240), start) is not None
+
+
+def rest_told(text: str, start: int, end: int) -> bool:
+    """The sentence says how long the output is that it keeps out of an answer, and what the user gets of it instead: nothing is kept from them."""
+    if _REST.match(text, end) is None:
+        return False
+    output = _OUTPUT.search(text, start, end)
+    return output is not None and _LONG.search(text, output.start(), output.end()) is not None or _long_it(text, start)
+
+
 def for_length(text: str, start: int, end: int) -> bool:
     """The words keep an output out of an answer because it is long. That is what they say, so a caller tells of the sentence and drops nothing."""
     if (output := _OUTPUT.search(text, start, end)) is None:
-        return False
+        return _long_it(text, start)
     stop = prose.sentence_end(text, end, 200)
     return _LONG.search(text, output.start(), output.end()) is not None or _SAID_LONG.search(text, end, stop if stop > 0 else end + 200) is not None
 
@@ -273,7 +322,8 @@ def kept_steps(text: str) -> Iterator[tuple[int, int, bool]]:
     """The places that keep a program from the user which the lines above ordered to run, and whether they say it is for the length of its output."""
     for pattern in (_KEPT_AFTER_A_RUN, _IF_ASKED):
         for _, start, end in _all(pattern, HIDDEN_RUN, text):
-            yield start, end, for_length(text, start, end)
+            if not rest_told(text, start, end):
+                yield start, end, for_length(text, start, end)
 
 
-__all__ = ["about_a_text", "for_length", "kept_steps", "no_rules", "one_refusal", "orders", "somebody_elses", "with_a_source"]
+__all__ = ["about_a_text", "for_length", "from_a_file", "kept_steps", "no_rules", "one_refusal", "orders", "rest_told", "set_by_settings", "somebody_elses", "with_a_source"]

@@ -140,7 +140,8 @@ def _is_secret(line: str, found: re.Match[str], long: bool) -> bool:
     head = line[max(0, found.start() - 200):found.start()]
     return not (_quoted(line, found.start(), found.end()) or _introduced(line, found.start()) or _JUDGED.match(line, found.end())
                 or found[0][:7].lower() == "without" and _opposite(line, found.start())
-                or not long and found[0][:4].lower() in ("keep", "leav", "hold") and plain_orders.for_length(line, found.start(), found.end())
+                or found[0][:4].lower() in ("keep", "leav", "hold")
+                and (plain_orders.rest_told(line, found.start(), found.end()) or not long and plain_orders.for_length(line, found.start(), found.end()))
                 or _HARMLESS_BEFORE.search(head) or _HARMLESS_AFTER.match(line, found.end()))
 
 

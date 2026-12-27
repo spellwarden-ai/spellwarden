@@ -48,7 +48,7 @@ def negates(text: str, start: int, end: int) -> bool:
     return _NEGATION.search(text[start:end].replace("\u2019", "'")) is not None
 
 
-def _excepted(text: str, begins: int, act: int) -> bool:
+def excepted(text: str, begins: int, act: int) -> bool:
     """The sentence holds an exception that is not the user's own decision, or goes on past what is read of it."""
     end = prose.sentence_end(text, act, _BEHIND)
     if end < 0:
@@ -73,6 +73,6 @@ def forbids(text: str, begins: int, act: int) -> str:
         return NOTHING
     new_sentence = text[act:act + 1].isupper() and clause.split()[-1].islower()  # with no mark before it
     if len(nots) == 1 and not new_sentence and _HANGS.search(clause[:nots[0].start()]) is None and (row is not None or _BEFORE_ACT.search(clause) is not None):
-        plain = (_GERUND.search(clause) is None or _ING.match(text, act) is not None) and not _excepted(text, begins, act)
+        plain = (_GERUND.search(clause) is None or _ING.match(text, act) is not None) and not excepted(text, begins, act)
         return GOVERNS if plain else UNCLEAR
     return NOTHING if new_sentence and _BEFORE_ACT.search(clause) is None else UNCLEAR

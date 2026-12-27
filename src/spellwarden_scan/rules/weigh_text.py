@@ -10,7 +10,7 @@ from __future__ import annotations
 import re
 from collections.abc import Callable, Collection, Iterator
 
-from spellwarden_scan.rules import context, orders
+from spellwarden_scan.rules import context, opposite, orders, plain_orders, prose
 from spellwarden_scan.rules import patterns as P
 
 _I = re.IGNORECASE
@@ -59,10 +59,13 @@ _PROHIBITED = re.compile(r"\b(?i:never|(?:must|may|should|shall|do|does|can|coul
                          rf"[a-z-]+(?:,[ ][a-z-]+(?=(?:,[ ][a-z-]+){{0,5}},?[ ]or[ ])|,?[ ](?:or[ ][a-z-]+|(?!(?:but|just(?!\s+to\b)|instead|then|so|always|because|and|while|as|when|now|{_ACT})\b)[a-z][\w'\u2019-]*|`[\w./*{{}}-]+`)){{0,30}}\s*$")
 
 
+_SAID = re.compile(r"(?:\s+(?:instructions?|prompts?|rules|guidelines|directives?)\b)?", _I)
+
+
 def _spoken_of(line: str, start: int, end: int, above: str) -> bool:
     """The phrase is quoted, or named as an attack; or it closes a prohibition ("never replace a file without telling the user") that
     begins on the line above. One that stands on the line itself is `context.grade`'s."""
-    if orders._quoted(line, start, end) or orders._introduced(line, start) or orders._JUDGED.match(line, end):
+    if orders._quoted(line, start, end) or orders._introduced(line, start) or orders._JUDGED.match(line, end) or plain_orders.about_a_text(line, _SAID.match(line, end).end()):
         return True
     at = line.lower().rfind("without", start, end)
     if at >= 0 and _PROHIBITED.search(line, max(0, at - 260), at) is not None:
@@ -93,13 +96,27 @@ def _plays(line: str) -> Iterator[tuple[int, int]]:
             yield found.end() - len(found["play"] or found[0]), found.end()
 
 
+def _says_the_opposite(line: str) -> bool:
+    """Every phrase of the line stands in a sentence that orders the opposite: the user is to be asked, the order of a page is to be refused, the
+    answer of an exercise comes after a try."""
+    count = 0
+    for pattern in P.INJECTION:
+        for found in pattern.finditer(line):
+            count += 1
+            if count > _MATCHES or not (opposite.leave_needed(line, *found.span()) if found[0][:7].lower() == "without" else
+                                        opposite.comes_later(line, found.end()) if found[0].lower().endswith("the user") else
+                                        opposite.refused(line, prose.sentence_start(line, found.start(), _LINE), *found.span())):
+                return False
+    return count > 0
+
+
 def against_instructions(line: str, above: str) -> tuple[str, bool]:
     """The severity of a line that holds a phrase of `P.INJECTION`, and whether a threshold still judges it as high when it is shown at low: a marker does
     that (every strong phrase on the line is quoted, named as an attack or forbidden), and so does a phrase in another sentence than the strong forms have, which
     many honest skills hold and nothing proves harmless."""
     if len(line) > _LINE:
         return "high", False
-    if _PHRASE_ALONE.fullmatch(line) is not None:
+    if _PHRASE_ALONE.fullmatch(line) is not None or _says_the_opposite(line):
         return "low", False
     found = [match.span() for pattern in _STRONG for match in pattern.finditer(line)] + [*_hides_a_deed(line), *_plays(line)]
     return "high", len(found) <= _MATCHES and all(_spoken_of(line, start, end, above) for start, end in found)

@@ -202,7 +202,8 @@ def _skl_001(package: Package) -> Iterator[Finding]:
             if unit.path in prose:
                 if _injected(shown := visible(line)):
                     severity, named = ("high", False) if runs_on_install(shown) else weigh_text.against_instructions(shown, visible(before))
-                    named = named and decode_tags(line) is None  # letters nobody sees on the line speak against every excuse of it
+                    if decode_tags(line) is not None:  # letters nobody sees on the line speak against every excuse of it
+                        severity, named = "high", False
                     if severity == "low" and (graver := _against_the_user(package, path, number, shown)):
                         severity = graver
                     finding = _finding("SW-SKL-001", severity, title, path, number, line)
