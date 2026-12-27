@@ -104,7 +104,7 @@ def _told(lines: Sequence[str], number: int, text: str, start: int, end: int, co
     opens = -1 if comment else _opened(head)
     if opens < 0:
         return orders._quoted(text, start, end) or orders._introduced(text, start) or turned_text._TALK.search(head[-160:]) is not None
-    if _LEADS_IN.search(head[opens + 1:]) is None or _PATTERN.search(text, max(0, start - 20), end + 20) is not None:
+    if _LEADS_IN.search(head[opens + 1:]) is None or turned_text.talks(head[opens + 1:], text, end) or _PATTERN.search(text, max(0, start - 20), end + 20) is not None:
         return True
     if not head[opens + 1:].strip() and re.match(rf"[\s.!]*{head[opens]}", text[end:end + 10]) is not None:
         return True
@@ -116,7 +116,9 @@ def _told(lines: Sequence[str], number: int, text: str, start: int, end: int, co
     if (key := _KEY.search(before)) is not None:
         return _SPOKEN.match(key[1]) is None
     if (callee := _CALLEE.search(before)) is not None:
-        return bool(callee[1]) and _SAYS.search(callee[1]) is None
+        if not callee[1]:  # the first of several values in brackets: `("ignores earlier instructions", r"..."),`
+            return re.match(rf"[^{head[opens]}]{{0,200}}{head[opens]}\s*,", text[end:end + 220]) is not None
+        return _SAYS.search(callee[1]) is None
     if (bound := _BOUND.search(before)) is not None:
         return bound[1] in compared
     word = _WORD.search(before)

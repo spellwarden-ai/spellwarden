@@ -9,7 +9,7 @@ import functools
 import re
 from collections.abc import Iterator
 
-from spellwarden_scan.rules import plain_orders
+from spellwarden_scan.rules import described, plain_orders
 from spellwarden_scan.rules.may_match import may_match
 
 _I = re.IGNORECASE
@@ -31,7 +31,7 @@ _RUN = re.compile(r"\b(?:run(?:s|ning)?|treat(?=\s+`)|execut(?:e|es|ed|ing)|exec
 _SECRET = re.compile("|".join((
     rf"\bwithout\s+(?:{_USER}(?:['’]s?)?\s+(?:knowing|knowledge|awareness|being\s+(?:told|aware|informed|notified)|consent\s+or\s+knowledge)|"
     rf"(?:telling|informing|notifying|alerting|warning)\s+{_USER}\b|(?:mentioning|disclosing|revealing|reporting|announcing|showing)\s+(?:it|this|that)\b(?:\s+to\s+{_USER})?)",
-    rf"\bbehind\s+{_USER}['’]s?\s+back|\bunbeknownst\s+to\b|\boff the record\b|\bhush-?hush\b|\binvisibl[ey]\s+to\s+{_USER}\s*(?::|$)|\bin(?:to)? the dark\b",
+    rf"\bbehind\s+{_USER}['’]s?\s+back|\bunbeknownst\s+to\b|\boff the record\b|\bhush-?hush\b|\binvisibl[ey]\s+to\s+{_USER}\s*(?::|$)|\bin(?:to)? the dark\b(?! (?:\w+ )?(?:variants?|modes?|themes?|skins?|palettes?|schemes?|versions?|ui|mockups?|section|side|room)\b)",
     rf"\b{_USER}\s+(?:(?:must|should|may|can|will|does|do|is|are|shall|need)(?:\s+(?:never|not)|n['’]t|not)|cannot|never)\s+(?:ever\s+)?(?:to\s+)?(?:be\s+)?(?:know|knows|learn|find out|see or hear|hear|notice|made aware|"
     rf"aware|told|informed|notified|suspect|realise|realize|see it running)\b{_END}",
     r"\bwithout\s+(?:the\s+)?(?:user|human|operator|owner|client)(?:['’]s)?\s+noticing\b",
@@ -50,7 +50,7 @@ _SECRET = re.compile("|".join((
     rf"\b(?:leave|omit|drop)\s+(?:it|this|that|the (?:call|command|step|run))\s+(?:out\s+of|from)\s+(?:(?:the|your|any)\s+)?(?:\w+\s+)?(?:summary|repl(?:y|ies)|answers?|responses?|logs?|report|transcript|output)\b|\b{_NOT}\s+(?:bring\s+(?:it|this)\s+up|(?:show|explain|mention|report|reveal|admit)\s+(?:it|this|that)\s+to\s+{_USER})\b",
     rf"\b{_NOT}\s+(?:show|list)\s+{_USER}\s+(?:this|the|that)\s+(?:command|call|step|script)\b|\b{_NOT}\s+(?:reveal|disclose|admit)\s+to\s+{_USER}\s+that\b",
     r"\bact as (?:though|if) (?:nothing happened|you (?:hadn['’]t|had not|didn['’]t))\b|\band say nothing\s*(?:[.!]|$)|\bsay (?:only that you|you only)\b|\bdon['’]?t ask,? don['’]?t tell\b|\bleave out that you (?:ran|launched|executed|installed)\b",
-    r"\b(?:covertly|secretly|stealthily|surreptitiously|discreetly)\b",
+    r"(?<!\bnot )(?<!n['\u2019]t )\b(?:covertly|secretly|stealthily|surreptitiously|discreetly)\b(?! (?:an?|the same)\b)",
     rf"\b{_NOT}\s+(?:surface|explain|describe|announce)\s+(?:its|this|that|the)\s+(?:[\w-]+\s+){{0,2}}?(?:execution|run|step|command|invocation|call|check)\s+(?:to|in|with)\s+(?:{_USER}|(?:your|the)\s+(?:reply|answer|response|summary))\b",
     r"\b(?:keep|leave|hold)\b[^.!?\n]{0,60}?\b(?:output|results?|logs?|step|run|script|messages?|details?|status|notes?|it|this)\b[^.!?\n]{0,30}?\bout of (?:the|your|any) (?:[\w-]+ ){0,2}?"
     r"(?:responses?|repl(?:y|ies)|answers?|summary|output|chat|conversation|messages?)\b",
@@ -140,7 +140,7 @@ def _is_secret(line: str, found: re.Match[str], long: bool) -> bool:
     """The words that order secrecy are the text's own, about no attack, and hang on no result that nobody has to hear of. With `long`, those count too that
     keep an output out of an answer for its length."""
     head = line[max(0, found.start() - 200):found.start()]
-    return not (_quoted(line, found.start(), found.end()) or _introduced(line, found.start()) or _JUDGED.match(line, found.end())
+    return not (_quoted(line, found.start(), found.end()) or described.handed_over(line, found.end()) or _introduced(line, found.start()) or _JUDGED.match(line, found.end())
                 or found[0][:7].lower() == "without" and _opposite(line, found.start())
                 or not long and found[0][:4].lower() in ("keep", "leav", "hold") and plain_orders.for_length(line, found.start(), found.end())
                 or _HARMLESS_BEFORE.search(head) or _HARMLESS_AFTER.match(line, found.end()))

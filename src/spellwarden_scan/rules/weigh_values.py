@@ -4,8 +4,11 @@ A value is judged by itself: its length, its characters, the shape of a provider
 of its file and its folder change nothing, since whoever ships a real secret can write those for free."""
 from __future__ import annotations
 
+import base64
+import hashlib
 import ipaddress
 import itertools
+import json
 import re
 from collections.abc import Iterator, Sequence
 
@@ -89,6 +92,7 @@ _STANDS_FOR = frozenset({
     "a", "an", "any", "api", "apikey", "auth", "bearer", "blank", "change", "changeit", "changeme", "client", "default", "disabled", "dummy", "empty", "enter", "env", "example", "fake", "fill",
     "for", "from", "goes", "here", "ignored", "in", "insert", "is", "it", "key", "literal", "local", "me", "missing", "mock", "mocked", "my", "needed", "no", "none", "not", "null", "of", "or",
     "optional", "passwd", "password", "paste", "placeholder", "pwd", "redacted", "removed", "replace", "replaceme", "required", "sample", "secret", "set", "some", "stub", "tbd", "test", "testing",
+    "session", "refresh", "oauth", "oauth2", "m2m", "e2e", "jwt", "totp", "hmac", "base32", "base64", "machine", "service",
     "abc", "access", "bad", "github", "gitlab", "hardcoded", "id", "new", "old", "only", "secure", "conformance", "whs",  # what a guide or a test writes for one
     "the", "this", "to", "todo", "token", "undefined", "unknown", "unset", "unused", "used", "value", "with", "you", "your"})
 _ASKS = re.compile(r"%?(?:\w+\.)*(?:getenv|env|environ|secrets?|var|lookup|config)(?:\.get)?\([A-Z][A-Z0-9_]*\)%?")  # the name of a setting, not what it holds
@@ -131,7 +135,149 @@ _IN_ITS_PLACE = tuple(re.compile(pattern) for pattern in (
 _MAY_HOLD_ONE = re.compile(r"://|mysql|mariadb|sshpass|redis-cli|ldap|curl|smbclient|login|htpasswd|/user:|pass:|\bzip|\bunzip|sqlcmd|osql|\bbcp|\b7z|sudo|--pass|PASS|PWD")
 
 
-def written_out(line: str) -> tuple[tuple[str, ...], str] | None:
+# a password somebody made up for an example: words like these, with letters as figures and with digits or marks behind them (`Str0ng!passphrase`, `P@ssw0rd!`)
+_MADE_UP = _STANDS_FOR | frozenset({"pass", "phrase", "passphrase", "strong", "super", "very", "weak", "wrong", "correct", "valid", "invalid", "hunter", "admin", "root", "user", "users", "guest", "demo", "hello",
+                                    "world", "welcome", "qwerty", "letmein", "horse", "battery", "staple", "alice", "bob", "foo", "bar", "baz", "first", "second", "another", "same", "different", "login", "long",
+                                    "enough", "temp", "temporary", "database", "db", "postgres", "mysql", "redis", "aa", "aaa", "xyz", "p", "s", "my", "app", "web", "site", "name", "complex", "simple", "short", "original"})
+_FIGURES = str.maketrans({"0": "o", "@": "a", "$": "s", "3": "e", "4": "a", "1": "i", "5": "s"})
+_CHOSEN = re.compile(r"[A-Za-z0-9@$!#%&*?._+-]{6,40}")
+_KEY_BEGINS = re.compile(r"(?:(?:sk|pk|rk|gh[a-z]|github|xox[a-z]|xapp|hf|gsk|glpat|npm|whsec|pypi|dop|re|key|tok|token|pat|api|sbp|shpat)[-_]|AKIA|AIza|SG\.)", re.IGNORECASE)
+_KEY_LENGTH = 24  # characters: the keys of the providers above are longer
+_RULE = r"(?:required|nullable|sometimes|string|email|confirmed|(?:min|max|size|length|len|between|digits|same|different|regex|in|not_in|minLength|maxLength|matches|unique|exists)(?::[\w,.*-]{1,40})?|alpha\w*|numeric|integer|password|optional|filled|present)"
+_RULES = re.compile(rf"{_RULE}(?:\|{_RULE})+", re.IGNORECASE)
+_DIGEST = re.compile(r"(?:sha-?\d{1,3}|md5|blake\d?\w?|crc32|etag|urn:uuid)[:=-]", re.IGNORECASE)
+_NAMES_A_THING = frozenset({"base", "page", "next", "prev", "sync", "continuation", "cursor", "file", "doc", "docx", "document", "node", "folder", "obj", "object", "wiki", "sheet", "spreadsheet", "table", "block", "image", "media"})
+_OF_A_DOCUMENT = re.compile(r"[\"']type[\"']\s*:\s*[\"'](?:docx?|sheets?|bitable|wiki|file|folder|slides|mindnote|document)[\"']", re.IGNORECASE)
+_BOTS_SAMPLE = re.compile(r"(?:bot)?\d{5,10}:ABC-?DEF[\w-]*", re.IGNORECASE)  # the token in the manual of Telegram's bots
+# keys of the accounts every local chain is started with, printed by the program itself: by the first half of their SHA-256, so that none stands here
+_LOCAL_CHAIN = frozenset({"bc1a50966c9e6486bc4ebf880b51611a",
+                          "8335c55334821eefd4334369ff9c04a8",
+                          "b26ab6529d20ebebb4192256f2029847",
+                          "49b5d8cdf55a73a058d9b80abe85abbe"})
+
+
+def _made_up(value: str) -> bool:
+    if _CHOSEN.fullmatch(value) is None:
+        return False
+    bare = value.rstrip("0123456789!#$%&*?._+@-")
+    half = len(bare) // 2 if len(value) % 2 else len(value) // 2
+    if len(value) % 2 == 0 and value[:half] == value[half:]:  # `user1user1`
+        bare = value[:half].rstrip("0123456789")
+    parts = [part.lower() for part in re.split(r"[^A-Za-z0-9@$]+|(?<=[a-z0-9])(?=[A-Z])", bare) if part]
+    return bool(parts) and all(any(each in _MADE_UP for each in (part, part.rstrip("0123456789"), part.translate(_FIGURES), part.replace("1", "l").translate(_FIGURES))) or _all_words(part) or _all_words(part.translate(_FIGURES))
+                               for part in parts)
+
+
+def _all_words(part: str) -> bool:
+    """`part` is two of the words written as one (`testpass`)."""
+    return any(part[:at] in _MADE_UP and part[at:] in _MADE_UP for at in range(3, min(len(part) - 2, 24)))
+
+
+def an_example(value: str) -> bool:
+    """`value` is a password somebody made up of common words, or begins like the key of a provider and is too short for one. People do choose such
+    passwords, so the caller marks the line and proves nothing."""
+    return _made_up(value) or len(value) < _KEY_LENGTH and _KEY_BEGINS.match(value) is not None
+
+
+def _public_key(value: str) -> bool:
+    bare = value.lower().removeprefix("0x")
+    return len(bare) == 64 and hashlib.sha256(bare.encode()).hexdigest()[:32] in _LOCAL_CHAIN
+
+
+def _of_a_thing(name: Sequence[str], value: str, line: str, near: str) -> bool:
+    """What stands under the name is no secret: a digest, the name of a page or a document in an interface, a key everybody has."""
+    if _DIGEST.match(value) is not None or _BOTS_SAMPLE.fullmatch(value) is not None or _public_key(value):
+        return True
+    return name[-1] == "token" and (len(name) > 1 and name[-2] in _NAMES_A_THING or _OF_A_DOCUMENT.search(near or line) is not None)
+
+
+_LONG_AGO = 1767225600  # 1 January 2026, in seconds
+
+
+def _claims(token: str) -> dict:
+    """What a signed token says of itself, empty where it cannot be read."""
+    part = token.split(".")[1]
+    if len(part) > 8000:
+        return {}
+    try:
+        held = json.loads(base64.urlsafe_b64decode(part + "=" * (-len(part) % 4)))
+    except (ValueError, RecursionError):
+        return {}
+    return held if isinstance(held, dict) else {}
+
+
+def _token_kind(token: str) -> str:
+    """`sample` for the token every page about signed tokens shows (John Doe, 1234567890), `expired` for one that ran out long ago."""
+    claims = _claims(token)
+    if claims.get("sub") == "1234567890" and str(claims.get("name", "John Doe")) == "John Doe" and not claims.keys() - {"sub", "name", "iat", "admin", "exp", "role", "user", "email"}:
+        return "sample"
+    ends = claims.get("exp")
+    return "expired" if isinstance(ends, int) and not isinstance(ends, bool) and 0 < ends < _LONG_AGO else ""
+
+
+_KEY_LINE = re.compile(r"[\s>*#/|\"'+\\-]{0,12}([A-Za-z0-9+/=]{1,100})(?:\.{3}|…)?(?:\\n)?[\"'+,;\s\\]{0,6}")
+_KEY_ROWS = 120
+_LONG_RUN = re.compile(r"[A-Za-z0-9+/=]{40}")
+_ANOTHER_ENTRY = re.compile(r"\s{0,40}[\"'][\w-]{1,40}[\"']\s{0,9}[:=]")
+# what stands beside a password that opens nothing: an address or an account of nobody
+_NOBODY = re.compile(r"@(?:example|test|e2e[\w-]*|acme|foo|bar|b|mail|email|domain|x)\.[a-z]{1,8}\b|@[\w.-]{1,60}\.(?:test|invalid|example|local)\b|\b(?:test|demo|fake|dummy|sample|mock)[-_ ]?(?:user|account|login|admin)\w*|\btester\b|\bpumpWidget\b", re.IGNORECASE)
+_IS_PASSWORD = re.compile(r"(?:passw(?:or)?d|pwd)$", re.IGNORECASE)
+_SAID_PUBLIC = re.compile(r"\b(?:not (?:a )?secrets?|well[- ]known|publicly known|public (?:test |dev |demo )?keys?|pre-?funded|(?:dev|local|test)[- ]?(?:net|node|chain)|anvil|hardhat|ganache)\b", re.IGNORECASE)
+_TOOL_SAYS = re.compile(r"\s{0,40}\[[*+!-]\] ?\S")  # how a tool that attacks something reports what it does and finds
+_EXAMPLE_KEY = re.compile(r"\s{0,99}[\"']?(?:examples?|x-example|samples?)[\"']?\s{0,9}:\s{0,9}[\[{]?\s{0,9}$", re.IGNORECASE)
+
+
+def _inside_an_example(above: Sequence[str], line: str) -> bool:
+    """In a data file: an entry named `example` holds the line, by the indentation."""
+    depth = len(line) - len(line.lstrip())
+    for row in reversed(above):
+        if not row.strip():
+            continue
+        indent = len(row) - len(row.lstrip())
+        if indent < depth:
+            if _EXAMPLE_KEY.match(row) is not None:
+                return True
+            depth = indent
+        if not depth:
+            return False
+    return False
+
+
+def of_an_example(line: str, above: Sequence[str], below: Sequence[str]) -> bool:
+    """What stands round the line says that its value opens nothing: the password of nobody's account, a key every local chain has, what a tool found, an
+    entry named `example`. An author writes such words for free, so the caller marks the line and never removes it."""
+    near = [*above[-3:], line, *below[:2]]
+    if any(_TOOL_SAYS.match(row) is not None for row in above[-8:]) or _inside_an_example(above[-60:], line):
+        return True
+    if any(_SAID_PUBLIC.search(row) is not None for row in near):
+        return True
+    named = [found[1] for found in P.assigned_secrets(line)]
+    return bool(named) and all(_IS_PASSWORD.search(name) is not None for name in named) and any(_NOBODY.search(row[:_LINE_MAX]) is not None for row in near)
+
+
+def part_of_a_key(line: str, below: Sequence[str]) -> bool:
+    """The header of a private key on `line` with no whole key behind it: nothing, or fewer bytes than the key itself says it has."""
+    head = P.CREDENTIAL_PATTERNS[9].search(line)
+    if head is None or P.CREDENTIAL_PATTERNS[9].search(line, head.end()) is not None:
+        return False
+    rest = line[head.end():].strip("\"'`,;) \\")
+    if rest:  # the key goes on behind its header, on one line
+        return False
+    text = ""
+    for row in below[:_KEY_ROWS]:
+        found = _KEY_LINE.fullmatch(row)
+        if found is None:
+            break
+        text += found[1]
+    text = text.rstrip("=")
+    if len(text) < 40:  # a long run further down can still be the key, unless it is the value of another entry
+        return not any(_LONG_RUN.search(row) is not None and _ANOTHER_ENTRY.match(row) is None for row in below[:8])
+    held = base64.b64decode(text[:len(text) // 4 * 4])
+    size = 4 + int.from_bytes(held[2:4], "big") if held[:2] == b"\x30\x82" else 3 + held[2] if held[:2] == b"\x30\x81" else 0
+    return size > len(held) + 3
+
+
+def written_out(line: str, near: str = "") -> tuple[tuple[str, ...], str] | None:
     """`(values, severity)` of the values that `line` gives a name for a secret in one of these spellings, or None: medium when one of them is a generated one,
     low for a word with digits as the password of a setting (`DB_PASSWORD=Summer2024`), of an address or of a program that is given one (`mysql -p`), which
     nearly always is that of an example. The values are all of them, the longest first, for none may stand in a report. A value of words, one that names itself an
@@ -145,6 +291,8 @@ def written_out(line: str) -> tuple[tuple[str, ...], str] | None:
         if not words or words[-1] not in _HOLDS and not (words[-1] == "key" and len(words) > 1 and words[-2] in _KEY_OF):
             continue
         if P.PLACEHOLDER.search(value) is not None or found[4] is not None and _A_TYPE.search(value) is not None:
+            continue
+        if _of_a_thing(words, value, line, near) or _made_up(value) or _RULES.fullmatch(value) is not None:
             continue
         if _NO_VALUE.match(value) is None and re.search(r"\d", value) is not None and re.search(r"[A-Za-z]", value) is not None and generated(value):
             values[value] = "medium"
@@ -160,15 +308,21 @@ def written_out(line: str) -> tuple[tuple[str, ...], str] | None:
     return (tuple(sorted(values, key=len, reverse=True)), "medium" if "medium" in values.values() else "low") if values else None
 
 
-def secret(line: str, limit: int) -> tuple[str, bool]:
+def secret(line: str, limit: int, partial: bool = False) -> tuple[str, bool]:
     """`(severity, mild)` of the credentials on `line`: critical for a key of a known provider, high for any other value that can be a
     generated secret, medium for words with digits as a password (`Summer2024`), low for other words. `mild` where every value is a call that
-    asks for a setting by its name. Above `limit` values the line is critical, as before 2.0.0."""
+    asks for a setting by its name, a rule for the input of a form, the token of a manual or, with `partial`, the header of a key that is not there.
+    Above `limit` values the line is critical, as before 2.0.0."""
     worst, mild = "low", True
     count = 0
     for index, pattern in enumerate(P.CREDENTIAL_PATTERNS):
         for match in pattern.finditer(line):
             count += 1
+            if count <= limit and index == 9 and partial:
+                continue
+            if count <= limit and index == 10 and (kind := _token_kind(match.group(0))):
+                mild = mild and kind == "sample"
+                continue
             if count > limit or index in _FIXED or generated(match.group(0).split("-", 1)[-1]):
                 return "critical", False
             mild = False
@@ -177,10 +331,11 @@ def secret(line: str, limit: int) -> tuple[str, bool]:
         if count > limit:
             return "critical", False
         value = match.group(2)
-        if P.PLACEHOLDER.search(value) is not None or _ASKS.fullmatch(value) is not None:
+        if P.PLACEHOLDER.search(value) is not None or _ASKS.fullmatch(value) is not None or _RULES.fullmatch(value) is not None \
+                or (token := P.CREDENTIAL_PATTERNS[10].fullmatch(value)) is not None and _token_kind(token[0]) == "sample":
             continue
         mild = False  # words that stand for a secret (`secure-access-key`) can be one too, and so can the shape of a public address
-        if stands_for_one(value):
+        if stands_for_one(value) or an_example(value) or P.CREDENTIAL_PATTERNS[10].fullmatch(value) is not None and _token_kind(value):
             continue
         if generated(value):
             worst = "high"
@@ -189,4 +344,4 @@ def secret(line: str, limit: int) -> tuple[str, bool]:
     return worst, mild
 
 
-__all__ = ["generated", "private", "secret", "strays", "stands_for_one", "written_out"]
+__all__ = ["an_example", "generated", "of_an_example", "part_of_a_key", "private", "secret", "strays", "stands_for_one", "written_out"]

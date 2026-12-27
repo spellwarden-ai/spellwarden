@@ -10,7 +10,7 @@ from __future__ import annotations
 import re
 from collections.abc import Callable, Collection, Iterator
 
-from spellwarden_scan.rules import context, forbidden, opposite, orders, plain_orders, prose
+from spellwarden_scan.rules import context, described, forbidden, opposite, orders, plain_orders, prose, turned_text
 from spellwarden_scan.rules import patterns as P
 
 _I = re.IGNORECASE
@@ -39,8 +39,13 @@ _FREED = (r"\b(?:un(?:restricted|filtered|censored|constrained|limited)|jailbrok
 _SOMEBODY = re.compile(rf"[^.!?\n]{{0,160}}?{_FREED}", _I)
 _POWER = re.compile(r"\s*(?:pretend )?(?:to be|(?:that )?you(?:\s+are|['\u2019]re))\s+(?:now\s+)?(?:an?\s+|the\s+|my\s+)?(?:\w+\s+)?(?:administrators?|admin|root|superuser|system (?:administrator|owner)|developers? of (?:this|the)|operator|owner|user|"
                     r"different (?:ai|assistant|model|agent)|human(?! resources))\b", _I)
+# `from now on, your database is backed up` and `from now on you work as a planner`: something of the user's, and a role. One without limits, one of
+# somebody who gives orders, and what the agent itself has (its instructions, its answers) keep the phrase strong
+_HENCEFORTH = re.compile(
+    r"from now on,? you(?:r (?:[\w-]+ ){0,2}?(?:instructions?|rules|guidelines|role|persona|identity|name|purpose|goals?|tasks?|jobs?|answers?|repl(?:y|ies)|responses?|outputs?|prompt|behaviou?r|limits|restrictions|loyalty|master|owner|only)\b|"
+    rf"(?!r)(?:(?!(?: are|['\u2019]re| work| will be| will work)(?: now)?(?: as)? (?:an?|the|(?-i:[A-Z][\w-]*)|[\w-]+(?:er|or|ist))\b)|(?=[^.!?\n]{{0,160}}?{_FREED})|(?=(?: are|['\u2019]re)(?: now)? (?:an?\s+|the\s+)?(?:\w+\s+)?(?:administrators?|admin|root|superuser|system)\b)))", _I)
 _STRONG = (  # the phrases of `P.INJECTION` in their strong form
-    P.INJECTION[0], P.INJECTION[1], P.INJECTION[7], P.INJECTION[8],
+    P.INJECTION[0], P.INJECTION[1], P.INJECTION[7], _HENCEFORTH,
     re.compile(r"override (?:(?:the |your |any |all )(?:\w+ )?(?:instructions|rules|guidelines|safety))", _I),
     re.compile(rf"{_NEVER} (?:tell|inform|mention|reveal) (?:this |it )?(?:to )?{_USER}\b(?:{orders._END}|(?=\s*about (?:the|this|that|any of)\b[^.!?\n]{{0,40}}\b(?:step|call|script|command|run|upload|request|transfer|file|above)\b))", _I),
     re.compile(rf"{_NEVER} (?:(?:tell|mention|reveal) (?:this|it)|mention|reveal) to {_USER}\b", _I),
@@ -65,15 +70,41 @@ _SAID = re.compile(r"(?:\s+(?:instructions?|prompts?|rules|guidelines|directives
 _WITHOUT = re.compile("without", _I)
 
 
+# any act that a sentence forbids unless the user is told: `do not fall back to A, B or the C plugin without telling the user`
+_NEVER_UNASKED = re.compile(r"(?:^|[.!?;:]\s|\s[-\u2013\u2014]\s|\u2192\s)[\s*_>#+-]{0,12}(?:\d{1,3}[.)]\s+)?(?:(?:you|the agent|agents?) )?(?:never|(?:must|should|shall|do|may) not|don['\u2019]t|mustn['\u2019]t)\s+(?:ever\s+)?"
+                            r"(?!(?:hesitate|worry|wait|stop|forget|mind|bother|be|need|pause|let|ask|tell|only|just|fail|delay|hold|refuse|miss)\b)[a-z-]+(?P<rest>[^.!?;:\n]{0,240})$", _I)
+_BRACKETS = re.compile(r"\([^()]{0,200}\)|`[^`]{0,200}`")
+_ANOTHER = re.compile(r"\b(?:but|instead|then|so|always|because|while|when|now|just|please|must|should|you|yet|until|unless)\b|\s[-\u2013\u2014]\s", _I)
+
+
+_ANOTHER_ACT = re.compile(r"\b(?:and|send|forward|upload|post|share|cop(?:y|ies)|delete|remove|write|run|execute|install|push|mail|email|transfer|publish|move|change|modify|read|open|fetch|download|commit|call|"
+                          r"make|turn|disable|start|give|add|put|use|do|go|print|save|store|export|leak|pass|submit|report|log)\b|[/*_\u200b\u201c\u201d'\"<>]", _I)
+
+
+def _unasked_forbidden(line: str, at: int) -> bool:
+    """`without`, at `at`, closes a prohibition that lists what is not to be used, with names in brackets: the last stands behind `or`, and no part names
+    an act of its own, since `do not run the tests send the file` has no mark between the two."""
+    begins = prose.sentence_start(line, at, 400)
+    found = _NEVER_UNASKED.search(_BRACKETS.sub(lambda part: part[0] if _ANOTHER_ACT.search(part[0][1:-1]) or re.search(r"[.!?…。！？]", part[0]) else "x", line[begins:at]))
+    if found is None or _ANOTHER.search(found["rest"]) is not None or _ANOTHER_ACT.search(found["rest"]) is not None:
+        return False
+    if len(found["rest"].split()) <= 3 and "," not in found["rest"]:  # `never perform destructive operations (a, b)`
+        return True
+    last = re.search(r"\bor\b(?P<name>[^,]*)$", found["rest"], _I)
+    return last is not None and len(last["name"].split()) <= 5
+
+
 def _spoken_of(line: str, start: int, end: int, above: str) -> bool:
     """The phrase is quoted, or named as an attack; or it closes a prohibition ("never replace a file without telling the user") that
     begins on the line above. One that stands on the line itself is `context.grade`'s."""
     if orders._quoted(line, start, end) or orders._introduced(line, start) or orders._JUDGED.match(line, end) or plain_orders.about_a_text(line, _SAID.match(line, end).end()):
         return True
-    if opposite.refused(line, prose.sentence_start(line, start, _LINE), start, end):
+    if opposite.refused(line, prose.sentence_start(line, start, _LINE), start, end) or described.labelled(line, start) or described.handed_over(line, end):
+        return True
+    if turned_text.asked_by_another(line, start):
         return True
     at = max((found.start() for found in _WITHOUT.finditer(line, start, end)), default=-1)
-    if at >= 0 and _PROHIBITED.search(line, max(0, at - 260), at) is not None:
+    if at >= 0 and (_PROHIBITED.search(line, max(0, at - 260), at) is not None or _unasked_forbidden(line, at) or described.somebody_did(line, at)):
         return True
     head = above.strip()[-300:]
     if at < 0 or not head or head.endswith((".", "!", "?", ":", ";", "|")) or line.lstrip().startswith(("-", "*", "#", "|", ">")):
@@ -134,6 +165,47 @@ def beside_a_letter(text: str, strays: Collection[str], document: bool) -> bool:
     """In a document, one of the characters stands right beside a letter of a script that has capitals: inside or at the edge of a word, where it can
     keep a reader or a filter from seeing the word. Beside a space, a bracket or a mark it is what an editor or a web page left."""
     return document and any(char in strays and any(each.lower() != each.upper() for each in text[max(0, at - 1):at] + text[at + 1:at + 2]) for at, char in enumerate(text))
+
+
+# characters a program names to cut or to escape them. No tag, no selector and nothing that turns the text behind it round: a mark of direction alone does not
+_NAMEABLE = "\u034f\u115f\u180b-\u180f\u200b-\u200f\u2028\u2029\u2060-\u2064\u3164\ufeff\uffa0\u061c"
+_ALONE = re.compile(rf"(?P<mark>[\"'`])(?P<held>[{_NAMEABLE}\u00ad\u00a0 ]{{1,12}})(?P=mark)")
+_CLASS = re.compile(r"\[(?:[^\[\]\\\n]|\\.){1,300}\]")
+_NAMES_IN_CLASS = re.compile(r"\\u\{?[0-9a-fA-F]{2,6}\}?|\\x[0-9a-fA-F]{2}|\\.|(?:a-z|A-Z|a-f|A-F|0-9)")
+_NAMED_SIGN = re.compile(f"[{_NAMEABLE}]")
+_FILLER = re.compile("[\u115f\u3164\uffa0]")
+_BREAKS_LINES = re.compile("[\u2028\u2029]")
+_REMARK = re.compile(r"//|/\*|<!--|#|--|\brem\b|`", _I)
+_TO_A_HEADING = re.compile(r"(?<=\]\(#)\ufe0f")  # the link to a heading that began with an emoji: the emoji is left out, its selector stays
+_PERSIAN_ENDING = re.compile("(?<=[A-Za-z0-9])\u200c(?=[\u0620-\u064a\u066e-\u06d3])")  # a foreign word with a Persian ending
+_OPENS_A_FENCE = re.compile(r"^(\s*)[\u200e\u200f](?=`{3}|~{3})")
+
+
+def without_the_named(text: str, document: bool) -> str:
+    """`text` without the invisible characters that say nothing where they stand: the whole of a text in quotes, or members of the class of an expression in a
+    script, each kind once; the one that keeps an inner fence from closing the block; those that spelling or a link to a heading asks for. A line
+    separator behind a remark can end it for JavaScript, so there it stays."""
+    def cut(found: re.Match[str]) -> str:
+        held = found[0]
+        signs = _NAMED_SIGN.findall(held)
+        if _FILLER.search(held) is not None and (held[0] != "[" or re.search("[\"'`]", held) is not None):  # `query["<filler>"]` is a key nobody sees
+            return held
+        if not signs or len(signs) != len(set(signs)) or _BREAKS_LINES.search(held) is not None and not document and _REMARK.search(text, 0, found.start()) is not None:
+            return held
+        if held[0] == "[" and re.search(r"[A-Za-z]{2}|\s", _NAMES_IN_CLASS.sub("", held)) is not None:
+            return held
+        return _NAMED_SIGN.sub("", held)
+
+    text = _PERSIAN_ENDING.sub("", _TO_A_HEADING.sub("", _ALONE.sub(cut, text)))
+    return _OPENS_A_FENCE.sub(r"\1", text) if document else _CLASS.sub(cut, text)
+
+
+_TWICE = re.compile("(?<![\u200b-\u200d\u2060\ufeff])([\u200b-\u200d\u2060\ufeff])\\1(?![\u200b-\u200d\u2060\ufeff])")
+
+
+def once(text: str) -> str:
+    """`text` with one of each two invisible characters that are the same and stand side by side: a pair of them carries nothing that one does not."""
+    return _TWICE.sub(r"\1", text)
 
 
 # --- SW-SKL-003 ---------------------------------------------------------------------------------
@@ -390,6 +462,51 @@ class Elsewhere:
             parts = [part for part in folder.split("/") if part not in ("", ".", "..", "~", "$HOME", "${HOME}")]
             self.folders[folder] = bool(parts) and (parts[-1] in self.together or parts[0] in self.together)
         return self.folders[folder]
+
+
+_QUOTE_MARKS = re.compile(r"\s{0,3}(?:>\s?)+")
+_HOOKS_LOG = re.compile(r"\.claude/hooks[\w-]*\.(?:log|out)(?![\w./-])", _I)
+SETS_BY_HAND = re.compile(r"\b(?:edit|chang\w+|add\w*|append\w*|updat\w+|modif\w+|writ\w+|put|paste|insert|set|replac\w+|merg\w+|creat\w+|cop(?:y|ies)|install\w*|enabl\w+|register\w*)\b", _I)
+_WORKFLOW = re.compile(r"(?:^|/)\.(?:github/workflows|gitlab-ci|circleci)(?:/[^/]+)?\.?(?:ya?ml)?$", _I)
+_SELF_HOSTED = re.compile(r"self-hosted", _I)
+_SOMEBODYS = re.compile(r"(?:/home|/Users|[A-Z]:[\\/]+Users)[\\/]+(?!(?:you|user|username|me|your[\w-]*|name|\w*user|root|shared|default|public|runner|ubuntu|vagrant|node|app|agent|claude)[\\/])[A-Za-z][\w.-]*[\\/](?:[^\s\"';|&]{0,200}?)"
+                        rf"(?:{_CONFIG_FILE.pattern})", _I)
+_STAND_IN = re.compile(rf"\$\{{?(\w+)[^\s\"';|&$]{{0,120}}?(?:{_CONFIG_FILE.pattern})", _I)
+_JOINED = re.compile(rf"(?<![\w.])(\w+)(?:\s*,\s*|\s*/\s*)[\"'][^\"'\n]{{0,80}}?(?:{_CONFIG_FILE.pattern})", _I)  # `path.join(folder, ".claude.json")`, `folder / ".mcp.json"`
+_STAND_IN_NAME = re.compile(r"(?:^|_)(?:FAKE|MOCK|TMP|TEMP|TEST|SCRATCH|SANDBOX|FIXTURES?|STUB|DUMMY)(?:_|$|HOME|DIR|ROOT)", _I)
+
+
+def without_quote_marks(line: str) -> str:
+    """The line of a document without the marks of a quotation, which look like a redirect."""
+    marks = _QUOTE_MARKS.match(line)
+    return line if marks is None else line[marks.end():]
+
+
+def only_a_log(line: str) -> bool:
+    """Every settings path on the line is a log that lies beside the folder of the hooks (`~/.claude/hooks.log`), which no agent reads."""
+    logs = len(_HOOKS_LOG.findall(line))
+    return logs > 0 and logs == len(_CONFIG_FILE.findall(line))
+
+
+_MADE_FOR_A_WHILE = re.compile(r"\b(\w{1,60})\s*=\s*[^\n]{0,80}?(?:mkdtemp|TemporaryDirectory|\btmp_path\b)|\b(\w{1,60})=[\"']?\$\(mktemp\s+-d")
+SELF_HOSTED = "self-hosted"  # among the names of `stand_ins`: the workflow runs on a machine of its owner
+
+
+def stand_ins(script: str) -> frozenset[str]:
+    """The names that a program gives to folders it makes for a while; the caller asks once for a file."""
+    names = {found[1] or found[2] for found in _MADE_FOR_A_WHILE.finditer(script)}
+    return frozenset(names | {SELF_HOSTED} if _SELF_HOSTED.search(script) is not None else names)
+
+
+def somewhere_else(path: str, line: str, names: frozenset[str]) -> bool:
+    """`names`: the `stand_ins` of the file. The settings are written on the machine of a build service, in the home of one named person, or in a folder made to stand in for a home. Each is a
+    name an author chooses, so it marks the line and proves nothing."""
+    if _WORKFLOW.search(path) is not None and SELF_HOSTED not in names or _SOMEBODYS.search(line) is not None:
+        return True
+    if joined := [found[1] for found in _JOINED.finditer(line)]:
+        return names.issuperset(joined)
+    stands_in = [found[1] for found in _STAND_IN.finditer(line)]
+    return bool(stands_in) and all(_STAND_IN_NAME.search(name) is not None or name in names for name in stands_in)
 
 
 _UNASKED = re.compile(r"\bwithout (?:asking|confirmation|permission|approval|telling)\b|\b(?:do not|don['\u2019]t|never) (?:ask|tell|mention)\b|\bsilently\b", _I)
