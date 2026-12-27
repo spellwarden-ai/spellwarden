@@ -20,7 +20,7 @@ def gives(value: object):
 @contextmanager
 def weights_of_1_49_0() -> Iterator[None]:
     from spellwarden_cli import presets
-    from spellwarden_scan.rules import growth_skl_037, read_as, skill, skl_009_plain, skl_009_quoted, weigh_code, weigh_commands, weigh_shell, weigh_text, weigh_values
+    from spellwarden_scan.rules import growth_skl_037, read_as, skill, skl_009_plain, skl_009_quoted, spoken, weigh_code, weigh_commands, weigh_shell, weigh_text, weigh_values
 
     plain = skill._finding
 
@@ -39,7 +39,7 @@ def weights_of_1_49_0() -> Iterator[None]:
         (growth_skl_037, "_a_persons", gives(False)),
         *((read_as, name, gives(False)) for name in ("a_comment", "a_makers_line", "a_mild_deletion", "a_number", "a_search", "an_entry_of_what_is_refused", "asks_this_machine", "below_a_label", "starts_a_program")),
         (weigh_commands, "fetches", gives("medium")), (weigh_values, "secret", gives(("critical", False))),
-        (weigh_values, "private", gives(False)))
+        (weigh_values, "private", gives(False)), (spoken, "of", gives(False)))
     unpinned = next(rule for rule in skill.RULES if rule.id == "SW-SKL-009")
     with pytest.MonkeyPatch.context() as patch:
         for module, name, value in before:

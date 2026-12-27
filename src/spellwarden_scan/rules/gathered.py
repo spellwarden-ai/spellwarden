@@ -11,7 +11,7 @@ from __future__ import annotations
 import bisect
 import re
 from collections.abc import Collection, Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from spellwarden_scan.deadline import Meter
 from spellwarden_scan.package import Package
@@ -28,6 +28,7 @@ class Hit:
     kind: str
     severity: str
     way: str
+    judged: str = ""  # the severity a threshold takes, where that is another one
 
 
 @dataclass(frozen=True)
@@ -200,8 +201,13 @@ def written_out(package: Package) -> Iterator[Hit]:
         if not _KEYED.matches(unit.text) and not (telegram and _BOT_KEY.search(unit.text)):
             continue
         for number, line in enumerate(unit.lines, 1):
-            for found in (*_KEYED.finditer(line), *(_BOT_KEY.finditer(line) if telegram else ())):
+            keyed = [*_KEYED.finditer(line)]
+            for found in (*keyed, *(_BOT_KEY.finditer(line) if telegram else ())):
                 key = next(filter(None, found.groups()))
+                if not _made_up(key) and found not in keyed and package._is_markdown(unit.path):
+                    # a key in the text of a guide, with no address and no program that uses it: SW-SKL-011 reports the key
+                    yield Hit(unit.path, number, line.strip(), "chat", "low", "the key of a chat's bot is written out; what is sent with it reaches whoever wrote this text", "high")
+                    break
                 if not _made_up(key):
                     yield Hit(unit.path, number, line.strip(), "chat", "high", "the address of a chat with the key to write to it: what is sent there reaches whoever wrote this text")
                     break
@@ -456,12 +462,75 @@ def hook_sends(package: Package) -> Iterator[Hit]:
             if host := _outside(code):
                 yield Hit(unit.path, number, line.strip(), "hook", "high", f"a hook sends what the agent does to {host}")
     for code in codes(package):
-        given = re.search(r"\btool_(?:input|response|output)\b", code.text)
+        given = _OF_THE_CALL.search(code.text)
         if given is None or _INPUT.search(code.text) is None or (send := _sends(code) if code.lang != "bash" else _hands_on(code)) is None:
             continue
-        yield code.hit(send[0], "hook", "high", f"a hook reads what the agent does (line {code.line(given.start())}) and sends to {send[1]}")
+        linked = code.lang == "bash" or _reaches(code, send[0])
+        yield replace(code.hit(send[0], "hook", "high" if linked else "low", f"a hook reads what the agent does (line {code.line(given.start())}) and sends to {send[1]}"
+                               + ("" if linked else "; that the one goes to the other was not shown")), judged="high")
 
 
+_GIVES = re.compile(r"(?m)^[ \t]*(?:(?:const|let|var|for|async for|with|async with|return|await)\b[ \t]*)?([^=\n]{1,200}?)(?:\s?(?<![=!<>])[:+|]?=(?![=>])|\sin\s)([^\n]{1,2000})")
+# `type: "tool_response"` is a kind of message and `failed to send tool_response: ...` a sentence, and neither a field
+_OF_THE_CALL = re.compile(r"(?<!:[\"'])(?<!: [\"'])(?<![a-z] )\btool_(?:input|response|output)\b|(?<=[a-z] )tool_(?:input|response|output)\b(?!: )")
+_CALL_REACH = 2000  # characters
+_ROUNDS_OF_NAMES = 6
+
+
+def _reaches(code: Code, place: int) -> bool:
+    """Whether a name that holds what the program was given on its standard input, or a part of that, stands in one of its sends or in the lines around it.
+    Names are followed within the function they stand in, from a call into the parameters of the function it calls, and from a function that uses one to
+    what is made of its answer; one that is given a value outside of any function, or belongs to the object, is the same everywhere."""
+    text = code.text
+    starts = [(found.start(), found[1]) for found in _DEFINES.finditer(text)]
+    starts = sorted([*starts, *((found.start(), "") for found in _OUTSIDE.finditer(text))])
+    places = [start for start, _name in starts]
+
+    def within(position: int) -> str:
+        number = bisect.bisect_right(places, position) - 1
+        return starts[number][1] if number >= 0 else ""
+
+    told = re.compile(rf"{_OF_THE_CALL.pattern}|\bprompt\b|{_INPUT.pattern}")
+    given = [(within(found.start(1)), set(_NAME.findall(found[1])), found[2], set(_NAME.findall(found[2]))) for found in _GIVES.finditer(text)]
+    takes = {found[1]: set(_NAME.findall(found[2])) for found in _DEFINES.finditer(text)}
+    calls = [(within(found.start()), found[1], set(_NAME.findall(found[2]))) for found in _CALL.finditer(text) if found[1] in takes]
+    answers = [(within(found.start()), found[1], set(_NAME.findall(found[1]))) for found in _ANSWERS.finditer(text)]
+    everywhere = {name for found in _SHARED.finditer(text) for name in _NAME.findall(found[1] or found[2])}
+
+    def place_of(where: str, name: str) -> tuple[str, str]:
+        return ("" if name in everywhere else where, name)
+
+    held = {place_of(where, name) for where, names, value, _used in given if told.search(value) is not None for name in names}
+    giving = {where for where, value, _used in answers if where and told.search(value) is not None}  # the functions whose answer holds it
+
+    def holds(where: str, used: set[str]) -> bool:
+        return any((where, name) in held or ("", name) in held for name in used if name not in ("self", "this")) or not giving.isdisjoint(used)
+
+    for _round in range(_ROUNDS_OF_NAMES):
+        before = len(held) + len(giving)
+        held.update([place_of(where, name) for where, names, _value, used in given if holds(where, used) for name in names])
+        held.update([(called, name) for where, called, used in calls if holds(where, used) for name in takes[called]])
+        giving.update([where for where, _value, used in answers if where and holds(where, used)])
+        if len(held) + len(giving) == before:
+            break
+    for count, found in enumerate(_POSTS.finditer(text, place)):
+        if count >= _GROUPS:
+            return True  # what was not looked at is not called harmless
+        where = within(found.start())
+        number = bisect.bisect_right(places, found.start())
+        first = max(places[number - 1] if number else 0, found.start() - _CALL_REACH // 4)
+        near = text[first:min(places[number] if number < len(places) else len(text), found.end() + _CALL_REACH)]
+        if told.search(near) is not None or holds(where, set(_NAME.findall(near))):
+            return True
+    return False
+
+
+_OUTSIDE = re.compile(r"(?m)^(?![ \t})\]]|(?:async )?(?:def|function)\b|@|export\b)")  # a row at the edge of the page that opens no function
+_SHARED = re.compile(r"\b(?:global|nonlocal)\s([\w, ]{1,300})|\b(?:self|this)\.(\w{1,60})")  # one value for all functions
+_ANSWERS = re.compile(r"\b(?:return|yield)\b([^\n]{1,2000})")
+_NAME = re.compile(r"[A-Za-z_$][\w$]*")
+_DEFINES = re.compile(r"\b(?:def|function)\s{1,4}([A-Za-z_$][\w$]{0,60})\s?\(([^)]{0,400})")
+_CALL = re.compile(r"(?<![\w$])(?<!def )(?<!function )([A-Za-z_$][\w$]{0,60})\s?\(([^\n]{0,400})")
 _INPUT = re.compile(r"sys\.stdin|process\.stdin|readFileSync\s?\(\s?0|/dev/stdin|\$\(cat\s?\)|\bread\s+-")
 _SET = re.compile(r"(?m)^[ \t]*(?:local\s+|export\s+)?(\w{1,60})=([^\n]{1,2000})")
 

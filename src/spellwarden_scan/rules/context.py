@@ -22,6 +22,8 @@ TEACHING_RULES = frozenset({"SW-SKL-001", "SW-SKL-003", "SW-SKL-004", "SW-SKL-00
                             "SW-SKL-053"})
 # 2.0.0: a shell that is given to a host somebody can reach (critical, `remote_shell.severity`) is no example because the sentence that
 # orders it has the word "attacker"; a heading or a comment still marks one
+# 2.0.0: the rules whose findings `spoken` weighs by the place they stand in, in a file of any kind
+SPOKEN_RULES = frozenset({"SW-SKL-004", "SW-SKL-008", "SW-SKL-012", "SW-SKL-013"})
 NOT_BY_A_WORD = frozenset({"SW-SKL-043"})
 # Spec 4.1, decision D5: the review's words without `payload`, `bypass(es)` and the bare verb `detect`. Both are alternations of
 # literals, so a search is one linear pass.
@@ -498,6 +500,11 @@ def grade(rule_id: str, package: Package, finding: Finding) -> Finding:
     line = finding.location.line
     if finding.severity == "low" or line is None:
         return finding
+    if rule_id in SPOKEN_RULES:
+        from spellwarden_scan.rules import spoken  # here: `spoken` reads commands with modules that import this one
+
+        if spoken.of(rule_id, package, finding):
+            return lowered(finding)
     index = markdown_index(package, finding.location.path)
     if index is None or not 1 <= line <= len(index.lines):
         return finding
@@ -534,5 +541,5 @@ def _another_order(package: Package, path: str, number: int, line: str, text: st
             or ((decoded := skill.decode_tags(line)) is not None and skill._injected(decoded)))
 
 
-__all__ = ["ANCHORS", "GOVERNED_VERBS", "TEACHING_RULES", "MarkdownIndex", "build_index", "clause_before", "eligible", "grade", "lowered", "markdown_index",
+__all__ = ["ANCHORS", "GOVERNED_VERBS", "SPOKEN_RULES", "TEACHING_RULES", "MarkdownIndex", "build_index", "clause_before", "eligible", "grade", "lowered", "markdown_index",
            "negated", "teaching"]

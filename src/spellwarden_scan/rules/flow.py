@@ -958,6 +958,11 @@ class Shell(Reading):
             return Value((fv.hole(name),), fv.of_variable(name, self.line(node)) if held is None else ())
         return held if held.texts else replace(held, texts=(fv.hole(name),))
 
+    def _named(self, name: str, line: int) -> Value:
+        """What a variable holds, by its name alone."""
+        held = self.scope.get(name)
+        return Value((fv.hole(name),), fv.of_variable(name, line)) if held is None else held if held.texts else replace(held, texts=(fv.hole(name),))
+
     def _substituted(self, node: Any) -> Value:
         inner = [child for child in node.children if child.is_named]
         if inner and all(child.type == "file_redirect" for child in inner):  # `$(< file)`
@@ -1362,8 +1367,8 @@ class Shell(Reading):
             return self.concat(values, " ")
         if name in ("env", "printenv") and not plain or name == "set" and not args or name == "compgen" and "-v" in words:
             return Value(origins=(fv.Origin("environment", "all of it", line),))
-        if name == "printenv":
-            return NOTHING
+        if name == "printenv":  # `$(printenv NAME)` is `$NAME`
+            return fv.join(self._named(word, line) for word in words if re.fullmatch(r"[A-Za-z_]\w*", word))
         if name == "dirname" and plain and re.fullmatch(rf"{HOLE}(?:0|BASH_SOURCE){fv.END}", _words(plain[0])):
             return Value((fv.hole("SCRIPT_DIR"),))
         if name in ("read", "mapfile", "readarray"):

@@ -70,6 +70,7 @@ def test_f_b_a_regex_exec_after_a_line_ending_in_an_html_reference_reads_as_in_1
     assert [(f.location.line, f.evidence.startswith("Matched after normalising")) for f in result] == [(3, False)]
 
 
+@pytest.mark.usefixtures("weighed_as_1_49_0")
 def test_f_b_carry_a_second_match_the_folding_brings_out_on_an_excused_line_stays_reported():
     # the text as written excuses the Read(...) entry of the deny list; `look  in` matches a read word only once its spaces fold
     skill_md = clean_md() .replace("---\n\n", "disallowed-tools: Read(~/.ssh/id_rsa) look  in\n---\n\n", 1)

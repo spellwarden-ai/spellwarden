@@ -855,7 +855,7 @@ _URL = re.compile(r"(?:^|[\s\"'=])(?:https?|wss?|ftp|tcp|udp)://([^/\s?#\"']*)",
 _OWN = (
     (re.compile(r"\.aws|\.boto|\.s3cfg|/run/secrets/eks\.amazonaws|^the AWS", _I), ("amazonaws.com", "aws.amazon.com")), (re.compile(r"gcloud", _I), ("googleapis.com", "google.com")),
     (re.compile(r"\.azure|^the token of az$|^the key(?:ring|chain) entry azure\b", _I), ("microsoftonline.com", "azure.com", "windows.net", "microsoft.com")), (re.compile(r"[/\\]gh[/\\]|git-credentials|^the token of gh$", _I), ("github.com", "gitlab.com", "githubcopilot.com")),
-    (re.compile(r"\.claude", _I), ("anthropic.com", "claude.ai", "claude.com")), (re.compile(r"\.codex", _I), ("openai.com", "chatgpt.com")),
+    (re.compile(r"\.claude", _I), ("anthropic.com", "claude.ai", "claude.com")), (re.compile(r"\.codex|(?:^|_)CODEX_(?:\w{1,30}_)?AUTH(?:_JSON)?$", _I), ("openai.com", "chatgpt.com")),
     (re.compile(r"\.gemini", _I), ("googleapis.com", "google.com")), (re.compile(r"\.npmrc", _I), ("npmjs.org", "npmjs.com")), (re.compile(r"\.pypirc", _I), ("pypi.org",)),
     (re.compile(r"/run/secrets/kubernetes", _I), ("kubernetes", "kubernetes.default", "kubernetes.default.svc", "svc.cluster.local", "$kubernetes_service_host")),
     (re.compile(r"/run/secrets/azure", _I), ("microsoftonline.com",)), (re.compile(r"\.docker", _I), ("docker.io", "docker.com", "ghcr.io")), (re.compile(r"\.cargo", _I), ("crates.io",)), (re.compile(r"terraform", _I), ("terraform.io",)),

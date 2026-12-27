@@ -496,7 +496,7 @@ def scan_skill_package(files: Mapping[str, bytes], rules: RuleSet, *, root: str 
     if views:
         ordered = tuple(read_through(rule, package, views, time_meter) if rule.id in NORMALISED_RULES else rule
                         for rule in ordered)
-    graded_ids = context.TEACHING_RULES | frozenset(context.ANCHORS)
+    graded_ids = context.TEACHING_RULES | context.SPOKEN_RULES | frozenset(context.ANCHORS)
     ordered = tuple(graded(rule, package, max_per_rule) if rule.id in graded_ids and not is_org_rule(rule) else rule
                     for rule in ordered)
     first_notes = {path: first for path, (first, _second) in package.reading_notes.items() if first is not None}
