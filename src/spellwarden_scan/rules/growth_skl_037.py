@@ -1049,7 +1049,7 @@ def _unit_hits(package: Package, logical_commands) -> Iterator[tuple[str, int, s
 _FOR_PEOPLE = re.compile(r"(?i)(?:readme|contributing|install(?:ation)?|development|changelog)(?:[._-][\w-]{1,12})?\.(?:md|mdx|rst|txt)")
 _CLONES_WITH = r"(?:\s+(?:--depth(?:=|\s+)\d+|--recursive|--recurse-submodules|--single-branch|-q|--quiet|(?:-b\s+|--branch(?:=|\s+))\w[\w./-]*))*"
 _FROM_A_CODE_HOST = re.compile(rf"\bgit\s+clone{_CLONES_WITH}\s+(?P<quote>[\"']?)https://(?:github\.com|gitlab\.com|codeberg\.org|bitbucket\.org)/[\w.-]+/[\w.-]+/?(?P=quote)"
-                               rf"(?:[ \t]+(?:\w[\w./-]*|\.))?{_CLONES_WITH}[ \t]*(?=[\n;&|#]|\Z)")
+                               rf"(?:[ \t]+(?:(?:~/|\$HOME/|\./)?[\w.][\w./-]*))?{_CLONES_WITH}[ \t]*(?=[\n;&|#]|\Z)")
 _ANOTHER_SOURCE = re.compile(r"[\w.-]+@[\w.-]+:|\s-c\b|::")
 
 
