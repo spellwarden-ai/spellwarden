@@ -4,7 +4,7 @@ from __future__ import annotations
 import pytest
 
 from spellwarden_scan.package import Package
-from spellwarden_scan.rules import command_texts, environment, textmap, turned_text
+from spellwarden_scan.rules import command_texts, environment, textmap, textparse, textread, turned_text
 from spellwarden_scan.rules.value_ledger import BUDGET, pool
 
 PROGRAM = "import os, subprocess\nname = 'a' + 'b'\nfor each in ('x', 'y'):\n    os.system('run ' + name + each)\nexec('import os; os.remove(\"q\")')\n"
@@ -44,3 +44,12 @@ def test_a_passage_read_before_says_the_same():
     found = list(turned_text.turns(lines))
     assert found and list(turned_text.turns(lines, known=known)) == found == list(turned_text.turns(lines, known=known))
     assert len(known) == 3
+
+
+@pytest.mark.parametrize("size", [1, textparse._WORD - 1, textparse._WORD, textparse._WORD + 1, 3 * textparse._WORD, 5000])
+def test_the_text_of_a_node_is_never_cut(size):
+    text = "a" * size + " = '" + "\u00e9" * size + "'  # " + "z" * size + "\n"
+    data = text.encode()
+    nodes = list(textread.descendants(textparse.parse("python", text, "a.py", None)))
+    assert any(node.end_byte - node.start_byte >= 2 * size for node in nodes)
+    assert all(node.text == data[node.start_byte:node.end_byte] for node in nodes)

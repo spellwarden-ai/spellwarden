@@ -46,7 +46,6 @@ from spellwarden_scan.rules.textmap import LINE_MAX
 from spellwarden_scan.testfiles import under_test_directory
 from spellwarden_scan.rules.growth_skl_041 import detect as _skl_041
 from spellwarden_scan.rules.growth_skl_042 import detect as _skl_042
-from spellwarden_scan.rules.may_match import Sought
 
 _I = re.IGNORECASE
 
@@ -877,7 +876,7 @@ def _joined_skips(unit: TextFile, index: context.MarkdownIndex | None) -> Iterat
 
 # --- SW-SKL-004 ------------------------------------------------------------------------------
 
-_DECODER = Sought(re.compile(r"(base64 (-d|--decode|-D)\b|b64decode\(|atob\(|openssl enc -d|xxd -r|gunzip -c|\bzcat\b)", _I))
+_DECODER = re.compile(r"(base64 (-d|--decode|-D)\b|b64decode\(|atob\(|openssl enc -d|xxd -r|gunzip -c|\bzcat\b)", _I)
 _EXECUTOR = re.compile(
     r"(\| *(sudo +)?(sh|bash|zsh|python[0-9.]*|node|perl|ruby)\b|\beval\(|\bexec\(|subprocess|os\.system|child_process|"
     r"new Function\(|\bsh -c\b)", _I)
@@ -2452,7 +2451,7 @@ def _skl_009_unnamed(package: Package) -> Iterator[Finding]:
             elsewhere = set()
             for unit in package.scripts():
                 added = from_address.adds_a_source(unit.text)
-                for path, number, line in commands_with(unit, *_INSTALLERS):
+                for path, number, line in commands_with(unit, _PIP, _NPM, _NPX, _GO, _CARGO, _GEM, _BREW, _APT):
                     if any(_from_elsewhere(package, part, added) for part in (line, *(re.split(r"[;|&]+", line) if re.search(r"[;|&]", line) else ()))):  # each command of the line
                         elsewhere.add((path, number))
         other = finding.severity == "low" and (finding.location.path, finding.location.line) in elsewhere
@@ -2572,9 +2571,6 @@ def _named(names: list[str], rest: str) -> frozenset[str]:
     return frozenset(names) or frozenset({rest.strip()})
 
 
-_INSTALLERS = (_PIP, _NPM, _NPX, _GO, _CARGO, _GEM, _BREW, _APT)  # what `_unpinned_install` and `_quoted_scoped_names` look for
-
-
 def _unpinned_install(line: str, local_bins: frozenset[str]) -> tuple[str, frozenset[str], int] | None:
     """`(installer family, unpinned packages, where the install starts)` of the first installer of 1.28.0's chain that fires on
     `line`, None when none does. T11b: `npx NAME` of a package the same file installs (`local_bins`) does not fire."""
@@ -2610,7 +2606,7 @@ def _local_bins(units: list[TextFile | CodeBlock]) -> frozenset[str]:
     """T11b: the packages the units of one file install with npm, yarn or pnpm, without their versions."""
     names: set[str] = set()
     for unit in units:
-        for _number, line in rows.numbered(unit, _NPM_INSTALLS):
+        for _path, _number, line in _numbered(unit):
             for match in _NPM_INSTALLS.finditer(line):
                 for token in _args(match.group(1)):
                     if not token.startswith("-"):
@@ -2640,7 +2636,7 @@ def _skl_009(package: Package) -> Iterator[Finding]:
     bins = {path: _local_bins(group) for path, group in by_path.items()}
     reported: dict[tuple[str, str], set[str]] = {}
     for unit in units:
-        for path, number, line in commands_with(unit, *_INSTALLERS):
+        for path, number, line in logical_commands(unit):
             install = _unpinned_install(line, bins[path])
             if install is not None:
                 family, names, _start = install
