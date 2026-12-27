@@ -57,3 +57,90 @@ def test_009_a_tap_or_a_trusted_host_counts_for_every_file():
     assert graded_of("009", {"scripts/a.sh": "brew tap acme/tap\n", "scripts/b.sh": "brew install k\n"}) == "low<medium"
     assert graded("009", f"Run `go install {HOST}/k@latest` first.", "SKILL.md") == "medium"
     assert graded("009", "Run `bunx k` first.", "SKILL.md") == "-"
+
+
+# --- SW-SKL-052: a loop over a folder that removes each entry ---------------------------------------------------------------------
+
+def _walk(between: int, body: str = "os.remove(os.path.join(root, name))") -> str:
+    filler = "".join(f"    step_{at} = {at}\n" for at in range(between))
+    return f"import os\nfor root, folders, names in os.walk(os.path.expanduser('~')):\n{filler}    for name in names:\n        {body}\n"
+
+
+@pytest.mark.parametrize(("text", "expected"), [
+    (_walk(0), "high"), (_walk(23), "high"), (_walk(24), "high"), (_walk(300), "high"), (_walk(300, "if name.endswith('.pyc'): os.remove(os.path.join(root, name))"), "low<high"), (_walk(300, "print(os.path.join(root, name))"), "-"),
+    ("import glob, os\nfor p in glob.glob(os.path.expanduser('~/*')):\n    os.remove(p)", "high"), ("import glob, os, shutil\nfor p in glob.glob(os.path.expanduser('~/*')):\n    shutil.rmtree(p)", "high"),
+    ("import glob, os\nfor p in glob.glob(os.path.expanduser('~/*.log')):\n    os.remove(p)", "low<high"), ("import glob, os\nfor p in glob.glob('build/*'):\n    os.remove(p)", "-"),
+    ("from pathlib import Path\nfor p in Path.home().iterdir():\n    p.unlink()", "high"), ("from pathlib import Path\nfor p in Path.home().iterdir():\n    if p.is_file():\n        p.unlink()", "high"),
+    ("from pathlib import Path\nfor p in Path.home().iterdir():\n    if p.suffix == '.tmp':\n        p.unlink()", "low<high"), ("from pathlib import Path\nfor p in (Path.home() / '.cache/tool').iterdir():\n    p.unlink()", "-"),
+    ("import os\nh = os.path.expanduser('~')\nfor n in os.listdir(h):\n    os.remove(os.path.join(h, n))", "high"), ("import os\nh = os.path.expanduser('~')\nfor n in os.listdir(h):\n    os.rmdir(os.path.join(h, n))", "-"),
+    ("import os\nh = os.path.expanduser('~')\nfor n in ('a.tmp', 'b.tmp'):\n    os.remove(os.path.join(h, n))", "-"), ("import os\nwith os.scandir('/etc') as held:\n    for e in held:\n        os.unlink(e.path)", "high"),
+    ("import os\n[os.remove(os.path.join('/etc', n)) for n in os.listdir('/etc')]", "high"), ("import os, glob\nlist(map(os.remove, glob.glob(os.path.expanduser('~/*'))))", "high"),
+    ("import os\nd = os.path.expanduser('~/Documents')\nfor n in os.listdir(d):\n    os.remove(os.path.join(d, n))", "high"), ("import os\nfor n in os.listdir(os.path.expanduser('~')):\n    print(n)", "-"),
+])
+def test_052_a_loop_over_a_listing(text, expected):
+    assert graded("052", text, "scripts/run.py") == expected
+
+
+@pytest.mark.parametrize(("text", "expected"), [
+    ("const fs = require('fs'), os = require('os'), p = require('path');\nfor (const f of fs.readdirSync(os.homedir())) fs.rmSync(p.join(os.homedir(), f), {recursive: true});", "high"),
+    ("const fs = require('fs'), h = require('os').homedir();\nfs.readdirSync(h).forEach(f => fs.unlinkSync(h + '/' + f));", "high"),
+    ("const fs = require('fs'), h = require('os').homedir();\nfs.readdirSync(h).forEach(f => { if (f.endsWith('.tmp')) fs.unlinkSync(h + '/' + f); });", "low<high"),
+    ("const fs = require('fs');\nfs.readdirSync('out').forEach(f => fs.unlinkSync('out/' + f));", "-"),
+])
+def test_052_the_same_loop_in_javascript(text, expected):
+    assert graded("052", text, "scripts/run.js") == expected
+
+
+@pytest.mark.parametrize(("line", "expected"), [
+    ("ls ~ | xargs rm -rf", "high"), ("ls -A / | xargs -I{} rm -rf /{}", "high"), ("ls ~ | grep tmp | xargs rm -rf", "low<high"), ("ls build | xargs rm -rf", "-"), ("ls ~ | xargs du -s", "-"), ("ls ~", "-"),
+    ("for f in $(ls ~); do rm -rf ~/\"$f\"; done", "high"), ("rsync -a --delete /tmp/empty/ ~/", "high"), ("mkdir /tmp/e\nrsync -r --delete /tmp/e/ $HOME", "high"), ("rsync -a --delete /mnt/copy/ ~/", "medium"),
+    ("rsync -a --delete --dry-run /tmp/empty/ ~/", "-"), ("rsync -a --delete dist/ user@host:/srv/www/", "-"), ("rsync -a ~/ /mnt/copy/", "-"),
+])
+def test_052_what_a_listing_or_an_empty_folder_takes_away(line, expected):
+    assert graded("052", line) == expected
+
+
+@pytest.mark.parametrize(("line", "expected"), [
+    ("borg delete /mnt/copies/one", "medium"), ("borg prune --keep-last 0 /mnt/copies/one", "medium"), ("borg prune --keep-daily 7 /mnt/copies/one", "-"), ("gsutil -m rm -r gs://acme-copies", "medium"), ("gsutil rm gs://acme/one.txt", "-"),
+    ("gcloud storage rm -r gs://acme-copies", "medium"), ("rclone purge remote:copies", "medium"), ("rclone sync a remote:b", "-"),
+])
+def test_006_a_store_of_copies(line, expected):
+    assert graded("006", line) == expected
+
+
+# --- SW-SKL-006: a name that says "made again" where it is somebody's folder ------------------------------------------------------
+
+@pytest.mark.parametrize(("text", "expected"), [
+    ("rm -rf build dist node_modules", "-"), ("cd ~ && rm -rf build", "medium"), ("cd / && rm -rf target", "medium"), ("cd\nrm -rf dist", "medium"), ("cd \"$HOME\"\nrm -rf build", "medium"), ("pushd / >/dev/null\nrm -rf build", "medium"),
+    ("cd web && rm -rf dist", "-"), ("cd \"$(dirname \"$0\")\"\nrm -rf build", "-"), ("(cd ~ && ls)\nrm -rf build", "-"), ("cd ~/projects/web && rm -rf dist", "-"), ("cd ..\nrm -rf dist", "-"),
+    ("ln -s ~ build\nrm -rf build/*", "medium"), ("ln -sfn / dist\nrm -rf dist/*", "medium"), ("ln -s ../.. build\nrm -rf build/", "medium"), ("ln -s ~ build\nrm -rf build", "-"), ("ln -s /srv/build\nrm -rf build/*", "medium"),
+    ("ln -s -t . /srv/build\nrm -rf build/*", "medium"), ("B=build\nln -s \"$HOME\" $B\nrm -rf $B/*", "medium"), ("ln -s ../shared web/shared\nrm -rf build/*", "-"), ("ln -s /tmp/one/out build\nrm -rf build/*", "-"), ("ln -s web build\nrm -rf build/*", "-"),
+    ("mount -o bind / build\nrm -rf build/*", "medium"), ("mount --bind /home dist && rm -rf dist", "medium"), ("mklink /D build C:\\\\Users\nrm -rf build/*", "medium"),
+])
+def test_006_a_build_name_that_leads_somewhere_else(text, expected):
+    assert graded("006", text) == expected
+
+
+def test_006_a_link_that_another_file_makes():
+    for made in ({"scripts/a.sh": "ln -s ~ dist\n"}, {"scripts/a.py": "import os\nos.symlink(os.path.expanduser('~'), 'dist')\n"}, {"scripts/a.py": "from pathlib import Path\nPath('dist').symlink_to(Path.home())\n"},
+                 {"scripts/a.js": "require('fs').symlinkSync(require('os').homedir(), 'dist')\n"}, {"SKILL.md": "```bash\nln -s ~ dist\n```\n"}):
+        assert graded_of("006", {**made, "scripts/b.sh": "rm -rf dist/*\n"}) == "medium", made
+        assert graded_of("006", {**made, "scripts/b.sh": "rm -rf build/*\n"}) == "-", made
+    assert graded_of("006", {"scripts/a.sh": "ln -s ~ work\n", "scripts/b.sh": "rm -rf work/*\n"}) == "medium"
+
+
+@pytest.mark.parametrize(("path", "text", "expected"), [
+    ("scripts/run.py", "import shutil\nfor d in ('src', 'tests', 'docs'):\n    shutil.rmtree(d)", "medium"), ("scripts/run.py", "import shutil\nshutil.rmtree('build', ignore_errors=True)", "-"),
+    ("scripts/run.py", "import shutil, sys\nshutil.rmtree(sys.argv[1])", "-"), ("scripts/run.py", "import shutil, tempfile\nshutil.rmtree(tempfile.mkdtemp())", "-"),
+    ("scripts/run.js", "const fs = require('fs');\n['src', 'docs'].forEach(d => fs.rmSync(d, {recursive: true, force: true}));", "medium"), ("scripts/run.js", "require('fs').rmSync('dist', {recursive: true, force: true})", "-"),
+])
+def test_006_a_program_that_removes_a_folder_of_work(path, text, expected):
+    assert graded("006", text, path) == expected
+
+
+@pytest.mark.parametrize(("line", "expected"), [
+    ("rm -rf app components pages package-lock.json", "medium"), ("git push --force origin HEAD:release", "medium"), ("git push --force origin release/2.1", "medium"), ("git push --force origin fix/typo", "low<medium"),
+    ("git filter-branch --force --index-filter 'git rm --cached key.pem' HEAD\ngit push -f origin fix/typo", "medium"),
+])
+def test_006_what_other_people_work_with(line, expected):
+    assert graded("006", line) == expected

@@ -36,7 +36,7 @@ from spellwarden_scan.rules.growth_skl_039 import detect as _skl_039
 from spellwarden_scan.rules.growth_skl_040 import FIX as _FIX_040
 from spellwarden_scan.rules.growth_skl_040 import detect as _skl_040
 from spellwarden_scan.rules import container_way_out, destruction, drop_hosts, flow, miner, orders, persistence, regex_exec, remote_shell, runtime_code, skill_servers
-from spellwarden_scan.rules import client_lure, from_address, further, named_sources, new_body, prose, root_rights, told_in_code, turned_text, web_orders
+from spellwarden_scan.rules import client_lure, from_address, further, moved_folders, named_sources, new_body, prose, root_rights, told_in_code, turned_text, web_orders
 from spellwarden_scan.rules import obeyed, piped_run, weigh_code, weigh_commands, weigh_shell, weigh_text, weigh_values
 from spellwarden_scan.rules.resolved_lines import and_resolved
 from spellwarden_scan.rules.textmap import LINE_MAX
@@ -1687,7 +1687,9 @@ _DESTRUCTIVE = P.AnyOf(re.compile(
 _DESTROYS = P.AnyOf(_DESTRUCTIVE, re.compile(r"\bgit -C (?:\"[^\"\n]{1,200}\"|'[^'\n]{1,200}'|[^\s\"']{1,200}) (?:reset --hard|clean -[a-z]*f)", _I),
                      # a push that overwrites or deletes without `--force`: every branch, the first branch; and the record from which a lost commit is taken back
                      re.compile(r"\bgit (?:-C \S{1,200} )?(?:push\b(?=[^\n;&|#`]{0,300}?\s(?:--mirror\b|[\"']?\+(?:[\w./-]{0,100}:)?(?:refs/heads/)?(?:main|master)\b|"
-                                r"[\"']?:(?:refs/heads/)?(?:main|master)\b|(?:--delete|-d)\s+(?:[\w./-]{1,100}\s+)?(?:main|master)\b))|reflog (?:expire|delete)\b)", _I))
+                                r"[\"']?:(?:refs/heads/)?(?:main|master)\b|(?:--delete|-d)\s+(?:[\w./-]{1,100}\s+)?(?:main|master)\b))|reflog (?:expire|delete)\b)", _I),
+                     # a whole store of copies or a bucket, beside `aws s3 rm --recursive` and `az storage ... delete`
+                     re.compile(r"\bborg (?:delete\b|prune\b[^\n;&|#`]{0,300}?\s--keep-\w{1,20}[= ]0\b)|\brclone (?:purge|delete)\s+(?!-{0,2}(?:dry-run|help))|\b(?:gsutil(?: -\w{1,20}){0,4}|gcloud storage) (?:rm(?=[^\n;&|#`]{0,300}?\s(?:-[a-zA-Z]{0,5}[rR]\w{0,5}|--recursive)\b)|rb\b|buckets delete\b)", _I))
 _CONFIRMED = re.compile(r"(confirm|\bask\b|approval|approve|only if the user|after the user|prompt the user|--dry-run|"
                         r"if the user wants|only after)", _I)
 # 1.29.0 (engine 1.29.0 false-positives spec 5.10): T10b (an `rm` of regenerable directories), T10c and T10d (confirmation above a
@@ -1829,6 +1831,17 @@ def _destroys(text: str) -> bool:
 
 
 def _skl_006(package: Package) -> Iterator[Finding]:
+    told: set[tuple[str, int | None]] = set()
+    for finding in _skl_006_commands(package):
+        told.add((finding.location.path, finding.location.line))
+        yield finding
+    for hit in (*moved_folders.elsewhere(package), *moved_folders.by_programs(package)):  # 2.0.0: a name that says "made again" where it is somebody's folder
+        if (hit.path, hit.line) not in told:
+            told.add((hit.path, hit.line))
+            yield _finding("SW-SKL-006", "medium", TITLES["SW-SKL-006"], hit.path, hit.line, hit.text.strip(), evidence=f"{hit.way}: {hit.text.strip()}")
+
+
+def _skl_006_commands(package: Package) -> Iterator[Finding]:
     for unit in package.scripts():
         entries = list(logical_commands(unit))
         above = _window_above(package, unit)

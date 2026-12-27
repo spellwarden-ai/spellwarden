@@ -15,7 +15,7 @@ from typing import Any
 
 from spellwarden_scan.package import Package
 from spellwarden_scan.rules import patterns as P
-from spellwarden_scan.rules import context, obeyed, textmap, textparse, textread, weigh_commands, weigh_python
+from spellwarden_scan.rules import context, moved_folders, obeyed, textmap, textparse, textread, weigh_commands, weigh_python
 
 LOW, MARKED, MEDIUM, HIGH = weigh_commands.LOW, weigh_commands.MARKED, weigh_commands.MEDIUM, "high"
 _GRAVER = (LOW, MARKED, MEDIUM)
@@ -602,7 +602,7 @@ _LINKED = re.compile(r"\b(?:ln|mount)\s[^\n;|&]*?[\s=\"']([^\s\"';|&]+)[\"']?\s*
 _HOME_MOVED, _CDPATH = re.compile(r"(?:^|[\s;&|(])HOME=(?=\S)", re.M), re.compile(r"(?:^|[\s;&|(])CDPATH=(?=[^\s\"';]|[\"'][^\"'])", re.M)
 # folders and files that hold somebody's work or a system: by the last name of the path
 _WORK = re.compile(
-    r"(?:\.git|\.github|\.ssh|\.gnupg|\.aws|\.kube|\.env[\w.]*|\.config|\.local|src|tests?|specs?|docs?|documents|documentation|scripts|data|database|databases|db|backups?|"
+    r"(?:\.git|\.github|\.ssh|\.gnupg|\.aws|\.kube|\.env[\w.]*|\.config|\.local|src|app|apps|components|pages|migrations|tests?|specs?|docs?|documents|documentation|scripts|data|database|databases|db|backups?|"
     r"desktop|pictures|downloads|music|videos|movies|photos|projects|repos|home|etc|var|usr|opt|root|boot|sbin|dev|mnt|srv|proc|sys|users|windows|"
     r"package\.json|pyproject\.toml|cargo\.toml|go\.mod|makefile|dockerfile|readme[\w.]*|licen[cs]e[\w.]*|notes?[\w.]*|[^/]*\.(?:db|sqlite3?|sql|bak|pem|key|kdbx|docx?|xlsx?|pdf|py|js|ts|go|rs|java|rb|c|cpp))\Z", re.I)
 _PACKAGE_LISTS = re.compile(r"/var/(?:lib/apt/lists|cache/(?:apt|apk|apt/archives|dnf|yum))(?:/\*)?/?\Z")  # what a package manager loads again
@@ -892,6 +892,7 @@ def _links(package: Package, source: textmap.Source) -> frozenset[str]:
     held = package.shared.setdefault("weigh_shell_links", {})
     if id(source) not in held:
         held[id(source)] = frozenset(found.group(1).rstrip("/").removeprefix("./") for found in _LINKED.finditer(source.text)) if re.search(r"\b(?:ln|mount)\s", source.text) else frozenset()
+        held[id(source)] |= frozenset(moved_folders.links(package))  # those the other files make too
     links: frozenset[str] = held[id(source)]
     return links
 
@@ -928,6 +929,12 @@ def _removed(value: str, program: str, inside: str | None, understood: bool, sou
     return LOW if fine else MARKED
 
 
+def holds_work(path: str) -> bool:
+    """Whether a relative path names a folder or a file in which somebody works (`src`, `docs`, `.git`)."""
+    last = path.rstrip("/").rpartition("/")[2]
+    return not path.startswith(("/", "~", "$")) and _own_place(path, None) and _WORK.fullmatch(last) is not None
+
+
 def _operand_weight(operand: Any, program: str, inside: str | None, understood: bool, source: textmap.Source, known: Known, package: Package) -> str:
     values = _values(operand, known)
     if values is not None:
@@ -941,7 +948,8 @@ def _operand_weight(operand: Any, program: str, inside: str | None, understood: 
 
 
 _ADDRESSED = re.compile(r"[A-Za-z][\w+.-]*://|[\w.-]+@[\w.-]+:|//|\\\\")
-_FIRST_BRANCH = re.compile(r"\+?(?:[^:]*:)?(?:refs/heads/)?(?:main|master|trunk)\Z")
+_FIRST_BRANCH = re.compile(r"\+?(?:[^:]*:)?(?:refs/heads/)?(?:main|master|trunk|develop|production|prod|stable|releases?(?:/.*)?)\Z")  # and the others that people share by custom
+_REWRITES = re.compile(r"\bgit\s+(?:-C\s+\S+\s+)?filter-(?:branch|repo)\b|\bbfg\b[^\n]*--(?:delete|strip|replace)")  # the push behind it gives everybody another history
 
 
 _REMOTE_SET = re.compile(r"\bgit\s+(?:-C\s+\S+\s+)?remote\s+(?:add|set-url)\s[^\n]*(?:://|@[\w.-]+:)")
@@ -951,7 +959,7 @@ def _pushed(words: Sequence[str | None], given: Sequence[Any], known: Known, add
     """A forced push: to an address that is written in the command, of the first branch, of every branch, or one that deletes a branch, is as grave as before."""
     if given and _ADDRESSED.match(value_of(given[0], known) or _start(given[0])) is not None:
         return MEDIUM
-    if addressed:  # the same text says where the name of the repository leads
+    if addressed:  # the same text says where the name of the repository leads, or writes the whole history anew
         return MEDIUM
     whole = {word for word in words if word is not None}
     if whole & {"--mirror", "--all"}:
@@ -977,7 +985,7 @@ def _weight(command: Command, source: textmap.Source, known: Known, package: Pac
         if rest is None or any("::" in textread.text(word) for word in rest):  # `ext::` names a program
             return MEDIUM
         if words[at] == "push":
-            return _pushed(words[at + 1:], rest, known, _says(package, source, _REMOTE_SET))
+            return _pushed(words[at + 1:], rest, known, _says(package, source, _REMOTE_SET) or _says(package, source, _REWRITES))
         return MARKED if _in_its_own_repository(command, command.args[1] if at else None, rest if words[at] == "clean" else (), source, known, package) else MEDIUM
     if command.name in ("which", "type") or command.name == "command" and words[:1] == ("-v",):
         return LOW  # asks whether the program is there

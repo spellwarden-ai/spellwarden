@@ -160,6 +160,7 @@ class Step:
     background: bool = False
     group: str = ""  # the file the block, the loop or the branch around it writes to, or its connection
     folder: str = ""  # the folder the last `cd` before it went to
+    head: str = ""  # the word that names the program, with its path
 
     @property
     def text(self) -> str:
@@ -703,7 +704,7 @@ class _Names:
             elif kind == "command":
                 called = node.child_by_field_name("name")
                 word = textread.text(called) if called is not None and called.end_byte - called.start_byte < 200 else ""
-                if word == "cd":
+                if word in ("cd", "pushd", "popd"):
                     moves.append((node.end_byte, until, node))
                 elif _CALL.fullmatch(word):
                     calls.append((word, node))
@@ -739,8 +740,9 @@ class _Names:
             if self.calls == before:
                 break
         for end, until, node in moves:
-            words = self._words(node, {}, {})
-            self.folders.append((end, until, words[0] if len(words) == 1 and words[0] != "-" else ""))
+            words = [word for word in self._words(node, {}, {}) if not re.fullmatch(r"-[LPen@]*-?", word) or word == "-"]
+            home = not words and textread.text(node.child_by_field_name("name")) == "cd"  # `cd` alone goes to the home folder; where `popd` goes is not said
+            self.folders.append((end, until, "~" if home else words[0] if len(words) == 1 and words[0] != "-" else ""))
         self.folders.sort()
 
     def _called(self, command: Any) -> Iterator[tuple[str, ...]]:
@@ -1047,7 +1049,7 @@ def _command(node: Any, place: Place, names: _Names, around: _Around, pick: dict
     redirects, fed, outer, opened = _redirects(node, word, around)
     group = around.group(outer)
     step = Step(place, node.start_point[0], name.removesuffix(".exe"), words, node, around.statement(outer), redirects, fed=fed,
-                group=word(group) if group is not None else "", folder=names.folder(node.start_byte))
+                group=word(group) if group is not None else "", folder=names.folder(node.start_byte), head=word(cmd.head) if cmd.head is not None else name)
     return step, around.pipe(node) or opened
 
 

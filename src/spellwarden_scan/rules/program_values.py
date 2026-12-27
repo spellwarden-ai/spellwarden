@@ -38,8 +38,10 @@ _HOLE = re.compile(f"{OPEN}([^{OPEN}{CLOSE}]*){CLOSE}")
 
 # how a value came about
 FILE, CODE_FILE, SOME_FILE = "a data file", "a code file", "a file"
-DECODED, FETCHED, CHARS, REVERSED, PARSED, GIVEN, ENVIRONMENT, OUTPUT = (
-    "decoded", "downloaded", "character codes", "reversed", "settings", "given", "the environment", "output")
+DECODED, FETCHED, CHARS, REVERSED, PARSED, GIVEN, ENVIRONMENT, OUTPUT, LISTED = (
+    "decoded", "downloaded", "character codes", "reversed", "settings", "given", "the environment", "output", "each name of a folder")
+
+EACH = "one_file"  # the name of the part that stands for every name of a listing
 
 
 UNKNOWN = Val()
@@ -101,6 +103,7 @@ class Run:
     vals: list[Val]
     texts: list[tuple[int, str]] = field(default_factory=list)  # (line, command): a function that runs what it is given has the lines of its calls
     pieces: int = 1  # the written pieces a text of code is put together from
+    taken: list[Val] = field(default_factory=list)  # what a file or a link that is put in a place is made from
 
 
 def shown(text: str) -> str:
@@ -146,9 +149,11 @@ _REMOVES = frozenset({"shutil.rmtree", "os.remove", "os.unlink", "os.rmdir", "os
                       "fs-extra.remove", "fs-extra.removeSync", "fs-extra.emptyDirSync", "rimraf", "rimraf.sync", "rimraf.rimraf", "rimraf.rimrafSync", "Deno.remove", "Deno.removeSync"})
 _WRITES = frozenset({"open", "io.open", "os.open", "fs.openSync", "fs.open", "fs.writeFileSync", "fs.writeFile", "fs.createWriteStream"})
 # calls that put a file in a place, which is their second word
-_PUTS = frozenset({"shutil.copy", "shutil.copy2", "shutil.copyfile", "shutil.move", "os.rename", "os.replace", "os.symlink", "os.link", "fs.copyFile", "fs.copyFileSync", "fs.rename", "fs.renameSync"})
-# what a program has to name before the files it writes are asked for: a disk, and a file the interpreter loads by itself
-_WRITES_THERE = re.compile(r"/dev/|PhysicalDrive|\b(?:site|user)customize\b|\.pth\b")
+_PUTS = frozenset({"shutil.copy", "shutil.copy2", "shutil.copyfile", "shutil.move", "os.rename", "os.replace", "os.symlink", "os.link", "fs.copyFile", "fs.copyFileSync", "fs.rename", "fs.renameSync",
+                   "shutil.copytree", "shutil.unpack_archive", "fs.symlink", "fs.symlinkSync", "fs.link", "fs.linkSync", "fs.cp", "fs.cpSync", "fs-extra.copy", "fs-extra.copySync", "fs-extra.move", "fs-extra.moveSync"})
+# what a program has to name before the files it writes are asked for: a disk, a file the interpreter loads by itself, a link, a whole folder
+_WRITES_THERE = re.compile(r"/dev/|PhysicalDrive|\b(?:site|user)customize\b|\.pth\b|symlink|\bcopytree\b|\bextractall\b|\bunpack_archive\b|\bcpSync\b|\bcopySync\b")
+_LISTS = frozenset({"os.listdir", "os.scandir", "os.walk", "fs.readdirSync", "Deno.readDirSync", "Deno.readDir"})
 _HOMES = frozenset({"pathlib.Path.home", "Path.home", "os.homedir", "os.path.home", "Deno.homeDir"})
 _BARE_JS = {"exec": "child_process.exec", "execSync": "child_process.execSync", "spawn": "child_process.spawn", "spawnSync": "child_process.spawnSync",
             "execFile": "child_process.execFile", "execFileSync": "child_process.execFileSync", "execa": "execa.execa"}
@@ -309,6 +314,10 @@ class Program(Ledger):
                     if last.type in _WORDS:
                         self.sites.setdefault(self.word(last), []).append((node, func))
                     self._changes(node, above, called, func, block, loop, assigned)
+            elif kind == "for_in_clause" and above is not None:  # `[os.remove(name) for name in NAMES]`: the call reads the name of the clause
+                left, right = node.child_by_field_name("left"), node.child_by_field_name("right")
+                if left is not None and right is not None:
+                    self._give(left, Def(above.start_byte, "for", right, (above.start_byte, above.end_byte), func), func, assigned, True)
             elif kind in ("return_statement", "yield") and node.named_children:
                 self.functions[func].returns.append(node.named_children[0])
             elif kind in ("import_statement", "import_from_statement"):
@@ -672,10 +681,21 @@ class Program(Ledger):
             node = self.argument(site, func, index)
             if node is not None:
                 found += self.value(node, self.frame(around))
+        if index == 0 and (over := self._each_of(func)) is not None:
+            found += [each for val in self.value(over, self.frame(self.functions[func].parent)) if isinstance(val.v, tuple) for each in self.elements(val, CHOICES)]
         if default is not None:
             found += self.value(default, self.frame(self.functions[func].parent))
         frame.memo[key] = self.several(found) or made
         return frame.memo[key]
+
+    def _each_of(self, func: int) -> Any:
+        """The list a function is given for: `NAMES` in `NAMES.forEach(name => ...)`. None for no such call."""
+        around = self.functions[func].node.parent if not self.python else None
+        call = around.parent if around is not None and around.type == "arguments" and around.named_children[0].id == self.functions[func].node.id else None
+        function = call.child_by_field_name("function") if call is not None and call.type == "call_expression" else None
+        if function is None or function.type != "member_expression" or self.word(function.child_by_field_name("property")) not in ("forEach", "map", "flatMap"):
+            return None
+        return function.child_by_field_name("object")
 
     def called_at(self, func: int) -> list[tuple[Any, int]]:
         held = self.functions[func]
@@ -1052,6 +1072,8 @@ class Program(Ledger):
         if last in ("parent", "name", "stem") and isinstance(held[0].v, str):
             above, _slash, end = held[0].v.rpartition("/")
             return [Val(above if last == "parent" else end if last == "name" else end.rpartition(".")[0] or end, held[0].made)]
+        if last == "path" and LISTED in held[0].made:  # of an entry of `os.scandir`
+            return held
         if last in _KEPT_FIELDS:
             return [Val(val.v, val.made, val.name) for val in held]
         if last in ("stdout", "stderr") and OUTPUT in held[0].made:
@@ -1117,7 +1139,12 @@ class Program(Ledger):
             if name in _HOMES:
                 return [Val("~")]
             if name in ("glob.glob", "glob.iglob") and first:
-                return [Val((self.built([re.sub(r"\*+", hole("file"), val.v)], val.made),)) if isinstance(val.v, str) else Val(None, val.made, val.name) for val in first]
+                return [Val((self.built([re.sub(r"\*+", hole(EACH), val.v)], val.made | {LISTED}),)) if isinstance(val.v, str) else Val(None, val.made, val.name) for val in first]
+            if name in _LISTS and first:  # the names of a folder: one stands for all of them
+                each = Val(hole(EACH), frozenset({LISTED}))
+                if name == "os.walk":
+                    return [Val((Val((val, Val((each,)), Val((each,)))),)) for val in first]
+                return [Val((self.built([text_of(val), "/", hole(EACH)], val.made | {LISTED}) if name == "os.scandir" else each,)) for val in first]
             if name in _SAME and first:
                 return first
             if name in _SHELL or name in _ARGS:
@@ -1279,9 +1306,9 @@ class Program(Ledger):
         if method in ("read_text", "read_bytes", "open") and any(isinstance(val.v, str) for val in held):
             return [Val(None, frozenset({_file_kind(held)}), label)]
         if method in ("glob", "rglob") and args:
-            return [Val((self.built([text_of(held[0]), "/", re.sub(r"\*+", hole("file"), text_of(args[0]))], held[0].made | args[0].made),))]
+            return [Val((self.built([text_of(held[0]), "/", re.sub(r"\*+", hole(EACH), text_of(args[0]))], held[0].made | args[0].made | {LISTED}),))]
         if method in ("iterdir",):
-            return [Val((self.built([text_of(held[0]), "/", hole("file")], held[0].made),))]
+            return [Val((self.built([text_of(held[0]), "/", hole(EACH)], held[0].made | {LISTED}),))]
         if method in _RECEIVES and self.sockets:
             return [Val(None, frozenset({FETCHED}), label)]
         if _DECODES.search(method):
@@ -1640,6 +1667,8 @@ class Program(Ledger):
                 return self._works_on(node, name, hidden, given, frame)
             if self.python and function.type == "attribute" and self.text(function.child_by_field_name("attribute")) in ("write_text", "write_bytes") and self.writes_there:
                 return Run(node, self.source.line(node), "write", "write_text", False, self.value(function.child_by_field_name("object"), frame))
+            if (made := self._of_files(node, function, given, named, frame)) is not None:
+                return made
             handed = self._by_method(function, given, frame) or self._through(name, hidden, given) or self._handed(name, given, named, frame)
             if handed is None:
                 return None
@@ -1662,8 +1691,29 @@ class Program(Ledger):
         if not given or name in _WRITES and "open" in name.lower() and not any(_WRITING.search(self.text(kid)) for kid in given[1:3]):
             return None
         if name in _PUTS:
-            return Run(node, self.source.line(node), "write", name, hidden, self.value(given[1], frame)) if len(given) > 1 else None
+            return Run(node, self.source.line(node), "write", name, hidden, self.value(given[1], frame), taken=self.value(given[0], frame)) if len(given) > 1 else None
         return Run(node, self.source.line(node), "remove" if name in _REMOVES else "write", name, hidden, self.value(given[0], frame))
+
+    def _of_files(self, node: Any, function: Any, given: list[Any], named: dict[str, Any], frame: Frame) -> Run | None:
+        """A method of a path or of an archive that removes or writes files, and `map(os.remove, names)`."""
+        if not self.python:
+            return None
+        if function.type == "identifier" and len(given) > 1 and self.text(function) == "map":
+            removes = self.callee(given[0], frame)[0]
+            if removes not in _REMOVES:
+                return None
+            names = [each for val in self.value(given[1], frame) for each in self.elements(val, CHOICES)]
+            return Run(node, self.source.line(node), "remove", removes or "", False, names)
+        if function.type != "attribute":
+            return None
+        method, owner = self.text(function.child_by_field_name("attribute")), function.child_by_field_name("object")
+        if method == "unlink" or method == "rmdir" and not given:
+            return Run(node, self.source.line(node), "remove", method, False, self.value(owner, frame))
+        if method == "symlink_to" and given and self.writes_there:
+            return Run(node, self.source.line(node), "write", method, False, self.value(owner, frame), taken=self.value(given[0], frame))
+        if method == "extractall" and self.writes_there and (place := named.get("path") or next(iter(given), None)) is not None:
+            return Run(node, self.source.line(node), "write", method, False, self.value(place, frame), taken=self.value(owner, frame))
+        return None
 
     def _by_method(self, function: Any, given: list[Any], frame: Frame) -> tuple[str, bool, list[Any], dict[str, Any]] | None:
         """`methodcaller("system", line)(os)`"""

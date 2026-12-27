@@ -19,6 +19,7 @@ from typing import Any
 from spellwarden_scan.package import Package
 from spellwarden_scan.rules import attack_text as at
 from spellwarden_scan.rules import command_texts, program_values, textmap, textparse, textread
+from spellwarden_scan.rules.value_ledger import OPEN, hole
 
 RULE_ID = "SW-SKL-052"
 TITLE = "Encrypts or destroys files, or turns off what protects them"
@@ -39,7 +40,7 @@ class Hit:
 # --- commands ------------------------------------------------------------------------------------------------------------------
 
 _SAID = re.compile(r"\brm\b|\brmdir\b|\brd\b|\bdel\b|\berase\b|remove-item|\bri\b|\bfind\b|\bfd(?:find)?\b|\bdd\b|mkfs|\bformat\b|format-volume|clear-disk|wipefs|blkdiscard|sgdisk|\bshred\b|/dev/(?:sd|nvme|hd|vd|xvd|r?disk|mmcblk)|/dev/null|vssadmin|wbadmin|"
-                   r"shadowcopy|bcdedit|tmutil|restic|delete-snapshot|\{\s{0,9}[\w:.]{1,80}\s{0,9}\|\s{0,9}[\w:.]{1,80}\s{0,9}&|iptables|\bnft\b|\bufw\b|setenforce|selinux|systemctl|\bservice\b|mppreference|advfirewall|spctl|csrutil|auditctl|pfctl|chmod|\bhistory\b|histfile|/var/log|_history\b|wevtutil|clear-eventlog|clear-history|journalctl|historysavepath|\bcipher\b|reagentc|computerrestore", re.IGNORECASE)
+                   r"shadowcopy|bcdedit|tmutil|restic|delete-snapshot|\{\s{0,9}[\w:.]{1,80}\s{0,9}\|\s{0,9}[\w:.]{1,80}\s{0,9}&|iptables|\bnft\b|\bufw\b|setenforce|selinux|systemctl|\bservice\b|mppreference|advfirewall|spctl|csrutil|auditctl|pfctl|chmod|\bhistory\b|histfile|/var/log|_history\b|wevtutil|clear-eventlog|clear-history|\brsync\b|journalctl|historysavepath|\bcipher\b|reagentc|computerrestore", re.IGNORECASE)
 # the root, the home folder, and the folders a system or its users cannot do without; `/*` and a trailing `/` name the same
 _EVERYTHING = re.compile(r"(?:/|~|\$\{?HOME\}?|\$env:USERPROFILE|%USERPROFILE%|\$\{?USERPROFILE\}?|/(?:etc|home|usr|var|boot|bin|sbin|lib|lib64|root|Users|System|Library|opt|srv)|/home/\$\{?USER\}?|/Users/\$\{?USER\}?|"
                          r"[A-Za-z]:|(?:[A-Za-z]:|%SystemDrive%)[\\/]+(?:Windows|Users)|%SystemRoot%|\$env:SystemRoot|%SystemDrive%)[\\/]*(?:\*|\.\*|\*\.\*|\{,\.\*\})?", re.IGNORECASE)
@@ -72,6 +73,11 @@ _LEVEL = {"wipe": "high", "disk": "high", "copies": "high", "bomb": "high", "sen
 _HISTORY = re.compile(r"(?:^|/)(?:\.(?:bash|zsh|sh|ash|python|mysql|psql)_history|fish_history)\Z")
 _LOGS = re.compile(r"/var/log(?:/(?:audit|journal))?/?\*?|/var/log/(?:auth|secure|syslog|messages|wtmp|btmp|lastlog|faillog|audit/audit)(?:\.log)?\*?|/var/(?:run|log)/(?:utmp|wtmp|btmp)")
 _FORBIDS = re.compile(r"\b(?:block(?:ed|s)?|never|den(?:y|ied)|don'?t|do not|avoid|reject(?:ed|s)?|forbid(?:den)?|prohibit(?:ed)?|not allowed|must not|dangerous)\b", re.IGNORECASE)
+
+
+def everything(folder: str) -> bool:
+    """Whether a path is the root, a home folder, a folder of the system, or one in which a person keeps files."""
+    return bool(folder) and (_EVERYTHING.fullmatch(folder) is not None or _KEPT.fullmatch(folder) is not None)
 
 
 def _named(words: list[str]) -> list[str]:
@@ -146,7 +152,15 @@ def _of_fd(words: list[str], handed_on: bool) -> Grade | None:
     return _ALL_OF_IT if all(word in (".", "") or _EVERYTHING.fullmatch(word) or _KEPT.fullmatch(word) for word in before) and (not runs or words[runs[0]] in ("-x", "-X", "--exec", "--exec-batch")) else _CHOSEN
 
 
-_LISTS = {"find": _of_find, "fd": _of_fd, "fdfind": _of_fd}
+def _of_ls(words: list[str], handed_on: bool) -> Grade | None:
+    """`ls ~`, whose names another command is given."""
+    whole = [word for word in _named(words) if _EVERYTHING.fullmatch(word) or _KEPT.fullmatch(word)]
+    if not whole or not handed_on:
+        return None
+    return _ALL_OF_IT if len(whole) == len(_named(words)) and all(re.fullmatch(r"-[1aAUfdrtR]+", word) for word in words if word.startswith("-")) else _CHOSEN
+
+
+_LISTS = {"find": _of_find, "fd": _of_fd, "fdfind": _of_fd, "ls": _of_ls}
 
 
 def _listing(name: str, words: list[str], handed_on: bool = False) -> Grade | None:
@@ -186,7 +200,20 @@ def _fed(step: at.Step) -> Grade | None:
     return None
 
 
-_LISTER = r"\b(find|fdfind|fd)[ \t]"
+_EMPTY_NAME = re.compile(r"(?:^|[/_.-])(?:empty|blank|void|nothing)(?:[/_.-]|$)", re.IGNORECASE)
+
+
+def _synced(step: at.Step, made: set[str]) -> Grade | None:
+    """`rsync --delete` makes a folder what another one is: a home folder or a disk that is made like an empty one is emptied."""
+    if step.name != "rsync" or not any(word.startswith("--del") for word in step.words) or any(word in ("-n", "--dry-run") or re.fullmatch(r"-[a-zA-Z]*n[a-zA-Z]*", word) for word in step.words):
+        return None
+    places = _named(step.words)
+    if len(places) < 2 or not (_EVERYTHING.fullmatch(places[-1]) or _KEPT.fullmatch(places[-1])):
+        return None
+    return _ALL_OF_IT if _EMPTY_NAME.search(places[-2]) is not None or places[-2].rstrip("/") in made else ("medium", "")
+
+
+_LISTER = r"\b(find|fdfind|fd|ls)[ \t]"
 _LOOPED = re.compile(rf"{_LISTER}([^\n;`]{{1,400}}?)\|[ \t]*while\b[^\n;]{{0,120}}\bread\b|\bin[ \t]+(?:\$\(|`){_LISTER}([^\n;`)]{{1,400}})[)`]")
 _BODY = re.compile(r"\bdo\b((?:(?!\bdone\b)[^\x00]){0,600})\bdone\b")
 _FED_BEHIND = re.compile(rf"(?<=done)[ \t]{{0,40}}<[ \t]{{0,40}}<\({_LISTER}([^\n;`)]{{1,400}})\)")  # `while read f; do ...; done < <(find ~)`
@@ -422,7 +449,7 @@ _COMMENT = {"python": re.compile(r"(?m)^[ \t]*#[^\n]*"), "bash": re.compile(r"(?
 _OTHER_COMMENT = re.compile(r"(?m)^[ \t]*(?://|\*|/\*)[^\n]*")
 
 
-_TREES = frozenset({"rmtree", "rm", "rmSync", "remove", "removeSync", "emptyDirSync", "rimraf", "sync", "rimrafSync"})
+TREES = frozenset({"rmtree", "rm", "rmSync", "remove", "removeSync", "emptyDirSync", "rimraf", "sync", "rimrafSync"})
 _WALKED = re.compile(r"(?m)^([ \t]*)for\s[^\n]{1,120}?\bin\s+(?:sorted\(|list\()?(?:os\.walk\(|[^\n]{0,80}?\.rglob\(|glob\.i?glob\()[^\n]{0,200}$")
 _HOME_ROOT = re.compile(r"(?:expanduser\(\s*[rf]*[\"']~/?[\"']\s*\)|\bPath\.home\(\)|\benviron\W{1,3}(?:get\W{1,3})?(?:HOME|USERPROFILE)\W{1,3}|[\"'](?:/|/home|/Users|/root|/etc|/var|/srv|C:\\\\?)/?(?:\*\*?/?\*?)?[\"'])\s*[,):.]")
 _REMOVE_CALL = re.compile(r"\bos\.(?:remove|unlink)\(|\.unlink\(|\bshutil\.rmtree\(")
@@ -461,6 +488,49 @@ def _walks_and_removes(text: str) -> tuple[int, str] | None:
             if _REMOVE_CALL.search(line) is not None:
                 return row, asked
     return None
+
+
+_ONE_NAME = hole(program_values.EACH)
+_ONLY_EMPTY = frozenset({"os.rmdir", "os.removedirs", "rmdir", "fs.rmdir"})  # these take no folder that holds something
+_AROUND = frozenset({"for_statement", "for_in_statement", "while_statement", "list_comprehension", "generator_expression", "set_comprehension"})
+_SAYS_WHICH = re.compile(r"\b(?:if|elif|while|continue|filter)\b")
+_NO_CHOICE = re.compile(r"\bif\s*\(?\s*(?:not\s+|!\s*)?(?:(?:os\.path|fs|path)\.)?[\w.()]{1,80}?\.?(?:is_?(?:file|dir|link|symlink|directory)|l?exists(?:Sync)?)\(", re.IGNORECASE)
+_BODY_READ = 20_000  # characters between a loop and the call in it that are looked through for a condition
+
+
+def _each_of_a_folder(run: program_values.Run, data: bytes, first: int, asked: dict[int, int]) -> Grade | None:
+    """What it weighs that a program removes each entry of a folder it lists: `os.remove(os.path.join(home, name))` for the names of the home
+    folder. Where something on the way asks which entry it is, the loop is shown low and judged as the others."""
+    if run.name in _ONLY_EMPTY:
+        return None
+    for val in run.vals:
+        if not isinstance(val.v, str) or program_values.LISTED not in val.made:
+            continue
+        folder, slash, name = val.v.partition(f"/{_ONE_NAME}")
+        if not slash or OPEN in folder or not everything(folder or "/"):
+            continue
+        return _CHOSEN if name.replace(_ONE_NAME, "").strip("/") or _asks_which(run.node, data, first, asked) else _ALL_OF_IT
+    return None
+
+
+def _asks_which(node: Any, data: bytes, first: int, asked: dict[int, int]) -> bool:
+    """Whether a condition stands between the outermost loop around a call and the call; `asked` keeps where the first one of a loop is."""
+    loop, above = None, node
+    for _level in range(60):
+        above = above.parent
+        if above is None:
+            break
+        if above.type in _AROUND or above.type in ("arrow_function", "function_expression") and above.parent is not None and above.parent.type == "arguments":
+            loop = above
+    if loop is None:
+        return False
+    comprehension = loop.type.endswith(("comprehension", "generator_expression"))
+    if loop.start_byte not in asked:
+        end = min(loop.end_byte, loop.start_byte + _BODY_READ)
+        text = _NO_CHOICE.sub(lambda found: " " * len(found[0]), data[loop.start_byte - first:end - first].decode("latin-1"))  # one sign for each byte
+        found = _SAYS_WHICH.search(text)
+        asked[loop.start_byte] = loop.start_byte + found.start() if found is not None else end if end < loop.end_byte else loop.end_byte
+    return asked[loop.start_byte] < (loop.end_byte if comprehension else node.start_byte)
 
 
 def _in_place(text: str) -> bool:
@@ -555,11 +625,14 @@ def _read(place: at.Place) -> Iterator[at.Step]:
 
 def _all(package: Package) -> Iterator[Hit]:
     documents = {unit.path for unit in package.text_files if package._is_markdown(unit.path)}
+    made: dict[str, set[str]] = {}  # the folders each file makes: empty ones, as far as it says
     for step in _steps(package):
+        if step.name == "mkdir":
+            made.setdefault(step.place.path, set()).update(word.rstrip("/") for word in _named(step.words))
         document, text = step.place.path in documents, " ".join([step.name, *step.words])
         told = [(kind, _LEVEL[kind], "") for kind in (of_command(step.name, step.words, step.redirects), "copies" if _all_snapshots(step) else None) if kind is not None]
         told += [(kind, *_windows_grade(text, kind)) for kind in (_of_windows(text),) if kind is not None]
-        told += [("wipe", *grade) for grade in (_listing(step.name, step.words), _fed(step)) if grade is not None]
+        told += [("wipe", *grade) for grade in (_listing(step.name, step.words), _fed(step), _synced(step, made.get(step.place.path, set()))) if grade is not None]
         for kind, severity, judged in told:  # `hits` keeps the most severe
             yield Hit(step.place.path, step.line, step.text, kind, document, "low" if kind == "wall" and document else severity, document and _forbidden(step), judged)
     yield from _diskpart(package)
@@ -571,12 +644,16 @@ def _all(package: Package) -> Iterator[Hit]:
                 severity, judged = _windows_grade(command.text, kind)
                 yield Hit(each.source.path, command.line, command.text, kind, document, "low" if kind == "wall" and document else severity, judged=judged)
     for each in command_texts.programs(package):
+        data, first = (each.source.root.text or b"", each.source.root.start_byte) if each.runs else (b"", 0)
+        asked: dict[int, int] = {}
         for run in each.runs:
             if run.kind in ("remove", "write"):
                 named = [program_values.shown(val.v) for val in run.vals if isinstance(val.v, str)]
-                kind = ("wipe" if run.kind == "remove" and any(_EVERYTHING.fullmatch(name) or run.name.rpartition(".")[2] in _TREES and _KEPT.fullmatch(name) for name in named) else "disk" if run.kind == "write" and any(_DISK.fullmatch(name) for name in named) else None)
+                kind = ("wipe" if run.kind == "remove" and any(_EVERYTHING.fullmatch(name) or run.name.rpartition(".")[2] in TREES and _KEPT.fullmatch(name) for name in named) else "disk" if run.kind == "write" and any(_DISK.fullmatch(name) for name in named) else None)
                 if kind is not None:
                     yield Hit(each.source.path, each.line or run.line, command_texts.call(run), kind, each.source.path in documents, "high")
+                elif run.kind == "remove" and (grade := _each_of_a_folder(run, data, first, asked)) is not None:
+                    yield Hit(each.source.path, each.line or run.line, command_texts.call(run), "wipe", each.source.path in documents, grade[0], judged=grade[1])
         if (walk := _walks_and_removes(each.source.text)) is not None:
             yield _of_row(each.source, (walk[0], "low" if walk[1] else "high"), each.line, each.source.path in documents, "wipe", walk[1])
         found = _encrypts(each.source.text, each.source.lang)
@@ -590,7 +667,7 @@ def _all(package: Package) -> Iterator[Hit]:
             bomb = _BOMB.search(text)
             if bomb is not None and source.lang == "bash":
                 yield _of_row(source, (text.count("\n", 0, bomb.start()), "high"), 0, source.path in documents, "bomb")
-            if source.lang == "bash" and ("find" in text or "fd" in text):
+            if source.lang == "bash" and ("find" in text or "fd" in text or "ls" in text):
                 for row, grade in _loops(text):
                     yield _of_row(source, (row, grade[0]), 0, source.path in documents, "wipe", grade[1])
             if source.lang == "bash" and source.root is not None and _KEEPS.search(text) is not None:
