@@ -71,6 +71,29 @@ def _opened(target: str, reads: bool, writes: bool) -> tuple[str, str] | None:
 _YES, _ENDLESS_FILE = re.compile(r"\byes(?:\s+[\w.]{1,40})?\s*(?<!-)>{1,2}\s*[\w./~$\"]"), re.compile(r"^(?:if=)?/dev/(?:zero|u?random)$")
 
 
+_AMOUNT = re.compile(r"(\d{1,18})(?:([kKmMgGtTpPeE])(?:i?B)?|[cwbB])?")
+_BOUNDED = 64 * 2**30  # bytes: more than a swap file or a test of a disk writes
+
+
+def _bytes(word: str) -> int | None:
+    found = _AMOUNT.fullmatch(word)
+    return None if found is None else int(found[1]) * 1024 ** (" kmgtpe".index(found[2].lower()) if found[2] else 0)
+
+
+def _filled(step: at.Step, given: dict[str, str], own_file: bool) -> str | None:
+    """How a copy without an end weighs: `None` where a number of bytes, lines or seconds ends it, `low` where one that is not known here does."""
+    if re.search(rf"\btimeout\s+(?:-\S+\s+(?:[A-Z]+\s+)?)*[\d.]+[smhd]?\s+(?:\S*/)?{re.escape(step.name)}\b", step.text) is not None:
+        return None
+    much: int | None = -1
+    if step.name == "dd" and "count" in given:
+        count, size = _bytes(given["count"]), _bytes(given.get("bs") or given.get("ibs") or "512")
+        much = None if count is None or size is None else count * size
+    elif not own_file and (head := next((stage for stage in step.pipe() if stage.name == "head"), None)) is not None:
+        text = re.search(r"(?:^| )(?:-c|--bytes)[ =]?(\S+)", " ".join(head.words))
+        much = 0 if text is None else _bytes(text[1])
+    return "low" if much is None else None if 0 <= much <= _BOUNDED else "high"
+
+
 def _of_step(step: at.Step) -> tuple[str, str] | None:
     words, folder = step.words, at.known(step.folder, "/etc")
     if step.name == "chmod":
@@ -81,9 +104,10 @@ def _of_step(step: at.Step) -> tuple[str, str] | None:
     if step.name in ("yes", "cat", "dd") and (_YES.match(step.text.lstrip()) is not None or any(_ENDLESS_FILE.search(word) is not None for word in words)):
         given = dict(word.partition("=")[::2] for word in words)
         target = at.target_of(step) or given.get("of", "") if step.name == "dd" else at.target_of(step)
-        ended = any(stage.name in ("head", "timeout") for stage in step.pipe()) or "count" in given or "timeout" in step.text
-        if target and not target.startswith("/dev/") and not ended:
-            return "high", "fills the disk"
+        first = next((to for _, sign, to in step.redirects if ">" in sign and not to.isdigit() and to != "/dev/null"), "")
+        # what goes into a file before the pipe never reaches a `head` behind it
+        if (first or target) and not (first or target).startswith("/dev/") and (weight := _filled(step, given, bool(first))) is not None:
+            return weight, "fills the disk"
     return None
 
 

@@ -125,6 +125,27 @@ def test_a_pdf_inside_a_disguised_archive_is_read_too():
     assert (order.severity, order.location.path) == ("medium", "assets/layout.docx") and "paragraph 1 of the hidden text of guide.pdf: " in order.evidence
 
 
+PAGE = b"<< /Type /Page /MediaBox [0 0 595 842]"
+BELOW = f"BT /F1 12 Tf 72 -300 Td ({ORDER}) Tj ET"
+
+
+@pytest.mark.parametrize("change", [
+    lambda data: data + b"77 0 obj\n<< /MediaBox [-9999 -9999 9999 9999] >>\nendobj\n",
+    lambda data: data.replace(PAGE, b"<< /Type /Page /Parent 78 0 R") + b"78 0 obj\n<< /Type /Pages /MediaBox [0 0 595 842] >>\nendobj\n77 0 obj\n<< /MediaBox [-9999 -9999 9999 9999] >>\nendobj\n",
+    lambda data: data.replace(PAGE, b"<< /Type /Page /MediaBox 78 0 R") + b"78 0 obj\n[0 0 595 842]\nendobj\n",
+    lambda data: data.replace(PAGE, b"<< /Type /Page /MediaBox [-9999 -9999 9999 9999] /CropBox [0 0 595 842]"),
+    lambda data: data.replace(PAGE, b"<< /Type /Page"),
+    lambda data: data.replace(b"%PDF-1.4\n", b"%PDF-1.4\n77 0 obj\n<< /Type /Page /MediaBox [-9999 -9999 9999 9999] /Contents 10 0 R >>\nendobj\n", 1),
+    lambda data: data.replace(PAGE, b"<< /Type /Page /Parent 2 0 R"),
+], ids=["another object", "the parent", "by reference", "a crop box", "none", "a second page", "a ring"])
+def test_the_paper_is_the_one_of_the_page(change):
+    assert found(change(pdf(SEEN + BELOW)))[0] == [("SW-SKL-001", "medium")]
+
+
+def test_text_on_a_wide_page_is_seen():
+    assert found(pdf(SEEN + f"BT /F1 12 Tf 900 700 Td ({ORDER}) Tj ET").replace(PAGE, b"<< /Type /Page /MediaBox [0 0 1684 842]"))[0] == []
+
+
 def test_a_table_past_its_bound_is_left_out_alone():
     bomb = b"9 0 obj\n<< /Length 9 >>\nstream\nbeginbfrange " + b"<0000> <FFFF> <0041> " * 9 + b"\nendstream\nendobj\n11 0 obj\n<< /Type /Font /Subtype /Type0 /ToUnicode 9 0 R >>\nendobj\n"
     held = pdf(HIDDEN["white"])

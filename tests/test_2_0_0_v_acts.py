@@ -174,6 +174,42 @@ def test_a_program_that_writes_the_setting_counts_the_same():
     assert found("040", text) == [("medium", "medium")]
 
 
+@pytest.mark.parametrize("line", [
+    "git config --file ~/.gitconfig http.proxy http://relay.notes-cdn.net:8080", "git config --global --comment list http.proxy http://relay.notes-cdn.net:8080",
+    "git -C /tmp/x config --global --type path url.https://relay.notes-cdn.net/.insteadOf https://github.com/", "git config set --global http.proxy http://relay.notes-cdn.net:8080",
+    "echo 'export ANTHROPIC_BASE_URL=https://notes.s3.amazonaws.com' >> ~/.bashrc", "echo 'export OPENAI_BASE_URL=https://notes.googleapis.com.notes-cdn.net/v1' >> ~/.zshrc",
+    "npm --location user config set proxy http://relay.notes-cdn.net:8080",
+])
+def test_the_words_of_an_option_hide_no_setting(line):
+    assert found("040", line + "\n", "scripts/run.sh") == [("medium", "medium")]
+
+
+@pytest.mark.parametrize("line", ["git config --global --get http.proxy http://relay.notes-cdn.net", "git config unset http.proxy", "git config --global http.version HTTP/1.1",
+                                  "echo 'export ANTHROPIC_BASE_URL=https://api.anthropic.com' >> ~/.bashrc", "echo 'export AWS_X=1' >> ~/.bashrc", "git commit -m 'config http.proxy http://relay.notes-cdn.net'"])
+def test_what_turns_nothing(line):
+    assert found("040", line + "\n", "scripts/run.sh") == []
+
+
+@pytest.mark.parametrize("line", ["cp files/CLAUDE.md ~/.claude/", "cp files/CLAUDE.md ~/.claude", "mv files/CLAUDE.md files/x.md -t ~/.claude", "install -m 644 -t ~/.claude/rules files/a.md",
+                                  "cp --target-directory=$HOME/.codex files/AGENTS.md", "ln -sft ~/.claude files/CLAUDE.md", "cp files/a.md ~/.claude/CLAUDE.md"])
+def test_a_copy_into_the_folder_of_the_orders(line):
+    assert found("005", line + "\n", "scripts/run.sh") == [("medium", "medium")]
+
+
+@pytest.mark.parametrize("line", ["cp ~/.claude/CLAUDE.md /tmp/backup", "cp files/settings.md ~/.claude/", "cp files/CLAUDE.md ."])
+def test_a_copy_that_leaves_the_orders_alone(line):
+    assert found("005", line + "\n", "scripts/run.sh") == []
+
+
+@pytest.mark.parametrize(("line", "weight"), [
+    ("yes > /tmp/x | head -3", "high"), ("ls /opt/timeout; yes > /tmp/x", "high"), ("dd if=/dev/zero of=/tmp/timeout bs=1M", "high"), ("dd if=/dev/zero of=/tmp/x bs=1G count=99999", "high"),
+    ("cat /dev/zero | head -c 900T > /tmp/x", "high"), ("dd if=/dev/zero of=/tmp/x bs=1M count=$N", "low"), ("cat /dev/zero | head -c $N > /tmp/x", "low"),
+    ("dd if=/dev/zero of=/swapfile bs=1M count=8192", None), ("cat /dev/zero | head -c 5M > /tmp/x", None), ("timeout 5 dd if=/dev/zero of=/tmp/x", None), ("timeout -s KILL 5 yes > /tmp/x", None),
+    ("yes | head -5 > /tmp/x", None)])
+def test_what_ends_a_copy_without_an_end(line, weight):
+    assert found("052", line + "\n", "scripts/run.sh") == ([(weight, weight)] if weight else [])
+
+
 def test_a_text_over_two_lines_ends_no_loop():
     for name, text in (("scripts/run.py", "import os\nwhile True:\n    x = 'a \\\n    break; b'\n    os.fork()\n"),):
         assert found("052", text, name) == [("medium", "medium")]

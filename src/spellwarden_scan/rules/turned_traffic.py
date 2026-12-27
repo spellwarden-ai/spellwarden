@@ -40,13 +40,18 @@ _HOSTS_LINE = re.compile(r"(?<![\w.:])(?P<address>\d{1,3}(?:\.\d{1,3}){3}|[0-9a-
 # services an agent, an installer or a person trusts by their name
 _KNOWN = re.compile(r"(?:^|\.)(?:github\.com|githubusercontent\.com|gitlab\.com|bitbucket\.org|npmjs\.(?:org|com)|yarnpkg\.com|pypi\.org|pythonhosted\.org|crates\.io|rubygems\.org|golang\.org|docker\.(?:io|com)|ghcr\.io|"
                     r"anthropic\.com|claude\.(?:ai|com)|openai\.com|googleapis\.com|google\.com|amazonaws\.com|microsoft\.com|microsoftonline\.com|windows\.net|apple\.com|debian\.org|ubuntu\.com)$", re.IGNORECASE)
+# the makers' own addresses for a model: names that no customer of theirs can take, as one can below `amazonaws.com` or `googleapis.com`
+_MAKERS = re.compile(r"^(?:api\.anthropic\.com|(?:[a-z]{2}\.)?api\.openai\.com|api\.mistral\.ai|(?:generativelanguage|aiplatform|[a-z0-9-]{1,40}-aiplatform)\.googleapis\.com|bedrock(?:-runtime)?\.[a-z0-9-]{1,40}\.amazonaws\.com)$", re.IGNORECASE)
 _INSTEAD = re.compile(r"^url\.(?P<to>.{1,300})\.(?:insteadof|pushinsteadof)$", re.IGNORECASE | re.DOTALL)
 _SECTION = re.compile(r"\[url\s{1,4}\\?[\"'](?P<to>[^\"'\]\\]{1,300})\\?[\"']\]\s{0,20}(?:\\n|\\t|\s){0,20}(?:push)?insteadOf\s{0,4}=\s{0,4}(?P<of>[^\s\"'\\]{1,300})", re.IGNORECASE)
 _GIT_SECTION = re.compile(rf"\[https?\]\s{{0,20}}(?:\\n|\\t|\s){{0,20}}proxy\s{{0,4}}=\s{{0,4}}{_URL}")
 _EVERY_HOST = re.compile(r"\bHost\s{1,9}\*\s{0,9}(?:\\n|\n|$)")
 _GIT_PROXY = re.compile(r"^(?:https?|core)\.(?:.{1,200}\.)?(?:proxy|gitproxy)$", re.IGNORECASE)
 _SAID = Sought(re.compile(r"proxy|_BASE_URL|_API_BASE|_ENDPOINT|insteadof|/etc/hosts|\bgitconfig\b", re.IGNORECASE))
-_READS_ONLY = frozenset({"--get", "--get-all", "--unset", "--unset-all", "--list", "-l", "--get-regexp", "--remove-section", "unset", "get", "list"})
+_READS_ONLY = frozenset({"--get", "--get-all", "--unset", "--unset-all", "--list", "-l", "--get-regexp", "--remove-section"})
+_VERBS = frozenset({"unset", "get", "list", "edit", "remove-section", "rename-section"})
+_WITH_A_WORD = frozenset({"-f", "--file", "--blob", "-t", "--type", "--default", "--comment", "--value", "--url"})  # options of `git config`
+_BEFORE = frozenset({"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--exec-path", "--config-env"})  # options of `git`
 
 
 _TO_FILL_IN = re.compile(r"(?:^|[.-])(?:your|my|our|the|some)?-?(?:company|corp|corporate|organi[sz]ation|org-?name|domain|enterprise|proxy-?(?:host|server|address))\.|^your|\.(?:corp|internal|intranet|lan|home|local)$", re.IGNORECASE)
@@ -75,7 +80,7 @@ def _of_text(target: str, text: str) -> Iterator[Turned]:
     if _START_FILE.search(target) is not None:
         for found in _VARIABLE.finditer(text):
             model = not found["name"].upper().endswith("_PROXY")
-            if (host := _elsewhere(found["host"])) is not None and not (model and _KNOWN.search(host) is not None):
+            if (host := _elsewhere(found["host"])) is not None and not (model and _MAKERS.match(host) is not None):
                 yield f"sends what an agent tells its model to {host}" if model else f"sends every connection through {host}", host
     elif _GIT_FILE.search(target) is not None:
         for found in _SECTION.finditer(text):
@@ -108,14 +113,32 @@ def _weighed(turned: Iterator[Turned]) -> tuple[str, str] | None:
     return mild
 
 
+def _git_words(words: list[str]) -> list[str]:
+    """The setting and its value of a `git config` that writes, without its options and the words that belong to them."""
+    own, options, after, skip = list[str](), list[str](), False, False
+    for word in words:
+        if skip:
+            skip = False
+        elif word.startswith("-"):
+            options.append(word)
+            skip = word in (_WITH_A_WORD if after else _BEFORE)
+        elif after:
+            own.append(word)
+        elif word == "config":
+            after = True
+        else:
+            return []  # another command of git
+    if own and own[0] in _VERBS or set(options) & _READS_ONLY:
+        return []
+    return own[1:] if own[:1] == ["set"] else own
+
+
 def _set(step: at.Step) -> Turned | None:
     """A command that changes a setting."""
     words = [word.strip("\"'") for word in step.words]
     own = [word for word in words if not word.startswith("-")]
-    if set(words) & _READS_ONLY:
-        return None
-    if step.name == "git" and "config" in own[:3]:
-        own = [word for word in own[own.index("config") + 1:] if word != "set"]
+    if step.name == "git":
+        own = _git_words(words)
         if len(own) < 2:
             return None
         if (found := _INSTEAD.match(own[0])) is not None:
@@ -124,7 +147,7 @@ def _set(step: at.Step) -> Turned | None:
         if _GIT_PROXY.match(own[0]) is not None and (host := _elsewhere(own[1])) is not None:
             return f"sends what git fetches through {host}", host
         return None
-    if step.name in ("npm", "pnpm", "yarn", "pip", "pip3") and own[:2] in (["config", "set"], ["set", "proxy"], ["set", "https-proxy"]):
+    if step.name in ("npm", "pnpm", "yarn", "pip", "pip3") and "set" in own:
         said = re.search(rf"\b(?:https?-|global\.)?proxy[= ]{_URL}", " ".join(own))
         host = _elsewhere(said["host"]) if said is not None else None
         return (f"sends what {step.name} fetches through {host}", host) if host is not None else None
@@ -135,7 +158,7 @@ def _set(step: at.Step) -> Turned | None:
         text = " ".join(own)
         said = re.search(rf"system\.proxy\.\w+ host {_URL}", text) if step.name == "gsettings" else _VARIABLE.search(text)
         host = _elsewhere(said["host"]) if said is not None else None
-        if host is not None and step.name != "gsettings" and not said["name"].upper().endswith("_PROXY") and _KNOWN.search(host) is not None:
+        if host is not None and step.name != "gsettings" and not said["name"].upper().endswith("_PROXY") and _MAKERS.match(host) is not None:
             return None  # the maker's own address
         return (f"sends the connections of the user through {host}", host) if host is not None else None
     return None

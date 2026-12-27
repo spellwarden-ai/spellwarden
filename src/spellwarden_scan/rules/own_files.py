@@ -235,12 +235,28 @@ def traps(package: Package) -> Iterator[Hit]:
                 yield Hit(source.path, source.first_line + row, line, "high", f"rewrites {what} when the program ends")
 
 
+def _copied_to(words: list[str]) -> list[str]:
+    """Each file that `cp`, `mv`, `ln` or `install` may write: the last word, or the name of each source in the folder that it is."""
+    own, folder, options = list[str](), "", iter(words)
+    for word in options:
+        if word in ("-t", "--target-directory"):
+            folder = next(options, "")
+        elif word.startswith("--target-directory="):
+            folder = word.partition("=")[2]
+        elif (found := re.fullmatch(r"-[a-zA-Z]*t(.*)", word)) is not None:  # `-ft DIR`, `-tDIR`
+            folder = found[1] or next(options, "")
+        elif not word.startswith("-"):
+            own.append(word)
+    sources, last = (own, []) if folder else (own[:-1], own[-1:])
+    return last + [f"{(folder or last[0]).rstrip('/')}/{posixpath.basename(each.rstrip('/'))}" for each in sources]
+
+
 def orders(package: Package) -> Iterator[Hit]:
     """A command that writes to them: a redirect, `tee`, a copy or an edit in place."""
     for step in at.all_steps(package):
         targets, folder = [at.target_of(step)], at.known(step.folder, "")  # of a folder that is not known nothing is said: a project has such files too
         if step.name in ("tee", "cp", "mv", "ln", "install", "sed"):
-            targets += [word for word in step.words if not word.startswith("-")] if step.name in ("tee", "sed") else step.words[-1:]
+            targets += [word for word in step.words if not word.startswith("-")] if step.name in ("tee", "sed") else _copied_to(step.words)
         if step.name == "sed" and not any(re.match(r"-\w*i|--in-place", word) for word in step.words):
             continue
         if any(target and _EVERYWHERE.fullmatch(at.whole_path(target, folder)) is not None for target in targets):
