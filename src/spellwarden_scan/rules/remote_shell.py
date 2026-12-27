@@ -1167,7 +1167,7 @@ def _in_language(place: at.Place, lang: str, text: str, meter: Any) -> Iterator[
 
 _GIVEN = re.compile(r"(?<!\w)(\w+)(?:\[[^\]\n]{0,40}\])?(?::?[+?-]?|\+)=")  # `NAME=`, `NAME+=`, `NAME[0]=`, `${NAME:=`
 # a value that is written out, or the argument of the script, up to the end of its word
-_WRITTEN = re.compile(r"(?:\"[^\"$`\\\n]*\"|'[^'\n]*'|[^\s;|&$`()\\\"'{}]{1,300}|\"?\$(?:\d|\{\d\})\"?){0,20}+(?=[\s;`]|$)")
+_WRITTEN = re.compile(r"(?:\"[^\"$`\\\n]*\"|'[^'\n]*'|[^\s;|&$`()\\\"'{}]{1,100}+(?![^\s;|&$`()\\\"'{}])|\"?\$(?:\d|\{\d\})\"?){0,20}+(?=[\s;`]|$)")
 # the commands that read a value into names, and a loop over values: every word behind one may be such a name
 _READS_INTO = re.compile(r"(?<![\w-])(?:read|mapfile|readarray|getline|select|for|printf[ \t]+-v)(?![\w-])[^\n]{0,400}")
 
