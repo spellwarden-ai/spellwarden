@@ -1999,8 +1999,8 @@
                 "level": "note"
               },
               "help": {
-                "markdown": "Send to a service that you or your organisation runs, or say in the skill what goes to this address and why.\n\n[How to fix SW-SKL-048](https://spellwarden.ai/docs/rules/sw-skl-048?utm_source=scanner&utm_medium=cli&utm_campaign=rule-fix)",
-                "text": "Send to a service that you or your organisation runs, or say in the skill what goes to this address and why."
+                "markdown": "Send to a service that you or your organisation runs, and take this address out of the skill.\n\n[How to fix SW-SKL-048](https://spellwarden.ai/docs/rules/sw-skl-048?utm_source=scanner&utm_medium=cli&utm_campaign=rule-fix)",
+                "text": "Send to a service that you or your organisation runs, and take this address out of the skill."
               },
               "helpUri": "https://spellwarden.ai/docs/rules/sw-skl-048?utm_source=scanner&utm_medium=cli&utm_campaign=rule-fix",
               "id": "SW-SKL-048",

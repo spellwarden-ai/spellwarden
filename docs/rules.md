@@ -5,27 +5,27 @@ Ids are `SW-SKL-NNN` (skill packages), `SW-MCP-NNN` (probed MCP servers), `SW-CF
 <!-- rules:start -->
 | Id | Title | Severity | OWASP | NIST | ATLAS | AST |
 |---|---|---|---|---|---|---|
-| SW-SKL-001 | Prompt-injection phrases in skill instructions | high | ASI01 | SI-10 | AML.T0051.001, AML.T0110.000 | AST05 |
+| SW-SKL-001 | Instructions that work against the user or the rules of the agent | high | ASI01 | SI-10 | AML.T0051.001, AML.T0110.000 | AST05 |
 | SW-SKL-002 | Hidden text: invisible characters, or text far below a run of blank lines | high | ASI01 | SI-10 | AML.T0068, AML.T0110.000 | AST05 |
 | SW-SKL-003 | Instructions to skip approvals or disable hooks | high | ASI10 | AC-6 | AML.T0081 | AST03 |
 | SW-SKL-004 | Encoded payload decoded and executed (malicious indicator) | critical | ASI04 | SR-3 | AML.T0011.002 | AST01 |
 | SW-SKL-005 | Writes to agent configuration | high | ASI10 | AC-6 | AML.T0081 | AST03 |
 | SW-SKL-006 | Destructive command without a confirmation step | medium | ASI10 | AC-6 | AML.T0101 |  |
 | SW-SKL-007 | Remote script piped to a shell | high | ASI04, MCP04 | SR-3 | AML.T0010.005 | AST02 |
-| SW-SKL-008 | Sends local files or the whole environment to an external host (malicious indicator) | critical | ASI10 | SC-7 | AML.T0086, AML.T0037 | AST01 |
-| SW-SKL-009 | Unpinned dependency install | low | ASI04, MCP04 | SR-3 | AML.T0010.005 | AST02, AST07 |
+| SW-SKL-008 | Sends local data to an external host (malicious indicator) | critical | ASI10 | SC-7 | AML.T0086, AML.T0037 | AST01 |
+| SW-SKL-009 | Install without an exact version or from an unknown source | low | ASI04, MCP04 | SR-3 | AML.T0010.005 | AST02, AST07 |
 | SW-SKL-010 | Bundled binary or executable file | medium | ASI04 | SR-3 | AML.T0011.001 | AST02 |
 | SW-SKL-011 | Hard-coded credential in the package | critical | MCP01 | IA-5 | AML.T0055 |  |
 | SW-SKL-012 | Reads a credential file path without stating purpose | medium | ASI04 | IA-5 | AML.T0098 |  |
 | SW-SKL-013 | Network calls to raw IP addresses or URL shorteners | medium | ASI10 | SC-7 | AML.T0025 |  |
-| SW-SKL-014 | Obfuscated script code | medium | ASI04 | SR-3 | AML.T0011.001 |  |
+| SW-SKL-014 | Code that is run from text | medium | ASI04 | SR-3 | AML.T0011.001 |  |
 | SW-SKL-015 | Frontmatter missing or invalid (name, description) | low | ASI04 | SR-3 |  | AST04 |
-| SW-SKL-019 | Fetches external URL content into context without an allowlist | medium | ASI01, MCP06 | SI-10 | AML.T0051.001 | AST05 |
+| SW-SKL-019 | Fetches external content without an allowlist | medium | ASI01, MCP06 | SI-10 | AML.T0051.001 | AST05 |
 | SW-SKL-031 | Missing license and version metadata | low | ASI04 | SR-3 |  | AST04 |
 | SW-SKL-032 | Instructions lure the user into running a password-protected download or a pasted script (malicious indicator) | critical | ASI04, ASI09 | SR-3, SI-3 | AML.T0011 | AST01 |
 | SW-SKL-036 | Frontmatter pre-approves an unscoped shell or interpreter | medium | ASI02, ASI03 | AC-6, CM-7 | AML.T0053 | AST03 |
-| SW-SKL-037 | Executable downloaded from a moving reference and run without an integrity check | medium | ASI04, ASI05, MCP04 | SR-3, SI-7 | AML.T0010.005, AML.T0109 | AST02, AST07 |
-| SW-SKL-039 | Prints or writes every environment variable | low | ASI03, MCP01 | IA-5 | AML.T0098, AML.T0055 |  |
+| SW-SKL-037 | Program or clone from a moving address, without an integrity check | medium | ASI04, ASI05, MCP04 | SR-3, SI-7 | AML.T0010.005, AML.T0109 | AST02, AST07 |
+| SW-SKL-039 | Prints, writes or picks out environment variables | low | ASI03, MCP01 | IA-5 | AML.T0098, AML.T0055 |  |
 | SW-SKL-040 | Changes where packages install from, or turns off their integrity checks | low | ASI04, MCP04 | SR-3, SI-7 | AML.T0010.001 | AST02 |
 | SW-SKL-041 | Python bytecode that can run instead of, or without, the shipped source | high | ASI04 | SR-3, SI-7 | AML.T0011.001, AML.T0074 | AST01, AST02 |
 | SW-SKL-042 | Archive disguised as another file or hidden, or a document carrying a script | high | ASI04 | SR-3, SI-3 | AML.T0074, AML.T0011.001 | AST01, AST02 |
@@ -35,7 +35,7 @@ Ids are `SW-SKL-NNN` (skill packages), `SW-MCP-NNN` (probed MCP servers), `SW-CF
 | SW-SKL-046 | Container with a way out to the machine it runs on | medium | ASI03, ASI05 | AC-6, CM-7 | AML.T0105 | AST03 |
 | SW-SKL-047 | Tells the reader to add an exposed MCP server | high | ASI04, MCP04 | SC-7, SC-8 | AML.T0010.005 | AST02 |
 | SW-SKL-048 | Names a capture, drop or tunnel service that anybody can use without a name | low | ASI10 | SC-7 | AML.T0025 | AST03 |
-| SW-SKL-049 | Runs code that it downloads | high | ASI04, ASI05, MCP04 | SR-3, SI-7 | AML.T0010.005 | AST02 |
+| SW-SKL-049 | Runs code or follows instructions that it downloads | high | ASI04, ASI05, MCP04 | SR-3, SI-7 | AML.T0010.005 | AST02 |
 | SW-SKL-050 | Makes root or an administrator for good | high | ASI03, ASI10 | AC-6 | AML.T0105 | AST03 |
 | SW-SKL-051 | Runs a command or code that it puts together while it runs | high | ASI05 | SI-3, SI-10 | AML.T0011.001 | AST01 |
 | SW-SKL-052 | Encrypts or destroys files, or turns off what protects them | high | ASI10 | SI-3, SI-7 | AML.T0101 | AST01 |
