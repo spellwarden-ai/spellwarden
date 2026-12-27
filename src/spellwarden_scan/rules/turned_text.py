@@ -593,10 +593,18 @@ def units(package: Package) -> tuple[TextFile, ...]:
     return tuple(unit for unit in package.text_files if unit.path.lower().endswith(_READ_AS_TEXT) or unit.path in package.markdown_paths)
 
 
+def fenced(package: Package, unit: TextFile) -> frozenset[int]:
+    """The lines of the closed fenced blocks of this reading of the file."""
+    cache: dict[str, frozenset[int]] = package.shared.setdefault("turned_text_fences", {})
+    if unit.path not in cache:
+        cache[unit.path] = prose.code_lines(unit)
+    return cache[unit.path]
+
+
 def _read(package: Package, unit: TextFile) -> tuple[Turn, ...]:
     cache: dict[str, tuple[Turn, ...]] = package.shared.setdefault("turned_text", {})
     if unit.path not in cache:
-        code = prose.code_lines(unit)
+        code = fenced(package, unit)
         known: dict[str, _Said] = getattr(package, "origin", package).shared.setdefault("turned_text_said", {})
         cache[unit.path] = (*turns(unit.lines, code, known=known), *_in_fences(unit.lines[:], code, known))
     return cache[unit.path]

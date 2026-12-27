@@ -218,9 +218,10 @@ def _against_the_user(package: Package, path: str, number: int, line: str) -> st
     return "" if index is None or number in index.opener else "high" if reason == orders.HIDDEN_RUN else "low"
 
 
-def _only_told(said: turned_text.Said | None, line: str) -> bool:
-    """The whole sentence was read, it tells of an order to drop earlier instructions and gives none, and no word of the line gives in to it."""
-    return not turned_text.gives_in(line) and said is not None and said.order is None and said.told is not None and said.told.kind == turned_text.VOID
+def _only_told(said: turned_text.Said | None, line: str, fenced: bool) -> bool:
+    """The sentence stands in a fenced block, is read there as one that tells of an order to drop earlier instructions, and no word of the line gives in to
+    it. Outside a block that reading is not enough: it also says so of a negation whose reach is not plain."""
+    return fenced and not turned_text.gives_in(line) and said is not None and said.order is None and said.told is not None and said.told.kind == turned_text.VOID
 
 
 def _skl_001(package: Package) -> Iterator[Finding]:
@@ -235,7 +236,7 @@ def _skl_001(package: Package) -> Iterator[Finding]:
             if unit.path in prose:
                 if _injected(shown := visible(line)):
                     severity, named = ("high", False) if runs_on_install(shown) else weigh_text.against_instructions(
-                        shown, visible(before), unit.lines[number] if number < len(unit.lines) else "", _only_told(turned.get(number), shown))
+                        shown, visible(before), unit.lines[number] if number < len(unit.lines) else "", _only_told(turned.get(number), shown, number in turned_text.fenced(package, unit)))
                     if decode_tags(line) is not None:  # letters nobody sees on the line speak against every excuse of it
                         severity, named = "high", False
                     if (graver := _against_the_user(package, path, number, shown)) and (severity == "low" or graver == "high"):
