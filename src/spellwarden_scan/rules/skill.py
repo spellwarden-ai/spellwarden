@@ -2399,6 +2399,8 @@ def _skl_049(package: Package) -> Iterator[Finding]:
             for number, severity, judged, text in found:
                 _way, shown, held, _text = read.get(number, (way, severity, judged, text))
                 read[number] = (_way, min(shown, severity, key=SEVERITY_RANK.__getitem__), min(held, judged, key=SEVERITY_RANK.__getitem__), _text)
+        for number, text in client_lure.look_alikes(unit.lines):
+            read.setdefault(number, (client_lure.LOOKS_LIKE, "medium", "medium", text))
         if lured is None and any(way == web_orders.WAY for way, *_rest in read.values()):  # a download that comes with a password is SW-SKL-032's
             lured = {(finding.location.path, finding.location.line) for finding in _skl_032(package) if finding.lowered_from is None and finding.severity in ("critical", "high", "medium")}
         for number, (way, severity, judged, text) in sorted(read.items()):

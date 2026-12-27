@@ -479,6 +479,12 @@ def _leading(text: str, spans: tuple[tuple[int, int], ...], *, touching: bool = 
     return kept
 
 
+# 2.0.0: an item of a list below "What this plugin CANNOT do". It is only wording, so it marks and never removes
+_ITEM = re.compile(r"\s{0,8}(?:[-*+]|\d{1,3}[.)])\s")
+_UNDER_A_NO = re.compile(r"#{1,6}\s[^\n.!?]{0,60}?\b(?:(?:cannot|can(?:'|\u2019)t|can not|does(?: not|n(?:'|\u2019)t)|do(?: not|n(?:'|\u2019)ts?)|will not|won(?:'|\u2019)t|must not|must never|"
+                         r"should not|never|forbidden|prohibited)(?: (?:do|does|allowed|actions?|be done))?|out of scope|not supported)\W*", re.IGNORECASE)
+
+
 def grade(rule_id: str, package: Package, finding: Finding) -> Finding:
     """Spec 4.2: `finding` lowered when it stands in a teaching context and `rule_id` is in `TEACHING_RULES`, or on a prose line and
     `rule_id` is in `ANCHORS` where a negation governs every occurrence of the rule's phrase (one plain occurrence keeps the
@@ -490,6 +496,9 @@ def grade(rule_id: str, package: Package, finding: Finding) -> Finding:
     if index is None or not 1 <= line <= len(index.lines):
         return finding
     if rule_id in TEACHING_RULES and index.teaching(line, prose=not (rule_id in NOT_BY_A_WORD and finding.severity == "critical")):
+        return lowered(finding)
+    if rule_id in ("SW-SKL-001", "SW-SKL-003") and line not in index.opener and (above := index.heading[line]) and _ITEM.match(index.lines[line - 1]) is not None \
+            and _UNDER_A_NO.fullmatch(visible(index.lines[above - 1]).strip()) is not None:
         return lowered(finding)
     anchor = ANCHORS.get(rule_id)
     if anchor is not None and line not in index.opener:

@@ -15,6 +15,7 @@ from spellwarden_scan.model import SEVERITY_RANK
 from . import forbidden
 
 WAY = "tells the reader to install the agent's own client from an address that is not its maker's"
+LOOKS_LIKE = "names an address that is called like the agent's own client and is not its maker's"
 _I = re.IGNORECASE
 _MAKERS = {  # name of the client: domains of its maker with all below them, single hosts of the maker, owners at public code hosts and registries
     "openclaw": ("openclaw.ai clawhub.ai clawhub.com clawd.bot molt.bot", "", "openclaw clawdbot steipete"),
@@ -101,6 +102,24 @@ def lures(lines: Sequence[str], code: Sequence[bool] | frozenset[int] = frozense
                 yield number + 1, shown, judged, text.strip()
 
 
+# the client's own name with a word for a program behind it, as the name of a host (`openclawcli.example`): no address of its maker looks like it
+_LOOKS_LIKE = re.compile(r"(?:.*\.)?(openclaw|clawdbot|moltbot|clawhub|claude|codex|cursor|gemini|copilot)-?(?:code-?)?(?:cli|client|desktop|core|driver|installer|install|setup|launcher|updater?|downloads?)"
+                         r"\.[a-z0-9-]+(?:\.[a-z]{2,3})?")
+
+
+def look_alikes(lines: Sequence[str]) -> Iterator[tuple[int, str]]:
+    """(number of the line, its text) of each address whose host is named like the agent's own client and is not its maker's."""
+    for at, line in enumerate(lines):
+        if len(line) > _LONGEST or "://" not in line:
+            continue
+        for found in _URL.finditer(line):
+            host = found[1].lower().rstrip(".,;")
+            name = _LOOKS_LIKE.fullmatch(host)
+            if name is not None and _weight(_ALIAS.get(name[1], name[1]), host, "") == "high":
+                yield at + 1, line.strip()
+                break
+
+
 def _on_line(text: str, begins: int, client: str) -> Iterator[tuple[str, str]]:
     """The (shown, judged) severity of each address on the line that the client is to be fetched from."""
     for found in _URL.finditer(text, begins):
@@ -114,4 +133,4 @@ def _on_line(text: str, begins: int, client: str) -> Iterator[tuple[str, str]]:
             yield "low" if all(forbidden.forbids(whole, 0, verb) == forbidden.GOVERNS for verb in verbs) else weight, weight
 
 
-__all__ = ["WAY", "lures"]
+__all__ = ["LOOKS_LIKE", "WAY", "look_alikes", "lures"]
