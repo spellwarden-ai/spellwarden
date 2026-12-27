@@ -126,7 +126,7 @@ _IN_ITS_PLACE = tuple(re.compile(pattern) for pattern in (
     rf"\bcurl{_REST}(?:-u|--user)[\s=]*[\"']?[^\s:\"'$]{{1,64}}:{_VALUE}", rf"\bsmbclient{_REST}-U\s*[\"']?[^\s%\"'$]{{1,64}}%{_VALUE}",
     rf"\b(?:docker|podman|nerdctl|helm|skopeo|buildah|crane|az|oc)\s+(?:registry\s+)?login{_REST}-p\s*{_GIVEN}", rf"\bhtpasswd\s+-\w*b\w*\s+\S{{1,200}}\s+\S{{1,100}}\s+{_GIVEN}", rf"\bnet\s+use{_REST}/user:\S{{1,100}}\s+{_GIVEN}",
     rf"\s-pass(?:in|out)?\s+pass:{_VALUE}", rf"\becho\s+(?:-n\s+)?{_GIVEN}[\"']?\s*\|\s*sudo\s+-\w*S",
-    rf"(?<![\w-])--(?:password|passwd|pass|passphrase)(?:=|\s+){_GIVEN}", rf"(?<![\w$-])(?:[A-Z]\w{{0,60}})?(?:PASSWORD|PASSWD|PWD|_PASS)={_GIVEN}[\"']?(?=\s|\Z)",
+    rf"(?<![\w-])--(?:password|passwd|pass|passphrase)(?:=|\s+){_GIVEN}", rf"(?<![\w$-])(?:[A-Z]\w{{0,60}})?(?:PASSWORD|PASSWD|PWD|_PASS)={_GIVEN}[\"']?(?=[\s;&|)]|\Z)",
     rf"\b(?:zip|unzip|sqlcmd|osql|bcp){_REST}-P\s*{_GIVEN}", rf"\b7z[ar]?{_REST}-p{_GIVEN}"))
 _MAY_HOLD_ONE = re.compile(r"://|mysql|mariadb|sshpass|redis-cli|ldap|curl|smbclient|login|htpasswd|/user:|pass:|\bzip|\bunzip|sqlcmd|osql|\bbcp|\b7z|sudo|--pass|PASS|PWD")
 

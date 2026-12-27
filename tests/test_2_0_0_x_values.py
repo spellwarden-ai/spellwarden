@@ -49,7 +49,7 @@ def test_a_value_that_is_no_key(line: str) -> None:
 
 GIVEN = [
     "DB=postgresql://bot:{}@db.kettle.example/x", "git push https://bot:{}@git.kettle.example/x.git", "redis-cli -u redis://default:{}@r.kettle.example:6379", "mysql -u root -p{} shop < a.sql",
-    "mariadb -h db -u root -p'{}' shop", "sshpass -p '{}' scp a deploy@h:/x", "PGPASSWORD={} psql -h db", "curl -u bot:{} https://files.kettle.example/x", "redis-cli -h r -a {} ping",
+    "mariadb -h db -u root -p'{}' shop", "sshpass -p '{}' scp a deploy@h:/x", "PGPASSWORD={} psql -h db", "export PGPASSWORD={}; psql -h db", "export PGPASSWORD={}&& psql -h db", "(PGPASSWORD={})", "curl -u bot:{} https://files.kettle.example/x", "redis-cli -h r -a {} ping",
     "docker login -u bot -p {} r.kettle.example", "openssl enc -aes-256-cbc -pass pass:{} -in a", "htpasswd -bc f me {}", "echo '{}' | sudo -S systemctl restart x", "ldapsearch -D cn=a -w {} -b dc=x",
     "smbclient //s/x -U me%{}", "mongosh --username me --password {} x", "net use z: \\\\s\\x /user:me {}", "unzip -P {} a.zip", "7z x -p{} a.7z", "export MQTT_PASS={}",
 ]
