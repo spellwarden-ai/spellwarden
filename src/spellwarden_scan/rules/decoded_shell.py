@@ -282,15 +282,14 @@ class _Text:
             return Made(text, frozenset().union(*(part.made for part in parts)), None, all(part.held for part in parts))
         if name in ("source", ".") and words:
             return self.of(words[0]) if words[0].type == "process_substitution" else None
-        if name in attack_text.SHELLS or base in _INTERPRETERS:
-            flag = _RUNS_C if name in attack_text.SHELLS else _RUNS_E
-            raws = [textread.text(node) if node.end_byte - node.start_byte < 40 else "" for node in words]
-            at = next((index for index, raw in enumerate(raws) if flag.fullmatch(raw)), None)
+        if name in attack_text.SHELLS or name in _POWERSHELLS or base in _INTERPRETERS:
+            nodes, said = self._behind(step)
+            at = _program_at(name, said)
             if at is not None:
-                return self.of(words[at + 1]) if at + 1 < len(words) else None
-            if words and words[0].type == "process_substitution":
-                return self.of(words[0])
-            if "-s" not in raws and not all(_OPTION.fullmatch(raw) for raw in raws):
+                return self.of(nodes[at]) if at < len(nodes) else None
+            if nodes and nodes[0].type == "process_substitution":
+                return self.of(nodes[0])
+            if not _reads_its_input(name, said):
                 return None  # the input of a script of its own
             fed = next((kid.named_children[-1] for kid in step.node.named_children if kid.type == "herestring_redirect" and kid.named_children), None)
             if fed is not None:
@@ -303,6 +302,17 @@ class _Text:
                 return Made(f"{found.text} {' '.join(textmap.quote(word) for word in step.words)}", found.made, None, found.held)
             return found
         return None
+
+    def _behind(self, step: attack_text.Step) -> tuple[list[Any], list[str]]:
+        """The arguments of the program that runs in the end, behind `sudo -u root` or `busybox`: their nodes, and what each says without its quotes,
+        as written where the shell works it out."""
+        command = textread.shell_command(step.node, self.names.at(step.node.start_byte, {}, {}))
+        if command is None or command.unknown:
+            nodes = self._words(step)
+            return nodes, [textread.text(node)[:LONG].strip("\"'") for node in nodes]
+        nodes = command.args[1:] if command.name == "busybox" else command.args
+        words = command.words[1:] if command.name == "busybox" else command.words
+        return nodes, [textread.text(node)[:LONG] if word is None else word for node, word in zip(nodes, words, strict=False)]
 
     def pipes(self) -> Iterator[tuple[Any, Made]]:
         """Each stage of a pipeline that runs what the stages before it make, and what that is. `piped_run` knows which command runs its input:
@@ -326,6 +336,51 @@ class _Text:
         named = any(kid.type in ("simple_expansion", "expansion") for kid in inner.named_children)
         written = [piece for piece in pieces if piece]
         return named and None not in pieces and len(written) > 1 and "/" not in "".join(written[1:]) and not any(piece.lower() in _KNOWN for piece in written)
+
+
+_POWERSHELLS = frozenset({"pwsh", "powershell"})
+_STANDARD_INPUT = frozenset({"/dev/stdin", "/dev/fd/0", "/proc/self/fd/0"})
+_VALUED = frozenset({"--rcfile", "--init-file", "-W", "-X", "-I", "-r"})  # options that take the next word, besides a group of a shell's that ends in `o`
+_VALUED_PS = re.compile(r"[-/](?:ex\w*|ep|w|wi\w*|wo\w*|v\w*|if|inp\w*|o\w*|config\w*|set\w*|cu\w*)", re.IGNORECASE)
+
+
+def _takes_the_next(name: str, word: str) -> bool:
+    if name in _POWERSHELLS:
+        return _VALUED_PS.fullmatch(word) is not None
+    return word in _VALUED or name in attack_text.SHELLS and re.fullmatch(r"[-+][a-zA-Z]*[oO]", word) is not None
+
+
+def _options(name: str, said: list[str]) -> Iterator[tuple[int, str]]:
+    """The options before the first word that is none, each with its place."""
+    begins, at = ("-", "+", "/") if name in _POWERSHELLS else ("-", "+"), 0
+    while at < len(said) and said[at][:1] in begins and said[at] not in _STANDARD_INPUT:
+        yield at, said[at]
+        if said[at] in ("-", "--"):
+            return
+        at += 2 if _takes_the_next(name, said[at]) else 1
+
+
+def _program_at(name: str, said: list[str]) -> int | None:
+    """The place of the word that is the program: behind `-c`, and behind the options that stand between the two."""
+    runs = _RUNS_C if name in attack_text.SHELLS else piped_run.A_PROGRAM_PS if name in _POWERSHELLS else _RUNS_E
+    for at, word in _options(name, said):
+        if runs.fullmatch(word.lower() if name in _POWERSHELLS else word) is None:
+            continue
+        at += 1
+        while name in attack_text.SHELLS and at < len(said) and said[at][:1] in ("-", "+"):
+            at += 2 if _takes_the_next(name, said[at]) else 1
+        return at
+    return None
+
+
+def _reads_its_input(name: str, said: list[str]) -> bool:
+    """An interpreter without a program of its own among its words: only options, `-s`, or its standard input by name."""
+    behind = 0
+    for at, word in _options(name, said):
+        if word == "-" and name not in attack_text.SHELLS or name in attack_text.SHELLS and re.fullmatch(r"-[a-zA-Z]*s[a-zA-Z]*", word) is not None:
+            return True
+        behind = at + (2 if _takes_the_next(name, word) else 1)
+    return behind >= len(said) or said[behind] in _STANDARD_INPUT
 
 
 class _Words(piped_run.Text):

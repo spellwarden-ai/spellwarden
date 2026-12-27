@@ -113,7 +113,7 @@ def _name(word: str | None) -> str:
 
 def _behind(words: list[str | None]) -> tuple[list[str | None], bool]:
     """The words from the program that runs in the end on, past `sudo`, `env A=1`, `nohup`; and whether `xargs` hands it the text as words."""
-    handed = False
+    handed, place = False, ""
     for _ in range(8):
         name = _name(words[0]) if words else ""
         if name == "xargs":
@@ -141,13 +141,20 @@ def _behind(words: list[str | None]) -> tuple[list[str | None], bool]:
                     return ["sh"], handed
                 if name == "command" and word in ("-v", "-V"):
                     return [], handed
-                at += 2 if not word.startswith("--") and word[-1] in valued else 1
+                named = re.fullmatch(r"(?:-[0rtxp]*[Ii]|--replace=)(.+)", word) if name == "xargs" else None  # `-I%`, the place in the same word
+                if named is not None:
+                    place = named[1]
+                elif name == "xargs" and re.fullmatch(r"-[0rtxp]*I", word) is not None and at + 1 < len(words):
+                    place = words[at + 1] or ""
+                at += 2 if named is None and not word.startswith("--") and word[-1] in valued else 1
             elif own:
                 own -= 1
                 at += 1
             else:
                 break
         words = words[at:]
+    if place and place != "{}":
+        words = [word if word is None else word.replace(place, "{}") for word in words]
     return words, handed
 
 
@@ -167,6 +174,10 @@ def _interpreter(name: str) -> str:
     return "carrier" if plain in _CARRIERS else "later" if plain in _KEEPS_FOR_LATER else "make" if plain in _MAKES else ""
 
 
+# in the text of `-c`: what `xargs` puts in stands where a command begins. `_behind` writes the place that `-I` names as `{}`
+_BEGINS_WITH_IT = re.compile(r"(?:\A|[;&|(\n]|\b(?:eval|exec|then|do|else)\s)\s*[\"']?(?:\{\}|\$\{?[0-9@*])")
+
+
 def _own_program(words: Sequence[str | None], at: int, word: str) -> str:
     """The program an option brings: behind it, or in the next word; a program that is worked out can be anything."""
     after = words[at + 1] if at + 1 < len(words) else ""
@@ -182,6 +193,8 @@ def _runs(words: list[str | None], text: Text, depth: int, handed: bool = False)
     if handed:  # `xargs sh -c`, `xargs -I{} sh -c '{}'`: the text is the program, or names it
         program = next((at for at, word in enumerate(args) if word is not None and re.fullmatch(r"-\w*[ceEr]|--eval", word)), None)
         rest = args if program is None else args[program + 1:]
+        if program is not None and kind == "sh" and rest and rest[0] is not None and _BEGINS_WITH_IT.search(rest[0]) is not None:
+            return True
         return not rest or rest[0] is not None and re.fullmatch(r"[\"']?(?:\{\}|%|@|\$[@*0-9])[\"']?", rest[0].strip()) is not None or program is None and all(word is not None and word.startswith("-") for word in rest)
     if kind == "su":
         return _su_runs(args, text, depth)
@@ -313,13 +326,13 @@ def _program_runs(program: str | None, text: Text, depth: int) -> bool:
     return first is not None and any(_stage_runs(stage, text, depth + 1) for stage in (first.children if first.type == "pipeline" else (first,)))
 
 
-_A_PROGRAM_PS = re.compile(r"[-/](?:c|co|com|comm|comma|comman|command|f|fi|fil|file)")
+A_PROGRAM_PS = re.compile(r"[-/](?:c|co|com|comm|comma|comman|command|f|fi|fil|file)")
 
 
 def _powershell_runs(args: Sequence[str | None]) -> bool:
     for at, word in enumerate(args):
         lowered = "" if word is None else word.lower()
-        if _A_PROGRAM_PS.fullmatch(lowered) is not None:
+        if A_PROGRAM_PS.fullmatch(lowered) is not None:
             return at + 1 < len(args) and args[at + 1] is not None and (args[at + 1] == "-" or re.search(r"\$input\b", args[at + 1] or "", re.I) is not None and _RUNS_TEXT.search(args[at + 1] or "") is not None)
         if lowered == "-" or re.fullmatch(r"-(?:e|ec|en\w*)", lowered) is not None:
             return lowered == "-"
@@ -438,9 +451,13 @@ def _pipeline_runs(node: Any, text: Text) -> bool:
     return False
 
 
+_ITSELF = re.compile(r"0?<&?\s*[\"']?(?:/dev/stdin|/dev/fd/0|/proc/(?:self|\$\$)/fd/0|0)[\"']?")
+
+
 def _other_input(statement: Any) -> bool:
-    """It is given a file or a text of its own to read."""
-    return any(child.type in ("heredoc_redirect", "herestring_redirect") or child.type == "file_redirect" and textread.text(child).lstrip("0").startswith("<") for child in statement.children)
+    """It is given a file or a text of its own to read; its input under another name (`< /dev/stdin`) is none."""
+    return any(child.type in ("heredoc_redirect", "herestring_redirect") or child.type == "file_redirect" and (spelled := textread.text(child).lstrip("0")).startswith("<")
+               and _ITSELF.fullmatch(spelled.strip()) is None for child in statement.children)
 
 
 _OWN_PROGRAM = {"sh": re.compile(r"-[a-z]*c\Z"), "pwsh": re.compile(r"-(?:c|command)\Z", re.I), "su": re.compile(r"-[a-z]*c\Z|--command\Z"), "php": re.compile(r"-r\Z")}
@@ -590,4 +607,4 @@ def between(package: Package, path: str, first: int, after: int) -> bool:
     return at < len(rows) and rows[at] < after
 
 
-__all__ = ["Text", "alone", "between", "lines", "runs_its_input"]
+__all__ = ["A_PROGRAM_PS", "Text", "alone", "between", "lines", "runs_its_input"]
