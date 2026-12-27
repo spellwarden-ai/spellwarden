@@ -171,7 +171,8 @@ def arguments(words: Sequence[Value], declared: Sequence[tuple[str, Value]], sho
         else:
             plain.append(word)
     for (name, _default), word in zip([entry for entry in declared if not entry[0].startswith("-")], plain, strict=False):
-        fields.setdefault(_member(name), word)
+        key = _member(name)  # beside a default of its own, which stands where the word is not given
+        fields[key] = fv.join((fields[key], word)) if key in fields else word
     camel = {re.sub(r"_(\w)", lambda match: match[1].upper(), name): value for name, value in fields.items()}
     held = fv.join(plain)
     return Value(held.texts, held.origins, "<args>", Fields(tuple({**fields, **camel}.items())))

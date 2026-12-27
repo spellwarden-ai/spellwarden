@@ -50,6 +50,8 @@ class Hit:
     source: int = 0  # the line the value was read on
     judged: str = ""  # the severity a threshold judges it by, where that is not the one shown
 
+_CONVERSION = re.compile(r"%(?:%|[-#0 +]{0,8}\d{0,9}(?:\.\d{1,9})?([a-zA-Z]))")  # of `printf`; `%%` is a sign and takes no word
+
 
 class Scope:
     """The names of one function, over those of what encloses it. A block, a loop or a `case` has none of its own: a name has one set of
@@ -1325,7 +1327,8 @@ class Shell(Reading):
     @staticmethod
     def _printed(args: list[Value]) -> list[Value]:
         """What `printf FORMAT VALUE...` puts into its text. A download that `%q` prints is one word for a shell that reads it, which is said at low."""
-        forms = re.findall(r"%[-#0 +]*\d*(?:\.\d+)?([a-zA-Z])", args[0].texts[0]) if len(args[0].texts) == 1 else []
+        text = args[0].texts[0] if len(args[0].texts) == 1 else "%"
+        forms = [form for form in _CONVERSION.findall(text) if form] if "%" not in _CONVERSION.sub("", text) else []  # `%*q` takes two words: not counted
         return [replace(arg, origins=tuple(replace(o, grade=fv.UNSURE) if o.kind == "network" else o for o in arg.origins)) if forms and forms[at % len(forms)] == "q" else arg for at, arg in enumerate(args[1:])]
 
     def _placed(self, node: Any, args: list[Value], given: Value) -> list[Value]:
