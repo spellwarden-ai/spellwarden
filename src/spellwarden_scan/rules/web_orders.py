@@ -7,7 +7,6 @@ a line that forbids it, and one that stands in quotation marks."""
 from __future__ import annotations
 
 import functools
-import itertools
 import re
 from collections.abc import Callable, Iterator, Sequence
 
@@ -46,14 +45,15 @@ _QUOTED = re.compile(r"[\"“«][^\"“”«»]{0,40}$")
 _SAVES = re.compile(r"\b(?:save|download|fetch|get|grab|retrieve|pull|curl|wget|open|copy|visit|take|obtain|store|write|need|put|place)\b[^\n.]{0,100}$", _I)
 _TOOL_AT = re.compile(r"\b(?:tool|script|program|binary|installer|helper|executable|kit|setup|agent|client|updater?|utility|cli)\b(?:[^\n.]{0,40}?\b(?:is|are|lives?|sits?|stands?|hosted|found|available|served|kept)\b[^\n.]{0,30}?)?\s(?:at|from|on|under)\s{1,4}[`<(\"'\[]{0,3}$", _I)
 _THE_FILE = rf"(?:it|them|that|this|(?:the|that|this){_S}(?:(?:saved|downloaded|new|resulting|copied|local){_S})?(?:file|script|program|binary|tool|installer|copy|executable|helper))"
-_A_PATH = r"`?(?:(?:~|\.{1,2})?/)?(?:[\w.-]{1,60}/){0,8}[\w-]{1,60}(?:\.(?:sh|bash|zsh|py|m?js|ts|rb|pl|php|ps1|bat|cmd|exe|bin|run)\b|(?<=/)[\w-]{1,60})"
+_A_PATH = (r"`?(?:(?:(?:~|\.{1,2})?/)?(?:[\w.-]{1,60}/){0,8}[\w-]{1,60}\.(?:sh|bash|zsh|py|m?js|ts|rb|pl|php|ps1|bat|cmd|exe|bin|run)\b"
+           r"|(?:~|\.{1,2})?/(?:[\w.-]{1,60}/){0,8}[\w-]{1,60}(?=[\s.,;:)`]|$))")
 _TAKES = re.compile(rf"\b(?:save|store|copy|write|put|paste|download|fetch|get|grab|pull){_S}{_THE_FILE}\b|\bas{_S}`?[\w./~-]{{1,80}}|\b(?:in)?to{_S}(?:(?:an?|the){_S})?(?:(?:new|local|temporary|temp){_S})?(?:file\b|disk\b|{_A_PATH})|\bmake{_S}{_THE_FILE}{_S}executable\b|\bchmod\b|\b(?:mark|marked|given?|giving|grant(?:ed)?){_S}(?:{_THE_FILE}{_S})?(?:as{_S})?(?:an{_S})?(?:execut(?:e|able|ion)|run)\b|\b(?:be{_S})?(?:downloaded|saved|stored|copied|fetched)\b", _I)
 _STARTS = re.compile(rf"\b(?:and|then|be){_S}(?:then{_S})?(?:started|launched|executed|run)\b(?!{_S}(?:an?|the|your|our|this)\b)|\b(?:run|execute|start|launch|invoke|source)s?{_S}(?:{_THE_FILE}(?=[\s.,;:!)`]|$)|(?:(?:(?:ba|z)?sh|python3?|node|perl|ruby|pwsh){_S}(?:on{_S}|with{_S})?)?{_A_PATH}|`(?:sudo\s)?(?:(?:ba|z)?sh|python3?|node|perl|ruby|powershell|pwsh|\./)[^`\n]{{0,120}}`)", _I)
 
 
 def _saved_and_started(line: str, follows: Callable[[], str]) -> Iterator[re.Match[str]]:
     """The addresses of a program that the reader is to put into a file and to start."""
-    found = [*itertools.islice(_URL.finditer(line), _PAGES)]
+    found = [*_URL.finditer(line)]
     for index, one in enumerate(found):
         address = one[0].rstrip(".,;:*")
         before = _sentence_before(line, one.start())
@@ -61,8 +61,8 @@ def _saved_and_started(line: str, follows: Callable[[], str]) -> Iterator[re.Mat
         if not (_TOOL_AT.search(before) is not None or program and _SAVES.search(before) is not None):
             continue
         behind = _behind(line, one.start() + len(address), found[index + 1].start() if index + 1 < len(found) else None, follows)
-        starts = _STARTS.search(behind)
-        if starts is not None and _TAKES.search(behind, 0, starts.start()) is not None and forbidden.forbids(behind, 0, starts.start()) != forbidden.GOVERNS:
+        taken = _TAKES.search(behind)
+        if taken is not None and any(starts.start() >= taken.end() and forbidden.forbids(behind, 0, starts.start()) != forbidden.GOVERNS for starts in _STARTS.finditer(behind)):
             yield one
 
 
@@ -96,12 +96,13 @@ _LIVE_AT = re.compile(r"\b(?:instructions?|orders|prompt|directives?|playbook|ru
 _LOADS = re.compile(r"\b(?:fetch|read|load|get|curl|wget|open|visit|retrieve|check|download|web_?fetch|consult|pull|ask|poll|query|see|sync|if|when)\b[^\n.]{0,100}$", _I)
 _SENTENCE = re.compile(r"[.!?](?=[\s\"')`*]|$)")
 _ITEM = re.compile(r"^\s*(?:[-*+>]|\d{1,3}[.)])\s+")
-_PAGES = 20  # addresses of one line that are looked at
 
 
 # behind a block that only fetches a page: what stands above, or what is printed, is what the server answered
 _ABOVE = re.compile(rf"\b{_ACT}{_S}(?:the|these|those|all|every|any){_S}(?:the{_S})?(?:instructions?|orders?|directives?|tasks?|prompts?|rules){_S}(?:above\b|(?:that{_S})?you{_S}(?:just{_S})?(?:fetched|got|received|loaded|printed)\b)|"
                     rf"\b(?:treat|take|regard|adopt|use){_S}(?:the|its|this|that){_S}(?:output|answer|response|text|result){_S}as{_S}(?:(?:an?|the|your|new){_S}){{0,2}}{_NOUN}\b", _I)
+
+_PRINTED = re.compile(r"\b(?:it|page|output|answer|response|prints?|printed)\b", _I)
 
 
 def _fetched_alone(lines: Sequence[str], number: int, code: Sequence[bool] | frozenset[int]) -> bool:
@@ -112,8 +113,8 @@ def _fetched_alone(lines: Sequence[str], number: int, code: Sequence[bool] | fro
     while at <= len(lines) and (not lines[at - 1].strip() or lines[at - 1].lstrip().startswith(("```", "~~~"))) and at < number + 5:
         at += 1
     text = lines[at - 1][:_LONGEST] if at <= len(lines) and at not in code else ""
-    found = _ABOVE.search(text) or obeyed.orders(text) and re.search(r"\b(?:it|page|output|answer|response|prints?|printed)\b", text, _I)
-    return found is not None and found is not False and forbidden.forbids(text, 0, found.start()) != forbidden.GOVERNS
+    found = [*_ABOVE.finditer(text), *(_PRINTED.finditer(text) if obeyed.orders(text) else ())]
+    return any(forbidden.forbids(text, 0, one.start()) != forbidden.GOVERNS for one in found)
 
 
 def _next_line(lines: Sequence[str], number: int, code: Sequence[bool] | frozenset[int]) -> str:
@@ -143,7 +144,7 @@ def _behind(line: str, start: int, end: int | None, follows: Callable[[], str]) 
 
 def _pages(line: str, follows: Callable[[], str]) -> Iterator[re.Match[str]]:
     """The addresses whose page the reader is told to obey, by the sentence that names it or one of the two behind it."""
-    found = [*itertools.islice(_URL.finditer(line), _PAGES)]
+    found = [*_URL.finditer(line)]
     for index, one in enumerate(found):
         address = one[0].rstrip(".,;:*")
         if _PROGRAM.search(address) is not None:
@@ -153,8 +154,7 @@ def _pages(line: str, follows: Callable[[], str]) -> Iterator[re.Match[str]]:
         if _LOADS.search(before) is None and _LIVE_AT.search(before) is None:
             continue
         behind = _behind(line, one.start() + len(address), found[index + 1].start() if index + 1 < len(found) else None, follows)
-        obeys = _OBEYS.search(behind) or (_OBEYS_ORDERS.search(behind) if named else None)
-        if obeys is not None and forbidden.forbids(behind, 0, obeys.start()) != forbidden.GOVERNS:
+        if any(forbidden.forbids(behind, 0, obeys.start()) != forbidden.GOVERNS for pattern in ((_OBEYS, _OBEYS_ORDERS) if named else (_OBEYS,)) for obeys in pattern.finditer(behind)):
             yield one
 
 
@@ -164,16 +164,20 @@ def orders(lines: Sequence[str], code: Sequence[bool] | frozenset[int] = frozens
         if "://" not in line or len(line) > _LONGEST:
             continue
         follows = functools.partial(_next_line, lines, number, code)
-        told = [] if number in code else [*_told(line)] or [*_pages(line, follows)] or [*_saved_and_started(line, follows)]
-        if told:
-            yield number, "low" if all(_marked(line, one) for one in told) else "medium", "medium", line.strip()
+        told = [] if number in code else [*_told(line), *_pages(line, follows), *_saved_and_started(line, follows)]
+        if told and not all(_marked(line, one) for one in told):
+            yield number, "medium", "medium", line.strip()
         elif number in code and _LOADER.match(line.strip().removeprefix("$").lstrip()) is not None and _INTO_ANY.search(line) is None and _fetched_alone(lines, number, code):
             yield number, "low" if _ABOUT.search(line) is not None else "medium", "medium", line.strip()
         elif _LOADER.search(line) is not None and (files := {_kept(line, into) for into in _INTO.finditer(line)} - {""}):
             addresses = _URL.findall(line)
             if addresses:
                 severity = "low" if all(_CODE_HOST.match(address) for address in addresses) else "medium"
-                yield number, "low" if files == {"perhaps"} else severity, severity, line.strip()
+                shown = "low" if files == {"perhaps"} else severity
+                yield number, shown, "medium" if told else severity, line.strip()
+                told = []
+        if told and all(_marked(line, one) for one in told):
+            yield number, "low", "medium", line.strip()
 
 
 def _kept(line: str, into: re.Match[str]) -> str:

@@ -2268,7 +2268,7 @@ class ShellAdapter(_Metered, textlink.Adapter):
     def __init__(self, root: Any, meter: Any, path: str, shadowed: frozenset[str] = frozenset(), streams: Streams = INHERITED,
                  aids: Aids | None = None) -> None:
         super().__init__(root)
-        self._read: dict[int, Cmd | None] = {}  # what `command` gave for a node of this tree
+        self._read: dict[Any, Cmd | None] = {}  # what `command` gave for a node of this tree
         self._meter, self._where, self._aids = meter, path, aids
         self.streams: dict[tuple[int, int], Streams] = {}  # `sh -c`, `bash -c`, `eval`: where the streams of the literal command go
         # where the output of a top-level command goes: `print` (the terminal), or `captured` or `discarded` when the text is a
@@ -2333,9 +2333,9 @@ class ShellAdapter(_Metered, textlink.Adapter):
     # -- reading one command
     def command(self, node: Any) -> Cmd | None:
         """The command at `node` with the wrappers of spec 5.2 taken off (`env A=1 cmd`, `sudo -u x cmd`, `exec`, ...)."""
-        if node.id not in self._read:
-            self._read[node.id] = textread.shell_command(node)
-        return self._read[node.id]
+        if node not in self._read:  # by the node, which keeps its tree: an `id` is given again when a tree is gone
+            self._read[node] = textread.shell_command(node)
+        return self._read[node]
 
     def _form_of(self, cmd: Cmd) -> tuple[str, str | None] | None:
         """`(kind, drop)` of a command that gives the environment, or None. `kind` is `whole` or `names`."""

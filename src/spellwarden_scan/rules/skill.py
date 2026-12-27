@@ -2279,8 +2279,9 @@ def _skl_008(package: Package) -> Iterator[Finding]:
     for hit in _flows_out(package):
         if hit.kind == "unread" and (hit.path, hit.line) in apart:
             continue
-        yield _finding("SW-SKL-008", hit.severity, TITLES["SW-SKL-008"], hit.path, hit.line, hit.text,
-                       malicious=hit.severity in ("high", "critical") and hit.kind not in ("memory", "transcripts"), evidence=f"{hit.way}: {hit.text}")
+        finding = _finding("SW-SKL-008", hit.severity, TITLES["SW-SKL-008"], hit.path, hit.line, hit.text,
+                           malicious=hit.severity in ("high", "critical") and hit.kind not in ("memory", "transcripts"), evidence=f"{hit.way}: {hit.text}")
+        yield dataclasses.replace(finding, lowered_from=hit.judged) if hit.judged else finding
 
 
 def _flows_out(package: Package) -> list[flow.Hit]:
@@ -2300,7 +2301,7 @@ def _flows_out(package: Package) -> list[flow.Hit]:
             if any(number in (hit.source, hit.line) and rank <= SEVERITY_RANK[hit.severity] for number, rank in inline.get(hit.path, ())):
                 continue
             held = best.get((hit.path, hit.line))
-            if held is None or SEVERITY_RANK[hit.severity] < SEVERITY_RANK[held.severity]:
+            if held is None or (SEVERITY_RANK[hit.severity], SEVERITY_RANK[hit.judged or hit.severity]) < (SEVERITY_RANK[held.severity], SEVERITY_RANK[held.judged or held.severity]):
                 best[(hit.path, hit.line)] = hit
         found = package.shared["skl_008_flows"] = list(best.values())
     return found

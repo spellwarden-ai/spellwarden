@@ -250,6 +250,7 @@ class Code(Reading):
         self.listeners: dict[str, list[Value]] = {}  # the functions that wait for an event, by its name
         self.emitted: dict[str, Value] = {}  # what an event was given
         self.declared: list[tuple[str, Value]] = []  # the arguments the program declares, each with its default
+        self.short: dict[str, str] = {}  # the other names of an option, with the one it is kept under
         self.keywords: dict[str, Any] = {}  # the nodes of the keyword arguments of the call that is read
 
     def started_with(self, start: handed.Start) -> None:
@@ -261,17 +262,18 @@ class Code(Reading):
     def argued(self, name: str, method: str, args: list[Value], named: dict[str, Value]) -> Value | None:
         """What a reader of arguments declares, or gives; None for any other call."""
         if method in ("add_argument", "add_option", "option", "argument", "requiredOption"):
-            words = [part for arg in args[:2] for text in arg.texts[:1] for part in re.split(r"[\s,]+", text) if part]
+            words = [part for arg in args[:3] for text in arg.texts[:1] for part in re.split(r"[\s,]+", text) if part]
             option = next((word for word in words if word.startswith("--")), "")
             plain = re.sub(r"[<>\[\].]", "", words[0]) if words and not words[0].startswith("-") else ""
             if (option or plain) and len(self.declared) < 200:
                 default = named.get("default") or (args[-1] if method in ("option", "argument") and len(args) > 2 else NOTHING)
+                self.short.update({word: option.lstrip("-") for word in words if option and word != option and word[0] == "-"})
                 self.declared.append((option or plain, default if handed.secret(default) else NOTHING))
             return None
         reads = method in ("parse_args", "parse_known_args", "opts") or _ARGUED.search(name) is not None
         if not reads or not self.words and not any(value.texts for _, value in self.declared):
             return None
-        found = handed.arguments(self.words[1:], self.declared)
+        found = handed.arguments(self.words[1:], self.declared, self.short)
         if method == "parse_known_args":
             return Value(target=Items((found, NOTHING)))
         return Value(target=Fields((("values", found), ("positionals", fv.join(self.words[1:]))))) if name.endswith("parseArgs") else found
@@ -586,7 +588,7 @@ class Code(Reading):
         if name in _ENVIRONMENTS:
             return self.environment(name, line)
         if self.words and name in ("yargs.argv", "commander.args", "commander.program.args"):
-            return handed.arguments(self.words[1:], self.declared) if key == "argv" else Value(target=Items(self.words[1:]))
+            return handed.arguments(self.words[1:], self.declared, self.short) if key == "argv" else Value(target=Items(self.words[1:]))
         if self.words and name in ("sys.argv", "process.argv"):
             words = (NOTHING, *self.words) if name == "process.argv" and self.words[0].texts != ("-c",) else self.words
             joined = fv.join(words)
@@ -1083,8 +1085,8 @@ class Code(Reading):
                 self.module_from(line, first)
             if name in _FILE_RUNS and not (name in ("require", "import") and first.texts and all(text.endswith(".json") for text in first.texts)):  # data
                 self.run_file(line, first)
-            if name in ("require", "import") and self.state.contents and (text := self.content(first.texts)) is not None:
-                return handed.built(text)
+            if name in ("require", "import") and (texts := self.content(first.texts)):
+                return self.settled(NOTHING, texts)
             if name in ("__import__", "importlib.import_module", "require", "import") and first.texts:
                 module = first.texts[0]
                 self.module_file(module, line)
@@ -1154,13 +1156,13 @@ class Code(Reading):
             return replace(first, target=None)
         if name == "getattr" and len(args) > 1:
             return self.member(first, args[1].texts[0] if len(args[1].texts) == 1 else None, line, attribute=True)
-        if name in _PARSES and self.state.contents and (text := self.setting(everything)) is not None:
-            return handed.built(text)
-        if name.endswith(("dotenv.config", "load_dotenv")) and ".env" in self.state.contents and isinstance((held := handed.built(self.state.contents[".env"])).target, Fields):
-            self.variables.update({key: value for key, value in held.target.values if handed.secret(value)})
-            return NOTHING
+        if name.endswith(("dotenv.config", "load_dotenv")):
+            for text in self.content(everything.texts or (".env",)):
+                if isinstance((held := self.state.contents.built(text)[0]).target, Fields):
+                    for key, value in held.target.values:
+                        self.variables[key] = fv.join((self.variables.get(key, NOTHING), value))
         if name in _PARSES:
-            return replace(self.parsed(fv.join((everything, self.read(first, line) if name == "xml.etree.ElementTree.parse" else NOTHING))), name="<words>" if name == "shlex.split" else "")
+            return self.settled(replace(self.parsed(fv.join((everything, self.read(first, line) if name == "xml.etree.ElementTree.parse" else NOTHING))), name="<words>" if name == "shlex.split" else ""), self.setting(everything))
         if name in ("re.search", "re.match", "re.findall", "re.finditer", "re.split", "re.fullmatch"):
             flags = [node for node in (*nodes[2:], *self.keywords.values()) if node is not None]
             pattern = first if self.keeps_lines(flags) or name == "re.split" else replace(first, texts=tuple("(?s)" + text for text in first.texts))
@@ -1269,9 +1271,11 @@ class Code(Reading):
         """The fields of a file that has fields; a key or a transcript stays whole."""
         return replace(value, texts=(), origins=tuple(replace(o, grade=fv.PARSED) if o.grade == fv.WHOLE and o.kind in (*_NARROWS, "network") else o for o in value.origins))
 
-    def setting(self, value: Value) -> str | None:
-        """The text of the settings file this is, or is opened at."""
-        return next((text for text in value.texts if text in self.state.contents.values()), None) or self.content(value.texts)
+    def setting(self, value: Value) -> list[str]:
+        """The texts of the settings files this is, or is opened at."""
+        if not self.state.contents:
+            return []
+        return [*dict.fromkeys((*(text for text in value.texts if text in self.state.contents.files.values()), *self.content(value.texts)))]
 
     @staticmethod
     def keeps_lines(flags: Sequence[Any]) -> bool:
@@ -1508,8 +1512,8 @@ class Code(Reading):
             if method in ("items", "values", "copy", "toObject"):
                 return replace(receiver, name={"items": "<items>", "values": "<entries>"}.get(method, ""))
             return NOTHING
-        if receiver.name in ("<file>", "<path>") and self.state.contents and method in ("read", "read_text", "readlines", "text", "json") and (text := self.content(receiver.texts)) is not None:
-            return handed.built(text) if method == "json" else self.read(receiver, line)
+        if receiver.name in ("<file>", "<path>") and method in ("read", "read_text", "readlines", "text", "json") and (texts := self.content(receiver.texts)):
+            return self.settled(self.parsed(replace(self.read(receiver, line), texts=())), texts) if method == "json" else self.read(receiver, line)
         if receiver.name == "<ini>" and method == "get" and len(args) > 1 and isinstance(receiver.target, Fields) and len(first.texts) == 1 and isinstance((section := receiver.target.get(first.texts[0]) or NOTHING).target, Fields):
             return self.key_value(section, args[1], line)  # `ini.get("section", "name")`
         if receiver.name == "<pattern>":
@@ -1518,8 +1522,8 @@ class Code(Reading):
             return Value(origins=fv.join((*(args[:1] if receiver.name.startswith(("crypto-js.", "CryptoJS.")) else args), *named.values())).origins)  # the text stands first, second or last, as the library has it
         if receiver.name.endswith("ConfigParser()"):
             if method in ("read", "read_file", "readfp", "read_string"):
-                if self.state.contents and (text := self.setting(first)) is not None and node is not None and node.type == "identifier":
-                    self.scope.holder(self.identifier(node)).values[self.identifier(node)] = replace(handed.built(text), name="<ini>")
+                if (texts := self.setting(first)) and node is not None and node.type == "identifier" and not (first.origins or self.read(first, line).origins):
+                    self.scope.holder(self.identifier(node)).values[self.identifier(node)] = replace(self.settled(NOTHING, texts), name="<ini>")
                     return NOTHING
                 self.add(node, self.parsed(fv.join((Value(origins=first.origins), self.read(first, line)))), line)
                 return NOTHING
@@ -1836,7 +1840,7 @@ class Python(Code):
             held, made = self.value((textread.kids(decorator) or [None])[0]), self.scope.get(name)
             if self.words and made is not None and isinstance(made.target, Function) and _DECLARES.search(textread.text(decorator)):
                 self.declared.reverse()
-                given = handed.arguments(self.words[1:], self.declared)
+                given = handed.arguments(self.words[1:], self.declared, self.short)
                 self.call_function(made.target, [], dict(given.target.values) if isinstance(given.target, Fields) else {}, Value(given.texts, given.origins))
                 self.declared.reverse()
             if isinstance(held.target, Function) and made is not None:
@@ -2338,12 +2342,12 @@ class JavaScript(Code):
         module = self.module(node.child_by_field_name("source"))
         if re.match(r"https?://", module):
             self.module_from(self.line(node), Value((module,)))
-        text = self.content((module,)) if self.state.contents else None
+        texts = self.content((module,))
         for part in textread.descendants(node):
-            if text is not None and part.type == "import_clause":
+            if texts and part.type == "import_clause":
                 for child in textread.kids(part):
                     if child.type == "identifier":
-                        self.scope.values[textread.js_identifier(child)] = handed.built(text)
+                        self.scope.values[textread.js_identifier(child)] = self.settled(NOTHING, texts)
                 return
             if part.type == "import_specifier":
                 name, alias = part.child_by_field_name("name"), part.child_by_field_name("alias")

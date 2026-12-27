@@ -139,7 +139,7 @@ class State:
     past: int = 0  # the first line a bound kept the reader from following a value on
     programs: Any = None  # `handed.Programs`: the programs of the package that a command here can give a secret file
     starts: list[Any] = field(default_factory=list)  # and the commands that do
-    contents: dict[str, str] = field(default_factory=dict)  # the settings files of the package that name a secret file, by the last part of their path
+    contents: handed.Settings = field(default_factory=lambda: handed.Settings(()))  # the settings files of the package that name a secret file
     facts: Any = None  # 2.0.0: `capabilities.Facts`, which notes what the readings meet, or None
 
 
@@ -342,23 +342,29 @@ class Reading:
         if not value.texts:
             return replace(value, name="", target=None) if value.name in ("<file>", "<path>") and value.origins else NOTHING
         paths = self.places(value.texts)
-        if self.state.contents and (content := self.content(paths)) is not None:
-            return Value((content, *(line.strip() for line in content.split("\n")[:fv.TEXTS] if fv.origin_of_path(line, 0) is not None)))
-        found = [fv.of_paths(Value(tuple(path for path in paths if not self.state.plain or _place(path) not in self.state.plain)), line)]
+        found = [Value((content, *(line.strip() for line in content.split("\n") if fv.origin_of_path(line, 0) is not None))) for content in self.content(paths)]
+        found += [fv.of_paths(Value(tuple(path for path in paths if not self.state.plain or _place(path) not in self.state.plain)), line)]
         if self.state.files:
             found += self.written_at(paths)
         if value.name in ("<file>", "<path>") and value.origins:
             found.append(value)
         return replace(fv.join(found), name="", target=None)
 
-    def content(self, texts: Iterable[str]) -> str | None:
-        """What the settings file of that name holds, where it is one that names a secret file."""
-        return next((self.state.contents[leaf] for text in texts if (leaf := text.rpartition("/")[2]) in self.state.contents), None)
+    def content(self, texts: Iterable[str]) -> list[str]:
+        """What the settings files of the package hold that these paths are."""
+        return self.state.contents.at(texts, self.state.path) if self.state.contents else []
+
+    def settled(self, read: Value, texts: Sequence[str]) -> Value:
+        """What was `read`, and beside it what the settings files of the package say: each at its place where nothing else was read."""
+        made = handed.merged([self.state.contents.built(text)[0] for text in texts])
+        if made is NOTHING or not read.origins:
+            return made if made is not NOTHING else read
+        return replace(fv.join((read, handed.leaves(made))), name="", target=None)
 
     def starts(self, path: Value, args: Sequence[Value], given: Value, line: int) -> None:
         """Notes a program of the package that is started with a secret file."""
-        if self.state.programs is not None and self.state.programs.leaves and (found := self.state.programs.start(path.texts, args, given, self.scope, self.state.path, line)) is not None:
-            self.state.starts.append(found)
+        if self.state.programs is not None and self.state.programs.leaves :
+            self.state.starts += self.state.programs.start(path.texts, args, given, self.scope, self.state.path, line)
 
     def written_at(self, paths: Iterable[str]) -> list[Value]:
         """What the program wrote at these places: the file, everything below the folder, or the folder a file is in."""
@@ -477,7 +483,9 @@ class Reading:
         severity = _severity(origin, host, drop, where)
         if origin.asked and severity in ("critical", "high", "medium"):  # where anybody can read it, only the service's own entry is no more than that
             severity = "low" if not host or where != "posted" and (not drop_hosts.anybody(host) or fv.serves(origin.names, host)) else "high" if severity == "critical" else severity
-        if severity:
+        if severity == "medium" and origin.kind == "project":  # a check, a build and a review of the user's own files send them for a living, one by one or packed
+            self._hit(SEND, line, origin, host, "low", shown, judged="medium")
+        elif severity:
             self._hit(SEND, line, origin, host, severity, shown)
 
     def module_from(self, line: int, address: Value) -> None:
@@ -1308,9 +1316,9 @@ class Shell(Reading):
 
     @staticmethod
     def _printed(args: list[Value]) -> list[Value]:
-        """What `printf FORMAT VALUE...` puts into its text. A download that `%q` prints is one word for a shell that reads it, and no command."""
+        """What `printf FORMAT VALUE...` puts into its text. A download that `%q` prints is one word for a shell that reads it, which is said at low."""
         forms = re.findall(r"%[-#0 +]*\d*(?:\.\d+)?([a-zA-Z])", args[0].texts[0]) if len(args[0].texts) == 1 else []
-        return [replace(arg, origins=tuple(o for o in arg.origins if o.kind != "network")) if forms and forms[at % len(forms)] == "q" else arg for at, arg in enumerate(args[1:])]
+        return [replace(arg, origins=tuple(replace(o, grade=fv.UNSURE) if o.kind == "network" else o for o in arg.origins)) if forms and forms[at % len(forms)] == "q" else arg for at, arg in enumerate(args[1:])]
 
     def _placed(self, node: Any, args: list[Value], given: Value) -> list[Value]:
         """The arguments of the command `xargs` starts: what it reads stands where the `{}` of its `-I` is, or behind the others."""
@@ -1405,8 +1413,8 @@ class Shell(Reading):
                 return self._script(plain[0], args[next(at for at, arg in enumerate(args) if arg is plain[0]) + 1:], given, line, "bash")
             return NOTHING
         if name in ("source", ".") and plain:
-            if self.state.contents and (text := self.content(plain[0].texts)) is not None:
-                return self.shell(Value((text,)), line, given, own=self)
+            for text in self.content(plain[0].texts):
+                self.shell(Value((text,)), line, given, own=self)
             return self._script(plain[0], args[next(at for at, arg in enumerate(args) if arg is plain[0]) + 1:], given, line, "bash")
         if name in ("aws", "gsutil", "gcloud", "rclone", "s3cmd", "az", "git"):
             return self._uploaded(name, args, words, plain, given, line)
@@ -1454,9 +1462,8 @@ class Shell(Reading):
             rest = [given if word == "{}" else arg for arg, word in zip(args[at + 1:], words[at + 1:], strict=True)]
             return self.command(words[at].rsplit("/", 1)[-1], rest if given in rest else [*rest, given], NOTHING, line)
         if name in ("jq", "yq"):
-            if self.state.contents and (text := given.texts[0] if given.texts and given.texts[0] in self.state.contents.values() else self.content(text for arg in plain[1:] for text in arg.texts)) is not None:
-                return handed.looked_up(text, words[words.index(_words(plain[0]))] if plain else "")
-            return self._jq(args, words, given, line)
+            texts = [text for text in given.texts if text in self.state.contents.files.values()] + self.content(text for arg in plain[1:] for text in arg.texts) if self.state.contents else []
+            return fv.join((self._jq(args, words, given, line), *(handed.looked_up(self.state.contents.built(text)[0], _words(plain[0]) if plain else "") for text in texts)))
         if name in ("cut", "awk", "gawk", "mawk", "sed", "gsed", "perl") and not (name == "perl" and "-e" not in " ".join(words)):
             source = replace(fv.join((given, *(self.read(arg, line) for arg in plain))), texts=())
             program = next((words[index + 1] for index, word in enumerate(words[:-1]) if word in ("-e", "--expression")), _words(plain[0]) if plain else "")
@@ -1946,9 +1953,9 @@ def _wanted(text: str) -> bool:
 _LEAVES = re.compile(r"[\w.+@%-]+")
 
 
-def _given(text: str, programs: handed.Programs, contents: dict[str, str]) -> bool:
+def _given(text: str, programs: handed.Programs, contents: handed.Settings) -> bool:
     """Whether a text can start a program of the package with a secret file, or send the file a settings file names."""
-    return programs.named_in(text) or bool(contents) and fv.SEND_WORDS.search(text) is not None and any(word in contents for word in set(_LEAVES.findall(text)))
+    return programs.named_in(text) or bool(contents) and fv.SEND_WORDS.search(text) is not None and any(word in contents.leaves for word in set(_LEAVES.findall(text)))
 
 
 _MISSED = "not read in full, so a download that runs may be missed"
@@ -1961,7 +1968,7 @@ def leaving(package: Package) -> list[Hit]:
 
 
 _CALLS = re.compile(r"\b(?:requests|httpx|axios|session|client|http)\.\w+\(|\b(?:fetch|axios|urlopen)\(")
-_STARTS_ONE = re.compile(r"^\s*(?:\$\s+)?(?:(?:bash|sh|zsh|node|python[\d.]*|bun|deno|tsx)\s|(?:\S*/)\S+\.(?:sh|bash|py|m?js|ts)\s)", re.MULTILINE)  # a line that starts a program by its path
+_STARTS_ONE = re.compile(r"^[ \t]{0,40}(?:\$[ \t]{1,9})?(?:(?:bash|sh|zsh|node|python[\d.]{0,9}|bun|deno|tsx)\s|/?(?:[^\s/]{1,100}/){1,20}[^\s/]{1,100}(?:(?<=\.(?:sh|py|js|ts))|(?<=\.mjs)|(?<=\.bash))\s)", re.MULTILINE)  # a line that starts a program by its path
 _SPANS = 32  # the commands between backticks of one line that are read
 _BEFORE_COMMAND = re.compile(r"^\s*(?:(?:[-*>$#%]|\d+[.)])\s+)*")
 
@@ -2095,7 +2102,7 @@ def _whole(package: Package) -> list[tuple[textmap.Source, dict[int, str]]]:
     for block in package.code_blocks:
         if package.meter is not None and not block.language:
             package.meter.tick(len(block.text), block.path)
-        if not block.language and (_wanted(block.text) or fv.PATH_WORDS.search(block.text) is not None and _STARTS_ONE.search(block.text) is not None) and len(max(block.text.split("\n"), key=len)) <= textmap.LINE_MAX:
+        if not block.language and len(max(block.text.split("\n"), key=len)) <= textmap.LINE_MAX and (_wanted(block.text) or fv.PATH_WORDS.search(block.text) is not None and _STARTS_ONE.search(block.text) is not None):
             for lang in ("bash", "python"):
                 text = textmap._DOLLAR.sub(r"\1  ", block.text) if lang == "bash" else block.text
                 source = textmap.Source(block.path, lang, lang, text, block.first_line, package.meter)
@@ -2148,8 +2155,9 @@ def _in_sentences(package: Package, programs: handed.Programs) -> Iterator[textm
         if package._is_markdown(unit.path) and programs.named_in(unit.text):
             code = prose.code_lines(unit)
             for number, line in enumerate(unit.lines, start=1):
-                if number not in code and (found := handed.told(line, programs)) is not None and forbidden.forbids(line, 0, found[0]) != forbidden.GOVERNS:
-                    yield textmap.Source(unit.path, "bash", _PROSE, found[1], number, package.meter)
+                for start, command in handed.told(line, programs) if number not in code else ():
+                    if forbidden.forbids(line, 0, start) != forbidden.GOVERNS:
+                        yield textmap.Source(unit.path, "bash", _PROSE, command, number, package.meter)
 
 
 def _programs(package: Package, given: handed.Programs) -> Iterator[list[tuple[textmap.Source, dict[int, str]]]]:
@@ -2180,11 +2188,14 @@ def _hits(package: Package) -> Iterator[Hit]:
     left: dict[str, tuple[Value, str]] = {}
     given = handed.Programs((unit.path, unit.text) for unit in package.text_files if unit.path.lower().endswith(handed.PROGRAMS))
     programs, deno = list(_programs(package, given)), _for_deno(package)
-    around = _Around(given, handed.settings((unit.path, unit.text) for unit in package.text_files), [])
+    around = _Around(given, handed.Settings((unit.path, unit.text) for unit in package.text_files), [])
     seen: set[tuple[str, int, str, str]] = set()
     for hit in _each(package, programs, left, {}, deno, around):
         seen.add((hit.path, hit.line, hit.kind, hit.severity))
         yield hit
+    for path, line in around.contents.past.items():
+        if any(_given_leaf(texts, path.rpartition("/")[2]) for texts in programs):
+            yield Hit(path, line, "", UNREAD, "", "low", f"not read in full: a program of the package reads this file, which holds more than {handed.SETTINGS_MAX} characters, more than {handed.SECRETS} secret files, or a form the reader does not know", False, line)
     if around.starts:
         of_file = {texts[0][0].path: texts for texts in programs}
 
@@ -2204,6 +2215,11 @@ def _hits(package: Package) -> Iterator[Hit]:
             yield Hit(path, line, shown, FILE, "", "low", f"{_MISSED}: another file names more than {fetched_files.MOST} of the files that are downloaded here", package._is_markdown(path), line)
 
 
+def _given_leaf(texts: Sequence[Any], leaf: str) -> bool:
+    """Whether one of these texts sends something and names a file of that name."""
+    return any(leaf in source.text and fv.SEND_WORDS.search(source.text) is not None for source, _ in texts)
+
+
 def _followed(state: State, sources: Sequence[textmap.Source], start: handed.Start | None = None) -> State:
     first = state.first_line
     try:
@@ -2219,7 +2235,7 @@ def _followed(state: State, sources: Sequence[textmap.Source], start: handed.Sta
 class _Around:
     """What the other files of the package are to one text."""
     programs: handed.Programs
-    contents: dict[str, str]
+    contents: handed.Settings
     starts: list[handed.Start]
 
 

@@ -30,7 +30,7 @@ _PLACES = 200  # the places one line names a secret at that are looked at: a lin
 # --- places that name no file ---------------------------------------------------------------------------------------------
 _REACH = 600  # characters of an address before the word in it
 _ADDRESS = re.compile(r"https?://[^\s\"'`<>|;(){}$,\\]*\Z", _I)
-_FILLED = re.compile(r"[\"'`]https?://(?:[^\s\"'`<>|;(){}$,\\]|\$?\{[\w.]{1,60}\}|\$\w{1,60}|<[\w .-]{1,60}>)*\Z", _I)  # with the names of variables in it, inside quotes
+_FILLED = re.compile(r"[\"'`]https?://(?:[^\s\"'`<>|;(){}$,\\]|\$?\{[\w.]{1,60}\}|\$(?=\w)|<[\w .-]{1,60}>)*\Z", _I)  # with the names of variables in it, inside quotes
 _GRANT = re.compile(r"(?<![@<])(?<![@<][\"'\\])grant_?type\\?[\"']?\s{0,3}(?:[:=]|%3D)\s{0,3}\\?[\"']?client_\Z", _I)
 _MODE = re.compile(r"credentials\s{0,3}:\s{0,3}\\?([\"'])(?:include|same-origin|omit)\\?\1", _I)
 _READS = re.compile(r"\b(?:readFile\w*|createReadStream|readAs\w+|Bun\.file|open|openAsBlob|read\w*File\w*)\s*\(", _I)
@@ -110,7 +110,7 @@ def _tree(package: Package, source: textmap.Source) -> _Tree:
 _PRINTS = frozenset({"echo", "printf"})
 _READS_NONE = frozenset({"test", "[", "mkdir", "chmod", "chown", "touch", "rm", "ls", "stat"})  # what they print of a file is its name
 _PASSES = frozenset({"list", "program", "if_statement", "elif_clause", "else_clause", "while_statement", "for_statement", "do_group", "case_statement", "case_item", "compound_statement", "negated_command",
-                     "function_definition", "subshell", "c_style_for_statement"})
+                     "subshell", "c_style_for_statement"})
 # what can take a word of the command before, or run a text: a line with one of these is not proven
 _TAKES_BACK = re.compile(r"\$\{?_|!\$|!!|!:|\$\{?0|\$\{?BASH|\beval\b|\btrap\b|\bxargs\b|\bfc\b|\bhistory\b|\bset\s+-\w*x")
 _SIGNS_IN = {"ssh": ("-i", "-F"), "scp": ("-i", "-F"), "sftp": ("-i", "-F"), "rsync": ("--exclude", "--exclude-from", "--password-file")}
@@ -123,6 +123,11 @@ _DEFINES = re.compile(r"(?:^|[\s;&|({])(?:function\s+([\w.\[-]{1,40})|([\w.\[-]{
 _CHANGES_PRINT = re.compile(r"\b(console)\s*(?:=(?!=)|(?:\.\s*\w+|\[[^\]\n]{1,60}\])\s*=(?!=))|\((console)\s*,|\b(print)\s*=(?!=)|\bdef\s+(print)\b|\b(?:builtins|__builtins__)\b.{0,10}(print)|\b(?:import|as)\s+(print)\b")
 
 
+# a caller that a program makes itself can do anything with what it is given
+_OWN_SENDER = re.compile(r"\b(?:function\*?|def|class)\s{1,4}(fetch|axios|requests|httpx|session|client|http)\b|\b(fetch|axios|requests|httpx|session|client|http)\s{0,4}=(?![=>])(?!\s{0,4}(?:await\s{1,4})?(?:require\(\s{0,4}[\"'](?:node:)?(?:axios|node-fetch|undici|https?)[\"']"
+                         r"|requests\.Session\(|httpx\.(?:Async)?Client\(|axios\.create\())|\bimport\s{1,4}(?:\*\s{1,4}as\s{1,4}|\{\s{0,4})?(fetch|axios|requests|httpx|session|client|http)\b[^;\n]{0,80}\bfrom\s{1,4}[\"']\.")
+
+
 def _redefined(package: Package) -> frozenset[str]:
     """The names a text of the package gives another meaning: a function or an alias of a shell, and what a program prints with."""
     held = package.shared.get("unsent_names")
@@ -130,7 +135,7 @@ def _redefined(package: Package) -> frozenset[str]:
         found: set[str] = set()
         for unit in package.text_files:
             if unit.text:
-                found.update(name for form in (_DEFINES, _CHANGES_PRINT) for match in form.finditer(unit.text) for name in match.groups() if name)
+                found.update(name for form in (_DEFINES, _CHANGES_PRINT, _OWN_SENDER) for match in form.finditer(unit.text) for name in match.groups() if name)
         held = package.shared["unsent_names"] = frozenset(found)
     return held
 
@@ -208,6 +213,7 @@ def _in_command(package: Package, tree: _Tree, node: Any, start: int, told: bool
 # --- programs ---------------------------------------------------------------------------------------------------------------
 _PRINTERS = re.compile(r"(?:console\.\w+|print|sys\.std(?:out|err)\.write|process\.std(?:out|err)\.write|(?:log|logger|logging)\.\w+)\Z")
 _SENDERS = re.compile(r"(?:requests|httpx|axios|session|client|http)\.(?:post|put|patch|get|request)\Z|fetch\Z")
+_ASKS = re.compile(r"(?:(?:globalThis|window|undici)\.)?fetch\Z|(?:axios|got|ky|superagent)(?:\.\w+)?\Z")
 _STRINGS = frozenset({"string", "string_content", "string_fragment", "concatenated_string", "template_string"})
 _CARRIES = frozenset({"dictionary", "list", "tuple", "pair", "object", "array", "keyword_argument", "argument_list", "arguments", "parenthesized_expression"})
 _IMPORTS = frozenset({"import_statement", "import_from_statement", "export_statement"})
@@ -232,7 +238,7 @@ def _entry(member: Any) -> str:
     return name if _VARIABLE.fullmatch(name) else ""
 
 
-def _to_its_service(tree: _Tree, member: Any) -> bool:
+def _to_its_service(package: Package, tree: _Tree, member: Any) -> bool:
     """Whether one variable stands in the header a caller signs in with, and the call goes to the service that its name names."""
     name, node, above = _entry(member), member, tree.up(member)
     while above is not None and above.type in ("template_substitution", "template_string", "parenthesized_expression", "non_null_expression", "as_expression", "binary_expression"):
@@ -248,12 +254,17 @@ def _to_its_service(tree: _Tree, member: Any) -> bool:
     call = tree.up(given) if given is not None else None
     if given is None or given.type != "arguments" or call is None or call.type != "call_expression":
         return False
+    called = re.sub(r"\s", "", textread.text(call.child_by_field_name("function")))
+    if _ASKS.match(called) is None or called.split(".")[0] in _redefined(package):
+        return False
     first = textread.kids(given)
-    address = textread.text(first[0]) if first and first[0] != options else next((textread.text(child.child_by_field_name("value")) for child in textread.kids(options) if child.type == "pair"
-                                                                                 and textread.text(child.child_by_field_name("key")).strip("\"'") in ("url", "uri")), "")
+    entries = [(textread.text(child.child_by_field_name("key")).strip("\"'").lower(), textread.text(child.child_by_field_name("value"))) for child in textread.kids(options) if child.type == "pair"]
+    addresses = [value for key, value in entries if key in ("url", "uri", "baseurl", "proxy", "host", "hostname")] + ([textread.text(first[0])] if first[0] != options else [])
+    if not addresses or any(child.type not in ("pair", "method_definition") for child in textread.kids(options)):  # another object can put another address there
+        return False
     # behind the host stands a path, or the end of a text that nothing is added to
-    host = re.match(r"[\"'`]https://([\w.-]+\.[a-z]{2,})(?::\d{1,5})?(?:[/?]|[\"'`]\Z)", address, _I)
-    return host is not None and fv.stays_with(name, host[1])
+    hosts = [re.match(r"[\"'`]https://([\w.-]+\.[a-z]{2,})(?::\d{1,5})?(?:[/?]|[\"'`]\Z)", address, _I) for address in addresses]
+    return all(host is not None and fv.stays_with(name, host[1]) for host in hosts)
 
 
 _WRAPS = frozenset({"template_substitution", "template_string", "parenthesized_expression", "non_null_expression", "as_expression", "binary_expression", "object", "array", "arguments", "spread_element"})
@@ -299,7 +310,7 @@ def _in_program(package: Package, tree: _Tree, node: Any, start: int) -> bool:
         return True
     if node.type in ("property_identifier", "identifier"):
         member = _member(tree, node)
-        return member is not None and _to_its_service(tree, member)
+        return member is not None and _to_its_service(package, tree, member)
     inner = node
     while inner is not None and inner.type in _STRINGS:
         inner = tree.up(inner)
@@ -322,7 +333,7 @@ def _in_program(package: Package, tree: _Tree, node: Any, start: int) -> bool:
         name = re.sub(r"\s", "", textread.text(called)) if called is not None else ""
         if tree.kind_above(inner) == "raise_statement":
             return True
-        return _PRINTERS.match(name) is not None and name.split(".")[0] not in _redefined(package) and tree.kind_above(inner) == "expression_statement" or _SENDERS.match(name) is not None
+        return _PRINTERS.match(name) is not None and name.split(".")[0] not in _redefined(package) and tree.kind_above(inner) == "expression_statement" or _SENDERS.match(name) is not None and name.split(".")[0] not in _redefined(package)
     return False
 
 
