@@ -44,7 +44,7 @@ The text report's section, for a scan with findings of two rules:
 How to fix
   SW-CFG-013 Add the server's read-only switch, and give write access to a separate entry that stays disabled until the work needs it.
     https://spellwarden.ai/docs/rules/sw-cfg-013?utm_source=scanner&utm_medium=cli&utm_campaign=rule-fix
-  SW-SKL-009 Pin each install to an exact version, for example package==1.4.2 for pip, and add a lock file or hashes where the tool supports them.
+  SW-SKL-009 Pin each install to an exact version, such as package==1.4.2, take it from the public index or one your organisation runs, and add a lock file or hashes where the tool supports them.
     https://spellwarden.ai/docs/rules/sw-skl-009?utm_source=scanner&utm_medium=cli&utm_campaign=rule-fix
 ```
 

@@ -236,6 +236,10 @@ def _asks_how_it_is(line: str, near: Sequence[str]) -> bool:
     return all(_only_picks(stage) and _UNPACKS.match(stage) is None for stage in _STAGE.split(line)[1:])
 
 
+# `tar` hands every file of the archive to a command
+_HANDS_TO_A_COMMAND = re.compile(r"\btar\b[^|;&\n]{0,300}?\s--(?:to-command|checkpoint-action)\b")
+
+
 def _is_run(line: str, near: Sequence[str], said: bool) -> bool:
     """What the line brings is run: the name that holds it stands where a command does near it (`CMD=$(...)`, `$CMD`), or a sentence that names such a call says so."""
     held = _INTO_A_NAME.match(line)
@@ -276,7 +280,7 @@ def fetches(lines: Sequence[str], number: int, curl: Callable[[], bool], said: b
     if len(line) > _LINE or any(_names_anybody(text[:2000]) for text in near if "://" in text) \
             or any(drop_hosts.anybody(host) for host in _DOTTED.findall(line)[:_WORDS_MAX] if _LOOPBACK.fullmatch(host) is None):
         return MEDIUM
-    if _is_run(line, near, said):
+    if _is_run(line, near, said) or _HANDS_TO_A_COMMAND.search(line) is not None:
         return MEDIUM
     if _brings_no_page(line, near) or said and _only_named(line) or _asks_how_it_is(line, near) and any(_LOOPBACK.fullmatch(host) is None for host in _HOST.findall(line) or [""]):
         return MARKED

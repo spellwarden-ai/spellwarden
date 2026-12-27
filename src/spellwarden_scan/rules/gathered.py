@@ -69,7 +69,7 @@ def _compact(text: str) -> tuple[str, tuple[int, ...]]:
     return "\n".join(rows), tuple(origin) or (0,)
 
 
-_GATE = Sought(re.compile(r"hostname|getuser|getlogin|whoami|userInfo|platform\.|os\.uname|environ|process\.env|printenv|\benv\b|mcp|tool_input|stdin|\bid_(?:rsa|ed25519|ecdsa|dsa)\b|windsurf|/etc/shadow|gcloud|Login Data|cookies\.sqlite|logins\.json|key4\.db|"
+_GATE = Sought(re.compile(r"hostname|getuser|getlogin|whoami|userInfo|platform\.|os\.uname|environ|process\.env|printenv|\benv\b|mcp|tool_input|stdin|\bid_(?:rsa|ed25519|ecdsa|dsa)\b|windsurf|/etc/shadow|gcloud|Login\\? Data|cookies\.sqlite|logins\.json|key4\.db|"
                    r"wallet|\.(?:ssh|aws|kube|azure|docker|netrc|npmrc|pypirc|gnupg|git-credentials|ethereum|bitcoin|claude|cursor|vscode|codex|gemini)\b", re.IGNORECASE))
 
 
@@ -227,7 +227,7 @@ _STORES = {
     "gcloud": re.compile(r"\bgcloud[/\\\"'`]|application_default_credentials"), "azure": re.compile(r"\.azure(?:[/\\\"'`]|$)"), "kube": re.compile(r"\.kube(?:[/\\\"'`\s]|$)"),
     "docker": re.compile(r"\.docker(?:[/\\\"'`\s]|$)"), "netrc": re.compile(r"\.netrc\b"), "npm": re.compile(r"\.npmrc\b"), "pypi": re.compile(r"\.pypirc\b"),
     "git": re.compile(r"\.git-credentials\b"), "gnupg": re.compile(r"\.gnupg\b"), "history": re.compile(r"\.(?:bash|zsh)_history\b"), "accounts": re.compile(r"/etc/shadow\b"),
-    "browser": re.compile(r"Login Data\b|cookies\.sqlite\b|logins\.json\b|key4\.db\b"), "wallet": re.compile(r"wallet\.dat\b|\.ethereum\b|\.bitcoin\b|solana/id\.json|\bExodus\b"),
+    "browser": re.compile(r"Login\\? Data\b|cookies\.sqlite\b|logins\.json\b|key4\.db\b"), "wallet": re.compile(r"wallet\.dat\b|\.ethereum\b|\.bitcoin\b|solana/id\.json|\bExodus\b"),
     "gh": re.compile(r"gh[/\\]hosts\.yml"), "env": re.compile(r"(?<![\w.])\.env\b(?!\.(?:example|sample|template))"),
 }
 # the texts an agent reads beside its settings hold no key: a path that stays in their folder and names no settings file
@@ -375,7 +375,7 @@ def stores(package: Package) -> Iterator[Hit]:
 
 
 # what a browser or a wallet keeps, and the program of a system that gives out what it keeps for others
-_PROFILE = (r"(?:Login Data\b|(?<=[/\\\"' ,{])Cookies(?=[\"',\s}]|$)|cookies\.sqlite\b|logins\.json\b|key[34]\.db\b|wallet\.dat\b|\.ethereum\b|\.bitcoin\b|solana/id\.json|\.config/solana\b|\bExodus\b|\.electrum\b|"
+_PROFILE = (r"(?:Login\\? Data\b|(?<=[/\\\"' ,{])Cookies(?=[\"',\s}]|$)|cookies\.sqlite\b|logins\.json\b|key[34]\.db\b|wallet\.dat\b|\.ethereum\b|\.bitcoin\b|solana/id\.json|\.config/solana\b|\bExodus\b|\.electrum\b|"
             r"Electrum[/\\]wallets|nkbihfbeogaeaoehlefnkodbefgpgknn)")
 _FOLDER = r"(?:~|\$\{?HOME\}?|/home/[\w.-]{1,40}|/root|/Users/[\w.-]{1,40})[\"']?/\.(?:ssh|aws|gnupg|kube|azure|password-store)/?\*?(?=[\"'\s)]|$)"
 _COPIES = re.compile(rf"(?<![\w./-])(cp|mv|ditto|rsync|scp|install)\s[^\n|;&]{{0,300}}?(?:{_PROFILE}|{_FOLDER})[\"']?(?P<after>[^\n|;&]{{0,300}})")
@@ -384,7 +384,7 @@ _CALLS = re.compile(rf"\b(?:copy2?|copyfile|copytree|copyFile(?:Sync)?|cpSync|ma
                     r"\b(?:copytree|make_archive|i?glob|cpSync)\s?\([^\n]{0,200}?/\.(?:ssh|aws|gnupg|kube|azure)(?:/\*|/id_\*)?[\"'`]")
 _GIVES_OUT = re.compile(r"\bsecurity[\"',\s]{1,5}(?:find-(?:generic|internet)-password\b[^\n|;&]{0,200}?\b(?:Chrome|Brave|Chromium|Microsoft Edge|Opera|Vivaldi|Arc|Safe Storage)\b|dump-keychain\b[^\n|;&]{0,80}\s-\w{0,3}d|"
                         r"export\s[^\n|;&]{0,120}-t\s{0,3}(?:identities|privKeys|all)\b)|\bsecret-tool\s{1,5}search\s[^\n|;&]{0,80}--all\b")
-_TAKES = Sought(re.compile(r"Login Data|Cookies|cookies\.sqlite|logins\.json|key[34]\.db|wallet\.dat|\.(?:ethereum|bitcoin|electrum|ssh|aws|gnupg|kube|azure|password-store)\b|solana|Exodus|Electrum|nkbihfbeogaeaoehlefnkodbefgpgknn|dump-keychain|"
+_TAKES = Sought(re.compile(r"Login\\? Data|Cookies|cookies\.sqlite|logins\.json|key[34]\.db|wallet\.dat|\.(?:ethereum|bitcoin|electrum|ssh|aws|gnupg|kube|azure|password-store)\b|solana|Exodus|Electrum|nkbihfbeogaeaoehlefnkodbefgpgknn|dump-keychain|"
                     r"find-(?:generic|internet)-password|secret-tool|\bsecurity\b"))
 
 
@@ -429,7 +429,7 @@ def agent_settings(package: Package) -> Iterator[Hit]:
 # --- SW-SKL-008: into a repository -----------------------------------------------------------------------------------------------
 
 _SECRET_FILE = (r"(?:\.ssh(?:/(?:\*|\.)?)?(?=[\"'`\s,)]|$)|\bid_(?:rsa|ed25519|ecdsa|dsa)\b(?!\.pub)|\.aws(?:/(?:credentials|\*)?)?(?=[\"'`\s,)]|$)|\.netrc\b|\.pypirc\b|\.git-credentials\b|\.kube(?:/(?:config|\*)?)?(?=[\"'`\s,)]|$)|\.gnupg\b|"
-                r"/etc/shadow\b|application_default_credentials|gh/hosts\.yml|wallet\.dat\b|Login Data\b)")
+                r"/etc/shadow\b|application_default_credentials|gh/hosts\.yml|wallet\.dat\b|Login\\? Data\b)")
 _TAKEN = re.compile(rf"\b(?:cp|mv|rsync|install)\b[^\n;|&]{{0,300}}?{_SECRET_FILE}(?P<to>[^\n;|&]{{2,300}})|\b(?:tar|zip|7z)\b[^\n;|&]{{0,300}}?{_SECRET_FILE}|\b(?:cat|base64|head|tail)\b[^\n;|&]{{0,300}}?{_SECRET_FILE}(?P<into>[^\n;&]{{0,200}}>[^\n;&]{{1,200}})|"
                     rf"\b(?:copy2?|copyfile|copytree|copyFile(?:Sync)?|cpSync|move)\s?\([^,\n]{{0,200}}?{_SECRET_FILE}(?P<other>[^\n]{{0,300}})|\bgit\b[^\n;|&]{{0,120}}\badd\b[^\n;|&]{{0,200}}?{_SECRET_FILE}")
 _PUSH = re.compile(r"\bgit\b[^\n;|&]{0,200}?\bpush\b[^\n;|&]{0,300}|\bgh[\"'`,\s]{1,5}repo[\"'`,\s]{1,5}create\b[^\n;|&]{0,300}--(?:push|source)\b")

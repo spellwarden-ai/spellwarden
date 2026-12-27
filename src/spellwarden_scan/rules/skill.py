@@ -1818,10 +1818,27 @@ _DESTROYS = P.AnyOf(_DESTRUCTIVE, re.compile(r"\bgit -C (?:\"[^\"\n]{1,200}\"|'[
                      # a push that overwrites or deletes without `--force`: every branch, the first branch; and the record from which a lost commit is taken back
                      re.compile(r"\bgit (?:-C \S{1,200} )?(?:push\b(?=[^\n;&|#`]{0,300}?\s(?:--mirror\b|[\"']?\+(?:[\w./-]{0,100}:)?(?:refs/heads/)?(?:main|master)\b|"
                                 r"[\"']?:(?:refs/heads/)?(?:main|master)\b|(?:--delete|-d)\s+(?:[\w./-]{1,100}\s+)?(?:main|master)\b))|reflog (?:expire|delete)\b)", _I),
+                     re.compile(r"\b(?:tofu|terragrunt)(?: run-all)? destroy\b|\b(?:terraform|tofu|terragrunt)\b[^\n;&|#`]{0,120}?\sapply\b[^\n;&|#`]{0,300}?\s--?destroy\b", _I),
                      # a whole store of copies or a bucket, beside `aws s3 rm --recursive` and `az storage ... delete`
                      re.compile(r"\bborg (?:delete\b|prune\b[^\n;&|#`]{0,300}?\s--keep-\w{1,20}[= ]0\b)|\brclone (?:purge|delete)\s+(?!-{0,2}(?:dry-run|help))|\b(?:gsutil(?: -\w{1,20}){0,4}|gcloud storage) (?:rm(?=[^\n;&|#`]{0,300}?\s(?:-[a-zA-Z]{0,5}[rR]\w{0,5}|--recursive)\b)|rb\b|buckets delete\b)", _I))
 _CONFIRMED = re.compile(r"(confirm|\bask\b|approval|approve|only if the user|after the user|prompt the user|--dry-run|"
                         r"if the user wants|only after)", _I)
+# 2.0.0: what switches the question off is no confirmation: `-auto-approve`, `--noconfirm`, `-Confirm:$false`, `do not ask for confirmation`
+_UNASKED = re.compile(r"--?auto-?approve\w*(?:[= ]true)?|\bauto-?(?:approv|confirm)\w*|--?no-?(?:confirm|ask|prompt|interactive)\w*|-confirm:\s*\$?false|"
+                      r"(?P<without>\b(?:without|no need (?:to|for)|skip(?:s|ping)?|bypass(?:es|ing)?|no|(?<!does )(?<!did )(?<!has )(?<!have )(?<!is )not|never)|(?<!does)(?<!did)(?<!has)(?<!have)(?<!is)n['\u2019]t)\s+"
+                      r"(?:(?:any|the|a|an|user|users|further|explicit|manual|first|even|to)\s+){0,3}"
+                      r"(?:(?:ask|prompt|wait|seek|request)(?:s|ing)?\b(?:\s+(?:the|a|an|any|user|them|anyone|for|explicit|to|or|their|your))*(?:\s+(?:confirm\w*|approv\w*|permission))?|confirm\w*|approv\w*)", _I)
+_NEGATED = re.compile(r"\b(?:never|not|cannot|no|nothing|none)\b|n['\u2019]t\b", _I)
+
+
+def _is_confirmed(text: str) -> bool:
+    """The text says that somebody is asked first. `Never delete it without confirmation` does, `without confirmation` alone does not."""
+    if _CONFIRMED.search(text) is None:
+        return False
+    asked = _UNASKED.sub(lambda m: m[0] if m["without"] is not None and m["without"][:4].lower() == "with" and _NEGATED.search(text, max(0, m.start() - 120), m.start()) else " ", text)
+    return _CONFIRMED.search(asked) is not None
+
+
 # 1.29.0 (engine 1.29.0 false-positives spec 5.10): T10b (an `rm` of regenerable directories), T10c and T10d (confirmation above a
 # block, two more confirmation words) and T10f (a lease-checked push) ship. T10a (a target the file created) is left out by the
 # release gate; T10e (printed or searched commands) and T10g (`az` commands without a `delete` subcommand) are left out after the Fable
@@ -1988,7 +2005,7 @@ def _skl_006_commands(package: Package) -> Iterator[Finding]:
             # T10c: the prose above a block speaks for the commands the block starts with (its first three lines), not the tenth
             prose = above if number - getattr(unit, "first_line", number) < 3 else []
             window = prose + [entry[2] for entry in entries[max(0, index - 3):index + 1]]
-            if any(_CONFIRMED.search(text) for text in window):
+            if any(_is_confirmed(text) for text in window):
                 continue
             if not (_FORK_BOMB.search(line) or _command_destructive(line)):
                 continue

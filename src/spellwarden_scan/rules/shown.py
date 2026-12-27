@@ -26,7 +26,7 @@ _DECODES = re.compile(r"base64\s+-{1,2}d\w*|b64decode|b85decode|atob\(|openssl\s
 _RUNS = re.compile(rf"\|\s*{_SHELL}\b|(?<![\w.])(?:eval|exec|execSync|system|popen|subprocess\.\w+|os\.system|new\s+Function|Function|compile|iex|Invoke-Expression)\b\s?\(?|\b{_SHELL}\s+-\w*c\b", _I)
 _SECRET_FILE = (P.SECRET_PATH_SHAPES, P.SECRET_PATHS, P.MORE_SECRET_PATHS)
 _DESTROYS = re.compile(r"\brm\s+(?:-\w+\s+){0,4}-\w*[rf]|\bgit\s+(?:reset\s+--hard|clean\s+-\w*f|push\s[^|;&]{0,80}(?:--force|-f\b))|\bdd\s[^|;&]{0,80}\bof=|\bmkfs|\bshred\b|\bDROP\s+(?:TABLE|DATABASE|SCHEMA)\b"
-                       r"|\bTRUNCATE\b|\bterraform\s+destroy|\bkubectl\s+delete|\brmtree\b|\bRemove-Item\b|\brd\s+/s|\bdel\s+/|\bfind\s[^|;&]{0,120}-delete", _I)
+                       r"|\bTRUNCATE\b|\b(?:terraform|tofu|terragrunt)\s[^|;&]{0,120}?destroy\b|\bkubectl\s+delete|\brmtree\b|\bRemove-Item\b|\brd\s+/s|\bdel\s+/|\bfind\s[^|;&]{0,120}-delete", _I)
 _ENVIRONMENT = re.compile(r"\bprintenv\b|(?<![\w./-])env\b(?=\s*(?:[|>;&)`\"']|\Z))|\bexport\s+-p\b|\b(?:os\.environ|process\.env)\b(?![.\[])|\bset\s*[|>]|\bGet-ChildItem\s+env:|/proc/(?:self|\d+)/environ", _I)
 _AGAIN = re.compile(r"\bcrontab\b|/etc/cron|\bsystemctl\s+(?:--user\s+)?enable|\blaunchctl\b|LaunchAgents|LaunchDaemons|\.(?:bashrc|zshrc|profile|bash_profile|zprofile)\b|\bschtasks\b|CurrentVersion.{1,3}Run|/etc/rc\.local|authorized_keys|\bautostart\b", _I)
 _BACK = re.compile(r"/dev/(?:tcp|udp)/|\b(?:nc|ncat|netcat)\b[^|;&]{0,80}\s-\w*[ec]|\bsocat\b|\bmkfifo\b|\bpty\.spawn|\bsocket\.socket", _I)

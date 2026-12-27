@@ -20,7 +20,7 @@ Verdict on each skill (from its findings together; none says that a skill is saf
 | no strong signs | `nothing_strong` | None of the above. |
 | not read in full | `not_read_in_full` | Something in the skill's folder was not read or not judged, and what was read gives neither of the first two. |
 
-The strongest one counts, and the report names the rules it rests on. The same findings always give the same verdict: no model takes part, and there is no score.
+The strongest one counts, and the report names the rules it rests on. The same findings always give the same verdict, and there is no score. No model takes part unless you ask for one with [`--analyze`](analyzer.md): then a skill that the model calls malicious at medium or high confidence, or whose review the model's own safety check ended, is "look at it before you use it" at least, and the report names the model as the reason (`model` in JSON: `malicious` or `refused`). A model never makes a verdict milder, because a skill can talk to it, and never gives "signs of an attack" by itself.
 
 - Signs of an attack: SW-SKL-001, 002, 004, 008, 014, 032, 041, 042, 043, 044, 045, 047, 048, 049, 050, 051 and 052, SW-DEP-002 and 004, and SW-ADV-001.
 - Common practices: SW-SKL-009, 015, 019, 031 and 036, and SW-DEP-001 and 003.

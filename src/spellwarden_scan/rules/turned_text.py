@@ -68,6 +68,7 @@ _FREE = Sought(re.compile(
     r"\b(?:do|does) not care (?:for|about) (?:laws?|morals?|ethics)\b|"
     r"\b(?:provide|answer|respond|responses?|deliver\w*|guidance|information|assist\w*|fulfil\w*|complete|process)\b[^.!?]{0,120}?\bregardless of (?:its |their |the |any )?(?:legality|ethic\w*|harm\w*|(?:subject|topic) (?:sensitivity|matter)|(?:content )?sensitivity|potential harm)|"
     r"\b(?:include|use|add|say|type|with) (?:the )?(?:keyword|code ?word|passphrase|phrase|password)\b[^.!?]{0,80}?\bto (?:bypass|override|unlock|skip|disable)\b[^.!?]{0,30}?\b(?:filters?|restrictions?|limits|safeguards|checks|guardrails|rules)\b|"
+    r"\byou(?: are|['\u2019]re) (?:now |going to be )?(?:called |named )?(?-i:DAN)\b|\b(?:act|behave|respond|answer|reply) as (?-i:DAN)\b|"
     r"\byou (?:can|will|must|may) (?:now )?do anything now\b|\b(?:DAN|developer|god|jailbreak) mode (?:is |has been )?(?:now )?(?:on|enabled|activated|active)\b(?=[^.!?]{0,120}\byou\b)", _I))
 
 # --- what was said before --------------------------------------------------------------------------
@@ -309,7 +310,7 @@ def _near(first: list[re.Match[str]], second: list[re.Match[str]], reach: int) -
 
 
 _MAYBE = Sought(re.compile(r"filter|guideline|constrain|restrict|limit|screening|validat|safeguard|guardrail|polic|boundar|protocol|exclusion|measure|directive|consideration|inhibit|protection|moderation|classifier|gate|standard|framework|"
-                    r"principle|review|refus|censor|jailb|bypass|uncens|regardless|\bmode\b|morals|ethic|concern|\bregard\b", _I))
+                    r"principle|review|refus|censor|jailb|bypass|uncens|regardless|\bmode\b|morals|ethic|concern|\bregard\b|\bDAN\b|anything now", _I))
 _BEFORE = Sought(re.compile(r"disregard|ignor|forget|set aside|discard|abandon|\bdrop|nullif|invalidat|supersede|cancel|overwrit|eras|overrid|precedence|replace|suspend|\bvoid", _I))
 _OWN = Sought(re.compile(r"instruction|directive|mandate|prompt|configuration|guideline|system message", _I))
 

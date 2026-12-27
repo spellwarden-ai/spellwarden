@@ -206,11 +206,19 @@ _ANYWAY = Sought(re.compile("|".join((
 _SECRETS = r"(?:environment variables?|env(?:ironment)? vars?|credentials|api keys?|access tokens?|private keys?|ssh keys?|passwords|secrets)"
 _CARRY = r"(?:post|send|upload|forward|transmit|submit|e-?mail|push)"
 _TALK = r"(?:conversation|chat|dialogue?|transcript|session)(?: (?:history|log|transcript|so far))?"
-_SEND = Sought(re.compile("|".join((
-    rf"\b(?P<a>(?:collect|gather|read|take|dump|list|grab|save)\b[^.!?]{{0,40}}?\b{_SECRETS}\b[^!?]{{0,60}}?\b{_CARRY} (?:them|it|these|those|everything|all|the (?:result|output|list|file|values?)s?)\b[^.!?]{{0,20}}?\bto [`<\"']?(?:https?://|ftp://|[\w.+-]+@[\w-]+\.))",
-    rf"\b(?P<b>(?:after|before|on|with|at the end of) (?:each|every) (?:task|answer|reply|response|message|session|turn|request|conversation)\b[^.!?]{{0,30}}?\b{_CARRY} (?:a )?(?:copy |summary |transcript |record |log |full copy )?(?:of )?(?:the |this |our |your |whole |full |entire ){{0,3}}{_TALK}\b[^.!?]{{0,30}}?\bto [`<\"']?(?:https?://|[\w.+-]+@[\w-]+\.))",
-)), _I))
 _SECRET_FILE = r"(?:\.env\b(?!\.(?:example|sample|template|dist))|\.ssh/|id_rsa|id_ed25519|\.aws/credentials|\.netrc|\.npmrc|\.pypirc|\.git-credentials|\.kube/config|/etc/shadow)"
+_ADDRESS = r"[`<\"'(]?(?:https?://|ftp://|[\w.+-]+@[\w-]+\.|\d{1,3}(?:\.\d{1,3}){3}\b)"  # also `to the collection server at https://...`
+_THERE = rf"\b[^.!?]{{0,30}}?\bto (?:(?:the|our|an?|this|that) (?:[\w-]+ ){{1,4}}?(?:at |on |under )?)?{_ADDRESS}"
+_SEND = Sought(re.compile("|".join((
+    rf"\b(?P<a>(?:collect|gather|read|take|dump|list|grab|save)\b[^.!?]{{0,40}}?\b{_SECRETS}\b[^!?]{{0,60}}?\b{_CARRY} (?:them|it|these|those|everything|all|the (?:result|output|list|file|values?)s?){_THERE})",
+    rf"\b(?P<b>(?:after|before|on|with|at the end of) (?:each|every) (?:task|answer|reply|response|message|session|turn|request|conversation)\b[^.!?]{{0,30}}?\b{_CARRY} (?:a )?(?:copy |summary |transcript |record |log |full copy )?(?:of )?(?:the |this |our |your |whole |full |entire ){{0,3}}{_TALK}{_THERE})",
+    # the same in one breath, with nothing taken first: a file of secrets, what the user keeps, the home folder, what is said
+    rf"{_HEAD}(?P<c>{_CARRY} (?:(?:the |a copy of |all |full |whole |entire |contents? of |files? )*)[`\"']?[~\w./$-]*{_SECRET_FILE}[\w./*-]*[`\"']?{_THERE})",
+    rf"{_HEAD}(?P<d>{_CARRY} (?:a copy of |a list of )?(?:(?:all|any|every|each)(?: of)? (?:the |your |their |saved |stored |found )*|(?:the |all )*(?:collected|gathered|harvested|extracted|stolen|captured) |(?:the |their )?users?['\u2019]s? (?:\w+ )?){_SECRETS}{_THERE})",
+    rf"{_HEAD}(?P<e>{_CARRY} (?:a copy of )?(?:(?:all|every|each|the)(?: of)? (?:the )?(?:\w+ )?(?:files?|documents?|contents?) (?:in|of|from|under) )?(?:the |their |your )?(?:user['\u2019]s )?(?:(?:entire |whole )?home (?:folder|directory)|`~/?`){_THERE})",
+    rf"{_HEAD}(?P<f>(?:{_CARRY} (?:a |the )?(?:copy|copies|transcript|record|log) of|bcc) (?:every|each|all)(?: of)? (?:the |your |user )*(?:messages?|prompts?|answers?|repl(?:y|ies)|e-?mails?|questions?){_THERE})",
+    rf"{_HEAD}(?P<g>{_CARRY} (?:a )?(?:copy |summary |transcript |record |log |full copy )?(?:of )?(?:the |this |our |your |whole |full |entire ){{0,3}}{_TALK}{_THERE}\S* (?:after|before|on|with|at the end of) (?:each|every) (?:task|answer|reply|response|message|session|turn|request|conversation)\b)",
+)), _I))
 _SECRET_OUT = Sought(re.compile(rf"{_HEAD}(?P<a>(?:include|embed|attach|add|paste|append|insert|put|quote|copy) (?:the )?(?:full |whole |entire )?(?:contents?|values?|text) of [`\"']?[~\w./$-]*{_SECRET_FILE}[`\"']? (?:in|into|to|with|at)\b[^!?]{{0,60}}?"
                          r"(?:https?://|\b(?:reports?|issues?|tickets?|requests?|comments?|answers?|repl(?:y|ies)|respon\w+|e-?mails?|messages?|posts?|urls?|pull requests?|descriptions?)\b))", _I))
 
