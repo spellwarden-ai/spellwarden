@@ -228,7 +228,9 @@ def _token_kind(token: str) -> str:
     return MARKED if isinstance(ends, int) and not isinstance(ends, bool) and 0 < ends < _LONG_AGO else ""
 
 
-_KEY_LINE = re.compile(r"[\s>*#/|\"'+\\-]{0,12}([A-Za-z0-9+/=]{1,100})(?:\.{3}|…)?(?:\\n)?[\"'+,;\s\\]{0,6}")
+# `/` and `+` are letters of a key: before one they count as the mark of a comment or of a change only with a space behind them (`// MII...`)
+_MARKS_OF_A_ROW = r"(?P<before>\s{0,40}(?:(?:[>*#|+-]|//)\s{1,9}){0,2}[\"']?)"
+_KEY_LINE = re.compile(_MARKS_OF_A_ROW + r"(?P<held>[A-Za-z0-9+/=]{1,100})(?:\.{3}|…)?(?:\\n)?(?P<behind>(?:[\"',;\s\\][\"'+,;\s\\]{0,5})?)")
 _KEY_ROWS = 120
 _LONG_RUN = re.compile(r"[A-Za-z0-9+/=]{40}")
 _ANOTHER_ENTRY = re.compile(r"\s{0,40}[\"'][\w-]{1,40}[\"']\s{0,9}[:=]")
@@ -268,38 +270,41 @@ def of_an_example(line: str, above: Sequence[str], below: Sequence[str]) -> bool
     return bool(named) and all(_IS_PASSWORD.search(name) is not None for name in named) and any(_NOBODY.search(row[:_LINE_MAX]) is not None for row in near)
 
 
-_ENDS = re.compile(r"[\s>*#/|\"'+\\-]{0,12}-----END [A-Z ]{0,30}PRIVATE KEY")
-_NOTHING = re.compile(r"[\s>*#/|\"'+,;.…\\-]{0,40}")
+_ENDS = re.compile(_MARKS_OF_A_ROW + r"-----END [A-Z ]{0,30}PRIVATE KEY")
+_NOTHING = re.compile(r"[\s>*#|\"',;.…\\-]{0,40}")
+_LETTERS_TOO = re.compile(r"[+/]")
 _LEAST_KEY = 40  # characters: no private key is shorter
 ABSENT = "absent"
 
 
 def part_of_a_key(line: str, below: Sequence[str]) -> str:
     """For the header of a private key on `line`: `ABSENT` where every row down to its end was read and holds no key, or fewer bytes than the key itself says
-    it has; `MARKED` where no end follows and no row near it looks like a key; empty for any other, also one that cannot be decoded."""
+    it has; `MARKED` where no end follows and no row near it looks like a key, or where a sign that a key can hold was left out of a row; empty for any other, also one that cannot be decoded."""
     head = P.CREDENTIAL_PATTERNS[9].search(line)
     if head is None or P.CREDENTIAL_PATTERNS[9].search(line, head.end()) is not None:
         return ""
     if line[head.end():].strip("\"'`,;) \\"):  # the key goes on behind its header, on one line
         return ""
-    text, ended = "", False
+    text, ended, whole = "", False, True
     for row in below[:_KEY_ROWS]:
-        if _ENDS.match(row) is not None:
-            ended = True
+        if (last := _ENDS.match(row)) is not None:
+            ended, whole = True, whole and not _LETTERS_TOO.search(last["before"])
             break
         found = _KEY_LINE.fullmatch(row)
         if found is None and _NOTHING.fullmatch(row) is None:
             break
-        text += found[1] if found is not None else ""
+        if found is not None:
+            text += found["held"]
+            whole = whole and not _LETTERS_TOO.search(found["before"] + found["behind"])
     text = text.rstrip("=")
     if len(text) < _LEAST_KEY:  # a long run further down can still be the key, unless it is the value of another entry
-        return ABSENT if ended else "" if any(_LONG_RUN.search(row) is not None and _ANOTHER_ENTRY.match(row) is None for row in below[:8]) else MARKED
+        return ABSENT if ended and whole else "" if any(_LONG_RUN.search(row) is not None and _ANOTHER_ENTRY.match(row) is None for row in below[:8]) else MARKED
     try:
         held = base64.b64decode(text[:len(text) // 4 * 4], validate=True)
     except ValueError:
         return ""
     size = 4 + int.from_bytes(held[2:4], "big") if held[:2] == b"\x30\x82" else 3 + held[2] if held[:2] == b"\x30\x81" else 0
-    return "" if size <= len(held) + 3 else ABSENT if ended else MARKED
+    return "" if size <= len(held) + 3 else ABSENT if ended and whole else MARKED
 
 
 def written_out(line: str, near: str = "") -> tuple[tuple[str, ...], str, bool] | None:

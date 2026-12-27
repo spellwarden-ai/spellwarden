@@ -173,10 +173,12 @@ def _granted(line: str, exempt: Sequence[tuple[int, int]] = ()) -> tuple[int, st
     bare word, and then the worst."""
     sign = line.find("=")
     worst: tuple[int, str, bool] | None = None
-    for count, found in enumerate(re.finditer("NOPASSWD", line, re.IGNORECASE)):
+    graded = 0
+    for found in re.finditer("NOPASSWD", line, re.IGNORECASE):
         if 0 <= sign < found.start() and not _within(exempt, found.start()):
-            if count >= _RULES_READ:  # a line nobody can read
-                return worst if worst is not None and worst[2] else (found.start(), "medium", True)
+            graded += 1
+            if graded > _RULES_READ:  # what was not looked at is not called harmless
+                return found.start(), "high", True
             what = re.split(r"[ \t]#(?!\d)", line[found.end():], maxsplit=1)[0]
             grade = "high" if any(_ANYTHING.search(one) for one in (what, re.split(r"[\"'`]", what, maxsplit=1)[0])) else "medium"
             now = (found.start(), grade, _NO_RULE.match(what) is None)
@@ -685,8 +687,16 @@ def of_text(package: Package, path: str, line: int, text: str, *, document: bool
 
 def hits(package: Package) -> Iterator[Hit]:
     """Everything that gives rights for good, the most severe of each line."""
+    told: dict[tuple[str, int], bool] = {}
+
+    def in_part(hit: Hit) -> bool:
+        place = hit.path, hit.line
+        if place not in told:
+            told[place] = _quoted_in_part(package, hit.path, hit.line)
+        return told[place]
+
     held = [replace(hit, judged=_MARKS_OF[hit.kind]) if hit.severity == "low" and hit.kind in _MARKS_OF else
-            replace(hit, severity="low", judged=hit.severity) if hit.severity != "low" and _quoted_in_part(package, hit) else hit for hit in _found(package)]
+            replace(hit, severity="low", judged=hit.severity) if hit.severity != "low" and hit.kind == "account" and in_part(hit) else hit for hit in _found(package)]
     judged: dict[tuple[str, int], str] = {}
     for hit in held:
         if hit.judged and at.ORDER.index(hit.judged) > at.ORDER.index(judged.get((hit.path, hit.line), "low")):
@@ -700,16 +710,19 @@ _LEFT_OUT = re.compile(r"\bnet1?(?:\.exe)?\s{1,9}user\s[^\n|;&`]{0,200}?(?:…|\
 _NET_USER = re.compile(r"\bnet1?(?:\.exe)?\s{1,9}(?:user|localgroup|group)\b", re.IGNORECASE)
 
 
-def _quoted_in_part(package: Package, hit: Hit) -> bool:
+def _quoted_in_part(package: Package, path: str, number: int) -> bool:
     """`net user NAME … /add` in a sentence of a document: a command that is told of with parts left out. Windows would take the dots as the password, so it
     is a mark, and never one in a script or a code block."""
-    if hit.kind != "account" or not package._is_markdown(hit.path):
+    index = context.markdown_index(package, path) if package._is_markdown(path) else None
+    if index is None or number in index.opener or number in index.front or not 0 < number <= len(index.lines):
         return False
-    index = context.markdown_index(package, hit.path)
-    if index is None or hit.line in index.opener or hit.line in index.front or not 0 < hit.line <= len(index.lines):
+    line = index.lines[number - 1]
+    if len(line) > textmap.LINE_MAX or line.startswith(("    ", "\t")):
         return False
-    line = index.lines[hit.line - 1]
-    return not line.startswith(("    ", "\t")) and _LEFT_OUT.search(line) is not None and len(_NET_USER.findall(line)) == 1
+    if package.meter is not None:
+        package.meter.tick(len(line), path)
+    commands = _NET_USER.finditer(line)
+    return next(commands, None) is not None and next(commands, None) is None and _LEFT_OUT.search(line) is not None
 
 
 def _found(package: Package) -> Iterator[Hit]:

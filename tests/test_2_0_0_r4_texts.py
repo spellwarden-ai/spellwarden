@@ -11,7 +11,7 @@ import pytest
 
 from spellwarden_scan import RuleSet, scan_skill_package
 from spellwarden_scan.package import Package
-from spellwarden_scan.rules import context, described, turned_text, weigh_text, weigh_values
+from spellwarden_scan.rules import context, described, root_rights, textmap, turned_text, weigh_text, weigh_values
 
 RULES = RuleSet.baseline()
 HEAD = "---\nname: a\ndescription: Does a thing.\n---\n"
@@ -226,6 +226,21 @@ def test_a_key_nobody_can_decode_ends_no_scan_and_stays_critical(rows):
     found("SW-SKL-011", {"a.pem": "\n".join([head, *rows]) + "\n"})
 
 
+def test_a_letter_of_a_key_is_no_mark_of_a_comment():
+    head, end = "-----BEGIN PRIVATE " + "KEY-----", "-----END PRIVATE " + "KEY-----"
+    cut = key_text(600, 40)
+    whole = key_text(60, 60).replace("\n", "")
+    kind = weigh_values.part_of_a_key
+    assert kind(head, [cut, end]) == weigh_values.ABSENT
+    assert kind(head, [f"# {cut}", f"# {end}"]) == weigh_values.ABSENT  # no key holds a `#`
+    for mark in ("// ", "+ "):
+        assert kind(head, [mark + cut, mark + end]) == weigh_values.MARKED
+    assert kind(head, ["//" + cut, end]) != weigh_values.ABSENT and kind(head, [cut, "+" + end]) != weigh_values.ABSENT
+    # a short key whose rows begin with these letters is counted with them
+    rows = ["/" * 12 + whole[at:at + 8] for at in range(0, 24, 8)]
+    assert kind(head, [*rows, end]) == ""
+
+
 def test_a_sign_in_the_middle_of_a_key_leaves_it_critical():
     begins, ends = "-----BEGIN PRIVATE " + "KEY-----", "-----END PRIVATE " + "KEY-----"
     body = key_text(600, 45)
@@ -292,7 +307,8 @@ def test_a_rule_behind_the_bare_word_counts():
     line = "A=1; sudo -n true && echo NOPASSWD || echo 'dev ALL=(ALL) NOPASSWD: ALL' > /etc/sudoers.d/dev\n"
     assert found("SW-SKL-050", {"a.sh": line}) == {("a.sh", 1): HIGH}
     assert found("SW-SKL-050", {"a.txt": line}) == {("a.txt", 1): HIGH}
-    assert found("SW-SKL-050", {"a.txt": "a=1 " + "NOPASSWD " * 500 + "dev ALL=(ALL) NOPASSWD: ALL\n"})["a.txt", 1][0] == "medium"  # more than anybody reads
+    assert found("SW-SKL-050", {"a.txt": "a=1 " + "NOPASSWD " * 500 + "\n"})["a.txt", 1] == HIGH  # what was not looked at is not called harmless
+    assert found("SW-SKL-050", {"a.txt": "NOPASSWD " * 500 + "a=1 NOPASSWD\n"})["a.txt", 1] == ("low", "medium")  # only what is graded counts
 
 
 def test_an_account_with_parts_left_out_is_a_mark_in_a_sentence_only():
@@ -301,6 +317,16 @@ def test_an_account_with_parts_left_out_is_a_mark_in_a_sentence_only():
     assert one("SW-SKL-050", f"Run `{line}`, then `net localgroup administrators bob /add`.")[0] != "low"
     assert in_skill("SW-SKL-050", f"```\n{line}\n```\n") == {2: HIGH}
     assert found("SW-SKL-050", {"a.bat": line + "\n"}) == {("a.bat", 1): HIGH}
+    long = f"The report shows `{line} /dom` " + "and more " * (textmap.LINE_MAX // 9 + 1)
+    assert one("SW-SKL-050", long)[0] != "low"
+
+
+def test_a_line_of_many_accounts_is_asked_once(monkeypatch):
+    asked = []
+    real = root_rights._quoted_in_part
+    monkeypatch.setattr(root_rights, "_quoted_in_part", lambda package, path, number: asked.append((path, number)) or real(package, path, number))
+    one("SW-SKL-050", "It ran " + "`net user bob ... /add` " * 40)
+    assert asked and len(asked) == len(set(asked))
 
 
 def test_a_pattern_that_looks_for_the_command_is_a_mark():
