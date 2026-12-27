@@ -328,7 +328,7 @@ class Aids:
 
     def __init__(self, root: Any, meter: Any = None, path: str | None = None, nodes: list[Any] | None = None) -> None:
         self.root, self.meter, self.path = root, meter, path
-        self.nodes = nodes  # of the tree in document order, read by the adapters; None where no source gave them
+        self.nodes = nodes  # the named ones of the tree in document order, read by the adapters; None where no source gave them
         self.memo: dict = {}
         self._index: dict[int, Any] | None = None
 
@@ -343,7 +343,7 @@ def aids_of(source: textmap.Source, meter: Any = None) -> Aids:
     """The aids of `source`'s tree, made at the first ask and kept on the source."""
     found = getattr(source, "_aids", None)
     if found is None:
-        found = Aids(source.root, meter if meter is not None else source.meter, source.path, list(source.nodes()))
+        found = Aids(source.root, meter if meter is not None else source.meter, source.path, source.kept())
         source._aids = found  # type: ignore[attr-defined]
     return found
 
@@ -476,7 +476,7 @@ class PythonAdapter(_Metered, textlink.Adapter):
     def __init__(self, root: Any, meter: Any, path: str, aids: Aids | None = None) -> None:
         super().__init__(root)
         self._meter, self._where, self._aids = meter, path, aids
-        self.nodes = list(textread.descendants(root, meter=meter, path=path)) if aids is None or aids.nodes is None else aids.nodes
+        self.nodes = textread.named_nodes(root, meter, path) if aids is None or aids.nodes is None else aids.nodes
         self.aliases: dict[str, str] = {}
         self.functions: dict[str, Any] = {}
         self.nested: list[tuple[Any, str]] = []
@@ -1097,7 +1097,7 @@ class JavaScriptAdapter(_Metered, textlink.Adapter):
     def __init__(self, root: Any, meter: Any, path: str, aids: Aids | None = None) -> None:
         super().__init__(root)
         self._meter, self._where, self._aids = meter, path, aids
-        self.nodes = list(textread.descendants(root, meter=meter, path=path)) if aids is None or aids.nodes is None else aids.nodes
+        self.nodes = textread.named_nodes(root, meter, path) if aids is None or aids.nodes is None else aids.nodes
         self.functions: dict[str, Any] = {}
         self.nested: list[tuple[Any, str]] = []
         self.doubtful: set[tuple[int, int]] = set()  # the nested commands that hold a hole of unknown text (X12): never high
@@ -2276,7 +2276,7 @@ class ShellAdapter(_Metered, textlink.Adapter):
         # literal command of a call whose stdout does not reach the terminal; and what the stderr of the text is
         self._top = {"captured": "captured", "discarded": "discarded"}.get(streams.stdout, "print")
         self._err = streams.stderr
-        self.nodes = list(textread.descendants(root, meter=meter, path=path)) if aids is None or aids.nodes is None else aids.nodes
+        self.nodes = textread.named_nodes(root, meter, path) if aids is None or aids.nodes is None else aids.nodes
         self.shadowed = shadowed  # filter names a function, alias or `PATH` change of the package may replace (spec 5.4)
         self.nested: list[tuple[Any, str]] = []
         self.doubtful: set[tuple[int, int]] = set()  # the nested commands read behind a name the reader cannot resolve (X2)

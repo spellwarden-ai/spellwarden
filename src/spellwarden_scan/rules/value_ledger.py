@@ -125,8 +125,10 @@ class Ledger:
         return found
 
     def under(self, node: Any) -> list[Any]:
-        """Every child of a node, for the one walk over the whole tree."""
-        return node.children if self.pay(1 + node.child_count) else []
+        """Every child of a node, for the one walk over the whole tree. A copy of the node is asked: a node keeps the children it gives, and a whole tree
+        of them would stay as long as its root."""
+        count = node.child_count
+        return node.walk().node.children if self.pay(1 + count) and count else []
 
     def text(self, node: Any) -> str:
         """The text of a node; of one longer than a value may be, nothing."""

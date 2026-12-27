@@ -50,22 +50,48 @@ def kids(node: Any) -> list[Any]:
 def descendants(node: Any, *, stop: frozenset[str] = frozenset(), meter: Meter | None = None,
                 path: str | None = None, limit: int = 0) -> Iterator[Any]:
     """`node`, then every node under it, in document order and without recursion. A node whose type is in `stop` is yielded and
-    not entered (its children are not visited). With a meter each node weighs one. `limit`: no more nodes than that."""
-    pending, read = [node], 0
-    while pending and (not limit or read < limit):
+    not entered (its children are not visited). With a meter each node weighs one. `limit`: no more nodes than that. A `TreeCursor` walks: a node
+    keeps the list that `node.children` gives for as long as it lives, and with it every node below."""
+    cursor, read = node.walk(), 1
+    if meter is not None:
+        meter.tick(1, path)
+    yield node
+    enter = True
+    while not limit or read < limit:
+        if not (enter and cursor.goto_first_child()):
+            while not cursor.goto_next_sibling():
+                if not cursor.goto_parent():
+                    return
         read += 1
-        current = pending.pop()
+        current = cursor.node
         if meter is not None:
             meter.tick(1, path)
         yield current
-        if current is node or current.type not in stop:
-            pending.extend(reversed(current.children))
+        enter = not stop or current.type not in stop
+
+
+def named_nodes(root: Any, meter: Meter | None = None, path: str | None = None) -> list[Any]:
+    """`root` and the nodes under it that have a name in the grammar, and those the text lacks, in document order; signs and keywords, more than half of a
+    tree, are left out. A `TreeCursor` walks it: `node.children` would keep the nodes it gives as long as `node` lives. Each node of the tree weighs one."""
+    found, cursor = [root], root.walk()
+    if meter is not None:
+        meter.tick(1, path)
+    while True:
+        if not cursor.goto_first_child():
+            while not cursor.goto_next_sibling():
+                if not cursor.goto_parent():
+                    return found
+        node = cursor.node
+        if node.is_named or node.is_missing:
+            found.append(node)
+        if meter is not None:
+            meter.tick(1, path)
 
 
 def parent_index(root: Any, meter: Meter | None = None, path: str | None = None) -> dict[int, Any]:
-    """Spec 6: `{node.id: parent node}` for every node of the tree under `root` (the root maps to None), built by one walk of a
+    """Spec 6: `{node.id: parent node}` for every named node of the tree under `root` (the root maps to None), built by one walk of a
     `TreeCursor` (each step is O(1); the pinned `tree-sitter` finds `node.parent` by descending from the root, which costs the
-    node's depth). With a meter each node weighs one."""
+    node's depth). `up` asks the tree for the parent of a sign or a keyword. With a meter each node weighs one."""
     index: dict[int, Any] = {root.id: None}
     cursor = root.walk()
     stack = [root]
@@ -74,7 +100,8 @@ def parent_index(root: Any, meter: Meter | None = None, path: str | None = None)
     while True:
         if cursor.goto_first_child():
             node = cursor.node
-            index[node.id] = stack[-1]
+            if node.is_named:
+                index[node.id] = stack[-1]
             stack.append(node)
         else:
             while not cursor.goto_next_sibling():
@@ -83,7 +110,8 @@ def parent_index(root: Any, meter: Meter | None = None, path: str | None = None)
                 stack.pop()
             node = cursor.node
             stack[-1] = node
-            index[node.id] = stack[-2]
+            if node.is_named:
+                index[node.id] = stack[-2]
         if meter is not None:
             meter.tick(1, path)
 

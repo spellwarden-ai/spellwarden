@@ -160,17 +160,21 @@ def parse(grammar: str, text: str, path: str, meter: Meter | None, *, seconds: f
 def walk(root: Any, meter: Meter | None = None, path: str | None = None) -> Iterator[Any]:
     """Every node under `root`, `root` first, in document order, without recursion (a tree can be nested deeper than the
     interpreter's stack). With a meter each node weighs one, so a walk meets the deadline."""
-    stack = [root]
+    cursor = root.walk()  # it keeps no node, where one keeps the list of its `children`
     previous = None
     if meter is not None:
         previous, meter.stage = meter.stage, "syntax_trees"
     try:
-        while stack:
-            node = stack.pop()
+        node = root
+        while True:
             if meter is not None:
                 meter.tick(1, path)
             yield node
-            stack.extend(reversed(node.children))
+            if not cursor.goto_first_child():
+                while not cursor.goto_next_sibling():
+                    if not cursor.goto_parent():
+                        return
+            node = cursor.node
     finally:
         if meter is not None and previous is not None:
             meter.stage = previous

@@ -10,6 +10,7 @@ from __future__ import annotations
 import bisect
 import itertools
 import re
+from array import array
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, field
 from typing import Any
@@ -74,8 +75,8 @@ class Source:
     _parsed: bool = field(default=False, compare=False, repr=False)
     _nested: Any = field(default=None, compare=False, repr=False)  # the literal commands of the tree, found once (environment.nested_of)
     _steps: Any = field(default=None, compare=False, repr=False)  # the commands of a shell text, walked once (command_texts.steps_of)
-    _nodes: list[Any] | None = field(default=None, compare=False, repr=False)  # the nodes of the tree, and where those of each type stand among them
-    _kinds: dict[str, list[int]] | None = field(default=None, compare=False, repr=False)
+    _nodes: list[Any] | None = field(default=None, compare=False, repr=False)  # the named nodes of the tree, and where those of each type stand among them
+    _kinds: dict[str, array[int]] | None = field(default=None, compare=False, repr=False)
     _adapter: Any = field(default=None, compare=False, repr=False)  # the reading of the tree `environment.nested_of` made, until it is used
     _fresh: Any = field(default=None, compare=False, repr=False)  # of those, the ones a 1.35.0 reading found (environment.fresh_nested_of)
 
@@ -94,17 +95,26 @@ class Source:
         return self._root
 
     def nodes(self) -> Iterable[Any]:
-        """Every node of the tree in document order; none for the floor. The tree is walked once. With a meter each node given weighs one, as in a walk."""
+        """The named nodes of the tree, and those the text lacks, in document order; none for the floor. The tree is walked once. With a meter each node
+        given weighs one, as in a walk."""
         if self._nodes is None:
-            self._nodes = [] if self.root is None else list(textread.descendants(self.root, meter=self.meter, path=self.path))
+            self._nodes = [] if self.root is None else textread.named_nodes(self.root, self.meter, self.path)
         return self._nodes if self.meter is None else self._metered(self._nodes)
+
+    def kept(self) -> list[Any]:
+        """The list of `nodes` itself, for a reader that goes through it more than once and reads the clock on its own; nobody changes it."""
+        self.nodes()
+        return self._nodes or []
 
     def of_kind(self, *kinds: str) -> Iterable[Any]:
         """The nodes of these types, in document order."""
         if self._kinds is None:
             self._kinds = {}
             for at, node in enumerate(self.nodes()):
-                self._kinds.setdefault(node.type, []).append(at)
+                kind = node.type
+                if kind not in self._kinds:
+                    self._kinds[kind] = array("L")
+                self._kinds[kind].append(at)
         places = [self._kinds[kind] for kind in kinds if kind in self._kinds]
         found = [self._nodes[at] for at in (places[0] if len(places) == 1 else sorted(itertools.chain.from_iterable(places)))]
         return found if self.meter is None else self._metered(found)
