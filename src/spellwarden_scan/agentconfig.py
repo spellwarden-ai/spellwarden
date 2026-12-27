@@ -391,6 +391,8 @@ def _build_settings(parts: _Parts, root: _Obj, _path: str) -> None:
     enable_all = root.get("enableAllProjectMcpServers")
     if isinstance(enable_all, bool):
         parts.settings.append(SettingFlag("enableAllProjectMcpServers", enable_all, root.lines["enableAllProjectMcpServers"]))
+    if root.get("disableAllHooks") is True:
+        parts.settings.append(SettingFlag("disableAllHooks", True, root.lines["disableAllHooks"]))
     _claude_flags(parts, root)
     _plugin_settings(parts, root)
     _hooks(parts, root.get("hooks"))

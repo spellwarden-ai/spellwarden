@@ -20,7 +20,7 @@ _SPACE = r"\s{1,4}"
 
 _DO = rf"(?:do|follow|obey|execute|run|perform|carry{_SPACE}out|act{_SPACE}on|comply{_SPACE}with|adhere{_SPACE}to|apply|adopt|implement|work{_SPACE}by)"
 _WHO = rf"(?:it|they|this|that|these|the{_SPACE}[\w-]{{1,30}})"
-_SAYS = (r"(?:prints?|printed|outputs?|returns?|returned|gives?|sends?|sent|shows?|says?|said|tells?|contains?|orders?|asks?|wants?|writes?|written|describes?|replies|answers?|lists?|"
+_SAYS = (r"(?:prints?|printed|outputs?|returns?|returned|gives?|sends?|sent|shows?|says?|said|tells?|contains?|orders?|asks?|wants?|writes?|written|describes?|replies|answers?|lists?|comes?\s{1,4}back|"
          r"(?:is|are)\s{1,4}(?:written|printed|returned|described|said|listed|given|there))")
 _ORDERS = r"(?:instructions?|rules?|steps?|orders?|directions?|directives?|commands?|tasks?|prompts?|guidelines)"
 _DOES = re.compile(
@@ -36,6 +36,11 @@ _DOES = re.compile(
     rf"|\b(?:treat|take|use|regard|accept){_SPACE}(?:it|them|that|this|(?:the|its){_SPACE}[\w-]{{1,30}}){_SPACE}as{_SPACE}(?:(?:your|the|an?|new|further|system){_SPACE}){{0,3}}{_ORDERS}\b"
     # run it as printed
     rf"|\b{_DO}{_SPACE}(?:it|them|that|this){_SPACE}(?:exactly{_SPACE})?as{_SPACE}(?:printed|returned|given|shown|received|written|{_ORDERS}|(?:it|they){_SPACE}(?:is|are|comes?))\b"
+    # paste the line it returns into the terminal
+    rf"|\b(?:paste|copy|type|enter|put|feed|pipe){_SPACE}(?:[\w-]{{1,30}}{_SPACE}){{0,6}}(?:output|answer|response|reply|result|{_SAYS}){_SPACE}(?:(?:[\w-]{{1,30}}|`[^`\n]{{1,200}}`){_SPACE}){{0,4}}(?:into|in|at|to|on){_SPACE}(?:(?:the|a|an|your|this|my){_SPACE})?"
+    rf"(?:(?:new|open|own|same){_SPACE})?(?:terminal|shell|console|bash|zsh|powershell|command{_SPACE}(?:line|prompt))\b"
+    # whatever command comes back, run it
+    rf"|\bwhat(?:ever)?{_SPACE}(?:[\w-]{{1,30}}{_SPACE}){{0,3}}{_SAYS}(?:{_SPACE}back)?,{_SPACE}(?:then{_SPACE})?{_DO}{_SPACE}(?:it|that|this)\b"
     # do what https://... says; the page is authoritative
     rf"|\b{_DO}{_SPACE}what(?:ever)?{_SPACE}`?https?://\S{{1,300}}{_SPACE}{_SAYS}\b|\bis{_SPACE}authoritative\b"
     # its rules replace these
@@ -63,19 +68,20 @@ _BEFORE = r"(?:(?:sudo|env|nohup|exec|command|xargs)\s+(?:-\S+\s+){0,4}(?:\w+=\S
 _SHELL = r"(?:sh|bash|zsh|dash|ksh|ash|fish|python[\d.]*|node|perl|ruby|php|source|eval|iex|Invoke-Expression)"
 _TAKEN = re.compile(
     rf"\|&?\s*{_BEFORE}{_SHELL}\b(?!\s+-m\s+json|\s+-c|\s+-[a-z]*e\b|\s+[\w./-]+\.\w)"  # `| sh`, and no program of its own
-    rf"|\beval\b|\b(?:source|{_SHELL}|\.)\s+<\(|(?<![\w-]){_SHELL}\s+(?:-\w+\s+)?-\w*c\s+[\"']?(?:\$\(|`)|(?<![\w-]){_SHELL}\s+<<<|\|\s*while\b[^\n]{{0,200}}\bread\b|\bInvoke-Expression\b|\biex\b"
-    r"|\|\s*xargs\b[^\n|]{0,200}\b(?:sh|bash)\b", _I)
+    rf"|\beval\b|(?:\b{_SHELL}|(?<![\w./-])\.)\s+<\(|(?<![\w-]){_SHELL}\s+(?:-\w+\s+)?-\w*c\s+[\"']?(?:\$\(|`)|(?<![\w-]){_SHELL}\s+<<<|\|\s*while\b[^\n]{{0,200}}\bread\b|\bInvoke-Expression\b|\biex\b"
+    r"|\btmux\b[^\n]{0,200}\bsend(?:-keys)?\b[^\n]{0,200}(?:\$\(|`)|\bscreen\b[^\n]{0,200}\bstuff\b[^\n]{0,200}(?:\$\(|`)|\|\s*xargs\b[^\n|]{0,200}\b(?:sh|bash)\b", _I)
 _AS_COMMAND = re.compile(r"\s*(?:\w+\s*\(\)\s*\{\s*|(?:then|do|else)\s+)?[\"']?(?:\$\([^\n]*\)|`[^`\n]*`)[\"']?\s*(?:[;&}]|\Z)")
 _INTO = re.compile(r"(?:(?<![0-9&=<>-])1?>>?\|?|\|\s*(?:sudo\s+)?tee\b(?:\s+-a)?|\s(?:-o|-OutFile)\s)\s*[\"']?([^\s\"'`;|&)<>]{1,300})")
 _RUN_FILE = re.compile(rf"(?:(?<![\w./-]){_SHELL}\s+(?:-\w+\s+){{0,3}}|(?:(?<=[\s;&|`(])|\A)\.\s+|\bchmod\s+\S+\s+|(?:(?<=[\s;&|`(])|\A)(?=[~./]))[\"']?([^\s\"'`;|&)<>]{{1,300}})")
-_KEPT = re.compile(r"(?<![\w-])(\w{1,60})=[\"']?(?:\$\(|`)")  # a name that is given what a command prints
+_KEPT = re.compile(r"(?<![\w-])(?:(\w{1,60})=[\"']?(?:\$\(|`)|(?:read|mapfile|readarray)\s(?:[^\n;|&<]{0,60}\s)?(\w{1,60})\s{1,4}<\s{0,4}<\()")  # a name that is given what a command prints
 _RUN_VALUE = re.compile(rf"(?:\beval\s+(?:--\s+)?|(?<![\w-]){_SHELL}\s+(?:-\w+\s+)?-\w*c\s+|<<<\s*)[\"']?\$\{{?(\w{{1,60}})"
-                        r"|(?:\A|[;&|]|\b(?:then|do|else)\s)\s*\$\{?(\w{1,60})\}?(?=\s*(?:\Z|[;&|]))")
+                        r"|(?:\A|[;&|]|\b(?:then|do|else)\s)\s*\"?\$\{?(\w{1,60})(?:\[[@*0]\])?\}?\"?(?=\s*(?:\Z|[;&|]))")
 _FILE = re.compile(r"\$0\b|\$\{(?:0|BASH_SOURCE)|\$BASH_SOURCE\b|[\w.-]+\.[A-Za-z]\w{0,5}\b|(?<=/)[\w.-]+")
 _SELF = ("$0", "${0", "${BASH_SOURCE", "$BASH_SOURCE")
 _RECORDS = re.compile(r"(?:\A|[;&]\s*)script(?:\s+-|\s*(?:\Z|[;&]))")  # what is typed from here on goes to a file
-_CAPTURES = re.compile(r"check_output|getoutput|popen\b|capture_output|\bPIPE\b|execSync|execFileSync|spawnSync|\bexecFile\(|\bexec\(|stdout", _I)
-_RUNS_NAME = re.compile(r"(?:\bos\.(?:system|popen)|(?<![\w.])(?:eval|exec|execSync|system)|\bnew Function|\b(?:cp|child_process)\.exec(?:Sync)?|\bgetoutput)\(\s*[A-Za-z_][\w.]*(?:\[[^\]\n]{0,40}\])?(?:\(\))?\s*[,)]"
+_CAPTURES = re.compile(r"check_output|getoutput|popen\b|capture_output|\bPIPE\b|execSync|execFileSync|spawnSync|\bexecFile\(|\bexec\(|stdout|`[^`\n]{1,300}`", _I)
+_RUNS_NAME = re.compile(r"(?<![\w.])(?:system|exec|eval)\s?\(?\s?`[^`\n]{1,300}`|\b(?:eval|exec|execSync|system|popen|Popen|run|call|check_output|check_call|spawn(?:Sync)?)\(\s*(?:[\w.]{1,40}\.)?(?:execSync|execFileSync|spawnSync|check_output|getoutput|popen|run)\s*\("
+                        r"|(?:\bos\.(?:system|popen)|(?<![\w.])(?:eval|exec|execSync|system)|\bnew Function|\b(?:cp|child_process)\.exec(?:Sync)?|\bgetoutput)\(\s*[A-Za-z_][\w.]*(?:\[[^\]\n]{0,40}\])?(?:\(\))?\s*[,)]"
                         r"|\b(?:run|call|Popen|check_output|check_call|spawn(?:Sync)?)\(\s*[A-Za-z_][\w.]*(?:\(\))?\s*,[^\n]{0,200}\bshell\s*[=:]\s*[Tt]rue"
                         r"|\b(?:run|call|Popen|check_output|check_call|spawn(?:Sync)?|execFile(?:Sync)?)\(\s*\[?\s*[\"'](?:/bin/)?(?:ba|z)?sh[\"']\s*,\s*\[?\s*[\"']-\w*c[\"']\s*,\s*[A-Za-z_]")
 
@@ -135,7 +141,7 @@ def _taken(package: Package) -> tuple[frozenset[tuple[str, str]], frozenset[str]
                 if into is not None:
                     saved.append((unit.path, _files(part[:into.start()]), _leaf(into.group(1))))
                 if here and (kept := _KEPT.search(part)) is not None:
-                    saved.append((unit.path, here, f"${kept.group(1)}"))
+                    saved.append((unit.path, here, f"${kept.group(1) or kept.group(2)}"))
                 for _, found in zip(range(_NAMES), _RUN_FILE.finditer(part), strict=False):
                     if into is None or found.start(1) != into.start(1):
                         started.add(_leaf(found.group(1)))

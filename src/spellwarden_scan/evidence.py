@@ -544,20 +544,59 @@ def excerpt_around(text: str, find: Callable[[str], tuple[int, int] | None], *, 
     return masked[max(0, span[0] - margin):span[1] + margin]
 
 
-def bounded_evidence(text: str) -> str:
+Spans = Sequence[tuple[int, int]]
+# 2.0.0: for a rule, where a text says what the rule reports. `rules.shown` fills it, and `bounded_evidence` asks it for a text
+# that is too long to be shown whole
+PLACES: dict[str, Callable[[str], Spans]] = {}
+_PART_LEAST = 60  # characters a part of a cut text gets at least
+_BEGINNING = 100  # characters of the words of the rule itself that stay in front of a cut text
+
+
+def _cut(masked: str, spans: Spans, room: int) -> str:
+    """At most `room` characters of a masked text: the parts around the spans, with `...` where something is left out."""
+    parts: list[list[int]] = []
+    each = max(_PART_LEAST, (room - 3) // max(1, len(spans)) - 3)
+    for start, end in sorted(spans):
+        first = max(0, start - max(0, min(each // 3, each - (end - start))))
+        last = min(len(masked), first + each)
+        if parts and first <= parts[-1][1] + 3:
+            parts[-1][1] = max(parts[-1][1], last)
+        else:
+            parts.append([first, last])
+    shown = "...".join(masked[first:last] for first, last in parts)
+    shown = ("..." if parts[0][0] else "") + shown
+    if parts[-1][1] < len(masked) and len(shown) <= room - 3:
+        return shown + "..."
+    return shown if len(shown) <= room else shown[:room - 3] + "..."
+
+
+def bounded_evidence(text: str, rule_id: str = "", matched: str = "") -> str:
     """The one way evidence is made (spec 5.10): collapsed to single spaces, masked, and at most
     `EVIDENCE_MAX` characters in all (cut to 297 and `...` appended). Every finding's evidence,
-    custom text included, goes through it."""
+    custom text included, goes through it.
+
+    2.0.0: a longer text shows the parts that `rule_id` reports, where they lie behind the cut and the rule can tell. It is masked
+    whole before any part is taken, so no cut leaves a piece of a secret. `matched` is the end of `text` that the package wrote;
+    the words before it stay."""
     collapsed = " ".join(str(text).split())
     masked = mask_credentials(collapsed)
-    if len(masked) > EVIDENCE_MAX:
+    if len(masked) <= EVIDENCE_MAX:
+        return masked
+    said = ""
+    if matched and len(matched) < len(text) and text.endswith(matched):
+        said = mask_credentials(" ".join(text[:-len(matched)].split())) + " "
+        said = said if masked.startswith(said) else ""
+    find, rest = PLACES.get(rule_id), masked[len(said):]
+    spans = find(rest) if find is not None else ()
+    if not spans or max(end for _start, end in spans) + len(said) <= EVIDENCE_MAX - 3:
         return masked[:EVIDENCE_MAX - 3] + "..."
-    return masked
+    front = said if len(said) <= _BEGINNING else said[:_BEGINNING - 3] + "..."
+    return front + _cut(rest, spans, EVIDENCE_MAX - len(front))
 
 
-def excerpt(line: str) -> str:
+def excerpt(line: str, rule_id: str = "") -> str:
     """The matched line as evidence: `bounded_evidence` of the line."""
-    return bounded_evidence(line)
+    return bounded_evidence(line, rule_id)
 
 
 def fingerprint(rule_id: str, path: str, matched: str) -> str:

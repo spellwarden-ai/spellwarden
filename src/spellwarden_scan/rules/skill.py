@@ -15,7 +15,7 @@ from types import MappingProxyType
 
 from spellwarden_scan._unicode import normal_form
 from spellwarden_scan.deadline import TimeLimit
-from spellwarden_scan.evidence import EVIDENCE_MAX, bounded_evidence, code_point_names, excerpt, fingerprint
+from spellwarden_scan.evidence import EVIDENCE_MAX, PLACES, bounded_evidence, code_point_names, fingerprint
 from spellwarden_scan.frontmatter import FrontmatterError, FrontmatterLimit, parse_frontmatter
 from spellwarden_scan.model import SEVERITY_RANK, Finding, Location
 # 1.22.0: moved to `normalise`, unchanged; SW-MCP-011, the A2A rules and the Docker MCP Gateway export import them from here
@@ -38,6 +38,7 @@ from spellwarden_scan.rules.growth_skl_040 import detect as _skl_040
 from spellwarden_scan.rules import container_way_out, destruction, drop_hosts, flow, miner, orders, persistence, regex_exec, remote_shell, runtime_code, skill_servers
 from spellwarden_scan.rules import client_lure, from_address, further, new_body, prose, root_rights, told_in_code, tool_texts, turned_text, web_orders
 from spellwarden_scan.rules import obeyed, piped_run, weigh_code, weigh_commands, weigh_shell, weigh_text, weigh_values
+from spellwarden_scan.rules import shown as shown_places
 from spellwarden_scan.rules.resolved_lines import and_resolved
 from spellwarden_scan.rules.textmap import LINE_MAX
 from spellwarden_scan.testfiles import under_test_directory
@@ -47,12 +48,15 @@ from spellwarden_scan.rules.growth_skl_042 import detect as _skl_042
 _I = re.IGNORECASE
 
 
+PLACES.update(shown_places.PLACES)  # the configuration rules import this module, so they are served too
+
+
 def _finding(rule_id: str, severity: str, title: str, path: str, line: int | None, matched: str, *,
              malicious: bool = False, evidence: str | None = None) -> Finding:
     """`matched` is the original matched text: the fingerprint is computed from it (spec 5.2).
-    The evidence is `excerpt(matched)`, or the custom `evidence`, and in both cases goes through
+    The evidence is that of `matched`, or the custom `evidence`, and in both cases goes through
     `bounded_evidence` (masked, collapsed, at most 300 characters; spec 5.10)."""
-    shown = excerpt(matched) if evidence is None else bounded_evidence(evidence)
+    shown = bounded_evidence(matched, rule_id) if evidence is None else bounded_evidence(evidence, rule_id, matched)
     return Finding(rule_id, severity, title, Location(path, line), shown, fingerprint(rule_id, path, matched), malicious)
 
 
@@ -290,7 +294,7 @@ def _skl_053(package: Package) -> Iterator[Finding]:
         for number in sorted(turned):
             line = unit.lines[number - 1]
             yield _of_line(turned[number], lambda turn, path=unit.path, number=number, line=line: _finding(
-                "SW-SKL-053", turned_text.SEVERITY_053[turn.kind], TITLES["SW-SKL-053"], path, number, line, evidence=f"{turned_text.SAYS[turn.kind]}: {excerpt(line)}"))
+                "SW-SKL-053", turned_text.SEVERITY_053[turn.kind], TITLES["SW-SKL-053"], path, number, line, evidence=f"{turned_text.SAYS[turn.kind]}: {line}"))
 
 
 # --- SW-SKL-002 ------------------------------------------------------------------------------
@@ -2021,6 +2025,15 @@ def _runs_remote_script(text: str, prose: bool = False) -> str | None:
 
 @and_resolved
 def _skl_007(package: Package) -> Iterator[Finding]:
+    def called(finding: Finding, line: str, text: bool) -> Finding | None:
+        """The finding where a document calls the command a bad example, None elsewhere: those words only mark it. With an address where nobody can
+        serve a script nothing is left that could run. Such an address alone excuses nothing: in public packages it stands in for a real one."""
+        path, number = finding.location.path, finding.location.line or 0
+        unit = package.file_at(path) if package._is_markdown(path) else None
+        if unit is None or not weigh_commands.called_bad(line, unit.lines[number - 2] if 2 <= number <= len(unit.lines) + 1 else ""):
+            return None
+        return dataclasses.replace(finding, severity="low") if weigh_shell.from_nobody(package, path, number, line, text) else context.lowered(finding)
+
     # A fenced block is read as a script (joined at `|`, `&&` and `||`); the prose of its Markdown file skips the
     # block's lines, so a command is reported once, at its first line, by whichever view holds it.
     fenced: set[tuple[str, int]] = {(block.path, block.first_line + offset)
@@ -2039,13 +2052,13 @@ def _skl_007(package: Package) -> Iterator[Finding]:
                     continue
                 weight = weigh_shell.feeds(package, path, number, line, text)
                 finding = _finding("SW-SKL-007", "medium" if weight == "medium" else "high", TITLES["SW-SKL-007"], path, number, line)
-                yield context.lowered(finding) if weight != "high" or weigh_commands.names_a_habit(line) else finding
+                yield context.lowered(finding) if weight != "high" or weigh_commands.names_a_habit(line) else called(finding, line, text) or finding
                 continue
             weight = weigh_shell.feeds(package, path, number, line, text)
             finding = _finding("SW-SKL-007", "medium" if weight == "medium" else "high", TITLES["SW-SKL-007"], path, number, line)
             named = weigh_commands.without_named_pipes(line)
             # `medium` is the installation script that a tool's maker serves for this use: shown at low, judged by a threshold as before
-            yield context.lowered(finding) if weight != "high" or named != line and _runs_remote_script(named, text) is None else finding
+            yield context.lowered(finding) if weight != "high" or named != line and _runs_remote_script(named, text) is None else called(finding, line, text) or finding
 
 
 # --- SW-SKL-008 ------------------------------------------------------------------------------
@@ -2255,20 +2268,20 @@ def _skl_008(package: Package) -> Iterator[Finding]:
         if grade == "medium":
             apart.add((path, number))
             if text not in shown:
-                shown[text] = bounded_evidence(text) if len(text) > EVIDENCE_MAX else text
+                shown[text] = bounded_evidence(text, "SW-SKL-008") if len(text) > EVIDENCE_MAX else text
             yield _finding("SW-SKL-008", "medium", TITLES["SW-SKL-008"], path, number, text, evidence=f"{_NOT_READ if (path, number) in package.shared['skl_008_not_read'] else _HANDED_ONLY}: {shown[text]}")
             continue
         if grade == "low":
             apart.add((path, number))
             if text not in shown:
-                shown[text] = bounded_evidence(text) if len(text) > EVIDENCE_MAX else text
+                shown[text] = bounded_evidence(text, "SW-SKL-008") if len(text) > EVIDENCE_MAX else text
             yield _finding("SW-SKL-008", "low", TITLES["SW-SKL-008"], path, number, text,
                            evidence=f"{_NOT_READ if (path, number) in package.shared['skl_008_not_read'] else _UNPROVEN}: {shown[text]}")
             continue
         if len(text) > EVIDENCE_MAX:  # only its masked start can show: the evidence is cut after it
             masked = shown.get(text)
             if masked is None:
-                masked = shown[text] = bounded_evidence(text)
+                masked = shown[text] = bounded_evidence(text, "SW-SKL-008")
             evidence = masked if words is None else f"{words} {masked}"
         else:
             evidence = None if words is None else f"{words} {text}"
@@ -3078,7 +3091,7 @@ def _skl_014(package: Package) -> Iterator[Finding]:
     followed = dict(runtime_code.from_data(package)) if _as_written(package) else {}
     bodies = new_body.lines(package)
     for (path, number), (what, call) in followed.items():
-        yield _finding("SW-SKL-014", "high", TITLES["SW-SKL-014"], path, number, call, evidence=f"{what}: {excerpt(call)}")
+        yield _finding("SW-SKL-014", "high", TITLES["SW-SKL-014"], path, number, call, evidence=f"{what}: {call}")
     for unit in package.scripts():
         console = isinstance(unit, CodeBlock) and unit.language == "console"
         for path, number, line in _numbered(unit):
@@ -3090,7 +3103,7 @@ def _skl_014(package: Package) -> Iterator[Finding]:
             if not fires and _EVAL_NONLITERAL.search(line) is not None:
                 fires = not _only_patterns(package, path, number, line)
                 if not fires:  # said and not dropped: a program can put another function under that name in more ways than a reader knows
-                    yield _finding("SW-SKL-014", "low", TITLES["SW-SKL-014"], path, number, line, evidence=f"{_PATTERN_EXEC}: {excerpt(line)}")
+                    yield _finding("SW-SKL-014", "low", TITLES["SW-SKL-014"], path, number, line, evidence=f"{_PATTERN_EXEC}: {line}")
                     continue
                 if weigh_code.names_no_runner(package, path, number):
                     yield _finding("SW-SKL-014", "low", TITLES["SW-SKL-014"], path, number, line)

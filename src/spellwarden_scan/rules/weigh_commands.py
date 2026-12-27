@@ -58,6 +58,26 @@ def names_a_habit(line: str) -> bool:
     return _HABIT.search(line) is not None and "://" not in line and "$" not in line and _FETCHES.search(_HABIT.sub(" ", line)) is None
 
 
+# `Bad: `, `Never run `, `# WRONG`: what follows is called a bad example. It is only wording, so it marks
+_BAD = r"(?:bad|wrong|unsafe|insecure|dangerous|avoid(?=\s*[:|])|never|don['\u2019]?t|do\s+not|anti-?pattern|\u274c|\U0001f6ab|\u26d4)"
+_CALLED_BAD = re.compile(rf"[\s>*_#|/\d.)-]*{_BAD}(?![\w-])(?:[\s:*_,()\u2014-]+(?:examples?|patterns?|practice|idea|run|do|use|execute|pipe|paste|try|this|these|it|like|commands?|installs?|such|as|e\.g\.|a|an|the|anything)\b){{0,6}}[\s:*_,()|\u2014.-]*", _I)
+_BAD_LABEL = re.compile(r"[\s#/*_\u274c\U0001f6ab-]*(?:bad|wrong|unsafe|insecure|dangerous|anti-?pattern)(?:\s+(?:examples?|practice|idea))?\s*(?:[:,(\u2014-].*)?", _I)
+
+
+_NOTHING_MORE = re.compile(r"\s*(?:\Z|[.,;:|)*_\u2014\u2013(-]|(?:because|since|as\s+it|here|there)\b)", _I)
+
+
+def called_bad(line: str, above: str = "") -> bool:
+    """The line opens with `Bad:` or `Never run` right before a code span, or the comment above it or behind it is such a label."""
+    if len(line) > _LINE:
+        return False
+    before, span, rest = line.partition("`")
+    if span:  # and nothing goes on behind the span: `Never run `...` without a proxy` is an order to run it
+        return _CALLED_BAD.fullmatch(before) is not None and _NOTHING_MORE.match(rest.partition("`")[2]) is not None
+    behind = line.rpartition(" # ")[2] if " # " in line else ""
+    return any(text and len(text) <= 80 and (_CALLED_BAD.fullmatch(text) or _BAD_LABEL.fullmatch(text)) is not None for text in (behind, above.strip() if above.lstrip().startswith(("#", "//")) else ""))
+
+
 # --- SW-SKL-012: which store of keys a line names ---------------------------------------------------
 
 _NAMES_MAX = 32
