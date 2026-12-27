@@ -127,7 +127,7 @@ _FROM_REPOSITORY = "installed from the newest state of a repository: whoever may
 
 def _of(step: at.Step) -> tuple[str, str] | None:
     """`(host or words, severity)` of what one command installs."""
-    name, words = step.name, step.words[:400]
+    name, words = step.name, step.words
     plain = [word for word in words if not word.startswith("-")]
     verb = plain[0] if plain else ""
     if name == "go" and verb in _MOVED:

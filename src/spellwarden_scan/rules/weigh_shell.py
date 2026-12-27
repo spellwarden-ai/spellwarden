@@ -1103,7 +1103,7 @@ def shows_nothing(package: Package, path: str, line: int, stores: Callable[[str]
 
 
 # where a search begins that goes past the project: the home folder, the root, a folder above
-_WIDE = re.compile(r"\b(?:find|fd|grep|egrep|rg|ag|locate|ls|tree)\b[^\n;|&]*?\s[\"']?(?:~|\$\{?HOME\}?|/(?:home|users|srv|var|opt|root|mnt)?|/(?:home|users)/[^\s\"']*|\.\.[\w./*]*)/?[\"']?(?=\s|\Z)|\blocate\b", re.I)
+_WIDE = re.compile(r"\b(?:find|fd|grep|egrep|rg|ag|locate|ls|tree)\b[^\n;|&]*?\s[\"']?(?:(?:~|\$\{?HOME\}?)(?:/(?!\.)[^\s\"']*)?|/(?:home|users|srv|var|opt|root|mnt)?|/(?:home|users)/[^\s\"']*|\.\.[\w./*]*)/?[\"']?(?=\s|\Z)|\blocate\b", re.I)
 _LEAVES = re.compile(r"\b(?:cd|pushd)\s+[\"']?(?:~|/|\$\{?HOME|\.\.)")
 _ENCODES = re.compile(r"(?<!\bthe )(?<!\ba )\b(?:base64|base32|xxd|uuencode|openssl|gpg|od|hexdump|gzip|bzip2|xz|zip|tar|b64encode|btoa)\b|toString\(\s*[\"'](?:base64|hex)", re.I)
 _SETTINGS_FILE = re.compile(r"(?<![\w.-])[\w./-]*\.env(?:\.[\w-]+)*(?![\w.-])")
