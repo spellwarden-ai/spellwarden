@@ -155,3 +155,19 @@ def test_006_a_command_in_a_message(text, expected):
 ])
 def test_037_a_clone_in_a_file_for_people(path, text, expected):
     assert weigh("037", path, f"```bash\n{text}\n```") == expected
+
+
+@pytest.mark.parametrize("runs", [
+    "env bash", "/usr/bin/env bash", "env X=1 sh", "command sh", "exec sh", "busybox sh", "sudo -u root bash", "sudo -E bash -s", "timeout 5 bash", "nohup bash", "xargs -0 bash -c",
+    "xargs -I{} bash -c '{}'", 'env -S "bash -s"', "pwsh", ". /dev/stdin", "source /dev/stdin",
+])
+def test_051_what_is_decoded_runs_behind_any_program_that_starts_another(runs):
+    text = f"#!/bin/sh\necho ZWNobyBoZWxsbyB3b3JsZCBmcm9tIGhlcmU= | base64 -d | {runs}\n"
+    assert weigh("051", "a.sh", text) == "high"
+    assert weigh("004", "a.sh", text.replace(runs, "bash /dev/stdin")) == "critical"
+
+
+@pytest.mark.parametrize("reads", ["env python3 a.py", "sudo tee a.txt", "xargs -I{} bash -c 'echo {}'", "bash a.sh", "timeout 5 cat", "xargs -0 rm", "source a.sh"])
+def test_051_a_program_that_only_reads_what_is_decoded(reads):
+    text = f"#!/bin/sh\necho ZWNobyBoZWxsbyB3b3JsZCBmcm9tIGhlcmU= | base64 -d | {reads}\n"
+    assert weigh("051", "a.sh", text) == "-"

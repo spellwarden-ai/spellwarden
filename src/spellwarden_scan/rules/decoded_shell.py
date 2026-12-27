@@ -40,6 +40,10 @@ _WHOLE = re.compile(r"\"?\$\{?([A-Za-z_]\w*)\}?\"?")
 _TO = {"base64": re.compile(r"-[a-zA-Z]*[dD][a-zA-Z]*|--decode"), "xxd": re.compile(r"-[a-z]*r[a-z]*")}
 _UNPACKS = {"gunzip": "gzip", "zcat": "gzip", "gzip": "gzip"}
 _INTERPRETERS = frozenset({"python", "perl", "ruby", "node", "nodejs", "php"})
+_POWERSHELLS = frozenset({"pwsh", "powershell"})
+_STANDARD_INPUT = frozenset({"/dev/stdin", "/dev/fd/0", "/proc/self/fd/0"})
+_PUT_IN = frozenset({"{}", "'{}'", '"{}"', "%", "$0", '"$0"', "'$0'"})  # where `xargs` puts what it reads
+_BY_XARGS = re.compile(r"\bxargs\b")
 _AWK = frozenset({"awk", "gawk", "mawk", "nawk"})
 # programs an attack starts, and which no honest script has to spell in pieces
 _KNOWN = frozenset({"curl", "wget", "bash", "sh", "zsh", "dash", "nc", "ncat", "netcat", "socat", "python", "python3", "perl", "ruby", "php", "node", "eval", "exec", "base64", "openssl", "xxd", "rm", "dd",
@@ -280,26 +284,25 @@ class _Text:
             text = " ".join(part.text or "" for part in parts) if all(part.text is not None for part in parts) else None
             return Made(text, frozenset().union(*(part.made for part in parts)), None, all(part.held for part in parts))
         if name in ("source", ".") and words:
-            return self.of(words[0]) if words[0].type == "process_substitution" else None
-        if name in attack_text.SHELLS or base in _INTERPRETERS:
+            return self.of(words[0]) if words[0].type == "process_substitution" else self._given(step) if step.words[:1] and step.words[0] in _STANDARD_INPUT else None
+        if name in attack_text.SHELLS or name in _POWERSHELLS or base in _INTERPRETERS:
             flag = _RUNS_C if name in attack_text.SHELLS else _RUNS_E
             raws = [textread.text(node) if node.end_byte - node.start_byte < 40 else "" for node in words]
+            if len(step.words) < len(words):  # `sudo -u root bash -s`, `env -S "bash -s"`: the words behind the program that runs in the end
+                words, raws = words[len(words) - len(step.words):], [*step.words]
             at = next((index for index, raw in enumerate(raws) if flag.fullmatch(raw)), None)
             if at is not None:
-                return self.of(words[at + 1]) if at + 1 < len(words) else None
+                if at + 1 < len(words) and raws[at + 1] not in _PUT_IN:
+                    return self.of(words[at + 1])
+                return self._given(step) if _BY_XARGS.search(step.text) is not None else None
             if words and words[0].type == "process_substitution":
                 return self.of(words[0])
-            if "-s" not in raws and not all(_OPTION.fullmatch(raw) for raw in raws):
+            if "-s" not in raws and not all(_OPTION.fullmatch(raw) or raw in _STANDARD_INPUT for raw in raws):
                 return None  # the input of a script of its own
             fed = next((kid.named_children[-1] for kid in step.node.named_children if kid.type == "herestring_redirect" and kid.named_children), None)
             if fed is not None:
                 return self.of(fed)
-            if step.pipeline is not None and step.stage and step.pipeline.steps[step.stage - 1].node.id in self.by_node:
-                before: Made | None = None
-                for each in step.pipeline.steps[:step.stage]:
-                    before = self._through(each.node, before, 0)
-                return before
-            return None
+            return self._given(step)
         head = step.node.child_by_field_name("name")
         if head is not None and head.named_children and head.named_children[0].type not in ("word", "raw_string"):
             found = self.of(head)
@@ -307,6 +310,15 @@ class _Text:
                 return Made(f"{found.text} {' '.join(textmap.quote(word) for word in step.words)}", found.made, None, found.held)
             return found
         return None
+
+    def _given(self, step: attack_text.Step) -> Made | None:
+        """What the stages before a command hand to it."""
+        if step.pipeline is None or not step.stage or step.pipeline.steps[step.stage - 1].node.id not in self.by_node:
+            return None
+        before: Made | None = None
+        for each in step.pipeline.steps[:step.stage]:
+            before = self._through(each.node, before, 0)
+        return before
 
     def joined(self, step: attack_text.Step) -> bool:
         """Whether the name of a program is put together from pieces of which none is a program."""
