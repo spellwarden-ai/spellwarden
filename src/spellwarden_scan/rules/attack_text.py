@@ -659,6 +659,7 @@ class _Value:
     key: Any = None
 
 
+_LETTERS = 14  # `read` has eleven options: a name behind more letters than these stands behind one that is said twice
 # the commands that give the names among their words a value (`printf` only behind `-v`), and the name that has it when they name none
 _READS_INTO = {"read": "REPLY", "mapfile": "MAPFILE", "readarray": "MAPFILE", "getopts": "OPTARG", "printf": ""}
 
@@ -814,7 +815,10 @@ class _Names:
             words = [word[2:] or following for word, following in itertools.pairwise([*words, ""]) if word.startswith("-v")]
         # one name too many costs a second value, one too few hides what the name holds: so every word, every end of an option, and the name it has without one
         names = [found[1] for word in words if (found := re.fullmatch(r"([A-Za-z_]\w*)(?:\[[^\]]*\])?", word)) is not None]
-        names += [word[at:] for word in words if re.fullmatch(r"-[a-zA-Z]\w{1,60}", word) for at in range(2, len(word)) if not word[at].isdigit()]
+        for word in words:
+            if re.fullmatch(r"-[a-zA-Z]\w+", word):
+                names += [word[at:] for at in range(2, min(len(word), _LETTERS)) if not word[at].isdigit()]
+                self.past = self.past or re.match(rf"-[a-zA-Z]{{{_LETTERS - 1}}}", word) is not None and re.search(r"(.).*\1", word[1:_LETTERS]) is not None  # more letters than options
         return list(dict.fromkeys([*names, *filter(None, [_READS_INTO[called]])])) if called else []
 
     def _value(self, node: Any, position: int) -> _Value:
