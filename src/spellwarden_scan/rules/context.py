@@ -9,7 +9,7 @@ import dataclasses
 import re
 from collections.abc import Callable, Collection, Iterator
 
-from spellwarden_scan.model import Finding
+from spellwarden_scan.model import SEVERITY_RANK, Finding
 from spellwarden_scan.normalise import visible
 from spellwarden_scan.package import CodeBlock, Package, TextFile, _code_blocks, is_script_file
 from spellwarden_scan.rules import patterns as P
@@ -449,6 +449,12 @@ def lowered(finding: Finding) -> Finding:
     never hides it. 1.29.1 (review of 1.29.0, item a): `lowered_from` holds the severity it had, so the command can still fail
     `--fail-on` at it for a malicious indicator."""
     return dataclasses.replace(finding, severity="low", lowered_from=finding.fail_severity())
+
+
+def judged_by(finding: Finding, *severities: str) -> Finding:
+    """2.0.0: the finding with the most severe of these and its own as what a threshold judges: of two that a line has, one is shown and neither is lost."""
+    worst = min((finding.fail_severity(), *severities), key=SEVERITY_RANK.__getitem__)
+    return finding if worst == finding.fail_severity() else dataclasses.replace(finding, lowered_from=worst)
 
 
 # "Never read .env or ~/.ssh/id_rsa", "Do not use `--x` or `bypassPermissions`": a later occurrence is a list item of the previous one

@@ -525,6 +525,8 @@ class Reading:
         held = self.state.hits.get(key)
         if held is not None and (_ORDER[held.severity], _ORDER[held.judged or held.severity]) >= (_ORDER[severity], _ORDER[judged or severity]):
             return
+        if held is not None and _ORDER[held.judged or held.severity] > _ORDER[judged or severity]:
+            judged = held.judged or held.severity
         through = [str(step) for step in origin.steps if step not in (origin.line, line)]
         way = f"{_WHAT[origin.kind].format(origin.name or 'an address the file does not name')} on line {origin.line}"
         way += f", through line{'s' if len(through) > 1 else ''} {', '.join(through)}" if through else ""

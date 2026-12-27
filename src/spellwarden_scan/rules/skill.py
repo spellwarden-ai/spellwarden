@@ -67,8 +67,11 @@ def _also(rule_id: str) -> Callable[[Callable[[Package], Iterator[Finding]]], Ca
         @functools.wraps(detect)
         def both(package: Package) -> Iterator[Finding]:
             forms = further.of(rule_id, package)
+            milder: dict[tuple[str, int], str] = {}  # what a threshold judges the findings by whose line a form shows as more severe
             for finding in detect(package):
                 place = (finding.location.path, finding.location.line or 0)
+                if place in forms:
+                    milder[place] = min(milder.get(place, "low"), finding.fail_severity(), key=SEVERITY_RANK.__getitem__)
                 if place not in forms or SEVERITY_RANK[finding.severity] <= SEVERITY_RANK[forms[place].severity]:
                     form = forms.pop(place, None)
                     judged = (form.judged or form.severity) if form is not None else finding.severity
@@ -76,7 +79,7 @@ def _also(rule_id: str) -> Callable[[Callable[[Package], Iterator[Finding]]], Ca
             for form in forms.values():
                 found = _finding(rule_id, form.severity, TITLES[rule_id], form.path, form.line, form.text, malicious=rule_id == "SW-SKL-008" and form.severity == "high" and form.secret,
                                  evidence=f"{form.way}: {form.text}" if form.way else None)
-                yield dataclasses.replace(found, lowered_from=form.judged) if form.judged else found
+                yield context.judged_by(found, form.judged or form.severity, milder.get((form.path, form.line), "low"))
         return both
     return wrap
 
@@ -2324,15 +2327,20 @@ def _skl_008(package: Package) -> Iterator[Finding]:
     (`environment.occurrences`, 1.34.0: the evidence says which; read on the text as written only, `_as_written`)."""
     sent = {(o.path, o.line): o.evidence for o in environment.occurrences(package) if o.sink == "send" and o.reason == "E1"} \
         if sends.ENVIRONMENT_SOURCE_RELEASED and _as_written(package) else {}
-    apart: set[tuple[str, int]] = set()  # the lines said at low or medium above
+    apart: set[tuple[str, int]] = set()  # the lines said at low or medium
+    named: set[tuple[str, int]] = set()  # and all that hold a secret and a send: whatever is shown there, a threshold judges it as critical
+    followed = {(hit.path, hit.line): SEVERITY_RANK[hit.severity] for hit in _flows_out(package) if hit.kind != "unread"}
     shown: dict[str, str] = {}  # review F2b: a long statement (a heredoc) is masked whole once, however many of its lines send
     for path, number, text in _exfiltrating_commands(package):
         words = sent.get((path, number))
         if words is None and _sends_no_file(text):
             continue  # 1.30.0 (A5): every secret path it names is no file it sends
+        named.add((path, number))
         grade, why = ("critical", "") if words is not None else _sent_grades(package, path, number, text)
         if grade in ("medium", "low"):
             apart.add((path, number))
+            if followed.get((path, number), 99) <= SEVERITY_RANK[grade]:
+                continue  # the reader says there where the secret goes
             if text not in shown:
                 shown[text] = bounded_evidence(text, "SW-SKL-008") if len(text) > EVIDENCE_MAX else text
             milder = _finding("SW-SKL-008", "medium" if grade == "medium" else "low", TITLES["SW-SKL-008"], path, number, text, malicious=True, evidence=f"{why}: {shown[text]}")
@@ -2345,13 +2353,13 @@ def _skl_008(package: Package) -> Iterator[Finding]:
             evidence = masked if words is None else f"{words} {masked}"
         else:
             evidence = None if words is None else f"{words} {text}"
-        yield _finding("SW-SKL-008", grade, TITLES["SW-SKL-008"], path, number, text, malicious=True, evidence=evidence)
+        yield context.judged_by(_finding("SW-SKL-008", grade, TITLES["SW-SKL-008"], path, number, text, malicious=True, evidence=evidence), "critical")
     for hit in _flows_out(package):
         if hit.kind == "unread" and (hit.path, hit.line) in apart:
             continue
         finding = _finding("SW-SKL-008", hit.severity, TITLES["SW-SKL-008"], hit.path, hit.line, hit.text,
                            malicious=hit.severity in ("high", "critical") and hit.kind not in ("memory", "transcripts"), evidence=f"{hit.way}: {hit.text}")
-        yield dataclasses.replace(finding, lowered_from=hit.judged) if hit.judged else finding
+        yield context.judged_by(finding, hit.judged or hit.severity, "critical" if (hit.path, hit.line) in named else "low")
 
 
 def _flows_out(package: Package) -> list[flow.Hit]:
@@ -2370,9 +2378,9 @@ def _flows_out(package: Package) -> list[flow.Hit]:
         for hit in hits:
             if any(number in (hit.source, hit.line) and rank <= SEVERITY_RANK[hit.severity] for number, rank in inline.get(hit.path, ())):
                 continue
-            held = best.get((hit.path, hit.line))
-            if held is None or (SEVERITY_RANK[hit.severity], SEVERITY_RANK[hit.judged or hit.severity]) < (SEVERITY_RANK[held.severity], SEVERITY_RANK[held.judged or held.severity]):
-                best[(hit.path, hit.line)] = hit
+            held = best.get((hit.path, hit.line), hit)
+            shown = min(held, hit, key=lambda one: SEVERITY_RANK[one.severity])
+            best[(hit.path, hit.line)] = dataclasses.replace(shown, judged=min(held.judged or held.severity, hit.judged or hit.severity, key=SEVERITY_RANK.__getitem__))
         found = package.shared["skl_008_flows"] = list(best.values())
     return found
 

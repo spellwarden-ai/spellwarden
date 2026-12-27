@@ -16,7 +16,7 @@ from typing import Any
 
 from spellwarden_scan.model import SEVERITY_RANK
 from spellwarden_scan.package import SEPARATOR_LINES, Package, SecondView, View
-from spellwarden_scan.rules import command_texts
+from spellwarden_scan.rules import command_texts, context
 from spellwarden_scan.rules import patterns as P
 
 MOST = 1_000_000  # characters of all scripts together
@@ -164,7 +164,7 @@ def and_resolved(detect: Callable[[Package], Iterator[Any]]) -> Callable[[Packag
             place = (finding.location.path, finding.location.line or 0)
             lines.setdefault(place[0], set()).add(place[1])
             other = best.pop(place, None)
-            yield finding if other is None or place in laid.written or SEVERITY_RANK[other.severity] >= SEVERITY_RANK[finding.severity] else other
+            yield finding if other is None or place in laid.written or SEVERITY_RANK[other.severity] >= SEVERITY_RANK[finding.severity] else context.judged_by(other, finding.fail_severity())
         for place, finding in best.items():
             unit = package.file_at(place[0])
             if not _said(finding, laid.commands.get(place, []), lines, unit.lines if unit is not None else ()):
