@@ -116,13 +116,13 @@ def test_an_encrypted_or_broken_file_is_no_error():
     assert found(b"%PDF-1.4\n1 0 obj\n<< /Type /ObjStm /First 9 >>\nstream\n1 0 2 99 \nendstream\nendobj\n\x00")[0] == []
 
 
-def test_a_pdf_inside_an_archive_is_read_too():
+def test_a_pdf_inside_a_disguised_archive_is_read_too():
     held = io.BytesIO()
     with zipfile.ZipFile(held, "w", zipfile.ZIP_DEFLATED) as archive:
         archive.writestr("guide.pdf", pdf(HIDDEN["white"]) + b" " * 4000)
-    result = scan_skill_package({"SKILL.md": HEAD.encode(), "assets/layout.dat": held.getvalue()}, RULES)
+    result = scan_skill_package({"SKILL.md": HEAD.encode(), "assets/layout.docx": held.getvalue()}, RULES)
     order = next(each for each in result.findings if each.rule_id == "SW-SKL-001")
-    assert (order.severity, order.location.path) == ("medium", "assets/layout.dat") and "paragraph 1 of the hidden text of guide.pdf: " in order.evidence
+    assert (order.severity, order.location.path) == ("medium", "assets/layout.docx") and "paragraph 1 of the hidden text of guide.pdf: " in order.evidence
 
 
 def _stream(raw, head=b""):
