@@ -51,6 +51,11 @@ def _joined(parts: Iterable[Any]) -> frozenset[str] | None:
 
 def _needed(parts: Iterable[Any]) -> frozenset[str] | None:
     """Strings of which every match holds at least one, all of two characters or more, or None. The best stretch is the one whose shortest string is longest."""
+    return next(iter(_stretches(parts)), None)
+
+
+def _stretches(parts: Iterable[Any]) -> list[frozenset[str]]:
+    """The stretches of an expression that are known, each as such strings: a match holds one of every stretch. The best one stands first."""
     ways: list[frozenset[str]] = []
     run = frozenset({""})
     for kind, value in parts:
@@ -72,8 +77,8 @@ def _needed(parts: Iterable[Any]) -> frozenset[str] | None:
         if inner is not None:
             ways.append(inner)
     ways.append(run)
-    best = max(ways, key=lambda way: (min(map(_length, way), default=0), -len(way)))
-    return best if min(map(_length, best), default=0) > 1 else None
+    known = [way for way in ways if min(map(_length, way), default=0) > 1]
+    return sorted(known, key=lambda way: (-min(map(_length, way)), len(way)))
 
 
 def _length(word: str) -> int:
@@ -83,13 +88,22 @@ def _length(word: str) -> int:
 def words_of(pattern: re.Pattern[str]) -> tuple[str, ...]:
     """The strings of which a text holds one, in small letters, wherever `pattern` matches; none when that cannot be said. Those of up to three letters keep
     the ends of words around them as `\b`."""
+    return next(iter(_all_words_of(pattern)), ())
+
+
+def _all_words_of(pattern: re.Pattern[str]) -> list[tuple[str, ...]]:
+    """`words_of` for each stretch of the expression that is known: a text in which it matches holds a word of every one."""
     if _parser is None:
-        return ()
+        return []
     try:
-        found = _needed(_parser.parse(pattern.pattern, pattern.flags))
+        found = _stretches(_parser.parse(pattern.pattern, pattern.flags))
     except (AttributeError, IndexError, TypeError, ValueError, re.error):  # another release reads an expression in another form
-        return ()
-    return _shortest({word.strip(_EDGE).replace(_EDGE, "") if _length(word) > _FEW or _EDGE in word.strip(_EDGE) else word for word in found or ()})
+        return []
+    return [_bare(stretch) for stretch in found]
+
+
+def _bare(found: frozenset[str]) -> tuple[str, ...]:
+    return _shortest({word.strip(_EDGE).replace(_EDGE, "") if _length(word) > _FEW or _EDGE in word.strip(_EDGE) else word for word in found})
 
 
 def _shortest(words: Iterable[str]) -> tuple[str, ...]:
@@ -124,6 +138,19 @@ class Words:
 def _odd(text: str) -> bool:
     """`text` holds a letter of `_ODD`. Three searches for one character take a fraction of the time of one for any of three."""
     return not text.isascii() and ("\u0131" in text or "\u0130" in text or "\u017f" in text)
+
+
+class _Every(Words):
+    """The words of the best stretch of an expression, and those of its other stretches: a text holds one of each."""
+
+    __slots__ = ("others",)
+
+    def __init__(self, first: Iterable[str], *others: Iterable[str]) -> None:
+        super().__init__(first)
+        self.others = tuple(map(Words, others))
+
+    def within(self, low: str) -> bool:
+        return super().within(low) and all(other.within(low) for other in self.others)
 
 
 def odd_places(text: str) -> Iterator[int]:
@@ -198,7 +225,7 @@ class Sought:
 
     @functools.cached_property
     def _ways(self) -> tuple[tuple[Words | None, re.Pattern[str]], ...]:
-        return tuple((Words(held) if (held := words_of(way)) else None, way) for way in _ways_of(self.expression))
+        return tuple((_Every(*held) if (held := _all_words_of(way)) else None, way) for way in _ways_of(self.expression))
 
     @staticmethod
     def _together(ways: Iterable[Words | None]) -> Words:
@@ -216,6 +243,8 @@ class Sought:
     @functools.cached_property
     def _every(self) -> Words:
         """The words of all ways that have some."""
+        if len(self._ways) == 1 and self._ways[0][0] is not None:
+            return self._ways[0][0]
         return self._together([held for held, _way in self._ways])
 
     @functools.cached_property

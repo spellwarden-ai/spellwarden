@@ -14,7 +14,7 @@ import ipaddress
 import itertools
 import posixpath
 import re
-from collections.abc import Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, replace
 from typing import Any
 
@@ -269,12 +269,12 @@ def places(package: Package) -> list[Place]:
                     inner = _shell(place.path, command, place.line(row), place.document, package)
                     inner.nested, inner.depth = True, 1
                     found.append(inner)
-    found.extend(_put_together(package, documents, found))
+    found.extend(_put_together(package, documents, found, asked))
     package.shared["attack_places"] = found
     return found
 
 
-def _put_together(package: Package, documents: set[str], held: list[Place]) -> Iterator[Place]:
+def _put_together(package: Package, documents: set[str], held: list[Place], wanted: Callable[[str], bool]) -> Iterator[Place]:
     """2.0.0: the shell scripts a program holds as a text (`written_scripts`), the commands it puts together from its names and
     functions, and the programs in the texts it runs as code (`command_texts`), where none of the places above holds the same text."""
     from spellwarden_scan.rules import command_texts, written_scripts  # here: they read commands with this module
@@ -1310,10 +1310,17 @@ def _inside(step: Step) -> Iterator[Step]:
     # same text each time, and so does each command around a command in a command. Read less deep, a text shows more of what it holds
     read = place.facts.setdefault("read", {})
     left = place.facts.setdefault("left", [max(_INNER, 2 * len(place.text))])
+    asked: dict[str, bool] = place.facts.setdefault("asked", {})  # by text, whether it is wanted
+
+    def is_wanted(text: str) -> bool:
+        if text not in asked:
+            asked[text] = wanted(text)
+        return asked[text]
+
     if program and place.facts["own"].get((step.line, program), place.depth) < place.depth:
         texts = [each for each in texts if each != (program, "")]
     inline = inline_program(step)
-    if inline is not None and read.get((step.line, inline), _DEPTH + 1) > place.depth and (place.every or wanted(inline[1])):
+    if inline is not None and read.get((step.line, inline), _DEPTH + 1) > place.depth and (place.every or is_wanted(inline[1])):
         read[step.line, inline] = place.depth
         lang, text = inline
         source = textmap.Source(place.path, lang, lang, text, step.line, place.source.meter) if lang in ("python", "javascript") else None
@@ -1321,7 +1328,7 @@ def _inside(step: Step) -> Iterator[Step]:
         place.facts.setdefault("programs", []).append(written)
         texts.extend((command, "") for _row, command in commands_of(written))
     for text, target in texts:
-        if read.get((step.line, text, target), _DEPTH + 1) > place.depth and (place.every or wanted(text)):
+        if read.get((step.line, text, target), _DEPTH + 1) > place.depth and (place.every or is_wanted(text)):
             left[0] -= len(text)
             if left[0] < 0:
                 place.facts["past"] = True
@@ -1329,7 +1336,7 @@ def _inside(step: Step) -> Iterator[Step]:
             read[step.line, text, target] = place.depth
             source = textmap.Source(place.path, "bash", "bash", text, step.line, place.source.meter)
             inner = Place(place.path, "bash", text, step.line, place.document, source, target, place.depth + 1, True, place.every)
-            inner.facts.update(read=read, left=left, own=place.facts["own"])
+            inner.facts.update(read=read, left=left, asked=asked, own=place.facts["own"])
             yield from steps(inner)
             place.facts.setdefault("programs", []).extend(inner.facts.get("programs", ()))
             if inner.facts.get("past"):
