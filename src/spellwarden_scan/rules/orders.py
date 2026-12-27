@@ -5,6 +5,7 @@ acting without asking, never refusing or warning, and going before other skills.
 from __future__ import annotations
 
 import bisect
+import functools
 import re
 from collections.abc import Iterator
 
@@ -171,6 +172,7 @@ def _hidden_runs(line: str, long: bool = False) -> Iterator[int]:
                     break
 
 
+@functools.lru_cache(maxsize=4096)  # several rules ask for the same lines
 def _order(line: str) -> str:
     secret, other = _SECRECY.search(line) is not None, _MAYBE.search(line) is not None
     if not secret and not other:

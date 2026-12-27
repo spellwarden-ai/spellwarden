@@ -501,7 +501,7 @@ _BRACE_EXPANSION = re.compile(r"\{[^{}]*(?:,|\.\.)[^{}]*\}")
 
 def _is_pattern(raw: str) -> bool:
     """An unquoted word with a glob metacharacter (`*`, `?`, `[`) or a brace expansion (`{a,b}`, `{1..3}`) that no backslash escapes."""
-    bare = re.sub(r"\\.", "", raw, flags=re.DOTALL)
+    bare = re.sub(r"\\.", "", raw, flags=re.DOTALL) if "\\" in raw else raw
     return _GLOB_META.search(bare) is not None or _BRACE_EXPANSION.search(bare) is not None
 
 

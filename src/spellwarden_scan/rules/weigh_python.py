@@ -3,6 +3,7 @@ download is handed to (SW-SKL-007). Anything that is not on the lists, and any t
 from __future__ import annotations
 
 import ast
+import functools
 import re
 import warnings
 
@@ -49,6 +50,7 @@ def _standard_input(node: ast.AST) -> bool:
     return isinstance(node, ast.Attribute) and node.attr == "stdin" and isinstance(node.value, ast.Name) and node.value.id == "sys"
 
 
+@functools.lru_cache(maxsize=256)
 def only_reads(program: str) -> bool:
     """The whole program is a constant that reads JSON or text from standard input, picks from it and prints."""
     tree = _parsed(program)
