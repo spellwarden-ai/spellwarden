@@ -643,6 +643,7 @@ def _spans(unit: Any, package: Package) -> Iterator[Place]:
 # --- the commands of a shell text ---------------------------------------------------------------------------------------------
 
 _BUDGET = 4_000_000  # characters of values put in the place of names, and commands read again for another value, in one text
+_INNER = 100_000  # characters of the texts that the commands of one text run, all depths together, or twice its own length when that is more
 _CHOICES = 16  # values of a name that is given more than one
 _CALL = re.compile(r"[A-Za-z_][\w:.-]*")
 _ARRAY = re.compile(r"\"?\$\{([A-Za-z_]\w*)\[(?:[@*]|(\d{1,4}))\]\}\"?")
@@ -1090,6 +1091,11 @@ def steps(place: Place) -> Iterator[Step]:
                 found.append(replace(other[0], background=step.background, pipeline=step.pipeline, stage=step.stage))
     if names.past:
         place.facts["past"] = True
+    if place.depth < _DEPTH:  # what a command here runs is read from here, and not again where it shows in the text of the command around it
+        own = place.facts.setdefault("own", {})
+        for step in found:
+            if program := _program_text(step):
+                own.setdefault((step.line, program), place.depth)
     for step in found:
         yield step
         if place.depth < _DEPTH:
@@ -1186,20 +1192,30 @@ def _inside(step: Step) -> Iterator[Step]:
             texts.append((_TIMES.sub("", held), "a schedule"))
     if step.name == "crontab" and step.fed:
         texts.append((_TIMES.sub("", step.fed), "a schedule"))
-    read = place.facts.setdefault("read", set())  # a command that is given once for each value of a name holds the same text each time
+    # by text, the depth it was read at, for all texts that stand in one: a command that is given once for each value of a name holds the
+    # same text each time, and so does each command around a command in a command. Read less deep, a text shows more of what it holds
+    read = place.facts.setdefault("read", {})
+    left = place.facts.setdefault("left", [max(_INNER, 2 * len(place.text))])
+    if program and place.facts["own"].get((step.line, program), place.depth) < place.depth:
+        texts = [each for each in texts if each != (program, "")]
     inline = inline_program(step)
-    if inline is not None and (step.line, inline) not in read and (place.every or wanted(inline[1])):
-        read.add((step.line, inline))
+    if inline is not None and read.get((step.line, inline), _DEPTH + 1) > place.depth and (place.every or wanted(inline[1])):
+        read[step.line, inline] = place.depth
         lang, text = inline
         source = textmap.Source(place.path, lang, lang, text, step.line, place.source.meter) if lang in ("python", "javascript") else None
         written = Place(place.path, lang, text, step.line, place.document, source, "", place.depth + 1, True, place.every)
         place.facts.setdefault("programs", []).append(written)
         texts.extend((command, "") for _row, command in commands_of(written))
     for text, target in texts:
-        if (step.line, text, target) not in read and (place.every or wanted(text)):
-            read.add((step.line, text, target))
+        if read.get((step.line, text, target), _DEPTH + 1) > place.depth and (place.every or wanted(text)):
+            left[0] -= len(text)
+            if left[0] < 0:
+                place.facts["past"] = True
+                return
+            read[step.line, text, target] = place.depth
             source = textmap.Source(place.path, "bash", "bash", text, step.line, place.source.meter)
             inner = Place(place.path, "bash", text, step.line, place.document, source, target, place.depth + 1, True, place.every)
+            inner.facts.update(read=read, left=left, own=place.facts["own"])
             yield from steps(inner)
             place.facts.setdefault("programs", []).extend(inner.facts.get("programs", ()))
             if inner.facts.get("past"):
