@@ -401,6 +401,8 @@ def _kept_as_data(redirect: str, package: Package) -> bool:
     name = redirect.strip("\"' ").rpartition(">")[2].strip("\"' ").rpartition("/")[2]
     if not name or name.startswith("&") or name == "null":
         return True
+    if re.fullmatch(r"[\w.@%+=,-]{1,200}", name) is None:
+        return False  # a name the shell still changes (`a\\.txt`, `$F.txt`, `*.txt`), which no other line has to hold as it stands here
     known = re.compile(rf"(?<![\w.-]){re.escape(name)}(?![\w-])")
     return sum(1 for unit in package.text_files if name in unit.text for _ in itertools.islice(known.finditer(unit.text), 2)) <= 1
 
@@ -654,7 +656,7 @@ def _rows(root: Any, text: Text, *, shell: bool = True) -> Iterator[int]:
 
 def alone(package: Package, path: str, line: str, *, prose: bool = False) -> bool:
     """One command line holds such a pipeline. In a sentence each code span is a command; `<address>` stands for a word."""
-    if len(line) > weigh_shell.TEXT or not CANDIDATE.matches(line) or "|" not in line and (_NO_PIPE if prose else _EVALUATED).search(line) is None:
+    if len(line) > weigh_shell.TEXT or textparse.slow_alone(line) or not CANDIDATE.matches(line) or "|" not in line and (_NO_PIPE if prose else _EVALUATED).search(line) is None:
         return False
     for part in line.split("`")[1::2] if prose else (line,):
         if ("|" in part or (_NO_PIPE if prose else _EVALUATED).search(part) is not None) and CANDIDATE.matches(part):

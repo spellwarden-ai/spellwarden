@@ -82,8 +82,13 @@ _HOLDS_TEXT = frozenset(("string", "raw_string", "ansi_c_string", "translated_st
 _HOLDS_COMMANDS = frozenset(("command_substitution", "process_substitution"))
 
 
-# more of these in a row are no command, and the grammar needs the square of their number: 15 KB of `)` took half a second
-_RUN_OF_MARKS = re.compile(rb"([)<>|])[)<>|]{63,}")
+# the grammar needs the square of the number of such marks in a row: 15 KB of `)` take half a second
+_RUN_OF_MARKS = re.compile(r"[)<>|]{64}")
+
+
+def slow_alone(line: str) -> bool:
+    """A line with so many marks in a row that nobody reads it a second time by itself: the text it stands in is parsed as a whole, unchanged."""
+    return _RUN_OF_MARKS.search(line) is not None
 
 
 def _without_strokes(data: bytes, root: Any, meter: Meter | None, path: str) -> bytes:
@@ -124,8 +129,6 @@ def parse(grammar: str, text: str, path: str, meter: Meter | None, *, seconds: f
     data = clean(text).encode("utf-8", "surrogatepass")
     if data.count(0) > 1000:  # a text of another encoding, whose own reading is a text beside it: the grammars need the square of the zero bytes
         data = data.replace(b"\0", b" ")
-    if grammar == "bash":
-        data = _RUN_OF_MARKS.sub(lambda run: run[1] + b" " * (len(run[0]) - 1), data)  # of the same length: every place in the text stays
     if grammar == "bash" and len(data) > 20_000 and not data.endswith(b"\n"):  # without it the grammar keeps every state to the end of the text (1 GB for 400 KB)
         data += b"\n"
     parser = tree_sitter.Parser(language(grammar, path))

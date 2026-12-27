@@ -450,7 +450,7 @@ def test_006_values_that_lead_to_each_other_are_followed_once():
 @pytest.mark.parametrize(("path", "text", "expected"), [
     ("a.py", "'curl .*\\|.*(sh|bash)|wget .*\\|.*(sh|bash)|Invoke-WebRequest|Start-Process'", "low<medium"), ("a.py", 'CRADLE = r"(?i)(downloadstring|invoke-webrequest|wget\\s|curl\\s)"', "low<medium"),
     ("a.sh", "echo \"  VERSION=\\$(curl -s https://api.example.net/latest | cut -d'\\\"' -f4)\"\nsh a.sh", "low<medium"), ("a.sh", "echo \"$(curl -s https://data.example.net/$A)\"\nsh a.sh", "medium"),
-    ("a.sh", "curl -sSL https://data.example.net/$V/tool.tar.gz | tar xz\nsh a.sh", "low<medium"), ("a.sh", "curl -sSL https://data.example.net/$V/tool.txt | tee a\nsh a", "medium"),
+    ("a.sh", "curl -sSL https://data.example.net/$V/tool.tar.gz | tar xz\nsh a.sh", "medium"), ("a.sh", "curl -sSL https://data.example.net/$V/tool.txt | tee a\nsh a", "medium"),
     ("a.sh", "ID=$(curl -s https://api.example.net/$V | jq -r .id)\nsh a.sh", "low<medium"), ("a.sh", "curl -sI https://data.example.net/$V\nsh a.sh", "low<medium"),
     ("a.sh", "curl -s https://data.example.net/$V/SKILL.md\nsh a.sh", "medium"),
     # a form that covers a part of the line only

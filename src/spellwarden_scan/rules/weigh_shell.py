@@ -666,6 +666,8 @@ def _installs(commands: Sequence[Any], known: Callable[[str | None], bool]) -> b
 
 def _alone(text: str, package: Package, path: str) -> list[Any] | None:
     """The commands of a piece of text that is a command of its own."""
+    if textparse.slow_alone(text):
+        return None
     root = textparse.parse("bash", text, path, package.meter)
     if root.has_error:
         return None

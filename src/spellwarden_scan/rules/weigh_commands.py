@@ -204,6 +204,8 @@ _AT_THE_END = " \t)\"'`\\"  # what closes the text around the command
 _UNPACKS = re.compile(r"\s*(?:tar|gunzip)\b")
 # an archive that is unpacked where the command stands; any other place, and any program `tar` is to start, is one the line does not prove mild
 _UNPACKS_HERE = re.compile(r"\s*(?:gunzip|tar(?:\s+-?[xtzjJvf]{1,6}|\s+--(?:strip-components|strip)(?:=|\s)\d|\s+-(?=\s|$)){1,4})\s*")
+# what goes into an unpacked folder or starts something from it
+_USES_IT = re.compile(r"(?:^|[\s;&|(`])(?:(?:cd|pushd|\.|source|eval|exec|make|sudo|(?:ba|da|z|k)?sh|python3?|node|perl|ruby|php)\s|\./\w)")
 _FIELD = re.compile(r"\s*(?:jq|grep|cut)\s")
 _HEADERS = re.compile(r"curl\s+(?:-[a-zA-Z]+\s+)*-[a-zA-Z]*I[a-zA-Z]*\s")
 _SPAN = re.compile(r"`([^`]+)`")
@@ -243,11 +245,14 @@ def _brings_no_page(line: str, near: Sequence[str]) -> bool:
         return True
     if len(_ANY.findall(line)) != 1 or line.count("://") != 1 or re.search(r"\b(?:eval|source|\w{0,4}sh)\s|<\(", line) is not None or any(_RUN_NEAR.search(text[:2000]) for text in near):
         return False
+    whole = line
     line = next((span for span in _SPAN.findall(line) if _ANY.search(span) is not None), line)  # in a sentence the code span is the command
     if re.search(r"[&;]\s*\S", line) is not None:
         return False
     first, *stages = _STAGE.split(line.replace("\\|", "|"))
     if not all(_only_picks(stage) and (_UNPACKS.match(stage) is None or _UNPACKS_HERE.fullmatch(stage.rstrip(_AT_THE_END)) is not None) for stage in stages):
+        return False
+    if any(_UNPACKS.match(stage) for stage in stages) and any(_USES_IT.search(text[:2000]) for text in near if text != whole):
         return False
     if _ADDRESS_OF_A_FILE.search(first) is not None:
         return True

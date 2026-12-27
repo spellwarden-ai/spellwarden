@@ -267,8 +267,8 @@ INLINE = {
     ("containers", 're.fullmatch(r"[0-9A-Fa-f]{2}"'): "a percent escape is two hex digits (format)",
     ("package", "^(`{3,}(?=[^`]*$)|~{3,})"): "a Markdown fence opens with three or more (CommonMark, format)",
     ("package", "^(`{3,}|~{3,})$"): "the same for a closing fence",
-    ("textparse", '_RUN_OF_MARKS = re.compile(rb"([)<>|])[)<>|]{63,}")'): "2.0.0: marks such as `)` in a row that a shell text is parsed with: no command has "
-        "more, and the rest of the run is read as spaces of the same length, so that nothing behind it is lost or moved",
+    ("textparse", '_RUN_OF_MARKS = re.compile(r"[)<>|]{64}")'): "2.0.0: marks such as `)` in a row from which on a line is not parsed a second time by itself: the "
+        "text it stands in is parsed as a whole, unchanged, and no exemption rests on the line",
     ("textparse", "if data.count(0) > 1000:"): "2.0.0: zero bytes from which on a text is taken for one of another encoding: they are read as spaces, at the same places, and nothing is left out",
     ("textparse", 'len(data) > 20_000 and not data.endswith(b"\\n")'): "2.0.0: from this size on a shell text without a last line end gets one, which the grammar needs: nothing is left out",
     # verification r6 Z9 (the patch round's reading table)

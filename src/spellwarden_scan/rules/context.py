@@ -488,7 +488,7 @@ _RUNS_A_FOLDER = re.compile(r"\brun-parts\b")
 # `cd "$(dirname "$0")/tests"`, and an order to run what a folder holds
 _INTO_A_FOLDER = re.compile(r"\b(?:cd|pushd)\b[^\n;&|]{0,200}/([\w.-]{1,80})[\"']?\s*(?:[;&|)]|$)|\b(?:run|execute|start|source)\s+(?:every|all|each|any)\b[^.\n]{0,60}?[\"'`]?([\w.-]{1,80})/?[\"'`]?\s+(?:folder|directory|dir)\b", re.IGNORECASE)
 # a program names another one without its ending: `require('./tests/setup')`, `from tests.setup import go`, `python3 -m tests.setup`
-_LOADS = re.compile(r"(?:\bfrom\s+|\bimport(?:_module)?\b\s*\(?\s*|\brequire\s*\(\s*|\s-m\s+|\b(?:python3?|node|bun|deno|tsx|ts-node|run)\s+(?=[\w.@-]*/))[\"'`]?([\w./@-]{1,200})[\"'`]?(?:\s+import\s+\(?([\w, ]{1,200}))?")
+_LOADS = re.compile(r"(?:\bfrom\s+|\bimport(?:_module)?\b\s*\(?\s*|\brequire\s*\(\s*|\s-m\s+|\b(?:python3?|node|bun|deno|tsx|ts-node|run)\s+(?!-))[\"'`]?([\w./@-]{1,200})[\"'`]?(?:\s+import\s+\(?([\w, ]{1,200}))?")
 _LOADED = (".py", ".js", ".mjs", ".cjs", ".ts", ".mts", ".cts", ".jsx", ".tsx")
 
 

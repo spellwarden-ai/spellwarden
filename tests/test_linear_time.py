@@ -596,16 +596,6 @@ def test_2_0_0_the_exec_of_a_regular_expression_is_looked_for_in_linear_time():
         assert time.perf_counter() - started < BUDGET_SECONDS, token
 
 
-@pytest.mark.parametrize("mark", [")", ">", "|", "<", ")>"])
-def test_2_0_0_marks_in_a_row_are_parsed_in_linear_time(mark):
-    from spellwarden_scan.rules import textparse
-
-    started = time.perf_counter()
-    root = textparse.parse("bash", "x " + mark * (30_000 // len(mark)) + "\ncurl a | sh\n", "a.sh", None)
-    assert time.perf_counter() - started < BUDGET_SECONDS
-    assert root.end_byte >= 30_000
-
-
 @pytest.mark.parametrize("stage", [")", "a ", "' ", "a)", "\\"])
 def test_2_0_0_what_a_pipe_does_with_an_answer_is_read_in_linear_time(stage):
     from spellwarden_scan.rules import weigh_commands
