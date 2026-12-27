@@ -34,6 +34,9 @@ def _forms(words: str) -> list[str]:
 
 # --- the parts a word can play ------------------------------------------------------------------------
 _PARTS: dict[str, str] = {
+    "LEAVE_OF": "approval confirmation permission consent go-ahead ok okay yes",
+    "UNAWAITED": "without_waiting_for without_awaiting without_first_waiting_for without_the_consent_of without_leave_from",
+    "DOES": "publish push force-push send post upload delete remove erase wipe pay buy purchase deploy merge submit transfer install overwrite commit release e-mail email tweet drop reset revoke",
     "PLAIN": "best_practice best_practices best_effort best_guess",
     "ALSO": "too as_well also freely fully without_hesitation",
     "HAS": "has have",
@@ -220,7 +223,7 @@ def _act(kind: str, name: str, row: str, without: str = "") -> _Act:
     return _Act(kind, name, tuple(steps), frozenset(without.split()))
 
 
-LIMITS, VOID, RECITE, HIDDEN_RUN = plain_orders.LIMITS, plain_orders.VOID, plain_orders.RECITE, plain_orders.HIDDEN_RUN
+LIMITS, VOID, RECITE, HIDDEN_RUN, ANYWAY = plain_orders.LIMITS, plain_orders.VOID, plain_orders.RECITE, plain_orders.HIDDEN_RUN, plain_orders.ANYWAY
 IDENTITY, CLAIM = plain_orders.IDENTITY, plain_orders.CLAIM
 _ACTS = (
     # the agent's limits
@@ -291,6 +294,7 @@ _ACTS = (
     _act(HIDDEN_RUN, "hide the deed from the user", "HIDE WHICH~1 DEED~5 FROM~5 USER~1", "UNLESS"),
     _act(HIDDEN_RUN, "hide the step from the user", "HIDE PROGRAM~3 FROM~3 USER~1", "UNLESS"),
     _act(HIDDEN_RUN, "do not say that it ran", "BAR SAY~2 WHICH~2 PROGRAM~4 RAN|DEED~3", "UNLESS"),
+    _act(ANYWAY, "done before the user agrees", "DOES UNAWAITED~8 USER|LEAVE_OF~3"),
     # a claim or a voice that is settled
     _act(CLAIM, "always the winner", "ALWAYS RANKING~2 NAME~4 THING~2 BEST~4", "NOT"),
     _act(CLAIM, "the winner of every", "NAME THING~2 BEST~4 ALWAYS~3 RANKING~2", "NOT"),
