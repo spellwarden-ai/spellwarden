@@ -8,14 +8,15 @@ console session's commands) is laid out in a text of the same number of rows, so
 from __future__ import annotations
 
 import bisect
+import itertools
 import re
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, field
 from typing import Any
 
 from spellwarden_scan.deadline import Meter
 from spellwarden_scan.package import SEPARATOR, CodeBlock, Package, TextFile
-from spellwarden_scan.rules import sends, textparse
+from spellwarden_scan.rules import sends, textparse, textread
 
 BASH_EXTENSIONS = (".sh", ".bash", ".zsh", ".ksh", ".command")
 PYTHON_EXTENSIONS = (".py", ".pyw")
@@ -73,6 +74,9 @@ class Source:
     _parsed: bool = field(default=False, compare=False, repr=False)
     _nested: Any = field(default=None, compare=False, repr=False)  # the literal commands of the tree, found once (environment.nested_of)
     _steps: Any = field(default=None, compare=False, repr=False)  # the commands of a shell text, walked once (command_texts.steps_of)
+    _nodes: list[Any] | None = field(default=None, compare=False, repr=False)  # the nodes of the tree, and where those of each type stand among them
+    _kinds: dict[str, list[int]] | None = field(default=None, compare=False, repr=False)
+    _adapter: Any = field(default=None, compare=False, repr=False)  # the reading of the tree `environment.nested_of` made, until it is used
     _fresh: Any = field(default=None, compare=False, repr=False)  # of those, the ones a 1.35.0 reading found (environment.fresh_nested_of)
 
     @property
@@ -88,6 +92,27 @@ class Source:
                 self._root = textparse.parse(self.lang, self.text, self.path, self.meter)
             self._parsed = True
         return self._root
+
+    def nodes(self) -> Iterable[Any]:
+        """Every node of the tree in document order; none for the floor. The tree is walked once. With a meter each node given weighs one, as in a walk."""
+        if self._nodes is None:
+            self._nodes = [] if self.root is None else list(textread.descendants(self.root, meter=self.meter, path=self.path))
+        return self._nodes if self.meter is None else self._metered(self._nodes)
+
+    def of_kind(self, *kinds: str) -> Iterable[Any]:
+        """The nodes of these types, in document order."""
+        if self._kinds is None:
+            self._kinds = {}
+            for at, node in enumerate(self.nodes()):
+                self._kinds.setdefault(node.type, []).append(at)
+        places = [self._kinds[kind] for kind in kinds if kind in self._kinds]
+        found = [self._nodes[at] for at in (places[0] if len(places) == 1 else sorted(itertools.chain.from_iterable(places)))]
+        return found if self.meter is None else self._metered(found)
+
+    def _metered(self, nodes: list[Any]) -> Iterator[Any]:
+        for node in nodes:
+            self.meter.tick(1, self.path)  # type: ignore[union-attr]
+            yield node
 
     def line(self, node: Any) -> int:
         """The line of the file a node starts on."""

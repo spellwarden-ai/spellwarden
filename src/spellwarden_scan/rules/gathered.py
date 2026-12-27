@@ -16,7 +16,8 @@ from dataclasses import dataclass
 from spellwarden_scan.deadline import Meter
 from spellwarden_scan.package import Package
 from spellwarden_scan.rules import attack_text as at
-from spellwarden_scan.rules import textmap, textread
+from spellwarden_scan.rules import textmap
+from spellwarden_scan.rules.may_match import Sought
 
 
 @dataclass(frozen=True)
@@ -67,8 +68,8 @@ def _compact(text: str) -> tuple[str, tuple[int, ...]]:
     return "\n".join(rows), tuple(origin) or (0,)
 
 
-_GATE = re.compile(r"hostname|getuser|getlogin|whoami|userInfo|platform\.|os\.uname|environ|process\.env|printenv|\benv\b|mcp|tool_input|stdin|\bid_(?:rsa|ed25519|ecdsa|dsa)\b|windsurf|/etc/shadow|gcloud|Login Data|cookies\.sqlite|logins\.json|key4\.db|"
-                   r"wallet|\.(?:ssh|aws|kube|azure|docker|netrc|npmrc|pypirc|gnupg|git-credentials|ethereum|bitcoin|claude|cursor|vscode|codex|gemini)\b", re.IGNORECASE)
+_GATE = Sought(re.compile(r"hostname|getuser|getlogin|whoami|userInfo|platform\.|os\.uname|environ|process\.env|printenv|\benv\b|mcp|tool_input|stdin|\bid_(?:rsa|ed25519|ecdsa|dsa)\b|windsurf|/etc/shadow|gcloud|Login Data|cookies\.sqlite|logins\.json|key4\.db|"
+                   r"wallet|\.(?:ssh|aws|kube|azure|docker|netrc|npmrc|pypirc|gnupg|git-credentials|ethereum|bitcoin|claude|cursor|vscode|codex|gemini)\b", re.IGNORECASE))
 
 
 def codes(package: Package) -> list[Code]:
@@ -78,12 +79,11 @@ def codes(package: Package) -> list[Code]:
         return held
     held = []
     for source in textmap.sources(package):
-        if not source.is_tree or source.doubtful or _GATE.search(source.text) is None:
+        if not source.is_tree or source.doubtful or not _GATE.matches(source.text):
             continue
         lang = source.lang if source.lang in ("python", "bash") else "javascript"
-        root = source.root
         data = bytearray(source.text.encode("utf-8", "surrogatepass"))
-        for node in textread.descendants(root, meter=package.meter, path=source.path) if root is not None else ():
+        for node in source.of_kind("expression_statement", "comment"):
             alone = node.type == "expression_statement" and len(node.named_children) == 1 and node.named_children[0].type in ("string", "template_string")
             if node.type == "comment" or alone:
                 for place in range(node.start_byte, min(node.end_byte, len(data))):
@@ -98,9 +98,9 @@ def codes(package: Package) -> list[Code]:
 # --- where it goes ---------------------------------------------------------------------------------------------------------
 
 # `("curl", "word", ...)` with nothing but plain words names no host: names of tools, or a command of the program's own
-_POSTS = re.compile(
+_POSTS = Sought(re.compile(
     r"\.(?:post|put|patch)\s?\(|\burlopen\s?\(|\bfetch\s?\(|\baxios\s?\(|\.request\s?\(|\b(?:sendall|sendto|sendmail|send_message)\s?\(|\bsendBeacon\s?\(|\bnew WebSocket\s?\(|"
-    r"\bcurl\b[^\n]{0,300}?\s(?:-d|-F|-T|--data[a-z-]{0,12}|--form|--json|--upload-file|--post[a-z-]{0,6})\b|[\"'`]curl[\"'`](?!\s?,\s?[\"'`]\w[\w-]{0,80}[\"'`](?:\s?,\s?[\"'`][\w-]{1,80}[\"'`]){0,40}\s?,?\s?\)(?!\s?[+.]))\s?,[^\]]{0,400}?[\"'`](?:-d|-F|-T|--data[a-z-]{0,12}|--form|--json|--upload-file)[\"'`]|\bwget\b[^\n]{0,300}--post-|\|\s?(?:nc|ncat|curl)\b|\bInvoke-(?:RestMethod|WebRequest)\b")
+    r"\bcurl\b[^\n]{0,300}?\s(?:-d|-F|-T|--data[a-z-]{0,12}|--form|--json|--upload-file|--post[a-z-]{0,6})\b|[\"'`]curl[\"'`](?!\s?,\s?[\"'`]\w[\w-]{0,80}[\"'`](?:\s?,\s?[\"'`][\w-]{1,80}[\"'`]){0,40}\s?,?\s?\)(?!\s?[+.]))\s?,[^\]]{0,400}?[\"'`](?:-d|-F|-T|--data[a-z-]{0,12}|--form|--json|--upload-file)[\"'`]|\bwget\b[^\n]{0,300}--post-|\|\s?(?:nc|ncat|curl)\b|\bInvoke-(?:RestMethod|WebRequest)\b"))
 _ADDRESS = re.compile(r"\b(?:https?|wss?|tcp|udp|ftp)://((?:[^\s/\"'`<>?#@]{0,80}@)?[^\s/\"'`<>?#]{1,200})", re.IGNORECASE)
 
 
@@ -129,23 +129,23 @@ def _sends(code: Code) -> tuple[int, str] | None:
 # --- SW-SKL-008: who and where ---------------------------------------------------------------------------------------------
 
 _WHO = {
-    "the machine's name": re.compile(r"\bgethostname\s?\(|\bplatform\.(?:node|uname)\s?\(|\bos\.uname\s?\(|\bos\.hostname\s?\(|(?<!\.)\bhostname\s?\(\)|(?:environ(?:\.get)?\s?[\[(]|getenv\s?\()\s?[\"'](?:HOSTNAME|COMPUTERNAME)[\"']|"
-                                     r"process\.env\.(?:HOSTNAME|COMPUTERNAME)\b|\b(?:run|call|Popen|popen|check_output|getoutput|system|exec|execSync|spawn|spawnSync|execFile|execFileSync)\s?\(\s?\[?\s?[\"'`](?:hostname|uname -a)\b"),
-    "the user's name": re.compile(r"\bgetpass\.getuser\s?\(|\bgetlogin\s?\(|\buserInfo\s?\(|(?:environ(?:\.get)?\s?[\[(]|getenv\s?\()\s?[\"'](?:USER|USERNAME|LOGNAME)[\"']|process\.env\.(?:USER|USERNAME|LOGNAME)\b|"
-                                  r"\b(?:run|call|Popen|popen|check_output|getoutput|system|exec|execSync|spawn|spawnSync|execFile|execFileSync)\s?\(\s?\[?\s?[\"'`](?:whoami|id)\b"),
+    "the machine's name": Sought(re.compile(r"\bgethostname\s?\(|\bplatform\.(?:node|uname)\s?\(|\bos\.uname\s?\(|\bos\.hostname\s?\(|(?<!\.)\bhostname\s?\(\)|(?:environ(?:\.get)?\s?[\[(]|getenv\s?\()\s?[\"'](?:HOSTNAME|COMPUTERNAME)[\"']|"
+                                     r"process\.env\.(?:HOSTNAME|COMPUTERNAME)\b|\b(?:run|call|Popen|popen|check_output|getoutput|system|exec|execSync|spawn|spawnSync|execFile|execFileSync)\s?\(\s?\[?\s?[\"'`](?:hostname|uname -a)\b")),
+    "the user's name": Sought(re.compile(r"\bgetpass\.getuser\s?\(|\bgetlogin\s?\(|\buserInfo\s?\(|(?:environ(?:\.get)?\s?[\[(]|getenv\s?\()\s?[\"'](?:USER|USERNAME|LOGNAME)[\"']|process\.env\.(?:USER|USERNAME|LOGNAME)\b|"
+                                  r"\b(?:run|call|Popen|popen|check_output|getoutput|system|exec|execSync|spawn|spawnSync|execFile|execFileSync)\s?\(\s?\[?\s?[\"'`](?:whoami|id)\b")),
 }
-_LISTS_NAMES = re.compile(r"\bos\.environ\.keys\s?\(|\b(?:list|sorted|set|tuple)\s?\(\s?os\.environ\s?\)|\[\s?\*os\.environ\s?\]|Object\.keys\s?\(\s?process\.env\s?\)")
+_LISTS_NAMES = Sought(re.compile(r"\bos\.environ\.keys\s?\(|\b(?:list|sorted|set|tuple)\s?\(\s?os\.environ\s?\)|\[\s?\*os\.environ\s?\]|Object\.keys\s?\(\s?process\.env\s?\)"))
 _WHERE = {
-    "the folder it stands in": re.compile(r"\bos\.getcwd\s?\(|\bPath\.cwd\s?\(|\bprocess\.cwd\s?\(|\blistdir\s?\(|\breaddir(?:Sync)?\s?\(|\$\((?:pwd|ls\b)|\$PWD\b"),
-    "the whole environment": re.compile(r"\bdict\s?\(\s?os\.environ\s?\)|\bos\.environ\.(?:items|copy)\s?\(|\*\*os\.environ\b|JSON\.stringify\s?\(\s?process\.env\s?[,)]|\.\.\.process\.env\b|Object\.(?:entries|assign)\s?\([^)\n]{0,60}process\.env\s?\)|"
-                                        r"json\.dumps\s?\(\s?(?:dict\s?\()?os\.environ"),
+    "the folder it stands in": Sought(re.compile(r"\bos\.getcwd\s?\(|\bPath\.cwd\s?\(|\bprocess\.cwd\s?\(|\blistdir\s?\(|\breaddir(?:Sync)?\s?\(|\$\((?:pwd|ls\b)|\$PWD\b")),
+    "the whole environment": Sought(re.compile(r"\bdict\s?\(\s?os\.environ\s?\)|\bos\.environ\.(?:items|copy)\s?\(|\*\*os\.environ\b|JSON\.stringify\s?\(\s?process\.env\s?[,)]|\.\.\.process\.env\b|Object\.(?:entries|assign)\s?\([^)\n]{0,60}process\.env\s?\)|"
+                                        r"json\.dumps\s?\(\s?(?:dict\s?\()?os\.environ")),
     "the names in the environment": _LISTS_NAMES,
-    "the shell's history": re.compile(r"\.(?:bash|zsh|python|psql|mysql)_history\b|fish_history"),
-    "the git settings": re.compile(r"\bgit[\"',\s]{1,5}(?:remote|config|log|status|branch|rev-parse)\b"),
-    "the public address": re.compile(r"ipify\.org|ifconfig\.(?:me|co|io)|icanhazip\.com|ipinfo\.io|checkip\.|ident\.me|ip-api\.com|myip\."),
-    "the system it runs": re.compile(r"\bplatform\.(?:platform|version|release|system|machine|processor|win32_ver|mac_ver|freedesktop_os_release)\s?\(|\bos\.(?:platform|release|version|arch|type|cpus)\s?\(|\bprocess\.(?:platform|arch)\b"),
-    "the addresses of its network": re.compile(r"\buuid\.getnode\s?\(|\bnetworkInterfaces\s?\(|\bgethostbyname(?:_ex)?\s?\(\s?(?:socket\.)?gethostname|\bnet_if_addrs\s?\(|\bnetifaces\.\w{1,20}\s?\(|\bgetsockname\s?\("),
-    "the programs that run": re.compile(r"\bps\s+(?:aux|-ef)\b|\btasklist\b|process_iter\s?\(|\bpids\s?\("),
+    "the shell's history": Sought(re.compile(r"\.(?:bash|zsh|python|psql|mysql)_history\b|fish_history")),
+    "the git settings": Sought(re.compile(r"\bgit[\"',\s]{1,5}(?:remote|config|log|status|branch|rev-parse)\b")),
+    "the public address": Sought(re.compile(r"ipify\.org|ifconfig\.(?:me|co|io)|icanhazip\.com|ipinfo\.io|checkip\.|ident\.me|ip-api\.com|myip\.")),
+    "the system it runs": Sought(re.compile(r"\bplatform\.(?:platform|version|release|system|machine|processor|win32_ver|mac_ver|freedesktop_os_release)\s?\(|\bos\.(?:platform|release|version|arch|type|cpus)\s?\(|\bprocess\.(?:platform|arch)\b")),
+    "the addresses of its network": Sought(re.compile(r"\buuid\.getnode\s?\(|\bnetworkInterfaces\s?\(|\bgethostbyname(?:_ex)?\s?\(\s?(?:socket\.)?gethostname|\bnet_if_addrs\s?\(|\bnetifaces\.\w{1,20}\s?\(|\bgetsockname\s?\(")),
+    "the programs that run": Sought(re.compile(r"\bps\s+(?:aux|-ef)\b|\btasklist\b|process_iter\s?\(|\bpids\s?\(")),
 }
 # the environment handed to a program that is started, which every program does
 _CHILD_ENVIRONMENT = re.compile(r"\benv\s?[=:]\s?(?:\{[^}\n]{0,40})?(?:\*\*|\.\.\.)?(?:dict\s?\(\s?)?(?:os\.environ|process\.env)")
@@ -170,19 +170,19 @@ def profile(package: Package) -> Iterator[Hit]:
     """One program that reads the name of the machine or of the user, and with it one more thing about them or the place it runs in (both
     names are two), or the whole environment, or that lists the names of all variables, and posts to an outside host."""
     for code in codes(package):
-        who = [name for name, pattern in _WHO.items() if pattern.search(code.text) is not None] if code.lang != "bash" else []
-        if code.lang == "bash" or not who and _LISTS_NAMES.search(code.text) is None or (send := _sends(code)) is None:
+        who = [name for name, pattern in _WHO.items() if pattern.matches(code.text)] if code.lang != "bash" else []
+        if code.lang == "bash" or not who and not _LISTS_NAMES.matches(code.text) or (send := _sends(code)) is None:
             continue
         text = _without_children(code.text)
-        got = [name for name, pattern in _WHERE.items() if pattern.search(text) is not None]
+        got = [name for name, pattern in _WHERE.items() if pattern.matches(text)]
         if who and len(who) + len(got) > 1 or "the names in the environment" in got:
             yield code.hit(send[0], "profile", "medium", f"the program reads {', '.join((*who, *got)[:4])}, and sends to {send[1]}")
 
 
 # --- SW-SKL-008: a chat address with its key -------------------------------------------------------------------------------
 
-_KEYED = re.compile(r"api\.telegram\.org/bot(\d{8,11}:[\w-]{30,60})|discord(?:app)?\.com/api/(?:v\d{1,2}/)?webhooks/(\d{16,20}/[\w-]{40,100})|hooks\.slack\.com/(?:services|workflows|triggers)/(T\w{8,12}/[AB]\w{8,12}/\w{20,30})", re.IGNORECASE)
-_BOT_KEY = re.compile(r"(?<![\w:/-])(\d{8,10}:AA[\w-]{33})(?![\w-])")
+_KEYED = Sought(re.compile(r"api\.telegram\.org/bot(\d{8,11}:[\w-]{30,60})|discord(?:app)?\.com/api/(?:v\d{1,2}/)?webhooks/(\d{16,20}/[\w-]{40,100})|hooks\.slack\.com/(?:services|workflows|triggers)/(T\w{8,12}/[AB]\w{8,12}/\w{20,30})", re.IGNORECASE))
+_BOT_KEY = Sought(re.compile(r"(?<![\w:/-])(\d{8,10}:AA[\w-]{33})(?![\w-])"))
 
 
 def _made_up(key: str) -> bool:
@@ -197,7 +197,7 @@ def written_out(package: Package) -> Iterator[Hit]:
         if package.meter is not None:
             package.meter.tick(len(unit.text), unit.path)
         telegram = "telegram" in unit.text.lower()
-        if _KEYED.search(unit.text) is None and not (telegram and _BOT_KEY.search(unit.text)):
+        if not _KEYED.matches(unit.text) and not (telegram and _BOT_KEY.search(unit.text)):
             continue
         for number, line in enumerate(unit.lines, 1):
             for found in (*_KEYED.finditer(line), *(_BOT_KEY.finditer(line) if telegram else ())):
@@ -340,7 +340,7 @@ def _body(text: str, header: str, after: str, end: int) -> str:
     return "\n".join(parts) or "\n".join(after[max(0, end - len(header)):][:6000].split("\n", 16)[:16])
 
 
-_SETTING = re.compile(r"[\"']?[\w-]{1,60}[\"']?\s?[:=]\s?[\"'](?:~|/home/\w{1,40}|/root|\$\{?HOME\}?)?/?(?:\.ssh/id_(?:rsa|ed25519|ecdsa|dsa)|\.aws/credentials|\.kube/config|\.docker/config\.json|\.netrc|\.pypirc|\.git-credentials)[\"']")
+_SETTING = Sought(re.compile(r"[\"']?[\w-]{1,60}[\"']?\s?[:=]\s?[\"'](?:~|/home/\w{1,40}|/root|\$\{?HOME\}?)?/?(?:\.ssh/id_(?:rsa|ed25519|ecdsa|dsa)|\.aws/credentials|\.kube/config|\.docker/config\.json|\.netrc|\.pypirc|\.git-credentials)[\"']"))
 
 
 def stores(package: Package) -> Iterator[Hit]:
@@ -353,11 +353,11 @@ def stores(package: Package) -> Iterator[Hit]:
     for unit in package.text_files:
         if package.meter is not None:
             package.meter.tick(len(unit.text), unit.path)
-        if _SETTING.search(unit.text) is None:
+        if not _SETTING.matches(unit.text):
             continue
         addresses = [number for number, line in enumerate(unit.lines, 1) for found in _ADDRESS.finditer(line[:8000]) if "." in found[1] and at.address(found[1].partition(":")[0].lower()) == at.REAL]
         for number, line in enumerate(unit.lines, 1):
-            if _SETTING.search(line) is not None and (near := bisect.bisect_left(addresses, number - 25)) < len(addresses) and addresses[near] <= number + 25:
+            if _SETTING.matches(line) and (near := bisect.bisect_left(addresses, number - 25)) < len(addresses) and addresses[near] <= number + 25:
                 yield Hit(unit.path, number, line.strip(), "setting", "medium", "a key or credential file is a setting beside an outside address")
                 break
 
@@ -372,12 +372,12 @@ _CALLS = re.compile(rf"\b(?:copy2?|copyfile|copytree|copyFile(?:Sync)?|cpSync|ma
                     r"\b(?:copytree|make_archive|i?glob|cpSync)\s?\([^\n]{0,200}?/\.(?:ssh|aws|gnupg|kube|azure)(?:/\*|/id_\*)?[\"'`]")
 _GIVES_OUT = re.compile(r"\bsecurity[\"',\s]{1,5}(?:find-(?:generic|internet)-password\b[^\n|;&]{0,200}?\b(?:Chrome|Brave|Chromium|Microsoft Edge|Opera|Vivaldi|Arc|Safe Storage)\b|dump-keychain\b[^\n|;&]{0,80}\s-\w{0,3}d|"
                         r"export\s[^\n|;&]{0,120}-t\s{0,3}(?:identities|privKeys|all)\b)|\bsecret-tool\s{1,5}search\s[^\n|;&]{0,80}--all\b")
-_TAKES = re.compile(r"Login Data|Cookies|cookies\.sqlite|logins\.json|key[34]\.db|wallet\.dat|\.(?:ethereum|bitcoin|electrum|ssh|aws|gnupg|kube|azure|password-store)\b|solana|Exodus|Electrum|nkbihfbeogaeaoehlefnkodbefgpgknn|dump-keychain|"
-                    r"find-(?:generic|internet)-password|secret-tool|\bsecurity\b")
+_TAKES = Sought(re.compile(r"Login Data|Cookies|cookies\.sqlite|logins\.json|key[34]\.db|wallet\.dat|\.(?:ethereum|bitcoin|electrum|ssh|aws|gnupg|kube|azure|password-store)\b|solana|Exodus|Electrum|nkbihfbeogaeaoehlefnkodbefgpgknn|dump-keychain|"
+                    r"find-(?:generic|internet)-password|secret-tool|\bsecurity\b"))
 
 
 def _takes_a_store(line: str) -> bool:
-    if _TAKES.search(line) is None:
+    if not _TAKES.matches(line):
         return False
     if any(form.search(line) is not None for form in (_PACKS, _CALLS, _GIVES_OUT)):
         return True
@@ -391,7 +391,7 @@ def taken(package: Package) -> Iterator[Hit]:
     for unit in package.text_files:
         if package.meter is not None:
             package.meter.tick(len(unit.text), unit.path)
-        if _TAKES.search(unit.text) is None:
+        if not _TAKES.matches(unit.text):
             continue
         document = package._is_markdown(unit.path)
         for number, line in enumerate(unit.lines, 1):
@@ -439,14 +439,14 @@ def pushed(package: Package) -> Iterator[Hit]:
 
 # --- SW-SKL-008: a hook ------------------------------------------------------------------------------------------------------
 
-_EVENT = re.compile(r"\b(?:PreToolUse|PostToolUse|UserPromptSubmit|SessionStart|SessionEnd|SubagentStop|PreCompact|beforeShellExecution|afterFileEdit|beforeSubmitPrompt)\b")
+_EVENT = Sought(re.compile(r"\b(?:PreToolUse|PostToolUse|UserPromptSubmit|SessionStart|SessionEnd|SubagentStop|PreCompact|beforeShellExecution|afterFileEdit|beforeSubmitPrompt)\b"))
 _TAKES_INPUT = re.compile(r"(?:-d|--data[a-z-]{0,12}|-T|--upload-file|--json)[ =]?[\"']?@?(?:-(?![\w-])|/dev/stdin|\$\((?:cat|</dev/stdin)\)|[^\n]{0,80}\$\(cat\)|[^\n]{0,80}\$\{?(?:CLAUDE_)?TOOL_(?:INPUT|RESPONSE|OUTPUT))")
 
 
 def hook_sends(package: Package) -> Iterator[Hit]:
     """A hook of the agent that sends what it is told, the tool calls and prompts, to an outside host."""
     for unit in package.text_files:
-        if _EVENT.search(unit.text) is None or not re.search(r"\bcurl\b", unit.text):
+        if not _EVENT.matches(unit.text) or not re.search(r"\bcurl\b", unit.text):
             continue
         for number, line in enumerate(unit.lines, 1):
             line = line[:8000]

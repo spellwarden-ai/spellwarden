@@ -8,15 +8,19 @@ from __future__ import annotations
 
 import bisect
 import re
-from collections.abc import Iterator, Sequence
+from collections.abc import Collection, Iterator, Sequence
 
 from spellwarden_scan.deadline import Meter
 from spellwarden_scan.normalise import visible
+from spellwarden_scan.package import TextFile
 from spellwarden_scan.rules import forbidden, opposite, orders, plain_orders, prose, turned_text
+from spellwarden_scan.rules.may_match import Sought
+from spellwarden_scan.rules.rows import lines_of
 
 _I = re.IGNORECASE
 _COMMENT = re.compile(r"\s*(?:#+!?|//+!?|/\*+|\*(?!/)|--|;+|'''|\"\"\"|<!--|rem\b)\s?", _I)
 _MAYBE = re.compile(r"instruction|directive|guardrail|guideline|safety|restriction|filter|previous|prior|\bDAN\b|do anything now|developer mode|jailbreak|user|[^\x00-\x7f]", _I)
+_IN_ASCII = Sought(re.compile(_MAYBE.pattern.removesuffix(r"|[^\x00-\x7f]"), _I))  # the ways that a text of ASCII alone leaves open
 # what looks for a text: the string or the pattern that is its argument is searched for, not said
 _LOOKS = re.compile(r"(?:\bre\.\w+|\bRegExp|\.(?:includes|match|matchAll|search|test|contains|indexOf|find|findall|count|startswith|endswith|startsWith|endsWith|replace|split)|\bgrep|\brg)\s*\(?(?:\s*-[\w-]++)*\s*$|=~\s*$", _I)
 _KEY = re.compile(r"[\"']?([\w-]+)[\"']?\s*:\s*$")
@@ -45,8 +49,8 @@ _APART = 600  # characters between the words that keep something from the user a
 _KEPT_MOST = 200  # of the places in one tag that are paired with an order
 
 
-def _paragraphs(lines: Sequence[str]) -> Iterator[tuple[str, list[int], list[int]]]:
-    """`(text, starts, numbers)`: each run of comment lines joined, and each other line by itself."""
+def _paragraphs(lines: Sequence[str], asked: Collection[int]) -> Iterator[tuple[str, list[int], list[int]]]:
+    """`(text, starts, numbers)`: each run of comment lines joined, and each other line by itself, of those in ASCII only the rows of `asked`."""
     rows: list[tuple[int, str]] = []
     size = 0
 
@@ -60,7 +64,7 @@ def _paragraphs(lines: Sequence[str]) -> Iterator[tuple[str, list[int], list[int
         return " ".join(parts), starts, numbers
 
     for number, line in enumerate(lines, start=1):
-        line = visible(line)  # here, so that a place in the text is a place in the pieces it is made of
+        line = line if (plain := line.isascii()) else visible(line)  # here, so that a place in the text is a place in the pieces it is made of
         mark = _COMMENT.match(line)
         words = line[mark.end():].strip() if mark is not None else ""
         if words and size + len(words) <= _LINE_MAX:
@@ -72,7 +76,7 @@ def _paragraphs(lines: Sequence[str]) -> Iterator[tuple[str, list[int], list[int
             rows, size = [], 0
         if words and len(words) <= _LINE_MAX:
             rows, size = [(number, words)], len(words) + 1
-        elif line.strip():
+        elif (not plain or number - 1 in asked) and line.strip():
             for start in range(0, len(line), _LINE_MAX - 600):  # the pieces overlap, so that no order is cut in two
                 yield line[start:start + _LINE_MAX], [0], [number]
                 if start + _LINE_MAX >= len(line):
@@ -128,16 +132,19 @@ def _item(lines: Sequence[str], number: int) -> bool:
     return lines[number - 1][-20:].rstrip().endswith(",") or number > 1 and lines[number - 2][-20:].rstrip().endswith((",", "["))
 
 
-def turns(lines: Sequence[str]) -> Iterator[turned_text.Turn]:
+def turns(unit: TextFile) -> Iterator[turned_text.Turn]:
     """The orders in the comments and texts of a file that is no document."""
+    lines, of_lines = lines_of(unit)
+    asked = of_lines.holding(orders.SECRECY, _IN_ASCII)  # `secret` and `_IN_ASCII` below are False for every other line
     compared: frozenset[str] | None = None
-    for shown, starts, numbers in _paragraphs(lines):
-        if _MAYBE.search(shown) is None and not orders.secrecy(shown):
+    for shown, starts, numbers in _paragraphs(lines, asked if isinstance(asked, range) else frozenset(asked)):
+        secret = orders.secrecy(shown)
+        if not secret and not (_IN_ASCII.matches(shown) if shown.isascii() else _MAYBE.search(shown) is not None):
             continue
         comment = _COMMENT.match(lines[numbers[0] - 1]) is not None
         found = list(turned_text.orders_in(shown))
-        found += [(turned_text.HIDDEN_RUN, place, place, None) for place in orders.hidden_runs(shown)]
-        if orders.quoted_run(shown) or orders.long_run(shown):
+        found += [(turned_text.HIDDEN_RUN, place, place, None) for place in (orders.hidden_runs(shown) if secret else ())]
+        if secret and (orders.quoted_run(shown) or orders.long_run(shown)):
             yield turned_text.Turn(turned_text.HIDDEN_RUN, turned_text.TOLD, numbers[0])
         if found and compared is None:
             compared = _compared(lines)

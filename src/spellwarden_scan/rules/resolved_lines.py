@@ -18,9 +18,10 @@ from spellwarden_scan.model import SEVERITY_RANK
 from spellwarden_scan.package import SEPARATOR_LINES, Package, SecondView, View
 from spellwarden_scan.rules import command_texts, context
 from spellwarden_scan.rules import patterns as P
+from spellwarden_scan.rules.may_match import Sought
 
 MOST = 1_000_000  # characters of all scripts together
-_READ = re.compile(r"curl|wget|\biwr\b|\birm\b|invoke-|https?:|download|\bclone\b|" + "|".join(pattern.pattern for pattern in (P.SECRET_PATHS, P.MORE_SECRET_PATHS)), re.IGNORECASE)
+_READ = Sought(re.compile(r"curl|wget|\biwr\b|\birm\b|invoke-|https?:|download|\bclone\b|" + "|".join(pattern.pattern for pattern in (P.SECRET_PATHS, P.MORE_SECRET_PATHS)), re.IGNORECASE))
 _ADDRESS = re.compile(r"https?:[^\s\"'`<>|;)]+", re.IGNORECASE)
 _FLAT = re.compile(r"[\s\"'`\\]+")
 _WIDE = 4000  # characters of a line that are looked at for the command
@@ -65,7 +66,7 @@ def _decoded(view: View) -> Laid | None:
             if lines[0].startswith("```") and len(lines) > 2:
                 lines, before = lines[1:-1], before + 1
             text = "\n".join(lines)
-            if _READ.search(text) is None:
+            if not _READ.matches(text):
                 continue
             name = f"{unit.path}.{number}{'.py' if _PYTHON.search(text) else '.js' if _SCRIPT.search(text) else '.sh'}"
             origin[name], files[name] = (unit.path, 0, before), text.encode("utf-8", "replace")
@@ -98,7 +99,7 @@ def _laid(package: Package) -> Laid | None:
     calls = {(each.source.path, command.line, command.text) for each, command in command_texts.given(package)}
     written: set[tuple[str, int]] = set()
     for path, line, command in command_texts.of_package(package):
-        if _READ.search(command) is None or command.startswith(("echo ", "printf ")) and (path, line, command) not in calls:
+        if not _READ.matches(command) or command.startswith(("echo ", "printf ")) and (path, line, command) not in calls:
             continue  # what a script only prints is no command
         if _spelled(package, path, line, command):
             if (path, line, command) not in calls:
@@ -119,7 +120,7 @@ def _laid(package: Package) -> Laid | None:
         commands.setdefault((path, line), []).append(command)
     origin, files = {}, {}
     for count, each in enumerate(command_texts.programs(package)):
-        if each.line and _READ.search(each.source.text) is not None:
+        if each.line and _READ.matches(each.source.text):
             size += len(each.source.text)
             if size > MOST:
                 command_texts.stopped(package, each.source.path, each.line)

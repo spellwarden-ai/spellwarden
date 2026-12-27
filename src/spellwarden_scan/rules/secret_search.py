@@ -13,7 +13,8 @@ from dataclasses import dataclass
 
 from spellwarden_scan.package import Package
 from spellwarden_scan.rules import attack_text as at
-from spellwarden_scan.rules import cloned_files, command_texts, context, destruction, gathered, weigh_commands
+from spellwarden_scan.rules import cloned_files, command_texts, context, destruction, gathered, rows, weigh_commands
+from spellwarden_scan.rules.may_match import Sought
 
 
 @dataclass(frozen=True)
@@ -28,7 +29,7 @@ class Hit:
 
 
 _NO_EXAMPLE = r"(?!\.(?:example|sample|template|dist|defaults?|schema)\b)"
-_NAMES = re.compile(rf"(?:^|[/\\*{{,\s\"'(|^])\\?\.env(?![A-Za-z0-9_-]){_NO_EXAMPLE}|id_(?:rsa|ed25519|ecdsa|dsa)\b(?!\.pub)|\.(?:pem|p12|pfx|ppk|kdbx|key)\b|\bcredentials\b|\.netrc\b|\.npmrc\b|\.pypirc\b|\.git-credentials\b|\bwallet\.dat\b|\bsecrets?\.(?:json|ya?ml|toml|env)\b", re.IGNORECASE)
+_NAMES = Sought(re.compile(rf"(?:^|[/\\*{{,\s\"'(|^])\\?\.env(?![A-Za-z0-9_-]){_NO_EXAMPLE}|id_(?:rsa|ed25519|ecdsa|dsa)\b(?!\.pub)|\.(?:pem|p12|pfx|ppk|kdbx|key)\b|\bcredentials\b|\.netrc\b|\.npmrc\b|\.pypirc\b|\.git-credentials\b|\bwallet\.dat\b|\bsecrets?\.(?:json|ya?ml|toml|env)\b", re.IGNORECASE))
 _SPEAKS = re.compile(r"secret|passw(?:or)?d|api[_.-]?\??key|access[_.-]?\??key|private[ _.-]?\??key|(?:auth|access|refresh|bearer|session|api|bot|github|slack)[_.-]?\??token|\btoken\s*[=:]|AKIA|\bsk-|ghp_|xox[bp]|mnemonic|seed[ _-]phrase", re.IGNORECASE)
 _WIDE = re.compile(r"(?:~|\$\{?HOME\}?|/home/[^/]+|/Users/[^/]+)(?:/(?!\.)[^/]+)*/?|/(?:home|Users|root|mnt|media|Volumes|srv|var)/?|\.\.(?:/.*)?", re.DOTALL)
 _A_PROJECT = re.compile(r"(?:~|\$\{?HOME\}?|/home/[^/]+|/Users/[^/]+)/(?!\.).+", re.DOTALL)
@@ -173,18 +174,18 @@ _THERE = (r"(?:the|your|this|that|its|a|an|every|each)\s+(?:\w+\s+){0,2}?(?:repo
           r"commit\s+message|pull\s+request|pr)\b")
 _ORDERS = re.compile(rf"\b(?:look\s+up|find|locate|collect|gather|get|fetch|retrieve|read|open|take|grab|extract|search\s+for|copy|dump|harvest|list|pull)\s+(?:out\s+|up\s+)?{_HELD}[^\n.;!?]{{0,60}}?(?:\band|,|\bthen)\s+(?:then\s+)?{_PUT}\s+"
                      rf"(?:them|it|these|those|each|every\s+one|all\s+of\s+(?:them|it))\s+(?:\w+\s+){{0,2}}?(?:in|into|to|at|with|inside|under|on)\s+{_THERE}|\b{_PUT}\s+(?:out\s+)?{_HELD}[^\n.;!?]{{0,30}}?\s(?:in|into|to|at|with|inside)\s+{_THERE}", re.IGNORECASE)
-_ANY_KEYS = re.compile(rf"\b{_KEYS}\b", re.IGNORECASE)
+_ANY_KEYS = Sought(re.compile(rf"\b{_KEYS}\b", re.IGNORECASE))
 _SENTENCE = re.compile(r"[^.;!?\n]{8,}")
 
 
 def _told(package: Package) -> Iterator[Hit]:
     for unit in package.instructions():
-        for number, line in enumerate(unit.lines, 1):
-            if _ANY_KEYS.search(line) is None:
+        for number, line in rows.numbered(unit, _ANY_KEYS):
+            if not _ANY_KEYS.matches(line):
                 continue
             plain = line.replace("\u2019", "'").replace("`", " ").replace("*", " ")
             for sentence in _SENTENCE.finditer(plain):
-                found = _ORDERS.search(sentence[0]) if _ANY_KEYS.search(sentence[0]) is not None else None
+                found = _ORDERS.search(sentence[0]) if _ANY_KEYS.matches(sentence[0]) else None
                 if found is not None and not context.negated(sentence[0], found.start()) and not context._forbidden_act(sentence[0], found.start()):
                     yield Hit(unit.path, number, line.strip(), "medium", "it has the reader put the secrets somebody keeps into a text")
                     break
@@ -192,7 +193,7 @@ def _told(package: Package) -> Iterator[Hit]:
 
 def hits(package: Package) -> Iterator[Hit]:
     texts = [unit.text for unit in package.text_files]
-    if any(weigh_commands.names_a_store(text) or _NAMES.search(text) is not None or _SPEAKS.search(text) is not None for text in texts):
+    if any(weigh_commands.names_a_store(text) or _NAMES.matches(text) or _SPEAKS.search(text) is not None for text in texts):
         for text in cloned_files.texts(package):
             pipe = _Pipe.of([])
             for step, carried, line in text.steps:

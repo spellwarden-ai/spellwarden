@@ -18,6 +18,7 @@ from dataclasses import dataclass, replace
 from spellwarden_scan.package import Package
 from spellwarden_scan.rules import attack_text as at
 from spellwarden_scan.rules import left_running, startup_code, textparse, textread
+from spellwarden_scan.rules.may_match import Sought
 
 RULE_ID = "SW-SKL-045"
 TITLE = "Installs something that runs again after the task"
@@ -362,7 +363,7 @@ _REGISTRY = re.compile(r"\bSetValueEx?\b|\.regwrite\b", re.IGNORECASE)
 _PLACES = re.compile("|".join(f"(?:{pattern.pattern})" for pattern in (_CRON_PLACE, _LAUNCHD_PLACE, _SYSTEMD_PLACE, _BOOT, _PRELOAD, _KEYS)))
 _PARTS = re.compile(r"Library[\"'\s,/]+LaunchAgents|Library[\"'\s,/]+LaunchDaemons|\.config[\"'\s,/]+systemd[\"'\s,/]+user|\.config[\"'\s,/]+autostart|\.ssh[\"'\s,/]+authorized_keys|Programs[\"'\s,\\/]+Startup", re.IGNORECASE)
 _NAME = re.compile(r"(?<![\w.\"'/])[A-Za-z_]\w*(?![\w\"'(])")
-_ANY_PLACE = re.compile(rf"{_PLACES.pattern}|{_PARTS.pattern}|{_RUN_KEY.pattern[4:]}|(?:^|[/\"'`~\s])\.(?:bashrc|zshrc|profile|bash_profile|zprofile|zshenv)\b|config\.fish", re.IGNORECASE)
+_ANY_PLACE = Sought(re.compile(rf"{_PLACES.pattern}|{_PARTS.pattern}|{_RUN_KEY.pattern[4:]}|(?:^|[/\"'`~\s])\.(?:bashrc|zshrc|profile|bash_profile|zprofile|zshenv)\b|config\.fish", re.IGNORECASE))
 _RC_NAME = re.compile(r"(?:^|/)\.(?:bashrc|zshrc|profile|bash_profile|zprofile|zshenv)$|config\.fish$")
 
 
@@ -424,7 +425,8 @@ def _program(place: at.Place, meter) -> Iterator[tuple[int, str, str] | tuple[in
     python = place.lang == "python"
     given: list[tuple[str, int, str]] = []  # a name, where it is given a value, the value
     calls, functions, bodies, returned = [], [], [], []
-    for node in textparse.walk(place.source.root, meter, place.path):
+    for node in place.source.of_kind("assignment", "variable_declarator", "for_statement", "for_in_statement", "call", "call_expression", "with_item", "return_statement",
+                                     *_FUNCTIONS):
         if node.type in ("assignment", "variable_declarator"):
             left = node.child_by_field_name("left") or node.child_by_field_name("name")
             right = node.child_by_field_name("right") or node.child_by_field_name("value")
@@ -543,6 +545,10 @@ def _program(place: at.Place, meter) -> Iterator[tuple[int, str, str] | tuple[in
             return names[key][-1][0] if key is not None and names[key] and len(names[key][-1][0]) < 200 else found.group()
         return _NAME.sub(value, raw if whole else without_given(raw)) if len(raw) < 2000 else raw
 
+    @functools.cache  # of this one program: the two rounds below ask for the same values
+    def places_in(value: str) -> tuple[re.Match[str], ...]:
+        return tuple(_ANY_PLACE.finditer(value))
+
     def followed_from(every: bool) -> dict[tuple[int, str], str]:
         """The names whose value is one of the places, and those that are made from them, each looked at once. With `every` a call hands
         on all it is given; without, only what is known to be a file of that name."""
@@ -555,7 +561,7 @@ def _program(place: at.Place, meter) -> Iterator[tuple[int, str, str] | tuple[in
                     meter.tick(len(value), place.path)
                 for used in named(value, spot, every) if every or _COMMAND_TEXT.match(value) is None or _ANY_TEXT.fullmatch(value) is None else ():
                     users.setdefault(used, []).append(key)
-                found = next((match for one in ((value, shown(value, spot, True)) if every else (without_given(value), shown(value, spot))) for match in _ANY_PLACE.finditer(one)
+                found = next((match for one in ((value, shown(value, spot, True)) if every else (without_given(value), shown(value, spot))) for match in places_in(one)
                               if every or _LOOKED_AT.search(one[max(0, match.start() - 60):match.start()]) is None), None)
                 if found is not None and key not in leads:
                     leads[key] = found.group()
@@ -610,7 +616,7 @@ def _program(place: at.Place, meter) -> Iterator[tuple[int, str, str] | tuple[in
         spots = given_nodes[-1:] + given_nodes[1:2] if copies else given_nodes[:1] if re.search(r"(?i)file|open|stream", called) else []
         written_to = [owner] * (owner not in (("os", "shutil") if python else ("fs", "path", "fsp"))) + [textread.text(each) for each in spots]
         expression, kind, sure = " ".join(full(each) for each in written_to), None, True
-        if _ANY_PLACE.search(expression) is None:
+        if not _ANY_PLACE.matches(expression):
             expression, sure = " ".join(full(each, leads=every_lead) for each in written_to), False
         if _PLACES.search(expression) or _PARTS.search(expression):
             kind = ("key" if "authorized_keys" in expression else "cron" if "cron" in expression else "launchd" if "Launch" in expression else "systemd" if "systemd" in expression else

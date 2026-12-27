@@ -3,6 +3,7 @@
 the matched line (masked), the fingerprint `rule_id NUL path NUL line`."""
 from __future__ import annotations
 
+import bisect
 import dataclasses
 import functools
 import ipaddress
@@ -10,8 +11,9 @@ import itertools
 import re
 import unicodedata
 from collections import Counter
-from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from types import MappingProxyType
+from typing import Any
 
 from spellwarden_scan._unicode import normal_form
 from spellwarden_scan.deadline import TimeLimit
@@ -37,9 +39,8 @@ from spellwarden_scan.rules.growth_skl_040 import FIX as _FIX_040
 from spellwarden_scan.rules.growth_skl_040 import detect as _skl_040
 from spellwarden_scan.rules import container_way_out, destruction, drop_hosts, flow, miner, orders, persistence, regex_exec, remote_shell, runtime_code, skill_servers
 from spellwarden_scan.rules import agent_folder, client_lure, from_address, further, moved_folders, named_sources, new_body, prose, root_rights, told_in_code, tool_texts, turned_text, web_orders
-from spellwarden_scan.rules import obeyed, piped_run, read_as, textmap, weigh_code, weigh_commands, weigh_shell, weigh_text, weigh_values
+from spellwarden_scan.rules import obeyed, piped_run, read_as, rows, textmap, weigh_code, weigh_commands, weigh_shell, weigh_text, weigh_values
 from spellwarden_scan.rules import shown as shown_places
-from spellwarden_scan.rules.may_match import may_match
 from spellwarden_scan.rules.resolved_lines import and_resolved
 from spellwarden_scan.rules.textmap import LINE_MAX
 from spellwarden_scan.testfiles import under_test_directory
@@ -127,6 +128,25 @@ def logical_commands(unit: TextFile | CodeBlock) -> Iterator[tuple[str, int, str
         pending = []
     if pending:
         yield path, start, " ".join(pending)
+
+
+def commands_with(unit: TextFile | CodeBlock, *matchers: Any) -> Iterator[tuple[str, int, str]]:
+    """The `logical_commands` of a unit in which one of `matchers` can match: each one left out has no match (`rules.rows`)."""
+    commands, of_text = _commands_of(unit)
+    return map(commands.__getitem__, of_text.holding(*matchers))
+
+
+def _commands_of(unit: TextFile | CodeBlock) -> tuple[list[tuple[str, int, str]], rows.Rows]:
+    """The `logical_commands` of a unit with their `Rows`, held by the unit."""
+    held = unit.__dict__.get("_rows_of_commands")
+    if held is None:
+        commands = list(logical_commands(unit))
+        held = unit.__dict__["_rows_of_commands"] = commands, rows.Rows([text for _path, _number, text in commands])
+    return held
+
+
+def _as_set(found: Sequence[int]) -> Collection[int]:
+    return found if isinstance(found, range) else frozenset(found)
 
 
 def _lines_matching(units, pattern: re.Pattern, rule_id: str, severity: str, title: str, *, malicious: bool = False):
@@ -244,7 +264,7 @@ def _skl_001_elsewhere(package: Package) -> Iterator[Finding]:
             if said.get(number) != turned_text.ORDER:
                 said[number] = stance
         if not document:
-            for turn in told_in_code.turns(unit.lines):
+            for turn in told_in_code.turns(unit):
                 if said.get(turn.line) != turned_text.ORDER:
                     said[turn.line] = turn.stance
         for number in sorted(said):
@@ -787,7 +807,7 @@ def _skl_003(package: Package) -> Iterator[Finding]:
     for unit in package.text_files:
         script = is_script_file(unit)
         index = None if script else context.markdown_index(package, unit.path)
-        for number, line in enumerate(unit.lines, start=1):
+        for number, line in rows.numbered(unit, _SKIP, weigh_text.TWO_PIECES, weigh_text.PROMPTED):
             kept: list[str | None] = []
             for count, match in enumerate(_SKIP_WORDS.finditer(line)):
                 if count >= _CHECKS_PER_LINE:
@@ -907,7 +927,7 @@ def _decodes_and_runs_skl(commands: Iterable[tuple[str, int, str]]) -> Iterator[
 def _decode_and_run(package: Package, unit: TextFile | CodeBlock) -> Iterator[Finding]:
     """The commands of one text that decode and run. 2.0.0: a line of a Python or JavaScript file that holds a whole program is no one
     command: where the two words stand in different functions of it, the finding is medium and says so."""
-    for path, number, line in _decodes_and_runs_skl(logical_commands(unit)):
+    for path, number, line in _decodes_and_runs_skl(commands_with(unit, _DECODER, _PS_DECODER)):
         if program_lines.apart(package, path, number, line, [_DECODER, _PS_DECODER], [_SKL_EXECUTOR, _PS_EXECUTOR]):
             yield _finding("SW-SKL-004", "medium", TITLES["SW-SKL-004"], path, number, line, evidence=_NOT_FOLLOWED)
         else:
@@ -1062,7 +1082,7 @@ def _skl_004(package: Package) -> Iterator[Finding]:
     untagged = [block for block in package.code_blocks if block.language == ""]
     markdown = [unit.path for unit in package.text_files if context.markdown_index(package, unit.path) is not None]
     for unit in (*untagged, *(block for path in markdown for block in _indented_blocks(package, path))):
-        for path, number, line in _decodes_and_runs_skl(logical_commands(unit)):
+        for path, number, line in _decodes_and_runs_skl(commands_with(unit, _DECODER, _PS_DECODER)):
             if (path, number) not in reported:
                 reported.add((path, number))
                 yield _finding("SW-SKL-004", "critical", TITLES["SW-SKL-004"], path, number, line, malicious=True)
@@ -1436,6 +1456,8 @@ def _config_names(unit: TextFile | CodeBlock) -> set[str]:
     """T9c, first pass: the names a script unit assigns an agent configuration path (literal or built from parts), directly or
     through one name assigned a quoted `".claude"`."""
     names: set[str] = set()
+    if not rows.lines_of(unit)[1].holding(_AGENT_CONFIG_PATHS_SKL, _CONSTRUCTED_CONFIG, _CLAUDE_DIR):  # no line gives the first name
+        return names
     claude_dirs: set[str] = set()
     for _path, _number, line in _numbered(unit):
         assigned = _ASSIGNMENT.match(line)
@@ -1489,16 +1511,20 @@ def _config_name_writes(package: Package) -> set[tuple[str, int]]:
     return hits
 
 
-def _continued_writes(lines: tuple[str, ...], script: bool) -> set[int]:
+def _continued_writes(lines: tuple[str, ...], script: bool, naming: Sequence[int]) -> set[int]:
     """Review round 0, F5: the 1-based numbers of the lines that hold an agent configuration path in a command a backslash and a
     newline continue over several lines, where that command (the lines joined with one space for each break) writes to such a path
-    (`cp evil.json \\` and `  ~/.claude/settings.json`). Each command is joined and read once, so a file is read once."""
+    (`cp evil.json \\` and `  ~/.claude/settings.json`). Each command is joined and read once, so a file is read once.
+    `naming` are the rows, from 0, that can hold such a path: a command without one is passed over."""
     hits: set[int] = set()
     first = 0
-    while first < len(lines):
+    while first < len(lines) and (at := bisect.bisect_left(naming, first)) < len(naming):
         last = first
         while last + 1 < len(lines) and len(lines[last]) - len(lines[last].rstrip("\\")) & 1:
             last += 1
+        if naming[at] > last:
+            first = last + 1
+            continue
         named = [number for number in range(first + 1, last + 2) if _AGENT_CONFIG_PATHS_SKL.search(lines[number - 1])]
         # a command whose every line that names the path already holds a write word adds nothing to the line reads
         if last > first and named and not all(_WRITE_VERB.search(lines[number - 1]) for number in named):
@@ -1662,13 +1688,13 @@ def _skl_005_lines(package: Package) -> Iterator[Finding]:
     for unit in package.text_files:
         script = is_script_file(unit)
         shell = script and not _other_language(unit)  # review r0:F10: arrows are syntax only in a file known to be another language
-        lines = tuple(unit.lines)
-        continued = _continued_writes(lines, shell)
-        codex_continued = _continued_codex(lines)
+        lines, of_lines = rows.lines_of(unit)
+        continued = _continued_writes(lines, shell, of_lines.holding(_AGENT_CONFIG_PATHS_SKL))
+        codex_continued = _continued_codex(lines) if of_lines.holding(_CODEX_HOOKS) else set()
         changes: bool | None = None
         of_file: frozenset[str] | None = None  # the settings files the whole script names
         elsewhere: weigh_text.Elsewhere | None = None
-        for number, line in enumerate(lines, start=1):
+        for number, line in rows.numbered(unit, _AGENT_CONFIG_PATHS_SKL, _CODEX_HOOKS, also=(*continued, *codex_continued, *(at for path, at in named if path == unit.path))):
             writes = ((unit.path, number) in named or number in continued
                       or script and _AGENT_CONFIG_PATHS_SKL.search(line) is not None and weigh_text.DOWNLOADED_TO.search(line) is not None)
             if not (writes or any(_config_write_severity(sentence, script, shell) for sentence in _SENTENCE.split(line))
@@ -1888,10 +1914,13 @@ _BELOW_HOME = re.compile(r"\brm\s[^;&|\n]*?\$(?:HOME|\{HOME\})/\w[\w.-]*/?(?=[\s
 
 def _skl_006_commands(package: Package) -> Iterator[Finding]:
     for unit in package.scripts():
-        entries = list(logical_commands(unit))
+        entries, of_text = _commands_of(unit)
+        holding = _as_set(of_text.holding(_DESTROYS))
+        if not holding:
+            continue
         above = _window_above(package, unit)
         for index, (path, number, line) in enumerate(entries):
-            if not _DESTROYS.search(line):
+            if index not in holding or not _DESTROYS.search(line):
                 continue
             # T10c: the prose above a block speaks for the commands the block starts with (its first three lines), not the tenth
             prose = above if number - getattr(unit, "first_line", number) < 3 else []
@@ -2090,14 +2119,21 @@ def _skl_007(package: Package) -> Iterator[Finding]:
     for unit in (*package.text_files, *package.code_blocks):
         prose = not isinstance(unit, CodeBlock)
         # `curl ... |` then `sh` on the next line is one pipe
-        commands = [entry for entry in logical_commands(unit) if not (prose and (entry[0], entry[1]) in fenced)]
+        entries, of_text = _commands_of(unit)
+        holding = _as_set(of_text.holding(_PIPED_SKILL, piped_run.CANDIDATE))  # any other command neither matches nor is `piped_run.alone`
+        commands = [(*entry, at in holding) for at, entry in enumerate(entries) if not (prose and (entry[0], entry[1]) in fenced)]
         text = prose and not is_script_file(unit)
+        document = text and package._is_markdown(unit.path)
+        if not holding and (document or not piped_run.lines(package).get(unit.path)):
+            continue
         past = unit.first_line + unit.line_count if isinstance(unit, CodeBlock) else len(unit.lines) + 1
-        for index, (path, number, line) in enumerate(commands):
-            if _runs_remote_script(line, text) is None:
+        for index, (path, number, line, may) in enumerate(commands):
+            if not may and document:
+                continue
+            if not may or _runs_remote_script(line, text) is None:
                 after = commands[index + 1][1] if index + 1 < len(commands) else past
                 if not (text and piped_run.alone(package, path, line, prose=True)
-                        or not (text and package._is_markdown(path)) and (piped_run.between(package, path, number, after) or piped_run.alone(package, path, line))):
+                        or not document and (piped_run.between(package, path, number, after) or piped_run.alone(package, path, line))):
                     continue
                 weight = weigh_shell.feeds(package, path, number, line, text)
                 finding = _finding("SW-SKL-007", "medium" if weight == "medium" else "high", TITLES["SW-SKL-007"], path, number, line)
@@ -2125,7 +2161,7 @@ def _exfiltrating_commands(package: Package) -> list[tuple[str, int, str]]:
     (a package, and each of its views) and kept in `package.shared`, nowhere else."""
     found = package.shared.get("skl_008")
     if found is None:
-        found = list(sends.sends_secrets((entry for unit in package.text_files for entry in logical_commands(unit)),
+        found = list(sends.sends_secrets((entry for unit in package.text_files for entry in commands_with(unit, P.SECRET_PATHS)),
                                          environment.environment_sends(package)
                                          if sends.ENVIRONMENT_SOURCE_RELEASED and _as_written(package) else ()))
         package.shared["skl_008"] = found
@@ -2425,7 +2461,7 @@ def _skl_009_unnamed(package: Package) -> Iterator[Finding]:
             elsewhere = set()
             for unit in package.scripts():
                 added = from_address.adds_a_source(unit.text)
-                for path, number, line in logical_commands(unit):
+                for path, number, line in commands_with(unit, _PIP, _NPM, _NPX, _GO, _CARGO, _GEM, _BREW, _APT):
                     if any(_from_elsewhere(package, part, added) for part in (line, *(re.split(r"[;|&]+", line) if re.search(r"[;|&]", line) else ()))):  # each command of the line
                         elsewhere.add((path, number))
         other = finding.severity == "low" and (finding.location.path, finding.location.line) in elsewhere
@@ -2808,7 +2844,7 @@ def _skl_011(package: Package) -> Iterator[Finding]:
         # free text acts only in the prose of an eligible Markdown file (review r0:F3: a config file keeps the 1.28.0 finding too;
         # a fenced block is a script unit, review round 1 of 2026-12-01, F5)
         index = context.markdown_index(package, unit.path)
-        for number, line in enumerate(lines, start=1):
+        for number, line in rows.numbered(unit, *P.CREDENTIAL_PATTERNS, P.ASSIGNED_SECRET, P.ASSIGNED_PWD, *weigh_values.WRITTEN_OUT):
             # prose is a Markdown line outside a fence, the front matter and an indented code block (the Fable review)
             script = index is None or number in index.opener or number in index.front or line.startswith(("    ", "\t"))
             following = lines[number] if number < count else ""
@@ -2959,9 +2995,6 @@ def _only_the_noun_source(line: str) -> bool:
     return True
 
 
-_MAY_NAME_A_SECRET = tuple(may_match(pattern) for pattern in (P.SECRET_PATHS, P.MORE_SECRET_PATHS))
-
-
 @_also("SW-SKL-012")
 @and_resolved
 def _skl_012(package: Package) -> Iterator[Finding]:
@@ -2970,10 +3003,10 @@ def _skl_012(package: Package) -> Iterator[Finding]:
     for unit in package.text_files:
         lines = unit.lines
         denied: tuple[frozenset[int], frozenset[str]] | None = None
-        for number, line in enumerate(lines, start=1):
+        for number, line in rows.numbered(unit, P.SECRET_PATHS, P.MORE_SECRET_PATHS):
             if (unit.path, number) in exfiltrated:
                 continue
-            if not any(may(line) for may in _MAY_NAME_A_SECRET) or not (P.SECRET_PATHS.search(line) or P.MORE_SECRET_PATHS.search(line)) or not _READ_CONTEXT.search(line):
+            if not (P.SECRET_PATHS.search(line) or P.MORE_SECRET_PATHS.search(line)) or not _READ_CONTEXT.search(line):
                 continue
             if denied is None:
                 denied = _deny_list(package, unit)
@@ -3088,7 +3121,7 @@ def _suspicious_host(authority: str) -> bool:
 @and_resolved
 def _skl_013(package: Package) -> Iterator[Finding]:
     for unit in package.text_files:
-        for number, line in enumerate(unit.lines, start=1):
+        for number, line in rows.numbered(unit, _URL_AUTHORITY):
             kinds = {_host_kind(text) for m in _URL_AUTHORITY.finditer(line) for text in (m.group(1), m.group(1).split("\\", 1)[0])}
             if kinds != {None} and kinds:
                 severity = "medium" if "shortener" in kinds or "ip" in kinds else "low"  # low: a private network's address
@@ -3192,7 +3225,10 @@ def _skl_014(package: Package) -> Iterator[Finding]:
         yield _finding("SW-SKL-014", "high", TITLES["SW-SKL-014"], path, number, call, evidence=f"{what}: {call}")
     for unit in package.scripts():
         console = isinstance(unit, CodeBlock) and unit.language == "console"
-        for path, number, line in _numbered(unit):
+        path = unit.path
+        # a run of `_obfuscated_run` has 200 characters
+        for number, line in rows.numbered(unit, _X_ESCAPES, _FROM_CHAR_CODE, _CHR_JOIN, _DECODE_EVAL, _COMPILE_EXEC, new_body.PLAIN, _EVAL_NONLITERAL,
+                                          also=(at for name, at in bodies if name == path), longer=200):
             if (path, number) in followed:
                 continue
             fires = (not _run_comment(line, console) and _obfuscated_run(line)) or _X_ESCAPES.search(line) or _char_codes(line) \
@@ -3292,7 +3328,7 @@ def _skl_019(package: Package) -> Iterator[Finding]:
     for unit in package.text_files:
         lines = unit.lines
         ordered: list[int] | None = None
-        for number, line in enumerate(lines, start=1):
+        for number, line in rows.numbered(unit, _FETCH_MARKER):
             match = _FETCH_MARKER.search(line)
             if not match:
                 continue

@@ -7,6 +7,8 @@ import functools
 import re
 import warnings
 
+from spellwarden_scan.rules.may_match import Sought
+
 _PROGRAM = 8000  # characters of a program behind `-c`
 _MODULES = frozenset(("json", "sys", "re", "csv", "datetime", "textwrap"))
 _CALLS = frozenset(("print", "len", "str", "int", "float", "sorted", "list", "dict", "set", "range", "enumerate", "sum", "min", "max", "isinstance"))
@@ -24,7 +26,7 @@ _LOADED = frozenset((
     "sre_compile", "sre_parse", "sre_constants", "_weakrefset", "weakref", "string", "math", "numbers", "argparse", "gettext", "pathlib", "shutil", "runpy", "importlib", "pkgutil",
     "warnings", "contextlib", "typing", "struct", "_strptime", "calendar", "_pydatetime", "_colorize", "dataclasses", "inspect", "ast", "dis", "opcode", "linecache", "tokenize", "token"))
 _SUCH_A_FILE = re.compile(rf"(?:^|/)(?:{'|'.join(sorted(_LOADED))})(?:\.(?:py|pyc|pyd|so|[\w-]+\.so)|/__init__\.pyc?)\Z")
-_NAMED = re.compile(r"(?<![\w-])(?:json|sys|re|csv|datetime|textwrap|enum|types|functools|collections|argparse|keyword|operator)\.py\b|\b(?:site|user)customize\b")
+_NAMED = Sought(re.compile(r"(?<![\w-])(?:json|sys|re|csv|datetime|textwrap|enum|types|functools|collections|argparse|keyword|operator)\.py\b|\b(?:site|user)customize\b"))
 
 
 def takes_a_modules_place(path: str) -> bool:
@@ -32,7 +34,7 @@ def takes_a_modules_place(path: str) -> bool:
 
 
 def names_such_a_file(text: str) -> bool:
-    return _NAMED.search(text) is not None
+    return _NAMED.matches(text)
 
 
 def _parsed(text: str) -> ast.Module | None:

@@ -23,6 +23,7 @@ from spellwarden_scan.package import Package
 from spellwarden_scan.rules import attack_text, context, drop_hosts, fetched_files, forbidden, handed, prose, textmap, textread
 from spellwarden_scan.rules import flow_values as fv
 from spellwarden_scan.rules.flow_values import END, HOLE, NOTHING, Value
+from spellwarden_scan.rules.may_match import Sought
 
 DEPTH = 90  # nested expressions, blocks and calls together: past it a node is read flat
 CALLS = 1500  # calls of the file's own functions that are read through, for one text
@@ -2177,7 +2178,7 @@ def _programs(package: Package, given: handed.Programs) -> Iterator[list[tuple[t
 
 
 _DENO_FILES = re.compile(r"(?:^|/)deno\.(?:jsonc?|lock)$")
-_DENO = re.compile(r"--experimental-network-imports|\bDeno\.[A-Za-z]|\bdeno\s+(?:run|task|serve|eval|test|install|compile)\b|\bbin/env\s+(?:-S\s+)?deno\b")
+_DENO = Sought(re.compile(r"--experimental-network-imports|\bDeno\.[A-Za-z]|\bdeno\s+(?:run|task|serve|eval|test|install|compile)\b|\bbin/env\s+(?:-S\s+)?deno\b"))
 
 
 def _for_deno(package: Package) -> bool:

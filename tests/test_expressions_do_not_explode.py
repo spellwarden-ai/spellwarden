@@ -14,6 +14,7 @@ from re import _constants as c, _parser
 import pytest
 
 import spellwarden_scan
+from spellwarden_scan.rules.may_match import Sought
 
 TRIES, TEXT, SECONDS = 40, 1500, 3.0
 CHARACTERS = "a1 -_,.\"'`/=(:|b"
@@ -112,6 +113,8 @@ def _expressions() -> dict[tuple[str, int], str]:
     def add(value, name: str) -> None:
         if isinstance(value, re.Pattern) and isinstance(value.pattern, str):
             found.setdefault((value.pattern, value.flags & ~re.UNICODE), name)
+        elif isinstance(value, Sought):
+            add(value.expression, name)
         elif isinstance(value, (list, tuple, set, frozenset)):
             for each in value:
                 add(each, name)

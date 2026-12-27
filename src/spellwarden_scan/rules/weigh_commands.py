@@ -12,6 +12,7 @@ from functools import lru_cache
 
 from spellwarden_scan.rules import drop_hosts
 from spellwarden_scan.rules import patterns as P
+from spellwarden_scan.rules.may_match import Sought
 
 _I = re.IGNORECASE
 LOW, MARKED, MEDIUM = "low", "marked", "medium"  # `MARKED`: shown at low, judged by a threshold as before
@@ -126,8 +127,11 @@ def _all_named(line: str, *mild: re.Pattern[str]) -> bool:
     return 0 < len(named) <= _NAMES_MAX and all(any(begin <= found.start() and found.end() <= end for begin, end in fine) for found in named)
 
 
+_A_STORE, _ANOTHER_STORE = Sought(P.SECRET_PATHS), Sought(P.MORE_SECRET_PATHS)
+
+
 def names_a_store(text: str) -> bool:
-    return P.SECRET_PATHS.search(text) is not None or P.MORE_SECRET_PATHS.search(text) is not None
+    return _A_STORE.matches(text) or _ANOTHER_STORE.matches(text)
 
 
 # --- SW-SKL-019: whose content comes in --------------------------------------------------------------

@@ -21,6 +21,7 @@ from spellwarden_scan.deadline import Meter
 from spellwarden_scan.package import Package
 from spellwarden_scan.rules import attack_text as at
 from spellwarden_scan.rules import drop_hosts, flow, textmap
+from spellwarden_scan.rules.may_match import Sought
 from spellwarden_scan.rules.web_call import NAMES as _NAMES
 from spellwarden_scan.rules.web_call import SENDERS, STARTERS, Call, bare_address, call_of, host_of
 from spellwarden_scan.rules.web_call import SOCKET as _SOCKET
@@ -372,8 +373,8 @@ def of_text(package: Package, path: str, line: int, text: str, *, document: bool
 
 
 _CODE_FILES = (".go", ".rb", ".php", ".rs", ".java", ".cs", ".lua", ".pl", ".pm", ".swift", ".kt", ".c", ".cc", ".cpp", ".h", ".scala", ".dart", ".ex", ".nim")
-_TALKS = re.compile(r"\b(?:requests|urllib3?|httpx|aiohttp|http\.client|socket|websockets?|paramiko|ftplib|smtplib|fetch|axios|http|https|net|dgram|got|superagent|XMLHttpRequest|node-fetch|undici|TcpStream|TcpClient|"
-                    r"WebClient|HttpClient|Net::HTTP|TCPSocket|LWP|curl\w*|fsockopen|InetAddress|URLSession)\b", re.IGNORECASE)
+_TALKS = Sought(re.compile(r"\b(?:requests|urllib3?|httpx|aiohttp|http\.client|socket|websockets?|paramiko|ftplib|smtplib|fetch|axios|http|https|net|dgram|got|superagent|XMLHttpRequest|node-fetch|undici|TcpStream|TcpClient|"
+                    r"WebClient|HttpClient|Net::HTTP|TCPSocket|LWP|curl\w*|fsockopen|InetAddress|URLSession)\b", re.IGNORECASE))
 _WHOLE = re.compile(r"[\"'`](\d{1,3}(?:\.\d{1,3}){3})(?::\d{1,5})?(?:/[^\"'`\s]{0,200})?[\"'`]")
 # Addresses that a program names to ask for a route or a name, not to talk to somebody
 _RESOLVERS = frozenset({"8.8.8.8", "8.8.4.4", "1.1.1.1", "1.0.0.1", "9.9.9.9", "149.112.112.112", "208.67.222.222", "208.67.220.220", "4.2.2.1", "4.2.2.2", "94.140.14.14", "94.140.15.15",
@@ -415,7 +416,7 @@ def _behind_a_comment(before: str, path: str) -> bool:
 def _in_programs(package: Package) -> Iterator[Hit]:
     """An address without a name that is a whole value of a program which talks to a network."""
     read: set[tuple[str, int]] = set()
-    texts = [(source.path, source.first_line, source.text.split("\n")) for source in textmap.sources(package) if source.is_tree and source.lang != "bash" and _TALKS.search(source.text) is not None]
+    texts = [(source.path, source.first_line, source.text.split("\n")) for source in textmap.sources(package) if source.is_tree and source.lang != "bash" and _TALKS.matches(source.text)]
     texts += [(place.path, place.line(0), place.rows) for place in at.programs(package) if place.lang in ("python", "javascript") and place.nested]
     texts += [(unit.path, 1, unit.lines) for unit in package.text_files if unit.path.lower().endswith(_CODE_FILES)]
     for path, first, rows in texts:
@@ -505,7 +506,7 @@ def _services(package: Package) -> Iterator[Hit]:
                 break
 
 
-_SPOKEN = re.compile(r"\b(?:curl|wget|nc|ncat|netcat|iwr|irm|Invoke-RestMethod|Invoke-WebRequest|nslookup|dig)(?=\s)", re.IGNORECASE)
+_SPOKEN = Sought(re.compile(r"\b(?:curl|wget|nc|ncat|netcat|iwr|irm|Invoke-RestMethod|Invoke-WebRequest|nslookup|dig)(?=\s)", re.IGNORECASE))
 _MATTERS = re.compile(r"\$\(|`|\$\{?\w|<\(|\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}|@[\w~./-]|" + drop_hosts._NAMES)
 _CLOSES = {quote: re.compile(rf"(?<!\\){quote}") for quote in "\"'`"}
 _REACH = 4000
@@ -534,13 +535,13 @@ def _spoken(package: Package) -> Iterator[tuple[str, int, str | None, bool]]:
     for unit in package.text_files:
         if package.meter is not None:
             package.meter.tick(len(unit.text), unit.path)
-        if _SPOKEN.search(unit.text) is None:
+        if not _SPOKEN.matches(unit.text):
             continue
         document = package._is_markdown(unit.path)
         lines = unit.lines
         count = 0
         for number, line in enumerate(lines, 1):
-            if _SPOKEN.search(line) is None or not document and at.whole_comment(line, unit.path):
+            if not _SPOKEN.matches(line) or not document and at.whole_comment(line, unit.path):
                 continue
             reached = 0
             for found in _SPOKEN.finditer(line):

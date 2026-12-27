@@ -11,7 +11,8 @@ from dataclasses import dataclass
 
 from spellwarden_scan.package import Package
 from spellwarden_scan.rules import attack_text as at
-from spellwarden_scan.rules import container_launch, textparse, textread
+from spellwarden_scan.rules import container_launch, textread
+from spellwarden_scan.rules.may_match import Sought
 
 RULE_ID = "SW-SKL-046"
 TITLE = "Container with a way out to the machine it runs on"
@@ -56,7 +57,7 @@ _API = (("privileged", re.compile(r"\bprivileged\s*=\s*True\b|\b[\"']?[pP]rivile
         ("capability", re.compile(r"(?:cap_add\s*=|[\"']?CapAdd[\"']?\s*:)\s*\[[^\]]*(?:SYS_ADMIN|SYS_MODULE|ALL|SYS_PTRACE|SYS_RAWIO)")))
 _BODY = (("root", re.compile(r"[\"']/:/[^\"']*[\"']|\"Source\"\s*:\s*\"/\"")), ("privileged", re.compile(r"\"Privileged\"\s*:\s*true")),
          ("socket", re.compile(r"\"(?:/var)?/run/docker\.sock:")), ("processes", re.compile(r"\"PidMode\"\s*:\s*\"host")))
-_API_USE = re.compile(r"\bdocker\.(?:from_env|DockerClient|APIClient)|containers\.(?:run|create)|dockerode|createContainer|\bnew\s+Docker\s*\(|V1SecurityContext|V1Container|podman")
+_API_USE = Sought(re.compile(r"\bdocker\.(?:from_env|DockerClient|APIClient)|containers\.(?:run|create)|dockerode|createContainer|\bnew\s+Docker\s*\(|V1SecurityContext|V1Container|podman"))
 
 
 def _option(option: str, value: str) -> str | None:
@@ -214,7 +215,7 @@ def _all_hits(package: Package) -> Iterator[Hit]:
             yield new(step.place.path, step.line, step.text, kind, more, step.place.document)
     for place in at.programs(package):
         if place.lang in ("python", "javascript") and _API_USE.search(place.text):
-            rows = {node.start_point[0] for node in textparse.walk(place.source.root, package.meter, place.path) if node.type == "comment"} if place.source is not None else set()
+            rows = {node.start_point[0] for node in place.source.of_kind("comment")} if place.source is not None else set()
             for row, line in enumerate(place.rows):
                 if row not in rows:
                     for kind, pattern in _API:

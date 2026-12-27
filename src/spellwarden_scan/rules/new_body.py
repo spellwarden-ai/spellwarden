@@ -56,7 +56,7 @@ def lines(package: Package) -> frozenset[tuple[str, int]]:
 def _lines(package: Package) -> Iterator[tuple[str, int]]:
     for source in textmap.sources(package):
         if source.lang == "python" and _MAY.search(source.text) is not None and source.root is not None:
-            for node in textread.descendants(source.root, meter=source.meter, path=source.path):
+            for node in source.of_kind(*_BINDS, "as_pattern_target", "call", "ERROR"):
                 field = _BINDS.get(node.type)
                 target = node.child_by_field_name(field) if field is not None else node if node.type == "as_pattern_target" else None
                 if target is not None and _bound(target) or node.type == "call" and _sets(node):

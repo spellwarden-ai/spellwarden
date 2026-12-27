@@ -21,7 +21,8 @@ GRAMMARS = ("bash", "python", "javascript", "typescript", "tsx")
 _LANGUAGES: dict[str, Any] = {}
 _NEWLINE = re.compile(r"\r\n|\r")
 PARSE_SECONDS = 5.0  # the longest one parse runs when the scan has no deadline of its own: a grammar can read some lines in quadratic time
-_CHUNK = 2**10  # bytes handed to the parser at a time: a node's `.text` reads back one chunk too, so a small chunk keeps it cheap
+_CHUNK = 2**10  # bytes handed to the parser at a time
+_WORD = 2**7  # and to a node that is asked for its text, most of which are a name or a word: each step reads as many bytes, however short the text
 
 
 class ParserUnavailable(RuntimeError):
@@ -133,7 +134,14 @@ def parse(grammar: str, text: str, path: str, meter: Meter | None, *, seconds: f
         return limit.expired()
 
     def tree_of(content: bytes) -> Any:
-        return parser.parse(lambda offset, _point: content[offset:offset + _CHUNK], progress_callback=cancelled).root_node
+        size = _CHUNK
+
+        def read(offset: int, _point: object) -> bytes:
+            return content[offset:offset + size]
+
+        root = parser.parse(read, progress_callback=cancelled).root_node
+        size = _WORD  # from here on it is asked for the text of single nodes only
+        return root
 
     try:
         root = tree_of(data)

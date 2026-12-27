@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import functools
 import re
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from typing import NamedTuple
 
 from spellwarden_scan.rules import opposite, plain_orders, prose
@@ -381,7 +381,7 @@ def _weighed(text: str, words: list[Word], at: int, last: int, act: _Act) -> str
 def _acts(text: str) -> dict[tuple[str, int, int], bool]:
     """`(kind, start, end)` of each act in the text that its sentence does not plainly forbid, and whether the sentence leaves it open."""
     found: dict[tuple[str, int, int], bool] = {}
-    for start, end in prose.sentences(text):
+    for start, end in prose.sentences(text) if _possible(text.lower()) else ():  # what a sentence can hold its text holds
         for kind, _name, begins, ends, hedged_ in named(text, start, end):
             if not opposite.forbidden_outright(text, start, begins, ends, lambda word: word in _WORDS):
                 found[kind, begins, ends] = found.get((kind, begins, ends), True) and hedged_
@@ -409,14 +409,36 @@ def _by_beginning() -> dict[str, frozenset[str]]:
     return {first: frozenset(parts) for first, parts in begins.items()}
 
 
-_BEGINS = _by_beginning()  # what the words and phrases of the table can be, by the letters they begin with
-_ANYWHERE = _BEGINS.get("", _NONE) | {"THING", "STOP", "SHARE"}
+_BIT = {part: 1 << at for at, part in enumerate(sorted({part for act in _ACTS for parts, _ in act.steps for part in parts}))}
+
+
+def _bits(parts: Iterable[str]) -> int:
+    return sum(_BIT.get(part, 0) for part in set(parts))
+
+
+_BY_LETTERS = _by_beginning()
+_BEGINS = {first: _bits(parts) for first, parts in _BY_LETTERS.items() if first}  # what the words and phrases of the table can be, by the letters they begin with
+_ANYWHERE = _bits(_BY_LETTERS.get("", _NONE) | {"THING", "STOP", "SHARE"})
+# what each act needs, without what stands anywhere; an act that needs all another one needs says nothing more
+_ALL_NEEDS = {frozenset(needed for parts, _ in act.steps if not (needed := _bits(parts)) & _ANYWHERE) for act in _ACTS}
+_NEEDS = tuple(sorted((tuple(needs) for needs in _ALL_NEEDS if not any(other < needs for other in _ALL_NEEDS)), key=len))
 
 
 def _possible(low: str) -> bool:
     """An act can be made of these words, wherever they stand. Asked before the sentence is cut into words, which costs many times more."""
-    held = _ANYWHERE.union(*(_BEGINS.get(word, _NONE) for word in set(_LETTERS.findall(low))))
-    return any(all(parts & held for parts, _ in act.steps) for act in _ACTS)
+    held = 0
+    for word in _KNOWN.intersection(_LETTERS.findall(low)):
+        held |= _BEGINS[word]
+    for needs in _NEEDS:
+        for needed in needs:
+            if not needed & held:
+                break
+        else:
+            return True
+    return False
+
+
+_KNOWN = frozenset(_BEGINS)
 
 
 def named(text: str, start: int, end: int) -> Iterator[tuple[str, str, int, int, bool]]:

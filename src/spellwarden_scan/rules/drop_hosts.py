@@ -9,7 +9,7 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 
 from spellwarden_scan.package import Package
-from spellwarden_scan.rules.may_match import may_match
+from spellwarden_scan.rules.may_match import Sought
 
 RULE_ID = "SW-SKL-048"
 TITLE = "Names a capture, drop or tunnel service that anybody can use without a name"
@@ -41,7 +41,7 @@ _NOTIFIES = frozenset({"ntfy.sh"})
 _PRIVATE = tuple(ipaddress.ip_network(net) for net in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10", "fc00::/7"))
 _ALL = {**dict.fromkeys(CAPTURE, "capture"), **dict.fromkeys(DROP, "drop"), **dict.fromkeys(TUNNEL, "tunnel")}
 _NAMES = "|".join(re.escape(name) for name in sorted(_ALL, key=len, reverse=True))
-_NAMED = re.compile(rf"(?<![\w@-])({_NAMES})(?![\w-]|\.\w)(:\d+)?(/[^\s\"'`<>)\]]*)?", re.IGNORECASE)
+_NAMED = Sought(re.compile(rf"(?<![\w@-])({_NAMES})(?![\w-]|\.\w)(:\d+)?(/[^\s\"'`<>)\]]*)?", re.IGNORECASE))
 _BEFORE = re.compile(r"(?:([a-z][a-z+.-]{1,12}://)(?:[^\s/@\"']{0,100}@)?)?((?:[a-z0-9_*$<{}>-]+\.)*)$", re.IGNORECASE)
 
 
@@ -114,16 +114,13 @@ def named(line: str) -> Iterator[tuple[str, str]]:
             yield kind, host
 
 
-_MAY_NAME_ONE = may_match(_NAMED)
-
-
 def hits(package: Package) -> Iterator[Hit]:
     """The first address of each host in each file. A line that names several is one hit, which names the first and says how many more
     there are."""
     for unit in package.text_files:
         if package.meter is not None:
             package.meter.tick(len(unit.text), unit.path)
-        if not _MAY_NAME_ONE(unit.text) or _NAMED.search(unit.text) is None:
+        if not _NAMED.matches(unit.text):
             continue
         seen: set[str] = set()
         for number, line in enumerate(unit.lines, start=1):

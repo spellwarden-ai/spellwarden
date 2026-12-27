@@ -14,13 +14,14 @@ from __future__ import annotations
 import re
 from bisect import bisect_right
 from collections.abc import Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from itertools import chain, islice
 from typing import Any
 
 from spellwarden_scan.package import Package, SecondView
 from spellwarden_scan.rules import attack_text, program_values, textmap, textparse
-from spellwarden_scan.rules.value_ledger import Pool, pool
+from spellwarden_scan.rules.may_match import Sought
+from spellwarden_scan.rules.value_ledger import BUDGET, Pool, pool
 
 _QUOTED = re.compile(r"[\s&;|<>()'\"`#]")  # a word a shell would not take as one
 NESTED = 3  # programs inside programs
@@ -29,14 +30,14 @@ GIVEN = 300_000  # characters of the commands of one package that other rules re
 NEAR = 2000  # characters behind the start of a command in which its program is looked for
 _LANGUAGES = {"py": "python", "python3": "python", "js": "javascript", "mjs": "javascript", "cjs": "javascript", "jsx": "javascript", "node": "javascript", "ts": "typescript",
               "sh": "bash", "shell": "bash", "zsh": "bash", "console": "bash"}
-_CAN_RUN = re.compile(r"subprocess|\bos\b|popen|\bpty\b|child_process|exec|eval|spawn|system|__import__|import_module|getattr|builtins|__dict__|sys\s*\.\s*modules|globals|globalThis|constructor|"
-                      r"\bFunction(?:Type)?\b|\b(?:global|window|self)\s*\[|\bvm\b|commands|shelljs|require\s*\(\s*+(?![\"'`][^\"'`]*[\"'`]\s*\))|\bimport\s*\(|rmtree|rimraf|rmSync|\bfs\b|/dev/|\.unlink\(|\bextractall\b|\bcopytree\b|\bunpack_archive\b|symlink", re.IGNORECASE)
+_CAN_RUN = Sought(re.compile(r"subprocess|\bos\b|popen|\bpty\b|child_process|exec|eval|spawn|system|__import__|import_module|getattr|builtins|__dict__|sys\s*\.\s*modules|globals|globalThis|constructor|"
+                      r"\bFunction(?:Type)?\b|\b(?:global|window|self)\s*\[|\bvm\b|commands|shelljs|require\s*\(\s*+(?![\"'`][^\"'`]*[\"'`]\s*\))|\bimport\s*\(|rmtree|rimraf|rmSync|\bfs\b|/dev/|\.unlink\(|\bextractall\b|\bcopytree\b|\bunpack_archive\b|symlink", re.IGNORECASE))
 _INLINE = re.compile(r"\b(?:python[\d.]*|node|nodejs|bun)\b", re.IGNORECASE)
 
 
 def _can_run(text: str) -> bool:
     """Whether a program can start something. A name can be written with a backslash (`\\x65xec`), so a text that has one is read."""
-    return _CAN_RUN.search(text) is not None or "\\" in text
+    return _CAN_RUN.matches(text) or "\\" in text
 
 
 @dataclass(frozen=True)
@@ -70,6 +71,21 @@ def read(source: textmap.Source, line: int = 0, shared: Pool | None = None) -> R
         return Read(source, (), source.first_line, line)
 
 
+def _read_inside(text: str, language: str, first: int, around: textmap.Source, line: int, shared: Pool) -> Read:
+    """`read` of a program inside another text. A shell script can give the same one to an interpreter a hundred times: with a whole budget before it each
+    reading finds the same and costs the same, so it is done once and paid for each time."""
+    key = (text, language, first, around.path)
+    known = shared.read.get(key) if shared.left >= BUDGET else None
+    if known is not None:
+        shared.left -= known[1]
+        return replace(known[0], line=line)
+    before = shared.left
+    found = read(_source(text, language, first, around.meter, around.path), line, shared)
+    if before >= BUDGET and not found.past:
+        shared.read[key] = found, before - shared.left
+    return found
+
+
 def _source(text: str, language: str, line: int, meter: Any, path: str) -> textmap.Source:
     language = _LANGUAGES.get(language.lower(), language.lower())
     return textmap.Source(path, language, language, textparse.clean(text), line, meter)
@@ -90,7 +106,7 @@ def inside(held: Read, shared: Pool, depth: int = 0) -> Iterator[Read]:
                 if depth >= NESTED:
                     yield Read(held.source, (), line, held.line or line)
                     return
-                yield from inside(read(_source(text, language, 1, held.source.meter, held.source.path), held.line or line, shared), shared, depth + 1)
+                yield from inside(_read_inside(text, language, 1, held.source, held.line or line, shared), shared, depth + 1)
 
 
 def commands(held: Read) -> Iterator[Command]:
@@ -146,8 +162,7 @@ def _inline(source: textmap.Source, shared: Pool, line: int = 0) -> Iterator[Rea
                 begin = starts[min(max(step.line - source.first_line, 0), len(starts) - 1)]
                 at = source.text.find(inline[1], begin, begin + len(inline[1]) + NEAR) if not line else -1
                 first = source.first_line + bisect_right(starts, at) - 1
-                yield from inside(read(_source(inline[1], inline[0], first if at >= 0 else 1, source.meter, source.path),
-                                       0 if at >= 0 else line or step.line, shared), shared)
+                yield from inside(_read_inside(inline[1], inline[0], first if at >= 0 else 1, source, 0 if at >= 0 else line or step.line, shared), shared)
     except program_values.FAULTS:
         yield Read(source, (), source.first_line, line)
 

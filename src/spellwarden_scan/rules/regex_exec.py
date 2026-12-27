@@ -10,22 +10,23 @@ from typing import Any
 
 from spellwarden_scan.package import Package
 from spellwarden_scan.rules import textmap, textread
+from spellwarden_scan.rules.may_match import Sought
 
 _CALLED = re.compile(r"\.\s*exec\s*\(")
 # a prototype but the three whose methods programs call on other values, a line that `-->` makes a comment, which the grammar does not know, and an
 # escape that spells a letter of `exec`
 _ESCAPED = r"\\(?:u\{?0*|x)(?:65|78|63)"
-_REPLACED = re.compile(r"(?<!\bObject\.)(?<!\bArray\.)(?<!\bString\.)\bprototype\b|__proto__|\b[gs]etPrototypeOf\b|\bReflect\b|\bProxy\b|(?:^|\r|\u2028|\u2029|\*/)[^\S\r\n\u2028\u2029]*-->|" + _ESCAPED, re.I | re.M)
+_REPLACED = Sought(re.compile(r"(?<!\bObject\.)(?<!\bArray\.)(?<!\bString\.)\bprototype\b|__proto__|\b[gs]etPrototypeOf\b|\bReflect\b|\bProxy\b|(?:^|\r|\u2028|\u2029|\*/)[^\S\r\n\u2028\u2029]*-->|" + _ESCAPED, re.I | re.M))
 # What stands right before a regular expression, on its line, and before no division: a slash behind it opens one however the lines above are read. The
 # grammar alone does not settle that: after a line break it takes some divisions for a regular expression that JavaScript divides by.
 _OPENS = re.compile(r"(?:[=(\[,:;{&|?]|=>|(?<![\w$.#])return[ \t])[ \t]*(?:![ \t]*){0,4}\Z")
 _Before = Callable[[Any], str]  # the text right before a node
 # `exec` as anything but the call of a member, and the prototype of regular expressions under any of its names
-_ELSE = re.compile(r"(?<![\w$.])exec(?![\w$])|(?<![\w$])exec(?![\w$])(?!\s*\()|\b(?:RegExp|constructor)\s*\.\s*prototype\b|__proto__|PrototypeOf\s*\(\s*/|" + _ESCAPED)
+_ELSE = Sought(re.compile(r"(?<![\w$.])exec(?![\w$])|(?<![\w$])exec(?![\w$])(?!\s*\()|\b(?:RegExp|constructor)\s*\.\s*prototype\b|__proto__|PrototypeOf\s*\(\s*/|" + _ESCAPED))
 # the same for `RegExp`; an escape that spells a letter ends it too
-_NAMED_ELSE = re.compile(r"(?<!\bnew )(?<!\binstanceof )(?<![\w$])RegExp(?![\w$])|\\u\{?0*(?:4[1-9a-f]|5[0-9a]|6[1-9a-f]|7[0-9a])", re.I)
+_NAMED_ELSE = Sought(re.compile(r"(?<!\bnew )(?<!\binstanceof )(?<![\w$])RegExp(?![\w$])|\\u\{?0*(?:4[1-9a-f]|5[0-9a]|6[1-9a-f]|7[0-9a])", re.I))
 # what a text of any other name could hold that Node loads as JavaScript all the same: another `exec`, or a prototype
-_ELSEWHERE = re.compile(r"\bexec\s*(?:=(?!=)|:)|[\"'`]exec[\"'`]|\.\s*prototype\b|\bprototype\s*[:\]\"'`]|__proto__|PrototypeOf\b|" + _ESCAPED)
+_ELSEWHERE = Sought(re.compile(r"\bexec\s*(?:=(?!=)|:)|[\"'`]exec[\"'`]|\.\s*prototype\b|\bprototype\s*[:\]\"'`]|__proto__|PrototypeOf\b|" + _ESCAPED))
 # what a regular expression is asked for and stays the one it is
 _ASKED = frozenset(("exec", "test", "lastIndex", "source", "flags", "global", "ignoreCase", "multiline", "sticky", "unicode", "dotAll", "hasIndices"))
 _LANGUAGES = frozenset(textmap.JS_EXTENSIONS.values())
@@ -60,8 +61,7 @@ def _names(nodes: list[Any], before: _Before, made: bool) -> set[str]:
 
 
 def _found(source: textmap.Source, made: bool) -> Iterator[tuple[int, int]]:
-    nodes = list(textread.descendants(source.root, meter=source.meter, path=source.path))
-    if any(node.type == "with_statement" for node in nodes):  # there a name can be anybody's
+    if any(True for _ in source.of_kind("with_statement")):  # there a name can be anybody's
         return
     names: set[str] | None = None
     parsed, first = source.root.text, source.root.start_byte
@@ -69,9 +69,7 @@ def _found(source: textmap.Source, made: bool) -> Iterator[tuple[int, int]]:
     def before(node: Any) -> str:
         at = node.start_byte - first
         return parsed[max(0, at - 60):at].decode("utf-8", "replace")
-    for node in nodes:
-        if node.type != "call_expression":
-            continue
+    for node in source.of_kind("call_expression"):
         called = node.child_by_field_name("function")
         if called is None or called.type != "member_expression":
             continue
@@ -79,7 +77,7 @@ def _found(source: textmap.Source, made: bool) -> Iterator[tuple[int, int]]:
         if member is None or textread.text(member) != "exec":
             continue
         if asked.type == "identifier" and names is None:
-            names = _names(nodes, before, made)
+            names = _names(source.nodes(), before, made)
         if _is_pattern(asked, before, made) or asked.type == "identifier" and textread.text(asked) in (names or ()):
             row, column = member.start_point[0], member.start_point[1]
             yield source.first_line + row, column

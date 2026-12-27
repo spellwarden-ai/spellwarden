@@ -18,7 +18,7 @@ from dataclasses import dataclass
 from spellwarden_scan.package import Package, TextFile
 from spellwarden_scan.rules import attack_text as at
 from spellwarden_scan.rules import context, textmap, textread, web_call
-from spellwarden_scan.rules.may_match import may_match
+from spellwarden_scan.rules.may_match import Sought
 
 RULE_ID = "SW-SKL-050"
 TITLE = "Makes root or an administrator for good"
@@ -472,7 +472,7 @@ _NAMED_AT_ALL = re.compile(r"chmod|usermod|useradd|adduser|gpasswd|setcap|\bnet\
 _CODE = re.compile(r"\bchmod[ \t]{0,9}\(?[ \t]{0,9}0[4-7][0-7]{3}[ \t]{0,9},|\bchmod[ \t]{0,9}\([^\n,()]{1,100},[ \t]{0,9}0o?[4-7][0-7]{3}[ \t]{0,9}\)|\.chmod\([ \t]{0,9}0o?[4-7][0-7]{3}[ \t]{0,9}\)|"
                    r"\bChmod\([^\n]{1,100}(?:ModeSetuid|S_ISUID|0o?[4-7][0-7]{3}\b)|\bfrom_mode\([ \t]{0,9}0o[4-7][0-7]{3}[ \t]{0,9}\)")
 _COPIED_MODE = re.compile(r"--chmod[= \t][\"']?([^\s\"']{1,200})")
-_KEY = re.compile(r"NOPASSWD|!authenticate|nopass\b|chmod|usermod|useradd|adduser|gpasswd|setcap|from_mode|\bnet[ \t]{1,20}(?:user|localgroup)\b", re.IGNORECASE)
+_KEY = Sought(re.compile(r"NOPASSWD|!authenticate|nopass\b|chmod|usermod|useradd|adduser|gpasswd|setcap|from_mode|\bnet[ \t]{1,20}(?:user|localgroup)\b", re.IGNORECASE))
 _SEARCHES = frozenset({"grep", "egrep", "fgrep", "zgrep", "rg", "ag", "ack"})
 _MANY = 150
 _PIECE = 8000
@@ -615,22 +615,19 @@ def _lines(unit: TextFile) -> Iterator[tuple[list[tuple[int, int]], str]]:
         yield row, "".join(joined)
 
 
-_MAY_HOLD_A_KEY = may_match(_KEY)
-
-
 def _anywhere(package: Package) -> Iterator[Hit]:
     """What the lines of all files say as plain text."""
     shells = {source.path for source in textmap.sources(package) if source.lang == "bash"}
     for unit in package.text_files:
         if package.meter is not None:
             package.meter.tick(len(unit.text), unit.path)
-        if not any(_MAY_HOLD_A_KEY(text) and _KEY.search(text) is not None for text in (unit.text, at._QUOTING.sub("", unit.text.replace("\\\n", "")))):
+        if not any(_KEY.matches(text) for text in (unit.text, at._QUOTING.sub("", unit.text.replace("\\\n", "")))):
             continue
         document = package._is_markdown(unit.path)
         index = context.markdown_index(package, unit.path) if document else None
         for places, line in _lines(unit):
             long = len(line) > textmap.LINE_MAX
-            if _KEY.search(line) is None and not (long and _KEY.search(at._QUOTING.sub("", line))):
+            if not _KEY.matches(line) and not (long and _KEY.search(at._QUOTING.sub("", line))):
                 continue
             remark = len(places) == 1 and at.whole_comment(line, unit.path) and (not document or places[0][1] in index.opener)
             if remark and not document:

@@ -9,7 +9,7 @@ from __future__ import annotations
 import itertools
 import re
 from collections.abc import Iterable, Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 BUDGET = 3_000_000  # characters, and `UNIT` for each value, worked out in one text
@@ -55,6 +55,7 @@ def union(vals: Iterable[Val]) -> frozenset[str]:
 class Pool:
     """What all texts of one package may cost together, beside the reading of each: many small texts are no way around the budget of one."""
     left: int
+    read: dict[Any, tuple[Any, int]] = field(default_factory=dict)  # by text, a program of the package that was read in full, and what that cost
 
 
 def pool() -> Pool:

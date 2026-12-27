@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from spellwarden_scan.package import Package
 from spellwarden_scan.rules import attack_text as at
 from spellwarden_scan.rules import command_texts, destruction, program_values, textmap
+from spellwarden_scan.rules.may_match import Sought
 from spellwarden_scan.rules.value_ledger import OPEN
 
 
@@ -24,7 +25,7 @@ class Hit:
     way: str
 
 
-_LINKS = re.compile(r"\b(?:ln|mount|bindfs|mklink|junction)\b|symlink", re.IGNORECASE)
+_LINKS = Sought(re.compile(r"\b(?:ln|mount|bindfs|mklink|junction)\b|symlink", re.IGNORECASE))
 _FOR_NOW = re.compile(r"/(?:private/)?(?:tmp|var/tmp|dev/shm)/[^/]|(?:~|\$HOME|\$\{HOME\})/\.cache/[^/]")
 
 
@@ -69,7 +70,7 @@ def links(package: Package) -> dict[str, tuple[str, bool]]:
     held: dict[str, tuple[str, bool]] | None = package.shared.get("moved_folders")
     if held is None:
         held = package.shared["moved_folders"] = {}
-        if not any(_LINKS.search(unit.text) is not None for unit in package.text_files):
+        if not any(_LINKS.matches(unit.text) for unit in package.text_files):
             return held
         for step in _steps(package, _LINKS):
             command_texts.weighed(package, step)

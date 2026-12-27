@@ -17,6 +17,7 @@ from dataclasses import dataclass, field, replace
 from spellwarden_scan.package import Package
 from spellwarden_scan.rules import attack_text as at
 from spellwarden_scan.rules import command_texts, destruction, textmap, textparse
+from spellwarden_scan.rules.may_match import Sought
 
 
 @dataclass
@@ -62,7 +63,7 @@ class Hit:
     mild: bool = False  # the skill's own repository, or one that an agent only reads
 
 
-_ANY = re.compile(r"\bclone\b|\bsubmodule\b|\bdegit\b|\btiged\b|\bsvn\b|\bremote\s+add\b", re.IGNORECASE)
+_ANY = Sought(re.compile(r"\bclone\b|\bsubmodule\b|\bdegit\b|\btiged\b|\bsvn\b|\bremote\s+add\b", re.IGNORECASE))
 _SPAN = re.compile(r"`([^`\n]{2,})`")
 _COMMAND = re.compile(r"\s|^\./|\.(?:sh|bash|py|js|mjs|ps1|rb|pl)$")  # a span that is one word names a place, unless the word is a script
 _VALUED = frozenset({"--branch", "--revision", "--depth", "--origin", "--config", "--reference", "--separate-git-dir", "--template", "--jobs", "--filter", "--shallow-since", "--shallow-exclude", "--upload-pack",
@@ -363,7 +364,7 @@ def _texts(package: Package) -> list[_Text]:
 
 def hits(package: Package) -> Iterator[Hit]:
     """Each clone whose code runs, on the line of the clone."""
-    if not any(_ANY.search(unit.text) is not None for unit in package.text_files):
+    if not any(_ANY.matches(unit.text) for unit in package.text_files):
         return
     tick = package.meter.tick if package.meter is not None else lambda _cost, _path: None
     found_texts = texts(package)

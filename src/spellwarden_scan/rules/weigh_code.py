@@ -7,7 +7,7 @@ import re
 from typing import Any
 
 from spellwarden_scan.package import Package
-from spellwarden_scan.rules import regex_exec, textmap, textparse, textread, weigh_shell
+from spellwarden_scan.rules import regex_exec, textmap, textread, weigh_shell
 
 _WRITTEN = re.compile(rb"(?<![\w])(?:eval|exec)\s*\(")
 _CALLS = 32  # of one line that are judged
@@ -91,7 +91,7 @@ def _patterns(package: Package, source: textmap.Source) -> frozenset[str]:
     made = regex_exec._only_called(package)[1]
     good: set[str] = set()
     bad: set[str] = set()
-    for node in textparse.walk(source.root, source.meter, source.path):
+    for node in source.of_kind("shorthand_property_identifier_pattern", "with_statement", "identifier"):
         if node.type in ("shorthand_property_identifier_pattern", "with_statement"):
             bad.add(textread.text(node) if node.type != "with_statement" else "")
         if node.type != "identifier":

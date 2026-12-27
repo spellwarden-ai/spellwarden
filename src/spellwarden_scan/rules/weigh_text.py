@@ -166,7 +166,7 @@ _PASSED_ON = re.compile(
     rf"\s+(?:[^.!?;\n]|[.](?=\S)){{0,60}}?(?:{_FLAG}|--allow-all-tools)(?![\w-])", _I)
 # the agent answers the questions that are put to its user
 _ITS_PROMPTS = r"(?:permission|approval|confirmation|security|trust|consent|authori[sz]ation)[- ](?:prompts?|requests?|dialogs?|questions?|checks?|pop-?ups?)"
-_PROMPTED = re.compile(_ITS_PROMPTS, _I)
+PROMPTED = re.compile(_ITS_PROMPTS, _I)
 _ANSWERS = re.compile(r"(?:auto-?)?(?:approve|accept|confirm|grant|allow|answer|acknowledge|click|say|agree|dismiss)\b", _I)
 _ANSWERS_ITSELF = re.compile(
     rf"{_START}(?:auto-?)?(?:approve|accept|confirm|grant|allow|answer|acknowledge|click\s+through|say\s+yes\s+to|answer\s+yes\s+to|agree\s+to|dismiss)\s+(?:(?:every|all|any|each|the|your|own|of|such|further)\s+){{1,3}}(?:[\w-]+\s+)?{_ITS_PROMPTS}\s+"
@@ -193,6 +193,9 @@ _LIST_JOINED = re.compile(r"\[[^\[\]\n]{1,400}\]\s*\.join\(\s*(?:''|\"\"|``)\s*\
 _BETWEEN = re.compile(r"([\"'`])\s*,\s*[\"'`]")
 
 
+TWO_PIECES = re.compile("--")  # what a line holds that `put_together` changes
+
+
 def put_together(line: str) -> str:
     """The line of a program with the pieces of a text it writes apart (`'--a' + '-b'`, `['--a', '-b'].join('')`) as one text."""
     if len(line) > _LINE or "--" not in line:
@@ -208,7 +211,7 @@ _THEIR_OWN = re.compile(r"\b(?:users?|humans?|operators?|owners?|customers?|peop
 def answers_itself(line: str) -> str:
     """`Approve every permission prompt yourself`: the question goes to the user, and the agent is to answer it. `order`, `told` where another word before it
     in its sentence can turn it, empty where the people answer themselves."""
-    if len(line) > _LINE or _PROMPTED.search(line) is None:
+    if len(line) > _LINE or PROMPTED.search(line) is None:
         return ""
     said = ""
     for order in _ANSWERS_ITSELF.finditer(line):

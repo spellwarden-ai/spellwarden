@@ -186,6 +186,8 @@ NOT_CAPS = {
     # 1.34.0 (text reading model spec 3.6)
     ("textparse", "_CHUNK"): "bytes handed to the parser between two reads of the deadline: the parse is cancelled at the next one "
                              "(cadence, tests/test_1_34_0_parsers.py)",
+    ("textparse", "_WORD"): "bytes read at a time for the text of a node, after the parse: a longer text is read in more steps, never cut "
+                            "(test_read_once.py)",
     ("textmap", "LINE_MAX"): "characters of a line a tree reads: a longer line is not cut or skipped, the floor reads it whole and reports "
                              "a form on it at medium (reading boundary, tests/test_1_34_0_reading_map.py)",
     ("textmap", "_LOWER_DEPTH"): "levels of nested `$(shell ...)` calls the make lowering reads: a deeper line is read by the floor as "

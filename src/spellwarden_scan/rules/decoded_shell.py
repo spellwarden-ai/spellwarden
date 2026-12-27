@@ -16,6 +16,7 @@ from typing import Any
 from spellwarden_scan import normalise
 from spellwarden_scan.package import CodeBlock, Package
 from spellwarden_scan.rules import attack_text, command_texts, program_values, textmap, textread
+from spellwarden_scan.rules.may_match import Sought
 from spellwarden_scan.rules.program_values import CHARS, DECODED, REVERSED
 
 LONG = 100_000  # characters of one text
@@ -29,7 +30,7 @@ _TURNS = (r"rot[-_]?13|fromhex|hex2bin|unhexlify|a2b_|base_?64_?decode|b(?:16|32
           r"\bcodecs\b|decompress|inflate|fromCharCode|fromCodePoint|\batob\b|\bchr\s*\((?!\s*(?:9|10|13|32|34|39|92)\s*\))|\bpack\s*\(?\s*[\"']|"
           r"\bunpack1?\b|\[::-1\]|\breverse\b(?!\s*=)|\bstrrev\b|\btranslate\s*\(|\bmaketrans\b|(?:\b|-[a-zA-Z0-9]{1,32})(?:tr|y)/[^/\n]{1,80}/|%c|\\u\{?[0-9a-fA-F]{2}")
 _TURNED = re.compile(_TURNS + r"|\\x[0-9a-fA-F]{2}|\\[0-7]{3}")
-_MAY = re.compile(r"base64|\bxxd\b|openssl|\brev\b|\btr\s|\\x[0-9a-fA-F]|\\0?[0-7]{3}|" + _TURNS)
+_MAY = Sought(re.compile(r"base64|\bxxd\b|openssl|\brev\b|\btr\s|\\x[0-9a-fA-F]|\\0?[0-7]{3}|" + _TURNS))
 _NAMES_JOINED = re.compile(r"\$\{?\w{1,60}\}?[\"']{0,2}[$\w]|\w[\"']{0,2}\$\{?\w")
 _CODES = re.compile(r"\\(?:x[0-9a-fA-F]{1,2}|0?[0-7]{3}|u[0-9a-fA-F]{1,4})")
 _RUNS_C = re.compile(r"-[a-zA-Z]*c|--command")
@@ -117,7 +118,7 @@ class _Text:
         self.functions: dict[str, Any] = {}
         self.given: dict[str, tuple[list[int], list[Any]]] = {}
         assigned = []
-        for node in textread.descendants(place.source.root, meter=place.source.meter, path=place.path):
+        for node in place.source.of_kind("function_definition", "variable_assignment"):
             if node.type == "function_definition" and node.child_by_field_name("name") is not None:
                 self.functions[textread.text(node.child_by_field_name("name"))] = node.child_by_field_name("body")
             elif node.type == "variable_assignment" and node.child_by_field_name("value") is not None:
@@ -329,7 +330,7 @@ def _written(raw: str) -> Made:
 
 def _of_source(source: textmap.Source, line: int, budget: _Budget, depth: int = 0) -> Iterator[Decoded]:
     """The places of one shell text, and of the texts it decodes. `line` is the line all of it stands for, 0 for its own lines."""
-    if source.root is None or _MAY.search(source.text) is None and _NAMES_JOINED.search(source.text) is None:
+    if source.root is None or not _MAY.matches(source.text) and _NAMES_JOINED.search(source.text) is None:
         return
     steps, _ended = command_texts.steps_of(source)  # its bound is said by `command_texts`
     places: dict[int, list[attack_text.Step]] = {}
@@ -337,7 +338,7 @@ def _of_source(source: textmap.Source, line: int, budget: _Budget, depth: int = 
         places.setdefault(id(step.place), []).append(step)
     for held in places.values():
         place = held[0].place
-        if _MAY.search(place.text) is None and _NAMES_JOINED.search(place.text) is None:
+        if not _MAY.matches(place.text) and _NAMES_JOINED.search(place.text) is None:
             continue
         text, seen = _Text(place, held, budget), set()
         for step in held:
