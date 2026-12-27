@@ -503,7 +503,9 @@ def _names_of(lines: Iterable[str], prose: bool = False) -> tuple[set[str], set[
     for line in lines:
         names.update(word.strip("._-").lower() for word in _A_NAME.findall(line))
         # a program that its own name makes a test (`scripts/test_run.py`) is loaded from any row: `import test_run`, `require("./run.test")`
-        names.update(f"{word}\0" for word in _NAMED_A_TEST.findall(line.lower()))
+        for word in _NAMED_A_TEST.findall(line.lower()):  # `scripts.run_test` is `run_test`, and `run.test` is itself
+            each = word.split(".")
+            names.update(f"{one}\0" for one in (word, *each, *map(".".join, zip(each, each[1:])), *map(".".join, zip(each, each[1:], each[2:]))))
         here = _TESTS.search(line) is not None
         if held or here:
             names.update(f"{word}\0" for word in re.findall(r"\w[\w-]*", line.lower()))

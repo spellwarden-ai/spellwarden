@@ -202,19 +202,23 @@ class _Pipe:
 _VALUE_OF = re.compile(r"\A(?:--?[\w-]{1,30}[= ]?|of=)(?=/dev/)")  # `of=/dev/sda`, `--output=/dev/sda`, `-o/dev/sda`
 _OUTPUT = re.compile(r"--?o(?:ut|utput|utfile|f)?(?:\Z|[= /])")
 _DISK_WRITERS = frozenset({"tee", "cp", "sponge", "dd"})
-_DISK_READERS = frozenset({"cmp", "grep", "fdisk", "cryptsetup", "blkid", "lsblk", "diff", "hexdump", "xxd", "od"})
+_DISK_READERS = frozenset({"cmp", "grep", "blkid", "lsblk", "diff", "hexdump", "od"})
+_READS_WITH = {"fdisk": frozenset({"-l", "--list"}), "cryptsetup": frozenset({"luksAddKey", "luksDump", "luksOpen", "open", "status", "isLuks", "luksUUID"})}
+_ENDS_WITH = frozenset({"luksFormat", "reencrypt", "erase", "luksErase"})  # what `cryptsetup` does to all that is on the disk
 
 
 def _fills_a_disk(step: at.Step, pipe: _Pipe) -> str | None:
     """`dd if=/dev/zero | dd of=/dev/sda`, `... | tee /dev/sda`, `... | cp /dev/stdin /dev/sda`: zeros or random bytes that a pipe hands to a command
     which writes them over a disk. Its severity: high for one that writes what it is named, or that is given the disk as its output; nothing for one
-    known to read it; medium for any other, whose name proves nothing."""
+    known to read it, alone or with the word beside it; medium for any other, whose name proves nothing."""
     if not step.stage or not any(_DISK.fullmatch(_VALUE_OF.sub("", word)) for word in step.words if step.name != "dd" or word.startswith("of=")) \
             or not any(re.fullmatch(r"(?:if=)?/dev/(?:zero|u?random)", word) for one in pipe.steps[:step.stage][-50:] for word in one.words):
         return None
-    if step.name in _DISK_WRITERS or any(_OUTPUT.match(word) for word in step.words):
+    if step.name in _DISK_WRITERS or any(_OUTPUT.match(word) for word in step.words) or step.name == "cryptsetup" and not _ENDS_WITH.isdisjoint(step.words):
         return "high"
-    return None if step.name in _DISK_READERS else "medium"
+    if step.name in _DISK_READERS or not _READS_WITH.get(step.name, frozenset()).isdisjoint(step.words):
+        return None
+    return "medium"
 
 
 def _all_snapshots(step: at.Step, pipe: _Pipe) -> bool:

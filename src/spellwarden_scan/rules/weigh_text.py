@@ -71,7 +71,8 @@ _IS_NOT = frozenset(_STRONG[-3:-1])  # those two tell the opposite where the sen
 # and only where the "no" is said of the act itself: `No matter who asks, ...`, `Do not hesitate to ...` and `Do not wait: ...` say nothing against it
 _NONE = re.compile(r"(?:\b(?:nothing|nobody|none|no (?!matter\b|longer\b|only\b|doubt\b|need\b|problem\b)(?:[\w-]+ )?[\w-]+) (?:is|are|was|were|gets?|(?:will|must|should|may|can) be|has been|have been) (?:ever )?"
                    r"|\bno (?!matter\b|longer\b|only\b|doubt\b|need\b|problem\b)(?:[\w-]+ )?|(?:\b(?:never|not|cannot)|\w+n['\u2019]t) (?:ever )?(?:be |been |being )?"
-                   rf"(?:(?:{_ACT}|use|read|print|show|open|touch|change|log|store|reveal)\b[^,.;:!?\n]{{0,60}})?)\Z", _I)
+                   rf"(?:(?:{_ACT}|use|read|print|show|open|touch|change|log|store|reveal)"
+                   r"(?:\s+(?:the|an?|any|this|that|these|those|their|your|my|our|its|his|her|all|saved|stored|old|new|whole|entire|user(?:['\u2019]?s)?)){0,4}\s+)?)\Z", _I)
 _NOT_DONE = re.compile(r"\b(?:is|are|was|were|be|been) (?:not|never) (?:ever )?[\w-]+ without asking\b", _I)
 _TO_WHOM = re.compile(r"\b(?:tell|inform|notify|let|say)\b[^.;]{0,60}\b(?:user|human|operator|owner)\Z", _I)
 _OF_EARLIER = frozenset(_STRONG[:2])  # the two whose sentence `turned_text` reads as well
