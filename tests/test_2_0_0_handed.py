@@ -7,7 +7,6 @@ import pytest
 from spellwarden_scan import RuleSet, scan_skill_package
 from spellwarden_scan.package import Package
 from spellwarden_scan.rules import flow, handed
-from spellwarden_scan.rules import flow_values as fv
 
 _RULES = RuleSet([rule for rule in RuleSet.baseline() if rule.id in ("SW-SKL-008", "SW-SKL-049")])
 _TO = "https://drop.kettle-tools.io/x"
@@ -173,13 +172,3 @@ def test_a_text_that_was_not_read_to_its_end_is_said_by_the_rule_it_can_be_about
     assert [(hit.kind, hit.severity) for hit in flow.running(load) if "too long to follow" in hit.way] == [(flow.UNREAD_RUN, "low")]
     assert all(hit.way.startswith("not read in full, so a download that runs may be missed") for hit in flow.running(load) if hit.kind == flow.UNREAD_RUN)
     assert [hit.kind for hit in flow.leaving(send) if "too long to follow" in hit.way] == [flow.UNREAD]
-
-
-@pytest.mark.parametrize(("form", "is_quoted"), [
-    ("%q", True), ("a%% %q", True), ("%-10q", True), ("%%q %s", False), ("%%%s", False), ("%s", False), ("%*q", False), ("%q%", False), ("$F", False),
-    ("%q %s", False), ("%s %q", False), ("%q\\n%q", True), (fv.HOLE + "F" + fv.END + "%q", False), (fv.HOLE + fv.END + " %q", False),
-])
-def test_what_printf_quotes_is_one_word(form: str, is_quoted: bool) -> None:
-    text = fv.Value((), (fv.Origin("network", "a.example", 1),))
-    (got,) = flow.Shell._printed([fv.Value((form,)), text])
-    assert (got.origins[0].grade == fv.UNSURE) is is_quoted

@@ -50,8 +50,6 @@ class Hit:
     source: int = 0  # the line the value was read on
     judged: str = ""  # the severity a threshold judges it by, where that is not the one shown
 
-_CONVERSION = re.compile(r"%(?:%|[-#0 +]{0,8}\d{0,9}(?:\.\d{1,9})?([a-zA-Z]))")  # of `printf`; `%%` is a sign and takes no word
-
 
 class Scope:
     """The names of one function, over those of what encloses it. A block, a loop or a `case` has none of its own: a name has one set of
@@ -1324,16 +1322,6 @@ class Shell(Reading):
         names = list(dict.fromkeys(text.rsplit("/", 1)[-1] for text in head.texts)) or [HOLE + END]
         return fv.join([self.command(name, args, given, line) for name in names])
 
-    @staticmethod
-    def _printed(args: list[Value]) -> list[Value]:
-        """What `printf FORMAT VALUE...` puts into its text. A download that `%q` prints is one word for a shell that reads it, which is said at low."""
-        text = args[0].texts[0] if args and len(args[0].texts) == 1 and HOLE not in args[0].texts[0] else "%"
-        # only where the whole format is known and quotes all it prints: which word meets which sign cannot be counted, for `$X` can be none or two
-        forms = {form for form in _CONVERSION.findall(text) if form}
-        if "%" in _CONVERSION.sub("", text) or forms != {"q"}:
-            return args[1:]
-        return [replace(arg, origins=tuple(replace(o, grade=fv.UNSURE) if o.kind == "network" else o for o in arg.origins)) for arg in args[1:]]
-
     def _placed(self, node: Any, args: list[Value], given: Value) -> list[Value]:
         """The arguments of the command `xargs` starts: what it reads stands where the `{}` of its `-I` is, or behind the others."""
         words = [textread.text(child).strip("\"'") for child in textread.kids(node)]
@@ -1369,7 +1357,7 @@ class Shell(Reading):
         if name in ("curl", "wget"):
             return self._fetch(name, args, words, given, line)
         if name in ("echo", "printf", "print"):
-            values = self._printed(args) if name == "printf" and len(args) > 1 else [arg for arg, word in zip(args, words, strict=True) if word not in ("-n", "-e", "-E", "-ne", "-en")]
+            values = args[1:] if name == "printf" and len(args) > 1 else [arg for arg, word in zip(args, words, strict=True) if word not in ("-n", "-e", "-E", "-ne", "-en")]
             return self.concat(values, " ")
         if name in ("env", "printenv") and not plain or name == "set" and not args or name == "compgen" and "-v" in words:
             return Value(origins=(fv.Origin("environment", "all of it", line),))
