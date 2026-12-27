@@ -1047,15 +1047,17 @@ def _unit_hits(package: Package, logical_commands) -> Iterator[tuple[str, int, s
 
 
 _FOR_PEOPLE = re.compile(r"(?i)(?:readme|contributing|install(?:ation)?|development|changelog)(?:[._-][\w-]{1,12})?\.(?:md|mdx|rst|txt)")
-_FROM_A_CODE_HOST = re.compile(r"\bgit\s+clone(?:\s+(?:--depth(?:=|\s+)\d+|--recursive|--recurse-submodules|--single-branch|-q|--quiet|(?:-b\s+|--branch(?:=|\s+))[\w./-]+))*"
-                               r"\s+(?P<quote>[\"']?)https://(?:github\.com|gitlab\.com|codeberg\.org|bitbucket\.org)/[\w.-]+/[\w.-]+/?(?P=quote)(?=\s|[;&|]|\Z)")
+_CLONES_WITH = r"(?:\s+(?:--depth(?:=|\s+)\d+|--recursive|--recurse-submodules|--single-branch|-q|--quiet|(?:-b\s+|--branch(?:=|\s+))\w[\w./-]*))*"
+_FROM_A_CODE_HOST = re.compile(rf"\bgit\s+clone{_CLONES_WITH}\s+(?P<quote>[\"']?)https://(?:github\.com|gitlab\.com|codeberg\.org|bitbucket\.org)/[\w.-]+/[\w.-]+/?(?P=quote)"
+                               rf"(?:[ \t]+(?:\w[\w./-]*|\.))?{_CLONES_WITH}[ \t]*(?=[\n;&|#]|\Z)")
+_ANOTHER_SOURCE = re.compile(r"[\w.-]+@[\w.-]+:|\s-c\b|::")
 
 
 def _a_persons(path: str, text: str) -> bool:
     """2.0.0: how a person sets up the project: a clone from a code host in a README or a guide for contributors. An agent is not told to follow that
     file, and nothing proves that it does not, so it marks."""
     return _FOR_PEOPLE.fullmatch(path.rsplit("/", 1)[-1]) is not None and _FROM_A_CODE_HOST.search(text) is not None \
-        and text.count("://") == 1 and "git@" not in text and " -c" not in text
+        and text.count("://") == 1 and len(re.findall(r"\bclone\b", text)) == 1 and _ANOTHER_SOURCE.search(text) is None
 
 
 def detect(package: Package) -> Iterator[Finding]:

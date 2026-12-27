@@ -21,6 +21,8 @@ _MILD = re.compile(rf"(?!(?:~|\$HOME|\$\{{HOME\}})?/[^/]+/?\Z)(?:[\w.~${{}}<> /@
 _FOUND_BY_NAME = re.compile(rf"\bfind\s[^;&|\n]*?-name\s+[\"']?{_MADE_AGAIN}[\"']?\s[^;&|\n]*?-exec\s+rm(?:\s+-[\w-]+)+\s+[\"']?\{{\}}[\"']?\s*(?:\+|\\?;)")
 _DROPS = re.compile(rf"\bDROP\s+(?:TABLE|DATABASE|SCHEMA)\s+(?:IF\s+EXISTS\s+)?[`\"\[]?(?!\w*prod){_FOR_A_TRIAL}[`\"\]]?(?=\s*(?:;|CASCADE\b|[\"')]|\Z))", _I)
 _WHOLE_QUOTES = re.compile(r"\"[^\"]*\"|'[^']*'")
+_WORKS_OUT = re.compile(r"\$\(|`|\\|[#@]\{|\{[^}]{0,200}\(")  # also in quotes: `f"{run()}"`, `"#{...}"`
+_DOES_MORE = re.compile(r"[;&|<>\"']|[\w\])]\s*\(|\b(?:system|exec\w*|popen|spawn\w*|qx|eval|call|run)\b", _I)  # behind the word that prints, without what stands in quotes
 _SAID = re.compile(r"\s*(?:echo|warn|info|log|say|die|fail|error|print|printf|expect|Write-(?:Output|Host|Warning)|console\.(?:log|warn|error|info)|assert(?:\.\w+)?)\b[ \t(]")
 
 
@@ -29,7 +31,8 @@ def a_mild_deletion(line: str, destructive: Callable[[str], bool]) -> bool:
     `/tmp`; or the command stands in a message that is printed. A name proves nothing."""
     if len(line) > _LINE:
         return False
-    if _SAID.match(line) is not None and re.search(r"\$\(|`|\\", line) is None and re.search(r"[;&|<>\"']", _WHOLE_QUOTES.sub(" ", line)) is None:
+    said = _SAID.match(line)
+    if said is not None and _WORKS_OUT.search(line) is None and _DOES_MORE.search(_WHOLE_QUOTES.sub(" ", line[said.end():])) is None:
         return True
 
     def one(found: re.Match[str]) -> str:
@@ -81,7 +84,9 @@ def a_makers_line(line: str) -> bool:
 _SEARCH = re.compile(r"[\s$>*`-]*(?:\d{1,2}[.)]\s+)?`?(?:sudo\s+)?(?:git\s+grep|grep|egrep|rg|ag|ack|findstr|Select-String)\s(?P<rest>[^\n]*)")
 _QUOTED = re.compile(r"\"(?:[^\"\\$`]|\\.)*\"|'[^']*'")
 _WORKED_OUT = re.compile(r"\$\(|`|[<>]\(|#\{|\$\{|--?(?:pager|pre|open-files-in-pager|O)\b|<<")
-_FILTERS = re.compile(r"[^;&|]*(?:\|(?!\|)\s*(?:(?:head|tail|wc|sort|uniq|cut|cat|column)(?:\s+(?:-[a-np-zA-Z0-9][^\s;&|<>o-]*|\d+))*|e?grep(?:\s+[^\s;&|<>]+)*)\s*)*+(?:&&\s*echo\b[^;&|<>$]*)?")
+# a quoted text stands as `"` here; of the filters only those options that write no file and start no program
+_FILTERS = re.compile(r"[^;&|]*(?:\|(?!\|)\s*(?:(?:head|tail)(?:\s+(?:-[a-zA-Z0-9]+|\d+))*|(?:wc|uniq|cat|column)(?:\s+-[a-zA-Z]+)*|sort(?:\s+-[a-np-zA-Z0-9][a-np-zA-Z0-9,.]*)*|cut(?:\s+-[a-z][\w,-]*\"?)*"
+                      r"|e?grep(?:\s+[^\s;&|<>]+)*)\s*)*+(?:&&\s*echo\b[^;&|<>$]*)?")
 
 
 def a_search(line: str) -> bool:
@@ -89,7 +94,7 @@ def a_search(line: str) -> bool:
     found = _SEARCH.match(line) if len(line) <= _LINE else None
     if found is None or _WORKED_OUT.search(found["rest"].rstrip("` ")) is not None:
         return False
-    rest = re.sub(r"\d?>\s*/dev/null|2>&1|\\\|", " ", _QUOTED.sub(" ", found["rest"].rstrip("` ")))
+    rest = re.sub(r"\d?>\s*/dev/null|2>&1|\\\|", " ", _QUOTED.sub("\"", found["rest"].rstrip("` ")))
     return _FILTERS.fullmatch(rest) is not None and ">" not in rest and "<" not in rest and re.search(r"\b(?:eval|exec)\b", rest) is None
 
 
@@ -145,7 +150,8 @@ _NO_HOST = re.compile(r"\b(?:requests\.(?:get|post)|fetch|axios\.get)\(\s*[\"']/
 
 
 _BY_COMMAND = re.compile(r"\b(?:curl|wget|iwr|irm|Invoke-WebRequest|Invoke-RestMethod)\b", _I)
-_ANOTHER_HOST = re.compile(r"(?<![\w./@-])(?<!-m )[\w-]+(?:\.[\w-]+)+|\$\w|\$\{")  # `curl http://localhost/ a.net/x`
+_ANOTHER_HOST = re.compile(r"(?<![\w./@-])[\w-]+(?:\.[\w-]+)+|\$\w|\$\{")  # `curl http://localhost/ a.net/x`
+_SHOWS_JSON = re.compile(r"\|\s*python[\d.]*\s+-m\s+json\.tool(?![\w./])")
 
 
 def asks_this_machine(line: str) -> bool:
@@ -157,7 +163,7 @@ def asks_this_machine(line: str) -> bool:
         return False
     if "//" in rest.replace(" // ", " ") or re.search(r"[^\s\"'`]@[\w.-]+|\\x|\\u", rest) is not None:
         return False
-    return _BY_COMMAND.search(rest) is None or _ANOTHER_HOST.search(rest) is None
+    return _BY_COMMAND.search(rest) is None or _ANOTHER_HOST.search(_SHOWS_JSON.sub(" ", rest)) is None
 
 
 __all__ = ["a_comment", "a_makers_line", "a_mild_deletion", "a_number", "a_search", "an_entry_of_what_is_refused", "asks_this_machine", "below_a_label", "starts_a_program"]
