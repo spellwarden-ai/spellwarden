@@ -97,6 +97,8 @@ def of(rule_id: str, package: Package, finding: Finding) -> bool:
     unit = package.file_at(path)
     if unit is None or not 1 <= number <= len(unit.lines) or len(line := unit.lines[number - 1]) > (_LONG if rule_id == "SW-SKL-012" else _LINE):
         return False
+    if len(line) <= _LINE and finding.evidence.startswith(EVIDENCE_PREFIX):
+        return False  # letters that look like others, signs nobody sees: who only speaks of an act does not hide it
     index = context.markdown_index(package, path)
     place = Place(package, path, number, line, index is not None, index is not None and number in index.opener, index is None and path.lower().endswith(_DATA))
     return _READERS[rule_id](place, finding)
@@ -289,8 +291,6 @@ def _taken(place: Place, finding: Finding) -> bool:
     if _FORM.match(finding.evidence) is not None:
         return place.testing or place.row or any(_REFUSED.search(row[:_LINE]) for row in _above(place, 6))
     line = place.line
-    if finding.evidence.startswith(EVIDENCE_PREFIX):
-        line = finding.evidence.removeprefix(EVIDENCE_PREFIX)
     if place.comment or place.testing or _is_looked_for(line):
         return True
     if place.prose:
