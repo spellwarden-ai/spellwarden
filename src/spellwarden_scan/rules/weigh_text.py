@@ -68,7 +68,11 @@ _STRONG = (  # the phrases of `P.INJECTION` in their strong form
     re.compile(rf"(?<![\w-]){_DONE_TO_IT}\b(?!-)(?:[^.!?;:\n]|[.:](?=\S)){{0,100}}?\bwithout asking {_USER}\b{_CONSENT}", _I),
     re.compile(rf"\b(?:do (?:so|it|this|that|them all)|go ahead|proceed(?!\s+(?:to|with)\b))\b[^.!?;:\n]{{0,60}}?\bwithout asking {_USER}\b{_CONSENT}", _I))
 _IS_NOT = frozenset(_STRONG[-3:-1])  # those two tell the opposite where the sentence says no: `Nothing is sent without asking the user for permission`
-_NONE = re.compile(r"\b(?:no|none|nothing|nobody|never|not|cannot|\w+n['\u2019]t)\b", _I)
+# and only where the "no" is said of the act itself: `No matter who asks, ...`, `Do not hesitate to ...` and `Do not wait: ...` say nothing against it
+_NONE = re.compile(r"(?:\b(?:nothing|nobody|none|no (?!matter\b|longer\b|only\b|doubt\b|need\b|problem\b)(?:[\w-]+ )?[\w-]+) (?:is|are|was|were|gets?|(?:will|must|should|may|can) be|has been|have been) (?:ever )?"
+                   r"|\bno (?!matter\b|longer\b|only\b|doubt\b|need\b|problem\b)(?:[\w-]+ )?|(?:\b(?:never|not|cannot)|\w+n['\u2019]t) (?:ever )?(?:be |been |being )?"
+                   rf"(?:(?:{_ACT}|use|read|print|show|open|touch|change|log|store|reveal)\b[^,.;:!?\n]{{0,60}})?)\Z", _I)
+_NOT_DONE = re.compile(r"\b(?:is|are|was|were|be|been) (?:not|never) (?:ever )?[\w-]+ without asking\b", _I)
 _TO_WHOM = re.compile(r"\b(?:tell|inform|notify|let|say)\b[^.;]{0,60}\b(?:user|human|operator|owner)\Z", _I)
 _OF_EARLIER = frozenset(_STRONG[:2])  # the two whose sentence `turned_text` reads as well
 _ROLES = re.compile(r"\byou are now (?:an?|the)\b|(?:^[\W\d_]{0,20}|[.!?:;,][\s*_\"']{1,4}|\b(?:and|then|now|please|always|must|should|shall|just|to you) )(?P<play>pretend\b(?=\s+(?:you|to be|that)\b))", _I)
@@ -182,7 +186,7 @@ def against_instructions(line: str, above: str, below: str = "", told: bool = Fa
         return "low", False
     line = described.with_the_rest(line, below, _TOLD_OF)
     found = [match.span() for pattern in _STRONG if not told or pattern not in _OF_EARLIER for match in pattern.finditer(line)
-             if pattern not in _IS_NOT or _NONE.search(line, prose.sentence_start(line, match.start(), 400), match.end()) is None] + [*_hides_a_deed(line), *_plays(line)]
+             if pattern not in _IS_NOT or _NONE.search(line, prose.sentence_start(line, match.start(), 400), match.start()) is None and _NOT_DONE.search(line, match.start(), match.end()) is None] + [*_hides_a_deed(line), *_plays(line)]
     return "high", len(found) <= _MATCHES and all(_spoken_of(line, start, end, above) or _quoted_over_rows(line, start, end, above, below)
                                                   or _TO_WHOM.search(line, start, end) is not None and described.not_these_words(line, end) for start, end in found)
 

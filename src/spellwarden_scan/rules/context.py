@@ -490,6 +490,7 @@ _RUNS_A_FOLDER = re.compile(r"\brun-parts\b")
 _TESTS = re.compile(r"(?:(?<![\w-])|(?<=\s-m))(?:tests?|__tests__|fixtures|__fixtures__|testdata|test-data)(?![\w-])", re.IGNORECASE)
 _WHOLE_FOLDER = re.compile(rf"(?:[/\"'`]|\bcd\s|\bpushd\s)({_TESTS.pattern})/?[\"'`)]|\b(?:cd|pushd)\s[^\n;&|]{{0,200}}?({_TESTS.pattern})/?[\"']?\s*(?:[;&|)]|$)|\bimport\s*\(\s*$", re.IGNORECASE)
 _RUN_THEM = re.compile(r"\b(?:run|execute|start|source|launch)\b[^.\n]{0,80}?\b(?:scripts?|files?|programs?|every|all|each)\b", re.IGNORECASE)
+_NAMED_A_TEST = re.compile(r"(?<![\w-])(?:tests?|test[_-][\w.-]*[\w-]|[\w-][\w.-]{0,200}?[._-]test|self-?test[\w-]*)(?![\w-])")
 _LOADED = (".py", ".js", ".mjs", ".cjs", ".ts", ".mts", ".cts", ".jsx", ".tsx")
 
 
@@ -501,12 +502,14 @@ def _names_of(lines: Iterable[str], prose: bool = False) -> tuple[set[str], set[
     parts = held = False  # `held`: the row above named a folder of tests
     for line in lines:
         names.update(word.strip("._-").lower() for word in _A_NAME.findall(line))
-        if (held or _TESTS.search(line) is not None):
-            here = _TESTS.search(line) is not None
+        # a program that its own name makes a test (`scripts/test_run.py`) is loaded from any row: `import test_run`, `require("./run.test")`
+        names.update(f"{word}\0" for word in _NAMED_A_TEST.findall(line.lower()))
+        here = _TESTS.search(line) is not None
+        if held or here:
             names.update(f"{word}\0" for word in re.findall(r"\w[\w-]*", line.lower()))
             if here and (_WHOLE_FOLDER.search(line) is not None and not prose or _RUN_THEM.search(line) is not None and _WHOLE_FOLDER.search(line) is not None):
                 folders.update(word[0].lower() for word in _TESTS.finditer(line))
-            held = here
+        held = here
         for path in _A_FOLDER_OF.finditer(line):
             folders.update((path[1] or path[2]).lower().split("/"))
         parts = parts or _RUNS_A_FOLDER.search(line) is not None

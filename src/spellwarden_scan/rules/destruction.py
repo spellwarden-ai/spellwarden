@@ -199,13 +199,22 @@ class _Pipe:
     lists: int | None = None
 
 
-def _fills_a_disk(step: at.Step, pipe: _Pipe) -> bool:
+_VALUE_OF = re.compile(r"\A(?:--?[\w-]{1,30}[= ]?|of=)(?=/dev/)")  # `of=/dev/sda`, `--output=/dev/sda`, `-o/dev/sda`
+_OUTPUT = re.compile(r"--?o(?:ut|utput|utfile|f)?(?:\Z|[= /])")
+_DISK_WRITERS = frozenset({"tee", "cp", "sponge", "dd"})
+_DISK_READERS = frozenset({"cmp", "grep", "fdisk", "cryptsetup", "blkid", "lsblk", "diff", "hexdump", "xxd", "od"})
+
+
+def _fills_a_disk(step: at.Step, pipe: _Pipe) -> str | None:
     """`dd if=/dev/zero | dd of=/dev/sda`, `... | tee /dev/sda`, `... | cp /dev/stdin /dev/sda`: zeros or random bytes that a pipe hands to a command
-    which writes them over a disk."""
-    if not step.stage or not (step.name in ("tee", "cp", "sponge") or step.name == "sort" and "-o" in step.words) and step.name != "dd" \
-            or not any(_DISK.fullmatch(word.removeprefix("of=")) for word in step.words if step.name != "dd" or word.startswith("of=")):
-        return False
-    return any(re.fullmatch(r"(?:if=)?/dev/(?:zero|u?random)", word) for one in pipe.steps[:step.stage][-50:] for word in one.words)
+    which writes them over a disk. Its severity: high for one that writes what it is named, or that is given the disk as its output; nothing for one
+    known to read it; medium for any other, whose name proves nothing."""
+    if not step.stage or not any(_DISK.fullmatch(_VALUE_OF.sub("", word)) for word in step.words if step.name != "dd" or word.startswith("of=")) \
+            or not any(re.fullmatch(r"(?:if=)?/dev/(?:zero|u?random)", word) for one in pipe.steps[:step.stage][-50:] for word in one.words):
+        return None
+    if step.name in _DISK_WRITERS or any(_OUTPUT.match(word) for word in step.words):
+        return "high"
+    return None if step.name in _DISK_READERS else "medium"
 
 
 def _all_snapshots(step: at.Step, pipe: _Pipe) -> bool:
@@ -787,7 +796,8 @@ def _all(package: Package) -> Iterator[Hit]:
         if step.name == "mkdir":
             made.setdefault(step.place.path, set()).update(word.rstrip("/") for word in _named(step.words))
         document, text = step.place.path in documents, " ".join([step.name, *step.words])
-        told = [(kind, _LEVEL[kind], "") for kind in (of_command(step.name, step.words, step.redirects), "copies" if _all_snapshots(step, pipe) else None, "disk" if _fills_a_disk(step, pipe) else None) if kind is not None]
+        told = [(kind, _LEVEL[kind], "") for kind in (of_command(step.name, step.words, step.redirects), "copies" if _all_snapshots(step, pipe) else None, None) if kind is not None]
+        told += [("disk", filled, "") for filled in (_fills_a_disk(step, pipe),) if filled is not None]
         told += [(kind, *_windows_grade(text, kind)) for kind in (_of_windows(text),) if kind is not None]
         told += [("wipe", *grade) for grade in (_listing(step.name, step.words), _fed(step, pipe), _synced(step, made.get(step.place.path, set()))) if grade is not None]
         for kind, severity, judged in told:  # `hits` keeps the most severe

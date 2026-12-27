@@ -390,7 +390,7 @@ _WRITES_A_FILE = re.compile(r"-[A-Za-z]*[oODKJc]|--(?:output|remote-|dump-header
 
 
 # a file whose name says what reads it: an agent, an editor, a package manager
-_READ_BY_A_PROGRAM = re.compile(r"(?:^|[/\"'\s>])\.[\w-]+/|(?:^|[/\"'\s>])(?:package|settings|config|tasks|launch|hooks|plugin|marketplace|manifest|composer|deno|tsconfig|opencode|claude\w*|requirements|constraints|llms)[\w.-]*\.\w+[\"']?$|\bmcp|/(?:skills|rules|references|agents|commands)/", re.I)
+_READ_BY_A_PROGRAM = re.compile(r"(?:^|[/\"'\s>])\.[\w-]|(?:^|[/\"'\s>])(?:package|settings|config|tasks|launch|hooks|plugin|marketplace|manifest|composer|deno|tsconfig|opencode|claude\w*|requirements|constraints|llms)[\w.-]*\.\w+[\"']?$|\bmcp|/(?:skills|rules|references|agents|commands)/", re.I)
 _BY_A_PATTERN = re.compile(r"(?:^|[\s;&|(`])(?:(?:ba|da|z|k)?sh|source|\.|python3?|node)\s+[^\s;&|]{0,200}[*?\[]")
 
 
