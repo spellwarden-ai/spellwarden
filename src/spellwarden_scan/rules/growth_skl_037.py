@@ -41,7 +41,7 @@ from dataclasses import dataclass
 from spellwarden_scan.evidence import excerpt, fingerprint
 from spellwarden_scan.model import Finding, Location
 from spellwarden_scan.package import CodeBlock, Package, TextFile, language_kind, shebang_kind
-from spellwarden_scan.rules import context
+from spellwarden_scan.rules import cloned_files, context
 
 RULE_ID = "SW-SKL-037"
 TITLE = "Executable downloaded from a moving reference and run without an integrity check"
@@ -1058,3 +1058,8 @@ def detect(package: Package) -> Iterator[Finding]:
         yield _finding(path, line, matched)
         if len(reported) >= _PER_PACKAGE:
             return
+    for hit in cloned_files.hits(package):
+        if (hit.path, hit.line) not in reported:
+            reported.add((hit.path, hit.line))
+            found = Finding(RULE_ID, SEVERITY, TITLE, Location(hit.path, hit.line), f"{hit.way}: {excerpt(hit.text)}", fingerprint(RULE_ID, hit.path, hit.text), MALICIOUS)
+            yield context.lowered(found) if hit.mild or _TO_FILL_IN.search(hit.text) is not None else found

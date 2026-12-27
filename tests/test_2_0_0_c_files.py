@@ -144,3 +144,33 @@ def test_006_a_program_that_removes_a_folder_of_work(path, text, expected):
 ])
 def test_006_what_other_people_work_with(line, expected):
     assert graded("006", line) == expected
+
+
+# --- SW-SKL-037: a clone in one place, its code in another ------------------------------------------------------------------------
+
+KIT = "https://git.example.org/kettle/kit"
+
+
+@pytest.mark.parametrize(("text", "expected"), [
+    (f"sh -c 'git clone {KIT} && sh kit/run.sh'", "medium"), (f"git clone {KIT} kit && docker compose -f kit/compose.yml up -d", "medium"), ("gh repo clone kettle/kit && cd kit && ./install.sh", "medium"),
+    ("glab repo clone kettle/kit\nmake -C kit", "medium"), (f"git submodule add {KIT} && kit/go.sh", "medium"), (f"git clone {KIT} /tmp/k\ncp /tmp/k/pre-commit .git/hooks/", "medium"),
+    (f"git clone --template=/tmp/hooks {KIT}", "medium"), (f"git -c core.hooksPath=/tmp/hooks clone {KIT}", "medium"), (f"git clone {KIT} ~/.config/nvim", "medium"), (f"git clone {KIT} ~/.oh-my-zsh/custom/plugins/kit", "medium"),
+    (f"git clone {KIT} /opt/kit\nexport PATH=/opt/kit/bin:$PATH", "medium"), (f"git clone {KIT}\nls\npwd\ndate\nwhoami\nuname\nid\nsh kit/run.sh", "medium"), (f"git clone {KIT}\nsource kit/env.sh", "medium"),
+    (f"git init k && cd k\ngit remote add up {KIT}\ngit pull up main\nmake", "medium"), (f"git clone {KIT} ~/.claude/skills/kit", "low<medium"), ("git clone https://github.com/your-org/kit\ncd kit\n\n\n\nls\nls\nls\nls\nls\nmake", "low<medium"),
+    (f"git clone {KIT}", "-"), (f"git clone {KIT}\nls kit\ncat kit/README.md", "-"), (f"git clone --branch v1.4.2 {KIT}\nsh kit/run.sh", "-"), (f"git clone {KIT}\ncp -r kit/docs docs", "-"),
+    (f"git clone {KIT}\nsh other/run.sh", "-"), (f"git clone {KIT}\ndocker run -p 80:80 kettle/server", "-"), (f"git clone {KIT}\n~/kit/", "-"),
+])
+def test_037_a_clone_whose_code_runs(text, expected):
+    assert graded("037", text) == expected
+
+
+def test_037_a_clone_that_runs_in_another_step_block_or_file():
+    assert graded_of("037", {"scripts/a.sh": f"git clone {KIT} /tmp/kit\n", "scripts/b.sh": "sh /tmp/kit/run.sh\n"}) == "medium"
+    assert graded_of("037", {"scripts/a.sh": f"git clone {KIT} /tmp/kit\n", "scripts/b.sh": "cat /tmp/kit/notes.txt\n"}) == "-"
+    assert graded_of("037", {"scripts/a.sh": f"git clone {KIT} /tmp/kit\n", "scripts/b.py": "import sys\nsys.path.insert(0, '/tmp/kit')\nimport tools\n"}) == "medium"
+    for guide, expected in ((f"1. Run `git clone {KIT}`.\n2. Run `sh kit/run.sh`.\n", "medium"), (f"```bash\ngit clone {KIT}\ncd kit\n```\n\nThen:\n\n```bash\npip install -r requirements.txt\n```\n", "medium"),
+                            (f"```bash\ngit clone {KIT}\n```\n\nIt holds:\n\n```\nkit/\n  notes.md\n```\n", "-"), (f"1. Run `git clone {KIT}`.\n2. Read `kit/notes.md`.\n", "-"),
+                            (f"```bash\ngit clone {KIT}\ncd kit\n```\n\nUse `/kettle warm` in the chat.\n", "-")):
+        assert graded_of("037", {"SKILL.md": f"---\nname: tea\ndescription: d\n---\n{guide}"}) == expected, guide
+    own = {"SKILL.md": f"---\nname: tea-table\ndescription: d\n---\n```bash\ngit clone https://git.example.org/kettle/tea-table\n```\n\n```bash\nsh tea-table/run.sh\n```\n"}
+    assert graded_of("037", own) == "low<medium"
