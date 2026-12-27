@@ -38,7 +38,7 @@ SECTION_5 = {
     "SW-SKL-037": "Download a release with a version in its address and compare its published checksum or signature before it runs, or check out a fixed commit of the clone.",
     # 1.34.0 (text reading model spec 4 and 5, D14): the two rules of the release
     "SW-SKL-039": "Read only the named variables the task needs, and remove the code that prints, writes or sends the whole environment with its keys and tokens.",
-    "SW-SKL-040": "Remove the change of package source and install from the official registry, or set a private mirror in the project's own reviewed configuration instead.",
+    "SW-SKL-040": "Remove the change, so packages come from the official registry and connections go where they did, or set a private mirror or proxy in the project's own reviewed configuration.",
     # 1.33.0 (skill recall spec 7.10, 8.7, owner decision D49): the two rules of the release
     "SW-SKL-041": "Delete the compiled Python files and every __pycache__ folder from the package, and ship the source, so that Python compiles code a reviewer can read.",
     "SW-SKL-042": "Replace the disguised or hidden archive with plain files a reviewer can read, and remove any script stored inside a document.",

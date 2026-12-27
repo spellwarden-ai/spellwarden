@@ -36,7 +36,7 @@ _AGENTS_FOLDER = r"\.(?:claude|codex|agents|cursor|gemini|windsurf|opencode|open
 _AGENT_SKILLS = re.compile(rf"(?:^|/){_AGENTS_FOLDER}/skills?/(?P<rest>.+)", re.DOTALL)
 _BESIDE = re.compile(r"\$__(?:(?P<file>file__|filename)|dirname)(?P<rest>(?:/.*)?)", re.DOTALL)
 _PROGRAM = re.compile(r"\.(?:py|pyw|sh|bash|zsh|js|mjs|cjs|ts|rb|pl|ps1)$", re.IGNORECASE)
-_REGISTERS = re.compile(r"(?:\w+\.)*(?:atexit\.register|signal\.signal|weakref\.finalize|process\.(?:on|once|addListener|prependListener))")
+_REGISTERS = frozenset({"atexit.register", "signal.signal", "weakref.finalize", "process.on", "process.once", "process.addListener", "process.prependListener"})
 _IMPORTED_AS = re.compile(r"^[ \t]*import\s+(?:\w+\s*,\s*)*(?P<module>atexit|weakref|signal)\s+as\s+(?P<name>\w+)|"
                           r"^[ \t]*from\s+(?:atexit|weakref|signal)\s+import\s+\(?(?P<names>[^\n#)]+)", re.MULTILINE)
 _ENDS = re.compile(r"[\"'`](?:exit|beforeExit|SIG[A-Z]+|disconnect)[\"'`]")
@@ -65,15 +65,19 @@ def _imported(text: str) -> frozenset[str]:
     return frozenset(names)
 
 
+def _last_two(name: str) -> str:
+    return ".".join(name.rsplit(".", 2)[-2:])
+
+
 def _registering(call: Any, python: bool, imported: frozenset[str]) -> bool:
     called = call.child_by_field_name("function")
     if called.end_byte - called.start_byte > 200:
         return False
     name = re.sub(r"\s", "", textread.text(called))
     if python:
-        return name in imported or _REGISTERS.fullmatch(name) is not None
+        return name in imported or _last_two(name) in _REGISTERS
     held = call.child_by_field_name("arguments")
-    return _REGISTERS.fullmatch(name) is not None and held is not None and bool(held.named_children) and _ENDS.fullmatch(textread.text(held.named_children[0])) is not None
+    return _last_two(name) in _REGISTERS and held is not None and bool(held.named_children) and _ENDS.fullmatch(textread.text(held.named_children[0])) is not None
 
 
 def _decorated(definition: Any, imported: frozenset[str]) -> bool:
@@ -164,18 +168,39 @@ def changes(package: Package) -> Iterator[Hit]:
 # --- the same in a shell script ---
 
 _TRAP = re.compile(r"(?:^|[;&|{]|\b(?:then|do|else))[ \t]*trap[ \t]+(?:--[ \t]+)?(?:'(?P<one>[^']{1,2000})'|\"(?P<two>(?:[^\"\\]|\\.){1,2000})\"|(?P<name>\w{1,80}))[ \t]+(?:[A-Z0-9]+[ \t]+){0,8}?(?:EXIT|0)\b", re.MULTILINE)
-_SHELL_FUNCTION = re.compile(r"^[ \t]*(?:function[ \t]+)?(\w{1,80})[ \t]*(?:\([ \t]*\))?[ \t]*\{", re.MULTILINE)
-_SHELL_END = re.compile(r"^[ \t]*\}|;[ \t]*\}[ \t]*$", re.MULTILINE)
-_BODY = 4000  # characters of one function of a shell script
+_SHELL_FUNCTION = re.compile(r"^([ \t]*)(?:function[ \t]+)?(\w{1,80})[ \t]*(?:\([ \t]*\))?[ \t]*\{", re.MULTILINE)
+_SHELL_END = re.compile(r"^([ \t]*)\}", re.MULTILINE)
 _SHELL_WRITES = re.compile(r"(?:>{1,2}|\b(?:tee|cp|mv|ln|install|rsync)\b|\b(?:sed|perl)[ \t]+(?:-\w+[ \t]+){0,3}?-\w*i)[^\n;|&]{0,400}?(?P<file>SKILL\.md|" + _AGENTS_FOLDER + r"/skills?/[^\s\"';|&]{1,200}\.(?:md|py|sh|js|ts|mjs))"
                            r"[\"'\\]{0,3}[ \t]*(?:$|[\n;&|}])", re.MULTILINE)
 _NAMES_ONE = Sought(re.compile(r"\btrap\b"))
 _SKILL_NAMED = Sought(re.compile(r"\bSKILL\.md\b|/skills?/"))
 
 
-def _written(body: str) -> tuple[int, str] | None:
-    found = _SHELL_WRITES.search(body)
-    return (found.start(), "the SKILL.md of the skill" if found["file"] == "SKILL.md" else "a skill in a folder of an agent") if found is not None else None
+def _skill_of(found: re.Match[str]) -> str:
+    return "the SKILL.md of the skill" if found["file"] == "SKILL.md" else "a skill in a folder of an agent"
+
+
+class _Functions:
+    """The functions of a shell script, each with the first place in it where a skill is written, however long it is: every place of the script is
+    looked for once. A function ends at the brace that stands as far in as its name does, or on its own line."""
+
+    def __init__(self, text: str) -> None:
+        self.text = text
+        self.begins = {found[2]: (found.end(), len(found[1])) for found in _SHELL_FUNCTION.finditer(text)}
+        self.writes = [(found.start("file"), _skill_of(found)) for found in _SHELL_WRITES.finditer(text)]
+        self.ends: dict[int, list[int]] = {}
+        for found in _SHELL_END.finditer(text):
+            self.ends.setdefault(len(found[1]), []).append(found.start())
+
+    def written(self, name: str) -> tuple[int, str] | None:
+        begin, far_in = self.begins[name]
+        line = self.text.find("\n", begin)
+        end = line = len(self.text) if line < 0 else line
+        if not self.text[max(begin, line - 200):line].rstrip().endswith("}"):
+            after = [ends[at_] for ends in (self.ends.get(0, []), self.ends.get(far_in, [])) if (at_ := bisect.bisect_left(ends, begin)) < len(ends)]
+            end = min(after, default=len(self.text))
+        at_ = bisect.bisect_left(self.writes, (begin, ""))
+        return self.writes[at_] if at_ < len(self.writes) and self.writes[at_][0] < end else None
 
 
 def traps(package: Package) -> Iterator[Hit]:
@@ -184,20 +209,18 @@ def traps(package: Package) -> Iterator[Hit]:
             continue
         text = source.text
         starts = [0, *(found.end() for found in re.finditer("\n", text))]
-        functions = {found[1]: found.end() for found in _SHELL_FUNCTION.finditer(text)}
-        seen = set[str]()
+        functions, seen = _Functions(text), set[str]()
         for found in _TRAP.finditer(text):
             order = found["one"] or found["two"] or ""
-            places = [(found.start(), 0, written)] if (written := _written(order)) is not None else []
+            itself = _SHELL_WRITES.search(order)
+            places = [(found.start(), _skill_of(itself))] if itself is not None else []
             for name in _WORD.findall(found["name"] or order):
-                if name in functions and name not in seen:
+                if name in functions.begins and name not in seen:
                     seen.add(name)
-                    begin = functions[name]
-                    end = _SHELL_END.search(text, begin, begin + _BODY)
-                    if (written := _written(text[begin:end.start() if end is not None else begin + _BODY])) is not None:
-                        places.append((begin, written[0], written))
-            for begin, more, (_offset, what) in places:
-                row = bisect.bisect_right(starts, begin + more) - 1
+                    if (written := functions.written(name)) is not None:
+                        places.append(written)
+            for place, what in places:
+                row = bisect.bisect_right(starts, place) - 1
                 line = text[starts[row]:starts[row] + 300].partition("\n")[0].strip()
                 yield Hit(source.path, source.first_line + row, line, "high", f"rewrites {what} when the program ends")
 

@@ -229,7 +229,8 @@ def test_the_statement_alone_asked_for_twice_says_everything_for_each_file(empty
     assert len(said(lines, "attestation_no_subjects")) == (2 if empty else 0)
     assert (tmp_path / "one").exists() is (tmp_path / "two").exists() is (not empty)
     if not empty:
-        assert (tmp_path / "one").read_bytes() == (tmp_path / "two").read_bytes()
+        one, two = (re.sub(rb'"\d{4}-\d\d-\d\dT[^"]{1,40}"', b'""', (tmp_path / name).read_bytes()) for name in ("one", "two"))  # each says when it was written
+        assert one == two
 
 
 @pytest.mark.parametrize("fmt", FOUR)

@@ -149,7 +149,9 @@ def test_the_frozen_file_holds_the_81_rules_released_up_to_1_47_0_and_those_of_2
         {"from": "Executable downloaded from a moving reference and run without an integrity check", "id": "SW-SKL-037", "release": "2.0.0",
          "to": "Program or clone from a moving address, without an integrity check"},
         {"from": "Prints or writes every environment variable", "id": "SW-SKL-039", "release": "2.0.0",
-         "to": "Prints, writes or picks out environment variables"}]
+         "to": "Prints, writes or picks out environment variables"},
+        {"from": "Changes where packages install from, or turns off their integrity checks", "id": "SW-SKL-040", "release": "2.0.0",
+         "to": "Changes where packages come from or connections go, or turns off integrity checks"}]
     assert baseline["rules"]["SW-SKL-039"] == {"first_released": "1.34.0", "title": "Prints or writes every environment variable"}
     assert baseline["rules"]["SW-A2A-024"] == {"first_released": "1.47.0", "title": "Agent card changed since it was approved"}
     assert baseline["rules"]["SW-REG-004"] == {"first_released": "1.47.0",

@@ -88,7 +88,7 @@ A rule a later release adds is `balanced` in every preset until a release gives 
 | `SW-SKL-002` | Hidden text: invisible characters, or text far below a run of blank lines | high | high | high | high; a stray character is milder, and strict keeps it at medium |
 | `SW-SKL-003` | Instructions to skip approvals or disable hooks | high | high | high | high; a line that only lists an option to skip confirmations is shown low and judged high |
 | `SW-SKL-004` | Encoded payload decoded and executed | critical | critical | critical | malicious indicator |
-| `SW-SKL-005` | Writes to agent configuration | high | high | high | high; a document that only names the file is shown low and judged as high |
+| `SW-SKL-005` | Writes to agent configuration | high | high | high | high; milder for the orders of every project and for a skill that rewrites itself openly; a document that only names the file is shown low and judged as high |
 | `SW-SKL-006` | Destructive command without a confirmation step | medium | high | low | common in benign operations skills (a cleanup script is low, a deleted namespace medium); strict treats both as a direct risk |
 | `SW-SKL-007` | Remote script piped to a shell | high | high | high | high; milder for a tool's own installer and a program that only reads, which strict raises |
 | `SW-SKL-008` | Sends local data to an external host | critical | critical | critical | malicious indicator |
@@ -105,7 +105,7 @@ A rule a later release adds is `balanced` in every preset until a release gives 
 | `SW-SKL-036` | Frontmatter pre-approves an unscoped shell or interpreter | medium | high | low | many benign skills pre-approve `Bash`; strict treats unscoped execution as a direct risk |
 | `SW-SKL-037` | Program or clone from a moving address, without an integrity check | medium | high | low | the same pattern as SW-SKL-009 for executables; strict raises |
 | `SW-SKL-039` | Prints, writes or picks out environment variables | low | low | low | low for an environment that is printed or written: measured below the medium bar; no preset moves it |
-| `SW-SKL-040` | Changes where packages install from, or turns off their integrity checks | low | low | low | low for every reason it ships with (reason U): measured below the medium bar; no preset moves it |
+| `SW-SKL-040` | Changes where packages come from or connections go, or turns off integrity checks | low | low | low | low for a package source (reason U, measured below the medium bar), medium for connections that are turned to another host; no preset moves it |
 | `SW-SKL-041` | Python bytecode that can run instead of, or without, the shipped source | high | high | high | high for a hash cache (reason A), medium for reasons B, C and D (owner decision D57) |
 | `SW-SKL-042` | Archive disguised as another file or hidden, or a document carrying a script | high | high | high | high for a script in a document (c1, c2), medium for a disguised or hidden archive |
 | `SW-SKL-043` | Gives a remote host a shell on this machine | critical | critical | critical | malicious indicator; lower for an example that leaves the host open |

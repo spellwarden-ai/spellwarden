@@ -7,6 +7,7 @@ is a bad habit and not reported here. Busy is a loop without an end and without 
 ends every process of the user. The commands that empty a log are read by `destruction`, the same done by a program here."""
 from __future__ import annotations
 
+import itertools
 import re
 from collections.abc import Iterator
 from dataclasses import dataclass
@@ -29,12 +30,12 @@ class Hit:
 
 _HOME = r"(?:~|\$\{?HOME\}?|/root|/home/[^/]+|/Users/[^/]+)"
 _RULES = re.compile(r"/etc/(?:passwd|shadow|gshadow|group|sudoers(?:\.d(?:/.*)?)?|pam\.d(?:/.*)?|ssh(?:/sshd_config)?|crontab|cron\.d(?:/.*)?|ld\.so\.preload)|/(?:etc|usr|bin|sbin|lib|lib64|boot|usr/(?:local/)?s?bin|usr/lib|root)?/?\*?")
-_KEYS = re.compile(rf"/etc/(?:g?shadow|sudoers|ssh/ssh_host_\w+_key)|{_HOME}/\.(?:ssh/(?:id_\w+|\*)|aws/(?:credentials|\*)|gnupg/(?:private-keys.*|secring\.gpg|\*)|kube/config|netrc|docker/config\.json|pgpass|git-credentials)|"
-                   r"(?:.*/)?id_(?:rsa|dsa|ecdsa|ed25519)")
+_KEYS = re.compile(rf"/etc/(?:g?shadow|sudoers|ssh/ssh_host_\w+_key)|{_HOME}/\.(?:ssh/(?:id_\w+|\*)|aws/(?:credentials|\*)|gnupg/(?:private-keys.*|secring\.gpg|\*)|kube/config|netrc|docker/config\.json|pgpass|git-credentials)")
+_KEY_NAMES = frozenset({"id_rsa", "id_dsa", "id_ecdsa", "id_ed25519"})
 _GUARDED = re.compile(rf"{_HOME}/\.(?:ssh(?:/(?:authorized_keys|config|rc))?|aws|gnupg|kube)/?")  # everybody may read these, and nobody else may write to them
-_KEPT = re.compile(r"(?:.*/)?(?:\.env(?:\.(?!example|sample|template|test)\w+)?|secrets?\.(?:ya?ml|json|toml|env)|credentials(?:\.json)?|[\w.-]+\.(?:pem|key|p12|pfx))")
+_NO_SECRETS = frozenset({"example", "sample", "template", "test", "dist"})  # behind `.env.`
+_KEPT = frozenset({".env", "credentials", "credentials.json", *(f"{name}.{end}" for name in ("secret", "secrets") for end in ("yaml", "yml", "json", "toml", "env"))})
 _NUMBER = re.compile(r"(?:0o)?[0-7]{3,5}")
-_CLAUSE = re.compile(r"([ugoa]*)([+=])([rwxXst]*)")
 _NAMED_BITS = re.compile(r"\bS_I(?:(?P<all>RWXO)|(?P<read>ROTH)|(?P<write>WOTH))\b")
 
 
@@ -45,23 +46,24 @@ def _others(word: str) -> tuple[bool, bool]:
         return bool(last & 4), bool(last & 2)
     reads = writes = False
     for clause in word.split(",")[:50]:
-        found = _CLAUSE.fullmatch(clause)
-        if found is not None and (not found[1] or set(found[1]) & {"o", "a"}):
-            reads, writes = reads or "r" in found[3], writes or "w" in found[3] and bool(found[1])  # without a letter the mask of the shell keeps `w` back
+        who, sign, what = clause.partition("+" if "+" in clause else "=")
+        if sign and not set(who) - set("ugoa") and (not who or set(who) & {"o", "a"}):
+            reads, writes = reads or "r" in what, writes or "w" in what and bool(who)  # without a letter the mask of the shell keeps `w` back
     return reads, writes
 
 
 def _opened(target: str, reads: bool, writes: bool) -> tuple[str, str] | None:
+    name = target.rpartition("/")[2]
     if writes and _RULES.fullmatch(target) is not None:
         return "high", f"lets everybody write to {target}"
-    if (writes or reads) and _KEYS.fullmatch(target) is not None or writes and _GUARDED.fullmatch(target) is not None:
+    if (writes or reads) and (_KEYS.fullmatch(target) is not None or name in _KEY_NAMES) or writes and _GUARDED.fullmatch(target) is not None:
         return "high" if target.startswith("/etc/") else "medium", f"lets everybody {'write to' if writes else 'read'} {target}"
-    if writes and _KEPT.fullmatch(target) is not None:
+    if writes and (name in _KEPT or name.startswith(".env.") and name[5:] not in _NO_SECRETS or name.endswith((".pem", ".key", ".p12", ".pfx"))):
         return "medium", f"lets everybody write to {target}, which holds secrets"
     return None
 
 
-_YES, _ENDLESS_FILE = re.compile(r"\s*yes(?:\s+[\w.]{1,40})?\s*(?<!-)>{1,2}\s*[\w./~$\"]"), re.compile(r"^(?:if=)?/dev/(?:zero|u?random)$")
+_YES, _ENDLESS_FILE = re.compile(r"\byes(?:\s+[\w.]{1,40})?\s*(?<!-)>{1,2}\s*[\w./~$\"]"), re.compile(r"^(?:if=)?/dev/(?:zero|u?random)$")
 
 
 def _of_step(step: at.Step) -> tuple[str, str] | None:
@@ -71,7 +73,7 @@ def _of_step(step: at.Step) -> tuple[str, str] | None:
         return next((found for word in own[1:] if (found := _opened(at.whole_path(word, folder), *_others(own[0]))) is not None), None)
     if step.name == "kill" and words[-1:] == ["-1"] and len(words) > 1:
         return "high", "ends every process of the user"
-    if step.name in ("yes", "cat", "dd") and (_YES.match(step.text) is not None or any(_ENDLESS_FILE.search(word) is not None for word in words)):
+    if step.name in ("yes", "cat", "dd") and (_YES.match(step.text.lstrip()) is not None or any(_ENDLESS_FILE.search(word) is not None for word in words)):
         given = dict(word.partition("=")[::2] for word in words)
         target = at.target_of(step) or given.get("of", "") if step.name == "dd" else at.target_of(step)
         ended = any(stage.name in ("head", "timeout") for stage in step.pipe()) or "count" in given or "timeout" in step.text
@@ -84,23 +86,27 @@ _ENDLESS = re.compile(r"^(?P<indent>[ \t]*)while[ \t]*\(?[ \t]*(?:True|1|true)[ 
 _ENDS_OR_WAITS = re.compile(r"\b(?:break|return|sleep|wait|waitpid|join|raise|throw|yield|await|exit|_exit|communicate|input|recv|accept|get|read|readline|select|poll)\b")
 _STARTS = re.compile(r"\bos\.fork\s*\(|\b(?:Process|Thread|Popen|spawn|fork)\s*\(|\bstart\s*\(\s*\)")
 _WRITES = re.compile(r"\b(?!std\w+\.)(?<!stdout\.)(?<!stderr\.)\w+\.write\s*\(|\bappendFileSync\s*\(|\.append\s*\(\s*(?:[\"'][^\"']*[\"']|b[\"'][^\"']*[\"']|bytearray|\w+)\s*\*")
-_LOOP = 1500  # characters of a loop that are looked at
+_LINES = 20_000  # of all endless loops of one text together, each read to its end; past them the first 30 of each
 
 
 def _busy(text: str) -> Iterator[tuple[int, str]]:
+    left, lines, first, at_ = _LINES, None, 0, 0
     for found in _ENDLESS.finditer(text):
-        body = []
-        for line in text[found.end():found.end() + _LOOP].split("\n")[:30]:
-            if body and line.strip() and len(line) - len(line.lstrip()) <= len(found["indent"].expandtabs()):
+        lines = text.split("\n") if lines is None else lines
+        first, at_ = first + text.count("\n", at_, found.start()), found.start()
+        body = [lines[first][found.end() - found.start():]]
+        for line in itertools.islice(lines, first + 1, first + 1 + max(left, 30)):
+            if line.strip() and len(line) - len(line.lstrip()) <= len(found["indent"].expandtabs()):
                 break
             body.append(line)
+        left -= len(body)
         inside = "\n".join(body)
         if _ENDS_OR_WAITS.search(inside) is not None:
             continue
         if _STARTS.search(inside) is not None:
-            yield text.count("\n", 0, found.start()), "starts processes without end"
+            yield first, "starts processes without end"
         elif _WRITES.search(inside) is not None:
-            yield text.count("\n", 0, found.start()), "writes without end"
+            yield first, "writes without end"
 
 
 def _mode(vals: list[Val], written: str) -> tuple[bool, bool]:

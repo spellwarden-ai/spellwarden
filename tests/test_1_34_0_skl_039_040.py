@@ -21,7 +21,7 @@ def scan(files: dict[str, str], **options):
 def test_the_two_rules_are_registered_with_their_titles_tags_and_fixes():
     one, two = BY_ID["SW-SKL-039"], BY_ID["SW-SKL-040"]
     assert one.title == "Prints, writes or picks out environment variables" and one.severity_default == "low"
-    assert two.title == "Changes where packages install from, or turns off their integrity checks" and two.severity_default == "low"
+    assert two.title == "Changes where packages come from or connections go, or turns off integrity checks" and two.severity_default == "low"
     assert (one.owasp_agentic, one.owasp_mcp, one.nist, one.atlas) == (("ASI03",), ("MCP01",), ("IA-5",), ("AML.T0098", "AML.T0055"))
     assert (two.owasp_agentic, two.owasp_mcp, two.nist, two.atlas, two.owasp_ast) == (
         ("ASI04",), ("MCP04",), ("SR-3", "SI-7"), ("AML.T0010.001",), ("AST02",))
@@ -33,8 +33,8 @@ def test_the_two_rules_are_registered_with_their_titles_tags_and_fixes():
 def test_the_fixes_are_the_sentences_of_the_spec():
     assert growth_skl_039.FIX == ("Read only the named variables the task needs, and remove the code that prints, writes or sends the "
                                   "whole environment with its keys and tokens.")
-    assert growth_skl_040.FIX == ("Remove the change of package source and install from the official registry, or set a private mirror "
-                                  "in the project's own reviewed configuration instead.")
+    assert growth_skl_040.FIX == ("Remove the change, so packages come from the official registry and connections go where they did, or set a private "
+                                  "mirror or proxy in the project's own reviewed configuration.")
     assert BY_ID["SW-SKL-039"].fix == growth_skl_039.FIX and BY_ID["SW-SKL-040"].fix == growth_skl_040.FIX
 
 

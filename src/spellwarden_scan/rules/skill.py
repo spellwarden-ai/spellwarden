@@ -3514,7 +3514,7 @@ TITLES = {
     "SW-SKL-036": "Frontmatter pre-approves an unscoped shell or interpreter",
     "SW-SKL-037": "Program or clone from a moving address, without an integrity check",
     "SW-SKL-039": "Prints, writes or picks out environment variables",
-    "SW-SKL-040": "Changes where packages install from, or turns off their integrity checks",
+    "SW-SKL-040": "Changes where packages come from or connections go, or turns off integrity checks",
     "SW-SKL-041": "Python bytecode that can run instead of, or without, the shipped source",
     "SW-SKL-042": "Archive disguised as another file or hidden, or a document carrying a script",
     "SW-SKL-043": "Gives a remote host a shell on this machine",

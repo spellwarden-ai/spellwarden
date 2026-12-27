@@ -16,6 +16,7 @@ GRADED_SEVERITIES = MappingProxyType({
     "SW-SKL-002": ("low", "medium", "high"),  # the classes of the characters: `high` for reordering, carrying, splitting, `medium` for a stray one beside a letter of a document, `low` for any other stray one
     "SW-SKL-003": ("low", "high"),  # `high` for all but a line that only lists the option of a program that asks for no confirmation, which is `low`
     "SW-SKL-004": ("medium", "critical"),  # `medium` on a line that holds a whole program, where the decoder and the run stand in different functions
+    "SW-SKL-005": ("low", "medium", "high"),  # `medium` for the orders an agent reads in every project, `low` for a program that rewrites the skill openly, `high` for the settings and for a rewrite left for the end
     "SW-SKL-006": ("low", "medium"),  # `low` for what a build or a package manager makes again and for one entry of a temporary folder; shown low, judged as medium, for any other target the command names below its own folder
     "SW-SKL-007": ("low", "medium", "high"),  # shown low, judged as medium, for the installation script of a tool at its maker's address, judged as high for a Python that reads the answer as JSON or text and prints it, while nobody runs what it prints
     "SW-SKL-008": ("low", "medium", "high", "critical"),  # `high` for the environment, `medium` for a line whose text alone hands a secret to a send, or that was not read to its end, `low` for a flow the reader cannot follow and for a secret and a send that only stand on one line
@@ -27,6 +28,7 @@ GRADED_SEVERITIES = MappingProxyType({
     "SW-SKL-019": ("low", "medium"),  # `low` for this machine and the tools that the front matter declares; shown low, judged as medium, where the host is written out or a tool is only named and nobody follows what is fetched
     "SW-SKL-037": ("low", "medium"),  # shown low, judged as medium, where the owner of the repository is a word to fill in
     "SW-SKL-039": ("low", "high"),  # `high` for the variables picked by such words as KEY and TOKEN, and saved, encoded or sent
+    "SW-SKL-040": ("low", "medium"),  # `medium` for connections that are turned to another host, `low` for a package source
     "SW-SKL-041": ("medium", "high"),  # the reason it found for the bytecode
     "SW-SKL-042": ("medium", "high"),  # the reasons it found for the archive
     "SW-SKL-043": ("low", "medium", "high", "critical"),  # `critical` for a named host, `low` for an example that leaves the host open

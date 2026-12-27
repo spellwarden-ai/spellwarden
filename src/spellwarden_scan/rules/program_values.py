@@ -159,7 +159,7 @@ _PUTS = frozenset({"shutil.copy", "shutil.copy2", "shutil.copyfile", "shutil.mov
 _WRITES_THERE = Sought(re.compile(r"/dev/|PhysicalDrive|\b(?:site|user)customize\b|\.pth\b|symlink|\bcopytree\b|\bextractall\b|\bunpack_archive\b|\bcpSync\b|\bcopySync\b"))
 # and a file of the skill itself, or of one that an agent has (`own_files`)
 OWN_FILES = Sought(re.compile(r"\b__(?:file|filename|dirname)(?:__)?\b|\bimport\.meta\b|\b(?:SKILL|CLAUDE|AGENTS|GEMINI|SOUL)\.md\b|[\"'`/\\]skills?[\"'`/\\]"))
-_MAY_WRITE = re.compile(r"(?:open|chmod(?:Sync)?|write\w*|cop(?:y|ie)\w*|cp(?:Sync)?|move\w*|rename\w*|replace|\w*link\w*|append\w*|register|finalize|signal|\w*Stream)\s*$", re.IGNORECASE)
+_MAY_WRITE = ("open", "chmod", "write", "copy", "copie", "cp", "move", "rename", "replace", "link", "append", "register", "finalize", "signal", "stream")
 # a program that leaves something for its end
 LEFT_FOR_THE_END = Sought(re.compile(r"\batexit\b|\bprocess\s*\.\s*(?:on|once|addListener|prependListener)\s*\(|\bsignal\s*\.\s*signal\b|\bweakref\b|\b__del__\b"))
 _MODES = frozenset({"os.chmod", "os.lchmod", "fs.chmod", "fs.chmodSync"})
@@ -1791,7 +1791,7 @@ class Program(Ledger):
         self.steps, self.writes_there, found = STEPS // 2, True, []
         for node, func in self.calls:
             function = node.child_by_field_name("function") or node.child_by_field_name("constructor")
-            if function is None or _MAY_WRITE.search(self.text(function)[-80:]) is None:
+            if function is None or not any(word in name for name in [self.text(function)[-80:].rpartition(".")[2].lower()] for word in _MAY_WRITE):
                 continue
             if self.steps <= 0 or not self.pay(UNIT):
                 self.miss(self.source.line(node))

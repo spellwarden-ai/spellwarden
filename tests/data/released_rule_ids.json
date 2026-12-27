@@ -60,6 +60,12 @@
       "id": "SW-SKL-039",
       "release": "2.0.0",
       "to": "Prints, writes or picks out environment variables"
+    },
+    {
+      "from": "Changes where packages install from, or turns off their integrity checks",
+      "id": "SW-SKL-040",
+      "release": "2.0.0",
+      "to": "Changes where packages come from or connections go, or turns off integrity checks"
     }
   ],
   "retired": [],

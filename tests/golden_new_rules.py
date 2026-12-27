@@ -35,6 +35,8 @@ RETITLED_1_34_0 = (("Sends local data to an external host", "Sends local file co
                    ("CodeThatIsRunFromText", "ObfuscatedScriptCode"),
                    ("Reads or looks for credential files", "Reads a credential file path without stating purpose"),
                    ("ReadsOrLooksForCredentialFiles", "ReadsACredentialFilePathWithoutStatingPurpose"),
+                   ("Changes where packages come from or connections go, or turns off integrity checks", "Changes where packages install from, or turns off their integrity checks"),
+                   ("ChangesWherePackagesComeFromOrConnectionsGoOrTurnsOffIntegrityChecks", "ChangesWherePackagesInstallFromOrTurnsOffTheirIntegrityChecks"),
                    ("Fetches external content without an allowlist", "Fetches external URL content into context without an allowlist"),
                    ("FetchesExternalContentWithoutAnAllowlist", "FetchesExternalURLContentIntoContextWithoutAnAllowlist"),
                    ("Program or clone from a moving address, without an integrity check", "Executable downloaded from a moving reference and run without an integrity check"),

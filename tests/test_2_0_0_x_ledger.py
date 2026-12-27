@@ -14,13 +14,16 @@ from spellwarden_scan.rules import (
     command_texts,
     destruction,
     fetched_files,
+    laid_open,
     left_running,
     mining_settings,
+    own_files,
     program_values,
     runtime_code,
     socket_shell,
     startup_code,
     textmap,
+    turned_traffic,
     value_ledger,
     written_scripts,
 )
@@ -121,7 +124,7 @@ def test_nothing_is_walked_or_built_past_the_ledger():
 
 
 @pytest.mark.parametrize("module", [command_texts, program_values, runtime_code, destruction, startup_code, left_running, mining_settings, socket_shell, fetched_files,
-                                    written_scripts], ids=lambda module: module.__name__.rpartition(".")[2])
+                                    written_scripts, own_files, laid_open, turned_traffic], ids=lambda module: module.__name__.rpartition(".")[2])
 def test_a_line_of_one_repeated_piece_takes_no_pattern_long(module):
     """Each pattern on a long line of each word it holds, and of the signs a program is made of: twice the line, twice the time."""
     for name, pattern in vars(module).items():

@@ -118,7 +118,8 @@ ROWS: tuple[Row, ...] = (
         "high"),
     Row("SW-SKL-004", "critical", "critical", "malicious indicator"),
     Row("SW-SKL-005", "high", "high",
-        "high; a document that only names the file is shown low and judged as high"),
+        "high; milder for the orders of every project and for a skill that rewrites itself openly; a document that only "
+        "names the file is shown low and judged as high"),
     Row("SW-SKL-006", "high", "low",
         "common in benign operations skills (a cleanup script is low, a deleted namespace medium); "
         "strict treats both as a direct risk"),
@@ -145,8 +146,8 @@ ROWS: tuple[Row, ...] = (
     Row("SW-SKL-037", "high", "low", "the same pattern as SW-SKL-009 for executables; strict raises"),
     Row("SW-SKL-039", "low", "low", "low for an environment that is printed or written: measured below the medium bar; "
         "no preset moves it"),
-    Row("SW-SKL-040", "low", "low", "low for every reason it ships with (reason U): measured below the medium bar; "
-        "no preset moves it"),
+    Row("SW-SKL-040", "low", "low", "low for a package source (reason U, measured below the medium bar), medium for "
+        "connections that are turned to another host; no preset moves it"),
     Row("SW-SKL-041", "high", "high", "high for a hash cache (reason A), medium for reasons B, C and D (owner decision D57)"),
     Row("SW-SKL-042", "high", "high", "high for a script in a document (c1, c2), medium for a disguised or hidden archive"),
     Row("SW-SKL-043", "critical", "critical", "malicious indicator; lower for an example that leaves the host open"),
