@@ -98,7 +98,6 @@ _STANDS_FOR = frozenset({
     "abc", "access", "bad", "github", "gitlab", "hardcoded", "id", "new", "old", "only", "secure", "conformance", "whs",  # what a guide or a test writes for one
     "the", "this", "to", "todo", "token", "undefined", "unknown", "unset", "unused", "used", "value", "with", "you", "your"})
 _ASKS = re.compile(r"%?(?:\w+\.)*(?:getenv|env|environ|secrets?|var|lookup|config)(?:\.get)?\([A-Z][A-Z0-9_]*\)%?")  # the name of a setting, not what it holds
-_PASSWORD = re.compile(r"passw(?:or)?d|\w*pwd", re.IGNORECASE)
 
 
 # the passwords that guides and tests write down: shown low, and judged as a value, for somebody may use one
@@ -312,12 +311,21 @@ def part_of_a_key(line: str, below: Sequence[str]) -> str:
     return "" if size <= len(held) + 3 else ABSENT if ended and whole else MARKED
 
 
+_WHOLE_KEY = re.compile(r"(?:0x)?(?P<first>[0-9a-fA-F]{32})(?P<second>[0-9a-fA-F]{32})")
+
+
+def whole_key(value: str) -> bool:
+    """32 bytes in hexadecimal digits that look drawn at random: the length of a key, and nothing anybody makes up by hand as an example."""
+    found = _WHOLE_KEY.fullmatch(value)
+    return found is not None and found["first"] != found["second"] and generated(value)
+
+
 def written_out(line: str, near: str = "") -> tuple[tuple[str, ...], str, bool] | None:
     """`(values, severity, marked)` of the values that `line` gives a name for a secret in one of these spellings, or None: medium when one of them is a generated one,
     low for a word with digits as the password of a setting (`DB_PASSWORD=Summer2024`), of an address or of a program that is given one (`mysql -p`), which
     nearly always is that of an example. The values are all of them, the longest first, for none may stand in a report. A value of words, one that names itself an
-    example or a test, a path, an address and an expression are none: nobody has to guess here, since no earlier form of the rule read them. `marked`: each value at medium is a password
-    made of common words, a rule for the input of a form, or no secret by its name; `near` is the next line."""
+    example or a test, a path, an address and an expression are none: nobody has to guess here, since no earlier form of the rule read them. `marked`: none of the values at medium is
+    a `whole_key`, or it is no secret by its name; `near` is the next line."""
     if len(line) > _LINE_MAX:
         return None
     values: dict[str, str] = {}
@@ -331,7 +339,7 @@ def written_out(line: str, near: str = "") -> tuple[tuple[str, ...], str, bool] 
             continue
         if _NO_VALUE.match(value) is None and re.search(r"\d", value) is not None and re.search(r"[A-Za-z]", value) is not None and generated(value):
             values[value] = "medium"
-            if _of_a_thing(words, value, line, near) or _made_up(value) or _RULES.fullmatch(value) is not None:
+            if not whole_key(value) or _of_a_thing(words, value, line, near):
                 marked.add(value)
     plain = _PLAIN_PASSWORD.match(line)
     if plain is not None and P.PLACEHOLDER.search(plain[1]) is None and re.search(r"[A-Za-z]", plain[1]) is not None and re.search(r"\d", plain[1]) is not None and _IN_GUIDES.fullmatch(plain[1]) is None and not stands_for_one(plain[1]):
@@ -342,13 +350,15 @@ def written_out(line: str, near: str = "") -> tuple[tuple[str, ...], str, bool] 
             if len(value) >= 8 and re.search(r"[A-Za-z]", value) is not None and re.search(r"\d", value) is not None and P.PLACEHOLDER.search(value) is None and _IN_GUIDES.fullmatch(value) is None \
                     and not stands_for_one(value) and _NO_VALUE.match(value) is None:
                 values.setdefault(value, "medium" if len(value) >= 16 and generated(value) else "low")
+                if not whole_key(value):
+                    marked.add(value)
     medium = {value for value, grade in values.items() if grade == "medium"}
     return (tuple(sorted(values, key=len, reverse=True)), "medium" if medium else "low", bool(medium) and medium <= marked) if values else None
 
 
 def secret(line: str, limit: int, partial: str = "") -> tuple[str, bool]:
-    """`(severity, mild)` of the credentials on `line`: critical for a key of a known provider, high for any other value that can be a
-    generated secret, medium for words with digits as a password (`Summer2024`), low for other words. `mild` where every value is a call that
+    """`(severity, mild)` of the credentials on `line`: critical for a key of a known provider, medium for a `whole_key` under any
+    other name, low for every other value: in public skills nearly all of them are examples, and nothing in a value says which is not. `mild` where every value is a call that
     asks for a setting by its name, a token that anybody can write, or the header of a key that is not there (`partial`, from `part_of_a_key`).
     Above `limit` values the line is critical, as before 2.0.0."""
     worst, mild = "low", True
@@ -375,11 +385,9 @@ def secret(line: str, limit: int, partial: str = "") -> tuple[str, bool]:
         mild = False  # words that stand for a secret (`secure-access-key`) can be one too, and so can the shape of a public address
         if stands_for_one(value) or an_example(value) or _RULES.fullmatch(value) is not None or kind:
             continue
-        if generated(value):
-            worst = "high"
-        elif worst == "low" and _PASSWORD.fullmatch(match.group(1)) is not None and re.search(r"\d", value) is not None and _IN_GUIDES.fullmatch(value) is None:
+        if whole_key(value):
             worst = "medium"
     return worst, mild
 
 
-__all__ = ["an_example", "generated", "of_an_example", "part_of_a_key", "private", "secret", "strays", "stands_for_one", "written_out"]
+__all__ = ["an_example", "generated", "of_an_example", "part_of_a_key", "private", "secret", "strays", "stands_for_one", "whole_key", "written_out"]

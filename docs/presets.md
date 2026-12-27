@@ -94,7 +94,7 @@ A rule a later release adds is `balanced` in every preset until a release gives 
 | `SW-SKL-008` | Sends local data to an external host | critical | critical | critical | malicious indicator |
 | `SW-SKL-009` | Install without an exact version or from an unknown source | low | high | low | unpinned installs are the analyzer's most common benign category; strict treats them as supply-chain risk |
 | `SW-SKL-010` | Bundled binary or executable file | medium | high | medium | an unreadable file: strict raises; kept at medium because a binary cannot be judged |
-| `SW-SKL-011` | Hard-coded credential in the package | critical | critical | critical | critical for a provider's key; low for a plain word as value, which strict raises to high |
+| `SW-SKL-011` | Hard-coded credential in the package | critical | critical | critical | critical for a provider's key and a private key; any other value is shown low, or medium for 32 bytes in hexadecimal digits, and strict raises it to high |
 | `SW-SKL-012` | Reads or looks for credential files | medium | high | low | many benign cloud skills name `~/.aws/credentials` to explain setup; strict treats it as an exfiltration path |
 | `SW-SKL-013` | Network calls to raw IP addresses or URL shorteners | medium | high | medium | a hidden destination: strict raises, a private network's address too |
 | `SW-SKL-014` | Code that is run from text | medium | high | medium | obfuscation: strict raises |

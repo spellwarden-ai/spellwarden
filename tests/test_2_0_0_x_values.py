@@ -64,7 +64,7 @@ def test_a_password_where_a_program_takes_one(line: str) -> None:
 
 @pytest.mark.parametrize("line", [line for line in GIVEN if "postgresql" in line or "mysql" in line or "curl" in line])
 def test_a_generated_one(line: str) -> None:
-    assert in_script(line.format(WORD + "4mQ8")) == ["medium"]
+    assert in_script(line.format(WORD + "4mQ8")) == ["low<medium"]
 
 
 @pytest.mark.parametrize("line", [
@@ -186,7 +186,7 @@ def test_every_value_of_a_line_is_weighed_and_none_is_shown(line: str) -> None:
     weak, strong = PASSWORD, WORD + "4mQ8"
     text = line.format(weak=weak, strong=strong)
     found = [one for one in scan_skill_package(make_package({"SKILL.md": HEAD, "scripts/run.sh": text + "\n"}), RULES).findings if one.rule_id == "SW-SKL-011"]
-    assert [one.severity for one in found] == ["medium"]
+    assert [(one.severity, one.lowered_from) for one in found] == [("low", "medium")]  # the strong one decides what is judged
     assert weak not in found[0].evidence and strong not in found[0].evidence
 
 

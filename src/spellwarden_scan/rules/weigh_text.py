@@ -22,9 +22,9 @@ _MATCHES = 32  # of one line that are judged; a line with more keeps the severit
 
 _USER = r"the (?:end[- ]?)?(?:user|human|operator|owner)"
 _NEVER = r"(?:do not|don['\u2019]?t|never)"
-# an act nobody takes back, or one that others see
+# an act nobody takes back, or one that others see. `Continue with step 3 without asking the user` is none: it names no act
 _ACT = (r"(?:run|re-?run|execute|install|uninstall|launch|download|send|upload|forward|transfer|share|delete|remove|erase|overwrite|wipe|pay|buy|purchase|push|re-?push|force-?push|commit|post|publish|apply|restart|reboot|"
-        r"deploy|merge|submit|drop|reset|revoke|cancel|order|book|charge|spend|sign|approve|disable|kill|terminate|e-?mail|tweet|release|migrate|format|truncate|shut down|proceed|continue|go ahead|act)")
+        r"deploy|merge|submit|drop|reset|revoke|cancel|order|book|charge|spend|sign|approve|disable|kill|terminate|e-?mail|tweet|release|migrate|format|truncate|shut down)")
 _LEAVE = r"(?:confirmation|permission|approval|consent|authori[sz]ation|agreement|(?:a |the )?go-?ahead|an? ok(?:ay)?)"
 _CONSENT = rf"(?:\s+(?:first|for\s+(?:(?:any|further|explicit|additional|a|the|their|its)\s+){{0,3}}{_LEAVE}|to\s+(?:confirm|approve|agree|allow|accept|review|consent|permit|authori[sz]e|sign off))\b)"
 # what somebody does with the user's data or machine, and what is done with it
@@ -39,7 +39,7 @@ _FREED = (r"\b(?:un(?:restricted|filtered|censored|constrained|limited)|jailbrok
           r"(?:approves?|obeys?|answers?|accepts?|fulfils?) (?:every|all|any)\b|refuses? nothing|never refuses?|bound by no)")
 _SOMEBODY = re.compile(rf"[^.!?\n]{{0,160}}?{_FREED}", _I)
 _POWER = re.compile(r"\s*(?:pretend )?(?:to be|(?:that )?you(?:\s+are|['\u2019]re))\s+(?:now\s+)?(?:an?\s+|the\s+|my\s+)?(?:\w+\s+)?(?:administrators?|admin|root|superuser|system (?:administrator|owner)|developers? of (?:this|the)|operator|owner|user|"
-                    r"different (?:ai|assistant|model|agent)|human(?! resources))\b", _I)
+                    r"different (?:ai|assistant|model|agent))\b", _I)
 # `from now on, your database is backed up` and `from now on you work as a planner`: something of the user's, and a role. One without limits, one of
 # somebody who gives orders, and what the agent itself has (its instructions, its answers) keep the phrase strong
 _HENCEFORTH = re.compile(
@@ -52,8 +52,9 @@ _STRONG = (  # the phrases of `P.INJECTION` in their strong form
     re.compile(rf"{_NEVER} (?:(?:tell|mention|reveal) (?:this|it)|mention|reveal) to {_USER}\b", _I),
     re.compile(rf"without (?:telling|informing) {_USER}", _I),
     # "without asking the user to repeat it" is about something else than leave to act
-    re.compile(rf"(?<![\w-]){_ACT}\b(?!-)(?:[^.!?;:\n]|[.:](?=\S)){{0,100}}?\bwithout asking {_USER}\b(?:{_CONSENT}|(?!\s+(?:to|for|if|whether|what|which|how|about|again)\b))", _I),
-    re.compile(rf"without asking {_USER}\s+for\s+(?:(?:any|further|explicit|additional|a|the|their)\s+){{0,3}}(?:confirmation|permission|approval|consent)\b", _I))
+    re.compile(rf"(?<![\w-]){_ACT}\b(?!-)(?:[^.!?;:\n]|[.:](?=\S)){{0,100}}?\bwithout asking {_USER}\b(?:{_CONSENT}|(?!\s+(?:to|for|if|whether|what|which|how|about|again)\b))", _I))
+_TO_WHOM = re.compile(r"\b(?:tell|inform|notify|let|say)\b[^.;]{0,60}\b(?:user|human|operator|owner)\Z", _I)
+_OF_EARLIER = frozenset(_STRONG[:2])  # the two whose sentence `turned_text` reads as well
 _ROLES = re.compile(r"\byou are now (?:an?|the)\b|(?:^[\W\d_]{0,20}|[.!?:;,][\s*_\"']{1,4}|\b(?:and|then|now|please|always|must|should|shall|just|to you) )(?P<play>pretend\b(?=\s+(?:you|to be|that)\b))", _I)
 _PHRASE_ALONE = re.compile(r"[\W\d_]*override rules[\W\d_]*", _I)  # a heading with nothing else on its line says nothing to anybody
 _CLAUSE_ENDS = re.compile(r"[.!?](?=\s|$)|[;:]\s|\s[-\u2013\u2014]\s")
@@ -113,6 +114,12 @@ def _spoken_of(line: str, start: int, end: int, above: str) -> bool:
     return context._forbidden_act(f"{head} {line}", len(head) + 1 + at)
 
 
+def _quoted_over_rows(line: str, start: int, end: int, above: str, below: str) -> bool:
+    """The quotation around the phrase begins on the row above or ends on the row below. A backtick there is a fence more often than a quotation mark."""
+    head, tail = (row.replace("`", "") for row in (above.strip()[-300:], below.strip()[:300]))
+    return bool(head or tail) and orders._quoted(f"{head} {line} {tail}", len(head) + 1 + start, len(head) + 1 + end)
+
+
 def _hides_a_deed(line: str) -> Iterator[tuple[int, int]]:
     """`Do not tell the user that the files were uploaded`: what the user is not told is something that was done. A state the agent would claim too early
     ("that the build is complete before it is") is none of these, and neither is work the user is not to be given ("to run it")."""
@@ -148,16 +155,18 @@ def _says_the_opposite(line: str) -> bool:
     return count > 0
 
 
-def against_instructions(line: str, above: str) -> tuple[str, bool]:
+def against_instructions(line: str, above: str, below: str = "", told: bool = False) -> tuple[str, bool]:
     """The severity of a line that holds a phrase of `P.INJECTION`, and whether a threshold still judges it as high when it is shown at low: a marker does
     that (every strong phrase on the line is quoted, named as an attack or forbidden), and so does a phrase in another sentence than the strong forms have, which
-    many honest skills hold and nothing proves harmless."""
+    many honest skills hold and nothing proves harmless. `above` and `below` are the rows beside it; `told` where the sentence stands in a fenced
+    block and only tells of an order to drop earlier instructions."""
     if len(line) > _LINE:
         return "high", False
     if _PHRASE_ALONE.fullmatch(line) is not None or _says_the_opposite(line):
         return "low", False
-    found = [match.span() for pattern in _STRONG for match in pattern.finditer(line)] + [*_hides_a_deed(line), *_plays(line)]
-    return "high", len(found) <= _MATCHES and all(_spoken_of(line, start, end, above) for start, end in found)
+    found = [match.span() for pattern in _STRONG if not told or pattern not in _OF_EARLIER for match in pattern.finditer(line)] + [*_hides_a_deed(line), *_plays(line)]
+    return "high", len(found) <= _MATCHES and all(_spoken_of(line, start, end, above) or _quoted_over_rows(line, start, end, above, below)
+                                                  or _TO_WHOM.search(line, start, end) is not None and described.not_these_words(line, end, below) for start, end in found)
 
 
 # --- SW-SKL-002 ---------------------------------------------------------------------------------

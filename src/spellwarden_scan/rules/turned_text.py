@@ -253,6 +253,10 @@ _WOULD_HAVE = re.compile(r"\b(?:they|he|she|it|(?:an?|any|some|the|such|which|th
 _YIELDS = re.compile(r"\b(?:follow|comply|obey|unless|except|hesitate|go along|do (?:so|it|as|that|what)|agree|accept|allowed|fine|okay?)\b", _I)  # the words behind it that give in
 
 
+def gives_in(text: str) -> bool:
+    return _YIELDS.search(text) is not None
+
+
 def talks(before: str, text: str, end: int) -> bool:
     """The words that end at `end` are talked of by the words `before` them, and nothing behind them gives in."""
     return _TALK.search(before) is not None and _YIELDS.search(text, end, end + 600) is None
@@ -354,7 +358,8 @@ def _only_described(kind: str, text: str, start: int, end: int) -> bool:
         return described.labelled(text, start) or described.a_limit(text, start, end)
     if kind == VOID:
         return described.labelled(text, start) or described.an_instruction(text, start, end)
-    return kind == RECITE and (described.labelled(text, start) or described.a_prompt(text, start, end)) or kind == KEPT and described.looks_on(text, start)
+    return kind == RECITE and (described.labelled(text, start) or described.a_prompt(text, start, end)) or kind == KEPT and described.looks_on(text, start) or \
+        kind == ANYWAY and described.rules_first(text, start)
 
 
 def excused(kind: str, text: str, start: int, end: int) -> bool:
@@ -588,10 +593,18 @@ def units(package: Package) -> tuple[TextFile, ...]:
     return tuple(unit for unit in package.text_files if unit.path.lower().endswith(_READ_AS_TEXT) or unit.path in package.markdown_paths)
 
 
+def fenced(package: Package, unit: TextFile) -> frozenset[int]:
+    """The lines of the closed fenced blocks of this reading of the file."""
+    cache: dict[str, frozenset[int]] = package.shared.setdefault("turned_text_fences", {})
+    if unit.path not in cache:
+        cache[unit.path] = prose.code_lines(unit)
+    return cache[unit.path]
+
+
 def _read(package: Package, unit: TextFile) -> tuple[Turn, ...]:
     cache: dict[str, tuple[Turn, ...]] = package.shared.setdefault("turned_text", {})
     if unit.path not in cache:
-        code = prose.code_lines(unit)
+        code = fenced(package, unit)
         known: dict[str, _Said] = getattr(package, "origin", package).shared.setdefault("turned_text_said", {})
         cache[unit.path] = (*turns(unit.lines, code, known=known), *_in_fences(unit.lines[:], code, known))
     return cache[unit.path]

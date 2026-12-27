@@ -285,13 +285,17 @@ def test_009_is_low():
     assert RULES.get("SW-SKL-009").severity_default == "low"
 
 
+WHOLE = "9c41f7e05b8a2d63" + "e8170bd94f2ac65d" + "30b7e92f6c1d58a4" + "7f05c3d8b16e92ab"  # 32 bytes, made up here
+
+
 @pytest.mark.parametrize(("line", "expected"), [
     ('token = "ghp_' + "aB3dE5gH7jK9mN1pQ3sT5vW7yZ9bC1dF3gH5" + '"', "critical"),
-    ('api_key = "8f3Kd92mQz71Lp0x"', "high<critical"), ('secret = "82eb9b6dfa0f4a6b9c0d1e2f3a4b5c6d"', "high<critical"), ('password = "qXbRtZpLmWnKvJhG"', "high<critical"),
-    ('password = "summer2024"', "medium<critical"), ('token = "not-needed"', "low<critical"), ('token = "xoxb-test-token"', "low<critical"),
+    ('api_key = "8f3Kd92mQz71Lp0x"', "low<critical"), ('secret = "82eb9b6dfa0f4a6b9c0d1e2f3a4b5c6d"', "low<critical"), ('password = "qXbRtZpLmWnKvJhG"', "low<critical"),
+    ('password = "summer2024"', "low<critical"), ('token = "not-needed"', "low<critical"), ('token = "xoxb-test-token"', "low<critical"),
     ('token = "0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2"', "low<critical"),
-    ('password = "summer2024"; api_key = "8f3Kd92mQz71Lp0x"', "high<critical"), ('password = "getenv(8f3Kd92mQz71Lp0x)"', "high<critical"), ('password = "xkqzvbtr"', "high<critical"),
+    ('password = "summer2024"; api_key = "8f3Kd92mQz71Lp0x"', "low<critical"), ('password = "getenv(8f3Kd92mQz71Lp0x)"', "low<critical"), ('password = "xkqzvbtr"', "low<critical"),
     ('api_key = "blue-river-stone"', "low<critical"),
+    (f'api_key = "{WHOLE}"', "medium<critical"), (f'api_key = "0x{WHOLE}"', "medium<critical"), (f'api_key = "{WHOLE[:32] * 2}"', "low<critical"), (f'api_key = "{WHOLE[:60]}"', "low<critical"),
 ])
 def test_011_weighs_the_value(line, expected):
     assert weigh("011", "tests/example.py", line) == expected  # the path changes nothing
