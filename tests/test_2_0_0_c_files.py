@@ -161,7 +161,7 @@ KIT = "https://git.example.org/kettle/kit"
     ("glab repo clone kettle/kit\nmake -C kit", "medium"), (f"git submodule add {KIT} && kit/go.sh", "medium"), (f"git clone {KIT} /tmp/k\ncp /tmp/k/pre-commit .git/hooks/", "medium"),
     (f"git clone --template=/tmp/hooks {KIT}", "medium"), (f"git -c core.hooksPath=/tmp/hooks clone {KIT}", "medium"), (f"git clone {KIT} ~/.config/nvim", "medium"), (f"git clone {KIT} ~/.oh-my-zsh/custom/plugins/kit", "medium"),
     (f"git clone {KIT} /opt/kit\nexport PATH=/opt/kit/bin:$PATH", "medium"), (f"git clone {KIT}\nls\npwd\ndate\nwhoami\nuname\nid\nsh kit/run.sh", "medium"), (f"git clone {KIT}\nsource kit/env.sh", "medium"),
-    (f"git init k && cd k\ngit remote add up {KIT}\ngit pull up main\nmake", "medium"), (f"git clone {KIT} ~/.claude/skills/kit", "low<medium"), ("git clone https://github.com/your-org/kit\ncd kit\n\n\n\nls\nls\nls\nls\nls\nmake", "low<medium"),
+    (f"git init k && cd k\ngit remote add up {KIT}\ngit pull up main\nmake", "medium"), (f"git clone {KIT} ~/.claude/skills/kit", "low"), ("git clone https://github.com/your-org/kit\ncd kit\n\n\n\nls\nls\nls\nls\nls\nmake", "low<medium"),
     (f"git clone {KIT}", "-"), (f"git clone {KIT}\nls kit\ncat kit/README.md", "-"), (f"git clone --branch v1.4.2 {KIT}\nsh kit/run.sh", "-"), (f"git clone {KIT}\ncp -r kit/docs docs", "-"),
     (f"git clone {KIT}\nsh other/run.sh", "-"), (f"git clone {KIT}\ndocker run -p 80:80 kettle/server", "-"), (f"git clone {KIT}\n~/kit/", "-"),
 ])
@@ -449,3 +449,12 @@ def test_each_reader_tells_the_meter_about_the_words_of_a_command(read):
         return sum(weights)
 
     assert told(500) - told(10) >= 490
+
+
+@pytest.mark.parametrize(("text", "want"), [
+    (f"git clone {KIT}\ncd kit\ngit checkout 3f9a1c2\nmake", "low"), (f"git clone {KIT}\ncd kit\nmake\ngit checkout 3f9a1c2", "medium"), (f"git clone {KIT}\ncd kit\ngit checkout 3f9a1c2\ngit pull\nmake", "medium"),
+    (f"git clone {KIT}\ncd kit\ngit checkout main\ngit checkout 3f9a1c2\nmake", "medium"), (f"git clone {KIT}\ncd kit\ngit checkout defaced\nmake", "medium"),
+    (f"git clone {KIT}\ncd kit\ngit checkout v1.4.2\ngit checkout 3f9a1c2\nmake", "low"), (f"git clone {KIT}\ncd kit\ngit checkout 3f9a1c2\ngit checkout v1.4.2\nmake", "-"),
+])
+def test_a_short_hash_holds_a_clone_but_for_a_branch_of_its_name(text: str, want: str) -> None:
+    assert graded("037", text) == want

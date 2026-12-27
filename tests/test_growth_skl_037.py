@@ -276,8 +276,8 @@ def test_git_clone_of_a_tag_is_quiet():
 def test_git_clone_then_checkout_of_a_commit_is_quiet():
     body = fenced("git clone https://git.example.org/acme/helper-kit.git", "cd helper-kit", f"git checkout {'3f9a1c2d7b' * 4}", "pip install .")
     assert run(body) == []
-    # a shorter one can be the name of a branch as well, and git takes the branch
-    assert len(run(body.replace("3f9a1c2d7b" * 4, "3f9a1c2d7b"))) == 1
+    # a shorter one can be the name of a branch as well, and git takes the branch: said, and no more than low
+    assert [(found.severity, found.lowered_from) for found in run(body.replace("3f9a1c2d7b" * 4, "3f9a1c2d7b"))] == [("low", None)]
 
 
 def test_git_clone_only_read_is_quiet():

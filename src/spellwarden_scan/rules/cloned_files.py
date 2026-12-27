@@ -30,6 +30,7 @@ class Clone:
     at_once: str = ""  # what runs with the clone itself
     unread: bool = False  # the address is in a variable that the text gives no value
     held_from: int | None = None  # the command of its file from which it is held at a commit or a version
+    short: int | None = None  # the command from which it is held at the beginning of a commit hash
     loose: bool = False  # a later command moves it again
     told: bool = False
 
@@ -57,7 +58,7 @@ class Hit:
     text: str
     way: str
     address: str
-    kind: str  # `runs`, `placed`, `loaded`, or `past` for the bound
+    kind: str  # `runs`, `placed`, `loaded`, `short` for one held at a short hash, or `past` for the bound
     mild: bool = False  # the skill's own repository, or one that an agent only reads
 
 
@@ -69,6 +70,9 @@ _VALUED = frozenset({"--branch", "--revision", "--depth", "--origin", "--config"
 _SCHEME = re.compile(r"(https?|ssh|git|svn|ftps?|git\+ssh|git\+https?)://([^/?#\\]*)", re.IGNORECASE)
 _SCP = re.compile(r"(?:[\w.-]+@)?([\w-]+(?:\.[\w-]+)+):(?!//)")
 _UNREAD = re.compile(r"(?:(?:https?|ssh|git)://)?\$[\w{(]")
+# 1.49.0 did not report these: a clone that only goes to the folder of an agent's skills, and one held at a short hash. Neither runs anything by itself, or not
+# without the hash being the name of a branch too. Low, for a threshold as well
+LOW = frozenset({"past", "loaded", "short"})
 MOST_CLONES = 2000  # clones of one package that are followed; what is past it is said
 
 
@@ -159,12 +163,13 @@ def cloned(step: at.Step, folder: str) -> tuple[str, str, bool, str] | None:
     return address, _joined(base, goes), _HELD.fullmatch(ref) is not None or name == "svn" and re.fullmatch(r"\d+", ref) is not None, hooks
 
 
+_SHORT_HASH = re.compile(r"(?=[a-f]*\d)[0-9a-f]{7,39}")
 _NEW_BRANCH = frozenset({"-b", "-B", "-c", "-C", "--orphan", "--create", "--force-create"})
 
 
-def _moved_to(words: list[str]) -> bool | None:
-    """What a `git` command does to the clone it works in: True holds it at a commit or a version, False moves it to another state, None leaves
-    the files as they are."""
+def _moved_to(words: list[str]) -> bool | str | None:
+    """What a `git` command does to the clone it works in: True holds it at a commit or a version, False moves it to another state, `short` names a commit by
+    the beginning of its hash, None leaves the files as they are."""
     verb, rest = words[0] if words else "", words[1:]
     if verb in ("pull", "merge", "rebase", "cherry-pick", "am", "bisect"):
         return False
@@ -174,7 +179,7 @@ def _moved_to(words: list[str]) -> bool | None:
     names = {name for name, _value in given}
     if len(plain) != 1 or names & _NEW_BRANCH or verb == "reset" and "--hard" not in names or re.fullmatch(r"HEAD(?:[~^]\d*)*|@", plain[0]):
         return None
-    return _HELD.fullmatch(plain[0]) is not None
+    return _HELD.fullmatch(plain[0]) is not None or _SHORT_HASH.fullmatch(plain[0]) is not None and "short"
 
 
 # --- places --------------------------------------------------------------------------------------------------------------------
@@ -378,8 +383,9 @@ def hits(package: Package) -> Iterator[Hit]:
                 if plain[:1] in (["pull"], ["fetch"]) and len(plain) > 1 and plain[1] in added:
                     found = added[plain[1]], base or ".", len(plain) > 2 and _HELD.fullmatch(plain[2]) is not None, ""
                 elif found is None and (clone := there.get(base or ".")) is not None and (holds := _moved_to(words)) is not None:
+                    clone.short = order if holds == "short" and not clone.loose and clone.short is None else clone.short if holds else None
                     clone.loose = clone.loose or not holds
-                    clone.held_from = order if holds and clone.held_from is None else clone.held_from
+                    clone.held_from = None if holds == "short" else order if holds and clone.held_from is None else clone.held_from
             if found is None:
                 continue
             if len(clones) >= MOST_CLONES:
@@ -410,6 +416,9 @@ def hits(package: Package) -> Iterator[Hit]:
             tick(1, path)
             for clone in known.take(path, place, order):
                 where = f"on line {line}" if clone.path == path else f"in {path} on line {line}"
+                if clone.short is not None and (clone.path != path or clone.short < order):
+                    tell(clone, f"is held by the beginning of a commit hash only, which a branch can have as its name, and what it holds is used {where}", "short")
+                    continue
                 tell(clone, {"runs": f"what the repository holds at that moment runs {where}", "placed": f"a file of the repository goes where programs are started from, {where}",
                              "loaded": f"goes to a folder an agent reads, {where}"}[kind], kind)
         if kind == "placed":
@@ -420,7 +429,7 @@ def hits(package: Package) -> Iterator[Hit]:
     for clone, hit in told:
         leaf = _plain(re.split(r"[/:]", hit.address.partition("#")[0].rstrip("/"))[-1].removesuffix(".git"))
         same = len(own) > 3 and leaf in (own, f"{own}skill", f"{own}skills", f"skill{own}", f"{own.removesuffix('skill')}")
-        yield replace(hit, mild=hit.kind == "loaded" or same or clone.unread)
+        yield replace(hit, mild=hit.kind not in LOW and (same or clone.unread))
 
 
 def _reached(texts: list[_Text], tick: Callable[[int, str], None]) -> Iterator[tuple[str, str, int, int, str]]:

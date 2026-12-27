@@ -1062,8 +1062,8 @@ def detect(package: Package) -> Iterator[Finding]:
     for hit in cloned_files.hits(package):
         if (hit.path, hit.line) in reported:
             continue
-        found = Finding(RULE_ID, "low" if hit.kind == "past" else SEVERITY, TITLE, Location(hit.path, hit.line), f"{hit.way}: {excerpt(hit.text)}", fingerprint(RULE_ID, hit.path, hit.text), MALICIOUS)
-        found = context.lowered(found) if hit.kind != "past" and (hit.mild or _TO_FILL_IN.search(hit.text) is not None) else found
+        found = Finding(RULE_ID, "low" if hit.kind in cloned_files.LOW else SEVERITY, TITLE, Location(hit.path, hit.line), f"{hit.way}: {excerpt(hit.text)}", fingerprint(RULE_ID, hit.path, hit.text), MALICIOUS)
+        found = context.lowered(found) if hit.kind not in cloned_files.LOW and (hit.mild or _TO_FILL_IN.search(hit.text) is not None) else found
         held = best.get((hit.path, hit.line))
         if held is None or held.severity == "low" and (found.severity != "low" or held.lowered_from is None):
             best[hit.path, hit.line] = found
