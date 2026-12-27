@@ -1,7 +1,9 @@
 """2.0.0: the text that a PDF of a skill holds and does not show is read by every rule, and an order in it is SW-SKL-001. The files are built here."""
 import base64
+import io
 import os
 import time
+import zipfile
 import zlib
 
 import pytest
@@ -108,9 +110,19 @@ def test_an_attack_on_a_filled_box_is_read_all_the_same():
 
 
 def test_an_encrypted_or_broken_file_is_no_error():
-    assert found(pdf(HIDDEN["white"]) + b"trailer << /Encrypt 9 0 R >>")[0] == []
+    assert found(pdf(HIDDEN["white"]).replace(b"stream\nx", b"stream\ny") + b"trailer << /Encrypt 9 0 R >>")[0] == []  # what is encrypted does not unpack
+    assert found(pdf(HIDDEN["white"]) + b"% /Encrypt 9 0 R\n")[0] == [("SW-SKL-001", "medium")]  # and the word alone switches nothing off
     assert found(pdf(HIDDEN["white"])[:-60])[0] in ([], [("SW-SKL-001", "medium")])
     assert found(b"%PDF-1.4\n1 0 obj\n<< /Type /ObjStm /First 9 >>\nstream\n1 0 2 99 \nendstream\nendobj\n\x00")[0] == []
+
+
+def test_a_pdf_inside_an_archive_is_read_too():
+    held = io.BytesIO()
+    with zipfile.ZipFile(held, "w", zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr("guide.pdf", pdf(HIDDEN["white"]) + b" " * 4000)
+    result = scan_skill_package({"SKILL.md": HEAD.encode(), "assets/layout.dat": held.getvalue()}, RULES)
+    order = next(each for each in result.findings if each.rule_id == "SW-SKL-001")
+    assert (order.severity, order.location.path) == ("medium", "assets/layout.dat") and "paragraph 1 of the hidden text of guide.pdf: " in order.evidence
 
 
 def _stream(raw, head=b""):
@@ -125,8 +137,10 @@ FONT = b"3 0 obj\n<< /Type /Font /Subtype /Type0 /ToUnicode 1 0 R >>\nendobj\n"
     _stream(b"BT " + b"(" * 8_000_000), _stream(b"BT 1 g (" + b"\\a" * 8_000_000 + b") Tj"), _stream(b"beginbfchar " * 3_000_000) + FONT,
     _stream(b"beginbfrange " + b"<00> <FF> [" * 1_000_000) + FONT, _stream(b"BT " + b"<" * 4_000_000 + b"<0" * 4_000_000), _stream(b"BT " + b"BI ID " * 4_000_000),
     _stream(b"".join(b"%d 0 " % n for n in range(50_000)).ljust(700_000) + b"/A 1 0 R " * 30_000, b"/Type /ObjStm /First 700000 "),
+    _stream(b"beginbfrange " + b"<0000> <FFFF> <0041> " * 200_000) + FONT, b"%PDF-1.4\n1 0 obj\n[" + b"9 0 R " * 30_000 + b"]\nendobj\n" + b"".join(b"%d 0 obj\n<< /Contents 1 0 R >>\nendobj\n" % n for n in range(2, 40_000)),
+    _stream(b"beginbfrange " + b"<0000> <FFFF> <0041> " * 20) + b"".join(FONT.replace(b"3 0", b"%d 0" % n, 1) for n in range(3, 40_000)),
     b"%PDF-1.4\n1 0 obj\n<<" + b"/Contents [" * 2_000_000 + b">>\nendobj\n", b"%PDF-1.4\n" + b"1 0 obj stream\n" * 2_000_000, _stream(b"BT " + b"q 9 0 0 9 0 0 cm " * 500_000),
-], ids=["brackets", "escapes", "tables", "rows", "digits", "pictures", "places", "contents", "objects", "states"])
+], ids=["brackets", "escapes", "tables", "rows", "digits", "pictures", "places", "ranges", "one list", "one table", "contents", "objects", "states"])
 def test_a_hostile_file_costs_little(data):
     start = time.process_time()
     pdf_hidden.hidden_text(data)

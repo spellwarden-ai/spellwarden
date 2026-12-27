@@ -180,6 +180,20 @@ def _skill_of(found: re.Match[str]) -> str:
     return "the SKILL.md of the skill" if found["file"] == "SKILL.md" else "a skill in a folder of an agent"
 
 
+# a brace of the shell itself: none in a text, behind a stroke, in `${...}` or in a comment
+_BRACES = re.compile(r"'[^']*'|\"(?:[^\"\\]|\\.)*\"|\\.|\$\{[^{}]*\}|(?:^|(?<=\s))#.*|[{}]", re.DOTALL)
+
+
+def _closes(line: str) -> bool:
+    """Whether the function that opens before `line` is closed on it. Where that is not certain it is not, and more is read."""
+    deep = 1
+    for found in _BRACES.finditer(line):
+        deep += {"{": 1, "}": -1}.get(found[0], 0)
+        if not deep:
+            return True
+    return False
+
+
 class _Functions:
     """The functions of a shell script, each with the first place in it where a skill is written, however long it is: every place of the script is
     looked for once. A function ends at the brace that stands as far in as its name does, or on its own line."""
@@ -196,7 +210,7 @@ class _Functions:
         begin, far_in = self.begins[name]
         line = self.text.find("\n", begin)
         end = line = len(self.text) if line < 0 else line
-        if not self.text[max(begin, line - 200):line].rstrip().endswith("}"):
+        if line - begin > 2000 or not _closes(self.text[begin:line]):
             after = [ends[at_] for ends in (self.ends.get(0, []), self.ends.get(far_in, [])) if (at_ := bisect.bisect_left(ends, begin)) < len(ends)]
             end = min(after, default=len(self.text))
         at_ = bisect.bisect_left(self.writes, (begin, ""))

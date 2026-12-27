@@ -754,6 +754,12 @@ class Package:
             if read_as_markdown:
                 blocks.extend(_code_blocks(path, lines, meter))
         count = len(texts) + len(binaries)
+        for path in [path for path in sorted(member_files) if not units[path].text]:  # 2.0.0: a PDF in an archive or document
+            hidden = containers.hidden_in_pdf(path, member_files[path], None if meter is None else (
+                lambda weight, at=path: meter.tick(weight, at)), pdfs)
+            if hidden is not None:
+                _collect(hidden, units[path].container, f"{units[path].member}/", found, units, member_files, member_markdown,
+                         member_executable)
         for path in sorted(member_files):  # spec 8.5: members and document text units, read as every unit is
             if meter is not None:
                 meter.check(path)

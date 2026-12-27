@@ -117,14 +117,15 @@ def _written(raw: bytes) -> str:
     return held.decode("utf-16-be" if len(held) >= 2 else "latin-1", "ignore")
 
 
-def _codes(table: bytes) -> _Codes:
+def _codes(table: bytes, budget: Budget) -> _Codes:
     codes = _Codes()
     at = 0
     while (block := _TABLE.search(table, at)) is not None:
         at = table.find(b"end" + block[1], block.end())
         at = len(table) if at < 0 else at
         for row in (_PAIR if block[1] == b"bfchar" else _ROW).finditer(table, block.end(), at):
-            if len(codes.known) >= CODES_MAX:
+            budget.tokens -= 1
+            if len(codes.known) >= CODES_MAX or budget.tokens <= 0:
                 raise _Past
             first = _number(row[1])
             codes.width = max(codes.width, (len(re.sub(rb"\s", b"", row[1])) + 1) // 2)
@@ -132,6 +133,7 @@ def _codes(table: bytes) -> _Codes:
                 codes.known[first] = _written(row[2])
                 continue
             many = min(max(_number(row[2]) - first + 1, 0), 65536, CODES_MAX - len(codes.known))
+            budget.tokens -= many  # rows may name the same characters again and again
             if row[4] is not None:
                 listed = zip(range(many), _HEX.findall(row[4]), strict=False)
                 codes.known.update({first + more: _written(each) for more, each in listed})
@@ -343,11 +345,12 @@ class Hidden:
 def _pages(streams: dict[int, tuple[bytes, bytes]], says: dict[int, bytes]) -> Iterator[tuple[bytes, bool]]:
     """What a page draws, each with whether it is a piece that stands on a page of another: the parts of one page's contents
     together. No other stream draws text (a picture, a font, a table)."""
-    used = set[int]()
+    used, asked = set[int](), set[int]()
     for head in says.values():
         found = _CONTENTS.search(head)
         numbers = [int(each) for each in _REFERENCE.findall(found[1] or found[2] or b"")] if found is not None else []
-        if len(numbers) == 1 and numbers[0] not in streams:  # a list that is an object of its own
+        if len(numbers) == 1 and numbers[0] not in streams and numbers[0] not in asked:  # a list that is an object of its own
+            asked.add(numbers[0])
             numbers = [int(each) for each in _REFERENCE.findall(says.get(numbers[0], b""))]
         parts = [number for number in dict.fromkeys(numbers) if number in streams and number not in used]
         if parts:
@@ -361,7 +364,7 @@ def _pages(streams: dict[int, tuple[bytes, bytes]], says: dict[int, bytes]) -> I
 def hidden_text(data: bytes, tick: Callable[[int], None] | None = None, budget: Budget | None = None) -> Hidden:
     """The hidden text of the PDF `data`; empty where there is none or where it is not read."""
     budget, made = budget or Budget(), []
-    if len(data) > FILE_MAX or min(budget.decoded, budget.tokens, budget.kept) <= 0 or b"/Encrypt" in data:
+    if len(data) > FILE_MAX or min(budget.decoded, budget.tokens, budget.kept) <= 0:
         return Hidden()
     try:
         says: dict[int, bytes] = {}
@@ -370,7 +373,7 @@ def hidden_text(data: bytes, tick: Callable[[int], None] | None = None, budget: 
             says[number] = head
             if raw is not None:
                 streams[number] = (head, raw)
-        fonts, box = _fonts(says, streams), _paper(says)
+        fonts, box = _fonts(says, streams, budget), _paper(says)
         for raw, apart in _pages(streams, says):
             if _DRAWS.search(raw) is None:
                 continue
@@ -390,13 +393,17 @@ def _lines(made: list[list[tuple[str, bool]]], certain: bool) -> str:
     return "\n".join(line for line in lines if line)
 
 
-def _fonts(says: dict[int, bytes], streams: dict[int, tuple[bytes, bytes]]) -> dict[str, list[_Codes | None]]:
+def _fonts(says: dict[int, bytes], streams: dict[int, tuple[bytes, bytes]], budget: Budget) -> dict[str, list[_Codes | None]]:
     """The tables of characters by the name a page gives a font. Two pages may use one name for two fonts: both are kept."""
     tables: dict[int, _Codes | None] = {}
+    made: dict[int, _Codes] = {}  # by the stream: many fonts may name one
     for number, head in says.items():
         found = _TO_UNICODE.search(head)
         if found is not None and int(found[1]) in streams:
-            tables[number] = _codes(streams[int(found[1])][1])
+            table = int(found[1])
+            if table not in made:
+                made[table] = _codes(streams[table][1], budget)
+            tables[number] = made[table]
         elif b"/Font" in head and b"/Subtype" in head:
             tables[number] = None
     fonts: dict[str, list[_Codes | None]] = {}
