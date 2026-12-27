@@ -1,6 +1,8 @@
 """2.0.0: one verdict on each skill from its findings together. It stands beside them and changes nothing."""
 import dataclasses
 import json
+import re
+from pathlib import Path
 from types import SimpleNamespace
 
 import jsonschema
@@ -124,3 +126,18 @@ def test_a_notice_about_a_skill_means_not_read_in_full_unless_it_is_known_not_to
 
 def test_the_exempt_notices_are_notices():
     assert set(NOTICE_CODES) >= skill_verdicts.NOT_ABOUT_READING
+
+
+def test_the_page_lists_the_rules_of_both_kinds():
+    page = (Path(__file__).parents[2] / "docs" / "verdicts.md").read_text(encoding="utf-8")
+
+    def listed(start: str) -> set[str]:
+        line = next(line for line in page.splitlines() if line.startswith(start))
+        given, family = set(), ""
+        for word in re.findall(r"SW-[A-Z]+-\d{3}|\b\d{3}\b", line):
+            family = word[:-3] if word.startswith("SW-") else family
+            given.add(word if word.startswith("SW-") else family + word)
+        return given
+
+    assert listed("- Signs of an attack:") == verdict.ATTACK
+    assert listed("- Common practices:") == verdict.COMMON
