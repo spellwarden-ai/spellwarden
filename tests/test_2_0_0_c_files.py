@@ -5,7 +5,7 @@ import pytest
 from spellwarden_scan import RuleSet, scan_skill_package
 from spellwarden_scan.package import Package
 from spellwarden_scan.rules import attack_text as at
-from spellwarden_scan.rules import cloned_files, command_texts, textmap
+from spellwarden_scan.rules import cloned_files, command_texts, textmap, textread
 
 RULES = RuleSet.baseline()
 HEAD = "---\nname: helper\ndescription: Helps.\nlicense: MIT\nmetadata:\n  version: 1.0.0\n---\n\n# Helper\n\n"
@@ -314,3 +314,23 @@ def test_052_a_long_command_or_loop_is_read_to_its_end(text, expected):
 def test_009_an_index_behind_many_others():
     many = ",".join(f"https://proxy{n}.golang.org" for n in range(60))
     assert graded("009", f"GOPROXY={many},https://{HOST}/go go install example.org/k@v1.0.0") == "medium"
+
+
+def test_006_a_word_with_many_choices_is_not_known():
+    assert graded("006", "rm -rf {build,dist}") == "low"
+    assert graded("006", "rm -rf {" + ",".join(f"b{n}" for n in range(40)) + ",/}") == "medium"
+
+
+def test_the_pieces_of_a_word_with_choices_are_read_as_one_text(monkeypatch):
+    read = []
+    real = textread.text
+    monkeypatch.setattr(textread, "text", lambda node: read.append(1) or real(node))
+    package = Package.build({"a.sh": b"#!/bin/bash\nrm -rf {a,b,c}{d,e,f}{g,h}{i,j}{k,l}{m,n}\n"})
+    word = next(node for source in textmap.sources(package) for node in textread.descendants(source.root) if node.type == "concatenation")
+    read.clear()
+    assert textread.sh_value(word) is None and len(read) == 1
+
+
+def test_009_an_install_that_goes_on_past_what_is_read_keeps_its_weight():
+    many = " ".join(f"left-example-{n}" for n in range(400))
+    assert graded("009", f"npm install -g {many} react@npm:acme-react") == "low<medium"

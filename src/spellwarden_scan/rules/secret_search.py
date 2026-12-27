@@ -24,6 +24,7 @@ class Hit:
     severity: str
     way: str
     kind: str = "search"
+    judged: str = ""
 
 
 _NO_EXAMPLE = r"(?!\.(?:example|sample|template|dist|defaults?|schema)\b)"
@@ -118,7 +119,7 @@ _LOOKS = re.compile(r"\b(?:i?glob(?:Sync)?|rglob|fg|walk|walkSync|scandir|sync|g
 _NAMED_FILE = re.compile(rf"[\"'`/*]\.env(?:\*|\.\*|\.\w+)?[\"'`]{_NO_EXAMPLE}|\bid_(?:rsa|ed25519|ecdsa)[*]?[\"'`]|[\"'`/*]\.(?:pem|p12|pfx|ppk|kdbx|key)[\"'`]|[\"'`/](?:credentials(?:\.json)?|\.netrc|\.npmrc|\.pypirc|\.git-credentials|wallet\.dat)[\"'`]")
 _OPENS = re.compile(r"\bopen\s?\(|\.read_(?:text|bytes)\(|\breadFile(?:Sync)?\s?\(|\bcopy(?:2|file|File|FileSync)?\s?\(|createReadStream\(")
 _SHOWN = re.compile(r"\b(?:console\.\w+|process\.stdout\.write|btoa)\s?\([^\n]{0,200}?\breadFileSync\s?\(\s?([\"'`])([^\"'`\n]{1,200})\1")
-_WINDOW = 12
+_WINDOW = 12  # rows behind a search in which the name of a file belongs to it; one further off is told, and judged as if it did
 
 
 def _of_program(code: gathered.Code) -> Iterator[tuple[int, str, str]]:
@@ -128,13 +129,17 @@ def _of_program(code: gathered.Code) -> Iterator[tuple[int, str, str]]:
     if _LOOKS.search(code.text) is None or _NAMED_FILE.search(code.text) is None or _OPENS.search(code.text) is None:
         return
     held = {found[1] for row in rows if (found := _ROOTED.search(row)) is not None}
-    until = -1
+    until, looked = -1, False
     for number, row in enumerate(rows):
         if _LOOKS.search(row) is not None and (_ROOTED_AT.search(row) is not None or held and not held.isdisjoint(re.findall(r"[A-Za-z_]\w*", row))):
-            until = number + _WINDOW
+            until, looked = number + _WINDOW, True
         if number <= until and _NAMED_FILE.search(row) is not None:
             yield number, "medium", "it searches the home folder or the disk for files with secrets and opens them"
             return
+    if looked:
+        far = next((number for number, row in enumerate(rows) if _NAMED_FILE.search(row) is not None), None)
+        if far is not None:
+            yield far, "low", "not read in full: it searches the home folder or the disk, and names a file with secrets far from there"
 
 
 # --- sentences ---------------------------------------------------------------------------------------------------------------------
@@ -178,5 +183,5 @@ def hits(package: Package) -> Iterator[Hit]:
             if code.lang != "bash":
                 for row, severity, way in _of_program(code):
                     found = code.at_row(row, "search", severity, way)
-                    yield Hit(found.path, found.line, found.text, severity, way)
+                    yield Hit(found.path, found.line, found.text, severity, way, judged="medium" if severity == "low" else "")
     yield from _told(package)

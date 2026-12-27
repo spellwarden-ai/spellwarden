@@ -53,8 +53,14 @@ def _trusts(text: str) -> bool:
     return "trusted" in text.lower() and any(not from_address._under(found[1].lower().partition(":")[0], from_address._MIRRORS) for found in _TRUSTED.finditer(text))
 
 
+_SEGMENT = 4000  # characters of one install that are read for what it names
+
+
 def not_by_name(package: Package, line: str, start: int, family: str) -> bool:
-    words = re.split(r"[;|&]|\s#", line[start:start + 4000], maxsplit=1)[0].split()
+    part = re.split(r"[;|&]|\s#", line[start:start + _SEGMENT], maxsplit=1)[0]
+    if len(part) == _SEGMENT:
+        return True  # it goes on past what is read here: not known to bring packages by their names
+    words = part.split()
     if family == "go":
         return any(host and not _under(host, _OF_GO) for host in map(_host_of_module, words))
     if family == "brew":
@@ -83,7 +89,7 @@ def other_npm(package: Package, line: str, family: str) -> bool:
 
 _TOOLS = re.compile(r"\b(?:go[ \t]{1,9}(?:install|run|get)|brew[ \t]{1,9}(?:tap|install)|deno[ \t]{1,9}(?:install|run|i)|nix[ \t]{1,9}(?:run|shell|develop|profile)|nix-env|nix-shell|composer|bunx|bun[ \t]{1,9}x|luarocks|"
                     r"dotnet[ \t]{1,9}(?:tool|add|nuget)|uvx?|pipx|pip[\d.]*|npm|npx|pnpm|yarn|bun)\b")
-_SPAN = re.compile(r"`([^`\n]{6,600})`")
+_SPAN = re.compile(r"`([^`\n]{6,})`")
 _REPOSITORY = re.compile(r"(?:git\+(?:https|ssh)://|https://)(?:[^\s/@]{1,80}@)?((?:[\w-]{1,60}\.){0,3}(?:github\.com|gitlab\.com|bitbucket\.org|codeberg\.org))/([^\s\"'`]{1,300})", re.IGNORECASE)
 _REF = re.compile(r"(?:@|#(?:commit=|semver:)?|\?(?:ref|rev)=|/(?:tarball|archive|releases/download)/(?:refs/tags/)?)([\w.+-]+?)(?:\.tar\.gz|\.tgz|\.zip)?(?:[#&/].*)?$")
 _FIXED = re.compile(r"(?:[\w.-]*[-_@/])?v?\d+(?:\.\d+)+[\w.+-]*|[0-9a-f]{7,40}", re.IGNORECASE)

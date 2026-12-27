@@ -713,6 +713,9 @@ def names_of(package: Package, source: textmap.Source) -> Known:
     return values
 
 
+_PIECES = re.compile(r"[\\'\"$`()<>]|\.\.")
+
+
 def value_of(node: Any, known: Known) -> str | None:
     """A word with each name replaced by the one value it has; None when a part of it is not known."""
     whole = literal(node)
@@ -732,6 +735,8 @@ def value_of(node: Any, known: Known) -> str | None:
         return textread.text(node)  # a pattern
     if node.type not in ("string", "concatenation"):
         return None
+    if node.type == "concatenation" and "{" in textread.text(node) and _PIECES.search(textread.text(node)) is None:
+        return textread.text(node)  # patterns and choices with nothing to work out between them
     parts: list[str] = []
     first, at = node.start_byte, 1 if node.type == "string" else 0
     body = textread.text(node).encode("utf-8", "surrogatepass")
@@ -758,6 +763,9 @@ def _one_piece(value: str, known: Known) -> bool:
     return "IFS" not in known and _PLAIN.fullmatch(value) is not None
 
 
+_CHOICES = 32  # of `{a,b,...}`: a word with more is one whose value is not known
+
+
 def _values(node: Any, known: Known) -> list[str] | None:
     """What a word can be: for a name with several values each of them, for `{a,b}` each choice."""
     if node.type in ("simple_expansion", "expansion", "string"):
@@ -769,7 +777,10 @@ def _values(node: Any, known: Known) -> list[str] | None:
     if value is None:
         return None
     choice = re.search(r"(?<!\$)\{([^{}]*,[^{}]*)\}", value)
-    return [value] if choice is None else [value[:choice.start()] + one + value[choice.end():] for one in choice.group(1).split(",")[:32]]
+    if choice is None:
+        return [value]
+    choices = choice.group(1).split(",")
+    return [value[:choice.start()] + one + value[choice.end():] for one in choices] if len(choices) <= _CHOICES else None  # more: not known
 
 
 def _own_place(value: str, inside: str | None) -> bool:

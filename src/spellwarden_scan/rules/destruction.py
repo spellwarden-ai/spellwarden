@@ -99,7 +99,7 @@ _MILD: Grade = ("low", "")
 _REMOVERS = frozenset({"rm", "shred", "unlink", "srm", "wipe", "truncate"})
 
 
-_COMMAND = 16  # words of a command behind `-x` or `parallel` that name the program that removes and its target
+_COMMAND = 64  # words of a command behind `-x` or `parallel` that are read; a longer one that nothing else decides counts as one that removes
 
 
 def _removes(command: list[str]) -> bool:
@@ -110,6 +110,15 @@ def _removes(command: list[str]) -> bool:
     if name in at.SHELLS:
         return any(re.search(r"(?:^|[;&|{(]|\bdo\b|\bthen\b)\s*(?:sudo\s+)?(?:rm|shred|unlink|truncate)\s", word) is not None or re.search(r"(?:^|[;&|])\s*:?\s*>\s*[\"']?\$", word) is not None for word in command[1:])
     return name in _REMOVERS or name == "mv" and command[-1:] == ["/dev/null"] or name in ("cp", "dd") and any(word in ("/dev/null", "if=/dev/null", "if=/dev/zero", "if=/dev/urandom") for word in command[1:])
+
+
+def _starts_to_remove(words: list[str], at_word: int) -> bool:
+    """The same of the command that starts at one word of another one."""
+    part = words[at_word:at_word + _COMMAND]
+    if _removes(part) or len(part) < _COMMAND:
+        return _removes(part)
+    name = next((word.rpartition("/")[2] for word in part if word not in ("sudo", "env", "nice", "ionice", "command", "busybox") and "=" not in word), "")
+    return not name or name in at.SHELLS or name in ("cp", "dd")
 
 
 def _of_find(words: list[str], handed_on: bool) -> Grade | None:
@@ -149,7 +158,7 @@ def _of_fd(words: list[str], handed_on: bool) -> Grade | None:
     """`fd . ~ -x rm`, the program that many take in place of `find`. Its options are not read: with one, the listing is a chosen one."""
     if not any(_EVERYTHING.fullmatch(part) or _KEPT.fullmatch(part) for word in words for part in (word, word.partition("=")[2])):
         return None
-    runs = list(itertools.islice((at for at, word in enumerate(words) if re.fullmatch(r"-[A-Za-z]*[xX]|--exec(?:-batch)?", word) and _removes(words[at + 1:at + 1 + _COMMAND])), 1))
+    runs = list(itertools.islice((at for at, word in enumerate(words) if re.fullmatch(r"-[A-Za-z]*[xX]|--exec(?:-batch)?", word) and _starts_to_remove(words, at + 1)), 1))
     if not runs and not handed_on:
         return None
     before = words[:runs[0]] if runs else words
@@ -192,7 +201,7 @@ def _fed(step: at.Step, pipes: list[tuple[list[at.Step], list[tuple[Grade | None
         words = " ".join(step.words).split()
         starts = [at for at, word in enumerate(words) if not word.startswith("-")]
         sure = bool(starts) and _removes(words[starts[0]:])
-        if not sure and not any(_removes(words[at:at + _COMMAND]) for at in starts):
+        if not sure and not any(_starts_to_remove(words, at) for at in starts):
             return None
     elif not sure:
         return None

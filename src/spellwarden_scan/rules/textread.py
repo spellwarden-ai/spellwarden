@@ -477,6 +477,9 @@ def sh_value(node: Any, resolve: Resolver | None = None) -> str | None:
                 parts.append(value)
         return "".join(parts)
     if kind == "concatenation":
+        whole = text(node)
+        if "{" in whole and _WORKED_OUT.search(whole) is None:  # `{a,b}{c,d}.txt`: many pieces of plain text, read as the one text they are
+            return None if _is_pattern(whole) else whole
         pieces = [sh_value(child, resolve) for child in node.children]
         if any(piece is None for piece in pieces):
             return None
@@ -495,13 +498,14 @@ def sh_value(node: Any, resolve: Resolver | None = None) -> str | None:
     return None
 
 
+_WORKED_OUT = re.compile(r"[\\'\"$`()<>]")  # a quote, a backslash or something the shell works out
 _GLOB_META = re.compile(r"[*?\[]")
 _BRACE_EXPANSION = re.compile(r"\{[^{}]*(?:,|\.\.)[^{}]*\}")
 
 
 def _is_pattern(raw: str) -> bool:
     """An unquoted word with a glob metacharacter (`*`, `?`, `[`) or a brace expansion (`{a,b}`, `{1..3}`) that no backslash escapes."""
-    bare = re.sub(r"\\.", "", raw, flags=re.DOTALL)
+    bare = re.sub(r"\\.", "", raw, flags=re.DOTALL) if "\\" in raw else raw
     return _GLOB_META.search(bare) is not None or _BRACE_EXPANSION.search(bare) is not None
 
 
