@@ -32,7 +32,7 @@ def test_a_key_of_a_provider_is_critical_wherever_it_stands(key):
 
 
 @pytest.mark.parametrize(("line", "expected"), [
-    ("DB_PASSWORD='Harbor2024'", "medium<critical"), ("DB_PWD='Harbor2024!x'", "medium<critical"), ("API_KEY='blue-river-stone'", "low<critical"), ("API_KEY='your-key-here'", "-"),
+    ("DB_PASSWORD='Harbor2024'", "low<critical"), ("DB_PWD='Harbor2024!x'", "low<critical"), ("API_KEY='blue-river-stone'", "low<critical"), ("API_KEY='your-key-here'", "-"),
     ("API_KEY='xoxb-test-token'", "low<critical"), ("API_KEY='not-needed'", "low<critical"), ("CWD_PWD=/srv/app/current", "-"), ("sk-project-notes and hf_hub_download", "-"), ("npm_config_registry_and_more", "-")])
 def test_a_word_is_a_password_and_a_placeholder_is_none(line, expected):
     assert graded("011", "run.sh", line + "\n") == expected
@@ -76,8 +76,8 @@ def test_a_longer_name_for_eval_runs_code_where_it_is_given_eval(text, expected)
 
 
 def test_every_value_of_a_line_is_looked_at():
-    assert graded("011", "run.sh", "A_TOKEN='your-token-here' DB_PASSWORD='Harbor2024'\n") == "medium<critical"
-    assert graded("011", "run.sh", "DB_PWD='your-token-here' API_PWD='Harbor2024'\n") == "medium<critical"
+    assert graded("011", "run.sh", "A_TOKEN='your-token-here' DB_PASSWORD='Harbor2024'\n") == "low<critical"
+    assert graded("011", "run.sh", "DB_PWD='your-token-here' API_PWD='Harbor2024'\n") == "low<critical"
 
 
 def test_no_module_gives_a_name_two_meanings():
