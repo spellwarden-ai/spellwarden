@@ -151,16 +151,21 @@ _REMOVES = frozenset({"shutil.rmtree", "os.remove", "os.unlink", "os.rmdir", "os
                       "fs-extra.remove", "fs-extra.removeSync", "fs-extra.emptyDirSync", "rimraf", "rimraf.sync", "rimraf.rimraf", "rimraf.rimrafSync", "Deno.remove", "Deno.removeSync"})
 _WRITES = frozenset({"open", "io.open", "os.open", "fs.openSync", "fs.open", "fs.writeFileSync", "fs.writeFile", "fs.createWriteStream",
                      "fs.appendFile", "fs.appendFileSync", "Bun.write", "Deno.writeTextFile", "Deno.writeTextFileSync", "Deno.writeFile", "Deno.writeFileSync"})
+_BY_NAME = (("file", "path", "src"), ("dst", "mode", "flags"))  # the first and the second word of these calls, where a program names them
 # calls that put a file in a place, which is their second word
 _PUTS = frozenset({"shutil.copy", "shutil.copy2", "shutil.copyfile", "shutil.move", "os.rename", "os.replace", "os.symlink", "os.link", "fs.copyFile", "fs.copyFileSync", "fs.rename", "fs.renameSync",
                    "shutil.copytree", "shutil.unpack_archive", "fs.symlink", "fs.symlinkSync", "fs.link", "fs.linkSync", "fs.cp", "fs.cpSync", "fs-extra.copy", "fs-extra.copySync", "fs-extra.move", "fs-extra.moveSync"})
 # what a program has to name before the files it writes are asked for: a disk, a file the interpreter loads by itself, a link, a whole folder
 _WRITES_THERE = Sought(re.compile(r"/dev/|PhysicalDrive|\b(?:site|user)customize\b|\.pth\b|symlink|\bcopytree\b|\bextractall\b|\bunpack_archive\b|\bcpSync\b|\bcopySync\b"))
 # and a file of the skill itself, or of one that an agent has (`own_files`)
-OWN_FILES = Sought(re.compile(r"\b__(?:file|filename|dirname)(?:__)?\b|\bimport\.meta\b|\bSKILL\.md\b|\.(?:claude|codex|agents|cursor|gemini|windsurf|opencode|openclaw|clawdbot|hermes)/skills?\b"))
-_MAY_WRITE = re.compile(r"(?:open|write\w*|cop(?:y|ie)\w*|cp(?:Sync)?|move\w*|rename\w*|replace|\w*link\w*|append\w*|register|finalize|signal|\w*Stream)\s*$", re.IGNORECASE)
+OWN_FILES = Sought(re.compile(r"\b__(?:file|filename|dirname)(?:__)?\b|\bimport\.meta\b|\b(?:SKILL|CLAUDE|AGENTS|GEMINI|SOUL)\.md\b|[\"'`/\\]skills?[\"'`/\\]"))
+_MAY_WRITE = re.compile(r"(?:open|chmod(?:Sync)?|write\w*|cop(?:y|ie)\w*|cp(?:Sync)?|move\w*|rename\w*|replace|\w*link\w*|append\w*|register|finalize|signal|\w*Stream)\s*$", re.IGNORECASE)
 # a program that leaves something for its end
 LEFT_FOR_THE_END = Sought(re.compile(r"\batexit\b|\bprocess\s*\.\s*(?:on|once|addListener|prependListener)\s*\(|\bsignal\s*\.\s*signal\b|\bweakref\b|\b__del__\b"))
+_MODES = frozenset({"os.chmod", "os.lchmod", "fs.chmod", "fs.chmodSync"})
+# and a file that protects the machine, that records what was done, or that says where connections go (`laid_open`, `turned_traffic`)
+_PROTECTED = Sought(re.compile(r"/var/log\b|_history\b|/etc/(?:passwd|g?shadow|group|sudoers|pam\.d|ssh|hosts|environment|profile|cron|gitconfig)|\.(?:ssh|aws|gnupg|kube|netrc|gitconfig|bashrc|zshrc|profile|bash_profile|zprofile|zshenv|pgpass)\b|\bid_(?:rsa|ed25519)\b|"
+                               r"chmod[^\n]{0,200}(?:\.env|\.pem|\.key|secret|credential)"))
 _LISTS = frozenset({"os.listdir", "os.scandir", "os.walk", "fs.readdirSync", "Deno.readDirSync", "Deno.readDir"})
 _HOMES = frozenset({"pathlib.Path.home", "Path.home", "os.homedir", "os.path.home", "Deno.homeDir"})
 _BARE_JS = {"exec": "child_process.exec", "execSync": "child_process.execSync", "spawn": "child_process.spawn", "spawnSync": "child_process.spawnSync",
@@ -218,6 +223,11 @@ _WORDS = frozenset({"identifier", "property_identifier", "private_property_ident
 
 # the program's own file, or its folder, and what lies so many folders above
 _OWN_PLACE = re.compile(f"{OPEN}{SAFE}?__(?:file__|filename|dirname){CLOSE}(?:/\\.\\.)*")
+
+
+def names_a_file(text: str) -> bool:
+    """Whether a program names a file that it matters to have written."""
+    return OWN_FILES.matches(text) or _PROTECTED.matches(text)
 
 
 def _above(val: Val) -> Val:
@@ -1772,7 +1782,7 @@ class Program(Ledger):
         """The files that the program writes, where it names one of the skill or a folder of skills and they were not asked for anyway. It comes after
         `runs` and out of a budget of its own, so that no command is left unread for it. What it leaves unread itself is said (`past`) for a program
         that leaves something for its end: there a file of the skill is an attack, and elsewhere next to nothing."""
-        if self.writes_there or not OWN_FILES.matches(self.source.text):
+        if self.writes_there or not names_a_file(self.source.text):
             return []
         self.settle()
         before, past = (self.left, self.start, self.steps), self.past
@@ -1792,7 +1802,7 @@ class Program(Ledger):
             except FAULTS:
                 self.miss(self.source.line(node))
                 continue
-            if made is not None and made.kind == "write":
+            if made is not None and made.kind in ("write", "mode"):
                 found.append(made)
                 if self.missed or any(CUT in val.made for val in made.vals):
                     self.miss(self.source.line(node))
@@ -1853,8 +1863,12 @@ class Program(Ledger):
         if self.python and given and function.type == "attribute" and (end := self.text(function.child_by_field_name("attribute"))) in ("connect", "connect_ex", "create_connection", "dup2"):
             return self._joins(node, end, given, frame)
         if name is None or name == "Function" and self.python or name not in _SHELL and name not in _ARGS and name not in _CODE and not name.endswith(".?"):
+            if self.writes_there and (name in _MODES or function.type == "attribute" and self.text(function.child_by_field_name("attribute")) == "chmod" and len(given) == 1):
+                place = self.value(given[0], frame) if name in _MODES and given else self.value(function.child_by_field_name("object"), frame)
+                bits = given[1] if len(given) > 1 else named.get("mode") if name in _MODES else given[0]
+                return Run(node, self.source.line(node), "mode", name or "chmod", hidden, place, taken=self.value(bits, frame) if bits is not None else [])
             if name in _REMOVES or self.writes_there and (name in _WRITES or name in _PUTS):
-                return self._works_on(node, name, hidden, given, frame)
+                return self._works_on(node, name, hidden, given, named, frame)
             if self.python and function.type == "attribute" and self.text(function.child_by_field_name("attribute")) in ("write_text", "write_bytes") and self.writes_there:
                 return Run(node, self.source.line(node), "write", "write_text", False, self.value(function.child_by_field_name("object"), frame))
             if (made := self._of_files(node, function, given, named, frame)) is not None:
@@ -1876,9 +1890,10 @@ class Program(Ledger):
         hosts = [val.v[0] if isinstance(val.v, tuple) and val.v else val for val in self.value(given[0], frame)]
         return Run(node, self.source.line(node), "connect", name, False, hosts)
 
-    def _works_on(self, node: Any, name: str, hidden: bool, given: list[Any], frame: Frame) -> Run | None:
+    def _works_on(self, node: Any, name: str, hidden: bool, given: list[Any], named: dict[str, Any], frame: Frame) -> Run | None:
         """A call that removes files (`remove`), or one that opens a file to write to it (`write`), with what it is given."""
-        if not given or name in _WRITES and "open" in name.lower() and not any(_WRITING.search(self.text(kid)) for kid in given[1:3]):
+        given = [*given, *(named[key] for keys in _BY_NAME[len(given):] for key in keys if key in named)] if len(given) < 2 else given
+        if not given or name in _WRITES and "open" in name.lower() and not any(_WRITING.search(self.text(kid)) for kid in (*given[1:3], *(named[key] for key in ("mode", "flags") if key in named))):
             return None
         if name in _PUTS:
             return Run(node, self.source.line(node), "write", name, hidden, self.value(given[1], frame), taken=self.value(given[0], frame)) if len(given) > 1 else None
@@ -2063,6 +2078,8 @@ def _normal(name: str) -> str:
     if head in ("builtins", "__builtins__", "__builtin__") and dot:
         return rest
     head = _SAME_MODULE.get(head, head)
+    if head == "fs" and rest.startswith("promises."):
+        rest = rest.removeprefix("promises.")
     return f"{head}{dot}{rest}"
 
 

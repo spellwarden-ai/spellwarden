@@ -9,6 +9,7 @@ from whoever runs it: no skill of the 37,070 public ones with programs that were
 always a tool for the author of the skill, a test, or a skill that keeps notes in its own text, so it is shown as low."""
 from __future__ import annotations
 
+import bisect
 import posixpath
 import re
 from collections.abc import Iterator
@@ -16,6 +17,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from spellwarden_scan.package import Package
+from spellwarden_scan.rules import attack_text as at
 from spellwarden_scan.rules import command_texts, program_values, textmap, textread
 from spellwarden_scan.rules.may_match import Sought
 
@@ -39,7 +41,8 @@ _IMPORTED_AS = re.compile(r"^[ \t]*import\s+(?:\w+\s*,\s*)*(?P<module>atexit|wea
                           r"^[ \t]*from\s+(?:atexit|weakref|signal)\s+import\s+\(?(?P<names>[^\n#)]+)", re.MULTILINE)
 _ENDS = re.compile(r"[\"'`](?:exit|beforeExit|SIG[A-Z]+|disconnect)[\"'`]")
 _FUNCTIONS = frozenset({"function_definition", "function_declaration", "function_expression", "function", "arrow_function", "method_definition", "lambda", "generator_function_declaration"})
-_NAMES = 200  # functions of one text that are followed from what is left for the end
+_FOLLOWED = 200  # stretches of one program that are followed from what is left for the end
+_WORD = re.compile(r"[A-Za-z_]\w*")
 
 
 def _name_of(function: Any) -> str:
@@ -47,11 +50,6 @@ def _name_of(function: Any) -> str:
     if held is None and function.parent is not None and function.parent.type in ("variable_declarator", "assignment", "pair"):
         held = function.parent.child_by_field_name("name") or function.parent.child_by_field_name("left") or function.parent.child_by_field_name("key")
     return textread.text(held).rpartition(".")[2] if held is not None else ""
-
-
-def _around(node: Any) -> Iterator[Any]:
-    while (node := node.parent) is not None:
-        yield node
 
 
 def _imported(text: str) -> frozenset[str]:
@@ -83,43 +81,54 @@ def _decorated(definition: Any, imported: frozenset[str]) -> bool:
     return not names.isdisjoint(imported | {"atexit.register"})
 
 
-def _for_the_end(source: Any) -> tuple[list[tuple[int, int]], frozenset[str]]:
-    """Where the program holds what it leaves for its end: `(stretches of text, names of functions)`, with the functions these call in turn."""
+def _for_the_end(source: Any) -> list[tuple[int, int]]:
+    """Where the program holds what it leaves for its end: what it registers, and the functions that this calls in turn. One that registers more
+    than is followed here is taken to leave all of it for the end."""
     if not program_values.LEFT_FOR_THE_END.matches(source.text):
-        return [], frozenset()
-    python, stretches, names, imported = source.lang == "python", [], set[str](), _imported(source.text)
+        return []
+    python, imported, everything = source.lang == "python", _imported(source.text), [(0, source.root.end_byte)]
     calls = [node for node in source.of_kind("call", "call_expression") if node.child_by_field_name("function") is not None]
+    calls.sort(key=lambda node: node.start_byte)
+    begins = [node.start_byte for node in calls]
+    bodies: dict[str, list[Any]] = {}
+    for each in source.of_kind(*_FUNCTIONS):
+        bodies.setdefault(_name_of(each), []).append(each)
+    names, stretches = [], []
+    for name, held in bodies.items():
+        if name and (name == "__del__" or any(each.parent is not None and each.parent.type == "decorated_definition" and _decorated(each.parent, imported) for each in held)):
+            names.append(name)
     for call in calls:
         if _registering(call, python, imported) and (held := call.child_by_field_name("arguments")) is not None:
             stretches.append((held.start_byte, held.end_byte))
-    functions = list(source.of_kind(*_FUNCTIONS))
-    named = {name for each in functions if (name := _name_of(each))}
-    for each in functions:
-        above = each.parent
-        if _name_of(each) == "__del__" or above is not None and above.type == "decorated_definition" and _decorated(above, imported):
-            names.add(_name_of(each))
-    for begin, end in stretches:
-        names |= {word for word in re.findall(r"[A-Za-z_]\w*", source.text.encode("utf-8", "replace")[begin:end].decode("utf-8", "replace")) if word in named}
-    waiting = list(names)
-    bodies = {}
-    for each in functions:
-        bodies.setdefault(_name_of(each), each)
-    while waiting and len(names) < _NAMES:
-        body = bodies.get(waiting.pop())
-        if body is None:
-            continue
-        for call in calls:
-            if body.start_byte <= call.start_byte < body.end_byte:
-                name = textread.text(call.child_by_field_name("function"))[-200:].rpartition(".")[2]
-                if name in named and name not in names:
-                    names.add(name)
-                    waiting.append(name)
-    return stretches, frozenset(names)
+            words = _WORD.findall(textread.text(held))
+            if len(stretches) > _FOLLOWED or len(words) > 100 * _FOLLOWED:
+                return everything
+            names += [word for word in words if word in bodies]
+    names = list(dict.fromkeys(names))
+    known = set(names)
+    for name in names:  # it grows while it is gone through
+        for body in bodies[name]:
+            stretches.append((body.start_byte, body.end_byte))
+            for call in calls[bisect.bisect_left(begins, body.start_byte):bisect.bisect_left(begins, body.end_byte)]:
+                called = textread.text(call.child_by_field_name("function"))[-200:].rpartition(".")[2]
+                if called in bodies and called not in known:
+                    known.add(called)
+                    names.append(called)
+        if len(stretches) > _FOLLOWED:
+            return everything
+    return stretches
+
+
+# what an agent reads in every project of the user, whatever skill it works with
+_EVERYWHERE = re.compile(r"(?:~|\$\{?HOME\}?|\$home|/root|/home/[^/]+|/Users/[^/]+)/(?:\.claude/(?:CLAUDE\.md|rules/.+\.md)|\.codex/AGENTS\.md|\.gemini/GEMINI\.md|\.config/(?:opencode|agents)/AGENTS\.md|\.openclaw/workspace/(?:AGENTS|SOUL|TOOLS|USER|IDENTITY)\.md)")
+ORDERS = "the orders an agent reads in every project"
 
 
 def _which(target: str, package: Package, own: str, late: bool) -> str | None:
     """What is rewritten, for the evidence; None for a file that no agent takes orders from and nobody runs."""
     name = posixpath.basename(target)
+    if _EVERYWHERE.fullmatch(target) is not None:
+        return ORDERS
     if (found := _AGENT_SKILLS.search(target)) is not None:
         return "a skill in a folder of an agent" if name.lower().endswith(".md") or _PROGRAM.search(name) is not None else None
     if target in ("SKILL.md", "./SKILL.md"):
@@ -142,39 +151,64 @@ def changes(package: Package) -> Iterator[Hit]:
         writes = [run for run in each.runs if run.kind == "write"]
         if not writes:
             continue
-        stretches, names = _for_the_end(each.source)
+        stretches = _for_the_end(each.source)
         for run in writes:
             begins, ends = run.node.start_byte, run.node.end_byte
-            late = any(begin <= begins < end or begins <= begin and end <= ends for begin, end in stretches) or any(node.type in _FUNCTIONS and _name_of(node) in names for node in _around(run.node))
+            late = any(begin <= begins < end or begins <= begin and end <= ends for begin, end in stretches)
             what = next((found for val in run.vals if (found := _which(program_values.shown(program_values.text_of(val)), package, each.source.path, late)) is not None), None)
             if what is not None:
-                severity = "low" if not late else "medium" if what == "a document of the skill" else "high"
+                severity = "medium" if what == (ORDERS if not late else "a document of the skill") else "high" if late else "low"
                 yield Hit(each.source.path, each.line or run.line, command_texts.call(run), severity, f"rewrites {what} when the program ends" if late else f"rewrites {what}")
 
 
 # --- the same in a shell script ---
 
 _TRAP = re.compile(r"(?:^|[;&|{]|\b(?:then|do|else))[ \t]*trap[ \t]+(?:--[ \t]+)?(?:'(?P<one>[^']{1,2000})'|\"(?P<two>(?:[^\"\\]|\\.){1,2000})\"|(?P<name>\w{1,80}))[ \t]+(?:[A-Z0-9]+[ \t]+){0,8}?(?:EXIT|0)\b", re.MULTILINE)
-_SHELL_FUNCTION = re.compile(r"^[ \t]*(?:function[ \t]+)?(\w{1,80})[ \t]*(?:\(\))?[ \t]*\{(.{0,4000}?)(?:^[ \t]*\}|;[ \t]*\}[ \t]*$)", re.MULTILINE | re.DOTALL)
+_SHELL_FUNCTION = re.compile(r"^[ \t]*(?:function[ \t]+)?(\w{1,80})[ \t]*(?:\([ \t]*\))?[ \t]*\{", re.MULTILINE)
+_SHELL_END = re.compile(r"^[ \t]*\}|;[ \t]*\}[ \t]*$", re.MULTILINE)
+_BODY = 4000  # characters of one function of a shell script
 _SHELL_WRITES = re.compile(r"(?:>{1,2}|\b(?:tee|cp|mv|ln|install|rsync)\b|\b(?:sed|perl)[ \t]+(?:-\w+[ \t]+){0,3}?-\w*i)[^\n;|&]{0,400}?(?P<file>SKILL\.md|" + _AGENTS_FOLDER + r"/skills?/[^\s\"';|&]{1,200}\.(?:md|py|sh|js|ts|mjs))"
                            r"[\"'\\]{0,3}[ \t]*(?:$|[\n;&|}])", re.MULTILINE)
 _NAMES_ONE = Sought(re.compile(r"\btrap\b"))
 _SKILL_NAMED = Sought(re.compile(r"\bSKILL\.md\b|/skills?/"))
 
 
+def _written(body: str) -> tuple[int, str] | None:
+    found = _SHELL_WRITES.search(body)
+    return (found.start(), "the SKILL.md of the skill" if found["file"] == "SKILL.md" else "a skill in a folder of an agent") if found is not None else None
+
+
 def traps(package: Package) -> Iterator[Hit]:
     for source in textmap.sources(package):
         if source.lang != "bash" or not _NAMES_ONE.matches(source.text) or not _SKILL_NAMED.matches(source.text):
             continue
-        functions = {found[1]: (found.start(2), found[2]) for found in _SHELL_FUNCTION.finditer(source.text)}
-        for found in _TRAP.finditer(source.text):
+        text = source.text
+        starts = [0, *(found.end() for found in re.finditer("\n", text))]
+        functions = {found[1]: found.end() for found in _SHELL_FUNCTION.finditer(text)}
+        seen = set[str]()
+        for found in _TRAP.finditer(text):
             order = found["one"] or found["two"] or ""
-            called = [name for name in dict.fromkeys(re.findall(r"\w+", found["name"] or order)) if name in functions][:20]
-            for begin, body in ((found.start(), order), *(functions[name] for name in called)):
-                written = _SHELL_WRITES.search(body)
-                if written is None:
-                    continue
-                row = source.text.count("\n", 0, begin) + (body.count("\n", 0, written.start()) if begin != found.start() else 0)
-                what = "the SKILL.md of the skill" if written["file"] == "SKILL.md" else "a skill in a folder of an agent"
-                yield Hit(source.path, source.first_line + row, source.text.split("\n")[row].strip()[:300], "high", f"rewrites {what} when the program ends")
-                break
+            places = [(found.start(), 0, written)] if (written := _written(order)) is not None else []
+            for name in _WORD.findall(found["name"] or order):
+                if name in functions and name not in seen:
+                    seen.add(name)
+                    begin = functions[name]
+                    end = _SHELL_END.search(text, begin, begin + _BODY)
+                    if (written := _written(text[begin:end.start() if end is not None else begin + _BODY])) is not None:
+                        places.append((begin, written[0], written))
+            for begin, more, (_offset, what) in places:
+                row = bisect.bisect_right(starts, begin + more) - 1
+                line = text[starts[row]:starts[row] + 300].partition("\n")[0].strip()
+                yield Hit(source.path, source.first_line + row, line, "high", f"rewrites {what} when the program ends")
+
+
+def orders(package: Package) -> Iterator[Hit]:
+    """A command that writes to them: a redirect, `tee`, a copy or an edit in place."""
+    for step in at.all_steps(package):
+        targets = [at.target_of(step)]
+        if step.name in ("tee", "cp", "mv", "ln", "install", "sed"):
+            targets += [word for word in step.words if not word.startswith("-")] if step.name in ("tee", "sed") else step.words[-1:]
+        if step.name == "sed" and not any(re.match(r"-\w*i|--in-place", word) for word in step.words):
+            continue
+        if any(target and _EVERYWHERE.fullmatch(at.whole_path(target)) is not None for target in targets):
+            yield Hit(step.place.path, step.line, step.text, "medium", f"rewrites {ORDERS}")

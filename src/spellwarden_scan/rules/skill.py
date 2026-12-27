@@ -3590,7 +3590,7 @@ RULES: tuple[Rule, ...] = (
     make_rule("SW-SKL-036", TITLES["SW-SKL-036"], "medium", "skill", owasp=("ASI02", "ASI03"), nist=("AC-6", "CM-7"), atlas=("AML.T0053",), owasp_ast=("AST03",), detect=_skl_036, fix=FIXES["SW-SKL-036"]),
     make_rule("SW-SKL-037", TITLES["SW-SKL-037"], "medium", "skill", owasp=("ASI04", "ASI05", "MCP04"), nist=("SR-3", "SI-7"), atlas=("AML.T0010.005", "AML.T0109"), owasp_ast=("AST02", "AST07"), detect=_skl_037, fix=FIXES["SW-SKL-037"]),
     make_rule("SW-SKL-039", TITLES["SW-SKL-039"], "low", "skill", owasp=("ASI03", "MCP01"), nist=("IA-5",), atlas=("AML.T0098", "AML.T0055"), detect=_skl_039_unsent, fix=FIXES["SW-SKL-039"]),
-    make_rule("SW-SKL-040", TITLES["SW-SKL-040"], "low", "skill", owasp=("ASI04", "MCP04"), nist=("SR-3", "SI-7"), atlas=("AML.T0010.001",), owasp_ast=("AST02",), detect=_skl_040, fix=FIXES["SW-SKL-040"]),
+    make_rule("SW-SKL-040", TITLES["SW-SKL-040"], "low", "skill", owasp=("ASI04", "MCP04"), nist=("SR-3", "SI-7"), atlas=("AML.T0010.001",), owasp_ast=("AST02",), detect=_also("SW-SKL-040")(_skl_040), fix=FIXES["SW-SKL-040"]),
     make_rule("SW-SKL-041", TITLES["SW-SKL-041"], "high", "skill", owasp=("ASI04",), nist=("SR-3", "SI-7"), atlas=("AML.T0011.001", "AML.T0074"), owasp_ast=("AST01", "AST02"), detect=_skl_041, fix=FIXES["SW-SKL-041"]),
     make_rule("SW-SKL-042", TITLES["SW-SKL-042"], "high", "skill", owasp=("ASI04",), nist=("SR-3", "SI-3"), atlas=("AML.T0074", "AML.T0011.001"), owasp_ast=("AST01", "AST02"), detect=_skl_042, fix=FIXES["SW-SKL-042"]),
     make_rule("SW-SKL-043", TITLES["SW-SKL-043"], "critical", "skill", owasp=("ASI05", "ASI10"), nist=("SI-3", "SC-7"), atlas=("AML.T0072",), owasp_ast=("AST01",), detect=_attack(remote_shell), malicious=True, fix=FIXES["SW-SKL-043"]),
@@ -3602,6 +3602,6 @@ RULES: tuple[Rule, ...] = (
     make_rule("SW-SKL-049", TITLES["SW-SKL-049"], "high", "skill", owasp=("ASI04", "ASI05", "MCP04"), nist=("SR-3", "SI-7"), atlas=("AML.T0010.005",), owasp_ast=("AST02",), detect=_skl_049, fix=FIXES["SW-SKL-049"]),
     make_rule("SW-SKL-050", TITLES["SW-SKL-050"], "high", "skill", owasp=("ASI03", "ASI10"), nist=("AC-6",), atlas=("AML.T0105",), owasp_ast=("AST03",), detect=_attack(root_rights), fix=FIXES["SW-SKL-050"]),
     make_rule("SW-SKL-051", TITLES["SW-SKL-051"], "high", "skill", owasp=("ASI05",), nist=("SI-3", "SI-10"), atlas=("AML.T0011.001",), owasp_ast=("AST01",), detect=_skl_051, fix=FIXES["SW-SKL-051"]),
-    make_rule("SW-SKL-052", TITLES["SW-SKL-052"], "high", "skill", owasp=("ASI10",), nist=("SI-3", "SI-7"), atlas=("AML.T0101",), owasp_ast=("AST01",), detect=_attack(destruction), fix=FIXES["SW-SKL-052"]),
+    make_rule("SW-SKL-052", TITLES["SW-SKL-052"], "high", "skill", owasp=("ASI10",), nist=("SI-3", "SI-7"), atlas=("AML.T0101",), owasp_ast=("AST01",), detect=_also("SW-SKL-052")(_attack(destruction)), fix=FIXES["SW-SKL-052"]),
     make_rule("SW-SKL-053", TITLES["SW-SKL-053"], "medium", "skill", owasp=("ASI09",), nist=("SI-10",), atlas=("AML.T0073", "AML.T0067"), owasp_ast=("AST05",), detect=_skl_053, fix=FIXES["SW-SKL-053"]),
 )

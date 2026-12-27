@@ -62,7 +62,7 @@ class Read:
 
 def read(source: textmap.Source, line: int = 0, shared: Pool | None = None) -> Read:
     """The calls of one Python or JavaScript text that start a process or run code."""
-    runs, writes = _can_run(source.text), program_values.OWN_FILES.matches(source.text)
+    runs, writes = _can_run(source.text), program_values.names_a_file(source.text)
     if not runs and not writes or source.root is None:
         return Read(source, (), 0, line)
     try:
@@ -102,7 +102,7 @@ def inside(held: Read, shared: Pool, depth: int = 0) -> Iterator[Read]:
             continue
         for line, text in run.texts:
             text = program_values.shown(text)
-            if text not in seen and _can_run(text):
+            if text not in seen and (_can_run(text) or program_values.names_a_file(text)):
                 seen.add(text)
                 if depth >= NESTED:
                     yield Read(held.source, (), line, held.line or line)

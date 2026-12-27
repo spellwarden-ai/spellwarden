@@ -196,8 +196,14 @@ _INSTALLS = re.compile(r"\b(?:pip[3x]?|uvx?|p?npm|npx|yarn|bunx?|poetry|pdm|cond
 _LOOSE_ADDRESS = re.compile(r"\bhttp://|\bhttps://(?:[^\s/@]{0,80}@)?(?:\d{1,3}\.\d|\[|0x|\d{8})", re.IGNORECASE)
 
 
+# what `turned_traffic`, `laid_open` and `own_files` ask for beside it
+_ALSO = Sought(re.compile(r"insteadof|\bhttps?\.(?:\S{0,200}\.)?proxy\b|\bset\s+(?:https?-)?proxy\b|-set\w{0,20}proxy|system\.proxy|/etc/hosts\b|_(?:BASE_URL|API_BASE|PROXY)=[^\n]{0,200}>|/dev/(?:zero|u?random)\b|"
+                          r"\bchmod\b[^\n]{0,200}(?:/etc|/usr|/bin|\s/|\.ssh|\.aws|\.kube|\.gnupg|\.netrc|\.env|\.pem|\.key|\.p12|\.pfx|secret|credential|\bid_)|\bkill\s[^\n]{0,40}-1\b|\byes\b[^\n]{0,200}>|"
+                          r"\.(?:claude|codex|gemini|opencode|agents)/(?:CLAUDE|AGENTS|GEMINI|rules/)", re.IGNORECASE))
+
+
 def _of_interest(text: str) -> bool:
-    return WANTED.matches(text) or "http" in text.lower() and _LOOSE_ADDRESS.search(text) is not None and _INSTALLS.search(text) is not None
+    return WANTED.matches(text) or _ALSO.matches(text) or "http" in text.lower() and _LOOSE_ADDRESS.search(text) is not None and _INSTALLS.search(text) is not None
 
 
 def wanted(text: str) -> bool:

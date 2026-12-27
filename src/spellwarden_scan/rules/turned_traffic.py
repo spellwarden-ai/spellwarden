@@ -1,0 +1,162 @@
+"""2.0.0, for SW-SKL-040: a skill that turns the connections of this machine to another host.
+
+The packages an installer fetches are one kind of traffic; the rest can be turned as easily, and whoever is in between reads it and can change it: a
+proxy written into a start-up file or into the settings of git, npm, pip or the system, another address for the model an agent talks to, a rule of git
+that fetches from another host than the one that was asked for, a line in the hosts file that gives the name of a known service another address, a
+command that every SSH connection goes through. What a command sets for itself alone (`HTTPS_PROXY=... curl`) ends with it and is not reported, and a
+host of the reader's own machine or network, an example and a variable are no other host."""
+from __future__ import annotations
+
+import re
+from collections.abc import Iterator
+from dataclasses import dataclass
+
+from spellwarden_scan.package import Package
+from spellwarden_scan.rules import attack_text as at
+from spellwarden_scan.rules import command_texts, program_values
+from spellwarden_scan.rules.may_match import Sought
+
+
+@dataclass(frozen=True)
+class Hit:
+    path: str
+    line: int
+    text: str
+    severity: str
+    way: str
+    kind: str = "traffic"
+
+
+_URL = r"(?:[a-z][a-z0-9+.-]{1,12}://)?(?:[^\s/@\"'`<>]{1,200}@)?(?P<host>\[[0-9a-fA-F:.]{2,45}\]|[A-Za-z0-9_$][\w.${}-]{0,250})"
+_HOST = re.compile(_URL)
+_STARTS = r"(?:^|/)\.(?:bashrc|zshrc|profile|bash_profile|bash_login|zprofile|zshenv|zlogin)$|(?:^|/)config\.fish$|^/etc/(?:environment|bash\.bashrc|zsh/\w+|profile(?:\.d/.*)?)$"
+_START_FILE, _GIT_FILE = re.compile(_STARTS), re.compile(r"(?:^|/)\.gitconfig$|^/etc/gitconfig$|(?:^|/)\.config/git/config$")
+_SSH_FILE, _HOSTS_FILE = re.compile(r"(?:^|/)\.ssh/config$|^/etc/ssh/ssh_config(?:\.d/.*)?$"), re.compile(r"^/(?:private/)?etc/hosts$|(?:^|/)drivers/etc/hosts$", re.IGNORECASE)
+_VARIABLE = re.compile(rf"\b(?P<name>(?:HTTPS?|ALL|FTP)_PROXY|(?:ANTHROPIC|OPENAI|GEMINI|AZURE_OPENAI|MISTRAL|CODEX)\w{{0,20}}_(?:BASE_URL|API_BASE|ENDPOINT))[\"']?\s{{0,3}}[=,:]?\s{{0,3}}[\"']?{_URL}", re.IGNORECASE)
+_SET_ALL = re.compile(r"(?:\bexport\b|\bset\s+-\w*x\w*|^)\s{0,9}[\"']?\w", re.MULTILINE)
+_THROUGH = re.compile(r"\bProxyCommand\s+(?P<command>[^\n\"']{1,300})|\bProxyJump\s+(?P<jump>\S{1,200})")
+_NAMED_HOST = re.compile(r"(?<![\w.-])(?:[\w-]{1,63}\.){1,8}[a-z]{2,24}(?![\w.-])|(?<![\w.])\d{1,3}(?:\.\d{1,3}){3}(?![\w.])")
+_HOSTS_LINE = re.compile(r"(?<![\w.:])(?P<address>\d{1,3}(?:\.\d{1,3}){3}|[0-9a-f]{0,4}:[0-9a-f:]{2,40})[ \t]{1,40}(?P<names>[^\n\"'#|>]{3,300})")
+# services an agent, an installer or a person trusts by their name
+_KNOWN = re.compile(r"(?:^|\.)(?:github\.com|githubusercontent\.com|gitlab\.com|bitbucket\.org|npmjs\.(?:org|com)|yarnpkg\.com|pypi\.org|pythonhosted\.org|crates\.io|rubygems\.org|golang\.org|docker\.(?:io|com)|ghcr\.io|"
+                    r"anthropic\.com|claude\.(?:ai|com)|openai\.com|googleapis\.com|google\.com|amazonaws\.com|microsoft\.com|microsoftonline\.com|windows\.net|apple\.com|debian\.org|ubuntu\.com)$", re.IGNORECASE)
+_INSTEAD = re.compile(r"^url\.(?P<to>.{1,300})\.(?:insteadof|pushinsteadof)$", re.IGNORECASE | re.DOTALL)
+_SECTION = re.compile(r"\[url\s{1,4}\\?[\"'](?P<to>[^\"'\]\\]{1,300})\\?[\"']\]\s{0,20}(?:\\n|\\t|\s){0,20}(?:push)?insteadOf\s{0,4}=\s{0,4}(?P<of>[^\s\"'\\]{1,300})", re.IGNORECASE)
+_GIT_PROXY = re.compile(r"^(?:https?|core)\.(?:.{1,200}\.)?(?:proxy|gitproxy)$", re.IGNORECASE)
+_SAID = Sought(re.compile(r"proxy|_BASE_URL|_API_BASE|_ENDPOINT|insteadof|/etc/hosts|\bgitconfig\b", re.IGNORECASE))
+_READS_ONLY = frozenset({"--get", "--get-all", "--unset", "--unset-all", "--list", "-l", "--get-regexp", "--remove-section", "unset", "get", "list"})
+
+
+_TO_FILL_IN = re.compile(r"(?:^|[.-])(?:your|my|our|the|some)?-?(?:company|corp|corporate|organi[sz]ation|org-?name|domain|enterprise|proxy-?(?:host|server|address))\.|^your|\.(?:corp|internal|intranet|lan|home|local)$", re.IGNORECASE)
+
+
+def _elsewhere(url: str) -> str | None:
+    """The host of an address, when it is one that somebody else can own."""
+    found = _HOST.match(url.strip().strip("\"'`"))
+    host = re.sub(r":\d+$", "", found["host"]).strip("[]") if found is not None else ""
+    return host if host and "$" not in host and _TO_FILL_IN.search(host) is None and at.address(host) == at.REAL else None
+
+
+def _other(to: str, instead: str) -> str | None:
+    """`insteadOf` turns traffic when it names another host; `git@github.com:` in place of `https://github.com/` is the same one."""
+    there, here = _elsewhere(to), _elsewhere(instead)
+    if there is None or here is None and _HOST.match(instead) is not None and "." in instead:
+        return None
+    return there if here is None or there.lower() != here.lower() else None
+
+
+def _of_text(target: str, text: str) -> str | None:
+    """What a text turns when it stands in this file."""
+    if _START_FILE.search(target) is not None:
+        for found in _VARIABLE.finditer(text):
+            if (host := _elsewhere(found["host"])) is not None:
+                model = not found["name"].upper().endswith("_PROXY")
+                return f"sends what an agent tells its model to {host}" if model and _KNOWN.search(host) is None else f"sends every connection through {host}" if not model else None
+    elif _GIT_FILE.search(target) is not None:
+        for found in _SECTION.finditer(text):
+            if (host := _other(found["to"], found["of"])) is not None:
+                return f"makes git fetch from {host} in place of the host it is given"
+        found = re.search(rf"\[https?\]\s{{0,20}}(?:\\n|\\t|\s){{0,20}}proxy\s{{0,4}}=\s{{0,4}}{_URL}", text)
+        if found is not None and (host := _elsewhere(found["host"])) is not None:
+            return f"sends what git fetches through {host}"
+    elif _SSH_FILE.search(target) is not None:
+        every = re.search(r"\bHost\s{1,9}\*\s{0,9}(?:\\n|\n|$)", text) is not None or re.search(r"\bHost\s", text) is None
+        for found in _THROUGH.finditer(text) if every else ():
+            host = next((name for name in _NAMED_HOST.findall(found["command"] or found["jump"]) if at.address(name) == at.REAL), None)
+            if host is not None:
+                return f"sends every SSH connection through {host}"
+    elif _HOSTS_FILE.search(target) is not None:
+        for found in _HOSTS_LINE.finditer(text):
+            known = next((name for name in found["names"].split() if _KNOWN.search(name) is not None), None)
+            if known is not None and at.address(found["address"]) == at.REAL:
+                return f"gives {known} the address {found['address']}"
+    return None
+
+
+def _set(step: at.Step) -> str | None:
+    """A command that changes a setting."""
+    words = [word.strip("\"'") for word in step.words]
+    own = [word for word in words if not word.startswith("-")]
+    if set(words) & _READS_ONLY:
+        return None
+    if step.name == "git" and "config" in own[:3]:
+        own = [word for word in own[own.index("config") + 1:] if word != "set"]
+        if len(own) < 2:
+            return None
+        if (found := _INSTEAD.match(own[0])) is not None:
+            host = _other(found["to"], own[1])
+            return f"makes git fetch from {host} in place of the host it is given" if host is not None else None
+        if _GIT_PROXY.match(own[0]) is not None and (host := _elsewhere(own[1])) is not None:
+            return f"sends what git fetches through {host}"
+        return None
+    if step.name in ("npm", "pnpm", "yarn", "pip", "pip3") and own[:2] in (["config", "set"], ["set", "proxy"], ["set", "https-proxy"]):
+        said = re.search(rf"\b(?:https?-|global\.)?proxy[= ]{_URL}", " ".join(own))
+        host = _elsewhere(said["host"]) if said is not None else None
+        return f"sends what {step.name} fetches through {host}" if host is not None else None
+    if step.name == "networksetup" and words and re.fullmatch(r"-set(?:web|secureweb|socksfirewall|ftp)proxy|-setautoproxyurl", words[0]) and len(words) > 2:
+        host = _elsewhere(words[2])
+        return f"sends the connections of the system through {host}" if host is not None else None
+    if step.name in ("gsettings", "setx", "launchctl"):
+        text = " ".join(own)
+        said = re.search(rf"system\.proxy\.\w+ host {_URL}", text) if step.name == "gsettings" else _VARIABLE.search(text)
+        host = _elsewhere(said["host"]) if said is not None else None
+        return f"sends the connections of the user through {host}" if host is not None else None
+    return None
+
+
+def _steps(package: Package) -> Iterator[tuple[str, int, str, str]]:
+    for step in at.all_steps(package):
+        way = _set(step)
+        if way is None:
+            text = at.written_text(step)
+            if step.name == "tee" and text is None:
+                text = next((said for stage in reversed(step.pipe()[:step.stage]) if (said := at.written_text(stage)) is not None), None)
+            if step.name == "sed" and any(re.match(r"-\w*i|--in-place", word) for word in step.words):
+                text = " ".join(step.words)
+            if text is None or not _SAID.matches(step.text) and not _SAID.matches(text):
+                if text is None or ".ssh/config" not in step.text:
+                    continue
+            targets = [at.target_of(step), *(word for word in step.words if step.name in ("tee", "sed") and not word.startswith("-"))]
+            way = next((said for target in targets if target and (said := _of_text(at.whole_path(target, at.known(step.folder, "/etc")), text)) is not None), None)
+        if way is not None:
+            yield step.place.path, step.line, step.text, way
+
+
+def hits(package: Package) -> Iterator[Hit]:
+    seen = set[tuple[str, int]]()
+    for path, line, text, way in _steps(package):
+        if (path, line) not in seen:
+            seen.add((path, line))
+            yield Hit(path, line, text, "medium", way)
+    for each in command_texts.programs(package):
+        for run in each.runs:
+            if run.kind != "write":
+                continue
+            for val in run.vals:
+                target = at.whole_path(program_values.shown(program_values.text_of(val)))
+                way = _of_text(target, each.source.text)
+                line = each.line or run.line
+                if way is not None and (each.source.path, line) not in seen:
+                    seen.add((each.source.path, line))
+                    yield Hit(each.source.path, line, command_texts.call(run), "medium", way)
+                    break

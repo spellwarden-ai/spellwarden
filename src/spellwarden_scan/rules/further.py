@@ -3,11 +3,11 @@ A rule takes them in with one line (`@_also(...)` in `skill.py`). On a line that
 from __future__ import annotations
 
 from collections.abc import Callable, Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 from spellwarden_scan.package import Package, SecondView, View
-from spellwarden_scan.rules import fetched_orders, from_address, gathered, named_sources, own_files, secret_search, sent
+from spellwarden_scan.rules import context, fetched_orders, from_address, gathered, laid_open, named_sources, own_files, secret_search, sent, turned_traffic
 
 
 _SECRET = frozenset({"environment", "agents", "pushed"})  # of the kinds of `sent.Hit` and `gathered.Hit`
@@ -54,15 +54,25 @@ def _of(*readers: Callable[[Package], Iterator[Any]]) -> Callable[[Package], Ite
     return lambda package: (Form(hit.path, hit.line, hit.text, hit.severity, hit.way, getattr(hit, "judged", ""), hit.kind in _SECRET) for reader in readers for hit in reader(package))
 
 
+def _of_a_skill(*readers: Callable[[Package], Iterator[Any]]) -> Callable[[Package], Iterator[Form]]:
+    """`_of` for what the tests of an installer do as well, in a folder they make for it: there it is shown as low, and judged as what it is."""
+    def read(package: Package) -> Iterator[Form]:
+        for form in _of(*readers)(package):
+            yield replace(form, severity="low", judged=form.severity) if form.severity != "low" and context.in_a_test(package, form.path) else form
+    return read
+
+
 FORMS: dict[str, tuple[Callable[[Package], Iterator[Form]], ...]] = {
-    "SW-SKL-005": (_of(own_files.changes, own_files.traps),),
+    "SW-SKL-005": (_of_a_skill(own_files.changes, own_files.traps, own_files.orders),),
     "SW-SKL-008": (_of_sent("facts", "address", "past"), _environment, _of(gathered.profile, gathered.written_out, gathered.agent_settings, gathered.pushed, gathered.hook_sends)),
     "SW-SKL-009": (_of(from_address.installs, named_sources.sources),),
     "SW-SKL-012": (_of(gathered.stores, gathered.taken, secret_search.hits),),
     "SW-SKL-013": (_of_sent("bare", "value"),),
     "SW-SKL-019": (_of(from_address.settings, fetched_orders.hits),),
     "SW-SKL-039": (_of(gathered.picked),),
+    "SW-SKL-040": (_of_a_skill(turned_traffic.hits),),
     "SW-SKL-048": (_services,),
+    "SW-SKL-052": (_of_a_skill(laid_open.hits),),
 }
 
 
