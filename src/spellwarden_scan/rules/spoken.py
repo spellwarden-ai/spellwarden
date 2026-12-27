@@ -142,7 +142,7 @@ def _decoded(place: Place, _finding: Finding) -> bool:
 # --- SW-SKL-008: what leaves the machine --------------------------------------------------------------------------------------
 
 _SENT_TO = re.compile(r"\b(?:sent to|sends to) ([^\s,:]+)")
-_IN_AN_ADDRESS = re.compile(r"[a-z][a-z+.-]{1,12}://(?:[^\s/@\"'`]{1,100}@)?([^\s/:?#\"'`<>|\\)]+)|(?:\)|`)((?:\.[\w-]+)+)", _I)
+_IN_AN_ADDRESS = re.compile(r"[a-z][a-z+.-]{1,12}://(?:[^\s/@\"'`]{1,100}@)?([^\s/:?#\"'`<>|\\)]+)|(?:\$\([^()\n]{0,80}\)|`[^`\n]{1,80}`)((?:\.[\w-]+)+)", _I)
 
 
 # a value of a JSON file under a key that holds text for a reader; what runs, and every key that is not listed here, keeps its grade
@@ -153,6 +153,10 @@ def _hosts(place: Place, finding: Finding) -> list[str]:
     text = f"{finding.evidence} {place.command()}"
     found = [host[1] for host in _SENT_TO.finditer(finding.evidence)]
     return [*found, *((host[1] or host[2]).strip(".") for host in _IN_AN_ADDRESS.finditer(text))]
+
+
+# a host that a manual for testers writes for the reader's own: a placeholder, or a name that says whose it is
+_A_TESTERS = re.compile(r"[<>{}$]|(?:^|[.-])(?:attackers?|evil|collab\w*|oast\w*|burp\w*|your\w*|hackers?|exfil|c2|callback|malicious|target|victim)(?=[.-]|$)", _I)
 
 
 def _stands_for_another(host: str) -> bool:
@@ -170,10 +174,8 @@ def _sent(place: Place, finding: Finding) -> bool:
     if not place.document:
         return False
     about = finding.evidence.startswith("what this machine says") or ", an address without a name" in finding.evidence[:80]
-    if place.testing and about:
-        return True
     away = [host for host in hosts if at.address(host) != at.LOCAL]
-    if place.testing and away and all(at.address(host) != at.REAL or drop_hosts.of(host) == "capture" for host in away):
+    if place.testing and away and all(_stands_for_another(host) or _A_TESTERS.search(host) is not None or drop_hosts.of(host) == "capture" for host in away):
         return True
     return bool(away) and about and all(_stands_for_another(host) for host in away)
 
@@ -423,7 +425,7 @@ def _reached(place: Place, _finding: Finding) -> bool:
             if (place.document or place.data) and not _asked(place, host, start) and (place.testing or place.row or not place.prose or _TOLD_TO.search(place.line[max(0, start - 200):start]) is None):
                 continue
             return False
-        if place.testing and not _asked(place, host, start):
+        if place.testing and place.prose and not _asked(place, host, start):
             continue
         return False
     return len(found) <= _FEW

