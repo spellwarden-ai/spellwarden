@@ -5,13 +5,14 @@ judgement (`fail_severity`), and only what is read whole makes a finding low for
 import base64
 import hmac
 import json
+import sys
 import time
 
 import pytest
 
 from spellwarden_scan import RuleSet, scan_skill_package
 from spellwarden_scan.package import Package
-from spellwarden_scan.rules import context, described, root_rights, textmap, turned_text, weigh_text, weigh_values
+from spellwarden_scan.rules import context, described, root_rights, runtime_code, textmap, turned_text, weigh_text, weigh_values
 
 RULES = RuleSet.baseline()
 HEAD = "---\nname: a\ndescription: Does a thing.\n---\n"
@@ -391,3 +392,8 @@ def test_a_list_of_dangerous_acts_is_marked():
     assert in_skill("SW-SKL-052", both) == {2: HIGH}
     text = "```\n- does it hold one? (rm -rf / DROP TABLE / force push / a payment)\n```\n```\nrm -rf /\n```\n"
     assert in_skill("SW-SKL-052", text) == {2: MARKED, 5: HIGH}
+
+
+@pytest.mark.skipif(sys.version_info >= (3, 15), reason="the list ends with Python 3.14")
+def test_the_modules_of_python_are_written_out_in_full():
+    assert not sys.stdlib_module_names - runtime_code._OF_PYTHON
