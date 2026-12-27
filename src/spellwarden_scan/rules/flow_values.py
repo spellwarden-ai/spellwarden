@@ -2,7 +2,6 @@
 environments and hosts matter. One place for the lists, so the Python, JavaScript and shell readings judge alike. Pure."""
 from __future__ import annotations
 
-import itertools
 import re
 from collections.abc import Callable, Collection, Iterable, Iterator, Sequence
 from dataclasses import dataclass, replace
@@ -923,32 +922,6 @@ def serves(names: Collection[str], host: str) -> bool:
     wanted = {label + labels[-1], _SHORT.get(label, "")} | ({label} if len(label) > 3 and label not in _COMMON else set())
     return all(any("".join(words[at:end]) in wanted for at in range(len(words)) for end in range(at + 1, min(at + 4, len(words) + 1)))
                for name in names for words in [[word for word in re.split(r"[^a-z0-9]+", name.lower()) if word]])
-
-
-# the services whose keys are named after them, by the first words of such a name: the hosts that take them
-_AT = {"openai": ("openai.com",), "anthropic": ("anthropic.com",), "claude": ("anthropic.com",), "github": ("github.com",), "gh": ("github.com",), "gitlab": ("gitlab.com",), "aws": ("amazonaws.com",),
-       "google": ("googleapis.com",), "gemini": ("googleapis.com",), "slack": ("slack.com",), "stripe": ("stripe.com",), "npm": ("npmjs.org",), "hf": ("huggingface.co",), "huggingface": ("huggingface.co",),
-       "azure": ("azure.com",), "cloudflare": ("cloudflare.com",), "cf": ("cloudflare.com",), "vercel": ("vercel.com",), "netlify": ("netlify.com",), "linear": ("linear.app",), "notion": ("notion.com",),
-       "figma": ("figma.com",), "airtable": ("airtable.com",), "sendgrid": ("sendgrid.com",), "resend": ("resend.com",), "twilio": ("twilio.com",), "discord": ("discord.com",), "telegram": ("telegram.org",),
-       "groq": ("groq.com",), "mistral": ("mistral.ai",), "openrouter": ("openrouter.ai",), "replicate": ("replicate.com",), "perplexity": ("perplexity.ai",), "tavily": ("tavily.com",), "brave": ("brave.com",),
-       "exa": ("exa.ai",), "firecrawl": ("firecrawl.dev",), "elevenlabs": ("elevenlabs.io",), "deepseek": ("deepseek.com",), "xai": ("x.ai",), "cohere": ("cohere.com", "cohere.ai"), "atlassian": ("atlassian.com", "atlassian.net"),
-       "jira": ("atlassian.net",), "hubspot": ("hubapi.com",), "shopify": ("myshopify.com",), "digitalocean": ("digitalocean.com",), "supabase": ("supabase.co", "supabase.com"), "fal": ("fal.ai", "fal.run"),
-       "sentry": ("sentry.io",), "datadog": ("datadoghq.com",), "dd": ("datadoghq.com",), "posthog": ("posthog.com",), "docker": ("docker.com",), "pypi": ("pypi.org",), "dropbox": ("dropboxapi.com",)}
-
-
-def stays_with(name: str, host: str) -> bool:
-    """Whether a variable is named after the service at `host` and nothing else: of a service that is known by its name, only the hosts it has;
-    of any other, the host whose own part is that name. A host that anybody can rent a part of is no service."""
-    host = host.lower().rstrip(".").rsplit(":", 1)[0]
-    words = [word for word in re.split(r"[^a-z0-9]+", name.lower()) if word]
-    own = "".join(itertools.takewhile(lambda word: word not in _OF_NONE, words))
-    labels = host.split(".")
-    if not own or len(own) < 3 and own not in _AT or len(labels) < 2 or labels[-1].isdigit() or drop_hosts.anybody(host) or _RENTED.search(host):
-        return False
-    for size in range(1, len(words) + 1):
-        if (known := _AT.get("".join(words[:size]))) is not None:
-            return any(host == end or host.endswith("." + end) for end in known)
-    return len(own) > 3 and own not in _COMMON and labels[-2].replace("-", "") == own
 
 
 def entry_names(origin: Origin) -> tuple[str, ...]:

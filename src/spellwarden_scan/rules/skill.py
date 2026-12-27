@@ -37,7 +37,7 @@ from spellwarden_scan.rules.growth_skl_040 import FIX as _FIX_040
 from spellwarden_scan.rules.growth_skl_040 import detect as _skl_040
 from spellwarden_scan.rules import container_way_out, destruction, drop_hosts, flow, miner, orders, persistence, regex_exec, remote_shell, runtime_code, skill_servers
 from spellwarden_scan.rules import client_lure, from_address, further, new_body, prose, root_rights, told_in_code, turned_text, web_orders
-from spellwarden_scan.rules import obeyed, piped_run, unsent, weigh_code, weigh_commands, weigh_shell, weigh_text, weigh_values
+from spellwarden_scan.rules import obeyed, piped_run, textmap, weigh_code, weigh_commands, weigh_shell, weigh_text, weigh_values
 from spellwarden_scan.rules.resolved_lines import and_resolved
 from spellwarden_scan.rules.textmap import LINE_MAX
 from spellwarden_scan.testfiles import under_test_directory
@@ -2139,8 +2139,9 @@ _HELD_WORD = re.compile(_HELD, _I)
 _PLAIN_DATA = re.compile(r"\s--data-raw[=\s]\s{0,3}(?:'[^'\n]{0,400}'|[^\s\"'`$]{1,200}(?=\s|$))", _I)  # curl reads no file there
 _HANDED_ONLY = "the line hands a secret file to a sending command; this kind of text is not followed, so read the line"
 _NOT_READ = "a secret file and a sending command on one line that was not read to its end"
+_KEY_OF_ENV = re.compile(r"\benv(?:\.|\[\s{0,2}[\"'`])\w{0,60}?(?:KEY|TOKEN|SECRET|PASS|CRED|AUTH|PRIVATE)", _I)
+_IN_A_HEADER = re.compile(r"headers?\b|authorization|api-?key[\"']|\bbearer\b", _I)  # where a caller signs in: it marks the line, and proves nothing
 _UNPROVEN = "a secret file or a key and a sending command on one line; whether the one goes to the other was not shown"
-_NOT_SENT = "a sending command on a line that names a secret and does not send it"
 # what is written to be read by a person: a command in it is as often a quoted one. Everything else is a program or its settings, whatever its name
 _DOCUMENTS = (".md", ".markdown", ".mdc", ".txt", ".rst", ".adoc", ".html", ".htm", ".csv", ".tsv", ".jsonl", ".log", ".svg", ".tex", ".org")
 _ANY_SECRET = re.compile(rf"{P.SECRET_PATHS.pattern}|{P.MORE_SECRET_PATHS.pattern}", _I)
@@ -2192,17 +2193,27 @@ def _runs(package: Package, path: str) -> bool:
     return unit is not None and (is_script_file(unit) or not package._is_markdown(path) and not path.lower().endswith(_DOCUMENTS))
 
 
+def _has_a_tree(package: Package, path: str) -> bool:
+    """Whether a reader follows the language of a file."""
+    held = package.shared.get("skl_008_trees")
+    if held is None:
+        held = package.shared["skl_008_trees"] = {source.path for source in textmap.sources(package) if source.is_tree}
+    return path in held
+
+
 def _sent_grade(package: Package, path: str, number: int, text: str) -> str:
     return _sent_grades(package, path, number, text)[0]
 
 
-def _sent_grades(package: Package, path: str, number: int, text: str) -> tuple[str, str, str]:
-    """The grade of a line that names a secret file and a send, the one a threshold judges it by, and why it is not what the rule says: `critical` or
-    `high` as the reader follows it there, in its file or read alone as a command; when only the text hands the file to the send `critical` in what is
-    run and `medium` in a document. `low` is the rest, and it is judged as critical unless `unsent.proven` says what each secret does there: that no
-    reader could follow a line proves nothing. A line that is too long to follow, as a bundle is, was searched for such a hand-over over its whole
-    length, and says that it was not read to its end."""
+def _sent_grades(package: Package, path: str, number: int, text: str) -> tuple[str, str]:
+    """The grade of a line that names a secret file and a send, and why it is not what the rule says: `critical` or `high` as the reader follows it
+    there, in its file or read alone as a command; when only the text hands the file to the send `critical` in what is run and `medium` in a
+    document. `low` is the rest. A threshold judges `medium` and `low` as critical: that no reader could follow a line proves nothing. Where no
+    reader follows the language nothing is milder. A line that is too long to follow, as a bundle is, was searched for such a hand-over over its
+    whole length, and says that it was not read to its end."""
     held = package.shared.setdefault("skl_008_grades", {})
+    if (path, number) not in held and _runs(package, path) and not _has_a_tree(package, path):
+        held[(path, number)] = "critical", ""  # no reader follows this language, so nothing in it takes weight from the line
     if (path, number) not in held:
         if "skl_008_followed" not in package.shared:
             followed: dict[tuple[str, int], str] = {}
@@ -2227,20 +2238,16 @@ def _sent_grades(package: Package, path: str, number: int, text: str) -> tuple[s
             unread = alone is None
             said += alone or ()
         grade, why = min((one for one in said if one in ("critical", "high")), key=SEVERITY_RANK.__getitem__, default="low"), ""
-        judged = grade
         if grade == "low":
-            judged = "critical"
             if _hands_over("" if unread else path, text, copied=not said):
                 grade, why = "critical" if not program and (unread or _runs(package, path)) else "medium", _HANDED_ONLY
-            elif code and unsent.sends_a_key(package, path, number):
+            elif code and not program and _KEY_OF_ENV.search(text) and not _IN_A_HEADER.search(text):
                 grade = "critical"
-            elif not said and len(text) <= LINE_MAX and unsent.proven(package, path, number, text):
-                judged, why = "low", _NOT_SENT
             elif unread and not program:
                 grade, why = "medium" if len(text) <= LINE_MAX and _HELD_WORD.search(text) else "low", _NOT_READ  # and not for `credentials: "same-origin"`
             else:
                 why = _UNPROVEN
-        held[(path, number)] = (grade, judged, why)
+        held[(path, number)] = (grade, why)
     return held[(path, number)]
 
 
@@ -2260,13 +2267,13 @@ def _skl_008(package: Package) -> Iterator[Finding]:
         words = sent.get((path, number))
         if words is None and _sends_no_file(text):
             continue  # 1.30.0 (A5): every secret path it names is no file it sends
-        grade, judged, why = ("critical", "critical", "") if words is not None else _sent_grades(package, path, number, text)
+        grade, why = ("critical", "") if words is not None else _sent_grades(package, path, number, text)
         if grade in ("medium", "low"):
             apart.add((path, number))
             if text not in shown:
                 shown[text] = bounded_evidence(text) if len(text) > EVIDENCE_MAX else text
-            milder = _finding("SW-SKL-008", "medium" if grade == "medium" else "low", TITLES["SW-SKL-008"], path, number, text, malicious=judged == "critical", evidence=f"{why}: {shown[text]}")
-            yield milder if judged == grade else dataclasses.replace(milder, lowered_from=judged)
+            milder = _finding("SW-SKL-008", grade, TITLES["SW-SKL-008"], path, number, text, malicious=True, evidence=f"{why}: {shown[text]}")
+            yield dataclasses.replace(milder, lowered_from="critical")
             continue
         if len(text) > EVIDENCE_MAX:  # only its masked start can show: the evidence is cut after it
             masked = shown.get(text)

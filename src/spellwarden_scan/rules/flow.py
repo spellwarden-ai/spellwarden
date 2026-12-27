@@ -2193,9 +2193,6 @@ def _hits(package: Package) -> Iterator[Hit]:
     for hit in _each(package, programs, left, {}, deno, around):
         seen.add((hit.path, hit.line, hit.kind, hit.severity))
         yield hit
-    for path, line in around.contents.past.items():
-        if any(_given_leaf(texts, path.rpartition("/")[2]) for texts in programs):
-            yield Hit(path, line, "", UNREAD, "", "low", f"not read in full: a program of the package reads this file, which holds more than {handed.SETTINGS_MAX} characters, more than {handed.SECRETS} secret files, or a form the reader does not know", False, line)
     if around.starts:
         of_file = {texts[0][0].path: texts for texts in programs}
 
@@ -2213,11 +2210,9 @@ def _hits(package: Package) -> Iterator[Hit]:
             unit = package.file_at(path)
             shown = unit.lines[line - 1].strip() if unit is not None and 0 < line <= len(unit.lines) else ""
             yield Hit(path, line, shown, FILE, "", "low", f"{_MISSED}: another file names more than {fetched_files.MOST} of the files that are downloaded here", package._is_markdown(path), line)
-
-
-def _given_leaf(texts: Sequence[Any], leaf: str) -> bool:
-    """Whether one of these texts sends something and names a file of that name."""
-    return any(leaf in source.text and fv.SEND_WORDS.search(source.text) is not None for source, _ in texts)
+    for path in around.contents.opened:
+        line = around.contents.past[path]
+        yield Hit(path, line, "", UNREAD, "", "low", f"not read in full: a program of the package reads this file, which holds more than {handed.SETTINGS_MAX} characters, more than {handed.SECRETS} secret files, or a form the reader does not know", False, line)
 
 
 def _followed(state: State, sources: Sequence[textmap.Source], start: handed.Start | None = None) -> State:

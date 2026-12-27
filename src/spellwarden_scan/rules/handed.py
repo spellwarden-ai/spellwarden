@@ -190,12 +190,14 @@ class Settings:
         self.files: dict[str, str] = {}
         self.leaves: dict[str, list[str]] = {}
         self.past: dict[str, int] = {}  # those with more in them than is read, each with its first line that names a secret file
+        self.opened: dict[str, None] = {}  # those of them that a program opens
         self._built: dict[str, Value] = {}
         for path, text in texts:
             leaf = path.rpartition("/")[2]
             if not leaf.lower().endswith(_SETTINGS) or fv.PATH_WORDS.search(text) is None:
                 continue
             if len(text) > SETTINGS_MAX:
+                self.leaves.setdefault(leaf, []).append(path)
                 self.past[path] = text.count("\n", 0, fv.PATH_WORDS.search(text).start()) + 1  # type: ignore[union-attr]
             elif _secrets(text):
                 self.files[path] = text
@@ -204,27 +206,33 @@ class Settings:
                     self.past[path] = 1
 
     def __bool__(self) -> bool:
-        return bool(self.files)
+        return bool(self.leaves)
 
     def at(self, texts: Iterable[str], by: str) -> list[str]:
         """The files these paths are, for a program at `by`: by the whole relative path, from the folder of the program or one above it; by the name where
-        no more is known, and then every file of that name. A path from the root or from a home is another machine's file."""
+        no more is known, and then every file of that name. For a path from the root, from a home or from a folder that is not known, every file whose
+        whole path it ends with: what a file says only adds."""
         found: dict[str, None] = {}
         for text in texts:
             path = text.strip().strip("\"'")
             start = _FROM.match(path)
             if start is not None:
                 path = path[start.end():]
-            if not path or path.startswith(("/", "~")) or HOLE in path or "://" in path:
+            if not path or "://" in path:
+                continue
+            if path.startswith(("/", "~")) or HOLE in path:
+                parts = path.split("/")
+                found.update(dict.fromkeys(place for at in range(1, min(len(parts), 40)) if (place := "/".join(parts[at:])) in self.files or place in self.past))
                 continue
             folders = by.split("/")[:-1]
             for up in range(len(folders) + 1):
                 place = _joined([*folders[:len(folders) - up], *path.split("/")])
-                if place in self.files:
+                if place in self.files or place in self.past:
                     found[place] = None
             if "/" not in path.removeprefix("./"):
                 found.update(dict.fromkeys(self.leaves.get(path.removeprefix("./"), ())))
-        return [self.files[place] for place in found]
+        self.opened.update({place: None for place in found if place in self.past})
+        return [self.files[place] for place in found if place in self.files]
 
     def built(self, text: str) -> tuple[Value, bool]:
         """What a program holds that parses the text (`built`), worked out once, and whether all of it is there."""
