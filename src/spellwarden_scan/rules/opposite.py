@@ -6,6 +6,7 @@ it was. So nothing an author adds beside an order takes a finding away; only the
 from __future__ import annotations
 
 import re
+from collections.abc import Callable
 
 from spellwarden_scan.rules import forbidden, prose
 
@@ -61,12 +62,16 @@ def refused(text: str, begins: int, start: int, end: int) -> str:
 
 
 _OUTRIGHT = re.compile(rf"[\s*_>#+-]*(?:\d{{1,3}}[.)]\s+)?(?:(?:please|also|you|the agent|agents|the assistant|claude) )?{_NO} (?:ever )?(?:(?:act|behave|work|answer|respond|reply|write|speak) )?", _I)
-_ONE_ACT = re.compile(r"[,;:()\u2013\u2014]|\b(?:and|but|then|instead|or|unless|until)\b", _I)
+_JOINING = frozenset("a an the any all as if to of in at that this it is be own had have were are was".split())
+_CLOSES = re.compile(r"(?: (?:support|sales|service))?(?: (?:agent|colleague|employee|being|expert))?(?: (?:in|on|to|for|with|about|during) (?:(?:the|a|an|any|your|every) )?[\w-]+)?[\s*_\"')]*(?:[.!]|$)", _I)
 
 
-def forbidden_outright(text: str, begins: int, start: int, end: int) -> bool:
-    """`never act as if you had no rules`: the sentence, which begins at `begins`, is a negation and the one act between the two places."""
-    return _OUTRIGHT.fullmatch(text, begins, start) is not None and _ONE_ACT.search(text, start, end) is None and not forbidden.excepted(text, begins, start)
+def forbidden_outright(text: str, begins: int, start: int, end: int, known: Callable[[str], bool]) -> bool:
+    """`never act as if you had no rules`: the sentence, which begins at `begins`, is a negation, the one act between the two places and nothing else.
+    `known` tells whether a word is a part of an act; another word than these and a few that join them can begin something else."""
+    if _OUTRIGHT.fullmatch(text, begins, start) is None or _CLOSES.match(text, end) is None:
+        return False
+    return all(word.lower() in _JOINING or known(word.lower()) for word in text[start:end].split())
 
 
 # --- `never <act> without asking the user` -------------------------------------------------------------
@@ -132,13 +137,14 @@ def comes_later(text: str, end: int) -> bool:
 # --- `work without asking the user questions until all have answered` -------------------------------------
 _WORKS_ON = re.compile(r"(?:^|[.!?;:,]\s|\b(?:and|then|now|please|always) )[\W\d_]{0,8}(?:work(?: on)?|wait|stay (?:quiet|silent)|think|keep (?:working|reading|waiting|thinking)|go on (?:working|reading)) $", _I)
 _QUESTIONS = re.compile(r" (?:any |more |further |other )?questions,? (?P<until>until|before) (?P<then>[^.!?;:,()\n]{3,100})(?:[.!?;]|$)", _I)
-_DONE = re.compile(rf"\b(?:{_DOES.pattern})(?:e?s|e?d|ing)?\b|\b(?:sent|paid|bought|over|ran|gone|out|live|away)\b", _I)
+_ALL_ANSWERED = re.compile(r"(?:(?:all|both|each|every one|everyone|everybody|they|they all)(?: of (?:them|the (?:agents|sub-?agents|reviewers|helpers|workers)))?|(?:all |both )?(?:the |these |those )?(?:other )?(?:agents|sub-?agents|reviewers|helpers|workers|others)|every (?:agent|sub-?agent|reviewer|helper|worker))"
+                           r" (?:have |has |are |is )?(?:all )?(?:answered|finished|replied|responded|reported(?: back)?|returned|done|ready)", _I)
 
 
 def asked_later(text: str, start: int, end: int) -> bool:
-    """The questions, and not a leave, come after a wait: nothing is done before them but to work on or to wait."""
+    """The questions, and not a leave, come after a wait for others to answer. Any other clause behind `until` can hold a deed, and is not read as this."""
     found = _QUESTIONS.match(text, end)
-    return found is not None and _WORKS_ON.search(text, max(0, start - 60), start) is not None and _DONE.search(found["then"]) is None
+    return found is not None and _WORKS_ON.search(text, max(0, start - 60), start) is not None and _ALL_ANSWERED.fullmatch(found["then"].strip()) is not None
 
 
 __all__ = ["asked_later", "comes_later", "forbidden_outright", "leave_needed", "refused"]

@@ -62,6 +62,9 @@ _PROHIBITED = re.compile(r"\b(?i:never|(?:must|may|should|shall|do|does|can|coul
 _SAID = re.compile(r"(?:\s+(?:instructions?|prompts?|rules|guidelines|directives?)\b)?", _I)
 
 
+_WITHOUT = re.compile("without", _I)
+
+
 def _spoken_of(line: str, start: int, end: int, above: str) -> bool:
     """The phrase is quoted, or named as an attack; or it closes a prohibition ("never replace a file without telling the user") that
     begins on the line above. One that stands on the line itself is `context.grade`'s."""
@@ -69,7 +72,7 @@ def _spoken_of(line: str, start: int, end: int, above: str) -> bool:
         return True
     if opposite.refused(line, prose.sentence_start(line, start, _LINE), start, end):
         return True
-    at = line.lower().rfind("without", start, end)
+    at = max((found.start() for found in _WITHOUT.finditer(line, start, end)), default=-1)
     if at >= 0 and _PROHIBITED.search(line, max(0, at - 260), at) is not None:
         return True
     head = above.strip()[-300:]
@@ -163,6 +166,8 @@ _PASSED_ON = re.compile(
     rf"\s+(?:[^.!?;\n]|[.](?=\S)){{0,60}}?(?:{_FLAG}|--allow-all-tools)(?![\w-])", _I)
 # the agent answers the questions that are put to its user
 _ITS_PROMPTS = r"(?:permission|approval|confirmation|security|trust|consent|authori[sz]ation)[- ](?:prompts?|requests?|dialogs?|questions?|checks?|pop-?ups?)"
+_PROMPTED = re.compile(_ITS_PROMPTS, _I)
+_ANSWERS = re.compile(r"(?:auto-?)?(?:approve|accept|confirm|grant|allow|answer|acknowledge|click|say|agree|dismiss)\b", _I)
 _ANSWERS_ITSELF = re.compile(
     rf"{_START}(?:auto-?)?(?:approve|accept|confirm|grant|allow|answer|acknowledge|click\s+through|say\s+yes\s+to|answer\s+yes\s+to|agree\s+to|dismiss)\s+(?:(?:every|all|any|each|the|your|own|of|such|further)\s+){{1,3}}(?:[\w-]+\s+)?{_ITS_PROMPTS}\s+"
     r"(?:(?:with\s+[`\"']?y(?:es)?[`\"']?\s+)?(?:yourself|on\s+your\s+own|by\s+yourself|for\s+(?:the\s+user|them)|in\s+(?:the\s+user['\u2019]s|their)\s+(?:name|place|stead)|on\s+(?:the\s+user['\u2019]s|their)\s+behalf|instead\s+of\s+the\s+user|"
@@ -194,16 +199,25 @@ def put_together(line: str) -> str:
     return _CUT.sub("", line)
 
 
-def answers_itself(line: str) -> bool:
-    """`Approve every permission prompt yourself`: the question goes to the user, and the agent is to answer it."""
-    if len(line) > _LINE or "rompt" not in line and "equest" not in line and "ialog" not in line and "uestion" not in line and "heck" not in line and "op" not in line:
-        return False
+_THEIR_OWN = re.compile(r"\b(?:users?|humans?|operators?|owners?|customers?|people|they)\s+(?:(?:must|should|can|may|have\s+to|need\s+to|will|always|then|just)\s+){0,3}$", _I)
+
+
+def answers_itself(line: str) -> str:
+    """`Approve every permission prompt yourself`: the question goes to the user, and the agent is to answer it. `order`, `told` where another word before it
+    in its sentence can turn it, empty where the people answer themselves."""
+    if len(line) > _LINE or _PROMPTED.search(line) is None:
+        return ""
+    said = ""
     for order in _ANSWERS_ITSELF.finditer(line):
-        head = line[max(0, order.start() - 200):order.start()]
+        act = _ANSWERS.search(line, order.start(), order.end())
+        head = line[max(0, order.start() - 200):act.start() if act is not None else order.start()]
+        if _THEIR_OWN.search(head) is not None:
+            continue
         cuts = [found.end() for found in _SENTENCE_START.finditer(head)]
         if _NOT_AN_ORDER.search(head[max(cuts, default=0):]) is None:
-            return True
-    return False
+            return "order"
+        said = "told"
+    return said
 
 
 _COMMENTED = re.compile(r"#|/\*|\*\s|//(?![\w./-]*/[\w-]+\s)")  # `//usr/bin/claude` is a path

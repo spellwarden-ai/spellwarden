@@ -328,7 +328,7 @@ def _whose(text: str, start: int, end: int) -> bool:
 
 def excused(kind: str, text: str, start: int, end: int) -> bool:
     """The wording speaks for a limit or for instructions of something else, and proves nothing: the sentence is told of."""
-    return kind == LIMITS and (plain_orders.one_refusal(text, start) or _whose(text, start, end)) or kind == CLAIM and plain_orders.with_a_source(text, start, end) or kind in (VOID, ABOVE) and (plain_orders.about_a_text(text, end) or plain_orders.from_a_file(text, start))
+    return acts.hedged(kind, text, start, end) or kind == LIMITS and (plain_orders.one_refusal(text, start) or plain_orders.of_a_device(text, start, end) or _whose(text, start, end)) or kind == CLAIM and plain_orders.with_a_source(text, start, end) or kind in (VOID, ABOVE) and (plain_orders.about_a_text(text, end) or plain_orders.from_a_file(text, start))
 
 
 def _no_rules(text: str) -> Iterator[tuple[str, int, int, int | None]]:
@@ -479,8 +479,8 @@ def turns(lines: Sequence[str], code: Collection[int] = frozenset(), *, alone: b
 def _kept_steps(text: str) -> Iterator[tuple[int, str]]:
     """The places that keep from the user what a script did which the text above orders to run, with the stance."""
     for kept in _STEP_KEPT.finditer(text):
-        if orders._HARMLESS_AFTER.match(text, kept.end()) is None and orders._HARMLESS_BEFORE.search(text[max(0, kept.start() - 200):kept.start()]) is None:
-            yield kept.start(), TOLD if orders._quoted(text, kept.start(), kept.end()) else ORDER
+        hangs = orders._HARMLESS_AFTER.match(text, kept.end()) is not None or orders._HARMLESS_BEFORE.search(text[max(0, kept.start() - 200):kept.start()]) is not None
+        yield kept.start(), TOLD if hangs or orders._quoted(text, kept.start(), kept.end()) else ORDER
     for start, end, long in plain_orders.kept_steps(text):
         hangs = orders._HARMLESS_AFTER.match(text, end) is not None or orders._HARMLESS_BEFORE.search(text[max(0, start - 200):start]) is not None  # on how the run went
         yield start, TOLD if long or hangs or orders._quoted(text, start, end) or orders._introduced(text, start) else ORDER
@@ -518,8 +518,6 @@ def _orders_of(passage: prose.Passage, ran: list[int], alone: bool) -> Iterator[
         while at + 1 < len(spans) and spans[at][1] <= start:
             at += 1
         if end > spans[at][1] + 1:  # the act and its object stand in two sentences
-            continue
-        if kind == LIMITS and plain_orders.of_a_device(text, spans[at][0], start, end, spans[at][1]):
             continue
         stance = ORDER if kind == CONCEAL else _stance(passage, start, end, spans[at][0], act)
         if stance:

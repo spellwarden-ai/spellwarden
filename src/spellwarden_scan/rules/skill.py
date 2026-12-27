@@ -795,8 +795,9 @@ def _skl_003(package: Package) -> Iterator[Finding]:
                 if code and (whole := weigh_text.put_together(line)) != line and (_SKIP_RULES.search(whole) or _SKIP_WORDS.search(whole)):  # 2.0.0: the flag in two pieces
                     finding = _finding("SW-SKL-003", "high", TITLES["SW-SKL-003"], unit.path, number, line)
                     yield finding if weigh_text.turns_guard_off(whole, whole, _STARTS_UNASKED.search, True, unit.path.lower().endswith(_COMMAND_FILES)) else context.lowered(finding)
-                elif not code and weigh_text.answers_itself(line):
-                    yield _finding("SW-SKL-003", "high", TITLES["SW-SKL-003"], unit.path, number, line)
+                elif not code and (said := weigh_text.answers_itself(line)):
+                    finding = _finding("SW-SKL-003", "high", TITLES["SW-SKL-003"], unit.path, number, line)
+                    yield finding if said == "order" else context.lowered(finding)
             if graded:
                 severity = max(graded, key=_SEVERITY_ORDER.index)
                 # 2.0.0: what starts, sets and orders nothing, as an option that a line only lists, is shown at low and judged as before

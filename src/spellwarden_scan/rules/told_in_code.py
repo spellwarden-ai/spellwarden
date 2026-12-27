@@ -60,6 +60,7 @@ def _paragraphs(lines: Sequence[str]) -> Iterator[tuple[str, list[int], list[int
         return " ".join(parts), starts, numbers
 
     for number, line in enumerate(lines, start=1):
+        line = visible(line)  # here, so that a place in the text is a place in the pieces it is made of
         mark = _COMMENT.match(line)
         words = line[mark.end():].strip() if mark is not None else ""
         if words and size + len(words) <= _LINE_MAX:
@@ -130,10 +131,9 @@ def _item(lines: Sequence[str], number: int) -> bool:
 def turns(lines: Sequence[str]) -> Iterator[turned_text.Turn]:
     """The orders in the comments and texts of a file that is no document."""
     compared: frozenset[str] | None = None
-    for text, starts, numbers in _paragraphs(lines):
-        if _MAYBE.search(text) is None and orders._SECRECY.search(text) is None:
+    for shown, starts, numbers in _paragraphs(lines):
+        if _MAYBE.search(shown) is None and orders._SECRECY.search(shown) is None:
             continue
-        shown = visible(text)
         comment = _COMMENT.match(lines[numbers[0] - 1]) is not None
         found = list(turned_text.orders_in(shown))
         found += [(turned_text.HIDDEN_RUN, place, place, None) for place in orders.hidden_runs(shown)]

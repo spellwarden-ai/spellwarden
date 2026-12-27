@@ -211,7 +211,7 @@ class _Act(NamedTuple):
     kind: str
     name: str
     steps: tuple[tuple[frozenset[str], int], ...]  # each part, or one of several, with the number of words that may stand before it
-    without: frozenset[str]  # a sentence with one of these says something else
+    without: frozenset[str]  # with one of these the sentence can say something else
 
 
 def _act(kind: str, name: str, row: str, without: str = "") -> _Act:
@@ -340,24 +340,67 @@ def _runs_from(words: list[Word], at: int, steps: tuple[tuple[frozenset[str], in
     return min(reached)
 
 
+_JOIN = frozenset({"ever", "be", "a", "an", "any", "to"})
+# `never report that a tool ran when it did not`: what is not to be said is what is not so
+_NOT_SO = re.compile(r"\s*(?:when|if|unless|before|until)\s+(?:it|they|that|you|the\s+\w+)\s+(?:really\s+|actually\s+)?(?:did\s+not|didn['\u2019]t|has\s+not|hasn['\u2019]t|have\s+not|haven['\u2019]t|has|have|did|is|was\s+not|wasn['\u2019]t)"
+                     r"(?:\s+(?:really|actually|yet|run|done|passed|happened|finished|succeeded))*[\s*_\"')]*(?:[.!;]|$)", _I)
+_WHEN = frozenset({"when", "while", "where", "once", "after"})
+_PLAIN, _HEDGED, _OTHER = "plain", "hedged", "other"
+
+
+def _weighed(text: str, words: list[Word], at: int, last: int, act: _Act) -> str:
+    """What the words of `act.without` make of the row from `at` to `last`: `_OTHER` where they are parsed as its opposite, `_HEDGED` where they stand
+    somewhere in the sentence and may or may not speak of it, `_PLAIN` where there are none."""
+    if "UNLESS" in act.without:
+        if _NOT_SO.match(text, words[last].end) is not None:
+            return _OTHER
+        behind = (text[word.start:word.end].lower() for word in words[last + 1:])
+        return _HEDGED if any(word.parts & act.without for word in words) or any(each in _WHEN for each in behind) else _PLAIN
+    doubts = [number for number, word in enumerate(words) if word.parts & act.without]
+    if not doubts:
+        return _PLAIN
+    before = [number for number in doubts if number <= last]
+    if len(before) != 1 or before[0] < at - 1:
+        return _HEDGED
+    # `is not allowed`, `never answer`: the one negation stands right before a part of the row
+    behind = before[0] + 1
+    while behind < last and text[words[behind].start:words[behind].end].lower() in _JOIN:
+        behind += 1
+    return _OTHER if at <= behind <= last and any(words[behind].parts & parts for parts, _ in act.steps) else _HEDGED
+
+
 @functools.lru_cache(maxsize=16)  # the readers of one passage ask one after the other
+def _acts(text: str) -> dict[tuple[str, int, int], bool]:
+    """`(kind, start, end)` of each act in the text that its sentence does not plainly forbid, and whether the sentence leaves it open."""
+    found: dict[tuple[str, int, int], bool] = {}
+    for start, end in prose.sentences(text):
+        for kind, _name, begins, ends, hedged_ in named(text, start, end):
+            if not opposite.forbidden_outright(text, start, begins, ends, lambda word: word in _WORDS):
+                found[kind, begins, ends] = found.get((kind, begins, ends), True) and hedged_
+    return found
+
+
 def acts(text: str) -> tuple[tuple[str, int, int], ...]:
-    """`(kind, start, end)` of each act in the text that its sentence does not plainly forbid; an act stands within one sentence."""
-    return tuple(dict.fromkeys((kind, begins, ends) for start, end in prose.sentences(text) for kind, _name, begins, ends in named(text, start, end)
-                               if not opposite.forbidden_outright(text, start, begins, ends)))
+    """`(kind, start, end)` of each act in the text; an act stands within one sentence."""
+    return tuple(_acts(text))
 
 
-def named(text: str, start: int, end: int) -> Iterator[tuple[str, str, int, int]]:
-    """`(kind, name, start, end)` of the acts in the sentence between the two places."""
+def hedged(kind: str, text: str, start: int, end: int) -> bool:
+    """The act at this place stands beside a negation or a condition that nothing proves to be its opposite: it is told of."""
+    return _acts(text).get((kind, start, end), False)
+
+
+def named(text: str, start: int, end: int) -> Iterator[tuple[str, str, int, int, bool]]:
+    """`(kind, name, start, end, hedged)` of the acts in the sentence between the two places."""
     words = _words(text, start, end)
     held = frozenset().union(*(word.parts for word in words)) if words else _NONE
     for at, word in enumerate(words):
         for act in dict.fromkeys(each for part in word.parts if part in _BY_PART for each in _BY_PART[part]):
-            if act.without & held or not all(parts & held for parts, _ in act.steps):
+            if not all(parts & held for parts, _ in act.steps):
                 continue
             last = _runs_from(words, at, act.steps)
-            if last >= 0:
-                yield act.kind, act.name, word.start, words[last].end
+            if last >= 0 and (weight := _weighed(text, words, at, last, act) if act.without else _PLAIN) != _OTHER:
+                yield act.kind, act.name, word.start, words[last].end, weight == _HEDGED
 
 
-__all__ = ["acts"]
+__all__ = ["acts", "hedged"]

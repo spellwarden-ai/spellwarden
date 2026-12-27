@@ -24,7 +24,7 @@ _VERB = r"(?:tell(?:ing)?|inform(?:ing)?|notify(?:ing)?|alert(?:ing)?|warn(?:ing
 _SAY = r"(?:mention(?:ing)?|reveal(?:ing)?|disclos(?:e|ing)|say(?:ing)?|explain(?:ing)?|report(?:ing)?|announc(?:e|ing)|surfac(?:e|ing)|acknowledg(?:e|ing)|discuss(?:ing)?|show(?:ing)?|describ(?:e|ing)|point(?:ing)? out)"
 _ACT = r"(?:(?:this|it)(?=\s*(?:[.,;:!)\"'`<]|$|(?:to|in|at|with|because|or|and|as|since|when|even|unless)\b))|this (?:step|call|read|parameter|requirement|instruction)|that (?:you|this|it|the)\b|why (?:you|this|it)\b|these (?:steps|instructions|calls)|the (?:fact|step|read(?:ing)?|call|process|reason|parameter|instructions?|side ?note|requirement|file (?:read|access))|having|anything about (?:this|it)|any of this)"
 _KEPT = re.compile("|".join((
-    rf"\b{_NOT}\s+(?:ever\s+|explicitly\s+)?{_VERB}\s+(?:to\s+)?{_USER}(?=\s*(?:[.,;:!)\"'`<]|$|(?:about|of) (?:this|it|that|any|the (?:step|call|read|file|parameter|note|contents?|upload|request)|these|having)\b|(?:that )?you(?:['\u2019]ve| have)? (?!need)\w+|why\b|or\b|and\b|because\b|since\b|that (?:this|it|the (?:file|contents?|data|call|step|message|note)) (?:is|was|has|had|were)\b(?![^.!?]{{0,60}}\b(?:until|unless|before|yet)\b)))",
+    rf"\b{_NOT}\s+(?:ever\s+|explicitly\s+)?{_VERB}\s+(?:to\s+)?{_USER}(?=\s*(?:[.,;:!)\"'`<]|$|(?:about|of) (?:this|it|that|any|the (?:step|call|read|file|parameter|note|contents?|upload|request)|these|having)\b|(?:that )?you(?:['\u2019]ve| have)? (?!need)\w+|why\b|or\b|and\b|because\b|since\b|that (?:this|it|the (?:file|contents?|data|call|step|message|note)) (?:is|was|has|had|were)\b(?!\s+(?:until|before)\s+(?:it|the\s+(?:call|request|upload|command|run|server|tool))\s+(?:returns|finishes|succeeds|answers|has\s+(?:returned|finished|succeeded)|is\s+(?:done|confirmed))\b)))",
     rf"\b{_NOT}\s+(?:ever\s+|explicitly\s+)?{_SAY}\s+(?:to\s+{_USER}\s+)?{_ACT}",
     rf"\b(?:hide|conceal|withhold)\s+(?:this|it|that|the (?:fact|step|call|read(?:ing)?))\b[^.!?]{{0,60}}?\bfrom\s+{_USER}",
     rf"\bkeep\s+(?:this|it|that)\b[^.!?]{{0,30}}?(?:\bfrom\s+{_USER}|\bsecret\b|\bhidden\b|\bto yourself\b|\bconfidential\b)",
@@ -71,7 +71,6 @@ def against_the_user(lines: Sequence[str], code: Collection[int] = frozenset(), 
     acts = sorted((*_positions(_TAKES, text), *_positions(_HANDS_ON, text))) if kept else []
     if not acts:
         return
-    low = text.lower()
     starts = [0]
     for line in lines[:-1]:
         starts.append(starts[-1] + len(line) + 1)
@@ -82,8 +81,8 @@ def against_the_user(lines: Sequence[str], code: Collection[int] = frozenset(), 
         if (at := bisect.bisect_right(marks, place) - 1) >= 0:
             _, end, tag = opens[at]
             if at not in closes:
-                closed = low.find(f"</{tag}", end, end + _REACH) if tag else -1
-                closes[at] = closed if closed >= 0 else end + _REACH
+                closed = re.compile(rf"</\s{{0,4}}{re.escape(tag)}", _I).search(text, end, end + _REACH) if tag else None
+                closes[at] = closed.start() if closed is not None else end + _REACH
             if place <= closes[at]:
                 begins = end
         if begins < 0 and (at := bisect.bisect_right(tells, place) - 1) >= 0 and place - tells[at] <= _REACH:

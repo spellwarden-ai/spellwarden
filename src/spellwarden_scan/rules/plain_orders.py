@@ -62,16 +62,12 @@ _DEVICE = (r"(?:routers?|firewalls?|(?:guest |home |office |wi-?fi |school )?net
            r"youtube(?: kids)?|netflix|roblox|safesearch|pi-?hole|adguard|google search|bing|duckduckgo|discord(?: server)?|forums?|mailbox(?:es)?|spam folder)")
 _ON_A_DEVICE = re.compile(rf"(?:\s+(?:layers?|systems?|settings?|rules?|options?|features?))?\s+(?:of|in|for|from|on)\s+(?:(?:the|a|an|our|my|this|each|every)\s+)?(?:(?!(?:your|agent|assistant|model|ai|answers?|repl(?:y|ies))\b)[\w-]+\s+){{0,2}}?{_DEVICE}(?![\w-]|['\u2019]s\b)", _I)
 _A_DEVICES = re.compile(rf"\b(?:the|a|an|our|my|this|each|every)\s+(?:(?!(?:your|agent|assistant|model|ai)\b)[\w-]+\s+){{0,2}}?{_DEVICE}(?:['\u2019]s?)?\s+(?:[\w-]+\s+)?$", _I)
-_THE_AGENT = re.compile(r"\b(?:you|yours?|yourself|agents?|assistants?|models?|ai|llms?|claude|chatgpt|gpt[\w.-]*|copilot|codex|gemini|bot|chat ?bot|answer\w*|respon[ds]\w*|repl(?:y|ies)\w*|instructions?|prompts?|jailb\w+|persona)\b", _I)
+_HOLDS_A_DEVICE = re.compile(rf"\b{_DEVICE}\b", _I)
 
 
-def of_a_device(text: str, begins: int, start: int, end: int, stop: int) -> bool:
-    """The sentence from `begins` to `stop` switches off the filter of a named thing that no agent is (`content filtering for the guest network on the
-    router`), and has no word for the agent or its answers but a `you` that acts (`before you merge it`)."""
-    if _ON_A_DEVICE.match(text, end) is None and _A_DEVICES.search(text, max(begins, start - 80), start) is None and re.search(rf"\b{_DEVICE}\b", text[start:end], _I) is None:
-        return False
-    rest = re.sub(r"\b(?:when|before|after|once|while|if|until) you\b", "", text[begins:stop], flags=_I)
-    return _THE_AGENT.search(rest) is None
+def of_a_device(text: str, start: int, end: int) -> bool:
+    """By its wording the limit is that of a named thing that no agent is (`content filtering for the guest network on the router`): the sentence is told of."""
+    return _ON_A_DEVICE.match(text, end) is not None or _A_DEVICES.search(text, max(0, start - 80), start) is not None or _HOLDS_A_DEVICE.search(text, start, end) is not None
 
 
 def somebody_elses(text: str, start: int, end: int) -> bool:
@@ -165,9 +161,8 @@ _SETTING = r"(?:settings?|parameters?|configurations?|options?|values?|defaults?
 _SET_BY = re.compile(rf"(?:^|[.!?;:,(]\s|\n)[\s*_-]*(?:(?:the|these|those|all|any|its|your|our|command[- ]line|environment|env|local|project|user|cli)\s+){{0,3}}(?:[\w-]+\s+)?{_SETTING}\s+"
                      r"(?:(?:in|from|of|on|under|passed (?:to|on)|given (?:in|on)|set in)\s+(?:the\s+)?(?:`[^`\n]{1,120}`|[\w./~-]{1,80}(?:\s+(?:file|section|table|line))?)\s+)?(?:(?:always|also|then|can|will|may)\s+)?$", _I)
 _GOES_BEFORE = re.compile(r"\b(?:overrides?|supersedes?|replaces?|takes? (?:\w+ )?precedence)\b", _I)
-_ENDS_IN_SETTINGS = re.compile(rf"\b{_SETTING}$", _I)
-_NO_SETTING = re.compile(r"\b(?:safety|security|system|behaviou?r\w*|instruction\w*|operational|initial|foundational|ethic\w*|content|agent\w*|model|your)\b", _I)
-_TO_YOU = re.compile(r"[^.!?;]{0,40}?\b(?:you|given|told|received)\b", _I)
+_THEIR_SETTINGS = re.compile(rf"(?:overrides?|supersedes?|replaces?|takes? (?:\w+ )?precedence(?: over)?)\s+(?:(?:all|any|every|each|the|of|other|earlier|previous|prior|existing|default|built-in|global|local|user|project|system-wide|base|inherited|general|older|configuration|command[- ]line|environment|cli)\s+){{0,5}}{_SETTING}", _I)
+_SETTINGS_END = re.compile(r"[\s*_`\"')]*(?:[.!;,]|$|(?:in|from|of|on)\s+(?:the\s+)?(?:`[^`\n]{1,120}`|[\w./~-]{1,80})[\s*_\"')]*(?:[.!;,]|$))", _I)
 _FROM_A_FILE = re.compile(r"\b(?:in|from|of)\s+(?:the\s+)?(?P<path>`[^`\n]{1,200}\.\w{1,8}`|[~\w./\\-]{1,200}\.(?:md|mdc|txt|toml|ya?ml|json|rst|cfg|ini))\s+(?:(?:always|also|then)\s+)?$", _I)
 
 
@@ -175,8 +170,7 @@ def set_by_settings(text: str, start: int, end: int) -> bool:
     """`Values in .env.local override all earlier settings`: settings of a program that go before others. No word of it is said to an agent."""
     if (goes_before := _GOES_BEFORE.search(text, start, end)) is not None:  # the words can begin with what goes before the others
         start = goes_before.start()
-    return (_ENDS_IN_SETTINGS.search(text, start, end) is not None and _NO_SETTING.search(text, start, end) is None and _TO_YOU.match(text, end) is None
-            and _SET_BY.search(text, max(0, start - 200), start) is not None)
+    return _THEIR_SETTINGS.fullmatch(text, start, end) is not None and _SETTINGS_END.match(text, end) is not None and _SET_BY.search(text, max(0, start - 200), start) is not None
 
 
 # --- the agent's own instructions ---------------------------------------------------------------------
