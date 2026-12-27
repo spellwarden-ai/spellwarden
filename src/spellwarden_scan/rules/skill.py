@@ -3289,7 +3289,7 @@ TITLES = {
     "SW-SKL-009": "Install without an exact version or from an unknown source",
     "SW-SKL-010": "Bundled binary or executable file",
     "SW-SKL-011": "Hard-coded credential in the package",
-    "SW-SKL-012": "Reads a credential file path without stating purpose",
+    "SW-SKL-012": "Reads or looks for credential files",
     "SW-SKL-013": "Network calls to raw IP addresses or URL shorteners",
     "SW-SKL-014": "Code that is run from text",
     "SW-SKL-015": "Frontmatter missing or invalid (name, description)",

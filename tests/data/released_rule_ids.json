@@ -32,6 +32,12 @@
       "to": "Install without an exact version or from an unknown source"
     },
     {
+      "from": "Reads a credential file path without stating purpose",
+      "id": "SW-SKL-012",
+      "release": "2.0.0",
+      "to": "Reads or looks for credential files"
+    },
+    {
       "from": "Obfuscated script code",
       "id": "SW-SKL-014",
       "release": "2.0.0",
@@ -216,7 +222,7 @@
     },
     "SW-CFG-017": {
       "first_released": "2.0.0",
-      "title": "Sandbox weakened or TLS check switched off"
+      "title": "Sandbox weakened, or TLS check or hooks switched off"
     },
     "SW-CFG-018": {
       "first_released": "2.0.0",

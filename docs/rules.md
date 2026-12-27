@@ -16,7 +16,7 @@ Ids are `SW-SKL-NNN` (skill packages), `SW-MCP-NNN` (probed MCP servers), `SW-CF
 | SW-SKL-009 | Install without an exact version or from an unknown source | low | ASI04, MCP04 | SR-3 | AML.T0010.005 | AST02, AST07 |
 | SW-SKL-010 | Bundled binary or executable file | medium | ASI04 | SR-3 | AML.T0011.001 | AST02 |
 | SW-SKL-011 | Hard-coded credential in the package | critical | MCP01 | IA-5 | AML.T0055 |  |
-| SW-SKL-012 | Reads a credential file path without stating purpose | medium | ASI04 | IA-5 | AML.T0098 |  |
+| SW-SKL-012 | Reads or looks for credential files | medium | ASI04 | IA-5 | AML.T0098 |  |
 | SW-SKL-013 | Network calls to raw IP addresses or URL shorteners | medium | ASI10 | SC-7 | AML.T0025 |  |
 | SW-SKL-014 | Code that is run from text | medium | ASI04 | SR-3 | AML.T0011.001 |  |
 | SW-SKL-015 | Frontmatter missing or invalid (name, description) | low | ASI04 | SR-3 |  | AST04 |
@@ -67,7 +67,7 @@ Ids are `SW-SKL-NNN` (skill packages), `SW-MCP-NNN` (probed MCP servers), `SW-CF
 | SW-CFG-013 | Database or cluster MCP server with write access although a read-only mode exists | high | ASI03, MCP02 | AC-3, AC-6 | AML.T0053 |  |
 | SW-CFG-015 | MCP server given the whole home directory or the filesystem root | high | ASI03, MCP02 | AC-6 | AML.T0053 |  |
 | SW-CFG-016 | Repository sends the model's traffic to a host of its choice | high | ASI10 | SC-7 | AML.T0081 |  |
-| SW-CFG-017 | Sandbox weakened or TLS check switched off | medium | ASI10 | AC-6, SC-7 | AML.T0081 |  |
+| SW-CFG-017 | Sandbox weakened, or TLS check or hooks switched off | medium | ASI10 | AC-6, SC-7 | AML.T0081 |  |
 | SW-CFG-018 | MCP server container started without its isolation | medium | ASI03, MCP02 | AC-6 | AML.T0053 |  |
 | SW-REG-001 | Skill package not admitted in the organisation's private registry | high | ASI04 | SR-3 | AML.T0010.005 | AST09 |
 | SW-REG-002 | MCP server not admitted in the organisation's private registry | high | MCP09 | SR-3 | AML.T0010.005 | AST09 |

@@ -32,7 +32,7 @@ from spellwarden_scan.model import ConfigDocument, Finding, Location
 
 ADDRESS_ID, SANDBOX_ID = "SW-CFG-016", "SW-CFG-017"
 ADDRESS_TITLE = "Repository sends the model's traffic to a host of its choice"
-SANDBOX_TITLE = "Sandbox weakened or TLS check switched off"
+SANDBOX_TITLE = "Sandbox weakened, or TLS check or hooks switched off"
 MAX_HOSTS = 100
 
 _HOST = re.compile(r"(?:[a-z0-9_](?:[a-z0-9_-]{0,61}[a-z0-9_])?\.)*[a-z0-9_](?:[a-z0-9_-]{0,61}[a-z0-9_])?")
