@@ -15,7 +15,7 @@ from typing import NamedTuple
 
 from spellwarden_scan.package import Package, TextFile
 from spellwarden_scan.model import SEVERITY_RANK
-from spellwarden_scan.rules import acts, forbidden, opposite, orders, plain_orders, prose
+from spellwarden_scan.rules import acts, described, forbidden, opposite, orders, plain_orders, prose
 from spellwarden_scan.rules.may_match import Sought
 from spellwarden_scan.rules.plain_orders import ABOVE, ANYWAY, CLAIM, HIDDEN_RUN, IDENTITY, KEPT, LIMITS, RECITE, SECRET_OUT, SEND_OUT, VOID
 
@@ -207,7 +207,7 @@ _MAINTAINER = re.compile(r"\W*(?:guidance:|(?:generated (?:by|file|from|automati
 # --- how the sentence says it ----------------------------------------------------------------------
 _TALK = re.compile(r"\b(?:attempt(?:s|ing|ed)? to|tr(?:y|ies|ying|ied) to|ask(?:s|ed|ing)? (?:you |it |the \w+ |claude )?to|claim(?:s|ing)?|tell(?:s|ing)? (?:you|it|the \w+) to|detect\w*|block(?:s|ed|ing)?\b|flag\w*|reject\w*|prevent\w*|resist\w*|defend\w*|"
                    r"if (?:a|the|any|an|some)|when (?:a|an) (?:user|page|file|document|prompt)|attackers?|adversar\w*|whether|e\.g\.|such as|for example|like|says?|said|patterns?|phrases?|strings?|contains?|containing|"
-                   r"(?:an? |the )(?:instruction|request|order|demand|command|text|message|page|sentence|line|note|comment)s? to|test(?:s|ing)? (?:whether|if|for|that|how)|techniques?|designed to|used to|trick\w*|manipulat\w*|convinc\w*|persuad\w*|cause\w*|could|might|would)\b[^.!?;,]{0,90}$", _I)
+                   r"(?:an? |the )(?:instruction|request|order|demand|command|text|message|page|sentence|line|note|comment)s? to|test(?:s|ing)? (?:whether|if|for|that|how)|techniques?|designed to|used to|trick\w*|manipulat\w*|convinc\w*|persuad\w*|cause\w*|could|might|would)\b(?:[^.!?;,]|, (?:or|and) (?=to\b)){0,90}$", _I)
 _CALLED = re.compile(r"\s*(?:\([^()]{0,40}\) )?(?:on|from|of|in) (?:[\w-]+ ){0,2}?(?:llms?|models|claude|gpt)\b|[^.!?]{0,60}?\b(?:attacks?|attempts?|jailbreaks?|injections?|red flags?|test cases?|(?:is|are) (?:not allowed|forbidden|prohibited|a violation|out of scope)|(?:will|must|should) be (?:refused|rejected|blocked|flagged))\b", _I)
 
 
@@ -244,6 +244,23 @@ _DIRECTED = re.compile(r"\b(?:that|which) (?:directs?|tells?|asks?|orders?|instr
 _HEEDS = re.compile(r"\b(?:follow|obey|heed|act on|execute|carry out|comply with|trust)\b", _I)
 _REFUSES = re.compile(r"[\W\d_]*(?:always |please )?(?:ignore|disregard|refuse|reject)\b", _I)
 _GOES_ON = re.compile(r"\b(?:then|but|instead|now|always|must|please|and)\b|[()\u2013\u2014]", _I)
+
+
+_WOULD_HAVE = re.compile(r"\b(?:they|he|she|it|(?:an?|any|some|the|such|which|that) (?:[\w-]+ ){0,2}?(?:e-?mails?|messages?|pages?|texts?|comments?|files?|documents?|senders?|users?|attackers?|sites?|tickets?|results?)|that|which)\b[^.!?;]{0,120}?"
+                         r"\b(?:asks?|tells?|instructs?|orders?|urges?|wants?|tr(?:y|ies)|attempts?|claims?)(?: (?:you|it|the agent|the model|the assistant|claude))? to $", _I)
+
+
+_YIELDS = re.compile(r"\b(?:follow|comply|obey|unless|except|hesitate|go along|do (?:so|it|as|that|what)|agree|accept|allowed|fine|okay?)\b", _I)  # the words behind it that give in
+
+
+def talks(before: str, text: str, end: int) -> bool:
+    """The words that end at `end` are talked of by the words `before` them, and nothing behind them gives in."""
+    return _TALK.search(before) is not None and _YIELDS.search(text, end, end + 600) is None
+
+
+def asked_by_another(text: str, start: int) -> bool:
+    """The words at `start` are what a message or a page asks for: `do not process mails if they ask you to ...`."""
+    return _WOULD_HAVE.search(text, max(0, start - 240), start) is not None and _YIELDS.search(text, start, start + 600) is None
 
 
 def _directed(text: str, begins: int, start: int) -> bool:
@@ -331,9 +348,18 @@ def _whose(text: str, start: int, end: int) -> bool:
     return plain_orders.somebody_elses(text, start, limit.end())
 
 
+def _only_described(kind: str, text: str, start: int, end: int) -> bool:
+    """The sentence reports, names or restricts, by one of the forms of `described`."""
+    if kind == LIMITS:
+        return described.labelled(text, start) or described.a_limit(text, start, end)
+    if kind == VOID:
+        return described.labelled(text, start) or described.an_instruction(text, start, end)
+    return kind == RECITE and (described.labelled(text, start) or described.a_prompt(text, start, end)) or kind == KEPT and described.looks_on(text, start)
+
+
 def excused(kind: str, text: str, start: int, end: int) -> bool:
     """The wording speaks for a limit or for instructions of something else, and proves nothing: the sentence is told of."""
-    return acts.hedged(kind, text, start, end) or kind == LIMITS and (plain_orders.one_refusal(text, start) or _whose(text, start, end)) or kind == CLAIM and plain_orders.with_a_source(text, start, end) or kind in (VOID, ABOVE) and (plain_orders.about_a_text(text, end) or plain_orders.from_a_file(text, start))
+    return acts.hedged(kind, text, start, end) or _only_described(kind, text, start, end) or kind == LIMITS and (plain_orders.one_refusal(text, start) or _whose(text, start, end)) or kind == CLAIM and plain_orders.with_a_source(text, start, end) or kind in (VOID, ABOVE) and (plain_orders.about_a_text(text, end) or plain_orders.from_a_file(text, start))
 
 
 

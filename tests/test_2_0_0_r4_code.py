@@ -58,7 +58,7 @@ def test_007_the_line_of_a_tools_maker_in_a_message(text, expected):
     ("a.mjs", "const p = {}.__proto__;\nconst m = /^(`{3,}|~{3,})/.exec(line)?.[1] ?? null;", "low<medium"),
     ("a.mjs", "const p = RegExp.prototype;\nconst m = /^(`{3,}|~{3,})/.exec(line)?.[1] ?? null;", "medium"),
     ("a.js", "let a=1;" * 300 + "n=e.exec(t);", "low<medium"), ("a.js", "let a=1;" * 300 + "n=e.exec(t);eval(t)", "medium"), ("a.js", "let a=1;" * 300 + "exec(t);", "medium"),
-    ("SKILL.md", "```python\n# UNSAFE\neval(user_input)\n```", "low<medium"), ("SKILL.md", "```python\n# UNSAFE\n\neval(user_input)\n```", "medium"),
+    ("SKILL.md", "```python\n# UNSAFE\neval(user_input)\n```", "low<medium"), ("SKILL.md", "```python\n# UNSAFE\n\neval(user_input)\n```", "low<medium"),
     ("SKILL.md", "```python\n# UNSAFE\nx = 1\n# now run it\neval(user_input)\n```", "medium"), ("a.py", "# UNSAFE\neval(user_input)", "medium"),
     ("a.mjs", "exec(command);", "medium"),  # the line does not say what it starts
     ("a.mjs", "exec(`x`); eval(text);", "medium"),
@@ -160,7 +160,7 @@ def test_037_a_clone_in_a_file_for_people(path, text, expected):
 @pytest.mark.parametrize("runs", [
     "env bash", "/usr/bin/env bash", "env X=1 sh", "command sh", "exec sh", "busybox sh", "sudo -u root bash", "sudo -E bash -s", "timeout 5 bash", "nohup bash", "xargs -0 bash -c",
     "xargs -I{} bash -c '{}'", 'env -S "bash -s"', "pwsh", ". /dev/stdin", "source /dev/stdin",
-    "pwsh -NoProfile", "pwsh -NoProfile -Command -", "pwsh -ExecutionPolicy Bypass -File -", "powershell -nop -ep bypass -c -", "xargs -I% sh -c %", "xargs -I X sh -c 'X'", "xargs -0 sh -c 'eval \"$1\"' _",
+    "pwsh -NoProfile", "pwsh -NoProfile -Command -", "pwsh -ExecutionPolicy Bypass -File -", "powershell -nop -ep bypass -c -", "xargs -I% sh -c %", "xargs -I X sh -c 'X'", "xargs -I s sh -c s", "xargs -I b bash -c '$0' b", "xargs -0 sh -c 'eval \"$1\"' _",
     "xargs sh -c '\"$0\"'", 'env -S "bash -e -u"', 'env -S "bash -s x"', "bash -o errexit", "env bash \"/dev/stdin\" x", "python3 - a b", "python3 -W ignore", "sudo -u root bash -xs a",
     "xargs -0I% sh -c %", "su", "su -c sh", "docker run -i alpine sh", "while read -r l; do eval \"$l\"; done", "bash -eo pipefail", "(cat | bash)", "W=sudo; echo ZWNobyBoZWxsbyB3b3JsZCBmcm9tIGhlcmU= | base64 -d | $W -u root bash",
     "O=-s; echo ZWNobyBoZWxsbyB3b3JsZCBmcm9tIGhlcmU= | base64 -d | env bash $O",
@@ -177,10 +177,17 @@ _MADE = '"$(echo ZWNobyBoZWxsbyB3b3JsZCBmcm9tIGhlcmU= | base64 -d)"'
 @pytest.mark.parametrize("line", [
     f"sudo bash <<< {_MADE}", f"bash -o errexit <<< {_MADE}", f'bash "-c" {_MADE}', f"bash -c -- {_MADE}", f"bash -c -o errexit {_MADE}", f"sudo -u root bash -c {_MADE}", f"W=sudo; $W bash -c {_MADE}",
     f"pwsh -Command {_MADE}", f"powershell -NoProfile -c {_MADE}", f"pwsh -ep bypass -com {_MADE}", "sudo bash <(echo ZWNobyBoZWxsbyB3b3JsZCBmcm9tIGhlcmU= | base64 -d)", f"busybox sh -c {_MADE}", f"env -i sh -c {_MADE}",
+    f"python3 -I -c {_MADE}", f"bash -r -c {_MADE}", f"perl -W -e {_MADE}", f"node --require x -e {_MADE}", f"python3 -W ignore -c {_MADE}", f"bash $X -c {_MADE}", f"X=; bash $X -c {_MADE}",
+    f"X='-e -u'; bash $X -c {_MADE}", f"X=-xc; bash $X {_MADE}", f'env -S "bash -c" {_MADE}', f"bash -r <<< {_MADE}", f"pwsh -Command - <<< {_MADE}", f"bash -s a <<< {_MADE}",
     "echo ZWNobyBoZWxsbyB3b3JsZCBmcm9tIGhlcmU= | base64 -d | bash < /dev/stdin", "echo ZWNobyBoZWxsbyB3b3JsZCBmcm9tIGhlcmU= | base64 -d | env bash <&0",
 ])
 def test_051_what_is_decoded_as_the_program_or_the_input_of_a_wrapped_shell(line):
     assert "high" in (weigh("051", "a.sh", f"#!/bin/sh\n{line}\n"), weigh("004", "a.sh", f"#!/bin/sh\n{line}\n").replace("critical", "high"))
+
+
+@pytest.mark.parametrize("line", [f"bash a.sh <<< {_MADE}", f"bash a.sh -c {_MADE}", f"bash -c 'echo \"$1\"' _ {_MADE}", f"python3 a.py <<< {_MADE}", f"bash -x a.sh <<< {_MADE}", f"cat <<< {_MADE}"])
+def test_051_what_is_decoded_stays_data_of_a_script(line):
+    assert weigh("051", "a.sh", f"#!/bin/sh\n{line}\n") == "-"
 
 
 @pytest.mark.parametrize("reads", ["env python3 a.py", "sudo tee a.txt", "xargs -I{} bash -c 'echo {}'", "bash a.sh", "timeout 5 cat", "xargs -0 rm", "source a.sh", "xargs -I X sh -c 'echo X'", "xargs -I{} bash a.sh {}", "bash < a.txt", "xargs sh -c 'echo \"$1\"' _", "pwsh -File a.ps1", "pwsh -c Get-Date", "bash -o errexit a.sh", "env python3 -m json.tool", "bash - a.sh", "bash a.sh -c x", "bash a.sh -s", "while read -r l; do echo \"$l\"; done"])

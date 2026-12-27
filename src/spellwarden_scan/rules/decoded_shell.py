@@ -69,6 +69,7 @@ class Decoded:
     text: str | None  # what runs
     how: str  # DECODED, REVERSED, CHARS or JOINED
     held: bool  # whether the package holds what is decoded
+    cut: bool = False  # the text that was decoded is followed by an ellipsis
 
 
 class _Budget:
@@ -283,18 +284,11 @@ class _Text:
         if name in ("source", ".") and words:
             return self.of(words[0]) if words[0].type == "process_substitution" else None
         if name in attack_text.SHELLS or name in _POWERSHELLS or base in _INTERPRETERS:
-            nodes, said = self._behind(step)
-            at = _program_at(name, said)
-            if at is not None:
-                return self.of(nodes[at]) if at < len(nodes) else None
-            if nodes and nodes[0].type == "process_substitution":
-                return self.of(nodes[0])
-            if not _reads_its_input(name, said):
-                return None  # the input of a script of its own
+            program = self._program(step)
+            if program is not None:
+                return self.of(program)
             fed = next((kid.named_children[-1] for kid in step.node.named_children if kid.type == "herestring_redirect" and kid.named_children), None)
-            if fed is not None:
-                return self.of(fed)
-            return None
+            return self.of(fed) if fed is not None and piped_run.reads_a_program(step.node, _Words(self)) else None
         head = step.node.child_by_field_name("name")
         if head is not None and head.named_children and head.named_children[0].type not in ("word", "raw_string"):
             found = self.of(head)
@@ -303,16 +297,30 @@ class _Text:
             return found
         return None
 
-    def _behind(self, step: attack_text.Step) -> tuple[list[Any], list[str]]:
-        """The arguments of the program that runs in the end, behind `sudo -u root` or `busybox`: their nodes, and what each says without its quotes,
-        as written where the shell works it out."""
-        command = textread.shell_command(step.node, self.names.at(step.node.start_byte, {}, {}))
-        if command is None or command.unknown:
-            nodes = self._words(step)
-            return nodes, [textread.text(node)[:LONG].strip("\"'") for node in nodes]
-        nodes = command.args[1:] if command.name == "busybox" else command.args
-        words = command.words[1:] if command.name == "busybox" else command.words
-        return nodes, [textread.text(node)[:LONG] if word is None else word for node, word in zip(nodes, words, strict=False)]
+    def _program(self, step: attack_text.Step) -> Any:
+        """The word that an interpreter runs: the one behind `-c`, or `<(...)`. Which options take a value is not asked, and a word that nobody can
+        read stops nothing: a word behind an option may be its value, so the search goes on. That finds a program too many sooner than one too few."""
+        name, nodes, resolve = step.name, self._words(step), self.names.at(step.node.start_byte, {}, {})
+        shell, windows = name in attack_text.SHELLS, name in _POWERSHELLS
+        said = [textread.sh_value(node, resolve) or "" for node in nodes]
+        head = step.node.child_by_field_name("name")
+        own = head is not None and textread.base_name(textread.sh_value(head, resolve) or "").lower().removesuffix(".exe") == name
+        start = 0 if own else next((at + 1 for at, word in enumerate(said) if textread.base_name(word).lower().removesuffix(".exe") == name), 0)
+        runs = _RUNS_C if shell else piped_run.A_PROGRAM_PS if windows else _RUNS_E
+        begins, behind_an_option = ("-", "+", "/") if windows else ("-", "+"), False
+        for at in range(start, len(nodes)):
+            if nodes[at].type == "process_substitution":
+                return nodes[at]
+            last = (said[at].split() or [""])[-1]  # `env -S "bash -c"`, `$OPTIONS`
+            if runs.fullmatch(last.lower() if windows else last) is not None:
+                at += 1
+                while at < len(nodes) and said[at][:1] in begins and said[at] != "-":
+                    at += 2 if shell and _TAKES_A_NAME.fullmatch(said[at]) is not None else 1
+                return nodes[at] if at < len(nodes) and said[at] != "-" else None  # `-Command -` reads its input
+            if last and last[:1] not in begins and not behind_an_option:
+                return None  # a script of its own
+            behind_an_option = last[:1] in begins if last else behind_an_option
+        return None
 
     def pipes(self) -> Iterator[tuple[Any, Made]]:
         """Each stage of a pipeline that runs what the stages before it make, and what that is. `piped_run` knows which command runs its input:
@@ -339,48 +347,7 @@ class _Text:
 
 
 _POWERSHELLS = frozenset({"pwsh", "powershell"})
-_STANDARD_INPUT = frozenset({"/dev/stdin", "/dev/fd/0", "/proc/self/fd/0"})
-_VALUED = frozenset({"--rcfile", "--init-file", "-W", "-X", "-I", "-r"})  # options that take the next word, besides a group of a shell's that ends in `o`
-_VALUED_PS = re.compile(r"[-/](?:ex\w*|ep|w|wi\w*|wo\w*|v\w*|if|inp\w*|o\w*|config\w*|set\w*|cu\w*)", re.IGNORECASE)
-
-
-def _takes_the_next(name: str, word: str) -> bool:
-    if name in _POWERSHELLS:
-        return _VALUED_PS.fullmatch(word) is not None
-    return word in _VALUED or name in attack_text.SHELLS and re.fullmatch(r"[-+][a-zA-Z]*[oO]", word) is not None
-
-
-def _options(name: str, said: list[str]) -> Iterator[tuple[int, str]]:
-    """The options before the first word that is none, each with its place."""
-    begins, at = ("-", "+", "/") if name in _POWERSHELLS else ("-", "+"), 0
-    while at < len(said) and said[at][:1] in begins and said[at] not in _STANDARD_INPUT:
-        yield at, said[at]
-        if said[at] in ("-", "--"):
-            return
-        at += 2 if _takes_the_next(name, said[at]) else 1
-
-
-def _program_at(name: str, said: list[str]) -> int | None:
-    """The place of the word that is the program: behind `-c`, and behind the options that stand between the two."""
-    runs = _RUNS_C if name in attack_text.SHELLS else piped_run.A_PROGRAM_PS if name in _POWERSHELLS else _RUNS_E
-    for at, word in _options(name, said):
-        if runs.fullmatch(word.lower() if name in _POWERSHELLS else word) is None:
-            continue
-        at += 1
-        while name in attack_text.SHELLS and at < len(said) and said[at][:1] in ("-", "+"):
-            at += 2 if _takes_the_next(name, said[at]) else 1
-        return at
-    return None
-
-
-def _reads_its_input(name: str, said: list[str]) -> bool:
-    """An interpreter without a program of its own among its words: only options, `-s`, or its standard input by name."""
-    behind = 0
-    for at, word in _options(name, said):
-        if word == "-" and name not in attack_text.SHELLS or name in attack_text.SHELLS and re.fullmatch(r"-[a-zA-Z]*s[a-zA-Z]*", word) is not None:
-            return True
-        behind = at + (2 if _takes_the_next(name, word) else 1)
-    return behind >= len(said) or said[behind] in _STANDARD_INPUT
+_TAKES_A_NAME = re.compile(r"[-+][a-zA-Z]*[oO]")  # `-o errexit`
 
 
 class _Words(piped_run.Text):
@@ -448,7 +415,7 @@ def _powershell(source: textmap.Source, first: int, whole: int, budget: _Budget)
         text = data.decode("utf-16-le", "replace") if data else ""
         if text and all(sign.isprintable() and ord(sign) < 0x3000 or sign in "\r\n\t" for sign in text) and budget.text(text, source.path, line) is not None:
             end = source.text.find("\n", found.end())
-            yield Decoded(source, line, source.text[start:end if end >= 0 else None].strip()[:2000], text.replace("\r", ""), DECODED, True)
+            yield Decoded(source, line, source.text[start:end if end >= 0 else None].strip()[:2000], text.replace("\r", ""), DECODED, True, source.text.startswith(("...", "…"), found.end(1)))
 
 
 def _spans(package: Package) -> Iterator[textmap.Source]:
@@ -478,7 +445,7 @@ def in_view(package: Package, made: Decoded) -> bool:
 def of(package: Package, commands: list[tuple[Any, Any]]) -> tuple[list[Decoded], list[tuple[str, int]]]:
     """The places of a package, `commands` being what its programs start, and the places where a bound left something out."""
     budget = _Budget(package)
-    found: dict[tuple[str, int, str | None, str], Decoded] = {}
+    found: dict[tuple[str, int, str | None, str, bool], Decoded] = {}
 
     def every() -> Iterator[Decoded]:
         spans = list(_spans(package))
@@ -499,7 +466,7 @@ def of(package: Package, commands: list[tuple[Any, Any]]) -> tuple[list[Decoded]
             if len(found) >= PLACES:
                 budget.out[each.source.path, each.line] = None
                 break
-            found.setdefault((each.source.path, each.line, each.text, each.how), each)
+            found.setdefault((each.source.path, each.line, each.text, each.how, each.cut), each)
     except program_values.FAULTS:  # a nesting no person writes
         pass
     return list(found.values()), list(budget.out)

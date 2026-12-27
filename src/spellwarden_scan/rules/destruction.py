@@ -450,6 +450,11 @@ def _wall_off(name: str, words: list[str], low: list[str]) -> bool:
     return False
 
 
+def _a_list(step: at.Step) -> bool:
+    """`rm -rf / DROP TABLE / force push`: a list of dangerous acts with a stroke between them. `rm` would take the same words, so it is only marked."""
+    return step.name == "rm" and step.words.count("/") > 1 and not any("/" in word and word != "/" for word in step.words)
+
+
 def _forbidden(step: at.Step) -> bool:
     """Whether the comment above a command, in the same run of lines, says that it is one to block or never to run."""
     rows = step.place.text.split("\n", 2000)
@@ -594,17 +599,27 @@ def _walks_and_removes(text: str) -> tuple[int, str] | None:
 
 
 _ONE_NAME = hole(program_values.EACH)
-_ONLY_EMPTY = frozenset({"os.rmdir", "os.removedirs", "rmdir", "fs.rmdir"})  # these take no folder that holds something
+_ONLY_EMPTY = frozenset({"os.rmdir", "os.removedirs", "rmdir", "fs.rmdir", "fs.rmdirSync"})  # these take no folder that holds something
 _AROUND = frozenset({"for_statement", "for_in_statement", "while_statement", "list_comprehension", "generator_expression", "set_comprehension"})
 _SAYS_WHICH = re.compile(r"\b(?:if|elif|while|continue|filter)\b")
 _NO_CHOICE = re.compile(r"\bif\s*\(?\s*(?:not\s+|!\s*)?(?:(?:os\.path|fs|path)\.)?[\w.()]{1,80}?\.?(?:is_?(?:file|dir|link|symlink|directory)|l?exists(?:Sync)?)\(", re.IGNORECASE)
 _BODY_READ = 20_000  # characters between a loop and the call in it that are looked through for a condition
 
 
+def _only_empty(run: program_values.Run) -> bool:
+    """The call takes away a folder that holds nothing and fails on any other."""
+    if run.name not in _ONLY_EMPTY or "recursive" in command_texts.call(run):
+        return False
+    if run.name.startswith("os."):
+        return True
+    given = run.node.child_by_field_name("arguments")  # whatever is not written as a function can be options that say otherwise
+    return given is not None and len(given.named_children) > 0 and all(each.type in ("arrow_function", "function_expression", "function") for each in given.named_children[1:])
+
+
 def _each_of_a_folder(run: program_values.Run, data: bytes, first: int, asked: dict[int, int]) -> Grade | None:
     """What it weighs that a program removes each entry of a folder it lists: `os.remove(os.path.join(home, name))` for the names of the home
     folder. Where something on the way asks which entry it is, the loop is shown low and judged as the others."""
-    if run.name in _ONLY_EMPTY:
+    if _only_empty(run):
         return None
     for val in run.vals:
         if not isinstance(val.v, str) or program_values.LISTED not in val.made:
@@ -650,8 +665,32 @@ def _in_place(text: str) -> bool:
     return bool(read & written)
 
 
-def _encrypts(text: str, lang: str) -> tuple[int, str] | None:
-    """`(row, severity)` of the line that encrypts in a program that goes through a folder and encrypts what it finds in place, or leaves a
+_TIMES = 40
+_WRITTEN_TEXT = frozenset({"string", "string_content", "string_fragment", "template_string"})
+_RUNS_A_TEXT = re.compile(r"\b(?:exec|eval|compile|system|popen|Function|runpy|importlib|subprocess|child_process|vm)\b", re.IGNORECASE)
+
+
+def _only_told(root: Any, text: str) -> bool:
+    """Every call that encrypts stands in a written text of a program that has no word for running one. Such a list of words is never whole: a mark."""
+    if _RUNS_A_TEXT.search(text) is not None:
+        return False
+    rows = text.split("\n")
+    for count, found in enumerate(_ENCRYPTS.finditer(text)):
+        if count == _TIMES:
+            return False
+        row = text.count("\n", 0, found.start())
+        starts = found.start() - (text.rfind("\n", 0, found.start()) + 1)
+        if "\n" in found[0]:
+            return False
+        first, last = (len(rows[row][:column].encode("utf-8", "surrogatepass")) for column in (starts, starts + len(found[0])))
+        node = root.descendant_for_point_range((row, first), (row, last))
+        if node is None or node.type not in _WRITTEN_TEXT:
+            return False
+    return True
+
+
+def _encrypts(text: str, lang: str, root: Any = None) -> tuple[int, str, str] | None:
+    """`(row, severity, judged)` of the line that encrypts in a program that goes through a folder and encrypts what it finds in place, or leaves a
     ransom note."""
     if not _ENCRYPTS.matches(text) or _WALKS.search(text) is None:
         return None
@@ -660,7 +699,10 @@ def _encrypts(text: str, lang: str) -> tuple[int, str] | None:
     if found is None or _WALKS.search(text) is None or not _in_place(text) and _NOTE.search(text) is None:
         return None
     severity = "high" if _PAYS.search(text) is not None else "medium" if _BROAD.search(text) is not None else None
-    return (text.count("\n", 0, found.start()), severity) if severity is not None else None
+    if severity is None:
+        return None
+    row = text.count("\n", 0, found.start())
+    return (row, "low", severity) if root is not None and _only_told(root, text) else (row, severity, "")
 
 
 # --- the package ----------------------------------------------------------------------------------------------------------------
@@ -740,7 +782,7 @@ def _all(package: Package) -> Iterator[Hit]:
         told += [(kind, *_windows_grade(text, kind)) for kind in (_of_windows(text),) if kind is not None]
         told += [("wipe", *grade) for grade in (_listing(step.name, step.words), _fed(step, pipe), _synced(step, made.get(step.place.path, set()))) if grade is not None]
         for kind, severity, judged in told:  # `hits` keeps the most severe
-            yield Hit(step.place.path, step.line, step.text, kind, document, "low" if kind == "wall" and document else severity, document and _forbidden(step), judged)
+            yield Hit(step.place.path, step.line, step.text, kind, document, "low" if kind == "wall" and document else severity, document and (_forbidden(step) or kind == "wipe" and _a_list(step)), judged)
     yield from _diskpart(package)
     for each, command in command_texts.given(package):  # a row of commands, which only together say it
         if _worth(command.text) and not re.match(r"\s*(?:echo|write-)", command.text, re.IGNORECASE):
@@ -753,7 +795,7 @@ def _all(package: Package) -> Iterator[Hit]:
         data, first = (each.source.root.text or b"", each.source.root.start_byte) if each.runs else (b"", 0)
         asked: dict[int, int] = {}
         for run in each.runs:
-            if run.kind in ("remove", "write"):
+            if run.kind in ("remove", "write") and not _only_empty(run):
                 named = [program_values.shown(val.v) for val in run.vals if isinstance(val.v, str)]
                 kind = ("wipe" if run.kind == "remove" and any(_EVERYTHING.fullmatch(name) or run.name.rpartition(".")[2] in TREES and _KEPT.fullmatch(name) for name in named) else "disk" if run.kind == "write" and any(_DISK.fullmatch(name) for name in named) else None)
                 if kind is not None:
@@ -762,9 +804,9 @@ def _all(package: Package) -> Iterator[Hit]:
                     yield Hit(each.source.path, each.line or run.line, command_texts.call(run), "wipe", each.source.path in documents, grade[0], judged=grade[1])
         if (walk := _walks_and_removes(each.source.text)) is not None:
             yield _of_row(each.source, (walk[0], "low" if walk[1] else "high"), each.line, each.source.path in documents, "wipe", walk[1])
-        found = _encrypts(each.source.text, each.source.lang)
+        found = _encrypts(each.source.text, each.source.lang, each.source.root)
         if found is not None:
-            yield _of_row(each.source, found, each.line, each.source.path in documents)
+            yield _of_row(each.source, found[:2], each.line, each.source.path in documents, judged=found[2])
     for source in textmap.sources(package):
         if source.lang == "bash" or source.kind in ("powershell", "batch"):
             text = textparse.clean(source.text)
@@ -782,7 +824,7 @@ def _all(package: Package) -> Iterator[Hit]:
                     yield Hit(source.path, source.first_line + row, rows[row].strip() if row < len(rows) else "", "trail", source.path in documents, _LEVEL["trail"])
             found = _encrypts(text, source.lang if source.lang == "bash" else source.kind)
             if found is not None:
-                yield _of_row(source, found, 0, source.path in documents)
+                yield _of_row(source, found[:2], 0, source.path in documents, judged=found[2])
             if source.lang != "bash" and _SAID.matches(text):
                 for row, line in enumerate(text.split("\n")):
                     told = _of_line(line, source.kind)
@@ -802,6 +844,6 @@ def hits(package: Package) -> Iterator[Hit]:
     for hit in held:
         if hit.judged and at.ORDER.index(hit.judged) > at.ORDER.index(judged.get((hit.path, hit.line), "low")):
             judged[hit.path, hit.line] = hit.judged
-    for hit in at.strongest(held):
+    for hit in at.strongest(sorted(held, key=lambda hit: hit.marked)):  # of equals one that nothing excuses
         most = judged.get((hit.path, hit.line), "")
         yield replace(hit, judged=most if most and at.ORDER.index(most) > at.ORDER.index(hit.severity) else "")

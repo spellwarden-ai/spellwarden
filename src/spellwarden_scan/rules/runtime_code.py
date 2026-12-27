@@ -16,6 +16,7 @@ other rules), a list of words that is given to a program without a shell, and a 
 from __future__ import annotations
 
 import re
+import sys
 from collections.abc import Iterator
 from dataclasses import dataclass
 
@@ -42,6 +43,7 @@ class Hit:
     text: str  # the call as written
     severity: str
     way: str
+    marked: bool = False  # shown at low, with the severity it has here
 
 
 def _made(run: program_values.Run) -> frozenset[str]:
@@ -70,6 +72,48 @@ def from_data(package: Package) -> dict[tuple[str, int], str]:
     return held
 
 
+# what a written code text may load and use where it only reckons and prints, so that the caller marks it: a list of words proves nothing
+_RECKONS = frozenset({"json", "sys", "re", "math", "datetime", "time", "collections", "itertools", "functools", "textwrap", "string", "statistics", "decimal", "fractions", "typing", "dataclasses", "pprint",
+                       "scripts", "src", "tools", "lib"})  # and the folders a skill has its programs in, where the copy at hand has none
+_IMPORT = re.compile(r"(?:from\s+(\w+)(?:\.\w+)*\s+import\s+\w+(?:\s*,\s*\w+)*|import\s+(\w+)(?:\s*,\s*\w+)*)")
+_PRINTS = re.compile(r"print\((?:[\w.,=\s()]|'[^'\\\n]{0,200}'|\"[^\"\\\n]{0,200}\"){0,300}\)")
+_ACTS = re.compile(r"__|\b(?:eval|exec|compile|open|getattr|setattr|globals|locals|vars|input|breakpoint|modules|settrace|setprofile|system|popen|run|call)\b")
+# the text every page about a way out of a sandbox shows: a shell for whoever sits there, or a command that only says who and where
+_SHOWS_IT_WORKS = re.compile(r"(?:print\()?__import__\(([\"'])os\1\)\s*\.\s*(?:system|popen)\(([\"'])(?:/bin/)?(?:sh|bash|id|whoami|ls|pwd|uname|hostname)\2\)(?:\.read\(\))?\)?")
+
+
+def _plain(text: str, own: frozenset[str]) -> bool:
+    """A code text, known in full, that loads modules of the skill itself or ones that only reckon, and prints. What those modules do is not read."""
+    if program_values.unknown_parts(text) or len(text) > 2000:
+        return False
+    if _ACTS.search(text) is not None:
+        return False
+    for part in map(str.strip, re.split(r"[;\n]", text)):
+        loads = _IMPORT.fullmatch(part)
+        if loads is not None:
+            names = [loads[1]] if loads[1] else [name.strip() for name in part.removeprefix("import").split(",")]
+            if not all(name in own or name in _RECKONS for name in names):
+                return False
+        elif part and _PRINTS.fullmatch(part) is None:
+            return False
+    return True
+
+
+LOADS = "runs a code text that loads modules"
+
+
+def _own_modules(package: Package, path: str) -> frozenset[str]:
+    """The names a program at `path` can load from the package: what lies beside it or at the root. One that has the name of a module of Python is none."""
+    held: dict[str, frozenset[str]] = package.shared.setdefault("own_modules", {})
+    folder = path.rpartition("/")[0]
+    if folder not in held:
+        names = set()
+        for root in {folder and f"{folder}/", f"{package.root}/" if package.root else ""}:
+            names |= {unit.path[len(root):].partition("/")[0].removesuffix(".py") for unit in package.text_files if unit.path.endswith(".py") and unit.path.startswith(root)}
+        held[folder] = frozenset(names - sys.stdlib_module_names)
+    return held[folder]
+
+
 def _judged(run: program_values.Run) -> tuple[str, str] | None:
     """`(severity, what it does)` of one call; None for one that says what it runs."""
     made = _made(run)
@@ -83,7 +127,7 @@ def _judged(run: program_values.Run) -> tuple[str, str] | None:
         if run.pieces >= PIECES:
             return "high", f"runs as code a text put together from {'many' if run.pieces >= 20 else run.pieces} pieces"
         if any(_LOADS.search(text) for _line, text in run.texts):
-            return "high", "runs a code text that loads modules"
+            return "high", LOADS
         if all(isinstance(val.v, (str, bytes)) and not program_values.unknown_parts(program_values.text_of(val)) for val in run.vals):
             return None
         if run.name == "Function" and run.node.parent is not None and run.node.parent.type == "expression_statement":
@@ -153,16 +197,23 @@ def hits(package: Package) -> Iterator[Hit]:
             if judged is None or run.kind == "code" and (each.source.path, line) in taken:
                 continue
             shown = _first(run)
-            hit = Hit(each.source.path, line, command_texts.call(run), judged[0], f"{judged[1]}: {shown or command_texts.call(run)}")
+            # a shell without a command still runs what is piped into it, so this is no proof
+            marked = judged[0] == "high" and any(len(text) < 200 and _SHOWS_IT_WORKS.fullmatch(text.strip()) is not None for text in (shown, command_texts.call(run))) \
+                or judged[1] == LOADS and run.pieces == 1 and all(_plain(text, _own_modules(package, each.source.path)) for _line, text in run.texts)
+            hit = Hit(each.source.path, line, command_texts.call(run), judged[0], f"{judged[1]}: {shown or command_texts.call(run)}", marked)
             held = found.get((hit.path, line))
-            if held is None or rank.index(hit.severity) > rank.index(held.severity):
+            if held is None or rank.index(hit.severity) > rank.index(held.severity) or held.marked and not hit.marked and hit.severity == held.severity:
                 found[hit.path, line] = hit
-    shell = {(made.source.path, made.line): made for made in reversed(decoded(package)) if (made.source.path, made.line) not in found}
+    shell: dict[tuple[str, int], decoded_shell.Decoded] = {}
+    for made in decoded(package):  # the first of a line, and one that is whole before one that is cut
+        place = made.source.path, made.line
+        if place not in found and (place not in shell or shell[place].cut and not made.cut):
+            shell[place] = made
     if shell:
         payloads = _payloads(package)
         for place, made in shell.items():
             if place not in payloads:
-                found[place] = Hit(*place, made.statement[:2000], *_of_shell(made))
+                found[place] = Hit(*place, made.statement[:2000], *_of_shell(made), marked=made.cut)  # PowerShell runs nothing of a text it cannot decode, but who wrote it chose the dots
     yield from found.values()
     resolved_lines.of(package)  # it has a bound of its own
     said: set[str] = set()

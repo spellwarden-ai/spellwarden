@@ -1,10 +1,11 @@
 """Which files are tests or fixtures (scan feedback fixes spec 4): a rule on the path alone, relative to the scan root, and
 conservative (when in doubt a file is not classified, so its finding stays where it is most visible).
 
-Presentation only: no rule, severity, status or exit code reads `in_tests_or_fixtures`. Its callers are the hosted free scan
-(since 1.27.0) and the command's repository reports (`spellwarden_cli.report.mark_in_tests`, since 1.28.0); SW-CFG-013 shares
-`TEST_DIRECTORIES` through `under_test_directory`. The function's name does not start with "test", so pytest never collects it
-from a test module that imports it, and the module's name matches neither `test_*.py` nor `*_test.py`."""
+No status or exit code reads `in_tests_or_fixtures`; since 2.0.0 SW-SKL-001, 005 and 011 ask it through
+`rules.context.in_a_test` and show such a finding low, with the severity a threshold judges kept. Its other callers are the
+hosted free scan (since 1.27.0) and the command's repository reports (`spellwarden_cli.report.mark_in_tests`, since 1.28.0);
+SW-CFG-013 shares `TEST_DIRECTORIES` through `under_test_directory`. The function's name does not start with "test", so pytest
+never collects it from a test module that imports it, and the module's name matches neither `test_*.py` nor `*_test.py`."""
 from __future__ import annotations
 
 from fnmatch import fnmatchcase

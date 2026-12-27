@@ -154,7 +154,7 @@ def _behind(words: list[str | None]) -> tuple[list[str | None], bool]:
                 break
         words = words[at:]
     if place and place != "{}":
-        words = [word if word is None else word.replace(place, "{}") for word in words]
+        words = words[:1] + [word if word is None else word.replace(place, "{}") for word in words[1:]]
     return words, handed
 
 
@@ -175,7 +175,7 @@ def _interpreter(name: str) -> str:
 
 
 # in the text of `-c`: what `xargs` puts in stands where a command begins. `_behind` writes the place that `-I` names as `{}`
-_BEGINS_WITH_IT = re.compile(r"(?:\A|[;&|(\n]|\b(?:eval|exec|then|do|else)\s)\s*[\"']?(?:\{\}|\$\{?[0-9@*])")
+_BEGINS_WITH_IT = re.compile(r"(?:\A|[;&|(\n]|\b(?:eval|exec|then|do|else)\s)[^\S\n]*[\"']?(?:\{\}|\$\{?[0-9@*])")
 
 
 def _own_program(words: Sequence[str | None], at: int, word: str) -> str:
@@ -193,7 +193,7 @@ def _runs(words: list[str | None], text: Text, depth: int, handed: bool = False)
     if handed:  # `xargs sh -c`, `xargs -I{} sh -c '{}'`: the text is the program, or names it
         program = next((at for at, word in enumerate(args) if word is not None and re.fullmatch(r"-\w*[ceEr]|--eval", word)), None)
         rest = args if program is None else args[program + 1:]
-        if program is not None and kind == "sh" and rest and rest[0] is not None and _BEGINS_WITH_IT.search(rest[0]) is not None:
+        if program is not None and kind == "sh" and rest and rest[0] is not None and (len(rest[0]) > weigh_shell.TEXT or _BEGINS_WITH_IT.search(rest[0]) is not None):
             return True
         return not rest or rest[0] is not None and re.fullmatch(r"[\"']?(?:\{\}|%|@|\$[@*0-9])[\"']?", rest[0].strip()) is not None or program is None and all(word is not None and word.startswith("-") for word in rest)
     if kind == "su":
@@ -363,6 +363,11 @@ def _stage_runs(stage: Any, text: Text, depth: int = 0) -> bool:
 def runs_its_input(stage: Any, text: Text) -> bool:
     """A stage of a pipeline runs what the one before it prints."""
     return _stage_runs(stage, text)
+
+
+def reads_a_program(command: Any, text: Text) -> bool:
+    """A command runs what it is given on its input, whatever hands it over."""
+    return _reads_and_runs(command, text, 0)
 
 
 def _reads_and_runs(command: Any, text: Text, depth: int) -> bool:
@@ -607,4 +612,4 @@ def between(package: Package, path: str, first: int, after: int) -> bool:
     return at < len(rows) and rows[at] < after
 
 
-__all__ = ["A_PROGRAM_PS", "Text", "alone", "between", "lines", "runs_its_input"]
+__all__ = ["A_PROGRAM_PS", "Text", "alone", "between", "lines", "reads_a_program", "runs_its_input"]

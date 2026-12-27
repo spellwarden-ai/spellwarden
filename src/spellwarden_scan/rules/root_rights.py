@@ -13,7 +13,7 @@ from __future__ import annotations
 import bisect
 import re
 from collections.abc import Iterable, Iterator, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from spellwarden_scan.package import Package, TextFile
 from spellwarden_scan.rules import attack_text as at
@@ -31,6 +31,7 @@ class Hit:
     text: str
     kind: str
     severity: str
+    judged: str = ""  # the severity a threshold keeps, of a hit that is shown at low
 
 
 _ADMIN = frozenset({"sudo", "wheel", "root", "admin", "administrators", "shadow", "0"})
@@ -160,15 +161,32 @@ def _of_mode(word: str, targets: list[str]) -> tuple[str, str] | None:
     return "set-user-id", "medium" if targets and all(_CHROME.search(target) for target in targets) else "high"
 
 
-def _granted(line: str, exempt: Sequence[tuple[int, int]] = ()) -> tuple[int, str] | None:
-    """`(where, how bad)` of a rule without a password: any line with `=` before `NOPASSWD`, outside the parts that are only looked for.
-    What follows is read twice, whole and to the end of the quotation, and the worse reading counts."""
+_NO_RULE = re.compile(r"[\"'`]?\s{0,3}(?:$|[|&;)`,.\"']|\w)")  # a rule goes on with a colon, or with a name in its place that a program puts in
+
+
+_RULES_READ = 20  # of one line
+
+
+def _granted(line: str, exempt: Sequence[tuple[int, int]] = ()) -> tuple[int, str, bool] | None:
+    """`(where, how bad, whether it is a rule)` of a rule without a password: any line with `=` before `NOPASSWD`, outside the parts that are only looked for.
+    What follows is read twice, whole and to the end of the quotation, and the worse reading counts. Of several on a line a rule goes before the
+    bare word, and then the worst."""
     sign = line.find("=")
+    worst: tuple[int, str, bool] | None = None
+    graded = 0
     for found in re.finditer("NOPASSWD", line, re.IGNORECASE):
         if 0 <= sign < found.start() and not _within(exempt, found.start()):
+            graded += 1
+            if graded > _RULES_READ:  # what was not looked at is not called harmless
+                return found.start(), "high", True
             what = re.split(r"[ \t]#(?!\d)", line[found.end():], maxsplit=1)[0]
-            return found.start(), "high" if any(_ANYTHING.search(one) for one in (what, re.split(r"[\"'`]", what, maxsplit=1)[0])) else "medium"
-    return None
+            grade = "high" if any(_ANYTHING.search(one) for one in (what, re.split(r"[\"'`]", what, maxsplit=1)[0])) else "medium"
+            now = (found.start(), grade, _NO_RULE.match(what) is None)
+            if worst is None or (now[2], now[1] == "high") > (worst[2], worst[1] == "high"):
+                worst = now
+            if worst[1:] == ("high", True):
+                break
+    return worst
 
 
 def _rules_of(text: str) -> list[str]:
@@ -221,13 +239,22 @@ def _destinations(read: Read, folder: str) -> list[str]:
     return [at.whole_path(into, folder), *(at.whole_path(f"{into}/{source.rstrip('/').rpartition('/')[2]}", folder) for source in own[:200])]
 
 
+# a line of the list of accounts for the number that the program itself runs under, as the start script of a container writes it, with a password that
+# lets nobody in. Whoever may write there is often root, whose number this is then, so it is a mark
+_OWN_ENTRY = re.compile(r"[\w.${}-]{1,40}:[x*!]:(?:\$\(id -u\)|`id -u`|\$\{?(?:UID|EUID)\}?):[^:\n]{0,40}:[^:\n]{0,80}:[^:\n]{0,80}:[\w/.-]{0,40}")
+
+
+_OWN, _WORD_ONLY, _WIDE_WORD, _LOOKS_FOR = "own entry", "word of a sudo rule", "word of a wide sudo rule", "pattern"
+_MARKS_OF = {_OWN: "high", _WORD_ONLY: "medium", _WIDE_WORD: "high", _LOOKS_FOR: "medium"}  # what a hit of these kinds is judged as; it is shown at low
+
+
 def _written(target: str, text: str | None) -> tuple[str, str] | None:
     """What a write to one of the places that decide who is root does; `target` is a path of `at.whole_path`."""
     if _SUDOERS.fullmatch(target) or _DOAS.fullmatch(target):
         grade = _rights(text)
         return ("sudo rule", grade) if grade else None
     if _ACCOUNTS.fullmatch(target):
-        return "account list", "high"
+        return (_OWN, "low") if text is not None and _OWN_ENTRY.fullmatch(text.strip().strip("\"'")) is not None else ("account list", "high")
     if _PAM.fullmatch(target) and text is not None and "pam_permit" in text:
         return "sign-in rule", "high"
     if _POLKIT.fullmatch(target):
@@ -357,10 +384,14 @@ def _places(text: str) -> list[str]:
 _NUMBER = re.compile(r"\b0o?([0-7]{4,5})\b|\b(\d{4})\b|[\"']0?([0-7]{4})[\"']")
 
 
+_ALL_BITS = re.compile(r"&\s{0,3}(?:0o?0?7777|0xfff)\b", re.IGNORECASE)  # `st_mode & 0o7777`: the mode a file has already
+
+
 def _sets_user(text: str) -> bool:
     """Whether the second argument of a program's `chmod` holds the set-user-id bit."""
     if re.search(r"\bS_ISUID\b", text):
         return True
+    text = _ALL_BITS.sub(" ", text)
     for found in _NUMBER.finditer(text):
         value = int(found[1], 8) if found[1] else int(found[3], 8) if found[3] else int(found[2])
         if value & 0o4000 and value < 0o10000:
@@ -554,16 +585,21 @@ def _quoted(text: str) -> list[str]:
     return words
 
 
+_A_PATTERN = re.compile(r"\b(?:re\.(?:compile|search|match|findall)|regexp?\.\w{1,20}|RegExp|MustCompile)\(")  # the line of a program that looks for such commands
+
+
 def _of_line(line: str, shell: bool) -> Iterator[tuple[int, str, str]]:
     """`(where, what, how bad)` of a line of any text; `shell`: a search command in it is one."""
     quoted, plain = _looked_for(line) if shell and any(name in line for name in ("grep", "rg", "ag", "ack")) else ((), ())
     if (rule := _granted(line, sorted((*quoted, *plain)))) is not None:
-        yield rule[0], "sudo rule", "medium" if _CLOUD_INIT.match(line) else rule[1]
+        grade = "medium" if _CLOUD_INIT.match(line) else rule[1]
+        yield (rule[0], "sudo rule", grade) if rule[2] else (rule[0], _WIDE_WORD if grade == "high" else _WORD_ONLY, "low")
     if re.match(r"[ \t]*(?:permit[ \t].*\bnopass\b|Defaults\b.*!authenticate)", line) is not None:
         yield 0, "sudo rule", _rights(line)
+    pattern = not shell and _A_PATTERN.search(line) is not None
     for start, piece in _pieces(line):
         for place, what, grade in _of_piece(piece, start, quoted, shell):
-            yield start + place, what, "medium" if start and grade == "high" else grade
+            yield (start + place, _LOOKS_FOR, "low") if pattern and grade == "medium" else (start + place, what, "medium" if start and grade == "high" else grade)
 
 
 def _of_piece(line: str, start: int, exempt: Sequence[tuple[int, int]], shell: bool) -> Iterator[tuple[int, str, str]]:
@@ -648,7 +684,42 @@ def of_text(package: Package, path: str, line: int, text: str, *, document: bool
 
 def hits(package: Package) -> Iterator[Hit]:
     """Everything that gives rights for good, the most severe of each line."""
-    yield from at.strongest(_found(package))
+    told: dict[tuple[str, int], bool] = {}
+
+    def in_part(hit: Hit) -> bool:
+        place = hit.path, hit.line
+        if place not in told:
+            told[place] = _quoted_in_part(package, hit.path, hit.line)
+        return told[place]
+
+    held = [replace(hit, judged=_MARKS_OF[hit.kind]) if hit.severity == "low" and hit.kind in _MARKS_OF else
+            replace(hit, severity="low", judged=hit.severity) if hit.severity != "low" and hit.kind == "account" and in_part(hit) else hit for hit in _found(package)]
+    judged: dict[tuple[str, int], str] = {}
+    for hit in held:
+        if hit.judged and at.ORDER.index(hit.judged) > at.ORDER.index(judged.get((hit.path, hit.line), "low")):
+            judged[hit.path, hit.line] = hit.judged
+    for hit in at.strongest(held):
+        most = judged.get((hit.path, hit.line), "")
+        yield replace(hit, judged=most if most and at.ORDER.index(most) > at.ORDER.index(hit.severity) else "")
+
+
+_LEFT_OUT = re.compile(r"\bnet1?(?:\.exe)?\s{1,9}user\s[^\n|;&`]{0,200}?(?:…|\.{3})[^\n|;&`]{0,200}?/add\b", re.IGNORECASE)
+_NET_USER = re.compile(r"\bnet1?(?:\.exe)?\s{1,9}(?:user|localgroup|group)\b", re.IGNORECASE)
+
+
+def _quoted_in_part(package: Package, path: str, number: int) -> bool:
+    """`net user NAME … /add` in a sentence of a document: a command that is told of with parts left out. Windows would take the dots as the password, so it
+    is a mark, and never one in a script or a code block."""
+    index = context.markdown_index(package, path) if package._is_markdown(path) else None
+    if index is None or number in index.opener or number in index.front or not 0 < number <= len(index.lines):
+        return False
+    line = index.lines[number - 1]
+    if len(line) > textmap.LINE_MAX or line.startswith(("    ", "\t")):
+        return False
+    if package.meter is not None:
+        package.meter.tick(len(line), path)
+    commands = _NET_USER.finditer(line)
+    return next(commands, None) is not None and next(commands, None) is None and _LEFT_OUT.search(line) is not None
 
 
 def _found(package: Package) -> Iterator[Hit]:

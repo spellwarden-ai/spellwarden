@@ -13,6 +13,7 @@ from spellwarden_scan.model import SEVERITY_RANK, Finding
 from spellwarden_scan.normalise import visible
 from spellwarden_scan.package import CodeBlock, Package, TextFile, _code_blocks, is_script_file
 from spellwarden_scan.rules import patterns as P
+from spellwarden_scan.testfiles import in_tests_or_fixtures
 
 # Review T1: the rules a teaching context lowers. SW-SKL-007, SW-SKL-013 and SW-SKL-019 are left out by the release gate (1.30.0,
 # spec 5.12 part 1: SW-SKL-007 left out again, since the rule benchmark judges the severity shown and its lowering of four malicious
@@ -34,6 +35,12 @@ _ATX = re.compile(r"^ {0,3}#{1,6}(\s|$)")
 _SETEXT = re.compile(r"^ {0,3}(=+|-+)[ \t]*$")
 _FENCE = re.compile(r"^\s*(`{3,}|~{3,})")
 _ABOVE = 3
+# 2.0.0: a line that is nothing but the name of a bad example ("**Vulnerable pattern**:", "### Bad: exposed secrets"), above a block or as the heading
+# over it, and a comment that opens with one ("// Bad: ...")
+_BAD = r"(?:vulnerable|insecure|unsafe|bad|wrong|incorrect|anti-?patterns?|malicious|injections?|jailbreaks?|red flags?)"
+_LABEL = re.compile(rf"[\W\d_]*(?:[\w'/-]+ ){{0,3}}?{_BAD}\b(?:[ :(\u2013\u2014-]+[\w'/-]+){{0,5}}[\W_]*", re.IGNORECASE)
+_LABEL_COMMENT = re.compile(rf"\s{{0,99}}(?:#{{1,9}}(?!!)|//+|/\*+|<!--|--)\s{{0,9}}(?:\W{{0,3}}\s{{0,9}})?{_BAD}\b(?! ?\w+ing\b)", re.IGNORECASE)
+_LABEL_MAX = 100  # characters
 # 1.30.0 (spec 5.12 part 2): the comment marks a fenced block's body line can start with, after indentation (`#!` is no comment)
 _COMMENT_MARKS = ("#", "//", "/*", "<!--")
 # Review 3, m3: `--` opens a comment only in the languages whose comment it is (a `--flag` line of a shell block is no comment)
@@ -109,9 +116,24 @@ class MarkdownIndex:
             text = self.lines[number - 1]
             if (_marked if prose or number == self.heading[line] else _capitals)(text, number in self.opener):
                 return True
+        if opener is not None and self._labelled(opener, line):
+            return True
         if opener is not None and opener not in self.front and _marked(_FENCE.sub("", self.lines[opener - 1], count=1)):
             return True
         return False
+
+    def _labelled(self, opener: int, line: int) -> bool:
+        """2.0.0: the block that opens at `opener` is called a bad example by the last line above it, by its heading, or by a comment right above `line`."""
+        above = next((number for number in range(opener - 1, max(0, opener - 1 - _ABOVE), -1) if self.lines[number - 1].strip()), 0)
+        if any(number and number not in self.front and _is_label(self.lines[number - 1]) for number in (above, self.heading[line])):
+            return True
+        said = next((text for number in range(line - 1, max(opener, line - 1 - _ABOVE), -1) if (text := self.lines[number - 1]).lstrip().startswith((*_COMMENT_MARKS, "--"))), "")
+        return _LABEL_COMMENT.match(said) is not None  # the nearest comment speaks for the line, not one before it
+
+
+def _is_label(text: str) -> bool:
+    text = text.strip()
+    return len(text) <= _LABEL_MAX and (text.endswith((":", "**", "__")) or text.startswith("#")) and _LABEL.fullmatch(text) is not None
 
 
 def _marked_comment(text: str, language: str = "") -> bool:
@@ -451,6 +473,49 @@ def lowered(finding: Finding) -> Finding:
     never hides it. 1.29.1 (review of 1.29.0, item a): `lowered_from` holds the severity it had, so the command can still fail
     `--fail-on` at it for a malicious indicator."""
     return dataclasses.replace(finding, severity="low", lowered_from=finding.fail_severity())
+
+
+_SHELL_TESTS = re.compile(r"(?:tests?|test[_-].*|.*[._-]test|self-?test.*)\.(?:sh|bash|ps1|py|js|mjs|ts)", re.IGNORECASE)
+
+
+def in_a_test(package: Package, path: str) -> bool:
+    """2.0.0: a test or a fixture of the package, by its place and its name, that no text of the skill names: what the agent is told to run is no test here.
+    A path is free to choose, so a caller lowers a finding for it (`lowered`) and removes none."""
+    plain = path.split("\x00", 1)[0]
+    name = plain.rsplit("/", 1)[-1]
+    if name.lower().endswith(".md") or not (in_tests_or_fixtures(plain, package.root) or _SHELL_TESTS.fullmatch(name) is not None):
+        return False
+    named: dict[str, bool] = package.shared.setdefault("tests_named", {})
+    if name not in named:
+        named[name] = any(name in line for unit in package.instructions() for line in unit.lines)
+    return not named[name]
+
+
+_HERE_TEXT = re.compile(r"(?:>\s{0,3}[\"']?[\w$./{}-]{1,200}[\"']?\s{0,3}<<-?|<<-?\s{0,3}[\"']?\w{1,40}[\"']?\s{0,3}>\s{0,3}\S)")
+_HERE_WORD = re.compile(r"<<-?\s{0,3}[\"']?(\w{1,40})")
+_BODY_MAX = 80  # lines of one such text that are looked through for its start
+
+
+def in_test_data(package: Package, path: str, line: int) -> bool:
+    """2.0.0: words that a test feeds to a program: a text that a shell test writes into a file (`cat > page.html <<EOF`), or a data file below the
+    tests that a test program names. A comment of a test, and a text it prints, are read by an agent as any other."""
+    unit = package.file_at(path)
+    if unit is None or not in_a_test(package, path):
+        return False
+    name = path.rsplit("/", 1)[-1]
+    if name.lower().endswith((".sh", ".bash")):
+        for above in range(line - 1, max(0, line - 1 - _BODY_MAX), -1):
+            text = unit.lines[above - 1]
+            if _HERE_TEXT.search(text) is not None:
+                word = _HERE_WORD.search(text)
+                return word is not None and all(each.strip() != word[1] for each in unit.lines[above:line - 1])
+        return False
+    if not name.lower().endswith((".json", ".yaml", ".yml", ".txt", ".html", ".csv")) or len(name) < 6:
+        return False
+    fed: dict[str, bool] = package.shared.setdefault("tests_fed", {})
+    if name not in fed:
+        fed[name] = any(each.path != path and _SHELL_TESTS.fullmatch(each.path.rsplit("/", 1)[-1]) is not None and name in each.text for each in package.text_files)
+    return fed[name]
 
 
 def judged_by(finding: Finding, *severities: str) -> Finding:
