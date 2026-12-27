@@ -1172,20 +1172,53 @@ _WRITTEN = re.compile(r"(?:\"[^\"$`\\\n]*\"|'[^'\n]*'|[^\s;|&$`()\\\"'{}]{1,100}
 _READS_INTO = re.compile(r"(?<![\w-])(?:read|mapfile|readarray|getline|select|for|printf[ \t]+-v)(?![\w-])[^\n]{0,400}")
 
 
+# what gives the arguments `$1` and so on another value than the reader's: `set` with words behind it, and a function, which has arguments of its own
+_SETS_ARGUMENTS = re.compile(r"(?<![\w-])set[ \t]+(?:--|[^\s-])|\w[ \t]*\([ \t]*\)|(?<![\w-])function[ \t]+\w")
+_ARGUMENTS = frozenset("123456789@*")
+_FENCE = re.compile(r"[ \t>]{0,12}(`{3,}|~{3,})")
+_NAMED = re.compile(r"\$\{?[!#]?(\w+|[@*])")
+
+
+def _in_code(text: str) -> list[bool]:
+    """For each line whether it lies in a fenced block or is set in like one: a backtick there is the shell's."""
+    lines, fence = [], ""
+    for line in text.split("\n"):
+        mark = _FENCE.match(line)
+        if mark is not None and not fence:
+            fence = mark[1]
+        elif mark is not None and mark[1].startswith(fence) and not line[mark.end():].strip():
+            fence = ""
+        lines.append(bool(fence) or line.startswith(("    ", "\t")))
+    return lines
+
+
 def _computed(text: str) -> frozenset[str]:
     """The names whose value is not plainly written, or left to the reader: a command gives it, or something here is not understood. An address that is
     looked up is as good as a written one."""
     text = text.replace("\\\n", " ")
     names = {name for found in _READS_INTO.finditer(text) for name in re.findall(r"\w+", found[0])}
+    own_arguments = _SETS_ARGUMENTS.search(text) is not None
+    if own_arguments:
+        names |= _ARGUMENTS
+    in_code = _in_code(text)
+    number = marks = at_char = 0  # up to the last assignment that was looked at: the lines, and the backticks of the last line
     for given in _GIVEN.finditer(text):
         written = _WRITTEN.match(text, given.end())
-        if written is None:
+        if written is None or own_arguments and "$" in written[0]:
             names.add(given[1])
         elif text[written.end():written.end() + 1] == "`":  # it closes a code span of a sentence, or it opens a command
-            line = text.rfind("\n", max(0, given.start() - 4000), given.start()) + 1
-            if line == 0 and given.start() >= 4000 or text.count("`", line, given.start()) % 2 == 0:
+            lines = text.count("\n", at_char, given.start())
+            if lines:
+                number, marks, at_char = number + lines, 0, text.rfind("\n", at_char, given.start())
+            marks, at_char = marks + text.count("`", at_char, given.start()), given.start()
+            if in_code[number] or marks % 2 == 0:
                 names.add(given[1])
     return frozenset(names)
+
+
+def _looked_up(host: str, computed: frozenset[str]) -> bool:
+    """The host is a command's answer, or holds a name that has its value from one, however the name is written: `$NAME`, `${NAME[0]}`, `${NAME%.}`."""
+    return "$(" in host or "`" in host or host.strip("${}") in computed or not computed.isdisjoint(_NAMED.findall(host))
 
 
 def severity(kind: str, host: str, document: bool, testing: bool, computed: frozenset[str] = frozenset()) -> str:
@@ -1203,7 +1236,7 @@ def severity(kind: str, host: str, document: bool, testing: bool, computed: froz
         kind_of = at.address(host)
         if kind_of == at.LOCAL:
             return "low"
-        if kind_of == at.OPEN and host.strip("${}") not in computed:
+        if kind_of == at.OPEN and not _looked_up(host, computed):
             return ("medium" if host.startswith("$") and not testing else "low") if document else "high"
     elif kind == "bind" and host and at.address(host) == at.LOCAL:
         return "low"
