@@ -21,15 +21,17 @@ _I = re.IGNORECASE
 _READS = re.compile(
     r"\b(?:File\.(?:read|open|binread|foreach|new)|IO\.(?:read|binread|readlines)|file_get_contents|fopen|readfile|(?:os|ioutil)\.(?:ReadFile|Open)|fs::(?:read|read_to_string)|File::open|"
     r"Files\.(?:read\w*|lines|newInputStream)|new\s+(?:FileInputStream|FileReader|Scanner|StreamReader|File)|FileInputStream|File\.(?:Read\w+|Open\w*)|io\.(?:open|lines)|slurp|read_file|path\(|open(?:my)?\s?\(|open\s+my\b|"
-    r"contentsOf(?:File|URL)?|contentsOfFile|FileManager|File\([^)\n]{0,200}\)\s?\.\s?read\w*|readText|readBytes|readAsString(?:Sync)?|readAsBytes(?:Sync)?|File\.read!?|readFile|Get-Content|gc\s|ReadAll\w+|OpenRead|readlines|read\()", _I)
+    r"contentsOf(?:File|URL)?|contentsOfFile|FileManager|File\([^)\n]{0,200}\)\s?\.\s?read\w*|readText|readBytes|readAsString(?:Sync)?|readAsBytes(?:Sync)?|File\.read!?|readFile|UploadFile\w*|CURLFile|curl_file_create|(?:from|of|post|send|In)File|Get-Content|gc\s|ReadAll\w+|OpenRead|readlines|read\()", _I)
 _ASSIGNS = re.compile(r"^\s*(?:(?:let|var|val|const|auto|my|our|final|local|mut|static|private|public|use|def|if|byte\[\]|string|String|File|Path|InputStream|std::\w+)\s+){0,4}\(?\[?[$@]?(?P<name>[A-Za-z_]\w{0,60})(?:\s*,\s*[$@]?\w{1,60}){0,3}\)?\s*(?::\s*[\w<>\[\]?&. ]{1,40})?(?P<member>(?:\.\w{1,40}|\[[^\]\n]{1,60}\]){0,3})\s*(?::=|<-|=(?![=>~]))\s*(?P<value>.*)$")
 _PUTS = re.compile(r"^\s*[$@]?(?P<name>[A-Za-z_]\w{0,60})(?:(?:\.|->|:)\w{1,40}){0,3}(?:\s*<<\s*|(?:\.|->|:)(?:write\w*|add\w*|append\w*|set\w*|put\w*|push\w*|copy\w*|field|file|part|body|text|attach\w*)\s?[(!])", _I)
+_BLOCK = re.compile(r"\b(?:do|\{)\s*\|\s*(?P<name>[a-z_]\w{0,60})\s*\|\s*$")  # `File.open(PATH) do |f|`
+_BODY = re.compile(r"\.(?:body|httpBody|content)$", _I)
 _COPIES = re.compile(r"\b(?:io\.Copy\(\s*|open\s?\(?\s?(?:my\s+)?\$)(?P<name>[A-Za-z_]\w{0,60})\s*,")
 _VARIABLE = re.compile(r"\bENV\s?\[[^\]\n]{0,60}\]|\b(?:os\.Getenv|getenv|System\.getenv|System\.getProperty|Environment\.GetEnvironmentVariable)\([^)\n]{0,60}\)")
 _SENDS = re.compile(
     r"\bNet::HTTP(?:\.|::)(?:post\w*|new|start|Post|Put)|\b(?:HTTParty|Faraday|RestClient|Excon|Typhoeus|HTTP)\.(?:post|put|patch|request)\b|\bhttp\.(?:Post(?:Form)?|NewRequest\w*)\(|\bCURLOPT_(?:POSTFIELDS|INFILE|READDATA)\b|"
-    r"\bstream_context_create\b|\bfsockopen\b|\b(?:fwrite|fputs|socket_write)\(|(?:\.|->)(?:post|put|patch|PostAsync|PutAsync|SendAsync|UploadString\w*|UploadData\w*|UploadFile\w*|send_?request|send|sendall|request|POST|PUT)\s?[(!]|"
-    r"\bBodyPublishers\.|\b(?:ureq|reqwest)::|\bhttp\.(?:post|put|request)\b|\bhttpBody\b|\buploadTask\b|\bInvoke-(?:RestMethod|WebRequest)\b[^\n]*\s-(?:Body|InFile)\b|\b(?:irm|iwr)\b[^\n]*\s-(?:Body|InFile)\b|\bnet\.Dial\b|\bTcpStream\b|\bTCPSocket\b", _I)
+    r"\bstream_context_create\b|\bfsockopen\b|\b(?:fwrite|fputs|socket_write)\(|(?:\.|->)(?:post|put|patch|PostAsync|PutAsync|SendAsync|UploadString\w*|UploadData\w*|UploadFile\w*|send_?request|send|sendall|request|POST|PUT)\s?[(!]|(?:\.|->)(?:post|put|patch)\s(?:do\b|[\"'])|"
+    r"\bBodyPublishers\.|\b(?:ureq|reqwest)::|\bhttp\.(?:post|put|request)\b|\bhttpBody\b|\buploadTask\b|\bInvoke-(?:RestMethod|WebRequest)\b[^\n]*\s-(?:Body|InFile)\b|\b(?:irm|iwr)\b[^\n]*\s-(?:Body|InFile)\b|\bnet\.Dial\b|getOutputStream\(\)\.write\(|\bTcpStream\b|\bTCPSocket\b", _I)
 _HEADER = re.compile(r"header|authorization|bearer|basic_?auth|credential|private_?key|sign(?:er|ature|ing)?\b|cert", _I)
 _ONE_FIELD = re.compile(r"(?<=[\w)\]])\[\s*[\"':]|\.split|\.match|=~|preg_|\bscan\(|json|yaml|toml|unmarshal|parse|dotenv|\blines\b|\bfetch\(|Regexp?|\.get\(|\.dig\(|\.find", _I)
 _STRING = re.compile(r"\"((?:\\.|[^\"\\\n]){1,400})\"|'((?:\\.|[^'\\\n]){1,400})'|`([^`\n]{1,400})`|(?<=\s)((?:~|\$HOME|\$env:\w+)[/\\][^\s\"'|;)]{1,200})")
@@ -102,14 +104,15 @@ def _followed(path: str, lines: list[str], host: str) -> Iterator[Hit]:
         source = (secret, number) if secret and read else named if named is not None and read else next((held[word] for word in value if word in held), None)
         bare = _STRING.sub('""', _VARIABLE.sub(" ", line))  # what the program does, without the names of its files
         fields = source is not None and source[0].startswith(("envfile", "credentials")) and _ONE_FIELD.search(bare) is not None
-        if source is not None and _HEADER.search(bare) is None and not fields and _SENDS.search(line) is not None:
+        if source is not None and _HEADER.search(bare) is None and not fields and (_SENDS.search(line) is not None or assigned is not None and _BODY.search(assigned["member"] or "") is not None):
             what, begun = source
             yield Hit(path, number, line.strip(), "file", "medium", f"{what.partition(' ')[2]} read on line {begun}, sent to {host} on line {number}")
             continue
-        target = assigned or _PUTS.match(line) or _COPIES.search(line)
+        target = _BLOCK.search(line) or assigned or _PUTS.match(line) or _COPIES.search(line) if read else assigned or _PUTS.match(line) or _COPIES.search(line)
         if target is None:
             continue
         name = target["name"]
+        assigned = assigned if target is assigned else None
         if source is not None and not fields and len(held) < _NAMES and _HEADER.search(target[0][:200] if assigned is None else name + (assigned["member"] or "")) is None:
             held[name] = source
         elif assigned is not None and not assigned["member"]:

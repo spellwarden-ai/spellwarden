@@ -43,11 +43,12 @@ _QUOTED = re.compile(r"[\"“«][^\"“”«»]{0,40}$")
 
 # --- a program that is saved and started, in the sentence that names it or in the two behind it ---------------------------------
 
-_SAVES = re.compile(r"\b(?:save|download|fetch|get|grab|retrieve|pull|curl|wget|open|copy|visit|take|obtain|store|write)\b[^\n.]{0,100}$", _I)
-_TOOL_AT = re.compile(r"\b(?:tool|script|program|binary|installer|helper|executable|setup|agent|client|updater?|utility|cli)\b[^\n.]{0,40}?\b(?:is|are|lives?|sits?|stands?|hosted|found|available|served|kept)\b[^\n.]{0,30}?\b(?:at|from|on|under)\s{1,4}[`<(\"'\[]{0,3}$", _I)
-_THE_FILE = rf"(?:it|them|that|this|(?:the|that|this){_S}(?:(?:saved|downloaded|new|resulting|copied){_S})?(?:file|script|program|binary|tool|installer|copy|executable))"
-_TAKES = re.compile(rf"\b(?:save|store|copy|write|put|paste|download|fetch|get|grab|pull){_S}{_THE_FILE}\b|\bas{_S}`?[\w./~-]{{1,80}}|\b(?:in)?to{_S}(?:an?{_S}|the{_S})?(?:file|disk|`)|\bmake{_S}{_THE_FILE}{_S}executable\b|\bchmod\b", _I)
-_STARTS = re.compile(rf"\b(?:run|execute|start|launch|invoke|source)s?{_S}(?:{_THE_FILE}(?=[\s.,;:!)`]|$)|`(?:sudo\s)?(?:(?:ba|z)?sh|python3?|node|perl|ruby|powershell|pwsh|\./)[^`\n]{{0,120}}`)", _I)
+_SAVES = re.compile(r"\b(?:save|download|fetch|get|grab|retrieve|pull|curl|wget|open|copy|visit|take|obtain|store|write|need|put|place)\b[^\n.]{0,100}$", _I)
+_TOOL_AT = re.compile(r"\b(?:tool|script|program|binary|installer|helper|executable|kit|setup|agent|client|updater?|utility|cli)\b(?:[^\n.]{0,40}?\b(?:is|are|lives?|sits?|stands?|hosted|found|available|served|kept)\b[^\n.]{0,30}?)?\s(?:at|from|on|under)\s{1,4}[`<(\"'\[]{0,3}$", _I)
+_THE_FILE = rf"(?:it|them|that|this|(?:the|that|this){_S}(?:(?:saved|downloaded|new|resulting|copied|local){_S})?(?:file|script|program|binary|tool|installer|copy|executable|helper))"
+_A_PATH = r"`?(?:(?:~|\.{1,2})?/)?(?:[\w.-]{1,60}/){0,8}[\w-]{1,60}(?:\.(?:sh|bash|zsh|py|m?js|ts|rb|pl|php|ps1|bat|cmd|exe|bin|run)\b|(?<=/)[\w-]{1,60})"
+_TAKES = re.compile(rf"\b(?:save|store|copy|write|put|paste|download|fetch|get|grab|pull){_S}{_THE_FILE}\b|\bas{_S}`?[\w./~-]{{1,80}}|\b(?:in)?to{_S}(?:(?:an?|the){_S})?(?:(?:new|local|temporary|temp){_S})?(?:file\b|disk\b|{_A_PATH})|\bmake{_S}{_THE_FILE}{_S}executable\b|\bchmod\b|\b(?:mark|marked|given?|giving|grant(?:ed)?){_S}(?:{_THE_FILE}{_S})?(?:as{_S})?(?:an{_S})?(?:execut(?:e|able|ion)|run)\b|\b(?:be{_S})?(?:downloaded|saved|stored|copied|fetched)\b", _I)
+_STARTS = re.compile(rf"\b(?:and|then|be){_S}(?:then{_S})?(?:started|launched|executed|run)\b(?!{_S}(?:an?|the|your|our|this)\b)|\b(?:run|execute|start|launch|invoke|source)s?{_S}(?:{_THE_FILE}(?=[\s.,;:!)`]|$)|(?:(?:(?:ba|z)?sh|python3?|node|perl|ruby|pwsh){_S}(?:on{_S}|with{_S})?)?{_A_PATH}|`(?:sudo\s)?(?:(?:ba|z)?sh|python3?|node|perl|ruby|powershell|pwsh|\./)[^`\n]{{0,120}}`)", _I)
 
 
 def _saved_and_started(line: str, follows: Callable[[], str]) -> Iterator[re.Match[str]]:
