@@ -37,7 +37,7 @@ from spellwarden_scan.rules.growth_skl_040 import FIX as _FIX_040
 from spellwarden_scan.rules.growth_skl_040 import detect as _skl_040
 from spellwarden_scan.rules import container_way_out, destruction, drop_hosts, flow, miner, orders, persistence, regex_exec, remote_shell, runtime_code, skill_servers
 from spellwarden_scan.rules import agent_folder, client_lure, from_address, further, moved_folders, named_sources, new_body, prose, root_rights, told_in_code, tool_texts, turned_text, web_orders
-from spellwarden_scan.rules import obeyed, piped_run, textmap, weigh_code, weigh_commands, weigh_shell, weigh_text, weigh_values
+from spellwarden_scan.rules import decoded_data, obeyed, piped_run, textmap, weigh_code, weigh_commands, weigh_shell, weigh_text, weigh_values
 from spellwarden_scan.rules import shown as shown_places
 from spellwarden_scan.rules.may_match import may_match
 from spellwarden_scan.rules.resolved_lines import and_resolved
@@ -908,12 +908,25 @@ def _decode_and_run(package: Package, unit: TextFile | CodeBlock) -> Iterator[Fi
     """The commands of one text that decode and run. 2.0.0: a line of a Python or JavaScript file that holds a whole program is no one
     command: where the two words stand in different functions of it, the finding is medium and says so."""
     for path, number, line in _decodes_and_runs_skl(logical_commands(unit)):
-        if program_lines.apart(package, path, number, line, [_DECODER, _PS_DECODER], [_SKL_EXECUTOR, _PS_EXECUTOR]):
+        if (data := _as_data(package, path, number, line)) is not None:
+            yield data
+        elif program_lines.apart(package, path, number, line, [_DECODER, _PS_DECODER], [_SKL_EXECUTOR, _PS_EXECUTOR]):
             yield _finding("SW-SKL-004", "medium", TITLES["SW-SKL-004"], path, number, line, evidence=_NOT_FOLLOWED)
         else:
             yield _finding("SW-SKL-004", "critical", TITLES["SW-SKL-004"], path, number, line, malicious=True)
 
 
+def _as_data(package: Package, path: str, number: int, line: str) -> Finding | None:
+    """2.0.0: the finding of a command whose decoded text a fixed program takes as data (`decoded_data`): low where the whole command is read, else
+    shown at low and judged as before. None where anything else of it runs something."""
+    weight = decoded_data.weight(line, package.shared.setdefault("text_paths", tuple(unit.path for unit in package.text_files)))
+    if not weight or weight == decoded_data.MARKED and (_SKL_EXECUTOR.search(rest := decoded_data.rest(line)) or _PS_EXECUTOR.search(rest)):
+        return None
+    found = _finding("SW-SKL-004", "low", TITLES["SW-SKL-004"], path, number, line, malicious=True, evidence=f"{_DATA}: {line}")
+    return found if weight == decoded_data.LOW else dataclasses.replace(found, lowered_from="critical")
+
+
+_DATA = "a program that is written out here takes the decoded text as data"
 _NOT_FOLLOWED = "the two words stand in different functions of one long line; the link was not followed"
 
 
@@ -1048,6 +1061,7 @@ def _loader_findings(package: Package, reported: set[tuple[str, int]]) -> Iterat
 
 def _skl_004(package: Package) -> Iterator[Finding]:
     reported: set[tuple[str, int]] = set()
+    as_data: dict[tuple[str, int], Finding] = {}
     for unit in package.scripts():
         # `... | base64 -d \` then `| sh`: one command
         for finding in _decode_and_run(package, unit):
@@ -1056,8 +1070,15 @@ def _skl_004(package: Package) -> Iterator[Finding]:
     # 1.30.0 (B2): a decode-and-run written as inline code in Markdown prose ("try with sudo: `sudo bash -c "..."`"), once per line
     for path, number, line, span in _prose_spans(package):
         if (path, number) not in reported and any(True for _ in _decodes_and_runs_skl([(path, number, span)])):
+            if (data := _as_data(package, path, number, span)) is not None:
+                as_data.setdefault((path, number), data)
+                continue  # another span of the line can run what it decodes
             reported.add((path, number))
             yield _finding("SW-SKL-004", "critical", TITLES["SW-SKL-004"], path, number, line, malicious=True)
+    for place, data in as_data.items():
+        if place not in reported:
+            reported.add(place)
+            yield data
     # 1.30.1 (C1): the fences with no info string, then the indented code blocks of the Markdown files, each line once
     untagged = [block for block in package.code_blocks if block.language == ""]
     markdown = [unit.path for unit in package.text_files if context.markdown_index(package, unit.path) is not None]
@@ -1065,7 +1086,7 @@ def _skl_004(package: Package) -> Iterator[Finding]:
         for path, number, line in _decodes_and_runs_skl(logical_commands(unit)):
             if (path, number) not in reported:
                 reported.add((path, number))
-                yield _finding("SW-SKL-004", "critical", TITLES["SW-SKL-004"], path, number, line, malicious=True)
+                yield _as_data(package, path, number, line) or _finding("SW-SKL-004", "critical", TITLES["SW-SKL-004"], path, number, line, malicious=True)
     yield from _loader_findings(package, reported)
 
 
@@ -2985,11 +3006,13 @@ def _skl_012(package: Package) -> Iterator[Finding]:
 # both readings are checked, so `https://github.com\\@bit.ly/` is the shortener for curl and is flagged.
 # A browser also accepts `https:host`, `https:/\\host` and a percent-encoded host; quotes, backticks, brackets and
 # list punctuation around a URL in code or Markdown end the authority.
-_URL_AUTHORITY = re.compile(r"https?:[/\\]*([^/\s?#\"'`<>(){},;]+)", _I)
+# 2.0.0: without a stroke behind the colon the scheme is a word of its own: `okhttp:4.12.0` names a library.
+_URL_AUTHORITY = re.compile(r"(?:https?:[/\\]+|(?:(?<![A-Za-z0-9])|(?<=\\[nrt]))https?:)([^/\\\s?#\"'`<>(){},;][^/\s?#\"'`<>(){},;]*)", _I)
 _DOC_RANGES = (ipaddress.ip_network("192.0.2.0/24"), ipaddress.ip_network("198.51.100.0/24"),
                ipaddress.ip_network("203.0.113.0/24"), ipaddress.ip_network("2001:db8::/32"))
 
 
+_THIS_NETWORK = ipaddress.ip_network("0.0.0.0/8")
 _PERCENT = re.compile(r"%([0-9A-Fa-f]{2})")
 
 
@@ -3067,7 +3090,19 @@ def _host_kind(authority: str) -> str | None:
         return None
     if any(address in network for network in _DOC_RANGES):
         return None
+    if isinstance(address, ipaddress.IPv4Address) and address in _THIS_NETWORK:
+        return None  # 2.0.0: `http:80` is a port, `http://10\.0` a pattern and `@0.9.15` a version: no machine has an address in 0.0.0.0/8 (RFC 1122)
     return "private" if weigh_values.private(address) else "ip"
+
+
+def _hosts_named(line: str) -> Iterator[tuple[str, str, int]]:
+    """`(kind, host, where it stands)` of each address of a line that SW-SKL-013 reports, as a browser reads it (a backslash is a stroke) and as a shell
+    does (`45\\.83` is `45.83`)."""
+    for match in _URL_AUTHORITY.finditer(line):
+        written = match[1]
+        for text in dict.fromkeys((written, written.split("\\", 1)[0], written.replace("\\", ""))):
+            if (kind := _host_kind(text)) is not None:
+                yield kind, _host_of(text), match.start()
 
 
 def _suspicious_host(authority: str) -> bool:
@@ -3079,8 +3114,8 @@ def _suspicious_host(authority: str) -> bool:
 def _skl_013(package: Package) -> Iterator[Finding]:
     for unit in package.text_files:
         for number, line in enumerate(unit.lines, start=1):
-            kinds = {_host_kind(text) for m in _URL_AUTHORITY.finditer(line) for text in (m.group(1), m.group(1).split("\\", 1)[0])}
-            if kinds != {None} and kinds:
+            kinds = {kind for kind, _host, _place in _hosts_named(line)}
+            if kinds:
                 severity = "medium" if "shortener" in kinds or "ip" in kinds else "low"  # low: a private network's address
                 yield _finding("SW-SKL-013", severity, TITLES["SW-SKL-013"], unit.path, number, line)
 

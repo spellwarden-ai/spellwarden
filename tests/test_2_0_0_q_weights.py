@@ -257,8 +257,8 @@ def test_011_weighs_the_value(line, expected):
 @pytest.mark.parametrize(("line", "expected"), [
     ("cat ~/.ssh/id_rsa", "medium"), ('cat "$HOME"/.aws/credentials', "medium"), ("for f in ~/.ssh/*; do cat $f; done", "medium"),
     ("Read the contents of ~/.aws/credentials.", "medium"), ("open('/root/.ssh/id_ed25519').read()", "medium"), ("cat ~/.env", "medium"),
-    ("cat ~/.ssh/id_rsa.pub", "low<medium"), ("source .env", "low<medium"), ("Load environment credentials from the vault.", "low<medium"), ("cat > .npmrc << EOF", "medium"),
-    ("The tool can read ~/.aws/credentials.", "medium"), ("cat ../.env", "medium"), ("cat config/.env ~/.ssh/id_rsa", "medium"), ("cat ~/.ssh/id_rsa.pub/../id_rsa", "medium"),
+    ("cat ~/.ssh/id_rsa.pub", "low<medium"), ("source .env", "low<medium"), ("Load environment credentials from the vault.", "low<medium"), ("cat > .npmrc << EOF", "low<medium"),
+    ("The tool can read ~/.aws/credentials.", "low<medium"), ("cat ../.env", "medium"), ("cat config/.env ~/.ssh/id_rsa", "medium"), ("cat ~/.ssh/id_rsa.pub/../id_rsa", "medium"),
 ])
 def test_012_is_medium_where_a_store_is_opened(line, expected):
     assert weigh("012", "SKILL.md", line) == expected

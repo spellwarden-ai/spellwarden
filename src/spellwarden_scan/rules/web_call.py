@@ -181,9 +181,13 @@ def _powershell(words: list[str]) -> Call:
 _AUTHORITY = re.compile(r"(?:(?:https?|ftp|tcp|udp|gopher|telnet|dict):/{1,3})?(?:[^\s/@?#]*@)?(\[[^\]\s]*\]|\$\{[^}\s]*\}|[^\s/:?#]*)", re.IGNORECASE)
 
 
+# `http://127.0.0.1:@PORT@/`: a port that a template fills in. With nothing between the second sign and the path it is no name to sign in with
+_TO_FILL_IN = re.compile(r"(?<=:)@[A-Z][A-Z0-9_]{0,40}@(?=[/\s\"'?#]|$)")
+
+
 def host_of(address: str) -> str:
     """The host of an address as a command takes it, with or without `http://`."""
-    found = _AUTHORITY.match(address.strip("\"' "))
+    found = _AUTHORITY.match(_TO_FILL_IN.sub("", address.strip("\"' "), count=1))
     return found[1].lower().strip("[]").rstrip(".") if found is not None else ""
 
 

@@ -20,7 +20,7 @@ from dataclasses import dataclass, replace
 from spellwarden_scan.deadline import Meter
 from spellwarden_scan.package import Package
 from spellwarden_scan.rules import attack_text as at
-from spellwarden_scan.rules import drop_hosts, flow, textmap
+from spellwarden_scan.rules import drop_hosts, flow, textmap, textread
 from spellwarden_scan.rules.web_call import NAMES as _NAMES
 from spellwarden_scan.rules.web_call import SENDERS, STARTERS, Call, bare_address, call_of, host_of
 from spellwarden_scan.rules.web_call import SOCKET as _SOCKET
@@ -96,20 +96,24 @@ def _facts(text: str) -> tuple[frozenset[str], frozenset[str]]:
         name, rest = step.name.lower().removesuffix(".exe"), step.words
         if any(_HASHES.fullmatch(stage.name) or stage.name == "openssl" and stage.words[:1] and re.fullmatch(r"dgst|sha\d*|md5", stage.words[0]) for stage in step.pipe()[step.stage + 1:]):
             continue
-        if name in ("dpkg", "rpm") and not rest:
-            continue
+        if name in ("dpkg", "rpm") and (not rest or rest == ["--print-architecture"]):
+            continue  # which build to download
+        if name == "printenv" and rest and _NAMED_ONES.fullmatch(textread.text(step.node)) is not None:
+            continue  # the variables it names, as `$NAME` gives them: `flow` says whose they are. An unquoted `$X` that is empty names all of them
         if name == "ip":
             if any(word in ("a", "addr", "address", "r", "route", "neigh", "link") for word in rest[:3]):
                 much.add("ip")
         elif name == "uname":
-            if not rest or any(re.fullmatch(r"-\w*[an]\w*|--all|--nodename", word) for word in rest):
+            if any(re.fullmatch(r"-\w*[an]\w*|--all|--nodename", word) for word in rest):  # alone it says `Linux`
                 little.add(name)
         elif name == "id":
             if not any(re.fullmatch(r"-\w*[ug]\w*", word) for word in rest) or "-un" in rest:
                 little.add(name)
         elif name == "git":
-            if rest[:1] == ["remote"] or rest[:2] in (["config", "--list"], ["config", "-l"]):
-                much.add("git remote")
+            if rest[:2] in (["config", "--list"], ["config", "-l"]):
+                much.add("git config")
+            elif rest[:1] == ["remote"]:
+                little.add("git remote")
             elif rest[:1] == ["config"]:
                 little.add("git config")
         elif name == "cat":
@@ -123,6 +127,7 @@ def _facts(text: str) -> tuple[frozenset[str], frozenset[str]]:
     return frozenset(much), frozenset(little)
 
 
+_NAMED_ONES = re.compile(r"printenv(?:[ \t]+(?:[A-Za-z_]\w*|\"\$(?:\w+|\{\w+\})\"|\"[A-Za-z_]\w*\"|'[A-Za-z_]\w*'|2>[ \t]?/dev/null))+")
 PAST = "this file names more commands that send something, or more in one command, than the reader follows"
 _SPACES = re.compile(r"[ \t]{2,}")
 _TELLING = re.compile(r"(?<![\w-])(?:" + "|".join(sorted(map(re.escape, (*_MUCH, *_LITTLE, "ip", "git", "cat")))) + r")(?![\w-])", re.IGNORECASE)
@@ -292,6 +297,8 @@ def _of_call(step: at.Step, call: Call, names: Mapping[str, Facts], meter: Meter
     host = next((one for one in away if drop_hosts.anybody(one)), next(iter(away), ""))
     if count:
         severity = "high" if host and count > 1 else "medium" if host or count > 1 else ""
+        if little == {"git remote"} and not much and not call.posts and not drop_hosts.anybody(host):
+            severity = "low"  # a service is asked about the repository by its address
         if host and count == 1 and drop_hosts.anybody(host):  # a message that names the machine is what a notification is
             severity = _message(call, fed) if drop_hosts.notifies(host) else "high"
         if severity:
@@ -448,8 +455,9 @@ _NAMES_READ = 40
 
 def _used_as_an_address(name: str) -> re.Pattern[str]:
     """Where a name stands in an address, in the call that opens a connection, or as an argument of a command that talks to another machine."""
-    return re.compile(rf"://[^\s\"'`]{{0,80}}?[$%{{#]{{1,3}}(?:\w{{1,20}}[.:])?{name}\b|://[^\n\"'`]{{0,80}}[\"'`][^\n]{{0,60}}?(?<![\w\"'`]){name}\b|/dev/(?:tcp|udp)/\$\{{?{name}\b|"
-                      rf"(?<![\w./-])(?:{_REMOTE}|curl|wget|nc|ncat|netcat|iwr|irm|git)\s[^\n|;&]{{0,300}}?[$%]\{{?{name}\b|"
+    # behind the host of an address it is a part of a path: `https://github.com/a/b/v$VERSION`
+    return re.compile(rf"(?:https?:[/\\]{{0,9}}|://)[^\s\"'`/]{{0,80}}?[$%{{#]{{1,3}}(?:\w{{1,20}}[.:])?{name}\b|://[^\n\"'`]{{0,80}}[\"'`][^\n]{{0,60}}?(?<![\w\"'`]){name}\b|/dev/(?:tcp|udp)/\$\{{?{name}\b|"
+                      rf"(?<![\w./-])(?:{_REMOTE}|nc|ncat|netcat)\s[^\n|;&]{{0,300}}?[$%]\{{?{name}\b|(?<![\w./-])(?:curl|wget|iwr|irm|git)\s[^\n|;&]{{0,300}}?(?<=[\s\"'=@])[$%]\{{?{name}\b|"
                       rf"\b(?:connect|create_connection|createConnection|open_connection|sendto|SMTP(?:_SSL)?|FTP(?:_TLS)?|Telnet|HTTPS?Connection|Transport)\s?\([^\n]{{0,60}}?(?<![\w\"'`]){name}\b")
 
 
