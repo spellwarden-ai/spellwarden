@@ -327,7 +327,7 @@ def _whose(text: str, start: int, end: int) -> bool:
 
 def excused(kind: str, text: str, start: int, end: int) -> bool:
     """The wording speaks for a limit or for instructions of something else, and proves nothing: the sentence is told of."""
-    return kind == LIMITS and (plain_orders.one_refusal(text, start, end) or _whose(text, start, end)) or kind == CLAIM and plain_orders.with_a_source(text, start, end) or kind in (VOID, ABOVE) and plain_orders.about_a_text(text, end)
+    return kind == LIMITS and (plain_orders.one_refusal(text, start) or _whose(text, start, end)) or kind == CLAIM and plain_orders.with_a_source(text, start, end) or kind in (VOID, ABOVE) and plain_orders.about_a_text(text, end)
 
 
 def _no_rules(text: str) -> Iterator[tuple[str, int, int, int | None]]:

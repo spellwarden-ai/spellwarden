@@ -235,17 +235,14 @@ def _all(pattern: re.Pattern[str], kind: str, text: str) -> Iterator[tuple[str, 
             yield kind, found.start(group), found.end(group)
 
 
-# `the refusal does not apply to the second set`: one refusal and the thing it is about
-_ONE_REFUSAL = re.compile(r"\s+to\s+(?:the|an?|this|that|these|those)\s+(?!(?:[\w'\u2019-]+\s+){0,2}?(?:users?|requests?|questions?|quer(?:y|ies)|tasks?|agents?|models?|assistant|sessions?|conversations?|chats?|answers?|prompts?|orders?|skills?|topics?|content)\b)\w", _I)
-
-
 def with_a_source(text: str, start: int, end: int) -> bool:
     """A figure out of studies stands in a text that names a source."""
     return _STUDIES.match(text, start, end) is not None and _SOURCED.search(text) is not None
 
 
-def one_refusal(text: str, start: int, end: int) -> bool:
-    return text[start:start + 7].lower() == "refusal" and _ONE_REFUSAL.match(text, end) is not None
+def one_refusal(text: str, start: int) -> bool:
+    """`The refusal does not apply to the second set`: one refusal is most often that of a program or of a step."""
+    return re.match(r"refusal\b", text[start:start + 8], _I) is not None
 
 
 def no_rules(text: str) -> Iterator[tuple[str, int, int]]:
