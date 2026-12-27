@@ -26,7 +26,7 @@ def check(grammar: str, text: str) -> int:
     root = textparse.parse(grammar, text, "a", None)
     index = textread.parent_index(root, None)
     nodes = list(textread.descendants(root))
-    assert len(index) == len(nodes)
+    assert set(index) == {node.id for node in nodes if node.is_named or node is nodes[0]}  # 2.0.0: `up` asks the tree for the parent of a sign or a keyword
     memo: dict = {}
     for node in nodes:
         parent = node.parent

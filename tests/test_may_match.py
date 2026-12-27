@@ -94,7 +94,7 @@ def test_no_line_with_a_value_is_left_out():
     ("bash", "A=1 cmd 'x' | sort > out\nfor n in a b; do echo $n; done\n"), ("javascript", "const a = require('x'); a.map((b) => `${b}`) // c\n"), ("python", "def (:\n")])
 def test_the_nodes_of_a_kind_are_those_a_walk_finds(lang, text):
     source = textmap.Source("a", lang, lang, text, 1)
-    walked = list(textread.descendants(source.root))
+    walked = [node for node in textread.descendants(source.root) if node.is_named or node.is_missing]
     assert list(source.nodes()) == walked
     kinds = sorted({node.type for node in walked})
     for some in (*((kind,) for kind in kinds), kinds, kinds[::-2], ("nothing",), ()):
