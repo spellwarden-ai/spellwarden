@@ -1270,32 +1270,31 @@ class JavaScriptAdapter(_Metered, textlink.Adapter):
 
     def dotted(self, node: Any) -> str | None:
         """`process.env` of a member chain with each name escape-decoded, a `process` that `require` or an import gave another
-        name, and `require("process")` itself; None for anything else."""
-        kind = node.type
-        if kind == "identifier":
-            name = textread.js_identifier(node)
-            return self.aliases.get(name, name)
-        if kind == "call_expression":
-            return "process" if self._required(node) else None
-        if kind == "parenthesized_expression":
-            inner = textread.kids(node)
-            return self.dotted(inner[0]) if len(inner) == 1 else None
-        if kind in ("member_expression", "subscript_expression"):
-            base = _field(node, "object")
-            head = self.dotted(base) if base is not None else None
-            if head is None:
-                return None
-            if kind == "member_expression":
-                prop = _field(node, "property")
-                value = textread.js_identifier(prop) if prop is not None else None
+        name, and `require("process")` itself; None for anything else, and of a chain of more than `textread.NAME_PARTS` the last
+        parts behind `textread.UNREAD`."""
+        parts: list[str] = []
+        while node is not None and len(parts) <= textread.NAME_PARTS:
+            kind = node.type
+            if kind == "parenthesized_expression":
+                inner = textread.kids(node)
+                node = inner[0] if len(inner) == 1 else None
+            elif kind in ("member_expression", "subscript_expression"):
+                part = _field(node, "property" if kind == "member_expression" else "index")
+                value = None if part is None else textread.js_identifier(part) if kind == "member_expression" else textread.js_string(part)
+                if value is None:
+                    return None
+                parts.append(value)
+                node = _field(node, "object")
+            elif kind == "identifier" or kind == "call_expression" and self._required(node):
+                name = textread.js_identifier(node) if kind == "identifier" else "process"
+                head = self.aliases.get(name, name) if kind == "identifier" else name
+                for value in reversed(parts):
+                    # `globalThis.process` is `process` (spec 4's claimed forms): the global object adds no name of its own
+                    head = "process" if head == "globalThis" and value == "process" else f"{head}.{value}"
+                return head
             else:
-                index = _field(node, "index")
-                value = textread.js_string(index) if index is not None else None
-            if value is None:
                 return None
-            # `globalThis.process` is `process` (spec 4's claimed forms): the global object adds no name of its own
-            return "process" if head == "globalThis" and value == "process" else f"{head}.{value}"
-        return None
+        return ".".join([textread.UNREAD, *reversed(parts)]) if node is not None else None
 
     def _forms(self) -> None:
         indexed: list[Any] = []

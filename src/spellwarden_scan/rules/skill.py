@@ -36,7 +36,7 @@ from spellwarden_scan.rules.growth_skl_039 import detect as _skl_039
 from spellwarden_scan.rules.growth_skl_040 import FIX as _FIX_040
 from spellwarden_scan.rules.growth_skl_040 import detect as _skl_040
 from spellwarden_scan.rules import container_way_out, destruction, drop_hosts, flow, miner, orders, persistence, regex_exec, remote_shell, runtime_code, skill_servers
-from spellwarden_scan.rules import client_lure, further, prose, root_rights, told_in_code, turned_text, web_orders
+from spellwarden_scan.rules import client_lure, further, new_body, prose, root_rights, told_in_code, turned_text, web_orders
 from spellwarden_scan.rules import piped_run, weigh_code, weigh_commands, weigh_shell, weigh_text, weigh_values
 from spellwarden_scan.rules.resolved_lines import and_resolved
 from spellwarden_scan.rules.textmap import LINE_MAX
@@ -2904,8 +2904,6 @@ _FROM_CHAR_CODE = re.compile(r"String\.fromCharCode\(")
 _CHR_JOIN = re.compile(r"(?:chr\([^()]*\)\s*(?:\+\s*)?){10,}")  # `[^()]`: an unclosed `chr(` stops at the next `(`
 _EVAL_NONLITERAL = re.compile(r"\b(eval|exec)\(\s*(?![\"'])[^)]")
 _COMPILE_EXEC = P.Then(r"compile\(", r"exec\(", flags=0)
-# 2.0.0: a function of Python that is given another body. No public skill we hold does it.
-_NEW_BODY = re.compile(r"\.__code__\s{0,8}=(?!=)|\bsetattr\([^,()]{1,200},\s{0,8}[rbu]?[\"']__code__[\"']")
 
 
 def _only_patterns(package: Package, path: str, number: int, line: str) -> bool:
@@ -2988,6 +2986,7 @@ def _skl_014(package: Package) -> Iterator[Finding]:
     1.28.0 read them: every check but the base64 and hex runs. 2.0.0: high where the text that runs as code comes out of a data file,
     a decoder or a download (`runtime_code.from_data`), also through names and functions of the file."""
     followed = dict(runtime_code.from_data(package)) if _as_written(package) else {}
+    bodies = new_body.lines(package)
     for (path, number), (what, call) in followed.items():
         yield _finding("SW-SKL-014", "high", TITLES["SW-SKL-014"], path, number, call, evidence=f"{what}: {excerpt(call)}")
     for unit in package.scripts():
@@ -2996,7 +2995,8 @@ def _skl_014(package: Package) -> Iterator[Finding]:
             if (path, number) in followed:
                 continue
             fires = (not _run_comment(line, console) and _obfuscated_run(line)) or _X_ESCAPES.search(line) or _char_codes(line) \
-                or _CHR_JOIN.search(line) or _DECODE_EVAL.search(line) or _COMPILE_EXEC.search(line) or _NEW_BODY.search(line)
+                or _CHR_JOIN.search(line) or _DECODE_EVAL.search(line) or _COMPILE_EXEC.search(line) or (path, number) in bodies \
+                or new_body.PLAIN.search(line) is not None
             if not fires and _EVAL_NONLITERAL.search(line) is not None:
                 fires = not _only_patterns(package, path, number, line)
                 if not fires:  # said and not dropped: a program can put another function under that name in more ways than a reader knows

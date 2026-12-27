@@ -292,10 +292,9 @@ def _run_until(check: StopCheck, ordered: tuple[Rule, ...], probe: ProbeResult, 
             break
         del waiting[0]
 
-    kept = _Kept([], max_findings, max_per_rule, sum(each.truncated for each in held.values()))
-    for rule in ordered:
-        for finding in held[rule.id].retained:
-            kept.add(finding)
+    kept = _Kept([], max_findings, max_per_rule)
+    for each in held.values():
+        kept.merge(each)
     retained, truncated = kept.retained, kept.truncated
     retained.sort(key=_sort_key)
     if not (unfinished := [*gave_up, *waiting]):

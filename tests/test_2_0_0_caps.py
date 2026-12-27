@@ -32,9 +32,26 @@ def test_a_worse_finding_takes_the_place_of_the_last_of_the_mildest():
     assert kept(found[:2] + found[3:4], 10, 2) == ([("A", "low", 1), ("A", "low", 2)], 1)
 
 
-def test_what_a_threshold_judges_decides_before_what_is_shown():
-    found = [finding("A", "medium", 1), finding("A", "low", 2, "high"), finding("A", "low", 3)]
-    assert kept(found, 10, 1) == ([("A", "low", 2)], 2)
+def test_what_a_threshold_judges_comes_first_and_half_of_the_places_are_for_what_is_shown():
+    found = [finding("A", "medium", 1), finding("A", "low", 2, "high"), finding("A", "low", 3), finding("A", "medium", 4)]
+    assert kept(found, 10, 1) == ([("A", "low", 2)], 3)
+    assert kept(found, 10, 2) == ([("A", "medium", 1), ("A", "low", 2)], 2)
+
+
+def test_many_that_are_shown_mildly_do_not_push_out_one_that_is_shown_as_severe():
+    found = [finding("A", "low", number, "critical") for number in range(300)]
+    for at in (0, 150, 300):
+        lines, left_out = kept(found[:at] + [finding("A", "high", 999)] + found[at:], 500, 100)
+        assert ("A", "high", 999) in lines and len(lines) == 100 and left_out == 201 and ("A", "low", 0) in lines
+
+
+def test_many_that_are_shown_as_severe_do_not_push_out_those_a_threshold_judges_worse():
+    """An entry of a baseline can stand for one of them, so one place would not do."""
+    found = [finding("A", "medium", number) for number in range(150)]
+    judged = [finding("A", "low", 1000 + number, "high") for number in range(30)]
+    for at in (0, 75, 150):
+        lines, left_out = kept(found[:at] + judged + found[at:], 500, 100)
+        assert sum(line >= 1000 for _rule, _severity, line in lines) == 30 and len(lines) == 100 and left_out == 80
 
 
 def test_under_the_cap_of_all_rules_too():
