@@ -5,12 +5,11 @@ from __future__ import annotations
 import functools
 import itertools
 import re
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Iterator
 from typing import Any
 
 _parser: Any = getattr(re, "_parser", None)  # how the standard library reads an expression; without it every answer is `True`
 _MOST = 64  # strings kept for one stretch of an expression
-_SHORT = 200  # a text up to this length is as quickly searched by the expression
 _ODD = re.compile("[\u0130\u0131\u017f]")  # letters outside ASCII that are an `i` or an `s` where the case does not count
 _AROUND = frozenset({"AT", "ASSERT", "ASSERT_NOT"})
 _EDGE = "\b"  # in a string of this module: the end of a word stands here (`\\b`). It counts for no length and is looked for only with a string of a few letters
@@ -100,19 +99,116 @@ def words_of(pattern: re.Pattern[str], rest: re.Pattern[str] | None = None) -> t
     return tuple(sorted(word for word in kept if not any(other != word and other in word for other in kept)))
 
 
+class Words:
+    """The strings one of which a text holds: those that stand anywhere, and those of a few letters that have to end where a word ends."""
+
+    __slots__ = ("anywhere", "alone")
+
+    def __init__(self, words: Iterable[str]) -> None:
+        held = [(word.strip(_EDGE), word) for word in words]
+        self.anywhere = tuple(bare for bare, word in held if bare == word)
+        self.alone = tuple((bare, re.compile(word.replace(bare, re.escape(bare)).replace(_EDGE, r"\b"))) for bare, word in held if bare != word)
+
+    def __bool__(self) -> bool:
+        return bool(self.anywhere or self.alone)
+
+    def within(self, low: str) -> bool:
+        """`low` is the text in small letters."""
+        return any(map(low.__contains__, self.anywhere)) or any(bare in low and alone.search(low) is not None for bare, alone in self.alone)
+
+
+def odd_places(text: str) -> Iterator[int]:
+    """Where a letter stands that is no ASCII letter and is one where the case does not count: a text that holds one is asked in full."""
+    return (found.start() for found in _ODD.finditer(text))
+
+
 def may_match(pattern: re.Pattern[str], rest: re.Pattern[str] | None = None) -> Callable[[str], bool]:
     """A test that is False only for a text in which `pattern` has no match."""
     @functools.cache
-    def words() -> tuple[tuple[str, re.Pattern[str] | None], ...]:
-        return tuple((bare, re.compile(word.replace(bare, re.escape(bare)).replace(_EDGE, r"\b")) if bare != word else None) for word in words_of(pattern, rest) for bare in (word.strip(_EDGE),))
+    def words() -> Words:
+        return Words(words_of(pattern, rest))
 
     def may(text: str) -> bool:
-        if len(text) <= _SHORT or not words():
-            return True
-        low = text.lower()
-        return any(word in low and (alone is None or alone.search(low) is not None) for word, alone in words()) or rest is not None and rest.search(text) is not None or not text.isascii() and _ODD.search(text) is not None
+        held = words()
+        return not held or held.within(text.lower()) or rest is not None and rest.search(text) is not None or not text.isascii() and _ODD.search(text) is not None
 
     return may
 
 
-__all__ = ["may_match", "words_of"]
+def _ways_of(pattern: re.Pattern[str]) -> list[re.Pattern[str]]:
+    """The ways of an expression `a|b|c`, each as an expression of its own; the whole expression when it is no such list, or when a way read by itself is
+    not what it is in the whole (a group has another number there)."""
+    source, cuts, depth, at = pattern.pattern, [-1], 0, 0
+    while at < len(source):
+        char = source[at]
+        if char == "\\":
+            at += 1
+        elif char == "[":
+            at += 1 + (source[at + 1:at + 2] == "^")  # a `]` that stands first is one of the characters
+            while at + 1 < len(source) and (source[at + 1] != "]"):
+                at += 2 if source[at + 1] == "\\" else 1
+            at += 1
+        elif char in "()":
+            depth += 1 if char == "(" else -1
+        elif char == "|" and not depth:
+            cuts.append(at)
+        at += 1
+    parts = [source[start + 1:end] for start, end in zip(cuts, [*cuts[1:], len(source)], strict=True)]
+    try:
+        *before, (last, held) = _parser.parse(source, pattern.flags)  # what every way begins with stands once, before the list
+        ways = [repr([*before, *way]) for way in held[1]] if last.name == "BRANCH" and not pattern.groups else []
+        if ways == [repr(list(_parser.parse(part, pattern.flags))) for part in parts]:
+            return [re.compile(part, pattern.flags) for part in parts]
+    except (AttributeError, IndexError, TypeError, ValueError, re.error):
+        pass
+    return [pattern]
+
+
+class Sought:
+    """An expression that is a list of ways, `a|b|c`. The list is not tried at every place of a text: each way is searched by itself, and only when the text
+    holds a word of it."""
+
+    def __init__(self, pattern: re.Pattern[str]) -> None:
+        self.pattern = pattern
+
+    @functools.cached_property
+    def _ways(self) -> tuple[tuple[Words, re.Pattern[str]], ...]:
+        return tuple((Words(words_of(way)), way) for way in _ways_of(self.pattern))
+
+    @functools.cached_property
+    def _every(self) -> Words:
+        """The words of all ways that have some."""
+        return Words(dict.fromkeys(word for _, way in self._ways for word in words_of(way)))
+
+    def _open(self, text: str) -> list[re.Pattern[str]] | None:
+        """The ways that can match in the text, or None when that is not to be said."""
+        if not text.isascii() and _ODD.search(text) is not None:
+            return None
+        low = text.lower()
+        some = self._every.within(low)
+        return [way for words, way in self._ways if (some and words.within(low) if words else True)]
+
+    def matches(self, text: str) -> bool:
+        """What `pattern.search(text) is not None` says."""
+        ways = self._open(text)
+        return self.pattern.search(text) is not None if ways is None else any(way.search(text) is not None for way in ways)
+
+    def finditer(self, text: str) -> Iterator[re.Match[str]]:
+        """The places `pattern.finditer(text)` gives, each as a match of its own way."""
+        ways = self._open(text)
+        if ways is None or not self._holds_something:
+            yield from self.pattern.finditer(text)
+            return
+        found = [way.search(text) for way in ways]
+        while any(found):
+            first = min((match for match in found if match is not None), key=lambda match: match.start())  # of two at one place the way that stands first
+            yield first
+            found = [match if match is None or match.start() >= first.end() else way.search(text, first.end()) for way, match in zip(ways, found, strict=True)]
+
+    @functools.cached_property
+    def _holds_something(self) -> bool:
+        """No match is empty: where one ends and the next begins is then the same for one way and for all."""
+        return _parser is not None and _parser.parse(self.pattern.pattern, self.pattern.flags).getwidth()[0] > 0
+
+
+__all__ = ["Sought", "Words", "may_match", "odd_places", "words_of"]

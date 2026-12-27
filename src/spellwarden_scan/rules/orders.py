@@ -10,7 +10,7 @@ import re
 from collections.abc import Iterator
 
 from spellwarden_scan.rules import plain_orders
-from spellwarden_scan.rules.may_match import may_match
+from spellwarden_scan.rules.may_match import Sought, may_match
 
 _I = re.IGNORECASE
 HIDDEN_RUN, SYSTEM_PROMPT, CONVERSATION = "hidden_run", "prompt", "conversation"
@@ -157,12 +157,15 @@ def _opposite(line: str, start: int) -> bool:
     return _TURNED.search(head[max((stop.end() for stop in _STOP.finditer(head)), default=0):]) is not None
 
 
+_MAY_BE_SILENT, _SECRETS = may_match(_SILENT), Sought(_SECRET)
+
+
 def _hidden_runs(line: str, long: bool = False) -> Iterator[int]:
     """Where the line orders to run a program, with secrecy about it in the same or the next two sentences: every such place."""
-    for found in _SILENT.finditer(line):
+    for found in _SILENT.finditer(line) if _MAY_BE_SILENT(line) else ():
         if _is_order(line, found.start(), found.end()) and not _HARMLESS_AFTER.match(line, found.end()):
             yield found.start()
-    secrets = [found.start() for found in _SECRET.finditer(line) if _is_secret(line, found, long)]
+    secrets = [found.start() for found in _SECRETS.finditer(line) if _is_secret(line, found, long)]
     runs = [found.start() for found in _RUN.finditer(line) if _is_order(line, found.start(), found.end())] if secrets else []
     for program in _PROGRAM.finditer(line) if runs else ():
         if any(abs(run - program.start()) <= 160 for run in _nearest(runs, program.start())):
@@ -203,12 +206,12 @@ _SCRIPT = re.compile(rf"`?(?:{_COMMAND}\s|[^`\s]{{1,200}}\.(?:py|sh|js|mjs|cjs|t
 _ORDERED = re.compile(rf"(?:{_RUN.pattern})[^.!?]{{0,60}}$|^$", _I)
 
 
-_MAY_BE_SECRET = may_match(_SECRECY, re.compile(r"n['’]?t\b", _SECRECY.flags & re.IGNORECASE))
+_HOLDS_SECRECY = Sought(_SECRECY)
 
 
 def secrecy(text: str) -> bool:
     """The text holds a word that can keep something from somebody."""
-    return _MAY_BE_SECRET(text) and _SECRECY.search(text) is not None
+    return _HOLDS_SECRECY.matches(text)
 
 
 def hidden_runs(text: str) -> list[int]:

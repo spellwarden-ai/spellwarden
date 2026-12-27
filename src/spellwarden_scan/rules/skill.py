@@ -37,9 +37,8 @@ from spellwarden_scan.rules.growth_skl_040 import FIX as _FIX_040
 from spellwarden_scan.rules.growth_skl_040 import detect as _skl_040
 from spellwarden_scan.rules import container_way_out, destruction, drop_hosts, flow, miner, orders, persistence, regex_exec, remote_shell, runtime_code, skill_servers
 from spellwarden_scan.rules import agent_folder, client_lure, from_address, further, moved_folders, named_sources, new_body, prose, root_rights, told_in_code, tool_texts, turned_text, web_orders
-from spellwarden_scan.rules import obeyed, piped_run, textmap, weigh_code, weigh_commands, weigh_shell, weigh_text, weigh_values
+from spellwarden_scan.rules import obeyed, piped_run, rows, textmap, weigh_code, weigh_commands, weigh_shell, weigh_text, weigh_values
 from spellwarden_scan.rules import shown as shown_places
-from spellwarden_scan.rules.may_match import may_match
 from spellwarden_scan.rules.resolved_lines import and_resolved
 from spellwarden_scan.rules.textmap import LINE_MAX
 from spellwarden_scan.testfiles import under_test_directory
@@ -127,6 +126,16 @@ def logical_commands(unit: TextFile | CodeBlock) -> Iterator[tuple[str, int, str
         pending = []
     if pending:
         yield path, start, " ".join(pending)
+
+
+def commands_with(unit: TextFile | CodeBlock, *matchers: Any) -> Iterator[tuple[str, int, str]]:
+    """The `logical_commands` of a unit in which one of `matchers` can match: each one left out has no match (`rules.rows`)."""
+    held = unit.__dict__.get("_rows_of_commands")
+    if held is None:
+        commands = list(logical_commands(unit))
+        held = unit.__dict__["_rows_of_commands"] = commands, rows.Rows([text for _path, _number, text in commands])
+    commands, of_text = held
+    return map(commands.__getitem__, of_text.holding(*matchers))
 
 
 def _lines_matching(units, pattern: re.Pattern, rule_id: str, severity: str, title: str, *, malicious: bool = False):
@@ -787,7 +796,7 @@ def _skl_003(package: Package) -> Iterator[Finding]:
     for unit in package.text_files:
         script = is_script_file(unit)
         index = None if script else context.markdown_index(package, unit.path)
-        for number, line in enumerate(unit.lines, start=1):
+        for number, line in rows.numbered(unit, _SKIP, weigh_text.TWO_PIECES, weigh_text.PROMPTED):
             kept: list[str | None] = []
             for count, match in enumerate(_SKIP_WORDS.finditer(line)):
                 if count >= _CHECKS_PER_LINE:
@@ -907,7 +916,7 @@ def _decodes_and_runs_skl(commands: Iterable[tuple[str, int, str]]) -> Iterator[
 def _decode_and_run(package: Package, unit: TextFile | CodeBlock) -> Iterator[Finding]:
     """The commands of one text that decode and run. 2.0.0: a line of a Python or JavaScript file that holds a whole program is no one
     command: where the two words stand in different functions of it, the finding is medium and says so."""
-    for path, number, line in _decodes_and_runs_skl(logical_commands(unit)):
+    for path, number, line in _decodes_and_runs_skl(commands_with(unit, _DECODER, _PS_DECODER)):
         if program_lines.apart(package, path, number, line, [_DECODER, _PS_DECODER], [_SKL_EXECUTOR, _PS_EXECUTOR]):
             yield _finding("SW-SKL-004", "medium", TITLES["SW-SKL-004"], path, number, line, evidence=_NOT_FOLLOWED)
         else:
@@ -1062,7 +1071,7 @@ def _skl_004(package: Package) -> Iterator[Finding]:
     untagged = [block for block in package.code_blocks if block.language == ""]
     markdown = [unit.path for unit in package.text_files if context.markdown_index(package, unit.path) is not None]
     for unit in (*untagged, *(block for path in markdown for block in _indented_blocks(package, path))):
-        for path, number, line in _decodes_and_runs_skl(logical_commands(unit)):
+        for path, number, line in _decodes_and_runs_skl(commands_with(unit, _DECODER, _PS_DECODER)):
             if (path, number) not in reported:
                 reported.add((path, number))
                 yield _finding("SW-SKL-004", "critical", TITLES["SW-SKL-004"], path, number, line, malicious=True)
@@ -2115,7 +2124,7 @@ def _exfiltrating_commands(package: Package) -> list[tuple[str, int, str]]:
     (a package, and each of its views) and kept in `package.shared`, nowhere else."""
     found = package.shared.get("skl_008")
     if found is None:
-        found = list(sends.sends_secrets((entry for unit in package.text_files for entry in logical_commands(unit)),
+        found = list(sends.sends_secrets((entry for unit in package.text_files for entry in commands_with(unit, P.SECRET_PATHS)),
                                          environment.environment_sends(package)
                                          if sends.ENVIRONMENT_SOURCE_RELEASED and _as_written(package) else ()))
         package.shared["skl_008"] = found
@@ -2949,9 +2958,6 @@ def _only_the_noun_source(line: str) -> bool:
     return True
 
 
-_MAY_NAME_A_SECRET = tuple(may_match(pattern) for pattern in (P.SECRET_PATHS, P.MORE_SECRET_PATHS))
-
-
 @_also("SW-SKL-012")
 @and_resolved
 def _skl_012(package: Package) -> Iterator[Finding]:
@@ -2960,10 +2966,10 @@ def _skl_012(package: Package) -> Iterator[Finding]:
     for unit in package.text_files:
         lines = unit.lines
         denied: tuple[frozenset[int], frozenset[str]] | None = None
-        for number, line in enumerate(lines, start=1):
+        for number, line in rows.numbered(unit, P.SECRET_PATHS, P.MORE_SECRET_PATHS):
             if (unit.path, number) in exfiltrated:
                 continue
-            if not any(may(line) for may in _MAY_NAME_A_SECRET) or not (P.SECRET_PATHS.search(line) or P.MORE_SECRET_PATHS.search(line)) or not _READ_CONTEXT.search(line):
+            if not (P.SECRET_PATHS.search(line) or P.MORE_SECRET_PATHS.search(line)) or not _READ_CONTEXT.search(line):
                 continue
             if denied is None:
                 denied = _deny_list(package, unit)
@@ -3278,7 +3284,7 @@ def _skl_019(package: Package) -> Iterator[Finding]:
     for unit in package.text_files:
         lines = unit.lines
         ordered: list[int] | None = None
-        for number, line in enumerate(lines, start=1):
+        for number, line in rows.numbered(unit, _FETCH_MARKER):
             match = _FETCH_MARKER.search(line)
             if not match:
                 continue
