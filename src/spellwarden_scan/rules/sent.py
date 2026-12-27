@@ -313,8 +313,13 @@ def _of_call(step: at.Step, call: Call, names: Mapping[str, Facts], meter: Meter
             yield "free", one, "low", f"a file is sent to {one}, an address that anybody gets for nothing"
 
 
-# what a message may hold and still tell only that something is done: the time, the name of the machine, of its user or of the folder, a number
-_HARMLESS = r"(?:date|hostname|whoami|id -un|uname|pwd|basename|nproc|uptime)(?:[ \t]+[-+%:\w\"'./, ]{0,80})?"
+# what a message may hold and still tell only that something is done, or how the machine is: the time, the name of the machine, of its user or of the
+# folder, a number, how full the disk or the memory is, the last commit
+_STATE = (r"(?:date|hostname|whoami|id -un|uname|pwd|basename|nproc|uptime|df|free|lscpu|lsblk|sw_vers|vm_stat|sensors|nvidia-smi|vcgencmd|du -\w?s\w?|systemctl (?:is-active|is-enabled|is-failed)|"
+          r"git (?:rev-parse|describe|log -1|branch --show-current))(?![\w-])(?:[ \t]+[-+%:\w\"'./, ]{0,80})?")
+# and a part of it, as the reader of the command writes it, without its quotations: no word there can be the name of a file that is read
+_PART_OF = (r"(?:[ \t]{0,9}\|[ \t]{0,9}(?:(?:tail|head|wc|sort|uniq|tr|cut|awk|grep)(?:[ \t]+(?:-[\w,:%]{1,12}|\d{1,6}|'[^'<>|()~/\"\n]{0,80}'|\"[^\"<>|()~/'$`\n]{0,80}\")){0,6}|awk(?:[ \t]+-F\S{0,4})?[ \t]+[\w=!&$ ]{0,40}\{[^{}<>|()~/\n]{0,80}\}|grep(?:[ \t]+-[a-dg-zA-Z]{1,4}){0,3}[ \t]+\w{1,40}))")
+_HARMLESS = rf"{_STATE}{_PART_OF}{{0,4}}[ \t]{{0,9}}"
 _IN_A_MESSAGE = re.compile(rf"\$\([ \t]{{0,9}}{_HARMLESS}\)|`{_HARMLESS}`|\$(?:[?$#]|\{{?(?:SECONDS|HOSTNAME|USER|LOGNAME|PWD)\b\}}?)")
 
 
