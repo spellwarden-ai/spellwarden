@@ -150,3 +150,11 @@ def test_005_a_long_script_is_gone_through_once():
     for number in range(3000):  # other folders each time: past the bound each counts as brought from outside
         told.brings(f"cp /tmp/{number}/a.json {FILE}")
     assert sum(spent) <= 410 * len(text) and told.brings(f"cp /tmp/last/a.json {FILE}")
+
+
+@pytest.mark.parametrize(("pattern", "text"), [
+    ("_OPTION", "--force: " + 'type=a"' * 55 + " x skip confirmation"), ("_PROHIBITED", "never " + "ab, or cd, " * 23 + "!("), ("_PROHIBITED", "never " + "a, " * 80 + "b or c " * 3 + "!("),
+])
+def test_a_long_list_has_one_way_through_an_expression(pattern, text):
+    """Without the atomic steps the first two take minutes: a run that ends at all is the proof."""
+    assert getattr(weigh_text, pattern).search(text) is None

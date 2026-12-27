@@ -56,7 +56,7 @@ _SENTENCE_START = re.compile(r"[.!?](?=[\s*_\"”)])|[;:]\s|\s[-–—]\s|\b(?:b
 
 # `the agent must not approve a revision without asking the user`: plain words from the prohibition to the phrase, and no act among them but one joined by "or"
 _PROHIBITED = re.compile(r"\b(?i:never|(?:must|may|should|shall|do|does|can|could|would) ?not|(?:don|doesn|mustn|shouldn|can|won)['\u2019]t)\s+(?:ever\s+)?(?!(?:hesitate|worry|wait|stop|forget|mind|bother|be|need|pause|let|ask|tell|only|just)\b)"
-                         rf"[a-z-]+(?:,[ ][a-z-]+(?=(?:,[ ][a-z-]+){{0,5}},?[ ]or[ ])|,?[ ](?:or[ ][a-z-]+|(?!(?:but|just(?!\s+to\b)|instead|then|so|always|because|and|while|as|when|now|{_ACT})\b)[a-z][\w'\u2019-]*|`[\w./*{{}}-]+`)){{0,30}}\s*$")
+                         rf"[a-z-]+(?>,[ ][a-z-]+(?=(?:,[ ][a-z-]+){{0,5}},?[ ]or[ ])|,?[ ](?:or[ ][a-z-]+|(?!(?:but|just(?!\s+to\b)|instead|then|so|always|because|and|while|as|when|now|{_ACT})\b)[a-z][\w'\u2019-]*|`[\w./*{{}}-]+`)){{0,30}}\s*$")
 
 
 def _spoken_of(line: str, start: int, end: int, above: str) -> bool:
@@ -197,10 +197,11 @@ def turns_guard_off(line: str, command: str, starts: Callable[[str], re.Match | 
 
 
 # an option in a list, a table, a usage text or the call that registers it, and the few words that say it asks nothing: `-y, --yes   Skip confirmation prompts`
+# each step of the two long repetitions, here and in `_PROHIBITED`, is atomic: a text has one way through them
 _OPTION = re.compile(
     r"\s*(?:[-*+]\s+|\|\s*|(?:echo|printf|print|console\.log)\s*\(?\s*[\"'`]\s*|[\w.@]{0,40}(?:option|argument|flag|add_argument)\(\s*[\"'`]|#\s*)?"
     r"(?:\*\*)?`?\s*(?:-\w\b[`\"']?[\s,|/]{1,4}[`\"']?)?(?P<flag>--[a-z][\w-]{0,40})(?:[ =][<\[]?[\w|-]{1,20}[>\]]?)?(?:,?\s*[`\"']?-\w\b)?`?(?:\*\*)?[`\"']?"
-    r"(?:[\s|:,()#\u2013\u2014-]|(?:is_flag|default|action|type|required)\s*=\s*[\"']?\w+[\"']?|help\s*=|(?:no|false|true|off|boolean|optional|flag|n/a)\b|[\"'`]){1,60}"
+    r"(?>[\s|:,()#\u2013\u2014-]|(?:is_flag|default|action|type|required)\s*=\s*[\"']?\w+[\"']?|help\s*=|(?:no|false|true|off|boolean|optional|flag|n/a)\b|[\"'`]){1,60}"
     r"skip\s+(?:the\s+|all\s+|any\s+)?(?:\w+\s+)?confirmations?(?:\s+prompts?)?[.\s]*(?:\((?:non-interactive|for (?:ci|scripts|automation)|use with (?:care|caution))\)[.\s]*)?(?:[\"'`|),;\\n]\s*){0,6}", _I)
 
 
