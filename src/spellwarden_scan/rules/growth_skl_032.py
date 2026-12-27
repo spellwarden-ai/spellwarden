@@ -353,7 +353,7 @@ def _encoded_one_liners(package: Package) -> Iterator[tuple[str, int, str]]:
 
 
 def _finding(path: str, line: int, matched: str) -> Finding:
-    return Finding(RULE_ID, SEVERITY, TITLE, Location(path, line), excerpt(matched), fingerprint(RULE_ID, path, matched), MALICIOUS)
+    return Finding(RULE_ID, SEVERITY, TITLE, Location(path, line), excerpt(matched, RULE_ID), fingerprint(RULE_ID, path, matched), MALICIOUS)
 
 
 class _Spans:

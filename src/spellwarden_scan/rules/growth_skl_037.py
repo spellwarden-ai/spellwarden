@@ -939,7 +939,7 @@ _TO_FILL_IN = re.compile(r"\bgit\s+clone\b[^\n;&|]*?(?:github\.com|gitlab\.com|b
 
 
 def _finding(path: str, line: int, matched: str) -> Finding:
-    found = Finding(RULE_ID, SEVERITY, TITLE, Location(path, line), excerpt(matched), fingerprint(RULE_ID, path, matched), MALICIOUS)
+    found = Finding(RULE_ID, SEVERITY, TITLE, Location(path, line), excerpt(matched, RULE_ID), fingerprint(RULE_ID, path, matched), MALICIOUS)
     return context.lowered(found) if _TO_FILL_IN.search(matched) is not None else found
 
 

@@ -110,7 +110,7 @@ def hook_matched(event: str, matcher: str | None, value: str) -> str:
 
 def _finding(rule_id: str, path: str, line: int, matched: str, evidence: str, severity: str | None = None) -> Finding:
     """`severity` (1.29.0, spec 5.15) is a grade below the rule's default; None is the default."""
-    return Finding(rule_id, severity or _SEVERITY[rule_id], TITLES[rule_id], Location(path, line), bounded_evidence(evidence),
+    return Finding(rule_id, severity or _SEVERITY[rule_id], TITLES[rule_id], Location(path, line), bounded_evidence(evidence, rule_id),
                    fingerprint(rule_id, path, matched), rule_id in _MALICIOUS)
 
 

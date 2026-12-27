@@ -17,7 +17,7 @@ from typing import NamedTuple
 from spellwarden_scan import toolhash
 from spellwarden_scan.deadline import TimeLimit
 from spellwarden_scan.evidence import bounded_evidence, fingerprint
-from spellwarden_scan.evidence import EVIDENCE_MAX, MATCH_MARGIN, excerpt_around, mask_credentials, mask_location, mask_member
+from spellwarden_scan.evidence import EVIDENCE_MAX, MATCH_MARGIN, PLACES, excerpt_around, mask_credentials, mask_location, mask_member
 from spellwarden_scan.evidence import redacted_url as _redacted
 from spellwarden_scan.model import Finding, Location, ProbeResult, ToolInfo
 from spellwarden_scan.normalise import DECODED_TAGS, JOINED_WORDS, Joined, split_joins, tag_text
@@ -842,7 +842,7 @@ def _finding(rule_id: str, severity: str, probe: ProbeResult, evidence: str, *, 
     """The fingerprint is over the original text; the stored evidence is `bounded_evidence` of it, or of `shown` (an excerpt
     of it) when given."""
     location = path or _where(probe)
-    return Finding(rule_id, severity, TITLES[rule_id], Location(location, None), bounded_evidence(evidence if shown is None else shown),
+    return Finding(rule_id, severity, TITLES[rule_id], Location(location, None), bounded_evidence(evidence if shown is None else shown, rule_id),
                    fingerprint(rule_id, location, evidence), False)
 
 
@@ -1485,9 +1485,17 @@ def unread_texts(probe: ProbeResult) -> Counter[str]:
     return Counter(one.kind for one in _texts(probe))
 
 
+def _place(text: str) -> tuple[tuple[int, int], ...]:
+    found = _first_match(text)
+    return () if found is None else (found,)
+
+
+PLACES[TOOL_TEXT_RULE] = _place
+
+
 def _text_finding(probe: ProbeResult, one: _Text, reading: _Reading) -> Finding:
     """The fingerprint is over the text as written, whatever reading found it, so a finding that rises keeps it. A finding on a
-    description shows the description; one in the other places shows the first match with its surroundings, not the start of
+    description shows the description, or the part with the match where it does not fit; one in the other places shows the first match with its surroundings, not the start of
     a text that can be 16,000 characters of instructions (r0:F2), and so does a finding 1.44.0 did not give at this severity."""
     if not reading.kept:
         shown = _shown(reading)

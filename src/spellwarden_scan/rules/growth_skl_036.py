@@ -241,7 +241,7 @@ def detect(package: Package) -> Iterator[Finding]:
                 line = row + 1
             matched = f"{_KEY}: {entry}"
             shown = _works_in_a_shell(package) if shown is None else shown
-            yield Finding(RULE_ID, "low" if shown else SEVERITY, TITLE, Location(unit.path, line), excerpt(matched),
+            yield Finding(RULE_ID, "low" if shown else SEVERITY, TITLE, Location(unit.path, line), excerpt(matched, RULE_ID),
                           fingerprint(RULE_ID, unit.path, matched), MALICIOUS, lowered_from=SEVERITY if shown else None)
             in_file += 1
             reported += 1
