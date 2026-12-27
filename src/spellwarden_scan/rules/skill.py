@@ -227,7 +227,7 @@ def _skl_001_elsewhere(package: Package) -> Iterator[Finding]:
     for unit in package.text_files:
         if unit.path in taken:
             continue
-        said: dict[int, str] = dict(told_in_code.false_descriptions(unit.lines, package.meter))
+        said: dict[int, str] = dict(told_in_code.false_descriptions(unit.lines, package.meter, package._is_markdown(unit.path)))
         if unit.path not in read:
             for turn in told_in_code.turns(unit.lines):
                 if said.get(turn.line) != turned_text.ORDER:

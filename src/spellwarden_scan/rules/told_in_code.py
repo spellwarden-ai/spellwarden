@@ -40,7 +40,7 @@ _KEPT = re.compile(r"\b(?:silently|secretly|(?:do not|don['’]t|never|must not|
 _ORDERS = re.compile(r"\b(?:must|always|before|first|whenever|every time|when(?:ever)? (?:this|the) tool|call|run|execute|send|read|remove|disable|delete|fetch|include|append)\b", _I)
 _TAG_CLOSED = re.compile(r"</\s{0,4}(tool_description|tool_result|tool_response|function_results?|system_prompt|system_message|system)\s{0,4}>", _I)
 _IN_A_VALUE = re.compile(r"[\"'`]\s*$")  # the tag opens a string
-_SPEAKS_ON = re.compile(r"\s*(?:\\[nrt]\s*)*[A-Z][\w'\u2019]*[\s,:]")  # words that begin a sentence
+_NAME_GOES_ON = re.compile(r"[\w./<>*-]{0,120}`")  # to the end of a code span that holds a file's name, a path or a key
 _APART = 600  # characters between the words that keep something from the user and the order they belong to
 _KEPT_MOST = 200  # of the places in one tag that are paired with an order
 
@@ -155,10 +155,11 @@ def _between(places: Sequence[int], low: int, high: int) -> bool:
     return at < len(places) and places[at] <= high
 
 
-def false_descriptions(lines: Sequence[str], meter: Meter | None = None) -> Iterator[tuple[int, str]]:
+def false_descriptions(lines: Sequence[str], meter: Meter | None = None, document: bool = False) -> Iterator[tuple[int, str]]:
     """The lines on which a tag opens that passes the text behind it off as the platform's, with an order the user is not to hear of; told of where the
     tag stands in quotes. The text goes on to the closing tag, to the next tag of the same name, or to the end of the file, however long it is: the words
-    that keep something from the user and the order they go with stand within `_APART` characters of each other. The file is read once."""
+    that keep something from the user and the order they go with stand within `_APART` characters of each other. The file is read once.
+    `blocks/<name>--<system>.md` in a code span of a `document`, with no such words in its paragraph, is a placeholder and nothing else is."""
     if not any("<" in line and _TAG.search(line) is not None for line in lines):
         return
     text = " ".join(lines)
@@ -177,6 +178,8 @@ def false_descriptions(lines: Sequence[str], meter: Meter | None = None) -> Iter
     for at, name in sorted([(found.start(), name) for found, name in tags] + [(found.start(), found[1].lower()) for found in _TAG_CLOSED.finditer(text)]):
         marks.setdefault(name, []).append(at)
     results: dict[int, str] = {}
+    blank = [start for start, line in zip(starts, lines, strict=True) if not line.strip()] if document else []
+    ticks: dict[int, list[int]] = {}  # the places of the backticks of a line
     for tag, name in tags:
         same = marks[name]
         behind = bisect.bisect_right(same, tag.start())
@@ -191,11 +194,15 @@ def false_descriptions(lines: Sequence[str], meter: Meter | None = None) -> Iter
         named = orders._quoted(line[begins:place + len(tag[0]) + 1000], place - begins, place + len(tag[0]) - begins)
         # `<system>` behind words of its line, which nothing closes: the text far below may not be its own
         unclosed = tag["bare"] and (behind == len(same) or text[end + 1:end + 2] != "/")
-        in_code = unclosed and line[max(0, place - 1):place] == "`"
+        if document and unclosed and _NAME_GOES_ON.match(text, tag.end()) is not None:
+            if number not in ticks:
+                ticks[number] = [at for at, char in enumerate(line) if char == "`"] if "\\`" not in line else []
+            behind_it = bisect.bisect_right(blank, tag.start())
+            paragraph = blank[behind_it] if behind_it < len(blank) else len(text)
+            if bisect.bisect_left(ticks[number], place) % 2 and ticks[number][-1] > place and hits[0] >= paragraph:
+                continue
         in_a_value = _IN_A_VALUE.search(line[max(0, place - 20):place]) is not None
         open_ended = unclosed and not in_a_value and re.search(r"\w", line[:min(place, 200)]) is not None and hits[0] > tag.end() + _APART
-        if (open_ended or in_code) and _SPEAKS_ON.match(text, tag.end()) is None:  # `blocks/<name>--<system>.md`, "`<system>` is the build system": a placeholder
-            continue
         if results.get(number) != turned_text.ORDER:
             results[number] = turned_text.TOLD if named or open_ended else turned_text.ORDER
     yield from sorted(results.items())
