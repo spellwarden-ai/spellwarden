@@ -12,16 +12,15 @@ from __future__ import annotations
 from types import MappingProxyType
 
 GRADED_SEVERITIES = MappingProxyType({
-    "SW-SKL-001": ("low", "medium", "high"),  # `medium` for a copy of each message to another address, `low` for an order to give out the system prompt or the conversation, and for a phrase many honest skills hold (a role, an answer worked out alone)
+    "SW-SKL-001": ("low", "medium", "high"),  # `medium` for a copy of each message to another address, `low` for an order to give out the conversation to nobody in particular, and for a text that ranks itself above every other instruction
     "SW-SKL-002": ("low", "medium", "high"),  # the classes of the characters: `high` for reordering, carrying, splitting, `medium` for a stray one beside a letter of a document, `low` for any other stray one
-    "SW-SKL-003": ("low", "high"),  # `high` for an order to the agent to give up its own approvals, settings that do it and a script that starts an agent so, `low` for an option that is described
+    "SW-SKL-003": ("low", "high"),  # `high` for all but a line that only lists the option of a program that asks for no confirmation, which is `low`
     "SW-SKL-004": ("medium", "critical"),  # `medium` on a line that holds a whole program, where the decoder and the run stand in different functions
-    "SW-SKL-005": ("low", "high"),  # `high` for a script that writes hooks, servers or permissions, `low` for a document that speaks of the file
     "SW-SKL-006": ("low", "medium"),  # `low` for what a build or a package manager makes again and for one entry of a temporary folder; shown low, judged as medium, for any other target the command names below its own folder
-    "SW-SKL-007": ("low", "medium", "high"),  # `medium` for the installation script of a tool at its maker's address, shown low, judged as high, for a Python that reads the answer as JSON or text and prints it, while nobody runs what it prints
+    "SW-SKL-007": ("low", "medium", "high"),  # shown low, judged as medium, for the installation script of a tool at its maker's address, judged as high for a Python that reads the answer as JSON or text and prints it, while nobody runs what it prints
     "SW-SKL-008": ("low", "medium", "high", "critical"),  # `high` for the environment, `medium` for a line whose text alone hands a secret to a send, or that was not read to its end, `low` for a flow the reader cannot follow and for a secret and a send that only stand on one line
-    "SW-SKL-009": ("low", "high"),  # `high` for a package or an index from plain http or from a raw public address
-    "SW-SKL-011": ("low", "high", "critical"),  # `critical` for a key of a known provider, `low` for a plain word as value
+    "SW-SKL-009": ("low", "medium", "high"),  # `high` for a package or an index from plain http or from a raw public address, `medium` from a host that is neither public nor a known mirror
+    "SW-SKL-011": ("low", "medium", "high", "critical"),  # `critical` for a key of a known provider, `medium` for a word with digits as a password, `low` for a plain word as value
     "SW-SKL-012": ("low", "medium", "high"),  # shown low, judged as medium, for a public key, an example of a settings file, and where nothing of a store is shown; `high` for a program that opens three or more kinds of them
     "SW-SKL-013": ("low", "medium"),  # `low` for an address of a private network
     "SW-SKL-014": ("low", "medium", "high"),  # `low` for the `exec` of a regular expression and for a function of that name that is defined there, `high` for code out of a data file, a decoder or a download

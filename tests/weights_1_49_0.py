@@ -10,7 +10,7 @@ from contextlib import contextmanager
 
 import pytest
 
-FIXED = {"SW-SKL-005": "high", "SW-SKL-009": "medium"}  # the one severity these rules had
+FIXED = {"SW-SKL-009": "medium"}  # the one severity this rule had
 
 
 def gives(value: object):
@@ -30,7 +30,9 @@ def weights_of_1_49_0() -> Iterator[None]:
     before = (
         (skill, "_finding", finding), (skl_009_plain, "_finding", finding), (skl_009_quoted, "_finding", finding),
         (weigh_text, "against_instructions", gives(("high", False))), (weigh_text, "beside_a_letter", gives(True)),
-        (weigh_text, "turns_guard_off", gives(True)), (weigh_text, "config_files", gives(())),
+        (weigh_text, "turns_guard_off", gives(True)), (weigh_text, "describes_an_option", gives(False)),
+        (weigh_text, "config_files", gives(())), (weigh_text, "changes_the_agent", gives(True)), (weigh_text, "hands_the_agent_over", gives(True)),
+        (weigh_text, "orders_unasked", gives(False)), (skill, "_script_writes_config", gives(True)),
         (weigh_shell, "destroys", gives("medium")), (weigh_commands, "only_named", gives(False)),
         (weigh_shell, "feeds", gives("high")), (weigh_commands, "without_named_pipes", lambda line: line), (weigh_shell, "opens", gives("medium")),
         (weigh_code, "names_no_runner", gives(False)),

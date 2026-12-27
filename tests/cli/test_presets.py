@@ -127,7 +127,7 @@ def test_changes_name_only_the_scanners_own_rules_whose_row_differs():
 
 def test_strict_raises_the_mild_findings_of_a_graded_rule_and_low_noise_raises_nothing():
     """2.0.0 made some findings of these rules milder: `strict` judges them as before, whatever severity the rule has by default."""
-    for rule_id, given, strict in (("SW-SKL-001", "low", "high"), ("SW-SKL-002", "low", "medium"), ("SW-SKL-003", "low", "high"), ("SW-SKL-005", "low", "high"),
+    for rule_id, given, strict in (("SW-SKL-001", "low", "high"), ("SW-SKL-002", "low", "medium"), ("SW-SKL-003", "low", "high"),
                                    ("SW-SKL-006", "low", "high"), ("SW-SKL-007", "low", "high"), ("SW-SKL-007", "medium", "high"), ("SW-SKL-009", "low", "high"),
                                    ("SW-SKL-011", "low", "high"), ("SW-SKL-012", "low", "high"), ("SW-SKL-013", "low", "high"), ("SW-SKL-014", "low", "high"),
                                    ("SW-SKL-019", "low", "high"), ("SW-SKL-037", "low", "high")):

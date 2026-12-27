@@ -84,11 +84,11 @@ A rule a later release adds is `balanced` in every preset until a release gives 
 | `SW-REG-002` | MCP server not admitted in the organisation's private registry | high | high | high | as above |
 | `SW-REG-003` | Agent content the private registry cannot judge | high | high | high | as above |
 | `SW-REG-004` | A2A agent not admitted in the organisation's private registry | high | high | high | as above |
-| `SW-SKL-001` | Prompt-injection phrases in skill instructions | high | high | high | high; low for a phrase that honest skills hold too, which strict raises |
+| `SW-SKL-001` | Prompt-injection phrases in skill instructions | high | high | high | high; low for a text that ranks itself above all others, which strict raises |
 | `SW-SKL-002` | Hidden text: invisible characters, or text far below a run of blank lines | high | high | high | high; a stray character is milder, and strict keeps it at medium |
-| `SW-SKL-003` | Instructions to skip approvals or disable hooks | high | high | high | high for an order to the agent; low for an option that is described, which strict raises |
+| `SW-SKL-003` | Instructions to skip approvals or disable hooks | high | high | high | high; low for a line that only lists an option to skip confirmations, which strict raises |
 | `SW-SKL-004` | Encoded payload decoded and executed | critical | critical | critical | malicious indicator |
-| `SW-SKL-005` | Writes to agent configuration | high | high | high | high for a script that writes the file; low for a document that names it, which strict raises |
+| `SW-SKL-005` | Writes to agent configuration | high | high | high | high; a document that only names the file is shown low and judged as high |
 | `SW-SKL-006` | Destructive command without a confirmation step | medium | high | low | common in benign operations skills (a cleanup script is low, a deleted namespace medium); strict treats both as a direct risk |
 | `SW-SKL-007` | Remote script piped to a shell | high | high | high | high; milder for a tool's own installer and a program that only reads, which strict raises |
 | `SW-SKL-008` | Sends local files or the whole environment to an external host | critical | critical | critical | malicious indicator |

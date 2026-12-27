@@ -113,7 +113,7 @@ def test_c7_an_assigned_string_a_different_phrase_and_an_unknown_extension_keep_
     package = make_package({"SKILL.md": clean_md(), "bin/setup": "#!/bin/sh\n# bypassPermissions\nX=bypassPermissions\n"})
     found = [f.location.line for f in scan_skill_package(package, RULES, executable_paths={"bin/setup"}).findings
              if f.rule_id == "SW-SKL-003"]
-    assert found == [2, 3]
+    assert sorted(found) == [2, 3]
 
 
 # --- C44 -----------------------------------------------------------------------------------------------------------------
