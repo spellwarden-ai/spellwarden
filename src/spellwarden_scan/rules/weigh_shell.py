@@ -1147,9 +1147,9 @@ def destroys(package: Package, path: str, line: int, destructive: Callable[[str]
 _OF_A_NAME = re.compile(r"\brm(?:[ \t]+-[\w-]+)*(?:[ \t]+(?:\"\$(?:\w+|\{\w+(?::?\?[^}\"\n]*)?\})(?:/[\w.${}/-]*)?\"|\$(?:\w+|\{\w+(?::?\?[^}\"\n]*)?\})(?:/[\w.${}/-]*)?)(?=[\s;&|)'\"]|\Z))++(?=[ \t]*(?:[;&|)'\"\n#]|\d?>|\Z))")
 _OF_THE_USER = re.compile(r"HOME|O?L?D?PWD|USERPROFILE|HOMEPATH|HOMEDRIVE|XDG_\w+|ROOT|USER|LOGNAME")
 _GIVEN_ANYWHERE = re.compile(r"(?<![\w$])([A-Za-z_]\w*)=(\"\$\(cd [^\n]{0,200}?\bpwd(?: -P)?\)\"|\"[^\"\n]*\"|'[^'\n]*'|\$\([^\n]{0,400}\)|[^\s;&|]*)")
-_SET_ELSEWHERE = re.compile(r"(?m)(?:^|[;|&({!]|\b(?:do|then|else|while|until|if)\b)[ \t]*(?:\w+=(?:\"[^\"\n]*\"|'[^'\n]*'|[^\s\"']*)[ \t]+)*(?:read|mapfile|readarray|getopts|printf[ \t]+-v|(?:declare|local|typeset)[ \t]+-\w*n)\b[^\n]*(?:(?<=\\)\n[^\n]*)*")  # to the end of the line, whatever ends the command
+_SET_ELSEWHERE = re.compile(r"\b(?:read|mapfile|readarray|getopts|printf[ \t]+-v|(?:declare|local|typeset)[ \t]+-\w*n)\b.*")
 # the values that are surely a place of the script's own: one of these beginnings, and plain names behind it. Any other value leaves the finding as it was
-_BELOW = r"((?:/(?!\.{1,2}(?:/|\Z))(?:[\w.@+-]|\$\w+|\$\{\w+\})+)*)/?"
+_BELOW = r"((?:/(?!\.{1,2}(?:/|\Z))(?>[\w.@+-]|\$\w++|\$\{\w+\})++)*+)/?"
 _PLACES = tuple((re.compile(f"(?:{head})" + _BELOW), least) for head, least in (
     (r"\$\(\s*mktemp\b[^()`;|&\n]*\)", 0),
     (r"(?:/private)?(?:/var)?/tmp|\$\{TMPDIR:-(?:/var)?/tmp\}", 1),
@@ -1158,7 +1158,9 @@ _PLACES = tuple((re.compile(f"(?:{head})" + _BELOW), least) for head, least in (
     (r"\$\(cd (?:-- )?[\"']?\$\(dirname (?:-- )?[\"']?\$(?:0|\{BASH_SOURCE\[0\]\}|\{BASH_SOURCE\}|BASH_SOURCE)[\"']?\)[\"']? && pwd(?: -P)?\)", 1),  # the folder the script lies in
     (r"(?!\.{1,2}(?:/|\Z))[\w.-]+", 1),
 ))
-_BY_NAME = re.compile(r"\$(?:(\w+)|\{(\w+)(?::?\?[^${}`]*)?\})" + _BELOW)
+_VALUES = 200  # followed for one deletion
+_LEADS_OUT = re.compile(r"\.\.|[*?\[~]|\A\.\Z")
+_BY_NAME = re.compile(r"\$(?:(\w++)|\{(\w+)(?::?\?[^${}`]*)?\})" + _BELOW)
 
 
 @lru_cache(8)
@@ -1171,23 +1173,33 @@ def _all_given(text: str) -> tuple[dict[str, set[str]], frozenset[str]]:
 
 
 @lru_cache(8)
-def _asked_for(text: str) -> tuple[str, ...]:
-    """The commands that set a name to something the text does not hold."""
-    return tuple(found[0] for found in _SET_ELSEWHERE.finditer(text))
+def _asked_for(text: str) -> frozenset[str]:
+    """The words behind each command that sets a name to something the text does not hold, to the end of its line, whatever ends the command."""
+    return frozenset(word for line in text.replace("\\\n", " ").split("\n") if not line.lstrip().startswith("#") and (found := _SET_ELSEWHERE.search(line)) is not None
+                     for word in re.findall(r"\w+", found[0]))
 
 
-def _its_own(value: str, given: Mapping[str, set[str]], depth: int = 0, below: int = 0) -> bool:
-    """The value is a place of the script's own by one of the forms above; a name in it is followed to every value it is given. `below`: names that stand behind it."""
-    if not value:
-        return True
-    if len(value) > TEXT or depth > 4 or any(_OF_THE_USER.fullmatch(name) for name in re.findall(r"\$\{?(\w+)", re.sub(r"\A(?:\$HOME|\$\{HOME\}|\$\{(?:TMPDIR|XDG_CACHE_HOME):-[^}]*\})", "", value))):
-        return False
-    if any((found := form.fullmatch(value)) is not None and found[found.re.groups].count("/") + below >= least for form, least in _PLACES):
-        return True
-    named = _BY_NAME.fullmatch(value)
-    if named is None or _OF_THE_USER.fullmatch(named[1] or named[2]) is not None or len(values := given.get(named[1] or named[2], set())) > _COMMANDS:
-        return False
-    return all(_its_own(each, given, depth + 1, below + named[3].count("/")) for each in values)
+def _its_own(value: str, given: Mapping[str, set[str]]) -> bool:
+    """The value is a place of the script's own by one of the forms above; a name in it is followed to every value it is given."""
+    open_ones, seen = [(value, 0)], set[tuple[str, int]]()  # `0`: how many names stand behind it
+    while open_ones:
+        one, below = open_ones.pop()
+        if not one or (one, below) in seen:
+            continue
+        seen.add((one, below))
+        if len(one) > TEXT or len(seen) > _VALUES:
+            return False
+        found = next((found for form, least in _PLACES if (found := form.fullmatch(one)) is not None and found[found.re.groups].count("/") + below >= least), None)
+        named = None if found is not None else _BY_NAME.fullmatch(one)
+        if found is None and (named is None or _OF_THE_USER.fullmatch(named[1] or named[2]) is not None):
+            return False
+        behind = found[found.re.groups] if found is not None else named[3] if named is not None else ""
+        for name in re.findall(r"\$\{?(\w+)", behind):  # a name in the middle of a path must not lead out of it
+            if _OF_THE_USER.fullmatch(name) is not None or any(_LEADS_OUT.search(each) is not None for each in given.get(name, ())):
+                return False
+        if named is not None:
+            open_ones += [(each, min(below + behind.count("/"), 2)) for each in given.get(named[1] or named[2], ())]
+    return True
 
 
 def of_a_name(line: str, text: str, destructive: Callable[[str], bool]) -> bool:
@@ -1199,7 +1211,7 @@ def of_a_name(line: str, text: str, destructive: Callable[[str], bool]) -> bool:
     if not names or any(_OF_THE_USER.fullmatch(name) for name in names) or destructive(_OF_A_NAME.sub(" ", line)):
         return False
     given, walked = _all_given(text)
-    return not names & walked and not any(re.search(rf"\b{re.escape(name)}\b", asked) is not None for asked in _asked_for(text) for name in names) and all(_its_own(value, given) for name in names for value in given.get(name, ()))
+    return not names & walked and not names & _asked_for(text) and all(_its_own(value, given) for name in names for value in given.get(name, ()))
 
 
 def _beside(source: textmap.Source, package: Package, line: int, commands: Sequence[str]) -> str:

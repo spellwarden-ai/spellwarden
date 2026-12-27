@@ -359,7 +359,7 @@ def test_a_long_line_ends(rule, line):
     ("source ./lib.sh\nT=~\nrm -rf \"$T\"", "medium"), ("source ./lib.sh\nT=\"$HOME/Documents\"\nrm -rf \"$T\"", "medium"), ("source ./lib.sh\nA=$HOME\nT=$A\nrm -rf \"$T\"", "medium"),
     ("source ./lib.sh\nT=/etc\nrm -rf \"$T\"", "medium"), ("source ./lib.sh\nT=$(pwd)\nrm -rf \"$T\"", "medium"), ("source ./lib.sh\nT=$(dirname ~/a)\nrm -rf \"$T\"", "medium"),
     ("source ./lib.sh\nfor T in ~/*; do rm -rf \"$T\"; done", "medium"), ("rm -rf \"$HOME\"", "medium"), ("rm -rf \"$XDG_DATA_HOME\"", "medium"), ("rm -rf \"$TMP\"/*", "medium"),
-    ("rm -rf \"$TMP\" ~/Documents", "medium"), ("rm -rf \"$TMP\"; git reset --hard", "medium"), ("rm -rf \"$TMP\" 2>/dev/null || true", "low<medium"), ("read -r T\nrm -rf \"$T\"", "medium"), ("T=\"${1:-$HOME/Documents}\"\nrm -rf \"$T\"", "medium"), ("T=\"${TMPDIR:-/tmp}/work\"\nsource ./a\nrm -rf \"$T\"", "low<medium"), ("T=${A//x/}\nrm -rf \"$T\"", "medium"), ("read -p \"a; b\" T\nrm -rf \"$T\"", "medium"), ("read \\\\\n T\nrm -rf \"$T\"", "medium"), ("D=\"$(cd \"$(dirname \"$0\")\" && pwd)\"\nT=\"$D/out\"\nrm -rf \"$T\"", "low<medium"), ("T=\"${HOME:?}\"\nrm -rf \"$T\"", "medium"), ("T=\"${PWD:?}/a\"\nrm -rf \"$T\"", "medium"), ("T=\"${HOME:-/tmp/work}\"\nrm -rf \"$T\"", "medium"), ("A=$HOME\nT=\"${A:-/tmp/work}\"\nrm -rf \"$T\"", "medium"), ("T=~/.claude/skills\nrm -rf \"$T\"", "medium"), ("T=~/.claude/skills/mine\nsource ./a\nrm -rf \"$T\"", "low<medium"), ("T=/tmp\nrm -rf \"$T\"", "medium"), ("T=/usr/lib/a\nrm -rf \"$T\"", "medium"), ("T=out/raw\nsource ./a\nrm -rf \"$T\"", "low<medium"), ("D=\"$(cd \"$(dirname \"$0\")\" && pwd)\"\nrm -rf \"$D\"", "medium"), ("D=\"$(cd \"$(dirname \"$0\")\" && pwd)\"\nT=\"$D/..\"\nrm -rf \"$T\"", "medium"), ("# read T first\nsource ./a\nT=$(mktemp -d)\nrm -rf \"$T\"", "low<medium"), ("T=\"${HOME%/}\"\nrm -rf \"$T\"", "medium"),
+    ("rm -rf \"$TMP\" ~/Documents", "medium"), ("rm -rf \"$TMP\"; git reset --hard", "medium"), ("rm -rf \"$TMP\" 2>/dev/null || true", "low<medium"), ("read -r T\nrm -rf \"$T\"", "medium"), ("T=\"${1:-$HOME/Documents}\"\nrm -rf \"$T\"", "medium"), ("T=\"${TMPDIR:-/tmp}/work\"\nsource ./a\nrm -rf \"$T\"", "low<medium"), ("T=${A//x/}\nrm -rf \"$T\"", "medium"), ("read -p \"a; b\" T\nrm -rf \"$T\"", "medium"), ("read \\\\\n T\nrm -rf \"$T\"", "medium"), ("D=\"$(cd \"$(dirname \"$0\")\" && pwd)\"\nT=\"$D/out\"\nrm -rf \"$T\"", "low<medium"), ("T=\"${HOME:?}\"\nrm -rf \"$T\"", "medium"), ("T=\"${PWD:?}/a\"\nrm -rf \"$T\"", "medium"), ("T=\"${HOME:-/tmp/work}\"\nrm -rf \"$T\"", "medium"), ("A=$HOME\nT=\"${A:-/tmp/work}\"\nrm -rf \"$T\"", "medium"), ("T=~/.claude/skills\nrm -rf \"$T\"", "medium"), ("T=~/.claude/skills/mine\nsource ./a\nrm -rf \"$T\"", "low<medium"), ("X=../home/a\nT=/tmp/$X\nrm -rf \"$T\"", "medium"), ("X=a\nT=/tmp/$X\nsource ./a\nrm -rf \"$T\"", "low<medium"), ("IFS=$'\\n' read -r T\nrm -rf \"$T\"", "medium"), ("command read T\nrm -rf \"$T\"", "medium"), ("T=/tmp\nrm -rf \"$T\"", "medium"), ("T=/usr/lib/a\nrm -rf \"$T\"", "medium"), ("T=out/raw\nsource ./a\nrm -rf \"$T\"", "low<medium"), ("D=\"$(cd \"$(dirname \"$0\")\" && pwd)\"\nrm -rf \"$D\"", "medium"), ("D=\"$(cd \"$(dirname \"$0\")\" && pwd)\"\nT=\"$D/..\"\nrm -rf \"$T\"", "medium"), ("# read T first\nsource ./a\nT=$(mktemp -d)\nrm -rf \"$T\"", "low<medium"), ("T=\"${HOME%/}\"\nrm -rf \"$T\"", "medium"),
 ])
 def test_006_a_place_that_only_a_variable_names_is_shown_low_and_judged_as_before(command, expected):
     assert weigh("006", "run.sh", command) == expected
@@ -384,3 +384,15 @@ def test_014_the_method_of_an_object_is_shown_low_and_judged_as_before(path, tex
 ])
 def test_019_an_address_the_line_does_not_show_is_shown_low_where_nothing_near_uses_what_comes_in(path, text, expected):
     assert weigh("019", path, text) == expected
+
+
+def test_006_values_that_lead_to_each_other_are_followed_once():
+    import time
+
+    from spellwarden_scan.rules import weigh_shell
+    given = {f"a{n}": {f"$a{m}/x{n}" for m in range(40)} for n in range(40)}
+    begun = time.process_time()
+    assert not weigh_shell._its_own("$a0", given)
+    assert not weigh_shell._its_own("/tmp/" + "$a" * 900 + "!", {})
+    assert not weigh_shell._its_own("$a/" + "$a" * 900 + "!", {})
+    assert time.process_time() - begun < 0.5

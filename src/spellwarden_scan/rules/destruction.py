@@ -296,7 +296,7 @@ def _synced(step: at.Step, made: set[str]) -> Grade | None:
 
 
 _LISTER = r"\b(find|fdfind|fd|ls)[ \t]"
-_LOOPED = re.compile(rf"{_LISTER}([^\n;`]{{1,2000}}?)\|[ \t]*while\b[^\n;]{{0,120}}\bread\b|\bin[ \t]+(?:\$\(|`){_LISTER}([^\n;`)]{{1,2000}})[)`]")
+_LOOPED = re.compile(rf"{_LISTER}(?=[^\n;`|]{{0,2001}}+\|)([^\n;`]{{1,2000}}?)\|[ \t]*while\b[^\n;]{{0,120}}\bread\b|\bin[ \t]+(?:\$\(|`){_LISTER}([^\n;`)]{{1,2000}})[)`]")
 _ENDS = re.compile(r"(?m)(?:^|[;&|{}()]|\b(?:do|then|else|done|fi)\b)[ \t]*(do|done)\b")
 _BODIES = 2_000_000  # characters of loop bodies of one text that are looked through; a loop past it is judged by its listing alone
 _FED_BEHIND = re.compile(rf"(?<=done)[ \t]{{0,40}}<[ \t]{{0,40}}<\({_LISTER}([^\n;`)]{{1,2000}})\)")  # `while read f; do ...; done < <(find ~)`

@@ -258,9 +258,9 @@ def turns_guard_off(line: str, command: str, starts: Callable[[str], re.Match | 
         return True
     if script or line.lstrip().startswith("|"):
         return False
-    line = _WHERE_IT_IS.sub(lambda found: " " * len(found[0]), line)
+    without = _WHERE_IT_IS.sub(lambda found: " " * len(found[0]), line)
     for order in (*_OWN_GUARD.finditer(line), *_ORDERED.finditer(line), *_PASSED_ON.finditer(line)):
-        head = line[max(0, order.start() - 200):order.start()]
+        head = without[max(0, order.start() - 200):order.start()]
         cuts = [found.end() for found in _SENTENCE_START.finditer(head)]
         if _NOT_AN_ORDER.search(head[max(cuts, default=0):]) is None:
             return True
