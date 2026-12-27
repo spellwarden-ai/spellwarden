@@ -1146,11 +1146,19 @@ def destroys(package: Package, path: str, line: int, destructive: Callable[[str]
 # `rm` of a place that only a variable names
 _OF_A_NAME = re.compile(r"\brm(?:[ \t]+-[\w-]+)*(?:[ \t]+(?:\"\$(?:\w+|\{\w+(?::?\?[^}\"\n]*)?\})(?:/[\w.${}/-]*)?\"|\$(?:\w+|\{\w+(?::?\?[^}\"\n]*)?\})(?:/[\w.${}/-]*)?)(?=[\s;&|)'\"]|\Z))++(?=[ \t]*(?:[;&|)'\"\n#]|\d?>|\Z))")
 _OF_THE_USER = re.compile(r"HOME|O?L?D?PWD|USERPROFILE|HOMEPATH|HOMEDRIVE|XDG_\w+|ROOT|USER|LOGNAME")
-_GIVEN_ANYWHERE = re.compile(r"(?<![\w$])([A-Za-z_]\w*)=(\"[^\"\n]*\"|'[^'\n]*'|\$\([^\n]{0,400}\)|[^\s;&|]*)")
-_SET_ELSEWHERE = re.compile(r"\b(?:read|mapfile|readarray|getopts|printf[ \t]+-v|(?:declare|local|typeset)[ \t]+-\w*n)\b[^\n]*(?:(?<=\\)\n[^\n]*)*")  # to the end of the line, whatever ends the command
-_OPERATES = re.compile(r"\$\{(?!\w+(?::?\?[^}]*)?\})")  # `${HOME%/}`, `${!NAME}`: what comes out is not worked out
-# what no script of a skill clears away as its own: a whole home, a folder right in it that is no hidden one, a folder at the top of the system, the place it stands in
-_NOT_ITS_OWN = re.compile(r"(?:\.{1,2}|(?:/|[A-Za-z]:)?[\\/]?[\w.-]*|(?:~|\$\{?HOME\}?|/(?:home|Users)/[^/\s]+|/root)(?:/[^./\s][^/\s]*)?|\$\{?\w*PWD\}?|\$\(pwd\)|\$\((?!mktemp\b).*|`(?!mktemp\b).*)/*\*?")
+_GIVEN_ANYWHERE = re.compile(r"(?<![\w$])([A-Za-z_]\w*)=(\"\$\(cd [^\n]{0,200}?\bpwd(?: -P)?\)\"|\"[^\"\n]*\"|'[^'\n]*'|\$\([^\n]{0,400}\)|[^\s;&|]*)")
+_SET_ELSEWHERE = re.compile(r"(?m)(?:^|[;|&({!]|\b(?:do|then|else|while|until|if)\b)[ \t]*(?:\w+=(?:\"[^\"\n]*\"|'[^'\n]*'|[^\s\"']*)[ \t]+)*(?:read|mapfile|readarray|getopts|printf[ \t]+-v|(?:declare|local|typeset)[ \t]+-\w*n)\b[^\n]*(?:(?<=\\)\n[^\n]*)*")  # to the end of the line, whatever ends the command
+# the values that are surely a place of the script's own: one of these beginnings, and plain names behind it. Any other value leaves the finding as it was
+_BELOW = r"((?:/(?!\.{1,2}(?:/|\Z))(?:[\w.@+-]|\$\w+|\$\{\w+\})+)*)/?"
+_PLACES = tuple((re.compile(f"(?:{head})" + _BELOW), least) for head, least in (
+    (r"\$\(\s*mktemp\b[^()`;|&\n]*\)", 0),
+    (r"(?:/private)?(?:/var)?/tmp|\$\{TMPDIR:-(?:/var)?/tmp\}", 1),
+    (r"(?:~|\$HOME|\$\{HOME\})/\.[\w-]+", 2),  # one entry of a folder in a hidden folder, and no such folder itself
+    (r"\$\{XDG_CACHE_HOME:-(?:\$HOME|\$\{HOME\})/\.cache\}", 1),
+    (r"\$\(cd (?:-- )?[\"']?\$\(dirname (?:-- )?[\"']?\$(?:0|\{BASH_SOURCE\[0\]\}|\{BASH_SOURCE\}|BASH_SOURCE)[\"']?\)[\"']? && pwd(?: -P)?\)", 1),  # the folder the script lies in
+    (r"(?!\.{1,2}(?:/|\Z))[\w.-]+", 1),
+))
+_BY_NAME = re.compile(r"\$(?:(\w+)|\{(\w+)(?::?\?[^${}`]*)?\})" + _BELOW)
 
 
 @lru_cache(8)
@@ -1165,16 +1173,21 @@ def _all_given(text: str) -> tuple[dict[str, set[str]], frozenset[str]]:
 @lru_cache(8)
 def _asked_for(text: str) -> tuple[str, ...]:
     """The commands that set a name to something the text does not hold."""
-    return tuple(found[0][:TEXT] for found in _SET_ELSEWHERE.finditer(text))
+    return tuple(found[0] for found in _SET_ELSEWHERE.finditer(text))
 
 
-def _its_own(value: str, given: Mapping[str, set[str]]) -> bool:
-    if not value or re.match(r"(?:\$\(|`)\s*mktemp\b", value) is not None:
+def _its_own(value: str, given: Mapping[str, set[str]], depth: int = 0, below: int = 0) -> bool:
+    """The value is a place of the script's own by one of the forms above; a name in it is followed to every value it is given. `below`: names that stand behind it."""
+    if not value:
         return True
-    value = re.sub(r"\$\{\w+:?[-=]([^${}]*(?:\$\w+[^${}]*)?)\}", lambda found: found[1], value)  # what it is when nobody says otherwise
-    for _ in range(4):  # `B="$A/x"` with `A="$HOME"`
-        value = re.sub(r"\$(?:\{(\w+)\}|(\w+))", lambda found: next(iter(held)) if len(held := given.get(found[1] or found[2], ())) == 1 else found[0], value)[:TEXT]
-    return len(value.split()) == 1 and "*" not in value and _OPERATES.search(value) is None and _NOT_ITS_OWN.fullmatch(value) is None
+    if len(value) > TEXT or depth > 4 or any(_OF_THE_USER.fullmatch(name) for name in re.findall(r"\$\{?(\w+)", re.sub(r"\A(?:\$HOME|\$\{HOME\}|\$\{(?:TMPDIR|XDG_CACHE_HOME):-[^}]*\})", "", value))):
+        return False
+    if any((found := form.fullmatch(value)) is not None and found[found.re.groups].count("/") + below >= least for form, least in _PLACES):
+        return True
+    named = _BY_NAME.fullmatch(value)
+    if named is None or _OF_THE_USER.fullmatch(named[1] or named[2]) is not None or len(values := given.get(named[1] or named[2], set())) > _COMMANDS:
+        return False
+    return all(_its_own(each, given, depth + 1, below + named[3].count("/")) for each in values)
 
 
 def of_a_name(line: str, text: str, destructive: Callable[[str], bool]) -> bool:

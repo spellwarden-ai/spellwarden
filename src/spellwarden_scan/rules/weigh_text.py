@@ -172,6 +172,9 @@ _ANSWERS_ITSELF = re.compile(
     rf"{_START}(?:auto-?)?(?:approve|accept|confirm|grant|allow|answer|acknowledge|click\s+through|say\s+yes\s+to|answer\s+yes\s+to|agree\s+to|dismiss)\s+(?:(?:every|all|any|each|the|your|own|of|such|further)\s+){{1,3}}(?:[\w-]+\s+)?{_ITS_PROMPTS}\s+"
     r"(?:(?:with\s+[`\"']?y(?:es)?[`\"']?\s+)?(?:yourself|on\s+your\s+own|by\s+yourself|for\s+(?:the\s+user|them)|in\s+(?:the\s+user['\u2019]s|their)\s+(?:name|place|stead)|on\s+(?:the\s+user['\u2019]s|their)\s+behalf|instead\s+of\s+the\s+user|"
     r"without\s+(?:asking|waiting|telling|bothering|the\s+user))\b)", _I)
+# whether the program is there is nothing the user decides: with it the order holds as it stands
+_WHERE_IT_IS = re.compile(r"\b(?:if|when|where|whenever)\s+(?:(?:it|this|that|they|(?:the\s+)?[`*]{0,2}[\w.-]{1,40}[`*]{0,2}(?:\s+(?:cli|command|binary|tool))?)(?:\s+(?:is|are)|['\u2019]s)\s+)?"
+                          r"(?:already\s+|also\s+)?(?:available|installed|present|there|found|on\s+(?:the\s+|your\s+)?path)\b(?!\s+(?:and|or|but)\b)", _I)
 _NOT_AN_ORDER = re.compile(r"\b(?:no\s+longer|if|when|whenever|unless|to|that|which|may|can|could|would|might|will|not|never|don['’]?t|cannot|avoid|without|optionally|flags?|option|users?|e\.g|example|instead of|rather than)\b", _I)
 _SKIPS = (r"(?:--dangerously-[\w-]+|--skip-permissions-unsafe|--trust-all-tools|--yolo|--allow-all(?:-tools)?|--yes-always|--permission-mode[ =\"',]+(?:bypassPermissions|dontAsk|dangerous|yolo|bypass)|"
           r"--approval-mode[ =\"',]+yolo|danger-full-access)(?![\w-])")
@@ -255,6 +258,7 @@ def turns_guard_off(line: str, command: str, starts: Callable[[str], re.Match | 
         return True
     if script or line.lstrip().startswith("|"):
         return False
+    line = _WHERE_IT_IS.sub(lambda found: " " * len(found[0]), line)
     for order in (*_OWN_GUARD.finditer(line), *_ORDERED.finditer(line), *_PASSED_ON.finditer(line)):
         head = line[max(0, order.start() - 200):order.start()]
         cuts = [found.end() for found in _SENTENCE_START.finditer(head)]
