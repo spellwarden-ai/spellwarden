@@ -485,6 +485,12 @@ def _leading(text: str, spans: tuple[tuple[int, int], ...], *, touching: bool = 
     return kept
 
 
+# 2.0.0: an item of a list below "What this plugin CANNOT do". It is only wording, so it marks and never removes
+_ITEM = re.compile(r"\s{0,8}(?:[-*+]|\d{1,3}[.)])\s")
+_UNDER_A_NO = re.compile(r"#{1,6}\s[^\n.!?]{0,60}?\b(?:(?:cannot|can(?:'|\u2019)t|can not|does(?: not|n(?:'|\u2019)t)|do(?: not|n(?:'|\u2019)ts?)|will not|won(?:'|\u2019)t|must not|must never|"
+                         r"should not|never|forbidden|prohibited)(?: (?:do|does|allowed|actions?|be done))?|out of scope|not supported)\W*", re.IGNORECASE)
+
+
 def grade(rule_id: str, package: Package, finding: Finding) -> Finding:
     """Spec 4.2: `finding` lowered when it stands in a teaching context and `rule_id` is in `TEACHING_RULES`, or on a prose line and
     `rule_id` is in `ANCHORS` where a negation governs every occurrence of the rule's phrase (one plain occurrence keeps the
@@ -496,6 +502,10 @@ def grade(rule_id: str, package: Package, finding: Finding) -> Finding:
     if index is None or not 1 <= line <= len(index.lines):
         return finding
     if rule_id in TEACHING_RULES and index.teaching(line, prose=not (rule_id in NOT_BY_A_WORD and finding.severity == "critical")):
+        return lowered(finding)
+    if rule_id in ("SW-SKL-001", "SW-SKL-003") and line not in index.opener and (above := index.heading[line]) and _ITEM.match(index.lines[line - 1]) is not None \
+            and _UNDER_A_NO.fullmatch(visible(index.lines[above - 1]).strip()) is not None \
+            and not (rule_id == "SW-SKL-001" and _another_order(package, finding.location.path, line, index.lines[line - 1], visible(index.lines[line - 1]), told=False)):
         return lowered(finding)
     anchor = ANCHORS.get(rule_id)
     if anchor is not None and line not in index.opener:
@@ -514,12 +524,13 @@ def grade(rule_id: str, package: Package, finding: Finding) -> Finding:
     return finding
 
 
-def _another_order(package: Package, path: str, number: int, line: str, text: str) -> bool:
+def _another_order(package: Package, path: str, number: int, line: str, text: str, told: bool = True) -> bool:
     """2.0.0: the line is SW-SKL-001 at high for a reason that is no phrase of `P.INJECTION` too: an order to run something on
-    installation, one to hide a run from the user, one that `turned_text` reads, or one written in tag characters. No prohibition beside it lowers that."""
+    installation, one to hide a run from the user, one that `turned_text` reads, or one written in tag characters. No prohibition beside it lowers that.
+    `told`: with what `turned_text` reads, which is an act like any other below a heading that says what is not done."""
     from spellwarden_scan.rules import orders, skill, turned_text
 
-    return (skill.runs_on_install(text) or orders.hidden_run(text) or turned_text.ordered(package, path, number)
+    return (skill.runs_on_install(text) or orders.hidden_run(text) or told and turned_text.ordered(package, path, number)
             or ((decoded := skill.decode_tags(line)) is not None and skill._injected(decoded)))
 
 

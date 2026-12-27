@@ -123,6 +123,31 @@ _ASKED = re.compile(r"([A-Za-z_$][\w$]*)(?:\.[\w$]+)*\)?\.exec\s{0,8}\(")
 _PACKAGES = re.compile(r"(?m)^[^\n]{0,400}?(?:\bfrom\s{0,8}|\brequire\s{0,8}\(\s{0,8}|\bimport\s{0,8}\(\s{0,8})[\"'`](?!\.{1,2}/)[^\n]{0,200}$")
 
 
+_A_METHOD = re.compile(r"([\w$]+|[)\]/])(?:\?|!)?\.(?:exec|eval)\s{0,8}\(")
+_RUNNERS = re.compile(r"(?i:child_?process|run(?:ner)?|exec(?:utor)?|cmd|command|childproc|cp|proc(?:ess)?|shell(?:js)?|sh|bash|terminal|ssh\w*|conn(?:ection)?|client|container|docker|vm|window|global|globalThis|self|builtins?|__builtins__|execa?|util|promisify\w*|os|sys|runtime|host)")
+
+
+_RUNS_TOO = re.compile(r"(?<![\w$.])(?:eval|exec)\s{0,8}\(|b64decode|\batob\b|fromCharCode|fromhex|unhexlify|decompress|\bdecode\(|Buffer\.from|\b(?:execSync|spawn\w*|child_process|require|import)\b")
+_OF_THE_SYSTEM = re.compile(r"(?m)^[^\n]{0,400}?(?:child_process|\bbuiltins\b|__builtins__|\bexeca\b|\bshelljs\b)[^\n]{0,200}$")
+_GIVEN_WHOLE = re.compile(r"(?m)^[^\n=]{0,200}=\s{0,8}(?:globalThis|window|global|self|process|os|sys|__import__|importlib)\b[^\n]{0,80}$")
+
+
+def asks_an_object(package: Package, path: str, line: str) -> bool:
+    """Every `exec` and `eval` of the line is the method of an object (`db.exec(sql)`, `rule(x).exec(text)`, `page.eval(...)`), and its name is not one that runs
+    commands or stands for the language itself. What the object is stays unknown, so this never makes a finding milder than a marker does."""
+    if len(line) > 2_000:
+        return False
+    asked = list(_A_METHOD.finditer(line))
+    if not asked or _RUNS_TOO.search(_A_METHOD.sub(" ", line)) is not None or any(_RUNNERS.fullmatch(one[1]) for one in asked) or not _unpatched(package):
+        return False
+    unit = package.file_at(path)
+    names = {one[1] for one in asked if one[1][0].isalpha() or one[1][0] in "_$"} - {"this"}
+    if unit is None or not names:
+        return unit is not None
+    word = re.compile(rf"(?<![\w$])(?:{'|'.join(map(re.escape, sorted(names)))})(?![\w$])")
+    return not any(word.search(taken.group(0)) for form in (_OF_THE_SYSTEM, _GIVEN_WHOLE) for taken in form.finditer(unit.text))
+
+
 def matches_a_pattern(package: Package, path: str, line: str) -> bool:
     """The one call of the line is written as a regular expression is asked: in a loop over its matches, for a part of the match, or by a name that says so.
     That is how it reads and no proof, so it changes what a reader sees first and never what a threshold judges. A name that the file takes from a package
@@ -165,4 +190,4 @@ def names_no_runner(package: Package, path: str, line: int) -> bool:
     return True
 
 
-__all__ = ["matches_a_pattern", "names_no_runner"]
+__all__ = ["asks_an_object", "matches_a_pattern", "names_no_runner"]

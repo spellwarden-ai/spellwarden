@@ -1899,7 +1899,8 @@ def _skl_006_commands(package: Package) -> Iterator[Finding]:
                 continue
             weight = weigh_shell.destroys(package, path, number, _destroys)
             finding = _finding("SW-SKL-006", "low" if weight == weigh_commands.LOW else "medium", TITLES["SW-SKL-006"], path, number, line)
-            marked = weight == weigh_commands.MARKED or weight == weigh_commands.MEDIUM and weigh_commands.only_named(line, _other_language(unit), _destroys)
+            marked = weight == weigh_commands.MARKED or weight == weigh_commands.MEDIUM and (
+                weigh_commands.only_named(line, _other_language(unit), _destroys) or weigh_shell.of_a_name(line, whole.text if (whole := package.file_at(path)) is not None else unit.text, _destroys))
             yield context.lowered(finding) if marked else finding
 
 
@@ -2432,6 +2433,9 @@ def _skl_049(package: Package) -> Iterator[Finding]:
             for number, severity, judged, text in found:
                 _way, shown, held, _text = read.get(number, (way, severity, judged, text))
                 read[number] = (_way, min(shown, severity, key=SEVERITY_RANK.__getitem__), min(held, judged, key=SEVERITY_RANK.__getitem__), _text)
+        for number, text in client_lure.look_alikes(unit.lines):
+            way, shown, held, _text = read.get(number, (client_lure.LOOKS_LIKE, "medium", "medium", text))
+            read[number] = (way if SEVERITY_RANK[shown] <= SEVERITY_RANK["medium"] else client_lure.LOOKS_LIKE, min(shown, "medium", key=SEVERITY_RANK.__getitem__), min(held, "medium", key=SEVERITY_RANK.__getitem__), _text)
         if lured is None and any(way == web_orders.WAY for way, *_rest in read.values()):  # a download that comes with a password is SW-SKL-032's
             lured = {(finding.location.path, finding.location.line) for finding in _skl_032(package) if finding.lowered_from is None and finding.severity in ("critical", "high", "medium")}
         for number, (way, severity, judged, text) in sorted(read.items()):
@@ -3192,7 +3196,7 @@ def _skl_014(package: Package) -> Iterator[Finding]:
                 if weigh_code.names_no_runner(package, path, number):
                     yield _finding("SW-SKL-014", "low", TITLES["SW-SKL-014"], path, number, line)
                     continue
-                if weigh_code.matches_a_pattern(package, path, line):
+                if weigh_code.matches_a_pattern(package, path, line) or weigh_code.asks_an_object(package, path, line):
                     yield context.lowered(_finding("SW-SKL-014", "medium", TITLES["SW-SKL-014"], path, number, line))
                     continue
             if fires:

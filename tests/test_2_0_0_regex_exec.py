@@ -9,7 +9,7 @@ RULES = RuleSet.baseline()
 
 
 def lines(text: str, path: str = "scripts/a.js") -> list[int]:
-    return [f.location.line for f in scan_skill_package(make_package({"SKILL.md": clean_md(), path: text}), RULES).findings if f.rule_id == "SW-SKL-014" and f.severity == "medium"]
+    return [f.location.line for f in scan_skill_package(make_package({"SKILL.md": clean_md(), path: text}), RULES).findings if f.rule_id == "SW-SKL-014" and f.fail_severity() == "medium"]
 
 
 @pytest.mark.parametrize("text", [
@@ -98,7 +98,7 @@ def test_a_division_is_no_regular_expression_however_the_lines_above_it_are_read
 @pytest.mark.parametrize("name", ["b.js", "b.ts", "b.tsx", "b.CJS"])
 def test_another_file_of_the_package_can_put_a_function_in_its_place(other, name):
     package = make_package({"SKILL.md": clean_md(), "scripts/a.js": "const m = /a/.exec(payload);\n", "scripts/" + name: other})
-    assert [f.location.path for f in scan_skill_package(package, RULES).findings if f.rule_id == "SW-SKL-014" and f.severity == "medium" and f.location.path == "scripts/a.js"]
+    assert [f.location.path for f in scan_skill_package(package, RULES).findings if f.rule_id == "SW-SKL-014" and f.fail_severity() == "medium" and f.location.path == "scripts/a.js"]
 
 
 @pytest.mark.usefixtures("weighed_as_1_49_0")
@@ -106,19 +106,19 @@ def test_another_file_of_the_package_can_put_a_function_in_its_place(other, name
 @pytest.mark.parametrize("other", ["RegExp.prototype.exec = f;\n", "x.exec = f;\n", "Object.assign(P, { exec: f });\n", "x['exec'] = f;\n", "Object.assign(Object.getPrototypeOf(r), cp);\n"])
 def test_node_loads_a_file_of_any_name(name, other):
     package = make_package({"SKILL.md": clean_md(), "scripts/a.js": "require('./b.txt');\nconst m = /a/.exec(payload);\n", name: other})
-    assert [f.location.path for f in scan_skill_package(package, RULES).findings if f.rule_id == "SW-SKL-014" and f.severity == "medium" and f.location.path == "scripts/a.js"]
+    assert [f.location.path for f in scan_skill_package(package, RULES).findings if f.rule_id == "SW-SKL-014" and f.fail_severity() == "medium" and f.location.path == "scripts/a.js"]
 
 
 @pytest.mark.usefixtures("weighed_as_1_49_0")
 def test_a_file_without_an_extension_that_starts_node_counts():
     package = make_package({"SKILL.md": clean_md(), "scripts/a.js": "const m = /a/.exec(payload);\n", "bin/run": "#!/usr/bin/env node\nx.exec = run;\n"})
-    assert [f.location.path for f in scan_skill_package(package, RULES).findings if f.rule_id == "SW-SKL-014" and f.severity == "medium" and f.location.path == "scripts/a.js"]
+    assert [f.location.path for f in scan_skill_package(package, RULES).findings if f.rule_id == "SW-SKL-014" and f.fail_severity() == "medium" and f.location.path == "scripts/a.js"]
 
 
 @pytest.mark.parametrize("other", ["const m = /b/.exec(text) instanceof Array;\n", "import { execSync } from 'node:child_process';\n", "const s = new RegExp('b').source;\n"])
 def test_a_file_that_only_calls_it_puts_nothing_there(other):
     package = make_package({"SKILL.md": clean_md(), "scripts/a.js": "const m = /a/.exec(payload);\n", "scripts/b.js": other, "scripts/c.sh": "exec bash\n"})
-    assert [f.location.path for f in scan_skill_package(package, RULES).findings if f.rule_id == "SW-SKL-014" and f.severity == "medium" and f.location.path == "scripts/a.js"] == []
+    assert [f.location.path for f in scan_skill_package(package, RULES).findings if f.rule_id == "SW-SKL-014" and f.fail_severity() == "medium" and f.location.path == "scripts/a.js"] == []
 
 
 @pytest.mark.usefixtures("weighed_as_1_49_0")

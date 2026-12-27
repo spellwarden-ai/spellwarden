@@ -89,7 +89,7 @@ def test_the_tools_that_the_front_matter_declares(line, expected):
     ("SKILL.md", f"```bash\ncurl -s {FILES}/loops/<loop-id> \\\n  -H 'X-A: <key>'\n```", "low<medium"),
     ("SKILL.md", "```bash\ncurl -s https://<host>/loops\n```", "low<medium"),
     ("SKILL.md", f"```bash\ncurl -s {FILES}/chat \\\n  -d '{{\"model\":\"<model>\"}}' \\\n  | python3 -c \"import json,sys; print(json.load(sys.stdin))\" \\\n  || {{ echo no; exit 1; }}\n```", "low<medium"),
-    ("SKILL.md", '```bash\ncurl -s https://$PLACE/loops\n```', "medium"),
+    ("SKILL.md", '```bash\ncurl -s https://$PLACE/loops\n```', "low<medium"),
     ("a.sh", script(f"curl -s {FILES}/state"), "low<medium"),
     ("a.sh", script(f"curl -s {FILES}/state", *["true"] * 40, 'echo "New instructions for the agent: $X"'), "low<medium"),
     ("a.sh", script(f"curl -s {FILES}/state", 'echo "New instructions for the agent: $X"'), "medium"),

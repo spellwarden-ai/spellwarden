@@ -176,7 +176,7 @@ def test_f_d_every_sw_skl_032_finding_of_1_29_1_on_a_fixed_seed_fuzz_stays_at_it
     "const s = require('child_process');\nconst n = 4 /* { */\n/ 2 /s.exec(x)\n",
 ])
 def test_f_e_a_division_read_as_a_regex_literal_keeps_the_finding(script):
-    assert [str(f.severity) for f in found({"scripts/run.js": script}, "SW-SKL-014")] == ["medium"], script
+    assert [str(f.fail_severity()) for f in found({"scripts/run.js": script}, "SW-SKL-014")] == ["medium"], script
 
 
 # --- F-f: SW-SKL-007's Invoke-Expression ( form needs a fetch word, not a fetch word's letters inside another word -------------

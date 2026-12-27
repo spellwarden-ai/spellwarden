@@ -22,7 +22,7 @@ def found(rule: str, **files: str) -> list[tuple[str, str | None]]:
     ("const m = linePattern.exec(body);", ("low", "medium")),
     ("const m = tagRe.exec(body);", ("low", "medium")),
     ("run.exec(command);", ("medium", None)),
-    ("const out = store.exec(command);", ("medium", None)),
+    ("const out = store.exec(command);", ("low", "medium")),
     ("while ((m = tag.exec(text)) !== null) { eval(m); }", ("medium", None)),
 ])
 def test_a_regular_expression_that_the_package_does_not_prove(line, expected):
