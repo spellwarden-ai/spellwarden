@@ -13,7 +13,7 @@ from spellwarden_scan.model import SEVERITY_RANK, Finding
 from spellwarden_scan.normalise import visible
 from spellwarden_scan.package import CodeBlock, Package, TextFile, _code_blocks, is_script_file
 from spellwarden_scan.rules import patterns as P
-from spellwarden_scan.testfiles import in_tests_or_fixtures
+from spellwarden_scan.testfiles import in_tests_or_fixtures, under_test_directory
 
 # Review T1: the rules a teaching context lowers. SW-SKL-007, SW-SKL-013 and SW-SKL-019 are left out by the release gate (1.30.0,
 # spec 5.12 part 1: SW-SKL-007 left out again, since the rule benchmark judges the severity shown and its lowering of four malicious
@@ -488,7 +488,7 @@ _RUNS_A_FOLDER = re.compile(r"\brun-parts\b")
 # `cd "$(dirname "$0")/tests"`, and an order to run what a folder holds
 _INTO_A_FOLDER = re.compile(r"\b(?:cd|pushd)\b[^\n;&|]{0,200}/([\w.-]{1,80})[\"']?\s*(?:[;&|)]|$)|\b(?:run|execute|start|source)\s+(?:every|all|each|any)\b[^.\n]{0,60}?[\"'`]?([\w.-]{1,80})/?[\"'`]?\s+(?:folder|directory|dir)\b", re.IGNORECASE)
 # a program names another one without its ending: `require('./tests/setup')`, `from tests.setup import go`, `python3 -m tests.setup`
-_LOADS = re.compile(r"(?:\bfrom\s+|\bimport\s*\(?\s*|\brequire\s*\(\s*|\s-m\s+)[\"'`]?([\w./@-]{1,200})[\"'`]?(?:\s+import\s+\(?([\w, ]{1,200}))?")
+_LOADS = re.compile(r"(?:\bfrom\s+|\bimport(?:_module)?\b\s*\(?\s*|\brequire\s*\(\s*|\s-m\s+|\b(?:python3?|node|bun|deno|tsx|ts-node|run)\s+(?=[\w.@-]*/))[\"'`]?([\w./@-]{1,200})[\"'`]?(?:\s+import\s+\(?([\w, ]{1,200}))?")
 _LOADED = (".py", ".js", ".mjs", ".cjs", ".ts", ".mts", ".cts", ".jsx", ".tsx")
 
 
@@ -501,7 +501,7 @@ def _names_of(lines: Iterable[str]) -> tuple[set[str], set[str], bool]:
     for line in lines:
         names.update(word.strip("._-").lower() for word in _A_NAME.findall(line))
         for loaded in _LOADS.finditer(line):
-            if loaded[2] or re.search(r"[./]", loaded[1]) is not None:
+            if loaded[2] or re.search(r"[./]", loaded[1]) is not None or under_test_directory(f"{loaded[1]}/x"):
                 names.update(f"{part}\0" for part in re.split(r"[./, ]+", f"{loaded[1]},{loaded[2] or ''}".lower()) if part)
         for path in _INTO_A_FOLDER.finditer(line):
             folders.add((path[1] or path[2]).lower())
@@ -517,7 +517,7 @@ def _called(path: str) -> tuple[str, ...]:
     stem = name.rpartition(".")[0]
     if not name.endswith(_LOADED) or not stem:
         return (name.strip("._-"),)
-    return name.strip("._-"), f"{stem}\0", *((f"{path.rsplit('/', 2)[-2].lower()}\0",) if stem in ("__init__", "index") and "/" in path else ())
+    return name.strip("._-"), f"{stem}\0", *((f"{path.rsplit('/', 2)[-2].lower()}\0",) if stem in ("__init__", "__main__", "index") and "/" in path else ())
 
 
 def _named_apart_from_tests(package: Package) -> tuple[dict[str, set[str]], set[str], bool]:

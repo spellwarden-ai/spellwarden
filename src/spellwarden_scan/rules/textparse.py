@@ -82,6 +82,10 @@ _HOLDS_TEXT = frozenset(("string", "raw_string", "ansi_c_string", "translated_st
 _HOLDS_COMMANDS = frozenset(("command_substitution", "process_substitution"))
 
 
+# more of these in a row are no command, and the grammar needs the square of their number: 15 KB of `)` took half a second
+_RUN_OF_MARKS = re.compile(rb"([)<>|])[)<>|]{63,}")
+
+
 def _without_strokes(data: bytes, root: Any, meter: Meter | None, path: str) -> bytes:
     """`data` with a space for the stroke of each row that begins a command so, as the first tree of the text shows it; `data` itself when there is none."""
     strokes = [match.start(1) for match in _STROKE.finditer(data)]
@@ -120,6 +124,8 @@ def parse(grammar: str, text: str, path: str, meter: Meter | None, *, seconds: f
     data = clean(text).encode("utf-8", "surrogatepass")
     if data.count(0) > 1000:  # a text of another encoding, whose own reading is a text beside it: the grammars need the square of the zero bytes
         data = data.replace(b"\0", b" ")
+    if grammar == "bash":
+        data = _RUN_OF_MARKS.sub(lambda run: run[1] + b" " * (len(run[0]) - 1), data)  # of the same length: every place in the text stays
     if grammar == "bash" and len(data) > 20_000 and not data.endswith(b"\n"):  # without it the grammar keeps every state to the end of the text (1 GB for 400 KB)
         data += b"\n"
     parser = tree_sitter.Parser(language(grammar, path))

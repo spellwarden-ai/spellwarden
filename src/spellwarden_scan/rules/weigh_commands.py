@@ -202,6 +202,8 @@ _ADDRESS_OF_A_FILE = re.compile(r"://[^\s\"'`]*\.(?:tar(?:\.\w{2,4})?|tgz|zip|gz
 _ONLY_PICKS = re.compile(r"\s*(?:(?:jq|grep|cut|head|tail|tr|sort|uniq|wc|tar|gunzip|sha256sum|shasum)(?:\s[^&;<>`]*)?)?(?:2?>\s?/dev/null)?")
 _AT_THE_END = " \t)\"'`\\"  # what closes the text around the command
 _UNPACKS = re.compile(r"\s*(?:tar|gunzip)\b")
+# an archive that is unpacked where the command stands; any other place, and any program `tar` is to start, is one the line does not prove mild
+_UNPACKS_HERE = re.compile(r"\s*(?:gunzip|tar(?:\s+-?[xtzjJvf]{1,6}|\s+--(?:strip-components|strip)(?:=|\s)\d|\s+-(?=\s|$)){1,4})\s*")
 _FIELD = re.compile(r"\s*(?:jq|grep|cut)\s")
 _HEADERS = re.compile(r"curl\s+(?:-[a-zA-Z]+\s+)*-[a-zA-Z]*I[a-zA-Z]*\s")
 _SPAN = re.compile(r"`([^`]+)`")
@@ -239,17 +241,17 @@ def _brings_no_page(line: str, near: Sequence[str]) -> bool:
     left = _QUOTED.sub(lambda held: "" if _AS_A_PATTERN.search(held[0]) is not None else held[0], line)
     if left != line and _ANY.search(left) is None and "://" not in left:
         return True
-    if len(_ANY.findall(line)) != 1 or line.count("://") != 1 or re.search(r"\b(?:eval|source|sh|bash)\s|<\(", line) is not None:
+    if len(_ANY.findall(line)) != 1 or line.count("://") != 1 or re.search(r"\b(?:eval|source|\w{0,4}sh)\s|<\(", line) is not None or any(_RUN_NEAR.search(text[:2000]) for text in near):
         return False
     line = next((span for span in _SPAN.findall(line) if _ANY.search(span) is not None), line)  # in a sentence the code span is the command
     if re.search(r"[&;]\s*\S", line) is not None:
         return False
     first, *stages = _STAGE.split(line.replace("\\|", "|"))
-    if not all(_only_picks(stage) for stage in stages):
+    if not all(_only_picks(stage) and (_UNPACKS.match(stage) is None or _UNPACKS_HERE.fullmatch(stage.rstrip(_AT_THE_END)) is not None) for stage in stages):
         return False
     if _ADDRESS_OF_A_FILE.search(first) is not None:
         return True
-    return (_HEADERS.search(first) is not None or bool(stages) and _FIELD.match(stages[0]) is not None) and not any(_RUN_NEAR.search(text[:2000]) for text in near)
+    return _HEADERS.search(first) is not None or bool(stages) and _FIELD.match(stages[0]) is not None
 
 
 def fetches(lines: Sequence[str], number: int, curl: Callable[[], bool], said: bool = False) -> str:

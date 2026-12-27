@@ -1064,8 +1064,13 @@ def holds_work(path: str) -> bool:
     return not path.startswith(("/", "~", "$")) and _own_place(path, None) and _WORK.fullmatch(last) is not None
 
 
-_READS_IT = frozenset(("od", "xxd", "hexdump", "head", "tail", "wc", "grep", "tr", "cut", "strings", "file", "sha256sum", "sha1sum", "md5sum", "cksum", "base64"))
+_READS_IT = frozenset(("od", "hexdump", "head", "tail", "wc", "grep", "tr", "cut", "strings", "file", "sha256sum", "sha1sum", "md5sum", "cksum"))
 _OF_MESSAGES = re.compile(r"2>\s*(?:/dev/null|&1)")
+
+
+def _shows_it(command: Any) -> bool:
+    """`xxd -p`, `xxd -l 16`, `base64 -w0`: no file is named that it would write, and nothing is turned back into bytes (`-r`, `-d`)."""
+    return command.name in ("xxd", "base64") and all(word is not None and re.fullmatch(r"-(?:[puibeE]|[lcgsw]?\d{0,6}|[lcgsw])|\d{1,6}", word) is not None for word in command.words)
 
 
 def _hands_on(node: Any) -> bool:
@@ -1077,7 +1082,7 @@ def _hands_on(node: Any) -> bool:
             return False
         if around.type == "pipeline":
             place = next((at for at, child in enumerate(kids) if child == node), len(kids))
-            if any((read := _command(_bare(child))) is None or read.name not in _READS_IT for child in kids[place + 1:]):
+            if any((read := _command(_bare(child))) is None or read.name not in _READS_IT and not _shows_it(read) for child in kids[place + 1:]):
                 return False
         node = around
     return True

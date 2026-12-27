@@ -10,6 +10,7 @@ text of its input (`bash <<< "$(curl ...)"`, a here-document that begins with it
 from __future__ import annotations
 
 import fnmatch
+import itertools
 import re
 from bisect import bisect_left
 from collections.abc import Iterator, Sequence
@@ -393,14 +394,15 @@ _OF_AN_AGENT = re.compile(r"(?:^|[/\"'\s>])(?:CLAUDE|AGENTS?|GEMINI|SKILL|HEARTB
 
 
 def _kept_as_data(redirect: str, package: Package) -> bool:
-    """The file a redirect writes is one of data: nothing an agent reads as orders or settings, and no text of the package hands it to a shell or a program."""
+    """The file a redirect writes is one of data: nothing an agent reads as orders or settings, and no text of the package names it a second time: what
+    becomes of it there may be anything."""
     if _KEPT_AS_DATA.fullmatch(redirect) is None or _OF_AN_AGENT.search(redirect) is not None:
         return False
     name = redirect.strip("\"' ").rpartition(">")[2].strip("\"' ").rpartition("/")[2]
     if not name or name.startswith("&") or name == "null":
         return True
-    run = re.compile(rf"(?:^|[\s;&|(\"'`])(?:(?:ba|da|z|k)?sh|source|\.|python3?|node|perl|ruby|php|eval)\s[^\n;&|]{{0,120}}?(?<![\w.-]){re.escape(name)}(?![\w-])|chmod\s[^\n;&|]{{0,120}}?(?<![\w.-]){re.escape(name)}(?![\w-])")
-    return not any(name in unit.text and run.search(unit.text) is not None for unit in package.text_files)
+    known = re.compile(rf"(?<![\w.-]){re.escape(name)}(?![\w-])")
+    return sum(1 for unit in package.text_files if name in unit.text for _ in itertools.islice(known.finditer(unit.text), 2)) <= 1
 
 
 def only_taken_apart(package: Package, path: str, line: int) -> bool:

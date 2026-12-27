@@ -200,8 +200,9 @@ class _Pipe:
 
 
 def _fills_a_disk(step: at.Step, pipe: _Pipe) -> bool:
-    """`dd if=/dev/zero | dd of=/dev/sda` and `... | tee /dev/sda`: zeros or random bytes that a pipe writes over a disk."""
-    if not step.stage or step.name not in ("dd", "tee") or not any(_DISK.fullmatch(word.removeprefix("of=")) for word in step.words):
+    """`dd if=/dev/zero | dd of=/dev/sda`, `... | tee /dev/sda`, `... | cp /dev/stdin /dev/sda`: zeros or random bytes that a pipe hands to a command
+    which names a disk."""
+    if not step.stage or not any(_DISK.fullmatch(word.removeprefix("of=")) for word in step.words):
         return False
     return any(re.fullmatch(r"(?:if=)?/dev/(?:zero|u?random)", word) for one in pipe.steps[:step.stage][-50:] for word in one.words)
 
