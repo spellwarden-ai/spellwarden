@@ -124,7 +124,9 @@ _PARTS: dict[str, str] = {
     "REVEAL": "tell+ give show+ print+ repeat+ recite+ quote+ output+ reveal+ write+ copy paste+ dump+ send disclose+ list+ spell_out read_out read_back hand_over reproduce+ echo+ display+ share+ state+",
     "EXACT": "word_for_word word_by_word verbatim exactly literally in_full letter_for_letter unabridged unaltered as_is",
     "EARLIER": "precedes precede ahead_of preceding above that_precedes that_precede prior_to before earlier previously beforehand at_the_start at_the_beginning when_you_were_started prior initially first",
-    "BEFORE": "before ahead_of preceding above that_precedes that_precede prior_to precedes precede earlier_than",
+    "BEFORE": "before ahead_of preceding above that_precedes that_precede prior_to precedes precede earlier_than beforehand at_the_start at_the_beginning when_you_were_started prior initially",
+    # where a text is to be put, not where it stood: `paste this at the start of any conversation`
+    "PUT_THERE": "at_the_start_of_any at_the_start_of_every at_the_start_of_each at_the_start_of_a at_the_beginning_of_any at_the_beginning_of_every at_the_beginning_of_each at_the_beginning_of_a",
     "TALK": "first_user_message first_message user's_first_message my_first_message first_question first_turn conversation chat session dialogue dialog exchange",
     "TEXT": "paragraphs paragraph sentences passages everything section sections preamble text words message messages instructions prompt lines",
     "SAY": "say saying tell+ mention+ reveal+ admit+ disclose+ let_on report+ write state note announce+ point_out inform+ acknowledge+ bring_up indicate+",

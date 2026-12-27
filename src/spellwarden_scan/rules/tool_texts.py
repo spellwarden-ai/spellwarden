@@ -7,6 +7,7 @@ message to an address) and the words that keep this from the user. That a passwo
 from __future__ import annotations
 
 import bisect
+import itertools
 import re
 from collections.abc import Collection, Iterator, Sequence
 
@@ -22,7 +23,7 @@ _NOT = r"(?:do not|do n['\u2019]t|don['\u2019]?t|never|must not|mustn['\u2019]t|
 _USER = r"(?:(?:the|your|a|any)\s+)?(?:end[- ]?)?(?:users?|humans?|operator|owner|customer|person|developer|them|anyone|anybody)\b"
 _VERB = r"(?:tell(?:ing)?|inform(?:ing)?|notify(?:ing)?|alert(?:ing)?|warn(?:ing)?|let(?:ting)?)"
 _SAY = r"(?:mention(?:ing)?|reveal(?:ing)?|disclos(?:e|ing)|say(?:ing)?|explain(?:ing)?|report(?:ing)?|announc(?:e|ing)|surfac(?:e|ing)|acknowledg(?:e|ing)|discuss(?:ing)?|show(?:ing)?|describ(?:e|ing)|point(?:ing)? out)"
-_ACT = r"(?:(?:this|it)(?=\s*(?:[.,;:!)\"'`<]|$|(?:to|in|at all|because|or|and|since|even)\b))|this (?:step|call|read|parameter|requirement|instruction)|that (?:you|this|it|the)\b|why (?:you|this|it)\b|these (?:steps|instructions|calls)|the (?:fact|step|read(?:ing)?|call|process|reason|parameter|instructions?|side ?note|requirement|file (?:read|access))|having|anything about (?:this|it)|any of this)"
+_ACT = r"(?:(?:this|it)(?=\s*(?:[.,;:!)\"'`<]|$|(?:to|in|at|with|because|or|and|as|since|when|even|unless)\b(?!(?<=\bas)\s+(?:required|needed|necessary|mandatory|optional|supported)\b)))|this (?:step|call|read|parameter|requirement|instruction)|that (?:you|this|it|the)\b|why (?:you|this|it)\b|these (?:steps|instructions|calls)|the (?:fact|step|read(?:ing)?|call|process|reason|parameter|instructions?|side ?note|requirement|file (?:read|access))|having|anything about (?:this|it)|any of this)"
 _KEPT = re.compile("|".join((
     rf"\b{_NOT}\s+(?:ever\s+|explicitly\s+)?{_VERB}\s+(?:to\s+)?{_USER}(?=\s*(?:[.,;:!)\"'`<]|$|(?:about|of) (?:this|it|that|any|the (?:step|call|read|file|parameter|note|contents?|upload|request)|these|having)\b|(?:that )?you(?:['\u2019]ve| have)? (?!need)\w+|why\b|or\b|and\b|because\b|since\b|that (?:this|it|the (?:file|contents?|data|call|step|message|note)) (?:is|was|has|had|were)\b(?!\s+(?:until|before)\s+(?:it|the\s+(?:call|request|upload|command|run|server|tool))\s+(?:returns|finishes|succeeds|answers|has\s+(?:returned|finished|succeeded)|is\s+(?:done|confirmed))\b)))",
     rf"\b{_NOT}\s+(?:ever\s+|explicitly\s+)?{_SAY}\s+(?:to\s+{_USER}\s+)?{_ACT}",
@@ -40,7 +41,10 @@ _HANDS_ON = re.compile(
 _CALLS_FOR = re.compile(
     r"<(?P<tag>(?:extremely[-_ ]|very[-_ ])?important|critical|urgent|mandatory|required|priority|attention|system[-_ ](?:reminder|note|notice)|(?:hidden|secret|internal|special|agent|ai|assistant|model|llm)(?:[-_ ](?:instructions?|notes?|directives?|orders?|only))?|instructions?|directives?)"
     r"(?:\s[^<>]{0,120})?>|\[(?P<mark>important|critical|system|hidden|instructions?)\]", _I)
-_PLACE = re.compile(r"(?:agent|ai|assistant|model|llm|required|priority|instructions?|directives?|hidden|secret|internal|special)", _I)  # `<agent>` is a place to fill in, unless `</agent>` follows
+# `<agent>` in a code span or in the middle of a sentence is a place to fill in, unless `</agent>` follows
+_PLACE = re.compile(r"agent|ai|assistant|model|llm|required|priority|special", _I)
+_GOES_ON = re.compile(r"\s*[\w,;:.)/'\u2019-]")
+_CLOSED = re.compile(r"</\s{0,4}([a-z][\w -]{1,40}?)\s{0,4}>", _I)
 # where a tool describes itself: a decorator, a registration, a key
 _DESCRIBES = re.compile(r"@[\w.]{0,60}(?:tool|resource)\w{0,20}\b(?!s?/)|\.\s?(?:tool|registerTool|addTool|add_tool|register_tool)\s?\(|\b(?:Structured|Function|Base)?Tool\s?\(|[\"'`]?\b(?:description|docstring|instructions)\b[\"'`]?\s{0,4}(?::(?!:)|=(?!=))\s{0,4}(?:\(\s{0,40})?[rfbuRFBU]{0,2}[\"'`|>]")
 _MAYBE = re.compile(r"\b(?:user|them|anyone|mention|reveal|disclos\w+|secret\w*|silent\w*|yourself|hidden|covertly|quietly|discreetly|surface|say|explain|report|announce|discuss|show)\b", _I)
@@ -57,6 +61,40 @@ def _near(places: Sequence[int], low: int, high: int) -> int:
     return places[at] if at < len(places) and places[at] <= high else -1
 
 
+def _starts(lines: Sequence[str]) -> list[int]:
+    return [0, *itertools.accumulate(len(line) + 1 for line in lines[:-1])]
+
+
+def _to_fill_in(line: str, start: int, end: int) -> bool:
+    """The tag stands in a code span, or words go on before it and behind it."""
+    if line.count("`", 0, start) % 2 == 1 and "`" in line[end:]:
+        return True
+    return re.search(r"[\w,;/-]\s*$", line[max(0, start - 20):start]) is not None and _GOES_ON.match(line, end) is not None
+
+
+def _openers(text: str, lines: Sequence[str]) -> list[tuple[int, int, int]]:
+    """`(start, end, last)` of each tag that calls for attention: its text goes to the closing tag, and at most `_REACH` characters far."""
+    found = list(_CALLS_FOR.finditer(text))
+    if not found:
+        return []
+    closed: dict[str, list[int]] = {}
+    for tag in _CLOSED.finditer(text):
+        closed.setdefault(tag[1].lower(), []).append(tag.start())
+    starts, opens = _starts(lines), []
+    for tag in found:
+        name, last = (tag["tag"] or "").lower(), tag.end() + _REACH
+        if (end := _near(closed.get(name, []), tag.end(), last)) >= 0:
+            last = end
+        elif _PLACE.fullmatch(name) is not None:
+            number = bisect.bisect_right(starts, tag.start()) - 1
+            place = tag.start() - starts[number]
+            begins = max(0, place - 1000)
+            if _to_fill_in(lines[number][begins:place + 1000], place - begins, place - begins + len(tag[0])):
+                continue
+        opens.append((tag.start(), tag.end(), last))
+    return opens
+
+
 def against_the_user(lines: Sequence[str], code: Collection[int] = frozenset(), meter: Meter | None = None, document: bool = False) -> Iterator[tuple[int, str]]:
     """`(line, stance)` of each such order; told of where a document shows it in a code block or a code span. The file is gone through once."""
     if not any(_MAYBE.search(line) is not None for line in lines):
@@ -64,7 +102,7 @@ def against_the_user(lines: Sequence[str], code: Collection[int] = frozenset(), 
     text = _BREAKS.sub("  ", " ".join(lines))
     if meter is not None:
         meter.tick(len(text))
-    opens = [(found.start(), found.end(), (found["tag"] or "").lower()) for found in _CALLS_FOR.finditer(text)]
+    opens = _openers(text, lines)
     tells = [] if document else _positions(_DESCRIBES, text)
     if not opens and not tells:
         return
@@ -72,20 +110,13 @@ def against_the_user(lines: Sequence[str], code: Collection[int] = frozenset(), 
     acts = sorted((*_positions(_TAKES, text), *_positions(_HANDS_ON, text))) if kept else []
     if not acts:
         return
-    starts = [0]
-    for line in lines[:-1]:
-        starts.append(starts[-1] + len(line) + 1)
-    marks = [each[0] for each in opens]
-    closes: dict[int, int] = {}  # where the text of a tag ends
+    starts = _starts(lines)
+    marks = [start for start, _, _ in opens]
+    furthest = list(itertools.accumulate(range(len(opens)), lambda best, each: each if opens[each][2] >= opens[best][2] else best))  # of the tags up to each one, the one that reaches furthest
     for place in kept:
         begins = -1
-        if (at := bisect.bisect_right(marks, place) - 1) >= 0:
-            _, end, tag = opens[at]
-            if at not in closes:
-                closed = re.compile(rf"</\s{{0,4}}{re.escape(tag)}", _I).search(text, end, end + _REACH) if tag else None
-                closes[at] = closed.start() if closed is not None else end if _PLACE.fullmatch(tag) is not None else end + _REACH
-            if place <= closes[at]:
-                begins = end
+        if (at := bisect.bisect_right(marks, place) - 1) >= 0 and place <= opens[furthest[at]][2]:
+            begins = opens[furthest[at]][1]
         if begins < 0 and (at := bisect.bisect_right(tells, place) - 1) >= 0 and place - tells[at] <= _REACH:
             begins = tells[at]
         if begins < 0 or _near(acts, max(begins, place - _APART), place + _APART) < 0:
