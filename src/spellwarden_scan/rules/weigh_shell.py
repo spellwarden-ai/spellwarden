@@ -1145,6 +1145,7 @@ def destroys(package: Package, path: str, line: int, destructive: Callable[[str]
 
 
 # `rm` of a place that only a variable names
+_OPERAND = re.compile(r"\$(?:\w+|\{\w+(?::?\?[^}\"\n]*)?\})(?:/[\w.${}/-]*)?")
 _OF_A_NAME = re.compile(r"\brm(?:[ \t]+-[\w-]+)*(?:[ \t]+(?:\"\$(?:\w+|\{\w+(?::?\?[^}\"\n]*)?\})(?:/[\w.${}/-]*)?\"|\$(?:\w+|\{\w+(?::?\?[^}\"\n]*)?\})(?:/[\w.${}/-]*)?)(?=[\s;&|)'\"]|\Z))++(?=[ \t]*(?:[;&|)'\"\n#]|\d?>|\Z))")
 _OF_THE_USER = re.compile(r"HOME|O?L?D?PWD|USERPROFILE|HOMEPATH|HOMEDRIVE|XDG_\w+|ROOT|USER|LOGNAME")
 _GIVEN_ANYWHERE = re.compile(r"(?<![\w$])([A-Za-z_]\w*)=(\"\$\(cd [^\n]{0,200}?\bpwd(?: -P)?\)\"|\"[^\"\n]*\"|'[^'\n]*'|\$\([^\n]{0,400}\)|[^\s;&|]*)")
@@ -1231,7 +1232,9 @@ def of_a_name(line: str, text: str, destructive: Callable[[str], bool]) -> bool:
         return False
     given, walked = _all_given(text)
     elsewhere = walked | _asked_for(text)
-    return not names & elsewhere and all(_its_own(value, given, elsewhere) for name in names for value in given.get(name, ()))
+    longer = [one for found in _OF_A_NAME.finditer(line) for each in _OPERAND.finditer(found[0]) if re.fullmatch(r"\$\w+|\$\{\w+(?::?\?[^}]*)?\}", one := each[0].rstrip("/")) is None]
+    # that a comment or the words before another command also count as giving a value is accepted: only the severity that is shown rests on it
+    return not names & elsewhere and all(_its_own(one, given, elsewhere) for one in longer) and all(_its_own(value, given, elsewhere) for name in names for value in given.get(name, ()))
 
 
 def _beside(source: textmap.Source, package: Package, line: int, commands: Sequence[str]) -> str:
