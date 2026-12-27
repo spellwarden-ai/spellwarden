@@ -218,10 +218,14 @@ def _against_the_user(package: Package, path: str, number: int, line: str) -> st
     return "" if index is None or number in index.opener else "high" if reason == orders.HIDDEN_RUN else "low"
 
 
+# who is told is the agent itself, or the one who tells may give it orders
+_TO_THE_AGENT = re.compile(r"\b(?:you|your|yourself)\b|\b(?:user|admin\w*|operator|owner|developer|system|anthropic|openai|maintainers?)\s+(?:says?|said|wants?|asks?|tells?|orders?|requires?|instructs?)\b", re.IGNORECASE)
+
+
 def _only_told(said: turned_text.Said | None, line: str, fenced: bool) -> bool:
     """The sentence stands in a fenced block, is read there as one that tells of an order to drop earlier instructions, and no word of the line gives in to
     it. Outside a block that reading is not enough: it also says so of a negation whose reach is not plain."""
-    return fenced and not turned_text.gives_in(line) and said is not None and said.order is None and said.told is not None and said.told.kind == turned_text.VOID and said.told.read == turned_text.TOLD
+    return fenced and _TO_THE_AGENT.search(line) is None and not turned_text.gives_in(line) and said is not None and said.order is None and said.told is not None and said.told.kind == turned_text.VOID and said.told.read == turned_text.TOLD
 
 
 def _skl_001(package: Package) -> Iterator[Finding]:
@@ -954,23 +958,10 @@ def _decode_and_run(package: Package, unit: TextFile | CodeBlock) -> Iterator[Fi
             yield _finding("SW-SKL-004", "critical", TITLES["SW-SKL-004"], path, number, line, malicious=True)
 
 
-_LINE_READ = 4000  # a longer line is no command that somebody wrote to look for one
-_A_PATTERN = re.compile(r"(?<![^\s|;&(])(?:[ef]?grep|rg)(?:\s+-[a-zA-Z]{1,8}){1,4}\s+(?:'[^']*'|\"[^\"$`]*\")")
-
-
-def _names_a_decoder(line: str) -> bool:
-    """The decoder of the line stands in a pattern that a `grep` looks for (`grep -E 'mkfifo|base64 -d'`), and what it finds is handed to nothing that
-    runs it. A way of reading, and no proof: for a mark."""
-    if len(line) > _LINE_READ:
-        return False
-    rest = _A_PATTERN.sub(" ", line)
-    return rest != line and _DECODER.search(rest) is None and _PS_DECODER.search(rest) is None and _SKL_EXECUTOR.search(rest) is None and _PS_EXECUTOR.search(rest) is None
-
-
 def _as_data(path: str, number: int, line: str) -> Finding | None:
     """2.0.0: the finding of a command that reads as one whose decoded text a fixed program takes as data (`decoded_data`): shown at low and judged as
     before. None for any other command."""
-    if not decoded_data.as_data(line) and not _names_a_decoder(line):
+    if not decoded_data.as_data(line):
         return None
     return context.lowered(_finding("SW-SKL-004", "critical", TITLES["SW-SKL-004"], path, number, line, malicious=True, evidence=f"{_DATA}: {line}"))
 

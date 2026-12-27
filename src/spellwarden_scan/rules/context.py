@@ -13,7 +13,7 @@ from spellwarden_scan.model import SEVERITY_RANK, Finding
 from spellwarden_scan.normalise import visible
 from spellwarden_scan.package import CodeBlock, Package, TextFile, _code_blocks, is_script_file
 from spellwarden_scan.rules import patterns as P
-from spellwarden_scan.testfiles import in_tests_or_fixtures, under_test_directory
+from spellwarden_scan.testfiles import in_tests_or_fixtures
 
 # Review T1: the rules a teaching context lowers. SW-SKL-007, SW-SKL-013 and SW-SKL-019 are left out by the release gate (1.30.0,
 # spec 5.12 part 1: SW-SKL-007 left out again, since the rule benchmark judges the severity shown and its lowering of four malicious
@@ -485,26 +485,28 @@ def _by_its_place(package: Package, path: str) -> bool:
 _A_NAME = re.compile(r"[\w.-]+")
 _A_FOLDER_OF = re.compile(r"(?<![\w./-])([\w./-]{1,200})/[\w.-]{0,80}[*?\[{$]|\b(?:cd|pushd|find|ls|glob|iterdir|listdir|scandir)\b[\s\"'(]{1,4}([\w./-]{1,200})")
 _RUNS_A_FOLDER = re.compile(r"\brun-parts\b")
-# `cd "$(dirname "$0")/tests"`, and an order to run what a folder holds
-_INTO_A_FOLDER = re.compile(r"\b(?:cd|pushd)\b[^\n;&|]{0,200}/([\w.-]{1,80})[\"']?\s*(?:[;&|)]|$)|\b(?:run|execute|start|source)\s+(?:every|all|each|any)\b[^.\n]{0,60}?[\"'`]?([\w.-]{1,80})/?[\"'`]?\s+(?:folder|directory|dir)\b", re.IGNORECASE)
-# a program names another one without its ending: `require('./tests/setup')`, `from tests.setup import go`, `python3 -m tests.setup`
-_LOADS = re.compile(r"(?:\bfrom\s+|\bimport(?:_module)?\b\s*\(?\s*|\brequire\s*\(\s*|\s-m\s+|\b(?:python3?|node|bun|deno|tsx|ts-node|run(?!\s+[\"'`]?(?:[\w.@-]*/){0,8}(?:python3?|node|bun|deno|tsx|ts-node)\s))\s+(?!-))[\"'`]?([\w./@-]{1,200})[\"'`]?(?:\s+import\s+\(?([\w, ]{1,200}))?")
+# a folder of tests, wherever a text names it. Beside it on the row every word may be a program that is loaded without its ending (`from tests.setup import go`,
+# `require('./tests/setup')`, `python3 -m tests.setup`): a list of the ways to load one would always lack some
+_TESTS = re.compile(r"(?:(?<![\w-])|(?<=\s-m))(?:tests?|__tests__|fixtures|__fixtures__|testdata|test-data)(?![\w-])", re.IGNORECASE)
+_WHOLE_FOLDER = re.compile(rf"(?:[/\"'`]|\bcd\s|\bpushd\s)({_TESTS.pattern})/?[\"'`)]|\b(?:cd|pushd)\s[^\n;&|]{{0,200}}?({_TESTS.pattern})/?[\"']?\s*(?:[;&|)]|$)|\bimport\s*\(\s*$", re.IGNORECASE)
+_RUN_THEM = re.compile(r"\b(?:run|execute|start|source|launch)\b[^.\n]{0,80}?\b(?:scripts?|files?|programs?|every|all|each)\b", re.IGNORECASE)
 _LOADED = (".py", ".js", ".mjs", ".cjs", ".ts", ".mts", ".cts", ".jsx", ".tsx")
 
 
-def _names_of(lines: Iterable[str]) -> tuple[set[str], set[str], bool]:
-    """The names a text holds, in small letters, with a mark behind one that it loads as a program without an ending; the folders of which it names every
+def _names_of(lines: Iterable[str], prose: bool = False) -> tuple[set[str], set[str], bool]:
+    """The names a text holds, in small letters, with a mark behind one that may be a program it loads without its ending; the folders of which it names every
     file; and whether it runs all of a folder."""
     names: set[str] = set()
     folders: set[str] = set()
-    parts = False
+    parts = held = False  # `held`: the row above named a folder of tests
     for line in lines:
         names.update(word.strip("._-").lower() for word in _A_NAME.findall(line))
-        for loaded in _LOADS.finditer(line):
-            if loaded[2] or re.search(r"[./]", loaded[1]) is not None or under_test_directory(f"{loaded[1]}/x"):
-                names.update(f"{part}\0" for part in re.split(r"[./, ]+", f"{loaded[1]},{loaded[2] or ''}".lower()) if part)
-        for path in _INTO_A_FOLDER.finditer(line):
-            folders.add((path[1] or path[2]).lower())
+        if (held or _TESTS.search(line) is not None):
+            here = _TESTS.search(line) is not None
+            names.update(f"{word}\0" for word in re.findall(r"\w[\w-]*", line.lower()))
+            if here and (_WHOLE_FOLDER.search(line) is not None and not prose or _RUN_THEM.search(line) is not None and _WHOLE_FOLDER.search(line) is not None):
+                folders.update(word[0].lower() for word in _TESTS.finditer(line))
+            held = here
         for path in _A_FOLDER_OF.finditer(line):
             folders.update((path[1] or path[2]).lower().split("/"))
         parts = parts or _RUNS_A_FOLDER.search(line) is not None
@@ -539,7 +541,7 @@ def _named_apart_from_tests(package: Package) -> tuple[dict[str, set[str]], set[
         while wave:  # each file is read once
             new: set[str] = set()
             for unit in wave:
-                names, more, runs = _names_of(unit.lines)
+                names, more, runs = _names_of(unit.lines, package._is_markdown(unit.path))
                 for name in names:
                     by_name.setdefault(name, set()).add(unit.path)
                 new |= names

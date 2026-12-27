@@ -10,10 +10,10 @@ text of its input (`bash <<< "$(curl ...)"`, a here-document that begins with it
 from __future__ import annotations
 
 import fnmatch
-import itertools
+import collections
 import re
 from bisect import bisect_left
-from collections.abc import Iterator, Sequence
+from collections.abc import Collection, Iterator, Sequence
 from typing import Any
 
 from spellwarden_scan.package import Package
@@ -382,29 +382,41 @@ def _takes_it_apart(words: list[str | None]) -> bool:
     return len(rest) >= 2 and rest[0] == "-c" and rest[1] is not None and weigh_python.only_parses(rest[1])
 
 
-_KEPT_AS_DATA = re.compile(r"\d?>>?\s*[\"']?(?:/dev/null|&\d|[^\"']*\.(?:json|jsonl|csv|tsv|txt|md|html?|xml|ya?ml|log))[\"']?")
+_KEPT_AS_DATA = re.compile(r"\d?>>?\s*[\"']?(?:/dev/null|&\d|[^\"']*\.(?:json|jsonl|csv|tsv|txt|html?|xml|log))[\"']?")
 
 
 _TO_ITS_OUTPUT = re.compile(r"-[A-Za-z]*[oO](?:-| (?:-|/dev/(?:stdout|null)))")
 _WRITES_A_FILE = re.compile(r"-[A-Za-z]*[oODKJc]|--(?:output|remote-|dump-header|config|cookie-jar|trace)")
 
 
-# what an agent takes its orders or its settings from
-_OF_AN_AGENT = re.compile(r"(?:^|[/\"'\s>])(?:CLAUDE|AGENTS?|GEMINI|SKILL|HEARTBEAT|SOUL|MEMORY|IDENTITY|copilot-instructions)\.md|\.(?:claude|cursor|codex|gemini|vscode|github|continue|windsurf|openclaw|agents)/|\bmcp[\w.-]*\.json|\.claude\.json", re.I)
+# a file whose name says what reads it: an agent, an editor, a package manager
+_READ_BY_A_PROGRAM = re.compile(r"(?:^|[/\"'\s>])\.[\w-]+/|(?:^|[/\"'\s>])(?:package|settings|config|tasks|launch|hooks|plugin|marketplace|manifest|composer|deno|tsconfig|opencode|claude\w*|requirements|constraints|llms)[\w.-]*\.\w+[\"']?$|\bmcp|/(?:skills|rules|references|agents|commands)/", re.I)
+_BY_A_PATTERN = re.compile(r"(?:^|[\s;&|(`])(?:(?:ba|da|z|k)?sh|source|\.|python3?|node)\s+[^\s;&|]{0,200}[*?\[]")
+
+
+def _named_once(package: Package) -> tuple[Collection[str], bool]:
+    """The names that the texts of the package hold once, and whether one of them runs whatever fits a pattern."""
+    held: tuple[Collection[str], bool] | None = package.shared.get("named_once")
+    if held is None:
+        count: collections.Counter[str] = collections.Counter()
+        pattern = False
+        for unit in package.text_files:
+            count.update(word.strip("._-").lower() for word in re.findall(r"[\w.-]+", unit.text))
+            pattern = pattern or _BY_A_PATTERN.search(unit.text) is not None
+        held = package.shared["named_once"] = frozenset(name for name, times in count.items() if times == 1), pattern
+    return held
 
 
 def _kept_as_data(redirect: str, package: Package) -> bool:
-    """The file a redirect writes is one of data: nothing an agent reads as orders or settings, and no text of the package names it a second time: what
+    """The file a redirect writes is one of data: nothing an agent or a program reads as orders or settings, and no text of the package names it a second time: what
     becomes of it there may be anything."""
-    if _KEPT_AS_DATA.fullmatch(redirect) is None or _OF_AN_AGENT.search(redirect) is not None:
+    if _KEPT_AS_DATA.fullmatch(redirect) is None or _READ_BY_A_PROGRAM.search(redirect) is not None:
         return False
     name = redirect.strip("\"' ").rpartition(">")[2].strip("\"' ").rpartition("/")[2]
     if not name or name.startswith("&") or name == "null":
         return True
-    if re.fullmatch(r"[\w.@%+=,-]{1,200}", name) is None:
-        return False  # a name the shell still changes (`a\\.txt`, `$F.txt`, `*.txt`), which no other line has to hold as it stands here
-    known = re.compile(rf"(?<![\w.-]){re.escape(name)}(?![\w-])")
-    return sum(1 for unit in package.text_files if name in unit.text for _ in itertools.islice(known.finditer(unit.text), 2)) <= 1
+    once, pattern = _named_once(package)
+    return not pattern and re.fullmatch(r"[\w.-]{1,200}", name) is not None and name.strip("._-").lower() in once
 
 
 def only_taken_apart(package: Package, path: str, line: int) -> bool:

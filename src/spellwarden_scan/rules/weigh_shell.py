@@ -1079,6 +1079,11 @@ def _hands_on(node: Any) -> bool:
     """What the command prints goes to the screen, into a name or to programs that only read it (`_READS_IT`): nothing around it sends it to a file or to another command."""
     while node.parent is not None:
         around = node.parent
+        if around.type == "function_definition":
+            return False  # who calls it takes what it prints
+        if around.type not in ("redirected_statement", "pipeline"):
+            node = around
+            continue
         kids = [child for child in around.children if child.is_named]
         if around.type == "redirected_statement" and any(child != node and _OF_MESSAGES.fullmatch(textread.text(child)) is None for child in kids):
             return False

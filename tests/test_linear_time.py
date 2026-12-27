@@ -608,9 +608,18 @@ def test_2_0_0_what_a_pipe_does_with_an_answer_is_read_in_linear_time(stage):
     assert time.perf_counter() - started < BUDGET_SECONDS
 
 
-def test_2_0_0_the_pattern_of_a_search_is_taken_off_in_linear_time():
+def test_2_0_0_a_row_beside_a_folder_of_tests_is_read_in_linear_time():
+    from spellwarden_scan.rules import context
+
     started = time.perf_counter()
-    for line in ("grep -" + "E" * 40_000 + " ; echo a | base64 -d | sh", "grep " + "-E " * 13_000 + "; echo a | base64 -d | sh"):
-        skill._names_a_decoder(line)
-        skill._names_a_decoder(line[:4_000])
+    for line in ("import" + " " * 200_000 + "!", "tests " + "a " * 100_000, "cd " + "a/" * 60_000 + "tests", "run " + "tests " * 30_000, "'" * 100_000 + "tests"):
+        context._names_of([line, line])
+    assert time.perf_counter() - started < BUDGET_SECONDS
+
+
+def test_2_0_0_many_answers_that_are_taken_apart_are_read_in_linear_time():
+    line = "curl -s https://a.example.dev/x | python3 -c 'import json,sys;print(json.load(sys.stdin))' > a%d.json\n"
+    package = Package.build({"SKILL.md": b"# x\n", "a.sh": "".join(line % number for number in range(400)).encode()})
+    started = time.perf_counter()
+    list(skill._skl_007(package))
     assert time.perf_counter() - started < BUDGET_SECONDS

@@ -256,14 +256,28 @@ def _place(target: str, text: str | None) -> tuple[str, str] | None:
 
 
 _MAKE_A_TABLE = frozenset({"crontab", "echo", "printf", "cat", "grep", "sort", "uniq", "true", ":"})
-_ASKS_WHETHER = re.compile(r"command\s+-[vV]\s+crontab\s*(?:1?>\s*/dev/null(?:\s*2>\s*(?:&1|/dev/null))?|2>\s*/dev/null\s*1?>\s*/dev/null|&>\s*/dev/null)")
+_ASKS_WHETHER = re.compile(r"command\s+-[vV]\s+crontab")
+_THROWN_AWAY = re.compile(r"(?:1?|&)>\s*/dev/null")
+_MESSAGES = re.compile(r"2>\s*(?:/dev/null|&1)")
 _AT_TIME = re.compile(r"(?:now|noon|midnight|teatime|tomorrow|\+|\d{1,2}(?::?\d{2})?(?:am|pm)?|-t|-f|-M|-m|-q)$", re.IGNORECASE)
 
 
 def _asks_whether(node: Any) -> bool:
-    """`command -v crontab >/dev/null 2>&1`: whether the program is there, and what it prints is thrown away."""
-    around = node.parent
-    return around is not None and around.type == "redirected_statement" and _ASKS_WHETHER.fullmatch(textread.text(around)) is not None
+    """`command -v crontab >/dev/null 2>&1`: whether the program is there. Its name is printed or thrown away, and no other command gets it."""
+    if _ASKS_WHETHER.fullmatch(textread.text(node)) is None:
+        return False
+    while node.parent is not None:
+        around = node.parent
+        if around.type == "redirected_statement":
+            told = [textread.text(child) for child in around.children if child.type.endswith("_redirect")]
+            if any(_THROWN_AWAY.fullmatch(each) is not None for each in told):
+                return all(_THROWN_AWAY.fullmatch(each) is not None or _MESSAGES.fullmatch(each) is not None for each in told)
+            if any(_MESSAGES.fullmatch(each) is None for each in told):
+                return False
+        elif around.type in ("pipeline", "command_substitution", "process_substitution", "function_definition"):
+            return False
+        node = around
+    return True
 
 
 def _step(step: at.Step, written: dict[tuple[str, str], str]) -> Iterator[tuple[str, ...]]:

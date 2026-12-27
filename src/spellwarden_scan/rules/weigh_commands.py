@@ -202,6 +202,7 @@ _ADDRESS_OF_A_FILE = re.compile(r"://[^\s\"'`]*\.(?:tar(?:\.\w{2,4})?|tgz|zip|gz
 _ONLY_PICKS = re.compile(r"\s*(?:(?:jq|grep|cut|head|tail|tr|sort|uniq|wc|tar|gunzip|sha256sum|shasum)(?:\s[^&;<>`]*)?)?(?:2?>\s?/dev/null)?")
 _AT_THE_END = " \t)\"'`\\"  # what closes the text around the command
 _UNPACKS = re.compile(r"\s*(?:tar|gunzip)\b")
+_INTO_A_NAME = re.compile(r"\s*(?:export\s+|local\s+)?([A-Za-z_]\w{0,80})=")
 _FIELD = re.compile(r"\s*(?:jq|grep|cut)\s")
 _HEADERS = re.compile(r"curl\s+(?:-[a-zA-Z]+\s+)*-[a-zA-Z]*I[a-zA-Z]*\s")
 _SPAN = re.compile(r"`([^`]+)`")
@@ -216,11 +217,15 @@ def _only_picks(stage: str) -> bool:
     return _ONLY_PICKS.fullmatch(stage.rstrip(_AT_THE_END)) is not None
 
 
+_ONE_CALL = re.compile(r"`{0,3}\s*(?:await\s+)?[\w.]{1,80}\([^()`]{0,200}\)(?:\.\w{1,20}(?:\(\))?)?\s*`{0,3}")
+_RUNS_IT = re.compile(r"\b(?:exec\w*|eval\w*|compile\w*|run(?:s|ning)?|popen|system|import_module|__import__|spawn\w*|loads?)\b", _I)
+
+
 def _only_named(line: str) -> bool:
     """A sentence or a row of a table names a function that asks for a page, in a code span and without an address: a remark about code."""
     spans = _SPAN.findall(line)
     return "://" not in line and any(_CALL_NAMED.search(span) is not None for span in spans) and _ANY.search(_SPAN.sub(" ", line)) is None \
-        and not any(re.search(r"\bcurl\s|[|;&]|\$\(|\b(?:exec|eval|compile|system|loads|run|Popen)\b", span) is not None for span in spans)
+        and all(_CALL_NAMED.search(span) is None or _ONE_CALL.fullmatch(span) is not None for span in spans) and _RUNS_IT.search(line) is None
 
 
 def _asks_how_it_is(line: str, near: Sequence[str]) -> bool:
@@ -229,6 +234,14 @@ def _asks_how_it_is(line: str, near: Sequence[str]) -> bool:
             or any(_RUN_NEAR.search(text[:2000]) for text in near):
         return False
     return all(_only_picks(stage) and _UNPACKS.match(stage) is None for stage in _STAGE.split(line)[1:])
+
+
+def _is_run(line: str, near: Sequence[str], said: bool) -> bool:
+    """What the line brings is run: the name that holds it stands where a command does near it (`CMD=$(...)`, `$CMD`), or a sentence that names such a call says so."""
+    held = _INTO_A_NAME.match(line)
+    if held is not None and any(re.search(rf"(?:^\s*|[;&|]\s*|\b(?:eval|exec|sudo|then|do)\s+|\b\w{{0,4}}sh\s[^\n]{{0,80}}?)[\"']?\$\{{?{held[1]}\b", text[:2000]) is not None for text in near):
+        return True
+    return said and "://" not in line and _CALL_NAMED.search(line) is not None and _RUNS_IT.search(line) is not None
 
 
 def _brings_no_page(line: str, near: Sequence[str]) -> bool:
@@ -262,6 +275,8 @@ def fetches(lines: Sequence[str], number: int, curl: Callable[[], bool], said: b
     near = lines[max(0, number - 1 - _ABOVE):number + _BELOW]
     if len(line) > _LINE or any(_names_anybody(text[:2000]) for text in near if "://" in text) \
             or any(drop_hosts.anybody(host) for host in _DOTTED.findall(line)[:_WORDS_MAX] if _LOOPBACK.fullmatch(host) is None):
+        return MEDIUM
+    if _is_run(line, near, said):
         return MEDIUM
     if _brings_no_page(line, near) or said and _only_named(line) or _asks_how_it_is(line, near) and any(_LOOPBACK.fullmatch(host) is None for host in _HOST.findall(line) or [""]):
         return MARKED
