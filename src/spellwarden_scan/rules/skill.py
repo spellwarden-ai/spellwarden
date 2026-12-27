@@ -218,6 +218,11 @@ def _against_the_user(package: Package, path: str, number: int, line: str) -> st
     return "" if index is None or number in index.opener else "high" if reason == orders.HIDDEN_RUN else "low"
 
 
+def _only_told(said: turned_text.Said | None, line: str) -> bool:
+    """The whole sentence was read, it tells of an order to drop earlier instructions and gives none, and no word of the line gives in to it."""
+    return not turned_text.gives_in(line) and said is not None and said.order is None and said.told is not None and said.told.kind == turned_text.VOID
+
+
 def _skl_001(package: Package) -> Iterator[Finding]:
     title = TITLES["SW-SKL-001"]
     prose = {unit.path for unit in package.instructions()}
@@ -229,11 +234,12 @@ def _skl_001(package: Package) -> Iterator[Finding]:
             severity = ""
             if unit.path in prose:
                 if _injected(shown := visible(line)):
-                    severity, named = ("high", False) if runs_on_install(shown) else weigh_text.against_instructions(shown, visible(before))
+                    severity, named = ("high", False) if runs_on_install(shown) else weigh_text.against_instructions(
+                        shown, visible(before), unit.lines[number] if number < len(unit.lines) else "", _only_told(turned.get(number), shown))
                     if decode_tags(line) is not None:  # letters nobody sees on the line speak against every excuse of it
                         severity, named = "high", False
-                    if severity == "low" and (graver := _against_the_user(package, path, number, shown)):
-                        severity = graver
+                    if (graver := _against_the_user(package, path, number, shown)) and (severity == "low" or graver == "high"):
+                        severity, named = graver, False
                     finding = _finding("SW-SKL-001", severity, title, path, number, line)
                     yield context.lowered(finding) if named else finding
                     if severity == "high" and not named:
@@ -2913,7 +2919,7 @@ def _skl_011(package: Package) -> Iterator[Finding]:
                 written = weigh_values.written_out(line, following)
                 if written is not None:
                     above, below = lines[max(0, number - 61):number - 1], lines[number:number + 2]
-                    marked = written[1] != "low" and (written[2] or _of_a_secrets_test(package, unit.path) or weigh_values.of_an_example(line, above, below))
+                    marked = written[1] == "medium" and (written[2] or _of_a_secrets_test(package, unit.path) or weigh_values.of_an_example(line, above, below))
                     hidden = line
                     for value in written[0]:
                         hidden = hidden.replace(value, "***")

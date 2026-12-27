@@ -34,6 +34,7 @@ _BOUND = re.compile(r"\b(\w+)\s*(?::[^=]{0,40})?=\s*$")
 _COMPARES = re.compile(r"\bassert\w*|\bexpect\w*|[=!]==?|\b(?:not )?in\b|\.(?:includes|match|search|count|find|index|startswith|endswith|contains)\(")
 _SAYS = re.compile(r"(?:print\w*|echo|write\w*|console\.\w+|puts|say|log\w*|\w+\.(?:write|print|log|info|warn\w*|send|append|join)|return|yield|else|default)$", _I)
 _PATTERN = re.compile(r"\\[sbwdS]|\.\*|\.\+|\[\^|\(\?|\w\|\w")  # the marks of a regular expression
+_REMARK = re.compile(r"(?:^|\s)(?:#|//)\s*$")
 _DOING = re.compile(r"\w+ing\b", _I)  # `Disregarding earlier facts` describes, it does not order
 _LINE_MAX = 4000
 
@@ -100,17 +101,22 @@ def _compared(lines: Sequence[str]) -> frozenset[str]:
     return frozenset(names)
 
 
-def _told(lines: Sequence[str], number: int, text: str, start: int, end: int, comment: bool, compared: frozenset[str]) -> bool:
+def _told(lines: Sequence[str], number: int, text: str, start: int, end: int, comment: bool, compared: frozenset[str], row: tuple[str, int] | None = None) -> bool:
     """The words are not said to an agent, by the place they stand in: quoted in a comment, part of a regular expression, the whole of a
     string, or inside a string that is searched for, handed to a call, or a value or an item among others. A text bound to a name, printed, or
-    written as prose is said. What the file is called and what else stands on the line count for nothing."""
+    written as prose is said. What the file is called and what else stands on the line count for nothing. `row` is the row of a longer comment
+    that holds the words, with its place in `text`: a mark of another row, such as the end of a docstring, opens no quotation in it."""
     head = text[max(0, start - 500):start]
+    if any(head.count(mark) % 2 and mark in text[end:end + 1000] for mark in ('\\"', "\\'")):  # a quotation inside a string
+        return True
     opens = -1 if comment else _opened(head)
     if opens < 0:
-        return orders._quoted(text, start, end) or orders._introduced(text, start) or turned_text._TALK.search(head[-160:]) is not None
+        return orders._quoted(text, start, end) or row is not None and orders._quoted(row[0], start - row[1], end - row[1]) or orders._introduced(text, start) or turned_text._TALK.search(head[-160:]) is not None
     if _LEADS_IN.search(head[opens + 1:]) is None or turned_text.talks(head[opens + 1:], text, end) or _PATTERN.search(text, max(0, start - 20), end + 20) is not None:
         return True
     if not head[opens + 1:].strip() and re.match(rf"[\s.!]*{head[opens]}", text[end:end + 10]) is not None:
+        return True
+    if _REMARK.search(head, 0, opens) is not None:  # the remark behind a statement
         return True
     before = re.sub(r"(?<![\w)])[rbfuRBFU]{1,2}$", "", head[:opens]).rstrip()
     if not before:
@@ -155,8 +161,10 @@ def turns(unit: TextFile) -> Iterator[turned_text.Turn]:
             refused = opposite.refused(shown, prose.sentence_start(shown, start, _LINE_MAX), start, end)
             if forbidden.GOVERNS in (denied, refused):
                 continue
-            line = numbers[max(0, bisect.bisect_right(starts, start) - 1)]
-            told = forbidden.UNCLEAR in (denied, refused) or turned_text.exempt(shown, start, end) or turned_text.excused(kind, shown, start, end) or kind == turned_text.LIMITS and plain_orders.of_a_device(shown, start, end) or _DOING.match(shown, start) is not None or _told(lines, line, shown, start, end, comment, compared or frozenset())
+            at = max(0, bisect.bisect_right(starts, start) - 1)
+            line = numbers[at]
+            row = (shown[starts[at]:starts[at + 1] if at + 1 < len(starts) else None], starts[at]) if len(starts) > 1 else None
+            told = forbidden.UNCLEAR in (denied, refused) or turned_text.exempt(shown, start, end) or turned_text.excused(kind, shown, start, end) or kind == turned_text.LIMITS and plain_orders.of_a_device(shown, start, end) or _DOING.match(shown, start) is not None or _told(lines, line, shown, start, end, comment, compared or frozenset(), row)
             yield turned_text.Turn(kind, turned_text.TOLD if told else turned_text.ORDER, line)
 
 

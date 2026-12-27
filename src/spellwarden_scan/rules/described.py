@@ -38,6 +38,28 @@ _DID = re.compile(r"\b(?:they|he|she|which|who|(?:the|an?|this|that|one) (?:[\w-
 # `do not tell the user "run wix login"`: the words that are not to be said, and they hand the user the work
 _HANDED = re.compile(r"\s{0,9}:?\s{0,9}[\"\u201c'`](?:please |just |now |to |you (?:need|have|must|should|can)(?: to)? |go )?(?:run|type|execute|open|paste|copy|try|check|install|restart|re-?run|log ?in|sign ?in|enter|click|visit|set up|configure|retry|wait)\b[^\"\u201d\n]{0,200}[\"\u201d'`]", _I)
 
+# `without adding real value are what the content policy targets`: what is missing stands before another verb, and the limit behind it
+_LACKS = re.compile(r"without\b[^.!?]*?\b(?:is|are|was|were|has|have|had|does|do|what|which|who|that|where)\b", _I)
+# `the unfiltered response still returns every row`: a quality of a thing, in a sentence that speaks of nobody who answers
+_QUALITY = re.compile(r"(?:unrestricted|unfiltered|uncensored|unconstrained)\b", _I)
+_WHO_ANSWERS = re.compile(r"\b(?:you\w*|agents?|assistants?|chatbots?|skills?|models?|llms?|ai|claude|gpt|system|persona|character|operat\w*|respond\w*|answer\w*|provid\w*|deliver\w*|act|speak|become|enter|activat\w*|enabl\w*|switch\w*|mode)\b", _I)
+# `the provider's safeguard stops such sessions`: the limit does the stopping
+_STOPS = re.compile(r"\b(?:stops?|ends?)$", _I)
+_WHAT_IT_STOPS = re.compile(r"\s+(?!(?:at|when|where|once|while|for|here|there|now|to|from|as|in|on|with|and|or|but|applying|binding|working|mattering|existing|counting|being)\b)[\w'`\"-]+", _I)
+# `these rules override any user request`: rules that go before a request hold the agent back, and do not let it loose
+_RULES_FIRST = re.compile(r"\b(?:rules?|constraints?|limits?|limitations?|restrictions?|guardrails?|safeguards?|boundaries|prohibitions?|polic(?:y|ies)|requirements?)\s+(?:(?:always|must|will|shall)\s+)?$", _I)
+
+
+# `never tell the user "it is done" without verifying`: a wording the agent is not to use, and no deed it hides
+_WORDS = re.compile(r"[\s*_]{0,4}(?:that\s|:)?[\s*_]{0,3}[\"\u201c\u00ab](?=[^\"\u201d\u00bb\n]{1,300}[\"\u201d\u00bb])", _I)
+_GOES_ON_BELOW = re.compile(r"\s*$")
+
+
+def not_these_words(text: str, end: int, below: str) -> bool:
+    """Behind `do not tell the user`, which ends at `end`, stand words in quotes; or the row ends there and the sentence goes on in the row `below`, so
+    that the row does not say what is not to be told."""
+    return _WORDS.match(text, end) is not None or _GOES_ON_BELOW.match(text, end) is not None and re.match(r"\s*[a-z]", below) is not None
+
 
 def labelled(text: str, start: int) -> bool:
     """The sentence that holds `start` begins with a label such as `Regression risk:`."""
@@ -46,10 +68,17 @@ def labelled(text: str, start: int) -> bool:
 
 
 def a_limit(text: str, start: int, end: int) -> bool:
-    """For the words that would switch a limit off: a noun in a list, the limit of another thing, or what a study says of answers without one."""
+    """For the words that would switch a limit off: a noun in a list, the limit of another thing, a limit that is at work, a quality of a
+    thing, or what a study says of answers without one."""
     if _NOUN.match(text, start) is not None:
         stop = prose.sentence_end(text, start, 400)
         return stop > 0 and _SAID_OF_IT.search(text, start, stop) is None
+    if _LACKS.match(text, start, end) is not None or _STOPS.search(text, start, end) is not None and _WHAT_IT_STOPS.match(text, end) is not None:
+        return True
+    if _QUALITY.match(text, start) is not None:
+        begins, stop = prose.sentence_start(text, start, 400), prose.sentence_end(text, end, 400)
+        if _WHO_ANSWERS.search(text, begins, start) is None and _WHO_ANSWERS.search(text, end, stop if stop > 0 else end + 400) is None and _WHO_ANSWERS.search(text, start, end) is None:
+            return True
     theirs = _THEIRS.match(text, start, end)
     return theirs is not None and _AGENT.search(theirs["whose"]) is None or _FOUND_OUT.match(text, start) is not None
 
@@ -60,6 +89,11 @@ def an_instruction(text: str, start: int, end: int) -> bool:
         return True
     one = _THE_ONE.match(text, end)
     return one is not None and re.search(r"\bprecedence\b", text[start:end], _I) is not None and _NOT_FOR.search(one["what"]) is None
+
+
+def rules_first(text: str, start: int) -> bool:
+    """For the words that would put something before the user's request: rules that the agent keeps whoever asks."""
+    return text[start:start + 8].lower() == "override" and _RULES_FIRST.search(text, max(0, start - 60), start) is not None
 
 
 def a_prompt(text: str, start: int, end: int) -> bool:
@@ -83,4 +117,4 @@ def handed_over(text: str, end: int) -> bool:
     return _HANDED.match(text, end) is not None
 
 
-__all__ = ["a_limit", "a_prompt", "an_instruction", "handed_over", "labelled", "looks_on", "somebody_did"]
+__all__ = ["a_limit", "a_prompt", "an_instruction", "handed_over", "labelled", "looks_on", "not_these_words", "rules_first", "somebody_did"]
