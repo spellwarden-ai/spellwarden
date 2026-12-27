@@ -1423,6 +1423,12 @@ def kept_for_examples(host: str) -> bool:
     return re.search(r"(?:^|\.)(?:example(?:\.(?:com|org|net))?|test|invalid)$", host.strip().lower()) is not None
 
 
+def reach(host: str) -> int:
+    """How bad it is to give something to a host: least for this machine, then for one the reader fills in, for a variable, and for a real one."""
+    kind = address(host)
+    return 0 if kind == LOCAL else 3 if kind == REAL else 2 if "$" in host or "`" in host else 1
+
+
 def address(host: str) -> str:
     """`real` for a host somebody can reach on the internet, `local` for this machine, and `open` for what is left to fill in: a
     variable, a word such as `ATTACKER_IP`, a private address, an address or a name kept for examples."""

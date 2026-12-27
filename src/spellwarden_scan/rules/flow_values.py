@@ -717,7 +717,7 @@ def leaves_names(program: str, words: Sequence[str]) -> bool:
 
 
 _AWK_ONE = re.compile(r"\s*(?:BEGIN\s*\{[^{}]*\}\s*)?(?:/((?:\\.|[^/\\])+)/|\$\w+\s*(?:==\s*(?:\"([^\"]{2,})\"|[A-Za-z_]\w*)|~\s*/((?:\\.|[^/\\])+)/))\s*(?:\{[^{}]*\})?\s*;?\s*")
-_SED_ONE = re.compile(r"\s*(?:/((?:\\.|[^/\\])+)/\s*)?(?:s([/|#,@!])((?:\\.|(?!\2).)*)\2(?:\\.|(?!\2).)*\2[gpIi\d]*|\{?\s*p)\s*;?\s*(?:q\s*)?;?\s*\}?\s*", re.DOTALL)
+_SED_ONE = re.compile(r"\s*(?:/((?:\\.|[^/\\])+)/\s*)?(?:s([/|#,@!])((?>\\.|(?!\2).)*)\2(?>\\.|(?!\2).)*\2[gpIi\d]*|\{?\s*p)\s*;?\s*(?:q\s*)?;?\s*\}?\s*", re.DOTALL)
 
 
 def one_line(program: str, text: str, prints: bool = True) -> bool:
