@@ -36,7 +36,7 @@ from spellwarden_scan.rules.growth_skl_039 import detect as _skl_039
 from spellwarden_scan.rules.growth_skl_040 import FIX as _FIX_040
 from spellwarden_scan.rules.growth_skl_040 import detect as _skl_040
 from spellwarden_scan.rules import container_way_out, destruction, drop_hosts, flow, miner, orders, persistence, regex_exec, remote_shell, runtime_code, skill_servers
-from spellwarden_scan.rules import client_lure, from_address, further, new_body, prose, root_rights, told_in_code, turned_text, web_orders
+from spellwarden_scan.rules import client_lure, from_address, further, named_sources, new_body, prose, root_rights, told_in_code, turned_text, web_orders
 from spellwarden_scan.rules import obeyed, piped_run, weigh_code, weigh_commands, weigh_shell, weigh_text, weigh_values
 from spellwarden_scan.rules.resolved_lines import and_resolved
 from spellwarden_scan.rules.textmap import LINE_MAX
@@ -2300,6 +2300,16 @@ def _skl_039_unsent(package: Package) -> Iterator[Finding]:
             if sent.get((finding.location.path, finding.location.line or 0), 99) > SEVERITY_RANK[finding.severity])
 
 
+def _from_elsewhere(package: Package, line: str, added: bool) -> bool:
+    """Whether the install of a line takes its package from anywhere but the public index under its own name; `added`: a source of packages
+    stands in the same text."""
+    install = _unpinned_install(line, frozenset())
+    if install is None:
+        return bool(_quoted_scoped_names(line)) and named_sources.not_by_name(package, line, 0, "npm")
+    family, _names, start = install
+    return named_sources.not_by_name(package, line, start, family) or (added if family == "apt" else from_address.no_public_name(line, start, family))
+
+
 def _skl_009_unnamed(package: Package) -> Iterator[Finding]:
     """SW-SKL-009, 2.0.0: low is the package that the public index gives under its name. One that comes from a repository, an address or an
     index nobody can tell here is shown low too and judged as before."""
@@ -2310,8 +2320,7 @@ def _skl_009_unnamed(package: Package) -> Iterator[Finding]:
             for unit in package.scripts():
                 added = from_address.adds_a_source(unit.text)
                 for path, number, line in logical_commands(unit):
-                    install = _unpinned_install(line, frozenset())
-                    if install is not None and (added if install[0] == "apt" else from_address.no_public_name(line, install[2], install[0])):
+                    if any(_from_elsewhere(package, part, added) for part in (line, *(re.split(r"[;|&]+", line) if re.search(r"[;|&]", line) else ()))):  # each command of the line
                         elsewhere.add((path, number))
         other = finding.severity == "low" and (finding.location.path, finding.location.line) in elsewhere
         yield dataclasses.replace(finding, lowered_from="medium") if other else finding

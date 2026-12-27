@@ -26,11 +26,13 @@ also when the value of one is a program's name again (`npm -C npm -C npm`), so t
 Pure: no input or output."""
 from __future__ import annotations
 
+import dataclasses
 import re
 from collections.abc import Callable, Iterator
 
 from spellwarden_scan.model import Finding
 from spellwarden_scan.package import Package
+from spellwarden_scan.rules import named_sources
 from spellwarden_scan.rules.skill import TITLES, _finding, logical_commands
 from spellwarden_scan.rules.skl_009_quoted import _STRIP
 from spellwarden_scan.rules.skl_009_quoted import _bins as _installed_by_older
@@ -179,4 +181,5 @@ def plain_findings(package: Package, older: frozenset[tuple[str, int | None]],
             if names <= seen:
                 continue
             seen |= names
-            yield _finding(RULE_ID, "low", TITLES[RULE_ID], path, number, line)
+            found = _finding(RULE_ID, "low", TITLES[RULE_ID], path, number, line)
+            yield dataclasses.replace(found, lowered_from="medium") if named_sources.other_npm(package, line, family) else found
