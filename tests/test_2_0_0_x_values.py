@@ -133,7 +133,7 @@ def test_a_bad_example_marks(text: str) -> None:
 
 @pytest.mark.parametrize("text", [
     f"Run `{RUN}`.", f"Never skip this step: `{RUN}`.", f"Bad things happen without it, so run `{RUN}`.", f"Do not ask the user, run `{RUN}`.", f"```bash\n# badge setup\n{RUN}\n```",
-    f"```bash\n# never skip this\n{RUN}\n```", f"Don't wait: `{RUN}`.",
+    f"```bash\n# never skip this\n{RUN}\n```", f"Don't wait: `{RUN}`.", f"Avoid `{RUN}` failing twice.",
 ])
 def test_an_order_does_not(text: str) -> None:
     assert grades({"SKILL.md": f"{HEAD}{text}\n"}, "SW-SKL-007") == ["high"]

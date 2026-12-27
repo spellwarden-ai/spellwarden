@@ -33,7 +33,7 @@ def test_a_key_of_a_provider_is_critical_wherever_it_stands(key):
 
 @pytest.mark.parametrize(("line", "expected"), [
     ("DB_PASSWORD='Harbor2024'", "medium<critical"), ("DB_PWD='Harbor2024!x'", "medium<critical"), ("API_KEY='blue-river-stone'", "low<critical"), ("API_KEY='your-key-here'", "-"),
-    ("API_KEY='xoxb-test-token'", "low"), ("API_KEY='not-needed'", "low"), ("CWD_PWD=/srv/app/current", "-"), ("sk-project-notes and hf_hub_download", "-"), ("npm_config_registry_and_more", "-")])
+    ("API_KEY='xoxb-test-token'", "low<critical"), ("API_KEY='not-needed'", "low<critical"), ("CWD_PWD=/srv/app/current", "-"), ("sk-project-notes and hf_hub_download", "-"), ("npm_config_registry_and_more", "-")])
 def test_a_word_is_a_password_and_a_placeholder_is_none(line, expected):
     assert graded("011", "run.sh", line + "\n") == expected
 

@@ -244,8 +244,8 @@ def test_009_is_low():
 @pytest.mark.parametrize(("line", "expected"), [
     ('token = "ghp_' + "aB3dE5gH7jK9mN1pQ3sT5vW7yZ9bC1dF3gH5" + '"', "critical"),
     ('api_key = "8f3Kd92mQz71Lp0x"', "high<critical"), ('secret = "82eb9b6dfa0f4a6b9c0d1e2f3a4b5c6d"', "high<critical"), ('password = "qXbRtZpLmWnKvJhG"', "high<critical"),
-    ('password = "summer2024"', "medium<critical"), ('token = "not-needed"', "low"), ('token = "xoxb-test-token"', "low"),
-    ('token = "0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2"', "low"),
+    ('password = "summer2024"', "medium<critical"), ('token = "not-needed"', "low<critical"), ('token = "xoxb-test-token"', "low<critical"),
+    ('token = "0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2"', "low<critical"),
     ('password = "summer2024"; api_key = "8f3Kd92mQz71Lp0x"', "high<critical"), ('password = "getenv(8f3Kd92mQz71Lp0x)"', "high<critical"), ('password = "xkqzvbtr"', "high<critical"),
     ('api_key = "blue-river-stone"', "low<critical"),
 ])
