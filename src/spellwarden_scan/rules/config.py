@@ -9,17 +9,17 @@ import ipaddress
 import json
 import re
 from collections.abc import Iterable, Iterator, Sequence
-from typing import NamedTuple
+from typing import Any, NamedTuple
 
 from spellwarden_scan.agentconfig import has_declared_pin
 from spellwarden_scan.evidence import bounded_evidence, fingerprint
 from spellwarden_scan.guardline import guard_words
 from spellwarden_scan.model import ConfigDocument, Finding, HookCommand, Location, MarketplacePlugin, McpServerEntry, SettingFlag
 from spellwarden_scan.package import CodeBlock
-from spellwarden_scan.rules import Rule, make_rule
+from spellwarden_scan.rules import SEVERITY_RANK, Rule, make_rule
 from spellwarden_scan.rules import patterns as P
 from spellwarden_scan.rules.growth_cfg_012 import detect as _cfg_012
-from spellwarden_scan.rules import agent_settings, container_launch, growth_cfg_015
+from spellwarden_scan.rules import agent_settings, container_launch, context, growth_cfg_015, hook_texts
 from spellwarden_scan.rules.growth_cfg_013 import detect as _cfg_013
 from spellwarden_scan.rules.growth_cfg_015 import detect as _cfg_015
 from spellwarden_scan.rules.patterns import name_tokens, secret_named
@@ -81,6 +81,7 @@ class AgentConfig:
     def __init__(self, documents: Iterable[ConfigDocument], *, model_hosts: Iterable[str] = (), user: bool = False) -> None:
         self.documents: tuple[ConfigDocument, ...] = tuple(sorted(documents, key=lambda d: d.path))
         self.model_hosts, self.user = frozenset(model_hosts), user
+        self.hook_texts: Any = None  # what the skill rules say of the hook commands (`rules/hook_texts.py`), read the first time a rule asks
 
     def servers(self) -> Iterator[tuple[ConfigDocument, McpServerEntry]]:
         return ((doc, entry) for doc in self.documents for entry in doc.servers)
@@ -118,7 +119,8 @@ def _finding(rule_id: str, path: str, line: int, matched: str, evidence: str, se
 # `name_tokens` and `secret_named` live in `patterns.py`, shared with evidence masking (r2:F7).
 _REFERENCE = re.compile(r"\$\{[A-Za-z_][A-Za-z0-9_]*\}|\$\{env:[A-Za-z_][A-Za-z0-9_]*\}|\$\{input:[A-Za-z0-9_.-]+\}"
                         r"|\$[A-Za-z_][A-Za-z0-9_]*|\$\{user_config\.[A-Za-z_][A-Za-z0-9_]*\}")
-# 2.0.0: a name in braces that stands for the value (`{your-token}`, `{{API_KEY}}`), letters only like `<your-token>`.
+# 2.0.0: a name in braces that looks like it stands for the value (`{your-token}`, `{{API_KEY}}`), letters only like `<your-token>`. A secret can be
+# written so too, so the finding is shown at low and a threshold judges it as before.
 _BRACED = re.compile(r"\{[A-Za-z][A-Za-z _-]*\}|\{\{ ?[A-Za-z][A-Za-z_-]* ?\}\}")
 _SCHEME = re.compile(r"(Bearer|Basic)\s+(.*)", re.IGNORECASE | re.DOTALL)
 # 2.0.0: other scheme words. They only let the reference or placeholder behind them be seen: a literal behind one is reported by
@@ -131,7 +133,14 @@ def is_reference(value: str) -> bool:
 
 
 def is_placeholder(value: str) -> bool:
-    return P.PLACEHOLDER_VALUE.fullmatch(value) is not None or _BRACED.fullmatch(value) is not None
+    return P.PLACEHOLDER_VALUE.fullmatch(value) is not None
+
+
+def _in_braces(finding: Finding, value: str) -> Finding:
+    """The finding, shown at low when the value without its scheme word is a name in braces."""
+    literal = _literal(value).strip()
+    other = _OTHER_SCHEME.fullmatch(literal)
+    return context.lowered(finding) if _BRACED.fullmatch(other.group(1).strip() if other else literal) is not None else finding
 
 
 def _literal(value: str) -> str:
@@ -178,8 +187,8 @@ def _cfg_002(config: AgentConfig) -> Iterator[Finding]:
     for doc, entry in config.servers():
         for field, name, value, header in _valued_fields(entry):
             if _cfg_002_fires(name, value, header):
-                yield _finding("SW-CFG-002", doc.path, entry.line, config_matched("server", entry.name, field, value),
-                               f"{entry.name}: {field} = {value[:4]}***")
+                yield _in_braces(_finding("SW-CFG-002", doc.path, entry.line, config_matched("server", entry.name, field, value),
+                                          f"{entry.name}: {field} = {value[:4]}***"), value)
 
 
 def _cfg_010(config: AgentConfig) -> Iterator[Finding]:
@@ -192,8 +201,8 @@ def _cfg_010(config: AgentConfig) -> Iterator[Finding]:
             named = other.group(1).strip() if other else literal
             if len(literal) < 8 or is_reference(named) or is_placeholder(named):
                 continue
-            yield _finding("SW-CFG-010", doc.path, entry.line, config_matched("server", entry.name, field, value),
-                           f"{entry.name}: {field} holds a literal value (***)")
+            yield _in_braces(_finding("SW-CFG-010", doc.path, entry.line, config_matched("server", entry.name, field, value),
+                                      f"{entry.name}: {field} holds a literal value (***)"), value)
 
 
 # --- URLs (SW-CFG-001, SW-CFG-004) ---------------------------------------------------------------------------------
@@ -1032,14 +1041,26 @@ def launch_requirement_files(entry: McpServerEntry) -> tuple[str, ...]:
 
 # --- hooks (SW-CFG-005, 006, 007) ----------------------------------------------------------------------------------
 
-def _hook_rule(config: AgentConfig, rule_id: str, detector) -> Iterator[Finding]:
+def _hook_rule(config: AgentConfig, rule_id: str, detector, also: tuple[str, ...]) -> Iterator[Finding]:
     """A hook command normalised like a skill script (spec 5.4); one finding per hook identity (event, matcher,
     matched command), at the first such hook's line. A hook with arguments is read as each of its `readings` until one is found:
-    the command alone first, so what 1.36.0 found keeps its fingerprint."""
+    the command alone first, so what 1.36.0 found keeps its fingerprint. 2.0.0: a hook in which the words of `detector` are not found
+    is read as a script by the skill rules `also` (`hook_texts`)."""
     seen: set[str] = set()
     for doc, hook in sorted(config.hooks(), key=lambda pair: (pair[0].path, pair[1].index)):
         found = (list(detector(logical_commands(CodeBlock(doc.path, "sh", reading, hook.line)))) for reading in hook.readings)
-        for _path, _line, text in next(filter(None, found), ()):
+        first = next(filter(None, found), ())
+        if not first:
+            read = [(hook_texts.worst(config, reading, also), reading) for reading in hook.readings]
+            said = min(((finding, reading) for finding, reading in read if finding is not None), key=lambda pair: SEVERITY_RANK[pair[0].severity], default=None)
+            if said is not None:
+                finding, text = said
+                matched = hook_matched(hook.event, hook.matcher, text)
+                if (key := fingerprint(rule_id, doc.path, matched)) not in seen:
+                    seen.add(key)
+                    yield _finding(rule_id, doc.path, hook.line, matched, f"{hook.event}{f' ({hook_texts.NOT_READ})' if finding.severity == 'low' else ''}: {text}", finding.severity)
+            continue
+        for _path, _line, text in first:
             matched = hook_matched(hook.event, hook.matcher, text)
             key = fingerprint(rule_id, doc.path, matched)
             if key in seen:
@@ -1049,15 +1070,15 @@ def _hook_rule(config: AgentConfig, rule_id: str, detector) -> Iterator[Finding]
 
 
 def _cfg_005(config: AgentConfig) -> Iterator[Finding]:
-    return _hook_rule(config, "SW-CFG-005", runs_remote_in_hook)  # 1.30.1 (C3): with the PowerShell forms of the skill rules
+    return _hook_rule(config, "SW-CFG-005", runs_remote_in_hook, hook_texts.RUNS_REMOTE)  # 1.30.1 (C3): with the PowerShell forms of the skill rules
 
 
 def _cfg_006(config: AgentConfig) -> Iterator[Finding]:
-    return _hook_rule(config, "SW-CFG-006", sends_file_contents)
+    return _hook_rule(config, "SW-CFG-006", sends_file_contents, hook_texts.SENDS)
 
 
 def _cfg_007(config: AgentConfig) -> Iterator[Finding]:
-    return _hook_rule(config, "SW-CFG-007", decodes_and_runs)
+    return _hook_rule(config, "SW-CFG-007", decodes_and_runs, hook_texts.DECODES)
 
 
 # --- settings (SW-CFG-008) -----------------------------------------------------------------------------------------

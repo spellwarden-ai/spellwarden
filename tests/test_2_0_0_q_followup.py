@@ -30,7 +30,7 @@ RUNS = [
     '|\n  tee x |\n  /bin/sh',
     '| /bin/bash $FLAGS', '| tee a | sudo $OPTS sh', '| . /dev/stdin', '| tee a | source /dev/stdin', '| tee a | eval "$(cat)"',
     '| while read -r row; do eval "$row"; done', '| if true; then /bin/sh; fi', '| grep -ec | /bin/sh', '| grep -e -c | /bin/sh', '| rg -L x | /bin/sh',
-    '| tee a > /proc/self/fd/1 | /bin/sh',
+    '| tee a > /proc/self/fd/1 | /bin/sh', '| ssh host',
 ]
 RUNS_NOTHING = [
     '| while read -r row; do echo "$row"; done', '| grep -vc x | /bin/sh', '| if true; then /usr/bin/jq .; fi',
@@ -39,7 +39,7 @@ RUNS_NOTHING = [
     '| /usr/bin/python3 -m json.tool', '| grep -q ok | /bin/sh', '| sort > a | /bin/sh', '| xargs echo sh',
     '| xargs -n1 sh run.sh', '| php -r "echo 1;"', '| osascript -e "beep"', '| deno run a.ts -x',
     '| bun run build', '| lua a.lua', '| Rscript a.R', '| sort | /bin/sh < a',
-    '| cat | /bin/sh <<<ls', '| ssh host', '| docker run -i x', '| env',
+    '| cat | /bin/sh <<<ls', '| ssh -N host', '| docker run -i x', '| env',
     '| sudo tee /etc/a', '| tee a; /bin/sh', '| command -v sh', '| sort | node -e "console.log(1)"',
     '| shasum -a 256 | sudo sh', '-o x; cat y | /bin/sh', '| less',
 ]
