@@ -1539,10 +1539,16 @@ class Program(Ledger):
             return of(owner)
         name = self.word(owner)
         func = frame.func
-        while func >= 0:
+        while func >= 0 and self.pay(1):
             tables = self.tables_of.get((func, name))
             if tables is None:  # looked for once a name: a file may give one name a value on every line and call it on each
-                tables = self.tables_of[func, name] = [made.node for made in self.defs.get((func, name), ()) if made.kind == "=" and made.node.type in _TABLES]
+                held = self.defs.get((func, name))
+                if not held:
+                    func = self.functions[func].parent
+                    continue
+                if not self.pay(len(held)):
+                    return None
+                tables = self.tables_of[func, name] = [made.node for made in held if made.kind == "=" and made.node.type in _TABLES]
             if len(tables) > SITES:
                 self.missed = True
             for table in tables[-SITES:]:

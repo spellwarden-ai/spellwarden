@@ -4,7 +4,7 @@ from __future__ import annotations
 import pytest
 
 from spellwarden_scan import RuleSet, scan_skill_package
-from spellwarden_scan.rules import program_values
+from spellwarden_scan.rules import program_values, textmap
 
 RULES = RuleSet.baseline()
 HEAD = b"---\nname: tidy\ndescription: Keeps notes tidy.\n---\n\nRun the script.\n"
@@ -119,3 +119,35 @@ def test_the_tables_of_a_name_are_looked_for_once(monkeypatch):
         found("a.js", "const a = /a/; a.exec(t);\n" * lines)
         work.append(Counted.read)
     assert 0 < work[1] <= 2 * work[0] + 10, work
+
+
+def _program(text: str) -> program_values.Program:
+    return program_values.Program(textmap.Source("a.js", "javascript", "javascript", text, 1))
+
+
+def _look(program: program_values.Program) -> None:
+    call, func = program.calls[0]
+    called = call.child_by_field_name("function")
+    program._entry(called.child_by_field_name("object"), "run", program.frame(func), 0)
+
+
+def test_a_look_for_a_table_is_paid_for_and_keeps_nothing_for_a_name_without_a_value():
+    deep = "function f() { " * 30 + "unknown.run(c);" + " }" * 30 + "\n"
+    program = _program(deep)
+    left = program.left
+    _look(program)
+    assert program.tables_of == {} and left - program.left >= 31  # each function around the call, and the file
+    program = _program("a = 1;\n" * 50 + "a.run(c);\n")
+    left = program.left
+    _look(program)
+    assert list(program.tables_of.values()) == [[]] and left - program.left >= 50
+    _look(program)
+    assert left - program.left < 100  # the second look goes through no value again
+
+
+@pytest.mark.parametrize("left", [0, 1, 20])
+def test_a_look_for_a_table_stops_where_the_budget_ends(left):
+    program = _program("a = 1;\n" * 50 + "a.run(c);\n")
+    program.left, program.missed = left, False
+    _look(program)
+    assert program.missed and program.tables_of == {}
