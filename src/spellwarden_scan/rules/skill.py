@@ -1603,15 +1603,13 @@ def _skl_005(package: Package) -> Iterator[Finding]:
     def carried(line: str) -> bool:
         return any(data or name in line for name, data in carriers())
 
-    own = frozenset(unit.path for unit in package.text_files)
-
     @functools.cache
     def blocks() -> dict[tuple[str, int], tuple[weigh_text.Elsewhere, bool]]:
         """For each line of a code block of a document: how the block gets its files, and whether it speaks of what the agent runs."""
         found: dict[tuple[str, int], tuple[weigh_text.Elsewhere, bool]] = {}
         for block in package.code_blocks:
             if _AGENT_CONFIG_PATHS_SKL.search(block.text) is not None:
-                told_of = weigh_text.Elsewhere(block.text, own, lambda size, path=block.path: spend(size, path)), weigh_text.changes_the_agent(weigh_text.without_names(block.text))
+                told_of = weigh_text.Elsewhere(block.text, lambda size, path=block.path: spend(size, path)), weigh_text.changes_the_agent(weigh_text.without_names(block.text))
                 found.update(((block.path, number), told_of) for number in range(block.first_line, block.first_line + block.text.count("\n") + 1))
         return found
 
@@ -1640,7 +1638,7 @@ def _skl_005(package: Package) -> Iterator[Finding]:
             if script and changes is None:
                 changes = _AGENT_CONFIG_PATHS_SKL.search(unit.path) is not None or weigh_text.changes_the_agent(unit.text)
             if script and not changes and elsewhere is None:
-                elsewhere = weigh_text.Elsewhere(unit.text, own, lambda size, path=unit.path: spend(size, path))
+                elsewhere = weigh_text.Elsewhere(unit.text, lambda size, path=unit.path: spend(size, path))
             if not (script and (changes or weigh_text.brings_settings(line, carried) or elsewhere is not None and elsewhere.brings(line))
                     and (writes or number in codex_continued or _script_writes_config(line, shell))):
                 finding = _finding("SW-SKL-005", "high", TITLES["SW-SKL-005"], unit.path, number, line)
@@ -1648,7 +1646,7 @@ def _skl_005(package: Package) -> Iterator[Finding]:
                                                if _AGENT_CONFIG_PATHS_SKL.search(path) and not _ASIDE.search(path))
                 handed = not script and weigh_text.hands_the_agent_over(line, targets > 0)
                 if targets and not handed:  # what the block writes into the file, a file of the package, or one from elsewhere
-                    block, speaks = blocks().get((unit.path, number)) or (weigh_text.Elsewhere(line, own, lambda size, path=unit.path: spend(size, path)), False)
+                    block, speaks = blocks().get((unit.path, number)) or (weigh_text.Elsewhere(line, lambda size, path=unit.path: spend(size, path)), False)
                     printed = sum(1 for text in _OWN_WORDS.finditer(line) if _AGENT_CONFIG_PATHS_SKL.search(text[1]) and not _ASIDE.search(text[1]))
                     handed = speaks and printed < targets or block.brings(line) or any(name in line and name != unit.path.rsplit("/", 1)[-1] for name, _data in carriers())
                 yield finding if handed else context.lowered(finding)

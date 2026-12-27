@@ -243,31 +243,22 @@ _GETS = re.compile(r"\bgit\s(?:[^\n;|&]{0,200}\s)?(?:clone|pull|fetch|archive|su
                    r"\baws\s+s3\s+(?:cp|sync)\b|\b(?:clone_from|requests\.get|urlopen|fetch)\s*\(", _I)
 _COPIED = re.compile(r"(?:^|[\s;&|(`\"'])(?:sudo\s+)?(?:cp|mv|ln|install|rsync|ditto|cat|tee|Copy-Item|Move-Item)\s+([^\n;|&]{1,600})", _I)
 _ONE_VALUE = re.compile(r"\b(?:echo|printf|print|tee|Set-Content|cat\s*<<<)(?:\s+-\w+|\s+[\"']%s(?:\\n)?[\"'])*\s+[\"']?\$(?:\{(\w+)\}|(\w+)|([@*]))[\"']?\s*(?:>|\|\s*(?:sudo\s+)?tee\b)", _I)
-_LEAVES_HERE = re.compile(r"\b(?:tar|unzip|7z|curl|wget|gh)\b", _I)
-_MOVES = re.compile(r"(?<![\w./-])(?:cd|pushd|chdir|Set-Location|sl)[ \t]|\b(?:os|process)\.chdir\(", _I)
-# the fetches that write nothing beside the script but what they name: a clone, which makes a folder of its own, and one file with its name written out
-_NAMES_ITS_FILE = re.compile(r"[ \t]*(?:sudo[ \t]+)?(?:git[ \t]+clone[ \t][^\n;|&$`]{1,400}|curl(?:[ \t]+-[fsSLk]{1,5})*[ \t]+-o[ \t]*[\w./~-]{1,200}(?:[ \t]+-[fsSLk]{1,5})*[ \t]+[\"']?https?://[^\s\"';|&$`]{1,400}[\"']?|"
-                             r"wget(?:[ \t]+-q)?[ \t]+-O[ \t]*[\w./~-]{1,200}[ \t]+[\"']?https?://[^\s\"';|&$`]{1,400}[\"']?)[ \t]*")
 _WORDS_READ, _NAMES_READ = 60, 400  # more words or names count as brought from outside
 
 
 class Elsewhere:
     """Tells of a line of one script, or of one code block, whether the settings it puts in place come from outside the package, so that nobody who
     reads it sees them: a file out of a clone, an archive or a download, or a value that whoever starts the script gives. The text is gone through once,
-    and once more for each name; `own` holds the paths of the package's files."""
+    and once more for each name and folder."""
 
-    def __init__(self, text: str, own: Collection[str], spend: Callable[[int], None]) -> None:
-        self.text, self.own, self.spend = text, own, spend
+    def __init__(self, text: str, spend: Callable[[int], None]) -> None:
+        self.text, self.spend = text, spend
         spend(len(text))
         # the lines of commands that get files from outside
         self.getting = [each for each in text.split("\n") if len(each) > _LINE or _GETS.search(each) is not None and not each.lstrip().startswith("#")]
         self.together = "\n".join(self.getting)
-        # a relative path is that of the package only when nothing changes the folder and every fetch is known to leave the files of the package alone
-        self.moved = _MOVES.search(text) is not None or any(_NAMES_ITS_FILE.fullmatch(each) is None for each in self.getting)
-        self.left_here = _LEAVES_HERE.search(self.together) is not None
         self.known: dict[str, bool] = {}
         self.folders: dict[str, bool] = {}
-        self.replaced: dict[str, bool] = {}
 
     def given(self, name: str) -> bool:
         """The value of the name comes from whoever starts the script, or from outside the package."""
@@ -302,21 +293,16 @@ class Elsewhere:
         return False
 
     def filled(self, word: str) -> bool:
-        """The file lies in a folder that a command filled from outside, or beside the script, where an archive leaves its files. A path that is that
-        of a file of the package names that one, as long as nothing could have put another file or folder there."""
+        """The file may be one that a command brought from outside: it lies in a folder that such a command names, or the script fetches anything at
+        all and the path is a relative one. That a file of the package has the same path proves nothing then: a fetch, a move or another folder can
+        have put a different one there, and no list of commands names them all."""
         if not self.getting:
             return False
-        if not self.moved and not word.startswith(("/", "~", "$")) and word.removeprefix("./") in self.own:
-            if word not in self.replaced:  # at most one search for each file of the package
-                self.spend(len(self.together))
-                self.replaced[word] = word.rpartition("/")[2] in self.together
-            if not self.replaced[word]:
-                return False
-        if self.moved and not word.startswith(("/", "~", "$")):
-            return True
         folder = word.rpartition("/")[0]
+        if not word.startswith(("/", "~", "$")) or not folder and not word.startswith("$"):
+            return True
         if not folder:
-            return not word.startswith("$") and self.left_here
+            return False
         if folder not in self.folders:
             if len(self.folders) >= _NAMES_READ:
                 return True
