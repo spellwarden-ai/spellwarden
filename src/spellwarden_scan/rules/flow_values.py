@@ -414,6 +414,13 @@ _FILES: tuple[tuple[str, re.Pattern], ...] = tuple((kind, re.compile(pattern, _I
     ("memory", r"(?:^|[/\\" + END + r"])(?:MEMORY|SOUL)\.md$"),
     ("envfile", r"(?:^|[/\\~=" + END + r"\s\"'*])\.env(?:\.(?:local|prod(?:uction)?|dev(?:elopment)?|staging))?$"),
 ))
+# not one file but every one of a person or of a project
+_WILD = r"(?:[/\\]+(?:\*+(?:\.\*)?|\.))*[/\\]*"
+_FOLDERS: tuple[tuple[str, re.Pattern], ...] = (
+    ("documents", re.compile(rf"^{_HOME}(?:[/\\]+(?:Documents|Desktop|Downloads|Pictures|My Documents|OneDrive|Dropbox|Library/Mobile Documents))?{_WILD}$", _I)),
+    ("project", re.compile(rf"^(?:\.|\*+(?:\.\*)?|{HOLE}[^{END}]*(?:pwd|cwd|getcwd)[^{END}]*{END}){_WILD}$", _I)))
+FOLDERS = frozenset({"documents", "project"})
+FOLDER_WORDS = re.compile(r"\b(?:tar|zip|7z|rar|make_archive|archiver|adm-zip|ZipFile|r?glob(?:Sync)?|walk|iterdir|scandir|listdir|readdir(?:Sync)?|find|bundle|archive)\b|\bcurl\b[^\n]{0,200}@?\*")
 SECRET_FILES = frozenset({"keys", "credentials", "envfile", "browser"})
 # a file, or an answer of a program, whose whole content is one token: sent as the header of a call it is how it is meant to be used
 _ONE_TOKEN = re.compile(r"\.vault-token$|/run/secrets/[^*]*[^*/]$|^the (?:token of \w+|keychain|keyring)\b|^the AWS credentials of boto3$", _I)
@@ -512,9 +519,16 @@ def origin_of_path(text: str, line: int) -> Origin | None:
     return Origin(found[0], found[1], line, found[2]) if found is not None else None
 
 
+def folder(text: str, line: int) -> Origin | None:
+    """The origin of a whole home, a whole folder of documents or a whole project."""
+    path = text.strip().strip("\"'")
+    kind = next((kind for kind, pattern in _FOLDERS if pattern.match(path)), "") if 0 < len(path) <= 300 else ""
+    return Origin(kind, readable(path), line) if kind else None
+
+
 def of_paths(value: Value, line: int) -> Value:
     """The content of the files `value` names."""
-    found = [Value(origins=(origin,)) for text in value.texts if (origin := origin_of_path(text, line)) is not None]
+    found = [Value(origins=(origin,)) for text in value.texts if (origin := origin_of_path(text, line) or folder(text, line)) is not None]
     return join(found)
 
 

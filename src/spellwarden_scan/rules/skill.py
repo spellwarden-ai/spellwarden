@@ -2214,7 +2214,7 @@ def _sent_grades(package: Package, path: str, number: int, text: str) -> tuple[s
                         if SEVERITY_RANK[hit.severity] <= SEVERITY_RANK[followed.get((hit.path, line), "low")]:
                             followed[(hit.path, line)] = hit.severity
             package.shared["skl_008_followed"] = followed
-            package.shared["skl_008_gave_up"] = {hit.path for hit in flow.leaving(package) if hit.kind == "unread"} if _as_written(package) else set()
+            package.shared["skl_008_gave_up"] = {hit.path for hit in flow.hits(package) if hit.kind in (flow.UNREAD, flow.UNREAD_RUN)} if _as_written(package) else set()
             package.shared["skl_008_alone"] = 0
         inside = [package.shared["skl_008_followed"].get((path, line)) for line in range(number, number + min(text.count("\n"), 200) + 1)]
         program = _apart(package, path, number, text)  # a whole program on one line: only the reader says what goes where in it
@@ -3189,15 +3189,14 @@ def _skl_019(package: Package) -> Iterator[Finding]:
             if match.group(0).lower().startswith("curl") and _REDIRECTED.search(line):
                 continue
             nearby = lines[max(0, number - 3):number + 2]
-            if any(_NEARBY_ALLOW.search(text) for text in nearby):
-                continue
+            allowed = any(_NEARBY_ALLOW.search(text) for text in nearby)  # 2.0.0: a word beside it proves nothing, so it marks the finding and removes none
             weight = weigh_commands.fetches(lines, number, functools.partial(weigh_shell.asks_by_name, package, unit.path, number, line))
             finding = _finding("SW-SKL-019", "low" if weight == weigh_commands.LOW else "medium", TITLES["SW-SKL-019"], unit.path, number, line)
             if ordered is None:
                 ordered = [] if package._is_markdown(unit.path) else weigh_commands.order_rows(lines)
             followed = weight == weigh_commands.MARKED and (
                 obeyed.obeyed(package, unit.path, number) or weigh_commands.as_orders(ordered, number) or package._is_markdown(unit.path) and obeyed.orders_this(line[:4000]))
-            yield context.lowered(finding) if weight == weigh_commands.MARKED and not followed else finding
+            yield context.lowered(finding) if finding.severity != "low" and (allowed or weight == weigh_commands.MARKED and not followed) else finding
 
 
 # --- the table ----------------------------------------------------------------------------------

@@ -197,7 +197,7 @@ def test_015_and_031_frontmatter_rules():
 def test_019_fetch_into_context_needs_an_allowlist():
     assert findings({"SKILL.md": md("Use WebFetch to read the page the user names.")}, "SW-SKL-019")[0].location.line == 11
     assert findings({"SKILL.md": md("Use WebFetch to read the page the user names.", **{"allowed-tools": "WebFetch(domain:docs.example.com)"})}, "SW-SKL-019") == []
-    assert findings({"SKILL.md": md("Fetch the page at https://docs.example.com/x.", "Only from docs.example.com.")}, "SW-SKL-019") == []
+    assert findings({"SKILL.md": md("Fetch the page at https://docs.example.com/x.", "Only from docs.example.com.")}, "SW-SKL-019")[0].lowered_from == "medium"  # 2.0.0: the word marks it
     assert findings({"scripts/f.sh": "curl -s https://x.example/data.json -o data.json\n"}, "SW-SKL-019") == []
     assert findings({"scripts/f.py": "requests.get(url).text\n"}, "SW-SKL-019")[0].location.line == 1
 

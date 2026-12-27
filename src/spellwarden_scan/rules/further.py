@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from spellwarden_scan.package import Package, SecondView, View
-from spellwarden_scan.rules import from_address, gathered, sent
+from spellwarden_scan.rules import from_address, gathered, sent, untreed
 
 
 _SECRET = frozenset({"environment", "agents", "pushed"})  # of the kinds of `sent.Hit` and `gathered.Hit`
@@ -55,7 +55,7 @@ def _of(*readers: Callable[[Package], Iterator[Any]]) -> Callable[[Package], Ite
 
 
 FORMS: dict[str, tuple[Callable[[Package], Iterator[Form]], ...]] = {
-    "SW-SKL-008": (_of_sent("facts", "address", "past"), _environment, _of(gathered.profile, gathered.written_out, gathered.agent_settings, gathered.pushed, gathered.hook_sends)),
+    "SW-SKL-008": (_of_sent("facts", "address", "past"), _environment, _of(gathered.profile, gathered.written_out, gathered.agent_settings, gathered.pushed, gathered.hook_sends, untreed.sent)),
     "SW-SKL-009": (_of(from_address.installs),),
     "SW-SKL-012": (_of(gathered.stores, gathered.taken),),
     "SW-SKL-013": (_of_sent("bare", "value"),),

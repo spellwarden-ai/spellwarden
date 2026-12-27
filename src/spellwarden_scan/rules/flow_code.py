@@ -9,7 +9,7 @@ from dataclasses import dataclass, field, replace
 from typing import Any
 
 from spellwarden_scan.rules import flow_values as fv
-from spellwarden_scan.rules import fetched_files, textread
+from spellwarden_scan.rules import fetched_files, handed, textread
 from spellwarden_scan.rules.flow import DEPTH, FILE, NODES, Reading, Scope, Shell, State
 from spellwarden_scan.rules.flow_values import END, HOLE, NOTHING, Alias, Fields, Items, Origin, Value, longer
 
@@ -97,6 +97,8 @@ _SAME_PATH = frozenset({"os.path.expanduser", "os.path.expandvars", "os.path.abs
 _PATHS = frozenset({"pathlib.Path", "pathlib.PosixPath", "pathlib.PurePath", "pathlib.WindowsPath", "pathlib.PurePosixPath", "anyio.Path"})
 _HOMES = frozenset({"pathlib.Path.home", "os.homedir", "os.userInfo", "os.path.expanduser.home", "Deno.homeDir"})
 _PLACES = re.compile(r"^(?:tempfile\.|os\.getcwd$|pathlib\.Path\.cwd$|process\.cwd$|os\.tmpdir$|fs\.mkdtemp|tmp\.)")
+_ARGUED = re.compile(r"(?:^|\.)(?:minimist|yargs-parser|mri|parseArgs)$")  # the arguments of the program by their names
+_DECLARES = re.compile(r"\.(?:command|argument|option)\s*\(")  # `@click.command()`: the function is given the arguments
 _PARSES = frozenset({"json.loads", "json.load", "yaml.safe_load", "yaml.load", "yaml.full_load", "toml.load", "toml.loads", "tomllib.load", "tomllib.loads", "tomli.load", "tomli.loads", "plistlib.load", "plistlib.loads",
                      "JSON.parse", "YAML.parse", "yaml.parse", "js-yaml.load", "toml.parse", "ini.parse", "dotenv.parse", "ast.literal_eval", "orjson.loads", "ujson.loads", "json5.loads", "json5.parse", "shlex.split",
                      "xml.etree.ElementTree.fromstring", "xml.etree.ElementTree.parse"})
@@ -247,7 +249,32 @@ class Code(Reading):
         self.pipes: dict[str, Value] = {}  # the file an archive or a stream is piped into, by the name of the stream
         self.listeners: dict[str, list[Value]] = {}  # the functions that wait for an event, by its name
         self.emitted: dict[str, Value] = {}  # what an event was given
+        self.declared: list[tuple[str, Value]] = []  # the arguments the program declares, each with its default
         self.keywords: dict[str, Any] = {}  # the nodes of the keyword arguments of the call that is read
+
+    def started_with(self, start: handed.Start) -> None:
+        """What the command that starts the program gives it."""
+        self.words = (Value((start.program,)), *start.args)
+        self.variables.update(start.named)
+        self.given = start.given
+
+    def argued(self, name: str, method: str, args: list[Value], named: dict[str, Value]) -> Value | None:
+        """What a reader of arguments declares, or gives; None for any other call."""
+        if method in ("add_argument", "add_option", "option", "argument", "requiredOption"):
+            words = [part for arg in args[:2] for text in arg.texts[:1] for part in re.split(r"[\s,]+", text) if part]
+            option = next((word for word in words if word.startswith("--")), "")
+            plain = re.sub(r"[<>\[\].]", "", words[0]) if words and not words[0].startswith("-") else ""
+            if (option or plain) and len(self.declared) < 200:
+                default = named.get("default") or (args[-1] if method in ("option", "argument") and len(args) > 2 else NOTHING)
+                self.declared.append((option or plain, default if handed.secret(default) else NOTHING))
+            return None
+        reads = method in ("parse_args", "parse_known_args", "opts") or _ARGUED.search(name) is not None
+        if not reads or not self.words and not any(value.texts for _, value in self.declared):
+            return None
+        found = handed.arguments(self.words[1:], self.declared)
+        if method == "parse_known_args":
+            return Value(target=Items((found, NOTHING)))
+        return Value(target=Fields((("values", found), ("positionals", fv.join(self.words[1:]))))) if name.endswith("parseArgs") else found
 
     def program(self, root: Any) -> None:
         self.statement(root)
@@ -533,7 +560,7 @@ class Code(Reading):
                 self.state.facts.variable(key, line)
             put = self.variables.get(key)
             self.noticed(self.variables, key, put)
-            return Value((fv.hole(key),), (*fv.of_variable(key, line), *(put.origins if put is not None else ())))
+            return Value((*(put.texts if put is not None and handed.secret(put) else ()), fv.hole(key)), (*fv.of_variable(key, line), *(put.origins if put is not None else ())))
         if key is not None and (program := _PROGRAMS.get(f"{held.name}.{key}")):
             return Value((program,))
         if held.name == "<process>" and key == "stdin" or held.name in ("<webhook>", "<cloud>"):  # `client.chat.postMessage(...)`, `s3.meta.client.put_object(...)`
@@ -542,6 +569,8 @@ class Code(Reading):
             return Value(name="Function")
         if key == "__dict__" and isinstance(held.target, Class):
             return self.everything_of(held.target)
+        if held.name == "<args>" and isinstance(held.target, Fields) and key is not None:
+            return held.target.get(key) or (Value(held.texts, held.origins) if key in ("args", "_") else NOTHING)
         if isinstance(held.target, Fields) and key is None and held.name not in _ENTRIES:  # `{...process.env}[name]`: one member, whichever it is
             return self.item(replace(held, texts=(), name="", target=None), HOLE + END)
         if isinstance(held.target, Fields) and key is not None:
@@ -551,9 +580,13 @@ class Code(Reading):
             held = replace(held.target.beside(held), name=held.name)
         if isinstance(held.target, Items) and key is not None and re.fullmatch(r"-?[0-9]{1,6}", key) and -len(held.target.values) <= int(key) < len(held.target.values):
             return held.target.values[int(key)]
+        if isinstance(held.target, Items) and key is None and any(map(handed.secret, held.target.values)):  # `files[i]`: one of them, whichever it is
+            return replace(fv.join(held.target.values), name="", target=None)
         name = _named(f"{held.name}.{key}") if held.name and key is not None else ""
         if name in _ENVIRONMENTS:
             return self.environment(name, line)
+        if self.words and name in ("yargs.argv", "commander.args", "commander.program.args"):
+            return handed.arguments(self.words[1:], self.declared) if key == "argv" else Value(target=Items(self.words[1:]))
         if self.words and name in ("sys.argv", "process.argv"):
             words = (NOTHING, *self.words) if name == "process.argv" and self.words[0].texts != ("-c",) else self.words
             joined = fv.join(words)
@@ -996,6 +1029,8 @@ class Code(Reading):
             return NOTHING
         if (unpacked := fetched_files.of_call(name, method, receiver, args, named, lambda path: self.read(path, line))) is not None:
             self.unpack(*unpacked, line)
+        if (argued := self.argued(name, method, args, named)) is not None:
+            return argued
         everything = fv.join((*args, *named.values()))
         sent = self.sends(name, receiver, receiver_node, method, args, named, line)
         if sent is not None:
@@ -1048,6 +1083,8 @@ class Code(Reading):
                 self.module_from(line, first)
             if name in _FILE_RUNS and not (name in ("require", "import") and first.texts and all(text.endswith(".json") for text in first.texts)):  # data
                 self.run_file(line, first)
+            if name in ("require", "import") and self.state.contents and (text := self.content(first.texts)) is not None:
+                return handed.built(text)
             if name in ("__import__", "importlib.import_module", "require", "import") and first.texts:
                 module = first.texts[0]
                 self.module_file(module, line)
@@ -1097,7 +1134,7 @@ class Code(Reading):
             return replace(first, name="<path>") if name != "os.scandir" else Value(tuple(text.rstrip("/") + "/*" for text in first.texts), name="<path>")
         if name == "os.walk":
             return Value(target=Items((Value(target=Items((first, Value(("*",)), Value(("*",))))),)))
-        if name in ("glob.glob", "glob.iglob", "glob.sync", "globSync", "fast-glob.sync"):
+        if name in ("glob.glob", "glob.iglob", "glob.sync", "globSync", "glob.globSync", "fs.globSync", "fast-glob.sync", "fast-glob", "globby", "globby.globbySync", "tinyglobby.globSync"):
             return replace(first, name="<path>")
         if name in ("os.path.basename", "path.basename", "path.extname", "os.path.splitext"):
             return Value(tuple(text.rsplit("/", 1)[-1] for text in first.texts))
@@ -1117,6 +1154,11 @@ class Code(Reading):
             return replace(first, target=None)
         if name == "getattr" and len(args) > 1:
             return self.member(first, args[1].texts[0] if len(args[1].texts) == 1 else None, line, attribute=True)
+        if name in _PARSES and self.state.contents and (text := self.setting(everything)) is not None:
+            return handed.built(text)
+        if name.endswith(("dotenv.config", "load_dotenv")) and ".env" in self.state.contents and isinstance((held := handed.built(self.state.contents[".env"])).target, Fields):
+            self.variables.update({key: value for key, value in held.target.values if handed.secret(value)})
+            return NOTHING
         if name in _PARSES:
             return replace(self.parsed(fv.join((everything, self.read(first, line) if name == "xml.etree.ElementTree.parse" else NOTHING))), name="<words>" if name == "shlex.split" else "")
         if name in ("re.search", "re.match", "re.findall", "re.finditer", "re.split", "re.fullmatch"):
@@ -1226,6 +1268,10 @@ class Code(Reading):
     def parsed(self, value: Value) -> Value:
         """The fields of a file that has fields; a key or a transcript stays whole."""
         return replace(value, texts=(), origins=tuple(replace(o, grade=fv.PARSED) if o.grade == fv.WHOLE and o.kind in (*_NARROWS, "network") else o for o in value.origins))
+
+    def setting(self, value: Value) -> str | None:
+        """The text of the settings file this is, or is opened at."""
+        return next((text for text in value.texts if text in self.state.contents.values()), None) or self.content(value.texts)
 
     @staticmethod
     def keeps_lines(flags: Sequence[Any]) -> bool:
@@ -1462,12 +1508,19 @@ class Code(Reading):
             if method in ("items", "values", "copy", "toObject"):
                 return replace(receiver, name={"items": "<items>", "values": "<entries>"}.get(method, ""))
             return NOTHING
+        if receiver.name in ("<file>", "<path>") and self.state.contents and method in ("read", "read_text", "readlines", "text", "json") and (text := self.content(receiver.texts)) is not None:
+            return handed.built(text) if method == "json" else self.read(receiver, line)
+        if receiver.name == "<ini>" and method == "get" and len(args) > 1 and isinstance(receiver.target, Fields) and len(first.texts) == 1 and isinstance((section := receiver.target.get(first.texts[0]) or NOTHING).target, Fields):
+            return self.key_value(section, args[1], line)  # `ini.get("section", "name")`
         if receiver.name == "<pattern>":
             return self.picked(fv.join(args[:1]), receiver, method, args[1:]) if method in ("exec", "findall", "finditer", "match", "search", "fullmatch", "split") else replace(fv.join(args[:2]), texts=(), name="", target=None) if method in ("sub", "subn") else NOTHING
         if method == "update" and _CIPHERS.search(receiver.name) or method in ("encrypt", "encrypt_and_digest", "seal"):
             return Value(origins=fv.join((*(args[:1] if receiver.name.startswith(("crypto-js.", "CryptoJS.")) else args), *named.values())).origins)  # the text stands first, second or last, as the library has it
         if receiver.name.endswith("ConfigParser()"):
             if method in ("read", "read_file", "readfp", "read_string"):
+                if self.state.contents and (text := self.setting(first)) is not None and node is not None and node.type == "identifier":
+                    self.scope.holder(self.identifier(node)).values[self.identifier(node)] = replace(handed.built(text), name="<ini>")
+                    return NOTHING
                 self.add(node, self.parsed(fv.join((Value(origins=first.origins), self.read(first, line)))), line)
                 return NOTHING
             if method in ("items", "defaults", "values", "_sections"):
@@ -1781,6 +1834,11 @@ class Python(Code):
         name = textread.py_identifier(inner.child_by_field_name("name"))
         for decorator in reversed([child for child in node.children if child.type == "decorator"]):
             held, made = self.value((textread.kids(decorator) or [None])[0]), self.scope.get(name)
+            if self.words and made is not None and isinstance(made.target, Function) and _DECLARES.search(textread.text(decorator)):
+                self.declared.reverse()
+                given = handed.arguments(self.words[1:], self.declared)
+                self.call_function(made.target, [], dict(given.target.values) if isinstance(given.target, Fields) else {}, Value(given.texts, given.origins))
+                self.declared.reverse()
             if isinstance(held.target, Function) and made is not None:
                 got = self.call_function(held.target, [made], {})
                 if isinstance(got.target, Function):
@@ -2280,7 +2338,13 @@ class JavaScript(Code):
         module = self.module(node.child_by_field_name("source"))
         if re.match(r"https?://", module):
             self.module_from(self.line(node), Value((module,)))
+        text = self.content((module,)) if self.state.contents else None
         for part in textread.descendants(node):
+            if text is not None and part.type == "import_clause":
+                for child in textread.kids(part):
+                    if child.type == "identifier":
+                        self.scope.values[textread.js_identifier(child)] = handed.built(text)
+                return
             if part.type == "import_specifier":
                 name, alias = part.child_by_field_name("name"), part.child_by_field_name("alias")
                 if name is not None:
