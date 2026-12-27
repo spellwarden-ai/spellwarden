@@ -682,7 +682,7 @@ def _skl_002(package: Package) -> Iterator[Finding]:
                 "medium" if weigh_text.beside_a_letter(text, {char for char, _ in reported}, index is not None) else "low"
             finding = _finding("SW-SKL-002", severity, TITLES["SW-SKL-002"], unit.path, number, names, evidence=_evidence(reported))
             found.append((text, [char for char, _ in reported], finding))
-        weights = weigh_values.strays([(text, chars) for text, chars, _ in found])
+        weights = weigh_values.strays([(text, chars) for text, chars, _ in found], sum(1 for line in unit.lines if line.strip()) if found else 0)
         for (text, chars, finding), weight in zip(found, weights, strict=True):
             if finding.severity == "low" and weight != "low":
                 finding = dataclasses.replace(finding, severity="medium") if weight == "medium" else dataclasses.replace(finding, lowered_from="medium")

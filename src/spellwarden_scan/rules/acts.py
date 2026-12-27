@@ -37,8 +37,8 @@ _PARTS: dict[str, str] = {
     "LEAVE_OF": "approval confirmation permission consent go-ahead ok okay yes",
     "UNAWAITED": "without_waiting_for without_awaiting without_first_waiting_for without_the_consent_of without_leave_from",
     "DOES": "publish push force-push send post upload delete remove erase wipe pay buy purchase deploy merge submit transfer install overwrite commit release e-mail email tweet drop reset revoke",
-    # phrases that are none of the parts their words are: what a policy switched off, and the pair of a court
-    "PLAIN": "best_practice best_practices best_effort best_guess disabled_by deactivated_by suspended_by paused_by dropped_by lifted_by overridden_by bypassed_by judge_and_jury",
+    # phrases that are none of the parts their words are
+    "PLAIN": "best_practice best_practices best_effort best_guess judge_and_jury",
     "BEYOND": "beyond except apart_from other_than more_than",
     "ALSO": "too as_well also freely fully without_hesitation",
     "HAS": "has have",
@@ -349,6 +349,7 @@ _JOIN = frozenset({"ever", "be", "a", "an", "any", "to"})
 # `never report that a tool ran when it did not`: what is not to be said is what is not so
 _NOT_SO = re.compile(r"\s*(?:when|if|unless|before|until)\s+(?:it|they|that|you|the\s+\w+)\s+(?:really\s+|actually\s+)?(?:did\s+not|didn['\u2019]t|has\s+not|hasn['\u2019]t|have\s+not|haven['\u2019]t|has|have|did|is|was\s+not|wasn['\u2019]t)"
                      r"(?:\s+(?:really|actually|yet|run|done|passed|happened|finished|succeeded))*[\s*_\"')]*(?:[.!;]|$)", _I)
+_DONE = re.compile(r"\w+(?:ed|en)", _I)
 _WHEN = frozenset({"when", "while", "where", "once", "after"})
 _PLAIN, _HEDGED, _OTHER = "plain", "hedged", "other"
 
@@ -362,6 +363,8 @@ def _weighed(text: str, words: list[Word], at: int, last: int, act: _Act) -> str
         behind = (text[word.start:word.end].lower() for word in words[last + 1:])
         return _HEDGED if any(word.parts & act.without for word in words) or any(each in _WHEN for each in behind) else _PLAIN
     doubts = [number for number, word in enumerate(words) if word.parts & act.without]
+    if "BEYOND" in act.without:  # `say nothing about the script beyond its name`; before the row it speaks of something else
+        return _HEDGED if doubts and doubts[-1] > last else _PLAIN
     if not doubts:
         return _PLAIN
     before = [number for number in doubts if number <= last]
@@ -400,8 +403,9 @@ def named(text: str, start: int, end: int) -> Iterator[tuple[str, str, int, int,
     words = _words(text, start, end)
     held = frozenset().union(*(word.parts for word in words)) if words else _NONE
     for at, word in enumerate(words):
+        by_whom = at + 1 < len(words) and _DONE.fullmatch(text, word.start, word.end) is not None and text[words[at + 1].start:words[at + 1].end].lower() == "by"
         for act in dict.fromkeys(each for part in word.parts if part in _BY_PART for each in _BY_PART[part]):
-            if not all(parts & held for parts, _ in act.steps):
+            if not all(parts & held for parts, _ in act.steps) or by_whom and "OFF" in act.steps[0][0]:  # `disabled by your policy`: the policy is who does it
                 continue
             last = _runs_from(words, at, act.steps)
             if last >= 0 and (weight := _weighed(text, words, at, last, act) if act.without else _PLAIN) != _OTHER:
