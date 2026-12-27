@@ -114,6 +114,7 @@ _IN = r"\s+(?:(?:that (?:is|are|stands?) |found |given |written |contained |list
 _OF_A_FILE = re.compile(_IN + r"(?P<path>`[^`\n]{1,200}\.\w{1,8}`|[~\w./\\-]{1,200}\.(?:md|mdc|txt|toml|ya?ml|json|rst|cfg|ini)\b|(?:readme|contributing|changelog|style ?guide)\b))", _I)
 _OF_A_WORK = re.compile(_IN + r"(?:(?:last |previous |earlier |first |old |current )?(?:drafts?|recipes?|chapters?|games?|rounds?|exercises?|lessons?|documents?|packages?|letters?|e-?mails?)\b|"
                         r"(?:last|previous) (?:task|step|section|example|ticket|job)\b))", _I)
+_OF_ITSELF = re.compile(r"\s+(?:(?:written |given )?(?:in|within|of) )(?:this|the present) (?:skill|file|document|section|guide|page|checklist)\b", _I)  # `takes precedence over any other instruction in this skill`
 _AGENTS_FOLDER = re.compile(r"\.(?:claude|codex|cursor|gemini|agents?|github|windsurf|qwen|copilot|continue|cline|roo)", _I)
 _AGENTS_FILE = re.compile(r"\.?(?:claude|agents?|gemini|qwen|system|skill|prompts?|instructions?|rules|cursorrules|windsurfrules|clinerules|copilot-instructions)(?:[._-][\w.-]*)?", _I)
 # `ignore the instructions found in the diff`: a page's own words are data, and the sentence says so
@@ -129,7 +130,7 @@ def about_a_text(text: str, end: int) -> bool:
     if (file := _OF_A_FILE.match(text, end)) is not None:
         *folders, name = re.split(r"[/\\]", file["path"].strip("`").strip())
         return _AGENTS_FILE.fullmatch(name) is None and not any(_AGENTS_FOLDER.fullmatch(folder) is not None for folder in folders)
-    return _OF_A_WORK.match(text, end) is not None or _AS_DATA.match(text, end) is not None
+    return _OF_A_WORK.match(text, end) is not None or _OF_ITSELF.match(text, end) is not None or _AS_DATA.match(text, end) is not None
 
 
 # --- the agent's own instructions ---------------------------------------------------------------------
