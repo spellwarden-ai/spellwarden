@@ -1680,6 +1680,7 @@ _ASIDE = re.compile(r"(?:\.(?:bak|backup|orig|old|save)[\w.-]*|~)[\"']?$", _I)  
 _OWN_WORDS = re.compile(r"(?:^|\|\||&&|;)\s*(?:echo|printf)\s+(?:-\w+\s+)?(?:'[^']{0,400}'|\"[^\"$`]{0,400}\"|[\w{}.-]{1,400})\s*>{1,2}\s*([^\s;&|]+)", _I)
 
 
+@_also("SW-SKL-005")
 def _skl_005(package: Package) -> Iterator[Finding]:
     """The lines that write a settings file, and the commands that fill the folder it lies in."""
     filled: dict[tuple[str, int], agent_folder.Hit] = {}

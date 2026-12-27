@@ -62,11 +62,13 @@ class Read:
 
 def read(source: textmap.Source, line: int = 0, shared: Pool | None = None) -> Read:
     """The calls of one Python or JavaScript text that start a process or run code."""
-    if not _can_run(source.text) or source.root is None:
+    runs, writes = _can_run(source.text), program_values.OWN_FILES.matches(source.text)
+    if not runs and not writes or source.root is None:
         return Read(source, (), 0, line)
     try:
         program = program_values.Program(source, shared)
-        return Read(source, tuple(program.runs()), program.past, line)
+        found = program.runs() if runs else []
+        return Read(source, (*found, *program.own_writes()), program.past, line)
     except program_values.FAULTS:  # one text that sets off a fault ends the reading of no other
         return Read(source, (), source.first_line, line)
 

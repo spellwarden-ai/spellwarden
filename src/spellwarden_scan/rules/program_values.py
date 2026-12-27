@@ -29,7 +29,7 @@ from typing import Any
 
 from spellwarden_scan.rules import textmap, textread
 from spellwarden_scan.rules.may_match import Sought
-from spellwarden_scan.rules.value_ledger import BITS, CHOICES, CLOSE, CUT, DEPTH, ELEMENTS, MARKS, OPEN, SAFE, TEXT, UNIT, Ledger, Pool, Val, between, hole, union
+from spellwarden_scan.rules.value_ledger import BITS, BUDGET, CHOICES, CLOSE, CUT, DEPTH, ELEMENTS, MARKS, OPEN, SAFE, TEXT, UNIT, Ledger, Pool, Val, between, hole, union
 
 STEPS = 20_000  # expressions worked out in one text, and one more for each node of it
 SITES = 64  # calls of one function whose arguments are read, functions of one name, places a function gives a value back
@@ -149,12 +149,18 @@ _ARGS = frozenset({
 _CODE = frozenset({"exec", "eval", "Function", "vm.runInNewContext", "vm.runInThisContext", "vm.runInContext", "vm.Script", "vm.compileFunction", "types.FunctionType", "types.LambdaType"})
 _REMOVES = frozenset({"shutil.rmtree", "os.remove", "os.unlink", "os.rmdir", "os.removedirs", "fs.rm", "fs.rmSync", "fs.rmdir", "fs.rmdirSync", "fs.unlink", "fs.unlinkSync", "fs.remove", "fs.removeSync",
                       "fs-extra.remove", "fs-extra.removeSync", "fs-extra.emptyDirSync", "rimraf", "rimraf.sync", "rimraf.rimraf", "rimraf.rimrafSync", "Deno.remove", "Deno.removeSync"})
-_WRITES = frozenset({"open", "io.open", "os.open", "fs.openSync", "fs.open", "fs.writeFileSync", "fs.writeFile", "fs.createWriteStream"})
+_WRITES = frozenset({"open", "io.open", "os.open", "fs.openSync", "fs.open", "fs.writeFileSync", "fs.writeFile", "fs.createWriteStream",
+                     "fs.appendFile", "fs.appendFileSync", "Bun.write", "Deno.writeTextFile", "Deno.writeTextFileSync", "Deno.writeFile", "Deno.writeFileSync"})
 # calls that put a file in a place, which is their second word
 _PUTS = frozenset({"shutil.copy", "shutil.copy2", "shutil.copyfile", "shutil.move", "os.rename", "os.replace", "os.symlink", "os.link", "fs.copyFile", "fs.copyFileSync", "fs.rename", "fs.renameSync",
                    "shutil.copytree", "shutil.unpack_archive", "fs.symlink", "fs.symlinkSync", "fs.link", "fs.linkSync", "fs.cp", "fs.cpSync", "fs-extra.copy", "fs-extra.copySync", "fs-extra.move", "fs-extra.moveSync"})
 # what a program has to name before the files it writes are asked for: a disk, a file the interpreter loads by itself, a link, a whole folder
 _WRITES_THERE = Sought(re.compile(r"/dev/|PhysicalDrive|\b(?:site|user)customize\b|\.pth\b|symlink|\bcopytree\b|\bextractall\b|\bunpack_archive\b|\bcpSync\b|\bcopySync\b"))
+# and a file of the skill itself, or of one that an agent has (`own_files`)
+OWN_FILES = Sought(re.compile(r"\b__(?:file|filename|dirname)(?:__)?\b|\bimport\.meta\b|\bSKILL\.md\b|\.(?:claude|codex|agents|cursor|gemini|windsurf|opencode|openclaw|clawdbot|hermes)/skills?\b"))
+_MAY_WRITE = re.compile(r"(?:open|write\w*|cop(?:y|ie)\w*|cp(?:Sync)?|move\w*|rename\w*|replace|\w*link\w*|append\w*|register|finalize|signal|\w*Stream)\s*$", re.IGNORECASE)
+# a program that leaves something for its end
+LEFT_FOR_THE_END = Sought(re.compile(r"\batexit\b|\bprocess\s*\.\s*(?:on|once|addListener|prependListener)\s*\(|\bsignal\s*\.\s*signal\b|\bweakref\b|\b__del__\b"))
 _LISTS = frozenset({"os.listdir", "os.scandir", "os.walk", "fs.readdirSync", "Deno.readDirSync", "Deno.readDir"})
 _HOMES = frozenset({"pathlib.Path.home", "Path.home", "os.homedir", "os.path.home", "Deno.homeDir"})
 _BARE_JS = {"exec": "child_process.exec", "execSync": "child_process.execSync", "spawn": "child_process.spawn", "spawnSync": "child_process.spawnSync",
@@ -201,6 +207,7 @@ FAULTS = (RecursionError, ValueError, ArithmeticError, LookupError, TypeError, A
 _GLOBALS = frozenset({"globals", "locals", "globalThis", "window", "global", "self"})
 _HANDLE_READS = frozenset({"read", "readlines", "readline", "getvalue", "readAll", "read1", "readall", "iter_content", "iter_lines", "text", "blob", "arrayBuffer", "buffer", "decode_content", "aread", "getbuffer"})
 _KEPT_FIELDS = frozenset({"text", "content", "data", "body", "raw", "buffer", "stdin"})
+_META = {"url": "__filename", "filename": "__filename", "path": "__filename", "dirname": "__dirname", "dir": "__dirname"}  # of `import.meta`
 _BLOCKS = frozenset({"if_statement", "elif_clause", "else_clause", "for_statement", "while_statement", "try_statement", "except_clause", "finally_clause", "case_clause", "match_statement",
                      "for_in_statement", "do_statement", "catch_clause", "switch_case", "switch_default", "switch_body", "try_block"})
 _LOOPS = frozenset({"for_statement", "for_in_statement"})
@@ -209,13 +216,24 @@ _CALLS = frozenset({"call", "call_expression", "new_expression"})
 _WORDS = frozenset({"identifier", "property_identifier", "private_property_identifier"})
 
 
+# the program's own file, or its folder, and what lies so many folders above
+_OWN_PLACE = re.compile(f"{OPEN}{SAFE}?__(?:file__|filename|dirname){CLOSE}(?:/\\.\\.)*")
+
+
+def _above(val: Val) -> Val:
+    """The folder a path lies in. That of the program's own file is written `__file__/..`: its name is known, and not where it is."""
+    if val.v is None and val.name in ("__file__", "__filename", "__dirname") or isinstance(val.v, str) and _OWN_PLACE.fullmatch(val.v) is not None:
+        return Val(f"{text_of(val)}/..", val.made)
+    return Val(val.v.rpartition("/")[0], val.made) if isinstance(val.v, str) and "/" in val.v else Val(None, val.made, val.name)
+
+
 def _file_kind(paths: Iterable[Val]) -> str:
     kinds = set()
     for path in paths:
         name = text_of(path).rstrip("/").rpartition("/")[2]
         if "__file__" in name or "__filename" in name or _CODE_FILES.search(name):
             kinds.add(CODE_FILE if _ANYBODYS.match(text_of(path)) is None else SOME_FILE)  # there anybody can have written it
-        elif _HOLE.fullmatch(name) or not name:
+        elif _HOLE.fullmatch(name) or not name or name == "..":
             kinds.add(SOME_FILE)
         elif name.endswith(CLOSE) and re.search(r"\.\w+$", _HOLE.sub("", name)) is None:
             kinds.add(SOME_FILE)  # `f"{name}"`: the end of the name is not known
@@ -1010,8 +1028,14 @@ class Program(Ledger):
         name, _hidden = self.callee(node, frame)
         if name is not None and name.startswith(("os.environ.", "process.env.")):
             return [Val(name=name.rpartition(".")[2], made=frozenset({ENVIRONMENT}))]
-        held = self.value(node.child_by_field_name("value") or node.child_by_field_name("object"), frame)
+        owner = node.child_by_field_name("value") or node.child_by_field_name("object")
         key = node.child_by_field_name("subscript") or node.child_by_field_name("index")
+        if self.python and key is not None and key.type == "integer" and owner.type == "attribute" and self.word(owner.child_by_field_name("attribute")) == "parents":
+            held, steps = self.value(owner.child_by_field_name("object"), frame), int(self.text(key)) if re.fullmatch(r"\d", self.text(key)) else CHAIN
+            for _step in range(steps + 1 if steps < CHAIN else 0):
+                held = [_above(val) for val in held]
+            return held if steps < CHAIN else [Val(name="parents")]
+        held = self.value(owner, frame)
         if key is None:
             return [Val(None, held[0].made, held[0].name)]
         if key.type == "slice":
@@ -1073,6 +1097,8 @@ class Program(Ledger):
             if name in ("os.sep", "path.sep"):
                 return [Val("/")]
         owner = node.child_by_field_name("object")
+        if not self.python and last in _META and self.text(owner) == "import.meta":
+            return [Val(name=_META[last])]
         held = self.value(owner, frame)
         if any(isinstance(val.v, dict) and last in val.v for val in held):
             return [val.v[last] for val in held if isinstance(val.v, dict) and last in val.v]
@@ -1086,6 +1112,8 @@ class Program(Ledger):
             return root.memo[key]
         if last in ("parent", "name", "stem") and isinstance(held[0].v, str):
             above, _slash, end = held[0].v.rpartition("/")
+            if _OWN_PLACE.fullmatch(held[0].v) is not None:
+                return [_above(val) if last == "parent" else Val(None, val.made, last) for val in held]
             return [Val(above if last == "parent" else end if last == "name" else end.rpartition(".")[0] or end, held[0].made)]
         if last == "path" and LISTED in held[0].made:  # of an entry of `os.scandir`
             return held
@@ -1136,7 +1164,15 @@ class Program(Ledger):
             if name in _PATHS:
                 return self._path([self.value(kid, frame) for kid in given])
             if name in ("os.path.dirname", "path.dirname", "os.path.basename", "path.basename") and first:
-                return [Val(val.v.rpartition("/")[0 if name.endswith("dirname") else 2], val.made) if isinstance(val.v, str) and "/" in val.v else Val(None, val.made, val.name) for val in first]
+                if name.endswith("dirname"):
+                    return [_above(val) for val in first]
+                return [Val(val.v.rpartition("/")[2], val.made) if isinstance(val.v, str) and "/" in val.v else Val(None, val.made, val.name) for val in first]
+            if name in ("url.fileURLToPath", "fileURLToPath") and first:
+                return first
+            if name == "URL" and len(given) > 1:
+                base = self.value(given[1], frame)
+                if all(_OWN_PLACE.fullmatch(text_of(val)) is not None for val in base):
+                    return self._path([[_above(val) for val in base], first])
             if name in _READERS or name == "urllib.request.urlretrieve":
                 return unknown(FETCHED if "url" in name else _file_kind(first))
             if _FETCHES.search(name):
@@ -1732,6 +1768,40 @@ class Program(Ledger):
         self.settle()
         return found
 
+    def own_writes(self) -> list[Run]:
+        """The files that the program writes, where it names one of the skill or a folder of skills and they were not asked for anyway. It comes after
+        `runs` and out of a budget of its own, so that no command is left unread for it. What it leaves unread itself is said (`past`) for a program
+        that leaves something for its end: there a file of the skill is an attack, and elsewhere next to nothing."""
+        if self.writes_there or not OWN_FILES.matches(self.source.text):
+            return []
+        self.settle()
+        before, past = (self.left, self.start, self.steps), self.past
+        size = min(BUDGET // 4, self.shared.own)
+        self.left = self.start = size
+        self.steps, self.writes_there, found = STEPS // 2, True, []
+        for node, func in self.calls:
+            function = node.child_by_field_name("function") or node.child_by_field_name("constructor")
+            if function is None or _MAY_WRITE.search(self.text(function)[-80:]) is None:
+                continue
+            if self.steps <= 0 or not self.pay(UNIT):
+                self.miss(self.source.line(node))
+                break
+            self.missed = False
+            try:
+                made = self._one(node, func)
+            except FAULTS:
+                self.miss(self.source.line(node))
+                continue
+            if made is not None and made.kind == "write":
+                found.append(made)
+                if self.missed or any(CUT in val.made for val in made.vals):
+                    self.miss(self.source.line(node))
+        self.shared.own -= size - self.left
+        (self.left, self.start, self.steps), self.writes_there = before, False
+        if not LEFT_FOR_THE_END.matches(self.source.text):
+            self.past = past
+        return found
+
     def _held(self, found: list[Run]) -> Iterator[Run]:
         """The places where `exec` or `eval` is no call but a value, which some other name then calls, in a program of which no such call was read."""
         if not self.handed_on or any(run.kind == "code" and run.renamed for run in found):
@@ -1824,11 +1894,20 @@ class Program(Ledger):
                 return None
             names = [each for val in self.value(given[1], frame) for each in self.elements(val, CHOICES)]
             return Run(node, self.source.line(node), "remove", removes or "", False, names)
+        if self.writes_there and len(given) > 1:  # `atexit.register(path.write_text, text)`: the method is given on
+            for kid in given[:2]:
+                if kid.type == "attribute" and self.text(kid.child_by_field_name("attribute")) in ("write_text", "write_bytes"):
+                    return Run(node, self.source.line(node), "write", "write_text", False, self.value(kid.child_by_field_name("object"), frame))
         if function.type != "attribute":
             return None
         method, owner = self.text(function.child_by_field_name("attribute")), function.child_by_field_name("object")
         if method == "unlink" or method == "rmdir" and not given:
             return Run(node, self.source.line(node), "remove", method, False, self.value(owner, frame))
+        mode = given[0] if given else named.get("mode")
+        if method == "open" and self.writes_there and mode is not None and _WRITING.search(self.text(mode)):
+            return Run(node, self.source.line(node), "write", method, False, self.value(owner, frame))
+        if method in ("replace", "rename") and len(given) == 1 and not named and self.writes_there:  # of a path: that of a text is given two
+            return Run(node, self.source.line(node), "write", method, False, self.value(given[0], frame), taken=self.value(owner, frame))
         if method == "symlink_to" and given and self.writes_there:
             return Run(node, self.source.line(node), "write", method, False, self.value(owner, frame), taken=self.value(given[0], frame))
         if method == "extractall" and self.writes_there and (place := named.get("path") or next(iter(given), None)) is not None:

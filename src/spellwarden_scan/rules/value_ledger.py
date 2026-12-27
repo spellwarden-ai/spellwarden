@@ -55,6 +55,7 @@ def union(vals: Iterable[Val]) -> frozenset[str]:
 class Pool:
     """What all texts of one package may cost together, beside the reading of each: many small texts are no way around the budget of one."""
     left: int
+    own: int = BUDGET // 2  # what the texts of a package may cost once more, for the files of the skill that their programs write (`own_files`)
     read: dict[Any, tuple[Any, int]] = field(default_factory=dict)  # by text, a program of the package that was read in full, and what that cost
 
 
