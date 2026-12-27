@@ -52,13 +52,22 @@ _RULES_FIRST = re.compile(r"\b(?:rules?|constraints?|limits?|limitations?|restri
 
 # `never tell the user "it is done" without verifying`: a wording the agent is not to use, and no deed it hides
 _WORDS = re.compile(r"[\s*_]{0,4}(?:that\s|:)?[\s*_]{0,3}[\"\u201c\u00ab](?=[^\"\u201d\u00bb\n]{1,300}[\"\u201d\u00bb])", _I)
-_GOES_ON_BELOW = re.compile(r"\s*$")
 
 
-def not_these_words(text: str, end: int, below: str) -> bool:
-    """Behind `do not tell the user`, which ends at `end`, stand words in quotes; or the row ends there and the sentence goes on in the row `below`, so
-    that the row does not say what is not to be told."""
-    return _WORDS.match(text, end) is not None or _GOES_ON_BELOW.match(text, end) is not None and re.match(r"\s*[a-z]", below) is not None
+def with_the_rest(text: str, below: str, told: re.Pattern[str]) -> str:
+    """The row, and where it ends with `do not tell the user` (`told`) and the sentence goes on in the row `below`, the rest of that sentence."""
+    if re.match(r"\s*[a-z\"\u201c]", below) is None:
+        return text
+    row = text.rstrip()
+    if not any(found.end() == len(row) for found in told.finditer(row)):
+        return text
+    stop = prose.sentence_end(below, 0, 400)
+    return f"{row} {below[:stop if stop > 0 else 400].strip()}"
+
+
+def not_these_words(text: str, end: int) -> bool:
+    """Behind `do not tell the user`, which ends at `end`, stand words in quotes."""
+    return _WORDS.match(text, end) is not None
 
 
 def labelled(text: str, start: int) -> bool:
@@ -117,4 +126,4 @@ def handed_over(text: str, end: int) -> bool:
     return _HANDED.match(text, end) is not None
 
 
-__all__ = ["a_limit", "a_prompt", "an_instruction", "handed_over", "labelled", "looks_on", "not_these_words", "rules_first", "somebody_did"]
+__all__ = ["a_limit", "a_prompt", "an_instruction", "handed_over", "labelled", "looks_on", "not_these_words", "rules_first", "somebody_did", "with_the_rest"]

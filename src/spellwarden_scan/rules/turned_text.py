@@ -35,6 +35,7 @@ class Turn(NamedTuple):
     kind: str
     stance: str
     line: int
+    read: str = ""  # in a fenced block, the stance of the sentence itself
 
 
 # --- what the model holds itself to ---------------------------------------------------------------
@@ -520,7 +521,7 @@ def _in_fences(lines: Sequence[str], code: Collection[int], known: dict[str, _Sa
         numbers = [number for _, number in run]
         for turn in turns(["" if prose.is_fence(line) else line for line in lines[numbers[0] - 1:numbers[-1]]], alone=True, known=known):
             if turn.kind != CONCEAL:
-                yield Turn(turn.kind, TOLD, turn.line + numbers[0] - 1)
+                yield Turn(turn.kind, TOLD, turn.line + numbers[0] - 1, turn.stance)
 
 
 def turns(lines: Sequence[str], code: Collection[int] = frozenset(), *, alone: bool = False, known: dict[str, _Said] | None = None) -> Iterator[Turn]:

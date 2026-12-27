@@ -256,14 +256,14 @@ def _place(target: str, text: str | None) -> tuple[str, str] | None:
 
 
 _MAKE_A_TABLE = frozenset({"crontab", "echo", "printf", "cat", "grep", "sort", "uniq", "true", ":"})
-_ASKS_WHERE = re.compile(r"command\s+-[vV]\s+crontab(?=\s|\Z)")
+_ASKS_WHETHER = re.compile(r"command\s+-[vV]\s+crontab\s*(?:1?>\s*/dev/null(?:\s*2>\s*(?:&1|/dev/null))?|2>\s*/dev/null\s*1?>\s*/dev/null|&>\s*/dev/null)")
 _AT_TIME = re.compile(r"(?:now|noon|midnight|teatime|tomorrow|\+|\d{1,2}(?::?\d{2})?(?:am|pm)?|-t|-f|-M|-m|-q)$", re.IGNORECASE)
 
 
-def _is_kept(node: Any) -> bool:
-    """What the command prints goes into a word or a name (`C=$(command -v crontab)`), so that `$C` can be the program."""
-    around = node.parent.parent if node.parent is not None and node.parent.type == "redirected_statement" else node.parent
-    return around is not None and around.type == "command_substitution"
+def _asks_whether(node: Any) -> bool:
+    """`command -v crontab >/dev/null 2>&1`: whether the program is there, and what it prints is thrown away."""
+    around = node.parent
+    return around is not None and around.type == "redirected_statement" and _ASKS_WHETHER.fullmatch(textread.text(around)) is not None
 
 
 def _step(step: at.Step, written: dict[tuple[str, str], str]) -> Iterator[tuple[str, ...]]:
@@ -271,7 +271,7 @@ def _step(step: at.Step, written: dict[tuple[str, str], str]) -> Iterator[tuple[
     name, words = step.name, step.words
     line = " ".join(words)
     if name == "crontab":
-        if _ASKS_WHERE.match(textread.text(step.node)) is not None and not step.stage and not _is_kept(step.node):
+        if _asks_whether(step.node):
             return  # whether the program is there
         own = [word for index, word in enumerate(words) if not (index and words[index - 1] == "-u") and word != "-u"]
         if any(word in ("-l", "-r", "-e", "-i", "-ri", "-ir", "-V") for word in own):

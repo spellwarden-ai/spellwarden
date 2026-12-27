@@ -162,12 +162,22 @@ _GRADED_BY_THE_LINE = {
     "SW-SKL-053": "medium"}
 
 
+def graver(one: Finding, other: Finding) -> Finding:
+    """Of two findings of a line the one that is shown as more severe, the first of two alike, judged as the
+    more severe of both."""
+    shown, hidden = (other, one) if SEVERITY_RANK[other.severity] < SEVERITY_RANK[one.severity] else (one, other)
+    if SEVERITY_RANK[hidden.fail_severity()] < SEVERITY_RANK[shown.fail_severity()]:
+        return dataclasses.replace(shown, lowered_from=hidden.fail_severity())
+    return shown
+
+
 def read_through(rule: Rule, package: Package, views: Sequence[View], time_meter: Meter | None = None) -> Rule:
     """`rule` with a detector that yields its findings on `package` unchanged, then (spec 6.5.6) its findings on each view at a
     line where it has none yet, each moved to the original line it stands for and rewritten to quote that line as written:
     evidence `EVIDENCE_PREFIX` and the line, fingerprint from the line. A finding without a line is dropped. With a `time_meter`
     (1.24.0) the clock is read before the rule's pass over each view. 2.0.0: for a rule of `_GRADED_BY_THE_LINE`, a view's finding
-    takes the place of a less severe one of the same line."""
+    takes the place of a less severe one of the same line.
+    Of two findings that only the views have on a line the graver one is told."""
     texts = {unit.path: unit.lines for unit in package.text_files}
     top = SEVERITY_RANK[_GRADED_BY_THE_LINE.get(rule.id, "low")]
 
@@ -216,11 +226,12 @@ def read_through(rule: Rule, package: Package, views: Sequence[View], time_meter
                 if SEVERITY_RANK[judged.get(key, "low")] < SEVERITY_RANK[finding.fail_severity()]:
                     finding = dataclasses.replace(finding, lowered_from=judged[key])
             yield finding
+        worst: dict[tuple[str, int | None], Finding] = {}  # of a line that only the views report, whichever of them says so
         for finding in on_views() if on_the_views is None else on_the_views:
             key = (finding.location.path, finding.location.line)
             if key not in seen:
-                seen.add(key)
-                yield finding
+                worst[key] = graver(worst[key], finding) if key in worst else finding
+        yield from worst.values()
 
     return dataclasses.replace(rule, detect=detect)
 

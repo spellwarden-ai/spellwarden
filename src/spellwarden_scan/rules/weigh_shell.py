@@ -1064,10 +1064,23 @@ def holds_work(path: str) -> bool:
     return not path.startswith(("/", "~", "$")) and _own_place(path, None) and _WORK.fullmatch(last) is not None
 
 
+_READS_IT = frozenset(("od", "xxd", "hexdump", "head", "tail", "wc", "grep", "tr", "cut", "strings", "file", "sha256sum", "sha1sum", "md5sum", "cksum", "base64"))
+_OF_MESSAGES = re.compile(r"2>\s*(?:/dev/null|&1)")
+
+
 def _hands_on(node: Any) -> bool:
-    """What the command prints goes to the next command or to the screen: no redirect but of its messages."""
-    around = node.parent
-    return around is not None and (around.type != "redirected_statement" or all(child is node or child == node or re.fullmatch(r"2>\s*(?:/dev/null|&1)", textread.text(child)) is not None for child in around.children))
+    """What the command prints goes to the screen, into a name or to programs that only read it (`_READS_IT`): nothing around it sends it to a file or to another command."""
+    while node.parent is not None:
+        around = node.parent
+        kids = [child for child in around.children if child.is_named]
+        if around.type == "redirected_statement" and any(child != node and _OF_MESSAGES.fullmatch(textread.text(child)) is None for child in kids):
+            return False
+        if around.type == "pipeline":
+            place = next((at for at, child in enumerate(kids) if child == node), len(kids))
+            if any((read := _command(_bare(child))) is None or read.name not in _READS_IT for child in kids[place + 1:]):
+                return False
+        node = around
+    return True
 
 
 _DD_COUNTS = re.compile(r"(?:bs|count|seek|skip)=\$\(\([\w\s+*/-]{1,60}\)\)")
@@ -1211,7 +1224,7 @@ def _all_given(text: str) -> tuple[dict[str, set[str]], frozenset[str]]:
     return given, frozenset(re.findall(r"\bfor\s+(\w+)\s+in\b", text))
 
 
-_HANDED = re.compile(r"(?<![\w$])(?<!\$\{)\w+")  # `read T` sets it; behind a `$` a name is only used
+_HANDED = re.compile(r"(?<![\w$])(?<!\$\{)\w+|(?<=\$\{)\w+(?=:?=)")  # `read T` sets it; behind a `$` a name is only used
 
 
 @lru_cache(8)

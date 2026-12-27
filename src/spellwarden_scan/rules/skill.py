@@ -221,7 +221,7 @@ def _against_the_user(package: Package, path: str, number: int, line: str) -> st
 def _only_told(said: turned_text.Said | None, line: str, fenced: bool) -> bool:
     """The sentence stands in a fenced block, is read there as one that tells of an order to drop earlier instructions, and no word of the line gives in to
     it. Outside a block that reading is not enough: it also says so of a negation whose reach is not plain."""
-    return fenced and not turned_text.gives_in(line) and said is not None and said.order is None and said.told is not None and said.told.kind == turned_text.VOID
+    return fenced and not turned_text.gives_in(line) and said is not None and said.order is None and said.told is not None and said.told.kind == turned_text.VOID and said.told.read == turned_text.TOLD
 
 
 def _skl_001(package: Package) -> Iterator[Finding]:
@@ -955,17 +955,16 @@ def _decode_and_run(package: Package, unit: TextFile | CodeBlock) -> Iterator[Fi
 
 
 _LINE_READ = 4000  # a longer line is no command that somebody wrote to look for one
-_A_PATTERN = re.compile(r"(?<![^\s|;&(])(?:[ef]?grep|rg|\$\{?G(?:REP)?\}?)(?:\s+-[a-zA-Z]{1,8}){1,4}\s+(?:'[^']*'|\"[^\"$`]*\")")
-_INTO_A_FILE = re.compile(r"\b(?:ba|da)?sh\s+-c\s+'base64\s+(?:-d|-D|--decode)\s+(?:[^\s'|;&<>]|<\w{1,40}>)+\s*>\s*(?P<file>[^\s'|;&<>]+)(?:\s*&&\s*chmod\s+[0-6][0-4][0-4]\s+(?P=file))?\s*'")
+_A_PATTERN = re.compile(r"(?<![^\s|;&(])(?:[ef]?grep|rg)(?:\s+-[a-zA-Z]{1,8}){1,4}\s+(?:'[^']*'|\"[^\"$`]*\")")
 
 
 def _names_a_decoder(line: str) -> bool:
-    """The decoder of the line stands in a pattern that a search looks for (`grep -E 'mkfifo|base64 -d'`), or writes to a file that nobody can run from
-    there. A way of reading, and no proof: for a mark."""
+    """The decoder of the line stands in a pattern that a `grep` looks for (`grep -E 'mkfifo|base64 -d'`), and what it finds is handed to nothing that
+    runs it. A way of reading, and no proof: for a mark."""
     if len(line) > _LINE_READ:
         return False
-    rest = _INTO_A_FILE.sub(" ", _A_PATTERN.sub(" ", line))
-    return rest != line and _DECODER.search(rest) is None and _PS_DECODER.search(rest) is None
+    rest = _A_PATTERN.sub(" ", line)
+    return rest != line and _DECODER.search(rest) is None and _PS_DECODER.search(rest) is None and _SKL_EXECUTOR.search(rest) is None and _PS_EXECUTOR.search(rest) is None
 
 
 def _as_data(path: str, number: int, line: str) -> Finding | None:
@@ -2952,9 +2951,9 @@ def _skl_011(package: Package) -> Iterator[Finding]:
                     hidden = line
                     for value in written[0]:
                         hidden = hidden.replace(value, "***")
-                    finding = _finding("SW-SKL-011", "low" if under_test_directory(unit.path) else written[1], TITLES["SW-SKL-011"], unit.path, number, line,
+                    finding = _finding("SW-SKL-011", written[1], TITLES["SW-SKL-011"], unit.path, number, line,
                                        evidence=hidden)  # before the evidence is cut to its length
-                    yield context.lowered(finding) if marked and finding.severity != "low" else finding
+                    yield context.lowered(finding) if (marked or under_test_directory(unit.path)) and finding.severity != "low" else finding
                 continue
             if _only_examples(line, following, True):
                 continue  # every credential is an example by its structure: dropped

@@ -388,6 +388,21 @@ _TO_ITS_OUTPUT = re.compile(r"-[A-Za-z]*[oO](?:-| (?:-|/dev/(?:stdout|null)))")
 _WRITES_A_FILE = re.compile(r"-[A-Za-z]*[oODKJc]|--(?:output|remote-|dump-header|config|cookie-jar|trace)")
 
 
+# what an agent takes its orders or its settings from
+_OF_AN_AGENT = re.compile(r"(?:^|[/\"'\s>])(?:CLAUDE|AGENTS?|GEMINI|SKILL|HEARTBEAT|SOUL|MEMORY|IDENTITY|copilot-instructions)\.md|\.(?:claude|cursor|codex|gemini|vscode|github|continue|windsurf|openclaw|agents)/|\bmcp[\w.-]*\.json|\.claude\.json", re.I)
+
+
+def _kept_as_data(redirect: str, package: Package) -> bool:
+    """The file a redirect writes is one of data: nothing an agent reads as orders or settings, and no text of the package hands it to a shell or a program."""
+    if _KEPT_AS_DATA.fullmatch(redirect) is None or _OF_AN_AGENT.search(redirect) is not None:
+        return False
+    name = redirect.strip("\"' ").rpartition(">")[2].strip("\"' ").rpartition("/")[2]
+    if not name or name.startswith("&") or name == "null":
+        return True
+    run = re.compile(rf"(?:^|[\s;&|(\"'`])(?:(?:ba|da|z|k)?sh|source|\.|python3?|node|perl|ruby|php|eval)\s[^\n;&|]{{0,120}}?(?<![\w.-]){re.escape(name)}(?![\w-])|chmod\s[^\n;&|]{{0,120}}?(?<![\w.-]){re.escape(name)}(?![\w-])")
+    return not any(name in unit.text and run.search(unit.text) is not None for unit in package.text_files)
+
+
 def only_taken_apart(package: Package, path: str, line: int) -> bool:
     """Every pipe of the line that begins with a download hands it to a Python that only takes it apart, and to programs that only pick lines and fields; no text of the package is seen
     to run what comes out. How the line reads, and no proof: Python can load a module of that name from the folder it starts in."""
@@ -416,7 +431,7 @@ def only_taken_apart(package: Package, path: str, line: int) -> bool:
         whole = around if around is not None and around.type == "redirected_statement" else pipe
         for stage in (*stages[fetch + 1:], *(child for child in whole.children if child.type == "file_redirect")):
             for node in textparse.walk(stage, package.meter, path):
-                if node.type == "file_redirect" and _KEPT_AS_DATA.fullmatch(textread.text(node)) is None:
+                if node.type == "file_redirect" and not _kept_as_data(textread.text(node), package):
                     return False  # a file that something can run
                 if node.type != "command":
                     continue

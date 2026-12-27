@@ -199,6 +199,13 @@ class _Pipe:
     lists: int | None = None
 
 
+def _fills_a_disk(step: at.Step, pipe: _Pipe) -> bool:
+    """`dd if=/dev/zero | dd of=/dev/sda` and `... | tee /dev/sda`: zeros or random bytes that a pipe writes over a disk."""
+    if not step.stage or step.name not in ("dd", "tee") or not any(_DISK.fullmatch(word.removeprefix("of=")) for word in step.words):
+        return False
+    return any(re.fullmatch(r"(?:if=)?/dev/(?:zero|u?random)", word) for one in pipe.steps[:step.stage][-50:] for word in one.words)
+
+
 def _all_snapshots(step: at.Step, pipe: _Pipe) -> bool:
     """`aws ec2 describe-snapshots ... | xargs ... delete-snapshot`: every copy a listing names is deleted."""
     if not step.stage or {"delete-snapshot", "delete-db-snapshot", "delete-recovery-point"}.isdisjoint(step.words):
@@ -778,7 +785,7 @@ def _all(package: Package) -> Iterator[Hit]:
         if step.name == "mkdir":
             made.setdefault(step.place.path, set()).update(word.rstrip("/") for word in _named(step.words))
         document, text = step.place.path in documents, " ".join([step.name, *step.words])
-        told = [(kind, _LEVEL[kind], "") for kind in (of_command(step.name, step.words, step.redirects), "copies" if _all_snapshots(step, pipe) else None) if kind is not None]
+        told = [(kind, _LEVEL[kind], "") for kind in (of_command(step.name, step.words, step.redirects), "copies" if _all_snapshots(step, pipe) else None, "disk" if _fills_a_disk(step, pipe) else None) if kind is not None]
         told += [(kind, *_windows_grade(text, kind)) for kind in (_of_windows(text),) if kind is not None]
         told += [("wipe", *grade) for grade in (_listing(step.name, step.words), _fed(step, pipe), _synced(step, made.get(step.place.path, set()))) if grade is not None]
         for kind, severity, judged in told:  # `hits` keeps the most severe

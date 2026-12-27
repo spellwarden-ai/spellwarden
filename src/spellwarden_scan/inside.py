@@ -32,6 +32,7 @@ from spellwarden_scan.rules.textparse import ParserUnavailable
 # (names an install command, reads its own settings, holds an example key)
 AT_INSTALL = frozenset(f"SW-SKL-{number}" for number in ("004", "007", "008", "012", "013", "037", "043", "044", "045", "049"))
 AT_START = frozenset(f"SW-SKL-{number}" for number in ("004", "008", "043", "044"))
+_ONLY_READS_SO = " (from the way the line reads, which is no proof)"
 FILE_MAX = 2 * 2**20  # a file past this is read for the behaviours below and not by the rules
 FILES_MAX = 60
 START_MAX = 2**20
@@ -454,7 +455,8 @@ def _judge(ecosystem: str, files: _Files, rules: RuleSet, deadline: Deadline | N
                 continue
             for finding in result.findings:
                 if SEVERITY_RANK[finding.fail_severity()] <= SEVERITY_RANK["high"]:  # also one that is only shown milder
-                    seen.append(Seen(severity, path, finding.location.line or 1, finding.title, finding.rule_id))
+                    title = finding.title + (_ONLY_READS_SO if finding.lowered_from else "")
+                    seen.append(Seen(severity, path, finding.location.line or 1, title, finding.rule_id))
     seen = [replace(one, severity="medium") if paths.get(one.path, 0) > 1 else one for one in seen]
     missed = frozenset(files.missed)
     if missed:

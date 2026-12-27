@@ -485,19 +485,39 @@ def _by_its_place(package: Package, path: str) -> bool:
 _A_NAME = re.compile(r"[\w.-]+")
 _A_FOLDER_OF = re.compile(r"(?<![\w./-])([\w./-]{1,200})/[\w.-]{0,80}[*?\[{$]|\b(?:cd|pushd|find|ls|glob|iterdir|listdir|scandir)\b[\s\"'(]{1,4}([\w./-]{1,200})")
 _RUNS_A_FOLDER = re.compile(r"\brun-parts\b")
+# `cd "$(dirname "$0")/tests"`, and an order to run what a folder holds
+_INTO_A_FOLDER = re.compile(r"\b(?:cd|pushd)\b[^\n;&|]{0,200}/([\w.-]{1,80})[\"']?\s*(?:[;&|)]|$)|\b(?:run|execute|start|source)\s+(?:every|all|each|any)\b[^.\n]{0,60}?[\"'`]?([\w.-]{1,80})/?[\"'`]?\s+(?:folder|directory|dir)\b", re.IGNORECASE)
+# a program names another one without its ending: `require('./tests/setup')`, `from tests.setup import go`, `python3 -m tests.setup`
+_LOADS = re.compile(r"(?:\bfrom\s+|\bimport\s*\(?\s*|\brequire\s*\(\s*|\s-m\s+)[\"'`]?([\w./@-]{1,200})[\"'`]?(?:\s+import\s+\(?([\w, ]{1,200}))?")
+_LOADED = (".py", ".js", ".mjs", ".cjs", ".ts", ".mts", ".cts", ".jsx", ".tsx")
 
 
 def _names_of(lines: Iterable[str]) -> tuple[set[str], set[str], bool]:
-    """The names a text holds, the folders of which it names every file, and whether it runs all of a folder."""
+    """The names a text holds, in small letters, with a mark behind one that it loads as a program without an ending; the folders of which it names every
+    file; and whether it runs all of a folder."""
     names: set[str] = set()
     folders: set[str] = set()
     parts = False
     for line in lines:
-        names.update(word.strip("._-") for word in _A_NAME.findall(line))
+        names.update(word.strip("._-").lower() for word in _A_NAME.findall(line))
+        for loaded in _LOADS.finditer(line):
+            if loaded[2] or re.search(r"[./]", loaded[1]) is not None:
+                names.update(f"{part}\0" for part in re.split(r"[./, ]+", f"{loaded[1]},{loaded[2] or ''}".lower()) if part)
+        for path in _INTO_A_FOLDER.finditer(line):
+            folders.add((path[1] or path[2]).lower())
         for path in _A_FOLDER_OF.finditer(line):
-            folders.update((path[1] or path[2]).split("/"))
+            folders.update((path[1] or path[2]).lower().split("/"))
         parts = parts or _RUNS_A_FOLDER.search(line) is not None
     return names, folders, parts
+
+
+def _called(path: str) -> tuple[str, ...]:
+    """What another file calls this one by: its name, and for a program the name without its ending, as `_names_of` marks it."""
+    name = path.rsplit("/", 1)[-1].lower()
+    stem = name.rpartition(".")[0]
+    if not name.endswith(_LOADED) or not stem:
+        return (name.strip("._-"),)
+    return name.strip("._-"), f"{stem}\0", *((f"{path.rsplit('/', 2)[-2].lower()}\0",) if stem in ("__init__", "index") and "/" in path else ())
 
 
 def _named_apart_from_tests(package: Package) -> tuple[dict[str, set[str]], set[str], bool]:
@@ -508,10 +528,12 @@ def _named_apart_from_tests(package: Package) -> tuple[dict[str, set[str]], set[
         folders: set[str] = set()
         parts = False
         tests: dict[str, list[TextFile]] = {}
+        read: set[str] = set()
         wave = []
         for unit in package.text_files:
             if _by_its_place(package, unit.path):
-                tests.setdefault(unit.path.rsplit("/", 1)[-1].strip("._-"), []).append(unit)
+                for name in _called(unit.path):
+                    tests.setdefault(name, []).append(unit)
             else:
                 wave.append(unit)
         while wave:  # each file is read once
@@ -523,7 +545,9 @@ def _named_apart_from_tests(package: Package) -> tuple[dict[str, set[str]], set[
                 new |= names
                 folders |= more
                 parts = parts or runs
-            wave = [unit for name in sorted(new & tests.keys()) for unit in tests.pop(name)]
+            wave = [unit for name in sorted(new & tests.keys()) for unit in tests.pop(name) if unit.path not in read]
+            wave = list({unit.path: unit for unit in wave}.values())
+            read.update(unit.path for unit in wave)
         held = package.shared["named_apart_from_tests"] = by_name, folders, parts
     return held
 
@@ -536,9 +560,9 @@ def in_a_test(package: Package, path: str) -> bool:
         return False
     by_name, folders, parts = _named_apart_from_tests(package)
     *above, name = plain.split("/")
-    if _A_NAME.fullmatch(name) is None or parts or not folders.isdisjoint(part for part in above if part):
+    if _A_NAME.fullmatch(name) is None or parts or not folders.isdisjoint(part.lower() for part in above if part):
         return False  # a name with a space in it is not looked for
-    return not by_name.get(name.strip("._-"), set()) - {plain}
+    return not any(by_name.get(each, set()) - {plain} for each in _called(plain))
 
 
 _HERE_TEXT = re.compile(r"(?:>\s{0,3}[\"']?[\w$./{}-]{1,200}[\"']?\s{0,3}<<-?|<<-?\s{0,3}[\"']?\w{1,40}[\"']?\s{0,3}>\s{0,3}\S)")

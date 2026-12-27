@@ -199,7 +199,9 @@ _AS_A_PATTERN = re.compile(rf"\b{_A_FETCH}(?:\\+[sSbBwW.(]|\s?\.[*+]|\|[\w(])|(?
 _QUOTED = re.compile(r"\"(?:[^\"\\]|\\.)*\"|'(?:[^'\\]|\\.)*'|`[^`]*`")
 _PRINTED = re.compile(r"\s*(?:echo|printf|print|warn|info|log|say|Write-(?:Output|Host|Error|Warning))(?:\s+-[neE]+)?[\s(]+(?:\"(?:[^\"\\$`]|\\.|\$(?!\())*\"|'[^']*')\s*\)?\s*(?:>&2)?\s*;?\s*", re.I)
 _ADDRESS_OF_A_FILE = re.compile(r"://[^\s\"'`]*\.(?:tar(?:\.\w{2,4})?|tgz|zip|gz|xz|deb|rpm|dmg|exe|msi|whl|jar|sig|asc|sha256|sha512)(?![\w./?#$-])", re.I)
-_ONLY_PICKS = re.compile(r"\s*(?:(?:jq|grep|cut|head|tail|tr|sort|uniq|wc|tar|gunzip|sha256sum|shasum)(?:\s[^&;<>`]*)?)?(?:2?>\s?/dev/null\s*)?[)\"'`]*\s*(?:\\\s*)?")
+_ONLY_PICKS = re.compile(r"\s*(?:(?:jq|grep|cut|head|tail|tr|sort|uniq|wc|tar|gunzip|sha256sum|shasum)(?:\s[^&;<>`]*)?)?(?:2?>\s?/dev/null)?")
+_AT_THE_END = " \t)\"'`\\"  # what closes the text around the command
+_UNPACKS = re.compile(r"\s*(?:tar|gunzip)\b")
 _FIELD = re.compile(r"\s*(?:jq|grep|cut)\s")
 _HEADERS = re.compile(r"curl\s+(?:-[a-zA-Z]+\s+)*-[a-zA-Z]*I[a-zA-Z]*\s")
 _SPAN = re.compile(r"`([^`]+)`")
@@ -210,19 +212,23 @@ _CALL_NAMED = re.compile(r"\b(?:requests\.get|(?:urllib\.)?(?:request\.)?urlopen
 _HOW_IT_IS = re.compile(r"https?://[^\s\"'`|?#]{1,200}/(?:healthz?|ping|status|ready|readyz|livez|version|heartbeat)/?(?=[\"'`\s)|]|\Z)", _I)
 
 
+def _only_picks(stage: str) -> bool:
+    return _ONLY_PICKS.fullmatch(stage.rstrip(_AT_THE_END)) is not None
+
+
 def _only_named(line: str) -> bool:
     """A sentence or a row of a table names a function that asks for a page, in a code span and without an address: a remark about code."""
     spans = _SPAN.findall(line)
     return "://" not in line and any(_CALL_NAMED.search(span) is not None for span in spans) and _ANY.search(_SPAN.sub(" ", line)) is None \
-        and not any(re.search(r"\bcurl\s|[|;&]|\$\(", span) is not None for span in spans)
+        and not any(re.search(r"\bcurl\s|[|;&]|\$\(|\b(?:exec|eval|compile|system|loads|run|Popen)\b", span) is not None for span in spans)
 
 
 def _asks_how_it_is(line: str, near: Sequence[str]) -> bool:
-    """The one address of the line is the one a server answers with how it is, nothing takes or keeps the answer but a program that picks from it, and nothing near it runs one."""
-    if line.count("://") != 1 or _HOW_IT_IS.search(line) is None or len(_ANY.findall(line)) != 1 or re.search(r"\b(?:eval|source|sh|bash)\s|<\(|[&;]\s*\S|\s(?:-[a-zA-Z]*[oO]|--output|--remote-name|-OutFile)\b(?!\s+/dev/null)", line) is not None \
+    """The one address of the line is the one a server answers with how it is, no name is given the answer, nothing takes or keeps it but a program that picks from it, and nothing near it runs one."""
+    if line.count("://") != 1 or _HOW_IT_IS.search(line) is None or len(_ANY.findall(line)) != 1 or re.search(r"\b(?:eval|source|\w{0,4}sh)\s|<\(|[&;]\s*\S|^\s*(?:export\s+|const\s+|let\s+|var\s+)?[\w.$]+\s*=|\s(?:-[a-zA-Z]*[oO]|--output|--remote-name|-OutFile)\b(?!\s+/dev/null)", line) is not None \
             or any(_RUN_NEAR.search(text[:2000]) for text in near):
         return False
-    return all(_ONLY_PICKS.fullmatch(stage) is not None for stage in _STAGE.split(line)[1:])
+    return all(_only_picks(stage) and _UNPACKS.match(stage) is None for stage in _STAGE.split(line)[1:])
 
 
 def _brings_no_page(line: str, near: Sequence[str]) -> bool:
@@ -239,7 +245,7 @@ def _brings_no_page(line: str, near: Sequence[str]) -> bool:
     if re.search(r"[&;]\s*\S", line) is not None:
         return False
     first, *stages = _STAGE.split(line.replace("\\|", "|"))
-    if not all(_ONLY_PICKS.fullmatch(stage) for stage in stages):
+    if not all(_only_picks(stage) for stage in stages):
         return False
     if _ADDRESS_OF_A_FILE.search(first) is not None:
         return True

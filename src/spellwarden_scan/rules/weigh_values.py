@@ -320,6 +320,11 @@ def whole_key(value: str) -> bool:
     return found is not None and found["first"] != found["second"] and generated(value)
 
 
+def _of_aws(words: Sequence[str], value: str) -> bool:
+    """The secret half of a key of AWS, which has a length and an alphabet of its own and no letters in front that name it."""
+    return "aws" in words and "secret" in words and re.fullmatch(r"[A-Za-z0-9/+]{40}", value) is not None
+
+
 def written_out(line: str, near: str = "") -> tuple[tuple[str, ...], str, bool] | None:
     """`(values, severity, marked)` of the values that `line` gives a name for a secret in one of these spellings, or None: medium when one of them is a generated one,
     low for a word with digits as the password of a setting (`DB_PASSWORD=Summer2024`), of an address or of a program that is given one (`mysql -p`), which
@@ -339,7 +344,7 @@ def written_out(line: str, near: str = "") -> tuple[tuple[str, ...], str, bool] 
             continue
         if _NO_VALUE.match(value) is None and re.search(r"\d", value) is not None and re.search(r"[A-Za-z]", value) is not None and generated(value):
             values[value] = "medium"
-            if not whole_key(value) or _of_a_thing(words, value, line, near):
+            if not whole_key(value) and not _of_aws(words, value) or _of_a_thing(words, value, line, near):
                 marked.add(value)
     plain = _PLAIN_PASSWORD.match(line)
     if plain is not None and P.PLACEHOLDER.search(plain[1]) is None and re.search(r"[A-Za-z]", plain[1]) is not None and re.search(r"\d", plain[1]) is not None and _IN_GUIDES.fullmatch(plain[1]) is None and not stands_for_one(plain[1]):
