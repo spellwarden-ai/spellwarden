@@ -1903,7 +1903,7 @@ def of_command(package: Package, path: str, text: str) -> list[str] | None:
         return None
     text = _BEFORE_COMMAND.sub("", text)
     found: list[str] = []
-    spans = [*itertools.islice((match[1] for match in re.finditer(r"`{1,3}([^`]{4,4000})`{1,3}", text) if fv.tells(match[1])), _SPANS + 1)]
+    spans = [*itertools.islice((text[start:end] for start, end, _paired in prose.spans(text) if fv.tells(text[start:end])), _SPANS + 1)]
     if len(spans) > _SPANS:
         found.append("critical")
     for part in dict.fromkeys((text, *spans[:_SPANS])):
@@ -2034,10 +2034,11 @@ def _whole(package: Package) -> list[tuple[textmap.Source, dict[int, str]]]:
     return found
 
 
-_SPAN = re.compile(r"(?<!`)`([^`\n]{4,2000})`(?!`)")
 _STARTS = re.compile(r"\s*(?:\$\s+)?(?:sudo\s+(?:-\S+\s+)*)?(?:(?:curl|wget|https?|xh|iwr|irm|sh|bash|zsh|dash|ksh|source|\.|python[\d.]*|node|perl|ruby|php|chmod|mv|cp|install|tar|unzip|pip3?|pipx|uv|dpkg|rpm|apt|apt-get|dnf|yum|cd)\s|\.{0,2}/\S|~/\S)")
 _A_PATH = re.compile(r"\s*[^\s;|&]+\s*")
 _IS_STARTED = re.compile(r"\b(?:run|runs|execute|start|launch|call|invoke)\s+(?:\w+\s+){0,2}\Z", re.I)  # what stands before a path that is started and not only named
+_ALLOWED = re.compile(r"\s*(?:sudo\s+)?chmod\s+\S+\s+(\S+)\s*")  # a path that stands alone behind it is started, and not only named
+_SOON = 4  # lines between the two
 _VERB = re.compile(r"\b(?:run|execute|start|launch|call|invoke|use|type|paste|enter)\s+(?:\w+\s+){0,2}\Z", re.I)
 _TO_FILL_IN = re.compile(r"(?<=[\w./-])(?<!//)<[A-Za-z][\w .-]{0,40}>")
 _TOLD = 400  # commands between backticks in the prose of one document that are read
@@ -2048,19 +2049,23 @@ def _in_prose(package: Package) -> Iterator[textmap.Source]:
     for unit in package.text_files:
         if not package._is_markdown(unit.path) or "`" not in unit.text:
             continue
-        code, count = prose.code_lines(unit), 0
+        code, count, made = prose.code_lines(unit), 0, dict[str, int]()
         for number, line in enumerate(unit.lines, start=1):
             if "`" not in line or number in code or len(line) > 20_000:
                 continue
-            for span in _SPAN.finditer(line):
-                if _STARTS.match(span[1]) is None or _A_PATH.fullmatch(span[1]) is not None and _IS_STARTED.search(line[max(0, span.start() - 60):span.start()]) is None:
+            for start, end, _paired in prose.spans(line):
+                command, begins = line[start:end], start - 1
+                if (allowed := _ALLOWED.fullmatch(command)) is not None:
+                    made[allowed[1].removeprefix("./")] = number
+                if _STARTS.match(command) is None or _A_PATH.fullmatch(command) is not None and _IS_STARTED.search(line[max(0, begins - 60):begins]) is None \
+                        and number - made.get(command.strip().removeprefix("./"), -_SOON - 1) > _SOON:
                     continue
                 count += 1
                 if count > _TOLD:
                     break
-                verb = _VERB.search(line, max(0, span.start() - 60), span.start())
-                kind = _FORBIDDEN if forbidden.forbids(line, 0, span.start() if verb is None else verb.start()) == forbidden.GOVERNS else _PROSE
-                yield textmap.Source(unit.path, "bash", kind, _TO_FILL_IN.sub("X", span[1]), number, package.meter)
+                verb = _VERB.search(line, max(0, begins - 60), begins)
+                kind = _FORBIDDEN if forbidden.forbids(line, 0, begins if verb is None else verb.start()) == forbidden.GOVERNS else _PROSE
+                yield textmap.Source(unit.path, "bash", kind, _TO_FILL_IN.sub("X", command), number, package.meter)
             if count > _TOLD:
                 yield textmap.Source(unit.path, "bash", _PAST, line[:80], number, package.meter)
                 break

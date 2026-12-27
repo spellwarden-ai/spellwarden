@@ -97,6 +97,22 @@ def _spans(line: str) -> dict[int, int]:
     return found
 
 
+def spans(line: str) -> list[tuple[int, int, bool]]:
+    """What stands between the backticks of a line, `(start, end, a code span)`, in the order it stands. One backtick that belongs to no
+    span shifts every pair behind it, so each text between a run and the next one of its length is given, a code span by CommonMark's rule
+    or not. Spans of every length count: a reader that wants none of a few characters leaves them out after they were paired."""
+    found: list[tuple[int, int, bool]] = []
+    done = 0  # where the last code span ends
+    for opens, end in sorted(_spans(line).items()):
+        run = _TICKS.match(line, opens)
+        size = run.end() - opens if run is not None else 1
+        if opens + size < end - size:
+            found.append((opens + size, end - size, opens >= done))
+        if opens >= done:
+            done = end
+    return found
+
+
 def _split(line: str, inside: bool) -> Iterator[tuple[bool, str, bool]]:
     """The parts of a line in and out of HTML comments: `(in a comment, text, the comment ends here)`. The mark of a comment inside a
     code span names a comment and opens none; of a comment and a span the one that starts first counts."""
