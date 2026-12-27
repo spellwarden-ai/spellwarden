@@ -689,10 +689,10 @@ def test_pinned_clone_in_an_if_negation_is_quiet():
     assert run(**{"scripts/setup.sh": script}) == []
 
 
-def test_clone_window_counts_significant_commands_only():
+def test_a_clone_runs_however_many_commands_stand_between():
     clone = "git clone https://github.com/example-org/tool.git dir"
     far = ["#!/bin/sh", clone] + ["ls -l"] * 6 + ["cd dir", "npm install"]
-    assert run(**{"scripts/setup.sh": "\n".join(far) + "\n"}) == []
+    assert len(run(**{"scripts/setup.sh": "\n".join(far) + "\n"})) == 1  # 2.0.0: `cloned_files` follows the folder, not a window
     near = ["#!/bin/sh", clone] + ["ls -l"] * 3 + ["echo a", ":", "then", "cd dir", "npm install"]
     assert len(run(**{"scripts/setup.sh": "\n".join(near) + "\n"})) == 1
 

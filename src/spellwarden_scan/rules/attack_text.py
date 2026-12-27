@@ -1299,7 +1299,7 @@ def whole_path(target: str, folder: str = "") -> str:
     target = target.strip("\"'")
     if not target:
         return ""
-    if folder and not target.startswith(("/", "~", "$")):
+    if folder and re.match(r"[/~$%]|[A-Za-z]:[\\/]", target) is None:
         target = f"{folder}/{target}"
     target = target[:1000]
     held = _HEAD.match(target)
@@ -1313,6 +1313,15 @@ def whole_path(target: str, folder: str = "") -> str:
     if head in ("~", "$HOME", "${HOME}") and (rest == ".." or rest.startswith("../")):
         return posixpath.normpath(f"/home/user/{rest}")
     return f"{head}/{rest}"
+
+
+def known(folder: str, instead: str) -> str:
+    """The folder a command stands in, with `instead` in the place of one that is not known (`AWAY`) and the rest kept: a rule gives the folder it
+    cares about, so `popd; cd .ssh` is `~/.ssh` for one that watches the home folder. Every rule that reads `Step.folder` takes it through here."""
+    if folder != AWAY and not folder.startswith(f"{AWAY}/"):
+        return folder
+    below = folder[len(AWAY) + 1:]
+    return whole_path(below, instead) if below else instead
 
 
 _STROKES = (".js", ".mjs", ".cjs", ".ts", ".tsx", ".jsx", ".go", ".rs", ".java", ".kt", ".c", ".h", ".cc", ".cpp", ".cs", ".swift", ".scala", ".dart", ".php")

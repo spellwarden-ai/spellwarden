@@ -1058,8 +1058,13 @@ def detect(package: Package) -> Iterator[Finding]:
         yield _finding(path, line, matched)
         if len(reported) >= _PER_PACKAGE:
             return
+    best: dict[tuple[str, int], Finding] = {}  # of several clones on one line, the one that weighs most
     for hit in cloned_files.hits(package):
-        if (hit.path, hit.line) not in reported:
-            reported.add((hit.path, hit.line))
-            found = Finding(RULE_ID, SEVERITY, TITLE, Location(hit.path, hit.line), f"{hit.way}: {excerpt(hit.text)}", fingerprint(RULE_ID, hit.path, hit.text), MALICIOUS)
-            yield context.lowered(found) if hit.mild or _TO_FILL_IN.search(hit.text) is not None else found
+        if (hit.path, hit.line) in reported:
+            continue
+        found = Finding(RULE_ID, "low" if hit.kind == "past" else SEVERITY, TITLE, Location(hit.path, hit.line), f"{hit.way}: {excerpt(hit.text)}", fingerprint(RULE_ID, hit.path, hit.text), MALICIOUS)
+        found = context.lowered(found) if hit.kind != "past" and (hit.mild or _TO_FILL_IN.search(hit.text) is not None) else found
+        held = best.get((hit.path, hit.line))
+        if held is None or held.severity == "low" and (found.severity != "low" or held.lowered_from is None):
+            best[hit.path, hit.line] = found
+    yield from best.values()

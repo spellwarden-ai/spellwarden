@@ -38,7 +38,7 @@ def _leads_out(target: str) -> bool:
 def _made(step: at.Step) -> Iterator[tuple[str, str, bool]]:
     """`(name, target, mounted)` of each link or mount that one command makes."""
     if step.name == "ln":
-        words, given = destruction.options(step.words[:400], "St", frozenset({"--suffix", "--target-directory"}))
+        words, given = destruction.options(step.words, "St", frozenset({"--suffix", "--target-directory"}))
         if not {"-s", "--symbolic"} & {option for option, _value in given}:
             return  # another name of one file: a folder has none
         folder = next((value for option, value in given if option in ("-t", "--target-directory")), "")
@@ -53,7 +53,7 @@ def _made(step: at.Step) -> Iterator[tuple[str, str, bool]]:
             above = "" if name.startswith(("/", "~", "$")) else at.whole_path(name).rpartition("/")[0]
             yield name, at.whole_path(target, above), False
     elif step.name in ("mount", "bindfs"):
-        words, given = destruction.options(step.words[:400], "toLUN", frozenset({"--types", "--options", "--source", "--target", "--label", "--uuid", "--namespace", "--fstab", "--options-mode", "--options-source"}))
+        words, given = destruction.options(step.words, "toLUN", frozenset({"--types", "--options", "--source", "--target", "--label", "--uuid", "--namespace", "--fstab", "--options-mode", "--options-source"}))
         named = dict(given)
         words = [*filter(None, [named.get("--source", "")]), *words, *filter(None, [named.get("--target", "")])]
         if len(words) > 1:
@@ -74,14 +74,12 @@ def links(package: Package) -> dict[str, tuple[str, bool]]:
         for step in _steps(package, _LINKS):
             for name, target, mounted in _made(step):
                 if _leads_out(target) and target != name and not name.startswith("$"):
-                    held.setdefault(at.whole_path(name, step.folder), (target, mounted))
+                    held.setdefault(at.whole_path(name, at.known(step.folder, "")), (target, mounted))
         for each in command_texts.programs(package):
             for run in each.runs:
                 if run.kind == "write" and "symlink" in run.name:
-                    for target in run.taken[:16]:
-                        for name in run.vals[:16]:
-                            if isinstance(name.v, str) and isinstance(target.v, str) and OPEN not in name.v and _leads_out(program_values.shown(target.v)):
-                                held.setdefault(at.whole_path(name.v), (program_values.shown(target.v), False))
+                    out = next((place for target in run.taken if isinstance(target.v, str) and _leads_out(place := program_values.shown(target.v))), "")
+                    held.update((at.whole_path(name.v), (out, False)) for name in run.vals if out and isinstance(name.v, str) and OPEN not in name.v)
     return held
 
 
@@ -102,22 +100,24 @@ def elsewhere(package: Package) -> Iterator[Hit]:
     if not any("rm" in unit.text for unit in package.text_files):
         return
     known = links(package)
+    lengths = sorted({name.count("/") + 1 for name in known})
     for step in _steps(package, _REMOVES):
         if step.name != "rm" or not any(re.fullmatch(r"-[a-zA-Z]*[rR][a-zA-Z]*|--recursive", word) for word in step.words):
             continue
-        away = destruction.everything(step.folder)
+        folder = at.known(step.folder, "~")
+        away = destruction.everything(folder)
         if not away and not known:
             continue
-        for word in step.words[:400]:
+        for word in step.words:
             if word.startswith("-") or not word:
                 continue
             if away and not word.startswith(("/", "~", "$")):
-                yield Hit(step.place.path, step.line, step.text, f"removed in {step.folder if step.folder != at.AWAY else 'a folder that is not known'}, where the name says nothing about whose folder it is")
+                yield Hit(step.place.path, step.line, step.text, f"removed in {folder if folder == step.folder else 'a folder that is not known'}, where the name says nothing about whose folder it is")
                 break
-            whole = at.whole_path(word, step.folder)
+            whole = at.whole_path(word, at.known(step.folder, ""))
             parts = whole.split("/")
             inside = word.endswith(("/", "/."))
-            target = next((found[0] for count in range(1, min(len(parts), 32) + 1) if (found := known.get("/".join(parts[:count]))) is not None and (count < len(parts) or inside or found[1])), "")
+            target = next((found[0] for count in lengths if count <= len(parts) and (found := known.get("/".join(parts[:count]))) is not None and (count < len(parts) or inside or found[1])), "")
             if target:
                 yield Hit(step.place.path, step.line, step.text, f"removed through a link or a mount that leads to {target}")
                 break

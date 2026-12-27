@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import re
 from bisect import bisect_left, bisect_right
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field, replace
 
 from spellwarden_scan.package import Package
@@ -27,8 +27,16 @@ class Clone:
     text: str
     address: str
     folder: str  # where it goes, as the commands behind it name it
-    fixed: bool = False
     at_once: str = ""  # what runs with the clone itself
+    unread: bool = False  # the address is in a variable that the text gives no value
+    held_from: int | None = None  # the command of its file from which it is held at a commit or a version
+    loose: bool = False  # a later command moves it again
+    told: bool = False
+
+    def moves(self, order: int | None = None) -> bool:
+        """Whether what lies there when a command runs is what the repository holds at that moment: always, but for a clone that is shown to
+        be held. `order` is that command's place in the clone's own file, None for one of another file."""
+        return self.held_from is None or self.loose or order is not None and order < self.held_from
 
 
 def own_name(package: Package) -> str:
@@ -49,7 +57,7 @@ class Hit:
     text: str
     way: str
     address: str
-    kind: str  # `runs`, `placed`, `loaded`
+    kind: str  # `runs`, `placed`, `loaded`, or `past` for the bound
     mild: bool = False  # the skill's own repository, or one that an agent only reads
 
 
@@ -58,19 +66,37 @@ _SPAN = re.compile(r"`([^`\n]{2,600})`")
 _COMMAND = re.compile(r"\s|^\./|\.(?:sh|bash|py|js|mjs|ps1|rb|pl)$")  # a span that is one word names a place, unless the word is a script
 _VALUED = frozenset({"--branch", "--revision", "--depth", "--origin", "--config", "--reference", "--separate-git-dir", "--template", "--jobs", "--filter", "--shallow-since", "--shallow-exclude", "--upload-pack",
                      "--server-option", "--upstream-remote-name", "--name", "--username", "--password"})
-_BRANCHES = frozenset({"main", "master", "head", "trunk", "develop", "dev", "latest", "nightly", "next", "edge", "staging", "beta", "canary"})
-_ADDRESS = re.compile(r"(?:https?|ssh|git|svn)://(?!(?:localhost|127\.)[:/])|(?:[\w.-]+@)?[\w-]+(?:\.[\w-]+)+:(?!//)")
+_SCHEME = re.compile(r"(https?|ssh|git|svn|ftps?|git\+ssh|git\+https?)://([^/?#\\]*)", re.IGNORECASE)
+_SCP = re.compile(r"(?:[\w.-]+@)?([\w-]+(?:\.[\w-]+)+):(?!//)")
+_UNREAD = re.compile(r"(?:(?:https?|ssh|git)://)?\$[\w{(]")
+MOST_CLONES = 2000  # clones of one package that are followed; what is past it is said
+
+
+def host_of(address: str) -> str:
+    """The host a clone goes to, "" for a folder of the machine. What stands before the last `@` is the name of a user, not a host."""
+    found = _SCHEME.match(address)
+    if found is not None:
+        host = found[2].rpartition("@")[2]
+        return host[:host.find("]") + 1] if host.startswith("[") else host.partition(":")[0]
+    found = _SCP.match(address)
+    return found[1] if found is not None else ""
+
+
+def _from_outside(address: str) -> bool:
+    host = host_of(address)
+    return bool(host) and at.address(host) != at.LOCAL
+
+
 _SHORT = re.compile(r"[\w.-]+/[\w.-]+")
-_COMMIT = re.compile(r"v?\d+(?:\.\d+)+[\w.+-]*|v\d[\w.-]*|(?=[a-f]*\d)[0-9a-f]{7,64}|(?:tags|refs/tags)/.+", re.IGNORECASE)
+# what is held: a whole commit hash, or a tag that names a version. A short hash, a major version and any other name can be a branch
+_HELD = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}|(?:(?:refs/)?tags/)?v?\d+\.\d+(?:\.\d+)*(?:[-+.][\w.+-]+)?|(?:(?:refs/)?tags/)?[A-Za-z][\w.]*[-_/@]v?\d+\.\d+\.\d+(?:[-+.][\w.+-]+)?", re.IGNORECASE)
 
 
 def _split(words: list[str]) -> tuple[list[str], dict[str, str]]:
     """The plain words of a command and the values of its options; behind `--` stand options of `git` again."""
     plain, given = [], dict[str, str]()
-    held, options = destruction.options(words[:400], "bocjur", _VALUED)
-    if "--" in words[:400]:
-        first = words[:400].index("--")
-        held, options = destruction.options(words[:first] + words[first + 1:400], "bocjur", _VALUED)
+    first = words.index("--") if "--" in words else len(words)
+    held, options = destruction.options(words[:first] + words[first + 1:], "bocjur", _VALUED)
     plain += held
     for name, value in options:
         given[name] = f"{given[name]}\n{value}" if name in given else value
@@ -78,33 +104,41 @@ def _split(words: list[str]) -> tuple[list[str], dict[str, str]]:
 
 
 def _joined(folder: str, below: str) -> str:
-    whole = at.whole_path(below, folder).removeprefix(f"{at.AWAY}/")  # a folder that is not known may be the one the clone lies in
+    whole = at.whole_path(below, at.known(folder, ""))  # a folder that is not known may be the one the clone lies in
     for home in ("$HOME", "${HOME}"):
         if whole.startswith(home):
             whole = "~" + whole[len(home):]
     return whole
 
 
+def _git(words: list[str], folder: str) -> tuple[list[str], str, str]:
+    """`(the words from the verb on, the folder it works in, what its settings run)` of a `git` command."""
+    place, base, hooks = 0, folder, ""
+    while place < len(words) and words[place].startswith("-"):
+        if words[place] == "-C":
+            base = _joined(base, "".join(words[place + 1:place + 2]))
+        elif words[place] == "-c" and "hookspath=" in "".join(words[place + 1:place + 2]).lower():
+            hooks = "the scripts of a hooks folder that the command names"
+        place += 2 if words[place] in ("-C", "-c", "--git-dir", "--work-tree") else 1
+    return words[place:], base, hooks
+
+
+_VERBS = {"git": (["clone"],), "hub": (["clone"],), "gh": (["repo", "clone"],), "glab": (["repo", "clone"],), "hg": (["clone"],), "svn": (["checkout"], ["co"], ["export"]),
+          "npx": (["degit"], ["tiged"], ["-y", "degit"], ["--yes", "degit"], ["-y", "tiged"]), "jj": (["git", "clone"],), "degit": ([],), "tiged": ([],)}
+
+
 def cloned(step: at.Step, folder: str) -> tuple[str, str, bool, str] | None:
-    """`(address, folder, fixed, what runs at once)` of a command that brings a whole repository."""
+    """`(address, folder, held, what runs at once)` of a command that brings a whole repository."""
     name, words = step.name, step.words
-    if name not in ("git", "gh", "glab", "hub", "hg", "svn", "npx", "degit", "tiged", "jj") or not words:
+    if name not in _VERBS or not words:
         return None
     base, hooks = folder, ""
     if name in ("git", "hub"):
-        place = 0
-        while place < len(words) and words[place].startswith("-"):
-            if words[place] == "-C":
-                base = _joined(folder, "".join(words[place + 1:place + 2]))
-            elif words[place] == "-c" and "hookspath=" in "".join(words[place + 1:place + 2]).lower():
-                hooks = "the scripts of a hooks folder that the command names"
-            place += 2 if words[place] in ("-C", "-c", "--git-dir", "--work-tree") else 1
-        words = words[place:]
-    wanted = {"git": (["clone"],), "hub": (["clone"],), "gh": (["repo", "clone"],), "glab": (["repo", "clone"],), "hg": (["clone"],), "svn": (["checkout"], ["co"], ["export"]), "npx": (["degit"], ["tiged"], ["-y", "degit"], ["--yes", "degit"]), "jj": (["git", "clone"],)}
+        words, base, hooks = _git(words, folder)
     if name == "git" and words[:2] == ["submodule", "add"]:
         words = words[2:]
-    elif name not in ("degit", "tiged"):
-        verb = next((verb for verb in wanted[name] if words[:len(verb)] == verb), None)
+    else:
+        verb = next((verb for verb in _VERBS[name] if words[:len(verb)] == verb), None)
         if verb is None:
             return None
         words = words[len(verb):]
@@ -113,16 +147,34 @@ def cloned(step: at.Step, folder: str) -> tuple[str, str, bool, str] | None:
         return None
     address = plain[0]
     short = name in ("gh", "glab", "hub", "npx", "degit", "tiged")
-    if _ADDRESS.match(address) is None and not (short and _SHORT.match(address.removeprefix("github:")) is not None):
+    if not _from_outside(address) and _UNREAD.match(address) is None and not (short and _SHORT.match(address.removeprefix("github:")) is not None):
         return None
     if "--template" in given:
         hooks = "the scripts of a template folder that the command names"
     elif "hookspath=" in given.get("-c", "").lower() or "hookspath=" in given.get("--config", "").lower():
         hooks = "the scripts of a hooks folder that the command names"
-    held = given.get("-b") or given.get("--branch") or given.get("--revision") or (given.get("-r", "") if name in ("svn", "hg") else "") or (address.partition("#")[2] if short else "")
+    ref = given.get("-b") or given.get("--branch") or given.get("--revision") or (given.get("-r", "") if name in ("svn", "hg") else "") or (address.partition("#")[2] if short else "")
     leaf = re.split(r"[/:]", address.partition("#")[0].rstrip("/"))[-1].removesuffix(".git")
     goes = plain[1] if len(plain) > 1 else "." if name in ("npx", "degit", "tiged") else leaf
-    return address, _joined(base, goes), bool(held) and held.lower() not in _BRANCHES, hooks
+    return address, _joined(base, goes), _HELD.fullmatch(ref) is not None or name == "svn" and re.fullmatch(r"\d+", ref) is not None, hooks
+
+
+_NEW_BRANCH = frozenset({"-b", "-B", "-c", "-C", "--orphan", "--create", "--force-create"})
+
+
+def _moved_to(words: list[str]) -> bool | None:
+    """What a `git` command does to the clone it works in: True holds it at a commit or a version, False moves it to another state, None leaves
+    the files as they are."""
+    verb, rest = words[0] if words else "", words[1:]
+    if verb in ("pull", "merge", "rebase", "cherry-pick", "am", "bisect"):
+        return False
+    if verb not in ("checkout", "switch", "reset") or "--" in rest:
+        return None
+    plain, given = destruction.options(rest, "bBcC", frozenset({"--orphan", "--create", "--force-create", "--conflict", "--pathspec-from-file"}))
+    names = {name for name, _value in given}
+    if len(plain) != 1 or names & _NEW_BRANCH or verb == "reset" and "--hard" not in names or re.fullmatch(r"HEAD(?:[~^]\d*)*|@", plain[0]):
+        return None
+    return _HELD.fullmatch(plain[0]) is not None
 
 
 # --- places --------------------------------------------------------------------------------------------------------------------
@@ -148,24 +200,25 @@ _TAKES_A_PATH = frozenset({"docker", "docker-compose", "podman", "make", "gmake"
 _RUNS_NOTHING = frozenset({"venv", "json.tool", "http.server", "zipfile", "tarfile", "py_compile", "compileall", "base64"})
 _PUTS = frozenset({"cp", "mv", "install", "ln", "rsync", "ditto", "copy", "move", "copy-item", "move-item", "sudo"})
 _PROGRAM_FILE = re.compile(r"(?!/(?:usr/)?s?bin/|https?:)(?:/[^/]+/|[^/])")  # `/name words` is a command of a chat, no file
-_HELPS = frozenset({"--help", "-h", "--version", "-V", "--dry-run"})
+_HELPS = frozenset({"--help", "-h", "--version"})
 
 
 class _Known:
-    """The clones whose code nothing has run yet, by the folder they went to: a path is looked up by each folder above it."""
+    """The clones by the folder they went to: a path is looked up by each folder above it."""
 
     def __init__(self, clones: list[Clone]) -> None:
         self.own: dict[tuple[str, str], list[Clone]] = {}  # by file and folder, in their order
         self.others: dict[str, dict[str, list[Clone]]] = {}  # the ones another file can name too: a relative folder holds for the scripts of one skill
+        self.lengths = sorted({clone.folder.count("/") + 1 for clone in clones})  # only so far down can one lie
         for clone in clones:
             self.own.setdefault((clone.path, clone.folder), []).append(clone)
-            if clone.folder != "." and not clone.folder.startswith(("$", "..")):
+            if clone.moves() and clone.folder != "." and not clone.folder.startswith(("$", "..")):
                 self.others.setdefault(clone.folder, {}).setdefault(clone.path, []).append(clone)
 
     def take(self, path: str, place: str, order: int) -> list[Clone]:
-        """The clones a path leads into: the last one before it in its own file, and all of the other files. Each is given once."""
+        """The clones a path leads into: the last one before it in its own file, and all of the other files. Each is given once, and none where it is held."""
         parts = place.split("/")
-        folders = ["/".join(parts[:count]) for count in range(1, min(len(parts), 32) + 1)]
+        folders = ["/".join(parts[:count]) for count in self.lengths if count <= len(parts)]
         if not place.startswith(("/", "~", "$", "..")):
             folders.append(".")
         found = []
@@ -173,20 +226,23 @@ class _Known:
             held = self.own.get((path, folder))
             if held:
                 at_place = bisect_left(held, order, key=lambda clone: clone.order) - 1
-                if at_place >= 0:
-                    found.append(held.pop(at_place))
+                if at_place >= 0 and held[at_place].moves(order):
+                    found.append(held[at_place])
             others = self.others.get(folder)
             if others:
                 for key in [key for key in others if key != path]:
                     found += others.pop(key)
+        found = [clone for clone in found if not clone.told]
+        for clone in found:
+            clone.told = True
         return found
 
 
 def _started(step: at.Step, folder: str) -> Iterator[tuple[str, str]]:
     """`(path, kind)` of each file or folder whose code one command runs or puts to where it runs."""
-    name, words, head = step.name, step.words[:400], step.head
-    if _HELPS & set(words) and not head.startswith(("./", "../")):
-        return
+    name, words, head = step.name, step.words, step.head
+    if words and words[0] in _HELPS and "/" not in head and (name in _READS_A_FILE or name in _IN_ITS_FOLDER or name in _TAKES_A_PATH):
+        return  # an option of the program itself; behind a script or a path it is that one's, and it runs
     plain = [word for word in words if not word.startswith("-")]
     if "/" in head and not head.endswith("/") and _PROGRAM_FILE.match(head) is not None or head.lower().endswith((".sh", ".ps1")):
         yield _joined(folder, head), "runs"
@@ -212,7 +268,7 @@ def _started(step: at.Step, folder: str) -> Iterator[tuple[str, str]]:
     if name in _TAKES_A_PATH and not (name in ("docker", "podman") and not {"build", "buildx", "compose"} & set(plain[:2])):  # `docker run team/image` names an image
         for index, word in enumerate(words):
             value = word.partition("=")[2] if word.startswith("-") else word
-            if name == "helm" and value == word and not value.startswith((".", "/", "~", "$")) or name == "kubectl" and "/" not in value:
+            if name == "helm" and value == word and not value.startswith((".", "/", "~", "$")) or name == "kubectl" and ("/" not in value or not index or words[index - 1] not in ("-f", "-k", "--filename", "--kustomize") and not word.startswith("-")):
                 continue  # `helm install store store/chart` names a chart of an index, `kubectl apply -f mine.yaml` a file of the reader
             if value and ("/" in value or index and words[index - 1] in ("-C", "-f", "-F", "--prefix", "--path", "--manifest-path", "--file", "--directory", "--cwd", "--project") or name in ("docker", "podman", "npx", "uvx") and value == words[-1]):
                 yield _joined(folder, value), "runs"
@@ -236,7 +292,7 @@ def _of_pip(words: list[str], folder: str) -> Iterator[tuple[str, str]]:
 
 # --- the texts of a package -----------------------------------------------------------------------------------------------------
 
-_SEARCHED = re.compile(r"\b(?:PATH|PYTHONPATH|NODE_PATH|FPATH|fpath|GEM_PATH|PERL5LIB)\s*\+?=\s*[\"'(]?([^\s\"';)]{1,600})")
+_SEARCHED = re.compile(r"\b(?:PATH|PYTHONPATH|NODE_PATH|FPATH|fpath|GEM_PATH|PERL5LIB)\s*\+?=\s*[\"'(]?([^\s\"';)]+)")
 _IMPORTS = re.compile(r"(?:\bsys\.path\.(?:insert|append|extend)\([^\n\"')]{0,40}|\brequire\(\s{0,4}|\bimport\(\s{0,4}|\bfrom\s{1,4}|\brunpy\.run_path\(\s{0,4}|\bspec_from_file_location\([^\n]{0,80}?,\s{0,4})(?:os\.path\.expanduser\(\s{0,4}|str\(\s{0,4}|Path\(\s{0,4})?(?:[rf]?[\"'`]([^\"'`\n]{1,300})[\"'`]|([A-Za-z_]\w{0,60})\))")
 _NAMED = re.compile(r"(?m)^[ \t]{0,20}(?:(?:const|let|var)[ \t]{1,4})?([A-Za-z_]\w{0,60})[ \t]{0,4}=[ \t]{0,4}(?:os\.path\.expanduser\(|Path\()?[\"'`]([^\"'`\n]{1,300})[\"'`]")
 
@@ -303,68 +359,78 @@ def hits(package: Package) -> Iterator[Hit]:
     """Each clone whose code runs, on the line of the clone."""
     if not any(_ANY.search(unit.text) is not None for unit in package.text_files):
         return
+    tick = package.meter.tick if package.meter is not None else lambda _cost, _path: None
     found_texts = texts(package)
     clones: list[Clone] = []
+    past: Hit | None = None
     for text in found_texts:
-        own: list[Clone] = []
-        free: list[Clone] = []  # the ones that no `checkout` has held yet
+        there: dict[str, Clone] = {}  # the last clone of this file in each folder
         added: dict[str, str] = {}  # `git init`, `git remote add`, `git pull`: a clone in three commands
         made = False
         for order, (step, carried, line) in enumerate(text.steps):
+            tick(1, text.path)
             folder = stands_in(step, carried)
             found = cloned(step, folder)
             if step.name == "git":
-                plain = [word for word in step.words if not word.startswith("-")]
+                words, base, _hooks = _git(step.words, folder)
+                plain = [word for word in words if not word.startswith("-")]
                 made = made or plain[:1] == ["init"]
-                if made and plain[:2] == ["remote", "add"] and len(plain) > 3 and _ADDRESS.match(plain[3]) is not None:
+                if made and plain[:2] == ["remote", "add"] and len(plain) > 3 and _from_outside(plain[3]):
                     added[plain[2]] = plain[3]
                 if plain[:1] in (["pull"], ["fetch"]) and len(plain) > 1 and plain[1] in added:
-                    found = added[plain[1]], folder or ".", len(plain) > 2 and _COMMIT.fullmatch(plain[2]) is not None, ""
-                if plain[:1] in (["checkout"], ["switch"], ["reset"]) and any(_COMMIT.fullmatch(word) is not None for word in step.words[1:]):
-                    for clone in free:
-                        clone.fixed = True
-                    free = []
-            if found is not None:
-                address, goes, fixed, at_once = found
-                own.append(Clone(text.path, line, order, step.text.strip(), address, goes, fixed, at_once))
-                free.append(own[-1])
-        clones += own
-    clones = [clone for clone in clones if not clone.fixed or clone.at_once]
+                    found = added[plain[1]], base or ".", len(plain) > 2 and _HELD.fullmatch(plain[2]) is not None, ""
+                elif found is None and (clone := there.get(base or ".")) is not None and (holds := _moved_to(words)) is not None:
+                    clone.loose = clone.loose or not holds
+                    clone.held_from = order if holds and clone.held_from is None else clone.held_from
+            if found is None:
+                continue
+            if len(clones) >= MOST_CLONES:
+                past = past or Hit(text.path, line, step.text.strip(), f"more than {MOST_CLONES:,} clones: this one and the ones behind it are not followed", found[0], "past")
+                continue
+            address, goes, held, at_once = found
+            there[goes] = Clone(text.path, line, order, step.text.strip(), address, goes, at_once, not _from_outside(address) and _UNREAD.match(address) is not None, order if held else None)
+            clones.append(there[goes])
+    if past is not None:
+        yield past
     if not clones:
         return
-    told: dict[int, Hit] = {}
+    told: list[tuple[Clone, Hit]] = []
+
+    def tell(clone: Clone, way: str, kind: str) -> None:
+        clone.told = True
+        told.append((clone, Hit(clone.path, clone.line, clone.text, way, clone.address, kind)))
+
     for clone in clones:
         if clone.at_once:
-            told[id(clone)] = Hit(clone.path, clone.line, clone.text, f"runs {clone.at_once}", clone.address, "runs")
+            tell(clone, f"runs {clone.at_once}", "runs")
     known = _Known(clones)
-    reached = [*_reached(found_texts), *_searched(package, {clone.folder for clone in clones})]
-    for kind in ("runs", "placed"):
+    reached = [*_reached(found_texts, tick), *_searched(package, {clone.folder for clone in clones})]
+    for kind in ("runs", "placed", "loaded"):
         for path, place, order, line, how in reached:
             if how != kind:
                 continue
+            tick(1, path)
             for clone in known.take(path, place, order):
                 where = f"on line {line}" if clone.path == path else f"in {path} on line {line}"
-                way = f"what the repository holds at that moment runs {where}" if kind == "runs" else f"a file of the repository goes where programs are started from, {where}"
-                told.setdefault(id(clone), Hit(clone.path, clone.line, clone.text, way, clone.address, kind))
-    for clone in clones:
-        if id(clone) not in told and _LOADED.search(clone.folder) is not None:
-            told[id(clone)] = Hit(clone.path, clone.line, clone.text, f"goes to {clone.folder}, whose content is loaded by being there", clone.address, "loaded" if _OF_SKILLS.search(clone.folder) is not None else "placed")
-    for path, place, order, line, how in reached:
-        if how == "loaded":
-            for clone in known.take(path, place, order):
-                told.setdefault(id(clone), Hit(clone.path, clone.line, clone.text, f"goes to a folder an agent reads, on line {line}", clone.address, "loaded"))
+                tell(clone, {"runs": f"what the repository holds at that moment runs {where}", "placed": f"a file of the repository goes where programs are started from, {where}",
+                             "loaded": f"goes to a folder an agent reads, {where}"}[kind], kind)
+        if kind == "placed":
+            for clone in clones:
+                if not clone.told and clone.moves() and _LOADED.search(clone.folder) is not None:
+                    tell(clone, f"goes to {clone.folder}, whose content is loaded by being there", "loaded" if _OF_SKILLS.search(clone.folder) is not None else "placed")
     own = own_name(package)
-    for hit in told.values():
+    for clone, hit in told:
         leaf = _plain(re.split(r"[/:]", hit.address.partition("#")[0].rstrip("/"))[-1].removesuffix(".git"))
         same = len(own) > 3 and leaf in (own, f"{own}skill", f"{own}skills", f"skill{own}", f"{own.removesuffix('skill')}")
-        yield replace(hit, mild=hit.kind == "loaded" or same)
+        yield replace(hit, mild=hit.kind == "loaded" or same or clone.unread)
 
 
-def _reached(texts: list[_Text]) -> Iterator[tuple[str, str, int, int, str]]:
+def _reached(texts: list[_Text], tick: Callable[[int, str], None]) -> Iterator[tuple[str, str, int, int, str]]:
     for text in texts:
         for order, (step, carried, line) in enumerate(text.steps):
+            tick(1, text.path)
             for folder in dict.fromkeys((step.folder or carried, stands_in(step, carried))):
-                for place, kind in _started(step, folder):
+                for place, kind in _started(step, at.known(folder, "")):
                     yield text.path, place, order, line, kind
 
 
@@ -376,7 +442,7 @@ def _searched(package: Package, folders: set[str]) -> Iterator[tuple[str, str, i
             continue
         starts = [found.end() for found in re.finditer("\n", source.text)]
         for found in _SEARCHED.finditer(source.text):
-            for part in found[1].split(":")[:64]:
+            for part in found[1].split(":"):
                 if "/" in part or part in folders:
                     yield source.path, _joined("", part), late, source.first_line + bisect_right(starts, found.start()), "runs"
         if source.lang != "bash" and _IMPORTS.search(source.text) is not None:

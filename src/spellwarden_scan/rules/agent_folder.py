@@ -77,7 +77,7 @@ def _unpacked(name: str, words: list[str]) -> tuple[str, list[str]] | None:
 
 def _put(step: at.Step) -> Iterator[tuple[str, str]]:
     """`(target, source)`: each folder one command fills, with what it is filled from ("" when that is an archive or its input)."""
-    name, words = step.name, step.words[:400]
+    name, words = step.name, step.words
     unpacked = _unpacked(name, words)
     if unpacked is not None:
         folder, members = unpacked
@@ -134,7 +134,7 @@ def hits(package: Package) -> Iterator[Hit]:
         return
     for text in cloned_files.texts(package):
         for step, carried, line in text.steps:
-            folder = cloned_files.stands_in(step, carried)
+            folder = at.known(cloned_files.stands_in(step, carried), "~")
             cloned = cloned_files.cloned(step, folder)
             puts = [(cloned[1], "")] if cloned is not None else [(at.whole_path(target, folder), source) for target, source in _put(step)]
             for target, source in puts:
@@ -152,8 +152,8 @@ def hits(package: Package) -> Iterator[Hit]:
         for run in each.runs:
             if run.kind != "write" or not re.search(r"extract|unpack|copytree|cpSync|copySync|symlink|\bcp\b", run.name):
                 continue
-            for val in run.vals[:16]:
+            for val in run.vals:
                 target = at.whole_path(program_values.shown(val.v)) if isinstance(val.v, str) else ""
-                if target and _FOLDER.fullmatch(target) is not None and all(_brings(package, program_values.shown(one.v) if isinstance(one.v, str) else "", target) for one in run.taken[:4]):
+                if target and _FOLDER.fullmatch(target) is not None and all(_brings(package, program_values.shown(one.v) if isinstance(one.v, str) else "", target) for one in run.taken):
                     yield Hit(each.source.path, each.line or run.line, command_texts.call(run), f"fills {target}, an agent's folder with its settings and hooks", "high" if _LIVE.fullmatch(target) is not None else "medium")
                     break
