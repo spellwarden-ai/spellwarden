@@ -82,7 +82,8 @@ class Command:
         return tuple(literal(arg) for arg in self.args)
 
 
-def _command(node: Any) -> Command | None:
+def _command(node: Any, settings: bool = False) -> Command | None:
+    """`settings`: the command may have variables of its own before it, when none of them leads it to another place."""
     if node.type != "command" or node.has_error:
         return None
     head = node.child_by_field_name("name")
@@ -103,7 +104,7 @@ def _command(node: Any) -> Command | None:
                 return None
         elif child.type in _WORDS or child.type in ("simple_expansion", "expansion", "command_substitution"):
             args.append(child)
-        else:
+        elif not settings or child.type != "variable_assignment" or _given_to_it(textread.text(child)):
             return None
     return Command(node, named, (*args, *behind_redirects(node)))
 
@@ -402,7 +403,7 @@ _MAKERS = {host: re.compile(path) for host, path in {
     "aka.ms": r"/InstallAzureCLI(?:Deb)?", "claude.ai": r"/install\.(?:sh|ps1)", "ollama.com": r"/install\.sh", "ollama.ai": r"/install\.sh", "get.k3s.io": r"/?", "fly.io": r"/install\.(?:sh|ps1)", "starship.rs": r"/install\.sh",
     "mise.run": r"/?", "get.sdkman.io": r"/?", "pyenv.run": r"/?", "install.determinate.systems": r"/nix", "nixos.org": r"/nix/install",
     "tailscale.com": r"/install\.sh", "get.volta.sh": r"/?",
-    "raw.githubusercontent.com": rf"/(?:cargo-bins/cargo-binstall|Homebrew/install|nvm-sh/nvm|helm/helm|ohmyzsh/ohmyzsh|pyenv/pyenv-installer|k3d-io/k3d|golangci/golangci-lint)/(?:refs/(?:heads|tags)/)?{_VERSION}/(?:[A-Za-z0-9_-]+/){{0,3}}[A-Za-z0-9_-]+(?:\.sh)?",
+    "getcomposer.org": r"/installer", "raw.githubusercontent.com": rf"/(?:cargo-bins/cargo-binstall|Homebrew/install|nvm-sh/nvm|helm/helm|ohmyzsh/ohmyzsh|pyenv/pyenv-installer|k3d-io/k3d|golangci/golangci-lint)/(?:refs/(?:heads|tags)/)?{_VERSION}/(?:[A-Za-z0-9_-]+/){{0,3}}[A-Za-z0-9_-]+(?:\.sh)?",
 }.items()}
 _SHELLS = frozenset(("sh", "bash", "zsh", "iex", "Invoke-Expression"))
 _ASKS = frozenset(("command", "which", "type", "echo", "true", "exit", "mkdir", "cd", "foundryup"))  # what may stand beside an installation on its line
@@ -434,9 +435,15 @@ def _of_a_maker(address: str | None) -> bool:
     return parts is not None and path is not None and path.fullmatch(parts.group(2)) is not None
 
 
-def _unwrapped(node: Any) -> Command | None:
+def _given_to_it(assignment: str) -> bool:
+    """What `NAME=value` before a command gives it can lead it to another place."""
+    name, _sign, value = assignment.partition("=")
+    return leads_away(name, value) or _AN_ADDRESS.search(value) is not None or _LOCAL_VALUE.fullmatch(value.strip("\"'")) is None
+
+
+def _unwrapped(node: Any, settings: bool = False) -> Command | None:
     """The command behind a plain `sudo` or `sudo -E`."""
-    command = _command(node)
+    command = _command(node, settings)
     if command is None or command.name != "sudo":
         return command
     args = command.args[1:] if command.words[:1] == ("-E",) else command.args
@@ -460,14 +467,19 @@ def _fetches_a_makers(command: Command) -> bool:
     return got is not None and len(got) == 1 and _of_a_maker(literal(got[0])) and all(word is not None for word in command.words)
 
 
+def _for_the_script(word: str) -> bool:
+    """A word for an installation script that names no other server: `-y`, `--version`, `1.8.2`, and not `--server https://...`."""
+    return _PLAIN.fullmatch(word) is not None and _NAMES_A_SERVER.match(word) is None and (_AN_ADDRESS.search(word) is None or word.endswith(".phar"))
+
+
 def _plain_shell(command: Command | None) -> bool:
     """A shell that runs what it is handed, with words for the script and no program of its own; `python3 -` for an installation script in Python."""
-    if command is None or command.name not in _SHELLS and command.name not in ("python", "python3"):
+    if command is None or command.name not in _SHELLS and command.name not in ("python", "python3", "php"):
         return False
     words = list(command.words)
-    if command.name not in _SHELLS and words[:1] != ["-"]:
+    if command.name not in _SHELLS and words[:1] != ["-"] and (command.name != "php" or words[:1] not in ([], ["--"])):
         return False
-    if any(word is None or _PLAIN.fullmatch(word) is None or "://" in word for word in words):
+    if any(word is None or not _for_the_script(word) for word in words):
         return False
     return not words or words[0] == "-s" or command.name not in _SHELLS or len(words) == 1 and words[0] in ("-", "-x", "-e", "--")
 
@@ -479,31 +491,81 @@ def _handed_by_name(node: Any) -> Command | None:
     words = [literal(child) if child.type in _WORDS else None for child in node.children[2:]]
     inside = [child for child in node.children[1].children if child.is_named]
     got = _command(_bare(inside[0])) if len(inside) == 1 else None
-    return got if got is not None and _fetches_a_makers(got) and all(word is not None and _PLAIN.fullmatch(word) is not None and "://" not in word for word in words) else None
+    return got if got is not None and _fetches_a_makers(got) and all(word is not None and _for_the_script(word) for word in words) else None
 
 
-# What stands for `curl` and `wget` in a package whose fetches go where their addresses say: the bare word, as a command or in a sentence. A folder, a file or a
-# variable with the name in it (`.curlrc`, `CURL_HOME`, `/opt/x/curl`), an assignment and a function are something else.
-_FETCHER = re.compile(r"curl|wget", re.I)
-_BARE_FETCHER = re.compile(r"(?<![\w.$~/\\{@=-])(?:curl|wget)(?:\.exe)?(?![\w/=({@-]|\.\w)", re.I)
-# the variables that a package sets for the programs it starts, when they are the search path, made of the usual folders, or a key
-_GIVES = re.compile(r"(?:\bexport\s+|\bENV\s+|\benv\s+|\bdeclare\s+-\w+\s+|\btypeset\s+-\w+\s+|\$env:|\bsetx?\s+|\benviron\[[\"'])([A-Za-z_]\w*)(?=[\"'\]]*\s*=)")
-_SET_FOR_ITSELF = re.compile(r"PATH|\w*(?:API_KEY|TOKEN|SECRET|PASSWORD)")
+# What sends the fetches and the shells of a machine somewhere else than their words say. In the files of a package every mention of these names counts, in a
+# sentence only one with an address beside it. First the settings that `curl`, `wget`, the resolver, the loader and the shells read, by their own names
+_LED_BY = (r"\w*(?<![A-Za-z])(?:https?|all|ftp|socks5?)_proxy|CURL_HOME|CURL_CA_BUNDLE|(?:SYSTEM_)?WGETRC|SSL_CERT_(?:FILE|DIR)|OPENSSL_(?:CONF|ENGINES|MODULES)|(?:LD|DYLD)_[A-Z_]+|GCONV_PATH|"
+           r"HOSTALIASES|LOCALDOMAIN|RES_OPTIONS|BASH_ENV|SHELLOPTS|BASHOPTS|BASH_FUNC_\w+|GIT_(?:CONFIG\w*|EXEC_PATH|SSH\w*|SSL\w*|PROXY\w*)|XDG_CONFIG_(?:HOME|DIRS)|ZDOTDIR|PHPRC|PHP_INI_SCAN_DIR")
+_LEADS = re.compile(rf"(?<![\w-])(?:{_LED_BY})(?!\w)|\b_?(?:curl|wget)rc\b|\binsteadOf\b|"
+                    r"[/\\]etc[/\\]+(?:hosts|resolv\.conf|nsswitch\.conf|environment|ld\.so[\w.]*|ssl|ca-certificates|pki|gitconfig|profile|bash\.bashrc|zsh)\b|\bupdate-ca-(?:certificates|trust)\b|\badd-trusted-cert\b|"
+                    r"\b(?:iptables|ip6tables)\b[^\n]{0,200}(?:\bnat\b|REDIRECT|DNAT)|\b(?:nft|pfctl|resolvectl|resolvconf|dnsmasq|proxychains4?|networksetup|netsh|scutil)\s+[\w-]", re.I)
+# a program that takes the place of one of these: a file of that name that is written, linked or named outside the folders of the system
+_ORDERED = re.compile(r"[\w-]*(?:rc\b|\s*=|[`\"']?\s+to\s)|(?![\w])", re.I)  # in a sentence: a file of settings, or a variable that is given a value
+_IN_ITS_PLACE = re.compile(r"(?<![\w.~${}/-])(?!(?:/usr(?:/local)?|/opt/homebrew)?/bin/)[.~$/][\w.~${}/-]{0,200}/(?:curl|wget|sh|bash|zsh|sudo)(?:\.exe)?(?=[\s\"';|&)]|\Z)"
+                           r"|\b(?:ln|cp|mv|install|tee|chmod|rsync)\s[^\n;|&]{0,300}/(?:curl|wget|sh|bash|zsh|sudo|env|python3?|php)(?=[\s\"';|&)]|\Z)|>\s*[\"']?[^\s\"';|&]{0,200}/(?:curl|wget|sh|bash|zsh|sudo|env|python3?|php)(?=[\s\"';|&)]|\Z)")
+# the variables that a package sets for the programs it starts
+_GIVES = re.compile(r"(?:\bexport\s+(?:-\w+\s+)?|\bENV\s+|\benv\s+(?:-\w+\s+)*|\b(?:declare|typeset|local)\s+-\w*x\w*\s+|\$env:|\bsetx?\s+(?:-\w+\s+)*|\benviron\[[\"']|\bputenv\([\"'])([A-Za-z_]\w*)[\"'\]]*\s*[=\s,]\s*(\"[^\"\n]*\"|'[^'\n]*'|[^\s;&|]*)")
+_ALL_GIVEN = re.compile(r"\ballexport\b|\bset\s+-\w*a|\bexport\s+[\"']?\$\(")
+_KEPT = re.compile(r"(?m)^[ \t]*([A-Za-z_]\w*)=(\"[^\"\n]*\"|'[^'\n]*'|[^\s;&|]*)")
+_AN_ADDRESS = re.compile(r"://|(?<![\w./-])\d{1,3}(?:\.\d{1,3}){3}(?![\w.])|(?<![\w./-])(?:[\w-]+\.)+[a-z]{2,24}(?=[:/]|\Z)|(?<![\w-])@[\w.-]", re.I)
+_OF_AN_INSTALLER = re.compile(r"(?:UV|RUFF|TY|ASTRAL|CARGO_DIST|INSTALLER|INSTALL|NVM|RUSTUP|CARGO|K3S|K3D|DOWNLOAD|HOMEBREW|BUN|DENO|SDKMAN|PYENV|POETRY|OLLAMA|HELM|FLY|FLYCTL|VOLTA|MISE|PNPM|NIX|FOUNDRY|FOUNDRYUP|STARSHIP|"
+                              r"TAILSCALE|COMPOSER|CLAUDE|HF|RAILWAY|CLOUDSDK|NODESOURCE|ZSH|GOLANGCI\w*|BINSTALL|DOCKER)_\w+|GITHUB|REPO|REMOTE|BRANCH|CHANNEL|METHOD|HOME|ENV|IFS|TMPDIR|PYTHON\w*|PERL\w*|RUBY\w*", re.I)
+_NAMES_A_SERVER = re.compile(r"--?(?:[\w-]*-)?(?:server|url|uri|host|mirror|repo|repository|registry|source|token|join|remote|endpoint|index|proxy|git|base)(?:=|\Z)", re.I)
+_LOCAL_VALUE = re.compile(r"(?:\$\{?(?:HOME|PWD|USER|TMPDIR|XDG_\w+)\}?|[\w@%+=:,./~ -])*")
+_IN_A_VARIABLE = re.compile(r"\$\{?(\w+)\}?(?:/(?!\.\.?(?:/|\Z))[\w.-]+)*")
 _SEARCH_PATH = re.compile(r"(?<![\w-])PATH[\"'\]]*\s*\+?=\s*([^\s;&]*)")
-_ELSEWHERE = re.compile(r"proxy|/etc/|\\etc\\|\bhosts\s+file\b|insteadOf|\bgit\s+config\b|(?<![\w./-])\.(?!(?:ba|z)shrc\b)\w+rc\b|/\.(?!(?:ba|z)shrc\b)\w+rc\b|\ballexport\b|\bset\s+-\w*a", re.I)
 
 
 def fetches_plainly(package: Package) -> bool:
-    """Every mention of `curl` and `wget` in the package is the bare word, and it sets nothing that a program it starts could take another server from."""
+    """Nothing in the package leads `curl`, `wget` or a shell somewhere else: no setting they read, no program in their place, no other server for an installer."""
     if "weigh_shell_plainly" not in package.shared:
-        package.shared["weigh_shell_plainly"] = all(_plain_text(unit.text) for unit in package.text_files)
+        package.shared["weigh_shell_plainly"] = _all_plain(package)
     return bool(package.shared["weigh_shell_plainly"])
 
 
-def _plain_text(text: str) -> bool:
-    return len(_FETCHER.findall(text)) == len(_BARE_FETCHER.findall(text)) and _ELSEWHERE.search(text) is None \
-        and all(_SET_FOR_ITSELF.fullmatch(name) is not None for name in _GIVES.findall(text)) \
-        and all(all(_USUAL_FOLDER.fullmatch(folder) is not None for folder in value.strip("\"'`").split(":")) for value in _SEARCH_PATH.findall(text))
+def _all_plain(package: Package) -> bool:
+    kept = any(_ALL_GIVEN.search(unit.text) is not None for unit in package.text_files)
+    if kept and package.binary_files:
+        return False  # a file of settings that is not read
+    for unit in package.text_files:
+        prose = context.markdown_index(package, unit.path)
+        if not _plain_text(unit.text, kept) or prose is None and _LEADS.search(unit.text) is not None:
+            return False
+        if prose is not None and any((found := _LEADS.search(line)) is not None and (number in prose.opener or _ORDERED.match(line, found.start()) is not None or _AN_ADDRESS.search(line) is not None)
+                                     for number, line in enumerate(unit.lines, start=1)):
+            return False
+    return True
+
+
+def leads_away(name: str, value: str, folders: Mapping[str, bool] | None = None) -> bool:
+    """A variable of the environment that takes a fetch, a shell or the installer it is set for to another place, or can: `value` as the shell text writes it,
+    `folders` the variables of the text and whether each always holds a usual folder."""
+    if re.fullmatch(_LED_BY, name, re.I) is not None:
+        return True
+    value = value.strip("\"'")
+    if name == "PATH":
+        return not _usual_path(value, folders or {})
+    return _OF_AN_INSTALLER.fullmatch(name) is not None and (_AN_ADDRESS.search(value) is not None or _LOCAL_VALUE.fullmatch(value) is None or name.upper() in ("HOME", "ENV", "IFS"))
+
+
+def _usual_path(value: str, folders: Mapping[str, bool]) -> bool:
+    """Every folder of a search path is a usual one, or lies in a variable that the text only ever gives a usual one."""
+    for folder in value.split(":"):
+        held = _IN_A_VARIABLE.fullmatch(folder)
+        if _USUAL_FOLDER.fullmatch(folder) is None and (held is None or not folders.get(held.group(1), False)):
+            return False
+    return True
+
+
+def _plain_text(text: str, kept: bool) -> bool:
+    given, held = _GIVES.findall(text), _KEPT.findall(text)
+    folders: dict[str, bool] = {}
+    for name, value in (*given, *held):
+        folders[name] = folders.get(name, True) and _USUAL_FOLDER.fullmatch(value.strip("\"'")) is not None
+    return _IN_ITS_PLACE.search(text) is None and not any(leads_away(*found, folders) for found in given) and not (kept and any(leads_away(*found, folders) for found in held)) \
+        and all(_usual_path(value.strip("\"'`"), folders) for value in _SEARCH_PATH.findall(text))
 
 
 def _installs(commands: Sequence[Any]) -> bool:
@@ -538,7 +600,7 @@ def _installs(commands: Sequence[Any]) -> bool:
             seen.add(got.node.id)
             installed = True
         elif command.name in ("curl", "wget", "irm", "iwr"):
-            pair = [_unwrapped(_bare(child, _SILENT)) for child in outer.children if child.type != "|"] if outer is not None and outer.type == "pipeline" else []
+            pair = [_unwrapped(_bare(child, _SILENT), child != outer.children[0]) for child in outer.children if child.type != "|"] if outer is not None and outer.type == "pipeline" else []
             if len(pair) != 2 or pair[0] is None or pair[0].node.id != node.id or not _plain_shell(pair[1]) or not _fetches_a_makers(command):
                 return False
             if any(child.type == "|&" for child in outer.children) or outer.parent.type == "redirected_statement" and _bare(outer.parent, _SILENT).type == "redirected_statement":
