@@ -34,6 +34,8 @@ def found(name: str, text: str) -> list[tuple[str, str, int | None]]:
     "perl -pe tr/n-za-m/a-z/.x notes.txt | sh",
     "perl -pe-tr/n-za-m/a-z/.x notes.txt | sh",
     "perl -petr/n-za-m/a-z/ notes.txt | sh",
+    "perl -lanpetr/n-za-m/a-z/ notes.txt | sh",
+    "perl -0777petr/n-za-m/a-z/ notes.txt | sh",
     "eval \"$(python3 scripts/base64_decode.py notes.txt)\"",
     "perl -E'say scalar reverse(\"sl\")' | sh",
     "php -r 'echo base64_decode(\"bHM=\");' | sh",

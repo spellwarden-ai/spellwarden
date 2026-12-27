@@ -238,13 +238,15 @@ def py_identifier(node: Any) -> str:
     return normal_form("NFKC", text(node))
 
 
-# the parts of a dotted name that is one of a library's; a longer chain is asked for at every one of its members, and names nothing
+# The parts of a dotted name that are read. A longer chain is asked for at every one of its members: its name is its last parts behind
+# `UNREAD`, which stands for the front.
 NAME_PARTS = 64
+UNREAD = "?"
 
 
 def py_dotted(node: Any, aliases: dict[str, str] | None = None) -> str | None:
-    """`os.environ` of an attribute chain on identifiers, each part NFKC; None for anything else and for a chain of more than
-    `NAME_PARTS`. `aliases` maps the first name through one alias level (`import os as o`: `o` is `os`)."""
+    """`os.environ` of an attribute chain on identifiers, each part NFKC; None for anything else, and of a chain of more than
+    `NAME_PARTS` the last ones behind `UNREAD`. `aliases` maps the first name through one alias level (`import os as o`: `o` is `os`)."""
     parts: list[str] = []
     while node is not None and node.type == "attribute" and len(parts) < NAME_PARTS:
         attribute = node.child_by_field_name("attribute")
@@ -252,6 +254,8 @@ def py_dotted(node: Any, aliases: dict[str, str] | None = None) -> str | None:
             return None
         parts.append(py_identifier(attribute))
         node = node.child_by_field_name("object")
+    if len(parts) == NAME_PARTS and node is not None and node.type == "attribute":
+        return ".".join([UNREAD, *reversed(parts)])
     if node is None or node.type != "identifier":
         return None
     name = py_identifier(node)
@@ -370,8 +374,8 @@ def js_identifier(node: Any) -> str:
 
 
 def js_dotted(node: Any) -> str | None:
-    """`process.env` of a member chain, or `process["env"]`, each name escape-decoded; None for anything else and for a chain of
-    more than `NAME_PARTS`."""
+    """`process.env` of a member chain, or `process["env"]`, each name escape-decoded; None for anything else, and of a chain
+    of more than `NAME_PARTS` the last ones behind `UNREAD`."""
     parts: list[str] = []
     while node is not None and len(parts) <= NAME_PARTS:
         kind = node.type
@@ -389,7 +393,7 @@ def js_dotted(node: Any) -> str | None:
             node = node.child_by_field_name("object")
         else:
             return None
-    return None
+    return ".".join([UNREAD, *reversed(parts)]) if node is not None else None
 
 
 def _js_literal(node: Any) -> str | None:

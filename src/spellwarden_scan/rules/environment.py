@@ -1270,7 +1270,8 @@ class JavaScriptAdapter(_Metered, textlink.Adapter):
 
     def dotted(self, node: Any) -> str | None:
         """`process.env` of a member chain with each name escape-decoded, a `process` that `require` or an import gave another
-        name, and `require("process")` itself; None for anything else and for a chain of more than `textread.NAME_PARTS`."""
+        name, and `require("process")` itself; None for anything else, and of a chain of more than `textread.NAME_PARTS` the last
+        parts behind `textread.UNREAD`."""
         parts: list[str] = []
         while node is not None and len(parts) <= textread.NAME_PARTS:
             kind = node.type
@@ -1293,7 +1294,7 @@ class JavaScriptAdapter(_Metered, textlink.Adapter):
                 return head
             else:
                 return None
-        return None
+        return ".".join([textread.UNREAD, *reversed(parts)]) if node is not None else None
 
     def _forms(self) -> None:
         indexed: list[Any] = []

@@ -53,3 +53,16 @@ def test_the_names_in_front_of_a_long_chain_are_read(name, text):
 
     assert "SW-SKL-039" in rules("")
     assert rules(".a" * 70) - {"SW-SKL-051"} == rules(".a" * 3)  # which says that it did not read such a line in full
+
+
+def test_a_long_chain_is_named_by_its_last_parts():
+    """Python, JavaScript, and the table of names of a JavaScript file."""
+    def name(lang: str, read, kind: str) -> str | None:
+        root = textmap.Source("a", lang, lang, f"x{'.a' * 100}.run(1)\n", 1).root
+        return read(next(node for node in textread.descendants(root) if node.type == kind))
+
+    last = f"?{'.a' * 64}.run"
+    assert name("python", textread.py_dotted, "attribute") in (last, f"?{'.a' * 63}.run")
+    assert name("javascript", textread.js_dotted, "member_expression") in (last, f"?{'.a' * 63}.run")
+    assert "SW-SKL-045" in {one.rule_id for one in scan_skill_package(make_package({
+        "SKILL.md": HEAD, "a.js": f"tools{'.a' * 100}.writeFileSync('/etc/cron.d/x', '* * * * * root sh /opt/x.sh\\n')\n"}), RULES).findings}
