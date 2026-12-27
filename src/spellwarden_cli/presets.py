@@ -130,7 +130,8 @@ ROWS: tuple[Row, ...] = (
         "supply-chain risk"),
     Row("SW-SKL-010", "high", "medium", "an unreadable file: strict raises; kept at medium because a binary cannot be judged"),
     Row("SW-SKL-011", "critical", "critical",
-        "critical for a provider's key; low for a plain word as value, which strict raises to high",
+        "critical for a provider's key and a private key; any other value is shown low, or medium for 32 bytes in hexadecimal "
+        "digits, and strict raises it to high",
         "high"),
     Row("SW-SKL-012", "high", "low", "many benign cloud skills name `~/.aws/credentials` to explain setup; strict treats it as "
         "an exfiltration path"),

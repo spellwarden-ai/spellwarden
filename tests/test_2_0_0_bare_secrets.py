@@ -25,7 +25,7 @@ def found(name: str, line: str) -> list[tuple[str, str | None, str]]:
 def test_a_generated_value_is_found_and_never_printed(name, line, value):
     text = line.format(value, value)
     assert found(name, text)
-    assert all(severity in ("medium", "high") for severity, _before, _shown in found(name, text))
+    assert all(severity == "low" and before in ("medium", "critical") for severity, before, _shown in found(name, text))
     assert all(value not in shown for _severity, _before, shown in found(name, text))
     assert value not in mask_credentials(text)
 
@@ -45,8 +45,8 @@ def test_the_mask_knows_every_name_that_the_rule_reads(name):
     f"API_TOKEN=your-token-here; SECRET_KEY={VALUE}", f"SECRET_KEY={VALUE}  # see example.com", f"HOST=${{HOST}} SECRET_KEY={VALUE}",
 ])
 def test_a_placeholder_beside_the_value_hides_nothing(line):
-    (severity, _before, shown), = found("run.sh", line)
-    assert severity == "medium" and VALUE not in shown
+    (severity, before, shown), = found("run.sh", line)
+    assert (severity, before) == ("low", "medium") and VALUE not in shown
 
 
 def test_no_piece_of_a_value_at_the_cut_of_the_evidence_is_shown():
