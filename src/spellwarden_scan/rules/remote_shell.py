@@ -1169,8 +1169,8 @@ def _in_language(place: at.Place, lang: str, text: str, meter: Any) -> Iterator[
 _COMPUTED = re.compile(r"(?<!\w)(\w+)=[\"']?(?:\$\(|`)([^\n]{0,300})")
 # the machine's own address: a command that prints it, and filters that only pick from what they are given
 _OWN_ADDRESS = re.compile(r"\s*(?:hostname\s+-[iI]|ip\s+(?:-\w+\s+)*(?:a|addr|address)(?:\s+\w{1,15})*|ifconfig(?:\s+\w{1,15})?)\s*(?:2>\s*/dev/null\s*)?"
-                          r"(?>\|\s*(?:awk\s+(?:-F\s*\S{1,5}\s+)?'\s*(?:/[\w .\\]+/\s*)?\{\s*print\s+\$(?:\d+|NF|\(NF-\d\))\s*;?\s*(?:exit\s*)?\}'|(?:head|tail)(?:\s+-(?:n\s*)?\d+)?|cut(?>\s+-[dfc]\s*(?:'[^']{1,3}'|\"[^\"]{1,3}\"|[^\s|]{1,5}))+|"
-                          r"grep(?:\s+-[a-eg-zA-Z]+)*\s+(?:'[^'\n]*'|\"[^\"$`\n]*\"|[\w.]+)|tr\s+-d\s+(?:'[^']*'|\"[^\"]*\"|\S+))\s*)*[)`]")
+                          r"(?>\|\s*(?:awk\s+(?:-F\s*\S{1,5}\s+)?'\s*(?:/[\w .\\]+/\s*)?\{\s*print\s+\$(?:\d+|NF|\(NF-\d\))\s*;?\s*(?:exit\s*)?\}'|(?:head|tail)(?:\s+-(?:n\s*)?\d+)?|cut(?>\s+-[dfc]\s*(?:'[^']{1,3}'|\"[^\"]{1,3}\"|[^\s|`)]{1,5}))+|"
+                          r"grep(?:\s+-[a-eg-zA-Z]+)*\s+(?:'[^'\n]*'|\"[^\"$`\n]*\"|[\w.]+)|tr\s+-d\s+(?:'[^']*'|\"[^\"]*\"|[^\s`)]+))\s*)*[)`]")
 
 
 def _computed(text: str) -> dict[str, bool]:
