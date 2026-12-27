@@ -298,7 +298,7 @@ def _of_call(step: at.Step, call: Call, names: Mapping[str, Facts], meter: Meter
     if count:
         severity = "high" if host and count > 1 else "medium" if host or count > 1 else ""
         if little == {"git remote"} and not much and not call.posts and not drop_hosts.anybody(host):
-            severity = "low"  # a service is asked about the repository by its address
+            severity = f"low<{severity}" if severity else ""  # a service is asked about the repository by its address, which can hold a name and a token
         if host and count == 1 and drop_hosts.anybody(host):  # a message that names the machine is what a notification is
             severity = _message(call, fed) if drop_hosts.notifies(host) else "high"
         if severity:

@@ -1,28 +1,27 @@
 """2.0.0, for SW-SKL-004: decoded text that a fixed program takes as data. `base64 -d | python3 -m json.tool` and
-`| python3 -c 'import json, sys; print(json.load(sys.stdin)["sub"])'` hold a decoder and the name of an interpreter, and nothing that was
-decoded runs: the program is written out, and what comes through the pipe is its input.
+`| python3 -c 'import json, sys; print(json.load(sys.stdin)["sub"])'` hold a decoder and the name of an interpreter, and as the line reads nothing that
+was decoded runs: the program is written out, and what comes through the pipe is its input.
 
-`weight` proves that of a whole command or gives nothing. The command is one pipeline whose every sign is read (`_stages`); behind the decoder
-stand only programs that print, and a Python program there is read as a tree in which every name, member and call is on a list
-(`fixed_program`). Where the program is such a one and the command around it is not read whole (it stands in `$(...)`, its output goes to a file),
-the line is `MARKED`: shown low, and a threshold judges it as before."""
+That is how the line reads and no proof. A function, an alias, `PATH` or a module of the package can give each of its words another meaning. So
+`as_data` only says that the finding may be shown at low, and a threshold judges it as before. It says so when every command of the line, before and
+behind the decoder and inside `$(...)`, is a program of a closed list that starts no other one, or Python with a program in which every name, member and
+call is on a list (`fixed_program`). One command more, a name out of a variable or a sign that is not read, and the finding keeps its weight."""
 from __future__ import annotations
 
 import ast
 import re
-from collections.abc import Collection
 from functools import lru_cache
+from typing import Any
 
-LOW, MARKED = "low", "marked"
+from spellwarden_scan.rules import textmap, textread
+
 _LINE = 4000  # characters; a longer command proves nothing
 _PROGRAM = 2000
-_DECODES = re.compile(r"base64 (?:-d|--decode|-D)\b|b64decode\(|openssl enc -d|xxd -r|gunzip -c|\bzcat\b", re.IGNORECASE)
-# programs that print what comes in, or a part of it, and start nothing; `sed` and `awk` can start a command
-_PRINTS = frozenset({"jq", "head", "tail", "cut", "tr", "grep", "wc", "cat", "nl", "fold", "od", "strings", "hexdump", "base64", "rev"})
-_WRITES = re.compile(r"-\w*o\w*|--output(?:=.*)?")  # `base64 -d -o FILE`
-_STARTS = re.compile(r"\b(?:sudo|doas|env|xargs|exec|eval|source|nohup|time|parallel|ssh|su|watch|find|tee|(?:ba|z|k|da|fi)?sh|node|deno|bun|perl|ruby|php|lua|osascript|pwsh|powershell)\b", re.IGNORECASE)
+# programs that start no other one: they give a text, or print what comes in or a part of it. `sed`, `awk`, `find`, `less` and `xargs` can start a command
+_STARTS_NOTHING = frozenset({"cat", "tr", "cut", "head", "tail", "sort", "uniq", "wc", "grep", "echo", "printf", "base64", "jq", "nl", "fold", "od", "rev", "xxd", "curl", "az", "aws", "gcloud", "openssl"})
+_STARTS_ONE = re.compile(r"--co")  # `sort --compress-program=...`, also cut short
 _PYTHON = re.compile(r"python(?:3(?:\.\d{1,2})?)?")
-_PIPED_PYTHON = re.compile(r"\|\s{0,20}python(?:3(?:\.\d{1,2})?)?\s{1,20}(?:-m\s{1,9}json\.tool\b(?![\w./-])|-c\s{0,9}(?:'([^']{0,2000})'|\"((?:[^\"\\$`]|\\[^\n]){0,2000})\"))")
+_OPTIONS = re.compile(r"--(?:sort-keys|no-ensure-ascii|compact|tab|no-indent)")
 
 _FUNCTIONS = frozenset({"print", "len", "str", "int", "float", "bool", "bytes", "bytearray", "repr", "sorted", "list", "dict", "set", "tuple", "range", "enumerate", "zip", "min", "max", "sum", "any", "all", "isinstance",
                         "reversed", "round", "abs", "ord", "chr", "Exception", "ValueError", "KeyError"})
@@ -40,33 +39,33 @@ _NODES = (ast.Module, ast.Import, ast.ImportFrom, ast.alias, ast.Expr, ast.Assig
 
 
 @lru_cache(512)
-def fixed_program(text: str) -> frozenset[str] | None:
-    """The modules that a Python program takes in, when it does nothing but work on text and print it; None for any other. Every node is of a listed kind,
+def fixed_program(text: str) -> bool:
+    """Whether a Python program does nothing but work on text and print it. Every node is of a listed kind,
     every name is a listed function, a module or one the program gives a value itself, and every member is on a list."""
     if len(text) > _PROGRAM:
-        return None
+        return False
     try:
         nodes = [*ast.walk(ast.parse(text.strip()))]
     except (SyntaxError, ValueError, RecursionError, MemoryError):
-        return None
+        return False
     if not all(isinstance(node, _NODES) for node in nodes):
-        return None
+        return False
     modules: set[str] = set()
     taken: set[str] = set()
     for node in nodes:
         if isinstance(node, ast.Import):
             if any(one.asname is not None or one.name not in _MEMBERS for one in node.names):
-                return None
+                return False
             modules.update(one.name for one in node.names)
         elif isinstance(node, ast.ImportFrom):
             if node.level or node.module not in _MEMBERS or any(one.asname is not None or one.name not in _MEMBERS[node.module] for one in node.names):
-                return None
+                return False
             modules.add(node.module)
             taken.update(one.name for one in node.names)
     heads = {name.partition(".")[0] for name in modules}
     given = {node.id for node in nodes if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store)}
     if given & (heads | taken | _FUNCTIONS):
-        return None
+        return False
     inside: set[int] = set()  # the parts of `urllib.parse.quote`, which are read with the whole
     for node in nodes:  # from the outside in, as `ast.walk` goes
         if isinstance(node, ast.Attribute) and id(node) not in inside:
@@ -74,19 +73,19 @@ def fixed_program(text: str) -> frozenset[str] | None:
             module = next((name for name in modules if whole is not None and whole.startswith(name + ".")), None)
             if module is not None:
                 if whole is None or whole[len(module) + 1:].partition(".")[0] not in _MEMBERS[module] or any(part not in _METHODS for part in whole[len(module) + 1:].split(".")[1:]):
-                    return None
+                    return False
                 part = node
                 while isinstance(part, ast.Attribute):
                     inside.add(id(part))
                     part = part.value
                 inside.add(id(part))
             elif node.attr not in _METHODS:
-                return None
+                return False
         elif isinstance(node, ast.Name) and id(node) not in inside and node.id not in given | taken | _FUNCTIONS:
-            return None
+            return False
         elif isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "print" and any(one.arg not in ("sep", "end", "flush") for one in node.keywords):
-            return None
-    return frozenset(heads)
+            return False
+    return True
 
 
 def _dotted(node: ast.expr) -> str | None:
@@ -95,31 +94,6 @@ def _dotted(node: ast.expr) -> str | None:
         parts.append(node.attr)
         node = node.value
     return ".".join((node.id, *reversed(parts))) if isinstance(node, ast.Name) else None
-
-
-_SILENCED = re.compile(r"2>\s?/dev/null|2>&1")
-_WORD = re.compile(r"""(?:[^\s"'\\|;&<>(){}`$#!*?\[\]~]|[*?~\[\]{}](?!\()|\$(?:\w+(?!\w)|\{\w+\})|(?<=[^\s])\#|'[^']*'|"(?:[^"\\`$]|\\[^\n]|\$(?:\w+(?!\w)|\{\w+\})|\$(?=[^\w({]))*")+""")
-
-
-def _stages(text: str) -> list[list[str]] | None:
-    """The words of each command of one pipeline, as they are written; None where any sign of the text is not read."""
-    text = _SILENCED.sub(" ", text.strip())
-    stages: list[list[str]] = [[]]
-    at = 0
-    while at < len(text):
-        if text[at].isspace():
-            at += 1
-        elif text[at] == "|" and text[at + 1:at + 2] not in ("|", "&") and stages[-1]:
-            stages.append([])
-            at += 1
-        elif text[at] == "#" and (not at or text[at - 1].isspace()):
-            break
-        elif (word := _WORD.match(text, at)) is not None:
-            stages[-1].append(word[0])
-            at = word.end()
-        else:
-            return None
-    return stages if all(stages) else None
 
 
 def _text_of(word: str) -> str | None:
@@ -131,52 +105,38 @@ def _text_of(word: str) -> str | None:
     return None
 
 
-def _takes_data(words: list[str]) -> frozenset[str] | None:
-    """The modules of a Python command that is a fixed program, None for any other command."""
-    if not _PYTHON.fullmatch(words[0]):
-        return None
-    if words[1:3] == ["-m", "json.tool"] and all(re.fullmatch(r"--(?:sort-keys|no-ensure-ascii|compact|tab|no-indent)", word) for word in words[3:]):
-        return frozenset({"json"})
-    program = _text_of(words[2]) if len(words) == 3 and words[1] == "-c" else None
-    return None if program is None else fixed_program(program)
+def _takes_data(words: list[str]) -> bool:
+    """Whether the words behind `python3` give it a fixed program."""
+    if words[:2] == ["-m", "json.tool"]:
+        return all(map(_OPTIONS.fullmatch, words[2:]))
+    program = _text_of(words[1]) if len(words) == 2 and words[0] == "-c" else None
+    return program is not None and fixed_program(program)
 
 
-def weight(text: str, files: Collection[str] = ()) -> str:
-    """`LOW` for a command that is read whole and only prints what it decodes, `MARKED` where each interpreter of it is such a program and the
-    command around it is not read, empty for any other. `files`: the paths of the package, as a module of its own could stand in the place of `json`."""
+def as_data(text: str) -> bool:
+    """Whether the line reads as one that only prints what it decodes: every command of it is on the list, and one or more is Python with a fixed program."""
     if len(text) > _LINE or "python" not in text:
-        return ""
-    modules: set[str] = set()
-    stages = _stages(text)
-    decoded = False
-    proven = stages is not None
-    for words in stages or ():
-        taken = _takes_data(words)
-        decoded = decoded or _DECODES.search(" ".join(words)) is not None
-        if taken is not None:
-            modules |= taken
-        elif words[0].startswith("-") or "=" in words[0] or _STARTS.search(" ".join(words)) is not None or _PYTHON.fullmatch(words[0]) or decoded and (words[0] not in _PRINTS or words[0] == "base64" and any(map(_WRITES.fullmatch, words))):
-            proven = False
-    if proven and modules and not any(_shadows(path, modules) for path in files):
-        return LOW
-    programs = [*_PIPED_PYTHON.finditer(text)]
-    if not programs:
-        return ""
-    for found in programs:
-        program = found[1] if found[1] is not None else re.sub(r"\\([\"\\])", r"\1", found[2]) if found[2] is not None else None
-        if program is not None and fixed_program(program) is None:
-            return ""
-    return MARKED
+        return False
+    root: Any = textmap.Source("", "bash", "bash", text, 1, None).root
+    if root is None or root.has_error:
+        return False
+    fixed = 0
+    for node in textread.descendants(root):
+        if node.type == "function_definition":
+            return False
+        if node.type != "command":
+            continue
+        parts = node.named_children
+        if not parts or parts[0].type != "command_name":  # a variable is set for it, or a file is given before its name
+            return False
+        name, words = textread.text(parts[0]), [textread.text(part) for part in parts[1:]]
+        if _PYTHON.fullmatch(name) is not None:
+            if not _takes_data(words):
+                return False
+            fixed += 1
+        elif name not in _STARTS_NOTHING or name == "sort" and any(map(_STARTS_ONE.match, words)):
+            return False
+    return fixed > 0
 
 
-def rest(text: str) -> str:
-    """The command without its fixed programs: what else starts something in it is still read."""
-    return _PIPED_PYTHON.sub("| ", text)
-
-
-def _shadows(path: str, modules: Collection[str]) -> bool:
-    parts = path.replace("\\", "/").split("/")
-    return any(part.partition(".")[0] in modules and (part.endswith((".py", ".pyc", ".so", ".pyd")) or part in modules) for part in parts)
-
-
-__all__ = ["LOW", "MARKED", "fixed_program", "rest", "weight"]
+__all__ = ["as_data", "fixed_program"]

@@ -908,7 +908,7 @@ def _decode_and_run(package: Package, unit: TextFile | CodeBlock) -> Iterator[Fi
     """The commands of one text that decode and run. 2.0.0: a line of a Python or JavaScript file that holds a whole program is no one
     command: where the two words stand in different functions of it, the finding is medium and says so."""
     for path, number, line in _decodes_and_runs_skl(logical_commands(unit)):
-        if (data := _as_data(package, path, number, line)) is not None:
+        if (data := _as_data(path, number, line)) is not None:
             yield data
         elif program_lines.apart(package, path, number, line, [_DECODER, _PS_DECODER], [_SKL_EXECUTOR, _PS_EXECUTOR]):
             yield _finding("SW-SKL-004", "medium", TITLES["SW-SKL-004"], path, number, line, evidence=_NOT_FOLLOWED)
@@ -916,14 +916,12 @@ def _decode_and_run(package: Package, unit: TextFile | CodeBlock) -> Iterator[Fi
             yield _finding("SW-SKL-004", "critical", TITLES["SW-SKL-004"], path, number, line, malicious=True)
 
 
-def _as_data(package: Package, path: str, number: int, line: str) -> Finding | None:
-    """2.0.0: the finding of a command whose decoded text a fixed program takes as data (`decoded_data`): low where the whole command is read, else
-    shown at low and judged as before. None where anything else of it runs something."""
-    weight = decoded_data.weight(line, package.shared.setdefault("text_paths", tuple(unit.path for unit in package.text_files)))
-    if not weight or weight == decoded_data.MARKED and (_SKL_EXECUTOR.search(rest := decoded_data.rest(line)) or _PS_EXECUTOR.search(rest)):
+def _as_data(path: str, number: int, line: str) -> Finding | None:
+    """2.0.0: the finding of a command that reads as one whose decoded text a fixed program takes as data (`decoded_data`): shown at low and judged as
+    before. None for any other command."""
+    if not decoded_data.as_data(line):
         return None
-    found = _finding("SW-SKL-004", "low", TITLES["SW-SKL-004"], path, number, line, malicious=True, evidence=f"{_DATA}: {line}")
-    return found if weight == decoded_data.LOW else dataclasses.replace(found, lowered_from="critical")
+    return context.lowered(_finding("SW-SKL-004", "critical", TITLES["SW-SKL-004"], path, number, line, malicious=True, evidence=f"{_DATA}: {line}"))
 
 
 _DATA = "a program that is written out here takes the decoded text as data"
@@ -1070,7 +1068,7 @@ def _skl_004(package: Package) -> Iterator[Finding]:
     # 1.30.0 (B2): a decode-and-run written as inline code in Markdown prose ("try with sudo: `sudo bash -c "..."`"), once per line
     for path, number, line, span in _prose_spans(package):
         if (path, number) not in reported and any(True for _ in _decodes_and_runs_skl([(path, number, span)])):
-            if (data := _as_data(package, path, number, span)) is not None:
+            if (data := _as_data(path, number, span)) is not None:
                 as_data.setdefault((path, number), data)
                 continue  # another span of the line can run what it decodes
             reported.add((path, number))
@@ -1086,7 +1084,7 @@ def _skl_004(package: Package) -> Iterator[Finding]:
         for path, number, line in _decodes_and_runs_skl(logical_commands(unit)):
             if (path, number) not in reported:
                 reported.add((path, number))
-                yield _as_data(package, path, number, line) or _finding("SW-SKL-004", "critical", TITLES["SW-SKL-004"], path, number, line, malicious=True)
+                yield _as_data(path, number, line) or _finding("SW-SKL-004", "critical", TITLES["SW-SKL-004"], path, number, line, malicious=True)
     yield from _loader_findings(package, reported)
 
 
