@@ -192,6 +192,8 @@ def test_019_a_page_that_is_run_or_unpacked(text):
     ({"main.py": "importlib.import_module('tests.secrets')"}, "tests/secrets.py", False),
     ({"SKILL.md": "run python3 tests/secrets"}, "tests/secrets.py", False),
     ({"SKILL.md": "then run `node ./tests/secrets`."}, "tests/secrets.js", False),
+    ({"SKILL.md": "run node-tools/tests/secrets"}, "node-tools/tests/secrets.js", False),
+    ({"SKILL.md": "run /usr/bin/python3 tests/secrets"}, "tests/secrets.py", False),
     ({"SKILL.md": "Run `python3 tests`."}, "tests/__main__.py", False),
     ({"SKILL.md": "Run `python3 \"tests/secrets\"`."}, "tests/secrets.py", False),
     ({"SKILL.md": "It keeps no secrets."}, "tests/secrets.py", True),
