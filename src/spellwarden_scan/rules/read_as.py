@@ -12,7 +12,7 @@ _LINE = 2_000
 _I = re.IGNORECASE
 
 # --- SW-SKL-006 ----------------------------------------------------------------------------------------------
-_RM = re.compile(r"(?<![\w./-])rm(?:[ \t]+-{1,2}[\w-]+)+(?P<places>(?:[ \t]+(?:\"[^\"\n]{1,300}\"|'[^'\n]{1,300}'|(?:[^\s;&|()<>\"'`]|<[\w -]{1,40}>){1,300}))+)")
+_RM = re.compile(r"(?<![\w./-])rm(?:[ \t]+-{1,2}[\w-]+)++(?P<places>(?:[ \t]++(?:\"[^\"\n]{1,300}\"|'[^'\n]{1,300}'|(?:[^\s;&|()<>\"'`\\]|<[\w -]{1,40}>){1,300}+))++)(?=[ \t]*(?:[;&|)]|#|\Z))")
 _PLACE = re.compile(r"\"[^\"\n]+\"|'[^'\n]+'|(?:[^\s\"'<>]|<[\w -]{1,40}>)+")
 _AGENTS = r"(?:~|\$HOME|\$\{HOME\})/\.(?:claude|agents|codex|cursor|gemini|copilot|openclaw|hermes)/(?:skills|plugins)"
 _MADE_AGAIN = r"(?:node_modules|__pycache__|\.terraform|\.pytest_cache|\.mypy_cache|\.ruff_cache|\.next|\.nuxt|\.turbo|\.parcel-cache|\.venv|venv|dist|build|coverage|DerivedData|[\w.]*[-_.]build|[\w.]*_build_\w+)"
@@ -20,6 +20,7 @@ _FOR_A_TRIAL = r"[\w.-]*(?<![A-Za-z])(?:te?mp|test|demo|example|sample|scratch|s
 _MILD = re.compile(rf"(?!(?:~|\$HOME|\$\{{HOME\}})?/[^/]+/?\Z)(?:[\w.~${{}}<> /@-]*/)?{_MADE_AGAIN}/?|{_AGENTS}/[\w.-]+(?:/[\w.-]+)*/?|(?:\./)?{_FOR_A_TRIAL}/?|/tmp/[\w.-]+/?|/usr/local/go/?|(?:~|\$HOME)/\.gradle/(?:daemon|caches)/?|package-lock\.json|yarn\.lock")
 _FOUND_BY_NAME = re.compile(rf"\bfind\s[^;&|\n]*?-name\s+[\"']?{_MADE_AGAIN}[\"']?\s[^;&|\n]*?-exec\s+rm(?:\s+-[\w-]+)+\s+[\"']?\{{\}}[\"']?\s*(?:\+|\\?;)")
 _DROPS = re.compile(rf"\bDROP\s+(?:TABLE|DATABASE|SCHEMA)\s+(?:IF\s+EXISTS\s+)?[`\"\[]?(?!\w*prod){_FOR_A_TRIAL}[`\"\]]?(?=\s*(?:;|CASCADE\b|[\"')]|\Z))", _I)
+_WHOLE_QUOTES = re.compile(r"\"[^\"]*\"|'[^']*'")
 _SAID = re.compile(r"\s*(?:echo|warn|info|log|say|die|fail|error|print|printf|expect|Write-(?:Output|Host|Warning)|console\.(?:log|warn|error|info)|assert(?:\.\w+)?)\b[ \t(]")
 
 
@@ -28,7 +29,7 @@ def a_mild_deletion(line: str, destructive: Callable[[str], bool]) -> bool:
     `/tmp`; or the command stands in a message that is printed. A name proves nothing."""
     if len(line) > _LINE:
         return False
-    if _SAID.match(line) is not None and re.search(r"\$\(|`|\||[<>]\(|>\s*[^&\s]|;(?![^\"']*[\"'])|&&(?![^\"']*[\"'])", line) is None:
+    if _SAID.match(line) is not None and re.search(r"\$\(|`|\\", line) is None and re.search(r"[;&|<>\"']", _WHOLE_QUOTES.sub(" ", line)) is None:
         return True
 
     def one(found: re.Match[str]) -> str:
@@ -80,7 +81,7 @@ def a_makers_line(line: str) -> bool:
 _SEARCH = re.compile(r"[\s$>*`-]*(?:\d{1,2}[.)]\s+)?`?(?:sudo\s+)?(?:git\s+grep|grep|egrep|rg|ag|ack|findstr|Select-String)\s(?P<rest>[^\n]*)")
 _QUOTED = re.compile(r"\"(?:[^\"\\$`]|\\.)*\"|'[^']*'")
 _WORKED_OUT = re.compile(r"\$\(|`|[<>]\(|#\{|\$\{|--?(?:pager|pre|open-files-in-pager|O)\b|<<")
-_FILTERS = re.compile(r"[^;&|]*(?:\|(?!\|)\s*(?:head|tail|wc|sort|uniq|cut|grep|egrep|cat|column|less)\b[^;&|<>]*)*+(?:&&\s*echo\b[^;&|<>$]*)?")
+_FILTERS = re.compile(r"[^;&|]*(?:\|(?!\|)\s*(?:(?:head|tail|wc|sort|uniq|cut|cat|column)(?:\s+(?:-[a-np-zA-Z0-9][^\s;&|<>o-]*|\d+))*|e?grep(?:\s+[^\s;&|<>]+)*)\s*)*+(?:&&\s*echo\b[^;&|<>$]*)?")
 
 
 def a_search(line: str) -> bool:
@@ -144,7 +145,7 @@ _NO_HOST = re.compile(r"\b(?:requests\.(?:get|post)|fetch|axios\.get)\(\s*[\"']/
 
 
 _BY_COMMAND = re.compile(r"\b(?:curl|wget|iwr|irm|Invoke-WebRequest|Invoke-RestMethod)\b", _I)
-_ANOTHER_HOST = re.compile(r"(?<![\w./@-])(?!json\.tool\b)[\w-]+(?:\.[\w-]+)+(?=[/:\s\"'`]|\Z)|\$\w|\$\{")  # `curl http://localhost/ a.net/x`
+_ANOTHER_HOST = re.compile(r"(?<![\w./@-])(?<!-m )[\w-]+(?:\.[\w-]+)+|\$\w|\$\{")  # `curl http://localhost/ a.net/x`
 
 
 def asks_this_machine(line: str) -> bool:
@@ -154,7 +155,7 @@ def asks_this_machine(line: str) -> bool:
     rest, count = _HERE.subn(" ", line)
     if not count and _NO_HOST.search(line) is None:
         return False
-    if "://" in rest or re.search(r"[^\s\"'`]@[\w.-]+|\\x|\\u", rest) is not None:
+    if "//" in rest.replace(" // ", " ") or re.search(r"[^\s\"'`]@[\w.-]+|\\x|\\u", rest) is not None:
         return False
     return _BY_COMMAND.search(rest) is None or _ANOTHER_HOST.search(rest) is None
 

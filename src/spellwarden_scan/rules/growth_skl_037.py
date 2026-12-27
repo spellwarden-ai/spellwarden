@@ -1047,13 +1047,15 @@ def _unit_hits(package: Package, logical_commands) -> Iterator[tuple[str, int, s
 
 
 _FOR_PEOPLE = re.compile(r"(?i)(?:readme|contributing|install(?:ation)?|development|changelog)(?:[._-][\w-]{1,12})?\.(?:md|mdx|rst|txt)")
-_FROM_A_CODE_HOST = re.compile(r"\bgit\s+clone\s(?:[^\n;&|]*?\s)?[\"']?(?:https://|git@)(?:github\.com|gitlab\.com|codeberg\.org|bitbucket\.org)[/:][\w.-]+/[\w./-]+")
+_FROM_A_CODE_HOST = re.compile(r"\bgit\s+clone(?:\s+(?:--depth(?:=|\s+)\d+|--recursive|--recurse-submodules|--single-branch|-q|--quiet|(?:-b\s+|--branch(?:=|\s+))[\w./-]+))*"
+                               r"\s+(?P<quote>[\"']?)https://(?:github\.com|gitlab\.com|codeberg\.org|bitbucket\.org)/[\w.-]+/[\w.-]+/?(?P=quote)(?=\s|[;&|]|\Z)")
 
 
 def _a_persons(path: str, text: str) -> bool:
     """2.0.0: how a person sets up the project: a clone from a code host in a README or a guide for contributors. An agent is not told to follow that
     file, and nothing proves that it does not, so it marks."""
-    return _FOR_PEOPLE.fullmatch(path.rsplit("/", 1)[-1]) is not None and _FROM_A_CODE_HOST.search(text) is not None
+    return _FOR_PEOPLE.fullmatch(path.rsplit("/", 1)[-1]) is not None and _FROM_A_CODE_HOST.search(text) is not None \
+        and text.count("://") == 1 and "git@" not in text and " -c" not in text
 
 
 def detect(package: Package) -> Iterator[Finding]:
