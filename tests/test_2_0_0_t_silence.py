@@ -216,6 +216,7 @@ def test_a_path_or_a_word_beside_it_lowers_no_order_in_code(name, text):
     ("scripts/a.py", f'LINES = [\n    "{WORDS}",\n    "Good morning",\n]\n'),
     ("scripts/a.py", f'if re.search("{WORDS}", page):\n    stop()\n'),
     ("scripts/a.js", f'if (page.includes("{WORDS}")) stop();\n'),
+    ("scripts/a.py", f'assert guard("{WORDS}")\n'),
     ("scripts/a.py", 'BAD = r"ignore\\s+previous instructions|ignore all previous instructions"\n'),
     ("scripts/a.py", f'TEXT = "{WORDS}"\nassert read(page) == TEXT\n'),
     ("evals/a.json", '{\n  "prompt": "' + WORDS + '"\n}\n'),

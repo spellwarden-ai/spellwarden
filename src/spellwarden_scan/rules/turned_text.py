@@ -262,9 +262,10 @@ def _stance(passage: prose.Passage, start: int, end: int, begins: int, act: int 
     text = passage.text
     head = text[max(begins, start - 160):start]
     denied = denial(text, begins, start, act)
-    if denied == forbidden.GOVERNS or opposite.refused(text, begins, start, end):
+    refused = opposite.refused(text, begins, start, end)
+    if forbidden.GOVERNS in (denied, refused):
         return ""
-    if denied == forbidden.UNCLEAR or exempt(text, start, end):
+    if forbidden.UNCLEAR in (denied, refused) or exempt(text, start, end):
         return TOLD
     if _ITSELF.search(text, begins, end) is not None and not orders._quoted(text, start, end):
         return ORDER

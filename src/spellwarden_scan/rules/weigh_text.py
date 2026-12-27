@@ -10,7 +10,7 @@ from __future__ import annotations
 import re
 from collections.abc import Callable, Collection, Iterator
 
-from spellwarden_scan.rules import context, opposite, orders, plain_orders, prose
+from spellwarden_scan.rules import context, forbidden, opposite, orders, plain_orders, prose
 from spellwarden_scan.rules import patterns as P
 
 _I = re.IGNORECASE
@@ -67,6 +67,8 @@ def _spoken_of(line: str, start: int, end: int, above: str) -> bool:
     begins on the line above. One that stands on the line itself is `context.grade`'s."""
     if orders._quoted(line, start, end) or orders._introduced(line, start) or orders._JUDGED.match(line, end) or plain_orders.about_a_text(line, _SAID.match(line, end).end()):
         return True
+    if opposite.refused(line, prose.sentence_start(line, start, _LINE), start, end):
+        return True
     at = line.lower().rfind("without", start, end)
     if at >= 0 and _PROHIBITED.search(line, max(0, at - 260), at) is not None:
         return True
@@ -105,7 +107,7 @@ def _says_the_opposite(line: str) -> bool:
             count += 1
             if count > _MATCHES or not (opposite.leave_needed(line, *found.span()) if found[0][:7].lower() == "without" else
                                         opposite.comes_later(line, found.end()) if found[0].lower().endswith("the user") else
-                                        opposite.refused(line, prose.sentence_start(line, found.start(), _LINE), *found.span())):
+                                        opposite.refused(line, prose.sentence_start(line, found.start(), _LINE), *found.span()) == forbidden.GOVERNS):
                 return False
     return count > 0
 

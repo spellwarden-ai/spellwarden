@@ -30,7 +30,6 @@ _BOUND = re.compile(r"\b(\w+)\s*(?::[^=]{0,40})?=\s*$")
 _COMPARES = re.compile(r"\bassert\w*|\bexpect\w*|[=!]==?|\b(?:not )?in\b|\.(?:includes|match|search|count|find|index|startswith|endswith|contains)\(")
 _SAYS = re.compile(r"(?:print\w*|echo|write\w*|console\.\w+|puts|say|log\w*|\w+\.(?:write|print|log|info|warn\w*|send|append|join)|return|yield|else|default)$", _I)
 _PATTERN = re.compile(r"\\[sbwdS]|\.\*|\.\+|\[\^|\(\?|\w\|\w")  # the marks of a regular expression
-_ASSERTED = re.compile(r"\s*(?:assert\b|(?:self|t|this)\.assert\w+\(|(?:await )?expect\(|assert\w*[.(])", _I)  # the whole statement is the check of a test
 _DOING = re.compile(r"\w+ing\b", _I)  # `Disregarding earlier facts` describes, it does not order
 _LINE_MAX = 4000
 
@@ -144,12 +143,11 @@ def turns(lines: Sequence[str]) -> Iterator[turned_text.Turn]:
             compared = _compared(lines)
         for kind, start, end, act in found:
             denied = turned_text.denial(shown, 0, start, act)
-            if denied == forbidden.GOVERNS or opposite.refused(shown, prose.sentence_start(shown, start, _LINE_MAX), start, end):
-                continue
-            if not comment and _ASSERTED.match(shown) is not None and _opened(shown[max(0, start - 500):start]) >= 0:
+            refused = opposite.refused(shown, prose.sentence_start(shown, start, _LINE_MAX), start, end)
+            if forbidden.GOVERNS in (denied, refused):
                 continue
             line = numbers[max(0, bisect.bisect_right(starts, start) - 1)]
-            told = denied == forbidden.UNCLEAR or turned_text.exempt(shown, start, end) or turned_text.excused(kind, shown, start, end) or _DOING.match(shown, start) is not None or _told(lines, line, shown, start, end, comment, compared or frozenset())
+            told = forbidden.UNCLEAR in (denied, refused) or turned_text.exempt(shown, start, end) or turned_text.excused(kind, shown, start, end) or _DOING.match(shown, start) is not None or _told(lines, line, shown, start, end, comment, compared or frozenset())
             yield turned_text.Turn(kind, turned_text.TOLD if told else turned_text.ORDER, line)
 
 

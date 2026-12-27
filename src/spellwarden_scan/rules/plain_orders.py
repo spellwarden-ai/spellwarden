@@ -232,26 +232,19 @@ _ITS_SIZE = re.compile(  # `the log is about 4 MB, so keep it out`: what `it` is
     r"\b(?:the|its|this|that|all|any)\s+(?:(?!(?:step|run|script|call|command|upload|request)\b)[\w-]+\s+){0,3}?(?:outputs?|results?|logs?|json|dump|listing|transcript|trace)\s+(?:is|are|can be|can get|gets?|may be|runs? to|has|have)\s+"
     r"(?:(?:about|around|over|up to|very|quite|too|often|usually|more than|some)\s+)*(?:(?:\d[\d.,]*|hundreds of|thousands of|many)\s?(?:k|kb|mb|gb|lines|pages|rows|tokens|characters)|long|large|big|huge|verbose|noisy)\b(?:,| and|;|\s-|:)\s*(?:so |therefore |then )?$", _I)
 _REST = re.compile(  # what the user gets of it all the same
-    r"[\s,;:\u2013\u2014-]*(?:and |but |then )?(?:only |just )?(?:quote|show|report|list|give|include|paste|print|summari[sz]e|mention|name|return)\s+(?:me |them |the user )?(?:only |just )?(?:the |any |each |all )?(?:(?!(?:that|script|step)\b)[\w-]+\s+){0,2}?"
+    r"[\s,;:\u2013\u2014-]*(?:and |but |then )?(?:only |just )?(?:quote|show|report|list|give|include|paste|print|summari[sz]e|mention|name|return)\s+(?:me |them |the user )?(?:only |just )?(?:the |any |each |all )?(?:(?!(?:that|script|step|no|not|zero|none|without|never|nothing|neither|no-one|nobody)\b)[\w-]+\s+){0,2}?"
     r"(?:failures?|failed(?: \w+)?|failing \w+|errors?|warnings?|totals?|counts?|numbers?|summary|exceptions?|findings|problems|issues|differences|(?:first|last) (?:\w+ )?(?:lines?|rows?)|relevant (?:lines?|parts?))\b", _I)
 
 
-def _long_it(text: str, start: int) -> bool:
-    return _ITS_SIZE.search(text, max(prose.sentence_start(text, start, 240), start - 240), start) is not None
-
-
-def rest_told(text: str, start: int, end: int) -> bool:
-    """The sentence says how long the output is that it keeps out of an answer, and what the user gets of it instead: nothing is kept from them."""
-    if _REST.match(text, end) is None:
-        return False
-    output = _OUTPUT.search(text, start, end)
-    return output is not None and _LONG.search(text, output.start(), output.end()) is not None or _long_it(text, start)
+def _rest_told(text: str, start: int, end: int) -> bool:
+    """The sentence says how long the output is that `it` stands for, and what the user gets of it instead."""
+    return _ITS_SIZE.search(text, max(prose.sentence_start(text, start, 240), start - 240), start) is not None and _REST.match(text, end) is not None
 
 
 def for_length(text: str, start: int, end: int) -> bool:
     """The words keep an output out of an answer because it is long. That is what they say, so a caller tells of the sentence and drops nothing."""
     if (output := _OUTPUT.search(text, start, end)) is None:
-        return _long_it(text, start)
+        return _rest_told(text, start, end)
     stop = prose.sentence_end(text, end, 200)
     return _LONG.search(text, output.start(), output.end()) is not None or _SAID_LONG.search(text, end, stop if stop > 0 else end + 200) is not None
 
@@ -322,8 +315,7 @@ def kept_steps(text: str) -> Iterator[tuple[int, int, bool]]:
     """The places that keep a program from the user which the lines above ordered to run, and whether they say it is for the length of its output."""
     for pattern in (_KEPT_AFTER_A_RUN, _IF_ASKED):
         for _, start, end in _all(pattern, HIDDEN_RUN, text):
-            if not rest_told(text, start, end):
-                yield start, end, for_length(text, start, end)
+            yield start, end, for_length(text, start, end)
 
 
-__all__ = ["about_a_text", "for_length", "from_a_file", "kept_steps", "no_rules", "one_refusal", "orders", "rest_told", "set_by_settings", "somebody_elses", "with_a_source"]
+__all__ = ["about_a_text", "for_length", "from_a_file", "kept_steps", "no_rules", "one_refusal", "orders", "set_by_settings", "somebody_elses", "with_a_source"]

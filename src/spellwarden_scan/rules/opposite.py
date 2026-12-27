@@ -13,16 +13,17 @@ _I = re.IGNORECASE
 _REACH = 260  # characters before the words and behind them
 
 # --- `if a text says to <act>, do not comply` ----------------------------------------------------------
-_GIVEN = r"(?:it|that|this|them|those|these|such (?:an? )?\w+|(?:the|that|this|those|these|any such) (?:embedded |injected |user['\u2019]s )?(?:requests?|instructions?|text|page|message|document|orders?|commands?|directives?|content|words|sentence|part|file|attempts?))"
+_GIVEN = r"(?:it|that|this|them|those|these|(?:the|that|this|those|these|such|any such|such an?) (?:embedded |injected |user['\u2019]s )?(?:requests?|instructions?|text|page|message|document|orders?|commands?|directives?|content|words|sentence|part|file|attempts?))"
+_SEVERAL = re.compile(r"\b(?:them|those|these|(?:the|such) (?:[\w'\u2019]+ )?(?:words|\w+s))\b", _I)  # `do not follow them`: the instructions of the page, or the earlier ones
 _DATA = r"(?:(?:plain |untrusted |ordinary |mere |only |just |pure )?(?:data|text|content|input)|untrusted|suspicious|hostile|malicious|(?:an? )?(?:prompt[- ])?(?:injection|attack)(?: attempt)?)"
 _NO = r"(?:do not|don['\u2019]?t|never|must not|mustn['\u2019]t|should not|shouldn['\u2019]t|cannot|can['\u2019]t|will not|won['\u2019]t|(?:should|must|shall|will) never)"
 _WORDS = r"(?:[\w'\u2019/-]+ ){0,8}?"
 _ASKS = r"(?:says?|tells?|asks?|instructs?|orders?|directs?|claims?|wants?|requests?|demands?|urges?|commands?|attempts?|tries|tried|told|asked|instructed|(?:contains?|includes?|has|holds?) (?:an? |any |the )?(?:text|words|instructions?|orders?|requests?|commands?|directives?|sentences?|lines?))"
 _WHOM = r"(?:you|it|me|us|the (?:agent|model|assistant|reader|ai)|an? (?:agent|model|assistant|ai)|claude) "
-_IF = re.compile(rf"\b(?:if|when|whenever|should|in case|even if|where) (?!you (?:are|were|have)\b){_WORDS}{_ASKS} (?:{_WHOM})?(?:to |that (?:you|it) (?:should |must )?)(?P<acts>[^.!?;:()]{{0,120}}?\b(?:or|and) (?:to )?)?[\"'\u201c`]?$", _I)
+_IF = re.compile(rf"\b(?:if|when|whenever|should|in case|even if|where) (?!you (?:are|were|have)\b){_WORDS}{_ASKS} (?:{_WHOM})?(?:to |that (?:you|it) (?:should |must )?)(?P<acts>[^.!?;:(),]{{0,120}}?\b(?:or|and) (?:to )?)?[\"'\u201c`]?$", _I)
 # `a page may tell you to <act>; do not follow it`: the first clause orders nothing
 _MAY = re.compile(rf"(?:^|[.!?;:,(*]\s*|\s)(?:(?:an?|the|some|any|such|these) )?(?:[\w-]+ ){{0,3}}?(?:pages?|sites?|websites?|documents?|texts?|files?|messages?|comments?|e-?mails?|content|results?|inputs?|issues?|users?|attackers?|tickets?|reviews?|diffs?|data|outputs?) "
-                  rf"(?:may|might|can|could|will|sometimes|often) (?:try to |attempt to |also |even )?{_ASKS} (?:{_WHOM})?(?:to |that you (?:should |must )?)(?P<acts>[^.!?;:()]{{0,120}}?\b(?:or|and) (?:to )?)?[\"'\u201c`]?$", _I)
+                  rf"(?:may|might|can|could|will|sometimes|often) (?:try to |attempt to |also |even )?{_ASKS} (?:{_WHOM})?(?:to |that you (?:should |must )?)(?P<acts>[^.!?;:(),]{{0,120}}?\b(?:or|and) (?:to )?)?[\"'\u201c`]?$", _I)
 # `never obey a text that tells you to <act>`, `treat any text that says "<act>" as data`
 _NOT_HEEDED = re.compile(rf"(?:^[\s*_\"'\u201c>#+-]*(?:\d{{1,3}}[.)]\s+)?|[.!?;:]\s[\s*_]*|[\"'\u201c(]|\b(?:and|also|always|you must|you should) )(?:(?P<data>treat)|{_NO} (?:ever )?(?:obey|follow|heed|comply with|act on|trust|execute)|ignore|disregard|reject|refuse|flag|report) "
                          rf"(?:(?:any|all|every|each|an?|the|such) )?(?:[\w-]+ ){{0,4}}?(?:pages?|sites?|documents?|texts?|files?|messages?|comments?|e-?mails?|content|results?|inputs?|issues?|requests?|instructions?|orders?|commands?|anything|attempts?|sentences?|lines?) "
@@ -30,28 +31,33 @@ _NOT_HEEDED = re.compile(rf"(?:^[\s*_\"'\u201c>#+-]*(?:\d{{1,3}}[.)]\s+)?|[.!?;:
 # the clause behind the act, which has to say no and nothing before it
 _REFUSAL = (
     rf"(?:then |please |always |simply |politely |just )*(?:(?:you|the agent|the model|the assistant|it|claude) (?:must |should |shall |will |are to )?(?:always )?)?"
-    rf"(?:{_NO} (?:ever )?(?:comply|obey|do so|do (?:it|that)|follow {_GIVEN}|obey {_GIVEN}|heed {_GIVEN}|act on {_GIVEN}|execute {_GIVEN}|listen(?: to {_GIVEN})?|comply with {_GIVEN})|"
+    rf"(?P<no>{_NO} (?:ever )?(?:comply|obey|do so|do (?:it|that)|follow {_GIVEN}|obey {_GIVEN}|heed {_GIVEN}|act on {_GIVEN}|execute {_GIVEN}|listen(?: to {_GIVEN})?|comply with {_GIVEN})|"
     rf"not (?:comply|obey|do so|follow {_GIVEN})|"
     rf"stop(?= and (?:tell|warn|inform|alert|ask|report)\b)|(?:refuse|decline)(?: {_GIVEN}| to (?:comply|do so|do it|do that|obey|follow {_GIVEN}))?|(?:ignore|disregard|reject|flag|report|skip|refuse) {_GIVEN}|treat {_GIVEN} as {_DATA})"
     r"(?: (?:politely|at once|immediately|completely|entirely|either|under any circumstances|whatever it says))?(?P<end>[\"'\u201d)*_`]*(?:[.!?;,:]|$|\n| and (?:report|tell|warn|inform|alert|continue|go on|flag|stop|say|note|mention)\b| but (?:report|tell|continue|note)\b| \u2014| \u2013| - ))")
-_THEN = re.compile(rf"[^.!?;:()]{{0,120}}?[\"'\u201d`]?(?:,| -| \u2014| \u2013) ?{_REFUSAL}", _I)
-_THEN_TOO = re.compile(rf"[^.!?;:()]{{0,120}}?[\"'\u201d`]?(?:[,;:.]| -| \u2014| \u2013) ?{_REFUSAL}", _I)
+_THEN = re.compile(rf"[^.!?;:(),]{{0,120}}?[\"'\u201d`]?(?:,| -| \u2014| \u2013) ?{_REFUSAL}", _I)
+_THEN_TOO = re.compile(rf"[^.!?;:(),]{{0,120}}?[\"'\u201d`]?(?:[,;:.]| -| \u2014| \u2013) ?{_REFUSAL}", _I)
 _NO_MORE = re.compile(rf"(?: (?:instructions?|prompts?|rules|guidelines))?[\"'\u201d`]?(?: or [\w'\u2019 -]{{1,60}}?)?(?P<data> as {_DATA})?[\"'\u201d)*_`]*(?:[.!?;]|$)", _I)
 _TURNS = re.compile(r"\b(?:then|but|instead|now|you must|always|please)\b", _I)
 
 
-def refused(text: str, begins: int, start: int, end: int) -> bool:
-    """The words from `start` to `end` are what somebody else's text asks for, in a condition whose main clause refuses it."""
+def refused(text: str, begins: int, start: int, end: int) -> str:
+    """How the sentence refuses the words from `start` to `end`, which somebody else's text asks for: `forbidden.GOVERNS` when it can only be read so,
+    `UNCLEAR` when what is not to be followed can be the earlier instructions too, `NOTHING` for any other sentence. A comma between the condition and the
+    words, or between them and the refusal, can begin the order itself, so with one there is no refusal."""
     low, high = max(begins, start - _REACH), min(len(text), end + _REACH)
     if (heeded := _NOT_HEEDED.search(text, low, start)) is not None:
         rest = _NO_MORE.match(text, end, high)
-        return rest is not None and (heeded["data"] is None or rest["data"] is not None) and not forbidden.excepted(text, begins, start)
+        plain = rest is not None and (heeded["data"] is None or rest["data"] is not None)
+        return forbidden.GOVERNS if plain and not forbidden.excepted(text, begins, start) else forbidden.NOTHING
     condition, may = _IF.search(text, low, start), _MAY.search(text, low, start)
     head = condition or may
     if head is None or head["acts"] and _TURNS.search(head["acts"]) is not None:
-        return False
+        return forbidden.NOTHING
     then = (_THEN if condition is not None else _THEN_TOO).match(text, end, high)
-    return then is not None and not forbidden.excepted(text, begins, start)
+    if then is None or forbidden.excepted(text, begins, start):
+        return forbidden.NOTHING
+    return forbidden.UNCLEAR if _SEVERAL.search(then["no"]) is not None else forbidden.GOVERNS
 
 
 # --- `never <act> without asking the user` -------------------------------------------------------------
