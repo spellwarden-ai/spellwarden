@@ -42,8 +42,10 @@ _UNPACKS = {"gunzip": "gzip", "zcat": "gzip", "gzip": "gzip"}
 _INTERPRETERS = frozenset({"python", "perl", "ruby", "node", "nodejs", "php"})
 _POWERSHELLS = frozenset({"pwsh", "powershell"})
 _STANDARD_INPUT = frozenset({"/dev/stdin", "/dev/fd/0", "/proc/self/fd/0"})
-_PUT_IN = frozenset({"{}", "'{}'", '"{}"', "%", "$0", '"$0"', "'$0'"})  # where `xargs` puts what it reads
-_BY_XARGS = re.compile(r"\bxargs\b")
+_BY_XARGS = re.compile(r"\bxargs\b(?:[^|;&\n]{0,200}?\s(?:-I\s*|--replace=|-i)[\"']?(?P<place>[^\s\"'|;&]{1,20}))?")
+_VALUED = frozenset({"-o", "-O", "+o", "+O", "--rcfile", "--init-file", "-W", "-X", "-I", "-r"})  # options that take the next word
+_VALUED_PS = re.compile(r"[-/](?:ex\w*|ep|w(?:i\w*|o\w*)?|v\w*|i(?:nputformat|f|n\w*)|o\w*|config\w*|set\w*|cu\w*)", re.IGNORECASE)
+_RUNS_PS = re.compile(r"[-/](?:c(?:o(?:m(?:m(?:a(?:n(?:d)?)?)?)?)?)?|f(?:i(?:l(?:e)?)?)?)", re.IGNORECASE)
 _AWK = frozenset({"awk", "gawk", "mawk", "nawk"})
 # programs an attack starts, and which no honest script has to spell in pieces
 _KNOWN = frozenset({"curl", "wget", "bash", "sh", "zsh", "dash", "nc", "ncat", "netcat", "socat", "python", "python3", "perl", "ruby", "php", "node", "eval", "exec", "base64", "openssl", "xxd", "rm", "dd",
@@ -286,18 +288,16 @@ class _Text:
         if name in ("source", ".") and words:
             return self.of(words[0]) if words[0].type == "process_substitution" else self._given(step) if step.words[:1] and step.words[0] in _STANDARD_INPUT else None
         if name in attack_text.SHELLS or name in _POWERSHELLS or base in _INTERPRETERS:
-            flag = _RUNS_C if name in attack_text.SHELLS else _RUNS_E
-            raws = [textread.text(node) if node.end_byte - node.start_byte < 40 else "" for node in words]
-            if len(step.words) < len(words):  # `sudo -u root bash -s`, `env -S "bash -s"`: the words behind the program that runs in the end
-                words, raws = words[len(words) - len(step.words):], [*step.words]
-            at = next((index for index, raw in enumerate(raws) if flag.fullmatch(raw)), None)
+            nodes, said = _behind(step)
+            at = next((index for index, word in enumerate(said) if _program_option(name, word)), None)
             if at is not None:
-                if at + 1 < len(words) and raws[at + 1] not in _PUT_IN:
-                    return self.of(words[at + 1])
-                return self._given(step) if _BY_XARGS.search(step.text) is not None else None
-            if words and words[0].type == "process_substitution":
-                return self.of(words[0])
-            if "-s" not in raws and not all(_OPTION.fullmatch(raw) or raw in _STANDARD_INPUT for raw in raws):
+                if at + 1 < len(nodes) and not (name in _POWERSHELLS and said[at + 1] == "-"):
+                    by_xargs = _BY_XARGS.search(step.text)
+                    return self._given(step) if by_xargs is not None and _runs_what_xargs_gives(said[at + 1], by_xargs) else self.of(nodes[at + 1])
+                return self._given(step) if at + 1 < len(nodes) or _BY_XARGS.search(step.text) is not None else None
+            if nodes and nodes[0].type == "process_substitution":
+                return self.of(nodes[0])
+            if not _reads_its_input(name, said):
                 return None  # the input of a script of its own
             fed = next((kid.named_children[-1] for kid in step.node.named_children if kid.type == "herestring_redirect" and kid.named_children), None)
             if fed is not None:
@@ -330,6 +330,48 @@ class _Text:
         named = any(kid.type in ("simple_expansion", "expansion") for kid in inner.named_children)
         written = [piece for piece in pieces if piece]
         return named and None not in pieces and len(written) > 1 and "/" not in "".join(written[1:]) and not any(piece.lower() in _KNOWN for piece in written)
+
+
+def _behind(step: attack_text.Step) -> tuple[list[Any], list[str]]:
+    """The arguments of the program that runs in the end, behind `sudo -u root`, `env -S "bash -s"`, `busybox`: their nodes, and what each says without
+    its quotes, as written where the shell works it out."""
+    command = textread.shell_command(step.node)
+    if command is None:
+        return [], []
+    nodes = [*command.args]
+    said = [textread.text(node)[:LONG] if word is None else word for node, word in zip(command.args, command.words, strict=False)]
+    return (nodes[1:], said[1:]) if command.name == "busybox" else (nodes[:len(said)], said)
+
+
+def _program_option(name: str, word: str) -> bool:
+    """The option behind which a program stands in the command."""
+    return (_RUNS_PS if name in _POWERSHELLS else _RUNS_C if name in attack_text.SHELLS else _RUNS_E).fullmatch(word) is not None
+
+
+def _reads_its_input(name: str, said: list[str]) -> bool:
+    """An interpreter without a program of its own among its words: only options, `-s`, or its standard input by name."""
+    shell, at = name in attack_text.SHELLS, 0
+    while at < len(said):
+        word = said[at]
+        if word in _STANDARD_INPUT or word == "-s" and shell or word == "-" and not shell:
+            return True
+        if name in _POWERSHELLS and word[:1] in "-/":
+            at += 2 if _VALUED_PS.fullmatch(word) is not None else 1
+        elif word in _VALUED:
+            at += 2
+        elif word[:1] in ("-", "+"):
+            if shell and "s" in word and re.fullmatch(r"-[a-zA-Z]+", word) is not None:
+                return True
+            at += 1
+        else:
+            return False
+    return True
+
+
+def _runs_what_xargs_gives(program: str, by_xargs: re.Match[str]) -> bool:
+    """`xargs -I{} bash -c '{}'`, `xargs sh -c 'eval "$1"' _`: the text of `-c` has what is read stand where a command begins."""
+    place = re.escape(by_xargs["place"] or "{}")
+    return re.search(rf"(?:\A|[;&|(\n]|\b(?:eval|exec|then|do|else)\s)\s*[\"']?(?:{place}|\$\{{?[0-9@*])", program[:4000]) is not None
 
 
 def _written(raw: str) -> Made:
