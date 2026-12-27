@@ -1165,19 +1165,26 @@ def _in_language(place: at.Place, lang: str, text: str, meter: Any) -> Iterator[
         yield kind, host, bisect.bisect_left(ends, offset)
 
 
-# a name that a command gives its value, also as a part of it or added to it; a backtick that closes `NAME=value` in a sentence opens no command
-_COMPUTED = re.compile(r"(?<!\w)(\w+)\+?=(?=[^\s;|&]{0,300}?(?:\$\(|`(?=[\w./$~])))")
-# the commands that read a value into names, or put one together: every word of such a line may be one of the names
-_READS_INTO = re.compile(r"(?<![\w-])(?:read|mapfile|readarray|getline|printf[ \t]+-v)(?![\w-])[^\n]{0,400}")
-_FROM_A_COMMAND = re.compile(r"<[ \t]*<|\$\(|`(?=[\w./$~])|\|")
+_GIVEN = re.compile(r"(?<!\w)(\w+)(?:\[[^\]\n]{0,40}\])?(?::?[+?-]?|\+)=")  # `NAME=`, `NAME+=`, `NAME[0]=`, `${NAME:=`
+# a value that is written out, or the argument of the script, up to the end of its word
+_WRITTEN = re.compile(r"(?:\"[^\"$`\\\n]*\"|'[^'\n]*'|[^\s;|&$`()\\\"'{}]|\"?\$(?:\d|\{\d\})\"?){0,300}(?=[\s;`]|$)")
+# the commands that read a value into names, and a loop over values: every word behind one may be such a name
+_READS_INTO = re.compile(r"(?<![\w-])(?:read|mapfile|readarray|getline|select|for|printf[ \t]+-v)(?![\w-])[^\n]{0,400}")
 
 
 def _computed(text: str) -> frozenset[str]:
-    """The names that get their value from a command. Which command it is does not matter: an address that is looked up is as good as a written one."""
-    names = set(_COMPUTED.findall(text))
-    for line in text.split("\n"):
-        if _FROM_A_COMMAND.search(line) is not None:
-            names.update(name for found in _READS_INTO.finditer(line) for name in re.findall(r"\w+", found[0]))
+    """The names whose value is not plainly written, or left to the reader: a command gives it, or something here is not understood. An address that is
+    looked up is as good as a written one."""
+    text = text.replace("\\\n", " ")
+    names = {name for found in _READS_INTO.finditer(text) for name in re.findall(r"\w+", found[0])}
+    for given in _GIVEN.finditer(text):
+        written = _WRITTEN.match(text, given.end())
+        if written is None:
+            names.add(given[1])
+        elif text[written.end():written.end() + 1] == "`":  # it closes a code span of a sentence, or it opens a command
+            line = text.rfind("\n", max(0, given.start() - 4000), given.start()) + 1
+            if line == 0 and given.start() >= 4000 or text.count("`", line, given.start()) % 2 == 0:
+                names.add(given[1])
     return frozenset(names)
 
 
