@@ -656,11 +656,13 @@ def _rows(root: Any, text: Text, *, shell: bool = True) -> Iterator[int]:
 
 def alone(package: Package, path: str, line: str, *, prose: bool = False) -> bool:
     """One command line holds such a pipeline. In a sentence each code span is a command; `<address>` stands for a word."""
-    if len(line) > weigh_shell.TEXT or textparse.slow_alone(line) or not CANDIDATE.matches(line) or "|" not in line and (_NO_PIPE if prose else _EVALUATED).search(line) is None:
+    if len(line) > weigh_shell.TEXT or not CANDIDATE.matches(line) or "|" not in line and (_NO_PIPE if prose else _EVALUATED).search(line) is None:
         return False
     for part in line.split("`")[1::2] if prose else (line,):
         if ("|" in part or (_NO_PIPE if prose else _EVALUATED).search(part) is not None) and CANDIDATE.matches(part):
             part = part.replace("\\|", "|") if prose else part
+            if textparse.slow_alone(part):
+                return True  # nobody writes such a command, and nobody can say that it is none
             root = textparse.parse("bash", _TO_FILL_IN.sub("X", weigh_shell.BEFORE_A_COMMAND.sub("", part, count=1)), path, package.meter)
             if next(_rows(root, Text(package, path, {}), shell=prose), None) is not None:
                 return True
