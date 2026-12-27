@@ -1781,7 +1781,7 @@ class Program(Ledger):
         given, named = self.arguments(node)
         if self.python and given and function.type == "attribute" and (end := self.text(function.child_by_field_name("attribute"))) in ("connect", "connect_ex", "create_connection", "dup2"):
             return self._joins(node, end, given, frame)
-        if name is None or name not in _SHELL and name not in _ARGS and name not in _CODE and not name.endswith(".?"):
+        if name is None or name == "Function" and self.python or name not in _SHELL and name not in _ARGS and name not in _CODE and not name.endswith(".?"):
             if name in _REMOVES or self.writes_there and (name in _WRITES or name in _PUTS):
                 return self._works_on(node, name, hidden, given, frame)
             if self.python and function.type == "attribute" and self.text(function.child_by_field_name("attribute")) in ("write_text", "write_bytes") and self.writes_there:

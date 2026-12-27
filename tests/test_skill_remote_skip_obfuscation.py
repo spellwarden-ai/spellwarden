@@ -85,6 +85,7 @@ def test_c16_uses_and_the_other_alternatives_stay_high():
     assert found({"scripts/run.sh": "claude --dangerously-skip-permissions -p 'x'\n"}, "SW-SKL-003") == [("high", 1)]
 
 
+@pytest.mark.usefixtures("weighed_as_1_49_0")
 def test_a_comment_prefix_does_not_hide_code_on_the_same_line():
     """Review round 1, F6 (the marker principle): a comment that closes before code, a `--n;` statement, a class member and a
     `//` start outside JavaScript are code; a whole-line comment of the unit's language is not read."""
@@ -121,6 +122,7 @@ def test_f2_a_search_prefix_hides_no_decode_and_evaluate_that_comes_after_it():
         assert found({"scripts/x.sh": line + "\n"}, "SW-SKL-014") == [("high" if "b64decode" in line else "medium", 1)], line  # 2.0.0
 
 
+@pytest.mark.usefixtures("weighed_as_1_49_0")
 def test_t5b_is_left_out_so_a_search_for_the_text_of_a_call_is_read_as_in_1_28_0():
     for line in ('grep -E "eval(|exec(" scripts/x.sh && echo found', "rg 'exec(base64.b64decode(' src | head"):
         assert found({"scripts/x.sh": line + "\n"}, "SW-SKL-014") == [("medium", 1)], line
@@ -163,6 +165,7 @@ def test_r1_f4_a_search_word_exempts_nothing_that_holds_a_substitution_and_nothi
         assert [severity for severity, _ in found(files, "SW-SKL-014")] == ["high" if high else "medium"], files
 
 
+@pytest.mark.usefixtures("weighed_as_1_49_0")
 def test_t5b_is_left_out_so_a_search_in_a_shell_unit_is_read_as_in_1_28_0():
     """The Fable reviews of 2026-12-01: a line that looks like a search can be code (a here-document, a redefined `grep`)."""
     for files in ({"scripts/x.sh": "#!/bin/sh\nrg 'exec(base64.b64decode(' src | head\n"},

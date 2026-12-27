@@ -375,10 +375,16 @@ def _kept_in_a_name(statement: Any, package: Package) -> Any:
     return value.named_children[0]
 
 
+_SHOWN_AS_JSON = re.compile(r"[ \t]*curl(?:[ \t]+-[sSfL]{1,4})*[ \t]+https?://[\w./:-]+[ \t]*\|[ \t]*python3?[ \t]+-m[ \t]+json\.tool[ \t]*")
+
+
 def handed_as_data(package: Package, path: str, line: int) -> bool:
     """The lines are one pipeline and nothing else: a fetch to standard output, programs that only cut and pick, and a Python that reads JSON. The line
     itself runs nothing of the answer; who reads what it prints is another question (`obeyed`)."""
     read = _statements(package, path, line)
+    if read is None and _source(package, path, line) is None:  # a block of another shell, which has no tree
+        unit = package.file_at(path)
+        return unit is not None and 1 <= line <= len(unit.lines) and _SHOWN_AS_JSON.fullmatch(unit.lines[line - 1]) is not None and _own_names(package, True)
     if read is None or len(read[1]) != 1:
         return False
     source, (statement,) = read
@@ -1232,7 +1238,8 @@ def of_a_name(line: str, text: str, destructive: Callable[[str], bool]) -> bool:
         return False
     given, walked = _all_given(text)
     elsewhere = walked | _asked_for(text)
-    longer = [one for found in _OF_A_NAME.finditer(line) for each in _OPERAND.finditer(found[0]) if re.fullmatch(r"\$\w+|\$\{\w+(?::?\?[^}]*)?\}", one := each[0].rstrip("/")) is None]
+    longer = [each[0] for found in _OF_A_NAME.finditer(line) for each in _OPERAND.finditer(found[0]) if re.fullmatch(r"\$\w+|\$\{\w+(?::?\?[^}]*)?\}|\$\{\w+:\?[^}]*\}/+", each[0]) is None]
+    longer = [f"{one}x" if one.endswith("/") else one for one in longer]  # `$T/` is the root where the name is empty, so it is read like `$T/x`
     # that a comment or the words before another command also count as giving a value is accepted: only the severity that is shown rests on it
     return not names & elsewhere and all(_its_own(one, given, elsewhere) for one in longer) and all(_its_own(value, given, elsewhere) for name in names for value in given.get(name, ()))
 

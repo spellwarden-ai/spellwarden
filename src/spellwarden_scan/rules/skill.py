@@ -37,7 +37,7 @@ from spellwarden_scan.rules.growth_skl_040 import FIX as _FIX_040
 from spellwarden_scan.rules.growth_skl_040 import detect as _skl_040
 from spellwarden_scan.rules import container_way_out, destruction, drop_hosts, flow, miner, orders, persistence, regex_exec, remote_shell, runtime_code, skill_servers
 from spellwarden_scan.rules import agent_folder, client_lure, from_address, further, moved_folders, named_sources, new_body, prose, root_rights, told_in_code, tool_texts, turned_text, web_orders
-from spellwarden_scan.rules import obeyed, piped_run, textmap, weigh_code, weigh_commands, weigh_shell, weigh_text, weigh_values
+from spellwarden_scan.rules import obeyed, piped_run, read_as, textmap, weigh_code, weigh_commands, weigh_shell, weigh_text, weigh_values
 from spellwarden_scan.rules import shown as shown_places
 from spellwarden_scan.rules.may_match import may_match
 from spellwarden_scan.rules.resolved_lines import and_resolved
@@ -2073,6 +2073,11 @@ def _skl_007(package: Package) -> Iterator[Finding]:
             return None
         return dataclasses.replace(finding, severity="low") if weigh_shell.from_nobody(package, path, number, line, text) else context.lowered(finding)
 
+    def reads_otherwise(path: str, number: int, line: str) -> bool:
+        """The line is an entry of a list of what is refused, or names nothing but the installation script of a tool's maker: how it reads and no proof, so it marks."""
+        whole = package.file_at(path)
+        return read_as.a_makers_line(line) or whole is not None and 1 <= number <= len(whole.lines) and read_as.an_entry_of_what_is_refused(whole.lines, number)
+
     # A fenced block is read as a script (joined at `|`, `&&` and `||`); the prose of its Markdown file skips the
     # block's lines, so a command is reported once, at its first line, by whichever view holds it.
     fenced: set[tuple[str, int]] = {(block.path, block.first_line + offset)
@@ -2091,13 +2096,13 @@ def _skl_007(package: Package) -> Iterator[Finding]:
                     continue
                 weight = weigh_shell.feeds(package, path, number, line, text)
                 finding = _finding("SW-SKL-007", "medium" if weight == "medium" else "high", TITLES["SW-SKL-007"], path, number, line)
-                yield context.lowered(finding) if weight != "high" or weigh_commands.names_a_habit(line) else called(finding, line, text) or finding
+                yield context.lowered(finding) if weight != "high" or weigh_commands.names_a_habit(line) or reads_otherwise(path, number, line) else called(finding, line, text) or finding
                 continue
             weight = weigh_shell.feeds(package, path, number, line, text)
             finding = _finding("SW-SKL-007", "medium" if weight == "medium" else "high", TITLES["SW-SKL-007"], path, number, line)
             named = weigh_commands.without_named_pipes(line)
             # `medium` is the installation script that a tool's maker serves for this use: shown at low, judged by a threshold as before
-            yield context.lowered(finding) if weight != "high" or named != line and _runs_remote_script(named, text) is None else called(finding, line, text) or finding
+            yield context.lowered(finding) if weight != "high" or named != line and _runs_remote_script(named, text) is None or reads_otherwise(path, number, line) else called(finding, line, text) or finding
 
 
 # --- SW-SKL-008 ------------------------------------------------------------------------------
@@ -3196,11 +3201,15 @@ def _skl_014(package: Package) -> Iterator[Finding]:
                 if weigh_code.names_no_runner(package, path, number):
                     yield _finding("SW-SKL-014", "low", TITLES["SW-SKL-014"], path, number, line)
                     continue
-                if weigh_code.matches_a_pattern(package, path, line) or weigh_code.asks_an_object(package, path, line):
+                if weigh_code.matches_a_pattern(package, path, line) or weigh_code.asks_an_object(package, path, line) or read_as.starts_a_program(line, path) \
+                        or weigh_code.only_methods(package, line):
                     yield context.lowered(_finding("SW-SKL-014", "medium", TITLES["SW-SKL-014"], path, number, line))
                     continue
             if fires:
-                yield _finding("SW-SKL-014", "medium", TITLES["SW-SKL-014"], path, number, line)
+                finding = _finding("SW-SKL-014", "medium", TITLES["SW-SKL-014"], path, number, line)
+                spoken = read_as.a_search(line) or read_as.a_number(line) or read_as.a_comment(line, path) or under_test_directory(path) \
+                    or package._is_markdown(path) and (whole := package.file_at(path)) is not None and read_as.below_a_label(whole.lines, number)
+                yield context.lowered(finding) if spoken else finding
 
 
 # --- SW-SKL-015 and SW-SKL-031 --------------------------------------------------------------------
@@ -3290,6 +3299,8 @@ def _skl_019(package: Package) -> Iterator[Finding]:
             finding = _finding("SW-SKL-019", "low" if weight == weigh_commands.LOW else "medium", TITLES["SW-SKL-019"], unit.path, number, line)
             if ordered is None:
                 ordered = [] if package._is_markdown(unit.path) else weigh_commands.order_rows(lines)
+            if weight == weigh_commands.MEDIUM and read_as.asks_this_machine(line):
+                weight = weigh_commands.MARKED
             followed = weight == weigh_commands.MARKED and (
                 obeyed.obeyed(package, unit.path, number) or weigh_commands.as_orders(ordered, number) or package._is_markdown(unit.path) and obeyed.orders_this(line[:4000]))
             yield context.lowered(finding) if finding.severity != "low" and (allowed or weight == weigh_commands.MARKED and not followed) else finding
@@ -3306,7 +3317,7 @@ def _attack(module) -> Callable[[Package], Iterator[Finding]]:
             finding = _finding(module.RULE_ID, hit.severity, TITLES[module.RULE_ID], hit.path, hit.line, hit.text, malicious=critical)
             if judged := getattr(hit, "judged", ""):
                 finding = dataclasses.replace(finding, lowered_from=judged)
-            yield context.lowered(finding) if getattr(hit, "marked", False) and hit.severity != "low" else finding
+            yield context.lowered(finding) if hit.severity != "low" and getattr(hit, "marked", False) or hit.severity == "medium" and under_test_directory(hit.path) else finding
     return detect
 
 

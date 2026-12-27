@@ -49,6 +49,25 @@ def _unpatched(package: Package) -> bool:
 _AS_A_VALUE = re.compile(r"(?:[=:(,?|&\[{]|\breturn|=>)\s*(?:[\w$]+\s*(?:\?\.|\.)\s*)*[\"'`]?(?:eval|exec|execSync|Function)[\"'`]?\s*(?:[;,)\]?|&}\n]|$|as\b)|\b(?:eval|exec)\s*\.\s*(?:bind|call|apply)\b")
 
 
+_OF_A_PATTERN = re.compile(r"RegExp\s*(?:\?\.|\.)\s*prototype\b|RegExp\s*\[")
+
+
+def _nothing_put(package: Package) -> bool:
+    """No program of the package puts something under the name `exec`, or reaches for what all patterns share."""
+    if "weigh_code_put" not in package.shared:
+        package.shared["weigh_code_put"] = any(_PUT.search(each.text) or _OF_A_PATTERN.search(each.text) for each in package.text_files if not package._is_markdown(each.path))
+    return not package.shared["weigh_code_put"]
+
+
+def _unpatched_here(package: Package, path: str) -> bool:
+    """And the file of the line changes no prototype: for the readers that change only what is shown."""
+    held = package.shared.setdefault("weigh_code_unpatched_here", {})
+    if path not in held:
+        unit = package.file_at(path)
+        held[path] = unit is not None and _PROTOTYPE.search(unit.text) is None
+    return bool(held[path]) and _nothing_put(package)
+
+
 def _handed_on(package: Package) -> bool:
     if "weigh_code_handed_on" not in package.shared:
         package.shared["weigh_code_handed_on"] = any(_AS_A_VALUE.search(source.text) is not None for source in textmap.sources(package) if source.lang in _JS | {"python"})
@@ -118,6 +137,7 @@ def _pattern(package: Package, source: textmap.Source, node: Any, made: bool) ->
 _MATCH_LOOP = re.compile(r"while\s{0,8}\(\s{0,8}(?:\(\s{0,8})?(?:const\s{1,8}|let\s{1,8})?\w{1,40}\s{0,8}=\s{0,8}[\w$.]{1,80}\.exec\s{0,8}\([^()]{1,200}\)\s{0,8}(?:\)\s{0,8})?(?:!==?\s{0,8}(?:null|undefined)\s{0,8})?\)")  # `while ((m = tag.exec(text)))`
 _MATCH_PART = re.compile(r"[\w$/)]\.exec\s{0,8}\([^()]{1,200}\)\s{0,8}(?:\?\.|!)?\[\d\]")  # `pattern.exec(name)[1]`
 _PATTERN_NAME = re.compile(r"(?i:regexp?|pattern|matcher|_re|_rx)\)?\.exec\s*\(|(?<=[a-z])(?:Re|Rx)\.exec\s*\(")
+_WRITTEN_DOWN = re.compile(r"(?:^|[=(,:?!&|\s])/(?![*/])(?:[^/\\\n\[]|\\.|\[(?:[^\]\\\n]|\\.)*+\]){1,400}+/[dgimsuvy]{0,8}\.exec\s{0,8}\(")  # `/^v(\d+)$/.exec(name)`
 _ANY_CALL = re.compile(r"\b(?:eval|exec\w*|spawn\w*|fork|Function|require|import|system)\s{0,8}\(")
 _ASKED = re.compile(r"([A-Za-z_$][\w$]*)(?:\.[\w$]+)*\)?\.exec\s{0,8}\(")
 _PACKAGES = re.compile(r"(?m)^[^\n]{0,400}?(?:\bfrom\s{0,8}|\brequire\s{0,8}\(\s{0,8}|\bimport\s{0,8}\(\s{0,8})[\"'`](?!\.{1,2}/)[^\n]{0,200}$")
@@ -138,7 +158,7 @@ def asks_an_object(package: Package, path: str, line: str) -> bool:
     if len(line) > 2_000:
         return False
     asked = list(_A_METHOD.finditer(line))
-    if not asked or _RUNS_TOO.search(_A_METHOD.sub(" ", line)) is not None or any(_RUNNERS.fullmatch(one[1]) for one in asked) or not _unpatched(package):
+    if not asked or _RUNS_TOO.search(_A_METHOD.sub(" ", line)) is not None or any(_RUNNERS.fullmatch(one[1]) for one in asked) or not _unpatched_here(package, path):
         return False
     unit = package.file_at(path)
     names = {one[1] for one in asked if one[1][0].isalpha() or one[1][0] in "_$"} - {"this"}
@@ -148,11 +168,22 @@ def asks_an_object(package: Package, path: str, line: str) -> bool:
     return not any(word.search(taken.group(0)) for form in (_OF_THE_SYSTEM, _GIVEN_WHOLE) for taken in form.finditer(unit.text))
 
 
+_WRITTEN_SHORT = re.compile(r"\b(?:eval|exec)\(")
+_OF_AN_OBJECT = re.compile(r"[\w$)\]/]\.exec\(")
+
+
+def only_methods(package: Package, line: str) -> bool:
+    """A line of a program that was packed into a few long lines, where each `exec(` is the method of an object and there is no `eval(`: nobody reads
+    such a line, and what each object is stays unknown."""
+    return len(line) > 2_000 and len(_WRITTEN_SHORT.findall(line)) == len(_OF_AN_OBJECT.findall(line)) > 0 and _nothing_put(package)
+
+
 def matches_a_pattern(package: Package, path: str, line: str) -> bool:
     """The one call of the line is written as a regular expression is asked: in a loop over its matches, for a part of the match, or by a name that says so.
     That is how it reads and no proof, so it changes what a reader sees first and never what a threshold judges. A name that the file takes from a package
     (`import * as pattern from "child_process"`), or gives another name to there, is none."""
-    if len(line) > 2_000 or len(_ANY_CALL.findall(line)) != 1 or not any(form.search(line) is not None for form in (_MATCH_LOOP, _MATCH_PART, _PATTERN_NAME)) or not _unpatched(package):
+    if len(line) > 2_000 or len(_ANY_CALL.findall(line)) != 1 or not any(form.search(line) is not None for form in (_MATCH_LOOP, _MATCH_PART, _PATTERN_NAME, _WRITTEN_DOWN)) \
+            or not (_nothing_put(package) if _MATCH_LOOP.search(line) or _WRITTEN_DOWN.search(line) else _unpatched_here(package, path)):
         return False
     asked, unit = _ASKED.search(line), package.file_at(path)
     if asked is None:
@@ -190,4 +221,4 @@ def names_no_runner(package: Package, path: str, line: int) -> bool:
     return True
 
 
-__all__ = ["asks_an_object", "matches_a_pattern", "names_no_runner"]
+__all__ = ["asks_an_object", "matches_a_pattern", "names_no_runner", "only_methods"]
