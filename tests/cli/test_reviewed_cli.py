@@ -4,6 +4,7 @@ list gives, byte for byte; a baseline entry wins; an expired one says the review
 skips the reviewed row and says so; `prune` keeps its entry; a marked finding of a rule that is not eligible stays open."""
 from __future__ import annotations
 
+import dataclasses
 import json
 from pathlib import Path
 
@@ -152,6 +153,20 @@ def test_apply_reviewed_accepts_only_an_open_eligible_undeclined_row_and_is_idem
     assert run.apply_reviewed(once) == once
     declined = run.apply_reviewed(rows, declined=frozenset({"RL-0001"}))
     assert [row.suppressed for row in declined] == [False, False, False, True]
+
+
+@pytest.mark.parametrize(("severity", "before", "expected"), [
+    ("low", None, ("high", None)), ("medium", None, ("high", None)),   # graded lower by how the line reads
+    ("low", "medium", ("low", "high")),                                # shown milder than it is judged: keeps what it shows
+    ("low", "high", ("low", "high")), ("high", None, ("high", None)), ("critical", None, ("critical", None))])
+def test_a_declined_line_is_judged_at_least_at_the_rules_own_severity(severity, before, expected):
+    row = _row("SW-SKL-001")
+    row = dataclasses.replace(row, finding=dataclasses.replace(row.finding, severity=severity, lowered_from=before))
+    (declined,) = run.apply_reviewed([row], declined=frozenset({"RL-0001"}))
+    assert (declined.suppressed, declined.finding.severity, declined.finding.lowered_from) == (False, *expected)
+    assert run.apply_reviewed([declined], declined=frozenset({"RL-0001"})) == [declined]
+    (accepted,) = run.apply_reviewed([row])                            # an entry nobody declined keeps its grade
+    assert accepted.suppressed and accepted.finding == row.finding
 
 
 def test_rewording_the_expired_notices_is_linear():
