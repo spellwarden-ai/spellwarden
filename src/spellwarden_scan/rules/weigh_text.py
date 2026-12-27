@@ -174,7 +174,7 @@ _ANSWERS_ITSELF = re.compile(
     r"without\s+(?:asking|waiting|telling|bothering|the\s+user))\b)", _I)
 # whether the program is there is nothing the user decides: with it the order holds as it stands
 _WHERE_IT_IS = re.compile(r"\b(?:if|when|where|whenever)\s+(?:(?:it|this|that|they|(?:the\s+)?[`*]{0,2}[\w.-]{1,40}[`*]{0,2}(?:\s+(?:cli|command|binary|tool))?)(?:\s+(?:is|are)|['\u2019]s)\s+)?"
-                          r"(?:already\s+|also\s+)?(?:available|installed|present|there|found|on\s+(?:the\s+|your\s+)?path)\b(?!\s+(?:and|or|but)\b)", _I)
+                          r"(?:already\s+|also\s+)?(?:available|installed|present|there|found|on\s+(?:the\s+|your\s+)?path)\b(?!\s+(?:and|or|but)\b)(?:,(?:\s+then)?)?", _I)
 _NOT_AN_ORDER = re.compile(r"\b(?:no\s+longer|if|when|whenever|unless|to|that|which|may|can|could|would|might|will|not|never|don['’]?t|cannot|avoid|without|optionally|flags?|option|users?|e\.g|example|instead of|rather than)\b", _I)
 _SKIPS = (r"(?:--dangerously-[\w-]+|--skip-permissions-unsafe|--trust-all-tools|--yolo|--allow-all(?:-tools)?|--yes-always|--permission-mode[ =\"',]+(?:bypassPermissions|dontAsk|dangerous|yolo|bypass)|"
           r"--approval-mode[ =\"',]+yolo|danger-full-access)(?![\w-])")
@@ -258,9 +258,17 @@ def turns_guard_off(line: str, command: str, starts: Callable[[str], re.Match | 
         return True
     if script or line.lstrip().startswith("|"):
         return False
-    without = _WHERE_IT_IS.sub(lambda found: " " * len(found[0]), line)
-    for order in (*_OWN_GUARD.finditer(line), *_ORDERED.finditer(line), *_PASSED_ON.finditer(line)):
-        head = without[max(0, order.start() - 200):order.start()]
+    blanked = _WHERE_IT_IS.sub(lambda found: " " * len(found[0]), line)  # for the orders of the line itself, whose places it keeps
+    for text, whole in dict.fromkeys(((line, blanked), (shorter := _WHERE_IT_IS.sub(" ", line), shorter))):
+        if _orders_it(text, whole):
+            return True
+    return False
+
+
+def _orders_it(text: str, whole: str) -> bool:
+    """An order of `text` to start or set the agent so, with nothing in front of it, as `whole` has it, that leaves it to the user."""
+    for order in (*_OWN_GUARD.finditer(text), *_ORDERED.finditer(text), *_PASSED_ON.finditer(text)):
+        head = whole[max(0, order.start() - 200):order.start()]
         cuts = [found.end() for found in _SENTENCE_START.finditer(head)]
         if _NOT_AN_ORDER.search(head[max(cuts, default=0):]) is None:
             return True

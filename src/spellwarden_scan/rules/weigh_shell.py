@@ -9,6 +9,7 @@ from __future__ import annotations
 import re
 from bisect import bisect_left
 from collections.abc import Callable, Container, Mapping, Sequence
+from collections.abc import Set as AbstractSet
 from dataclasses import dataclass, replace
 from functools import cached_property, lru_cache
 from typing import Any
@@ -1159,7 +1160,7 @@ _PLACES = tuple((re.compile(f"(?:{head})" + _BELOW), least) for head, least in (
     (r"(?!\.{1,2}(?:/|\Z))[\w.-]+", 1),
 ))
 _VALUES = 200  # followed for one deletion
-_LEADS_OUT = re.compile(r"\.\.|[*?\[~]|\A\.\Z")
+_PLAIN_PIECE = re.compile(r"(?>[\w.@+/-]|\$\w++|\$\{\w+\})++")
 _BY_NAME = re.compile(r"\$(?:(\w++)|\{(\w+)(?::?\?[^${}`]*)?\})" + _BELOW)
 
 
@@ -1175,30 +1176,47 @@ def _all_given(text: str) -> tuple[dict[str, set[str]], frozenset[str]]:
 @lru_cache(8)
 def _asked_for(text: str) -> frozenset[str]:
     """The words behind each command that sets a name to something the text does not hold, to the end of its line, whatever ends the command."""
-    return frozenset(word for line in text.replace("\\\n", " ").split("\n") if not line.lstrip().startswith("#") and (found := _SET_ELSEWHERE.search(line)) is not None
-                     for word in re.findall(r"\w+", found[0]))
-
-
-def _its_own(value: str, given: Mapping[str, set[str]]) -> bool:
-    """The value is a place of the script's own by one of the forms above; a name in it is followed to every value it is given."""
-    open_ones, seen = [(value, 0)], set[tuple[str, int]]()  # `0`: how many names stand behind it
-    while open_ones:
-        one, below = open_ones.pop()
-        if not one or (one, below) in seen:
+    told, open_line = [], ""
+    for line in text.split("\n"):
+        if not open_line and line.lstrip().startswith("#"):  # a comment ends with its line, also behind a backslash
             continue
-        seen.add((one, below))
+        open_line += line[:-1] + " " if line.endswith("\\") else line
+        if not line.endswith("\\"):
+            told.append(open_line)
+            open_line = ""
+    return frozenset(word for line in (*told, open_line) if (found := _SET_ELSEWHERE.search(line)) is not None for word in re.findall(r"\w+", found[0]))
+
+
+def _its_own(value: str, given: Mapping[str, set[str]], set_elsewhere: AbstractSet[str] = frozenset()) -> bool:
+    """The value is a place of the script's own by one of the forms above; each name in it is followed to every value it is given.
+    `set_elsewhere`: names whose values the text does not hold."""
+    open_ones, seen = [(value, 0, False)], set[tuple[str, int, bool]]()  # how many names stand behind it, and whether it stands in the middle of a path itself
+    while open_ones:
+        one, below, inside = item = open_ones.pop()
+        if not one or item in seen:
+            continue
+        seen.add(item)
         if len(one) > TEXT or len(seen) > _VALUES:
             return False
-        found = next((found for form, least in _PLACES if (found := form.fullmatch(one)) is not None and found[found.re.groups].count("/") + below >= least), None)
-        named = None if found is not None else _BY_NAME.fullmatch(one)
-        if found is None and (named is None or _OF_THE_USER.fullmatch(named[1] or named[2]) is not None):
-            return False
-        behind = found[found.re.groups] if found is not None else named[3] if named is not None else ""
-        for name in re.findall(r"\$\{?(\w+)", behind):  # a name in the middle of a path must not lead out of it
-            if _OF_THE_USER.fullmatch(name) is not None or any(_LEADS_OUT.search(each) is not None for each in given.get(name, ())):
+        if inside:  # a name in the middle of a path must not lead out of it
+            if _PLAIN_PIECE.fullmatch(one) is None or ".." in one or one == ".":
                 return False
-        if named is not None:
-            open_ones += [(each, min(below + behind.count("/"), 2)) for each in given.get(named[1] or named[2], ())]
+            names, behind = re.findall(r"\$\{?(\w+)", one), one
+        else:
+            found = next((found for form, least in _PLACES if (found := form.fullmatch(one)) is not None and found[found.re.groups].count("/") + below >= least), None)
+            named = None if found is not None else _BY_NAME.fullmatch(one)
+            if found is None and named is None:
+                return False
+            behind = found[found.re.groups] if found is not None else named[3] if named is not None else ""
+            names = re.findall(r"\$\{?(\w+)", behind)
+            if named is not None:
+                first = named[1] or named[2]
+                if _OF_THE_USER.fullmatch(first) is not None or first in set_elsewhere:
+                    return False
+                open_ones += [(each, min(below + behind.count("/"), 2), False) for each in given.get(first, ())]
+        if any(_OF_THE_USER.fullmatch(name) is not None or name in set_elsewhere for name in names):
+            return False
+        open_ones += [(each, 0, True) for name in names for each in given.get(name, ())]
     return True
 
 
@@ -1211,7 +1229,8 @@ def of_a_name(line: str, text: str, destructive: Callable[[str], bool]) -> bool:
     if not names or any(_OF_THE_USER.fullmatch(name) for name in names) or destructive(_OF_A_NAME.sub(" ", line)):
         return False
     given, walked = _all_given(text)
-    return not names & walked and not names & _asked_for(text) and all(_its_own(value, given) for name in names for value in given.get(name, ()))
+    elsewhere = walked | _asked_for(text)
+    return not names & elsewhere and all(_its_own(value, given, elsewhere) for name in names for value in given.get(name, ()))
 
 
 def _beside(source: textmap.Source, package: Package, line: int, commands: Sequence[str]) -> str:
