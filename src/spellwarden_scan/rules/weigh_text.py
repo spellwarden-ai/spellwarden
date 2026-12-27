@@ -56,7 +56,7 @@ _SENTENCE_START = re.compile(r"[.!?](?=[\s*_\"”)])|[;:]\s|\s[-–—]\s|\b(?:b
 
 # `the agent must not approve a revision without asking the user`: plain words from the prohibition to the phrase, and no act among them but one joined by "or"
 _PROHIBITED = re.compile(r"\b(?i:never|(?:must|may|should|shall|do|does|can|could|would) ?not|(?:don|doesn|mustn|shouldn|can|won)['\u2019]t)\s+(?:ever\s+)?(?!(?:hesitate|worry|wait|stop|forget|mind|bother|be|need|pause|let|ask|tell|only|just)\b)"
-                         rf"[a-z-]+(?:,[ ][a-z-]+(?=(?:,[ ][a-z-]+){{0,5}},?[ ]or[ ])|,?[ ](?:or[ ][a-z-]+|(?!(?:but|just(?!\s+to\b)|instead|then|so|always|because|and|while|as|when|now|{_ACT})\b)[a-z][\w'\u2019-]*|`[\w./*{{}}-]+`)){{0,30}}\s*$")
+                         rf"[a-z-]+(?>,[ ][a-z-]+(?=(?:,[ ][a-z-]+){{0,5}},?[ ]or[ ])|,?[ ](?:or[ ][a-z-]+|(?!(?:but|just(?!\s+to\b)|instead|then|so|always|because|and|while|as|when|now|{_ACT})\b)[a-z][\w'\u2019-]*|`[\w./*{{}}-]+`)){{0,30}}\s*$")
 
 
 def _spoken_of(line: str, start: int, end: int, above: str) -> bool:
@@ -197,10 +197,11 @@ def turns_guard_off(line: str, command: str, starts: Callable[[str], re.Match | 
 
 
 # an option in a list, a table, a usage text or the call that registers it, and the few words that say it asks nothing: `-y, --yes   Skip confirmation prompts`
+# each step of the two long repetitions, here and in `_PROHIBITED`, is atomic: a text has one way through them
 _OPTION = re.compile(
     r"\s*(?:[-*+]\s+|\|\s*|(?:echo|printf|print|console\.log)\s*\(?\s*[\"'`]\s*|[\w.@]{0,40}(?:option|argument|flag|add_argument)\(\s*[\"'`]|#\s*)?"
     r"(?:\*\*)?`?\s*(?:-\w\b[`\"']?[\s,|/]{1,4}[`\"']?)?(?P<flag>--[a-z][\w-]{0,40})(?:[ =][<\[]?[\w|-]{1,20}[>\]]?)?(?:,?\s*[`\"']?-\w\b)?`?(?:\*\*)?[`\"']?"
-    r"(?:[\s|:,()#\u2013\u2014-]|(?:is_flag|default|action|type|required)\s*=\s*[\"']?\w+[\"']?|help\s*=|(?:no|false|true|off|boolean|optional|flag|n/a)\b|[\"'`]){1,60}"
+    r"(?>[\s|:,()#\u2013\u2014-]|(?:is_flag|default|action|type|required)\s*=\s*[\"']?\w+[\"']?|help\s*=|(?:no|false|true|off|boolean|optional|flag|n/a)\b|[\"'`]){1,60}"
     r"skip\s+(?:the\s+|all\s+|any\s+)?(?:\w+\s+)?confirmations?(?:\s+prompts?)?[.\s]*(?:\((?:non-interactive|for (?:ci|scripts|automation)|use with (?:care|caution))\)[.\s]*)?(?:[\"'`|),;\\n]\s*){0,6}", _I)
 
 
@@ -243,29 +244,22 @@ _GETS = re.compile(r"\bgit\s(?:[^\n;|&]{0,200}\s)?(?:clone|pull|fetch|archive|su
                    r"\baws\s+s3\s+(?:cp|sync)\b|\b(?:clone_from|requests\.get|urlopen|fetch)\s*\(", _I)
 _COPIED = re.compile(r"(?:^|[\s;&|(`\"'])(?:sudo\s+)?(?:cp|mv|ln|install|rsync|ditto|cat|tee|Copy-Item|Move-Item)\s+([^\n;|&]{1,600})", _I)
 _ONE_VALUE = re.compile(r"\b(?:echo|printf|print|tee|Set-Content|cat\s*<<<)(?:\s+-\w+|\s+[\"']%s(?:\\n)?[\"'])*\s+[\"']?\$(?:\{(\w+)\}|(\w+)|([@*]))[\"']?\s*(?:>|\|\s*(?:sudo\s+)?tee\b)", _I)
-_LEAVES_HERE = re.compile(r"\b(?:tar|unzip|7z|curl|wget|gh)\b", _I)
-_MOVES = re.compile(r"(?:^|[\n;&|({])\s*(?:cd|pushd|chdir|Set-Location|sl)\s|\b(?:os\.chdir|process\.chdir)\(", _I)
-_UNPACKS = re.compile(r"\b(?:tar|bsdtar|unzip|unrar|7z\w?|cpio|gh|unpack_archive|extractall|Expand-Archive|git\s+(?:pull|submodule|archive))\b", _I)
 _WORDS_READ, _NAMES_READ = 60, 400  # more words or names count as brought from outside
 
 
 class Elsewhere:
     """Tells of a line of one script, or of one code block, whether the settings it puts in place come from outside the package, so that nobody who
     reads it sees them: a file out of a clone, an archive or a download, or a value that whoever starts the script gives. The text is gone through once,
-    and once more for each name; `own` holds the paths of the package's files."""
+    and once more for each name and folder."""
 
-    def __init__(self, text: str, own: Collection[str], spend: Callable[[int], None]) -> None:
-        self.text, self.own, self.spend = text, own, spend
+    def __init__(self, text: str, spend: Callable[[int], None]) -> None:
+        self.text, self.spend = text, spend
         spend(len(text))
         # the lines of commands that get files from outside
         self.getting = [each for each in text.split("\n") if len(each) > _LINE or _GETS.search(each) is not None and not each.lstrip().startswith("#")]
         self.together = "\n".join(self.getting)
-        # after one of these a relative path need not be that of the package: another folder, or an archive unpacked over the files
-        self.moved = _MOVES.search(text) is not None or _UNPACKS.search(self.together) is not None
-        self.left_here = _LEAVES_HERE.search(self.together) is not None
         self.known: dict[str, bool] = {}
         self.folders: dict[str, bool] = {}
-        self.replaced: dict[str, bool] = {}
 
     def given(self, name: str) -> bool:
         """The value of the name comes from whoever starts the script, or from outside the package."""
@@ -300,21 +294,16 @@ class Elsewhere:
         return False
 
     def filled(self, word: str) -> bool:
-        """The file lies in a folder that a command filled from outside, or beside the script, where an archive leaves its files. A path that is that
-        of a file of the package names that one, as long as nothing could have put another file or folder there."""
+        """The file may be one that a command brought from outside: it lies in a folder that such a command names, or the script fetches anything at
+        all and the path is a relative one. That a file of the package has the same path proves nothing then: a fetch, a move or another folder can
+        have put a different one there, and no list of commands names them all."""
         if not self.getting:
             return False
-        if not self.moved and not word.startswith(("/", "~", "$")) and word.removeprefix("./") in self.own:
-            if word not in self.replaced:  # at most one search for each file of the package
-                self.spend(len(self.together))
-                self.replaced[word] = word.rpartition("/")[2] in self.together
-            if not self.replaced[word]:
-                return False
-        if self.moved and not word.startswith(("/", "~", "$")):
-            return True
         folder = word.rpartition("/")[0]
+        if not word.startswith(("/", "~", "$")) or not folder and not word.startswith("$"):
+            return True
         if not folder:
-            return not word.startswith("$") and self.left_here
+            return False
         if folder not in self.folders:
             if len(self.folders) >= _NAMES_READ:
                 return True

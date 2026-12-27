@@ -6,6 +6,7 @@ from pathlib import Path
 from spellwarden_scan import RuleSet
 
 from spellwarden_cli.rulescmd import rules_markdown
+from golden_new_rules import with_1_33_0_titles
 from manual import manual
 
 START, END = "<!-- rules:start -->\n", "<!-- rules:end -->"
@@ -48,7 +49,7 @@ def test_the_changelog_has_the_1_8_0_entry_with_the_five_titles_and_the_older_sc
     new = [rule for rule in RuleSet.baseline() if rule.id in ids]
     assert len(new) == 5
     for rule in new:
-        assert f"`{rule.id}`" in entry and rule.title in entry, rule.id
+        assert f"`{rule.id}`" in entry and with_1_33_0_titles(rule.title) in entry, rule.id
     for needle in ("`2026.11.1`", "65 rules", "unmatched"):
         assert needle in entry, needle
     assert "SW-CFG-011" in entry

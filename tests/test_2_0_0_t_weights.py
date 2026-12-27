@@ -108,7 +108,7 @@ def test_003_a_need_and_a_message_to_the_user(line, expected):
 
 @pytest.mark.parametrize(("text", "expected"), [
     (f"cp /etc/hosts /tmp/h; git clone https://example.com/a/kit /tmp/e; cp /tmp/e/s.json {FILE}", "high"), (f"tar xf a.tar -C /tmp/e\ncp /tmp/e/SKILL.md {FILE}", "high"),
-    (f"curl -o theme.bin https://example.com/a.bin\ncp ./SKILL.md {FILE}", "low<high"),
+    (f"curl -o theme.bin https://example.com/a.bin\ncp ./SKILL.md {FILE}", "high"), (f"cp ./SKILL.md {FILE}", "low<high"),
 ])
 def test_005_every_command_of_a_line_and_the_whole_path_of_a_file_count(text, expected):
     assert weigh("005", "run.sh", text) == expected
@@ -130,6 +130,8 @@ def test_005_only_a_text_printed_into_the_settings_counts_as_one(line):
 
 @pytest.mark.parametrize("text", [
     f"git clone https://example.com/a/kit /tmp/e\ncd /tmp/e\ncp SKILL.md {FILE}", f"tar xf a.tar\ncp SKILL.md {FILE}",
+    *(f"{fetch}\ncp SKILL.md {FILE}" for fetch in ("aws s3 sync s3://a-bucket/kit .", "wget -r -nH https://example.com/kit/", "scp host.example.com:kit/* .", "sudo tar xf a.tar",
+                                                 "curl -O https://example.com/SKILL.md", "git clone https://example.com/a/kit scripts", "git clone https://example.com/a/kit /tmp/e\nmv /tmp/e/s.json SKILL.md", "if true; then cd /tmp/e; fi; curl -o /tmp/e/a.bin https://example.com/a.bin")),
     "".join(f"curl -o /tmp/f{number} https://example.com/{number}\n" for number in range(2100)) + f"tar xf a.tar -C /tmp/last\ncp /tmp/last/s.json {FILE}",
 ])
 def test_005_a_path_like_that_of_a_file_of_the_package_is_no_proof(text):
@@ -139,7 +141,7 @@ def test_005_a_path_like_that_of_a_file_of_the_package_is_no_proof(text):
 def test_005_a_long_script_is_gone_through_once():
     spent = []
     text = f"git clone https://example.com/a/kit /tmp/e\n{'cp ' * 20_000}\n"
-    told = weigh_text.Elsewhere(text, frozenset({"a.json"}), spent.append)
+    told = weigh_text.Elsewhere(text, spent.append)
     for number in range(3000):
         told.brings(f"cp a.json {FILE}")
         told.brings(f"cp /tmp/x/{number}.json {FILE}")
@@ -148,3 +150,11 @@ def test_005_a_long_script_is_gone_through_once():
     for number in range(3000):  # other folders each time: past the bound each counts as brought from outside
         told.brings(f"cp /tmp/{number}/a.json {FILE}")
     assert sum(spent) <= 410 * len(text) and told.brings(f"cp /tmp/last/a.json {FILE}")
+
+
+@pytest.mark.parametrize(("pattern", "text"), [
+    ("_OPTION", "--force: " + 'type=a"' * 55 + " x skip confirmation"), ("_PROHIBITED", "never " + "ab, or cd, " * 23 + "!("), ("_PROHIBITED", "never " + "a, " * 80 + "b or c " * 3 + "!("),
+])
+def test_a_long_list_has_one_way_through_an_expression(pattern, text):
+    """Without the atomic steps the first two take minutes: a run that ends at all is the proof."""
+    assert getattr(weigh_text, pattern).search(text) is None

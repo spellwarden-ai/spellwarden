@@ -10,6 +10,7 @@ import zipfile
 import pytest
 from advisory_repo import FILES, GOLDEN, SKILL
 from analyzer_repo import FORMATS, scan, settled
+from golden_new_rules import with_1_33_0_titles
 
 from spellwarden_scan import RuleSet
 from spellwarden_scan import advisories as engine
@@ -76,7 +77,7 @@ def test_with_the_shipped_pack_every_report_is_the_one_before_the_check(make_rep
     code, reports, err = scan(run_cli, repo, tmp_path / "out", probe=False)
     assert code == 1, err
     for fmt in FORMATS:
-        assert settled(fmt, reports[fmt]).encode("utf-8") == (GOLDEN / f"report.{fmt}").read_bytes(), fmt
+        assert with_1_33_0_titles(settled(fmt, reports[fmt])).encode("utf-8") == (GOLDEN / f"report.{fmt}").read_bytes(), fmt
 
 
 def test_with_the_shipped_pack_the_raw_reports_do_not_know_the_rule(make_repo, run_cli, tmp_path, monkeypatch):

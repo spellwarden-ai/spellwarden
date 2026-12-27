@@ -44,7 +44,7 @@ from spellwarden_scan.package import CodeBlock, Package, TextFile, language_kind
 from spellwarden_scan.rules import cloned_files, context
 
 RULE_ID = "SW-SKL-037"
-TITLE = "Executable downloaded from a moving reference and run without an integrity check"
+TITLE = "Program or clone from a moving address, without an integrity check"
 SEVERITY = "medium"
 OWASP = ("ASI04", "ASI05", "MCP04")
 NIST = ("SR-3", "SI-7")

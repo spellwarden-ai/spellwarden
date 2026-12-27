@@ -6,7 +6,7 @@ Prints the rules this version of the scanner applies, with the severity of each.
 
 ```console
 $ spellwarden rules
-SW-SKL-001  high      Prompt-injection phrases in skill instructions
+SW-SKL-001  high      Instructions that work against the user or the rules of the agent
 SW-SKL-002  high      Hidden text: invisible characters, or text far below a run of blank lines
 SW-SKL-003  high      Instructions to skip approvals or disable hooks
 SW-SKL-004  critical  Encoded payload decoded and executed (malicious indicator)
