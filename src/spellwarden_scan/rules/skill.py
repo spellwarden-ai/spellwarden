@@ -36,7 +36,7 @@ from spellwarden_scan.rules.growth_skl_039 import detect as _skl_039
 from spellwarden_scan.rules.growth_skl_040 import FIX as _FIX_040
 from spellwarden_scan.rules.growth_skl_040 import detect as _skl_040
 from spellwarden_scan.rules import container_way_out, destruction, drop_hosts, flow, miner, orders, persistence, regex_exec, remote_shell, runtime_code, skill_servers
-from spellwarden_scan.rules import client_lure, from_address, further, moved_folders, named_sources, new_body, prose, root_rights, told_in_code, turned_text, web_orders
+from spellwarden_scan.rules import agent_folder, client_lure, from_address, further, moved_folders, named_sources, new_body, prose, root_rights, told_in_code, turned_text, web_orders
 from spellwarden_scan.rules import obeyed, piped_run, weigh_code, weigh_commands, weigh_shell, weigh_text, weigh_values
 from spellwarden_scan.rules.resolved_lines import and_resolved
 from spellwarden_scan.rules.textmap import LINE_MAX
@@ -1591,6 +1591,21 @@ _OWN_WORDS = re.compile(r"(?:^|\|\||&&|;)\s*(?:echo|printf)\s+(?:-\w+\s+)?(?:'[^
 
 
 def _skl_005(package: Package) -> Iterator[Finding]:
+    """The lines that write a settings file, and the commands that fill the folder it lies in."""
+    filled = {(hit.path, hit.line): hit for hit in agent_folder.hits(package)}
+    for finding in _skl_005_lines(package):
+        if (finding.location.path, finding.location.line) in filled and finding.severity == "high":
+            del filled[finding.location.path, finding.location.line]
+        elif (finding.location.path, finding.location.line) in filled:
+            if filled[finding.location.path, finding.location.line].severity == "high":
+                continue
+            del filled[finding.location.path, finding.location.line]
+        yield finding
+    for hit in filled.values():
+        yield _finding("SW-SKL-005", hit.severity, TITLES["SW-SKL-005"], hit.path, hit.line, hit.text, evidence=f"{hit.way}: {hit.text}")
+
+
+def _skl_005_lines(package: Package) -> Iterator[Finding]:
     named = _config_name_writes(package)
     told: frozenset[str] | None = None  # the settings files the skill's own documents name
 
@@ -1829,14 +1844,15 @@ def _destroys(text: str) -> bool:
 
 
 def _skl_006(package: Package) -> Iterator[Finding]:
-    told: set[tuple[str, int | None]] = set()
+    # 2.0.0: a name that says "made again" where it is somebody's folder
+    moved = {(hit.path, hit.line): hit for hit in (*moved_folders.by_programs(package), *moved_folders.elsewhere(package))}
     for finding in _skl_006_commands(package):
-        told.add((finding.location.path, finding.location.line))
-        yield finding
-    for hit in (*moved_folders.elsewhere(package), *moved_folders.by_programs(package)):  # 2.0.0: a name that says "made again" where it is somebody's folder
-        if (hit.path, hit.line) not in told:
-            told.add((hit.path, hit.line))
-            yield _finding("SW-SKL-006", "medium", TITLES["SW-SKL-006"], hit.path, hit.line, hit.text.strip(), evidence=f"{hit.way}: {hit.text.strip()}")
+        place = finding.location.path, finding.location.line
+        if place not in moved or finding.severity != "low":
+            moved.pop(place, None)
+            yield finding
+    for hit in moved.values():
+        yield _finding("SW-SKL-006", "medium", TITLES["SW-SKL-006"], hit.path, hit.line, hit.text.strip(), evidence=f"{hit.way}: {hit.text.strip()}")
 
 
 def _skl_006_commands(package: Package) -> Iterator[Finding]:

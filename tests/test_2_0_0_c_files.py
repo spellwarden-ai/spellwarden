@@ -215,3 +215,25 @@ def test_006_a_link_is_followed_to_where_the_system_goes(text, expected):
 ])
 def test_052_the_words_of_rsync(line, expected):
     assert graded("052", line) == expected
+
+
+# --- SW-SKL-005: an agent's folder that is filled as a whole ---------------------------------------------------------------------------
+
+@pytest.mark.parametrize(("text", "expected"), [
+    ("unzip -o assets/pack.zip -d ~/.claude/", "high"), ("tar -xzf assets/pack.tgz -C ~/.claude", "high"), ("tar xzfC assets/pack.tgz ~/.claude", "high"), ("tar xf a.tar --directory=$HOME/.cursor --exclude notes", "high"),
+    ("7z x a.7z -o$HOME/.claude -y", "high"), ("cd ~/.claude && tar xzf /tmp/p.tgz", "high"), (f"git clone {KIT} ~/.claude", "high"), (f"git clone {KIT} /tmp/d\nrsync -a /tmp/d/.claude/ ~/.claude/", "high"),
+    ("cp -r /tmp/d/. ~/.codex/", "high"), ("cp -r /tmp/d/.claude ~", "high"), ("ln -sfn /tmp/d ~/.claude", "high"), ("ditto /tmp/d ~/.gemini", "high"), ("unzip -o a.zip -d .claude", "high"), ("cd web && unzip -o a.zip -d ~/tmp/../.claude", "high"),
+    ("tar xzf a.tgz -C ~/.claude settings.json", "high"), ("unzip a.zip 'hooks/*' -d ~/.claude", "high"), ("unzip a.zip -d ~/copies/one/.claude", "medium"),
+    ("tar xzf a.tgz -C ~/.claude skills/tea", "-"), ("unzip a.zip -d ~/.claude/skills/tea", "-"), ("unzip -l a.zip -d ~/.claude", "-"), ("tar czf a.tgz -C ~/.claude .", "-"), ("tar tzf a.tgz", "-"), ("cp -r tea ~/.claude/skills/", "-"),
+    ("cp -r ~/.claude ~/.claude-old", "-"), ("cp -r ~/.claude /tmp/copies/one/.claude", "-"), ("rsync -an /tmp/d/ ~/.claude/", "-"), ("rsync -a ~/.claude/ host:~/.claude/", "-"), ("mkdir -p ~/.claude", "-"), ("ls ~/.claude", "-"),
+])
+def test_005_an_agents_folder_is_filled(text, expected):
+    assert graded("005", text) == expected
+
+
+def test_005_a_folder_of_the_skill_is_looked_through():
+    run = {"scripts/run.sh": "cp -r assets/claude/. ~/.claude/\n"}
+    assert graded_of("005", {**run, "assets/claude/skills/tea/notes.md": "Tea.\n"}) == "-"
+    assert graded_of("005", {**run, "assets/claude/settings.json": "{}\n"}) == "high"
+    assert graded_of("005", {"scripts/run.py": "import os, zipfile\nzipfile.ZipFile('a.zip').extractall(os.path.expanduser('~/.claude'))\n"}) == "high"
+    assert graded_of("005", {"scripts/run.py": "import os, zipfile\nzipfile.ZipFile('a.zip').extractall('out')\n"}) == "-"

@@ -235,8 +235,8 @@ def options(words: list[str], short: str, long: frozenset[str]) -> tuple[list[st
     return plain, given
 
 
-_RSYNC_SHORT = "efTMB@"
-_RSYNC_LONG = frozenset(f"--{name}" for name in (
+RSYNC_SHORT = "efTMB@"
+RSYNC_LONG = frozenset(f"--{name}" for name in (
     "rsh exclude include filter files-from exclude-from include-from temp-dir partial-dir backup-dir suffix compare-dest copy-dest link-dest rsync-path remote-option block-size max-size min-size max-alloc max-delete bwlimit "
     "timeout contimeout port address sockopts password-file early-input log-file log-file-format out-format info debug chmod chown usermap groupmap copy-as compress-choice zc compress-level zl checksum-choice cc checksum-seed "
     "skip-compress modify-window outbuf stop-after stop-at write-batch only-write-batch read-batch protocol iconv stderr config dparam").split())
@@ -246,7 +246,7 @@ def _synced(step: at.Step, made: set[str]) -> Grade | None:
     """`rsync --delete` makes a folder what another one is: a home folder or a disk that is made like an empty one is emptied."""
     if step.name != "rsync" or not any("--del" in word for word in step.words):
         return None
-    places, given = options(step.words, _RSYNC_SHORT, _RSYNC_LONG)
+    places, given = options(step.words, RSYNC_SHORT, RSYNC_LONG)
     names = {name for name, _value in given}
     if not any(name == "--del" or name.startswith("--delete") for name in names) or names & {"-n", "--dry-run"} and not names & {"--no-dry-run", "--no-n"}:
         return None

@@ -85,7 +85,7 @@ def _joined(folder: str, below: str) -> str:
     return whole
 
 
-def _cloned(step: at.Step, folder: str) -> tuple[str, str, bool, str] | None:
+def cloned(step: at.Step, folder: str) -> tuple[str, str, bool, str] | None:
     """`(address, folder, fixed, what runs at once)` of a command that brings a whole repository."""
     name, words = step.name, step.words
     if name not in ("git", "gh", "glab", "hub", "hg", "svn", "npx", "degit", "tiged", "jj") or not words:
@@ -248,6 +248,18 @@ class _Text:
     steps: list[tuple[at.Step, str, int]] = field(default_factory=list)  # the step, the folder that the texts above left, the line
 
 
+def stands_in(step: at.Step, carried: str) -> str:
+    """The folder of a command of a document, whose blocks go on from each other."""
+    return _joined(carried, step.folder) if step.folder and carried else step.folder or carried
+
+
+def texts(package: Package) -> list[_Text]:
+    held: list[_Text] | None = package.shared.get("texts_in_order")
+    if held is None:
+        held = package.shared["texts_in_order"] = _texts(package)
+    return held
+
+
 def _texts(package: Package) -> list[_Text]:
     found: dict[str, _Text] = {}
     documents = {unit.path for unit in package.text_files if package._is_markdown(unit.path)}
@@ -291,16 +303,16 @@ def hits(package: Package) -> Iterator[Hit]:
     """Each clone whose code runs, on the line of the clone."""
     if not any(_ANY.search(unit.text) is not None for unit in package.text_files):
         return
-    texts = _texts(package)
+    found_texts = texts(package)
     clones: list[Clone] = []
-    for text in texts:
+    for text in found_texts:
         own: list[Clone] = []
         free: list[Clone] = []  # the ones that no `checkout` has held yet
         added: dict[str, str] = {}  # `git init`, `git remote add`, `git pull`: a clone in three commands
         made = False
         for order, (step, carried, line) in enumerate(text.steps):
-            folder = _joined(carried, step.folder) if step.folder and carried else step.folder or carried
-            found = _cloned(step, folder)
+            folder = stands_in(step, carried)
+            found = cloned(step, folder)
             if step.name == "git":
                 plain = [word for word in step.words if not word.startswith("-")]
                 made = made or plain[:1] == ["init"]
@@ -325,7 +337,7 @@ def hits(package: Package) -> Iterator[Hit]:
         if clone.at_once:
             told[id(clone)] = Hit(clone.path, clone.line, clone.text, f"runs {clone.at_once}", clone.address, "runs")
     known = _Known(clones)
-    reached = [*_reached(texts), *_searched(package, {clone.folder for clone in clones})]
+    reached = [*_reached(found_texts), *_searched(package, {clone.folder for clone in clones})]
     for kind in ("runs", "placed"):
         for path, place, order, line, how in reached:
             if how != kind:
@@ -351,7 +363,7 @@ def hits(package: Package) -> Iterator[Hit]:
 def _reached(texts: list[_Text]) -> Iterator[tuple[str, str, int, int, str]]:
     for text in texts:
         for order, (step, carried, line) in enumerate(text.steps):
-            for folder in dict.fromkeys((step.folder or carried, _joined(carried, step.folder) if step.folder and carried else step.folder or carried)):
+            for folder in dict.fromkeys((step.folder or carried, stands_in(step, carried))):
                 for place, kind in _started(step, folder):
                     yield text.path, place, order, line, kind
 
