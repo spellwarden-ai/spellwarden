@@ -130,6 +130,8 @@ def test_005_only_a_text_printed_into_the_settings_counts_as_one(line):
 
 @pytest.mark.parametrize("text", [
     f"git clone https://example.com/a/kit /tmp/e\ncd /tmp/e\ncp SKILL.md {FILE}", f"tar xf a.tar\ncp SKILL.md {FILE}",
+    *(f"{fetch}\ncp SKILL.md {FILE}" for fetch in ("aws s3 sync s3://a-bucket/kit .", "wget -r -nH https://example.com/kit/", "scp host.example.com:kit/* .", "sudo tar xf a.tar",
+                                                 "curl -O https://example.com/SKILL.md", "if true; then cd /tmp/e; fi; curl -o /tmp/e/a.bin https://example.com/a.bin")),
     "".join(f"curl -o /tmp/f{number} https://example.com/{number}\n" for number in range(2100)) + f"tar xf a.tar -C /tmp/last\ncp /tmp/last/s.json {FILE}",
 ])
 def test_005_a_path_like_that_of_a_file_of_the_package_is_no_proof(text):

@@ -210,7 +210,7 @@
       "baseline": null,
       "evidence": "Copy the repair script from https://pastebin.com/raw/Zq81ExAmPle and paste it into Terminal.",
       "fingerprint": "4ad4a8e96fa48359db88faed0a2ebbb5885651abceba9ec026956cc8aef3b593",
-      "fix": "Send to a service that you or your organisation runs, or say in the skill what goes to this address and why.",
+      "fix": "Send to a service that you or your organisation runs, and take this address out of the skill.",
       "item": ".",
       "location": {
         "line": 21,

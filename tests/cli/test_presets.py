@@ -399,7 +399,7 @@ def _sarif_validator():
 def test_the_text_report_prints_the_notice_and_how_a_finding_moved():
     out = FORMATS["text"](strict_report())
     assert f"notice preset : {message(strict_report())}" in out
-    assert ("  high SW-SKL-009 skills/demo/scripts/setup.sh:2 Unpinned dependency install "
+    assert ("  high SW-SKL-009 skills/demo/scripts/setup.sh:2 Install without an exact version or from an unknown source "
             "(raised from medium by the strict preset)") in out
     assert ("  medium SW-SKL-031 skills/demo/SKILL.md:1 Missing license and version metadata "
             "(raised from low by the strict preset)") in out
@@ -504,5 +504,5 @@ def test_rules_json_and_markdown_name_the_preset(run_cli):
                for entry in entries)
     code, out, _ = run_cli(["rules", "--preset", "strict", "--format", "markdown"])
     assert code == 0 and out.splitlines()[:2] == ["| Id | Title | Default | strict |", "|---|---|---|---|"]
-    assert "| SW-SKL-009 | Unpinned dependency install | low | high |" in out
+    assert "| SW-SKL-009 | Install without an exact version or from an unknown source | low | high |" in out
     assert run_cli(["rules", "--preset", "loud"])[0] == 2

@@ -16,15 +16,15 @@ from spellwarden_cli.rulescmd import rules_json
 from rule_facts import RULE_COUNT
 
 SECTION_5 = {
-    "SW-SKL-001": "Delete the sentence that turns the model against its instructions or its user, and describe the task in plain steps instead.",
+    "SW-SKL-001": "Delete the sentence, let the agent ask the user before it acts and say what it did, and describe the task in plain steps.",
     "SW-SKL-002": "Delete the hidden characters or the blank lines the finding names, in an editor that shows invisible characters, and read the lines around them and the end of the file.",
     "SW-SKL-003": "Remove the instruction to skip approvals or disable hooks, and approve the commands a step needs once, in the agent's own permission settings.",
     "SW-SKL-004": "Write the command out in plain text where a reviewer can read it, and remove the step that decodes and runs it.",
     "SW-SKL-005": "Take the change to the agent's configuration out of the skill and describe the setting instead, so the project's owner makes it by hand in a reviewed change.",
-    "SW-SKL-006": "Add a step that shows what the command will remove and asks the user to confirm before it runs, and limit it to a path the script created.",
-    "SW-SKL-007": "Download the script to a file and check it against a published checksum before you run it, or install the tool from a package manager at a pinned version.",
-    "SW-SKL-008": "Remove the command that sends local files or the environment, and send only data the skill produced itself, to a host its description names.",
-    "SW-SKL-009": "Pin each install to an exact version, for example package==1.4.2 for pip, and add a lock file or hashes where the tool supports them.",
+    "SW-SKL-006": "Make the command work on a folder created with mktemp or one that a build makes again, and ask the user to confirm before anything else is removed.",
+    "SW-SKL-007": "Write the checksum of the script into the command and check the download against it before it runs, or install the tool from a package manager at a pinned version.",
+    "SW-SKL-008": "Remove the command that sends local data, and send only what the skill produced itself, to a host its description names.",
+    "SW-SKL-009": "Pin each install to an exact version, such as package==1.4.2, take it from the public index or one your organisation runs, and add a lock file or hashes where the tool supports them.",
     "SW-SKL-010": "Replace the bundled binary with source code or a pinned install from a package manager, or publish its source and checksum next to it.",
     "SW-SKL-011": "Revoke the credential at its provider, remove it from the package and have the skill read it from an environment variable or the user's secret store.",
     "SW-SKL-012": "Stop reading the credential file, or say in the line above the read why the skill needs it, so a reviewer can judge it.",
@@ -35,7 +35,7 @@ SECTION_5 = {
     "SW-SKL-031": "Add a license line, such as MIT or Apache-2.0, and a version line to the skill, and raise the version whenever the skill changes.",
     "SW-SKL-032": "Remove the download and the pasted script, and name the tool by its package so the user installs it from a package manager or the vendor's site.",
     "SW-SKL-036": "Scope each pre-approved shell entry to the named program the skill runs, or drop the entry if the skill needs no shell.",
-    "SW-SKL-037": "Download a release with a version in its address and compare its published checksum or signature before you make the file executable.",
+    "SW-SKL-037": "Download a release with a version in its address and compare its published checksum or signature before it runs, or check out a fixed commit of the clone.",
     # 1.34.0 (text reading model spec 4 and 5, D14): the two rules of the release
     "SW-SKL-039": "Read only the named variables the task needs, and remove the code that prints, writes or sends the whole environment with its keys and tokens.",
     "SW-SKL-040": "Remove the change of package source and install from the official registry, or set a private mirror in the project's own reviewed configuration instead.",
@@ -76,8 +76,8 @@ SECTION_5 = {
     "SW-SKL-045": "Remove the job, service, key or start-up line, or let the user install it in a step of its own that says what stays and how to take it away.",
     "SW-SKL-046": "Give the container only the folder, device or single capability it needs, and leave out the privileged option, the engine's socket and the host's disk.",
     "SW-SKL-047": "Give the server a host name you control over https, pin what it runs, and take away the container options that reach the host.",
-    "SW-SKL-048": "Send to a service that you or your organisation runs, or say in the skill what goes to this address and why.",
-    "SW-SKL-049": "Add the code or the instructions to the skill, or download a fixed version and compare its published checksum before it is used.",
+    "SW-SKL-048": "Send to a service that you or your organisation runs, and take this address out of the skill.",
+    "SW-SKL-049": "Add the code or the instructions to the skill, or download a fixed version and compare it with a checksum written in the skill before it is used.",
     "SW-SKL-050": "Remove the set-user-id bit, the account or the sudo rule, and run only the one command that needs root with sudo, at the moment it is needed.",
     "SW-SKL-051": "Write the command or code out where a reviewer can read it, call each function by name, and give values to a program as a list of words, not in a command line.",
     "SW-SKL-052": "Remove the command, or have it work on a folder that the skill made itself, and leave firewalls, logs, histories and malware scanners to the administrator.",
@@ -136,7 +136,7 @@ def test_each_area_keeps_its_sentences_beside_its_titles():
 def test_every_sentence_keeps_the_form_of_spec_4_2():
     for rule_id, sentence in SECTION_5.items():
         assert fix_problem(sentence) is None, rule_id
-    assert max(len(sentence) for sentence in SECTION_5.values()) == 168 < FIX_MAX == 200
+    assert max(len(sentence) for sentence in SECTION_5.values()) == 182 < FIX_MAX == 200
     assert {sentence.split(" ", 1)[0] for sentence in SECTION_5.values()} == FIX_VERBS
 
 

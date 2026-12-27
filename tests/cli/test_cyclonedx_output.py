@@ -9,6 +9,7 @@ from pathlib import Path
 
 import pytest
 from conftest import _RUNNER_VARIABLES, cyclonedx_problems
+from golden_new_rules import with_1_33_0_titles
 from homes import USER_VARIABLES
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -34,7 +35,7 @@ def repository(tmp_path, clean) -> dict:  # noqa: ARG001 -- `clean` runs first
 def as_recorded(text: str) -> dict:
     """A document as 1.14.0 recorded it: the scanner version of the tool component and the rules version property set back
     to the recorded ones, and no serial number, which is derived from the content and so from both versions."""
-    document = json.loads(text)
+    document = json.loads(with_1_33_0_titles(text))
     del document["serialNumber"]
     document["metadata"]["tools"]["components"][0]["version"] = RECORDED_VERSION
     for prop in document["metadata"].get("properties", []):

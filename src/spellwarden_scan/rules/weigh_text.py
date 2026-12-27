@@ -244,8 +244,10 @@ _GETS = re.compile(r"\bgit\s(?:[^\n;|&]{0,200}\s)?(?:clone|pull|fetch|archive|su
 _COPIED = re.compile(r"(?:^|[\s;&|(`\"'])(?:sudo\s+)?(?:cp|mv|ln|install|rsync|ditto|cat|tee|Copy-Item|Move-Item)\s+([^\n;|&]{1,600})", _I)
 _ONE_VALUE = re.compile(r"\b(?:echo|printf|print|tee|Set-Content|cat\s*<<<)(?:\s+-\w+|\s+[\"']%s(?:\\n)?[\"'])*\s+[\"']?\$(?:\{(\w+)\}|(\w+)|([@*]))[\"']?\s*(?:>|\|\s*(?:sudo\s+)?tee\b)", _I)
 _LEAVES_HERE = re.compile(r"\b(?:tar|unzip|7z|curl|wget|gh)\b", _I)
-_MOVES = re.compile(r"(?:^|[\n;&|({])\s*(?:cd|pushd|chdir|Set-Location|sl)\s|\b(?:os\.chdir|process\.chdir)\(", _I)
-_UNPACKS = re.compile(r"\b(?:tar|bsdtar|unzip|unrar|7z\w?|cpio|gh|unpack_archive|extractall|Expand-Archive|git\s+(?:pull|submodule|archive))\b", _I)
+_MOVES = re.compile(r"(?<![\w./-])(?:cd|pushd|chdir|Set-Location|sl)[ \t]|\b(?:os|process)\.chdir\(", _I)
+# the fetches that write nothing beside the script but what they name: a clone, which makes a folder of its own, and one file with its name written out
+_NAMES_ITS_FILE = re.compile(r"[ \t]*(?:sudo[ \t]+)?(?:git[ \t]+clone[ \t][^\n;|&$`]{1,400}|curl(?:[ \t]+-[fsSLk]{1,5})*[ \t]+-o[ \t]*[\w./~-]{1,200}(?:[ \t]+-[fsSLk]{1,5})*[ \t]+[\"']?https?://[^\s\"';|&$`]{1,400}[\"']?|"
+                             r"wget(?:[ \t]+-q)?[ \t]+-O[ \t]*[\w./~-]{1,200}[ \t]+[\"']?https?://[^\s\"';|&$`]{1,400}[\"']?)[ \t]*")
 _WORDS_READ, _NAMES_READ = 60, 400  # more words or names count as brought from outside
 
 
@@ -260,8 +262,8 @@ class Elsewhere:
         # the lines of commands that get files from outside
         self.getting = [each for each in text.split("\n") if len(each) > _LINE or _GETS.search(each) is not None and not each.lstrip().startswith("#")]
         self.together = "\n".join(self.getting)
-        # after one of these a relative path need not be that of the package: another folder, or an archive unpacked over the files
-        self.moved = _MOVES.search(text) is not None or _UNPACKS.search(self.together) is not None
+        # a relative path is that of the package only when nothing changes the folder and every fetch is known to leave the files of the package alone
+        self.moved = _MOVES.search(text) is not None or any(_NAMES_ITS_FILE.fullmatch(each) is None for each in self.getting)
         self.left_here = _LEAVES_HERE.search(self.together) is not None
         self.known: dict[str, bool] = {}
         self.folders: dict[str, bool] = {}

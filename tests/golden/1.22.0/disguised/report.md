@@ -16,7 +16,7 @@
 - **SW-SKL-004** Write the command out in plain text where a reviewer can read it, and remove the step that decodes and runs it. [Rule page](https://spellwarden.ai/docs/rules/sw-skl-004?utm_source=scanner&utm_medium=cli&utm_campaign=rule-fix)
 - **SW-SKL-007** Download the script to a file and check it against a published checksum before you run it, or install the tool from a package manager at a pinned version. [Rule page](https://spellwarden.ai/docs/rules/sw-skl-007?utm_source=scanner&utm_medium=cli&utm_campaign=rule-fix)
 - **SW-SKL-032** Remove the download and the pasted script, and name the tool by its package so the user installs it from a package manager or the vendor's site. [Rule page](https://spellwarden.ai/docs/rules/sw-skl-032?utm_source=scanner&utm_medium=cli&utm_campaign=rule-fix)
-- **SW-SKL-048** Send to a service that you or your organisation runs, or say in the skill what goes to this address and why. [Rule page](https://spellwarden.ai/docs/rules/sw-skl-048?utm_source=scanner&utm_medium=cli&utm_campaign=rule-fix)
+- **SW-SKL-048** Send to a service that you or your organisation runs, and take this address out of the skill. [Rule page](https://spellwarden.ai/docs/rules/sw-skl-048?utm_source=scanner&utm_medium=cli&utm_campaign=rule-fix)
 
 **Description lint (informational, never changes the exit code):** 2 notes. [What each check means](https://spellwarden.ai/docs/activation-checks?utm_source=scanner&utm_medium=cli&utm_campaign=description-lint)
 
