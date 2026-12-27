@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import dataclasses
 import re
-from collections.abc import Callable, Collection, Iterator
+from collections.abc import Callable, Collection, Iterable, Iterator
 
 from spellwarden_scan.model import SEVERITY_RANK, Finding
 from spellwarden_scan.normalise import visible
@@ -478,17 +478,60 @@ def lowered(finding: Finding) -> Finding:
 _SHELL_TESTS = re.compile(r"(?:tests?|test[_-].*|.*[._-]test|self-?test.*)\.(?:sh|bash|ps1|py|js|mjs|ts)", re.IGNORECASE)
 
 
+def _by_its_place(package: Package, path: str) -> bool:
+    return not path.lower().endswith(".md") and (in_tests_or_fixtures(path, package.root) or _SHELL_TESTS.fullmatch(path.rsplit("/", 1)[-1]) is not None)
+
+
+_A_NAME = re.compile(r"[^\s/\\\"'`()<>|;&=,:\[\]{}*?$#]+")
+_A_FOLDER_OF = re.compile(r"(?<![\w./-])([\w./-]{1,200})/[\w.-]{0,80}[*?\[{$]")
+_RUNS_A_FOLDER = re.compile(r"\brun-parts\b")
+
+
+def _names_of(lines: Iterable[str]) -> tuple[set[str], set[str], bool]:
+    """The names a text holds, the folders of which it names every file, and whether it runs all of a folder."""
+    names: set[str] = set()
+    folders: set[str] = set()
+    parts = False
+    for line in lines:
+        names.update(word.strip(".") for word in _A_NAME.findall(line))
+        if "/" in line:
+            for path in _A_FOLDER_OF.findall(line[:4000]):
+                folders.update(path.split("/"))
+        parts = parts or _RUNS_A_FOLDER.search(line) is not None
+    return names, folders, parts
+
+
+def _named_apart_from_tests(package: Package) -> tuple[dict[str, set[str]], set[str], bool]:
+    """By name, the files that hold it, with the folders and the last answer of `_names_of`: of all texts but the package's tests, and of a test that the instructions name."""
+    held: tuple[dict[str, set[str]], set[str], bool] | None = package.shared.get("named_apart_from_tests")
+    if held is None:
+        told = _names_of(line for unit in package.instructions() for line in unit.lines)[0]
+        by_name: dict[str, set[str]] = {}
+        folders: set[str] = set()
+        parts = False
+        for unit in package.text_files:
+            if _by_its_place(package, unit.path) and unit.path.rsplit("/", 1)[-1] not in told:
+                continue
+            names, more, runs = _names_of(unit.lines)
+            for name in names:
+                by_name.setdefault(name, set()).add(unit.path)
+            folders |= more
+            parts = parts or runs
+        held = package.shared["named_apart_from_tests"] = by_name, folders, parts
+    return held
+
+
 def in_a_test(package: Package, path: str) -> bool:
-    """2.0.0: a test or a fixture of the package, by its place and its name, that no text of the skill names: what the agent is told to run is no test here.
-    A path is free to choose, so a caller lowers a finding for it (`lowered`) and removes none."""
+    """2.0.0: a test or a fixture of the package, by its place and its name, that no other file of the skill names, alone or with its folder
+    (`tests/*`): what the agent is told to run is no test here. A path is free to choose, so a caller lowers a finding for it (`lowered`) and removes none."""
     plain = path.split("\x00", 1)[0]
-    name = plain.rsplit("/", 1)[-1]
-    if name.lower().endswith(".md") or not (in_tests_or_fixtures(plain, package.root) or _SHELL_TESTS.fullmatch(name) is not None):
+    if not _by_its_place(package, plain):
         return False
-    named: dict[str, bool] = package.shared.setdefault("tests_named", {})
-    if name not in named:
-        named[name] = any(name in line for unit in package.instructions() for line in unit.lines)
-    return not named[name]
+    by_name, folders, parts = _named_apart_from_tests(package)
+    *above, name = plain.split("/")
+    if _A_NAME.fullmatch(name) is None or parts or not folders.isdisjoint(part for part in above if part):
+        return False  # a name with a space in it is not looked for
+    return not by_name.get(name.strip("."), set()) - {plain}
 
 
 _HERE_TEXT = re.compile(r"(?:>\s{0,3}[\"']?[\w$./{}-]{1,200}[\"']?\s{0,3}<<-?|<<-?\s{0,3}[\"']?\w{1,40}[\"']?\s{0,3}>\s{0,3}\S)")
