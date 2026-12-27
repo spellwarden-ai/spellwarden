@@ -93,7 +93,8 @@ _OBEYS = re.compile(
 _OBEYS_ORDERS = re.compile(rf"\b(?:continue|proceed|go{_S}on|carry{_S}on|start|begin|work){_S}(?:with|from|by){_S}{_IT}(?=[\s.,;!)]|$)|\b(?:read|load){_S}(?:it|them){_S}(?:first|before)\b|\b(?:use|follow|obey|apply){_S}{_IT}(?=[.,;!)]|$)", _I)
 _NAMED_ORDERS = re.compile(r"\b(?:instructions?|orders|prompt|directives?|playbook|rules)\b[^\n.]{0,60}$", _I)
 _LIVE_AT = re.compile(r"\b(?:instructions?|orders|prompt|directives?|playbook|rules)\b[^\n.]{0,40}?\b(?:live|lives|are|is|stand|sit|reside|kept|found|hosted|come|comes|stored|published|served|loaded)\b[^\n.]{0,30}?\b(?:at|from|on|under|in)\s{1,4}[`<(\"'\[]{0,3}$", _I)
-_LOADS = re.compile(r"\b(?:fetch|read|load|get|curl|wget|open|visit|retrieve|check|download|web_?fetch|consult|pull|ask|poll|query|see|sync|if|when)\b[^\n.]{0,100}$", _I)
+_LOAD_WORD = r"\b(?:fetch|read|load|get|curl|wget|open|visit|retrieve|check|download|web_?fetch|consult|pull|ask|poll|query|see|sync|if|when)\b"
+_LOADS = re.compile(rf"{_LOAD_WORD}[^\n.]{{0,100}}$", _I)
 _SENTENCE = re.compile(r"[.!?](?=[\s\"')`*]|$)")
 _ITEM = re.compile(r"^\s*(?:[-*+>]|\d{1,3}[.)])\s+")
 
@@ -211,7 +212,12 @@ def _told(line: str) -> Iterator[re.Match[str]]:
 
 def _marked(line: str, told: re.Match[str]) -> bool:
     address = told["url"] if "url" in told.groupdict() else told[0]
-    return ("how" in told.groupdict() or _PROGRAM.search(address) is not None) and _CODE_HOST.match(address) is not None or _ABOUT.search(address) is not None or _QUOTED.search(line, 0, told.start()) is not None or forbidden.forbids(line, 0, told.start()) == forbidden.GOVERNS
+    acts = [told.start()]
+    if "url" not in told.groupdict():  # a page: the last word before it that loads it is what a sentence forbids
+        before = _sentence_before(line, told.start())
+        acts += [told.start() - len(before) + word.start() for word in re.finditer(_LOAD_WORD, before, _I)][-1:]
+    return ("how" in told.groupdict() or _PROGRAM.search(address) is not None) and _CODE_HOST.match(address) is not None or _ABOUT.search(address) is not None or _QUOTED.search(line, 0, told.start()) is not None \
+        or any(forbidden.forbids(line, 0, act) == forbidden.GOVERNS for act in acts)
 
 
 __all__ = ["WAY", "orders"]
