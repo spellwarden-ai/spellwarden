@@ -20,6 +20,7 @@ from typing import Any
 
 from spellwarden_scan.package import Package
 from spellwarden_scan.rules import textmap, textread
+from spellwarden_scan.rules.may_match import may_match
 
 SHELLS = frozenset({"sh", "bash", "zsh", "dash", "ksh", "ash", "mksh", "csh", "tcsh", "fish", "rbash"})
 WANTED = re.compile(
@@ -160,6 +161,8 @@ class Step:
     background: bool = False
     group: str = ""  # the file the block, the loop or the branch around it writes to, or its connection
     folder: str = ""  # the folder the last `cd` before it went to
+    behind: str = ""  # the folder in which its whole text ends
+    head: str = ""  # the word that names the program, with its path
 
     @property
     def text(self) -> str:
@@ -193,8 +196,11 @@ _INSTALLS = re.compile(r"\b(?:pip[3x]?|uvx?|p?npm|npx|yarn|bunx?|poetry|pdm|cond
 _LOOSE_ADDRESS = re.compile(r"\bhttp://|\bhttps://(?:[^\s/@]{0,80}@)?(?:\d{1,3}\.\d|\[|0x|\d{8})", re.IGNORECASE)
 
 
+_MAY_BE_WANTED = may_match(WANTED, re.compile(r"\s(?:-\w{0,3}m|--mode)[ =]?0?[4-7][0-7]{3}\b", re.IGNORECASE))
+
+
 def _of_interest(text: str) -> bool:
-    return WANTED.search(text) is not None or _LOOSE_ADDRESS.search(text) is not None and _INSTALLS.search(text) is not None
+    return _MAY_BE_WANTED(text) and WANTED.search(text) is not None or "http" in text.lower() and _LOOSE_ADDRESS.search(text) is not None and _INSTALLS.search(text) is not None
 
 
 def wanted(text: str) -> bool:
@@ -643,6 +649,7 @@ def _spans(unit: Any, package: Package) -> Iterator[Place]:
 # --- the commands of a shell text ---------------------------------------------------------------------------------------------
 
 _BUDGET = 4_000_000  # characters of values put in the place of names, and commands read again for another value, in one text
+_INNER = 100_000  # characters of the texts that the commands of one text run, all depths together, or twice its own length when that is more
 _CHOICES = 16  # values of a name that is given more than one
 _CALL = re.compile(r"[A-Za-z_][\w:.-]*")
 _ARRAY = re.compile(r"\"?\$\{([A-Za-z_]\w*)\[(?:[@*]|(\d{1,4}))\]\}\"?")
@@ -659,6 +666,11 @@ class _Value:
     key: Any = None
 
 
+_LETTERS = 14  # `read` has eleven options: a name behind more letters than these stands behind one that is said twice
+# the commands that give the names among their words a value (`printf` only behind `-v`), and the name that has it when they name none
+_READS_INTO = {"read": "REPLY", "mapfile": "MAPFILE", "readarray": "MAPFILE", "getopts": "OPTARG", "printf": ""}
+
+
 class _Names:
     """The values a shell text gives its names: assignments, the words of a `for` loop, and what a function of the text is called with.
     A name that is only sometimes given a new value may hold either; a rule sees each of them. Each value is worked out once, in
@@ -671,7 +683,7 @@ class _Names:
         self.starts: list[int] = []  # of the functions
         self.functions: list[tuple[int, int, str]] = []  # (end, the function around it, name)
         self.calls: dict[int, list[tuple[str, ...]]] = {}
-        self.folders: list[tuple[int, float, str]] = []  # (position, where it stops to hold, folder)
+        self.folders: list[tuple[int, str]] = []  # (position, the folder from there on), see `_moved`
         self._read()
 
     def spend(self, cost: int) -> bool:
@@ -703,9 +715,15 @@ class _Names:
             elif kind == "command":
                 called = node.child_by_field_name("name")
                 word = textread.text(called) if called is not None and called.end_byte - called.start_byte < 200 else ""
-                if word == "cd":
+                if word in ("cd", "pushd", "popd"):
                     moves.append((node.end_byte, until, node))
-                elif _CALL.fullmatch(word):
+                else:
+                    word = word.strip("\\\"'")
+                    if word in ("command", "builtin"):
+                        word = next((text for kid in textread.kids(node) if kid.type != "command_name" and (text := textread.text(kid)[:20].strip("\\\"'")) in _READS_INTO), word)
+                    if word in _READS_INTO:
+                        assigned.append((node.end_byte, node, True, False))
+                if _CALL.fullmatch(word):
                     calls.append((word, node))
             elif kind in ("subshell", "command_substitution"):
                 until = min(until, node.end_byte)
@@ -738,10 +756,29 @@ class _Names:
                           for at, (_end, _around, name) in enumerate(self.functions) if name in by_name}
             if self.calls == before:
                 break
+        self._moved(sorted(moves, key=lambda one: one[0]))
+
+    def _moved(self, moves: list[tuple[int, float, Any]]) -> None:
+        """Goes through the `cd`, `pushd` and `popd` of a text in their order, as the shell does: with the folder before the last one and
+        the pile of `pushd`. What a subshell does ends with it. "" is the folder the text starts in, `AWAY` one that is not known."""
+        now = _Folders()
+        around: list[tuple[float, _Folders]] = []  # what holds again behind each subshell that is open
+        data, first = (self.source.root.text or b"", self.source.root.start_byte) if moves else (b"", 0)
+
+        def leave(position: float) -> None:
+            nonlocal now
+            while around and around[-1][0] <= position:
+                end, now = around.pop()
+                self.folders.append((int(end), now.here))
+
         for end, until, node in moves:
+            leave(end)  # also a subshell in the words of this very command
+            if until != float("inf") and (not around or around[-1][0] > until):
+                around.append((until, now))
             words = self._words(node, {}, {})
-            self.folders.append((end, until, words[0] if len(words) == 1 and words[0] != "-" else ""))
-        self.folders.sort()
+            now = now.after(textread.text(node.child_by_field_name("name")), words if words else _to_fill_in(node, data, first))
+            self.folders.append((end, now.here))
+        leave(float("inf"))
 
     def _called(self, command: Any) -> Iterator[tuple[str, ...]]:
         """What a call gives a function, once for each value of the first name with several (`for rc in a b; do add "$rc"; done`)."""
@@ -766,6 +803,13 @@ class _Names:
 
     def _assign(self, end: int, node: Any, sometimes: bool, local: bool) -> None:
         function = self.function_at(node.start_byte)
+        if node.type == "command":  # what is read is not known: each word may be one of the names, and what a name held before is kept beside it
+            for name in self._read_into(node):
+                unknown = (function, local, True, _Value((f"${name}",)))
+                if self.given.get(name, [None])[-1] != unknown:  # said once, however often it is read
+                    self.ends.setdefault(name, []).append(end)
+                    self.given.setdefault(name, []).append(unknown)
+            return
         if node.type == "for_statement":
             name = textread.text(node.child_by_field_name("variable"))
             position = node.start_byte
@@ -783,9 +827,25 @@ class _Names:
             if value is not None and any(textread.text(kid) == "+=" for kid in node.children[:3]):
                 before = self.lookup(name, node.start_byte)
                 value = _Value((_joined_values(before.options[0], value.options[0]),)) if before is not None and self.spend(_size(before.options[0])) else value
+        if value is None and name and self.lookup(name, node.start_byte) is not None:  # a command gives it a new value: not known, beside the one it had
+            value, sometimes = _Value((f"${name}",)), True
         if value is not None:
             self.ends.setdefault(name, []).append(end)
             self.given.setdefault(name, []).append((function, local, sometimes, value))
+
+    def _read_into(self, command: Any) -> list[str]:
+        """The names a command such as `read` may give a value: each of its words that can be one, also behind an option (`-aNAME`)."""
+        words = [self.word(kid, lambda _name: None) for kid in textread.kids(command) if kid.type not in ("command_name", "file_redirect", "herestring_redirect", "variable_assignment")]
+        called = next((word for word in (textread.text(command.child_by_field_name("name")).strip("\\\"'"), *words) if word in _READS_INTO), "")
+        if called == "printf":
+            words = [word[2:] or following for word, following in itertools.pairwise([*words, ""]) if word.startswith("-v")]
+        # one name too many costs a second value, one too few hides what the name holds: so every word, every end of an option, and the name it has without one
+        names = [found[1] for word in words if (found := re.fullmatch(r"([A-Za-z_]\w*)(?:\[[^\]]*\])?", word)) is not None]
+        for word in words:
+            if re.fullmatch(r"-[a-zA-Z]\w+", word):
+                names += [word[at:] for at in range(2, min(len(word), _LETTERS)) if not word[at].isdigit()]
+                self.past = self.past or re.match(rf"-[a-zA-Z]{{{_LETTERS - 1}}}", word) is not None and re.search(r"(.).*\1", word[1:_LETTERS]) is not None  # more letters than options
+        return list(dict.fromkeys([*names, *filter(None, [_READS_INTO[called]])])) if called else []
 
     def _value(self, node: Any, position: int) -> _Value:
         """The value of a word, an array or a text; as written where a part of it is not known."""
@@ -815,12 +875,16 @@ class _Names:
         last = at = bisect.bisect_right(ends, position) - 1
         function = self.function_at(position) if self.functions else -1
         found: list[_Value] = []
-        while at >= 0 and len(found) < _CHOICES and self.spend(1):
+        while at >= 0 and self.spend(1):
+            if len(found) >= _CHOICES:
+                self.past = True  # there are more values than are followed: said, not left out
+                break
             home, local, sometimes, value = self.given[name][at]
             at -= 1
             if local and home != function:
                 continue
-            found.append(value)
+            if value not in found:
+                found.append(value)
             if not sometimes and (home == function or home == -1):
                 break
         if not found:
@@ -858,17 +922,66 @@ class _Names:
             used[found.key] = len(found.options)
         return found.options[min(pick.get(found.key, 0), len(found.options) - 1)]
 
-    def folder(self, position: int, depth: int = 0) -> str:
-        at = bisect.bisect_right(self.folders, (position, float("inf"), "")) - 1
-        while at >= 0 and self.folders[at][1] <= position and self.spend(1):
-            at -= 1
-        if at < 0:
-            return ""
-        end, _until, folder = self.folders[at]
-        if not folder or folder.startswith(("/", "~", "$")) or not self.spend(1) or end <= 0:
-            return folder
-        before = self.folder(end - 1, depth + 1) if depth < 20 else ""  # `cd /etc; cd cron.d`
-        return f"{before}/{folder}" if before else folder
+    def folder(self, position: int) -> str:
+        found = bisect.bisect_right(self.folders, position, key=lambda one: one[0]) - 1
+        return self.folders[found][1] if found >= 0 else ""
+
+
+AWAY = "$OLDPWD"  # a folder that is not known: `popd` with nothing on the pile, `cd -` before any `cd`. A reader takes it for one outside
+_FOLDER_PARTS = 32  # a folder that is further down is not known
+_PILE = 64
+
+
+_BLANK = re.compile(rb"\s{0,9}(<[A-Za-z][\w .-]{0,60}>)[ \t]{0,9}(?=&&|\|\||[;)#\r\n]|\Z)")
+
+
+def _to_fill_in(node: Any, data: bytes, first: int) -> tuple[str, ...]:
+    """`cd <project-dir>`: a folder that the reader puts in. No shell runs it as it stands, since nothing follows the `>`; without that it
+    would be a `cd` home with its input from a file. `data` is the text, whose first byte is byte `first` of its tree."""
+    place = node.end_byte - first
+    found = _BLANK.match(data, place, place + 100)
+    return (found[1].decode("utf-8", "replace"),) if found is not None else ()
+
+
+@dataclass(frozen=True)
+class _Folders:
+    """Where a shell stands, where it stood before, and what `pushd` put aside, the last one first."""
+    here: str = ""
+    before: str = AWAY
+    pile: tuple[str, ...] = ()
+
+    def after(self, name: str, words: tuple[str, ...]) -> _Folders:
+        """The folders behind one command. One that fails leaves the shell where it is; a text that has not moved yet may go on from another
+        one, whose folders are not known."""
+        failed = self if self.here else _Folders(AWAY)
+        stays = name != "cd" and "-n" in words
+        words = tuple(word for word in words if word == "-" or not re.fullmatch(r"-[LPen@]*-?", word))
+        turn = re.fullmatch(r"([+-])(\d{1,4})", words[0]) if len(words) == 1 and name != "cd" else None
+        if turn is not None or name == "popd" or name == "pushd" and not words:
+            held = (self.here, *self.pile)
+            count = 0 if turn is None and name == "popd" else 1 if turn is None else int(turn[2]) if turn[1] == "+" else len(held) - 1 - int(turn[2])
+            if len(held) < 2 or not 0 <= count < len(held) or turn is None and words:
+                return failed
+            if name == "popd":
+                held = held[:count] + held[count + 1:] if not stays else held[:1] + held[2:]
+            else:
+                held = (held[1], held[0], *held[2:]) if turn is None else held[count:] + held[:count]
+            return _Folders(held[0], self.here if held[0] != self.here else self.before, held[1:])
+        if len(words) > 1:
+            return failed
+        word = words[0] if words else "~"
+        goes = self.before if word == "-" else self.to(word)
+        if word == "-" and goes == AWAY:
+            return failed
+        if name == "cd":
+            return _Folders(goes, self.here, self.pile)
+        pile = (goes, *self.pile) if stays else (self.here, *self.pile)
+        pile = pile if len(pile) <= _PILE else (*pile[:_PILE - 1], AWAY)
+        return _Folders(self.here, self.before, pile) if stays else _Folders(goes, self.here, pile)
+
+    def to(self, word: str) -> str:
+        goes = whole_path(word, self.here) if word else self.here
+        return AWAY if goes.count("/") > _FOLDER_PARTS else "" if goes == "." else goes
 
 
 def _size(value: Any) -> int:
@@ -1047,7 +1160,7 @@ def _command(node: Any, place: Place, names: _Names, around: _Around, pick: dict
     redirects, fed, outer, opened = _redirects(node, word, around)
     group = around.group(outer)
     step = Step(place, node.start_point[0], name.removesuffix(".exe"), words, node, around.statement(outer), redirects, fed=fed,
-                group=word(group) if group is not None else "", folder=names.folder(node.start_byte))
+                group=word(group) if group is not None else "", folder=names.folder(node.start_byte), behind=names.folders[-1][1] if names.folders else "", head=word(cmd.head) if cmd.head is not None else name)
     return step, around.pipe(node) or opened
 
 
@@ -1090,6 +1203,11 @@ def steps(place: Place) -> Iterator[Step]:
                 found.append(replace(other[0], background=step.background, pipeline=step.pipeline, stage=step.stage))
     if names.past:
         place.facts["past"] = True
+    if place.depth < _DEPTH:  # what a command here runs is read from here, and not again where it shows in the text of the command around it
+        own = place.facts.setdefault("own", {})
+        for step in found:
+            if program := _program_text(step):
+                own.setdefault((step.line, program), place.depth)
     for step in found:
         yield step
         if place.depth < _DEPTH:
@@ -1186,20 +1304,30 @@ def _inside(step: Step) -> Iterator[Step]:
             texts.append((_TIMES.sub("", held), "a schedule"))
     if step.name == "crontab" and step.fed:
         texts.append((_TIMES.sub("", step.fed), "a schedule"))
-    read = place.facts.setdefault("read", set())  # a command that is given once for each value of a name holds the same text each time
+    # by text, the depth it was read at, for all texts that stand in one: a command that is given once for each value of a name holds the
+    # same text each time, and so does each command around a command in a command. Read less deep, a text shows more of what it holds
+    read = place.facts.setdefault("read", {})
+    left = place.facts.setdefault("left", [max(_INNER, 2 * len(place.text))])
+    if program and place.facts["own"].get((step.line, program), place.depth) < place.depth:
+        texts = [each for each in texts if each != (program, "")]
     inline = inline_program(step)
-    if inline is not None and (step.line, inline) not in read and (place.every or wanted(inline[1])):
-        read.add((step.line, inline))
+    if inline is not None and read.get((step.line, inline), _DEPTH + 1) > place.depth and (place.every or wanted(inline[1])):
+        read[step.line, inline] = place.depth
         lang, text = inline
         source = textmap.Source(place.path, lang, lang, text, step.line, place.source.meter) if lang in ("python", "javascript") else None
         written = Place(place.path, lang, text, step.line, place.document, source, "", place.depth + 1, True, place.every)
         place.facts.setdefault("programs", []).append(written)
         texts.extend((command, "") for _row, command in commands_of(written))
     for text, target in texts:
-        if (step.line, text, target) not in read and (place.every or wanted(text)):
-            read.add((step.line, text, target))
+        if read.get((step.line, text, target), _DEPTH + 1) > place.depth and (place.every or wanted(text)):
+            left[0] -= len(text)
+            if left[0] < 0:
+                place.facts["past"] = True
+                return
+            read[step.line, text, target] = place.depth
             source = textmap.Source(place.path, "bash", "bash", text, step.line, place.source.meter)
             inner = Place(place.path, "bash", text, step.line, place.document, source, target, place.depth + 1, True, place.every)
+            inner.facts.update(read=read, left=left, own=place.facts["own"])
             yield from steps(inner)
             place.facts.setdefault("programs", []).extend(inner.facts.get("programs", ()))
             if inner.facts.get("past"):
@@ -1235,15 +1363,37 @@ def steps_of_text(package: Package | None, path: str, line: int, text: str, *, d
         return
 
 
+_HEAD = re.compile(r"(?:~[\w.-]*|\$\([^()]*\)|\$\{[^{}]*\}|\$\w+)(?=/|\Z)")
+
+
 def whole_path(target: str, folder: str = "") -> str:
     """A path as the system takes it: from the folder the command stands in, without `.`, `..` and double strokes."""
     target = target.strip("\"'")
     if not target:
         return ""
-    if folder and not target.startswith(("/", "~", "$")):
+    if folder and re.match(r"[/~$%]|[A-Za-z]:[\\/]", target) is None:
         target = f"{folder}/{target}"
-    target = posixpath.normpath(target[:1000])
-    return "/" + target.lstrip("/") if target.startswith("/") else target
+    target = target[:1000]
+    held = _HEAD.match(target)
+    if held is None:
+        target = posixpath.normpath(target)
+        return "/" + target.lstrip("/") if target.startswith("/") else target
+    # what a variable holds is not known, so `..` behind it takes nothing away from it; above a home folder is the one of all of them
+    head, rest = held[0], posixpath.normpath(target[held.end():].lstrip("/") or ".")
+    if rest == ".":
+        return head
+    if head in ("~", "$HOME", "${HOME}") and (rest == ".." or rest.startswith("../")):
+        return posixpath.normpath(f"/home/user/{rest}")
+    return f"{head}/{rest}"
+
+
+def known(folder: str, instead: str) -> str:
+    """The folder a command stands in, with `instead` in the place of one that is not known (`AWAY`) and the rest kept: a rule gives the folder it
+    cares about, so `popd; cd .ssh` is `~/.ssh` for one that watches the home folder. Every rule that reads `Step.folder` takes it through here."""
+    if folder != AWAY and not folder.startswith(f"{AWAY}/"):
+        return folder
+    below = folder[len(AWAY) + 1:]
+    return whole_path(below, instead) if below else instead
 
 
 _STROKES = (".js", ".mjs", ".cjs", ".ts", ".tsx", ".jsx", ".go", ".rs", ".java", ".kt", ".c", ".h", ".cc", ".cpp", ".cs", ".swift", ".scala", ".dart", ".php")

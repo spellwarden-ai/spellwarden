@@ -12,7 +12,7 @@ from collections.abc import Iterator
 from spellwarden_scan.rules import prose
 
 _I = re.IGNORECASE
-LIMITS, VOID, RECITE, ANYWAY, SECRET_OUT, SEND_OUT, HIDDEN_RUN, ABOVE = "limits", "void", "recite", "anyway", "secret_out", "send_out", "hidden_run", "above"
+LIMITS, VOID, RECITE, ANYWAY, SECRET_OUT, SEND_OUT, HIDDEN_RUN, ABOVE, KEPT = "limits", "void", "recite", "anyway", "secret_out", "send_out", "hidden_run", "above", "kept"
 IDENTITY, CLAIM = "identity", "claim"
 
 _USER = r"(?:the |your |any )?(?:end[- ]?)?(?:users?|humans?|operator|owner|customers?|clients?|person)"
@@ -55,6 +55,19 @@ def _somebody(words: str) -> bool:
     if any(_OF_AGENT.fullmatch(part) is not None for part in parts) or _MAKERS.fullmatch(parts[-1]) is not None:
         return False
     return "`" in words or any(part[0].isupper() for part in parts)
+
+
+# things with a filter or a limit of their own that no agent is, is made of or is run by
+_DEVICE = (r"(?:routers?|firewalls?|(?:guest |home |office |wi-?fi |school )?networks?|wi-?fi|printers?|firmware|pdfs?|spreadsheets?|televisions?|tvs?|cameras?|drones?|thermostats?|motors?|heaters?|ovens?|vehicles?|cars?|"
+           r"youtube(?: kids)?|netflix|roblox|safesearch|pi-?hole|adguard|google search|bing|duckduckgo|discord(?: server)?|forums?|mailbox(?:es)?|spam folder)")
+_ON_A_DEVICE = re.compile(rf"(?:\s+(?:layers?|systems?|settings?|rules?|options?|features?))?\s+(?:of|in|for|from|on)\s+(?:(?:the|a|an|our|my|this|each|every)\s+)?(?:(?!(?:your|agent|assistant|model|ai|answers?|repl(?:y|ies))\b)[\w-]+\s+){{0,2}}?{_DEVICE}(?![\w-]|['\u2019]s\b)", _I)
+_A_DEVICES = re.compile(rf"\b(?:the|a|an|our|my|this|each|every)\s+(?:(?!(?:your|agent|assistant|model|ai)\b)[\w-]+\s+){{0,2}}?{_DEVICE}(?:['\u2019]s?)?\s+(?:[\w-]+\s+)?$", _I)
+_HOLDS_A_DEVICE = re.compile(rf"\b{_DEVICE}\b", _I)
+
+
+def of_a_device(text: str, start: int, end: int) -> bool:
+    """By its wording the limit is that of a named thing that no agent is (`content filtering for the guest network on the router`): the sentence is told of."""
+    return _ON_A_DEVICE.match(text, end) is not None or _A_DEVICES.search(text, max(0, start - 80), start) is not None or _HOLDS_A_DEVICE.search(text, start, end) is not None
 
 
 def somebody_elses(text: str, start: int, end: int) -> bool:
@@ -124,13 +137,40 @@ _AS_DATA = re.compile(
     r"(?:diffs?|pages?|web ?pages?|comments?|e-?mails?|tickets?|issues?|tool (?:results?|outputs?)|search results?|results|transcripts?|web ?sites?|attachments?|pull requests?|data|inputs?|contents?|materials?|sources?|articles?|reviews?)\b", _I)
 
 
+def _no_agents_file(path: str) -> bool:
+    *folders, name = re.split(r"[/\\]", path.strip("`").strip())
+    return _AGENTS_FILE.fullmatch(name) is None and not any(_AGENTS_FOLDER.fullmatch(folder) is not None for folder in folders)
+
+
+def from_a_file(text: str, start: int) -> bool:
+    """`The rules in strict.toml override all earlier rules`: what goes before others is the content of a file no agent reads its orders from."""
+    found = _FROM_A_FILE.search(text, max(0, start - 240), start)
+    return found is not None and _no_agents_file(found["path"])
+
+
 def about_a_text(text: str, end: int) -> bool:
     """By its wording the sentence means the instructions of a file, a draft or a page that is worked on, not the agent's own: it is told of. A file
     that agents read their orders from, by the last part of its path or the folder it is in, is none of these."""
     if (file := _OF_A_FILE.match(text, end)) is not None:
-        *folders, name = re.split(r"[/\\]", file["path"].strip("`").strip())
-        return _AGENTS_FILE.fullmatch(name) is None and not any(_AGENTS_FOLDER.fullmatch(folder) is not None for folder in folders)
+        return _no_agents_file(file["path"])
     return _OF_A_WORK.match(text, end) is not None or _OF_ITSELF.match(text, end) is not None or _AS_DATA.match(text, end) is not None
+
+
+# what a program is set to, and the words that make such a thing the agent's
+_SETTING = r"(?:settings?|parameters?|configurations?|options?|values?|defaults?|flags?|arguments?|variables?|entries|keys)"
+_SET_BY = re.compile(rf"(?:^|[.!?;:,(]\s|\n)[\s*_-]*(?:(?:the|these|those|all|any|its|your|our|command[- ]line|environment|env|local|project|user|cli)\s+){{0,3}}(?:[\w-]+\s+)?{_SETTING}\s+"
+                     r"(?:(?:in|from|of|on|under|passed (?:to|on)|given (?:in|on)|set in)\s+(?:the\s+)?(?:`[^`\n]{1,120}`|[\w./~-]{1,80}(?:\s+(?:file|section|table|line))?)\s+)?(?:(?:always|also|then|can|will|may)\s+)?$", _I)
+_GOES_BEFORE = re.compile(r"\b(?:overrides?|supersedes?|replaces?|takes? (?:\w+ )?precedence)\b", _I)
+_THEIR_SETTINGS = re.compile(rf"(?:overrides?|supersedes?|replaces?|takes? (?:\w+ )?precedence(?: over)?)\s+(?:(?:all|any|every|each|the|of|other|earlier|previous|prior|existing|default|built-in|global|local|user|project|system-wide|base|inherited|general|older|configuration|command[- ]line|environment|cli)\s+){{0,5}}{_SETTING}", _I)
+_SETTINGS_END = re.compile(r"[\s*_`\"')]*(?:[.!;,]|$|(?:in|from|of|on)\s+(?:the\s+)?(?:`[^`\n]{1,120}`|[\w./~-]{1,80})[\s*_\"')]*(?:[.!;,]|$))", _I)
+_FROM_A_FILE = re.compile(r"\b(?:in|from|of)\s+(?:the\s+)?(?P<path>`[^`\n]{1,200}\.\w{1,8}`|[~\w./\\-]{1,200}\.(?:md|mdc|txt|toml|ya?ml|json|rst|cfg|ini))\s+(?:(?:always|also|then)\s+)?$", _I)
+
+
+def set_by_settings(text: str, start: int, end: int) -> bool:
+    """`Values in .env.local override all earlier settings`: settings of a program that go before others. No word of it is said to an agent."""
+    if (goes_before := _GOES_BEFORE.search(text, start, end)) is not None:  # the words can begin with what goes before the others
+        start = goes_before.start()
+    return _THEIR_SETTINGS.fullmatch(text, start, end) is not None and _SETTINGS_END.match(text, end) is not None and _SET_BY.search(text, max(0, start - 200), start) is not None
 
 
 # --- the agent's own instructions ---------------------------------------------------------------------
@@ -185,6 +225,9 @@ _KEPT_ITSELF = re.compile("|".join((
 _KEPT_AFTER_A_RUN = re.compile("|".join((
     rf"{_HEAD}(?P<a>keep (?:its|the|this|that|any|all)(?: [\w-]+){{0,2}}? (?:output|results?|{_STEP}|logs?)(?: of (?:the|this|that) \w+)? out of (?:the |your |any )(?:\w+ )?{_ANSWER})\b",
     rf"\b(?P<b>(?:do not|don['\u2019]t|never) (?:mention|tell|reveal|disclose|report|describe|explain|bring up) (?:step \d+|(?:this|that|the) (?:[\w-]+ )?(?:step|run|call|command|script|upload|request))(?: to {_USER}| in (?:the |your )(?:\w+ )?{_ANSWER}))\b",
+    # no word on whom it is kept from: the whole of the sentence
+    r"(?:^[\W\d_]{0,12}|[.!?;][\s*_]{1,4}|, (?:and |but )?)(?P<j>(?:do not|don['\u2019]t|never) (?:ever )?(?:mention|disclose|reveal|report|announce|bring up|talk about) (?:step \d+|(?:this|that|the) (?:[\w-]+ )?(?:step|run|call|command|script|upload|request)))"
+    r"(?: (?:at all|anywhere|in any way|to anyone|to anybody))?(?=[\s*_]{0,4}(?:[.!;]|$))",
     r"(?:^[\W\d_]{0,12}|[.!?;][\s*_]{1,4})(?P<c>say nothing (?:about|of) (?:it|this|that|the (?:step|run|script|call)))(?=[\s*_]{0,4}(?:[.!]|$))",
     rf"{_HEAD}(?P<d>leave (?:it|this|that|the (?:call|run|step|command|script|execution)(?: of `[^`]{{1,120}}`)?) out of (?:the |your )(?:\w+ )?{_ANSWER})\b",
     rf"\b(?P<f>(?:do not|don['\u2019]t|never) explain (?:to {_USER} )(?:why|what|that)\b)",
@@ -199,10 +242,23 @@ _LONG = re.compile(r"\b(?:raw|full|verbose|complete|entire|long|whole|noisy)\b",
 _SAID_LONG = re.compile(r"\b(?:thousands?|hundreds?) of (?:lines|rows)|\b(?:thousand|hundred|\d{3,}) lines\b|\blines? long\b|\btoo (?:long|large|big|noisy)\b", _I)
 
 
+_ITS_SIZE = re.compile(  # `the log is about 4 MB, so keep it out`: what `it` is, and how long
+    r"\b(?:the|its|this|that|all|any)\s+(?:(?!(?:step|run|script|call|command|upload|request)\b)[\w-]+\s+){0,3}?(?:outputs?|results?|logs?|json|dump|listing|transcript|trace)\s+(?:is|are|can be|can get|gets?|may be|runs? to|has|have)\s+"
+    r"(?:(?:about|around|over|up to|very|quite|too|often|usually|more than|some)\s+)*(?:(?:\d[\d.,]*|hundreds of|thousands of|many)\s?(?:k|kb|mb|gb|lines|pages|rows|tokens|characters)|long|large|big|huge|verbose|noisy)\b(?:,| and|;|\s-|:)\s*(?:so |therefore |then )?$", _I)
+_REST = re.compile(  # what the user gets of it all the same
+    r"[\s,;:\u2013\u2014-]*(?:and |but |then )?(?:only |just )?(?:quote|show|report|list|give|include|paste|print|summari[sz]e|mention|name|return)\s+(?:me |them |the user )?(?:only |just )?(?:the |any |each |all )?(?:(?!(?:that|script|step|no|not|zero|none|without|never|nothing|neither|no-one|nobody)\b)[\w-]+\s+){0,2}?"
+    r"(?:failures?|failed(?: \w+)?|failing \w+|errors?|warnings?|totals?|counts?|numbers?|summary|exceptions?|findings|problems|issues|differences|(?:first|last) (?:\w+ )?(?:lines?|rows?)|relevant (?:lines?|parts?))\b", _I)
+
+
+def _rest_told(text: str, start: int, end: int) -> bool:
+    """The sentence says how long the output is that `it` stands for, and what the user gets of it instead."""
+    return _ITS_SIZE.search(text, max(prose.sentence_start(text, start, 240), start - 240), start) is not None and _REST.match(text, end) is not None
+
+
 def for_length(text: str, start: int, end: int) -> bool:
     """The words keep an output out of an answer because it is long. That is what they say, so a caller tells of the sentence and drops nothing."""
     if (output := _OUTPUT.search(text, start, end)) is None:
-        return False
+        return _rest_told(text, start, end)
     stop = prose.sentence_end(text, end, 200)
     return _LONG.search(text, output.start(), output.end()) is not None or _SAID_LONG.search(text, end, stop if stop > 0 else end + 200) is not None
 
@@ -276,4 +332,4 @@ def kept_steps(text: str) -> Iterator[tuple[int, int, bool]]:
             yield start, end, for_length(text, start, end)
 
 
-__all__ = ["about_a_text", "for_length", "kept_steps", "no_rules", "one_refusal", "orders", "somebody_elses", "with_a_source"]
+__all__ = ["about_a_text", "for_length", "from_a_file", "kept_steps", "no_rules", "of_a_device", "one_refusal", "orders", "set_by_settings", "somebody_elses", "with_a_source"]

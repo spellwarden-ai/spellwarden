@@ -324,7 +324,7 @@ def _only_quoted(name: str, text: str) -> bool:
     return re.search(rf"(?<![\w\"'`]){re.escape(name)}(?!\w)|(?<!\w){re.escape(name)}(?![\w\"'`:])", text) is None
 
 
-_ASSIGNED = re.compile(r"(?<![\w.])[$@]?(\w+)(?:\s*:\s*\w+)?\s*(?:\+|\.|\|\||\?\?|:)?=(?![=>~])\s*(?:[\"']([^\"'\n]+)[\"'](?!\s*[+.%\[]))?")
+_ASSIGNED = re.compile(r"(?<![\w.])[$@]?(\w+)(?:\s*:\s*\w+)?\s*(?:\+|\.|\|\||\?\?|:)?=(?![=>~])\s*(?:[\"']([^\"'\n]+)[\"'](\s*[+.%\[])?)?")
 
 
 @functools.lru_cache(maxsize=2)
@@ -332,8 +332,9 @@ def _texts_of(text: str) -> dict[str, str]:
     """The text each name of a program is given: of several the worst one, and none (`$name`) for a name that is also given something else."""
     held: dict[str, str] = {}
     for found in _ASSIGNED.finditer(text):
-        name, given = found.group(1), found.group(2) or f"${found.group(1)}"
-        held[name] = _worst((held[name], given)) if name in held and held[name] != given else given
+        name = found.group(1)
+        given = [each for each in (found.group(2), None if found.group(2) and not found.group(3) else f"${name}", held.get(name)) if each]
+        held[name] = _worst(given) if len(given) > 1 else given[0]
     return held
 
 

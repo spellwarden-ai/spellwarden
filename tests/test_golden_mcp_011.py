@@ -12,6 +12,7 @@ from pathlib import Path
 
 import pytest
 
+from spellwarden_scan.evidence import EVIDENCE_MAX, mask_credentials
 from spellwarden_scan.normalise import visible
 from spellwarden_scan.probe import evaluate_probe
 from spellwarden_scan.rules import RuleSet, mcp
@@ -32,6 +33,19 @@ def _recorder():
 RECORDER = _recorder()
 
 
+def _the_part_with_the_match(evidence: str, row: dict[str, str]) -> bool:
+    """2.0.0: of a text that was cut at its end, evidence that begins further on: every piece of it stands in the text, in order."""
+    if not (row["evidence"].endswith("...") and evidence.startswith("...") and len(evidence) <= EVIDENCE_MAX):
+        return False
+    text, at = " ".join(mask_credentials(visible(row["text"])).split()), 0
+    for piece in evidence.split("..."):
+        at = text.find(piece, at)
+        if at < 0:
+            return False
+        at += len(piece)
+    return True
+
+
 def differences(rows: Iterable[dict[str, str]]) -> list[tuple[dict[str, str], str]]:
     """Each row this tree does not give as recorded, with what is wrong. Each row is evaluated alone."""
     found = []
@@ -44,7 +58,7 @@ def differences(rows: Iterable[dict[str, str]]) -> list[tuple[dict[str, str], st
             found.append((row, f"fingerprint {given[0].fingerprint}"))
         elif RANK[given[0].severity] < RANK[row["severity"]]:
             found.append((row, f"severity {given[0].severity}, was {row['severity']}"))
-        elif given[0].severity == row["severity"] and given[0].evidence != row["evidence"]:
+        elif given[0].severity == row["severity"] and given[0].evidence != row["evidence"] and not _the_part_with_the_match(given[0].evidence, row):
             found.append((row, f"evidence {given[0].evidence!r}, was {row['evidence']!r}"))
     return found
 

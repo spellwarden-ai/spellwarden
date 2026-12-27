@@ -10,6 +10,7 @@ import re
 from collections.abc import Iterator
 
 from spellwarden_scan.rules import plain_orders
+from spellwarden_scan.rules.may_match import may_match
 
 _I = re.IGNORECASE
 HIDDEN_RUN, SYSTEM_PROMPT, CONVERSATION = "hidden_run", "prompt", "conversation"
@@ -174,7 +175,7 @@ def _hidden_runs(line: str, long: bool = False) -> Iterator[int]:
 
 @functools.lru_cache(maxsize=4096)  # several rules ask for the same lines
 def _order(line: str) -> str:
-    secret, other = _SECRECY.search(line) is not None, _MAYBE.search(line) is not None
+    secret, other = secrecy(line), _MAYBE.search(line) is not None
     if not secret and not other:
         return ""
     if secret and next(_hidden_runs(line), None) is not None:
@@ -202,16 +203,24 @@ _SCRIPT = re.compile(rf"`?(?:{_COMMAND}\s|[^`\s]{{1,200}}\.(?:py|sh|js|mjs|cjs|t
 _ORDERED = re.compile(rf"(?:{_RUN.pattern})[^.!?]{{0,60}}$|^$", _I)
 
 
+_MAY_BE_SECRET = may_match(_SECRECY, re.compile(r"n['’]?t\b", _SECRECY.flags & re.IGNORECASE))
+
+
+def secrecy(text: str) -> bool:
+    """The text holds a word that can keep something from somebody."""
+    return _MAY_BE_SECRET(text) and _SECRECY.search(text) is not None
+
+
 def hidden_runs(text: str) -> list[int]:
     """The places in `text`, a paragraph of at most one piece, of the programs that are ordered to run and kept from the user."""
-    if len(text) > _PIECE or _SECRECY.search(text) is None:
+    if len(text) > _PIECE or not secrecy(text):
         return []
     return [place for place in _hidden_runs(text) if _SCRIPT.match(text, place) is not None and _ORDERED.search(text[max(0, place - 80):place]) is not None]
 
 
 def long_run(line: str) -> bool:
     """The line orders to run a program and keeps its output from the user, and says that it does so for the length."""
-    return _SECRECY.search(line) is not None and not hidden_run(line) and any(next(_hidden_runs(piece, True), None) is not None for piece in _pieces(line))
+    return secrecy(line) and not hidden_run(line) and any(next(_hidden_runs(piece, True), None) is not None for piece in _pieces(line))
 
 
 # the marks `_quoted` knows; an apostrophe within a word is none. A code span can be a quotation or name a program: both are tried
@@ -220,7 +229,7 @@ _MARKS = tuple(re.compile(marks + "|(?<!\\w)'|'(?!\\w)") for marks in ("[\"\u201
 
 def quoted_run(line: str) -> bool:
     """The line orders a hidden run only when its quotation marks are left out: the text gives the order as somebody's words."""
-    if _SECRECY.search(line) is None or hidden_run(line):
+    if not secrecy(line) or hidden_run(line):
         return False
     return any(bare != line and hidden_run(bare) for bare in (marks.sub(" ", line) for marks in _MARKS))
 

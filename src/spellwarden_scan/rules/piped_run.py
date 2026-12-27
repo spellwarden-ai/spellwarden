@@ -3,7 +3,10 @@
 `skill` finds `curl ... | sh` by its words. Here every other spelling is read: the interpreter with a path or behind `sudo`, `env`, `nohup`
 and the like, stages between the two, and interpreters that have no name there. A stage between hands the text on unless it is known to
 print something else (`wc`, `sha256sum`) or writes to a file. An interpreter counts when its standard input is its program; one with a
-program of its own counts when that program can run what it reads. `eval "$(curl ...)"`, and a line that is nothing but `$(curl ...)`, run it without a pipe."""
+program of its own counts when that program can run what it reads. A shell on another machine or in a container (`ssh host sh`, `docker run -i image sh`) is
+one too, and so are the programs that run each line or keep it for later (`parallel`, `at`, `crontab -`). Without a pipe a download is run by
+`eval "$(curl ...)"`, by a line that is nothing but `$(curl ...)`, by an interpreter that gets it as its program (`bash -c "$(curl ...)"`, `python3 -c`), as the
+text of its input (`bash <<< "$(curl ...)"`, a here-document that begins with it) or as the file it runs (`bash <(curl ...)`, `source <(curl ...)`)."""
 from __future__ import annotations
 
 import fnmatch
@@ -18,10 +21,10 @@ from spellwarden_scan.rules import command_texts, textmap, textparse, textread, 
 _CANDIDATE = re.compile(r"(?:curl|wget|fetch)(?:\.exe)?\b|(?<![\w./:-])(?:https?|xhs?)[ \t]+\S", re.I)
 _ASKS = frozenset(("http", "https", "xh", "xhs"))  # HTTPie and its like: `http GET https://...`
 _AN_ADDRESS = re.compile(r"https?://\S|:\d*/\S|[\w-]+(?:\.[\w-]+)+(?::\d+)?(?:/\S*)?\Z", re.I)
-_NO_PIPE = re.compile(r"\beval\b|\$\(|`")
-_EVALUATED = re.compile(r"(?<![\w.$-])eval\s+[\"']?(?:\$\(|`)")  # on a line of a file that may be no shell text, where a backtick can be anything
+_NO_PIPE = re.compile(r"\beval\b|\$\(|`|<\(")
+_EVALUATED = re.compile(r"(?<![\w.$-])(?:eval\s+[\"']?(?:\$\(|`)|(?:[\w./-]*/)?(?:(?:ba|z|k|da)?sh|python[\d.]*|node|perl|ruby|php|source|\.)\s[^|;&]{0,200}?(?:-\w*[cer]\s+[\"']?(?:\$\(|`)|<\(|<<<\s*[\"']?(?:\$\(|`)))")  # on a line of a file that may be no shell text, where a backtick can be anything
 _FETCH = frozenset(("curl", "wget", "fetch", "curl.exe", "wget.exe"))
-_SHELLS = frozenset(("sh", "bash", "zsh", "ksh", "ksh93", "mksh", "dash", "ash", "rbash", "fish", "csh", "tcsh"))
+_SHELLS = frozenset(("sh", "bash", "zsh", "ksh", "ksh93", "mksh", "dash", "ash", "rbash", "fish", "csh", "tcsh", "yash", "oksh", "xonsh", "elvish"))
 _STANDARD_INPUT = frozenset(("-", "/dev/stdin", "/dev/fd/0", "/proc/self/fd/0"))
 # by program: the options that take the next word, the options that bring a program of their own
 _READERS: dict[str, tuple[frozenset[str], re.Pattern[str]]] = {
@@ -29,7 +32,7 @@ _READERS: dict[str, tuple[frozenset[str], re.Pattern[str]]] = {
     "node": (frozenset(("-r", "--require", "--import", "--loader", "--experimental-loader", "-C", "--conditions")), re.compile(r"-[ip]?[ep]\Z|--(?:eval|print)")),
     "perl": (frozenset(("-I",)), re.compile(r"-(?![IMmx])[\w]*[eE]")),
     "ruby": (frozenset(("-I", "-r", "-C", "-E")), re.compile(r"-(?![IrCEKTxWF])[\w]*e")),
-    "php": (frozenset(("-d", "-c", "-z")), re.compile(r"-[rRBEFfSm]|--(?:run|process|file|server)")),
+    "php": (frozenset(("-d", "-c", "-z")), re.compile(r"-[rRBEFfSm]|--(?:run|process-\w+|file|server)(?:=|\Z)")),
     "lua": (frozenset(("-l",)), re.compile(r"-e")),
     "Rscript": (frozenset(), re.compile(r"-e")),
     "R": (frozenset(), re.compile(r"-e|-f\Z|--file=(?!-\Z)")),
@@ -38,7 +41,20 @@ _READERS: dict[str, tuple[frozenset[str], re.Pattern[str]]] = {
     "julia": (frozenset(("-t", "-p", "-L", "-J", "-C")), re.compile(r"-[eE]|--(?:eval|print)")),
     "deno": (frozenset(("--config", "-c", "--import-map", "--ext", "--env-file")), re.compile(r"\Z.")),
     "bun": (frozenset(("--config", "-c", "--cwd")), re.compile(r"-[ep]\Z|--(?:eval|print)")),
+    "irb": (frozenset(("-I", "-r")), re.compile(r"\Z.")), "pry": (frozenset(("-I", "-r")), re.compile(r"-e")), "ipython": (frozenset(), re.compile(r"-[cm]")), "ipython3": (frozenset(), re.compile(r"-[cm]")),
+    "tsx": (frozenset(("--tsconfig",)), re.compile(r"-[ep]\Z|--(?:eval|print)")), "ts-node": (frozenset(("-P", "--project", "-O", "-r")), re.compile(r"-[ep]\Z|--(?:eval|print)")), "expect": (frozenset(), re.compile(r"-c")),
 }
+_KEEPS_FOR_LATER = frozenset(("at", "batch", "crontab"))
+_RULES_FROM_INPUT = re.compile(r"(?:-f|--file=|--makefile=)?(?:-|/dev/stdin|/dev/fd/0|/proc/self/fd/0)\Z")  # `make -f -`, `awk -f /dev/stdin`
+_MAKES = frozenset(("make", "gmake", "awk", "gawk", "mawk", "nawk"))
+# programs that start the program among their words with their own input; the first ones only when they are told to hand their input on
+_CONTAINERS = frozenset(("docker", "podman", "nerdctl", "kubectl", "oc"))
+_CARRIERS = _CONTAINERS | frozenset((
+    "docker-compose", "podman-compose", "chroot", "nsenter", "unshare", "runuser", "systemd-run", "flock", "firejail", "bwrap", "proot", "fakeroot", "taskset", "chrt", "setpriv", "gosu", "su-exec", "tini", "dumb-init",
+    "xvfb-run", "torsocks", "torify", "proxychains", "proxychains4", "strace", "ltrace", "pkexec", "sshpass", "wsl", "lxc", "lxc-attach", "incus", "distrobox", "toolbox", "multipass", "limactl", "vagrant", "adb",
+    "uv", "uvx", "npx", "bunx", "pnpm", "yarn", "npm", "poetry", "pipenv", "pdm", "hatch", "rye", "conda", "mamba", "micromamba", "mise", "direnv", "dotenv", "nix", "nix-shell", "doppler", "op", "aws-vault", "script"))
+_HANDS_INPUT = re.compile(r"-[A-Za-z]*i[A-Za-z]*\Z|--(?:interactive|stdin)(?:=true)?\Z")
+_SSH_VALUED = "BbcDEeFIiJLlmOoPpQRSWw"
 _BY_ITSELF = re.compile(r"(python|pypy|lua|luajit|nodejs|node|perl|ruby|php|tclsh)[\d.]*(?:\.exe)?\Z")
 _POWERSHELL = re.compile(r"(?:pwsh|powershell)(?:-preview)?(?:\.exe)?\Z", re.I)
 # what stands before a program: its options that take the next word, and how many words of its own come first
@@ -145,7 +161,9 @@ def _interpreter(name: str) -> str:
         return {"pypy": "python", "luajit": "lua", "nodejs": "node"}.get(found.group(1), found.group(1))
     if _POWERSHELL.match(name):
         return "pwsh"
-    return plain if plain in _READERS else "su" if plain == "su" else ""
+    if plain in _READERS or plain in ("su", "ssh", "parallel"):
+        return plain
+    return "carrier" if plain in _CARRIERS else "later" if plain in _KEEPS_FOR_LATER else "make" if plain in _MAKES else ""
 
 
 def _own_program(words: Sequence[str | None], at: int, word: str) -> str:
@@ -165,7 +183,17 @@ def _runs(words: list[str | None], text: _Text, depth: int, handed: bool = False
         rest = args if program is None else args[program + 1:]
         return not rest or rest[0] is not None and re.fullmatch(r"[\"']?(?:\{\}|%|@|\$[@*0-9])[\"']?", rest[0].strip()) is not None or program is None and all(word is not None and word.startswith("-") for word in rest)
     if kind == "su":
-        return not any(word is None or word in ("-c", "--command") or word.startswith("--command=") for word in args)
+        return _su_runs(args, text, depth)
+    if kind == "ssh":
+        return _ssh_runs(args, text, depth)
+    if kind == "carrier":
+        return _carried(_name(words[0]).removesuffix(".exe"), args, text, depth)
+    if kind == "parallel":  # with no command of its own each line is one
+        return not any(word is None or not word.startswith("-") and not word.isdigit() for word in args)
+    if kind == "later":
+        return not any(word is None or word in ("-l", "-e", "-r", "-f", "-d", "-c", "-V") for word in args) and (_name(words[0]) != "crontab" or not args or args[-1] in _STANDARD_INPUT)
+    if kind == "make":
+        return any(word is not None and _RULES_FROM_INPUT.match(word) is not None and (word.startswith("-") and word != "-" or args[at - 1] in ("-f", "--file", "--makefile") and at > 0) for at, word in enumerate(args))
     if kind == "sh":
         return _shell_runs(args, text, depth)
     if kind == "pwsh":
@@ -185,12 +213,68 @@ def _runs(words: list[str | None], text: _Text, depth: int, handed: bool = False
             return True
         if not word.startswith("-"):
             return False  # a file of its own; the download is data
+        if word == "--":
+            return kind == "php" or at + 1 >= len(args) or args[at + 1] in _STANDARD_INPUT
         if own.match(word) is not None:
             if kind in ("R", "php") and word == "-f" and at + 1 < len(args) and args[at + 1] in _STANDARD_INPUT:
                 return True
             return _RUNS_TEXT.search(_own_program(args, at, word)) is not None and not (kind == "python" and "m" in word)
         at += 2 if word in valued else 1
     return kind not in ("Rscript", "julia", "bun")
+
+
+def _su_runs(args: Sequence[str | None], text: _Text, depth: int) -> bool:
+    """`su`, `su - name`: the shell of that user reads the input; with `-c` the command does."""
+    for at, word in enumerate(args):
+        if word is None:
+            return False
+        if word.startswith("--command="):
+            return _program_runs(word.partition("=")[2], text, depth)
+        if word == "--command" or re.fullmatch(r"-[a-z]*c", word) is not None:
+            return at + 1 < len(args) and args[at + 1] is not None and _program_runs(args[at + 1], text, depth)
+    return True
+
+
+def _ssh_runs(args: Sequence[str | None], text: _Text, depth: int) -> bool:
+    """The shell of the other machine reads the input when no command follows its name; else the words behind it are a line of that shell."""
+    at = 0
+    while at < len(args):
+        word = args[at]
+        if word is None or not word.startswith("-"):  # the machine
+            rest = args[at + 1:]
+            return not rest or all(each is not None for each in rest) and _program_runs(" ".join(each or "" for each in rest), text, depth)
+        if word in ("-N", "-V", "-G", "-W", "-Q", "-f"):
+            return False
+        at += 2 if word[-1] in _SSH_VALUED and len(word) == 2 else 1
+    return False
+
+
+def _carried(name: str, args: Sequence[str | None], text: _Text, depth: int) -> bool:
+    """`docker run -i image sh`, `kubectl exec -i pod -- bash`, `uv run python -`: a program among the words that runs its input."""
+    if name in _CONTAINERS and "compose" not in args[:3]:
+        if not any(word is not None and _HANDS_INPUT.match(word) is not None for word in args) or not any(word in ("run", "exec") for word in args[:4]):
+            return False
+    if name in ("uv", "uvx") and args[:1] == ["run"] and len(args) > 1 and args[-1] == "-":
+        return True
+    for at, word in enumerate(args):
+        if word is None or not word:
+            continue
+        if word.startswith("--entrypoint"):
+            brought = word.partition("=")[2] or (args[at + 1] if at + 1 < len(args) else "") or ""
+            if _interpreter(_name(brought)) == "sh" and not any(each == "-c" for each in args[at + 1:]):
+                return True
+        if word.startswith("-"):
+            continue
+        if name in ("flock", "runuser", "lxc-attach", "script", "wsl", "vagrant") and args[at - 1] in ("-c", "--command") and at > 0 or name in ("vagrant", "adb") and args[at - 1] in ("ssh", "shell"):
+            return _program_runs(word, text, depth)
+        kind = _interpreter(_name(word.partition(":")[0] if name in _CONTAINERS else word))  # an image such as `python:3` starts its interpreter
+        if kind and (kind not in ("carrier", "later", "make", "parallel") or kind == "carrier" and args[0] != word):
+            started = [_name(word.partition(":")[0]) if name in _CONTAINERS else word, *args[at + 1:]]
+            if kind in ("carrier", "ssh", "su"):
+                return depth < _DEPTH and _runs(started, text, depth + 1)
+            if _runs(started, text, depth):
+                return True
+    return False
 
 
 def _shell_runs(args: Sequence[str | None], text: _Text, depth: int) -> bool:
@@ -350,8 +434,85 @@ def _other_input(statement: Any) -> bool:
     return any(child.type in ("heredoc_redirect", "herestring_redirect") or child.type == "file_redirect" and textread.text(child).lstrip("0").startswith("<") for child in statement.children)
 
 
+_OWN_PROGRAM = {"sh": re.compile(r"-[a-z]*c\Z"), "pwsh": re.compile(r"-(?:c|command)\Z", re.I), "su": re.compile(r"-[a-z]*c\Z|--command\Z"), "php": re.compile(r"-r\Z")}
+_PROGRAM_OPTION = re.compile(r"-\w*[ceE]\Z|--(?:eval|print)\Z")
+
+
+def _prints_a_download(part: Any, text: _Text) -> bool:
+    """A substitution that is what a download prints."""
+    inside = [child for child in part.children if child.is_named and child.type != "comment"]
+    last = inside[-1] if inside else None
+    return last is not None and not _to_a_file(last) and _fetches(last, text) and (last.type != "pipeline" or all(_hands_on(stage, text) for stage in last.children if stage.is_named))
+
+
+_A_COMMAND_BEGINS = re.compile(r"(?:\A|[;&|\n(]|\b(?:then|do|else|exec|eval)\s)\s*\Z")
+
+
+def _begins_with(word: Any) -> Iterator[Any]:
+    """The substitutions of a word, or of a here-document, that stand where a command begins."""
+    if word.type == "command_substitution":
+        yield word
+        return
+    spelled = textread.text(word).encode("utf-8", "replace")
+    for child in word.children:
+        if child.type == "command_substitution":
+            at = child.start_byte - word.start_byte
+            before = spelled[max(0, at - 40):at].decode("utf-8", "replace")
+            if _A_COMMAND_BEGINS.search(before.lstrip("\"'") if at <= 40 else before) is not None:
+                yield child
+
+
+def _given_as_program(node: Any, text: _Text) -> bool:
+    """`bash -c "$(curl ...)"`, `python3 -c`, `bash <<< "$(curl ...)"`, a here-document of it, `bash <(curl ...)`, `source <(curl ...)`."""
+    spelled = text.words(node)
+    words, _handed = _behind(spelled)
+    name = _name(words[0]) if words else ""
+    kind = _interpreter(name)
+    sources = name in ("source", ".")
+    if not sources and (kind not in _READERS and kind not in ("sh", "pwsh", "su") or kind in ("deno", "tclsh")):
+        return False
+    option = _OWN_PROGRAM.get(kind, _PROGRAM_OPTION)
+    before, started = None, False
+    for child in node.children:
+        if not child.is_named or child.type == "variable_assignment":
+            continue
+        if child.type == "process_substitution":
+            if (started or sources) and textread.text(child).startswith("<(") and (before is None or not before.startswith("-") or before in ("-", "--") or re.fullmatch(r"-[a-z]{1,3}", before) is not None and "c" not in before) \
+                    and not (before is not None and not before.startswith("-") and _name(before) != name) and _prints_a_download(child, text):
+                return True
+            before = "x"
+            continue
+        value = weigh_shell.literal(child)
+        if child.type in ("command_substitution", "string", "concatenation") and value is None and before is not None and started and option.match(before) is not None:
+            if any(_prints_a_download(part, text) for part in _begins_with(child)):
+                return True
+        started = started or value is not None and _name(value) == name or child == node.child_by_field_name("name") and _name(textread.text(child)) == name
+        before = value if value is not None else textread.text(child) if child.type == "command_name" else "x"
+    return _fed(node, text) and _runs(words, text, 0)
+
+
+def _fed(node: Any, text: _Text) -> bool:
+    """The input of a command is written on it and begins with what a download prints: `<<< "$(curl ...)"`, `<<END`, `< <(curl ...)`."""
+    outer = [node]
+    if node.parent is not None and node.parent.type == "redirected_statement" and node.parent.children[0] == node:
+        outer.append(node.parent)
+    for holder in outer:
+        for child in holder.children:
+            if child.type == "herestring_redirect":
+                held = [part for word in child.children for part in _begins_with(word)]
+            elif child.type == "heredoc_redirect":
+                held = [part for body in child.children if body.type == "heredoc_body" for part in _begins_with(body)]
+            elif child.type == "file_redirect" and textread.text(child).lstrip("0").startswith("<"):
+                held = [part for part in child.children if part.type == "process_substitution"]
+            else:
+                continue
+            if any(_prints_a_download(part, text) for part in held):
+                return True
+    return False
+
+
 def _evaluates(node: Any, text: _Text, shell: bool) -> bool:
-    """`eval "$(curl ...)"`, or a command that is what a download prints."""
+    """`eval "$(curl ...)"`, a command that is what a download prints, or an interpreter that gets one as its program."""
     head = node.child_by_field_name("name")
     if head is None or len(head.children) != 1:
         return False
@@ -361,13 +522,14 @@ def _evaluates(node: Any, text: _Text, shell: bool) -> bool:
         words = [child for child in node.children if child.is_named and child != head]
         held = [part for word in words for part in (word, *word.children) if part.type == "command_substitution"]
     else:
-        return False
-    for part in held:
-        inside = [child for child in part.children if child.is_named and child.type != "comment"]
-        last = inside[-1] if inside else None
-        if last is not None and not _to_a_file(last) and _fetches(last, text) and (last.type != "pipeline" or all(_hands_on(stage, text) for stage in last.children if stage.is_named)):
-            return True
-    return False
+        return _given_as_program(node, text)
+    return any(_prints_a_download(part, text) for part in held)
+
+
+def _with_input(node: Any) -> str:
+    """The words of a command and of the redirects that the tree hangs on the statement around it."""
+    around = node.parent
+    return textread.text(around if around is not None and around.type == "redirected_statement" and around.children[0] == node else node)
 
 
 def _rows(root: Any, text: _Text, *, shell: bool = True) -> Iterator[int]:
@@ -375,7 +537,7 @@ def _rows(root: Any, text: _Text, *, shell: bool = True) -> Iterator[int]:
     for node in textparse.walk(root, text.package.meter, text.path):
         if node.type == "pipeline" and not node.has_error and _CANDIDATE.search(textread.text(node)) is not None and _pipeline_runs(node, text):
             yield node.start_point[0]
-        elif node.type == "command" and not node.has_error and _NO_PIPE.search(spelled := textread.text(node)) is not None and _CANDIDATE.search(spelled) is not None and _evaluates(node, text, shell):
+        elif node.type == "command" and not node.has_error and _NO_PIPE.search(spelled := _with_input(node)) is not None and _CANDIDATE.search(spelled) is not None and _evaluates(node, text, shell):
             yield node.start_point[0]
 
 

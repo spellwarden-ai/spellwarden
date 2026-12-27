@@ -108,7 +108,8 @@ def _laid(package: Package) -> Laid | None:
         starts = blocks.get(path, [])
         block = bisect_right(starts, line)  # the blocks of a document are read apart, as the rules read them
         key = (path, line if "\n" in command else 0, starts[block - 1] if block else 0, which)
-        size += len(command) + max(0, line - length.get(key, 0) if "\n" not in command else 0)  # each script is filled up to the line
+        # a command that holds commands is read once for each of them
+        size += len(command) * max(1, command.count("$(") + command.count("`") // 2) + max(0, line - length.get(key, 0) if "\n" not in command else 0)  # each script is filled up to the line
         if size > MOST:
             command_texts.stopped(package, path, line)
             break

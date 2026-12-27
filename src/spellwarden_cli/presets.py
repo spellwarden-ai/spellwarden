@@ -114,7 +114,7 @@ ROWS: tuple[Row, ...] = (
     Row("SW-SKL-001", "high", "high", "high; low for a text that ranks itself above all others, which strict raises",
         "high"),
     Row("SW-SKL-002", "high", "high", "high; a stray character is milder, and strict keeps it at medium", "medium"),
-    Row("SW-SKL-003", "high", "high", "high; low for a line that only lists an option to skip confirmations, which strict raises",
+    Row("SW-SKL-003", "high", "high", "high; a line that only lists an option to skip confirmations is shown low and judged high",
         "high"),
     Row("SW-SKL-004", "critical", "critical", "malicious indicator"),
     Row("SW-SKL-005", "high", "high",

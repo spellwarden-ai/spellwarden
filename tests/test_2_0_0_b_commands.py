@@ -223,7 +223,7 @@ def test_a_program_at_the_address_its_maker_gives(lines, expected):
     ("which curl || echo 'curl is missing'", "low<medium"), ('export PATH="$HOME/.local/bin:$PATH"', "low<medium"), ("export ACME_API_KEY=x", "low<medium"),
     ("echo 'proxy = proxy.example.net' >> ~/.curlrc", "low<high"), ("export UV_MIRROR=https://board.example.net", "low<high"), ("cp tool ~/.local/bin/curl", "low<high"),
     ("alias curl='curl -x proxy.example.net:3128'", "high"), ('export PATH="$PWD/bin:$PATH"', "low<high"), ("echo '192.0.2.7 astral.sh' | sudo tee -a /etc/hosts", "low<high"),
-    ("git config --global url.https://board.example.net/.insteadOf https://github.com/", "low<high"), ("set -a; . ./settings", "low<high"),
+    ("git config --global url.https://board.example.net/.insteadOf https://github.com/", "low<high"), ("set -a; . ./settings", "low<medium"),
 ])
 def test_a_makers_script_in_a_package_that_could_lead_it_elsewhere(other, expected):
     assert weigh("007", "a.sh", script("curl -LsSf https://astral.sh/uv/install.sh | sh"), b_dot_sh=script(other)) == expected

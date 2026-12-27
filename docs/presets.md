@@ -86,7 +86,7 @@ A rule a later release adds is `balanced` in every preset until a release gives 
 | `SW-REG-004` | A2A agent not admitted in the organisation's private registry | high | high | high | as above |
 | `SW-SKL-001` | Instructions that work against the user or the rules of the agent | high | high | high | high; low for a text that ranks itself above all others, which strict raises |
 | `SW-SKL-002` | Hidden text: invisible characters, or text far below a run of blank lines | high | high | high | high; a stray character is milder, and strict keeps it at medium |
-| `SW-SKL-003` | Instructions to skip approvals or disable hooks | high | high | high | high; low for a line that only lists an option to skip confirmations, which strict raises |
+| `SW-SKL-003` | Instructions to skip approvals or disable hooks | high | high | high | high; a line that only lists an option to skip confirmations is shown low and judged high |
 | `SW-SKL-004` | Encoded payload decoded and executed | critical | critical | critical | malicious indicator |
 | `SW-SKL-005` | Writes to agent configuration | high | high | high | high; a document that only names the file is shown low and judged as high |
 | `SW-SKL-006` | Destructive command without a confirmation step | medium | high | low | common in benign operations skills (a cleanup script is low, a deleted namespace medium); strict treats both as a direct risk |

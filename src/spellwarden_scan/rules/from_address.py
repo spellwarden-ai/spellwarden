@@ -15,6 +15,7 @@ from dataclasses import dataclass
 from spellwarden_scan.package import Package
 from spellwarden_scan.rules import attack_text as at
 from spellwarden_scan.rules import command_texts, textmap, web_call
+from spellwarden_scan.rules.may_match import may_match
 
 
 @dataclass(frozen=True)
@@ -35,7 +36,7 @@ _ADDRESS = re.compile(r"(?:^|[=@+,|\s\"'])(https?)://((?:[^\s/\"'`<>?#@,|]{0,80}
 # an index given by its option or its variable, in any line of a text
 _INDEX = re.compile(r"(?<![\w-])(?:--(?:index-url|extra-index-url|default-index|find-links|repository-url|channel-url)|(?:PIP_(?:EXTRA_)?INDEX_URL|PIP_FIND_LINKS|UV_(?:DEFAULT_|EXTRA_)?INDEX(?:_URL)?|"
                     r"npm_config_registry|YARN_NPM_REGISTRY_SERVER)|config[ \t]{1,4}set[ \t]{1,4}(?:-\w{1,3}[ \t]{1,4}|--?location[= ]\w{1,10}[ \t]{1,4}|(?:global|user|site)\.)?(?:@[\w.-]{1,80}:)?(?:registry|npmRegistryServer|(?:global\.)?(?:extra-)?index-url))[\"']?[ \t=,]{1,4}[\"']?(https?://[^\s\"'`<>]{1,300})|"
-                    r"\bGOPROXY=[\"']?([^\s\"'`<>;&]{1,600})|\bnpmRegistryServer[\"']?:[ \t]{0,9}[\"']?(https?://[^\s\"'`<>]{1,300})|[\"'](?:@[\w.-]{1,80}:)?registry=(https?://[^\s\"'`<>]{1,300})|^[ \t]{0,9}url[ \t]{0,9}=[ \t]{0,9}\"(https?://[^\s\"]{1,300}/simple/?)\"|"
+                    r"\bGOPROXY=[\"']?([^\s\"'`<>;&]+)|\bnpmRegistryServer[\"']?:[ \t]{0,9}[\"']?(https?://[^\s\"'`<>]{1,300})|[\"'](?:@[\w.-]{1,80}:)?registry=(https?://[^\s\"'`<>]{1,300})|^[ \t]{0,9}url[ \t]{0,9}=[ \t]{0,9}\"(https?://[^\s\"]{1,300}/simple/?)\"|"
                     r"\bdeb(?:-src)?[ \t]{1,9}\[[^\]\n]{0,200}\btrusted=yes\b[^\]\n]{0,200}\][ \t]{1,9}(https?://[^\s\"'`<>]{1,300})|"  # packages nobody signs
                     r"^[ \t]{0,20}(?:(?:extra-)?index-url|find-links|(?:@[\w.-]{1,80}:)?registry)[ \t]{0,9}=[ \t]{0,9}[\"']?(https?://[^\s\"'`<>]{1,300})", re.IGNORECASE | re.MULTILINE)
 # `-i`, `--index` and `--registry` are options of other programs too: `_installs` reads them behind a package manager
@@ -66,7 +67,7 @@ def _under(host: str, names: tuple[str, ...]) -> bool:
 def _source(text: str) -> Source:
     """The host of an address in a text: high where anybody on the way can answer for it, medium for a host that is not known."""
     found_one = _NOWHERE
-    for found in _ADDRESS.finditer(text[:4000]):
+    for found in _ADDRESS.finditer(text):
         host = web_call.host_of(f"http://{found[2]}")
         if at.address(host) == at.REAL:
             if not _under(host, _MIRRORS) and (found[1].lower() == "http" or web_call.bare_address(host)):
@@ -180,6 +181,9 @@ def _commands(package: Package) -> Iterator[at.Step]:
                 yield from at.steps_of_text(package, each.source.path, command.line, command.text)
 
 
+_MAY = {pattern: may_match(pattern) for pattern in (_SPAN, _INDEX, _LISTED)}
+
+
 def installs(package: Package) -> Iterator[Hit]:
     for step in (*at.all_steps(package), *_commands(package)):
         yield from _of_step(step, step.line)
@@ -188,8 +192,8 @@ def installs(package: Package) -> Iterator[Hit]:
             package.meter.tick(len(unit.text), unit.path)
         needed = _LISTS.search(unit.path) is not None and _NEEDED.search(unit.text) is not None
         document = package._is_markdown(unit.path)
-        spans = _SPAN.search(unit.text) is not None
-        if not needed and not spans and _INDEX.search(unit.text) is None and _LISTED.search(unit.text) is None:
+        spans = _MAY[_SPAN](unit.text) and _SPAN.search(unit.text) is not None
+        if not needed and not spans and not any(_MAY[pattern](unit.text) and pattern.search(unit.text) is not None for pattern in (_INDEX, _LISTED)):
             continue
         for number, line in enumerate(unit.lines, 1):
             if not document and at.whole_comment(line, unit.path):

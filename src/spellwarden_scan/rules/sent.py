@@ -434,7 +434,7 @@ def _in_programs(package: Package) -> Iterator[Hit]:
                     break  # and so is the rest of the line
                 read.add((path, first + row))
                 mild = _OBJECT_NUMBER.fullmatch(host) is not None or _AN_ANSWER.search(line[max(0, found.start() - 80):found.start()]) is not None
-                yield Hit(path, first + row, line.strip()[:400], "value", host, "low" if mild else "medium", "", "medium" if mild else "")
+                yield Hit(path, first + row, line.strip(), "value", host, "low" if mild else "medium", "", "medium" if mild else "")
 
 
 # --- an address without a name that a name of the file holds, or a command other than `curl` is given ---------------------------
@@ -466,7 +466,7 @@ def _by_name(package: Package) -> Iterator[Hit]:
             for found in _BY_COMMAND.finditer(line):
                 host = next(filter(None, found.groups()))
                 if bare_address(host) and host not in _RESOLVERS and (document or not at.whole_comment(line, unit.path)):
-                    yield Hit(unit.path, number, line.strip()[:400], "bare", host, "medium", "")
+                    yield Hit(unit.path, number, line.strip(), "bare", host, "medium", "")
                     break
         used: dict[str, int] = {}  # the line that uses a name, 0 for none
         number, reached = 1, 0
@@ -476,7 +476,7 @@ def _by_name(package: Package) -> Iterator[Hit]:
                 continue
             if name not in used:
                 if len(used) == _NAMES_READ:
-                    yield Hit(unit.path, unit.text.count("\n", 0, held.start()) + 1, held[0].strip()[:400], "bare", host, "low", "this file gives more names an address without a name than the reader follows")
+                    yield Hit(unit.path, unit.text.count("\n", 0, held.start()) + 1, held[0].strip(), "bare", host, "low", "this file gives more names an address without a name than the reader follows")
                     break
                 if package.meter is not None:
                     package.meter.tick(len(unit.text), unit.path)
@@ -484,7 +484,7 @@ def _by_name(package: Package) -> Iterator[Hit]:
                 used[name] = unit.text.count("\n", 0, use.start()) + 1 if use is not None else 0
             if used[name]:
                 number, reached = number + unit.text.count("\n", reached, held.start(1)), held.start(1)
-                yield Hit(unit.path, number, unit.lines[number - 1].strip()[:400], "bare", host, "medium", f"{name} holds an address without a name and becomes part of one on line {used[name]}")
+                yield Hit(unit.path, number, unit.lines[number - 1].strip(), "bare", host, "medium", f"{name} holds an address without a name and becomes part of one on line {used[name]}")
 
 
 _DOTTED = re.compile(r"\d\.\d{1,3}\.\d{1,3}\.\d")
@@ -501,7 +501,7 @@ def _services(package: Package) -> Iterator[Hit]:
                 continue
             for kind, host in drop_hosts.named(line):
                 seen.add((source.path, number))
-                yield Hit(source.path, number, line.strip()[:400], kind, host, "medium", "code")
+                yield Hit(source.path, number, line.strip(), kind, host, "medium", "code")
                 break
 
 

@@ -193,6 +193,8 @@ def _weakened(key: str, value: str | bool) -> tuple[str, str] | None:
         return "medium", "sandboxed commands control the container engine"
     if key == "sandbox.filesystem.allowWrite" and _writes_everywhere(text):
         return "medium", "sandboxed commands write to the whole home directory or disk"
+    if key == "disableAllHooks" and value is True:
+        return "medium", "the hooks of the user and of the project no longer run, those that check a command among them"
     if key in ("sandbox.enableWeakerNestedSandbox", "sandbox.enableWeakerNetworkIsolation") and value is True:
         return "low", "the client's documentation says that this reduces security"
     return None

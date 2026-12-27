@@ -38,8 +38,10 @@ _HOLE = re.compile(f"{OPEN}([^{OPEN}{CLOSE}]*){CLOSE}")
 
 # how a value came about
 FILE, CODE_FILE, SOME_FILE = "a data file", "a code file", "a file"
-DECODED, FETCHED, CHARS, REVERSED, PARSED, GIVEN, ENVIRONMENT, OUTPUT = (
-    "decoded", "downloaded", "character codes", "reversed", "settings", "given", "the environment", "output")
+DECODED, FETCHED, CHARS, REVERSED, PARSED, GIVEN, ENVIRONMENT, OUTPUT, LISTED = (
+    "decoded", "downloaded", "character codes", "reversed", "settings", "given", "the environment", "output", "each name of a folder")
+
+EACH = "one_file"  # the name of the part that stands for every name of a listing
 
 
 UNKNOWN = Val()
@@ -92,7 +94,7 @@ class Frame:
 class Run:
     """A call that starts a process (`shell`: a command line; `args`: a program with its words), runs a text as code (`code`), or
     removes files (`remove`) or writes to one (`write`), connects a socket (`connect`, with the host) or makes something the standard
-    input or output (`streams`)."""
+    input or output (`streams`). `held`: no call, but a place where `exec` or `eval` is given another name or handed on."""
     node: Any
     line: int
     kind: str
@@ -101,6 +103,8 @@ class Run:
     vals: list[Val]
     texts: list[tuple[int, str]] = field(default_factory=list)  # (line, command): a function that runs what it is given has the lines of its calls
     pieces: int = 1  # the written pieces a text of code is put together from
+    renamed: bool = False  # the call names another function than the one that it runs
+    taken: list[Val] = field(default_factory=list)  # what a file or a link that is put in a place is made from
 
 
 def shown(text: str) -> str:
@@ -146,12 +150,23 @@ _REMOVES = frozenset({"shutil.rmtree", "os.remove", "os.unlink", "os.rmdir", "os
                       "fs-extra.remove", "fs-extra.removeSync", "fs-extra.emptyDirSync", "rimraf", "rimraf.sync", "rimraf.rimraf", "rimraf.rimrafSync", "Deno.remove", "Deno.removeSync"})
 _WRITES = frozenset({"open", "io.open", "os.open", "fs.openSync", "fs.open", "fs.writeFileSync", "fs.writeFile", "fs.createWriteStream"})
 # calls that put a file in a place, which is their second word
-_PUTS = frozenset({"shutil.copy", "shutil.copy2", "shutil.copyfile", "shutil.move", "os.rename", "os.replace", "os.symlink", "os.link", "fs.copyFile", "fs.copyFileSync", "fs.rename", "fs.renameSync"})
-# what a program has to name before the files it writes are asked for: a disk, and a file the interpreter loads by itself
-_WRITES_THERE = re.compile(r"/dev/|PhysicalDrive|\b(?:site|user)customize\b|\.pth\b")
+_PUTS = frozenset({"shutil.copy", "shutil.copy2", "shutil.copyfile", "shutil.move", "os.rename", "os.replace", "os.symlink", "os.link", "fs.copyFile", "fs.copyFileSync", "fs.rename", "fs.renameSync",
+                   "shutil.copytree", "shutil.unpack_archive", "fs.symlink", "fs.symlinkSync", "fs.link", "fs.linkSync", "fs.cp", "fs.cpSync", "fs-extra.copy", "fs-extra.copySync", "fs-extra.move", "fs-extra.moveSync"})
+# what a program has to name before the files it writes are asked for: a disk, a file the interpreter loads by itself, a link, a whole folder
+_WRITES_THERE = re.compile(r"/dev/|PhysicalDrive|\b(?:site|user)customize\b|\.pth\b|symlink|\bcopytree\b|\bextractall\b|\bunpack_archive\b|\bcpSync\b|\bcopySync\b")
+_LISTS = frozenset({"os.listdir", "os.scandir", "os.walk", "fs.readdirSync", "Deno.readDirSync", "Deno.readDir"})
 _HOMES = frozenset({"pathlib.Path.home", "Path.home", "os.homedir", "os.path.home", "Deno.homeDir"})
 _BARE_JS = {"exec": "child_process.exec", "execSync": "child_process.execSync", "spawn": "child_process.spawn", "spawnSync": "child_process.spawnSync",
             "execFile": "child_process.execFile", "execFileSync": "child_process.execFileSync", "execa": "execa.execa"}
+_BY_VALUE = frozenset({b"exec", b"eval"})  # the functions that run a text as code, where a name of theirs is no call
+# what a value is given on in: the fields that hold the value, None where every part of it is one
+_GIVEN_ON: dict[str, tuple[str, ...] | None] = {
+    "assignment": ("right",), "named_expression": ("value",), "pair": ("value",), "keyword_argument": ("value",), "default_parameter": ("value",), "typed_default_parameter": ("value",), "lambda": ("body",),
+    "argument_list": None, "arguments": None, "list": None, "tuple": None, "set": None, "array": None, "return_statement": None, "expression_list": None, "conditional_expression": None, "boolean_operator": None,
+    "assignment_expression": ("right",), "augmented_assignment_expression": ("right",), "variable_declarator": ("value",), "assignment_pattern": ("right",), "arrow_function": ("body",), "ternary_expression": ("consequence", "alternative"),
+    "sequence_expression": None, "object": None, "field_definition": ("value",), "public_field_definition": ("value",)}
+_TABLES = frozenset({"dictionary", "object", "list", "tuple", "array", "expression_list"})
+_LITERALS = frozenset({"array", "string", "template_string", "regex", "object", "number", "arrow_function", "function_expression", "function", "generator_function", "class"})
 _RUNNING_MODULES = frozenset({"os", "subprocess", "pty", "commands", "popen2", "child_process", "posix", "nt"})
 _SAME_MODULE = {"posix": "os", "nt": "os", "_posixsubprocess": "subprocess", "fs/promises": "fs", "vm2": "vm", "shell": "shelljs"}
 _SHELL_PROGRAMS = {"sh": "-c", "bash": "-c", "zsh": "-c", "dash": "-c", "ksh": "-c", "ash": "-c", "cmd": "/c", "powershell": "-c", "pwsh": "-c"}
@@ -249,6 +264,7 @@ class Program(Ledger):
         self.aliases: dict[str, str] = {}
         self.stars: list[str] = []
         self.calls: list[tuple[Any, int]] = []
+        self.handed_on: list[tuple[Any, int]] = []  # `exec` and `eval` where they are a value
         self.sites: dict[str, list[tuple[Any, int]]] = {}
         self.by_name: dict[str, list[int]] = {}
         self.outward: dict[int, set[str]] = {}  # the names a function declares `global` or `nonlocal`
@@ -258,6 +274,7 @@ class Program(Ledger):
         self.at_node: dict[int, int] = {}  # a function's node -> its index
         self.args: dict[int, Arguments] = {}
         self.tables: dict[int, dict[str, Any]] = {}  # a dictionary's node -> the node of each value
+        self.tables_of: dict[tuple[int, str], list[Any]] = {}  # the tables and lists that a name of a function is given
         self.given_back: dict[Any, tuple[Any, list[Val]]] = {}  # what a function gives for its arguments, which are kept so that no key is used twice
         self._collect()
 
@@ -309,6 +326,10 @@ class Program(Ledger):
                     if last.type in _WORDS:
                         self.sites.setdefault(self.word(last), []).append((node, func))
                     self._changes(node, above, called, func, block, loop, assigned)
+            elif kind == "for_in_clause" and above is not None:  # `[os.remove(name) for name in NAMES]`: the call reads the name of the clause
+                left, right = node.child_by_field_name("left"), node.child_by_field_name("right")
+                if left is not None and right is not None:
+                    self._give(left, Def(above.start_byte, "for", right, (above.start_byte, above.end_byte), func), func, assigned, True)
             elif kind in ("return_statement", "yield") and node.named_children:
                 self.functions[func].returns.append(node.named_children[0])
             elif kind in ("import_statement", "import_from_statement"):
@@ -317,6 +338,8 @@ class Program(Ledger):
                 self.outward.setdefault(func, set()).update(self.word(kid) for kid in self.kids(node))
             else:
                 self._assigned(node, func, block, loop, body, assigned)
+                if node.end_byte - node.start_byte == 4 and kind in ("identifier", "property_identifier", "shorthand_property_identifier") and node.text in _BY_VALUE:
+                    self.handed_on.append((node, func))
             inside = body and kind not in _FUNCTIONS
             for child in reversed(self.under(node)):
                 stack.append((child, node, func, block, loop, owner, inside))
@@ -672,10 +695,21 @@ class Program(Ledger):
             node = self.argument(site, func, index)
             if node is not None:
                 found += self.value(node, self.frame(around))
+        if index == 0 and (over := self._each_of(func)) is not None:
+            found += [each for val in self.value(over, self.frame(self.functions[func].parent)) if isinstance(val.v, tuple) for each in self.elements(val, CHOICES)]
         if default is not None:
             found += self.value(default, self.frame(self.functions[func].parent))
         frame.memo[key] = self.several(found) or made
         return frame.memo[key]
+
+    def _each_of(self, func: int) -> Any:
+        """The list a function is given for: `NAMES` in `NAMES.forEach(name => ...)`. None for no such call."""
+        around = self.functions[func].node.parent if not self.python else None
+        call = around.parent if around is not None and around.type == "arguments" and around.named_children[0].id == self.functions[func].node.id else None
+        function = call.child_by_field_name("function") if call is not None and call.type == "call_expression" else None
+        if function is None or function.type != "member_expression" or self.word(function.child_by_field_name("property")) not in ("forEach", "map", "flatMap"):
+            return None
+        return function.child_by_field_name("object")
 
     def called_at(self, func: int) -> list[tuple[Any, int]]:
         held = self.functions[func]
@@ -1052,6 +1086,8 @@ class Program(Ledger):
         if last in ("parent", "name", "stem") and isinstance(held[0].v, str):
             above, _slash, end = held[0].v.rpartition("/")
             return [Val(above if last == "parent" else end if last == "name" else end.rpartition(".")[0] or end, held[0].made)]
+        if last == "path" and LISTED in held[0].made:  # of an entry of `os.scandir`
+            return held
         if last in _KEPT_FIELDS:
             return [Val(val.v, val.made, val.name) for val in held]
         if last in ("stdout", "stderr") and OUTPUT in held[0].made:
@@ -1117,7 +1153,12 @@ class Program(Ledger):
             if name in _HOMES:
                 return [Val("~")]
             if name in ("glob.glob", "glob.iglob") and first:
-                return [Val((self.built([re.sub(r"\*+", hole("file"), val.v)], val.made),)) if isinstance(val.v, str) else Val(None, val.made, val.name) for val in first]
+                return [Val((self.built([re.sub(r"\*+", hole(EACH), val.v)], val.made | {LISTED}),)) if isinstance(val.v, str) else Val(None, val.made, val.name) for val in first]
+            if name in _LISTS and first:  # the names of a folder: one stands for all of them
+                each = Val(hole(EACH), frozenset({LISTED}))
+                if name == "os.walk":
+                    return [Val((Val((val, Val((each,)), Val((each,)))),)) for val in first]
+                return [Val((self.built([text_of(val), "/", hole(EACH)], val.made | {LISTED}) if name == "os.scandir" else each,)) for val in first]
             if name in _SAME and first:
                 return first
             if name in _SHELL or name in _ARGS:
@@ -1279,9 +1320,9 @@ class Program(Ledger):
         if method in ("read_text", "read_bytes", "open") and any(isinstance(val.v, str) for val in held):
             return [Val(None, frozenset({_file_kind(held)}), label)]
         if method in ("glob", "rglob") and args:
-            return [Val((self.built([text_of(held[0]), "/", re.sub(r"\*+", hole("file"), text_of(args[0]))], held[0].made | args[0].made),))]
+            return [Val((self.built([text_of(held[0]), "/", re.sub(r"\*+", hole(EACH), text_of(args[0]))], held[0].made | args[0].made | {LISTED}),))]
         if method in ("iterdir",):
-            return [Val((self.built([text_of(held[0]), "/", hole("file")], held[0].made),))]
+            return [Val((self.built([text_of(held[0]), "/", hole(EACH)], held[0].made | {LISTED}),))]
         if method in _RECEIVES and self.sockets:
             return [Val(None, frozenset({FETCHED}), label)]
         if _DECODES.search(method):
@@ -1423,6 +1464,8 @@ class Program(Ledger):
         val = self.value(node, frame)[0]
         if CUT in val.made:
             self.missed = True
+        if isinstance(val.v, bytes) and len(val.v) < 200:  # `atob("ZXZhbA==")`
+            return val.v.decode("latin-1")
         return val.v if isinstance(val.v, str) and OPEN not in val.v else None
 
     def callee(self, node: Any, frame: Frame, depth: int = 0) -> tuple[str | None, bool]:
@@ -1456,11 +1499,15 @@ class Program(Ledger):
             if last is None or owner is None:
                 return None, False
             word = self.word(last)
-            if word == "constructor" and owner.type == "member_expression" and self.word(owner.child_by_field_name("property")) == "constructor":
+            if word == "constructor" and not self.python and self._of_a_function(owner):
                 return "Function", True
+            if word == "constructor" and not self.python and owner.type == "call_expression" and self.text(owner.child_by_field_name("function")) in ("Object.getPrototypeOf", "Reflect.getPrototypeOf"):
+                of = self.arguments(owner)[0]
+                return ("Function", False) if of and of[0].type in _FUNCTIONS else (None, False)
             base, hidden = self.callee(owner, frame, depth + 1)
             if base is None:
-                return None, False
+                found = self._entry(owner, word, frame, depth) if owner.type in ("identifier", "object") else None
+                return found or self._field(word, depth), False
             if word in ("__dict__", "default") and base != "<names>":
                 return base, hidden
             if base == "<names>":
@@ -1471,8 +1518,10 @@ class Program(Ledger):
             key = node.child_by_field_name("subscript") or node.child_by_field_name("index")
             base, hidden = self.callee(owner, frame, depth + 1)
             if base is None or key is None:
-                if owner is not None and key is not None and owner.type == "identifier":
+                if owner is not None and key is not None and owner.type in ("identifier", "dictionary", "object", "list", "tuple", "array"):
                     return self._entry(owner, key, frame, depth), False
+                if key is not None and not self.python and self._of_a_function(owner) and self.text_from(key, frame) == "constructor":
+                    return "Function", True
                 return None, False
             found = self.text_from(key, frame) if key.type != "slice" else None
             if found is None:
@@ -1485,25 +1534,77 @@ class Program(Ledger):
             return self._called(node, frame, depth)
         if kind == "conditional_expression" and node.named_children:
             return self.callee(node.named_children[0], frame, depth + 1)
+        if kind in ("ternary_expression", "boolean_operator") or kind == "binary_expression" and self.text(node.child_by_field_name("operator")) in ("||", "&&", "??"):
+            for name in ("consequence", "alternative", "left", "right"):
+                found = self.callee(node.child_by_field_name(name), frame, depth + 1)
+                if found[0] in _SHELL or found[0] in _ARGS or found[0] in _CODE:
+                    return found
         return None, False
 
+    def _of_a_function(self, node: Any) -> bool:
+        """What `node` stands for is a function, whose constructor makes one out of a text: a function written there, `x.constructor`,
+        and a method of a written value (`[].map`)."""
+        while node.type == "parenthesized_expression" and node.named_children and self.pay(UNIT):
+            node = node.named_children[-1]
+        if node.type in _FUNCTIONS or node.type == "class":
+            return True
+        if node.type not in ("member_expression", "subscript_expression"):
+            return False
+        named, owner = node.child_by_field_name("property"), node.child_by_field_name("object")
+        while owner is not None and owner.type == "parenthesized_expression" and owner.named_children and self.pay(UNIT):
+            owner = owner.named_children[-1]
+        return named is not None and self.word(named) == "constructor" or owner is not None and owner.type in _LITERALS
+
     def _entry(self, owner: Any, key: Any, frame: Frame, depth: int) -> str | None:
-        """A function out of a table the file writes: `{"run": os.system}["run"]`."""
+        """A function out of a table the file writes: `{"run": os.system}["run"]`, `[exec][0]`; `key` is the word of a member or a node, whose value is
+        worked out for a table only, and any entry counts where that gives none."""
+        def of(table: Any) -> str | None:
+            wanted = key if isinstance(key, str) else self.value(key, frame)[0].v
+            return self._out_of(table, wanted if isinstance(wanted, (str, int)) else None, frame, depth)
+
+        if owner.type != "identifier":
+            return of(owner)
         name = self.word(owner)
         func = frame.func
-        while func >= 0:
-            held = self.defs.get((func, name), [])
-            if len(held) > SITES:
+        while func >= 0 and self.pay(1):
+            tables = self.tables_of.get((func, name))
+            if tables is None:  # looked for once a name: a file may give one name a value on every line and call it on each
+                held = self.defs.get((func, name))
+                if not held:
+                    func = self.functions[func].parent
+                    continue
+                if not self.pay(len(held)):
+                    return None
+                tables = self.tables_of[func, name] = [made.node for made in held if made.kind == "=" and made.node.type in _TABLES]
+            if len(tables) > SITES:
                 self.missed = True
-            for made in held[-SITES:]:
-                if made.kind == "=" and made.node.type in ("dictionary", "object"):
-                    wanted, table = self.value(key, frame)[0].v, self.table(made.node)
-                    chosen = [table[wanted]] if isinstance(wanted, str) and wanted in table else list(table.values()) if wanted is None and self.pay(UNIT * len(table)) else []
-                    for value in chosen:
-                        found = self.callee(value, frame, depth + 1)[0]
-                        if found in _SHELL or found in _ARGS or found in _CODE:
-                            return found
+            for table in tables[-SITES:]:
+                if (found := of(table)) is not None:
+                    return found
             func = self.functions[func].parent
+        return None
+
+    def _field(self, name: str, depth: int) -> str | None:
+        """`self.run` and `A.run`, where the file gives a field of this name a function that runs a text as code."""
+        for made in self.fields.get(name, ())[-SITES:]:
+            found = self.callee(made.node, self.frame(made.func), depth + 1)[0] if made.kind == "=" and not made.pick else None
+            if found in _CODE and not (found == "exec" and not self.python):
+                return found
+        return None
+
+    def _out_of(self, table: Any, wanted: str | int | None, frame: Frame, depth: int) -> str | None:
+        if table.type in ("dictionary", "object"):
+            named = self.table(table)
+            chosen = [named[wanted]] if isinstance(wanted, str) and wanted in named else list(named.values()) if wanted is None and self.pay(UNIT * len(named)) else []
+        elif table.type in ("list", "tuple", "array", "expression_list") and not isinstance(wanted, str):
+            kids = self.kids(table)
+            chosen = kids if wanted is None else [kids[wanted]] if -len(kids) <= wanted < len(kids) else []
+        else:
+            return None
+        for value in chosen:
+            found = self.callee(value, frame, depth + 1)[0] if value is not None else None
+            if found in _SHELL or found in _ARGS or found in _CODE:
+                return found
         return None
 
     def table(self, node: Any) -> dict[str, Any]:
@@ -1527,14 +1628,18 @@ class Program(Ledger):
                 made = defs[at]
                 if made.kind not in ("=", "with") or made.node.type in _FUNCTIONS:
                     return None, False
+                if made.pick and made.node.type in ("list", "array", "tuple", "expression_list", "object"):
+                    return self._out_of(made.node, made.pick[0] if len(made.pick) == 1 else None, self.frame(made.func), depth), False
                 if made.node.type in ("string", "integer", "number", "list", "array", "dictionary", "object", "template_string"):
                     return None, False
                 base, hidden = self.callee(made.node, self.frame(made.func), depth + 1)
                 if base is None:
                     return None, False
-                return _normal(".".join([base, *map(str, made.pick)])), hidden
+                return _normal(".".join([*([base] if base != "<names>" or not made.pick else ()), *map(str, made.pick)])), hidden
             if name in self.functions[func].places:
-                return self._loaded(func, name, depth)
+                default = self.functions[func].params[self.functions[func].places[name]][1]
+                usual = self.callee(default, self.frame(func), depth + 1) if default is not None else (None, False)
+                return usual if usual[0] in _CODE else self._loaded(func, name, depth)
             func = self.functions[func].parent
         if name in self.aliases:
             return _normal(self.aliases[name]), False
@@ -1622,8 +1727,49 @@ class Program(Ledger):
                 self.miss(line)
             if made is not None:
                 found.append(made)
+        found += self._held(found)
         self.settle()
         return found
+
+    def _held(self, found: list[Run]) -> Iterator[Run]:
+        """The places where `exec` or `eval` is no call but a value, which some other name then calls, in a program of which no such call was read."""
+        if not self.handed_on or any(run.kind == "code" and run.renamed for run in found):
+            return
+        given = 0
+        for node, func in self.handed_on:
+            if given >= SITES or not self.pay(UNIT):
+                self.miss(self.source.line(node))
+                return
+            try:
+                name = self._given_on(node, func)
+            except FAULTS:
+                name = None
+            if name is not None:
+                given += 1
+                yield Run(node.parent if node.parent.end_byte - node.parent.start_byte < 2_000 else node, self.source.line(node), "held", name, False, [], renamed=True)
+
+    def _given_on(self, node: Any, func: int) -> str | None:
+        """The name of the function that a mention of `exec` or `eval` gives on as a value; None for a call, a definition, a comparison and a name of the file's own."""
+        above = node.parent
+        for _ in range(DEPTH):
+            if above is None or not self.pay(UNIT):
+                return None
+            if above.type in ("attribute", "member_expression") and (above.child_by_field_name("attribute") or above.child_by_field_name("property")) == node or above.type == "parenthesized_expression":
+                node, above = above, above.parent
+                continue
+            break
+        if above is None or above.type not in _GIVEN_ON:
+            return None
+        fields = _GIVEN_ON[above.type]
+        if fields is not None and not any(above.child_by_field_name(field) == node for field in fields):
+            return None
+        if above.type == "sequence_expression" and above.end_byte != node.end_byte:
+            return None
+        if node.type == "shorthand_property_identifier":
+            name = self._named(self.word(node), node, self.frame(func), 0)[0]
+        else:
+            name = self.callee(node, self.frame(func))[0]
+        return name if name == "eval" or name == "exec" and self.python else None
 
     def _one(self, node: Any, func: int) -> Run | None:
         """What one call runs."""
@@ -1640,6 +1786,8 @@ class Program(Ledger):
                 return self._works_on(node, name, hidden, given, frame)
             if self.python and function.type == "attribute" and self.text(function.child_by_field_name("attribute")) in ("write_text", "write_bytes") and self.writes_there:
                 return Run(node, self.source.line(node), "write", "write_text", False, self.value(function.child_by_field_name("object"), frame))
+            if (made := self._of_files(node, function, given, named, frame)) is not None:
+                return made
             handed = self._by_method(function, given, frame) or self._through(name, hidden, given) or self._handed(name, given, named, frame)
             if handed is None:
                 return None
@@ -1662,8 +1810,29 @@ class Program(Ledger):
         if not given or name in _WRITES and "open" in name.lower() and not any(_WRITING.search(self.text(kid)) for kid in given[1:3]):
             return None
         if name in _PUTS:
-            return Run(node, self.source.line(node), "write", name, hidden, self.value(given[1], frame)) if len(given) > 1 else None
+            return Run(node, self.source.line(node), "write", name, hidden, self.value(given[1], frame), taken=self.value(given[0], frame)) if len(given) > 1 else None
         return Run(node, self.source.line(node), "remove" if name in _REMOVES else "write", name, hidden, self.value(given[0], frame))
+
+    def _of_files(self, node: Any, function: Any, given: list[Any], named: dict[str, Any], frame: Frame) -> Run | None:
+        """A method of a path or of an archive that removes or writes files, and `map(os.remove, names)`."""
+        if not self.python:
+            return None
+        if function.type == "identifier" and len(given) > 1 and self.text(function) == "map":
+            removes = self.callee(given[0], frame)[0]
+            if removes not in _REMOVES:
+                return None
+            names = [each for val in self.value(given[1], frame) for each in self.elements(val, CHOICES)]
+            return Run(node, self.source.line(node), "remove", removes or "", False, names)
+        if function.type != "attribute":
+            return None
+        method, owner = self.text(function.child_by_field_name("attribute")), function.child_by_field_name("object")
+        if method == "unlink" or method == "rmdir" and not given:
+            return Run(node, self.source.line(node), "remove", method, False, self.value(owner, frame))
+        if method == "symlink_to" and given and self.writes_there:
+            return Run(node, self.source.line(node), "write", method, False, self.value(owner, frame), taken=self.value(given[0], frame))
+        if method == "extractall" and self.writes_there and (place := named.get("path") or next(iter(given), None)) is not None:
+            return Run(node, self.source.line(node), "write", method, False, self.value(place, frame), taken=self.value(owner, frame))
+        return None
 
     def _by_method(self, function: Any, given: list[Any], frame: Frame) -> tuple[str, bool, list[Any], dict[str, Any]] | None:
         """`methodcaller("system", line)(os)`"""
@@ -1680,6 +1849,8 @@ class Program(Ledger):
         if name in ("Reflect.apply", "Function.prototype.call.call") and len(given) > 2 and given[2].type == "array":
             base, method = self.callee(given[0], self.frame(0))[0] or "", "apply"
             given = given[1:]
+        elif name == "Reflect.construct" and len(given) > 1:
+            base, method = self.callee(given[0], self.frame(0))[0] or "", "apply"
         if base not in _SHELL and base not in _ARGS and base not in _CODE or base == "exec" and not self.python:
             return None
         if method == "__call__" and self.python:
@@ -1721,7 +1892,10 @@ class Program(Ledger):
         if kind == "code":
             while arg.type == "call" and arg.child_by_field_name("function") is not None and self.text(arg.child_by_field_name("function")) == "compile" and self.arguments(arg)[0]:
                 arg = self.arguments(arg)[0][0]
-            return Run(node, line, kind, name, hidden, vals, [(line, text) for val in vals if isinstance(val.v, (str, bytes)) and (text := self._line(val)) is not None], self._pieces(arg, all(isinstance(val.v, str) and not unknown_parts(val.v) for val in vals)))
+            called = node.child_by_field_name("function") or node.child_by_field_name("constructor")
+            last = called.child_by_field_name("attribute") or called.child_by_field_name("property") or called
+            return Run(node, line, kind, name, hidden, vals, [(line, text) for val in vals if isinstance(val.v, (str, bytes)) and (text := self._line(val)) is not None], self._pieces(arg, all(isinstance(val.v, str) and not unknown_parts(val.v) for val in vals)),
+                       last.type not in _WORDS or self.word(last) != name.rpartition(".")[2])
         inner = [text for val in vals if (words := self.words(val)) and (text := _shell_word(words, val)) is not None]
         if inner:
             kind, vals = "shell", inner
