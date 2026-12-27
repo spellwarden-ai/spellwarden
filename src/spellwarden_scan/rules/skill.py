@@ -2180,7 +2180,7 @@ def _skl_007(package: Package) -> Iterator[Finding]:
         it loads to a program that takes it apart; or its address is left out (`curl ... | bash`, `https://<host>/a.sh`), or somebody commented it out; or it stands in a folder of tests: how it reads and no proof, so it marks."""
         whole = package.file_at(path)
         if names_no_address(path, line) or _PUT_ASIDE.match(line) is not None and not document and whole is not None and line.strip() == whole.lines[number - 1].strip() \
-                or under_test_directory(path) and context.in_a_test(package, path) or piped_run.only_taken_apart(package, path, number):
+                or piped_run.only_taken_apart(package, path, number):
             return True
         return read_as.a_makers_line(line) or whole is not None and 1 <= number <= len(whole.lines) and read_as.an_entry_of_what_is_refused(whole.lines, number)
 

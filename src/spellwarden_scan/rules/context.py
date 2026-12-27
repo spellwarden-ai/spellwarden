@@ -482,8 +482,8 @@ def _by_its_place(package: Package, path: str) -> bool:
     return not path.lower().endswith(".md") and (in_tests_or_fixtures(path, package.root) or _SHELL_TESTS.fullmatch(path.rsplit("/", 1)[-1]) is not None)
 
 
-_A_NAME = re.compile(r"[^\s/\\\"'`()<>|;&=,:\[\]{}*?$#]+")
-_A_FOLDER_OF = re.compile(r"(?<![\w./-])([\w./-]{1,200})/[\w.-]{0,80}[*?\[{$]")
+_A_NAME = re.compile(r"[\w.-]+")
+_A_FOLDER_OF = re.compile(r"(?<![\w./-])([\w./-]{1,200})/[\w.-]{0,80}[*?\[{$]|\b(?:cd|pushd|find|ls|glob|iterdir|listdir|scandir)\b[\s\"'(]{1,4}([\w./-]{1,200})")
 _RUNS_A_FOLDER = re.compile(r"\brun-parts\b")
 
 
@@ -493,30 +493,37 @@ def _names_of(lines: Iterable[str]) -> tuple[set[str], set[str], bool]:
     folders: set[str] = set()
     parts = False
     for line in lines:
-        names.update(word.strip(".") for word in _A_NAME.findall(line))
-        if "/" in line:
-            for path in _A_FOLDER_OF.findall(line[:4000]):
-                folders.update(path.split("/"))
+        names.update(word.strip("._-") for word in _A_NAME.findall(line))
+        for path in _A_FOLDER_OF.finditer(line):
+            folders.update((path[1] or path[2]).split("/"))
         parts = parts or _RUNS_A_FOLDER.search(line) is not None
     return names, folders, parts
 
 
 def _named_apart_from_tests(package: Package) -> tuple[dict[str, set[str]], set[str], bool]:
-    """By name, the files that hold it, with the folders and the last answer of `_names_of`: of all texts but the package's tests, and of a test that the instructions name."""
+    """By name, the files that hold it, with the folders and the last answer of `_names_of`: of all texts but the package's tests, and of each test that one of the texts read names."""
     held: tuple[dict[str, set[str]], set[str], bool] | None = package.shared.get("named_apart_from_tests")
     if held is None:
-        told = _names_of(line for unit in package.instructions() for line in unit.lines)[0]
         by_name: dict[str, set[str]] = {}
         folders: set[str] = set()
         parts = False
+        tests: dict[str, list[TextFile]] = {}
+        wave = []
         for unit in package.text_files:
-            if _by_its_place(package, unit.path) and unit.path.rsplit("/", 1)[-1] not in told:
-                continue
-            names, more, runs = _names_of(unit.lines)
-            for name in names:
-                by_name.setdefault(name, set()).add(unit.path)
-            folders |= more
-            parts = parts or runs
+            if _by_its_place(package, unit.path):
+                tests.setdefault(unit.path.rsplit("/", 1)[-1].strip("._-"), []).append(unit)
+            else:
+                wave.append(unit)
+        while wave:  # each file is read once
+            new: set[str] = set()
+            for unit in wave:
+                names, more, runs = _names_of(unit.lines)
+                for name in names:
+                    by_name.setdefault(name, set()).add(unit.path)
+                new |= names
+                folders |= more
+                parts = parts or runs
+            wave = [unit for name in sorted(new & tests.keys()) for unit in tests.pop(name)]
         held = package.shared["named_apart_from_tests"] = by_name, folders, parts
     return held
 
@@ -531,7 +538,7 @@ def in_a_test(package: Package, path: str) -> bool:
     *above, name = plain.split("/")
     if _A_NAME.fullmatch(name) is None or parts or not folders.isdisjoint(part for part in above if part):
         return False  # a name with a space in it is not looked for
-    return not by_name.get(name.strip("."), set()) - {plain}
+    return not by_name.get(name.strip("._-"), set()) - {plain}
 
 
 _HERE_TEXT = re.compile(r"(?:>\s{0,3}[\"']?[\w$./{}-]{1,200}[\"']?\s{0,3}<<-?|<<-?\s{0,3}[\"']?\w{1,40}[\"']?\s{0,3}>\s{0,3}\S)")

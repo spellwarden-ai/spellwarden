@@ -20,11 +20,15 @@ def test_a_program_inside_a_text_is_paid_for_each_time(left):
     around = textmap.Source("a.sh", "bash", "bash", "", 1)
     once, again = pool(), pool()
     once.left = again.left = left
+    first = None
     for line in (3, 9, 9, 12):
         want = command_texts.read(command_texts._source(PROGRAM, "python", 1, None, "a.sh"), line, again)
-        assert _told(command_texts._read_inside(PROGRAM, "python", 1, around, line, once)) == _told(want)
-        assert once.left == again.left
-    assert bool(once.read) is (left >= BUDGET)
+        found = command_texts._read_inside(PROGRAM, "python", 1, around, line, once)
+        first = first or want
+        assert _told(found) == _told(command_texts.replace(first, line=line))  # what is left only gets less: a later reading never finds more than the first
+        assert left < BUDGET or _told(found) == _told(want)
+        assert once.left == again.left or left < BUDGET and once.left <= max(again.left, 0)
+    assert len(once.read) == 1
 
 
 def test_the_reading_that_finds_the_commands_is_the_one_that_is_gone_on_with():

@@ -181,3 +181,21 @@ def test_a_default_inside_a_default_is_read_once(depth):
     start = time.process_time()
     scan_skill_package({"SKILL.md": b"---\nname: a\ndescription: b\n---\n", "a.sh": text.encode()}, RuleSet.baseline())
     assert time.process_time() - start < 3 * float(os.environ.get("SPELLWARDEN_SPEED_FACTOR", "1"))
+
+
+def test_a_program_in_a_function_that_is_called_often_is_read_once(monkeypatch):
+    """Also when the budget is gone: what is left of it only gets less, so a later reading finds no more than the first one did."""
+    made = []
+
+    class Counted(program_values.Program):
+        def __init__(self, *args):
+            made.append(1)
+            super().__init__(*args)
+
+    monkeypatch.setattr(program_values, "Program", Counted)
+    body = "import os\n" + "\n".join(f"a{n} = str({n}) + a{max(n - 1, 0)}" for n in range(200)) + "\nos.system('echo ' + a199)\n"
+    text = f"f() {{\npython3 - \"$1\" <<'EOF'\n{body}EOF\n}}\n" + "\n".join(f"f {n}" for n in range(300)) + "\n"
+    shared = command_texts.pool()
+    shared.left = 50_000
+    command_texts.of_source(command_texts._source(text, "bash", 1, None, "a.sh"), shared)
+    assert len(made) <= 3

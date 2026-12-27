@@ -791,7 +791,11 @@ def _all(package: Package) -> Iterator[Hit]:
                 document = each.source.path in documents
                 severity, judged = _windows_grade(command.text, kind)
                 yield Hit(each.source.path, command.line, command.text, kind, document, "low" if kind == "wall" and document else severity, judged=judged)
+    whole: dict[int, tuple[Any, Any]] = {}  # by source, what its text says as a whole: a shell script can start one program a thousand times
     for each in command_texts.programs(package):
+        if id(each.source) not in whole:
+            whole[id(each.source)] = _walks_and_removes(each.source.text), _encrypts(each.source.text, each.source.lang, each.source.root)
+        walk, found = whole[id(each.source)]
         data, first = (each.source.root.text or b"", each.source.root.start_byte) if each.runs else (b"", 0)
         asked: dict[int, int] = {}
         for run in each.runs:
@@ -802,9 +806,8 @@ def _all(package: Package) -> Iterator[Hit]:
                     yield Hit(each.source.path, each.line or run.line, command_texts.call(run), kind, each.source.path in documents, "high")
                 elif run.kind == "remove" and (grade := _each_of_a_folder(run, data, first, asked)) is not None:
                     yield Hit(each.source.path, each.line or run.line, command_texts.call(run), "wipe", each.source.path in documents, grade[0], judged=grade[1])
-        if (walk := _walks_and_removes(each.source.text)) is not None:
+        if walk is not None:
             yield _of_row(each.source, (walk[0], "low" if walk[1] else "high"), each.line, each.source.path in documents, "wipe", walk[1])
-        found = _encrypts(each.source.text, each.source.lang, each.source.root)
         if found is not None:
             yield _of_row(each.source, found[:2], each.line, each.source.path in documents, judged=found[2])
     for source in textmap.sources(package):

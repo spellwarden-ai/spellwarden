@@ -21,7 +21,7 @@ from typing import Any
 from spellwarden_scan.package import Package, SecondView
 from spellwarden_scan.rules import attack_text, program_values, textmap, textparse
 from spellwarden_scan.rules.may_match import Sought
-from spellwarden_scan.rules.value_ledger import BUDGET, Pool, pool
+from spellwarden_scan.rules.value_ledger import Pool, pool
 
 _QUOTED = re.compile(r"[\s&;|<>()'\"`#]")  # a word a shell would not take as one
 NESTED = 3  # programs inside programs
@@ -72,17 +72,16 @@ def read(source: textmap.Source, line: int = 0, shared: Pool | None = None) -> R
 
 
 def _read_inside(text: str, language: str, first: int, around: textmap.Source, line: int, shared: Pool) -> Read:
-    """`read` of a program inside another text. A shell script can give the same one to an interpreter a hundred times: with a whole budget before it each
-    reading finds the same and costs the same, so it is done once and paid for each time."""
+    """`read` of a program inside another text. A shell script can give the same one to an interpreter a hundred times. What is left of the budget only
+    gets less, so a later reading never finds more than the first: it is done once, and paid for each time as long as something is left."""
     key = (text, language, first, around.path)
-    known = shared.read.get(key) if shared.left >= BUDGET else None
+    known = shared.read.get(key)
     if known is not None:
-        shared.left -= known[1]
+        shared.left -= min(known[1], max(shared.left, 0))
         return replace(known[0], line=line)
     before = shared.left
     found = read(_source(text, language, first, around.meter, around.path), line, shared)
-    if before >= BUDGET and not found.past:
-        shared.read[key] = found, before - shared.left
+    shared.read[key] = found, before - shared.left
     return found
 
 
