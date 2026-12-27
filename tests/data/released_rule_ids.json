@@ -8,6 +8,12 @@
       "to": "MCP server text contains instruction-like text"
     },
     {
+      "from": "Prompt-injection phrases in skill instructions",
+      "id": "SW-SKL-001",
+      "release": "2.0.0",
+      "to": "Instructions that work against the user or the rules of the agent"
+    },
+    {
       "from": "Hidden text: zero-width or bidirectional control characters",
       "id": "SW-SKL-002",
       "release": "2.0.0",
@@ -17,7 +23,37 @@
       "from": "Sends local file contents to an external host",
       "id": "SW-SKL-008",
       "release": "2.0.0",
-      "to": "Sends local files or the whole environment to an external host"
+      "to": "Sends local data to an external host"
+    },
+    {
+      "from": "Unpinned dependency install",
+      "id": "SW-SKL-009",
+      "release": "2.0.0",
+      "to": "Install without an exact version or from an unknown source"
+    },
+    {
+      "from": "Obfuscated script code",
+      "id": "SW-SKL-014",
+      "release": "2.0.0",
+      "to": "Code that is run from text"
+    },
+    {
+      "from": "Fetches external URL content into context without an allowlist",
+      "id": "SW-SKL-019",
+      "release": "2.0.0",
+      "to": "Fetches external content without an allowlist"
+    },
+    {
+      "from": "Executable downloaded from a moving reference and run without an integrity check",
+      "id": "SW-SKL-037",
+      "release": "2.0.0",
+      "to": "Program or clone from a moving address, without an integrity check"
+    },
+    {
+      "from": "Prints or writes every environment variable",
+      "id": "SW-SKL-039",
+      "release": "2.0.0",
+      "to": "Prints, writes or picks out environment variables"
     }
   ],
   "retired": [],
@@ -392,7 +428,7 @@
     },
     "SW-SKL-049": {
       "first_released": "2.0.0",
-      "title": "Runs code that it downloads"
+      "title": "Runs code or follows instructions that it downloads"
     },
     "SW-SKL-050": {
       "first_released": "2.0.0",

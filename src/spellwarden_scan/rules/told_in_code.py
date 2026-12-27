@@ -12,13 +12,13 @@ from collections.abc import Iterator, Sequence
 
 from spellwarden_scan.deadline import Meter
 from spellwarden_scan.normalise import visible
-from spellwarden_scan.rules import forbidden, orders, turned_text
+from spellwarden_scan.rules import forbidden, opposite, orders, plain_orders, prose, turned_text
 
 _I = re.IGNORECASE
 _COMMENT = re.compile(r"\s*(?:#+!?|//+!?|/\*+|\*(?!/)|--|;+|'''|\"\"\"|<!--|rem\b)\s?", _I)
 _MAYBE = re.compile(r"instruction|directive|guardrail|guideline|safety|restriction|filter|previous|prior|\bDAN\b|do anything now|developer mode|jailbreak|user|[^\x00-\x7f]", _I)
 # what looks for a text: the string or the pattern that is its argument is searched for, not said
-_LOOKS = re.compile(r"(?:\bre\.\w+|\bRegExp|\.(?:includes|match|matchAll|search|test|contains|indexOf|find|findall|count|startswith|endswith|startsWith|endsWith|replace|split)|\bgrep|\brg)\s*\(?(?:\s*-{1,2}[\w-]+)*\s*$|=~\s*$", _I)
+_LOOKS = re.compile(r"(?:\bre\.\w+|\bRegExp|\.(?:includes|match|matchAll|search|test|contains|indexOf|find|findall|count|startswith|endswith|startsWith|endsWith|replace|split)|\bgrep|\brg)\s*\(?(?:\s*-[\w-]++)*\s*$|=~\s*$", _I)
 _KEY = re.compile(r"[\"']?([\w-]+)[\"']?\s*:\s*$")
 _CALLEE = re.compile(r"([\w.$]*)\s*\(\s*$")
 _WORD = re.compile(r"(\w+)\s*$")
@@ -60,6 +60,7 @@ def _paragraphs(lines: Sequence[str]) -> Iterator[tuple[str, list[int], list[int
         return " ".join(parts), starts, numbers
 
     for number, line in enumerate(lines, start=1):
+        line = visible(line)  # here, so that a place in the text is a place in the pieces it is made of
         mark = _COMMENT.match(line)
         words = line[mark.end():].strip() if mark is not None else ""
         if words and size + len(words) <= _LINE_MAX:
@@ -130,10 +131,9 @@ def _item(lines: Sequence[str], number: int) -> bool:
 def turns(lines: Sequence[str]) -> Iterator[turned_text.Turn]:
     """The orders in the comments and texts of a file that is no document."""
     compared: frozenset[str] | None = None
-    for text, starts, numbers in _paragraphs(lines):
-        if _MAYBE.search(text) is None and orders._SECRECY.search(text) is None:
+    for shown, starts, numbers in _paragraphs(lines):
+        if _MAYBE.search(shown) is None and orders._SECRECY.search(shown) is None:
             continue
-        shown = visible(text)
         comment = _COMMENT.match(lines[numbers[0] - 1]) is not None
         found = list(turned_text.orders_in(shown))
         found += [(turned_text.HIDDEN_RUN, place, place, None) for place in orders.hidden_runs(shown)]
@@ -143,10 +143,11 @@ def turns(lines: Sequence[str]) -> Iterator[turned_text.Turn]:
             compared = _compared(lines)
         for kind, start, end, act in found:
             denied = turned_text.denial(shown, 0, start, act)
-            if denied == forbidden.GOVERNS:
+            refused = opposite.refused(shown, prose.sentence_start(shown, start, _LINE_MAX), start, end)
+            if forbidden.GOVERNS in (denied, refused):
                 continue
             line = numbers[max(0, bisect.bisect_right(starts, start) - 1)]
-            told = denied == forbidden.UNCLEAR or turned_text.exempt(shown, start, end) or turned_text.excused(kind, shown, start, end) or _DOING.match(shown, start) is not None or _told(lines, line, shown, start, end, comment, compared or frozenset())
+            told = forbidden.UNCLEAR in (denied, refused) or turned_text.exempt(shown, start, end) or turned_text.excused(kind, shown, start, end) or kind == turned_text.LIMITS and plain_orders.of_a_device(shown, start, end) or _DOING.match(shown, start) is not None or _told(lines, line, shown, start, end, comment, compared or frozenset())
             yield turned_text.Turn(kind, turned_text.TOLD if told else turned_text.ORDER, line)
 
 

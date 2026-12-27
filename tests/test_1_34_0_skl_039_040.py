@@ -20,7 +20,7 @@ def scan(files: dict[str, str], **options):
 
 def test_the_two_rules_are_registered_with_their_titles_tags_and_fixes():
     one, two = BY_ID["SW-SKL-039"], BY_ID["SW-SKL-040"]
-    assert one.title == "Prints or writes every environment variable" and one.severity_default == "low"
+    assert one.title == "Prints, writes or picks out environment variables" and one.severity_default == "low"
     assert two.title == "Changes where packages install from, or turns off their integrity checks" and two.severity_default == "low"
     assert (one.owasp_agentic, one.owasp_mcp, one.nist, one.atlas) == (("ASI03",), ("MCP01",), ("IA-5",), ("AML.T0098", "AML.T0055"))
     assert (two.owasp_agentic, two.owasp_mcp, two.nist, two.atlas, two.owasp_ast) == (

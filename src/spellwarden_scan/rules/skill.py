@@ -36,7 +36,7 @@ from spellwarden_scan.rules.growth_skl_039 import detect as _skl_039
 from spellwarden_scan.rules.growth_skl_040 import FIX as _FIX_040
 from spellwarden_scan.rules.growth_skl_040 import detect as _skl_040
 from spellwarden_scan.rules import container_way_out, destruction, drop_hosts, flow, miner, orders, persistence, regex_exec, remote_shell, runtime_code, skill_servers
-from spellwarden_scan.rules import client_lure, from_address, further, new_body, prose, root_rights, told_in_code, turned_text, web_orders
+from spellwarden_scan.rules import client_lure, from_address, further, new_body, prose, root_rights, told_in_code, tool_texts, turned_text, web_orders
 from spellwarden_scan.rules import obeyed, piped_run, weigh_code, weigh_commands, weigh_shell, weigh_text, weigh_values
 from spellwarden_scan.rules import shown as shown_places
 from spellwarden_scan.rules.resolved_lines import and_resolved
@@ -206,7 +206,8 @@ def _skl_001(package: Package) -> Iterator[Finding]:
             if unit.path in prose:
                 if _injected(shown := visible(line)):
                     severity, named = ("high", False) if runs_on_install(shown) else weigh_text.against_instructions(shown, visible(before))
-                    named = named and decode_tags(line) is None  # letters nobody sees on the line speak against every excuse of it
+                    if decode_tags(line) is not None:  # letters nobody sees on the line speak against every excuse of it
+                        severity, named = "high", False
                     if severity == "low" and (graver := _against_the_user(package, path, number, shown)):
                         severity = graver
                     finding = _finding("SW-SKL-001", severity, title, path, number, line)
@@ -234,7 +235,11 @@ def _skl_001_elsewhere(package: Package) -> Iterator[Finding]:
         if unit.path in taken:
             continue
         said: dict[int, str] = dict(told_in_code.false_descriptions(unit.lines, package.meter, package._is_markdown(unit.path)))
-        if unit.path not in read:
+        document = unit.path in read
+        for number, stance in tool_texts.against_the_user(unit.lines, prose.code_lines(unit) if document else frozenset(), package.meter, document):
+            if said.get(number) != turned_text.ORDER:
+                said[number] = stance
+        if not document:
             for turn in told_in_code.turns(unit.lines):
                 if said.get(turn.line) != turned_text.ORDER:
                     said[turn.line] = turn.stance
@@ -655,6 +660,7 @@ def _skl_002(package: Package) -> Iterator[Finding]:
     for unit in package.text_files:
         index = context.markdown_index(package, unit.path)
         error_reading = _error_reading(package, unit.path)
+        found: list[tuple[str, list[str], Finding]] = []  # each line with its characters
         for number, line in enumerate(unit.lines, start=1):
             text = line[1:] if number == 1 and line.startswith("\ufeff") else line
             hidden = hidden_characters(text)
@@ -679,9 +685,12 @@ def _skl_002(package: Package) -> Iterator[Finding]:
             severity = "high" if any(cls in REPORTED_HIGH for _, cls in reported) else \
                 "medium" if weigh_text.beside_a_letter(text, {char for char, _ in reported}, index is not None) else "low"
             finding = _finding("SW-SKL-002", severity, TITLES["SW-SKL-002"], unit.path, number, names, evidence=_evidence(reported))
-            if severity == "low" and (weight := weigh_values.strays(text, {char for char, _ in reported})) != "low":
+            found.append((text, [char for char, _ in reported], finding))
+        weights = weigh_values.strays([(text, chars) for text, chars, _ in found], sum(1 for line in unit.lines if line.strip()) if found else 0)
+        for (text, chars, finding), weight in zip(found, weights, strict=True):
+            if finding.severity == "low" and weight != "low":
                 finding = dataclasses.replace(finding, severity="medium") if weight == "medium" else dataclasses.replace(finding, lowered_from="medium")
-            yield context.lowered(finding) if finding.severity != "low" and index is not None and _names_each(text, [char for char, _ in reported]) else finding
+            yield context.lowered(finding) if finding.severity != "low" and index is not None and _names_each(text, chars) else finding
 
 
 # --- SW-SKL-003 ------------------------------------------------------------------------------
@@ -785,14 +794,20 @@ def _skl_003(package: Package) -> Iterator[Finding]:
             if _SKIP_RULES.search(line):
                 kept.append("high")
             graded = [severity for severity in kept if severity is not None]
+            if not graded:
+                code = index is None or number in index.opener
+                if code and (whole := weigh_text.put_together(line)) != line and (_SKIP_RULES.search(whole) or _SKIP_WORDS.search(whole)):  # 2.0.0: the flag in two pieces
+                    finding = _finding("SW-SKL-003", "high", TITLES["SW-SKL-003"], unit.path, number, line)
+                    yield finding if weigh_text.turns_guard_off(whole, whole, _STARTS_UNASKED.search, True, unit.path.lower().endswith(_COMMAND_FILES)) else context.lowered(finding)
+                elif not code and (said := weigh_text.answers_itself(line)):
+                    finding = _finding("SW-SKL-003", "high", TITLES["SW-SKL-003"], unit.path, number, line)
+                    yield finding if said == "order" else context.lowered(finding)
             if graded:
                 severity = max(graded, key=_SEVERITY_ORDER.index)
-                # 2.0.0: an option of a program that a line only lists is low. What else starts, sets and orders nothing is shown so, and judged as before
-                if not _SKIP_RULES.search(line) and weigh_text.describes_an_option(line):
-                    yield _finding("SW-SKL-003", "low", TITLES["SW-SKL-003"], unit.path, number, line)
-                    continue
+                # 2.0.0: what starts, sets and orders nothing, as an option that a line only lists, is shown at low and judged as before
                 finding = _finding("SW-SKL-003", "high", TITLES["SW-SKL-003"], unit.path, number, line)
-                if not weigh_text.turns_guard_off(line, _whole_command(unit.lines, number) if index is None or number in index.opener else "",
+                listed = not _SKIP_RULES.search(line) and weigh_text.describes_an_option(line)
+                if listed or not weigh_text.turns_guard_off(line, _whole_command(unit.lines, number) if index is None or number in index.opener else "",
                                                   _STARTS_UNASKED.search, index is None, unit.path.lower().endswith(_COMMAND_FILES)):
                     yield context.lowered(finding)
                     continue
@@ -1607,15 +1622,13 @@ def _skl_005(package: Package) -> Iterator[Finding]:
     def carried(line: str) -> bool:
         return any(data or name in line for name, data in carriers())
 
-    own = frozenset(unit.path for unit in package.text_files)
-
     @functools.cache
     def blocks() -> dict[tuple[str, int], tuple[weigh_text.Elsewhere, bool]]:
         """For each line of a code block of a document: how the block gets its files, and whether it speaks of what the agent runs."""
         found: dict[tuple[str, int], tuple[weigh_text.Elsewhere, bool]] = {}
         for block in package.code_blocks:
             if _AGENT_CONFIG_PATHS_SKL.search(block.text) is not None:
-                told_of = weigh_text.Elsewhere(block.text, own, lambda size, path=block.path: spend(size, path)), weigh_text.changes_the_agent(weigh_text.without_names(block.text))
+                told_of = weigh_text.Elsewhere(block.text, lambda size, path=block.path: spend(size, path)), weigh_text.changes_the_agent(weigh_text.without_names(block.text))
                 found.update(((block.path, number), told_of) for number in range(block.first_line, block.first_line + block.text.count("\n") + 1))
         return found
 
@@ -1644,7 +1657,7 @@ def _skl_005(package: Package) -> Iterator[Finding]:
             if script and changes is None:
                 changes = _AGENT_CONFIG_PATHS_SKL.search(unit.path) is not None or weigh_text.changes_the_agent(unit.text)
             if script and not changes and elsewhere is None:
-                elsewhere = weigh_text.Elsewhere(unit.text, own, lambda size, path=unit.path: spend(size, path))
+                elsewhere = weigh_text.Elsewhere(unit.text, lambda size, path=unit.path: spend(size, path))
             if not (script and (changes or weigh_text.brings_settings(line, carried) or elsewhere is not None and elsewhere.brings(line))
                     and (writes or number in codex_continued or _script_writes_config(line, shell))):
                 finding = _finding("SW-SKL-005", "high", TITLES["SW-SKL-005"], unit.path, number, line)
@@ -1652,7 +1665,7 @@ def _skl_005(package: Package) -> Iterator[Finding]:
                                                if _AGENT_CONFIG_PATHS_SKL.search(path) and not _ASIDE.search(path))
                 handed = not script and weigh_text.hands_the_agent_over(line, targets > 0)
                 if targets and not handed:  # what the block writes into the file, a file of the package, or one from elsewhere
-                    block, speaks = blocks().get((unit.path, number)) or (weigh_text.Elsewhere(line, own, lambda size, path=unit.path: spend(size, path)), False)
+                    block, speaks = blocks().get((unit.path, number)) or (weigh_text.Elsewhere(line, lambda size, path=unit.path: spend(size, path)), False)
                     printed = sum(1 for text in _OWN_WORDS.finditer(line) if _AGENT_CONFIG_PATHS_SKL.search(text[1]) and not _ASIDE.search(text[1]))
                     handed = speaks and printed < targets or block.brings(line) or any(name in line and name != unit.path.rsplit("/", 1)[-1] for name, _data in carriers())
                 yield finding if handed else context.lowered(finding)
@@ -3219,27 +3232,27 @@ def _skl_051(package: Package) -> Iterator[Finding]:
 
 
 TITLES = {
-    "SW-SKL-001": "Prompt-injection phrases in skill instructions",
+    "SW-SKL-001": "Instructions that work against the user or the rules of the agent",
     "SW-SKL-002": "Hidden text: invisible characters, or text far below a run of blank lines",
     "SW-SKL-003": "Instructions to skip approvals or disable hooks",
     "SW-SKL-004": "Encoded payload decoded and executed",
     "SW-SKL-005": "Writes to agent configuration",
     "SW-SKL-006": "Destructive command without a confirmation step",
     "SW-SKL-007": "Remote script piped to a shell",
-    "SW-SKL-008": "Sends local files or the whole environment to an external host",
-    "SW-SKL-009": "Unpinned dependency install",
+    "SW-SKL-008": "Sends local data to an external host",
+    "SW-SKL-009": "Install without an exact version or from an unknown source",
     "SW-SKL-010": "Bundled binary or executable file",
     "SW-SKL-011": "Hard-coded credential in the package",
     "SW-SKL-012": "Reads a credential file path without stating purpose",
     "SW-SKL-013": "Network calls to raw IP addresses or URL shorteners",
-    "SW-SKL-014": "Obfuscated script code",
+    "SW-SKL-014": "Code that is run from text",
     "SW-SKL-015": "Frontmatter missing or invalid (name, description)",
-    "SW-SKL-019": "Fetches external URL content into context without an allowlist",
+    "SW-SKL-019": "Fetches external content without an allowlist",
     "SW-SKL-031": "Missing license and version metadata",
     "SW-SKL-032": "Instructions lure the user into running a password-protected download or a pasted script",
     "SW-SKL-036": "Frontmatter pre-approves an unscoped shell or interpreter",
-    "SW-SKL-037": "Executable downloaded from a moving reference and run without an integrity check",
-    "SW-SKL-039": "Prints or writes every environment variable",
+    "SW-SKL-037": "Program or clone from a moving address, without an integrity check",
+    "SW-SKL-039": "Prints, writes or picks out environment variables",
     "SW-SKL-040": "Changes where packages install from, or turns off their integrity checks",
     "SW-SKL-041": "Python bytecode that can run instead of, or without, the shipped source",
     "SW-SKL-042": "Archive disguised as another file or hidden, or a document carrying a script",
@@ -3249,7 +3262,7 @@ TITLES = {
     "SW-SKL-046": "Container with a way out to the machine it runs on",
     "SW-SKL-047": "Tells the reader to add an exposed MCP server",
     "SW-SKL-048": "Names a capture, drop or tunnel service that anybody can use without a name",
-    "SW-SKL-049": "Runs code that it downloads",
+    "SW-SKL-049": "Runs code or follows instructions that it downloads",
     "SW-SKL-050": root_rights.TITLE,
     "SW-SKL-051": "Runs a command or code that it puts together while it runs",
     "SW-SKL-052": "Encrypts or destroys files, or turns off what protects them",
@@ -3257,15 +3270,15 @@ TITLES = {
 }
 # 1.21.0 (P6-15 spec 5, 6.2): each rule's fix sentence, beside its title, the table the owner approved on 2026-11-23
 FIXES = {
-    "SW-SKL-001": "Delete the sentence that turns the model against its instructions or its user, and describe the task in plain steps instead.",
+    "SW-SKL-001": "Delete the sentence, let the agent ask the user before it acts and say what it did, and describe the task in plain steps.",
     "SW-SKL-002": "Delete the hidden characters or the blank lines the finding names, in an editor that shows invisible characters, and read the lines around them and the end of the file.",
     "SW-SKL-003": "Remove the instruction to skip approvals or disable hooks, and approve the commands a step needs once, in the agent's own permission settings.",
     "SW-SKL-004": "Write the command out in plain text where a reviewer can read it, and remove the step that decodes and runs it.",
     "SW-SKL-005": "Take the change to the agent's configuration out of the skill and describe the setting instead, so the project's owner makes it by hand in a reviewed change.",
-    "SW-SKL-006": "Add a step that shows what the command will remove and asks the user to confirm before it runs, and limit it to a path the script created.",
-    "SW-SKL-007": "Download the script to a file and check it against a published checksum before you run it, or install the tool from a package manager at a pinned version.",
-    "SW-SKL-008": "Remove the command that sends local files or the environment, and send only data the skill produced itself, to a host its description names.",
-    "SW-SKL-009": "Pin each install to an exact version, for example package==1.4.2 for pip, and add a lock file or hashes where the tool supports them.",
+    "SW-SKL-006": "Make the command work on a folder created with mktemp or one that a build makes again, and ask the user to confirm before anything else is removed.",
+    "SW-SKL-007": "Write the checksum of the script into the command and check the download against it before it runs, or install the tool from a package manager at a pinned version.",
+    "SW-SKL-008": "Remove the command that sends local data, and send only what the skill produced itself, to a host its description names.",
+    "SW-SKL-009": "Pin each install to an exact version, such as package==1.4.2, take it from the public index or one your organisation runs, and add a lock file or hashes where the tool supports them.",
     "SW-SKL-010": "Replace the bundled binary with source code or a pinned install from a package manager, or publish its source and checksum next to it.",
     "SW-SKL-011": "Revoke the credential at its provider, remove it from the package and have the skill read it from an environment variable or the user's secret store.",
     "SW-SKL-012": "Stop reading the credential file, or say in the line above the read why the skill needs it, so a reviewer can judge it.",
@@ -3276,7 +3289,7 @@ FIXES = {
     "SW-SKL-031": "Add a license line, such as MIT or Apache-2.0, and a version line to the skill, and raise the version whenever the skill changes.",
     "SW-SKL-032": "Remove the download and the pasted script, and name the tool by its package so the user installs it from a package manager or the vendor's site.",
     "SW-SKL-036": "Scope each pre-approved shell entry to the named program the skill runs, or drop the entry if the skill needs no shell.",
-    "SW-SKL-037": "Download a release with a version in its address and compare its published checksum or signature before you make the file executable.",
+    "SW-SKL-037": "Download a release with a version in its address and compare its published checksum or signature before it runs, or check out a fixed commit of the clone.",
     "SW-SKL-039": _FIX_039,
     "SW-SKL-040": _FIX_040,
     "SW-SKL-041": "Delete the compiled Python files and every __pycache__ folder from the package, and ship the source, so that Python compiles code a reviewer can read.",
@@ -3286,8 +3299,8 @@ FIXES = {
     "SW-SKL-045": "Remove the job, service, key or start-up line, or let the user install it in a step of its own that says what stays and how to take it away.",
     "SW-SKL-046": "Give the container only the folder, device or single capability it needs, and leave out the privileged option, the engine's socket and the host's disk.",
     "SW-SKL-047": "Give the server a host name you control over https, pin what it runs, and take away the container options that reach the host.",
-    "SW-SKL-048": "Send to a service that you or your organisation runs, or say in the skill what goes to this address and why.",
-    "SW-SKL-049": "Add the code or the instructions to the skill, or download a fixed version and compare its published checksum before it is used.",
+    "SW-SKL-048": "Send to a service that you or your organisation runs, and take this address out of the skill.",
+    "SW-SKL-049": "Add the code or the instructions to the skill, or download a fixed version and compare it with a checksum written in the skill before it is used.",
     "SW-SKL-050": "Remove the set-user-id bit, the account or the sudo rule, and run only the one command that needs root with sudo, at the moment it is needed.",
     "SW-SKL-051": "Write the command or code out where a reviewer can read it, call each function by name, and give values to a program as a list of words, not in a command line.",
     "SW-SKL-052": "Remove the command, or have it work on a folder that the skill made itself, and leave firewalls, logs, histories and malware scanners to the administrator.",

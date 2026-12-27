@@ -132,11 +132,22 @@ def test_the_frozen_file_holds_the_81_rules_released_up_to_1_47_0_and_those_of_2
     assert baseline["renamed"] == [
         {"from": "Tool description contains instruction-like text", "id": "SW-MCP-011", "release": "1.13.0",
          "to": "MCP server text contains instruction-like text"},
+        {"from": "Prompt-injection phrases in skill instructions", "id": "SW-SKL-001", "release": "2.0.0",
+         "to": "Instructions that work against the user or the rules of the agent"},
         {"from": "Hidden text: zero-width or bidirectional control characters", "id": "SW-SKL-002", "release": "2.0.0",
          "to": "Hidden text: invisible characters, or text far below a run of blank lines"},
-        # 1.34.0 measured this wider rule and withdrew it; 2.0.0 follows the environment and a file to the send and has the title again
         {"from": "Sends local file contents to an external host", "id": "SW-SKL-008", "release": "2.0.0",
-         "to": "Sends local files or the whole environment to an external host"}]
+         "to": "Sends local data to an external host"},
+        {"from": "Unpinned dependency install", "id": "SW-SKL-009", "release": "2.0.0",
+         "to": "Install without an exact version or from an unknown source"},
+        {"from": "Obfuscated script code", "id": "SW-SKL-014", "release": "2.0.0",
+         "to": "Code that is run from text"},
+        {"from": "Fetches external URL content into context without an allowlist", "id": "SW-SKL-019", "release": "2.0.0",
+         "to": "Fetches external content without an allowlist"},
+        {"from": "Executable downloaded from a moving reference and run without an integrity check", "id": "SW-SKL-037", "release": "2.0.0",
+         "to": "Program or clone from a moving address, without an integrity check"},
+        {"from": "Prints or writes every environment variable", "id": "SW-SKL-039", "release": "2.0.0",
+         "to": "Prints, writes or picks out environment variables"}]
     assert baseline["rules"]["SW-SKL-039"] == {"first_released": "1.34.0", "title": "Prints or writes every environment variable"}
     assert baseline["rules"]["SW-A2A-024"] == {"first_released": "1.47.0", "title": "Agent card changed since it was approved"}
     assert baseline["rules"]["SW-REG-004"] == {"first_released": "1.47.0",

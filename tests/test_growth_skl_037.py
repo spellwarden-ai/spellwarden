@@ -39,7 +39,7 @@ def line_number(body: str, needle: str) -> int:
 
 def test_module_constants():
     assert RULE_ID == "SW-SKL-037"
-    assert TITLE == "Executable downloaded from a moving reference and run without an integrity check"
+    assert TITLE == "Program or clone from a moving address, without an integrity check"
     assert SEVERITY == "medium"
     assert OWASP == ("ASI04", "ASI05", "MCP04")
     assert NIST == ("SR-3", "SI-7")

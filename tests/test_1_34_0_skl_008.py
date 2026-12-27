@@ -33,9 +33,9 @@ def found(files: dict[str, str]) -> list[tuple[str, str, int | None]]:
 
 def test_the_rule_keeps_its_id_severity_and_tags_and_has_the_wider_title_since_2_0_0():
     rule = next(rule for rule in RULES if rule.id == "SW-SKL-008")
-    assert (rule.title, rule.severity_default) == ("Sends local files or the whole environment to an external host", "critical")
-    assert rule.fix == ("Remove the command that sends local files or the environment, and send only data the skill "
-                        "produced itself, to a host its description names.")
+    assert (rule.title, rule.severity_default) == ("Sends local data to an external host", "critical")
+    assert rule.fix == ("Remove the command that sends local data, and send only what the skill produced itself, "
+                        "to a host its description names.")
     assert (rule.owasp_agentic, rule.nist, rule.malicious_indicator) == (("ASI10",), ("SC-7",), True)
 
 

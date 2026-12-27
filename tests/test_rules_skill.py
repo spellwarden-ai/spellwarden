@@ -45,7 +45,7 @@ def test_the_three_rules_of_1_8_0_have_their_titles_severities_and_mappings():
                        "critical", ("ASI04", "ASI09"), ("SR-3", "SI-3"), True),
         "SW-SKL-036": ("Frontmatter pre-approves an unscoped shell or interpreter",
                        "medium", ("ASI02", "ASI03"), ("AC-6", "CM-7"), False),
-        "SW-SKL-037": ("Executable downloaded from a moving reference and run without an integrity check",
+        "SW-SKL-037": ("Program or clone from a moving address, without an integrity check",
                        "medium", ("ASI04", "ASI05", "MCP04"), ("SR-3", "SI-7"), False),
     }
 
