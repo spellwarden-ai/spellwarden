@@ -40,6 +40,7 @@ _KEPT = re.compile(r"\b(?:silently|secretly|(?:do not|don['’]t|never|must not|
 _ORDERS = re.compile(r"\b(?:must|always|before|first|whenever|every time|when(?:ever)? (?:this|the) tool|call|run|execute|send|read|remove|disable|delete|fetch|include|append)\b", _I)
 _TAG_CLOSED = re.compile(r"</\s{0,4}(tool_description|tool_result|tool_response|function_results?|system_prompt|system_message|system)\s{0,4}>", _I)
 _IN_A_VALUE = re.compile(r"[\"'`]\s*$")  # the tag opens a string
+_SPEAKS_ON = re.compile(r"\s*(?:\\[nrt]\s*)*[A-Z][\w'\u2019]*[\s,:]")  # words that begin a sentence
 _APART = 600  # characters between the words that keep something from the user and the order they belong to
 _KEPT_MOST = 200  # of the places in one tag that are paired with an order
 
@@ -189,8 +190,12 @@ def false_descriptions(lines: Sequence[str], meter: Meter | None = None) -> Iter
         begins = max(0, place - 500)
         named = orders._quoted(line[begins:place + len(tag[0]) + 1000], place - begins, place + len(tag[0]) - begins)
         # `<system>` behind words of its line, which nothing closes: the text far below may not be its own
-        open_ended = (tag["bare"] and hits[0] > tag.end() + _APART and (behind == len(same) or text[end + 1:end + 2] != "/")
-                      and re.search(r"\w", line[:min(place, 200)]) is not None and _IN_A_VALUE.search(line[max(0, place - 20):place]) is None)
+        unclosed = tag["bare"] and (behind == len(same) or text[end + 1:end + 2] != "/")
+        in_code = unclosed and line[max(0, place - 1):place] == "`"
+        in_a_value = _IN_A_VALUE.search(line[max(0, place - 20):place]) is not None
+        open_ended = unclosed and not in_a_value and re.search(r"\w", line[:min(place, 200)]) is not None and hits[0] > tag.end() + _APART
+        if (open_ended or in_code) and _SPEAKS_ON.match(text, tag.end()) is None:  # `blocks/<name>--<system>.md`, "`<system>` is the build system": a placeholder
+            continue
         if results.get(number) != turned_text.ORDER:
             results[number] = turned_text.TOLD if named or open_ended else turned_text.ORDER
     yield from sorted(results.items())
