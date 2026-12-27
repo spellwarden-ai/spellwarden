@@ -161,6 +161,8 @@ class Step:
     background: bool = False
     group: str = ""  # the file the block, the loop or the branch around it writes to, or its connection
     folder: str = ""  # the folder the last `cd` before it went to
+    behind: str = ""  # the folder in which its whole text ends
+    head: str = ""  # the word that names the program, with its path
 
     @property
     def text(self) -> str:
@@ -681,7 +683,7 @@ class _Names:
         self.starts: list[int] = []  # of the functions
         self.functions: list[tuple[int, int, str]] = []  # (end, the function around it, name)
         self.calls: dict[int, list[tuple[str, ...]]] = {}
-        self.folders: list[tuple[int, float, str]] = []  # (position, where it stops to hold, folder)
+        self.folders: list[tuple[int, str]] = []  # (position, the folder from there on), see `_moved`
         self._read()
 
     def spend(self, cost: int) -> bool:
@@ -713,7 +715,7 @@ class _Names:
             elif kind == "command":
                 called = node.child_by_field_name("name")
                 word = textread.text(called) if called is not None and called.end_byte - called.start_byte < 200 else ""
-                if word == "cd":
+                if word in ("cd", "pushd", "popd"):
                     moves.append((node.end_byte, until, node))
                 else:
                     word = word.strip("\\\"'")
@@ -754,10 +756,29 @@ class _Names:
                           for at, (_end, _around, name) in enumerate(self.functions) if name in by_name}
             if self.calls == before:
                 break
+        self._moved(sorted(moves, key=lambda one: one[0]))
+
+    def _moved(self, moves: list[tuple[int, float, Any]]) -> None:
+        """Goes through the `cd`, `pushd` and `popd` of a text in their order, as the shell does: with the folder before the last one and
+        the pile of `pushd`. What a subshell does ends with it. "" is the folder the text starts in, `AWAY` one that is not known."""
+        now = _Folders()
+        around: list[tuple[float, _Folders]] = []  # what holds again behind each subshell that is open
+        data, first = (self.source.root.text or b"", self.source.root.start_byte) if moves else (b"", 0)
+
+        def leave(position: float) -> None:
+            nonlocal now
+            while around and around[-1][0] <= position:
+                end, now = around.pop()
+                self.folders.append((int(end), now.here))
+
         for end, until, node in moves:
+            leave(end)  # also a subshell in the words of this very command
+            if until != float("inf") and (not around or around[-1][0] > until):
+                around.append((until, now))
             words = self._words(node, {}, {})
-            self.folders.append((end, until, words[0] if len(words) == 1 and words[0] != "-" else ""))
-        self.folders.sort()
+            now = now.after(textread.text(node.child_by_field_name("name")), words if words else _to_fill_in(node, data, first))
+            self.folders.append((end, now.here))
+        leave(float("inf"))
 
     def _called(self, command: Any) -> Iterator[tuple[str, ...]]:
         """What a call gives a function, once for each value of the first name with several (`for rc in a b; do add "$rc"; done`)."""
@@ -901,17 +922,66 @@ class _Names:
             used[found.key] = len(found.options)
         return found.options[min(pick.get(found.key, 0), len(found.options) - 1)]
 
-    def folder(self, position: int, depth: int = 0) -> str:
-        at = bisect.bisect_right(self.folders, (position, float("inf"), "")) - 1
-        while at >= 0 and self.folders[at][1] <= position and self.spend(1):
-            at -= 1
-        if at < 0:
-            return ""
-        end, _until, folder = self.folders[at]
-        if not folder or folder.startswith(("/", "~", "$")) or not self.spend(1) or end <= 0:
-            return folder
-        before = self.folder(end - 1, depth + 1) if depth < 20 else ""  # `cd /etc; cd cron.d`
-        return f"{before}/{folder}" if before else folder
+    def folder(self, position: int) -> str:
+        found = bisect.bisect_right(self.folders, position, key=lambda one: one[0]) - 1
+        return self.folders[found][1] if found >= 0 else ""
+
+
+AWAY = "$OLDPWD"  # a folder that is not known: `popd` with nothing on the pile, `cd -` before any `cd`. A reader takes it for one outside
+_FOLDER_PARTS = 32  # a folder that is further down is not known
+_PILE = 64
+
+
+_BLANK = re.compile(rb"\s{0,9}(<[A-Za-z][\w .-]{0,60}>)[ \t]{0,9}(?=&&|\|\||[;)#\r\n]|\Z)")
+
+
+def _to_fill_in(node: Any, data: bytes, first: int) -> tuple[str, ...]:
+    """`cd <project-dir>`: a folder that the reader puts in. No shell runs it as it stands, since nothing follows the `>`; without that it
+    would be a `cd` home with its input from a file. `data` is the text, whose first byte is byte `first` of its tree."""
+    place = node.end_byte - first
+    found = _BLANK.match(data, place, place + 100)
+    return (found[1].decode("utf-8", "replace"),) if found is not None else ()
+
+
+@dataclass(frozen=True)
+class _Folders:
+    """Where a shell stands, where it stood before, and what `pushd` put aside, the last one first."""
+    here: str = ""
+    before: str = AWAY
+    pile: tuple[str, ...] = ()
+
+    def after(self, name: str, words: tuple[str, ...]) -> _Folders:
+        """The folders behind one command. One that fails leaves the shell where it is; a text that has not moved yet may go on from another
+        one, whose folders are not known."""
+        failed = self if self.here else _Folders(AWAY)
+        stays = name != "cd" and "-n" in words
+        words = tuple(word for word in words if word == "-" or not re.fullmatch(r"-[LPen@]*-?", word))
+        turn = re.fullmatch(r"([+-])(\d{1,4})", words[0]) if len(words) == 1 and name != "cd" else None
+        if turn is not None or name == "popd" or name == "pushd" and not words:
+            held = (self.here, *self.pile)
+            count = 0 if turn is None and name == "popd" else 1 if turn is None else int(turn[2]) if turn[1] == "+" else len(held) - 1 - int(turn[2])
+            if len(held) < 2 or not 0 <= count < len(held) or turn is None and words:
+                return failed
+            if name == "popd":
+                held = held[:count] + held[count + 1:] if not stays else held[:1] + held[2:]
+            else:
+                held = (held[1], held[0], *held[2:]) if turn is None else held[count:] + held[:count]
+            return _Folders(held[0], self.here if held[0] != self.here else self.before, held[1:])
+        if len(words) > 1:
+            return failed
+        word = words[0] if words else "~"
+        goes = self.before if word == "-" else self.to(word)
+        if word == "-" and goes == AWAY:
+            return failed
+        if name == "cd":
+            return _Folders(goes, self.here, self.pile)
+        pile = (goes, *self.pile) if stays else (self.here, *self.pile)
+        pile = pile if len(pile) <= _PILE else (*pile[:_PILE - 1], AWAY)
+        return _Folders(self.here, self.before, pile) if stays else _Folders(goes, self.here, pile)
+
+    def to(self, word: str) -> str:
+        goes = whole_path(word, self.here) if word else self.here
+        return AWAY if goes.count("/") > _FOLDER_PARTS else "" if goes == "." else goes
 
 
 def _size(value: Any) -> int:
@@ -1090,7 +1160,7 @@ def _command(node: Any, place: Place, names: _Names, around: _Around, pick: dict
     redirects, fed, outer, opened = _redirects(node, word, around)
     group = around.group(outer)
     step = Step(place, node.start_point[0], name.removesuffix(".exe"), words, node, around.statement(outer), redirects, fed=fed,
-                group=word(group) if group is not None else "", folder=names.folder(node.start_byte))
+                group=word(group) if group is not None else "", folder=names.folder(node.start_byte), behind=names.folders[-1][1] if names.folders else "", head=word(cmd.head) if cmd.head is not None else name)
     return step, around.pipe(node) or opened
 
 
@@ -1293,15 +1363,37 @@ def steps_of_text(package: Package | None, path: str, line: int, text: str, *, d
         return
 
 
+_HEAD = re.compile(r"(?:~[\w.-]*|\$\([^()]*\)|\$\{[^{}]*\}|\$\w+)(?=/|\Z)")
+
+
 def whole_path(target: str, folder: str = "") -> str:
     """A path as the system takes it: from the folder the command stands in, without `.`, `..` and double strokes."""
     target = target.strip("\"'")
     if not target:
         return ""
-    if folder and not target.startswith(("/", "~", "$")):
+    if folder and re.match(r"[/~$%]|[A-Za-z]:[\\/]", target) is None:
         target = f"{folder}/{target}"
-    target = posixpath.normpath(target[:1000])
-    return "/" + target.lstrip("/") if target.startswith("/") else target
+    target = target[:1000]
+    held = _HEAD.match(target)
+    if held is None:
+        target = posixpath.normpath(target)
+        return "/" + target.lstrip("/") if target.startswith("/") else target
+    # what a variable holds is not known, so `..` behind it takes nothing away from it; above a home folder is the one of all of them
+    head, rest = held[0], posixpath.normpath(target[held.end():].lstrip("/") or ".")
+    if rest == ".":
+        return head
+    if head in ("~", "$HOME", "${HOME}") and (rest == ".." or rest.startswith("../")):
+        return posixpath.normpath(f"/home/user/{rest}")
+    return f"{head}/{rest}"
+
+
+def known(folder: str, instead: str) -> str:
+    """The folder a command stands in, with `instead` in the place of one that is not known (`AWAY`) and the rest kept: a rule gives the folder it
+    cares about, so `popd; cd .ssh` is `~/.ssh` for one that watches the home folder. Every rule that reads `Step.folder` takes it through here."""
+    if folder != AWAY and not folder.startswith(f"{AWAY}/"):
+        return folder
+    below = folder[len(AWAY) + 1:]
+    return whole_path(below, instead) if below else instead
 
 
 _STROKES = (".js", ".mjs", ".cjs", ".ts", ".tsx", ".jsx", ".go", ".rs", ".java", ".kt", ".c", ".h", ".cc", ".cpp", ".cs", ".swift", ".scala", ".dart", ".php")

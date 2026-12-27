@@ -303,7 +303,7 @@ def _act(name: str, words: list[str]) -> tuple[str, str] | None:
 
 def of_step(step: at.Step) -> tuple[str, str] | None:
     """`(what it makes, how bad it is)` of one shell command, None for a command that gives no right for good."""
-    name, words, folder = step.name, step.words, step.folder
+    name, words, folder = step.name, step.words, at.known(step.folder, "/etc")
     if name in ("find", "xargs"):
         return _worst(of_step(inner) for inner in at.started(step) if inner.name not in ("find", "xargs"))
     if name == "dd":

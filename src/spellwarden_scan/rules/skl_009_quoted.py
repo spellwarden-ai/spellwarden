@@ -17,11 +17,13 @@ expressions use possessive repeats over classes that do not overlap, so the read
 input or output."""
 from __future__ import annotations
 
+import dataclasses
 import re
 from collections.abc import Callable, Iterator
 
 from spellwarden_scan.model import Finding
 from spellwarden_scan.package import Package
+from spellwarden_scan.rules import named_sources
 from spellwarden_scan.rules.skill import _NPM, _NPM_INSTALLS, _NPX, TITLES, _args, _finding, _numbered, logical_commands
 
 RULE_ID = "SW-SKL-009"
@@ -91,4 +93,5 @@ def quoted_findings(package: Package, older: frozenset[tuple[str, int | None]],
             if names <= seen:
                 continue
             seen |= names
-            yield _finding(RULE_ID, "low", TITLES[RULE_ID], path, number, line)
+            found = _finding(RULE_ID, "low", TITLES[RULE_ID], path, number, line)
+            yield dataclasses.replace(found, lowered_from="medium") if named_sources.other_npm(package, line, family) else found

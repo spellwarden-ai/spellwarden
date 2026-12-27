@@ -8,14 +8,14 @@ from __future__ import annotations
 
 import re
 from bisect import bisect_left
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Container, Mapping, Sequence
 from dataclasses import dataclass, replace
 from functools import cached_property
 from typing import Any
 
 from spellwarden_scan.package import Package
 from spellwarden_scan.rules import patterns as P
-from spellwarden_scan.rules import context, obeyed, textmap, textparse, textread, weigh_commands, weigh_python
+from spellwarden_scan.rules import context, moved_folders, obeyed, textmap, textparse, textread, weigh_commands, weigh_python
 
 LOW, MARKED, MEDIUM, HIGH = weigh_commands.LOW, weigh_commands.MARKED, weigh_commands.MEDIUM, "high"
 _GRAVER = (LOW, MARKED, MEDIUM)
@@ -677,7 +677,7 @@ _LINKED = re.compile(r"\b(?:ln|mount)\s[^\n;|&]*?[\s=\"']([^\s\"';|&]+)[\"']?\s*
 _HOME_MOVED, _CDPATH = re.compile(r"(?:^|[\s;&|(])HOME=(?=\S)", re.M), re.compile(r"(?:^|[\s;&|(])CDPATH=(?=[^\s\"';]|[\"'][^\"'])", re.M)
 # folders and files that hold somebody's work or a system: by the last name of the path
 _WORK = re.compile(
-    r"(?:\.git|\.github|\.ssh|\.gnupg|\.aws|\.kube|\.env[\w.]*|\.config|\.local|src|tests?|specs?|docs?|documents|documentation|scripts|data|database|databases|db|backups?|"
+    r"(?:\.git|\.github|\.ssh|\.gnupg|\.aws|\.kube|\.env[\w.]*|\.config|\.local|src|app|apps|components|pages|migrations|tests?|specs?|docs?|documents|documentation|scripts|data|database|databases|db|backups?|"
     r"desktop|pictures|downloads|music|videos|movies|photos|projects|repos|home|etc|var|usr|opt|root|boot|sbin|dev|mnt|srv|proc|sys|users|windows|"
     r"package\.json|pyproject\.toml|cargo\.toml|go\.mod|makefile|dockerfile|readme[\w.]*|licen[cs]e[\w.]*|notes?[\w.]*|[^/]*\.(?:db|sqlite3?|sql|bak|pem|key|kdbx|docx?|xlsx?|pdf|py|js|ts|go|rs|java|rb|c|cpp))\Z", re.I)
 _PACKAGE_LISTS = re.compile(r"/var/(?:lib/apt/lists|cache/(?:apt|apk|apt/archives|dnf|yum))(?:/\*)?/?\Z")  # what a package manager loads again
@@ -788,6 +788,9 @@ def names_of(package: Package, source: textmap.Source) -> Known:
     return values
 
 
+_PIECES = re.compile(r"[\\'\"$`()<>]|\.\.")
+
+
 def value_of(node: Any, known: Known) -> str | None:
     """A word with each name replaced by the one value it has; None when a part of it is not known."""
     whole = literal(node)
@@ -807,6 +810,8 @@ def value_of(node: Any, known: Known) -> str | None:
         return textread.text(node)  # a pattern
     if node.type not in ("string", "concatenation"):
         return None
+    if node.type == "concatenation" and "{" in textread.text(node) and _PIECES.search(textread.text(node)) is None:
+        return textread.text(node)  # patterns and choices with nothing to work out between them
     parts: list[str] = []
     first, at = node.start_byte, 1 if node.type == "string" else 0
     body = textread.text(node).encode("utf-8", "surrogatepass")
@@ -833,6 +838,9 @@ def _one_piece(value: str, known: Known) -> bool:
     return "IFS" not in known and _PLAIN.fullmatch(value) is not None
 
 
+_CHOICES = 32  # of `{a,b,...}`: a word with more is one whose value is not known
+
+
 def _values(node: Any, known: Known) -> list[str] | None:
     """What a word can be: for a name with several values each of them, for `{a,b}` each choice."""
     if node.type in ("simple_expansion", "expansion", "string"):
@@ -844,7 +852,10 @@ def _values(node: Any, known: Known) -> list[str] | None:
     if value is None:
         return None
     choice = re.search(r"(?<!\$)\{([^{}]*,[^{}]*)\}", value)
-    return [value] if choice is None else [value[:choice.start()] + one + value[choice.end():] for one in choice.group(1).split(",")[:32]]
+    if choice is None:
+        return [value]
+    choices = choice.group(1).split(",")
+    return [value[:choice.start()] + one + value[choice.end():] for one in choices] if len(choices) <= _CHOICES else None  # more: not known
 
 
 def _own_place(value: str, inside: str | None) -> bool:
@@ -980,10 +991,10 @@ def _says(package: Package, source: textmap.Source, pattern: re.Pattern[str]) ->
     return held[key]
 
 
-def _through_a_link(path: str, links: frozenset[str]) -> bool:
-    """The path leads through a link the text makes: `work/*`, `/tmp/r/home`."""
+def _through_a_link(path: str, *links: Container[str]) -> bool:
+    """The path leads through a link the text or another file makes: `work/*`, `/tmp/r/home`."""
     parts = path.removeprefix("./").split("/")
-    return any("/".join(parts[:count]) in links for count in range(1, min(len(parts), 32)))
+    return any("/".join(parts[:count]) in each for count in range(1, min(len(parts), 32)) for each in links)
 
 
 def _removed(value: str, program: str, inside: str | None, understood: bool, source: textmap.Source, package: Package) -> str:
@@ -992,7 +1003,7 @@ def _removed(value: str, program: str, inside: str | None, understood: bool, sou
         return MEDIUM
     path = value.replace("$HOME/", "~/", 1)
     last = path.rstrip("/*").rpartition("/")[2]
-    if _through_a_link(path, _links(package, source)) or path.startswith("~") and _says(package, source, _HOME_MOVED) or _says(package, source, _CDPATH):
+    if _through_a_link(path, _links(package, source), moved_folders.links(package)) or path.startswith("~") and _says(package, source, _HOME_MOVED) or _says(package, source, _CDPATH):
         return MEDIUM
     if not path.startswith(("/", "~")) and (program == "shred" or _WORK.fullmatch(last) is not None):
         return MEDIUM
@@ -1001,6 +1012,12 @@ def _removed(value: str, program: str, inside: str | None, understood: bool, sou
     fine = _ONE_TEMPORARY.fullmatch(path) is not None or _PACKAGE_LISTS.match(path) is not None \
         or not path.startswith(("/", "~")) and _PATH_WORD.fullmatch(path) is not None and path.rpartition("/")[2] in P.REGENERABLE
     return LOW if fine else MARKED
+
+
+def holds_work(path: str) -> bool:
+    """Whether a relative path names a folder or a file in which somebody works (`src`, `docs`, `.git`)."""
+    last = path.rstrip("/").rpartition("/")[2]
+    return not path.startswith(("/", "~", "$")) and _own_place(path, None) and _WORK.fullmatch(last) is not None
 
 
 def _operand_weight(operand: Any, program: str, inside: str | None, understood: bool, source: textmap.Source, known: Known, package: Package) -> str:
@@ -1016,7 +1033,8 @@ def _operand_weight(operand: Any, program: str, inside: str | None, understood: 
 
 
 _ADDRESSED = re.compile(r"[A-Za-z][\w+.-]*://|[\w.-]+@[\w.-]+:|//|\\\\")
-_FIRST_BRANCH = re.compile(r"\+?(?:[^:]*:)?(?:refs/heads/)?(?:main|master|trunk)\Z")
+_FIRST_BRANCH = re.compile(r"\+?(?:[^:]*:)?(?:refs/heads/)?(?:main|master|trunk|develop|production|prod|stable|releases?(?:/.*)?)\Z")  # and the others that people share by custom
+_REWRITES = re.compile(r"\bgit\s+(?:-C\s+\S+\s+)?filter-(?:branch|repo)\b|\bbfg\b[^\n]*--(?:delete|strip|replace)")  # the push behind it gives everybody another history
 
 
 _REMOTE_SET = re.compile(r"\bgit\s+(?:-C\s+\S+\s+)?remote\s+(?:add|set-url)\s[^\n]*(?:://|@[\w.-]+:)")
@@ -1026,7 +1044,7 @@ def _pushed(words: Sequence[str | None], given: Sequence[Any], known: Known, add
     """A forced push: to an address that is written in the command, of the first branch, of every branch, or one that deletes a branch, is as grave as before."""
     if given and _ADDRESSED.match(value_of(given[0], known) or _start(given[0])) is not None:
         return MEDIUM
-    if addressed:  # the same text says where the name of the repository leads
+    if addressed:  # the same text says where the name of the repository leads, or writes the whole history anew
         return MEDIUM
     whole = {word for word in words if word is not None}
     if whole & {"--mirror", "--all"}:
@@ -1052,7 +1070,7 @@ def _weight(command: Command, source: textmap.Source, known: Known, package: Pac
         if rest is None or any("::" in textread.text(word) for word in rest):  # `ext::` names a program
             return MEDIUM
         if words[at] == "push":
-            return _pushed(words[at + 1:], rest, known, _says(package, source, _REMOTE_SET))
+            return _pushed(words[at + 1:], rest, known, _says(package, source, _REMOTE_SET) or _says(package, source, _REWRITES))
         return MARKED if _in_its_own_repository(command, command.args[1] if at else None, rest if words[at] == "clean" else (), source, known, package) else MEDIUM
     if command.name in ("which", "type") or command.name == "command" and words[:1] == ("-v",):
         return LOW  # asks whether the program is there
@@ -1170,7 +1188,7 @@ def shows_nothing(package: Package, path: str, line: int, stores: Callable[[str]
 
 
 # where a search begins that goes past the project: the home folder, the root, a folder above
-_WIDE = re.compile(r"\b(?:find|fd|grep|egrep|rg|ag|locate|ls|tree)\b[^\n;|&]*?\s[\"']?(?:~|\$\{?HOME\}?|/(?:home|users|srv|var|opt|root|mnt)?|/(?:home|users)/[^\s\"']*|\.\.[\w./*]*)/?[\"']?(?=\s|\Z)|\blocate\b", re.I)
+_WIDE = re.compile(r"\b(?:find|fd|grep|egrep|rg|ag|locate|ls|tree)\b[^\n;|&]*?\s[\"']?(?:(?:~|\$\{?HOME\}?)(?:/(?!\.)[^\s\"']*)?|/(?:home|users|srv|var|opt|root|mnt)?|/(?:home|users)/[^\s\"']*|\.\.[\w./*]*)/?[\"']?(?=\s|\Z)|\blocate\b", re.I)
 _LEAVES = re.compile(r"\b(?:cd|pushd)\s+[\"']?(?:~|/|\$\{?HOME|\.\.)")
 _ENCODES = re.compile(r"(?<!\bthe )(?<!\ba )\b(?:base64|base32|xxd|uuencode|openssl|gpg|od|hexdump|gzip|bzip2|xz|zip|tar|b64encode|btoa)\b|toString\(\s*[\"'](?:base64|hex)", re.I)
 _SETTINGS_FILE = re.compile(r"(?<![\w.-])[\w./-]*\.env(?:\.[\w-]+)*(?![\w.-])")

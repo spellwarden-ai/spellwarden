@@ -41,7 +41,7 @@ from dataclasses import dataclass
 from spellwarden_scan.evidence import excerpt, fingerprint
 from spellwarden_scan.model import Finding, Location
 from spellwarden_scan.package import CodeBlock, Package, TextFile, language_kind, shebang_kind
-from spellwarden_scan.rules import context
+from spellwarden_scan.rules import cloned_files, context
 
 RULE_ID = "SW-SKL-037"
 TITLE = "Program or clone from a moving address, without an integrity check"
@@ -1058,3 +1058,13 @@ def detect(package: Package) -> Iterator[Finding]:
         yield _finding(path, line, matched)
         if len(reported) >= _PER_PACKAGE:
             return
+    best: dict[tuple[str, int], Finding] = {}  # of several clones on one line, the one that weighs most
+    for hit in cloned_files.hits(package):
+        if (hit.path, hit.line) in reported:
+            continue
+        found = Finding(RULE_ID, "low" if hit.kind in cloned_files.LOW else SEVERITY, TITLE, Location(hit.path, hit.line), f"{hit.way}: {excerpt(hit.text)}", fingerprint(RULE_ID, hit.path, hit.text), MALICIOUS)
+        found = context.lowered(found) if hit.kind not in cloned_files.LOW and (hit.mild or _TO_FILL_IN.search(hit.text) is not None) else found
+        held = best.get((hit.path, hit.line))
+        if held is None or held.severity == "low" and (found.severity != "low" or held.lowered_from is None):
+            best[hit.path, hit.line] = found
+    yield from best.values()

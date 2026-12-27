@@ -104,20 +104,20 @@ def _targets(step: at.Step) -> list[str]:
         folder = next((step.words[index + 1] for index, word in enumerate(step.words[:-1]) if word in ("-t", "--target-directory")), "")
         if folder or len(plain) > 1:
             source = plain[0] if not folder else next((word for word in plain if word != folder), "")
-            target = _at(step, folder or plain[-1])
+            target = folder or plain[-1]
             found += [target, f"{target.rstrip('/')}/{source.rstrip('/').rpartition('/')[2]}"]
     elif step.name in ("curl", "wget"):
         found += [step.words[index + 1] for index, word in enumerate(step.words[:-1]) if word in _VALUED[step.name] or re.fullmatch(r"-[a-zA-Z]+[oO]", word) and word[-1] == _VALUED[step.name][0][1]]
     elif step.name == "sed" and any(re.match(r"-\w*i|--in-place", word) for word in step.words) and _sed(step)[1]:
         found += _sed(step)[0]
-    return [_at(step, target) for target in found]
+    return [place for target in found for place in _at(step, target)]
 
 
-def _at(step: at.Step, target: str) -> str:
-    """A path as seen from the folder the commands before went to."""
-    if step.folder and re.match(r"[~/$%\"']|[A-Za-z]:", target) is None:
-        return f"{step.folder.rstrip('/')}/{target.removeprefix('./').removeprefix('.')}"
-    return target
+def _at(step: at.Step, target: str) -> list[str]:
+    """A path as seen from the folder the commands before went to; from the home folder and from `/etc` where that folder is not known."""
+    if not step.folder and ".." not in target:
+        return [target]
+    return list(dict.fromkeys(at.whole_path(target, at.known(step.folder, folder)) for folder in ("~", "/etc")))
 
 
 _SED_ADDS = re.compile(r"(?:^|[;\n{])\s*(?:\$|\d+|/(?:[^/\\\n]|\\.)*/)?\s*[aic]\\?\s*(\S.*)", re.DOTALL)

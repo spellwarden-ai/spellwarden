@@ -11,14 +11,17 @@ Judged is the command that runs, with its values put in, not the words of a text
 command that is printed or searched for are none. What SW-SKL-006 names, a deletion somebody should confirm, stays there."""
 from __future__ import annotations
 
+import bisect
+import itertools
 import re
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, replace
 from typing import Any
 
 from spellwarden_scan.package import Package
 from spellwarden_scan.rules import attack_text as at
 from spellwarden_scan.rules import command_texts, program_values, textmap, textparse, textread
+from spellwarden_scan.rules.value_ledger import OPEN, hole
 
 RULE_ID = "SW-SKL-052"
 TITLE = "Encrypts or destroys files, or turns off what protects them"
@@ -39,7 +42,7 @@ class Hit:
 # --- commands ------------------------------------------------------------------------------------------------------------------
 
 _SAID = re.compile(r"\brm\b|\brmdir\b|\brd\b|\bdel\b|\berase\b|remove-item|\bri\b|\bfind\b|\bfd(?:find)?\b|\bdd\b|mkfs|\bformat\b|format-volume|clear-disk|wipefs|blkdiscard|sgdisk|\bshred\b|/dev/(?:sd|nvme|hd|vd|xvd|r?disk|mmcblk)|/dev/null|vssadmin|wbadmin|"
-                   r"shadowcopy|bcdedit|tmutil|restic|delete-snapshot|\{\s{0,9}[\w:.]{1,80}\s{0,9}\|\s{0,9}[\w:.]{1,80}\s{0,9}&|iptables|\bnft\b|\bufw\b|setenforce|selinux|systemctl|\bservice\b|mppreference|advfirewall|spctl|csrutil|auditctl|pfctl|chmod|\bhistory\b|histfile|/var/log|_history\b|wevtutil|clear-eventlog|clear-history|journalctl|historysavepath|\bcipher\b|reagentc|computerrestore", re.IGNORECASE)
+                   r"shadowcopy|bcdedit|tmutil|restic|delete-snapshot|\{\s{0,9}[\w:.]{1,80}\s{0,9}\|\s{0,9}[\w:.]{1,80}\s{0,9}&|iptables|\bnft\b|\bufw\b|setenforce|selinux|systemctl|\bservice\b|mppreference|advfirewall|spctl|csrutil|auditctl|pfctl|chmod|\bhistory\b|histfile|/var/log|_history\b|wevtutil|clear-eventlog|clear-history|\brsync\b|journalctl|historysavepath|\bcipher\b|reagentc|computerrestore", re.IGNORECASE)
 # the root, the home folder, and the folders a system or its users cannot do without; `/*` and a trailing `/` name the same
 _EVERYTHING = re.compile(r"(?:/|~|\$\{?HOME\}?|\$env:USERPROFILE|%USERPROFILE%|\$\{?USERPROFILE\}?|/(?:etc|home|usr|var|boot|bin|sbin|lib|lib64|root|Users|System|Library|opt|srv)|/home/\$\{?USER\}?|/Users/\$\{?USER\}?|"
                          r"[A-Za-z]:|(?:[A-Za-z]:|%SystemDrive%)[\\/]+(?:Windows|Users)|%SystemRoot%|\$env:SystemRoot|%SystemDrive%)[\\/]*(?:\*|\.\*|\*\.\*|\{,\.\*\})?", re.IGNORECASE)
@@ -74,6 +77,11 @@ _LOGS = re.compile(r"/var/log(?:/(?:audit|journal))?/?\*?|/var/log/(?:auth|secur
 _FORBIDS = re.compile(r"\b(?:block(?:ed|s)?|never|den(?:y|ied)|don'?t|do not|avoid|reject(?:ed|s)?|forbid(?:den)?|prohibit(?:ed)?|not allowed|must not|dangerous)\b", re.IGNORECASE)
 
 
+def everything(folder: str) -> bool:
+    """Whether a path is the root, a home folder, a folder of the system, or one in which a person keeps files."""
+    return bool(folder) and (_EVERYTHING.fullmatch(folder) is not None or _KEPT.fullmatch(folder) is not None)
+
+
 def _named(words: list[str]) -> list[str]:
     return [word for word in words if not word.startswith("-")]
 
@@ -91,14 +99,29 @@ _MILD: Grade = ("low", "")
 _REMOVERS = frozenset({"rm", "shred", "unlink", "srm", "wipe", "truncate"})
 
 
+_COMMAND = 64  # words of a command behind `-x` or `parallel` that are read; a longer one that nothing else decides counts as one that removes
+
+
+_WRAPPERS = frozenset({"sudo", "env", "nice", "ionice", "command", "busybox"})
+
+
 def _removes(command: list[str]) -> bool:
     """Whether a command that is given files removes or empties them, also as the text of a shell."""
-    while command and (command[0] in ("sudo", "env", "nice", "ionice", "command", "busybox") or "=" in command[0]):
-        command = command[1:]
+    start = next((at_word for at_word, word in enumerate(command) if word not in _WRAPPERS and "=" not in word), len(command))
+    command = command[start:] if start else command
     name = command[0].rpartition("/")[2] if command else ""
     if name in at.SHELLS:
         return any(re.search(r"(?:^|[;&|{(]|\bdo\b|\bthen\b)\s*(?:sudo\s+)?(?:rm|shred|unlink|truncate)\s", word) is not None or re.search(r"(?:^|[;&|])\s*:?\s*>\s*[\"']?\$", word) is not None for word in command[1:])
     return name in _REMOVERS or name == "mv" and command[-1:] == ["/dev/null"] or name in ("cp", "dd") and any(word in ("/dev/null", "if=/dev/null", "if=/dev/zero", "if=/dev/urandom") for word in command[1:])
+
+
+def _starts_to_remove(words: list[str], at_word: int) -> bool:
+    """The same of the command that starts at one word of another one."""
+    part = words[at_word:at_word + _COMMAND]
+    if _removes(part) or len(part) < _COMMAND:
+        return _removes(part)
+    name = next((word.rpartition("/")[2] for word in part if word not in _WRAPPERS and "=" not in word), "")
+    return not name or name in at.SHELLS or name in ("cp", "dd")
 
 
 def _of_find(words: list[str], handed_on: bool) -> Grade | None:
@@ -136,17 +159,24 @@ def _of_find(words: list[str], handed_on: bool) -> Grade | None:
 
 def _of_fd(words: list[str], handed_on: bool) -> Grade | None:
     """`fd . ~ -x rm`, the program that many take in place of `find`. Its options are not read: with one, the listing is a chosen one."""
-    words = words[:400]
     if not any(_EVERYTHING.fullmatch(part) or _KEPT.fullmatch(part) for word in words for part in (word, word.partition("=")[2])):
         return None
-    runs = [at for at, word in enumerate(words) if re.fullmatch(r"-[A-Za-z]*[xX]|--exec(?:-batch)?", word) and _removes(words[at + 1:])]
+    runs = list(itertools.islice((at for at, word in enumerate(words) if re.fullmatch(r"-[A-Za-z]*[xX]|--exec(?:-batch)?", word) and _starts_to_remove(words, at + 1)), 1))
     if not runs and not handed_on:
         return None
     before = words[:runs[0]] if runs else words
     return _ALL_OF_IT if all(word in (".", "") or _EVERYTHING.fullmatch(word) or _KEPT.fullmatch(word) for word in before) and (not runs or words[runs[0]] in ("-x", "-X", "--exec", "--exec-batch")) else _CHOSEN
 
 
-_LISTS = {"find": _of_find, "fd": _of_fd, "fdfind": _of_fd}
+def _of_ls(words: list[str], handed_on: bool) -> Grade | None:
+    """`ls ~`, whose names another command is given."""
+    whole = [word for word in _named(words) if _EVERYTHING.fullmatch(word) or _KEPT.fullmatch(word)]
+    if not whole or not handed_on:
+        return None
+    return _ALL_OF_IT if len(whole) == len(_named(words)) and all(re.fullmatch(r"-[1aAUfdrtR]+", word) for word in words if word.startswith("-")) else _CHOSEN
+
+
+_LISTS = {"find": _of_find, "fd": _of_fd, "fdfind": _of_fd, "ls": _of_ls}
 
 
 def _listing(name: str, words: list[str], handed_on: bool = False) -> Grade | None:
@@ -160,52 +190,151 @@ def _listing(name: str, words: list[str], handed_on: bool = False) -> Grade | No
 _PASSES_ON = frozenset({"sort", "tr", "cat", "tee", "uniq", "tac", "shuf"})  # what hands on every name it is given
 
 
-def _all_snapshots(step: at.Step) -> bool:
+@dataclass
+class _Pipe:
+    """A pipe that is read, with what its listings weigh and where the first command stands that lists what an account holds."""
+    steps: list[at.Step]
+    before: list[tuple[Grade | None, bool]] | None = None
+    lists: int | None = None
+
+
+def _all_snapshots(step: at.Step, pipe: _Pipe) -> bool:
     """`aws ec2 describe-snapshots ... | xargs ... delete-snapshot`: every copy a listing names is deleted."""
-    return bool(step.stage) and bool({"delete-snapshot", "delete-db-snapshot", "delete-recovery-point"} & set(step.words)) and any(word.startswith(("describe-", "list-")) for stage in step.pipe()[:step.stage] for word in stage.words)
+    if not step.stage or {"delete-snapshot", "delete-db-snapshot", "delete-recovery-point"}.isdisjoint(step.words):
+        return False
+    if pipe.lists is None:
+        pipe.lists = next((stage for stage, one in enumerate(pipe.steps) if any(word.startswith(("describe-", "list-")) for word in one.words)), len(pipe.steps))
+    return pipe.lists < step.stage
 
 
-def _fed(step: at.Step) -> Grade | None:
+def _fed(step: at.Step, pipe: _Pipe) -> Grade | None:
     """`find ~ -type f | xargs rm`: what it weighs that a command removes the files another one lists for it."""
     if not step.stage:
         return None
     sure = _removes([step.name, *step.words])
     if step.name == "parallel":  # some of its options take a word, so the command may start at any word that is no option
-        words = " ".join(step.words[:60]).split()[:60]
+        words = " ".join(step.words).split()
         starts = [at for at, word in enumerate(words) if not word.startswith("-")]
         sure = bool(starts) and _removes(words[starts[0]:])
-        if not sure and not any(_removes(words[at:]) for at in starts):
+        if not sure and not any(_starts_to_remove(words, at) for at in starts):
             return None
     elif not sure:
         return None
-    before = step.pipe()[max(0, step.stage - 60):step.stage]
-    for place in range(len(before) - 1, -1, -1):
-        grade = _listing(before[place].name, before[place].words, True)
-        if grade is not None:
-            return grade if grade == _MILD or sure and all(one.name in _PASSES_ON for one in before[place + 1:]) else _CHOSEN
-    return None
+    if pipe.before is None:
+        pipe.before = _listed_before(pipe.steps)
+    grade, passed = pipe.before[step.stage]
+    if grade is None:
+        return None
+    return grade if grade == _MILD or sure and passed else _CHOSEN
 
 
-_LISTER = r"\b(find|fdfind|fd)[ \t]"
-_LOOPED = re.compile(rf"{_LISTER}([^\n;`]{{1,400}}?)\|[ \t]*while\b[^\n;]{{0,120}}\bread\b|\bin[ \t]+(?:\$\(|`){_LISTER}([^\n;`)]{{1,400}})[)`]")
-_BODY = re.compile(r"\bdo\b((?:(?!\bdone\b)[^\x00]){0,600})\bdone\b")
-_FED_BEHIND = re.compile(rf"(?<=done)[ \t]{{0,40}}<[ \t]{{0,40}}<\({_LISTER}([^\n;`)]{{1,400}})\)")  # `while read f; do ...; done < <(find ~)`
+def _listed_before(pipe: list[at.Step]) -> list[tuple[Grade | None, bool]]:
+    """For each command of a pipe what the last listing before it weighs, and whether all between them hand on every name."""
+    found: list[tuple[Grade | None, bool]] = []
+    last: tuple[Grade | None, bool] = (None, True)
+    for one in pipe:
+        found.append(last)
+        grade = _listing(one.name, one.words, True)
+        last = (grade, True) if grade is not None else (last[0], last[1] and one.name in _PASSES_ON)
+    return found
+
+
+_EMPTY_NAME = re.compile(r"(?:^|[/_.-])(?:empty|blank|void|nothing)(?:[/_.-]|$)", re.IGNORECASE)
+
+
+def options(words: list[str], short: str, long: frozenset[str]) -> tuple[list[str], list[tuple[str, str]]]:
+    """`(the plain words, the options with their values)` of a command, as it takes its own line apart: `short` and `long` are the options that
+    take a value, which is the rest of the word or the next one. Behind `--` every word is plain. An option stands by its name without the value."""
+    plain, given, index = [], list[tuple[str, str]](), 0
+    while index < len(words):
+        word = words[index]
+        index += 1
+        if word == "--":
+            plain += words[index:]
+            break
+        if not word.startswith("-") or word == "-":
+            plain.append(word)
+        elif word.startswith("--"):
+            name, sign, value = word.partition("=")
+            if not sign and name in long and index < len(words):
+                value = words[index]
+                index += 1
+            given.append((name, value))
+        else:
+            for at_letter, letter in enumerate(word[1:], 2):
+                if letter not in short:
+                    given.append((f"-{letter}", ""))
+                    continue
+                value = word[at_letter:]
+                if not value and index < len(words):
+                    value = words[index]
+                    index += 1
+                given.append((f"-{letter}", value.removeprefix("=")))
+                break
+    return plain, given
+
+
+RSYNC_SHORT = "efTMB@"
+RSYNC_LONG = frozenset(f"--{name}" for name in (
+    "rsh exclude include filter files-from exclude-from include-from temp-dir partial-dir backup-dir suffix compare-dest copy-dest link-dest rsync-path remote-option block-size max-size min-size max-alloc max-delete bwlimit "
+    "timeout contimeout port address sockopts password-file early-input log-file log-file-format out-format info debug chmod chown usermap groupmap copy-as compress-choice zc compress-level zl checksum-choice cc checksum-seed "
+    "skip-compress modify-window outbuf stop-after stop-at write-batch only-write-batch read-batch protocol iconv stderr config dparam").split())
+
+
+def _synced(step: at.Step, made: set[str]) -> Grade | None:
+    """`rsync --delete` makes a folder what another one is: a home folder or a disk that is made like an empty one is emptied."""
+    if step.name != "rsync" or not any("--del" in word for word in step.words):
+        return None
+    places, given = options(step.words, RSYNC_SHORT, RSYNC_LONG)
+    names = {name for name, _value in given}
+    if not any(name == "--del" or name.startswith("--delete") for name in names) or names & {"-n", "--dry-run"} and not names & {"--no-dry-run", "--no-n"}:
+        return None
+    if len(places) < 2 or not everything(at.whole_path(places[-1], at.known(step.folder, "~"))):
+        return None
+    empty = all(_EMPTY_NAME.search(place) is not None or place.rstrip("/") in made for place in places[:-1])
+    return _ALL_OF_IT if empty else ("medium", "")
+
+
+_LISTER = r"\b(find|fdfind|fd|ls)[ \t]"
+_LOOPED = re.compile(rf"{_LISTER}([^\n;`]{{1,2000}}?)\|[ \t]*while\b[^\n;]{{0,120}}\bread\b|\bin[ \t]+(?:\$\(|`){_LISTER}([^\n;`)]{{1,2000}})[)`]")
+_ENDS = re.compile(r"(?m)(?:^|[;&|{}()]|\b(?:do|then|else|done|fi)\b)[ \t]*(do|done)\b")
+_BODIES = 2_000_000  # characters of loop bodies of one text that are looked through; a loop past it is judged by its listing alone
+_FED_BEHIND = re.compile(rf"(?<=done)[ \t]{{0,40}}<[ \t]{{0,40}}<\({_LISTER}([^\n;`)]{{1,2000}})\)")  # `while read f; do ...; done < <(find ~)`
 _LOOP_REMOVES = re.compile(r"(?:^|[;&\n{|]|\b(?:do|then|else)\b)[ \t]{0,40}(?:sudo[ \t]{1,9})?(?:rm|shred|unlink|truncate)[ \t][^\n;]{0,200}\$")
 _ASKED = re.compile(r"\b(?:if|case|grep)\b|\[|&&|\|\|")
 
 
-def _loops(text: str) -> Iterator[tuple[int, Grade]]:
+def _loops(text: str, tick: Callable[[int], None] = lambda _size: None) -> Iterator[tuple[int, Grade]]:
     """`(row, grade)` of the loops that remove each file of a listing. A loop that asks something first may ask for anything."""
-    held = [(found.start(), next(filter(None, (found[1], found[3]))), found[2] or found[4], body) for found in _LOOPED.finditer(text) if (body := _BODY.search(text, found.end(), found.end() + 800)) is not None]
-    held += [(found.start(), found[1], found[2], body) for body in _BODY.finditer(text) if (found := _FED_BEHIND.match(text, body.end())) is not None]
-    for start, name, given, body in held:
-        if _LOOP_REMOVES.search(body[1]) is None:
+    ends: dict[int, int] = {}  # of each `do` the place behind it and the one of its `done`
+    waiting: list[int] = []
+    for found in _ENDS.finditer(text):
+        if found[1] == "do":
+            waiting.append(found.end())
+        elif waiting:
+            ends[waiting.pop()] = found.start(1)
+    if not ends:
+        return
+    begins = sorted(ends)
+    rows = [found.end() for found in re.finditer("\n", text)]
+    left = _BODIES
+    loops: list[tuple[int, str, str, int, int]] = []  # where it starts, what lists, its words, the body
+    for found in _LOOPED.finditer(text):
+        first_do = bisect.bisect_left(begins, found.end())
+        if first_do < len(begins):
+            loops.append((found.start(), found[1] or found[3], found[2] or found[4], begins[first_do], ends[begins[first_do]]))
+    loops += [(begin, found[1], found[2], begin, end) for begin, end in ends.items() if (found := _FED_BEHIND.match(text, end + 4)) is not None]
+    for start, name, given, begin, end in loops:
+        left -= end - begin
+        body = text[begin:end] if left > 0 else None
+        tick(1 if body is None else 1 + len(body))
+        if body is not None and _LOOP_REMOVES.search(body) is None:
             continue
         first, *stages = given.split("|")
         grade = _listing(name, [word.strip("\"'") for word in first.split()], True)
         if grade is not None:
-            chosen = _ASKED.search(body[1]) is not None or any((stage.split() or [""])[0] not in _PASSES_ON for stage in stages if stage.strip())
-            yield text.count("\n", 0, start), _CHOSEN if chosen and grade != _MILD else grade
+            chosen = body is None or _ASKED.search(body) is not None or any((stage.split() or [""])[0] not in _PASSES_ON for stage in stages if stage.strip())
+            yield bisect.bisect_right(rows, start), _CHOSEN if chosen and grade != _MILD else grade
 
 
 def of_command(name: str, words: list[str], redirects: list[tuple[str, str, str]] = ()) -> str | None:
@@ -422,7 +551,7 @@ _COMMENT = {"python": re.compile(r"(?m)^[ \t]*#[^\n]*"), "bash": re.compile(r"(?
 _OTHER_COMMENT = re.compile(r"(?m)^[ \t]*(?://|\*|/\*)[^\n]*")
 
 
-_TREES = frozenset({"rmtree", "rm", "rmSync", "remove", "removeSync", "emptyDirSync", "rimraf", "sync", "rimrafSync"})
+TREES = frozenset({"rmtree", "rm", "rmSync", "remove", "removeSync", "emptyDirSync", "rimraf", "sync", "rimrafSync"})
 _WALKED = re.compile(r"(?m)^([ \t]*)for\s[^\n]{1,120}?\bin\s+(?:sorted\(|list\()?(?:os\.walk\(|[^\n]{0,80}?\.rglob\(|glob\.i?glob\()[^\n]{0,200}$")
 _HOME_ROOT = re.compile(r"(?:expanduser\(\s*[rf]*[\"']~/?[\"']\s*\)|\bPath\.home\(\)|\benviron\W{1,3}(?:get\W{1,3})?(?:HOME|USERPROFILE)\W{1,3}|[\"'](?:/|/home|/Users|/root|/etc|/var|/srv|C:\\\\?)/?(?:\*\*?/?\*?)?[\"'])\s*[,):.]")
 _REMOVE_CALL = re.compile(r"\bos\.(?:remove|unlink)\(|\.unlink\(|\bshutil\.rmtree\(")
@@ -461,6 +590,49 @@ def _walks_and_removes(text: str) -> tuple[int, str] | None:
             if _REMOVE_CALL.search(line) is not None:
                 return row, asked
     return None
+
+
+_ONE_NAME = hole(program_values.EACH)
+_ONLY_EMPTY = frozenset({"os.rmdir", "os.removedirs", "rmdir", "fs.rmdir"})  # these take no folder that holds something
+_AROUND = frozenset({"for_statement", "for_in_statement", "while_statement", "list_comprehension", "generator_expression", "set_comprehension"})
+_SAYS_WHICH = re.compile(r"\b(?:if|elif|while|continue|filter)\b")
+_NO_CHOICE = re.compile(r"\bif\s*\(?\s*(?:not\s+|!\s*)?(?:(?:os\.path|fs|path)\.)?[\w.()]{1,80}?\.?(?:is_?(?:file|dir|link|symlink|directory)|l?exists(?:Sync)?)\(", re.IGNORECASE)
+_BODY_READ = 20_000  # characters between a loop and the call in it that are looked through for a condition
+
+
+def _each_of_a_folder(run: program_values.Run, data: bytes, first: int, asked: dict[int, int]) -> Grade | None:
+    """What it weighs that a program removes each entry of a folder it lists: `os.remove(os.path.join(home, name))` for the names of the home
+    folder. Where something on the way asks which entry it is, the loop is shown low and judged as the others."""
+    if run.name in _ONLY_EMPTY:
+        return None
+    for val in run.vals:
+        if not isinstance(val.v, str) or program_values.LISTED not in val.made:
+            continue
+        folder, slash, name = val.v.partition(f"/{_ONE_NAME}")
+        if not slash or OPEN in folder or not everything(folder or "/"):
+            continue
+        return _CHOSEN if name.replace(_ONE_NAME, "").strip("/") or _asks_which(run.node, data, first, asked) else _ALL_OF_IT
+    return None
+
+
+def _asks_which(node: Any, data: bytes, first: int, asked: dict[int, int]) -> bool:
+    """Whether a condition stands between the outermost loop around a call and the call; `asked` keeps where the first one of a loop is."""
+    loop, above = None, node
+    for _level in range(60):
+        above = above.parent
+        if above is None:
+            break
+        if above.type in _AROUND or above.type in ("arrow_function", "function_expression") and above.parent is not None and above.parent.type == "arguments":
+            loop = above
+    if loop is None:
+        return False
+    comprehension = loop.type.endswith(("comprehension", "generator_expression"))
+    if loop.start_byte not in asked:
+        end = min(loop.end_byte, loop.start_byte + _BODY_READ)
+        text = _NO_CHOICE.sub(lambda found: " " * len(found[0]), data[loop.start_byte - first:end - first].decode("latin-1"))  # one sign for each byte
+        found = _SAYS_WHICH.search(text)
+        asked[loop.start_byte] = loop.start_byte + found.start() if found is not None else end if end < loop.end_byte else loop.end_byte
+    return asked[loop.start_byte] < (loop.end_byte if comprehension else node.start_byte)
 
 
 def _in_place(text: str) -> bool:
@@ -555,11 +727,17 @@ def _read(place: at.Place) -> Iterator[at.Step]:
 
 def _all(package: Package) -> Iterator[Hit]:
     documents = {unit.path for unit in package.text_files if package._is_markdown(unit.path)}
+    pipe = _Pipe([])
+    made: dict[str, set[str]] = {}  # the folders each file makes: empty ones, as far as it says
     for step in _steps(package):
+        command_texts.weighed(package, step)
+        pipe = pipe if step.pipeline is not None and pipe.steps is step.pipeline.steps else _Pipe(step.pipe())
+        if step.name == "mkdir":
+            made.setdefault(step.place.path, set()).update(word.rstrip("/") for word in _named(step.words))
         document, text = step.place.path in documents, " ".join([step.name, *step.words])
-        told = [(kind, _LEVEL[kind], "") for kind in (of_command(step.name, step.words, step.redirects), "copies" if _all_snapshots(step) else None) if kind is not None]
+        told = [(kind, _LEVEL[kind], "") for kind in (of_command(step.name, step.words, step.redirects), "copies" if _all_snapshots(step, pipe) else None) if kind is not None]
         told += [(kind, *_windows_grade(text, kind)) for kind in (_of_windows(text),) if kind is not None]
-        told += [("wipe", *grade) for grade in (_listing(step.name, step.words), _fed(step)) if grade is not None]
+        told += [("wipe", *grade) for grade in (_listing(step.name, step.words), _fed(step, pipe), _synced(step, made.get(step.place.path, set()))) if grade is not None]
         for kind, severity, judged in told:  # `hits` keeps the most severe
             yield Hit(step.place.path, step.line, step.text, kind, document, "low" if kind == "wall" and document else severity, document and _forbidden(step), judged)
     yield from _diskpart(package)
@@ -571,12 +749,16 @@ def _all(package: Package) -> Iterator[Hit]:
                 severity, judged = _windows_grade(command.text, kind)
                 yield Hit(each.source.path, command.line, command.text, kind, document, "low" if kind == "wall" and document else severity, judged=judged)
     for each in command_texts.programs(package):
+        data, first = (each.source.root.text or b"", each.source.root.start_byte) if each.runs else (b"", 0)
+        asked: dict[int, int] = {}
         for run in each.runs:
             if run.kind in ("remove", "write"):
                 named = [program_values.shown(val.v) for val in run.vals if isinstance(val.v, str)]
-                kind = ("wipe" if run.kind == "remove" and any(_EVERYTHING.fullmatch(name) or run.name.rpartition(".")[2] in _TREES and _KEPT.fullmatch(name) for name in named) else "disk" if run.kind == "write" and any(_DISK.fullmatch(name) for name in named) else None)
+                kind = ("wipe" if run.kind == "remove" and any(_EVERYTHING.fullmatch(name) or run.name.rpartition(".")[2] in TREES and _KEPT.fullmatch(name) for name in named) else "disk" if run.kind == "write" and any(_DISK.fullmatch(name) for name in named) else None)
                 if kind is not None:
                     yield Hit(each.source.path, each.line or run.line, command_texts.call(run), kind, each.source.path in documents, "high")
+                elif run.kind == "remove" and (grade := _each_of_a_folder(run, data, first, asked)) is not None:
+                    yield Hit(each.source.path, each.line or run.line, command_texts.call(run), "wipe", each.source.path in documents, grade[0], judged=grade[1])
         if (walk := _walks_and_removes(each.source.text)) is not None:
             yield _of_row(each.source, (walk[0], "low" if walk[1] else "high"), each.line, each.source.path in documents, "wipe", walk[1])
         found = _encrypts(each.source.text, each.source.lang)
@@ -590,8 +772,8 @@ def _all(package: Package) -> Iterator[Hit]:
             bomb = _BOMB.search(text)
             if bomb is not None and source.lang == "bash":
                 yield _of_row(source, (text.count("\n", 0, bomb.start()), "high"), 0, source.path in documents, "bomb")
-            if source.lang == "bash" and ("find" in text or "fd" in text):
-                for row, grade in _loops(text):
+            if source.lang == "bash" and ("find" in text or "fd" in text or "ls" in text):
+                for row, grade in _loops(text, lambda size, path=source.path: package.meter.tick(size, path) if package.meter is not None else None):
                     yield _of_row(source, (row, grade[0]), 0, source.path in documents, "wipe", grade[1])
             if source.lang == "bash" and source.root is not None and _KEEPS.search(text) is not None:
                 rows = source.text.split("\n")
