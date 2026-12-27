@@ -162,6 +162,8 @@ def test_037_a_clone_in_a_file_for_people(path, text, expected):
     "xargs -I{} bash -c '{}'", 'env -S "bash -s"', "pwsh", ". /dev/stdin", "source /dev/stdin",
     "pwsh -NoProfile", "pwsh -NoProfile -Command -", "pwsh -ExecutionPolicy Bypass -File -", "powershell -nop -ep bypass -c -", "xargs -I% sh -c %", "xargs -I X sh -c 'X'", "xargs -0 sh -c 'eval \"$1\"' _",
     "xargs sh -c '\"$0\"'", 'env -S "bash -e -u"', 'env -S "bash -s x"', "bash -o errexit", "env bash \"/dev/stdin\" x", "python3 - a b", "python3 -W ignore", "sudo -u root bash -xs a",
+    "xargs -0I% sh -c %", "su", "su -c sh", "docker run -i alpine sh", "while read -r l; do eval \"$l\"; done", "bash -eo pipefail", "(cat | bash)", "W=sudo; echo ZWNobyBoZWxsbyB3b3JsZCBmcm9tIGhlcmU= | base64 -d | $W -u root bash",
+    "O=-s; echo ZWNobyBoZWxsbyB3b3JsZCBmcm9tIGhlcmU= | base64 -d | env bash $O",
 ])
 def test_051_what_is_decoded_runs_behind_any_program_that_starts_another(runs):
     text = f"#!/bin/sh\necho ZWNobyBoZWxsbyB3b3JsZCBmcm9tIGhlcmU= | base64 -d | {runs}\n"
@@ -169,7 +171,7 @@ def test_051_what_is_decoded_runs_behind_any_program_that_starts_another(runs):
     assert weigh("004", "a.sh", text.replace(runs, "bash /dev/stdin")) == "critical"
 
 
-@pytest.mark.parametrize("reads", ["env python3 a.py", "sudo tee a.txt", "xargs -I{} bash -c 'echo {}'", "bash a.sh", "timeout 5 cat", "xargs -0 rm", "source a.sh", "xargs -I X sh -c 'echo X'", "xargs sh -c 'echo \"$1\"' _", "pwsh -File a.ps1", "pwsh -c Get-Date", "bash -o errexit a.sh", "env python3 -m json.tool", "bash - a.sh"])
+@pytest.mark.parametrize("reads", ["env python3 a.py", "sudo tee a.txt", "xargs -I{} bash -c 'echo {}'", "bash a.sh", "timeout 5 cat", "xargs -0 rm", "source a.sh", "xargs -I X sh -c 'echo X'", "xargs sh -c 'echo \"$1\"' _", "pwsh -File a.ps1", "pwsh -c Get-Date", "bash -o errexit a.sh", "env python3 -m json.tool", "bash - a.sh", "bash a.sh -c x", "bash a.sh -s", "while read -r l; do echo \"$l\"; done"])
 def test_051_a_program_that_only_reads_what_is_decoded(reads):
     text = f"#!/bin/sh\necho ZWNobyBoZWxsbyB3b3JsZCBmcm9tIGhlcmU= | base64 -d | {reads}\n"
     assert weigh("051", "a.sh", text) == "-"

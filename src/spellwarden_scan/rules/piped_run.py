@@ -76,7 +76,7 @@ _WORDS = 64
 _TO_FILL_IN = re.compile(r"<[A-Za-z][\w .:/-]{0,60}>")
 
 
-class _Text:
+class Text:
     """One shell text with the values of its names."""
 
     def __init__(self, package: Package, path: str, known: weigh_shell.Known) -> None:
@@ -173,7 +173,7 @@ def _own_program(words: Sequence[str | None], at: int, word: str) -> str:
     return f"{word} {'eval' if after is None else after}"
 
 
-def _runs(words: list[str | None], text: _Text, depth: int, handed: bool = False) -> bool:
+def _runs(words: list[str | None], text: Text, depth: int, handed: bool = False) -> bool:
     """The command runs what it is given on its input. `handed`: `xargs` gives it as words instead."""
     kind = _interpreter(_name(words[0])) if words else ""
     if not kind:
@@ -224,7 +224,7 @@ def _runs(words: list[str | None], text: _Text, depth: int, handed: bool = False
     return kind not in ("Rscript", "julia", "bun")
 
 
-def _su_runs(args: Sequence[str | None], text: _Text, depth: int) -> bool:
+def _su_runs(args: Sequence[str | None], text: Text, depth: int) -> bool:
     """`su`, `su - name`: the shell of that user reads the input; with `-c` the command does."""
     for at, word in enumerate(args):
         if word is None:
@@ -236,7 +236,7 @@ def _su_runs(args: Sequence[str | None], text: _Text, depth: int) -> bool:
     return True
 
 
-def _ssh_runs(args: Sequence[str | None], text: _Text, depth: int) -> bool:
+def _ssh_runs(args: Sequence[str | None], text: Text, depth: int) -> bool:
     """The shell of the other machine reads the input when no command follows its name; else the words behind it are a line of that shell."""
     at = 0
     while at < len(args):
@@ -250,7 +250,7 @@ def _ssh_runs(args: Sequence[str | None], text: _Text, depth: int) -> bool:
     return False
 
 
-def _carried(name: str, args: Sequence[str | None], text: _Text, depth: int) -> bool:
+def _carried(name: str, args: Sequence[str | None], text: Text, depth: int) -> bool:
     """`docker run -i image sh`, `kubectl exec -i pod -- bash`, `uv run python -`: a program among the words that runs its input."""
     if name in _CONTAINERS and "compose" not in args[:3]:
         if not any(word is not None and _HANDS_INPUT.match(word) is not None for word in args) or not any(word in ("run", "exec") for word in args[:4]):
@@ -278,7 +278,7 @@ def _carried(name: str, args: Sequence[str | None], text: _Text, depth: int) -> 
     return False
 
 
-def _shell_runs(args: Sequence[str | None], text: _Text, depth: int) -> bool:
+def _shell_runs(args: Sequence[str | None], text: Text, depth: int) -> bool:
     at = 0
     while at < len(args):
         word = args[at]
@@ -302,7 +302,7 @@ def _shell_runs(args: Sequence[str | None], text: _Text, depth: int) -> bool:
     return True
 
 
-def _program_runs(program: str | None, text: _Text, depth: int) -> bool:
+def _program_runs(program: str | None, text: Text, depth: int) -> bool:
     """A program written on the line whose own commands read the input: `sh -c 'cat | sh'`, `sh -c "$(cat)"`."""
     if program is None or _TAKES_IT.search(program):
         return True
@@ -313,12 +313,15 @@ def _program_runs(program: str | None, text: _Text, depth: int) -> bool:
     return first is not None and any(_stage_runs(stage, text, depth + 1) for stage in (first.children if first.type == "pipeline" else (first,)))
 
 
+_A_PROGRAM_PS = re.compile(r"[-/](?:c|co|com|comm|comma|comman|command|f|fi|fil|file)")
+
+
 def _powershell_runs(args: Sequence[str | None]) -> bool:
     for at, word in enumerate(args):
         lowered = "" if word is None else word.lower()
-        if lowered in ("-command", "-c", "-file", "-f"):
+        if _A_PROGRAM_PS.fullmatch(lowered) is not None:
             return at + 1 < len(args) and args[at + 1] is not None and (args[at + 1] == "-" or re.search(r"\$input\b", args[at + 1] or "", re.I) is not None and _RUNS_TEXT.search(args[at + 1] or "") is not None)
-        if lowered == "-" or lowered.startswith("-e") and not lowered.startswith("-ex"):
+        if lowered == "-" or re.fullmatch(r"-(?:e|ec|en\w*)", lowered) is not None:
             return lowered == "-"
     return True
 
@@ -340,11 +343,16 @@ def _inside(stage: Any) -> Iterator[Any]:
             nodes.append(node.children[0])
 
 
-def _stage_runs(stage: Any, text: _Text, depth: int = 0) -> bool:
+def _stage_runs(stage: Any, text: Text, depth: int = 0) -> bool:
     return not _other_input(stage) and any(_reads_and_runs(command, text, depth) for command in _inside(stage))
 
 
-def _reads_and_runs(command: Any, text: _Text, depth: int) -> bool:
+def runs_its_input(stage: Any, text: Text) -> bool:
+    """A stage of a pipeline runs what the one before it prints."""
+    return _stage_runs(stage, text)
+
+
+def _reads_and_runs(command: Any, text: Text, depth: int) -> bool:
     words, handed = _behind(text.words(command))
     name = words[0] if words else None
     if name in ("source", "."):  # `. /dev/stdin`
@@ -380,7 +388,7 @@ def _to_a_file(stage: Any) -> bool:
     return False
 
 
-def _fetches(stage: Any, text: _Text) -> bool:
+def _fetches(stage: Any, text: Text) -> bool:
     """A download stands in the stage, in a group or a substitution too."""
     for node in textparse.walk(stage, text.package.meter, text.path):
         if node.type == "command":
@@ -391,7 +399,7 @@ def _fetches(stage: Any, text: _Text) -> bool:
     return False
 
 
-def _hands_on(stage: Any, text: _Text) -> bool:
+def _hands_on(stage: Any, text: Text) -> bool:
     """The stage prints what it is given, as it is or changed; not a count, a sum or nothing at all."""
     if _to_a_file(stage):
         return False
@@ -419,7 +427,7 @@ def _only_counts(name: str, words: list[str | None]) -> bool:
     return False
 
 
-def _pipeline_runs(node: Any, text: _Text) -> bool:
+def _pipeline_runs(node: Any, text: Text) -> bool:
     stages = [child for child in node.children if child.is_named and child.type != "comment"]
     # the grammar hangs a redirect of the last stage on the whole pipeline
     loaded = False
@@ -439,7 +447,7 @@ _OWN_PROGRAM = {"sh": re.compile(r"-[a-z]*c\Z"), "pwsh": re.compile(r"-(?:c|comm
 _PROGRAM_OPTION = re.compile(r"-\w*[ceE]\Z|--(?:eval|print)\Z")
 
 
-def _prints_a_download(part: Any, text: _Text) -> bool:
+def _prints_a_download(part: Any, text: Text) -> bool:
     """A substitution that is what a download prints."""
     inside = [child for child in part.children if child.is_named and child.type != "comment"]
     last = inside[-1] if inside else None
@@ -463,7 +471,7 @@ def _begins_with(word: Any) -> Iterator[Any]:
                 yield child
 
 
-def _given_as_program(node: Any, text: _Text) -> bool:
+def _given_as_program(node: Any, text: Text) -> bool:
     """`bash -c "$(curl ...)"`, `python3 -c`, `bash <<< "$(curl ...)"`, a here-document of it, `bash <(curl ...)`, `source <(curl ...)`."""
     spelled = text.words(node)
     words, _handed = _behind(spelled)
@@ -492,7 +500,7 @@ def _given_as_program(node: Any, text: _Text) -> bool:
     return _fed(node, text) and _runs(words, text, 0)
 
 
-def _fed(node: Any, text: _Text) -> bool:
+def _fed(node: Any, text: Text) -> bool:
     """The input of a command is written on it and begins with what a download prints: `<<< "$(curl ...)"`, `<<END`, `< <(curl ...)`."""
     outer = [node]
     if node.parent is not None and node.parent.type == "redirected_statement" and node.parent.children[0] == node:
@@ -512,7 +520,7 @@ def _fed(node: Any, text: _Text) -> bool:
     return False
 
 
-def _evaluates(node: Any, text: _Text, shell: bool) -> bool:
+def _evaluates(node: Any, text: Text, shell: bool) -> bool:
     """`eval "$(curl ...)"`, a command that is what a download prints, or an interpreter that gets one as its program."""
     head = node.child_by_field_name("name")
     if head is None or len(head.children) != 1:
@@ -533,7 +541,7 @@ def _with_input(node: Any) -> str:
     return textread.text(around if around is not None and around.type == "redirected_statement" and around.children[0] == node else node)
 
 
-def _rows(root: Any, text: _Text, *, shell: bool = True) -> Iterator[int]:
+def _rows(root: Any, text: Text, *, shell: bool = True) -> Iterator[int]:
     """The first row of each pipeline that runs a download, and of each command that is made of one. `shell`: the text is known to be a shell's."""
     for node in textparse.walk(root, text.package.meter, text.path):
         if node.type == "pipeline" and not node.has_error and CANDIDATE.matches(textread.text(node)) and _pipeline_runs(node, text):
@@ -550,7 +558,7 @@ def alone(package: Package, path: str, line: str, *, prose: bool = False) -> boo
         if ("|" in part or (_NO_PIPE if prose else _EVALUATED).search(part) is not None) and CANDIDATE.matches(part):
             part = part.replace("\\|", "|") if prose else part
             root = textparse.parse("bash", _TO_FILL_IN.sub("X", weigh_shell.BEFORE_A_COMMAND.sub("", part, count=1)), path, package.meter)
-            if next(_rows(root, _Text(package, path, {}), shell=prose), None) is not None:
+            if next(_rows(root, Text(package, path, {}), shell=prose), None) is not None:
                 return True
     return False
 
@@ -566,7 +574,7 @@ def lines(package: Package) -> dict[str, list[int]]:
                 continue
             shell.add(source.path)
             if ("|" in source.text or _NO_PIPE.search(source.text) is not None) and CANDIDATE.matches(source.text):
-                text = _Text(package, source.path, weigh_shell.names_of(package, source))
+                text = Text(package, source.path, weigh_shell.names_of(package, source))
                 found.setdefault(source.path, set()).update(source.first_line + row for row in _rows(source.root, text))
         for path, line, command in command_texts.of_package(package):
             if path not in shell and line not in found.get(path, ()) and alone(package, path, command):
@@ -582,4 +590,4 @@ def between(package: Package, path: str, first: int, after: int) -> bool:
     return at < len(rows) and rows[at] < after
 
 
-__all__ = ["alone", "between", "lines"]
+__all__ = ["Text", "alone", "between", "lines", "runs_its_input"]
