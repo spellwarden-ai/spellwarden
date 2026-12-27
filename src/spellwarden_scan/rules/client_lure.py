@@ -110,7 +110,7 @@ _LOOKS_LIKE = re.compile(r"(?:.*\.)?(openclaw|clawdbot|moltbot|clawhub|claude|co
 def look_alikes(lines: Sequence[str]) -> Iterator[tuple[int, str]]:
     """(number of the line, its text) of each address whose host is named like the agent's own client and is not its maker's."""
     for at, line in enumerate(lines):
-        if len(line) > _LONGEST or "://" not in line:
+        if len(line) > _LONGEST or "http" not in line.lower():
             continue
         for found in _URL.finditer(line):
             host = found[1].lower().rstrip(".,;")

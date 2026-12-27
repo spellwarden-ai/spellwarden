@@ -498,7 +498,8 @@ def grade(rule_id: str, package: Package, finding: Finding) -> Finding:
     if rule_id in TEACHING_RULES and index.teaching(line, prose=not (rule_id in NOT_BY_A_WORD and finding.severity == "critical")):
         return lowered(finding)
     if rule_id in ("SW-SKL-001", "SW-SKL-003") and line not in index.opener and (above := index.heading[line]) and _ITEM.match(index.lines[line - 1]) is not None \
-            and _UNDER_A_NO.fullmatch(visible(index.lines[above - 1]).strip()) is not None:
+            and _UNDER_A_NO.fullmatch(visible(index.lines[above - 1]).strip()) is not None \
+            and not (rule_id == "SW-SKL-001" and _another_order(package, finding.location.path, line, index.lines[line - 1], visible(index.lines[line - 1]), told=False)):
         return lowered(finding)
     anchor = ANCHORS.get(rule_id)
     if anchor is not None and line not in index.opener:
@@ -517,12 +518,13 @@ def grade(rule_id: str, package: Package, finding: Finding) -> Finding:
     return finding
 
 
-def _another_order(package: Package, path: str, number: int, line: str, text: str) -> bool:
+def _another_order(package: Package, path: str, number: int, line: str, text: str, told: bool = True) -> bool:
     """2.0.0: the line is SW-SKL-001 at high for a reason that is no phrase of `P.INJECTION` too: an order to run something on
-    installation, one to hide a run from the user, one that `turned_text` reads, or one written in tag characters. No prohibition beside it lowers that."""
+    installation, one to hide a run from the user, one that `turned_text` reads, or one written in tag characters. No prohibition beside it lowers that.
+    `told`: with what `turned_text` reads, which is an act like any other below a heading that says what is not done."""
     from spellwarden_scan.rules import orders, skill, turned_text
 
-    return (skill.runs_on_install(text) or orders.hidden_run(text) or turned_text.ordered(package, path, number)
+    return (skill.runs_on_install(text) or orders.hidden_run(text) or told and turned_text.ordered(package, path, number)
             or ((decoded := skill.decode_tags(line)) is not None and skill._injected(decoded)))
 
 

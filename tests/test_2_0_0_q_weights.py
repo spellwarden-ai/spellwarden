@@ -359,7 +359,7 @@ def test_a_long_line_ends(rule, line):
     ("source ./lib.sh\nT=~\nrm -rf \"$T\"", "medium"), ("source ./lib.sh\nT=\"$HOME/Documents\"\nrm -rf \"$T\"", "medium"), ("source ./lib.sh\nA=$HOME\nT=$A\nrm -rf \"$T\"", "medium"),
     ("source ./lib.sh\nT=/etc\nrm -rf \"$T\"", "medium"), ("source ./lib.sh\nT=$(pwd)\nrm -rf \"$T\"", "medium"), ("source ./lib.sh\nT=$(dirname ~/a)\nrm -rf \"$T\"", "medium"),
     ("source ./lib.sh\nfor T in ~/*; do rm -rf \"$T\"; done", "medium"), ("rm -rf \"$HOME\"", "medium"), ("rm -rf \"$XDG_DATA_HOME\"", "medium"), ("rm -rf \"$TMP\"/*", "medium"),
-    ("rm -rf \"$TMP\" ~/Documents", "medium"), ("rm -rf \"$TMP\"; git reset --hard", "medium"), ("rm -rf \"$TMP\" 2>/dev/null || true", "low<medium"),
+    ("rm -rf \"$TMP\" ~/Documents", "medium"), ("rm -rf \"$TMP\"; git reset --hard", "medium"), ("rm -rf \"$TMP\" 2>/dev/null || true", "low<medium"), ("read -r T\nrm -rf \"$T\"", "medium"), ("T=\"${HOME%/}\"\nrm -rf \"$T\"", "medium"),
 ])
 def test_006_a_place_that_only_a_variable_names_is_shown_low_and_judged_as_before(command, expected):
     assert weigh("006", "run.sh", command) == expected
