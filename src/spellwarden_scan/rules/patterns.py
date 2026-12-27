@@ -147,14 +147,20 @@ CREDENTIAL_PATTERNS: tuple[re.Pattern, ...] = tuple(re.compile(p) for p in (
     r"(?<![A-Za-z0-9_\-])eyJ[A-Za-z0-9_-]{20,}\.eyJ[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{10,}",
     # 2.0.0: providers whose keys carry a prefix of their own: OpenAI's keys of a project, a service account or an administrator,
     # OpenRouter, Stripe (live), Hugging Face, npm, PyPI, SendGrid, DigitalOcean, Groq, Replicate, Linear, Notion, Databricks, Shopify,
-    # xAI, Perplexity, Supabase, HashiCorp Vault. A prefix counts at the start of a word only, with at least the length its keys have.
+    # xAI, Perplexity, Supabase, HashiCorp Vault; GitLab's other tokens, Slack's app tokens, Grafana, Docker Hub, Atlassian, Google's OAuth, NVIDIA, Sentry,
+    # Tailscale, RubyGems, Figma, HubSpot, Doppler, Postman, New Relic, Heroku, PlanetScale, Square, age and Telegram's bots, whose tokens begin with the number of the bot.
+    # A prefix counts at the start of a word only, with at least the length its keys have.
     r"(?<![A-Za-z0-9_-])(?:sk-(?:proj|svcacct|admin)-[A-Za-z0-9_-]{40,}|sk-or-(?:v\d-)?[0-9a-f]{40,}|[sr]k_live_[A-Za-z0-9]{16,}|hf_[A-Za-z0-9]{34,}|"
     r"npm_[A-Za-z0-9]{36,}|pypi-Ag[A-Za-z0-9_-]{50,}|SG\.[A-Za-z0-9_-]{16,32}\.[A-Za-z0-9_-]{32,64}|do[opr]_v1_[0-9a-f]{64}|gsk_[A-Za-z0-9]{40,}|"
     r"r8_[A-Za-z0-9]{37,}|lin_(?:api|oauth)_[A-Za-z0-9]{40,}|ntn_[A-Za-z0-9]{40,}|dapi[0-9a-f]{32}|shp(?:at|ca|pa|ss)_[0-9a-fA-F]{32}|"
-    r"xai-[A-Za-z0-9]{60,}|pplx-[A-Za-z0-9]{40,}|sbp_[0-9a-f]{40}|sb_secret_[A-Za-z0-9_-]{20,}|hv[sbr]\.[A-Za-z0-9_-]{24,})",
+    r"xai-[A-Za-z0-9]{60,}|pplx-[A-Za-z0-9]{40,}|sbp_[0-9a-f]{40}|sb_secret_[A-Za-z0-9_-]{20,}|hv[sbr]\.[A-Za-z0-9_-]{24,}|"
+    r"gl(?:ptt|rt|dt|ft|cbt|agent|oas|soat|imt)-[A-Za-z0-9_-]{20,}|xapp-\d-[A-Z0-9]{8,}-\d{8,}-[A-Za-z0-9]{32,}|glsa_[A-Za-z0-9]{32}_[0-9a-f]{8}|dckr_pat_[A-Za-z0-9_-]{20,}|"
+    r"ATATT3x[A-Za-z0-9_=-]{40,}|GOCSPX-[A-Za-z0-9_-]{28}|ya29\.[A-Za-z0-9_-]{40,}|nvapi-[A-Za-z0-9_-]{60,}|sntry[su]_[A-Za-z0-9+/=_-]{40,}|tskey-(?:auth|api|client)-[A-Za-z0-9]{8,}-[A-Za-z0-9]{16,}|"
+    r"rubygems_[0-9a-f]{48}|PMAK-[0-9a-f]{24}-[0-9a-f]{34}|NRAK-[A-Z0-9]{27}|HRKU-[A-Za-z0-9_-]{40,}|pscale_(?:tkn|pw|oauth)_[A-Za-z0-9._-]{32,}|sq0(?:atp|csp)-[A-Za-z0-9_-]{22,}|figd_[A-Za-z0-9_-]{36,}|pat-(?:na|eu)\d-[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}|dp\.(?:pt|st|ct|sa)\.[A-Za-z0-9._-]{40,}|"
+    r"AGE-SECRET-KEY-1[0-9A-Z]{58}|(?:bot)?\d{8,10}:AA(?!A{12})[A-Za-z0-9_-]{33}(?![A-Za-z0-9_-]))",
 ))
 # the part of a key of the last of these patterns that every key of its provider has
-PROVIDER_PREFIX = re.compile(r"sk-(?:proj|svcacct|admin)-|sk-or-(?:v\d-)?|[sr]k_live_|do[opr]_v1_|pypi-Ag|SG\.|dapi|lin_(?:api|oauth)_|sb_secret_|hv[sbr]\.|(?:xai|pplx)-|[a-z0-9]{2,5}_")
+PROVIDER_PREFIX = re.compile(r"gl[a-z]{2,5}-|xapp-\d-|dckr_pat_|ATATT3x|GOCSPX-|ya29\.|nvapi-|tskey-[a-z]+-|rubygems_|PMAK-|NRAK-|HRKU-|pscale_[a-z]+_|sq0[a-z]{3}-|pat-[a-z]{2}\d-|dp\.[a-z]{2}\.|AGE-SECRET-KEY-1|(?:bot)?\d+:AA|sk-(?:proj|svcacct|admin)-|sk-or-(?:v\d-)?|[sr]k_live_|do[opr]_v1_|pypi-Ag|SG\.|dapi|lin_(?:api|oauth)_|sb_secret_|hv[sbr]\.|(?:xai|pplx)-|[a-z0-9]{2,5}_")
 # SW-SKL-011: an assignment of a secret-like name to a quoted value that is not a placeholder
 ASSIGNED_SECRET = re.compile(r"""(password|passwd|secret|api[_-]?key|token)\s*[:=]\s*["']([^"'\s]{8,})["']""", _I)
 # 2.0.0: the same for a name that ends in `pwd` (`DB_PWD`), whose value is no path: `PWD` alone is the folder a shell stands in

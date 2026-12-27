@@ -99,10 +99,24 @@ _A_TYPE = re.compile(r"(?:Key|Token|Secret|String|Bytes|Str)$")  # `def sign(pri
 _PLAIN_PASSWORD = re.compile(r"\s{0,40}(?:export\s+|ENV\s+|-\s+)?[\w.-]{0,60}?(?:password|passwd|pwd)\s{0,9}[=:]\s{0,9}((?![/~]|https?:|os\.|process\.)[^\s\"'`$<>{}()\[\]\\,;]{8,64})\s{0,40}(?:#.*)?$", re.IGNORECASE)
 _LINE_MAX = 4000
 
+# A password in the place where an address or a program takes one, without quotes or in them: `postgresql://user:VALUE@host`, `mysql -pVALUE`, `sshpass -p VALUE`
+_VALUE = r"([^\s\"'`$<>{}()\[\]\\,;|&]{8,128})"
+_GIVEN = rf"[\"']?{_VALUE}"
+_REST = r"\b[^|;&\n]{0,300}?\s"
+_IN_ITS_PLACE = tuple(re.compile(pattern) for pattern in (
+    r"\b[a-z][a-z0-9+.-]{1,20}://[^\s:/@\"'`$<>{}]{0,64}:([^\s:/@\"'`$<>{}()\[\]\\]{8,128})@[\w\[]",
+    rf"\b(?:mysql\w*|mariadb(?:-\w+)?){_REST}-p{_GIVEN}", rf"\bsshpass{_REST}-p\s*{_GIVEN}", rf"\bredis-cli{_REST}-a\s+{_GIVEN}", rf"\bldap\w+{_REST}-w\s*{_GIVEN}",
+    rf"\bcurl{_REST}(?:-u|--user)[\s=]*[\"']?[^\s:\"'$]{{1,64}}:{_VALUE}", rf"\bsmbclient{_REST}-U\s*[\"']?[^\s%\"'$]{{1,64}}%{_VALUE}",
+    rf"\b(?:docker|podman|nerdctl|helm|skopeo|buildah|crane|az|oc)\s+(?:registry\s+)?login{_REST}-p\s*{_GIVEN}", rf"\bhtpasswd\s+-\w*b\w*\s+\S{{1,200}}\s+\S{{1,100}}\s+{_GIVEN}", rf"\bnet\s+use{_REST}/user:\S{{1,100}}\s+{_GIVEN}",
+    rf"\s-pass(?:in|out)?\s+pass:{_VALUE}", rf"\becho\s+(?:-n\s+)?{_GIVEN}[\"']?\s*\|\s*sudo\s+-\w*S",
+    rf"(?<![\w-])--(?:password|passwd|pass|passphrase)(?:=|\s+){_GIVEN}", rf"(?<![\w$-])(?:[A-Z]\w{{0,60}})?(?:PASSWORD|PASSWD|PWD|_PASS)={_GIVEN}[\"']?(?=\s|\Z)",
+    rf"\b(?:zip|unzip|sqlcmd|osql|bcp){_REST}-P\s*{_GIVEN}", rf"\b7z[ar]?{_REST}-p{_GIVEN}"))
+_MAY_HOLD_ONE = re.compile(r"://|mysql|mariadb|sshpass|redis-cli|ldap|curl|smbclient|login|htpasswd|/user:|pass:|\bzip|\bunzip|sqlcmd|osql|\bbcp|\b7z|sudo|--pass|PASS|PWD")
+
 
 def written_out(line: str) -> tuple[str, str] | None:
     """`(value, severity)` of the value that `line` gives a name for a secret in one of these spellings, or None: medium for a generated one, low for a
-    word with digits as the password of a setting (`DB_PASSWORD=Summer2024`), which nearly always is that of an example. A value of words, one that names itself an
+    word with digits as the password of a setting (`DB_PASSWORD=Summer2024`), of an address or of a program that is given one (`mysql -p`), which nearly always is that of an example. A value of words, one that names itself an
     example or a test, a path, an address and an expression are none: nobody has to guess here, since no earlier form of the rule read them."""
     if len(line) > _LINE_MAX:
         return None
@@ -118,13 +132,21 @@ def written_out(line: str) -> tuple[str, str] | None:
     plain = _PLAIN_PASSWORD.match(line)
     if plain is not None and P.PLACEHOLDER.search(plain[1]) is None and re.search(r"[A-Za-z]", plain[1]) is not None and re.search(r"\d", plain[1]) is not None and _IN_GUIDES.fullmatch(plain[1]) is None and not stands_for_one(plain[1]):
         return plain[1], "low"
+    if _MAY_HOLD_ONE.search(line) is None:
+        return None
+    for pattern in _IN_ITS_PLACE:
+        for found in pattern.finditer(line):
+            value = found[1].rstrip("\"'.:")
+            if len(value) >= 8 and re.search(r"[A-Za-z]", value) is not None and re.search(r"\d", value) is not None and P.PLACEHOLDER.search(value) is None and _IN_GUIDES.fullmatch(value) is None \
+                    and not stands_for_one(value) and _NO_VALUE.match(value) is None:
+                return value, "medium" if len(value) >= 16 and generated(value) else "low"
     return None
 
 
 def secret(line: str, limit: int) -> tuple[str, bool]:
     """`(severity, mild)` of the credentials on `line`: critical for a key of a known provider, high for any other value that can be a
-    generated secret, medium for words with digits as a password (`Summer2024`), low for other words. `mild` where every value stands on the
-    list of what holds no secret. Above `limit` values the line is critical, as before 2.0.0."""
+    generated secret, medium for words with digits as a password (`Summer2024`), low for other words. `mild` where every value is a call that
+    asks for a setting by its name. Above `limit` values the line is critical, as before 2.0.0."""
     worst, mild = "low", True
     count = 0
     for index, pattern in enumerate(P.CREDENTIAL_PATTERNS):
@@ -132,15 +154,17 @@ def secret(line: str, limit: int) -> tuple[str, bool]:
             count += 1
             if count > limit or index in _FIXED or generated(match.group(0).split("-", 1)[-1]):
                 return "critical", False
-            mild = mild and stands_for_one(match.group(0))
+            mild = False
     for match in P.assigned_secrets(line):
         count += 1
         if count > limit:
             return "critical", False
         value = match.group(2)
-        if P.PLACEHOLDER.search(value) is not None or stands_for_one(value):
+        if P.PLACEHOLDER.search(value) is not None or _ASKS.fullmatch(value) is not None:
             continue
-        mild = False
+        mild = False  # words that stand for a secret (`secure-access-key`) can be one too, and so can the shape of a public address
+        if stands_for_one(value):
+            continue
         if generated(value):
             worst = "high"
         elif worst == "low" and _PASSWORD.fullmatch(match.group(1)) is not None and re.search(r"\d", value) is not None and _IN_GUIDES.fullmatch(value) is None:
