@@ -1696,6 +1696,7 @@ def _skl_005_lines(package: Package) -> Iterator[Finding]:
             yield context.lowered(finding) if written and written <= told else finding
 
 
+@functools.lru_cache(maxsize=256)  # one line is asked about by several readers, and a script repeats its lines
 def _script_writes_config(line: str, shell: bool) -> bool:
     """A line of a script that writes an agent's settings: a target of a redirect, `tee`, `sed -i` or a copy tool, a program's call that
     writes on a line with the path, or Codex hooks turned on."""

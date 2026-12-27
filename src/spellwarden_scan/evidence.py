@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import hashlib
+import functools
 import re
 import unicodedata
 from collections.abc import Callable, Sequence
@@ -491,6 +492,7 @@ def _scheme_masked(match: re.Match) -> str:
     return f"{match.group(1)}{' ' if match.group(2).isspace() else match.group(2)}***"
 
 
+@functools.lru_cache(maxsize=256)  # the rules that report one line each mask it
 def _masked(text: str, *, name: bool, wide: bool = True, member: bool = False) -> str:
     """`member` is the reading of `mask_member`.
     `wide` is the 1.40.0 reading. Without it the text is masked as 1.39.0 did, which `mask_location` uses for a text that
