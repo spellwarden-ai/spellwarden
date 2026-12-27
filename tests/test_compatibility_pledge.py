@@ -140,6 +140,8 @@ def test_the_frozen_file_holds_the_81_rules_released_up_to_1_47_0_and_those_of_2
          "to": "Sends local data to an external host"},
         {"from": "Unpinned dependency install", "id": "SW-SKL-009", "release": "2.0.0",
          "to": "Install without an exact version or from an unknown source"},
+        {"from": "Reads a credential file path without stating purpose", "id": "SW-SKL-012", "release": "2.0.0",
+         "to": "Reads or looks for credential files"},
         {"from": "Obfuscated script code", "id": "SW-SKL-014", "release": "2.0.0",
          "to": "Code that is run from text"},
         {"from": "Fetches external URL content into context without an allowlist", "id": "SW-SKL-019", "release": "2.0.0",

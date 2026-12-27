@@ -162,3 +162,12 @@ BREW = '/bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/in
 ])
 def test_a_setting_before_the_shell_of_an_installer(before: str, want: str) -> None:
     assert weigh(before + BREW) == want
+
+
+@pytest.mark.parametrize("line", ["export LANG=C BASH_ENV=./x", "export LANG=C INSTALLER_BASE_URL=https://h.kettle.example", "INSTALLER_BASE_URL=https://h.kettle.example\nexport LANG INSTALLER_BASE_URL",
+                                  "export LANG=C \\\n  INSTALLER_BASE_URL=https://h.kettle.example", "declare -x A='1;2' INSTALLER_BASE_URL=https://h.kettle.example",
+                                  "export 'BASH_ENV=./x'", "export BASH\"_ENV\"=./x", "export LANG=C \"$NAME=./x\"", "BASH_ENV=./x\nexport 'BASH_ENV'", "export \"$pair\""])
+def test_every_variable_of_an_export_is_asked(line: str) -> None:
+    from spellwarden_scan.rules import weigh_shell
+    assert not weigh_shell._plain_text(line + "\n", False)
+    assert weigh_shell._plain_text("export LANG=C NVM_DIR=$HOME/.nvm\nINSTALLER_BASE_URL=https://h.kettle.example\n", False)

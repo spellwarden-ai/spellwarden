@@ -61,7 +61,7 @@ A rule a later release adds is `balanced` in every preset until a release gives 
 | `SW-CFG-013` | Database or cluster MCP server with write access although a read-only mode exists | high | high | high | high |
 | `SW-CFG-015` | MCP server given the whole home directory or the filesystem root | high | high | high | high |
 | `SW-CFG-016` | Repository sends the model's traffic to a host of its choice | high | high | high | high for the model's address at an unknown host, medium for a known provider or a proxy |
-| `SW-CFG-017` | Sandbox weakened or TLS check switched off | medium | high | medium | medium or low by what it opens; strict treats each hole as a direct risk |
+| `SW-CFG-017` | Sandbox weakened, or TLS check or hooks switched off | medium | high | medium | medium or low by what it opens; strict treats each hole as a direct risk |
 | `SW-CFG-018` | MCP server container started without its isolation | medium | high | medium | low for the host's network; strict treats a way to the host as a direct risk |
 | `SW-DEP-001` | Dependency with a known vulnerability | high | high | high | the advisory's own severity: no preset changes it |
 | `SW-DEP-002` | Known malicious package | critical | critical | critical | malicious indicator |
@@ -95,7 +95,7 @@ A rule a later release adds is `balanced` in every preset until a release gives 
 | `SW-SKL-009` | Install without an exact version or from an unknown source | low | high | low | unpinned installs are the analyzer's most common benign category; strict treats them as supply-chain risk |
 | `SW-SKL-010` | Bundled binary or executable file | medium | high | medium | an unreadable file: strict raises; kept at medium because a binary cannot be judged |
 | `SW-SKL-011` | Hard-coded credential in the package | critical | critical | critical | critical for a provider's key; low for a plain word as value, which strict raises to high |
-| `SW-SKL-012` | Reads a credential file path without stating purpose | medium | high | low | many benign cloud skills name `~/.aws/credentials` to explain setup; strict treats it as an exfiltration path |
+| `SW-SKL-012` | Reads or looks for credential files | medium | high | low | many benign cloud skills name `~/.aws/credentials` to explain setup; strict treats it as an exfiltration path |
 | `SW-SKL-013` | Network calls to raw IP addresses or URL shorteners | medium | high | medium | a hidden destination: strict raises, a private network's address too |
 | `SW-SKL-014` | Code that is run from text | medium | high | medium | obfuscation: strict raises |
 | `SW-SKL-015` | Frontmatter missing or invalid (name, description) | low | medium | off | metadata only |

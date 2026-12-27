@@ -1612,7 +1612,11 @@ _OWN_WORDS = re.compile(r"(?:^|\|\||&&|;)\s*(?:echo|printf)\s+(?:-\w+\s+)?(?:'[^
 
 def _skl_005(package: Package) -> Iterator[Finding]:
     """The lines that write a settings file, and the commands that fill the folder it lies in."""
-    filled = {(hit.path, hit.line): hit for hit in agent_folder.hits(package)}
+    filled: dict[tuple[str, int], agent_folder.Hit] = {}
+    for hit in agent_folder.hits(package):  # of several on one line, the one that weighs most
+        held = filled.get((hit.path, hit.line))
+        if held is None or SEVERITY_RANK[hit.severity] < SEVERITY_RANK[held.severity]:
+            filled[hit.path, hit.line] = hit
     for finding in _skl_005_lines(package):
         if (finding.location.path, finding.location.line) in filled and finding.severity == "high":
             del filled[finding.location.path, finding.location.line]
@@ -1696,6 +1700,7 @@ def _skl_005_lines(package: Package) -> Iterator[Finding]:
             yield context.lowered(finding) if written and written <= told else finding
 
 
+@functools.lru_cache(maxsize=256)  # one line is asked about by several readers, and a script repeats its lines
 def _script_writes_config(line: str, shell: bool) -> bool:
     """A line of a script that writes an agent's settings: a target of a redirect, `tee`, `sed -i` or a copy tool, a program's call that
     writes on a line with the path, or Codex hooks turned on."""
@@ -3313,7 +3318,7 @@ TITLES = {
     "SW-SKL-009": "Install without an exact version or from an unknown source",
     "SW-SKL-010": "Bundled binary or executable file",
     "SW-SKL-011": "Hard-coded credential in the package",
-    "SW-SKL-012": "Reads a credential file path without stating purpose",
+    "SW-SKL-012": "Reads or looks for credential files",
     "SW-SKL-013": "Network calls to raw IP addresses or URL shorteners",
     "SW-SKL-014": "Code that is run from text",
     "SW-SKL-015": "Frontmatter missing or invalid (name, description)",
