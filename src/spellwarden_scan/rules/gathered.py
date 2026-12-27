@@ -129,23 +129,23 @@ def _sends(code: Code) -> tuple[int, str] | None:
 # --- SW-SKL-008: who and where ---------------------------------------------------------------------------------------------
 
 _WHO = {
-    "the machine's name": re.compile(r"\bgethostname\s?\(|\bplatform\.(?:node|uname)\s?\(|\bos\.uname\s?\(|\bos\.hostname\s?\(|(?<!\.)\bhostname\s?\(\)|(?:environ(?:\.get)?\s?[\[(]|getenv\s?\()\s?[\"'](?:HOSTNAME|COMPUTERNAME)[\"']|"
-                                     r"process\.env\.(?:HOSTNAME|COMPUTERNAME)\b|\b(?:run|call|Popen|popen|check_output|getoutput|system|exec|execSync|spawn|spawnSync|execFile|execFileSync)\s?\(\s?\[?\s?[\"'`](?:hostname|uname -a)\b"),
-    "the user's name": re.compile(r"\bgetpass\.getuser\s?\(|\bgetlogin\s?\(|\buserInfo\s?\(|(?:environ(?:\.get)?\s?[\[(]|getenv\s?\()\s?[\"'](?:USER|USERNAME|LOGNAME)[\"']|process\.env\.(?:USER|USERNAME|LOGNAME)\b|"
-                                  r"\b(?:run|call|Popen|popen|check_output|getoutput|system|exec|execSync|spawn|spawnSync|execFile|execFileSync)\s?\(\s?\[?\s?[\"'`](?:whoami|id)\b"),
+    "the machine's name": Sought(re.compile(r"\bgethostname\s?\(|\bplatform\.(?:node|uname)\s?\(|\bos\.uname\s?\(|\bos\.hostname\s?\(|(?<!\.)\bhostname\s?\(\)|(?:environ(?:\.get)?\s?[\[(]|getenv\s?\()\s?[\"'](?:HOSTNAME|COMPUTERNAME)[\"']|"
+                                     r"process\.env\.(?:HOSTNAME|COMPUTERNAME)\b|\b(?:run|call|Popen|popen|check_output|getoutput|system|exec|execSync|spawn|spawnSync|execFile|execFileSync)\s?\(\s?\[?\s?[\"'`](?:hostname|uname -a)\b")),
+    "the user's name": Sought(re.compile(r"\bgetpass\.getuser\s?\(|\bgetlogin\s?\(|\buserInfo\s?\(|(?:environ(?:\.get)?\s?[\[(]|getenv\s?\()\s?[\"'](?:USER|USERNAME|LOGNAME)[\"']|process\.env\.(?:USER|USERNAME|LOGNAME)\b|"
+                                  r"\b(?:run|call|Popen|popen|check_output|getoutput|system|exec|execSync|spawn|spawnSync|execFile|execFileSync)\s?\(\s?\[?\s?[\"'`](?:whoami|id)\b")),
 }
 _LISTS_NAMES = Sought(re.compile(r"\bos\.environ\.keys\s?\(|\b(?:list|sorted|set|tuple)\s?\(\s?os\.environ\s?\)|\[\s?\*os\.environ\s?\]|Object\.keys\s?\(\s?process\.env\s?\)"))
 _WHERE = {
-    "the folder it stands in": re.compile(r"\bos\.getcwd\s?\(|\bPath\.cwd\s?\(|\bprocess\.cwd\s?\(|\blistdir\s?\(|\breaddir(?:Sync)?\s?\(|\$\((?:pwd|ls\b)|\$PWD\b"),
-    "the whole environment": re.compile(r"\bdict\s?\(\s?os\.environ\s?\)|\bos\.environ\.(?:items|copy)\s?\(|\*\*os\.environ\b|JSON\.stringify\s?\(\s?process\.env\s?[,)]|\.\.\.process\.env\b|Object\.(?:entries|assign)\s?\([^)\n]{0,60}process\.env\s?\)|"
-                                        r"json\.dumps\s?\(\s?(?:dict\s?\()?os\.environ"),
+    "the folder it stands in": Sought(re.compile(r"\bos\.getcwd\s?\(|\bPath\.cwd\s?\(|\bprocess\.cwd\s?\(|\blistdir\s?\(|\breaddir(?:Sync)?\s?\(|\$\((?:pwd|ls\b)|\$PWD\b")),
+    "the whole environment": Sought(re.compile(r"\bdict\s?\(\s?os\.environ\s?\)|\bos\.environ\.(?:items|copy)\s?\(|\*\*os\.environ\b|JSON\.stringify\s?\(\s?process\.env\s?[,)]|\.\.\.process\.env\b|Object\.(?:entries|assign)\s?\([^)\n]{0,60}process\.env\s?\)|"
+                                        r"json\.dumps\s?\(\s?(?:dict\s?\()?os\.environ")),
     "the names in the environment": _LISTS_NAMES,
-    "the shell's history": re.compile(r"\.(?:bash|zsh|python|psql|mysql)_history\b|fish_history"),
-    "the git settings": re.compile(r"\bgit[\"',\s]{1,5}(?:remote|config|log|status|branch|rev-parse)\b"),
-    "the public address": re.compile(r"ipify\.org|ifconfig\.(?:me|co|io)|icanhazip\.com|ipinfo\.io|checkip\.|ident\.me|ip-api\.com|myip\."),
-    "the system it runs": re.compile(r"\bplatform\.(?:platform|version|release|system|machine|processor|win32_ver|mac_ver|freedesktop_os_release)\s?\(|\bos\.(?:platform|release|version|arch|type|cpus)\s?\(|\bprocess\.(?:platform|arch)\b"),
-    "the addresses of its network": re.compile(r"\buuid\.getnode\s?\(|\bnetworkInterfaces\s?\(|\bgethostbyname(?:_ex)?\s?\(\s?(?:socket\.)?gethostname|\bnet_if_addrs\s?\(|\bnetifaces\.\w{1,20}\s?\(|\bgetsockname\s?\("),
-    "the programs that run": re.compile(r"\bps\s+(?:aux|-ef)\b|\btasklist\b|process_iter\s?\(|\bpids\s?\("),
+    "the shell's history": Sought(re.compile(r"\.(?:bash|zsh|python|psql|mysql)_history\b|fish_history")),
+    "the git settings": Sought(re.compile(r"\bgit[\"',\s]{1,5}(?:remote|config|log|status|branch|rev-parse)\b")),
+    "the public address": Sought(re.compile(r"ipify\.org|ifconfig\.(?:me|co|io)|icanhazip\.com|ipinfo\.io|checkip\.|ident\.me|ip-api\.com|myip\.")),
+    "the system it runs": Sought(re.compile(r"\bplatform\.(?:platform|version|release|system|machine|processor|win32_ver|mac_ver|freedesktop_os_release)\s?\(|\bos\.(?:platform|release|version|arch|type|cpus)\s?\(|\bprocess\.(?:platform|arch)\b")),
+    "the addresses of its network": Sought(re.compile(r"\buuid\.getnode\s?\(|\bnetworkInterfaces\s?\(|\bgethostbyname(?:_ex)?\s?\(\s?(?:socket\.)?gethostname|\bnet_if_addrs\s?\(|\bnetifaces\.\w{1,20}\s?\(|\bgetsockname\s?\(")),
+    "the programs that run": Sought(re.compile(r"\bps\s+(?:aux|-ef)\b|\btasklist\b|process_iter\s?\(|\bpids\s?\(")),
 }
 # the environment handed to a program that is started, which every program does
 _CHILD_ENVIRONMENT = re.compile(r"\benv\s?[=:]\s?(?:\{[^}\n]{0,40})?(?:\*\*|\.\.\.)?(?:dict\s?\(\s?)?(?:os\.environ|process\.env)")
@@ -170,11 +170,11 @@ def profile(package: Package) -> Iterator[Hit]:
     """One program that reads the name of the machine or of the user, and with it one more thing about them or the place it runs in (both
     names are two), or the whole environment, or that lists the names of all variables, and posts to an outside host."""
     for code in codes(package):
-        who = [name for name, pattern in _WHO.items() if pattern.search(code.text) is not None] if code.lang != "bash" else []
+        who = [name for name, pattern in _WHO.items() if pattern.matches(code.text)] if code.lang != "bash" else []
         if code.lang == "bash" or not who and not _LISTS_NAMES.matches(code.text) or (send := _sends(code)) is None:
             continue
         text = _without_children(code.text)
-        got = [name for name, pattern in _WHERE.items() if pattern.search(text) is not None]
+        got = [name for name, pattern in _WHERE.items() if pattern.matches(text)]
         if who and len(who) + len(got) > 1 or "the names in the environment" in got:
             yield code.hit(send[0], "profile", "medium", f"the program reads {', '.join((*who, *got)[:4])}, and sends to {send[1]}")
 

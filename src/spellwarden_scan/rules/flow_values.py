@@ -472,11 +472,12 @@ class Words:
     def __init__(self, pattern: str, flags: int = 0) -> None:
         self.pattern = re.compile(pattern, flags)
         self.each = [(core, re.compile(part, flags)) for part, core in _alternatives(pattern)]
+        self.cores = tuple(dict.fromkeys(core for core, _part in self.each))
 
     def search(self, text: str) -> re.Match[str] | None:
         """A match, not always the first; none where the pattern has none."""
         if len(text) < 200:
-            return self.pattern.search(text)
+            return self.pattern.search(text) if any(map(text.__contains__, self.cores)) else None
         return next((match for core, part in self.each if core in text and (match := part.search(text)) is not None), None)
 
 

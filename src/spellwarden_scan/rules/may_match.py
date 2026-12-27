@@ -121,9 +121,14 @@ class Words:
         return False
 
 
+def _odd(text: str) -> bool:
+    """`text` holds a letter of `_ODD`. Three searches for one character take a fraction of the time of one for any of three."""
+    return not text.isascii() and ("\u0131" in text or "\u0130" in text or "\u017f" in text)
+
+
 def odd_places(text: str) -> Iterator[int]:
     """Where a letter stands that is no ASCII letter and is one where the case does not count: a text that holds one is asked in full."""
-    return (found.start() for found in _ODD.finditer(text))
+    return (found.start() for found in _ODD.finditer(text)) if _odd(text) else iter(())
 
 
 def may_match(pattern: re.Pattern[str]) -> Callable[[str], bool]:
@@ -134,7 +139,7 @@ def may_match(pattern: re.Pattern[str]) -> Callable[[str], bool]:
 
     def may(text: str) -> bool:
         held = words()
-        return not held or held.within(text.lower()) or not text.isascii() and _ODD.search(text) is not None
+        return not held or held.within(text.lower()) or _odd(text)
 
     return may
 
@@ -227,7 +232,7 @@ class Sought:
 
     def matches(self, text: str) -> bool:
         """What `expression.search(text) is not None` says."""
-        if not text.isascii() and _ODD.search(text) is not None:
+        if _odd(text):
             return self.expression.search(text) is not None
         low = text.lower()
         sure, every, rest = self._test
@@ -240,7 +245,7 @@ class Sought:
         return any(way.search(text) is not None for way in self._loose)
 
     def _may(self, text: str) -> bool:
-        return bool(self._loose) or self._every.within(text.lower()) or not text.isascii() and _ODD.search(text) is not None
+        return bool(self._loose) or self._every.within(text.lower()) or _odd(text)
 
     def search(self, text: str, *bounds: int) -> re.Match[str] | None:
         return self.expression.search(text, *bounds) if bounds or self._may(text) else None
@@ -251,7 +256,7 @@ class Sought:
             return self.expression.finditer(text, *bounds)
         if not self._may(text):
             return iter(())
-        if self._one or not text.isascii() and _ODD.search(text) is not None:
+        if self._one or _odd(text):
             return self.expression.finditer(text)
         return self._merged(text)
 

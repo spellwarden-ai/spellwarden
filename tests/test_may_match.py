@@ -7,7 +7,7 @@ import re
 import pytest
 
 from spellwarden_scan.package import Package
-from spellwarden_scan.rules import acts, drop_hosts, from_address, mining_settings, orders, root_rights, textmap, textread, weigh_values
+from spellwarden_scan.rules import acts, drop_hosts, flow_values, from_address, mining_settings, orders, root_rights, textmap, textread, weigh_values
 from spellwarden_scan.rules import patterns as P
 from spellwarden_scan.rules.may_match import Sought, _ways_of, may_match, words_of
 from spellwarden_scan.rules.rows import Rows, numbered, words
@@ -133,6 +133,19 @@ def test_a_list_read_way_by_way_matches_as_the_whole():
                 assert sought.matches(whole) is bool(found), (source[:200], whole)
                 assert [match.span() for match in sought.finditer(whole)] == found, (source[:200], whole)
     assert asked > 10_000 and lists > 200
+
+
+@pytest.mark.parametrize("words", [value for value in vars(flow_values).values() if isinstance(value, flow_values.Words)])
+def test_the_words_of_a_flow_say_what_their_pattern_says(words):
+    rng = random.Random(9)
+    asked = 0
+    for part in [*(part.pattern for _core, part in words.each)] * 12:
+        for text in _spelled(_text(_parser.parse(part, words.pattern.flags), rng, {}), rng):
+            for whole in (text, f"a {text} b", " " * 200 + text + "\n"):
+                found = words.pattern.search(whole) is not None
+                asked += found
+                assert (words.search(whole) is not None) is found, (part, whole)
+    assert asked > 300
 
 
 def test_no_row_with_a_match_is_left_out():

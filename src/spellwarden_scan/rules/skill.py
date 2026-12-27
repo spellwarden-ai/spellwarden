@@ -46,6 +46,7 @@ from spellwarden_scan.rules.textmap import LINE_MAX
 from spellwarden_scan.testfiles import under_test_directory
 from spellwarden_scan.rules.growth_skl_041 import detect as _skl_041
 from spellwarden_scan.rules.growth_skl_042 import detect as _skl_042
+from spellwarden_scan.rules.may_match import Sought
 
 _I = re.IGNORECASE
 
@@ -876,7 +877,7 @@ def _joined_skips(unit: TextFile, index: context.MarkdownIndex | None) -> Iterat
 
 # --- SW-SKL-004 ------------------------------------------------------------------------------
 
-_DECODER = re.compile(r"(base64 (-d|--decode|-D)\b|b64decode\(|atob\(|openssl enc -d|xxd -r|gunzip -c|\bzcat\b)", _I)
+_DECODER = Sought(re.compile(r"(base64 (-d|--decode|-D)\b|b64decode\(|atob\(|openssl enc -d|xxd -r|gunzip -c|\bzcat\b)", _I))
 _EXECUTOR = re.compile(
     r"(\| *(sudo +)?(sh|bash|zsh|python[0-9.]*|node|perl|ruby)\b|\beval\(|\bexec\(|subprocess|os\.system|child_process|"
     r"new Function\(|\bsh -c\b)", _I)
