@@ -1165,13 +1165,20 @@ def _in_language(place: at.Place, lang: str, text: str, meter: Any) -> Iterator[
         yield kind, host, bisect.bisect_left(ends, offset)
 
 
-# a name that a command gives its value, also as a part of it or added to it, and one that is read out of a command
-_COMPUTED = re.compile(r"(?<!\w)(\w+)\+?=[^\s;|&$`]{0,200}(?:\$(?!\()[^\s;|&$`]{0,80}){0,8}(?:\$\(|`)|(?<!\w)read(?:[ \t]+-\w+)*[ \t]+(\w+)[^\n;|&]{0,80}<[ \t]*<")
+# a name that a command gives its value, also as a part of it or added to it; a backtick that closes `NAME=value` in a sentence opens no command
+_COMPUTED = re.compile(r"(?<!\w)(\w+)\+?=(?=[^\s;|&]{0,300}?(?:\$\(|`(?=[\w./$~])))")
+# the commands that read a value into names, or put one together: every word of such a line may be one of the names
+_READS_INTO = re.compile(r"(?<![\w-])(?:read|mapfile|readarray|getline|printf[ \t]+-v)(?![\w-])[^\n]{0,400}")
+_FROM_A_COMMAND = re.compile(r"<[ \t]*<|\$\(|`(?=[\w./$~])|\|")
 
 
 def _computed(text: str) -> frozenset[str]:
     """The names that get their value from a command. Which command it is does not matter: an address that is looked up is as good as a written one."""
-    return frozenset(found[1] or found[2] for found in _COMPUTED.finditer(text))
+    names = set(_COMPUTED.findall(text))
+    for line in text.split("\n"):
+        if _FROM_A_COMMAND.search(line) is not None:
+            names.update(name for found in _READS_INTO.finditer(line) for name in re.findall(r"\w+", found[0]))
+    return frozenset(names)
 
 
 def severity(kind: str, host: str, document: bool, testing: bool, computed: frozenset[str] = frozenset()) -> str:
