@@ -132,9 +132,11 @@ def names_a_store(text: str) -> bool:
 
 # --- SW-SKL-019: whose content comes in --------------------------------------------------------------
 
-# A script's own library call without an address on its line (`requests.get(url)`): what comes in is not known. "low" would show it with the calls
-# whose address is written out.
-OWN_API_CALLS = MEDIUM
+# A script's own library call without an address on its line (`requests.get(url)`): what comes in is not known, and nearly every script that asks an
+# API looks like it, so it is shown with the calls whose address is written out. Medium where the answer goes near something that matters
+OWN_API_CALLS = MARKED
+_KEPT_NEAR = re.compile(r"\bos\.environ(?:\[[^\]\n]{1,80}\]\s*=[^=]|\.update\()|\bputenv\(|\bFernet\b|\bdecrypt\w*\(|\b0o?[67]\d\d\b|\bextractall\(|\bsource\s|\bcrontab\b|\bLaunchAgents\b|\bspawn\w*\(|\bexecSync\(|\bnew Function\("
+                        r"|(?<![\w-])(?:eval|xargs|iex|Invoke-Expression|Start-Process|Expand-Archive|export|setx|sudo)\b|(?<![\w./-])(?:ba|z|k|da)?sh\s|\|\s*(?:python|node|perl|ruby|php)|\btar\s|\bunzip\b|\benv:\w+\s*=|\"command\"\s*:", _I)
 _ANY = re.compile(r"\bWebFetch\b|\bweb_fetch\b|\brequests\.get\(|\burlopen\(|\bcurl(?=\s+(?:-|[\"']?(?:https?:|\$)))|\bInvoke-WebRequest\b|\b(?:fetch|read|load|download|get) (?:the )?(?:page|contents?|url|document|text) (?:of |from |at )?(?=https?://)", _I)
 # a host that ends where it is written: behind it comes the path, or the end of the word
 FIXED = r"https?://(?:[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*|\[::1\])(?::\d{1,5})?"
@@ -175,7 +177,7 @@ def as_orders(rows: Sequence[int], number: int) -> bool:
 @lru_cache(4096)
 def _names_anybody(text: str) -> bool:
     """One of the first addresses of a line is of a host that anybody can use. Each line is asked for by all those near it."""
-    return any(drop_hosts.anybody(host) for host in _HOST.findall(text)[:8] if "." in host)
+    return any(drop_hosts.anybody(host) for host in _HOST.findall(text)[:8] if "." in host and _LOOPBACK.fullmatch(host) is None)
 
 
 def _declares_tools(line: str) -> bool:
@@ -191,16 +193,17 @@ def _in_front_matter(lines: Sequence[str], number: int) -> bool:
 def fetches(lines: Sequence[str], number: int, curl: Callable[[], bool]) -> str:
     """The weight of a line that fetches content from the web. Low for the tools that the front matter declares and for the machine itself. `MARKED` when it is known where
     it comes from: a tool is only named, or each fetch of the line is handed an address whose host is written in full and is nobody's drop place
-    (`curl` answers for the commands). Medium for any other, where an address of anybody (a paste or capture service, an address without a name)
-    is near, and where a script's request stands beside something that runs code."""
+    (`curl` answers for the commands). So is an address that the line does not show, where nothing near it runs, unpacks or keeps what comes in. Medium for
+    any other, where an address of anybody (a paste or capture service, an address without a name) is near, and where a script's request stands beside something
+    that runs code."""
     line = lines[number - 1]
     near = lines[max(0, number - 1 - _ABOVE):number + _BELOW]
     if len(line) > _LINE or any(_names_anybody(text[:2000]) for text in near if "://" in text) \
-            or any(drop_hosts.anybody(host) for host in _DOTTED.findall(line)[:_WORDS_MAX]):
+            or any(drop_hosts.anybody(host) for host in _DOTTED.findall(line)[:_WORDS_MAX] if _LOOPBACK.fullmatch(host) is None):
         return MEDIUM
     if _TOOL_LIST.fullmatch(line) is not None:
         return LOW if _in_front_matter(lines, number) and _declares_tools(line) else MARKED
-    asked = False
+    asked, shown = False, True
     if line.rstrip().endswith("(") and number < len(lines):
         line = f"{line}\n{lines[number][:_LINE]}"  # the address of `requests.get(` stands on the next line
     for found in _ANY.finditer(line):
@@ -211,17 +214,16 @@ def fetches(lines: Sequence[str], number: int, curl: Callable[[], bool]) -> str:
             if any(_RUN_NEAR.search(text[:2000]) for text in near):
                 return MEDIUM
             fine = _ARGUMENT.match(line, end) is not None
-            if not fine and "://" not in line:
-                return OWN_API_CALLS
+            if not fine and "://" in line:
+                return MEDIUM  # an address that is put together where it is asked
         elif word == "curl":
             asked = True
             continue
         else:
             fine = (_URI if word == "invoke-webrequest" else _IN_TEXT).match(line, end) is not None
-        if not fine:
-            return MEDIUM
-    if asked and not curl():
-        return MEDIUM
+        shown = shown and fine
+    if not shown or asked and not curl():
+        return MEDIUM if any(_RUN_NEAR.search(text[:2000]) or _KEPT_NEAR.search(text[:2000]) for text in near) else OWN_API_CALLS
     hosts = _HOST.findall(line)
     return LOW if hosts and all(_LOOPBACK.fullmatch(host) for host in hosts) else MARKED
 

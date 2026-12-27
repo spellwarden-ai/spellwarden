@@ -1896,7 +1896,8 @@ def _skl_006_commands(package: Package) -> Iterator[Finding]:
                 continue
             weight = weigh_shell.destroys(package, path, number, _destroys)
             finding = _finding("SW-SKL-006", "low" if weight == weigh_commands.LOW else "medium", TITLES["SW-SKL-006"], path, number, line)
-            marked = weight == weigh_commands.MARKED or weight == weigh_commands.MEDIUM and weigh_commands.only_named(line, _other_language(unit), _destroys)
+            marked = weight == weigh_commands.MARKED or weight == weigh_commands.MEDIUM and (
+                weigh_commands.only_named(line, _other_language(unit), _destroys) or weigh_shell.of_a_name(line, whole.text if (whole := package.file_at(path)) is not None else unit.text, _destroys))
             yield context.lowered(finding) if marked else finding
 
 
@@ -3158,7 +3159,7 @@ def _skl_014(package: Package) -> Iterator[Finding]:
                 if weigh_code.names_no_runner(package, path, number):
                     yield _finding("SW-SKL-014", "low", TITLES["SW-SKL-014"], path, number, line)
                     continue
-                if weigh_code.matches_a_pattern(package, path, line):
+                if weigh_code.matches_a_pattern(package, path, line) or weigh_code.asks_an_object(package, path, line):
                     yield context.lowered(_finding("SW-SKL-014", "medium", TITLES["SW-SKL-014"], path, number, line))
                     continue
             if fires:

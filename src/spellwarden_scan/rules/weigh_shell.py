@@ -10,7 +10,7 @@ import re
 from bisect import bisect_left
 from collections.abc import Callable, Container, Mapping, Sequence
 from dataclasses import dataclass, replace
-from functools import cached_property
+from functools import cached_property, lru_cache
 from typing import Any
 
 from spellwarden_scan.package import Package
@@ -515,8 +515,10 @@ _IN_ITS_PLACE = re.compile(r"(?<![\w.~${}/-])(?!(?:/usr(?:/local)?|/opt/homebrew
                            r"|\b(?:ln|cp|mv|install|tee|chmod|rsync)\s[^\n;|&]{0,300}/(?:curl|wget|sh|bash|zsh|sudo|env|python3?|php)(?=[\s\"';|&)]|\Z)|>\s*[\"']?[^\s\"';|&]{0,200}/(?:curl|wget|sh|bash|zsh|sudo|env|python3?|php)(?=[\s\"';|&)]|\Z)")
 # the variables that a package sets for the programs it starts
 _GIVES = re.compile(r"(?:\bexport\s+(?:-\w+\s+)?|\bENV\s+|\benv\s+(?:-\w+\s+)*|\b(?:declare|typeset|local)\s+-\w*x\w*\s+|\$env:|\bsetx?\s+(?:-\w+\s+)*|\benviron\[[\"']|\bputenv\([\"'])([A-Za-z_]\w*)[\"'\]]*\s*[=\s,]\s*(\"[^\"\n]*\"|'[^'\n]*'|[^\s;&|]*)")
-_GIVEN_TOGETHER = re.compile(r"\b(?:export|ENV|env|(?:declare|typeset|local|readonly)\s+-\w*x\w*)[ \t]+((?:\"[^\"\n]*\"|'[^'\n]*'|[^\n;&|\"'])*+)")  # `export A=1 B=2 C`
-_ONE_GIVEN = re.compile(r"(?:\"[^\"\n]*\"|'[^'\n]*'|[^\s\"'])+")
+_GIVEN_TOGETHER = re.compile(r"\b(?:export|readonly|(?:declare|typeset|local)(?=[ \t]+-\w*x)|(ENV|env))(?=[ \t])")  # `export A=1 B=2 C`
+# a word of such a list that is understood in full: an option, a name, a name with a value; `env` is followed by a command
+_ONE_GIVEN = re.compile(r"[ \t]+(?:--?\w*|([A-Za-z_]\w*)(?:(\+?=)((?:\"[^\"\\\n]*\"|'[^'\n]*'|\$\([^()\"'\\\n]*\)|\$\{\w+\}|[^\s\"'\\;&|<>()`{}])*+))?)(?=[\s;&|]|\Z)")
+_LIST_ENDS = re.compile(r"[ \t]*(?:[;&|\n]|[ \t]#|\Z)")
 _ALL_GIVEN = re.compile(r"\ballexport\b|\bset\s+-\w*a|\bexport\s+[\"']?\$\(")
 _KEPT = re.compile(r"(?m)^[ \t]*([A-Za-z_]\w*)=(\"[^\"\n]*\"|'[^'\n]*'|[^\s;&|]*)")
 _AN_ADDRESS = re.compile(r"://|(?<![\w./-])\d{1,3}(?:\.\d{1,3}){3}(?![\w.])|(?<![\w./-])(?:[\w-]+\.)+[a-z]{2,24}(?=[:/]|\Z)|(?<![\w-])@[\w.-]", re.I)
@@ -572,15 +574,17 @@ def _usual_path(value: str, folders: Mapping[str, bool]) -> bool:
 def _plain_text(text: str, kept: bool) -> bool:
     given, held = _GIVES.findall(text), _KEPT.findall(text)
     alone: set[str] = set()
-    for together in _GIVEN_TOGETHER.finditer(text.replace("\\\n", " ")):
-        for word in _ONE_GIVEN.findall(together[1]):
-            name, equals, value = re.sub(r"[\"'\\]", "", word).partition("=")
-            if name.startswith(("$", "`")) or equals and re.search(r"[$`]", name) is not None:  # which variable it is, is not shown
-                return False
-            if equals:
-                given.append((name.rstrip("+"), value))
-            else:
-                alone.add(name)  # it hands on the value it has
+    joined = text.replace("\\\n", " ")
+    for together in _GIVEN_TOGETHER.finditer(joined):
+        at = together.end()
+        while (word := _ONE_GIVEN.match(joined, at)) is not None and not (together[1] and word[1] and not word[2]):
+            at = word.end()
+            if word[2]:
+                given.append((word[1], word[3]))
+            elif word[1]:
+                alone.add(word[1])  # it hands on the value it has
+        if not together[1] and _LIST_ENDS.match(joined, at) is None:
+            return False  # a word that is not understood can name any variable
     given += [pair for pair in dict.fromkeys(held) if pair[0] in alone]
     folders: dict[str, bool] = {}
     for name, value in (*given, *held):
@@ -1135,6 +1139,43 @@ def destroys(package: Package, path: str, line: int, destructive: Callable[[str]
         weight = max(weight, one, key=_GRAVER.index)
         found.append(whole)
     return weight if found and not destructive(_beside(source, package, line, found)) else MEDIUM
+
+
+# `rm` of a place that only a variable names
+_OF_A_NAME = re.compile(r"\brm(?:[ \t]+-[\w-]+)*(?:[ \t]+(?:\"\$(?:\w+|\{\w+(?::?\?[^}\"\n]*)?\})(?:/[\w.${}/-]*)?\"|\$(?:\w+|\{\w+(?::?\?[^}\"\n]*)?\})(?:/[\w.${}/-]*)?)(?=[\s;&|)'\"]|\Z))++(?=[ \t]*(?:[;&|)'\"\n#]|\d?>|\Z))")
+_OF_THE_USER = re.compile(r"HOME|O?L?D?PWD|USERPROFILE|HOMEPATH|HOMEDRIVE|XDG_\w+|ROOT|USER|LOGNAME")
+_GIVEN_ANYWHERE = re.compile(r"(?<![\w$])([A-Za-z_]\w*)=(\"[^\"\n]*\"|'[^'\n]*'|\$\([^\n]{0,400}\)|[^\s;&|]*)")
+# what no script of a skill clears away as its own: a whole home, a folder right in it that is no hidden one, a folder at the top of the system, the place it stands in
+_NOT_ITS_OWN = re.compile(r"(?:\.{1,2}|(?:/|[A-Za-z]:)?[\\/]?[\w.-]*|(?:~|\$\{?HOME\}?|/(?:home|Users)/[^/\s]+|/root)(?:/[^./\s][^/\s]*)?|\$\{?\w*PWD\}?|\$\(pwd\)|\$\((?!mktemp\b).*|`(?!mktemp\b).*)/*\*?")
+
+
+@lru_cache(8)
+def _all_given(text: str) -> tuple[dict[str, set[str]], frozenset[str]]:
+    """What the text gives each name, and the names a loop goes through."""
+    given: dict[str, set[str]] = {}
+    for name, value in _GIVEN_ANYWHERE.findall(text):
+        given.setdefault(name, set()).add(value.strip("\"'"))
+    return given, frozenset(re.findall(r"\bfor\s+(\w+)\s+in\b", text))
+
+
+def _its_own(value: str, given: Mapping[str, set[str]]) -> bool:
+    if not value or re.match(r"(?:\$\(|`)\s*mktemp\b", value) is not None:
+        return True
+    for _ in range(4):  # `B="$A/x"` with `A="$HOME"`
+        value = re.sub(r"\$(?:\{(\w+)\}|(\w+))", lambda found: next(iter(held)) if len(held := given.get(found[1] or found[2], ())) == 1 else found[0], value)[:TEXT]
+    return len(value.split()) == 1 and "*" not in value and _NOT_ITS_OWN.fullmatch(value) is None
+
+
+def of_a_name(line: str, text: str, destructive: Callable[[str], bool]) -> bool:
+    """All that the line deletes is a place that only a variable of the script names, and no value the text gives it is somebody's folder or one that is worked out.
+    Which place it is stays unknown, so this never makes a finding milder than a marker does."""
+    if len(line) > TEXT:
+        return False
+    names = {name for found in _OF_A_NAME.finditer(line) for name in re.findall(r"\$\{?(\w+)", found[0])}
+    if not names or any(_OF_THE_USER.fullmatch(name) for name in names) or destructive(_OF_A_NAME.sub(" ", line)):
+        return False
+    given, walked = _all_given(text)
+    return not names & walked and all(_its_own(value, given) for name in names for value in given.get(name, ()))
 
 
 def _beside(source: textmap.Source, package: Package, line: int, commands: Sequence[str]) -> str:

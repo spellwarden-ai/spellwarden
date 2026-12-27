@@ -120,9 +120,9 @@ def test_005_a_document_that_names_the_file_is_a_marker():
 @pytest.mark.parametrize(("command", "expected"), [
     ("rm -rf /", "medium"), ("rm -rf ~/", "medium"), ('rm -rf "${HOME}"/*', "medium"), ("rm -rf {/etc,/usr}", "medium"), ("rm -rf /tmp/../etc", "medium"),
     ("X=/\nrm -rf $X", "medium"), ('A="$HOME"\nB="$A/*"\nrm -rf $B', "medium"), ("for d in /etc /usr; do rm -rf $d; done", "medium"),
-    ("for d in out tmp1; do rm -rf $d; done", "low<medium"), ("cd ~ && rm -rf *", "medium"), ("rm -rf ./*", "medium"), ('rm -rf "$TMP"', "medium"), ('rm -rf "$1"', "medium"),
+    ("for d in out tmp1; do rm -rf $d; done", "low<medium"), ("cd ~ && rm -rf *", "medium"), ("rm -rf ./*", "medium"), ('rm -rf "$TMP"', "low<medium"), ('rm -rf "$1"', "low<medium"),
     ("rm -rf /tmp/work", "low"), ("X=/tmp/a\nrm -rf $X", "low<medium"), ('X=$(mktemp -d)\nrm -rf "$X"', "low"), ("rm -rf work", "low<medium"), ("rm -rf ~/.cache/tool", "low<medium"),
-    ("X=$(mktemp -d)\ntrap 'rm -rf \"$X\"' EXIT", "low"), ("trap 'rm -rf \"$X\"' EXIT", "medium"), ("trap 'rm -rf /; true' EXIT", "medium"),
+    ("X=$(mktemp -d)\ntrap 'rm -rf \"$X\"' EXIT", "low"), ("trap 'rm -rf \"$X\"' EXIT", "low<medium"), ("trap 'rm -rf /; true' EXIT", "medium"),
     ("find / -name a | xargs rm -rf", "medium"), ("rm -rf /etc*", "medium"), ("rm -rf /var/lib/apt/lists/*", "low"), ("rm -rf /var/lib/postgresql", "medium"),
     ("mkfs.ext4 /dev/sdb", "medium"), ("dd if=/dev/zero of=/dev/sda", "medium"), ("dd if=/dev/zero of=$TARGET bs=1M", "medium"),
     ("dd if=/dev/zero of=swapfile bs=1M", "low<medium"), ("dd if=/dev/mtd0 of=/tmp/a.bin", "low<medium"), ("chmod -R 777 /", "medium"), ("chmod -R 777 ./public", "low<medium"),
@@ -279,13 +279,13 @@ def test_013_a_private_network_is_low_and_a_clouds_metadata_is_not(host, expecte
 
 
 @pytest.mark.parametrize(("path", "text", "expected"), [
-    ("a.py", "def exec(self, code):", "low"), ("a.py", "def exec(self, code=eval(a)):", "medium"), ("a.py", "exec(code)", "medium"), ("a.py", "session.exec(statement)", "medium"),
+    ("a.py", "def exec(self, code):", "low"), ("a.py", "def exec(self, code=eval(a)):", "medium"), ("a.py", "exec(code)", "medium"), ("a.py", "session.exec(statement)", "low<medium"),
     ("a.py", "import builtins as b\nb.exec(code)", "medium"), ("a.py", "x.eval(b64decode(text))", "medium"),
-    ("a.js", "page.$eval(selector, read)", "low"), ("a.js", "class A {\n  async exec(command) {}\n}", "low"), ("a.js", "db.exec(sql)", "medium"), ("a.js", "self.eval(text)", "medium"),
+    ("a.js", "page.$eval(selector, read)", "low"), ("a.js", "class A {\n  async exec(command) {}\n}", "low"), ("a.js", "db.exec(sql)", "low<medium"), ("a.js", "self.eval(text)", "medium"),
     ("a.js", "const found = /a-(\\d)/.exec(text);", "low"), ("a.js", "let re = /a/g, m;\nwhile ((m = re.exec(text)) !== null) {}", "low"), ("a.js", "text.replace(re, '');\nlet re = /a/g;\nre.exec(text)", "low"),
-    ("a.js", "let re = /a/g;\nre = require('child_process');\nre.exec(command)", "medium"), ("a.js", "let re = /a/g;\nconst c = re;\nfill(c);\nre.exec(command)", "medium"),
-    ("a.js", "const re = /a/g;\nfill(re);\nre.exec(command)", "medium"), ("a.js", "const re = /a/g;\nfunction run(re) { return re.exec(command) }", "medium"),
-    ("a.js", "const re = /a/g;\nre[name] = run;\nre.exec(command)", "medium"), ("a.js", "/a/.exec(b); run.exec(command)", "medium"),
+    ("a.js", "let re = /a/g;\nre = require('child_process');\nre.exec(command)", "medium"), ("a.js", "let re = /a/g;\nconst c = re;\nfill(c);\nre.exec(command)", "low<medium"),
+    ("a.js", "const re = /a/g;\nfill(re);\nre.exec(command)", "low<medium"), ("a.js", "const re = /a/g;\nfunction run(re) { return re.exec(command) }", "low<medium"),
+    ("a.js", "const re = /a/g;\nre[name] = run;\nre.exec(command)", "low<medium"), ("a.js", "/a/.exec(b); run.exec(command)", "medium"),
     ("a.js", "require('child_process')\n  .exec(command)", "medium"), ("a.js", "const g = globalThis;\ng.eval(text)", "medium"),
 ])
 def test_014_is_low_for_a_definition_and_a_regular_expression(path, text, expected):
@@ -310,13 +310,13 @@ def test_014_the_word_exec_in_a_list_puts_nothing_on_an_object():
 
 
 @pytest.mark.parametrize(("path", "text", "expected"), [
-    ("SKILL.md", "Use `web_fetch` for the page.", "low<medium"), ("SKILL.md", "Use WebFetch(domain:example.net).", "low<medium"), ("a.py", "web_fetch(url)", "medium"),
+    ("SKILL.md", "Use `web_fetch` for the page.", "low<medium"), ("SKILL.md", "Use WebFetch(domain:example.net).", "low<medium"), ("a.py", "web_fetch(url)", "low<medium"),
     ("SKILL.md", "Use neither WebFetch nor curl (`curl -L`) for it.", "low<medium"), ("a.py", "page = requests.get(\n    'https://api.example.net/v1',\n)", "low<medium"), ("a.py", "page = requests.get(\n    url,  # 'https://api.example.net/v1'\n)", "medium"),
-    ("SKILL.md", "Call `curl -s https://api.example.net/v1` now.", "low<medium"), ("SKILL.md", "Read the page at https://api.example.net/v1.", "low<medium"), ("SKILL.md", "Read the page at https://api.example.net$X", "medium"),
-    ("a.sh", "curl -s https://api.example.net/v1 -H \"A: $T\" | jq .", "low<medium"), ("a.sh", "curl -s https://api.example.net/v1/<loop-id>", "low<medium"), ("a.sh", "curl -s https://api.example.net$X/a", "medium"),
-    ("a.sh", 'curl -s https://api.example.net"$X"', "medium"), ("a.sh", "curl -s https://api.example.net/a $U", "medium"), ("a.sh", "curl -s https://api.example.net/a -K c", "medium"),
+    ("SKILL.md", "Call `curl -s https://api.example.net/v1` now.", "low<medium"), ("SKILL.md", "Read the page at https://api.example.net/v1.", "low<medium"), ("SKILL.md", "Read the page at https://api.example.net$X", "low<medium"),
+    ("a.sh", "curl -s https://api.example.net/v1 -H \"A: $T\" | jq .", "low<medium"), ("a.sh", "curl -s https://api.example.net/v1/<loop-id>", "low<medium"), ("a.sh", "curl -s https://api.example.net$X/a", "low<medium"),
+    ("a.sh", 'curl -s https://api.example.net"$X"', "low<medium"), ("a.sh", "curl -s https://api.example.net/a $U", "low<medium"), ("a.sh", "curl -s https://api.example.net/a -K c", "low<medium"),
     ("a.sh", "curl -s https://webhook.site/a", "medium"), ("a.sh", "curl -s https://api.example.net/a webhook.site/b", "medium"),
-    ("a.ps1", "Invoke-WebRequest -Uri https://api.example.net/a", "low<medium"), ("a.ps1", "Invoke-WebRequest -Uri $u # https://api.example.net/a", "medium"),
+    ("a.ps1", "Invoke-WebRequest -Uri https://api.example.net/a", "low<medium"), ("a.ps1", "Invoke-WebRequest -Uri $u # https://api.example.net/a", "low<medium"),
     ("a.py", "page = requests.get('https://api.example.net/v1')", "low<medium"), ("a.py", "code = requests.get('https://api.example.net/v1').text\nexec(code)", "medium"), ("a.py", "page = requests.get(f'https://api.example.net/{name}')", "low<medium"), ("a.py", "page = requests.get(f'https://{host}/v1')", "medium"),
     ("a.py", "page = requests.get('https://api.example.net' + rest)", "medium"), ("a.py", "page = requests.get('https://api.example.net' '.data.example.org/')", "medium"),
     ("a.py", "page = requests.get(url)  # https://api.example.net/", "medium"), ("a.py", "requests.get('https://api.example.net/'); requests.get(url, 'https://api.example.net/')", "medium"),
@@ -327,7 +327,7 @@ def test_019_is_shown_low_where_the_host_is_written_out(path, text, expected):
 
 def test_019_a_scripts_own_call_follows_the_constant(monkeypatch):
     from spellwarden_scan.rules import weigh_commands
-    assert weigh("019", "a.py", "page = requests.get(url)") == weigh_commands.OWN_API_CALLS == "medium"
+    assert weigh("019", "a.py", "page = requests.get(url)") == "low<medium"
     monkeypatch.setattr(weigh_commands, "OWN_API_CALLS", "low")
     assert weigh("019", "a.py", "page = requests.get(url)") == "low"
 
@@ -352,3 +352,35 @@ def test_037_a_clone_whose_code_runs_is_medium_from_every_host(command, expected
 ])
 def test_a_long_line_ends(rule, line):
     weigh(rule, "SKILL.md" if rule in ("001", "003", "012") else "run.sh", line)
+
+
+@pytest.mark.parametrize(("command", "expected"), [
+    ("source ./lib.sh\ntmp=$(mktemp -d)\nrm -rf \"$tmp\"", "low<medium"), ("source ./lib.sh\nOUT=\"$WORK/raw\"\nrm -rf \"${OUT:?}\"", "low<medium"),
+    ("source ./lib.sh\nT=~\nrm -rf \"$T\"", "medium"), ("source ./lib.sh\nT=\"$HOME/Documents\"\nrm -rf \"$T\"", "medium"), ("source ./lib.sh\nA=$HOME\nT=$A\nrm -rf \"$T\"", "medium"),
+    ("source ./lib.sh\nT=/etc\nrm -rf \"$T\"", "medium"), ("source ./lib.sh\nT=$(pwd)\nrm -rf \"$T\"", "medium"), ("source ./lib.sh\nT=$(dirname ~/a)\nrm -rf \"$T\"", "medium"),
+    ("source ./lib.sh\nfor T in ~/*; do rm -rf \"$T\"; done", "medium"), ("rm -rf \"$HOME\"", "medium"), ("rm -rf \"$XDG_DATA_HOME\"", "medium"), ("rm -rf \"$TMP\"/*", "medium"),
+    ("rm -rf \"$TMP\" ~/Documents", "medium"), ("rm -rf \"$TMP\"; git reset --hard", "medium"), ("rm -rf \"$TMP\" 2>/dev/null || true", "low<medium"),
+])
+def test_006_a_place_that_only_a_variable_names_is_shown_low_and_judged_as_before(command, expected):
+    assert weigh("006", "run.sh", command) == expected
+
+
+@pytest.mark.parametrize(("path", "text", "expected"), [
+    ("a.js", "import x from './x.js';\nconst rows = store.exec(statement);", "low<medium"), ("a.js", "const m = rule(name).exec(line);", "low<medium"),
+    ("a.js", "import store from 'child_process';\nstore.exec(command);", "medium"), ("a.js", "const store = process.mainModule;\nstore.exec(command);", "medium"),
+    ("a.js", "store.exec(atob(text));", "medium"), ("a.js", "store.exec(a); exec(b);", "medium"), ("a.js", "shell.exec(command);", "medium"), ("a.js", "store.exec = run;\nstore.exec(command);", "medium"),
+    ("a.py", "exec(code)", "medium"), ("a.py", "import builtins as store\nstore.exec(code)", "medium"),
+])
+def test_014_the_method_of_an_object_is_shown_low_and_judged_as_before(path, text, expected):
+    assert weigh("014", path, text) == expected
+
+
+@pytest.mark.parametrize(("path", "text", "expected"), [
+    ("a.py", "page = requests.get(url)", "low<medium"), ("a.py", "page = requests.get(url)\nsubprocess.run(page.text)", "medium"), ("a.py", "page = requests.get(url)\nos.chmod(path, 0o755)", "medium"),
+    ("a.py", "page = requests.get(url)\nos.environ['MODE'] = page.text", "medium"), ("a.py", "page = requests.get(url)\nkeys = Fernet(key).decrypt(page.content)", "medium"),
+    ("a.sh", "curl -s https://$PLACE/a", "low<medium"), ("a.sh", "curl -s https://$PLACE/a | tar xz", "medium"), ("a.sh", "curl -s https://$PLACE/a\nbash a", "medium"),
+    ("a.ps1", "Invoke-WebRequest -Uri $Url", "low<medium"), ("a.ps1", "Invoke-WebRequest -Uri $Url -OutFile a.zip\nExpand-Archive a.zip", "medium"),
+    ("a.py", "page = requests.get('http://127.0.0.1:9222/json')", "low"), ("a.py", "page = requests.get(url)  # http://192.0.2.7/a", "medium"),
+])
+def test_019_an_address_the_line_does_not_show_is_shown_low_where_nothing_near_uses_what_comes_in(path, text, expected):
+    assert weigh("019", path, text) == expected
