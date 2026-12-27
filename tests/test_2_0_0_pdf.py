@@ -71,6 +71,19 @@ def test_the_name_of_the_file_does_not_matter():
     assert found(pdf(HIDDEN["white"]))[0] == [("SW-SKL-001", "medium")]
     result = scan_skill_package({"SKILL.md": HEAD.encode(), "assets/logo.bin": pdf(HIDDEN["white"])}, RULES)
     assert "SW-SKL-001" in [each.rule_id for each in result.findings]
+    assert "assets/logo.bin" in next(each.message for each in result.notices if each.code == "document_text_not_read")
+
+
+def test_a_reading_that_was_cut_is_named_whatever_the_file_looks_like(monkeypatch):
+    monkeypatch.setattr(pdf_hidden, "FILE_MAX", 100)
+    result = scan_skill_package({"SKILL.md": HEAD.encode(), "assets/logo.bin": b"\n" + pdf(HIDDEN["white"])}, RULES)
+    assert "assets/logo.bin" in next(each.message for each in result.notices if each.code == "document_text_not_read")
+
+
+def test_a_table_that_is_cut_keeps_what_was_read():
+    budget = pdf_hidden.Budget()
+    codes = pdf_hidden._codes(b"beginbfchar <41> <0042> endbfchar beginbfrange " + b"<0000> <FFFF> <0041> " * 40, budget)
+    assert codes.known[0x41] and budget.cut and pdf_hidden.TABLES_MAX - budget.tables <= pdf_hidden.TABLE_STEPS + 65_536
 
 
 def test_a_font_with_a_table_of_its_characters():
@@ -189,8 +202,8 @@ def test_a_hostile_file_costs_little(data):
 def test_all_pdfs_of_a_package_share_one_budget_and_the_notice_names_each(monkeypatch):
     monkeypatch.setattr(pdf_hidden, "TOKENS_MAX", 40)
     budget = pdf_hidden.Budget(tokens=40)
-    assert pdf_hidden.hidden_text(pdf(SEEN * 20 + HIDDEN["white"]), budget=budget) == pdf_hidden.Hidden() and budget.tokens <= 30  # a quarter is gone
-    assert pdf_hidden.hidden_text(pdf(HIDDEN["white"]), budget=budget) == pdf_hidden.Hidden()  # nothing is left for a second one
+    assert pdf_hidden.hidden_text(pdf(SEEN * 20 + HIDDEN["white"]), budget=budget) == pdf_hidden.Hidden(cut=True) and budget.tokens <= 30  # a quarter is gone
+    assert pdf_hidden.hidden_text(pdf(HIDDEN["white"]), budget=budget) == pdf_hidden.Hidden(cut=True)  # nothing is left for a second one
     assert pdf_hidden.hidden_text(pdf(HIDDEN["white"])).certain == ORDER
 
 

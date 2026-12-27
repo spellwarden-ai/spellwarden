@@ -1492,7 +1492,7 @@ def binary_document(path: str, data: bytes) -> bool:
     leaves out a file whose document was read after all (`Container.texts`, verification r5 Y12). Verification r6 Z19: so is
     an OpenDocument or EPUB name that starts with the signature."""
     name_ext = extension(path)
-    if name_ext == ".pdf":
+    if name_ext == ".pdf" or data.startswith(b"%PDF-"):  # 2.0.0: whatever its name is
         return b"%PDF-" in data[:1024]
     if name_ext in BINARY_DOCUMENT_EXTENSIONS or name_ext in _DOCUMENT_EXTENSIONS:  # verification r6 Z19: `.odt`, `.epub` too
         return data.startswith(_CFB)
@@ -1508,7 +1508,10 @@ def hidden_in_pdf(path: str, data: bytes, tick: Callable[[int], None] | None = N
     hidden = pdf_hidden.hidden_text(data, tick, budget)
     named = ((pdf_hidden.CERTAIN, hidden.certain), (pdf_hidden.LIKELY, hidden.likely))
     parts = tuple(TextPart(name, text) for name, text in named if text)
-    return Container(path, "document", "pdf", (), (), texts=parts, sha256=hashlib.sha256(data).hexdigest()) if parts else None
+    if not parts and not hidden.cut:
+        return None
+    return Container(path, "document", "pdf", (), (), texts=parts, sha256=hashlib.sha256(data).hexdigest(),
+                     text_not_read="PDF" if hidden.cut else "")
 
 
 def _biff12(raw: bytes, first: int | None = None) -> bool:

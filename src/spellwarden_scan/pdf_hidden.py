@@ -71,6 +71,7 @@ class Budget:
     tokens: int = TOKENS_MAX
     kept: int = TEXT_KEPT
     tables: int = TABLES_MAX
+    cut: bool = False  # whether a table was not read to its end
 
     def share(self) -> Budget:
         """What one PDF may take, so that a large one leaves something for the next."""
@@ -150,7 +151,8 @@ def _codes(table: bytes, budget: Budget) -> _Codes:
         for row in (_PAIR if block[1] == b"bfchar" else _ROW).finditer(table, block.end(), at):
             steps, budget.tables = steps - 1, budget.tables - 1
             if len(codes.known) >= CODES_MAX or steps <= 0:
-                raise _Past
+                budget.cut = True  # the pages are read with what is known by then
+                return codes
             first = _number(row[1])
             codes.width = max(codes.width, (len(re.sub(rb"\s", b"", row[1])) + 1) // 2)
             if block[1] == b"bfchar":
@@ -361,9 +363,10 @@ _DRAWS = re.compile(rb"\bBT\b")
 @dataclass(frozen=True)
 class Hidden:
     """The text a PDF does not show, a line for each line of it: `certain` where nothing on the page can make it seen, `likely`
-    elsewhere."""
+    elsewhere. `cut` says that a bound ended the reading."""
     certain: str = ""
     likely: str = ""
+    cut: bool = False
 
 
 def _pages(streams: dict[int, tuple[bytes, bytes]], says: dict[int, bytes]) -> Iterator[tuple[bytes, _Box, bool]]:
@@ -397,7 +400,7 @@ def hidden_text(data: bytes, tick: Callable[[int], None] | None = None, budget: 
     whole, made = budget or Budget(), []
     budget, had = whole.share(), whole.share()
     if len(data) > FILE_MAX or min(budget.decoded, budget.tokens, budget.kept) <= 0:
-        return Hidden()
+        return Hidden(cut=True)
     try:
         says: dict[int, bytes] = {}
         streams: dict[int, tuple[bytes, bytes]] = {}
@@ -415,9 +418,9 @@ def hidden_text(data: bytes, tick: Callable[[int], None] | None = None, budget: 
                 tick(len(raw))
             page.read()
     except (_Past, OverflowError):
-        pass  # the notice says that the PDF was not read as a whole
+        budget.cut = True
     whole.pay(had, budget)
-    return Hidden(_lines(made, True), _lines(made, False))
+    return Hidden(_lines(made, True), _lines(made, False), budget.cut)
 
 
 def _lines(made: list[list[tuple[str, bool]]], certain: bool) -> str:
@@ -429,26 +432,24 @@ def _lines(made: list[list[tuple[str, bool]]], certain: bool) -> str:
 def _fonts(says: dict[int, bytes], streams: dict[int, tuple[bytes, bytes]], budget: Budget) -> dict[str, list[_Codes | None]]:
     """The tables of characters by the name a page gives a font. Two pages may use one name for two fonts: both are kept."""
     tables: dict[int, _Codes | None] = {}
-    made: dict[int, _Codes | None] = {}  # by the stream: many fonts may name one
-    for number, head in says.items():
-        found = _TO_UNICODE.search(head)
-        if found is not None and int(found[1]) in streams:
-            table = int(found[1])
-            if table not in made:
-                try:
-                    made[table] = _codes(streams[table][1], budget)
-                except _Past:  # this table alone is left out: the pages are read as the bytes stand
-                    made[table] = None
-            tables[number] = made[table]
-        elif b"/Font" in head and b"/Subtype" in head:
-            tables[number] = None
+    made: dict[int, _Codes] = {}  # by the stream: many fonts may name one
     fonts: dict[str, list[_Codes | None]] = {}
-    for head in says.values():
-        for name, number in _NAMED.findall(head):
-            if int(number) in tables:
-                known = fonts.setdefault(name.decode("latin-1"), [])
-                if len(known) < 8 and not any(each is tables[int(number)] for each in known):
-                    known.append(tables[int(number)])
+    for name, number in ((name.decode("latin-1"), int(each)) for head in says.values() for name, each in _NAMED.findall(head)):
+        head = says.get(number, b"")
+        if number not in tables:  # only the fonts that a page can use
+            found = _TO_UNICODE.search(head)
+            if found is not None and int(found[1]) in streams:
+                table = int(found[1])
+                if table not in made:
+                    made[table] = _codes(streams[table][1], budget)
+                tables[number] = made[table]
+            elif b"/Font" in head and b"/Subtype" in head:
+                tables[number] = None
+            else:
+                continue
+        known = fonts.setdefault(name, [])
+        if len(known) < 8 and not any(each is tables[number] for each in known):
+            known.append(tables[number])
     return fonts
 
 

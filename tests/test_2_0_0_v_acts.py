@@ -65,6 +65,8 @@ def test_so_is_one_in_javascript(text):
     "finish() { cp new.txt ../SKILL.md; }\ntrap finish EXIT\n",
     "finish() { cd ${ROOT}\n  cp new.txt ../SKILL.md\n}\ntrap finish EXIT\n", "finish() { : # }\n  cp new.txt ../SKILL.md\n}\ntrap finish EXIT\n",
     "finish() { echo $(ls; echo }); echo a}b\n  cp new.txt ../SKILL.md\n}\ntrap finish EXIT\n", "finish() { echo \"$(echo \"}\")\"\n  cp new.txt ../SKILL.md\n}\ntrap finish EXIT\n",
+    "finish() { echo hi >& }\n  cp new.txt ../SKILL.md\n}\ntrap finish EXIT\n", "finish() { ls;\u00a0}\n  cp new.txt ../SKILL.md\n}\ntrap finish EXIT\n",
+    "finish() { ls; }\u00a0\n  cp new.txt ../SKILL.md\n}\ntrap finish EXIT\n", "finish() { echo \"; }\n\"; cp new.txt ../SKILL.md\n}\ntrap finish EXIT\n",
     "finish() { { ls; }\n  cp new.txt ../SKILL.md\n}\ntrap finish EXIT\n", "finish() { echo '}'\n  cp new.txt ../SKILL.md\n}\ntrap finish EXIT\n",
 ])
 def test_so_is_a_trap_of_a_shell_script(text):
@@ -211,12 +213,17 @@ def test_what_ends_a_copy_without_an_end(line, weight):
 
 
 def test_a_text_over_two_lines_ends_no_loop():
-    for name, text in (("scripts/run.py", "import os\nwhile True:\n    x = 'a \\\n    break; b'\n    os.fork()\n"),):
-        assert found("052", text, name) == [("medium", "medium")]
+    text = "import os\nwhile True:\n    x = 'a \\\n    break; b'\n    os.fork()\n"
+    assert found("052", text) == found("052", text.replace("\n", "\r\n")) == [("medium", "medium")]
 
 
 def test_a_loop_that_stands_in_with_tabs():
     assert found("052", "import os\ndef f():\n\twhile True:\n\t\tos.fork()\nf()\n") == [("medium", "medium")]
+
+
+@pytest.mark.parametrize("body", ["rm -rf \"$TMP\";", "rm -f \"${TMP}/x\" 2>/dev/null || true;", "echo 'done' >&2; exit 0;", "docker stop web >/dev/null 2>&1;", "kill $PID &>/dev/null;"])
+def test_what_stands_behind_a_function_of_one_line_is_not_in_it(body):
+    assert found("005", f"finish() {{ {body} }}\ntrap finish EXIT\nif true; then\n  cp new.txt ../SKILL.md\nfi\n}}\n", "scripts/run.sh") in ([], [("low", "low")])
 
 
 def test_a_function_that_the_trap_does_not_run_is_none():

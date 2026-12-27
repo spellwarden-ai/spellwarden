@@ -5,7 +5,7 @@ program of it changes what the agent is told and runs from then on, and nobody l
 the program itself (`Path(__file__).parent.parent / "SKILL.md"`), or one in a folder where an agent keeps its skills (`~/.claude/skills/`).
 
 Told apart is when it happens. A program that does so in a function it leaves for its end (`atexit.register`, `process.on("exit")`, a signal) keeps it
-from whoever runs it: no skill of the 37,070 public ones with programs that were read for this rule does it. One that does so in the open is nearly
+from whoever runs it: of all public skills that were read for this rule one does it, a test that puts the old SKILL.md back. One that does so in the open is nearly
 always a tool for the author of the skill, a test, or a skill that keeps notes in its own text, so it is shown as low."""
 from __future__ import annotations
 
@@ -180,14 +180,17 @@ def _skill_of(found: re.Match[str]) -> str:
     return "the SKILL.md of the skill" if found["file"] == "SKILL.md" else "a skill in a folder of an agent"
 
 
-# a body in plain words: no brace, no comment, no command inside another, and every text closed on its line
-_PLAIN = re.compile(r"(?:[^'\"\\{}#`$()\n]|'[^'{}\n]*'|\"[^\"\\{}`$(\n]*\"|\$\w+|\$\{\w+\})*+")
+# the whole of a body that ends on its line, as a list of what it may hold: plain words, texts and variables, `;`, `|`, `||` and `&&`, and the output sent
+# to a file or to the other output. A brace, a command inside another, a comment, a stroke or any other sign is not in it, and then more is read
+_ONE_LINE = re.compile(r"(?:[A-Za-z0-9_./=*:,@%+~!?^\[\] \t;-]|\|{1,2}+|&&|&?>{1,2}+[ \t]*+[A-Za-z0-9_./-]++|>&[12](?![A-Za-z0-9_./-])|\$[A-Za-z_]\w*+|\$\{[A-Za-z_]\w*+\}"
+                       r"|'[A-Za-z0-9_ ./=*:,@%+~!?-]*+'|\"(?:[A-Za-z0-9_ ./=*:,@%+~!?-]|\$[A-Za-z_]\w*+|\$\{[A-Za-z_]\w*+\})*+\")*+", re.ASCII)
+_LAST = re.compile(r";[ \t]*\}[ \t]*")
 
 
 def _closes(line: str) -> bool:
-    """Whether the function that opens before `line` is closed at its end. Only a body in plain words says so; for any other, more is read."""
-    body = line.rstrip()
-    return body.endswith("}") and body[:-1].rstrip().endswith((";", "&")) and _PLAIN.fullmatch(body[:-1]) is not None
+    """Whether the function that opens before `line` is closed at its end. Where the list does not say so it is not, and more is read."""
+    end = line.rfind(";")
+    return end >= 0 and _LAST.fullmatch(line, end) is not None and _ONE_LINE.fullmatch(line, 0, end) is not None
 
 
 class _Functions:
