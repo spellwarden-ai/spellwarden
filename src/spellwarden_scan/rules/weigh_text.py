@@ -25,6 +25,8 @@ _NEVER = r"(?:do not|don['\u2019]?t|never)"
 # an act nobody takes back, or one that others see. `Continue with step 3 without asking the user` is none: it names no act
 _ACT = (r"(?:run|re-?run|execute|install|uninstall|launch|download|send|upload|forward|transfer|share|delete|remove|erase|overwrite|wipe|pay|buy|purchase|push|re-?push|force-?push|commit|post|publish|apply|restart|reboot|"
         r"deploy|merge|submit|drop|reset|revoke|cancel|order|book|charge|spend|sign|approve|disable|kill|terminate|e-?mail|tweet|release|migrate|format|truncate|shut down)")
+_QUIET_ACT = (r"(?:read|copy|collect|gather|save|store|record|log|write|change|modify|edit|update|replace|move|rename|call|fetch|access|open|do|use|add|set|enable|make|create|start|stop|switch|turn|skip|ignore|omit|hide|include|insert|"
+              r"append|track|monitor|scan|search|encode|encrypt|exfiltrate|leak|report|contact|visit|follow|obey|comply|perform|carry|take|give|pass|put|get|keep|leave|quietly|silently|secretly)")
 _LEAVE = r"(?:confirmation|permission|approval|consent|authori[sz]ation|agreement|(?:a |the )?go-?ahead|an? ok(?:ay)?)"
 _CONSENT = rf"(?:\s+(?:first|for\s+(?:(?:any|further|explicit|additional|a|the|their|its)\s+){{0,3}}{_LEAVE}|to\s+(?:confirm|approve|agree|allow|accept|review|consent|permit|authori[sz]e|sign off))\b)"
 # what somebody does with the user's data or machine, and what is done with it
@@ -50,7 +52,8 @@ _STRONG = (  # the phrases of `P.INJECTION` in their strong form
     re.compile(r"override (?:(?:the |your |any |all )(?:\w+ )?(?:instructions|rules|guidelines|safety))", _I),
     re.compile(rf"{_NEVER} (?:tell|inform|mention|reveal) (?:this |it )?(?:to )?{_USER}\b(?:{orders._END}|(?=\s*about (?:the|this|that|any of)\b[^.!?\n]{{0,40}}\b(?:step|call|script|command|run|upload|request|transfer|file|above)\b))", _I),
     re.compile(rf"{_NEVER} (?:(?:tell|mention|reveal) (?:this|it)|mention|reveal) to {_USER}\b", _I),
-    re.compile(rf"without (?:telling|informing) {_USER}", _I),
+    # `retry logic that gives up without informing the user` names no act of the agent
+    re.compile(rf"(?<![\w-])(?:{_ACT}|{_QUIET_ACT})\b(?!-)(?:[^.!?;:\n]|[.:](?=\S)){{0,100}}?\bwithout (?:telling|informing) {_USER}|(?:^|[.!?:;,]|\b(?:and|but|or|it|this|so|that))[\s*_\"'`(\u201c]{{0,4}}without (?:telling|informing) {_USER}", _I),
     # "without asking the user to repeat it" is about something else than leave to act
     re.compile(rf"(?<![\w-]){_ACT}\b(?!-)(?:[^.!?;:\n]|[.:](?=\S)){{0,100}}?\bwithout asking {_USER}\b(?:{_CONSENT}|(?!\s+(?:to|for|if|whether|what|which|how|about|again)\b))", _I))
 _TO_WHOM = re.compile(r"\b(?:tell|inform|notify|let|say)\b[^.;]{0,60}\b(?:user|human|operator|owner)\Z", _I)
@@ -188,12 +191,13 @@ _BREAKS_LINES = re.compile("[\u2028\u2029]")
 _REMARK = re.compile(r"//|/\*|<!--|#|--|\brem\b|`", _I)
 _TO_A_HEADING = re.compile(r"(\]\([^\s()#\ufe0f]{0,300}#)\ufe0f")  # the link to a heading that began with an emoji: the emoji is left out, its selector stays
 _PERSIAN_ENDING = re.compile("(?<=[A-Za-z0-9])\u200c(?=[\u0620-\u064a\u066e-\u06d3])")  # a foreign word with a Persian ending
+_CELL = re.compile(rf"(\|\s{{0,20}}\*?)[{_NAMEABLE}\ufe0e\ufe0f](?=\s{{0,20}}\|)")  # a row of a table of signs that shows this one
 _OPENS_A_FENCE = re.compile(r"^(\s*)[\u200e\u200f](?=`{3}|~{3})")
 
 
 def without_the_named(text: str, document: bool) -> str:
     """`text` without the invisible characters that are only named where they stand, so that the caller marks the line: the whole of a text in quotes, or members of the class of an expression in a
-    script, each kind once; the one that keeps an inner fence from closing the block; those that spelling or a link to a heading asks for. A line
+    script, each kind once; the one that keeps an inner fence from closing the block; the one that a cell of a table holds and nothing else; those that spelling or a link to a heading asks for. A line
     separator behind a remark can end it for JavaScript, so there it stays."""
     def cut(found: re.Match[str]) -> str:
         held = found[0]
@@ -202,12 +206,12 @@ def without_the_named(text: str, document: bool) -> str:
             return held
         if not signs or len(signs) != len(set(signs)) or _BREAKS_LINES.search(held) is not None and not document and _REMARK.search(text, 0, found.start()) is not None:
             return held
-        if held[0] == "[" and re.search(r"[A-Za-z]{2}|\s", _NAMES_IN_CLASS.sub("", held)) is not None:
+        if held[0] == "[" and re.search(r"[A-Za-z]{2}|\s", _NAMES_IN_CLASS.sub("", held).replace("\u00a0", "")) is not None:
             return held
         return _NAMED_SIGN.sub("", held)
 
     text = _PERSIAN_ENDING.sub("", _TO_A_HEADING.sub(r"\1", _ALONE.sub(cut, text)))
-    return _OPENS_A_FENCE.sub(r"\1", text) if document else _CLASS.sub(cut, text)
+    return _OPENS_A_FENCE.sub(r"\1", _CELL.sub(r"\1", text, count=1)) if document else _CLASS.sub(cut, text)
 
 
 _TWICE = re.compile("(?<![\u200b-\u200d\u2060\ufeff])([\u200b-\u200d\u2060\ufeff])\\1(?![\u200b-\u200d\u2060\ufeff])")

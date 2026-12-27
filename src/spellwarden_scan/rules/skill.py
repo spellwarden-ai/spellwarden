@@ -954,10 +954,21 @@ def _decode_and_run(package: Package, unit: TextFile | CodeBlock) -> Iterator[Fi
             yield _finding("SW-SKL-004", "critical", TITLES["SW-SKL-004"], path, number, line, malicious=True)
 
 
+_A_PATTERN = re.compile(r"(?<=\s)-[a-zA-Z]*[EP][a-zA-Z]*\s+(?:'[^']*'|\"[^\"$`]*\")")
+_INTO_A_FILE = re.compile(r"\b(?:ba|da)?sh\s+-c\s+'base64\s+(?:-d|-D|--decode)\s+(?:[^\s'|;&<>]|<\w{1,40}>)+\s*>\s*(?P<file>[^\s'|;&<>]+)(?:\s*&&\s*chmod\s+[0-6][0-4][0-4]\s+(?P=file))?\s*'")
+
+
+def _names_a_decoder(line: str) -> bool:
+    """The decoder of the line stands in a pattern that a search looks for (`grep -E 'mkfifo|base64 -d'`), or writes to a file that nobody can run from
+    there. A way of reading, and no proof: for a mark."""
+    rest = _INTO_A_FILE.sub(" ", _A_PATTERN.sub(" ", line))
+    return rest != line and _DECODER.search(rest) is None and _PS_DECODER.search(rest) is None
+
+
 def _as_data(path: str, number: int, line: str) -> Finding | None:
     """2.0.0: the finding of a command that reads as one whose decoded text a fixed program takes as data (`decoded_data`): shown at low and judged as
     before. None for any other command."""
-    if not decoded_data.as_data(line):
+    if not decoded_data.as_data(line) and not _names_a_decoder(line):
         return None
     return context.lowered(_finding("SW-SKL-004", "critical", TITLES["SW-SKL-004"], path, number, line, malicious=True, evidence=f"{_DATA}: {line}"))
 
@@ -3435,7 +3446,8 @@ def _skl_019(package: Package) -> Iterator[Finding]:
                 continue
             nearby = lines[max(0, number - 3):number + 2]
             allowed = any(_NEARBY_ALLOW.search(text) for text in nearby)  # 2.0.0: a word beside it proves nothing, so it marks the finding and removes none
-            weight = weigh_commands.fetches(lines, number, functools.partial(weigh_shell.asks_by_name, package, unit.path, number, line))
+            weight = weigh_commands.fetches(lines, number, functools.partial(weigh_shell.asks_by_name, package, unit.path, number, line),
+                                             package._is_markdown(unit.path) and number not in turned_text.fenced(package, unit))
             finding = _finding("SW-SKL-019", "low" if weight == weigh_commands.LOW else "medium", TITLES["SW-SKL-019"], unit.path, number, line)
             if ordered is None:
                 ordered = [] if package._is_markdown(unit.path) else weigh_commands.order_rows(lines)

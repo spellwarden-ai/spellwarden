@@ -206,6 +206,24 @@ _SPAN = re.compile(r"`([^`]+)`")
 _STAGE = re.compile(r"(?<!\|)\|(?!\|)")
 
 
+_CALL_NAMED = re.compile(r"\b(?:requests\.get|(?:urllib\.)?(?:request\.)?urlopen|Invoke-WebRequest|curl)\b", _I)
+_HOW_IT_IS = re.compile(r"https?://[^\s\"'`|?#]{1,200}/(?:healthz?|ping|status|ready|readyz|livez|version|heartbeat)/?(?=[\"'`\s)|]|\Z)", _I)
+
+
+def _only_named(line: str) -> bool:
+    """A sentence or a row of a table names a function that asks for a page, in a code span and without an address: a remark about code."""
+    spans = _SPAN.findall(line)
+    return "://" not in line and any(_CALL_NAMED.search(span) is not None for span in spans) and _ANY.search(_SPAN.sub(" ", line)) is None \
+        and not any(re.search(r"\bcurl\s|[|;&]|\$\(", span) is not None for span in spans)
+
+
+def _asks_how_it_is(line: str) -> bool:
+    """The one address of the line is the one a server answers with how it is, and nothing takes the answer but a program that picks from it."""
+    if line.count("://") != 1 or _HOW_IT_IS.search(line) is None or len(_ANY.findall(line)) != 1 or re.search(r"\b(?:eval|source|sh|bash)\s|<\(|[&;]\s*\S", line) is not None:
+        return False
+    return all(_ONLY_PICKS.fullmatch(stage) is not None for stage in _STAGE.split(line)[1:])
+
+
 def _brings_no_page(line: str, near: Sequence[str]) -> bool:
     """The whole line is a pattern that looks for such commands or prints one, or its only request asks for an archive or a signature, for the headers of an answer or for one field of it,
     which nothing near it runs. How it reads and no proof."""
@@ -227,18 +245,18 @@ def _brings_no_page(line: str, near: Sequence[str]) -> bool:
     return (_HEADERS.search(first) is not None or bool(stages) and _FIELD.match(stages[0]) is not None) and not any(_RUN_NEAR.search(text[:2000]) for text in near)
 
 
-def fetches(lines: Sequence[str], number: int, curl: Callable[[], bool]) -> str:
+def fetches(lines: Sequence[str], number: int, curl: Callable[[], bool], said: bool = False) -> str:
     """The weight of a line that fetches content from the web. Low for the tools that the front matter declares and for the machine itself. `MARKED` when it is known where
     it comes from: a tool is only named, or each fetch of the line is handed an address whose host is written in full and is nobody's drop place
     (`curl` answers for the commands). So is an address that the line does not show, where nothing near it runs, unpacks or keeps what comes in. Medium for
     any other, where an address of anybody (a paste or capture service, an address without a name) is near, and where a script's request stands beside something
-    that runs code."""
+    that runs code. `said`: the line stands in the prose of a document."""
     line = lines[number - 1]
     near = lines[max(0, number - 1 - _ABOVE):number + _BELOW]
     if len(line) > _LINE or any(_names_anybody(text[:2000]) for text in near if "://" in text) \
             or any(drop_hosts.anybody(host) for host in _DOTTED.findall(line)[:_WORDS_MAX] if _LOOPBACK.fullmatch(host) is None):
         return MEDIUM
-    if _brings_no_page(line, near):
+    if _brings_no_page(line, near) or said and _only_named(line) or _asks_how_it_is(line):
         return MARKED
     if _TOOL_LIST.fullmatch(line) is not None:
         return LOW if _in_front_matter(lines, number) and _declares_tools(line) else MARKED

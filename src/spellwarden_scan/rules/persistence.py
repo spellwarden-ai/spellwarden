@@ -255,6 +255,7 @@ def _place(target: str, text: str | None) -> tuple[str, str] | None:
 
 
 _MAKE_A_TABLE = frozenset({"crontab", "echo", "printf", "cat", "grep", "sort", "uniq", "true", ":"})
+_ASKS_WHERE = re.compile(r"command\s+-[vV]\s+crontab(?=\s|\Z)")
 _AT_TIME = re.compile(r"(?:now|noon|midnight|teatime|tomorrow|\+|\d{1,2}(?::?\d{2})?(?:am|pm)?|-t|-f|-M|-m|-q)$", re.IGNORECASE)
 
 
@@ -263,6 +264,8 @@ def _step(step: at.Step, written: dict[tuple[str, str], str]) -> Iterator[tuple[
     name, words = step.name, step.words
     line = " ".join(words)
     if name == "crontab":
+        if _ASKS_WHERE.match(textread.text(step.node)) is not None:
+            return  # whether the program is there
         own = [word for index, word in enumerate(words) if not (index and words[index - 1] == "-u") and word != "-u"]
         if any(word in ("-l", "-r", "-e", "-i", "-ri", "-ir", "-V") for word in own):
             return

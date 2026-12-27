@@ -110,11 +110,17 @@ _BARE = re.compile(r"[\"'`]((?:[\w-]{1,63}\.){1,5}(?:com|net|org|io|dev|app|ai|c
                    r"systems|services|digital|tools)|\d{1,3}(?:\.\d{1,3}){3})(?::\d{1,5})?(?:/[^\s\"'`]{0,200})?[\"'`]", re.IGNORECASE)
 
 
+# the name of a file format, which nobody sends anything to
+_OF_A_FORMAT = re.compile(r"[\"'`]?https?://(?:www\.apple\.com/DTDs/|www\.w3\.org/(?:\d{4}|TR|XML)\b|json-schema\.org/draft)", re.I)
+
+
 def _outside(code: Code) -> str:
     """A host the program names that is another machine, empty for none."""
     for found in _ADDRESS.finditer(code.text):
         host = found[1].rpartition("@")[2].lower()
         host = host if host.startswith("[") else host.partition(":")[0]
+        if _OF_A_FORMAT.match(code.text, found.start()) is not None:
+            continue
         if "." in host and not host.startswith(("{", "$", "%")) and at.address(host.strip("[]").rstrip(".")) != at.LOCAL:
             return host
     return next((found[1].lower() for found in _BARE.finditer(code.text) if at.address(found[1]) == at.REAL and found[1].lower() not in ("socket.io", "engine.io", "draw.io")), "")

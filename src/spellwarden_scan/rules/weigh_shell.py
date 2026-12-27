@@ -1064,6 +1064,16 @@ def holds_work(path: str) -> bool:
     return not path.startswith(("/", "~", "$")) and _own_place(path, None) and _WORK.fullmatch(last) is not None
 
 
+def _hands_on(node: Any) -> bool:
+    """What the command prints goes to the next command or to the screen: no redirect but of its messages."""
+    around = node.parent
+    return around is not None and (around.type != "redirected_statement" or all(child is node or child == node or re.fullmatch(r"2>\s*(?:/dev/null|&1)", textread.text(child)) is not None for child in around.children))
+
+
+_DD_COUNTS = re.compile(r"(?:bs|count|seek|skip)=\$\(\([\w\s+*/-]{1,60}\)\)")
+_DD_READS = re.compile(rf"if=(?:[\w./@%+:-]+|\"[^\"`\\]{{1,300}}\"|'[^']{{1,300}}')|(?:bs|ibs|count|skip|status|conv|iflag)=[\w,]+|{_DD_COUNTS.pattern}")
+
+
 def _operand_weight(operand: Any, program: str, inside: str | None, understood: bool, source: textmap.Source, known: Known, package: Package) -> str:
     values = _values(operand, known)
     if values is not None:
@@ -1135,7 +1145,9 @@ def _weight(command: Command, source: textmap.Source, known: Known, package: Pac
             operands = operands[1:]
     elif command.name == "dd":
         given = [word for word in words if word is not None and word.startswith("of=")]
-        if len(given) != 1 or not all(word is not None and re.match(r"(?:if|of|bs|count|seek|skip|status|conv)=", word) for word in words) or _folder(command, source, known, package) != (True, None):
+        if not given and _hands_on(command.node) and all(_DD_READS.fullmatch(textread.text(arg)) is not None for arg in command.args):
+            return MARKED  # it reads, and hands what it read to the next command
+        if len(given) != 1 or not all(re.match(r"(?:if|of|bs|count|seek|skip|status|conv)=", word) if word is not None else _DD_COUNTS.fullmatch(textread.text(arg)) for arg, word in zip(command.args, words, strict=True)) or _folder(command, source, known, package) != (True, None):
             return MEDIUM
         return _removed(given[0][3:], "dd", None, True, source, package)
     if not operands or len(operands) > _COMMANDS:
@@ -1199,13 +1211,16 @@ def _all_given(text: str) -> tuple[dict[str, set[str]], frozenset[str]]:
     return given, frozenset(re.findall(r"\bfor\s+(\w+)\s+in\b", text))
 
 
+_HANDED = re.compile(r"(?<![\w$])(?<!\$\{)\w+")  # `read T` sets it; behind a `$` a name is only used
+
+
 @lru_cache(8)
 def _asked_for(text: str) -> frozenset[str]:
-    """The words behind each command that sets a name to something the text does not hold, to the end of its line, whatever ends the command.
+    """The words behind each command that sets a name to something the text does not hold, but for names that are only used there (`$T`), to the end of its line, whatever ends the command.
     The text is read as it stands and with its lines joined as the shell joins them: where a comment stops the joining, one of the two is right."""
     bare = "\n".join(line for line in text.split("\n") if not line.lstrip().startswith("#"))
     return frozenset(word for whole in dict.fromkeys((text, text.replace("\\\n", ""), text.replace("\\\n", " "), bare.replace("\\\n", ""))) for line in whole.split("\n")
-                     if not line.lstrip().startswith("#") and (found := _SET_ELSEWHERE.search(line)) is not None for word in re.findall(r"\w+", found[0]))
+                     if not line.lstrip().startswith("#") and (found := _SET_ELSEWHERE.search(line)) is not None for word in _HANDED.findall(found[0]))
 
 
 def _its_own(value: str, given: Mapping[str, set[str]], set_elsewhere: AbstractSet[str] = frozenset()) -> bool:
