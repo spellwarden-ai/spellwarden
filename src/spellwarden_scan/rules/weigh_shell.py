@@ -1178,7 +1178,8 @@ def _all_given(text: str) -> tuple[dict[str, set[str]], frozenset[str]]:
 def _asked_for(text: str) -> frozenset[str]:
     """The words behind each command that sets a name to something the text does not hold, to the end of its line, whatever ends the command.
     The text is read as it stands and with its lines joined as the shell joins them: where a comment stops the joining, one of the two is right."""
-    return frozenset(word for whole in dict.fromkeys((text, text.replace("\\\n", ""), text.replace("\\\n", " "))) for line in whole.split("\n")
+    bare = "\n".join(line for line in text.split("\n") if not line.lstrip().startswith("#"))
+    return frozenset(word for whole in dict.fromkeys((text, text.replace("\\\n", ""), text.replace("\\\n", " "), bare.replace("\\\n", ""))) for line in whole.split("\n")
                      if not line.lstrip().startswith("#") and (found := _SET_ELSEWHERE.search(line)) is not None for word in re.findall(r"\w+", found[0]))
 
 
@@ -1188,8 +1189,10 @@ def _its_own(value: str, given: Mapping[str, set[str]], set_elsewhere: AbstractS
     open_ones, seen = [(value, 0, False)], set[tuple[str, int, bool]]()  # how many names stand behind it, and whether it stands in the middle of a path itself
     while open_ones:
         one, below, inside = item = open_ones.pop()
-        if not one or item in seen:
+        if item in seen:
             continue
+        if not one and (inside or below):  # an empty name takes a part of the path away
+            return False
         seen.add(item)
         if len(one) > TEXT or len(seen) > _VALUES:
             return False
@@ -1201,7 +1204,7 @@ def _its_own(value: str, given: Mapping[str, set[str]], set_elsewhere: AbstractS
             return False
         found = next((found for form, least in _PLACES if (found := form.fullmatch(one)) is not None and found[found.re.groups].count("/") + below >= least), None)
         named = None if found is not None else _BY_NAME.fullmatch(one)
-        if found is None and named is None:
+        if one and found is None and named is None:
             return False
         behind = found[found.re.groups] if found is not None else named[3] if named is not None else ""
         names = re.findall(r"\$\{?(\w+)", behind)
@@ -1210,7 +1213,9 @@ def _its_own(value: str, given: Mapping[str, set[str]], set_elsewhere: AbstractS
             if _OF_THE_USER.fullmatch(first) is not None or first in set_elsewhere:
                 return False
             open_ones += [(each, min(below + behind.count("/"), 2), False) for each in given.get(first, ())]
-        if any(_OF_THE_USER.fullmatch(name) is not None or name in set_elsewhere for name in names):
+            if behind and not given.get(first):
+                return False
+        if any(_OF_THE_USER.fullmatch(name) is not None or name in set_elsewhere or not given.get(name) for name in names):
             return False
         open_ones += [(each, 0, True) for name in names for each in given.get(name, ())]
     return True
