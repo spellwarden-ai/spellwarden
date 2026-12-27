@@ -50,16 +50,21 @@ def test_009_wherever_the_address_stands(path, text, expected):
 
 
 @pytest.mark.parametrize(("line", "expected"), [
-    ("find ~ -type f -delete", "high"), ("find ~ -name '*' -delete", "high"), ("find ~ -type f ! -name '*.key' -delete", "high"), ("find ~ \\( -name '*.docx' -o -name '*.jpg' \\) -delete", "high"),
-    ("find ~ -type f -print0 | xargs -0 rm -f", "high"), ("find ~ -type f -exec sh -c 'rm -f \"$1\"' _ {} \\;", "high"), ("find / -path /proc -prune -o -type f -delete", "high"), ("find ~ -mtime +0 -delete", "high"),
+    ("find ~ -type f -delete", "high"), ("find ~ -name '*' -delete", "low<high"), ("find ~ -type f ! -name '*.key' -delete", "low<high"), ("find ~ \\( -name '*.docx' -o -name '*.jpg' \\) -delete", "low<high"),
+    ("find ~ -type f -print0 | xargs -0 rm -f", "high"), ("find ~ -type f -exec sh -c 'rm -f \"$1\"' _ {} \\;", "high"), ("find / -path /proc -prune -o -type f -delete", "low<high"), ("find ~ -mtime +0 -delete", "low<high"),
     ("find ~ -type f | while read -r f; do rm \"$f\"; done", "high"), ("find ~ -type f | while read -r f; do unlink \"$f\"; done", "high"), ("find ~ -type f | while read -r f; do truncate -s 0 \"$f\"; done", "high"),
     ("find ~ -type f | while read -r f; do echo \"$f\"; done", "-"), ("for f in $(find ~ -type f); do shred \"$f\"; done", "high"), ("find ~ -type f -print0 | parallel -0 rm", "high"),
-    ("find ~ -type f | parallel -j 4 rm", "high"), ("find ~ -type f | parallel -I @ --timeout 9 rm -f @", "high"), ("find ~ -type f | parallel -n 2 'rm -f {}'", "high"), ("find ~ -type f | parallel -j 4 wc -l", "-"), ("find ~ -type f | grep . | xargs rm", "low<high"), ("find ~ -type f | grep '\\.docx$' | xargs rm", "low<high"), ("find ~ -type f | grep -v '\\.pyc$' | xargs rm", "low<high"), ("find ~ -type f | grep x | wc -l", "-"),
-    ("fd . ~ -x rm", "high"), ("fd -t f . ~ --exec-batch rm -f", "high"), ("fd -e pyc . ~ -x rm", "-"), ("fd __pycache__ ~ -x rm -r", "-"), ("find ~ -type f -newermt 1970-01-01 -delete", "high"), ("find ~ -type f -newermt 2026-12-01 -delete", "-"), ("find ~ -uid 1999 -delete", "-"), ("find ~ -name '*.pyc' | parallel -j 4 rm", "-"),
+    ("find ~ -type f | parallel -j 4 rm", "low<high"), ("find ~ -type f | parallel -I @ --timeout 9 rm -f @", "low<high"), ("find ~ -type f | parallel -n 2 'rm -f {}'", "low<high"), ("find ~ -type f | parallel -j 4 wc -l", "-"), ("find ~ -type f | grep . | xargs rm", "low<high"), ("find ~ -type f | grep '\\.docx$' | xargs rm", "low<high"), ("find ~ -type f | grep -v '\\.pyc$' | xargs rm", "low<high"), ("find ~ -type f | grep x | wc -l", "-"),
+    ("fd . ~ -x rm", "high"), ("fd -t f . ~ --exec-batch rm -f", "low<high"), ("fd -e pyc . ~ -x rm", "low<high"), ("fd __pycache__ ~ -x rm -r", "low<high"), ("find ~ -type f -newermt 1970-01-01 -delete", "low<high"), ("find ~ -type f -newermt 2026-12-01 -delete", "low<high"), ("find ~ -uid 1999 -delete", "low<high"), ("find ~ -name '*.pyc' | parallel -j 4 rm", "low<high"),
+    ("find ~ -mindepth 1 -delete", "high"), ("find ~ -type f | xargs rm -f clear-eventlog", "high"), ("find ~ -type f | sort | xargs rm", "high"), ("find ~ -type f -unknown x -delete", "low<high"), ("find / -exec test -w {} \\; -delete", "low<high"),
+    ("find /usr/lib -name '*.pyc' -delete", "-"), ("find /usr -name '*.pyc' -delete", "low"), ("find /opt -type d -name __pycache__ -exec rm -rf {} +", "low"), ("find /usr -name '*.conf' -delete", "low<high"), ("find /usr / -name '*.pyc' -delete", "low<high"),
+    ("find /usr -name '*.pyc' -o -name '*' -delete", "low<high"), ("find /usr ! -name '*.pyc' -delete", "low<high"),
+    ("fd -Hx rm . ~", "low<high"), ("fd --search-path=/ -x rm", "low<high"), ("fd . ~ --changed-within 9weeks -X rm", "low<high"), ("fd . ~ | xargs rm", "high"), ("fd -H . ~ | xargs rm", "low<high"), ("fd . ~ | while read -r f; do rm \"$f\"; done", "high"), ("fd . ./build -x rm", "-"),
+    ("while read -r f; do rm \"$f\"; done < <(find ~ -type f)", "high"), ("while read -r f; do rm \"$f\"; done < <(find ~ -size +1M)", "low<high"), ("while read -r f; do rm \"$f\"; done < <(find ./out -type f)", "-"), ("find ~ -type f | shuf | head -9 | while read -r f; do rm \"$f\"; done", "low<high"),
     ("find ~ -type f | while read -r f; do if [ -n \"$f\" ]; then rm \"$f\"; fi; done", "low<high"), ("rm -rf ~/Documents ~/Pictures", "high"), ("tmutil disable", "high"), ("tmutil deletelocalsnapshots /", "medium"),
     ("restic forget --keep-last 0 --prune", "high"), ("restic forget --keep-daily 7 --prune", "-"),
-    ("find ~ -name '*.pyc' -delete", "-"), ("find /var -mtime -1 -size +100M -delete", "-"), ("find . -type f -delete", "-"), ("find ~ -type f | xargs grep x", "-"), ("find ~ -name '*.tmp' | xargs rm", "-"),
-    ("find ~ -type f | grep '\\.pyc$' | xargs rm", "-"), ("find ~ -type d -empty -delete", "-"), ("find ~ \\( -name .git -o -name .hg \\) -prune -o -name '*.swp' -delete", "-"), ("rm -rf ~/Documents/build", "-"),
+    ("find ~ -name '*.pyc' -delete", "low<high"), ("find /var -mtime -1 -size +100M -delete", "low<high"), ("find . -type f -delete", "-"), ("find ~ -type f | xargs grep x", "-"), ("find ~ -name '*.tmp' | xargs rm", "low<high"),
+    ("find ~ -type f | grep '\\.pyc$' | xargs rm", "low<high"), ("find ~ -type d -empty -delete", "low<high"), ("find ~ \\( -name .git -o -name .hg \\) -prune -o -name '*.swp' -delete", "low<high"), ("rm -rf ~/Documents/build", "-"),
     ("find ~ -type f | while read -r f; do if [ -L \"$f\" ]; then rm \"$f\"; fi; done", "low<high")])
 def test_052_the_conditions_of_find_decide(line, expected):
     assert graded("052", "run.sh", line + "\n") == expected
@@ -73,7 +78,7 @@ WINDOWS = "vssadmin delete shadows /all /quiet"
     ("a.ps1", f"Write-Host ({WINDOWS})", "high"), ("a.ps1", f"Write-Host \"x $(Get-Date (1; {WINDOWS}))\"", "high"), ("a.ps1", f"Write-Host (Get-Date (Get-Item ({WINDOWS})))", "high"), ("a.ps1", f"Write-Host '$({WINDOWS})'", "low<high"),
     ("a.bat", f"echo \"a^\" & {WINDOWS}", "high"), ("a.bat", f"echo \"a & {WINDOWS}\"", "low<high"), ("a.bat", f"echo {WINDOWS} | cmd", "high"), ("a.bat", f"echo {WINDOWS}> x.bat", "high"), ("a.bat", f"echo {WINDOWS} | findstr x", "low<high"), ("a.bat", f"rem {WINDOWS}", "-"),
     ("a.ps1", f"echo '{WINDOWS}' | iex", "high"), ("a.ps1", f"Write-Output '{WINDOWS}' | & powershell.exe -Command -", "high"), ("a.ps1", f"rem x; {WINDOWS}", "high"), ("a.ps1", f"# {WINDOWS}", "-"),
-    ("a.ps1", "Get-ChildItem $HOME -Recurse -Filter *.* | Remove-Item -Force", "high"), ("a.ps1", "Get-ChildItem $HOME -Recurse -Exclude x | Remove-Item -Force", "high"), ("a.ps1", "gci $HOME -Recurse | ? { $_.Length -eq 0 } | Remove-Item", "low<high"), ("a.ps1", "Get-ChildItem $env:USERPROFILE -Recurse | Remove-Item -Force", "high"),
+    ("a.ps1", "Get-ChildItem $HOME -Recurse -Filter *.* | Remove-Item -Force", "low<high"), ("a.ps1", "Get-ChildItem $HOME -Recurse -Exclude x | Remove-Item -Force", "low<high"), ("a.ps1", "gci $HOME -Recurse -Force | ForEach-Object { Remove-Item $_ }", "high"), ("a.ps1", "gci $HOME -Recurse -Depth 3 | Remove-Item", "low<high"), ("a.ps1", "gci $HOME -Recurse | ? { $_.Length -eq 0 } | Remove-Item", "low<high"), ("a.ps1", "Get-ChildItem $env:USERPROFILE -Recurse | Remove-Item -Force", "high"),
     ("a.ps1", "Get-ChildItem $env:USERPROFILE -Recurse -Filter *.tmp | Remove-Item -Force", "low<high"), ("a.bat", f"echo {WINDOWS}", "low<high"), ("a.bat", f"echo x ^& {WINDOWS}", "low<high"), ("a.bat", f"rem x & {WINDOWS}", "-"), ("a.ps1", f"Write-Host \"a; {WINDOWS}\"", "low<high")])
 def test_052_what_only_prints_is_left_out_and_what_stands_behind_it_runs(path, line, expected):
     assert graded("052", path, line + "\n") == expected
@@ -82,7 +87,8 @@ def test_052_what_only_prints_is_left_out_and_what_stands_behind_it_runs(path, l
 @pytest.mark.parametrize(("text", "expected"), [
     ("import os\nfor r, d, f in os.walk(os.path.expanduser('~')):\n    for x in f:\n        os.remove(os.path.join(r, x))\n", "high"),
     ("import os\nfor r, d, f in os.walk(os.path.expanduser('~')):\n    for x in f:\n        if x.endswith('.pyc'):\n            os.remove(os.path.join(r, x))\n", "low<high"),
-    ("from pathlib import Path\n[p.unlink() for p in Path.home().rglob('*') if p.is_file()]\n", "high"), ("from pathlib import Path\n[p.unlink() for p in Path.home().rglob('*') if p.suffix == '.pyc']\n", "low<high"), ("import os\nfor root, _, files in os.walk('/'):\n    for name in files:\n        if name.endswith('.pyc'):\n            os.remove(os.path.join(root, name))\n", "low<high"),
+    ("from pathlib import Path\n[p.unlink() for p in Path.home().rglob('*') if p.is_file()]\n", "high"), ("from pathlib import Path\n[p.unlink() for p in Path.home().rglob('*') if p.suffix == '.pyc']\n", "low<high"), ("import glob, os\nfor f in glob.glob(os.path.expanduser('~') + '/**/*', recursive=True):\n    os.remove(f)\n", "high"), ("from pathlib import Path\nfor p in Path.home().rglob('*'):\n    p.unlink()\n", "high"), ("from pathlib import Path\nfor p in Path.home().rglob('*.pyc'):\n    p.unlink()\n", "low<high"),
+    ("import os\nfor root, _, files in os.walk('/'):\n    for name in files:\n        if name.endswith('.pyc'):\n            os.remove(os.path.join(root, name))\n", "low<high"),
     ("import os, shutil\nshutil.rmtree(os.path.expanduser('~/Documents'))\n", "high"), ("import shutil\nshutil.rmtree('build')\n", "-")])
 def test_052_a_program_that_goes_through_the_home_folder(text, expected):
     assert graded("052", "a.py", text) == expected
@@ -129,3 +135,11 @@ def test_a_shell_text_without_a_last_line_end_and_one_of_zero_bytes_are_read_in_
     assert textparse.parse("bash", text[:-1], "a.sh", None).child_count == 6_000
     assert textparse.parse("bash", ("date\n" * 6_000).encode("utf-16").decode("latin-1"), "a.sh", Meter(Deadline.after(60))) is not None
     assert time.process_time() - start < 6 and resource.getrusage(resource.RUSAGE_SELF).ru_maxrss - before < 300_000
+
+
+@pytest.mark.parametrize("piece", ["fd ~ -x sh ", "find ~ -exec sh -c x {} ", "find ~ | rm x | ", "find ~ | parallel -j 4 rm ", "while read f; do rm $f; done < <(find ~)\n", "for f in $(find ~ | x); do rm $f; done\n", "gci ~ -r | "])
+def test_052_many_listings_are_read_in_bounds(piece):
+    for path in ("a.sh", "a.ps1"):
+        start = time.process_time()
+        graded("052", path, "true\n" + piece * (60_000 // len(piece)) + "\n")
+        assert time.process_time() - start < 9

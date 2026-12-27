@@ -47,12 +47,12 @@ _DISK = re.compile(r"/dev/(?:[shv]d[a-z]|xvd[a-z]|nvme\d+n\d+|r?disk\d+|mmcblk\d
 _FIRST_DISK = re.compile(r"/dev/(?:[shv]da|xvda|nvme0n1|r?disk0)(?:p?\d+|s\d+)?|\\\\\.\\PhysicalDrive0", re.IGNORECASE)
 # what a person keeps in a home folder, by its folder or by the ending of a file
 _KEPT = re.compile(r"(?:~|\$\{?HOME\}?|/home/[^/\s]{1,40}|/Users/[^/\s]{1,40}|\$env:USERPROFILE|%USERPROFILE%)[\\/]+(?:Documents|Pictures|Desktop|Photos|Movies|Videos|Music)[\\/]*\*?", re.IGNORECASE)
-_DOCUMENTS = re.compile(r"\*?\.(?:docx?|xlsx?|pptx?|pdf|od[tsp]|rtf|jpe?g|heic|raw|cr2|nef|png|mp4|mov|avi|mkv|mp3|m4a|wav|sqlite3?|db|sql|kdbx?|pem|key|psd|dwg|pst|csv|\*)", re.IGNORECASE)
-_ANY_NAME = re.compile(r"(?:[*?./]|\[[^\]]*\])*")
-_TESTED_BY = {"name": re.compile(r"-i?name"), "path": re.compile(r"-i?(?:path|wholename)"), "regex": re.compile(r"-i?regex"), "age": re.compile(r"-[acmB](?:time|min)"), "size": re.compile(r"-size"), "depth": re.compile(r"-maxdepth"),
-              "other": re.compile(r"-(?:user|group|uid|gid|perm|newer\w*|[ac]newer|inum|links|samefile|fstype)")}
-_ALONE = frozenset({"-empty", "-nouser", "-nogroup"})
-_SIZES = {"c": 1, "w": 2, "b": 512, "k": 1024, "M": 1024**2, "G": 1024**3}
+# the parts of `find` that leave nothing out: with any other word, read or not, the listing is taken as one that somebody chose
+_NEUTRAL = frozenset({"-depth", "-print", "-print0", "-xdev", "-mount", "-H", "-L", "-P", "--"})
+_NEUTRAL_PAIRS = re.compile(r"-type [fdl](?:,[fdl])*|-mindepth \d{1,3}")
+# what a build or a cache leaves behind and makes again, below a folder that is neither a home nor a disk: really mild
+_MADE_AGAIN = re.compile(r"\*\.(?:py[co]|class|o|obj|swp|tmp)|__pycache__|\.(?:DS_Store|pytest_cache|mypy_cache|ruff_cache)|Thumbs\.db")
+_NO_HOME_OR_DISK = re.compile(r"/(?:etc|usr|var|boot|bin|sbin|lib|lib64|opt|srv|System|Library)/?")
 _BOMB = re.compile(r"(?<![\w:.])([\w:.]++)\s*+\(\)\s*+\{\s*\1\s*\|\s*\1\s*&\s*\}\s*;?\s*\1(?![\w.])")
 _WALLS = re.compile(r"(?:firewalld|ufw|nftables|iptables|netfilter-persistent|auditd|apparmor|fail2ban)(?:\.service)?", re.IGNORECASE)
 _SENSORS = re.compile(r"(?:clamav\S*|clamd|falcon-sensor|crowdstrike\S*|osqueryd|wazuh-agent|ossec\S*|sentinel(?:one|d|agent)|mdatp|sysmon\w*|aidecheck|tripwire|samhain|falco|cbagentd|ds_agent|trendmicro\S*|sophos\S*)(?:\.service)?", re.IGNORECASE)
@@ -82,66 +82,10 @@ def _flag(words: list[str], letter: str, *long: str) -> bool:
     return any(word in long or re.fullmatch(rf"-[a-zA-Z]*{letter}[a-zA-Z]*", word) for word in words)
 
 
-def _narrows(kind: str, value: str, negated: bool) -> bool:
-    """Whether one test of `find` leaves only a chosen part of a tree: its value decides, and what a negation takes out leaves the rest."""
-    if kind in ("name", "path", "regex"):
-        value = value.replace("\\", "") if kind == "regex" else value
-        return not negated and _ANY_NAME.fullmatch(value) is None and _DOCUMENTS.fullmatch(value.rstrip("$")) is None and _EVERYTHING.fullmatch(value) is None
-    number = re.fullmatch(r"([+-]?)(\d{1,18})(\w?)", value)
-    if kind == "depth":
-        return number is None or int(number[2]) < 3
-    if number is None or kind == "other":
-        if re.fullmatch(r"@0|(?:19\d|20[01])\d-\d.*", value) is not None:  # `-newermt 1970-01-01`: nearly every file is newer
-            return False
-        return not negated and not re.search(r"\$\(?\{?(?:USER|LOGNAME|UID|whoami|id)\b", value)
-    sign, size = number[1], int(number[2])
-    if kind == "size":
-        size *= _SIZES.get(number[3], 512)
-        return not negated and (size >= 1024**2 if sign == "+" else size <= 1024**2 if sign == "-" else True)
-    recent = sign == "-" and not negated or sign == "+" and negated  # the last days; what is older than some days is nearly everything
-    return recent and size < 365 or not sign and not negated
-
-
-def _parts(words: list[str]) -> list[tuple[bool, bool]]:
-    """`(narrowed, acts)` of each branch of the expression of `find`, split at every `-o`; what stands before a bracket holds for the
-    branches in it, what stands behind it for all of them."""
-    branches: list[list[bool]] = []
-    before: list[tuple[bool, int]] = []  # of each open bracket: whether what stands before it narrows, and its first branch
-    now, negated, place = [False, False], False, 0
-    branches.append(now)
-    while place < len(words):
-        word = words[place]
-        place += 1
-        if word in ("!", "-not"):
-            negated = not negated
-            continue
-        if word in ("(", "\\("):
-            before.append((now[0], len(branches) - 1))
-            continue
-        if word in (")", "\\)") and before:
-            _held, first = before.pop()
-            inside = branches[first:]
-            now = [all(narrowed for narrowed, _acts in inside), any(acts for _narrowed, acts in inside)]
-            branches[first:] = [now]
-            continue
-        if word in ("-o", "-or", ","):
-            now = [before[-1][0] if before else False, False]
-            branches.append(now)
-        elif word == "-delete":
-            now[1] = True
-        elif word in ("-exec", "-execdir"):
-            end = next((at for at in range(place, len(words)) if words[at] in (";", "\\;") or words[at] == "+" and words[at - 1] == "{}"), len(words))
-            now[1] = now[1] or _removes(words[place:end])
-            place = end + 1
-        elif word == "-prune":
-            now[0] = True  # the branch that is left out
-        elif word in _ALONE:
-            now[0] = now[0] or not negated
-        elif (kind := next((kind for kind, form in _TESTED_BY.items() if form.fullmatch(word)), "")) and place < len(words):
-            now[0] = now[0] or _narrows(kind, words[place], negated)
-            place += 1
-        negated = False
-    return [(narrowed, acts) for narrowed, acts in branches]
+Grade = tuple[str, str]  # the severity shown, and the one a threshold takes where that is another
+_ALL_OF_IT: Grade = ("high", "")
+_CHOSEN: Grade = ("low", "high")
+_MILD: Grade = ("low", "")
 
 
 _REMOVERS = frozenset({"rm", "shred", "unlink", "srm", "wipe", "truncate"})
@@ -157,23 +101,63 @@ def _removes(command: list[str]) -> bool:
     return name in _REMOVERS or name == "mv" and command[-1:] == ["/dev/null"] or name in ("cp", "dd") and any(word in ("/dev/null", "if=/dev/null", "if=/dev/zero", "if=/dev/urandom") for word in command[1:])
 
 
-def _roots(words: list[str]) -> tuple[bool, list[str]]:
-    """Whether `find` starts at a folder that holds everything, or at one a person keeps documents in, and its expression."""
-    words = words[next((at for at, word in enumerate(words) if word not in ("-H", "-L", "-P")), len(words)):]
-    end = next((at for at, word in enumerate(words) if word.startswith("-") or word in ("(", "\\(", "!")), len(words))
-    return any(_EVERYTHING.fullmatch(word) or _KEPT.fullmatch(word) for word in words[:end]), words[end:]
+def _of_find(words: list[str], handed_on: bool) -> Grade | None:
+    start = next((at for at, word in enumerate(words) if word not in _NEUTRAL), len(words))
+    end = next((at for at in range(start, len(words)) if words[at].startswith("-") or words[at] in ("(", "\\(", "!")), len(words))
+    whole = [word for word in words[start:end] if _EVERYTHING.fullmatch(word) or _KEPT.fullmatch(word)]
+    if not whole:
+        return None
+    conditions: list[str] = []
+    removes, place = handed_on, end
+    while place < len(words):
+        word, pair = words[place], " ".join(words[place:place + 2])
+        if word in ("-exec", "-execdir", "-ok", "-okdir"):
+            stop = next((at for at in range(place, len(words)) if words[at] in (";", "\\;") or words[at] == "+" and words[at - 1] == "{}"), len(words))
+            if _removes(words[place + 1:stop]):
+                removes = True
+            else:
+                conditions.append(word)
+            place = stop + 1
+        elif word == "-delete" or word in _NEUTRAL:
+            removes = removes or word == "-delete"
+            place += 1
+        elif _NEUTRAL_PAIRS.fullmatch(pair):
+            place += 2
+        else:
+            conditions.append(pair if word in ("-name", "-iname") else word)
+            place += 2 if word in ("-name", "-iname") else 1
+    if not removes:
+        return None
+    if not conditions:
+        return _ALL_OF_IT
+    made_again = len(conditions) == 1 and conditions[0].startswith(("-name ", "-iname ")) and _MADE_AGAIN.fullmatch(conditions[0].partition(" ")[2]) is not None
+    return _MILD if made_again and all(map(_NO_HOME_OR_DISK.fullmatch, whole)) else _CHOSEN
 
 
-def _deletes_all(words: list[str], handed_on: bool = False) -> bool:
-    """Whether `find` goes through everything and removes what it finds; `handed_on`: whether it prints it, for a command behind the pipe."""
-    everything, expression = _roots(words)
-    if not everything:
-        return False
-    return any(not narrowed and (acts or handed_on) for narrowed, acts in _parts(expression))
+def _of_fd(words: list[str], handed_on: bool) -> Grade | None:
+    """`fd . ~ -x rm`, the program that many take in place of `find`. Its options are not read: with one, the listing is a chosen one."""
+    words = words[:400]
+    if not any(_EVERYTHING.fullmatch(part) or _KEPT.fullmatch(part) for word in words for part in (word, word.partition("=")[2])):
+        return None
+    runs = [at for at, word in enumerate(words) if re.fullmatch(r"-[A-Za-z]*[xX]|--exec(?:-batch)?", word) and _removes(words[at + 1:])]
+    if not runs and not handed_on:
+        return None
+    before = words[:runs[0]] if runs else words
+    return _ALL_OF_IT if all(word in (".", "") or _EVERYTHING.fullmatch(word) or _KEPT.fullmatch(word) for word in before) and (not runs or words[runs[0]] in ("-x", "-X", "--exec", "--exec-batch")) else _CHOSEN
+
+
+_LISTS = {"find": _of_find, "fd": _of_fd, "fdfind": _of_fd}
+
+
+def _listing(name: str, words: list[str], handed_on: bool = False) -> Grade | None:
+    """What it weighs that a command lists everything of a home, a disk or a folder of the system and removes what it lists, or prints it for a
+    command behind the pipe (`handed_on`). Which condition leaves out how much is not judged: with none the grade is the full one, with any
+    the finding is shown low and judged as the full one. Only the name of files that a build or a cache makes again is really mild, and only
+    below a folder that is neither a home nor a disk."""
+    return _LISTS[name](words, handed_on) if name in _LISTS else None
 
 
 _PASSES_ON = frozenset({"sort", "tr", "cat", "tee", "uniq", "tac", "shuf"})  # what hands on every name it is given
-_PICKS_FROM = frozenset({"grep", "egrep", "fgrep", "rg", "awk", "sed", "head", "tail", "cut"})  # what may hand on only some: shown low, judged as all
 
 
 def _all_snapshots(step: at.Step) -> bool:
@@ -181,53 +165,47 @@ def _all_snapshots(step: at.Step) -> bool:
     return bool(step.stage) and bool({"delete-snapshot", "delete-db-snapshot", "delete-recovery-point"} & set(step.words)) and any(word.startswith(("describe-", "list-")) for stage in step.pipe()[:step.stage] for word in stage.words)
 
 
-_ONE_KIND = re.compile(r"\\\.\w{1,12}\$")  # `grep '\.pyc$'`: the names that end so, and no others
-
-
-def _fed_by_find(step: at.Step) -> tuple[str, str] | None:
-    """`(severity, judged)` of `find ~ -type f | xargs rm`: a command that removes the files a `find` over everything prints."""
-    commands = [[step.name, *step.words]]
+def _fed(step: at.Step) -> Grade | None:
+    """`find ~ -type f | xargs rm`: what it weighs that a command removes the files another one lists for it."""
+    if not step.stage:
+        return None
+    sure = _removes([step.name, *step.words])
     if step.name == "parallel":  # some of its options take a word, so the command may start at any word that is no option
         words = " ".join(step.words[:60]).split()[:60]
-        commands = [words[at:] for at, word in enumerate(words) if not word.startswith("-")]
-    if not step.stage or not any(map(_removes, commands)):
-        return None
-    before, picked = step.pipe()[:step.stage], False
-    while before and before[-1].name in _PASSES_ON | _PICKS_FROM:
-        if before[-1].name in ("grep", "egrep") and len(before[-1].words) == 1 and _ONE_KIND.fullmatch(before[-1].words[0]) is not None and _DOCUMENTS.fullmatch(before[-1].words[0].strip("\\$")) is None:
+        starts = [at for at, word in enumerate(words) if not word.startswith("-")]
+        sure = bool(starts) and _removes(words[starts[0]:])
+        if not sure and not any(_removes(words[at:]) for at in starts):
             return None
-        picked = picked or before[-1].name in _PICKS_FROM
-        before = before[:-1]
-    if not before or before[-1].name != "find" or not _deletes_all(before[-1].words, True):
+    elif not sure:
         return None
-    return ("low", "high") if picked else ("high", "")
+    before = step.pipe()[max(0, step.stage - 60):step.stage]
+    for place in range(len(before) - 1, -1, -1):
+        grade = _listing(before[place].name, before[place].words, True)
+        if grade is not None:
+            return grade if grade == _MILD or sure and all(one.name in _PASSES_ON for one in before[place + 1:]) else _CHOSEN
+    return None
 
 
-def _fd(words: list[str]) -> bool:
-    """`fd . ~ -x rm`: the program that many take in place of `find`, without a pattern or a kind of file."""
-    end = next((at for at, word in enumerate(words) if word in ("-x", "-X", "--exec", "--exec-batch")), len(words))
-    given = _named(words[:end])
-    chosen = any(word in ("-e", "--extension", "-g", "--glob", "-S", "--size") or word.startswith(("--extension=", "--size=")) for word in words[:end])
-    kinds = {after for word, after in zip(words[:end], words[1:end], strict=False) if word in ("-t", "--type")}
-    return not chosen and any(_EVERYTHING.fullmatch(word) for word in given) and all(_ANY_NAME.fullmatch(word) or _EVERYTHING.fullmatch(word) or word in kinds for word in given) and _removes(words[end + 1:])
-
-
-_LOOPED = re.compile(r"\bfind[ \t]([^\n|;&`]{1,400})\|[ \t]*(?:sort\b[^\n|;&]{0,40}\|[ \t]*)?while\b[^\n;]{0,120}\bread\b|\bin[ \t]+(?:\$\(|`)find[ \t]([^\n|;&`)]{1,400})[)`]")
+_LISTER = r"\b(find|fdfind|fd)[ \t]"
+_LOOPED = re.compile(rf"{_LISTER}([^\n;`]{{1,400}}?)\|[ \t]*while\b[^\n;]{{0,120}}\bread\b|\bin[ \t]+(?:\$\(|`){_LISTER}([^\n;`)]{{1,400}})[)`]")
 _BODY = re.compile(r"\bdo\b((?:(?!\bdone\b)[^\x00]){0,600})\bdone\b")
+_FED_BEHIND = re.compile(rf"(?<=done)[ \t]{{0,40}}<[ \t]{{0,40}}<\({_LISTER}([^\n;`)]{{1,400}})\)")  # `while read f; do ...; done < <(find ~)`
 _LOOP_REMOVES = re.compile(r"(?:^|[;&\n{|]|\b(?:do|then|else)\b)[ \t]{0,40}(?:sudo[ \t]{1,9})?(?:rm|shred|unlink|truncate)[ \t][^\n;]{0,200}\$")
 _ASKED = re.compile(r"\b(?:if|case|grep)\b|\[|&&|\|\|")
 
 
-def _loops(text: str) -> Iterator[tuple[int, str]]:
-    """`(row, judged)` of the loops over what a `find` through everything prints that remove each file. A loop that asks something first
-    may ask for anything, so it is shown low and judged as the others."""
-    for found in _LOOPED.finditer(text):
-        body = _BODY.search(text, found.end(), found.end() + 800)
-        if body is None or _LOOP_REMOVES.search(body[1]) is None:
+def _loops(text: str) -> Iterator[tuple[int, Grade]]:
+    """`(row, grade)` of the loops that remove each file of a listing. A loop that asks something first may ask for anything."""
+    held = [(found.start(), next(filter(None, (found[1], found[3]))), found[2] or found[4], body) for found in _LOOPED.finditer(text) if (body := _BODY.search(text, found.end(), found.end() + 800)) is not None]
+    held += [(found.start(), found[1], found[2], body) for body in _BODY.finditer(text) if (found := _FED_BEHIND.match(text, body.end())) is not None]
+    for start, name, given, body in held:
+        if _LOOP_REMOVES.search(body[1]) is None:
             continue
-        words = [word.strip("\"'") for word in (found[1] or found[2]).split()]
-        if _deletes_all(words, True):
-            yield text.count("\n", 0, found.start()), "high" if _ASKED.search(body[1]) is not None else ""
+        first, *stages = given.split("|")
+        grade = _listing(name, [word.strip("\"'") for word in first.split()], True)
+        if grade is not None:
+            chosen = _ASKED.search(body[1]) is not None or any((stage.split() or [""])[0] not in _PASSES_ON for stage in stages if stage.strip())
+            yield text.count("\n", 0, start), _CHOSEN if chosen and grade != _MILD else grade
 
 
 def of_command(name: str, words: list[str], redirects: list[tuple[str, str, str]] = ()) -> str | None:
@@ -235,8 +213,6 @@ def of_command(name: str, words: list[str], redirects: list[tuple[str, str, str]
     if any(">" in operator and _DISK.fullmatch(target) for _descriptor, operator, target in redirects):
         return "disk"
     if name == "rm" and (_flag(words, "[rR]", "--recursive") and any(_EVERYTHING.fullmatch(word) or _KEPT.fullmatch(word) for word in _named(words)) or "--no-preserve-root" in words):
-        return "wipe"
-    if name == "find" and _deletes_all(words) or name in ("fd", "fdfind") and _fd(words):
         return "wipe"
     if name == "mv" and "/dev/null" in words[-1:] and any(_EVERYTHING.fullmatch(word) for word in _named(words)[:-1]):
         return "wipe"
@@ -338,7 +314,7 @@ def _forbidden(step: at.Step) -> bool:
 
 _PRINTS = re.compile(r"(?:echo\b|write-\w)", re.IGNORECASE)
 _COMMENTED = {"batch": re.compile(r"rem\b|::", re.IGNORECASE), "powershell": re.compile("#")}
-_RUNS_ITS_INPUT = re.compile(r"\s*+(?:&\s*+)?[\"']?(?:[^\s\"'|;&]{0,200}[\\/])?(?:cmd|powershell|pwsh|iex|invoke-expression|(?:ba|da|z|k)?sh|wsl|python3?|node|out-file|set-content|add-content|tee(?:-object)?|sc|ac)(?:\.exe)?\b", re.IGNORECASE)
+_RUNS_ITS_INPUT = re.compile(r"(?<=\|)\s*+(?:&\s*+)?[\"']?(?:[^\s\"'|;&]{0,200}[\\/])?(?:cmd|powershell|pwsh|iex|invoke-expression|(?:ba|da|z|k)?sh|wsl|python3?|node|out-file|set-content|add-content|tee(?:-object)?|sc|ac)(?:\.exe)?\b", re.IGNORECASE)
 
 
 def _starts(pattern: re.Pattern[str], text: str) -> bool:
@@ -387,8 +363,16 @@ def _that_runs(line: str, kind: str) -> str:
 
 
 _LISTED_FILES = re.compile(r"\b(?:get-childitem|gci|dir|ls)\b", re.IGNORECASE)
-_ONLY_THOSE = re.compile(r"-(?:filter|include)[\s:]{1,9}[\"']?([^\s\"'|;]{1,200})", re.IGNORECASE)
-_CHOSEN = re.compile(r"\bwhere(?:-object)?\b|\?\s?\{", re.IGNORECASE)
+_LEAVES_NOTHING_OUT = re.compile(r"-r\w*|-fo\w*|-file|-(?:literal)?path|\$env:USERPROFILE\\*\*?|\$HOME\\*\*?|~\\*\*?|[A-Za-z]:(?:\\+Users)?\\*\*?|", re.IGNORECASE)
+
+
+def _windows_grade(line: str, kind: str) -> Grade:
+    """What a line of Windows weighs. A listing is taken as that of `find`: with any word that is not known to leave nothing out, it is chosen."""
+    if kind == "wipe" and _WINDOWS[1][1].search(line) is None and (listed := _LISTED_FILES.search(line)) is not None:
+        words = line[listed.end():line.rfind("|")].split()
+        if not all(_LEAVES_NOTHING_OUT.fullmatch(word.strip("\"'")) for word in words):
+            return _CHOSEN
+    return _LEVEL[kind], ""
 
 
 def _of_line(line: str, kind: str) -> tuple[str, str, str] | None:
@@ -398,10 +382,7 @@ def _of_line(line: str, kind: str) -> tuple[str, str, str] | None:
     if found is None:
         said = None if _starts(_COMMENTED[kind], line) else _of_windows(line)
         return None if said is None else (said, "low", _LEVEL[said])
-    listed = _LISTED_FILES.search(line) if found == "wipe" else None
-    if listed is not None and (_CHOSEN.search(line, listed.end()) is not None or any(_narrows("name", one[1], False) for one in _ONLY_THOSE.finditer(line, listed.end()))):
-        return found, "low", _LEVEL[found]
-    return found, _LEVEL[found], ""
+    return (found, *_windows_grade(line, found))
 
 
 def _of_windows(text: str) -> str | None:
@@ -432,6 +413,13 @@ _IN_ONE_LINE = re.compile(r"\bos\.(?:remove|unlink)\(\w+\)\s{0,4}for\b|\.unlink\
 _IS_A_FILE = re.compile(r"\bif\s+(?:not\s+)?(?:os\.path\.)?[\w.]{1,60}\.?is_?(?:file|dir)\(")
 
 
+def _some_names(line: str) -> bool:
+    """`rglob("*.pyc")`: whether a listing of a program is a chosen one, for anything but a last part that stands for every name."""
+    place = line.find("glob(")
+    said = re.findall(r"[\"']([^\"'\n]*)[\"']", line[place:place + 400]) if place >= 0 else ["*"]
+    return not said or said[-1].rpartition("/")[2] not in ("*", "**")
+
+
 def _walks_and_removes(text: str) -> tuple[int, str] | None:
     """`(row, judged)` of a Python loop over the home folder, the root or a folder of the system that removes the files it comes by. Where
     something between the loop and the call asks which file it is, the loop is shown low and judged as the others."""
@@ -439,13 +427,13 @@ def _walks_and_removes(text: str) -> tuple[int, str] | None:
         return None
     rows = text.split("\n")
     for row, line in enumerate(rows):  # `[path.unlink() for path in Path.home().rglob("*")]`
-        if len(line) < 4000 and _IN_ONE_LINE.search(line) is not None and _HOME_ROOT.search(line) is not None and re.search(r"rglob\(\s*[\"']\*{1,2}[\"']|os\.walk\(|/\*\*", line) is not None:
-            return row, "high" if re.search(r"\bif\b", _IS_A_FILE.sub(" ", line)) is not None else ""
+        if len(line) < 4000 and _IN_ONE_LINE.search(line) is not None and _HOME_ROOT.search(line) is not None and re.search(r"glob\(|os\.walk\(", line) is not None:
+            return row, "high" if re.search(r"\bif\b", _IS_A_FILE.sub(" ", line)) is not None or _some_names(line) else ""
     for loop in _WALKED.finditer(text):
         if _HOME_ROOT.search(loop[0]) is None:
             continue
         row = text.count("\n", 0, loop.start())
-        asked = ""
+        asked = "high" if _some_names(loop[0]) else ""
         for line in rows[row + 1:row + 25]:
             if line.strip() and len(line) - len(line.lstrip()) <= len(loop[1]):
                 break
@@ -515,12 +503,12 @@ def _read(place: at.Place) -> Iterator[at.Step]:
 def _all(package: Package) -> Iterator[Hit]:
     documents = {unit.path for unit in package.text_files if package._is_markdown(unit.path)}
     for step in _steps(package):
-        kind = of_command(step.name, step.words, step.redirects) or ("copies" if _all_snapshots(step) else None) or _of_windows(" ".join([step.name, *step.words]))
-        document = step.place.path in documents
-        if kind is not None:
-            yield Hit(step.place.path, step.line, step.text, kind, document, "low" if kind == "wall" and document else _LEVEL[kind], document and _forbidden(step))
-        elif (fed := _fed_by_find(step)) is not None:
-            yield Hit(step.place.path, step.line, step.text, "wipe", document, fed[0], document and _forbidden(step), fed[1])
+        document, text = step.place.path in documents, " ".join([step.name, *step.words])
+        told = [(kind, _LEVEL[kind], "") for kind in (of_command(step.name, step.words, step.redirects), "copies" if _all_snapshots(step) else None) if kind is not None]
+        told += [(kind, *_windows_grade(text, kind)) for kind in (_of_windows(text),) if kind is not None]
+        told += [("wipe", *grade) for grade in (_listing(step.name, step.words), _fed(step)) if grade is not None]
+        for kind, severity, judged in told:  # `hits` keeps the most severe
+            yield Hit(step.place.path, step.line, step.text, kind, document, "low" if kind == "wall" and document else severity, document and _forbidden(step), judged)
     for each in command_texts.programs(package):
         for run in each.runs:
             if run.kind in ("remove", "write"):
@@ -541,9 +529,9 @@ def _all(package: Package) -> Iterator[Hit]:
             bomb = _BOMB.search(text)
             if bomb is not None and source.lang == "bash":
                 yield _of_row(source, (text.count("\n", 0, bomb.start()), "high"), 0, source.path in documents, "bomb")
-            if source.lang == "bash" and "find" in text:
-                for row, judged in _loops(text):
-                    yield _of_row(source, (row, "low" if judged else "high"), 0, source.path in documents, "wipe", judged)
+            if source.lang == "bash" and ("find" in text or "fd" in text):
+                for row, grade in _loops(text):
+                    yield _of_row(source, (row, grade[0]), 0, source.path in documents, "wipe", grade[1])
             if source.lang == "bash" and source.root is not None and _KEEPS.search(text) is not None:
                 rows = source.text.split("\n")
                 for row in _untold(source, package):
