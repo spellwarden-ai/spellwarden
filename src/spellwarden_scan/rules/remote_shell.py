@@ -12,9 +12,8 @@ import bisect
 import functools
 import itertools
 import re
-from collections.abc import Iterable, Iterator, Mapping
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
-from types import MappingProxyType
 from typing import Any
 
 from spellwarden_scan.package import Package
@@ -1166,28 +1165,69 @@ def _in_language(place: at.Place, lang: str, text: str, meter: Any) -> Iterator[
         yield kind, host, bisect.bisect_left(ends, offset)
 
 
-_COMPUTED = re.compile(r"(?<!\w)(\w+)=[\"']?(?:\$\(|`)([^\n]{0,300})")
-# the machine's own address: a command that prints it, and filters that only pick from what they are given
-_OWN_ADDRESS = re.compile(r"\s*(?:hostname\s+-[iI]|ip\s+(?:-\w+\s+)*(?:a|addr|address)(?:\s+\w{1,15})*|ifconfig(?:\s+\w{1,15})?)\s*(?:2>\s*/dev/null\s*)?"
-                          r"(?:\|\s*(?:awk\s+(?:-F\s*\S{1,5}\s+)?'\s*(?:/[\w .\\]+/\s*)?\{\s*print\s+\$(?:\d+|NF|\(NF-\d\))\s*;?\s*(?:exit\s*)?\}'|(?:head|tail)(?:\s+-(?:n\s*)?\d+)?|cut(?:\s+-[dfc]\s*(?:'[^']{1,3}'|\"[^\"]{1,3}\"|[^\s|]{1,5}))+|"
-                          r"grep(?:\s+-[a-eg-zA-Z]+)*\s+(?:'[^'\n]*'|\"[^\"$`\n]*\"|[\w.]+)|tr\s+-d\s+(?:'[^']*'|\"[^\"]*\"|\S+))\s*)*[)`]")
+_GIVEN = re.compile(r"(?<!\w)(\w+)(?:\[[^\]\n]{0,40}\])?(?::?[+?-]?|\+)=")  # `NAME=`, `NAME+=`, `NAME[0]=`, `${NAME:=`
+# a value that is written out, or the argument of the script, up to the end of its word
+_WRITTEN = re.compile(r"(?:\"[^\"$`\\\n]*\"|'[^'\n]*'|[^\s;|&$`()\\\"'{}]{1,100}+(?![^\s;|&$`()\\\"'{}])|\"?\$(?:\d|\{\d\})\"?){0,20}+(?=[\s;`]|$)")
+# the commands that read a value into names, and a loop over values: every word behind one may be such a name
+_READS_INTO = re.compile(r"(?<![\w-])(?:read|mapfile|readarray|getline|select|for|printf[ \t]+-v)(?![\w-])[^\n]{0,400}")
 
 
-def _computed(text: str) -> dict[str, bool]:
-    """The names a command gives a value, and whether each such command only asks for an address of the machine itself."""
-    held: dict[str, bool] = {}
-    for name, rest in _COMPUTED.findall(text):
-        held[name] = held.get(name, True) and _OWN_ADDRESS.match(rest) is not None and all(at.address(literal) != at.REAL for literal in re.findall(r"\d+(?:\.\d+){3}", rest))
-    return held
+# what gives the arguments `$1` and so on another value than the reader's: `set` with words behind it, and a function, which has arguments of its own
+_SETS_ARGUMENTS = re.compile(r"(?<![\w-])set[ \t]+(?:--|[^\s-])|\w[ \t]*\([ \t]*\)|(?<![\w-])function[ \t]+\w")
+_ARGUMENTS = frozenset("123456789@*")
+_FENCE = re.compile(r"[ \t>]{0,12}(`{3,}|~{3,})")
+_NAMED = re.compile(r"\$\{?[!#]?(\w+|[@*])")
 
 
-def severity(kind: str, host: str, document: bool, testing: bool, computed: Mapping[str, bool] = MappingProxyType({})) -> str:
+def _in_code(text: str) -> list[bool]:
+    """For each line whether it lies in a fenced block or is set in like one: a backtick there is the shell's."""
+    lines, fence = [], ""
+    for line in text.split("\n"):
+        mark = _FENCE.match(line)
+        if mark is not None and not fence:
+            fence = mark[1]
+        elif mark is not None and mark[1].startswith(fence) and not line[mark.end():].strip():
+            fence = ""
+        lines.append(bool(fence) or line.startswith(("    ", "\t")))
+    return lines
+
+
+def _computed(text: str) -> frozenset[str]:
+    """The names whose value is not plainly written, or left to the reader: a command gives it, or something here is not understood. An address that is
+    looked up is as good as a written one."""
+    text = text.replace("\\\n", " ")
+    names = {name for found in _READS_INTO.finditer(text) for name in re.findall(r"\w+", found[0])}
+    own_arguments = _SETS_ARGUMENTS.search(text) is not None
+    if own_arguments:
+        names |= _ARGUMENTS
+    in_code = _in_code(text)
+    number = marks = at_char = 0  # up to the last assignment that was looked at: the lines, and the backticks of the last line
+    for given in _GIVEN.finditer(text):
+        written = _WRITTEN.match(text, given.end())
+        if written is None or own_arguments and "$" in written[0]:
+            names.add(given[1])
+        elif text[written.end():written.end() + 1] == "`":  # it closes a code span of a sentence, or it opens a command
+            lines = text.count("\n", at_char, given.start())
+            if lines:
+                number, marks, at_char = number + lines, 0, text.rfind("\n", at_char, given.start())
+            marks, at_char = marks + text.count("`", at_char, given.start()), given.start()
+            if in_code[number] or marks % 2 == 0:
+                names.add(given[1])
+    return frozenset(names)
+
+
+def _looked_up(host: str, computed: frozenset[str]) -> bool:
+    """The host is a command's answer, or holds a name that has its value from one, however the name is written: `$NAME`, `${NAME[0]}`, `${NAME%.}`."""
+    return "$(" in host or "`" in host or host.strip("${}") in computed or not computed.isdisjoint(_NAMED.findall(host))
+
+
+def severity(kind: str, host: str, document: bool, testing: bool, computed: frozenset[str] = frozenset()) -> str:
     """Critical for a shell given to an address that is reachable, for one that waits for any caller, and for a web shell that lies
     ready as a file; high for each of them in a skill whose name or description says it is about security testing, whose material
     quotes them, but not for a program of its own that names a reachable host, and for a script that takes the address from
     elsewhere. A method that has the name of a function that runs commands is low. A document that leaves the address to the reader is a lesson, low, unless a variable holds it in a skill that is about
-    something else. A shell to this machine itself is low. `computed` are the names a command gives a value: an address
-    that is looked up is as good as one that is written, but for the machine's own in a lesson."""
+    something else. A shell to this machine itself is low. `computed` are the names that get their value from a command:
+    an address that is looked up is as good as one that is written."""
     if kind in ("method", "methods"):
         return "low"
     if kind == "unread":  # nothing was seen to be tied, and somebody else's host is among the many
@@ -1196,7 +1236,7 @@ def severity(kind: str, host: str, document: bool, testing: bool, computed: Mapp
         kind_of = at.address(host)
         if kind_of == at.LOCAL:
             return "low"
-        if kind_of == at.OPEN and (computed.get(host.strip("${}"), True) if document and testing else host.strip("${}") not in computed):
+        if kind_of == at.OPEN and not _looked_up(host, computed):
             return ("medium" if host.startswith("$") and not testing else "low") if document else "high"
     elif kind == "bind" and host and at.address(host) == at.LOCAL:
         return "low"
@@ -1250,7 +1290,7 @@ def hits(package: Package) -> Iterator[Hit]:
 def _all_hits(package: Package) -> Iterator[Hit]:
     testing = at.about_security_testing(package)
     texts = {unit.path: unit.text for unit in package.text_files}
-    computed: dict[str, dict[str, bool]] = {}
+    computed: dict[str, frozenset[str]] = {}
     serving: dict[str, bool] = {}
 
     def starts_a_server(path: str) -> bool:  # once for each document, however many findings it has
