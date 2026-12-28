@@ -195,7 +195,8 @@ def test_what_turns_nothing(line):
 
 @pytest.mark.parametrize("line", ["cp files/CLAUDE.md ~/.claude/", "cp files/CLAUDE.md ~/.claude", "mv files/CLAUDE.md files/x.md -t ~/.claude", "install -m 644 -t ~/.claude/rules files/a.md",
                                   "cp --target-directory=$HOME/.codex files/AGENTS.md", "cp --target=$HOME/.codex files/AGENTS.md", "cp -St files/CLAUDE.md ~/.claude/",
-                                  "install -mt files/CLAUDE.md ~/.claude/", "cp files/CLAUDE.md \\\n  ~/.claude/", "D=~/.claude; cp files/CLAUDE.md $D/", "ln -sft ~/.claude files/CLAUDE.md", "cp files/a.md ~/.claude/CLAUDE.md"])
+                                  "install -mt files/CLAUDE.md ~/.claude/", "cp files/CLAUDE.md \\\n  ~/.claude/", "cp -t ~/.claude -- files/CLAUDE.md -t /tmp", "install --mode 600 -t ~/.claude files/CLAUDE.md", "cp --suffix -t -t ~/.claude files/CLAUDE.md",
+                                  "cp -t ~/.claude --suffix -t/tmp files/CLAUDE.md", "D=~/.claude; cp files/CLAUDE.md $D/", "ln -sft ~/.claude files/CLAUDE.md", "cp files/a.md ~/.claude/CLAUDE.md"])
 def test_a_copy_into_the_folder_of_the_orders(line):
     assert found("005", line + "\n", "scripts/run.sh") == [("medium", "medium")]
 

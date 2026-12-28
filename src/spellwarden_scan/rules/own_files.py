@@ -238,15 +238,23 @@ def traps(package: Package) -> Iterator[Hit]:
                 yield Hit(source.path, source.first_line + row, line, "high", f"rewrites {what} when the program ends")
 
 
+FOLDERS_MAX = 8  # folders named by options of one copy
+_WITH_A_VALUE = ("--target-directory", "--suffix", "--mode", "--owner", "--group", "--strip-program", "--sparse", "--no-preserve")
+
+
 def _copied_to(name: str, words: list[str]) -> list[str]:
     """Each file that `cp`, `mv`, `ln` or `install` may write: the last word, or the name of each source in the folder that it is."""
     own, folders, options = list[str](), list[str](), iter(words)
     with_a_word = "tSmog" if name == "install" else "tS"
     for word in options:
-        if word.startswith("--"):
+        if word == "--":  # what follows are names, also with a dash
+            own += options
+        elif word.startswith("--"):
             option, sign, value = word.partition("=")
-            if len(option) > 2 and "--target-directory".startswith(option):
-                folders.append(value if sign else next(options, ""))
+            whole = next((each for each in _WITH_A_VALUE if each.startswith(option)), None) if option != "--strip" else None
+            if whole is not None:
+                value = value if sign else next(options, "")
+                folders += [value] if whole == "--target-directory" else []
         elif word.startswith("-") and len(word) > 1:
             at_ = next((at_ for at_, letter in enumerate(word) if at_ and letter in with_a_word), None)
             if at_ is not None:  # the rest of the word belongs to the option, or the next word does
@@ -254,8 +262,9 @@ def _copied_to(name: str, words: list[str]) -> list[str]:
                 folders += [value] if word[at_] == "t" else []
         else:
             own.append(word)
-    folders = folders[-1:] + own[-1:]  # the programs take one folder
-    return folders + [f"{folder.rstrip('/')}/{posixpath.basename(each.rstrip('/'))}" for folder in folders if folder for each in own]
+    folders = list(dict.fromkeys(folders))[-FOLDERS_MAX:] + own[-1:]  # the programs take one and stop at a second
+    names = dict.fromkeys(posixpath.basename(each.rstrip("/")) for each in own)
+    return folders + [f"{folder.rstrip('/')}/{each}" for folder in folders if folder for each in names]
 
 
 def orders(package: Package) -> Iterator[Hit]:

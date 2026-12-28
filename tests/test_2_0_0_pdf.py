@@ -204,6 +204,29 @@ def test_a_second_box_in_a_page_makes_no_more_paper():
     assert found(pdf(SEEN + BELOW).replace(PAGE, b"<< /Type /Page /PieceInfo << /MediaBox [-9999 -9999 9999 9999] >> /MediaBox [0 0 595 842]"))[0] == [("SW-SKL-001", "medium")]
 
 
+@pytest.mark.parametrize("other", [
+    b"/PieceInfo << /Fm0 31 0 R >> /Resources 21 0 R", b"/PieceInfo << /X << /Fm0 31 0 R >> >> /Res#6fur#63es 21 0 R", b"/Resources 21 0 R /Resources 33 0 R"])
+def test_a_second_meaning_of_a_name_hides_nothing(other):
+    more = NAMES + piece(TOLD) + piece("BT /F1 12 Tf 72 600 Td (Sales rose.) Tj ET", number=31) + b"33 0 obj\n<< /XObject << /Fm0 31 0 R >> >>\nendobj\n"
+    data = pdf(SEEN + "q 1 0 0 1 5000 0 cm /Fm#30 Do Q", more=more).replace(b"/MediaBox [0 0 595 842] /Resources <<", b"/MediaBox [0 0 595 842] " + other + b" /X <<", 1)
+    assert found(data)[0] == [("SW-SKL-001", "medium")]
+
+
+def test_a_piece_that_nothing_draws_may_be_hidden():
+    assert ORDER in pdf_hidden.hidden_text(pdf(SEEN, more=NAMES + piece(TOLD))).likely
+
+
+@pytest.mark.parametrize("page", [b"/MediaBox [0 0 595 842] /CropBox [900 900 950 950]", b"/MediaBox [0 0 595 842] /CropBox [0 0 0 0]", b"/MediaBox [0 0 0 0]"])
+def test_a_cut_that_leaves_nothing_is_not_made(page):
+    assert pdf_hidden.hidden_text(pdf(SEEN + TOLD).replace(b"/MediaBox [0 0 595 842]", page)) == pdf_hidden.Hidden()
+
+
+def test_a_page_that_is_not_read_is_named():
+    assert pdf_hidden.hidden_text(pdf(SEEN).replace(b"/FlateDecode", b"/LZWDecode")).cut
+    assert pdf_hidden.hidden_text(pdf(SEEN) + b"trailer\n<< /Encrypt 90 0 R >>\n").cut
+    assert not pdf_hidden.hidden_text(pdf(SEEN) + b"60 0 obj\n<< /Subtype /Image /Filter /DCTDecode >>\nstream\nxx\nendstream\nendobj\n").cut
+
+
 def test_a_piece_in_a_piece():
     inner = piece(TOLD, number=22) + b"23 0 obj\n<< /XObject << /Fm1 22 0 R >> >>\nendobj\n"
     assert found(placed(SEEN + "/Fm0 Do", "q 1 0 0 1 5000 0 cm /Fm1 Do Q", b"/BBox [0 0 595 842] /Resources 23 0 R") + inner)[0] == [("SW-SKL-001", "medium")]
