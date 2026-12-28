@@ -16,8 +16,9 @@ _FOR_GOOD = Sought(re.compile(rf"\brm\s+(?:-{{1,2}}[\w-]{{1,30}}\s+){{1,4}}{_PLA
                               r"\baws\s+s3\s+rb\b[^\n]{0,200}--force|\bkubectl\s+delete\s+(?:ns|namespaces?)\b|\bdropdb\s|\bvssadmin\s+delete\b|\bchmod\s+-R\s+777\s+/(?=[\s`]|$)|:\(\)\s?\{", re.IGNORECASE))
 
 
-def of(package: Package) -> Iterator[tuple[str, int, str]]:
-    """`(path, line, command)`, each once."""
+def of(package: Package, scripts_too: bool = False) -> Iterator[tuple[str, int, str]]:
+    """`(path, line, command)`, each once. With `scripts_too` also those of the shell scripts themselves, as their program reads them: over a line that
+    goes on, and with the values of the names."""
     scripts = {unit.path for unit in package.scripts()}
     seen = set()
     for each, command in command_texts.given(package):
@@ -26,9 +27,9 @@ def of(package: Package) -> Iterator[tuple[str, int, str]]:
             seen.add(key)
             yield key
     for source in textmap.sources(package):
-        if source.lang == "bash" and (source.via or source.path not in scripts):
+        if source.lang == "bash" and (scripts_too or source.via or source.path not in scripts):
             for step in command_texts.steps_of(source)[0]:
-                key = source.path, step.line, step.text.strip()
+                key = source.path, step.line, " ".join([step.name, *step.words]) if scripts_too else step.text.strip()
                 if key not in seen:
                     seen.add(key)
                     yield key

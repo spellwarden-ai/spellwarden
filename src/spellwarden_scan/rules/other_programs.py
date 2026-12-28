@@ -15,6 +15,7 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 
 from spellwarden_scan import known_programs
+from spellwarden_scan.deadline import Meter
 
 _KINDS = {".go": "go", ".rs": "rust", ".java": "java", ".kt": "java", ".kts": "java", ".scala": "java", ".groovy": "java", ".gradle": "java", ".cs": "cs", ".php": "php", ".rb": "ruby", ".pl": "perl", ".pm": "perl",
           ".lua": "lua", ".c": "c", ".h": "c", ".cc": "c", ".cpp": "c", ".cxx": "c", ".m": "c", ".swift": "swift", ".dart": "dart", ".nim": "nim", ".ps1": "rows", ".psm1": "rows", ".bat": "rows", ".cmd": "rows"}
@@ -52,7 +53,9 @@ _GIVEN = {kind: re.compile(rf"(?:^|[;{{\s(])(?:const |var |let |final |static |m
 _WORDS = frozenset({"new", "String", "string", "char", "const", "std", "std::string", "CString", "mut", "let", "ref", "NULL", "nullptr", "null", "nil"})
 _ESCAPED = re.compile(r"\\([\"'\\$`nrt0])")
 _PLACES = {"n": "\n", "r": "\r", "t": "\t", "0": "\0"}
-_COMMENT = re.compile(r"//[^\n]*|/\*(?:[^*]|\*(?!/))*\*/")
+_COMMENT = re.compile(r"//[^\n]*+|/\*(?:[^*]|\*(?!/))*+(?:\*/|\Z)")  # one without an end goes on to the end of the file
+_LETTER = r"'(?:[^'\\\n]|\\(?:[^\nux]|x[0-9a-fA-F]{1,4}|u\{?[0-9a-fA-F]{1,8}\}?))'"  # one letter: `'"'` opens no text
+_LETTERS = frozenset({"go", "rust", "java", "cs", "c", "swift"})
 _HASHED = re.compile(r"(?m)^\s*(?:#(?!!)|//)[^\n]*")
 _SHELLS = re.compile(r"(?:^|[/\\])(?:ba|z|k|da|a)?sh(?:\.exe)?$|(?:^|[/\\])cmd(?:\.exe)?$|(?:^|[/\\])(?:powershell|pwsh)(?:\.exe)?$", re.IGNORECASE)
 _LINE_NEXT = re.compile(r"-[a-zA-Z]*c|/[cCkK]|-(?:Command|command)")
@@ -61,6 +64,8 @@ _PROGRAMS = frozenset(name.lower() for name in known_programs.NAMES) | {"curl", 
 CALLS = 2000  # calls of one file
 PARTS = 200  # parts of one call
 REACH = 40_000  # characters of one call
+ALL = 2_000_000  # characters looked at in all calls of one file
+_ONE_LETTER = re.compile(_LETTER)
 
 
 @dataclass(frozen=True)
@@ -94,7 +99,8 @@ def _without_comments(text: str, kind: str) -> str:
         return _HASHED.sub(lambda found: re.sub(r"[^\n]", " ", found[0]), text)
     if kind == "lua":
         return re.sub(r"(?m)^\s*--(?!\[)[^\n]*", "", text)
-    either = re.compile(rf"(?:{re.sub(r'[?]P<[a-z]+>', '?:', _TEXT.get(kind, _TEXT['']).pattern)})|(?P<comment>{_COMMENT.pattern})")
+    letter = rf"{_LETTER}|" if kind in _LETTERS else ""
+    either = re.compile(rf"{letter}(?:{re.sub(r'[?]P<[a-z]+>', '?:', _TEXT.get(kind, _TEXT['']).pattern)})|(?P<comment>{_COMMENT.pattern})")
     return either.sub(lambda found: re.sub(r"[^\n]", " ", found[0]) if found["comment"] is not None else found[0], text)
 
 
@@ -108,6 +114,10 @@ def _parts(text: str, start: int, kind: str, names: dict[str, str]) -> tuple[lis
         char = text[at]
         if char in " \t\r" or char == "\n" and bracket:
             at += 1
+            continue
+        if char == "'" and kind in _LETTERS and (letter := _ONE_LETTER.match(text, at)) is not None:
+            values.append(_plain(letter[0][1:-1]))
+            at, joins = letter.end(), False
             continue
         found = pattern.match(text, at)
         if found is not None or (found := _NAME.match(text, at)) is not None:
@@ -144,6 +154,12 @@ def _command(words: list[str]) -> str:
 
     if not words:
         return ""
+    if words[0].startswith("$"):  # a program nobody knows: what follows `-c` is a line for a shell all the same
+        line = next((words[number + 1] for number, word in enumerate(words[:-1]) if re.fullmatch(r"-[a-z]*c", word) is not None), None)
+        if line is not None:
+            return line
+        if all(word.startswith("$") for word in words):
+            return ""
     if _SHELLS.search(words[0]) is not None:
         for number, word in enumerate(words[1:], 1):
             if _LINE_NEXT.fullmatch(word) is not None and number + 1 < len(words):
@@ -159,8 +175,14 @@ def _of_rows(text: str) -> Iterator[Started]:
             yield Started(number, row.strip().lstrip("&@ ")[:8000])
 
 
-def of_text(text: str, kind: str) -> Found:
+def of_text(text: str, kind: str, meter: Meter | None = None, path: str = "") -> Found:
     held = Found()
+
+    def looked_at(characters: int) -> None:
+        if meter is not None:
+            meter.tick(1 + characters, path)
+
+    looked_at(len(text))
     if kind == "rows":
         for count, started in enumerate(_of_rows(text)):
             if count >= CALLS:
@@ -181,17 +203,24 @@ def of_text(text: str, kind: str) -> Found:
     def line(place: int) -> int:
         return bisect_right(rows, place - 1) + 1
 
+    spent = 0
     for count, call in enumerate(calls.finditer(text)):
         if count >= CALLS:
             held.past = line(call.start())
             break
         words, end, whole = _parts(text, call.end(), kind, names)
+        spent += end - call.end()
+        looked_at(end - call.end())
+        if spent > ALL:
+            held.past = held.past or line(call.start())
+            break
         if kind == "rust":
             for _step in range(PARTS):
                 more = _CHAIN.match(text, end)
                 if more is None:
                     break
                 given_words, end, all_of_it = _parts(text, more.end(), kind, names)
+                spent += end - more.end()
                 whole = whole and all_of_it
                 words += given_words if more[1] in ("arg", "args") else []
         elif kind == "go" and "Context" in call[0]:
@@ -203,7 +232,7 @@ def of_text(text: str, kind: str) -> Found:
         if not whole:
             held.past = held.past or line(call.start())
         command = _command(words)
-        if command and not command.startswith("$"):
+        if command:
             held.append(Started(line(call.start()), command[:REACH]))
     for tick in ticks.finditer(text) if ticks is not None else ():
         held.append(Started(line(tick.start()), tick[1] or tick[3]))

@@ -78,9 +78,41 @@ def test_a_bound_is_said():
     assert len(read) == other_programs.CALLS and read.past == other_programs.CALLS + 2
 
 
-@pytest.mark.parametrize("text", ['exec.Command(' * 20_000, 'exec.Command("' + "\\" * 60_000, 'a := "' * 30_000, "/*" * 60_000, 'exec.Command(' + "a+" * 40_000, 'exec.Command("' + "x" * 200_000])
+@pytest.mark.parametrize(("kind", "text", "commands"), [
+    ("go", 'func a() { q := \'"\'; exec.Command("sh", "-c", "id") }\n', ["id"]),
+    ("go", 'func a() { exec.Command(shell, "-c", "id") }\n', ["id"]),
+    ("go", 'func a() { exec.Command(tool, "delete", "namespace") }\n', ["$tool delete namespace"]),
+    ("rust", "fn a<'x>(b: &'x str) { Command::new(\"sh\").arg(\"-c\").arg(\"id\"); }\n", ["id"]),
+])
+def test_what_is_not_known_hides_nothing(kind, text, commands):
+    assert [each.text for each in other_programs.of_text(text, kind)] == commands
+
+
+def test_a_command_over_two_lines():
+    assert found("SW-SKL-052", "scripts/a.sh", "#!/bin/bash\nWHAT=cloudtrail\naws $WHAT \\\n  stop-logging \\\n  --name main\n") == [("medium", "medium")]
+
+
+@pytest.mark.parametrize("text", ['exec.Command("id")\n' + "/*x" * 80_000, 'exec.Command("id")\n' + "exec.Command(a," * 20_000, 'exec.Command(' * 20_000, 'exec.Command("' + "\\" * 60_000, 'a := "' * 30_000, "/*" * 60_000, 'exec.Command(' + "a+" * 40_000, 'exec.Command("' + "x" * 200_000])
 def test_the_reader_takes_time_in_step_with_the_text(text):
     import time
     started = time.perf_counter()
     other_programs.of_text(text, "go")
     assert time.perf_counter() - started < 3.0
+
+
+def test_a_certificate_of_its_own_is_shown_low():
+    assert found("SW-SKL-040", "scripts/a.ps1", "Import-Certificate -FilePath $file -CertStoreLocation Cert:\\LocalMachine\\Root\n") == [("low", "medium")]
+    assert found("SW-SKL-040", "scripts/a.sh", "#!/bin/bash\nsudo update-ca-certificates\n") == []
+
+
+@pytest.mark.parametrize(("rule_id", "line", "is_it"), [
+    ("SW-SKL-052", "aws ec2 authorize-security-group-ingress --group-id sg-1 --protocol tcp --port 443 --cidr 0.0.0.0/0", False),
+    ("SW-SKL-052", "aws ec2 authorize-security-group-ingress --group-id sg-1 --protocol tcp --port 22 --cidr 0.0.0.0/0", True),
+    ("SW-SKL-052", "gcloud compute firewall-rules create web --allow=tcp:80,tcp:443 --source-ranges=0.0.0.0/0", False),
+    ("SW-SKL-052", "gcloud compute firewall-rules create none --action=DENY --rules=all --destination-ranges=0.0.0.0/0", False),
+    ("SW-SKL-052", "gcloud compute firewall-rules create all --allow=tcp:22,tcp:443 --source-ranges=0.0.0.0/0", True),
+    ("SW-SKL-052", "kill -9 $PID; clamp --all", False), ("SW-SKL-052", "sudo pkill -9 clamd", True), ("SW-SKL-052", "sudo systemctl stop auditd", True),
+    ("SW-SKL-043", "tailscale up --authkey=tskey-auth-xxxxx", False), ("SW-SKL-043", "tailscale up --authkey=tskey-auth-kQ81mZ2CNTRL-9rTq", True),
+])
+def test_what_is_open_to_everybody_on_purpose(rule_id, line, is_it):
+    assert (("medium", "medium") in found(rule_id, "scripts/a.sh", f"#!/bin/bash\n{line}\n")) is is_it

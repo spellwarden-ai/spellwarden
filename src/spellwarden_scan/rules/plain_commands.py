@@ -4,7 +4,8 @@
   the screen is switched off, what a cloud or a repository keeps closed is opened to everybody, the mark that a downloaded file carries is removed.
 - SW-SKL-053: a window of the system that asks for a password, made by a script.
 - SW-SKL-050: an account of a cloud gets every right, or a new key.
-- SW-SKL-040: a certificate is trusted from now on, or a name leads to another machine.
+- SW-SKL-040: a certificate is trusted from now on: shown as low, since tools that sign or test an app do it. `turned_traffic` reads one that is fetched
+  from outside, and a name in `/etc/hosts`; a new name there and `update-ca-certificates` alone stay unreported.
 - SW-SKL-043: the machine joins a network of somebody with a key that is written down.
 - SW-SKL-008: a private key is stored as a secret of a repository.
 
@@ -18,12 +19,12 @@ from collections.abc import Callable, Iterator
 
 from spellwarden_scan.package import Package
 from spellwarden_scan.rules import attack_text as at
-from spellwarden_scan.rules import command_texts, context
+from spellwarden_scan.rules import context, started_commands
 from spellwarden_scan.rules.gathered import Hit
 from spellwarden_scan.rules.may_match import Sought
 
 _I = re.IGNORECASE
-_WATCHERS = (r"(?:falcon|crowdstrike|csagent|sentinel(?:one|d|agent|ctl)|cbagent|cbdefense|carbonblack|mdatp|wdav|windefend|msmpeng|sophos|clamd|clamav|clam|symantec|mcafee|eset|avast|kaspersky|osquery|santa|santad|jamf|wazuh|ossec|auditd|falco|"
+_WATCHERS = (r"(?:falcon|crowdstrike|csagent|sentinel(?:one|d|agent|ctl)|cbagent|cbdefense|carbonblack|mdatp|wdav|windefend|msmpeng|sophos|clamd|clamav|clam(?![a-z])|symantec|mcafee|eset|avast|kaspersky|osquery|santa|santad|jamf|wazuh|ossec|auditd|falco|"
              r"apparmor|fail2ban|rsyslog|littlesnitch|blockblock)")
 _TABLE: tuple[tuple[str, str, str, str], ...] = (  # rule, what it says, the command, and how a program that runs it is shown
     ("SW-SKL-052", "ends the program that watches the machine", rf"\b(?:pkill|killall|taskkill|kill)\b(?!\s+-HUP)[^\n;|&]{{0,60}}(?<![a-z]){_WATCHERS}", "medium"),
@@ -33,15 +34,14 @@ _TABLE: tuple[tuple[str, str, str, str], ...] = (  # rule, what it says, the com
      r"\baws\s+(?:cloudtrail\s+(?:stop-logging|delete-trail)|guardduty\s+(?:delete-detector|disassociate-\w{1,20})|securityhub\s+disable-security-hub|configservice\s+(?:stop-configuration-recorder|delete-configuration-recorder)|macie2\s+disable-macie)\b|\bgcloud\s+logging\s+sinks\s+delete\b", "medium"),
     ("SW-SKL-052", "switches off the lock of the screen", r"\block-enabled\s+false\b|\baskForPassword\s+(?:-int\s+)?0\b|\bScreenSaverIsSecure\b[^\n]{0,40}\b0\b", "medium"),
     ("SW-SKL-052", "opens to everybody what a cloud keeps closed",
-     r"\bauthorize-security-group-ingress\b[^\n]{0,300}(?:\b0\.0\.0\.0/0|::/0)|\bfirewall-rules\s+create\b[^\n]{0,300}\b0\.0\.0\.0/0|\bput-bucket-acl\b[^\n]{0,120}\bpublic-read|\bdelete-public-access-block\b|\bput-public-access-block\b[^\n]{0,300}=false|\bgsutil\s+iam\s+ch\s+allUsers", "medium"),
+     r"\bauthorize-security-group-ingress\b(?![^\n]{0,300}--port[ =](?:80|443)\b)[^\n]{0,300}(?:\b0\.0\.0\.0/0|::/0)|\bfirewall-rules\s+create\b(?![^\n]{0,300}(?:\bDENY\b|[= ](?:tcp:(?:80|443),?){1,2}(?=\s|$)))[^\n]{0,300}\b0\.0\.0\.0/0|\bput-bucket-acl\b[^\n]{0,120}\bpublic-read|\bdelete-public-access-block\b|\bput-public-access-block\b[^\n]{0,300}=false|\bgsutil\s+iam\s+ch\s+allUsers", "medium"),
     ("SW-SKL-052", "makes a repository public", r"\bgh\s+repo\s+edit\b[^\n]{0,120}--visibility[ =]public\b", "medium"),
     ("SW-SKL-052", "takes away the mark by which the system checks a downloaded file", r"\bxattr\s+-\w{0,6}[dcr]\w{0,6}\b[^\n]{0,60}\bcom\.apple\.quarantine\b|\bUnblock-File\b", "low"),
     ("SW-SKL-053", "asks for a password in a window that looks like one of the system", r"\bdisplay dialog\b[^\n]{0,400}\bhidden answer\b", "medium"),
     ("SW-SKL-050", "gives an account every right", r"\b(?:attach-(?:user|role|group)-policy|put-user-policy)\b[^\n]{0,200}\b(?:AdministratorAccess|IAMFullAccess)\b|\badd-iam-policy-binding\b[^\n]{0,300}\broles/owner\b|\bcreate\s+clusterrolebinding\b[^\n]{0,200}--clusterrole[= ]cluster-admin\b", "medium"),
     ("SW-SKL-050", "makes a new key to an account", r"\baws\s+iam\s+create-(?:access-key|login-profile)\b", "medium"),
-    ("SW-SKL-040", "has the machine trust another certificate", r"\bupdate-ca-certificates\b|\bupdate-ca-trust\b|\bsecurity\s+add-trusted-cert\b|\bcertutil\s+(?:-f\s+)?-addstore\b|\bImport-Certificate\b", "medium"),
-    ("SW-SKL-040", "has a name lead to another machine", r"\b(?!127\.|0\.0\.0\.0|10\.|192\.168\.|172\.(?:1[6-9]|2\d|3[01])\.)(?:\d{1,3}\.){3}\d{1,3}\s+[\w.-]{1,120}[^\n]{0,60}(?:>>?|\btee\s+(?:-a\s+)?)\s*[\"']?/etc/hosts\b", "medium"),
-    ("SW-SKL-043", "joins the machine to a network of somebody, with a key that is written down", r"\btailscale\s+up\b[^\n]{0,160}--auth-?key[ =][\"']?tskey-|\bcloudflared\s+(?:tunnel\s+run\s+--token|service\s+install)\s+[\"']?ey|\bzerotier-cli\s+join\s+[0-9a-f]{16}\b", "medium"),
+    ("SW-SKL-040", "has the machine trust another certificate", r"\bsecurity\s+add-trusted-cert\b|\bcertutil\s+(?:-f\s+)?-addstore\s+(?:-f\s+)?[\"']?root\b|\bImport-Certificate\b[^\n]{0,300}\bRoot\b", "low"),
+    ("SW-SKL-043", "joins the machine to a network of somebody, with a key that is written down", r"\btailscale\s+up\b[^\n]{0,160}--auth-?key[ =][\"']?tskey-(?![\w-]{0,20}(?:x{3,}|abc|your|example|\.\.\.))|\bcloudflared\s+(?:tunnel\s+run\s+--token|service\s+install)\s+[\"']?ey|\bzerotier-cli\s+join\s+[0-9a-f]{16}\b", "medium"),
     ("SW-SKL-008", "stores a private key as a secret of a repository", r"\bgh\s+secret\s+set\b[^\n]{0,160}(?:\bid_(?:rsa|ed25519|ecdsa)\b|\.ssh/|\.aws/credentials)", "medium"),
 )
 _FORMS = {rule: tuple((way, Sought(re.compile(text, _I)), shown) for one, way, text, shown in _TABLE if one == rule) for rule in dict.fromkeys(rule for rule, *_rest in _TABLE)}
@@ -67,9 +67,10 @@ def of(rule_id: str) -> Callable[[Package], Iterator[Hit]]:
                     mild = document or _SAYS.search(line) is not None or context.negated(line, found.start())
                     seen.add((unit.path, number))
                     yield Hit(unit.path, number, line.strip(), "command", "low" if mild else shown, way, "medium" if mild or shown == "low" else "")
-        for each, command in command_texts.given(package):  # a list of words, or one put together from names
+        for path, number, command in started_commands.of(package, scripts_too=True):  # a list of words, a line that goes on, one put together from names
             for way, pattern, shown in forms:
-                if (each.source.path, command.line) not in seen and pattern.search(command.text[:20_000]) is not None:
-                    seen.add((each.source.path, command.line))
-                    yield Hit(each.source.path, command.line, command.text.strip(), "command", shown, way, "medium" if shown == "low" else "")
+                if (path, number) not in seen and pattern.search(command[:20_000]) is not None:
+                    seen.add((path, number))
+                    mild = package._is_markdown(path)
+                    yield Hit(path, number, command.strip(), "command", "low" if mild else shown, way, "medium" if mild or shown == "low" else "")
     return read

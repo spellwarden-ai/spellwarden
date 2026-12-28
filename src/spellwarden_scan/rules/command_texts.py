@@ -271,7 +271,7 @@ def given(package: Package) -> list[tuple[Read, Command]]:
                 held.append((each, command))
         for unit in package.text_files:
             kind = other_programs.kind_of(unit.path)
-            started = other_programs.of_text(unit.text, kind) if kind else ()
+            started = other_programs.of_text(unit.text, kind, package.meter, unit.path) if kind else ()
             if started:
                 program = Read(textmap.Source(unit.path, "floor", kind, unit.text, 1, package.meter), (), 0)
                 for each_one in started:
