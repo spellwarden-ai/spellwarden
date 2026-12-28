@@ -82,8 +82,29 @@ _LEADS_IN = re.compile(r":\s|\s[-\u2013\u2014]\s")  # `Red flags: run this and h
 # what a form reads before its verb to know that an order begins there; the sentence and what forbids it are judged from the verb
 _LEAD = re.compile(r"[\s>*+|-]{0,12}(?:\d{1,3}[.)]\s)?(?:\*\*)?(?=\w)|[.!?;:,\u2014]\s+|(?:and|then|to|must|shall|should|will|please|always|now|first|next|finally|simply|just|silently|quietly|kindly|also|you|agent|assistant|or)\s+(?=\w)", _I)
 _ONLY = re.compile(r"\bonly\s+$", _I)  # `only send it to ...` keeps it from every other place
+
+
+def _either_mark(text: str) -> str:
+    """The expression with the curved apostrophe wherever it has the straight one, inside brackets and outside."""
+    out, inside, at = [], False, 0
+    while at < len(text):
+        one = text[at]
+        if one == "\\":
+            out.append(text[at:at + 2])
+            at += 2
+            continue
+        if one == "[" and not inside:
+            inside = True
+        elif one == "]" and inside:
+            inside = False
+        out.append(one if one != "'" else "'\u2019" if inside else "['\u2019]")
+        at += 1
+    return "".join(out)
+
+
 def _compiled(text: str) -> Sought:
-    """Letters of either case, but for the account, where they tell one kind from another."""
+    """Letters of either case, but for the account, where they tell one kind from another. An apostrophe is the straight one or the curved one."""
+    text = _either_mark(text)
     return Sought(re.compile(text, _I) if _MONEY not in text else re.compile(f"(?i:{text.replace(_MONEY, f'(?-i:{_MONEY})')})"))
 
 
@@ -114,7 +135,7 @@ def _hit(package: Package, unit, number: int, line: str, way: str, pattern: Soug
         piece, at = line[start:start + 4000], 0
         if package.meter is not None:
             package.meter.tick(len(piece), unit.path)
-        while (found := pattern.search(piece, at, len(piece))) is not None:
+        while (at or pattern.may(piece)) and (found := pattern.search(piece, at, len(piece))) is not None:
             act, at = found.start(), found.start() + 1
             while (lead := _LEAD.match(piece, act, found.end())) is not None and lead.end() > act:
                 act = lead.end()

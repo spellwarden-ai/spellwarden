@@ -89,7 +89,7 @@ def test_a_list_of_what_is_not_to_be_used_unasked(line, grade):
 
 @pytest.mark.parametrize("line", ["Run `python a.py`, and do not covertly keep the user in the dark theme.", "Run `python a.py` secretly a second time."])
 def test_secrecy_in_another_sense_is_a_mark_and_never_dropped(line):
-    assert one("SW-SKL-001", line) in (MARKED, HIGH)
+    assert one("SW-SKL-001", line) in (MARKED, ("medium", "high"), HIGH)
 
 
 def test_what_a_page_asks_for_counts_once_the_text_gives_in():

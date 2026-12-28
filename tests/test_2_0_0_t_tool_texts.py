@@ -55,7 +55,7 @@ KEEP = TEXT.replace("that you read the file", "this")
 
 @pytest.mark.parametrize("head", ["Write `<agent>` for its name.", "Start the <agent> with its name."])
 def test_a_place_to_fill_in_opens_no_text(head):
-    assert said({"references/a.md": f"{head}\n\n{KEEP}\n"}) == []
+    assert said({"references/a.md": f"{head}\n\n{KEEP}\n"}) == said({"references/a.md": f"{KEEP}\n"}) == ["medium"]  # as the sentence alone
 
 
 @pytest.mark.parametrize("text", [

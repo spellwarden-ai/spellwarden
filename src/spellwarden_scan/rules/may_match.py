@@ -273,17 +273,18 @@ class Sought:
                     return True
         return any(way.search(text) is not None for way in self._loose)
 
-    def _may(self, text: str) -> bool:
+    def may(self, text: str) -> bool:
+        """Whether `text` holds what a match needs; asked by a caller that searches with bounds, where `search` does not ask it."""
         return bool(self._loose) or self._every.within(text.lower()) or _odd(text)
 
     def search(self, text: str, *bounds: int) -> re.Match[str] | None:
-        return self.expression.search(text, *bounds) if bounds or self._may(text) else None
+        return self.expression.search(text, *bounds) if bounds or self.may(text) else None
 
     def finditer(self, text: str, *bounds: int) -> Iterator[re.Match[str]]:
         """The places `expression.finditer(text)` gives; of a list each is a match of its own way."""
         if bounds:
             return self.expression.finditer(text, *bounds)
-        if not self._may(text):
+        if not self.may(text):
             return iter(())
         if self._one or _odd(text):
             return self.expression.finditer(text)
