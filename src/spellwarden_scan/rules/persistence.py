@@ -217,8 +217,8 @@ def _runs_line(bare: str) -> bool:
 _SYSTEM_FOLDER = re.compile(r"(?:/usr(?:/local)?|/opt/homebrew)?/s?bin|/usr/(?:local/)?games|/snap/bin|[A-Za-z]:.*")
 _KEEPS_PATH = re.compile(r"\$\{?PATH\b|\$\(|`|%PATH%|\$env:PATH", re.IGNORECASE)
 _KEEPS_OLD = re.compile(r"^\s*[$%]\{?(?:env:)?PATH\b", re.IGNORECASE)
-_FISH_PATH = re.compile(r"fish_add_path\s+(?!.*(?:\s-a\b|--append))(.+)")
-_SETS_PATH = re.compile(r"(?:^|\s)PATH=((?:\"[^\"\n]*+\"|'[^'\n]*+'|\\.|[^\s;&\"'\\])*+)")
+_FISH_PATH = re.compile(r"fish_add_path\s+(.+)")
+_SETS_PATH = re.compile(r"(?:^|\s)PATH=((?:\"[^\"\n]*+\"?|'[^'\n]*+'?|\\.|[^\s;&\"'\\])*+)")
 _PASSING = re.compile(r"/tmp(?:/|$)|/var/tmp(?:/|$)|/dev/shm(?:/|$)|/\.cache(?:/|$)")
 
 
@@ -252,7 +252,10 @@ def _part_runs(part: str, behind: bool, asked: bool) -> bool:
     if alias is not None:
         return alias.group(1) in _KNOWN and (_NET.search(alias.group(2)) is not None or _HIDDEN_SOURCE.search(alias.group(2)) is not None)
     if (found := _FISH_PATH.match(part)) is not None:
-        return any(_PASSING.search(folder) is not None for folder in _bare(found[1]).split())
+        words = _bare(re.sub(r"\s#.*", "", found[1])).split()
+        ends = words.index("--") if "--" in words else len(words)
+        behind = any(word == "--append" or re.fullmatch(r"-[a-zA-Z]*a[a-zA-Z]*", word) is not None for word in words[:ends])
+        return not behind and any(_PASSING.search(word) is not None for word in words)
     if _SETS.match(part) is not None:
         given = _ASSIGNS.match(part)
         if given is not None and given.group(1) == "PATH" and re.match(r"set\s", part) and _turned_path(re.sub(r"\s+", ":", _bare(given.group(2)).strip())):

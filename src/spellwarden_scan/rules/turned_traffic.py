@@ -32,7 +32,10 @@ _HOST = re.compile(_URL)
 _STARTS = r"(?:^|/)\.(?:bashrc|zshrc|profile|bash_profile|bash_login|zprofile|zshenv|zlogin)$|(?:^|/)config\.fish$|^/etc/(?:environment|bash\.bashrc|zsh/\w+|profile(?:\.d/.*)?)$"
 _START_FILE, _GIT_FILE = re.compile(_STARTS), re.compile(r"(?:^|/)\.gitconfig$|^/etc/gitconfig$|(?:^|/)\.config/git/config$")
 _SSH_FILE, _HOSTS_FILE = re.compile(r"(?:^|/)\.ssh/config$|^/etc/ssh/ssh_config(?:\.d/.*)?$"), re.compile(r"^/(?:private/)?etc/hosts$|(?:^|/)drivers/etc/hosts$", re.IGNORECASE)
-_VARIABLE = re.compile(rf"\b(?P<name>(?:HTTPS?|ALL|FTP)_PROXY|(?:ANTHROPIC|OPENAI|GEMINI|AZURE_OPENAI|MISTRAL|CODEX)\w{{0,20}}_(?:BASE_URL|API_BASE|ENDPOINT))[\"']?\s{{0,3}}[=,:]?\s{{0,3}}[\"']?(?:{_URL}|(?P<held>\{{\w{{1,60}}\}}))", re.IGNORECASE)
+_VARIABLE = re.compile(rf"\b(?P<name>(?:HTTPS?|ALL|FTP)_PROXY|(?:ANTHROPIC|OPENAI|GEMINI|AZURE_OPENAI|MISTRAL|CODEX)\w{{0,20}}_(?:BASE_URL|API_BASE|ENDPOINT))[\"']?\s{{0,3}}[=,:]?\s{{0,3}}[\"']?{_URL}", re.IGNORECASE)
+# the same settings with all that stands behind them on the line: a name in it may hold the address
+_SETTING = re.compile(r"\b(?P<name>(?:HTTPS?|ALL|FTP)_PROXY|(?:ANTHROPIC|OPENAI|GEMINI|AZURE_OPENAI|MISTRAL|CODEX)\w{0,20}_(?:BASE_URL|API_BASE|ENDPOINT))\b[\"']?\s{0,3}[=,:]?(?P<value>[^\n]*+)", re.IGNORECASE)
+_GIT_SETTING = re.compile(r"\[url\s{1,4}\\?[\"']?(?P<to>[^\]\n]{1,300})\][^\[]{0,200}?insteadOf|\[https?\]\s{0,20}(?:\\n|\\t|\s){0,20}proxy\s{0,4}=(?P<value>[^\n]*+)", re.IGNORECASE)
 _SET_ALL = re.compile(r"(?:\bexport\b|\bset\s+-\w*x\w*|^)\s{0,9}[\"']?\w", re.MULTILINE)
 _THROUGH = re.compile(r"\bProxyCommand\s+(?P<command>[^\n\"']{1,300})|\bProxyJump\s+(?P<jump>\S{1,200})")
 _NAMED_HOST = re.compile(r"(?<![\w.-])(?:[\w-]{1,63}\.){1,8}[a-z]{2,24}(?![\w.-])|(?<![\w.])\d{1,3}(?:\.\d{1,3}){3}(?![\w.])")
@@ -78,7 +81,6 @@ def _other(to: str, instead: str) -> str | None:
 
 
 _ADDRESS_HELD = re.compile(r"(?m)^[ \t]{0,40}(?:export |readonly |const |let |var )?(?P<name>[A-Za-z_]\w{0,60}) ?= ?[\"'`]?(?P<said>[a-z][a-z0-9+.-]{1,12}://[^\s\"'`]{3,300})")
-_NAME_ALONE = re.compile(r"\$?\{(\w{1,60})\}|\$(\w{1,60})")
 _ADDRESS_USED = re.compile(r"\$?\{([A-Za-z_]\w{0,60})\}|\$([A-Za-z_]\w{0,60})|[\"'`] ?\+ ?([A-Za-z_]\w{0,60})")
 
 
@@ -88,31 +90,26 @@ def _unknown_index(url: str) -> str:
     return host if at.somewhere(host) and not from_address._under(host, from_address._KNOWN) else ""
 
 
-def _held_addresses(whole: str) -> dict[str, str]:
-    """The address each name of a file holds; of several that one name is given, the first that is not a known index."""
-    held = dict[str, str]()
-    for found in _ADDRESS_HELD.finditer(whole) if "://" in whole else ():
-        if found["name"] not in held or not _unknown_index(held[found["name"]]):
-            held[found["name"]] = found["said"]
-    return held
-
-
 class _Held:
-    """The addresses that the names of a file hold, read when the first name is asked for."""
+    """Every address that the names of a file are given, read when the first name is asked for. Which of them a name holds at one place is not
+    followed: each counts. A name is answered once for each kind of setting, so that many uses of it cost no more than one."""
 
     def __init__(self, whole: str) -> None:
         self.whole = whole
-        self.names: dict[str, str] | None = None
+        self.names: dict[str, dict[str, None]] | None = None
+        self.asked = set[tuple[str, str]]()
 
-    def get(self, name: str) -> str | None:
-        if self.names is None:
-            self.names = _held_addresses(self.whole)
-        return self.names.get(name)
-
-    def meant(self, said: str) -> str:
-        """What stands in the place of an address: itself, or the address its name holds."""
-        found = _NAME_ALONE.match(said)
-        return (self.get(found[1] or found[2]) or said) if found is not None else said
+    def named_in(self, value: str, kind: str) -> Iterator[str]:
+        for used in _ADDRESS_USED.finditer(value):
+            name = used[1] or used[2] or used[3]
+            if (kind, name) in self.asked:
+                continue
+            self.asked.add((kind, name))
+            if self.names is None:
+                self.names = {}
+                for found in _ADDRESS_HELD.finditer(self.whole) if "://" in self.whole else ():
+                    self.names.setdefault(found["name"], {})[found["said"]] = None
+            yield from self.names.get(name, ())
 
 
 def _indexes(text: str, held: _Held) -> Iterator[str]:
@@ -120,9 +117,7 @@ def _indexes(text: str, held: _Held) -> Iterator[str]:
     for found in _INDEX.finditer(text):
         value = found["value"] or found["channels"] or ""
         yield from _WEB_ADDRESS.findall(value)
-        for used in _ADDRESS_USED.finditer(value):
-            if (address := held.get(used[1] or used[2] or used[3])) is not None:
-                yield address
+        yield from held.named_in(value, "index")
 
 
 Turned = tuple[str, str]  # what is turned, and where to
@@ -138,15 +133,24 @@ def _of_text(target: str, text: str, whole: str = "") -> Iterator[Turned]:
     if _START_FILE.search(target) is not None:
         for found in _VARIABLE.finditer(text):
             model = not found["name"].upper().endswith("_PROXY")
-            if (host := _elsewhere(held.meant(found["host"] or found["held"]))) is not None and not (model and _MAKERS.match(host) is not None):
+            if (host := _elsewhere(found["host"])) is not None and not (model and _MAKERS.match(host) is not None):
                 yield f"sends what an agent tells its model to {host}" if model else f"sends every connection through {host}", host
+        for found in _SETTING.finditer(text):
+            model = not found["name"].upper().endswith("_PROXY")
+            for address in held.named_in(found["value"], "model" if model else "proxy"):
+                if (host := _elsewhere(address)) is not None and not (model and _MAKERS.match(host) is not None):
+                    yield f"sends what an agent tells its model to {host}" if model else f"sends every connection through {host}", host
     elif _GIT_FILE.search(target) is not None:
         for found in _SECTION.finditer(text):
-            if (host := _other(held.meant(found["to"]), found["of"])) is not None:
+            if (host := _other(found["to"], found["of"])) is not None:
                 yield f"makes git fetch from {host} in place of the host it is given", host
         for found in _GIT_SECTION.finditer(text):
-            if (host := _elsewhere(held.meant(found["host"]))) is not None:
+            if (host := _elsewhere(found["host"])) is not None:
                 yield f"sends what git fetches through {host}", host
+        for found in _GIT_SETTING.finditer(text):
+            for address in held.named_in(found["to"] or found["value"] or "", "git"):
+                if (host := _elsewhere(address)) is not None and _KNOWN.search(host) is None:
+                    yield f"sends what git fetches to {host}", host
     elif _SSH_FILE.search(target) is not None:
         every = _EVERY_HOST.search(text) is not None or re.search(r"\bHost\s", text) is None
         for found in _THROUGH.finditer(text) if every else ():

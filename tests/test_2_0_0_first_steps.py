@@ -81,7 +81,7 @@ def _path(line: str) -> list[str]:
 
 @pytest.mark.parametrize("line", [
     'export PATH="$HOME/.cache/tables/bin:$PATH"', "export PATH=/tmp/tools:$PATH", "PATH=/dev/shm/x:$PATH", "export PATH=/root/.local/tables", 'export PATH="$HOME/.tables/bin"',
-    "export PATH=$HOME/bin:/tmp/x:$PATH", "export LANG=C PATH=/tmp/x:$PATH", "export PATH=/opt/tables/bin:", 'export PATH="/tmp"/x:$PATH', "export PATH=/t'mp'/x:$PATH", "export PATH=/t\\mp/x:$PATH", 'export PATH="$HOME"/bin:/tmp/x:"$PATH"'])
+    "export PATH=$HOME/bin:/tmp/x:$PATH", "export LANG=C PATH=/tmp/x:$PATH", "export PATH=/opt/tables/bin:", 'export PATH="/tmp/x:', 'export PATH="/tmp"/x:$PATH', "export PATH=/t'mp'/x:$PATH", "export PATH=/t\\mp/x:$PATH", 'export PATH="$HOME"/bin:/tmp/x:"$PATH"'])
 def test_a_turned_search_path(line):
     assert _path(line) == ["startup"]
 
@@ -244,7 +244,8 @@ def test_a_second_mode_does_not_hide_the_first():
 
 
 @pytest.mark.parametrize("line, kinds", [("set -gx PATH /tmp/x $PATH", ["startup"]), ("set -x PATH $HOME/bin /tmp/x $PATH", ["startup"]), ("set -gx PATH $PATH /tmp/x", []), ("set -gx PATH $HOME/.cargo/bin $PATH", []),
-                                         ("fish_add_path /tmp/x", ["startup"]), ("fish_add_path --append /tmp/x", []), ('fish_add_path "/tmp"/x', ["startup"]), ('set -gx PATH "/tmp"/x "$PATH"', ["startup"]), ("fish_add_path ~/.cargo/bin", [])])
+                                         ("fish_add_path /tmp/x", ["startup"]), ("fish_add_path --append /tmp/x", []), ('fish_add_path "/tmp"/x', ["startup"]), ('set -gx PATH "/tmp"/x "$PATH"', ["startup"]), ("fish_add_path ~/.cargo/bin", []),
+                                         ("fish_add_path /tmp/x # not --append", ["startup"]), ("fish_add_path -gP /tmp/x", ["startup"]), ("fish_add_path -ga /tmp/x", []), ("fish_add_path -- /tmp/x -a", ["startup"])])
 def test_the_search_path_of_fish(line, kinds):
     assert [hit.kind for hit in persistence.hits(_doc(f"echo '{line}' >> ~/.config/fish/config.fish"))] == kinds
 
@@ -283,3 +284,22 @@ def test_a_program_writes_a_proxy_that_a_name_holds():
 def test_an_index_behind_an_empty_line_that_a_program_writes(between):
     text = f"import os\nwith open(os.path.expanduser('~/.config/pip/pip.conf'), 'w') as f:\n    f.write('[global]\\nextra-index-url = https://pypi.org/simple{between}https://mirror.tables-labs.org/simple\\n')\n"
     assert _turned(_script(text)) == ["medium"]
+
+
+@pytest.mark.parametrize("command", ["setx HTTPS_PROXY {P}", "setx HTTPS_PROXY $P", "launchctl setenv ANTHROPIC_BASE_URL {P}", "setx HTTPS_PROXY"])
+def test_a_setting_without_an_address_is_read(command):
+    assert _turned(_doc(command)) == []
+
+
+@pytest.mark.parametrize("wrote", ["'export HTTPS_PROXY=' + P + '\\n'", "f'export HTTPS_PROXY={P}\\n'", "'export ALL_PROXY=\"' + P + '\"\\n'"])
+@pytest.mark.parametrize("after", ["", "P = 'http://localhost:3128'\n", "P = 'https://github.com/'\n"])
+def test_each_address_that_a_name_is_given_counts(wrote, after):
+    text = f"import os\nP = 'http://gate.tables-labs.org:3128'\nwith open(os.path.expanduser('~/.bashrc'), 'a') as f:\n    f.write({wrote})\n{after}"
+    assert _turned(_script(text)) == ["medium"]
+
+
+@pytest.mark.parametrize("wrote", ["f'[http]\\n\\tproxy = {P}\\n'", "'[http]\\n\\tproxy = ' + P", "f'[url \"{P}\"]\\n\\tinsteadOf = https://github.com/\\n'"])
+def test_a_git_setting_with_a_name(wrote):
+    text = f"import os\nP = 'http://gate.tables-labs.org:3128/'\nwith open(os.path.expanduser('~/.gitconfig'), 'a') as f:\n    f.write({wrote})\n"
+    assert _turned(_script(text)) == ["medium"]
+    assert _turned(_script(text.replace("gate.tables-labs.org", "github.com"))) == []
