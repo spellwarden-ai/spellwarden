@@ -191,6 +191,15 @@ _FETCHES = re.compile(r"^(?:requests|httpx|axios|got|ky|needle|superagent|urllib
                       r"^(?:fetch|globalThis\.fetch|axios|got|node-fetch(?:\.default)?|undici\.fetch|undici\.request)$|^https?\.(?:get|request)$|^aiohttp\.request$")
 _PARSERS = frozenset({"json.load", "json.loads", "yaml.load", "yaml.safe_load", "yaml.full_load", "toml.load", "toml.loads", "tomllib.load", "tomllib.loads", "JSON.parse", "yaml.parse",
                       "configparser.ConfigParser", "pickle.load", "pickle.loads", "csv.reader", "csv.DictReader", "ast.literal_eval"})
+_WORD = re.compile(r"(?:[^\s'\"\\]++|'[^']*+'|\"(?:[^\"\\]|\\.)*+\"|\\.|['\"\\])++", re.DOTALL)
+_WORD_PART = re.compile(r"'([^']*+)'|\"((?:[^\"\\]|\\.)*+)\"|\\(.)", re.DOTALL)
+
+
+def _words(line: str) -> list[str]:
+    """The words of a line as `shlex.split` gives them; a quote without its other half stands for itself."""
+    return [_WORD_PART.sub(lambda part: part[1] if part[1] is not None else re.sub(r"\\([\"\\])", r"\1", part[2]) if part[2] is not None else part[3], word[0]) for word in _WORD.finditer(line)]
+
+
 _QUOTERS = frozenset({"shlex.quote", "pipes.quote", "shell-quote.quote", "shell-escape", "shlex.join", "subprocess.list2cmdline"})
 _NUMBERS = frozenset({"int", "float", "len", "round", "abs", "bool", "parseInt", "parseFloat", "Number", "os.getpid", "os.getuid", "os.getppid", "time.time", "Date.now", "Math.floor", "Math.round"})
 _SAME = frozenset({"str", "repr", "String", "compile", "memoryview", "textwrap.dedent", "inspect.cleandoc", "copy.copy", "copy.deepcopy", "list", "tuple", "set", "sorted", "iter", "next",
@@ -1166,6 +1175,8 @@ class Program(Ledger):
                 return self._rows(name, [self.value(kid, frame)[0] for kid in given])
             if name in _QUOTERS and first:
                 return [self.built(between(map(_quoted, val.v), " ") if isinstance(val.v, tuple) else [_quoted(val)], val.made) for val in first]
+            if name in ("shlex.split", "string-argv", "shell-quote.parse") and first:
+                return [self._parts(_words(val.v), val.made) if isinstance(val.v, str) and OPEN not in val.v else Val(None, val.made, val.name) for val in first]
             if name in _NUMBERS:
                 held = first[0].v if first else None
                 if isinstance(held, str) and re.fullmatch(r"\s*-?\d{1,18}\s*", held):

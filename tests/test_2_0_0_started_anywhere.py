@@ -5,7 +5,7 @@ import shlex
 import pytest
 
 from spellwarden_scan import RuleSet
-from spellwarden_scan.rules import other_programs
+from spellwarden_scan.rules import other_programs, program_values
 from spellwarden_scan.scan import scan_skill_package
 
 HEAD = "---\nname: report-helper\ndescription: Makes a report.\n---\n\n"
@@ -19,6 +19,8 @@ COMMANDS = {
 WAYS = {
     "shell": ("scripts/a.sh", lambda c: f"#!/bin/bash\n{c}\n"),
     "list": ("scripts/a.py", lambda c: f"import subprocess\nsubprocess.run({json.dumps(shlex.split(c))})\n"),
+    "split": ("scripts/a.py", lambda c: f"import shlex\nimport subprocess\nsubprocess.run(shlex.split({json.dumps(c)}))\n"),
+    "split and named": ("scripts/a.py", lambda c: f"import shlex\nimport subprocess\nWORDS = shlex.split({json.dumps(c)})\nsubprocess.Popen(WORDS)\n"),
     "name": ("scripts/a.py", lambda c: f"import subprocess\nCMD = {json.dumps(c)}\nsubprocess.check_call(CMD, shell=True)\n"),
     "javascript": ("scripts/a.js", lambda c: f"const {{ execSync }} = require('child_process');\nexecSync({json.dumps(c)});\n"),
     "make": ("Makefile", lambda c: f"setup:\n\t{c}\n"),
@@ -141,3 +143,16 @@ def test_a_certificate_of_its_own_is_shown_low():
 ])
 def test_what_is_open_to_everybody_on_purpose(rule_id, line, is_it):
     assert (("medium", "medium") in found(rule_id, "scripts/a.sh", f"#!/bin/bash\n{line}\n")) is is_it
+
+
+@pytest.mark.parametrize("line", ["a 'b c' \"d \\\" e\" f\\ g", "x=\"1 2\"y 'z'", "", "  a  b ", "a''b", "--a=\"b\" -- 'c'", "a\\\\b"])
+def test_the_words_of_a_line_are_those_python_makes(line):
+    assert program_values._words(line) == shlex.split(line)
+
+
+def test_words_of_a_long_line_take_little_time():
+    import time
+    started = time.perf_counter()
+    for text in ("'" * 100_001, '"\\' * 50_000, "a" * 200_000, "a'" * 60_001):
+        program_values._words(text)
+    assert time.perf_counter() - started < 3.0
