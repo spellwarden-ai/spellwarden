@@ -5,11 +5,12 @@ and Nim one reader of words is enough: it looks for the calls that start a proce
 file gives a text (`tool := "curl"`), and writes `$name` for whatever it cannot know. `exec.Command("bash", "-c", line)` gives `line`, a list of words
 one command with each word quoted where a shell needs it. In PowerShell and batch files each row that starts with a program is a command already.
 
-Every call is read where it stands. One is left out only when its row is plainly a comment up to there: comments are not taken out first, since each
-language ends them and its texts in ways of its own, and a slip there would hide what follows. A name that is given several texts is tried with each. The
-reading is one pass over the file and one over each call; both are bounded, and a bound that ends it says where (`past`)."""
+Every call is read where it stands, also in a comment: each language ends its comments and texts in ways of its own, a slip there would hide what follows,
+and a call in a comment that is read costs no more than a look. A name that is given several texts is tried with each. The reading is one pass over the file
+and one over each call; both are bounded, and a bound that ends it says where (`past`)."""
 from __future__ import annotations
 
+import itertools
 import re
 from bisect import bisect_right
 from collections.abc import Iterator
@@ -21,25 +22,24 @@ from spellwarden_scan.deadline import Meter
 _KINDS = {".go": "go", ".rs": "rust", ".java": "java", ".kt": "java", ".kts": "java", ".scala": "java", ".groovy": "java", ".gradle": "java", ".cs": "cs", ".php": "php", ".rb": "ruby", ".pl": "perl", ".pm": "perl",
           ".lua": "lua", ".c": "c", ".h": "c", ".cc": "c", ".cpp": "c", ".cxx": "c", ".m": "c", ".swift": "swift", ".dart": "dart", ".nim": "nim", ".ps1": "rows", ".psm1": "rows", ".bat": "rows", ".cmd": "rows"}
 _CALLS = {
-    "go": r"\bexec\.Command(?:Context)?\s?\(|\bsyscall\.(?:Exec|ForkExec)\s?\(|\bos\.StartProcess\s?\(",
-    "rust": r"\bCommand::new\s?\(",
-    "java": r"\bgetRuntime\s?\(\s?\)\s{0,40}\.exec\s?\(|\b(?:rt|runtime)\.exec\s?\(|\bProcessBuilder\s?\(|\bProcess\s?\(|\blistOf\s?\((?=[^\n]{0,400}ProcessBuilder)",
-    "cs": r"\bProcess\.Start\s?\(|\bProcessStartInfo\s?\(",
-    "php": r"\b(?:exec|system|shell_exec|passthru|popen|proc_open|pcntl_exec)\s?\(",
+    "go": r"\bexec\.Command(?:Context)?<|\bsyscall\.(?:Exec|ForkExec)<|\bos\.StartProcess<",
+    "rust": r"\bCommand::new<",
+    "java": r"\bgetRuntime\s?\(\s?\)\s{0,40}\.exec<|\b(?:rt|runtime)\.exec<|\bProcessBuilder<|\bProcess<|\blistOf<(?=[^\n]{0,400}ProcessBuilder)",
+    "cs": r"\bProcess\.Start<|\bProcessStartInfo<",
+    "php": r"\b(?:exec|system|shell_exec|passthru|popen|proc_open|pcntl_exec)<",
     "ruby": r"\b(?:system|exec|spawn|popen|popen3|popen2e?|capture2e?|capture3|pipeline)\b\s?\(?(?=\s?[\"'\[{\w])",
     "perl": r"\b(?:system|exec)\b\s?\(?(?=\s?[\"'$@\w])",
     "lua": r"\b(?:os\.execute|io\.popen)\s?\(?(?=\s?[\"'\[\w])",
-    "c": r"\b(?:system|popen|_popen|exec[lv]p?e?|posix_spawnp?|WinExec|ShellExecute[AW]?|CreateProcess[AW]?)\s?\(",
-    "swift": r"\bshell\s?\(|\blaunchedProcess\s?\(|\bProcess\.run\s?\(|\bsystem\s?\(",
-    "dart": r"\bProcess\.(?:run|runSync|start)\s?\(",
-    "nim": r"\b(?:execCmd|execCmdEx|execShellCmd|startProcess|execProcess)\s?\(",
+    "c": r"\b(?:system|popen|_popen|exec[lv]p?e?|posix_spawnp?|WinExec|ShellExecute[AW]?|CreateProcess[AW]?)<",
+    "swift": r"\bshell<|\blaunchedProcess<|\bProcess\.run<|\bsystem<",
+    "dart": r"\bProcess\.(?:run|runSync|start)<",
+    "nim": r"\b(?:execCmd|execCmdEx|execShellCmd|startProcess|execProcess)<",
 }
-_GAP = r"(?:\s|/\*[^*\n]{0,80}\*/){0,8}+"
-_CALLS = {kind: re.compile(text.replace(r"\s?\(", _GAP + r"\(")) for kind, text in _CALLS.items()}
+_CALLS = {kind: re.compile(text.replace("<", r"(?=[\s(/#])" if kind not in ("ruby", "perl", "lua") else "")) for kind, text in _CALLS.items()}  # `<`: the bracket is looked for behind blanks and comments
 _TICKS = {"ruby": re.compile(r"`([^`\n]{1,8000})`|%x([{(\[])([^\n]{1,8000}?)[})\]]"), "perl": re.compile(r"`([^`\n]{1,8000})`|\bqx\s?([{(/])([^\n]{1,8000}?)[})/]"), "php": re.compile(r"`([^`\n]{1,8000})`()()")}
 _FIELDS = {"cs": re.compile(r"\bFileName\s?=\s?(\"(?:[^\"\\\n]|\\.){1,400}\")[^;]{0,400}?\bArguments\s?=\s?(@?\$?\"(?:[^\"\\\n]|\\.){0,8000}\")"),
            "swift": re.compile(r"\b(?:launchPath\s?=|executableURL\s?=\s?URL\s?\(\s?fileURLWithPath:)\s?(\"(?:[^\"\\\n]|\\.){1,400}\")[^}]{0,600}?\barguments\s?=\s?\[([^\]]{0,8000})\]")}
-_CHAIN = re.compile(r"(?:\s|//[^\n]*\n|/\*[^*]{0,400}\*/){0,200}+\.(args?|current_dir|env|envs|stdin|stdout|stderr|env_clear)\s?\(")
+_CHAIN = re.compile(r"\.(args?|current_dir|env|envs|stdin|stdout|stderr|env_clear)(?=[\s(/])")
 _TEXT = {
     "go": r"`(?P<raw>[^`]{0,20000})`|\"(?P<text>(?:[^\"\\\n]|\\.){0,20000})\"",
     "rust": r"r#\"(?P<raw>(?:[^\"]|\"(?!#)){0,20000})\"#|\"(?P<text>(?:[^\"\\]|\\[\s\S]){0,20000})\"",
@@ -55,11 +55,13 @@ _GIVEN = {kind: re.compile(rf"(?:^|[;{{\s(])(?:const |var |let |final |static |m
 _WORDS = frozenset({"new", "String", "string", "char", "const", "std", "std::string", "CString", "mut", "let", "ref", "NULL", "nullptr", "null", "nil"})
 _ESCAPED = re.compile(r"\\([\"'\\$`nrt0])")
 _PLACES = {"n": "\n", "r": "\r", "t": "\t", "0": "\0"}
-_MARKS = {"ruby": ("#",), "perl": ("#",), "nim": ("#",), "lua": ("--",), "php": ("//", "#")}
-_ENDS_ONE = re.compile(r"[\"'`\\\r\x85\u2028\u2029]|\*/|\?>|\]\]")  # what ends a comment or a text in one of these languages; Java reads `\\u000a` as an end of the row
+_SLASHED = frozenset({"go", "rust", "java", "cs", "php", "c", "swift", "dart"})  # `//` and `/* */` are comments there
+_HASHED = frozenset({"php", "ruby", "perl", "nim"})
+_NESTED = frozenset({"rust", "swift", "dart", "java"})  # Java itself ends a comment at the first `*/`; Kotlin and Scala, read as Java, do not
+_BLOCK_SIGN = re.compile(r"/\*|\*/")
 _ROW_ENDS = re.compile(r"[\n\r\x85\u2028\u2029]|\?>|\\u+000[aAdD]")
-_BLOCK = 200  # rows of a block comment looked back on; further down its rows are read as program
-_GIVEN_TEXTS = 4  # texts one name is given that are each tried; with more its value is not known
+_GIVEN_TEXTS = 8  # texts one name is given that are each tried; of more the last ones are left out
+_MIXES = 64  # ways to put the texts of all names of one call together
 _LETTER = r"'(?:[^'\\\n]|\\(?:[^\nux]|x[0-9a-fA-F]{1,4}|u\{?[0-9a-fA-F]{1,8}\}?))'"  # one letter: `'"'` opens no text
 _LETTERS = frozenset({"go", "rust", "java", "cs", "c", "swift"})
 _SHELLS = re.compile(r"(?:^|[/\\])(?:ba|z|k|da|a)?sh(?:\.exe)?$|(?:^|[/\\])cmd(?:\.exe)?$|(?:^|[/\\])(?:powershell|pwsh)(?:\.exe)?$", re.IGNORECASE)
@@ -77,6 +79,19 @@ _ONE_LETTER = re.compile(_LETTER)
 class Started:
     line: int
     text: str
+
+
+class _Names(dict[str, str]):
+    """The texts of the names, and which of them were asked for."""
+
+    def __init__(self, given: dict[str, str]) -> None:
+        super().__init__(given)
+        self.asked: set[str] = set()
+
+    def get(self, name: str, other: str = "") -> str:  # type: ignore[override]
+        if name in self:
+            self.asked.add(name)
+        return super().get(name, other)
 
 
 class Found(list[Started]):
@@ -98,28 +113,27 @@ def _value(found: re.Match[str]) -> str:
     return raw if raw is not None else _plain(found["text"] if found["text"] is not None else found.groupdict().get("other") or "")
 
 
-def _commented(text: str, place: int, kind: str) -> bool:
-    """Whether nothing but a comment stands between the beginning of the row and `place`. Only a row that opens with the sign of a comment counts, and
-    only when nothing in it up to there could have ended the comment or have been a text; a call that is read though it is a comment costs a look,
-    one that is taken for a comment and runs would be a way past."""
-    start = text.rfind("\n", 0, place) + 1
-    before = text[start:place].lstrip()
-    if not before or _ENDS_ONE.search(before) is not None:
-        return False
-    if before.startswith(_MARKS.get(kind, ("//",))) and not before.startswith("#["):
-        return True
-    if kind in ("ruby", "perl", "nim", "lua"):
-        return False
-    if before.startswith("/*"):
-        return True
-    for _row in range(_BLOCK) if before.startswith("*") else ():
-        end, start = start - 1, text.rfind("\n", 0, max(start - 1, 0)) + 1
-        row = text[start:end].strip() if end > 0 else ""
-        if "*/" in row or not row.startswith(("*", "/*")):
-            return False
-        if row.startswith("/*"):
-            return True
-    return False
+def _behind(text: str, at: int, kind: str, nested: bool) -> int:
+    """The place of the next sign of the program from `at` on: behind white space and comments. `nested` for the languages where a comment holds others."""
+    size = min(len(text), at + REACH)
+    while at < size:
+        if text[at].isspace():
+            at += 1
+        elif kind in _SLASHED and text.startswith("//", at) or text[at] == "#" and kind in _HASHED:
+            ends = _ROW_ENDS.search(text, at, size)
+            at = ends.end() if ends is not None else size
+        elif kind in _SLASHED and text.startswith("/*", at):
+            deep, inside = 1, at + 2
+            while deep:
+                sign = _BLOCK_SIGN.search(text, inside, size)
+                if sign is None:
+                    return at  # one that has no end hides nothing
+                deep += -1 if sign[0] == "*/" else 1 if nested else 0
+                inside = sign.end() if sign[0] == "*/" or nested else sign.start() + 1
+            at = inside
+        else:
+            return at
+    return at
 
 
 def _parts(text: str, start: int, kind: str, names: dict[str, str]) -> tuple[list[str], int, bool]:
@@ -133,9 +147,8 @@ def _parts(text: str, start: int, kind: str, names: dict[str, str]) -> tuple[lis
         if char in " \t\r" or char == "\n" and bracket:
             at += 1
             continue
-        if char == "/" and text.startswith(("//", "/*"), at) or char == "#" and "#" in _MARKS.get(kind, ()):
-            ends = text.find("*/", at + 2, end) + 2 if text.startswith("/*", at) else getattr(_ROW_ENDS.search(text, at, end), "end", lambda: 0)()
-            at = ends if ends > at else at + 1
+        if (char == "/" and kind in _SLASHED or char == "#" and kind in _HASHED and text[at - 1] not in "$&@") and (behind := _behind(text, at, kind, kind in _NESTED)) > at:
+            at = behind
             continue
         if char == "'" and kind in _LETTERS and (letter := _ONE_LETTER.match(text, at)) is not None:
             if joins and values:
@@ -224,21 +237,28 @@ def of_text(text: str, kind: str, meter: Meter | None = None, path: str = "") ->
     given_texts: dict[str, list[str]] = {}
     for given in _GIVEN.get(kind, _GIVEN[""]).finditer(text):
         held_texts = given_texts.setdefault(given["name"], [])
-        if len(held_texts) <= _GIVEN_TEXTS and (value := _value(given)) not in held_texts:
+        if len(held_texts) < _GIVEN_TEXTS and (value := _value(given)) not in held_texts:
             held_texts.append(value)
-    known = {name: texts for name, texts in given_texts.items() if len(texts) <= _GIVEN_TEXTS}
-    tries = [{name: texts[min(number, len(texts) - 1)] for name, texts in known.items()} for number in range(max(map(len, known.values()), default=1))]
 
     def line(place: int) -> int:
         return bisect_right(rows, place - 1) + 1
 
-    def command_of(call: re.Match[str], names: dict[str, str]) -> tuple[str, int, bool]:
-        words, end, whole = _parts(text, call.end(), kind, names)
+    def opened(place: int) -> int:
+        """The place behind the bracket of a call, 0 when none follows."""
+        for nested in (False, True) if kind == "java" else (kind in _NESTED,):
+            at = _behind(text, place, kind, nested)
+            if text.startswith("(", at):
+                return at + 1
+        return 0
+
+    def command_of(call: re.Match[str], begins: int, names: dict[str, str]) -> tuple[str, int, bool]:
+        words, end, whole = _parts(text, begins, kind, names)
         for _step in range(PARTS) if kind == "rust" else ():
-            more = _CHAIN.match(text, end)
-            if more is None:
+            more = _CHAIN.match(text, _behind(text, end, kind, True))
+            begins = opened(more.end()) if more is not None else 0
+            if more is None or not begins:
                 break
-            given_words, end, all_of_it = _parts(text, more.end(), kind, names)
+            given_words, end, all_of_it = _parts(text, begins, kind, names)
             whole = whole and all_of_it
             words += given_words if more[1] in ("arg", "args") else []
         if kind == "go" and "Context" in call[0]:
@@ -254,23 +274,35 @@ def of_text(text: str, kind: str, meter: Meter | None = None, path: str = "") ->
         if count >= CALLS or spent > ALL:
             held.past = held.past or line(call.start())
             break
-        if _commented(text, call.start(), kind):
+        begins = opened(call.end()) if kind not in ("ruby", "perl", "lua") else call.end()
+        if not begins:
+            if text.startswith("/*", _behind(text, call.end(), kind, False)):  # a comment before the bracket that is too long to look behind
+                held.past, spent = held.past or line(call.start()), spent + REACH
             continue
         told: list[str] = []
-        for names in tries:
-            command, end, whole = command_of(call, names)
+        used = _Names({name: texts[0] for name, texts in given_texts.items()})
+        _first, end, _whole = command_of(call, begins, used)
+        asked = sorted(used.asked)
+        for number, mix in enumerate(itertools.product(*(given_texts[name] for name in asked))):
+            command, end, whole = command_of(call, begins, dict(zip(asked, mix, strict=True)))
             spent += end - call.end()
             looked_at(end - call.end())
-            if not whole:
+            if not whole or number >= _MIXES or spent > ALL:
                 held.past = held.past or line(call.start())
             if command and command not in told:
                 told.append(command)
                 held.append(Started(line(call.start()), command[:REACH]))
-    for tick in ticks.finditer(text) if ticks is not None else ():
-        if _commented(text, tick.start(), kind):
-            continue
+            if number >= _MIXES or spent > ALL:
+                break
+    for count, tick in enumerate(ticks.finditer(text) if ticks is not None else ()):
+        if count >= CALLS:
+            held.past = held.past or line(tick.start())
+            break
         held.append(Started(line(tick.start()), tick[1] or tick[3]))
-    for field in fields.finditer(text) if fields is not None else ():
+    for count, field in enumerate(fields.finditer(text) if fields is not None else ()):
+        if count >= CALLS:
+            held.past = held.past or line(field.start())
+            break
         words = [_plain(field[1][1:-1]), *([_plain(field[2].lstrip("@$")[1:-1])] if kind == "cs" else [_value(part) for part in _TEXT[""].finditer(field[2])])]
         if kind == "cs" and _SHELLS.search(words[0]) is not None:
             words = [words[0], *words[1].split(" ", 1)]
