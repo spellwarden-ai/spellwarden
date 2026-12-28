@@ -27,16 +27,16 @@ _CALLS = {
     "java": r"\bgetRuntime\s?\(\s?\)\s{0,40}\.exec<|\b(?:rt|runtime)\.exec<|\bProcessBuilder<|\bProcess<|\blistOf<(?=[^\n]{0,400}ProcessBuilder)",
     "cs": r"\bProcess\.Start<|\bProcessStartInfo<",
     "php": r"\b(?:exec|system|shell_exec|passthru|popen|proc_open|pcntl_exec)<",
-    "ruby": r"\b(?:system|exec|spawn|popen|popen3|popen2e?|capture2e?|capture3|pipeline)\b\s{0,200}+\(?(?=\s{0,200}[\"'\[{\w])",
-    "perl": r"\b(?:system|exec)\b\s{0,200}+\(?(?=\s{0,200}[\"'$@\w])",
-    "lua": r"\b(?:os\.execute|io\.popen)\s{0,200}+\(?(?=\s{0,200}[\"'\[\w])",
+    "ruby": r"\b(?:system|exec|spawn|popen|popen3|popen2e?|capture2e?|capture3|pipeline)\b",
+    "perl": r"\b(?:system|exec)\b",
+    "lua": r"\b(?:os\.execute|io\.popen)\b",
     "c": r"\b(?:system|popen|_popen|exec[lv]p?e?|posix_spawnp?|WinExec|ShellExecute[AW]?|CreateProcess[AW]?)<",
     "swift": r"\bshell<|\blaunchedProcess<|\bProcess\.run<|\bsystem<",
     "dart": r"\bProcess\.(?:run|runSync|start)<",
     "nim": r"\b(?:execCmd|execCmdEx|execShellCmd|startProcess|execProcess)<",
 }
 _CALLS["kotlin"] = _CALLS["java"]
-_CALLS = {kind: re.compile(text.replace("<", r"(?=[\s(/#])" if kind not in ("ruby", "perl", "lua") else "")) for kind, text in _CALLS.items()}  # `<`: the bracket is looked for behind blanks and comments
+_CALLS = {kind: re.compile(text.replace("<", r"(?=[\s(/#])")) for kind, text in _CALLS.items()}  # `<`: the bracket is looked for behind blanks and comments
 _TICKS = {"ruby": re.compile(r"`([^`\n]{1,8000})`|%x([{(\[])([^\n]{1,8000}?)[})\]]"), "perl": re.compile(r"`([^`\n]{1,8000})`|\bqx\s?([{(/])([^\n]{1,8000}?)[})/]"), "php": re.compile(r"`([^`\n]{1,8000})`()()")}
 _FIELDS = {"cs": re.compile(r"\bFileName\s?=\s?(\"(?:[^\"\\\n]|\\.){1,400}\")[^;]{0,400}?\bArguments\s?=\s?(@?\$?\"(?:[^\"\\\n]|\\.){0,8000}\")"),
            "swift": re.compile(r"\b(?:launchPath\s?=|executableURL\s?=\s?URL\s?\(\s?fileURLWithPath:)\s?(\"(?:[^\"\\\n]|\\.){1,400}\")[^}]{0,600}?\barguments\s?=\s?\[([^\]]{0,8000})\]")}
@@ -59,12 +59,12 @@ _ESCAPED = re.compile(r"\\([\"'\\$`nrt0])")
 _PLACES = {"n": "\n", "r": "\r", "t": "\t", "0": "\0"}
 _SLASHED = frozenset({"go", "rust", "java", "kotlin", "cs", "php", "c", "swift", "dart"})  # `//` and `/* */` are comments there
 _HASHED = frozenset({"php", "ruby", "perl", "nim"})
-_NESTED = frozenset({"rust", "swift", "dart", "kotlin"})  # a comment there may hold others
-_BLOCK_SIGN = re.compile(r"/\*|\*/")
+_NESTED = frozenset({"rust", "swift", "dart", "kotlin", "nim"})  # a comment there may hold others
 _ROW_ENDS = {"php": re.compile(r"[\n\r]|\?>"), "java": re.compile(r"[\n\r]|\\u+000[aAdD]"), "cs": re.compile(r"[\n\r\x85\u2028\u2029]"), "": re.compile(r"[\n\r]")}
-_ONE_ROW = re.compile(r"\n")  # Go, Rust, Ruby, Perl and Nim go on behind a lone carriage return
-_NEW_ROW = frozenset({"go", "rust", "ruby", "perl", "nim"})
-_COMMENT = 4000  # characters of one block comment looked behind
+_ONE_ROW = re.compile(r"\n")  # Go, Rust, Ruby and Perl go on behind a lone carriage return
+_NEW_ROW = frozenset({"go", "rust", "ruby", "perl"})
+_BLOCKS = {**dict.fromkeys(_SLASHED, ("/*", "*/")), "nim": ("#[", "]#"), "lua": ("--[[", "]]")}
+_NO_BRACKET = {"ruby": re.compile(r"[\"'`\[{:\w%*]"), "perl": re.compile(r"[\"'`$@{\w]"), "lua": re.compile(r"[\"'\[\w]")}  # an argument may follow the name at once
 _GIVEN_TEXTS = 8  # texts one name is given that are each tried; of more the last ones are left out
 _MIXES = 64  # ways to put the texts of all names of one call together
 _LETTER = r"'(?:[^'\\\n]|\\(?:[^\nux]|x[0-9a-fA-F]{1,4}|u\{?[0-9a-fA-F]{1,8}\}?))'"  # one letter: `'"'` opens no text
@@ -118,32 +118,43 @@ def _value(found: re.Match[str]) -> str:
     return raw if raw is not None else _plain(found["text"] if found["text"] is not None else found.groupdict().get("other") or "")
 
 
-def _behind(text: str, at: int, kind: str) -> tuple[int, bool]:
+def _closes(text: str, kind: str) -> dict[int, int]:
+    """Where each block comment that opens ends, for the languages where one holds others: one pass over the file."""
+    found: dict[int, int] = {}
+    if kind in _NESTED:
+        opens, ends = _BLOCKS[kind]
+        waiting: list[int] = []
+        for sign in re.finditer(f"{re.escape(opens)}|{re.escape(ends)}", text):
+            if sign[0] == opens:
+                waiting.append(sign.start())
+            elif waiting:
+                found[waiting.pop()] = sign.end()
+    return found
+
+
+def _behind(text: str, at: int, kind: str, closes: dict[int, int]) -> tuple[int, bool]:
     """The place of the next sign of the program from `at` on, behind white space and comments, and whether a bound or a comment without an end stopped
     the look before that."""
     size = min(len(text), at + REACH)
     ends = _ONE_ROW if kind in _NEW_ROW else _ROW_ENDS.get(kind, _ROW_ENDS[""])
+    opened, closed = _BLOCKS.get(kind, ("", ""))
     while at < size:
         if text[at].isspace():
             at += 1
-        elif kind in _SLASHED and text.startswith("//", at) or text[at] == "#" and kind in _HASHED:
+        elif opened and text.startswith(opened, at):
+            end = closes.get(at, 0) if kind in _NESTED else text.find(closed, at + len(opened)) + len(closed)
+            if end < at + len(opened):
+                return at, True  # one that has no end hides nothing
+            at = end
+        elif kind in _SLASHED and text.startswith("//", at) or text[at] == "#" and kind in _HASHED or kind == "lua" and text.startswith("--", at):
             row = ends.search(text, at, size)
             at = row.end() if row is not None else size
-        elif kind in _SLASHED and text.startswith("/*", at):
-            deep, inside, last = 1, at + 2, min(len(text), at + _COMMENT)
-            while deep:
-                sign = _BLOCK_SIGN.search(text, inside, last)
-                if sign is None:
-                    return at, True  # one that has no end hides nothing
-                deep += -1 if sign[0] == "*/" else 1 if kind in _NESTED else 0
-                inside = sign.end() if sign[0] == "*/" or kind in _NESTED else sign.start() + 1
-            at = inside
         else:
             return at, False
     return at, size < len(text)
 
 
-def _parts(text: str, start: int, kind: str, names: dict[str, str]) -> tuple[list[str], int, bool]:
+def _parts(text: str, start: int, kind: str, names: dict[str, str], closes: dict[int, int]) -> tuple[list[str], int, bool]:
     """The values between the bracket before `start` and its other half, the place behind it, and whether all of them were read. Texts that are added to
     each other are one value; brackets inside, as of a list, only group."""
     pattern, values, depth, at, joins, comments = _TEXT.get(kind, _TEXT[""]), [], 1, start, False, True
@@ -154,8 +165,8 @@ def _parts(text: str, start: int, kind: str, names: dict[str, str]) -> tuple[lis
         if char in " \t\r" or char == "\n" and bracket:
             at += 1
             continue
-        if comments and (char == "/" and kind in _SLASHED and text[at + 1:at + 2] in ("/", "*") or char == "#" and kind in _HASHED and text[at - 1] not in "$&@"):
-            behind, stopped = _behind(text, at, kind)
+        if comments and (char == "/" and kind in _SLASHED and text[at + 1:at + 2] in ("/", "*") or char == "#" and kind in _HASHED and text[at - 1] not in "$&@" or char == "-" and kind == "lua" and text.startswith("--", at)):
+            behind, stopped = _behind(text, at, kind, closes)
             comments = not stopped  # after one that could not be read to its end the signs are read as they stand
             at = max(behind, at + 1)
             continue
@@ -243,6 +254,7 @@ def of_text(text: str, kind: str, meter: Meter | None = None, path: str = "") ->
     if calls is None or calls.search(text) is None and (ticks is None or ticks.search(text) is None) and (fields is None or fields.search(text) is None):
         return held
     rows = [found.start() for found in re.finditer("\n", text)]
+    closes = _closes(text, kind)
     given_texts: dict[str, list[str]] = {}
     cut = set()  # names with more texts than are tried: the last ones are, and each call that asks for the name says that something was left out
     for given in _GIVEN.get(kind, _GIVEN[""]).finditer(text):
@@ -258,19 +270,20 @@ def of_text(text: str, kind: str, meter: Meter | None = None, path: str = "") ->
 
     def opened(place: int) -> tuple[int, bool]:
         """The place behind the bracket of a call, 0 when none follows, and whether that could not be told."""
-        at, stopped = _behind(text, place, kind)
-        return (at + 1, False) if text.startswith("(", at) else (0, stopped)
+        at, stopped = _behind(text, place, kind, closes)
+        bare = _NO_BRACKET.get(kind)
+        return (at + 1, False) if text.startswith("(", at) else (at, False) if bare is not None and bare.match(text, at) is not None else (0, stopped)
 
     def command_of(call: re.Match[str], begins: int, names: dict[str, str]) -> tuple[str, int, bool]:
-        words, end, whole = _parts(text, begins, kind, names)
+        words, end, whole = _parts(text, begins, kind, names, closes)
         for _step in range(PARTS) if kind == "rust" else ():
-            behind, stopped = _behind(text, end, kind)
+            behind, stopped = _behind(text, end, kind, closes)
             more = _CHAIN.match(text, behind)
             begins, unclear = opened(more.end()) if more is not None else (0, stopped)
             if more is None or not begins:
                 whole = whole and not unclear
                 break
-            given_words, end, all_of_it = _parts(text, begins, kind, names)
+            given_words, end, all_of_it = _parts(text, begins, kind, names, closes)
             whole = whole and all_of_it
             words += given_words if more[1] in ("arg", "args") else []
         if kind == "go" and "Context" in call[0]:
@@ -286,7 +299,7 @@ def of_text(text: str, kind: str, meter: Meter | None = None, path: str = "") ->
         if count >= CALLS or spent > ALL:
             held.past = held.past or line(call.start())
             break
-        begins, stopped = opened(call.end()) if kind not in ("ruby", "perl", "lua") else (call.end(), False)
+        begins, stopped = opened(call.end())
         if not begins:
             if stopped:
                 held.past, spent = held.past or line(call.start()), spent + REACH

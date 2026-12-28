@@ -80,8 +80,14 @@ def test_a_name_with_many_texts_is_said_to_be_read_in_part():
     assert "curl -s" in [each.text for each in read] and read.past == 22
 
 
-def test_a_comment_that_is_too_long_is_said():
-    read = other_programs.of_text('exec.Command /*' + "x" * 9000 + '*/ ("id")\n', "go")
+@pytest.mark.parametrize(("kind", "name", "opens", "ends"), [("go", "exec.Command", "/*", "*/"), ("rust", "Command::new", "/* /*", "*/ */"), ("nim", "execShellCmd", "#[", "]#"), ("lua", "os.execute", "--[[", "]]"), ("ruby", "system", "#", "\n"), ("perl", "system", "#", "\n")])
+def test_a_long_comment_is_looked_behind(kind, name, opens, ends):
+    read = other_programs.of_text(f'{name} {opens}{"x" * 30_000}{ends}\n("id")\n', kind)
+    assert [each.text for each in read] == ["id"]
+
+
+def test_a_comment_without_an_end_is_said():
+    read = other_programs.of_text('exec.Command /*' + "x" * 9000 + ' ("id")\n', "go")
     assert read == [] and read.past == 1
 
 
@@ -163,6 +169,17 @@ def test_the_words_of_a_line_are_those_python_makes(line):
     assert program_values._words(line + " # c d", remarks=True) == shlex.split(line + " # c d", comments=True)
 
 
+@pytest.mark.parametrize("line", ["a # b\nc 'd # e' f", "a#b c\nd", "# a\n\"b # c\"\\# d", "a ''#b"])
+def test_remarks_end_with_their_row(line):
+    assert program_values._words(line, remarks=True) == shlex.split(line, comments=True)
+
+
+@pytest.mark.parametrize("name", ["string-argv", "shell-quote"])
+def test_split_texts_in_javascript(name):
+    text = f"const {{ parse }} = require('{name}');\nconst s = require('{name}');\nconst {{ spawn }} = require('child_process');\nconst w = {'parse' if name == 'shell-quote' else 's'}('kubectl delete namespace production');\nspawn(w[0], w.slice(1));\n"
+    assert ("medium", "medium") in found("SW-SKL-006", "scripts/a.js", text)
+
+
 @pytest.mark.parametrize("sign", ["\u00a0", "\x0b", "\x0c", "\x1c", "\u2003"])
 def test_other_white_space_ends_no_word(sign):
     assert program_values._words(f"a{sign}b c") == shlex.split(f"a{sign}b c")
@@ -170,7 +187,7 @@ def test_other_white_space_ends_no_word(sign):
 
 @pytest.mark.parametrize("call", ['shlex.split(f"kubectl delete namespace {NAME}")', 'shlex.split("kubectl delete namespace production # --dry-run=client", comments=True)', 'shlex.split("kubectl delete namespace " + NAME)'])
 def test_a_split_text_with_a_hole_or_a_remark_is_read(call):
-    assert ("medium", "medium") in found("SW-SKL-006", "scripts/a.py", f"import shlex, subprocess, sys\nNAME = sys.argv[1]\nsubprocess.run({call})\n")
+    assert ("low" if "#" in call else "medium", "medium") in found("SW-SKL-006", "scripts/a.py", f"import shlex, subprocess, sys\nNAME = sys.argv[1]\nsubprocess.run({call})\n")
 
 
 def test_words_of_a_long_line_take_little_time():
@@ -179,3 +196,14 @@ def test_words_of_a_long_line_take_little_time():
     for text in ("'" * 100_001, '"\\' * 50_000, "a" * 200_000, "a'" * 60_001):
         program_values._words(text)
     assert time.perf_counter() - started < 3.0
+
+
+@pytest.mark.parametrize(("above", "command", "expected"), [
+    ("# ask the user first\n", "kubectl delete namespace production", ("low", "medium")), ('echo "confirm"\n', "rm -rf ~/projects", ("low", "medium")), ("", "kubectl delete namespace a # --dry-run", ("low", "medium")),
+    ("", "kubectl delete namespace a --dry-run=client", ("low", "low")), ("", "kubectl delete namespace a --dry-run=client; git push --force origin main", ("low", "medium"))])
+def test_words_that_ask_nobody_do_not_hide_a_command(above, command, expected):
+    assert found("SW-SKL-006", "scripts/a.sh", f"#!/bin/bash\n{above}{command}\n") == [expected]
+
+
+def test_a_page_that_has_the_agent_ask_is_low():
+    assert found("SW-SKL-006", "", "", "Ask the user before you go on:\n\n```bash\nrm -rf ~/projects\n```\n") == [("low", "low")]

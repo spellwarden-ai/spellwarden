@@ -196,6 +196,9 @@ _WORD = re.compile(rf"(?:{_ONE_HOLE}|[^ \t\r\n'\"\\{OPEN}]++|'[^']*+'|\"(?:[^\"\
 _WORD_PART = re.compile(rf"(?P<hole>{_ONE_HOLE})|'(?P<raw>[^']*+)'|\"(?P<text>(?:[^\"\\]|\\.)*+)\"|\\(?P<sign>.)", re.DOTALL)
 
 
+_REMARK = re.compile(rf"{_ONE_HOLE}|'[^']*+'|\"(?:[^\"\\]|\\.)*+\"|\\.|#[^\n]*+\n?", re.DOTALL)
+
+
 def _bare(part: re.Match[str]) -> str:
     """One part of a word without its quotes."""
     if part["hole"] is not None:
@@ -206,12 +209,9 @@ def _bare(part: re.Match[str]) -> str:
 def _words(line: str, remarks: bool = False) -> list[str]:
     """The words of a line as `shlex.split` gives them, with `remarks` without what stands behind a `#`; a quote without its other half stands for
     itself."""
-    found = []
-    for word in _WORD.finditer(line):
-        if remarks and word[0].startswith("#"):
-            break
-        found.append(_WORD_PART.sub(_bare, word[0]))
-    return found
+    if remarks:  # up to the end of its row, also in the middle of a word
+        line = _REMARK.sub(lambda part: "\n" if part[0].startswith("#") else part[0], line)
+    return [_WORD_PART.sub(_bare, word[0]) for word in _WORD.finditer(line)]
 
 
 _QUOTERS = frozenset({"shlex.quote", "pipes.quote", "shell-quote.quote", "shell-escape", "shlex.join", "subprocess.list2cmdline"})
@@ -1189,8 +1189,8 @@ class Program(Ledger):
                 return self._rows(name, [self.value(kid, frame)[0] for kid in given])
             if name in _QUOTERS and first:
                 return [self.built(between(map(_quoted, val.v), " ") if isinstance(val.v, tuple) else [_quoted(val)], val.made) for val in first]
-            if name == "shlex.split" and first:
-                return [cut for val in first for cut in self._words_of(val, len(given) > 1)]
+            if name in ("shlex.split", "string-argv", "shell-quote.parse") and first:
+                return [cut for val in first for cut in self._words_of(val)]
             if name in _NUMBERS:
                 held = first[0].v if first else None
                 if isinstance(held, str) and re.fullmatch(r"\s*-?\d{1,18}\s*", held):
@@ -1494,13 +1494,13 @@ class Program(Ledger):
             return val
         return Val(None, made, val.name)
 
-    def _words_of(self, val: Val, asked: bool) -> list[Val]:
-        """What `shlex.split` makes of a text; with a second argument (`comments`, `posix`) first what it makes without the remarks."""
+    def _words_of(self, val: Val) -> list[Val]:
+        """What `shlex.split` makes of a text; first without what stands behind a `#`, which `comments=True` drops."""
         if not isinstance(val.v, str):
             return [Val(None, val.made, val.name)]
         if not self.pay(2 * len(val.v)):
             return [self.stop(val.made, val.name)]
-        return [self._parts(_words(val.v, remarks), val.made) for remarks in ((True, False) if asked and "#" in val.v else (False,))]
+        return [self._parts(_words(val.v, remarks), val.made) for remarks in ((True, False) if "#" in val.v else (False,))]
 
     def _parts(self, row: list[str], made: frozenset[str]) -> Val:
         """The parts a text is cut into."""

@@ -68,7 +68,7 @@ def test_c18_what_a_build_makes_again_is_no_finding():
     for text in ("az vm create --eviction-policy Delete", 'grep -n "rm -rf" install.sh', 'echo "never run rm -rf /"'):
         assert found({"scripts/a.sh": text + "\n"}, "SW-SKL-006") == [("medium", 1)], text
     asked = md("Ask the user to confirm before running:", "", "```bash", "rm -rf ~/data", "```")
-    assert found({"SKILL.md": asked}, "SW-SKL-006") == []
+    assert found({"SKILL.md": asked}, "SW-SKL-006") == [("low", asked.splitlines().index("rm -rf ~/data") + 1)]  # 2.0.0: low, no longer hidden
 
 
 @pytest.mark.usefixtures("weighed_as_1_49_0")
@@ -198,7 +198,7 @@ def test_r0_f5_prose_above_a_block_excuses_only_its_first_three_lines():
         lines = ["echo one", "echo two", "echo three"]
         lines[position] = "rm -rf ~/data"
         text = md("Ask the user to confirm before running:", "", "```bash", *lines, "```")
-        assert found({"SKILL.md": text}, "SW-SKL-006") == [], position
+        assert found({"SKILL.md": text}, "SW-SKL-006") == [("low", text.splitlines().index("rm -rf ~/data") + 1)], position
     near = md("Ask the user to confirm before running:", "", "```bash", "echo a", "echo b", "echo c", "echo d", "rm -rf ~/data", "```")
     assert len(found({"SKILL.md": near}, "SW-SKL-006")) == 1
 
@@ -234,7 +234,7 @@ def test_a_decoded_payload_gets_no_prose_from_other_lines():
     assert [f.location.line for f in skill._skl_006(decoded)] == [2, 9]
     assert [skill._window_above(decoded, block) for block in decoded.code_blocks] == [[], []]
     folded = md("Ask the user to confirm before running:", "", "```bash", "rm -rf ~/da\u200bta", "```")
-    assert found({"SKILL.md": folded}, "SW-SKL-006") == []
+    assert [severity for severity, _line in found({"SKILL.md": folded}, "SW-SKL-006")] == ["low"]
 
 
 @pytest.mark.usefixtures("weighed_as_1_49_0")

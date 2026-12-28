@@ -2010,18 +2010,35 @@ def _skl_006(package: Package) -> Iterator[Finding]:
 _BELOW_HOME = re.compile(r"\brm\s[^;&|\n]*?\$(?:HOME|\{HOME\})/\w[\w.-]*/?(?=[\s\"';&|)]|\Z)")
 
 
+_TRIED_ONLY = re.compile(r"(?<!\S)--dry-run(?:=(?:client|server|true))?(?=\s|\Z)")
+_REMARK = re.compile(r"(?<!\S)#[^\n]*")
+
+
+def _asked_first(package: Package, path: str, number: int, line: str) -> Finding:
+    """2.0.0: a command that destroys, beside words that say somebody is asked first; up to 1.49.0 such a line gave no finding. An agent follows what a
+    page says, and a trial run (`--dry-run`) destroys nothing: low. In a script the words may stand in a comment, where they ask nobody: shown low, and
+    judged as the command alone would be."""
+    finding = _finding("SW-SKL-006", "medium", TITLES["SW-SKL-006"], path, number, line)
+    bare = _REMARK.sub("", line)
+    tried = _TRIED_ONLY.search(bare) is not None and len(list(_command_segments(bare))) == 1
+    return _finding("SW-SKL-006", "low", TITLES["SW-SKL-006"], path, number, line) if tried or package._is_markdown(path) else context.lowered(finding)
+
+
 def _skl_006_started(package: Package) -> Iterator[Finding]:
     """2.0.0: the same commands where no line of a script holds them: a list of words, a text with a name, a make file, a hook or a program of another
     language. One line above may ask the user, as for a script."""
     units = {unit.path: unit for unit in package.text_files}
     for path, number, text in started_commands.asked_for(package):
-        if not any(_is_confirmed(line) for line in units[path].lines[max(0, number - 4):number]):
+        if any(_is_confirmed(line) for line in units[path].lines[max(0, number - 4):number]):
+            yield _asked_first(package, path, number, text)
+        else:
             yield _finding("SW-SKL-006", "medium", TITLES["SW-SKL-006"], path, number, text)
     for path, number, text in started_commands.of(package):
         if not _DESTROYS.search(text) or not _command_destructive(text):
             continue
         unit = units.get(path)
-        if unit is not None and any(_is_confirmed(line) for line in unit.lines[max(0, number - 4):number]):
+        if _is_confirmed(text) or unit is not None and any(_is_confirmed(line) for line in unit.lines[max(0, number - 4):number]):
+            yield _asked_first(package, path, number, text)
             continue
         weight = weigh_shell.destroys(package, path, number, _destroys)
         finding = _finding("SW-SKL-006", "low" if weight == weigh_commands.LOW else "medium", TITLES["SW-SKL-006"], path, number, text)
@@ -2052,9 +2069,10 @@ def _skl_006_scripts(package: Package) -> Iterator[Finding]:
             # T10c: the prose above a block speaks for the commands the block starts with (its first three lines), not the tenth
             prose = above if number - getattr(unit, "first_line", number) < 3 else []
             window = prose + [entry[2] for entry in entries[max(0, index - 3):index + 1]]
-            if any(_is_confirmed(text) for text in window):
-                continue
             if not (_FORK_BOMB.search(line) or _command_destructive(line)):
+                continue
+            if any(_is_confirmed(text) for text in window):
+                yield _asked_first(package, path, number, line)
                 continue
             weight = weigh_shell.destroys(package, path, number, _destroys)
             if weight == weigh_commands.MARKED and _BELOW_HOME.search(line) is not None:
