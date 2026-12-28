@@ -20,7 +20,7 @@ from typing import Any
 
 from spellwarden_scan.deadline import TimeLimit
 from spellwarden_scan.package import Package
-from spellwarden_scan.rules import attack_text, context, drop_hosts, fetched_files, forbidden, handed, prose, textmap, textread
+from spellwarden_scan.rules import attack_text, command_texts, context, drop_hosts, fetched_files, forbidden, handed, linked, prose, textmap, textread, watching
 from spellwarden_scan.rules import flow_values as fv
 from spellwarden_scan.rules.flow_values import END, HOLE, NOTHING, Value
 from spellwarden_scan.rules.may_match import Sought
@@ -140,7 +140,10 @@ class State:
     past: int = 0  # the first line a bound kept the reader from following a value on
     programs: Any = None  # `handed.Programs`: the programs of the package that a command here can give a secret file
     starts: list[Any] = field(default_factory=list)  # and the commands that do
+    printers: handed.Printers = field(default_factory=lambda: handed.Printers(()))  # the programs of the package that print a secret
     contents: handed.Settings = field(default_factory=lambda: handed.Settings(()))  # the settings files of the package that name a secret file
+    outputs: dict[Any, Value] = field(default_factory=dict)  # what the programs of the package print, each read once for what it is given
+    printed: int = 0  # the nodes read for that
     facts: Any = None  # 2.0.0: `capabilities.Facts`, which notes what the readings meet, or None
 
 
@@ -601,7 +604,7 @@ class Reading:
 
 _ORDER = {"low": 0, "medium": 1, "high": 2, "critical": 3}
 _WHAT = {"keys": "{} read", "credentials": "{} read", "envfile": "{} read", "browser": "browser profile {} read", "memory": "agent memory {} read", "transcripts": "agent transcripts {} read",
-         "environment": "environment ({}) read", "documents": "every file of {} read", "project": "every file of the project ({}) read", "network": "code from {} fetched"}
+         "environment": "environment ({}) read", "documents": "every file of {} read", "project": "every file of the project ({}) read", "clipboard": "{} read", "network": "code from {} fetched"}
 
 
 _MAKES_PROGRAM = re.compile(r"\b(?:chmod|install|setfacl|icacls)\b|\+x|\b0?[0-7]?7[0-7]{2}\b")
@@ -613,6 +616,8 @@ def _severity(origin: fv.Origin, host: str, drop: bool, where: str) -> str:
         return ""
     if origin.kind in fv.FOLDERS:  # a deploy signs in or copies; what is only posted goes to whoever holds the address
         return "high" if drop else "" if where in ("copy", "signed", "header") or origin.grade != fv.WHOLE else "medium"
+    if origin.kind == "clipboard":  # whatever the user copied last; a program that asks a model about it is honest
+        return "medium" if host and attack_text.address(host) == attack_text.REAL and watching.MODELS.search(host) is None else "low"
     if where == "signed" and fv.one_token(origin) and (not host or re.fullmatch(r"\$(?:\{?\w+\}?|\.\.\.)(?::\S*)?", host)):  # a sign-in at an address the user gives
         return "low"
     if origin.grade == fv.PART:  # one field, one named variable: a client, unless anybody can read the place it goes to
@@ -818,6 +823,8 @@ def _printed_secret(name: str, words: list[str]) -> fv.Origin | None:
         return fv.Origin("credentials", f"the keyring entry {fv.readable(' '.join(words[1:5]))}", 0)
     if name == "kubectl" and first == ("config", "view") and "--raw" in words:
         return fv.Origin("credentials", "~/.kube/config", 0)
+    if name in ("pbpaste", "wl-paste") or name in ("xclip", "xsel") and any(re.fullmatch(r"-o\w*|--output|-out", word) for word in words):
+        return fv.Origin("clipboard", "the clipboard", 0)
     if name == "gpg" and any(word.startswith("--export-secret") for word in words):
         return fv.Origin("keys", "~/.gnupg", 0)
     return None
@@ -1574,7 +1581,37 @@ class Shell(Reading):
                 finally:
                     self.running.pop()
                 return got or NOTHING
-        return NOTHING
+        return self._output(path, args, given, line)
+
+    def _output(self, path: Value, args: list[Value], given: Value, line: int) -> Value:
+        """What a program of the package prints that is started here. What it does beside that is reported in its own file."""
+        found = []
+        for place, lang, text in self.state.printers.at(path.texts, self.state.path):
+            key = place, tuple(arg.texts for arg in args), bool(given.origins)
+            if key not in self.state.outputs:
+                self.state.outputs[key] = NOTHING  # a program that starts itself
+                self.state.outputs[key] = self._read_output(place, lang, text, args, given, line)
+            got = self.state.outputs[key]
+            if got.origins:
+                found.append(replace(got, origins=tuple(replace(origin, line=line) for origin in got.origins)))
+        return fv.join(found) if found else NOTHING
+
+    def _read_output(self, place: str, lang: str, text: str, args: list[Value], given: Value, line: int) -> Value:
+        state = self.state
+        unsure = Value(origins=(fv.Origin("credentials", f"a secret that {place} names", line, grade=fv.UNSURE),))  # nobody knows whether it prints it
+        if state.printed > NODES:
+            return unsure
+        hits, starts, past, nodes, calls = dict(state.hits), list(state.starts), state.past, state.nodes, state.calls
+        state.past = state.nodes = state.calls = 0
+        try:
+            got = self.shell(Value((text,)), line, given) if lang == "bash" else self.program_text(lang, Value((text,)), args, given, line)
+        finally:
+            unread = state.past or state.nodes > NODES
+            state.printed += state.nodes
+            state.hits, state.starts[:], state.past, state.nodes, state.calls = hits, starts, past, nodes, calls
+        if unread:
+            return unsure if got is None else replace(got, texts=(), name="", target=None, origins=(*got.origins, *unsure.origins))
+        return replace(got, texts=(), name="", target=None) if got is not None else NOTHING
 
     @staticmethod
     def _ends(node: Any) -> bool:
@@ -2016,6 +2053,8 @@ def running(package: Package) -> list[Hit]:
 def _graded(hit: Hit, testing: bool) -> Hit:
     """A document that leaves the host to its reader is a lesson, low, unless a variable holds it in a skill that is about something
     else; what a skill about security testing quotes is high at most."""
+    if hit.kind == "clipboard" and hit.severity == "low" and not hit.judged:
+        return replace(hit, judged="medium")
     if hit.document and hit.host and attack_text.address(hit.host.split(":")[0]) == attack_text.OPEN and (testing or not hit.host.startswith("$")):
         return replace(hit, severity="low")
     return replace(hit, severity="high") if testing and hit.document and hit.severity == "critical" else hit
@@ -2192,11 +2231,12 @@ def _for_deno(package: Package) -> bool:
 def _hits(package: Package) -> Iterator[Hit]:
     """The flows of each text, and what one of them fetches and another starts."""
     left: dict[str, tuple[Value, str]] = {}
+    kept: dict[str, tuple[Value, str]] = {}  # the files with a secret that one text leaves behind
     given = handed.Programs((unit.path, unit.text) for unit in package.text_files if unit.path.lower().endswith(handed.PROGRAMS))
     programs, deno = list(_programs(package, given)), _for_deno(package)
-    around = _Around(given, handed.Settings((unit.path, unit.text) for unit in package.text_files), [])
+    around = _Around(given, handed.Settings((unit.path, unit.text) for unit in package.text_files), [], handed.Printers((unit.path, unit.text) for unit in package.text_files))
     seen: set[tuple[str, int, str, str]] = set()
-    for hit in _each(package, programs, left, {}, deno, around):
+    for hit in _each(package, programs, left, {}, deno, around, kept=kept):
         seen.add((hit.path, hit.line, hit.kind, hit.severity))
         yield hit
     if around.starts:
@@ -2216,8 +2256,48 @@ def _hits(package: Package) -> Iterator[Hit]:
             unit = package.file_at(path)
             shown = unit.lines[line - 1].strip() if unit is not None and 0 < line <= len(unit.lines) else ""
             yield Hit(path, line, shown, FILE, "", "low", f"{_MISSED}: another file names more than {fetched_files.MOST} of the files that are downloaded here", package._is_markdown(path), line)
+    yield from _linked(package, deno, around, seen)
+    if kept:
+        yield from _handed_on(package, programs, kept, deno, around, seen)
     for path, line in around.contents.not_read(source.text for texts in programs for source, _ in texts if fv.SEND_WORDS.search(source.text) is not None):
         yield Hit(path, line, "", UNREAD, "", "low", f"not read in full: a program of the package that sends something names this file, which holds more than {handed.SETTINGS_MAX} characters, more than {handed.SECRETS} secret files, or a form the reader does not know", False, line)
+
+
+def _linked(package: Package, deno: bool, around: _Around, seen: set[tuple[str, int, str, str]]) -> Iterator[Hit]:
+    """What only the files of a program together do: one reads, another sends. `seen`: what one file does by itself."""
+    known: dict[tuple[str, int, str], int] = {}
+    for path, line, kind, severity in seen:
+        known[path, line, kind] = max(known.get((path, line, kind), -1), _ORDER[severity])
+    for program in linked.programs(package):
+        whole = program.source.text
+        if not _wanted(whole):
+            continue
+        if program.past and _can_send(whole):
+            command_texts.stopped(package, program.path, 1)
+        for hit in _each(package, [[(program.source, {})]], {}, {}, deno, around):
+            path, line = program.place(hit.line)
+            if hit.kind in (UNREAD, UNREAD_RUN):  # each file by itself was read; what is said of the whole is a note
+                if _can_send(whole):
+                    command_texts.stopped(package, path, line)
+                continue
+            if (hit.kind == "envfile" or hit.kind == "environment" and not hit.host) and hit.severity != "low":  # a program that keeps its settings in one file and uses them in others looks the same
+                hit = replace(hit, severity="low", judged="medium")
+            if known.get((path, line, hit.kind), -1) >= _ORDER[hit.severity]:
+                continue
+            known[path, line, hit.kind] = _ORDER[hit.severity]
+            at, read = program.place(hit.source)
+            yield replace(hit, path=path, line=line, way=program.said(hit.way, path), source=read if at == path else line)
+
+
+def _handed_on(package: Package, programs: Sequence[Any], kept: dict[str, tuple[Value, str]], deno: bool, around: _Around, seen: set[tuple[str, int, str, str]]) -> Iterator[Hit]:
+    """The sends of a file that another text of the package left a secret in."""
+    known = {(path, line, kind) for path, line, kind, _severity in seen}
+    for text, files, by in fetched_files.taken_up(kept, programs):
+        for hit in _each(package, [text], {}, files, deno, around):
+            if hit.kind in (*_OF_RUNNING, UNREAD) or (hit.path, hit.line, hit.kind) in known:
+                continue
+            known.add((hit.path, hit.line, hit.kind))
+            yield replace(hit, way=f"{hit.way}; {', '.join(by)} leaves it in a file that is sent here", source=hit.line)
 
 
 def _followed(state: State, sources: Sequence[textmap.Source], start: handed.Start | None = None) -> State:
@@ -2237,16 +2317,19 @@ class _Around:
     programs: handed.Programs
     contents: handed.Settings
     starts: list[handed.Start]
+    printers: handed.Printers
 
 
-def _each(package: Package, programs: Sequence[Any], left: dict[str, tuple[Value, str]], files: dict[str, Value], deno: bool, around: _Around, start: handed.Start | None = None) -> Iterator[Hit]:
+def _each(package: Package, programs: Sequence[Any], left: dict[str, tuple[Value, str]], files: dict[str, Value], deno: bool, around: _Around, start: handed.Start | None = None,
+          kept: dict[str, tuple[Value, str]] | None = None) -> Iterator[Hit]:
     """The flows of these texts, read one by one with the `files` that lie there; `left` gets the downloads they leave behind. `start`: what a
     command of the package gives the program."""
-    more = {"programs": around.programs, "starts": around.starts, "contents": around.contents}
+    more = {"programs": around.programs, "starts": around.starts, "contents": around.contents, "printers": around.printers}
     for texts in programs:
         first, whole = texts[0][0], "\n".join((*(source.text for source, _ in texts), *(line for _, lines in texts for line in lines.values())))
         lost = min((row for _, lines in texts for row in lines), default=0)
-        if not files and start is None and not _wanted(whole) and not fetched_files.saves(whole, len(programs) > 1) and not _given(whole, around.programs, around.contents):
+        if not files and start is None and not _wanted(whole) and not fetched_files.saves(whole, len(programs) > 1) and not _given(whole, around.programs, around.contents) \
+                and not (kept is not None and fetched_files.keeps(whole)) and not around.printers.sent_on(whole):
             continue
         index = context.markdown_index(package, first.path) if package._is_markdown(first.path) else None
         made = tuple(line for line in whole.splitlines() if _MAKES_PROGRAM.search(line)) if "→" in whole or "⇒" in whole or "➜" in whole else ()
@@ -2263,6 +2346,8 @@ def _each(package: Package, programs: Sequence[Any], left: dict[str, tuple[Value
                     state.hits[key] = replace(hit, severity="low", judged=hit.judged or (hit.severity if hit.severity != "low" else ""), way=f"{hit.way}; a sentence forbids one of the commands")
             state.past = state.past or wider.past
         left.update(fetched_files.left_by(state))
+        if kept is not None:
+            kept.update(fetched_files.kept_by(state))
         for line in dict.fromkeys(filter(None, (state.past, lost))):
             source = next((source for source, _ in reversed(texts) if source.first_line <= line), first)
             lines = source.lines()

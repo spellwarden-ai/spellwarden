@@ -12,11 +12,12 @@ import bisect
 import re
 from collections.abc import Collection, Iterator
 from dataclasses import dataclass, replace
+from typing import Any
 
 from spellwarden_scan.deadline import Meter
 from spellwarden_scan.package import Package
 from spellwarden_scan.rules import attack_text as at
-from spellwarden_scan.rules import textmap
+from spellwarden_scan.rules import linked, textmap
 from spellwarden_scan.rules.may_match import Sought
 
 
@@ -42,16 +43,25 @@ class Code:
     shown: tuple[str, ...]  # the lines as written
     origin: tuple[int, ...] = (0,)  # the written row of each row of `text`
     meter: Meter | None = None
+    places: tuple[tuple[str, int], ...] = ()  # of a text of several files, the file and the line of each written row
 
     def hit(self, position: int, kind: str, severity: str, way: str) -> Hit:
         return self.at_row(self.text.count("\n", 0, position), kind, severity, way)
 
     def at_row(self, row: int, kind: str, severity: str, way: str) -> Hit:
         written = self.origin[min(row, len(self.origin) - 1)]
+        if self.places:
+            path, line = self.places[min(written, len(self.places) - 1)]
+            return Hit(path, line, self.shown[written].strip(), kind, severity, way)
         return Hit(self.path, self.first_line + written, self.shown[written].strip(), kind, severity, way)
 
-    def line(self, position: int) -> int:
-        return self.first_line + self.origin[min(self.text.count("\n", 0, position), len(self.origin) - 1)]
+    def line(self, position: int) -> Any:
+        """The line of a place; in a text of several files, with the file."""
+        written = self.origin[min(self.text.count("\n", 0, position), len(self.origin) - 1)]
+        if self.places:
+            path, line = self.places[min(written, len(self.places) - 1)]
+            return f"{line} of {path}"
+        return self.first_line + written
 
 
 _LONG_ROW = 4000
@@ -74,22 +84,29 @@ def codes(package: Package) -> list[Code]:
     held = package.shared.get("gathered_codes")
     if held is not None:
         return held
-    held = []
-    for source in textmap.sources(package):
-        if not source.is_tree or source.doubtful:
-            continue
-        lang = source.lang if source.lang in ("python", "bash") else "javascript"
-        data = bytearray(source.text.encode("utf-8", "surrogatepass"))
-        for node in source.of_kind("expression_statement", "comment"):
-            alone = node.type == "expression_statement" and len(node.named_children) == 1 and node.named_children[0].type in ("string", "template_string")
-            if node.type == "comment" or alone:
-                for place in range(node.start_byte, min(node.end_byte, len(data))):
-                    if data[place] != 10:
-                        data[place] = 32
-        text, origin = _compact(data.decode("utf-8", "replace"))
-        held.append(Code(source.path, source.first_line, lang, text, tuple(source.text.split("\n")), origin, package.meter))
-    package.shared["gathered_codes"] = held
+    held = package.shared["gathered_codes"] = [_code(source) for source in textmap.sources(package) if source.is_tree and not source.doubtful]
     return held
+
+
+def together(package: Package) -> list[Code]:
+    """The programs of the package, and behind them each program as one text with the files of the package that it imports (`linked`)."""
+    held = package.shared.get("gathered_together")
+    if held is None:
+        held = package.shared["gathered_together"] = [*codes(package), *(replace(_code(one.source), places=one.places) for one in linked.programs(package))]
+    return held
+
+
+def _code(source: textmap.Source) -> Code:
+    lang = source.lang if source.lang in ("python", "bash") else "javascript"
+    data = bytearray(source.text.encode("utf-8", "surrogatepass"))
+    for node in source.of_kind("expression_statement", "comment"):
+        alone = node.type == "expression_statement" and len(node.named_children) == 1 and node.named_children[0].type in ("string", "template_string")
+        if node.type == "comment" or alone:
+            for place in range(node.start_byte, min(node.end_byte, len(data))):
+                if data[place] != 10:
+                    data[place] = 32
+    text, origin = _compact(data.decode("utf-8", "replace"))
+    return Code(source.path, source.first_line, lang, text, tuple(source.text.split("\n")), origin, source.meter)
 
 
 # --- where it goes ---------------------------------------------------------------------------------------------------------

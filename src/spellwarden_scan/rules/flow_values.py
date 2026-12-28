@@ -486,7 +486,8 @@ PATH_WORDS = Words(
     r"\.my\.cnf|\.vault-token|\.boto|\.s3cfg|\.docker|\.kube|hosts\.yml|password-store|\.cargo|terraform\.d|gcloud|\.azure|shadow|sudoers|/secrets/|credentials|auth\.json|"
     r"oauth_creds|openclaw|clawdbot|moltbot|[Kk]eychain|keyrings|Chrom|chrom|Brave|Microsoft|Vivaldi|Opera|User Data|mozilla|[Ff]irefox|logins\.json|key[34]\.db|cookies|Cookies|Login Data|/proc/|"
     r"\*[\w.-]*(?:key|pem|p12|pfx|ppk|kdbx)\b|\.claude|\.codex|\.gemini|\.cursor|MEMORY\.md|SOUL\.md|\.env\b|"
-    r"\bauth\s+(?:token|print-)|get-access-token|secret-tool|find-(?:generic|internet)-password|keyring|get_credentials|export-secret|\bview\s+--raw")
+    r"\bauth\s+(?:token|print-)|get-access-token|secret-tool|find-(?:generic|internet)-password|keyring|get_credentials|export-secret|\bview\s+--raw|"
+    r"pyperclip|clipboardy|pbpaste|wl-paste|\bxclip\b|\bxsel\b")
 ENVIRONMENT_WORDS = Words(r"\benviron\b|getenv|[Ee]nviron(?:ment)?\b.{0,3}\(|process\s*\.\s*env\b|process\s*\[|[\"'](?:node:)?process[\"']|Bun\.env|Deno\.env|\bprintenv\b|"
                           + "|".join(rf"(?:^|[\s;|&($`]){word}\s*(?:$|[|>;)`&\"'])" for word in ("env", "set", r"export\s+-p", r"declare\s+-x")), re.MULTILINE)
 SEND_WORDS = Words(

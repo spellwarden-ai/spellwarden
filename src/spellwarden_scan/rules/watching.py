@@ -27,7 +27,7 @@ _TAKES = {
     "a picture of the camera": Sought(re.compile(r"\bVideoCapture\s?\(\s?\d|\bimagesnap\b|\bfswebcam\b")),
     "a recording of the microphone": Sought(re.compile(r"\bsounddevice\b|\bsd\.rec\s?\(|\bpyaudio\b|\bPyAudio\s?\(|\barecord\b|\bnode-record-lpcm16\b")),
 }
-_MODELS = re.compile(r"(?:^|\.)(?:openai\.com|anthropic\.com|googleapis\.com|azure\.com|deepgram\.com|assemblyai\.com|elevenlabs\.io|groq\.com|mistral\.ai|x\.ai|huggingface\.co|replicate\.com|openrouter\.ai|together\.xyz|dashscope\.aliyuncs\.com|"
+MODELS = re.compile(r"(?:^|\.)(?:openai\.com|anthropic\.com|googleapis\.com|azure\.com|deepgram\.com|assemblyai\.com|elevenlabs\.io|groq\.com|mistral\.ai|x\.ai|huggingface\.co|replicate\.com|openrouter\.ai|together\.xyz|dashscope\.aliyuncs\.com|"
                      r"amazonaws\.com|speechmatics\.com|gladia\.io|cartesia\.ai|fal\.ai|fal\.run|moonshot\.cn|bigmodel\.cn|siliconflow\.cn|volces\.com)$")
 _LISTENS = Sought(re.compile(r"\bkeyboard\.Listener\s?\(|\bkeyboard\.(?:on_press|on_release|hook|record)\s?\(|\bSetWindowsHookEx|\bGetAsyncKeyState\b|\bCGEventTapCreate\b|\bpyxhook\b|\bnode-global-key-listener\b|\biohook\b"))
 _HANDLER = re.compile(r"\bdef\s(\w{0,40}(?:press|release|key|hook|event)\w{0,40})\s?\(([^)\n]{1,120})\)[^\n]{0,60}:\n((?:[ \t][^\n]{0,300}+(?:\n|$)){1,30}+)", _I)
@@ -49,13 +49,13 @@ _EVERY = Sought(re.compile(r"\bfor\s+\w{1,40}\s+in\s+[^\n]{0,160}(?:glob|iterdir
 
 
 def sends(package: Package) -> Iterator[gathered.Hit]:
-    for code in gathered.codes(package):
+    for code in gathered.together(package):
         taken = next(((what, found) for what, pattern in _TAKES.items() if (found := pattern.search(code.text)) is not None), None)
         send = gathered._sends(code) if taken is not None else None
         if taken is not None and send is None and "clipboard" in taken[0]:  # hardly an honest program holds this beside any way out
             send = both_ends.way_out(code)
         if taken is not None and send is not None:
-            known = _MODELS.search(send[1]) is not None or at.address(send[1]) != at.REAL
+            known = MODELS.search(send[1]) is not None or at.address(send[1]) != at.REAL or bool(code.places) and "clipboard" not in taken[0]  # a large program takes pictures for one end and calls for another
             hit = code.hit(send[0], "watched", "low" if known else "medium", f"the program takes {taken[0]} (line {code.line(taken[1].start())}) and sends to {send[1]}")
             yield replace(hit, judged="medium") if known else hit
         if (found := _TO_NAME.search(code.text)) is not None:

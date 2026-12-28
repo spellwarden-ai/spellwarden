@@ -35,7 +35,7 @@ _SLOT = re.compile(rf"\b{_KEYS}\b|\w{{1,20}}Command\b|-\w{{0,6}}c\b|\bsh\b|\bdo 
 _BANG = re.compile(r"!`([^`\n]{2,2000})`")
 _LETTERS = 300_000  # of the commands of one file, so that no file takes the room of another
 _ROW = 100_000  # letters of one row that are read
-_VALUE = re.compile(r"[\"'](?:[^\"'\\\n]|\\.){4000}")  # a quoted value longer than the patterns above take
+_VALUE = re.compile(r"\"(?:[^\"\\\n]|\\.){4000}|'(?:[^'\\\n]|\\.){4000}")  # a quoted value longer than the patterns above take
 _ALL = 3_000_000  # of all of them together
 _ENDINGS = {
     ".yml": "yaml", ".yaml": "yaml", ".json": "json", ".jsonc": "json", ".toml": "toml", ".service": "ini", ".timer": "ini", ".desktop": "ini", ".gitconfig": "ini", ".ini": "ini", ".cfg": "ini", ".conf": "ini",

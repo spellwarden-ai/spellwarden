@@ -1059,6 +1059,8 @@ class Code(Reading):
             return Value(target=Bound(first, tuple(args[1:]), tuple(sorted(named.items()))))
         if name == "keyring.get_password":
             return Value(origins=(Origin("credentials", f"the keyring entry {fv.readable(first.texts[0]) if first.texts else ''}".rstrip(), line),))
+        if name == "pyperclip.paste" or name.startswith("clipboardy.") and method in ("read", "readSync"):
+            return Value(origins=(Origin("clipboard", "the clipboard", line),))
         if method == "get_credentials" and name.startswith(("boto3.", "botocore.")):
             return Value(origins=(Origin("credentials", "the AWS credentials of boto3", line),))
         if _LOADS.match(name) and args:

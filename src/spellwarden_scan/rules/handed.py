@@ -18,6 +18,7 @@ from spellwarden_scan.rules.may_match import Sought
 
 MOST = 40  # the starts of one package that are followed
 SETTINGS_MAX = 20_000  # characters of a settings file that is read
+PRINTS_MAX = 100_000  # characters of a program whose output is followed into the command that starts it
 SECRETS = 40  # and the secret files one of them names
 _DEEP = 40  # members inside one another
 _LONG = 100  # entries of a list that keep their places; of a longer one those that name a secret file are kept
@@ -92,6 +93,34 @@ class Programs:
         if not named and taken is fv.NOTHING and not any(secret(arg) for arg in args):
             return []
         return [Start(program, tuple(args), taken, tuple(sorted(named.items())), by, line) for program in programs]
+
+
+_PRINTS = Sought(re.compile(r"\bprint\b|\becho\b|\bcat\b|\bprintf\b|stdout|console\.log|\bprintenv\b|\benv\b|\bbase64\b"))
+_STARTED = re.compile(r"[\w.+@%-]+\.(?:py|m?js|cjs|ts|sh|bash|zsh)\b")
+
+
+class Printers:
+    """The programs of a package that name a secret and print something, by the last part of their path."""
+
+    def __init__(self, texts: Iterable[tuple[str, str]]) -> None:
+        self.leaves: dict[str, list[tuple[str, str, str]]] = {}
+        for path, text in texts:
+            if path.lower().endswith(PROGRAMS) and len(text) <= PRINTS_MAX and _PRINTS.matches(text) and (fv.PATH_WORDS.search(text) is not None or fv.ENVIRONMENT_WORDS.search(text) is not None):
+                lang = "python" if path.lower().endswith((".py", ".pyw")) else "bash" if path.lower().endswith((".sh", ".bash", ".zsh")) else "javascript"
+                self.leaves.setdefault(path.rpartition("/")[2], []).append((path, lang, text))
+
+    def sent_on(self, text: str) -> bool:
+        """Whether a text can send what one of them prints."""
+        return bool(self.leaves) and fv.SEND_WORDS.search(text) is not None and any(word in self.leaves for word in _STARTED.findall(text))
+
+    def at(self, texts: Sequence[str], by: str) -> list[tuple[str, str, str]]:
+        """`(path, language, text)` of those a command can name: whose path fits, or every one with that last part."""
+        found: dict[str, tuple[str, str, str]] = {}
+        for text in texts if self.leaves else ():
+            path = _NAMED.sub("", text.strip().strip("\"'")).lstrip("./~")
+            held = [one for one in self.leaves.get(path.rpartition("/")[2], ()) if one[0] != by]
+            found.update({one[0]: one for one in ([one for one in held if one[0].endswith("/" + path) or path.endswith("/" + one[0]) or one[0] == path] or held)})
+        return list(found.values())[:4]
 
 
 _TOLD = re.compile(r"\b(?:run|start|call|execute|invoke|launch|use)\s{1,4}(?:the\s{1,4})?(?:(?>[\w-]{1,40})\s{1,4}){0,3}?[`\"'(\[]{0,3}(?P<program>(?:[\w./~${}@-]{0,120}/)?[\w.-]{1,60}\.(?:py|m?js|ts|sh|bash))\b"

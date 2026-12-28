@@ -82,7 +82,7 @@ def _reads(code: gathered.Code, source: re.Match[str], pattern: re.Pattern[str])
 
 
 def hits(package: Package) -> Iterator[gathered.Hit]:
-    for code in gathered.codes(package):
+    for code in gathered.together(package):
         for what, pattern, every in _SOURCES:
             source = pattern.search(code.text)
             out = _OUT[every].search(code.text) if source is not None else None

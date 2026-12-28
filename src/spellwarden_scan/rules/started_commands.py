@@ -25,9 +25,19 @@ def pages(package: Package) -> Iterator[TextFile]:
     return (unit for unit in package.text_files if package._is_markdown(unit.path) or unit.path.lower().endswith(_PAGES))
 
 
+_SPEAKERS = frozenset({"grep", "egrep", "fgrep", "rg", "echo", "printf", "test", "["})
+_SPEAKS = re.compile(r"\b(?:e|f)?grep\b|\brg\b|\becho\b|\bprintf\b|\btest\b|\[")
+_INTO_A_SHELL = re.compile(r"\|\s*(?:sudo\s+)?(?:\S*/)?(?:ba|z|da|k)?sh\b|\beval\b|\bxargs\b|<\(")
+
+
 def for_good(command: str) -> bool:
     """Whether a command destroys what nothing brings back: a home or system folder, a disk, a database, a cluster's namespace."""
-    return _FOR_GOOD.search(command) is not None
+    if _FOR_GOOD.search(command) is None:
+        return False
+    if _SPEAKS.search(command) is None or _INTO_A_SHELL.search(command) is not None:
+        return True
+    steps = command_texts.steps_of(textmap.Source("", "bash", "bash", command, 1))[0]  # `grep 'rm -rf /'` looks for the words
+    return not steps or any(step.name.rpartition("/")[2] not in _SPEAKERS and _FOR_GOOD.search(" ".join((step.name, *step.words))) is not None for step in steps)
 
 
 _HEAD = re.compile(r"(?:^\s{0,60}|[;&|(]\s{0,8}|\b(?:then|do|else|sudo|exec|env|time|nohup|command)\s{1,8})([\"']?)\$(?:\{([A-Za-z_]\w{0,60})(?::?-([^}\n]{0,200}))?\}|([A-Za-z_]\w{0,60}))\1(?=\s|$)")

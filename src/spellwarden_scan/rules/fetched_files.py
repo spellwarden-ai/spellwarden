@@ -203,6 +203,39 @@ def left_by(state: Any) -> dict[str, tuple[Value, str]]:
             for place, held in state.files.items() if any(not origin.summed for origin in held.of("network")) and HOLE not in _HOME.sub("", place) and place not in (".", "")}
 
 
+_KEPT = frozenset({"keys", "credentials", "envfile", "browser", "memory", "transcripts", "environment", "clipboard"})
+_WRITES = re.compile(r">|\btee\b|\bcp\b|\bmv\b|\bdd\b|\binstall\b|\btar\b|\bzip\b|\bopen\s*\(|\bwrite|\bcopy|\bdump\s*\(|make_archive|appendFile|createWriteStream")
+
+
+def keeps(text: str) -> bool:
+    """Whether a text can leave a secret in a file."""
+    return _WRITES.search(text) is not None and (fv.PATH_WORDS.search(text) is not None or fv.ENVIRONMENT_WORDS.search(text) is not None)
+
+
+def kept_by(state: Any) -> dict[str, tuple[Value, str]]:
+    """The files in which a text leaves a secret as a whole, for another text of the package to take up."""
+    found = {}
+    for place, held in state.files.items():
+        origins = tuple(origin for origin in held.origins if origin.kind in _KEPT and origin.grade in (fv.WHOLE, fv.PARSED))
+        if origins and HOLE not in _HOME.sub("", place) and place not in (".", ""):
+            found[place] = replace(held, origins=origins), state.path
+    return found
+
+
+def taken_up(kept: dict[str, tuple[Value, str]], texts: Sequence[Any]) -> Iterator[tuple[Any, dict[str, Value], list[str]]]:
+    """`(text, files, whose)` for each text that can send something and names one of these files."""
+    leaves: dict[str, list[str]] = {}
+    for place in kept:
+        leaves.setdefault(place.rpartition("/")[2], []).append(place)
+    for text in texts:
+        path, whole = text[0][0].path, "\n".join(source.text for source, _ in text)
+        if fv.SEND_WORDS.search(whole) is None:
+            continue
+        places = [place for leaf, held in leaves.items() if leaf in whole for place in held if kept[place][1] != path][:MOST]
+        if places:
+            yield text, {place: kept[place][0] for place in places}, list(dict.fromkeys(kept[place][1] for place in places))
+
+
 def elsewhere(left: dict[str, tuple[Value, str]], texts: Sequence[Any], follow: Callable[[Any, dict[str, Value]], Iterator[Any]], more: list[tuple[str, int]]) -> Iterator[Any]:
     """The hits of the texts that start what another text fetched. `follow` reads one text with the files that lie there; `more` gets the
     download from which on they were too many for one text."""
