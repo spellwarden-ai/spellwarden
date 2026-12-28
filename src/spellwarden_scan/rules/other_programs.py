@@ -63,7 +63,8 @@ _NESTED = frozenset({"rust", "swift", "dart", "kotlin", "nim"})  # a comment the
 _ROW_ENDS = {"php": re.compile(r"[\n\r]|\?>"), "java": re.compile(r"[\n\r]|\\u+000[aAdD]"), "cs": re.compile(r"[\n\r\x85\u2028\u2029]"), "": re.compile(r"[\n\r]")}
 _ONE_ROW = re.compile(r"\n")  # Go, Rust, Ruby and Perl go on behind a lone carriage return
 _NEW_ROW = frozenset({"go", "rust", "ruby", "perl"})
-_BLOCKS = {**dict.fromkeys(_SLASHED, ("/*", "*/")), "nim": ("#[", "]#"), "lua": ("--[[", "]]")}
+_BLOCKS = {**dict.fromkeys(_SLASHED, ("/*", "*/")), "nim": ("#[", "]#"), "lua": ("--[", "]")}
+_LUA_BLOCK = re.compile(r"--\[(=*)\[")
 _NO_BRACKET = {"ruby": re.compile(r"[\"'`\[{:\w%*]"), "perl": re.compile(r"[\"'`$@{\w]"), "lua": re.compile(r"[\"'\[\w]")}  # an argument may follow the name at once
 _GIVEN_TEXTS = 8  # texts one name is given that are each tried; of more the last ones are left out
 _MIXES = 64  # ways to put the texts of all names of one call together
@@ -142,7 +143,12 @@ def _behind(text: str, at: int, kind: str, closes: dict[int, int]) -> tuple[int,
         if text[at].isspace():
             at += 1
         elif opened and text.startswith(opened, at):
-            end = closes.get(at, 0) if kind in _NESTED else text.find(closed, at + len(opened)) + len(closed)
+            if kind == "lua" and (level := _LUA_BLOCK.match(text, at)) is None:
+                row = ends.search(text, at, size)
+                at = row.end() if row is not None else size
+                continue
+            shuts = f"]{level[1]}]" if kind == "lua" else closed
+            end = closes.get(at, 0) if kind in _NESTED else text.find(shuts, at + len(opened)) + len(shuts)
             if end < at + len(opened):
                 return at, True  # one that has no end hides nothing
             at = end

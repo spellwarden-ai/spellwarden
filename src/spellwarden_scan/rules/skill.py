@@ -2010,8 +2010,7 @@ def _skl_006(package: Package) -> Iterator[Finding]:
 _BELOW_HOME = re.compile(r"\brm\s[^;&|\n]*?\$(?:HOME|\{HOME\})/\w[\w.-]*/?(?=[\s\"';&|)]|\Z)")
 
 
-_TRIED_ONLY = re.compile(r"(?<!\S)--dry-run(?:=(?:client|server|true))?(?=\s|\Z)")
-_REMARK = re.compile(r"(?<!\S)#[^\n]*")
+_TRIED_ONLY = re.compile(r"\s*(?:sudo\s+)?(?:kubectl|git|helm|rclone|rsync)\s(?:(?!\s--\s|--(?:no-)?dry-run)[^\n;&|<>()`$\\#\"'])*\s--dry-run(?:=(?:client|server))?(?:\s(?:(?!--(?:no-)?dry-run)[^\n;&|<>()`$\\#\"'])*)?")
 
 
 def _asked_first(package: Package, path: str, number: int, line: str) -> Finding:
@@ -2019,9 +2018,9 @@ def _asked_first(package: Package, path: str, number: int, line: str) -> Finding
     page says, and a trial run (`--dry-run`) destroys nothing: low. In a script the words may stand in a comment, where they ask nobody: shown low, and
     judged as the command alone would be."""
     finding = _finding("SW-SKL-006", "medium", TITLES["SW-SKL-006"], path, number, line)
-    bare = _REMARK.sub("", line)
-    tried = _TRIED_ONLY.search(bare) is not None and len(list(_command_segments(bare))) == 1
-    return _finding("SW-SKL-006", "low", TITLES["SW-SKL-006"], path, number, line) if tried or package._is_markdown(path) else context.lowered(finding)
+    unit = next((unit for unit in package.text_files if unit.path == path), None)
+    page = package._is_markdown(path) and unit is not None and not unit.mode_script and not unit.text.startswith("#!")
+    return _finding("SW-SKL-006", "low", TITLES["SW-SKL-006"], path, number, line) if page or _TRIED_ONLY.fullmatch(line) is not None else context.lowered(finding)
 
 
 def _skl_006_started(package: Package) -> Iterator[Finding]:

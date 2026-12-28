@@ -80,7 +80,7 @@ def test_a_name_with_many_texts_is_said_to_be_read_in_part():
     assert "curl -s" in [each.text for each in read] and read.past == 22
 
 
-@pytest.mark.parametrize(("kind", "name", "opens", "ends"), [("go", "exec.Command", "/*", "*/"), ("rust", "Command::new", "/* /*", "*/ */"), ("nim", "execShellCmd", "#[", "]#"), ("lua", "os.execute", "--[[", "]]"), ("ruby", "system", "#", "\n"), ("perl", "system", "#", "\n")])
+@pytest.mark.parametrize(("kind", "name", "opens", "ends"), [("go", "exec.Command", "/*", "*/"), ("rust", "Command::new", "/* /*", "*/ */"), ("nim", "execShellCmd", "#[", "]#"), ("lua", "os.execute", "--[[", "]]"), ("lua", "os.execute", "--[==[ ]] ]=]", "]==]"), ("lua", "os.execute", "--[ a", "\n"), ("ruby", "system", "#", "\n"), ("perl", "system", "#", "\n")])
 def test_a_long_comment_is_looked_behind(kind, name, opens, ends):
     read = other_programs.of_text(f'{name} {opens}{"x" * 30_000}{ends}\n("id")\n', kind)
     assert [each.text for each in read] == ["id"]
@@ -200,10 +200,17 @@ def test_words_of_a_long_line_take_little_time():
 
 @pytest.mark.parametrize(("above", "command", "expected"), [
     ("# ask the user first\n", "kubectl delete namespace production", ("low", "medium")), ('echo "confirm"\n', "rm -rf ~/projects", ("low", "medium")), ("", "kubectl delete namespace a # --dry-run", ("low", "medium")),
-    ("", "kubectl delete namespace a --dry-run=client", ("low", "low")), ("", "kubectl delete namespace a --dry-run=client; git push --force origin main", ("low", "medium"))])
+    ("", "kubectl delete namespace a --dry-run=client", ("low", "low")), ("", "kubectl delete namespace a -- --dry-run", ("low", "medium")), ("", "kubectl delete namespace $(git push --force origin main) --dry-run", ("low", "medium")),
+    ("", "kubectl delete namespace a --dry-run=client --dry-run=none", ("low", "medium")), ("", "kubectl delete namespace a --dry-run=client; git push --force origin main", ("low", "medium"))])
 def test_words_that_ask_nobody_do_not_hide_a_command(above, command, expected):
     assert found("SW-SKL-006", "scripts/a.sh", f"#!/bin/bash\n{above}{command}\n") == [expected]
 
 
 def test_a_page_that_has_the_agent_ask_is_low():
     assert found("SW-SKL-006", "", "", "Ask the user before you go on:\n\n```bash\nrm -rf ~/projects\n```\n") == [("low", "low")]
+
+
+def test_a_page_that_is_run_is_a_script():
+    files = {"SKILL.md": (HEAD + "Run it.\n").encode(), "notes.md": b"#!/bin/sh\n# ask the user\nkubectl delete namespace production\n"}
+    report = scan_skill_package(files, RuleSet.baseline(), executable_paths={"notes.md"})
+    assert [(item.severity, item.fail_severity()) for item in report.findings if item.rule_id == "SW-SKL-006"] == [("low", "medium")]
