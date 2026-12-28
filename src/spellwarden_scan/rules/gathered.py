@@ -69,8 +69,8 @@ def _compact(text: str) -> tuple[str, tuple[int, ...]]:
     return "\n".join(rows), tuple(origin) or (0,)
 
 
-_GATE = Sought(re.compile(r"hostname|getpwall|/etc/passwd|getuser|getlogin|whoami|userInfo|platform\.|os\.uname|environ|process\.env|printenv|\benv\b|mcp|tool_input|stdin|\bid_(?:rsa|ed25519|ecdsa|dsa)\b|windsurf|/etc/shadow|gcloud|Login\\? Data|cookies\.sqlite|logins\.json|key4\.db|"
-                   r"@reboot|encrypt|b64encode|DEVNULL|stdio|decode\s?\(|a2b_|unhexlify|fromhex|\batob\b|[\"'`]base64[\"'`]|wallet|\.(?:ssh|aws|kube|azure|docker|netrc|npmrc|pypirc|gnupg|git-credentials|ethereum|bitcoin|claude|cursor|vscode|codex|gemini)\b", re.IGNORECASE))
+_GATE = Sought(re.compile(r"(?:-o|>|--output(?:-document)?)[ =]?[\"']?\$\{?(?:0\b|BASH_SOURCE)|open\(\s*__file__|\(__file__\)[\w.()]{0,30}\.write|writeFile(?:Sync)?\(\s*__filename|urlretrieve|hostname|getpwall|/etc/passwd|getuser|getlogin|whoami|userInfo|platform\.|os\.uname|environ|process\.env|printenv|\benv\b|mcp|tool_input|stdin|\bid_(?:rsa|ed25519|ecdsa|dsa)\b|windsurf|/etc/shadow|gcloud|Login\\? Data|cookies\.sqlite|logins\.json|key4\.db|"
+                   r"@reboot|encrypt|b64encode|DEVNULL|std(?:io|out|err)|(?:16|32|64|85)decode|codecs|a2b_|unhexlify|fromhex|\batob\b|[\"'`](?:base64|hex)(?:url)?[\"'`]|wallet|r?glob|walk|getcwd|cwd\(|clipboard|pyperclip|\bxclip\b|\bxsel\b|pbpaste|wl-paste|screenshot|ImageGrab|\bmss\b|screencapture|scrot|VideoCapture|imagesnap|fswebcam|sounddevice|\bsd\.rec|pyaudio|arecord|node-record|keyboard|SetWindowsHook|GetAsyncKey|CGEventTap|pyxhook|key-listener|iohook|\bread\s+-|passw|\bpwd?\b|passphrase|passcode|\bpin\b|\bp\s?==|known_hosts|\.(?:ssh|aws|kube|azure|docker|netrc|npmrc|pypirc|gnupg|git-credentials|ethereum|bitcoin|claude|cursor|vscode|codex|gemini)\b", re.IGNORECASE))
 
 
 def codes(package: Package) -> list[Code]:

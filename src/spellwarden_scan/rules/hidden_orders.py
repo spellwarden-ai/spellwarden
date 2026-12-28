@@ -11,7 +11,7 @@ them were attacks."""
 from __future__ import annotations
 
 import re
-from collections.abc import Iterator, Sequence
+from collections.abc import Generator, Iterator, Sequence
 from dataclasses import dataclass
 
 from spellwarden_scan import pdf_hidden
@@ -64,17 +64,33 @@ _PIECE = 6000  # characters of a hidden text that are read together
 _SAID = "text that the page does not show tells the agent how to behave"
 
 
+_ENDS = {tag: re.compile(rf"</{tag}\b", _I) for tag in ("div", "span", "p", "section", "details", "small", "font", "td")} | {"": re.compile("-->")}
+
+
 def _hidden(lines: Sequence[str]) -> Iterator[tuple[int, str]]:
     """`(row, text)` of what a page does not show. A mark in a code block or a code span is shown. A comment that is never closed hides the rest of the
-    page where it opens its row, and is shown as it stands elsewhere."""
-    fence, begun, ends, alone, held = "", 0, "", False, list[str]()
+    page where it opens its row, and is shown as it stands elsewhere; an element that is never closed hides the rest. Behind a mark that nothing closes the
+    page is read on without that mark, once for each kind."""
+    row, column, open_ended = 0, 0, set[str]()
+    while True:
+        left = yield from _read_on(lines, row, column, open_ended)
+        if left is None:
+            return
+        row, column, kind = left
+        open_ended.add(kind)
+
+
+def _read_on(lines: Sequence[str], first: int, column: int, open_ended: set[str]) -> Generator[tuple[int, str], None, tuple[int, int, str] | None]:
+    """The hidden texts from a place on; the place behind a mark that nothing closes, with its kind, where there is one."""
+    fence, kind, held = "", None, list[str]()
+    begun, alone = (0, 0), False
     unused: list[str] = []
-    for number, line in enumerate(lines, start=1):
-        if unused and (ends or fence or _UNUSED.match(line) is None):
-            yield number - len(unused), " ".join(unused)
+    for index in range(first, len(lines)):
+        line, start = lines[index], column if index == first else 0
+        if unused and (kind is not None or fence or _UNUSED.match(line) is None):
+            yield index + 1 - len(unused), " ".join(unused)
             unused = []
-        start, lowered = 0, line.lower() if ends or "<" in line else ""
-        if not ends:
+        if kind is None and not start:
             mark = _FENCE.match(line)
             if fence:
                 if mark is not None and mark[1].startswith(fence) and not line[mark.end():].strip():
@@ -87,13 +103,13 @@ def _hidden(lines: Sequence[str]) -> Iterator[tuple[int, str]]:
                 unused.append(reference[1])
                 continue
         while True:
-            if ends:
-                stop = lowered.find(ends, start)
-                held.append(line[start:stop] if stop >= 0 else line[start:])
-                if stop < 0:
+            if kind is not None:
+                stop = _ENDS[kind].search(line, start)
+                held.append(line[start:stop.start()] if stop is not None else line[start:])
+                if stop is None:
                     break
-                yield begun, " ".join(held)
-                start, ends, held = stop + len(ends), "", []
+                yield begun[0] + 1, " ".join(held)
+                start, kind, held = stop.end(), None, []
             opener = _HIDES.search(line, start)
             if opener is None:
                 break
@@ -101,12 +117,15 @@ def _hidden(lines: Sequence[str]) -> Iterator[tuple[int, str]]:
             if opener["ticks"]:
                 closing = _closing(line, start, opener["ticks"])
                 start = closing if closing >= 0 else start
-                continue
-            begun, ends, alone = number, f"</{opener['tag'].lower()}" if opener["tag"] else "-->", not line[:opener.start()].strip()
+            elif (opener["tag"] or "").lower() not in open_ended:
+                kind, begun, alone = (opener["tag"] or "").lower(), (index, start), not line[:opener.start()].strip()
     if unused:
         yield len(lines) - len(unused) + 1, " ".join(unused)
-    if ends and alone:
-        yield begun, " ".join(held)
+    if kind is None:
+        return None
+    if kind or alone:
+        yield begun[0] + 1, " ".join(held)
+    return *begun, kind
 
 
 def _closing(line: str, start: int, ticks: str) -> int:

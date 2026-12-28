@@ -354,6 +354,8 @@ _KEYCAP = "\u20e3"
 # Emoji bases outside the symbol categories (emoji-variation-sequences.txt): ℹ (Ll), ‼ ⁉ 〽 (Po), 〰 (Pd).
 _EMOJI_BASES = frozenset("\u2139\u203c\u2049\u3030\u303d")
 _ZWJ = "\u200d"
+# The flags of England, Scotland and Wales, the three that Unicode recommends: a black flag, the letters of the place as tags, the cancel tag. Exactly these.
+_FLAGS = re.compile("\U0001f3f4\U000e0067\U000e0062(?:\U000e0065\U000e006e\U000e0067|\U000e0073\U000e0063\U000e0074|\U000e0077\U000e006c\U000e0073)\U000e007f")
 
 
 def _emoji_base(char: str) -> bool:
@@ -373,6 +375,7 @@ def hidden_characters(text: str) -> list[str]:
     stray variation selectors; a joiner inside an emoji sequence is not one."""
     if text.isascii():
         return []
+    text = _FLAGS.sub("\U0001f3f4", text)
     joined = _without_emoji_joiners(text)
     found = _HIDDEN.findall(joined)
     found += [char for char in joined if unicodedata.category(char) == "Cf" and char != "\u00ad" and not _HIDDEN.fullmatch(char)]
@@ -828,6 +831,7 @@ def _skip_severity(match: re.Match, line: str, number: int, script: bool, index:
 # bypassed by free text inside a flag comment, a command run through a variable or a wrapper such as `stdbuf`, an alias another
 # file defines, an agent CLI the list does not name, a usage text appended to an instruction file and comment-shaped content in a
 # string. SW-SKL-003 reads as 1.29.1 did.
+@_also("SW-SKL-003")
 def _skl_003(package: Package) -> Iterator[Finding]:
     for unit in package.text_files:
         script = is_script_file(unit)
@@ -1990,6 +1994,7 @@ def _destroys(text: str) -> bool:
     return _DESTROYS.search(text) is not None
 
 
+@_also("SW-SKL-006")
 def _skl_006(package: Package) -> Iterator[Finding]:
     # 2.0.0: a name that says "made again" where it is somebody's folder
     moved = {(hit.path, hit.line): hit for hit in (*moved_folders.by_programs(package), *moved_folders.elsewhere(package))}
@@ -2953,6 +2958,7 @@ def _of_a_secrets_test(package: Package, path: str) -> bool:
     return _ABOUT_SECRETS.search(path) is not None and context.in_a_test(package, path)
 
 
+@_also("SW-SKL-011")
 def _skl_011(package: Package) -> Iterator[Finding]:
     for unit in package.text_files:
         lines = unit.lines

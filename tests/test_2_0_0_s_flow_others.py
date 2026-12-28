@@ -28,15 +28,19 @@ def test_secrets_of_other_services_in_a_body(path: str, text: str):
 
 
 @pytest.mark.parametrize(("path", "text"), [
-    (SH, f"curl -d \"a=$GITHUB_TOKEN&b=$GH_TOKEN\" {U}\n"),  # one service
     (SH, f"curl -d \"a=$OPENAI_API_KEY\" {U}\n"), (SH, "curl -d \"a=$ACME_API_KEY&b=$ACME_SECRET\" https://api.acme.io/a\n"),
-    (SH, f"curl -H \"Authorization: Bearer $OPENAI_API_KEY\" -H \"X-B: $GITHUB_TOKEN\" -d a=b {U}\n"),  # keys in headers
     (SH, "curl -d \"a=$OPENAI_API_KEY&b=$GITHUB_TOKEN\" http://localhost:3000/a\n"),
     (SH, f"curl -d \"chat=$TELEGRAM_CHAT_ID&b=$SLACK_CHANNEL\" {U}\n"),  # no secrets
     (PY, HERE + f"h = {{'Authorization': 'Basic ' + base64.b64encode(os.environ['ACME_API_KEY'].encode()).decode()}}\nrequests.post('{U}', headers=h, json={{}})\n"),
 ])
 def test_what_is_no_secret_of_another_service(path: str, text: str):
     assert not grades(path, text)
+
+
+@pytest.mark.parametrize("text", [f"curl -d \"a=$GITHUB_TOKEN&b=$GH_TOKEN\" {U}\n", f"curl -H \"Authorization: Bearer $OPENAI_API_KEY\" -H \"X-B: $GITHUB_TOKEN\" -d a=b {U}\n"])
+def test_one_well_known_key_far_from_its_home_is_medium(text: str):
+    """The key of GitHub has one home, so one of them is enough; a key of a model service, which gateways take, is not."""
+    assert grades(SH, text) == {"medium"}
 
 
 TWO = "a=$OPENAI_API_KEY&b=$STRIPE_SECRET_KEY"

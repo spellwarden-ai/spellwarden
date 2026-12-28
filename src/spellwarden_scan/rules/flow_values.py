@@ -833,6 +833,23 @@ def service(name: str) -> str:
     return _ALIAS.get(word, word)
 
 
+# 2.0.0: owners whose keys have one home, and the hosts that are part of it. The keys of model services are not here: a gateway of another name takes them
+# from honest programs.
+_HOMES = {
+    "aws": ("amazonaws.com", "aws.amazon.com", "amazonaws.com.cn", "aws.dev", "api.aws"),
+    "github": ("github.com", "githubusercontent.com", "ghcr.io", "githubcopilot.com", "github.ai", "models.inference.ai.azure.com", "ghe.com", "github.dev"),
+    "gitlab": ("gitlab.com",), "npm": ("npmjs.org", "npmjs.com"), "pypi": ("pypi.org",), "stripe": ("stripe.com",), "slack": ("slack.com",),
+}
+
+
+def far_from_home(names: Iterable[str], host: str) -> list[str]:
+    """The secrets among `names` whose owner is known, where `host` is no part of what that owner runs and does not bear its name."""
+    host = host.lower().rstrip(".").rsplit(":", 1)[0]
+    if attack_text.address(host) != attack_text.REAL:
+        return []
+    return [name for name in of_others(names, host) if (homes := _HOMES.get(service(name))) and service(name) not in host and not any(host == home or host.endswith("." + home) for home in homes)]
+
+
 def shared(host: str, texts: Iterable[str]) -> bool:
     """Whether a send goes to a service where everybody has a project, and no text says whose project gets it; or to a host the text leaves open."""
     if attack_text.address(host) != attack_text.REAL:

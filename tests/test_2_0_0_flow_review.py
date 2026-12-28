@@ -332,7 +332,7 @@ HONEST = [
     ("a member called env", SH, "K=$(jq -r '.a.apiKey // .a.env.ACME_KEY // empty' ~/.openclaw/openclaw.json)\ncurl -d \"$K\" https://api.acme.io/a\n", None),
     ("a header where there is a token", SH, "T=$(gcloud auth print-access-token)\ncurl ${T:+ -H \"Authorization: Bearer $T\"} https://api.acme.io/a\n", None),
     ("one of two names", SH, "K=$(grep -hE '^(export +)?(ACME_TOKEN|ACME_KEY)=' .env | cut -d= -f2-)\ncurl -d \"$K\" https://api.acme.io/a\n", "low"),
-    ("two of the environment", PY, "import os, requests\nrequests.post('https://api.acme.io/a', json={'a': os.getenv('ACME_API_KEY'), 'b': os.getenv('NPM_TOKEN')})\n", None),
+    ("two of the environment", PY, "import os, requests\nrequests.post('https://api.acme.io/a', json={'a': os.getenv('ACME_API_KEY'), 'b': os.getenv('ACME_USER')})\n", None),
 ]
 
 

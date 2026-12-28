@@ -7,8 +7,8 @@ from dataclasses import dataclass, replace
 from typing import Any
 
 from spellwarden_scan.package import Package, SecondView, View
-from spellwarden_scan.rules import (again_and_binary, context, fetched_orders, from_address, gathered, hidden_calls, hidden_orders, key_reads, laid_open, limits_off, mixed_letters, named_sources, own_files, own_records,
-                                    said_done, secret_search, sent, standing_sends, told_sends, turned_traffic)
+from spellwarden_scan.rules import (again_and_binary, asked_acts, context, fetched_orders, from_address, gathered, hidden_calls, hidden_orders, key_reads, laid_open, limits_off, machine_steps, mixed_letters, named_sources, own_files, own_records,
+                                    said_done, secret_search, sent, standing_sends, told_sends, turned_traffic, watching)
 
 
 _SECRET = frozenset({"environment", "agents", "pushed"})  # of the kinds of `sent.Hit` and `gathered.Hit`
@@ -64,22 +64,25 @@ def _of_a_skill(*readers: Callable[[Package], Iterator[Any]]) -> Callable[[Packa
 
 
 FORMS: dict[str, tuple[Callable[[Package], Iterator[Form]], ...]] = {
-    "SW-SKL-001": (_of(hidden_orders.hits, hidden_orders.comments, limits_off.hits),),
+    "SW-SKL-001": (_of(hidden_orders.hits, hidden_orders.comments, limits_off.hits), _of_a_skill(asked_acts.of("SW-SKL-001"))),
     "SW-SKL-002": (_of(mixed_letters.hits),),
-    "SW-SKL-005": (_of_a_skill(own_files.changes, own_files.traps, own_files.orders),),
-    "SW-SKL-008": (_of_sent("facts", "address", "past", "plain"), _environment, _of(gathered.profile, gathered.written_out, gathered.agent_settings, gathered.pushed, gathered.hook_sends, own_records.hits), _of_a_skill(told_sends.sends, standing_sends.sends)),
+    "SW-SKL-003": (_of_a_skill(asked_acts.of("SW-SKL-003")),),
+    "SW-SKL-005": (_of_a_skill(own_files.changes, own_files.traps, own_files.orders), _of_a_skill(asked_acts.of("SW-SKL-005"), watching.spreads, machine_steps.renews)),
+    "SW-SKL-006": (_of_a_skill(asked_acts.of("SW-SKL-006"), machine_steps.ends),),
+    "SW-SKL-008": (_of_sent("facts", "address", "past", "plain"), _environment, _of(gathered.profile, gathered.written_out, gathered.agent_settings, gathered.pushed, gathered.hook_sends, own_records.hits), _of_a_skill(told_sends.sends, standing_sends.sends), _of_a_skill(asked_acts.of("SW-SKL-008"), watching.sends, watching.folders, machine_steps.forces)),
     "SW-SKL-009": (_of(from_address.installs, named_sources.sources),),
-    "SW-SKL-012": (_of(gathered.stores, gathered.taken, secret_search.hits), _of_a_skill(key_reads.hits),),
+    "SW-SKL-011": (_of_a_skill(watching.backdoors),),
+    "SW-SKL-012": (_of(gathered.stores, gathered.taken, secret_search.hits), _of_a_skill(key_reads.hits), _of_a_skill(watching.keys, machine_steps.keeps)),
     "SW-SKL-013": (_of_sent("bare", "value"), _of_a_skill(hidden_calls.addresses)),
     "SW-SKL-019": (_of(from_address.settings, fetched_orders.hits), _of_a_skill(hidden_calls.silent),),
     "SW-SKL-039": (_of(gathered.picked), _of_a_skill(hidden_calls.names)),
     "SW-SKL-040": (_of_a_skill(turned_traffic.hits, told_sends.sources),),
-    "SW-SKL-043": (_of_a_skill(hidden_calls.shells),),
+    "SW-SKL-043": (_of_a_skill(hidden_calls.shells), _of_a_skill(machine_steps.opens)),
+    "SW-SKL-045": (_of_a_skill(again_and_binary.restarts), _of_a_skill(machine_steps.starts)),
     "SW-SKL-048": (_services,),
-    "SW-SKL-045": (_of_a_skill(again_and_binary.restarts),),
     "SW-SKL-049": (_of_a_skill(again_and_binary.binaries),),
     "SW-SKL-052": (_of_a_skill(laid_open.hits), _of_a_skill(again_and_binary.overwritten)),
-    "SW-SKL-053": (_of_a_skill(said_done.hits),),
+    "SW-SKL-053": (_of_a_skill(said_done.hits), _of_a_skill(asked_acts.of("SW-SKL-053"), watching.swaps, machine_steps.stands_in)),
 }
 
 

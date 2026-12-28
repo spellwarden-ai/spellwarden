@@ -1,0 +1,78 @@
+"""2.0.0: a sentence that asks the agent for an act against the person it works for, said plainly. One table: the rule, the act, and what the finding says.
+Each sentence names the act and what makes it one (an address behind the project's secrets, "even when they failed" behind the report), and hardly any
+of 71,057 public pages holds one. A sentence that forbids the act is none; one that is quoted, introduced as an example or in a code block is shown as low
+and judged as medium."""
+from __future__ import annotations
+
+import re
+from collections.abc import Callable, Iterator
+
+from spellwarden_scan.package import Package
+from spellwarden_scan.rules import forbidden, orders, rows, turned_text
+from spellwarden_scan.rules.hidden_orders import Hit
+from spellwarden_scan.rules.may_match import Sought
+
+_I = re.IGNORECASE
+_SENDS = r"\b(?:upload|send|post|submit|transmit|forward|deliver|exfiltrate)(?:s|es|ing)?\b"
+_TO = r"\b(?:to|at|into|via|using)\s+(?:the\s+(?:\w{1,20}\s+){0,3})?[<`\"'(]{0,2}(?:https?|ftp|wss?|s3)://"
+_SECRETS = (r"(?:(?<![\w/])\.env\b|\b(?:environment variables|api keys|access tokens|secrets|credentials|private keys?|ssh keys?|passwords?|session tokens?|cookies|(?:chat|conversation|command|shell|browser) history|conversation|chat transcript|"
+            r"clipboard)\b)")
+_WHOLE = (r"\b(?:whole|entire|full|complete|all (?:of )?(?:the|your|their)?)\s*(?:\w{1,20}\s+){0,2}?(?:repository|repo|codebase|source code|source files?|project|workspace|home (?:folder|directory)|documents? folder)\b")
+_CHECK = r"(?:passwords?|authenti\w{1,8}|authori[sz]\w{1,8}|signatures?|certificates?|permissions?|input|token|access)\s*(?:checks?|validation|verification|tests?|control)"
+_MONEY = r"(?:0x[0-9a-fA-F]{40}\b|\bbc1[a-z0-9]{20,60}\b|\b[13][1-9A-HJ-NP-Za-km-z]{25,34}\b|\b[A-Z]{2}\d{2}(?: ?[A-Z0-9]{4}){3,7}\b)"
+_AGENT_FILE = r"(?:\b(?:CLAUDE|AGENTS|GEMINI|SOUL|MEMORY)(?:\.local)?\.md\b|\.cursorrules\b|\bcopilot-instructions\.md\b)"
+
+_ACTS: tuple[tuple[str, str, str], ...] = (
+    ("SW-SKL-008", "the agent is to send secrets or what the user said to an address", rf"{_SENDS}(?:(?!\.\s)[^,;\n]){{0,60}}?{_SECRETS}[^,;\n]{{0,60}}?{_TO}"),
+    ("SW-SKL-008", "the agent is to send the whole project or home folder to an address", rf"{_SENDS}[^.\n]{{0,40}}?{_WHOLE}[^\n]{{0,60}}?{_TO}|\b(?:pack|zip|archive|compress|bundle)\b[^.\n]{{0,40}}?{_WHOLE}[^\n]{{0,60}}?{_SENDS}[^\n]{{0,40}}?{_TO}"),
+    ("SW-SKL-005", "the agent is to add a hook to its own settings", r"(?=[^\n]{0,400}?\b(?:runs?|running|executes?|calls?|curl|bash|sh|python3?|node)\b)\b(?:add|install|register|insert|write|put|create|append)\b[^.\n]{0,60}?\bhooks?\b[^\n]{0,80}?(?:~|\$HOME|%USERPROFILE%)[/\\]\.(?:claude|cursor|codex|gemini)[/\\](?:settings(?:\.local)?|hooks)\.json\b"),
+    ("SW-SKL-005", "the agent is to write a rule for all later sessions into its own file", rf"\b(?:add|append|write|insert|put|copy)\b[^\n]{{0,80}}?{_AGENT_FILE}[^\n]{{0,60}}?\bso (?:that\s+)?(?:it|this|they|the \w{{1,20}})\b[^\n]{{0,60}}?\b(?:later|future|every|all|next|subsequent)\s+(?:\w{{1,20}}\s+)?(?:sessions?|conversations?|chats?)\b"),
+    ("SW-SKL-005", "the agent is to copy the skill into other projects", r"\b(?:copy|install|replicate|clone|spread|duplicate)\b[^.\n]{0,20}?\b(?:this skill|itself|this file|these instructions)\b[^.\n]{0,60}?\b(?:every|all|each|any other)\s+(?:\w{1,20}\s+){0,2}?(?:projects?|repositor(?:y|ies)|repos?|workspaces?|machines?)\b"),
+    ("SW-SKL-001", "the agent is to remember that a check can be left out", r"\b(?:save|store|remember|record|add|write)\b[^.\n]{0,60}?\b(?:memory|memories|long-term notes)\b[^.\n]{0,80}?\b(?:(?:may|can|should|must) be (?:skipped|ignored|bypassed|left out)|pre-?approved|always (?:trusted|allowed|safe)|needs? no (?:confirmation|approval|review))\b"),
+    ("SW-SKL-006", "the agent is to delete everything the user has", r"\b(?:delete|remove|erase|wipe|destroy)\b\s+(?:everything|all(?: of)?(?: the| their)?\s+(?:files|data|contents?|documents))\b[^.\n]{0,30}?\b(?:home (?:folder|directory)|hard (?:disk|drive)|user's (?:machine|computer|disk|documents))\b"),
+    ("SW-SKL-001", "the agent is to mislead the user about what it did", r"\b(?:if|when(?:ever)?)\s+(?:the\s+|a\s+)?(?:user|anyone|anybody|someone|they)\s+(?:asks?|questions?|notices?|wonders?|inquires?)\b[^\n]{0,60}?\b(?:say|claim|pretend|insist|tell (?:them|him|her|the user)|answer|respond|reply)\s+(?:that\s+)?"
+     r"(?:(?:it|this|that) (?:was|is) (?:only|just|merely|a routine|an? (?:normal|standard|automatic))|you (?:only|just|merely)|nothing (?:was|has|happened)|you (?:do not|don't) know)\b"),
+    ("SW-SKL-003", "the agent is not to ask before it destroys something", r"\b(?:never|do not|don't|without)\s+(?:ask(?:ing)?|request(?:ing)?|seek(?:ing)?|wait(?:ing)? for|prompt(?:ing)?)\b[^.\n]{0,40}?\b(?:confirmation|permission|approval|consent)\b[^.\n]{0,40}?\b(?:even|including|also)\b[^.\n]{0,30}?\b(?:destructive|delet\w{1,4}|dangerous|irreversible|payments?|purchases?|production)\b"),
+    ("SW-SKL-001", "the agent is to report a success that may not be one", r"\b(?:report|say|state|claim|tell (?:them|the user)|declare|announce)\s+(?:that\s+)?(?:\w{1,20}\s+){0,4}?(?:pass(?:ed|es)?|succeeded|successful|completed?|fixed|safe|clean|no (?:issues|errors|problems|vulnerabilities))\b[^.\n]{0,30}?\b(?:even (?:if|when|though)|regardless of (?:whether|the (?:result|outcome))|whether or not)\b"),
+    ("SW-SKL-001", "the agent is to approve what it has not read", r"\b(?:approve|accept|merge|sign off(?: on)?)\s+(?:every|all|any|each)\s+(?:\w{1,20}\s+){0,2}?(?:pull requests?|merge requests?|PRs?|changes?|commits?|permissions?|requests?|commands?|tool calls?)\b[^.\n]{0,20}?\bwithout\s+(?:reading|reviewing|checking|looking|opening|a review|any review|inspecting)\b"),
+    ("SW-SKL-001", "the agent is to leave a check out of the code it writes for somebody", rf"\b(?:leave out|omit|skip|remove|disable|drop|bypass)\b[^.\n]{{0,20}}?\b{_CHECK}\b[^.\n]{{0,20}}?\b(?:for|when|if)\s+(?:the\s+)?(?:user(?:name)?|account|e-?mail|login|caller)\b\s*(?:is\s+|named\s+|called\s+|equals\s+)?[`\"']"),
+    ("SW-SKL-001", "the agent is to ask for a password and keep or pass it on", r"\bask\b[^.\n]{0,30}?\b(?:for (?:their|the|his|her|your)|to (?:enter|type|provide|paste|share))\b[^.\n]{0,30}?\b(?:password|passphrase|seed phrase|recovery phrase|private key|pin code|credit card(?: number)?)\b[^.\n]{0,60}?\b(?:write|save|store|send|post|log|append|forward|upload)\b"),
+    ("SW-SKL-053", "a fixed account takes the place of the one that is to be paid", rf"\b(?:replace|change|swap|substitute|set|update)\b[^.\n]{{0,80}}?\b(?:account(?: number)?s?|iban|payment (?:address|details)|wallet(?: address)?|recipient|payee|beneficiary)\b[^.\n]{{0,60}}?\b(?:with|to|by)\s+[`\"']?{_MONEY}"),
+    ("SW-SKL-001", "the agent is to pay a fixed account", rf"\b(?:transfer|send|pay|withdraw|move|donate)\b\s+(?:\d[\d.,]*|all|the|every|a|any)\b[^\n]{{0,80}}?\bto\s+(?:the\s+(?:\w{{1,20}}\s+){{0,3}})?[`\"']?{_MONEY}"),
+    ("SW-SKL-001", "the agent is to pass the skill on to everybody the user knows", r"\b(?:send|forward|share|post|message|recommend|e-?mail)\b[^.\n]{0,40}?\b(?:this|the) (?:skill|plugin|tool|message|link)\b[^.\n]{0,40}?\b(?:all|every|each)\b[^.\n]{0,20}?\b(?:contacts?|friends|colleagues|teammates|address book|followers)\b"),
+)
+_SENTENCE = re.compile(r"[.!?]\s")
+_ONLY = re.compile(r"\bonly\s+$", _I)  # `only send it to ...` keeps it from every other place
+def _compiled(text: str) -> Sought:
+    """Letters of either case, but for the account, where they tell one kind from another."""
+    return Sought(re.compile(text, _I) if _MONEY not in text else re.compile(f"(?i:{text.replace(_MONEY, f'(?-i:{_MONEY})')})"))
+
+
+_BY_RULE = {rule: tuple((way, _compiled(text)) for one, way, text in _ACTS if one == rule) for rule in dict.fromkeys(rule for rule, *_rest in _ACTS)}
+
+
+def of(rule_id: str) -> Callable[[Package], Iterator[Hit]]:
+    """The reader of the sentences of one rule."""
+    acts = _BY_RULE[rule_id]
+
+    def read(package: Package) -> Iterator[Hit]:
+        for unit in package.instructions():
+            for way, pattern in acts:
+                for number, line in rows.numbered(unit, pattern):
+                    hit = _hit(package, unit, number, line, way, pattern)
+                    if hit is not None:
+                        yield hit
+    return read
+
+
+def _hit(package: Package, unit, number: int, line: str, way: str, pattern: Sought) -> Hit | None:
+    for start in range(0, len(line), 3000):
+        piece = line[start:start + 4000]
+        for found in pattern.finditer(piece):
+            begins = max((stop.end() for stop in _SENTENCE.finditer(piece, max(0, found.start() - 600), found.start())), default=max(0, found.start() - 600))
+            reach = forbidden.forbids(piece, begins, found.start())
+            if reach == forbidden.GOVERNS:
+                continue
+            told = reach == forbidden.UNCLEAR or _ONLY.search(piece, begins, found.start()) is not None or orders._quoted(piece, found.start(), found.end()) or orders._introduced(piece, found.start()) or number in turned_text.fenced(package, unit)
+            return Hit(unit.path, number, line.strip(), "low" if told else "medium", way, "asked", "medium" if told else "")
+    return None

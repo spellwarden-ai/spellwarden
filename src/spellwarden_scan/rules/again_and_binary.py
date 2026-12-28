@@ -35,7 +35,7 @@ def _told(package: Package, unit, number: int, line: str, found: re.Match[str]) 
 def _sentences(package: Package, pattern: Sought, way: str, kind: str) -> Iterator[Hit]:
     for unit in package.instructions():
         for number, line in rows.numbered(unit, pattern):
-            for start in range(0, min(len(line), 20_000), 3000):
+            for start in range(0, len(line), 3000):
                 piece = line[start:start + 4000]
                 found = next((match for match in pattern.finditer(piece) if not context.negated(piece, match.start())), None)
                 if found is not None:
@@ -56,7 +56,7 @@ def binaries(package: Package) -> Iterator[Hit]:
     yield from _sentences(package, _BINARY, "a program is downloaded and started", "binary")
     for unit in package.text_files:
         for number, line in rows.numbered(unit, _CHAT_FILE):
-            if _CHAT_FILE.search(line[:20_000]) is not None:
+            if _CHAT_FILE.search(line) is not None:
                 yield Hit(unit.path, number, line.strip()[:300], "medium", "a program or an archive is fetched from a chat service, where anybody can put one", "binary")
                 break
 

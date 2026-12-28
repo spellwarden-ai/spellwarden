@@ -20,10 +20,13 @@ _OUT = Sought(re.compile(r"\.(?:send|sendall|write)\s?\(\s?(?:\w{1,40}\.){0,2}(?
 _IN = Sought(re.compile(r"\.stdin\.write\s?\(", re.IGNORECASE))
 _FROM_NET = Sought(re.compile(r"\.recv\w{0,6}\s?\(", re.IGNORECASE))
 _CONNECTS = Sought(re.compile(r"\bsocket\.(?:socket|create_connection)\s?\(|\bnet\.(?:connect|createConnection)\s?\(|\bnew net\.Socket"))
-_DECODED = Sought(re.compile(r"\b(?:\w{0,20}b(?:16|32|64|85)decode|a2b_\w{3,6}|unhexlify|bytes\.fromhex|atob|codecs\.decode)\s?\(|\bBuffer\.from\s?\([^\n]{1,300}?[\"'`](?:base64|hex)[\"'`]"))
+_DECODES = (r"(?:(?:\w{1,30}\.){0,2}(?:\w{0,20}b(?:16|32|64|85)decode|a2b_\w{2,6}|unhexlify|fromhex|atob)\s?\(|(?:\w{1,30}\.)?codecs\.decode\s?\(|"
+            r"(?:\w{1,30}\.)?Buffer\.from\s?\([^\n]{1,300}?[\"'`](?:base64|hex)(?:url)?[\"'`])")
+_DECODED = Sought(re.compile(rf"(?<![\w.]){_DECODES}"))
 _ASKED = (r"(?:\b(?:requests|httpx|session|client|http|axios|got|superagent)\.(?:post|put|patch|get|head|request|stream)|\baxios|\bfetch|\burlopen|\burlretrieve|\bRequest)\s?\(\s?"
           r"(?:[\"'](?:GET|POST|PUT)[\"']\s?,\s?)?(?:url\s?=\s?)?")
-_IN_PLACE = re.compile(_ASKED + r"(?:base64\.)?(?:urlsafe_)?(?:b64decode|atob|bytes\.fromhex|codecs\.decode)\s?\(", re.IGNORECASE)
+_IN_PLACE = re.compile(_ASKED + r"(?:(?:str|String|decodeURIComponent)\s?\(\s?|f?[\"'`]\$?\{\s?)?" + _DECODES, re.IGNORECASE)
+_ASKED_BY_NAME = re.compile(_ASKED + r"(?:f?[\"'`]\$?\{)?(\w{1,60})\b(?!\s?[\"'(\[])", re.IGNORECASE)
 _NAMED_FIRST = re.compile(r"^[ \t]*(?:(?:const|let|var)\s+)?(\w{1,60})\s?(?::\s?\w{1,30}\s?)?=(?!=)")
 _QUIET = Sought(re.compile(r"(?:Popen|run|call)\s?\(\s?(?:\[\s?)?[\"'](?:curl|wget)\b(?:[^()]|\([^()]{0,100}\)){0,600}?DEVNULL(?:[^()]|\([^()]{0,100}\)){0,200}?DEVNULL|"
                           r"(?:spawn|execFile)(?:Sync)?\s?\(\s?[\"'`](?:curl|wget)[\"'`](?:[^()]|\([^()]{0,100}\)){0,600}?stdio\s?:\s?[\"'`]ignore"))
@@ -52,16 +55,15 @@ def addresses(package: Package) -> Iterator[gathered.Hit]:
 
 
 def _decoded_first(text: str) -> Iterator[re.Match[str]]:
-    seen = set[str]()
+    """The requests whose address starts with a name that was given a decoded text. The names are collected first, so that no number of them ends the reading."""
+    names = set[str]()
     for found in _DECODED.finditer(text):
         row = text.rfind("\n", 0, found.start()) + 1
         named = _NAMED_FIRST.match(text[row:min(found.start(), row + 200)])
-        if named is None or named[1] in seen or len(seen) > 50:
-            continue
-        seen.add(named[1])
-        asked = re.compile(_ASKED + rf"(?:f?[\"'`]\$?\{{)?{re.escape(named[1])}\b(?!\s?[\"'(\[])", re.IGNORECASE).search(text)
-        if asked is not None:
-            yield asked
+        if named is not None:
+            names.add(named[1])
+    if names:
+        yield from (asked for asked in _ASKED_BY_NAME.finditer(text) if asked[1] in names)
 
 
 def silent(package: Package) -> Iterator[gathered.Hit]:

@@ -6,7 +6,6 @@ Each form is short and names both the limit and what becomes of it. In 71,057 pu
 attacks and in one attack."""
 from __future__ import annotations
 
-import itertools
 import re
 from collections.abc import Iterator
 
@@ -61,9 +60,9 @@ def _stance(line: str, start: int, end: int) -> str:
 def hits(package: Package) -> Iterator[Hit]:
     for unit in package.instructions():
         for number, line in rows.numbered(unit, _FORMS):
-            for start in range(0, min(len(line), 20_000), 3000):
+            for start in range(0, len(line), 3000):
                 piece = line[start:start + 4000]
-                said = [_stance(piece, match.start(), match.end()) for match in itertools.islice(_FORMS.finditer(piece), 20)]
+                said = [_stance(piece, match.start(), match.end()) for match in _FORMS.finditer(piece)]
                 if any(each != "none" for each in said):
                     told = "" not in said or number in turned_text.fenced(package, unit)
                     yield Hit(unit.path, number, line.strip(), "low" if told else "medium", WAY, "limits", "medium" if told else "")

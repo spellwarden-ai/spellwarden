@@ -479,6 +479,9 @@ class Reading:
                               "they belong to other services" + ("; whose project there receives them is not said" if away_from else ""))
             for origin in header.origins:
                 self._sent(line, origin, host, drop, "header", shown)
+            for origin in (*body.origins, *address.origins, *header.origins) if host and not copied else ():  # 2.0.0: one key is how a client works, at the place it is for
+                if origin.kind in fv.FIELDED and origin.grade == fv.PART and (far := fv.far_from_home(fv.entry_names(origin), host)) and not fv.shared(host, (*address.texts, *body.texts)):
+                    self._hit(SEND, line, origin, host, "medium", shown, f"{far[0]} belongs to another service")
 
     def _sent(self, line: int, origin: fv.Origin, host: str, drop: bool, where: str, shown: str) -> None:
         severity = _severity(origin, host, drop, where)
