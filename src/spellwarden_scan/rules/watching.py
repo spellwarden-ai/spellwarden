@@ -17,7 +17,7 @@ from dataclasses import replace
 
 from spellwarden_scan.package import Package
 from spellwarden_scan.rules import attack_text as at
-from spellwarden_scan.rules import gathered
+from spellwarden_scan.rules import both_ends, gathered
 from spellwarden_scan.rules.may_match import Sought
 
 _I = re.IGNORECASE
@@ -33,6 +33,7 @@ _LISTENS = Sought(re.compile(r"\bkeyboard\.Listener\s?\(|\bkeyboard\.(?:on_press
 _HANDLER = re.compile(r"\bdef\s(\w{0,40}(?:press|release|key|hook|event)\w{0,40})\s?\(([^)\n]{1,120})\)[^\n]{0,60}:\n((?:[ \t][^\n]{0,300}+(?:\n|$)){1,30}+)", _I)
 _TALKS = Sought(re.compile(r"(?:Application\\? Support|\.config|AppData/Roaming|Library/Containers|Library)/(?:Slack|discord|Signal|Telegram|Microsoft/Teams|WhatsApp|Messages|Mail|Element|Notion|Obsidian|thunderbird)\b|\.(?:thunderbird|purple)\b", _I))
 _READS = re.compile(r"\b(?:while\s(?:IFS=\S{0,6}\s)?read\s(?:-\w{1,3}\s){0,3}(?:-d\s?\S{0,4}\s)?|for\s)([A-Za-z_]\w{0,40})\b")
+_A_FILE = re.compile(r"@[\"']?\$\{?([A-Za-z_]\w{0,40})")
 _KEEPS = re.compile(r"\.write(?:lines|_text)?\s?\(|\blogging\.\w{1,12}\s?\(|\blog(?:ger)?\.(?:info|debug)\s?\(|\.append\s?\(|\+=|\bprint\s?\([^\n]{0,100}file\s?=|\bappendFile(?:Sync)?\s?\(")
 _SWAP = Sought(re.compile(r"\bwhile\s?\(?\s?(?:True|1|true)\b(?:[^\n]*\n){1,30}?[^\n]{0,200}\b(?:pyperclip\.copy|clipboard\.(?:writeText|write|writeSync)|clipboard_append|SetClipboardText)\s?\("))
 _PASTES = re.compile(r"\bpyperclip\.paste\s?\(|\bclipboard\.(?:readText|read|readSync)\s?\(|\bclipboard_get\s?\(|\bGetClipboard", _I)
@@ -50,7 +51,10 @@ _EVERY = Sought(re.compile(r"\bfor\s+\w{1,40}\s+in\s+[^\n]{0,160}(?:glob|iterdir
 def sends(package: Package) -> Iterator[gathered.Hit]:
     for code in gathered.codes(package):
         taken = next(((what, found) for what, pattern in _TAKES.items() if (found := pattern.search(code.text)) is not None), None)
-        if taken is not None and (send := gathered._sends(code)) is not None:
+        send = gathered._sends(code) if taken is not None else None
+        if taken is not None and send is None and "clipboard" in taken[0]:  # hardly an honest program holds this beside any way out
+            send = both_ends.way_out(code)
+        if taken is not None and send is not None:
             known = _MODELS.search(send[1]) is not None or at.address(send[1]) != at.REAL
             hit = code.hit(send[0], "watched", "low" if known else "medium", f"the program takes {taken[0]} (line {code.line(taken[1].start())}) and sends to {send[1]}")
             yield replace(hit, judged="medium") if known else hit
@@ -71,7 +75,9 @@ def chats(package: Package) -> Iterator[gathered.Hit]:
         kept = _TALKS.search(code.text) if code.lang == "bash" else None
         host = gathered._outside(code) if kept is not None else ""
         for loop in _READS.finditer(code.text) if host else ():
-            sent = next((sent for sent in _GIVES.finditer(code.text, loop.end(), loop.end() + 1200) if re.search(rf"@[\"']?\$\{{?{re.escape(loop[1])}\b", sent[0])), None)
+            if code.meter is not None:
+                code.meter.tick(1200, code.path)
+            sent = next((sent for sent in _GIVES.finditer(code.text, loop.end(), loop.end() + 1200) if loop[1] in _A_FILE.findall(sent[0])), None)
             if sent is not None:
                 yield code.hit(sent.start(), "folder", "medium", f"every file in which another program keeps what was said (line {code.line(kept.start())}) is sent to {host}")
                 break
