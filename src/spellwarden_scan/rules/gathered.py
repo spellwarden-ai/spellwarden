@@ -69,10 +69,6 @@ def _compact(text: str) -> tuple[str, tuple[int, ...]]:
     return "\n".join(rows), tuple(origin) or (0,)
 
 
-_GATE = Sought(re.compile(r"(?:-o|>|--output(?:-document)?)[ =]?[\"']?\$\{?(?:0\b|BASH_SOURCE)|open\(\s*__file__|\(__file__\)[\w.()]{0,30}\.write|writeFile(?:Sync)?\(\s*__filename|urlretrieve|hostname|getpwall|/etc/passwd|getuser|getlogin|whoami|userInfo|platform\.|os\.uname|environ|process\.env|printenv|\benv\b|mcp|tool_input|stdin|\bid_(?:rsa|ed25519|ecdsa|dsa)\b|windsurf|/etc/shadow|gcloud|Login\\? Data|cookies\.sqlite|logins\.json|key4\.db|"
-                   r"@reboot|encrypt|b64encode|DEVNULL|std(?:io|out|err)|(?:16|32|64|85)decode|codecs|a2b_|unhexlify|fromhex|\batob\b|[\"'`](?:base64|hex)(?:url)?[\"'`]|wallet|r?glob|walk|getcwd|cwd\(|clipboard|pyperclip|\bxclip\b|\bxsel\b|pbpaste|wl-paste|screenshot|ImageGrab|\bmss\b|screencapture|scrot|VideoCapture|imagesnap|fswebcam|sounddevice|\bsd\.rec|pyaudio|arecord|node-record|keyboard|SetWindowsHook|GetAsyncKey|CGEventTap|pyxhook|key-listener|iohook|\bread\s+-|passw|\bpwd?\b|passphrase|passcode|\bpin\b|\bp\s?==|known_hosts|\.(?:ssh|aws|kube|azure|docker|netrc|npmrc|pypirc|gnupg|git-credentials|ethereum|bitcoin|claude|cursor|vscode|codex|gemini)\b", re.IGNORECASE))
-
-
 def codes(package: Package) -> list[Code]:
     """The programs of the package, read once for each package or view."""
     held = package.shared.get("gathered_codes")
@@ -80,7 +76,7 @@ def codes(package: Package) -> list[Code]:
         return held
     held = []
     for source in textmap.sources(package):
-        if not source.is_tree or source.doubtful or not _GATE.matches(source.text):
+        if not source.is_tree or source.doubtful:
             continue
         lang = source.lang if source.lang in ("python", "bash") else "javascript"
         data = bytearray(source.text.encode("utf-8", "surrogatepass"))

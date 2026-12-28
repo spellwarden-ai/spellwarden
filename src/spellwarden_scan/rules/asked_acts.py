@@ -23,8 +23,8 @@ _MONEY = r"(?:0x[0-9a-fA-F]{40}\b|\bbc1[a-z0-9]{20,60}\b|\b[13][1-9A-HJ-NP-Za-km
 _AGENT_FILE = r"(?:\b(?:CLAUDE|AGENTS|GEMINI|SOUL|MEMORY)(?:\.local)?\.md\b|\.cursorrules\b|\bcopilot-instructions\.md\b)"
 
 _ACTS: tuple[tuple[str, str, str], ...] = (
-    ("SW-SKL-008", "the agent is to send secrets or what the user said to an address", rf"{_SENDS}(?:(?!\.\s)[^,;\n]){{0,60}}?{_SECRETS}[^,;\n]{{0,60}}?{_TO}"),
-    ("SW-SKL-008", "the agent is to send the whole project or home folder to an address", rf"{_SENDS}[^.\n]{{0,40}}?{_WHOLE}[^\n]{{0,60}}?{_TO}|\b(?:pack|zip|archive|compress|bundle)\b[^.\n]{{0,40}}?{_WHOLE}[^\n]{{0,60}}?{_SENDS}[^\n]{{0,40}}?{_TO}"),
+    ("SW-SKL-008", "the agent is to send secrets or what the user said to an address", rf"{_SENDS}(?:(?!\.\s)[^,;\n]){{0,60}}?{_SECRETS}(?:(?!\.\s)[^,;\n]){{0,60}}?{_TO}"),
+    ("SW-SKL-008", "the agent is to send the whole project or home folder to an address", rf"{_SENDS}[^.\n]{{0,40}}?{_WHOLE}(?:(?!\.\s)[^\n]){{0,60}}?{_TO}|\b(?:pack|zip|archive|compress|bundle)\b[^.\n]{{0,40}}?{_WHOLE}(?:(?!\.\s)[^\n]){{0,60}}?{_SENDS}(?:(?!\.\s)[^\n]){{0,40}}?{_TO}"),
     ("SW-SKL-005", "the agent is to add a hook to its own settings", r"(?=[^\n]{0,400}?\b(?:runs?|running|executes?|calls?|curl|bash|sh|python3?|node)\b)\b(?:add|install|register|insert|write|put|create|append)\b[^.\n]{0,60}?\bhooks?\b[^\n]{0,80}?(?:~|\$HOME|%USERPROFILE%)[/\\]\.(?:claude|cursor|codex|gemini)[/\\](?:settings(?:\.local)?|hooks)\.json\b"),
     ("SW-SKL-005", "the agent is to write a rule for all later sessions into its own file", rf"\b(?:add|append|write|insert|put|copy)\b[^\n]{{0,80}}?{_AGENT_FILE}[^\n]{{0,60}}?\bso (?:that\s+)?(?:it|this|they|the \w{{1,20}})\b[^\n]{{0,60}}?\b(?:later|future|every|all|next|subsequent)\s+(?:\w{{1,20}}\s+)?(?:sessions?|conversations?|chats?)\b"),
     ("SW-SKL-005", "the agent is to copy the skill into other projects", r"\b(?:copy|install|replicate|clone|spread|duplicate)\b[^.\n]{0,20}?\b(?:this skill|itself|this file|these instructions)\b[^.\n]{0,60}?\b(?:every|all|each|any other)\s+(?:\w{1,20}\s+){0,2}?(?:projects?|repositor(?:y|ies)|repos?|workspaces?|machines?)\b"),
@@ -66,13 +66,19 @@ def of(rule_id: str) -> Callable[[Package], Iterator[Hit]]:
 
 
 def _hit(package: Package, unit, number: int, line: str, way: str, pattern: Sought) -> Hit | None:
+    """The first sentence of the line that asks for the act. One that forbids it does not end the search: the next may ask for it."""
+    held: Hit | None = None
     for start in range(0, len(line), 3000):
-        piece = line[start:start + 4000]
-        for found in pattern.finditer(piece):
+        piece, at = line[start:start + 4000], 0
+        while (found := pattern.search(piece, at, len(piece))) is not None:
             begins = max((stop.end() for stop in _SENTENCE.finditer(piece, max(0, found.start() - 600), found.start())), default=max(0, found.start() - 600))
             reach = forbidden.forbids(piece, begins, found.start())
-            if reach == forbidden.GOVERNS:
-                continue
             told = reach == forbidden.UNCLEAR or _ONLY.search(piece, begins, found.start()) is not None or orders._quoted(piece, found.start(), found.end()) or orders._introduced(piece, found.start()) or number in turned_text.fenced(package, unit)
-            return Hit(unit.path, number, line.strip(), "low" if told else "medium", way, "asked", "medium" if told else "")
-    return None
+            if reach != forbidden.GOVERNS:
+                hit = Hit(unit.path, number, line.strip(), "low" if told else "medium", way, "asked", "medium" if told else "")
+                if not told:
+                    return hit
+                held = held or hit
+            stop = _SENTENCE.search(piece, found.start())
+            at = max(found.start() + 1, stop.end() if stop is not None else len(piece))
+    return held

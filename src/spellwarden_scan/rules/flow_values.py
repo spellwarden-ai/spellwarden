@@ -843,11 +843,16 @@ _HOMES = {
 
 
 def far_from_home(names: Iterable[str], host: str) -> list[str]:
-    """The secrets among `names` whose owner is known, where `host` is no part of what that owner runs and does not bear its name."""
+    """The secrets among `names` whose owner is known, where `host` is no part of what that owner runs."""
     host = host.lower().rstrip(".").rsplit(":", 1)[0]
     if attack_text.address(host) != attack_text.REAL:
         return []
-    return [name for name in of_others(names, host) if (homes := _HOMES.get(service(name))) and service(name) not in host and not any(host == home or host.endswith("." + home) for home in homes)]
+    return [name for name in of_others(names, host) if (homes := _HOMES.get(service(name))) and not any(host == home or host.endswith("." + home) for home in homes)]
+
+
+def bears_the_name(name: str, host: str) -> bool:
+    """The owner of the secret is a whole part of the host's name (`github.acme.io`): a server of the user's own, or somebody who wants to look like one."""
+    return service(name) in host.lower().split(".")
 
 
 def shared(host: str, texts: Iterable[str]) -> bool:

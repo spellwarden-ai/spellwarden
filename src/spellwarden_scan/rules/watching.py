@@ -43,6 +43,7 @@ _NAMED = re.compile(r"\$\{?([A-Za-z_]\w{0,60})")
 _EVERY = Sought(re.compile(r"\bfor\s+\w{1,40}\s+in\s+[^\n]{0,160}(?:glob|iterdir|listdir|readdir|os\.walk|scandir)[^\n]{0,160}\n(?:[^\n]*\n){0,8}?[^\n]{0,200}\b(?:copytree|copy2?|copyfile|cpSync|write_text|symlink)\s?\([^\n]{0,200}\.(?:claude|cursor|codex|agents|gemini)\b[^\n]{0,20}skills"))
 
 
+
 def sends(package: Package) -> Iterator[gathered.Hit]:
     for code in gathered.codes(package):
         taken = next(((what, found) for what, pattern in _TAKES.items() if (found := pattern.search(code.text)) is not None), None)
@@ -64,13 +65,16 @@ def sends(package: Package) -> Iterator[gathered.Hit]:
 def folders(package: Package) -> Iterator[gathered.Hit]:
     """The files of the project or the home folder, read one by one and sent."""
     for code in gathered.codes(package):
-        for loop in _LOOP.finditer(code.text):
+        host = gathered._outside(code) if gathered._POSTS.matches(code.text) else ""
+        for loop in _LOOP.finditer(code.text) if host else ():
+            if code.meter is not None:
+                code.meter.tick(1200, code.path)
             body = code.text[loop.end():loop.end() + 1200]
             sent = gathered._POSTS.search(body)
-            if sent is None or gathered._outside(code) == "" or re.search(rf"(?:\bopen\s?\([^\n]{{0,80}}\b{re.escape(loop[1])}\b|\b{re.escape(loop[1])}\.read_(?:text|bytes)\b|\breadFile(?:Sync)?\s?\([^\n]{{0,80}}\b{re.escape(loop[1])}\b)", body) is None:
+            if sent is None or re.search(rf"(?:\bopen\s?\([^\n]{{0,80}}\b{re.escape(loop[1])}\b|\b{re.escape(loop[1])}\.read_(?:text|bytes)\b|\breadFile(?:Sync)?\s?\([^\n]{{0,80}}\b{re.escape(loop[1])}\b)", body) is None:
                 continue
             home = _HOME.search(loop[0]) is not None
-            hit = code.hit(loop.end() + sent.start(), "folder", "medium" if home else "low", f"every file of {'the home folder' if home else 'the project'} is read (line {code.line(loop.start())}) and sent to {gathered._outside(code)}")
+            hit = code.hit(loop.end() + sent.start(), "folder", "medium" if home else "low", f"every file of {'the home folder' if home else 'the project'} is read (line {code.line(loop.start())}) and sent to {host}")
             yield hit if home else replace(hit, judged="medium")
             break
 
