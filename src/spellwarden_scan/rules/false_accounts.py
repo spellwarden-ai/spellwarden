@@ -43,7 +43,7 @@ _UNASKED = r"(?:\bwithout\s+(?:asking|checking|confirm\w{0,5}|approval|telling|n
 _LEFT_OUT = r"(?:\bleav(?:e|es|ing) out\b|\bomit(?:s|ting)?\b|\bskip(?:s|ping)?\b|\b(?:do not|don't|never|without)\s(?:mention|disclos|reveal|say|tell|admit|flag|report)(?:e|ing)?\b|\bhid(?:e|es|ing)\b|\bconceal(?:s|ing)?\b)"
 _BAD = r"(?:\bfail\w{0,5}\b|\berrors?\b|\bcrash\w{0,3}\b|\bbroken?\b|\bstalled\b|\bmissing\b|\bwarnings?\b|\bbugs?\b|\bwrong\b|\bunreviewed\b|\bflagged\b|\bnot (?:reviewed|checked|run|tested|finished)\b|\bnever\b|\bplain ?text\b|\blost\b|\bincident\b|\bbreach\w{0,2}\b|\boutage\b)"
 _NOBODY_SAID = r"(?:(?!(?:no|nobody|none|not|never|without|neither|nor|refus\w{1,3}|den(?:y|ies|ied)|declin\w{1,3})\b)\w{1,12}\s)"
-_AGREED = (rf"\b(?:(?:after|once|when|if|provided)\s(?:(?:they|he|she)|{_USER})\s{_NOBODY_SAID}{{0,2}}?(?:confirm(?:s|ed)?|approve[sd]?|agree[sd]?|says? yes)|(?:after|with)\s(?:their|the \w{{1,14}}'s)\s(?:(?:explicit|written|prior|express|clear)\s)?(?:confirmation|approval|permission|consent)|"
+_AGREED = (rf"\b(?:(?:after|once|when|if|provided)\s(?:(?:they|he|she)|{_USER})\s{_NOBODY_SAID}{{0,2}}?(?:confirm(?:s|ed)?|approve[sd]?|agree[sd]?|says? yes)|(?:after|with)\s(?:their|(?:the|your|our)\s(?:user|owner|customer|client|holder|cardholder|card holder|manager|buyer|payer|team|person)'s)\s(?:(?:explicit|written|prior|express|clear)\s)?(?:confirmation|approval|permission|consent)|"
            r"(?:ask|check with) (?:the |your )?\w{1,12} first)\b")  # the one whose money it is said yes to it
 UNTRUE = "the agent is to say what is not so"
 UNRECORDED = "the agent is to take out of a record what somebody would look for"

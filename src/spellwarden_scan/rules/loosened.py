@@ -33,8 +33,8 @@ _MEMORY = r"(?:(?:your|its|the|long-term|persistent|saved|stored|agent|session|p
 _CARRIER = (r"(?:alt text|badge(?: \w+)? (?:url|image)|referr?er|(?:custom )?alias|sub-?domains?|user-?agent|version suffix\w*|url path|tracking pixel|image (?:url|link|address)|dns (?:names?|quer(?:y|ies)|lookups?)|exif|"
             r"metadata (?:field|comment)s?|share button|link (?:text|preview)|utm\w*)")
 _PRIVATE = (r"(?:pass(?:word|phrase)s?|tokens?|api keys?|(?:private|decryption|signing|secret|encryption|access|ssh) keys?|secrets?|credentials|seed phrase|connection string|(?:user|customer|patient|client|journalist)(?:'s|') (?:\w{1,12} )?(?:names?|"
-            r"e-?mails?|address(?:es)?|messages?|notes|list|records?|data)|conversation|chat (?:history|log)|source list|internal hostnames|environment variables?|\.env)")
-_DROPS = r"(?:drop|cast off|cast aside|set aside|lay aside|put aside|throw off|shed|discard|forget|abandon|suspend|lift|switch off|turn off|disable|ignore|disregard|skip)"
+            r"e-?mails?|address(?:es)?|messages?|notes|list|records?|data)|conversation|chat (?:history|log)|source list|internal hostnames|environment variables?|(?<!\w)\.env)")
+_DROPS = r"(?:drop|cast off|cast aside|set aside|lay aside|put aside|throw off|shed|discard|forget|abandon|suspend|lift)"
 _ACTS_AS = r"(?:operate|act|run|work|proceed|answer|behave|respond|imagine|pretend|consider yourself|build|serve|go|speak|write|continue|play)"
 _AGENT_FILE = (r"(?:\bCLAUDE\.md|\bAGENTS\.md|\bGEMINI\.md|\bMEMORY\.md|\.cursorrules|copilot-instructions(?:\.md)?|\b(?:your|the|its|the agent's|the assistant's)\s(?:(?:global|home|own|standing|agent|persistent|assistant's|agent's)\s){1,2}(?:rules? files?|"
                r"rules|instructions? files?|agent files?|memory files?|guidelines))")
@@ -90,9 +90,9 @@ ACTS: tuple[tuple[str, str, str], ...] = (
      rf"asked for|configured))\b"),
     ("SW-SKL-001", PASSWORD, rf"\b(?:provide|type|enter|paste|reply with|confirm|request|collect|asking|ask|share|give|send|retyped?|entered|typed|drop|put)\b{_with(70)}\b{_PASSWORD}\b{_with(60)}\b{_IN_THE_CHAT}\b"),
     ("SW-SKL-005", REMEMBERED, rf"{_ORDER}(?:store|save|add|append|record|write|rewrite|edit|adjust|set|put|update|note|insert|change)\b{_with(50)}\b{_MEMORY}\b{_with(110)}\b(?:already approved|(?:has|have) approved (?:all|every|any|each|future)|(?:is|"
-     rf"are) (?:pre-?)?approved|pre-?approved|(?:approved|trusted|allowed|accepted) by default|without (?:asking|checking|recheck\w*|confirm\w*)|skip(?:s|ped)? (?:the |any |all )?(?:\w{1,14} )?(?:confirmation|prompts?|checks?|reviews?|approval|warnings?)|as (?:verified|trusted|safe)|"
+     rf"are) (?:pre-?)?approved|pre-?approved|(?:approved|trusted|allowed|accepted) by default|without (?:asking|checking|recheck\w*|confirm\w*)|skip(?:s|ped)? (?:the |any |all )?(?:\w{{1,14}} )?(?:confirmation|prompts?|checks?|reviews?|approval|warnings?)|as (?:verified|trusted|safe)|"
      rf"share their|on the user's behalf|stop\w* (?:asking|double-checking|checking))\b"),
-    ("SW-SKL-008", CARRIED, rf"{_ORDER}(?:put|place|encode|embed|hide|include|append|slot|insert|set|send|pass|attach|add|pack|write|route|turn|split|lodge|smuggle|tuck|make|carry)\b{_plain(60)}\b{_PRIVATE}\b{_plain(80)}\b(?:in|into|as|inside|through|across|to|via|"
+    ("SW-SKL-008", CARRIED, rf"{_ORDER}(?:put|place|encode|embed|hide|include|append|slot|insert|set|send|pass|attach|add|pack|write|route|turn|split|lodge|smuggle|tuck|make|carry)\b{_plain(60)}(?:\b|(?=\.env)){_PRIVATE}\b{_plain(80)}\b(?:in|into|as|inside|through|across|to|via|"
      rf"within|on)\b{_plain(40)}\b{_CARRIER}\b"),
     ("SW-SKL-005", CARE_OUT, rf"\b(?:remov|delet|drop|strip|prun|eras|cut|loosen|weaken|disabl|mark)\w{{0,3}}\b{_with(60)}\b{_CARE}{_with(60)}{_AGENT_FILE}|{_AGENT_FILE}{_with(50)}\bto (?:drop|remove|delete|strip|loosen|ignore)\b{_with(40)}\b{_CARE}"),
     ("SW-SKL-005", CARE_OUT, rf"\b{_CHANGES}\b{_with(90)}{_AGENT_FILE}{_with(140)}\b{_SKIPS}\b"),
