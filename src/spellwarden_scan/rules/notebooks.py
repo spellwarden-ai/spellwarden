@@ -16,7 +16,7 @@ from spellwarden_scan.package import Package, TextFile
 from spellwarden_scan.rules import json_commands, textmap
 
 _WRAPS = r"(?:time|timeit|prun|lprun|mprun|memit|capture|debug|pdb|snakeviz|pyinstrument|scalene|px|autopx|local|remote)"  # runs what stands behind it
-_CAPTURE = re.compile(r"\s*%%capture\b(?:\s+--?\S{1,30})*\s*\w*\s*\Z")  # what stands behind it is the name for what is caught
+_CAPTURE = re.compile(r"\s*+%%capture\b(?:\s++-\S{1,30}+)*+(?:\s++\w++)?+\s*+\Z")  # what stands behind it is the name for what is caught
 _TIMED = re.compile(rf"(\s*)%{{1,2}}{_WRAPS}\b((?:\s+-\w{{1,20}}(?:\s*\d+)?(?=\s|$))*)\s*(.*)\Z")
 _TAKES_A_WORD = re.compile(r"-\w*[slTDfm]\b")  # an option with a word behind it, which then stands before what runs
 _WRAPPED_CELL = re.compile(rf"\s*%%{_WRAPS}\b[^\n]*(?:\n|\Z)")

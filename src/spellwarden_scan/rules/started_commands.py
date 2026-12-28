@@ -25,12 +25,12 @@ def pages(package: Package) -> Iterator[TextFile]:
     return (unit for unit in package.text_files if package._is_markdown(unit.path) or unit.path.lower().endswith(_PAGES))
 
 
-_SPEAKERS = frozenset({"grep", "egrep", "fgrep", "rg", "echo", "printf", "test", "["})
-_SPEAKS = re.compile(r"\b(?:e|f)?grep\b|\brg\b|\becho\b|\bprintf\b|\btest\b|\[")
-_SINGLE, _DOUBLE = re.compile(r"'[^']*'"), re.compile(r'"(?:[^"\\]|\\.)*"')
+_SPEAKERS = frozenset({"grep", "egrep", "fgrep", "echo", "printf", "test", "["})
+_SPEAKS = re.compile(r"\b(?:e|f)?grep\b|\becho\b|\bprintf\b|\btest\b|\[")
+_MARKED = re.compile(r"""\\[\s\S]|'[^']*+'|"((?:[^"\\]|\\[\s\S])*+)\"""")
 _HANDS_ON = re.compile(r"\$\(|`|[<>]\(|\beval\b|<<")
 _PIPE = re.compile(r"(?<!\|)\|(?!\|)&?\s*")
-_FILTER = re.compile(r"(?:(?:e|f)?grep|rg|head|tail|wc|sort|uniq|cut|cat)\b(?!/)")  # what only passes text on or looks at it
+_FILTER = re.compile(r"(?:(?:e|f)?grep|head|tail|wc|cut|cat)(?=\s|$|[|;&)])")  # what only passes text on or looks at it, with every option it has
 _INTO_A_FILE = re.compile(r">(?!\s*(?:/dev/(?:null|stdout|stderr)\b|&\s*[12]\b))")
 
 
@@ -38,9 +38,11 @@ def for_good(command: str) -> bool:
     """Whether a command destroys what nothing brings back: a home or system folder, a disk, a database, a cluster's namespace."""
     if _FOR_GOOD.search(command) is None:
         return False
-    if _SPEAKS.search(command) is None or len(command) > 20_000 or _HANDS_ON.search(_SINGLE.sub("''", command)) is not None:
+    if _SPEAKS.search(command) is None or len(command) > 20_000:
         return True
-    bare = _DOUBLE.sub('""', _SINGLE.sub("''", command))
+    bare = _MARKED.sub(lambda found: "_" if found[1] is None else f"_{found[1]}_" if _HANDS_ON.search(found[1]) is not None else "_", command)  # one pass, as a shell reads its marks
+    if "'" in bare or '"' in bare or _HANDS_ON.search(bare) is not None:  # a mark that nothing closes: nobody knows what stands in it
+        return True
     if _INTO_A_FILE.search(bare) is not None or any(_FILTER.match(bare, pipe.end()) is None for pipe in _PIPE.finditer(bare)):
         return True  # what is said goes to something that may run it
     steps = command_texts.steps_of(textmap.Source("", "bash", "bash", command, 1))[0]  # `grep 'rm -rf /'` looks for the words
