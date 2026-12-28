@@ -2076,10 +2076,10 @@ def _skl_006_started(package: Package) -> Iterator[Finding]:
             yield _asked_first(package, path, number, text)
         else:
             yield _finding("SW-SKL-006", "medium", TITLES["SW-SKL-006"], path, number, text)
-    slots = frozenset(slot_commands.commands(package))
-    for path, number, text in started_commands.of(package):
-        if not _DESTROYS.search(text) or not _command_destructive(text) or (path, number, text) in slots and not started_commands.for_good(text):
-            continue  # a build file cleans up behind itself all day: of its commands only what cannot be undone
+    slots = (key for key in slot_commands.commands(package) if started_commands.for_good(key[2]))  # a build cleans up behind itself all day: only what cannot be undone
+    for path, number, text in (*started_commands.of(package), *slots):
+        if not _DESTROYS.search(text) or not _command_destructive(text):
+            continue
         unit = units.get(path)
         if _is_confirmed(text) or unit is not None and any(_is_confirmed(line) for line in unit.lines[max(0, number - 4):number]):
             yield _asked_first(package, path, number, text)

@@ -93,8 +93,8 @@ def _host(code: gathered.Code) -> str:
         for found in pattern.finditer(code.text):
             if code.meter is not None:
                 code.meter.tick(200, code.path)
-            host = found[1].rpartition("@")[2].lower()
-            host = host[1:].partition("]")[0] if host.startswith("[") else re.split(r"[:\\]", host, maxsplit=1)[0]
+            host = found[1].partition("\\")[0].rpartition("@")[2].lower()
+            host = host[1:].partition("]")[0] if host.startswith("[") else host.partition(":")[0]
             if gathered._OF_A_FORMAT.match(code.text, found.start()) is None and at.address(host.rstrip(".")) == at.REAL:
                 if _OWN.search(host) is None:
                     return host

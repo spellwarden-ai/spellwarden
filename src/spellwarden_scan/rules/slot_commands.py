@@ -31,8 +31,11 @@ _LISTED = re.compile(r"\b(?:ba|z|da)?sh\s+-\w{0,6}c\s+\{([^{}\n]{1,2000})\}|\bru
 _GROOVY = re.compile(rf"(?:{_TEXT}){_GAP}\.{_GAP}execute{_GAP}\(")
 _PLAIN = re.compile(r"\b(?:ProxyCommand|LocalCommand|COMMAND)\s+(\S.*)\Z|(?:^|\s|:)(?:silent\s+)?!(\w.*)\Z")
 _WRAPPED = re.compile(rf"\s*(?:/\S{{0,40}}/)?(?:ba|z|da|k)?sh\s+-\w{{0,6}}c\s+(?:{_TEXT})\s*\Z")
+_SLOT = re.compile(rf"\b{_KEYS}\b|\w{{1,20}}Command\b|-\w{{0,6}}c\b|\bsh\b|\bdo shell script\b|\bPROGRAM\b|\btasks?\b", _I)
 _BANG = re.compile(r"!`([^`\n]{2,2000})`")
 _LETTERS = 300_000  # of the commands of one file, so that no file takes the room of another
+_ROW = 100_000  # letters of one row that are read
+_VALUE = re.compile(r"[\"'](?:[^\"'\\\n]|\\.){4000}")  # a quoted value longer than the patterns above take
 _ALL = 3_000_000  # of all of them together
 _ENDINGS = {
     ".yml": "yaml", ".yaml": "yaml", ".json": "json", ".jsonc": "json", ".toml": "toml", ".service": "ini", ".timer": "ini", ".desktop": "ini", ".gitconfig": "ini", ".ini": "ini", ".cfg": "ini", ".conf": "ini",
@@ -102,7 +105,7 @@ def _of_yaml(lines: list[str]) -> Iterator[tuple[int, str]]:
 
 
 def _of(unit: TextFile, kind: str) -> Iterator[tuple[int, str]]:
-    lines = [line[:20_000] for line in unit.lines]
+    lines = [line[:_ROW] for line in unit.lines]
     if kind == "yaml":
         yield from _of_yaml(lines)
     elif kind == "rows":
@@ -137,6 +140,11 @@ def _of(unit: TextFile, kind: str) -> Iterator[tuple[int, str]]:
                 yield from ((number, text) for text in (_values(row, _TOML) if table else ()))
 
 
+def _too_long(row: str) -> bool:
+    """Whether a row holds a value behind a slot that no pattern here takes to its end."""
+    return (len(row) > _ROW or _VALUE.search(row) is not None) and _SLOT.search(row) is not None
+
+
 def commands(package: Package) -> tuple[tuple[str, int, str], ...]:
     """`(path, line, command)` of every slot of the package, once."""
     held: tuple[tuple[str, int, str], ...] | None = package.shared.get("slot_commands")
@@ -150,6 +158,8 @@ def commands(package: Package) -> tuple[tuple[str, int, str], ...]:
                 continue
             if package.meter is not None:
                 package.meter.tick(4 * len(unit.text), unit.path)
+            if kind in ("json", "call", "toml", "yaml") and (cut := next((number for number, line in enumerate(unit.lines, 1) if len(line) > 4000 and _too_long(line)), 0)):
+                command_texts.stopped(package, unit.path, cut)
             left = min(room, _LETTERS)
             room -= left
             for number, command in _of(unit, kind) if kind else ((number, span[1]) for number, line in enumerate(unit.lines, 1) for span in _BANG.finditer(line)):

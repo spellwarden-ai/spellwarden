@@ -95,9 +95,9 @@ def by_name(package: Package) -> tuple[tuple[str, int, str], ...]:
     return held
 
 
-def of(package: Package, scripts_too: bool = False) -> Iterator[tuple[str, int, str]]:
+def of(package: Package, scripts_too: bool = False, slots: bool = False) -> Iterator[tuple[str, int, str]]:
     """`(path, line, command)`, each once. With `scripts_too` also those of the shell scripts themselves, as their program reads them: over a line that
-    goes on, and with the values of the names."""
+    goes on, and with the values of the names. With `slots` also those of settings and build files (`slot_commands`)."""
     scripts = {unit.path for unit in package.scripts()}
     seen = set()
     for each, command in command_texts.given(package):
@@ -105,7 +105,7 @@ def of(package: Package, scripts_too: bool = False) -> Iterator[tuple[str, int, 
         if key not in seen:
             seen.add(key)
             yield key
-    for key in chain(by_name(package), slot_commands.commands(package)):
+    for key in chain(by_name(package), slot_commands.commands(package) if slots else ()):
         if key not in seen:
             seen.add(key)
             yield key

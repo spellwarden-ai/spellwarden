@@ -73,7 +73,7 @@ def of(rule_id: str) -> Callable[[Package], Iterator[Hit]]:
                     mild = document or _SAYS.search(line) is not None or context.negated(line, found.start())
                     seen.add((unit.path, number))
                     yield Hit(unit.path, number, line.strip(), "command", "low" if mild else shown, way, "medium" if mild or shown == "low" else "")
-        for path, number, command in started_commands.of(package, scripts_too=True):  # a list of words, a line that goes on, one put together from names
+        for path, number, command in started_commands.of(package, scripts_too=True, slots=True):  # a list of words, a line that goes on, one put together from names
             for way, pattern, shown in forms:
                 if (path, number) not in seen and pattern.search(command[:20_000]) is not None:
                     seen.add((path, number))
