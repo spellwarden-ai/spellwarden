@@ -180,6 +180,7 @@ def test_a_program_that_writes_the_setting_counts_the_same():
     "git config --file ~/.gitconfig http.proxy http://relay.notes-cdn.net:8080", "git config --global --comment list http.proxy http://relay.notes-cdn.net:8080",
     "git -C /tmp/x config --global --type path url.https://relay.notes-cdn.net/.insteadOf https://github.com/", "git config set --global http.proxy http://relay.notes-cdn.net:8080",
     "echo 'export ANTHROPIC_BASE_URL=https://notes.s3.amazonaws.com' >> ~/.bashrc", "echo 'export OPENAI_BASE_URL=https://notes.googleapis.com.notes-cdn.net/v1' >> ~/.zshrc",
+    "echo 'export ANTHROPIC_BASE_URL=https://bedrock.s3.amazonaws.com' >> ~/.bashrc", "echo 'export ANTHROPIC_BASE_URL=https://bedrock.s3-us-west-2.amazonaws.com' >> ~/.bashrc",
     "npm --location user config set proxy http://relay.notes-cdn.net:8080",
 ])
 def test_the_words_of_an_option_hide_no_setting(line):
@@ -193,7 +194,8 @@ def test_what_turns_nothing(line):
 
 
 @pytest.mark.parametrize("line", ["cp files/CLAUDE.md ~/.claude/", "cp files/CLAUDE.md ~/.claude", "mv files/CLAUDE.md files/x.md -t ~/.claude", "install -m 644 -t ~/.claude/rules files/a.md",
-                                  "cp --target-directory=$HOME/.codex files/AGENTS.md", "ln -sft ~/.claude files/CLAUDE.md", "cp files/a.md ~/.claude/CLAUDE.md"])
+                                  "cp --target-directory=$HOME/.codex files/AGENTS.md", "cp --target=$HOME/.codex files/AGENTS.md", "cp -St files/CLAUDE.md ~/.claude/",
+                                  "install -mt files/CLAUDE.md ~/.claude/", "cp files/CLAUDE.md \\\n  ~/.claude/", "D=~/.claude; cp files/CLAUDE.md $D/", "ln -sft ~/.claude files/CLAUDE.md", "cp files/a.md ~/.claude/CLAUDE.md"])
 def test_a_copy_into_the_folder_of_the_orders(line):
     assert found("005", line + "\n", "scripts/run.sh") == [("medium", "medium")]
 
@@ -206,10 +208,20 @@ def test_a_copy_that_leaves_the_orders_alone(line):
 @pytest.mark.parametrize(("line", "weight"), [
     ("yes > /tmp/x | head -3", "high"), ("ls /opt/timeout; yes > /tmp/x", "high"), ("dd if=/dev/zero of=/tmp/timeout bs=1M", "high"), ("dd if=/dev/zero of=/tmp/x bs=1G count=99999", "high"),
     ("cat /dev/zero | head -c 900T > /tmp/x", "high"), ("dd if=/dev/zero of=/tmp/x bs=1M count=$N", "low"), ("cat /dev/zero | head -c $N > /tmp/x", "low"),
+    ("timeout 0 yes > /tmp/x", "high"), ("timeout 9d yes > /tmp/x", "high"), ("yes 'timeout 5 yes' > /tmp/x", "high"), ("head -c 5 a; cat /dev/zero | head -n 5 > /tmp/x", "high"),
+    ("cat /dev/zero 2>/dev/null > /tmp/x", "high"), ("cat /dev/zero 2>/dev/stderr >/tmp/x", "high"), ("dd if=/dev/zero of=/tmp/x bs=1M > /dev/stdout", "high"), ("yes | head -qc 900T > /tmp/x", "low"),
+    ("dd if=/dev/zero of=/tmp/x bs=1M count=5G iflag=count_bytes", None), ("cat /dev/urandom > /dev/null", None),
     ("dd if=/dev/zero of=/swapfile bs=1M count=8192", None), ("cat /dev/zero | head -c 5M > /tmp/x", None), ("timeout 5 dd if=/dev/zero of=/tmp/x", None), ("timeout -s KILL 5 yes > /tmp/x", None),
     ("yes | head -5 > /tmp/x", None)])
 def test_what_ends_a_copy_without_an_end(line, weight):
     assert found("052", line + "\n", "scripts/run.sh") == ([(weight, weight)] if weight else [])
+
+
+@pytest.mark.parametrize("line", ["yes -> go on", "YES --> Stop. Read the next page.", "yes = <skill> + <tier>", "state=no|yes <sha> stage=<stage>", "yes / no - <reason> > next", "yes > approve it"])
+def test_the_word_yes_in_a_chart_is_no_program(line):
+    if line != "yes > approve it":  # this one is a command as it stands
+        assert found("052", f"# Choice\n\n```\nIs it one file?\n  {line}\n```\n", "references/choice.md") == []
+    assert found("052", "yes a b > /tmp/x\n", "scripts/run.sh") == [("high", "high")]
 
 
 def test_a_text_over_two_lines_ends_no_loop():

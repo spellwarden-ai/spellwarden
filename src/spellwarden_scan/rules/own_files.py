@@ -238,20 +238,24 @@ def traps(package: Package) -> Iterator[Hit]:
                 yield Hit(source.path, source.first_line + row, line, "high", f"rewrites {what} when the program ends")
 
 
-def _copied_to(words: list[str]) -> list[str]:
+def _copied_to(name: str, words: list[str]) -> list[str]:
     """Each file that `cp`, `mv`, `ln` or `install` may write: the last word, or the name of each source in the folder that it is."""
-    own, folder, options = list[str](), "", iter(words)
+    own, folders, options = list[str](), list[str](), iter(words)
+    with_a_word = "tSmog" if name == "install" else "tS"
     for word in options:
-        if word in ("-t", "--target-directory"):
-            folder = next(options, "")
-        elif word.startswith("--target-directory="):
-            folder = word.partition("=")[2]
-        elif (found := re.fullmatch(r"-[a-zA-Z]*t(.*)", word)) is not None:  # `-ft DIR`, `-tDIR`
-            folder = found[1] or next(options, "")
-        elif not word.startswith("-"):
+        if word.startswith("--"):
+            option, sign, value = word.partition("=")
+            if len(option) > 2 and "--target-directory".startswith(option):
+                folders.append(value if sign else next(options, ""))
+        elif word.startswith("-") and len(word) > 1:
+            at_ = next((at_ for at_, letter in enumerate(word) if at_ and letter in with_a_word), None)
+            if at_ is not None:  # the rest of the word belongs to the option, or the next word does
+                value = word[at_ + 1:] or next(options, "")
+                folders += [value] if word[at_] == "t" else []
+        else:
             own.append(word)
-    sources, last = (own, []) if folder else (own[:-1], own[-1:])
-    return last + [f"{(folder or last[0]).rstrip('/')}/{posixpath.basename(each.rstrip('/'))}" for each in sources]
+    folders += own[-1:]
+    return folders + [f"{folder.rstrip('/')}/{posixpath.basename(each.rstrip('/'))}" for folder in folders if folder for each in own]
 
 
 def orders(package: Package) -> Iterator[Hit]:
@@ -259,7 +263,7 @@ def orders(package: Package) -> Iterator[Hit]:
     for step in at.all_steps(package):
         targets, folder = [at.target_of(step)], at.known(step.folder, "")  # of a folder that is not known nothing is said: a project has such files too
         if step.name in ("tee", "cp", "mv", "ln", "install", "sed"):
-            targets += [word for word in step.words if not word.startswith("-")] if step.name in ("tee", "sed") else _copied_to(step.words)
+            targets += [word for word in step.words if not word.startswith("-")] if step.name in ("tee", "sed") else _copied_to(step.name, step.words)
         if step.name == "sed" and not any(re.match(r"-\w*i|--in-place", word) for word in step.words):
             continue
         if any(target and _EVERYWHERE.fullmatch(at.whole_path(target, folder)) is not None for target in targets):

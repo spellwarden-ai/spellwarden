@@ -25,6 +25,8 @@ CODES_MAX = 70_000  # characters of the table of one font
 TABLE_STEPS = 2 * CODES_MAX  # characters that the rows of one table may name, the same ones counted again
 TABLES_MAX = 4_000_000  # the same of all tables of a package
 SHARE = 4  # one PDF takes at most this part of what is left for all of them
+DRAWN_MAX = 2_000  # pieces drawn by one stream
+PLACES_MAX = 8  # places of one piece
 PARENTS_MAX = 64  # steps from a page to the one that holds its box
 NEST_MAX = 28  # graphics states kept inside each other, as the format allows
 
@@ -33,7 +35,9 @@ _STREAM = re.compile(rb"\bstream\r?\n")
 _FILTER = re.compile(rb"/Filter\s{0,4}(?:\[([^\]]{0,200})\]|(/\w{1,20}))")
 _TO_UNICODE = re.compile(rb"/ToUnicode\s{1,4}(\d{1,9})\s{1,4}\d{1,5}\s{1,4}R")
 _NAMED = re.compile(rb"/([^\s()<>\[\]{}/%]{1,60})\s{1,4}(\d{1,9})\s{1,4}\d{1,5}\s{1,4}R")
-_BOXED = re.compile(rb"/(?:Media|Crop)Box\s{0,4}(?:(\d{1,9})\s{1,4}\d{1,5}\s{1,4}R|(\[[^\]]{0,200}\]))")
+_BOXED = {name: re.compile(rb"/" + name + rb"\s{0,4}(?:(\d{1,9})\s{1,4}\d{1,5}\s{1,4}R|(\[[^\]]{0,200}\]))")
+          for name in (b"MediaBox", b"CropBox", b"BBox")}
+_MATRIX = re.compile(rb"/Matrix\s{0,4}\[([-+\d.\s]{11,300})\]")
 _PARENT = re.compile(rb"/Parent\s{0,4}(\d{1,9})\s{1,4}\d{1,5}\s{1,4}R")
 _BOX = re.compile(rb"\[\s{0,4}(-?[\d.]{1,40})\s{1,4}(-?[\d.]{1,40})\s{1,4}(-?[\d.]{1,40})\s{1,4}(-?[\d.]{1,40})")
 _OBJECTS_IN = re.compile(rb"/Type\s{0,4}/ObjStm\b")
@@ -56,7 +60,10 @@ _ORDINARY = (b"FlateDecode", b"Fl", b"ASCII85Decode", b"A85", b"ASCIIHexDecode",
 
 
 _Box = tuple[float, float, float, float]
+_Matrix = tuple[float, ...]
+_Place = tuple[_Matrix, _Box]
 _ANY: _Box = (-1e9, -1e9, 1e9, 1e9)
+_SAME: _Matrix = (1.0, 0.0, 0.0, 1.0, 0.0, 0.0)
 _LETTER: _Box = (0, 0, 612, 792)  # what readers take for a page that names no size
 
 
@@ -194,29 +201,39 @@ def _is_white(numbers: list[float]) -> bool:
     return len(numbers) in (1, 3) and min(numbers) >= 0.97
 
 
+def _outside(place: _Matrix, box: _Box) -> bool:
+    left, low, right, high = box
+    return not (left - 20 <= place[4] <= right + 20 and low - 20 <= place[5] <= high + 20)
+
+
+def _scale(place: _Matrix) -> float:
+    return abs(place[0] * place[3] - place[1] * place[2]) ** 0.5
+
+
 class _Page:
     """The hidden text of one stream that draws text."""
 
-    def __init__(self, data: bytes, fonts: dict[str, list[_Codes | None]], box: _Box,
-                 budget: Budget, drawn_elsewhere: bool = False) -> None:
-        self.data, self.fonts, self.box, self.budget = data, fonts, box, budget
+    def __init__(self, data: bytes, fonts: dict[str, list[_Codes | None]], places: list[_Place], budget: Budget,
+                 clip: _Box | None = None) -> None:
+        self.data, self.fonts, self.places, self.budget = data, fonts, places, budget
+        self.clip = clip or _ANY  # what a piece that stands on a page of another shows of itself
+        self.drawn: list[tuple[str, _Matrix]] = []  # the pieces that are drawn here, each with its place
         self.state = _State()
         self.above: list[_State] = []
         self.line = self.at = (1.0, 0.0, 0.0, 1.0, 0.0, 0.0)
         self.lead = 0.0
         self.made: list[tuple[str, bool]] = []  # each with whether nothing below it can make it seen
-        self.painted = drawn_elsewhere
+        self.painted = clip is not None
         self.box_drawn = False
 
     def hidden(self) -> tuple[bool, bool]:
         """Whether text drawn now is hidden, and whether that is certain: white on a filled box or a picture can be seen, and the
         invisible mode over a picture is the text of a scanned page."""
         state, place = self.state, _times(self.at, self.state.page)
-        scale = abs(place[0] * place[3] - place[1] * place[2]) ** 0.5
-        left, low, right, high = self.box
-        outside = not (left - 20 <= place[4] <= right + 20 and low - 20 <= place[5] <= high + 20)
-        away = abs(state.size) * scale < 1.01 or outside
-        return state.white or state.mode in (3, 7) or away, away or not self.painted
+        shown = [(_times(place, outer), box) for outer, box in self.places]
+        gone = [_outside(there, box) or abs(state.size) * _scale(there) < 1.01 for there, box in shown]
+        away = all(gone) or _outside(place, self.clip)
+        return state.white or state.mode in (3, 7) or away or any(gone), away or not self.painted
 
     def show(self, raw: bytes) -> None:
         hidden, certain = self.hidden()
@@ -292,6 +309,8 @@ class _Page:
             self.state = replace(self.state, size=numbers[-1], font=next((each for each in given if isinstance(each, str)), ""))
         elif word in ("Do", "sh"):
             self.painted = True
+            if word == "Do" and given and isinstance(given[-1], str) and len(self.drawn) < DRAWN_MAX:
+                self.drawn.append((given[-1], self.state.page))
         elif word == "re" and len(numbers) >= 4:
             self.box_drawn = self.box_drawn or min(abs(numbers[-1]), abs(numbers[-2])) >= 8
         elif word in ("l", "c", "v", "y"):
@@ -357,7 +376,7 @@ def _pieces(data: bytes, budget: Budget, tick: Callable[[int], None] | None) -> 
             yield inner, said, None
 
 
-_DRAWS = re.compile(rb"\bBT\b")
+_DRAWS = re.compile(rb"\b(?:BT|Do)\b")
 
 
 @dataclass(frozen=True)
@@ -369,11 +388,10 @@ class Hidden:
     cut: bool = False
 
 
-def _pages(streams: dict[int, tuple[bytes, bytes]], says: dict[int, bytes]) -> Iterator[tuple[bytes, _Box, bool]]:
-    """What a page draws, each with the paper it is drawn on and with whether it is a piece that stands on a page of another: the
-    parts of one page's contents together. No other stream draws text (a picture, a font, a table)."""
+def _pages(streams: dict[int, tuple[bytes, bytes]], says: dict[int, bytes]) -> Iterator[tuple[bytes, _Box]]:
+    """What a page draws, with the paper it is drawn on: the parts of one page's contents together."""
     asked = set[int]()
-    pages, boxes, papers = list[list[int]](), dict[int, _Box](), dict[int, _Box | None]()
+    pages, boxes, papers = list[list[int]](), dict[int, _Box](), dict[tuple[bytes, int], _Box | None]()
     for page, head in says.items():
         found = _CONTENTS.search(head)
         numbers = [int(each) for each in _REFERENCE.findall(found[1] or found[2] or b"")] if found is not None else []
@@ -389,10 +407,43 @@ def _pages(streams: dict[int, tuple[bytes, bytes]], says: dict[int, bytes]) -> I
     for parts in pages:
         if parts:
             paper = functools.reduce(_within, (boxes[number] for number in parts))
-            yield b"\n".join(streams[number][1] for number in parts), paper, False
-    for number, (head, raw) in streams.items():
-        if number not in boxes and _ON_A_PAGE.search(head) is not None:
-            yield raw, _ANY, True  # a piece has a place of its own on the page
+            yield b"\n".join(streams[number][1] for number in parts), paper
+
+
+def _drawn(streams: dict[int, tuple[bytes, bytes]], says: dict[int, bytes], fonts: dict[str, list[_Codes | None]],
+           budget: Budget) -> Iterator[_Page]:
+    """Each stream that draws text, ready to be read: the pages, then the pieces that stand on them, each at the places where it
+    is drawn. No other stream draws text (a picture, a font, a table)."""
+    pieces = {number: head for number, (head, _raw) in streams.items() if _ON_A_PAGE.search(head) is not None}
+    names: dict[str, set[int]] = {}
+    for head in says.values() if pieces else ():
+        for name, number in _NAMED.findall(head):
+            if int(number) in pieces:
+                names.setdefault(name.decode("latin-1"), set()).add(int(number))
+    places: dict[int, list[_Place]] = {}
+    done, rest = set[int](), iter(pieces)
+
+    def read(page: _Page) -> Iterator[_Page]:
+        yield page
+        for name, inner in page.drawn:
+            for number in itertools.islice(names.get(name, ()), PLACES_MAX):
+                if number not in done and len(held := places.setdefault(number, [])) < PLACES_MAX:
+                    own = _matrix(pieces[number])
+                    held += [(_times(_times(own, inner), outer), box) for outer, box in page.places]
+
+    for raw, paper in _pages(streams, says):
+        yield from read(_Page(raw, fonts, [(_SAME, paper)], budget))
+    while (number := next(iter(places), None) or next((each for each in rest if each not in done), None)) is not None:
+        done.add(number)
+        found = _BOXED[b"BBox"].search(pieces[number])
+        box = _box(found[2] or says.get(int(found[1]), b"")[:400]) if found is not None else None
+        yield from read(_Page(streams[number][1], fonts, places.pop(number, [(_SAME, _ANY)]), budget, box or _ANY))
+
+
+def _matrix(head: bytes) -> _Matrix:
+    found = _MATRIX.search(head)
+    numbers = tuple(map(_float, found[1].split())) if found is not None else ()
+    return numbers if len(numbers) == 6 else _SAME
 
 
 def hidden_text(data: bytes, tick: Callable[[int], None] | None = None, budget: Budget | None = None) -> Hidden:
@@ -409,14 +460,12 @@ def hidden_text(data: bytes, tick: Callable[[int], None] | None = None, budget: 
             if raw is not None:
                 streams[number] = (head, raw)
         fonts = _fonts(says, streams, budget)
-        for raw, box, apart in _pages(streams, says):
-            if _DRAWS.search(raw) is None:
-                continue
-            page = _Page(raw, fonts, box, budget, apart)
-            made.append(page.made)
-            if tick is not None:
-                tick(len(raw))
-            page.read()
+        for page in _drawn(streams, says, fonts, budget):
+            if _DRAWS.search(page.data) is not None:
+                made.append(page.made)
+                if tick is not None:
+                    tick(len(page.data))
+                page.read()
     except (_Past, OverflowError):
         budget.cut = True
     whole.pay(had, budget)
@@ -457,25 +506,29 @@ def _within(one: _Box, other: _Box) -> _Box:
     return max(one[0], other[0]), max(one[1], other[1]), min(one[2], other[2]), min(one[3], other[3])
 
 
-def _paper(page: int, says: dict[int, bytes], papers: dict[int, _Box | None]) -> _Box:
-    """What the page `page` shows: its own box, or that of the pages it belongs to; without any, letter paper."""
-    way = list[int]()
-    number = page
-    while number in says and number not in papers and len(way) < PARENTS_MAX:
+def _paper(page: int, says: dict[int, bytes], papers: dict[tuple[bytes, int], _Box | None]) -> _Box:
+    """What the page `page` shows: its sheet, letter paper without one, and of it the part that is left when it is cut."""
+    sheet, cut = (_inherited(page, says, name, papers) for name in (b"MediaBox", b"CropBox"))
+    return _within(sheet or _LETTER, cut or _ANY)
+
+
+def _inherited(page: int, says: dict[int, bytes], name: bytes, papers: dict[tuple[bytes, int], _Box | None]) -> _Box | None:
+    """The box `name` of a page, or that of the nearest of the pages it belongs to."""
+    way, number = list[int](), page
+    while number in says and (name, number) not in papers and len(way) < PARENTS_MAX:
         way.append(number)
-        papers[number] = None  # a ring of parents ends here
-        named = itertools.islice(_BOXED.finditer(says[number]), 8)
-        boxes = [_box(found[2] or says.get(int(found[1]), b"")[:400]) for found in named]
-        if known := [box for box in boxes if box is not None]:
-            papers[number] = functools.reduce(_within, known)
+        papers[name, number] = None  # a ring of parents ends here
+        found = _BOXED[name].search(says[number])
+        if found is not None and (box := _box(found[2] or says.get(int(found[1]), b"")[:400])) is not None:
+            papers[name, number] = box
             break
         parent = _PARENT.search(says[number])
         if parent is None:
             break
         number = int(parent[1])
-    held = papers.get(number)
-    papers.update(dict.fromkeys(way, held))
-    return held or _LETTER
+    held = papers.get((name, number))
+    papers.update({(name, each): held for each in way})
+    return held
 
 
 def _box(raw: bytes) -> _Box | None:

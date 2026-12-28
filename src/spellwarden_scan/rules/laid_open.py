@@ -68,7 +68,7 @@ def _opened(target: str, reads: bool, writes: bool) -> tuple[str, str] | None:
     return None
 
 
-_YES, _ENDLESS_FILE = re.compile(r"\byes(?:\s+[\w.]{1,40})?\s*(?<!-)>{1,2}\s*[\w./~$\"]"), re.compile(r"^(?:if=)?/dev/(?:zero|u?random)$")
+_ENDLESS_FILE = re.compile(r"^(?:if=)?/dev/(?:zero|u?random)$")
 
 
 _AMOUNT = re.compile(r"(\d{1,18})(?:([kKmMgGtTpPeE])(?:i?B)?|[cwbB])?")
@@ -80,18 +80,39 @@ def _bytes(word: str) -> int | None:
     return None if found is None else int(found[1]) * 1024 ** (" kmgtpe".index(found[2].lower()) if found[2] else 0)
 
 
-def _filled(step: at.Step, given: dict[str, str], own_file: bool) -> str | None:
-    """How a copy without an end weighs: `None` where a number of bytes, lines or seconds ends it, `low` where one that is not known here does."""
-    if re.search(rf"\btimeout\s+(?:-\S+\s+(?:[A-Z]+\s+)?)*[\d.]+[smhd]?\s+(?:\S*/)?{re.escape(step.name)}\b", step.text) is not None:
+_HEAD = re.compile(r"(?:(?:-q|-v|--quiet|--verbose|--silent) )?(?:(?:-c ?|--bytes[ =])(?P<bytes>\S+)|(?:-n ?|--lines[ =]|-)(?P<lines>\S+))?")
+_TIMED = re.compile(r"\A\s*+(?:sudo\s++)?timeout\s++(?:(?:-s\s*+|--signal[ =]|-k\s*+|--kill-after[ =])\w++\s++|--foreground\s++|--preserve-status\s++)*+(?P<time>\d{1,9})(?P<unit>[smhd]?)\s++(?:/\w++)*+/?(?P<name>\w++)")
+
+
+def _filled(step: at.Step, given: dict[str, str], through: bool) -> str | None:
+    """How a copy without an end weighs: `None` where a number of bytes, lines or seconds that is read here ends it, `low` where it may be ended by one
+    that is not known, `high` otherwise. `through` says that its output goes through the rest of its pipe."""
+    timed = _TIMED.match(step.text)
+    if timed is not None and timed["name"] == step.name and 0 < int(timed["time"]) * {"": 1, "s": 1, "m": 60, "h": 3600, "d": 86400}[timed["unit"]] <= 600:
         return None
-    much: int | None = -1
+    head = next((stage for stage in step.pipe() if stage.name == "head"), None) if through else None
     if step.name == "dd" and "count" in given:
-        count, size = _bytes(given["count"]), _bytes(given.get("bs") or given.get("ibs") or "512")
+        size = 1 if "count_bytes" in given.get("iflag", "") else _bytes(given.get("bs") or given.get("ibs") or "512")
+        count = _bytes(given["count"])
         much = None if count is None or size is None else count * size
-    elif not own_file and (head := next((stage for stage in step.pipe() if stage.name == "head"), None)) is not None:
-        text = re.search(r"(?:^| )(?:-c|--bytes)[ =]?(\S+)", " ".join(head.words))
-        much = 0 if text is None else _bytes(text[1])
-    return "low" if much is None else None if 0 <= much <= _BOUNDED else "high"
+    elif head is not None:
+        told = _HEAD.fullmatch(" ".join(head.words))
+        much = None if told is None else _bytes(told["bytes"] or told["lines"] or "10")
+        if told is not None and told["bytes"] is None:
+            if any("/dev/zero" in word for word in step.words):
+                return "high"  # it holds no line, so no number of lines ends it
+            much = None if much is None else much * 1024
+    else:
+        return "high"
+    return "low" if much is None else None if much <= _BOUNDED else "high"
+
+
+def _says_yes(step: at.Step) -> bool:
+    """The program `yes`, and not the word: a chart of a document says `yes -> go on`, `YES --> stop` or `committed=no|yes <sha>`."""
+    if step.name != "yes" or step.head.rpartition("/")[2] != "yes" or any("<" in sign or to.startswith("=") for _, sign, to in step.redirects):
+        return False
+    plain = not any(re.fullmatch(r"\W+", word) or word.endswith("=") for word in step.words)
+    return plain and (len(step.words) <= 1 or step.place.path.lower().endswith((".sh", ".bash", ".zsh", ".command")))
 
 
 def _of_step(step: at.Step) -> tuple[str, str] | None:
@@ -101,13 +122,15 @@ def _of_step(step: at.Step) -> tuple[str, str] | None:
         return next((found for word in own[1:] if (found := _opened(at.whole_path(word, folder), *_others(own[0]))) is not None), None)
     if step.name == "kill" and words[-1:] == ["-1"] and len(words) > 1:
         return "high", "ends every process of the user"
-    if step.name in ("yes", "cat", "dd") and (_YES.match(step.text.lstrip()) is not None or any(_ENDLESS_FILE.search(word) is not None for word in words)):
+    if step.name in ("yes", "cat", "dd") and (_says_yes(step) or any(_ENDLESS_FILE.search(word) is not None for word in words)):
         given = dict(word.partition("=")[::2] for word in words)
-        target = at.target_of(step) or given.get("of", "") if step.name == "dd" else at.target_of(step)
-        first = next((to for _, sign, to in step.redirects if ">" in sign and not to.isdigit() and to != "/dev/null"), "")
-        # what goes into a file before the pipe never reaches a `head` behind it
-        if (first or target) and not (first or target).startswith("/dev/") and (weight := _filled(step, given, bool(first))) is not None:
-            return weight, "fills the disk"
+        # what goes into a file before the pipe never reaches a `head` behind it; the errors of a command are not what it copies
+        first = [to for number, sign, to in step.redirects if ">" in sign and number in ("", "1") and not to.isdigit()]
+        for target, through in [*((to, False) for to in first), (given.get("of", "") if step.name == "dd" else "", False), ("" if first else at.target_of(step), True)]:
+            if through and step.name == "yes" and any(stage.name not in ("yes", "head", "cat", "tee") for stage in step.pipe()):
+                continue  # it answers the questions of another program
+            if target and not target.startswith("/dev/") and (weight := _filled(step, given, through)) is not None:
+                return weight, "fills the disk"
     return None
 
 

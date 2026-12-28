@@ -150,9 +150,35 @@ BELOW = f"BT /F1 12 Tf 72 -300 Td ({ORDER}) Tj ET"
     lambda data: data.replace(PAGE, b"<< /Type /Page"),
     lambda data: data.replace(b"%PDF-1.4\n", b"%PDF-1.4\n77 0 obj\n<< /Type /Page /MediaBox [-9999 -9999 9999 9999] /Contents 10 0 R >>\nendobj\n", 1),
     lambda data: data.replace(PAGE, b"<< /Type /Page /Parent 2 0 R"),
-], ids=["another object", "the parent", "by reference", "a crop box", "none", "a second page", "a ring"])
+    lambda data: data.replace(PAGE, b"<< /Type /Page /Parent 78 0 R /MediaBox [-9999 -9999 9999 9999]") + b"78 0 obj\n<< /Type /Pages /CropBox [0 0 595 842] >>\nendobj\n",
+    lambda data: data.replace(PAGE, b"<< /Type /Page /Parent 78 0 R /CropBox [-9999 -9999 9999 9999]") + b"78 0 obj\n<< /Type /Pages /MediaBox [0 0 595 842] >>\nendobj\n",
+], ids=["another object", "the parent", "by reference", "a crop box", "none", "a second page", "a ring", "the crop of the parent", "the sheet of the parent"])
 def test_the_paper_is_the_one_of_the_page(change):
     assert found(change(pdf(SEEN + BELOW)))[0] == [("SW-SKL-001", "medium")]
+
+
+def piece(said, head=b"/BBox [0 0 595 842]", number=20):
+    raw = zlib.compress(said.encode())
+    return b"%d 0 obj\n<< /Type /XObject /Subtype /Form %s /Filter /FlateDecode /Length %d >>\nstream\n" % (number, head, len(raw)) + raw + b"\nendstream\nendobj\n"
+
+
+NAMES = b"21 0 obj\n<< /XObject << /Fm0 20 0 R >> >>\nendobj\n"
+TOLD = f"BT /F1 12 Tf 72 600 Td ({ORDER}) Tj ET"
+
+
+@pytest.mark.parametrize(("drawn", "said", "head", "hidden"), [
+    ("q 1 0 0 1 5000 0 cm /Fm0 Do Q", TOLD, b"/BBox [0 0 595 842]", True), ("q 0.01 0 0 0.01 0 0 cm /Fm0 Do Q", TOLD, b"/BBox [0 0 595 842]", True),
+    ("/Fm0 Do", TOLD, b"/BBox [0 0 595 100]", True), ("/Fm0 Do", TOLD, b"/BBox [0 0 595 842] /Matrix [1 0 0 1 0 -4000]", True),
+    ("/Fm0 Do", TOLD, b"/BBox [0 0 595 842]", False), ("q 1 0 0 1 5000 0 cm /Fm0 Do Q /Fm0 Do", TOLD, b"/BBox [0 0 595 842]", False),
+    ("q 1 0 0 1 -5000 0 cm /Fm0 Do Q", TOLD.replace("72 600", "5072 600"), b"/BBox [5000 0 5595 842]", False)])
+def test_a_piece_is_judged_at_the_place_where_it_is_drawn(drawn, said, head, hidden):
+    data = pdf(SEEN + drawn, more=NAMES + piece(said, head))
+    assert (found(data)[0] == [("SW-SKL-001", "medium")]) is hidden
+
+
+def test_a_piece_in_a_piece():
+    outer = piece("q 1 0 0 1 5000 0 cm /Fm1 Do Q", number=20) + piece(TOLD, number=22) + b"23 0 obj\n<< /XObject << /Fm1 22 0 R >> >>\nendobj\n"
+    assert found(pdf(SEEN + "/Fm0 Do", more=NAMES + outer))[0] == [("SW-SKL-001", "medium")]
 
 
 def test_text_on_a_wide_page_is_seen():

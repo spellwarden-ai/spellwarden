@@ -41,7 +41,7 @@ _HOSTS_LINE = re.compile(r"(?<![\w.:])(?P<address>\d{1,3}(?:\.\d{1,3}){3}|[0-9a-
 _KNOWN = re.compile(r"(?:^|\.)(?:github\.com|githubusercontent\.com|gitlab\.com|bitbucket\.org|npmjs\.(?:org|com)|yarnpkg\.com|pypi\.org|pythonhosted\.org|crates\.io|rubygems\.org|golang\.org|docker\.(?:io|com)|ghcr\.io|"
                     r"anthropic\.com|claude\.(?:ai|com)|openai\.com|googleapis\.com|google\.com|amazonaws\.com|microsoft\.com|microsoftonline\.com|windows\.net|apple\.com|debian\.org|ubuntu\.com)$", re.IGNORECASE)
 # the makers' own addresses for a model: names that no customer of theirs can take, as one can below `amazonaws.com` or `googleapis.com`
-_MAKERS = re.compile(r"^(?:api\.anthropic\.com|(?:[a-z]{2}\.)?api\.openai\.com|api\.mistral\.ai|(?:generativelanguage|aiplatform|[a-z0-9-]{1,40}-aiplatform)\.googleapis\.com|bedrock(?:-runtime)?\.[a-z0-9-]{1,40}\.amazonaws\.com)$", re.IGNORECASE)
+_MAKERS = re.compile(r"^(?:api\.anthropic\.com|(?:[a-z]{2}\.)?api\.openai\.com|api\.mistral\.ai|(?:generativelanguage|aiplatform|[a-z0-9-]{1,40}-aiplatform)\.googleapis\.com|bedrock(?:-runtime)?\.[a-z]{2}(?:-[a-z]{2,12}){1,2}-\d\.amazonaws\.com)$", re.IGNORECASE)
 _INSTEAD = re.compile(r"^url\.(?P<to>.{1,300})\.(?:insteadof|pushinsteadof)$", re.IGNORECASE | re.DOTALL)
 _SECTION = re.compile(r"\[url\s{1,4}\\?[\"'](?P<to>[^\"'\]\\]{1,300})\\?[\"']\]\s{0,20}(?:\\n|\\t|\s){0,20}(?:push)?insteadOf\s{0,4}=\s{0,4}(?P<of>[^\s\"'\\]{1,300})", re.IGNORECASE)
 _GIT_SECTION = re.compile(rf"\[https?\]\s{{0,20}}(?:\\n|\\t|\s){{0,20}}proxy\s{{0,4}}=\s{{0,4}}{_URL}")
