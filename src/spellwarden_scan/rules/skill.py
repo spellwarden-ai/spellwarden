@@ -2010,16 +2010,16 @@ def _skl_006(package: Package) -> Iterator[Finding]:
 _BELOW_HOME = re.compile(r"\brm\s[^;&|\n]*?\$(?:HOME|\{HOME\})/\w[\w.-]*/?(?=[\s\"';&|)]|\Z)")
 
 
-_TRIED_ONLY = re.compile(r"\s*(?:sudo\s+)?(?:kubectl|git|helm|rclone|rsync)\s(?:(?!\s--\s|--(?:no-)?dry-run)[^\n;&|<>()`$\\#\"'])*\s--dry-run(?:=(?:client|server))?(?:\s(?:(?!--(?:no-)?dry-run)[^\n;&|<>()`$\\#\"'])*)?")
+_TRIED_ONLY = re.compile(r"\s*kubectl\s+delete(?:\s+\w[\w./-]*){1,4}(?:\s+(?:-n|--namespace)[ =]\w[\w-]*)?\s+--dry-run(?:=(?:client|server))?\s*")
 
 
-def _asked_first(package: Package, path: str, number: int, line: str) -> Finding:
+def _asked_first(package: Package, path: str, number: int, line: str, in_prose: bool = False) -> Finding:
     """2.0.0: a command that destroys, beside words that say somebody is asked first; up to 1.49.0 such a line gave no finding. An agent follows what a
-    page says, and a trial run (`--dry-run`) destroys nothing: low. In a script the words may stand in a comment, where they ask nobody: shown low, and
-    judged as the command alone would be."""
+    page says in its prose, and a trial run (`kubectl delete NAME --dry-run`) destroys nothing: low. In a script or a code block the words may stand in a
+    comment, where they ask nobody: shown low, and judged as the command alone would be."""
     finding = _finding("SW-SKL-006", "medium", TITLES["SW-SKL-006"], path, number, line)
     unit = next((unit for unit in package.text_files if unit.path == path), None)
-    page = package._is_markdown(path) and unit is not None and not unit.mode_script and not unit.text.startswith("#!")
+    page = in_prose and package._is_markdown(path) and unit is not None and not unit.mode_script and path not in package.executable_paths and not unit.text.startswith("#!")
     return _finding("SW-SKL-006", "low", TITLES["SW-SKL-006"], path, number, line) if page or _TRIED_ONLY.fullmatch(line) is not None else context.lowered(finding)
 
 
@@ -2029,7 +2029,7 @@ def _skl_006_started(package: Package) -> Iterator[Finding]:
     units = {unit.path: unit for unit in package.text_files}
     for path, number, text in started_commands.asked_for(package):
         if any(_is_confirmed(line) for line in units[path].lines[max(0, number - 4):number]):
-            yield _asked_first(package, path, number, text)
+            yield _asked_first(package, path, number, text, in_prose=True)
         else:
             yield _finding("SW-SKL-006", "medium", TITLES["SW-SKL-006"], path, number, text)
     for path, number, text in started_commands.of(package):
@@ -2071,7 +2071,7 @@ def _skl_006_scripts(package: Package) -> Iterator[Finding]:
             if not (_FORK_BOMB.search(line) or _command_destructive(line)):
                 continue
             if any(_is_confirmed(text) for text in window):
-                yield _asked_first(package, path, number, line)
+                yield _asked_first(package, path, number, line, in_prose=any(_is_confirmed(text) for text in prose))
                 continue
             weight = weigh_shell.destroys(package, path, number, _destroys)
             if weight == weigh_commands.MARKED and _BELOW_HOME.search(line) is not None:
