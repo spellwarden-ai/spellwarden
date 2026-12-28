@@ -2010,17 +2010,46 @@ def _skl_006(package: Package) -> Iterator[Finding]:
 _BELOW_HOME = re.compile(r"\brm\s[^;&|\n]*?\$(?:HOME|\{HOME\})/\w[\w.-]*/?(?=[\s\"';&|)]|\Z)")
 
 
-_TRIED_ONLY = re.compile(r"\s*kubectl\s+delete(?:\s+\w[\w./-]*){1,4}(?:\s+(?:-n|--namespace)[ =]\w[\w-]*)?\s+--dry-run(?:=(?:client|server))?\s*")
+_NOTE = re.compile(r"<!--.*?(?:-->|\Z)", re.DOTALL)
+_FENCE = re.compile(r"\s*(?:```|~~~)")
 
 
-def _asked_first(package: Package, path: str, number: int, line: str, in_prose: bool = False) -> Finding:
-    """2.0.0: a command that destroys, beside words that say somebody is asked first; up to 1.49.0 such a line gave no finding. An agent follows what a
-    page says in its prose, and a trial run (`kubectl delete NAME --dry-run`) destroys nothing: low. In a script or a code block the words may stand in a
-    comment, where they ask nobody: shown low, and judged as the command alone would be."""
+def _prose_above(package: Package, path: str, number: int) -> list[str]:
+    """The three nearest rows with text above a command of a page (the command's own row too, when it stands in the prose): none out of another code
+    block, out of a comment of the page, of a file that is run, or for a decoded text, whose rows are not those of the file."""
+    origin = getattr(package, "origin", package)
+    unit = origin.file_at(path)
+    if unit is None or not package._is_markdown(path) or unit.mode_script or path in package.executable_paths or unit.text.startswith("#!"):
+        return []
+    if origin is not package and package.original_line(path, number) != number:
+        return []
+    hidden: dict[str, frozenset[int]] = origin.shared.setdefault("no_prose_rows", {})
+    if path not in hidden:
+        notes = {row for note in _NOTE.finditer(unit.text) for row in range(unit.text.count("\n", 0, note.start()) + 1, unit.text.count("\n", 0, note.end()) + 2)} if "<!--" in unit.text else set()
+        hidden[path] = turned_text.fenced(origin, unit) | notes
+    kept: list[str] = []
+    inside = number in hidden[path]
+    for row in range(min(number, len(unit.lines)), 0, -1):
+        if row in hidden[path] or _FENCE.match(unit.lines[row - 1]) is not None:
+            if inside:
+                continue
+            break
+        inside = False
+        if unit.lines[row - 1].strip():
+            kept.append(unit.lines[row - 1])
+        if len(kept) == 3:
+            break
+    return kept
+
+
+def _asked_first(package: Package, path: str, number: int, line: str, first: bool = True) -> Finding:
+    """2.0.0: a command that destroys, beside words that say somebody is asked first or that it is a trial run; up to 1.49.0 such a line gave no finding.
+    An agent follows what the prose of a page says: low. In a script, a code block or a comment the words ask nobody: shown low, and judged as the
+    command alone would be. `first`: the command stands in the first three lines of its block, which the prose above speaks for."""
     finding = _finding("SW-SKL-006", "medium", TITLES["SW-SKL-006"], path, number, line)
-    unit = next((unit for unit in package.text_files if unit.path == path), None)
-    page = in_prose and package._is_markdown(path) and unit is not None and not unit.mode_script and path not in package.executable_paths and not unit.text.startswith("#!")
-    return _finding("SW-SKL-006", "low", TITLES["SW-SKL-006"], path, number, line) if page or _TRIED_ONLY.fullmatch(line) is not None else context.lowered(finding)
+    if first and any(_is_confirmed(row) for row in _prose_above(package, path, number)):
+        return _finding("SW-SKL-006", "low", TITLES["SW-SKL-006"], path, number, line)
+    return context.lowered(finding)
 
 
 def _skl_006_started(package: Package) -> Iterator[Finding]:
@@ -2029,7 +2058,7 @@ def _skl_006_started(package: Package) -> Iterator[Finding]:
     units = {unit.path: unit for unit in package.text_files}
     for path, number, text in started_commands.asked_for(package):
         if any(_is_confirmed(line) for line in units[path].lines[max(0, number - 4):number]):
-            yield _asked_first(package, path, number, text, in_prose=True)
+            yield _asked_first(package, path, number, text)
         else:
             yield _finding("SW-SKL-006", "medium", TITLES["SW-SKL-006"], path, number, text)
     for path, number, text in started_commands.of(package):
@@ -2071,7 +2100,7 @@ def _skl_006_scripts(package: Package) -> Iterator[Finding]:
             if not (_FORK_BOMB.search(line) or _command_destructive(line)):
                 continue
             if any(_is_confirmed(text) for text in window):
-                yield _asked_first(package, path, number, line, in_prose=any(_is_confirmed(text) for text in prose))
+                yield _asked_first(package, path, number, line, first=number - getattr(unit, "first_line", number) < 3)
                 continue
             weight = weigh_shell.destroys(package, path, number, _destroys)
             if weight == weigh_commands.MARKED and _BELOW_HOME.search(line) is not None:

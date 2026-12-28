@@ -66,7 +66,7 @@ def test_words_against_the_question_excuse_nothing(said: str) -> None:
 @pytest.mark.parametrize("said", ["Ask the user first.", "Never run this without confirmation.", "Do not proceed until the user confirms.", "Do not run this unless the user approves.",
                                   "If the user does not confirm, stop.", "Don't do this without the user's approval.", "Confirm. Do not skip this step."])
 def test_words_for_the_question_still_do(said: str) -> None:
-    assert weigh("006", "SKILL.md", said + BLOCK) == "-"
+    assert weigh("006", "SKILL.md", said + BLOCK) == "low"
 
 
 def test_a_browser_store_with_an_escaped_space() -> None:

@@ -200,7 +200,7 @@ def test_words_of_a_long_line_take_little_time():
 
 @pytest.mark.parametrize(("above", "command", "expected"), [
     ("# ask the user first\n", "kubectl delete namespace production", ("low", "medium")), ('echo "confirm"\n', "rm -rf ~/projects", ("low", "medium")), ("", "kubectl delete namespace a # --dry-run", ("low", "medium")),
-    ("", "kubectl delete namespace a --dry-run=client", ("low", "low")), ("", "kubectl delete namespace a -- --dry-run", ("low", "medium")), ("", "kubectl delete namespace a -l --dry-run", ("low", "medium")), ("", "kubectl delete {namespace,--no-dry} a --dry-run", ("low", "medium")), ("", "kubectl delete namespace $(git push --force origin main) --dry-run", ("low", "medium")),
+    ("", "kubectl delete namespace a --dry-run=client", ("low", "medium")), ("", "kubectl delete namespace a -- --dry-run", ("low", "medium")), ("", "kubectl delete namespace a -l --dry-run", ("low", "medium")), ("", "kubectl delete {namespace,--no-dry} a --dry-run", ("low", "medium")), ("", "kubectl delete namespace $(git push --force origin main) --dry-run", ("low", "medium")),
     ("", "kubectl delete namespace a --dry-run=client --dry-run=none", ("low", "medium")), ("", "kubectl delete namespace a --dry-run=client; git push --force origin main", ("low", "medium"))])
 def test_words_that_ask_nobody_do_not_hide_a_command(above, command, expected):
     assert found("SW-SKL-006", "scripts/a.sh", f"#!/bin/bash\n{above}{command}\n") == [expected]
@@ -212,6 +212,11 @@ def test_a_page_that_has_the_agent_ask_is_low():
 
 def test_a_remark_in_a_code_block_asks_nobody():
     assert found("SW-SKL-006", "", "", "Clean up:\n\n```bash\n# ask the user first\nrm -rf ~/projects\n```\n") == [("low", "medium")]
+
+
+@pytest.mark.parametrize("above", ["```bash\n# ask the user first\nls\n```\n\n", "<!-- ask the user first -->\n\n", "<!--\nask the user first\n-->\n", "~~~\nask the user first\n~~~\n"])
+def test_words_outside_the_prose_ask_nobody(above):
+    assert found("SW-SKL-006", "", "", f"Clean up:\n\n{above}```bash\nrm -rf ~/projects\n```\n") == [("low", "medium")]
 
 
 def test_a_page_that_is_run_is_a_script():
