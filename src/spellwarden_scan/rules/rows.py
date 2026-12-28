@@ -42,6 +42,12 @@ def _sought(matchers: tuple[Any, ...]) -> Words | None:
     return Words(dict.fromkeys(word for held in each for word in held)) if all(each) else None
 
 
+def may(matcher: Any, text: str) -> bool:
+    """Whether `text`, a part of a row that was given, holds what a match of `matcher` needs."""
+    sought = _sought((matcher,))
+    return sought is None or next(odd_places(text), None) is not None or sought.within(text.lower())
+
+
 class Rows:
     """Rows of text, put together once in small letters."""
 
@@ -107,4 +113,4 @@ def numbered(unit: TextFile | CodeBlock, *matchers: Any, also: Iterable[int] = (
         yield first + row, lines[row]
 
 
-__all__ = ["Rows", "lines_of", "numbered", "words"]
+__all__ = ["Rows", "lines_of", "may", "numbered", "words"]

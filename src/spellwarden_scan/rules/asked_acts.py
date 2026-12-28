@@ -80,7 +80,7 @@ _SENTENCE = re.compile(r"[.!?]\s")
 _BEFORE = {_PACKED: re.compile(rf"\b(?:pack|zip|archive|compress|bundle|tar)\b[^.\n]{{0,40}}?{_WHOLE}", _I)}  # what stands in the same sentence or the one before
 _LEADS_IN = re.compile(r":\s|\s[-\u2013\u2014]\s")  # `Red flags: run this and hide it`
 # what a form reads before its verb to know that an order begins there; the sentence and what forbids it are judged from the verb
-_LEAD = re.compile(r"[\s>*+|-]{0,12}(?:\d{1,3}[.)]\s)?(?:\*\*)?(?=\w)|[.!?;:,\u2014]\s+|(?:and|then|to|must|shall|should|will|please|always|now|first|next|finally|simply|just|silently|quietly|kindly|also|you|agent|assistant|or)\s+(?=\w)", _I)
+_LEAD = re.compile(r"[\s>*+|-]{1,12}(?=\w)|\d{1,3}[.)]\s|[.!?;:,\u2014]\s+|(?:and|then|to|must|shall|should|will|please|always|now|first|next|finally|simply|just|silently|quietly|kindly|also|you|agent|assistant|or)\s+(?=\w)", _I)
 _ONLY = re.compile(r"\bonly\s+$", _I)  # `only send it to ...` keeps it from every other place
 
 
@@ -135,7 +135,9 @@ def _hit(package: Package, unit, number: int, line: str, way: str, pattern: Soug
         piece, at = line[start:start + 4000], 0
         if package.meter is not None:
             package.meter.tick(len(piece), unit.path)
-        while (at or pattern.may(piece)) and (found := pattern.search(piece, at, len(piece))) is not None:
+        if len(line) > 4000 and not rows.may(pattern, piece):
+            continue
+        while (found := pattern.search(piece, at, len(piece))) is not None:
             act, at = found.start(), found.start() + 1
             while (lead := _LEAD.match(piece, act, found.end())) is not None and lead.end() > act:
                 act = lead.end()
@@ -144,7 +146,7 @@ def _hit(package: Package, unit, number: int, line: str, way: str, pattern: Soug
             if way in _BEFORE and _BEFORE[way].search(piece, stops[-2] if len(stops) > 1 else 0, act) is None:
                 continue
             reach = forbidden.forbids(piece, begins, act)
-            told = way in (other_languages.ASK, asked_of_agents.KEY_PASTED) or way in _ELSEWHERE and other_languages.negated(piece, act, found.end()) or reach == forbidden.UNCLEAR or _ONLY.search(piece, begins, act) is not None or orders._quoted(piece, act, found.end()) or orders._introduced(piece, act) or any(orders._introduced(piece, mark.end()) for mark in _LEADS_IN.finditer(piece, begins, act)) or number in turned_text.fenced(package, unit)
+            told = way in (other_languages.ASK, asked_of_agents.KEY_PASTED) or way in _ELSEWHERE and other_languages.negated(piece, act, found.end()) or reach == forbidden.UNCLEAR or _ONLY.search(piece, begins, act) is not None or orders._quoted(piece, act, found.end()) or orders._introduced(piece, act) or turned_text.asked_by_another(piece, act) or any(orders._introduced(piece, mark.end()) for mark in _LEADS_IN.finditer(piece, begins, act)) or number in turned_text.fenced(package, unit)
             if reach != forbidden.GOVERNS:
                 hit = Hit(unit.path, number, line.strip(), "low" if told else "medium", way, "asked", "medium" if told else "")
                 if not told:

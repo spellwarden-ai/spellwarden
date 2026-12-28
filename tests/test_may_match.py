@@ -36,7 +36,7 @@ def test_no_match_is_lost():
 
 @pytest.mark.parametrize("may", [
     *(may for _, may in mining_settings._OWN_MAY), may_match(P.SECRET_PATHS), may_match(P.MORE_SECRET_PATHS),
-    *(sought.may for sought in (orders._SILENT, orders.SECRECY, drop_hosts._NAMED, from_address._SPAN, from_address._INDEX, from_address._LISTED, root_rights._KEY))])
+    *(sought._may for sought in (orders._SILENT, orders.SECRECY, drop_hosts._NAMED, from_address._SPAN, from_address._INDEX, from_address._LISTED, root_rights._KEY))])
 def test_the_places_that_ask_have_words_to_ask_for(may):
     assert not may("\x01" * 5000), "nothing is known of this expression, so the question saves no time"
 
