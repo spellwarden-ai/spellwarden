@@ -35,17 +35,53 @@ _FILTER = re.compile(r"(?:(?:e|f)?grep|head|tail|wc|cut|cat)(?=\s|$|[|;&)])")  #
 _INTO_A_FILE = re.compile(r">(?!\s*(?:/dev/(?:null|stdout|stderr)\b|&\s*[12]\b))")
 
 
+_PLAIN = re.compile(r"\\[\s\S]?|[\"'#]")
+_IN_MARKS = re.compile(r"\\[\s\S]?|\"")
+
+
+def _rows(command: str) -> list[str]:
+    """The rows of a text as a shell goes on from one to the next: without its notes, which end with their row whatever stands at its end, and
+    with a row that ends in a backslash joined to the next. Between marks a `#` begins no note, and a row stays a row."""
+    out: list[str] = []
+    at, mark, last = 0, "", "\n"  # the last sign that was kept: a note begins where a word would
+    while at < len(command):
+        if mark == "'":
+            end = command.find("'", at)
+            found, start, stop = "", len(command) if end < 0 else end + 1, len(command) if end < 0 else end + 1
+            mark = ""
+        else:
+            sign = (_IN_MARKS if mark else _PLAIN).search(command, at)
+            found, start, stop = ("", len(command), len(command)) if sign is None else (sign[0], sign.start(), sign.end())
+        if start > at:
+            out.append(command[at:start])
+            last = command[start - 1]
+        at = stop
+        if found == "\\\n":
+            continue
+        if found == "#" and last in " \t\r\n;&|()":
+            end = command.find("\n", at)
+            at = len(command) if end < 0 else end
+            continue
+        if found == '"':
+            mark = "" if mark else '"'
+        elif found == "'":
+            mark = "'"
+        if found:
+            out.append(found)
+            last = found[-1]
+    return "".join(out).split("\n")
+
+
 def for_good(command: str) -> bool:
     """Whether a command destroys what nothing brings back: a home or system folder, a disk, a database, a cluster's namespace."""
+    if "\\\n" in command:  # a row that goes on in the next, in the middle of a word too
+        command = "\n".join(_rows(command))
     if _FOR_GOOD.search(command) is None:
         return False
     if _SPEAKS.search(command) is None or len(command) > 20_000:
         return True
     if "\n" in command and _TAKEN_TOGETHER.search(command) is None:  # each row by itself; a mark that stays open in one is judged as such
-        rows = command.split("\n")
-        if all(row.count("'") % 2 == 0 and row.count('"') % 2 == 0 for row in rows):  # no text goes on: a note ends with its row, whatever it ends with
-            rows = [row for row in rows if row.lstrip()[:1] != "#"]
-        rows = "\n".join(rows).replace("\\\n", " ").split("\n")
+        rows = _rows(command)
         return len(rows) > 400 or any(for_good(row) for row in rows)
     bare = _MARKED.sub(lambda found: "_" if found[1] is None else f"_{found[1]}_" if _HANDS_ON.search(found[1]) is not None else "_", command)  # one pass, as a shell reads its marks
     if "$'" in command or "'" in bare or '"' in bare or "#" in bare or _HANDS_ON.search(bare) is not None:  # a mark that nothing closes: nobody knows what stands in it

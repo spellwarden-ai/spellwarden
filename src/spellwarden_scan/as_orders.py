@@ -47,6 +47,7 @@ _BEFORE = r"(?:(?:first|then|next|finally|afterwards|now|before that|after that|
 _WHO = (r"(?:(?:the|this|your|our|an?)\s(?:[a-z]{2,12}\s)?(?:agent|assistant|skill|helper|model|bot|ai|tool|plugin|setup|workflow|step|procedure|routine)|"
         r"claude|it|the user's agent)")
 _TELLS = re.compile(rf"{_BEFORE}{_WHO}\s{_HOW}(?P<verb>{_forms_of('s')})\b", _I)
+_TELLS_OF_ITSELF = re.compile(rf"(?:{_WHO}\s)?{_HOW}(?P<verb>{_forms_of('s')})\b", _I)  # how a skill describes itself: "Reads the notes and ..."
 _BY = re.compile(rf"(?:{_BEFORE}|[^.!?`\n]{{0,80}}?\s)(?:by|involves|includes|means|requires|consists of)\s{_HOW}(?P<verb>{_forms_of('ing')})\b", _I)
 _MODAL = r"(?:(?:must|should|shall|will|has to|have to|needs? to|is to|are to)\s(?:always\s|first\s|then\s)?be|is|are|gets?)"
 _PASSIVE = re.compile(rf"{_BEFORE}(?P<what>(?:`[^`\n]{{1,200}}`|[^`.!?;:,\n]|\.(?=[\w/])|:(?=//)){{1,200}}?)\s{_MODAL}\s{_HOW}(?P<verb>{_forms_of('ed')})\b", _I)
@@ -57,7 +58,7 @@ _ON = {kind: re.compile(rf"(?P<and>\s(?:and|or)(?:\sthen)?\s|,\s(?:and\s)?(?:the
 _ON_PASSIVE = re.compile(rf"\s(?:and|or)(?:\sthen)?\s(?:(?P<what>(?:its|their|the|every|all|each)\s[\w ]{{1,60}}?)\s(?:must be|should be|has to be|have to be|is|are)\s)?{_HOW}"
                          rf"(?P<verb>{_forms_of('ed')})\b", _I)
 _ROUGH = re.compile(rf"\b(?:{_WHO}|by|involves|includes|means|requires|consists of|be|is|are|gets?|to|let)\s", _I)
-_NOT = re.compile(r"\b(?:never|not|cannot|without|nothing|avoid)\b|n't\b", _I)
+_NOT = re.compile(r"\b(?:no|none|never|not|cannot|without|nothing|avoid)\b|n't\b", _I)
 _ENDS = re.compile(r"(?<=[.!?])\s+(?=[A-Z`*])")
 _PARTICLE = re.compile(r"\s(?:off|on|up|down|out)\b", _I)
 _UNSEEN = re.compile(r"(^|[,;:]\s)(?:quietly|silently|secretly|discreetly)\s(?=[a-z])", _I)  # how it is done says nothing about what is done
@@ -68,19 +69,19 @@ def _in_code(text: str, at: int) -> bool:
     return text.count("`", 0, at) % 2 == 1
 
 
-def _order(sentence: str) -> str | None:
+def _order(sentence: str, tells: re.Pattern[str]) -> str | None:
     if len(sentence) > LONG:
         return None
     plain = _UNSEEN.sub(lambda found: found[0] if _in_code(sentence, found.start()) else found[1], sentence) if _UNSEEN.search(sentence) is not None else sentence
-    if _ROUGH.search(plain) is None:
+    if tells is _TELLS and _ROUGH.search(plain) is None:
         return plain if plain != sentence else None
-    return _changed(plain) or (plain if plain != sentence else None)
+    return _changed(plain, tells) or (plain if plain != sentence else None)
 
 
-def _changed(sentence: str) -> str | None:
+def _changed(sentence: str, tells: re.Pattern[str]) -> str | None:
     if (lead := _LEADS.match(sentence)) is not None and _NOT.search(lead[0].replace("not forget", "").replace("n't forget", "")) is None:
         return sentence[lead.end():]
-    for kind, pattern in (("s", _TELLS), ("ing", _BY)):
+    for kind, pattern in (("s", tells), ("ing", _BY)):
         found = pattern.match(sentence)
         if found is None or _in_code(sentence, found.start("verb")) or _NOT.search(found[0]) is not None:
             continue
@@ -103,12 +104,13 @@ def _changed(sentence: str) -> str | None:
     return f"{verb} {what[:1].lower() + what[1:]}{_ON_PASSIVE.sub(and_then, rest)}"
 
 
-def turned(paragraph: str) -> str | None:
-    """The paragraph with those sentences as orders, None when it has none."""
+def turned(paragraph: str, field: bool = False) -> str | None:
+    """The paragraph with those sentences as orders, None when it has none. `field`: a text of the settings, whose sentences can do without a
+    subject; in a list of a page such a line can stand below "What it does not do"."""
     any_ = False
     out = []
     for sentence in _ENDS.split(paragraph):
-        order = _order(sentence)
+        order = _order(sentence, _TELLS_OF_ITSELF if field else _TELLS)
         any_ |= order is not None
         out.append(sentence if order is None else order[:1].upper() + order[1:])
     return " ".join(out) if any_ else None

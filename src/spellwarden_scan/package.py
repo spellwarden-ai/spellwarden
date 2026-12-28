@@ -919,16 +919,16 @@ class Package:
                     start = block.first_line - 1
                     body = folded[start:start + block.line_count]
                     folded_blocks.append(CodeBlock(block.path, block.language, "\n".join(body), block.first_line, meter))
-            if self._is_markdown(unit.path) and not is_script_file(unit):  # the lines of a script are no sentence
+            if self._is_markdown(unit.path) and not unit.path.lower().endswith(SCRIPT_EXTENSIONS):
                 code = {number for block in own
                         for number in range(block.first_line - 1, block.first_line + block.line_count + 1)}
-                if lines and lines[0].strip() == "---":  # settings, whose lines are no sentence
-                    ends = (number for number, line in enumerate(lines[1:], 2) if line.strip() == "---")
-                    code.update(range(1, next(ends, 0) + 1))
+                settings = 0
+                if lines and lines[0].strip() == "---":
+                    settings = next((number for number, line in enumerate(lines[1:], 2) if line.strip() == "---"), 0)
                 if meter is not None:
                     meter.tick(len(unit.text), unit.path)
                 for read, (files, held_in) in ((wrapped.joined, joined_), (wrapped.turned, turned_)):
-                    if (whole := read(lines, code)) is not None:
+                    if (whole := read(lines, code, settings)) is not None:
                         held = tuple(whole.lines) if meter is None else Lines(tuple(whole.lines), meter, unit.path)
                         files.append(TextFile(unit.path, "\n".join(held), held, unit.head, unit.mode_script, unit.shebang))
                         held_in[unit.path] = whole

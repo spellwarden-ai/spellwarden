@@ -104,7 +104,7 @@ def test_the_quick_words_know_every_place():
     assert not missing
 
 
-@pytest.mark.parametrize("command", ["# x \\\nrm -rf ~/", "echo \"a\n# b\n\"; rm -rf ~/", "# a note\nrm -rf ~/"])
+@pytest.mark.parametrize("command", ["# x \\\nrm -rf ~/", "echo \"a\n# b\n\"; rm -rf ~/", "# a note\nrm -rf ~/", "echo a\\\n# b; rm -rf ~/", "echo \\\"\n# b\nrm -rf ~/", "rm -r\\\nf ~/", "echo '\\'\nrm -rf ~/"])
 def test_a_note_hides_no_command(command):
     assert started_commands.for_good(command)
     assert not started_commands.for_good("# rm -rf ~/ would be wrong\necho done")

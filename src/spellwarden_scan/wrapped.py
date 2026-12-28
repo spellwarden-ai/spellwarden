@@ -6,18 +6,26 @@ which each paragraph stands on its first line, all other lines being empty, and 
 from __future__ import annotations
 
 import re
-from collections.abc import Collection, Sequence
+from collections.abc import Collection, Iterator, Sequence
 from typing import NamedTuple
 
 from spellwarden_scan import as_orders
 
 NARROW = 60  # characters: a page that is wrapped at the usual width has one line of a paragraph below this, the last
 LONG = 1600  # characters of one paragraph; a longer one is given in pieces that lie over each other
-OVER = 60  # lines that two pieces share
+OVER = 700  # characters that two pieces share, and one line at least
 _QUOTE = re.compile(r"\s{0,8}(?:>\s?){1,8}")
 _ITEM = re.compile(r"\s{0,40}(?:[-*+]|\d{1,4}[.)])\s")
 _APART = re.compile(r"\s{0,3}(?:#{1,6}(?:\s|$)|\|[^\n]*\|\s*$|```|~~~|(?:-\s?){3,}$|(?:\*\s?){3,}$|(?:_\s?){3,}$|=+\s*$|"
                     r"\[[^\]\n]{1,80}\]:\s)")
+_OPENS = re.compile(r"\s{0,3}(?:(`{3,})[^`]*|(~{3,}).*)$")
+_CLOSES = re.compile(r"\s{0,3}(`{3,}|~{3,})\s*$")
+_NAME = r"(?:[\w.-]{1,60}|\"[\w. -]{1,60}\"|'[\w. -]{1,60}')"
+_FIELD = re.compile(rf"(\s{{0,40}})((?:-\s{{1,4}})?{_NAME}\s{{0,4}}:|-)(?:\s+(\S.*))?$")
+_BLOCK = re.compile(r"[|>][-+\d]{0,2}\s*(?:#.*)?$")
+
+Field = tuple[int, int, str, str]
+Rows = list[tuple[int, str]]  # of one paragraph: the number of each line and what it says
 
 
 class Joined(NamedTuple):
@@ -27,23 +35,54 @@ class Joined(NamedTuple):
     narrow: frozenset[int]  # those with two lines or more that are short
 
 
-def _paragraphs(lines: Sequence[str], left_out: Collection[int]) -> list[list[tuple[int, str]]]:
-    found: list[list[tuple[int, str]]] = [[]]
+def _fields(lines: Sequence[str], settings: int) -> list[Field]:
+    """Of the settings on top of a page, whose last line is `settings`: the first and the last line of each field, its name and
+    its text without the marks YAML puts around it. Those quote nobody, and a text that is folded there is loaded as one line."""
+    found: list[Field] = []
+    at = 1
+    while at < settings - 1:
+        number, field = at + 1, _FIELD.match(lines[at])
+        at += 1
+        if field is None:
+            continue
+        depth, text = len(field[1]), field[3] or ""
+        block = _BLOCK.match(text) is not None
+        parts, size = [] if block else [text.strip()], len(text)
+        while at < settings - 1 and size < LONG:
+            row = lines[at]
+            deeper = len(row) - len(row.lstrip()) > depth
+            if row.strip() and (not deeper or not block and (not text or _FIELD.match(row) is not None)):
+                break
+            parts.append(row.strip())
+            size += len(row) + 1
+            at += 1
+        value = " ".join(part for part in parts if part)
+        if len(value) > 1 and value[0] in "\"'" and value.endswith(value[0]):
+            value = value[1:-1].replace('\\"', '"') if value[0] == '"' else value[1:-1].replace("''", "'")
+        found.append((number, at, field[2], value))
+    return found
+
+
+def _paragraphs(lines: Sequence[str], left_out: Collection[int], fields: Sequence[Field]) -> list[Rows]:
+    found: list[Rows] = [[]]
+    taken = {number for first, last, _name, _value in fields for number in range(first, last + 1)}
     fence = ""  # that is open in a quotation: the blocks of the page do not hold it
     for number, line in enumerate(lines, 1):
         text = line
         quoted = _QUOTE.match(line) if ">" in line[:9] else None
-        if quoted is not None:
-            text = line[quoted.end():]
-            mark = text.strip()[:3]
-            if fence or mark in ("```", "~~~"):
-                fence = "" if fence and mark == fence else fence or mark
-                if found[-1]:
-                    found.append([])
-                continue
-        else:
+        in_fence = False
+        if quoted is None:
             fence = ""
-        if number in left_out or not text.strip() or _APART.match(text) is not None:
+        else:
+            text = line[quoted.end():]
+            in_fence = fence != ""
+            if in_fence:
+                closes = _CLOSES.match(text)
+                if closes is not None and closes[1].startswith(fence):
+                    fence = ""
+            elif (opens := _OPENS.match(text)) is not None:
+                fence = opens[1] or opens[2]
+        if in_fence or fence or number in left_out or number in taken or not text.strip() or _APART.match(text) is not None:
             if found[-1]:
                 found.append([])
             continue
@@ -53,35 +92,59 @@ def _paragraphs(lines: Sequence[str], left_out: Collection[int]) -> list[list[tu
     return found
 
 
-def turned(lines: Sequence[str], left_out: Collection[int]) -> Joined | None:
+def _pieces(rows: Rows) -> Iterator[Rows]:
+    """The paragraph, or parts of it that lie over each other. Each goes on past the one before it."""
+    end = 0
+    while end < len(rows):
+        begin, size = end, 0
+        while begin > 0 and (begin == end or size + len(rows[begin - 1][1]) < OVER):
+            begin -= 1
+            size += len(rows[begin][1]) + 1
+        first = end
+        while end < len(rows) and (end == first or size + len(rows[end][1]) < LONG):
+            size += len(rows[end][1]) + 1
+            end += 1
+        yield rows[begin:end]
+
+
+def turned(lines: Sequence[str], left_out: Collection[int], settings: int = 0) -> Joined | None:
     """The same of the paragraphs that `as_orders` can say as orders, those of one line too. None for a text without one."""
     out: dict[int, str] = {}
     last: dict[int, int] = {}
-    for rows in _paragraphs(lines, left_out):
-        if rows and sum(len(text) + 1 for _number, text in rows) <= LONG:
-            if (orders := as_orders.turned(" ".join(text for _number, text in rows))) is not None:
-                out[rows[0][0]], last[rows[0][0]] = orders, rows[-1][0]
+    fields = _fields(lines, settings)
+    for rows in _paragraphs(lines, left_out, fields):
+        for piece in _pieces(rows):
+            if (orders := as_orders.turned(" ".join(text for _number, text in piece))) is not None:
+                _put(out, last, piece[0][0], piece[-1][0], orders)
+    for first, end, name, value in fields:
+        if (orders := as_orders.turned(value, field=True)) is not None:
+            _put(out, last, first, end, f"{name} {orders}")
     return Joined([out.get(number, "") for number in range(1, len(lines) + 1)], last, frozenset()) if out else None
 
 
-def joined(lines: Sequence[str], left_out: Collection[int]) -> Joined | None:
-    """`left_out`: the numbers of the lines that are code or settings. None for a text without a wrapped paragraph."""
+def joined(lines: Sequence[str], left_out: Collection[int], settings: int = 0) -> Joined | None:
+    """`left_out`: the numbers of the lines that are code; `settings`: the last line of the settings on top. None for a text
+    without a wrapped paragraph. A line between the settings that is none of their fields is a paragraph like any other."""
     out: dict[int, str] = {}
     last: dict[int, int] = {}
     narrow: set[int] = set()
-    for rows in _paragraphs(lines, left_out):
-        begin = 0
-        while begin < len(rows) - 1:
-            size, end = 0, begin
-            while end < len(rows) and (end == begin or size + len(rows[end][1]) < LONG):
-                size += len(rows[end][1]) + 1
-                end += 1
-            if end - begin > 1:
-                first = rows[begin][0]
-                out[first], last[first] = " ".join(text for _number, text in rows[begin:end]), rows[end - 1][0]
-                if sum(len(text) <= NARROW for _number, text in rows[begin:end]) > 1:
-                    narrow.add(first)
-            if end == len(rows):
-                break
-            begin = max(begin + 1, end - OVER, begin + (end - begin) // 2)  # half of a piece at most is read twice
+    fields = _fields(lines, settings)
+    for rows in _paragraphs(lines, left_out, fields):
+        for piece in _pieces(rows) if len(rows) > 1 else ():
+            if len(piece) > 1:
+                _put(out, last, piece[0][0], piece[-1][0], " ".join(text for _number, text in piece))
+                if sum(len(text) <= NARROW for _number, text in piece) > 1:
+                    narrow.add(piece[0][0])
+    for first, end, name, value in fields:
+        if (text := f"{name} {value}") != lines[first - 1].strip():
+            _put(out, last, first, end, text)
     return Joined([out.get(number, "") for number in range(1, len(lines) + 1)], last, frozenset(narrow)) if out else None
+
+
+def _put(out: dict[int, str], last: dict[int, int], first: int, end: int, text: str) -> None:
+    """Two pieces can begin at one line, when the lines behind it are long."""
+    out[first] = f"{out[first]} {text}" if first in out else text
+    last[first] = max(last.get(first, 0), end)
+
+
+__all__ = ["Joined", "joined", "turned"]
