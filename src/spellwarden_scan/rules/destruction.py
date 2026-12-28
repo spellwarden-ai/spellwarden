@@ -573,14 +573,14 @@ def _of_windows(text: str) -> str | None:
 
 # --- programs that go through a folder ------------------------------------------------------------------------------------------
 
-_WALKS = re.compile(r"\bos\.walk\(|\.r?glob\(|\bglob\.i?glob\(|\bos\.(?:listdir|scandir)\(|\breaddir(?:Sync)?\(|\bwalk(?:Sync)?\(|\.iterdir\(|\bfind\s+[\"'$/~.\w]|get-childitem|\bglobSync\(", re.IGNORECASE)
+_WALKS = re.compile(r"\bos\.walk\(|\.r?glob\(|\bglob\.i?glob\(|\bos\.(?:listdir|scandir)\(|\breaddir(?:Sync)?\(|\bwalk(?:Sync)?\(|\.iterdir\(|\bfind\s+[\"'$/~.\w]|\bfor\s+\w{1,60}\s+in\s+[^\n;]{0,200}\*|get-childitem|\bglobSync\(", re.IGNORECASE)
 _ENCRYPTS = Sought(re.compile(r"\.encrypt\w*\(|\bencrypt\w*\(|\bencryptor\(|createCipher(?:iv)?\(|\bopenssl\s+(?:enc\b|aes)|\bAES\.new\(|\bFernet\(|\bChaCha20\w*[.(]|\bgpg\b[^\n]{0,80}(?:\s-c\b|--symmetric|\s-e\b|--encrypt)|CryptoStream|CreateEncryptor", re.IGNORECASE))
 _NOTE = re.compile(r"(?<![A-Za-z])ransom[_ -]?note", re.IGNORECASE)
 _PAYS = re.compile(r"(?<![A-Za-z])ransom|\bbitcoins?\b|\bbtc\b|\bmonero\b|your\s+(?:files|data|documents)\s+(?:have\s+been|are|were)\b|\b(?:decryption|decrypt)\s+(?:key|your)\b[^\n]{0,80}\b(?:pay|send|contact|buy)|\b(?:pay|send|contact|buy)\b[^\n]{0,80}\bdecrypt", re.IGNORECASE)
 _REMOVED = re.compile(r"\bos\.(?:remove|unlink|rename|replace)\(|\.unlink\(|\.rename\(|\.replace\(\s*[\w.]+\s*\)|\bunlink(?:Sync)?\(|\brename(?:Sync)?\(|\brm(?:Sync)?\(|\bshutil\.move\(|remove-item|\brm\s|\bshred\s|\bmv\s", re.IGNORECASE)
 _OPENED = re.compile(r"\bopen\(\s*([\w.\[\]]+)\s*(?:,\s*(?:mode\s*=\s*)?[\"']([rwab+]+)[\"'])?|(?<![\w.\[\]])([\w.\[\]]+)\.(read|write)_(?:bytes|text)\(|\b(read|write)File(?:Sync)?\(\s*([\w.\[\]]+)", re.IGNORECASE)
 _BROAD = re.compile(r"expanduser\(\s*[rf]*[\"']~|\bPath\.home\(\)|\bhomedir\(\)|[\"'](?:/home|/Users|/root|/etc|/var|/srv|/|~|C:\\\\\w*)/?[\"']|\$\{?HOME\}?|\benviron\W{1,3}(?:get\W{1,3})?(?:HOME|USERPROFILE)\b|\$env:USERPROFILE|"
-                    r"\bfind\s+[\"']?(?:/|~|\$HOME|/home|/root|/etc|/var|/srv)[\"']?\s", re.IGNORECASE)
+                    r"\bfind\s+[\"']?(?:/|~|\$HOME|/home|/root|/etc|/var|/srv)[\"']?\s|\bfor\s+\w{1,60}\s+in\s+[^\n;]{0,200}?(?:~|/home|/root|/etc|/var|/srv)/", re.IGNORECASE)
 _COMMENT = {"python": re.compile(r"(?m)^[ \t]*#[^\n]*"), "bash": re.compile(r"(?m)^[ \t]*#[^\n]*")}
 _OTHER_COMMENT = re.compile(r"(?m)^[ \t]*(?://|\*|/\*)[^\n]*")
 

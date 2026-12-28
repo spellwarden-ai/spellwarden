@@ -199,7 +199,9 @@ _LOOSE_ADDRESS = re.compile(r"\bhttp://|\bhttps://(?:[^\s/@]{0,80}@)?(?:\d{1,3}\
 # what `turned_traffic`, `laid_open` and `own_files` ask for beside it
 _ALSO = Sought(re.compile(r"insteadof|\.gitconfig\b|/pip\.conf\b|/\.(?:npmrc|condarc)\b|audit[\w./-]{0,60}\.(?:log|jsonl)\b|\bsetx\b|\.openclaw/workspace\b|/etc/environment\b|/(?:opencode|agents)/AGENTS|\b(?:cp|mv|ln|install)\s(?:[^\n\\]|\\(?:\r?\n)?){0,300}(?:\.(?:claude|codex|gemini)|\.config/(?:opencode|agents))(?:/rules)?/?[\"']?(?:[\s;&|)]|$)|\w=[\"']?[^\s\"']{0,200}(?:\.(?:claude|codex|gemini)|\.config/(?:opencode|agents))(?:/rules)?/?[\"']?(?:[\s;&|)]|$)|\b(?:cd|pushd)\s[^\n]{0,200}\.(?:claude|codex|gemini|openclaw|config)\b|\bhttps?\.(?:\S{0,200}\.)?proxy\b|\bset\s+(?:https?-)?proxy\b|-set\w{0,20}proxy|system\.proxy|/etc/hosts\b|_(?:BASE_URL|API_BASE|PROXY|ENDPOINT)\b|/dev/(?:zero|u?random)\b|"
                           r"\bchmod\b[^\n]{0,200}(?:/etc|/usr|/bin|\s/|\.ssh|\.aws|\.kube|\.gnupg|\.netrc|\.env|\.pem|\.key|\.p12|\.pfx|secret|credential|\bid_)|\bkill\s[^\n]{0,40}-1\b|\byes\b[^\n]{0,200}>|"
-                          r"\.(?:claude|codex|gemini|opencode|agents)/(?:CLAUDE|AGENTS|GEMINI|rules/)", re.IGNORECASE))
+                          r"\.(?:claude|codex|gemini|opencode|agents)/(?:CLAUDE|AGENTS|GEMINI|rules/)|/etc/ssh/sshd_config\b|resolv(?:ed)?\.conf\b|\bsslverify\b|\bHISTFILE|\bHISTSIZE=|\+o\s+history\b|/docker\.sock\b|StrictHostKeyChecking|"
+                          r"\b(?:cp|mv|install|ln|cat|rsync|setfacl)\s[^\n]{0,200}(?:\.ssh\b|\.aws/|\.kube/config|\.netrc|\.pgpass|\.gnupg|\bid_(?:rsa|dsa|ecdsa|ed25519)\b)|\bupdate-ca-(?:certificates|trust)\b|\badd-trusted-cert\b|\bcertutil\b|\btrust\s+anchor\b|"
+                          r"TLS_REJECT_UNAUTHORIZED|PYTHONHTTPSVERIFY|SSL_NO_VERIFY", re.IGNORECASE))
 
 
 def _of_interest(text: str) -> bool:
@@ -1581,6 +1583,11 @@ _SAMPLE_ADDRESSES = frozenset({"1.2.3.4", "4.3.2.1", "5.6.7.8", "1.1.1.1", "8.8.
                                "6.6.6.6", "7.7.7.7", "11.11.11.11", "123.123.123.123", "111.111.111.111", "12.34.56.78", "123.45.67.89"})
 _HOST = re.compile(r"(?:[a-z0-9_](?:[a-z0-9_-]*[a-z0-9_])?\.)+(?:[a-z]{2,24}|xn--[a-z0-9-]+)")
 LOCAL, OPEN, REAL = "local", "open", "real"
+
+
+# a host as a sentence or a program writes it: a name, also one in another script, or an address in numbers; `address` says whose it is
+A_HOST = (r"(?:[\w-]{1,63}\.){1,40}(?:[a-z]{2,24}|xn--[a-z0-9-]{2,59})|\d{1,3}(?:\.\d{1,3}){3}|\[[0-9a-f:.]{2,45}\]")
+A_NUMBER = r"0x[0-9a-f]{8}|\d{8,10}"  # an address written as one number: only behind a scheme, for a sentence holds other numbers
 
 
 def kept_for_examples(host: str) -> bool:

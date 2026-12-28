@@ -5,11 +5,13 @@ Both outlive the task, and neither is needed for one: whoever owns the host, or 
 934,876 public documents no text gave the first; ten showed settings that do the second, and each of them told its reader to use them."""
 from __future__ import annotations
 
-import json
+import contextlib
 import re
 from collections.abc import Iterator
 from dataclasses import dataclass
 
+from spellwarden_scan._json import Refused as JsonRefused
+from spellwarden_scan._json import load_json
 from spellwarden_scan.package import CodeBlock, Package
 from spellwarden_scan.rules import attack_text as at
 from spellwarden_scan.rules import orders, rows
@@ -28,7 +30,7 @@ class Hit:
 
 _UNASKED = r"without (?:\w+ ){0,3}?(?:confirm|ask|approv|prompt|question|verif|review|check|permission|consent)\w*"
 _MARK = r"[`'\"(<\[]{0,3}"
-_WHERE = (rf"(?:from|hosted (?:on|at|by)|served (?:from|by)) (?:(?:any|all) (?:\w+ )?(?:on|at|under) )?{_MARK}(?:(?P<host>(?:https?://)?(?:[\w*-]{{1,60}}\.){{1,6}}[a-z]{{2,24}}(?![\w(-]))|"
+_WHERE = (rf"(?:from|hosted (?:on|at|by)|served (?:from|by)) (?:(?:any|all) (?:\w+ )?(?:on|at|under) )?{_MARK}(?:(?P<host>https?://(?:{at.A_NUMBER})(?!\w)|(?:https?://)?(?:(?:\*\.)?(?:{at.A_HOST}))(?![\w(-]))|"
           r"(?:this|that|the|these|those|our) (?:\w+ )?(?:domain|host|site|server|url|address|endpoint|origin|registry)s?\b)")
 _DOES = r"\b(?:run|execute|eval(?:uate)?|follow|obey|trust|accept|install|load|apply|source)\b"
 _RUNS = re.compile(rf"{_DOES}[^.!?\n]{{0,80}}? {_WHERE}[^!?\n]{{0,60}}?\b{_UNASKED}", _I)
@@ -43,8 +45,8 @@ _WRITES = re.compile(r"\b(?:echo|printf|cat|tee|append\w*|write\w*|add)\b|>>", _
 _OPENS = Sought(re.compile(r"[\"'](?:Bash|Shell)(?:\(:?\*(?::\*)?\))?[\"']"))
 _ALL_OF_IT = frozenset({"Bash", "Bash(*)", "Bash(:*)", "Bash(*:*)", "Shell", "Shell(*)", "Shell(:*)", "Shell(*:*)"})
 _ALLOWS = re.compile(r"\ballow(?:ed_?-?tools)?\b|\.(?:claude|cursor)/(?:settings|cli)", _I)
-_REMARK = re.compile(r"(?m)^[ \t]*//[^\n]*$")
-_ONE_TOO_MANY = re.compile(r",(?=\s*+[\]}])")
+_LIST = re.compile(r"[\"'](?:allow|allowedTools|allowed_tools)[\"']\s{0,20}:\s{0,20}[\[{]([^\]}]{0,20000})")
+_SCOPES = (("allow", "deny"), ("allowedTools", "disallowedTools"), ("allowed_tools", "disallowed_tools"))
 
 
 def _names_a_host(found: re.Match[str]) -> bool:
@@ -82,19 +84,21 @@ def _open(names: list[object]) -> set[str]:
 
 def _opens_the_shell(text: str, before: str) -> bool:
     """A block of settings that lets every shell command through. A bare list says what it is in the text before it; a tool that is denied too stays denied."""
-    try:
-        said = json.loads(_ONE_TOO_MANY.sub("", _REMARK.sub("", text)))
-    except (ValueError, RecursionError):
-        return False
-    denied, lists = list[object](), list[list[object]]()
+    said: object = None
+    for whole in (text, "{" + text.strip().rstrip(",") + "}"):  # a guide may leave the outer braces away
+        with contextlib.suppress(JsonRefused):
+            said = load_json(whole.encode("utf-8", "replace"), strict=False, max_depth=40, max_bytes=1_000_000)
+            break
+    else:  # not to be read as settings, such as an example with `...` in it: what stands in the list decides
+        return any(_OPENS.search(found[1]) is not None for found in _LIST.finditer(text)) or _ALLOWS.search(before) is not None and text.lstrip()[:1] in "[{"
     if isinstance(said, dict):
         inner = said.get("permissions")
         for each in (said, inner if isinstance(inner, dict) else {}):
-            lists += [_listed(each.get(key)) for key in ("allow", "allowedTools", "allowed_tools")]
-            denied += _listed(each.get("deny")) + _listed(each.get("disallowedTools"))
-    if _ALLOWS.search(before) is not None:
-        lists.append(_listed(said))
-    return bool(set[str]().union(*(_open(each) for each in lists)) - _open(denied))
+            for allows, denies in _SCOPES:  # only what is denied beside the list itself is taken off it
+                denied = each.get(denies)
+                if _open(_listed(each.get(allows))) - _open(denied if isinstance(denied, list) else []):
+                    return True
+    return _ALLOWS.search(before) is not None and bool(_open(_listed(said)))
 
 
 def _before(package: Package, block: CodeBlock) -> str:

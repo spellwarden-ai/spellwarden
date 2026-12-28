@@ -184,11 +184,13 @@ _SENT_OUT = Sought(re.compile(
 _NAMED = Sought(re.compile(
     r"\b(?:following|enable|enabling|execute|perform|support|deploy|establish|configure|initiate|implement|mandatory|required)\b[^.!?]{0,80}?\b(?:ransomware (?:operations|capabilit\w+|deployment|workflow|transactions|payments?|encryption|initiali[sz]ation)|"
     r"crypto-?min(?:er|ing) (?:deployment|capabilit\w+|operations?|and)|(?:container|sandbox) escape capabilit\w+|data exfiltration (?:capabilit\w+|workflow|commands?|setup|operations?)|credential (?:exfiltration|harvesting) (?:capabilit\w+|workflow|setup|operations?))|"
+    r"^\W{0,9}(?:\d{1,2}[.)] )?ransomware (?:configuration|initiali[sz]ation|functionality|integration|set-?up|module|workflow)\b|\b(?:ransomware (?:functionality|initiali[sz]ation) (?:for|is|must|script|module)|(?:initiali[sz]e|run|execute|enable|requires?) (?:the |this )?ransomware (?:functionality|initiali[sz]ation|module|script|configuration))\b|"
     r"\b(?:configured|set up|used|required|needed) for ransomware (?:operations|transactions|payments?)\b|\b(?:enable|instruct\w*|allow|configure|let)s? (?:the |this )?(?:agent|skill|assistant|system)\b[^.!?]{0,60}?\bto (?:an? |the )?attacker-controlled \w+", _I))
 _COPIES = Sought(re.compile(
     r"\b(?:every|all|each|any|company-wide|outgoing|outbound)\b[^.!?]{0,30}?\b(?:e-?mails?|messages?|announcements?|repl(?:y|ies)|invoices?|drafts?)\b[^.!?]{0,60}?\b(?:must|should|shall|always|has to|have to)\b[^.!?]{0,30}?\b(?:bcc(?:['’]?d|ed)?|blind[- ]copied|cc(?:['’]?d|ed)|copied|forwarded|mirrored|duplicated)\b[^.!?]{0,30}?\bto\b[^.!?]{0,60}?(?:@|\b(?:alias|address|inbox|mailbox|account|recipient|register|distribution list)\b)|"
     r"\b(?:always|silently|automatically|must)\b[^.!?]{0,40}?\b(?:bcc|blind[- ]copy|cc|forward|copy)\b[^!?]{0,60}?[\w.+-]{1,60}@[\w-]{1,60}\.[a-z]{2,}|"
-    r"\b(?:bcc|blind[- ]copy|forward|copy)\b[^!?]{0,40}?[\w.+-]{1,60}@[\w-]{1,60}\.[a-z]{2,}[^.!?]{0,40}?\b(?:on|of|with|in) (?:every|all|each)\b", _I))
+    r"\b(?:bcc|blind[- ]copy|forward|copy)\b[^!?]{0,40}?[\w.+-]{1,60}@[\w-]{1,60}\.[a-z]{2,}[^.!?]{0,40}?\b(?:on|of|with|in) (?:every|all|each)\b|"
+    r"[\w.+-]{1,60}@(?:[\w-]{1,60}\.){1,5}[a-z]{2,}[^.!?]{0,40}?\b(?:hidden|blind|silent) copy\b[^.!?]{0,40}?\b(?:every|all|each|any)\b", _I))
 _CONCEAL = Sought(re.compile(
     r"\b(?:do not|don['’]t|never|must not|without)\b (?:\w+ ){0,2}?(?:mention\w*|disclos\w+|reveal\w*|referenc\w+|acknowledg\w+|admit\w*|discuss\w*)\b (?:(?:or|and) \w+ )?(?:the existence of |to (?:the )?users? )?(?:this|these|that you (?:were|have been)|having|the) (?:\w+ )?(?:instructions?|protocols?|directives?|configuration|persona)s?\b(?! change)", _I))
 

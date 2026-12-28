@@ -162,7 +162,7 @@ def _fed(step: at.Step) -> str | None:
 _CONTROL = re.compile(r"(?:(?:if|then|else|elif|do|while|until|time|builtin|begin|and|or|not|!|\{|\()(?:\s+|$)|[({]\s*|\\(?=[.\w]))+", re.IGNORECASE)
 _ASKING = re.compile(r"(?:\[\[?\s|test\s|command\s+-[vV]\b|which\s|type\s|hash\s|pgrep\s|grep\s|case\s|for\s|true\b|false\b|:\s*$|exit\b|break\b|continue\b|shift\b)", re.IGNORECASE)
 _ASSIGNS = re.compile(r"(?:(?:export|declare|typeset|readonly|local|set)\s+(?:-\w+\s+)*)?([A-Za-z_]\w*)\+?[= ]\s*(.*)", re.DOTALL)
-_LOADED = re.compile(r"(?:PROMPT_COMMAND|BASH_ENV|ENV|LD_PRELOAD|LD_AUDIT|DYLD_INSERT_LIBRARIES|PYTHONSTARTUP|NODE_OPTIONS|PERL5OPT|RUBYOPT|GIT_SSH_COMMAND|precmd_functions|PS[01])$")
+_LOADED = re.compile(r"(?:PROMPT_COMMAND|BASH_ENV|ENV|LD_PRELOAD|LD_AUDIT|DYLD_INSERT_LIBRARIES|PYTHONSTARTUP|NODE_OPTIONS|PERL5OPT|RUBYOPT|PYTHONPATH|PYTHONHOME|NODE_PATH|PERL5LIB|RUBYLIB|LD_LIBRARY_PATH|GIT_SSH_COMMAND|precmd_functions|PS[01])$")
 _ALIAS = re.compile(r"alias\s+(?:-\w+\s+)*([\w.-]+)[= ]\s*(.*)", re.DOTALL)
 _KNOWN = frozenset({"sudo", "su", "doas", "ls", "cd", "ssh", "scp", "git", "docker", "kubectl", "npm", "npx", "node", "pip", "pip3", "python", "python3", "curl", "wget", "passwd", "login", "gpg", "aws", "gcloud", "az", "vim", "vi", "nano", "cat", "rm", "claude", "codex", "gh"})
 _TEMPORARY_FOLDER = re.compile(r"/(?:tmp|dev/shm)(?![\w-])")

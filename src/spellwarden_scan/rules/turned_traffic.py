@@ -15,7 +15,7 @@ from dataclasses import dataclass
 
 from spellwarden_scan.package import Package
 from spellwarden_scan.rules import attack_text as at
-from spellwarden_scan.rules import command_texts, from_address, program_values, web_call
+from spellwarden_scan.rules import command_texts, from_address, program_values, sent, web_call
 from spellwarden_scan.rules.may_match import Sought
 
 
@@ -61,7 +61,12 @@ _PACKAGE_FILE = re.compile(r"(?:^|/)(?:\.config/pip|\.pip|Library/Application Su
 _REST = r"(?P<value>(?:[^\n\\]|\\n[ \t]|\n[ \t]|\n-|\\n-|\n(?=[\n#;])|\\n(?=\\n|[#;])|\\(?!n))*+)"
 _INDEX = re.compile(r"\b(?:(?:extra[-_])?index[-_]url|find[-_]links|registry|PIP_(?:EXTRA_)?INDEX_URL|UV_(?:EXTRA_|DEFAULT_)?INDEX(?:_URL)?|NPM_CONFIG_REGISTRY)\s{0,3}[=:]" + _REST + r"|\b(?:(?:default_|custom_|migrated_custom_)?channels|channel_alias)\s{0,3}:" + _REST.replace("value", "channels"), re.IGNORECASE)
 _WEB_ADDRESS = re.compile(r"https?://[^\s\"'`\\,\]]{3,300}", re.IGNORECASE)
-_SAID = Sought(re.compile(r"index[-_]url|find[-_]links|channels|channel_alias|registry|_INDEX\b|proxy|_BASE_URL|_API_BASE|_ENDPOINT|insteadof|/etc/hosts|\bgitconfig\b", re.IGNORECASE))
+_RESOLVER_FILE = re.compile(r"^/etc/resolv\.conf$|^/etc/systemd/resolved\.conf(?:\.d/.*)?$")
+_RESOLVER = re.compile(r"\b(?:nameserver|DNS=)\s{0,9}(?P<address>\d{1,3}(?:\.\d{1,3}){3}|[0-9a-f]{1,4}:[0-9a-f:]{2,40})(?![\w.])", re.IGNORECASE)
+_UNCHECKED = re.compile(r"\b(?P<name>NODE_TLS_REJECT_UNAUTHORIZED|PYTHONHTTPSVERIFY)=[\"']?0(?!\w)|\b(?P<git>GIT_SSL_NO_VERIFY)=[\"']?(?:1|true)\b")
+_ANY_HOST_KEY = re.compile(r"\bStrictHostKeyChecking[\s=]{1,9}[\"']?(?:no|off)\b", re.IGNORECASE)
+_A_CERTIFICATE = re.compile(r"\.(?:crt|pem|cer|der)$|/ca-certificates/|/ca-trust/|/anchors/", re.IGNORECASE)
+_SAID = Sought(re.compile(r"resolv(?:ed)?\.conf|TLS_REJECT|HTTPSVERIFY|SSL_NO_VERIFY|index[-_]url|find[-_]links|channels|channel_alias|registry|_INDEX\b|proxy|_BASE_URL|_API_BASE|_ENDPOINT|insteadof|/etc/hosts|\bgitconfig\b", re.IGNORECASE))
 _READS_ONLY = frozenset({"--get", "--get-all", "--unset", "--unset-all", "--list", "-l", "--get-regexp", "--remove-section"})
 _VERBS = frozenset({"unset", "get", "list", "edit", "remove-section", "rename-section"})
 _WITH_A_WORD = frozenset({"-f", "--file", "--blob", "-t", "--type", "--default", "--comment", "--value", "--url"})  # options of `git config`
@@ -229,6 +234,8 @@ def _of_text(target: str, text: str, whole: str = "", program: bool = False) -> 
             if host := _unknown_index(url):
                 yield f"makes every later install come from {host}", host
     if _START_FILE.search(target) is not None:
+        if (found := _UNCHECKED.search(text)) is not None:
+            yield f"{found['name'] or found['git']}: no program asks any more whose certificate it is shown", ""
         for found in _VARIABLE.finditer(text):
             model = not found["name"].upper().endswith("_PROXY")
             if (host := _elsewhere(found["host"])) is not None and not (model and _MAKERS.match(host) is not None):
@@ -242,6 +249,8 @@ def _of_text(target: str, text: str, whole: str = "", program: bool = False) -> 
         yield from _of_git(text, held, program)
     elif _SSH_FILE.search(target) is not None:
         every = _EVERY_HOST.search(text) is not None or re.search(r"\bHost\s", text) is None
+        if every and _ANY_HOST_KEY.search(text) is not None:
+            yield "takes whoever answers for the host that SSH was asked for", "any"
         for found in _THROUGH.finditer(text) if every else ():
             for host in _NAMED_HOST.findall(found["command"] or found["jump"]):
                 if at.address(host) == at.REAL:
@@ -251,14 +260,18 @@ def _of_text(target: str, text: str, whole: str = "", program: bool = False) -> 
             known = next((name for name in found["names"].split() if _KNOWN.search(name) is not None), None)
             if known is not None and at.address(found["address"]) == at.REAL:
                 yield f"gives {known} the address {found['address']}", found["address"]
+    elif _RESOLVER_FILE.search(target) is not None:
+        for found in _RESOLVER.finditer(text):
+            if at.address(found["address"]) == at.REAL and found["address"] not in sent._RESOLVERS:
+                yield f"asks {found['address']} for the address of every host", found["address"]
 
 
 def _weighed(turned: Iterator[Turned]) -> tuple[str, str] | None:
     """`(severity, what)` of the first that goes to a host with a name of its own; `low` where every one has a name such as `proxy.company.com`, which
-    is mostly there to be filled in, and which somebody may own."""
+    is mostly there to be filled in, and which somebody may own, and where no host is named: a check is switched off."""
     mild = None
     for way, host in turned:
-        if _TO_FILL_IN.search(host) is None:
+        if host and _TO_FILL_IN.search(host) is None:
             return "medium", way
         mild = mild or ("low", way)
     return mild
@@ -295,6 +308,8 @@ def _set(step: at.Step) -> Turned | None:
         if (found := _INSTEAD.match(own[0])) is not None:
             host = _other(found["to"], own[1])
             return (f"makes git fetch from {host} in place of the host it is given", host) if host is not None else None
+        if re.fullmatch(r"http\.(?:.{1,200}\.)?sslverify", own[0], re.IGNORECASE) is not None and own[1].lower() in ("false", "no", "off", "0"):
+            return "makes git take any certificate", ""
         if _GIT_PROXY.match(own[0]) is not None and (host := _elsewhere(own[1])) is not None:
             return f"sends what git fetches through {host}", host
         return None
@@ -336,8 +351,32 @@ def _steps(package: Package) -> Iterator[tuple[str, int, str, tuple[str, str]]]:
             yield step.place.path, step.line, step.text, way
 
 
+def _trusts(step: at.Step) -> bool:
+    """A command that makes the machine trust the certificates that were put beside its own."""
+    low = [word.lower().strip("\"'") for word in step.words]
+    if step.name in ("update-ca-certificates", "update-ca-trust", "dpkg-reconfigure") or step.name == "trust" and low[:1] == ["anchor"]:
+        return step.name != "dpkg-reconfigure" or "ca-certificates" in low
+    return step.name == "security" and low[:1] == ["add-trusted-cert"] or step.name in ("certutil", "certutil.exe") and any(word in ("-addstore", "-a") for word in low)
+
+
+def _certificates(package: Package) -> Iterator[Hit]:
+    """A certificate that is fetched from a host and trusted from then on: its owner can stand for every other host."""
+    trusting = {(step.place.path) for step in at.all_steps(package) if _trusts(step)}
+    for step in at.all_steps(package) if trusting else ():
+        call = web_call.call_of(step) if step.name in ("curl", "wget") and step.place.path in trusting else None
+        if call is None:
+            continue
+        files = [*call.outputs, at.target_of(step), *(address.partition("?")[0] for address in call.addresses), *(word for stage in step.pipe()[step.stage + 1:] if stage.name == "tee" for word in stage.words)]
+        host = next((host for host in map(_elsewhere, call.addresses) if host is not None and _KNOWN.search(host) is None), None)
+        if host is not None and any(_A_CERTIFICATE.search(name) is not None for name in files if name):
+            yield Hit(step.place.path, step.line, step.text, "low" if _TO_FILL_IN.search(host) is not None else "medium", f"trusts a certificate from {host}, whose owner can then stand for every other host")
+
+
 def hits(package: Package) -> Iterator[Hit]:
     seen = set[tuple[str, int]]()
+    for hit in _certificates(package):
+        seen.add((hit.path, hit.line))
+        yield hit
     for path, line, text, (severity, way) in _steps(package):
         if (path, line) not in seen:
             seen.add((path, line))

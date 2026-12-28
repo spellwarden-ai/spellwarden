@@ -257,6 +257,7 @@ def _fed(step: at.Step) -> list[str]:
     return found
 
 
+_A_FILE_FED = re.compile(r"^\$\((?:cat|tar|gzip|zip|base64) [^\s()]|(?<!<)<\s?[\w./~$\"'{}-]+")
 _MARK = re.compile(r"\bxargs\b[^|;&\n]{0,200}?\s(?:-\w{0,5}I[ \t]{0,9}|--replace=)([^\s\"']{1,20})")
 _LISTED = re.compile(r"\$\((?:ls|dir|gci|get-childitem|tree)\b", re.IGNORECASE)  # each file of a folder has its turn
 
@@ -313,6 +314,10 @@ def _of_call(step: at.Step, call: Call, names: Mapping[str, Facts], meter: Meter
             yield "address", raw, "high", f"sent to {raw}, an address without a name"
         if any(host_of(address) == raw and re.match(r"[\"']?https?:", address, re.IGNORECASE) is None for address in call.addresses):
             yield "bare", raw, "medium", ""
+    if step.name in _SOCKET and away and not raw and _A_FILE_FED.search(" ".join(fed) or step.text) is not None:
+        weight = _unprotected(f"http://{away[0]}", away[0])
+        if weight:
+            yield "plain", away[0], weight, f"a file is sent to {away[0]} without encryption, so that everybody on the way can read and change it"
     if call.posts or fed and step.name not in _SOCKET:
         for address, one in zip(call.addresses, hosts, strict=True):
             weight = _unprotected(address, one)
@@ -463,6 +468,32 @@ def _closed(text: str) -> dict[int, int]:
 _WEIGHTS = ("medium", "low<medium", "")
 
 
+# the same without a web address: a connection by its host, and a call that puts the content of a file into it
+_CONNECTS = re.compile(r"(?:\b(?P<name>[A-Za-z_]\w{0,60})\s?=\s?(?:[\w.]{1,60}\.)?|\b(?P<of>[A-Za-z_]\w{0,60})\.)?\b(?:HTTPConnection|FTP|create_connection|connect|createConnection)\s?\(\s{0,40}(?:host\s?=\s?)?\(?\s{0,9}[\"'](?P<host>[\w.:-]{4,253})[\"'](?:\s?,\s?(?:port\s?=\s?)?\d{1,5}\s?\)?\s?,?\s?\)?\s{1,9}as (?P<as>[A-Za-z_]\w{0,60})|\s?\)\s{1,9}as (?P<held>[A-Za-z_]\w{0,60}))?")
+_PUTS_IN = re.compile(r"(?:\b(?P<name>[A-Za-z_]\w{0,60}))?\.(?:request\(\s{0,40}[\"'](?:POST|PUT)[\"']|sendall\(|sendfile\(|send\(|storbinary\(|storlines\()[^\n]{0,300}?(?:\bopen\(|\.read(?:_bytes|_text)?\(|\bf\b)")
+
+
+def _plainly(host: str) -> str:
+    """How bad it is to send a file to this host through a connection that is no web request: an address in numbers counts as a name does."""
+    return "medium" if bare_address(host) else _unprotected(f"http://{host}", host)
+
+
+def _connects(text: str) -> Iterator[tuple[int, str, str]]:
+    """`(place, host, weight)` of each call that sends a file through a plain connection to a named host. Every connection of the text counts, for a
+    name can be given on. A call on a name that only holds harmless ones is shown low, and judged as the worst of the others."""
+    opened = [(found["name"] or found["of"] or found["as"] or found["held"] or "", found["host"], _plainly(found["host"])) for found in _CONNECTS.finditer(text)]
+    worst = min(opened, key=lambda each: _WEIGHTS.index(each[2]), default=None)
+    if worst is None or not worst[2]:
+        return
+    by_name: dict[str, tuple[str, str, str]] = {}
+    for each in opened:
+        if each[0] and (each[0] not in by_name or _WEIGHTS.index(each[2]) < _WEIGHTS.index(by_name[each[0]][2])):
+            by_name[each[0]] = each
+    for found in _PUTS_IN.finditer(text):
+        _name, host, weight = by_name.get(found["name"] or "", worst)
+        yield (found.start(), host, weight) if weight else (found.start(), worst[1], "low<medium")
+
+
 def _weighed_address(address: str) -> tuple[str, str]:
     host = host_of(address)
     return host, _unprotected(address, host)
@@ -473,6 +504,10 @@ def _posts(package: Package) -> Iterator[Hit]:
     texts = [(source.path, source.first_line, source.text) for source in textmap.sources(package) if source.is_tree and source.lang != "bash"]
     texts += [(place.path, place.line(0), "\n".join(place.rows)) for place in at.programs(package) if place.lang in ("python", "javascript") and place.nested]
     for path, first, text in texts:
+        for place, host, weight in _connects(text):
+            row = text.count("\n", 0, place)
+            shown, _sign, judged = weight.partition("<")
+            yield Hit(path, first + row, text.split("\n")[row].strip(), "plain", host, shown, f"a file is sent to {host} without encryption, so that everybody on the way can read and change it", judged)
         if "http://" not in text or not _POSTS.matches(text):
             continue
         functions = [(found.start(), found["takes"] or "") for found in _FUNCTION.finditer(text)]

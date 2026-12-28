@@ -242,8 +242,8 @@ FOLDERS_MAX = 8  # folders named by options of one copy
 _WITH_A_VALUE = ("--target-directory", "--suffix", "--mode", "--owner", "--group", "--strip-program", "--sparse", "--no-preserve")
 
 
-def _copied_to(name: str, words: list[str]) -> list[str]:
-    """Each file that `cp`, `mv`, `ln` or `install` may write: the last word, or the name of each source in the folder that it is."""
+def copy_parts(name: str, words: list[str]) -> tuple[list[str], list[str]]:
+    """The names that `cp`, `mv`, `ln` or `install` is given, and the folders that its options name."""
     own, folders, options = list[str](), list[str](), iter(words)
     with_a_word = "tSmog" if name == "install" else "tS"
     for word in options:
@@ -262,6 +262,12 @@ def _copied_to(name: str, words: list[str]) -> list[str]:
                 folders += [value] if word[at_] == "t" else []
         else:
             own.append(word)
+    return own, folders
+
+
+def _copied_to(name: str, words: list[str]) -> list[str]:
+    """Each file that they may write: the last word, or the name of each source in the folder that it is."""
+    own, folders = copy_parts(name, words)
     folders = list(dict.fromkeys(folders))[-FOLDERS_MAX:] + own[-1:]  # the programs take one and stop at a second
     names = dict.fromkeys(posixpath.basename(each.rstrip("/")) for each in own)
     return folders + [f"{folder.rstrip('/')}/{each}" for folder in folders if folder for each in names]

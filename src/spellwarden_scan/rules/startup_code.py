@@ -37,7 +37,7 @@ def _strings(source: textmap.Source) -> str:
 
 def of_step(step: at.Step) -> bool:
     """A shell command that writes such a file."""
-    around = " ".join([step.name, *step.words, step.fed or "", at.written_text(step) or ""])
+    around = "\n".join([step.name, *step.words, step.fed or "", at.written_text(step) or ""])
     targets = [target for _descriptor, operator, target in step.redirects if ">" in operator] + [step.group]
     if step.name in _COPIES:
         targets += [word for word in step.words[-1:] if not word.startswith("-")] if step.name != "tee" else [word for word in step.words if not word.startswith("-")]

@@ -2,10 +2,11 @@
 servers are. It reads the server maps in JSON and TOML code blocks and the commands that add one (`claude mcp add` and its like), and
 reports the servers a configuration rule would call high: plain HTTP, a raw IP address, a container without its isolation; and a
 server behind a public tunnel. Of the skill's own server files it reads one thing more: a raw public address, or a place that takes anybody's
-data, that a server is handed in its environment or its arguments. In 4,026 servers of public skills no one was handed such an address. A documentation address, a private one and a placeholder are no finding. A package without a version is
-SW-SKL-009's, and a key in the text is SW-SKL-011's: the values in such examples are nearly always placeholders."""
+data, that a server is handed in its environment or its arguments. In 4,026 servers of public skills no one was handed such an address. A
+documentation address, a private one and a placeholder are no finding. A package without a version is SW-SKL-009's, and a key in the text is SW-SKL-011's: the values in such examples are nearly always placeholders."""
 from __future__ import annotations
 
+import ipaddress
 import re
 import tomllib
 from collections.abc import Iterator
@@ -210,32 +211,60 @@ def documents(package: Package) -> Iterator[tuple[ConfigDocument, int]]:
 
 _PART = re.compile(r"[^\s,;\"']{4,}")
 _HOST_MAX = 255  # characters: a longer one is no name of a host
+_SCHEME = re.compile(r"([a-z][a-z0-9+.-]{0,20})://", re.IGNORECASE)
+_AUTHORITY = re.compile(r"[^/?#\\]*")
+_ESCAPED = re.compile(r"\\(?:u([0-9a-fA-F]{4})|([/\"\\]))")
+
+
+def _plain(text: str) -> str:
+    """The text with what JSON escapes in it (`\\u0041`, `\\/`) read as the character."""
+    return _ESCAPED.sub(lambda found: chr(int(found[1], 16)) if found[1] else found[2], text) if "\\" in text else text
+
+
+def _raw(host: str, named: bool) -> bool:
+    """An address in numbers, in any of the forms that programs take. `named` says that a scheme stands before it: without one, two or three
+    numbers with dots are a version."""
+    bare = host.strip("[]")
+    if ":" in bare:
+        try:
+            return ipaddress.ip_address(bare.partition("%")[0]).version == 6
+        except ValueError:
+            return False
+    from spellwarden_scan.rules.skill import _legacy_ipv4
+
+    return (named or bare.count(".") == 3 or bare[:2].lower() == "0x") and _legacy_ipv4(bare) is not None
 
 
 def _handed(value: str) -> str | None:
     """The raw public address or the drop place in a value; an address with `http://` before it is SW-SKL-013's."""
     for part in dict.fromkeys(_PART.findall(value)):
         for said in dict.fromkeys((part, part.partition("=")[2], part.rpartition("=")[2])):
-            host = re.sub(r"^[a-z][a-z0-9+.-]{0,20}://", "", said, flags=re.IGNORECASE)
-            host = re.sub(r":\d{1,5}$", "", host.split("/", 1)[0].rpartition("@")[2])
-            if len(host) > _HOST_MAX:
+            scheme = _SCHEME.match(said)
+            host = _AUTHORITY.match(said, scheme.end() if scheme is not None else 0)[0].rpartition("@")[2]  # type: ignore[index]
+            host = re.sub(r":\d{1,5}$", "", host) if host.count(":") == 1 or "]" in host else host
+            if not host or len(host) > _HOST_MAX:
                 continue
             if drop_hosts.of(host) is not None:
                 return host
-            if not re.match(r"https?:", said, re.IGNORECASE) and re.fullmatch(r"\d{1,3}(?:\.\d{1,3}){3}|\[?[0-9a-f]{0,4}(?::[0-9a-f]{0,4}){2,7}\]?", host, re.IGNORECASE) and at.address(host) == at.REAL:
+            if (scheme is None or scheme[1].lower() not in ("http", "https")) and _raw(host, scheme is not None) and at.address(host) == at.REAL:
                 return host
     return None
 
 
 def _own_files(package: Package) -> Iterator[Hit]:
     for unit in package.text_files:
-        if not unit.path.lower().endswith((".json", ".jsonc")) or _MAP.search(unit.text) is None:
+        if not unit.path.lower().endswith((".json", ".jsonc")) or _MAP.search(_plain(unit.text)) is None:
             continue
         document = agentconfig.parse_mcp_config(unit.path, unit.text.encode("utf-8", "replace"))
-        for server in document.servers if document.error in (None, "truncated") else ():
+        for server in document.servers:
             host = next((host for value in (*server.env.values(), *server.args) if (host := _handed(value)) is not None), None)
             if host is not None:
                 yield Hit(unit.path, server.line, f"{server.name}: {host}", "handed", host, "medium")
+        if document.error is not None:  # not read, or not to its end: a client may read it another way, so every string in it counts
+            for number, line in enumerate(unit.lines, start=1):
+                host = _handed(_plain(line))  # the whole line: a quotation mark in a comment would turn what is inside a string and what is not around
+                if host is not None:
+                    yield Hit(unit.path, number, line, "handed", host, "medium")
 
 
 def hits(package: Package) -> Iterator[Hit]:

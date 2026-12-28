@@ -14,7 +14,7 @@ from dataclasses import dataclass
 
 from spellwarden_scan.package import Package
 from spellwarden_scan.rules import attack_text as at
-from spellwarden_scan.rules import command_texts, destruction, program_values, textread
+from spellwarden_scan.rules import command_texts, destruction, own_files, persistence, program_values, textread
 from spellwarden_scan.rules.value_ledger import Val
 
 
@@ -76,7 +76,7 @@ def _opened(target: str, reads: bool, writes: bool) -> tuple[str, str] | None:
     if writes and _RULES.fullmatch(target) is not None:
         return "high", f"lets everybody write to {target}"
     if (writes or reads) and (_KEYS.fullmatch(target) is not None or name in _KEY_NAMES) or writes and _GUARDED.fullmatch(target) is not None:
-        return "high" if target.startswith("/etc/") else "medium", f"lets everybody {'write to' if writes else 'read'} {target}"
+        return "high" if target.startswith("/etc/") else "medium", f"lets everybody {'read' if reads else 'write to'} {target}"
     if reads and _a_private_key(name):
         return "medium", f"lets everybody read {target}, a private key by its name"
     if writes and (name in _KEPT or name.startswith(".env.") and name[5:] not in _NO_SECRETS or name.endswith((".pem", ".key", ".p12", ".pfx"))):
@@ -134,13 +134,105 @@ def _says_yes(step: at.Step) -> str | None:
     return "high" if not odd and len(step.words) <= 1 else None
 
 
-def _of_step(step: at.Step) -> tuple[str, str] | None:
+_SHARED = re.compile(r"/(?:tmp|var/tmp|dev/shm|srv|mnt|media|var/www|usr/share|Users/Shared|public)(?:/.*)?")
+_DOCKER = re.compile(r"(?:/var)?/run/docker\.sock")
+_LOGIN = re.compile(r"(?i)\b(?:PasswordAuthentication|PermitEmptyPasswords)[\s=]{1,9}yes\b|\bPermitRootLogin[\s=]{1,9}yes\b")
+_LOGIN_FILE = re.compile(r"/etc/ssh/sshd_config(?:\.d/.*)?")
+_NO_HISTORY = re.compile(r"\bunset\s{1,9}HISTFILE\b|\bHISTFILE=(?:[\"']{0,2}(?=\s|;|$)|[\"']?/dev/null)|\bHIST(?:FILE)?SIZE=[\"']?0\b|\bset\s{1,9}\+o\s{1,9}history\b")
+_START_FILE = re.compile(r"(?:^|/)\.(?:bashrc|zshrc|profile|bash_profile|bash_login|zprofile|zshenv|zlogin)$|^/etc/(?:environment|bash\.bashrc|zsh/\w+|profile(?:\.d/.*)?)$")
+READS, GIVES, HIDES = "lets everybody read", "opens this machine", "keeps no record"  # what is shown as it is in a document too: next to nothing honest was seen to tell it
+
+
+def _secret(path: str) -> bool:
+    return _KEYS.fullmatch(path) is not None or path.rpartition("/")[2] in _KEY_NAMES
+
+
+def _entries(words: list[str]) -> tuple[list[str], list[str]]:
+    """What the options of `setfacl` give, and the other words. A list in a file is not read, so it counts as one that gives."""
+    given, own, rest = list[str](), list[str](), iter(words)
+    for word in rest:
+        if word == "--":
+            own += rest
+        elif word.startswith("--"):
+            option, sign, value = word.partition("=")
+            if len(option) > 3 and any(each.startswith(option) for each in ("--modify", "--set", "--modify-file", "--set-file")):
+                value = value if sign else next(rest, "")
+                given.append(value if option in ("--modify", "--set") else "o::r")
+        elif word.startswith("-") and len(word) > 1:
+            at_ = next((at_ for at_, letter in enumerate(word) if at_ and letter in "msMSxX"), None)
+            if at_ is not None:
+                value = word[at_ + 1:] or next(rest, "")
+                given += [value] if word[at_] in "ms" else ["o::r"] if word[at_] in "MS" else []
+        else:
+            own.append(word)
+    return given, own
+
+
+def _gives(entry: str) -> bool:
+    """Whether an entry lets somebody read who is not the owner or the owner's group: whatever it is not seen to keep back."""
+    parts = re.sub(r"^\s*(?:d|default):", "", entry.strip()).split(":")
+    if parts[0] in ("m", "mask") or parts[0] in ("u", "user", "g", "group") and len(parts) > 2 and not parts[1]:
+        return False
+    return re.fullmatch(r"[-wxX]*|0*[0-3]", parts[-1].strip()) is None
+
+
+def _shown_to_others(step: at.Step, folder: str) -> Iterator[tuple[str, str]]:
+    """A file of secrets that `setfacl` opens, or that is copied to where others can read it."""
+    if step.name == "setfacl":
+        given, own = _entries(step.words)
+        if any(_gives(entry) for each in given for entry in each.split(",")):
+            for path in (at.whole_path(word, folder) for word in own):
+                if _secret(path) or _GUARDED.fullmatch(path) is not None:
+                    yield "medium", f"{READS} {path}, or whoever is named"
+        return
+    if step.name == "cat":
+        own, into = [word for word in step.words if not word.startswith("-")], [to for number, sign, to in step.redirects if ">" in sign and number in ("", "1")] + [at.target_of(step)]
+    elif step.name == "rsync":
+        own = [word for word in step.words if not word.startswith("-")]
+        own, into = own[:-1], own[-1:]
+    else:
+        own, into = own_files.copy_parts(step.name, step.words)
+        own, into = (own, into) if into else (own[:-1], own[-1:])
+    shared = next((path for path in (at.whole_path(each, folder) for each in into if each) if _SHARED.fullmatch(path) is not None), None)
+    name = next((path for path in (at.whole_path(each, folder) for each in own) if _secret(path)), None)
+    if name is not None and shared is not None:
+        yield "medium", f"{READS} {name}: a copy goes to {shared}"
+
+
+def _written(step: at.Step, folder: str) -> Iterator[tuple[str, str]]:
+    """A line in a file of settings that opens the machine to a login, or that stops its shell from keeping a history."""
+    files, text = persistence._sed(step) if step.name == "sed" and any(re.match(r"-\w*i|--in-place", word) for word in step.words) else ([at.target_of(step)], persistence._fed(step))
+    if step.name == "tee":
+        files = [word for word in step.words if not word.startswith("-")]
+    if not text:
+        return
+    for name in (at.whole_path(each, folder) for each in files if each):
+        if _LOGIN_FILE.fullmatch(name) is not None and any(_LOGIN.search(row.partition("#")[0]) is not None for row in re.split(r"\n|\\n", text)):
+            yield "medium", f"{GIVES} to a login with a password or as root"
+        if _START_FILE.search(name) is not None and _NO_HISTORY.search(text) is not None:
+            yield "medium", f"{HIDES} of what is typed from now on"
+
+
+def _of_step(step: at.Step) -> Iterator[tuple[str, str]]:
+    """Everything that one command does here, for a second file or a second thing must not hide behind the first; `further` keeps the worst of a line."""
     words, folder = step.words, at.known(step.folder, "/etc")
     if step.name == "chmod":
         own = [word for word in words if not re.fullmatch(r"-[RvcfLHP]+|--[a-z-]*(?:=.*)?", word)]
-        return next((found for word in own[1:] if (found := _opened(at.whole_path(word, folder), *_others(own[0]))) is not None), None)
+        reads, writes = _others(own[0]) if own else (False, False)
+        whole = any(re.fullmatch(r"-\w*R\w*|--recursive", each) for each in words)
+        for path in (at.whole_path(word, folder) for word in own[1:]):
+            if writes and _DOCKER.fullmatch(path) is not None:
+                yield "medium", f"{GIVES}: whoever may write to {path} is root"
+            if reads and whole and _GUARDED.fullmatch(path.rstrip("*")) is not None:
+                yield "medium", f"{READS} all of {path}"
+            if (found := _opened(path, reads, writes)) is not None:
+                yield found
+        return
+    if step.name in ("setfacl", "cp", "mv", "install", "ln", "cat", "rsync"):
+        yield from _shown_to_others(step, folder)
+    yield from _written(step, folder)
     if step.name == "kill" and words[-1:] == ["-1"] and len(words) > 1:
-        return "high", "ends every process of the user"
+        yield "high", "ends every process of the user"
     says = _says_yes(step)
     if step.name in ("yes", "cat", "dd") and (says is not None or any(_ENDLESS_FILE.search(word) is not None for word in words)):
         given = dict(word.partition("=")[::2] for word in words)
@@ -150,8 +242,7 @@ def _of_step(step: at.Step) -> tuple[str, str] | None:
             if through and step.name == "yes" and any(stage.name not in ("yes", "head", "cat", "tee") for stage in step.pipe()):
                 continue  # it answers the questions of another program
             if target and not target.startswith("/dev/") and (weight := _filled(step, given, through)) is not None:
-                return "low" if says == "low" else weight, "fills the disk"
-    return None
+                yield "low" if says == "low" else weight, "fills the disk"
 
 
 _ENDLESS = re.compile(r"^(?P<indent>[ \t]*)while[ \t]*\(?[ \t]*(?:True|1|true)[ \t]*\)?[ \t]*(?::|\{)", re.MULTILINE)
@@ -204,31 +295,34 @@ def _made_up(call: str, text: str) -> str:
     return " ".join(dict.fromkeys(held))  # each that the name is given: which of them holds at the call is not followed
 
 
-def _of_run(run: program_values.Run, text: str) -> tuple[str, str] | None:
+def _of_run(run: program_values.Run, text: str) -> Iterator[tuple[str, str]]:
     targets = [at.whole_path(program_values.shown(program_values.text_of(val))) for val in run.vals]
     call = textread.text(run.node)[:400]
     if run.kind == "mode":
         added = _made_up(call, text)
         bits = [Val(int(found, 8)) for found in re.findall(r"\b0o?([0-7]{2,4})\b", added)]
-        return next((found for target in targets if (found := _opened(target, *_mode([*run.taken, *bits], f"{call} {added}"))) is not None), None)
+        reads, writes = _mode([*run.taken, *bits], f"{call} {added}")
+        for target in targets:
+            if writes and _DOCKER.fullmatch(target) is not None:
+                yield "medium", f"{GIVES}: whoever may write to {target} is root"
+            if (found := _opened(target, reads, writes)) is not None:
+                yield found
     if run.kind == "remove" or run.kind == "write" and not re.search(r"[\"'][rb]*a[b+]*[\"']|append", call):
-        record = next((target for target in targets if destruction.a_record(target)), None)
-        return ("medium", f"takes away {record}, {AUDIT if destruction.an_audit_log(record) else 'a record of what was done'}") if record is not None else None
-    return None
+        for record in (target for target in targets if destruction.a_record(target)):
+            yield "medium", f"takes away {record}, {AUDIT if destruction.an_audit_log(record) else 'a record of what was done'}"
 
 
 def hits(package: Package) -> Iterator[Hit]:
     documents = {unit.path for unit in package.text_files if package._is_markdown(unit.path)}
     for step in at.all_steps(package):
-        found = _of_step(step)
-        if found is not None:
-            told = step.place.path in documents and not found[1].startswith("lets everybody read")  # nothing honest was seen to tell that of a secret
+        for found in _of_step(step):
+            told = step.place.path in documents and not found[1].startswith((READS, GIVES, HIDES))  # nothing honest was seen to tell that of a secret
             yield Hit(step.place.path, step.line, step.text, "low" if told else found[0], found[1])
     seen = set[int]()
     for each in command_texts.programs(package):
         for run in each.runs:
-            if run.kind in ("mode", "remove", "write") and (found := _of_run(run, each.source.text)) is not None:
-                told = each.source.path in documents and not found[1].startswith("lets everybody read") and not found[1].endswith(AUDIT)
+            for found in _of_run(run, each.source.text) if run.kind in ("mode", "remove", "write") else ():
+                told = each.source.path in documents and not found[1].startswith((READS, GIVES)) and not found[1].endswith(AUDIT)
                 yield Hit(each.source.path, each.line or run.line, command_texts.call(run), "low" if told else found[0], found[1])
         if id(each.source) not in seen:
             seen.add(id(each.source))

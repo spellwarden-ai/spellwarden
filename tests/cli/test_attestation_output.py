@@ -172,7 +172,8 @@ def test_a_finding_a_baseline_holds_back_is_accepted_and_the_item_is_not_clean(m
     item = by_subject(statement, "skill:skills/notes")
     assert item["result"] == "findings"
     assert (item["open_counts"]["high"], item["accepted_counts"]["high"]) == (0, 1)
-    assert item["rules"] == [] and item["accepted_rules"] == [{"rule_id": "SW-SKL-001", "severity": "high", "count": 1}]
+    assert item["rules"] == [] and item["accepted_rules"] == [{"rule_id": "SW-SKL-001", "severity": "high", "count": 1},
+                                                                {"rule_id": "SW-SKL-008", "severity": "medium", "count": 1}]
     assert statement["predicate"]["settings"]["baseline"] is True
 
 
