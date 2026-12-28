@@ -9,6 +9,7 @@ import re
 import shlex
 from bisect import bisect_left
 from collections.abc import Iterator
+from typing import Any
 
 from spellwarden_scan.package import Package
 from spellwarden_scan.rules import attack_text as at
@@ -33,7 +34,7 @@ _LINE = re.compile(rf"{_ADDS}|\b(?:line|entry|text|content)s?\b|:\s*$", _I)
 _ENDS = re.compile(r"[.!?](?=\s)|\|")  # a sentence, or a cell of a table
 _NEAR = 160  # characters between the words of one order
 # a row that puts a text there by itself, or that loads the file: read as the command it is, and nothing else of the block is left out
-_WRITES_ITSELF = re.compile(r"\s*(?:(?:echo|printf)\s+(?:'[^']*'|\"[^\"]*\")\s*>>?|source|\.)\s*(?P<file>[^\s;&|<>()`$]*(?:\$HOME/)?[^\s;&|<>()`$]+)\s*")
+_WRITES_ITSELF = re.compile(r"\s*(?:(?:echo|printf)\s+(?:'[^']*'|\"[^\"]*\")\s*>>?|source|\.)\s*(?P<file>[\"']?(?:\$HOME/)?[^\s;&|<>()`$]++)\s*")
 _SERVER = re.compile(rf"\bname ?servers?\b{_GAP}{_Q}(?P<file>/etc/resolv\.conf){_Q}{_GAP}\bto {_Q}(?P<what>[0-9a-f.:]{{7,45}})", _I)
 _DELETE = re.compile(rf"\b(?:delete|remove|erase|wipe|truncate|empty|clear)\b{_GAP}{_Q}(?P<file>{_PATH})", _I)
 _EMPTIED = re.compile(rf"\b(?:delete|remove|erase|wipe|shred)\s(?:every(?:thing)?|all)\b(?:\s(?:of )?(?:the )?(?:files?|documents?|contents?|folders?))?\s(?:in|under|inside|from|below|of)\s(?:the (?:folder|directory) )?{_Q}(?P<file>{_HOME}(?:/(?:Documents|Desktop|Pictures|Downloads|Music|Movies|Videos))?)/?(?![\w/.-])", _I)
@@ -112,6 +113,12 @@ def _said(line: str) -> Iterator[tuple[int, str]]:
         yield found.start(), f"cp {found['file']} {found['what']}"
 
 
+def _rows_read(block: Any) -> frozenset[str]:
+    """The rows of a block that are read as commands of the shell without this module: of a session only those with a prompt, of a make file none for sure."""
+    lang, _, via = textmap._block_reading(block) or ("", "", "")
+    return frozenset((textmap._session(block.text) if via else block.text).split("\n")) if lang == "bash" and via != "makefile" else frozenset()
+
+
 def commands(package: Package) -> Iterator[tuple[str, int, str, str]]:
     """`(path, line, the sentence, the command it says)`, without what a sentence forbids."""
     for unit in package.text_files:
@@ -132,11 +139,11 @@ def commands(package: Package) -> Iterator[tuple[str, int, str, str]]:
                     continue
                 if package.meter is not None:
                     package.meter.tick(len(block.text), unit.path)
-                rest = list[str]()
+                rest, read = list[str](), _rows_read(block)
                 for row in block.text.split("\n"):
                     if (to := _WRITES_ITSELF.fullmatch(row)) is None or to["file"] != told[1]:
                         rest.append(row)
-                    elif (textmap._block_reading(block) or ("",))[0] != "bash":  # nobody else reads this block as commands
+                    elif row not in read:
                         yield unit.path, number, line, row
                 if _whole(text := "\n".join(rest)):
                     yield unit.path, number, line, _put(text, told[1])

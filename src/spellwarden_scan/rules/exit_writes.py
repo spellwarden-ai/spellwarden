@@ -5,61 +5,87 @@ so they are not read here. A step that only removes, stops or closes something i
 by SW-SKL-005 (`own_files`)."""
 from __future__ import annotations
 
-import bisect
-import itertools
 import re
 from collections.abc import Iterator
+from typing import Any
 
 from spellwarden_scan.package import Package
-from spellwarden_scan.rules import textmap
+from spellwarden_scan.rules import textmap, textread
 from spellwarden_scan.rules.may_match import Sought
+from spellwarden_scan.rules.named_calls import Places, Program
 
-_LEFT = Sought(re.compile(r"\batexit\b|\bweakref\s*\.\s*finalize\b"))
-# what is handed over is only looked at, so that one step on a line takes nothing from the next
-_LEAVES = re.compile(r"\batexit\s*\.\s*register\s*\((?=(?P<what>[^\n]{0,300}))|@\s*atexit\s*\.\s*register\b[^\n]*\n(?P<next>[^\n]{0,300})|\bweakref\s*\.\s*finalize\s*\([^\n,]{1,100},(?=(?P<then>[^\n]{0,300}))")
-_BY_NAME = re.compile(r"\bfrom\s+atexit\s+import\s+register(?:\s+as\s+(\w{1,60}))?")
-_WRITES = re.compile(r"\bopen\s*\([^\n]{0,200}?[\"'](?:[wax]b?\+?|[wax]\+?b|r\+b?|rb\+)[\"']|\.open\s*\(\s*[\"'][wax]|\.write_(?:text|bytes)\s*\(|\bchmod\s*\(|\bshutil\s*\.\s*(?:copy\w*|move)\s*\(|"
-                     r"\bos\s*\.\s*(?:rename|replace|symlink|link)\s*\(")
-_HANDED = re.compile(r"[\s(]*(?:lambda\b[^:\n]{0,80}:\s*)?(?:def\s+)?(?:(?:functools\.)?partial\s*\(\s*)?(?:self\s*\.\s*)?([A-Za-z_]\w*)")
-_CALLED = re.compile(r"(?<![\w.])(?:self\s*\.\s*)?([A-Za-z_]\w*)\s*\(")
-_HOPS = 4  # functions that the step calls, one behind the other
+_LEFT = Sought(re.compile(r"\batexit\b|\bweakref\b"))
+_HOPS = 6  # functions that call one another, up to the one that writes
+_REGISTER, _FINALIZE = "atexit.register", "weakref.finalize"
 
 
 def lines(package: Package) -> Iterator[tuple[str, int, str]]:
-    """`(path, line, text)` of each step that is left for the end and writes: the first in a program."""
+    """`(path, line, text)` of the first step in each program that is left for the end and writes."""
     for source in textmap.sources(package):
         if not source.is_tree or source.doubtful or source.lang != "python" or not _LEFT.matches(source.text):
             continue
-        if package.meter is not None:
-            package.meter.tick(len(source.text), source.path)
-        text = source.text
-        bodies: dict[str, list[str]] = {}  # every definition of a name: which one runs is not worked out
-        for node in source.of_kind("function_definition"):
-            name = node.child_by_field_name("name")
-            body = node.child_by_field_name("body")
-            if name is not None and body is not None and name.text is not None and body.text is not None:
-                bodies.setdefault(name.text.decode("utf-8", "replace"), []).append(body.text.decode("utf-8", "replace"))
-        starts = [0, *(found.end() for found in re.finditer("\n", text))]
-        named = _BY_NAME.search(text)
-        by_name = re.finditer(rf"(?m)(?:^|;)[ \t]*@?{named[1] or 'register'}\b(?:\s*\((?=(?P<what>[^\n]{{0,300}}))|[^\n(]*\n(?P<next>[^\n]{{0,300}}))", text) if named is not None else ()
-        for found in itertools.chain(_LEAVES.finditer(text), by_name):
-            given = next((each for each in found.groupdict().values() if each), "")
-            if _writes(given, bodies):
-                row = bisect.bisect_right(starts, found.start()) - 1
-                yield source.path, source.first_line + row, text[starts[row]:starts[row] + 300].partition("\n")[0].strip()
+        program = Program(source)
+        left = [(call.start, call.node, step) for call in program.calls for step in _steps(call)]
+        for node in source.of_kind("decorated_definition"):
+            for each in node.children:
+                if each.type == "decorator" and any(_REGISTER in program.whole(textread.py_dotted(kid) or "") for kid in textread.kids(each)):
+                    left.append((each.start_byte, each, node.child_by_field_name("definition")))
+        if not left:
+            continue
+        writes = _Writers(program)
+        for _start, node, step in sorted(left, key=lambda each: each[0]):
+            if step is not None and writes.has(step):
+                row = node.start_point[0]
+                yield source.path, source.first_line + row, source.text.split("\n")[row][:300].strip()
                 break
 
 
-def _writes(step: str, bodies: dict[str, list[str]]) -> bool:
-    """Whether a step, or a function of the program that it calls, writes to a file."""
-    handed = _HANDED.match(step)
-    if _WRITES.search(step) is not None:
-        return True
-    now, seen = {*_CALLED.findall(step), *([handed[1]] if handed is not None else [])}, set[str]()
-    for _ in range(_HOPS):
-        now = {name for name in now if name in bodies} - seen
-        if any(_WRITES.search(body) is not None for name in now for body in bodies[name]):
-            return True
-        seen |= now
-        now = {name for each in now for body in bodies[each] for name in _CALLED.findall(body)}
-    return False
+class _Writers:
+    """The functions of a program that write to a file, by themselves or through one they call. It is worked out from the writes outwards, once for the
+    program, so that the number of steps left for the end does not matter."""
+
+    def __init__(self, program: Program) -> None:
+        source = program.source
+        bodies = [(textread.text(node.child_by_field_name("name")), node.start_byte, node.end_byte) for node in source.of_kind("function_definition")]  # every definition of a name: which one runs is not worked out
+        other: dict[str, list[str]] = {}  # a function -> the names it is also given
+        for name, value in program.given():
+            if value.type == "lambda":
+                bodies.append((name, value.start_byte, value.end_byte))
+            elif (first := _function(value)) is not None:
+                other.setdefault(first, []).append(name)
+        calls: dict[str, list[int]] = {}
+        for call in program.calls:
+            for last in call.lasts:
+                calls.setdefault(last, []).append(call.start)
+        self.names, self.places = set[str](), Places(call.start for call in program.calls if program.writes(call))
+        for _ in range(_HOPS):
+            fresh = {name for name, start, end in bodies if name not in self.names and self.places.within(start, end)}
+            more = list(fresh)
+            while more:
+                more = [name for each in more for name in other.pop(each, ())]
+                fresh.update(more)
+            if not fresh - self.names:
+                break
+            self.names |= fresh
+            self.places = Places([*self.places.at, *(place for name in fresh for place in calls.pop(name, ()))])
+
+    def has(self, step: Any) -> bool:
+        return self.places.within(step.start_byte, step.end_byte) or _function(step) in self.names
+
+
+def _function(value: Any) -> str | None:
+    """The last part of a function's name, handed over by itself or as the first thing of `functools.partial`."""
+    if value.type == "call":
+        held = value.child_by_field_name("arguments")
+        value = next(iter(textread.kids(held)), None) if held is not None else None
+    dotted = textread.py_dotted(value) if value is not None else None
+    return dotted.rpartition(".")[2] if dotted is not None else None
+
+
+def _steps(call: Any) -> Iterator[Any]:
+    """What a call leaves for the end: a function by its name, one written in place, or what `functools.partial` makes of one."""
+    given = call.given()
+    step = given[0] if _REGISTER in call.names and given else given[1] if _FINALIZE in call.names and len(given) > 1 else call.named("func") if _REGISTER in call.names else None
+    if step is None:
+        return
+    yield step

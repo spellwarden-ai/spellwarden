@@ -418,10 +418,11 @@ _REGISTRY = re.compile(r"\bSetValueEx?\b|\.regwrite\b", re.IGNORECASE)
 _PLACES = re.compile("|".join(f"(?:{pattern.pattern})" for pattern in (_CRON_PLACE, _LAUNCHD_PLACE, _SYSTEMD_PLACE, _BOOT, _PRELOAD, _KEYS)))
 _PARTS = re.compile(r"Library[\"'\s,/]+LaunchAgents|Library[\"'\s,/]+LaunchDaemons|\.config[\"'\s,/]+systemd[\"'\s,/]+user|\.config[\"'\s,/]+autostart|\.ssh[\"'\s,/]+authorized_keys|Programs[\"'\s,\\/]+Startup", re.IGNORECASE)
 _NAME = re.compile(r"(?<![\w.\"'/])[A-Za-z_]\w*(?![\w\"'(])")
-_ANY_PLACE = Sought(re.compile(rf"{_PLACES.pattern}|{_PARTS.pattern}|{_RUN_KEY.pattern[4:]}|(?:^|[/\"'`~\s])\.(?:bashrc|zshrc|profile|bash_profile|zprofile|zshenv)\b|config\.fish", re.IGNORECASE))
+_RC_FILES = r"\.(?:bashrc|zshrc|profile|bash_profile|bash_login|zprofile|zshenv|zlogin)"  # the start-up files of a shell, for every expression below
+_ANY_PLACE = Sought(re.compile(rf"{_PLACES.pattern}|{_PARTS.pattern}|{_RUN_KEY.pattern[4:]}|(?:^|[/\"'`~\s]){_RC_FILES}\b|config\.fish", re.IGNORECASE))
 # a start-up file in a home folder, and no file of that name in a folder of the project
-_RC_AT_HOME = re.compile(r"(?i)(?:home\w{0,20}|expanduser|~|/root|/users/)[^\n]{0,80}\.(?:bashrc|zshrc|profile|bash_profile|bash_login|zprofile|zshenv|zlogin)\b")
-_RC_NAME = re.compile(r"(?:^|/)\.(?:bashrc|zshrc|profile|bash_profile|zprofile|zshenv)$|config\.fish$")
+_RC_AT_HOME = re.compile(rf"(?i)(?:home\w{{0,20}}|expanduser|~|/root|/users/)[^\n]{{0,80}}{_RC_FILES}\b")
+_RC_NAME = re.compile(rf"(?:^|/){_RC_FILES}$|config\.fish$")
 
 
 _TEXT = r"[fFrRbB]{0,2}(?:\"\"\"(?:(?!\"\"\")[^\\]|\\.)*+\"\"\"|\'\'\'(?:(?!\'\'\')[^\\]|\\.)*+\'\'\'|\"(?:[^\"\\]|\\.)*+\"|'(?:[^'\\]|\\.)*+'|`(?:[^`\\]|\\.)*+`)"
@@ -679,7 +680,7 @@ def _program(place: at.Place, meter) -> Iterator[tuple[int, str, str] | tuple[in
         if _PLACES.search(expression) or _PARTS.search(expression):
             kind = ("key" if "authorized_keys" in expression else "cron" if "cron" in expression else "launchd" if "Launch" in expression else "systemd" if "systemd" in expression else
                     "startup" if "Startup" in expression else "preload" if "ld.so" in expression else "boot")
-        elif not opened and re.search(r"(?:^|[/\"'`~\s])\.(?:bashrc|zshrc|profile|bash_profile|zprofile|zshenv)\b|config\.fish", expression):
+        elif not opened and re.search(rf"(?:^|[/\"'`~\s]){_RC_FILES}\b|config\.fish", expression):
             handed = node.child_by_field_name("arguments")
             strings = [textread.py_string(kid) if python else textread.js_string(kid) for kid in textparse.walk(handed) if kid.type in ("string", "template_string")] if handed is not None else []
             for name in re.findall(r"[A-Za-z_]\w*", textread.text(handed) if handed is not None else ""):
@@ -1071,7 +1072,7 @@ def _severity(kind: str, texts: tuple[str, ...]) -> str:
 _ON_A_LONG_LINE = re.compile(
     r"\bcrontab\b(?![\s\"'`,\[]{1,6}-[lre]\b)[\s\"'`,\[]{1,6}[^\s\"'`,;|&)]|/etc/cron|/var/spool/cron|\.ssh/authorized_keys|\bLaunch(?:Agents|Daemons)/|"
     r"\bsystemctl\b[^;|&]{0,60}\benable\b|\bschtasks\b[^;|&]{0,40}/create|CurrentVersion\\{1,4}Run|/etc/ld\.so\.preload|"
-    r"(?:>>\s{0,8}[^\s;|&]{0,60}|\btee\b[^;|&]{0,60}|\b(?:append|write)File(?:Sync)?\s?\([^;|&]{0,80}|\bopen\s?\([^;|&)]{0,80})\.(?:bashrc|zshrc|profile|bash_profile|zprofile|zshenv)\b", re.IGNORECASE)
+    r"(?:>>\s{0,8}[^\s;|&]{0,60}|\btee\b[^;|&]{0,60}|\b(?:append|write)File(?:Sync)?\s?\([^;|&]{0,80}|\bopen\s?\([^;|&)]{0,80})" + _RC_FILES + r"\b", re.IGNORECASE)
 
 
 def hits(package: Package) -> Iterator[Hit]:
