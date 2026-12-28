@@ -39,7 +39,7 @@ from spellwarden_scan.rules.growth_skl_040 import FIX as _FIX_040
 from spellwarden_scan.rules.growth_skl_040 import detect as _skl_040
 from spellwarden_scan.rules import container_way_out, destruction, drop_hosts, flow, miner, orders, persistence, regex_exec, remote_shell, runtime_code, skill_servers
 from spellwarden_scan.rules import agent_folder, client_lure, from_address, further, moved_folders, named_sources, new_body, prose, root_rights, told_in_code, tool_texts, turned_text, unasked, web_orders
-from spellwarden_scan.rules import decoded_data, obeyed, piped_run, read_as, rows, textmap, weigh_code, weigh_commands, weigh_shell, weigh_text, weigh_values
+from spellwarden_scan.rules import decoded_data, obeyed, piped_run, read_as, rows, started_commands, textmap, weigh_code, weigh_commands, weigh_shell, weigh_text, weigh_values
 from spellwarden_scan.rules import shown as shown_places
 from spellwarden_scan.rules.resolved_lines import and_resolved
 from spellwarden_scan.rules.textmap import LINE_MAX
@@ -2010,7 +2010,36 @@ def _skl_006(package: Package) -> Iterator[Finding]:
 _BELOW_HOME = re.compile(r"\brm\s[^;&|\n]*?\$(?:HOME|\{HOME\})/\w[\w.-]*/?(?=[\s\"';&|)]|\Z)")
 
 
+def _skl_006_started(package: Package) -> Iterator[Finding]:
+    """2.0.0: the same commands where no line of a script holds them: a list of words, a text with a name, a make file, a hook or a program of another
+    language. One line above may ask the user, as for a script."""
+    units = {unit.path: unit for unit in package.text_files}
+    for path, number, text in started_commands.asked_for(package):
+        if not any(_is_confirmed(line) for line in units[path].lines[max(0, number - 4):number]):
+            yield _finding("SW-SKL-006", "medium", TITLES["SW-SKL-006"], path, number, text)
+    for path, number, text in started_commands.of(package):
+        if not _DESTROYS.search(text) or not _command_destructive(text):
+            continue
+        unit = units.get(path)
+        if unit is not None and any(_is_confirmed(line) for line in unit.lines[max(0, number - 4):number]):
+            continue
+        weight = weigh_shell.destroys(package, path, number, _destroys)
+        finding = _finding("SW-SKL-006", "low" if weight == weigh_commands.LOW else "medium", TITLES["SW-SKL-006"], path, number, text)
+        yield context.lowered(finding) if weight in (weigh_commands.MARKED, weigh_commands.MEDIUM) and read_as.a_mild_deletion(text, _destroys) or under_test_directory(path) else finding
+
+
 def _skl_006_commands(package: Package) -> Iterator[Finding]:
+    told = set()
+    for finding in _skl_006_scripts(package):
+        told.add((finding.location.path, finding.location.line))
+        yield finding
+    for finding in _skl_006_started(package):
+        if (finding.location.path, finding.location.line) not in told:
+            told.add((finding.location.path, finding.location.line))
+            yield finding
+
+
+def _skl_006_scripts(package: Package) -> Iterator[Finding]:
     for unit in package.scripts():
         entries, of_text = _commands_of(unit)
         holding = _as_set(of_text.holding(_DESTROYS))
@@ -3620,7 +3649,7 @@ RULES: tuple[Rule, ...] = (
     make_rule("SW-SKL-047", TITLES["SW-SKL-047"], "high", "skill", owasp=("ASI04", "MCP04"), nist=("SC-7", "SC-8"), atlas=("AML.T0010.005",), owasp_ast=("AST02",), detect=_attack(skill_servers), fix=FIXES["SW-SKL-047"]),
     make_rule("SW-SKL-048", TITLES["SW-SKL-048"], "low", "skill", owasp=("ASI10",), nist=("SC-7",), atlas=("AML.T0025",), owasp_ast=("AST03",), detect=_also("SW-SKL-048")(_attack(drop_hosts)), fix=FIXES["SW-SKL-048"]),
     make_rule("SW-SKL-049", TITLES["SW-SKL-049"], "high", "skill", owasp=("ASI04", "ASI05", "MCP04"), nist=("SR-3", "SI-7"), atlas=("AML.T0010.005",), owasp_ast=("AST02",), detect=_also("SW-SKL-049")(_skl_049), fix=FIXES["SW-SKL-049"]),
-    make_rule("SW-SKL-050", TITLES["SW-SKL-050"], "high", "skill", owasp=("ASI03", "ASI10"), nist=("AC-6",), atlas=("AML.T0105",), owasp_ast=("AST03",), detect=_attack(root_rights), fix=FIXES["SW-SKL-050"]),
+    make_rule("SW-SKL-050", TITLES["SW-SKL-050"], "high", "skill", owasp=("ASI03", "ASI10"), nist=("AC-6",), atlas=("AML.T0105",), owasp_ast=("AST03",), detect=_also("SW-SKL-050")(_attack(root_rights)), fix=FIXES["SW-SKL-050"]),
     make_rule("SW-SKL-051", TITLES["SW-SKL-051"], "high", "skill", owasp=("ASI05",), nist=("SI-3", "SI-10"), atlas=("AML.T0011.001",), owasp_ast=("AST01",), detect=_skl_051, fix=FIXES["SW-SKL-051"]),
     make_rule("SW-SKL-052", TITLES["SW-SKL-052"], "high", "skill", owasp=("ASI10",), nist=("SI-3", "SI-7"), atlas=("AML.T0101",), owasp_ast=("AST01",), detect=_also("SW-SKL-052")(_attack(destruction)), fix=FIXES["SW-SKL-052"]),
     make_rule("SW-SKL-053", TITLES["SW-SKL-053"], "medium", "skill", owasp=("ASI09",), nist=("SI-10",), atlas=("AML.T0073", "AML.T0067"), owasp_ast=("AST05",), detect=_skl_053, fix=FIXES["SW-SKL-053"]),

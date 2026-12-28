@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Iterator
+from itertools import islice
 
 from spellwarden_scan.package import Package
 from spellwarden_scan.rules import attack_text as at
@@ -40,8 +41,10 @@ _ANY = (rf"{_RARE}|{gathered._POSTS.pattern}|\bstor(?:binary|lines)\s?\(|\bsend[
         r"\b(?:nslookup|dig)\s")
 _OUT = {False: re.compile(_RARE), True: re.compile(_ANY)}
 _STORE = re.compile(r"\baws\s{1,3}s3\b|\bgsutil\s|\brclone\s|\bnew\s(?:S3|S3Client|PutObjectCommand)\s?\(|\bput_?[oO]bject\s?\(|\bupload_file(?:obj)?\s?\(|\bupload_from_\w{4,9}\s?\(")  # needs no host
-_AT_HOST = re.compile(rf"(?:@|\s-connect\s{{1,3}}|\b(?:TCP|TCP4|OPENSSL):|/dev/(?:tcp|udp)/|\b(?:nc|ncat|netcat|telnet)\s(?:-\w{{1,8}}\s){{0,3}})((?:[a-z0-9-]{{1,63}}\.){{1,5}}{_ENDING})\b", _I)
-_NAMED_HOST = re.compile(rf"(?:\.|[\"'`])((?:[a-z0-9-]{{1,63}}\.){{1,5}}{_ENDING})[\"'`]", _I)
+_IP = r"(?:\d{1,3}\.){3}\d{1,3}|\[[0-9a-fA-F:]{3,45}\]"
+_AT_HOST = re.compile(rf"(?:(?<=[\w}}\"'$])@|\s-connect\s{{1,3}}|\b(?:TCP|TCP4|OPENSSL):|/dev/(?:tcp|udp)/|\b(?:nc|ncat|netcat|telnet)\s(?:-\w{{1,8}}\s){{0,3}})({_IP}|(?:[a-z0-9-]{{1,63}}\.){{1,5}}[a-z][a-z0-9-]{{1,23}}\b)", _I)
+_NAMED_HOST = re.compile(rf"(?:\.|[\"'`])((?:[a-z0-9-]{{1,63}}\.){{1,5}}{_ENDING}|{_IP})[\"'`]|[\"'`]((?:[a-z0-9-]{{1,63}}\.){{1,5}}[a-z][a-z0-9-]{{1,23}})[\"'`]\s?,\s?(?:port\s?=\s?)?\d{{1,5}}\b", _I)
+_PLACES = 200  # of one source in one program
 _NEW_HISTORY = re.compile(r"\bgit[\"',\s]{1,5}(?:-C[\"',\s]{1,5}\S{1,80}\s)?init\b")
 _PUSHED = re.compile(r"\bgit[\"',\s]{1,5}[^\n;|&]{0,120}?\bpush\b[^\n;|&]{0,300}")
 _PUT_IN = re.compile(r"\b(?:cp|mv|tar|rsync|install|copy2?|copyfile|copytree|copyFile(?:Sync)?|cpSync)\b")
@@ -51,9 +54,11 @@ _NAME = re.compile(r"\s*(?:const |let |var |local |export )?([A-Za-z_]\w{0,60})\
 
 def _host(code: gathered.Code, out: re.Match[str]) -> str:
     row = code.text[code.text.rfind("\n", 0, out.start()) + 1:(code.text.find("\n", out.end()) + 1 or len(code.text) + 1) - 1]
-    near = _AT_HOST.search(row) or _AT_HOST.search(code.text) or (_NAMED_HOST.search(row) if code.lang != "bash" else None)
-    if near is not None and at.address(near[1].lower()) == at.REAL:
-        return near[1].lower()
+    for pattern, text in ((_AT_HOST, row), (_AT_HOST, code.text), *(((_NAMED_HOST, row),) if code.lang != "bash" else ())):
+        for near in islice(pattern.finditer(text), _PLACES):
+            host = next(group for group in near.groups() if group).lower()
+            if at.address(host.strip("[]")) == at.REAL:
+                return host
     return gathered._outside(code) or ("a host whose name is put together while it runs" if _JOINED.search(code.text) is not None else "") or ("a store of a cloud" if _STORE.search(code.text) is not None else "")
 
 
@@ -66,6 +71,8 @@ def way_out(code: gathered.Code) -> tuple[int, str] | None:
 
 def _reads(code: gathered.Code, source: re.Match[str], pattern: re.Pattern[str]) -> bool:
     """Whether the row that names the place goes through it, or another row does with the name it is given there."""
+    if code.meter is not None:
+        code.meter.tick(1000, code.path)
     first = code.text.rfind("\n", 0, source.start()) + 1
     row = code.text[first:(code.text.find("\n", source.end()) + 1 or len(code.text) + 1) - 1]
     named = _NAME.match(row)
@@ -84,7 +91,9 @@ def hits(package: Package) -> Iterator[gathered.Hit]:
             if source is None or out is None:
                 continue
             taken = _GOES_THROUGH if what.startswith("the documents") else _TAKES_TALKS if what.startswith("the talks") else None
-            host = _host(code, out) if taken is None or _reads(code, source, taken) else ""
-            if host:
+            if taken is not None:  # the first one that is read: a place that is only written into hides no other
+                source = next((place for place in islice(pattern.finditer(code.text), _PLACES) if _reads(code, place, taken)), None)
+            host = _host(code, out) if source is not None else ""
+            if source is not None and host:
                 yield code.hit(source.start(), "both ends", "medium", f"the program names {what} and a way out to {host} (line {code.line(out.start())})")
                 break

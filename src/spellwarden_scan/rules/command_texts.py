@@ -19,7 +19,7 @@ from itertools import chain, islice
 from typing import Any
 
 from spellwarden_scan.package import Package, SecondView
-from spellwarden_scan.rules import attack_text, program_values, textmap, textparse
+from spellwarden_scan.rules import attack_text, other_programs, program_values, textmap, textparse
 from spellwarden_scan.rules.may_match import Sought
 from spellwarden_scan.rules.value_ledger import Pool, pool
 
@@ -251,8 +251,8 @@ def programs(package: Package) -> list[Read]:
 
 
 def given(package: Package) -> list[tuple[Read, Command]]:
-    """The commands of the programs of a package that other rules read, each with its program, and the texts its shell scripts decode and
-    run (`decoded_shell`). One that has no room is left out, and
+    """The commands of the programs of a package that other rules read, each with its program, those that programs of other languages start
+    (`other_programs`), and the texts its shell scripts decode and run (`decoded_shell`). One that has no room is left out, and
     its place is said (`not_followed`)."""
     held = package.shared.get("commands_given")
     if held is None:
@@ -269,6 +269,22 @@ def given(package: Package) -> list[tuple[Read, Command]]:
                     continue
                 left -= len(command.text)
                 held.append((each, command))
+        for unit in package.text_files:
+            kind = other_programs.kind_of(unit.path)
+            started = other_programs.of_text(unit.text, kind) if kind else ()
+            if started:
+                program = Read(textmap.Source(unit.path, "floor", kind, unit.text, 1, package.meter), (), 0)
+                for each_one in started:
+                    key = (unit.path, each_one.line, each_one.text)
+                    if key not in seen:
+                        seen.add(key)
+                        if len(each_one.text) > left:
+                            out[key[:2]] = None
+                            continue
+                        left -= len(each_one.text)
+                        held.append((program, Command(each_one.line, each_one.text)))
+            if kind and started.past:
+                out[unit.path, started.past] = None
         if getattr(package, "origin", None) is None or isinstance(package, SecondView):  # a view of decoded texts holds them itself
             from spellwarden_scan.rules import decoded_shell  # here: it reads commands with this module
 
