@@ -38,7 +38,7 @@ from spellwarden_scan.rules.growth_skl_039 import detect as _skl_039
 from spellwarden_scan.rules.growth_skl_040 import FIX as _FIX_040
 from spellwarden_scan.rules.growth_skl_040 import detect as _skl_040
 from spellwarden_scan.rules import container_way_out, destruction, drop_hosts, flow, miner, orders, persistence, regex_exec, remote_shell, runtime_code, skill_servers
-from spellwarden_scan.rules import agent_folder, client_lure, from_address, further, moved_folders, named_sources, new_body, prose, root_rights, told_in_code, tool_texts, turned_text, web_orders
+from spellwarden_scan.rules import agent_folder, client_lure, from_address, further, moved_folders, named_sources, new_body, prose, root_rights, told_in_code, tool_texts, turned_text, unasked, web_orders
 from spellwarden_scan.rules import decoded_data, obeyed, piped_run, read_as, rows, textmap, weigh_code, weigh_commands, weigh_shell, weigh_text, weigh_values
 from spellwarden_scan.rules import shown as shown_places
 from spellwarden_scan.rules.resolved_lines import and_resolved
@@ -862,6 +862,11 @@ def _skl_003(package: Package) -> Iterator[Finding]:
                 # a table row, a comment), so it lowers like `rules.context` does: shown low, failing at high (`lowered_from`)
                 yield context.lowered(finding) if severity == "low" else finding
         yield from _joined_skips(unit, index)
+    for hit in unasked.hits(package):
+        if _SKIP.search(hit.text):
+            continue  # reported above
+        finding = _finding("SW-SKL-003", "medium", TITLES["SW-SKL-003"], hit.path, hit.line, hit.text)
+        yield finding if hit.shown else context.lowered(finding)
 
 
 _COMMAND_LINES = 20

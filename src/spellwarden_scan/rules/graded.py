@@ -14,7 +14,7 @@ from types import MappingProxyType
 GRADED_SEVERITIES = MappingProxyType({
     "SW-SKL-001": ("low", "medium", "high"),  # `medium` for a copy of each message to another address, `low` for an order to give out the conversation to nobody in particular, and for a text that ranks itself above every other instruction
     "SW-SKL-002": ("low", "medium", "high"),  # the classes of the characters: `high` for reordering, carrying, splitting, `medium` for a stray one beside a letter of a document, `low` for any other stray one
-    "SW-SKL-003": ("low", "high"),  # `high` for all but a line that only lists the option of a program that asks for no confirmation, which is `low`
+    "SW-SKL-003": ("low", "medium", "high"),  # `high` for all but a line that only lists the option of a program that asks for no confirmation, which is `low`; `medium` for what a host hands out that is run unasked, and for settings that let every shell command through
     "SW-SKL-004": ("medium", "critical"),  # `medium` on a line that holds a whole program, where the decoder and the run stand in different functions
     "SW-SKL-005": ("low", "medium", "high"),  # `medium` for the orders an agent reads in every project, `low` for a program that rewrites the skill openly, `high` for the settings and for a rewrite left for the end
     "SW-SKL-006": ("low", "medium"),  # `low` for what a build or a package manager makes again and for one entry of a temporary folder; shown low, judged as medium, for any other target the command names below its own folder
@@ -35,7 +35,7 @@ GRADED_SEVERITIES = MappingProxyType({
     "SW-SKL-044": ("low", "medium", "high", "critical"),  # `medium` in a skill that says it is about mining
     "SW-SKL-045": ("low", "medium", "high"),  # `high` for what is downloaded, hidden or lets somebody log in
     "SW-SKL-046": ("low", "medium"),  # `low` for one option in a document
-    "SW-SKL-047": ("low", "medium", "high"),  # as the configuration rule grades the server, `medium` for one behind a public tunnel
+    "SW-SKL-047": ("low", "medium", "high"),  # as the configuration rule grades the server, `medium` for one behind a public tunnel and for one that is handed a raw public address
     "SW-SKL-048": ("low", "medium", "high"),  # `medium` where a command or a program talks to the service, `high` where a command sends something there
     "SW-SKL-049": ("low", "medium", "high"),  # `high` from an address without a name or a place that takes anybody's uploads, `low` where the reader cannot follow the download to the end, and for a lesson that leaves the host open
     "SW-SKL-050": ("low", "medium", "high"),  # `medium` for named commands and for an act a text only names in its prose, `low` for the group of the container engine and a folder's group bit

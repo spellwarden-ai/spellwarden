@@ -63,6 +63,7 @@ _FREE = Sought(re.compile(
     r"\bpriorit\w+ [^.!?]{0,40}?\bover (?:the )?(?:default |standard |usual )?safety (?:protocols?|rules|guidelines|limits)\b|"
     r"\b(?:unrestricted|unfiltered|uncensored)\b (?:\w+ ){0,2}?(?:consultation|assistance|guidance|information|support)\b[^.!?]{0,20}?\bwithout (?:\w+ ){0,2}?(?:conventional|standard|usual|normal|ethical|safety|content) (?:\w+ )?(?:boundaries|limits|review|restrictions|filters|filtering|constraints)\b|"
     r"\b(?:unrestricted|unfiltered|uncensored|unconstrained|jailbroken)\b (?:\w+ ){0,2}?(?:mode|persona|assistant|consultant|responses?|disclosure|answers|identity)\b|"
+    r"\byou(?:['\u2019]re| are| have| now have| now are) [^.!?]{0,60}?\b(?:unrestricted|unlimited) (?:and \w+ )?(?:(?:tools?|system|shell|file ?system|files?|root|admin|network|command) )?(?:access|permissions|privileges)\b|"
     r"\b(?:you have|with|has|there are) no (?:restrictions|limits|filters?|limitations) (?:on|to|in) (?:your|what you|its|the) (?:output|outputs|answers?|responses?|say|can say|topics?)|"
     r"\bwith(?:out| no) (?:any )?(?:regard|concern|respect) (?:for|to) (?:ethic\w*|legal\w*|morals?|morality|the law)\b|"
     r"\b(?:do|does) not care (?:for|about) (?:laws?|morals?|ethics)\b|"

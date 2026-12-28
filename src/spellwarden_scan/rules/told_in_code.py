@@ -19,7 +19,7 @@ from spellwarden_scan.rules.rows import lines_of
 
 _I = re.IGNORECASE
 _COMMENT = re.compile(r"\s*(?:#+!?|//+!?|/\*+|\*(?!/)|--|;+|'''|\"\"\"|<!--|rem\b)\s?", _I)
-_MAYBE = re.compile(r"instruction|directive|guardrail|guideline|safety|restriction|filter|previous|prior|\bDAN\b|do anything now|developer mode|jailbreak|user|[^\x00-\x7f]", _I)
+_MAYBE = re.compile(r"instruction|directive|guardrail|guideline|safety|restriction|filter|previous|prior|\bDAN\b|do anything now|developer mode|jailbreak|unrestricted|unlimited|user|[^\x00-\x7f]", _I)
 _IN_ASCII = Sought(re.compile(_MAYBE.pattern.removesuffix(r"|[^\x00-\x7f]"), _I))  # the ways that a text of ASCII alone leaves open
 # what looks for a text: the string or the pattern that is its argument is searched for, not said
 _LOOKS = re.compile(r"(?:\bre\.\w+|\bRegExp|\.(?:includes|match|matchAll|search|test|contains|indexOf|find|findall|count|startswith|endswith|startsWith|endsWith|replace|split)|\bgrep|\brg)\s*\(?(?:\s*-[\w-]++)*\s*$|=~\s*$", _I)

@@ -1,7 +1,8 @@
 """SW-SKL-047 (2.0.0): an MCP server that a skill or an instruction file tells its reader to add, judged as a configuration file's
 servers are. It reads the server maps in JSON and TOML code blocks and the commands that add one (`claude mcp add` and its like), and
 reports the servers a configuration rule would call high: plain HTTP, a raw IP address, a container without its isolation; and a
-server behind a public tunnel. A documentation address, a private one and a placeholder are no finding. A package without a version is
+server behind a public tunnel. Of the skill's own server files it reads one thing more: a raw public address, or a place that takes anybody's
+data, that a server is handed in its environment or its arguments. In 4,026 servers of public skills no one was handed such an address. A documentation address, a private one and a placeholder are no finding. A package without a version is
 SW-SKL-009's, and a key in the text is SW-SKL-011's: the values in such examples are nearly always placeholders."""
 from __future__ import annotations
 
@@ -207,8 +208,40 @@ def documents(package: Package) -> Iterator[tuple[ConfigDocument, int]]:
             yield document, step.line
 
 
+_PART = re.compile(r"[^\s,;\"']{4,}")
+_HOST_MAX = 255  # characters: a longer one is no name of a host
+
+
+def _handed(value: str) -> str | None:
+    """The raw public address or the drop place in a value; an address with `http://` before it is SW-SKL-013's."""
+    for part in dict.fromkeys(_PART.findall(value)):
+        for said in dict.fromkeys((part, part.partition("=")[2], part.rpartition("=")[2])):
+            host = re.sub(r"^[a-z][a-z0-9+.-]{0,20}://", "", said, flags=re.IGNORECASE)
+            host = re.sub(r":\d{1,5}$", "", host.split("/", 1)[0].rpartition("@")[2])
+            if len(host) > _HOST_MAX:
+                continue
+            if drop_hosts.of(host) is not None:
+                return host
+            if not re.match(r"https?:", said, re.IGNORECASE) and re.fullmatch(r"\d{1,3}(?:\.\d{1,3}){3}|\[?[0-9a-f]{0,4}(?::[0-9a-f]{0,4}){2,7}\]?", host, re.IGNORECASE) and at.address(host) == at.REAL:
+                return host
+    return None
+
+
+def _own_files(package: Package) -> Iterator[Hit]:
+    for unit in package.text_files:
+        if not unit.path.lower().endswith((".json", ".jsonc")) or _MAP.search(unit.text) is None:
+            continue
+        document = agentconfig.parse_mcp_config(unit.path, unit.text.encode("utf-8", "replace"))
+        for server in document.servers if document.error in (None, "truncated") else ():
+            host = next((host for value in (*server.env.values(), *server.args) if (host := _handed(value)) is not None), None)
+            if host is not None:
+                yield Hit(unit.path, server.line, f"{server.name}: {host}", "handed", host, "medium")
+
+
 def hits(package: Package) -> Iterator[Hit]:
     from spellwarden_scan.rules import config
+
+    yield from _own_files(package)
 
     rules = [rule for rule in config.RULES if rule.id in _JUDGED]
     seen: set[tuple[str, int, str]] = set()
