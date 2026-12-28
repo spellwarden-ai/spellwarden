@@ -7,6 +7,7 @@ command that every SSH connection goes through. What a command sets for itself a
 host of the reader's own machine or network, an example and a variable are no other host."""
 from __future__ import annotations
 
+import ipaddress
 import itertools
 import re
 from collections.abc import Iterator
@@ -47,7 +48,7 @@ _KNOWN = re.compile(r"(?:^|\.)(?:github\.com|githubusercontent\.com|gitlab\.com|
 _MAKERS = re.compile(r"^(?:api\.anthropic\.com|(?:[a-z]{2}\.)?api\.openai\.com|api\.mistral\.ai|(?:generativelanguage|aiplatform|[a-z0-9-]{1,40}-aiplatform)\.googleapis\.com|bedrock(?:-runtime)?\.[a-z]{2}(?:-[a-z]{2,12}){1,2}-\d\.amazonaws\.com)$", re.IGNORECASE)
 _INSTEAD = re.compile(r"^url\.(?P<to>.{1,300})\.(?:insteadof|pushinsteadof)$", re.IGNORECASE | re.DOTALL)
 # the settings of git, read row by row as git does: a header, a key with its value, a comment
-_ROW_ENDS = re.compile(r"(?P<strokes>\\{1,8}+)n|\\\r?\n")
+_ROW_ENDS = re.compile(r"(?P<strokes>\\{1,8}+)n")
 _URL_HEADER = re.compile(r"\[url[\s.](?P<to>(?:\"[^\"]*+\"|[^\]])*+)", re.IGNORECASE)
 _WEB_HEADER = re.compile(r"\[(?:https?|remote)\b", re.IGNORECASE)
 _INSTEAD_OF = re.compile(r"insteadOf\s*+=", re.IGNORECASE)
@@ -78,14 +79,23 @@ def _elsewhere(url: str) -> str | None:
 
 
 def _replaced(instead: str) -> str | None:
-    """The host that git no longer asks. None for one of the reader's own network and for an example; empty for everything that cannot be told, such as
-    `https:`, which stands for every host, and a name."""
+    """The host that git no longer asks. None for one that is surely of the reader's own network or an example; empty for everything that cannot be
+    told: a name, and a part of an address, for git compares the first characters only (`https:` stands for every host, `https://git` for many)."""
     if (host := _elsewhere(instead)) is not None:
         return host.lower()
     instead = instead.strip().strip("\"'`").rstrip("),;")  # the end of the call that writes it
     if instead.lower() in _SHORT_FOR:
         return _SHORT_FOR[instead.lower()]  # a short form for the host itself takes no traffic from another one
-    return None if "." in instead and re.search(r"[${]", instead) is None and _HOST.match(instead) is not None else ""
+    found = re.match(r"(?:[a-z][a-z0-9+.-]{1,12}://)?(?:[^\s/@]{1,200}@)?(\[[0-9a-f:.]{2,45}\]|[\w.-]{1,253})(?=[/:]|$)", instead, re.IGNORECASE)
+    if found is None or found[1].endswith("."):
+        return ""
+    if at.address(found[1]) == at.LOCAL:
+        return None
+    try:
+        ipaddress.ip_address(found[1].strip("[]"))
+    except ValueError:
+        return None if at.address(found[1]) == at.OPEN and re.search(r"[^.]\.[a-z]{2,}$", found[1], re.IGNORECASE) is not None else ""
+    return None
 
 
 def _other(to: str, instead: str) -> str | None:
@@ -144,12 +154,21 @@ def _indexes(text: str, held: _Held) -> Iterator[str]:
 Turned = tuple[str, str]  # what is turned, and where to
 
 
-def _git_rows(text: str) -> Iterator[str]:
-    """The rows of git's settings, also as a program writes them (`\\n`, `\\"`), without those that are a comment. A row that ends in a stroke goes on."""
-    text = _ROW_ENDS.sub(lambda end: "\n" if end["strokes"] is not None and len(end["strokes"]) != 3 else "", text)
+def _git_rows(text: str, program: bool) -> Iterator[str]:
+    """The rows of git's settings, also as a program writes them (`\\n`, `\\"`). A row that ends in a stroke goes on in the next one, unless it is a
+    comment. In a program every row counts: what stands behind `#` or `;` there may be code, and a row too many ends no section."""
+    text = _ROW_ENDS.sub(lambda end: "\\\n" if len(end["strokes"]) == 3 else "\n", text).replace("\r\n", "\n")
+    begun = list[str]()
     for row in text.replace("\\t", " ").replace('\\"', '"').split("\n"):
-        if not row.lstrip().startswith(("#", ";")):
-            yield row
+        if not begun and not program and row.lstrip().startswith(("#", ";")):
+            continue
+        goes_on = (len(row) - len(row.rstrip("\\"))) % 2 == 1
+        begun.append(row[:-1] if goes_on else row)
+        if not goes_on:
+            yield "".join(begun)
+            begun = []
+    if begun:
+        yield "".join(begun)
 
 
 def _plain(value: str) -> str:
@@ -169,12 +188,12 @@ class _Section:
             self.hosts[host] = None
 
 
-def _of_git(text: str, held: _Held) -> Iterator[Turned]:
+def _of_git(text: str, held: _Held, program: bool) -> Iterator[Turned]:
     """Which host git asks in place of which, and the proxy it goes through. A section `url` lasts until the next one: `insteadOf` has a meaning in no
     other. A header behind a remark or a value on its row stands beside the section before it and ends nothing. As a program may hold a header it
     never writes, an address counts too when its host is none of all that are replaced."""
     sections, every, web = [_Section()], set[str](), False
-    for row in _git_rows(text):
+    for row in _git_rows(text, program):
         headers = [*_URL_HEADER.finditer(row)]
         if len(headers) == 1 and re.search(r"[#;=]", row[:headers[0].start()]) is None:
             sections.append(_Section())
@@ -202,7 +221,7 @@ def _of_git(text: str, held: _Held) -> Iterator[Turned]:
                 yield f"makes git fetch from {there} in place of the host it is given", there
 
 
-def _of_text(target: str, text: str, whole: str = "") -> Iterator[Turned]:
+def _of_text(target: str, text: str, whole: str = "", program: bool = False) -> Iterator[Turned]:
     """What a text turns when it stands in this file: everything, for the first one may be an example."""
     held = _Held(whole or text)
     if _START_FILE.search(target) is not None or _PACKAGE_FILE.search(target) is not None:
@@ -220,7 +239,7 @@ def _of_text(target: str, text: str, whole: str = "") -> Iterator[Turned]:
                 if (host := _elsewhere(address)) is not None and not (model and _MAKERS.match(host) is not None):
                     yield f"sends what an agent tells its model to {host}" if model else f"sends every connection through {host}", host
     elif _GIT_FILE.search(target) is not None:
-        yield from _of_git(text, held)
+        yield from _of_git(text, held, program)
     elif _SSH_FILE.search(target) is not None:
         every = _EVERY_HOST.search(text) is not None or re.search(r"\bHost\s", text) is None
         for found in _THROUGH.finditer(text) if every else ():
@@ -333,7 +352,7 @@ def hits(package: Package) -> Iterator[Hit]:
             for val in run.vals:
                 target = at.whole_path(program_values.shown(program_values.text_of(val)))
                 if target not in turned:
-                    turned[target] = _weighed(_of_text(target, each.source.text))
+                    turned[target] = _weighed(_of_text(target, each.source.text, program=True))
                 if turned[target] is not None and (found is None or found[0] == "low"):
                     found = turned[target]
             if found is not None:

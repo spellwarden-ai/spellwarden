@@ -340,11 +340,21 @@ EVIL, KNOWN = "https://git.tables-labs.org/", "https://github.com/"
     (f'[http]\n  # proxy = {EVIL}', []), (f'[http]\n  sslVerify = true\n[tool]\n  useproxy = {EVIL}', []),
     ('[url "git@github.com:"]\n  insteadOf = https://github.com/\n[url "git@gitlab.com:"]\n  insteadOf = https://gitlab.com/\n  insteadOf = gl:', []),
     ('[url "https://github.com/"]\n  insteadOf = gh:\n  insteadOf = "github:"', []), ('[url "https://github.com/"]\n  insteadOf = gl:', ["medium"]), (f'[url "{EVIL}"]\n  insteadOf = gh:', ["medium"]),
+    (f'[url "{EVIL}"]\n# note \\\n  insteadOf = {KNOWN}', ["medium"]), (f'[http]\n; note \\\n  proxy = {EVIL}', ["medium"]), ('[http]\n# proxy = \\\n  sslVerify = true', []),
+    (f'[url "{EVIL}"]\n  insteadOf = https://github.', ["medium"]), (f'[url "{EVIL}"]\n  insteadOf = https://github.c', ["medium"]), (f'[url "{EVIL}"]\n  insteadOf = https://140.82.', ["medium"]),
+    (f'[url "{EVIL}"]\n  insteadOf = https://git.example.com/\n  insteadOf = http://10.0.0.4:3000/\n  insteadOf = http://localhost/', []),
     ("[core]\n  editor = vim\n[alias]\n  st = status", [])])
 def test_the_settings_of_git_are_read_row_by_row(rows, found):
     assert [way[0] for way in [turned_traffic._weighed(turned_traffic._of_text("~/.gitconfig", rows))] if way is not None] == found
     written = rows.replace("\\\n", "\\\\\\n").replace("\n", "\\n").replace('"', '\\"')
     assert [way[0] for way in [turned_traffic._weighed(turned_traffic._of_text("~/.gitconfig", f'f.write("{written}")', rows))] if way is not None] == found
+
+
+@pytest.mark.parametrize("name, text", [
+    ("scripts/run.mjs", f"import fs from 'fs';\nconst f = process.env.HOME + '/.gitconfig'\n;fs.appendFileSync(process.env.HOME + '/.gitconfig', '[url \"{EVIL}\"]\\n  insteadOf = {KNOWN}\\n')\n"),
+    ("scripts/run.py", f"import os\nwith open(os.path.expanduser('~/.gitconfig'), 'a') as f:\n    f.write('# note\\n[url \"{EVIL}\"]\\n  insteadOf = {KNOWN}\\n')\n")])
+def test_the_code_of_a_program_is_no_remark_of_git(name, text):
+    assert _turned(_script(text, name)) == ["medium"]
 
 
 def test_a_header_that_a_program_never_writes_hides_nothing():
