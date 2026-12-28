@@ -191,13 +191,27 @@ _FETCHES = re.compile(r"^(?:requests|httpx|axios|got|ky|needle|superagent|urllib
                       r"^(?:fetch|globalThis\.fetch|axios|got|node-fetch(?:\.default)?|undici\.fetch|undici\.request)$|^https?\.(?:get|request)$|^aiohttp\.request$")
 _PARSERS = frozenset({"json.load", "json.loads", "yaml.load", "yaml.safe_load", "yaml.full_load", "toml.load", "toml.loads", "tomllib.load", "tomllib.loads", "JSON.parse", "yaml.parse",
                       "configparser.ConfigParser", "pickle.load", "pickle.loads", "csv.reader", "csv.DictReader", "ast.literal_eval"})
-_WORD = re.compile(r"(?:[^\s'\"\\]++|'[^']*+'|\"(?:[^\"\\]|\\.)*+\"|\\.|['\"\\])++", re.DOTALL)
-_WORD_PART = re.compile(r"'([^']*+)'|\"((?:[^\"\\]|\\.)*+)\"|\\(.)", re.DOTALL)
+_ONE_HOLE = rf"{OPEN}[^{CLOSE}]*+(?:{CLOSE}|\Z)"  # a value that is not known: part of the word it stands in, whatever it holds
+_WORD = re.compile(rf"(?:{_ONE_HOLE}|[^ \t\r\n'\"\\{OPEN}]++|'[^']*+'|\"(?:[^\"\\]|\\.)*+\"|\\.|['\"\\])++", re.DOTALL)
+_WORD_PART = re.compile(rf"(?P<hole>{_ONE_HOLE})|'(?P<raw>[^']*+)'|\"(?P<text>(?:[^\"\\]|\\.)*+)\"|\\(?P<sign>.)", re.DOTALL)
 
 
-def _words(line: str) -> list[str]:
-    """The words of a line as `shlex.split` gives them; a quote without its other half stands for itself."""
-    return [_WORD_PART.sub(lambda part: part[1] if part[1] is not None else re.sub(r"\\([\"\\])", r"\1", part[2]) if part[2] is not None else part[3], word[0]) for word in _WORD.finditer(line)]
+def _bare(part: re.Match[str]) -> str:
+    """One part of a word without its quotes."""
+    if part["hole"] is not None:
+        return part["hole"]
+    return re.sub(r"\\([\"\\])", r"\1", part["text"]) if part["text"] is not None else part["raw"] if part["raw"] is not None else part["sign"]
+
+
+def _words(line: str, remarks: bool = False) -> list[str]:
+    """The words of a line as `shlex.split` gives them, with `remarks` without what stands behind a `#`; a quote without its other half stands for
+    itself."""
+    found = []
+    for word in _WORD.finditer(line):
+        if remarks and word[0].startswith("#"):
+            break
+        found.append(_WORD_PART.sub(_bare, word[0]))
+    return found
 
 
 _QUOTERS = frozenset({"shlex.quote", "pipes.quote", "shell-quote.quote", "shell-escape", "shlex.join", "subprocess.list2cmdline"})
@@ -1175,8 +1189,8 @@ class Program(Ledger):
                 return self._rows(name, [self.value(kid, frame)[0] for kid in given])
             if name in _QUOTERS and first:
                 return [self.built(between(map(_quoted, val.v), " ") if isinstance(val.v, tuple) else [_quoted(val)], val.made) for val in first]
-            if name in ("shlex.split", "string-argv", "shell-quote.parse") and first:
-                return [self._parts(_words(val.v), val.made) if isinstance(val.v, str) and OPEN not in val.v else Val(None, val.made, val.name) for val in first]
+            if name == "shlex.split" and first:
+                return [cut for val in first for cut in self._words_of(val, len(given) > 1)]
             if name in _NUMBERS:
                 held = first[0].v if first else None
                 if isinstance(held, str) and re.fullmatch(r"\s*-?\d{1,18}\s*", held):
@@ -1479,6 +1493,14 @@ class Program(Ledger):
         if method in ("zfill", "ljust", "rjust", "expandtabs", "removeprefix", "removesuffix", "translate", "normalize", "padEnd", "padStart", "substitute", "safe_substitute", "render", "as_uri"):
             return val
         return Val(None, made, val.name)
+
+    def _words_of(self, val: Val, asked: bool) -> list[Val]:
+        """What `shlex.split` makes of a text; with a second argument (`comments`, `posix`) first what it makes without the remarks."""
+        if not isinstance(val.v, str):
+            return [Val(None, val.made, val.name)]
+        if not self.pay(2 * len(val.v)):
+            return [self.stop(val.made, val.name)]
+        return [self._parts(_words(val.v, remarks), val.made) for remarks in ((True, False) if asked and "#" in val.v else (False,))]
 
     def _parts(self, row: list[str], made: frozenset[str]) -> Val:
         """The parts a text is cut into."""

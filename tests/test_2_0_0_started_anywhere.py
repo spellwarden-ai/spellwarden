@@ -160,6 +160,17 @@ def test_what_is_open_to_everybody_on_purpose(rule_id, line, is_it):
 @pytest.mark.parametrize("line", ["a 'b c' \"d \\\" e\" f\\ g", "x=\"1 2\"y 'z'", "", "  a  b ", "a''b", "--a=\"b\" -- 'c'", "a\\\\b"])
 def test_the_words_of_a_line_are_those_python_makes(line):
     assert program_values._words(line) == shlex.split(line)
+    assert program_values._words(line + " # c d", remarks=True) == shlex.split(line + " # c d", comments=True)
+
+
+@pytest.mark.parametrize("sign", ["\u00a0", "\x0b", "\x0c", "\x1c", "\u2003"])
+def test_other_white_space_ends_no_word(sign):
+    assert program_values._words(f"a{sign}b c") == shlex.split(f"a{sign}b c")
+
+
+@pytest.mark.parametrize("call", ['shlex.split(f"kubectl delete namespace {NAME}")', 'shlex.split("kubectl delete namespace production # --dry-run=client", comments=True)', 'shlex.split("kubectl delete namespace " + NAME)'])
+def test_a_split_text_with_a_hole_or_a_remark_is_read(call):
+    assert ("medium", "medium") in found("SW-SKL-006", "scripts/a.py", f"import shlex, subprocess, sys\nNAME = sys.argv[1]\nsubprocess.run({call})\n")
 
 
 def test_words_of_a_long_line_take_little_time():

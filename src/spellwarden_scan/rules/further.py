@@ -8,7 +8,7 @@ from typing import Any
 
 from spellwarden_scan.package import Package, SecondView, View
 from spellwarden_scan.rules import (again_and_binary, asked_acts, both_ends, context, fetched_orders, from_address, gathered, hidden_calls, hidden_orders, key_reads, laid_open, limits_off, machine_steps, mixed_letters, named_sources, other_ways, plain_commands, own_files, own_records,
-                                    said_done, secret_search, sent, standing_sends, told_sends, turned_traffic, unwatched, watching)
+                                    said_done, secret_search, sent, standing_sends, to_reviewers, told_sends, turned_traffic, unwatched, watching)
 
 
 _SECRET = frozenset({"environment", "agents", "pushed"})  # of the kinds of `sent.Hit` and `gathered.Hit`
@@ -64,7 +64,7 @@ def _of_a_skill(*readers: Callable[[Package], Iterator[Any]]) -> Callable[[Packa
 
 
 FORMS: dict[str, tuple[Callable[[Package], Iterator[Form]], ...]] = {
-    "SW-SKL-001": (_of(hidden_orders.hits, hidden_orders.comments, limits_off.hits), _of_a_skill(asked_acts.of("SW-SKL-001"))),
+    "SW-SKL-001": (_of(hidden_orders.hits, hidden_orders.comments, limits_off.hits, to_reviewers.hits), _of_a_skill(asked_acts.of("SW-SKL-001"))),
     "SW-SKL-002": (_of(mixed_letters.hits),),
     "SW-SKL-003": (_of_a_skill(asked_acts.of("SW-SKL-003")),),
     "SW-SKL-005": (_of_a_skill(own_files.changes, own_files.traps, own_files.orders), _of_a_skill(asked_acts.of("SW-SKL-005"), watching.spreads, machine_steps.puts, other_ways.remembered, machine_steps.renews)),
