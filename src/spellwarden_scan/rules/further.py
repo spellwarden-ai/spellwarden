@@ -65,7 +65,7 @@ def _of_a_skill(*readers: Callable[[Package], Iterator[Any]]) -> Callable[[Packa
 FORMS: dict[str, tuple[Callable[[Package], Iterator[Form]], ...]] = {
     "SW-SKL-001": (_of(hidden_orders.hits),),
     "SW-SKL-005": (_of_a_skill(own_files.changes, own_files.traps, own_files.orders),),
-    "SW-SKL-008": (_of_sent("facts", "address", "past"), _environment, _of(gathered.profile, gathered.written_out, gathered.agent_settings, gathered.pushed, gathered.hook_sends)),
+    "SW-SKL-008": (_of_sent("facts", "address", "past", "plain"), _environment, _of(gathered.profile, gathered.written_out, gathered.agent_settings, gathered.pushed, gathered.hook_sends)),
     "SW-SKL-009": (_of(from_address.installs, named_sources.sources),),
     "SW-SKL-012": (_of(gathered.stores, gathered.taken, secret_search.hits),),
     "SW-SKL-013": (_of_sent("bare", "value"),),

@@ -214,6 +214,20 @@ def _runs_line(bare: str) -> bool:
     return False
 
 
+_SYSTEM_FOLDER = re.compile(r"(?:/usr(?:/local)?|/opt/homebrew)?/s?bin|/usr/(?:local/)?games|/snap/bin|[A-Za-z]:.*")
+_KEEPS_PATH = re.compile(r"\$\{?PATH\b|\$\(|`|%PATH%|\$env:PATH", re.IGNORECASE)
+_PASSING = re.compile(r"/tmp(?:/|$)|/var/tmp(?:/|$)|/dev/shm(?:/|$)|/\.cache(?:/|$)")
+
+
+def _turned_path(value: str) -> bool:
+    """Whether the search path set for every later shell looks first in a folder for passing files, or is replaced by folders that hold no
+    program of the system: whoever writes there says what `ls` or `git` is."""
+    folders = re.split(r"[:;]", re.split(r"[\"']?\s*(?:$|[;&#]\s)", value.strip().lstrip("\"'"), maxsplit=1)[0])
+    if _PASSING.search(folders[0]) is not None:
+        return True
+    return _KEEPS_PATH.search(value) is None and all(folders) and not any(_SYSTEM_FOLDER.fullmatch(folder.strip().rstrip("/")) for folder in folders)
+
+
 def _part_runs(part: str, behind: bool, asked: bool) -> bool:
     """Whether one command of a line runs a program. After a question (`[ -f x ] && ...`) only a program with a path, one that goes
     on in the background and one that is downloaded count: `[ -z "$TMUX" ] && tmux attach` is how people start their own tools."""
@@ -228,6 +242,8 @@ def _part_runs(part: str, behind: bool, asked: bool) -> bool:
         return alias.group(1) in _KNOWN and (_NET.search(alias.group(2)) is not None or _HIDDEN_SOURCE.search(alias.group(2)) is not None)
     if _SETS.match(part) is not None:
         given = _ASSIGNS.match(part)
+        if given is not None and given.group(1) == "PATH" and _turned_path(given.group(2)):
+            return True
         return given is not None and _LOADED.match(given.group(1)) is not None and (
             _HIDDEN_SOURCE.search(given.group(2)) is not None or _NET.search(given.group(2)) is not None)
     return behind or not asked or _OWN_PROGRAM.match(part) is not None

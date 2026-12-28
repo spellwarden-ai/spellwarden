@@ -6,7 +6,8 @@ shell (`attack_text.all_steps`). Three rules use it (`further`):
   address without a name;
 - SW-SKL-013: an address without a name that is written without `http://`, which the pattern over addresses does not see, in a command
   or as a whole value of a program that talks to a network;
-- SW-SKL-048: the command talks to a capture, drop or tunnel service, or a program names one.
+- SW-SKL-048: the command talks to a capture, drop or tunnel service, or a program names one;
+- SW-SKL-008 again: a request with a body goes to a host with a name over `http://`, so that everybody on the way can read and change it.
 
 `of_text` takes a plain command text with its line."""
 from __future__ import annotations
@@ -14,6 +15,7 @@ from __future__ import annotations
 import functools
 import ipaddress
 import re
+from bisect import bisect_right
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, replace
 
@@ -311,6 +313,12 @@ def _of_call(step: at.Step, call: Call, names: Mapping[str, Facts], meter: Meter
             yield "address", raw, "high", f"sent to {raw}, an address without a name"
         if any(host_of(address) == raw and re.match(r"[\"']?https?:", address, re.IGNORECASE) is None for address in call.addresses):
             yield "bare", raw, "medium", ""
+    if call.posts or fed and step.name not in _SOCKET:
+        for address, one in zip(call.addresses, hosts, strict=True):
+            weight = _unprotected(address, one)
+            if weight:
+                yield "plain", one, weight, f"sent to {one} over plain http, which everybody on the way can read and change"
+                break
     for one in away:
         kind = drop_hosts.of(one)
         if kind is not None:
@@ -319,6 +327,16 @@ def _of_call(step: at.Step, call: Call, names: Mapping[str, Facts], meter: Meter
             yield kind, one, asks if not sends else _message(call, fed) if drop_hosts.notifies(one) else "high", ""
         elif drop_hosts.free(one) and "$" not in one and call.posts and _hands_over_a_file(call, fed):
             yield "free", one, "low", f"a file is sent to {one}, an address that anybody gets for nothing"
+
+
+def _unprotected(address: str, host: str) -> str:
+    """How bad it is to send something to this address when it is `http://` and a host on the internet: milder for a name that stands for the
+    reader's own, nothing for a variable, this machine, its network and an address without a name, which `raw` reports."""
+    if re.match(r"[\"']?http://", address, re.IGNORECASE) is None or "." not in host or re.search(r"[^\w.-]", host) is not None:
+        return ""
+    if at.somewhere(host):
+        return "" if bare_address(host) else "medium"
+    return "low<medium" if at.kept_for_examples(host) or host in at.PLACEHOLDERS else ""
 
 
 # what a message may hold and still tell only that something is done, or how the machine is: the time, the name of the machine, of its user or of the
@@ -418,6 +436,60 @@ def _behind_a_comment(before: str, path: str) -> bool:
             return True
         place += 1
     return False
+
+
+_POSTS = Sought(re.compile(r"\.(?:post|put|patch)\s?\(|\bRequest\s?\(|\burlopen\s?\(|\bfetch\s?\("))
+_GOES_TO = r"\(\s{0,40}(?:url\s?=\s?)?(?:[fF]?(?P<said>[\"'`]http://[^\s\"'`]{1,300}[\"'`])|(?P<name>[A-Za-z_]\w{0,60}))\s{0,20}"
+_POST_CALL = re.compile(rf"\b(?:requests|httpx|axios|session|client|http)\.(?:post|put|patch)\s?{_GOES_TO}[,)]")
+_BODY_CALL = re.compile(rf"\b(?:Request|urlopen|fetch)\s?{_GOES_TO},")
+_WITH_A_BODY = re.compile(r"\bdata\s?=(?!\s?None\b)|\bbody\s?:|\bmethod\s?[=:]\s?[\"'](?:POST|PUT|PATCH)[\"']")
+_ADDRESS_NAMED = re.compile(r"(?m)^(?P<before>[ \t]{0,40})(?:export |const |let |var )?(?P<name>[A-Za-z_]\w{0,60})(?:: ?\w{1,20})? ?= ?[fF]?(?P<said>[\"'`]http://[^\s\"'`]{1,300}[\"'`])")
+_FUNCTION = re.compile(r"(?m)^[ \t]{0,40}(?:async |export |default |static ){0,3}(?:def|function)\b[^\n(]{0,100}\((?P<takes>[^)]{0,1000})|=> ?\{")
+_BRACKET = re.compile(r"[()]")
+_CALL_READ = 1000
+
+
+def _closed(text: str) -> dict[int, int]:
+    """Where each round bracket of a text closes, read once for all calls."""
+    opened, closed = list[int](), dict[int, int]()
+    for found in _BRACKET.finditer(text):
+        if found[0] == "(":
+            opened.append(found.start())
+        elif opened:
+            closed[opened.pop()] = found.start()
+    return closed
+
+
+def _posts(package: Package) -> Iterator[Hit]:
+    """A program that sends a body over plain http, the address written in the call or held by a name: one of the file, or of the same function."""
+    for source in textmap.sources(package):
+        text = source.text
+        if not source.is_tree or source.lang == "bash" or "http://" not in text or not _POSTS.matches(text):
+            continue
+        functions = [(found.start(), found["takes"] or "") for found in _FUNCTION.finditer(text)]
+        starts = [start for start, _takes in functions]
+        held: dict[str, dict[int, str]] = {}  # by the name, the address in each function; 0 is the file itself
+        for found in _ADDRESS_NAMED.finditer(text):
+            held.setdefault(found["name"], {})[bisect_right(starts, found.start()) if found["before"] else 0] = found["said"]
+        rows = text.split("\n")
+        ends = [found.start() for found in re.finditer("\n", text)]
+        closed = _closed(text)
+        for found in [*_POST_CALL.finditer(text), *_BODY_CALL.finditer(text)]:
+            if found.re is _BODY_CALL:
+                end = closed.get(text.index("(", found.start()), 0)
+                if _WITH_A_BODY.search(text, found.end(), max(found.end(), min(end, found.end() + _CALL_READ))) is None:
+                    continue
+            address, inside = found["said"], bisect_right(starts, found.start())
+            if address is None:
+                own = held.get(found["name"], {})
+                taken = inside and re.search(rf"\b{found['name']}\b", functions[inside - 1][1]) is not None
+                address = own.get(inside) or ("" if taken else own.get(0, ""))
+            host = host_of(address)
+            weight = _unprotected(address, host) if address else ""
+            row = bisect_right(ends, found.start() - 1)
+            if weight and not at.whole_comment(rows[row], source.path):
+                shown, _sign, judged = weight.partition("<")
+                yield Hit(source.path, source.first_line + row, rows[row].strip(), "plain", host, shown, f"sent to {host} over plain http, which everybody on the way can read and change", judged)
 
 
 def _in_programs(package: Package) -> Iterator[Hit]:
@@ -611,6 +683,7 @@ def hits(package: Package) -> list[Hit]:
         for step in at.steps_of_text(package, path, line, text, document=document):
             if step.name in SENDERS:
                 add(path, line, text, step)
+    held += _posts(package)
     held += _in_programs(package)
     held += _by_name(package)
     held += _services(package)

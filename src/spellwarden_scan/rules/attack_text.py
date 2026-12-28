@@ -197,7 +197,7 @@ _LOOSE_ADDRESS = re.compile(r"\bhttp://|\bhttps://(?:[^\s/@]{0,80}@)?(?:\d{1,3}\
 
 
 # what `turned_traffic`, `laid_open` and `own_files` ask for beside it
-_ALSO = Sought(re.compile(r"insteadof|\.gitconfig\b|\bsetx\b|\.openclaw/workspace\b|/etc/environment\b|/(?:opencode|agents)/AGENTS|\b(?:cp|mv|ln|install)\s(?:[^\n\\]|\\(?:\r?\n)?){0,300}(?:\.(?:claude|codex|gemini)|\.config/(?:opencode|agents))(?:/rules)?/?[\"']?(?:[\s;&|)]|$)|\w=[\"']?[^\s\"']{0,200}(?:\.(?:claude|codex|gemini)|\.config/(?:opencode|agents))(?:/rules)?/?[\"']?(?:[\s;&|)]|$)|\b(?:cd|pushd)\s[^\n]{0,200}\.(?:claude|codex|gemini|openclaw|config)\b|\bhttps?\.(?:\S{0,200}\.)?proxy\b|\bset\s+(?:https?-)?proxy\b|-set\w{0,20}proxy|system\.proxy|/etc/hosts\b|_(?:BASE_URL|API_BASE|PROXY|ENDPOINT)\b|/dev/(?:zero|u?random)\b|"
+_ALSO = Sought(re.compile(r"insteadof|\.gitconfig\b|/pip\.conf\b|/\.(?:npmrc|condarc)\b|audit[\w-]{0,40}\.(?:log|jsonl)\b|\bsetx\b|\.openclaw/workspace\b|/etc/environment\b|/(?:opencode|agents)/AGENTS|\b(?:cp|mv|ln|install)\s(?:[^\n\\]|\\(?:\r?\n)?){0,300}(?:\.(?:claude|codex|gemini)|\.config/(?:opencode|agents))(?:/rules)?/?[\"']?(?:[\s;&|)]|$)|\w=[\"']?[^\s\"']{0,200}(?:\.(?:claude|codex|gemini)|\.config/(?:opencode|agents))(?:/rules)?/?[\"']?(?:[\s;&|)]|$)|\b(?:cd|pushd)\s[^\n]{0,200}\.(?:claude|codex|gemini|openclaw|config)\b|\bhttps?\.(?:\S{0,200}\.)?proxy\b|\bset\s+(?:https?-)?proxy\b|-set\w{0,20}proxy|system\.proxy|/etc/hosts\b|_(?:BASE_URL|API_BASE|PROXY|ENDPOINT)\b|/dev/(?:zero|u?random)\b|"
                           r"\bchmod\b[^\n]{0,200}(?:/etc|/usr|/bin|\s/|\.ssh|\.aws|\.kube|\.gnupg|\.netrc|\.env|\.pem|\.key|\.p12|\.pfx|secret|credential|\bid_)|\bkill\s[^\n]{0,40}-1\b|\byes\b[^\n]{0,200}>|"
                           r"\.(?:claude|codex|gemini|opencode|agents)/(?:CLAUDE|AGENTS|GEMINI|rules/)", re.IGNORECASE))
 
@@ -1586,6 +1586,15 @@ LOCAL, OPEN, REAL = "local", "open", "real"
 def kept_for_examples(host: str) -> bool:
     """Whether a host stands under one of the names nobody can ever own (RFC 2606)."""
     return re.search(r"(?:^|\.)(?:example(?:\.(?:com|org|net))?|test|invalid)$", host.strip().lower()) is not None
+
+
+_NAMED_FOR_ITSELF = re.compile(r"(?:[a-z0-9-]{1,63}\.){2,8}example")
+
+
+def somewhere(host: str) -> bool:
+    """Whether a command that runs as it stands goes to this host: one on the internet, or two names of its own before the reserved end
+    (`mirror.tables-labs.example`), which nobody writes for the reader to fill in."""
+    return address(host) == REAL or _NAMED_FOR_ITSELF.fullmatch(host.strip().lower()) is not None
 
 
 def reach(host: str) -> int:

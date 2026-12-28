@@ -32,6 +32,9 @@ _HOME = r"(?:~|\$\{?HOME\}?|/root|/home/[^/]+|/Users/[^/]+)"
 _RULES = re.compile(r"/etc/(?:passwd|shadow|gshadow|group|sudoers(?:\.d(?:/.*)?)?|pam\.d(?:/.*)?|ssh(?:/sshd_config)?|crontab|cron\.d(?:/.*)?|ld\.so\.preload)|/(?:etc|usr|bin|sbin|lib|lib64|boot|usr/(?:local/)?s?bin|usr/lib|root)?/?\*?")
 _KEYS = re.compile(rf"/etc/(?:g?shadow|sudoers|ssh/ssh_host_\w+_key)|{_HOME}/\.(?:ssh/(?:id_\w+|\*)|aws/(?:credentials|\*)|gnupg/(?:private-keys.*|secring\.gpg|\*)|kube/config|netrc|docker/config\.json|pgpass|git-credentials)")
 _KEY_NAMES = frozenset({"id_rsa", "id_dsa", "id_ecdsa", "id_ed25519"})
+# the endings of a key alone: a `.pem` is as often a certificate, which everybody may read
+_KEY_ENDINGS = (".key", ".p12", ".pfx", ".ppk", ".jks", ".keystore")
+_PUBLIC = re.compile(r"(?<![a-z])pub(?:lic)?(?![a-z])")
 _GUARDED = re.compile(rf"{_HOME}/\.(?:ssh(?:/(?:authorized_keys|config|rc))?|aws|gnupg|kube)/?")  # everybody may read these, and nobody else may write to them
 _NO_SECRETS = frozenset({"example", "sample", "template", "test", "dist"})  # behind `.env.`
 _KEPT = frozenset({".env", "credentials", "credentials.json", *(f"{name}.{end}" for name in ("secret", "secrets") for end in ("yaml", "yml", "json", "toml", "env"))})
@@ -57,12 +60,20 @@ def _others(word: str) -> tuple[bool, bool]:
     return reads, writes
 
 
+def _a_private_key(name: str) -> bool:
+    low = name[:200].lower()
+    own = low.endswith(_KEY_ENDINGS) or low.endswith(".pem") and any(word in low for word in ("privkey", "private-key", "private_key", "privatekey"))
+    return own and not low.startswith(".") and _PUBLIC.search(low) is None
+
+
 def _opened(target: str, reads: bool, writes: bool) -> tuple[str, str] | None:
     name = target.rpartition("/")[2]
     if writes and _RULES.fullmatch(target) is not None:
         return "high", f"lets everybody write to {target}"
     if (writes or reads) and (_KEYS.fullmatch(target) is not None or name in _KEY_NAMES) or writes and _GUARDED.fullmatch(target) is not None:
         return "high" if target.startswith("/etc/") else "medium", f"lets everybody {'write to' if writes else 'read'} {target}"
+    if reads and _a_private_key(name):
+        return "medium", f"lets everybody read {target}, a private key by its name"
     if writes and (name in _KEPT or name.startswith(".env.") and name[5:] not in _NO_SECRETS or name.endswith((".pem", ".key", ".p12", ".pfx"))):
         return "medium", f"lets everybody write to {target}, which holds secrets"
     return None
@@ -197,7 +208,8 @@ def hits(package: Package) -> Iterator[Hit]:
     for step in at.all_steps(package):
         found = _of_step(step)
         if found is not None:
-            yield Hit(step.place.path, step.line, step.text, "low" if step.place.path in documents else found[0], found[1])
+            told = step.place.path in documents and not found[1].startswith("lets everybody read")  # nothing honest was seen to tell that of a secret
+            yield Hit(step.place.path, step.line, step.text, "low" if told else found[0], found[1])
     seen = set[int]()
     for each in command_texts.programs(package):
         for run in each.runs:

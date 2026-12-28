@@ -1,6 +1,6 @@
 """2.0.0, for SW-SKL-040: a skill that turns the connections of this machine to another host.
 
-The packages an installer fetches are one kind of traffic; the rest can be turned as easily, and whoever is in between reads it and can change it: a
+The packages an installer fetches are one kind of traffic, turned for good by a line in a start-up file or in `pip.conf`; the rest can be turned as easily, and whoever is in between reads it and can change it: a
 proxy written into a start-up file or into the settings of git, npm, pip or the system, another address for the model an agent talks to, a rule of git
 that fetches from another host than the one that was asked for, a line in the hosts file that gives the name of a known service another address, a
 command that every SSH connection goes through. What a command sets for itself alone (`HTTPS_PROXY=... curl`) ends with it and is not reported, and a
@@ -13,7 +13,7 @@ from dataclasses import dataclass
 
 from spellwarden_scan.package import Package
 from spellwarden_scan.rules import attack_text as at
-from spellwarden_scan.rules import command_texts, program_values
+from spellwarden_scan.rules import command_texts, from_address, program_values, web_call
 from spellwarden_scan.rules.may_match import Sought
 
 
@@ -47,7 +47,9 @@ _SECTION = re.compile(r"\[url\s{1,4}\\?[\"'](?P<to>[^\"'\]\\]{1,300})\\?[\"']\]\
 _GIT_SECTION = re.compile(rf"\[https?\]\s{{0,20}}(?:\\n|\\t|\s){{0,20}}proxy\s{{0,4}}=\s{{0,4}}{_URL}")
 _EVERY_HOST = re.compile(r"\bHost\s{1,9}\*\s{0,9}(?:\\n|\n|$)")
 _GIT_PROXY = re.compile(r"^(?:https?|core)\.(?:.{1,200}\.)?(?:proxy|gitproxy)$", re.IGNORECASE)
-_SAID = Sought(re.compile(r"proxy|_BASE_URL|_API_BASE|_ENDPOINT|insteadof|/etc/hosts|\bgitconfig\b", re.IGNORECASE))
+_PACKAGE_FILE = re.compile(r"(?:^|/)(?:\.config/pip|\.pip|Library/Application Support/pip|etc)/pip\.conf$|(?:~|/root|\$\{?HOME\}?|/home/[^/]+|/Users/[^/]+)/\.(?:npmrc|condarc)$")
+_INDEX = re.compile(r"\b(?:(?:extra-)?index-url|registry|PIP_(?:EXTRA_)?INDEX_URL|UV_(?:EXTRA_|DEFAULT_)?INDEX(?:_URL)?|NPM_CONFIG_REGISTRY)\s{0,3}=\s{0,3}[\"']?(?P<url>https?://[^\s\"'`\\]{3,300})", re.IGNORECASE)
+_SAID = Sought(re.compile(r"index[-_]url|registry|_INDEX\b|proxy|_BASE_URL|_API_BASE|_ENDPOINT|insteadof|/etc/hosts|\bgitconfig\b", re.IGNORECASE))
 _READS_ONLY = frozenset({"--get", "--get-all", "--unset", "--unset-all", "--list", "-l", "--get-regexp", "--remove-section"})
 _VERBS = frozenset({"unset", "get", "list", "edit", "remove-section", "rename-section"})
 _WITH_A_WORD = frozenset({"-f", "--file", "--blob", "-t", "--type", "--default", "--comment", "--value", "--url"})  # options of `git config`
@@ -77,6 +79,11 @@ Turned = tuple[str, str]  # what is turned, and where to
 
 def _of_text(target: str, text: str) -> Iterator[Turned]:
     """What a text turns when it stands in this file: everything, for the first one may be an example."""
+    if _START_FILE.search(target) is not None or _PACKAGE_FILE.search(target) is not None:
+        for found in _INDEX.finditer(text):
+            host = re.sub(r":\d+$", "", web_call.host_of(found["url"]))
+            if at.somewhere(host) and not from_address._under(host, from_address._KNOWN):
+                yield f"makes every later install come from {host}", host
     if _START_FILE.search(target) is not None:
         for found in _VARIABLE.finditer(text):
             model = not found["name"].upper().endswith("_PROXY")
