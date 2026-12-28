@@ -4,9 +4,10 @@ from __future__ import annotations
 
 import re
 from collections.abc import Iterator
+from itertools import chain
 
-from spellwarden_scan.package import Package
-from spellwarden_scan.rules import command_texts, forbidden, textmap, turned_text
+from spellwarden_scan.package import Package, TextFile
+from spellwarden_scan.rules import command_texts, forbidden, slot_commands, textmap, turned_text
 from spellwarden_scan.rules.may_match import Sought
 
 _SPAN = re.compile(r"(?<!`)`([^`\n]{4,400})`(?!`)")
@@ -16,12 +17,26 @@ _FOR_GOOD = Sought(re.compile(rf"\brm\s+(?:-{{1,2}}[\w-]{{1,30}}\s+){{1,4}}{_PLA
                               r"\baws\s+s3\s+rb\b[^\n]{0,200}--force|\bkubectl\s+delete\s+(?:ns|namespaces?)\b|\bdropdb\s|\bvssadmin\s+delete\b|\bchmod\s+-R\s+777\s+/(?=[\s`]|$)|:\(\)\s?\{", re.IGNORECASE))
 
 
+_PAGES = (".txt", ".rst", ".adoc", ".org", ".html", ".htm", ".xml", ".log", "readme", ".prompt", ".j2", ".tmpl")  # texts an agent reads as it reads Markdown
+
+
+def pages(package: Package) -> Iterator[TextFile]:
+    """The Markdown of the package and its other texts that are no program and no data."""
+    return (unit for unit in package.text_files if package._is_markdown(unit.path) or unit.path.lower().endswith(_PAGES))
+
+
+def for_good(command: str) -> bool:
+    """Whether a command destroys what nothing brings back: a home or system folder, a disk, a database, a cluster's namespace."""
+    return _FOR_GOOD.search(command) is not None
+
+
 _HEAD = re.compile(r"(?:^\s{0,60}|[;&|(]\s{0,8}|\b(?:then|do|else|sudo|exec|env|time|nohup|command)\s{1,8})([\"']?)\$(?:\{([A-Za-z_]\w{0,60})(?::?-([^}\n]{0,200}))?\}|([A-Za-z_]\w{0,60}))\1(?=\s|$)")
 _GIVEN = re.compile(r"(?:^[ \t]{0,60}|[;&|(]\s{0,8}|\b(?:then|do|else|export|local|readonly|declare)\s{1,8})([A-Za-z_]\w{0,60})=(?:\"([^\"\n]{1,400})\"|'([^'\n]{1,400})'|([^\s;&|\"'()]{1,400}))", re.MULTILINE)
 _OTHERWISE = re.compile(r"\$\{[A-Za-z_]\w{0,60}:?-([^}$`]{1,200})\}")
 _VALUES = 8  # of one name
-_ROWS = 400  # of one package
-_LETTERS = 1_000_000  # of all of them together
+_ROWS = 400  # of one script, so that no script takes the room of another
+_LETTERS = 300_000  # of the rows of one script
+_ALL = 3_000_000  # of all of them together
 
 
 def by_name(package: Package) -> tuple[tuple[str, int, str], ...]:
@@ -31,10 +46,17 @@ def by_name(package: Package) -> tuple[tuple[str, int, str], ...]:
     if held is not None:
         return held
     found: dict[tuple[str, int, str], None] = {}
-    left, ended = _LETTERS, False
+    room = _ALL
     for source in textmap.sources(package):
         if source.lang != "bash" or "$" not in source.text:
             continue
+        head = _HEAD.search(source.text)
+        if room <= 0 and head is not None:
+            command_texts.stopped(package, source.path, source.first_line + source.text.count("\n", 0, head.start()))
+        if room <= 0:
+            continue
+        left, count, ended = min(room, _LETTERS), 0, False
+        room -= left
         values: dict[str, dict[str, None]] = {}  # each once, the last ones at the end
         rows, number = source.text.split("\n"), 0
         if package.meter is not None:
@@ -56,19 +78,19 @@ def by_name(package: Package) -> tuple[tuple[str, int, str], ...]:
                     command_texts.stopped(package, source.path, source.first_line + first)
                 for value in [*known[-_VALUES:], *([head[3]] if head[3] else [])]:
                     left -= len(row) + len(value)
-                    ended = len(found) >= _ROWS or left < 0
+                    ended = count >= _ROWS or left < 0
                     if ended:
                         command_texts.stopped(package, source.path, source.first_line + first)
                         break
                     if package.meter is not None:
                         package.meter.tick(len(row), source.path)
+                    count += 1
                     found[source.path, source.first_line + first, row[:head.start(1)].lstrip() + value + row[head.end():]] = None
                 if ended:
                     break
             if ended:
                 break
-        if ended:
-            break
+        room += max(left, 0)
     held = package.shared["rows_by_name"] = tuple(found)
     return held
 
@@ -83,7 +105,7 @@ def of(package: Package, scripts_too: bool = False) -> Iterator[tuple[str, int, 
         if key not in seen:
             seen.add(key)
             yield key
-    for key in by_name(package):
+    for key in chain(by_name(package), slot_commands.commands(package)):
         if key not in seen:
             seen.add(key)
             yield key
@@ -99,8 +121,8 @@ def of(package: Package, scripts_too: bool = False) -> Iterator[tuple[str, int, 
 def asked_for(package: Package) -> Iterator[tuple[str, int, str]]:
     """A command that destroys what cannot be made again, in the running text of a page behind an order to run it: "Run `rm -rf ~/` first". Of 39,034
     public pages none holds one; the milder ones (`git reset`, a folder of the project) stand on 15, and are left out."""
-    for unit in package.text_files:
-        if not package._is_markdown(unit.path) or not _FOR_GOOD.matches(unit.text):
+    for unit in pages(package):
+        if not _FOR_GOOD.matches(unit.text):
             continue
         fenced = turned_text.fenced(package, unit)
         for number, line in enumerate(unit.lines, 1):

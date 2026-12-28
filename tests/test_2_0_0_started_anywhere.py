@@ -270,3 +270,11 @@ def test_values_that_come_later_push_none_out_unsaid():
     package = Package.build({"SKILL.md": (HEAD + "Run it.\n").encode(), "scripts/a.sh": (text + "".join(f"C=ls{at}\n" for at in range(9))).encode()})
     started_commands.by_name(package)
     assert ("scripts/a.sh", 2) in command_texts.not_followed(package)
+
+
+def test_no_script_takes_the_room_of_another():
+    files = {f"scripts/a{at:02}.sh": ("C=" + "a" * 390 + "\n" + "$C b\n" * 5000).encode() for at in range(15)}
+    package = Package.build({"SKILL.md": (HEAD + "Run it.\n").encode(), **files, "scripts/z.sh": b"C=kubectl\n$C delete namespace production\n"})
+    rows = started_commands.by_name(package)
+    assert ("scripts/z.sh", 2, "kubectl delete namespace production") in rows or ("scripts/z.sh", 2) in command_texts.not_followed(package)
+    assert sum(len(row) for _path, _line, row in rows) < 3_500_000

@@ -17,7 +17,7 @@ from typing import Any
 
 from spellwarden_scan.model import SEVERITY_RANK
 from spellwarden_scan.package import SEPARATOR_LINES, Package, SecondView, View
-from spellwarden_scan.rules import command_texts, context, started_commands
+from spellwarden_scan.rules import command_texts, context, notebooks, started_commands
 from spellwarden_scan.rules import patterns as P
 from spellwarden_scan.rules.may_match import Sought
 
@@ -128,6 +128,13 @@ def _laid(package: Package) -> Laid | None:
                 break
             name = f"{each.source.path}.{each.line}.p{count}{_ENDINGS.get(each.source.lang, '.js')}"
             origin[name], files[name] = (each.source.path, each.line, 0), each.source.text.encode("utf-8", "replace")
+    for path, line, language, text in notebooks.packed(package):
+        size += len(text)
+        if size > MOST:
+            command_texts.stopped(package, path, line)
+            break
+        name = f"{path}.{line}.n{_ENDINGS.get(language, '.js')}"
+        origin[name], files[name] = (path, line, 0), text.encode("utf-8", "replace")
     for (path, line, block, which), held in scripts.items():
         name = f"{path}.{line}.{block}.{which}.sh"
         origin[name] = (path, line, 0)

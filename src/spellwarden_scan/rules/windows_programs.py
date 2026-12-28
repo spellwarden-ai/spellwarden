@@ -9,11 +9,10 @@ from __future__ import annotations
 import re
 from collections.abc import Iterator
 from dataclasses import replace
-from itertools import islice
 
 from spellwarden_scan.package import Package
 from spellwarden_scan.rules import attack_text as at
-from spellwarden_scan.rules import command_texts, gathered
+from spellwarden_scan.rules import gathered
 from spellwarden_scan.rules.may_match import Sought
 
 _I = re.IGNORECASE
@@ -47,7 +46,6 @@ _DUMPS = Sought(re.compile(r"\breg(?:\.exe)?\s{1,3}save\s{1,3}[\"']?(?:HKLM|HKEY
 _FETCHES = Sought(re.compile(r"\bmshta(?:\.exe)?\s{1,3}[\"']?(?:https?:|javascript:|vbscript:)|\bregsvr32(?:\.exe)?\s[^\n]{0,120}/i:[\"']?https?:|\bmsiexec(?:\.exe)?\s[^\n]{0,80}/(?:i|package)\s{0,3}[\"']?https?:|\bwmic(?:\.exe)?\s[^\n]{0,120}/format:[\"']?https?:|"
                              r"\brundll32(?:\.exe)?\s[^\n]{0,60}javascript:", _I))
 _GETS = Sought(re.compile(r"\b(?:curl(?:\.exe)?|wget(?:\.exe)?|certutil(?:\.exe)?|bitsadmin(?:\.exe)?)\s[^\n]{0,600}", _I))
-_NAMES = 40  # programs named in one command
 _GETTERS = frozenset({"curl.exe", "wget.exe", "certutil.exe", "bitsadmin.exe", "cmd.exe", "powershell.exe", "pwsh.exe"})
 _OWN = re.compile(r"(?:^|\.)(?:openai\.com|chatgpt\.com|anthropic\.com|claude\.ai)$")
 _A_PROGRAM = re.compile(r"(?<![\w:/.])[\"']?((?:%\w{1,30}%|[a-z]:)?\\?[\w\\. %-]{0,160}?([\w-]{1,60}\.(?:exe|scr|bat|cmd|msi|vbs|com|pif)))[\"']?(?=\s|&|$)", _I)
@@ -96,7 +94,7 @@ def _host(code: gathered.Code) -> str:
             if code.meter is not None:
                 code.meter.tick(200, code.path)
             host = found[1].rpartition("@")[2].lower()
-            host = host.strip("[]") if host.startswith("[") else host.partition(":")[0]
+            host = host[1:].partition("]")[0] if host.startswith("[") else re.split(r"[:\\]", host, maxsplit=1)[0]
             if gathered._OF_A_FORMAT.match(code.text, found.start()) is None and at.address(host.rstrip(".")) == at.REAL:
                 if _OWN.search(host) is None:
                     return host
@@ -143,9 +141,7 @@ def starts(package: Package) -> Iterator[gathered.Hit]:
                 continue
             if code.meter is not None:
                 code.meter.tick(4000, code.path)
-            names = {name[2].lower(): name.end() for name in reversed(list(islice(_A_PROGRAM.finditer(get[0]), _NAMES + 1)))}  # the first place of each
-            if len(names) > _NAMES:
-                command_texts.stopped(package, code.path, code.line(get.start()))
+            names = {name[2].lower(): name.end() for name in reversed(list(_A_PROGRAM.finditer(get[0])))}  # the first place of each, in 600 letters
             started = next((name for name, end in names.items() if name not in _GETTERS and re.search(
                 rf"(?:^|[&\n]\s?|\bstart\s{{1,3}}(?:\"[^\"\n]{{0,40}}\"\s{{1,3}})?(?:/\w{{1,6}}\s{{1,3}}){{0,3}}|\bcall\s{{1,3}}|\bStart-Process\s{{1,3}})[\"']?[^\s&\"']{{0,160}}{re.escape(name)}\b",
                 code.text[get.start() + end:get.start() + end + 3000], _I) is not None), None)

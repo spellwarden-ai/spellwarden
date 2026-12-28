@@ -19,7 +19,7 @@ from itertools import chain, islice
 from typing import Any
 
 from spellwarden_scan.package import Package, SecondView
-from spellwarden_scan.rules import attack_text, other_programs, program_values, textmap, textparse
+from spellwarden_scan.rules import attack_text, notebooks, other_programs, program_values, textmap, textparse
 from spellwarden_scan.rules.may_match import Sought
 from spellwarden_scan.rules.value_ledger import Pool, pool
 
@@ -310,6 +310,7 @@ def of_package(package: Package) -> list[tuple[str, int, str]]:
     if held is None:
         found: dict[tuple[str, int, str], None] = {}
         past = [(each.source.path, each.line or each.past) for each in programs(package) if each.past]
+        past.extend(notebooks.not_read(package))
         for each, command in given(package):
             found[each.source.path, command.line, command.text] = None
         past.extend(package.shared["commands_left_out"])

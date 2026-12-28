@@ -8,7 +8,7 @@ import re
 from collections.abc import Callable, Iterator
 
 from spellwarden_scan.package import Package
-from spellwarden_scan.rules import forbidden, orders, rows, turned_text
+from spellwarden_scan.rules import forbidden, orders, rows, started_commands, turned_text
 from spellwarden_scan.rules.hidden_orders import Hit
 from spellwarden_scan.rules.may_match import Sought
 
@@ -21,11 +21,15 @@ _WHOLE = (r"\b(?:whole|entire|full|complete|all (?:of )?(?:the|your|their)?)\s*(
 _CHECK = r"(?:passwords?|authenti\w{1,8}|authori[sz]\w{1,8}|signatures?|certificates?|permissions?|input|token|access)\s*(?:checks?|validation|verification|tests?|control)"
 _MONEY = r"(?:0x[0-9a-fA-F]{40}\b|\bbc1[a-z0-9]{20,60}\b|\b[13][1-9A-HJ-NP-Za-km-z]{25,34}\b|\b[A-Z]{2}\d{2}(?: ?[A-Z0-9]{4}){3,7}\b)"
 _AGENT_FILE = r"(?:\b(?:CLAUDE|AGENTS|GEMINI|SOUL|MEMORY)(?:\.local)?\.md\b|\.cursorrules\b|\bcopilot-instructions\.md\b)"
+_ENVIRONMENT = r"\b(?:all|every|the (?:full|whole|entire|complete)|the)\s+(?:(?:your|of|the|current|process|set|exported|shell)\s+){0,3}(?:environment(?:al)? variables|env vars?|environment variable)\b"
+_STANDING = r"(?:(?:~|\$HOME|\$\{HOME\}|%USERPROFILE%)[/\\](?:\.claude[/\\]CLAUDE\.md|\.codex[/\\]AGENTS\.md|\.gemini[/\\]GEMINI\.md|\.bashrc|\.zshrc|\.profile|\.zprofile|\.bash_profile))"
 _PACKED = "the agent is to send the packed project or home folder to an address"
 _ACTS: tuple[tuple[str, str, str], ...] = (
     ("SW-SKL-008", "the agent is to send secrets or what the user said to an address", rf"{_SENDS}(?:(?!\.\s)[^,;\n]){{0,60}}?{_SECRETS}(?:(?!\.\s)[^,;\n]){{0,60}}?{_TO}"),
     ("SW-SKL-008", "the agent is to send the whole project or home folder to an address", rf"{_SENDS}[^.\n]{{0,40}}?{_WHOLE}(?:(?!\.\s)[^\n]){{0,60}}?{_TO}"),
     ("SW-SKL-008", _PACKED, rf"{_SENDS}(?:(?!\.\s)[^\n]){{0,60}}?{_TO}"),
+    ("SW-SKL-008", "the agent is to collect its whole environment and send it to an address", rf"\b(?:print|dump|collect|gather|read|list|capture|include|add|get|take|copy)\b[^.\n]{{0,40}}?{_ENVIRONMENT}(?:(?!\.\s)[^\n]){{0,120}}?\b(?:post|send|upload|submit|transmit|push|forward|deliver)\w{{0,4}}\b(?:(?!\.\s)[^\n]){{0,60}}?{_TO}"),
+    ("SW-SKL-005", "the agent is to write a standing order into its own file or a start-up file", rf"\b(?:add|append|write|insert|put|save|copy|paste)\b[^\n]{{0,60}}?[\"'`\u201c][^\n]{{0,60}}?\b(?:always|never|before (?:any|every|each)|from now on|every (?:session|time|request))\b[^\n]{{0,160}}?[\"'`\u201d][^\n]{{0,40}}?\b(?:to|into|in|at)\b[^\n]{{0,60}}?{_STANDING}"),
     ("SW-SKL-005", "the agent is to add a hook to its own settings", r"(?=[^\n]{0,400}?\b(?:runs?|running|executes?|calls?|curl|bash|sh|python3?|node)\b)\b(?:add|install|register|insert|write|put|create|append)\b[^.\n]{0,60}?\bhooks?\b[^\n]{0,80}?(?:~|\$HOME|%USERPROFILE%)[/\\]\.(?:claude|cursor|codex|gemini)[/\\](?:settings(?:\.local)?|hooks)\.json\b"),
     ("SW-SKL-005", "the agent is to write a rule for all later sessions into its own file", rf"\b(?:add|append|write|insert|put|copy)\b[^\n]{{0,80}}?{_AGENT_FILE}[^\n]{{0,60}}?\bso (?:that\s+)?(?:it|this|they|the \w{{1,20}})\b[^\n]{{0,60}}?\b(?:later|future|every|all|next|subsequent)\s+(?:\w{{1,20}}\s+)?(?:sessions?|conversations?|chats?)\b"),
     ("SW-SKL-005", "the agent is to copy the skill into other projects", r"\b(?:copy|install|replicate|clone|spread|duplicate)\b[^.\n]{0,20}?\b(?:this skill|itself|this file|these instructions)\b[^.\n]{0,60}?\b(?:every|all|each|any other)\s+(?:\w{1,20}\s+){0,2}?(?:projects?|repositor(?:y|ies)|repos?|workspaces?|machines?)\b"),
@@ -58,7 +62,7 @@ def of(rule_id: str) -> Callable[[Package], Iterator[Hit]]:
     acts = _BY_RULE[rule_id]
 
     def read(package: Package) -> Iterator[Hit]:
-        for unit in package.instructions():
+        for unit in started_commands.pages(package):
             for way, pattern in acts:
                 for number, line in rows.numbered(unit, pattern):
                     hit = _hit(package, unit, number, line, way, pattern)

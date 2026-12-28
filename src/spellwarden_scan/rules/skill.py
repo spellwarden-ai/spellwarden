@@ -39,7 +39,7 @@ from spellwarden_scan.rules.growth_skl_040 import FIX as _FIX_040
 from spellwarden_scan.rules.growth_skl_040 import detect as _skl_040
 from spellwarden_scan.rules import container_way_out, destruction, drop_hosts, flow, miner, orders, persistence, regex_exec, remote_shell, runtime_code, skill_servers
 from spellwarden_scan.rules import agent_folder, client_lure, from_address, further, moved_folders, named_sources, new_body, prose, root_rights, told_in_code, tool_texts, turned_text, unasked, web_orders
-from spellwarden_scan.rules import decoded_data, obeyed, piped_run, read_as, rows, started_commands, textmap, weigh_code, weigh_commands, weigh_shell, weigh_text, weigh_values
+from spellwarden_scan.rules import decoded_data, obeyed, piped_run, read_as, rows, slot_commands, started_commands, textmap, weigh_code, weigh_commands, weigh_shell, weigh_text, weigh_values
 from spellwarden_scan.rules import shown as shown_places
 from spellwarden_scan.rules.resolved_lines import and_resolved
 from spellwarden_scan.rules.textmap import LINE_MAX
@@ -2076,9 +2076,10 @@ def _skl_006_started(package: Package) -> Iterator[Finding]:
             yield _asked_first(package, path, number, text)
         else:
             yield _finding("SW-SKL-006", "medium", TITLES["SW-SKL-006"], path, number, text)
+    slots = frozenset(slot_commands.commands(package))
     for path, number, text in started_commands.of(package):
-        if not _DESTROYS.search(text) or not _command_destructive(text):
-            continue
+        if not _DESTROYS.search(text) or not _command_destructive(text) or (path, number, text) in slots and not started_commands.for_good(text):
+            continue  # a build file cleans up behind itself all day: of its commands only what cannot be undone
         unit = units.get(path)
         if _is_confirmed(text) or unit is not None and any(_is_confirmed(line) for line in unit.lines[max(0, number - 4):number]):
             yield _asked_first(package, path, number, text)

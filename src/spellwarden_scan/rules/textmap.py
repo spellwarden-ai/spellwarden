@@ -1499,7 +1499,7 @@ def sources(package: Package) -> list[Source]:
     held = package.shared.get("text_sources")
     if held is not None:
         return held
-    from spellwarden_scan.rules import json_commands  # imported here: it builds `Source`s of this module
+    from spellwarden_scan.rules import json_commands, notebooks  # imported here: they build `Source`s of this module
 
     found: list[Source] = []
     for unit in package.text_files:
@@ -1511,6 +1511,7 @@ def sources(package: Package) -> list[Source]:
             beside = _beside_its_name(unit, package)
             if beside is not None:
                 found.extend(_make(unit.path, beside, unit.text, 1, package.meter))
+        found.extend(notebooks.sources(unit, package))  # 2.0.0
         found.extend(json_commands.sources(unit, package))  # 1.35.0 (spec 5.4): the command strings of package.json and hook files
     for block in package.code_blocks:
         reading = _block_reading(block)

@@ -519,6 +519,15 @@ def _text_named(path: str, head: bytes, markdown: bool) -> bool:
             or head.startswith(b"#!"))
 
 
+# 2.0.0: files that hold Markdown under another name, wherever they lie in a package
+_ALSO_MARKDOWN = (".markdown", ".mdx", ".mdc", "/.cursorrules", "/.windsurfrules", "/.clinerules")
+
+
+def written_as_markdown(path: str) -> bool:
+    """Whether a file is Markdown by its name, though the name does not end in `.md`."""
+    return ("/" + path.replace(SEPARATOR, "/")).lower().endswith(_ALSO_MARKDOWN)
+
+
 def _code_blocks(path: str, lines: tuple[str, ...], meter: Meter | None = None) -> list[CodeBlock]:
     blocks: list[CodeBlock] = []
     fence: str | None = None
@@ -625,7 +634,7 @@ class Package:
         if meter is not None:
             meter.stage = "reading"
         root = root.strip("/")
-        markdown = frozenset(markdown_paths)
+        markdown = frozenset(markdown_paths) | {path for path in files if written_as_markdown(path)}
         prefix = f"{root}/" if root else ""
         texts: list[TextFile] = []
         binaries: list[BinaryFile] = []
@@ -760,6 +769,7 @@ class Package:
             if hidden is not None:
                 _collect(hidden, units[path].container, f"{units[path].member}/", found, units, member_files, member_markdown,
                          member_executable)
+        member_markdown.update(path for path in member_files if written_as_markdown(path))
         for path in sorted(member_files):  # spec 8.5: members and document text units, read as every unit is
             if meter is not None:
                 meter.check(path)
