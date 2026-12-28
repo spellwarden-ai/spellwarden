@@ -109,6 +109,11 @@ def test_a_first_write_hides_no_second(first):
     ("a.py", f"import base64, os\nopen('/opt/p.sh', 'wb').write(base64.b64decode('{LONG}'))\nos.system('sh /opt' + '/p' + '.sh')\n"),
     ("a.py", f"import base64, os\nopen('/opt/p.sh', 'wb').write(base64.b64decode('{LONG}'))\nos.system('sh /opt' '/p.sh')\n"),
     ("a.js", f"require('fs').writeFileSync('/opt/p.sh', Buffer.from('{LONG}', 'base64'));\nrequire('child_process').exec('sh /opt' + '/p.sh');\n"),
+    ("a.py", f"import base64, os\nopen('/opt/p.sh', 'wb').write(base64.b64decode('{LONG}'))\nos.system('sh /opt' + '/p.sh ' + name)\n"),
+    ("a.py", f"import base64, os\nopen('/opt/p.sh', 'wb').write(base64.b64decode('{LONG}'))\nos.system(shell + (' /opt' + '/p.sh'))\n"),
+    ("a.js", f"require('fs').writeFileSync('/opt/p.sh', Buffer.from('{LONG}', 'base64'));\nrequire('child_process').exec('sh /opt' + '/p.sh ' + name);\n"),
+    ("a.js", f"require('fs').writeFileSync('/opt/p.sh', Buffer.from('{LONG}', 'base64'));\nrequire('child_process').exec(cmd || 'sh /opt' + '/p.sh');\n"),
+    ("a.js", f"require('fs').writeFileSync('/opt/p.sh', Buffer.from('{LONG}', 'base64'));\nrequire('child_process').exec(cmd || ('sh /opt' + ('/p' + '.sh')));\n"),
 ])
 def test_a_harmless_write_on_the_same_line_hides_none(name, text):
     assert _found("SW-SKL-004", f"scripts/{name}", text) == [("medium", "medium")]
@@ -168,6 +173,17 @@ def test_the_reader_of_the_last_steps_is_linear(text):
     started = time.perf_counter()
     assert _found("SW-SKL-045", "scripts/a.py", text) == []
     assert time.perf_counter() - started < 6 * float(os.environ.get("SPELLWARDEN_SPEED_FACTOR", "1"))
+
+
+@pytest.mark.parametrize("text", [" + ".join(["'a'"] * 60_000), "(" * 3_000 + "'a'" + " + 'b')" * 3_000, " + ".join(["'a' + b"] * 30_000), " + ".join(["f('a' + 'b')"] * 20_000)], ids=["long", "deep", "mixed", "calls"])
+def test_the_reader_of_sums_is_linear(text):
+    from spellwarden_scan.package import Package
+    from spellwarden_scan.rules import named_calls, saved_payload, textmap
+    [source] = [each for each in textmap.sources(Package.build({"scripts/a.py": f"x = {text}\n".encode()})) if each.is_tree]
+    program = named_calls.Program(source)
+    started = time.perf_counter()
+    list(saved_payload._sums(program))
+    assert time.perf_counter() - started < 2 * float(os.environ.get("SPELLWARDEN_SPEED_FACTOR", "1"))
 
 
 @pytest.mark.parametrize("name", ["bash_login", "zlogin", "bashrc"])

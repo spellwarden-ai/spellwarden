@@ -45,15 +45,16 @@ def lines(package: Package) -> Iterator[tuple[str, int, str]]:
         if not runs or not decoders:
             continue
         words: dict[str, list[int]] = {}  # a name, or behind a quote each word of a text that is written out -> where it stands
-        for node in source.of_kind("identifier", "attribute", "member_expression", "string", "template_string", "concatenated_string", "binary_operator", "binary_expression"):
-            if node.type.startswith("binary") and node.parent is not None and node.parent.type == node.type:
-                continue  # a part of a longer sum, which is read as one
-            if node.type.endswith("string") or node.type.startswith("binary"):
+        for node in source.of_kind("identifier", "attribute", "member_expression", "string", "template_string", "concatenated_string"):
+            if node.type.endswith("string"):
                 said = _said(node, program.python)
                 for word in {*_WORDS.findall(textread.text(node)), *([said, *_WORDS.findall(said)] if said else [])}:
                     words.setdefault("'" + word.removeprefix("./"), []).append(node.start_byte)
             elif word := textread.py_dotted(node) if program.python else textread.js_dotted(node):
                 words.setdefault(word.removeprefix("self.").removeprefix("this."), []).append(node.start_byte)
+        for place, said in _sums(program):
+            for word in {said, *_WORDS.findall(said)}:
+                words.setdefault("'" + word.removeprefix("./"), []).append(place)
         given = [(name, value.start_byte, value.end_byte) for name, value in program.given()]
 
         def spread(places: list[int], given: list[tuple[str, int, int]] = given, words: dict[str, list[int]] = words) -> Places:
@@ -85,6 +86,37 @@ def lines(package: Package) -> Iterator[tuple[str, int, str]]:
 def _said(node: Any, python: bool) -> str | None:
     """A text that is written out, with its escapes undone, however it is quoted or put together."""
     return textread.py_string(node) if python else textread.js_string(node)
+
+
+def _sums(program: Program) -> Iterator[tuple[int, str]]:
+    """`(place, text)` of each run of written-out texts that stand side by side in a sum: `"sh /opt" + "/p.sh"` also in front of `+ name`. Every sum is
+    walked once, from its outermost sign down."""
+    source, walked = program.source, set[tuple[int, int]]()
+    for top in source.of_kind("binary_operator", "binary_expression"):
+        if (top.start_byte, top.end_byte) in walked:
+            continue
+        run, begun, left = list[str](), 0, [top]
+        while left or run:
+            node = left.pop() if left else None
+            if node is not None and node.type in ("binary_operator", "binary_expression"):
+                walked.add((node.start_byte, node.end_byte))
+                sign, first, second = (node.child_by_field_name(field) for field in ("operator", "left", "right"))
+                left.extend([second, first] if sign is not None and textread.text(sign) == "+" else [None, second, None, first, None])
+                continue
+            if node is not None and node.type == "parenthesized_expression" and len(inner := textread.kids(node)) == 1:
+                left.append(inner[0])
+                continue
+            said = _said(node, program.python) if node is not None and node.type.endswith("string") else None
+            if said is not None:
+                begun = begun if run else node.start_byte
+                run.append(said)
+                continue
+            if len(run) > 1:
+                text = "".join(run)
+                if source.meter is not None:
+                    source.meter.tick(len(text), source.path)
+                yield begun, text
+            run = []
 
 
 def _name(path: Any, python: bool) -> str:

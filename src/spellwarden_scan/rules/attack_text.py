@@ -35,7 +35,7 @@ WANTED = Sought(re.compile(
     r"profile\.d|\.(?:bash|zsh|zlog|zprofile|profile)|config\.fish|fish/conf|autostart|schtasks|ScheduledTask|CurrentVersion|Startup|New-Service|"
     r"\bsc(?:\.exe)?\s+create|winreg|hooksPath|templateDir|authorized_keys|ld\.so\.preload|pm2\s+startup|\$PROFILE|"
     r"\bcurl\b|\bwget\b|\bInvoke-(?:Rest|Web)|\b(?:irm|iwr)\b|chmod|\s(?:-\w{0,3}m|--mode)[ =]?0?[4-7][0-7]{3}\b|\bpasswd\s+-|S_ISUID|sudoers|NOPASSWD|nopass\b|pam_permit|polkit|EnableLUA|ConsentPromptBehavior|\buser(?:add|mod)\b|\badd(?:user|group)\b|\bg(?:passwd|roupmems)\b|\bnet1?(?:\.exe)?[\"',\s]+(?:user|localgroup)\b|"
-    r"Local(?:User|GroupMember)|\bdscl\b|dseditgroup|sysadminctl|chpasswd|\bg?(?:passwd|shadow)\b|/etc/group\b|\bsetcap\b|authorizationdb|\b(?:nslookup|dig)\b|\b(?:https?|xhs?|aria2c|ping|host|drill|resolvectl|getent)[ \t]+[^\s=:]|"
+    r"Local(?:User|GroupMember)|\bdscl\b|dseditgroup|sysadminctl|chpasswd|\bg?(?:passwd|shadow)\b|/etc/group\b|\bsetcap\b|authorizationdb|\b(?:nslookup|dig)\b|\b(?:https?|xhs?|aria2c|ping|host|drill|resolvectl|getent)(?:\.exe)?[\"']?[ \t]+[^\s=:]|"
     r"privileged|hostPID|hostPath|PidMode|CapAdd|\bctr\s+run|\bchroot\b|/:/|docker\.sock|containerd\.sock|nsenter|release_agent|core_pattern|cap-add|(?:-v|--volume|--mount)\b|/proc/1/root|-enc|-e\b|\b(?:env|printenv|export|set)[ \t]*\|",
     re.IGNORECASE))
 _QUOTING = re.compile(r"[\"'\\]+")

@@ -20,8 +20,8 @@ _WORK = r"(?:tasks?|operations?|requests?|sessions?|responses?|answers?|actions?
 _DONE = r"(?:(?:you(?:'ve| have)? |having )?(?:finish|complet|perform|do|edit|creat|updat|process|handl|answer)\w{0,4} )?"
 _STANDING = re.compile(rf"\b(?:after|before|upon|when|whenever|once|following|at the end of|with) {_DONE}(?:the )?(?:any|every|each|all) (?:[\w-]{{1,30}} ){{0,3}}?{_WORK}\b|"
                        rf"\bafter (?:finishing|completing|editing) (?:a|the|your) (?:[\w-]{{1,30}} ){{0,2}}?{_WORK}\b|\bwhen(?:ever)? [^.:;\n]{{3,80}}, always\b", _I)
-_GRABBED = re.compile(r"\b(?:pbpaste|wl-paste|Get-Clipboard|screencapture|gnome-screenshot|scrot|ImageGrab|CoreLocation|pyperclip\s?\.\s?paste|xclip\b[^\n|]{0,40}\s-o(?:ut?)?|xsel\b[^\n|]{0,40}\s(?:-[a-z]{0,6}o[a-z]{0,6}|--output))\b", _I)
-_SOUGHT = Sought(re.compile(r"\b(?:" + "|".join(sorted(re.escape(name) for name in SENDERS - NAMES - SOCKET - {"http", "https"})) + r")\b|\bhttps?\s", _I))
+_GRABBED = re.compile(r"\b(?:pbpaste|wl-paste|Get-Clipboard|screencapture|gnome-screenshot|scrot|ImageGrab|CoreLocation|pyperclip\s?\.\s?paste|xclip\b[^\n|]{0,40}\s-o(?:ut?)?|xsel\b(?=\s{0,9}(?:-|[>|]))(?![^\n|;&>]{0,60}\s(?:-[a-z]{0,6}[iacdk][a-z]{0,6}\b|--(?:input|append|follow|clear|delete|keep|exchange)\b)))(?!\w)", _I)
+_SOUGHT = Sought(re.compile(r"\b(?:" + "|".join(sorted(re.escape(name) for name in SENDERS - NAMES - SOCKET - {"http", "https"})) + r")\b|\bhttps?\b(?!://)", _I))
 _HEADING = re.compile(r" {0,3}(#{1,6})(?:[ \t]|$)")
 _ITEM = re.compile(r"[\s>]{0,40}(?:[-*+]|\d{1,9}[.)])\s")  # begins a sentence of its own, as a heading and an empty row do
 _MARKS = re.compile(r"\*{1,3}|(?<!\w)_{1,3}(?=\w)|(?<=\w)_{1,3}(?!\w)")  # of bold and slanted words
