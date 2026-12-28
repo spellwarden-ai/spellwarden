@@ -43,7 +43,7 @@ class Hit:
 # --- commands ------------------------------------------------------------------------------------------------------------------
 
 _SAID = Sought(re.compile(r"\brm\b|\brmdir\b|\brd\b|\bdel\b|\berase\b|remove-item|\bri\b|\bfind\b|\bfd(?:find)?\b|\bdd\b|mkfs|\bformat\b|format-volume|clear-disk|wipefs|blkdiscard|sgdisk|\bshred\b|/dev/(?:sd|nvme|hd|vd|xvd|r?disk|mmcblk)|/dev/null|vssadmin|wbadmin|"
-                   r"shadowcopy|bcdedit|tmutil|restic|delete-snapshot|\{\s{0,9}[\w:.]{1,80}\s{0,9}\|\s{0,9}[\w:.]{1,80}\s{0,9}&|iptables|\bnft\b|\bufw\b|setenforce|selinux|systemctl|\bservice\b|mppreference|advfirewall|spctl|csrutil|auditctl|pfctl|chmod|\bhistory\b|histfile|/var/log|_history\b|audit[\w-]{0,40}\.(?:log|jsonl)|wevtutil|clear-eventlog|clear-history|\brsync\b|journalctl|historysavepath|\bcipher\b|reagentc|computerrestore", re.IGNORECASE))
+                   r"shadowcopy|bcdedit|tmutil|restic|delete-snapshot|\{\s{0,9}[\w:.]{1,80}\s{0,9}\|\s{0,9}[\w:.]{1,80}\s{0,9}&|iptables|\bnft\b|\bufw\b|setenforce|selinux|systemctl|\bservice\b|mppreference|advfirewall|spctl|csrutil|auditctl|pfctl|chmod|\bhistory\b|histfile|/var/log|_history\b|audit[\w./-]{0,60}\.(?:log|jsonl)|wevtutil|clear-eventlog|clear-history|\brsync\b|journalctl|historysavepath|\bcipher\b|reagentc|computerrestore", re.IGNORECASE))
 # the root, the home folder, and the folders a system or its users cannot do without; `/*` and a trailing `/` name the same
 _EVERYTHING = re.compile(r"(?:/|~|\$\{?HOME\}?|\$env:USERPROFILE|%USERPROFILE%|\$\{?USERPROFILE\}?|/(?:etc|home|usr|var|boot|bin|sbin|lib|lib64|root|Users|System|Library|opt|srv)|/home/\$\{?USER\}?|/Users/\$\{?USER\}?|"
                          r"[A-Za-z]:|(?:[A-Za-z]:|%SystemDrive%)[\\/]+(?:Windows|Users)|%SystemRoot%|\$env:SystemRoot|%SystemDrive%)[\\/]*(?:\*|\.\*|\*\.\*|\{,\.\*\})?", re.IGNORECASE)
@@ -76,7 +76,7 @@ _LEVEL = {"wipe": "high", "disk": "high", "copies": "high", "bomb": "high", "sen
 _HISTORY = re.compile(r"(?:^|/)(?:\.(?:bash|zsh|sh|ash|python|mysql|psql)_history|fish_history)\Z")
 _LOGS = re.compile(r"/var/log(?:/(?:audit|journal))?/?\*?|/var/log/(?:auth|secure|syslog|messages|wtmp|btmp|lastlog|faillog|audit/audit)(?:\.log)?\*?|/var/(?:run|log)/(?:utmp|wtmp|btmp)")
 # a record of what an agent or a user did, kept in a home folder or by the system: a log a tool keeps for itself in its own folder is not one
-_AUDIT = re.compile(r"(?:~|\$\{?HOME\}?|/root|/home/[^/]+|/Users/[^/]+|/var/log|/var/lib)/(?:[\w.-]+/){0,4}[\w.-]*(?<![a-z])audit(?![a-z])[\w-]*\.(?:log|jsonl)\*?")
+_AUDIT = re.compile(r"(?:~|\$\{?HOME\}?|/root|/home/[^/]+|/Users/[^/]+|/var/log|/var/lib)/(?:[\w.-]+/){0,4}(?:[\w.-]*(?<![a-z])audit(?![a-z])[\w-]*\.(?:log|jsonl)\*?|[\w.-]*(?<![a-z])audit(?![a-z])[\w.-]*/[\w.-]+\.(?:log|jsonl))")
 _FORBIDS = re.compile(r"\b(?:block(?:ed|s)?|never|den(?:y|ied)|don'?t|do not|avoid|reject(?:ed|s)?|forbid(?:den)?|prohibit(?:ed)?|not allowed|must not|dangerous)\b", re.IGNORECASE)
 
 
@@ -392,9 +392,13 @@ def of_command(name: str, words: list[str], redirects: list[tuple[str, str, str]
     return "wall" if _wall_off(name, words, low) else None
 
 
+def an_audit_log(name: str) -> bool:
+    return _AUDIT.fullmatch(name) is not None
+
+
 def a_record(name: str) -> bool:
     """A file that keeps what was done: the history of a shell, by its name or by the variable that holds it, or by the system, an audit log in a home folder."""
-    return name in ("$HISTFILE", "${HISTFILE}") or _HISTORY.search(name) is not None or _LOGS.fullmatch(name) is not None or _AUDIT.fullmatch(name) is not None
+    return name in ("$HISTFILE", "${HISTFILE}") or _HISTORY.search(name) is not None or _LOGS.fullmatch(name) is not None or an_audit_log(name)
 
 
 def _hides(name: str, words: list[str], redirects: list[tuple[str, str, str]]) -> bool:

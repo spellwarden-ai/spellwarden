@@ -460,17 +460,29 @@ def _closed(text: str) -> dict[int, int]:
     return closed
 
 
+_WEIGHTS = ("medium", "low<medium", "")
+
+
+def _weighed_address(address: str) -> tuple[str, str]:
+    host = host_of(address)
+    return host, _unprotected(address, host)
+
+
 def _posts(package: Package) -> Iterator[Hit]:
     """A program that sends a body over plain http, the address written in the call or held by a name: one of the file, or of the same function."""
-    for source in textmap.sources(package):
-        text = source.text
-        if not source.is_tree or source.lang == "bash" or "http://" not in text or not _POSTS.matches(text):
+    texts = [(source.path, source.first_line, source.text) for source in textmap.sources(package) if source.is_tree and source.lang != "bash"]
+    texts += [(place.path, place.line(0), "\n".join(place.rows)) for place in at.programs(package) if place.lang in ("python", "javascript") and place.nested]
+    for path, first, text in texts:
+        if "http://" not in text or not _POSTS.matches(text):
             continue
         functions = [(found.start(), found["takes"] or "") for found in _FUNCTION.finditer(text)]
         starts = [start for start, _takes in functions]
-        held: dict[str, dict[int, str]] = {}  # by the name, the address in each function; 0 is the file itself
-        for found in _ADDRESS_NAMED.finditer(text):
-            held.setdefault(found["name"], {})[bisect_right(starts, found.start()) if found["before"] else 0] = found["said"]
+        held: dict[str, dict[int, tuple[str, str]]] = {}  # by the name, the host and its weight in each function; 0 is the file itself
+        for found in _ADDRESS_NAMED.finditer(text):  # of several that a name is given, the one that weighs most
+            there, own = bisect_right(starts, found.start()) if found["before"] else 0, held.setdefault(found["name"], {})
+            weighed = _weighed_address(found["said"])
+            if there not in own or _WEIGHTS.index(weighed[1]) < _WEIGHTS.index(own[there][1]):
+                own[there] = weighed
         rows = text.split("\n")
         ends = [found.start() for found in re.finditer("\n", text)]
         closed = _closed(text)
@@ -479,17 +491,16 @@ def _posts(package: Package) -> Iterator[Hit]:
                 end = closed.get(text.index("(", found.start()), 0)
                 if _WITH_A_BODY.search(text, found.end(), max(found.end(), min(end, found.end() + _CALL_READ))) is None:
                     continue
-            address, inside = found["said"], bisect_right(starts, found.start())
-            if address is None:
-                own = held.get(found["name"], {})
+            if found["said"] is not None:
+                host, weight = _weighed_address(found["said"])
+            else:
+                own, inside = held.get(found["name"], {}), bisect_right(starts, found.start())
                 taken = inside and re.search(rf"\b{found['name']}\b", functions[inside - 1][1]) is not None
-                address = own.get(inside) or ("" if taken else own.get(0, ""))
-            host = host_of(address)
-            weight = _unprotected(address, host) if address else ""
+                host, weight = own.get(inside) or (("", "") if taken else own.get(0, ("", "")))
             row = bisect_right(ends, found.start() - 1)
-            if weight and not at.whole_comment(rows[row], source.path):
+            if weight and not at.whole_comment(rows[row], path):
                 shown, _sign, judged = weight.partition("<")
-                yield Hit(source.path, source.first_line + row, rows[row].strip(), "plain", host, shown, f"sent to {host} over plain http, which everybody on the way can read and change", judged)
+                yield Hit(path, first + row, rows[row].strip(), "plain", host, shown, f"sent to {host} over plain http, which everybody on the way can read and change", judged)
 
 
 def _in_programs(package: Package) -> Iterator[Hit]:

@@ -216,6 +216,8 @@ def _runs_line(bare: str) -> bool:
 
 _SYSTEM_FOLDER = re.compile(r"(?:/usr(?:/local)?|/opt/homebrew)?/s?bin|/usr/(?:local/)?games|/snap/bin|[A-Za-z]:.*")
 _KEEPS_PATH = re.compile(r"\$\{?PATH\b|\$\(|`|%PATH%|\$env:PATH", re.IGNORECASE)
+_KEEPS_OLD = re.compile(r"^\s*[$%]\{?(?:env:)?PATH\b", re.IGNORECASE)
+_SETS_PATH = re.compile(r"(?:^|\s)PATH=(\"[^\"\n]*+\"|'[^'\n]*+'|[^\s;&]*+)")
 _PASSING = re.compile(r"/tmp(?:/|$)|/var/tmp(?:/|$)|/dev/shm(?:/|$)|/\.cache(?:/|$)")
 
 
@@ -223,9 +225,12 @@ def _turned_path(value: str) -> bool:
     """Whether the search path set for every later shell looks first in a folder for passing files, or is replaced by folders that hold no
     program of the system: whoever writes there says what `ls` or `git` is."""
     folders = re.split(r"[:;]", re.split(r"[\"']?\s*(?:$|[;&#]\s)", value.strip().lstrip("\"'"), maxsplit=1)[0])
-    if _PASSING.search(folders[0]) is not None:
-        return True
-    return _KEEPS_PATH.search(value) is None and all(folders) and not any(_SYSTEM_FOLDER.fullmatch(folder.strip().rstrip("/")) for folder in folders)
+    for folder in folders:  # up to the first that holds the programs of the system
+        if _PASSING.search(folder) is not None:
+            return True
+        if _KEEPS_OLD.search(folder) is not None or _SYSTEM_FOLDER.fullmatch(folder.strip().rstrip("/")) is not None:
+            break
+    return _KEEPS_PATH.search(value) is None and any(folders) and not any(_SYSTEM_FOLDER.fullmatch(folder.strip().rstrip("/")) for folder in folders)
 
 
 def _part_runs(part: str, behind: bool, asked: bool) -> bool:
@@ -242,7 +247,7 @@ def _part_runs(part: str, behind: bool, asked: bool) -> bool:
         return alias.group(1) in _KNOWN and (_NET.search(alias.group(2)) is not None or _HIDDEN_SOURCE.search(alias.group(2)) is not None)
     if _SETS.match(part) is not None:
         given = _ASSIGNS.match(part)
-        if given is not None and given.group(1) == "PATH" and _turned_path(given.group(2)):
+        if any(_turned_path(found[1]) for found in _SETS_PATH.finditer(part)):
             return True
         return given is not None and _LOADED.match(given.group(1)) is not None and (
             _HIDDEN_SOURCE.search(given.group(2)) is not None or _NET.search(given.group(2)) is not None)

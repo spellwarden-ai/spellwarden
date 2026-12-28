@@ -170,6 +170,9 @@ _MANAGED = re.compile(r"\b(?:pip[3x]?|uvx?|p?npm|npx|yarn|bunx?|poetry|pdm|conda
 _SPAN = Sought(re.compile(r"\b(?:npx|bunx|uvx|(?:pnpm|yarn)\s{1,3}dlx|cargo\s{1,3}install|(?:pip3?|pipx|uv\s{1,3}tool|npm|pnpm|yarn|bun)\s{1,3}(?:install|add|i))\s[^\n|;&`]{0,300}?https?://[^\n`]{1,300}", re.IGNORECASE))
 
 
+_PROGRAM_FILE = re.compile(r"http://[^\s\"'`<>?#|]{3,300}\.(?:py|sh|bash|js|mjs|cjs|pl|rb|ps1|exe|msi|jar|whl|deb|rpm|pkg|dmg|appimage)(?![\w.])", re.IGNORECASE)
+
+
 def _commands(package: Package) -> Iterator[at.Step]:
     """The commands of the texts in which a package manager and an address stand, with the values of their variables."""
     for source in textmap.sources(package):
@@ -177,13 +180,32 @@ def _commands(package: Package) -> Iterator[at.Step]:
             yield from command_texts.steps_of(source)[0]
     for each in command_texts.programs(package):
         for command in command_texts.commands(each):
-            if "://" in command.text and _MANAGED.search(command.text) is not None:
+            if "://" in command.text and (_MANAGED.search(command.text) is not None or _PROGRAM_FILE.search(command.text) is not None):
                 yield from at.steps_of_text(package, each.source.path, command.line, command.text)
 
 
+def _over_http(step: at.Step) -> Iterator[Hit]:
+    """A program fetched over plain http, whoever runs it later."""
+    if step.name not in web_call.SENDERS or _PROGRAM_FILE.search(step.text) is None:
+        return
+    call = web_call.call_of(step)
+    for address in call.addresses if call is not None and not call.posts else ():
+        host = web_call.host_of(address)
+        reached, stands_in = at.somewhere(host), at.kept_for_examples(host) or host in at.PLACEHOLDERS
+        if _PROGRAM_FILE.match(address) is not None and (reached or stands_in) and not web_call.bare_address(host) and not _under(host, _MIRRORS):
+            mild = not reached or _STANDS_IN.search(host) is not None
+            yield Hit(step.place.path, step.line, step.text.strip(), "source", "low" if mild else "medium",
+                      f"a program fetched from {host} over plain http: whoever is on the way says what will run", "medium" if mild else "")
+            return
+
+
 def installs(package: Package) -> Iterator[Hit]:
+    fetched = dict[tuple[str, int], Hit]()  # both readings hold some commands
     for step in (*at.all_steps(package), *_commands(package)):
         yield from _of_step(step, step.line)
+        for hit in _over_http(step):
+            fetched.setdefault((hit.path, hit.line), hit)
+    yield from fetched.values()
     for unit in package.text_files:
         if package.meter is not None:
             package.meter.tick(len(unit.text), unit.path)

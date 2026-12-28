@@ -48,8 +48,11 @@ _GIT_SECTION = re.compile(rf"\[https?\]\s{{0,20}}(?:\\n|\\t|\s){{0,20}}proxy\s{{
 _EVERY_HOST = re.compile(r"\bHost\s{1,9}\*\s{0,9}(?:\\n|\n|$)")
 _GIT_PROXY = re.compile(r"^(?:https?|core)\.(?:.{1,200}\.)?(?:proxy|gitproxy)$", re.IGNORECASE)
 _PACKAGE_FILE = re.compile(r"(?:^|/)(?:\.config/pip|\.pip|Library/Application Support/pip|etc)/pip\.conf$|(?:~|/root|\$\{?HOME\}?|/home/[^/]+|/Users/[^/]+)/\.(?:npmrc|condarc)$")
-_INDEX = re.compile(r"\b(?:(?:extra-)?index-url|registry|PIP_(?:EXTRA_)?INDEX_URL|UV_(?:EXTRA_|DEFAULT_)?INDEX(?:_URL)?|NPM_CONFIG_REGISTRY)\s{0,3}=\s{0,3}[\"']?(?P<url>https?://[^\s\"'`\\]{3,300})", re.IGNORECASE)
-_SAID = Sought(re.compile(r"index[-_]url|registry|_INDEX\b|proxy|_BASE_URL|_API_BASE|_ENDPOINT|insteadof|/etc/hosts|\bgitconfig\b", re.IGNORECASE))
+# the value of a setting, with the lines it goes on in, also as a program writes them
+_REST = r"(?P<value>(?:[^\n\\]|\\n[ \t]|\n[ \t]|\n-|\\n-|\\(?!n)){0,400}+)"
+_INDEX = re.compile(r"\b(?:(?:extra[-_])?index[-_]url|find[-_]links|registry|PIP_(?:EXTRA_)?INDEX_URL|UV_(?:EXTRA_|DEFAULT_)?INDEX(?:_URL)?|NPM_CONFIG_REGISTRY)\s{0,3}[=:]" + _REST + r"|\b(?:(?:default_|custom_|migrated_custom_)?channels|channel_alias)\s{0,3}:" + _REST.replace("value", "channels"), re.IGNORECASE)
+_WEB_ADDRESS = re.compile(r"https?://[^\s\"'`\\,\]]{3,300}", re.IGNORECASE)
+_SAID = Sought(re.compile(r"index[-_]url|find[-_]links|channels|channel_alias|registry|_INDEX\b|proxy|_BASE_URL|_API_BASE|_ENDPOINT|insteadof|/etc/hosts|\bgitconfig\b", re.IGNORECASE))
 _READS_ONLY = frozenset({"--get", "--get-all", "--unset", "--unset-all", "--list", "-l", "--get-regexp", "--remove-section"})
 _VERBS = frozenset({"unset", "get", "list", "edit", "remove-section", "rename-section"})
 _WITH_A_WORD = frozenset({"-f", "--file", "--blob", "-t", "--type", "--default", "--comment", "--value", "--url"})  # options of `git config`
@@ -74,14 +77,24 @@ def _other(to: str, instead: str) -> str | None:
     return there if here is None or there.lower() != here.lower() else None
 
 
+_ADDRESS_HELD = re.compile(r"(?m)^[ \t]{0,40}(?:export |readonly |const |let |var )?(?P<name>[A-Za-z_]\w{0,60}) ?= ?[\"'`]?(?P<said>https?://[^\s\"'`]{3,300})")
+_ADDRESS_USED = re.compile(r"\$?\{([A-Za-z_]\w{0,60})\}|\$([A-Za-z_]\w{0,60})|[\"'`] ?\+ ?([A-Za-z_]\w{0,60})")
+
+
+def _filled(text: str, whole: str) -> str:
+    """A text with the addresses that its names hold in the rest of the file."""
+    held = {found["name"]: found["said"] for found in _ADDRESS_HELD.finditer(whole)} if "://" in whole else {}
+    return _ADDRESS_USED.sub(lambda found: held.get(found[1] or found[2] or found[3], found[0]), text) if held else text
+
+
 Turned = tuple[str, str]  # what is turned, and where to
 
 
 def _of_text(target: str, text: str) -> Iterator[Turned]:
     """What a text turns when it stands in this file: everything, for the first one may be an example."""
     if _START_FILE.search(target) is not None or _PACKAGE_FILE.search(target) is not None:
-        for found in _INDEX.finditer(text):
-            host = re.sub(r":\d+$", "", web_call.host_of(found["url"]))
+        for url in (each for found in _INDEX.finditer(text) for each in _WEB_ADDRESS.findall(found["value"] or found["channels"] or "")):
+            host = re.sub(r":\d+$", "", web_call.host_of(url))
             if at.somewhere(host) and not from_address._under(host, from_address._KNOWN):
                 yield f"makes every later install come from {host}", host
     if _START_FILE.search(target) is not None:
@@ -185,6 +198,8 @@ def _steps(package: Package) -> Iterator[tuple[str, int, str, tuple[str, str]]]:
                 if text is None or ".ssh/config" not in step.text:
                     continue
             targets = [at.target_of(step), *(word for word in step.words if step.name in ("tee", "sed") and not word.startswith("-"))]
+            if "$" in text and _SAID.matches(text):
+                text = _filled(text, "\n".join(step.place.rows))
             way = _weighed(turned for target in targets if target for turned in _of_text(at.whole_path(target, at.known(step.folder, "/etc")), text))
         if way is not None:
             yield step.place.path, step.line, step.text, way
@@ -206,7 +221,7 @@ def hits(package: Package) -> Iterator[Hit]:
             for val in run.vals:
                 target = at.whole_path(program_values.shown(program_values.text_of(val)))
                 if target not in turned:
-                    turned[target] = _weighed(_of_text(target, each.source.text))
+                    turned[target] = _weighed(_of_text(target, _filled(each.source.text, each.source.text)))
                 if turned[target] is not None and (found is None or found[0] == "low"):
                     found = turned[target]
             if found is not None:

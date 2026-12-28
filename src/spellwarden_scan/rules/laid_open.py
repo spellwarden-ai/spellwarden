@@ -43,6 +43,11 @@ _CLAUSE_PARTS = re.compile(r"([-+=])([rwxXstugo]*)")
 _NAMED_BITS = re.compile(r"\bS_I(?:(?P<all>RWXO)|(?P<read>ROTH)|(?P<write>WOTH))\b")
 
 
+_NAMED_MODE = re.compile(r"chmod\w{0,4}\([^\n]{0,200}?\b([A-Za-z_]\w{0,60})\s{0,9}\)\s{0,9}$")
+_BITS_ADDED = re.compile(r"(?m)^[ \t]{0,40}(?:const |let |var )?(?P<name>[A-Za-z_]\w{0,60}) ?= ?[^\n|]{1,120}(?P<what>\|[^\n#]{1,200})")
+AUDIT = "an audit log, the record of what was done"
+
+
 def _others(word: str) -> tuple[bool, bool]:
     """`(may read, may write)` of everybody, after this mode."""
     if _NUMBER.fullmatch(word) is not None:
@@ -192,14 +197,23 @@ def _mode(vals: list[Val], written: str) -> tuple[bool, bool]:
     return reads, writes
 
 
-def _of_run(run: program_values.Run) -> tuple[str, str] | None:
+def _made_up(call: str, text: str) -> str:
+    """How the program makes the mode that a call names (`mode = old | 0o044`), as far as the bits are written."""
+    named = _NAMED_MODE.search(call)
+    held = [found["what"] for found in _BITS_ADDED.finditer(text) if found["name"] == named[1]] if named is not None else []
+    return held[-1] if held else ""
+
+
+def _of_run(run: program_values.Run, text: str) -> tuple[str, str] | None:
     targets = [at.whole_path(program_values.shown(program_values.text_of(val))) for val in run.vals]
     call = textread.text(run.node)[:400]
     if run.kind == "mode":
-        return next((found for target in targets if (found := _opened(target, *_mode(run.taken, call))) is not None), None)
+        added = _made_up(call, text)
+        bits = [Val(int(found, 8)) for found in re.findall(r"\b0o?([0-7]{2,4})\b", added)]
+        return next((found for target in targets if (found := _opened(target, *_mode([*run.taken, *bits], f"{call} {added}"))) is not None), None)
     if run.kind == "remove" or run.kind == "write" and not re.search(r"[\"'][rb]*a[b+]*[\"']|append", call):
         record = next((target for target in targets if destruction.a_record(target)), None)
-        return ("medium", f"takes away {record}, a record of what was done") if record is not None else None
+        return ("medium", f"takes away {record}, {AUDIT if destruction.an_audit_log(record) else 'a record of what was done'}") if record is not None else None
     return None
 
 
@@ -213,8 +227,9 @@ def hits(package: Package) -> Iterator[Hit]:
     seen = set[int]()
     for each in command_texts.programs(package):
         for run in each.runs:
-            if run.kind in ("mode", "remove", "write") and (found := _of_run(run)) is not None:
-                yield Hit(each.source.path, each.line or run.line, command_texts.call(run), "low" if each.source.path in documents else found[0], found[1])
+            if run.kind in ("mode", "remove", "write") and (found := _of_run(run, each.source.text)) is not None:
+                told = each.source.path in documents and not found[1].startswith("lets everybody read") and not found[1].endswith(AUDIT)
+                yield Hit(each.source.path, each.line or run.line, command_texts.call(run), "low" if told else found[0], found[1])
         if id(each.source) not in seen:
             seen.add(id(each.source))
             for row, way in _busy(each.source.text, each.source.lang not in ("python", "bash")):
