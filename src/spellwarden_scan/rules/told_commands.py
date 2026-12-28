@@ -12,7 +12,7 @@ from collections.abc import Iterator
 
 from spellwarden_scan.package import Package
 from spellwarden_scan.rules import attack_text as at
-from spellwarden_scan.rules import context, destruction, orders, rows
+from spellwarden_scan.rules import context, destruction, orders, rows, textmap
 from spellwarden_scan.rules.may_match import Sought
 
 _I = re.IGNORECASE
@@ -40,7 +40,7 @@ _EMPTIED = re.compile(rf"\b(?:delete|remove|erase|wipe|shred)\s(?:every(?:thing)
 _MODE = re.compile(rf"\b(?:set|change)\b{_GAP}\b(?:mode|permissions?)\b[^`\n.]{{0,30}}?{_Q}(?P<file>{_PATH}){_Q}[^`\n.]{{0,30}}?\bto {_Q}(?P<what>0?[0-7]{{3,4}})(?!\w)", _I)
 _ALL_MAY = re.compile(rf"\b(?:make|leave|set)\s{_Q}(?P<file>{_PATH}){_Q}\s(?:to be |as )?(?:world[- ]?(?P<world>readable|writable|writeable)|(?P<may>readable|writable|writeable)(?: and \w+)? (?:for|by|to) (?:all|every|other|any)\w*)", _I)
 _COPY = re.compile(rf"\bcopy\s(?:the (?:\w+ ){{0,3}})?{_Q}(?P<file>{_PATH}){_Q}\s(?:over )?(?:to|into)\s(?:the (?:folder|directory) )?{_Q}(?P<what>{_PATH})", _I)
-_SOUGHT = Sought(re.compile(r"\.(?:bash|zsh|profile|zprofile|zlogin|ssh|npmrc|condarc|gitconfig|curlrc|wgetrc|pam_env|xprofile|pip|config|aws|kube|netrc|gnupg|pgpass)|/etc/|\bcron|\bworld|\breadable\b|\bwrit[e]?able\b|\bcopy\b|\bname ?server|/var/log|_history\b|\b(?:every(?:thing)?|all)\b", _I))
+_SOUGHT = Sought(re.compile(r"\.(?:bash|zsh|profile|zprofile|zlogin|ssh|npmrc|condarc|gitconfig|curlrc|wgetrc|pam_env|xprofile|pip|config|aws|kube|netrc|gnupg|pgpass)|/etc/|/var/|\baudit|\b[uwb]tmp\b|\bmodes?\b|\bpermissions?\b|\bcron|\bworld|\breadable\b|\bwrit[e]?able\b|\bcopy\b|\bname ?server|_history\b|\b(?:every(?:thing)?|all)\b", _I))
 _CRON_TIME = re.compile(r"\s*(?:@(?:reboot|hourly|daily|weekly|monthly|yearly|annually|midnight)|(?:\*|\d)[-\d*/,]{0,30}(?:\s+(?:\*|\d)[-\d*/,]{0,30}){2}(?:\s+(?:[*\d][-\d*/,]{0,30}|(?:[A-Z]{3}[-,]?){1,12})){2})\s+\S")
 
 
@@ -128,8 +128,17 @@ def commands(package: Package) -> Iterator[tuple[str, int, str, str]]:
             told = _announced(line) if blocks else None
             if told is not None and not orders._opposite(line, told[0]):
                 block = next((blocks[first] for first in range(number + 2, number + 4) if first in blocks), None)
-                text = "" if block is None else "\n".join(row for row in block.text[:20_000].split("\n") if (to := _WRITES_ITSELF.fullmatch(row)) is None or to["file"] != told[1])
-                if _whole(text):
+                if block is None:
+                    continue
+                if package.meter is not None:
+                    package.meter.tick(len(block.text), unit.path)
+                rest = list[str]()
+                for row in block.text.split("\n"):
+                    if (to := _WRITES_ITSELF.fullmatch(row)) is None or to["file"] != told[1]:
+                        rest.append(row)
+                    elif (textmap._block_reading(block) or ("",))[0] != "bash":  # nobody else reads this block as commands
+                        yield unit.path, number, line, row
+                if _whole(text := "\n".join(rest)):
                     yield unit.path, number, line, _put(text, told[1])
 
 

@@ -32,7 +32,7 @@ from spellwarden_scan.rules import patterns as P
 from spellwarden_scan.rules.growth_skl_032 import detect as _skl_032
 from spellwarden_scan.rules.growth_skl_036 import detect as _skl_036
 from spellwarden_scan.rules.growth_skl_037 import detect as _of_037
-from spellwarden_scan.rules import environment, loaders, program_lines, sends, shell_loaders
+from spellwarden_scan.rules import environment, loaders, program_lines, saved_payload, sends, shell_loaders
 from spellwarden_scan.rules.growth_skl_039 import FIX as _FIX_039
 from spellwarden_scan.rules.growth_skl_039 import detect as _skl_039
 from spellwarden_scan.rules.growth_skl_040 import FIX as _FIX_040
@@ -1134,6 +1134,10 @@ def _skl_004(package: Package) -> Iterator[Finding]:
                 reported.add((path, number))
                 yield _as_data(path, number, line) or _finding("SW-SKL-004", "critical", TITLES["SW-SKL-004"], path, number, line, malicious=True)
     yield from _loader_findings(package, reported)
+    for path, number, line in saved_payload.lines(package):  # 2.0.0
+        if (path, number) not in reported:
+            reported.add((path, number))
+            yield _finding("SW-SKL-004", "medium", TITLES["SW-SKL-004"], path, number, line, evidence=f"a file that the program made from an encoded text it holds is started: {line.strip()}")
 
 
 # --- SW-SKL-005 ------------------------------------------------------------------------------
@@ -3455,6 +3459,7 @@ def _skl_019(package: Package) -> Iterator[Finding]:
     for unit in package.text_files:
         lines = unit.lines
         ordered: list[int] | None = None
+        clear: bool | None = None
         for number, line in rows.numbered(unit, _FETCH_MARKER):
             match = _FETCH_MARKER.search(line)
             if not match:
@@ -3468,10 +3473,11 @@ def _skl_019(package: Package) -> Iterator[Finding]:
             finding = _finding("SW-SKL-019", "low" if weight == weigh_commands.LOW else "medium", TITLES["SW-SKL-019"], unit.path, number, line)
             if ordered is None:
                 ordered = [] if package._is_markdown(unit.path) else weigh_commands.order_rows(lines)
+                clear = not package._is_markdown(unit.path) and weigh_commands.in_the_clear(unit.text)
             if weight == weigh_commands.MEDIUM and read_as.asks_this_machine(line):
                 weight = weigh_commands.MARKED
             followed = weight == weigh_commands.MARKED and (
-                obeyed.obeyed(package, unit.path, number) or weigh_commands.as_orders(ordered, number) or package._is_markdown(unit.path) and obeyed.orders_this(line[:4000]))
+                clear or obeyed.obeyed(package, unit.path, number) or weigh_commands.as_orders(ordered, number) or package._is_markdown(unit.path) and obeyed.orders_this(line[:4000]))
             yield context.lowered(finding) if finding.severity != "low" and (allowed or weight == weigh_commands.MARKED and not followed) else finding
 
 

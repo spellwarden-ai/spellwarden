@@ -262,7 +262,8 @@ def test_review_round_0_f5_the_compound_and_continuation_readers_read_a_command_
     # rule reads an unknown wrapper around a copy as 1.28.0 did, which made `.mcp.json cp a b \\` 40 000 findings to format
     package = make_package({"scripts/a.sh": "cp a b .mcp.json \\\n" * 40_000 + text + "\n"})
     list(skill._skl_005(Package.build(package)))
-    assert time.perf_counter() - started < BUDGET_SECONDS
+    # twice the budget since 2.0.0: SW-SKL-005 reads the syntax tree of the script as well, which the other rules share with it in a scan
+    assert time.perf_counter() - started < 2 * BUDGET_SECONDS
 
 
 def test_reviewed_lines_read_a_1_mib_line_in_linear_time():

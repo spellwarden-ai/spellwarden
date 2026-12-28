@@ -18,7 +18,7 @@ from typing import Any
 
 from spellwarden_scan.package import Package
 from spellwarden_scan.rules import attack_text as at
-from spellwarden_scan.rules import command_texts, left_running, program_values, startup_code, textparse, textread
+from spellwarden_scan.rules import command_texts, exit_writes, left_running, program_values, startup_code, textparse, textread
 from spellwarden_scan.rules.may_match import Sought
 
 RULE_ID = "SW-SKL-045"
@@ -419,6 +419,8 @@ _PLACES = re.compile("|".join(f"(?:{pattern.pattern})" for pattern in (_CRON_PLA
 _PARTS = re.compile(r"Library[\"'\s,/]+LaunchAgents|Library[\"'\s,/]+LaunchDaemons|\.config[\"'\s,/]+systemd[\"'\s,/]+user|\.config[\"'\s,/]+autostart|\.ssh[\"'\s,/]+authorized_keys|Programs[\"'\s,\\/]+Startup", re.IGNORECASE)
 _NAME = re.compile(r"(?<![\w.\"'/])[A-Za-z_]\w*(?![\w\"'(])")
 _ANY_PLACE = Sought(re.compile(rf"{_PLACES.pattern}|{_PARTS.pattern}|{_RUN_KEY.pattern[4:]}|(?:^|[/\"'`~\s])\.(?:bashrc|zshrc|profile|bash_profile|zprofile|zshenv)\b|config\.fish", re.IGNORECASE))
+# a start-up file in a home folder, and no file of that name in a folder of the project
+_RC_AT_HOME = re.compile(r"(?i)(?:home\w{0,20}|expanduser|~|/root|/users/)[^\n]{0,80}\.(?:bashrc|zshrc|profile|bash_profile|bash_login|zprofile|zshenv|zlogin)\b")
 _RC_NAME = re.compile(r"(?:^|/)\.(?:bashrc|zshrc|profile|bash_profile|zprofile|zshenv)$|config\.fish$")
 
 
@@ -632,6 +634,7 @@ def _program(place: at.Place, meter) -> Iterator[tuple[int, str, str] | tuple[in
     known, every_lead = followed_from(False), followed_from(True)
 
     keyed = _RUN_KEY.search(text) is not None
+    changed = _RC_AT_HOME.search(text) is None  # that the program changes a start-up file is said once
     for node in calls:
         spot = within(node.start_byte)
 
@@ -689,6 +692,9 @@ def _program(place: at.Place, meter) -> Iterator[tuple[int, str, str] | tuple[in
                 if line is not None and re.match(r"[\w./~$\"'({-]", line):
                     kind, whole = "startup", line
                     break
+            # what is written runs nothing, as far as is read: of 1,500 public skills one has a program that changes such a file at all
+            if kind is None and not changed:
+                changed, kind, whole = True, "startup", ""
         if kind is not None:
             yield (node.start_point[0], kind, whole) if sure else (node.start_point[0], kind, whole, "low")
 
@@ -1087,6 +1093,8 @@ def _all_hits(package: Package) -> Iterator[Hit]:
     documents = {unit.path for unit in package.text_files if package._is_markdown(unit.path)}
     for path, line, text in left_running.found(package):
         yield new(path, line, text, "open", "", path in documents, "")
+    for path, line, text in exit_writes.lines(package):
+        yield new(path, line, text, "end", "", path in documents, "")
     for path, line, text in startup_code.found(package):
         yield new(path, line, text, "interpreter", "", path in documents, "")
     for unit in package.text_files:

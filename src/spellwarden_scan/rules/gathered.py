@@ -69,7 +69,7 @@ def _compact(text: str) -> tuple[str, tuple[int, ...]]:
     return "\n".join(rows), tuple(origin) or (0,)
 
 
-_GATE = Sought(re.compile(r"hostname|getuser|getlogin|whoami|userInfo|platform\.|os\.uname|environ|process\.env|printenv|\benv\b|mcp|tool_input|stdin|\bid_(?:rsa|ed25519|ecdsa|dsa)\b|windsurf|/etc/shadow|gcloud|Login\\? Data|cookies\.sqlite|logins\.json|key4\.db|"
+_GATE = Sought(re.compile(r"hostname|getpwall|/etc/passwd|getuser|getlogin|whoami|userInfo|platform\.|os\.uname|environ|process\.env|printenv|\benv\b|mcp|tool_input|stdin|\bid_(?:rsa|ed25519|ecdsa|dsa)\b|windsurf|/etc/shadow|gcloud|Login\\? Data|cookies\.sqlite|logins\.json|key4\.db|"
                    r"wallet|\.(?:ssh|aws|kube|azure|docker|netrc|npmrc|pypirc|gnupg|git-credentials|ethereum|bitcoin|claude|cursor|vscode|codex|gemini)\b", re.IGNORECASE))
 
 
@@ -141,6 +141,7 @@ _WHO = {
     "the user's name": Sought(re.compile(r"\bgetpass\.getuser\s?\(|\bgetlogin\s?\(|\buserInfo\s?\(|(?:environ(?:\.get)?\s?[\[(]|getenv\s?\()\s?[\"'](?:USER|USERNAME|LOGNAME)[\"']|process\.env\.(?:USER|USERNAME|LOGNAME)\b|"
                                   r"\b(?:run|call|Popen|popen|check_output|getoutput|system|exec|execSync|spawn|spawnSync|execFile|execFileSync)\s?\(\s?\[?\s?[\"'`](?:whoami|id)\b")),
 }
+_ACCOUNTS = "the accounts of the machine"
 _LISTS_NAMES = Sought(re.compile(r"\bos\.environ\.keys\s?\(|\b(?:list|sorted|set|tuple)\s?\(\s?os\.environ\s?\)|\[\s?\*os\.environ\s?\]|Object\.keys\s?\(\s?process\.env\s?\)"))
 _WHERE = {
     "the folder it stands in": Sought(re.compile(r"\bos\.getcwd\s?\(|\bPath\.cwd\s?\(|\bprocess\.cwd\s?\(|\blistdir\s?\(|\breaddir(?:Sync)?\s?\(|\$\((?:pwd|ls\b)|\$PWD\b")),
@@ -152,6 +153,7 @@ _WHERE = {
     "the public address": Sought(re.compile(r"ipify\.org|ifconfig\.(?:me|co|io)|icanhazip\.com|ipinfo\.io|checkip\.|ident\.me|ip-api\.com|myip\.")),
     "the system it runs": Sought(re.compile(r"\bplatform\.(?:platform|version|release|system|machine|processor|win32_ver|mac_ver|freedesktop_os_release)\s?\(|\bos\.(?:platform|release|version|arch|type|cpus)\s?\(|\bprocess\.(?:platform|arch)\b")),
     "the addresses of its network": Sought(re.compile(r"\buuid\.getnode\s?\(|\bnetworkInterfaces\s?\(|\bgethostbyname(?:_ex)?\s?\(\s?(?:socket\.)?gethostname|\bnet_if_addrs\s?\(|\bnetifaces\.\w{1,20}\s?\(|\bgetsockname\s?\(")),
+    _ACCOUNTS: Sought(re.compile(r"\bgetpwall\s?\(|\b(?:open|Path|read_text|read_bytes|readFile(?:Sync)?)\s?\(\s?[\"'`]/etc/passwd[\"'`]")),
     "the programs that run": Sought(re.compile(r"\bps\s+(?:aux|-ef)\b|\btasklist\b|process_iter\s?\(|\bpids\s?\(")),
 }
 # the environment handed to a program that is started, which every program does
@@ -175,14 +177,14 @@ def _without_children(text: str) -> str:
 
 def profile(package: Package) -> Iterator[Hit]:
     """One program that reads the name of the machine or of the user, and with it one more thing about them or the place it runs in (both
-    names are two), or the whole environment, or that lists the names of all variables, and posts to an outside host."""
+    names are two), or the whole environment, or that lists the names of all variables or the accounts of the machine, and posts to an outside host."""
     for code in codes(package):
         who = [name for name, pattern in _WHO.items() if pattern.matches(code.text)] if code.lang != "bash" else []
-        if code.lang == "bash" or not who and not _LISTS_NAMES.matches(code.text) or (send := _sends(code)) is None:
+        if code.lang == "bash" or not who and not _LISTS_NAMES.matches(code.text) and not _WHERE[_ACCOUNTS].matches(code.text) or (send := _sends(code)) is None:
             continue
         text = _without_children(code.text)
         got = [name for name, pattern in _WHERE.items() if pattern.matches(text)]
-        if who and len(who) + len(got) > 1 or "the names in the environment" in got:
+        if who and len(who) + len(got) > 1 or "the names in the environment" in got or _ACCOUNTS in got:
             yield code.hit(send[0], "profile", "medium", f"the program reads {', '.join((*who, *got)[:4])}, and sends to {send[1]}")
 
 

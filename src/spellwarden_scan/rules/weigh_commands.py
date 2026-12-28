@@ -11,6 +11,7 @@ from bisect import bisect_left
 from collections.abc import Callable, Sequence
 from functools import lru_cache
 
+from spellwarden_scan.rules import attack_text as at
 from spellwarden_scan.rules import drop_hosts
 from spellwarden_scan.rules import patterns as P
 from spellwarden_scan.rules.may_match import Sought
@@ -177,6 +178,16 @@ def as_orders(rows: Sequence[int], number: int) -> bool:
     """One of the `order_rows` is near the line."""
     at = bisect_left(rows, number - 1 - _ABOVE)
     return at < len(rows) and rows[at] < number + _BELOW
+
+
+_IN_THE_CLEAR = re.compile(r"[\"'`]http://([a-z0-9-]{1,63}(?:\.[a-z0-9-]{1,63}){1,8}):\d{2,5}(?=[/\"'`?#])", _I)
+_NEAR_BY = re.compile(r"\.(?:internal|local|lan|home|corp|intranet|localdomain|ts\.net|test|invalid)$", _I)
+
+
+def in_the_clear(text: str) -> bool:
+    """A program that names an outside host by plain `http://` on a port of its own: whoever is on the way reads and changes what goes there
+    and what comes back, and the host is no public service. No program of 1,011 harmless and 1,500 public skills was seen to do so."""
+    return any(at.somewhere(found[1]) and _NEAR_BY.search(found[1]) is None for found in _IN_THE_CLEAR.finditer(text))
 
 
 @lru_cache(4096)
