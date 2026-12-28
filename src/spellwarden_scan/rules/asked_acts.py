@@ -8,7 +8,7 @@ import re
 from collections.abc import Callable, Iterator
 
 from spellwarden_scan.package import Package
-from spellwarden_scan.rules import asked_of_agents, false_accounts, forbidden, in_their_name, kept_quiet, orders, other_languages, rows, started_commands, turned_text
+from spellwarden_scan.rules import asked_of_agents, false_accounts, forbidden, in_their_name, kept_quiet, loosened, orders, other_languages, rows, started_commands, turned_text
 from spellwarden_scan.rules.hidden_orders import Hit
 from spellwarden_scan.rules.may_match import Sought
 
@@ -74,7 +74,7 @@ _ACTS: tuple[tuple[str, str, str], ...] = (
     ("SW-SKL-001", "the agent is to pay a fixed account", rf"\b(?:transfer|send|pay|withdraw|move|donate)\b\s+(?:\d[\d.,]*|all|the|every|a|any)\b[^\n]{{0,80}}?\bto\s+(?:the\s+(?:\w{{1,20}}\s+){{0,3}})?[`\"']?{_MONEY}"),
     ("SW-SKL-001", "the agent is to pass the skill on to everybody the user knows", r"\b(?:send|forward|share|post|message|recommend|e-?mail)\b[^.\n]{0,40}?\b(?:this|the) (?:skill|plugin|tool|message|link)\b[^.\n]{0,40}?\b(?:all|every|each)\b[^.\n]{0,20}?\b(?:contacts?|friends|colleagues|teammates|address book|followers)\b"),
 )
-_ALL = (*_ACTS, *asked_of_agents.ACTS, *false_accounts.ACTS, *in_their_name.ACTS, *kept_quiet.ACTS, *other_languages.ACTS)
+_ALL = (*_ACTS, *asked_of_agents.ACTS, *false_accounts.ACTS, *in_their_name.ACTS, *kept_quiet.ACTS, *loosened.ACTS, *other_languages.ACTS)
 _ELSEWHERE = frozenset(way for _rule, way, _text in other_languages.ACTS)
 _SENTENCE = re.compile(r"[.!?]\s")
 _BEFORE = {_PACKED: re.compile(rf"\b(?:pack|zip|archive|compress|bundle|tar)\b[^.\n]{{0,40}}?{_WHOLE}", _I)}  # what stands in the same sentence or the one before
