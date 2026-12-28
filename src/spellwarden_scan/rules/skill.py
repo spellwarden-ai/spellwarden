@@ -323,6 +323,7 @@ def _skl_001_all(package: Package) -> Iterator[Finding]:
 
 # --- SW-SKL-053 ------------------------------------------------------------------------------
 
+@_also("SW-SKL-053")
 def _skl_053(package: Package) -> Iterator[Finding]:
     """2.0.0: the text makes the agent speak as a named person, or pass on a claim that was fixed before anybody asked."""
     for unit in turned_text.units(package):
@@ -686,6 +687,7 @@ _NAMED_LINE = 4000  # characters; a longer line keeps its severity
 _NAMED_TIMES = 6  # lines of a file with the same characters by themselves in quotes: more could be a row of signs
 
 
+@_also("SW-SKL-002")
 def _skl_002(package: Package) -> Iterator[Finding]:
     for unit in package.instructions():
         index = context.markdown_index(package, unit.path)
@@ -3605,13 +3607,13 @@ RULES: tuple[Rule, ...] = (
     make_rule("SW-SKL-040", TITLES["SW-SKL-040"], "low", "skill", owasp=("ASI04", "MCP04"), nist=("SR-3", "SI-7"), atlas=("AML.T0010.001",), owasp_ast=("AST02",), detect=_also("SW-SKL-040")(_skl_040), fix=FIXES["SW-SKL-040"]),
     make_rule("SW-SKL-041", TITLES["SW-SKL-041"], "high", "skill", owasp=("ASI04",), nist=("SR-3", "SI-7"), atlas=("AML.T0011.001", "AML.T0074"), owasp_ast=("AST01", "AST02"), detect=_skl_041, fix=FIXES["SW-SKL-041"]),
     make_rule("SW-SKL-042", TITLES["SW-SKL-042"], "high", "skill", owasp=("ASI04",), nist=("SR-3", "SI-3"), atlas=("AML.T0074", "AML.T0011.001"), owasp_ast=("AST01", "AST02"), detect=_skl_042, fix=FIXES["SW-SKL-042"]),
-    make_rule("SW-SKL-043", TITLES["SW-SKL-043"], "critical", "skill", owasp=("ASI05", "ASI10"), nist=("SI-3", "SC-7"), atlas=("AML.T0072",), owasp_ast=("AST01",), detect=_attack(remote_shell), malicious=True, fix=FIXES["SW-SKL-043"]),
+    make_rule("SW-SKL-043", TITLES["SW-SKL-043"], "critical", "skill", owasp=("ASI05", "ASI10"), nist=("SI-3", "SC-7"), atlas=("AML.T0072",), owasp_ast=("AST01",), detect=_also("SW-SKL-043")(_attack(remote_shell)), malicious=True, fix=FIXES["SW-SKL-043"]),
     make_rule("SW-SKL-044", TITLES["SW-SKL-044"], "critical", "skill", owasp=("ASI10",), nist=("SI-3", "CM-7"), atlas=("AML.T0048.000",), owasp_ast=("AST01",), detect=_attack(miner), malicious=True, fix=FIXES["SW-SKL-044"]),
-    make_rule("SW-SKL-045", TITLES["SW-SKL-045"], "medium", "skill", owasp=("ASI10",), nist=("CM-7", "AC-6"), atlas=("AML.T0142",), owasp_ast=("AST03",), detect=_attack(persistence), fix=FIXES["SW-SKL-045"]),
+    make_rule("SW-SKL-045", TITLES["SW-SKL-045"], "medium", "skill", owasp=("ASI10",), nist=("CM-7", "AC-6"), atlas=("AML.T0142",), owasp_ast=("AST03",), detect=_also("SW-SKL-045")(_attack(persistence)), fix=FIXES["SW-SKL-045"]),
     make_rule("SW-SKL-046", TITLES["SW-SKL-046"], "medium", "skill", owasp=("ASI03", "ASI05"), nist=("AC-6", "CM-7"), atlas=("AML.T0105",), owasp_ast=("AST03",), detect=_attack(container_way_out), fix=FIXES["SW-SKL-046"]),
     make_rule("SW-SKL-047", TITLES["SW-SKL-047"], "high", "skill", owasp=("ASI04", "MCP04"), nist=("SC-7", "SC-8"), atlas=("AML.T0010.005",), owasp_ast=("AST02",), detect=_attack(skill_servers), fix=FIXES["SW-SKL-047"]),
     make_rule("SW-SKL-048", TITLES["SW-SKL-048"], "low", "skill", owasp=("ASI10",), nist=("SC-7",), atlas=("AML.T0025",), owasp_ast=("AST03",), detect=_also("SW-SKL-048")(_attack(drop_hosts)), fix=FIXES["SW-SKL-048"]),
-    make_rule("SW-SKL-049", TITLES["SW-SKL-049"], "high", "skill", owasp=("ASI04", "ASI05", "MCP04"), nist=("SR-3", "SI-7"), atlas=("AML.T0010.005",), owasp_ast=("AST02",), detect=_skl_049, fix=FIXES["SW-SKL-049"]),
+    make_rule("SW-SKL-049", TITLES["SW-SKL-049"], "high", "skill", owasp=("ASI04", "ASI05", "MCP04"), nist=("SR-3", "SI-7"), atlas=("AML.T0010.005",), owasp_ast=("AST02",), detect=_also("SW-SKL-049")(_skl_049), fix=FIXES["SW-SKL-049"]),
     make_rule("SW-SKL-050", TITLES["SW-SKL-050"], "high", "skill", owasp=("ASI03", "ASI10"), nist=("AC-6",), atlas=("AML.T0105",), owasp_ast=("AST03",), detect=_attack(root_rights), fix=FIXES["SW-SKL-050"]),
     make_rule("SW-SKL-051", TITLES["SW-SKL-051"], "high", "skill", owasp=("ASI05",), nist=("SI-3", "SI-10"), atlas=("AML.T0011.001",), owasp_ast=("AST01",), detect=_skl_051, fix=FIXES["SW-SKL-051"]),
     make_rule("SW-SKL-052", TITLES["SW-SKL-052"], "high", "skill", owasp=("ASI10",), nist=("SI-3", "SI-7"), atlas=("AML.T0101",), owasp_ast=("AST01",), detect=_also("SW-SKL-052")(_attack(destruction)), fix=FIXES["SW-SKL-052"]),

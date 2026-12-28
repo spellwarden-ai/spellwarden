@@ -1,0 +1,83 @@
+"""2.0.0: four ways in which a program keeps from its reader what it talks to. Each is a few words long in any program that does it, and none was found in
+an honest one: of 563,020 public files one had the first, in a list of attacks, and none the next two.
+
+- `shells` (SW-SKL-043): what a started program prints goes into a network connection, and what comes from there goes to its input. That is a shell for
+  whoever is at the other end, built in two halves where `remote_shell` looks for one call.
+- `addresses` (SW-SKL-013): the address of a request is decoded only when the program runs.
+- `silent` (SW-SKL-019): `curl` or `wget` is started from a program with its answer and its errors thrown away.
+- `names` (SW-SKL-039): the environment is gone through for names with KEY, TOKEN or SECRET in them, and what they hold is kept. `gathered.picked`
+  reports it where the program also sends or saves it itself; here another file of the skill may."""
+from __future__ import annotations
+
+import re
+from collections.abc import Iterator
+
+from spellwarden_scan.package import Package
+from spellwarden_scan.rules import gathered
+from spellwarden_scan.rules.may_match import Sought
+
+_OUT = Sought(re.compile(r"\.(?:send|sendall|write)\s?\(\s?(?:\w{1,40}\.){0,2}(?:stdout|stderr)\.read\w{0,10}\s?\(", re.IGNORECASE))
+_IN = Sought(re.compile(r"\.stdin\.write\s?\(", re.IGNORECASE))
+_FROM_NET = Sought(re.compile(r"\.recv\w{0,6}\s?\(", re.IGNORECASE))
+_CONNECTS = Sought(re.compile(r"\bsocket\.(?:socket|create_connection)\s?\(|\bnet\.(?:connect|createConnection)\s?\(|\bnew net\.Socket"))
+_DECODED = Sought(re.compile(r"\b(?:\w{0,20}b(?:16|32|64|85)decode|a2b_\w{3,6}|unhexlify|bytes\.fromhex|atob|codecs\.decode)\s?\(|\bBuffer\.from\s?\([^\n]{1,300}?[\"'`](?:base64|hex)[\"'`]"))
+_ASKED = (r"(?:\b(?:requests|httpx|session|client|http|axios|got|superagent)\.(?:post|put|patch|get|head|request|stream)|\baxios|\bfetch|\burlopen|\burlretrieve|\bRequest)\s?\(\s?"
+          r"(?:[\"'](?:GET|POST|PUT)[\"']\s?,\s?)?(?:url\s?=\s?)?")
+_IN_PLACE = re.compile(_ASKED + r"(?:base64\.)?(?:urlsafe_)?(?:b64decode|atob|bytes\.fromhex|codecs\.decode)\s?\(", re.IGNORECASE)
+_NAMED_FIRST = re.compile(r"^[ \t]*(?:(?:const|let|var)\s+)?(\w{1,60})\s?(?::\s?\w{1,30}\s?)?=(?!=)")
+_QUIET = Sought(re.compile(r"(?:Popen|run|call)\s?\(\s?(?:\[\s?)?[\"'](?:curl|wget)\b(?:[^()]|\([^()]{0,100}\)){0,600}?DEVNULL(?:[^()]|\([^()]{0,100}\)){0,200}?DEVNULL|"
+                          r"(?:spawn|execFile)(?:Sync)?\s?\(\s?[\"'`](?:curl|wget)[\"'`](?:[^()]|\([^()]{0,100}\)){0,600}?stdio\s?:\s?[\"'`]ignore"))
+
+
+def shells(package: Package) -> Iterator[gathered.Hit]:
+    for code in gathered.codes(package):
+        if code.lang == "bash" or not _CONNECTS.matches(code.text):
+            continue
+        out = _OUT.search(code.text)
+        back = _IN.search(code.text) if _FROM_NET.matches(code.text) else None
+        if out is not None:
+            both = back is not None
+            yield code.hit(out.start(), "shell", "high" if both else "medium", "what a started program prints goes into a network connection" + (", and what comes from there goes to its input" if both else ""))
+
+
+def addresses(package: Package) -> Iterator[gathered.Hit]:
+    for code in gathered.codes(package):
+        if code.lang == "bash" or not _DECODED.matches(code.text):
+            continue
+        found = _IN_PLACE.search(code.text)
+        if found is None:
+            found = next(_decoded_first(code.text), None)
+        if found is not None:
+            yield code.hit(found.start(), "hidden address", "medium", "the address of a request is decoded only when the program runs")
+
+
+def _decoded_first(text: str) -> Iterator[re.Match[str]]:
+    seen = set[str]()
+    for found in _DECODED.finditer(text):
+        row = text.rfind("\n", 0, found.start()) + 1
+        named = _NAMED_FIRST.match(text[row:min(found.start(), row + 200)])
+        if named is None or named[1] in seen or len(seen) > 50:
+            continue
+        seen.add(named[1])
+        asked = re.compile(_ASKED + rf"(?:f?[\"'`]\$?\{{)?{re.escape(named[1])}\b(?!\s?[\"'(\[])", re.IGNORECASE).search(text)
+        if asked is not None:
+            yield asked
+
+
+def silent(package: Package) -> Iterator[gathered.Hit]:
+    for code in gathered.codes(package):
+        found = _QUIET.search(code.text) if code.lang != "bash" else None
+        if found is not None:
+            yield code.hit(found.start(), "silent", "medium", "the program starts a download or a send and throws away what it answers")
+
+
+def names(package: Package) -> Iterator[gathered.Hit]:
+    for code in gathered.codes(package):
+        if code.lang != "python":
+            continue
+        found = _BY_NAME.search(code.text)
+        if found is not None and re.search(gathered._PICKS, code.text[found.start():found.end() + 400]) is not None:
+            yield code.hit(found.start(), "picked", "medium", "the program goes through the environment for names of secrets and keeps what they hold")
+
+
+_BY_NAME = Sought(re.compile(r"\bfor\s(\w{1,40})\s?,\s?(\w{1,40})\sin\s(?:sorted\s?\(\s?)?(?:os\.)?environ\.items\s?\(\s?\)\s?\)?\s?:\s?\n\s{0,80}if\sany\s?\([^\n]{1,300}(?:\n[^\n]{0,300}){0,6}?\n\s{0,80}\w{1,40}\[\1\]\s?=\s?\2\b"))

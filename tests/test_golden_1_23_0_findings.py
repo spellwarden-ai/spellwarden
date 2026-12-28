@@ -46,6 +46,8 @@ def _digest_of(files, option, case: str = "") -> dict:
         result.findings = [finding for finding in result.findings if finding.rule_id != "SW-SKL-048"]
     if "SW-SKL-037/negative/" in case:  # it starts a download whose checksum it compares, which SW-SKL-049 reports
         result.findings = [finding for finding in result.findings if finding.rule_id != "SW-SKL-049"]
+    # words with letters of another alphabet, which SW-SKL-002 reports for themselves since 2.0.0
+    result.findings = [finding for finding in result.findings if finding.rule_id != "SW-SKL-002" or "letters of another alphabet" not in finding.evidence]
     return record.speed.digest(result)
 
 

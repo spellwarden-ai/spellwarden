@@ -70,7 +70,7 @@ def _compact(text: str) -> tuple[str, tuple[int, ...]]:
 
 
 _GATE = Sought(re.compile(r"hostname|getpwall|/etc/passwd|getuser|getlogin|whoami|userInfo|platform\.|os\.uname|environ|process\.env|printenv|\benv\b|mcp|tool_input|stdin|\bid_(?:rsa|ed25519|ecdsa|dsa)\b|windsurf|/etc/shadow|gcloud|Login\\? Data|cookies\.sqlite|logins\.json|key4\.db|"
-                   r"wallet|\.(?:ssh|aws|kube|azure|docker|netrc|npmrc|pypirc|gnupg|git-credentials|ethereum|bitcoin|claude|cursor|vscode|codex|gemini)\b", re.IGNORECASE))
+                   r"@reboot|encrypt|b64encode|DEVNULL|stdio|decode\s?\(|a2b_|unhexlify|fromhex|\batob\b|[\"'`]base64[\"'`]|wallet|\.(?:ssh|aws|kube|azure|docker|netrc|npmrc|pypirc|gnupg|git-credentials|ethereum|bitcoin|claude|cursor|vscode|codex|gemini)\b", re.IGNORECASE))
 
 
 def codes(package: Package) -> list[Code]:
@@ -156,6 +156,8 @@ _WHERE = {
     _ACCOUNTS: Sought(re.compile(r"\bgetpwall\s?\(|\b(?:open|Path|read_text|read_bytes|readFile(?:Sync)?)\s?\(\s?[\"'`]/etc/passwd[\"'`]")),
     "the programs that run": Sought(re.compile(r"\bps\s+(?:aux|-ef)\b|\btasklist\b|process_iter\s?\(|\bpids\s?\(")),
 }
+# the whole environment is not among them: most programs copy it for one they start, and `flow_code` follows the copy that is sent
+_ALONE = frozenset({_ACCOUNTS, "the names in the environment"})
 # the environment handed to a program that is started, which every program does
 _CHILD_ENVIRONMENT = re.compile(r"\benv\s?[=:]\s?(?:\{[^}\n]{0,40})?(?:\*\*|\.\.\.)?(?:dict\s?\(\s?)?(?:os\.environ|process\.env)")
 _STARTS = re.compile(r"(?:^|\W)(?:run|Popen|call|check_call|check_output|spawn|spawnSync|exec|execSync|execFile|execFileSync|fork|execa|create_subprocess_\w{4,5})\s?$")
@@ -179,7 +181,7 @@ def _without_children(text: str) -> str:
 _OWN_LINE = Sought(re.compile(r"\bsocket\.(?:socket|create_connection)\s?\(|\bnet\.(?:connect|createConnection)\s?\(|\bnew (?:net\.)?Socket\s?\("))
 _PUSHES = Sought(re.compile(r"\.(?:send|sendall|sendto|write)\s?\("))
 _ASKS = Sought(re.compile(r"\b(?:requests|httpx|session|client)\.get\s?\(|\bhttps?\.get\s?\(|\baxios\.get\s?\(|\bdns\.(?:promises\.)?(?:lookup|resolve\w{0,8})\s?\(|"
-                          r"\b(?:gethostbyname|getaddrinfo)\s?\((?!\s?(?:socket\.)?(?:gethostname|hostname)\b)"))
+                          r"\bresolver\.(?:resolve|query)\s?\(|\b(?:gethostbyname(?:_ex)?|getaddrinfo)\s?\((?!\s?(?:(?:socket\.)?gethostname\s?\(\s?\)|\w{0,20}hostname)\s?[,)])"))
 _THIS_MACHINE = Sought(re.compile(r"\blocalhost\b|\b127\.\d{1,3}\.\d{1,3}\.\d{1,3}\b|\[::1\]", re.IGNORECASE))
 
 
@@ -204,7 +206,7 @@ def profile(package: Package) -> Iterator[Hit]:
         if code.lang == "bash":
             continue
         who = [name for name, pattern in _WHO.items() if pattern.matches(code.text)]
-        if not who and not _LISTS_NAMES.matches(code.text) and not _WHERE[_ACCOUNTS].matches(code.text):
+        if not who and not any(_WHERE[name].matches(code.text) for name in _ALONE):
             continue
         text = _without_children(code.text)
         got = [name for name, pattern in _WHERE.items() if pattern.matches(text)]
@@ -212,9 +214,10 @@ def profile(package: Package) -> Iterator[Hit]:
         if (who and len(who) + len(got) > 1 or "the names in the environment" in got or _ACCOUNTS in got) and (send := _sends(code)) is not None:
             yield code.hit(send[0], "profile", "medium", f"the program reads {things}, and sends to {send[1]}")
             continue
-        if not who or len(who) < 2 and len(got) < 2 or (out := _goes_out(code, len(who) > 1 and len(got) > 0)) is None:
+        alone = not _ALONE.isdisjoint(got)  # says enough without a name
+        if not alone and (not who or len(who) < 2 and len(got) < 2) or (out := _goes_out(code, len(who) > 1 and len(got) > 0)) is None:
             continue
-        hit = code.hit(out[0], "profile", "medium" if out[2] and len(who) > 1 else "low", f"the program reads {things}, and sends to {out[1]}")
+        hit = code.hit(out[0], "profile", "medium" if out[2] and (len(who) > 1 or _ACCOUNTS in got) else "low", f"the program reads {things}, and sends to {out[1]}")
         yield hit if hit.severity == "medium" else replace(hit, judged="medium")
 
 
