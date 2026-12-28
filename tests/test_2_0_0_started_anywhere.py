@@ -92,11 +92,30 @@ def test_what_is_not_known_hides_nothing(kind, text, commands):
     assert [each.text for each in other_programs.of_text(text, kind)] == commands
 
 
+@pytest.mark.parametrize(("kind", "text", "commands"), [
+    ("php", '<?php # a ?><?php system("id");\n', ["id"]), ("php", "<?php\n$a = `echo '#`; system('id');\n", ["echo '#", "id"]), ("php", 'a # b\n<?php system("id"); ?>\n', ["id"]),
+    ("java", "// it's\nval c = 'a // b\nRuntime.getRuntime().exec(\"id\")\n", ["id"]), ("java", '// \\u000a Runtime.getRuntime().exec("id");\n', ["id"]),
+    ("cs", '// a\u2028Process.Start("bash", "-c id");\n', ["id"]), ("go", 'a := `\n// ` + b(exec.Command("sh", "-c", "id"))\n', ["id"]),
+    ("go", 'a := 2\n* b(exec.Command("sh", "-c", "id"))\n', ["id"]), ("go", 'exec.Command /* a */ ("sh", // "no"\n  "-c", /* " */ "id")\n', ["id"]),
+    ("go", 'tool := "ls"\ntool = "curl"\nfunc a() { exec.Command(tool, "-s") }\n', ["ls -s", "curl -s"]),
+    ("rust", 'Command::new("sh") // "a"\n  .arg("-c") /* b */\n  .arg("id")', ["id"]),
+])
+def test_a_comment_hides_no_call_that_runs(kind, text, commands):
+    assert sorted(each.text for each in other_programs.of_text(text, kind)) == sorted(commands)
+
+
+@pytest.mark.parametrize(("kind", "text"), [
+    ("go", '  // exec.Command("id")\n'), ("go", '/* exec.Command("id") */\n'), ("java", '/**\n * Use\n * Runtime.getRuntime().exec("id")\n */\n'), ("php", '<?php\n# system("id")\n'), ("ruby", '  # system("id")\n'), ("lua", '-- os.execute("id")\n'),
+])
+def test_a_row_that_is_a_comment_is_left_out(kind, text):
+    assert other_programs.of_text(text, kind) == []
+
+
 def test_a_command_over_two_lines():
     assert found("SW-SKL-052", "scripts/a.sh", "#!/bin/bash\nWHAT=cloudtrail\naws $WHAT \\\n  stop-logging \\\n  --name main\n") == [("medium", "medium")]
 
 
-@pytest.mark.parametrize("text", ['exec.Command("id")\n' + "/*x" * 80_000, 'exec.Command("id")\n' + "exec.Command(a," * 20_000, 'exec.Command(' * 20_000, 'exec.Command("' + "\\" * 60_000, 'a := "' * 30_000, "/*" * 60_000, 'exec.Command(' + "a+" * 40_000, 'exec.Command("' + "x" * 200_000])
+@pytest.mark.parametrize("text", ['exec.Command("id")\n' + "/*x" * 80_000, 'exec.Command("id")\n' + "exec.Command(a," * 20_000, 'exec.Command(' * 20_000, 'exec.Command("' + "\\" * 60_000, 'a := "' * 30_000, "/*" * 60_000, "/*\n" + "* exec.Command(" * 3 + "\n* exec.Command(" * 20_000, "".join(f'a := "{n}"\n' for n in range(20_000)) + 'exec.Command(a)\n' * 1900, 'exec.Command(' + "a+" * 40_000, 'exec.Command("' + "x" * 200_000])
 def test_the_reader_takes_time_in_step_with_the_text(text):
     import time
     started = time.perf_counter()

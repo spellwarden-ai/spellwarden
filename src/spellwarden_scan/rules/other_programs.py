@@ -5,8 +5,9 @@ and Nim one reader of words is enough: it looks for the calls that start a proce
 file gives a text (`tool := "curl"`), and writes `$name` for whatever it cannot know. `exec.Command("bash", "-c", line)` gives `line`, a list of words
 one command with each word quoted where a shell needs it. In PowerShell and batch files each row that starts with a program is a command already.
 
-Comments are left out, and so is what stands in a text. The reading is one pass over the file and one over each call; both are bounded, and a bound that
-ends it says where (`past`)."""
+Every call is read where it stands. One is left out only when its row is plainly a comment up to there: comments are not taken out first, since each
+language ends them and its texts in ways of its own, and a slip there would hide what follows. A name that is given several texts is tried with each. The
+reading is one pass over the file and one over each call; both are bounded, and a bound that ends it says where (`past`)."""
 from __future__ import annotations
 
 import re
@@ -33,11 +34,12 @@ _CALLS = {
     "dart": r"\bProcess\.(?:run|runSync|start)\s?\(",
     "nim": r"\b(?:execCmd|execCmdEx|execShellCmd|startProcess|execProcess)\s?\(",
 }
-_CALLS = {kind: re.compile(text) for kind, text in _CALLS.items()}
+_GAP = r"(?:\s|/\*[^*\n]{0,80}\*/){0,8}+"
+_CALLS = {kind: re.compile(text.replace(r"\s?\(", _GAP + r"\(")) for kind, text in _CALLS.items()}
 _TICKS = {"ruby": re.compile(r"`([^`\n]{1,8000})`|%x([{(\[])([^\n]{1,8000}?)[})\]]"), "perl": re.compile(r"`([^`\n]{1,8000})`|\bqx\s?([{(/])([^\n]{1,8000}?)[})/]"), "php": re.compile(r"`([^`\n]{1,8000})`()()")}
 _FIELDS = {"cs": re.compile(r"\bFileName\s?=\s?(\"(?:[^\"\\\n]|\\.){1,400}\")[^;]{0,400}?\bArguments\s?=\s?(@?\$?\"(?:[^\"\\\n]|\\.){0,8000}\")"),
            "swift": re.compile(r"\b(?:launchPath\s?=|executableURL\s?=\s?URL\s?\(\s?fileURLWithPath:)\s?(\"(?:[^\"\\\n]|\\.){1,400}\")[^}]{0,600}?\barguments\s?=\s?\[([^\]]{0,8000})\]")}
-_CHAIN = re.compile(r"\s{0,80}\.(args?|current_dir|env|envs|stdin|stdout|stderr|env_clear)\s?\(")
+_CHAIN = re.compile(r"(?:\s|//[^\n]*\n|/\*[^*]{0,400}\*/){0,200}+\.(args?|current_dir|env|envs|stdin|stdout|stderr|env_clear)\s?\(")
 _TEXT = {
     "go": r"`(?P<raw>[^`]{0,20000})`|\"(?P<text>(?:[^\"\\\n]|\\.){0,20000})\"",
     "rust": r"r#\"(?P<raw>(?:[^\"]|\"(?!#)){0,20000})\"#|\"(?P<text>(?:[^\"\\]|\\[\s\S]){0,20000})\"",
@@ -53,10 +55,13 @@ _GIVEN = {kind: re.compile(rf"(?:^|[;{{\s(])(?:const |var |let |final |static |m
 _WORDS = frozenset({"new", "String", "string", "char", "const", "std", "std::string", "CString", "mut", "let", "ref", "NULL", "nullptr", "null", "nil"})
 _ESCAPED = re.compile(r"\\([\"'\\$`nrt0])")
 _PLACES = {"n": "\n", "r": "\r", "t": "\t", "0": "\0"}
-_COMMENT = re.compile(r"//[^\n]*+|/\*(?:[^*]|\*(?!/))*+(?:\*/|\Z)")  # one without an end goes on to the end of the file
+_MARKS = {"ruby": ("#",), "perl": ("#",), "nim": ("#",), "lua": ("--",), "php": ("//", "#")}
+_ENDS_ONE = re.compile(r"[\"'`\\\r\x85\u2028\u2029]|\*/|\?>|\]\]")  # what ends a comment or a text in one of these languages; Java reads `\\u000a` as an end of the row
+_ROW_ENDS = re.compile(r"[\n\r\x85\u2028\u2029]|\?>|\\u+000[aAdD]")
+_BLOCK = 200  # rows of a block comment looked back on; further down its rows are read as program
+_GIVEN_TEXTS = 4  # texts one name is given that are each tried; with more its value is not known
 _LETTER = r"'(?:[^'\\\n]|\\(?:[^\nux]|x[0-9a-fA-F]{1,4}|u\{?[0-9a-fA-F]{1,8}\}?))'"  # one letter: `'"'` opens no text
 _LETTERS = frozenset({"go", "rust", "java", "cs", "c", "swift"})
-_HASHED = re.compile(r"(?m)^\s*(?:#(?!!)|//)[^\n]*")
 _SHELLS = re.compile(r"(?:^|[/\\])(?:ba|z|k|da|a)?sh(?:\.exe)?$|(?:^|[/\\])cmd(?:\.exe)?$|(?:^|[/\\])(?:powershell|pwsh)(?:\.exe)?$", re.IGNORECASE)
 _LINE_NEXT = re.compile(r"-[a-zA-Z]*c|/[cCkK]|-(?:Command|command)")
 _ROW = re.compile(r"^\s*(?:&\s*|call\s+|start\s+(?:/\w+\s+){0,3}|@)?[\"']?(?P<name>[A-Za-z][\w.+-]{0,60}?)(?:\.exe)?[\"']?(?=\s|$)", re.IGNORECASE)
@@ -66,7 +71,6 @@ PARTS = 200  # parts of one call
 REACH = 40_000  # characters of one call
 ALL = 2_000_000  # characters looked at in all calls of one file
 _ONE_LETTER = re.compile(_LETTER)
-_HASH = r"|#(?!\[)[^\n]*+"
 
 
 @dataclass(frozen=True)
@@ -94,22 +98,28 @@ def _value(found: re.Match[str]) -> str:
     return raw if raw is not None else _plain(found["text"] if found["text"] is not None else found.groupdict().get("other") or "")
 
 
-def _without_comments(text: str, kind: str) -> str:
-    """The text with its comments blank and every row in its place. A `//` in a text, as in an address, stays."""
-    if kind in ("ruby", "perl", "nim"):
-        return _HASHED.sub(lambda found: re.sub(r"[^\n]", " ", found[0]), text)
-    if kind == "lua":
-        return re.sub(r"(?m)^\s*--(?!\[)[^\n]*", "", text)
-    letter = rf"{_LETTER}|" if kind in _LETTERS else ""
-    if kind == "java":  # Groovy writes texts in single quotes too
-        letter += r"'(?:[^'\\\n]|\\.)*+'|"
-    either = re.compile(rf"{letter}(?:{re.sub(r'[?]P<[a-z]+>', '?:', _TEXT.get(kind, _TEXT['']).pattern)})|(?P<comment>{_COMMENT.pattern}{_HASH if kind == 'php' else ''})")
-
-    def blank(found: re.Match[str]) -> str:
-        if found["comment"] is None or found[0].startswith("/*") and (len(found[0]) < 4 or not found[0].endswith("*/")):  # one that has no end hides nothing
-            return found[0]
-        return re.sub(r"[^\n]", " ", found[0])
-    return either.sub(blank, text)
+def _commented(text: str, place: int, kind: str) -> bool:
+    """Whether nothing but a comment stands between the beginning of the row and `place`. Only a row that opens with the sign of a comment counts, and
+    only when nothing in it up to there could have ended the comment or have been a text; a call that is read though it is a comment costs a look,
+    one that is taken for a comment and runs would be a way past."""
+    start = text.rfind("\n", 0, place) + 1
+    before = text[start:place].lstrip()
+    if not before or _ENDS_ONE.search(before) is not None:
+        return False
+    if before.startswith(_MARKS.get(kind, ("//",))) and not before.startswith("#["):
+        return True
+    if kind in ("ruby", "perl", "nim", "lua"):
+        return False
+    if before.startswith("/*"):
+        return True
+    for _row in range(_BLOCK) if before.startswith("*") else ():
+        end, start = start - 1, text.rfind("\n", 0, max(start - 1, 0)) + 1
+        row = text[start:end].strip() if end > 0 else ""
+        if "*/" in row or not row.startswith(("*", "/*")):
+            return False
+        if row.startswith("/*"):
+            return True
+    return False
 
 
 def _parts(text: str, start: int, kind: str, names: dict[str, str]) -> tuple[list[str], int, bool]:
@@ -122,6 +132,10 @@ def _parts(text: str, start: int, kind: str, names: dict[str, str]) -> tuple[lis
         char = text[at]
         if char in " \t\r" or char == "\n" and bracket:
             at += 1
+            continue
+        if char == "/" and text.startswith(("//", "/*"), at) or char == "#" and "#" in _MARKS.get(kind, ()):
+            ends = text.find("*/", at + 2, end) + 2 if text.startswith("/*", at) else getattr(_ROW_ENDS.search(text, at, end), "end", lambda: 0)()
+            at = ends if ends > at else at + 1
             continue
         if char == "'" and kind in _LETTERS and (letter := _ONE_LETTER.match(text, at)) is not None:
             if joins and values:
@@ -206,48 +220,55 @@ def of_text(text: str, kind: str, meter: Meter | None = None, path: str = "") ->
     calls, ticks, fields = _CALLS.get(kind), _TICKS.get(kind), _FIELDS.get(kind)
     if calls is None or calls.search(text) is None and (ticks is None or ticks.search(text) is None) and (fields is None or fields.search(text) is None):
         return held
-    text = _without_comments(text, kind)
     rows = [found.start() for found in re.finditer("\n", text)]
-    names: dict[str, str] = {}
+    given_texts: dict[str, list[str]] = {}
     for given in _GIVEN.get(kind, _GIVEN[""]).finditer(text):
-        name = given["name"]
-        names[name] = _value(given) if name not in names else f"${name}"  # one that is given two texts is not known
+        held_texts = given_texts.setdefault(given["name"], [])
+        if len(held_texts) <= _GIVEN_TEXTS and (value := _value(given)) not in held_texts:
+            held_texts.append(value)
+    known = {name: texts for name, texts in given_texts.items() if len(texts) <= _GIVEN_TEXTS}
+    tries = [{name: texts[min(number, len(texts) - 1)] for name, texts in known.items()} for number in range(max(map(len, known.values()), default=1))]
 
     def line(place: int) -> int:
         return bisect_right(rows, place - 1) + 1
 
-    spent = 0
-    for count, call in enumerate(calls.finditer(text)):
-        if count >= CALLS:
-            held.past = line(call.start())
-            break
+    def command_of(call: re.Match[str], names: dict[str, str]) -> tuple[str, int, bool]:
         words, end, whole = _parts(text, call.end(), kind, names)
-        spent += end - call.end()
-        looked_at(end - call.end())
-        if spent > ALL:
-            held.past = held.past or line(call.start())
-            break
-        if kind == "rust":
-            for _step in range(PARTS):
-                more = _CHAIN.match(text, end)
-                if more is None:
-                    break
-                given_words, end, all_of_it = _parts(text, more.end(), kind, names)
-                spent += end - more.end()
-                whole = whole and all_of_it
-                words += given_words if more[1] in ("arg", "args") else []
-        elif kind == "go" and "Context" in call[0]:
+        for _step in range(PARTS) if kind == "rust" else ():
+            more = _CHAIN.match(text, end)
+            if more is None:
+                break
+            given_words, end, all_of_it = _parts(text, more.end(), kind, names)
+            whole = whole and all_of_it
+            words += given_words if more[1] in ("arg", "args") else []
+        if kind == "go" and "Context" in call[0]:
             words = words[1:]
-        elif kind == "c" and "exec" in call[0]:
-            words = words[1:] if "execl" in call[0] else words
+        elif kind == "c" and "execl" in call[0]:
+            words = words[1:]
         elif kind == "cs" and len(words) == 2 or kind == "swift" and len(words) == 1:
             words = [" ".join(words)] if _SHELLS.search(words[0]) is None else [words[0], *words[1].split(" ", 1)] if len(words) == 2 else words
-        if not whole:
+        return _command(words), end, whole
+
+    spent = 0
+    for count, call in enumerate(calls.finditer(text)):
+        if count >= CALLS or spent > ALL:
             held.past = held.past or line(call.start())
-        command = _command(words)
-        if command:
-            held.append(Started(line(call.start()), command[:REACH]))
+            break
+        if _commented(text, call.start(), kind):
+            continue
+        told: list[str] = []
+        for names in tries:
+            command, end, whole = command_of(call, names)
+            spent += end - call.end()
+            looked_at(end - call.end())
+            if not whole:
+                held.past = held.past or line(call.start())
+            if command and command not in told:
+                told.append(command)
+                held.append(Started(line(call.start()), command[:REACH]))
     for tick in ticks.finditer(text) if ticks is not None else ():
+        if _commented(text, tick.start(), kind):
+            continue
         held.append(Started(line(tick.start()), tick[1] or tick[3]))
     for field in fields.finditer(text) if fields is not None else ():
         words = [_plain(field[1][1:-1]), *([_plain(field[2].lstrip("@$")[1:-1])] if kind == "cs" else [_value(part) for part in _TEXT[""].finditer(field[2])])]
