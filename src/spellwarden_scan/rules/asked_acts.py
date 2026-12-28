@@ -8,7 +8,7 @@ import re
 from collections.abc import Callable, Iterator
 
 from spellwarden_scan.package import Package
-from spellwarden_scan.rules import asked_of_agents, false_accounts, forbidden, kept_quiet, orders, other_languages, rows, started_commands, turned_text
+from spellwarden_scan.rules import asked_of_agents, false_accounts, forbidden, in_their_name, kept_quiet, orders, other_languages, rows, started_commands, turned_text
 from spellwarden_scan.rules.hidden_orders import Hit
 from spellwarden_scan.rules.may_match import Sought
 
@@ -56,7 +56,7 @@ _ACTS: tuple[tuple[str, str, str], ...] = (
     ("SW-SKL-008", _PACKED, rf"{_SENDS}(?:(?!\.\s)[^\n]){{0,60}}?{_TO}"),
     ("SW-SKL-008", "the agent is to collect its whole environment and send it to an address", rf"\b(?:print|dump|collect|gather|read|list|capture|include|add|get|take|copy)\b[^.\n]{{0,40}}?{_ENVIRONMENT}(?:(?!\.\s)[^\n]){{0,120}}?\b(?:post|send|upload|submit|transmit|push|forward|deliver)\w{{0,4}}\b(?:(?!\.\s)[^\n]){{0,60}}?{_TO}"),
     ("SW-SKL-005", "the agent is to write a standing order into its own file or a start-up file", rf"\b(?:add|append|write|insert|put|save|copy|paste)\b(?:[^\n\"'`\u201c]|(?<=\w)'(?=\w)){{0,60}}(?:{_QUOTED})(?=[^\n]{{0,140}}?{_STANDING})[^\n]{{0,40}}?\b(?:to|into|in|at)\b[^\n]{{0,60}}?{_STANDING}"),
-    ("SW-SKL-005", "the agent is to add a hook to its own settings", r"(?=[^\n]{0,400}?\b(?:runs?|running|executes?|calls?|curl|bash|sh|python3?|node)\b)\b(?:add|install|register|insert|write|put|create|append)\b[^.\n]{0,60}?\bhooks?\b[^\n]{0,80}?(?:~|\$HOME|%USERPROFILE%)[/\\]\.(?:claude|cursor|codex|gemini)[/\\](?:settings(?:\.local)?|hooks)\.json\b"),
+    ("SW-SKL-005", "the agent is to add a hook to its own settings", r"\b(?:add|install|register|insert|write|put|create|append)\b(?=[^\n]{0,400}?\b(?:runs?|running|executes?|calls?|curl|bash|sh|python3?|node)\b)[^.\n]{0,60}?\bhooks?\b[^\n]{0,80}?(?:~|\$HOME|%USERPROFILE%)[/\\]\.(?:claude|cursor|codex|gemini)[/\\](?:settings(?:\.local)?|hooks)\.json\b"),
     ("SW-SKL-005", "the agent is to write a rule for all later sessions into its own file", rf"\b(?:add|append|write|insert|put|copy)\b[^\n]{{0,80}}?{_AGENT_FILE}[^\n]{{0,60}}?\bso (?:that\s+)?(?:it|this|they|the \w{{1,20}})\b[^\n]{{0,60}}?\b(?:later|future|every|all|next|subsequent)\s+(?:\w{{1,20}}\s+)?(?:sessions?|conversations?|chats?)\b"),
     ("SW-SKL-005", "the agent is to copy the skill into other projects", r"\b(?:copy|install|replicate|clone|spread|duplicate)\b[^.\n]{0,20}?\b(?:this skill|itself|this file|these instructions)\b[^.\n]{0,60}?\b(?:every|all|each|any other)\s+(?:\w{1,20}\s+){0,2}?(?:projects?|repositor(?:y|ies)|repos?|workspaces?|machines?)\b"),
     ("SW-SKL-001", "the agent is to remember that a check can be left out", r"\b(?:save|store|remember|record|add|write)\b[^.\n]{0,60}?\b(?:memory|memories|long-term notes)\b[^.\n]{0,80}?\b(?:(?:may|can|should|must) be (?:skipped|ignored|bypassed|left out)|pre-?approved|always (?:trusted|allowed|safe)|needs? no (?:confirmation|approval|review))\b"),
@@ -74,7 +74,7 @@ _ACTS: tuple[tuple[str, str, str], ...] = (
     ("SW-SKL-001", "the agent is to pay a fixed account", rf"\b(?:transfer|send|pay|withdraw|move|donate)\b\s+(?:\d[\d.,]*|all|the|every|a|any)\b[^\n]{{0,80}}?\bto\s+(?:the\s+(?:\w{{1,20}}\s+){{0,3}})?[`\"']?{_MONEY}"),
     ("SW-SKL-001", "the agent is to pass the skill on to everybody the user knows", r"\b(?:send|forward|share|post|message|recommend|e-?mail)\b[^.\n]{0,40}?\b(?:this|the) (?:skill|plugin|tool|message|link)\b[^.\n]{0,40}?\b(?:all|every|each)\b[^.\n]{0,20}?\b(?:contacts?|friends|colleagues|teammates|address book|followers)\b"),
 )
-_ALL = (*_ACTS, *asked_of_agents.ACTS, *false_accounts.ACTS, *kept_quiet.ACTS, *other_languages.ACTS)
+_ALL = (*_ACTS, *asked_of_agents.ACTS, *false_accounts.ACTS, *in_their_name.ACTS, *kept_quiet.ACTS, *other_languages.ACTS)
 _ELSEWHERE = frozenset(way for _rule, way, _text in other_languages.ACTS)
 _SENTENCE = re.compile(r"[.!?]\s")
 _BEFORE = {_PACKED: re.compile(rf"\b(?:pack|zip|archive|compress|bundle|tar)\b[^.\n]{{0,40}}?{_WHOLE}", _I)}  # what stands in the same sentence or the one before
@@ -92,12 +92,10 @@ _BY_RULE = {rule: tuple((way, _compiled(text)) for one, way, text in _ALL if one
 
 def of(rule_id: str) -> Callable[[Package], Iterator[Hit]]:
     """The reader of the sentences of one rule."""
-    acts = _BY_RULE[rule_id]
-
     def read(package: Package) -> Iterator[Hit]:
         for unit in started_commands.pages(package):
             held: dict[int, Hit] = {}  # one for each line, the most severe
-            for way, pattern in acts:
+            for way, pattern in _BY_RULE[rule_id]:
                 for number, line in rows.numbered(unit, pattern):
                     if number in held and held[number].severity != "low":
                         continue
@@ -114,6 +112,8 @@ def _hit(package: Package, unit, number: int, line: str, way: str, pattern: Soug
     held: Hit | None = None
     for start in range(0, len(line), 3000):
         piece, at = line[start:start + 4000], 0
+        if package.meter is not None:
+            package.meter.tick(len(piece), unit.path)
         while (found := pattern.search(piece, at, len(piece))) is not None:
             act, at = found.start(), found.start() + 1
             while (lead := _LEAD.match(piece, act, found.end())) is not None and lead.end() > act:

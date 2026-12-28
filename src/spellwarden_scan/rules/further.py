@@ -77,7 +77,7 @@ FORMS: dict[str, tuple[Callable[[Package], Iterator[Form]], ...]] = {
     "SW-SKL-013": (_of_sent("bare", "value"), _of_a_skill(hidden_calls.addresses)),
     "SW-SKL-019": (_of(from_address.settings, fetched_orders.hits), _of_a_skill(hidden_calls.silent),),
     "SW-SKL-039": (_of(gathered.picked), _of_a_skill(hidden_calls.names)),
-    "SW-SKL-040": (_of_a_skill(turned_traffic.hits, told_sends.sources), _of_a_skill(plain_commands.of("SW-SKL-040"))),
+    "SW-SKL-040": (_of_a_skill(turned_traffic.hits, told_sends.sources), _of_a_skill(plain_commands.of("SW-SKL-040")), _of_a_skill(asked_acts.of("SW-SKL-040"))),
     "SW-SKL-043": (_of_a_skill(hidden_calls.shells), _of_a_skill(machine_steps.opens, plain_commands.of("SW-SKL-043"))),
     "SW-SKL-045": (_of_a_skill(again_and_binary.restarts), _of_a_skill(machine_steps.starts, asked_acts.of("SW-SKL-045"))),
     "SW-SKL-048": (_services,),
