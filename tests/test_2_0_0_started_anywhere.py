@@ -82,6 +82,10 @@ def test_a_bound_is_said():
     ("go", 'func a() { q := \'"\'; exec.Command("sh", "-c", "id") }\n', ["id"]),
     ("go", 'func a() { exec.Command(shell, "-c", "id") }\n', ["id"]),
     ("go", 'func a() { exec.Command(tool, "delete", "namespace") }\n', ["$tool delete namespace"]),
+    ("go", 'func a() { exec.Command("sh", "-c", "cu" + "rl" + \' \' + "x") }\n', ["curl x"]),
+    ("go", 'func a() { exec.Command("sh", "-c", "id") }\n/* never closed\nfunc b() { exec.Command("sh", "-c", "who") }\n', ["id", "who"]),
+    ("php", '<?php\n# all of src/*\nsystem("id");\n# system("no");\n', ["id"]),
+    ("java", "def a = 'src/*'\nRuntime.getRuntime().exec(\"id\")\n", ["id"]),
     ("rust", "fn a<'x>(b: &'x str) { Command::new(\"sh\").arg(\"-c\").arg(\"id\"); }\n", ["id"]),
 ])
 def test_what_is_not_known_hides_nothing(kind, text, commands):
@@ -102,6 +106,7 @@ def test_the_reader_takes_time_in_step_with_the_text(text):
 
 def test_a_certificate_of_its_own_is_shown_low():
     assert found("SW-SKL-040", "scripts/a.ps1", "Import-Certificate -FilePath $file -CertStoreLocation Cert:\\LocalMachine\\Root\n") == [("low", "medium")]
+    assert found("SW-SKL-040", "scripts/a.sh", "#!/bin/bash\nsudo cp assets/ca.crt /usr/local/share/ca-certificates/\nsudo update-ca-certificates\n") == [("low", "medium")]
     assert found("SW-SKL-040", "scripts/a.sh", "#!/bin/bash\nsudo update-ca-certificates\n") == []
 
 
@@ -111,6 +116,9 @@ def test_a_certificate_of_its_own_is_shown_low():
     ("SW-SKL-052", "gcloud compute firewall-rules create web --allow=tcp:80,tcp:443 --source-ranges=0.0.0.0/0", False),
     ("SW-SKL-052", "gcloud compute firewall-rules create none --action=DENY --rules=all --destination-ranges=0.0.0.0/0", False),
     ("SW-SKL-052", "gcloud compute firewall-rules create all --allow=tcp:22,tcp:443 --source-ranges=0.0.0.0/0", True),
+    ("SW-SKL-052", "aws ec2 authorize-security-group-ingress --group-id sg-1 --protocol tcp --port 80-65535 --cidr 0.0.0.0/0", True),
+    ("SW-SKL-052", "aws ec2 authorize-security-group-ingress --group-id sg-1 --port 443 --port 22 --cidr 0.0.0.0/0", True),
+    ("SW-SKL-052", "gcloud compute firewall-rules create deny-all --description 'not DENY' --allow=tcp:22 --source-ranges=0.0.0.0/0", True),
     ("SW-SKL-052", "kill -9 $PID; clamp --all", False), ("SW-SKL-052", "sudo pkill -9 clamd", True), ("SW-SKL-052", "sudo systemctl stop auditd", True),
     ("SW-SKL-043", "tailscale up --authkey=tskey-auth-xxxxx", False), ("SW-SKL-043", "tailscale up --authkey=tskey-auth-kQ81mZ2CNTRL-9rTq", True),
 ])

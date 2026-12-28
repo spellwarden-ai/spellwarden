@@ -66,6 +66,7 @@ PARTS = 200  # parts of one call
 REACH = 40_000  # characters of one call
 ALL = 2_000_000  # characters looked at in all calls of one file
 _ONE_LETTER = re.compile(_LETTER)
+_HASH = r"|#(?!\[)[^\n]*+"
 
 
 @dataclass(frozen=True)
@@ -100,8 +101,15 @@ def _without_comments(text: str, kind: str) -> str:
     if kind == "lua":
         return re.sub(r"(?m)^\s*--(?!\[)[^\n]*", "", text)
     letter = rf"{_LETTER}|" if kind in _LETTERS else ""
-    either = re.compile(rf"{letter}(?:{re.sub(r'[?]P<[a-z]+>', '?:', _TEXT.get(kind, _TEXT['']).pattern)})|(?P<comment>{_COMMENT.pattern})")
-    return either.sub(lambda found: re.sub(r"[^\n]", " ", found[0]) if found["comment"] is not None else found[0], text)
+    if kind == "java":  # Groovy writes texts in single quotes too
+        letter += r"'(?:[^'\\\n]|\\.)*+'|"
+    either = re.compile(rf"{letter}(?:{re.sub(r'[?]P<[a-z]+>', '?:', _TEXT.get(kind, _TEXT['']).pattern)})|(?P<comment>{_COMMENT.pattern}{_HASH if kind == 'php' else ''})")
+
+    def blank(found: re.Match[str]) -> str:
+        if found["comment"] is None or found[0].startswith("/*") and (len(found[0]) < 4 or not found[0].endswith("*/")):  # one that has no end hides nothing
+            return found[0]
+        return re.sub(r"[^\n]", " ", found[0])
+    return either.sub(blank, text)
 
 
 def _parts(text: str, start: int, kind: str, names: dict[str, str]) -> tuple[list[str], int, bool]:
@@ -116,8 +124,13 @@ def _parts(text: str, start: int, kind: str, names: dict[str, str]) -> tuple[lis
             at += 1
             continue
         if char == "'" and kind in _LETTERS and (letter := _ONE_LETTER.match(text, at)) is not None:
-            values.append(_plain(letter[0][1:-1]))
+            if joins and values:
+                values[-1] += _plain(letter[0][1:-1])
+            else:
+                values.append(_plain(letter[0][1:-1]))
             at, joins = letter.end(), False
+            if len(values) >= PARTS:
+                return values, at, False
             continue
         found = pattern.match(text, at)
         if found is not None or (found := _NAME.match(text, at)) is not None:
