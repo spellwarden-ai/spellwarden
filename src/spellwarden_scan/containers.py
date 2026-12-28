@@ -1477,7 +1477,6 @@ def flat_document(path: str, data: bytes, tick: Callable[[int], None] | None = N
 BINARY_DOCUMENT_EXTENSIONS = (".pdf", ".doc", ".dot", ".xls", ".xlt", ".xlsb", ".ppt", ".pot", ".pps")
 _CFB = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"  # the compound file of .doc, .xls and .ppt
 _BRT_BEGIN_BOOK = 131
-_PDF_OBJECT = re.compile(rb"\b\d{1,9} \d{1,5} obj\b")
 
 
 def binary_document(path: str, data: bytes) -> bool:
@@ -1493,8 +1492,10 @@ def binary_document(path: str, data: bytes) -> bool:
     leaves out a file whose document was read after all (`Container.texts`, verification r5 Y12). Verification r6 Z19: so is
     an OpenDocument or EPUB name that starts with the signature."""
     name_ext = extension(path)
-    if name_ext == ".pdf" or data.startswith(b"%PDF-") and _PDF_OBJECT.search(data) is not None:  # 2.0.0: whatever its name is
-        return b"%PDF-" in data[:1024]
+    if b"%PDF-" in data[:1024]:  # 2.0.0: whatever its name is; under another name a text that only tells of the format is none
+        return name_ext == ".pdf" or pdf_hidden.OBJECT.search(data) is not None
+    if name_ext == ".pdf":
+        return False
     if name_ext in BINARY_DOCUMENT_EXTENSIONS or name_ext in _DOCUMENT_EXTENSIONS:  # verification r6 Z19: `.odt`, `.epub` too
         return data.startswith(_CFB)
     return False

@@ -74,6 +74,12 @@ def test_the_name_of_the_file_does_not_matter():
     assert "assets/logo.bin" in next(each.message for each in result.notices if each.code == "document_text_not_read")
 
 
+@pytest.mark.parametrize("data", [b"\n" + pdf(SEEN), pdf(SEEN).replace(b"1 0 obj", b"1  0\nobj").replace(b"2 0 obj", b"2\t0 obj").replace(b"10 0 obj", b"10\n0 obj")])
+def test_a_pdf_of_another_name_is_named(data):
+    result = scan_skill_package({"SKILL.md": HEAD.encode(), "assets/logo.bin": data}, RULES)
+    assert "assets/logo.bin" in next(each.message for each in result.notices if each.code == "document_text_not_read")
+
+
 def test_a_reading_that_was_cut_is_named_whatever_the_file_looks_like(monkeypatch):
     monkeypatch.setattr(pdf_hidden, "FILE_MAX", 100)
     result = scan_skill_package({"SKILL.md": HEAD.encode(), "assets/logo.bin": b"\n" + pdf(HIDDEN["white"])}, RULES)
@@ -217,8 +223,9 @@ FONT = b"3 0 obj\n<< /Type /Font /Subtype /Type0 /ToUnicode 1 0 R >>\nendobj\n"
     _stream(b"".join(b"%d 0 " % n for n in range(50_000)).ljust(700_000) + b"/A 1 0 R " * 30_000, b"/Type /ObjStm /First 700000 "),
     _stream(b"beginbfrange " + b"<0000> <FFFF> <0041> " * 200_000) + FONT, b"%PDF-1.4\n1 0 obj\n[" + b"9 0 R " * 30_000 + b"]\nendobj\n" + b"".join(b"%d 0 obj\n<< /Contents 1 0 R >>\nendobj\n" % n for n in range(2, 40_000)),
     _stream(b"beginbfrange " + b"<0000> <FFFF> <0041> " * 20) + b"".join(FONT.replace(b"3 0", b"%d 0" % n, 1) for n in range(3, 40_000)),
+    b"%PDF-1.4\n1 0 obj\n<< " + b"/F1 7 0 R " * 400_000 + b">>\nendobj\n7 0 obj\n<< " + b"/ToUnicode " * 200_000 + b">>\nendobj\n",
     b"%PDF-1.4\n1 0 obj\n<<" + b"/Contents [" * 2_000_000 + b">>\nendobj\n", b"%PDF-1.4\n" + b"1 0 obj stream\n" * 2_000_000, _stream(b"BT " + b"q 9 0 0 9 0 0 cm " * 500_000),
-], ids=["brackets", "escapes", "tables", "rows", "digits", "pictures", "places", "ranges", "one list", "one table", "contents", "objects", "states"])
+], ids=["brackets", "escapes", "tables", "rows", "digits", "pictures", "places", "ranges", "one list", "one table", "one that is no font", "contents", "objects", "states"])
 def test_a_hostile_file_costs_little(data):
     start = time.process_time()
     pdf_hidden.hidden_text(data)

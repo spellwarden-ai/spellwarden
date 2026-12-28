@@ -30,7 +30,7 @@ PLACES_MAX = 8  # places of one piece
 PARENTS_MAX = 64  # steps from a page to the one that holds its box
 NEST_MAX = 28  # graphics states kept inside each other, as the format allows
 
-_OBJECT = re.compile(rb"(?<!\d)(\d{1,9})[\s]{1,4}\d{1,5}[\s]{1,4}obj\b")
+OBJECT = re.compile(rb"(?<!\d)(\d{1,9})[\s]{1,4}\d{1,5}[\s]{1,4}obj\b")
 _STREAM = re.compile(rb"\bstream\r?\n")
 _FILTER = re.compile(rb"/Filter\s{0,4}(?:\[([^\]]{0,200})\]|(/\w{1,20}))")
 _TO_UNICODE = re.compile(rb"/ToUnicode\s{1,4}(\d{1,9})\s{1,4}\d{1,5}\s{1,4}R")
@@ -345,7 +345,7 @@ class _Page:
 def _pieces(data: bytes, budget: Budget, tick: Callable[[int], None] | None) -> Iterator[tuple[int, bytes, bytes | None]]:
     """Each object: its number, what it says, and the bytes of its stream."""
     starts = []
-    for found in _OBJECT.finditer(data):
+    for found in OBJECT.finditer(data):
         if len(starts) >= OBJECTS_MAX:
             raise _Past
         starts.append((found.end(), int(found[1]), found.start()))
@@ -483,9 +483,15 @@ def _fonts(says: dict[int, bytes], streams: dict[int, tuple[bytes, bytes]], budg
     tables: dict[int, _Codes | None] = {}
     made: dict[int, _Codes] = {}  # by the stream: many fonts may name one
     fonts: dict[str, list[_Codes | None]] = {}
+    others = set[int]()  # what is named and is no font, looked at once
     for name, number in ((name.decode("latin-1"), int(each)) for head in says.values() for name, each in _NAMED.findall(head)):
-        head = says.get(number, b"")
+        budget.tokens -= 1
+        if budget.tokens <= 0:
+            raise _Past
+        if number in others:
+            continue
         if number not in tables:  # only the fonts that a page can use
+            head = says.get(number, b"")
             found = _TO_UNICODE.search(head)
             if found is not None and int(found[1]) in streams:
                 table = int(found[1])
@@ -495,6 +501,7 @@ def _fonts(says: dict[int, bytes], streams: dict[int, tuple[bytes, bytes]], budg
             elif b"/Font" in head and b"/Subtype" in head:
                 tables[number] = None
             else:
+                others.add(number)
                 continue
         known = fonts.setdefault(name, [])
         if len(known) < 8 and not any(each is tables[number] for each in known):
