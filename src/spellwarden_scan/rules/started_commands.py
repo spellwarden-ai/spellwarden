@@ -27,15 +27,22 @@ def pages(package: Package) -> Iterator[TextFile]:
 
 _SPEAKERS = frozenset({"grep", "egrep", "fgrep", "rg", "echo", "printf", "test", "["})
 _SPEAKS = re.compile(r"\b(?:e|f)?grep\b|\brg\b|\becho\b|\bprintf\b|\btest\b|\[")
-_INTO_A_SHELL = re.compile(r"\|\s*(?:sudo\s+)?(?:\S*/)?(?:ba|z|da|k)?sh\b|\beval\b|\bxargs\b|<\(")
+_SINGLE, _DOUBLE = re.compile(r"'[^']*'"), re.compile(r'"(?:[^"\\]|\\.)*"')
+_HANDS_ON = re.compile(r"\$\(|`|[<>]\(|\beval\b|<<")
+_PIPE = re.compile(r"(?<!\|)\|(?!\|)&?\s*")
+_FILTER = re.compile(r"(?:(?:e|f)?grep|rg|head|tail|wc|sort|uniq|cut|cat)\b(?!/)")  # what only passes text on or looks at it
+_INTO_A_FILE = re.compile(r">(?!\s*(?:/dev/(?:null|stdout|stderr)\b|&\s*[12]\b))")
 
 
 def for_good(command: str) -> bool:
     """Whether a command destroys what nothing brings back: a home or system folder, a disk, a database, a cluster's namespace."""
     if _FOR_GOOD.search(command) is None:
         return False
-    if _SPEAKS.search(command) is None or _INTO_A_SHELL.search(command) is not None:
+    if _SPEAKS.search(command) is None or len(command) > 20_000 or _HANDS_ON.search(_SINGLE.sub("''", command)) is not None:
         return True
+    bare = _DOUBLE.sub('""', _SINGLE.sub("''", command))
+    if _INTO_A_FILE.search(bare) is not None or any(_FILTER.match(bare, pipe.end()) is None for pipe in _PIPE.finditer(bare)):
+        return True  # what is said goes to something that may run it
     steps = command_texts.steps_of(textmap.Source("", "bash", "bash", command, 1))[0]  # `grep 'rm -rf /'` looks for the words
     return not steps or any(step.name.rpartition("/")[2] not in _SPEAKERS and _FOR_GOOD.search(" ".join((step.name, *step.words))) is not None for step in steps)
 

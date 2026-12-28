@@ -222,8 +222,8 @@ def kept_by(state: Any) -> dict[str, tuple[Value, str]]:
     return found
 
 
-def taken_up(kept: dict[str, tuple[Value, str]], texts: Sequence[Any]) -> Iterator[tuple[Any, dict[str, Value], list[str]]]:
-    """`(text, files, whose)` for each text that can send something and names one of these files."""
+def taken_up(kept: dict[str, list[tuple[Value, str]]], texts: Sequence[Any]) -> Iterator[tuple[Any, dict[str, Value], list[str], bool]]:
+    """`(text, files, whose, past)` for each text that can send something and names one of these files; `past` where it names more than are looked at."""
     leaves: dict[str, list[str]] = {}
     for place in kept:
         leaves.setdefault(place.rpartition("/")[2], []).append(place)
@@ -231,9 +231,11 @@ def taken_up(kept: dict[str, tuple[Value, str]], texts: Sequence[Any]) -> Iterat
         path, whole = text[0][0].path, "\n".join(source.text for source, _ in text)
         if fv.SEND_WORDS.search(whole) is None:
             continue
-        places = [place for leaf, held in leaves.items() if leaf in whole for place in held if kept[place][1] != path][:MOST]
+        named = {place: others for leaf, held in leaves.items() if leaf in whole for place in held if (others := [one for one in kept[place] if one[1] != path])}
+        places = sorted(named, key=lambda place: place not in whole)[:MOST]  # those with their whole path first
         if places:
-            yield text, {place: kept[place][0] for place in places}, list(dict.fromkeys(kept[place][1] for place in places))
+            files = {place: named[place][0][0] if len(named[place]) == 1 else replace(fv.join(value for value, _by in named[place]), name="", target=None) for place in places}
+            yield text, files, list(dict.fromkeys(by for place in places for _value, by in named[place])), len(named) > MOST
 
 
 def elsewhere(left: dict[str, tuple[Value, str]], texts: Sequence[Any], follow: Callable[[Any, dict[str, Value]], Iterator[Any]], more: list[tuple[str, int]]) -> Iterator[Any]:

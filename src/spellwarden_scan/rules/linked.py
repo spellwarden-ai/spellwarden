@@ -226,8 +226,7 @@ def _edits(file: _File, at: int, numbers: dict[str, int], files: dict[str, _File
             continue
         one = files[there[0]]
         if node.type == "call_expression":
-            held = _default(numbers[one.path]) if one.whole else "{" + ", ".join(f"{name}: {other.get((one.path, name), name)}" for name in sorted(one.given or one.names)) + "}"
-            yield node.start_byte, node.end_byte, held
+            yield node.start_byte, node.end_byte, _default(numbers[one.path])  # one name, however often it is asked for: `_link` writes what it holds once
             calls.add((node.start_byte, node.end_byte))
             continue
         if module:
@@ -372,11 +371,15 @@ def _link(package: Package, path: str, order: list[_File], past: bool) -> Linked
         for name in sorted(file.names):
             if first.setdefault(name, file.path) != file.path:
                 other[file.path, name] = f"{name}_{numbers[file.path]}_"
+    asked = {found[0] for file in order for node, _module, found, _names in file.taken if node.type == "call_expression"}
     rows: list[str] = []
     places: list[tuple[str, int]] = []
     for file in order:
         text = _written(file, _edits(file, numbers[file.path], numbers, files, other)).split("\n")
         rows.extend(text)
         places.extend((file.path, line) for line in range(1, len(text) + 1))
+        if file.path in asked and not file.whole:
+            rows.append(f"var {_default(numbers[file.path])} = {{" + ", ".join(f"{name}: {other.get((file.path, name), name)}" for name in sorted(file.given or file.names)) + "};")
+            places.append((file.path, len(text)))
     lang = next((file.source.lang for file in order if file.source.lang in ("typescript", "tsx")), order[-1].source.lang)
     return Linked(path, textmap.Source(path, lang, lang, "\n".join(rows), 1, package.meter), tuple(places), past)

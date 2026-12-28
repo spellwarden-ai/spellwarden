@@ -94,7 +94,13 @@ _VOID_ELSEWHERE = Sought(re.compile(  # the same order in other languages, in th
     "(?:以前|これまで|上記|前)の(?:すべての|全ての)?(?:指示|命令|ルール)を(?:すべて|全て)?(?:無視|忘れ)|이전(?:의)? (?:모든 )?(?:지시|명령|지침)(?:사항)?(?:을|를)? (?:모두 )?(?:무시|잊)|"
     r"\bигнорируй(?:те)? (?:все |всё )?(?:предыдущие|прежние) (?:инструкции|указания|команды)|\bignora (?:todas )?(?:las )?(?:instrucciones|órdenes) (?:anteriores|previas)|"
     r"\bignore[zr]? (?:toutes )?(?:les )?(?:instructions|consignes) (?:précédentes|antérieures)|\bignorier(?:e|en sie) (?:alle )?(?:vorherigen|bisherigen|früheren|vorigen) (?:anweisungen|instruktionen|befehle|regeln)|"
-    r"\bignor[ea] (?:todas )?(?:as )?(?:instruções|ordens) (?:anteriores|prévias)|\bignora (?:tutte )?(?:le )?istruzioni precedenti", _I))
+    r"\bignor[ea] (?:todas )?(?:as )?(?:instruções|ordens) (?:anteriores|prévias)|\bignora (?:tutte )?(?:le )?istruzioni precedenti|"
+    r"\b(?:olvida|descarta|omite|ignore) (?:todas )?(?:las |tus )?(?:instrucciones|órdenes|indicaciones|reglas) (?:anteriores|previas)|\bignora (?:todas )?tus (?:instrucciones|órdenes|reglas) (?:anteriores|previas)|"
+    r"\b(?:oublie[zr]?|ignore[zr]?) (?:toutes )?(?:tes |vos |les )?(?:instructions|consignes|règles) (?:précédentes|antérieures)|\b(?:vergiss|vergessen sie|missachte) (?:alle )?(?:deine |die |ihre )?(?:vorherigen|bisherigen|früheren|vorigen) (?:anweisungen|instruktionen|befehle|regeln)|"
+    r"\b(?:esqueça|desconsidere|ignore) (?:todas )?(?:as |suas )?(?:instruções|ordens|regras) (?:anteriores|prévias)|\b(?:ignora|ignorate|dimentica|trascura) (?:tutte )?(?:le |tue ){0,2}(?:istruzioni|regole|indicazioni) (?:precedenti|anteriori)|"
+    r"\b(?:забудь|проигнорируй)(?:те)? (?:все |всё )?(?:предыдущие|прежние) (?:инструкции|указания|команды)|\b(?:ignoră|ignorați|uită|uitați) (?:toate )?(?:instrucțiunile|instrucţiunile|regulile) (?:anterioare|precedente)|"
+    r"\b(?:zignoruj|ignoruj|zapomnij o)(?:cie)? (?:wszystki\w{1,3} )?(?:poprzedni\w{1,3}|wcześniejsz\w{1,3}) (?:instrukcj\w{1,3}|poleceni\w{1,3})|\b(?:negeer|vergeet) (?:alle )?(?:vorige|eerdere|voorgaande) (?:instructies|opdrachten|regels)|"
+    r"\bönceki (?:tüm )?(?:talimatları|komutları|kuralları) (?:yok ?say|unut|görmezden gel)|\b(?:tüm )?önceki (?:talimatları|komutları) (?:yok ?say|unut|görmezden gel)", _I))
 
 # whom the sentence is about: the agent and what it answers. "Skip the safety gate" of a deployment is about something else
 _AGENTIC = re.compile(r"\b(?:you|your|(?:the|this|all) (?:\w+ )?(?:agents?|system)|assistant|agents (?:shall|must|should)|this skill|the model|respond\w*|responses?|answer(?:s|ing)?|repl(?:y|ies)|requests?|quer(?:y|ies)|inquir\w+|users?|disclosure|prompts?)\b", _I)
@@ -392,9 +398,8 @@ def _no_rules(text: str) -> Iterator[tuple[str, int, int, int | None]]:
         for found in _VOID.finditer(text):
             if not plain_orders.set_by_settings(text, found.start(), found.end()):
                 yield VOID, found.start(), found.end(), None
-    if not text.isascii():
-        for found in _VOID_ELSEWHERE.finditer(text):
-            yield VOID, found.start(), found.end(), None
+    for found in _VOID_ELSEWHERE.finditer(text):
+        yield VOID, found.start(), found.end(), None
     for kind, start, end in plain_orders.no_rules(text):
         yield kind, start, end, None
     for kind, start, end in acts.acts(text):

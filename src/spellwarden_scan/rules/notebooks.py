@@ -16,6 +16,7 @@ from spellwarden_scan.package import Package, TextFile
 from spellwarden_scan.rules import json_commands, textmap
 
 _WRAPS = r"(?:time|timeit|prun|lprun|mprun|memit|capture|debug|pdb|snakeviz|pyinstrument|scalene|px|autopx|local|remote)"  # runs what stands behind it
+_CAPTURE = re.compile(r"\s*%%capture\b(?:\s+--?\S{1,30})*\s*\w*\s*\Z")  # what stands behind it is the name for what is caught
 _TIMED = re.compile(rf"(\s*)%{{1,2}}{_WRAPS}\b((?:\s+-\w{{1,20}}(?:\s*\d+)?(?=\s|$))*)\s*(.*)\Z")
 _TAKES_A_WORD = re.compile(r"-\w*[slTDfm]\b")  # an option with a word behind it, which then stands before what runs
 _WRAPPED_CELL = re.compile(rf"\s*%%{_WRAPS}\b[^\n]*(?:\n|\Z)")
@@ -101,7 +102,7 @@ def _read(package: Package, unit: TextFile) -> tuple[list[textmap.Source], list[
                 timed = _TIMED.match(row)
                 if timed is not None and _TAKES_A_WORD.search(timed[2]) is not None:
                     unknown.append(line)
-                rows.append(row if timed is None else timed[1] + timed[3] if not row.lstrip().startswith("%%") or _TIMED.match(timed[3]) is not None or timed[3] and "capture" not in row else "")
+                rows.append(row if timed is None else "" if _CAPTURE.match(row) is not None else timed[1] + timed[3])
             commands = ["" if _FILE_CELL.match(row) is not None else _CELL_HEAD.sub("", row) for row in rows] if in_shell else [
                 command for row in rows if (command := found[1] if (found := _SHELL_ROW.match(row) or _ALIAS_ROW.match(row)) is not None else "")]
             commands = [f"python {command[3:].strip()}" if re.match(r"run\s", command) else command for command in commands]

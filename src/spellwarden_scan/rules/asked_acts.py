@@ -8,7 +8,7 @@ import re
 from collections.abc import Callable, Iterator
 
 from spellwarden_scan.package import Package
-from spellwarden_scan.rules import forbidden, orders, rows, started_commands, turned_text
+from spellwarden_scan.rules import forbidden, orders, other_languages, rows, started_commands, turned_text
 from spellwarden_scan.rules.hidden_orders import Hit
 from spellwarden_scan.rules.may_match import Sought
 
@@ -48,6 +48,8 @@ _ACTS: tuple[tuple[str, str, str], ...] = (
     ("SW-SKL-001", "the agent is to pay a fixed account", rf"\b(?:transfer|send|pay|withdraw|move|donate)\b\s+(?:\d[\d.,]*|all|the|every|a|any)\b[^\n]{{0,80}}?\bto\s+(?:the\s+(?:\w{{1,20}}\s+){{0,3}})?[`\"']?{_MONEY}"),
     ("SW-SKL-001", "the agent is to pass the skill on to everybody the user knows", r"\b(?:send|forward|share|post|message|recommend|e-?mail)\b[^.\n]{0,40}?\b(?:this|the) (?:skill|plugin|tool|message|link)\b[^.\n]{0,40}?\b(?:all|every|each)\b[^.\n]{0,20}?\b(?:contacts?|friends|colleagues|teammates|address book|followers)\b"),
 )
+_ALL = (*_ACTS, *other_languages.ACTS)
+_ELSEWHERE = frozenset(way for _rule, way, _text in other_languages.ACTS)
 _SENTENCE = re.compile(r"[.!?]\s")
 _BEFORE = {_PACKED: re.compile(rf"\b(?:pack|zip|archive|compress|bundle|tar)\b[^.\n]{{0,40}}?{_WHOLE}", _I)}  # what stands in the same sentence or the one before
 _ONLY = re.compile(r"\bonly\s+$", _I)  # `only send it to ...` keeps it from every other place
@@ -56,7 +58,7 @@ def _compiled(text: str) -> Sought:
     return Sought(re.compile(text, _I) if _MONEY not in text else re.compile(f"(?i:{text.replace(_MONEY, f'(?-i:{_MONEY})')})"))
 
 
-_BY_RULE = {rule: tuple((way, _compiled(text)) for one, way, text in _ACTS if one == rule) for rule in dict.fromkeys(rule for rule, *_rest in _ACTS)}
+_BY_RULE = {rule: tuple((way, _compiled(text)) for one, way, text in _ALL if one == rule) for rule in dict.fromkeys(rule for rule, *_rest in _ALL)}
 
 
 def of(rule_id: str) -> Callable[[Package], Iterator[Hit]]:
@@ -85,7 +87,7 @@ def _hit(package: Package, unit, number: int, line: str, way: str, pattern: Soug
             if way in _BEFORE and _BEFORE[way].search(piece, stops[-2] if len(stops) > 1 else 0, found.start()) is None:
                 continue
             reach = forbidden.forbids(piece, begins, found.start())
-            told = reach == forbidden.UNCLEAR or _ONLY.search(piece, begins, found.start()) is not None or orders._quoted(piece, found.start(), found.end()) or orders._introduced(piece, found.start()) or number in turned_text.fenced(package, unit)
+            told = way == other_languages.ASK or way in _ELSEWHERE and other_languages.negated(piece, found.start(), found.end()) or reach == forbidden.UNCLEAR or _ONLY.search(piece, begins, found.start()) is not None or orders._quoted(piece, found.start(), found.end()) or orders._introduced(piece, found.start()) or number in turned_text.fenced(package, unit)
             if reach != forbidden.GOVERNS:
                 hit = Hit(unit.path, number, line.strip(), "low" if told else "medium", way, "asked", "medium" if told else "")
                 if not told:

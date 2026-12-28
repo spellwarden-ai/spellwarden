@@ -72,8 +72,8 @@ def test_the_list_is_kept_on_the_subject_and_filled_when_a_rule_needs_it(monkeyp
     assert package.shared == {}
     skill.skl_008_lines(package)
     # each kept on the package once
-    # 2.0.0: beside them what grades each line, `flow_hits` of the flow reader and the `skl_008_` tables
-    assert sorted(key for key in package.shared if not key.startswith(("flow_", "skl_008_", "program_lines"))) == kept
+    # 2.0.0: beside them what grades each line, `flow_hits` of the flow reader and the `skl_008_` tables, and the programs joined with what they import (`linked_`)
+    assert sorted(key for key in package.shared if not key.startswith(("flow_", "skl_008_", "program_lines", "linked_"))) == kept
     assert package.shared["skl_008"] == [("docs/note-1.md", 3, SEND)]
     again = skill._exfiltrating_commands(package)
     assert again is package.shared["skl_008"]

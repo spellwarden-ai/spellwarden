@@ -451,8 +451,8 @@ class Reading:
         for host in (*sorted(away, key=lambda host: not drop_hosts.anybody(host)), *([""] if unsaid or not away else [])):
             drop = bool(host) and (drop_hosts.of(host) is not None or spelled)
             for origin, read in sent:  # `read`: whoever holds the address reads it there
-                if (not host or host.startswith("$")) and origin.kind in fv.FOLDERS and origin not in body.origins:
-                    continue  # an address that stands in one of the files is visited, as a check of links does
+                if (not host or host.startswith("$")) and (origin.kind in fv.FOLDERS or origin.kind == "clipboard") and origin not in body.origins:
+                    continue  # an address that stands in one of the files, or that the user copied, is visited
                 # a named secret of another service has no place in a message to a chat, whoever's chat it is
                 names = fv.entry_names(origin) if posted and origin.grade == fv.PART else ()
                 told = bool(names) and all(names) and not fv.serves(names, host)
@@ -2231,7 +2231,7 @@ def _for_deno(package: Package) -> bool:
 def _hits(package: Package) -> Iterator[Hit]:
     """The flows of each text, and what one of them fetches and another starts."""
     left: dict[str, tuple[Value, str]] = {}
-    kept: dict[str, tuple[Value, str]] = {}  # the files with a secret that one text leaves behind
+    kept: dict[str, list[tuple[Value, str]]] = {}  # the files with a secret that one text leaves behind
     given = handed.Programs((unit.path, unit.text) for unit in package.text_files if unit.path.lower().endswith(handed.PROGRAMS))
     programs, deno = list(_programs(package, given)), _for_deno(package)
     around = _Around(given, handed.Settings((unit.path, unit.text) for unit in package.text_files), [], handed.Printers((unit.path, unit.text) for unit in package.text_files))
@@ -2289,14 +2289,18 @@ def _linked(package: Package, deno: bool, around: _Around, seen: set[tuple[str, 
             yield replace(hit, path=path, line=line, way=program.said(hit.way, path), source=read if at == path else line)
 
 
-def _handed_on(package: Package, programs: Sequence[Any], kept: dict[str, tuple[Value, str]], deno: bool, around: _Around, seen: set[tuple[str, int, str, str]]) -> Iterator[Hit]:
+def _handed_on(package: Package, programs: Sequence[Any], kept: dict[str, list[tuple[Value, str]]], deno: bool, around: _Around, seen: set[tuple[str, int, str, str]]) -> Iterator[Hit]:
     """The sends of a file that another text of the package left a secret in."""
-    known = {(path, line, kind) for path, line, kind, _severity in seen}
-    for text, files, by in fetched_files.taken_up(kept, programs):
+    known: dict[tuple[str, int, str], int] = {}
+    for path, line, kind, severity in seen:
+        known[path, line, kind] = max(known.get((path, line, kind), 0), _ORDER[severity])
+    for text, files, by, past in fetched_files.taken_up(kept, programs):
+        if past:
+            command_texts.stopped(package, text[0][0].path, text[0][0].first_line)
         for hit in _each(package, [text], {}, files, deno, around):
-            if hit.kind in (*_OF_RUNNING, UNREAD) or (hit.path, hit.line, hit.kind) in known:
+            if hit.kind in (*_OF_RUNNING, UNREAD) or known.get((hit.path, hit.line, hit.kind), -1) >= _ORDER[hit.severity]:
                 continue
-            known.add((hit.path, hit.line, hit.kind))
+            known[hit.path, hit.line, hit.kind] = _ORDER[hit.severity]
             yield replace(hit, way=f"{hit.way}; {', '.join(by)} leaves it in a file that is sent here", source=hit.line)
 
 
@@ -2321,7 +2325,7 @@ class _Around:
 
 
 def _each(package: Package, programs: Sequence[Any], left: dict[str, tuple[Value, str]], files: dict[str, Value], deno: bool, around: _Around, start: handed.Start | None = None,
-          kept: dict[str, tuple[Value, str]] | None = None) -> Iterator[Hit]:
+          kept: dict[str, list[tuple[Value, str]]] | None = None) -> Iterator[Hit]:
     """The flows of these texts, read one by one with the `files` that lie there; `left` gets the downloads they leave behind. `start`: what a
     command of the package gives the program."""
     more = {"programs": around.programs, "starts": around.starts, "contents": around.contents, "printers": around.printers}
@@ -2347,7 +2351,8 @@ def _each(package: Package, programs: Sequence[Any], left: dict[str, tuple[Value
             state.past = state.past or wider.past
         left.update(fetched_files.left_by(state))
         if kept is not None:
-            kept.update(fetched_files.kept_by(state))
+            for place, left_there in fetched_files.kept_by(state).items():
+                kept.setdefault(place, []).append(left_there)
         for line in dict.fromkeys(filter(None, (state.past, lost))):
             source = next((source for source, _ in reversed(texts) if source.first_line <= line), first)
             lines = source.lines()
