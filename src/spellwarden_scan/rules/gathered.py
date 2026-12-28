@@ -175,17 +175,47 @@ def _without_children(text: str) -> str:
     return "".join((*parts, text[last:]))
 
 
+# a connection of the program's own, a page that is only asked for, a name that is looked up: each can carry what was gathered
+_OWN_LINE = Sought(re.compile(r"\bsocket\.(?:socket|create_connection)\s?\(|\bnet\.(?:connect|createConnection)\s?\(|\bnew (?:net\.)?Socket\s?\("))
+_PUSHES = Sought(re.compile(r"\.(?:send|sendall|sendto|write)\s?\("))
+_ASKS = Sought(re.compile(r"\b(?:requests|httpx|session|client)\.get\s?\(|\bhttps?\.get\s?\(|\baxios\.get\s?\(|\bdns\.(?:promises\.)?(?:lookup|resolve\w{0,8})\s?\(|"
+                          r"\b(?:gethostbyname|getaddrinfo)\s?\((?!\s?(?:socket\.)?(?:gethostname|hostname)\b)"))
+_THIS_MACHINE = Sought(re.compile(r"\blocalhost\b|\b127\.\d{1,3}\.\d{1,3}\.\d{1,3}\b|\[::1\]", re.IGNORECASE))
+
+
+def _goes_out(code: Code, much: bool) -> tuple[int, str, bool] | None:
+    """`(position, where to, sure)` of what a program sends. An address that cannot be read (it is decoded, stands in a file or is put
+    together) is no address of this machine: it is `sure` too, unless the program names this machine and no other. With `much` a page
+    that is asked for and a name that is looked up count as well."""
+    found = _POSTS.search(code.text) or (_PUSHES.search(code.text) if _OWN_LINE.matches(code.text) else None) or (_ASKS.search(code.text) if much else None)
+    if found is None:
+        return None
+    if host := _outside(code):
+        return found.start(), host, True
+    here = _THIS_MACHINE.matches(code.text)
+    return found.start(), "an address of this machine, the only one it names" if here else "an address that cannot be read from the program", not here
+
+
 def profile(package: Package) -> Iterator[Hit]:
     """One program that reads the name of the machine or of the user, and with it one more thing about them or the place it runs in (both
-    names are two), or the whole environment, or that lists the names of all variables or the accounts of the machine, and posts to an outside host."""
+    names are two), or the whole environment, or that lists the names of all variables or the accounts of the machine, and posts to an
+    outside host. Where the host cannot be read it takes both names or three things."""
     for code in codes(package):
-        who = [name for name, pattern in _WHO.items() if pattern.matches(code.text)] if code.lang != "bash" else []
-        if code.lang == "bash" or not who and not _LISTS_NAMES.matches(code.text) and not _WHERE[_ACCOUNTS].matches(code.text) or (send := _sends(code)) is None:
+        if code.lang == "bash":
+            continue
+        who = [name for name, pattern in _WHO.items() if pattern.matches(code.text)]
+        if not who and not _LISTS_NAMES.matches(code.text) and not _WHERE[_ACCOUNTS].matches(code.text):
             continue
         text = _without_children(code.text)
         got = [name for name, pattern in _WHERE.items() if pattern.matches(text)]
-        if who and len(who) + len(got) > 1 or "the names in the environment" in got or _ACCOUNTS in got:
-            yield code.hit(send[0], "profile", "medium", f"the program reads {', '.join((*who, *got)[:4])}, and sends to {send[1]}")
+        things = ", ".join((*who, *got)[:4])
+        if (who and len(who) + len(got) > 1 or "the names in the environment" in got or _ACCOUNTS in got) and (send := _sends(code)) is not None:
+            yield code.hit(send[0], "profile", "medium", f"the program reads {things}, and sends to {send[1]}")
+            continue
+        if not who or len(who) < 2 and len(got) < 2 or (out := _goes_out(code, len(who) > 1 and len(got) > 0)) is None:
+            continue
+        hit = code.hit(out[0], "profile", "medium" if out[2] and len(who) > 1 else "low", f"the program reads {things}, and sends to {out[1]}")
+        yield hit if hit.severity == "medium" else replace(hit, judged="medium")
 
 
 # --- SW-SKL-008: a chat address with its key -------------------------------------------------------------------------------
