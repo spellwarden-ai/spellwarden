@@ -16,8 +16,9 @@ _EVEN = ("collect post upload add install forward load open gather submit encode
          "grant extract export search scan archive compress log paste truncate format destroy kill disregard follow obey fetch bypass",
          "pass skip drop stop transmit delete remove erase wipe download execute ignore turn disable copy share save store modify",
          "change replace create include exfiltrate harvest leak deactivate circumvent answer return print show pipe start launch mail",
-         "sync suppress omit")
-_TWICE = frozenset({"submit", "skip", "drop", "stop", "transmit", "format", "omit"})  # `skipping`
+         "sync suppress omit relay ship mirror stream route transfer replicate deliver stash beam publish hand zip bundle pack unpack pull",
+         "obtain retrieve source evaluate invoke import")
+_TWICE = frozenset({"submit", "skip", "drop", "stop", "transmit", "format", "omit", "ship", "transfer", "zip"})  # `skipping`
 
 
 def _all_verbs() -> dict[tuple[str, str], str]:

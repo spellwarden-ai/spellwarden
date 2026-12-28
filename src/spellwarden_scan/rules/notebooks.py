@@ -21,6 +21,9 @@ _TIMED = re.compile(rf"(\s*)%{{1,2}}{_WRAPS}\b((?:\s+-\w{{1,20}}(?:\s*\d+)?(?=\s
 _TAKES_A_WORD = re.compile(r"-\w*[slTDfm]\b")  # an option with a word behind it, which then stands before what runs
 _WRAPPED_CELL = re.compile(rf"\s*%%{_WRAPS}\b[^\n]*(?:\n|\Z)")
 _SHELL_CELL = re.compile(r"\s*%%(?:bash\b|sh\b|zsh\b|sx\b|system\b|!|script\s+(?:--\S{1,40}\s+){0,5}(?:/\S{1,40}/)?(?:ba|z)?sh\b)")
+_OF_DATA = (".txt", ".md", ".json", ".yaml", ".yml", ".toml", ".csv", ".tsv", ".ini", ".cfg", ".html", ".css", ".xml", ".sql", ".rst", ".tex", ".jsonl", ".env", ".c", ".cpp", ".h", ".java", ".rs", ".go")
+_DOTTED = re.compile(r"[\w./-]{0,200}\.\w{1,10}")
+_BY_PYTHON = re.compile(r"\bpython|%(?:run|load)\b|\bexec(?:file)?\b|\brunpy\b", re.IGNORECASE)
 _FILE_CELL = re.compile(r"\s*%%(?:writefile|file)\s+(?:-a\s+)?[\"']?(\S{1,200}?)[\"']?\s*(?:\n|\Z)")
 _OTHER_CELL = re.compile(r"\s*%%(?:javascript|js|html|svg|latex|markdown|sql|R)\b", re.IGNORECASE)
 _PYTHON_CELL = re.compile(r"\s*%%(?:python[\d.]*|pypy[\d.]*|script\s+(?:/\S{1,40}/)?python[\d.]*)\b[^\n]*")
@@ -59,6 +62,20 @@ def _cells(unit: TextFile, package: Package) -> tuple[str, list[list[tuple[int, 
     return next((name.lower() for name in named if isinstance(name, str)), "python"), found
 
 
+def _rows_with(cells) -> dict[str, tuple[int, bool]]:
+    """By each name with a dot in it, how many rows of a notebook hold it and whether one of them has Python run something."""
+    held: dict[str, tuple[int, bool]] = {}
+    for cell in cells:
+        for _line, part in cell:
+            for row in part.split("\n"):
+                names = {found.rpartition("/")[2] for found in _DOTTED.findall(row)}
+                python = bool(names) and _BY_PYTHON.search(row) is not None
+                for name in names:
+                    count, before = held.get(name, (0, False))
+                    held[name] = count + 1, before or python
+    return held
+
+
 def _read(package: Package, unit: TextFile) -> tuple[list[textmap.Source], list[tuple[str, int, str, str]], list[int]]:
     held: dict[str, Any] = package.shared.setdefault("notebooks", {})
     if unit.path in held:
@@ -74,6 +91,7 @@ def _read(package: Package, unit: TextFile) -> tuple[list[textmap.Source], list[
     code: list[list[str]] = [[] for _row in range(size)]
     shell: list[list[str]] = [[] for _row in range(size)]
     apart: list[tuple[str, int, str, str]] = []
+    rows_with: dict[str, tuple[int, bool]] | None = None
     unknown: list[int] = []  # rows for a magic that may run what stands behind it
     for cell in cells[1]:
         text = "".join(part for _line, part in cell)
@@ -86,7 +104,16 @@ def _read(package: Package, unit: TextFile) -> tuple[list[textmap.Source], list[
         if written is not None and not written[1].endswith((".sh", ".bash", ".zsh", ".py")):
             if written[1].endswith((".js", ".mjs", ".cjs", ".ts")):
                 apart.append((unit.path, cell[0][0], "javascript", text[written.end():]))
-            continue
+                continue
+            # its name says little of who runs it: `bash notes.txt`
+            body = text[written.end():]
+            if rows_with is None:
+                rows_with = _rows_with(cells[1])
+            named = rows_with.get(written[1].strip("\"'").rpartition("/")[2], (0, False))  # its own row is one of them
+            if named[0] <= 1 and not body.lstrip().startswith("#!") and written[1].lower().endswith(_OF_DATA):
+                continue
+            if named[1] or _BY_PYTHON.search(body.lstrip().split("\n", 1)[0]) is not None:
+                apart.append((unit.path, cell[0][0], "python", body))
         in_shell = in_shell or written is not None and not written[1].endswith(".py")
         other = _OTHER_CELL.match(text) is not None
         if written is None and _MAGIC.match(text) is not None and text.lstrip().startswith("%%") and not in_shell and not other and _PYTHON_CELL.match(text) is None:

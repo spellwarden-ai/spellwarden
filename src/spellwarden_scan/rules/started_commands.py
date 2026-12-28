@@ -40,12 +40,19 @@ _NESTED = re.compile(r"\$['({]|`|<<")
 _IN_MARKS = re.compile(r"\\[\s\S]?|\"")
 
 
-def _rows(command: str) -> list[str]:
+def _readings(command: str) -> list[list[str]]:
+    """Its rows. What stands inside another text or command has marks of its own, which nobody here follows: then with the notes, without them, and with
+    every row that ends in a backslash joined, and each of these is judged."""
+    if _NESTED.search(command) is None:
+        return [_rows(command)]
+    return [_rows(command), _rows(command, notes=True), command.replace("\\\n", "").split("\n")]
+
+
+def _rows(command: str, notes: bool = False) -> list[str]:
     """The rows of a text as a shell goes on from one to the next: without its notes, which end with their row whatever stands at its end, and
-    with a row that ends in a backslash joined to the next. Between marks a `#` begins no note, and a row stays a row."""
+    with a row that ends in a backslash joined to the next. Between marks a `#` begins no note, and a row stays a row. `notes`: they are kept."""
     out: list[str] = []
     at, mark, last = 0, "", "\n"  # the last sign that was kept: a note begins where a word would
-    plain = _NESTED.search(command) is None  # what stands inside another text or command has marks of its own: nothing is left out then
     while at < len(command):
         if mark == "'":
             end = command.find("'", at)
@@ -60,7 +67,7 @@ def _rows(command: str) -> list[str]:
         at = stop
         if found == "\\\n":
             continue
-        if found == "#" and plain and last in " \t\r\n;&|()":
+        if found == "#" and not notes and last in " \t\n;&|()":
             end = command.find("\n", at)
             at = len(command) if end < 0 else end
             continue
@@ -77,14 +84,17 @@ def _rows(command: str) -> list[str]:
 def for_good(command: str) -> bool:
     """Whether a command destroys what nothing brings back: a home or system folder, a disk, a database, a cluster's namespace."""
     if "\\\n" in command:  # a row that goes on in the next, in the middle of a word too
-        command = "\n".join(_rows(command))
+        return any(_for_good("\n".join(rows)) for rows in _readings(command))
+    return _for_good(command)
+
+
+def _for_good(command: str) -> bool:
     if _FOR_GOOD.search(command) is None:
         return False
     if _SPEAKS.search(command) is None or len(command) > 20_000:
         return True
     if "\n" in command and _TAKEN_TOGETHER.search(command) is None:  # each row by itself; a mark that stays open in one is judged as such
-        rows = _rows(command)
-        return len(rows) > 400 or any(for_good(row) for row in rows)
+        return any(len(rows) > 400 or any(_for_good(row) for row in rows) for rows in _readings(command))
     bare = _MARKED.sub(lambda found: "_" if found[1] is None else f"_{found[1]}_" if _HANDS_ON.search(found[1]) is not None else "_", command)  # one pass, as a shell reads its marks
     if "$'" in command or "'" in bare or '"' in bare or "#" in bare or _HANDS_ON.search(bare) is not None:  # a mark that nothing closes: nobody knows what stands in it
         return True

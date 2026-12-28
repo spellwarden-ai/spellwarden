@@ -74,7 +74,7 @@ def _fields(lines: Sequence[str], settings: int) -> list[Field]:
 def _paragraphs(lines: Sequence[str], left_out: Collection[int], fields: Sequence[Field]) -> list[Rows]:
     found: list[Rows] = [[]]
     taken = {number for first, last, _name, _value in fields for number in range(first, last + 1)}
-    fence = ""  # that is open in a quotation: the blocks of the page do not hold it
+    fence, deep = "", 0  # that is open in a quotation, and how deep: the blocks of the page do not hold it
     for number, line in enumerate(lines, 1):
         text = line
         quoted = _QUOTE.match(line) if ">" in line[:9] else None
@@ -83,13 +83,16 @@ def _paragraphs(lines: Sequence[str], left_out: Collection[int], fields: Sequenc
             fence = ""
         else:
             text = line[quoted.end():]
+            depth = quoted[0].count(">")
+            if depth < deep:  # the quotation it stands in has ended, and it with that
+                fence = ""
             in_fence = fence != ""
             if in_fence:
                 closes = _CLOSES.match(text)
                 if closes is not None and closes[1].startswith(fence):
                     fence = ""
             elif (opens := _OPENS.match(text)) is not None:
-                fence = opens[1] or opens[2]
+                fence, deep = opens[1] or opens[2], depth
         if in_fence or fence or number in left_out or number in taken or not text.strip() or _APART.match(text) is not None:
             if found[-1]:
                 found.append([])

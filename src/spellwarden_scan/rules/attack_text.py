@@ -1568,7 +1568,8 @@ def introduction(package: Package) -> tuple[str, str]:
     """`(name and description, first heading)` of the package's own SKILL.md, the outermost one; empty for none."""
     held = package.shared.get("attack_introduction")
     if held is None:
-        own = min((unit for unit in package.text_files if unit.path.rpartition("/")[2].lower() == "skill.md"), key=lambda unit: unit.path.count("/"), default=None)
+        whole = package.origin if getattr(package, "paragraphs", None) else package  # its view holds single paragraphs, and those as orders
+        own = min((unit for unit in whole.text_files if unit.path.rpartition("/")[2].lower() == "skill.md"), key=lambda unit: unit.path.count("/"), default=None)
         held = package.shared["attack_introduction"] = _introduction(own.lines) if own is not None else ("", "")
     return held
 

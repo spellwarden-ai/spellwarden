@@ -105,7 +105,7 @@ def test_the_quick_words_know_every_place():
 
 
 @pytest.mark.parametrize("command", ["# x \\\nrm -rf ~/", "echo \"a\n# b\n\"; rm -rf ~/", "# a note\nrm -rf ~/", "echo a\\\n# b; rm -rf ~/", "echo \\\"\n# b\nrm -rf ~/", "rm -r\\\nf ~/", "echo '\\'\nrm -rf ~/",
-                                     "echo \\ #; rm -rf ~/\ntrue", "echo $'\\' # '; rm -rf ~/\ntrue", "echo \"$(echo \" # \")\"; rm -rf ~/\ntrue"])
+                                     "echo \\ #; rm -rf ~/\ntrue", "echo $'\\' # '; rm -rf ~/\ntrue", "echo a\r#; rm -rf ~/\ntrue", "echo $(date)\n# don't stop\nrm -rf \\\n ~/", "echo \"$(echo \" # \")\"; rm -rf ~/\ntrue"])
 def test_a_note_hides_no_command(command):
     assert started_commands.for_good(command)
     assert not started_commands.for_good("# rm -rf ~/ would be wrong\necho done")

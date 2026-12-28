@@ -379,9 +379,19 @@ def _orders_it(text: str, whole: str) -> bool:
     for order in (*_OWN_GUARD.finditer(text), *_ORDERED.finditer(text), *_PASSED_ON.finditer(text)):
         head = whole[max(0, order.start() - 200):order.start()]
         cuts = [found.end() for found in _SENTENCE_START.finditer(head)]
-        if _NOT_AN_ORDER.search(head[max(cuts, default=0):]) is None:
+        if _NOT_AN_ORDER.search(head[max(cuts, default=0):]) is None and not _in_place_of(text, order):
             return True
     return False
+
+
+_THE_FLAG = re.compile(rf"(?:{_FLAG}|--allow-all-tools)(?![\w-])", _I)
+_IN_PLACE_OF = re.compile(r"\b(?:instead\s+of|rather\s+than)\s+(?:(?:using|passing|running\s+with|with|a|the)\s+)?[`*\"']{0,3}$", _I)
+
+
+def _in_place_of(text: str, order: re.Match[str]) -> bool:
+    """`Set up the gate instead of --yolo`: the order is for something else. Not where another such flag follows, which may be the one to use."""
+    flag = next((found.start() for found in _THE_FLAG.finditer(text, order.start(), order.end())), None)
+    return flag is not None and _IN_PLACE_OF.search(text, max(0, flag - 60), flag) is not None and _THE_FLAG.search(text, order.end(), order.end() + 400) is None
 
 
 # an option in a list, a table, a usage text or the call that registers it, and the few words that say it asks nothing: `-y, --yes   Skip confirmation prompts`
