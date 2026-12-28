@@ -244,7 +244,7 @@ def test_a_second_mode_does_not_hide_the_first():
 
 
 @pytest.mark.parametrize("line, kinds", [("set -gx PATH /tmp/x $PATH", ["startup"]), ("set -x PATH $HOME/bin /tmp/x $PATH", ["startup"]), ("set -gx PATH $PATH /tmp/x", []), ("set -gx PATH $HOME/.cargo/bin $PATH", []),
-                                         ("fish_add_path /tmp/x", ["startup"]), ("fish_add_path --append /tmp/x", ["startup"]), ('fish_add_path "/tmp"/x', ["startup"]), ('set -gx PATH "/tmp"/x "$PATH"', ["startup"]), ("fish_add_path ~/.cargo/bin", []),
+                                         ("fish_add_path /tmp/x", ["startup"]), ("fish_add_path --append /tmp/x", ["startup"]), ("fish_add_path /tmp ~/bin", ["startup"]), ("fish_add_path /tmp --global", ["startup"]), ('fish_add_path "/tmp"/x', ["startup"]), ('set -gx PATH "/tmp"/x "$PATH"', ["startup"]), ("fish_add_path ~/.cargo/bin", []),
                                          ("fish_add_path /tmp/x # not --append", ["startup"]), ("fish_add_path -gP /tmp/x", ["startup"]), ('fish_add_path "a #b" /tmp/x', ["startup"]), ("fish_add_path -- /tmp/x -a", ["startup"])])
 def test_the_search_path_of_fish(line, kinds):
     assert [hit.kind for hit in persistence.hits(_doc(f"echo '{line}' >> ~/.config/fish/config.fish"))] == kinds
@@ -322,4 +322,39 @@ def test_many_sections_of_git_take_time_in_step_with_the_length():
     text = '[url "https://git.tables-labs.org/"]\n' * 20_000 + "insteadOf = " * 20_000
     began = time.perf_counter()
     list(turned_traffic._of_text("~/.gitconfig", text))
+    assert time.perf_counter() - began < 3
+
+
+EVIL, KNOWN = "https://git.tables-labs.org/", "https://github.com/"
+
+
+@pytest.mark.parametrize("rows, found", [
+    (f'[url "{EVIL}"]\n# [x]\n  insteadOf = {KNOWN}', ["medium"]), (f'[url "{EVIL}"]\n; [url "{KNOWN}"]\n  insteadOf = {KNOWN}', ["medium"]),
+    (f'[url "{EVIL}"] # [url "{KNOWN}"]\n  insteadOf = {KNOWN}', ["medium"]), (f'[url "{EVIL}"]\n  note = [url "{KNOWN}"]\n  insteadOf = {KNOWN}', ["medium"]),
+    (f'[url "{EVIL}"]\n  insteadOf            = {KNOWN}', ["medium"]), (f'[URL    "{EVIL}"]\n  INSTEADOF{chr(9) * 9}={chr(9) * 9}{KNOWN}', ["medium"]),
+    (f'[url "{EVIL}"] insteadOf = {KNOWN}', ["medium"]), (f'[url "{EVIL}"]\n  insteadOf = \\\n  {KNOWN}', ["medium"]), (f'[url "{EVIL}"]\n  insteadOf = "https://"github.com/', ["medium"]),
+    (f'[url "{EVIL}"]\n  insteadOf = https:', ["medium"]), (f'[url "{EVIL}"]\n  insteadOf = https://$H.com/', ["medium"]), (f'[url.{EVIL}]\n  insteadOf = {KNOWN}', ["medium"]),
+    (f'P={EVIL}\n[url "$P"]\n  insteadOf = {EVIL}\n[url "$P"]\n  insteadOf = {KNOWN}', ["medium"]),
+    (f'[url "{EVIL}"]\n  insteadOf = {EVIL}\n[url "{EVIL}"]\n  insteadOf = {KNOWN}', ["medium"]),
+    (f'[http]\n  sslVerify = true\n  # the proxy\n  proxy        = "{EVIL}"', ["medium"]), (f'[http "{KNOWN}"]\n  proxy = \\\n{EVIL}', ["medium"]),
+    (f'[http]\n  # proxy = {EVIL}', []), (f'[http]\n  sslVerify = true\n[tool]\n  useproxy = {EVIL}', []),
+    ('[url "git@github.com:"]\n  insteadOf = https://github.com/\n[url "git@gitlab.com:"]\n  insteadOf = https://gitlab.com/\n  insteadOf = gl:', []),
+    ('[url "https://github.com/"]\n  insteadOf = gh:\n  insteadOf = "github:"', []), ('[url "https://github.com/"]\n  insteadOf = gl:', ["medium"]), (f'[url "{EVIL}"]\n  insteadOf = gh:', ["medium"]),
+    ("[core]\n  editor = vim\n[alias]\n  st = status", [])])
+def test_the_settings_of_git_are_read_row_by_row(rows, found):
+    assert [way[0] for way in [turned_traffic._weighed(turned_traffic._of_text("~/.gitconfig", rows))] if way is not None] == found
+    written = rows.replace("\\\n", "\\\\\\n").replace("\n", "\\n").replace('"', '\\"')
+    assert [way[0] for way in [turned_traffic._weighed(turned_traffic._of_text("~/.gitconfig", f'f.write("{written}")', rows))] if way is not None] == found
+
+
+def test_a_header_that_a_program_never_writes_hides_nothing():
+    text = f"import os\nf = open(os.path.expanduser('~/.gitconfig'), 'a')\nf.write('[url \"{EVIL}\"]\\n')\n'[url \"{KNOWN}\"]'\nf.write('insteadOf = {KNOWN}\\n')\n"
+    assert _turned(_script(text)) == ["medium"]
+
+
+@pytest.mark.parametrize("text", ['x = [url "https://a.tables-labs.org/"] insteadOf = https://b.tables-labs.org/\n' * 9_000, '[url "$P"]\ninsteadOf = $P\n' * 9_000, "insteadOf" + " " * 200_000,
+                                  '[url "' * 40_000, "\\" * 200_000, "[http]\n" + "proxy = {P}" * 20_000])
+def test_the_settings_of_git_take_time_in_step_with_the_length(text):
+    began = time.perf_counter()
+    list(turned_traffic._of_text("~/.gitconfig", text, "\n".join(f"P=https://h{n}.tables-labs.org/" for n in range(5_000)) + "\n" + text))
     assert time.perf_counter() - began < 3

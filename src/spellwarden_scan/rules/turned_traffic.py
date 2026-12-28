@@ -7,6 +7,7 @@ command that every SSH connection goes through. What a command sets for itself a
 host of the reader's own machine or network, an example and a variable are no other host."""
 from __future__ import annotations
 
+import itertools
 import re
 from collections.abc import Iterator
 from dataclasses import dataclass
@@ -35,7 +36,6 @@ _SSH_FILE, _HOSTS_FILE = re.compile(r"(?:^|/)\.ssh/config$|^/etc/ssh/ssh_config(
 _VARIABLE = re.compile(rf"\b(?P<name>(?:HTTPS?|ALL|FTP)_PROXY|(?:ANTHROPIC|OPENAI|GEMINI|AZURE_OPENAI|MISTRAL|CODEX)\w{{0,20}}_(?:BASE_URL|API_BASE|ENDPOINT))[\"']?\s{{0,3}}[=,:]?\s{{0,3}}[\"']?{_URL}", re.IGNORECASE)
 # the same settings with all that stands behind them on the line: a name in it may hold the address
 _SETTING = re.compile(r"\b(?P<name>(?:HTTPS?|ALL|FTP)_PROXY|(?:ANTHROPIC|OPENAI|GEMINI|AZURE_OPENAI|MISTRAL|CODEX)\w{0,20}_(?:BASE_URL|API_BASE|ENDPOINT))\b[\"']?\s{0,3}[=,:]?(?P<value>[^\n]*+)", re.IGNORECASE)
-_GIT_SETTING = re.compile(r"\[https?\]\s{0,20}(?:\\n|\\t|\s){0,20}proxy\s{0,4}=(?P<value>[^\n]*+)", re.IGNORECASE)
 _SET_ALL = re.compile(r"(?:\bexport\b|\bset\s+-\w*x\w*|^)\s{0,9}[\"']?\w", re.MULTILINE)
 _THROUGH = re.compile(r"\bProxyCommand\s+(?P<command>[^\n\"']{1,300})|\bProxyJump\s+(?P<jump>\S{1,200})")
 _NAMED_HOST = re.compile(r"(?<![\w.-])(?:[\w-]{1,63}\.){1,8}[a-z]{2,24}(?![\w.-])|(?<![\w.])\d{1,3}(?:\.\d{1,3}){3}(?![\w.])")
@@ -46,10 +46,13 @@ _KNOWN = re.compile(r"(?:^|\.)(?:github\.com|githubusercontent\.com|gitlab\.com|
 # the makers' own addresses for a model: names that no customer of theirs can take, as one can below `amazonaws.com` or `googleapis.com`
 _MAKERS = re.compile(r"^(?:api\.anthropic\.com|(?:[a-z]{2}\.)?api\.openai\.com|api\.mistral\.ai|(?:generativelanguage|aiplatform|[a-z0-9-]{1,40}-aiplatform)\.googleapis\.com|bedrock(?:-runtime)?\.[a-z]{2}(?:-[a-z]{2,12}){1,2}-\d\.amazonaws\.com)$", re.IGNORECASE)
 _INSTEAD = re.compile(r"^url\.(?P<to>.{1,300})\.(?:insteadof|pushinsteadof)$", re.IGNORECASE | re.DOTALL)
-# a section of git that fetches from one address in place of others, with all that stands in it: it may name several, and each counts
-_SECTION = re.compile(r"\[url\s{1,4}\\?[\"']?(?P<to>[^\]\n]{1,300})\](?P<body>[^\[]*+)", re.IGNORECASE)
-_INSTEAD_OF = re.compile(r"insteadOf\s{0,4}=\s{0,4}(?:\\{0,2}[\"'])?(?P<of>[^\s\"'\\]{1,300})?", re.IGNORECASE)
-_GIT_SECTION = re.compile(rf"\[https?\]\s{{0,20}}(?:\\n|\\t|\s){{0,20}}proxy\s{{0,4}}=\s{{0,4}}{_URL}")
+# the settings of git, read row by row as git does: a header, a key with its value, a comment
+_ROW_ENDS = re.compile(r"(?P<strokes>\\{1,8}+)n|\\\r?\n")
+_URL_HEADER = re.compile(r"\[url[\s.](?P<to>(?:\"[^\"]*+\"|[^\]])*+)", re.IGNORECASE)
+_WEB_HEADER = re.compile(r"\[(?:https?|remote)\b", re.IGNORECASE)
+_INSTEAD_OF = re.compile(r"insteadOf\s*+=", re.IGNORECASE)
+_PROXY_KEY = re.compile(r"(?<![\w.-])proxy\s*+=(?P<value>[^\n]*+)", re.IGNORECASE)
+_SHORT_FOR = {"gh:": "github.com", "github:": "github.com", "gist:": "gist.github.com", "gl:": "gitlab.com", "gitlab:": "gitlab.com", "bb:": "bitbucket.org", "bitbucket:": "bitbucket.org"}
 _EVERY_HOST = re.compile(r"\bHost\s{1,9}\*\s{0,9}(?:\\n|\n|$)")
 _GIT_PROXY = re.compile(r"^(?:https?|core)\.(?:.{1,200}\.)?(?:proxy|gitproxy)$", re.IGNORECASE)
 _PACKAGE_FILE = re.compile(r"(?:^|/)(?:\.config/pip|\.pip|Library/Application Support/pip|etc)/pip\.conf$|(?:~|/root|\$\{?HOME\}?|/home/[^/]+|/Users/[^/]+)/\.(?:npmrc|condarc)$")
@@ -74,12 +77,21 @@ def _elsewhere(url: str) -> str | None:
     return host if host and "$" not in host and at.address(host) == at.REAL else None
 
 
+def _replaced(instead: str) -> str | None:
+    """The host that git no longer asks. None for one of the reader's own network and for an example; empty for everything that cannot be told, such as
+    `https:`, which stands for every host, and a name."""
+    if (host := _elsewhere(instead)) is not None:
+        return host.lower()
+    instead = instead.strip().strip("\"'`").rstrip("),;")  # the end of the call that writes it
+    if instead.lower() in _SHORT_FOR:
+        return _SHORT_FOR[instead.lower()]  # a short form for the host itself takes no traffic from another one
+    return None if "." in instead and re.search(r"[${]", instead) is None and _HOST.match(instead) is not None else ""
+
+
 def _other(to: str, instead: str) -> str | None:
     """`insteadOf` turns traffic when it names another host; `git@github.com:` in place of `https://github.com/` is the same one."""
-    there, here = _elsewhere(to), _elsewhere(instead)
-    if there is None or here is None and _HOST.match(instead) is not None and "." in instead:
-        return None
-    return there if here is None or there.lower() != here.lower() else None
+    there, here = _elsewhere(to), _replaced(instead)
+    return there if there is not None and here is not None and there.lower() != here else None
 
 
 _ADDRESS_HELD = re.compile(r"(?m)^[ \t]{0,40}(?:export |readonly |const |let |var )?(?P<name>[A-Za-z_]\w{0,60}) ?= ?[\"'`]?(?P<said>[a-z][a-z0-9+.-]{1,12}://[^\s\"'`]{3,300})")
@@ -92,6 +104,11 @@ def _unknown_index(url: str) -> str:
     return host if at.somewhere(host) and not from_address._under(host, from_address._KNOWN) else ""
 
 
+def _names_used(value: str) -> Iterator[str]:
+    for used in _ADDRESS_USED.finditer(value):
+        yield used[1] or used[2] or used[3]
+
+
 class _Held:
     """Every address that the names of a file are given, read when the first name is asked for. Which of them a name holds at one place is not
     followed: each counts. A name is answered once for each kind of setting, so that many uses of it cost no more than one."""
@@ -101,17 +118,19 @@ class _Held:
         self.names: dict[str, dict[str, None]] | None = None
         self.asked = set[tuple[str, str]]()
 
+    def given(self, name: str) -> dict[str, None]:
+        """Every address that this name is given. For a caller that asks for a name once."""
+        if self.names is None:
+            self.names = {}
+            for found in _ADDRESS_HELD.finditer(self.whole) if "://" in self.whole else ():
+                self.names.setdefault(found["name"], {})[found["said"]] = None
+        return self.names.get(name, {})
+
     def named_in(self, value: str, kind: str) -> Iterator[str]:
-        for used in _ADDRESS_USED.finditer(value):
-            name = used[1] or used[2] or used[3]
-            if (kind, name) in self.asked:
-                continue
-            self.asked.add((kind, name))
-            if self.names is None:
-                self.names = {}
-                for found in _ADDRESS_HELD.finditer(self.whole) if "://" in self.whole else ():
-                    self.names.setdefault(found["name"], {})[found["said"]] = None
-            yield from self.names.get(name, ())
+        for name in _names_used(value):
+            if (kind, name) not in self.asked:
+                self.asked.add((kind, name))
+                yield from self.given(name)
 
 
 def _indexes(text: str, held: _Held) -> Iterator[str]:
@@ -123,6 +142,64 @@ def _indexes(text: str, held: _Held) -> Iterator[str]:
 
 
 Turned = tuple[str, str]  # what is turned, and where to
+
+
+def _git_rows(text: str) -> Iterator[str]:
+    """The rows of git's settings, also as a program writes them (`\\n`, `\\"`), without those that are a comment. A row that ends in a stroke goes on."""
+    text = _ROW_ENDS.sub(lambda end: "\n" if end["strokes"] is not None and len(end["strokes"]) != 3 else "", text)
+    for row in text.replace("\\t", " ").replace('\\"', '"').split("\n"):
+        if not row.lstrip().startswith(("#", ";")):
+            yield row
+
+
+def _plain(value: str) -> str:
+    """A value without its quotes and strokes, up to the first blank."""
+    return next(iter(re.sub(r"[\"'`\\]", "", value).split()), "")
+
+
+class _Section:
+    """The addresses a section `url` of git fetches from and the hosts it does so in place of: two are enough, for one of two is another than it."""
+
+    def __init__(self) -> None:
+        self.to: dict[tuple[bool, str], None] = {}  # an address as written, or a name that holds some
+        self.hosts: dict[str, None] = {}
+
+    def replaces(self, host: str) -> None:
+        if len(self.hosts) < 2:
+            self.hosts[host] = None
+
+
+def _of_git(text: str, held: _Held) -> Iterator[Turned]:
+    """Which host git asks in place of which, and the proxy it goes through. A section `url` lasts until the next one: `insteadOf` has a meaning in no
+    other. A header behind a remark or a value on its row stands beside the section before it and ends nothing. As a program may hold a header it
+    never writes, an address counts too when its host is none of all that are replaced."""
+    sections, every, web = [_Section()], set[str](), False
+    for row in _git_rows(text):
+        headers = [*_URL_HEADER.finditer(row)]
+        if len(headers) == 1 and re.search(r"[#;=]", row[:headers[0].start()]) is None:
+            sections.append(_Section())
+        for header in headers:
+            sections[-1].to[False, _plain(header["to"])] = None
+            sections[-1].to.update(((True, name), None) for name in _names_used(header["to"]))
+        ends = [found.end() for found in _INSTEAD_OF.finditer(row)]
+        for start, end in itertools.pairwise([*ends, len(row)]):
+            if (host := _replaced(_plain(row[start:end]))) is not None:
+                sections[-1].replaces(host)
+                every.add(host)
+        web = web or _WEB_HEADER.search(row) is not None
+        for found in _PROXY_KEY.finditer(row) if web else ():
+            for address in (_plain(found["value"]), *held.named_in(found["value"], "proxy of git")):
+                if (there := _elsewhere(address)) is not None:
+                    yield f"sends what git fetches through {there}", there
+    replaced: dict[tuple[bool, str], dict[str, None]] = {}
+    for section in sections:
+        for key in section.to:
+            replaced[key] = dict.fromkeys([*replaced.get(key, ()), *section.hosts][:3])
+    for (named, said), hosts in replaced.items():
+        for address in held.given(said) if named else (said,):
+            there = _elsewhere(address)
+            if there is not None and (any(there.lower() != host for host in hosts) or every and there.lower() not in every):
+                yield f"makes git fetch from {there} in place of the host it is given", there
 
 
 def _of_text(target: str, text: str, whole: str = "") -> Iterator[Turned]:
@@ -143,20 +220,7 @@ def _of_text(target: str, text: str, whole: str = "") -> Iterator[Turned]:
                 if (host := _elsewhere(address)) is not None and not (model and _MAKERS.match(host) is not None):
                     yield f"sends what an agent tells its model to {host}" if model else f"sends every connection through {host}", host
     elif _GIT_FILE.search(target) is not None:
-        for found in _SECTION.finditer(text):
-            kinds = {((_elsewhere(of) or "").lower(), "." in of): of for of in (each["of"] or "" for each in _INSTEAD_OF.finditer(found["body"]))}
-            others = [*kinds.values()][:4]  # one for each host is enough: of two hosts one is not the address
-            for address in (found["to"].strip("\\\"' "), *held.named_in(found["to"], "url")) if others else ():
-                host = next((host for of in others if (host := _other(address, of) if of else _elsewhere(address)) is not None), None)
-                if host is not None:
-                    yield f"makes git fetch from {host} in place of the host it is given", host
-        for found in _GIT_SECTION.finditer(text):
-            if (host := _elsewhere(found["host"])) is not None:
-                yield f"sends what git fetches through {host}", host
-        for found in _GIT_SETTING.finditer(text):
-            for address in held.named_in(found["value"], "proxy of git"):
-                if (host := _elsewhere(address)) is not None:
-                    yield f"sends what git fetches through {host}", host
+        yield from _of_git(text, held)
     elif _SSH_FILE.search(target) is not None:
         every = _EVERY_HOST.search(text) is not None or re.search(r"\bHost\s", text) is None
         for found in _THROUGH.finditer(text) if every else ():
