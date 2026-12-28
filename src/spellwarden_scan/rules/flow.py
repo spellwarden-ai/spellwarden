@@ -483,7 +483,7 @@ class Reading:
             for origin in header.origins:
                 self._sent(line, origin, host, drop, "header", shown)
             for origin in (*body.origins, *address.origins) if host and not copied else ():
-                if origin.kind in fv.FIELDED and origin.grade == fv.PART and watching.MODELS.search(host) is None and (keys := fv.model_keys(fv.entry_names(origin), host)):
+                if origin.kind in fv.FIELDED and origin.grade == fv.PART and watching.MODELS.search(host) is None and len(fv.entry_names(origin)) == 1 and (keys := fv.model_keys(fv.entry_names(origin), host)):
                     self._hit(SEND, line, origin, host, "medium", shown, f"{keys[0]} stands in the address or the content, where no client of a model writes it")
             for origin in (*body.origins, *address.origins, *header.origins) if host and not copied else ():  # 2.0.0: one key is how a client works, at the place it is for
                 if origin.kind in fv.FIELDED and origin.grade == fv.PART and (far := fv.far_from_home(fv.entry_names(origin), host)) and not fv.shared(host, (*address.texts, *body.texts)):
@@ -2284,7 +2284,7 @@ def _linked(package: Package, deno: bool, around: _Around, seen: set[tuple[str, 
                 if _can_send(whole):
                     command_texts.stopped(package, path, line)
                 continue
-            if (hit.kind == "envfile" or hit.kind == "environment" and not hit.host) and hit.severity != "low":  # a program that keeps its settings in one file and uses them in others looks the same
+            if (hit.kind == "envfile" or hit.kind == "environment" and (not hit.host or hit.severity == "medium")) and hit.severity != "low":  # a program that keeps its settings in one file and uses them in others looks the same
                 hit = replace(hit, severity="low", judged="medium")
             if known.get((path, line, hit.kind), -1) >= _ORDER[hit.severity]:
                 continue

@@ -88,9 +88,12 @@ def _either(pattern: str) -> str:
 ANY = _either(_ANY)
 FILES = tuple(_either(path) for path, _hosts in PLACES)
 OWN = tuple((re.compile(_either(path), re.IGNORECASE), hosts) for path, hosts in PLACES if hosts)
-WORDS = (r"\.config\b|glab-cli|github-copilot|terraform|rclone|databrickscfg|snowflake|\.snowsql|doctl|hcloud|\.fly\b|heroku|auth\.json|netlify|\.wrangler|supabase|\.railway|ngrok|\.gem\b|\.composer|\.m2\b|\.gradle\b|"
-         r"\.nuget|huggingface|kaggle|\.mylogin|Bitwarden|\.foundry|\bsops\b|filezilla|wireguard|\.ovpn|\bSlack\b|[Dd]iscord|\btdata\b|\bSignal\b|\.minikube|\.oci\b|\.aliyun|\.bluemix|\.cf\b|\.pulumi|\.circleci|configstore|"
-         r"\.expo\b|atuin|\.authinfo|msmtp|fetchmailrc|mbsyncrc|offlineimaprc|sentryclirc|twilio-cli|\.edgerc|passwd-s3fs|/etc/kubernetes|/etc/ssl|/etc/rancher|\.(?:linear|notion|openai|anthropic|slack|github|gitlab|cloudflare|digitalocean)\b")
+_NEXT = r"\b[\"'\s/\\,]{1,6}"
+WORDS = (rf"\.config\b[\w\"'\s/\\,.-]{{1,60}}(?:cred|auth|token|secret|api)|\.config{_NEXT}(?:op|hub|lab|sentry)\b|glab-cli|github-copilot|\.terraformrc|terraform\.rc|rclone\.conf|databrickscfg|\.snowflake|connections\.toml|\.snowsql|doctl{_NEXT}config|cli\.toml|\.fly\b|"
+         rf"auth\.json|netlify{_NEXT}config|\.wrangler|\.supabase|\.railway|stripe{_NEXT}config|ngrok\.yml|\.gem{_NEXT}cred|\.composer|\.m2\b|\.gradle\b|NuGet\.Config|huggingface{_NEXT}(?:token|stored)|kaggle\.json|\.mylogin|"
+         rf"Bitwarden|\.foundry|keys\.txt|filezilla|wireguard|\.ovpn|Local Storage|\btdata\b|Signal{_NEXT}config|\.minikube|\.oci\b|\.aliyun|\.bluemix|\.cf\b|\.pulumi|\.circleci{_NEXT}cli|configstore|\.expo\b|"
+         rf"atuin{_NEXT}(?:key|session)|\.authinfo|msmtp|fetchmailrc|mbsyncrc|offlineimaprc|sentryclirc|twilio-cli|\.edgerc|passwd-s3fs|tailscale{_NEXT}key|/etc/kubernetes|ssl/private|/etc/rancher|"
+         rf"\.(?:linear|notion|openai|anthropic|slack|github|gitlab|cloudflare|digitalocean){_NEXT}(?:token|cred|api)")
 ROUGH = (".config", "terraform", "rclone", "databrickscfg", "snowflake", "snowsql", ".fly", "auth.json", "netlify", ".wrangler", "supabase", ".railway", "ngrok", ".gem", ".composer", ".m2", ".gradle", ".nuget",
          "huggingface", "kaggle", "mylogin", "bitwarden", ".foundry", "filezilla", "wireguard", ".ovpn", "slack", "discord", "tdata", "signal", ".minikube", ".oci", ".aliyun", ".bluemix", ".cf", ".pulumi", ".circleci",
          "configstore", ".expo", "atuin", ".authinfo", "msmtp", "fetchmailrc", "mbsyncrc", "offlineimaprc", "sentryclirc", "twilio-cli", ".edgerc", "passwd-s3fs", "/etc/kubernetes", "/etc/ssl", "/etc/rancher",

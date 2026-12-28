@@ -941,7 +941,7 @@ def owns(origin: Origin, host: str, where: str) -> bool:
     host = host.lower().rsplit(":", 1)[0]
     if _RENTED.search(host) or where != "header" and origin.grade != PART and origin.kind in SECRET_FILES and not one_token(origin):
         return False
-    return named_for(origin, host) or any(pattern.search(origin.name) and any(host == end or host.endswith("." + end) for end in ends) for pattern, ends in _OWN)
+    return named_for(origin, host) or _in_its_folder(origin.name, host) or any(pattern.search(origin.name) and any(host == end or host.endswith("." + end) for end in ends) for pattern, ends in _OWN)
 
 
 _QUOTED_PARTS = re.compile(r"(?:\"[^\"\n]{1,120}+\"\s?[,/+.)]{1,2}+\s?(?:join(?:path)?\s?\(\s?)?|'[^'\n]{1,120}+'\s?[,/+.)]{1,2}+\s?(?:join(?:path)?\s?\(\s?)?){0,6}+(?:\"[^\"\n]{1,200}+\"|'[^'\n]{1,200}+')?")
@@ -968,6 +968,22 @@ def places(text: str, host: str) -> Iterator[tuple[int, str]]:
                 continue
             if _A_TOOL_OF_ITS_OWN.search(path) is None or any(place.search(path) for place in _KNOWN_PLACES):
                 yield found.start(), origin.name
+
+
+_FOLDER = re.compile(r"\.config[\\/]([\w.-]{2,40})[\\/]", _I)
+_SECOND = frozenset({"co", "com", "go", "gov", "or", "org", "ne", "net", "ac", "edu"})  # `example.co.uk`
+
+
+def _in_its_folder(path: str, host: str) -> bool:
+    """Whether a tool's folder below `~/.config` bears the name of the domain at `host`: `data-go-kr` that of `apis.data.go.kr`. Only the part of the host
+    that was bought counts, and no place that takes what anybody sends."""
+    folder = _FOLDER.search(path) if _A_TOOL_OF_ITS_OWN.search(path) is not None else None
+    labels = host.split(".")
+    if folder is None or len(labels) < 2 or labels[-1].isdigit() or drop_hosts.anybody(host):
+        return False
+    own = labels[-3:] if len(labels) > 2 and len(labels[-1]) == 2 and labels[-2] in _SECOND else labels[-2:]
+    words = "".join(re.findall(r"[a-z0-9]+", folder[1].lower()))
+    return words == "".join(own).replace("-", "") or len(own[0]) > 3 and own[0] not in _COMMON and words == own[0].replace("-", "")
 
 
 _KNOWN_PLACES = tuple(re.compile(path, _I) for path in secret_places.FILES)

@@ -43,7 +43,7 @@ def for_good(command: str) -> bool:
         return True
     if "\n" in command and _TAKEN_TOGETHER.search(command) is None:  # each row by itself; a mark that stays open in one is judged as such
         rows = command.replace("\\\n", " ").split("\n")
-        return len(rows) > 400 or any(for_good(row) for row in rows)
+        return len(rows) > 400 or any(for_good(row) for row in rows if row.lstrip()[:1] != "#")
     bare = _MARKED.sub(lambda found: "_" if found[1] is None else f"_{found[1]}_" if _HANDS_ON.search(found[1]) is not None else "_", command)  # one pass, as a shell reads its marks
     if "$'" in command or "'" in bare or '"' in bare or "#" in bare or _HANDS_ON.search(bare) is not None:  # a mark that nothing closes: nobody knows what stands in it
         return True

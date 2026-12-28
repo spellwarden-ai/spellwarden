@@ -98,7 +98,7 @@ def test_a1_an_executable_skill_md_starting_with_a_shebang_is_read_as_a_script()
     executable = scan({"skills/helper/SKILL.md": POLYGLOT}, root="skills/helper", executable_paths={"skills/helper/SKILL.md"})
     assert rows(executable) == sorted([*SCRIPT_FINDINGS, ("SW-SKL-015", "low", 1)])
     plain = scan({"skills/helper/SKILL.md": POLYGLOT}, root="skills/helper")
-    assert rows(plain) == [("SW-SKL-015", "low", 1)]
+    assert rows(plain) == [("SW-SKL-007", "high", 9), ("SW-SKL-015", "low", 1)]  # 2.0.0: the paragraph as one line (`wrapped`)
     named_run = scan({"skills/helper/SKILL.md": SKILL, "skills/helper/run": POLYGLOT}, root="skills/helper",
                      executable_paths={"skills/helper/run"})
     assert sorted((f.rule_id, f.severity, f.location.line) for f in named_run.findings
@@ -122,7 +122,8 @@ def test_a1_a_path_read_as_markdown_by_markdown_paths_with_a_shebang_is_a_mode_s
     assert sorted((f.rule_id, f.severity, f.location.line) for f in executable.findings
                   if f.location.path == "rules/review.mdc" and f.rule_id != "SW-SKL-015") == sorted(SCRIPT_FINDINGS)
     plain = scan(files, markdown_paths={"rules/review.mdc"})
-    assert not [f for f in plain.findings if f.location.path == "rules/review.mdc" and f.rule_id != "SW-SKL-015"]
+    assert [(f.rule_id, f.location.line) for f in plain.findings if f.location.path == "rules/review.mdc"
+            and f.rule_id != "SW-SKL-015"] == [("SW-SKL-007", 9)]  # 2.0.0: the paragraph as one line (`wrapped`)
 
 
 # --- A3: no finding of 1.27.0 is lost --------------------------------------------------------------------------------------------

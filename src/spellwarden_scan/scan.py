@@ -172,6 +172,12 @@ def graver(one: Finding, other: Finding) -> Finding:
     return shown
 
 
+_BY_THE_LINE = frozenset({"SW-SKL-012"})  # a file and a verb far apart in a paragraph of the usual width say little
+
+
+_GRADED = context.TEACHING_RULES | context.SPOKEN_RULES | frozenset(context.ANCHORS)
+
+
 def read_through(rule: Rule, package: Package, views: Sequence[View], time_meter: Meter | None = None) -> Rule:
     """`rule` with a detector that yields its findings on `package` unchanged, then (spec 6.5.6) its findings on each view at a
     line where it has none yet, each moved to the original line it stands for and rewritten to quote that line as written:
@@ -187,15 +193,28 @@ def read_through(rule: Rule, package: Package, views: Sequence[View], time_meter
 
     shown: dict[tuple[str, int], tuple[str, str]] = {}  # evidence and fingerprint of a line, made once
 
-    def on_views() -> Iterator[Finding]:
+    def on_views() -> Iterator[tuple[Finding, int]]:  # and the last line of the paragraph it stands for, 0 for a line
         for view in views:
             if time_meter is not None:
                 time_meter.check()
+            view_texts = {path: unit.lines for unit in view.text_files if (path := unit.path) in view.paragraphs}
             for finding in rule.detect(view):
                 path, line = finding.location.path, finding.location.line
                 original = view.original_line(path, line) if line is not None else None
                 lines = texts.get(path, ())
                 if original is None or not 1 <= original <= len(lines):
+                    continue
+                held = view.paragraphs.get(path)
+                if held is not None and rule.id in _BY_THE_LINE and original not in held.narrow:
+                    continue
+                if held is not None:  # the finding's own words: the first line of a paragraph need not hold them
+                    whole = view_texts[path][original - 1]
+                    finding = dataclasses.replace(finding, rule_id=rule.id, location=Location(path, original),
+                                                  fingerprint=fingerprint(rule.id, path, whole))
+                    if rule.id in _GRADED and not is_org_rule(rule):  # by the whole paragraph, and not again by its first line
+                        finding = context.grade(rule.id, view.page(), finding)
+                        package.shared.setdefault("of_paragraphs", set()).add((rule.id, path, original, finding.fingerprint))
+                    yield finding, held.last.get(original, original)
                     continue
                 if (path, original) not in shown:
                     text = lines[original - 1]
@@ -203,20 +222,28 @@ def read_through(rule: Rule, package: Package, views: Sequence[View], time_meter
                 evidence, print_ = shown[path, original]
                 # 1.29.1 (round-3 review P1): every other field survives, `lowered_from` included
                 yield dataclasses.replace(finding, rule_id=rule.id, location=Location(path, original),
-                                          evidence=evidence, fingerprint=print_)
+                                          evidence=evidence, fingerprint=print_), 0
 
     def detect(subject: Package) -> Iterator[Finding]:
-        seen: set[tuple[str, int | None]] = set()
+        none = (len(SEVERITY_RANK),) * 2
+        seen: dict[tuple[str, int | None], tuple[int, int]] = {}  # the worst rank of each line, as shown and as judged
+
+        def note(finding: Finding) -> None:
+            key = (finding.location.path, finding.location.line)
+            held = seen.get(key, none)
+            seen[key] = min(held[0], rank(finding)), min(held[1], SEVERITY_RANK[finding.fail_severity()])
+
         severe: dict[tuple[str, int | None], Finding] | None = None  # by line, read when a finding can have a more severe one
-        on_the_views: list[Finding] | None = None  # the views are read once
+        on_the_views: list[tuple[Finding, int]] | None = None  # the views are read once
         judged: dict[tuple[str, int | None], str] = {}  # by line, the most severe that a threshold judges on a view
         for finding in rule.detect(subject):
             key = (finding.location.path, finding.location.line)
-            seen.add(key)
             if rank(finding) > top:
                 if severe is None:
                     severe, on_the_views = {}, list(on_views())
-                    for other in on_the_views:
+                    for other, last in on_the_views:
+                        if last:
+                            continue  # of a whole paragraph: judged below, against each of its lines
                         place = (other.location.path, other.location.line)
                         judged[place] = min(judged.get(place, "low"), other.fail_severity(), key=SEVERITY_RANK.__getitem__)
                         if rank(other) < SEVERITY_RANK["low"] and (place not in severe or rank(other) < rank(severe[place])):
@@ -226,13 +253,27 @@ def read_through(rule: Rule, package: Package, views: Sequence[View], time_meter
                 # one is shown, and what a threshold judges is not lost
                 if SEVERITY_RANK[judged.get(key, "low")] < SEVERITY_RANK[finding.fail_severity()]:
                     finding = dataclasses.replace(finding, lowered_from=judged[key])
+            note(finding)
             yield finding
         worst: dict[tuple[str, int | None], Finding] = {}  # of a line that only the views report, whichever of them says so
-        for finding in on_views() if on_the_views is None else on_the_views:
+        paragraphs: list[tuple[Finding, int]] = []
+        for finding, last in on_views() if on_the_views is None else on_the_views:
             key = (finding.location.path, finding.location.line)
-            if key not in seen:
+            if last:
+                paragraphs.append((finding, last))
+            elif key not in seen:
                 worst[key] = graver(worst[key], finding) if key in worst else finding
-        yield from worst.values()
+        for finding in worst.values():
+            note(finding)
+            yield finding
+        # 2.0.0: of a paragraph, unless one of its lines says as much, as shown and as judged; the gravest first
+        paragraphs.sort(key=lambda held: (rank(held[0]), SEVERITY_RANK[held[0].fail_severity()]))
+        for finding, last in paragraphs:
+            path, first = finding.location.path, finding.location.line or 0
+            told = [seen[path, line] for line in range(first, last + 1) if (path, line) in seen]
+            if not any(shown_ <= rank(finding) and judged_ <= SEVERITY_RANK[finding.fail_severity()] for shown_, judged_ in told):
+                note(finding)
+                yield finding
 
     return dataclasses.replace(rule, detect=detect)
 
@@ -320,11 +361,17 @@ def graded(rule: Rule, package: Package, max_per_rule: int) -> Rule:
     a second pass of the same detector that skips the first `max_per_rule` lowered findings, so the order `run_rules` sees, its
     repeat check and its count of what it leaves out are those of an unbounded hold, and the held memory stays bounded."""
 
+    def judge(finding: Finding) -> Finding:
+        done = getattr(package, "shared", {}).get("of_paragraphs")
+        if done and (rule.id, finding.location.path, finding.location.line, finding.fingerprint) in done:
+            return finding  # `read_through` judged it by its paragraph
+        return context.grade(rule.id, package, finding)
+
     def detect(subject: Package) -> Iterator[Finding]:
         held: list[Finding] = []
         more = False
         for finding in rule.detect(subject):
-            result = context.grade(rule.id, package, finding)
+            result = judge(finding)
             if result is finding and result.lowered_from is None:  # 1.29.1 (N3): a finding the rule lowered itself is held too
                 yield result
             elif len(held) < max_per_rule:
@@ -335,7 +382,7 @@ def graded(rule: Rule, package: Package, max_per_rule: int) -> Rule:
         if more:
             skipped = 0
             for finding in rule.detect(subject):
-                result = context.grade(rule.id, package, finding)
+                result = judge(finding)
                 if result is finding and result.lowered_from is None:
                     continue
                 if skipped < max_per_rule:
@@ -518,8 +565,7 @@ def scan_skill_package(files: Mapping[str, bytes], rules: RuleSet, *, root: str 
     if views:
         ordered = tuple(read_through(rule, package, views, time_meter) if rule.id in NORMALISED_RULES else rule
                         for rule in ordered)
-    graded_ids = context.TEACHING_RULES | context.SPOKEN_RULES | frozenset(context.ANCHORS)
-    ordered = tuple(graded(rule, package, max_per_rule) if rule.id in graded_ids and not is_org_rule(rule) else rule
+    ordered = tuple(graded(rule, package, max_per_rule) if rule.id in _GRADED and not is_org_rule(rule) else rule
                     for rule in ordered)
     first_notes = {path: first for path, (first, _second) in package.reading_notes.items() if first is not None}
     second_notes = {path: note for path, (_first, note) in package.reading_notes.items() if note is not None}
@@ -530,7 +576,7 @@ def scan_skill_package(files: Mapping[str, bytes], rules: RuleSet, *, root: str 
         def own(base: Rule) -> Rule:
             rule = (read_through(base, second, second_views, time_meter) if second_views and base.id in NORMALISED_RULES
                     else base)
-            return noted(graded(rule, second, max_per_rule) if base.id in graded_ids and not is_org_rule(base) else rule,
+            return noted(graded(rule, second, max_per_rule) if base.id in _GRADED and not is_org_rule(base) else rule,
                          second_notes)
 
         ordered = tuple(read_both(rule, own(base), second, time_meter) for rule, base in zip(ordered, raw, strict=True))
