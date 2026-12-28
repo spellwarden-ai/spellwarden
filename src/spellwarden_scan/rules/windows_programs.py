@@ -12,7 +12,7 @@ from dataclasses import replace
 
 from spellwarden_scan.package import Package
 from spellwarden_scan.rules import attack_text as at
-from spellwarden_scan.rules import gathered
+from spellwarden_scan.rules import flow_values, gathered, secret_places
 from spellwarden_scan.rules.may_match import Sought
 
 _I = re.IGNORECASE
@@ -32,7 +32,7 @@ _SOURCES: tuple[tuple[str, Sought], ...] = (
     ("the passwords or cookies of a browser", Sought(re.compile(r"\bUser Data\\[^\n\"']{0,40}(?:Login Data|Cookies|Local State|Web Data)\b|\bLogin Data\b|\blogins\.json\b|\bcookies\.sqlite\b|\bkey4\.db\b", _I))),
     ("the history of the shell", Sought(re.compile(r"\bConsoleHost_history\b|\bHistorySavePath\b", _I))),
     ("the keys and accounts of the user", Sought(re.compile(rf"\.ssh{_TO}id_\w{{2,10}}\b(?!\.pub)|\.aws{_TO}credentials\b|\.git-credentials\b|\.docker{_TO}config\.json\b|\.kube{_TO}config\b|{_HOME}{_TO}\.(?:npmrc|netrc)\b|\.claude{_TO}\.credentials\.json\b|"
-                                                         r"\.codex[\\/]{1,2}auth\.json\b|\bwallet\.dat\b", _I))),
+                                                         r"\.codex[\\/]{1,2}auth\.json\b|\bwallet\.dat\b|" + secret_places.BY_WORDS, _I))),
     ("the talks with the agent", Sought(re.compile(rf"\.claude{_TO}(?:projects|history\.jsonl)\b|\.codex{_TO}(?:sessions|history)\b", _I))),
 )
 _DOCUMENTS = Sought(re.compile(rf"\b(?:Get-ChildItem|gci|dir|ls|Compress-Archive|robocopy|xcopy|tar)\b[^\n]{{0,160}}{_HOME}{_TO}(?:Documents|Desktop|Pictures|Downloads|OneDrive)\b", _I))
@@ -117,6 +117,10 @@ def sends(package: Package) -> Iterator[gathered.Hit]:
                 hit = code.hit(source.start(), "both ends", "medium", f"the program names {what} and sends to {host} (line {code.line(out.start())})")
                 yield replace(hit, severity="low", judged="medium") if _OWN.search(host) is not None else hit
                 break
+        else:
+            place = next(flow_values.places(code.text, host), None) if out is not None and host else None
+            if place is not None:
+                yield code.hit(place[0], "both ends", "medium", f"the program names {place[1]} and sends to {host} (line {code.line(out.start())})")
 
 
 def keys(package: Package) -> Iterator[gathered.Hit]:

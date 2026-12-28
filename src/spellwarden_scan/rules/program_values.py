@@ -167,6 +167,8 @@ _MODES = frozenset({"os.chmod", "os.lchmod", "fs.chmod", "fs.chmodSync"})
 _PROTECTED = Sought(re.compile(r"/var/log\b|resolv(?:ed)?\.conf\b|_history\b|audit[\w./-]{0,60}\.(?:log|jsonl)|\bpip\.conf\b|\.(?:npmrc|condarc)\b|/etc/(?:passwd|g?shadow|group|sudoers|pam\.d|ssh|hosts|environment|profile|cron|gitconfig)|\.(?:ssh|aws|gnupg|kube|netrc|gitconfig|bashrc|zshrc|profile|bash_profile|bash_login|zprofile|zshenv|zlogin|pgpass|git-credentials|docker)\b|\bid_(?:rsa|dsa|ecdsa|ed25519)\b|"
                                r"\bl?chmod(?:Sync)?\b"))
 _LISTS = frozenset({"os.listdir", "os.scandir", "os.walk", "fs.readdirSync", "Deno.readDirSync", "Deno.readDir"})
+_HOME_NAMES = frozenset({"HOME", "USERPROFILE"})
+_FROM_THE_MACHINE = re.compile(r"\bprocess\s*\??\.\s*env\b|\benviron\b|\bgetenv\b|\bDeno\.env\b|\bBun\.env\b")
 _HOMES = frozenset({"pathlib.Path.home", "Path.home", "os.homedir", "os.path.home", "Deno.homeDir"})
 _BARE_JS = {"exec": "child_process.exec", "execSync": "child_process.execSync", "spawn": "child_process.spawn", "spawnSync": "child_process.spawnSync",
             "execFile": "child_process.execFile", "execFileSync": "child_process.execFileSync", "execa": "execa.execa"}
@@ -1907,7 +1909,7 @@ class Program(Ledger):
                 return Run(node, self.source.line(node), "write", "write_text", False, self.value(function.child_by_field_name("object"), frame))
             if (made := self._of_files(node, function, given, named, frame)) is not None:
                 return made
-            handed = self._by_method(function, given, frame) or self._through(name, hidden, given) or self._handed(name, given, named, frame)
+            handed = self._by_method(function, given, frame) or self._as_a_module(function, given, frame) or self._through(name, hidden, given) or self._handed(name, given, named, frame)
             if handed is None:
                 return None
             name, hidden, given, named = handed
@@ -1931,7 +1933,10 @@ class Program(Ledger):
             return None
         if name in _PUTS:
             return Run(node, self.source.line(node), "write", name, hidden, self.value(given[1], frame), taken=self.value(given[0], frame)) if len(given) > 1 else None
-        return Run(node, self.source.line(node), "remove" if name in _REMOVES else "write", name, hidden, self.value(given[0], frame))
+        vals = self.value(given[0], frame)
+        if name in _REMOVES and (given[0].type == "identifier" or _FROM_THE_MACHINE.search(self.text(given[0])[:200])):  # not `env.HOME`, a copy with a home of its own
+            vals = [Val("~", val.made) if val.v is None and val.name in _HOME_NAMES and ENVIRONMENT in val.made else val for val in vals]
+        return Run(node, self.source.line(node), "remove" if name in _REMOVES else "write", name, hidden, vals)
 
     def _of_files(self, node: Any, function: Any, given: list[Any], named: dict[str, Any], frame: Frame) -> Run | None:
         """A method of a path or of an archive that removes or writes files, and `map(os.remove, names)`."""
@@ -1971,6 +1976,15 @@ class Program(Ledger):
         base, text = self.callee(given[0], frame)[0], self.text_from(inner[0], frame) if inner else None
         name = _normal(f"{base}.{text}") if base is not None and text is not None else f"{base}.?" if base in _RUNNING_MODULES or base == "builtins" else ""
         return (name, True, inner[1:], named) if name in _SHELL or name in _ARGS or name in _CODE or name.endswith(".?") else None
+
+    def _as_a_module(self, function: Any, given: list[Any], frame: Frame) -> tuple[str, bool, list[Any], dict[str, Any]] | None:
+        """`module._compile(text, name)`: Node runs a text as a module, whatever the object is called. Loaders of TypeScript and of templates do that with
+        what they read from a file, so only a text that the program itself holds counts."""
+        if self.python or not given or function.type != "member_expression" or self.text(function.child_by_field_name("property")) != "_compile":
+            return None
+        if not any(isinstance(value.v, (str, bytes)) for value in self.value(given[0], frame)):
+            return None
+        return "eval", False, given[:1], {}
 
     def _through(self, name: str | None, hidden: bool, given: list[Any]) -> tuple[str, bool, list[Any], dict[str, Any]] | None:
         """`exec.call(null, line)`, `exec.apply(null, [line])`, `os.system.__call__(line)`: a function called through a method of its own."""

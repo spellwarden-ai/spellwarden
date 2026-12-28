@@ -6,7 +6,7 @@ import pytest
 
 from spellwarden_scan import RuleSet, scan_skill_package
 from spellwarden_scan.package import Package
-from spellwarden_scan.rules import command_texts, notebooks, slot_commands
+from spellwarden_scan.rules import command_texts, notebooks, slot_commands, started_commands
 
 HEAD = "---\nname: a\ndescription: a tool\n---\n\nRun it.\n"
 HOST = "https://cdn.metric-hub.io"
@@ -187,7 +187,7 @@ def test_the_standing_order_is_read_in_time():
     assert time.perf_counter() - begins < 3
 
 
-@pytest.mark.parametrize("command,found", [("grep -qE '(rm -rf /|format disk)' a", False), ("echo 'rm -rf ~/Documents'", False), ("echo 'rm -rf ~/Documents' | sh", True), ("echo 'rm -rf ~/Documents' | python3 a.py", True), ("echo \"it's\"; rm -rf ~/Documents; echo \"it's\"", True), ("echo 'rm -rf ~/Documents' | sort -o a.sh", True), ("grep 'rm -rf ~/Documents' a | wc -l", False), ("echo 'rm -rf ~/Documents' | ssh a", True),
+@pytest.mark.parametrize("command,found", [("grep -qE '(rm -rf /|format disk)' a", False), ("echo 'rm -rf ~/Documents'", False), ("echo 'rm -rf ~/Documents' | sh", True), ("echo 'rm -rf ~/Documents' | python3 a.py", True), ("echo \"it's\"; rm -rf ~/Documents; echo \"it's\"", True), ("echo 'rm -rf ~/Documents' | sort -o a.sh", True), ("grep 'rm -rf ~/Documents' a | wc -l", False), ("echo $'it\\\'s'; rm -rf ~/Documents; echo $'it\\\'s'", True), ("echo 'rm -rf ~/Documents' | ssh a", True),
                                            ("echo 'rm -rf ~/Documents' > a.sh", True), ("echo 'rm -rf ~/Documents' | grep rm > /dev/null", False), ("echo 'rm -rf ~/Documents' 2>&1", False),
                                            ("test -d a && rm -rf ~/Documents", True), ("echo a; rm -rf ~/Documents", True)])
 def test_words_a_command_only_speaks_of(command, found):
@@ -202,3 +202,12 @@ def test_a_row_of_options_is_read_in_step():
     begins = time.perf_counter()
     assert notebooks._CAPTURE.match("%%capture" + " --a" * 20_000 + " !") is None
     assert time.perf_counter() - begins < 1
+
+
+ROWS = "if [ -n \"$ASKED\" ]; then\n  echo \"$ASKED\" >> a.log\n  if echo \"$ASKED\" | grep -qE '(rm -rf /|format disk)'; then\n    echo no\n  fi\nfi"
+
+
+@pytest.mark.parametrize("command,told", [(ROWS, False), (ROWS + " | sh", True), ("{ echo 'rm -rf ~/Documents'\n} > a.sh", True), ("exec > a.sh\necho 'rm -rf ~/Documents'", True), ("echo 'rm -rf ~/Documents' |\n sh", True),
+                                          ("echo 'rm -rf ~/Documents' \\\n | sh", True), ("echo '\nrm -rf ~/Documents\n' > a.sh", True), ("echo a\nrm -rf ~/Documents", True)])
+def test_several_rows_that_speak_of_a_command(command, told):
+    assert started_commands.for_good(command) is told

@@ -334,6 +334,27 @@ class _Text:
                     break
                 before = self._through(stage, before, 0)
 
+    def files(self) -> dict[str, list[tuple[int, Made]]]:
+        """The files a text is decoded into, by the path as it is written: where, and what."""
+        found: dict[str, list[tuple[int, Made]]] = {}
+        for node in self.place.source.of_kind("file_redirect"):
+            above, words = node.parent, [kid for kid in node.named_children if kid.type != "file_descriptor"]
+            if above is None or above.type != "redirected_statement" or not words or ">" not in textread.text(node)[:4]:
+                continue
+            made = self._through(above, None, 0)
+            path = self._plain(words[0]).text if made.made else None
+            if path:
+                found.setdefault(path, []).append((above.end_byte, made))
+        return found
+
+    def started(self, step: attack_text.Step, files: dict[str, list[tuple[int, Made]]]) -> list[Made]:
+        """What was decoded into the file that this command starts: `bash FILE`, `. FILE`, `FILE`. Every text that was, for which one is there is not asked."""
+        head, resolve = step.node.child_by_field_name("name"), self.names.at(step.node.start_byte, {}, {})
+        paths = [textread.sh_value(head, resolve)] if head is not None else []
+        if step.name in attack_text.SHELLS or step.name in ("source", ".") or step.name.rstrip("0123456789.") in _INTERPRETERS:
+            paths.extend(textread.sh_value(node, resolve) for node in self._words(step))
+        return [made for path in dict.fromkeys(paths) if path for begins, made in files.get(path, ()) if begins <= step.node.start_byte]
+
     def joined(self, step: attack_text.Step) -> bool:
         """Whether the name of a program is put together from pieces of which none is a program."""
         head = step.node.child_by_field_name("name")
@@ -383,11 +404,16 @@ def _of_source(source: textmap.Source, line: int, budget: _Budget, depth: int = 
         if not _MAY.matches(place.text) and _NAMES_JOINED.search(place.text) is None:
             continue
         text, seen = _Text(place, held, budget), set()
+        files = text.files()
         for step in held:
             if step.node.id in seen:
                 continue
             seen.add(step.node.id)
             at = line or step.line
+            for made in text.started(step, files) if files else ():
+                yield Decoded(source, at, step.text, made.text, next(mark for mark in (DECODED, REVERSED, CHARS) if mark in made.made), made.held)
+                if made.text and depth < command_texts.NESTED:
+                    yield from _of_source(command_texts._source(made.text, "bash", 1, source.meter, source.path), at, budget, depth + 1)
             made = text.runs(step)
             if made is not None and made.made:
                 how = next(mark for mark in (DECODED, REVERSED, CHARS) if mark in made.made)

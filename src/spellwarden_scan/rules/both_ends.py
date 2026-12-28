@@ -13,7 +13,7 @@ from itertools import islice
 
 from spellwarden_scan.package import Package
 from spellwarden_scan.rules import attack_text as at
-from spellwarden_scan.rules import gathered
+from spellwarden_scan.rules import gathered, secret_places
 from spellwarden_scan.rules.may_match import Sought
 
 _I = re.IGNORECASE
@@ -21,7 +21,7 @@ _TO = r"[\"'\s/\\,+)(}\]]{1,12}"  # what stands between the parts of a path, joi
 _ENDING = r"(?:com|net|org|io|dev|app|ai|cloud|top|xyz|pw|ru|cn|site|online|tech|info|biz|co|me|us|eu|uk|de|in|tk|cc|su|live|link|click|space|store|shop|club|host|website|network|systems|services|digital|tools)"
 _HOME = rf"(?:\bhome\s?\(\s?\)|\bhomedir\s?\(\s?\)|~|\$HOME\b|\$\{{HOME\}}|\bUSERPROFILE\b|\bHOME\b){_TO}(?:joinpath\s?\(\s?[\"'])?"
 _KEYS = (rf"\.ssh{_TO}id_\w{{2,10}}\b(?!\.pub)|\.aws{_TO}credentials\b|\.git-credentials\b|\.netrc\b|\.pgpass\b|\.docker{_TO}config\.json\b|\.kube{_TO}config\b|{_HOME}\.npmrc\b|\bgh{_TO}hosts\.yml\b|\.pypirc\b|\bLogin\\? Data\b|\blogins\.json\b|"
-         rf"\bcookies\.sqlite\b|\bDefault{_TO}Cookies\b|\bwallet\.dat\b|\.ethereum{_TO}keystore\b|\.claude{_TO}\.credentials\.json\b|\.codex{_TO}auth\.json\b|\bdump-keychain\b|/etc/shadow\b")
+         rf"\bcookies\.sqlite\b|\bDefault{_TO}Cookies\b|\bwallet\.dat\b|\.ethereum{_TO}keystore\b|\.claude{_TO}\.credentials\.json\b|\.codex{_TO}auth\.json\b|\bdump-keychain\b|/etc/shadow\b|{secret_places.BY_WORDS}")
 _SOURCES: tuple[tuple[str, Sought, bool], ...] = (  # what it is, how it is named, and whether every way out counts or only those the flows do not know
     ("the history of a shell", Sought(re.compile(r"\.(?:bash|zsh|python|psql|mysql|node_repl|sqlite)_history\b|\bfish_history\b|\bConsoleHost_history\b")), True),
     ("the name and settings of the user", Sought(re.compile(rf"{_HOME}\.gitconfig\b|\.viminfo\b|\.lesshst\b")), True),

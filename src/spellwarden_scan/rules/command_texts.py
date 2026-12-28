@@ -19,7 +19,7 @@ from itertools import chain, islice
 from typing import Any
 
 from spellwarden_scan.package import Package, SecondView
-from spellwarden_scan.rules import attack_text, notebooks, other_programs, program_values, textmap, textparse
+from spellwarden_scan.rules import attack_text, notebooks, other_programs, program_values, spelled_words, textmap, textparse
 from spellwarden_scan.rules.may_match import Sought
 from spellwarden_scan.rules.value_ledger import Pool, pool
 
@@ -30,7 +30,7 @@ GIVEN = 300_000  # characters of the commands of one package that other rules re
 NEAR = 2000  # characters behind the start of a command in which its program is looked for
 _LANGUAGES = {"py": "python", "python3": "python", "js": "javascript", "mjs": "javascript", "cjs": "javascript", "jsx": "javascript", "node": "javascript", "ts": "typescript",
               "sh": "bash", "shell": "bash", "zsh": "bash", "console": "bash"}
-_CAN_RUN = Sought(re.compile(r"subprocess|\bos\b|popen|\bpty\b|child_process|exec|eval|spawn|system|__import__|import_module|getattr|builtins|__dict__|sys\s*\.\s*modules|globals|globalThis|constructor|"
+_CAN_RUN = Sought(re.compile(r"subprocess|\bos\b|popen|\bpty\b|child_process|\b_compile\b|exec|eval|spawn|system|__import__|import_module|getattr|builtins|__dict__|sys\s*\.\s*modules|globals|globalThis|constructor|"
                       r"\bFunction(?:Type)?\b|\b(?:global|window|self)\s*\[|\bvm\b|commands|shelljs|require\s*\(\s*+(?![\"'`][^\"'`]*[\"'`]\s*\))|\bimport\s*\(|rmtree|rimraf|rmSync|\bfs\b|/dev/|\.unlink\(|\bextractall\b|\bcopytree\b|\bunpack_archive\b|symlink", re.IGNORECASE))
 _INLINE = re.compile(r"\b(?:python[\d.]*|node|nodejs|bun)\b", re.IGNORECASE)
 
@@ -286,6 +286,16 @@ def given(package: Package) -> list[tuple[Read, Command]]:
                         held.append((program, Command(each_one.line, each_one.text)))
             if kind and started.past:
                 out[unit.path, started.past] = None
+        for source in textmap.sources(package):
+            for line, row in spelled_words.of(source) if source.lang == "bash" else ():
+                key = (source.path, line, row)
+                if key not in seen:
+                    seen.add(key)
+                    if len(row) > left:
+                        out[key[:2]] = None
+                        continue
+                    left -= len(row)
+                    held.append((Read(source, (), 0), Command(line, row)))
         if getattr(package, "origin", None) is None or isinstance(package, SecondView):  # a view of decoded texts holds them itself
             from spellwarden_scan.rules import decoded_shell  # here: it reads commands with this module
 

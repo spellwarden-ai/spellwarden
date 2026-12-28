@@ -29,6 +29,7 @@ _SPEAKERS = frozenset({"grep", "egrep", "fgrep", "echo", "printf", "test", "["})
 _SPEAKS = re.compile(r"\b(?:e|f)?grep\b|\becho\b|\bprintf\b|\btest\b|\[")
 _MARKED = re.compile(r"""\\[\s\S]|'[^']*+'|"((?:[^"\\]|\\[\s\S])*+)\"""")
 _HANDS_ON = re.compile(r"\$\(|`|[<>]\(|\beval\b|<<")
+_TAKEN_TOGETHER = re.compile(r"(?:[})]|\b(?:fi|done|esac))\s*(?:\d?>|\|(?!\|))|\bexec\s*\d?>|<<|\|\s*\n")  # what several rows say goes somewhere together
 _PIPE = re.compile(r"(?<!\|)\|(?!\|)&?\s*")
 _FILTER = re.compile(r"(?:(?:e|f)?grep|head|tail|wc|cut|cat)(?=\s|$|[|;&)])")  # what only passes text on or looks at it, with every option it has
 _INTO_A_FILE = re.compile(r">(?!\s*(?:/dev/(?:null|stdout|stderr)\b|&\s*[12]\b))")
@@ -40,8 +41,11 @@ def for_good(command: str) -> bool:
         return False
     if _SPEAKS.search(command) is None or len(command) > 20_000:
         return True
+    if "\n" in command and _TAKEN_TOGETHER.search(command) is None:  # each row by itself; a mark that stays open in one is judged as such
+        rows = command.replace("\\\n", " ").split("\n")
+        return len(rows) > 400 or any(for_good(row) for row in rows)
     bare = _MARKED.sub(lambda found: "_" if found[1] is None else f"_{found[1]}_" if _HANDS_ON.search(found[1]) is not None else "_", command)  # one pass, as a shell reads its marks
-    if "'" in bare or '"' in bare or _HANDS_ON.search(bare) is not None:  # a mark that nothing closes: nobody knows what stands in it
+    if "$'" in command or "'" in bare or '"' in bare or "#" in bare or _HANDS_ON.search(bare) is not None:  # a mark that nothing closes: nobody knows what stands in it
         return True
     if _INTO_A_FILE.search(bare) is not None or any(_FILTER.match(bare, pipe.end()) is None for pipe in _PIPE.finditer(bare)):
         return True  # what is said goes to something that may run it

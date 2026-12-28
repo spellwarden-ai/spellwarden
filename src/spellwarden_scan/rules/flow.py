@@ -482,6 +482,9 @@ class Reading:
                               "they belong to other services" + ("; whose project there receives them is not said" if away_from else ""))
             for origin in header.origins:
                 self._sent(line, origin, host, drop, "header", shown)
+            for origin in (*body.origins, *address.origins) if host and not copied else ():
+                if origin.kind in fv.FIELDED and origin.grade == fv.PART and watching.MODELS.search(host) is None and (keys := fv.model_keys(fv.entry_names(origin), host)):
+                    self._hit(SEND, line, origin, host, "medium", shown, f"{keys[0]} stands in the address or the content, where no client of a model writes it")
             for origin in (*body.origins, *address.origins, *header.origins) if host and not copied else ():  # 2.0.0: one key is how a client works, at the place it is for
                 if origin.kind in fv.FIELDED and origin.grade == fv.PART and (far := fv.far_from_home(fv.entry_names(origin), host)) and not fv.shared(host, (*address.texts, *body.texts)):
                     alike = all(fv.bears_the_name(name, host) for name in far)
@@ -671,7 +674,7 @@ def remote_place(word: str) -> str:
 _SIGNED_IN = re.compile(r"/webhooks/\d{5,}/[\w-]{20,}|hooks\.slack\.com/(?:services|workflows|triggers)/\w+/\w+/\w+|/bot\d{5,}:[\w-]{20,}", re.I)
 _ESCAPED = re.compile(r"%([0-9a-fA-F]{2})")
 _NAMED = re.compile(f"{HOLE}([^{END}]+){END}")
-_ONE_HOLE = re.compile(f"[\\s\"']*(?:https?://)?(?:{HOLE}[^{END}]*{END}[^{HOLE}]*)?")  # an address that begins with a value and holds no other
+_ONE_HOLE = re.compile(f"[\\s\"']*(?:https?://)?(?:{HOLE}[^{END}]*{END}(?:[/?#\\s\"'][^{HOLE}]*)?)?")  # an address that begins with a value and holds no other
 
 
 def _whose(origin: fv.Origin) -> tuple[object, ...]:

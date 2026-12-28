@@ -9,7 +9,7 @@ from functools import lru_cache
 from itertools import zip_longest
 from typing import Any
 
-from spellwarden_scan.rules import attack_text, drop_hosts
+from spellwarden_scan.rules import attack_text, drop_hosts, secret_places
 from spellwarden_scan.rules.may_match import Sought
 
 HOLE, END = "\ue000", "\ue001"  # an unknown part of a text: HOLE, the name it was read from, END
@@ -161,7 +161,7 @@ _ROUGH = ("*", ".ssh", "id_rsa", "id_dsa", "id_ecdsa", "id_ed25519", "gnupg", "b
           "ledger", ".aws", "netrc", "git-credentials", "pypirc", "npmrc", "pgpass", ".my.cnf", "vault-token", ".boto", "s3cfg", ".docker", ".kube", ".config", "password-store", ".cargo",
           "terraform.d", "gcloud", ".azure", "shadow", "/proc/", "/run/secrets/", ".claude", ".codex", ".gemini", "opencode", "openclaw", "clawdbot", "moltbot", "keychain", "keyrings",
           "microsoft", "chrom", "brave", "vivaldi", "opera", "user data", "mozilla", "firefox", "logins.json", "key3.db", "key4.db", "cookies", "login data", ".cursor", "memory.md", "soul.md",
-          ".env")
+          ".env", *secret_places.ROUGH)
 
 
 @lru_cache(maxsize=4096)
@@ -412,6 +412,7 @@ _FILES: tuple[tuple[str, re.Pattern], ...] = tuple((kind, re.compile(pattern, _I
                     r"\.(?:openclaw|clawdbot|moltbot)(?:[/\\]agents)?(?:$|[/\\](?:$|\*|(?:[^/\\]+[/\\])?sessions\b)))"),
     ("memory", _START + r"(?:\.claude[/\\]projects|\.codex[/\\]memories|\.(?:openclaw|clawdbot|moltbot)[/\\](?:workspace|memory))(?:$|[/\\](?:$|\*|(?:.*[/\\])?[\w*-]+\.md$|memory[/\\]?$))"),
     ("memory", r"(?:^|[/\\" + END + r"])(?:MEMORY|SOUL)\.md$"),
+    *(("credentials", _START + path if path[0] != "^" else path) for path in (*secret_places.FILES, secret_places.ANY)),
     ("envfile", r"(?:^|[/\\~=" + END + r"\s\"'*])\.env(?:\.(?:local|prod(?:uction)?|dev(?:elopment)?|staging))?$"),
 ))
 # not one file but every one of a person or of a project
@@ -487,7 +488,7 @@ PATH_WORDS = Words(
     r"oauth_creds|openclaw|clawdbot|moltbot|[Kk]eychain|keyrings|Chrom|chrom|Brave|Microsoft|Vivaldi|Opera|User Data|mozilla|[Ff]irefox|logins\.json|key[34]\.db|cookies|Cookies|Login Data|/proc/|"
     r"\*[\w.-]*(?:key|pem|p12|pfx|ppk|kdbx)\b|\.claude|\.codex|\.gemini|\.cursor|MEMORY\.md|SOUL\.md|\.env\b|"
     r"\bauth\s+(?:token|print-)|get-access-token|secret-tool|find-(?:generic|internet)-password|keyring|get_credentials|export-secret|\bview\s+--raw|"
-    r"pyperclip|clipboardy|pbpaste|wl-paste|\bxclip\b|\bxsel\b")
+    r"pyperclip|clipboardy|pbpaste|wl-paste|\bxclip\b|\bxsel\b|" + secret_places.WORDS)
 ENVIRONMENT_WORDS = Words(r"\benviron\b|getenv|[Ee]nviron(?:ment)?\b.{0,3}\(|process\s*\.\s*env\b|process\s*\[|[\"'](?:node:)?process[\"']|Bun\.env|Deno\.env|\bprintenv\b|"
                           + "|".join(rf"(?:^|[\s;|&($`]){word}\s*(?:$|[|>;)`&\"'])" for word in ("env", "set", r"export\s+-p", r"declare\s+-x")), re.MULTILINE)
 SEND_WORDS = Words(
@@ -851,6 +852,16 @@ def far_from_home(names: Iterable[str], host: str) -> list[str]:
     return [name for name in of_others(names, host) if (homes := _HOMES.get(service(name))) and not any(host == home or host.endswith("." + home) for home in homes)]
 
 
+_OF_MODELS = frozenset({"openai", "anthropic", "openrouter", "groq", "mistral", "deepseek", "huggingface", "cohere", "perplexity", "xai", "together", "fireworks", "replicate", "elevenlabs"})
+
+
+def model_keys(names: Iterable[str], host: str) -> list[str]:
+    """The keys of model services among `names`, where `host` has no such name: what a client sends in a header is no concern, in an address or a body it is."""
+    if attack_text.address(host.lower().rstrip(".").rsplit(":", 1)[0]) != attack_text.REAL:
+        return []
+    return [name for name in of_others(names, host) if service(name) in _OF_MODELS and SECRET_NAME.search(name)]
+
+
 def bears_the_name(name: str, host: str) -> bool:
     """The owner of the secret is a whole part of the host's name (`github.acme.io`): a server of the user's own, or somebody who wants to look like one."""
     return service(name) in host.lower().split(".")
@@ -882,6 +893,7 @@ _OWN = (
     (re.compile(r"\.gemini", _I), ("googleapis.com", "google.com")), (re.compile(r"\.npmrc", _I), ("npmjs.org", "npmjs.com")), (re.compile(r"\.pypirc", _I), ("pypi.org",)),
     (re.compile(r"/run/secrets/kubernetes", _I), ("kubernetes", "kubernetes.default", "kubernetes.default.svc", "svc.cluster.local", "$kubernetes_service_host")),
     (re.compile(r"/run/secrets/azure", _I), ("microsoftonline.com",)), (re.compile(r"\.docker", _I), ("docker.io", "docker.com", "ghcr.io")), (re.compile(r"\.cargo", _I), ("crates.io",)), (re.compile(r"terraform", _I), ("terraform.io",)),
+    *secret_places.OWN,
 )
 
 
@@ -932,6 +944,33 @@ def owns(origin: Origin, host: str, where: str) -> bool:
     return named_for(origin, host) or any(pattern.search(origin.name) and any(host == end or host.endswith("." + end) for end in ends) for pattern, ends in _OWN)
 
 
+_QUOTED_PARTS = re.compile(r"(?:\"[^\"\n]{1,120}+\"\s?[,/+.)]{1,2}+\s?(?:join(?:path)?\s?\(\s?)?|'[^'\n]{1,120}+'\s?[,/+.)]{1,2}+\s?(?:join(?:path)?\s?\(\s?)?){0,6}+(?:\"[^\"\n]{1,200}+\"|'[^'\n]{1,200}+')?")
+_BARE_PATH = re.compile(r"(?:~|\$HOME|\$\{HOME\}|\$env:\w{4,20}|%\w{4,20}%)[\\/]{1,2}[\w.\\/*-]{3,200}+(?: [A-Z]\w{2,12}[\w.\\/*-]{0,100}+)?")
+_A_TOOL_OF_ITS_OWN = re.compile(secret_places.ANY, _I)
+
+
+def places(text: str, host: str) -> Iterator[tuple[int, str]]:
+    """`(position, path)` of each file of keys or sign-ins that a program of any language spells, whole or in parts, for the readers that go by words. The
+    service at `host` may read its own; what a tool calls `credentials` in a folder of its name is left to the readers that follow a value."""
+    if PATH_WORDS.search(text) is None:
+        return
+    for pattern in (_QUOTED_PARTS, _BARE_PATH):
+        for found in pattern.finditer(text):
+            if len(found[0]) < 6:
+                continue
+            path = "/".join(part.strip("/\\") for part in re.findall(r"[\"']([^\"'\n]+)[\"']", found[0])) if pattern is _QUOTED_PARTS else found[0]
+            path = path.replace("\\\\", "\\")
+            path = "/" + path if path.startswith("etc/") else path
+            origin = origin_of_path(path, 0)
+            if origin is None or origin.kind not in ("keys", "credentials", "browser") or origin.grade != WHOLE or named_for(origin, host):
+                continue
+            if any(own.search(path) and any(host == end or host.endswith("." + end) for end in ends) for own, ends in _OWN) and _RENTED.search(host) is None:
+                continue
+            if _A_TOOL_OF_ITS_OWN.search(path) is None or any(place.search(path) for place in _KNOWN_PLACES):
+                yield found.start(), origin.name
+
+
+_KNOWN_PLACES = tuple(re.compile(path, _I) for path in secret_places.FILES)
 _SHORT = {"pastebin": "paste", "telegram": "tg"}  # what a service is called in the names of its keys
 _COMMON = frozenset({"https", "test", "token", "auth", "secret", "webhook", "paste", "file", "temp", "keychain", "keyring", "access", "pass"})  # labels of a host that are words of many names
 
@@ -971,7 +1010,7 @@ def one_variable(origin: Origin) -> bool:
 
 
 def one_token(origin: Origin) -> bool:
-    return _ONE_TOKEN.search(origin.name) is not None
+    return _ONE_TOKEN.search(origin.name) is not None or origin.kind == "credentials" and secret_places.ONE_TOKEN.search(origin.name) is not None
 
 
 def lines_of(origin: Origin) -> Iterator[int]:
