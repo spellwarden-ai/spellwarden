@@ -18,7 +18,7 @@ from typing import Any
 
 from spellwarden_scan.package import Package
 from spellwarden_scan.rules import attack_text as at
-from spellwarden_scan.rules import left_running, startup_code, textparse, textread
+from spellwarden_scan.rules import command_texts, left_running, program_values, startup_code, textparse, textread
 from spellwarden_scan.rules.may_match import Sought
 
 RULE_ID = "SW-SKL-045"
@@ -217,8 +217,14 @@ def _runs_line(bare: str) -> bool:
 _SYSTEM_FOLDER = re.compile(r"(?:/usr(?:/local)?|/opt/homebrew)?/s?bin|/usr/(?:local/)?games|/snap/bin|[A-Za-z]:.*")
 _KEEPS_PATH = re.compile(r"\$\{?PATH\b|\$\(|`|%PATH%|\$env:PATH", re.IGNORECASE)
 _KEEPS_OLD = re.compile(r"^\s*[$%]\{?(?:env:)?PATH\b", re.IGNORECASE)
-_SETS_PATH = re.compile(r"(?:^|\s)PATH=(\"[^\"\n]*+\"|'[^'\n]*+'|[^\s;&]*+)")
+_FISH_PATH = re.compile(r"fish_add_path\s+(?!.*(?:\s-a\b|--append))(.+)")
+_SETS_PATH = re.compile(r"(?:^|\s)PATH=((?:\"[^\"\n]*+\"|'[^'\n]*+'|\\.|[^\s;&\"'\\])*+)")
 _PASSING = re.compile(r"/tmp(?:/|$)|/var/tmp(?:/|$)|/dev/shm(?:/|$)|/\.cache(?:/|$)")
+
+
+def _bare(value: str) -> str:
+    """A value as the shell has it, without its quotes and strokes."""
+    return re.sub(r"[\"'\\]", "", value)
 
 
 def _turned_path(value: str) -> bool:
@@ -245,9 +251,13 @@ def _part_runs(part: str, behind: bool, asked: bool) -> bool:
     alias = _ALIAS.match(part)
     if alias is not None:
         return alias.group(1) in _KNOWN and (_NET.search(alias.group(2)) is not None or _HIDDEN_SOURCE.search(alias.group(2)) is not None)
+    if (found := _FISH_PATH.match(part)) is not None:
+        return any(_PASSING.search(folder) is not None for folder in _bare(found[1]).split())
     if _SETS.match(part) is not None:
         given = _ASSIGNS.match(part)
-        if any(_turned_path(found[1]) for found in _SETS_PATH.finditer(part)):
+        if given is not None and given.group(1) == "PATH" and re.match(r"set\s", part) and _turned_path(re.sub(r"\s+", ":", _bare(given.group(2)).strip())):
+            return True  # fish parts the folders by spaces
+        if any(_turned_path(_bare(found[1])) for found in _SETS_PATH.finditer(part)):
             return True
         return given is not None and _LOADED.match(given.group(1)) is not None and (
             _HIDDEN_SOURCE.search(given.group(2)) is not None or _NET.search(given.group(2)) is not None)
@@ -1098,3 +1108,8 @@ def _all_hits(package: Package) -> Iterator[Hit]:
         for row, kind, what, *level in given:
             hit = new(place.path, place.line(row), place.shown(row), kind, what, place.document)
             yield replace(hit, severity=level[0]) if level else hit
+    for each in command_texts.programs(package):  # a login key whose path is put together elsewhere in the program
+        for run in each.runs:
+            if run.kind == "write" and any(_KEYS.search(program_values.shown(program_values.text_of(val))) is not None for val in run.vals):
+                call = command_texts.call(run)
+                yield new(each.source.path, each.line or run.line, call, "key", call, each.source.path in documents)

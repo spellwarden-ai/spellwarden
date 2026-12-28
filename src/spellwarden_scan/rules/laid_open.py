@@ -201,7 +201,7 @@ def _made_up(call: str, text: str) -> str:
     """How the program makes the mode that a call names (`mode = old | 0o044`), as far as the bits are written."""
     named = _NAMED_MODE.search(call)
     held = [found["what"] for found in _BITS_ADDED.finditer(text) if found["name"] == named[1]] if named is not None else []
-    return held[-1] if held else ""
+    return " ".join(dict.fromkeys(held))  # each that the name is given: which of them holds at the call is not followed
 
 
 def _of_run(run: program_values.Run, text: str) -> tuple[str, str] | None:

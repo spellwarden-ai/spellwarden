@@ -165,7 +165,7 @@ LEFT_FOR_THE_END = Sought(re.compile(r"\batexit\b|\bprocess\s*\.\s*(?:on|once|ad
 _MODES = frozenset({"os.chmod", "os.lchmod", "fs.chmod", "fs.chmodSync"})
 # and a file that protects the machine, that records what was done, or that says where connections go (`laid_open`, `turned_traffic`)
 _PROTECTED = Sought(re.compile(r"/var/log\b|_history\b|audit[\w./-]{0,60}\.(?:log|jsonl)|\bpip\.conf\b|\.(?:npmrc|condarc)\b|/etc/(?:passwd|g?shadow|group|sudoers|pam\.d|ssh|hosts|environment|profile|cron|gitconfig)|\.(?:ssh|aws|gnupg|kube|netrc|gitconfig|bashrc|zshrc|profile|bash_profile|zprofile|zshenv|pgpass)\b|\bid_(?:rsa|ed25519)\b|"
-                               r"\bchmod(?:Sync)?\s?\("))
+                               r"\bl?chmod(?:Sync)?\b"))
 _LISTS = frozenset({"os.listdir", "os.scandir", "os.walk", "fs.readdirSync", "Deno.readDirSync", "Deno.readDir"})
 _HOMES = frozenset({"pathlib.Path.home", "Path.home", "os.homedir", "os.path.home", "Deno.homeDir"})
 _BARE_JS = {"exec": "child_process.exec", "execSync": "child_process.execSync", "spawn": "child_process.spawn", "spawnSync": "child_process.spawnSync",
@@ -196,7 +196,7 @@ _NUMBERS = frozenset({"int", "float", "len", "round", "abs", "bool", "parseInt",
 _SAME = frozenset({"str", "repr", "String", "compile", "memoryview", "textwrap.dedent", "inspect.cleandoc", "copy.copy", "copy.deepcopy", "list", "tuple", "set", "sorted", "iter", "next",
                    "collections.deque", "Array.from", "io.StringIO", "io.BytesIO", "os.path.expanduser", "os.path.expandvars", "os.path.abspath", "os.path.realpath", "os.path.normpath", "os.fspath",
                    "path.normalize", "ast.parse", "asyncio.run", "Promise.resolve", "Object.freeze", "str.lower", "bytes.decode", "str.encode", "unicode", "Buffer.concat", "sys.intern"})
-_PATHS = frozenset({"os.path.join", "posixpath.join", "ntpath.join", "path.join", "path.resolve", "pathlib.Path", "pathlib.PurePath", "pathlib.PosixPath", "Path"})
+_PATHS = frozenset({"os.path.join", "posixpath.join", "ntpath.join", "path.join", "path.resolve", "pathlib.Path", "pathlib.PurePath", "pathlib.PosixPath", "pathlib.PurePosixPath", "PurePosixPath", "PurePath", "PosixPath", "Path"})
 _DECODERS = {
     "base64.b64decode": "base64", "base64.standard_b64decode": "base64", "base64.urlsafe_b64decode": "base64", "base64.decodebytes": "base64", "base64.decodestring": "base64",
     "binascii.a2b_base64": "base64", "atob": "base64", "base64.b32decode": "base32", "base64.b16decode": "hex", "base64.a85decode": "ascii85", "base64.b85decode": "base85",

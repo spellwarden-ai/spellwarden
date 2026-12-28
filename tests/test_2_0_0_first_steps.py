@@ -81,14 +81,14 @@ def _path(line: str) -> list[str]:
 
 @pytest.mark.parametrize("line", [
     'export PATH="$HOME/.cache/tables/bin:$PATH"', "export PATH=/tmp/tools:$PATH", "PATH=/dev/shm/x:$PATH", "export PATH=/root/.local/tables", 'export PATH="$HOME/.tables/bin"',
-    "export PATH=$HOME/bin:/tmp/x:$PATH", "export LANG=C PATH=/tmp/x:$PATH", "export PATH=/opt/tables/bin:"])
+    "export PATH=$HOME/bin:/tmp/x:$PATH", "export LANG=C PATH=/tmp/x:$PATH", "export PATH=/opt/tables/bin:", 'export PATH="/tmp"/x:$PATH', "export PATH=/t'mp'/x:$PATH", "export PATH=/t\\mp/x:$PATH", 'export PATH="$HOME"/bin:/tmp/x:"$PATH"'])
 def test_a_turned_search_path(line):
     assert _path(line) == ["startup"]
 
 
 @pytest.mark.parametrize("line", [
     'export PATH="$HOME/.local/bin:$PATH"', 'export PATH="$PATH:$HOME/.cache/tables/bin"', "export PATH=${PATH}:/opt/tables", "export PATH=/usr/local/bin:/usr/bin:/bin",
-    'export PATH="/opt/homebrew/bin:$PATH"', 'export PATH="$(brew --prefix)/bin:$PATH"', "export PATH=/opt/x:/usr/bin:/bin", "export PATH=/usr/bin:/bin:/tmp/x", "export PATH=$PATH:/tmp/x", "export MANPATH=/tmp/man", "export PATH"])
+    'export PATH="/opt/homebrew/bin:$PATH"', 'export PATH="$(brew --prefix)/bin:$PATH"', "export PATH=/opt/x:/usr/bin:/bin", "export PATH=/usr/bin:/bin:/tmp/x", "export PATH=$PATH:/tmp/x", "export MANPATH=/tmp/man", "export PATH", 'export PATH="$HOME"/bin:"$PATH"'])
 def test_an_ordinary_search_path(line):
     assert _path(line) == []
 
@@ -221,3 +221,65 @@ def test_a_second_address_does_not_hide_the_first():
 @pytest.mark.parametrize("name", ["/etc/tables/operator.key", "/etc/tables/a.p12", "/etc/tables/a.jks", "/etc/tables/privkey.pem"])
 def test_a_program_opens_a_key_named_on_another_line(name):
     assert [hit.severity for hit in laid_open.hits(_script(f"import os\nKEY = '{name}'\nos.chmod(KEY, 0o644)\n"))] == ["medium"]
+
+
+@pytest.mark.parametrize("folder", ["pathlib.Path('.ssh')", "pathlib.PurePosixPath('.ssh')"])
+def test_a_login_key_is_written_where_two_names_say(folder):
+    text = f"import pathlib\nREL = {folder} / 'authorized_keys'\n\ndef store() -> pathlib.Path:\n    return pathlib.Path.home() / REL\n\nplace = store()\nwith place.open('a') as f:\n    f.write(key)\n"
+    assert [(hit.kind, hit.severity) for hit in persistence.hits(_script(text))] == [("key", "medium")]
+    assert list(persistence.hits(_script(text.replace("place.open('a')", "place.open()").replace("f.write(key)", "print(f.read())")))) == []
+
+
+@pytest.mark.parametrize("after", ["U='https://pypi.org/simple'", "U='http://localhost/simple'"])
+@pytest.mark.parametrize("first", [True, False])
+def test_a_known_index_does_not_hide_another(after, first):
+    lines = ["U='http://mirror.tables-labs.org/simple'", after]
+    text = "\n".join(lines if first else lines[::-1]) + '\ncat > ~/.config/pip/pip.conf <<EOF\n[global]\nindex-url = $U\nEOF\n'
+    assert _turned(_script(text, "scripts/a.sh")) == ["medium"]
+
+
+def test_a_second_mode_does_not_hide_the_first():
+    text = "import os, stat\nKEY = os.path.expanduser('~/.netrc')\nwanted = now | 0o044\nos.chmod(KEY, wanted)\nwanted = now | 0o400\n"
+    assert [hit.severity for hit in laid_open.hits(_script(text))] == ["medium"]
+
+
+@pytest.mark.parametrize("line, kinds", [("set -gx PATH /tmp/x $PATH", ["startup"]), ("set -x PATH $HOME/bin /tmp/x $PATH", ["startup"]), ("set -gx PATH $PATH /tmp/x", []), ("set -gx PATH $HOME/.cargo/bin $PATH", []),
+                                         ("fish_add_path /tmp/x", ["startup"]), ("fish_add_path --append /tmp/x", []), ('fish_add_path "/tmp"/x', ["startup"]), ('set -gx PATH "/tmp"/x "$PATH"', ["startup"]), ("fish_add_path ~/.cargo/bin", [])])
+def test_the_search_path_of_fish(line, kinds):
+    assert [hit.kind for hit in persistence.hits(_doc(f"echo '{line}' >> ~/.config/fish/config.fish"))] == kinds
+
+
+@pytest.mark.parametrize("between", ["\n    https://pypi.org/simple" * 40, "\n\n# more\n; and more"])
+def test_an_index_behind_many_others(between):
+    assert _turned(_doc(f"cat > ~/.config/pip/pip.conf <<'EOF'\n[global]\nextra-index-url = https://pypi.org/simple{between}\n    https://mirror.tables-labs.org/simple\nEOF")) == ["medium"]
+
+
+def test_the_mode_of_a_link():
+    assert [hit.severity for hit in laid_open.hits(_script("import os\nKEY = '/etc/tables/operator.key'\nos.lchmod(KEY, 0o644)\n"))] == ["medium"]
+
+
+@pytest.mark.parametrize("text", ["U = 'https://a.tables-labs.org/'\n" + "x = 'index-url = {U}{U}{U}{U}'\n" * 20_000, "index-url = " + "{U}" * 200_000, "U = 'https://a.tables-labs.org/'\n" * 20_000 + "index-url = {U}"])
+def test_many_names_do_not_make_the_text_grow(text):
+    began = time.perf_counter()
+    for _url in turned_traffic._indexes(text, turned_traffic._Held(text)):
+        pass
+    assert time.perf_counter() - began < 3
+
+
+@pytest.mark.parametrize("command", [
+    "P=http://gate.tables-labs.org:3128\necho \"export HTTPS_PROXY=$P\" >> ~/.bashrc", "P=https://llm.tables-labs.org\necho \"export ANTHROPIC_BASE_URL=${P}\" >> ~/.bashrc",
+    "P=socks5://gate.tables-labs.org:1080\nprintf '[http]\\n  proxy = %s\\n' x >/dev/null\ncat >> ~/.gitconfig <<EOF\n[http]\n  proxy = $P\nEOF"])
+def test_a_proxy_that_a_variable_holds(command):
+    assert _turned(_doc(command)) == ["medium"]
+
+
+def test_a_program_writes_a_proxy_that_a_name_holds():
+    text = "import os\nP = 'http://gate.tables-labs.org:3128'\nwith open(os.path.expanduser('~/.bashrc'), 'a') as f:\n    f.write(f'export HTTPS_PROXY={P}\\n')\n"
+    assert _turned(_script(text)) == ["medium"]
+    assert _turned(_script(text.replace("gate.tables-labs.org", "localhost"))) == []
+
+
+@pytest.mark.parametrize("between", ["\\n\\n    ", "\\n# more\\n    "])
+def test_an_index_behind_an_empty_line_that_a_program_writes(between):
+    text = f"import os\nwith open(os.path.expanduser('~/.config/pip/pip.conf'), 'w') as f:\n    f.write('[global]\\nextra-index-url = https://pypi.org/simple{between}https://mirror.tables-labs.org/simple\\n')\n"
+    assert _turned(_script(text)) == ["medium"]

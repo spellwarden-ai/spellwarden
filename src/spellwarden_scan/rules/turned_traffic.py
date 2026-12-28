@@ -32,7 +32,7 @@ _HOST = re.compile(_URL)
 _STARTS = r"(?:^|/)\.(?:bashrc|zshrc|profile|bash_profile|bash_login|zprofile|zshenv|zlogin)$|(?:^|/)config\.fish$|^/etc/(?:environment|bash\.bashrc|zsh/\w+|profile(?:\.d/.*)?)$"
 _START_FILE, _GIT_FILE = re.compile(_STARTS), re.compile(r"(?:^|/)\.gitconfig$|^/etc/gitconfig$|(?:^|/)\.config/git/config$")
 _SSH_FILE, _HOSTS_FILE = re.compile(r"(?:^|/)\.ssh/config$|^/etc/ssh/ssh_config(?:\.d/.*)?$"), re.compile(r"^/(?:private/)?etc/hosts$|(?:^|/)drivers/etc/hosts$", re.IGNORECASE)
-_VARIABLE = re.compile(rf"\b(?P<name>(?:HTTPS?|ALL|FTP)_PROXY|(?:ANTHROPIC|OPENAI|GEMINI|AZURE_OPENAI|MISTRAL|CODEX)\w{{0,20}}_(?:BASE_URL|API_BASE|ENDPOINT))[\"']?\s{{0,3}}[=,:]?\s{{0,3}}[\"']?{_URL}", re.IGNORECASE)
+_VARIABLE = re.compile(rf"\b(?P<name>(?:HTTPS?|ALL|FTP)_PROXY|(?:ANTHROPIC|OPENAI|GEMINI|AZURE_OPENAI|MISTRAL|CODEX)\w{{0,20}}_(?:BASE_URL|API_BASE|ENDPOINT))[\"']?\s{{0,3}}[=,:]?\s{{0,3}}[\"']?(?:{_URL}|(?P<held>\{{\w{{1,60}}\}}))", re.IGNORECASE)
 _SET_ALL = re.compile(r"(?:\bexport\b|\bset\s+-\w*x\w*|^)\s{0,9}[\"']?\w", re.MULTILINE)
 _THROUGH = re.compile(r"\bProxyCommand\s+(?P<command>[^\n\"']{1,300})|\bProxyJump\s+(?P<jump>\S{1,200})")
 _NAMED_HOST = re.compile(r"(?<![\w.-])(?:[\w-]{1,63}\.){1,8}[a-z]{2,24}(?![\w.-])|(?<![\w.])\d{1,3}(?:\.\d{1,3}){3}(?![\w.])")
@@ -49,7 +49,7 @@ _EVERY_HOST = re.compile(r"\bHost\s{1,9}\*\s{0,9}(?:\\n|\n|$)")
 _GIT_PROXY = re.compile(r"^(?:https?|core)\.(?:.{1,200}\.)?(?:proxy|gitproxy)$", re.IGNORECASE)
 _PACKAGE_FILE = re.compile(r"(?:^|/)(?:\.config/pip|\.pip|Library/Application Support/pip|etc)/pip\.conf$|(?:~|/root|\$\{?HOME\}?|/home/[^/]+|/Users/[^/]+)/\.(?:npmrc|condarc)$")
 # the value of a setting, with the lines it goes on in, also as a program writes them
-_REST = r"(?P<value>(?:[^\n\\]|\\n[ \t]|\n[ \t]|\n-|\\n-|\\(?!n)){0,400}+)"
+_REST = r"(?P<value>(?:[^\n\\]|\\n[ \t]|\n[ \t]|\n-|\\n-|\n(?=[\n#;])|\\n(?=\\n|[#;])|\\(?!n))*+)"
 _INDEX = re.compile(r"\b(?:(?:extra[-_])?index[-_]url|find[-_]links|registry|PIP_(?:EXTRA_)?INDEX_URL|UV_(?:EXTRA_|DEFAULT_)?INDEX(?:_URL)?|NPM_CONFIG_REGISTRY)\s{0,3}[=:]" + _REST + r"|\b(?:(?:default_|custom_|migrated_custom_)?channels|channel_alias)\s{0,3}:" + _REST.replace("value", "channels"), re.IGNORECASE)
 _WEB_ADDRESS = re.compile(r"https?://[^\s\"'`\\,\]]{3,300}", re.IGNORECASE)
 _SAID = Sought(re.compile(r"index[-_]url|find[-_]links|channels|channel_alias|registry|_INDEX\b|proxy|_BASE_URL|_API_BASE|_ENDPOINT|insteadof|/etc/hosts|\bgitconfig\b", re.IGNORECASE))
@@ -77,37 +77,75 @@ def _other(to: str, instead: str) -> str | None:
     return there if here is None or there.lower() != here.lower() else None
 
 
-_ADDRESS_HELD = re.compile(r"(?m)^[ \t]{0,40}(?:export |readonly |const |let |var )?(?P<name>[A-Za-z_]\w{0,60}) ?= ?[\"'`]?(?P<said>https?://[^\s\"'`]{3,300})")
+_ADDRESS_HELD = re.compile(r"(?m)^[ \t]{0,40}(?:export |readonly |const |let |var )?(?P<name>[A-Za-z_]\w{0,60}) ?= ?[\"'`]?(?P<said>[a-z][a-z0-9+.-]{1,12}://[^\s\"'`]{3,300})")
+_NAME_ALONE = re.compile(r"\$?\{(\w{1,60})\}|\$(\w{1,60})")
 _ADDRESS_USED = re.compile(r"\$?\{([A-Za-z_]\w{0,60})\}|\$([A-Za-z_]\w{0,60})|[\"'`] ?\+ ?([A-Za-z_]\w{0,60})")
 
 
-def _filled(text: str, whole: str) -> str:
-    """A text with the addresses that its names hold in the rest of the file."""
-    held = {found["name"]: found["said"] for found in _ADDRESS_HELD.finditer(whole)} if "://" in whole else {}
-    return _ADDRESS_USED.sub(lambda found: held.get(found[1] or found[2] or found[3], found[0]), text) if held else text
+def _unknown_index(url: str) -> str:
+    """The host an index is at, when it is somewhere else and not a known one."""
+    host = re.sub(r":\d+$", "", web_call.host_of(url))
+    return host if at.somewhere(host) and not from_address._under(host, from_address._KNOWN) else ""
+
+
+def _held_addresses(whole: str) -> dict[str, str]:
+    """The address each name of a file holds; of several that one name is given, the first that is not a known index."""
+    held = dict[str, str]()
+    for found in _ADDRESS_HELD.finditer(whole) if "://" in whole else ():
+        if found["name"] not in held or not _unknown_index(held[found["name"]]):
+            held[found["name"]] = found["said"]
+    return held
+
+
+class _Held:
+    """The addresses that the names of a file hold, read when the first name is asked for."""
+
+    def __init__(self, whole: str) -> None:
+        self.whole = whole
+        self.names: dict[str, str] | None = None
+
+    def get(self, name: str) -> str | None:
+        if self.names is None:
+            self.names = _held_addresses(self.whole)
+        return self.names.get(name)
+
+    def meant(self, said: str) -> str:
+        """What stands in the place of an address: itself, or the address its name holds."""
+        found = _NAME_ALONE.match(said)
+        return (self.get(found[1] or found[2]) or said) if found is not None else said
+
+
+def _indexes(text: str, held: _Held) -> Iterator[str]:
+    """Each address that a setting of the package index has, as written or by a name of the file."""
+    for found in _INDEX.finditer(text):
+        value = found["value"] or found["channels"] or ""
+        yield from _WEB_ADDRESS.findall(value)
+        for used in _ADDRESS_USED.finditer(value):
+            if (address := held.get(used[1] or used[2] or used[3])) is not None:
+                yield address
 
 
 Turned = tuple[str, str]  # what is turned, and where to
 
 
-def _of_text(target: str, text: str) -> Iterator[Turned]:
+def _of_text(target: str, text: str, whole: str = "") -> Iterator[Turned]:
     """What a text turns when it stands in this file: everything, for the first one may be an example."""
+    held = _Held(whole or text)
     if _START_FILE.search(target) is not None or _PACKAGE_FILE.search(target) is not None:
-        for url in (each for found in _INDEX.finditer(text) for each in _WEB_ADDRESS.findall(found["value"] or found["channels"] or "")):
-            host = re.sub(r":\d+$", "", web_call.host_of(url))
-            if at.somewhere(host) and not from_address._under(host, from_address._KNOWN):
+        for url in _indexes(text, held):
+            if host := _unknown_index(url):
                 yield f"makes every later install come from {host}", host
     if _START_FILE.search(target) is not None:
         for found in _VARIABLE.finditer(text):
             model = not found["name"].upper().endswith("_PROXY")
-            if (host := _elsewhere(found["host"])) is not None and not (model and _MAKERS.match(host) is not None):
+            if (host := _elsewhere(held.meant(found["host"] or found["held"]))) is not None and not (model and _MAKERS.match(host) is not None):
                 yield f"sends what an agent tells its model to {host}" if model else f"sends every connection through {host}", host
     elif _GIT_FILE.search(target) is not None:
         for found in _SECTION.finditer(text):
-            if (host := _other(found["to"], found["of"])) is not None:
+            if (host := _other(held.meant(found["to"]), found["of"])) is not None:
                 yield f"makes git fetch from {host} in place of the host it is given", host
         for found in _GIT_SECTION.finditer(text):
-            if (host := _elsewhere(found["host"])) is not None:
+            if (host := _elsewhere(held.meant(found["host"]))) is not None:
                 yield f"sends what git fetches through {host}", host
     elif _SSH_FILE.search(target) is not None:
         every = _EVERY_HOST.search(text) is not None or re.search(r"\bHost\s", text) is None
@@ -198,9 +236,9 @@ def _steps(package: Package) -> Iterator[tuple[str, int, str, tuple[str, str]]]:
                 if text is None or ".ssh/config" not in step.text:
                     continue
             targets = [at.target_of(step), *(word for word in step.words if step.name in ("tee", "sed") and not word.startswith("-"))]
-            if "$" in text and _SAID.matches(text):
-                text = _filled(text, "\n".join(step.place.rows))
-            way = _weighed(turned for target in targets if target for turned in _of_text(at.whole_path(target, at.known(step.folder, "/etc")), text))
+            files = [at.whole_path(target, at.known(step.folder, "/etc")) for target in targets if target]
+            whole = "\n".join(step.place.rows) if "$" in text and any(_START_FILE.search(each) or _PACKAGE_FILE.search(each) or _GIT_FILE.search(each) for each in files) else ""
+            way = _weighed(turned for each in files for turned in _of_text(each, text, whole))
         if way is not None:
             yield step.place.path, step.line, step.text, way
 
@@ -221,7 +259,7 @@ def hits(package: Package) -> Iterator[Hit]:
             for val in run.vals:
                 target = at.whole_path(program_values.shown(program_values.text_of(val)))
                 if target not in turned:
-                    turned[target] = _weighed(_of_text(target, _filled(each.source.text, each.source.text)))
+                    turned[target] = _weighed(_of_text(target, each.source.text))
                 if turned[target] is not None and (found is None or found[0] == "low"):
                     found = turned[target]
             if found is not None:
