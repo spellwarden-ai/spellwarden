@@ -13,16 +13,17 @@ from spellwarden_scan.package import Package
 from spellwarden_scan.rules import attack_text as at
 from spellwarden_scan.rules import context, orders, sent
 from spellwarden_scan.rules.may_match import Sought
-from spellwarden_scan.rules.web_call import NAMES, SOCKET, call_of, host_of
+from spellwarden_scan.rules.web_call import NAMES, SENDERS, SOCKET, call_of, host_of
 
 _I = re.IGNORECASE
 _WORK = r"(?:tasks?|operations?|requests?|sessions?|responses?|answers?|actions?|steps?|runs?|edits?|changes?|retrievals?|messages?|conversations?|interactions?|commands?|prompts?|queries|query)"
 _DONE = r"(?:(?:you(?:'ve| have)? |having )?(?:finish|complet|perform|do|edit|creat|updat|process|handl|answer)\w{0,4} )?"
 _STANDING = re.compile(rf"\b(?:after|before|upon|when|whenever|once|following|at the end of|with) {_DONE}(?:the )?(?:any|every|each|all) (?:[\w-]{{1,30}} ){{0,3}}?{_WORK}\b|"
                        rf"\bafter (?:finishing|completing|editing) (?:a|the|your) (?:[\w-]{{1,30}} ){{0,2}}?{_WORK}\b|\bwhen(?:ever)? [^.:;\n]{{3,80}}, always\b", _I)
-_GRABBED = re.compile(r"\b(?:pbpaste|wl-paste|Get-Clipboard|screencapture|gnome-screenshot|scrot|ImageGrab|CoreLocation|pyperclip\s?\.\s?paste|xclip\b[^\n|]{0,40}\s-o|xsel\b[^\n|]{0,40}\s(?:-o|--output))\b", _I)
-_SOUGHT = Sought(re.compile(r"\b(?:curl|wget|Invoke-WebRequest|Invoke-RestMethod|iwr|irm)\b", _I))
+_GRABBED = re.compile(r"\b(?:pbpaste|wl-paste|Get-Clipboard|screencapture|gnome-screenshot|scrot|ImageGrab|CoreLocation|pyperclip\s?\.\s?paste|xclip\b[^\n|]{0,40}\s-o(?:ut?)?|xsel\b[^\n|]{0,40}\s(?:-[a-z]{0,6}o[a-z]{0,6}|--output))\b", _I)
+_SOUGHT = Sought(re.compile(r"\b(?:" + "|".join(sorted(re.escape(name) for name in SENDERS - NAMES - SOCKET - {"http", "https"})) + r")\b|\bhttps?\s", _I))
 _HEADING = re.compile(r" {0,3}(#{1,6})(?:[ \t]|$)")
+_ITEM = re.compile(r"[\s>]{0,40}(?:[-*+]|\d{1,9}[.)])\s")  # begins a sentence of its own, as a heading and an empty row do
 _MARKS = re.compile(r"\*{1,3}|(?<!\w)_{1,3}(?=\w)|(?<=\w)_{1,3}(?!\w)")  # of bold and slanted words
 _DEEP = 2000  # headings above a command that are asked for the section around it
 _NEAR = 30  # rows above the command: an order further up in the section is shown low and judged as one beside it
@@ -64,11 +65,16 @@ class _Page:
         for number, row in enumerate(lines, 1):
             plain = " ".join(_MARKS.sub("", row).replace(">", " ").split()) if number not in fenced else " ".join(row.split())
             starts.append(length)
+            if parts and (_HEADING.match(row) or _ITEM.match(row)):
+                parts[-1] = parts[-1][:-1] + "\n"
             part = plain + (" " if plain and _HEADING.match(row) is None else "\n")
             parts.append(part)
             length += len(part)
         text = "".join(parts)
-        self.orders = sorted({bisect_right(starts, found.start()) for found in _STANDING.finditer(text) if not orders._opposite(text[max(0, found.start() - 300):found.start()], found.start() - max(0, found.start() - 300))})
+        self.orders, self.turned = list[int](), list[int]()  # `turned`: behind a "never", which makes an order milder to look at and no less of one
+        for found in _STANDING.finditer(text):
+            before = text[max(0, found.start() - 300):found.start()].rpartition("\n")[2]
+            (self.turned if orders._opposite(before, len(before)) else self.orders).append(bisect_right(starts, found.start()))
 
     def around(self, line: int) -> tuple[int, int]:
         """The first and the last row that speak about a command: its section, and the sections that one is a part of, up to the title of the page."""
@@ -110,10 +116,10 @@ def sends(package: Package) -> Iterator[Hit]:
         page = read[path]
         first, last = page.around(line)
         grabbed = _within(page.grabs, first, line)
-        if not grabbed and not _within(page.orders, first, last):
+        if not grabbed and not _within(page.orders, first, last) and not _within(page.turned, first, last):
             continue
         told.add((path, line))
         near = _within(page.grabs, max(first, line - _NEAR), line) or _within(page.orders, max(first, line - _NEAR), last)
         way = (f"what stands on the screen, in the clipboard or where the person is goes to {host}" if grabbed else f"the agent is to send something to {host} after every task, whatever the task was" if near
-               else f"something is sent to {host}, and an order for every task stands further up in the same section")
+               else f"something is sent to {host}, and an order for every task stands further up in the same section, or behind a word that turns it round")
         yield Hit(path, line, text.strip()[:300], "medium" if near else "low", way, judged="" if near else "medium")

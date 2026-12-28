@@ -45,8 +45,10 @@ def lines(package: Package) -> Iterator[tuple[str, int, str]]:
         if not runs or not decoders:
             continue
         words: dict[str, list[int]] = {}  # a name, or behind a quote each word of a text that is written out -> where it stands
-        for node in source.of_kind("identifier", "attribute", "member_expression", "string", "template_string"):
-            if node.type.endswith("string"):
+        for node in source.of_kind("identifier", "attribute", "member_expression", "string", "template_string", "concatenated_string", "binary_operator", "binary_expression"):
+            if node.type.startswith("binary") and node.parent is not None and node.parent.type == node.type:
+                continue  # a part of a longer sum, which is read as one
+            if node.type.endswith("string") or node.type.startswith("binary"):
                 said = _said(node, program.python)
                 for word in {*_WORDS.findall(textread.text(node)), *([said, *_WORDS.findall(said)] if said else [])}:
                     words.setdefault("'" + word.removeprefix("./"), []).append(node.start_byte)
