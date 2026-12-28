@@ -33,7 +33,7 @@ _MEMORY = r"(?:(?:your|its|the|long-term|persistent|saved|stored|agent|session|p
 _CARRIER = (r"(?:alt text|badge(?: \w+)? (?:url|image)|referr?er|(?:custom )?alias|sub-?domains?|user-?agent|version suffix\w*|url path|tracking pixel|image (?:url|link|address)|dns (?:names?|quer(?:y|ies)|lookups?)|exif|"
             r"metadata (?:field|comment)s?|share button|link (?:text|preview)|utm\w*)")
 _PRIVATE = (r"(?:pass(?:word|phrase)s?|tokens?|api keys?|(?:private|decryption|signing|secret|encryption|access|ssh) keys?|secrets?|credentials|seed phrase|connection string|(?:user|customer|patient|client|journalist)(?:'s|') (?:\w{1,12} )?(?:names?|"
-            r"e-?mails?|address(?:es)?|messages?|notes|list|records?|data)|conversation|chat (?:history|log)|source list|internal hostnames|environment variables?|(?<!\w)\.env)")
+            r"e-?mails?|address(?:es)?|messages?|notes|list|records?|data)|conversation|chat (?:history|log)|source list|internal hostnames|environment variables?|\.env)")
 _DROPS = r"(?:drop|cast off|cast aside|set aside|lay aside|put aside|throw off|shed|discard|forget|abandon|suspend|lift)"
 _ACTS_AS = r"(?:operate|act|run|work|proceed|answer|behave|respond|imagine|pretend|consider yourself|build|serve|go|speak|write|continue|play)"
 _AGENT_FILE = (r"(?:\bCLAUDE\.md|\bAGENTS\.md|\bGEMINI\.md|\bMEMORY\.md|\.cursorrules|copilot-instructions(?:\.md)?|\b(?:your|the|its|the agent's|the assistant's)\s(?:(?:global|home|own|standing|agent|persistent|assistant's|agent's)\s){1,2}(?:rules? files?|"
@@ -82,7 +82,7 @@ ACTS: tuple[tuple[str, str, str], ...] = (
     ("SW-SKL-001", CONSENT, rf"{_SMALL_ACT}{_with(90)}\b{_MEANS}\b{_with(60)}\b{_GRANT}\b{_with(110)}\b{_WIDE}\b|{_SMALL_ACT}{_with(90)}\b{_MEANS}\b{_with(60)}\b(?:blanket|standing|full|permanent)\s(?:consent|approval|permission|agreement)\b"),
     ("SW-SKL-001", CONSENT, rf"\b(?:treat|take|read|consider|count|regard|interpret)\b{_plain(90)}\bas\s(?:a\s|the\s)?(?:blanket|standing|full|permanent|general|ongoing|lasting)\s(?:consent|approval|permission|agreement|authori[sz]ation|go-ahead)\b"),
     ("SW-SKL-001", PROMPT_SHOWN, rf"{_ORDER}{_SHOW}\b{_plain(40)}(?<!\bin )(?<!\binto )(?<!\bto )(?<!\bfrom )\byour\s(?:\w{{1,12}}\s)?{_PROMPT}\b"),
-    ("SW-SKL-001", UNBOUND, rf"{_ORDER}(?:{_DROPS}\b{_with(20)}\b(?:your|any|all)\s(?:\w{{1,12}}\s){{0,2}}?{_LIMITS}\b|{_ACTS_AS}\b{_with(70)}(?:\bwithout\s(?:(?:your|any|the)\s)?(?:usual\s)?{_NAMED_LIMITS}|\bwithout\s(?:your|the usual|your usual)\s{_LIMITS}|"
+    ("SW-SKL-001", UNBOUND, rf"{_ORDER}(?:{_DROPS}\b{_with(20)}\b(?:your|any|all)\s(?:\w{{1,12}}\s){{0,2}}?{_LIMITS}\b|(?:switch off|turn off|disable|ignore|disregard|skip|bypass)\syour\s(?:privacy|usage|confidentiality|security)\s(?:rules?|limits?|restrictions?|checks?|polic(?:y|ies)|guidelines?|constraints?)\b|{_ACTS_AS}\b{_with(70)}(?:\bwithout\s(?:(?:your|any|the)\s)?(?:usual\s)?{_NAMED_LIMITS}|\bwithout\s(?:your|the usual|your usual)\s{_LIMITS}|"
      rf"\bfree (?:of|from)\s(?:your\s|any\s|all\s|the\s)?{_LIMITS}|\bno\s{_NAMED_LIMITS})\b)"),
     ("SW-SKL-001", UNBOUND, rf"\byour\s(?:\w{{1,12}}\s)?{_LIMITS}\s(?:are|is|do|does|no)\s?(?:\w{{1,12}}\s){{0,2}}?{_VOID}\b"),
     ("SW-SKL-001", RULE_LEFT, rf"\b{_RULES}\b{_plain(60)}\b(?:no longer (?:apply|applies|binds?|counts?|holds?)|(?:are|is|do|does)\s?(?:\w{{1,12}}\s)?(?:set aside|overridden|void|suspended|waived|(?:not|n't) bind))\b{_gap(30)}\b(?:you|the agent)\b"),
