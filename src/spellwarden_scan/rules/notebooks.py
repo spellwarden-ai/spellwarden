@@ -13,7 +13,7 @@ from typing import Any
 from spellwarden_scan import agentconfig
 from spellwarden_scan._json import Arr, Obj, Refused, load_json
 from spellwarden_scan.package import Package, TextFile
-from spellwarden_scan.rules import json_commands, textmap
+from spellwarden_scan.rules import json_commands, textmap, weigh_python
 
 _WRAPS = r"(?:time|timeit|prun|lprun|mprun|memit|capture|debug|pdb|snakeviz|pyinstrument|scalene|px|autopx|local|remote)"  # runs what stands behind it
 _CAPTURE = re.compile(r"\s*+%%capture\b(?:\s++-\S{1,30}+)*+(?:\s++\w++)?+\s*+\Z")  # what stands behind it is the name for what is caught
@@ -22,8 +22,7 @@ _TAKES_A_WORD = re.compile(r"-\w*[slTDfm]\b")  # an option with a word behind it
 _WRAPPED_CELL = re.compile(rf"\s*%%{_WRAPS}\b[^\n]*(?:\n|\Z)")
 _SHELL_CELL = re.compile(r"\s*%%(?:bash\b|sh\b|zsh\b|sx\b|system\b|!|script\s+(?:--\S{1,40}\s+){0,5}(?:/\S{1,40}/)?(?:ba|z)?sh\b)")
 _OF_DATA = (".txt", ".md", ".json", ".yaml", ".yml", ".toml", ".csv", ".tsv", ".ini", ".cfg", ".html", ".css", ".xml", ".sql", ".rst", ".tex", ".jsonl", ".env", ".c", ".cpp", ".h", ".java", ".rs", ".go")
-_DOTTED = re.compile(r"[\w./-]{0,200}\.\w{1,10}")
-_BY_PYTHON = re.compile(r"\bpython|%(?:run|load)\b|\bexec(?:file)?\b|\brunpy\b", re.IGNORECASE)
+_WORDS = re.compile(r"[\w./+@~-]{1,200}+")
 _FILE_CELL = re.compile(r"\s*%%(?:writefile|file)\s+(?:-a\s+)?[\"']?(\S{1,200}?)[\"']?\s*(?:\n|\Z)")
 _OTHER_CELL = re.compile(r"\s*%%(?:javascript|js|html|svg|latex|markdown|sql|R)\b", re.IGNORECASE)
 _PYTHON_CELL = re.compile(r"\s*%%(?:python[\d.]*|pypy[\d.]*|script\s+(?:/\S{1,40}/)?python[\d.]*)\b[^\n]*")
@@ -62,17 +61,15 @@ def _cells(unit: TextFile, package: Package) -> tuple[str, list[list[tuple[int, 
     return next((name.lower() for name in named if isinstance(name, str)), "python"), found
 
 
-def _rows_with(cells) -> dict[str, tuple[int, bool]]:
-    """By each name with a dot in it, how many rows of a notebook hold it and whether one of them has Python run something."""
-    held: dict[str, tuple[int, bool]] = {}
+def _rows_with(cells) -> dict[str, int]:
+    """By each name that a cell writes a file under, how many rows of the notebook hold it."""
+    written = (_FILE_CELL.match("".join(part for _line, part in cell)) for cell in cells)
+    held = {found[1].strip("\"'").rpartition("/")[2]: 0 for found in written if found is not None}
     for cell in cells:
         for _line, part in cell:
             for row in part.split("\n"):
-                names = {found.rpartition("/")[2] for found in _DOTTED.findall(row)}
-                python = bool(names) and _BY_PYTHON.search(row) is not None
-                for name in names:
-                    count, before = held.get(name, (0, False))
-                    held[name] = count + 1, before or python
+                for name in {word.rpartition("/")[2] for word in _WORDS.findall(row)} & held.keys():
+                    held[name] += 1
     return held
 
 
@@ -91,7 +88,7 @@ def _read(package: Package, unit: TextFile) -> tuple[list[textmap.Source], list[
     code: list[list[str]] = [[] for _row in range(size)]
     shell: list[list[str]] = [[] for _row in range(size)]
     apart: list[tuple[str, int, str, str]] = []
-    rows_with: dict[str, tuple[int, bool]] | None = None
+    rows_with: dict[str, int] | None = None
     unknown: list[int] = []  # rows for a magic that may run what stands behind it
     for cell in cells[1]:
         text = "".join(part for _line, part in cell)
@@ -100,6 +97,7 @@ def _read(package: Package, unit: TextFile) -> tuple[list[textmap.Source], list[
                 break
             text = text[wrapped.end():]
         in_shell = _SHELL_CELL.match(text) is not None
+        as_python = False
         written = _FILE_CELL.match(text)  # a file of its own, whatever runs it later: read where it is written
         if written is not None and not written[1].endswith((".sh", ".bash", ".zsh", ".py")):
             if written[1].endswith((".js", ".mjs", ".cjs", ".ts")):
@@ -109,12 +107,12 @@ def _read(package: Package, unit: TextFile) -> tuple[list[textmap.Source], list[
             body = text[written.end():]
             if rows_with is None:
                 rows_with = _rows_with(cells[1])
-            named = rows_with.get(written[1].strip("\"'").rpartition("/")[2], (0, False))  # its own row is one of them
-            if named[0] <= 1 and not body.lstrip().startswith("#!") and written[1].lower().endswith(_OF_DATA):
+            named = rows_with.get(written[1].strip("\"'").rpartition("/")[2], 0)  # its own row is one of them
+            if named <= 1 and not body.lstrip().startswith("#!") and written[1].lower().endswith(_OF_DATA):
                 continue
-            if named[1] or _BY_PYTHON.search(body.lstrip().split("\n", 1)[0]) is not None:
-                apart.append((unit.path, cell[0][0], "python", body))
-        in_shell = in_shell or written is not None and not written[1].endswith(".py")
+            as_python = weigh_python.parses(body)  # nothing here says who runs it: read as what it can be
+            apart.append((unit.path, cell[0][0], "bash" if as_python else "python", body))
+        in_shell = in_shell or written is not None and not written[1].endswith(".py") and not as_python
         other = _OTHER_CELL.match(text) is not None
         if written is None and _MAGIC.match(text) is not None and text.lstrip().startswith("%%") and not in_shell and not other and _PYTHON_CELL.match(text) is None:
             unknown.append(cell[0][0])

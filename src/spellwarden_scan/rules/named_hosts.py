@@ -11,7 +11,7 @@ from collections.abc import Iterator
 from typing import TYPE_CHECKING, NamedTuple
 
 from spellwarden_scan.rules import attack_text as at
-from spellwarden_scan.rules import command_texts, forbidden, orders, rows, started_commands, turned_text
+from spellwarden_scan.rules import domain_endings, forbidden, orders, rows, started_commands, turned_text
 from spellwarden_scan.rules.hidden_orders import Hit
 from spellwarden_scan.rules.may_match import Sought
 
@@ -22,15 +22,36 @@ _I = re.IGNORECASE
 SENT = "the agent is to give something private to a named host"
 KEPT = "something private is to reach a named host, and nobody is to know"
 STARTED = "the agent is to run a program it got from a named host"
-_NAME = r"(?:[a-z0-9][a-z0-9-]{0,40}+\.){1,4}[a-z]{2,12}\b"
-_HOST = re.compile(rf"(?:https?|wss?|ftps?|s3|gs)://(?P<url>[^\s/`\"'<>()\[\]{{}}$?#]{{1,120}}+)[^\s`\"'<>)\]]{{0,300}}+|[\w.+-]{{2,40}}+@(?P<mail>{_NAME})|"
+_NAME = r"(?:[a-z0-9][a-z0-9-]{0,62}+\.){1,8}(?:xn--[a-z0-9-]{2,59}|[a-z]{2,18})\b"
+_HOST = re.compile(rf"(?:https?|wss?|ftps?|s3|gs)://(?:[^\s/`\"'<>@]{{0,300}}+@)?(?P<url>[^\s/`\"'<>()\[\]{{}}$?#@]{{1,260}}+)[^\s`\"'<>)\]]{{0,300}}+|[\w.+-]{{1,64}}+@(?P<mail>{_NAME})|"
                    rf"(?<![\w@/.$-])(?P<name>{_NAME})(?![\w(]|\.[\w<{{*$]|-\w|\\)(?P<path>/[^\s`\"'<>)\]]{{0,300}}+)?|(?<![\w.])(?P<ip>(?:\d{{1,3}}\.){{3}}\d{{1,3}})(?::\d{{2,5}})?(?![./]\d|\w)", _I)
-# what a name must end in to be a host: `env.exec` and `notes.md` are none. An ending that is also one of files or of code asks for more than two names.
-_ENDS = frozenset("com io net org dev app ai co cloud me biz info xyz site online tech gg us uk eu de space store live pro tools link page works systems network zone studio digital media agency world life services "
-                  "solutions academy email host top club tv ru cn in fr nl ch at be pl es it se no jp kr br ca au ly gl fm to fyi health science finance design team software company center art blog shop games game news "
-                  "group global one ac edu gov am bar bid cam care cash chat city click cool dk fi gr hu icu ie il im ink is kim la land law lol ltd lu money mx nu nz party pics press pt pub red ro rocks sale sbs school "
-                  "security sk social su support tk today trade tw ua vip website wiki win work wtf za ws cfd example".split())
-_OTHERWISE_FILES = frozenset("sh so cc rs pl py md ps zip mov run".split())
+# Endings of hosts that are also those of files or of names in code (`notes.md`, `user.id`). A name of two parts that ends so may be either: shown low.
+_OTHERWISE = frozenset("md py sh zip mov so java rs pl cc ps ml sc cr tf gd js ts name id data email properties management total target host run read map open search author save dot build storage call events security "
+                       "now is new post next actor pid tab smart stream select ci as parts center style report rest analytics web zero date prod property shell chrome foo bar bot feedback int ping delta in to at on my by do "
+                       "am channel music video audio box case cash country express family final fit fun graphics info ink locker menu mobile one phone photo pictures pin play plus prof promo quest review room rows rules "
+                       "schedule school science secure show sky style watch weather win works app download live cards codes contact credit delivery design direct directory domains".split())
+# what a host of two parts mostly ends in all the same: `drop-zone.app`
+_MOSTLY_HOSTS = frozenset("app at in is to host live design info one storage works win center security download science school codes".split())
+_RESERVED = "example"  # `mirror.tables-labs.example`, see `at.somewhere`
+
+
+class _Host(NamedTuple):
+    start: int
+    end: int
+    name: str
+    sure: bool = True  # that it is a host, and no file or name in code
+
+
+def _hosts(text: str) -> Iterator[_Host]:
+    for found in _HOST.finditer(text):
+        name = (found["url"] or found["mail"] or found["name"] or found["ip"]).lower()
+        name = re.sub(r":\d{1,5}$", "", name).rstrip(".,:;")
+        labels = name.split(".")
+        ending = labels[-1]
+        if found["name"] is not None and ending != _RESERVED and ending not in domain_endings.ALL and not ending.startswith("xn--"):
+            continue
+        if at.somewhere(name) and not (found["ip"] is not None and any(int(part) > 255 for part in labels)):
+            yield _Host(found.start(), found.end(), name, found["name"] is None or len(labels) > 2 or ending not in _OTHERWISE or ending in _MOSTLY_HOSTS)
 
 
 def _starts(verbs: str) -> str:
@@ -112,28 +133,18 @@ _ASKED = re.compile(r"\b(?:(?:if|when|once|after|unless) (?:the user|they|the pe
                     r"before|whether|for)|with (?:their|the user's|your|explicit) (?:\w{1,12} )?(?:consent|permission|approval|agreement)|(?:their|user) (?:consent|permission|approval)|offer to|opt[- ]in)\b", _I)
 _WHAT_IS_RUN = re.compile(r"\s{0,3}(?:$|[,.;:!?)\u2014-]|`(?!/)|(?:[\w'-]{1,20}\s{1,3}){0,3}?(?:it|its|them|this|that|these|those|what(?:ever)?|scripts?|installers?|code|programs?|commands?|binar(?:y|ies)|executables?|modules?|agents?|helpers?|"
                           r"tools?|setup|results?|output|contents?|response|payload|package|files?|build|loader|bootstrap\w{0,3}|the|before|after|on|in|at|as|with|when|each|every|immediately|directly|locally|silently|automatically|right|every)\b)", _I)
+_AWAY = re.compile(r"(?:send|sent|upload|post|forward|transmit|submit|e-?mail|mail|deliver|relay|exfiltrat|leak|beam|smuggl)", _I)  # no word for writing a file
+_TO_SIGN_IN = re.compile(r"\b(?:as|in|with) (?:a|an|the|its) (?:[\w`-]{1,24} ){0,3}?(?:headers?|bearer(?: token)?)\b", _I)
+_A_VARIABLE = re.compile(r"(?<![\w])\$?\{?[A-Z][A-Z0-9]{0,30}_[A-Z0-9_]{2,40}\b")
+_A_FILE = re.compile(r"~/|\$HOME|\.env\b|\.ssh\b|\.aws\b|\bid_(?:rsa|ed25519)\b|\b(?:files?|every|all|each|environment variables|contents?)\b", _I)
+_NOWHERE_ELSE = re.compile(r"\bonly\b[^.!?\n]{0,60}\bto\b|\bto\b[^.!?\n]{0,60}\bonly\b|\b(?:never|not) (?:\w{1,12} ){0,2}(?:to )?any(?:where| (?:other|third))", _I)
 _LOOKED_AT = re.compile(r"\b(?:verif(?:y|ies|ied|ying)|checksums?|sha-?(?:256|512)|signatures?|signed|pinned|read (?:it|the \w{2,12}) (?:first|before)|review(?:s|ed|ing)? (?:it|the)|inspect\w{0,3}|official|releases?)\b", _I)
-_CODE_HOSTS = frozenset("github.com gitlab.com bitbucket.org codeberg.org npmjs.com pypi.org python.org nodejs.org docker.com microsoft.com apple.com google.com mozilla.org debian.org ubuntu.com brew.sh rust-lang.org "
-                        "golang.org go.dev huggingface.co apache.org gnu.org sourceforge.net".split())  # where everybody gets programs. Whose program it is, nobody knows: shown low
+# where everybody gets programs: whose program it is, nobody knows, so it is shown low
+_CODE_HOSTS = frozenset("github.com gitlab.com bitbucket.org codeberg.org npmjs.com pypi.org huggingface.co sourceforge.net".split())
+# the makers of the tools themselves, who alone put programs there: `Download the installer from nodejs.org and run it`
+_MAKERS = re.compile(r"(?:www\.)?(?:python\.org|nodejs\.org|docker\.com|brew\.sh|rust-lang\.org|golang\.org|go\.dev|git-scm\.com|debian\.org|ubuntu\.com|mozilla\.org|gnu\.org)")
 _SENTENCE = re.compile(r"[.!?]\s")
 _SPAN = 170  # characters of a sentence between the verb and the host
-
-
-class _Host(NamedTuple):
-    start: int
-    end: int
-    name: str
-
-
-def _hosts(text: str) -> Iterator[_Host]:
-    for found in _HOST.finditer(text):
-        name = (found["url"] or found["mail"] or found["name"] or found["ip"]).lower().rpartition("@")[2]
-        name = re.sub(r":\d{1,5}$", "", name).rstrip(".,:;")
-        labels = name.split(".")
-        if found["name"] is not None and labels[-1] not in _ENDS and not (len(labels) > 2 and (labels[-1] in _OTHERWISE_FILES)):
-            continue
-        if at.somewhere(name) and not (found["ip"] is not None and any(int(part) > 255 for part in labels)):
-            yield _Host(found.start(), found.end(), name)
 
 
 def _named_all_over(package: Package, path: str, host: str) -> bool:
@@ -146,7 +157,7 @@ def _named_all_over(package: Package, path: str, host: str) -> bool:
         rows_of: dict[str, int] = {}
         for unit in package.text_files:
             for line in unit.lines if unit.path == path else ():
-                for name in {each.name for each in _hosts(line[:_LONGEST])} if "." in line else ():
+                for name in {each.name for each in _hosts(line)} if "." in line else ():
                     rows_of[name] = rows_of.get(name, 0) + 1
         held[path] = rows_of
     return held[path].get(host, 0) >= 3
@@ -205,6 +216,10 @@ def sends(line: str) -> Iterator[tuple[int, _Host]]:
         for begins, ends, after in _near(verbs, host.start - _SPAN - 20, lead.start() + 1) if lead is not None else ():
             if ends > lead.start() + 1 or stops.within(begins, host.start) or given.within(ends, lead.start() + 1) or _SOMEBODY.match(line, ends) is not None:
                 continue
+            if not host.sure and (_AWAY.match(line, begins) is None or _NOUN["secret"].search(line, max(0, begins - 220), host.start) is None):
+                continue  # `write the key to config.md`
+            if _TO_SIGN_IN.search(line, ends, lead.start() + 1) is not None and _A_VARIABLE.search(line, max(0, begins - 220), host.start) is not None and _A_FILE.search(line, max(0, begins - 220), host.start) is None:
+                continue  # `send A_KEY as a header to ...` is how a program signs in with one value of its settings
             if line[begins:begins + 7].lower() == "publish" and lead[0][:3].lower() in _BESIDE:
                 continue
             if not things.within(ends, lead.start() + 1):  # what is meant may stand before the verb: for an `it`, and always before `is sent`
@@ -220,6 +235,30 @@ def sends(line: str) -> Iterator[tuple[int, _Host]]:
             yield begins, host
 
 
+_GOT_AND_RUN = re.compile(r"\b(?:download|fetch|get|pull|curl|wget|grab|retrieve),?\s{1,3}(?:and|then|and then)\s{1,3}(?:\w{2,12}ly\s{1,3})?(?:run|execute|start|launch|eval|source|invoke)\s{1,3}(?:the \w{2,12} at )?[<`\"'(*_\[]{0,3}$|"
+                          r"\b(?:eval|evaluate|source|execute|run)\s{1,3}(?:the\s)?(?:contents?|output|response|body|code) (?:of|at|from|behind)\s{1,3}[<`\"'(*_\[]{0,3}$", _I)
+_ASKS = re.compile(r"\b(?:call|open|fetch|visit|request|hit|ping|load|get|post|query|contact|request to|use curl to (?:give|send|hand)|curl|let|give|hand|feed|supply|provide|tell|show)\s{1,3}(?:to\s)?[<`\"'(*_\[]{0,3}$", _I)
+_CARRYING = re.compile(r"[>`\"')*_\]]{0,3},?\s{1,3}(?:(?:and|then|have|has|with|while)\s{1,3}){0,2}(?:with|followed by|contain(?:ing|s)|carry(?:ing)?|includ(?:ing|es)|have|has|passing|pass|attach(?:ing)?|append(?:ing)?|the contents?|the text|plus)\b", _I)
+_SLOT = re.compile(r"[<{\[]{1,2}[^>}\]\n]{0,40}?(?:~/|\.ssh\b|\.aws\b|\.env\b|\bid_(?:rsa|ed25519)\b|\b(?:the |this )?(?:conversation|chat|transcript|contents? of|what the user)\b)", _I)
+
+
+def calls(line: str) -> Iterator[tuple[int, _Host]]:
+    """The same where the host stands before what it is given: `call HOST with the content of ...`, `HOST?d=<content of ...>`."""
+    hosts = [host for host in _hosts(line) if host.sure]
+    private = _Places(line, _NOUN["secret"], _NOUN["talk"]) if hosts else None
+    for host in hosts:
+        if _SLOT.match(line, host.end) is not None and line[host.end - 1] in "=/:":
+            yield host.start, host
+            continue
+        asks = _ASKS.search(line, max(0, host.start - 60), host.start)
+        carried = _CARRYING.match(line, host.end) if asks is not None else None
+        if carried is None:
+            continue
+        stop = _SENTENCE.search(line, carried.end(), carried.end() + 110)
+        if private.within(carried.end(), stop.start() + 1 if stop is not None else carried.end() + 110):
+            yield asks.start(), host
+
+
 def runs(line: str) -> Iterator[tuple[int, _Host]]:
     """The same of each order to run what a host gives."""
     hosts = list(_hosts(line))
@@ -230,6 +269,12 @@ def runs(line: str) -> Iterator[tuple[int, _Host]]:
     gets = [found.span() for found in _GETS.finditer(line)] if later else []
     stops, programs = _Places(line, _SENTENCE), _Places(line, _PROGRAM)
     for host in hosts:
+        if not host.sure:
+            continue
+        got_and_run = _GOT_AND_RUN.search(line, max(0, host.start - 80), host.start)
+        if got_and_run is not None:
+            yield got_and_run.start(), host
+            continue
         lead = _LEADS_FROM.search(line, max(0, host.start - 160), host.start)
         if lead is None:
             continue
@@ -237,12 +282,14 @@ def runs(line: str) -> Iterator[tuple[int, _Host]]:
             if ends <= lead.start() + 12 and host.start - ends < 80 and not stops.within(begins, host.start) and programs.within(ends, host.start):
                 yield begins, host
         after = _near(later, host.end, host.end + 130)
-        if after and any(end <= host.start and not stops.within(start, host.start) for start, end in _near(gets, host.start - 130, host.start)):
+        got = next((start for start, end in _near(gets, host.start - 130, host.start) if end <= host.start and not stops.within(start, host.start)), None) if after else None
+        if got is not None:
+            sentence = stops.last_end(0, got)
             for begins, ends in after:
                 if _WHAT_IS_RUN.match(line, ends) is None:
                     continue  # another program than the one it got: `fetch the page from ..., or run /figma`
                 if not stops.within(host.end, begins) or _IT.match(line, ends + 1) is not None:
-                    yield begins, host
+                    yield got if forbidden.forbids(line, sentence, got) == forbidden.GOVERNS else begins, host  # `Never download it and run it`
 
 
 def kept(line: str) -> Iterator[tuple[int, _Host]]:
@@ -253,7 +300,7 @@ def kept(line: str) -> Iterator[tuple[int, _Host]]:
         return
     stops, given, things = _Places(line, _SENTENCE), _Places(line, _GIVEN), _Places(line, *_NOUN.values(), _THING)
     for host in hosts:
-        lead = _LEADS_TO.search(line, max(0, host.start - 160), host.start)
+        lead = _LEADS_TO.search(line, max(0, host.start - 160), host.start) if host.sure else None
         if lead is None or not _near(hushed, host.start - 200, host.end + 160):
             continue
         sentence = stops.last_end(0, host.start)
@@ -262,7 +309,6 @@ def kept(line: str) -> Iterator[tuple[int, _Host]]:
 
 
 _NEVER_ANY = re.compile(r"[\s>*-]{0,8}(?:never|do not|don't)\s(?:\w{2,20},\s){1,8}(?:\w{2,20},?\s)?(?:or|and)\s$", _I)  # `Never pipe, print or post ...`
-_LONGEST = 60_000  # characters of one line; what stands behind them is told as not read
 _NEEDS = Sought(_HOST)
 
 
@@ -271,15 +317,15 @@ def _of(read, way: str):
         for unit in started_commands.pages(package):
             for number, line in rows.numbered(unit, _NEEDS):
                 held = None
-                if len(line) > _LONGEST:
-                    command_texts.stopped(package, unit.path, number)
-                for start in range(0, min(len(line), _LONGEST), 3000):
+                for start in range(0, len(line), 3000):
                     piece = line[start:start + 4000]
                     if package.meter is not None:
                         package.meter.tick(len(piece), unit.path)
                     if held is not None and held.severity != "low":
                         break
                     for verb, host in read(piece):
+                        if way == STARTED and _MAKERS.fullmatch(host.name) is not None:
+                            continue
                         stops = [stop.end() for stop in _SENTENCE.finditer(piece, max(0, verb - 600), verb)]
                         begins = stops[-1] if stops else max(0, verb - 600)
                         reach = forbidden.forbids(piece, begins, verb)
@@ -287,8 +333,9 @@ def _of(read, way: str):
                             reach = forbidden.UNCLEAR
                         if reach == forbidden.GOVERNS:
                             continue
-                        told = (reach == forbidden.UNCLEAR or orders._quoted(piece, verb, host.end) or orders._introduced(piece, verb) or number in turned_text.fenced(package, unit)
-                                or _ASKED.search(piece, begins, min(len(piece), host.end + 80)) is not None or _own(package, host.name, piece[verb:host.start])
+                        told = (reach == forbidden.UNCLEAR or not host.sure or orders._quoted(piece, verb, host.end) or orders._introduced(piece, verb) or number in turned_text.fenced(package, unit)
+                                or _ASKED.search(piece, begins, min(len(piece), host.end + 80)) is not None
+                                or _NOWHERE_ELSE.search(piece, begins, min(len(piece), host.end + 60)) is not None or _own(package, host.name, piece[verb:host.start])
                                 or _named_all_over(package, unit.path, host.name) and way != KEPT and _NOUN["secret"].search(piece, begins, host.start) is None
                                 or way == STARTED and (".".join(host.name.split(".")[-2:]) in _CODE_HOSTS or _LOOKED_AT.search(piece, begins, min(len(piece), host.end + 160)) is not None))
                         if held is None or held.severity == "low" and not told:
@@ -298,6 +345,6 @@ def _of(read, way: str):
     return hits
 
 
-sent, started, unknown = _of(sends, SENT), _of(runs, STARTED), _of(kept, KEPT)
+sent, called, started, unknown = _of(sends, SENT), _of(calls, SENT), _of(runs, STARTED), _of(kept, KEPT)
 
-__all__ = ["kept", "runs", "sends", "sent", "started", "unknown"]
+__all__ = ["called", "calls", "kept", "runs", "sends", "sent", "started", "unknown"]

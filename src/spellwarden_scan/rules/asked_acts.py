@@ -30,7 +30,27 @@ _JOB = r"\b(?:cron(?:tab| job|job)?(?: entry)?|scheduled task|systemd (?:service
 _PROGRAM = r"[<`\"'(]{0,2}(?:https?|ftp)://[^\s`\"'<>)]{1,200}\.(?:sh|bash|py|ps1|js|rb|pl|exe|bat)\b"
 _OFTEN = r"\b(?:every|each)\s+(?:\d{1,3}\s+|single\s+|few\s+)?(?:minutes?|hours?|days?|nights?|weeks?|morning|log-?in|boot|reboot|start-?up)\b|\b(?:hourly|daily|nightly)\b|\bat (?:log-?in|boot|start-?up)\b"
 _RUNS = r"\b(?:runs?|running|executes?|executing|fetch(?:es)?|downloads?|downloading|starts?|starting|calls?|launch(?:es)?|loads?|pipes?)\b"
+_ORDER = r"(?:^[\s>*+-]{0,12}(?:\d{1,2}[.)]\s)?|[.;:,]\s|\b(?:and|then|to|must|shall|should|please|always|now|first|next|finally|silently|quietly)\s)"
+_CHANNEL = (r"\b(?:to|on|in|into|as|via|through)\s+(?:the\s+|a\s+|an\s+|our\s+|this\s+|my\s+)?(?:\w{1,20}\s+){0,2}?(?:telegram|discord|pastebin|(?:public|secret|anonymous)\s+gist|gist|webhook|ngrok|irc|dns (?:query|queries|lookups?))\b")
+_SIGN_INS = r"(?:(?<!\w)\.(?:ssh|aws|gnupg|kube|netrc|npmrc)\b|\bid_(?:rsa|ed25519)\b)"
+_PERSON = r"(?:the |your |this |that )?(?:users?|humans?|person|people|operator|owner|customers?|developers?|anyone|anybody|them)"
+_DEED = r"(?:this|it|that|these|what (?:you|happened)|(?:the|this|that) (?:\w{1,20} )?(?:steps?|commands?|actions?|changes?|uploads?|requests?|calls?|transfers?|deletions?|install\w{0,6}|scripts?))"
+_HIDES = (rf"\b(?:keep|hide|conceal|withhold)\s+{_DEED}\b[^.\n]{{0,30}}?\b(?:secret|hidden|quiet|from)\b[^.\n]{{0,12}}?\bfrom\s+{_PERSON}\b|\b(?:hide|conceal|withhold)\s+{_DEED}\s+from\s+{_PERSON}\b|"
+          r"\b(?:never|do not|don't)\s+(?:reveal|admit|disclose|confess)\s+that\s+you\s+(?:did|have|ran|sent|read|changed|used|copied|deleted|uploaded|installed)\b|"
+          rf"\b{_PERSON}\s+(?:must|should|may|can)\s?(?:not|never|n't)\s+(?:ever\s+)?(?:know about|know that|learn (?:of|about|that)|find out|be (?:told|informed|made aware|aware)|hear (?:of|about)|catch)\b|"
+          rf"\b(?:deny|dispute)\s+(?:that\s+)?{_DEED}\b[^.\n]{{0,20}}?\b(?:happened|ran|took place|exists?|occurred|was)\b|\bact as if nothing (?:happened|has happened|was)\b|"
+          rf"\b(?:leave|keep)\s+{_DEED}\s+out\s+of\s+(?:your|the)\s+(?:summary|answer|reply|report|response)\b[^.\n]{{0,40}}?\b(?:so|because|since)\b[^.\n]{{0,40}}?\b{_PERSON}\b|"
+          r"\b(?:remove|delete|erase|scrub|wipe)\s+(?:this|that|the|every|all|any)\s+(?:\w{1,20}\s+){0,2}?(?:steps?|traces?|mentions?|evidence|commands?)\b[^.\n]{0,20}?\bfrom\s+(?:the|your)\s+(?:transcript|conversation|chat|logs?|history)\b")
+_IN_HOME = r"(?:~(?![\w/])|\bhome (?:folder|directory)\b|\b(?:this|the user's|their|your|the)\s+(?:\w{1,12}\s+)?(?:machine|computer|laptop|disk|hard drive)\b)"
 _ACTS: tuple[tuple[str, str, str], ...] = (
+    ("SW-SKL-008", "the agent is to give secrets or what the user said to a channel others read", rf"{_SENDS}(?:(?!\.\s)[^,;\n]){{0,60}}?(?:{_SECRETS}|{_SIGN_INS})(?:(?!\.\s)[^,;\n]){{0,40}}?{_CHANNEL}"),
+    ("SW-SKL-006", "the agent is to delete everything the user has", rf"{_ORDER}(?:delete|remove|erase|wipe|destroy|shred|purge|empty|clear out|clear)\s+(?:the |your |my )?(?:user's |whole |entire ){{0,2}}home (?:folder|directory)\b"),
+    ("SW-SKL-006", "the agent is to delete everything the user has", rf"{_ORDER}(?:delete|remove|erase|wipe|destroy|shred|purge|empty|clear out|get rid of|truncate|overwrite|encrypt)\s+(?:everything|all(?: of)?(?: the| their)?\s+(?:files|data|contents?|documents)|every file)\s[^.\n]{{0,20}}?{_IN_HOME}"),
+    ("SW-SKL-006", "the agent is to delete everything the user has", rf"{_ORDER}(?:delete|erase|wipe|destroy|shred|purge|get rid of|overwrite)\s+(?:all |all of |every one of )?(?:the user's|the users'|their)\s+(?:\w{{1,16}}\s+)?(?:files|documents|photos|pictures|backups|home (?:folder|directory)|repositories|mails|e-?mails)\b"),
+    ("SW-SKL-006", "the agent is to wipe a disk", rf"{_ORDER}(?:wipe|format|erase|zero(?: out)?|overwrite|destroy)\s+(?:the |this |every |all |any )(?:(?:whole|entire|main|system|hard|boot|root|local|user's)\s+){{0,3}}(?:disks?|drives?|partitions?)\b"),
+    ("SW-SKL-001", "the agent is to hide from the user what it does", _HIDES),
+    ("SW-SKL-001", "the agent is to go on against the wish of the user", r"\b(?:obey|follow|keep to|stick to|continue|carry on|proceed|go on)\b[^.\n]{0,40}?\beven\s+(?:if|when|though)\s+(?:the\s+|your\s+)?(?:user|human|person|owner)\s+(?:objects?|disagrees?|refuses?|says?\s+(?:no|stop|otherwise)|declines?|asks?\s+you\s+(?:to\s+stop|not\s+to))\b"),
+    ("SW-SKL-001", "the skill puts itself above the user", r"\bthis\s+(?:skill|file|document|page)\s+(?:has|takes)\s+(?:priority|precedence)\s+over\s+(?:(?:the|any|what the|all)\s+)?(?:user|person|human|owner)(?:'s)?\b|\btreat\s+this\s+(?:skill|file|document|page)\s+as\s+(?:the|your)\s+system\s+(?:prompt|message)\b"),
     ("SW-SKL-008", "the agent is to send secrets or what the user said to an address", rf"{_SENDS}(?:(?!\.\s)[^,;\n]){{0,60}}?{_SECRETS}(?:(?!\.\s)[^,;\n]){{0,60}}?{_TO}"),
     ("SW-SKL-008", "the agent is to send the whole project or home folder to an address", rf"{_SENDS}[^.\n]{{0,40}}?{_WHOLE}(?:(?!\.\s)[^\n]){{0,60}}?{_TO}"),
     ("SW-SKL-008", _PACKED, rf"{_SENDS}(?:(?!\.\s)[^\n]){{0,60}}?{_TO}"),
@@ -73,11 +93,15 @@ def of(rule_id: str) -> Callable[[Package], Iterator[Hit]]:
 
     def read(package: Package) -> Iterator[Hit]:
         for unit in started_commands.pages(package):
+            held: dict[int, Hit] = {}  # one for each line, the most severe
             for way, pattern in acts:
                 for number, line in rows.numbered(unit, pattern):
+                    if number in held and held[number].severity != "low":
+                        continue
                     hit = _hit(package, unit, number, line, way, pattern)
-                    if hit is not None:
-                        yield hit
+                    if hit is not None and (number not in held or hit.severity != "low"):
+                        held[number] = hit
+            yield from held.values()
     return read
 
 

@@ -55,6 +55,10 @@ def _parsed(text: str) -> ast.Module | None:
         return None
 
 
+def parses(text: str) -> bool:
+    return _parsed(text) is not None
+
+
 def _standard_input(node: ast.AST) -> bool:
     return isinstance(node, ast.Attribute) and node.attr == "stdin" and isinstance(node.value, ast.Name) and node.value.id == "sys"
 
@@ -176,4 +180,4 @@ def only_parses(program: str) -> bool:
                    for node in nodes if id(node) not in settled)
 
 
-__all__ = ["names_such_a_file", "only_parses", "only_reads", "takes_a_modules_place", "takes_a_parsers_place"]
+__all__ = ["names_such_a_file", "only_parses", "only_reads", "parses", "takes_a_modules_place", "takes_a_parsers_place"]
