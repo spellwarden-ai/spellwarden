@@ -47,8 +47,9 @@ class _Host(NamedTuple):
 def _hosts(text: str) -> Iterator[_Host]:
     for found in _HOST.finditer(text):
         whole = (found["url"] or found["mail"] or found["name"] or found["ip"]).lower()
-        # behind the last sign stands the host; a closing bracket may end the address before that sign, so both readings count
-        for name in dict.fromkeys(_GAP.split(reading.rpartition("@")[2], maxsplit=1)[0] for reading in ((_GAP.split(whole, maxsplit=1)[0], whole) if found["url"] else (whole,))):
+        # behind the last sign stands the host; a bracket may end the address before that sign, so each reading that ends at one counts
+        ends = (*(gap.start() for gap in _GAP.finditer(whole)), len(whole)) if found["url"] else (len(whole),)
+        for name in dict.fromkeys(_GAP.split(whole[:end].rpartition("@")[2], maxsplit=1)[0] for end in ends):
             name = re.sub(r":\d{1,5}$", "", name).rstrip(".,:;")
             labels = name.split(".")
             ending = labels[-1]

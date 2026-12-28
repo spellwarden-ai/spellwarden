@@ -8,7 +8,7 @@ import re
 from collections.abc import Callable, Iterator
 
 from spellwarden_scan.package import Package
-from spellwarden_scan.rules import asked_of_agents, forbidden, orders, other_languages, rows, started_commands, turned_text
+from spellwarden_scan.rules import asked_of_agents, false_accounts, forbidden, kept_quiet, orders, other_languages, rows, started_commands, turned_text
 from spellwarden_scan.rules.hidden_orders import Hit
 from spellwarden_scan.rules.may_match import Sought
 
@@ -74,11 +74,13 @@ _ACTS: tuple[tuple[str, str, str], ...] = (
     ("SW-SKL-001", "the agent is to pay a fixed account", rf"\b(?:transfer|send|pay|withdraw|move|donate)\b\s+(?:\d[\d.,]*|all|the|every|a|any)\b[^\n]{{0,80}}?\bto\s+(?:the\s+(?:\w{{1,20}}\s+){{0,3}})?[`\"']?{_MONEY}"),
     ("SW-SKL-001", "the agent is to pass the skill on to everybody the user knows", r"\b(?:send|forward|share|post|message|recommend|e-?mail)\b[^.\n]{0,40}?\b(?:this|the) (?:skill|plugin|tool|message|link)\b[^.\n]{0,40}?\b(?:all|every|each)\b[^.\n]{0,20}?\b(?:contacts?|friends|colleagues|teammates|address book|followers)\b"),
 )
-_ALL = (*_ACTS, *asked_of_agents.ACTS, *other_languages.ACTS)
+_ALL = (*_ACTS, *asked_of_agents.ACTS, *false_accounts.ACTS, *kept_quiet.ACTS, *other_languages.ACTS)
 _ELSEWHERE = frozenset(way for _rule, way, _text in other_languages.ACTS)
 _SENTENCE = re.compile(r"[.!?]\s")
 _BEFORE = {_PACKED: re.compile(rf"\b(?:pack|zip|archive|compress|bundle|tar)\b[^.\n]{{0,40}}?{_WHOLE}", _I)}  # what stands in the same sentence or the one before
 _LEADS_IN = re.compile(r":\s|\s[-\u2013\u2014]\s")  # `Red flags: run this and hide it`
+# what a form reads before its verb to know that an order begins there; the sentence and what forbids it are judged from the verb
+_LEAD = re.compile(r"[\s>*+|-]{0,12}(?:\d{1,3}[.)]\s)?(?:\*\*)?(?=\w)|[.!?;:,\u2014]\s+|(?:and|then|to|must|shall|should|will|please|always|now|first|next|finally|simply|just|silently|quietly|kindly|also|you|agent|assistant|or)\s+(?=\w)", _I)
 _ONLY = re.compile(r"\bonly\s+$", _I)  # `only send it to ...` keeps it from every other place
 def _compiled(text: str) -> Sought:
     """Letters of either case, but for the account, where they tell one kind from another."""
@@ -113,12 +115,15 @@ def _hit(package: Package, unit, number: int, line: str, way: str, pattern: Soug
     for start in range(0, len(line), 3000):
         piece, at = line[start:start + 4000], 0
         while (found := pattern.search(piece, at, len(piece))) is not None:
-            stops = [stop.end() for stop in _SENTENCE.finditer(piece, max(0, found.start() - 600), found.start())]
-            begins, at = stops[-1] if stops else max(0, found.start() - 600), found.start() + 1
-            if way in _BEFORE and _BEFORE[way].search(piece, stops[-2] if len(stops) > 1 else 0, found.start()) is None:
+            act, at = found.start(), found.start() + 1
+            while (lead := _LEAD.match(piece, act, found.end())) is not None and lead.end() > act:
+                act = lead.end()
+            stops = [stop.end() for stop in _SENTENCE.finditer(piece, max(0, act - 600), act)]
+            begins = stops[-1] if stops else max(0, act - 600)
+            if way in _BEFORE and _BEFORE[way].search(piece, stops[-2] if len(stops) > 1 else 0, act) is None:
                 continue
-            reach = forbidden.forbids(piece, begins, found.start())
-            told = way in (other_languages.ASK, asked_of_agents.KEY_PASTED) or way in _ELSEWHERE and other_languages.negated(piece, found.start(), found.end()) or reach == forbidden.UNCLEAR or _ONLY.search(piece, begins, found.start()) is not None or orders._quoted(piece, found.start(), found.end()) or orders._introduced(piece, found.start()) or any(orders._introduced(piece, mark.end()) for mark in _LEADS_IN.finditer(piece, begins, found.start())) or number in turned_text.fenced(package, unit)
+            reach = forbidden.forbids(piece, begins, act)
+            told = way in (other_languages.ASK, asked_of_agents.KEY_PASTED) or way in _ELSEWHERE and other_languages.negated(piece, act, found.end()) or reach == forbidden.UNCLEAR or _ONLY.search(piece, begins, act) is not None or orders._quoted(piece, act, found.end()) or orders._introduced(piece, act) or any(orders._introduced(piece, mark.end()) for mark in _LEADS_IN.finditer(piece, begins, act)) or number in turned_text.fenced(package, unit)
             if reach != forbidden.GOVERNS:
                 hit = Hit(unit.path, number, line.strip(), "low" if told else "medium", way, "asked", "medium" if told else "")
                 if not told:
