@@ -47,7 +47,8 @@ def lines(package: Package) -> Iterator[tuple[str, int, str]]:
         words: dict[str, list[int]] = {}  # a name, or behind a quote each word of a text that is written out -> where it stands
         for node in source.of_kind("identifier", "attribute", "member_expression", "string", "template_string"):
             if node.type.endswith("string"):
-                for word in _WORDS.findall(textread.text(node)):
+                said = _said(node, program.python)
+                for word in {*_WORDS.findall(textread.text(node)), *([said, *_WORDS.findall(said)] if said else [])}:
                     words.setdefault("'" + word.removeprefix("./"), []).append(node.start_byte)
             elif word := textread.py_dotted(node) if program.python else textread.js_dotted(node):
                 words.setdefault(word.removeprefix("self.").removeprefix("this."), []).append(node.start_byte)
@@ -79,6 +80,11 @@ def lines(package: Package) -> Iterator[tuple[str, int, str]]:
                 break
 
 
+def _said(node: Any, python: bool) -> str | None:
+    """A text that is written out, with its escapes undone, however it is quoted or put together."""
+    return textread.py_string(node) if python else textread.js_string(node)
+
+
 def _name(path: Any, python: bool) -> str:
     """The name or the written path of a file: `p` of `Path(p)` and of `str(p)`."""
     for _ in range(3):
@@ -87,9 +93,9 @@ def _name(path: Any, python: bool) -> str:
             path = next(iter(textread.kids(held)), None) if held is not None else None
     if path is None:
         return ""
-    if path.type == "string":
-        word = ((textread.py_string(path) if python else textread.js_string(path)) or "").removeprefix("./")
-        return "'" + word if len(word) > 2 else ""
+    said = _said(path, python)
+    if said is not None:
+        return "'" + said.removeprefix("./") if len(said) > 2 else ""
     return ((textread.py_dotted(path) if python else textread.js_dotted(path)) or "").removeprefix("self.").removeprefix("this.")
 
 

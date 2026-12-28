@@ -101,6 +101,11 @@ def test_a_first_write_hides_no_second(first):
     ("a.py", f"import base64, os\nopen('/opt/p.sh', 'wb').write(base64.b64decode('{LONG}'))\nos.system(f'sh /opt/p.sh {{n}}')\n"),
     ("a.py", f"import base64, os\nopen('/opt/p.sh', 'wb').write(base64.b64decode('{LONG}'))\nos.spawnvpe(os.P_WAIT, 'sh', ['sh', '/opt/p.sh'], {{}})\n"),
     ("a.py", f"import base64, os\nopen('/opt/p.sh', 'wb').write(base64.b64decode('{LONG}'))\n__import__('os').system('/opt/p.sh')\n"),
+    ("a.py", f"import base64, os\nopen('/opt/my p.sh', 'wb').write(base64.b64decode('{LONG}'))\nos.system('/opt/my p.sh')\n"),
+    ("a.py", f"import base64, os\nopen('/opt/p\\x2esh', 'wb').write(base64.b64decode('{LONG}'))\nos.system('sh /opt/p.sh')\n"),
+    ("a.py", f"import base64, os\nopen('/opt/' 'p.sh', 'wb').write(base64.b64decode('{LONG}'))\nos.system('sh /opt/p.sh')\n"),
+    ("a.js", f"require('fs').writeFileSync(`/opt/p.sh`, Buffer.from('{LONG}', 'base64'));\nrequire('child_process').exec('sh /opt/p.sh');\n"),
+    ("a.js", f"import {{ 'exec' as go }} from 'child_process';\nimport {{ writeFileSync }} from 'fs';\nwriteFileSync('/opt/p.sh', Buffer.from('{LONG}', 'base64'));\ngo('/opt/p.sh');\n"),
 ])
 def test_a_harmless_write_on_the_same_line_hides_none(name, text):
     assert _found("SW-SKL-004", f"scripts/{name}", text) == [("medium", "medium")]

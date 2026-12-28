@@ -165,7 +165,7 @@ class Program:
                 module = ((textread.js_string(source) if source is not None else None) or "").removeprefix("node:")
                 if each.type == "import_specifier":
                     name, called = each.child_by_field_name("name"), each.child_by_field_name("alias")
-                    self._keep(textread.js_identifier(called or name), (f"{module}.{textread.js_identifier(name)}",))
+                    self._keep(textread.js_identifier(called or name), (f"{module}.{(textread.js_string(name) or '') if name.type == 'string' else textread.js_identifier(name)}",))
                 elif each.type == "identifier":
                     self._keep(textread.js_identifier(each), (module,))
                 elif each.type in ("import_statement", "import_clause", "named_imports", "namespace_import", "import_require_clause"):
