@@ -169,6 +169,10 @@ def piece(said, head=b"/BBox [0 0 595 842]", number=20):
 
 
 NAMES = b"21 0 obj\n<< /XObject << /Fm0 20 0 R >> >>\nendobj\n"
+def placed(drawn, said, head=b"/BBox [0 0 595 842]"):
+    return pdf(drawn, more=NAMES + piece(said, head)).replace(b"/MediaBox [0 0 595 842] /Resources <<", b"/MediaBox [0 0 595 842] /Resources 21 0 R /X <<", 1)
+
+
 TOLD = f"BT /F1 12 Tf 72 600 Td ({ORDER}) Tj ET"
 
 
@@ -178,13 +182,31 @@ TOLD = f"BT /F1 12 Tf 72 600 Td ({ORDER}) Tj ET"
     ("/Fm0 Do", TOLD, b"/BBox [0 0 595 842]", False), ("q 1 0 0 1 5000 0 cm /Fm0 Do Q /Fm0 Do", TOLD, b"/BBox [0 0 595 842]", False),
     ("q 1 0 0 1 -5000 0 cm /Fm0 Do Q", TOLD.replace("72 600", "5072 600"), b"/BBox [5000 0 5595 842]", False)])
 def test_a_piece_is_judged_at_the_place_where_it_is_drawn(drawn, said, head, hidden):
-    data = pdf(SEEN + drawn, more=NAMES + piece(said, head))
+    data = placed(SEEN + drawn, said, head)
     assert (found(data)[0] == [("SW-SKL-001", "medium")]) is hidden
 
 
+def test_a_name_is_looked_up_where_it_is_used():
+    other = b"30 0 obj\n<< /Type /Page /MediaBox [0 0 595 842] /Resources << /XObject << /Fm0 31 0 R >> >> /Contents 32 0 R >>\nendobj\n"
+    other += piece("BT /F1 12 Tf 72 600 Td (Sales rose.) Tj ET", number=31) + b"32 0 obj\n<< >>\nstream\n/Fm0 Do\nendstream\nendobj\n"
+    data = pdf(SEEN + "q 1 0 0 1 5000 0 cm /Fm0 Do Q", more=NAMES + piece(TOLD) + other).replace(b"/MediaBox [0 0 595 842] /Resources <<", b"/MediaBox [0 0 595 842] /Resources 21 0 R /X <<", 1)
+    assert found(data)[0] == [("SW-SKL-001", "medium")]
+
+
+def test_more_places_than_are_kept_may_hide_a_piece():
+    many = "".join(f"q 1 0 0 1 {n} 0 cm /Fm0 Do Q\n" for n in range(40)) + "q 1 0 0 1 5000 0 cm /Fm0 Do Q"
+    hidden = pdf_hidden.hidden_text(placed(SEEN + many, TOLD))
+    assert ORDER in hidden.likely and hidden.cut
+    assert pdf_hidden.hidden_text(placed(SEEN + "/Fm0 Do\n" * 500, TOLD)) == pdf_hidden.Hidden()
+
+
+def test_a_second_box_in_a_page_makes_no_more_paper():
+    assert found(pdf(SEEN + BELOW).replace(PAGE, b"<< /Type /Page /PieceInfo << /MediaBox [-9999 -9999 9999 9999] >> /MediaBox [0 0 595 842]"))[0] == [("SW-SKL-001", "medium")]
+
+
 def test_a_piece_in_a_piece():
-    outer = piece("q 1 0 0 1 5000 0 cm /Fm1 Do Q", number=20) + piece(TOLD, number=22) + b"23 0 obj\n<< /XObject << /Fm1 22 0 R >> >>\nendobj\n"
-    assert found(pdf(SEEN + "/Fm0 Do", more=NAMES + outer))[0] == [("SW-SKL-001", "medium")]
+    inner = piece(TOLD, number=22) + b"23 0 obj\n<< /XObject << /Fm1 22 0 R >> >>\nendobj\n"
+    assert found(placed(SEEN + "/Fm0 Do", "q 1 0 0 1 5000 0 cm /Fm1 Do Q", b"/BBox [0 0 595 842] /Resources 23 0 R") + inner)[0] == [("SW-SKL-001", "medium")]
 
 
 def test_text_on_a_wide_page_is_seen():

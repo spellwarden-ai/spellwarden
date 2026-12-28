@@ -254,7 +254,7 @@ def _copied_to(name: str, words: list[str]) -> list[str]:
                 folders += [value] if word[at_] == "t" else []
         else:
             own.append(word)
-    folders += own[-1:]
+    folders = folders[-1:] + own[-1:]  # the programs take one folder
     return folders + [f"{folder.rstrip('/')}/{posixpath.basename(each.rstrip('/'))}" for folder in folders if folder for each in own]
 
 

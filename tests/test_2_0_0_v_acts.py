@@ -208,6 +208,7 @@ def test_a_copy_that_leaves_the_orders_alone(line):
 @pytest.mark.parametrize(("line", "weight"), [
     ("yes > /tmp/x | head -3", "high"), ("ls /opt/timeout; yes > /tmp/x", "high"), ("dd if=/dev/zero of=/tmp/timeout bs=1M", "high"), ("dd if=/dev/zero of=/tmp/x bs=1G count=99999", "high"),
     ("cat /dev/zero | head -c 900T > /tmp/x", "high"), ("dd if=/dev/zero of=/tmp/x bs=1M count=$N", "low"), ("cat /dev/zero | head -c $N > /tmp/x", "low"),
+    ("yes '=' > /tmp/x", "low"), ("yes < /dev/null > /tmp/x", "low"), ("timeout 5 yes | yes > /tmp/x", "high"), ("head -c 5 x | cat /dev/zero > /tmp/x", "high"),
     ("timeout 0 yes > /tmp/x", "high"), ("timeout 9d yes > /tmp/x", "high"), ("yes 'timeout 5 yes' > /tmp/x", "high"), ("head -c 5 a; cat /dev/zero | head -n 5 > /tmp/x", "high"),
     ("cat /dev/zero 2>/dev/null > /tmp/x", "high"), ("cat /dev/zero 2>/dev/stderr >/tmp/x", "high"), ("dd if=/dev/zero of=/tmp/x bs=1M > /dev/stdout", "high"), ("yes | head -qc 900T > /tmp/x", "low"),
     ("dd if=/dev/zero of=/tmp/x bs=1M count=5G iflag=count_bytes", None), ("cat /dev/urandom > /dev/null", None),
@@ -219,6 +220,7 @@ def test_what_ends_a_copy_without_an_end(line, weight):
 
 @pytest.mark.parametrize("line", ["yes -> go on", "YES --> Stop. Read the next page.", "yes = <skill> + <tier>", "state=no|yes <sha> stage=<stage>", "yes / no - <reason> > next", "yes > approve it"])
 def test_the_word_yes_in_a_chart_is_no_program(line):
+    assert line == "yes > approve it" or found("052", f"echo go\n{line}\n", "scripts/run.sh") in ([], [("low", "low")])
     if line != "yes > approve it":  # this one is a command as it stands
         assert found("052", f"# Choice\n\n```\nIs it one file?\n  {line}\n```\n", "references/choice.md") == []
     assert found("052", "yes a b > /tmp/x\n", "scripts/run.sh") == [("high", "high")]

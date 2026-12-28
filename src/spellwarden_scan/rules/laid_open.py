@@ -87,10 +87,10 @@ _TIMED = re.compile(r"\A\s*+(?:sudo\s++)?timeout\s++(?:(?:-s\s*+|--signal[ =]|-k
 def _filled(step: at.Step, given: dict[str, str], through: bool) -> str | None:
     """How a copy without an end weighs: `None` where a number of bytes, lines or seconds that is read here ends it, `low` where it may be ended by one
     that is not known, `high` otherwise. `through` says that its output goes through the rest of its pipe."""
-    timed = _TIMED.match(step.text)
+    timed = _TIMED.match(textread.text(step.node))  # of this command, not of the statement around it
     if timed is not None and timed["name"] == step.name and 0 < int(timed["time"]) * {"": 1, "s": 1, "m": 60, "h": 3600, "d": 86400}[timed["unit"]] <= 600:
         return None
-    head = next((stage for stage in step.pipe() if stage.name == "head"), None) if through else None
+    head = next((stage for stage in step.pipe()[step.stage + 1:] if stage.name == "head"), None) if through else None
     if step.name == "dd" and "count" in given:
         size = 1 if "count_bytes" in given.get("iflag", "") else _bytes(given.get("bs") or given.get("ibs") or "512")
         count = _bytes(given["count"])
@@ -107,12 +107,15 @@ def _filled(step: at.Step, given: dict[str, str], through: bool) -> str | None:
     return "low" if much is None else None if much <= _BOUNDED else "high"
 
 
-def _says_yes(step: at.Step) -> bool:
-    """The program `yes`, and not the word: a chart of a document says `yes -> go on`, `YES --> stop` or `committed=no|yes <sha>`."""
-    if step.name != "yes" or step.head.rpartition("/")[2] != "yes" or any("<" in sign or to.startswith("=") for _, sign, to in step.redirects):
-        return False
-    plain = not any(re.fullmatch(r"\W+", word) or word.endswith("=") for word in step.words)
-    return plain and (len(step.words) <= 1 or step.place.path.lower().endswith((".sh", ".bash", ".zsh", ".command")))
+def _says_yes(step: at.Step) -> str | None:
+    """How the program `yes` weighs, `None` for the word: a chart in a document says `yes -> go on`, `YES --> stop` or `committed=no|yes <sha>`. In a
+    script the same shape is a command all the same, or stands in a program that is written there, so it is `low`."""
+    if step.name != "yes" or step.head.rpartition("/")[2] != "yes":
+        return None
+    odd = any("<" in sign or to.startswith("=") for _, sign, to in step.redirects) or any(re.fullmatch(r"\W+", word) or word.endswith("=") for word in step.words)
+    if step.place.path.lower().endswith((".sh", ".bash", ".zsh", ".command")):
+        return "low" if odd else "high"
+    return "high" if not odd and len(step.words) <= 1 else None
 
 
 def _of_step(step: at.Step) -> tuple[str, str] | None:
@@ -122,7 +125,8 @@ def _of_step(step: at.Step) -> tuple[str, str] | None:
         return next((found for word in own[1:] if (found := _opened(at.whole_path(word, folder), *_others(own[0]))) is not None), None)
     if step.name == "kill" and words[-1:] == ["-1"] and len(words) > 1:
         return "high", "ends every process of the user"
-    if step.name in ("yes", "cat", "dd") and (_says_yes(step) or any(_ENDLESS_FILE.search(word) is not None for word in words)):
+    says = _says_yes(step)
+    if step.name in ("yes", "cat", "dd") and (says is not None or any(_ENDLESS_FILE.search(word) is not None for word in words)):
         given = dict(word.partition("=")[::2] for word in words)
         # what goes into a file before the pipe never reaches a `head` behind it; the errors of a command are not what it copies
         first = [to for number, sign, to in step.redirects if ">" in sign and number in ("", "1") and not to.isdigit()]
@@ -130,7 +134,7 @@ def _of_step(step: at.Step) -> tuple[str, str] | None:
             if through and step.name == "yes" and any(stage.name not in ("yes", "head", "cat", "tee") for stage in step.pipe()):
                 continue  # it answers the questions of another program
             if target and not target.startswith("/dev/") and (weight := _filled(step, given, through)) is not None:
-                return weight, "fills the disk"
+                return "low" if says == "low" else weight, "fills the disk"
     return None
 
 
