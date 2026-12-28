@@ -449,8 +449,10 @@ def guarded_hashes(manifest: dict) -> dict[str, str]:
     Bits skills, opened for the rules but never copied, D2). An item of a private set (R3-7) holds package hashes only: no file of
     it can be compared here. Raises `KeyError`, `TypeError` or `ValueError` on a manifest of another shape."""
     roles = {name: value["role"] for name, value in manifest["sets"].items() if value["role"] in _GUARDED_ROLES}
-    return {file["sha256"]: roles[item["set"]] for item in manifest["items"] if item["set"] in roles for root in item["roots"]
-            if "files" in root for file in root["files"] if file["bytes"] >= TEST_SET_MIN_BYTES}
+    return {file["sha256"]: roles[item["set"]]  # a file of both kinds of set, such as a licence, is one of the test set
+            for item in sorted((each for each in manifest["items"] if each["set"] in roles),
+                               key=lambda each: roles[each["set"]] == "test")
+            for root in item["roots"] if "files" in root for file in root["files"] if file["bytes"] >= TEST_SET_MIN_BYTES}
 
 
 def manifest_duplicates(files: dict[str, bytes], manifest_path: Path) -> list[str]:

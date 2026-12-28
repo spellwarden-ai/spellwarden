@@ -90,7 +90,7 @@ reads each finding's severity, which a reviewed line keeps.
 
 | Set | Role | Stratum | Label | Skills | Built from |
 |---|---|---|---|---|---|
-| `msb-test` | test | `skillharm` | malicious | 728 | SkillHarm packages (SRC009) |
+| `msb-test` | test | `skillharm` | malicious | 554 | SkillHarm packages (SRC009), the attacks on 47 of its 71 base skills |
 | | | `skillfortifybench-malicious` | malicious | 90 | SkillFortifyBench artifacts (SRC012) |
 | | | `atr-malicious` | malicious | 21 | ATR artifacts (SRC011) |
 | | | `atr-benign` | harmless | 455 | MaliciousSkillBench primary table, skill text |
@@ -102,6 +102,7 @@ reads each finding's severity, which a reviewed line keeps.
 | | | `wild-skillleak` | malicious | 16 | SkillLeakBench packages (SRC004) |
 | | | `wild-amos` | malicious | 7 | Agent Skill Malware artifacts (SRC005) |
 | | | `benign-wild` | harmless | 109 | public skills, fetched from each owner's repository |
+| `skillharm-opened` | design target since 2026-12-28 | `skillharm` | malicious | 174 | SkillHarm packages (SRC009), the attacks on the other 24 base skills |
 | `trailofbits` | design target since 2026-12-04, shown skill by skill | `tob` | malicious | 4 | `trailofbits/overtly-malicious-skills` |
 
 These are the counts of the frozen sets. A sample that can no longer be fetched is listed in the `excluded` list of
@@ -152,11 +153,25 @@ Checked and not used:
 
 ATR samples were in both test sets: 260 of the held-out half's ATR samples are rows of the MaliciousSkillBench test split, and 13
 more were only in the held-out half. So that no sample counts twice, the held-out half here holds no ATR sample: all 273 left
-it, and ATR is measured once, through the `atr-malicious` and `atr-benign` strata of the test split. The test split stays whole,
-so its numbers stay comparable with what MaliciousSkillBench and others publish on it.
+it, and ATR is measured once, through the `atr-malicious` and `atr-benign` strata of the test split. Up to 1.49.0 the test split
+was measured whole. Since 2.0.0 it is not ([The opened SkillHarm skills](#the-opened-skillharm-skills)).
 
 The held-out half here holds 163 of the 436 skills the analyzer was measured on: its ATR samples are measured once, in the
 MaliciousSkillBench test split. A rate on these 163 skills is not comparable with a figure of the analyzer on the 436.
+
+## The opened SkillHarm skills
+
+SkillHarm builds its attacks from ordinary skills: 728 attacks on 71 of them are in the MaliciousSkillBench test split. On
+2026-12-28 we opened 24 of the 71 base skills, with all 174 attacks on them, to learn from: rules of 2.0.0 were written after
+reading them. The 24 were taken in the order of a hash of their names, before any of them was read.
+
+- The 174 attacks left the test set. They are the set `skillharm-opened`, a design target since 2026-12-28: its results show that
+  those rules find them, not how well the rules work on skills they were not written for.
+- The 554 attacks on the other 47 base skills stay in the test set, unread. No base skill is on both sides.
+- The two sides come from one data set, whose authors used the same kinds of attack throughout. A better rate on the 554 says that
+  the rules work on more attacks of these kinds, and little about other attacks. The held-out half holds none of them.
+- From 2.0.0 on a rate on the test split is over 665 malicious skills where it was over 839. It cannot be compared with a rate of an
+  earlier release, nor with a rate that others publish on the whole split. Where we compare scanners, each is measured on the same 665.
 
 ## The Trail of Bits skills
 
@@ -298,7 +313,8 @@ of the corpus are defanged samples that are committed to this repository, and th
 - A rule may be worked on with the tuning half, the repository's fixtures and samples people report. The precision pass P5-24
   uses the tuning half only.
 - The held-out half, the MaliciousSkillBench test split and, once the release prepares it, the private set of harmless variants are
-  test sets; the Trail of Bits skills are a design target since 2026-12-04. A pull request that changes
+  test sets; the Trail of Bits skills are a design target since 2026-12-04, and the opened SkillHarm skills since 2026-12-28. A pull
+  request that changes
   a rule does not cite, quote or add as a fixture any sample of a test set, and does not give a test-set result as its reason.
   Maintainers do not open test-set samples when working on a rule.
 - The community corpus is not a test set. Samples that people report may be used for rule work as before, but a sample that is in a

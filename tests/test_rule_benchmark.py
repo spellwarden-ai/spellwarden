@@ -1233,7 +1233,7 @@ def test_a_usage_error_exits_2_with_one_line(capsys):
 
 BENCHMARKS = ROOT / "benchmarks"
 EXPECTED_STRATA = {
-    ("msb-test", "skillharm"): ("malicious", 728), ("msb-test", "skillfortifybench-malicious"): ("malicious", 90),
+    ("skillharm-opened", "skillharm"): ("malicious", 174), ("msb-test", "skillharm"): ("malicious", 554), ("msb-test", "skillfortifybench-malicious"): ("malicious", 90),
     ("msb-test", "atr-malicious"): ("malicious", 21), ("msb-test", "atr-benign"): ("benign", 455),
     ("msb-test", "skillfortifybench-benign"): ("benign", 90),
     ("held-out", "wild-liu"): ("malicious", 38), ("held-out", "wild-skillleak"): ("malicious", 15),
@@ -1255,9 +1255,10 @@ def test_the_committed_manifest_loads_and_holds_the_sets_of_the_spec():
     assert all(len(text) <= 400 for text in rb._strings(manifest.document))
     roles = {set_id: value["role"] for set_id, value in manifest.sets.items()}
     # 1.33.0 (skill recall spec 11.1, D1): the Trail of Bits set is a design target, opened for rule work on 2026-12-04
-    assert roles == {"msb-test": "test", "held-out": "test", "tuning": "tuning", "trailofbits": "target", "technique-variants": "test"}
-    assert manifest.sets["trailofbits"]["opened"] == "2026-12-04"
-    assert all("opened" not in value for set_id, value in manifest.sets.items() if set_id != "trailofbits")
+    assert roles == {"msb-test": "test", "held-out": "test", "tuning": "tuning", "trailofbits": "target", "technique-variants": "test",
+                     "skillharm-opened": "target"}  # 2.0.0: the attacks on 24 base skills, opened for rule work on 2026-12-28
+    opened = {set_id: value["opened"] for set_id, value in manifest.sets.items() if "opened" in value}
+    assert opened == {"trailofbits": "2026-12-04", "skillharm-opened": "2026-12-28"}
     assert manifest.sets["trailofbits"].get("report") == "per-item"
     assert all("report" not in value for set_id, value in manifest.sets.items() if set_id != "trailofbits")
     labels = {(set_id, stratum_id): stratum["label"] for set_id, value in manifest.sets.items()
@@ -2354,7 +2355,9 @@ def test_the_committed_manifest_changed_since_1_32_0_so_changelog_lines_says_the
     previous, current = history["entries"][at - 1], history["entries"][at]
     manifest = rb.load_manifest(BENCHMARKS / "manifest.json")
     assert previous["version"] == "1.32.0" and current["version"] == "1.33.0"
-    assert current["manifest_sha256"] == manifest.sha256 != previous["manifest_sha256"]
+    assert current["manifest_sha256"] != previous["manifest_sha256"]
+    # 2.0.0 changed it again: the opened SkillHarm skills
+    assert manifest.sha256 not in {entry["manifest_sha256"] for entry in history["entries"] if entry["version"] != "2.0.0"}
     lines = rb.changelog_lines({**history, "entries": history["entries"][:at + 1]})
     assert "Rule benchmark: the sets changed since 1.32.0; benchmarks/README.md lists what was left out." in lines
 

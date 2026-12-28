@@ -385,14 +385,16 @@ def test_v26_a_file_equal_to_a_design_target_file_is_refused_too(tmp_path):
 
 
 def test_v26_the_real_manifest_guards_the_design_target_files():
-    """The committed manifest lists the Trail of Bits files by hash; the guard now covers every one of them of the minimum size."""
+    """The committed manifest lists the files of the design targets by hash; the guard now covers every one of them of the minimum size."""
     document = json.loads(MANIFEST.read_text(encoding="utf-8"))
     targets = {name for name, value in document["sets"].items() if value["role"] == "target"}
-    assert targets == {"trailofbits"}
+    assert targets == {"trailofbits", "skillharm-opened"}
     guarded = corpus.guarded_hashes(document)
     sizes = [file for item in document["items"] if item["set"] in targets for root in item["roots"] for file in root.get("files", ())
              if file["bytes"] >= corpus.TEST_SET_MIN_BYTES]
-    assert sizes and all(guarded[file["sha256"]] == "target" for file in sizes)
+    tests = {file["sha256"] for item in document["items"] if document["sets"][item["set"]]["role"] == "test" for root in item["roots"]
+             for file in root.get("files", ())}
+    assert sizes and all(guarded[file["sha256"]] == ("test" if file["sha256"] in tests else "target") for file in sizes)
 
 
 # --- C-6: the CHANGELOG line ------------------------------------------------------------------------------------------------

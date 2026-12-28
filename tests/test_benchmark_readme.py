@@ -50,7 +50,7 @@ def test_it_gives_the_one_command_both_ways_and_the_cache():
 
 def test_the_sets_table_has_every_stratum_with_its_count():
     text = _text()
-    for stratum, label, count in (("skillharm", "malicious", 728), ("skillfortifybench-malicious", "malicious", 90),
+    for stratum, label, count in (("skillharm", "malicious", 554), ("skillharm", "malicious", 174), ("skillfortifybench-malicious", "malicious", 90),
                                   ("atr-malicious", "malicious", 21), ("atr-benign", "harmless", 455),
                                   ("skillfortifybench-benign", "harmless", 90), ("wild-liu", "malicious", 38),
                                   ("wild-skillleak", "malicious", 15), ("benign-wild", "harmless", 110),
