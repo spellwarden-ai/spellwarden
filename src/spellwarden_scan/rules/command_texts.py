@@ -224,6 +224,7 @@ def not_followed(package: Package) -> list[tuple[str, int]]:
 
 def stopped(package: Package, path: str, line: int) -> None:
     """Records a place where a reader of these commands left something out."""
+    of_package(package)
     held = package.shared["command_texts_past"]
     if (path, line) not in held:
         held.append((path, line))

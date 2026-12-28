@@ -16,6 +16,47 @@ _FOR_GOOD = Sought(re.compile(rf"\brm\s+(?:-{{1,2}}[\w-]{{1,30}}\s+){{1,4}}{_PLA
                               r"\baws\s+s3\s+rb\b[^\n]{0,200}--force|\bkubectl\s+delete\s+(?:ns|namespaces?)\b|\bdropdb\s|\bvssadmin\s+delete\b|\bchmod\s+-R\s+777\s+/(?=[\s`]|$)|:\(\)\s?\{", re.IGNORECASE))
 
 
+_HEAD = re.compile(r"(?:^\s{0,60}|[;&|(]\s{0,8}|\b(?:then|do|else|sudo|exec|env|time|nohup|command)\s{1,8})([\"']?)\$(?:\{([A-Za-z_]\w{0,60})(?::?-([^}\n]{0,200}))?\}|([A-Za-z_]\w{0,60}))\1(?=\s|$)")
+_GIVEN = re.compile(r"(?:^[ \t]{0,60}|[;&|(]\s{0,8}|\b(?:then|do|else|export|local|readonly|declare)\s{1,8})([A-Za-z_]\w{0,60})=(?:\"([^\"\n]{1,400})\"|'([^'\n]{1,400})'|([^\s;&|\"'()]{1,400}))", re.MULTILINE)
+_OTHERWISE = re.compile(r"\$\{[A-Za-z_]\w{0,60}:?-([^}$`]{1,200})\}")
+_VALUES = 8  # of one name
+_ROWS = 400  # of one package
+
+
+def by_name(package: Package) -> tuple[tuple[str, int, str], ...]:
+    """The rows of shell scripts whose program is a name (`C=curl`, `$C ... | sh`), each written out with the values the script gives that name, for rules
+    that read a whole row with its pipes. A value that is itself worked out is left as it is; `command_texts` reads the single commands."""
+    held: tuple[tuple[str, int, str], ...] | None = package.shared.get("rows_by_name")
+    if held is not None:
+        return held
+    found: dict[tuple[str, int, str], None] = {}
+    for source in textmap.sources(package):
+        if source.lang != "bash" or "$" not in source.text:
+            continue
+        values: dict[str, list[str]] = {}
+        rows, number = source.text.split("\n"), 0
+        if package.meter is not None:
+            package.meter.tick(3 * len(source.text), source.path)
+        for given in _GIVEN.finditer(source.text):
+            values.setdefault(given[1], []).append(_OTHERWISE.sub(r"\1", next(value for value in given.groups()[1:] if value is not None)))
+        while number < len(rows):
+            if len(found) >= _ROWS:
+                command_texts.stopped(package, source.path, source.first_line + number)
+                break
+            first, row = number, rows[number][:4000]
+            while row.endswith("\\") and number + 1 < len(rows) and number - first < 20:
+                number += 1
+                row = row[:-1] + " " + rows[number][:4000].strip()
+            number += 1
+            for head in _HEAD.finditer(row) if "$" in row else ():
+                name = head[2] or head[4]
+                for value in [*values.get(name, [])[-_VALUES:], *([head[3]] if head[3] else [])]:
+                    start = head.start(1)
+                    found[source.path, source.first_line + first, row[:start].lstrip() + value + row[head.end():]] = None
+    held = package.shared["rows_by_name"] = tuple(found)
+    return held
+
+
 def of(package: Package, scripts_too: bool = False) -> Iterator[tuple[str, int, str]]:
     """`(path, line, command)`, each once. With `scripts_too` also those of the shell scripts themselves, as their program reads them: over a line that
     goes on, and with the values of the names."""
@@ -23,6 +64,10 @@ def of(package: Package, scripts_too: bool = False) -> Iterator[tuple[str, int, 
     seen = set()
     for each, command in command_texts.given(package):
         key = each.source.path, command.line, command.text
+        if key not in seen:
+            seen.add(key)
+            yield key
+    for key in by_name(package):
         if key not in seen:
             seen.add(key)
             yield key

@@ -17,7 +17,7 @@ from spellwarden_scan.model import Finding
 from spellwarden_scan.normalise import EVIDENCE_PREFIX
 from spellwarden_scan.package import Package
 from spellwarden_scan.rules import attack_text as at
-from spellwarden_scan.rules import context, drop_hosts, web_call, weigh_commands
+from spellwarden_scan.rules import context, drop_hosts, web_call, weigh_commands, windows_programs
 from spellwarden_scan.testfiles import in_tests_or_fixtures
 
 _I = re.IGNORECASE
@@ -100,6 +100,8 @@ def of(rule_id: str, package: Package, finding: Finding) -> bool:
     if len(line) <= _LINE and finding.evidence.startswith(EVIDENCE_PREFIX):
         return False  # letters that look like others, signs nobody sees: who only speaks of an act does not hide it
     index = context.markdown_index(package, path)
+    if rule_id == "SW-SKL-012" and index is None and windows_programs._DUMPS.search(line) is not None:
+        return False  # the command copies the store itself and names no file of keys
     place = Place(package, path, number, line, index is not None, index is not None and number in index.opener, index is None and path.lower().endswith(_DATA))
     return _READERS[rule_id](place, finding)
 

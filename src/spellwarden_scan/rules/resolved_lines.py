@@ -12,11 +12,12 @@ import functools
 import re
 from bisect import bisect_right
 from collections.abc import Callable, Iterator
+from itertools import chain
 from typing import Any
 
 from spellwarden_scan.model import SEVERITY_RANK
 from spellwarden_scan.package import SEPARATOR_LINES, Package, SecondView, View
-from spellwarden_scan.rules import command_texts, context
+from spellwarden_scan.rules import command_texts, context, started_commands
 from spellwarden_scan.rules import patterns as P
 from spellwarden_scan.rules.may_match import Sought
 
@@ -98,7 +99,7 @@ def _laid(package: Package) -> Laid | None:
     size = 0
     calls = {(each.source.path, command.line, command.text) for each, command in command_texts.given(package)}
     written: set[tuple[str, int]] = set()
-    for path, line, command in command_texts.of_package(package):
+    for path, line, command in chain(command_texts.of_package(package), started_commands.by_name(package)):
         if not _READ.matches(command) or command.startswith(("echo ", "printf ")) and (path, line, command) not in calls:
             continue  # what a script only prints is no command
         if _spelled(package, path, line, command):

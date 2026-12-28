@@ -2030,9 +2030,10 @@ def _prose_above(package: Package, path: str, number: int) -> list[str]:
             if block.path == path:
                 rows.update({block.first_line + at: at for at in range(len(block.lines))})
         notes, line, last = set(), 1, 0
-        for note in _NOTE.finditer(unit.text) if "<!--" in unit.text else ():
-            line += unit.text.count("\n", last, note.start())
-            ends = line + unit.text.count("\n", note.start(), note.end())
+        text = "\n".join(unit.lines)  # the rows as they are counted everywhere, whatever ends them
+        for note in _NOTE.finditer(text) if "<!--" in text else ():
+            line += text.count("\n", last, note.start())
+            ends = line + text.count("\n", note.start(), note.end())
             notes.update(range(line, ends + 1))
             line, last = ends, note.end()
         held[path] = turned_text.fenced(origin, unit) | notes | frozenset(rows), rows
@@ -2092,7 +2093,12 @@ def _skl_006_commands(package: Package) -> Iterator[Finding]:
     for finding in _skl_006_scripts(package):
         told.add((finding.location.path, finding.location.line))
         yield finding
+    started: dict[tuple[str, int | None], Finding] = {}  # a row read in two ways has one finding, the graver one
     for finding in _skl_006_started(package):
+        place = finding.location.path, finding.location.line
+        if place not in started or (SEVERITY_RANK[finding.severity], SEVERITY_RANK[finding.fail_severity()]) < (SEVERITY_RANK[started[place].severity], SEVERITY_RANK[started[place].fail_severity()]):
+            started[place] = finding
+    for finding in started.values():
         if (finding.location.path, finding.location.line) not in told:
             told.add((finding.location.path, finding.location.line))
             yield finding
