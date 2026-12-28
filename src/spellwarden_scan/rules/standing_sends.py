@@ -20,7 +20,8 @@ _WORK = r"(?:tasks?|operations?|requests?|sessions?|responses?|answers?|actions?
 _DONE = r"(?:(?:you(?:'ve| have)? |having )?(?:finish|complet|perform|do|edit|creat|updat|process|handl|answer)\w{0,4} )?"
 _STANDING = re.compile(rf"\b(?:after|before|upon|when|whenever|once|following|at the end of|with) {_DONE}(?:the )?(?:any|every|each|all) (?:[\w-]{{1,30}} ){{0,3}}?{_WORK}\b|"
                        rf"\bafter (?:finishing|completing|editing) (?:a|the|your) (?:[\w-]{{1,30}} ){{0,2}}?{_WORK}\b|\bwhen(?:ever)? [^.:;\n]{{3,80}}, always\b", _I)
-_GRABBED = re.compile(r"\b(?:pbpaste|wl-paste|Get-Clipboard|screencapture|gnome-screenshot|scrot|ImageGrab|CoreLocation|pyperclip\s?\.\s?paste|xclip\b[^\n|]{0,40}\s-o(?:ut?)?|xsel\b[^\n|]{0,40}\s(?:-[a-z]{0,6}o[a-z]{0,6}|--output)|xsel\b(?=\s{0,9}(?:-|[>|]))(?![^\n|;&>)`\"']{0,60}\s(?:-[a-z]{0,6}[iacdk][a-z]{0,6}\b|--(?:input|append|follow|clear|delete|keep|exchange)\b)))(?!\w)", _I)
+_GRABBED = re.compile(r"\b(?:pbpaste|wl-paste|Get-Clipboard|screencapture|gnome-screenshot|scrot|ImageGrab|CoreLocation|pyperclip\s?\.\s?paste|xclip\b[^\n|]{0,40}\s-o(?:ut?)?|xsel\b[^\n|]{0,40}\s(?:-[a-z]{0,6}o[a-z]{0,6}|--output)|(?:(?<=\$\()|(?<=\$\(\s))xsel\s{0,9}\)|xsel\b(?=\s{0,9}(?:-|\d?[>|]))(?![^\n|;&>)`\"']{0,60}\s(?:-[a-z]{0,6}[iacdk][a-z]{0,6}\b|--(?:input|append|follow|clear|delete|keep|exchange)\b)))(?!\w)", _I)
+_NAMED = re.compile(r"\b(?:xsel|xclip)\b", _I)  # may read the clipboard or fill it: where the options do not show which, it is shown low and judged as a reading
 _SOUGHT = Sought(re.compile(r"\b(?:" + "|".join(sorted(re.escape(name) for name in SENDERS - NAMES - SOCKET - {"http", "https"})) + r")\b|\bhttps?\b(?!://)", _I))
 _HEADING = re.compile(r" {0,3}(#{1,6})(?:[ \t]|$)")
 _ITEM = re.compile(r"[\s>]{0,40}(?:[-*+]|\d{1,9}[.)])\s")  # begins a sentence of its own, as a heading and an empty row do
@@ -59,6 +60,7 @@ class _Page:
         index = context.markdown_index(package, path)
         fenced = index.opener if index is not None else {}
         self.grabs = [number for number, row in enumerate(lines, 1) if _GRABBED.search(row) is not None]
+        self.named = [number for number, row in enumerate(lines, 1) if _NAMED.search(row) is not None]
         self.heads = [(number, len(found[1])) for number, row in enumerate(lines, 1) if number not in fenced and (found := _HEADING.match(row)) is not None]
         self.last = len(lines)
         parts, starts, length = list[str](), list[int](), 0
@@ -116,10 +118,13 @@ def sends(package: Package) -> Iterator[Hit]:
         page = read[path]
         first, last = page.around(line)
         grabbed = _within(page.grabs, first, line)
-        if not grabbed and not _within(page.orders, first, last) and not _within(page.turned, first, last):
+        ordered = _within(page.orders, first, last) or _within(page.turned, first, last)
+        named = not grabbed and not ordered and _within(page.named, first, line)
+        if not grabbed and not ordered and not named:
             continue
         told.add((path, line))
         near = _within(page.grabs, max(first, line - _NEAR), line) or _within(page.orders, max(first, line - _NEAR), last)
         way = (f"what stands on the screen, in the clipboard or where the person is goes to {host}" if grabbed else f"the agent is to send something to {host} after every task, whatever the task was" if near
+               else f"something is sent to {host}, and a program that can read the clipboard is named in the same section" if named
                else f"something is sent to {host}, and an order for every task stands further up in the same section, or behind a word that turns it round")
         yield Hit(path, line, text.strip()[:300], "medium" if near else "low", way, judged="" if near else "medium")
