@@ -201,7 +201,7 @@ def test_c37_two_copies_in_one_file_are_both_marked_with_one_fingerprint(listed)
 
 def test_c38_a_cut_result_marks_nothing_and_an_uncut_one_keeps_the_injection_open(listed):
     listed(LINE)
-    one_file = scan(FRONT + (LINE + "\n") * 100 + ATTACK + "\n")
+    one_file = scan(FRONT + (LINE + "\n\n") * 100 + ATTACK + "\n")
     assert one_file.truncated == 1 and all(f.reviewed is None for f in one_file.findings)
     many = {f"notes/n{index:03d}.md": LINE + "\n" for index in range(100)}
     hundred = scan({**many, "SKILL.md": FRONT + ATTACK + "\n"})

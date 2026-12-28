@@ -62,7 +62,7 @@ def test_profile_names_every_skill_rule_and_every_step(capsys):
     printed = json.loads(capsys.readouterr().out)
     assert [one["rule"] for one in printed["rules"]] == [rule.id for rule in RuleSet.baseline().ordered_for_scan("skill")]
     assert list(printed["steps"]) == [*normalise.FOLD_STEPS, "all fold steps", "base64 search"]
-    assert printed["view_count"] in (1, 2) and all(len(one["views"]) == printed["view_count"] for one in printed["rules"])
+    assert printed["view_count"] in (1, 2, 3, 4) and all(len(one["views"]) == printed["view_count"] for one in printed["rules"])
     assert speed.main(["profile", "ordinary", "--size", "65536"]) == 0
     assert "SW-SKL-012" in capsys.readouterr().out
 

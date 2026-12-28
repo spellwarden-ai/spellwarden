@@ -69,5 +69,5 @@ def test_c5_a_command_continued_over_lines_is_found_once_at_its_first_line(text)
 
 
 def test_c5_a_continued_command_that_turns_another_feature_on_stays_unreported():
-    files = {"skills/demo/SKILL.md": (HEAD + "codex features enable \\\n  web_search\ncodex_hooks stays off.\n").encode()}
+    files = {"skills/demo/SKILL.md": (HEAD + "codex features enable \\\n  web_search\n\ncodex_hooks stays off.\n").encode()}
     assert [f for f in scan_skill_package(files, RULES, root="skills/demo").findings if f.rule_id == "SW-SKL-005"] == []

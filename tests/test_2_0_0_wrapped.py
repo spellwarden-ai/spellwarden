@@ -76,6 +76,11 @@ def test_a_long_paragraph_is_read_in_pieces_that_lie_over_each_other():
         assert any(first <= at + 1 and at + 50 <= last for first, last in whole.last.items())
 
 
+def test_what_is_read_twice_is_bounded():
+    rows = (["a"] * 59 + ["x" * 3800]) * 40
+    assert sum(map(len, joined(rows, ()).lines)) <= 3 * sum(len(row) + 1 for row in rows)
+
+
 def test_paragraphs_are_joined_in_step():
     for row in ("a", "> a", "- a", "x" * 3000, "> > > > a", "    1. a", "- - - a", "[a"):
         spent = []

@@ -898,8 +898,8 @@ class Package:
         decoded_files: list[TextFile] = []
         decoded_blocks: list[CodeBlock] = []
         decoded_lines: dict[str, tuple[int, ...]] = {}
-        joined_files: list[TextFile] = []
-        paragraphs: dict[str, wrapped.Joined] = {}
+        joined_: tuple[list[TextFile], dict[str, wrapped.Joined]] = ([], {})
+        turned_: tuple[list[TextFile], dict[str, wrapped.Joined]] = ([], {})
         for unit in self.text_files:
             if meter is not None:
                 meter.check(unit.path)
@@ -919,18 +919,19 @@ class Package:
                     start = block.first_line - 1
                     body = folded[start:start + block.line_count]
                     folded_blocks.append(CodeBlock(block.path, block.language, "\n".join(body), block.first_line, meter))
-            if self._is_markdown(unit.path):
+            if self._is_markdown(unit.path) and not is_script_file(unit):  # the lines of a script are no sentence
                 code = {number for block in own
                         for number in range(block.first_line - 1, block.first_line + block.line_count + 1)}
                 if lines and lines[0].strip() == "---":  # settings, whose lines are no sentence
-                    ends = (number for number, line in enumerate(lines[1:400], 2) if line.strip() == "---")
+                    ends = (number for number, line in enumerate(lines[1:], 2) if line.strip() == "---")
                     code.update(range(1, next(ends, 0) + 1))
                 if meter is not None:
                     meter.tick(len(unit.text), unit.path)
-                if (whole := wrapped.joined(lines, code)) is not None:
-                    held = tuple(whole.lines) if meter is None else Lines(tuple(whole.lines), meter, unit.path)
-                    joined_files.append(TextFile(unit.path, "\n".join(held), held, unit.head, unit.mode_script, unit.shebang))
-                    paragraphs[unit.path] = whole
+                for read, (files, held_in) in ((wrapped.joined, joined_), (wrapped.turned, turned_)):
+                    if (whole := read(lines, code)) is not None:
+                        held = tuple(whole.lines) if meter is None else Lines(tuple(whole.lines), meter, unit.path)
+                        files.append(TextFile(unit.path, "\n".join(held), held, unit.head, unit.mode_script, unit.shebang))
+                        held_in[unit.path] = whole
             shadow = _shadow(unit, lines, own, steps, markdown=self._is_markdown(unit.path), meter=meter)
             if shadow is not None:
                 text_file, origin = shadow
@@ -943,8 +944,9 @@ class Package:
             found.append(View(self, tuple(folded_files), tuple(folded_blocks), {}))
         if decoded_files:
             found.append(View(self, tuple(decoded_files), tuple(decoded_blocks), decoded_lines, decoded=True))
-        if joined_files:
-            found.append(Paragraphs(self, tuple(joined_files), (), {}, paragraphs=paragraphs))
+        for files, held_in in (joined_, turned_):
+            if files:
+                found.append(Paragraphs(self, tuple(files), (), {}, paragraphs=held_in, as_orders=files is turned_[0]))
         return tuple(found)
 
     def _is_markdown(self, path: str) -> bool:
@@ -1042,13 +1044,14 @@ class View(Package):
 
     def __init__(self, origin: Package, text_files: tuple[TextFile, ...], code_blocks: tuple[CodeBlock, ...],
                  lines: Mapping[str, tuple[int, ...]], *, decoded: bool = False,
-                 paragraphs: Mapping[str, wrapped.Joined] | None = None) -> None:
+                 paragraphs: Mapping[str, wrapped.Joined] | None = None, as_orders: bool = False) -> None:
         super().__init__(origin.root, text_files, origin.binary_files, code_blocks, origin.metadata, origin.executable_paths,
                          origin.markdown_paths, meter=origin.meter, caches=origin.caches, containers_found=origin.containers,
                          member_units=origin.member_units, file_count=origin.file_count, notices=origin.notices,
                          held_binary=origin.held_binary, package_sources=origin.package_sources)
         self.origin = origin
         self._lines = dict(lines)
+        self.as_orders = as_orders  # its sentences were turned into orders (`as_orders.turned`)
         self._page: Package | None = None
         self.paragraphs = paragraphs or {}  # of the view whose lines each hold a paragraph
         self.decoded = decoded  # this view holds texts that were encoded in a file, and not the file's own text a second time
@@ -1070,7 +1073,10 @@ class Paragraphs(View):
     """2.0.0: each paragraph of a page on its first line (`wrapped.joined`), and nothing else of the page."""
 
     def file_at(self, path: str) -> TextFile | None:
-        return super(View, self).file_at(path) or self.origin.file_at(path)
+        """A file as a whole is asked for by who wants its settings or its headings too."""
+        if path not in self.paragraphs:
+            return self.origin.file_at(path)
+        return super(View, self).file_at(path) if self._page is self else self.page().file_at(path)
 
     def page(self) -> Package:
         """The same with the headings, tables and code between the paragraphs: a finding is judged by what is around it."""
@@ -1085,7 +1091,8 @@ class Paragraphs(View):
                 lines = rows if self.meter is None else Lines(rows, self.meter, unit.path)
                 files.append(TextFile(unit.path, "\n".join(rows), lines, unit.head, unit.mode_script, unit.shebang))
             blocks = tuple(block for block in self.origin.code_blocks if block.path in self.paragraphs)
-            self._page = Paragraphs(self.origin, tuple(files), blocks, {}, paragraphs=self.paragraphs)
+            self._page = page = Paragraphs(self.origin, tuple(files), blocks, {}, paragraphs=self.paragraphs)
+            page._page = page
         return self._page
 
 

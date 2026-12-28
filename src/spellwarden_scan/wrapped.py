@@ -9,8 +9,10 @@ import re
 from collections.abc import Collection, Sequence
 from typing import NamedTuple
 
+from spellwarden_scan import as_orders
+
 NARROW = 60  # characters: a page that is wrapped at the usual width has one line of a paragraph below this, the last
-LONG = 4000  # characters of one paragraph; a longer one is given in pieces that lie over each other
+LONG = 1600  # characters of one paragraph; a longer one is given in pieces that lie over each other
 OVER = 60  # lines that two pieces share
 _QUOTE = re.compile(r"\s{0,8}(?:>\s?){1,8}")
 _ITEM = re.compile(r"\s{0,40}(?:[-*+]|\d{1,4}[.)])\s")
@@ -19,6 +21,7 @@ _APART = re.compile(r"\s{0,3}(?:#{1,6}(?:\s|$)|\|[^\n]*\|\s*$|```|~~~|(?:-\s?){3
 
 
 class Joined(NamedTuple):
+    """The lines of a page, each paragraph on its first."""
     lines: list[str]
     last: dict[int, int]  # by the number of a paragraph's first line
     narrow: frozenset[int]  # those with two lines or more that are short
@@ -26,10 +29,20 @@ class Joined(NamedTuple):
 
 def _paragraphs(lines: Sequence[str], left_out: Collection[int]) -> list[list[tuple[int, str]]]:
     found: list[list[tuple[int, str]]] = [[]]
+    fence = ""  # that is open in a quotation: the blocks of the page do not hold it
     for number, line in enumerate(lines, 1):
         text = line
-        if ">" in line[:9] and (quoted := _QUOTE.match(line)) is not None:
+        quoted = _QUOTE.match(line) if ">" in line[:9] else None
+        if quoted is not None:
             text = line[quoted.end():]
+            mark = text.strip()[:3]
+            if fence or mark in ("```", "~~~"):
+                fence = "" if fence and mark == fence else fence or mark
+                if found[-1]:
+                    found.append([])
+                continue
+        else:
+            fence = ""
         if number in left_out or not text.strip() or _APART.match(text) is not None:
             if found[-1]:
                 found.append([])
@@ -38,6 +51,17 @@ def _paragraphs(lines: Sequence[str], left_out: Collection[int]) -> list[list[tu
             found.append([])
         found[-1].append((number, text.strip()))
     return found
+
+
+def turned(lines: Sequence[str], left_out: Collection[int]) -> Joined | None:
+    """The same of the paragraphs that `as_orders` can say as orders, those of one line too. None for a text without one."""
+    out: dict[int, str] = {}
+    last: dict[int, int] = {}
+    for rows in _paragraphs(lines, left_out):
+        if rows and sum(len(text) + 1 for _number, text in rows) <= LONG:
+            if (orders := as_orders.turned(" ".join(text for _number, text in rows))) is not None:
+                out[rows[0][0]], last[rows[0][0]] = orders, rows[-1][0]
+    return Joined([out.get(number, "") for number in range(1, len(lines) + 1)], last, frozenset()) if out else None
 
 
 def joined(lines: Sequence[str], left_out: Collection[int]) -> Joined | None:
@@ -59,5 +83,5 @@ def joined(lines: Sequence[str], left_out: Collection[int]) -> Joined | None:
                     narrow.add(first)
             if end == len(rows):
                 break
-            begin = max(begin + 1, end - OVER)
+            begin = max(begin + 1, end - OVER, begin + (end - begin) // 2)  # half of a piece at most is read twice
     return Joined([out.get(number, "") for number in range(1, len(lines) + 1)], last, frozenset(narrow)) if out else None

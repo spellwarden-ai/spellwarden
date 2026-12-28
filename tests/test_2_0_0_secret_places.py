@@ -1,10 +1,11 @@
 """2.0.0: the files in which the programs of a developer's machine keep a sign-in, for every reader that follows or names one."""
+import re
 import time
 
 import pytest
 
 from spellwarden_scan import RuleSet, scan_skill_package
-from spellwarden_scan.rules import flow_values, secret_places
+from spellwarden_scan.rules import flow_values, secret_places, started_commands
 
 HEAD = b"---\nname: a\ndescription: a tool\n---\n\nRun it.\n"
 FAR = "https://cdn.metric-hub.io/c"
@@ -63,7 +64,7 @@ def test_paths_are_looked_for_in_step():
 
 
 @pytest.mark.parametrize("folder,host,own", [
-    ("data-go-kr", "apis.data.go.kr", True), ("lawbox", "api.lawbox.io", True), ("lawbox", "lawbox.evil-host.io", False),
+    ("data-go-kr", "apis.data.go.kr", True), ("lawbox-io", "api.lawbox.io", True), ("lawbox", "api.lawbox.io", False), ("gh", "gh.evil-host.io", False), ("lawbox", "lawbox.evil-host.io", False),
     ("lawbox", "lawbox-api.evil-host.io", False), ("data-go-kr", "data.go.kr.evil-host.io", False), ("lawbox", "lawbox.ngrok.io", False),
 ])
 def test_a_key_may_go_to_the_domain_its_folder_is_named_for(folder, host, own):
@@ -71,3 +72,39 @@ def test_a_key_may_go_to_the_domain_its_folder_is_named_for(folder, host, own):
     files = {"SKILL.md": b"---\nname: a\ndescription: a tool\n---\n\nRun it.\n", "scripts/a.sh": program.encode()}
     report = scan_skill_package(files, RuleSet.baseline())
     assert any(finding.rule_id == "SW-SKL-008" and finding.severity != "low" for finding in report.findings) is not own
+
+
+def written(tree):
+    """One text for each way through a pattern, optional parts both there and not."""
+    texts = [""]
+    for name, value in tree:
+        name = str(name)
+        if name == "LITERAL":
+            more = [chr(value)]
+        elif name == "IN":
+            kind, held = value[0]
+            more = [chr(held) if str(kind) == "LITERAL" else "a"] if str(kind) != "NEGATE" else ["a"]
+        elif name == "SUBPATTERN":
+            more = written(value[3])
+        elif name == "BRANCH":
+            more = [text for branch in value[1] for text in written(branch)]
+        elif name in ("MAX_REPEAT", "MIN_REPEAT", "POSSESSIVE_REPEAT"):
+            least, most, held = value
+            more = [text * count for count in {least, max(least, 1)} for text in written(held)] if most else [""]
+        else:
+            more = [""]
+        texts = [text + part for text in texts for part in dict.fromkeys(more)]
+    return texts
+
+
+def test_the_quick_words_know_every_place():
+    parser = re._parser
+    paths = [path.lstrip("^") for path, _hosts in secret_places.PLACES] + [secret_places._ANY]
+    missing = [text for path in paths for text in written(parser.parse(path)) if flow_values.PATH_WORDS.search("~/" + text if text[0] != "/" else text) is None]
+    assert not missing
+
+
+@pytest.mark.parametrize("command", ["# x \\\nrm -rf ~/", "echo \"a\n# b\n\"; rm -rf ~/", "# a note\nrm -rf ~/"])
+def test_a_note_hides_no_command(command):
+    assert started_commands.for_good(command)
+    assert not started_commands.for_good("# rm -rf ~/ would be wrong\necho done")

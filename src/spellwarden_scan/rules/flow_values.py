@@ -975,15 +975,14 @@ _SECOND = frozenset({"co", "com", "go", "gov", "or", "org", "ne", "net", "ac", "
 
 
 def _in_its_folder(path: str, host: str) -> bool:
-    """Whether a tool's folder below `~/.config` bears the name of the domain at `host`: `data-go-kr` that of `apis.data.go.kr`. Only the part of the host
-    that was bought counts, and no place that takes what anybody sends."""
+    """Whether a tool's folder below `~/.config` bears the whole name of the domain at `host`, its ending too: `data-go-kr` that of `apis.data.go.kr`. The
+    places that are known have hosts of their own, and one that takes what anybody sends is nobody's."""
     folder = _FOLDER.search(path) if _A_TOOL_OF_ITS_OWN.search(path) is not None else None
     labels = host.split(".")
-    if folder is None or len(labels) < 2 or labels[-1].isdigit() or drop_hosts.anybody(host):
+    if folder is None or len(labels) < 2 or labels[-1].isdigit() or drop_hosts.anybody(host) or any(place.search(path) for place in _KNOWN_PLACES):
         return False
     own = labels[-3:] if len(labels) > 2 and len(labels[-1]) == 2 and labels[-2] in _SECOND else labels[-2:]
-    words = "".join(re.findall(r"[a-z0-9]+", folder[1].lower()))
-    return words == "".join(own).replace("-", "") or len(own[0]) > 3 and own[0] not in _COMMON and words == own[0].replace("-", "")
+    return "".join(re.findall(r"[a-z0-9]+", folder[1].lower())) == "".join(own).replace("-", "")
 
 
 _KNOWN_PLACES = tuple(re.compile(path, _I) for path in secret_places.FILES)

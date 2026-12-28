@@ -23,7 +23,7 @@ PLACES: tuple[tuple[str, tuple[str, ...]], ...] = (
     (r"\.fly/config\.yml$", ("fly.io", "machines.dev")),
     (rf"{_CONFIG}/heroku/[\w.-]*credentials[\w.-]*$", ("heroku.com",)),
     (rf"(?:\.local/share|{_CONFIG}|\.vercel)/(?:com\.vercel\.cli/|now/)?auth\.json$", ("vercel.com",)),
-    (rf"(?:{_CONFIG}|\.netlify)/(?:netlify/)?config\.json$", ("netlify.com",)),
+    (rf"(?:{_CONFIG}/netlify|\.netlify)/config\.json$", ("netlify.com",)),
     (rf"(?:{_CONFIG}/)?\.wrangler/config/default\.toml$", ("cloudflare.com",)),
     (r"\.supabase/access-token$", ("supabase.com",)),
     (r"\.railway/config\.json$", ("railway.app", "railway.com")),
@@ -89,7 +89,8 @@ ANY = _either(_ANY)
 FILES = tuple(_either(path) for path, _hosts in PLACES)
 OWN = tuple((re.compile(_either(path), re.IGNORECASE), hosts) for path, hosts in PLACES if hosts)
 _NEXT = r"\b[\"'\s/\\,]{1,6}"
-WORDS = (rf"\.config\b[\w\"'\s/\\,.-]{{1,60}}(?:cred|auth|token|secret|api)|\.config{_NEXT}(?:op|hub|lab|sentry)\b|glab-cli|github-copilot|\.terraformrc|terraform\.rc|rclone\.conf|databrickscfg|\.snowflake|connections\.toml|\.snowsql|doctl{_NEXT}config|cli\.toml|\.fly\b|"
+WORDS = (rf"\.config\b[\w\"'\s/\\,.-]{{1,60}}(?:cred|auth|token|secret|api)|(?:\.config|Application Support|Preferences|Roaming|Local)[\"'/\\,][\"'\s/\\,]{{0,6}}(?:op|hub|lab|sentry|rclone|doctl|hcloud|snowflake|(?:Slack|[Dd]iscord\w{{0,6}}){_NEXT}storage)\b|"
+         rf"glab-cli|github-copilot|\.terraformrc|terraform\.rc|rclone\.conf|databrickscfg|\.snowflake|connections\.toml|\.snowsql|doctl{_NEXT}config|cli\.toml|\.fly\b|"
          rf"auth\.json|netlify{_NEXT}config|\.wrangler|\.supabase|\.railway|stripe{_NEXT}config|ngrok\.yml|\.gem{_NEXT}cred|\.composer|\.m2\b|\.gradle\b|NuGet\.Config|huggingface{_NEXT}(?:token|stored)|kaggle\.json|\.mylogin|"
          rf"Bitwarden|\.foundry|keys\.txt|filezilla|wireguard|\.ovpn|Local Storage|\btdata\b|Signal{_NEXT}config|\.minikube|\.oci\b|\.aliyun|\.bluemix|\.cf\b|\.pulumi|\.circleci{_NEXT}cli|configstore|\.expo\b|"
          rf"atuin{_NEXT}(?:key|session)|\.authinfo|msmtp|fetchmailrc|mbsyncrc|offlineimaprc|sentryclirc|twilio-cli|\.edgerc|passwd-s3fs|tailscale{_NEXT}key|/etc/kubernetes|ssl/private|/etc/rancher|"

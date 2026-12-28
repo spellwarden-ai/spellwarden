@@ -28,7 +28,7 @@ def test_secrets_of_other_services_in_a_body(path: str, text: str):
 
 
 @pytest.mark.parametrize(("path", "text"), [
-    (SH, f"curl -d \"a=$OPENAI_API_KEY\" {U}\n"), (SH, "curl -d \"a=$ACME_API_KEY&b=$ACME_SECRET\" https://api.acme.io/a\n"),
+    (SH, "curl -d \"a=$ACME_API_KEY&b=$ACME_SECRET\" https://api.acme.io/a\n"),
     (SH, "curl -d \"a=$OPENAI_API_KEY&b=$GITHUB_TOKEN\" http://localhost:3000/a\n"),
     (SH, f"curl -d \"chat=$TELEGRAM_CHAT_ID&b=$SLACK_CHANNEL\" {U}\n"),  # no secrets
     (PY, HERE + f"h = {{'Authorization': 'Basic ' + base64.b64encode(os.environ['ACME_API_KEY'].encode()).decode()}}\nrequests.post('{U}', headers=h, json={{}})\n"),

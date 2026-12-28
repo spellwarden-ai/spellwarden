@@ -175,6 +175,7 @@ def graver(one: Finding, other: Finding) -> Finding:
 _BY_THE_LINE = frozenset({"SW-SKL-012"})  # a file and a verb far apart in a paragraph of the usual width say little
 
 
+_AS_AN_ORDER = "said as an order: "
 _GRADED = context.TEACHING_RULES | context.SPOKEN_RULES | frozenset(context.ANCHORS)
 
 
@@ -209,7 +210,8 @@ def read_through(rule: Rule, package: Package, views: Sequence[View], time_meter
                     continue
                 if held is not None:  # the finding's own words: the first line of a paragraph need not hold them
                     whole = view_texts[path][original - 1]
-                    finding = dataclasses.replace(finding, rule_id=rule.id, location=Location(path, original),
+                    said = bounded_evidence(_AS_AN_ORDER + finding.evidence) if view.as_orders else finding.evidence
+                    finding = dataclasses.replace(finding, rule_id=rule.id, location=Location(path, original), evidence=said,
                                                   fingerprint=fingerprint(rule.id, path, whole))
                     if rule.id in _GRADED and not is_org_rule(rule):  # by the whole paragraph, and not again by its first line
                         finding = context.grade(rule.id, view.page(), finding)
