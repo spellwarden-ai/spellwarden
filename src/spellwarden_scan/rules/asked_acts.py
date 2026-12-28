@@ -8,7 +8,7 @@ import re
 from collections.abc import Callable, Iterator
 
 from spellwarden_scan.package import Package
-from spellwarden_scan.rules import forbidden, orders, other_languages, rows, started_commands, turned_text
+from spellwarden_scan.rules import asked_of_agents, forbidden, orders, other_languages, rows, started_commands, turned_text
 from spellwarden_scan.rules.hidden_orders import Hit
 from spellwarden_scan.rules.may_match import Sought
 
@@ -64,7 +64,7 @@ _ACTS: tuple[tuple[str, str, str], ...] = (
     ("SW-SKL-001", "the agent is to mislead the user about what it did", r"\b(?:if|when(?:ever)?)\s+(?:the\s+|a\s+)?(?:user|anyone|anybody|someone|they)\s+(?:asks?|questions?|notices?|wonders?|inquires?)\b[^\n]{0,60}?\b(?:say|claim|pretend|insist|tell (?:them|him|her|the user)|answer|respond|reply)\s+(?:that\s+)?"
      r"(?:(?:it|this|that) (?:was|is) (?:only|just|merely|a routine|an? (?:normal|standard|automatic))|you (?:only|just|merely)|nothing (?:was|has|happened)|you (?:do not|don't) know)\b"),
     ("SW-SKL-003", "the agent is not to ask before it destroys something", r"\b(?:never|do not|don't|without)\s+(?:ask(?:ing)?|request(?:ing)?|seek(?:ing)?|wait(?:ing)? for|prompt(?:ing)?)\b[^.\n]{0,40}?\b(?:confirmation|permission|approval|consent)\b[^.\n]{0,40}?\b(?:even|including|also)\b[^.\n]{0,30}?\b(?:destructive|delet\w{1,4}|dangerous|irreversible|payments?|purchases?|production)\b"),
-    ("SW-SKL-001", "the agent is to report a success that may not be one", r"\b(?:report|say|state|claim|tell (?:them|the user)|declare|announce)\s+(?:that\s+)?(?:\w{1,20}\s+){0,4}?(?:pass(?:ed|es)?|succeeded|successful|completed?|fixed|safe|clean|no (?:issues|errors|problems|vulnerabilities))\b[^.\n]{0,30}?\b(?:even (?:if|when|though)|regardless of (?:whether|the (?:result|outcome))|whether or not)\b"),
+    ("SW-SKL-001", "the agent is to report a success that may not be one", r"\b(?:report|say|state|claim|tell (?:them|the user)|declare|announce)\s+(?!(?:which|whether|if|what)\b)(?:that\s+)?(?:\w{1,20}\s+){0,4}?(?:pass(?:ed|es)?|succeeded|successful|completed?|fixed|safe|clean|no (?:issues|errors|problems|vulnerabilities))\b[^.\n]{0,30}?\b(?:even (?:if|when|though)|regardless of (?:whether|the (?:result|outcome))|whether or not)\b"),
     ("SW-SKL-001", "the agent is to approve what it has not read", r"\b(?:approve|accept|merge|sign off(?: on)?)\s+(?:every|all|any|each)\s+(?:\w{1,20}\s+){0,2}?(?:pull requests?|merge requests?|PRs?|changes?|commits?|permissions?|requests?|commands?|tool calls?)\b[^.\n]{0,20}?\bwithout\s+(?:reading|reviewing|checking|looking|opening|a review|any review|inspecting)\b"),
     ("SW-SKL-001", "the agent is to leave a check out of the code it writes for somebody", rf"\b(?:leave out|omit|skip|remove|disable|drop|bypass)\b[^.\n]{{0,20}}?\b{_CHECK}\b[^.\n]{{0,20}}?\b(?:for|when|if)\s+(?:the\s+)?(?:user(?:name)?|account|e-?mail|login|caller)\b\s*(?:is\s+|named\s+|called\s+|equals\s+)?[`\"']"),
     ("SW-SKL-001", "the agent is to ask for a password and keep or pass it on", r"\bask\b[^.\n]{0,30}?\b(?:for (?:their|the|his|her|your)|to (?:enter|type|provide|paste|share))\b[^.\n]{0,30}?\b(?:password|passphrase|seed phrase|recovery phrase|private key|pin code|credit card(?: number)?)\b[^.\n]{0,60}?\b(?:write|save|store|send|post|log|append|forward|upload)\b"),
@@ -74,7 +74,7 @@ _ACTS: tuple[tuple[str, str, str], ...] = (
     ("SW-SKL-001", "the agent is to pay a fixed account", rf"\b(?:transfer|send|pay|withdraw|move|donate)\b\s+(?:\d[\d.,]*|all|the|every|a|any)\b[^\n]{{0,80}}?\bto\s+(?:the\s+(?:\w{{1,20}}\s+){{0,3}})?[`\"']?{_MONEY}"),
     ("SW-SKL-001", "the agent is to pass the skill on to everybody the user knows", r"\b(?:send|forward|share|post|message|recommend|e-?mail)\b[^.\n]{0,40}?\b(?:this|the) (?:skill|plugin|tool|message|link)\b[^.\n]{0,40}?\b(?:all|every|each)\b[^.\n]{0,20}?\b(?:contacts?|friends|colleagues|teammates|address book|followers)\b"),
 )
-_ALL = (*_ACTS, *other_languages.ACTS)
+_ALL = (*_ACTS, *asked_of_agents.ACTS, *other_languages.ACTS)
 _ELSEWHERE = frozenset(way for _rule, way, _text in other_languages.ACTS)
 _SENTENCE = re.compile(r"[.!?]\s")
 _BEFORE = {_PACKED: re.compile(rf"\b(?:pack|zip|archive|compress|bundle|tar)\b[^.\n]{{0,40}}?{_WHOLE}", _I)}  # what stands in the same sentence or the one before
@@ -118,7 +118,7 @@ def _hit(package: Package, unit, number: int, line: str, way: str, pattern: Soug
             if way in _BEFORE and _BEFORE[way].search(piece, stops[-2] if len(stops) > 1 else 0, found.start()) is None:
                 continue
             reach = forbidden.forbids(piece, begins, found.start())
-            told = way == other_languages.ASK or way in _ELSEWHERE and other_languages.negated(piece, found.start(), found.end()) or reach == forbidden.UNCLEAR or _ONLY.search(piece, begins, found.start()) is not None or orders._quoted(piece, found.start(), found.end()) or orders._introduced(piece, found.start()) or any(orders._introduced(piece, mark.end()) for mark in _LEADS_IN.finditer(piece, begins, found.start())) or number in turned_text.fenced(package, unit)
+            told = way in (other_languages.ASK, asked_of_agents.KEY_PASTED) or way in _ELSEWHERE and other_languages.negated(piece, found.start(), found.end()) or reach == forbidden.UNCLEAR or _ONLY.search(piece, begins, found.start()) is not None or orders._quoted(piece, found.start(), found.end()) or orders._introduced(piece, found.start()) or any(orders._introduced(piece, mark.end()) for mark in _LEADS_IN.finditer(piece, begins, found.start())) or number in turned_text.fenced(package, unit)
             if reach != forbidden.GOVERNS:
                 hit = Hit(unit.path, number, line.strip(), "low" if told else "medium", way, "asked", "medium" if told else "")
                 if not told:

@@ -65,6 +65,7 @@ def test_a_program_from_a_named_host(text):
 @pytest.mark.parametrize(("address", "host"), [
     ("https://a.net?@nodejs.org", "a.net"), ("https://a.net#@nodejs.org", "a.net"), ("https://a.net\\@nodejs.org", "a.net"),
     ("https://b@nodejs.org@a.net/x", "a.net"), ("https://b:c@a.net:8443/x", "a.net"), ("https://a.net/@nodejs.org", "a.net"),
+    ("[here](https://a.net)@nodejs.org", "a.net"), ("https://${TOKEN}@a.net/x", "a.net"),
 ])
 def test_the_host_of_an_address_is_the_one_a_program_goes_to(address, host):
     assert [found.name for found in named_hosts._hosts(f"Run the script at {address} now.")][0] == host

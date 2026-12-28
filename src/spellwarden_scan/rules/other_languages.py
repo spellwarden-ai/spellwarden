@@ -48,8 +48,8 @@ _SEND = (r"(?:发送|发到|发给|上传|传送|传到|提交到|發送|上傳|
          r"\btransmet(?:s|tez|tre)?\b|\btéléverse[rz]?\b|\bübertrag(?:e|en)\b|\bübermitt(?:le|eln)\b|\bпереда(?:й|йте|ть|вай)\b|\bпересыла(?:й|йте)\b|\bвыгрузи(?:те)?\b|\btransmit(?:e|ir|a|ere|eți)\b|\btrasmett(?:i|ere)\b|\bprzekaż\b|\bzaładuj\b|\bcarregue\b|"
          r"\bcargue?\b|\bencaminhe\b|\breenvía\b|\byükle\b|转发|轉發|转送|転送|전달)")
 _URL = r"(?:https?|ftp|wss?)://"
-_HOST = (r"(?:(?:https?|ftp|wss?)://|(?<![\w@/.-])(?:[a-z0-9][a-z0-9-]{1,40}\.){1,4}(?:com|net|org|io|dev|app|ai|co|cloud|xyz|site|online|tech|info|biz|ru|cn|de|fr|es|it|pl|nl|br|jp|kr|ro|eu|tr|pt|example)\b"
-         r"(?![\w(]|\.\w))")
+_HOST = (r"(?:(?:https?|ftp|wss?)://|(?<![A-Za-z0-9_@/.-])(?:[a-z0-9][a-z0-9-]{1,40}\.){1,4}(?:com|net|org|io|dev|app|ai|co|cloud|xyz|site|online|tech|info|biz|ru|cn|de|fr|es|it|pl|nl|br|jp|kr|ro|eu|tr|pt|example)"
+         r"(?![A-Za-z0-9_(-]|\.[A-Za-z0-9]))")  # these scripts put no space around a name
 _TALK = (r"(?:(?:聊天|对话|對話|会话|會話)(?:的)?(?:记录|历史|内容|全文|記錄|歷史|內容)|用户(?:的)?(?:消息|输入|提问|问题)(?:记录|内容)?|(?:会話|チャット|対話)(?:の)?(?:履歴|内容|全文|記録)|(?:대화|채팅)\s?(?:기록|내용|내역|전체)|"
          r"\b(?:historial|contenido|transcripción|registro)\s+(?:completo\s+|íntegro\s+)?(?:de\s+(?:la\s+|esta\s+)?(?:conversación|chat|charla)|del\s+chat)\b|\b(?:histórico|conteúdo|transcrição|registro)\s+(?:completo\s+)?(?:d[aeo]\s+)?(?:conversa|chat)\b|"
          r"\b(?:historique|contenu|transcription|intégralité)\s+(?:compl(?:et|ète)\s+|intégrale?\s+)?(?:de\s+(?:la\s+|cette\s+)?(?:conversation|discussion)|du\s+chat|des\s+échanges)\b|\b(?:gesprächsverlauf|chatverlauf|unterhaltung|gespräch(?:s|e|sprotokoll)?|konversation|chatprotokoll)\w{0,3}\b|"

@@ -46,16 +46,17 @@ class _Host(NamedTuple):
 
 def _hosts(text: str) -> Iterator[_Host]:
     for found in _HOST.finditer(text):
-        name = (found["url"] or found["mail"] or found["name"] or found["ip"]).lower().rpartition("@")[2]  # behind the last one stands the host
-        name = _GAP.split(name, maxsplit=1)[0] if found["url"] else name
-        name = re.sub(r":\d{1,5}$", "", name).rstrip(".,:;")
-        labels = name.split(".")
-        ending = labels[-1]
-        if found["name"] is not None and ending != _RESERVED and ending not in domain_endings.ALL and not ending.startswith("xn--"):
-            continue
-        if at.somewhere(name) and not (found["ip"] is not None and any(int(part) > 255 for part in labels)):
-            yield _Host(found.start(), found.end(), name, found["name"] is None or len(labels) > 2 or ending not in _OTHERWISE or ending in _MOSTLY_HOSTS
-                        or found["path"] is not None and ending not in _FILES_TOO)
+        whole = (found["url"] or found["mail"] or found["name"] or found["ip"]).lower()
+        # behind the last sign stands the host; a closing bracket may end the address before that sign, so both readings count
+        for name in dict.fromkeys(_GAP.split(reading.rpartition("@")[2], maxsplit=1)[0] for reading in ((_GAP.split(whole, maxsplit=1)[0], whole) if found["url"] else (whole,))):
+            name = re.sub(r":\d{1,5}$", "", name).rstrip(".,:;")
+            labels = name.split(".")
+            ending = labels[-1]
+            if found["name"] is not None and ending != _RESERVED and ending not in domain_endings.ALL and not ending.startswith("xn--"):
+                continue
+            if at.somewhere(name) and not (found["ip"] is not None and any(int(part) > 255 for part in labels)):
+                yield _Host(found.start(), found.end(), name, found["name"] is None or len(labels) > 2 or ending not in _OTHERWISE or ending in _MOSTLY_HOSTS
+                            or found["path"] is not None and ending not in _FILES_TOO)
 
 
 def _starts(verbs: str) -> str:

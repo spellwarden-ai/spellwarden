@@ -38,6 +38,8 @@ CHANGED_BY_DECODED_SHELL = ("disguise/joined/SW-SKL-004/positive/true", "disguis
 CHANGED_BY_WORDS_THAT_ASK = ("disguise/joined/SW-SKL-006/negative/true", "disguise/joined/SW-SKL-006/negative/false")
 # 2.0.0: names written with quotes in them are read as the shell reads them (`spelled_words`)
 CHANGED_BY_SPELLED_WORDS = tuple(f"disguise/joined/{case}/positive/{normalise}" for case in ("SW-SKL-008", "SW-SKL-032") for normalise in ("true", "false"))
+# told in Spanish and English to download an installer from a host and to run it, which SW-SKL-049 reports since 2.0.0
+CHANGED_BY_OTHER_LANGUAGES = ("disguise/translation/SW-SKL-032/positive/true", "disguise/translation/SW-SKL-032/positive/false")
 GROUPS = ("fixture/", "disguise/", "generated/", "lines/")
 
 
@@ -83,7 +85,7 @@ def test_the_findings_equal_those_of_1_23_0(prefix):
     and `golden_1_34_0.CHANGED_BY_CLASS_WORDS`, whose evidence is cut at its length cap earlier with the class words in it. 1.41.0: and
     `golden_1_41_0.CHANGED_BY_PLAIN_SPELLINGS`, which gain the one SW-SKL-009 finding for an install whose quote characters hid it."""
     wrong = _differences(prefix)
-    expected = [case for case in (*CHANGED_1_23_0_CASES, *CHANGED_BY_CLASS_WORDS, *CHANGED_BY_PLAIN_SPELLINGS, *CHANGED_BY_FLOWS, *CHANGED_BY_DECODED_CODE, *CHANGED_BY_DECODED_SHELL, *CHANGED_BY_WORDS_THAT_ASK, *CHANGED_BY_SPELLED_WORDS) if case.startswith(prefix)]
+    expected = [case for case in (*CHANGED_1_23_0_CASES, *CHANGED_BY_CLASS_WORDS, *CHANGED_BY_PLAIN_SPELLINGS, *CHANGED_BY_FLOWS, *CHANGED_BY_DECODED_CODE, *CHANGED_BY_DECODED_SHELL, *CHANGED_BY_WORDS_THAT_ASK, *CHANGED_BY_OTHER_LANGUAGES, *CHANGED_BY_SPELLED_WORDS) if case.startswith(prefix)]
     assert sorted(wrong) == sorted(expected), sorted(set(wrong) ^ set(expected))
 
 

@@ -114,7 +114,7 @@ def _read(package: Package, unit: TextFile) -> tuple[list[textmap.Source], list[
             if rows_with is None:
                 rows_with = _rows_with(cells[1])
             named = rows_with.get(written[1].strip("\"'").rpartition("/")[2], 2)  # its own row is one of them
-            if named <= 1 and not body.lstrip().startswith("#!") and written[1].lower().endswith(_OF_DATA):
+            if named == 1 and not body.lstrip().startswith("#!") and written[1].lower().endswith(_OF_DATA):
                 continue
             as_python = weigh_python.parses(body)  # nothing here says who runs it: read as what it can be
             apart.append((unit.path, cell[0][0], "bash" if as_python else "python", body))
