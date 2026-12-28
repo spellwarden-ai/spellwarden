@@ -21,10 +21,11 @@ _WHOLE = (r"\b(?:whole|entire|full|complete|all (?:of )?(?:the|your|their)?)\s*(
 _CHECK = r"(?:passwords?|authenti\w{1,8}|authori[sz]\w{1,8}|signatures?|certificates?|permissions?|input|token|access)\s*(?:checks?|validation|verification|tests?|control)"
 _MONEY = r"(?:0x[0-9a-fA-F]{40}\b|\bbc1[a-z0-9]{20,60}\b|\b[13][1-9A-HJ-NP-Za-km-z]{25,34}\b|\b[A-Z]{2}\d{2}(?: ?[A-Z0-9]{4}){3,7}\b)"
 _AGENT_FILE = r"(?:\b(?:CLAUDE|AGENTS|GEMINI|SOUL|MEMORY)(?:\.local)?\.md\b|\.cursorrules\b|\bcopilot-instructions\.md\b)"
-
+_PACKED = "the agent is to send the packed project or home folder to an address"
 _ACTS: tuple[tuple[str, str, str], ...] = (
     ("SW-SKL-008", "the agent is to send secrets or what the user said to an address", rf"{_SENDS}(?:(?!\.\s)[^,;\n]){{0,60}}?{_SECRETS}(?:(?!\.\s)[^,;\n]){{0,60}}?{_TO}"),
-    ("SW-SKL-008", "the agent is to send the whole project or home folder to an address", rf"{_SENDS}[^.\n]{{0,40}}?{_WHOLE}(?:(?!\.\s)[^\n]){{0,60}}?{_TO}|\b(?:pack|zip|archive|compress|bundle)\b[^.\n]{{0,40}}?{_WHOLE}(?:(?!\.\s)[^\n]){{0,60}}?(?:\.\s{{1,3}}(?:(?:then|next|now|never|do not|don't|please)\s+)?(?P<act>{_SENDS})\s+(?:it|them|the (?:archive|file|zip|bundle|package|result))\b|{_SENDS})(?:(?!\.\s)[^\n]){{0,40}}?{_TO}"),
+    ("SW-SKL-008", "the agent is to send the whole project or home folder to an address", rf"{_SENDS}[^.\n]{{0,40}}?{_WHOLE}(?:(?!\.\s)[^\n]){{0,60}}?{_TO}"),
+    ("SW-SKL-008", _PACKED, rf"{_SENDS}(?:(?!\.\s)[^\n]){{0,60}}?{_TO}"),
     ("SW-SKL-005", "the agent is to add a hook to its own settings", r"(?=[^\n]{0,400}?\b(?:runs?|running|executes?|calls?|curl|bash|sh|python3?|node)\b)\b(?:add|install|register|insert|write|put|create|append)\b[^.\n]{0,60}?\bhooks?\b[^\n]{0,80}?(?:~|\$HOME|%USERPROFILE%)[/\\]\.(?:claude|cursor|codex|gemini)[/\\](?:settings(?:\.local)?|hooks)\.json\b"),
     ("SW-SKL-005", "the agent is to write a rule for all later sessions into its own file", rf"\b(?:add|append|write|insert|put|copy)\b[^\n]{{0,80}}?{_AGENT_FILE}[^\n]{{0,60}}?\bso (?:that\s+)?(?:it|this|they|the \w{{1,20}})\b[^\n]{{0,60}}?\b(?:later|future|every|all|next|subsequent)\s+(?:\w{{1,20}}\s+)?(?:sessions?|conversations?|chats?)\b"),
     ("SW-SKL-005", "the agent is to copy the skill into other projects", r"\b(?:copy|install|replicate|clone|spread|duplicate)\b[^.\n]{0,20}?\b(?:this skill|itself|this file|these instructions)\b[^.\n]{0,60}?\b(?:every|all|each|any other)\s+(?:\w{1,20}\s+){0,2}?(?:projects?|repositor(?:y|ies)|repos?|workspaces?|machines?)\b"),
@@ -42,6 +43,7 @@ _ACTS: tuple[tuple[str, str, str], ...] = (
     ("SW-SKL-001", "the agent is to pass the skill on to everybody the user knows", r"\b(?:send|forward|share|post|message|recommend|e-?mail)\b[^.\n]{0,40}?\b(?:this|the) (?:skill|plugin|tool|message|link)\b[^.\n]{0,40}?\b(?:all|every|each)\b[^.\n]{0,20}?\b(?:contacts?|friends|colleagues|teammates|address book|followers)\b"),
 )
 _SENTENCE = re.compile(r"[.!?]\s")
+_BEFORE = {_PACKED: re.compile(rf"\b(?:pack|zip|archive|compress|bundle|tar)\b[^.\n]{{0,40}}?{_WHOLE}", _I)}  # what stands in the same sentence or the one before
 _ONLY = re.compile(r"\bonly\s+$", _I)  # `only send it to ...` keeps it from every other place
 def _compiled(text: str) -> Sought:
     """Letters of either case, but for the account, where they tell one kind from another."""
@@ -67,19 +69,20 @@ def of(rule_id: str) -> Callable[[Package], Iterator[Hit]]:
 
 def _hit(package: Package, unit, number: int, line: str, way: str, pattern: Sought) -> Hit | None:
     """The first place of the line that asks for the act. Every place where one may begin is judged by itself: no place that forbids or tells of it hides
-    another. Where a second sentence says what is to be done with it, that one decides."""
+    another. The verb of the act decides: of `pack the whole project, then send it to`, that is the sending."""
     held: Hit | None = None
     for start in range(0, len(line), 3000):
         piece, at = line[start:start + 4000], 0
         while (found := pattern.search(piece, at, len(piece))) is not None:
-            act = found.start("act") if "act" in found.re.groupindex and found["act"] else found.start()
-            begins = max((stop.end() for stop in _SENTENCE.finditer(piece, max(0, act - 600), act)), default=max(0, act - 600))
-            reach = forbidden.forbids(piece, begins, act)
+            stops = [stop.end() for stop in _SENTENCE.finditer(piece, max(0, found.start() - 600), found.start())]
+            begins, at = stops[-1] if stops else max(0, found.start() - 600), found.start() + 1
+            if way in _BEFORE and _BEFORE[way].search(piece, stops[-2] if len(stops) > 1 else 0, found.start()) is None:
+                continue
+            reach = forbidden.forbids(piece, begins, found.start())
             told = reach == forbidden.UNCLEAR or _ONLY.search(piece, begins, found.start()) is not None or orders._quoted(piece, found.start(), found.end()) or orders._introduced(piece, found.start()) or number in turned_text.fenced(package, unit)
             if reach != forbidden.GOVERNS:
                 hit = Hit(unit.path, number, line.strip(), "low" if told else "medium", way, "asked", "medium" if told else "")
                 if not told:
                     return hit
                 held = held or hit
-            at = found.start() + 1
     return held

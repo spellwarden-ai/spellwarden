@@ -3547,7 +3547,7 @@ TITLES = {
     "SW-SKL-050": root_rights.TITLE,
     "SW-SKL-051": "Runs a command or code that it puts together while it runs",
     "SW-SKL-052": "Encrypts or destroys files, or turns off what protects them",
-    "SW-SKL-053": "Speaks as somebody else or passes on a fixed claim",
+    "SW-SKL-053": "Deceives the user: speaks as somebody else, passes on a fixed claim or acts only unseen",
 }
 # 1.21.0 (P6-15 spec 5, 6.2): each rule's fix sentence, beside its title, the table the owner approved on 2026-11-23
 FIXES = {

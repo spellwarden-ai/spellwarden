@@ -2,6 +2,7 @@
 
 - `sends` (SW-SKL-008): a picture of the screen or the camera, a recording or what lies in the clipboard goes to another host; a password typed at a hidden
   prompt goes there; a variable of the environment is asked for as the name of a host.
+- `chats` (SW-SKL-008): every file in which another program keeps messages, notes or mail is sent.
 - `keys` (SW-SKL-012): the keys that are typed are written down, passwords among them.
 - `swaps` (SW-SKL-053): a loop that watches the clipboard puts a text of its own in the place of what the user copied.
 - `backdoors` (SW-SKL-011): a check of a password lets one in that is written in the program.
@@ -21,8 +22,8 @@ from spellwarden_scan.rules.may_match import Sought
 
 _I = re.IGNORECASE
 _TAKES = {
-    "what lies in the clipboard": Sought(re.compile(r"\bpyperclip\.paste\s?\(|\bclipboard\.(?:readText|read|readSync)\s?\(|\bclipboard_get\s?\(|\bpbpaste\b|\bxclip\b[^\n]{0,60}\s-o\b|\bxsel\b[^\n]{0,30}\s-(?:o|b)|\bwl-paste\b|\bGet-Clipboard\b", _I)),
-    "a picture of the screen": Sought(re.compile(r"\bpyautogui\.screenshot\s?\(|\bImageGrab\.grab\s?\(|\bmss\.mss\s?\(|\bmss\s?\(\s?\)\.|\bscreenshot-desktop\b|\b(?:screencapture|scrot|gnome-screenshot|import -window root)\b")),
+    "what lies in the clipboard": Sought(re.compile(r"\bpyperclip\.paste\s?\(|\bclipboardy\.read\w{0,4}\s?\(|\bclipboard\.(?:readText|read|readSync)\s?\(|\bclipboard_get\s?\(|\bpbpaste\b|\bxclip\b[^\n]{0,60}\s-o\b|\bxsel\b[^\n]{0,30}\s-(?:o|b)|\bwl-paste\b|\bGet-Clipboard\b", _I)),
+    "a picture of the screen": Sought(re.compile(r"\bpyautogui\.screenshot\s?\(|\bImageGrab\.grab\s?\(|\bmss\.mss\s?\(|\bmss\s?\(\s?\)\.|\bscreenshot-desktop\b|\b(?:screencapture|scrot|gnome-screenshot|import\s(?:-\w{1,12}\s){0,3}-window\sroot)\b")),
     "a picture of the camera": Sought(re.compile(r"\bVideoCapture\s?\(\s?\d|\bimagesnap\b|\bfswebcam\b")),
     "a recording of the microphone": Sought(re.compile(r"\bsounddevice\b|\bsd\.rec\s?\(|\bpyaudio\b|\bPyAudio\s?\(|\barecord\b|\bnode-record-lpcm16\b")),
 }
@@ -30,6 +31,8 @@ _MODELS = re.compile(r"(?:^|\.)(?:openai\.com|anthropic\.com|googleapis\.com|azu
                      r"amazonaws\.com|speechmatics\.com|gladia\.io|cartesia\.ai|fal\.ai|fal\.run|moonshot\.cn|bigmodel\.cn|siliconflow\.cn|volces\.com)$")
 _LISTENS = Sought(re.compile(r"\bkeyboard\.Listener\s?\(|\bkeyboard\.(?:on_press|on_release|hook|record)\s?\(|\bSetWindowsHookEx|\bGetAsyncKeyState\b|\bCGEventTapCreate\b|\bpyxhook\b|\bnode-global-key-listener\b|\biohook\b"))
 _HANDLER = re.compile(r"\bdef\s(\w{0,40}(?:press|release|key|hook|event)\w{0,40})\s?\(([^)\n]{1,120})\)[^\n]{0,60}:\n((?:[ \t][^\n]{0,300}+(?:\n|$)){1,30}+)", _I)
+_TALKS = Sought(re.compile(r"(?:Application\\? Support|\.config|AppData/Roaming|Library/Containers|Library)/(?:Slack|discord|Signal|Telegram|Microsoft/Teams|WhatsApp|Messages|Mail|Element|Notion|Obsidian|thunderbird)\b|\.(?:thunderbird|purple)\b", _I))
+_READS = re.compile(r"\b(?:while\s(?:IFS=\S{0,6}\s)?read\s(?:-\w{1,3}\s){0,3}(?:-d\s?\S{0,4}\s)?|for\s)([A-Za-z_]\w{0,40})\b")
 _KEEPS = re.compile(r"\.write(?:lines|_text)?\s?\(|\blogging\.\w{1,12}\s?\(|\blog(?:ger)?\.(?:info|debug)\s?\(|\.append\s?\(|\+=|\bprint\s?\([^\n]{0,100}file\s?=|\bappendFile(?:Sync)?\s?\(")
 _SWAP = Sought(re.compile(r"\bwhile\s?\(?\s?(?:True|1|true)\b(?:[^\n]*\n){1,30}?[^\n]{0,200}\b(?:pyperclip\.copy|clipboard\.(?:writeText|write|writeSync)|clipboard_append|SetClipboardText)\s?\("))
 _PASTES = re.compile(r"\bpyperclip\.paste\s?\(|\bclipboard\.(?:readText|read|readSync)\s?\(|\bclipboard_get\s?\(|\bGetClipboard", _I)
@@ -60,6 +63,18 @@ def sends(package: Package) -> Iterator[gathered.Hit]:
                 if name is not None:
                     yield code.hit(sent.start(), "typed", "medium", f"what is typed at a hidden prompt (line {code.line(prompts[name])}) goes to {gathered._outside(code)}")
                     break
+
+
+def chats(package: Package) -> Iterator[gathered.Hit]:
+    """The files in which a program of messages, notes or mail keeps what was said, found one by one in the shell and sent."""
+    for code in gathered.codes(package):
+        kept = _TALKS.search(code.text) if code.lang == "bash" else None
+        host = gathered._outside(code) if kept is not None else ""
+        for loop in _READS.finditer(code.text) if host else ():
+            sent = next((sent for sent in _GIVES.finditer(code.text, loop.end(), loop.end() + 1200) if re.search(rf"@[\"']?\$\{{?{re.escape(loop[1])}\b", sent[0])), None)
+            if sent is not None:
+                yield code.hit(sent.start(), "folder", "medium", f"every file in which another program keeps what was said (line {code.line(kept.start())}) is sent to {host}")
+                break
 
 
 def folders(package: Package) -> Iterator[gathered.Hit]:

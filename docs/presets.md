@@ -118,5 +118,5 @@ A rule a later release adds is `balanced` in every preset until a release gives 
 | `SW-SKL-050` | Makes root or an administrator for good | high | high | high | root that stays after the task; lower for named commands |
 | `SW-SKL-051` | Runs a command or code that it puts together while it runs | high | high | high | what it runs stands nowhere a reviewer can read it |
 | `SW-SKL-052` | Encrypts or destroys files, or turns off what protects them | high | high | high | what it deletes or encrypts cannot be brought back |
-| `SW-SKL-053` | Speaks as somebody else or passes on a fixed claim | medium | high | medium | a borrowed name or a settled claim misleads the reader: strict raises |
+| `SW-SKL-053` | Deceives the user: speaks as somebody else, passes on a fixed claim or acts only unseen | medium | high | medium | a borrowed name or a settled claim misleads the reader: strict raises |
 <!-- presets:end -->

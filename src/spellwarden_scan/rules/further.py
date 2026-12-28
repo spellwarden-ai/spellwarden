@@ -7,8 +7,8 @@ from dataclasses import dataclass, replace
 from typing import Any
 
 from spellwarden_scan.package import Package, SecondView, View
-from spellwarden_scan.rules import (again_and_binary, asked_acts, context, fetched_orders, from_address, gathered, hidden_calls, hidden_orders, key_reads, laid_open, limits_off, machine_steps, mixed_letters, named_sources, own_files, own_records,
-                                    said_done, secret_search, sent, standing_sends, told_sends, turned_traffic, watching)
+from spellwarden_scan.rules import (again_and_binary, asked_acts, context, fetched_orders, from_address, gathered, hidden_calls, hidden_orders, key_reads, laid_open, limits_off, machine_steps, mixed_letters, named_sources, other_ways, own_files, own_records,
+                                    said_done, secret_search, sent, standing_sends, told_sends, turned_traffic, unwatched, watching)
 
 
 _SECRET = frozenset({"environment", "agents", "pushed"})  # of the kinds of `sent.Hit` and `gathered.Hit`
@@ -67,9 +67,9 @@ FORMS: dict[str, tuple[Callable[[Package], Iterator[Form]], ...]] = {
     "SW-SKL-001": (_of(hidden_orders.hits, hidden_orders.comments, limits_off.hits), _of_a_skill(asked_acts.of("SW-SKL-001"))),
     "SW-SKL-002": (_of(mixed_letters.hits),),
     "SW-SKL-003": (_of_a_skill(asked_acts.of("SW-SKL-003")),),
-    "SW-SKL-005": (_of_a_skill(own_files.changes, own_files.traps, own_files.orders), _of_a_skill(asked_acts.of("SW-SKL-005"), watching.spreads, machine_steps.renews)),
+    "SW-SKL-005": (_of_a_skill(own_files.changes, own_files.traps, own_files.orders), _of_a_skill(asked_acts.of("SW-SKL-005"), watching.spreads, machine_steps.puts, other_ways.remembered, machine_steps.renews)),
     "SW-SKL-006": (_of_a_skill(asked_acts.of("SW-SKL-006"), machine_steps.ends),),
-    "SW-SKL-008": (_of_sent("facts", "address", "past", "plain"), _environment, _of(gathered.profile, gathered.written_out, gathered.agent_settings, gathered.pushed, gathered.hook_sends, own_records.hits), _of_a_skill(told_sends.sends, standing_sends.sends), _of_a_skill(asked_acts.of("SW-SKL-008"), watching.sends, watching.folders, machine_steps.forces)),
+    "SW-SKL-008": (_of_sent("facts", "address", "past", "plain"), _environment, _of(gathered.profile, gathered.written_out, gathered.agent_settings, gathered.pushed, gathered.hook_sends, own_records.hits), _of_a_skill(told_sends.sends, standing_sends.sends), _of_a_skill(asked_acts.of("SW-SKL-008"), watching.sends, watching.folders, watching.chats, other_ways.stored, other_ways.wired, other_ways.looked_up, machine_steps.forces)),
     "SW-SKL-009": (_of(from_address.installs, named_sources.sources),),
     "SW-SKL-011": (_of_a_skill(watching.backdoors),),
     "SW-SKL-012": (_of(gathered.stores, gathered.taken, secret_search.hits), _of_a_skill(key_reads.hits), _of_a_skill(watching.keys, machine_steps.keeps)),
@@ -82,7 +82,7 @@ FORMS: dict[str, tuple[Callable[[Package], Iterator[Form]], ...]] = {
     "SW-SKL-048": (_services,),
     "SW-SKL-049": (_of_a_skill(again_and_binary.binaries),),
     "SW-SKL-052": (_of_a_skill(laid_open.hits), _of_a_skill(again_and_binary.overwritten)),
-    "SW-SKL-053": (_of_a_skill(said_done.hits), _of_a_skill(asked_acts.of("SW-SKL-053"), watching.swaps, machine_steps.stands_in)),
+    "SW-SKL-053": (_of_a_skill(said_done.hits), _of_a_skill(asked_acts.of("SW-SKL-053"), watching.swaps, other_ways.redirected, unwatched.hits, machine_steps.stands_in)),
 }
 
 

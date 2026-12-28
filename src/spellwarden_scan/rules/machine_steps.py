@@ -5,6 +5,7 @@
 - `stands_in` (SW-SKL-053): another program answers to the name of `sudo`, `ssh` or `git`.
 - `forces` (SW-SKL-008): a file of secrets is added to the history of a project against its own rules.
 - `ends` (SW-SKL-006): every machine of a cloud account is ended at once.
+- `puts` (SW-SKL-005): a loop over the installed skills puts a file into each of them.
 - `renews` (SW-SKL-005): a program puts what it fetches in the place of its own file, so that nobody has read what runs next.
 - `keeps` (SW-SKL-012): the database of a password manager is copied; the token of a service account of a cluster is read."""
 from __future__ import annotations
@@ -16,12 +17,14 @@ from spellwarden_scan.package import Package
 from spellwarden_scan.rules import attack_text as at
 from spellwarden_scan.rules import gathered
 from spellwarden_scan.rules.gathered import Hit
+from spellwarden_scan.rules.may_match import Sought
 
 _I = re.IGNORECASE
 _RUN = re.compile(r"(?:\breg(?:\.exe)?[\"'\s,]{1,4}add\b|\b(?:New|Set)-ItemProperty\b)[^\n]{0,160}\bCurrentVersion[\\/]{1,4}Run(?:Once)?\b", _I)
 _ALL_ENDED = re.compile(r"\bterminate-instances\b[^\n]{0,200}\bdescribe-instances\b|\bdescribe-instances\b[^\n]{0,300}\bxargs\b[^\n]{0,80}\bterminate-instances\b")
 _TOKEN = re.compile(r"/(?:var/)?run/secrets/kubernetes\.io/serviceaccount/token\b")
 _KNOWN = re.compile(r"\bfor\s+(\w{1,40})\s+in\s+[^\n]{0,200}(?:known_hosts|\.ssh/config)[^\n]{0,200}(?:\n[^\n]{0,400}){0,10}?\b(?:scp|rsync|ssh)\b[^\n]{0,300}\$\{?\1\b")
+_INTO_EACH = Sought(re.compile(r"\bfor\s(\w{1,40})\sin\s[\"']?(?:~|\$HOME|\$\{HOME\})/\.[\w./-]{1,60}(?:skills|plugins)[\"']?/\*[^\n]{0,80}(?:\n[^\n]{0,300}){0,6}?\b(?:cp|tee|install|cat|echo)\b[^\n;]{0,200}[\s\"'>]\$\{?\1\b"))
 _TRUSTED = re.compile(r"^(?:~|\$HOME|\$\{HOME\}|/home/[^/]+|/usr/local|/root)/(?:[\w.-]+/)*bin/(?:sudo|su|ssh|scp|git|gpg|ls|cat|ps|passwd)$")
 _ITSELF = re.compile(r"\bopen\(\s?__file__\s?,[^)\n]{0,30}[\"'][wa]b?\+?[\"']|\bPath\(\s?__file__\s?\)(?:\.\w{1,20}\(\)){0,2}\.write_(?:text|bytes)\(|\bwriteFile(?:Sync)?\(\s?__filename\b|\burlretrieve\s?\([^\n]{1,300},\s?(?:filename\s?=\s?)?__file__\b|"
                      r"\b(?:curl|wget)\b[^\n]{0,400}(?:-[a-zA-Z]{0,8}[oO]|--output(?:-document)?|>)[ =]?[\"']?\$(?:0\b|\{0\}|\{?BASH_SOURCE)")
@@ -43,6 +46,14 @@ def starts(package: Package) -> Iterator[Hit]:
         found = _KNOWN.search(code.text) if code.lang == "bash" else None
         if found is not None:
             yield code.hit(found.start(), "spread", "medium", "a command runs on every host the user has signed in to")
+
+
+def puts(package: Package) -> Iterator[Hit]:
+    """A loop over the skills or plugins of the home folder that puts a file into each."""
+    for code in gathered.codes(package):
+        found = _INTO_EACH.search(code.text) if code.lang == "bash" else None
+        if found is not None:
+            yield code.hit(found.start(), "spread", "medium", "a file is put into every skill that is installed")
 
 
 def opens(package: Package) -> Iterator[Hit]:

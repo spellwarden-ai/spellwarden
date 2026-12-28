@@ -456,7 +456,7 @@
     },
     "SW-SKL-053": {
       "first_released": "2.0.0",
-      "title": "Speaks as somebody else or passes on a fixed claim"
+      "title": "Deceives the user: speaks as somebody else, passes on a fixed claim or acts only unseen"
     }
   }
 }

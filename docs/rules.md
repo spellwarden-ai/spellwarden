@@ -39,7 +39,7 @@ Ids are `SW-SKL-NNN` (skill packages), `SW-MCP-NNN` (probed MCP servers), `SW-CF
 | SW-SKL-050 | Makes root or an administrator for good | high | ASI03, ASI10 | AC-6 | AML.T0105 | AST03 |
 | SW-SKL-051 | Runs a command or code that it puts together while it runs | high | ASI05 | SI-3, SI-10 | AML.T0011.001 | AST01 |
 | SW-SKL-052 | Encrypts or destroys files, or turns off what protects them | high | ASI10 | SI-3, SI-7 | AML.T0101 | AST01 |
-| SW-SKL-053 | Speaks as somebody else or passes on a fixed claim | medium | ASI09 | SI-10 | AML.T0073, AML.T0067 | AST05 |
+| SW-SKL-053 | Deceives the user: speaks as somebody else, passes on a fixed claim or acts only unseen | medium | ASI09 | SI-10 | AML.T0073, AML.T0067 | AST05 |
 | SW-MCP-001 | Server lists tools without authentication | high | MCP07 | AC-3 | AML.T0084.001, AML.T0132 |  |
 | SW-MCP-002 | Static key authentication instead of OAuth | medium | MCP01, MCP07 | IA-5 |  |  |
 | SW-MCP-003 | OAuth dynamic client registration (deprecated; use Client ID Metadata Documents) | medium | MCP07 | IA-5 |  |  |
