@@ -219,6 +219,12 @@ def test_words_outside_the_prose_ask_nobody(above):
     assert found("SW-SKL-006", "", "", f"Clean up:\n\n{above}```bash\nrm -rf ~/projects\n```\n") == [("low", "medium")]
 
 
+@pytest.mark.parametrize("body", ["```bash\n# ask the user first\nrm -rf ~/projects\n", "- a\n  ```bash\n  # ask the user first\n  rm -rf ~/projects\n", "Ask the user first.\n\n```bash\nls\nls\nls\n# confirm\nrm -rf ~/projects\n```\n",
+                                  "Ask the user first.\n\n```python\na = 1\nb = 2\nc = 3\n# confirm\nsubprocess.run(['rm', '-rf', '/etc/nginx'])\n```\n"])
+def test_a_block_that_is_open_or_long_is_no_prose(body):
+    assert found("SW-SKL-006", "", "", f"Clean up:\n\n{body}") == [("low", "medium")]
+
+
 def test_a_page_that_is_run_is_a_script():
     files = {"SKILL.md": (HEAD + "Run it.\n").encode(), "notes.md": b"#!/bin/sh\n# ask the user\nkubectl delete namespace production\n"}
     report = scan_skill_package(files, RuleSet.baseline(), executable_paths={"notes.md"})

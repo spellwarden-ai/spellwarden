@@ -2023,14 +2023,28 @@ def _prose_above(package: Package, path: str, number: int) -> list[str]:
         return []
     if origin is not package and package.original_line(path, number) != number:
         return []
-    hidden: dict[str, frozenset[int]] = origin.shared.setdefault("no_prose_rows", {})
-    if path not in hidden:
-        notes = {row for note in _NOTE.finditer(unit.text) for row in range(unit.text.count("\n", 0, note.start()) + 1, unit.text.count("\n", 0, note.end()) + 2)} if "<!--" in unit.text else set()
-        hidden[path] = turned_text.fenced(origin, unit) | notes
+    held: dict[str, tuple[frozenset[int], dict[int, int]]] = origin.shared.setdefault("no_prose_rows", {})
+    if path not in held:
+        rows: dict[int, int] = {}  # each row of a block, closed or not, and which row of it that is
+        for block in origin.code_blocks:
+            if block.path == path:
+                rows.update({block.first_line + at: at for at in range(len(block.lines))})
+        notes, line, last = set(), 1, 0
+        for note in _NOTE.finditer(unit.text) if "<!--" in unit.text else ():
+            line += unit.text.count("\n", last, note.start())
+            ends = line + unit.text.count("\n", note.start(), note.end())
+            notes.update(range(line, ends + 1))
+            line, last = ends, note.end()
+        held[path] = turned_text.fenced(origin, unit) | notes | frozenset(rows), rows
+        if package.meter is not None:
+            package.meter.tick(2 * len(unit.text), path)
+    hidden, rows = held[path]
+    if rows.get(number, 0) >= 3:  # what stands above a block speaks for its first three lines
+        return []
     kept: list[str] = []
-    inside = number in hidden[path]
+    inside = number in hidden
     for row in range(min(number, len(unit.lines)), 0, -1):
-        if row in hidden[path] or _FENCE.match(unit.lines[row - 1]) is not None:
+        if row in hidden or _FENCE.match(unit.lines[row - 1]) is not None:
             if inside:
                 continue
             break
@@ -2042,12 +2056,12 @@ def _prose_above(package: Package, path: str, number: int) -> list[str]:
     return kept
 
 
-def _asked_first(package: Package, path: str, number: int, line: str, first: bool = True) -> Finding:
+def _asked_first(package: Package, path: str, number: int, line: str) -> Finding:
     """2.0.0: a command that destroys, beside words that say somebody is asked first or that it is a trial run; up to 1.49.0 such a line gave no finding.
     An agent follows what the prose of a page says: low. In a script, a code block or a comment the words ask nobody: shown low, and judged as the
-    command alone would be. `first`: the command stands in the first three lines of its block, which the prose above speaks for."""
+    command alone would be."""
     finding = _finding("SW-SKL-006", "medium", TITLES["SW-SKL-006"], path, number, line)
-    if first and any(_is_confirmed(row) for row in _prose_above(package, path, number)):
+    if any(_is_confirmed(row) for row in _prose_above(package, path, number)):
         return _finding("SW-SKL-006", "low", TITLES["SW-SKL-006"], path, number, line)
     return context.lowered(finding)
 
@@ -2100,7 +2114,7 @@ def _skl_006_scripts(package: Package) -> Iterator[Finding]:
             if not (_FORK_BOMB.search(line) or _command_destructive(line)):
                 continue
             if any(_is_confirmed(text) for text in window):
-                yield _asked_first(package, path, number, line, first=number - getattr(unit, "first_line", number) < 3)
+                yield _asked_first(package, path, number, line)
                 continue
             weight = weigh_shell.destroys(package, path, number, _destroys)
             if weight == weigh_commands.MARKED and _BELOW_HOME.search(line) is not None:
