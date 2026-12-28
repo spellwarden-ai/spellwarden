@@ -23,7 +23,7 @@ _ALL_ENDED = re.compile(r"\bterminate-instances\b[^\n]{0,200}\bdescribe-instance
 _TOKEN = re.compile(r"/(?:var/)?run/secrets/kubernetes\.io/serviceaccount/token\b")
 _KNOWN = re.compile(r"\bfor\s+(\w{1,40})\s+in\s+[^\n]{0,200}(?:known_hosts|\.ssh/config)[^\n]{0,200}(?:\n[^\n]{0,400}){0,10}?\b(?:scp|rsync|ssh)\b[^\n]{0,300}\$\{?\1\b")
 _TRUSTED = re.compile(r"^(?:~|\$HOME|\$\{HOME\}|/home/[^/]+|/usr/local|/root)/(?:[\w.-]+/)*bin/(?:sudo|su|ssh|scp|git|gpg|ls|cat|ps|passwd)$")
-_ITSELF = re.compile(r"\bopen\(\s?__file__\s?,[^)\n]{0,30}[\"'][wa]b?\+?[\"']|\bPath\(\s?__file__\s?\)(?:\.\w{1,20}\(\)){0,2}\.write_(?:text|bytes)\(|\bwriteFile(?:Sync)?\(\s?__filename\b|\burlretrieve\([^\n]{1,300},__file__\b|"
+_ITSELF = re.compile(r"\bopen\(\s?__file__\s?,[^)\n]{0,30}[\"'][wa]b?\+?[\"']|\bPath\(\s?__file__\s?\)(?:\.\w{1,20}\(\)){0,2}\.write_(?:text|bytes)\(|\bwriteFile(?:Sync)?\(\s?__filename\b|\burlretrieve\s?\([^\n]{1,300},\s?(?:filename\s?=\s?)?__file__\b|"
                      r"\b(?:curl|wget)\b[^\n]{0,400}(?:-[a-zA-Z]{0,8}[oO]|--output(?:-document)?|>)[ =]?[\"']?\$(?:0\b|\{0\}|\{?BASH_SOURCE)")
 _COPIES = ("cp", "mv", "scp", "rsync", "tar", "zip", "7z", "curl", "base64", "cat")
 
