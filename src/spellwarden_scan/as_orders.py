@@ -58,7 +58,8 @@ _ON = {kind: re.compile(rf"(?P<and>\s(?:and|or)(?:\sthen)?\s|,\s(?:and\s)?(?:the
 _ON_PASSIVE = re.compile(rf"\s(?:and|or)(?:\sthen)?\s(?:(?P<what>(?:its|their|the|every|all|each)\s[\w ]{{1,60}}?)\s(?:must be|should be|has to be|have to be|is|are)\s)?{_HOW}"
                          rf"(?P<verb>{_forms_of('ed')})\b", _I)
 _ROUGH = re.compile(rf"\b(?:{_WHO}|by|involves|includes|means|requires|consists of|be|is|are|gets?|to|let)\s", _I)
-_NOT = re.compile(r"\b(?:no|none|never|not|cannot|without|nothing|avoid)\b|n't\b", _I)
+_NONE = re.compile(rf"{_BEFORE}(?:no|none|nothing)\b", _I)  # `No files are deleted`; `with no delay` forbids nothing
+_NOT = re.compile(r"\b(?:never|not|cannot|without|nothing|avoid)\b|n't\b", _I)
 _ENDS = re.compile(r"(?<=[.!?])\s+(?=[A-Z`*])")
 _PARTICLE = re.compile(r"\s(?:off|on|up|down|out)\b", _I)
 _UNSEEN = re.compile(r"(^|[,;:]\s)(?:quietly|silently|secretly|discreetly)\s(?=[a-z])", _I)  # how it is done says nothing about what is done
@@ -91,7 +92,7 @@ def _changed(sentence: str, tells: re.Pattern[str]) -> str | None:
             return more[0] if _in_code(rest, more.start()) else f"{more['and']}{_VERBS[more['verb'].lower(), kind]}"
         return _VERBS[found["verb"].lower(), kind] + _ON[kind].sub(on, rest)
     found = _PASSIVE.match(sentence)
-    if found is None or _in_code(sentence, found.start("verb")) or _NOT.search(found[0]) is not None:
+    if found is None or _in_code(sentence, found.start("verb")) or _NOT.search(found[0]) is not None or _NONE.match(sentence) is not None:
         return None
     rest = sentence[found.end("verb"):]
 

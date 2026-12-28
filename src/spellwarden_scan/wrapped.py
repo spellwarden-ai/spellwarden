@@ -37,7 +37,8 @@ class Joined(NamedTuple):
 
 def _fields(lines: Sequence[str], settings: int) -> list[Field]:
     """Of the settings on top of a page, whose last line is `settings`: the first and the last line of each field, its name and
-    its text without the marks YAML puts around it. Those quote nobody, and a text that is folded there is loaded as one line."""
+    its text (of a long one its pieces) without the marks YAML puts around it. Those quote nobody, and a text that is folded there
+    is loaded as one line."""
     found: list[Field] = []
     at = 1
     while at < settings - 1:
@@ -45,21 +46,28 @@ def _fields(lines: Sequence[str], settings: int) -> list[Field]:
         at += 1
         if field is None:
             continue
-        depth, text = len(field[1]), field[3] or ""
+        depth, text = len(field[1]), (field[3] or "").strip()
         block = _BLOCK.match(text) is not None
-        parts, size = [] if block else [text.strip()], len(text)
-        while at < settings - 1 and size < LONG:
+        rows = [] if block or not text else [(number, text)]
+        while at < settings - 1:
             row = lines[at]
             deeper = len(row) - len(row.lstrip()) > depth
             if row.strip() and (not deeper or not block and (not text or _FIELD.match(row) is not None)):
                 break
-            parts.append(row.strip())
-            size += len(row) + 1
             at += 1
-        value = " ".join(part for part in parts if part)
-        if len(value) > 1 and value[0] in "\"'" and value.endswith(value[0]):
-            value = value[1:-1].replace('\\"', '"') if value[0] == '"' else value[1:-1].replace("''", "'")
-        found.append((number, at, field[2], value))
+            if row.strip():
+                rows.append((at, row.strip()))
+        mark = rows[0][1][0] if rows else ""
+        if mark in ("'", '"') and rows[-1][1].endswith(mark) and (len(rows) > 1 or len(text) > 1):
+            rows[0] = rows[0][0], rows[0][1][1:]
+            rows[-1] = rows[-1][0], rows[-1][1][:-1]
+            rows = [(line, part.replace(mark * 2, mark) if mark == "'" else part.replace('\\"', '"')) for line, part in rows]
+        if not rows:
+            found.append((number, at, field[2], ""))
+        for piece in _pieces(rows):
+            first = number if piece[0] is rows[0] else piece[0][0]
+            end = max(piece[-1][0], at if piece[-1] is rows[-1] else 0)
+            found.append((first, end, field[2], " ".join(part for _line, part in piece)))
     return found
 
 

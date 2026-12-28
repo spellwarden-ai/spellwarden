@@ -36,6 +36,7 @@ _INTO_A_FILE = re.compile(r">(?!\s*(?:/dev/(?:null|stdout|stderr)\b|&\s*[12]\b))
 
 
 _PLAIN = re.compile(r"\\[\s\S]?|[\"'#]")
+_NESTED = re.compile(r"\$['({]|`|<<")
 _IN_MARKS = re.compile(r"\\[\s\S]?|\"")
 
 
@@ -44,6 +45,7 @@ def _rows(command: str) -> list[str]:
     with a row that ends in a backslash joined to the next. Between marks a `#` begins no note, and a row stays a row."""
     out: list[str] = []
     at, mark, last = 0, "", "\n"  # the last sign that was kept: a note begins where a word would
+    plain = _NESTED.search(command) is None  # what stands inside another text or command has marks of its own: nothing is left out then
     while at < len(command):
         if mark == "'":
             end = command.find("'", at)
@@ -58,7 +60,7 @@ def _rows(command: str) -> list[str]:
         at = stop
         if found == "\\\n":
             continue
-        if found == "#" and last in " \t\r\n;&|()":
+        if found == "#" and plain and last in " \t\r\n;&|()":
             end = command.find("\n", at)
             at = len(command) if end < 0 else end
             continue
@@ -68,7 +70,7 @@ def _rows(command: str) -> list[str]:
             mark = "'"
         if found:
             out.append(found)
-            last = found[-1]
+            last = "_" if found[0] == "\\" else found[-1]  # a sign behind a backslash parts no words
     return "".join(out).split("\n")
 
 
