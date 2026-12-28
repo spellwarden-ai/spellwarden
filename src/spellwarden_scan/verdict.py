@@ -18,7 +18,7 @@ from dataclasses import dataclass
 from spellwarden_scan.model import SEVERITY_RANK, Finding
 
 VERDICT_VERSION = 1
-MALICIOUS, REFUSED = "malicious", "refused"  # what a model's review said
+MALICIOUS, SUSPICIOUS, REFUSED = "malicious", "suspicious", "refused"  # what a model's review said
 
 ATTACK_SIGNS, LOOK_CLOSER, COMMON_RISKS, NOTHING_STRONG, NOT_READ = VERDICTS = (
     "attack_signs", "look_closer", "common_risks", "nothing_strong", "not_read_in_full",
@@ -77,10 +77,10 @@ def of_skill(findings: Iterable[Finding], *, read_in_full: bool = True) -> Skill
 
 def with_the_model(said: SkillVerdict, overall: str | None, confidence: str | None, refused: bool) -> SkillVerdict:
     """The verdict beside a model's review of the skill (`analyzer`, only where the user asked for one). A review that calls the
-    skill malicious, or that the model's own safety check ended, asks for a closer look at least: a check that ends a review of a
-    skill has seen something in it. The model never makes a verdict milder, for a skill can talk to it, and it alone never gives
-    `attack_signs`."""
-    why = REFUSED if refused else MALICIOUS if overall == MALICIOUS and confidence in ("medium", "high") else None
+    skill malicious or suspicious (a step looks harmful and the files do not settle it), or that the model's own safety check
+    ended, asks for a closer look at least: a check that ends a review of a skill has seen something in it. The model never makes
+    a verdict milder, for a skill can talk to it, and it alone never gives `attack_signs`."""
+    why = REFUSED if refused else overall if overall in (MALICIOUS, SUSPICIOUS) and confidence in ("medium", "high") else None
     if why is None:
         return said
     if said.verdict in (ATTACK_SIGNS, LOOK_CLOSER):

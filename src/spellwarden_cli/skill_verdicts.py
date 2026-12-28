@@ -18,7 +18,8 @@ NOT_ABOUT_READING = frozenset({
     "reference_not_judged", "reference_not_locked", "reference_not_pinned", "reg_baseline_from_base", "skill_name_case",
     "text_read_with_errors", "tools_changed", "tools_not_compared", "upload_paths_scan_root",
 })
-MODEL_WORDS = {verdict.MALICIOUS: "the model calls it malicious", verdict.REFUSED: "the model's safety check ended its review"}
+MODEL_WORDS = {verdict.MALICIOUS: "the model calls it malicious", verdict.SUSPICIOUS: "the model calls it suspicious",
+               verdict.REFUSED: "the model's safety check ended its review"}
 NAMED = (verdict.ATTACK_SIGNS, verdict.LOOK_CLOSER, verdict.NOT_READ)  # each such skill by name, the others as a count
 
 

@@ -88,7 +88,9 @@ def test_a_skill_not_read_whole_gets_no_mild_verdict(make_repo, tmp_path, run_cl
 
 @pytest.mark.parametrize(("by_rules", "overall", "confidence", "refused", "said", "model"), [
     ("nothing_strong", "malicious", "high", False, "look_closer", "malicious"), ("nothing_strong", "malicious", "medium", False, "look_closer", "malicious"),
-    ("nothing_strong", "malicious", "low", False, "nothing_strong", None), ("nothing_strong", "suspicious", "high", False, "nothing_strong", None),
+    ("nothing_strong", "malicious", "low", False, "nothing_strong", None), ("nothing_strong", "suspicious", "high", False, "look_closer", "suspicious"),
+    ("common_risks", "suspicious", "medium", False, "look_closer", "suspicious"), ("nothing_strong", "suspicious", "low", False, "nothing_strong", None),
+    ("attack_signs", "suspicious", "high", False, "attack_signs", "suspicious"), ("nothing_strong", "ordinary", "high", False, "nothing_strong", None),
     ("common_risks", None, None, True, "look_closer", "refused"), ("not_read_in_full", "malicious", "high", False, "look_closer", "malicious"),
     ("attack_signs", "malicious", "high", False, "attack_signs", "malicious"), ("attack_signs", "ordinary", "high", False, "attack_signs", None),
     ("look_closer", "ordinary", "high", False, "look_closer", None), ("look_closer", None, None, False, "look_closer", None),
@@ -100,14 +102,16 @@ def test_a_models_review_raises_a_verdict_and_never_lowers_one(by_rules, overall
 
 
 def test_a_report_names_the_skill_the_model_calls_malicious():
-    skills = [types.SimpleNamespace(path=name) for name in ("skills/a", "skills/b", "skills/c")]
-    analysis = [{"skill": "skills/a", "status": "analyzed", "overall": {"verdict": "malicious", "confidence": "high", "summary": "s"}},
+    skills = [types.SimpleNamespace(path=name) for name in ("skills/a", "skills/b", "skills/c", "skills/d")]
+    analysis = [{"skill": "skills/d", "status": "analyzed", "overall": {"verdict": "suspicious", "confidence": "medium", "summary": "s"}},
+                {"skill": "skills/a", "status": "analyzed", "overall": {"verdict": "malicious", "confidence": "high", "summary": "s"}},
                 {"skill": "skills/b", "status": "no_verdict", "reason": "refused"},
                 {"skill": "", "kind": "hooks", "item": "skills/c", "status": "no_verdict", "reason": "refused"}]
     entries = skill_verdicts.for_report(skills, (), (), (), (), analysis)
     assert [skill_verdicts.words(entry) for entry in entries] == [
-        "look at it before you use it (the model calls it malicious)", "look at it before you use it (the model's safety check ended its review)", "no strong signs"]
-    assert [entry["skill"] for entry in skill_verdicts.named(entries)] == ["skills/a", "skills/b"]
+        "look at it before you use it (the model calls it malicious)", "look at it before you use it (the model's safety check ended its review)", "no strong signs",
+        "look at it before you use it (the model calls it suspicious)"]
+    assert [entry["skill"] for entry in skill_verdicts.named(entries)] == ["skills/a", "skills/b", "skills/d"]
     assert all("model" not in entry for entry in skill_verdicts.for_report(skills, (), (), (), ()))
 
 

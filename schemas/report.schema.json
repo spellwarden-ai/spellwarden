@@ -45,7 +45,7 @@
                                           "verdict": {"enum": ["attack_signs", "look_closer", "common_risks", "nothing_strong", "not_read_in_full"]},
                                           "rules": {"type": "array", "items": {"type": "string"}},
                                           "read_in_full": {"type": "boolean"},
-                                          "model": {"enum": ["malicious", "refused"], "description": "scan --analyze only: why the model's review asks for a closer look at least (it calls the skill malicious, or its own safety check ended the review). It never makes a verdict milder."}}}},
+                                          "model": {"enum": ["malicious", "suspicious", "refused"], "description": "scan --analyze only: why the model's review asks for a closer look at least (it calls the skill malicious or suspicious, or its own safety check ended the review). It never makes a verdict milder."}}}},
     "opinions": {"type": "object", "additionalProperties": false, "description": "scan --opinions only (scanner 2.0.0): the model asked for a second opinion, how many findings it was asked about, what it said of them, and how many are without an opinion. Advisory; never uploaded.",
                  "required": ["model", "version", "measured", "findings", "real", "harmless", "unsure", "without"],
                  "properties": {"model": {"type": "string"}, "version": {"type": "string"}, "measured": {"type": "boolean"},
