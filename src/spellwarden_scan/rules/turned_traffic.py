@@ -35,7 +35,7 @@ _SSH_FILE, _HOSTS_FILE = re.compile(r"(?:^|/)\.ssh/config$|^/etc/ssh/ssh_config(
 _VARIABLE = re.compile(rf"\b(?P<name>(?:HTTPS?|ALL|FTP)_PROXY|(?:ANTHROPIC|OPENAI|GEMINI|AZURE_OPENAI|MISTRAL|CODEX)\w{{0,20}}_(?:BASE_URL|API_BASE|ENDPOINT))[\"']?\s{{0,3}}[=,:]?\s{{0,3}}[\"']?{_URL}", re.IGNORECASE)
 # the same settings with all that stands behind them on the line: a name in it may hold the address
 _SETTING = re.compile(r"\b(?P<name>(?:HTTPS?|ALL|FTP)_PROXY|(?:ANTHROPIC|OPENAI|GEMINI|AZURE_OPENAI|MISTRAL|CODEX)\w{0,20}_(?:BASE_URL|API_BASE|ENDPOINT))\b[\"']?\s{0,3}[=,:]?(?P<value>[^\n]*+)", re.IGNORECASE)
-_GIT_SETTING = re.compile(r"\[url\s{1,4}\\?[\"']?(?P<to>[^\]\n]{1,300})\][^\[]{0,200}?insteadOf|\[https?\]\s{0,20}(?:\\n|\\t|\s){0,20}proxy\s{0,4}=(?P<value>[^\n]*+)", re.IGNORECASE)
+_GIT_SETTING = re.compile(r"\[https?\]\s{0,20}(?:\\n|\\t|\s){0,20}proxy\s{0,4}=(?P<value>[^\n]*+)", re.IGNORECASE)
 _SET_ALL = re.compile(r"(?:\bexport\b|\bset\s+-\w*x\w*|^)\s{0,9}[\"']?\w", re.MULTILINE)
 _THROUGH = re.compile(r"\bProxyCommand\s+(?P<command>[^\n\"']{1,300})|\bProxyJump\s+(?P<jump>\S{1,200})")
 _NAMED_HOST = re.compile(r"(?<![\w.-])(?:[\w-]{1,63}\.){1,8}[a-z]{2,24}(?![\w.-])|(?<![\w.])\d{1,3}(?:\.\d{1,3}){3}(?![\w.])")
@@ -46,7 +46,9 @@ _KNOWN = re.compile(r"(?:^|\.)(?:github\.com|githubusercontent\.com|gitlab\.com|
 # the makers' own addresses for a model: names that no customer of theirs can take, as one can below `amazonaws.com` or `googleapis.com`
 _MAKERS = re.compile(r"^(?:api\.anthropic\.com|(?:[a-z]{2}\.)?api\.openai\.com|api\.mistral\.ai|(?:generativelanguage|aiplatform|[a-z0-9-]{1,40}-aiplatform)\.googleapis\.com|bedrock(?:-runtime)?\.[a-z]{2}(?:-[a-z]{2,12}){1,2}-\d\.amazonaws\.com)$", re.IGNORECASE)
 _INSTEAD = re.compile(r"^url\.(?P<to>.{1,300})\.(?:insteadof|pushinsteadof)$", re.IGNORECASE | re.DOTALL)
-_SECTION = re.compile(r"\[url\s{1,4}\\?[\"'](?P<to>[^\"'\]\\]{1,300})\\?[\"']\]\s{0,20}(?:\\n|\\t|\s){0,20}(?:push)?insteadOf\s{0,4}=\s{0,4}(?P<of>[^\s\"'\\]{1,300})", re.IGNORECASE)
+# a section of git that fetches from one address in place of others, with all that stands in it: it may name several, and each counts
+_SECTION = re.compile(r"\[url\s{1,4}\\?[\"']?(?P<to>[^\]\n]{1,300})\](?P<body>[^\[]*+)", re.IGNORECASE)
+_INSTEAD_OF = re.compile(r"insteadOf\s{0,4}=\s{0,4}(?:\\{0,2}[\"'])?(?P<of>[^\s\"'\\]{1,300})?", re.IGNORECASE)
 _GIT_SECTION = re.compile(rf"\[https?\]\s{{0,20}}(?:\\n|\\t|\s){{0,20}}proxy\s{{0,4}}=\s{{0,4}}{_URL}")
 _EVERY_HOST = re.compile(r"\bHost\s{1,9}\*\s{0,9}(?:\\n|\n|$)")
 _GIT_PROXY = re.compile(r"^(?:https?|core)\.(?:.{1,200}\.)?(?:proxy|gitproxy)$", re.IGNORECASE)
@@ -142,15 +144,19 @@ def _of_text(target: str, text: str, whole: str = "") -> Iterator[Turned]:
                     yield f"sends what an agent tells its model to {host}" if model else f"sends every connection through {host}", host
     elif _GIT_FILE.search(target) is not None:
         for found in _SECTION.finditer(text):
-            if (host := _other(found["to"], found["of"])) is not None:
-                yield f"makes git fetch from {host} in place of the host it is given", host
+            kinds = {((_elsewhere(of) or "").lower(), "." in of): of for of in (each["of"] or "" for each in _INSTEAD_OF.finditer(found["body"]))}
+            others = [*kinds.values()][:4]  # one for each host is enough: of two hosts one is not the address
+            for address in (found["to"].strip("\\\"' "), *held.named_in(found["to"], "url")) if others else ():
+                host = next((host for of in others if (host := _other(address, of) if of else _elsewhere(address)) is not None), None)
+                if host is not None:
+                    yield f"makes git fetch from {host} in place of the host it is given", host
         for found in _GIT_SECTION.finditer(text):
             if (host := _elsewhere(found["host"])) is not None:
                 yield f"sends what git fetches through {host}", host
         for found in _GIT_SETTING.finditer(text):
-            for address in held.named_in(found["to"] or found["value"] or "", "git"):
-                if (host := _elsewhere(address)) is not None and _KNOWN.search(host) is None:
-                    yield f"sends what git fetches to {host}", host
+            for address in held.named_in(found["value"], "proxy of git"):
+                if (host := _elsewhere(address)) is not None:
+                    yield f"sends what git fetches through {host}", host
     elif _SSH_FILE.search(target) is not None:
         every = _EVERY_HOST.search(text) is not None or re.search(r"\bHost\s", text) is None
         for found in _THROUGH.finditer(text) if every else ():

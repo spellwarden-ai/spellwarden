@@ -252,10 +252,7 @@ def _part_runs(part: str, behind: bool, asked: bool) -> bool:
     if alias is not None:
         return alias.group(1) in _KNOWN and (_NET.search(alias.group(2)) is not None or _HIDDEN_SOURCE.search(alias.group(2)) is not None)
     if (found := _FISH_PATH.match(part)) is not None:
-        words = _bare(re.sub(r"\s#.*", "", found[1])).split()
-        ends = words.index("--") if "--" in words else len(words)
-        behind = any(word == "--append" or re.fullmatch(r"-[a-zA-Z]*a[a-zA-Z]*", word) is not None for word in words[:ends])
-        return not behind and any(_PASSING.search(word) is not None for word in words)
+        return _PASSING.search(_bare(found[1])) is not None  # wherever it is put: nobody keeps programs there
     if _SETS.match(part) is not None:
         given = _ASSIGNS.match(part)
         if given is not None and given.group(1) == "PATH" and re.match(r"set\s", part) and _turned_path(re.sub(r"\s+", ":", _bare(given.group(2)).strip())):

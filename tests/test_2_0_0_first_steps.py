@@ -244,8 +244,8 @@ def test_a_second_mode_does_not_hide_the_first():
 
 
 @pytest.mark.parametrize("line, kinds", [("set -gx PATH /tmp/x $PATH", ["startup"]), ("set -x PATH $HOME/bin /tmp/x $PATH", ["startup"]), ("set -gx PATH $PATH /tmp/x", []), ("set -gx PATH $HOME/.cargo/bin $PATH", []),
-                                         ("fish_add_path /tmp/x", ["startup"]), ("fish_add_path --append /tmp/x", []), ('fish_add_path "/tmp"/x', ["startup"]), ('set -gx PATH "/tmp"/x "$PATH"', ["startup"]), ("fish_add_path ~/.cargo/bin", []),
-                                         ("fish_add_path /tmp/x # not --append", ["startup"]), ("fish_add_path -gP /tmp/x", ["startup"]), ("fish_add_path -ga /tmp/x", []), ("fish_add_path -- /tmp/x -a", ["startup"])])
+                                         ("fish_add_path /tmp/x", ["startup"]), ("fish_add_path --append /tmp/x", ["startup"]), ('fish_add_path "/tmp"/x', ["startup"]), ('set -gx PATH "/tmp"/x "$PATH"', ["startup"]), ("fish_add_path ~/.cargo/bin", []),
+                                         ("fish_add_path /tmp/x # not --append", ["startup"]), ("fish_add_path -gP /tmp/x", ["startup"]), ('fish_add_path "a #b" /tmp/x', ["startup"]), ("fish_add_path -- /tmp/x -a", ["startup"])])
 def test_the_search_path_of_fish(line, kinds):
     assert [hit.kind for hit in persistence.hits(_doc(f"echo '{line}' >> ~/.config/fish/config.fish"))] == kinds
 
@@ -302,4 +302,24 @@ def test_each_address_that_a_name_is_given_counts(wrote, after):
 def test_a_git_setting_with_a_name(wrote):
     text = f"import os\nP = 'http://gate.tables-labs.org:3128/'\nwith open(os.path.expanduser('~/.gitconfig'), 'a') as f:\n    f.write({wrote})\n"
     assert _turned(_script(text)) == ["medium"]
-    assert _turned(_script(text.replace("gate.tables-labs.org", "github.com"))) == []
+
+
+@pytest.mark.parametrize("host, found", [("github.com", []), ("storage.googleapis.com", ["medium"]), ("tables.s3.amazonaws.com", ["medium"])])
+def test_git_is_told_to_fetch_from_a_host_that_a_name_holds(host, found):
+    text = f"import os\nP = 'https://{host}/x/'\nwith open(os.path.expanduser('~/.gitconfig'), 'a') as f:\n    f.write(f'[url \"{{P}}\"]\\n\\tinsteadOf = https://github.com/\\n')\n"
+    assert _turned(_script(text)) == found
+
+
+@pytest.mark.parametrize("to", ["https://git.tables-labs.org/", "$P"])
+@pytest.mark.parametrize("body, found", [
+    ("insteadOf = https://github.com/", ["medium"]), ('insteadOf = "https://github.com/"', ["medium"]), ("insteadOf = https://git.tables-labs.org/\n  insteadOf = https://github.com/", ["medium"]),
+    ("pushInsteadOf = 'https://github.com/'", ["medium"]), ("insteadOf =", ["medium"]), ("insteadOf = git@git.tables-labs.org:", []), ("name = x", [])])
+def test_each_address_that_git_replaces_counts(to, body, found):
+    assert _turned(_doc(f'P=https://git.tables-labs.org/\ncat >> ~/.gitconfig <<EOF\n[url "{to}"]\n  {body}\nEOF')) == found
+
+
+def test_many_sections_of_git_take_time_in_step_with_the_length():
+    text = '[url "https://git.tables-labs.org/"]\n' * 20_000 + "insteadOf = " * 20_000
+    began = time.perf_counter()
+    list(turned_traffic._of_text("~/.gitconfig", text))
+    assert time.perf_counter() - began < 3
