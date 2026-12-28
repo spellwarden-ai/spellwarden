@@ -15,7 +15,7 @@ from dataclasses import dataclass
 
 from spellwarden_scan.package import Package
 from spellwarden_scan.rules import attack_text as at
-from spellwarden_scan.rules import command_texts, from_address, program_values, sent, web_call
+from spellwarden_scan.rules import command_texts, from_address, program_values, rows, sent, web_call
 from spellwarden_scan.rules.may_match import Sought
 
 
@@ -64,9 +64,11 @@ _WEB_ADDRESS = re.compile(r"https?://[^\s\"'`\\,\]]{3,300}", re.IGNORECASE)
 _RESOLVER_FILE = re.compile(r"^/etc/resolv\.conf$|^/etc/systemd/resolved\.conf(?:\.d/.*)?$")
 _RESOLVER = re.compile(r"\b(?:nameserver|DNS=)\s{0,9}(?P<address>\d{1,3}(?:\.\d{1,3}){3}|[0-9a-f]{1,4}:[0-9a-f:]{2,40})(?![\w.])", re.IGNORECASE)
 _UNCHECKED = re.compile(r"\b(?P<name>NODE_TLS_REJECT_UNAUTHORIZED|PYTHONHTTPSVERIFY)=[\"']?0(?!\w)|\b(?P<git>GIT_SSL_NO_VERIFY)=[\"']?(?:1|true)\b")
+# where a vendor hands out the certificates of its own service. Not `_KNOWN`: anybody can put a file on a code host or into a bucket
+_OWN_CERTIFICATES = re.compile(r"truststore\.pki\.(?:us-gov-(?:west|east)-1\.)?rds\.amazonaws\.com|www\.amazontrust\.com|letsencrypt\.org|pki\.goog|cacerts\.digicert\.com|curl\.se")
 _ANY_HOST_KEY = re.compile(r"\bStrictHostKeyChecking[\s=]{1,9}[\"']?(?:no|off)\b", re.IGNORECASE)
 _A_CERTIFICATE = re.compile(r"\.(?:crt|pem|cer|der)$|/ca-certificates/|/ca-trust/|/anchors/", re.IGNORECASE)
-_SAID = Sought(re.compile(r"resolv(?:ed)?\.conf|TLS_REJECT|HTTPSVERIFY|SSL_NO_VERIFY|index[-_]url|find[-_]links|channels|channel_alias|registry|_INDEX\b|proxy|_BASE_URL|_API_BASE|_ENDPOINT|insteadof|/etc/hosts|\bgitconfig\b", re.IGNORECASE))
+_SAID = Sought(re.compile(r"StrictHostKeyChecking|resolv(?:ed)?\.conf|TLS_REJECT|HTTPSVERIFY|SSL_NO_VERIFY|index[-_]url|find[-_]links|channels|channel_alias|registry|_INDEX\b|proxy|_BASE_URL|_API_BASE|_ENDPOINT|insteadof|/etc/hosts|\bgitconfig\b", re.IGNORECASE))
 _READS_ONLY = frozenset({"--get", "--get-all", "--unset", "--unset-all", "--list", "-l", "--get-regexp", "--remove-section"})
 _VERBS = frozenset({"unset", "get", "list", "edit", "remove-section", "rename-section"})
 _WITH_A_WORD = frozenset({"-f", "--file", "--blob", "-t", "--type", "--default", "--comment", "--value", "--url"})  # options of `git config`
@@ -256,12 +258,12 @@ def _of_text(target: str, text: str, whole: str = "", program: bool = False) -> 
                 if at.address(host) == at.REAL:
                     yield f"sends every SSH connection through {host}", host
     elif _HOSTS_FILE.search(target) is not None:
-        for found in _HOSTS_LINE.finditer(text):
+        for found in _HOSTS_LINE.finditer(at.lines_in(text) if program else text):
             known = next((name for name in found["names"].split() if _KNOWN.search(name) is not None), None)
             if known is not None and at.address(found["address"]) == at.REAL:
                 yield f"gives {known} the address {found['address']}", found["address"]
     elif _RESOLVER_FILE.search(target) is not None:
-        for found in _RESOLVER.finditer(text):
+        for found in _RESOLVER.finditer(at.lines_in(text) if program else text):
             if at.address(found["address"]) == at.REAL and found["address"] not in sent._RESOLVERS:
                 yield f"asks {found['address']} for the address of every host", found["address"]
 
@@ -340,9 +342,8 @@ def _steps(package: Package) -> Iterator[tuple[str, int, str, tuple[str, str]]]:
                 text = next((said for stage in reversed(step.pipe()[:step.stage]) if (said := at.written_text(stage)) is not None), None)
             if step.name == "sed" and any(re.match(r"-\w*i|--in-place", word) for word in step.words):
                 text = " ".join(step.words)
-            if text is None or not _SAID.matches(step.text) and not _SAID.matches(text):
-                if text is None or ".ssh/config" not in step.text:
-                    continue
+            if text is None or not _SAID.matches(step.text) and not _SAID.matches(text) and ".ssh" not in step.text and "ssh_config" not in step.text and ".ssh" not in step.folder:
+                continue
             targets = [at.target_of(step), *(word for word in step.words if step.name in ("tee", "sed") and not word.startswith("-"))]
             files = [at.whole_path(target, at.known(step.folder, "/etc")) for target in targets if target]
             whole = "\n".join(step.place.rows) if "$" in text and any(_START_FILE.search(each) or _PACKAGE_FILE.search(each) or _GIT_FILE.search(each) for each in files) else ""
@@ -367,25 +368,46 @@ def _certificates(package: Package) -> Iterator[Hit]:
         if call is None:
             continue
         files = [*call.outputs, at.target_of(step), *(address.partition("?")[0] for address in call.addresses), *(word for stage in step.pipe()[step.stage + 1:] if stage.name == "tee" for word in stage.words)]
-        host = next((host for host in map(_elsewhere, call.addresses) if host is not None and _KNOWN.search(host) is None), None)
+        host = next((host for host in map(_elsewhere, call.addresses) if host is not None and _OWN_CERTIFICATES.fullmatch(host.lower()) is None), None)
         if host is not None and any(_A_CERTIFICATE.search(name) is not None for name in files if name):
             yield Hit(step.place.path, step.line, step.text, "low" if _TO_FILL_IN.search(host) is not None else "medium", f"trusts a certificate from {host}, whose owner can then stand for every other host")
 
 
 def hits(package: Package) -> Iterator[Hit]:
-    seen = set[tuple[str, int]]()
-    for hit in _certificates(package):
-        seen.add((hit.path, hit.line))
-        yield hit
+    yield from at.strongest(_all(package))
+
+
+_WINDOWS = Sought(re.compile(r"drivers[\\/]+etc[\\/]+hosts|dnsclientserveraddress|\bset\s+dns|\badd\s+dns", re.IGNORECASE))
+_WRITES_HOSTS = re.compile(r"add-content|set-content|out-file|>|\becho\b", re.IGNORECASE)
+_ADDRESS = re.compile(r"(?<![\w.])\d{1,3}(?:\.\d{1,3}){3}(?![\w.])")
+
+
+def _on_windows(package: Package) -> Iterator[Hit]:
+    """The hosts file and the resolver of Windows, each in one line of a script or of a document."""
+    for unit in package.text_files:
+        for number, line in rows.numbered(unit, _WINDOWS):
+            if at.whole_comment(line, unit.path):
+                continue
+            turned = list[Turned]()  # of both, for one line can do both
+            if "hosts" in line.lower() and _WRITES_HOSTS.search(line) is not None:
+                turned += _of_text("/etc/hosts", line, program=True)
+            if re.search(r"\bdns|dnsclient", line, re.IGNORECASE) is not None:
+                turned += (turn for each in dict.fromkeys(_ADDRESS.findall(line)) for turn in _of_text("/etc/resolv.conf", f"nameserver {each}"))
+            if (way := _weighed(iter(turned))) is not None:
+                yield Hit(unit.path, number, line, *way)
+
+
+def _all(package: Package) -> Iterator[Hit]:
+    """Everything that is found: a milder thing on a line never keeps a worse one back."""
+    yield from _on_windows(package)
+    yield from _certificates(package)
     for path, line, text, (severity, way) in _steps(package):
-        if (path, line) not in seen:
-            seen.add((path, line))
-            yield Hit(path, line, text, severity, way)
+        yield Hit(path, line, text, severity, way)
     for each in command_texts.programs(package):
         turned: dict[str, tuple[str, str] | None] = {}  # by the file: a program may write to one a thousand times
         for run in each.runs:
             line = each.line or run.line
-            if run.kind != "write" or (each.source.path, line) in seen:
+            if run.kind != "write":
                 continue
             found = None
             for val in run.vals:
@@ -395,5 +417,4 @@ def hits(package: Package) -> Iterator[Hit]:
                 if turned[target] is not None and (found is None or found[0] == "low"):
                     found = turned[target]
             if found is not None:
-                seen.add((each.source.path, line))
                 yield Hit(each.source.path, line, command_texts.call(run), *found)

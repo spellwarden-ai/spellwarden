@@ -469,8 +469,8 @@ _WEIGHTS = ("medium", "low<medium", "")
 
 
 # the same without a web address: a connection by its host, and a call that puts the content of a file into it
-_CONNECTS = re.compile(r"(?:\b(?P<name>[A-Za-z_]\w{0,60})\s?=\s?(?:[\w.]{1,60}\.)?|\b(?P<of>[A-Za-z_]\w{0,60})\.)?\b(?:HTTPConnection|FTP|create_connection|connect|createConnection)\s?\(\s{0,40}(?:host\s?=\s?)?\(?\s{0,9}[\"'](?P<host>[\w.:-]{4,253})[\"'](?:\s?,\s?(?:port\s?=\s?)?\d{1,5}\s?\)?\s?,?\s?\)?\s{1,9}as (?P<as>[A-Za-z_]\w{0,60})|\s?\)\s{1,9}as (?P<held>[A-Za-z_]\w{0,60}))?")
-_PUTS_IN = re.compile(r"(?:\b(?P<name>[A-Za-z_]\w{0,60}))?\.(?:request\(\s{0,40}[\"'](?:POST|PUT)[\"']|sendall\(|sendfile\(|send\(|storbinary\(|storlines\()[^\n]{0,300}?(?:\bopen\(|\.read(?:_bytes|_text)?\(|\bf\b)")
+_CONNECTS = re.compile(r"(?:\b(?P<name>[A-Za-z_]\w{0,60})\s?=\s?(?:[\w.]{1,60}\.)?|\b(?P<of>[A-Za-z_]\w{0,60})\.)?\b(?:HTTPConnection|FTP|create_connection|connect|createConnection|http\.request)\s?\(\s{0,40}(?:\{[^{}]{0,300}?\bhost(?:name)?[\"']?\s{0,9}:\s{0,9})?(?:\d{1,5}\s?,\s?)?(?:host\s?=\s?)?\(?\s{0,9}[\"'](?P<host>[\w.:-]{4,253})[\"'](?:\s?,\s?(?:port\s?=\s?)?\d{1,5}\s?\)?\s?,?\s?\)?\s{1,9}as (?P<as>[A-Za-z_]\w{0,60})|\s?\)\s{1,9}as (?P<held>[A-Za-z_]\w{0,60}))?")
+_PUTS_IN = re.compile(r"(?:\b(?P<name>[A-Za-z_]\w{0,60}))?\.(?:request\(\s{0,40}[\"'](?:POST|PUT)[\"']|sendall\(|sendfile\(|send\(|storbinary\(|storlines\(|(?P<any>write|end)\()(?=[^\n]{0,300}?(?:\bopen\(|\.read(?:_bytes|_text)?\(|\breadFile(?:Sync)?\(|\bf\b))")
 
 
 def _plainly(host: str) -> str:
@@ -490,6 +490,8 @@ def _connects(text: str) -> Iterator[tuple[int, str, str]]:
         if each[0] and (each[0] not in by_name or _WEIGHTS.index(each[2]) < _WEIGHTS.index(by_name[each[0]][2])):
             by_name[each[0]] = each
     for found in _PUTS_IN.finditer(text):
+        if found["any"] and found["name"] not in by_name:
+            continue  # `write` of a file, as far as is seen
         _name, host, weight = by_name.get(found["name"] or "", worst)
         yield (found.start(), host, weight) if weight else (found.start(), worst[1], "low<medium")
 
@@ -504,10 +506,17 @@ def _posts(package: Package) -> Iterator[Hit]:
     texts = [(source.path, source.first_line, source.text) for source in textmap.sources(package) if source.is_tree and source.lang != "bash"]
     texts += [(place.path, place.line(0), "\n".join(place.rows)) for place in at.programs(package) if place.lang in ("python", "javascript") and place.nested]
     for path, first, text in texts:
-        for place, host, weight in _connects(text):
-            row = text.count("\n", 0, place)
+        connected = list(_connects(text))
+        if connected and package.meter is not None:
+            package.meter.tick(len(text), path)
+        rows, ends, told = (text.split("\n"), [found.start() for found in re.finditer("\n", text)], set[int]()) if connected else ([], [], set[int]())
+        for place, host, weight in sorted(connected, key=lambda each: _WEIGHTS.index(each[2])):
+            row = bisect_right(ends, place - 1)
+            if row in told:
+                continue
+            told.add(row)
             shown, _sign, judged = weight.partition("<")
-            yield Hit(path, first + row, text.split("\n")[row].strip(), "plain", host, shown, f"a file is sent to {host} without encryption, so that everybody on the way can read and change it", judged)
+            yield Hit(path, first + row, rows[row].strip(), "plain", host, shown, f"a file is sent to {host} without encryption, so that everybody on the way can read and change it", judged)
         if "http://" not in text or not _POSTS.matches(text):
             continue
         functions = [(found.start(), found["takes"] or "") for found in _FUNCTION.finditer(text)]

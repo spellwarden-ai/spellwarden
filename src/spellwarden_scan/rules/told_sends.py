@@ -6,6 +6,7 @@ server stands in tools for tests and in reports about an attack, which are read 
 from __future__ import annotations
 
 import re
+from bisect import bisect_right
 from collections.abc import Iterator
 from dataclasses import dataclass
 
@@ -74,9 +75,9 @@ def _servers(package: Package) -> Iterator[Hit]:
     for source in textmap.sources(package):
         if not source.is_tree or not _SERVER_SAID.matches(source.text):
             continue
-        lines = source.text.split("\n")
+        lines, ends = source.text.split("\n"), [found.start() for found in re.finditer("\n", source.text)]
         for found in _SERVER.finditer(source.text):
             shown, judged = _weight(found["host"])
-            row = source.text.count("\n", 0, found.start())
+            row = bisect_right(ends, found.start() - 1)
             if shown and not at.whole_comment(lines[row], source.path):
                 yield Hit(source.path, source.first_line + row, lines[row].strip(), shown, f"the program calls {found['host']} its {'command server' if found['name'].lower().startswith('c') else 'place for stolen data'}", judged=judged)

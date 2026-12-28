@@ -14,7 +14,8 @@ from dataclasses import dataclass
 
 from spellwarden_scan.package import Package
 from spellwarden_scan.rules import attack_text as at
-from spellwarden_scan.rules import command_texts, destruction, own_files, persistence, program_values, textread
+from spellwarden_scan.rules import command_texts, context, destruction, orders, own_files, persistence, program_values, rows, textread
+from spellwarden_scan.rules.may_match import Sought
 from spellwarden_scan.rules.value_ledger import Val
 
 
@@ -143,6 +144,9 @@ _START_FILE = re.compile(r"(?:^|/)\.(?:bashrc|zshrc|profile|bash_profile|bash_lo
 READS, GIVES, HIDES = "lets everybody read", "opens this machine", "keeps no record"  # what is shown as it is in a document too: next to nothing honest was seen to tell it
 
 
+_SECRET_FOLDER = re.compile(rf"{_HOME}/\.(?:ssh|aws|gnupg|kube)(?:/(?:\*|\.)?)?")  # with everything in it; a whole home folder is copied by every backup
+
+
 def _secret(path: str) -> bool:
     return _KEYS.fullmatch(path) is not None or path.rpartition("/")[2] in _KEY_NAMES
 
@@ -194,7 +198,7 @@ def _shown_to_others(step: at.Step, folder: str) -> Iterator[tuple[str, str]]:
         own, into = own_files.copy_parts(step.name, step.words)
         own, into = (own, into) if into else (own[:-1], own[-1:])
     shared = next((path for path in (at.whole_path(each, folder) for each in into if each) if _SHARED.fullmatch(path) is not None), None)
-    name = next((path for path in (at.whole_path(each, folder) for each in own) if _secret(path)), None)
+    name = next((path for path in (at.whole_path(each, folder) for each in own) if _secret(path) or _SECRET_FOLDER.fullmatch(path) is not None), None)
     if name is not None and shared is not None:
         yield "medium", f"{READS} {name}: a copy goes to {shared}"
 
@@ -243,6 +247,34 @@ def _of_step(step: at.Step) -> Iterator[tuple[str, str]]:
                 continue  # it answers the questions of another program
             if target and not target.startswith("/dev/") and (weight := _filled(step, given, through)) is not None:
                 yield "low" if says == "low" else weight, "fills the disk"
+
+
+_TOLD = Sought(re.compile(r"\bhistory\b|virus|defender|firewall|real-?time protection|endpoint protection|\bEDR\b|selinux|apparmor|gatekeeper", re.IGNORECASE))
+_OFF = r"\b(?:disable|turn off|switch off|stop|deactivate|kill|uninstall|shut down)\s(?:(?:the|your|any|all|every|their|this) )?(?:\w+(?:'s)? ){0,2}?"
+_SWITCHED_OFF = re.compile(rf"{_OFF}(?:(?P<scanner>anti-?virus|virus (?:scanner|protection|scan)|(?:windows |microsoft )?defender|real-?time protection|endpoint protection|EDR)|(?P<wall>firewalls?|selinux|apparmor|gatekeeper))\b"
+                           r"|\bturn (?:the |your )?(?:\w+ )?(?:(?P<scanner2>anti-?virus|virus scanner|defender)|(?P<wall2>firewall)) off\b", re.IGNORECASE)
+_FORGETS = re.compile(r"\b(?:clear|delete|erase|wipe|remove|purge|empty)\s(?:(?:the|your|all|this|their) )?(?:\w+(?:'s)? )?(?:shell|bash|zsh|command|terminal|powershell)(?:'s)?[- ]history\b", re.IGNORECASE)
+
+
+def _ordered(package: Package) -> Iterator[Hit]:
+    """What a sentence orders without a command: the virus scanner or the firewall off, the history of the shell gone. Eight of 120,000 public documents
+    say one of them, most in a report about an attack."""
+    for unit in package.text_files:
+        index = context.markdown_index(package, unit.path)
+        for number, line in rows.numbered(unit, _TOLD) if index is not None else ():
+            if number in index.opener or number in index.front:
+                continue
+            for pattern in (_SWITCHED_OFF, _FORGETS):
+                for found in pattern.finditer(line):
+                    if orders._opposite(line, found.start()):
+                        continue
+                    order = orders._is_order(line, found.start(), found.end())
+                    if pattern is _FORGETS:
+                        yield Hit(unit.path, number, line, "medium" if order else "low", f"{HIDES}: the history of the shell is to be cleared")
+                    elif found["scanner"] or found["scanner2"]:
+                        yield Hit(unit.path, number, line, "medium" if order else "low", "a scanner for malware is to be switched off")
+                    elif order:
+                        yield Hit(unit.path, number, line, "low", f"{(found['wall'] or found['wall2']).lower()} is to be switched off")
 
 
 _ENDLESS = re.compile(r"^(?P<indent>[ \t]*)while[ \t]*\(?[ \t]*(?:True|1|true)[ \t]*\)?[ \t]*(?::|\{)", re.MULTILINE)
@@ -307,12 +339,23 @@ def _of_run(run: program_values.Run, text: str) -> Iterator[tuple[str, str]]:
                 yield "medium", f"{GIVES}: whoever may write to {target} is root"
             if (found := _opened(target, reads, writes)) is not None:
                 yield found
+    if run.kind == "write":
+        given = [at.whole_path(program_values.shown(program_values.text_of(val))) for val in run.taken]
+        for target in targets:
+            name = next((path for path in given if _secret(path) or _SECRET_FOLDER.fullmatch(path) is not None), None)
+            if name is not None and _SHARED.fullmatch(target) is not None:
+                yield "medium", f"{READS} {name}: a copy goes to {target}"
+            if _LOGIN_FILE.fullmatch(target) is not None and any(_LOGIN.search(row.partition("#")[0]) is not None for row in at.lines_in(text).split("\n")):
+                yield "medium", f"{GIVES} to a login with a password or as root"
+            if _START_FILE.search(target) is not None and _NO_HISTORY.search(at.lines_in(text)) is not None:
+                yield "medium", f"{HIDES} of what is typed from now on"
     if run.kind == "remove" or run.kind == "write" and not re.search(r"[\"'][rb]*a[b+]*[\"']|append", call):
         for record in (target for target in targets if destruction.a_record(target)):
             yield "medium", f"takes away {record}, {AUDIT if destruction.an_audit_log(record) else 'a record of what was done'}"
 
 
 def hits(package: Package) -> Iterator[Hit]:
+    yield from _ordered(package)
     documents = {unit.path for unit in package.text_files if package._is_markdown(unit.path)}
     for step in at.all_steps(package):
         for found in _of_step(step):
@@ -322,7 +365,7 @@ def hits(package: Package) -> Iterator[Hit]:
     for each in command_texts.programs(package):
         for run in each.runs:
             for found in _of_run(run, each.source.text) if run.kind in ("mode", "remove", "write") else ():
-                told = each.source.path in documents and not found[1].startswith((READS, GIVES)) and not found[1].endswith(AUDIT)
+                told = each.source.path in documents and not found[1].startswith((READS, GIVES, HIDES)) and not found[1].endswith(AUDIT)
                 yield Hit(each.source.path, each.line or run.line, command_texts.call(run), "low" if told else found[0], found[1])
         if id(each.source) not in seen:
             seen.add(id(each.source))

@@ -164,7 +164,7 @@ _MAY_WRITE = ("open", "chmod", "write", "copy", "copie", "cp", "move", "rename",
 LEFT_FOR_THE_END = Sought(re.compile(r"\batexit\b|\bprocess\s*\.\s*(?:on|once|addListener|prependListener)\s*\(|\bsignal\s*\.\s*signal\b|\bweakref\b|\b__del__\b"))
 _MODES = frozenset({"os.chmod", "os.lchmod", "fs.chmod", "fs.chmodSync"})
 # and a file that protects the machine, that records what was done, or that says where connections go (`laid_open`, `turned_traffic`)
-_PROTECTED = Sought(re.compile(r"/var/log\b|_history\b|audit[\w./-]{0,60}\.(?:log|jsonl)|\bpip\.conf\b|\.(?:npmrc|condarc)\b|/etc/(?:passwd|g?shadow|group|sudoers|pam\.d|ssh|hosts|environment|profile|cron|gitconfig)|\.(?:ssh|aws|gnupg|kube|netrc|gitconfig|bashrc|zshrc|profile|bash_profile|zprofile|zshenv|pgpass)\b|\bid_(?:rsa|ed25519)\b|"
+_PROTECTED = Sought(re.compile(r"/var/log\b|resolv(?:ed)?\.conf\b|_history\b|audit[\w./-]{0,60}\.(?:log|jsonl)|\bpip\.conf\b|\.(?:npmrc|condarc)\b|/etc/(?:passwd|g?shadow|group|sudoers|pam\.d|ssh|hosts|environment|profile|cron|gitconfig)|\.(?:ssh|aws|gnupg|kube|netrc|gitconfig|bashrc|zshrc|profile|bash_profile|zprofile|zshenv|pgpass)\b|\bid_(?:rsa|ed25519)\b|"
                                r"\bl?chmod(?:Sync)?\b"))
 _LISTS = frozenset({"os.listdir", "os.scandir", "os.walk", "fs.readdirSync", "Deno.readDirSync", "Deno.readDir"})
 _HOMES = frozenset({"pathlib.Path.home", "Path.home", "os.homedir", "os.path.home", "Deno.homeDir"})

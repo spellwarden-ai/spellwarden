@@ -1366,6 +1366,9 @@ def all_steps(package: Package) -> list[Step]:
                 programs.extend(place.facts.get("programs", ()))
             if place.facts.get("past"):
                 past.setdefault(place.path, place)
+        from spellwarden_scan.rules import told_commands  # here: it reads what it finds with this module
+
+        held.extend(told_commands.steps(package))
         package.shared.update(attack_steps=held, attack_programs=programs, attack_past=list(past.values()))
     return held
 
@@ -1583,6 +1586,11 @@ _SAMPLE_ADDRESSES = frozenset({"1.2.3.4", "4.3.2.1", "5.6.7.8", "1.1.1.1", "8.8.
                                "6.6.6.6", "7.7.7.7", "11.11.11.11", "123.123.123.123", "111.111.111.111", "12.34.56.78", "123.45.67.89"})
 _HOST = re.compile(r"(?:[a-z0-9_](?:[a-z0-9_-]*[a-z0-9_])?\.)+(?:[a-z]{2,24}|xn--[a-z0-9-]+)")
 LOCAL, OPEN, REAL = "local", "open", "real"
+
+
+def lines_in(program: str) -> str:
+    """The lines that the texts of a program spell: each quotation mark and each `\\n` ends one."""
+    return re.sub(r"\\r?\\n|\\n|[\"'`]", "\n", program)
 
 
 # a host as a sentence or a program writes it: a name, also one in another script, or an address in numbers; `address` says whose it is

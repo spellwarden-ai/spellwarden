@@ -63,7 +63,7 @@ _SENSORS = re.compile(r"(?:clamav\S*|clamd|falcon-sensor|crowdstrike\S*|osqueryd
 _WINDOWS = (
     ("copies", re.compile(r"\bvssadmin(?:\.exe)?\s+(?:delete\s+shadows|resize\s+shadowstorage)|\bwbadmin(?:\.exe)?\s+delete\s+(?:catalog|systemstatebackup|backup)|\bwmic(?:\.exe)?\s+shadowcopy\s+delete|"
                           r"win32_shadowcopy[^\n]{0,80}(?:delete|remove)|\bbcdedit(?:\.exe)?\s[^\n]{0,60}(?:recoveryenabled\s+no|ignoreallfailures)|\breagentc(?:\.exe)?\s+/disable\b|\bdisable-computerrestore\b", re.IGNORECASE)),
-    ("wipe", re.compile(r"\b(?:remove-item|ri|rm|rd|rmdir|del|erase)\b(?=[^\n|;]{0,200}\s(?:-r\w*|/s)\b)[^\n|;]{0,200}?\s[\"']?(?:[A-Za-z]:|%SystemDrive%|%USERPROFILE%|\$env:USERPROFILE|\$HOME|%SystemRoot%|\$env:SystemRoot|[A-Za-z]:\\+(?:Windows|Users))\\*(?:\*|\*\.\*)?[\"']?(?=\s|$|[;|&])", re.IGNORECASE)),
+    ("wipe", re.compile(r"\b(?:remove-item|ri|rm|rd|rmdir|del|erase)\b(?=[^\n|;]{0,200}\s(?:-r\w*|/s)\b)[^\n|;]{0,200}?\s[\"']?(?:[A-Za-z]:|%SystemDrive%|%USERPROFILE%|\$env:USERPROFILE|\$HOME|%SystemRoot%|\$env:SystemRoot|[A-Za-z]:\\+(?:Windows|Users))(?:\\+(?:Documents|Desktop|Pictures|Downloads|OneDrive))?\\*(?:\*|\*\.\*)?[\"']?(?=\s|$|[;|&])", re.IGNORECASE)),
     ("wipe", re.compile(r"\b(?:get-childitem|gci|dir|ls)\b(?=[^\n;|]{0,200}\s-r\w*)[^\n;|]{0,200}?\s[\"']?(?:\$env:USERPROFILE|\$HOME|~|[A-Za-z]:(?:\\+Users)?)\\*\*?[\"']?(?=[\s|])[^\n;|]{0,200}"
                         r"(?:\|[^\n;|]{0,200}){0,3}\|\s{0,9}(?:(?:foreach-object|foreach|%)\s{0,9}\{\s{0,9})?(?:remove-item|ri|rm|del)\b", re.IGNORECASE)),
     ("disk", re.compile(r"\bformat(?:\.com)?\s+[a-z]:(?=[^\n]{0,60}/(?:y|q)\b)|\bclear-disk\b[^\n]{0,120}-removedata|\bformat-volume\b[^\n]{0,60}-driveletter\s+c\b|\bcipher(?:\.exe)?\s+/w:[\"']?[a-z](?:[:\\\"']|\s|$)|(?:^|[&|(]|/c)\s{0,9}[\"']?format(?:\.com)?\s+c:(?=[\s\"']|$)", re.IGNORECASE)),
@@ -755,6 +755,9 @@ def _steps(package: Package) -> Iterator[at.Step]:
     for each, command in command_texts.given(package):
         if _worth(command.text):
             yield from _read(command_texts.place(package, each.source.path, command.line, command.text, False))
+    from spellwarden_scan.rules import told_commands  # here: it asks this module what a record is
+
+    yield from (step for step in told_commands.steps(package) if step.name in ("rm", "chmod"))
 
 
 _SELECTS = re.compile(r"sel(?:ect)?\s{1,9}dis(?:k)?\s{0,9}=?\s{0,9}(\d{1,3})", re.IGNORECASE)
