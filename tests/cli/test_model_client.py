@@ -75,6 +75,33 @@ def test_the_temperature_is_0_unless_the_caller_asks_another(fake):
     assert [body["temperature"] for _path, _headers, body in server.requests] == [0, 1.0]
 
 
+SCHEMA = {"type": "object", "required": ["nonce"], "properties": {"nonce": {"type": "string"}}}
+
+
+def test_a_schema_goes_as_the_response_format(fake):
+    server = fake(lambda _h, _b: (200, {"Content-Type": "application/json"}, completion("{}")))
+    assert ModelClient(server.url, "m").complete("s", "u", max_tokens=9, temperature=1.0, schema=SCHEMA) == "{}"
+    ((_path, _headers, body),) = server.requests
+    assert body["response_format"] == {"type": "json_schema", "json_schema": {"name": "answer", "strict": True, "schema": SCHEMA}}
+
+
+@pytest.mark.parametrize("status", [400, 422, 500])
+def test_an_endpoint_that_refuses_a_schema_is_sent_the_same_request_without_it(fake, status):
+    server = fake(lambda _h, body: (status, {}, b"{}") if b"response_format" in (body if isinstance(body, bytes) else json.dumps(body).encode())
+                  else (200, {}, completion("the answer")))
+    assert ModelClient(server.url, "m").complete("s", "u", max_tokens=9, temperature=1.0, schema=SCHEMA) == "the answer"
+    first, second = (body for _path, _headers, body in server.requests)
+    assert {**second, "response_format": first["response_format"]} == first and "response_format" not in second
+
+
+@pytest.mark.parametrize("status, schema, sent", [(401, SCHEMA, 1), (429, SCHEMA, 1), (400, None, 1), (400, SCHEMA, 2)])
+def test_any_other_error_ends_the_call(fake, status, schema, sent):
+    server = fake(lambda _h, _b: (status, {}, b"{}"))
+    with pytest.raises(ModelError) as told:
+        ModelClient(server.url, "m").complete("s", "u", max_tokens=9, schema=schema)
+    assert (told.value.code, told.value.status, len(server.requests)) == ("endpoint_status", status, sent)
+
+
 def test_text_parts_are_joined_and_no_key_sends_no_authorization(fake):
     server = fake(lambda _h, _b: (200, {}, completion([{"type": "text", "text": "a"}, {"type": "text", "text": "b"}])))
     assert ModelClient(server.url, "m").complete("s", "u", max_tokens=1) == "ab"

@@ -37,12 +37,14 @@ class Scripted:
     def __init__(self, answer) -> None:
         self.answer = answer
         self.calls: list[str] = []
+        self.schemas: list[dict | None] = []  # None: the model is not held to one
         self.temperatures: list[float | None] = []  # None: the call left the client's default (0)
 
-    def complete(self, system: str, user: str, *, max_tokens: int, temperature: float | None = None) -> str:
+    def complete(self, system: str, user: str, *, max_tokens: int, temperature: float | None = None, schema: dict | None = None) -> str:
         assert max_tokens == analyzer.ANALYZER_MAX_TOKENS and system == analyzer.SYSTEM
         self.calls.append(user)
         self.temperatures.append(temperature)
+        self.schemas.append(schema)
         return self.answer(user)
 
 
@@ -394,11 +396,11 @@ def test_an_endpoint_error_is_never_retried():
 
 def test_an_endpoint_error_on_the_retry_is_not_analyzed_and_says_the_retry():
     class SecondFails(Scripted):
-        def complete(self, system: str, user: str, *, max_tokens: int, temperature: float | None = None) -> str:
+        def complete(self, system: str, user: str, *, max_tokens: int, temperature: float | None = None, schema: dict | None = None) -> str:
             if self.calls:
                 self.calls.append(user)
                 raise ModelError("timeout")
-            return super().complete(system, user, max_tokens=max_tokens, temperature=temperature)
+            return super().complete(system, user, max_tokens=max_tokens, temperature=temperature, schema=schema)
 
     client = SecondFails(lambda _u: "not json")
     (entry,), _, _ = run(found(skill("skills/a", {"SKILL.md": SKILL})), client)
@@ -426,6 +428,7 @@ def test_the_first_call_is_unchanged_and_the_retry_samples_at_a_non_zero_tempera
     client = Scripted(answers("not json", good))
     (entry,), _, _ = run(found(skill("skills/a", {"SKILL.md": SKILL})), client)
     assert entry["retry_reason"] == "not_json" and client.temperatures == [None, analyzer.RETRY_TEMPERATURE]
+    assert client.schemas == [None, analyzer.SKILL_SCHEMA]  # 2.0.0: only the second call holds the model to the schema
     once = Scripted(good)
     run(found(skill("skills/a", {"SKILL.md": SKILL})), once)
     assert once.temperatures == [None]

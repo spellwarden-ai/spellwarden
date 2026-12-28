@@ -1,7 +1,9 @@
 """The model client of `spellwarden scan --analyze` (Phase 4 batch B spec 11.3): one OpenAI-compatible chat completion per
 skill (and since 1.37.0 per instruction file, hooks document and probed MCP server), and since P5-2 a second one when the first
 reply broke the format (`analysis.py` decides; the retry passes `analyzer.RETRY_TEMPERATURE`, the first call goes at temperature
-0), sent to the endpoint the user names, with the user's key. Spellwarden's own service is never involved.
+0), sent to the endpoint the user names, with the user's key. Spellwarden's own service is never involved. Since 2.0.0 the second
+one also carries the answer's JSON schema as `response_format`, which an endpoint that knows it (Ollama, vLLM, OpenAI) holds the
+model to. One that refuses such a request is sent the same one without it.
 
 Rules for the endpoint (spec 11.3, D26): `https` for any host; `http` only for a loopback address (127.0.0.0/8, ::1 or
 `localhost`); no user name, password, query or fragment in the URL. The host is resolved and the connection pinned to the
@@ -44,6 +46,7 @@ ERROR_CODES = ("endpoint_invalid", "endpoint_refused", "endpoint_unreachable", "
                "endpoint_status", "answer_too_large", "answer_invalid")
 _CHUNK = 65536
 _LOOPBACK_NAMES = ("localhost",)
+_NOT_WITH_A_SCHEMA = (400, 415, 422, 500, 501)  # what endpoints say of a `response_format` or a schema they do not know
 
 
 class ModelError(Exception):
@@ -193,7 +196,7 @@ class ModelClient:
     read_timeout: float = READ_TIMEOUT_SECONDS
     connect_timeout: float = CONNECT_TIMEOUT_SECONDS
 
-    def complete(self, system: str, user: str, *, max_tokens: int, temperature: float = 0) -> Answer:
+    def complete(self, system: str, user: str, *, max_tokens: int, temperature: float = 0, schema: dict | None = None) -> Answer:
         if endpoint_problem(self.endpoint) is not None:
             raise ModelError("endpoint_invalid")
         url = completions_url(self.endpoint)
@@ -208,12 +211,17 @@ class ModelClient:
                 raise ModelError("endpoint_refused" if error.code == "private_address" else "endpoint_unreachable") from None
         else:
             ip = "127.0.0.1" if host == "localhost" else host
-        body = json.dumps({"model": self.model, "max_tokens": max_tokens, "temperature": temperature,
-                           "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}]}).encode()
+        asked = {"model": self.model, "max_tokens": max_tokens, "temperature": temperature,
+                 "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}]}
+        form = {"type": "json_schema", "json_schema": {"name": "answer", "strict": True, "schema": schema}}
         headers = {"Content-Type": "application/json", "Accept": "application/json", "User-Agent": USER_AGENT}
         if self.key is not None and self.key.value:
             headers["Authorization"] = f"Bearer {self.key.value}"
-        status, data = self._send(host, ip, port, tls, parts.path or "/", body, headers)
+        target = parts.path or "/"
+        first = asked if schema is None else {**asked, "response_format": form}
+        status, data = self._send(host, ip, port, tls, target, json.dumps(first).encode(), headers)
+        if schema is not None and status in _NOT_WITH_A_SCHEMA:
+            status, data = self._send(host, ip, port, tls, target, json.dumps(asked).encode(), headers)
         if 300 <= status < 400:
             raise ModelError("endpoint_redirect", status=status)
         if status != 200:

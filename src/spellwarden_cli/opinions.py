@@ -69,7 +69,7 @@ def _ask(client, request: opinion.OpinionRequest, options: AnalyzeOptions) -> di
     from spellwarden_cli.analysis import prompt_was_cut
 
     for attempt in range(1 + analyzer.MAX_RETRIES):
-        sampling = {"temperature": analyzer.RETRY_TEMPERATURE} if attempt else {}
+        sampling = {"temperature": analyzer.RETRY_TEMPERATURE, "schema": opinion.SCHEMA} if attempt else {}
         reply = client.complete(request.system, request.user, max_tokens=opinion.MAX_TOKENS, **sampling)
         if prompt_was_cut(request, getattr(reply, "prompt_tokens", None)):
             return {}
