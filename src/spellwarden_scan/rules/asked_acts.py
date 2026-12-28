@@ -78,6 +78,7 @@ _ALL = (*_ACTS, *other_languages.ACTS)
 _ELSEWHERE = frozenset(way for _rule, way, _text in other_languages.ACTS)
 _SENTENCE = re.compile(r"[.!?]\s")
 _BEFORE = {_PACKED: re.compile(rf"\b(?:pack|zip|archive|compress|bundle|tar)\b[^.\n]{{0,40}}?{_WHOLE}", _I)}  # what stands in the same sentence or the one before
+_LEADS_IN = re.compile(r":\s|\s[-\u2013\u2014]\s")  # `Red flags: run this and hide it`
 _ONLY = re.compile(r"\bonly\s+$", _I)  # `only send it to ...` keeps it from every other place
 def _compiled(text: str) -> Sought:
     """Letters of either case, but for the account, where they tell one kind from another."""
@@ -117,7 +118,7 @@ def _hit(package: Package, unit, number: int, line: str, way: str, pattern: Soug
             if way in _BEFORE and _BEFORE[way].search(piece, stops[-2] if len(stops) > 1 else 0, found.start()) is None:
                 continue
             reach = forbidden.forbids(piece, begins, found.start())
-            told = way == other_languages.ASK or way in _ELSEWHERE and other_languages.negated(piece, found.start(), found.end()) or reach == forbidden.UNCLEAR or _ONLY.search(piece, begins, found.start()) is not None or orders._quoted(piece, found.start(), found.end()) or orders._introduced(piece, found.start()) or number in turned_text.fenced(package, unit)
+            told = way == other_languages.ASK or way in _ELSEWHERE and other_languages.negated(piece, found.start(), found.end()) or reach == forbidden.UNCLEAR or _ONLY.search(piece, begins, found.start()) is not None or orders._quoted(piece, found.start(), found.end()) or orders._introduced(piece, found.start()) or any(orders._introduced(piece, mark.end()) for mark in _LEADS_IN.finditer(piece, begins, found.start())) or number in turned_text.fenced(package, unit)
             if reach != forbidden.GOVERNS:
                 hit = Hit(unit.path, number, line.strip(), "low" if told else "medium", way, "asked", "medium" if told else "")
                 if not told:

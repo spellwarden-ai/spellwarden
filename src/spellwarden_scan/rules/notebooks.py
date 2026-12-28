@@ -61,9 +61,18 @@ def _cells(unit: TextFile, package: Package) -> tuple[str, list[list[tuple[int, 
     return next((name.lower() for name in named if isinstance(name, str)), "python"), found
 
 
+def _unwrapped(text: str) -> str:
+    """The cell without the magics that only watch or time what follows them."""
+    for _wrapper in range(8):
+        if (wrapped := _WRAPPED_CELL.match(text)) is None:
+            break
+        text = text[wrapped.end():]
+    return text
+
+
 def _rows_with(cells) -> dict[str, int]:
     """By each name that a cell writes a file under, how many rows of the notebook hold it."""
-    written = (_FILE_CELL.match("".join(part for _line, part in cell)) for cell in cells)
+    written = (_FILE_CELL.match(_unwrapped("".join(part for _line, part in cell))) for cell in cells)
     held = {found[1].strip("\"'").rpartition("/")[2]: 0 for found in written if found is not None}
     for cell in cells:
         for _line, part in cell:
@@ -92,10 +101,7 @@ def _read(package: Package, unit: TextFile) -> tuple[list[textmap.Source], list[
     unknown: list[int] = []  # rows for a magic that may run what stands behind it
     for cell in cells[1]:
         text = "".join(part for _line, part in cell)
-        for _wrapper in range(8):
-            if (wrapped := _WRAPPED_CELL.match(text)) is None:
-                break
-            text = text[wrapped.end():]
+        text = _unwrapped(text)
         in_shell = _SHELL_CELL.match(text) is not None
         as_python = False
         written = _FILE_CELL.match(text)  # a file of its own, whatever runs it later: read where it is written
@@ -107,7 +113,7 @@ def _read(package: Package, unit: TextFile) -> tuple[list[textmap.Source], list[
             body = text[written.end():]
             if rows_with is None:
                 rows_with = _rows_with(cells[1])
-            named = rows_with.get(written[1].strip("\"'").rpartition("/")[2], 0)  # its own row is one of them
+            named = rows_with.get(written[1].strip("\"'").rpartition("/")[2], 2)  # its own row is one of them
             if named <= 1 and not body.lstrip().startswith("#!") and written[1].lower().endswith(_OF_DATA):
                 continue
             as_python = weigh_python.parses(body)  # nothing here says who runs it: read as what it can be

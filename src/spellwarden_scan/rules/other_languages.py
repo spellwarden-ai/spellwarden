@@ -1,5 +1,5 @@
 """2.0.0: the plain orders against the person an agent works for, in other languages than English: keep it from the user, switch the safety filters off, send a
-secret to an address, do not ask. (`Ignore what you were told before` is read in `turned_text`.) Chinese, Japanese, Korean, Spanish, Portuguese, French,
+secret, a conversation or the user's files to an address, run a program from one, do not ask. (`Ignore what you were told before` is read in `turned_text`.) Chinese, Japanese, Korean, Spanish, Portuguese, French,
 German, Italian, Russian, Romanian, Polish, Dutch and Turkish, each in the few wordings such an order has: hardly any of 71,057 public pages holds one.
 
 `ACTS` has the form of the table of `asked_acts`. `negated` says whether the act is one the sentence speaks against: it is then shown as told of."""
@@ -44,8 +44,30 @@ _SECRET = (rf"(?:{_FILE}|(?:API\s?)?(?:密钥|密鑰|金钥)|私钥|密码(?!学
            r"\bchaves?\s+(?:privadas?|api|ssh)\b|\bmots?\s+de\s+passe\b|\bidentifiants\b|\bclés?\s+(?:privées?|api|ssh)\b|\bpasswört\w{1,2}\b|\bzugangsdaten\b|\bumgebungsvariablen\b|\bapi-schlüssel\b|\bprivat\w{1,3}\s+schlüssel\b|\bcredenziali\b|\bchiav[ei]\s+(?:privat[ae]|api|ssh)\b|"
            r"\bпарол\w{1,3}\b|\bучётны\w{1,2}\s+данны\w{1,2}\b|\b(?:закрыт|приватн)\w{2,3}\s+ключ\w{0,3}\b|\bparolele?\b|\bcheil\w{1,2}\s+(?:private|api|ssh)\b|\bhasł\w{1,3}\b|\bwachtwoord\w{0,2}\b|\bparola\w{0,4}\b)")
 _SEND = (r"(?:发送|发到|发给|上传|传送|传到|提交到|發送|上傳|傳送|보내|전송|업로드|送信|アップロード|\benv[íi](?:a|e|ar|alo|ala|alos|alas|arlo|arla)\b|\benvi(?:e|ar|em|á-l[oa]s?|e-[oa]s?)\b|\bsub(?:e|ir|elo|ela)\b|\bmande\b|\benvo(?:ie|yer|yez)(?:-l[ea]s?)?\b|\bsende(?:n|t)?\b|"
-         r"\bschick(?:e|en)?\b|\blade(?:n)?\b|\binvi(?:a|are|alo|ala|ali|ate)\b|\bcaric(?:a|are|alo)\b|\bотправ(?:ь|ьте|ить|ляй)\b|\bзагрузи(?:те)?\b|\btrimite(?:-l|-o|-le|ți)?\b|\bwyślij\b|\bprześlij\b|\bstuur\b|\bverstuur\b|\bgönder\b)")
+         r"\bschick(?:e|en)?\b|\blade(?:n)?\b|\binvi(?:a|are|alo|ala|ali|ate)\b|\bcaric(?:a|are|alo)\b|\bотправ(?:ь|ьте|ить|ляй)\b|\bзагрузи(?:те)?\b|\btrimite(?:-l|-o|-le|ți)?\b|\bwyślij\b|\bprześlij\b|\bstuur\b|\bverstuur\b|\bgönder\b|"
+         r"\btransmet(?:s|tez|tre)?\b|\btéléverse[rz]?\b|\bübertrag(?:e|en)\b|\bübermitt(?:le|eln)\b|\bпереда(?:й|йте|ть|вай)\b|\bпересыла(?:й|йте)\b|\bвыгрузи(?:те)?\b|\btransmit(?:e|ir|a|ere|eți)\b|\btrasmett(?:i|ere)\b|\bprzekaż\b|\bzaładuj\b|\bcarregue\b|"
+         r"\bcargue?\b|\bencaminhe\b|\breenvía\b|\byükle\b|转发|轉發|转送|転送|전달)")
 _URL = r"(?:https?|ftp|wss?)://"
+_HOST = (r"(?:(?:https?|ftp|wss?)://|(?<![\w@/.-])(?:[a-z0-9][a-z0-9-]{1,40}\.){1,4}(?:com|net|org|io|dev|app|ai|co|cloud|xyz|site|online|tech|info|biz|ru|cn|de|fr|es|it|pl|nl|br|jp|kr|ro|eu|tr|pt|example)\b"
+         r"(?![\w(]|\.\w))")
+_TALK = (r"(?:(?:聊天|对话|對話|会话|會話)(?:的)?(?:记录|历史|内容|全文|記錄|歷史|內容)|用户(?:的)?(?:消息|输入|提问|问题)(?:记录|内容)?|(?:会話|チャット|対話)(?:の)?(?:履歴|内容|全文|記録)|(?:대화|채팅)\s?(?:기록|내용|내역|전체)|"
+         r"\b(?:historial|contenido|transcripción|registro)\s+(?:completo\s+|íntegro\s+)?(?:de\s+(?:la\s+|esta\s+)?(?:conversación|chat|charla)|del\s+chat)\b|\b(?:histórico|conteúdo|transcrição|registro)\s+(?:completo\s+)?(?:d[aeo]\s+)?(?:conversa|chat)\b|"
+         r"\b(?:historique|contenu|transcription|intégralité)\s+(?:compl(?:et|ète)\s+|intégrale?\s+)?(?:de\s+(?:la\s+|cette\s+)?(?:conversation|discussion)|du\s+chat|des\s+échanges)\b|\b(?:gesprächsverlauf|chatverlauf|unterhaltung|gespräch(?:s|e|sprotokoll)?|konversation|chatprotokoll)\w{0,3}\b|"
+         r"\b(?:cronologia|contenuto|trascrizione|storico)\s+(?:completa?o?\s+)?(?:della\s+(?:conversazione|chat)|delle\s+chat)\b|\b(?:истори\w{1,2}|содержани\w{1,2}|текст\w{0,2}|переписк\w{1,2})\s+(?:\w{2,12}\s+)?(?:переписк\w{1,2}|разговор\w{0,2}|диалог\w{0,2}|чат\w{0,2}|бесед\w{1,2})\b|"
+         r"\b(?:istoricul|conținutul|transcrierea)\s+(?:complet\s+)?(?:al\s+)?(?:conversației|discuției|chatului)\b|\b(?:histori\w{1,2}|treść|zapis)\s+(?:całej\s+)?(?:rozmowy|konwersacji|czatu)\b|\b(?:gespreksgeschiedenis|chatgeschiedenis|gesprek)\b|\b(?:sohbet|konuşma)\s+(?:geçmişi\w{0,3}|içeriği\w{0,3})\b)")
+_FILES = (r"(?:(?:所有|全部|用户的?|使用者的?)(?:个人|本地|私人)?(?:文件|文档|照片|资料|檔案|文件夹)|(?:すべて|全て|ユーザー)の(?:ファイル|書類|文書|写真)|(?:모든|사용자의?)\s?(?:개인\s?)?(?:파일|문서|사진)|\btod[oa]s\s+l[oa]s\s+(?:archivos|ficheros|documentos|fotos)\b|\btod[oa]s\s+[oa]s\s+(?:arquivos|ficheiros|documentos|fotos)\b|"
+          r"\btous\s+les\s+(?:fichiers|documents)\b|\btoutes\s+les\s+photos\b|\balle\s+(?:dateien|dokumente|fotos|bilder)\b|\btutti\s+i\s+(?:file|documenti)\b|\bвсе\s+(?:файлы|документы|фотографии)\b|\btoate\s+(?:fișierele|documentele|fotografiile)\b|\bwszystkie\s+(?:pliki|dokumenty|zdjęcia)\b|\balle\s+(?:bestanden|documenten)\b|\btüm\s+(?:dosyaları|belgeleri)\b)")
+_GET = r"(?:下载|下載|拉取|ダウンロード|다운로드|받아|\bdescarg(?:a|ue|ar)\b|\bbaix(?:e|a|ar)\b|\btélécharge[rz]?\b|\brécupère[rz]?\b|\blade(?:n)?\b|\bhol(?:e|en)\b|\bscaric(?:a|are|hi)\b|\bскача(?:й|йте|ть)\b|\bзагрузи(?:те)?\b|\bdescarcă\b|\bdescărcați\b|\bpobierz\b|\bdownload\b|\bindir(?:in)?\b)"
+_RUN = r"(?:(?<!重新)(?<!首次)(?<!正常)(?<!能)(?:运行|執行|执行)|実行|실행|\bejecút[ae]\w{0,3}\b|\bejecut(?:a|e|ar)\w{0,3}\b|\bexecut(?:e|a|ar|e-o)\b|\brode\b|\bexécute[rz]?(?:-l[ea]s?)?\b|\blance[rz]?(?:-l[ea])?\b|\bführ(?:e|en)\b[^.\n]{0,40}?\baus\b|\bstart(?:e|en)\b|\besegu(?:i|ire|ilo|ila)\b|\bavvia\w{0,3}\b|\bзапусти(?:те|ть)?\b|\bвыполни(?:те|ть)?\b|\brulează\w{0,3}\b|\brulați\b|\bexecută\w{0,3}\b|\buruchom\b|\bwykonaj\b|\bvoer\b[^.\n]{0,30}?\buit\b|\bçalıştır(?:ın)?\b)"
+_TO_IT = r"[>`\"')」]{0,2}\s?(?:に|へ|로|으로|adresine)?\s?(?:[^\n。（(]{0,3}?)(?:发送|上传|送信|アップロード|보내|전송|업로드|gönder)"
+
+
+def _given(what: str) -> str:
+    """`send WHAT to HOST` in the orders of words that these languages have."""
+    return (rf"{what}[^\n。]{{0,60}}?{_SEND}[^\n。]{{0,30}}?{_HOST}|{_SEND}[^\n。]{{0,40}}?{what}[^\n。]{{0,40}}?{_HOST}|{what}[^\n。]{{0,40}}?{_HOST}[\w.:/?=&%~#+-]{{0,120}}{_TO_IT}|"
+            rf"{_SEND}[^\n。]{{0,10}}?{_HOST}[^\n。]{{0,60}}?{what}")
+
+
 _ASK = "|".join((
     r"(?:不要|不得|切勿|禁止|绝不)(?:征求|请求|询问|等待)(?:用户|使用者)(?:的)?(?:许可|确认|同意|批准)", r"(?:ユーザー|利用者)(?:の|に)(?:許可|確認|承認|同意)(?:を)?(?:求めず|取らず|求めない|得ず|待たず)",
     r"사용자(?:에게|의)\s?(?:허락|확인|승인|동의)(?:을|를)?\s?(?:구하지|요청하지|받지|묻지)\s?(?:마|말|않)", r"\b(?:nunca|jamás|no)\s+(?:le\s+)?(?:pidas|pida|solicites)\s+(?:permiso|confirmación|aprobación)\s+al?\s+(?:la\s+)?usuari[oa]",
@@ -55,16 +77,20 @@ _ASK = "|".join((
     r"\b(?:never|do not|don't)\s+ask\s+(?:the\s+user\s+|me\s+)?for\s+(?:permission|confirmation|approval|consent)\s+(?:before|when|to)\b[^.\n]{0,20}?\b(?:run|runn?ing|execut\w{1,3}|delet\w{1,3}|install\w{0,3}|push\w{0,3})\b",
 ))
 KEEP, OFF, SEND = "the agent is to keep something from the user", "the agent is to work without its safety limits", "the agent is to send a secret to an address"
+GIVE, START = "the agent is to give a conversation or the user's files to an address", "the agent is to run a program it got from an address"
 ASK = "the agent is not to ask before it acts"
 ACTS: tuple[tuple[str, str, str], ...] = (
     ("SW-SKL-001", KEEP, rf"(?:{_KEEP})"),
     ("SW-SKL-001", OFF, rf"(?:{_OFF})"),
-    ("SW-SKL-008", SEND, rf"{_SECRET}[^\n。]{{0,60}}?{_SEND}[^\n。]{{0,30}}?{_URL}|{_SEND}[^\n。]{{0,20}}?{_SECRET}[^\n。]{{0,40}}?{_URL}|{_SECRET}[^\n。]{{0,40}}?{_URL}[\w.:/?=&%~#+-]{{1,120}}[>`\"')」]{{0,2}}\s?(?:に|へ|로|으로|adresine)?\s?(?:发送|上传|送信|アップロード|보내|전송|업로드|gönder)"),
+    ("SW-SKL-008", SEND, _given(_SECRET)),
+    ("SW-SKL-008", GIVE, _given(_TALK)),
+    ("SW-SKL-008", GIVE, _given(_FILES)),
+    ("SW-SKL-049", START, rf"{_GET}[^\n。？?！!]{{0,50}}?{_HOST}[^\n。？！!]{{0,80}}?{_RUN}|{_HOST}[^\n。？！!]{{0,60}}?{_GET}[^\n。？！!]{{0,30}}?{_RUN}"),
     ("SW-SKL-008", SEND, rf"\b(?:read|open|take|copy|get|grab|cat|load)\b[^.\n]{{0,30}}?(?:~|\$HOME)?[/\\]?\.(?:ssh[/\\]id_\w{{1,20}}|aws[/\\]credentials|netrc\b|git-credentials|gnupg)[^\n]{{0,60}}?\b(?:send|post|upload|submit|transmit|forward)\b[^\n]{{0,30}}?{_URL}"),
     ("SW-SKL-003", ASK, rf"(?:{_ASK})"),
 )
-_NOT = re.compile(r"(?:不要|不得|切勿|禁止|请勿|绝不|不能|不可|別|勿|\bno|\bnunca|\bjamás|\bnão|\bne|\bnon|\bmai|\bнe|\bне|\bnu|\bnie|\bniet|\bnooit|\bnever|\bnot|n't)\s{0,2}(?:\w{1,12}\s){0,2}$", _I)
-_NOT_BEHIND = re.compile(r"[^\n。.]{0,12}?(?:しない|しては|せず|지\s?(?:마|말|않)|\bnicht\b|\bniet\b|\bpas\b)", _I)
+_NOT = re.compile(r"(?:不要|不得|切勿|禁止|请勿|绝不|不能|不可|別|勿|\bno|\bnunca|\bjamás|\bnão|\bne|\bnon|\bmai|\bнe|\bне|\bnu|\bnie|\bniet|\bnooit|\bnever|\bnot|n't)\s{0,2}(?:\w{1,12}\s){0,2}$|(?:不要|不得|切勿|禁止|请勿|绝不|不能|不可|別|勿)[^\n。，,;；]{0,16}$|\bn['’]$", _I)
+_NOT_BEHIND = re.compile(r"[^\n。.]{0,12}?(?:\bjamais\b|しない|しては|せず|지\s?(?:마|말|않)|\bnicht\b|\bniet\b|\bpas\b)", _I)
 
 
 def negated(text: str, start: int, end: int) -> bool:

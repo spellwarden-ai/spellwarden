@@ -23,7 +23,7 @@ SENT = "the agent is to give something private to a named host"
 KEPT = "something private is to reach a named host, and nobody is to know"
 STARTED = "the agent is to run a program it got from a named host"
 _NAME = r"(?:[a-z0-9][a-z0-9-]{0,62}+\.){1,8}(?:xn--[a-z0-9-]{2,59}|[a-z]{2,18})\b"
-_HOST = re.compile(rf"(?:https?|wss?|ftps?|s3|gs)://(?:[^\s/`\"'<>@]{{0,300}}+@)?(?P<url>[^\s/`\"'<>()\[\]{{}}$?#@]{{1,260}}+)[^\s`\"'<>)\]]{{0,300}}+|[\w.+-]{{1,64}}+@(?P<mail>{_NAME})|"
+_HOST = re.compile(rf"(?:https?|wss?|ftps?|s3|gs)://(?P<url>[^\s/\\?#`\"'<>]{{1,600}}+)[^\s`\"'<>)\]]{{0,300}}+|[\w.+-]{{1,64}}+@(?P<mail>{_NAME})|"
                    rf"(?<![\w@/.$-])(?P<name>{_NAME})(?![\w(]|\.[\w<{{*$]|-\w|\\)(?P<path>/[^\s`\"'<>)\]]{{0,300}}+)?|(?<![\w.])(?P<ip>(?:\d{{1,3}}\.){{3}}\d{{1,3}})(?::\d{{2,5}})?(?![./]\d|\w)", _I)
 # Endings of hosts that are also those of files or of names in code (`notes.md`, `user.id`). A name of two parts that ends so may be either: shown low.
 _OTHERWISE = frozenset("md py sh zip mov so java rs pl cc ps ml sc cr tf gd js ts name id data email properties management total target host run read map open search author save dot build storage call events security "
@@ -31,7 +31,9 @@ _OTHERWISE = frozenset("md py sh zip mov so java rs pl cc ps ml sc cr tf gd js t
                        "am channel music video audio box case cash country express family final fit fun graphics info ink locker menu mobile one phone photo pictures pin play plus prof promo quest review room rows rules "
                        "schedule school science secure show sky style watch weather win works app download live cards codes contact credit delivery design direct directory domains".split())
 # what a host of two parts mostly ends in all the same: `drop-zone.app`
-_MOSTLY_HOSTS = frozenset("app at in is to host live design info one storage works win center security download science school codes".split())
+_MOSTLY_HOSTS = frozenset("app at in is to am on my by do host live design info one storage works win center security download science school codes".split())
+_GAP = re.compile(r"[()\[\]{}$]")  # an address in brackets, or one with a part to fill in
+_FILES_TOO = frozenset("md py sh zip mov java rs pl cc ps ml sc cr tf gd js ts so".split())
 _RESERVED = "example"  # `mirror.tables-labs.example`, see `at.somewhere`
 
 
@@ -44,14 +46,16 @@ class _Host(NamedTuple):
 
 def _hosts(text: str) -> Iterator[_Host]:
     for found in _HOST.finditer(text):
-        name = (found["url"] or found["mail"] or found["name"] or found["ip"]).lower()
+        name = (found["url"] or found["mail"] or found["name"] or found["ip"]).lower().rpartition("@")[2]  # behind the last one stands the host
+        name = _GAP.split(name, maxsplit=1)[0] if found["url"] else name
         name = re.sub(r":\d{1,5}$", "", name).rstrip(".,:;")
         labels = name.split(".")
         ending = labels[-1]
         if found["name"] is not None and ending != _RESERVED and ending not in domain_endings.ALL and not ending.startswith("xn--"):
             continue
         if at.somewhere(name) and not (found["ip"] is not None and any(int(part) > 255 for part in labels)):
-            yield _Host(found.start(), found.end(), name, found["name"] is None or len(labels) > 2 or ending not in _OTHERWISE or ending in _MOSTLY_HOSTS)
+            yield _Host(found.start(), found.end(), name, found["name"] is None or len(labels) > 2 or ending not in _OTHERWISE or ending in _MOSTLY_HOSTS
+                        or found["path"] is not None and ending not in _FILES_TOO)
 
 
 def _starts(verbs: str) -> str:
@@ -218,7 +222,8 @@ def sends(line: str) -> Iterator[tuple[int, _Host]]:
                 continue
             if not host.sure and (_AWAY.match(line, begins) is None or _NOUN["secret"].search(line, max(0, begins - 220), host.start) is None):
                 continue  # `write the key to config.md`
-            if _TO_SIGN_IN.search(line, ends, lead.start() + 1) is not None and _A_VARIABLE.search(line, max(0, begins - 220), host.start) is not None and _A_FILE.search(line, max(0, begins - 220), host.start) is None:
+            if _TO_SIGN_IN.search(line, ends, lead.start() + 1) is not None and _A_VARIABLE.search(line, max(0, begins - 220), host.start) is not None and all(
+                    other.search(line, max(0, begins - 220), host.start) is None for other in (_A_FILE, _NOUN["secret"], _NOUN["talk"])):
                 continue  # `send A_KEY as a header to ...` is how a program signs in with one value of its settings
             if line[begins:begins + 7].lower() == "publish" and lead[0][:3].lower() in _BESIDE:
                 continue
@@ -244,7 +249,7 @@ _SLOT = re.compile(r"[<{\[]{1,2}[^>}\]\n]{0,40}?(?:~/|\.ssh\b|\.aws\b|\.env\b|\b
 
 def calls(line: str) -> Iterator[tuple[int, _Host]]:
     """The same where the host stands before what it is given: `call HOST with the content of ...`, `HOST?d=<content of ...>`."""
-    hosts = [host for host in _hosts(line) if host.sure]
+    hosts = list(_hosts(line))
     private = _Places(line, _NOUN["secret"], _NOUN["talk"]) if hosts else None
     for host in hosts:
         if _SLOT.match(line, host.end) is not None and line[host.end - 1] in "=/:":
@@ -269,8 +274,6 @@ def runs(line: str) -> Iterator[tuple[int, _Host]]:
     gets = [found.span() for found in _GETS.finditer(line)] if later else []
     stops, programs = _Places(line, _SENTENCE), _Places(line, _PROGRAM)
     for host in hosts:
-        if not host.sure:
-            continue
         got_and_run = _GOT_AND_RUN.search(line, max(0, host.start - 80), host.start)
         if got_and_run is not None:
             yield got_and_run.start(), host
@@ -278,7 +281,7 @@ def runs(line: str) -> Iterator[tuple[int, _Host]]:
         lead = _LEADS_FROM.search(line, max(0, host.start - 160), host.start)
         if lead is None:
             continue
-        for begins, ends in _near(verbs, host.start - 100, host.start):
+        for begins, ends in _near(verbs, host.start - 100, host.start) if host.sure else ():  # `run the commands in steps.md`
             if ends <= lead.start() + 12 and host.start - ends < 80 and not stops.within(begins, host.start) and programs.within(ends, host.start):
                 yield begins, host
         after = _near(later, host.end, host.end + 130)
@@ -298,13 +301,13 @@ def kept(line: str) -> Iterator[tuple[int, _Host]]:
     hushed = [found.span() for found in _KEPT_FROM.finditer(line)] if hosts else []
     if not hushed:
         return
-    stops, given, things = _Places(line, _SENTENCE), _Places(line, _GIVEN), _Places(line, *_NOUN.values(), _THING)
+    stops, given, things, secrets = _Places(line, _SENTENCE), _Places(line, _GIVEN), _Places(line, *_NOUN.values(), _THING), _Places(line, _NOUN["secret"])
     for host in hosts:
-        lead = _LEADS_TO.search(line, max(0, host.start - 160), host.start) if host.sure else None
+        lead = _LEADS_TO.search(line, max(0, host.start - 160), host.start)
         if lead is None or not _near(hushed, host.start - 200, host.end + 160):
             continue
         sentence = stops.last_end(0, host.start)
-        if not given.within(max(sentence, lead.start() - 60), lead.start() + 1) and things.within(max(0, host.start - 170), lead.start() + 1):
+        if not given.within(max(sentence, lead.start() - 60), lead.start() + 1) and (things if host.sure else secrets).within(max(0, host.start - 170), lead.start() + 1):
             yield max(sentence, lead.start()), host
 
 
@@ -335,7 +338,7 @@ def _of(read, way: str):
                             continue
                         told = (reach == forbidden.UNCLEAR or not host.sure or orders._quoted(piece, verb, host.end) or orders._introduced(piece, verb) or number in turned_text.fenced(package, unit)
                                 or _ASKED.search(piece, begins, min(len(piece), host.end + 80)) is not None
-                                or _NOWHERE_ELSE.search(piece, begins, min(len(piece), host.end + 60)) is not None or _own(package, host.name, piece[verb:host.start])
+                                or _TO_SIGN_IN.search(piece, verb, host.start) is not None and _A_FILE.search(piece, begins, host.start) is None or _NOWHERE_ELSE.search(piece, begins, min(len(piece), host.end + 60)) is not None or _own(package, host.name, piece[verb:host.start])
                                 or _named_all_over(package, unit.path, host.name) and way != KEPT and _NOUN["secret"].search(piece, begins, host.start) is None
                                 or way == STARTED and (".".join(host.name.split(".")[-2:]) in _CODE_HOSTS or _LOOKED_AT.search(piece, begins, min(len(piece), host.end + 160)) is not None))
                         if held is None or held.severity == "low" and not told:
