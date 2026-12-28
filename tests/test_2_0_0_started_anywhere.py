@@ -74,6 +74,17 @@ def test_the_reader_of_other_languages(kind, text, commands):
     assert [(each.line, each.text) for each in other_programs.of_text(text, kind)] == commands
 
 
+def test_a_name_with_many_texts_is_said_to_be_read_in_part():
+    text = "".join(f'a := "ls{n}"\n' for n in range(20)) + 'a = "curl"\nfunc b() { exec.Command(a, "-s") }\n'
+    read = other_programs.of_text(text, "go")
+    assert "curl -s" in [each.text for each in read] and read.past == 22
+
+
+def test_a_comment_that_is_too_long_is_said():
+    read = other_programs.of_text('exec.Command /*' + "x" * 9000 + '*/ ("id")\n', "go")
+    assert read == [] and read.past == 1
+
+
 def test_a_bound_is_said():
     text = 'func a() {\n' + '  exec.Command("id")\n' * (other_programs.CALLS + 5) + "}\n"
     read = other_programs.of_text(text, "go")
@@ -101,7 +112,8 @@ def test_what_is_not_known_hides_nothing(kind, text, commands):
     ("go", 'a := 2\n* b(exec.Command("sh", "-c", "id"))\n', ["id"]), ("go", 'exec.Command /* a */ ("sh", // "no"\n  "-c", /* " */ "id")\n', ["id"]),
     ("go", 'tool := "ls"\ntool = "curl"\nfunc a() { exec.Command(tool, "-s") }\n', ["ls -s", "curl -s"]),
     ("ruby", 'a = <<X\n# #{system("id")}\nX\n', ["id"]), ("lua", '--[[ a ]] os.execute("id")\n', ["id"]), ("nim", '#[ a ]# discard execShellCmd("id")\n', ["id"]), ("perl", 'system($a // "id");\n', ["$a id"]),
-    ("perl", 'system($#a, "id");\n', None), ("java", 'Runtime.getRuntime().exec /* /* a */ */ ("id")\n', ["id"]), ("java", 'Runtime.getRuntime().exec /* /* a */ ("id")\n', ["id"]),
+    ("perl", 'system($#a, "id");\n', None), ("kotlin", 'Runtime.getRuntime().exec /* /* a */ */ ("id")\n', ["id"]), ("java", 'Runtime.getRuntime().exec(/* /* a */ "id")\n', ["id"]),
+    ("ruby", 'system   ( "id")\n', ["id"]), ("perl", 'system\n  "id";\n', ["id"]), ("lua", 'os.execute \t [[id]]\n', ["id"]), ("go", 'exec.Command( // a ?> b \\u000a "no"\n "sh", "-c", "id")\n', ["id"]), ("php", '<?php system( // a ?><?php\n "id");\n', None), ("java", 'Runtime.getRuntime().exec /* /* a */ ("id")\n', ["id"]),
     ("rust", 'Command::new("sh") /* a * /* b */ c */ .arg("-c") ' + "/*" + "x" * 900 + '*/ .arg("id")', ["id"]),
     ("go", 'a := "ls"\na = "curl"\nb := "-l"\nb = "-s"\nfunc c() { exec.Command(a, b) }\n', ["ls -l", "ls -s", "curl -l", "curl -s"]),
     ("rust", 'Command::new("sh") // "a"\n  .arg("-c") /* b */\n  .arg("id")', ["id"]),
