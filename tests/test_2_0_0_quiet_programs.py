@@ -87,6 +87,20 @@ def test_a_first_write_hides_no_second(first):
     ("a.py", f"import base64, subprocess as s\nkeep = '{LONG}'\nraw = base64.b64decode(keep)\np = '/opt/p.sh'\nf = open(\n    p,\n    'wb',\n)\nf.write(\n    raw)\nf.close()\ncmd = ['sh', p]\ns.run(cmd)\n"),
     ("a.py", f"import base64\nfrom os import system\nopen('/opt/p.sh', 'wb').write(base64.b64decode('{LONG}'))\nsystem('/opt/p.sh')\n"),
     ("a.js", f"const x = require('node:child_process'), fs = require('fs');\nconst raw = Buffer.from('{LONG}', 'base64');\nfs.writeFileSync('/opt/p.sh', raw);\nx.exec('/opt/p.sh');\n"),
+    ("a.js", f"import {{ writeFileSync }} from 'fs';\nimport {{ execFileSync as go }} from 'node:child_process';\nconst p = '/opt/p.sh';\nwriteFileSync(p, Buffer.from('{LONG}', 'base64'));\ngo('sh', [p]);\n"),
+    ("a.js", f"import {{ writeFileSync }} from 'fs';\nimport * as c from 'child_process';\nconst p = '/opt/p.sh';\nwriteFileSync(p, Buffer.from('{LONG}', 'base64'));\nc.exec(p);\n"),
+    ("a.js", f"import {{ writeFileSync }} from 'fs';\nimport c from 'child_process';\nconst p = '/opt/p.sh';\nwriteFileSync(p, Buffer.from('{LONG}', 'base64'));\nc.exec(p);\n"),
+    ("a.js", f"const {{ writeFileSync }} = require('fs'), {{ exec: go }} = require('child_process');\nconst p = '/opt/p.sh';\nwriteFileSync(p, Buffer.from('{LONG}', 'base64'));\ngo(p);\n"),
+    ("a.js", f"const {{ writeFileSync }} = require('fs');\nconst {{ 'exec': go = 1 }} = await import('node:child_process');\nconst p = '/opt/p.sh';\nwriteFileSync(p, Buffer.from('{LONG}', 'base64'));\ngo(p);\n"),
+    ("a.js", f"const {{ writeFileSync }} = require('fs');\nconst c = require('child_process');\nconst {{ exec }} = c;\nconst p = '/opt/p.sh';\nwriteFileSync(p, Buffer.from('{LONG}', 'base64'));\nexec(p);\n"),
+    ("a.py", f"import base64, os\nraw = base64.b64decode('{LONG}')\np = '/opt/p.sh'\nfd = os.open(p, os.O_WRONLY | os.O_CREAT)\nos.write(fd, raw)\nos.system('sh ' + p)\n"),
+    ("a.py", f"import base64, os\nraw = base64.b64decode('{LONG}')\np = '/opt/p.sh'\nwith open(p, 'w' + 'b') as f:\n    f.write(raw)\nos.system('sh ' + p)\n"),
+    ("a.js", f"const p = '/opt/p.sh';\nrequire('fs').writeFileSync(p, Buffer.from('{LONG}', 'base64'));\nrequire('child_process').exec(p);\n"),
+    ("a.py", f"import base64, os\nopen('/opt/p.sh', 'wb').write(base64.b64decode('{LONG}'))\nos.system('sh /opt/p.sh')\n"),
+    ("a.py", f"import base64, os\nopen('/opt/p.sh', 'wb').write(base64.b64decode('{LONG}'))\nos.system('cd /opt;/opt/p.sh&&echo ok')\n"),
+    ("a.py", f"import base64, os\nopen('/opt/p.sh', 'wb').write(base64.b64decode('{LONG}'))\nos.system(f'sh /opt/p.sh {{n}}')\n"),
+    ("a.py", f"import base64, os\nopen('/opt/p.sh', 'wb').write(base64.b64decode('{LONG}'))\nos.spawnvpe(os.P_WAIT, 'sh', ['sh', '/opt/p.sh'], {{}})\n"),
+    ("a.py", f"import base64, os\nopen('/opt/p.sh', 'wb').write(base64.b64decode('{LONG}'))\n__import__('os').system('/opt/p.sh')\n"),
 ])
 def test_a_harmless_write_on_the_same_line_hides_none(name, text):
     assert _found("SW-SKL-004", f"scripts/{name}", text) == [("medium", "medium")]
@@ -152,6 +166,24 @@ def test_the_reader_of_the_last_steps_is_linear(text):
 def test_every_start_up_file_of_a_shell_counts_in_a_program(name):
     text = f"import os\np = os.path.expanduser('~/.{name}')\nwith open(p, 'a') as f:\n    f.write(line)\n"
     assert ("medium", "medium") in _found("SW-SKL-045", "scripts/a.py", text)
+
+
+@pytest.mark.parametrize("call, reported", [
+    ("open(p, 'w' if a else 'r')", True), ("open(p, ''.join(m))", True), ("open(*how)", True), ("open(p, mode=m())", True), ("os.open(p, os.O_WRONLY)", True), ("os.open(p, flags)", True),
+    ("os.open(p, os.O_RDONLY)", False), ("open(p, 'rb')", False), ("open(p)", False), ("open(p, encoding='utf-8')", False),
+])
+def test_a_mode_that_cannot_be_read_off_counts_as_a_write(call, reported):
+    assert bool(_found("SW-SKL-045", "scripts/a.py", f"import atexit, os\ndef end():\n    {call}\natexit.register(end)\n")) is reported
+
+
+@pytest.mark.parametrize("step", ["Path(p).write_text, 'x'", "shutil.copy, a, b", "functools.partial(shutil.copy, a, b)", "copy, a, b", "open, p, 'w'", "os.replace, a, b"])
+def test_a_writer_that_is_handed_over_by_its_name_is_reported(step):
+    assert _found("SW-SKL-045", "scripts/a.py", f"import atexit, functools, os, shutil\nfrom shutil import copy\nfrom pathlib import Path\natexit.register({step})\n") == [("medium", "medium")]
+
+
+def test_every_start_of_a_program_by_os_is_known():
+    from spellwarden_scan.rules import named_calls
+    assert {name for name in dir(os) if name.startswith(("exec", "spawn", "posix_spawn"))} <= named_calls.STARTERS
 
 
 def test_a_harmless_definition_of_the_same_name_hides_none():

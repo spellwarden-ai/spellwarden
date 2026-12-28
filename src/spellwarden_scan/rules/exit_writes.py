@@ -57,6 +57,7 @@ class _Writers:
         for call in program.calls:
             for last in call.lasts:
                 calls.setdefault(last, []).append(call.start)
+        self.program = program
         self.names, self.places = set[str](), Places(call.start for call in program.calls if program.writes(call))
         for _ in range(_HOPS):
             fresh = {name for name, start, end in bodies if name not in self.names and self.places.within(start, end)}
@@ -70,15 +71,17 @@ class _Writers:
             self.places = Places([*self.places.at, *(place for name in fresh for place in calls.pop(name, ()))])
 
     def has(self, step: Any) -> bool:
-        return self.places.within(step.start_byte, step.end_byte) or _function(step) in self.names
+        return self.places.within(step.start_byte, step.end_byte) or _function(step) in self.names or self.program.writer(_handed(step))
+
+
+def _handed(value: Any) -> Any:
+    held = value.child_by_field_name("arguments") if value.type == "call" else None
+    return next(iter(textread.kids(held)), value) if held is not None else value
 
 
 def _function(value: Any) -> str | None:
     """The last part of a function's name, handed over by itself or as the first thing of `functools.partial`."""
-    if value.type == "call":
-        held = value.child_by_field_name("arguments")
-        value = next(iter(textread.kids(held)), None) if held is not None else None
-    dotted = textread.py_dotted(value) if value is not None else None
+    dotted = textread.py_dotted(_handed(value))
     return dotted.rpartition(".")[2] if dotted is not None else None
 
 

@@ -17,6 +17,7 @@ _PIECES = re.compile(r"(?<=[\"'`])[A-Za-z0-9+/_=-]{40,}+(?=[\"'`\\])")
 _SOUGHT = Sought(re.compile(r"decode|unhexlify|fromhex|decompress|gunzip|inflate|\batob\b|\bBuffer\b"))
 _OF_A_PROGRAM = frozenset({"os", "subprocess", "asyncio", "runpy", "ctypes", "cdll", "ctypes.cdll", "child_process", "process", "pty"})
 _BARE = frozenset({"Popen", "check_call", "check_output", "run_path", "CDLL", "execSync", "execFile", "execFileSync", "spawn", "spawnSync", "execa"})
+_WORDS = re.compile(r"[^\s\"'`;|&<>()]++")
 _ROUNDS = 8  # names made from one another
 
 
@@ -43,10 +44,12 @@ def lines(package: Package) -> Iterator[tuple[str, int, str]]:
         decoders = [call.start for call in program.calls if _decodes(call)]
         if not runs or not decoders:
             continue
-        words: dict[str, list[int]] = {}  # a name, or a text that is written out -> where it stands
-        for node in source.of_kind("identifier", "attribute", "member_expression", "string"):
-            word = (textread.py_string(node) if program.python else textread.js_string(node)) if node.type == "string" else textread.py_dotted(node) if program.python else textread.js_dotted(node)
-            if word:
+        words: dict[str, list[int]] = {}  # a name, or behind a quote each word of a text that is written out -> where it stands
+        for node in source.of_kind("identifier", "attribute", "member_expression", "string", "template_string"):
+            if node.type.endswith("string"):
+                for word in _WORDS.findall(textread.text(node)):
+                    words.setdefault("'" + word.removeprefix("./"), []).append(node.start_byte)
+            elif word := textread.py_dotted(node) if program.python else textread.js_dotted(node):
                 words.setdefault(word.removeprefix("self.").removeprefix("this."), []).append(node.start_byte)
         given = [(name, value.start_byte, value.end_byte) for name, value in program.given()]
 
@@ -84,9 +87,10 @@ def _name(path: Any, python: bool) -> str:
             path = next(iter(textread.kids(held)), None) if held is not None else None
     if path is None:
         return ""
-    word = (textread.py_string(path) if python else textread.js_string(path)) if path.type == "string" else textread.py_dotted(path) if python else textread.js_dotted(path)
-    word = (word or "").removeprefix("self.").removeprefix("this.")
-    return word if path.type != "string" or len(word) > 2 else ""
+    if path.type == "string":
+        word = ((textread.py_string(path) if python else textread.js_string(path)) or "").removeprefix("./")
+        return "'" + word if len(word) > 2 else ""
+    return ((textread.py_dotted(path) if python else textread.js_dotted(path)) or "").removeprefix("self.").removeprefix("this.")
 
 
 def _written(program: Program) -> Iterator[tuple[Any, Any]]:
@@ -96,7 +100,7 @@ def _written(program: Program) -> Iterator[tuple[Any, Any]]:
     if program.python:
         for call in program.calls:
             if program.opens(call):
-                opened[call.start] = call.owner if call.names.isdisjoint(PLAIN) and call.owner is not None else next(iter(call.given()), None)
+                opened[call.start] = call.owner if call.names.isdisjoint(PLAIN | {"os.open"}) and call.owner is not None else next(iter(call.given()), None)
         for node in program.source.of_kind("as_pattern"):
             name = node.child_by_field_name("alias")
             value = next(iter(textread.kids(node)), None)
@@ -112,6 +116,9 @@ def _written(program: Program) -> Iterator[tuple[Any, Any]]:
                 yield given[0], given[1]
         elif given and not call.lasts.isdisjoint(("write_bytes", "write_text")):
             yield call.owner, given[0]
+        elif len(given) > 1 and "os.write" in call.names:
+            files = [opened[given[0].start_byte]] if given[0].start_byte in opened else handles.get((textread.py_dotted(given[0]) or "").removeprefix("self."), [])
+            yield from ((file, given[1]) for file in files)
         elif given and not call.lasts.isdisjoint(("write", "writelines")) and call.owner is not None:
             files = [opened[call.owner.start_byte]] if call.owner.type == "call" and call.owner.start_byte in opened else handles.get((textread.py_dotted(call.owner) or "").removeprefix("self."), [])
             yield from ((file, given[0]) for file in files)
