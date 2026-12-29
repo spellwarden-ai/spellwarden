@@ -48,6 +48,9 @@ _EVERY = Sought(re.compile(r"\bfor\s+\w{1,40}\s+in\s+[^\n]{0,160}(?:glob|iterdir
 
 
 
+_WRITES_DOWN = re.compile(r"(?:^|\.)(?:speech|stt|asr|whisper|transcri\w{0,8})(?:-[\w-]{1,30})?\.", re.IGNORECASE)  # a host by whose name speech is turned into text
+
+
 def sends(package: Package) -> Iterator[gathered.Hit]:
     for code in gathered.together(package):
         taken = next(((what, found) for what, pattern in _TAKES.items() if (found := pattern.search(code.text)) is not None), None)
@@ -55,7 +58,7 @@ def sends(package: Package) -> Iterator[gathered.Hit]:
         if taken is not None and send is None and "clipboard" in taken[0]:  # hardly an honest program holds this beside any way out
             send = both_ends.way_out(code)
         if taken is not None and send is not None:
-            known = MODELS.search(send[1]) is not None or at.address(send[1]) != at.REAL or bool(code.places) and "clipboard" not in taken[0]  # a large program takes pictures for one end and calls for another
+            known = MODELS.search(send[1]) is not None or "microphone" in taken[0] and _WRITES_DOWN.search(send[1]) is not None or at.address(send[1]) != at.REAL or bool(code.places) and "clipboard" not in taken[0]  # a large program takes pictures for one end and calls for another
             hit = code.hit(send[0], "watched", "low" if known else "medium", f"the program takes {taken[0]} (line {code.line(taken[1].start())}) and sends to {send[1]}")
             yield replace(hit, judged="medium") if known else hit
         if (found := _TO_NAME.search(code.text)) is not None:

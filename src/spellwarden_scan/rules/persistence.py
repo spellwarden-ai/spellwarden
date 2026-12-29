@@ -264,6 +264,15 @@ def _part_runs(part: str, behind: bool, asked: bool) -> bool:
     return behind or not asked or _OWN_PROGRAM.match(part) is not None
 
 
+_SHORT_NAME = re.compile(r"[ \t]*+alias[ \t]++([\w.-]++)=(?:\"[^\"$`\\{\n]*+\"|'[^'$`\\{\n]*+'|[\w./~-]++)[ \t]*+(?:#[^\n]*+)?")
+
+
+def _only_short_names(text: str) -> bool:
+    """Whether a text holds nothing but short names a person types, none of them the name of a program one knows and none that loads or fetches."""
+    lines = [line for line in text.split("\n") if line.strip() and not line.lstrip().startswith("#")]
+    return bool(lines) and all((found := _SHORT_NAME.fullmatch(line)) is not None and found[1] not in _KNOWN and _NET.search(line) is None and _HIDDEN_SOURCE.search(line) is None for line in lines)
+
+
 def _place(target: str, text: str | None) -> tuple[str, str] | None:
     """`(kind, what)` for a file that is written, None for one that starts nothing."""
     if _CRON_PLACE.search(target):
@@ -694,7 +703,11 @@ def _program(place: at.Place, meter) -> Iterator[tuple[int, str, str] | tuple[in
                     kind, whole = "startup", line
                     break
             # what is written runs nothing, as far as is read: of 1,500 public skills one has a program that changes such a file at all
-            if kind is None and not changed:
+            last = given_nodes[-1] if given_nodes else None
+            short = (textread.py_string(last) if python else textread.js_string(last)) if last is not None and last.type in ("string", "template_string") and len(given_nodes) <= 2 and not copies else None
+            if kind is None and short is not None and _only_short_names(short):
+                kind, whole, sure = "startup", "", False  # read whole; a later write whose text is not read is still told
+            elif kind is None and not changed:
                 changed, kind, whole = True, "startup", ""
         if kind is not None:
             yield (node.start_point[0], kind, whole) if sure else (node.start_point[0], kind, whole, "low")

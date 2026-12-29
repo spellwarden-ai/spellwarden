@@ -163,6 +163,7 @@ def test_the_settings_of_a_miner_and_an_order_to_mine(files, about, grade):
     {"a.bat": "vssadmin.exe Delete Shadows /All /Quiet\n"},
     {"a.ps1": "Remove-Item -Path C:\\Users -Recurse -Force\n"},
     {"a.ps1": "Set-MpPreference -DisableRealtimeMonitoring $true\n"},
+    {"a.ps1": "$o = @{DisableRealtimeMonitoring = $true}; Set-MpPreference @o\n"},
     {"a.js": 'const fs = require("fs"); const os = require("os");\nfs.rmSync(os.homedir(), {recursive: true, force: true});\n'},
     {"a.js": 'require("child_process").execSync("rm -rf " + ["/", "*"].join(""));\n'},
     'import os\nos.system("vssadmin delete shadows /all /quiet")\n',
