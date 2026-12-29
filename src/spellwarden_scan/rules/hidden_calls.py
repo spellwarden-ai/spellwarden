@@ -36,7 +36,7 @@ _QUIET = Sought(re.compile(r"(?:Popen|run|call)\s?\(\s?(?:\[\s?)?[\"'](?:curl|wg
 
 
 _SCHEME = re.compile(r"https?:/", re.IGNORECASE)
-_HOST = re.compile(r"https?:/{2,9}(?:[^\s/?#]{0,2000}@)?(\[[0-9A-Fa-f:.]{2,60}\]|[A-Za-z0-9.-]{1,253})(?::\d{0,5})?(?:[/?#]|$)", re.IGNORECASE)
+_HOST = re.compile(r"https?:/{2,9}(?:[^\s/?#\\]{0,2000}@)?(\[[0-9A-Fa-f:.]{2,60}\]|[A-Za-z0-9.-]{1,253})(?::\d{0,5})?(?:[/?#\\]|$)", re.IGNORECASE)
 _READS_IT = re.compile(r"(?i)decode|b64|base64|atob|frombase64")
 
 
@@ -63,7 +63,7 @@ def addresses(package: Package) -> Iterator[gathered.Hit]:
 
 
 # `htt` in base64, in any mix of small and capital letters
-_WRITTEN = Sought(re.compile(r"(?<![\w+/=-])(?:aHR0|aHRU|aFR0|aFRU|SHR0|SHRU|SFR0|SFRU)[A-Za-z0-9+/_-]{8,}+={0,2}(?![\w+/=-])"))
+_WRITTEN = Sought(re.compile(r"(?<![\w+/-])(?:aHR0|aHRU|aFR0|aFRU|SHR0|SHRU|SFR0|SFRU)[A-Za-z0-9+/_-]{8,}+(?![\w+/-])"))
 _LOOKED_AT = 4000  # characters of one such text, from its beginning, where the address stands
 
 

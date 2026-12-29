@@ -647,7 +647,7 @@ def _evidence(signs: list[tuple[str, str]]) -> str:
 
 _FENCE_LINE = re.compile(r"\s{0,3}(?:>\s?)*\s*(?:`{3,}|~{3,})\s*$")
 _BLANKS = 200  # of 236,722 public programs none has more than 144 in front of a line with text
-_EMPTY = frozenset({"", "#", "//", ";", "--", "*", "%", "'", "\u2800", "\u3164"})  # what a line that shows nothing holds: at most the mark of a comment
+_A_WORD = re.compile(r"[^\W_]")
 
 
 def _goes_on(lines: Sequence[str]) -> tuple[int, int] | None:
@@ -655,7 +655,7 @@ def _goes_on(lines: Sequence[str]) -> tuple[int, int] | None:
     run, begun = 0, False
     for number, line in enumerate(lines, 1):
         text = line.strip()
-        if text in _EMPTY or len(text) < 400 and not text.isascii() and visible(text).strip() in _EMPTY:
+        if _A_WORD.search(text if text.isascii() else visible(text)) is None:  # nothing, or marks alone, such as those of a comment
             run += 1
             continue
         if begun and run >= _BLANKS:

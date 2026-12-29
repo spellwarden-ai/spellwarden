@@ -519,6 +519,8 @@ def origin_of_path(text: str, line: int) -> Origin | None:
     if not path or len(path) > 1000 or path.startswith(("http://", "https://")) or PATH_WORDS.search(path) is None:
         return None
     found = _file(path)
+    if found is None and "**" in path:  # `**` stands for no folder as well
+        found = _file(re.sub(r"\*\*[/\\]+", "", path))
     return Origin(found[0], found[1], line, found[2]) if found is not None else None
 
 

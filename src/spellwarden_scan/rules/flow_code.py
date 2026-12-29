@@ -1554,9 +1554,7 @@ class Code(Reading):
                 self.write(receiver, fv.join((*args, *named.values())), line)
                 return NOTHING
             if method in ("glob", "rglob", "iterdir"):
-                asked = first if first.texts else Value(("*",))
-                found = self.path_join((receiver, asked))  # as a name in that folder, and as one anywhere below it
-                return replace(fv.join((found, self.path_join((receiver, Value(("**",)), asked)))) if method == "rglob" else found, name="<path>")
+                return replace(self.path_join((receiver, *((Value(("**",)),) if method == "rglob" else ()), first if first.texts else Value(("*",)))), name="<path>")
             if method in ("joinpath", "with_name", "relative_to"):
                 return self.path_join((receiver, *args)) if method == "joinpath" else receiver
             if method in ("expanduser", "resolve", "absolute", "as_posix", "__str__", "toString", "with_suffix"):
