@@ -1,5 +1,7 @@
 """2.0.0: the request for a skill holds its pages and data too, a PDF as its text, and names every file that it does not hold."""
+import io
 import os
+import zipfile
 
 import pytest
 
@@ -68,6 +70,38 @@ def test_what_a_reader_finds_in_a_script_or_a_page_is_never_all_of_it(name, held
     request = ask({"SKILL.md": MAIN, name: held}, in_part=True)
     assert [path for path, _ in request.in_part] == [name] and request.limit() is not None
     assert isinstance(ask({"SKILL.md": MAIN, name: held}), analyzer.NotAnalyzed)
+
+
+def in_front(name, data):
+    """A package whose first member holds `data` as it stands, so that a reader of PDFs finds it near the start."""
+    held = io.BytesIO(docx("The invoice."))
+    with zipfile.ZipFile(held) as old, zipfile.ZipFile(made := io.BytesIO(), "w") as new:
+        new.writestr(name, data)
+        for each in old.infolist():
+            new.writestr(each, old.read(each))
+    return made.getvalue()
+
+
+@pytest.mark.parametrize("name", ["docs/a.docx", "docs/a.pdf"])
+def test_two_documents_in_one_file_are_both_sent_and_never_the_whole(name):
+    """Which of the two a reader shows depends on the reader."""
+    request = ask({"SKILL.md": MAIN, name: in_front("a", pdf(SEEN))}, in_part=True)
+    text = dict(request.files)[name]
+    assert "Quarterly report." in text and "The invoice." in text and [path for path, _ in request.in_part] == [name]
+
+
+@pytest.mark.parametrize("name, held", [("docs/a.docx", pdf(SEEN)), ("docs/a.pdf", docx("The invoice."))])
+def test_a_document_under_the_name_of_another_is_not_the_whole(name, held):
+    request = ask({"SKILL.md": MAIN, name: held}, in_part=True)
+    assert name in names(request) and [path for path, _ in request.in_part] == [name]
+
+
+def test_a_text_with_an_unread_document_in_it_is_not_the_whole():
+    locked = pdf(SEEN, ways=("ASCIIHexDecode",)).replace(b"ASCIIHexDecode", b"LZWDecode")
+    request = ask({"SKILL.md": MAIN, "docs/a.pdf": locked}, in_part=True)
+    text = dict(request.files)["docs/a.pdf"]
+    assert text.startswith("[the file as it stands]\n%PDF-1.4") and text.endswith("[a part of its text could not be read]\n")
+    assert [path for path, _ in request.in_part] == ["docs/a.pdf"]
 
 
 def test_a_document_under_its_own_name_is_read_whole():

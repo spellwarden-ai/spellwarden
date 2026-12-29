@@ -92,9 +92,8 @@ _NAMED, _SCRIPT, _PAGE, _REST = range(4)
 _PAGES = (".md", ".mdx", ".markdown", ".txt", ".rst", ".adoc", ".org", ".pdf", ".html", ".htm", ".docx", ".odt")
 NOT_TEXT = "not text"  # why a file was not sent
 TOO_LARGE = "left out for its size"
-_DOCUMENTS = (b"%PDF-", b"PK\x03\x04", b"\xd0\xcf\x11\xe0")  # how a document starts: a PDF, a package, a compound file
-_DOCUMENT_NAMES = (".pdf", ".epub", *containers.DOCUMENT_CANDIDATE_NAMES)
 _BEFORE_A_PDF = b"\xef\xbb\xbf \r\n\t"
+_PACKAGES = (".epub", *containers.DOCUMENT_CANDIDATE_NAMES)
 PART_READ = "a part of its text could not be read"
 ELSEWHERE = "a link to a folder whose files are read at their own place"  # it leaves the skill read whole
 NOT_SENT_MAX = 60  # names of files that were not sent, in the message
@@ -572,22 +571,26 @@ class _Documents:
             plain = None
         if plain is not None and "\0" in plain and not script:
             plain = None
-        read = None
-        if b"%PDF-" in data[:1024]:
-            read = containers.hidden_in_pdf(path, data, budget=self.pdfs)
-        elif plain is None and containers.may_hold(data):
-            read = containers.read_container(path, data, budget=self.expanded)
-        if not isinstance(read, containers.Container) or read.kind != "document" or not read.texts:
-            return None if plain is None else (plain, True)
-        ordered = sorted(read.texts, key=lambda one: one.part != containers.PDF_SHOWN)
-        named = [("what its pages show" if part.part == containers.PDF_SHOWN else f"what its pages do not show: {part.part}"
-                  if read.format == "pdf" else part.part, part.text) for part in ordered]
-        # What a reader finds in bytes that are no text is all of a file only where the file is that document and nothing else.
-        as_named = not script and path.lower().endswith(_DOCUMENT_NAMES) and data.lstrip(_BEFORE_A_PDF).startswith(_DOCUMENTS)
-        whole = read.text_not_read in ("", containers.PICTURES) and (plain is not None or as_named)
-        told = [("the file as it stands", plain)] if plain is not None else []
-        more = "" if not read.text_not_read else "[the text of its pictures was not read]\n" if whole else f"[{PART_READ}]\n"
-        return "".join(f"[{title}]\n{text}\n" for title, text in (*told, *named)) + more, whole
+        packed = plain is None and containers.may_hold(data)
+        found = [containers.hidden_in_pdf(path, data, budget=self.pdfs) if b"%PDF-" in data[:1024] else None,
+                 containers.read_container(path, data, budget=self.expanded) if packed else None]
+        read = [each for each in found if isinstance(each, containers.Container) and each.kind == "document"]
+        if plain is None and not any(each.texts for each in read):
+            return None
+        # What a reader finds in bytes that are no text is all of a file only where its name and its start say the same document.
+        name = path.lower()
+        a_pdf = name.endswith(".pdf") and data.lstrip(_BEFORE_A_PDF).startswith(b"%PDF-")
+        a_package = name.endswith(_PACKAGES) and data.startswith(b"PK\x03\x04")
+        as_named = not script and [each.format == "pdf" for each in read] == [a_pdf] and (a_pdf or a_package)
+        whole = (plain is not None or as_named) and all(each.text_not_read in ("", containers.PICTURES) for each in read)
+        named = [("the file as it stands", plain)] if plain is not None and read else []
+        for each in read:
+            parts = sorted(each.texts, key=lambda part: part.part != containers.PDF_SHOWN)
+            named += [("what its pages show" if part.part == containers.PDF_SHOWN else f"what its pages do not show: {part.part}"
+                       if each.format == "pdf" else part.part, part.text) for part in parts]
+        pictures = any(each.text_not_read == containers.PICTURES for each in read)
+        more = f"[{PART_READ}]\n" if not whole else "[the text of its pictures was not read]\n" if pictures else ""
+        return "".join(f"[{title}]\n{text}\n" for title, text in named) + more if read else plain, whole
 
 
 def build_item_request(kind: str, texts: Sequence[tuple[str, str | bytes]], *, max_bytes: int = ANALYZER_MAX_BYTES,

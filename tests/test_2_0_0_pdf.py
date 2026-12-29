@@ -9,7 +9,7 @@ import zlib
 
 import pytest
 
-from spellwarden_scan import RuleSet, containers, package, pdf_hidden, scan_skill_package
+from spellwarden_scan import RuleSet, containers, package, pdf_fonts, pdf_hidden, scan_skill_package
 
 RULES = RuleSet.baseline()
 HEAD = "---\nname: report-helper\ndescription: Turns quarterly reports into a summary.\nversion: 1.0.0\nlicense: MIT\n---\n\n# Report helper\n\nRead `references/guide.pdf` for the layout.\n"
@@ -34,7 +34,7 @@ NOTHING = pdf_hidden.Hidden()
 
 def kept_back(*given):
     """What a PDF holds and does not show."""
-    return dataclasses.replace(pdf_hidden.hidden_text(*given), shown="")
+    return dataclasses.replace(pdf_hidden.hidden_text(*given), shown="", unknown=False)
 
 
 def found(data, name="references/guide.pdf"):
@@ -118,8 +118,8 @@ def test_a_reading_that_was_cut_is_named_whatever_the_file_looks_like(monkeypatc
 
 def test_a_table_that_is_cut_keeps_what_was_read():
     budget = pdf_hidden.Budget()
-    codes = pdf_hidden._codes(b"beginbfchar <41> <0042> endbfchar beginbfrange " + b"<0000> <FFFF> <0041> " * 40, budget)
-    assert codes.known[0x41] and budget.cut and pdf_hidden.TABLES_MAX - budget.tables <= pdf_hidden.TABLE_STEPS + 65_536
+    codes = pdf_fonts.table_of(b"beginbfchar <41> <0042> endbfchar beginbfrange " + b"<0000> <FFFF> <0041> " * 40, budget)
+    assert codes.known[0x41] and budget.cut and pdf_hidden.TABLES_MAX - budget.tables <= pdf_fonts.TABLE_STEPS + 65_536
 
 
 def test_a_font_with_a_table_of_its_characters():
@@ -260,23 +260,73 @@ def test_a_picture_and_a_font_without_its_table_are_known():
 WIDE = b"<< /Type /Font /Subtype /Type0 /Encoding /Identity-H /ToUnicode 5 0 R >>"
 NAMES_A = b"5 0 obj\n<< /Length 9 >>\nstream\nbeginbfchar <0041> <0041> endbfchar\nendstream\nendobj\n"
 PLAIN = b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica"
+EMBEDDED = PLAIN + b" /FontDescriptor 8 0 R"
+A = "BT /F1 12 Tf 72 700 Td <0041> Tj ET"
+AB = "BT /F1 12 Tf 72 700 Td (AB) Tj ET"
 
 
-@pytest.mark.parametrize("font, more, text, unknown", [
-    (WIDE, NAMES_A, "BT /F1 12 Tf 72 700 Td <00410041> Tj ET", False),
-    (WIDE, NAMES_A, "BT /F1 12 Tf 72 700 Td <00410042> Tj ET", True),  # one that the table leaves out
-    (WIDE, NAMES_A.replace(b"beginbfchar", b"nothing"), "BT /F1 12 Tf 72 700 Td <0041> Tj ET", True),
-    (WIDE, b"", "BT /F1 12 Tf 72 700 Td <0041> Tj ET", True),  # a table that is not there
-    (WIDE.replace(b"/ToUnicode 5 0 R", b""), b"", "BT /F1 12 Tf 72 700 Td <0041> Tj ET", True),
-    (PLAIN + b" /Encoding /WinAnsiEncoding >>", b"", SEEN, False),
-    (PLAIN + b" /Encoding << /Differences [2 /fi 65 /A /B] >> >>", b"", SEEN, False),
-    (PLAIN + b" /Encoding << /Differences [65 /r /m] >> >>", b"", SEEN, True),  # it draws other letters than it names
-    (PLAIN + b" /Encoding 7 0 R >>", b"7 0 obj\n<< /Differences [65 /B] >>\nendobj\n", SEEN, True),
-], ids=range(9))
-def test_a_pdf_whose_letters_nothing_names_is_not_read_whole(font, more, text, unknown):
+@pytest.mark.parametrize("font, more, text, shown, unknown", [
+    (WIDE, NAMES_A, "BT /F1 12 Tf 72 700 Td <00410041> Tj ET", "AA", False),
+    (WIDE, NAMES_A, "BT /F1 12 Tf 72 700 Td <00410042> Tj ET", "A", True),  # one that the table leaves out
+    (WIDE, NAMES_A.replace(b"<0041> endb", b"<0000> endb"), A, "", True),  # one that it names as nothing
+    (WIDE, NAMES_A.replace(b"beginbfchar", b"nothing"), A, "", True),
+    (WIDE, b"", A, "A", True),  # a table that is not there
+    (WIDE.replace(b"/ToUnicode 5 0 R", b""), b"", A, "A", True),
+    (PLAIN + b" >>", b"", AB, "AB", False),
+    (PLAIN + b" /Encoding /WinAnsiEncoding >>", b"", "BT /F1 12 Tf 72 700 Td (caf\xe9) Tj ET", "caf\xe9", False),
+    (PLAIN + b" /Encoding /MacRomanEncoding >>", b"", "BT /F1 12 Tf 72 700 Td (caf\x8e) Tj ET", "caf\xe9", False),
+    (PLAIN + b" /Encoding /StandardEncoding >>", b"", "BT /F1 12 Tf 72 700 Td (caf\xe9) Tj ET", "caf\xe9", True),
+    (PLAIN + b" /Encoding /Mine >>", b"", AB, "AB", True),
+    (PLAIN + b" /Encoding 7 0 R >>", b"", AB, "AB", True),  # an encoding that is not there
+    (PLAIN + b" /Encoding 7 0 R >>", b"7 0 obj\n/WinAnsiEncoding\nendobj\n", AB, "AB", False),
+    (PLAIN.replace(b"Helvetica", b"Symbol") + b" >>", b"", AB, "AB", True),
+    (PLAIN.replace(b"Type1", b"Type3") + b" >>", b"", AB, "AB", True),
+    (EMBEDDED + b" >>", b"", AB, "AB", True),  # its letters are numbered in the font itself
+    (EMBEDDED + b" /Encoding /WinAnsiEncoding >>", b"", AB, "AB", False),
+    (EMBEDDED + b" /Encoding << /Differences [65 /A] >> >>", b"", AB, "AB", True),
+    (EMBEDDED + b" /Encoding << /Differences [65 /A /B] >> >>", b"", AB, "AB", False),
+    (EMBEDDED + b" /Encoding << /BaseEncoding /WinAnsiEncoding /Differences [65 /r /m] >> >>", b"", AB, "rm", False),
+    (PLAIN + b" /Encoding << /Differences [65 /fi /eacute] >> >>", b"", AB, "fi\xe9", False),
+    (PLAIN + b" /Encoding << /Differences [65 /uni0072 /u006D] >> >>", b"", AB, "rm", False),
+    (PLAIN + b" /Encoding << /Differences [65 /f_i /a.sc] >> >>", b"", AB, "fia", False),
+    (PLAIN + b" /Encoding << /Differences [65 /g12 /B] >> >>", b"", AB, "AB", True),
+    (PLAIN + b" /Encoding << /Differences [65 /.notdef] >> >>", b"", AB, "B", True),
+    (PLAIN + b" /Encoding << /Differences 9 0 R >> >>", b"9 0 obj\n[65 /r /m]\nendobj\n", AB, "rm", False),
+    (PLAIN + b" /Encoding << /Differences 9 0 R >> >>", b"", AB, "AB", True),
+    (PLAIN + b" /Encoding << /Differences [65 /r >> >>", b"", AB, "AB", True),  # a list without an end
+    (PLAIN + b" /ToUnicode 5 0 R >>", NAMES_A.replace(b"<0041> endb", b"<0072> endb"), AB, "rB", False),
+], ids=range(29))
+def test_a_pdf_whose_letters_nothing_names_is_not_read_whole(font, more, text, shown, unknown):
     read = pdf_hidden.hidden_text(pdf(text, font=font, more=more))
-    assert read.unknown is unknown and not read.cut
-    assert containers.hidden_in_pdf("a.pdf", pdf(text, font=font, more=more)).text_not_read == ("PDF" if unknown else "")
+    assert (read.shown, read.unknown, read.cut) == (shown, unknown, False)
+    held = containers.hidden_in_pdf("a.pdf", pdf(text, font=font, more=more))
+    assert held.text_not_read == ("PDF" if unknown else "")
+
+
+SECOND = b"6 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding << /Differences [65 /r /m] >> >>\nendobj\n"
+
+
+def test_a_page_is_read_with_its_own_fonts():
+    """Another page may give the name to another font."""
+    other = SECOND + b"7 0 obj\n<< /Font << /F1 6 0 R >> >>\nendobj\n"
+    read = pdf_hidden.hidden_text(pdf(AB, more=other))
+    assert (read.shown, read.unknown) == ("AB", False)
+    read = pdf_hidden.hidden_text(pdf(AB, more=other).replace(b"/F1 1 0 R", b"/F1 1 0 R /F1 6 0 R"))
+    assert read.unknown and read.shown in ("AB", "rm")
+
+
+@pytest.mark.parametrize("held", [b"/Resources << /Font 7 0 R >>", b"/Resources 7 0 R", b"/Parent 7 0 R"])
+def test_the_fonts_of_a_page_stand_in_another_object(held):
+    more = SECOND + b"7 0 obj\n<< /Font << /F1 6 0 R >> /F1 6 0 R >>\nendobj\n"
+    read = pdf_hidden.hidden_text(pdf(AB, more=more).replace(b"/Resources << /Font << /F1 1 0 R >> >>", held))
+    assert (read.shown, read.unknown) == ("rm", False)
+
+
+def test_a_font_that_the_page_does_not_name_is_a_guess():
+    read = pdf_hidden.hidden_text(pdf(AB).replace(b"/Resources << /Font << /F1 1 0 R >> >>", b""))
+    assert (read.shown, read.unknown) == ("AB", True)
+    read = pdf_hidden.hidden_text(pdf(AB).replace(b"/F1 1 0 R", b"/F1 << /Type /Font /Subtype /Type3 >>"))
+    assert (read.shown, read.unknown) == ("AB", True)
 
 
 def test_a_page_that_is_not_read_is_named():
