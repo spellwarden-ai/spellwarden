@@ -462,7 +462,7 @@ The commands of a script, a code block, a code span, a list step and of the stri
 
 A repository that a skill calls its own is judged like any other, because only the skill says so.
 
-What this changes for you: a run with `--fail-on medium` passes where every line below the threshold is proven to be mild, and fails as before where only the wording speaks for it. To fail on what is proven mild too, use [`--preset strict`](presets.md), which raises these findings again. At [the default level](commands/scan.md#what-fails-a-scan) a finding that is shown low and judged medium does not fail a scan. The curation score counts a finding by the severity that is shown. A baseline entry goes on accepting its finding, whose fingerprint is the same.
+What this changes for you: a run with `--fail-on medium` passes where every line below the threshold is proven to be mild, and fails as before where only the wording speaks for it. To fail on what is proven mild too, use [`--preset strict`](presets.md), which raises these findings again. At [the default level](commands/README.md#what-fails-a-scan) a finding that is shown low and judged medium does not fail a scan. The curation score counts a finding by the severity that is shown. A baseline entry goes on accepting its finding, whose fingerprint is the same.
 
 ## Rules measured on a set of their own
 

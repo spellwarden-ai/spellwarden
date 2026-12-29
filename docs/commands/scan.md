@@ -39,7 +39,7 @@ spellwarden scan --user                                      # the agent clients
 | `--device-label TEXT` | With --user --upload: the name your organisation sees for this device (kept for later runs). |
 | `--format FMT` | text (default), json, sarif, markdown, gitlab-codequality, cyclonedx, html, attestation, attestation-predicate, attestation-type or attestation-subjects; repeatable. |
 | `--output FILE` | The file the preceding --format writes. |
-| `--fail-on recommended\|critical\|high\|medium\|low\|never` | Fail at this severity or worse (default: recommended, see [What fails a scan](#what-fails-a-scan)). |
+| `--fail-on recommended\|critical\|high\|medium\|low\|never` | Fail at this severity or worse (default: recommended, see [What fails a scan](README.md#what-fails-a-scan)). |
 | `--preset strict\|balanced\|low-noise` | strict, balanced or low-noise: raise or lower named rules (default: none, each rule's own). |
 | `--locked` | Fail when .spellwarden/lock.json is absent or stale. |
 | `--probe` | Probe remote MCP servers of the configuration (off by default). |
@@ -94,28 +94,6 @@ spellwarden scan --user                                      # the agent clients
 | 3 | `--locked`, and the lock file is absent or out of date. |
 
 When several apply, 2 wins over 1, and 1 over 3. Every case is in [Exit codes](README.md#exit-codes).
-
-## What fails a scan
-
-Since 2.0.0 a scan without `--fail-on` fails at the level `recommended`. That is:
-
-- every finding of severity high or critical, as before, including one that the report shows milder because of how its line reads;
-- in skills and instruction files, also a finding of a skill rule (`SW-SKL-`) that the report shows at medium.
-
-Findings at medium about MCP servers, agent settings, agent cards and your organisation's own rules are shown and do not fail the scan. We measured the level on skills, and an MCP server started without a version is common in honest repositories.
-
-A medium finding that only `--preset strict` raised to medium does not count either.
-
-| You want | Use |
-|---|---|
-| What we recommend for most repositories | nothing, or `--fail-on recommended` |
-| The level of the releases before 2.0.0 | `--fail-on high` |
-| To stop at everything that could be a risk, with many more findings to read | `--fail-on medium` |
-| A report that never fails on findings | `--fail-on never` |
-
-The same words work as `fail-on:` in `.spellwarden/config.yml` and in `SPELLWARDEN_FAIL_ON`. What you set there stays in force: only a scan that sets nothing changes. An honest finding is accepted once, with a reason and an end date, in [the baseline](baseline.md). How much each level finds is in [the test report](../test-report.md).
-
-`spellwarden verify` has a `--fail-on` of its own, which stays at high: a signed statement holds the severities that a threshold judges and not the ones a report shows.
 
 ## Limits
 

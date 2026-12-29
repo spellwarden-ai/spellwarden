@@ -1,0 +1,145 @@
+"""Draws the chart of the README and writes the tables of `docs/test-report.md` from `benchmarks/comparison.json`, so that the
+three always say the same. Development only: not part of the wheel.
+
+    uv run --locked python scripts/comparison_report.py            # writes
+    uv run --locked python scripts/comparison_report.py --check    # exit 1 when a file is not what it would write
+
+`benchmarks/comparison.json` holds totals: mode, set, and for each scanner, setting and level how many malicious skills had
+something at that level and how many harmless ones."""
+from __future__ import annotations
+
+import json
+import re
+import sys
+from html import escape
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+DATA = ROOT / "benchmarks" / "comparison.json"
+REPORT = ROOT / "docs" / "test-report.md"
+CHARTS = {name: ROOT / "docs" / "assets" / f"test-results-{name}.svg" for name in ("light", "dark")}
+NAMES = {"ours": "Spellwarden", "skillspector": "SkillSpector", "cisco": "Cisco skill-scanner"}
+SETS = {"msb-test": "Public test set", "held-out": "Our own small set"}
+LEVELS = {
+    "recommended": "`--fail-on recommended` (the default)", "judged high+": "`--fail-on high`",
+    "judged medium+": "`--fail-on medium`",
+    "high+": "a finding shown at high or above",
+    "medium+": "a finding shown at medium or above",
+    "verdict attack": "the verdict \"signs of an attack\"",
+    "verdict look+": "the verdict \"look at it before you use it\" or stronger",
+    "DO_NOT_INSTALL": "DO NOT INSTALL (what fails a build by default)", "not SAFE": "CAUTION or DO NOT INSTALL",
+    "score>20": "a score above 20"}
+RIVAL_LEVELS = {"high+": "a finding at high or above", "medium+": "a finding at medium or above"}
+SHORT = {"recommended": "default level", "medium+": "medium or above", "high+": "high or above", "score>20": "score above 20",
+         "not SAFE": "not SAFE", "DO_NOT_INSTALL": "DO NOT INSTALL"}
+COLOURS = {
+    "light": {"ink": "#15142B", "soft": "#5B5873", "line": "#D9D4C7", "ours": "#4A3AA0", "other": "#6E6B7B", "ground": "#FFFFFF"},
+    "dark": {"ink": "#FAF8F2", "soft": "#B9B3A4", "line": "#3A3850", "ours": "#9C8AD8", "other": "#A29DAE", "ground": "#0D1117"}}
+FONT = "system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif"
+BOLD, END = ' font-weight="600"', ' text-anchor="end"'
+
+
+def share(part: int, whole: int) -> float:
+    return 100 * part / whole
+
+
+def gap(row: list, one: dict) -> float:
+    return share(row[3], one["malicious"]) - share(row[4], one["harmless"])
+
+
+def best(name: str, one: dict) -> list:
+    return max((row for row in one["rows"] if row[0] == name), key=lambda row: gap(row, one))
+
+
+def shown(one: dict) -> list[list]:
+    """Spellwarden at its default, and each other scanner at the setting and level that did best for it on this set."""
+    ours = next(row for row in one["rows"] if row[0] == "ours" and row[2] == "recommended")
+    return [ours, *(best(name, one) for name in NAMES if name != "ours")]
+
+
+def chart(sets: dict, colours: dict[str, str]) -> str:
+    left, right, height, y = 236, 724, 40, 62
+    parts: list[str] = []
+    said: list[str] = []
+    ink, soft, ground = colours["ink"], colours["soft"], colours["ground"]
+
+    def words(x: float, line: float, text: str, size: int = 14, colour: str = ink, end: str = "") -> None:
+        parts.append(f'<text x="{x:.1f}" y="{line:.1f}" font-size="{size}" fill="{colour}"{end}>{escape(text)}</text>')
+
+    for name, title in SETS.items():
+        one = sets[name]
+        words(8, y + 16, title, 16, end=BOLD)
+        words(left, y + 16, f"{one['malicious']:,} malicious and {one['harmless']:,} harmless skills", colour=soft)
+        y += 30
+        for x in range(left, right + 1, (right - left) // 4):
+            parts.append(f'<line x1="{x}" y1="{y}" x2="{x}" y2="{y + 3 * height - 6}" stroke="{colours["line"]}"/>')
+        for row in shown(one):
+            found, flagged, middle = share(row[3], one["malicious"]), share(row[4], one["harmless"]), y + 17
+            colour, bold = (colours["ours"], BOLD) if row[0] == "ours" else (colours["other"], "")
+            a, b = (left + (right - left) * value / 100 for value in (flagged, found))
+            words(8, middle, NAMES[row[0]], end=bold)
+            words(8, middle + 15, SHORT[row[2]], 12, soft)
+            parts.append(f'<path d="M{a:.1f} {middle}H{b:.1f}" stroke="{colour}" stroke-width="{4 if bold else 2}"/>'
+                         f'<circle cx="{a:.1f}" cy="{middle}" r="6" fill="{ground}" stroke="{colour}" stroke-width="2"/>'
+                         f'<circle cx="{b:.1f}" cy="{middle}" r="7" fill="{colour}"/>')
+            words(a - 11, middle + 5, f"{flagged:.1f}%", 13, soft,
+                  END + f' stroke="{ground}" stroke-width="5" paint-order="stroke"')
+            words(b + 13, middle + 5, f"{found:.1f}%", 13, end=bold)
+            words(848, middle + 5, f"{gap(row, one):.1f}", 16, end=END + bold)
+            said.append(f"{title}, {NAMES[row[0]]}: {found:.1f}% found, {flagged:.1f}% flagged, "
+                        f"{gap(row, one):.1f} points apart.")
+            y += height
+        y += 16
+    for value in (0, 25, 50, 75, 100):
+        words(left + (right - left) * value / 100, y, f"{value}%", 12, soft, ' text-anchor="middle"')
+    parts.append(f'<circle cx="{left + 6}" cy="22" r="6" fill="{ground}" stroke="{soft}" stroke-width="2"/>'
+                 f'<circle cx="{left + 202}" cy="22" r="7" fill="{soft}"/>')
+    words(left + 20, 27, "harmless skills flagged")
+    words(left + 217, 27, "malicious skills found")
+    words(848, 27, "points apart", end=END)
+    return (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 860 {y + 12}" width="860" height="{y + 12}" '
+            f'font-family="{FONT}" role="img">\n'
+            "<title>Malicious skills found and harmless skills flagged by three scanners, without a model</title>\n"
+            f"<desc>{escape(' '.join(said))}</desc>\n" + "\n".join(parts) + "\n</svg>\n")
+
+
+def table(one: dict, title: str) -> str:
+    lines = [f"| {title} | Malicious skills found | Harmless skills flagged | Points apart |", "|---|---|---|---|"]
+    for row in one["rows"]:
+        level = LEVELS[row[2]] if row[0] == "ours" else RIVAL_LEVELS.get(row[2], LEVELS[row[2]])
+        policy, _, more = row[1].partition("+")
+        setting = "" if policy == "default" else f", `--policy {policy}{' --use-behavioral' if more else ''}`"
+        apart = f"{gap(row, one):.1f}"
+        apart = f"**{apart}**" if row is best(row[0], one) else apart
+        lines.append(f"| {NAMES[row[0]]}{setting}: {level} | {share(row[3], one['malicious']):.1f}% ({row[3]:,}) | "
+                     f"{share(row[4], one['harmless']):.1f}% ({row[4]:,}) | {apart} |")
+    return "\n".join(lines)
+
+
+def texts() -> dict[Path, str]:
+    modes = json.loads(DATA.read_text(encoding="utf-8"))
+    out = {path: chart(modes["none"], COLOURS[name]) for name, path in CHARTS.items()}
+    text = REPORT.read_text(encoding="utf-8").replace("\r\n", "\n")
+    for mode, sets in modes.items():
+        for name, one in sets.items():
+            mark = f"<!-- table {mode} {name} -->"
+            body = table(one, f"{SETS[name]}, {one['malicious']:,} malicious and {one['harmless']:,} harmless")
+            text, count = re.subn(re.escape(mark) + r"\n(?:\|.*\n)*", lambda _, new=f"{mark}\n{body}\n": new, text)
+            if count != 1:
+                raise SystemExit(f"{REPORT.name} has {count} places for {mark}")
+    return {**out, REPORT: text}
+
+
+def main() -> int:
+    wrong = [path for path, text in texts().items()
+             if not path.exists() or path.read_text(encoding="utf-8").replace("\r\n", "\n") != text]
+    if "--check" in sys.argv[1:]:
+        print("\n".join(f"not up to date: {path.relative_to(ROOT)}" for path in wrong) or "up to date")
+        return bool(wrong)
+    for path, text in texts().items():
+        path.write_text(text, encoding="utf-8", newline="\n")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

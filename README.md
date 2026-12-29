@@ -1,6 +1,13 @@
-# spellwarden
+<h1>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/spellwarden-ai/spellwarden/main/docs/assets/logo-dark.svg">
+    <img alt="Spellwarden" src="https://raw.githubusercontent.com/spellwarden-ai/spellwarden/main/docs/assets/logo-light.svg" width="285">
+  </picture>
+</h1>
 
-Spellwarden checks what AI agents load before they load it: skills, MCP servers, agent settings and hooks, instruction files and A2A agent cards. It runs on your machine or in CI, needs no account, and is free under Apache-2.0.
+**Check what your AI agents load, before they load it.** A skill, an MCP server or a hook runs with your agent's rights. Spellwarden reads them first and says what they would do: send a secret away, run a script from the internet, open a shell for somebody else, or tell your agent to ignore you.
+
+It runs on your machine or in CI, needs no account, and is free under Apache-2.0.
 
 ## Quick start
 
@@ -29,16 +36,50 @@ How to fix
 Verdict on each skill (from its findings together; none says that a skill is safe)
   skills/release-notes: look at it before you use it (SW-SKL-007)
 
-2 findings (0 critical, 1 high, 1 medium, 0 low), 0 accepted; failed at high
+2 findings (0 critical, 1 high, 1 medium, 0 low), 0 accepted; failed at the recommended level
 ```
 
-The scan fails (exit code 1) on a finding of severity high or worse, and `--fail-on` changes that. The [verdict on each skill](https://github.com/spellwarden-ai/spellwarden/blob/main/docs/verdicts.md) reads its findings together and never changes the exit code. A real report also links each rule's page and has notes on how well a skill's description works; they are left out here.
+Every finding names the file, the line and the way out. A real report also links each rule's page.
+
+## What fails a scan
+
+You do not have to choose a level. The default, `recommended`, fails a scan (exit code 1) on:
+
+- **anything high or critical**, in every kind of file;
+- **anything medium in a skill or an instruction file**, because many malicious skills show nothing stronger than that.
+
+Medium findings about MCP servers and agent settings are shown and do not fail the scan. We picked this level because it stops the most malicious skills for the harmless ones it stops. On the public test set below:
+
+| `--fail-on` | Malicious skills stopped | Harmless skills stopped |
+|---|---|---|
+| `high`, the default until 1.49.0 | 11.4% | 5.5% |
+| **`recommended`, the default** | **54.6%** | **7.2%** |
+| `medium` | 57.6% | 17.1% |
+
+Expect a few findings to read the first time: 13 in 100 ordinary public skills fail at this level. Fix the line, or accept it once with a reason and an end date: `spellwarden baseline add`. To go back to the old level, set `fail-on: high`. [All levels](https://github.com/spellwarden-ai/spellwarden/blob/main/docs/commands/README.md#what-fails-a-scan)
+
+## How it compares
+
+We ran the three free scanners on the same skills, by their rules alone. A long line is good: many malicious skills found, few harmless ones flagged.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/spellwarden-ai/spellwarden/main/docs/assets/test-results-dark.svg">
+  <img alt="Malicious skills found and harmless skills flagged. Public test set: Spellwarden 54.6% and 7.2%, SkillSpector 80.6% and 39.1%, Cisco skill-scanner 31.0% and 5.5%. Our own small set: Spellwarden 47.2% and 8.2%, SkillSpector 81.1% and 38.2%, Cisco skill-scanner 47.2% and 11.8%." src="https://raw.githubusercontent.com/spellwarden-ai/spellwarden/main/docs/assets/test-results-light.svg" width="860">
+</picture>
+
+Spellwarden is shown at its default, and each of the others at the level that did best for it.
+
+- **On the public test set Spellwarden tells malicious from harmless skills best**: 47.4 points between the two shares, against 41.5 for SkillSpector and 25.5 for Cisco skill-scanner.
+- **SkillSpector finds more**, and flags about five times as many harmless skills to do it. Take it to read through as many suspicious places as possible.
+- **On our own small set SkillSpector is ahead** by 4 points. With 53 malicious skills it is too small to decide.
+
+We make Spellwarden, so check us: [the test report](https://github.com/spellwarden-ai/spellwarden/blob/main/docs/test-report.md) has every level of all three, what speaks against our figures, and how to repeat the test. What each one reads and how it runs is in [Spellwarden and SkillSpector](https://github.com/spellwarden-ai/spellwarden/blob/main/docs/compared-with-skillspector.md).
 
 ## What it reads
 
 | Content | Examples |
 |---|---|
-| Skills | `SKILL.md` packages with their scripts, documents, archives and compiled Python files |
+| Skills | `SKILL.md` packages with their scripts, documents, PDFs, archives and compiled Python files |
 | MCP servers | client configurations of Claude Code, Cursor, VS Code and others, LangChain, LangGraph and OpenAI Agents SDK code, and with `--probe` the running remote servers |
 | Agent settings and plugins | Claude Code settings, hooks, plugins and marketplaces |
 | Instruction files | `CLAUDE.md`, `AGENTS.md` and their like |
@@ -46,27 +87,7 @@ The scan fails (exit code 1) on a finding of severity high or worse, and `--fail
 | Dependencies | npm and PyPI packages with known vulnerabilities, with `--osv` or offline with `--osv-db` |
 | Your own machine | the agent clients in your home directory, with `scan --user` |
 
-80+ rules look for instructions that hijack an agent, hidden text, code that is decoded and run, secrets that leave the machine, unpinned packages, unsafe settings, and more. Each rule is mapped to the OWASP lists for agents and MCP, NIST SP 800-53 and MITRE ATLAS: [the rules](https://github.com/spellwarden-ai/spellwarden/blob/main/docs/rules.md). The full list of files is in [What a scan reads](https://github.com/spellwarden-ai/spellwarden/blob/main/docs/what-a-scan-reads.md).
-
-## Commands
-
-| Command | What it does | |
-|---|---|---|
-| `spellwarden scan` | Finds agent content and judges it | [More details](https://github.com/spellwarden-ai/spellwarden/blob/main/docs/commands/scan.md) |
-| `spellwarden baseline` | Accepts a finding with a reason and an end date | [More details](https://github.com/spellwarden-ai/spellwarden/blob/main/docs/commands/baseline.md) |
-| `spellwarden lock` | Records what you reviewed, so a later change is noticed | [More details](https://github.com/spellwarden-ai/spellwarden/blob/main/docs/commands/lock.md) |
-| `spellwarden guard` | Starts an MCP server and withholds tools nobody approved | [More details](https://github.com/spellwarden-ai/spellwarden/blob/main/docs/commands/guard.md) |
-| `spellwarden verify` | Checks content against signed statements about it | [More details](https://github.com/spellwarden-ai/spellwarden/blob/main/docs/commands/verify.md) |
-| `spellwarden hash` | Prints the hash that stands for a skill's exact content | [More details](https://github.com/spellwarden-ai/spellwarden/blob/main/docs/commands/hash.md) |
-| `spellwarden rules` | Lists the rules and their severities | [More details](https://github.com/spellwarden-ai/spellwarden/blob/main/docs/commands/rules.md) |
-| `spellwarden osv download` | Fetches the vulnerability data for offline lookups | [More details](https://github.com/spellwarden-ai/spellwarden/blob/main/docs/commands/osv-download.md) |
-| `spellwarden pins pull` | Fetches the MCP tool pins your organisation approved | [More details](https://github.com/spellwarden-ai/spellwarden/blob/main/docs/commands/pins-pull.md) |
-| `spellwarden otel normalise` | Shows what the hosted product would keep of your telemetry | [More details](https://github.com/spellwarden-ai/spellwarden/blob/main/docs/commands/otel-normalise.md) |
-| `spellwarden ci comment` | Posts a report as one comment on a pull or merge request | [More details](https://github.com/spellwarden-ai/spellwarden/blob/main/docs/commands/ci-comment.md) |
-| `spellwarden ci-run` | Runs the GitLab component's job | [More details](https://github.com/spellwarden-ai/spellwarden/blob/main/docs/commands/ci-run.md) |
-| `spellwarden version` | Prints the scanner and rules versions | [More details](https://github.com/spellwarden-ai/spellwarden/blob/main/docs/commands/version.md) |
-
-Reports come as text, JSON, SARIF, Markdown, HTML, GitLab Code Quality and CycloneDX: [Reports](https://github.com/spellwarden-ai/spellwarden/blob/main/docs/reports.md). Exit codes are the same everywhere: 0 passed, 1 findings, 2 incomplete or wrong use, 3 the lock file is out of date ([all cases](https://github.com/spellwarden-ai/spellwarden/blob/main/docs/commands/README.md#exit-codes)).
+80+ rules, each mapped to the OWASP lists for agents and MCP, NIST SP 800-53 and MITRE ATLAS: [the rules](https://github.com/spellwarden-ai/spellwarden/blob/main/docs/rules.md). The full list of files: [What a scan reads](https://github.com/spellwarden-ai/spellwarden/blob/main/docs/what-a-scan-reads.md).
 
 ## Use it in CI
 
@@ -105,6 +126,34 @@ repos:
 
 More, with the settings for forks and other CI services: [Use it in CI](https://github.com/spellwarden-ai/spellwarden/blob/main/docs/ci.md).
 
+## Commands
+
+| Command | What it does | |
+|---|---|---|
+| `spellwarden scan` | Finds agent content and judges it | [More details](https://github.com/spellwarden-ai/spellwarden/blob/main/docs/commands/scan.md) |
+| `spellwarden baseline` | Accepts a finding with a reason and an end date | [More details](https://github.com/spellwarden-ai/spellwarden/blob/main/docs/commands/baseline.md) |
+| `spellwarden lock` | Records what you reviewed, so a later change is noticed | [More details](https://github.com/spellwarden-ai/spellwarden/blob/main/docs/commands/lock.md) |
+| `spellwarden guard` | Starts an MCP server and withholds tools nobody approved | [More details](https://github.com/spellwarden-ai/spellwarden/blob/main/docs/commands/guard.md) |
+
+<details>
+<summary>All other commands</summary>
+
+| Command | What it does | |
+|---|---|---|
+| `spellwarden verify` | Checks content against signed statements about it | [More details](https://github.com/spellwarden-ai/spellwarden/blob/main/docs/commands/verify.md) |
+| `spellwarden hash` | Prints the hash that stands for a skill's exact content | [More details](https://github.com/spellwarden-ai/spellwarden/blob/main/docs/commands/hash.md) |
+| `spellwarden rules` | Lists the rules and their severities | [More details](https://github.com/spellwarden-ai/spellwarden/blob/main/docs/commands/rules.md) |
+| `spellwarden osv download` | Fetches the vulnerability data for offline lookups | [More details](https://github.com/spellwarden-ai/spellwarden/blob/main/docs/commands/osv-download.md) |
+| `spellwarden pins pull` | Fetches the MCP tool pins your organisation approved | [More details](https://github.com/spellwarden-ai/spellwarden/blob/main/docs/commands/pins-pull.md) |
+| `spellwarden otel normalise` | Shows what the hosted product would keep of your telemetry | [More details](https://github.com/spellwarden-ai/spellwarden/blob/main/docs/commands/otel-normalise.md) |
+| `spellwarden ci comment` | Posts a report as one comment on a pull or merge request | [More details](https://github.com/spellwarden-ai/spellwarden/blob/main/docs/commands/ci-comment.md) |
+| `spellwarden ci-run` | Runs the GitLab component's job | [More details](https://github.com/spellwarden-ai/spellwarden/blob/main/docs/commands/ci-run.md) |
+| `spellwarden version` | Prints the scanner and rules versions | [More details](https://github.com/spellwarden-ai/spellwarden/blob/main/docs/commands/version.md) |
+
+</details>
+
+Reports come as text, JSON, SARIF, Markdown, HTML, GitLab Code Quality and CycloneDX: [Reports](https://github.com/spellwarden-ai/spellwarden/blob/main/docs/reports.md). Exit codes are the same everywhere: 0 passed, 1 findings, 2 incomplete or wrong use, 3 the lock file is out of date ([all cases](https://github.com/spellwarden-ai/spellwarden/blob/main/docs/commands/README.md#exit-codes)).
+
 ## What it does not do
 
 - **A pass is not a promise of safety.** It means that no rule fired at the severity you chose. Rules match patterns, and text written another way can pass them. We measure on public sets how much the rules find and how often they are wrong, and publish it for every release: [measured rates](https://github.com/spellwarden-ai/spellwarden/blob/main/docs/measured-rates.md).
@@ -113,24 +162,6 @@ More, with the settings for forks and other CI services: [Use it in CI](https://
 - **Content it could not read is never a pass.** The scan then ends as incomplete, with exit code 2: [Limits](https://github.com/spellwarden-ai/spellwarden/blob/main/docs/limits.md).
 
 What leaves your machine: nothing of your content, unless you turn on an option that says so. In CI the scanner sends one small [usage ping](https://github.com/spellwarden-ai/spellwarden/blob/main/docs/usage-ping.md), which `--no-telemetry` turns off.
-
-## Spellwarden and SkillSpector
-
-[NVIDIA SkillSpector](https://github.com/NVIDIA/SkillSpector) is the other free scanner people ask about. Neither one replaces the other:
-
-| | Spellwarden | SkillSpector |
-|---|---|---|
-| Made for | a whole repository, on every change | one skill, before you install it |
-| Reads | skills, MCP servers, agent settings, instruction files, agent cards | skills, and snapshots of the MCP Registry |
-| Result | findings, and a verdict in words | findings, and a score from 0 to 100 |
-| Malicious skills found, harmless ones flagged, on a public set | 39.5% and 26.2%, with a finding at medium or above | 38.5% and 11.6%, with a score above 20 |
-| The same on our own set | 56.6% and 28.2% | 47.2% and 22.7% |
-| Follows a secret to where it is sent | Python, JavaScript, TypeScript, shell | Python |
-| Notices a later change | a lock file | an accepted finding comes back |
-| A model reads along | off by default | on by default |
-| In CI | an Action, a GitLab component, a pre-commit hook | exit codes and SARIF |
-
-[The full comparison](https://github.com/spellwarden-ai/spellwarden/blob/main/docs/compared-with-skillspector.md), with every level, the sources, and how to repeat it.
 
 ## Documentation
 
