@@ -18,7 +18,7 @@ from dataclasses import dataclass, replace
 from itertools import chain, islice
 from typing import Any
 
-from spellwarden_scan.package import Package, SecondView
+from spellwarden_scan.package import Package, in_full
 from spellwarden_scan.rules import attack_text, notebooks, other_programs, program_values, spelled_words, textmap, textparse
 from spellwarden_scan.rules.may_match import Sought
 from spellwarden_scan.rules.value_ledger import Pool, pool
@@ -220,7 +220,7 @@ def not_followed(package: Package) -> list[tuple[str, int]]:
     """`(path, line)` of each place where a text has more to work out than the reader does."""
     of_package(package)
     past: list[tuple[str, int]] = package.shared["command_texts_past"]
-    past.extend(place for place in package.shared.get("slot_commands_cut", ()) if place not in past)
+    past.extend(place for held in ("slot_commands_cut", "spelled_cut") for place in package.shared.get(held, ()) if place not in past)
     return past
 
 
@@ -298,7 +298,7 @@ def given(package: Package) -> list[tuple[Read, Command]]:
                         continue
                     left -= len(row)
                     held.append((Read(source, (), 0), Command(line, row)))
-        if getattr(package, "origin", None) is None or isinstance(package, SecondView):  # a view of decoded texts holds them itself
+        if in_full(package):  # a view of decoded texts holds them itself
             from spellwarden_scan.rules import decoded_shell  # here: it reads commands with this module
 
             package.shared["decoded_shell"], more = decoded_shell.of(package, held)

@@ -6,7 +6,7 @@ from collections.abc import Callable, Iterator
 from dataclasses import dataclass, replace
 from typing import Any
 
-from spellwarden_scan.package import Package, SecondView, View
+from spellwarden_scan.package import Package, in_full
 from spellwarden_scan.rules import (again_and_binary, asked_acts, both_ends, context, fetched_orders, from_address, gathered, hidden_calls, hidden_orders, key_reads, laid_open, left_orders, limits_off,
                                     machine_steps, mixed_letters, named_hosts, named_sources, other_tongues, other_ways, own_files, own_records, plain_commands, ransom, said_done, secret_search, slot_commands,
                                     sent, split_downloads, standing_sends, to_reviewers, told_sends, turned_traffic, unwatched, watching, windows_programs)
@@ -38,8 +38,7 @@ def _of_sent(*kinds: str) -> Callable[[Package], Iterator[Form]]:
 def _environment(package: Package) -> Iterator[Form]:
     """What `env` prints, sent: read in the text as written and in what an encoded text holds. The folded view repeats the written text
     with other letters put for those that look like them, and no shell takes such a letter for one of `env`."""
-    repeats = isinstance(package, View) and not isinstance(package, SecondView) and not package.decoded
-    return iter(()) if repeats else _of_sent("environment")(package)
+    return _of_sent("environment")(package) if in_full(package) or package.decoded else iter(())  # type: ignore[attr-defined]
 
 
 def _services(package: Package) -> Iterator[Form]:

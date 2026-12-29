@@ -57,17 +57,22 @@ class Piped:
     """`SOURCE[^|]*\\|\\s*SINK` without the regex: the line is cut at every `|` and a segment holding
     `source` must be followed by a segment that starts with `sink`."""
 
-    __slots__ = ("source", "sink")
+    __slots__ = ("source", "sink", "names")
 
-    def __init__(self, source: str, sink: str, flags: int = _I) -> None:
-        self.source, self.sink = re.compile(source, flags), re.compile(sink, flags)
+    def __init__(self, source: str, sink: str, flags: int = _I, names: re.Pattern | None = None) -> None:
+        """`names`: two neighbours that are entries of a list and no commands (2.0.0), as `wget/|python-requests` in a list of agents."""
+        self.source, self.sink, self.names = re.compile(source, flags), re.compile(sink, flags), names
 
     def search(self, text: str, pos: int = 0):
         segments = text[pos:].split("|")
         for index in range(len(segments) - 1):
             if self.source.search(segments[index]) and (match := self.sink.match(segments[index + 1])):
-                return match
+                if self.names is None or not self.listed(segments[index], segments[index + 1]):
+                    return match
         return None
+
+    def listed(self, left: str, right: str) -> bool:
+        return self.names is not None and self.names.fullmatch(f"{left[-40:]}|{right[:40]}") is not None
 
 
 class Flagged:

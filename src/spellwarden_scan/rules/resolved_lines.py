@@ -16,7 +16,7 @@ from itertools import chain
 from typing import Any
 
 from spellwarden_scan.model import SEVERITY_RANK
-from spellwarden_scan.package import SEPARATOR_LINES, Package, SecondView, View
+from spellwarden_scan.package import SEPARATOR_LINES, Package, View, in_full
 from spellwarden_scan.rules import command_texts, context, notebooks, started_commands
 from spellwarden_scan.rules import patterns as P
 from spellwarden_scan.rules.may_match import Sought
@@ -157,7 +157,7 @@ def and_resolved(detect: Callable[[Package], Iterator[Any]]) -> Callable[[Packag
     """A rule that reads the laid-out commands and programs too. A line has one finding, the most severe one."""
     @functools.wraps(detect)
     def both(package: Package) -> Iterator[Any]:
-        laid = of(package) if getattr(package, "origin", None) is None or isinstance(package, SecondView) or package.decoded else None
+        laid = of(package) if in_full(package) or package.decoded else None  # type: ignore[attr-defined]
         if laid is None:
             yield from detect(package)
             return

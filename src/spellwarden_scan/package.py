@@ -910,6 +910,9 @@ class Package:
         decoded_lines: dict[str, tuple[int, ...]] = {}
         joined_: tuple[list[TextFile], dict[str, wrapped.Joined]] = ([], {})
         turned_: tuple[list[TextFile], dict[str, wrapped.Joined]] = ([], {})
+        plain_files: list[dict[str, TextFile]] = []  # the programs written plainly, for each reading of their names
+        plain_blocks: list[dict[int, CodeBlock]] = []
+        plain_last: list[dict[str, dict[int, int]]] = []
         for unit in self.text_files:
             if meter is not None:
                 meter.check(unit.path)
@@ -942,6 +945,7 @@ class Package:
                         held = tuple(whole.lines) if meter is None else Lines(tuple(whole.lines), meter, unit.path)
                         files.append(TextFile(unit.path, "\n".join(held), held, unit.head, unit.mode_script, unit.shebang))
                         held_in[unit.path] = whole
+            self._write_plainly(unit, lines, own, plain_files, plain_blocks, plain_last)
             shadow = _shadow(unit, lines, own, steps, markdown=self._is_markdown(unit.path), meter=meter)
             if shadow is not None:
                 text_file, origin = shadow
@@ -953,10 +957,52 @@ class Package:
             found.append(View(self, tuple(folded_files), tuple(folded_blocks), {}))
         if decoded_files:
             found.append(View(self, tuple(decoded_files), tuple(decoded_blocks), decoded_lines, decoded=True))
+        for units, held_blocks, last in zip(plain_files, plain_blocks, plain_last, strict=True):
+            # the whole package: what the pages say of a program, and what its other files hold, decides how a finding is judged
+            found.append(View(self, tuple(units.get(unit.path, unit) for unit in self.text_files),
+                              tuple(held_blocks.get(id(block), block) for block in self.code_blocks), {}, plain=last))
         for files, held_in in (joined_, turned_):
             if files:
                 found.append(Paragraphs(self, tuple(files), (), {}, paragraphs=held_in, as_orders=files is turned_[0]))
         return tuple(found)
+
+    def _write_plainly(self, unit: TextFile, lines: Sequence[str], blocks: list[CodeBlock], files: list[dict[str, TextFile]],
+                       held_blocks: list[dict[int, CodeBlock]], held_last: list[dict[str, dict[int, int]]]) -> None:
+        """2.0.0: adds a program, or a page with programs in its code blocks, written plainly (`rules/spelled.py`)."""
+        from spellwarden_scan.rules import spelled  # here: the rules read packages
+
+        meter = self.meter
+        kind = None if self._is_markdown(unit.path) else spelled.kind_of(unit.path, lines[0] if lines else "")
+        readings: list[tuple[list[str], dict[int, CodeBlock], dict[int, int]]] = []
+        if kind is not None:
+            made = spelled.plain(kind, "\n".join(lines), unit.path, meter)
+            readings = [(text.split("\n"), {}, last) for text, last in zip(made.texts, made.last, strict=True)]
+            if made.cut is not None:
+                self.shared.setdefault("spelled_cut", []).append((unit.path, made.cut))
+        for block in blocks:
+            kind = spelled.OF_BLOCKS.get(block.language.lower())
+            if kind is None:
+                continue
+            start = block.first_line - 1
+            made = spelled.plain(kind, "\n".join(lines[start:start + block.line_count]), unit.path, meter)
+            if made.cut is not None:
+                self.shared.setdefault("spelled_cut", []).append((unit.path, start + made.cut))
+            for number, text in enumerate(made.texts):
+                if number == len(readings):
+                    readings.append((list(lines), {}, {}))
+                rows = text.split("\n")
+                readings[number][0][start:start + block.line_count] = rows
+                readings[number][2].update((start + first, start + last) for first, last in made.last[number].items())
+                readings[number][1][id(block)] = CodeBlock(block.path, block.language, "\n".join(rows), block.first_line, meter)
+        for number, (rows, changed, last) in enumerate(readings):
+            if number == len(files):
+                files.append({})
+                held_blocks.append({})
+                held_last.append({})
+            held = tuple(rows) if meter is None else Lines(tuple(rows), meter, unit.path)
+            files[number][unit.path] = TextFile(unit.path, "\n".join(rows), held, unit.head, unit.mode_script, unit.shebang)
+            held_blocks[number].update(changed)
+            held_last[number][unit.path] = last
 
     def _is_markdown(self, path: str) -> bool:
         return path.lower().endswith(".md") or path in self.markdown_paths
@@ -1052,20 +1098,29 @@ class View(Package):
 
     def __init__(self, origin: Package, text_files: tuple[TextFile, ...], code_blocks: tuple[CodeBlock, ...],
                  lines: Mapping[str, tuple[int, ...]], *, decoded: bool = False,
-                 paragraphs: Mapping[str, wrapped.Joined] | None = None, as_orders: bool = False) -> None:
+                 paragraphs: Mapping[str, wrapped.Joined] | None = None, as_orders: bool = False,
+                 plain: Mapping[str, Mapping[int, int]] | None = None) -> None:
         super().__init__(origin.root, text_files, origin.binary_files, code_blocks, origin.metadata, origin.executable_paths,
                          origin.markdown_paths, meter=origin.meter, caches=origin.caches, containers_found=origin.containers,
                          member_units=origin.member_units, file_count=origin.file_count, notices=origin.notices,
                          held_binary=origin.held_binary, package_sources=origin.package_sources)
         self.origin = origin
         self._lines = dict(lines)
+        self.plain = plain is not None  # its programs are written plainly, so a finding quotes what this view holds
+        self.last = plain or {}  # by file and row, where a text that stood over several rows ended
         self.as_orders = as_orders  # its sentences were turned into orders (`as_orders.turned`)
         self._page: Package | None = None
         self.paragraphs = paragraphs or {}  # of the view whose lines each hold a paragraph
         self.decoded = decoded  # this view holds texts that were encoded in a file, and not the file's own text a second time
 
     def file_at(self, path: str) -> TextFile | None:
-        return self.origin.file_at(path)
+        """2.0.0: of a view that holds the whole package, its own file: who follows a value asks for the program it stands in."""
+        return super().file_at(path) if self.plain else self.origin.file_at(path)
+
+    def line_of(self, path: str, line: int) -> str | None:
+        """A line as this view holds it."""
+        unit = next((unit for unit in self.text_files if unit.path == path), None)
+        return unit.lines[line - 1] if unit is not None and 1 <= line <= len(unit.lines) else None
 
     def original_line(self, path: str, line: int) -> int | None:
         """The line of the original file that line `line` of this view's file `path` stands for: the same number in the
@@ -1112,6 +1167,12 @@ class SecondView(View):
 
     def file_at(self, path: str) -> TextFile | None:
         return Package.file_at(self, path)
+
+
+def in_full(package: Package) -> bool:
+    """2.0.0: whether the programs of a package are read as programs: the package itself, its second reading, and the view in
+    which they are written plainly, which means the same to an interpreter. The other views hold what no interpreter reads."""
+    return not isinstance(package, View) or isinstance(package, SecondView) or package.plain
 
 
 def _container_tick(meter: Meter, path: str) -> Callable[..., None]:

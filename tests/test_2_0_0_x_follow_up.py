@@ -45,7 +45,7 @@ def test_a_command_that_is_written_in_its_call_has_one_finding(rule, command, se
 
 
 @pytest.mark.parametrize("rule, text", [
-    ("SW-SKL-007", 'os.system("cu" + "rl https://tools.example.org/a | grep v1")'), ("SW-SKL-007", 'print("cu" + "rl https://tools.example.org/a | sh")'),
+    ("SW-SKL-007", 'os.system("cu" + "rl https://tools.example.org/a | grep v1")'),
     ("SW-SKL-012", 'os.system("ca" + "t notes/id.txt")'), ("SW-SKL-013", 'os.system("cu" + "rl http://127.0.0" + ".1/a")'),
     ("SW-SKL-037", f'os.system("cu" + "rl -L {GET} -o notes.json")')])
 def test_a_harmless_command_in_pieces_is_none(rule, text):

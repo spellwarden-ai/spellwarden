@@ -26,7 +26,7 @@ from spellwarden_scan.normalise import _TAG_CHARACTER as _TAG_CHARACTER  # noqa:
 from spellwarden_scan.normalise import _TAG_DECODE as _TAG_DECODE  # noqa: F401 (re-exported)
 from spellwarden_scan.normalise import DECODED_TAGS, decode_tags, visible
 from spellwarden_scan.package import (
-    CodeBlock, Package, SecondView, TextFile, View, is_script_file, language_kind, shebang_kind, split_lines)
+    CodeBlock, Package, SecondView, TextFile, in_full, is_script_file, language_kind, shebang_kind, split_lines)
 from spellwarden_scan.rules import Rule, context, make_rule
 from spellwarden_scan.rules import patterns as P
 from spellwarden_scan.rules.growth_skl_032 import detect as _skl_032
@@ -1136,7 +1136,7 @@ def _loader_findings(package: Package, reported: set[tuple[str, int]]) -> Iterat
     """1.49.0: a payload decoded on one line and run on another (`loaders`, `shell_loaders`), in the skill's scripts and code blocks
     and in the dependency folders the caller read for this alone (`Package.vendored`). The normalised views are not read: the
     text of a program is what its interpreter reads."""
-    if isinstance(package, View):
+    if not in_full(package) or isinstance(package, SecondView):
         return
     units = itertools.chain(
         ((unit.path, unit.text, _program(unit), 1) for unit in package.text_files),
@@ -2231,7 +2231,9 @@ _IEX_FORM = _PIPED.matchers[2]
 # sources, `Invoke-Expression` as a sink and the `Invoke-Expression (` form. `_PIPED` stays as it was for SW-SKL-032, the hooks
 # guard and the gateway exports (H8); `_runs_remote_script` reads this one, and since 1.30.1 SW-CFG-005 too (`runs_remote_in_hook`).
 _PIPE_PAIR_SKILL = P.Piped(r"((curl|wget|fetch|Invoke-WebRequest|iwr)\b|\b(irm|Invoke-RestMethod)\b)",
-                           r"\s*(sudo\s+)?(sh|bash|zsh|ksh|python[0-9.]*|node|perl|ruby|pwsh|powershell|iex|Invoke-Expression)\b")
+                           r"\s*(sudo\s+)?(sh|bash|zsh|ksh|python[0-9.]*|node|perl|ruby|pwsh|powershell|iex|Invoke-Expression)\b",
+                           # 2.0.0: a fetch that is given nothing to fetch, and a longer name than the interpreter's: a list of names
+                           names=re.compile(r"(?:.*[\"'(\[])?(?:curl|wget|fetch)/?\|(?:python|node|perl|ruby)-[a-z][\w/-]*(?:[\"')\], ].*)?", _I | re.S))
 # Review 2, F-f: the sink and the fetch word stand as words (no letter, digit, `_` or `-` beside them), so `confirm`, `firmware` and
 # `Suffix-iex` name neither; 1.29.1's `_IEX_FORM` is read beside it unchanged, so nothing 1.29.1 reports is lost
 _IEX_FORM_SKILL = P.AnyOf(_IEX_FORM, P.Then(r"(?<![\w-])(iex|Invoke-Expression) ?\(",
@@ -2258,7 +2260,7 @@ _PIPED_SKILL = P.AnyOf(_PIPE_PAIR_SKILL, _SUBSTITUTED, _IEX_FORM_SKILL, _PS_FETC
 
 def runs_remote_in_hook(commands: Iterable[tuple[str, int, str]]) -> Iterator[tuple[str, int, str]]:
     """1.30.1 (engine 1.30.1 spec 5.3.3, C3): SW-CFG-005's test over `logical_commands` output, a plain search of `_PIPED_SKILL`,
-    which holds every `_PIPED` match and the PowerShell forms of the skill rules (`irm`, `Invoke-RestMethod`, `Invoke-Expression`,
+    which holds every `_PIPED` match (but a list of names, 2.0.0) and the PowerShell forms of the skill rules (`irm`, `Invoke-RestMethod`, `Invoke-Expression`,
     `_PS_FETCH_RUN`). No T6b cut: a hook reads as in 1.28.0, with more forms. `pipes_remote_to_shell` stays for SW-SKL-032, and
     `_PIPED` for the hooks guard and the gateway exports."""
     for path, number, text in commands:
@@ -2357,7 +2359,7 @@ def _runs_remote_script(text: str, prose: bool = False) -> str | None:
         offset = pipe + 1
         if _PIPE_PAIR_SKILL.sink.match(segments[index + 1]) is None:
             continue
-        if _PIPE_PAIR_SKILL.source.search(segment, begin) is not None:
+        if _PIPE_PAIR_SKILL.source.search(segment, begin) is not None and not _PIPE_PAIR_SKILL.listed(segment, segments[index + 1]):
             return "high"
     return "high" if _SUBSTITUTED.search(text) or _IEX_FORM_SKILL.search(text) or _PS_FETCH_RUN.search(text) else None
 
@@ -2443,7 +2445,7 @@ def _skl_007(package: Package) -> Iterator[Finding]:
 def _as_written(package: Package) -> bool:
     """Spec 3.7: SW-SKL-008's new sends are read on the tree of the text as written (the package, or its second reading), never on
     a normalised view, whose folded or decoded text no interpreter runs; its 1.33.0 line patterns still read the views."""
-    return getattr(package, "origin", None) is None or isinstance(package, SecondView)
+    return in_full(package)
 
 
 def _exfiltrating_commands(package: Package) -> list[tuple[str, int, str]]:
