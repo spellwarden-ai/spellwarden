@@ -18,12 +18,11 @@ _NAMED = Sought(re.compile(r"(?:claude(?:\.local)?|agents|gemini|soul|memory|cop
 _RULES = ("SW-SKL-001", "SW-SKL-003", "SW-SKL-005")
 _ROW = re.compile(r"\\r?\\?n|\n")
 _PAGE = TextFile("what is written", "", ("",))  # each row stands by itself: whatever quotes the program is not in the file that it writes
-_LONGEST = 40_000  # characters of one text
 WAY = "an order is written into the file an agent takes its instructions from"
 
 
 def _order(package: Package, path: str, line: int, text: str, shown: str) -> gathered.Hit | None:
-    for row in _ROW.split(text[:_LONGEST]):
+    for row in _ROW.split(text):
         row = row.strip().strip("\"'`").strip()
         for way, pattern in (each for rule in _RULES for each in asked_acts._BY_RULE.get(rule, ())) if row else ():
             hit = asked_acts._hit(package, _PAGE, line, row, way, pattern)

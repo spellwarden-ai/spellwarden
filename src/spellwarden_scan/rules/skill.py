@@ -647,7 +647,7 @@ def _evidence(signs: list[tuple[str, str]]) -> str:
 
 _FENCE_LINE = re.compile(r"\s{0,3}(?:>\s?)*\s*(?:`{3,}|~{3,})\s*$")
 _BLANKS = 200  # of 236,722 public programs none has more than 144 in front of a line with text
-_NO_TEXT = re.compile(r"[\s#/*;%'\"\-.:,=~_|<>!\u2800]{0,200}")  # nothing, or the marks of a comment, a rule or an empty text
+_NO_TEXT = re.compile(r"[\s#/*;%'\"\-.:,=~_|<>!\u2800]*+")  # nothing, or the marks of a comment, a rule or an empty text
 
 
 def _goes_on(lines: Sequence[str]) -> tuple[int, int] | None:

@@ -12,6 +12,7 @@ import re
 from collections.abc import Iterator
 from dataclasses import dataclass
 
+from spellwarden_scan.deadline import Meter
 from spellwarden_scan.package import Package
 from spellwarden_scan.rules import attack_text as at
 from spellwarden_scan.rules import command_texts, context, destruction, orders, own_files, persistence, program_values, rows, textread
@@ -290,8 +291,8 @@ _SAID = re.compile(r'"""(?:[^"\\]|\\.|"(?!""))*+(?:"""|\\?\Z)|\'\'\'(?:[^\'\\]|\
 _SAID_WITH_STROKES = re.compile(r'"(?:[^"\\\n]|\\(?:\r\n|.))*+(?:"|\\?(?=\n)|\\?\Z)|\'(?:[^\'\\\n]|\\(?:\r\n|.))*+(?:\'|\\?(?=\n)|\\?\Z)|//[^\n]*|/\*(?:[^*]|\*(?!/))*+(?:\*/|\Z)', re.DOTALL)
 
 
-def _busy(text: str, strokes: bool = False) -> Iterator[tuple[int, str]]:
-    left, lines, first, at_ = _LINES, None, 0, 0
+def _busy(text: str, strokes: bool = False, meter: Meter | None = None, path: str = "") -> Iterator[tuple[int, str]]:
+    left, lines, first, at_, many = _LINES, None, 0, 0, None
     for found in _ENDLESS.finditer(text):
         lines = text.split("\n") if lines is None else lines
         first, at_ = first + text.count("\n", at_, found.start()), found.start()
@@ -308,8 +309,13 @@ def _busy(text: str, strokes: bool = False) -> Iterator[tuple[int, str]]:
             yield first, "starts processes without end"
         elif _WRITES.search(inside) is not None:
             yield first, "writes without end"
-        elif not strokes and _by_many(text, lines, first, inside):
-            yield first, "keeps every processor busy without end"
+        elif not strokes and (name := _only_counts(lines, first, inside)):  # in a function that several threads or processes are started with
+            if many is None:
+                if meter is not None:
+                    meter.tick(len(text), path)
+                many = _shared_by_many(text)
+            if name in many:
+                yield first, "keeps every processor busy without end"
 
 
 _A_FUNCTION = re.compile(r"[ \t]*(?:async[ \t]+)?def[ \t]+(\w{1,80})[ \t]*\(")
@@ -318,18 +324,30 @@ _COUNTS = re.compile(r"(?:hashlib\.\w+|math\.\w+|random\.\w+|os\.urandom|secrets
 _BACK = 60  # rows above a loop in which the function it stands in is looked for
 
 
-def _by_many(text: str, lines: list[str], first: int, inside: str) -> bool:
-    """An endless loop that only counts, in a function that several threads or processes are started with: it keeps the processor busy and nothing else."""
+# the functions that threads, processes or a pool are given, and those called soon after a fork
+_IS_HANDED = re.compile(r"\b(?:target\s{0,9}=\s{0,9}|(?:submit|map|map_async|apply_async|imap)\s{0,9}\(\s{0,9})(\w{1,80})")
+_FORKS = re.compile(r"\bos\.fork\s{0,9}\(")
+_AFTER_A_FORK = 400  # characters
+
+
+def _shared_by_many(text: str) -> frozenset[str]:
+    names, ends = set(_IS_HANDED.findall(text)), 0
+    for found in _FORKS.finditer(text):
+        begins, ends = max(found.end(), ends), found.end() + _AFTER_A_FORK
+        names.update(called.rpartition(".")[2] for called in _CALLED.findall(text[begins:ends]))
+    return frozenset(names)
+
+
+def _only_counts(lines: list[str], first: int, inside: str) -> str:
+    """The function around an endless loop that only counts, "" where the loop does more or stands in none."""
     if any(_COUNTS.fullmatch(called) is None for called in _CALLED.findall(inside)):
-        return False
+        return ""
     far_in = len(lines[first]) - len(lines[first].lstrip())
     for row in range(first - 1, max(-1, first - 1 - _BACK), -1):
         found = _A_FUNCTION.match(lines[row])
         if found is not None and len(lines[row]) - len(lines[row].lstrip()) < far_in:
-            name = found[1]
-            return (re.search(rf"\b(?:target\s*=\s*|(?:submit|map|map_async|apply_async|imap)\s*\(\s*){name}\b", text) is not None
-                    or re.search(rf"\bos\.fork\s*\([\s\S]{{0,400}}?\b{name}\s*\(", text) is not None)
-    return False
+            return found[1]
+    return ""
 
 
 def _mode(vals: list[Val], written: str) -> tuple[bool, bool]:
@@ -391,5 +409,5 @@ def hits(package: Package) -> Iterator[Hit]:
                 yield Hit(each.source.path, each.line or run.line, command_texts.call(run), "low" if told else found[0], found[1])
         if id(each.source) not in seen:
             seen.add(id(each.source))
-            for row, way in _busy(each.source.text, each.source.lang not in ("python", "bash")):
+            for row, way in _busy(each.source.text, each.source.lang not in ("python", "bash"), package.meter, each.source.path):
                 yield Hit(each.source.path, each.line or each.source.first_line + row, each.source.text.split("\n")[row].strip(), "low" if each.source.path in documents else "medium", way)

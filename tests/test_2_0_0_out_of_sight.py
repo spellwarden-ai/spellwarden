@@ -21,7 +21,7 @@ def test_code_behind_blank_lines():
     assert found("SW-SKL-002", {"a.go": "package main  \n" + "  \r\n" * 200 + "\tfunc main() {}\n"}) == [("medium", 202)]
 
 
-@pytest.mark.parametrize("blank", ["#", "  # ", "\f", "\u00a0", "\u2800", "\u2800\u2800", "# \u2800", "\u3000", "\u200b", "####", "/* */", "# ."])
+@pytest.mark.parametrize("blank", ["#", "  # ", "\f", "\u00a0", "\u2800", "\u2800\u2800", "\u2800" * 300, "# \u2800", "\u3000", "\u200b", "####", "/* */", "# ."])
 def test_lines_that_show_nothing(blank):
     assert ("medium", 252) in found("SW-SKL-002", {"a.py": "print(1)\n" + f"{blank}\n" * 250 + "print(2)\n"})
 

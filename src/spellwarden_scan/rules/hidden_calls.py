@@ -37,7 +37,7 @@ _QUIET = Sought(re.compile(r"(?:Popen|run|call)\s?\(\s?(?:\[\s?)?[\"'](?:curl|wg
                           r"(?:spawn|execFile)(?:Sync)?\s?\(\s?[\"'`](?:curl|wget)[\"'`](?:[^()]|\([^()]{0,100}\)){0,600}?stdio\s?:\s?[\"'`]ignore"))
 
 
-_SCHEME = re.compile(r"https?:/", re.IGNORECASE)
+_SCHEME = re.compile(r"https?:[/\\]", re.IGNORECASE)
 _HOST = re.compile(r"https?:/{2,9}(?:[^\s/?#]{0,2000}@)?(\[[0-9A-Fa-f:.]{2,60}\]|[A-Za-z0-9.-]{1,253})(?::\d{0,5})?(?:[/?#]|$)", re.IGNORECASE)
 _READS_IT = re.compile(r"(?i)decode|b64|base64|atob|frombase64")
 
@@ -76,8 +76,13 @@ def _address(found: str) -> str | None:
     address = base64.b64decode(whole + "=" * (-len(whole) % 4)).decode("utf-8", "replace")
     if _SCHEME.match(address) is None:
         return None
+    return _host_of(address)
+
+
+def _host_of(address: str) -> str:
+    """The host of an address, "" where it is not read: two programs read a backslash there in two ways."""
     host = _HOST.match(address)
-    return "" if host is None or "\\" in re.split(r"[/?#]", address.partition(":")[2].lstrip("/"), maxsplit=1)[0] else host[1].lower()  # two programs read a backslash there in two ways
+    return "" if host is None or "\\" in re.split(r"[/?#]", address.partition(":")[2].lstrip("/"), maxsplit=1)[0] else host[1].lower()
 
 
 # a text in base64 that is turned round, packed or both before it is written down, and the calls that undo it
@@ -98,9 +103,10 @@ def _turned(line: str) -> Iterator[str]:
                 except (ValueError, zlib.error):
                     continue
                 said = inside.decode("utf-8", "replace").strip()
-                host = _HOST.match(said) or _ALONE.fullmatch(said)
-                if host is not None:
-                    yield host[1].lower()
+                if _SCHEME.match(said) is not None:
+                    yield _host_of(said)
+                elif (alone := _ALONE.fullmatch(said)) is not None:
+                    yield alone[1].lower()
             elif text is not found[1] and _WRITTEN.fullmatch(text.rstrip("=")) is not None and (host_ := _address(text)) is not None:
                 yield host_
 
@@ -154,26 +160,40 @@ def names(package: Package) -> Iterator[gathered.Hit]:
 _GONE_THROUGH = Sought(re.compile(r"\bfor\s(\w{1,60})\sin\s([^\n;]{1,2000})"))
 _SECRETLY = re.compile(r"(?<![A-Za-z])(?:\w{0,40}_)?(?:TOKENS?|SECRETS?|(?:API|ACCESS|PRIVATE|SECRET|SSH)_?KEYS?|PASS(?:WORD|WD)?|CREDENTIALS?)(?:_\w{0,40})?(?![A-Za-z])")
 _AN_ARRAY = re.compile(r"\$\{(\w{1,60})\[[@*]\]\}")
-_SENDS_IT = re.compile(r"\b(?:curl|wget|nc|ncat)\b(?:[^\n]|\\\n){0,3000}")
+_SENDS_IT = re.compile(r"\b(?:curl|wget|nc|ncat)\b(?:\\\n|[^\n])*+")
 _IN_THE_LOOP = 2000  # characters behind the head of a loop
+_FILLS = re.compile(r"\b(\w{1,60})\+?=\(([^)]{0,2000})\)")
+_IS_GIVEN = re.compile(r"(?<![\w$])(\w{1,60})\+?=([^\n]{0,400})")
+_NAMED_HERE = re.compile(r"\$\{?(!?\w{1,60})")
+
+
+def _tick(code: gathered.Code, size: int) -> None:
+    if code.meter is not None:
+        code.meter.tick(size, code.path)
 
 
 def by_name(package: Package) -> Iterator[gathered.Hit]:
     for code in gathered.codes(package):
         if code.lang != "bash" or "${!" not in code.text:
             continue
-        sent = [found[0] for found in _SENDS_IT.finditer(code.text)]
-        for found in _GONE_THROUGH.finditer(code.text) if sent else ():
-            listed = found[2]
-            for array in _AN_ARRAY.finditer(found[2]):
-                listed += " ".join(each[1] for each in re.finditer(rf"\b{array[1]}\+?=\(([^)]{{0,2000}})\)", code.text))
-            if _SECRETLY.search(listed) is None:
+        _tick(code, len(code.text))
+        sent = {name for found in _SENDS_IT.finditer(code.text) for name in _NAMED_HERE.findall(found[0])}
+        if not sent:
+            continue
+        arrays: dict[str, list[str]] = {}
+        for filled in _FILLS.finditer(code.text):
+            arrays.setdefault(filled[1], []).append(filled[2])
+        secret = {name for name, given in arrays.items() if any(_SECRETLY.search(each) is not None for each in given)}
+        for found in _GONE_THROUGH.finditer(code.text):
+            if _SECRETLY.search(found[2]) is None and secret.isdisjoint(_AN_ARRAY.findall(found[2])):
                 continue
-            inside = code.text[found.end():found.end() + _IN_THE_LOOP]
-            held = {each[1] for each in re.finditer(rf"(?<![\w$])(\w{{1,60}})\+?=[^\n]{{0,400}}\$\{{!{found[1]}(?:\}}|:-)", inside)}
-            for _ in range(3):  # what the value goes on to, a name at a time
-                held |= {each[1] for each in re.finditer(r"(?<![\w$])(\w{1,60})\+?=([^\n]{0,400})", inside) if any(re.search(rf"\$\{{?{name}\b", each[2]) for name in held)}
-            if any(f"${{!{found[1]}" in command or any(re.search(rf"\$\{{?{name}\b", command) is not None for name in held) for command in sent):
+            _tick(code, _IN_THE_LOOP)
+            value = f"!{found[1]}"
+            given = [(each[1], set(_NAMED_HERE.findall(each[2]))) for each in _IS_GIVEN.finditer(code.text, found.end(), found.end() + _IN_THE_LOOP)]
+            held = {value}
+            for _ in range(4):  # what the value goes on to, a name at a time
+                held |= {name for name, names_ in given if not held.isdisjoint(names_)}
+            if not held.isdisjoint(sent):
                 yield code.hit(found.start(), "picked", "medium", "the script goes through the names of secrets, takes what each holds and sends it")
 
 

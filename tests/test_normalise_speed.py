@@ -18,7 +18,7 @@ ALL_CODE_POINTS = [chr(code) for code in range(0x110000)]
 
 def test_every_table_character_is_a_letter():
     """F2 reads `_TABLE` where 1.23.0 read the letters of a word: the two agree only while each table character is a letter."""
-    assert len(LOOKALIKES) == 65
+    assert len(LOOKALIKES) == 66
     assert all(char.isalpha() and not char.isascii() for char in LOOKALIKES)
 
 
