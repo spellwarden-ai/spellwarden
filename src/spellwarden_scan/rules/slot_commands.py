@@ -45,20 +45,28 @@ _SLOT = re.compile(rf"\b{_KEYS}\b|\w{{1,20}}Command\b|-\w{{0,6}}c\b|\bsh\b|\bdo 
 _BANG = re.compile(r"!`([^`\n]{2,2000})`")
 LISTED = "listed"  # the origin of a source that holds steps of a list as one text
 _UNREAD = "\0"
+_COMMAND = 100_000  # letters of one command that goes on over rows, or stands under another name
 _GENERATE = re.compile(r"\s*//go:generate\s+(.+)")
 _GYP = re.compile(r"\A(?:[^<]|<(?!!@?\())*+<!@?\((.+)\)")  # from the first of a row to the last bracket
 _STRING = re.compile(r"<string\b[^<>]*>([^<]{0,20000})</string\s*>", _I)
-_ASIDES = {"<!--": "-->", "<![CDATA[": "]]>", "<?": "?>", "<!DOCTYPE": ">"}
-_ASIDE = re.compile("|".join(map(re.escape, _ASIDES)), _I)
+_ASIDES = {"<!--": "-->", "<![CDATA[": "]]>", "<?": "?>"}
+_ASIDE = re.compile("|".join(map(re.escape, _ASIDES)))
+_QUOTED_XML = r"\"[^\"]*+\"|'[^']*+'"
+_DOCTYPE = re.compile(rf"<!DOCTYPE(?:[^\[\]\"'<>]|{_QUOTED_XML})*+(?:\[(?:[^\]\"'<]|{_QUOTED_XML}|<!--(?:[^-]|-(?!->))*+-->|<\?(?:[^?]|\?(?!>))*+\?>|<)*+\]\s*)?>")
 _ARRAY = re.compile(r"<key\b[^<>]*>\s*ProgramArguments\s*</key\s*>\s*<array\b[^<>]*>((?:\s*<string\b[^<>]*>[^<]{0,20000}</string\s*>)*+)", _I)
 
 
 def _of_plist(text: str) -> Iterator[tuple[int, str]]:
     """The text behind `-c`, and the arguments of a program as one command. Comments go, `<![CDATA[...]]>` is the text in it, and both keep their rows."""
     parts, at, never = [], 0, set[str]()
+    # a file has one, before everything but comments and instructions
+    kind = re.compile(r"(?:\ufeff|\s|<!--(?:[^-]|-(?!->))*+-->|<\?(?:[^?]|\?(?!>))*+\?>)*+(?=<!DOCTYPE)").match(text)
+    whole = _DOCTYPE.match(text, kind.end()) if kind is not None else None
+    if whole is not None:
+        text = text[:whole.start()] + "\0" * whole[0].count("\n") + text[whole.end():]
     while (found := _ASIDE.search(text, at)) is not None:
-        opens = found[0].upper()
-        closes = "]>" if opens == "<!DOCTYPE" and "[" in text[found.end():found.end() + 400].partition(">")[0] else _ASIDES[opens]
+        opens = found[0]
+        closes = _ASIDES[opens]
         end = text.find(closes, found.end()) if closes not in never else -1
         if end < 0:  # no reader of XML takes such a file: the rest stays as it is
             never.add(closes)
@@ -156,12 +164,13 @@ class _Row(str):
 def _of_yaml(lines: list[str]) -> Iterator[tuple[int, str]]:
     held: int | None = None  # how far in the slot stands whose rows or items follow
     block, begun = False, 0
-    known = given_names.anchors(lines)
+    known = given_names.anchors(lines, _COMMAND)
 
     def said(value: str, number: int, indent: int) -> Iterator[tuple[int, str]]:
         if not value.startswith(("[", "{", "*", "|", ">")):
             yield number, _plain(value)
-        for text in given_names.stands_for(value, lines, number - 1, indent, known):
+        texts = given_names.stands_for(value, lines, number - 1, indent, known, _COMMAND)
+        for text in texts if texts is not None else [_UNREAD]:
             yield from ((number, each.strip()) for each in text.split("\n") if each.strip())
 
     for number, row in enumerate(lines, 1):

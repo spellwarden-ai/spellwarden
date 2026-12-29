@@ -5,6 +5,7 @@ a name that an earlier step hands on (`>> $GITHUB_ENV`).
 file that no parser takes still has them. One name can be set in several places, and which of them holds is not worked out: each value is read."""
 from __future__ import annotations
 
+import bisect
 import re
 from collections.abc import Callable, Iterator
 
@@ -14,6 +15,7 @@ from spellwarden_scan.rules import put_in
 VALUES = 8  # of one name that are read
 _KNOWN = 40  # of one name that are kept
 _LONG = 4_000  # letters of one value
+_CUT = "\0cut"  # among the values of a name: there is more than is kept
 _NAME = r"[A-Za-z_][\w-]{0,80}"
 _TEXT = r"\"(?:[^\"\\\n]|\\.)*+\"|'(?:[^'\n]|'')*+'"
 _LIST = r"\[[^\]\[{\n]*+\]"
@@ -45,9 +47,9 @@ def _depth(row: str) -> int:
     return len(row) - len(row.lstrip())
 
 
-def _below(rows: list[str], first: int, indent: int) -> list[str]:
+def _below(rows: list[str], first: int, indent: int, most: int = _LONG) -> list[str]:
     """The rows that stand further in than the name above them, and one letter more than a value may have where there are more."""
-    held, left = list[str](), _LONG
+    held, left = list[str](), most
     for at in range(first, len(rows)):
         if left < -1 or rows[at].strip() and _depth(rows[at]) <= indent:
             break
@@ -68,15 +70,15 @@ def _folded(rows: list[str]) -> str:
     return text
 
 
-def _whole(value: str, rows: list[str], row: int, indent: int) -> list[str]:
+def _whole(value: str, rows: list[str], row: int, indent: int, most: int = _LONG) -> list[str]:
     """What a value that goes on in the rows below it can be: a block, or a text that is folded without a sign for it."""
     if _BLOCK.match(value) is not None:
-        held = _below(rows, row + 1, indent)
+        held = _below(rows, row + 1, indent, most)
         plain = "\n".join(each.strip() for each in held)
         return [plain, _folded(held)] if ">" in value.partition("#")[0] else [plain]
     if not value.strip() or row + 1 >= len(rows) or not rows[row + 1].strip() or _depth(rows[row + 1]) <= indent or _CLOSED.match(value) is not None:
         return [_bare(value)]
-    held = [value.strip(), *(each.strip() for each in _below(rows, row + 1, indent))]
+    held = [value.strip(), *(each.strip() for each in _below(rows, row + 1, indent, most))]
     return [_bare(value), _bare(" ".join(held))]
 
 
@@ -89,28 +91,55 @@ def without_marks(value: str) -> tuple[str, str]:
     return (value[marks.end():], marks["anchor"] or "") if marks is not None else (value, "")
 
 
-def anchors(rows: list[str]) -> dict[str, list[str]]:
+def _items(rows: list[str], first: int, indent: int, most: int) -> str:
+    """The commands of a list below its name, each on its row; empty for a list of anything else."""
+    held, left = list[str](), most
+    for row in rows[first:]:
+        text, depth = row.strip(), _depth(row)
+        if left < -1 or text and (depth < indent or depth == indent and not text.startswith("- ")):
+            break
+        if text and not held and re.match(r"- (?![\w-]+:(?:\s|\Z))", text) is None:
+            return ""
+        text = re.sub(r"\A- +(?:[|>][-+\d]*\Z)?", "", text)
+        held.append(text)
+        left -= len(text) + 1
+    return "\n".join(held).strip()
+
+
+Known = dict[str, list[tuple[int, list[str]]]]  # of each name the rows that set it, with what it stands for from there on
+
+
+def anchors(rows: list[str], most: int = _LONG) -> Known:
     """What each `&name` of a YAML file stands for."""
-    held = dict[str, list[str]]()
+    held: Known = {}
     for number, row in enumerate(rows):
         found = _ANCHORED.match(row) if "&" in row else None
         value, name = without_marks(row[found.end():]) if found is not None else ("", "")
-        if name and found is not None and value.lstrip()[:1] not in ("[", "{"):
-            held[name] = _whole(value, rows, number, len(found[1]))
+        if name and found is not None:
+            texts = [] if value.lstrip()[:1] in ("[", "{") else _whole(value, rows, number, len(found[1]), most) if value.strip() else [_items(rows, number + 1, len(found[1]), most)]
+            held.setdefault(name, []).append((number, [text for text in texts if text]))
     return held
 
 
-def stands_for(value: str, rows: list[str], number: int, indent: int, known: dict[str, list[str]]) -> list[str]:
-    """What a value is when it is an alias, or goes on in the rows below it; empty for one that is what it shows."""
+def _named_before(alias: str, number: int, known: Known) -> list[str] | None:
+    """What an alias stands for on this row: the last anchor of its name before it. None where the file shows none."""
+    places = known.get(alias, [])
+    at = bisect.bisect_right(places, number, key=lambda place: place[0])
+    return places[at - 1][1] if at else None
+
+
+def stands_for(value: str, rows: list[str], number: int, indent: int, known: Known, most: int) -> list[str] | None:
+    """What a value is when it is an alias, or goes on in the rows below it; empty for one that is what it shows, None for one that is not known to its end."""
     alias = _ALIAS.match(value)
-    return known.get(alias[1], []) if alias is not None else _whole(value, rows, number, indent)[1:]
+    texts = _named_before(alias[1], number, known) if alias is not None else _whole(value, rows, number, indent, most)[1:]
+    return None if texts is None or any(len(text) > most for text in texts) else texts
 
 
 def _pairs(text: str) -> Iterator[tuple[str, str]]:
     """Each name with what is set for it, as the commands name it."""
     rows = text.split("\n")
     row = at = 0
-    anchors = dict[str, list[str]]()
+    known = anchors(rows) if "&" in text else {}
     above: list[tuple[int, str]] = []  # the names that a row stands below, each with how far in it begins
     for found in _ROW.finditer(text):
         if found["name"] is None:
@@ -129,9 +158,8 @@ def _pairs(text: str) -> Iterator[tuple[str, str]]:
             marks = _MARKED.match(value)
             value = value[marks.end():] if marks is not None else value
             alias = _ALIAS.match(value)
-            whole = anchors.get(alias[1], [""]) if alias is not None else [] if value.lstrip()[:1] == "[" else _whole(value, rows, row, indent) if found["sign"] == ":" else [_bare(value)]
-            if marks is not None and marks["anchor"]:
-                anchors[marks["anchor"]] = whole
+            named = _named_before(alias[1], row, known) if alias is not None else None
+            whole = (named if named is not None else [_CUT]) if alias is not None else [] if value.lstrip()[:1] == "[" else _whole(value, rows, row, indent) if found["sign"] == ":" else [_bare(value)]
             if len(whole) > 1 or alias is not None or _BLOCK.match(value) is not None:
                 for each in whole:
                     yield name, each
@@ -168,9 +196,6 @@ def _word(value: str, pattern: re.Pattern[str], put: Callable[[re.Match[str]], s
     """The value as a word of the shell, in which nothing but what a workflow puts in is worked out."""
     filled = put_in.readings(value, pattern, lambda found: f"\0{put(found)}\0", room)
     return ["".join(f'"{part}"' if number % 2 else _quoted(part) for number, part in enumerate(text.split("\0")) if part) or "''" for text in filled.texts], filled.whole
-
-
-_CUT = "\0cut"  # among the values of a name: there is more than is kept
 
 
 def _of(package: Package, path: str) -> dict[str, dict[str, None]]:

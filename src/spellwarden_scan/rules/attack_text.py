@@ -131,8 +131,8 @@ class Pipe:
 
     @functools.cached_property
     def last_shell(self) -> int:
-        """The last stage that is a shell without a program of its own; -1 for none."""
-        return max((step.stage for step in self.steps if step.name in SHELLS and not _programs(step)), default=-1)
+        """The last stage that is a shell not surely with a program of its own; -1 for none."""
+        return max((step.stage for step in self.steps if step.name in SHELLS and not _own_program(step)), default=-1)
 
     @functools.cached_property
     def target(self) -> str:
@@ -1300,15 +1300,34 @@ def _printed(step: Step, programs: list[str]) -> Iterator[str]:
         yield from _readings(told) if told is not None else ()
 
 
-_A_FILE = re.compile(r"(?!/+(?:dev|proc)/)[\w./~@-]+")
+_NO_VALUE = re.compile(r"-[abefhiklmnprtuvxBCEHPT]+")  # options that take no value
+_WITH_A_VALUE = re.compile(r"[-+][abefhiklmnprtuvxBCEHPT]*[oO]")
+
+
+def _own_program(step: Step) -> str:
+    """`c` for a shell that surely runs the word behind its `-c`, `file` for one that surely runs a file. Empty for every other call: what it is
+    given to read may be its program then. Said only of options that are known and of a plain name."""
+    words = list(step.words)
+    at = 0
+    while at < len(words):
+        if _WITH_A_VALUE.fullmatch(words[at]) is not None and re.fullmatch(r"[a-z_]+", "".join(words[at + 1:at + 2])) is not None:
+            at += 2
+        elif _NO_VALUE.fullmatch(words[at]) is not None:
+            at += 1
+        else:
+            break
+    word = words[at] if at < len(words) else ""
+    if at + 1 < len(words) and re.fullmatch(r"-[abefhiklmnprtuvxBCEHPT]*c[abefhiklmnprtuvxBCEHPT]*", word) is not None:
+        return "c"
+    if re.fullmatch(r"[\w./~@][\w./~@-]*", word) is None:
+        return ""
+    names = posixpath.normpath(posixpath.join(step.folder or "", word)).strip("/").split("/")
+    return "" if ".." in names or {"dev", "proc", "fd", "stdin"} & set(names) else "file"
 
 
 def _has_a_script(step: Step) -> bool:
-    """`bash -x a.sh <<< text`: the text is data of a.sh. Only what is surely such a call counts: options without a value and the name of a file."""
-    if not any(kid.type == "herestring_redirect" for kid in step.node.children):
-        return False
-    word = next((word for word in step.words if re.fullmatch(r"-[abefhiklmnprtuvxBCEHPT]+", word) is None), "-")
-    return word[:1] != "-" and ".." not in word and _A_FILE.fullmatch(word) is not None
+    """`bash -x a.sh <<< text`: the text is data of a.sh."""
+    return any(kid.type == "herestring_redirect" for kid in step.node.children) and _own_program(step) == "file"
 
 
 _HOLE = re.compile(r"(?<!%)%[sb]")

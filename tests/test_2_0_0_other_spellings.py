@@ -146,3 +146,48 @@ def test_a_step_in_every_form_of_yaml(value):
     text = f"x: &gone {GONE}\ny: &rows |\n  echo a\n  {GONE}\njobs:\n  a:\n    steps:\n    - run: {value}\n"
     assert "SW-SKL-006" in _seen({FLOW: text})
     assert "SW-SKL-006" in _seen({".gitlab-ci.yml": text.replace("steps:\n    - run:", "script:\n    -")})
+
+
+@pytest.mark.parametrize("kind", [
+    "<!DOCTYPE a [<!ENTITY b 'x'> ] >", "<!DOCTYPE a [<!ENTITY b ']>'><!ENTITY c '<!--'>]>", "<!DOCTYPE a [<!-- ' ]> --><!ENTITY c '<!--'>\n]\n>", "<!-- a --><?b?><!DOCTYPE a PUBLIC \"-//A>//\" \"b\">", "<!DOCTYPE a [",
+    "<!DOCTYPE a [<!ENTITY b '", "<!DOCTYPE a><!DOCTYPE b [<!ENTITY c '<!--'>",
+])
+def test_the_document_type_hides_no_command(kind):
+    assert "SW-SKL-006" in _seen({"a.plist": f"{kind}\n<array><string>/bin/sh</string><string>-c</string><string>{GONE}</string></array>\n"})
+
+
+@pytest.mark.parametrize("text", [
+    f"echo '{GONE}' | bash <(true) -", f"echo '{GONE}' | bash -s <(true)", f"echo '{GONE}' | bash - -c x", f"echo '{GONE}' | bash /dev/stdin -c x", f"echo '{GONE}' | bash -eo pipefail",
+    f"cd /dev; bash stdin <<< '{GONE}'", f"cd /; bash dev/stdin <<< '{GONE}'", f"cd /; bash ./dev/fd/0 <<< '{GONE}'",
+])
+def test_a_shell_that_may_read_its_input(text):
+    assert _seen({"a.sh": f"#!/bin/bash\n{text}\n"}) & BOTH
+
+
+@pytest.mark.parametrize("text", [f"echo '{GONE}' | bash a.sh", f"echo '{GONE}' | bash -eo pipefail -c 'cat'", f"echo '{GONE}' | sh -c 'wc -l'"])
+def test_a_shell_that_surely_does_not(text):
+    assert "SW-SKL-052" not in _seen({"a.sh": f"#!/bin/bash\n{text}\n"})
+
+
+STEP = "jobs:\n  a:\n    steps:\n    - run: *c\n"
+
+
+def test_an_alias_is_the_last_anchor_before_it():
+    assert "SW-SKL-006" in _seen({FLOW: f"x: &c {GONE}\n{STEP}y: &c echo a\n"})
+    assert "SW-SKL-006" in _seen({FLOW: f"x: &c echo a\ny: &c {GONE}\n{STEP}"})
+    assert "SW-SKL-006" not in _seen({FLOW: f"x: &c {GONE}\ny: &c echo a\n{STEP}"})
+
+
+@pytest.mark.parametrize("items", [f"\n  - echo a\n  - {GONE}", f"\n- echo a\n- {GONE}", f"\n  - |\n    echo a\n    {GONE}"])
+def test_a_list_of_commands_under_another_name(items):
+    assert "SW-SKL-006" in _seen({".gitlab-ci.yml": f".x: &c{items}\njob:\n  script: *c\n"})
+
+
+@pytest.mark.parametrize("text", [f"x: {{a: &c {GONE}}}\n{STEP}", "x: &c |\n" + "  echo aaaaaaaaaaaaaaaaaaaaaaaa\n" * 4000 + STEP])
+def test_an_alias_that_is_not_known_to_its_end_is_told(text):
+    assert any(each.rule_id == "SW-SKL-051" and "not read in full" in each.evidence for each in _found({FLOW: text}))
+
+
+def test_a_long_folded_step_is_read():
+    rows = "        echo aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa &&\n" * 300
+    assert "SW-SKL-006" in _seen({FLOW: f"jobs:\n  a:\n    steps:\n    - run: >\n{rows}        rm -rf\n        ~/Documents\n"})
