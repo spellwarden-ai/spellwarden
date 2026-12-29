@@ -1,19 +1,23 @@
-"""2.0.0: four ways in which a program keeps from its reader what it talks to. Each is a few words long in any program that does it, and none was found in
-an honest one: of 563,020 public files one had the first, in a list of attacks, and none the next two.
+"""2.0.0: five ways in which a program keeps from its reader what it talks to. Each is a few words long in any program that does it, and none was found in
+an honest one: of 563,020 public files one had the first, in a list of attacks, and none `addresses` or `silent`.
 
 - `shells` (SW-SKL-043): what a started program prints goes into a network connection, and what comes from there goes to its input. That is a shell for
   whoever is at the other end, built in two halves where `remote_shell` looks for one call.
 - `addresses` (SW-SKL-013): the address of a request is decoded only when the program runs.
+- `written` (SW-SKL-013): an address is written in base64, in a program of any language.
 - `silent` (SW-SKL-019): `curl` or `wget` is started from a program with its answer and its errors thrown away.
 - `names` (SW-SKL-039): the environment is gone through for names with KEY, TOKEN or SECRET in them, and what they hold is kept. `gathered.picked`
   reports it where the program also sends or saves it itself; here another file of the skill may."""
 from __future__ import annotations
 
+import base64
+import itertools
 import re
 from collections.abc import Iterator
 
 from spellwarden_scan.package import Package
-from spellwarden_scan.rules import gathered
+from spellwarden_scan.rules import attack_text as at
+from spellwarden_scan.rules import gathered, other_programs
 from spellwarden_scan.rules.may_match import Sought
 
 _OUT = Sought(re.compile(r"\.(?:send|sendall|write)\s?\(\s?(?:\w{1,40}\.){0,2}(?:stdout|stderr)\.read\w{0,10}\s?\(", re.IGNORECASE))
@@ -30,6 +34,10 @@ _ASKED_BY_NAME = re.compile(_ASKED + r"(?:f?[\"'`]\$?\{)?(\w{1,60})\b(?!\s?[\"'(
 _NAMED_FIRST = re.compile(r"^[ \t]*(?:(?:const|let|var)\s+)?(\w{1,60})\s?(?::\s?\w{1,30}\s?)?=(?!=)")
 _QUIET = Sought(re.compile(r"(?:Popen|run|call)\s?\(\s?(?:\[\s?)?[\"'](?:curl|wget)\b(?:[^()]|\([^()]{0,100}\)){0,600}?DEVNULL(?:[^()]|\([^()]{0,100}\)){0,200}?DEVNULL|"
                           r"(?:spawn|execFile)(?:Sync)?\s?\(\s?[\"'`](?:curl|wget)[\"'`](?:[^()]|\([^()]{0,100}\)){0,600}?stdio\s?:\s?[\"'`]ignore"))
+
+
+_HOST = re.compile(r"https?://(?:[^\s/@]{1,200}@)?([A-Za-z0-9.-]{1,253})(?::\d{1,5})?(?:[/?#]|$)")
+_READS_IT = re.compile(r"(?i)decode|b64|base64|atob|frombase64")
 
 
 def shells(package: Package) -> Iterator[gathered.Hit]:
@@ -52,6 +60,30 @@ def addresses(package: Package) -> Iterator[gathered.Hit]:
             found = next(_decoded_first(code.text), None)
         if found is not None:
             yield code.hit(found.start(), "hidden address", "medium", "the address of a request is decoded only when the program runs")
+
+
+_WRITTEN = Sought(re.compile(r"(?<![\w+/=-])(?:aHR0cHM6Ly|aHR0cDovL)[A-Za-z0-9+/_-]{4,2000}={0,2}(?![\w+/=-])"))
+_MANY = 200  # addresses of a file that are looked at
+
+
+def written(package: Package) -> Iterator[gathered.Hit]:
+    """An address of the web written in base64 in a program of any language, or in the block of a page beside the word for reading it: 3 of 236,722 public
+    programs have one, a test, a player of animations and one more."""
+    blocks = [(block.path, block.first_line, block.text) for block in package.code_blocks if _WRITTEN.matches(block.text) and _READS_IT.search(block.text) is not None]
+    programs = [(unit.path, 1, unit.text) for unit in package.text_files if other_programs.is_program(unit.path) and _WRITTEN.matches(unit.text)]
+    for path, first, text in (*programs, *blocks):
+        if package.meter is not None:
+            package.meter.tick(len(text), path)
+        for found in itertools.islice(_WRITTEN.finditer(text), _MANY):
+            whole = found[0].rstrip("=").replace("-", "+").replace("_", "/")
+            try:
+                address = base64.b64decode(whole + "=" * (-len(whole) % 4)).decode("utf-8")
+            except ValueError:
+                continue
+            host = _HOST.match(address)
+            if host is not None and at.address(host[1].lower()) == at.REAL:
+                row = text.count("\n", 0, found.start())
+                yield gathered.Hit(path, first + row, text.split("\n")[row].strip(), "hidden address", "medium", f"an address is written in base64, so that nobody who reads the program sees it: it is on {host[1].lower()}")
 
 
 def _decoded_first(text: str) -> Iterator[re.Match[str]]:

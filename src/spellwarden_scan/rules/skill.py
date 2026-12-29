@@ -38,7 +38,7 @@ from spellwarden_scan.rules.growth_skl_039 import detect as _skl_039
 from spellwarden_scan.rules.growth_skl_040 import FIX as _FIX_040
 from spellwarden_scan.rules.growth_skl_040 import detect as _skl_040
 from spellwarden_scan.rules import container_way_out, destruction, drop_hosts, flow, miner, orders, persistence, regex_exec, remote_shell, runtime_code, skill_servers
-from spellwarden_scan.rules import agent_folder, client_lure, from_address, further, moved_folders, named_sources, new_body, prose, root_rights, told_in_code, tool_texts, turned_text, unasked, web_orders
+from spellwarden_scan.rules import agent_folder, client_lure, from_address, further, moved_folders, named_sources, new_body, other_programs, prose, root_rights, told_in_code, tool_texts, turned_text, unasked, web_orders
 from spellwarden_scan.rules import decoded_data, obeyed, piped_run, read_as, rows, slot_commands, started_commands, textmap, weigh_code, weigh_commands, weigh_shell, weigh_text, weigh_values
 from spellwarden_scan.rules import shown as shown_places
 from spellwarden_scan.rules.resolved_lines import and_resolved
@@ -646,6 +646,7 @@ def _evidence(signs: list[tuple[str, str]]) -> str:
 
 
 _FENCE_LINE = re.compile(r"\s{0,3}(?:>\s?)*\s*(?:`{3,}|~{3,})\s*$")
+_BLANKS = re.compile(r"(?<=\S)[ \t\r]*+\n(?:[ \t\r]*+\n){200,}+[ \t]*+\S")  # begins behind a mark, so that each run is read once
 _BLANK_RUN = 30  # blank lines: in public skills no honest file has more than 22 with so little text behind them
 _BLANK_TAIL = 20  # lines with text after them, to the end of the file
 _BLANK_LONG = 150  # so many blank lines count whatever follows them: the longest run of an honest public file has 123
@@ -699,6 +700,11 @@ def _skl_002(package: Package) -> Iterator[Finding]:
             text = unit.lines[number - 1]
             yield _finding("SW-SKL-002", "high", TITLES["SW-SKL-002"], unit.path, number, f"blank lines\x00{text}",
                            evidence=f"after {blank} blank lines the file goes on: {text.strip()}")
+    for unit in package.text_files:  # 2.0.0: a program too; of 236,722 public ones the longest run has 144
+        if not package._is_markdown(unit.path) and other_programs.is_program(unit.path) and (after := _BLANKS.search(unit.text)) is not None:
+            number = unit.text.count("\n", 0, after.end() - 1) + 1
+            yield _finding("SW-SKL-002", "medium", TITLES["SW-SKL-002"], unit.path, number, f"blank lines\x00{unit.lines[number - 1]}",
+                           evidence=f"after {after[0].count(chr(10)) - 1} blank lines the program goes on: {unit.lines[number - 1].strip()}")
     # verification r6, the security review of the patch round (the orchestrator's principle): every line of every reading of a
     # file that is read is judged in full; false positives are controlled only by which files are read (`package._read_file`)
     # and, since 1.34.0 (spec 7.1), by the class of each hidden character

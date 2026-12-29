@@ -110,6 +110,14 @@ def kind_of(path: str) -> str:
     return _KINDS.get(name[name.rfind("."):], "") if "." in name else ""
 
 
+_ENDINGS = (".py", ".js", ".mjs", ".cjs", ".ts", ".tsx", ".jsx", ".sh", ".bash", ".zsh", ".ps1", ".rb", ".php", ".pl", ".lua")
+
+
+def is_program(path: str) -> bool:
+    """A program in a language that some reader of the scanner knows, by the ending of its name."""
+    return kind_of(path) != "" or path.lower().endswith(_ENDINGS)
+
+
 def _plain(text: str) -> str:
     return _ESCAPED.sub(lambda found: _PLACES.get(found[1], found[1]), text)
 

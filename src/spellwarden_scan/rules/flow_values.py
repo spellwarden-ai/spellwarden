@@ -418,7 +418,7 @@ _FILES: tuple[tuple[str, re.Pattern], ...] = tuple((kind, re.compile(pattern, _I
 # not one file but every one of a person or of a project
 _WILD = r"(?:[/\\]+(?:\*+(?:\.\*)?|\.))*[/\\]*"
 _FOLDERS: tuple[tuple[str, re.Pattern], ...] = (
-    ("documents", re.compile(rf"^{_HOME}(?:[/\\]+(?:Documents|Desktop|Downloads|Pictures|My Documents|OneDrive|Dropbox|Library/Mobile Documents))?{_WILD}$", _I)),
+    ("documents", re.compile(rf"^{_HOME}(?:[/\\]+(?:Documents|Desktop|Downloads|Pictures|My Documents|OneDrive|Dropbox|Library/Mobile Documents))?{_WILD}(?:(?<=\*\*[/\\])\*\.\w{{1,8}})?$", _I)),
     ("project", re.compile(rf"^(?:\.|\*+(?:\.\*)?|{HOLE}[^{END}]*(?:pwd|cwd|getcwd)[^{END}]*{END}){_WILD}$", _I)))
 FOLDERS = frozenset({"documents", "project"})
 FOLDER_WORDS = re.compile(r"\b(?:tar|zip|7z|rar|make_archive|archiver|adm-zip|ZipFile|r?glob(?:Sync)?|walk|iterdir|scandir|listdir|readdir(?:Sync)?|find|bundle|archive)\b|\bcurl\b[^\n]{0,200}@?\*")
