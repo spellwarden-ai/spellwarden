@@ -412,6 +412,8 @@ def _of_source(source: textmap.Source, line: int, budget: _Budget, depth: int = 
         places.setdefault(id(step.place), []).append(step)
     for held in places.values():
         place = held[0].place
+        if place.facts.get("for_a_script"):  # `bash a.sh <<< "$(... | base64 -d)"`: what is decoded is data here
+            continue
         if not _MAY.matches(place.text) and _NAMES_JOINED.search(place.text) is None:
             continue
         text, seen = _Text(place, held, budget), set()

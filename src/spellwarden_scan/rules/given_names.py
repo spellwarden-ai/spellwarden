@@ -176,7 +176,7 @@ def _of(package: Package, path: str) -> dict[str, dict[str, None]]:
         if "$" in text:
             if package.meter is not None:
                 package.meter.tick(4 * len(text), path)
-            for name, value in _pairs(text, yaml_tree.where_needed(package, path, text) if path.lower().endswith((".yml", ".yaml")) else []):
+            for name, value in _pairs(text, yaml_tree.documents(package, path, text) if path.lower().endswith((".yml", ".yaml")) else []):
                 if not name:
                     put_in.cut(package, path, 1)
                     continue

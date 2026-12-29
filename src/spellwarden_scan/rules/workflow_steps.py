@@ -4,7 +4,6 @@ The structure is read by the YAML reader, since a row does not say which step it
 shell code (`slot_commands`). Under `.github` nothing else reads these files, so a step read here is not read as shell code too; elsewhere both are."""
 from __future__ import annotations
 
-import itertools
 import re
 from collections.abc import Iterator
 
@@ -86,8 +85,9 @@ def of(package: Package) -> tuple[list[textmap.Source], dict[str, list[range]]]:
             continue
         steps = list(_steps(text, documents))
         own = unit.path.startswith(".github/") or "/.github/" in unit.path
-        for (first, last), each in itertools.groupby(sorted(steps, key=lambda step: step[:2]), key=lambda step: step[:2]):
-            if own and all(step[4] for step in each):
+        shell = {row for first, last, _lang, _program, alone in steps if not alone for row in range(first, last + 1)} if own else set()
+        for first, last in dict.fromkeys(step[:2] for step in steps if own and step[4]):
+            if shell.isdisjoint(range(first, last + 1)):  # a row can hold more than one step
                 rows.setdefault(unit.path, []).append(range(first, last + 1))
         for first, _last, lang, program, _alone in dict.fromkeys(step for step in steps if step[2]):
             filled = _filled(program, lang, put_in.room(package, unit.path))

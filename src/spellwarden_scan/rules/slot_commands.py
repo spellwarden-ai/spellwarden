@@ -21,6 +21,7 @@ _I = re.IGNORECASE
 _KEYS = r"(?:run|script|cmd|cmds|command|commands|entry|entrypoint|shell|exec|args|runcmd|bootcmd|before_script|after_script|script_before|postStart|preStop|lifecycle_command)"
 _YAML = re.compile(rf"(\s*(?:-\s+)?)([\"']?){_KEYS}\2\s*:(?:\s+(.*)|\s*)\Z", _I)
 _KEY = re.compile(_KEYS, _I)
+_BETWEEN_BRACES = re.compile(rf"(?:\A|[\s:\[,])\{{(?!\{{)[^#]*?[\"']?\b{_KEYS}[\"']?\s*:", _I)
 _ITEM = re.compile(r"(\s*)-\s+(.*)\Z")
 _BLOCK = re.compile(r"[|>][+-]?\d?[+-]?\s*(?:#.*)?\Z")
 _TEXT = r"(?<!\\)\"((?:[^\"\\]|\\.){1,4000})\"|(?<!\\)'((?:[^'\\]|\\.){1,4000})'"
@@ -166,11 +167,15 @@ class _Row(str):
 
 def _of_tree(text: str, documents: list[yaml.Node]) -> Iterator[tuple[int, str]]:
     """The commands of a YAML file as its own reader sees them, each where it is written: at its anchor, for one that an alias names."""
-    rows = yaml_tree.Rows(text)
+    rows, left = yaml_tree.Rows(text), _LETTERS  # aliases can make a list longer than its file
     for node in yaml_tree.under(documents, _KEY):
         number = rows.of(node.start_mark.index)
         if isinstance(node, yaml.SequenceNode):  # `command: [rm, -rf, x]` is one command, `script: [a, b]` two, and each is read by itself too
             words = [each.value for each in node.value if isinstance(each, yaml.ScalarNode)]
+            left -= sum(map(len, words)) + len(words)
+            if left < 0:
+                yield number, _UNREAD
+                return
             yield number, " ".join(map(textmap.quote, words))
         elif node.style == "|":
             held = node.value.split("\n")
@@ -185,11 +190,11 @@ def _of_yaml(lines: list[str], documents: list[yaml.Node] | None) -> Iterator[tu
     block, begun = False, 0
 
     def said(value: str, number: int, indent: int) -> Iterator[tuple[int, str]]:
-        if given_names.is_alias(value):
+        if given_names.is_alias(value) or value.startswith(("[", "{")) and not value.startswith("{{"):
             if documents is None:
                 yield number, _UNREAD
             return
-        if not value.startswith(("[", "{", "|", ">")):
+        if not value.startswith(("{", "|", ">")):
             yield number, _plain(value)
         for text in given_names.folded(value, lines, number - 1, indent, _COMMAND):
             yield from [(number, _UNREAD)] if text == given_names.CUT else ((number, each.strip()) for each in text.split("\n") if each.strip())
@@ -203,6 +208,8 @@ def _of_yaml(lines: list[str], documents: list[yaml.Node] | None) -> Iterator[tu
             yield number, _Row.of(row.strip(), begun)
             continue
         begun = 0
+        if documents is None and _BETWEEN_BRACES.search(row) is not None:
+            yield number, _UNREAD
         for value in _values(row, _FLAGGED):
             yield number, value
         slot = _YAML.match(row)
@@ -278,7 +285,7 @@ def _of(package: Package, unit: TextFile, kind: str) -> Iterator[tuple[int, str]
     lines = [line[:_ROW] for line in unit.lines]
     if kind == "yaml":
         text = "\n".join(unit.lines)
-        documents = yaml_tree.where_needed(package, unit.path, text)
+        documents = yaml_tree.documents(package, unit.path, text)
         # in the order of the rows, which the readers of a whole file go by
         yield from sorted([*_of_yaml(lines, documents), *_of_tree(text, documents or [])], key=lambda each: each[0])
     elif kind == "rows":

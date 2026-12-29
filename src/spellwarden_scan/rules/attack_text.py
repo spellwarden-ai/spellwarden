@@ -1272,7 +1272,7 @@ def _programs(step: Step) -> list[str]:
                 found.extend(itertools.islice((each for each in words[index + 2:] if words[index + 1][:1] in ("-", "+") and each[:1] not in ("-", "+")), 2))
                 break
         found.extend(word.partition("=")[2] for word in words if word.startswith(("--command=", "--session-command=")))
-    if name in SHELLS and step.fed is not None and not _has_a_script(step):
+    if name in SHELLS and step.fed is not None:  # a script that is named can still take it for its program
         found.append(step.fed)
     if name in SHELLS or name in ("source", "."):
         found.extend(word for word in words if word.startswith("<("))
@@ -1328,7 +1328,7 @@ def _runs_its_c(step: Step) -> bool:
     return more and re.fullmatch(r"-[abefhiklmnprtuvxBCEHPT]*c[abefhiklmnprtuvxBCEHPT]*", word) is not None
 
 
-def _has_a_script(step: Step) -> bool:
+def has_a_script(step: Step) -> bool:
     """`bash -x a.sh <<< text`: the text is data of a.sh. Said only of a plain name that nothing else in a text names, where nothing makes a link or a pipe."""
     if step.place.depth or not any(kid.type == "herestring_redirect" for kid in step.node.children):
         return False
@@ -1466,6 +1466,8 @@ def _inside(step: Step) -> Iterator[Step]:
             source = textmap.Source(place.path, "bash", "bash", text, step.line, place.source.meter)
             inner = Place(place.path, "bash", text, step.line, place.document, source, target, place.depth + 1, True, place.every)
             inner.facts.update(read=read, left=left, asked=asked, own=place.facts["own"])
+            if text == step.fed and has_a_script(step):
+                inner.facts["for_a_script"] = True
             yield from steps(inner)
             place.facts.setdefault("programs", []).extend(inner.facts.get("programs", ()))
             if inner.facts.get("past"):

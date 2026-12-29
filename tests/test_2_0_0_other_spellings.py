@@ -113,7 +113,7 @@ def test_every_text_that_may_be_the_program_is_read(text):
     assert _seen({"a.sh": f"#!/bin/bash\n{text}\n"}) & BOTH
 
 
-@pytest.mark.parametrize("text", [f"bash a.sh <<< '{GONE}'", f"bash -x ./a.sh <<< '{GONE}'", f"echo \"$(printf '{GONE}')\""])
+@pytest.mark.parametrize("text", [f"echo \"$(printf '{GONE}')\""])
 def test_what_is_only_data_is_no_program(text):
     assert "SW-SKL-052" not in _seen({"a.sh": f"#!/bin/bash\n{text}\n"})
 
@@ -238,3 +238,31 @@ def test_a_hostile_property_list_is_read_quickly(piece):
         start = time.perf_counter()
         _found({"a.plist": text})
         assert time.perf_counter() - start < 15.0
+
+
+def test_a_list_that_aliases_make_long_is_told():
+    text = f"x: &a {'b' * 50_000}\njobs:\n  a:\n    steps:\n    - run: [{', '.join(['*a'] * 5000)}]\n"
+    assert any("not read in full" in each.evidence for each in _found({FLOW: text}))
+
+
+@pytest.mark.parametrize("text", [
+    f"x: &\u00e9 {GONE}\njobs:\n  a:\n    steps:\n    - run: *\u00e9\n", f"x: &(c {GONE}\njobs:\n  a:\n    steps:\n    - run: *(c\n", "jobs:\n  a:\n    steps:\n    - run:\n        [rm, -rf, ~/Documents]\n",
+    f"jobs:\n  a:\n    steps:\n    - \"r\\x75n\": {GONE}\n", f"jobs:\n  a:\n    steps:\n    - ? run\n      : {GONE}\n",
+    f"jobs:\n  a:\n    steps: [{{run: 'import os', shell: python}}, {{run: {GONE}, shell: bash}}]\n",
+])
+def test_every_file_is_read_by_its_tree(text):
+    assert "SW-SKL-006" in _seen({FLOW: text})
+
+
+@pytest.mark.parametrize("step", ["run: [rm, -rf, ~/Documents]", "- {name: a, run: rm -rf ~/Documents}", "run: {a: b}"])
+def test_what_a_broken_file_does_not_show_is_told(step):
+    assert any("not read in full" in each.evidence for each in _found({FLOW: f"x: [\njobs:\n  {step}\n"}))
+
+
+def test_a_template_is_not_told():
+    assert not any("not read in full" in each.evidence for each in _found({"a.yaml": "x: [\ncommand: {{ .Values.command }}\nargs: {{- toYaml .Values.args }}\n"}))
+
+
+@pytest.mark.parametrize("text", [f"cd /tmp; echo . /dev/std''in > $(printf a.sh); bash a.sh <<< '{GONE}'", f"bash a.sh <<< '{GONE}'"])
+def test_what_a_script_is_given_is_read_too(text):
+    assert _seen({"a.sh": f"#!/bin/bash\n{text}\n"}) & BOTH

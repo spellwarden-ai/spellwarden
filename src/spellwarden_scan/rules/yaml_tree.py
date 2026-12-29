@@ -15,11 +15,23 @@ from spellwarden_scan.package import Package
 
 MOST = 400_000  # letters of a file whose structure is read
 _PAIRS = 200_000  # steps from a name to what stands below it, in one file
-_NEEDED = re.compile(r"(?:^|[\s,\[{])[&*][\w./-]|(?:^|\s)!\S|:[ \t]+[\[{]", re.M)
 
 
 class _Loader(yaml.SafeLoader):
-    """A name can be given again further down, and stands for the last text before it: YAML allows that, and this reader of it did not."""
+    """A name can be given again further down, and stands for the last text before it, and it can hold any letter: YAML allows both, and this reader of
+    it did not."""
+
+    def scan_anchor(self, TokenClass: Any) -> Any:  # noqa: N803 (the name it has there)
+        start = self.get_mark()
+        self.forward()
+        length = 0
+        while self.peek(length) not in "\0 \t\r\n\x85\u2028\u2029,[]{}":
+            length += 1
+        if not length:
+            raise yaml.YAMLError("a name without letters")
+        value = self.prefix(length)
+        self.forward(length)
+        return TokenClass(value, start, self.get_mark())
 
     def compose_node(self, parent: yaml.Node | None, index: Any) -> yaml.Node | None:
         event = self.peek_event()
@@ -41,11 +53,6 @@ def documents(package: Package, path: str, text: str) -> list[yaml.Node] | None:
             except (yaml.YAMLError, RecursionError, ValueError):
                 pass
     return held[path]
-
-
-def where_needed(package: Package, path: str, text: str) -> list[yaml.Node] | None:
-    """The same for a file with something in it that its rows do not show; no tree for any other, which its rows give in full."""
-    return documents(package, path, text) if _NEEDED.search(text) is not None else []
 
 
 class Rows:
