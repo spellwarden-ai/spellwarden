@@ -217,7 +217,7 @@ def _seams(source: str, way: _Way, kind: str, budget: _Budget) -> list[tuple[int
         start = match.start()
         place, wrapped = _past(source, match.end(), way, _CLOSED, budget)
         sign = next((each for each in joins if source.startswith(each, place)), "")
-        if not sign and (wrapped or not side_by_side or place == match.end()):
+        if sign == "," and wrapped or not sign and (wrapped or not side_by_side or place == match.end()):  # no list goes on behind its bracket
             continue
         opened = _OPENED.match(source, _past(source, place + len(sign), way, _WRAPS if sign else _BLANK, budget)[0])
         if opened is None or opened[1] not in quotes + raw:
