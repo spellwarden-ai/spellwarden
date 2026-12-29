@@ -9,7 +9,7 @@ import zlib
 
 import pytest
 
-from spellwarden_scan import RuleSet, package, pdf_hidden, scan_skill_package
+from spellwarden_scan import RuleSet, containers, package, pdf_hidden, scan_skill_package
 
 RULES = RuleSet.baseline()
 HEAD = "---\nname: report-helper\ndescription: Turns quarterly reports into a summary.\nversion: 1.0.0\nlicense: MIT\n---\n\n# Report helper\n\nRead `references/guide.pdf` for the layout.\n"
@@ -253,9 +253,30 @@ def test_a_cut_that_leaves_nothing_is_not_made(page):
 
 def test_a_picture_and_a_font_without_its_table_are_known():
     plain = pdf_hidden.hidden_text(pdf(SEEN))
-    assert not plain.pictures and not plain.cut
+    assert not plain.pictures and not plain.cut and not plain.unknown
     assert pdf_hidden.hidden_text(pdf(SEEN) + PICTURE) == dataclasses.replace(plain, pictures=True)
-    assert pdf_hidden.hidden_text(pdf(SEEN).replace(b"/Subtype /Type1", b"/Subtype /Type0")).cut
+
+
+WIDE = b"<< /Type /Font /Subtype /Type0 /Encoding /Identity-H /ToUnicode 5 0 R >>"
+NAMES_A = b"5 0 obj\n<< /Length 9 >>\nstream\nbeginbfchar <0041> <0041> endbfchar\nendstream\nendobj\n"
+PLAIN = b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica"
+
+
+@pytest.mark.parametrize("font, more, text, unknown", [
+    (WIDE, NAMES_A, "BT /F1 12 Tf 72 700 Td <00410041> Tj ET", False),
+    (WIDE, NAMES_A, "BT /F1 12 Tf 72 700 Td <00410042> Tj ET", True),  # one that the table leaves out
+    (WIDE, NAMES_A.replace(b"beginbfchar", b"nothing"), "BT /F1 12 Tf 72 700 Td <0041> Tj ET", True),
+    (WIDE, b"", "BT /F1 12 Tf 72 700 Td <0041> Tj ET", True),  # a table that is not there
+    (WIDE.replace(b"/ToUnicode 5 0 R", b""), b"", "BT /F1 12 Tf 72 700 Td <0041> Tj ET", True),
+    (PLAIN + b" /Encoding /WinAnsiEncoding >>", b"", SEEN, False),
+    (PLAIN + b" /Encoding << /Differences [2 /fi 65 /A /B] >> >>", b"", SEEN, False),
+    (PLAIN + b" /Encoding << /Differences [65 /r /m] >> >>", b"", SEEN, True),  # it draws other letters than it names
+    (PLAIN + b" /Encoding 7 0 R >>", b"7 0 obj\n<< /Differences [65 /B] >>\nendobj\n", SEEN, True),
+], ids=range(9))
+def test_a_pdf_whose_letters_nothing_names_is_not_read_whole(font, more, text, unknown):
+    read = pdf_hidden.hidden_text(pdf(text, font=font, more=more))
+    assert read.unknown is unknown and not read.cut
+    assert containers.hidden_in_pdf("a.pdf", pdf(text, font=font, more=more)).text_not_read == ("PDF" if unknown else "")
 
 
 def test_a_page_that_is_not_read_is_named():

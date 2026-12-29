@@ -1516,10 +1516,10 @@ def hidden_in_pdf(path: str, data: bytes, tick: Callable[[int], None] | None = N
     hidden = pdf_hidden.hidden_text(data, tick, budget)
     named = ((pdf_hidden.CERTAIN, hidden.certain), (pdf_hidden.LIKELY, hidden.likely), (pdf_hidden.SHOWN, hidden.shown))
     parts = tuple(TextPart(name, text) for name, text in named if text)
-    if not parts and not hidden.cut:
+    if not parts and not hidden.cut and not hidden.unknown:
         return None
     return Container(path, "document", "pdf", (), (), texts=parts, sha256=hashlib.sha256(data).hexdigest(),
-                     text_not_read="PDF" if hidden.cut else PICTURES if hidden.pictures else "")
+                     text_not_read="PDF" if hidden.cut or hidden.unknown else PICTURES if hidden.pictures else "")
 
 
 def _biff12(raw: bytes, first: int | None = None) -> bool:

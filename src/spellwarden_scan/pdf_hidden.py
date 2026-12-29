@@ -64,6 +64,9 @@ _NO_LETTER = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]")
 _PICTURE_ENDS = re.compile(rb"\sEI\b")
 _PICTURE = re.compile(rb"/Subtype\s{0,4}/Image\b")
 _WIDE = re.compile(rb"/Subtype\s{0,4}/Type0\b")
+_ENCODED_IN = re.compile(rb"/Encoding\s{1,4}(\d{1,9})\s{1,4}\d{1,5}\s{1,4}R")
+_DIFFERENT = re.compile(rb"/Differences\s{0,4}\[([^\]]{0,20000})")
+_NUMBERED = re.compile(rb"(\d{1,5})|/([^\s()<>\[\]{}/%]{1,60})")
 _ORDINARY = (b"FlateDecode", b"Fl", b"ASCII85Decode", b"A85", b"ASCIIHexDecode", b"AHx")
 
 
@@ -89,6 +92,7 @@ class Budget:
     shown: int = SHOWN_KEPT
     tables: int = TABLES_MAX
     cut: bool = False  # whether a table was not read to its end
+    unknown: bool = False  # whether a page draws a character that no table of its font names
 
     def share(self) -> Budget:
         """What one PDF may take, so that a large one leaves something for the next."""
@@ -115,10 +119,16 @@ class _State:
 class _Codes:
     width: int = 1
     known: dict[int, str] = field(default_factory=dict)
+    own: bool = False  # whether the font numbers its characters its own way and has no table that names them
 
     def text(self, raw: bytes) -> str:
         codes = (int.from_bytes(raw[at:at + self.width], "big") for at in range(0, len(raw), self.width))
         return "".join(self.known.get(code, "") for code in codes)
+
+    def names_all(self, raw: bytes) -> bool:
+        """Whether it names every character of `raw`."""
+        codes = (int.from_bytes(raw[at:at + self.width], "big") for at in range(0, len(raw), self.width))
+        return not self.own and all(code in self.known for code in codes)
 
 
 def _times(one: tuple[float, ...], other: tuple[float, ...]) -> tuple[float, ...]:
@@ -252,8 +262,9 @@ class _Page:
             return
         fonts = self.fonts.get(self.state.font) or [None]
         self.budget.tokens -= len(raw) * len(fonts) // 4 + len(self.places) // 2
-        texts = [raw.decode("cp1252", "ignore") if codes is None else codes.text(raw) for codes in fonts]
-        text = max(texts, key=lambda each: sum(map(str.isalnum, each)))
+        texts = [(raw.decode("cp1252", "ignore") if codes is None or codes.own else codes.text(raw), codes) for codes in fonts]
+        text, by = max(texts, key=lambda each: sum(map(str.isalnum, each[0])))
+        self.budget.unknown |= by is not None and not by.names_all(raw)
         text = text.encode("utf-8", "ignore").decode("utf-8").replace("\ufeff", "")  # a table can name half a character
         if hidden:
             self.budget.kept -= len(text)
@@ -403,11 +414,12 @@ _DRAWS = re.compile(rb"\b(?:BT|Do)\b")
 @dataclass(frozen=True)
 class Hidden:
     """The text a PDF does not show, a line for each line of it: `certain` where nothing on the page can make it seen, `likely`
-    elsewhere. `cut` says that a bound ended the reading."""
+    elsewhere. `cut` says that a bound ended the reading, `unknown` that its pages draw characters nothing in it names."""
     certain: str = ""
     likely: str = ""
     shown: str = ""
     cut: bool = False
+    unknown: bool = False
     pictures: bool = False
 
 
@@ -527,8 +539,7 @@ def hidden_text(data: bytes, tick: Callable[[int], None] | None = None, budget: 
     except (_Past, OverflowError):
         budget.cut = True
     whole.pay(had, budget)
-    unknown = any(_WIDE.search(head) and not _TO_UNICODE.search(head) for head in says.values())  # a font without its characters
-    return Hidden(_lines(made, True), _lines(made, False), _lines(made, None), budget.cut or unknown,
+    return Hidden(_lines(made, True), _lines(made, False), _lines(made, None), budget.cut, budget.unknown,
                   any(_PICTURE.search(head) for head in says.values()))
 
 
@@ -559,7 +570,7 @@ def _fonts(says: dict[int, bytes], streams: dict[int, tuple[bytes, bytes]], budg
                     made[table] = _codes(streams[table][1], budget)
                 tables[number] = made[table]
             elif b"/Font" in head and b"/Subtype" in head:
-                tables[number] = None
+                tables[number] = _Codes(own=True) if _own_numbers(head, says) else None
             else:
                 others.add(number)
                 continue
@@ -567,6 +578,23 @@ def _fonts(says: dict[int, bytes], streams: dict[int, tuple[bytes, bytes]], budg
         if len(known) < 8 and not any(each is tables[number] for each in known):
             known.append(tables[number])
     return fonts
+
+
+def _own_numbers(head: bytes, says: dict[int, bytes]) -> bool:
+    """Whether the font `head`, which has no table of characters, draws another letter than the one a code stands for."""
+    if _WIDE.search(head) is not None:
+        return True
+    apart = _ENCODED_IN.search(head)
+    listed = _DIFFERENT.search(says.get(int(apart[1]), b"") if apart is not None else head)
+    code = 0
+    for number, name in _NUMBERED.findall(listed[1]) if listed is not None else ():
+        if number:
+            code = int(number)
+            continue
+        if len(name) == 1 and code != name[0]:
+            return True
+        code += 1
+    return False
 
 
 def _within(one: _Box, other: _Box) -> _Box:

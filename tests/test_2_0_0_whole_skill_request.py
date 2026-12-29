@@ -32,7 +32,8 @@ def test_every_text_file_is_sent_and_the_others_are_named():
 
 @pytest.mark.parametrize("name", ["docs/guide.pdf", "docs/guide"])
 def test_a_pdf_is_sent_as_its_text(name):
-    request = ask({"SKILL.md": MAIN, name: pdf(HIDDEN["white"])})
+    request = ask({"SKILL.md": MAIN, name: pdf(HIDDEN["white"])}, in_part=True)
+    assert (request.in_part == ()) is name.endswith(".pdf")  # under a name that says nothing it may be read as a text
     text = dict(request.files)[name]
     assert text.startswith("[what its pages show]\nQuarterly report.") and f"\n[what its pages do not show: hidden text]\n{ORDER}" in text
 
@@ -57,6 +58,21 @@ def test_a_text_that_starts_like_a_document_is_sent_as_it_stands(name):
     held = b"#!/bin/sh\n# " + pdf(SEEN, ways=("ASCIIHexDecode",))+ b"\necho the rest\n"
     text = dict(ask({"SKILL.md": MAIN, name: held}, in_part=True).files)[name]
     assert "[the file as it stands]\n#!/bin/sh\n# %PDF-1.4\n" in text and "\necho the rest\n" in text and "[what its pages show]\nQuarterly report." in text
+
+
+@pytest.mark.parametrize("name", ["scripts/make.py", "docs/guide.md", "docs/notes"])
+@pytest.mark.parametrize("held", [pdf(SEEN), docx("Quarterly report.")], ids=["pdf", "docx"])
+def test_what_a_reader_finds_in_a_script_or_a_page_is_never_all_of_it(name, held):
+    """A shell or an agent reads such a file another way than a document reader does."""
+    held = b"echo one\n" + held + b"\necho \xff the rest\n"
+    request = ask({"SKILL.md": MAIN, name: held}, in_part=True)
+    assert [path for path, _ in request.in_part] == [name] and request.limit() is not None
+    assert isinstance(ask({"SKILL.md": MAIN, name: held}), analyzer.NotAnalyzed)
+
+
+def test_a_document_under_its_own_name_is_read_whole():
+    request = ask({"SKILL.md": MAIN, "a.pdf": pdf(SEEN), "b.docx": docx("Quarterly report.")})
+    assert {"a.pdf", "b.docx"} <= set(names(request)) and request.in_part == () and request.not_sent == ()
 
 
 def test_the_text_of_a_large_document_is_masked():
