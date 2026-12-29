@@ -261,7 +261,8 @@ def _written(raw: bytes) -> str:
 def table_of(table: bytes, budget: Budget) -> Codes:
     """The characters that the table of a font names. One that holds something else than its rows is a guess as a whole, and so is
     a code that it names twice in two ways: another reader may take the other one."""
-    codes, twice, odd = Codes(), set[int](), _NO_SPACE in table or b"(" in _SAID.sub(b"", table)
+    marks, table = table.count(b"beginbf") + table.count(b"endbf"), _SAID.sub(b" ", table)
+    codes, twice, odd, blocks = Codes(), set[int](), _NO_SPACE in table or b"(" in table, 0
 
     def name(made: dict[int, str]) -> None:
         twice.update(code for code, text in made.items() if codes.known.get(code, text) != text)
@@ -272,7 +273,7 @@ def table_of(table: bytes, budget: Budget) -> Codes:
         at = table.find(b"end" + block[1], block.end())
         before = table[max(block.start() - 4000, 0):block.start()].replace(b"\r", b"\n")
         in_a_comment = b"%" in before.rpartition(b"\n")[2] or b"\n" not in before and block.start() > 4000
-        steps, odd = steps - 1, odd or in_a_comment
+        steps, blocks, odd = steps - 1, blocks + 1, odd or in_a_comment
         if steps <= 0:
             budget.cut = True
             break
@@ -298,7 +299,7 @@ def table_of(table: bytes, budget: Budget) -> Codes:
                 end = ord(start[-1])
                 name({first + more: start[:-1] + chr(min(end + more, 0x10FFFF)) for more in range(many)})
         odd = odd or not _nothing(table[last:at])
-    codes.guessed, codes.all_guessed = frozenset(twice), odd
+    codes.guessed, codes.all_guessed = frozenset(twice), odd or marks != 2 * blocks  # each belongs to a block that was read
     return codes
 
 

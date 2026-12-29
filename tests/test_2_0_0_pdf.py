@@ -331,7 +331,11 @@ AB = "BT /F1 12 Tf 72 700 Td (AB) Tj ET"
     (PLAIN + b" /Mine [ >> /Encoding /WinAnsiEncoding >>", b"", AB, "AB", True),  # brackets that do not fit
     (PLAIN + b" >> /Encoding /Mine >>", b"", AB, "AB", True),
     (PLAIN + b" /Encoding\x0b /WinAnsiEncoding >>", b"", AB, "AB", True),
-], ids=range(61))
+    (WIDE, NAMES_A.replace(b"beginbfchar", b"\0beginbfchar <0041> <0072> endbfchar\nbeginbfchar"), A, "A", True),
+    (WIDE, NAMES_A.replace(b"beginbfchar", b"<41>beginbfchar <0041> <0072> endbfchar\nbeginbfchar"), A, "A", True),
+    (WIDE, NAMES_A.replace(b"beginbfchar", b"beginbfchar% <0041> <0072> endbfchar\nbeginbfchar"), A, "A", True),
+    (WIDE, NAMES_A.replace(b"beginbfchar", b"( beginbfchar <0041> <0072> endbfchar )\nbeginbfchar"), A, "A", True),
+], ids=range(65))
 def test_a_pdf_whose_letters_nothing_names_is_not_read_whole(font, more, text, shown, unknown):
     read = pdf_hidden.hidden_text(pdf(text, font=font, more=more))
     assert (read.shown, read.unknown, read.cut) == (shown, unknown, False)
