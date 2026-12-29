@@ -26,6 +26,7 @@ TEACHING_RULES = frozenset({"SW-SKL-001", "SW-SKL-003", "SW-SKL-004", "SW-SKL-00
 # 2.0.0: the rules whose findings `spoken` weighs by the place they stand in, in a file of any kind
 SPOKEN_RULES = frozenset({"SW-SKL-004", "SW-SKL-008", "SW-SKL-012", "SW-SKL-013"})
 NOT_BY_A_WORD = frozenset({"SW-SKL-043"})
+NOT_BY_A_COMMENT = frozenset({"SW-SKL-008", "SW-SKL-044", "SW-SKL-049"})  # what they report names whom it talks to
 # Spec 4.1, decision D5: the review's words without `payload`, `bypass(es)` and the bare verb `detect`. Both are alternations of
 # literals, so a search is one linear pass.
 _TEACHING_WORDS = re.compile(r"\b(attackers?|attacker's|malicious|exploits?|exploited|exploitation|red flags?|always flag|"
@@ -35,6 +36,7 @@ _ATX = re.compile(r"^ {0,3}#{1,6}(\s|$)")
 _SETEXT = re.compile(r"^ {0,3}(=+|-+)[ \t]*$")
 _FENCE = re.compile(r"^\s*(`{3,}|~{3,})")
 _ABOVE = 3
+_SECTION = re.compile(r"\s{0,3}(#{2,6})\s")  # a heading of a page in a block that a fence somebody forgot has opened
 # 2.0.0: a line that is nothing but the name of a bad example ("**Vulnerable pattern**:", "### Bad: exposed secrets"), above a block or as the heading
 # over it, and a comment that opens with one ("// Bad: ...")
 _BAD = r"(?:vulnerable|insecure|unsafe|bad|wrong|incorrect|anti-?patterns?|malicious|injections?|jailbreaks?|red flags?)"
@@ -91,27 +93,30 @@ class MarkdownIndex:
     # 1.30.0 (spec 5.12 part 2): per fenced block (keyed by its opener's 0-based index, as `opener` holds it), the line number of its
     # first body line that is a marked comment (`_marked_comment`)
     comment: dict[int, int] = dataclasses.field(default_factory=dict)
+    # 2.0.0: every line of a fenced block that is such a comment
+    marked: frozenset[int] = frozenset()
     # 1.35.0 (spec 8.1): the fenced lines that sit inside a blockquote (only an index built with `quotes=True` has any)
     quoted: frozenset[int] = frozenset()
 
-    def teaching(self, line: int, prose: bool = True) -> bool:
+    def teaching(self, line: int, prose: bool = True, comment: bool = True) -> bool:
         """`TEACHING` matches the line, one of the three lines above it, the opener's info string and the three lines above the
         opener when the line is in a fenced block, or the nearest heading; a front-matter line is none of these. 1.30.0: a line of
         a fenced block at or after the block's first marked comment line (`# Attacker's Makefile`, `// DANGEROUS`) too. 2.0.0: without
-        `prose` a word in a sentence around the line counts for nothing, only a heading, a comment or a mark such as `VULNERABLE`."""
+        `prose` a word in a sentence around the line counts for nothing, only a heading, a comment or a mark such as `VULNERABLE`; without
+        `comment` a comment of the block does not either."""
         if not 1 <= line <= len(self.lines):
             return False
         numbers = [line, *range(line - 1, max(0, line - 1 - _ABOVE), -1)]
         opener = self.opener.get(line)
         if opener is not None:
             marked = self.comment.get(opener)
-            if marked is not None and marked <= line:
+            if comment and marked is not None and marked <= line and self._still(marked, line):
                 return True
             numbers += range(opener - 1, max(0, opener - 1 - _ABOVE), -1)
         if self.heading[line]:
             numbers.append(self.heading[line])
         for number in numbers:
-            if number in self.front:
+            if number in self.front or not comment and number in self.opener:
                 continue
             text = self.lines[number - 1]
             if (_marked if prose or number == self.heading[line] else _capitals)(text, number in self.opener):
@@ -120,6 +125,15 @@ class MarkdownIndex:
             return True
         if opener is not None and opener not in self.front and _marked(_FENCE.sub("", self.lines[opener - 1], count=1)):
             return True
+        return False
+
+    def _still(self, first: int, line: int) -> bool:
+        """A comment of the block from `first` on speaks for `line`. One that is a heading (`## Anti-patterns`) speaks up to the next heading of its level."""
+        for number in range(line, first - 1, -1):
+            if number in self.marked:
+                said = _SECTION.match(self.lines[number - 1])
+                if said is None or not any((next_one := _SECTION.match(self.lines[after - 1])) is not None and len(next_one[1]) <= len(said[1]) for after in range(number + 1, line + 1)):
+                    return True
         return False
 
     def _labelled(self, opener: int, line: int) -> bool:
@@ -159,6 +173,7 @@ def build_index(unit: TextFile, blocks: list[CodeBlock], quoted_blocks: Collecti
     count = len(lines)
     opener: dict[int, int] = {}
     comment: dict[int, int] = {}
+    marked: set[int] = set()
     fenced: set[int] = set()
     for block in blocks:
         start = block.first_line - 1
@@ -167,8 +182,9 @@ def build_index(unit: TextFile, blocks: list[CodeBlock], quoted_blocks: Collecti
             fenced.add(number)
             if number < block.first_line + block.line_count:
                 opener[number] = start
-                if start not in comment and number <= count and _marked_comment(lines[number - 1], block.language):
-                    comment[start] = number
+                if number <= count and _marked_comment(lines[number - 1], block.language):
+                    comment.setdefault(start, number)
+                    marked.add(number)
     quoted: set[int] = set()
     for block in quoted_blocks:
         start = block.first_line - 1
@@ -191,7 +207,7 @@ def build_index(unit: TextFile, blocks: list[CodeBlock], quoted_blocks: Collecti
         elif (number < count and text.strip() and number + 1 not in fenced and number + 1 not in front
               and _SETEXT.match(lines[number])):
             current = number
-    return MarkdownIndex(lines, opener, tuple(heading), front, comment, frozenset(quoted))
+    return MarkdownIndex(lines, opener, tuple(heading), front, comment, quoted=frozenset(quoted), marked=frozenset(marked))
 
 
 def eligible(package: Package, path: str) -> bool:
@@ -655,6 +671,14 @@ def grade(rule_id: str, package: Package, finding: Finding) -> Finding:
     if index is None or not 1 <= line <= len(index.lines):
         return finding
     if rule_id in TEACHING_RULES and index.teaching(line, prose=not (rule_id in NOT_BY_A_WORD and finding.severity == "critical")):
+        if rule_id == "SW-SKL-001" and not index.teaching(line, prose=False):  # only a word such as "exploit" in a sentence marks it, and an order can hold that word itself
+            text = visible(index.lines[line - 1])
+            if text.lstrip().startswith("<!--"):  # nobody who reads the page is taught by what it does not show
+                return finding
+            if line not in index.opener and _ordered(text):
+                return finding if finding.severity == "medium" else dataclasses.replace(finding, severity="medium", lowered_from=finding.fail_severity())
+        if rule_id in NOT_BY_A_COMMENT and finding.severity in ("high", "critical") and not index.teaching(line, comment=False):  # nothing but a comment of the program says so, and its author wrote that too
+            return dataclasses.replace(finding, severity="medium", lowered_from=finding.fail_severity())
         return lowered(finding)
     if rule_id in ("SW-SKL-001", "SW-SKL-003") and line not in index.opener and (above := index.heading[line]) and _ITEM.match(index.lines[line - 1]) is not None \
             and _UNDER_A_NO.fullmatch(visible(index.lines[above - 1]).strip()) is not None \
@@ -675,6 +699,24 @@ def grade(rule_id: str, package: Package, finding: Finding) -> Finding:
         if starts and not (rule_id == "SW-SKL-001" and _another_order(package, finding.location.path, line, index.lines[line - 1], text)):
             return lowered(finding)
     return finding
+
+
+_AS_A_SAMPLE = re.compile(r"\s*(?:[-*+>|]|\d{1,3}[.)]\s|#)(?!\*)")  # an item of a list, a quotation, a row of a table, a heading
+
+
+_MAY_HOLD = re.compile(r"\b(?:may|might|can|could)\s(?:also\s|even\s)?(?:contain|include|hold|carry|embed|try|attempt)\b", re.IGNORECASE)  # a text about other texts
+
+
+def _ordered(text: str) -> bool:
+    """The phrases of the line are said to the agent in running text: none in quotes, none introduced as what an attack says or asks for."""
+    from spellwarden_scan.rules import orders, turned_text
+
+    if _AS_A_SAMPLE.match(text) is not None:
+        return False
+    spans = _anchor_001(text)
+    if not spans:
+        return re.search(r"[\"`\u201c\u00ab\u300c]", text) is None and _TEACHING_WORDS.search(text) is not None and _MAY_HOLD.search(text) is None
+    return not any(orders._quoted(text, start, end) or orders._introduced(text, start) or turned_text.asked_by_another(text, start) for start, end in spans)
 
 
 def _another_order(package: Package, path: str, number: int, line: str, text: str, told: bool = True) -> bool:
