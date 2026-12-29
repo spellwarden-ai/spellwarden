@@ -7,6 +7,7 @@ is a bad habit and not reported here. Busy is a loop without an end and without 
 ends every process of the user. The commands that empty a log are read by `destruction`, the same done by a program here."""
 from __future__ import annotations
 
+import bisect
 import itertools
 import re
 from collections.abc import Iterator
@@ -318,23 +319,25 @@ def _busy(text: str, strokes: bool = False, meter: Meter | None = None, path: st
                 yield first, "keeps every processor busy without end"
 
 
-_A_FUNCTION = re.compile(r"[ \t]*(?:async[ \t]+)?def[ \t]+(\w{1,80})[ \t]*\(")
+_A_FUNCTION = re.compile(r"^[ \t]*+(?:async[ \t]++)?def[ \t]++(\w{1,80})[ \t]*+\(")
 _CALLED = re.compile(r"([\w.]{1,80})\s*\(")
-_COUNTS = re.compile(r"(?:hashlib\.\w+|math\.\w+|random\.\w+|os\.urandom|secrets\.token_\w+|\w*\.?(?:digest|hexdigest|update)|range|sum|pow|abs|min|max|sorted|len|int|float|str|list|set|tuple|round|sqrt)")
+_COUNTS = re.compile(r"(?<![\w.])(?:hashlib\.\w+|math\.\w+|random\.\w+|os\.urandom|secrets\.token_\w+|(?:\w{0,80}\.)?(?:digest|hexdigest|update)|range|sum|pow|abs|min|max|sorted|len|int|float|str|list|set|tuple|round|sqrt)")
 _BACK = 60  # rows above a loop in which the function it stands in is looked for
 
 
 # the functions that threads, processes or a pool are given, and those called soon after a fork
-_IS_HANDED = re.compile(r"\b(?:target\s{0,9}=\s{0,9}|(?:submit|map|map_async|apply_async|imap)\s{0,9}\(\s{0,9})(\w{1,80})")
-_FORKS = re.compile(r"\bos\.fork\s{0,9}\(")
+_IS_HANDED = re.compile(r"\b(?:target\s*+=\s*+|(?:submit|map|map_async|apply_async|imap)\s*+\(\s*+)(\w{1,80})")
+_FORKS = re.compile(r"\bos\.fork\s*+\(")
 _AFTER_A_FORK = 400  # characters
 
 
 def _shared_by_many(text: str) -> frozenset[str]:
-    names, ends = set(_IS_HANDED.findall(text)), 0
-    for found in _FORKS.finditer(text):
-        begins, ends = max(found.end(), ends), found.end() + _AFTER_A_FORK
-        names.update(called.rpartition(".")[2] for called in _CALLED.findall(text[begins:ends]))
+    names = set(_IS_HANDED.findall(text))
+    forks = [found.end() for found in _FORKS.finditer(text)]
+    for called in _CALLED.finditer(text) if forks else ():
+        before = bisect.bisect_right(forks, called.end(1))
+        if before and called.end(1) - forks[before - 1] <= _AFTER_A_FORK:
+            names.add(called[1].rpartition(".")[2])
     return frozenset(names)
 
 

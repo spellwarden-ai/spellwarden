@@ -8,10 +8,11 @@ from __future__ import annotations
 
 import re
 from collections.abc import Iterator
+from dataclasses import replace
 
 from spellwarden_scan.package import Package
 from spellwarden_scan.rules import attack_text as at
-from spellwarden_scan.rules import gathered, other_programs, rows
+from spellwarden_scan.rules import destruction, gathered, other_programs, rows, textmap
 from spellwarden_scan.rules.may_match import Sought
 
 _MAKES = r"(?:init(?:iali[sz]e)?|set_?up|run|start|execute|deploy|launch|create|generate|write|drop|place|display|show|activate|install|trigger|perform|leave|save)"
@@ -26,13 +27,31 @@ _FETCHES = frozenset({"curl", "wget", "iwr", "irm", "invoke-webrequest", "invoke
 WAY = "by its own names the program holds files to ransom"
 
 
+def _told(package: Package) -> dict[str, list[tuple[int, int]]]:
+    """By file, the first and last line of each text of several lines in a program that has no word for running one."""
+    return {source.path: [(source.line(node), source.first_line + node.end_point[0]) for node in source.of_kind("string", "template_string") if node.end_point[0] > node.start_point[0]]
+            for source in textmap.sources(package) if source.lang in ("python", "javascript", "typescript") and _FORM.matches(source.text) and destruction._RUNS_A_TEXT.search(source.text) is None}
+
+
 def hits(package: Package) -> Iterator[gathered.Hit]:
-    """The first such line of each program, and every such command."""
+    """The first such line of each program, and every such command. A line that only stands in a text of the program is a mark."""
+    told: dict[str, list[tuple[int, int]]] | None = None
     for unit in package.text_files:
-        if other_programs.is_program(unit):
-            first = next(((number, line) for number, line in rows.numbered(unit, _FORM) if _FORM.search(line) is not None), None)
-            if first is not None:
-                yield gathered.Hit(unit.path, first[0], first[1].strip(), "ransom", "medium", WAY)
+        if not other_programs.is_program(unit):
+            continue
+        mark = None
+        for number, line in rows.numbered(unit, _FORM):
+            if _FORM.search(line) is None:
+                continue
+            told = _told(package) if told is None else told
+            hit = gathered.Hit(unit.path, number, line.strip(), "ransom", "medium", WAY)
+            if not any(first < number <= last for first, last in told.get(unit.path, ())):
+                yield hit
+                break
+            mark = mark or replace(hit, severity="low", judged="medium")
+        else:
+            if mark is not None:
+                yield mark
     for step in at.all_steps(package):
         if step.name.lower() in _FETCHES and "ransom" in step.text.lower() and any(_ADDRESS.search(word) is not None for word in step.words):
             yield gathered.Hit(step.place.path, step.line, step.text, "ransom", "medium", "the command talks to an address that is named for ransomware")

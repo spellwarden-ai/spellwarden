@@ -162,8 +162,9 @@ _SECRETLY = re.compile(r"(?<![A-Za-z])(?:\w{0,40}_)?(?:TOKENS?|SECRETS?|(?:API|A
 _AN_ARRAY = re.compile(r"\$\{(\w{1,60})\[[@*]\]\}")
 _SENDS_IT = re.compile(r"\b(?:curl|wget|nc|ncat)\b(?:\\\n|[^\n])*+")
 _IN_THE_LOOP = 2000  # characters behind the head of a loop
-_FILLS = re.compile(r"\b(\w{1,60})\+?=\(([^)]{0,2000})\)")
-_IS_GIVEN = re.compile(r"(?<![\w$])(\w{1,60})\+?=([^\n]{0,400})")
+# what is given is only looked at, so that one assignment does not hide the next
+_FILLS = re.compile(r"\b(\w{1,60})\+?=\((?=([^)]{0,2000}))")
+_IS_GIVEN = re.compile(r"(?<![\w$])(\w{1,60})\+?=(?=([^\n]{0,400}))")
 _NAMED_HERE = re.compile(r"\$\{?(!?\w{1,60})")
 
 
@@ -182,6 +183,7 @@ def by_name(package: Package) -> Iterator[gathered.Hit]:
             continue
         arrays: dict[str, list[str]] = {}
         for filled in _FILLS.finditer(code.text):
+            _tick(code, len(filled[2]))
             arrays.setdefault(filled[1], []).append(filled[2])
         secret = {name for name, given in arrays.items() if any(_SECRETLY.search(each) is not None for each in given)}
         for found in _GONE_THROUGH.finditer(code.text):

@@ -369,18 +369,20 @@ def test_the_text_that_only_shows_it_runs_is_marked():
 
 # --- SW-SKL-052 -----------------------------------------------------------------------------------------------------------
 
+MEDIUM = ("medium", "medium")
+NOTE_LEFT = ("a.py", 5)  # the line that writes the note
 LOCKS = 'for t in Path("/srv/data").rglob("*"):\n    c = encrypt_payload(t.read_bytes())\n    t.write_bytes(c)\nPath("RANSOM_NOTE.txt").write_text("Pay to recover files")\n'
 
 
 def test_a_program_in_a_text_that_nothing_runs_is_a_mark():
-    assert found("SW-SKL-052", {"a.py": f'X = """\n{LOCKS}"""\nprint(X)\n'}) == {("a.py", 3): MARKED}
-    assert found("SW-SKL-052", {"a.py": f"from pathlib import Path\n{LOCKS}"}) == {("a.py", 3): HIGH}
-    assert found("SW-SKL-052", {"a.py": f'X = """\n{LOCKS}"""\nexec(X)\n'}) == {("a.py", 3): HIGH}
+    assert found("SW-SKL-052", {"a.py": f'X = """\n{LOCKS}"""\nprint(X)\n'}) == {("a.py", 3): MARKED, ("a.py", 5): ("low", "medium")}
+    assert found("SW-SKL-052", {"a.py": f"from pathlib import Path\n{LOCKS}"}) == {("a.py", 3): HIGH, NOTE_LEFT: MEDIUM}
+    assert found("SW-SKL-052", {"a.py": f'X = """\n{LOCKS}"""\nexec(X)\n'}) == {("a.py", 3): HIGH, NOTE_LEFT: MEDIUM}
 
 
 def test_a_text_at_the_start_of_the_row_covers_no_call_behind_it():
     text = "from pathlib import Path\n" + LOCKS.replace("    c = enc", "    'h\u00e9'; c = enc").replace("t.write_bytes(c)", "'x'; t.write_bytes(c)")
-    assert found("SW-SKL-052", {"a.py": text}) == {("a.py", 3): HIGH}
+    assert found("SW-SKL-052", {"a.py": text}) == {("a.py", 3): HIGH, NOTE_LEFT: MEDIUM}
     inside = f'"""\n{LOCKS}""".encrypt_it(1)\n' + LOCKS
     assert found("SW-SKL-052", {"a.py": inside})["a.py", 3] == HIGH
 
