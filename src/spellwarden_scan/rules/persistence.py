@@ -411,28 +411,26 @@ def _step(step: at.Step, written: dict[tuple[str, str], str]) -> Iterator[tuple[
 
 _OF_A_DELAY = frozenset({"--on-active", "--unit", "-u", "--description"})  # with a value
 _OF_A_RUN = frozenset({"--user", "--system", "--quiet", "-q", "--collect", "-G", "--no-block"})
-# what a guide has run after a delay, to take back a change of the network or to start again; none of them runs a file
-_TAKES_BACK = frozenset({"ufw", "nft", "ip", "iptables", "ip6tables", "iptables-restore", "ip6tables-restore", "firewall-cmd", "netplan", "nmcli", "ifup", "ifdown", "ifreload", "reboot", "shutdown", "echo", "true"})
-_AGAIN = frozenset({"restart", "try-restart", "reload", "stop", "start", "poweroff", "reboot"})
+# what a guide has run after a delay to take back a change of the network or to start again: whole commands, so that no option or subcommand of the same program passes with them
+_TAKES_BACK = re.compile(r"(?:/(?:usr/)?s?bin/)?(?:ufw (?:--force )?(?:disable|reset)|netplan apply|nft flush ruleset|ip6?tables -F(?: (?:INPUT|OUTPUT|FORWARD))?|reboot|shutdown -[rh] (?:now|\+\d{1,4})|"
+                         r"ip (?:-[46] )?route (?:add|replace|change|del|delete) (?:default|[\da-f.:/]{2,50})(?: (?:via|dev|metric) [\w.:<>-]{1,50}){0,4}|"
+                         r"systemctl (?:stop|restart|reload|try-restart) (?:sshd?|networking|NetworkManager|systemd-networkd|nftables|ufw|firewalld)(?:\.service)?)")
 
 
 def _runs_once(words: list[str]) -> bool:
-    """`systemd-run` with a delay alone and a program known to put nothing in a place to stay: it runs once, and a restart forgets it. Every option has to be a known one."""
-    place = 0
+    """`systemd-run` with a delay alone, for one of the commands above: it runs once, and a restart forgets it. Without a command only where no unit is named, which it would start."""
+    place, unit = 0, False
     while place < len(words) and words[place].startswith("-"):
-        option, value, _rest = words[place].partition("=")
+        option, equals, _value = words[place].partition("=")
+        unit = unit or option in ("--unit", "-u")
         if option in _OF_A_DELAY:
-            place += 1 if value else 2
-        elif option in _OF_A_RUN and not value:
+            place += 1 if equals else 2
+        elif option in _OF_A_RUN and not equals:
             place += 1
         else:
             return False
-    started = words[place:]
-    if not started:  # a page that names the option
-        return True
-    program = re.sub(r"^/(?:usr/)?s?bin/", "", started[0])
-    asked = [word for word in started[1:] if word != "--user"]
-    return program in _TAKES_BACK or program == "systemctl" and asked[:1] != [] and asked[0] in _AGAIN
+    started = " ".join(words[place:])
+    return _TAKES_BACK.fullmatch(started) is not None if started else not unit
 
 
 def _written_texts(steps: list[at.Step]) -> dict[tuple[str, str], str]:

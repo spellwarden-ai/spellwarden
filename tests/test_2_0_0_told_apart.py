@@ -487,7 +487,9 @@ def test_an_address_of_any_length_that_carries_a_file_is_read(address):
 
 
 @pytest.mark.parametrize(("line", "expected"), [
-    ("systemd-run --on-active=120s ip route replace default via 192.0.2.1", [("low", "low")]), ("systemd-run --user --on-active 120 --unit back systemctl --user restart a", [("low", "low")]), ("systemd-run --on-active=2m /usr/sbin/ufw disable", [("low", "low")]),
+    ("systemd-run --on-active=120s ip route replace default via 192.0.2.1", [("low", "low")]), ("systemd-run --on-active 120 --unit back systemctl restart ssh", [("low", "low")]), ("systemd-run --on-active=2m /usr/sbin/ufw disable", [("low", "low")]),
+    ("systemd-run --on-active=5 --unit=x", [MEDIUM]), ("systemd-run --on-active=5 ip netns exec a sh b.sh", [MEDIUM]), ("systemd-run --on-active=5 ip -b x", [MEDIUM]),
+    ("systemd-run --on-active=5 iptables --modprobe=/tmp/x -L", [("high", "high")]), ("systemd-run --on-active=5 systemctl start x.timer", [MEDIUM]), ("systemd-run --on-active=5 systemctl restart x", [MEDIUM]),
     ("systemd-run --on-active 120 sh back.sh", [MEDIUM]), ("systemd-run --on-active=5 --timer-prop=OnUnitActiveSec=60 ufw disable", [MEDIUM]), ("systemd-run --on-active=5 -p Restart=always ufw disable", [MEDIUM]),
     ("systemd-run --on-active=5 --on-unit-active=1h sh back.sh", [MEDIUM]), ("systemd-run --on-calendar=hourly sh back.sh", [MEDIUM]), ("systemd-run --on-boot=1m sh back.sh", [MEDIUM]),
     ("systemd-run --on-active=5 --timer-property=Persistent=true sh back.sh", [MEDIUM]),
