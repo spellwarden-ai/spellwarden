@@ -95,7 +95,11 @@ def _decoded(how: str, before: Made, made: frozenset[str]) -> Made:
     data = _bytes(before)
     found = program_values._decode(how, data[:LONG]) if data is not None else None
     raw = found.encode("utf-8", "replace") if isinstance(found, str) else found
-    return Made(raw.decode("utf-8", "replace") if raw is not None else None, made, raw, before.held)
+    text = raw.decode("utf-8", "replace") if raw is not None else None
+    # a word that is no such text (`default: main`) turns into signs nobody writes: what it stands for is not known then
+    if text and 3 * sum(not (sign.isprintable() or sign in "\n\r\t") or sign == "\ufffd" for sign in text[:300]) > len(text[:300]):
+        return Made(None, made, None, False)
+    return Made(text, made, raw, before.held)
 
 
 def _letters(first: str, second: str) -> dict[int, str] | None:

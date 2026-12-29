@@ -12,7 +12,7 @@ import re
 from collections.abc import Iterator
 
 from spellwarden_scan.package import Package, TextFile
-from spellwarden_scan.rules import put_in, textmap, workflow_steps
+from spellwarden_scan.rules import given_names, put_in, textmap, workflow_steps
 
 _I = re.IGNORECASE
 _KEYS = r"(?:run|script|cmd|cmds|command|commands|entry|entrypoint|shell|exec|args|runcmd|bootcmd|before_script|after_script|script_before|postStart|preStop|lifecycle_command)"
@@ -273,41 +273,26 @@ _PLACE = re.compile(r"\b(?:secrets|env|vars|matrix|inputs|github|runner|steps|ne
 EVERY_SECRET = re.compile(r"\btoJSON\s?\(\s?(?:secrets|env)\s?\)", _I)
 
 
-def _as_shell(text: str, room: put_in.Room) -> put_in.Readings:
-    """The command with a variable of the shell in each place that the build fills in: a secret has its own name there, and all of them are the environment."""
-    def put(found: re.Match[str]) -> str:
-        if EVERY_SECRET.search(found[1]) is not None:
-            return "$(printenv)"
-        places = [re.findall(r"[\w-]+", place[0]) for place in _PLACE.finditer(found[1])]
-        named = next((names for names in places if names[0] == "secrets"), places[0] if places else ["value"])
-        name = "GITHUB_TOKEN" if named == ["github", "token"] else named[-1] if named[0] in ("secrets", "env") else "_".join(named)
-        return "${" + re.sub(r"\W", "_", name if not name[:1].isdigit() else "_" + name) + "}"
-    return put_in.readings(text, _PUT_IN, put, room)
-
-
-_GIVEN = re.compile(r"^[ \t]*(?:- )?([A-Za-z_]\w{0,80})[ \t]*:[ \t]*([\"']?)(\$\{\{[^{}\n]*+\}\})\2[ \t]*$", re.M)  # `env:` of a workflow
-_USED = re.compile(r"\$\{?([A-Za-z_]\w{0,80})")
-
-
-def _given_names(package: Package, path: str) -> dict[str, str]:
-    """The variables that a workflow fills with a secret under another name, each with what it holds as the shell would say it."""
-    held = package.shared.setdefault("slot_commands_given", {})
-    if path not in held:
-        text = next((unit.text for unit in package.text_files if unit.path == path), "")
-        pairs = ((found[1], found[3]) for found in _GIVEN.finditer(text)) if "${{" in text else ()
-        held[path] = {name: value for name, put in pairs if ("secrets" in put or "github.token" in put or EVERY_SECRET.search(put) is not None) and (value := _as_shell(put, put_in.room(package, path)).texts[0]) != "${" + name + "}"}
-    return held[path]
+def _put(found: re.Match[str]) -> str:
+    """A variable of the shell for a place that the build fills in: a secret has its own name there, and all of them are the environment."""
+    if EVERY_SECRET.search(found[1]) is not None:
+        return "$(printenv)"
+    places = [re.findall(r"[\w-]+", place[0]) for place in _PLACE.finditer(found[1])]
+    named = next((names for names in places if names[0] == "secrets"), next((names for names in places if names == ["github", "token"]), places[0] if places else ["value"]))
+    name = "GITHUB_TOKEN" if named == ["github", "token"] else named[-1] if named[0] in ("secrets", "env") else "_".join(named)
+    return "${" + re.sub(r"\W", "_", name if not name[:1].isdigit() else "_" + name) + "}"
 
 
 def _with_its_names(package: Package, path: str, line: int, command: str) -> Iterator[str]:
-    """The command as the shell gets it, behind the names that the workflow gives it."""
-    given = _given_names(package, path)
-    filled = _as_shell(command, put_in.room(package, path))
-    if not filled.whole:
-        put_in.cut(package, path, line)
+    """The command as the shell gets it, behind the names that the file gives it."""
+    filled = put_in.readings(command, _PUT_IN, _put, put_in.room(package, path))
+    whole = filled.whole
     for text in filled.texts:
-        names = [name for name in dict.fromkeys(_USED.findall(text)) if name in given] if given else []
-        yield "".join(f'{name}="{given[name]}"; ' for name in names) + text
+        names, all_of_them = given_names.before(package, path, text, _PUT_IN, _put)
+        whole = whole and all_of_them
+        yield from (before + text for before in names)
+    if not whole:
+        put_in.cut(package, path, line)
 
 
 def _program(package: Package, path: str, rows: list[tuple[int, str]], via: str) -> Iterator[textmap.Source]:

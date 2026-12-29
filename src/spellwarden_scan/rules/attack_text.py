@@ -1085,6 +1085,9 @@ def _redirects(node: Any, word: Any, around: _Around) -> tuple[list[tuple[str, s
     statement, and the pipe a here-document opens (`cat <<EOF | sh`)."""
     found: list[tuple[str, str, str]] = []
     fed, outer, inner, direct, pipe = None, node, node, True, None
+    for child in node.children:
+        if child.type == "herestring_redirect" and child.named_children:  # `bash <<< '...'`
+            fed = word(child.named_children[-1])
     for above in textread.ancestors(node, around.index):
         if above.type == "redirected_statement":
             if above.children[0] != inner:
@@ -1225,9 +1228,30 @@ def steps(place: Place) -> Iterator[Step]:
             yield from _inside(step)
 
 
+_ROW_ENDS = re.compile(r"\\(?:[nrtvf]|x0[9aAbBcCdD]|0?1[1-5]|u000[9aAbBcCdD])")
+
+
+def with_rows(text: str) -> str:
+    """The text with a real end of a row where one is written as a sign: a check that asks for a whole word sees no `rm` in `a\\nrm`."""
+    return _ROW_ENDS.sub("\n", text) if "\\" in text else text
+
+
+_PRINTED = re.compile(r"\s*(?:\$\(|<\(|`)\s*(?:printf|echo)\s+((?:-[neE]+\s+)*)(.*)[)`]\s*\Z", re.S)
+
+
 def _program_text(step: Step) -> str | None:
-    """The text a command is given to run as shell, None for none."""
+    """The text a command is given to run as shell, None for none. What `$(printf ...)` prints there is such a text too."""
+    text = _given_text(step)
+    printed = _PRINTED.match(text) if text is not None else None
+    return printed[2].replace("\\n", "\n") if printed is not None else text
+
+
+def _given_text(step: Step) -> str | None:
     name, words = step.name, step.words
+    if name == "trap":
+        return words[0] if len(words) > 1 and words[0] not in ("-", "-l", "-p", "") else None
+    if words and words[0].startswith("<(") and (name in SHELLS or name in ("source", ".")):
+        return words[0]
     if name in SHELLS or name == "su" or name == "runuser":
         for index, word in enumerate(words[:-1]):
             if re.fullmatch(r"-[a-zA-Z]*c", word) or word == "--command":

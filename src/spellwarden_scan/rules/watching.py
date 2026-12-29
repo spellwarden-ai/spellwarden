@@ -59,7 +59,8 @@ def _given(handler: re.Match[str]) -> str:
 
 def sends(package: Package) -> Iterator[gathered.Hit]:
     for code in gathered.together(package):
-        taken = next(((what, found) for what, pattern in _TAKES.items() if (found := pattern.search(code.text)) is not None), None)
+        text = code.text.replace("\\n", "; ") if code.lang == "bash" else code.text  # a row of a text that a shell is given, at the same place
+        taken = next(((what, found) for what, pattern in _TAKES.items() if (found := pattern.search(text)) is not None), None)
         send = gathered._sends(code) if taken is not None else None
         if taken is not None and send is None and "clipboard" in taken[0]:  # hardly an honest program holds this beside any way out
             send = both_ends.way_out(code)

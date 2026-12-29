@@ -741,6 +741,7 @@ _WIDE = re.compile(r"(?<![\w.})/])[/~]|[$%*]|[A-Za-z]:[\\/]")
 
 
 def _worth(text: str) -> bool:
+    text = at.with_rows(text)
     return _SAID.matches(text) and (_WIDE.search(text) is not None or _SAID.matches(_ONLY_WIDE.sub(" ", text)))
 
 

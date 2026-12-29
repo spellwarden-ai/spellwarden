@@ -2143,7 +2143,7 @@ def _skl_006_started(package: Package) -> Iterator[Finding]:
     slots = [key for key in slot_commands.commands(package) if started_commands.for_good(key[2])]  # a build cleans up behind itself all day: only what cannot be undone
     by_itself = frozenset(slots)
     in_a_slot = {(path, number) for path, number, _text in slot_commands.commands(package)} - {(source.path, source.first_line) for source in textmap.sources(package) if source.via == "json"}
-    for path, number, text in (*started_commands.of(package), *slots):
+    for path, number, text in (*started_commands.of(package), *started_commands.in_a_text(package, _DESTROYS), *slots):
         if (path, number) in in_a_slot and not started_commands.for_good(text):
             continue
         if not _DESTROYS.search(text) or not _command_destructive(text):

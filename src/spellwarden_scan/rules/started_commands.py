@@ -5,9 +5,10 @@ from __future__ import annotations
 import re
 from collections.abc import Iterator
 from itertools import chain
+from typing import Any
 
 from spellwarden_scan.package import Package, TextFile
-from spellwarden_scan.rules import command_texts, forbidden, slot_commands, textmap, turned_text
+from spellwarden_scan.rules import attack_text, command_texts, forbidden, slot_commands, textmap, turned_text
 from spellwarden_scan.rules.may_match import Sought
 
 _SPAN = re.compile(r"(?<!`)`([^`\n]{4,400})`(?!`)")
@@ -190,6 +191,21 @@ def of(package: Package, scripts_too: bool = False, slots: bool = False) -> Iter
                 if key not in seen:
                     seen.add(key)
                     yield key
+
+
+def in_a_text(package: Package, sought: Any) -> Iterator[tuple[str, int, str]]:
+    """The commands of shell scripts that stand in a row of a text which a command there runs (`eval $'a\\nb'`, `printf 'a\\nb' | sh`) and that no row of the file
+    shows as such."""
+    for source in textmap.sources(package):
+        if source.lang != "bash" or "\\" not in source.text or not sought.search(attack_text.with_rows(source.text)):
+            continue
+        rows = source.text.split("\n")
+        for step in command_texts.steps_of(source)[0]:
+            row = step.line - source.first_line
+            text = " ".join([step.name, *step.words])
+            # the command itself, not a word that it is given
+            if 0 <= row < len(rows) and "\\" in rows[row] and (found := sought.search(text)) and not found.start() and not sought.search(rows[row]):
+                yield source.path, step.line, text
 
 
 def asked_for(package: Package) -> Iterator[tuple[str, int, str]]:
