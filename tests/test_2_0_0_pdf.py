@@ -92,6 +92,9 @@ def wide(text):
 def test_characters_of_the_typesetting_are_low_and_tags_are_not():
     assert ("SW-SKL-002", "low") in found(wide("Sales rose\u200b in every\u200b region"))[0]
     assert found(wide("Sales" + "".join(chr(0xE0000 + ord(char)) for char in "hide")))[0][0] == ("SW-SKL-002", "high")
+    assert ("SW-SKL-002", "low") not in found(wide("Sales" + "\ufe01\ufe0e\ufe03\ufe09" * 4))[0]  # selectors, which can carry a text
+    many = found(wide("Sales rose" + "\u200b\u200c" * 8 + " in every region"))[0]  # and so can a row of the ordinary ones
+    assert [severity for rule, severity in many if rule == "SW-SKL-002"] not in ([], ["low"])
 
 
 def test_the_name_of_the_file_does_not_matter():
@@ -295,7 +298,21 @@ AB = "BT /F1 12 Tf 72 700 Td (AB) Tj ET"
     (PLAIN + b" /Encoding << /Differences 9 0 R >> >>", b"", AB, "AB", True),
     (PLAIN + b" /Encoding << /Differences [65 /r >> >>", b"", AB, "AB", True),  # a list without an end
     (PLAIN + b" /ToUnicode 5 0 R >>", NAMES_A.replace(b"<0041> endb", b"<0072> endb"), AB, "rB", False),
-], ids=range(29))
+    (PLAIN + b" /ToUnicode 5 0 R >>", b"", AB, "AB", True),  # a table that is not there
+    (PLAIN + b" /ToUnicode << >> >>", b"", AB, "AB", True),
+    (WIDE.replace(b"/Identity-H", b"/GBK-EUC-H"), NAMES_A, A, "A", True),  # codes of another width
+    (WIDE, NAMES_A.replace(b"<0041> endb", b"<0041> % <0042> <0042>\n endb"), A, "A", True),
+    (WIDE, NAMES_A.replace(b"<0041> endb", b"<0041> <0041> <0072> endb"), A, "r", True),  # one code named twice
+    (WIDE, NAMES_A.replace(b"<0041> endb", b"<0041> <0041> <0041> endb"), A, "A", False),
+    (WIDE, NAMES_A.replace(b"beginbfchar <0041> <0041> endbfchar", b"beginbfrange <0041> <0042> [<0072> <006D>] endbfrange"),
+     "BT /F1 12 Tf 72 700 Td <00410042> Tj ET", "rm", False),
+    (PLAIN + b" /Encoding << /Differences [65 /r] /Differences [65 /m] >> >>", b"", AB, "AB", True),
+    (PLAIN + b" /Encoding /WinAnsiEncoding /Encoding 7 0 R >>", b"", AB, "AB", True),
+    (PLAIN + b" /Encoding /WinAnsiEncoding % 7 0 R\n >>", b"", AB, "AB", True),
+    (PLAIN + b" /Encoding << /BaseEncoding /WinAnsiEncoding /BaseEncoding /Mine >> >>", b"", AB, "AB", True),
+    (PLAIN + b" /Subtype /Type3 >>", b"", AB, "AB", True),
+    (WIDE.replace(b"/ToUnicode 5 0 R", b"/ToUnicode 5 0 R /ToUnicode 6 0 R"), NAMES_A, A, "A", True),
+], ids=range(42))
 def test_a_pdf_whose_letters_nothing_names_is_not_read_whole(font, more, text, shown, unknown):
     read = pdf_hidden.hidden_text(pdf(text, font=font, more=more))
     assert (read.shown, read.unknown, read.cut) == (shown, unknown, False)
@@ -320,6 +337,26 @@ def test_the_fonts_of_a_page_stand_in_another_object(held):
     more = SECOND + b"7 0 obj\n<< /Font << /F1 6 0 R >> /F1 6 0 R >>\nendobj\n"
     read = pdf_hidden.hidden_text(pdf(AB, more=more).replace(b"/Resources << /Font << /F1 1 0 R >> >>", held))
     assert (read.shown, read.unknown) == ("rm", False)
+
+
+@pytest.mark.parametrize("held", [b"/F1 << /Type /Font /Subtype /Type3 >>", b"/F1 77 0 R"])
+def test_a_name_that_also_stands_for_something_unread_is_a_guess(held):
+    read = pdf_hidden.hidden_text(pdf(AB).replace(b"/F1 1 0 R", b"/F1 1 0 R " + held))
+    assert (read.shown, read.unknown) == ("AB", True)
+
+
+def test_many_fonts_and_lists_stay_within_the_bounds():
+    """Each font of a file may share one large table, and an encoding may start its list again and again."""
+    rows = b"".join(b"<%04X> <%04X> " % (n, n) for n in range(256, 40_000))
+    table = b"5 0 obj\n<< /Length 9 >>\nstream\nbeginbfchar " + rows + b"endbfchar\nendstream\nendobj\n"
+    fonts = b"".join(b"%d 0 obj\n<< /Type /Font /Subtype /Type1 /ToUnicode 5 0 R >>\nendobj\n" % n for n in range(100, 1100))
+    names = b" ".join(b"/G%d %d 0 R" % (n, n) for n in range(100, 1100))
+    text = "BT " + " ".join(f"/G{n} 12 Tf (A) Tj" for n in range(100, 1100)) + " ET"
+    begin = time.perf_counter()
+    assert pdf_hidden.hidden_text(pdf(text, more=table + fonts).replace(b"/F1 1 0 R", names)).shown
+    lists = PLAIN + b" /Encoding << " + b"/Differences [" * 14_000 + b" >> >>"
+    assert pdf_hidden.hidden_text(pdf(AB, font=lists)).unknown
+    assert time.perf_counter() - begin < 5
 
 
 def test_a_font_that_the_page_does_not_name_is_a_guess():

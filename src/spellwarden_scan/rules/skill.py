@@ -703,6 +703,8 @@ _LICENCE_LINE = re.compile(r"\W*(?:licen[cs]ed?\W{0,4}(?:under (?:the )?)?)?(?:M
 
 
 _SHOWN_IN_PDF = f"{SEPARATOR}{pdf_hidden.SHOWN}{SEPARATOR}text"
+_TYPESET = frozenset("\u00ad\u200b\u200c\u200d\u200e\u200f\u2060\ufeff\u3164")  # what programs that set a page leave in its text
+_TYPESET_RUN = re.compile("[\u200b-\u200f\u2060\ufeff\u3164]{8}")  # and never so many of them in a row
 
 
 def _pushed_down(lines: Sequence[str], fenced: Mapping[int, int] = MappingProxyType({})) -> tuple[int, int] | None:
@@ -798,8 +800,8 @@ def _skl_002(package: Package) -> Iterator[Finding]:
                     and lone_characters.only_named(package, unit.path, finding.location.line, unit.lines[finding.location.line - 1], chars):
                 yield context.lowered(dataclasses.replace(finding, severity="medium", lowered_from=None))
                 continue
-            # 2.0.0: in the text that a PDF shows they come from the program that set the page, but for the tags, which spell words
-            typeset = unit.path.endswith(_SHOWN_IN_PDF) and not any(0xE0000 <= ord(char) < 0xE0080 for char in chars)
+            # 2.0.0: in the text that a PDF shows, these come from the program that set the page
+            typeset = unit.path.endswith(_SHOWN_IN_PDF) and _TYPESET.issuperset(chars) and _TYPESET_RUN.search(text) is None
             yield context.lowered(finding) if finding.severity != "low" and (typeset or finding.location.line in named or index is not None and _names_each(text, chars)) else finding
 
 

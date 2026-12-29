@@ -94,6 +94,11 @@ NOT_TEXT = "not text"  # why a file was not sent
 TOO_LARGE = "left out for its size"
 _BEFORE_A_PDF = b"\xef\xbb\xbf \r\n\t"
 _PACKAGES = (".epub", *containers.DOCUMENT_CANDIDATE_NAMES)
+_MEDIA = {  # what a picture, a font, a sound or a film starts with, and where: it holds no text that is missed
+    (".png",): (0, b"\x89PNG"), (".jpg", ".jpeg"): (0, b"\xff\xd8\xff"), (".gif",): (0, b"GIF8"), (".webp", ".wav"): (0, b"RIFF"),
+    (".ico",): (0, b"\0\0\1\0"), (".bmp",): (0, b"BM"), (".woff", ".woff2"): (0, b"wOF"), (".ttf",): (0, b"\0\1\0\0"),
+    (".otf",): (0, b"OTTO"), (".mp3",): (0, b"ID3"), (".ogg",): (0, b"OggS"), (".mp4", ".mov", ".m4a"): (4, b"ftyp"),
+}
 PART_READ = "a part of its text could not be read"
 ELSEWHERE = "a link to a folder whose files are read at their own place"  # it leaves the skill read whole
 NOT_SENT_MAX = 60  # names of files that were not sent, in the message
@@ -516,7 +521,7 @@ def build_request(files: Mapping[str, bytes], *, root: str = "", max_bytes: int 
             if script and not in_part:
                 return NotAnalyzed("not_text", path=relative)
             not_sent.append((relative, NOT_TEXT))
-            if script or place != _REST and relative.lower().endswith(_PAGES):
+            if script or place != _REST and not _is_media(relative, kept[relative]):
                 missed.add(relative)
             continue
         text, all_of_it = found
@@ -556,6 +561,10 @@ def build_request(files: Mapping[str, bytes], *, root: str = "", max_bytes: int 
                                     *((sent[names.index(path)], why) for path, why in partly)))
 
 
+def _is_media(path: str, data: bytes) -> bool:
+    return any(path.lower().endswith(names) and data.startswith(start, at) for names, (at, start) in _MEDIA.items())
+
+
 @dataclass
 class _Documents:
     """Reads the files of one skill as the model gets them. Its documents share the bounds the rules read them with."""
@@ -582,7 +591,8 @@ class _Documents:
         a_pdf = name.endswith(".pdf") and data.lstrip(_BEFORE_A_PDF).startswith(b"%PDF-")
         a_package = name.endswith(_PACKAGES) and data.startswith(b"PK\x03\x04")
         as_named = not script and [each.format == "pdf" for each in read] == [a_pdf] and (a_pdf or a_package)
-        whole = (plain is not None or as_named) and all(each.text_not_read in ("", containers.PICTURES) for each in read)
+        whole = (plain is not None or as_named) and all(
+            each is None or each in read and each.text_not_read in ("", containers.PICTURES) for each in found)
         named = [("the file as it stands", plain)] if plain is not None and read else []
         for each in read:
             parts = sorted(each.texts, key=lambda part: part.part != containers.PDF_SHOWN)

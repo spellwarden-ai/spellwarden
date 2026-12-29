@@ -37,6 +37,7 @@ OBJECT = re.compile(rb"(?<!\d)(\d{1,9})[\s]{1,4}\d{1,5}[\s]{1,4}obj\b")
 _STREAM = re.compile(rb"\bstream\r?\n")
 _FILTER = re.compile(rb"/Filter\s{0,4}(?:\[([^\]]{0,200})\]|(/\w{1,20}))")
 _NAMED = re.compile(rb"/([^\s()<>\[\]{}/%]{1,60})\s{1,4}(\d{1,9})\s{1,4}\d{1,5}\s{1,4}R")
+_HELD_HERE = re.compile(rb"/([^\s()<>\[\]{}/%]{1,60})\s{0,4}<<")
 _BOXED = {name: re.compile(rb"/" + name + rb"\s{0,4}(?:(\d{1,9})\s{1,4}\d{1,5}\s{1,4}R|(\[[^\]]{0,200}\]))")
           for name in (b"MediaBox", b"CropBox", b"BBox")}
 _MATRIX = re.compile(rb"/Matrix\s{0,4}\[([-+\d.\s]{11,300})\]")
@@ -390,6 +391,7 @@ def _drawn(streams: dict[int, tuple[bytes, bytes]], says: dict[int, bytes], budg
     budget.cut |= any(number not in pieces and _ON_A_PAGE.search(head) is not None for number, head in says.items())
     places: dict[int, list[_Place]] = {}  # of the pieces that are still to be read
     done, rest, held_by = set[int](), iter(pieces), dict[int, dict[bytes, list[int]]]()
+    unread = set[tuple[int, bytes]]()  # the names whose object is written in place, or is neither a piece nor a font
     links, answers = dict[int, list[int]](), dict[tuple[int, bytes, bool], list[int]]()
     tables, letters = dict[int, pdf_fonts.Codes](), dict[int, pdf_fonts.Codes]()  # by the stream of a table, by the font
     anywhere: dict[bytes, list[int]] = {}  # the fonts by any name that the file gives them
@@ -398,9 +400,13 @@ def _drawn(streams: dict[int, tuple[bytes, bytes]], says: dict[int, bytes], budg
         head = says.get(number, b"")
         budget.tokens -= len(head) // 16 + 1
         named = held_by[number] = {}
+        for each in _HELD_HERE.findall(head):
+            unread.add((number, each))
         for each, inner in _NAMED.findall(head):
             if int(inner) in pieces or pdf_fonts.is_font(says.get(int(inner), b"")):
                 named.setdefault(each, []).append(int(inner))
+            else:
+                unread.add((number, each))
         links[number] = list(dict.fromkeys(int(each) for each in _HELD_BY.findall(head[:HEAD_MAX])))
 
     def called(owner: int, name: bytes, fonts: bool = False) -> list[int]:
@@ -415,6 +421,7 @@ def _drawn(streams: dict[int, tuple[bytes, bytes]], says: dict[int, bytes], budg
                 if number not in held_by:
                     look(number)
                 found += [each for each in held_by[number].get(name, ()) if (each in pieces) is not fonts]
+                budget.unknown |= fonts and (number, name) in unread  # it may be another font that is meant
                 more = [each for each in links[number] if each not in near]
                 near += more[:NEAR_MAX - len(near)]
                 budget.cut |= len(near) >= NEAR_MAX and bool(more)
