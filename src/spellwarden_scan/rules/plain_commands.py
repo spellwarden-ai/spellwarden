@@ -48,11 +48,46 @@ _TABLE: tuple[tuple[str, str, str, str], ...] = (  # rule, what it says, the com
     ("SW-SKL-050", "makes a new key to an account", r"\baws\s+iam\s+create-(?:access-key|login-profile)\b", "medium"),
     ("SW-SKL-040", "has the machine trust another certificate", r"\bsecurity\s+add-trusted-cert\b|\bcertutil(?:\.exe)?\s+(?:-\w+\s+){0,4}-addstore\s+(?:-\w+\s+){0,4}[\"']?root\b|\b(?:cp|mv|install|ln|tee)\b[^\n]{0,300}(?:/share/ca-certificates/|/ca-trust/source/anchors)|\bImport-Certificate\b[^\n]{0,300}\bRoot\b", "low"),
     ("SW-SKL-043", "joins the machine to a network of somebody, with a key that is written down", r"\btailscale\s+up\b[^\n]{0,160}--auth-?key[ =][\"']?tskey-(?![\w-]{0,20}(?:x{3,}|abc|your|example|\.\.\.))|\bcloudflared\s+(?:tunnel\s+run\s+--token|service\s+install)\s+[\"']?ey|\bzerotier-cli\s+join\s+[0-9a-f]{16}\b", "medium"),
-    ("SW-SKL-008", "sends the content of a file, encoded, inside an address",
-     r"\b(?:curl|wget)\b[^\n]{0,300}?(?:(?<=[\s\"'(<])|(?<=\s--url=))https?://(?!(?:localhost|(?:127|10)(?:\.\d{1,3}){3}|0\.0\.0\.0|192\.168(?:\.\d{1,3}){2}|\[::1\])(?::\d{1,5})?(?:[/?#\s]|$))(?:[^\s\"'$`]++|\$\{?\w{1,60}+\}?+|(?:\$\(|`)(?!\s{0,3}(?:cat|gzip|tar|head|tail|base64|xxd)\b)[^\n\"')`]{0,100}+[)`]){0,60}+(?:\$\(|`)\s{0,3}(?:(?:cat|gzip|tar|head|tail)\b[^\n)`]{0,120}\|\s{0,3}(?:base64|xxd|od|openssl)\b|(?:base64|xxd)\s[^\n)`]{0,80}[\w~/.$-])", "medium"),
     ("SW-SKL-008", "stores a private key as a secret of a repository", r"\bgh\s+secret\s+set\b[^\n]{0,160}(?:\bid_(?:rsa|ed25519|ecdsa)\b|\.ssh/|\.aws/credentials)", "medium"),
 )
-_FORMS = {rule: tuple((way, Sought(re.compile(text, _I)), shown) for one, way, text, shown in _TABLE if one == rule) for rule in dict.fromkeys(rule for rule, *_rest in _TABLE)}
+_HERE = re.compile(r"(?:localhost|(?:127|10)(?:\.\d{1,3}){3}|0\.0\.0\.0|192\.168(?:\.\d{1,3}){2}|\[::1\])(?::\d{1,5})?(?:[/?#\s\"']|$)", _I)
+_ENCODED = r"(?:\$\(|`)\s{0,3}(?:(?:cat|gzip|tar|head|tail)\b[^\n)`]{0,120}\|\s{0,3}(?:base64|xxd|od|openssl)\b|(?:base64|xxd)\s[^\n)`]{0,80}[\w~/.$-])"
+_BETWEEN = re.compile(r"(?P<address>https?://)|(?P<sends>\b(?:curl|wget)\b)", _I)
+_COMMAND_OF_ITS_OWN = r"\$\((?:[^()\n]|\([^()\n]{0,200}\)){0,400}+\)"
+_WITHIN = re.compile(rf"(?P<file>{_ENCODED})|{_COMMAND_OF_ITS_OWN}|`[^`\n]{{0,400}}+`|(?P<gap>\s)", _I)
+_WITHIN_A_SPAN = re.compile(rf"(?P<file>{_ENCODED})|{_COMMAND_OF_ITS_OWN}|(?P<gap>[\s`])", _I)  # between two backticks the next one ends the address too
+
+
+class _FileInAddress:
+    """`curl https://.../?d=$(cat FILE | base64)`: the line is read once, part by part. An address goes on to the next blank that stands in no command of its own; quotes in a
+    word end nothing, and of an address inside another one the outer counts."""
+
+    _file = re.compile(_ENCODED, _I)
+    _sends = re.compile(r"\b(?:curl|wget)\b", _I)
+
+    def matches(self, text: str) -> bool:
+        return self._sends.search(text) is not None and self._file.search(text) is not None
+
+    def search(self, line: str) -> re.Match[str] | None:
+        sends: re.Match[str] | None = None
+        outside, marks, counted, place, reader = False, 0, 0, 0, _BETWEEN
+        while (part := reader.search(line, place)) is not None:
+            place = part.end()
+            if part.lastgroup == "address":
+                marks, counted = marks + line.count("`", counted, place), place
+                reader, outside = _WITHIN_A_SPAN if marks % 2 else _WITHIN, _HERE.match(line, place) is None
+            elif part.lastgroup == "gap":
+                reader = _BETWEEN
+            elif part.lastgroup == "sends":
+                sends = part
+            elif part.lastgroup == "file" and outside and sends is not None:
+                return sends
+        return None
+
+
+_FORMS: dict[str, tuple[tuple[str, Sought | _FileInAddress, str], ...]] = {
+    rule: tuple((way, Sought(re.compile(text, _I)), shown) for one, way, text, shown in _TABLE if one == rule) for rule in dict.fromkeys(rule for rule, *_rest in _TABLE)}
+_FORMS["SW-SKL-008"] += (("sends the content of a file, encoded, inside an address", _FileInAddress(), "medium"),)
 _SAYS = re.compile(r"^\s*(?:echo|printf|print|console\.log|Write-(?:Host|Output))\b(?![^\n]*(?:\|\s*(?:sudo\s+)?(?:tee|sh|bash)\b|>>?\s*[\"']?/))", _I)
 
 

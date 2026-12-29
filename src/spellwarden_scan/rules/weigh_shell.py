@@ -16,7 +16,7 @@ from typing import Any
 
 from spellwarden_scan.package import Package
 from spellwarden_scan.rules import patterns as P
-from spellwarden_scan.rules import context, moved_folders, obeyed, textmap, textparse, textread, weigh_commands, weigh_python
+from spellwarden_scan.rules import context, module_names, moved_folders, obeyed, textmap, textparse, textread, weigh_commands, weigh_python
 from spellwarden_scan.rules.may_match import Sought
 
 LOW, MARKED, MEDIUM, HIGH = weigh_commands.LOW, weigh_commands.MARKED, weigh_commands.MEDIUM, "high"
@@ -339,10 +339,10 @@ def of_the_json_tool(words: Sequence[str | None]) -> bool:
 
 
 def modules_are_their_own(package: Package) -> bool:
-    """No file and no text of the package gives a program or a module of Python that `weigh_python.only_parses` knows another meaning."""
+    """No file and no text of the package gives a program or any module that comes with Python another meaning."""
     if "weigh_shell_modules" not in package.shared:
-        package.shared["weigh_shell_modules"] = _own_names(package, True) and not any(weigh_python.takes_a_parsers_place(unit.path) for unit in (*package.text_files, *package.binary_files)) \
-            and not any(weigh_python.names_a_parsers_file(unit.text) for unit in package.text_files)
+        package.shared["weigh_shell_modules"] = _own_names(package, True) and not any(module_names.takes_a_place(unit.path) for unit in (*package.text_files, *package.binary_files)) \
+            and not any(module_names.is_told(unit.text) for unit in package.text_files)
     return bool(package.shared["weigh_shell_modules"])
 
 

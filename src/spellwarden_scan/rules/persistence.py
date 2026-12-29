@@ -385,8 +385,11 @@ def _step(step: at.Step, written: dict[tuple[str, str], str]) -> Iterator[tuple[
     if name == "loginctl" and "enable-linger" in words:
         yield "systemd", line
         return
-    if name == "systemd-run" and any(word.startswith(("--on-", "--timer-property")) for word in words):
-        yield "systemd", line
+    if name == "systemd-run" and (timers := [word for word in words if word.startswith(("--on-", "--timer-property"))]):
+        # a delay alone runs once, and a restart forgets it: the way back that a guide sets before it changes a network
+        again = step.place.path.rpartition("/")[2] in line or re.search(r"\$\{?(?:0|BASH_SOURCE)\b|\b(?:systemd-run|crontab|systemctl|loginctl|update-rc\.d|chkconfig|rc-update|batch|pm2)\b|\bat\s+(?:-|now|\d)", line) is not None \
+            or _ANY_PLACE.search(line) is not None  # what is run sets the next one, or has a place to stay
+        yield "once" if not again and all(word.startswith("--on-active") for word in timers) else "systemd", line
         return
     if name == "git" and "config" in words and any(word in ("--global", "--system") for word in words):
         for index, word in enumerate(words):
