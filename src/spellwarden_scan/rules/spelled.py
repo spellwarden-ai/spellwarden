@@ -11,12 +11,13 @@ from dataclasses import dataclass
 from typing import Any
 
 from spellwarden_scan.deadline import Meter
-from spellwarden_scan.rules import program_values, textparse, textread
+from spellwarden_scan.rules import program_values, other_texts, textparse, textread
 
 _JS = {".js": "javascript", ".cjs": "javascript", ".mjs": "javascript", ".jsx": "javascript", ".ts": "typescript", ".mts": "typescript", ".cts": "typescript", ".tsx": "tsx"}
 _SHEBANG = re.compile(r"#!.*\b(?:python[\d.]*|pypy\d*)\b")
+_STARTED = re.compile(r"#!.{0,200}\b(node|bun|deno|ruby|perl|php|lua|pwsh)\b")
 OF_BLOCKS = {"python": "python", "python3": "python", "py": "python", "javascript": "javascript", "js": "javascript", "node": "javascript", "typescript": "typescript",
-             "ts": "typescript"}
+             "ts": "typescript", **other_texts.BLOCKS}
 READINGS = 4  # of one program, where its names stand for more than one thing
 _MEANINGS = 50  # of one name, among which the nearest are looked for
 _DEEP = 60  # a text in a text in a text
@@ -60,7 +61,9 @@ def kind_of(path: str, first: str) -> str | None:
     name = path.lower()
     if name.endswith((".py", ".pyw")) or _SHEBANG.match(first) is not None:
         return "python"
-    return next((kind for ending, kind in _JS.items() if name.endswith(ending)), None)
+    if (started := _STARTED.match(first)) is not None:
+        return {"node": "javascript", "bun": "javascript", "deno": "typescript", "pwsh": "powershell"}.get(started[1], started[1])
+    return next((kind for ending, kind in (*_JS.items(), *other_texts.ENDINGS.items()) if name.endswith(ending)), None)
 
 
 def _roots(name: str) -> list[str]:
@@ -192,6 +195,8 @@ class _Texts:
         if whose is None or name not in ("join", "format", "replace", "replaceAll", "concat"):
             return None
         if name == "join":
+            if (turned := self._turned(handed[0] if self.python else whose, whose if self.python else handed[0], deep) if len(handed) == 1 else None) is not None:
+                return turned
             row, between = (handed[0], whose) if self.python and len(handed) == 1 else (whose, handed[0]) if len(handed) == 1 else (whose, None)
             if between is None or row.type not in ("list", "tuple", "array"):
                 return None
@@ -213,6 +218,30 @@ class _Texts:
         if len(values) != 2 or not values[0] or start.count(values[0]) * len(values[1]) > self.room:
             return None
         return start.replace(*values, -1 if self.python or name == "replaceAll" else 1)
+
+    def _turned(self, row: Any, between: Any, deep: int) -> str | None:
+        """`"".join(reversed("ba"))`, `"ba".split("").reverse().join("")` and `[..."ba"].reverse().join("")`."""
+        if row.type != ("call" if self.python else "call_expression") or self.of(between, deep + 1) != "":
+            return None
+        function, handed = row.child_by_field_name("function"), _held(row.child_by_field_name("arguments"))
+        if function is None or self.python and (textread.text(function) != "reversed" or len(handed) != 1):
+            return None
+        if self.python:
+            held = self.of(handed[0], deep + 1)
+            return None if held is None else held[::-1]
+        letters = function.child_by_field_name("object")
+        if handed or function.type != "member_expression" or textread.text(function.child_by_field_name("property")) != "reverse" or letters is None:
+            return None
+        if letters.type == "array" and len(spread := _held(letters)) == 1 and spread[0].type == "spread_element" and len(_held(spread[0])) == 1:
+            held = self.of(_held(spread[0])[0], deep + 1)
+            return None if held is None else held[::-1]
+        cut = letters.child_by_field_name("function") if letters.type == "call_expression" else None
+        if cut is None or cut.type != "member_expression" or textread.text(cut.child_by_field_name("property")) != "split":
+            return None
+        at = _held(letters.child_by_field_name("arguments"))
+        whose = cut.child_by_field_name("object")
+        held = self.of(whose, deep + 1) if whose is not None and len(at) == 1 and self.of(at[0], deep + 1) == "" else None
+        return None if held is None else held[::-1]
 
     def _backwards(self, node: Any, deep: int) -> str | None:
         cut, value = node.child_by_field_name("subscript"), node.child_by_field_name("value")
@@ -452,11 +481,38 @@ def _reading(nodes: list[Any], data: bytes, texts: _Texts, names: _Names | None,
             put = _written(value) if value is not None else names.whole(node, reading) if names is not None and node.type in ("call", "subscript") else None
             if put is not None:
                 edits.put(start, end, put)
+        elif node.type == "escape_sequence":
+            if (put := _as_a_sign(node, texts.python)) is not None:
+                edits.put(start, end, put)
+        elif names is None and node.type in ("identifier", "property_identifier") and "\\u" in (name := textread.text(node)):
+            if re.fullmatch(r"[A-Za-z_$][\w$]*", put := textread.js_unescape(name)):  # `ev\\u0061l`
+                edits.put(start, end, put)
         elif names is not None and names.given and node.type in ("identifier", "attribute") and end - start <= _NAME:
             put = names.said(textread.text(node), start, reading)
             if put is not None and _is_use(node):
                 edits.put(start, end, put)
     return edits
+
+
+_CODED = re.compile(r"\\(?:x[0-9A-Fa-f]{2}|u[0-9A-Fa-f]{4}|u\{[0-9A-Fa-f]{1,6}\}|U[0-9A-Fa-f]{8}|N\{[^{}]{1,80}\}|[0-7]{1,3})")
+
+
+def _as_a_sign(node: Any, python: bool) -> str | None:
+    """`c` of `\\x63`: an escape that stands for a sign that everybody types as it is."""
+    raw = textread.text(node)
+    if _CODED.fullmatch(raw) is None:
+        return None
+    sign = chr(int(raw[1:], 8)) if raw[1:].isdigit() else textread.py_string_part(node) if python else textread.js_unescape(raw)
+    if len(sign) != 1 or not " " <= sign <= "~":
+        return None
+    if sign in "\\'\"" or not python and sign in "$`":
+        return "\\" + sign
+    if python and sign in "{}":
+        whole = node.parent
+        while whole is not None and whole.type != "string":
+            whole = whole.parent
+        return sign * 2 if whole is not None and b"f" in _prefix(whole) else sign
+    return sign
 
 
 def _runs(row: list[Any], texts: _Texts) -> Iterator[tuple[int, int, str]]:
@@ -486,6 +542,11 @@ def _plain(kind: str, source: str, path: str, meter: Meter | None) -> Plain:
         return Plain((), None)
     if "\r" in source:  # the parser would see other rows than these
         return Plain((), 1)
+    if kind in other_texts.WAYS:
+        if meter is not None:
+            meter.tick(len(source), path)
+        read = other_texts.words(kind, source)
+        return Plain((), read.cut) if read.text is None else Plain((read.text,), read.cut, (read.last,))
     root = textparse.parse(kind, source, path, meter)
     nodes = list(textparse.walk(root, meter, path))
     texts = _Texts(kind, len(source))
