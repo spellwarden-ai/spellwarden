@@ -1514,6 +1514,27 @@ def test_a_normalised_reading_that_drops_a_finding_stops_the_run(tmp_path, monke
     assert last.startswith("normalisation_removed: item m-hidden: ") and "curl" not in last
 
 
+@pytest.mark.parametrize("other, lost", [
+    ([("SW-A", "a.md", 3, "new", ("high", "high"))], False),  # a graver one took its place
+    ([("SW-A", "a.md", 3, "new", ("medium", "high"))], False),
+    ([("SW-A", "a.md", 3, "new", ("low", "high"))], True),  # shown milder
+    ([("SW-A", "a.md", 3, "new", ("high", "medium"))], True),  # judged milder
+    ([("SW-A", "a.md", 3, "new", ("high", "low")), ("SW-A", "a.md", 3, "newer", ("low", "high"))], True),  # no single one is as severe
+    ([("SW-A", "a.md", 4, "new", ("high", "high"))], True),  # another line
+    ([("SW-A", "b.md", 3, "new", ("high", "high"))], True),  # another file
+    ([("SW-B", "a.md", 3, "new", ("high", "high"))], True),  # another rule
+    ([], True),
+])
+def test_a_finding_counts_as_kept_only_where_its_rule_says_at_least_as_much_on_its_line(other, lost):
+    """2.0.0: a more severe finding of the normalised text takes the place of a milder one of its line, with a fingerprint of its own."""
+    def reading(rows):
+        grades = {row[:4]: row[4] for row in rows}
+        return rb.RootReading(None, {}, frozenset(grades), 0, grades)
+
+    key = ("SW-A", "a.md", 3, "old")
+    assert rb.lost_findings(reading([(*key, ("medium", "high"))]), reading(other)) == ([key] if lost else [])
+
+
 def test_the_real_scanner_reads_both_ways_and_reports_a_text_file_over_the_limit_as_text_limit():
     """N18 for the benchmark (spec 6.7.4): a root with a text file over 10 MiB is not read whole, with the reason `text_limit`."""
     reading = rb.read_root({"SKILL.md": FRONT.encode(), "notes.md": b"a\n" * (5 * 2**20 + 1)}, RULES, False)

@@ -75,11 +75,12 @@ def test_the_measured_rates_are_published_with_the_other_figures_and_the_conditi
     assert "67.7% (568 of 839; 64.5% to 70.8%)" in rows["As run: every answer counted, whichever model wrote it"]
     assert "59.7% (501 of 839; 56.4% to 63.0%)" in rows[
         "Without the retry: as the published rates, and a skill asked once more counts as not found"]
-    rules = rows["The rules on the same set, medium or above ([table above](#measured-rates), scanner 1.30.0)"]
+    rules = rows["The rules on the same 1,384 skills, medium or above (scanner 1.30.0; [today's rates](#measured-rates) are for the "
+                 "1,210 still in the set)"]
     assert "36.1% (303 of 839; 32.9% to 39.4%) | 26.2% (143 of 545; 22.7% to 30.1%)" in rules
     benchmark = README[README.index("<!-- benchmark:start -->"):README.index("<!-- benchmark:end -->")]
-    assert ("| MaliciousSkillBench test split (source-disjoint) | 1384 | medium or above | 39.5% (331 of 839; 36.2% to 42.8%) | "
-            "26.2% (143 of 545; 22.7% to 30.1%) | 0 |") in benchmark  # the rule benchmark's own row today: 1.30.0's false positives, more found since 2.0.0
+    assert ("| MaliciousSkillBench test split (source-disjoint) | 1210 | medium or above | 53.7% (357 of 665; 49.9% to 57.4%) | "
+            "4.6% (25 of 545; 3.1% to 6.7%) | 0 |") in benchmark  # the rule benchmark's own row today, on the skills still in the set
     for needle in (entry["set"], "default sampling (no temperature set)", "on a Claude subscription",
                    "with Claude Sonnet 5 instead of Claude Sonnet 5.5; 60 of them were found",
                    "the published rates count those 65 as not found", "No harmless skill was answered by another model",

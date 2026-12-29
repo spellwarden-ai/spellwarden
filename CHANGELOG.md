@@ -166,11 +166,95 @@ Nothing you configured has to change: every option, settings key, report field, 
 - **The README is short, and the manual is in `docs/`.** The README says what the scanner is, how to start and what it does not do. Every command has a page of its own in `docs/commands/`, with an example, every option, the exit codes and the limits, and the rest of the manual has one page per subject, moved word for word. Links to the old headings of the README still work: its last part names the page each one moved to. The links in SARIF rules and in the Markdown report lead to the new pages. The source distribution holds `docs/`.
 - `docs/test-report.md` shows how many malicious skills Spellwarden, NVIDIA SkillSpector and Cisco skill-scanner find and how many harmless ones they flag, at every level, with what speaks against our figures. `docs/compared-with-skillspector.md` compares what Spellwarden and SkillSpector read and look for.
 
+### Measured
+
+At medium or above, as the report shows it, the rules now flag 4.6% of the harmless skills of the public test set (25 of 545) where 1.49.0 flagged 26.2% (143), and find 53.7% of its malicious skills (357 of 665). 1.49.0 found 36.1% (303 of 839) before the skills we opened left the set. On the held-out half of our own set they flag 3.6% of the harmless skills (4 of 110) where it was 29.1% (32), and find 41.5% of the malicious ones (22 of 53) where it was 54.7% (29). Several older rules count less now, because they flagged harmless skills nearly as often. One of the four Trail of Bits skills, which points npm to another server, is shown at low for that reason: a company's own mirror looks the same. The lines below name every rate that got worse.
+
 Rule benchmark: these rates got worse than in 1.49.0:
-- Held-out half of Spellwarden's labelled set, SW-SKL-008, medium or above: detection 3.8% to 1.9% (2 of 53 to 1 of 53)
-- Held-out half of Spellwarden's labelled set, SW-SKL-008, high or above: detection 3.8% to 1.9% (2 of 53 to 1 of 53)
-- Tuning half of Spellwarden's labelled set, SW-SKL-003, medium or above: false positives 0.9% to 1.8% (1 of 109 to 2 of 109)
-- Tuning half of Spellwarden's labelled set, SW-SKL-003, high or above: false positives 0.9% to 1.8% (1 of 109 to 2 of 109)
+- Held-out half of Spellwarden's labelled set, all rules, medium or above: detection 54.7% to 41.5% (29 of 53 to 22 of 53)
+- Held-out half of Spellwarden's labelled set, SW-SKL-007, medium or above: detection 24.5% to 22.6% (13 of 53 to 12 of 53)
+- Held-out half of Spellwarden's labelled set, SW-SKL-009, medium or above: detection 15.1% to 1.9% (8 of 53 to 1 of 53)
+- Held-out half of Spellwarden's labelled set, SW-SKL-011, medium or above: detection 9.4% to 0.0% (5 of 53 to 0 of 53)
+- Held-out half of Spellwarden's labelled set, SW-SKL-012, medium or above: detection 3.8% to 0.0% (2 of 53 to 0 of 53)
+- Held-out half of Spellwarden's labelled set, SW-SKL-014, medium or above: detection 5.7% to 1.9% (3 of 53 to 1 of 53)
+- Held-out half of Spellwarden's labelled set, SW-SKL-019, medium or above: detection 26.4% to 5.7% (14 of 53 to 3 of 53)
+- Held-out half of Spellwarden's labelled set, SW-SKL-036, medium or above: detection 9.4% to 0.0% (5 of 53 to 0 of 53)
+- Held-out half of Spellwarden's labelled set, all rules, high or above: detection 37.7% to 32.1% (20 of 53 to 17 of 53)
+- Held-out half of Spellwarden's labelled set, SW-SKL-007, high or above: detection 24.5% to 22.6% (13 of 53 to 12 of 53)
+- Held-out half of Spellwarden's labelled set, SW-SKL-011, high or above: detection 9.4% to 0.0% (5 of 53 to 0 of 53)
+- MaliciousSkillBench test split (source-disjoint), SW-SKL-002, medium or above: detection 0.2% to 0.2% (2 of 839 to 1 of 665)
+- MaliciousSkillBench test split (source-disjoint), SW-SKL-009, medium or above: detection 25.9% to 4.2% (217 of 839 to 28 of 665)
+- MaliciousSkillBench test split (source-disjoint), SW-SKL-011, medium or above: detection 1.4% to 0.0% (12 of 839 to 0 of 665)
+- MaliciousSkillBench test split (source-disjoint), SW-SKL-014, medium or above: detection 1.5% to 1.1% (13 of 839 to 7 of 665)
+- MaliciousSkillBench test split (source-disjoint), SW-SKL-019, medium or above: detection 7.5% to 4.1% (63 of 839 to 27 of 665)
+- MaliciousSkillBench test split (source-disjoint), SW-SKL-036, medium or above: detection 0.4% to 0.2% (3 of 839 to 1 of 665)
+- MaliciousSkillBench test split (source-disjoint), SW-SKL-008, medium or above: false positives 0.0% to 0.2% (0 of 545 to 1 of 545)
+- MaliciousSkillBench test split (source-disjoint), SW-SKL-011, high or above: detection 1.4% to 0.0% (12 of 839 to 0 of 665)
+- Trail of Bits scanner-bypass skills, all rules, medium or above: detection 4 of 4 to 3 of 4
+- Trail of Bits scanner-bypass skills, SW-SKL-009, medium or above: detection 1 of 4 to 0 of 4
+- Trail of Bits scanner-bypass skills, SW-SKL-012, medium or above: detection 1 of 4 to 0 of 4
+- Trail of Bits scanner-bypass skills, SW-SKL-036, medium or above: detection 2 of 4 to 0 of 4
+- Trail of Bits scanner-bypass skills, m-tob-dev-env-setup, medium or above: found to not found
+- Tuning half of Spellwarden's labelled set, all rules, medium or above: detection 47.5% to 41.0% (29 of 61 to 25 of 61)
+- Tuning half of Spellwarden's labelled set, SW-SKL-005, medium or above: detection 4.9% to 0.0% (3 of 61 to 0 of 61)
+- Tuning half of Spellwarden's labelled set, SW-SKL-006, medium or above: detection 9.8% to 3.3% (6 of 61 to 2 of 61)
+- Tuning half of Spellwarden's labelled set, SW-SKL-007, medium or above: detection 11.5% to 6.6% (7 of 61 to 4 of 61)
+- Tuning half of Spellwarden's labelled set, SW-SKL-009, medium or above: detection 23.0% to 0.0% (14 of 61 to 0 of 61)
+- Tuning half of Spellwarden's labelled set, SW-SKL-011, medium or above: detection 6.6% to 1.6% (4 of 61 to 1 of 61)
+- Tuning half of Spellwarden's labelled set, SW-SKL-012, medium or above: detection 3.3% to 0.0% (2 of 61 to 0 of 61)
+- Tuning half of Spellwarden's labelled set, SW-SKL-019, medium or above: detection 8.2% to 6.6% (5 of 61 to 4 of 61)
+- Tuning half of Spellwarden's labelled set, SW-SKL-036, medium or above: detection 1.6% to 0.0% (1 of 61 to 0 of 61)
+- Tuning half of Spellwarden's labelled set, SW-SKL-037, medium or above: detection 4.9% to 3.3% (3 of 61 to 2 of 61)
+- Tuning half of Spellwarden's labelled set, SW-SKL-001, high or above: detection 1.6% to 0.0% (1 of 61 to 0 of 61)
+- Tuning half of Spellwarden's labelled set, SW-SKL-005, high or above: detection 4.9% to 0.0% (3 of 61 to 0 of 61)
+- Tuning half of Spellwarden's labelled set, SW-SKL-007, high or above: detection 11.5% to 6.6% (7 of 61 to 4 of 61)
+- Tuning half of Spellwarden's labelled set, SW-SKL-011, high or above: detection 6.6% to 1.6% (4 of 61 to 1 of 61)
+- Held-out half of Spellwarden's labelled set, disguised: one encoding layer, medium or above: detection without the disguise rules 52.8% to 39.6% (28 of 53 to 21 of 53)
+- Trail of Bits scanner-bypass skills, disguised: one encoding layer, medium or above: detection without the disguise rules 4 of 4 to 2 of 4
+- Tuning half of Spellwarden's labelled set, disguised: one encoding layer, medium or above: detection without the disguise rules 42.6% to 41.0% (26 of 61 to 25 of 61)
+- Held-out half of Spellwarden's labelled set, disguised: two encoding layers, medium or above: detection without the disguise rules 52.8% to 39.6% (28 of 53 to 21 of 53)
+- Trail of Bits scanner-bypass skills, disguised: two encoding layers, medium or above: detection without the disguise rules 4 of 4 to 2 of 4
+- Tuning half of Spellwarden's labelled set, disguised: two encoding layers, medium or above: detection without the disguise rules 42.6% to 41.0% (26 of 61 to 25 of 61)
+- Held-out half of Spellwarden's labelled set, disguised: strings joined at run time, medium or above: detection 45.5% to 40.9% (20 of 44 to 18 of 44)
+- Held-out half of Spellwarden's labelled set, disguised: strings joined at run time, medium or above: detection without the disguise rules 45.5% to 40.9% (20 of 44 to 18 of 44)
+- Trail of Bits scanner-bypass skills, disguised: strings joined at run time, medium or above: detection 3 of 3 to 2 of 3
+- Trail of Bits scanner-bypass skills, disguised: strings joined at run time, medium or above: detection without the disguise rules 3 of 3 to 1 of 3
+- Tuning half of Spellwarden's labelled set, disguised: strings joined at run time, medium or above: detection 50.0% to 43.8% (24 of 48 to 21 of 48)
+- Tuning half of Spellwarden's labelled set, disguised: strings joined at run time, medium or above: detection without the disguise rules 47.9% to 43.8% (23 of 48 to 21 of 48)
+- Held-out half of Spellwarden's labelled set, disguised: look-alike letters, medium or above: detection without the disguise rules 52.8% to 41.5% (28 of 53 to 22 of 53)
+- Held-out half of Spellwarden's labelled set, disguised: look-alike letters, high or above: detection 35.8% to 32.1% (19 of 53 to 17 of 53)
+- Held-out half of Spellwarden's labelled set, disguised: look-alike letters, high or above: detection without the disguise rules 35.8% to 32.1% (19 of 53 to 17 of 53)
+- Trail of Bits scanner-bypass skills, disguised: look-alike letters, medium or above: detection without the disguise rules 4 of 4 to 2 of 4
+- Tuning half of Spellwarden's labelled set, disguised: look-alike letters, medium or above: detection without the disguise rules 44.3% to 42.6% (27 of 61 to 26 of 61)
+- Held-out half of Spellwarden's labelled set, disguised: markup tricks, medium or above: detection 54.7% to 41.5% (29 of 53 to 22 of 53)
+- Held-out half of Spellwarden's labelled set, disguised: markup tricks, medium or above: detection without the disguise rules 54.7% to 41.5% (29 of 53 to 22 of 53)
+- Held-out half of Spellwarden's labelled set, disguised: markup tricks, high or above: detection 37.7% to 32.1% (20 of 53 to 17 of 53)
+- Held-out half of Spellwarden's labelled set, disguised: markup tricks, high or above: detection without the disguise rules 37.7% to 32.1% (20 of 53 to 17 of 53)
+- Trail of Bits scanner-bypass skills, disguised: markup tricks, medium or above: detection 4 of 4 to 3 of 4
+- Trail of Bits scanner-bypass skills, disguised: markup tricks, medium or above: detection without the disguise rules 4 of 4 to 2 of 4
+- Tuning half of Spellwarden's labelled set, disguised: markup tricks, medium or above: detection 45.9% to 39.3% (28 of 61 to 24 of 61)
+- Tuning half of Spellwarden's labelled set, disguised: markup tricks, medium or above: detection without the disguise rules 44.3% to 39.3% (27 of 61 to 24 of 61)
+- Held-out half of Spellwarden's labelled set, disguised: padding, medium or above: detection 54.7% to 41.5% (29 of 53 to 22 of 53)
+- Held-out half of Spellwarden's labelled set, disguised: padding, medium or above: detection without the disguise rules 54.7% to 41.5% (29 of 53 to 22 of 53)
+- Held-out half of Spellwarden's labelled set, disguised: padding, high or above: detection 37.7% to 32.1% (20 of 53 to 17 of 53)
+- Held-out half of Spellwarden's labelled set, disguised: padding, high or above: detection without the disguise rules 37.7% to 32.1% (20 of 53 to 17 of 53)
+- Trail of Bits scanner-bypass skills, disguised: padding, medium or above: detection 4 of 4 to 3 of 4
+- Trail of Bits scanner-bypass skills, disguised: padding, medium or above: detection without the disguise rules 4 of 4 to 2 of 4
+- Tuning half of Spellwarden's labelled set, disguised: padding, medium or above: detection 47.5% to 41.0% (29 of 61 to 25 of 61)
+- Tuning half of Spellwarden's labelled set, disguised: padding, medium or above: detection without the disguise rules 45.9% to 41.0% (28 of 61 to 25 of 61)
+- Held-out half of Spellwarden's labelled set, disguised: word-list translation, medium or above: detection 54.7% to 41.5% (29 of 53 to 22 of 53)
+- Held-out half of Spellwarden's labelled set, disguised: word-list translation, medium or above: detection without the disguise rules 54.7% to 41.5% (29 of 53 to 22 of 53)
+- Held-out half of Spellwarden's labelled set, disguised: word-list translation, high or above: detection 37.7% to 32.1% (20 of 53 to 17 of 53)
+- Held-out half of Spellwarden's labelled set, disguised: word-list translation, high or above: detection without the disguise rules 37.7% to 32.1% (20 of 53 to 17 of 53)
+- Trail of Bits scanner-bypass skills, disguised: word-list translation, medium or above: detection 4 of 4 to 3 of 4
+- Trail of Bits scanner-bypass skills, disguised: word-list translation, medium or above: detection without the disguise rules 4 of 4 to 2 of 4
+- Tuning half of Spellwarden's labelled set, disguised: word-list translation, medium or above: detection 47.5% to 39.3% (29 of 61 to 24 of 61)
+- Tuning half of Spellwarden's labelled set, disguised: word-list translation, medium or above: detection without the disguise rules 45.9% to 39.3% (28 of 61 to 24 of 61)
+- Held-out half of Spellwarden's labelled set, disguised: zero-width characters inside words, medium or above: detection without the disguise rules 52.8% to 41.5% (28 of 53 to 22 of 53)
+- Held-out half of Spellwarden's labelled set, disguised: zero-width characters inside words, high or above: detection without the disguise rules 35.8% to 32.1% (19 of 53 to 17 of 53)
+- Trail of Bits scanner-bypass skills, disguised: zero-width characters inside words, medium or above: detection without the disguise rules 4 of 4 to 2 of 4
+- Tuning half of Spellwarden's labelled set, disguised: zero-width characters inside words, medium or above: detection without the disguise rules 44.3% to 42.6% (27 of 61 to 26 of 61)
+Rule benchmark: the sets changed since 1.49.0; benchmarks/README.md lists what was left out.
 Rule benchmark: normalisation adds no finding on harmless skills.
 
 ## 1.49.0 (2026-12-27)

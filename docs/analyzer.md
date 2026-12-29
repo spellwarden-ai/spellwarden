@@ -29,7 +29,7 @@ SPELLWARDEN_MODEL_KEY=... spellwarden scan . --analyze --model-endpoint https://
 | Without the retry: as the published rates, and a skill asked once more counts as not found | 59.7% (501 of 839; 56.4% to 63.0%) | 7.3% (40 of 545; 5.4% to 9.8%) |
 | gpt-oss-20b on a local machine | 27.7% (232 of 839; 24.7% to 30.8%) | 9.5% (52 of 545; 7.3% to 12.3%) |
 | gpt-oss-20b without the retry: a skill asked once more counts as not found | 21.9% (184 of 839; 19.3% to 24.9%) | 8.3% (45 of 545; 6.2% to 10.9%) |
-| The rules on the same set, medium or above ([table above](measured-rates.md#measured-rates), scanner 1.30.0) | 36.1% (303 of 839; 32.9% to 39.4%) | 26.2% (143 of 545; 22.7% to 30.1%) |
+| The rules on the same 1,384 skills, medium or above (scanner 1.30.0; [today's rates](measured-rates.md#measured-rates) are for the 1,210 still in the set) | 36.1% (303 of 839; 32.9% to 39.4%) | 26.2% (143 of 545; 22.7% to 30.1%) |
 
 The bullets below are about the measurement of Claude Sonnet 5.5; [the local recipe](#a-local-model-without-an-account) has those of gpt-oss-20b.
 

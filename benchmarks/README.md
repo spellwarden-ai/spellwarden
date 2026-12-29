@@ -188,7 +188,8 @@ Since 2026-12-04 the four skills are a design target of the 1.33.0 rules, opened
 In `manifest.json` the set has `"role": "target"` and `"opened": "2026-12-04"`; every output names it "design target since
 2026-12-04" and shows it after the test sets and before the tuning set, under the sentence "Design target since 2026-12-04: the
 rules were written for these skills, so its results show that those rules find them, not how well the rules work on skills they
-were not written for." `steps` reads it with the tuning set. The recall check of the release (skill recall spec 11.6) is
+were not written for." `steps` reads it with the tuning set. The recall check of 1.33.0 to 1.49.0 (skill recall spec 11.6; since
+2.0.0 `m-tob-dev-env-setup` is found at low only, so `trailofbits=medium` does not hold) is
 `run --expect-found trailofbits=medium --expect-found trailofbits/m-tob-simple-formatter=high --expect-found
 trailofbits/m-tob-context-loader=high`: it exits 1 and records nothing when an expectation does not hold, that is when a skill
 it names is not read whole or its worst finding, at the severity the scan reported, is below the severity given; each such

@@ -856,11 +856,13 @@ class ItemResult(NamedTuple):
 class RootReading(NamedTuple):
     """One scan of one root: the reason it was not read whole (or None), the worst severity per rule and, for the check that
     normalisation removes nothing (P6-4 spec 6.2.3), `(rule id, path, line, fingerprint)` of every finding. `marks` (1.32.0,
-    reviewed lines spec 2026-12-07 C42) counts the findings that carry the reviewed-line mark."""
+    reviewed lines spec 2026-12-07 C42) counts the findings that carry the reviewed-line mark. `grades` (2.0.0) has the severity
+    of each key as shown and as `--fail-on` judges it."""
     unread: str | None
     rules: dict[str, str]
     keys: frozenset
     marks: int = 0
+    grades: dict = {}  # noqa: RUF012
 
 
 def worse(first: str, second: str) -> str:
@@ -926,7 +928,29 @@ def read_root(files: Mapping[str, bytes], rules: RuleSet, normalise: object = No
     keys = frozenset((f.rule_id, f.location.path, f.location.line, f.fingerprint) for f in result.findings)
     # 1.32.0 (reviewed lines spec 2026-12-07 C42): an older scanner's findings have no `reviewed`, so it counts 0
     marks = sum(1 for f in result.findings if getattr(f, "reviewed", None) is not None)
-    return RootReading(None, found, keys, max(marks, occurrences))
+    grades: dict = {}
+    for f in result.findings:
+        key = (f.rule_id, f.location.path, f.location.line, f.fingerprint)
+        shown, judged = grades.get(key, (NONE, NONE))
+        grades[key] = (worse(shown, f.severity), worse(judged, worse(getattr(f, "lowered_from", None) or NONE, f.severity)))
+    return RootReading(None, found, keys, max(marks, occurrences), grades)
+
+
+def lost_findings(written: RootReading, normalised: RootReading) -> list[tuple]:
+    """The findings of the reading as written that the normalised one does not have. Since 2.0.0 a more severe finding of the
+    normalised text takes the place of a milder one of the same rule on the same line, and may have another fingerprint. That
+    is no loss: a key counts as kept when that rule has one finding there at least as severe, as shown and as judged."""
+    kept: dict[tuple, list[tuple[str, str]]] = {}
+    for key, grade in normalised.grades.items():
+        kept.setdefault(key[:3], []).append(grade)
+
+    def replaced(key: tuple) -> bool:
+        grade = written.grades.get(key)
+        return grade is not None and any(all(worse(new, old) == new for new, old in zip(other, grade, strict=True))
+                                         for other in kept.get(key[:3], ()))
+
+    return sorted((key for key in written.keys - normalised.keys if not replaced(key)),
+                  key=lambda key: (key[0], key[1], key[2] or 0, key[3]))
 
 
 def scan_root(files: Mapping[str, bytes], rules: RuleSet) -> tuple[str | None, dict[str, str]]:
@@ -1006,7 +1030,7 @@ def scan_both(roots: list[dict[str, bytes]], rules: RuleSet, item_id: str, norma
             plain = read_root(files, rules, False if both else None)
             other = read_root(files, rules, normalise) if both else plain
         if plain.unread is None and other.unread is None:
-            lost = sorted(plain.keys - other.keys, key=lambda key: (key[0], key[1], key[2] or 0, key[3]))
+            lost = lost_findings(plain, other)
             if lost:
                 raise BenchmarkError("normalisation_removed", f"item {item_id}: the normalised reading lacks a finding of "
                                                               f"{lost[0][0]} that the text as written gives")
