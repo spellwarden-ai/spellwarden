@@ -168,7 +168,7 @@ The last column is 1,500 skills from public repositories that nobody labelled. W
 ## The test sets
 
 - **The public test set** is the test split of [MaliciousSkillBench](https://github.com/protectskills/MaliciousSkillBench) without the 174 malicious skills we had opened to learn from. Its skills come from SkillHarm, the ATR Skill-Security Benchmark and SkillFortifyBench, credited in [the benchmark's README](../benchmarks/README.md#sources-and-licences). We did not read the skills that are left, apart from a few lines of three of them that turned up as copies in a public repository.
-- **Our own small set** is the half of our labelled skills that we do not work with: 53 malicious and 110 harmless.
+- **Our own small set** is the half of our labelled skills that we do not work with: 53 malicious and 110 harmless. The repository of one of the harmless ones went offline after these runs, so the [rule benchmark](../benchmarks/README.md) counts 109 since 2.0.0.
 
 ## What speaks against these figures
 

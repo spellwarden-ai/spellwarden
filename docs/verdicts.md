@@ -50,7 +50,7 @@ What to take from it:
 - **"Look at it before you use it" is a reason to read the skill, and no proof.** On the public set half of the malicious skills get it, or the stronger one, and 7 in 100 of the harmless ones.
 - **The other half of the malicious skills of the public set, 332 of 665, got neither.** So "common risky practices only" and "no strong signs" are no reason to trust a skill.
 
-The rates of the findings themselves, release by release, are in [Measured rates](measured-rates.md).
+The rates of the findings themselves, release by release, are in [Measured rates](measured-rates.md). They count 109 harmless skills of our own set, because the repository of one went offline after the verdicts were measured.
 
 ## Where you find it
 

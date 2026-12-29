@@ -10,8 +10,8 @@ The four Trail of Bits scanner-bypass skills are a design target since 2026-12-0
 <!-- benchmark:start -->
 | Set | Skills | Line | Detection | False positives | Not read whole |
 |---|---|---|---|---|---|
-| Held-out half of Spellwarden's labelled set | 163 | medium or above | 41.5% (22 of 53; 29.3% to 54.9%) | 3.6% (4 of 110; 1.4% to 9.0%) | 0 |
-|  |  | high or above | 32.1% (17 of 53; 21.1% to 45.5%) | 1.8% (2 of 110; 0.5% to 6.4%) | 0 |
+| Held-out half of Spellwarden's labelled set | 162 | medium or above | 41.5% (22 of 53; 29.3% to 54.9%) | 3.7% (4 of 109; 1.4% to 9.1%) | 0 |
+|  |  | high or above | 32.1% (17 of 53; 21.1% to 45.5%) | 1.8% (2 of 109; 0.5% to 6.4%) | 0 |
 | MaliciousSkillBench test split (source-disjoint) | 1210 | medium or above | 53.7% (357 of 665; 49.9% to 57.4%) | 4.6% (25 of 545; 3.1% to 6.7%) | 0 |
 |  |  | high or above | 10.1% (67 of 665; 8.0% to 12.6%) | 2.9% (16 of 545; 1.8% to 4.7%) | 0 |
 | Private held-out variants of the techniques 1.33.0 covers (private) | 20 | medium or above | 17 of 18 | none in this set | 2 |

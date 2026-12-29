@@ -160194,7 +160194,7 @@
         "high": 2,
         "medium": 4
        },
-       "read": 110,
+       "read": 109,
        "rules": {
         "SW-SKL-001": {
          "high": 0,
@@ -163209,7 +163209,7 @@
     "medium",
     "high"
    ],
-   "manifest_sha256": "cd92146d22845c4fbc64988d4962599925df10cc1a3ed35d2eedb61b51787528",
+   "manifest_sha256": "8c2666ecc373e8fa87516024854bfcdd0df1c6b94fd0b5359aa0132bee88af48",
    "note": "",
    "released": "2026-12-30",
    "reviewed_marks": 0,
@@ -163324,7 +163324,7 @@
         "high": 2,
         "medium": 4
        },
-       "items": 110,
+       "items": 109,
        "label": "benign",
        "rules": {
         "SW-SKL-001": {

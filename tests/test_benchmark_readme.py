@@ -53,7 +53,7 @@ def test_the_sets_table_has_every_stratum_with_its_count():
     for stratum, label, count in (("skillharm", "malicious", 554), ("skillharm", "malicious", 174), ("skillfortifybench-malicious", "malicious", 90),
                                   ("atr-malicious", "malicious", 21), ("atr-benign", "harmless", 455),
                                   ("skillfortifybench-benign", "harmless", 90), ("wild-liu", "malicious", 38),
-                                  ("wild-skillleak", "malicious", 15), ("benign-wild", "harmless", 110),
+                                  ("wild-skillleak", "malicious", 15), ("benign-wild", "harmless", 109),
                                   ("wild-skillleak", "malicious", 16), ("wild-amos", "malicious", 7),
                                   ("benign-wild", "harmless", 109), ("tob", "malicious", 4)):
         assert f"| `{stratum}` | {label} | {count} |" in text, stratum
@@ -71,8 +71,8 @@ def test_it_names_every_source_with_its_pin_and_the_date_it_was_checked():
 
 def test_it_explains_the_atr_overlap_the_trail_of_bits_skills_and_the_sanitized_packages():
     flat = _flat(_text())
-    assert ("The held-out half here holds 163 of the 436 skills the analyzer was measured on: its ATR samples are measured once, "
-            "in the MaliciousSkillBench test split. A rate on these 163 skills is not comparable with a figure of the analyzer on "
+    assert ("The held-out half here holds 162 of the 436 skills the analyzer was measured on: its ATR samples are measured once, "
+            "in the MaliciousSkillBench test split. A rate on these 162 skills is not comparable with a figure of the analyzer on "
             "the 436.") in flat
     for needle in ("states no licence", "files under `__pycache__` included", "too few for a rate", "`exact_hash`",
                    "not that they stopped an attack"):

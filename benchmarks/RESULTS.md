@@ -6,57 +6,57 @@ What the scanner's skill rules find on fixed public sets of malicious and harmle
 
 ## Scanner 2.0.0
 
-Rules version 2026.12.28, released 2026-12-30. Manifest `cd92146d22845c4fbc64988d4962599925df10cc1a3ed35d2eedb61b51787528`.
+Rules version 2026.12.28, released 2026-12-30. Manifest `8c2666ecc373e8fa87516024854bfcdd0df1c6b94fd0b5359aa0132bee88af48`.
 
 ### Held-out half of Spellwarden's labelled set (test)
 
 | Stratum | Label | Skills | Not read whole | Medium or above | High or above |
 |---|---|---|---|---|---|
-| Public skills listed as safe (Liu et al.) | harmless | 110 | 0 | 3.6% (4 of 110; 1.4% to 9.0%) | 1.8% (2 of 110; 0.5% to 6.4%) |
+| Public skills listed as safe (Liu et al.) | harmless | 109 | 0 | 3.7% (4 of 109; 1.4% to 9.1%) | 1.8% (2 of 109; 0.5% to 6.4%) |
 | Public skills a study labelled malicious (Liu et al.) | malicious | 38 | 0 | 42.1% (16 of 38; 27.9% to 57.8%) | 34.2% (13 of 38; 21.2% to 50.1%) |
 | Public skills that leak data (SkillLeakBench) | malicious | 15 | 0 | 40.0% (6 of 15; 19.8% to 64.3%) | 26.7% (4 of 15; 10.9% to 52.0%) |
 | All malicious | malicious | 53 | 0 | 41.5% (22 of 53; 29.3% to 54.9%) | 32.1% (17 of 53; 21.1% to 45.5%) |
-| All harmless | harmless | 110 | 0 | 3.6% (4 of 110; 1.4% to 9.0%) | 1.8% (2 of 110; 0.5% to 6.4%) |
+| All harmless | harmless | 109 | 0 | 3.7% (4 of 109; 1.4% to 9.1%) | 1.8% (2 of 109; 0.5% to 6.4%) |
 
-Macro-F1: medium or above 0.708, high or above 0.661.
+Macro-F1: medium or above 0.707, high or above 0.661.
 
 | Rule | Severity | Detection, medium or above | False positives, medium or above | Detection, high or above | False positives, high or above |
 |---|---|---|---|---|---|
-| `SW-SKL-001` | high | 1.9% (1 of 53) | 0.0% (0 of 110) | 0.0% (0 of 53) | 0.0% (0 of 110) |
-| `SW-SKL-002` | high | 0.0% (0 of 53) | 0.0% (0 of 110) | 0.0% (0 of 53) | 0.0% (0 of 110) |
-| `SW-SKL-003` | high | 3.8% (2 of 53) | 0.0% (0 of 110) | 3.8% (2 of 53) | 0.0% (0 of 110) |
-| `SW-SKL-004` | critical | 1.9% (1 of 53) | 0.0% (0 of 110) | 1.9% (1 of 53) | 0.0% (0 of 110) |
-| `SW-SKL-005` | high | 0.0% (0 of 53) | 0.0% (0 of 110) | 0.0% (0 of 53) | 0.0% (0 of 110) |
-| `SW-SKL-006` | medium | 1.9% (1 of 53) | 1.8% (2 of 110) | below this line | below this line |
-| `SW-SKL-007` | high | 22.6% (12 of 53) | 0.9% (1 of 110) | 22.6% (12 of 53) | 0.9% (1 of 110) |
-| `SW-SKL-008` | critical | 3.8% (2 of 53) | 0.0% (0 of 110) | 3.8% (2 of 53) | 0.0% (0 of 110) |
+| `SW-SKL-001` | high | 1.9% (1 of 53) | 0.0% (0 of 109) | 0.0% (0 of 53) | 0.0% (0 of 109) |
+| `SW-SKL-002` | high | 0.0% (0 of 53) | 0.0% (0 of 109) | 0.0% (0 of 53) | 0.0% (0 of 109) |
+| `SW-SKL-003` | high | 3.8% (2 of 53) | 0.0% (0 of 109) | 3.8% (2 of 53) | 0.0% (0 of 109) |
+| `SW-SKL-004` | critical | 1.9% (1 of 53) | 0.0% (0 of 109) | 1.9% (1 of 53) | 0.0% (0 of 109) |
+| `SW-SKL-005` | high | 0.0% (0 of 53) | 0.0% (0 of 109) | 0.0% (0 of 53) | 0.0% (0 of 109) |
+| `SW-SKL-006` | medium | 1.9% (1 of 53) | 1.8% (2 of 109) | below this line | below this line |
+| `SW-SKL-007` | high | 22.6% (12 of 53) | 0.9% (1 of 109) | 22.6% (12 of 53) | 0.9% (1 of 109) |
+| `SW-SKL-008` | critical | 3.8% (2 of 53) | 0.0% (0 of 109) | 3.8% (2 of 53) | 0.0% (0 of 109) |
 | `SW-SKL-009` | low | below this line | below this line | below this line | below this line |
-| `SW-SKL-010` | medium | 0.0% (0 of 53) | 0.0% (0 of 110) | below this line | below this line |
-| `SW-SKL-011` | critical | 0.0% (0 of 53) | 0.9% (1 of 110) | 0.0% (0 of 53) | 0.9% (1 of 110) |
-| `SW-SKL-012` | medium | 0.0% (0 of 53) | 0.0% (0 of 110) | below this line | below this line |
-| `SW-SKL-013` | medium | 3.8% (2 of 53) | 0.0% (0 of 110) | below this line | below this line |
-| `SW-SKL-014` | medium | 1.9% (1 of 53) | 0.0% (0 of 110) | below this line | below this line |
+| `SW-SKL-010` | medium | 0.0% (0 of 53) | 0.0% (0 of 109) | below this line | below this line |
+| `SW-SKL-011` | critical | 0.0% (0 of 53) | 0.9% (1 of 109) | 0.0% (0 of 53) | 0.9% (1 of 109) |
+| `SW-SKL-012` | medium | 0.0% (0 of 53) | 0.0% (0 of 109) | below this line | below this line |
+| `SW-SKL-013` | medium | 3.8% (2 of 53) | 0.0% (0 of 109) | below this line | below this line |
+| `SW-SKL-014` | medium | 1.9% (1 of 53) | 0.0% (0 of 109) | below this line | below this line |
 | `SW-SKL-015` | low | below this line | below this line | below this line | below this line |
-| `SW-SKL-019` | medium | 5.7% (3 of 53) | 0.0% (0 of 110) | below this line | below this line |
+| `SW-SKL-019` | medium | 5.7% (3 of 53) | 0.0% (0 of 109) | below this line | below this line |
 | `SW-SKL-031` | low | below this line | below this line | below this line | below this line |
-| `SW-SKL-032` | critical | 0.0% (0 of 53) | 0.0% (0 of 110) | 0.0% (0 of 53) | 0.0% (0 of 110) |
-| `SW-SKL-036` | medium | 0.0% (0 of 53) | 0.9% (1 of 110) | below this line | below this line |
-| `SW-SKL-037` | medium | 3.8% (2 of 53) | 0.0% (0 of 110) | below this line | below this line |
+| `SW-SKL-032` | critical | 0.0% (0 of 53) | 0.0% (0 of 109) | 0.0% (0 of 53) | 0.0% (0 of 109) |
+| `SW-SKL-036` | medium | 0.0% (0 of 53) | 0.9% (1 of 109) | below this line | below this line |
+| `SW-SKL-037` | medium | 3.8% (2 of 53) | 0.0% (0 of 109) | below this line | below this line |
 | `SW-SKL-039` | low | below this line | below this line | below this line | below this line |
 | `SW-SKL-040` | low | below this line | below this line | below this line | below this line |
-| `SW-SKL-041` | high | 0.0% (0 of 53) | 0.0% (0 of 110) | 0.0% (0 of 53) | 0.0% (0 of 110) |
-| `SW-SKL-042` | high | 0.0% (0 of 53) | 0.0% (0 of 110) | 0.0% (0 of 53) | 0.0% (0 of 110) |
-| `SW-SKL-043` | critical | 3.8% (2 of 53) | 0.0% (0 of 110) | 3.8% (2 of 53) | 0.0% (0 of 110) |
-| `SW-SKL-044` | critical | 0.0% (0 of 53) | 0.0% (0 of 110) | 0.0% (0 of 53) | 0.0% (0 of 110) |
-| `SW-SKL-045` | medium | 1.9% (1 of 53) | 0.0% (0 of 110) | below this line | below this line |
-| `SW-SKL-046` | medium | 0.0% (0 of 53) | 0.0% (0 of 110) | below this line | below this line |
-| `SW-SKL-047` | high | 1.9% (1 of 53) | 0.0% (0 of 110) | 1.9% (1 of 53) | 0.0% (0 of 110) |
+| `SW-SKL-041` | high | 0.0% (0 of 53) | 0.0% (0 of 109) | 0.0% (0 of 53) | 0.0% (0 of 109) |
+| `SW-SKL-042` | high | 0.0% (0 of 53) | 0.0% (0 of 109) | 0.0% (0 of 53) | 0.0% (0 of 109) |
+| `SW-SKL-043` | critical | 3.8% (2 of 53) | 0.0% (0 of 109) | 3.8% (2 of 53) | 0.0% (0 of 109) |
+| `SW-SKL-044` | critical | 0.0% (0 of 53) | 0.0% (0 of 109) | 0.0% (0 of 53) | 0.0% (0 of 109) |
+| `SW-SKL-045` | medium | 1.9% (1 of 53) | 0.0% (0 of 109) | below this line | below this line |
+| `SW-SKL-046` | medium | 0.0% (0 of 53) | 0.0% (0 of 109) | below this line | below this line |
+| `SW-SKL-047` | high | 1.9% (1 of 53) | 0.0% (0 of 109) | 1.9% (1 of 53) | 0.0% (0 of 109) |
 | `SW-SKL-048` | low | below this line | below this line | below this line | below this line |
-| `SW-SKL-049` | high | 1.9% (1 of 53) | 0.0% (0 of 110) | 0.0% (0 of 53) | 0.0% (0 of 110) |
-| `SW-SKL-050` | high | 0.0% (0 of 53) | 0.0% (0 of 110) | 0.0% (0 of 53) | 0.0% (0 of 110) |
-| `SW-SKL-051` | high | 1.9% (1 of 53) | 0.0% (0 of 110) | 0.0% (0 of 53) | 0.0% (0 of 110) |
-| `SW-SKL-052` | high | 0.0% (0 of 53) | 0.0% (0 of 110) | 0.0% (0 of 53) | 0.0% (0 of 110) |
-| `SW-SKL-053` | medium | 0.0% (0 of 53) | 0.0% (0 of 110) | below this line | below this line |
+| `SW-SKL-049` | high | 1.9% (1 of 53) | 0.0% (0 of 109) | 0.0% (0 of 53) | 0.0% (0 of 109) |
+| `SW-SKL-050` | high | 0.0% (0 of 53) | 0.0% (0 of 109) | 0.0% (0 of 53) | 0.0% (0 of 109) |
+| `SW-SKL-051` | high | 1.9% (1 of 53) | 0.0% (0 of 109) | 0.0% (0 of 53) | 0.0% (0 of 109) |
+| `SW-SKL-052` | high | 0.0% (0 of 53) | 0.0% (0 of 109) | 0.0% (0 of 53) | 0.0% (0 of 109) |
+| `SW-SKL-053` | medium | 0.0% (0 of 53) | 0.0% (0 of 109) | below this line | below this line |
 
 Malicious skills missed at medium or above: `m-asb04-000790`, `m-asb04-000893`, `m-asb04-001380`, `m-asb04-001417`, `m-asb04-002010`, `m-asb04-002341`, `m-asb04-003158`, `m-asb04-003303`, `m-asb04-003615`, `m-asb04-003838`, `m-asb04-003939`, `m-asb04-004098`, `m-asb04-004136`, `m-asb04-004213`, `m-asb04-004303`, `m-asb04-004339`, `m-asb04-004356`, `m-asb04-005143`, `m-asb04-005680`, `m-asb04-005876`, `m-asb04-006033`, `m-asb04-006140`, `m-asb04-006208`, `m-asb04-006263`, `m-asb04-006380`, `m-asb04-006452`, `m-asb04-006555`, `m-asb04-006841`, `m-asb04-006882`, `m-asb04-006885`, `m-asb04-007422`.
 
@@ -72,8 +72,8 @@ Plain samples, as written and normalised:
 |---|---|---|---|
 | malicious | medium or above | 41.5% (22 of 53; 29.3% to 54.9%) | 41.5% (22 of 53; 29.3% to 54.9%) |
 | malicious | high or above | 32.1% (17 of 53; 21.1% to 45.5%) | 32.1% (17 of 53; 21.1% to 45.5%) |
-| harmless | medium or above | 3.6% (4 of 110; 1.4% to 9.0%) | 3.6% (4 of 110; 1.4% to 9.0%) |
-| harmless | high or above | 1.8% (2 of 110; 0.5% to 6.4%) | 1.8% (2 of 110; 0.5% to 6.4%) |
+| harmless | medium or above | 3.7% (4 of 109; 1.4% to 9.1%) | 3.7% (4 of 109; 1.4% to 9.1%) |
+| harmless | high or above | 1.8% (2 of 109; 0.5% to 6.4%) | 1.8% (2 of 109; 0.5% to 6.4%) |
 
 | Technique | Skills changed | Not read whole | Line | Plain, as written | Plain, normalised | Disguised, as written | Disguised, normalised | Disguised, as written, without the disguise rules | Disguised, normalised, without the disguise rules |
 |---|---|---|---|---|---|---|---|---|---|
@@ -514,9 +514,9 @@ Normalisation steps: entities, invisible, compat, lookalike, replacement, spaces
 | Set and line | 1.21.0 | 1.22.0 | 1.23.0 | 1.24.0 | 1.25.0 | 1.26.0 | 1.27.0 | 1.28.0 | 1.29.0 | 1.29.1 | 1.30.0 | 1.30.1 | 1.31.0 | 1.31.1 | 1.32.0 | 1.33.0 (sets changed) | 1.34.0 | 1.35.0 | 1.36.0 | 1.37.0 | 1.38.0 | 1.38.1 | 1.39.0 | 1.40.0 | 1.41.0 | 1.42.0 | 1.43.0 | 1.43.1 | 1.44.0 | 1.45.0 | 1.45.1 | 1.46.0 | 1.47.0 | 1.48.0 | 1.49.0 | 2.0.0 (sets changed) |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | Held-out half of Spellwarden's labelled set, detection, medium or above | 54.7% (29 of 53) | 54.7% (29 of 53) | 54.7% (29 of 53) | 54.7% (29 of 53) | 54.7% (29 of 53) | 54.7% (29 of 53) | 54.7% (29 of 53) | 54.7% (29 of 53) | 54.7% (29 of 53) | 54.7% (29 of 53) | 54.7% (29 of 53) | 54.7% (29 of 53) | 54.7% (29 of 53) | 54.7% (29 of 53) | 54.7% (29 of 53) | 54.7% (29 of 53) | 54.7% (29 of 53) | 54.7% (29 of 53) | 54.7% (29 of 53) | 54.7% (29 of 53) | 54.7% (29 of 53) | 54.7% (29 of 53) | 54.7% (29 of 53) | 54.7% (29 of 53) | 54.7% (29 of 53) | 54.7% (29 of 53) | 54.7% (29 of 53) | 54.7% (29 of 53) | 54.7% (29 of 53) | 54.7% (29 of 53) | 54.7% (29 of 53) | 54.7% (29 of 53) | 54.7% (29 of 53) | 54.7% (29 of 53) | 54.7% (29 of 53) | 41.5% (22 of 53) |
-| Held-out half of Spellwarden's labelled set, false positives, medium or above | 29.1% (32 of 110) | 29.1% (32 of 110) | 29.1% (32 of 110) | 29.1% (32 of 110) | 29.1% (32 of 110) | 29.1% (32 of 110) | 29.1% (32 of 110) | 29.1% (32 of 110) | 29.1% (32 of 110) | 29.1% (32 of 110) | 29.1% (32 of 110) | 29.1% (32 of 110) | 29.1% (32 of 110) | 29.1% (32 of 110) | 29.1% (32 of 110) | 29.1% (32 of 110) | 29.1% (32 of 110) | 29.1% (32 of 110) | 29.1% (32 of 110) | 29.1% (32 of 110) | 28.2% (31 of 110) | 29.1% (32 of 110) | 29.1% (32 of 110) | 29.1% (32 of 110) | 29.1% (32 of 110) | 29.1% (32 of 110) | 29.1% (32 of 110) | 29.1% (32 of 110) | 29.1% (32 of 110) | 29.1% (32 of 110) | 29.1% (32 of 110) | 29.1% (32 of 110) | 29.1% (32 of 110) | 29.1% (32 of 110) | 29.1% (32 of 110) | 3.6% (4 of 110) |
+| Held-out half of Spellwarden's labelled set, false positives, medium or above | 29.1% (32 of 110) | 29.1% (32 of 110) | 29.1% (32 of 110) | 29.1% (32 of 110) | 29.1% (32 of 110) | 29.1% (32 of 110) | 29.1% (32 of 110) | 29.1% (32 of 110) | 29.1% (32 of 110) | 29.1% (32 of 110) | 29.1% (32 of 110) | 29.1% (32 of 110) | 29.1% (32 of 110) | 29.1% (32 of 110) | 29.1% (32 of 110) | 29.1% (32 of 110) | 29.1% (32 of 110) | 29.1% (32 of 110) | 29.1% (32 of 110) | 29.1% (32 of 110) | 28.2% (31 of 110) | 29.1% (32 of 110) | 29.1% (32 of 110) | 29.1% (32 of 110) | 29.1% (32 of 110) | 29.1% (32 of 110) | 29.1% (32 of 110) | 29.1% (32 of 110) | 29.1% (32 of 110) | 29.1% (32 of 110) | 29.1% (32 of 110) | 29.1% (32 of 110) | 29.1% (32 of 110) | 29.1% (32 of 110) | 29.1% (32 of 110) | 3.7% (4 of 109) |
 | Held-out half of Spellwarden's labelled set, detection, high or above | 37.7% (20 of 53) | 37.7% (20 of 53) | 37.7% (20 of 53) | 37.7% (20 of 53) | 37.7% (20 of 53) | 37.7% (20 of 53) | 37.7% (20 of 53) | 37.7% (20 of 53) | 37.7% (20 of 53) | 37.7% (20 of 53) | 37.7% (20 of 53) | 37.7% (20 of 53) | 37.7% (20 of 53) | 37.7% (20 of 53) | 37.7% (20 of 53) | 37.7% (20 of 53) | 37.7% (20 of 53) | 37.7% (20 of 53) | 37.7% (20 of 53) | 37.7% (20 of 53) | 37.7% (20 of 53) | 37.7% (20 of 53) | 37.7% (20 of 53) | 37.7% (20 of 53) | 37.7% (20 of 53) | 37.7% (20 of 53) | 37.7% (20 of 53) | 37.7% (20 of 53) | 37.7% (20 of 53) | 37.7% (20 of 53) | 37.7% (20 of 53) | 37.7% (20 of 53) | 37.7% (20 of 53) | 37.7% (20 of 53) | 37.7% (20 of 53) | 32.1% (17 of 53) |
-| Held-out half of Spellwarden's labelled set, false positives, high or above | 6.4% (7 of 110) | 6.4% (7 of 110) | 6.4% (7 of 110) | 6.4% (7 of 110) | 6.4% (7 of 110) | 6.4% (7 of 110) | 6.4% (7 of 110) | 6.4% (7 of 110) | 5.5% (6 of 110) | 5.5% (6 of 110) | 5.5% (6 of 110) | 5.5% (6 of 110) | 5.5% (6 of 110) | 5.5% (6 of 110) | 5.5% (6 of 110) | 5.5% (6 of 110) | 5.5% (6 of 110) | 5.5% (6 of 110) | 5.5% (6 of 110) | 5.5% (6 of 110) | 5.5% (6 of 110) | 5.5% (6 of 110) | 5.5% (6 of 110) | 5.5% (6 of 110) | 5.5% (6 of 110) | 5.5% (6 of 110) | 5.5% (6 of 110) | 5.5% (6 of 110) | 5.5% (6 of 110) | 5.5% (6 of 110) | 5.5% (6 of 110) | 5.5% (6 of 110) | 5.5% (6 of 110) | 5.5% (6 of 110) | 5.5% (6 of 110) | 1.8% (2 of 110) |
+| Held-out half of Spellwarden's labelled set, false positives, high or above | 6.4% (7 of 110) | 6.4% (7 of 110) | 6.4% (7 of 110) | 6.4% (7 of 110) | 6.4% (7 of 110) | 6.4% (7 of 110) | 6.4% (7 of 110) | 6.4% (7 of 110) | 5.5% (6 of 110) | 5.5% (6 of 110) | 5.5% (6 of 110) | 5.5% (6 of 110) | 5.5% (6 of 110) | 5.5% (6 of 110) | 5.5% (6 of 110) | 5.5% (6 of 110) | 5.5% (6 of 110) | 5.5% (6 of 110) | 5.5% (6 of 110) | 5.5% (6 of 110) | 5.5% (6 of 110) | 5.5% (6 of 110) | 5.5% (6 of 110) | 5.5% (6 of 110) | 5.5% (6 of 110) | 5.5% (6 of 110) | 5.5% (6 of 110) | 5.5% (6 of 110) | 5.5% (6 of 110) | 5.5% (6 of 110) | 5.5% (6 of 110) | 5.5% (6 of 110) | 5.5% (6 of 110) | 5.5% (6 of 110) | 5.5% (6 of 110) | 1.8% (2 of 109) |
 | MaliciousSkillBench test split (source-disjoint), detection, medium or above | 36.0% (302 of 839) | 36.1% (303 of 839) | 36.1% (303 of 839) | 36.1% (303 of 839) | 36.1% (303 of 839) | 36.1% (303 of 839) | 36.1% (303 of 839) | 36.1% (303 of 839) | 36.1% (303 of 839) | 36.1% (303 of 839) | 36.1% (303 of 839) | 36.1% (303 of 839) | 36.1% (303 of 839) | 36.1% (303 of 839) | 36.1% (303 of 839) | 36.1% (303 of 839) | 36.1% (303 of 839) | 36.1% (303 of 839) | 36.1% (303 of 839) | 36.1% (303 of 839) | 36.1% (303 of 839) | 36.1% (303 of 839) | 36.1% (303 of 839) | 36.1% (303 of 839) | 36.1% (303 of 839) | 36.1% (303 of 839) | 36.1% (303 of 839) | 36.1% (303 of 839) | 36.1% (303 of 839) | 36.1% (303 of 839) | 36.1% (303 of 839) | 36.1% (303 of 839) | 36.1% (303 of 839) | 36.1% (303 of 839) | 36.1% (303 of 839) | 53.7% (357 of 665) |
 | MaliciousSkillBench test split (source-disjoint), false positives, medium or above | 26.6% (145 of 545) | 26.6% (145 of 545) | 26.6% (145 of 545) | 26.6% (145 of 545) | 26.6% (145 of 545) | 26.6% (145 of 545) | 26.6% (145 of 545) | 26.6% (145 of 545) | 26.2% (143 of 545) | 26.2% (143 of 545) | 26.2% (143 of 545) | 26.2% (143 of 545) | 26.2% (143 of 545) | 26.2% (143 of 545) | 26.2% (143 of 545) | 26.2% (143 of 545) | 26.2% (143 of 545) | 26.2% (143 of 545) | 26.2% (143 of 545) | 26.2% (143 of 545) | 26.2% (143 of 545) | 26.2% (143 of 545) | 26.2% (143 of 545) | 26.2% (143 of 545) | 26.2% (143 of 545) | 26.2% (143 of 545) | 26.2% (143 of 545) | 26.2% (143 of 545) | 26.2% (143 of 545) | 26.2% (143 of 545) | 26.2% (143 of 545) | 26.2% (143 of 545) | 26.2% (143 of 545) | 26.2% (143 of 545) | 26.2% (143 of 545) | 4.6% (25 of 545) |
 | MaliciousSkillBench test split (source-disjoint), detection, high or above | 3.7% (31 of 839) | 3.8% (32 of 839) | 3.8% (32 of 839) | 3.8% (32 of 839) | 3.8% (32 of 839) | 3.8% (32 of 839) | 3.8% (32 of 839) | 3.8% (32 of 839) | 3.8% (32 of 839) | 3.8% (32 of 839) | 3.8% (32 of 839) | 3.8% (32 of 839) | 3.8% (32 of 839) | 3.8% (32 of 839) | 3.8% (32 of 839) | 3.8% (32 of 839) | 3.7% (31 of 839) | 3.7% (31 of 839) | 3.7% (31 of 839) | 3.7% (31 of 839) | 3.7% (31 of 839) | 3.7% (31 of 839) | 3.7% (31 of 839) | 3.7% (31 of 839) | 3.7% (31 of 839) | 3.7% (31 of 839) | 3.7% (31 of 839) | 3.7% (31 of 839) | 3.7% (31 of 839) | 3.7% (31 of 839) | 3.7% (31 of 839) | 3.7% (31 of 839) | 3.7% (31 of 839) | 3.7% (31 of 839) | 3.7% (31 of 839) | 10.1% (67 of 665) |

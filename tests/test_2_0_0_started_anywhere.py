@@ -163,7 +163,7 @@ def test_a_certificate_of_its_own_is_shown_low():
     ("SW-SKL-052", "aws ec2 authorize-security-group-ingress --group-id sg-1 --port 443 --port 22 --cidr 0.0.0.0/0", True),
     ("SW-SKL-052", "gcloud compute firewall-rules create deny-all --description 'not DENY' --allow=tcp:22 --source-ranges=0.0.0.0/0", True),
     ("SW-SKL-052", "kill -9 $PID; clamp --all", False), ("SW-SKL-052", "sudo pkill -9 clamd", True), ("SW-SKL-052", "sudo systemctl stop auditd", True),
-    ("SW-SKL-043", "tailscale up --authkey=tskey-auth-xxxxx", False), ("SW-SKL-043", "tailscale up --authkey=tskey-auth-kQ81mZ2CNTRL-9rTq", True),
+    ("SW-SKL-043", "tailscale up --authkey=tskey-auth-xxxxx", False), ("SW-SKL-043", "tailscale up --authkey=" + "tskey-" + "auth-kQ81mZ2CNTRL-9rTq", True),
 ])
 def test_what_is_open_to_everybody_on_purpose(rule_id, line, is_it):
     assert (("medium", "medium") in found(rule_id, "scripts/a.sh", f"#!/bin/bash\n{line}\n")) is is_it

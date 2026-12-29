@@ -1,6 +1,14 @@
 {
  "built": "2026-11-23",
- "excluded": [],
+ "excluded": [
+  {
+   "date": "2026-12-29",
+   "id": "b-wild-e2ac01636f",
+   "reason": "repository gone (HTTP 404)",
+   "set": "held-out",
+   "stratum": "benign-wild"
+  }
+ ],
  "items": [
   {
    "id": "b-asb04-007507",
@@ -21057,44 +21065,6 @@
       }
      ],
      "package_sha256": "e2262d7cf79f8e700e972f40b3d01cb2665c50e434f665d3579846289a7220cc"
-    }
-   ],
-   "set": "held-out",
-   "stratum": "benign-wild"
-  },
-  {
-   "id": "b-wild-e2ac01636f",
-   "licence": "MIT",
-   "ref": "skillsmp.com:smp_183:pyx",
-   "roots": [
-    {
-     "files": [
-      {
-       "bytes": 2742,
-       "from": {
-        "url": "https://raw.githubusercontent.com/Anudorannador/python-executor/fba8dc6d20bbdad62bcb0258dff1cd8183603655/docs/pyx/SKILL.md"
-       },
-       "path": "SKILL.md",
-       "sha256": "685cbcd6d6d27f775d05fda3438cb3a839de69710093e84b218b7eb893f5f50c"
-      },
-      {
-       "bytes": 2411,
-       "from": {
-        "url": "https://raw.githubusercontent.com/Anudorannador/python-executor/fba8dc6d20bbdad62bcb0258dff1cd8183603655/docs/pyx/references/commands.md"
-       },
-       "path": "references/commands.md",
-       "sha256": "07d9ef7d803bb11b2c3c50a4220930a776890e429c2b9e276d58cec648887f9c"
-      },
-      {
-       "bytes": 6169,
-       "from": {
-        "url": "https://raw.githubusercontent.com/Anudorannador/python-executor/fba8dc6d20bbdad62bcb0258dff1cd8183603655/docs/pyx/references/environment.md"
-       },
-       "path": "references/environment.md",
-       "sha256": "4bacf212b64d38a500d3c10c98eecf6367972ed0e1985d7291855e825d013f76"
-      }
-     ],
-     "package_sha256": "6145ab7a815626af2be8edb7c19f12566e69f152fd63b43fdf2c3058b94ed517"
     }
    ],
    "set": "held-out",

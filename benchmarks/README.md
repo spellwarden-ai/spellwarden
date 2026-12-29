@@ -97,7 +97,7 @@ reads each finding's severity, which a reviewed line keeps.
 | | | `skillfortifybench-benign` | harmless | 90 | MaliciousSkillBench primary table, skill text |
 | `held-out` | test | `wild-liu` | malicious | 38 | MaliciousAgentSkillsBench packages (SRC002) |
 | | | `wild-skillleak` | malicious | 15 | SkillLeakBench packages (SRC004); one item holds three skills |
-| | | `benign-wild` | harmless | 110 | public skills, fetched from each owner's repository |
+| | | `benign-wild` | harmless | 109 | public skills, fetched from each owner's repository |
 | `tuning` | tuning | `wild-liu` | malicious | 38 | MaliciousAgentSkillsBench packages (SRC002) |
 | | | `wild-skillleak` | malicious | 16 | SkillLeakBench packages (SRC004) |
 | | | `wild-amos` | malicious | 7 | Agent Skill Malware artifacts (SRC005) |
@@ -106,7 +106,8 @@ reads each finding's severity, which a reviewed line keeps.
 | `trailofbits` | design target since 2026-12-04, shown skill by skill | `tob` | malicious | 4 | `trailofbits/overtly-malicious-skills` |
 
 These are the counts of the frozen sets. A sample that can no longer be fetched is listed in the `excluded` list of
-`manifest.json` with its set, stratum, reason and date, and the counts above then drop by that many.
+`manifest.json` with its set, stratum, reason and date, and the counts above then drop by that many. One is there: a harmless
+skill of `held-out`, whose repository was gone on 29 December 2026. Up to 1.49.0 that stratum held 110.
 
 `msb-test` is the source-disjoint test split of MaliciousSkillBench, the split that other scanners publish their rates on.
 `held-out` and `tuning` are the two halves of Spellwarden's own labelled set. "Benign" is the source's label: for `benign-wild`
@@ -156,8 +157,8 @@ more were only in the held-out half. So that no sample counts twice, the held-ou
 it, and ATR is measured once, through the `atr-malicious` and `atr-benign` strata of the test split. Up to 1.49.0 the test split
 was measured whole. Since 2.0.0 it is not ([The opened SkillHarm skills](#the-opened-skillharm-skills)).
 
-The held-out half here holds 163 of the 436 skills the analyzer was measured on: its ATR samples are measured once, in the
-MaliciousSkillBench test split. A rate on these 163 skills is not comparable with a figure of the analyzer on the 436.
+The held-out half here holds 162 of the 436 skills the analyzer was measured on: its ATR samples are measured once, in the
+MaliciousSkillBench test split. A rate on these 162 skills is not comparable with a figure of the analyzer on the 436.
 
 ## The opened SkillHarm skills
 

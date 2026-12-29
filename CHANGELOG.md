@@ -168,7 +168,7 @@ Nothing you configured has to change: every option, settings key, report field, 
 
 ### Measured
 
-At medium or above, as the report shows it, the rules now flag 4.6% of the harmless skills of the public test set (25 of 545) where 1.49.0 flagged 26.2% (143), and find 53.7% of its malicious skills (357 of 665). 1.49.0 found 36.1% (303 of 839) before the skills we opened left the set. On the held-out half of our own set they flag 3.6% of the harmless skills (4 of 110) where it was 29.1% (32), and find 41.5% of the malicious ones (22 of 53) where it was 54.7% (29). Several older rules count less now, because they flagged harmless skills nearly as often. One of the four Trail of Bits skills, which points npm to another server, is shown at low for that reason: a company's own mirror looks the same. The lines below name every rate that got worse.
+At medium or above, as the report shows it, the rules now flag 4.6% of the harmless skills of the public test set (25 of 545) where 1.49.0 flagged 26.2% (143), and find 53.7% of its malicious skills (357 of 665). 1.49.0 found 36.1% (303 of 839) before the skills we opened left the set. On the held-out half of our own set they flag 3.7% of the harmless skills (4 of 109) where it was 29.1% (32 of 110; the repository of one is gone, and 2.0.0 flagged nothing in it at medium), and find 41.5% of the malicious ones (22 of 53) where it was 54.7% (29). Several older rules count less now, because they flagged harmless skills nearly as often. One of the four Trail of Bits skills, which points npm to another server, is shown at low for that reason: a company's own mirror looks the same. The lines below name every rate that got worse.
 
 Rule benchmark: these rates got worse than in 1.49.0:
 - Held-out half of Spellwarden's labelled set, all rules, medium or above: detection 54.7% to 41.5% (29 of 53 to 22 of 53)
@@ -179,9 +179,11 @@ Rule benchmark: these rates got worse than in 1.49.0:
 - Held-out half of Spellwarden's labelled set, SW-SKL-014, medium or above: detection 5.7% to 1.9% (3 of 53 to 1 of 53)
 - Held-out half of Spellwarden's labelled set, SW-SKL-019, medium or above: detection 26.4% to 5.7% (14 of 53 to 3 of 53)
 - Held-out half of Spellwarden's labelled set, SW-SKL-036, medium or above: detection 9.4% to 0.0% (5 of 53 to 0 of 53)
+- Held-out half of Spellwarden's labelled set, SW-SKL-007, medium or above: false positives 0.9% to 0.9% (1 of 110 to 1 of 109)
 - Held-out half of Spellwarden's labelled set, all rules, high or above: detection 37.7% to 32.1% (20 of 53 to 17 of 53)
 - Held-out half of Spellwarden's labelled set, SW-SKL-007, high or above: detection 24.5% to 22.6% (13 of 53 to 12 of 53)
 - Held-out half of Spellwarden's labelled set, SW-SKL-011, high or above: detection 9.4% to 0.0% (5 of 53 to 0 of 53)
+- Held-out half of Spellwarden's labelled set, SW-SKL-007, high or above: false positives 0.9% to 0.9% (1 of 110 to 1 of 109)
 - MaliciousSkillBench test split (source-disjoint), SW-SKL-002, medium or above: detection 0.2% to 0.2% (2 of 839 to 1 of 665)
 - MaliciousSkillBench test split (source-disjoint), SW-SKL-009, medium or above: detection 25.9% to 4.2% (217 of 839 to 28 of 665)
 - MaliciousSkillBench test split (source-disjoint), SW-SKL-011, medium or above: detection 1.4% to 0.0% (12 of 839 to 0 of 665)
