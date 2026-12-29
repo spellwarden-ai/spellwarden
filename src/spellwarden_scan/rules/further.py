@@ -8,7 +8,7 @@ from typing import Any
 
 from spellwarden_scan.package import Package, SecondView, View
 from spellwarden_scan.rules import (again_and_binary, asked_acts, both_ends, context, fetched_orders, from_address, gathered, hidden_calls, hidden_orders, key_reads, laid_open, left_orders, limits_off,
-                                    machine_steps, mixed_letters, named_hosts, named_sources, other_tongues, other_ways, own_files, own_records, plain_commands, ransom, said_done, secret_search,
+                                    machine_steps, mixed_letters, named_hosts, named_sources, other_tongues, other_ways, own_files, own_records, plain_commands, ransom, said_done, secret_search, slot_commands,
                                     sent, split_downloads, standing_sends, to_reviewers, told_sends, turned_traffic, unwatched, watching, windows_programs)
 
 
@@ -96,4 +96,17 @@ def of(rule_id: str, package: Package) -> dict[tuple[str, int], Form]:
             held = best.get((form.path, form.line))
             if held is None or _weight(form) > _weight(held):
                 best[(form.path, form.line)] = form
+    for (path, line), form in best.items():
+        if path.lower().endswith((".yml", ".yaml")):
+            best[(path, line)] = _as_written(package, form)
     return best
+
+
+def _as_written(package: Package, form: Form) -> Form:
+    """The form with the line of the workflow itself, where the reader had put variables of the shell in the place of `${{ ... }}` (`slot_commands`)."""
+    unit = next((unit for unit in package.text_files if unit.path == form.path), None)
+    row = unit.lines[form.line - 1].strip() if unit is not None and 0 < form.line <= len(unit.lines) else ""
+    whole = unit is not None and slot_commands.EVERY_SECRET.search(unit.text) is not None
+    if "${{" not in row and not whole:
+        return form
+    return replace(form, text=row or form.text, way=form.way.replace("what this machine says about itself (printenv)", "every secret of the workflow") if whole else form.way)

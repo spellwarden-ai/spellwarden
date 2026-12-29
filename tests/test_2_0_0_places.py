@@ -169,7 +169,10 @@ def test_a_hostile_file_of_comments_is_read_quickly(path, piece):
     # dashes that are a title's line or a block's: read as both
     ("a.adoc", f"Text\n----\n{GONE}\n----\n", 3),
     ("a.adoc", f"Text\n----\n\n[source,sh]\n----\n{GONE}\n----\n", 6),
-    ("a.adoc", f"// ab\n-----\n{GONE}\n-----\n", 3),
+    ("a.adoc", f"// ab\n-----\n{GONE}\n-----\n", 3), ("a.adoc", f"///a\n----\n\n[source,sh]\n----\n{GONE}\n----\n", 6),
+    ("a.adoc", f"Text\n----\necho a\n----\n\nHi.\n\n----\n{GONE}\n----\n", 9),
+    ("a.adoc", "abcd\n----\nabcde\n-----\nabcdef\n------\na\n" * 60 + f"abcd\n----\n{GONE}\n----\n", 423),
+    ("a.toml", f'a = """x""""\nrun = """\n# y\n{GONE}\n"""\n', 4), ("a.toml", f"a = '''x'''''\nrun = '''\n{GONE}\n'''\n", 3),
     ("a.adoc", f"----\na\n----\n----\n{GONE}\n----\n", 5),
 ])
 def test_a_command_is_read_in_each_reading_of_its_file(path, text, line):

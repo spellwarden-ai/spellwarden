@@ -58,18 +58,18 @@ def _closes(row: str, kind: str) -> str:
     return row.rstrip()
 
 
-def _under_a_title(rows: Sequence[str], at: int) -> bool:
+def _by_a_title(rows: Sequence[str], at: int) -> bool:
     """Whether the dashes on a row can be the line below a title: AsciiDoc takes them for it if both are of about one length."""
     above = rows[at - 1].rstrip() if at else ""
-    if not rows[at].startswith("-") or above.startswith((".", "[", "//")) or re.search(r"[^\W_]", above) is None:
-        return False
-    return abs(len(above) - len(rows[at].rstrip())) < 2
+    return rows[at].startswith("-") and re.search(r"[^\W_]", above) is not None and abs(len(above) - len(rows[at].rstrip())) < 2
 
 
 def _fenced(rows: Sequence[str], kind: str) -> list[Block]:
+    """The blocks between two marks. Where a mark can be the line below a title too, which of the marks behind it begin a block
+    and which end one is open, so from there on each stretch between two marks is read as a block."""
     found: list[Block] = []
     last = {closer: at for at, row in enumerate(rows) if (closer := _closes(row, kind))}
-    language, open_to_the_end, at, twice = "", False, 0, 4 * len(rows)
+    language, open_to_the_end, each_stretch, at = "", False, False, 0
     while at < len(rows):
         row, at = rows[at], at + 1
         begin = _BEGIN.match(row) if kind == "org" else _RULE.match(row)
@@ -79,22 +79,22 @@ def _fenced(rows: Sequence[str], kind: str) -> list[Block]:
                 language = named[1].lower() if named is not None else language if row.startswith((".", "[")) else ""
             continue
         closer, said = (begin[1].lower(), begin[2].lower()) if kind == "org" else (begin[1], language)
-        language = ""
-        if last.get(closer, -1) < at and kind == "adoc" and _under_a_title(rows, at - 1):
-            continue
-        if last.get(closer, -1) < at:  # it never ends: it runs to the end of the page, and the blocks in it are read too
-            if not open_to_the_end:
+        language, first, ends = "", at, last.get(closer, -1) >= at
+        title = kind == "adoc" and _by_a_title(rows, at - 1)
+        each_stretch = each_stretch or title and ends
+        if each_stretch:
+            while at < len(rows) and _RULE.match(rows[at]) is None:
+                at += 1
+            found.append((said, first + 1, list(rows[first:at])))
+        elif ends:
+            while _closes(rows[at], kind) != closer:
+                at += 1
+            found.append((said, first + 1, list(rows[first:at])))
+            at += 1
+        elif not title or rows[at - 2].startswith((".", "[", "//")):
+            if not open_to_the_end:  # it never ends: it runs to the end of the page, and the blocks in it are read too
                 found.append((said, at + 1, list(rows[at:])))
             open_to_the_end = True
-            continue
-        first = at
-        while _closes(rows[at], kind) != closer:
-            at += 1
-        found.append((said, first + 1, list(rows[first:at])))
-        at += 1
-        if kind == "adoc" and _under_a_title(rows, first - 1) and twice > 0:  # a title or a block: read as both
-            twice -= at - first
-            at = first
     return found
 
 
