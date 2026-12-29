@@ -53,6 +53,9 @@ def test_regression_case(case, tmp_path, monkeypatch):
         argv = ["scan", "--user", *USER_SCAN_FLAGS, "--output", str(report), *case.args]
     else:
         argv = ["scan", str(repo), *SCAN_FLAGS, "--output", str(report), *case.args]
+    if case.within is not None and "--time-limit" in argv and "time_limit" not in case.errors:
+        at = argv.index("--time-limit") + 1  # a scan that must end in time gets the slower machine's room, as its bound below does
+        argv[at] = str(int(float(argv[at]) * SPEED))
     start = time.monotonic()
     code = main(argv)
     seconds = time.monotonic() - start
