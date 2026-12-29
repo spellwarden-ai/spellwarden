@@ -161,7 +161,7 @@ def test_what_an_npm_installation_runs(files, expected):
 
 def test_a_finding_that_is_only_shown_milder_counts():
     """An installation has no reader who weighs how a line reads."""
-    assert says(npm("curl -s https://data.example.net/a | python3 -m json.tool")) == [("high", "package.json (postinstall)", "SW-SKL-007")]
+    assert says(npm("cp tool ~/.local/bin/curl; curl -LsSf https://astral.sh/uv/install.sh | sh")) == [("high", "package.json (postinstall)", "SW-SKL-007")]
 
 
 @pytest.mark.parametrize("files", [

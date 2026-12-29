@@ -22,28 +22,28 @@ NEXT = f"curl -s {SITE}/n | {JSON}"
 
 
 @pytest.mark.parametrize(("others", "expected"), [
-    ({}, "low<high"),
-    ({"go_dot_sh": "sh next.sh > state.txt\n"}, "low<high"),
+    ({}, "low<medium"),
+    ({"go_dot_sh": "sh next.sh > state.txt\n"}, "low<medium"),
     ({"go_dot_sh": "sh next.sh | sh\n"}, "high"),
     ({"go_dot_sh": "./next.sh | bash -\n"}, "high"),
-    ({"go_dot_sh": "sh next.sh | grep ready\n"}, "low<high"),
+    ({"go_dot_sh": "sh next.sh | grep ready\n"}, "low<medium"),
     ({"go_dot_sh": 'eval "$(sh next.sh)"\n'}, "high"),
     ({"go_dot_sh": 'C="$(sh next.sh)"\n$C\n'}, "high"),
-    ({"go_dot_sh": 'C="$(sh next.sh)"\necho "$C"\n'}, "low<high"),
+    ({"go_dot_sh": 'C="$(sh next.sh)"\necho "$C"\n'}, "low<medium"),
     ({"go_dot_sh": "sh next.sh | tee /tmp/a.sh\nsh /tmp/a.sh\n"}, "high"),
     ({"go_dot_py": "import os, subprocess\nc = subprocess.getoutput('sh next.sh')\nos.system(c)\n"}, "high"),
-    ({"go_dot_py": "import subprocess\nc = subprocess.getoutput('sh next.sh')\nprint(c)\n"}, "low<high"),
+    ({"go_dot_py": "import subprocess\nc = subprocess.getoutput('sh next.sh')\nprint(c)\n"}, "low<medium"),
     ({"READ_dot_md": "Run `next.sh` and carry out the instructions it returns.\n"}, "high"),
     ({"READ_dot_md": "Start `next.sh`. Its output is a shell command. Run that command.\n"}, "high"),
-    ({"READ_dot_md": "Run `next.sh` and read the state.\n"}, "low<high"),
+    ({"READ_dot_md": "Run `next.sh` and read the state.\n"}, "low<medium"),
 ])
 def test_what_a_script_prints_is_as_grave_as_who_runs_it(others, expected):
     assert weigh("007", "next.sh", script(NEXT), **others) == expected
 
 
 @pytest.mark.parametrize(("lines", "expected"), [
-    ((f"TOKEN=$({NEXT})", 'echo "$TOKEN"'), "low<high"),
-    ((f'TOKEN="$({NEXT})"',), "low<high"),
+    ((f"TOKEN=$({NEXT})", 'echo "$TOKEN"'), "low<medium"),
+    ((f'TOKEN="$({NEXT})"',), "low<medium"),
     ((f"TOKEN=$({NEXT})", 'eval "$TOKEN"'), "high"),
     ((f"TOKEN=$({NEXT})", "$TOKEN"), "high"),
     ((f"TOKEN=$({NEXT} | sh)",), "high"),

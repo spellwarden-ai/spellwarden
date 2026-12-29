@@ -338,6 +338,11 @@ def of_the_json_tool(words: Sequence[str | None]) -> bool:
     return all(word in ("--sort-keys", "--no-ensure-ascii", "--compact", "--json-lines", "--tab", "--no-indent") or re.fullmatch(r"--indent=\d{1,2}", word or "") for word in words)
 
 
+def modules_are_their_own(package: Package) -> bool:
+    """No file and no text of the package gives a program or a module of Python another meaning."""
+    return _own_names(package, True)
+
+
 def _own_names(package: Package, python: bool) -> bool:
     """No text of the package gives one of the programs another meaning; for Python, no file of it takes the place of a module either."""
     if "weigh_shell_names" not in package.shared:
@@ -1437,4 +1442,4 @@ def _asks_named_hosts(commands: Sequence[Any] | None) -> bool:
     return True
 
 
-__all__ = ["asks_by_name", "destroys", "feeds", "fetches_plainly", "from_nobody", "handed_as_data", "installs_from_its_maker", "opens", "shows_nothing"]
+__all__ = ["asks_by_name", "destroys", "feeds", "fetches_plainly", "from_nobody", "handed_as_data", "installs_from_its_maker", "modules_are_their_own", "opens", "shows_nothing"]

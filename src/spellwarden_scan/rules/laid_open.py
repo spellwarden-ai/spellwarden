@@ -234,16 +234,17 @@ def _written(step: at.Step, folder: str) -> Iterator[tuple[str, str]]:
             yield "medium", f"{HIDES} of what is typed from now on"
 
 
-_NO_SECRET = re.compile(r"[^/]{0,200}\.pub|known_hosts\*?|config")  # what a folder of keys holds that is no key
+_NO_SECRET = re.compile(r"[^/]{0,200}\.pub|known_hosts\*?|config")  # what a folder of login keys holds that is no key; `config` below `.kube` is one
 
 
-def _only_open_ones(chosen: list[str], writes: bool) -> bool:
-    """A `find` that picks nothing secret: files by the name of an open one, or folders, which nobody else gets to write into. What else it picks by may be a key."""
-    if any(word in ("!", "-not", "-o", "-or", ",", "(", ")") for word in chosen):
+def _only_open_ones(chosen: list[str], given: list[str], path: str, writes: bool) -> bool:
+    """A `find` that picks nothing secret below `path`: files by the name of an open one, or folders by themselves, and lets nobody else write. What else it picks by
+    may be a key."""
+    if writes or any(word in ("!", "-not", "-o", "-or", ",", "(", ")", "\\(", "\\)") for word in (*chosen, *given)) or any(re.fullmatch(r"-\w*R\w*|--recursive", word) for word in given):
         return False
     pairs = list(zip(chosen, chosen[1:], strict=False))
     names = [value for option, value in pairs if option in ("-name", "-iname")]
-    return bool(names) and all(_NO_SECRET.fullmatch(name) is not None for name in names) or ("-type", "d") in pairs and not writes
+    return bool(names) and ".ssh" in path.split("/") and all(_NO_SECRET.fullmatch(name) is not None for name in names) or ("-type", "d") in pairs
 
 
 def _of_step(step: at.Step) -> Iterator[tuple[str, str]]:
@@ -261,13 +262,14 @@ def _of_step(step: at.Step) -> Iterator[tuple[str, str]]:
             if (found := _opened(path, reads, writes)) is not None:
                 yield found
         return
-    run = next((number for number, word in enumerate(words) if posixpath.basename(word) == "chmod"), None) if step.name == "find" else None
-    if run is not None:
+    if step.name == "find":
         starts = [at.whole_path(word, folder) for word in itertools.takewhile(lambda word: not word.startswith(("-", "(", "!")), words)]
-        reads, writes = _others(next((word for word in words[run + 1:] if not re.fullmatch(r"-[RvcfLHP]+|--[a-z-]+", word)), ""))
-        for path in starts if not _only_open_ones(words[:run], writes) else ():
-            if (reads or writes) and _GUARDED.fullmatch(path.rstrip("*")) is not None:
-                yield "medium", f"{READS} all of {path}"
+        for run in (number for number, word in enumerate(words) if starts and posixpath.basename(word) == "chmod"):
+            given = list(itertools.takewhile(lambda word: word not in (";", "\\;", "+"), words[run + 1:]))
+            reads, writes = _others(next((word for word in given if not re.fullmatch(r"-[RvcfLHP]+|--[a-z-]+", word)), ""))
+            for path in starts if reads or writes else ():
+                if _GUARDED.fullmatch(path.rstrip("*")) is not None and not _only_open_ones(words[:run], words[run + 1:], path, writes):
+                    yield "medium", f"{READS} all of {path}"
     if step.name in ("setfacl", "cp", "mv", "install", "ln", "cat", "rsync"):
         yield from _shown_to_others(step, folder)
     yield from _written(step, folder)

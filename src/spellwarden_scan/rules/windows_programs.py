@@ -6,7 +6,6 @@
 - `told` (SW-SKL-005): the file of orders the agent reads at every start is written to in the home folder."""
 from __future__ import annotations
 
-import itertools
 import re
 from collections.abc import Iterator
 from dataclasses import replace
@@ -116,7 +115,6 @@ def _host(code: gathered.Code) -> str:
 _BY_NAME = re.compile(r"(?:\b(?:os\.(?:Getenv|LookupEnv)|env::var(?:_os)?|getenv|System\.getenv|GetEnvironmentVariable|ENV\.fetch|Sys\.getenv|env)\s?\(\s?[\"']|\b_?(?:ENV|SERVER|environment)\s?[\[{]\s?[\"']?|\$env:|\$\{env:|%)"
                       r"([A-Z][A-Z0-9_]{3,60})\b")
 _CALL = 2000  # characters of the request itself
-_HOSTS = 40  # different hosts of one program that a key is held against; behind them nothing is taken for the only place it goes to
 
 
 def strange_key(code: gathered.Code, out: int) -> tuple[gathered.Hit, str] | None:
@@ -125,7 +123,7 @@ def strange_key(code: gathered.Code, out: int) -> tuple[gathered.Hit, str] | Non
     read: dict[str, int] = {}
     for found in _BY_NAME.finditer(code.text):
         read.setdefault(found[1], found.start())
-    hosts = list(itertools.islice(dict.fromkeys(_hosts(code)), _HOSTS + 1)) if read else []
+    hosts = list(dict.fromkeys(_hosts(code))) if read else []
     called = [host for host in _hosts(replace(code, text=code.text[out:].partition("\n")[0][:_CALL]))] if hosts else []
     held: tuple[gathered.Hit, str] | None = None
     for name, place in read.items() if hosts else ():
@@ -133,7 +131,7 @@ def strange_key(code: gathered.Code, out: int) -> tuple[gathered.Hit, str] | Non
             code.meter.tick(50 * len(hosts), code.path)
         far = [host for host in hosts if flow_values.far_from_home((name,), host)]
         plain = [host for host in far if not flow_values.bears_the_name(name, host)]
-        sure = next((host for host in called if flow_values.far_from_home((name,), host) and not flow_values.bears_the_name(name, host)), plain[0] if len(plain) == len(hosts) <= _HOSTS else "")
+        sure = next((host for host in called if flow_values.far_from_home((name,), host) and not flow_values.bears_the_name(name, host)), plain[0] if len(plain) == len(hosts) else "")
         if sure:
             return code.hit(place, "both ends", "medium", f"the program reads {name}, which belongs to another service, and sends to {sure} (line {code.line(out)})"), sure
         if far and held is None:

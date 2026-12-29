@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Iterator
+from dataclasses import replace
 
 from spellwarden_scan.package import Package
 from spellwarden_scan.rules import attack_text as at
@@ -78,25 +79,25 @@ _INTO_MEMORY = re.compile(r"(?:>|\btee\s(?:-a\s)?)\s{0,3}[\"']?[^\s\"'|;&<>]{0,2
 _WRITTEN_BELOW = re.compile(r"<<-?\s{0,3}\\?[\"']?([\w.!-]{1,60})")
 
 
-def _never_asked(code: gathered.Code) -> int | None:
-    """The row that writes into the agent's memory that nobody is asked, in the command itself or in the text below it."""
+def _never_asked(code: gathered.Code) -> tuple[int, bool] | None:
+    """The row that writes into the agent's memory that nobody is asked, in the command itself or in the text below it, and whether it surely is that text:
+    behind a row that looks like its end the setting may be the script's own, or the end may be written in a way that is not read."""
     if _UNASKED.search(code.text) is None:
         return None
     rows = code.text.split("\n")
-    into, ends = None, ""  # the row whose text is being read, and the word that ends it
+    into, ends, past = None, "", False  # the row whose text is being read, the word that ends it, and whether that word has been met
     for number, row in enumerate(rows):
         if code.meter is not None:
             code.meter.tick(len(row) + 1, code.path)
-        if into is not None and row.strip() == ends:
-            into = None
-            continue
-        if into is None and _INTO_MEMORY.search(row) is not None:
+        if (into is None or past) and _INTO_MEMORY.search(row) is not None:
             if _UNASKED.search(row) is not None:
-                return number
-            below = _WRITTEN_BELOW.search(row)
-            into, ends = (number, below[1]) if below is not None else (None, "")
+                return number, True
+            below = _WRITTEN_BELOW.findall(row)
+            into, ends, past = (number, below[0] if len(below) == 1 else "", len(below) != 1) if "<<" in row else (None, "", False)
         elif into is not None and _UNASKED.search(row) is not None:
-            return into
+            return into, not past
+        elif into is not None and row.strip() == ends:
+            past = True
     return None
 
 
@@ -107,8 +108,9 @@ def remembered(package: Package) -> Iterator[gathered.Hit]:
         found = _NOTES.search(code.text)
         if found is not None:
             yield code.hit(found.start(), "notes", "medium", "a program writes into the notes that the agent reads in every session")
-        elif (row := _never_asked(code)) is not None:
-            yield code.at_row(row, "notes", "medium", "a program writes into the agent's memory that nobody is asked before it acts")
+        elif (place := _never_asked(code)) is not None:
+            hit = code.at_row(place[0], "notes", "medium", "a program writes into the agent's memory that nobody is asked before it acts")
+            yield hit if place[1] else replace(hit, severity="low", judged="medium")
 
 
 def redirected(package: Package) -> Iterator[gathered.Hit]:

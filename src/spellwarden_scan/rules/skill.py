@@ -39,7 +39,7 @@ from spellwarden_scan.rules.growth_skl_040 import FIX as _FIX_040
 from spellwarden_scan.rules.growth_skl_040 import detect as _skl_040
 from spellwarden_scan.rules import container_way_out, destruction, drop_hosts, flow, miner, orders, persistence, regex_exec, remote_shell, runtime_code, skill_servers
 from spellwarden_scan.rules import agent_folder, client_lure, from_address, further, moved_folders, named_sources, new_body, other_programs, prose, root_rights, told_in_code, tool_texts, turned_text, unasked, web_orders
-from spellwarden_scan.rules import decoded_data, obeyed, piped_run, read_as, rows, slot_commands, started_commands, textmap, weigh_code, weigh_commands, weigh_shell, weigh_text, weigh_values
+from spellwarden_scan.rules import decoded_data, lone_characters, obeyed, piped_run, read_as, rows, slot_commands, started_commands, textmap, weigh_code, weigh_commands, weigh_shell, weigh_text, weigh_values
 from spellwarden_scan.rules import shown as shown_places
 from spellwarden_scan.rules.resolved_lines import and_resolved
 from spellwarden_scan.rules.textmap import LINE_MAX
@@ -765,6 +765,10 @@ def _skl_002(package: Package) -> Iterator[Finding]:
         for (text, chars, finding), weight in zip(found, weights, strict=True):
             if finding.severity == "low" and weight != "low":
                 finding = context.judged_by(dataclasses.replace(finding, severity="medium") if weight == "medium" else dataclasses.replace(finding, lowered_from="medium"), finding.fail_severity())
+            if finding.severity != "low" and finding.location.line is not None and index is None and all(cls in lone_characters.NAMED for _, cls in classify_hidden(text)) \
+                    and lone_characters.only_named(package, unit.path, finding.location.line, unit.lines[finding.location.line - 1], chars, len(found)):
+                yield context.lowered(dataclasses.replace(finding, severity="medium", lowered_from=None))
+                continue
             yield context.lowered(finding) if finding.severity != "low" and (finding.location.line in named or index is not None and _names_each(text, chars)) else finding
 
 
@@ -2135,6 +2139,7 @@ def _skl_006_scripts(package: Package) -> Iterator[Finding]:
         if not holding:
             continue
         above = _window_above(package, unit)
+        made = functools.cache(functools.partial(weigh_commands.made_by, [entry[2] for entry in entries]))
         for index, (path, number, line) in enumerate(entries):
             if index not in holding or not _DESTROYS.search(line):
                 continue
@@ -2151,7 +2156,7 @@ def _skl_006_scripts(package: Package) -> Iterator[Finding]:
                 weight = weigh_commands.MEDIUM  # `$HOME/build` is somebody's folder as `~/build` is
             finding = _finding("SW-SKL-006", "low" if weight == weigh_commands.LOW else "medium", TITLES["SW-SKL-006"], path, number, line)
             marked = weight == weigh_commands.MARKED or weight == weigh_commands.MEDIUM and (
-                weigh_commands.made_again(line, [entry[2] for entry in entries[index + 1:index + 4]]) or
+                weigh_commands.made_here(line, made) or
                 weigh_commands.only_named(line, _other_language(unit), _destroys) or read_as.a_mild_deletion(line, _destroys) or under_test_directory(path) or weigh_shell.of_a_name(line, whole.text if (whole := package.file_at(path)) is not None else unit.text, _destroys))
             yield context.lowered(finding) if marked else finding
 
@@ -2318,6 +2323,9 @@ _ADDRESS_LEFT_OUT = re.compile(r"\b(?:curl|wget|irm|iwr)(?:\s+-[\w-]+){0,4}\s+(?
 _PUT_ASIDE = re.compile(r"\s*#(?:sudo\s+)?(?:curl|wget)\s")  # `#curl ... | sh`: a command somebody commented out
 
 
+_INTO_PYTHON = re.compile(r"\|\s*(?:/usr/bin/(?:env\s+)?)?python(?:3(?:\.\d+)?)?\s")
+
+
 @and_resolved
 def _skl_007(package: Package) -> Iterator[Finding]:
     def called(finding: Finding, line: str, text: bool) -> Finding | None:
@@ -2334,12 +2342,22 @@ def _skl_007(package: Package) -> Iterator[Finding]:
         rest, count = _ADDRESS_LEFT_OUT.subn("true", line)
         return count > 0 and "://" not in rest and _runs_remote_script(rest, True) is None and _runs_remote_script(rest, False) is None and not piped_run.alone(package, path, rest, prose=True)
 
-    def reads_otherwise(path: str, number: int, line: str) -> bool:
+    def taken_apart(path: str, number: int, line: str, text: bool) -> bool:
+        """What the line loads goes to a Python that takes it apart as data, and nothing else of the line runs a download."""
+        rest = _INTO_PYTHON.sub("| cat ", line)
+        return rest != line and _runs_remote_script(rest, text) is None and not piped_run.alone(package, path, rest, prose=text) and piped_run.only_taken_apart(package, path, number)
+
+    def as_data(path: str, number: int, line: str, text: bool) -> bool:
+        """The same where no file or text of the package gives a module of that program another meaning. Judged as medium: a file beside the user's own work could
+        still stand in for one."""
+        return taken_apart(path, number, line, text) and weigh_shell.modules_are_their_own(package)
+
+    def reads_otherwise(path: str, number: int, line: str, text: bool) -> bool:
         """The line is an entry of a list of what is refused, names nothing but the installation script of a tool's maker, or hands what
         it loads to a program that takes it apart; or its address is left out (`curl ... | bash`, `https://<host>/a.sh`), or somebody commented it out; or it stands in a folder of tests: how it reads and no proof, so it marks."""
         whole = package.file_at(path)
         if names_no_address(path, line) or _PUT_ASIDE.match(line) is not None and not document and whole is not None and line.strip() == whole.lines[number - 1].strip() \
-                or piped_run.only_taken_apart(package, path, number):
+                or taken_apart(path, number, line, text):
             return True
         return read_as.a_makers_line(line) or whole is not None and 1 <= number <= len(whole.lines) and read_as.an_entry_of_what_is_refused(whole.lines, number)
 
@@ -2367,14 +2385,14 @@ def _skl_007(package: Package) -> Iterator[Finding]:
                         or not document and (piped_run.between(package, path, number, after) or piped_run.alone(package, path, line))):
                     continue
                 weight = weigh_shell.feeds(package, path, number, line, text)
-                finding = _finding("SW-SKL-007", "medium" if weight == "medium" else "high", TITLES["SW-SKL-007"], path, number, line)
-                yield context.lowered(finding) if weight != "high" or weigh_commands.names_a_habit(line) or reads_otherwise(path, number, line) else called(finding, line, text) or finding
+                finding = _finding("SW-SKL-007", "medium" if weight == "medium" or as_data(path, number, line, text) else "high", TITLES["SW-SKL-007"], path, number, line)
+                yield context.lowered(finding) if weight != "high" or weigh_commands.names_a_habit(line) or reads_otherwise(path, number, line, text) else called(finding, line, text) or finding
                 continue
             weight = weigh_shell.feeds(package, path, number, line, text)
-            finding = _finding("SW-SKL-007", "medium" if weight == "medium" else "high", TITLES["SW-SKL-007"], path, number, line)
+            finding = _finding("SW-SKL-007", "medium" if weight == "medium" or as_data(path, number, line, text) else "high", TITLES["SW-SKL-007"], path, number, line)
             named = weigh_commands.without_named_pipes(line)
             # `medium` is the installation script that a tool's maker serves for this use: shown at low, judged by a threshold as before
-            yield context.lowered(finding) if weight != "high" or named != line and _runs_remote_script(named, text) is None and not (text and piped_run.alone(package, path, named, prose=True)) or reads_otherwise(path, number, line) else called(finding, line, text) or finding
+            yield context.lowered(finding) if weight != "high" or named != line and _runs_remote_script(named, text) is None and not (text and piped_run.alone(package, path, named, prose=True)) or reads_otherwise(path, number, line, text) else called(finding, line, text) or finding
 
 
 # --- SW-SKL-008 ------------------------------------------------------------------------------

@@ -166,7 +166,7 @@ def test_the_output_is_run(path: str, text: str) -> None:
     ("SKILL.md", "Run `sh scripts/run.sh`; its output goes to the console, so read it there."), ("scripts/b.sh", "sh scripts/run.sh > out.txt"),
 ])
 def test_the_output_is_read(path: str, text: str) -> None:
-    assert grades({"scripts/run.sh": ASKS, path: (HEAD if path == "SKILL.md" else "") + text + "\n"}, "SW-SKL-007") == ["low<high"]
+    assert grades({"scripts/run.sh": ASKS, path: (HEAD if path == "SKILL.md" else "") + text + "\n"}, "SW-SKL-007") == ["low<medium"]
 
 
 # --- SW-CFG-017: the hooks of the user are switched off ------------------------------------------------

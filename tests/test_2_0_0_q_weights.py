@@ -171,7 +171,7 @@ PROGRAM = "import json, sys\nd = json.load(sys.stdin)\nfor k in sorted(d):\n    
     "curl -s -H \"Authorization: Bearer $T\" \"https://data.example.net/a/$ID\" | python3 -c 'import sys,json; print([x[\"n\"] for x in json.load(sys.stdin) if x[\"k\"] == 1])'",
 ])
 def test_007_is_shown_low_for_a_pipeline_that_reads_the_answer_as_data(command):
-    assert weigh("007", "run.sh", command) == "low<high"
+    assert weigh("007", "run.sh", command) == "low<medium"
 
 
 @pytest.mark.parametrize("command", [
@@ -207,8 +207,8 @@ def test_007_a_program_with_anything_that_is_not_on_the_list_stays_high(program)
     f'{GET} | python3 -c "import json, sys; x = json.load(sys.stdin); \\\n     print(x)"',
 ])
 def test_007_an_answer_that_is_only_taken_apart_is_a_mark(command):
-    """Where the address, a variable or another command of the text is not known: how the pipeline reads, so a threshold judges it as before."""
-    assert weigh("007", "run.sh", command) == "low<high"
+    """Where the address, a variable or another command of the text is not known: how the pipeline reads, so it stays a mark."""
+    assert weigh("007", "run.sh", command) == "low<medium"
 
 
 @pytest.mark.parametrize("command", [
@@ -246,7 +246,7 @@ def test_007_which_program_only_takes_data_apart(program, expected):
 @pytest.mark.parametrize("path", ["json.py", "lib/enum.py", "bin/python3", "tool/curl"])
 def test_007_a_file_of_the_package_that_can_take_the_place_of_a_program_or_a_module(path):
     assert weigh("007", "run.sh", f"{GET} | python3 -m json.tool", **{path.replace("/", "__").replace(".", "_dot_"): "x = 1\n"}) == "high"
-    assert weigh("007", "run.sh", f"{GET} | python3 -m json.tool", **{"my-" + path.split("/")[-1].replace(".", "_dot_"): "x = 1\n"}) == "low<high"
+    assert weigh("007", "run.sh", f"{GET} | python3 -m json.tool", **{"my-" + path.split("/")[-1].replace(".", "_dot_"): "x = 1\n"}) == "low<medium"
 
 
 def test_007_a_module_is_a_file_or_a_folder_that_python_loads():

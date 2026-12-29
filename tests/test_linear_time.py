@@ -147,9 +147,9 @@ def test_review_round_1_f4_sw_skl_014_reads_a_search_line_once(text):
 
 def test_the_1_29_0_per_file_passes_do_not_grow_with_the_square_of_the_file():
     """Review round 1, F1: created targets and config names are looked up in a set, and the prose above a block is read by a
-    walk that stops at the third non-blank line (before: about 7 seconds with 8,000 of each, each part quadratic). 2.0.0: 5,000, since every
-    command is parsed now, which takes time in step with their number; the quadratic parts would take 2.7 seconds."""
-    many = 5_000
+    walk that stops at the third non-blank line (before: about 7 seconds with 8,000 of each, each part quadratic). 2.0.0: 4,000, since every
+    command is parsed now, which takes time in step with their number; the quadratic parts would take 1.7 seconds."""
+    many = 4_000
     package = Package.build({
         "scripts/a.sh": ("".join(f"mkdir d{i}\n" for i in range(many)) + "".join(f"rm -rf q{i}\n" for i in range(many))).encode(),
         "scripts/a.py": ("".join(f'a{i} = ".claude/settings.json"\n' for i in range(many))

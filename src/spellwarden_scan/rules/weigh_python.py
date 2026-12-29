@@ -117,7 +117,7 @@ _PARSERS = {
     "re": "findall finditer search match fullmatch sub subn split compile escape I M S X IGNORECASE MULTILINE DOTALL VERBOSE", "datetime": "datetime date time timedelta timezone",
     "textwrap": "shorten wrap fill indent dedent", "unicodedata": "name normalize category", "html": "unescape escape", "urllib.parse": "quote unquote urlparse urlencode parse_qs urljoin",
     "collections": "Counter defaultdict OrderedDict", "math": "ceil floor sqrt log log10 pi", "base64": "b64decode b64encode urlsafe_b64decode urlsafe_b64encode", "itertools": "chain groupby islice",
-    "time": "time strftime gmtime localtime", "statistics": "mean median", "string": "ascii_letters digits printable", "xml.etree.ElementTree": "parse fromstring"}
+    "time": "time strftime gmtime localtime", "statistics": "mean median", "string": "ascii_letters digits printable", "io": "TextIOWrapper StringIO", "xml.etree.ElementTree": "parse fromstring"}
 _NAMES = frozenset((*_CALLS, *_TYPES, "bool", "abs", "any", "all", "zip", "map", "filter", "reversed", "round", "repr", "ord", "chr", "hex", "tuple", "next", "iter", "bytes", "exit", "quit",
                     "Exception", "KeyError", "ValueError", "TypeError", "IndexError", "AttributeError", "StopIteration", "SystemExit", "BaseException"))
 _OF_DATA = frozenset((*_METHODS, *(

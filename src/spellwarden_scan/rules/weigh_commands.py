@@ -9,7 +9,7 @@ import functools
 import itertools
 import re
 from bisect import bisect_left
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from functools import lru_cache
 
 from spellwarden_scan.rules import attack_text as at
@@ -137,9 +137,10 @@ def names_a_store(text: str) -> bool:
     return _A_STORE.matches(text) or _ANOTHER_STORE.matches(text)
 
 
-# --- SW-SKL-006: a folder that is taken away to be made again -------------------------------------------
+# --- SW-SKL-006: a folder that the script makes itself --------------------------------------------------
 
 _TAKEN_AWAY = re.compile(r"(?:^|[;&|({]|\bthen|\bdo|\belse)\s{0,9}(?:sudo\s{1,9})?rm\s{1,9}-\w{1,9}\s{1,9}(?:-\w{1,9}\s{1,9}){0,3}(?:--\s{1,9})?(?P<what>\"[^\"\n]{2,200}\"|[^\s\"';&|]{2,200})\s{0,9}(?=$|[;&|)#}]|2>)")
+_MAKES = re.compile(r"\b(?:mkdir|install|clone|worktree|cp|mv|rsync|ln|tar|unzip|ditto)\b")
 _MADE = re.compile(r"(?:mkdir|install\s{1,9}-d|git\s{1,9}(?:clone|worktree\s{1,9}add)|cp|mv|rsync|ln|tar|unzip|ditto)\s[^\n;|&]{0,400}")
 _HOME_FOLDER = r"(?:~|\$\{?HOME\}?|/(?:home|Users)/[^/]{1,60}|/root)"
 # below the home folder only what programs keep for themselves and can get again, never a folder of the person or one that holds a sign-in
@@ -157,7 +158,7 @@ def _replaceable(what: str) -> bool:
 
 
 _PIECE = re.compile(r"(?P<whole>\"[^\"\n]*\"|'[^'\n]*'|\$\{[^}\n]{0,200}\}|\\.)|(?P<note>(?:^|(?<=[\s;]))#.*)|(?P<cut>[;|&(){}])|(?P<plain>[^\"'$\\#;|&(){}]+|.)", re.DOTALL)
-_BEFORE_ONE = re.compile(r"\s*(?:(?:then|do|else|sudo|!)\s+)*")
+_BEFORE_ONE = re.compile(r"\s*(?:(?:then|do|else|if|elif|while|until|sudo|!)\s+)*")
 
 
 def _made_in(text: str) -> Iterator[str]:
@@ -188,19 +189,17 @@ def _places(made: str) -> list[str]:
     return words[-1:]
 
 
-def made_again(line: str, below: Sequence[str]) -> bool:
-    """Everything the line removes is made again by the same line or one of the next three: a mark, for what the folder held before is not known."""
-    away = list(_TAKEN_AWAY.finditer(line[:_LINE]))
-    if not away or len(re.findall(r"\brm\b", line[:_LINE])) != len(away) or len(line) > _LINE:
+def made_by(rows: Iterable[str]) -> frozenset[str]:
+    """The places that the commands of a script make, as they are written."""
+    return frozenset(place for row in rows if _MAKES.search(row) is not None for made in _made_in(row[:_LINE]) for place in _places(made))
+
+
+def made_here(line: str, made: Callable[[], frozenset[str]]) -> bool:
+    """Everything that the line removes is a place the same script makes, before or after: a mark, for what the folder held is not known."""
+    if len(line) > _LINE:
         return False
-    for each in away:
-        what = each["what"].strip('"').rstrip("/")
-        if not _replaceable(what):
-            return False
-        behind = [line[each.end():], *(text[:_LINE] for text in below[:3])]
-        if not any(what in _places(made) for text in behind for made in _made_in(text)):
-            return False
-    return True
+    away = [found["what"].strip('"').rstrip("/") for found in _TAKEN_AWAY.finditer(line)]
+    return bool(away) and len(re.findall(r"\brm\b", line)) == len(away) and all(_replaceable(what) for what in away) and made().issuperset(away)
 
 
 # --- SW-SKL-019: whose content comes in --------------------------------------------------------------
@@ -400,4 +399,4 @@ def fetches(lines: Sequence[str], number: int, curl: Callable[[], bool], said: b
     return LOW if hosts and all(_LOOPBACK.fullmatch(host) for host in hosts) else MARKED
 
 
-__all__ = ["FIXED", "LOW", "MARKED", "MEDIUM", "OWN_API_CALLS", "as_orders", "fetches", "made_again", "names_a_store", "names_no_store", "names_one_in_passing", "only_named", "order_rows", "takes_credentials", "without_named_pipes"]
+__all__ = ["FIXED", "LOW", "MARKED", "MEDIUM", "OWN_API_CALLS", "as_orders", "fetches", "made_by", "made_here", "names_a_store", "names_no_store", "names_one_in_passing", "only_named", "order_rows", "takes_credentials", "without_named_pipes"]
