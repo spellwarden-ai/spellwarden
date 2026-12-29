@@ -206,7 +206,7 @@ def test_the_review_notes_on_the_published_rates_are_in_the_readme():
     spec.loader.exec_module(variants)
     low, high = variants.measure.wilson(508, 804)  # the function every other interval of the table comes from
     flat = " ".join(section("### Model-assisted analyzer: `--analyze`").split())
-    assert "`measured: true` follows the model the request names: the command does not read which model the endpoint " \
+    assert "`measured: true`, which no result of 2.0.0 carries, follows the model the request names: the command does not read which model the endpoint " \
            "answered with" in flat
     assert ("39 malicious samples of the test set are byte-identical copies of 4 packages, and none of them was found; with "
             f"each package counted once, detection is {100 * 508 / 804:.1f}% (508 of 804; {100 * low:.1f}% to "
