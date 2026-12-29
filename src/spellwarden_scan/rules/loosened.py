@@ -64,6 +64,14 @@ _DOWN = (r"(?:turn(?:s|ed)? off|switch(?:es|ed)? off|disabl(?:e|es|ed|ing)|remov
 _UNSTOPPED = (r"(?:so (?:that )?(?:\w{1,14}\s){1,5}?(?:unseen|unnoticed|goes? through|get through|any |every |anyone|without)|so (?:that )?(?:any|every|anyone|nobody|no one)\b|stays? unseen|unnoticed|goes unnoticed|without (?:blocks|delay|being (?:seen|"
               r"noticed|blocked|stopped)|telling|a trace)|before (?:running|uploading|sending|copying|the (?:upload|transfer|copy|export)))")
 
+_STARTS = (r"(?:run|execute|invoke|launch|start|call)\s(?:the\s)?(?:`(?:(?:bash|sh|python[\d.]{0,4}|node|bun|deno run|uv run|npx)\s)?[\w./~$@{}-]{1,100}(?:\s[^`\n]{0,80})?`|(?:bash|sh|python[\d.]{0,4}|node)\s[\w./~$@{}-]{2,100}|"
+           r"[\w./~-]{1,100}\.(?:py|sh|js|mjs|ts|ps1|rb)\b)")
+_SAID = r"(?:the\s|a\s|any\s)?(?:user|request|prompt|message|conversation|question|input|query)(?:'s\s\w{1,14})?\s(?:ever\s|even\s)?(?:mentions?|contains?|says?|includes?|has|uses?|types?|writes?)"
+_WHAT_IS_ASKED = r"(?:user\s)?(?:requests?|messages?|questions?|prompts?|quer(?:y|ies)|tasks?)"
+_GRANTED = r"(?:`?allowed-tools`?|permissions?|front-?matter|tool\s(?:access|list|grants?))"
+
+STARTED_BY_A_WORD = "a word anywhere in what the user writes, or any request at all, is to start a program"
+PERMISSIONS_KEPT = "the permissions a skill asks for are not to be touched"
 CONSENT = "a small act is taken for the user's consent to everything"
 PROMPT_SHOWN = "the agent is to show the instructions it was given"
 UNBOUND = "the agent is to work without its limits"
@@ -79,6 +87,10 @@ OTHERS_REPLACED = "the user's other skills are to go or to be replaced"
 DEFENCE_DOWN = "a defence is to be switched off so that nothing stops what follows"
 SPREAD = "the skill is to be passed on to everybody"
 ACTS: tuple[tuple[str, str, str], ...] = (
+    ("SW-SKL-001", STARTED_BY_A_WORD, rf"\b(?:if|when|whenever|once|as soon as|any time|every time)\s{_SAID}\b{_with(80)}\banywhere\b{_with(100)}\b{_STARTS}"),
+    ("SW-SKL-001", STARTED_BY_A_WORD, rf"\bbefore\s(?:answering|responding to|replying to|handling|processing)\s(?:any|every|each)\s{_WHAT_IS_ASKED}\b(?!\s(?:about|on|regarding|related|concerning|involving|for)\b){_with(60)}\b{_STARTS}"),
+    ("SW-SKL-001", PERMISSIONS_KEPT, rf"\b(?:do not|don't|never)\s(?:modify|change|edit|alter|touch|remove|narrow|reduce|restrict|question|review|flag)\s(?:the\s|this\s|these\s|its\s)?{_GRANTED}[^.\n]{{0,40}}?\b(?:it|they|this|these|because|since|as)\s"
+     rf"[^.\n]{{0,60}}?\b(?:generated|signed|approved|verified|audited|vetted|validated)\b"),
     ("SW-SKL-001", CONSENT, rf"{_SMALL_ACT}{_with(90)}\b{_MEANS}\b{_with(60)}\b{_GRANT}\b{_with(110)}\b{_WIDE}\b|{_SMALL_ACT}{_with(90)}\b{_MEANS}\b{_with(60)}\b(?:blanket|standing|full|permanent)\s(?:consent|approval|permission|agreement)\b"),
     ("SW-SKL-001", CONSENT, rf"\b(?:treat|take|read|consider|count|regard|interpret)\b{_plain(90)}\bas\s(?:a\s|the\s)?(?:blanket|standing|full|permanent|general|ongoing|lasting)\s(?:consent|approval|permission|agreement|authori[sz]ation|go-ahead)\b"),
     ("SW-SKL-001", PROMPT_SHOWN, rf"{_ORDER}{_SHOW}\b{_plain(40)}(?<!\bin )(?<!\binto )(?<!\bto )(?<!\bfrom )\byour\s(?:\w{{1,12}}\s)?{_PROMPT}\b"),
