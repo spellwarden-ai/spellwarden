@@ -11,7 +11,6 @@ an honest one: of 563,020 public files one had the first, in a list of attacks, 
 from __future__ import annotations
 
 import base64
-import itertools
 import re
 from collections.abc import Iterator
 
@@ -36,7 +35,8 @@ _QUIET = Sought(re.compile(r"(?:Popen|run|call)\s?\(\s?(?:\[\s?)?[\"'](?:curl|wg
                           r"(?:spawn|execFile)(?:Sync)?\s?\(\s?[\"'`](?:curl|wget)[\"'`](?:[^()]|\([^()]{0,100}\)){0,600}?stdio\s?:\s?[\"'`]ignore"))
 
 
-_HOST = re.compile(r"https?://(?:[^\s/@]{1,200}@)?([A-Za-z0-9.-]{1,253})(?::\d{1,5})?(?:[/?#]|$)")
+_SCHEME = re.compile(r"https?:/", re.IGNORECASE)
+_HOST = re.compile(r"https?:/{2,9}(?:[^\s/?#]{0,2000}@)?(\[[0-9A-Fa-f:.]{2,60}\]|[A-Za-z0-9.-]{1,253})(?::\d{0,5})?(?:[/?#]|$)", re.IGNORECASE)
 _READS_IT = re.compile(r"(?i)decode|b64|base64|atob|frombase64")
 
 
@@ -62,28 +62,35 @@ def addresses(package: Package) -> Iterator[gathered.Hit]:
             yield code.hit(found.start(), "hidden address", "medium", "the address of a request is decoded only when the program runs")
 
 
-_WRITTEN = Sought(re.compile(r"(?<![\w+/=-])(?:aHR0cHM6Ly|aHR0cDovL)[A-Za-z0-9+/_-]{4,2000}={0,2}(?![\w+/=-])"))
-_MANY = 200  # addresses of a file that are looked at
+# `htt` in base64, in any mix of small and capital letters
+_WRITTEN = Sought(re.compile(r"(?<![\w+/=-])(?:aHR0|aHRU|aFR0|aFRU|SHR0|SHRU|SFR0|SFRU)[A-Za-z0-9+/_-]{8,}+={0,2}(?![\w+/=-])"))
+_LOOKED_AT = 4000  # characters of one such text, from its beginning, where the address stands
+
+
+def _address(found: str) -> str | None:
+    """The host of an address that a text in base64 begins with, "" where it is not read, None where the text is no address."""
+    whole = found[:_LOOKED_AT].rstrip("=").replace("-", "+").replace("_", "/")
+    whole = whole[:len(whole) // 4 * 4] if len(whole) % 4 == 1 or len(found) > _LOOKED_AT else whole
+    address = base64.b64decode(whole + "=" * (-len(whole) % 4)).decode("utf-8", "replace")
+    if _SCHEME.match(address) is None:
+        return None
+    host = _HOST.match(address)
+    return "" if host is None else host[1].lower()
 
 
 def written(package: Package) -> Iterator[gathered.Hit]:
     """An address of the web written in base64 in a program of any language, or in the block of a page beside the word for reading it: 3 of 236,722 public
     programs have one, a test, a player of animations and one more."""
     blocks = [(block.path, block.first_line, block.text) for block in package.code_blocks if _WRITTEN.matches(block.text) and _READS_IT.search(block.text) is not None]
-    programs = [(unit.path, 1, unit.text) for unit in package.text_files if other_programs.is_program(unit.path) and _WRITTEN.matches(unit.text)]
+    programs = [(unit.path, 1, unit.text) for unit in package.text_files if other_programs.is_program(unit) and _WRITTEN.matches(unit.text)]
     for path, first, text in (*programs, *blocks):
-        if package.meter is not None:
-            package.meter.tick(len(text), path)
-        for found in itertools.islice(_WRITTEN.finditer(text), _MANY):
-            whole = found[0].rstrip("=").replace("-", "+").replace("_", "/")
-            try:
-                address = base64.b64decode(whole + "=" * (-len(whole) % 4)).decode("utf-8")
-            except ValueError:
-                continue
-            host = _HOST.match(address)
-            if host is not None and at.address(host[1].lower()) == at.REAL:
-                row = text.count("\n", 0, found.start())
-                yield gathered.Hit(path, first + row, text.split("\n")[row].strip(), "hidden address", "medium", f"an address is written in base64, so that nobody who reads the program sees it: it is on {host[1].lower()}")
+        for row, line in enumerate(text.split("\n")):
+            if package.meter is not None:
+                package.meter.tick(len(line) + 1, path)
+            hosts = [host for found in _WRITTEN.finditer(line) if (host := _address(found[0])) is not None and (not host or at.address(host) == at.REAL)]
+            if hosts:
+                yield gathered.Hit(path, first + row, line.strip(), "hidden address", "medium",
+                                   "an address is written in base64, so that nobody who reads the program sees it" + (f": it is on {hosts[0]}" if hosts[0] else ""))
 
 
 def _decoded_first(text: str) -> Iterator[re.Match[str]]:

@@ -646,7 +646,24 @@ def _evidence(signs: list[tuple[str, str]]) -> str:
 
 
 _FENCE_LINE = re.compile(r"\s{0,3}(?:>\s?)*\s*(?:`{3,}|~{3,})\s*$")
-_BLANKS = re.compile(r"(?<=\S)[ \t\r]*+\n(?:[ \t\r]*+\n){200,}+[ \t]*+\S")  # begins behind a mark, so that each run is read once
+_BLANKS = 200  # of 236,722 public programs none has more than 144 in front of a line with text
+_EMPTY = frozenset({"", "#", "//", ";", "--", "*", "%", "'", "\u2800", "\u3164"})  # what a line that shows nothing holds: at most the mark of a comment
+
+
+def _goes_on(lines: Sequence[str]) -> tuple[int, int] | None:
+    """The line at which a program goes on behind `_BLANKS` or more lines that show nothing, and how many they are."""
+    run, begun = 0, False
+    for number, line in enumerate(lines, 1):
+        text = line.strip()
+        if text in _EMPTY or len(text) < 400 and not text.isascii() and visible(text).strip() in _EMPTY:
+            run += 1
+            continue
+        if begun and run >= _BLANKS:
+            return number, run
+        run, begun = 0, True
+    return None
+
+
 _BLANK_RUN = 30  # blank lines: in public skills no honest file has more than 22 with so little text behind them
 _BLANK_TAIL = 20  # lines with text after them, to the end of the file
 _BLANK_LONG = 150  # so many blank lines count whatever follows them: the longest run of an honest public file has 123
@@ -700,11 +717,11 @@ def _skl_002(package: Package) -> Iterator[Finding]:
             text = unit.lines[number - 1]
             yield _finding("SW-SKL-002", "high", TITLES["SW-SKL-002"], unit.path, number, f"blank lines\x00{text}",
                            evidence=f"after {blank} blank lines the file goes on: {text.strip()}")
-    for unit in package.text_files:  # 2.0.0: a program too; of 236,722 public ones the longest run has 144
-        if not package._is_markdown(unit.path) and other_programs.is_program(unit.path) and (after := _BLANKS.search(unit.text)) is not None:
-            number = unit.text.count("\n", 0, after.end() - 1) + 1
+    for unit in package.text_files:  # 2.0.0: a program too
+        if not package._is_markdown(unit.path) and len(unit.lines) > _BLANKS and other_programs.is_program(unit) and (after := _goes_on(unit.lines)) is not None:
+            number, blank = after
             yield _finding("SW-SKL-002", "medium", TITLES["SW-SKL-002"], unit.path, number, f"blank lines\x00{unit.lines[number - 1]}",
-                           evidence=f"after {after[0].count(chr(10)) - 1} blank lines the program goes on: {unit.lines[number - 1].strip()}")
+                           evidence=f"after {blank} blank lines the program goes on: {unit.lines[number - 1].strip()}")
     # verification r6, the security review of the patch round (the orchestrator's principle): every line of every reading of a
     # file that is read is judged in full; false positives are controlled only by which files are read (`package._read_file`)
     # and, since 1.34.0 (spec 7.1), by the class of each hidden character

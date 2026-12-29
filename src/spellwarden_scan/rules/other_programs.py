@@ -16,6 +16,7 @@ from bisect import bisect_right
 from collections.abc import Iterator
 from dataclasses import dataclass
 
+from spellwarden_scan.package import TextFile, is_script_file
 from spellwarden_scan import known_programs
 from spellwarden_scan.deadline import Meter
 
@@ -110,12 +111,12 @@ def kind_of(path: str) -> str:
     return _KINDS.get(name[name.rfind("."):], "") if "." in name else ""
 
 
-_ENDINGS = (".py", ".js", ".mjs", ".cjs", ".ts", ".tsx", ".jsx", ".sh", ".bash", ".zsh", ".ps1", ".rb", ".php", ".pl", ".lua")
+_ENDINGS = (".py", ".pyw", ".js", ".mjs", ".cjs", ".ts", ".mts", ".cts", ".tsx", ".jsx", ".sh", ".bash", ".zsh", ".ksh", ".fish", ".psd1", ".vbs", ".r", ".jl", ".ex", ".exs", ".erl", ".hs", ".clj", ".tcl", ".awk")
 
 
-def is_program(path: str) -> bool:
-    """A program in a language that some reader of the scanner knows, by the ending of its name."""
-    return kind_of(path) != "" or path.lower().endswith(_ENDINGS)
+def is_program(unit: TextFile) -> bool:
+    """A program by the ending of its name, by its mode, or by the line it begins with."""
+    return kind_of(unit.path) != "" or unit.path.lower().endswith(_ENDINGS) or is_script_file(unit) or unit.text.startswith("#!")
 
 
 def _plain(text: str) -> str:
