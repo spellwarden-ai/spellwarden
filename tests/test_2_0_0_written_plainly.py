@@ -98,9 +98,9 @@ def test_a_sign_that_is_written_as_a_number(kind, source, want):
     ("rust", 'concat!("a", "b");\nf("a", "b")\n', 'concat!("ab");\nf("a", "b")\n'), ("rust", 'x = "\\u{63}";\n', 'x = "c";\n'), ("c", 'f("a" "b", "c");\n', 'f("ab", "c");\n'),
     ("cs", 'x = "\\x63url" + "b";\n', 'x = "curlb";\n'), ("swift", 'x = "a" + "b"\n', 'x = "ab"\n'), ("dart", "x = 'a' 'b';\n", "x = 'ab';\n"),
     ("lua", 'x = "\\99" .. \'url\' -- it\'s\n', 'x = "curl" -- it\'s\n'), ("powershell", '&("{1}{0}" -f "ex","i") "a`"b"\n&("i"+"ex")\n', 'iex "a`"b"\niex\n'),
-    ("powershell", 'x "`n" + ("=" * 78)\n', None), ("powershell", '"C:\\" + "a"\n', '"C:\\a"\n'), ("java", 'x = "\\\\x63" + y;\n', None)])
+    ("powershell", 'x "`n" + ("=" * 78)\n', 'x "`n=" * 78)\n'), ("powershell", '"C:\\" + "a"\n', '"C:\\a"\n'), ("java", 'x = "\\\\x63" + y;\n', None)])
 def test_the_languages_without_a_tree(kind, source, want):
-    assert readings(source, spelled.OF_BLOCKS[kind]) == (() if want is None else (want,))
+    assert readings(source, spelled.OF_BLOCKS[kind])[:1] == (() if want is None else (want,))  # a further reading may hold more seams than there are
 
 
 HARD = [  # what stands before the text that counts
@@ -137,6 +137,31 @@ def test_more_marks_before_a_seam_than_are_tried_are_told():
     source = "x = 'cu' " + "# ' " * 9 + "\n . 'rl';\n"
     assert spelled.plain("perl", source, "a").cut is not None
     assert spelled.plain("perl", "x = 'cu' # it's\n . 'rl';\n", "a").cut is None
+
+
+@pytest.mark.parametrize("source", [
+    "x = q{ ' # }; 'cu' # it\n . 'r' # '\n . 'l';\n", "x = q{ ' # }; 'c' # '\n . 'u' # '\n . 'rl';\n", "x = 'c' # '\n . 'url';\n", "x = 'cu' # 'x' . 'y\n . 'rl';\n", "x = q{ ' # }; 'cu' . 'rl';\n . 'z';\n"])
+def test_seams_that_overlap_are_chosen_in_every_way(source):
+    assert any("'curl'" in made for made in readings(source, "perl"))
+
+
+@pytest.mark.parametrize(("kind", "source"), [
+    ("java", 'x = "cu" + ("rl");'), ("java", 'x = ("cu") + "rl";'), ("java", 'x = (("cu" ) ) /* a */ + ( ("rl"));'), ("java", 'x = "cu".concat(("rl"));'), ("c", 'x = L"cu" L"rl";'), ("c", 'x = u8"cu" u8"rl";'),
+    ("rust", 'x = "cu".to_string() + "rl";'), ("rust", 'x = "cu".to_owned() + &"rl";'), ("rust", 'concat!["cu", "rl"]'), ("rust", 'concat ! {"cu", /* ; */ "rl"}'), ("rust", 'concat!(";", "cu", "rl")'), ("cs", 'x = $"cu" + @"rl";')])
+def test_what_may_stand_around_a_piece(kind, source):
+    assert any("curl" in made for made in readings(source + "\n", spelled.OF_BLOCKS[kind]))
+
+
+@pytest.mark.parametrize(("kind", "source"), [("ruby", 'f("cu") ("rl")\n'), ("java", 'f("cu", "rl")\n'), ("java", 'x = "cu" + f("rl");\n'), ("rust", 'f("cu", "rl")\n')])
+def test_what_is_no_seam(kind, source):
+    assert readings(source, spelled.OF_BLOCKS[kind]) == ()
+
+
+def test_many_seams_beside_and_inside_each_other_take_little_time():
+    for source in ("'a' . " * 40_000, "'a' # '\n . " * 20_000, "' /* " + "'a' . " * 20_000 + "*/ . 'b'", "' # " * 20_000 + "\n . 'b'", "'#" * 20_000 + "\n" + " " * 40_000 + ". 'b'", "' " * 9 + ") " * 60_000):
+        start = time.perf_counter()
+        spelled.plain("perl", source, "a")
+        assert time.perf_counter() - start < 3
 
 
 def test_a_seam_ends_as_it_began():

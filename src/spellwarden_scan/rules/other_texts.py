@@ -5,6 +5,7 @@ understood stays as it is, and the program as it stands is always read too."""
 from __future__ import annotations
 
 import re
+from bisect import bisect_left
 from dataclasses import dataclass
 from typing import NamedTuple
 
@@ -36,7 +37,7 @@ WAYS = {
     "perl": _way((r"x\{([0-9A-Fa-f]{1,6})\}", _X, _OCTAL), ".", "#", True, over_rows=True),
     "php": _way((_X, _U_BRACES, _OCTAL), ".", "// /* #", True, over_rows=True),
     "go": _way((_X, _U4, _U8, _OCTAL), "+", _C, False, raw="`"),
-    "rust": _way((_X, _U_BRACES), "", _C, False, over_rows=True, raw=r'\br#{0,20}"'),
+    "rust": _way((_X, _U_BRACES), "+ ", _C, False, over_rows=True, raw=r'\br#{0,20}"'),
     "java": _way((r"u+([0-9A-Fa-f]{4})", _OCTAL), "+ .concat(", _C, False, raw='"""'),
     "kotlin": _way((_U4,), "+ .plus(", _C, False, raw='"""'),
     "cs": _way((r"x([0-9A-Fa-f]{1,4})", _U4, _U8), "+", _C, False, raw=r'@\$?"|"""'),
@@ -72,11 +73,16 @@ def _raw_end(mark: str) -> str:
 
 
 _BLANK = re.compile(r"(?:\s|\\\n)*+")  # a backslash at the end of a row goes on in the next
-_OPENED = re.compile(r"(?:[@$]{1,2}|r#{0,20})?([\"'`])")  # how the next text begins
+_WRAPS = re.compile(r"(?:\s|\\\n|[(&])*+")  # `"cu" + ("rl")`
+_CLOSED = re.compile(r"(?:\s|\\\n|\)|\.(?:to_string|to_owned|into|toString|to_s|dup|freeze)\(\))*+")  # `("cu") + "rl"`, `"cu".to_string() + "rl"`
+_LISTED = re.compile(r"\bconcat\b")
+_IN_LIST = re.compile(r"\bconcat\s{0,40}!\s{0,40}[(\[{]\s{0,40}\Z")
+_PREFIX = re.compile(r"(?:(?<!\w)(?:L|u8?|U|b)|[@$]{1,2})\Z")
+_OPENED = re.compile(r"(?:[@$]{1,2}|b?r#{0,20}|b|(?:L|u8?|U))?([\"'`])")  # how the next text begins
 _FILLED = re.compile(r"""(["'])([^"'\n]*)\1[ \t)]*-f[ \t(]*(["'][^"'\n]*["'](?:[ \t]*,[ \t]*["'][^"'\n]*["'])*)""", re.I)
 _GIVEN = re.compile(r"""(["'])([^"'\n]*)["']""")
 _LETTERS = 1_000_000
-_TURNS = 3  # marks before one seam that are tried
+_WAYS = 6  # ways to choose among seams that overlap
 _ENDS = {"/*": "*/", "<#": "#>"}
 _PLACE = re.compile(r"\{([0-9]{1,3})\}")
 _CALLED = re.compile(r"(?<![\w.)\]\"'&])[&.][ \t]{0,9}(\([ \t]{0,9})?([\"'])([A-Za-z][\w-]{0,60})\2(?(1)[ \t]{0,9}\))")  # `& ("iex")` runs `iex`
@@ -188,9 +194,8 @@ def words(kind: str, source: str) -> tuple[list[Words], int | None]:
     """The program written plainly, in each way that gives something else, and the row from which on not everything was read."""
     found: list[Words] = []
     way, budget = WAYS[kind], _Budget(source)
-    seams = _seams(source, way, kind, budget)
     reads = [_written(source, way, kind == "powershell", kind == "rust", budget)]
-    reads += [_sewn(source, way, kind, seams, turn, budget) for turn in range(max(1, min(_TURNS, max(map(len, seams.values()), default=1))))]
+    reads += [_sewn(source, way, kind, chosen, budget) for chosen in _choices(_seams(source, way, kind, budget), budget)]
     for read in reads:
         if read.text.count("\n") != source.count("\n"):  # its findings would stand at other rows
             budget.stop(0)
@@ -199,47 +204,73 @@ def words(kind: str, source: str) -> tuple[list[Words], int | None]:
     return found, budget.row
 
 
-def _seams(source: str, way: _Way, kind: str, budget: _Budget) -> dict[int, list[int]]:
-    """Where a text goes on after a seam, and every mark before it that the text can have stopped at: with a comment between them there can be several."""
+def _seams(source: str, way: _Way, kind: str, budget: _Budget) -> list[tuple[int, int]]:
+    """Everything that can be a seam: from the mark that ends a text to behind the mark that begins the next. Comments and marks inside texts make some of them overlap."""
     joins = sorted((sign for sign in way.joins if sign), key=len, reverse=True)
     side_by_side = "" in way.joins
     quotes = "\"'" if way.single else '"'
     raw = "`" if way.raw == "`" else ""
-    found: dict[int, list[int]] = {}
-    in_list = False
-    listed = -1  # `concat!("cu", "rl")` of Rust: from there to the next `;`
+    found: list[tuple[int, int]] = []
+    if kind == "rust" and _LISTED.search(source) is not None:
+        joins.append(",")  # `concat!("cu", "rl")`: where such a list ends is not worked out
     for match in re.finditer(f"[{quotes}{raw}]", source):
         start = match.start()
-        if kind == "rust" and start > listed:
-            opened_at = source.rfind("concat!", max(0, listed), start)
-            in_list = opened_at >= 0 and source.find(";", opened_at, start) < 0
-            closed_at = source.find(";", start) if in_list else start
-            listed = closed_at if closed_at >= 0 else len(source)
-        place = _past(source, match.end(), way, budget)
-        sign = next((each for each in (*joins, *([","] if in_list else ())) if source.startswith(each, place)), "")
-        if not sign and not (side_by_side and place > match.end()):
+        place, wrapped = _past(source, match.end(), way, _CLOSED, budget)
+        sign = next((each for each in joins if source.startswith(each, place)), "")
+        if not sign and (wrapped or not side_by_side or place == match.end()):
             continue
-        opened = _OPENED.match(source, _past(source, place + len(sign), way, budget))
+        opened = _OPENED.match(source, _past(source, place + len(sign), way, _WRAPS if sign else _BLANK, budget)[0])
         if opened is None or opened[1] not in quotes + raw:
             continue
-        starts = found.setdefault(opened.end(), [])
-        starts.append(start)
-        if len(starts) > _TURNS:
-            budget.stop(start)
+        found.append((start, opened.end()))
     return found
 
 
-def _sewn(source: str, way: _Way, kind: str, seams: dict[int, list[int]], turn: int, budget: _Budget) -> Words:
-    """Every seam between two texts taken out, each looked at by itself; `turn` says which of the marks before it is taken."""
+def _choices(seams: list[tuple[int, int]], budget: _Budget) -> list[list[tuple[int, int]]]:
+    """Every way to take as many seams as can stand beside each other; when there are more than `_WAYS`, three that differ everywhere, and that is told."""
+    if not seams:
+        return [[]]
+    first_stop = [stop for _, stop in seams]  # the first stop of a seam from here on
+    for place in range(len(seams) - 2, -1, -1):
+        first_stop[place] = min(first_stop[place], first_stop[place + 1])
+    behind = [bisect_left(seams, (stop, 0)) for _, stop in seams]  # where the seams behind this one begin
+
+    def next_ones(place: int) -> range:
+        return range(place, min(bisect_left(seams, (first_stop[place], 0)), place + _WAYS + 1)) if place < len(seams) else range(0)
+
+    def always(turn: int) -> list[tuple[int, int]]:
+        taken, place = [], 0
+        while options := next_ones(place):
+            one = options[min(turn, len(options) - 1)]
+            taken.append(seams[one])
+            place = behind[one]
+        return taken
+
+    found: list[list[tuple[int, int]]] = []
+    taken: list[int] = []
+    open_ = [(0, one) for one in reversed(next_ones(0))]  # how many were taken before it, and the seam
+    while open_:
+        depth, one = open_.pop()
+        del taken[depth:]
+        taken.append(one)
+        options = next_ones(behind[one])
+        if options:
+            open_ += [(depth + 1, each) for each in reversed(options)]
+            continue
+        found.append([seams[each] for each in taken])
+        if len(found) > _WAYS:
+            budget.stop(next(seams[place][0] for place in range(len(seams)) if len(next_ones(place)) > 1))
+            return [always(0), always(1), always(_WAYS)]
+    return found
+
+
+def _sewn(source: str, way: _Way, kind: str, seams: list[tuple[int, int]], budget: _Budget) -> Words:
+    """These seams between two texts taken out."""
     out: list[str] = []
     last: dict[int, int] = {}
     done = row = seen = waiting = begun = 0
     ends = ""  # the mark that ends the text which is being put together, and the one it began with
-    for stop in sorted(seams):
-        starts = [start for start in seams[stop][:_TURNS] if start >= done]
-        if not starts:
-            continue
-        start = starts[min(turn, len(starts) - 1)]
+    for start, stop in seams:
         opened, closed = source[stop - 1], source[start]
         between = source[done:start]
         row_ends = "\n" in between
@@ -274,16 +305,16 @@ def _sewn(source: str, way: _Way, kind: str, seams: dict[int, list[int]], turn: 
     return Words(text, last)
 
 
-def _past(source: str, at: int, way: _Way, budget: _Budget) -> int:
-    """The place behind blanks and comments."""
+def _past(source: str, at: int, way: _Way, over: re.Pattern[str], budget: _Budget) -> tuple[int, bool]:
+    """The place behind blanks, comments and what else `over` goes over, and whether there was anything else."""
+    wrapped = False
     while True:
-        at = _BLANK.match(source, at).end()  # type: ignore[union-attr]
+        begin, at = at, over.match(source, at).end()  # type: ignore[union-attr]
+        wrapped = wrapped or at > begin and not source[begin:min(at, begin + 200)].isspace() and _BLANK.match(source, begin).end() < at  # type: ignore[union-attr]
         mark = next((each for each in way.comments if source.startswith(each, at)), None)
-        if mark is None:
-            return at
-        end = source.find(_ENDS.get(mark, "\n"), at)
-        if not budget.pays((len(source) if end < 0 else end) - at, at) or end < 0:
-            return at
+        end = at if mark is None else source.find(_ENDS.get(mark, "\n"), at)
+        if not budget.pays((len(source) if end < 0 else end) - begin, begin) or mark is None or end < 0:
+            return at, wrapped
         at = end + (len(_ENDS[mark]) if mark in _ENDS else 0)
 
 
@@ -316,7 +347,7 @@ def _written(source: str, way: _Way, powershell: bool, rust: bool, budget: _Budg
         if not first.quote:
             continue
         parts, end, step = [_signs(first, way)], first.end, None
-        listed = rust and source[max(0, first.start - 40):first.start].rstrip().endswith("concat!(")
+        listed = rust and _IN_LIST.search(source, max(0, first.start - 160), first.start) is not None
         while at < len(tokens):
             gap, ahead, place = [], at, end
             while ahead < len(tokens) and not tokens[ahead].quote:  # comments between two texts
@@ -333,7 +364,9 @@ def _written(source: str, way: _Way, powershell: bool, rust: bool, budget: _Budg
                 elif step == "-f" or sign != "+":
                     break
             elif not (listed and sign == ",") and sign not in way.joins:
-                break
+                bare = _PREFIX.sub("", sign).strip("() ")
+                if bare not in way.joins and bare + "(" not in way.joins or not bare and ("(" in sign or ")" in sign):
+                    break
             parts.append(_signs(follower, way))
             end, at = follower.end, ahead + 1
         text = "".join(parts) if step is None else _put_in(parts[0], parts[1:], budget, first.start)
