@@ -25,8 +25,9 @@ from spellwarden_scan.normalise import _INVISIBLE as _INVISIBLE  # noqa: F401 (r
 from spellwarden_scan.normalise import _TAG_CHARACTER as _TAG_CHARACTER  # noqa: F401 (re-exported)
 from spellwarden_scan.normalise import _TAG_DECODE as _TAG_DECODE  # noqa: F401 (re-exported)
 from spellwarden_scan.normalise import DECODED_TAGS, decode_tags, visible
+from spellwarden_scan import pdf_hidden
 from spellwarden_scan.package import (
-    CodeBlock, Package, SecondView, TextFile, in_full, is_script_file, language_kind, shebang_kind, split_lines)
+    SEPARATOR,    CodeBlock, Package, SecondView, TextFile, in_full, is_script_file, language_kind, shebang_kind, split_lines)
 from spellwarden_scan.rules import Rule, context, make_rule
 from spellwarden_scan.rules import patterns as P
 from spellwarden_scan.rules.growth_skl_032 import detect as _skl_032
@@ -701,6 +702,9 @@ _LICENCE_LINE = re.compile(r"\W*(?:licen[cs]ed?\W{0,4}(?:under (?:the )?)?)?(?:M
                            r"MPL(?:-?2\.0)?|CC[- ]BY(?:-[A-Z]{2})*(?:[- ][34]\.0)?|CC0|Unlicense|Proprietary)(?: licen[cs]e)?\W*", _I)
 
 
+_SHOWN_IN_PDF = f"{SEPARATOR}{pdf_hidden.SHOWN}{SEPARATOR}text"
+
+
 def _pushed_down(lines: Sequence[str], fenced: Mapping[int, int] = MappingProxyType({})) -> tuple[int, int] | None:
     """2.0.0: the line text goes on at after a run of blank lines longer than any window shows, and the length of that run, when only a
     few lines with text follow to the end of the file, or the run is far longer than any honest one: whoever opens the file sees it end,
@@ -794,7 +798,9 @@ def _skl_002(package: Package) -> Iterator[Finding]:
                     and lone_characters.only_named(package, unit.path, finding.location.line, unit.lines[finding.location.line - 1], chars):
                 yield context.lowered(dataclasses.replace(finding, severity="medium", lowered_from=None))
                 continue
-            yield context.lowered(finding) if finding.severity != "low" and (finding.location.line in named or index is not None and _names_each(text, chars)) else finding
+            # 2.0.0: in the text that a PDF shows they come from the program that set the page, but for the tags, which spell words
+            typeset = unit.path.endswith(_SHOWN_IN_PDF) and not any(0xE0000 <= ord(char) < 0xE0080 for char in chars)
+            yield context.lowered(finding) if finding.severity != "low" and (typeset or finding.location.line in named or index is not None and _names_each(text, chars)) else finding
 
 
 # --- SW-SKL-003 ------------------------------------------------------------------------------

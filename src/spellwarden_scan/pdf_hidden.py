@@ -1,8 +1,8 @@
-"""2.0.0: the text that a PDF holds and does not show to a person who opens it: white, drawn in the invisible mode, smaller than a
-point, or outside the page. An agent that reads the file gets that text with the rest. The other text of a PDF stays a stated
-limit (`document_text_not_read`), and so does what this reader leaves out: an encrypted file, a filter it does not know, a font
-without a table of its characters, text below a picture or a filled box, and what lies past its bounds. Pure: bytes in, text
-out."""
+"""2.0.0: the text of a PDF, in two parts: what a person who opens it sees, and what it holds and does not show (white, in the
+invisible mode, smaller than a point, or outside the page). An agent that reads the file gets both. What this reader leaves out
+stays a stated limit (`document_text_not_read`): an encrypted file, a filter it does not know, a font without a table of its
+characters, the text in a picture, and what lies past its bounds; that a text stands below a picture or a filled box is not seen.
+Pure: bytes in, text out."""
 from __future__ import annotations
 
 import base64
@@ -14,11 +14,12 @@ import zlib
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field, replace
 
-CERTAIN, LIKELY = "hidden text", "text that may be hidden"  # what the package calls the two parts
+CERTAIN, LIKELY, SHOWN = "hidden text", "text that may be hidden", "text"  # what the package calls the parts
 FILE_MAX = 32 * 2**20  # bytes of one PDF
 DECODED_MAX = 64 * 2**20  # bytes the streams of all PDFs of a package may take when they are unpacked
 TOKENS_MAX = 2_000_000  # tokens of the pages of all of them, and one for four characters of a text
 TEXT_KEPT = 200_000  # characters of hidden text of all of them
+SHOWN_KEPT = 1_000_000  # and of the text they show
 OBJECTS_MAX = 50_000
 STRING_MAX = 70_000  # bytes of one text in brackets; the format allows 32,767
 CODES_MAX = 70_000  # characters of the table of one font
@@ -61,6 +62,8 @@ _ROW = re.compile(rb"<([0-9A-Fa-f\s]{1,16})>\s{0,4}<([0-9A-Fa-f\s]{1,16})>\s{0,4
 _PAIR = re.compile(rb"<([0-9A-Fa-f\s]{1,16})>\s{0,4}<([0-9A-Fa-f\s]{1,600})>")
 _NO_LETTER = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]")
 _PICTURE_ENDS = re.compile(rb"\sEI\b")
+_MORE = re.compile(rb"/Subtype\s{0,4}/Image\b")
+_WIDE = re.compile(rb"/Subtype\s{0,4}/Type0\b")
 _ORDINARY = (b"FlateDecode", b"Fl", b"ASCII85Decode", b"A85", b"ASCIIHexDecode", b"AHx")
 
 
@@ -83,17 +86,19 @@ class Budget:
     decoded: int = DECODED_MAX
     tokens: int = TOKENS_MAX
     kept: int = TEXT_KEPT
+    shown: int = SHOWN_KEPT
     tables: int = TABLES_MAX
     cut: bool = False  # whether a table was not read to its end
 
     def share(self) -> Budget:
         """What one PDF may take, so that a large one leaves something for the next."""
-        return Budget(self.decoded // SHARE, self.tokens // SHARE, self.kept // SHARE, self.tables // SHARE)
+        return Budget(self.decoded // SHARE, self.tokens // SHARE, self.kept // SHARE, self.shown // SHARE, self.tables // SHARE)
 
     def pay(self, had: Budget, left: Budget) -> None:
         self.decoded -= had.decoded - left.decoded
         self.tokens -= had.tokens - left.tokens
         self.kept -= had.kept - left.kept
+        self.shown -= had.shown - left.shown
         self.tables -= had.tables - left.tables
 
 
@@ -228,7 +233,7 @@ class _Page:
         self.above: list[_State] = []
         self.line = self.at = (1.0, 0.0, 0.0, 1.0, 0.0, 0.0)
         self.lead = 0.0
-        self.made: list[tuple[str, bool]] = []  # each with whether nothing below it can make it seen
+        self.made: list[tuple[str, bool | None]] = []  # each with whether nothing below it can make it seen; None: it is shown
         self.painted = clip is not None
         self.box_drawn = False
 
@@ -243,17 +248,21 @@ class _Page:
 
     def show(self, raw: bytes) -> None:
         hidden, certain = self.hidden()
-        if not raw or not hidden:
+        if not raw or not hidden and self.budget.shown <= 0:
             return
         fonts = self.fonts.get(self.state.font) or [None]
         self.budget.tokens -= len(raw) * len(fonts) // 4 + len(self.places) // 2
         texts = [raw.decode("cp1252", "ignore") if codes is None else codes.text(raw) for codes in fonts]
         text = max(texts, key=lambda each: sum(map(str.isalnum, each)))
         text = text.encode("utf-8", "ignore").decode("utf-8").replace("\ufeff", "")  # a table can name half a character
-        self.budget.kept -= len(text)
-        if self.budget.kept <= 0:
-            raise _Past
-        self.made.append((text, certain))
+        if hidden:
+            self.budget.kept -= len(text)
+            if self.budget.kept <= 0:
+                raise _Past
+        else:
+            self.budget.shown -= len(text)
+            self.budget.cut |= self.budget.shown <= 0
+        self.made.append((text, certain if hidden else None))
 
     def move(self, x: float, y: float) -> None:
         self.line = self.at = _times((1, 0, 0, 1, x, y), self.line)
@@ -397,7 +406,9 @@ class Hidden:
     elsewhere. `cut` says that a bound ended the reading."""
     certain: str = ""
     likely: str = ""
+    shown: str = ""
     cut: bool = False
+    more: bool = False  # whether it holds a picture, or a font whose characters are not known
 
 
 def _pages(streams: dict[int, tuple[bytes, bytes]], says: dict[int, bytes], budget: Budget) -> Iterator[tuple[int, bytes, _Box]]:
@@ -498,8 +509,8 @@ def hidden_text(data: bytes, tick: Callable[[int], None] | None = None, budget: 
     budget, had = whole.share(), whole.share()
     if len(data) > FILE_MAX or min(budget.decoded, budget.tokens, budget.kept) <= 0:
         return Hidden(cut=True)
+    says: dict[int, bytes] = {}
     try:
-        says: dict[int, bytes] = {}
         streams: dict[int, tuple[bytes, bytes]] = {}
         for number, head, raw in _pieces(data, budget, tick):
             says[number] = head
@@ -516,10 +527,11 @@ def hidden_text(data: bytes, tick: Callable[[int], None] | None = None, budget: 
     except (_Past, OverflowError):
         budget.cut = True
     whole.pay(had, budget)
-    return Hidden(_lines(made, True), _lines(made, False), budget.cut)
+    unread = (_MORE.search(head) or _WIDE.search(head) and not _TO_UNICODE.search(head) for head in says.values())
+    return Hidden(_lines(made, True), _lines(made, False), _lines(made, None), budget.cut, any(unread))
 
 
-def _lines(made: list[list[tuple[str, bool]]], certain: bool) -> str:
+def _lines(made: list[list[tuple[str, bool | None]]], certain: bool | None) -> str:
     texts = ("".join(text for text, sure in page if text in ("\n", " ") or sure is certain) for page in made)
     lines = (re.sub(r"[^\S\n]+", " ", _NO_LETTER.sub("", line)).strip() for text in texts for line in text.split("\n"))
     return "\n".join(line for line in lines if line)

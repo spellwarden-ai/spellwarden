@@ -745,7 +745,7 @@ def split_member(finding: Finding, units: Mapping[str, MemberUnit]) -> Finding:
     if unit.text and line is not None:
         within, _stroke, part = unit.member.rpartition("/")
         text = f"the text of {unit.member}"
-        if part in (pdf_hidden.CERTAIN, pdf_hidden.LIKELY):
+        if part in (pdf_hidden.CERTAIN, pdf_hidden.LIKELY, pdf_hidden.SHOWN):
             text = f"the {part} of {within}" if within else f"its {part}"
         evidence = bounded_evidence(f"paragraph {line} of {text}: {evidence}")
     location = Location(unit.container, None, unit.member, line)

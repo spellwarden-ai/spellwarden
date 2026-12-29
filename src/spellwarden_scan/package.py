@@ -829,8 +829,8 @@ class Package:
         unread = [path for path in sorted(paths) if containers.binary_document(path, files[path]) and path not in read_documents]
         unread = list(dict.fromkeys(unread + _unread_documents(found, member_files, read_documents)))
         if unread:  # D41: binary office formats (and PDF) are a stated limit, never a refusal
-            notices.append(ScanNotice("document_text_not_read", "", "Documents whose text the scanner does not read (binary "
-                                      f"formats, a stated limit): {', '.join(unread)}"))
+            notices.append(ScanNotice("document_text_not_read", "", "Documents whose text the scanner does not read in full "
+                                      f"(binary formats, a stated limit): {', '.join(unread)}"))
         if honest:
             notices.append(ScanNotice("archive_members_not_read", "", "Archives whose script or Markdown members are not read "
                                       f"(shown, not judged): {', '.join(honest)}"))

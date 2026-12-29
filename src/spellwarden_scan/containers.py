@@ -1501,19 +1501,24 @@ def binary_document(path: str, data: bytes) -> bool:
     return False
 
 
+PDF_SHOWN = pdf_hidden.SHOWN
+
+
 def hidden_in_pdf(path: str, data: bytes, tick: Callable[[int], None] | None = None,
                   budget: pdf_hidden.Budget | None = None) -> Container | None:
-    """2.0.0: a PDF that holds text it does not show, as a document whose parts are that text; None for any other file. Its other
-    text stays the limit of D41, so the notice names the file all the same."""
+    """2.0.0: a PDF as a document whose parts are the text its pages show and the text it holds without showing it; None for any
+    other file and for one without a text. No reader can tell that it read all a page shows (letters
+    can be drawn as pictures or shapes), so the notice of D41 names every PDF; `text_not_read` says that something
+    surely was left out."""
     if b"%PDF-" not in data[:1024]:
         return None
     hidden = pdf_hidden.hidden_text(data, tick, budget)
-    named = ((pdf_hidden.CERTAIN, hidden.certain), (pdf_hidden.LIKELY, hidden.likely))
+    named = ((pdf_hidden.CERTAIN, hidden.certain), (pdf_hidden.LIKELY, hidden.likely), (pdf_hidden.SHOWN, hidden.shown))
     parts = tuple(TextPart(name, text) for name, text in named if text)
     if not parts and not hidden.cut:
         return None
     return Container(path, "document", "pdf", (), (), texts=parts, sha256=hashlib.sha256(data).hexdigest(),
-                     text_not_read="PDF" if hidden.cut else "")
+                     text_not_read="PDF" if hidden.cut or hidden.more else "")
 
 
 def _biff12(raw: bytes, first: int | None = None) -> bool:
