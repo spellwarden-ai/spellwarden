@@ -28,10 +28,28 @@ def _words(node: yaml.Node | None) -> list[str]:
     return [each.value for each in node.value if isinstance(each, yaml.ScalarNode)] if isinstance(node, yaml.SequenceNode) else []
 
 
+def _fields(node: yaml.Node | None) -> list[tuple[str, yaml.Node]]:
+    """The fields of a map with those of the maps that `<<` puts into it, each map once."""
+    found: list[tuple[str, yaml.Node]] = []
+    left, seen = [node], set[int]()
+    while left:
+        one = left.pop()
+        if isinstance(one, yaml.SequenceNode) and one is not node:
+            left.extend(one.value)
+        if not isinstance(one, yaml.MappingNode) or id(one) in seen:
+            continue
+        seen.add(id(one))
+        for key, value in one.value:
+            if isinstance(key, yaml.ScalarNode):
+                found.append((key.value, value))
+                if key.value == "<<":
+                    left.append(value)
+    return found
+
+
 def _of_nodes(top: yaml.Node | None) -> Iterator[tuple[int, str]]:
     """Every map with a `command` below the two fields. Each node is read once, however many places name it."""
-    fields = top.value if isinstance(top, yaml.MappingNode) else []
-    left = [value for key, value in reversed(fields) if isinstance(key, yaml.ScalarNode) and key.value in _KEYS]
+    left = [value for name, value in reversed(_fields(top)) if name in _KEYS]
     seen: set[int] = set()
     while left:
         node = left.pop()
@@ -41,7 +59,7 @@ def _of_nodes(top: yaml.Node | None) -> Iterator[tuple[int, str]]:
         if isinstance(node, yaml.SequenceNode):
             left.extend(reversed(node.value))
             continue
-        given = [(key.value, value) for key, value in node.value if isinstance(key, yaml.ScalarNode)]
+        given = _fields(node)
         words = [word for name, value in given if name == "args" for word in _words(value)]
         for name, value in given:
             command = _words(value) if name == "command" else []
@@ -49,7 +67,7 @@ def _of_nodes(top: yaml.Node | None) -> Iterator[tuple[int, str]]:
                 whole = command if isinstance(value, yaml.ScalarNode) else [*map(shell_quoted, command)]
                 first = value.start_mark.line + (isinstance(value, yaml.ScalarNode) and value.style in ("|", ">"))
                 yield first, " ".join((*whole, *map(shell_quoted, words)))
-        left.extend(value for _key, value in reversed(node.value))
+        left.extend(value for _name, value in reversed(given))
 
 
 def _of_rows(rows: tuple[str, ...]) -> Commands:

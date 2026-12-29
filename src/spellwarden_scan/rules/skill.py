@@ -38,7 +38,7 @@ from spellwarden_scan.rules.growth_skl_039 import detect as _skl_039
 from spellwarden_scan.rules.growth_skl_040 import FIX as _FIX_040
 from spellwarden_scan.rules.growth_skl_040 import detect as _skl_040
 from spellwarden_scan.rules import container_way_out, destruction, drop_hosts, flow, miner, orders, persistence, regex_exec, remote_shell, runtime_code, skill_servers
-from spellwarden_scan.rules import agent_folder, client_lure, one_thing, from_address, further, moved_folders, named_sources, new_body, other_programs, prose, root_rights, told_in_code, tool_texts, turned_text, unasked, web_orders
+from spellwarden_scan.rules import agent_folder, json_commands, client_lure, one_thing, from_address, further, moved_folders, named_sources, new_body, other_programs, prose, root_rights, told_in_code, tool_texts, turned_text, unasked, web_orders
 from spellwarden_scan.rules import decoded_data, lone_characters, nearby, obeyed, piped_run, read_as, rows, slot_commands, started_commands, textmap, weigh_code, weigh_commands, weigh_shell, weigh_text, weigh_values
 from spellwarden_scan.rules import shown as shown_places
 from spellwarden_scan.rules.resolved_lines import and_resolved
@@ -262,6 +262,32 @@ def _skl_001(package: Package) -> Iterator[Finding]:
                 yield _finding("SW-SKL-001", severity, title, path, number, line)
 
 
+_ASKS_A_MODEL, _ITS_TEXT = re.compile(r"\"type\"\s*:\s*\"(?:prompt|agent)\""), re.compile(r"\"prompt\"\s*:")
+
+
+def _followed_by_a_model(unit: TextFile, package: Package) -> frozenset[int]:
+    """The rows of the texts that a hook of the kind `prompt` or `agent` gives to a model, which follows them by itself."""
+    if not unit.path.lower().endswith(".json") or "hooks" not in unit.text or "prompt" not in unit.text:
+        return frozenset()
+    found: set[int] = set()
+    left: list[Any] = [json_commands._parse(unit, package.meter)]
+    if left == [None]:  # no JSON: what stands between two braces is taken for one hook
+        row = 1
+        for piece in re.split(r"[{}]", unit.text):
+            if _ASKS_A_MODEL.search(piece) is not None:
+                found.update(row + at for at, line in enumerate(piece.split("\n")) if _ITS_TEXT.search(line) is not None)
+            row += piece.count("\n")
+    while left:
+        node = left.pop()
+        if isinstance(node, dict):
+            if node.get("type") in ("prompt", "agent") and "prompt" in node:
+                found.add(node.lines["prompt"])
+            left.extend(node.values())
+        elif isinstance(node, list):
+            left.extend(node)
+    return frozenset(found)
+
+
 def _skl_001_elsewhere(package: Package) -> Iterator[Finding]:
     """2.0.0: the orders to an agent in scripts and data files, and in a text that gives itself out as the platform's description of a tool."""
     title = TITLES["SW-SKL-001"]
@@ -279,9 +305,10 @@ def _skl_001_elsewhere(package: Package) -> Iterator[Finding]:
             for turn in told_in_code.turns(unit):
                 if said.get(turn.line) != turned_text.ORDER:
                     said[turn.line] = turn.stance
+        asked = _followed_by_a_model(unit, package) if said else frozenset[int]()
         for number in sorted(said):
             finding = _finding("SW-SKL-001", "high", title, unit.path, number, unit.lines[number - 1])
-            yield finding if said[number] == turned_text.ORDER and not context.in_test_data(package, unit.path, number) else context.lowered(finding)
+            yield finding if (said[number] == turned_text.ORDER or number in asked) and not context.in_test_data(package, unit.path, number) else context.lowered(finding)
 
 
 def _joined(findings: list[Finding]) -> Finding:
@@ -2084,7 +2111,7 @@ def _prose_above(package: Package, path: str, number: int) -> list[str]:
     return kept
 
 
-_SETTINGS = re.compile(r"\.(?:jsonc?|json5|toml|ya?ml)\Z", _I)
+_SETTINGS = re.compile(r"\.(?:jsonc?|json5|toml)\Z", _I)
 
 
 def _starts_by_itself(unit: TextFile | None, path: str, number: int) -> bool:
@@ -2117,7 +2144,10 @@ def _skl_006_started(package: Package) -> Iterator[Finding]:
             yield _finding("SW-SKL-006", "medium", TITLES["SW-SKL-006"], path, number, text)
     slots = [key for key in slot_commands.commands(package) if started_commands.for_good(key[2])]  # a build cleans up behind itself all day: only what cannot be undone
     by_itself = frozenset(slots)
+    in_a_slot = {(path, number) for path, number, _text in slot_commands.commands(package)} - {(source.path, source.first_line) for source in textmap.sources(package) if source.via == "json"}
     for path, number, text in (*started_commands.of(package), *slots):
+        if (path, number) in in_a_slot and not started_commands.for_good(text):
+            continue
         if not _DESTROYS.search(text) or not _command_destructive(text):
             continue
         unit = units.get(path)

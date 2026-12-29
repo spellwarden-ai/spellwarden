@@ -4,11 +4,11 @@ paths. Built once per scan."""
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Collection, Mapping
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from functools import cached_property
 
-from spellwarden_scan import bytecode, containers, front_hooks, normalise, pdf_hidden, wrapped
+from spellwarden_scan import bytecode, containers, front_hooks, normalise, page_blocks, pdf_hidden, wrapped
 from spellwarden_scan.deadline import Lines, Meter
 from spellwarden_scan.frontmatter import metadata_of
 from spellwarden_scan.model import Metadata, ScanNotice
@@ -528,6 +528,11 @@ def written_as_markdown(path: str) -> bool:
     return ("/" + path.replace(SEPARATOR, "/")).lower().endswith(_ALSO_MARKDOWN)
 
 
+def _said_by(body: Sequence[str]) -> str:
+    """The language of a block that names none: shell where its first row starts like a command."""
+    return "sh" if next((row for row in body if row.strip()), "").strip().startswith(_SHELL_STARTS) else ""
+
+
 def _code_blocks(path: str, lines: tuple[str, ...], meter: Meter | None = None) -> list[CodeBlock]:
     blocks: list[CodeBlock] = []
     fence: str | None = None
@@ -538,10 +543,7 @@ def _code_blocks(path: str, lines: tuple[str, ...], meter: Meter | None = None) 
 
     def finish() -> None:
         nonlocal language
-        if not language:
-            first = next((b for b in body if b.strip()), "")
-            if first.strip().startswith(_SHELL_STARTS):
-                language = "sh"
+        language = language or _said_by(body)
         blocks.append(CodeBlock(path, language, "\n".join(body), start, meter))
 
     indent = 0
@@ -567,8 +569,12 @@ def _code_blocks(path: str, lines: tuple[str, ...], meter: Meter | None = None) 
     return blocks
 
 
-def _blocks_of(path: str, text: str, lines: tuple[str, ...], meter: Meter | None = None) -> list[CodeBlock]:
-    """The code blocks of a Markdown file and, since 2.0.0, the commands of the hooks in its front matter."""
+def _blocks_of(path: str, text: str, lines: tuple[str, ...], markdown: bool, meter: Meter | None = None) -> list[CodeBlock]:
+    """The code blocks of a Markdown file and, since 2.0.0, the commands of the hooks in its front matter; also since 2.0.0 the
+    blocks of a page in another markup (`page_blocks`)."""
+    if not markdown:
+        return [CodeBlock(path, language or _said_by(body), "\n".join(body), row, meter)
+                for language, row, body in page_blocks.of(path, lines)]
     hooks = (CodeBlock(path, "bash", command, row, meter) for row, command in front_hooks.of(text, lines))
     return [*_code_blocks(path, lines, meter), *hooks]
 
@@ -766,8 +772,7 @@ class Package:
             mode_script = path in kept and (not read_as_markdown or first.startswith("#!"))
             shebang = first if mode_script and first.startswith("#!") else ""
             texts.append(TextFile(path, text, lines, content[:8], mode_script, shebang))
-            if read_as_markdown:
-                blocks.extend(_blocks_of(path, text, lines, meter))
+            blocks.extend(_blocks_of(path, text, lines, read_as_markdown, meter))
         count = len(texts) + len(binaries)
         for path in [path for path in sorted(member_files) if not units[path].text]:  # 2.0.0: a PDF in an archive or document
             hidden = containers.hidden_in_pdf(path, member_files[path], None if meter is None else (
@@ -801,8 +806,7 @@ class Package:
             mode_script = path in member_executable and (not read_as_markdown or first.startswith("#!"))
             shebang = first if mode_script and first.startswith("#!") else ""
             texts.append(TextFile(path, text, lines, content[:8], mode_script, shebang))
-            if read_as_markdown:
-                blocks.extend(_blocks_of(path, text, lines, meter))
+            blocks.extend(_blocks_of(path, text, lines, read_as_markdown, meter))
         if by_path:  # owner decision D54: judged whatever its name when the package's text runs it by path or removes its source
             commands = bytecode.PycCommands()
             for unit in texts:
@@ -943,8 +947,7 @@ class Package:
                 text_file, origin = shadow
                 decoded_files.append(text_file)
                 decoded_lines[unit.path] = origin
-                if self._is_markdown(unit.path):
-                    decoded_blocks.extend(_blocks_of(unit.path, text_file.text, text_file.lines, meter))
+                decoded_blocks.extend(_blocks_of(unit.path, text_file.text, text_file.lines, self._is_markdown(unit.path), meter))
         found: list[View] = []
         if folded_files:
             found.append(View(self, tuple(folded_files), tuple(folded_blocks), {}))
@@ -983,8 +986,7 @@ class Package:
             mode_script = unit.path in self.executable_paths and (not markdown or first.startswith("#!"))
             shebang = first if mode_script and first.startswith("#!") else ""
             files.append(TextFile(unit.path, text, lines, unit.head, mode_script, shebang))
-            if markdown:
-                blocks.extend(_blocks_of(unit.path, text, lines, meter))
+            blocks.extend(_blocks_of(unit.path, text, lines, markdown, meter))
         return SecondView(self, tuple(files), tuple(blocks), {}) if files else None
 
 

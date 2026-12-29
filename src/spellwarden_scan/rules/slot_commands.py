@@ -5,6 +5,8 @@ A row is read by the slots of its kind of file (`_kind`), as text and with no pa
 that stands in a comment is read too. `started_commands.of` hands them to the rules that read single commands."""
 from __future__ import annotations
 
+import dataclasses
+import html
 import json
 import re
 from collections.abc import Iterator
@@ -18,8 +20,11 @@ _YAML = re.compile(rf"(\s*(?:-\s+)?)([\"']?){_KEYS}\2\s*:(?:\s+(.*)|\s*)\Z", _I)
 _ITEM = re.compile(r"(\s*)-\s+(.*)\Z")
 _BLOCK = re.compile(r"[|>][+-]?\d?[+-]?\s*(?:#.*)?\Z")
 _TEXT = r"(?<!\\)\"((?:[^\"\\]|\\.){1,4000})\"|(?<!\\)'((?:[^'\\]|\\.){1,4000})'"
+_ANY_TEXT = re.compile(_TEXT)
 _GAP = r"[ \t]{0,8}"
-_FLAGGED = re.compile(rf"[\"'](?:-\w{{0,6}}c|/c)[\"']\s*,\s*(?:{_TEXT})")  # `["sh", "-c", "..."]`
+_BETWEEN = r"(?:\s|(?:#|//)[^\n]*\n)*"  # the items of a list may stand on rows of their own, with comments between them
+_FLAGGED = re.compile(rf"[\"'](?:-\w{{0,6}}c|/c)[\"']{_BETWEEN},{_BETWEEN}(?:{_TEXT})")  # `["sh", "-c", "..."]`
+_LONG = re.compile(rf"(?:\b{_KEYS}[\"']?\s*=\s*|[\"']-\w{{0,6}}c[\"']{_BETWEEN},{_BETWEEN})(\"\"\"|\'\'\')(.*?)\1", _I | re.S)  # a text of TOML over several rows
 _JSON = re.compile(r"\"(?:command|cmd|script|shell|run|exec|entry|(?:post(?:Create|Start|Attach)|onCreate|initialize|updateContent)Command)\"\s*:\s*\"((?:[^\"\\]|\\.){1,4000})\"", _I)
 _INI = re.compile(r"\s*(?:Exec\w{0,12}|smudge|clean|process|textconv|sshCommand|editor|pager|fsmonitor|ProxyCommand|LocalCommand|command|cmd|run)\s*=\s*[-@+!:]{0,3}(.+)\Z", _I)
 _ALIAS = re.compile(r"\s*[\w-]{1,60}\s*=\s*\"?!(.+)\Z")
@@ -33,7 +38,11 @@ _PLAIN = re.compile(r"\b(?:ProxyCommand|LocalCommand|COMMAND)\s+(\S.*)\Z|(?:^|\s
 _WRAPPED = re.compile(rf"\s*(?:/\S{{0,40}}/)?(?:ba|z|da|k)?sh\s+-\w{{0,6}}c\s+(?:{_TEXT})\s*\Z")
 _SLOT = re.compile(rf"\b{_KEYS}\b|\w{{1,20}}Command\b|-\w{{0,6}}c\b|\bsh\b|\bdo shell script\b|\bPROGRAM\b|\btasks?\b", _I)
 _BANG = re.compile(r"!`([^`\n]{2,2000})`")
-_ASKED = re.compile(r"!\{([^{}\n]{2,2000})\}")  # a command file of Gemini CLI
+_UNREAD = "\0"
+_GENERATE = re.compile(r"\s*//go:generate\s+(.+)")
+_GYP = re.compile(r"\A(?:[^<]|<(?!!@?\())*+<!@?\((.+)\)")  # from the first of a row to the last bracket
+_ARGUMENTS = re.compile(r"<string>\s*-\w{0,6}c\s*</string>\s*<string>([^<]{1,20000})</string>", _I)
+_ASKED = 20_000  # letters of one `!{...}` of a command file of Gemini CLI
 _LETTERS = 300_000  # of the commands of one file, so that no file takes the room of another
 _ROW = 100_000  # letters of one row that are read
 _VALUE = re.compile(r"\"(?:[^\"\\\n]|\\.){4000}|'(?:[^'\\\n]|\\.){4000}")  # a quoted value longer than the patterns above take
@@ -41,8 +50,8 @@ _ALL = 3_000_000  # of all of them together
 _ENDINGS = {
     ".yml": "yaml", ".yaml": "yaml", ".json": "json", ".jsonc": "json", ".toml": "toml", ".service": "ini", ".timer": "ini", ".desktop": "ini", ".gitconfig": "ini", ".ini": "ini", ".cfg": "ini", ".conf": "ini",
     ".tf": "call", ".applescript": "call", ".scpt": "call", ".jxa": "call", ".gradle": "call", ".groovy": "call", ".sql": "call", ".r": "call", ".jl": "call", ".awk": "call", ".pth": "call", ".rake": "call", ".exs": "call", ".ex": "call", ".tcl": "call", ".nix": "rows",
-    ".fish": "rows", ".cmake": "call"}
-_NAMES = {"jenkinsfile": "call", "rakefile": "call", "cmakelists.txt": "call", ".vimrc": "call", ".tmux.conf": "call", "ssh_config": "call", "config": "call", ".gitconfig": "ini"}
+    ".fish": "rows", ".cmake": "call", ".go": "go", ".gyp": "gyp", ".gypi": "gyp", ".plist": "plist", ".gemspec": "call", ".podspec": "call"}
+_NAMES = {"jenkinsfile": "call", "rakefile": "call", "gemfile": "call", "podfile": "call", "fastfile": "call", "vagrantfile": "call", "brewfile": "call", "composer.json": "composer", "cmakelists.txt": "call", ".vimrc": "call", ".tmux.conf": "call", "ssh_config": "call", "config": "call", ".gitconfig": "ini"}
 
 
 def _kind(unit: TextFile) -> str:
@@ -105,14 +114,57 @@ def _of_yaml(lines: list[str]) -> Iterator[tuple[int, str]]:
             held, block = None, False
 
 
+def _of_composer(text: str) -> Iterator[tuple[int, str]]:
+    """The scripts of a `composer.json`, each a command or a list of them; `@name` calls another script or the program `php`."""
+    try:
+        scripts = json.loads(text, strict=False)["scripts"]
+        each = [one for value in scripts.values() for one in (value if isinstance(value, list) else [value]) if isinstance(one, str)]
+    except (ValueError, KeyError, TypeError, AttributeError, RecursionError):
+        yield from ((number, value) for number, row in enumerate(text.split("\n"), 1) for value in _values(row, _ANY_TEXT))
+        return
+    at = 0
+    for command in each:
+        found = next((place for place in (text.find(json.dumps(command, ensure_ascii=plain)[1:-1], at) for plain in (True, False)) if place >= 0), at)
+        at = found
+        yield text.count("\n", 0, at) + 1, command.removeprefix("@")
+
+
+def _asked(text: str) -> Iterator[tuple[int, str | None]]:
+    """`(row, command)` of each `!{...}`, whose braces may hold others and stand on several rows; None for one that does not end in time."""
+    row, last, at = 1, 0, text.find("!{")
+    while at >= 0:
+        row += text.count("\n", last, at)
+        last, depth, end = at, 0, min(len(text), at + _ASKED)
+        for brace in re.compile(r"[{}]").finditer(text, at, end):
+            depth += 1 if brace[0] == "{" else -1
+            if depth == 0:
+                yield row, text[at + 2:brace.start()].strip()
+                break
+        else:
+            yield row, None
+            return  # nothing behind it can be told apart
+        at = text.find("!{", at + 2)
+
+
 def _of(unit: TextFile, kind: str) -> Iterator[tuple[int, str]]:
     lines = [line[:_ROW] for line in unit.lines]
     if kind == "yaml":
         yield from _of_yaml(lines)
     elif kind == "rows":
         yield from ((number, row.strip()) for number, row in enumerate(lines, 1) if row.strip() and not row.lstrip().startswith("#"))
+    elif kind in ("go", "gyp"):
+        yield from ((number, _plain(found[1])) for number, row in enumerate(lines, 1) for found in (_GENERATE if kind == "go" else _GYP).finditer(row))
+    elif kind == "plist":
+        yield from ((unit.text.count("\n", 0, found.start(1)) + 1, html.unescape(found[1])) for found in _ARGUMENTS.finditer(unit.text))
+    elif kind == "composer":
+        yield from _of_composer(unit.text)
     else:
-        if kind == "json":  # the words of a command may stand on a row each
+        if kind == "toml":
+            for found in _LONG.finditer(unit.text):
+                first = unit.text.count("\n", 0, found.start(2)) + 1
+                yield from ((first + at, row.strip()) for at, row in enumerate(found[2].split("\n")) if row.strip())
+            yield from ((number, _UNREAD if command is None else command) for number, command in _asked(unit.text))
+        if kind in ("json", "toml"):  # the words of a command may stand on a row each
             number, last = 1, 0
             for found in _FLAGGED.finditer(unit.text):
                 number += unit.text.count("\n", last, found.end())
@@ -139,17 +191,37 @@ def _of(unit: TextFile, kind: str) -> Iterator[tuple[int, str]]:
                 if value is not None:
                     yield number, _plain(value[1])
                 yield from ((number, text) for text in (_values(row, _TOML) if table else ()))
-                yield from ((number, text) for text in _values(row, _FLAGGED))
-                yield from ((number, asked[1]) for asked in _ASKED.finditer(row))
 
 
 def sources(package: Package) -> Iterator[textmap.Source]:
-    """The commands of settings files as shell code, for the rules that read programs; `json_commands` gives those of hooks and of a `package.json`."""
+    """The commands of settings and build files as shell code, for the rules that read programs; `json_commands` gives those of hooks and of a `package.json`.
+    Rows of YAML or TOML that follow one another are one program: the steps of a `run: |`, the items of a list."""
     from spellwarden_scan.rules import json_commands  # here: it builds `Source`s of `textmap`, which reads this module
 
+    held: tuple[str, int, list[str]] | None = None
     for path, line, command in commands(package):
-        if _ENDINGS.get("." + path.rpartition(".")[2].lower()) in ("json", "toml") and not path.lower().endswith("package.json"):
-            yield textmap.Source(path, "bash", "bash", json_commands._one_row(command), line, package.meter, "json", exact_floor=True)
+        kind = _ENDINGS.get("." + path.rpartition(".")[2].lower())
+        if held is not None and (path, line) == (held[0], held[1] + len(held[2])) and "\n" not in command:
+            held[2].append(command)
+            continue
+        if held is not None:
+            yield from _program(package, *held)
+        held = None
+        if kind in ("yaml", "toml") and "\n" not in command:
+            held = path, line, [command]
+        elif not path.lower().endswith("package.json"):
+            yield from (dataclasses.replace(each, via="slot") for each in json_commands._unit(path, command, line, package.meter))
+    if held is not None:
+        yield from _program(package, *held)
+
+
+def _program(package: Package, path: str, line: int, rows: list[str]) -> Iterator[textmap.Source]:
+    text, long_rows = textmap._without_long_lines("\n".join(rows))
+    # a step of a build is weighed as a line of a script; what a settings file starts by itself is weighed as a hook is
+    via = "build" if _ENDINGS.get("." + path.rpartition(".")[2].lower()) == "yaml" else "slot"
+    yield textmap.Source(path, "bash", "bash", text, line, package.meter, via, exact_floor=True)
+    for row, found in long_rows:
+        yield textmap.Source(path, "floor", "long", found, line + row, package.meter, via, exact_floor=True)
 
 
 def _too_long(row: str) -> bool:
@@ -180,7 +252,9 @@ def commands(package: Package) -> tuple[tuple[str, int, str], ...]:
                 if left < 0:
                     cuts.append((unit.path, number))
                     break
-                if command:
+                if command == _UNREAD:
+                    cuts.append((unit.path, number))
+                elif command:
                     found[unit.path, number, command] = None
             room += max(left, 0)
         held = package.shared["slot_commands"] = tuple(found)

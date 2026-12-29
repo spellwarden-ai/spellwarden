@@ -166,7 +166,7 @@ def _source(package: Package, path: str, line: int) -> textmap.Source | None:
             for at in range(source.first_line, source.first_line + source.text.count("\n") + 1):
                 held.setdefault((source.path, at), []).append(source)
     found = held.get((path, line), [])
-    if len(found) != 1 or found[0].lang != "bash" or found[0].doubtful or found[0].nested or found[0].via not in ("", "session"):
+    if len(found) != 1 or found[0].lang != "bash" or found[0].doubtful or found[0].nested or found[0].via not in ("", "session", "build"):
         return None
     return found[0]
 
