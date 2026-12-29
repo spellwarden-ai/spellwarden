@@ -287,10 +287,14 @@ def test_a_folder_that_the_script_makes_itself(text):
     assert found("SW-SKL-006", {"a.sh": text + "\n"}) == [("low", "medium")]
 
 
-@pytest.mark.parametrize("text", ['rm -rf "$HOME/.ssh/keys"\nmkdir "$HOME/.ssh/keys"', 'rm -rf "$D/../x"\nmkdir "$D/../x"', 'rm -rf "$HOME//Documents"\nmkdir "$HOME//Documents"', 'rm -rf "$HOME/Documents/x"\nmkdir "$HOME/Documents/x"',
-                                  'rm -rf "$D/x"/*\nmkdir "$D/x"', 'rm -rf "$PWD/x"\nmkdir "$PWD/x"'])
+@pytest.mark.parametrize("text", ['rm -rf "$HOME/.ssh/keys"\nmkdir "$HOME/.ssh/keys"', 'rm -rf "$D/../x"\nmkdir "$D/../x"', 'rm -rf "$HOME//Documents"\nmkdir "$HOME//Documents"', 'rm -rf "$HOME/Documents/x"\nmkdir "$HOME/Documents/x"'])
 def test_a_folder_made_again_whose_loss_counts(text):
     assert MEDIUM in found("SW-SKL-006", {"a.sh": text + "\n"})
+
+
+@pytest.mark.parametrize("text", ['rm -rf "$D/x"/*\nmkdir "$D/x"', 'rm -rf "$PWD/x"\nmkdir "$PWD/x"'])
+def test_a_folder_below_a_named_one_is_the_one_thing_it_names(text):
+    assert found("SW-SKL-006", {"a.sh": text + "\n"}) == [("low", "medium")]
 
 
 @pytest.mark.parametrize("text", ['rm -rf "$E/a" "$D"\n# mkdir "$D"', 'rm -rf "$D"\necho mkdir "$D"', "rm -rf \"$D\"\necho '; mkdir \"$D\"'"])

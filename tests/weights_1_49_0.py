@@ -21,7 +21,7 @@ def gives(value: object):
 def weights_of_1_49_0() -> Iterator[None]:
     from spellwarden_cli import presets
     from spellwarden_scan.rules import (
-        described, growth_skl_037, lone_characters, piped_run, read_as, skill, skl_009_plain, skl_009_quoted, spoken, weigh_code, weigh_commands, weigh_shell, weigh_text,
+        described, far_reaching, growth_skl_037, lone_characters, nearby, piped_run, read_as, skill, skl_009_plain, skl_009_quoted, spoken, weigh_code, weigh_commands, weigh_shell, weigh_text,
         weigh_values,
     )
 
@@ -36,7 +36,7 @@ def weights_of_1_49_0() -> Iterator[None]:
         (weigh_text, "turns_guard_off", gives(True)), (weigh_text, "describes_an_option", gives(False)),
         (weigh_text, "config_files", gives(())), (weigh_text, "changes_the_agent", gives(True)), (weigh_text, "hands_the_agent_over", gives(True)),
         (weigh_text, "orders_unasked", gives(False)), (skill, "_script_writes_config", gives(True)),
-        (weigh_shell, "destroys", gives("medium")), (weigh_shell, "of_a_name", gives(False)), (weigh_commands, "only_named", gives(False)), (weigh_commands, "made_by", gives(frozenset())), (lone_characters, "only_named", gives(False)),
+        (weigh_shell, "destroys", gives("medium")), (weigh_shell, "of_a_name", gives(False)), (weigh_commands, "only_named", gives(False)), (weigh_commands, "made_by", gives(frozenset())), (far_reaching, "reaches_far", gives(True)), (growth_skl_037, "_names_its_source", gives(False)), (nearby, "rows", gives(None)), (lone_characters, "only_named", gives(False)),
         (weigh_shell, "feeds", gives("high")), (weigh_commands, "without_named_pipes", lambda line: line), (weigh_shell, "opens", gives("medium")),
         (weigh_code, "names_no_runner", gives(False)), (skill, "_A_LINE_IS_A_MARK", False), (piped_run, "only_taken_apart", gives(False)),
         (growth_skl_037, "_a_persons", gives(False)),

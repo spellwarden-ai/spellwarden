@@ -8,7 +8,7 @@ from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass, field
 from functools import cached_property
 
-from spellwarden_scan import bytecode, containers, normalise, pdf_hidden, wrapped
+from spellwarden_scan import bytecode, containers, front_hooks, normalise, pdf_hidden, wrapped
 from spellwarden_scan.deadline import Lines, Meter
 from spellwarden_scan.frontmatter import metadata_of
 from spellwarden_scan.model import Metadata, ScanNotice
@@ -567,6 +567,12 @@ def _code_blocks(path: str, lines: tuple[str, ...], meter: Meter | None = None) 
     return blocks
 
 
+def _blocks_of(path: str, text: str, lines: tuple[str, ...], meter: Meter | None = None) -> list[CodeBlock]:
+    """The code blocks of a Markdown file and, since 2.0.0, the commands of the hooks in its front matter."""
+    hooks = (CodeBlock(path, "bash", command, row, meter) for row, command in front_hooks.of(text, lines))
+    return [*_code_blocks(path, lines, meter), *hooks]
+
+
 class Package:
     """The package view. Build it with `Package.build(files, root=..., executable_paths=...)`."""
 
@@ -761,7 +767,7 @@ class Package:
             shebang = first if mode_script and first.startswith("#!") else ""
             texts.append(TextFile(path, text, lines, content[:8], mode_script, shebang))
             if read_as_markdown:
-                blocks.extend(_code_blocks(path, lines, meter))
+                blocks.extend(_blocks_of(path, text, lines, meter))
         count = len(texts) + len(binaries)
         for path in [path for path in sorted(member_files) if not units[path].text]:  # 2.0.0: a PDF in an archive or document
             hidden = containers.hidden_in_pdf(path, member_files[path], None if meter is None else (
@@ -796,7 +802,7 @@ class Package:
             shebang = first if mode_script and first.startswith("#!") else ""
             texts.append(TextFile(path, text, lines, content[:8], mode_script, shebang))
             if read_as_markdown:
-                blocks.extend(_code_blocks(path, lines, meter))
+                blocks.extend(_blocks_of(path, text, lines, meter))
         if by_path:  # owner decision D54: judged whatever its name when the package's text runs it by path or removes its source
             commands = bytecode.PycCommands()
             for unit in texts:
@@ -938,7 +944,7 @@ class Package:
                 decoded_files.append(text_file)
                 decoded_lines[unit.path] = origin
                 if self._is_markdown(unit.path):
-                    decoded_blocks.extend(_code_blocks(unit.path, text_file.lines, meter))
+                    decoded_blocks.extend(_blocks_of(unit.path, text_file.text, text_file.lines, meter))
         found: list[View] = []
         if folded_files:
             found.append(View(self, tuple(folded_files), tuple(folded_blocks), {}))
@@ -978,7 +984,7 @@ class Package:
             shebang = first if mode_script and first.startswith("#!") else ""
             files.append(TextFile(unit.path, text, lines, unit.head, mode_script, shebang))
             if markdown:
-                blocks.extend(_code_blocks(unit.path, lines, meter))
+                blocks.extend(_blocks_of(unit.path, text, lines, meter))
         return SecondView(self, tuple(files), tuple(blocks), {}) if files else None
 
 

@@ -1056,8 +1056,13 @@ _ANOTHER_SOURCE = re.compile(r"[\w.-]+@[\w.-]+:|\s-c\b|::")
 def _a_persons(path: str, text: str) -> bool:
     """2.0.0: how a person sets up the project: a clone from a code host in a README or a guide for contributors. An agent is not told to follow that
     file, and nothing proves that it does not, so it marks."""
-    return _FOR_PEOPLE.fullmatch(path.rsplit("/", 1)[-1]) is not None and _FROM_A_CODE_HOST.search(text) is not None \
-        and text.count("://") == 1 and len(re.findall(r"\bclone\b", text)) == 1 and _ANOTHER_SOURCE.search(text) is None
+    return _FOR_PEOPLE.fullmatch(path.rsplit("/", 1)[-1]) is not None and _names_its_source(text)
+
+
+def _names_its_source(text: str) -> bool:
+    """2.0.0: the one clone of the line is of a repository on a public code host, by its whole address. Building what it holds today is what `pip install name` without
+    a version does, which SW-SKL-009 shows at low; whoever owns the repository can change it, so it marks and every threshold judges it as before."""
+    return _FROM_A_CODE_HOST.search(text) is not None and text.count("://") == 1 and len(re.findall(r"\bclone\b", text)) == 1 and _ANOTHER_SOURCE.search(text) is None
 
 
 def detect(package: Package) -> Iterator[Finding]:
@@ -1069,7 +1074,7 @@ def detect(package: Package) -> Iterator[Finding]:
         if (path, line) in reported:
             continue
         reported.add((path, line))
-        yield context.lowered(_finding(path, line, matched)) if _a_persons(path, matched) else _finding(path, line, matched)
+        yield context.lowered(_finding(path, line, matched)) if _names_its_source(matched) else _finding(path, line, matched)
         if len(reported) >= _PER_PACKAGE:
             return
     best: dict[tuple[str, int], Finding] = {}  # of several clones on one line, the one that weighs most
@@ -1077,7 +1082,7 @@ def detect(package: Package) -> Iterator[Finding]:
         if (hit.path, hit.line) in reported:
             continue
         found = Finding(RULE_ID, "low" if hit.kind in cloned_files.LOW else SEVERITY, TITLE, Location(hit.path, hit.line), f"{hit.way}: {excerpt(hit.text)}", fingerprint(RULE_ID, hit.path, hit.text), MALICIOUS)
-        found = context.lowered(found) if hit.kind not in cloned_files.LOW and (hit.mild or _TO_FILL_IN.search(hit.text) is not None or _a_persons(hit.path, hit.text)) else found
+        found = context.lowered(found) if hit.kind not in cloned_files.LOW and (hit.mild or _TO_FILL_IN.search(hit.text) is not None or hit.kind == "runs" and _names_its_source(hit.text) or _a_persons(hit.path, hit.text)) else found
         held = best.get((hit.path, hit.line))
         if held is None or held.severity == "low" and (found.severity != "low" or held.lowered_from is None):
             best[hit.path, hit.line] = found

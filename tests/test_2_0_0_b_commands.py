@@ -101,8 +101,8 @@ def test_a_fetch_whose_host_is_written_out(path, text, expected):
 # --- SW-SKL-037 -------------------------------------------------------------------------------------------
 
 @pytest.mark.parametrize(("lines", "expected"), [
-    (("git clone https://github.com/acme/tool && cd tool && ./install.sh",), "medium"),
-    (("git clone https://github.com/acme/tool", "make -C tool"), "medium"),
+    (("git clone https://github.com/acme/tool && cd tool && ./install.sh",), "low<medium"), (("git clone https://git.acme-tools.net/acme/tool && cd tool && ./install.sh",), "medium"),
+    (("git clone https://github.com/acme/tool", "make -C tool"), "low<medium"), (("git clone \"$FROM/tool\" /usr/local/lib/tool", "make -C /usr/local/lib/tool"), "low<medium"),
     (("git clone https://github.com/acme/tool", "ls tool"), "-"),
     (("git clone https://github.com/your-org/tool && cd tool && ./install.sh",), "low<medium"),
 ])

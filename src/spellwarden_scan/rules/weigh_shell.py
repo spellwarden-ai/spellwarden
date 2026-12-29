@@ -739,6 +739,13 @@ _WORK = re.compile(
     r"(?:\.git|\.github|\.ssh|\.gnupg|\.aws|\.kube|\.env[\w.]*|\.config|\.local|src|app|apps|components|pages|migrations|tests?|specs?|docs?|documents|documentation|scripts|data|database|databases|db|backups?|"
     r"desktop|pictures|downloads|music|videos|movies|photos|projects|repos|home|etc|var|usr|opt|root|boot|sbin|dev|mnt|srv|proc|sys|users|windows|"
     r"package\.json|pyproject\.toml|cargo\.toml|go\.mod|makefile|dockerfile|readme[\w.]*|licen[cs]e[\w.]*|notes?[\w.]*|[^/]*\.(?:db|sqlite3?|sql|bak|pem|key|kdbx|docx?|xlsx?|pdf|py|js|ts|go|rs|java|rb|c|cpp))\Z", re.I)
+
+
+def named_as_work(path: str) -> bool:
+    """The last name of a path written in full says that somebody's work or a system lies there."""
+    return re.search(r"[$<\[{`]", path) is None and _WORK.fullmatch(path.rstrip("/").rsplit("/", 1)[-1]) is not None
+
+
 _PACKAGE_LISTS = re.compile(r"/var/(?:lib/apt/lists|cache/(?:apt|apk|apt/archives|dnf|yum))(?:/\*)?/?\Z")  # what a package manager loads again
 _GIT = {
     "reset": _Takes("q", "", ("hard", "soft", "mixed", "keep", "merge", "quiet"), (), (0, 32)), "clean": _Takes("dfxXqn", "e", ("force", "quiet", "dry-run"), ("exclude",), (0, 32)),

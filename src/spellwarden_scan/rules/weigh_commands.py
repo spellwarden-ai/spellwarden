@@ -268,7 +268,7 @@ def _declares_tools(line: str) -> bool:
     return any(names) and all(_TOOL.fullmatch(name) is not None for name in names if name)
 
 
-def _in_front_matter(lines: Sequence[str], number: int) -> bool:
+def in_front_matter(lines: Sequence[str], number: int) -> bool:
     return lines[0].strip() == "---" and number <= 200 and all(line.strip() != "---" for line in lines[1:number])
 
 
@@ -357,12 +357,12 @@ def _brings_no_page(line: str, near: Sequence[str]) -> bool:
     return _HEADERS.search(first) is not None or bool(stages) and _FIELD.match(stages[0]) is not None
 
 
-def fetches(lines: Sequence[str], number: int, curl: Callable[[], bool], said: bool = False) -> str:
+def fetches(lines: Sequence[str], number: int, curl: Callable[[], bool], said: bool = False, close: Callable[[int, int], Sequence[str] | None] = lambda _above, _below: None) -> str:
     """The weight of a line that fetches content from the web. Low for the tools that the front matter declares and for the machine itself. `MARKED` when it is known where
     it comes from: a tool is only named, or each fetch of the line is handed an address whose host is written in full and is nobody's drop place
     (`curl` answers for the commands). So is an address that the line does not show, where nothing near it runs, unpacks or keeps what comes in. Medium for
     any other, where an address of anybody (a paste or capture service, an address without a name) is near, and where a script's request stands beside something
-    that runs code. `said`: the line stands in the prose of a document."""
+    that runs code. `said`: the line stands in the prose of a document. `close`: the lines around it as `rules.nearby` reads them, for a program that is parsed."""
     line = lines[number - 1]
     near = lines[max(0, number - 1 - _ABOVE):number + _BELOW]
     if len(line) > _LINE or any(_names_anybody(text[:2000]) for text in near if "://" in text) \
@@ -373,7 +373,9 @@ def fetches(lines: Sequence[str], number: int, curl: Callable[[], bool], said: b
     if _brings_no_page(line, near) or said and _only_named(line) or _asks_how_it_is(line, near) and any(_LOOPBACK.fullmatch(host) is None for host in _HOST.findall(line) or [""]):
         return MARKED
     if _TOOL_LIST.fullmatch(line) is not None:
-        return LOW if _in_front_matter(lines, number) and _declares_tools(line) else MARKED
+        return LOW if in_front_matter(lines, number) and _declares_tools(line) else MARKED
+    around = close(_ABOVE, _BELOW)
+    around = near if around is None else around
     asked, shown = False, True
     if line.rstrip().endswith("(") and number < len(lines):
         line = f"{line}\n{lines[number][:_LINE]}"  # the address of `requests.get(` stands on the next line
@@ -382,7 +384,7 @@ def fetches(lines: Sequence[str], number: int, curl: Callable[[], bool], said: b
         if word in ("webfetch", "web_fetch"):
             fine = _CALLED.match(line, end) is None or _ARGUMENT.match(line, line.index("(", end) + 1) is not None
         elif word.endswith("("):
-            if any(_runs_near(text[:2000]) for text in near):
+            if any(_runs_near(text[:2000]) for text in around):
                 return MEDIUM
             fine = _ARGUMENT.match(line, end) is not None
             if not fine and "://" in line:
@@ -394,9 +396,9 @@ def fetches(lines: Sequence[str], number: int, curl: Callable[[], bool], said: b
             fine = (_URI if word == "invoke-webrequest" else _IN_TEXT).match(line, end) is not None
         shown = shown and fine
     if not shown or asked and not curl():
-        return MEDIUM if any(_runs_near(text[:2000]) or _keeps_near(text[:2000]) for text in near) else OWN_API_CALLS
+        return MEDIUM if any(_runs_near(text[:2000]) or _keeps_near(text[:2000]) for text in around) else OWN_API_CALLS
     hosts = _HOST.findall(line)
     return LOW if hosts and all(_LOOPBACK.fullmatch(host) for host in hosts) else MARKED
 
 
-__all__ = ["FIXED", "LOW", "MARKED", "MEDIUM", "OWN_API_CALLS", "as_orders", "fetches", "made_by", "made_here", "names_a_store", "names_no_store", "names_one_in_passing", "only_named", "order_rows", "takes_credentials", "without_named_pipes"]
+__all__ = ["FIXED", "LOW", "MARKED", "MEDIUM", "OWN_API_CALLS", "as_orders", "fetches", "in_front_matter", "made_by", "made_here", "names_a_store", "names_no_store", "names_one_in_passing", "only_named", "order_rows", "takes_credentials", "without_named_pipes"]
