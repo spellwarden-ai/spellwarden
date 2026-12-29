@@ -972,11 +972,10 @@ class Package:
         from spellwarden_scan.rules import spelled  # here: the rules read packages
 
         meter = self.meter
-        kind = None if self._is_markdown(unit.path) else spelled.kind_of(unit.path, lines[0] if lines else "")
         readings: list[tuple[list[str], dict[int, CodeBlock], dict[int, int]]] = []
-        if kind is not None:
+        for kind in () if self._is_markdown(unit.path) else spelled.kinds_of(unit.path, lines[0] if lines else ""):
             made = spelled.plain(kind, "\n".join(lines), unit.path, meter)
-            readings = [(text.split("\n"), {}, last) for text, last in zip(made.texts, made.last, strict=True)]
+            readings += [(text.split("\n"), {}, last) for text, last in zip(made.texts, made.last, strict=True)]
             if made.cut is not None:
                 self.shared.setdefault("spelled_cut", []).append((unit.path, made.cut))
         for block in blocks:

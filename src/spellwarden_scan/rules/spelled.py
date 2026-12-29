@@ -15,7 +15,7 @@ from spellwarden_scan.rules import program_values, other_texts, textparse, textr
 
 _JS = {".js": "javascript", ".cjs": "javascript", ".mjs": "javascript", ".jsx": "javascript", ".ts": "typescript", ".mts": "typescript", ".cts": "typescript", ".tsx": "tsx"}
 _SHEBANG = re.compile(r"#!.*\b(?:python[\d.]*|pypy\d*)\b")
-_STARTED = re.compile(r"#!.{0,200}\b(node|bun|deno|ruby|perl|php|lua|pwsh)\b")
+_STARTED = re.compile(r"\b(node|bun|deno|ruby|perl|php|lua|pwsh)\b")
 OF_BLOCKS = {"python": "python", "python3": "python", "py": "python", "javascript": "javascript", "js": "javascript", "node": "javascript", "typescript": "typescript",
              "ts": "typescript", **other_texts.BLOCKS}
 READINGS = 4  # of one program, where its names stand for more than one thing
@@ -57,13 +57,15 @@ class Plain:
     last: tuple[dict[int, int], ...] = ()  # of each reading: the last row of a text that stood over several, by the row where it begins
 
 
-def kind_of(path: str, first: str) -> str | None:
+def kinds_of(path: str, first: str) -> tuple[str, ...]:
+    """The languages a program can be in: what its name says, and what its first row says when that is another."""
     name = path.lower()
-    if name.endswith((".py", ".pyw")) or _SHEBANG.match(first) is not None:
-        return "python"
-    if (started := _STARTED.match(first)) is not None:
-        return {"node": "javascript", "bun": "javascript", "deno": "typescript", "pwsh": "powershell"}.get(started[1], started[1])
-    return next((kind for ending, kind in (*_JS.items(), *other_texts.ENDINGS.items()) if name.endswith(ending)), None)
+    found = ["python"] if name.endswith((".py", ".pyw")) else [next((kind for ending, kind in (*_JS.items(), *other_texts.ENDINGS.items()) if name.endswith(ending)), None)]
+    if _SHEBANG.match(first) is not None:
+        found.append("python")
+    for word in _STARTED.findall(first[:500]) if first.startswith("#!") else ():
+        found.append({"node": "javascript", "bun": "javascript", "deno": "typescript", "pwsh": "powershell"}.get(word, word))
+    return tuple(dict.fromkeys(kind for kind in found if kind is not None))
 
 
 def _roots(name: str) -> list[str]:
@@ -545,8 +547,8 @@ def _plain(kind: str, source: str, path: str, meter: Meter | None) -> Plain:
     if kind in other_texts.WAYS:
         if meter is not None:
             meter.tick(len(source), path)
-        read = other_texts.words(kind, source)
-        return Plain((), read.cut) if read.text is None else Plain((read.text,), read.cut, (read.last,))
+        read, cut = other_texts.words(kind, source)
+        return Plain(tuple(each.text for each in read), cut, tuple(each.last for each in read))
     root = textparse.parse(kind, source, path, meter)
     nodes = list(textparse.walk(root, meter, path))
     texts = _Texts(kind, len(source))
