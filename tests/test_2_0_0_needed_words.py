@@ -1,39 +1,23 @@
 """2.0.0: the table of what the expressions need (`scripts/needed_words.py`) says what working it out says. An expression that is missing there costs time
 and nothing else; one with another text has another sum."""
-import importlib.util
 import pathlib
 import re
+import subprocess
+import sys
 
 import pytest
 
 from spellwarden_scan.rules import may_match
 from spellwarden_scan.rules.needed_words import KNOWN
 
-PLACE = pathlib.Path(__file__).resolve().parent.parent / "scripts/needed_words.py"
+SCRIPT = pathlib.Path(__file__).resolve().parent.parent / "scripts/needed_words.py"
 
 
-@pytest.fixture(scope="module")
-def expressions():
-    spec = importlib.util.spec_from_file_location("needed_words_script", PLACE)
-    script = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(script)
-    held = may_match._about
-    try:
-        return script.expressions()
-    finally:
-        may_match._about = held
-
-
-def test_the_table_says_what_is_worked_out(expressions):
-    assert len(expressions) > 1000
-    wrong = [one.pattern[:80] for key, one in expressions.items() if key in KNOWN and KNOWN[key] != may_match.worked_out(one)]
-    assert wrong == []
-
-
-def test_the_table_is_up_to_date(expressions):
-    missing = [one.pattern[:80] for key, one in expressions.items() if key not in KNOWN]
-    assert missing == [], "run scripts/needed_words.py"
-    assert set(KNOWN) <= set(expressions), "run scripts/needed_words.py"
+def test_the_table_says_what_is_worked_out():
+    """In a process of its own: what another test asked for before is not asked for again."""
+    done = subprocess.run([sys.executable, str(SCRIPT), "--check"], capture_output=True, text=True, check=False, timeout=300)
+    assert done.returncode == 0, done.stdout + done.stderr[-2000:]
+    assert len(KNOWN) > 1000
 
 
 def test_an_expression_that_is_not_in_the_table_is_worked_out():
