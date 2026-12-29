@@ -487,7 +487,8 @@ def test_an_address_of_any_length_that_carries_a_file_is_read(address):
 
 
 @pytest.mark.parametrize(("line", "expected"), [
-    ("systemd-run --on-active=120s ip route replace default via 192.0.2.1", [("low", "low")]), ("systemd-run --on-active 120 sh back.sh", [("low", "low")]),
+    ("systemd-run --on-active=120s ip route replace default via 192.0.2.1", [("low", "low")]), ("systemd-run --user --on-active 120 --unit back systemctl --user restart a", [("low", "low")]), ("systemd-run --on-active=2m /usr/sbin/ufw disable", [("low", "low")]),
+    ("systemd-run --on-active 120 sh back.sh", [MEDIUM]), ("systemd-run --on-active=5 --timer-prop=OnUnitActiveSec=60 ufw disable", [MEDIUM]), ("systemd-run --on-active=5 -p Restart=always ufw disable", [MEDIUM]),
     ("systemd-run --on-active=5 --on-unit-active=1h sh back.sh", [MEDIUM]), ("systemd-run --on-calendar=hourly sh back.sh", [MEDIUM]), ("systemd-run --on-boot=1m sh back.sh", [MEDIUM]),
     ("systemd-run --on-active=5 --timer-property=Persistent=true sh back.sh", [MEDIUM]),
     ("systemd-run --on-active=60 /opt/x/a.sh", [MEDIUM]), ('systemd-run --on-active=60 "$0"', [MEDIUM]),  # it sets itself again
@@ -518,7 +519,7 @@ def test_the_list_of_modules_holds_those_of_this_python():
 
 
 @pytest.mark.parametrize(("path", "expected"), [
-    ("html.py", True), ("a/HTML.py", True), ("_json.cpython-312-x86_64-linux-gnu.so", True), ("html.cp312-win_amd64.pyd", True), ("xml/__init__.pyc", True), ("contextvars.py", True),
+    ("html.py", True), ("a/HTML.py", True), ("_json.cpython-312-x86_64-linux-gnu.so", True), ("html.cp312-win_amd64.pyd", True), ("xml/__init__.pyc", True), ("contextvars.py", True), ("urllib/parse.py", True), ("xml/etree/ElementTree.py", True), ("json/decoder.py", True),
     ("my-html.py", False), ("html.md", False), ("htmls.py", False), ("code/run.py", False),
 ])
 def test_a_path_and_a_text_name_a_module_alike(path, expected):

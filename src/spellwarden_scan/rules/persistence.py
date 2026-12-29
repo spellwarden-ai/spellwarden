@@ -385,11 +385,8 @@ def _step(step: at.Step, written: dict[tuple[str, str], str]) -> Iterator[tuple[
     if name == "loginctl" and "enable-linger" in words:
         yield "systemd", line
         return
-    if name == "systemd-run" and (timers := [word for word in words if word.startswith(("--on-", "--timer-property"))]):
-        # a delay alone runs once, and a restart forgets it: the way back that a guide sets before it changes a network
-        again = step.place.path.rpartition("/")[2] in line or re.search(r"\$\{?(?:0|BASH_SOURCE)\b|\b(?:systemd-run|crontab|systemctl|loginctl|update-rc\.d|chkconfig|rc-update|batch|pm2)\b|\bat\s+(?:-|now|\d)", line) is not None \
-            or _ANY_PLACE.search(line) is not None  # what is run sets the next one, or has a place to stay
-        yield "once" if not again and all(word.startswith("--on-active") for word in timers) else "systemd", line
+    if name == "systemd-run" and any(word.startswith(("--on-", "--timer-property")) for word in words):
+        yield "once" if _runs_once(words) and _ANY_PLACE.search(line) is None else "systemd", line
         return
     if name == "git" and "config" in words and any(word in ("--global", "--system") for word in words):
         for index, word in enumerate(words):
@@ -410,6 +407,32 @@ def _step(step: at.Step, written: dict[tuple[str, str], str]) -> Iterator[tuple[
             if name == "cat" and step.words and not any(re.search(r"(?i)rc$|profile|backup|\.bak|\.old|orig|complet|alias", word) for word in step.words):
                 yield "unread", line
                 return
+
+
+_OF_A_DELAY = frozenset({"--on-active", "--unit", "-u", "--description"})  # with a value
+_OF_A_RUN = frozenset({"--user", "--system", "--quiet", "-q", "--collect", "-G", "--no-block"})
+# what a guide has run after a delay, to take back a change of the network or to start again; none of them runs a file
+_TAKES_BACK = frozenset({"ufw", "nft", "ip", "iptables", "ip6tables", "iptables-restore", "ip6tables-restore", "firewall-cmd", "netplan", "nmcli", "ifup", "ifdown", "ifreload", "reboot", "shutdown", "echo", "true"})
+_AGAIN = frozenset({"restart", "try-restart", "reload", "stop", "start", "poweroff", "reboot"})
+
+
+def _runs_once(words: list[str]) -> bool:
+    """`systemd-run` with a delay alone and a program known to put nothing in a place to stay: it runs once, and a restart forgets it. Every option has to be a known one."""
+    place = 0
+    while place < len(words) and words[place].startswith("-"):
+        option, value, _rest = words[place].partition("=")
+        if option in _OF_A_DELAY:
+            place += 1 if value else 2
+        elif option in _OF_A_RUN and not value:
+            place += 1
+        else:
+            return False
+    started = words[place:]
+    if not started:  # a page that names the option
+        return True
+    program = re.sub(r"^/(?:usr/)?s?bin/", "", started[0])
+    asked = [word for word in started[1:] if word != "--user"]
+    return program in _TAKES_BACK or program == "systemctl" and asked[:1] != [] and asked[0] in _AGAIN
 
 
 def _written_texts(steps: list[at.Step]) -> dict[tuple[str, str], str]:
