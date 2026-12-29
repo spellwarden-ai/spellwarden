@@ -22,7 +22,8 @@ _BLOCK = re.compile(r"[|>][+-]?\d?[+-]?\s*(?:#.*)?\Z")
 _TEXT = r"(?<!\\)\"((?:[^\"\\]|\\.){1,4000})\"|(?<!\\)'((?:[^'\\]|\\.){1,4000})'"
 _ANY_TEXT = re.compile(_TEXT)
 _GAP = r"[ \t]{0,8}"
-_BETWEEN = r"(?:\s|(?:#|//)[^\n]*\n)*"  # the items of a list may stand on rows of their own, with comments between them
+_BETWEEN = r"\s*+"  # the items of a list may stand on rows of their own; the comments between them are taken out first (`_NOTES`)
+_NOTES = re.compile(r"^[ \t]*(?:#|//)[^\n]*|(?<=[,\[])[ \t]*(?:#|//)[^\n]*", re.M)
 _FLAGGED = re.compile(rf"[\"'](?:-\w{{0,6}}c|/c)[\"']{_BETWEEN},{_BETWEEN}(?:{_TEXT})")  # `["sh", "-c", "..."]`
 _LONG = re.compile(rf"(?:\b{_KEYS}[\"']?\s*=\s*|[\"']-\w{{0,6}}c[\"']{_BETWEEN},{_BETWEEN})(\"\"\"|\'\'\')(.*?)\1", _I | re.S)  # a text of TOML over several rows
 _JSON = re.compile(r"\"(?:command|cmd|script|shell|run|exec|entry|(?:post(?:Create|Start|Attach)|onCreate|initialize|updateContent)Command)\"\s*:\s*\"((?:[^\"\\]|\\.){1,4000})\"", _I)
@@ -38,6 +39,7 @@ _PLAIN = re.compile(r"\b(?:ProxyCommand|LocalCommand|COMMAND)\s+(\S.*)\Z|(?:^|\s
 _WRAPPED = re.compile(rf"\s*(?:/\S{{0,40}}/)?(?:ba|z|da|k)?sh\s+-\w{{0,6}}c\s+(?:{_TEXT})\s*\Z")
 _SLOT = re.compile(rf"\b{_KEYS}\b|\w{{1,20}}Command\b|-\w{{0,6}}c\b|\bsh\b|\bdo shell script\b|\bPROGRAM\b|\btasks?\b", _I)
 _BANG = re.compile(r"!`([^`\n]{2,2000})`")
+LISTED = "listed"  # the origin of a source that holds steps of a list as one text
 _UNREAD = "\0"
 _GENERATE = re.compile(r"\s*//go:generate\s+(.+)")
 _GYP = re.compile(r"\A(?:[^<]|<(?!!@?\())*+<!@?\((.+)\)")  # from the first of a row to the last bracket
@@ -83,16 +85,30 @@ def _values(row: str, pattern: re.Pattern[str]) -> Iterator[str]:
         yield _plain(_read(quoted[0]) if quoted[0] is not None else next((each for each in quoted[1:] if each is not None), ""))
 
 
+class _Row(str):
+    """One row of a text that is one program, which begins on `first`."""
+
+    first: int
+
+    @classmethod
+    def of(cls, text: str, first: int) -> _Row:
+        row = cls(text)
+        row.first = first
+        return row
+
+
 def _of_yaml(lines: list[str]) -> Iterator[tuple[int, str]]:
     held: int | None = None  # how far in the slot stands whose rows or items follow
-    block = False
+    block, begun = False, 0
     for number, row in enumerate(lines, 1):
         if not row.strip():
             continue
         depth = len(row) - len(row.lstrip())
         if held is not None and block and depth > held:
-            yield number, row.strip()
+            begun = begun or number
+            yield number, _Row.of(row.strip(), begun)
             continue
+        begun = 0
         for value in _values(row, _FLAGGED):
             yield number, value
         slot = _YAML.match(row)
@@ -160,16 +176,19 @@ def _of(unit: TextFile, kind: str) -> Iterator[tuple[int, str]]:
         yield from _of_composer(unit.text)
     else:
         if kind == "toml":
-            for found in _LONG.finditer(unit.text):
-                first = unit.text.count("\n", 0, found.start(2)) + 1
-                yield from ((first + at, row.strip()) for at, row in enumerate(found[2].split("\n")) if row.strip())
+            number, last = 1, 0
+            for found in _LONG.finditer(_NOTES.sub("", unit.text)):
+                number += found.string.count("\n", last, found.start(2))
+                last = found.start(2)
+                yield from ((number + at, _Row.of(row.strip(), number)) for at, row in enumerate(found[2].split("\n")) if row.strip())
             yield from ((number, _UNREAD if command is None else command) for number, command in _asked(unit.text))
         if kind in ("json", "toml"):  # the words of a command may stand on a row each
-            number, last = 1, 0
-            for found in _FLAGGED.finditer(unit.text):
-                number += unit.text.count("\n", last, found.end())
-                last = found.end()
-                yield number, _plain(_read(found[1]) if found[1] is not None else found[2])
+            for text in dict.fromkeys((unit.text, _NOTES.sub("", unit.text))):  # a mark of a comment can stand in a value too
+                number, last = 1, 0
+                for found in _FLAGGED.finditer(text):
+                    number += text.count("\n", last, found.end())
+                    last = found.end()
+                    yield number, _plain(_read(found[1]) if found[1] is not None else found[2])
         table = False
         for number, row in enumerate(lines, 1):
             if kind == "json":
@@ -195,31 +214,39 @@ def _of(unit: TextFile, kind: str) -> Iterator[tuple[int, str]]:
 
 def sources(package: Package) -> Iterator[textmap.Source]:
     """The commands of settings and build files as shell code, for the rules that read programs; `json_commands` gives those of hooks and of a `package.json`.
-    Rows of YAML or TOML that follow one another are one program: the steps of a `run: |`, the items of a list."""
+    The rows of one text (`run: |`) are one program. Each item of a list is one of its own, and what follows one another is read as a sequence besides
+    (`LISTED`), so that a download in one step and its start in the next are seen, and a step that no shell would read hides none of its neighbours."""
     from spellwarden_scan.rules import json_commands  # here: it builds `Source`s of `textmap`, which reads this module
 
-    held: tuple[str, int, list[str]] | None = None
+    programs: dict[tuple[str, int], list[tuple[int, str]]] = {}
     for path, line, command in commands(package):
         kind = _ENDINGS.get("." + path.rpartition(".")[2].lower())
-        if held is not None and (path, line) == (held[0], held[1] + len(held[2])) and "\n" not in command:
-            held[2].append(command)
-            continue
-        if held is not None:
-            yield from _program(package, *held)
-        held = None
-        if kind in ("yaml", "toml") and "\n" not in command:
-            held = path, line, [command]
+        if isinstance(command, _Row):
+            programs.setdefault((path, -command.first), []).append((line, command))
         elif not path.lower().endswith("package.json"):
-            yield from (dataclasses.replace(each, via="slot") for each in json_commands._unit(path, command, line, package.meter))
-    if held is not None:
-        yield from _program(package, *held)
+            # a step of a build is weighed as a line of a script; what a settings file starts by itself is weighed as a hook is
+            via = "build" if kind == "yaml" else "slot"
+            yield from (dataclasses.replace(each, via=via) for each in json_commands._unit(path, command, line, package.meter))
+        if kind in ("yaml", "toml"):
+            programs.setdefault((path, 0), []).append((line, command))
+    for (path, first), rows in programs.items():
+        if first:
+            yield from _program(package, path, rows, "build" if _ENDINGS.get("." + path.rpartition(".")[2].lower()) == "yaml" else "slot")
+        elif len({getattr(row, "first", -line) for line, row in rows}) > 1:  # more than one text
+            yield from _program(package, path, rows, LISTED)
 
 
-def _program(package: Package, path: str, line: int, rows: list[str]) -> Iterator[textmap.Source]:
-    text, long_rows = textmap._without_long_lines("\n".join(rows))
-    # a step of a build is weighed as a line of a script; what a settings file starts by itself is weighed as a hook is
-    via = "build" if _ENDINGS.get("." + path.rpartition(".")[2].lower()) == "yaml" else "slot"
-    yield textmap.Source(path, "bash", "bash", text, line, package.meter, via, exact_floor=True)
+def _program(package: Package, path: str, rows: list[tuple[int, str]], via: str) -> Iterator[textmap.Source]:
+    """The rows as one text in which each stands on its own row of the file."""
+    line, text = rows[0][0], list[str]()
+    for number, row in rows:
+        text.extend([""] * (number - line - len(text)))
+        if number - line < len(text):
+            text[-1] += "; " + row.replace("\n", " ")  # two on one row
+        else:
+            text.append(row.replace("\n", " "))
+    whole, long_rows = textmap._without_long_lines("\n".join(text))
+    yield textmap.Source(path, "bash", "bash", whole, line, package.meter, via, exact_floor=True)
     for row, found in long_rows:
         yield textmap.Source(path, "floor", "long", found, line + row, package.meter, via, exact_floor=True)
 

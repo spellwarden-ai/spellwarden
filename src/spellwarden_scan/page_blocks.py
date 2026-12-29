@@ -9,13 +9,13 @@ from collections.abc import Sequence
 
 _I = re.IGNORECASE
 _KINDS = {".rst": "rst", ".rest": "rst", ".adoc": "adoc", ".asciidoc": "adoc", ".asc": "adoc", ".org": "org"}
-_DIRECTIVE = re.compile(r"\s*\.\. (?:code-block|code|sourcecode|prompt|console|parsed-literal)::[ \t]*([\w+-]*)", _I)
-_LITERAL = re.compile(r"(?!\s*\.\. ).*::\s*\Z")
+_DIRECTIVE = re.compile(r"\s*\.\.[ \t]+(?:code-block|code|sourcecode|prompt|console|parsed-literal)[ \t]?::[ \t]*([\w+-]*)", _I)
+_LITERAL = re.compile(r"(?!\s*\.\.[ \t]).*::\s*\Z")
 _OPTION = re.compile(r"\s+:[\w-]+:")
 _SOURCE = re.compile(r"\[(?:source|listing)?%?[\w%]*\s*,\s*[\"']?([\w+-]+)[^\]]*\]\s*\Z", _I)
 _RULE = re.compile(r"(-{4,}|\.{4,})\s*\Z")
-_BEGIN = re.compile(r"\s*#\+begin_(?:src|example)\b[ \t]*([\w+-]*)", _I)
-_END = re.compile(r"\s*#\+end_(?:src|example)\b", _I)
+_BEGIN = re.compile(r"\s*#\+begin_(src|example)\b[ \t]*([\w+-]*)", _I)
+_END = re.compile(r"\s*#\+end_(src|example)\b", _I)
 Block = tuple[str, int, list[str]]  # language, first row, rows
 
 
@@ -33,7 +33,7 @@ def _rst(rows: Sequence[str]) -> list[Block]:
     at = 0
     while at < len(rows):
         row, at = rows[at], at + 1
-        marked = _DIRECTIVE.match(row) if ".. " in row else None
+        marked = _DIRECTIVE.match(row) if ".." in row else None
         if marked is None and (not row.rstrip().endswith("::") or _LITERAL.match(row) is None):
             continue
         around = _depth(row)
@@ -50,26 +50,41 @@ def _rst(rows: Sequence[str]) -> list[Block]:
     return found
 
 
+def _closes(row: str, kind: str) -> str:
+    """The block that a row can end: its line of dashes or dots, or the word behind `#+end_`."""
+    if kind == "org":
+        end = _END.match(row)
+        return end[1].lower() if end is not None else ""
+    return row.rstrip()
+
+
 def _fenced(rows: Sequence[str], kind: str) -> list[Block]:
     found: list[Block] = []
-    language, closer, body, first = "", "", list[str](), 0
-    for number, row in enumerate(rows, 1):
-        if closer:
-            if _END.match(row) is not None if kind == "org" else row.rstrip() == closer:
-                found.append((language, first, body))
-                language, closer = "", ""
-            else:
-                body.append(row)
-            continue
+    last = {closer: at for at, row in enumerate(rows) if (closer := _closes(row, kind))}
+    language, open_to_the_end, at = "", False, 0
+    while at < len(rows):
+        row, at = rows[at], at + 1
         begin = _BEGIN.match(row) if kind == "org" else _RULE.match(row)
-        if begin is not None:
-            language, closer = (begin[1].lower(), "end") if kind == "org" else (language, begin[1])
-            body, first = [], number + 1
-        elif kind == "adoc" and row.strip():
-            named = _SOURCE.match(row)
-            language = named[1].lower() if named is not None else language if row.startswith((".", "[")) else ""
-    if closer:
-        found.append((language, first, body))  # one that does not end runs to the end of the page, as a fence does
+        if begin is None:
+            named = _SOURCE.match(row) if kind == "adoc" else None
+            if row.strip():
+                language = named[1].lower() if named is not None else language if row.startswith((".", "[")) else ""
+            continue
+        above = rows[at - 2].rstrip() if at > 1 else ""
+        if kind == "adoc" and above and not above.startswith((".", "[")) and abs(len(above) - len(begin[1])) < 2:
+            continue  # the line below a title of its length
+        closer, said = (begin[1].lower(), begin[2].lower()) if kind == "org" else (begin[1], language)
+        language = ""
+        if last.get(closer, -1) < at:  # it never ends: it runs to the end of the page, and the blocks in it are read too
+            if not open_to_the_end:
+                found.append((said, at + 1, list(rows[at:])))
+            open_to_the_end = True
+            continue
+        first = at
+        while _closes(rows[at], kind) != closer:
+            at += 1
+        found.append((said, first + 1, list(rows[first:at])))
+        at += 1
     return found
 
 

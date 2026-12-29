@@ -262,7 +262,7 @@ def _skl_001(package: Package) -> Iterator[Finding]:
                 yield _finding("SW-SKL-001", severity, title, path, number, line)
 
 
-_ASKS_A_MODEL, _ITS_TEXT = re.compile(r"\"type\"\s*:\s*\"(?:prompt|agent)\""), re.compile(r"\"prompt\"\s*:")
+_ITS_TEXT = re.compile(r"\"prompt\"\s*:")
 
 
 def _followed_by_a_model(unit: TextFile, package: Package) -> frozenset[int]:
@@ -270,19 +270,17 @@ def _followed_by_a_model(unit: TextFile, package: Package) -> frozenset[int]:
     if not unit.path.lower().endswith(".json") or "hooks" not in unit.text or "prompt" not in unit.text:
         return frozenset()
     found: set[int] = set()
-    left: list[Any] = [json_commands._parse(unit, package.meter)]
-    if left == [None]:  # no JSON: what stands between two braces is taken for one hook
-        row = 1
-        for piece in re.split(r"[{}]", unit.text):
-            if _ASKS_A_MODEL.search(piece) is not None:
-                found.update(row + at for at, line in enumerate(piece.split("\n")) if _ITS_TEXT.search(line) is not None)
-            row += piece.count("\n")
+    root = json_commands._parse(unit, package.meter)
+    left: list[Any] = [root if root is not None else json_commands._tolerant(unit, package.meter)]
+    if left == [None]:  # no JSON in any reading: each such text counts
+        return frozenset(row for row, line in enumerate(unit.lines, 1) if _ITS_TEXT.search(line) is not None)
     while left:
         node = left.pop()
         if isinstance(node, dict):
-            if node.get("type") in ("prompt", "agent") and "prompt" in node:
-                found.add(node.lines["prompt"])
-            left.extend(node.values())
+            pairs = list(json_commands._pairs(node))  # with every value of a key that is there twice
+            if any(key == "type" and value in ("prompt", "agent") for key, value, _row in pairs):
+                found.update(row for key, _value, row in pairs if key == "prompt")
+            left.extend(value for _key, value, _row in pairs)
         elif isinstance(node, list):
             left.extend(node)
     return frozenset(found)

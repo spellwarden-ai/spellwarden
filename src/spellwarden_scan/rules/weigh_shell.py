@@ -163,6 +163,8 @@ def _source(package: Package, path: str, line: int) -> textmap.Source | None:
     if held is None:
         held = package.shared["weigh_shell_sources"] = {}
         for source in textmap.sources(package):
+            if source.via == "listed":
+                continue  # the same commands once more, as a sequence
             for at in range(source.first_line, source.first_line + source.text.count("\n") + 1):
                 held.setdefault((source.path, at), []).append(source)
     found = held.get((path, line), [])
