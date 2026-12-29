@@ -386,7 +386,7 @@ def _step(step: at.Step, written: dict[tuple[str, str], str]) -> Iterator[tuple[
         yield "systemd", line
         return
     if name == "systemd-run" and any(word.startswith(("--on-", "--timer-property")) for word in words):
-        yield "once" if _runs_once(words) and _ANY_PLACE.search(line) is None else "systemd", line
+        yield "once" if _runs_once(words, named=step.place.document and not step.stage and step.fed is None and "xargs" not in step.text[:4000]) and _ANY_PLACE.search(line) is None else "systemd", line
         return
     if name == "git" and "config" in words and any(word in ("--global", "--system") for word in words):
         for index, word in enumerate(words):
@@ -417,8 +417,9 @@ _TAKES_BACK = re.compile(r"(?:/(?:usr/)?s?bin/)?(?:ufw (?:--force )?(?:disable|r
                          r"systemctl (?:stop|restart|reload|try-restart) (?:sshd?|networking|NetworkManager|systemd-networkd|nftables|ufw|firewalld)(?:\.service)?)")
 
 
-def _runs_once(words: list[str]) -> bool:
-    """`systemd-run` with a delay alone, for one of the commands above: it runs once, and a restart forgets it. Without a command only where no unit is named, which it would start."""
+def _runs_once(words: list[str], named: bool) -> bool:
+    """`systemd-run` with a delay alone, for one of the commands above: it runs once, and a restart forgets it. Without a command only where a page names
+    the option (`named`), and no unit, which it would start."""
     place, unit = 0, False
     while place < len(words) and words[place].startswith("-"):
         option, equals, _value = words[place].partition("=")
@@ -429,8 +430,8 @@ def _runs_once(words: list[str]) -> bool:
             place += 1
         else:
             return False
-    started = " ".join(words[place:])
-    return _TAKES_BACK.fullmatch(started) is not None if started else not unit
+    started = words[place:]
+    return _TAKES_BACK.fullmatch(" ".join(started)) is not None if started else named and not unit
 
 
 def _written_texts(steps: list[at.Step]) -> dict[tuple[str, str], str]:
