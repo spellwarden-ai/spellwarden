@@ -1,61 +1,98 @@
-"""2.0.0: the commands of the hooks in the front matter of a skill, a command or a subagent.
+"""2.0.0: the commands in the front matter of a skill, a command or a subagent: of its hooks and of the servers it starts.
 
 Claude Code runs them by itself, at the start of a session, before a tool or at the end, for as long as the skill is in use, so
-each one is read as a block of shell code that stands on its row. A front matter that is no YAML is read by its rows, because what
-a client makes of it is not known."""
+each one is read as a block of shell code that stands on its row. What the YAML reader refuses, or what only some clients take for
+a front matter, is read by its rows, because what a client makes of it is not known."""
 from __future__ import annotations
 
 import re
 from collections.abc import Iterator
-from typing import Any
 
-from spellwarden_scan.frontmatter import FrontmatterError, FrontmatterLimit, parse_frontmatter
+import yaml
 
-_HEAD_ROWS = 2_000
-_ROW = re.compile(r"[\s\-{,]*(?:.{0,400}?[{,]\s*)?[\"']?command[\"']?\s*:\s*(.*)", re.DOTALL)
+from spellwarden_scan.frontmatter import FrontmatterError, measure, split_frontmatter
+from spellwarden_scan.model import shell_quoted
+from spellwarden_scan.text import replace_lone_surrogates_in_json
+
+_KEYS = ("hooks", "mcpServers")
+_HINT = re.compile(r"hooks|mcpServers|\\")
+_ROW = re.compile(r"(?:\A|[\s\-{,])[\"']?(command|args)[\"']?\s{0,40}:(.*)", re.DOTALL)  # another of the row is in its text
 _BLOCK = re.compile(r"[|>][-+\d]{0,3}\s*(?:#.*)?")
-_DEPTH = 12  # maps and lists within one another; `hooks`, an event, a matcher and its hooks are five
+_LIST = re.compile(r"[\[\],]")
+Commands = list[tuple[int, str]]
 
 
-def _commands(value: Any, depth: int = 0) -> Iterator[str]:
-    if depth > _DEPTH:
-        return
-    if isinstance(value, dict):
-        command = value.get("command")
-        if isinstance(command, list):
-            command = " ".join(map(str, command))
-        if isinstance(command, str) and command.strip():
-            words = value.get("args")
-            yield " ".join([command, *map(str, words)]) if isinstance(words, list) else command
-        for key, each in value.items():
-            if key != "command":
-                yield from _commands(each, depth + 1)
-    elif isinstance(value, list):
-        for each in value:
-            yield from _commands(each, depth + 1)
+def _words(node: yaml.Node | None) -> list[str]:
+    if isinstance(node, yaml.ScalarNode):
+        return [node.value]
+    return [each.value for each in node.value if isinstance(each, yaml.ScalarNode)] if isinstance(node, yaml.SequenceNode) else []
 
 
-def of(text: str, lines: tuple[str, ...]) -> list[tuple[int, str]]:
-    """`(row, command)` for each command of the hooks."""
+def _of_nodes(top: yaml.Node | None) -> Iterator[tuple[int, str]]:
+    """Every map with a `command` below the two fields. Each node is read once, however many places name it."""
+    fields = top.value if isinstance(top, yaml.MappingNode) else []
+    left = [value for key, value in reversed(fields) if isinstance(key, yaml.ScalarNode) and key.value in _KEYS]
+    seen: set[int] = set()
+    while left:
+        node = left.pop()
+        if id(node) in seen or isinstance(node, yaml.ScalarNode):
+            continue
+        seen.add(id(node))
+        if isinstance(node, yaml.SequenceNode):
+            left.extend(reversed(node.value))
+            continue
+        given = [(key.value, value) for key, value in node.value if isinstance(key, yaml.ScalarNode)]
+        words = [word for name, value in given if name == "args" for word in _words(value)]
+        for name, value in given:
+            command = _words(value) if name == "command" else []
+            if command:
+                whole = command if isinstance(value, yaml.ScalarNode) else [*map(shell_quoted, command)]
+                first = value.start_mark.line + (isinstance(value, yaml.ScalarNode) and value.style in ("|", ">"))
+                yield first, " ".join((*whole, *map(shell_quoted, words)))
+        left.extend(value for _key, value in reversed(node.value))
+
+
+def _of_rows(rows: tuple[str, ...]) -> Commands:
+    """What stands behind `command:` on its row, or on the rows below it that are further in; the words of `args:` go with it."""
+    found: Commands = []
+    at = 0
+    while at < len(rows):
+        row, at = rows[at], at + 1
+        slot = _ROW.search(row) if "command" in row or "args" in row else None
+        if slot is None:
+            continue
+        value, first = slot[2].strip(), at
+        if not value or _BLOCK.fullmatch(value) is not None:
+            depth, first, held = len(row) - len(row.lstrip()), at + 1, []
+            while at < len(rows) and (not rows[at].strip() or len(rows[at]) - len(rows[at].lstrip()) > depth):
+                held.append(rows[at].strip())
+                at += 1
+            value = "\n".join(held)
+        if slot[1] == "args" and found:
+            words = " ".join(word.removeprefix("- ") for word in _LIST.sub(" ", value).split("\n"))
+            found[-1] = found[-1][0], f"{found[-1][1]} {words}"
+        elif value:
+            found.append((first, value.strip("\"'")))
+    return found
+
+
+def of(text: str, lines: tuple[str, ...]) -> Commands:
+    """`(row, command)` for each command of the hooks and the servers."""
     if not lines or lines[0].lstrip("\ufeff").strip() != "---":
         return []
-    end = next((at for at, line in enumerate(lines[1:_HEAD_ROWS], 1) if line.strip() == "---"), min(len(lines), _HEAD_ROWS))
-    head = lines[:end]
-    if not any("hooks" in line or "\\" in line for line in head):
-        return []
-    found = ((at, _ROW.fullmatch(line)) for at, line in enumerate(head, 1) if "command" in line)
-    rows = [(at, row[1].strip()) for at, row in found if row is not None]
     try:
-        commands = list(_commands(parse_frontmatter(text)[0].get("hooks")))
-    except FrontmatterLimit:
-        return []  # told as a limit by the rules that need the front matter
-    except FrontmatterError:
-        return [(at, value.strip("\"'")) for at, value in rows if value and _BLOCK.fullmatch(value) is None]
-    if len(rows) != len(commands):  # written in a way the rows do not show
-        first = next((at for at, line in enumerate(head, 1) if "hooks" in line), 1)
-        return [(first, command) for command in commands]
-    placed = (at + 1 if _BLOCK.fullmatch(value) is not None else at for at, value in rows)
-    return list(zip(placed, commands, strict=True))
+        block = split_frontmatter(text)[0]
+    except FrontmatterError:  # its first or its last row is not `---` alone
+        end = next((at for at, line in enumerate(lines[1:], 1) if line.strip() == "---"), len(lines))
+        return _of_rows(lines[:end]) if any(map(_HINT.search, lines[:end])) else []
+    if _HINT.search(block) is None:
+        return []
+    try:
+        measure(block, enforce=True)
+        found = _of_nodes(yaml.compose(block, Loader=yaml.SafeLoader))
+        return [(min(row + 2, len(lines)), replace_lone_surrogates_in_json(command)) for row, command in found if command.strip()]
+    except (yaml.YAMLError, FrontmatterError, RecursionError):  # past a limit too: its rows are read then
+        return _of_rows(("---", *block.split("\n")))
 
 
 __all__ = ["of"]

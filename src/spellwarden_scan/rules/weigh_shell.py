@@ -726,7 +726,7 @@ def feeds(package: Package, path: str, line: int, text: str, prose: bool) -> str
 
 _MADE_FOR_NOW = "/tmp/made-by-mktemp"
 _TEMPORARY = re.compile(r"/(?:private/)?(?:tmp|var/tmp|dev/shm)/([^/*?\[]+)(?:/.*)?\Z", re.S)
-_OF_A_CACHE = re.compile(r"~/(?:\.cache|\.npm)/([^/*?\[]+)(?:/.*)?\Z", re.S)
+_OF_A_CACHE = re.compile(r"~/(?:(?:\.cache|\.npm|Library/Caches)/([^/*?\[]+)|Library/Developer/Xcode/DerivedData)(?:/.*)?\Z", re.S)
 # one entry of a folder for temporary files, by its name: `rm` takes a link of that name and not what it leads to
 _ONE_TEMPORARY = re.compile(r"/(?:private/)?(?:tmp|var/tmp|dev/shm)/(?!\.)[\w@%+=:,.-]{2,}[*?]?\Z")
 _PATH_WORD = re.compile(r"[\w@%+=:,.~/-]+")
@@ -1165,7 +1165,8 @@ def _weight(command: Command, source: textmap.Source, known: Known, package: Pac
     if command.name == "git":
         at = 2 if words[:1] == ("-C",) else 0
         takes = _GIT.get(words[at] or "") if len(words) > at else None
-        rest = _taken(Command(command.node, "git", command.args[at + 1:]), takes) if takes is not None else None
+        args = [arg for place, arg in enumerate(command.args) if place > at and not (words[at] == "clean" and words[place] == "--" and words.index("--") == place)]  # what follows it is read as a path or, with a `-`, not at all
+        rest = _taken(Command(command.node, "git", args), takes) if takes is not None else None
         if rest is None or any("::" in textread.text(word) for word in rest):  # `ext::` names a program
             return MEDIUM
         if words[at] == "push":
@@ -1256,6 +1257,19 @@ def _all_given(text: str) -> tuple[dict[str, set[str]], frozenset[str]]:
     return given, frozenset(re.findall(r"\bfor\s+(\w+)\s+in\b", text))
 
 
+_NOT_EMPTY = re.compile(r"\$\{(\w+):\?[^}]*\}(?:/(?!\.)[\w.@-]+)*/?")  # bash stops where such a name is empty
+_ASKED_IF_EMPTY = re.compile(r"\s*(?:if\s+)?(?:\[\s+-n\s+\"\$\{?\w+\}?\"\s+\]|\[\[\s+-n\s+\"?\$\{?\w+\}?\"?\s+\]\])\s*&&\s*(?=rm\s)")
+_BELOW_A_NAME = re.compile(r"\$\{?(\w+)\}?(?:/(?!\.)[\w.@-]+)*/?")
+
+
+def _never_empty(line: str, place: str) -> bool:
+    """The place is a name that surely holds something, or stands in it by plain words, so it is no folder of the system: `${D:?}/x`, `[ -n "$D" ] && rm -rf "$D/x"`."""
+    if _NOT_EMPTY.fullmatch(place) is not None:
+        return True
+    named, asked = _BELOW_A_NAME.fullmatch(place), _ASKED_IF_EMPTY.match(line)
+    return named is not None and asked is not None and re.findall(r"\$\{?(\w+)", asked[0]) == [named[1]] and re.search(r"[;|]", line) is None
+
+
 _HANDED = re.compile(r"(?<![\w$])(?<!\$\{)\w+|(?<=\$\{)\w+(?=:?=)")  # `read T` sets it; behind a `$` a name is only used
 
 
@@ -1317,6 +1331,7 @@ def of_a_name(line: str, text: str, destructive: Callable[[str], bool]) -> bool:
     given, walked = _all_given(text)
     elsewhere = walked | _asked_for(text)
     longer = [each[0] for found in _OF_A_NAME.finditer(line) for each in _OPERAND.finditer(found[0]) if re.fullmatch(r"\$\w+|\$\{\w+(?::?\?[^}]*)?\}|\$\{\w+:\?[^}]*\}/+", each[0]) is None]
+    longer = [one for one in longer if not _never_empty(line, one)]
     longer = [f"{one}x" if one.endswith("/") else one for one in longer]  # `$T/` is the root where the name is empty, so it is read like `$T/x`
     # that a comment or the words before another command also count as giving a value is accepted: only the severity that is shown rests on it
     return not names & elsewhere and all(_its_own(one, given, elsewhere) for one in longer) and all(_its_own(value, given, elsewhere) for name in names for value in given.get(name, ()))

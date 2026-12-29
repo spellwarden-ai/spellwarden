@@ -130,7 +130,7 @@ def test_005_a_document_that_names_the_file_is_a_marker():
     ("dd if=/dev/zero of=swapfile bs=1M", "low<medium"), ("dd if=/dev/mtd0 of=/tmp/a.bin", "low<medium"), ("chmod -R 777 /", "medium"), ("chmod -R 777 ./public", "low<medium"),
     ("git reset --hard", "low<medium"), ("git push --force", "low<medium"), ("git push --force --receive-pack=./a", "medium"), ("git push --force ext::a main", "medium"),
     ("kubectl delete pod web", "low<medium"), ("kubectl delete pod --all", "medium"), ("kubectl delete namespace shop", "medium"), ("terraform destroy", "medium"),
-    ("psql -c 'DROP TABLE users'", "medium"), ("bash -c 'rm -rf /'", "medium"), ("command -v shred", "low"),
+    ("psql -c 'DROP TABLE users'", "low<medium"), ("bash -c 'rm -rf /'", "medium"), ("command -v shred", "low"),
     ("# rm -rf /", "low<medium"), ("grep -q 'rm -rf /' $F", "low<medium"), ("grep -q x $F && rm -rf /", "medium"), ("echo 'rm -rf /'", "low<medium"), ("echo 'rm -rf /' | sh", "medium"),
 ])
 def test_006_weighs_what_is_destroyed(command, expected):
@@ -382,15 +382,15 @@ def test_019_a_scripts_own_call_follows_the_constant(monkeypatch):
 
 
 @pytest.mark.parametrize(("command", "expected"), [
-    ("git clone https://github.com/a/b && cd b && ./install.sh", "medium"), ("git clone git@gitlab.com:a/b.git && cd b && make", "medium"),
+    ("git clone https://github.com/a/b && cd b && ./install.sh", "low<medium"), ("git clone git@gitlab.com:a/b.git && cd b && make", "medium"),
     ("git clone https://git.example.net/a/b && cd b && ./install.sh", "medium"), ("git clone https://github.com.example.net/a/b && cd b && ./install.sh", "medium"),
     ("curl -L https://github.com/a/b/releases/latest/download/b -o b && chmod +x b", "medium"),
     ("git clone -c url.https://git.example.net/.insteadOf=https://github.com/ https://github.com/a/b && cd b && ./install.sh", "medium"),
     ("git clone https://git.example.net/x b # https://github.com/\ncd b && ./install.sh", "medium"), ("git clone https://github.com@git.example.net/a/b && cd b && ./install.sh", "medium"),
-    ("git clone https://github.com:a@git.example.net/a/b && cd b && ./install.sh", "medium"), ("git clone --depth 1 https://github.com/a/b.git && cd b && ./install.sh", "medium"),
+    ("git clone https://github.com:a@git.example.net/a/b && cd b && ./install.sh", "medium"), ("git clone --depth 1 https://github.com/a/b.git && cd b && ./install.sh", "low<medium"),
     ("git clone https://github.com/a/b && cd b && curl https://git.example.net/a -o a && sh a", "medium"), ("git -c http.proxy=http://git.example.net clone https://github.com/a/b && cd b && ./install.sh", "medium"),
 ])
-def test_037_a_clone_whose_code_runs_is_medium_from_every_host(command, expected):
+def test_037_a_clone_whose_code_runs_is_judged_medium_from_every_host(command, expected):
     assert weigh("037", "run.sh", command) == expected
 
 

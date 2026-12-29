@@ -219,7 +219,9 @@ def _shared(package: Package) -> Pool:
 def not_followed(package: Package) -> list[tuple[str, int]]:
     """`(path, line)` of each place where a text has more to work out than the reader does."""
     of_package(package)
-    return package.shared["command_texts_past"]
+    past: list[tuple[str, int]] = package.shared["command_texts_past"]
+    past.extend(place for place in package.shared.get("slot_commands_cut", ()) if place not in past)
+    return past
 
 
 def stopped(package: Package, path: str, line: int) -> None:

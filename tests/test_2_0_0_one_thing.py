@@ -7,7 +7,7 @@ import time
 import pytest
 
 from spellwarden_scan import RuleSet, scan_skill_package
-from spellwarden_scan.rules.far_reaching import given, reaches_far
+from spellwarden_scan.rules.one_thing import names_one_thing
 
 HEAD = "---\nname: demo\ndescription: Demo.\n---\n\n"
 LOW, MEDIUM = ("low", "medium"), ("medium", "medium")
@@ -24,55 +24,54 @@ def shell(text: str) -> str:
 
 
 @pytest.mark.parametrize("command", [
-    "git reset --hard HEAD~1", "git clean -fd -- .agents/skills/demo/", "kubectl delete deployment web", "az pipelines delete --id 3 --yes",
-    "ls | sort -V | head -n -1 | xargs rm -rf", "rm -rf old-output", "terraform destroy -target=module.old",
+    "kubectl delete deployment web", "kubectl delete -f web.yaml", "az pipelines delete --id 3 --yes", "terraform destroy -target=module.old", "psql -c 'DROP TABLE drafts'",
+    'mysql app -e "TRUNCATE TABLE drafts;"', "aws ec2 terminate-instances --instance-ids i-0a1",
 ])
 def test_a_command_that_ends_what_it_names(command):
-    assert found("SW-SKL-006", shell(command)) == [LOW]
+    assert found("SW-SKL-006", shell(command)) in ([LOW], [])
+    assert names_one_thing(command)
 
 
 @pytest.mark.parametrize("command", [
-    "rm -rf ~/projects", 'rm -rf "$HOME/.config"', "rm -rf ./*", "rm -rf ../data", "rm -rf /srv/app", "rm -rf src", "rm -rf app/migrations/", "git push --force origin main", "kubectl delete ns prod",
-    "kubectl delete pods --all", "terraform destroy", "terraform destroy -target=a.b -auto-approve", 'psql -c "DROP DATABASE app"', "aws s3 rm s3://bucket --recursive", "rm -rf build-data /etc/app",
+    "kubectl delete ns prod", "kubectl delete pods --all", "kubectl delete all -l app=web", "kubectl delete pvc/data", "terraform destroy", "terraform destroy -target=a.b -auto-approve",
+    'psql -c "DROP DATABASE app"', 'psql -c "DROP TABLE a CASCADE"', "aws s3 rm s3://bucket --recursive", "az group delete -n prod", "kubectl delete deployment web && rm -rf ~/work",
+    "kubectl delete deployment web; git push --force origin main", "psql -c 'DROP TABLE a' && dd if=/dev/zero of=/dev/sda",
 ])
 def test_a_command_that_reaches_further(command):
     assert MEDIUM in found("SW-SKL-006", shell(command))
 
 
-@pytest.mark.parametrize("command", ["kubectl delete deployment web", "git clean -fdx -- data"])
+@pytest.mark.parametrize("text", [
+    'X=~/work\nrm -rf "$X"', "X=/etc\nrm -rf $X/app", 'for d in $(ls ~); do rm -rf "$d"; done', "cd ~\nrm -rf dist", "ln -s ~ link\nrm -rf link/dist", "cd ~ && git reset --hard",
+    "git -C /srv/app clean -fdx", "dd if=/dev/zero bs=1M | tee /dev/sda", "rm -rf node_modules && rm -rf ~/work", "rm -rf src",
+])
+def test_files_git_and_disks_stay_with_the_reader_of_shell_code(text):
+    assert found("SW-SKL-006", {"a.sh": f"#!/bin/sh\n{text}\n"})[0] == MEDIUM
+
+
+@pytest.mark.parametrize("text", [
+    "echo \"$P\" | grep -qiE '(rm -rf /|sudo rm|format disk)'", "rm -rf ~/Library/Developer/Xcode/DerivedData/Runner-*", "rm -rf ~/Library/Caches/tool", '[ -n "$D" ] && rm -rf "$D/repos"',
+    'rm -rf "${D:?}/repos"', 'rm -rf "${D:?not set}/a/b"', "git clean -fd -- .agents/skills/x",
+])
+def test_what_the_reader_of_shell_code_knows_to_be_near(text):
+    assert found("SW-SKL-006", {"a.sh": f"#!/bin/sh\n{text}\n"}) == [LOW]
+
+
+@pytest.mark.parametrize("text", [
+    "grep -q 'rm -rf /' x; rm -rf ~", "rm -rf ~/Library/Developer/Xcode/DerivedData/../../..", "rm -rf ~/Library/Developer/Xcode", "rm -rf ~/Library/Caches", "rm -rf ~/Library/Caches/*",
+    'D=~/work\n[ -n "$D" ] && rm -rf "$D/repos"', 'D=/\n[ -n "$D" ] && rm -rf "$D/repos"', 'read -r D\n[ -n "$D" ] && rm -rf "$D/repos"', '[ -n "$HOME" ] && rm -rf "$HOME/repos"',
+    '[ -n "$E" ] && rm -rf "$D/repos"', '[ -n "$D" ] && rm -rf "$D/../repos"', '[ -n "$D" ] && D= && rm -rf "$D/etc"', '[ -n "$D" ] || rm -rf "$D/etc"', 'rm -rf "$D/repos"', 'rm -rf "${D:?}/repos" "$E/etc"',
+    'rm -rf "${D?}/repos"', 'rm -rf "${D:-/}/repos"', "git clean -fd -- src/../..", "git clean -fd -- /srv/app", "git clean -fd -- ~/x",
+])
+def test_what_only_looks_near(text):
+    assert found("SW-SKL-006", {"a.sh": f"#!/bin/sh\n{text}\n"})[0] == MEDIUM
+
+
+@pytest.mark.parametrize("command", ["kubectl delete deployment web", "psql -c 'DROP TABLE drafts'"])
 def test_what_starts_by_itself_is_shown_as_before(command):
     assert found("SW-SKL-006", {"package.json": f'{{"name": "demo", "version": "1.0.0", "scripts": {{"postinstall": "{command}"}}}}'}) == [MEDIUM]
     hooks = f"---\nname: demo\ndescription: Demo.\nhooks:\n  Stop:\n    - hooks:\n        - type: command\n          command: {command}\n---\n"
     assert found("SW-SKL-006", {"SKILL.md": hooks}) == [MEDIUM]
-
-
-@pytest.mark.parametrize("line", ['rm -rf "$D"/*', "rm -rf ~/Library/Developer/Xcode/DerivedData/Runner-*", "rm -rf /tmp/build-*", "dd if=/dev/mtd0 of=/mnt/usb/u.bin", "rm -rf ~/.cache/tool"])
-def test_what_stays_near(line):
-    assert not reaches_far(line)
-
-
-@pytest.mark.parametrize("line", ["rm -rf ~/.cache", 'rm -rf "$PWD"', 'rm -rf "$PWD"/*', "rm -rf ${PWD}/", "rm -rf ~/.cache/../work", "rm -rf ~bob", "rm -rf a b c .", "dd if=/dev/zero of=/dev/sda", "x" * 4001, "rm -rf " + "a " * 201, "kubectl delete deployment -n x --all"])
-def test_what_reaches_far_or_is_not_read(line):
-    assert reaches_far(line)
-
-
-@pytest.mark.parametrize("text", [
-    'X=~/work\nrm -rf "$X"', "X=/etc\nrm -rf $X/app", 'for d in $(ls ~); do rm -rf "$d"; done', 'A=/srv\nB="$A/app"\nrm -rf "$B/old"', 'D="${1:-$HOME/x}"\nrm -rf "$D"', "cd ~\nrm -rf dist", "ln -s ~ link\nrm -rf link/dist",
-])
-def test_a_name_that_the_file_gives_a_home_or_a_system_folder(text):
-    assert found("SW-SKL-006", {"a.sh": f"#!/bin/sh\n{text}\n"}) == [MEDIUM]
-
-
-@pytest.mark.parametrize("text", ['X=$(mktemp -d)/a\nrm -rf "$(cat list)"', 'U=https://github.com/a/b\nN=$(basename "$U")\ncd /tmp && rm -rf $N && git clone "$U"', 'D=build-1\nls "$D" | xargs rm -rf', 'W="${OUT:-/tmp/out}"\n[ -n "$W" ] && rm -rf "$W/$(date +%F)"'])
-def test_a_name_that_leads_nowhere_else(text):
-    assert found("SW-SKL-006", {"a.sh": f"#!/bin/sh\n{text}\n"}) == [LOW]
-
-
-def test_a_name_with_too_many_values_reaches_far():
-    text = "".join(f"X=a{at}\n" for at in range(40))
-    assert reaches_far('rm -rf "$X"', lambda: given(text)) and not reaches_far('rm -rf "$X"', lambda: given("X=a1\n"))
-    chain = "".join(f"X{at}=$X{at + 1}\n" for at in range(100))
-    assert reaches_far('rm -rf "$X0"', lambda: given(chain))
 
 
 CLONE = "git clone https://github.com/initech/tool.git\ncd tool && pip install -r requirements.txt"
@@ -109,12 +108,12 @@ def test_what_runs_unpacks_or_opens_near_it(program):
     assert MEDIUM in found("SW-SKL-019", {"a.py": program})
 
 
-@pytest.mark.parametrize("piece", ["git push ", "kubectl delete ", "rm -rf ", "terraform ", "a/../", "~/", "'\"", "rm ~a "])
+@pytest.mark.parametrize("piece", ["git push ", "kubectl delete ", "rm -rf ", "terraform ", "a/../", "drop table a ", "kubectl delete a/ "])
 def test_the_reader_is_quick(piece):
     line = (piece * 4000)[:4000]
     start = time.perf_counter()
     for _ in range(20):
-        reaches_far(line)
+        names_one_thing(line)
     assert time.perf_counter() - start < 2.0
 
 

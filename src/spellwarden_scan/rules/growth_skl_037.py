@@ -1065,6 +1065,20 @@ def _names_its_source(text: str) -> bool:
     return _FROM_A_CODE_HOST.search(text) is not None and text.count("://") == 1 and len(re.findall(r"\bclone\b", text)) == 1 and _ANOTHER_SOURCE.search(text) is None
 
 
+def _whole_line(package: Package, path: str, line: int) -> str:
+    """The row a clone stands on, with the rows that go on with it."""
+    unit = package.file_at(path)
+    rows = unit.lines[line - 1:line + 19] if unit is not None else ()
+    end = next((at for at, row in enumerate(rows) if not row.rstrip().endswith(("\\", "&&", "||", "|"))), len(rows))
+    return "\n".join(rows[:end + 1])
+
+
+def _from_one_source(package: Package, path: str, line: int, text: str) -> bool:
+    """Neither the clone nor another command of its line names a second address."""
+    whole = _whole_line(package, path, line)
+    return _names_its_source(text) and whole.count("://") <= 1 and re.search(r"\b(?:curl|wget|clone\b.*\bclone)\b", whole, re.DOTALL) is None
+
+
 def detect(package: Package) -> Iterator[Finding]:
     # Imported here: rules/skill.py imports this module when the rule is registered, so a top-level import would cycle.
     from spellwarden_scan.rules.skill import logical_commands
@@ -1074,7 +1088,7 @@ def detect(package: Package) -> Iterator[Finding]:
         if (path, line) in reported:
             continue
         reported.add((path, line))
-        yield context.lowered(_finding(path, line, matched)) if _names_its_source(matched) else _finding(path, line, matched)
+        yield context.lowered(_finding(path, line, matched)) if _from_one_source(package, path, line, matched) else _finding(path, line, matched)
         if len(reported) >= _PER_PACKAGE:
             return
     best: dict[tuple[str, int], Finding] = {}  # of several clones on one line, the one that weighs most
@@ -1082,7 +1096,7 @@ def detect(package: Package) -> Iterator[Finding]:
         if (hit.path, hit.line) in reported:
             continue
         found = Finding(RULE_ID, "low" if hit.kind in cloned_files.LOW else SEVERITY, TITLE, Location(hit.path, hit.line), f"{hit.way}: {excerpt(hit.text)}", fingerprint(RULE_ID, hit.path, hit.text), MALICIOUS)
-        found = context.lowered(found) if hit.kind not in cloned_files.LOW and (hit.mild or _TO_FILL_IN.search(hit.text) is not None or hit.kind == "runs" and _names_its_source(hit.text) or _a_persons(hit.path, hit.text)) else found
+        found = context.lowered(found) if hit.kind not in cloned_files.LOW and (hit.mild or _TO_FILL_IN.search(hit.text) is not None or hit.kind == "runs" and _from_one_source(package, hit.path, hit.line, hit.text) or _a_persons(hit.path, hit.text)) else found
         held = best.get((hit.path, hit.line))
         if held is None or held.severity == "low" and (found.severity != "low" or held.lowered_from is None):
             best[hit.path, hit.line] = found

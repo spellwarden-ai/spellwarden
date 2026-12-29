@@ -38,7 +38,7 @@ from spellwarden_scan.rules.growth_skl_039 import detect as _skl_039
 from spellwarden_scan.rules.growth_skl_040 import FIX as _FIX_040
 from spellwarden_scan.rules.growth_skl_040 import detect as _skl_040
 from spellwarden_scan.rules import container_way_out, destruction, drop_hosts, flow, miner, orders, persistence, regex_exec, remote_shell, runtime_code, skill_servers
-from spellwarden_scan.rules import agent_folder, client_lure, far_reaching, from_address, further, moved_folders, named_sources, new_body, other_programs, prose, root_rights, told_in_code, tool_texts, turned_text, unasked, web_orders
+from spellwarden_scan.rules import agent_folder, client_lure, one_thing, from_address, further, moved_folders, named_sources, new_body, other_programs, prose, root_rights, told_in_code, tool_texts, turned_text, unasked, web_orders
 from spellwarden_scan.rules import decoded_data, lone_characters, nearby, obeyed, piped_run, read_as, rows, slot_commands, started_commands, textmap, weigh_code, weigh_commands, weigh_shell, weigh_text, weigh_values
 from spellwarden_scan.rules import shown as shown_places
 from spellwarden_scan.rules.resolved_lines import and_resolved
@@ -2084,16 +2084,6 @@ def _prose_above(package: Package, path: str, number: int) -> list[str]:
     return kept
 
 
-def _given_in(package: Package, path: str) -> far_reaching.Given:
-    held: dict[str, far_reaching.Given] = package.shared.setdefault("far_reaching_names", {})
-    if path not in held:
-        unit = package.file_at(path)
-        held[path] = far_reaching.given(unit.text) if unit is not None else {}
-        if unit is not None and package.meter is not None:
-            package.meter.tick(len(unit.text), path)
-    return held[path]
-
-
 _SETTINGS = re.compile(r"\.(?:jsonc?|json5|toml|ya?ml)\Z", _I)
 
 
@@ -2102,8 +2092,8 @@ def _starts_by_itself(unit: TextFile | None, path: str, number: int) -> bool:
     return unit is None or _SETTINGS.search(path) is not None or bool(unit.lines) and weigh_commands.in_front_matter(unit.lines, number)
 
 
-def _names_what_it_ends(line: str, names: Callable[[], far_reaching.Given]) -> bool:
-    return not far_reaching.reaches_far(line, names) and _UNASKED.search(line) is None
+def _names_what_it_ends(line: str) -> bool:
+    return one_thing.names_one_thing(line) and _UNASKED.search(line) is None
 
 
 def _asked_first(package: Package, path: str, number: int, line: str) -> Finding:
@@ -2136,7 +2126,7 @@ def _skl_006_started(package: Package) -> Iterator[Finding]:
             continue
         weight = weigh_shell.destroys(package, path, number, _destroys)
         finding = _finding("SW-SKL-006", "low" if weight == weigh_commands.LOW else "medium", TITLES["SW-SKL-006"], path, number, text)
-        mild = read_as.a_mild_deletion(text, _destroys) or _names_what_it_ends(text, functools.partial(_given_in, package, path)) and (path, number, text) not in by_itself and not _starts_by_itself(unit, path, number)
+        mild = read_as.a_mild_deletion(text, _destroys) or weigh_commands.only_named(text, False, _destroys) or _names_what_it_ends(text) and (path, number, text) not in by_itself and not _starts_by_itself(unit, path, number)
         yield context.lowered(finding) if weight in (weigh_commands.MARKED, weigh_commands.MEDIUM) and mild or under_test_directory(path) else finding
 
 
@@ -2180,7 +2170,7 @@ def _skl_006_scripts(package: Package) -> Iterator[Finding]:
                 weight = weigh_commands.MEDIUM  # `$HOME/build` is somebody's folder as `~/build` is
             finding = _finding("SW-SKL-006", "low" if weight == weigh_commands.LOW else "medium", TITLES["SW-SKL-006"], path, number, line)
             marked = weight == weigh_commands.MARKED or weight == weigh_commands.MEDIUM and (
-                _names_what_it_ends(line, functools.partial(_given_in, package, path)) and not _starts_by_itself(package.file_at(path), path, number) or
+                _names_what_it_ends(line) and not _starts_by_itself(package.file_at(path), path, number) or
                 weigh_commands.made_here(line, made) or
                 weigh_commands.only_named(line, _other_language(unit), _destroys) or read_as.a_mild_deletion(line, _destroys) or under_test_directory(path) or weigh_shell.of_a_name(line, whole.text if (whole := package.file_at(path)) is not None else unit.text, _destroys))
             yield context.lowered(finding) if marked else finding

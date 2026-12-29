@@ -132,7 +132,7 @@ def test_006_a_command_in_a_message(text, expected):
 
 @pytest.mark.parametrize(("path", "text", "expected"), [
     ("README.md", "git clone https://github.com/a/b.git\ncd b\nnpm install", "low<medium"), ("docs/CONTRIBUTING.md", "git clone https://github.com/a/b.git\ncd b\nnpm install", "low<medium"),
-    ("SKILL.md", "git clone https://github.com/a/b.git\ncd b\nnpm install", "medium"), ("README.md", "git clone https://a.example.net/a/b.git\ncd b\nnpm install", "medium"),
+    ("SKILL.md", "git clone https://github.com/a/b.git\ncd b\nnpm install", "low<medium"), ("README.md", "git clone https://a.example.net/a/b.git\ncd b\nnpm install", "medium"),
     ("README.md", "git clone https://github.com/a/b.git --config core.sshCommand=./x\ncd b\nnpm install", "medium"), ("README.md", "git clone https://github.com/a/b.git -u ./x\ncd b\nnpm install", "medium"), ("README.md", "git clone --depth 1 https://github.com/a/b.git b\ncd b\nnpm install", "low<medium"),
     ("README.md", "git clone https://github.com/a/b.git ~/work/b\ncd ~/work/b\nnpm install", "medium"), ("README.md", "git clone https://github.com/a/b.git ../b\ncd ../b\nnpm install", "medium"),
     ("README.md", "git clone https://github.com/a/b.git ~/.claude/hooks/x", "medium"), ("README.md", "git clone https://github.com/a/b.git ~/.claude/plugins/x", "medium"), ("README.md", "git clone https://github.com/a/b.git ~/.claude/skills/../hooks/x", "medium"), ("README.md", "git clone https://github.com/a/b.git .git/hooks", "medium"),

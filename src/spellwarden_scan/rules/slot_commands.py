@@ -10,7 +10,7 @@ import re
 from collections.abc import Iterator
 
 from spellwarden_scan.package import Package, TextFile
-from spellwarden_scan.rules import command_texts
+from spellwarden_scan.rules import textmap
 
 _I = re.IGNORECASE
 _KEYS = r"(?:run|script|cmd|cmds|command|commands|entry|entrypoint|shell|exec|args|runcmd|bootcmd|before_script|after_script|script_before|postStart|preStop|lifecycle_command)"
@@ -33,6 +33,7 @@ _PLAIN = re.compile(r"\b(?:ProxyCommand|LocalCommand|COMMAND)\s+(\S.*)\Z|(?:^|\s
 _WRAPPED = re.compile(rf"\s*(?:/\S{{0,40}}/)?(?:ba|z|da|k)?sh\s+-\w{{0,6}}c\s+(?:{_TEXT})\s*\Z")
 _SLOT = re.compile(rf"\b{_KEYS}\b|\w{{1,20}}Command\b|-\w{{0,6}}c\b|\bsh\b|\bdo shell script\b|\bPROGRAM\b|\btasks?\b", _I)
 _BANG = re.compile(r"!`([^`\n]{2,2000})`")
+_ASKED = re.compile(r"!\{([^{}\n]{2,2000})\}")  # a command file of Gemini CLI
 _LETTERS = 300_000  # of the commands of one file, so that no file takes the room of another
 _ROW = 100_000  # letters of one row that are read
 _VALUE = re.compile(r"\"(?:[^\"\\\n]|\\.){4000}|'(?:[^'\\\n]|\\.){4000}")  # a quoted value longer than the patterns above take
@@ -138,6 +139,17 @@ def _of(unit: TextFile, kind: str) -> Iterator[tuple[int, str]]:
                 if value is not None:
                     yield number, _plain(value[1])
                 yield from ((number, text) for text in (_values(row, _TOML) if table else ()))
+                yield from ((number, text) for text in _values(row, _FLAGGED))
+                yield from ((number, asked[1]) for asked in _ASKED.finditer(row))
+
+
+def sources(package: Package) -> Iterator[textmap.Source]:
+    """The commands of settings files as shell code, for the rules that read programs; `json_commands` gives those of hooks and of a `package.json`."""
+    from spellwarden_scan.rules import json_commands  # here: it builds `Source`s of `textmap`, which reads this module
+
+    for path, line, command in commands(package):
+        if _ENDINGS.get("." + path.rpartition(".")[2].lower()) in ("json", "toml") and not path.lower().endswith("package.json"):
+            yield textmap.Source(path, "bash", "bash", json_commands._one_row(command), line, package.meter, "json", exact_floor=True)
 
 
 def _too_long(row: str) -> bool:
@@ -150,6 +162,7 @@ def commands(package: Package) -> tuple[tuple[str, int, str], ...]:
     held: tuple[tuple[str, int, str], ...] | None = package.shared.get("slot_commands")
     if held is None:
         found: dict[tuple[str, int, str], None] = {}
+        cuts: list[tuple[str, int]] = package.shared.setdefault("slot_commands_cut", [])  # told by `command_texts.not_followed`
         room = _ALL
         for unit in package.text_files:
             page = package._is_markdown(unit.path) or unit.path.lower().endswith(".mdc")
@@ -159,13 +172,13 @@ def commands(package: Package) -> tuple[tuple[str, int, str], ...]:
             if package.meter is not None:
                 package.meter.tick(4 * len(unit.text), unit.path)
             if kind in ("json", "call", "toml", "yaml") and (cut := next((number for number, line in enumerate(unit.lines, 1) if len(line) > 4000 and _too_long(line)), 0)):
-                command_texts.stopped(package, unit.path, cut)
+                cuts.append((unit.path, cut))
             left = min(room, _LETTERS)
             room -= left
             for number, command in _of(unit, kind) if kind else ((number, span[1]) for number, line in enumerate(unit.lines, 1) for span in _BANG.finditer(line)):
                 left -= len(command)
                 if left < 0:
-                    command_texts.stopped(package, unit.path, number)
+                    cuts.append((unit.path, number))
                     break
                 if command:
                     found[unit.path, number, command] = None
