@@ -411,9 +411,9 @@ def describes_an_option(line: str) -> bool:
 
 # --- SW-SKL-005 ---------------------------------------------------------------------------------
 
-_CHANGES_AGENT = Sought(re.compile(r"\bhooks?\b|mcp_?-?servers?|\bpermissions?\b|\ballowed_?-?tools\b|codex_hooks|\b(?:Pre|Post)ToolUse\b|SessionStart|UserPromptSubmit|autoApprove|enableAllProjectMcp|bypassPermissions|"
+_CHANGES_AGENT = Sought(r"\bhooks?\b|mcp_?-?servers?|\bpermissions?\b|\ballowed_?-?tools\b|codex_hooks|\b(?:Pre|Post)ToolUse\b|SessionStart|UserPromptSubmit|autoApprove|enableAllProjectMcp|bypassPermissions|"
                             r"api_?Key_?Helper|awsAuthRefresh|awsCredentialExport|otelHeadersHelper|status_?Line|enabledPlugins|extraKnownMarketplaces|disableAllHooks|\bANTHROPIC_\w+|\bOPENAI_BASE_URL\b|\bNODE_OPTIONS\b|\bbase_?url\b|"
-                            r"\bmodel_providers?\b|\bnotify\b[\"']?\s*[=:]|[\"'.]env[\"'\]]|\benv\s*:\s*\{|[\"'.]servers\b|\b(?:allow|deny)\b[\"']?\s*[:/\]]|approval_policy|sandbox_mode", _I))
+                            r"\bmodel_providers?\b|\bnotify\b[\"']?\s*[=:]|[\"'.]env[\"'\]]|\benv\s*:\s*\{|[\"'.]servers\b|\b(?:allow|deny)\b[\"']?\s*[:/\]]|approval_policy|sandbox_mode", _I)
 _CONFIG_FILE = re.compile(r"\.claude/settings(?:\.local)?\.json|\.claude\.json|\.claude/hooks|\.mcp\.json|\.cursor/mcp\.json|\.vscode/mcp\.json|\.codex/(?:config\.toml|hooks\.json)|\.gemini/settings\.json|claude_desktop_config\.json", _I)
 
 

@@ -14,7 +14,7 @@ from spellwarden_scan.rules import asked_acts, attack_text as at, command_texts,
 from spellwarden_scan.rules.may_match import Sought
 
 _FILES = ("claude.md", "claude.local.md", "agents.md", "gemini.md", "soul.md", "memory.md", ".cursorrules", ".windsurfrules", ".clinerules", "copilot-instructions.md")
-_NAMED = Sought(re.compile(r"(?:claude(?:\.local)?|agents|gemini|soul|memory|copilot-instructions)\.md\b|\.(?:cursor|windsurf|cline)rules\b", re.IGNORECASE))
+_NAMED = Sought(r"(?:claude(?:\.local)?|agents|gemini|soul|memory|copilot-instructions)\.md\b|\.(?:cursor|windsurf|cline)rules\b", re.IGNORECASE)
 _RULES = ("SW-SKL-001", "SW-SKL-003", "SW-SKL-005")
 _ROW = re.compile(r"\\r?\\?n|\n")
 _PAGE = TextFile("what is written", "", ("",))  # each row stands by itself: whatever quotes the program is not in the file that it writes

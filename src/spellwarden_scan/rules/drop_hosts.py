@@ -40,8 +40,8 @@ _FREE = frozenset({"workers.dev", "pages.dev", "vercel.app", "netlify.app", "onr
 _NOTIFIES = frozenset({"ntfy.sh"})
 _PRIVATE = tuple(ipaddress.ip_network(net) for net in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10", "fc00::/7"))
 _ALL = {**dict.fromkeys(CAPTURE, "capture"), **dict.fromkeys(DROP, "drop"), **dict.fromkeys(TUNNEL, "tunnel")}
-_NAMES = "|".join(re.escape(name) for name in sorted(_ALL, key=len, reverse=True))
-_NAMED = Sought(re.compile(rf"(?<![\w@-])({_NAMES})(?![\w-]|\.\w)(:\d+)?(/[^\s\"'`<>)\]]*)?", re.IGNORECASE))
+_NAMES = "|".join(re.escape(name) for name in sorted(_ALL, key=lambda name: (-len(name), name)))
+_NAMED = Sought(rf"(?<![\w@-])({_NAMES})(?![\w-]|\.\w)(:\d+)?(/[^\s\"'`<>)\]]*)?", re.IGNORECASE)
 _BEFORE = re.compile(r"(?:([a-z][a-z+.-]{1,12}://)(?:[^\s/@\"']{0,100}@)?)?((?:[a-z0-9_*$<{}>-]+\.)*)$", re.IGNORECASE)
 
 

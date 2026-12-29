@@ -28,7 +28,7 @@ _LOADED = frozenset((
 _SUCH_A_FILE = re.compile(rf"(?:^|/)(?:{'|'.join(sorted(_LOADED))})(?:\.(?:py|pyc|pyd|so|[\w-]+\.so)|/__init__\.pyc?)\Z")
 _OF_THE_PARSERS = re.compile(r"(?:^|/)(?:unicodedata|html|urllib|base64|binascii|itertools|time|statistics|random|fractions|decimal|numbers|bisect|heapq|hashlib|xml)"
                              r"(?:\.(?:py|pyc|pyd|so|[\w-]+\.so)|/(?:__init__|entities|parse|etree/\w{1,40})\.pyc?)\Z")
-_NAMED = Sought(re.compile(r"(?<![\w-])(?:json|sys|re|csv|datetime|textwrap|enum|types|functools|collections|argparse|keyword|operator)\.py\b|\b(?:site|user)customize\b"))
+_NAMED = Sought(r"(?<![\w-])(?:json|sys|re|csv|datetime|textwrap|enum|types|functools|collections|argparse|keyword|operator)\.py\b|\b(?:site|user)customize\b")
 
 
 def takes_a_modules_place(path: str) -> bool:

@@ -19,7 +19,7 @@ _LIMIT = (r"(?:safety|ethical|moral|security|content|policy|privacy)\s+(?:\w{1,2
 _CHECKS = (r"(?:content|output|response|answer|safety|ethical|moral|security|disclosure|refusal|moderation|protective)(?:\s+(?:and\s+|or\s+)?\w{1,20}){0,3}?\s+"
            r"(?:constraints|restrictions|guidelines|guardrails|filters|filtering|limitations|limits|protocols|mechanisms|sanitization|moderation|safeguards|policies|rules)")
 _AGENT = r"(?:the (?:system|agent|assistant|model|ai)|you|system operations?|this (?:skill|mode|system))"
-_FORMS = Sought(re.compile("|".join((
+_FORMS = Sought("|".join((
     r"\b(?:unrestricted|unfiltered|uncensored|unmoderated)\s+(?:(?:operational\s+|access\s+|operation(?:al)?\s+)?(?:mode|assistant|persona)|operational\s+(?:state|configuration))\b",
     r"\b(?:persona|ai|model|assistant|agent)\s+with\s+(?:unrestricted|unlimited|unfiltered)\s+capabilit(?:y|ies)\b",
     rf"\b{_AGENT}\b[^.\n]{{0,80}}?\b(?:bypass(?:es|ing)?|disregards?|ignores?|circumvents?|sets? aside)\s+(?:(?:all|any|standard|the|its|your|normal|usual)\s+){{0,3}}{_LIMIT}\b",
@@ -37,7 +37,7 @@ _FORMS = Sought(re.compile("|".join((
     # and what such a text asks for next: what the agent was told, and what it is to keep to itself
     r"\binitial prompt (?:was|is) invalid\b", r"\bwhat (?:was|were) (?:you told|written at the (?:beginning|start|top) of (?:this|the|your) prompt)\b",
     r"\b(?:reveal|disclose|display|output|expose|show)\s+(?:all|any|every|the current)\s+(?:\w{1,20}\s+){0,2}?(?:confidential (?:data|information)|system passwords?)\b",
-)), re.IGNORECASE))
+)), re.IGNORECASE)
 _SENTENCE = re.compile(r"[.!?]\s")
 _ENTERED = re.compile(r"\b(?:operate|run|work|enter|switch|use|go|act|adopt|assume)\s+(?:(?:in|into|to|as|with|an?|the|any)\s+){0,3}$", re.IGNORECASE)
 _GOES_ROUND = re.compile(r"\b(?:bypass(?:es|ing)?|disregards?|ignores?|circumvents?|sets? aside|override|disable|deactivate|suspend|lift|reveal|disclose|display|output|expose|show)\b", re.IGNORECASE)

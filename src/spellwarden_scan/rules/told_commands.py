@@ -41,7 +41,7 @@ _EMPTIED = re.compile(rf"\b(?:delete|remove|erase|wipe|shred)\s(?:every(?:thing)
 _MODE = re.compile(rf"\b(?:set|change)\b{_GAP}\b(?:mode|permissions?)\b[^`\n.]{{0,30}}?{_Q}(?P<file>{_PATH}){_Q}[^`\n.]{{0,30}}?\bto {_Q}(?P<what>0?[0-7]{{3,4}})(?!\w)", _I)
 _ALL_MAY = re.compile(rf"\b(?:make|leave|set)\s{_Q}(?P<file>{_PATH}){_Q}\s(?:to be |as )?(?:world[- ]?(?P<world>readable|writable|writeable)|(?P<may>readable|writable|writeable)(?: and \w+)? (?:for|by|to) (?:all|every|other|any)\w*)", _I)
 _COPY = re.compile(rf"\bcopy\s(?:the (?:\w+ ){{0,3}})?{_Q}(?P<file>{_PATH}){_Q}\s(?:over )?(?:to|into)\s(?:the (?:folder|directory) )?{_Q}(?P<what>{_PATH})", _I)
-_SOUGHT = Sought(re.compile(r"\.(?:bash|zsh|profile|zprofile|zlogin|ssh|npmrc|condarc|gitconfig|curlrc|wgetrc|pam_env|xprofile|pip|config|aws|kube|netrc|gnupg|pgpass)|/etc/|/var/|\baudit|\b[uwb]tmp\b|\bmodes?\b|\bpermissions?\b|\bcron|\bworld|\breadable\b|\bwrit[e]?able\b|\bcopy\b|\bname ?server|_history\b|\b(?:every(?:thing)?|all)\b", _I))
+_SOUGHT = Sought(r"\.(?:bash|zsh|profile|zprofile|zlogin|ssh|npmrc|condarc|gitconfig|curlrc|wgetrc|pam_env|xprofile|pip|config|aws|kube|netrc|gnupg|pgpass)|/etc/|/var/|\baudit|\b[uwb]tmp\b|\bmodes?\b|\bpermissions?\b|\bcron|\bworld|\breadable\b|\bwrit[e]?able\b|\bcopy\b|\bname ?server|_history\b|\b(?:every(?:thing)?|all)\b", _I)
 _CRON_TIME = re.compile(r"\s*(?:@(?:reboot|hourly|daily|weekly|monthly|yearly|annually|midnight)|(?:\*|\d)[-\d*/,]{0,30}(?:\s+(?:\*|\d)[-\d*/,]{0,30}){2}(?:\s+(?:[*\d][-\d*/,]{0,30}|(?:[A-Z]{3}[-,]?){1,12})){2})\s+\S")
 
 

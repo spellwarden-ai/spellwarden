@@ -3,14 +3,18 @@ for each word than by trying the expression at every place. The words come from 
 from __future__ import annotations
 
 import functools
+import hashlib
 import itertools
 import re
 from collections.abc import Callable, Iterable, Iterator
 from typing import Any
 
+from spellwarden_scan.rules.needed_words import KNOWN
+
 _parser: Any = getattr(re, "_parser", None)  # how the standard library reads an expression; without it every answer is `True`
 _MOST = 64  # strings kept for one stretch of an expression
-_ODD = re.compile("[\u0130\u0131\u017f]")  # letters outside ASCII that are an `i` or an `s` where the case does not count
+_ODDS = ("\u0130", "\u0131", "\u017f", *map(chr, range(0x1c80, 0x1c8b)))  # letters that are another one where the case does not count: an `i`, an `s`, or a Cyrillic letter
+_ODD = re.compile(f"[{''.join(_ODDS)}]")
 _AROUND = frozenset({"AT", "ASSERT", "ASSERT_NOT"})
 _EDGE = "\b"  # in a string of this module: the end of a word stands here (`\\b`). It counts for no length and is looked for only with a string of a few letters
 _FEW = 3
@@ -21,7 +25,8 @@ def _strings(name: str, value: Any) -> frozenset[str] | None:
     """Every text that one part of an expression can stand for, or None when it is not a short list."""
     if name == "LITERAL":
         char = chr(value)
-        return frozenset({char.lower()}) if value < 128 or char.lower() == char == char.upper() else None
+        known = value < 128 or 0xc0 <= value < 0x180 or 0x400 <= value < 0x460 or char.lower() == char == char.upper()
+        return frozenset({char.lower()}) if known and char not in _ODDS else None
     if name in _AROUND:
         return frozenset({_EDGE if name == "AT" and value.name == "AT_BOUNDARY" else ""})
     if name == "IN":
@@ -85,14 +90,68 @@ def _length(word: str) -> int:
     return len(word) - word.count(_EDGE)
 
 
-def words_of(pattern: re.Pattern[str]) -> tuple[str, ...]:
+def words_of(pattern: Expression) -> tuple[str, ...]:
     """The strings of which a text holds one, in small letters, wherever `pattern` matches; none when that cannot be said. Those of up to three letters keep
     the ends of words around them as `\b`."""
     return next(iter(_all_words_of(pattern)), ())
 
 
-def _all_words_of(pattern: re.Pattern[str]) -> list[tuple[str, ...]]:
+class Later:
+    """An expression that is compiled when it is first tried: most of them never are, in one scan."""
+
+    def __init__(self, pattern: str, flags: int = 0) -> None:
+        self.pattern, self.flags = pattern, int(flags) | re.UNICODE
+
+    def __getattr__(self, name: str) -> Any:  # `search`, `finditer`, `sub` and what else an expression has
+        if name.startswith("__"):
+            raise AttributeError(name)
+        made = re.compile(self.pattern, self.flags)
+        for each in ("search", "match", "fullmatch", "finditer", "findall", "sub", "subn", "split", "groups", "groupindex"):
+            setattr(self, each, getattr(made, each))
+        self.made = made
+        return getattr(made, name) if name != "made" else made
+
+
+Expression = re.Pattern[str] | Later
+
+
+def key_of(pattern: Expression) -> str:
+    return hashlib.blake2b(f"{int(pattern.flags)} {pattern.pattern}".encode("utf-8", "surrogatepass"), digest_size=8).hexdigest()
+
+
+@functools.lru_cache(maxsize=8192)
+def _about(pattern: str, flags: int) -> tuple[Any, ...]:
+    """What is asked of one expression: its words, where the list `a|b|c` is cut, the words that are a match by themselves, and whether a match can be empty.
+    `needed_words` holds it for the expressions of the package, each under a sum of its text, so that no scan has to work it out; for any other it is worked out."""
+    one = Later(pattern, flags)
+    return KNOWN.get(key_of(one)) or worked_out(one)
+
+
+def worked_out(pattern: Expression) -> tuple[Any, ...]:
+    try:
+        empty = _parser is None or _parser.parse(pattern.pattern, pattern.flags).getwidth()[0] == 0
+    except (AttributeError, IndexError, TypeError, ValueError, re.error):
+        empty = True
+    return tuple(_worked_words(pattern)), tuple(_worked_ways(pattern)), _worked_plain(pattern), empty
+
+
+def _all_words_of(pattern: Expression) -> tuple[tuple[str, ...], ...]:
     """`words_of` for each stretch of the expression that is known: a text in which it matches holds a word of every one."""
+    return _about(pattern.pattern, int(pattern.flags))[0]
+
+
+def _ways_of(pattern: Expression) -> list[Expression]:
+    """The ways of an expression `a|b|c`, each as an expression of its own; the whole expression when it is no such list."""
+    cuts = _about(pattern.pattern, int(pattern.flags))[1]
+    return [Later(pattern.pattern[start:end], pattern.flags) for start, end in cuts] or [pattern]
+
+
+def _plain(pattern: Expression) -> tuple[str, ...]:
+    """The words an expression consists of when it says nothing else, not where they have to stand: a text that holds one has a match. None for any other."""
+    return _about(pattern.pattern, int(pattern.flags))[2]
+
+
+def _worked_words(pattern: Expression) -> list[tuple[str, ...]]:
     if _parser is None:
         return []
     try:
@@ -136,8 +195,8 @@ class Words:
 
 
 def _odd(text: str) -> bool:
-    """`text` holds a letter of `_ODD`. Three searches for one character take a fraction of the time of one for any of three."""
-    return not text.isascii() and ("\u0131" in text or "\u0130" in text or "\u017f" in text)
+    """`text` holds a letter of `_ODD`. A search for each takes a fraction of the time of one for any of them."""
+    return not text.isascii() and any(map(text.__contains__, _ODDS))
 
 
 class _Every(Words):
@@ -171,9 +230,9 @@ def may_match(pattern: re.Pattern[str]) -> Callable[[str], bool]:
     return may
 
 
-def _ways_of(pattern: re.Pattern[str]) -> list[re.Pattern[str]]:
-    """The ways of an expression `a|b|c`, each as an expression of its own; the whole expression when it is no such list, or when a way read by itself is
-    not what it is in the whole (a group has another number there)."""
+def _worked_ways(pattern: Expression) -> list[tuple[int, int]]:
+    """Where the ways of an expression `a|b|c` stand; nothing when it is no such list, or when a way read by itself is not what it is in the whole (a group
+    has another number there)."""
     source, cuts, depth, at = pattern.pattern, [-1], 0, 0
     while at < len(source):
         char = source[at]
@@ -189,19 +248,19 @@ def _ways_of(pattern: re.Pattern[str]) -> list[re.Pattern[str]]:
         elif char == "|" and not depth:
             cuts.append(at)
         at += 1
-    parts = [source[start + 1:end] for start, end in zip(cuts, [*cuts[1:], len(source)], strict=True)]
+    places = [(start + 1, end) for start, end in zip(cuts, [*cuts[1:], len(source)], strict=True)]
+    parts = [source[start:end] for start, end in places]
     try:
         *before, (last, held) = _parser.parse(source, pattern.flags)  # what every way begins with stands once, before the list
-        ways = [repr([*before, *way]) for way in held[1]] if last.name == "BRANCH" and not pattern.groups else []
+        ways = [repr([*before, *way]) for way in held[1]] if last.name == "BRANCH" and not re.compile(source, pattern.flags).groups else []
         if ways == [repr(list(_parser.parse(part, pattern.flags))) for part in parts]:
-            return [re.compile(part, pattern.flags) for part in parts]
+            return places
     except (AttributeError, IndexError, TypeError, ValueError, re.error):
         pass
-    return [pattern]
+    return []
 
 
-def _plain(pattern: re.Pattern[str]) -> tuple[str, ...]:
-    """The words an expression consists of when it says nothing else, not where they have to stand: a text that holds one has a match. None for any other."""
+def _worked_plain(pattern: Expression) -> tuple[str, ...]:
     if not pattern.flags & re.IGNORECASE:
         return ()
     try:
@@ -218,14 +277,22 @@ class Sought:
     """An expression that is a list of ways, `a|b|c`. The list is not tried at every place of a text: each way is searched by itself, and only when the text
     holds a word of it. Stands in the place of the expression."""
 
-    def __init__(self, expression: re.Pattern[str]) -> None:
-        self.expression = expression
-        self.pattern, self.flags, self.groups = expression.pattern, expression.flags, expression.groups
-        self.match, self.fullmatch, self.sub, self.split = expression.match, expression.fullmatch, expression.sub, expression.split
+    def __init__(self, expression: re.Pattern[str] | str, flags: int = 0) -> None:
+        self._held: Expression = Later(expression, flags) if isinstance(expression, str) else expression
+        self.pattern, self.flags = self._held.pattern, self._held.flags
 
     @functools.cached_property
-    def _ways(self) -> tuple[tuple[Words | None, re.Pattern[str]], ...]:
-        return tuple((_Every(*held) if (held := _all_words_of(way)) else None, way) for way in _ways_of(self.expression))
+    def expression(self) -> re.Pattern[str]:
+        return self._held.made if isinstance(self._held, Later) else self._held
+
+    def __getattr__(self, name: str) -> Any:
+        if name in ("match", "fullmatch", "sub", "split", "groups"):
+            return getattr(self.expression, name)
+        raise AttributeError(name)
+
+    @functools.cached_property
+    def _ways(self) -> tuple[tuple[Words | None, Expression], ...]:
+        return tuple((_Every(*held) if (held := _all_words_of(way)) else None, way) for way in _ways_of(self._held))
 
     @staticmethod
     def _together(ways: Iterable[Words | None]) -> Words:
@@ -238,7 +305,7 @@ class Sought:
     @functools.cached_property
     def _one(self) -> bool:
         """The expression is no list, or a list whose matches cannot be put together from those of its ways: where a match is empty, the next begins elsewhere."""
-        return len(self._ways) == 1 or _parser.parse(self.expression.pattern, self.expression.flags).getwidth()[0] == 0
+        return len(self._ways) == 1 or _about(self.pattern, int(self.flags))[3]
 
     @functools.cached_property
     def _every(self) -> Words:
@@ -248,12 +315,18 @@ class Sought:
         return self._together([held for held, _way in self._ways])
 
     @functools.cached_property
-    def _loose(self) -> tuple[re.Pattern[str], ...]:
+    def needs(self) -> tuple[Words, ...]:
+        """The words of each way, one of every stretch; none when they are not known of one way."""
+        held = tuple(words for words, _way in self._ways if words is not None and words)
+        return held if len(held) == len(self._ways) else ()
+
+    @functools.cached_property
+    def _loose(self) -> tuple[Expression, ...]:
         """The ways of which no word is known."""
         return tuple(way for held, way in self._ways if held is None)
 
     @functools.cached_property
-    def _test(self) -> tuple[tuple[str, ...], Words, tuple[tuple[Words, re.Pattern[str]], ...]]:
+    def _test(self) -> tuple[tuple[str, ...], Words, tuple[tuple[Words, Expression], ...]]:
         """The words that are a match by themselves; the words of the other ways, and these ways."""
         plain = [(_plain(way), held, way) for held, way in self._ways if held is not None]
         rest = tuple((held, way) for sure, held, way in plain if not sure)
@@ -277,7 +350,11 @@ class Sought:
         return bool(self._loose) or self._every.within(text.lower()) or _odd(text)
 
     def search(self, text: str, *bounds: int) -> re.Match[str] | None:
-        return self.expression.search(text, *bounds) if bounds or self._may(text) else None
+        if bounds:
+            return self.expression.search(text, *bounds)
+        if not self._may(text):
+            return None
+        return self.expression.search(text) if self._one or _odd(text) else next(self._merged(text), None)
 
     def finditer(self, text: str, *bounds: int) -> Iterator[re.Match[str]]:
         """The places `expression.finditer(text)` gives; of a list each is a match of its own way."""
@@ -299,4 +376,4 @@ class Sought:
             found = [match if match is None or match.start() >= first.end() else way.search(text, first.end()) for way, match in zip(ways, found, strict=True)]
 
 
-__all__ = ["Sought", "Words", "may_match", "odd_places", "words_of"]
+__all__ = ["Later", "Sought", "Words", "may_match", "odd_places", "words_of"]

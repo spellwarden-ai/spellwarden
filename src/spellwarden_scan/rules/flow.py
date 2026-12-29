@@ -2252,7 +2252,7 @@ def _programs(package: Package, given: handed.Programs) -> Iterator[list[tuple[t
 
 
 _DENO_FILES = re.compile(r"(?:^|/)deno\.(?:jsonc?|lock)$")
-_DENO = Sought(re.compile(r"--experimental-network-imports|\bDeno\.[A-Za-z]|\bdeno\s+(?:run|task|serve|eval|test|install|compile)\b|\bbin/env\s+(?:-S\s+)?deno\b"))
+_DENO = Sought(r"--experimental-network-imports|\bDeno\.[A-Za-z]|\bdeno\s+(?:run|task|serve|eval|test|install|compile)\b|\bbin/env\s+(?:-S\s+)?deno\b")
 
 
 def _for_deno(package: Package) -> bool:

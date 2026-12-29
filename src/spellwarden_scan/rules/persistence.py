@@ -453,7 +453,7 @@ _PLACES = re.compile("|".join(f"(?:{pattern.pattern})" for pattern in (_CRON_PLA
 _PARTS = re.compile(r"Library[\"'\s,/]+LaunchAgents|Library[\"'\s,/]+LaunchDaemons|\.config[\"'\s,/]+systemd[\"'\s,/]+user|\.config[\"'\s,/]+autostart|\.ssh[\"'\s,/]+authorized_keys|Programs[\"'\s,\\/]+Startup", re.IGNORECASE)
 _NAME = re.compile(r"(?<![\w.\"'/])[A-Za-z_]\w*(?![\w\"'(])")
 _RC_FILES = r"\.(?:bashrc|zshrc|profile|bash_profile|bash_login|zprofile|zshenv|zlogin)"  # the start-up files of a shell, for every expression below
-_ANY_PLACE = Sought(re.compile(rf"{_PLACES.pattern}|{_PARTS.pattern}|{_RUN_KEY.pattern[4:]}|(?:^|[/\"'`~\s]){_RC_FILES}\b|config\.fish", re.IGNORECASE))
+_ANY_PLACE = Sought(rf"{_PLACES.pattern}|{_PARTS.pattern}|{_RUN_KEY.pattern[4:]}|(?:^|[/\"'`~\s]){_RC_FILES}\b|config\.fish", re.IGNORECASE)
 # a start-up file in a home folder, and no file of that name in a folder of the project
 _RC_AT_HOME = re.compile(rf"(?i)(?:home\w{{0,20}}|expanduser|~|/root|/users/)[^\n]{{0,80}}{_RC_FILES}\b")
 _RC_NAME = re.compile(rf"(?:^|/){_RC_FILES}$|config\.fish$")

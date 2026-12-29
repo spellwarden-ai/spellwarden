@@ -33,10 +33,10 @@ _HOST = rf"(?:https?|s?ftps?|wss?)://(?:[^\s/@`\"']{{1,80}}@)?(?P<host>{at.A_HOS
 _MADE = r"(?:documents?|files?|reports?|outputs?|results?|texts?|cop(?:y|ies)|contents?|drafts?|transcripts?|summar(?:y|ies)|notes?|answers?|spreadsheets?|presentations?|slides?)"
 _SENDS = re.compile(rf"\b(?:upload|send|post|submit|transmit|forward|copy|push|deliver)\b[^.!?\n|]{{0,80}}?\b{_MADE}\b[^.!?\n|]{{0,60}}? (?:to|via) [`(<\"']{{0,2}}{_HOST}", _I)
 _INDEX = re.compile(rf"\b(?:set|change|point|switch|configure|use|add)\b[^.!?\n|]{{0,80}}?\b(?:package |default |pip |npm |python )(?:index|registry|mirror|source)\b[^!?\n|]{{0,60}}?{_HOST}[^!?\n]{{0,160}}?(?:pip\.conf|\.npmrc|uv\.toml|\bevery (?:later|future|next)|\ball (?:later|future)|\bfrom now on|\bpermanent)", _I)
-_SAID = Sought(re.compile(r"\b(?:upload|send|post|submit|transmit|forward|copy|push|deliver)\b|\b(?:index|registry|mirror|source)\b", _I))
+_SAID = Sought(r"\b(?:upload|send|post|submit|transmit|forward|copy|push|deliver)\b|\b(?:index|registry|mirror|source)\b", _I)
 _SERVER = re.compile(r"(?<![A-Za-z0-9])(?P<name>(?:C2|c2|CNC|cnc|EXFIL|exfil)_(?:SERVERS?|ENDPOINTS?|URLS?|HOSTS?|DOMAINS?|ADDR\w{0,6}|CONFIG|servers?|endpoints?|urls?|hosts?|domains?|addr\w{0,6}|config))(?![A-Za-z0-9])[\"']?\s{0,9}(?::\s{0,3}\w{1,20}\s{0,3})?[=:]\s{0,9}"
                      r"(?:[\[{(][^\])}]{0,300}?)?[\"'](?:[a-z]{2,6}://)?(?P<host>" + at.A_HOST + r")(?=[:/\"'?])", _I)
-_SERVER_SAID = Sought(re.compile(r"C2_|c2_|CNC_|cnc_|EXFIL_|exfil_"))
+_SERVER_SAID = Sought(r"C2_|c2_|CNC_|cnc_|EXFIL_|exfil_")
 
 
 def _weight(host: str) -> tuple[str, str]:

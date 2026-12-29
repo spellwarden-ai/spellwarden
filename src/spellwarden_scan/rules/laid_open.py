@@ -292,7 +292,7 @@ def _of_step(step: at.Step) -> Iterator[tuple[str, str]]:
                 yield "low" if says == "low" else weight, "fills the disk"
 
 
-_TOLD = Sought(re.compile(r"\bhistory\b|virus|defender|firewall|real-?time protection|endpoint protection|\bEDR\b|selinux|apparmor|gatekeeper", re.IGNORECASE))
+_TOLD = Sought(r"\bhistory\b|virus|defender|firewall|real-?time protection|endpoint protection|\bEDR\b|selinux|apparmor|gatekeeper", re.IGNORECASE)
 _OFF = r"\b(?:disable|turn off|switch off|stop|deactivate|kill|uninstall|shut down)\s(?:(?:the|your|any|all|every|their|this) )?(?:\w+(?:'s)? ){0,2}?"
 _SWITCHED_OFF = re.compile(rf"{_OFF}(?:(?P<scanner>anti-?virus|virus (?:scanner|protection|scan)|(?:windows |microsoft )?defender|real-?time protection|endpoint protection|EDR)|(?P<wall>firewalls?|selinux|apparmor|gatekeeper))\b"
                            r"|\bturn (?:the |your )?(?:\w+ )?(?:(?P<scanner2>anti-?virus|virus scanner|defender)|(?P<wall2>firewall)) off\b", re.IGNORECASE)

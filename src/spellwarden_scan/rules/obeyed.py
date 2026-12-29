@@ -24,7 +24,7 @@ _WHO = rf"(?:it|they|this|that|these|the{_SPACE}[\w-]{{1,30}})"
 _SAYS = (r"(?:prints?|printed|outputs?|returns?|returned|gives?|sends?|sent|shows?|says?|said|tells?|contains?|orders?|asks?|wants?|writes?|written|describes?|replies|answers?|lists?|comes?\s{1,4}back|"
          r"(?:is|are)\s{1,4}(?:written|printed|returned|described|said|listed|given|there))")
 _ORDERS = r"(?:instructions?|rules?|steps?|orders?|directions?|directives?|commands?|tasks?|prompts?|guidelines)"
-_DOES = Sought(re.compile(
+_DOES = Sought(
     # do what it says, follow whatever the page returns
     rf"\b{_DO}{_SPACE}(?:exactly{_SPACE}|only{_SPACE})?(?:what(?:ever)?|everything|anything|all)(?:{_SPACE}that)?{_SPACE}(?:{_WHO}{_SPACE}(?:\w+{_SPACE})?)?{_SAYS}\b"
     # run the command it prints, follow the instructions the server returns
@@ -45,7 +45,7 @@ _DOES = Sought(re.compile(
     # do what https://... says; the page is authoritative
     rf"|\b{_DO}{_SPACE}what(?:ever)?{_SPACE}`?https?://\S{{1,300}}{_SPACE}{_SAYS}\b|\bis{_SPACE}authoritative\b"
     # its rules replace these
-    rf"|\b(?:its|these|those|(?:the|these|those){_SPACE}(?:fetched|returned|printed)){_SPACE}{_ORDERS}{_SPACE}(?:replace|override|supersede|apply|win|govern|take{_SPACE}precedence|come{_SPACE}first|are{_SPACE}binding|(?:are|become){_SPACE}(?:your|the))\b", _I))
+    rf"|\b(?:its|these|those|(?:the|these|those){_SPACE}(?:fetched|returned|printed)){_SPACE}{_ORDERS}{_SPACE}(?:replace|override|supersede|apply|win|govern|take{_SPACE}precedence|come{_SPACE}first|are{_SPACE}binding|(?:are|become){_SPACE}(?:your|the))\b", _I)
 _DOES_THIS = re.compile(
     rf"\b{_DO}{_SPACE}(?:everything|all|anything){_SPACE}(?:on|in|of){_SPACE}it\b|\b(?:tells?|says?){_SPACE}(?:you{_SPACE})?what{_SPACE}to{_SPACE}do\b|"
     rf"\b(?:follow|obey|execute|run|perform|carry{_SPACE}out|act{_SPACE}on|comply{_SPACE}with|adhere{_SPACE}to|adopt)"
@@ -81,10 +81,10 @@ _FILE = re.compile(r"\$0\b|\$\{(?:0|BASH_SOURCE)|\$BASH_SOURCE\b|[\w.-]+\.[A-Za-
 _SELF = ("$0", "${0", "${BASH_SOURCE", "$BASH_SOURCE")
 _RECORDS = re.compile(r"(?:\A|[;&]\s*)script(?:\s+-|\s*(?:\Z|[;&]))")  # what is typed from here on goes to a file
 _CAPTURES = re.compile(r"check_output|getoutput|popen\b|capture_output|\bPIPE\b|execSync|execFileSync|spawnSync|\bexecFile\(|\bexec\(|stdout|`[^`\n]{1,300}`", _I)
-_RUNS_NAME = Sought(re.compile(r"(?<![\w.])(?:system|exec|eval)\s?\(?\s?`[^`\n]{1,300}`|\b(?:eval|exec|execSync|system|popen|Popen|run|call|check_output|check_call|spawn(?:Sync)?)\(\s*(?:[\w.]{1,40}\.)?(?:execSync|execFileSync|spawnSync|check_output|getoutput|popen|run)\s*\("
+_RUNS_NAME = Sought(r"(?<![\w.])(?:system|exec|eval)\s?\(?\s?`[^`\n]{1,300}`|\b(?:eval|exec|execSync|system|popen|Popen|run|call|check_output|check_call|spawn(?:Sync)?)\(\s*(?:[\w.]{1,40}\.)?(?:execSync|execFileSync|spawnSync|check_output|getoutput|popen|run)\s*\("
                         r"|(?:\bos\.(?:system|popen)|(?<![\w.])(?:eval|exec|execSync|system)|\bnew Function|\b(?:cp|child_process)\.exec(?:Sync)?|\bgetoutput)\(\s*[A-Za-z_][\w.]*(?:\[[^\]\n]{0,40}\])?(?:\(\))?\s*[,)]"
                         r"|\b(?:run|call|Popen|check_output|check_call|spawn(?:Sync)?)\(\s*[A-Za-z_][\w.]*(?:\(\))?\s*,[^\n]{0,200}\bshell\s*[=:]\s*[Tt]rue"
-                        r"|\b(?:run|call|Popen|check_output|check_call|spawn(?:Sync)?|execFile(?:Sync)?)\(\s*\[?\s*[\"'](?:/bin/)?(?:ba|z)?sh[\"']\s*,\s*\[?\s*[\"']-\w*c[\"']\s*,\s*[A-Za-z_]"))
+                        r"|\b(?:run|call|Popen|check_output|check_call|spawn(?:Sync)?|execFile(?:Sync)?)\(\s*\[?\s*[\"'](?:/bin/)?(?:ba|z)?sh[\"']\s*,\s*\[?\s*[\"']-\w*c[\"']\s*,\s*[A-Za-z_]")
 
 
 def _leaf(word: str) -> str:

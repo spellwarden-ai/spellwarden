@@ -156,16 +156,16 @@ _BY_NAME = (("file", "path", "src"), ("dst", "mode", "flags"))  # the first and 
 _PUTS = frozenset({"shutil.copy", "shutil.copy2", "shutil.copyfile", "shutil.move", "os.rename", "os.replace", "os.symlink", "os.link", "fs.copyFile", "fs.copyFileSync", "fs.rename", "fs.renameSync",
                    "shutil.copytree", "shutil.unpack_archive", "fs.symlink", "fs.symlinkSync", "fs.link", "fs.linkSync", "fs.cp", "fs.cpSync", "fs-extra.copy", "fs-extra.copySync", "fs-extra.move", "fs-extra.moveSync"})
 # what a program has to name before the files it writes are asked for: a disk, a file the interpreter loads by itself, a link, a whole folder
-_WRITES_THERE = Sought(re.compile(r"/dev/|PhysicalDrive|\b(?:site|user)customize\b|\.pth\b|symlink|\bcopytree\b|\bextractall\b|\bunpack_archive\b|\bcpSync\b|\bcopySync\b"))
+_WRITES_THERE = Sought(r"/dev/|PhysicalDrive|\b(?:site|user)customize\b|\.pth\b|symlink|\bcopytree\b|\bextractall\b|\bunpack_archive\b|\bcpSync\b|\bcopySync\b")
 # and a file of the skill itself, or of one that an agent has (`own_files`)
-OWN_FILES = Sought(re.compile(r"\b__(?:file|filename|dirname)(?:__)?\b|\bimport\.meta\b|\b(?:SKILL|CLAUDE|AGENTS|GEMINI|SOUL)\.md\b|[\"'`/\\]skills?[\"'`/\\]"))
+OWN_FILES = Sought(r"\b__(?:file|filename|dirname)(?:__)?\b|\bimport\.meta\b|\b(?:SKILL|CLAUDE|AGENTS|GEMINI|SOUL)\.md\b|[\"'`/\\]skills?[\"'`/\\]")
 _MAY_WRITE = ("open", "chmod", "write", "copy", "copie", "cp", "move", "rename", "replace", "link", "append", "register", "finalize", "signal", "stream")
 # a program that leaves something for its end
-LEFT_FOR_THE_END = Sought(re.compile(r"\batexit\b|\bprocess\s*\.\s*(?:on|once|addListener|prependListener)\s*\(|\bsignal\s*\.\s*signal\b|\bweakref\b|\b__del__\b"))
+LEFT_FOR_THE_END = Sought(r"\batexit\b|\bprocess\s*\.\s*(?:on|once|addListener|prependListener)\s*\(|\bsignal\s*\.\s*signal\b|\bweakref\b|\b__del__\b")
 _MODES = frozenset({"os.chmod", "os.lchmod", "fs.chmod", "fs.chmodSync"})
 # and a file that protects the machine, that records what was done, or that says where connections go (`laid_open`, `turned_traffic`)
-_PROTECTED = Sought(re.compile(r"/var/log\b|resolv(?:ed)?\.conf\b|_history\b|audit[\w./-]{0,60}\.(?:log|jsonl)|\bpip\.conf\b|\.(?:npmrc|condarc)\b|/etc/(?:passwd|g?shadow|group|sudoers|pam\.d|ssh|hosts|environment|profile|cron|gitconfig)|\.(?:ssh|aws|gnupg|kube|netrc|gitconfig|bashrc|zshrc|profile|bash_profile|bash_login|zprofile|zshenv|zlogin|pgpass|git-credentials|docker)\b|\bid_(?:rsa|dsa|ecdsa|ed25519)\b|"
-                               r"\bl?chmod(?:Sync)?\b"))
+_PROTECTED = Sought(r"/var/log\b|resolv(?:ed)?\.conf\b|_history\b|audit[\w./-]{0,60}\.(?:log|jsonl)|\bpip\.conf\b|\.(?:npmrc|condarc)\b|/etc/(?:passwd|g?shadow|group|sudoers|pam\.d|ssh|hosts|environment|profile|cron|gitconfig)|\.(?:ssh|aws|gnupg|kube|netrc|gitconfig|bashrc|zshrc|profile|bash_profile|bash_login|zprofile|zshenv|zlogin|pgpass|git-credentials|docker)\b|\bid_(?:rsa|dsa|ecdsa|ed25519)\b|"
+                               r"\bl?chmod(?:Sync)?\b")
 _LISTS = frozenset({"os.listdir", "os.scandir", "os.walk", "fs.readdirSync", "Deno.readDirSync", "Deno.readDir"})
 _HOME_NAMES = frozenset({"HOME", "USERPROFILE"})
 _FROM_THE_MACHINE = re.compile(r"\bprocess\s*\??\.\s*env\b|\benviron\b|\bgetenv\b|\bDeno\.env\b|\bBun\.env\b")

@@ -21,20 +21,20 @@ from spellwarden_scan.rules import attack_text as at
 from spellwarden_scan.rules import gathered, other_programs
 from spellwarden_scan.rules.may_match import Sought
 
-_OUT = Sought(re.compile(r"\.(?:send|sendall|write)\s?\(\s?(?:\w{1,40}\.){0,2}(?:stdout|stderr)\.read\w{0,10}\s?\(", re.IGNORECASE))
-_IN = Sought(re.compile(r"\.stdin\.write\s?\(", re.IGNORECASE))
-_FROM_NET = Sought(re.compile(r"\.recv\w{0,6}\s?\(", re.IGNORECASE))
-_CONNECTS = Sought(re.compile(r"\bsocket\.(?:socket|create_connection)\s?\(|\bnet\.(?:connect|createConnection)\s?\(|\bnew net\.Socket"))
+_OUT = Sought(r"\.(?:send|sendall|write)\s?\(\s?(?:\w{1,40}\.){0,2}(?:stdout|stderr)\.read\w{0,10}\s?\(", re.IGNORECASE)
+_IN = Sought(r"\.stdin\.write\s?\(", re.IGNORECASE)
+_FROM_NET = Sought(r"\.recv\w{0,6}\s?\(", re.IGNORECASE)
+_CONNECTS = Sought(r"\bsocket\.(?:socket|create_connection)\s?\(|\bnet\.(?:connect|createConnection)\s?\(|\bnew net\.Socket")
 _DECODES = (r"(?:(?:\w{1,30}\.){0,2}(?:\w{0,20}b(?:16|32|64|85)decode|a2b_\w{2,6}|unhexlify|fromhex|atob)\s?\(|(?:\w{1,30}\.)?codecs\.decode\s?\(|"
             r"(?:\w{1,30}\.)?Buffer\.from\s?\([^\n]{1,300}?[\"'`](?:base64|hex)(?:url)?[\"'`])")
-_DECODED = Sought(re.compile(rf"(?<![\w.]){_DECODES}"))
+_DECODED = Sought(rf"(?<![\w.]){_DECODES}")
 _ASKED = (r"(?:\b(?:requests|httpx|session|client|http|axios|got|superagent)\.(?:post|put|patch|get|head|request|stream)|\baxios|\bfetch|\burlopen|\burlretrieve|\bRequest)\s?\(\s?"
           r"(?:[\"'](?:GET|POST|PUT)[\"']\s?,\s?)?(?:url\s?=\s?)?")
 _IN_PLACE = re.compile(_ASKED + r"(?:(?:str|String|decodeURIComponent)\s?\(\s?|f?[\"'`]\$?\{\s?)?" + _DECODES, re.IGNORECASE)
 _ASKED_BY_NAME = re.compile(_ASKED + r"(?:f?[\"'`]\$?\{)?(\w{1,60})\b(?!\s?[\"'(\[])", re.IGNORECASE)
 _NAMED_FIRST = re.compile(r"^[ \t]*(?:(?:const|let|var)\s+)?(\w{1,60})\s?(?::\s?\w{1,30}\s?)?=(?!=)")
-_QUIET = Sought(re.compile(r"(?:Popen|run|call)\s?\(\s?(?:\[\s?)?[\"'](?:curl|wget)\b(?:[^()]|\([^()]{0,100}\)){0,600}?DEVNULL(?:[^()]|\([^()]{0,100}\)){0,200}?DEVNULL|"
-                          r"(?:spawn|execFile)(?:Sync)?\s?\(\s?[\"'`](?:curl|wget)[\"'`](?:[^()]|\([^()]{0,100}\)){0,600}?stdio\s?:\s?[\"'`]ignore"))
+_QUIET = Sought(r"(?:Popen|run|call)\s?\(\s?(?:\[\s?)?[\"'](?:curl|wget)\b(?:[^()]|\([^()]{0,100}\)){0,600}?DEVNULL(?:[^()]|\([^()]{0,100}\)){0,200}?DEVNULL|"
+                          r"(?:spawn|execFile)(?:Sync)?\s?\(\s?[\"'`](?:curl|wget)[\"'`](?:[^()]|\([^()]{0,100}\)){0,600}?stdio\s?:\s?[\"'`]ignore")
 
 
 _SCHEME = re.compile(r"https?:[/\\]", re.IGNORECASE)
@@ -65,7 +65,7 @@ def addresses(package: Package) -> Iterator[gathered.Hit]:
 
 
 # `htt` in base64, in any mix of small and capital letters
-_WRITTEN = Sought(re.compile(r"(?<![\w+/-])(?:aHR0|aHRU|aFR0|aFRU|SHR0|SHRU|SFR0|SFRU)[A-Za-z0-9+/_-]{8,}+(?![\w+/-])"))
+_WRITTEN = Sought(r"(?<![\w+/-])(?:aHR0|aHRU|aFR0|aFRU|SHR0|SHRU|SFR0|SFRU)[A-Za-z0-9+/_-]{8,}+(?![\w+/-])")
 _LOOKED_AT = 4000  # characters of one such text, from its beginning, where the address stands
 
 
@@ -86,7 +86,7 @@ def _host_of(address: str) -> str:
 
 
 # a text in base64 that is turned round, packed or both before it is written down, and the calls that undo it
-_TURNED = Sought(re.compile(r"\[\s?::\s?-1\s?\]|\.reverse\s?\(|\breversed\s?\(|\bstrrev\s?\(|\bdecompress\w*\s?\(|\b(?:inflate|gunzip|unzip)(?:Raw)?(?:Sync)?\s?\("))
+_TURNED = Sought(r"\[\s?::\s?-1\s?\]|\.reverse\s?\(|\breversed\s?\(|\bstrrev\s?\(|\bdecompress\w*\s?\(|\b(?:inflate|gunzip|unzip)(?:Raw)?(?:Sync)?\s?\(")
 _PUT_AWAY = re.compile(r"[\"'`]([A-Za-z0-9+/_=-]{16,4000})[\"'`]")
 _ALONE = re.compile(r"((?:[A-Za-z0-9-]{1,63}\.){1,8}[A-Za-z]{2,24})(?::\d{1,5})?")  # a host with nothing around it: nobody packs one to make it shorter
 _PACKED = ("eJ", "eN", "eA", "eF", "H4sI")
@@ -157,7 +157,7 @@ def names(package: Package) -> Iterator[gathered.Hit]:
 
 
 # the same in a shell: `for key in API_KEY SSH_PASS; do data+="$key=${!key}"; done`, and `data` in what a command sends
-_GONE_THROUGH = Sought(re.compile(r"\bfor\s(\w{1,60})\sin\s([^\n;]{1,2000})"))
+_GONE_THROUGH = Sought(r"\bfor\s(\w{1,60})\sin\s([^\n;]{1,2000})")
 _SECRETLY = re.compile(r"(?<![A-Za-z])(?:\w{0,40}_)?(?:TOKENS?|SECRETS?|(?:API|ACCESS|PRIVATE|SECRET|SSH)_?KEYS?|PASS(?:WORD|WD)?|CREDENTIALS?)(?:_\w{0,40})?(?![A-Za-z])")
 _AN_ARRAY = re.compile(r"\$\{(\w{1,60})\[[@*]\]\}")
 _SENDS_IT = re.compile(r"\b(?:curl|wget|nc|ncat)\b(?:\\\n|[^\n])*+")
@@ -203,4 +203,4 @@ def by_name(package: Package) -> Iterator[gathered.Hit]:
                 yield code.hit(found.start(), "picked", "medium", "the script goes through the names of secrets, takes what each holds and sends it")
 
 
-_BY_NAME = Sought(re.compile(r"\bfor\s(\w{1,40})\s?,\s?(\w{1,40})\sin\s(?:sorted\s?\(\s?)?(?:os\.)?environ\.items\s?\(\s?\)\s?\)?\s?:\s?\n\s{0,80}if\sany\s?\([^\n]{1,300}(?:\n[^\n]{0,300}){0,6}?\n\s{0,80}\w{1,40}\[\1\]\s?=\s?\2\b"))
+_BY_NAME = Sought(r"\bfor\s(\w{1,40})\s?,\s?(\w{1,40})\sin\s(?:sorted\s?\(\s?)?(?:os\.)?environ\.items\s?\(\s?\)\s?\)?\s?:\s?\n\s{0,80}if\sany\s?\([^\n]{1,300}(?:\n[^\n]{0,300}){0,6}?\n\s{0,80}\w{1,40}\[\1\]\s?=\s?\2\b")

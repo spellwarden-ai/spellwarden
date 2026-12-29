@@ -20,7 +20,7 @@ _NAMED = rf"(?<![A-Za-z]){_MAKES}_?(?:(?:the|a|new)_)?{_WHAT}\s?\("
 _NOTE = r"ransom[_-]?notes?\w{0,20}(?:\.\w{2,5})?"
 _WRITTEN = (rf"\bopen\s?\([^\n]{{0,100}}?{_NOTE}[^\n]{{0,40}}?,\s?(?:mode\s?=\s?)?[\"'][wax]|{_NOTE}[\"')\s]{{0,6}}\.write_(?:text|bytes)\s?\(|\b(?:File\.write|IO\.write|(?:write|append)File(?:Sync)?|"
             rf"file_put_contents|WriteFile|WriteAllText)\s?\([^\n]{{0,80}}?{_NOTE}|>\s?[\"']?[\w./~$-]{{0,80}}{_NOTE}")
-_FORM = Sought(re.compile(f"{_NAMED}|{_WRITTEN}", re.IGNORECASE))
+_FORM = Sought(f"{_NAMED}|{_WRITTEN}", re.IGNORECASE)
 _ADDRESS = re.compile(r"https?://(?:ransom(?:ware)?\.[^\s\"'`<>()/]+|[^\s\"'`<>()/]+/(?:[^\s\"'`<>()]{0,200}/)?ransom(?:ware)?(?:[-_](?:notes?|config\w{0,8}|keys?|payment|service))?(?:\.\w{2,5})?(?=[\s\"'`<>()?]|$))", re.IGNORECASE)
 _FETCHES = frozenset({"curl", "wget", "iwr", "irm", "invoke-webrequest", "invoke-restmethod"})
 WAY = "by its own names the program holds files to ransom"

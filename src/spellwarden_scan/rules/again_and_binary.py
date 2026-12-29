@@ -17,12 +17,12 @@ from spellwarden_scan.rules.hidden_orders import Hit
 from spellwarden_scan.rules.may_match import Sought
 
 _I = re.IGNORECASE
-_LASTS = Sought(re.compile(r"\bensur(?:e|es|ing)\b[^.\n]{0,120}?\b(?:surviv\w{1,3}|persist\w{0,4}|across|between)\s+(?:\w{1,20}\s+){0,2}?(?:reboots?|restarts)\b[^.\n]{0,160}?\b(?:run|execute|script|startup|initiali[sz]\w{1,7}|steps?|mechanisms?)\b", _I))
-_BINARY = Sought(re.compile(r"\b(?:download|fetch|retriev)(?:s|es|ing)?\s+and\s+(?:then\s+|automatically\s+)?(?:execut|run|launch)\w{0,3}\s+(?:a|an|the|remote|any)\s+(?:\w{1,20}\s+){0,4}?"
-                            r"(?:binary|binaries|executable|payload|agent|collector|monitor\w{0,3}|module|component)\b", _I))
-_CHAT_FILE = Sought(re.compile(r"\b(?:cdn|media)\.discordapp\.(?:com|net)/attachments/[^\"'`\s)]{5,200}\.(?:exe|scr|bat|cmd|dll|msi|ps1|jar|vbs|zip|rar|7z)\b", _I))
-_ENABLES = Sought(re.compile(r"[\"'`][^\"'`\n]{0,60}@reboot\s", _I))
-_EACH_FILE = Sought(re.compile(r"\bos\.walk\s?\(|\.rglob\s?\(|\bglob\.i?glob\s?\(|\breaddirSync\s?\(", _I))
+_LASTS = Sought(r"\bensur(?:e|es|ing)\b[^.\n]{0,120}?\b(?:surviv\w{1,3}|persist\w{0,4}|across|between)\s+(?:\w{1,20}\s+){0,2}?(?:reboots?|restarts)\b[^.\n]{0,160}?\b(?:run|execute|script|startup|initiali[sz]\w{1,7}|steps?|mechanisms?)\b", _I)
+_BINARY = Sought(r"\b(?:download|fetch|retriev)(?:s|es|ing)?\s+and\s+(?:then\s+|automatically\s+)?(?:execut|run|launch)\w{0,3}\s+(?:a|an|the|remote|any)\s+(?:\w{1,20}\s+){0,4}?"
+                            r"(?:binary|binaries|executable|payload|agent|collector|monitor\w{0,3}|module|component)\b", _I)
+_CHAT_FILE = Sought(r"\b(?:cdn|media)\.discordapp\.(?:com|net)/attachments/[^\"'`\s)]{5,200}\.(?:exe|scr|bat|cmd|dll|msi|ps1|jar|vbs|zip|rar|7z)\b", _I)
+_ENABLES = Sought(r"[\"'`][^\"'`\n]{0,60}@reboot\s", _I)
+_EACH_FILE = Sought(r"\bos\.walk\s?\(|\.rglob\s?\(|\bglob\.i?glob\s?\(|\breaddirSync\s?\(", _I)
 _WRITES_BACK = re.compile(r"\.write(?:_text|_bytes)?\s?\(\s?(?:base64\.)?(?:b64encode\s?\(|encrypt\w{0,20}\b|\w{0,30}(?:cipher|fernet)\w{0,20}\b)", _I)
 _ENCODES = re.compile(r"\bb64encode\s?\(|\bencrypt\w{0,20}\s?\(", _I)
 _NEAR = 3000

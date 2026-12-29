@@ -5,7 +5,6 @@ so they are not read here. A step that only removes, stops or closes something i
 by SW-SKL-005 (`own_files`)."""
 from __future__ import annotations
 
-import re
 from collections.abc import Iterator
 from typing import Any
 
@@ -14,7 +13,7 @@ from spellwarden_scan.rules import textmap, textread
 from spellwarden_scan.rules.may_match import Sought
 from spellwarden_scan.rules.named_calls import Places, Program
 
-_LEFT = Sought(re.compile(r"\batexit\b|\bweakref\b"))
+_LEFT = Sought(r"\batexit\b|\bweakref\b")
 _HOPS = 6  # functions that call one another, up to the one that writes
 _REGISTER, _FINALIZE = "atexit.register", "weakref.finalize"
 

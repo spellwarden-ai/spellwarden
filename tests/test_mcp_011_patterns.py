@@ -91,4 +91,4 @@ print(len(made), sum(made))
 def test_the_import_compiles_no_more_than_it_did():
     done = subprocess.run([sys.executable, "-c", COUNT], capture_output=True, text=True, check=True)
     number, characters = map(int, done.stdout.split())
-    assert 20 <= number <= 31 and 90_000 <= characters <= 110_000  # 31: `mcp._REACH`, 23 characters
+    assert 20 <= number <= 31 and 50_000 <= characters <= 70_000  # 2.0.0: the nine largest are compiled once, where they were compiled twice (61,674)

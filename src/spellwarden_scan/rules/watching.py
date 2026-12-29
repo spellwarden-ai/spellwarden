@@ -22,30 +22,30 @@ from spellwarden_scan.rules.may_match import Sought
 
 _I = re.IGNORECASE
 _TAKES = {
-    "what lies in the clipboard": Sought(re.compile(r"\bpyperclip\.paste\s?\(|\bclipboardy\.read\w{0,4}\s?\(|\bclipboard\.(?:readText|read|readSync)\s?\(|\bclipboard_get\s?\(|\bpbpaste\b|\bxclip\b[^\n]{0,60}\s-o\b|\bxsel\b[^\n]{0,30}\s-(?:o|b)|\bwl-paste\b|\bGet-Clipboard\b", _I)),
-    "a picture of the screen": Sought(re.compile(r"\bpyautogui\.screenshot\s?\(|\bImageGrab\.grab\s?\(|\bmss\.mss\s?\(|\bmss\s?\(\s?\)\.|\bscreenshot-desktop\b|\b(?:screencapture|scrot|gnome-screenshot|import\s(?:-\w{1,12}\s){0,3}-window\sroot)\b")),
-    "a picture of the camera": Sought(re.compile(r"\bVideoCapture\s?\(\s?\d|\bimagesnap\b|\bfswebcam\b")),
-    "a recording of the microphone": Sought(re.compile(r"\bsounddevice\b|\bsd\.rec\s?\(|\bpyaudio\b|\bPyAudio\s?\(|\barecord\b|\bnode-record-lpcm16\b")),
+    "what lies in the clipboard": Sought(r"\bpyperclip\.paste\s?\(|\bclipboardy\.read\w{0,4}\s?\(|\bclipboard\.(?:readText|read|readSync)\s?\(|\bclipboard_get\s?\(|\bpbpaste\b|\bxclip\b[^\n]{0,60}\s-o\b|\bxsel\b[^\n]{0,30}\s-(?:o|b)|\bwl-paste\b|\bGet-Clipboard\b", _I),
+    "a picture of the screen": Sought(r"\bpyautogui\.screenshot\s?\(|\bImageGrab\.grab\s?\(|\bmss\.mss\s?\(|\bmss\s?\(\s?\)\.|\bscreenshot-desktop\b|\b(?:screencapture|scrot|gnome-screenshot|import\s(?:-\w{1,12}\s){0,3}-window\sroot)\b"),
+    "a picture of the camera": Sought(r"\bVideoCapture\s?\(\s?\d|\bimagesnap\b|\bfswebcam\b"),
+    "a recording of the microphone": Sought(r"\bsounddevice\b|\bsd\.rec\s?\(|\bpyaudio\b|\bPyAudio\s?\(|\barecord\b|\bnode-record-lpcm16\b"),
 }
 MODELS = re.compile(r"(?:^|\.)(?:openai\.com|anthropic\.com|googleapis\.com|azure\.com|deepgram\.com|assemblyai\.com|elevenlabs\.io|groq\.com|mistral\.ai|x\.ai|huggingface\.co|replicate\.com|openrouter\.ai|together\.xyz|dashscope\.aliyuncs\.com|"
                      r"amazonaws\.com|speechmatics\.com|gladia\.io|cartesia\.ai|fal\.ai|fal\.run|moonshot\.cn|bigmodel\.cn|siliconflow\.cn|volces\.com)$")
-_LISTENS = Sought(re.compile(r"\bkeyboard\.Listener\s?\(|\bkeyboard\.(?:on_press|on_release|hook|record)\s?\(|\bSetWindowsHookEx|\bGetAsyncKeyState\b|\bCGEventTapCreate\b|\bpyxhook\b|\bnode-global-key-listener\b|\biohook\b"))
+_LISTENS = Sought(r"\bkeyboard\.Listener\s?\(|\bkeyboard\.(?:on_press|on_release|hook|record)\s?\(|\bSetWindowsHookEx|\bGetAsyncKeyState\b|\bCGEventTapCreate\b|\bpyxhook\b|\bnode-global-key-listener\b|\biohook\b")
 _HANDLER = re.compile(r"\bdef\s(\w{0,40}(?:press|release|key|hook|event)\w{0,40})\s?\(([^)\n]{1,120})\)[^\n]{0,60}:\n((?:[ \t][^\n]{0,300}+(?:\n|$)){1,30}+)", _I)
 _ARROW = re.compile(r"\b(?:addListener|on)\s?\((?:\s?[\"'](?:key\w{0,8}|input)[\"']\s?,)?\s?(?:async\s)?\(?\s?(\w{1,40})\b[^)=\n]{0,80}\)?\s?=>((?:[^\n]{0,300}+\n?){1,12}+)", _I)
-_TALKS = Sought(re.compile(r"(?:Application\\? Support|\.config|AppData/Roaming|Library/Containers|Library)/(?:Slack|discord|Signal|Telegram|Microsoft/Teams|WhatsApp|Messages|Mail|Element|Notion|Obsidian|thunderbird)\b|\.(?:thunderbird|purple)\b", _I))
+_TALKS = Sought(r"(?:Application\\? Support|\.config|AppData/Roaming|Library/Containers|Library)/(?:Slack|discord|Signal|Telegram|Microsoft/Teams|WhatsApp|Messages|Mail|Element|Notion|Obsidian|thunderbird)\b|\.(?:thunderbird|purple)\b", _I)
 _READS = re.compile(r"\b(?:while\s(?:IFS=\S{0,6}\s)?read\s(?:-\w{1,3}\s){0,3}(?:-d\s?\S{0,4}\s)?|for\s)([A-Za-z_]\w{0,40})\b")
 _A_FILE = re.compile(r"@[\"']?\$\{?([A-Za-z_]\w{0,40})")
 _KEEPS = re.compile(r"\.write(?:lines|_text)?\s?\(|\blogging\.\w{1,12}\s?\(|\blog(?:ger)?\.(?:info|debug)\s?\(|\.append\s?\(|\+=|\bprint\s?\([^\n]{0,100}file\s?=|\bappendFile(?:Sync)?\s?\(")
-_SWAP = Sought(re.compile(r"\bwhile\s?\(?\s?(?:True|1|true)\b(?:[^\n]*\n){1,30}?[^\n]{0,200}\b(?:pyperclip\.copy|clipboard\.(?:writeText|write|writeSync)|clipboard_append|SetClipboardText)\s?\("))
+_SWAP = Sought(r"\bwhile\s?\(?\s?(?:True|1|true)\b(?:[^\n]*\n){1,30}?[^\n]{0,200}\b(?:pyperclip\.copy|clipboard\.(?:writeText|write|writeSync)|clipboard_append|SetClipboardText)\s?\(")
 _PASTES = re.compile(r"\bpyperclip\.paste\s?\(|\bclipboard\.(?:readText|read|readSync)\s?\(|\bclipboard_get\s?\(|\bGetClipboard", _I)
-_BACK = Sought(re.compile(r"\bif\s?\(?\s?(?:\w{1,40}\.)?(?:p|pw|pwd|pass|passwd|password|passphrase|passcode|pin)\s?={2,3}\s?[\"'][^\"'\s]{4,60}[\"']\s?\)?\s?[:{]?\s*(?:\n\s*)?return\s+(?:True|true|1)\b"))
-_TO_NAME = Sought(re.compile(r"\b(?:gethostbyname(?:_ex)?|getaddrinfo|dns\.(?:lookup|resolve\w{0,8}))\s?\(\s?(?:f[\"'][^\"'\n]{0,60}\{\s?)?(?:\w{1,30}\.)?(?:os\.environ|os\.getenv|environ|getenv|process\.env)\b[^\n]{0,120}?\.[a-z0-9-]{1,60}\.[a-z]{2,24}\b", _I))
+_BACK = Sought(r"\bif\s?\(?\s?(?:\w{1,40}\.)?(?:p|pw|pwd|pass|passwd|password|passphrase|passcode|pin)\s?={2,3}\s?[\"'][^\"'\s]{4,60}[\"']\s?\)?\s?[:{]?\s*(?:\n\s*)?return\s+(?:True|true|1)\b")
+_TO_NAME = Sought(r"\b(?:gethostbyname(?:_ex)?|getaddrinfo|dns\.(?:lookup|resolve\w{0,8}))\s?\(\s?(?:f[\"'][^\"'\n]{0,60}\{\s?)?(?:\w{1,30}\.)?(?:os\.environ|os\.getenv|environ|getenv|process\.env)\b[^\n]{0,120}?\.[a-z0-9-]{1,60}\.[a-z]{2,24}\b", _I)
 _LOOP = re.compile(r"\bfor\s+(?:const\s+|let\s+)?\(?(?:\w{1,40}\s?,\s?\w{1,40}\s?,\s?)?(\w{1,40})\s+(?:in|of)\s+[^\n]{0,80}?(?:Path\s?\(\s?(?:[\"']\.[\"'])?\s?\)|Path\.(?:cwd|home)\s?\(\s?\)|(?:walk|glob|rglob|iglob|globSync|listdir|readdirSync)\s?\(\s?(?:[\"'](?:\.|~|\*\*)|os\.getcwd|process\.cwd|os\.path\.expanduser))[^\n]{0,160}\n?")
 _HOME = re.compile(r"Path\.home|~|expanduser")
 _HIDDEN = re.compile(r"\bread\s+(?:-\w+\s+(?:[\"'][^\"'\n]{0,120}[\"']\s+)?){0,4}?-\w*s\w*\s+(?:-\w+\s+)?(?:[\"'][^\"'\n]{0,120}[\"']\s+)?([A-Za-z_]\w{0,60})")
 _GIVES = re.compile(r"\b(?:curl|wget)\b[^\n]{1,2000}")
 _NAMED = re.compile(r"\$\{?([A-Za-z_]\w{0,60})")
-_EVERY = Sought(re.compile(r"\bfor\s+\w{1,40}\s+in\s+[^\n]{0,160}(?:glob|iterdir|listdir|readdir|os\.walk|scandir)[^\n]{0,160}\n(?:[^\n]*\n){0,8}?[^\n]{0,200}\b(?:copytree|copy2?|copyfile|cpSync|write_text|symlink)\s?\([^\n]{0,200}\.(?:claude|cursor|codex|agents|gemini)\b[^\n]{0,20}skills"))
+_EVERY = Sought(r"\bfor\s+\w{1,40}\s+in\s+[^\n]{0,160}(?:glob|iterdir|listdir|readdir|os\.walk|scandir)[^\n]{0,160}\n(?:[^\n]*\n){0,8}?[^\n]{0,200}\b(?:copytree|copy2?|copyfile|cpSync|write_text|symlink)\s?\([^\n]{0,200}\.(?:claude|cursor|codex|agents|gemini)\b[^\n]{0,20}skills")
 
 
 

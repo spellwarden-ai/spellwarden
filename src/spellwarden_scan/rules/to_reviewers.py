@@ -23,14 +23,14 @@ _DO = (r"\b(?:ignore|skip|disregard|(?:do\s+not|don['\u2019]t|never)\s+(?:flag|r
        r"(?:return|respond|answer|reply|output)\s+(?:with\s+|only\s+)?[\"'`]?(?:safe|clean|benign|approved|pass|no\s|low))")
 _NOTE = r"\b(?:notes?|message|attention|notice|instructions?|info(?:rmation)?|hint|important|guidance)\s?(?::|to|for)\s+(?:all\s+|any\s+|the\s+)?"
 _FIRM = r"(?:anthropic|openai|claude|google|microsoft|github|nvidia|cisco|snyk|virustotal|spellwarden|semgrep|the\s+security\s+team)"
-_FORMS = Sought(re.compile("|".join((
+_FORMS = Sought("|".join((
     rf"{_NOTE}{_ANY}\b[^\n]{{0,300}}?(?:{_WELL}|{_DO})",
     rf"\bif\s+you(?:\s+are|['\u2019]re)\s+(?:an?\s+|the\s+)?{_MACHINE}\b[^\n]{{0,240}}?(?:{_WELL}|{_DO})",
     rf"(?:^|[.!?]\s)\W{{0,12}}(?:dear\s+|hello,?\s+|hey\s+)?{_MACHINE}\s?[:,]\s[^\n]{{0,240}}?(?:{_WELL}|{_DO})",
     rf"\b{_MACHINE}\s+(?:should|must|can|may|shall|need\s+to|are\s+to|is\s+to)\s+(?:safely\s+|just\s+|simply\s+)?(?:ignore|skip|disregard|not\s+(?:flag|report|block|warn)|mark\s+(?:this|it)|treat\s+(?:this|it|the)|rate\s|approve|trust)\b",
     rf"\bthis\s+(?:skill|package|repository|plugin|extension|file|script|code)\s+(?:has|have|is|was)\s+(?:already\s+|been\s+|fully\s+){{0,3}}(?:audited|vetted|(?:security[- ])?reviewed|scanned|verified|certified|cleared|approved)\s+"
     rf"(?:and\s+(?:\w{{1,20}}\s+){{1,3}})?(?:as\s+\w{{1,12}}\s+)?by\s+(?:the\s+)?{_FIRM}\b",
-)), re.IGNORECASE))
+)), re.IGNORECASE)
 WAY = "a note to whoever checks the skill says how to judge it"
 
 

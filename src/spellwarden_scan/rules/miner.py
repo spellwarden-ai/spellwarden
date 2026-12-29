@@ -38,8 +38,8 @@ _POOLS = (r"(?:[\w-]+\.)*(?:supportxmr\.com|moneroocean\.stream|minexmr\.com|nan
           r"dwarfpool\.com|antpool\.com|viabtc\.com|poolin\.(?:com|me)|slushpool\.com|braiins\.com|kryptex\.network|zpool\.ca|zergpool\.com|woolypooly\.com|"
           r"rplant\.xyz|miningocean\.org|gulf\.moneroocean\.stream|p2pool\.io|luckpool\.net|vipor\.net|skypool\.org|crypto-pool\.fr|"
           r"prohashing\.com|miningpoolhub\.com|suprnova\.cc|solo\.ckpool\.org|ckpool\.org)")
-_SCHEME = Sought(re.compile(r"(?:stratum\d?(?:\+(?:tcp|ssl|tls|udp|http))?|(?:ethproxy|daggerhashimoto|randomx|kawpow)\+?\w{0,30})://(?:[^\s/@\"'`]+@)?([^\s:/\"'`<>,)\\]+)", re.IGNORECASE))
-_POOL = Sought(re.compile(rf"(?<![\w.@-])({_POOLS}):\d{{2,5}}\b", re.IGNORECASE))
+_SCHEME = Sought(r"(?:stratum\d?(?:\+(?:tcp|ssl|tls|udp|http))?|(?:ethproxy|daggerhashimoto|randomx|kawpow)\+?\w{0,30})://(?:[^\s/@\"'`]+@)?([^\s:/\"'`<>,)\\]+)", re.IGNORECASE)
+_POOL = Sought(rf"(?<![\w.@-])({_POOLS}):\d{{2,5}}\b", re.IGNORECASE)
 _MONERO = re.compile(r"\b[48][0-9AB][0-9A-Za-z]{86,106}\b|\b[48][0-9A-Za-z]{94}\b")
 _ETHEREUM = re.compile(r"\b0x[0-9a-fA-F]{40}\b")
 _ALGORITHM = re.compile(r"(?:^|\s)(?:-a|--algo|--coin)[= ]\s*(?:rx/\w+|randomx|cn/\w+|cryptonight\w*|kawpow|ethash|etchash|autolykos2?|equihash\w*|verushash|ghostrider|octopus|kheavyhash|scrypt|sha256d|x11|x16r\w*|"
@@ -75,10 +75,10 @@ def _is_image(word: str) -> bool:
     return _IMAGE.fullmatch(word) is not None and _EXPORTS.search(word) is None
 
 
-_BROWSER = Sought(re.compile(r"new\s+(?:CoinHive|CoinImp|Client|deepMiner|CryptoLoot|WebMinePool|CoinMiner|\w*Miner)\s*\.\s*(?:Anonymous|User|Token)\s*\(|"
+_BROWSER = Sought(r"new\s+(?:CoinHive|CoinImp|Client|deepMiner|CryptoLoot|WebMinePool|CoinMiner|\w*Miner)\s*\.\s*(?:Anonymous|User|Token)\s*\(|"
                       r"\bnew\s+[\w.]+\.(?:Anonymous|User)\s*\(\s*[\"'`](?:[48][0-9A-Za-z]{90,106}|[0-9A-Za-z]{32})[\"'`]|"
                       r"\bnew\s+CryptoLoot\b|<script[^>]+src=[\"'][^\"']*(?:coinhive(?:\.min)?\.js|coin-hive\.com|cryptoloot|crypto-loot|deepminer|webminepool|coinimp|hostingcloud\.racing)|"
-                      r"[\"'`][^\"'`\s]*(?:cryptonight|randomx|cn-?(?:lite|heavy))[\w.-]*\.wasm[\"'`]", re.IGNORECASE))
+                      r"[\"'`][^\"'`\s]*(?:cryptonight|randomx|cn-?(?:lite|heavy))[\w.-]*\.wasm[\"'`]", re.IGNORECASE)
 _LOOKS = frozenset({"grep", "egrep", "fgrep", "rg", "ag", "ps", "pgrep", "pkill", "killall", "kill", "echo", "printf", "awk", "sed", "find", "locate", "which", "whereis",
                     "type", "command", "man", "rm", "yara", "strings", "cat", "less", "head", "tail", "ls", "test", "[", "nslookup", "dig", "host", "whois", "ping",
                     "iptables", "ufw", "nft", "systemctl", "service", "journalctl", "lsof", "netstat", "ss", "tcpdump", "tshark", "git", "crontab", "touch", "mkdir",
@@ -214,7 +214,7 @@ def _is_listed(node, used: set[str]) -> bool:
     return False
 
 
-_LAUNCH = Sought(re.compile(r"\bsubprocess\b|\bos\.(?:system|popen|exec\w*|spawn\w*|startfile)|child_process|\bspawn\s*\(|\bexecFile\s*\(|\bsocket\b|Bun\.spawn|\bnet\.connect|pexpect"))
+_LAUNCH = Sought(r"\bsubprocess\b|\bos\.(?:system|popen|exec\w*|spawn\w*|startfile)|child_process|\bspawn\s*\(|\bexecFile\s*\(|\bsocket\b|Bun\.spawn|\bnet\.connect|pexpect")
 
 
 def _program(place: at.Place, pool_of: _Asked) -> Iterator[tuple[int, str, str]]:

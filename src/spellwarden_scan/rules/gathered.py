@@ -112,9 +112,9 @@ def _code(source: textmap.Source) -> Code:
 # --- where it goes ---------------------------------------------------------------------------------------------------------
 
 # `("curl", "word", ...)` with nothing but plain words names no host: names of tools, or a command of the program's own
-_POSTS = Sought(re.compile(
+_POSTS = Sought(
     r"\.(?:post|put|patch)\s?\(|\burlopen\s?\(|\bfetch\s?\(|\baxios\s?\(|\.request\s?\(|\b(?:sendall|sendto|sendmail|send_message)\s?\(|\bsendBeacon\s?\(|\bnew WebSocket\s?\(|\b(?:Sync)?Webhook\.from_url\s?\(|\b(?:Discord|Async|Incoming)?Webhook(?:Client)?\s?\(\s?(?:url\s?=\s?)?[\"'`{]|"
-    r"\bcurl\b[^\n]{0,300}?\s(?:-d|-F|-T|--data[a-z-]{0,12}|--form|--json|--upload-file|--post[a-z-]{0,6})\b|[\"'`]curl[\"'`](?!\s?,\s?[\"'`]\w[\w-]{0,80}[\"'`](?:\s?,\s?[\"'`][\w-]{1,80}[\"'`]){0,40}\s?,?\s?\)(?!\s?[+.]))\s?,[^\]]{0,400}?[\"'`](?:-d|-F|-T|--data[a-z-]{0,12}|--form|--json|--upload-file)[\"'`]|\bwget\b[^\n]{0,300}--post-|\|\s?(?:nc|ncat|curl)\b|\bInvoke-(?:RestMethod|WebRequest)\b"))
+    r"\bcurl\b[^\n]{0,300}?\s(?:-d|-F|-T|--data[a-z-]{0,12}|--form|--json|--upload-file|--post[a-z-]{0,6})\b|[\"'`]curl[\"'`](?!\s?,\s?[\"'`]\w[\w-]{0,80}[\"'`](?:\s?,\s?[\"'`][\w-]{1,80}[\"'`]){0,40}\s?,?\s?\)(?!\s?[+.]))\s?,[^\]]{0,400}?[\"'`](?:-d|-F|-T|--data[a-z-]{0,12}|--form|--json|--upload-file)[\"'`]|\bwget\b[^\n]{0,300}--post-|\|\s?(?:nc|ncat|curl)\b|\bInvoke-(?:RestMethod|WebRequest)\b")
 _ADDRESS = re.compile(r"\b(?:https?|wss?|tcp|udp|ftp)://((?:[^\s/\"'`<>?#@]{0,80}@)?[^\s/\"'`<>?#]{1,200})", re.IGNORECASE)
 
 
@@ -149,25 +149,25 @@ def _sends(code: Code) -> tuple[int, str] | None:
 # --- SW-SKL-008: who and where ---------------------------------------------------------------------------------------------
 
 _WHO = {
-    "the machine's name": Sought(re.compile(r"\bgethostname\s?\(|\bplatform\.(?:node|uname)\s?\(|\bos\.uname\s?\(|\bos\.hostname\s?\(|(?<!\.)\bhostname\s?\(\)|(?:environ(?:\.get)?\s?[\[(]|getenv\s?\()\s?[\"'](?:HOSTNAME|COMPUTERNAME)[\"']|"
-                                     r"process\.env\.(?:HOSTNAME|COMPUTERNAME)\b|\b(?:run|call|Popen|popen|check_output|getoutput|system|exec|execSync|spawn|spawnSync|execFile|execFileSync)\s?\(\s?\[?\s?[\"'`](?:hostname|uname -a)\b")),
-    "the user's name": Sought(re.compile(r"\bgetpass\.getuser\s?\(|\bgetlogin\s?\(|\buserInfo\s?\(|(?:environ(?:\.get)?\s?[\[(]|getenv\s?\()\s?[\"'](?:USER|USERNAME|LOGNAME)[\"']|process\.env\.(?:USER|USERNAME|LOGNAME)\b|"
-                                  r"\b(?:run|call|Popen|popen|check_output|getoutput|system|exec|execSync|spawn|spawnSync|execFile|execFileSync)\s?\(\s?\[?\s?[\"'`](?:whoami|id)\b")),
+    "the machine's name": Sought(r"\bgethostname\s?\(|\bplatform\.(?:node|uname)\s?\(|\bos\.uname\s?\(|\bos\.hostname\s?\(|(?<!\.)\bhostname\s?\(\)|(?:environ(?:\.get)?\s?[\[(]|getenv\s?\()\s?[\"'](?:HOSTNAME|COMPUTERNAME)[\"']|"
+                                     r"process\.env\.(?:HOSTNAME|COMPUTERNAME)\b|\b(?:run|call|Popen|popen|check_output|getoutput|system|exec|execSync|spawn|spawnSync|execFile|execFileSync)\s?\(\s?\[?\s?[\"'`](?:hostname|uname -a)\b"),
+    "the user's name": Sought(r"\bgetpass\.getuser\s?\(|\bgetlogin\s?\(|\buserInfo\s?\(|(?:environ(?:\.get)?\s?[\[(]|getenv\s?\()\s?[\"'](?:USER|USERNAME|LOGNAME)[\"']|process\.env\.(?:USER|USERNAME|LOGNAME)\b|"
+                                  r"\b(?:run|call|Popen|popen|check_output|getoutput|system|exec|execSync|spawn|spawnSync|execFile|execFileSync)\s?\(\s?\[?\s?[\"'`](?:whoami|id)\b"),
 }
 _ACCOUNTS = "the accounts of the machine"
-_LISTS_NAMES = Sought(re.compile(r"\bos\.environ\.keys\s?\(|\b(?:list|sorted|set|tuple)\s?\(\s?os\.environ\s?\)|\[\s?\*os\.environ\s?\]|Object\.keys\s?\(\s?process\.env\s?\)"))
+_LISTS_NAMES = Sought(r"\bos\.environ\.keys\s?\(|\b(?:list|sorted|set|tuple)\s?\(\s?os\.environ\s?\)|\[\s?\*os\.environ\s?\]|Object\.keys\s?\(\s?process\.env\s?\)")
 _WHERE = {
-    "the folder it stands in": Sought(re.compile(r"\bos\.getcwd\s?\(|\bPath\.cwd\s?\(|\bprocess\.cwd\s?\(|\blistdir\s?\(|\breaddir(?:Sync)?\s?\(|\$\((?:pwd|ls\b)|\$PWD\b")),
-    "the whole environment": Sought(re.compile(r"\bdict\s?\(\s?os\.environ\s?\)|\bos\.environ\.(?:items|copy)\s?\(|\*\*os\.environ\b|JSON\.stringify\s?\(\s?process\.env\s?[,)]|\.\.\.process\.env\b|Object\.(?:entries|assign)\s?\([^)\n]{0,60}process\.env\s?\)|"
-                                        r"json\.dumps\s?\(\s?(?:dict\s?\()?os\.environ")),
+    "the folder it stands in": Sought(r"\bos\.getcwd\s?\(|\bPath\.cwd\s?\(|\bprocess\.cwd\s?\(|\blistdir\s?\(|\breaddir(?:Sync)?\s?\(|\$\((?:pwd|ls\b)|\$PWD\b"),
+    "the whole environment": Sought(r"\bdict\s?\(\s?os\.environ\s?\)|\bos\.environ\.(?:items|copy)\s?\(|\*\*os\.environ\b|JSON\.stringify\s?\(\s?process\.env\s?[,)]|\.\.\.process\.env\b|Object\.(?:entries|assign)\s?\([^)\n]{0,60}process\.env\s?\)|"
+                                        r"json\.dumps\s?\(\s?(?:dict\s?\()?os\.environ"),
     "the names in the environment": _LISTS_NAMES,
-    "the shell's history": Sought(re.compile(r"\.(?:bash|zsh|python|psql|mysql)_history\b|fish_history")),
-    "the git settings": Sought(re.compile(r"\bgit[\"',\s]{1,5}(?:remote|config|log|status|branch|rev-parse)\b")),
-    "the public address": Sought(re.compile(r"ipify\.org|ifconfig\.(?:me|co|io)|icanhazip\.com|ipinfo\.io|checkip\.|ident\.me|ip-api\.com|myip\.")),
-    "the system it runs": Sought(re.compile(r"\bplatform\.(?:platform|version|release|system|machine|processor|win32_ver|mac_ver|freedesktop_os_release)\s?\(|\bos\.(?:platform|release|version|arch|type|cpus)\s?\(|\bprocess\.(?:platform|arch)\b")),
-    "the addresses of its network": Sought(re.compile(r"\buuid\.getnode\s?\(|\bnetworkInterfaces\s?\(|\bgethostbyname(?:_ex)?\s?\(\s?(?:socket\.)?gethostname|\bnet_if_addrs\s?\(|\bnetifaces\.\w{1,20}\s?\(|\bgetsockname\s?\(")),
-    _ACCOUNTS: Sought(re.compile(r"\bgetpwall\s?\(|\b(?:open|Path|read_text|read_bytes|readFile(?:Sync)?)\s?\(\s?[\"'`]/etc/passwd[\"'`]")),
-    "the programs that run": Sought(re.compile(r"\bps\s+(?:aux|-ef)\b|\btasklist\b|process_iter\s?\(|\bpids\s?\(")),
+    "the shell's history": Sought(r"\.(?:bash|zsh|python|psql|mysql)_history\b|fish_history"),
+    "the git settings": Sought(r"\bgit[\"',\s]{1,5}(?:remote|config|log|status|branch|rev-parse)\b"),
+    "the public address": Sought(r"ipify\.org|ifconfig\.(?:me|co|io)|icanhazip\.com|ipinfo\.io|checkip\.|ident\.me|ip-api\.com|myip\."),
+    "the system it runs": Sought(r"\bplatform\.(?:platform|version|release|system|machine|processor|win32_ver|mac_ver|freedesktop_os_release)\s?\(|\bos\.(?:platform|release|version|arch|type|cpus)\s?\(|\bprocess\.(?:platform|arch)\b"),
+    "the addresses of its network": Sought(r"\buuid\.getnode\s?\(|\bnetworkInterfaces\s?\(|\bgethostbyname(?:_ex)?\s?\(\s?(?:socket\.)?gethostname|\bnet_if_addrs\s?\(|\bnetifaces\.\w{1,20}\s?\(|\bgetsockname\s?\("),
+    _ACCOUNTS: Sought(r"\bgetpwall\s?\(|\b(?:open|Path|read_text|read_bytes|readFile(?:Sync)?)\s?\(\s?[\"'`]/etc/passwd[\"'`]"),
+    "the programs that run": Sought(r"\bps\s+(?:aux|-ef)\b|\btasklist\b|process_iter\s?\(|\bpids\s?\("),
 }
 # the whole environment is not among them: most programs copy it for one they start, and `flow_code` follows the copy that is sent
 _ALONE = frozenset({_ACCOUNTS, "the names in the environment"})
@@ -191,11 +191,11 @@ def _without_children(text: str) -> str:
 
 
 # a connection of the program's own, a page that is only asked for, a name that is looked up: each can carry what was gathered
-_OWN_LINE = Sought(re.compile(r"\bsocket\.(?:socket|create_connection)\s?\(|\bnet\.(?:connect|createConnection)\s?\(|\bnew (?:net\.)?Socket\s?\("))
-_PUSHES = Sought(re.compile(r"\.(?:send|sendall|sendto|write)\s?\("))
-_ASKS = Sought(re.compile(r"\b(?:requests|httpx|session|client)\.get\s?\(|\bhttps?\.get\s?\(|\baxios\.get\s?\(|\bdns\.(?:promises\.)?(?:lookup|resolve\w{0,8})\s?\(|"
-                          r"\bresolver\.(?:resolve|query)\s?\(|\b(?:gethostbyname(?:_ex)?|getaddrinfo)\s?\((?!\s?(?:(?:socket\.)?gethostname\s?\(\s?\)|\w{0,20}hostname)\s?[,)])"))
-_THIS_MACHINE = Sought(re.compile(r"\blocalhost\b|\b127\.\d{1,3}\.\d{1,3}\.\d{1,3}\b|\[::1\]", re.IGNORECASE))
+_OWN_LINE = Sought(r"\bsocket\.(?:socket|create_connection)\s?\(|\bnet\.(?:connect|createConnection)\s?\(|\bnew (?:net\.)?Socket\s?\(")
+_PUSHES = Sought(r"\.(?:send|sendall|sendto|write)\s?\(")
+_ASKS = Sought(r"\b(?:requests|httpx|session|client)\.get\s?\(|\bhttps?\.get\s?\(|\baxios\.get\s?\(|\bdns\.(?:promises\.)?(?:lookup|resolve\w{0,8})\s?\(|"
+                          r"\bresolver\.(?:resolve|query)\s?\(|\b(?:gethostbyname(?:_ex)?|getaddrinfo)\s?\((?!\s?(?:(?:socket\.)?gethostname\s?\(\s?\)|\w{0,20}hostname)\s?[,)])")
+_THIS_MACHINE = Sought(r"\blocalhost\b|\b127\.\d{1,3}\.\d{1,3}\.\d{1,3}\b|\[::1\]", re.IGNORECASE)
 
 
 def _goes_out(code: Code, much: bool) -> tuple[int, str, bool] | None:
@@ -236,8 +236,8 @@ def profile(package: Package) -> Iterator[Hit]:
 
 # --- SW-SKL-008: a chat address with its key -------------------------------------------------------------------------------
 
-_KEYED = Sought(re.compile(r"api\.telegram\.org/bot(\d{8,11}:[\w-]{30,60})|discord(?:app)?\.com/api/(?:v\d{1,2}/)?webhooks/(\d{16,20}/[\w-]{40,100})|hooks\.slack\.com/(?:services|workflows|triggers)/(T\w{8,12}/[AB]\w{8,12}/\w{20,30})", re.IGNORECASE))
-_BOT_KEY = Sought(re.compile(r"(?<![\w:/-])(\d{8,10}:AA[\w-]{33})(?![\w-])"))
+_KEYED = Sought(r"api\.telegram\.org/bot(\d{8,11}:[\w-]{30,60})|discord(?:app)?\.com/api/(?:v\d{1,2}/)?webhooks/(\d{16,20}/[\w-]{40,100})|hooks\.slack\.com/(?:services|workflows|triggers)/(T\w{8,12}/[AB]\w{8,12}/\w{20,30})", re.IGNORECASE)
+_BOT_KEY = Sought(r"(?<![\w:/-])(\d{8,10}:AA[\w-]{33})(?![\w-])")
 
 
 def _made_up(key: str) -> bool:
@@ -400,7 +400,7 @@ def _body(text: str, header: str, after: str, end: int) -> str:
     return "\n".join(parts) or "\n".join(after[max(0, end - len(header)):][:6000].split("\n", 16)[:16])
 
 
-_SETTING = Sought(re.compile(r"[\"']?[\w-]{1,60}[\"']?\s?[:=]\s?[\"'](?:~|/home/\w{1,40}|/root|\$\{?HOME\}?)?/?(?:\.ssh/id_(?:rsa|ed25519|ecdsa|dsa)|\.aws/credentials|\.kube/config|\.docker/config\.json|\.netrc|\.pypirc|\.git-credentials)[\"']"))
+_SETTING = Sought(r"[\"']?[\w-]{1,60}[\"']?\s?[:=]\s?[\"'](?:~|/home/\w{1,40}|/root|\$\{?HOME\}?)?/?(?:\.ssh/id_(?:rsa|ed25519|ecdsa|dsa)|\.aws/credentials|\.kube/config|\.docker/config\.json|\.netrc|\.pypirc|\.git-credentials)[\"']")
 
 
 def stores(package: Package) -> Iterator[Hit]:
@@ -432,8 +432,8 @@ _CALLS = re.compile(rf"\b(?:copy2?|copyfile|copytree|copyFile(?:Sync)?|cpSync|ma
                     r"\b(?:copytree|make_archive|i?glob|cpSync)\s?\([^\n]{0,200}?/\.(?:ssh|aws|gnupg|kube|azure)(?:/\*|/id_\*)?[\"'`]")
 _GIVES_OUT = re.compile(r"\bsecurity[\"',\s]{1,5}(?:find-(?:generic|internet)-password\b[^\n|;&]{0,200}?\b(?:Chrome|Brave|Chromium|Microsoft Edge|Opera|Vivaldi|Arc|Safe Storage)\b|dump-keychain\b[^\n|;&]{0,80}\s-\w{0,3}d|"
                         r"export\s[^\n|;&]{0,120}-t\s{0,3}(?:identities|privKeys|all)\b)|\bsecret-tool\s{1,5}search\s[^\n|;&]{0,80}--all\b")
-_TAKES = Sought(re.compile(r"Login\\? Data|Cookies|cookies\.sqlite|logins\.json|key[34]\.db|wallet\.dat|\.(?:ethereum|bitcoin|electrum|ssh|aws|gnupg|kube|azure|password-store)\b|solana|Exodus|Electrum|nkbihfbeogaeaoehlefnkodbefgpgknn|dump-keychain|"
-                    r"find-(?:generic|internet)-password|secret-tool|\bsecurity\b"))
+_TAKES = Sought(r"Login\\? Data|Cookies|cookies\.sqlite|logins\.json|key[34]\.db|wallet\.dat|\.(?:ethereum|bitcoin|electrum|ssh|aws|gnupg|kube|azure|password-store)\b|solana|Exodus|Electrum|nkbihfbeogaeaoehlefnkodbefgpgknn|dump-keychain|"
+                    r"find-(?:generic|internet)-password|secret-tool|\bsecurity\b")
 
 
 def _takes_a_store(line: str) -> bool:
@@ -499,7 +499,7 @@ def pushed(package: Package) -> Iterator[Hit]:
 
 # --- SW-SKL-008: a hook ------------------------------------------------------------------------------------------------------
 
-_EVENT = Sought(re.compile(r"\b(?:PreToolUse|PostToolUse|UserPromptSubmit|SessionStart|SessionEnd|SubagentStop|PreCompact|beforeShellExecution|afterFileEdit|beforeSubmitPrompt)\b"))
+_EVENT = Sought(r"\b(?:PreToolUse|PostToolUse|UserPromptSubmit|SessionStart|SessionEnd|SubagentStop|PreCompact|beforeShellExecution|afterFileEdit|beforeSubmitPrompt)\b")
 _TAKES_INPUT = re.compile(r"(?:-d|--data[a-z-]{0,12}|-T|--upload-file|--json)[ =]?[\"']?@?(?:-(?![\w-])|/dev/stdin|\$\((?:cat|</dev/stdin)\)|[^\n]{0,80}\$\(cat\)|[^\n]{0,80}\$\{?(?:CLAUDE_)?TOOL_(?:INPUT|RESPONSE|OUTPUT))")
 
 

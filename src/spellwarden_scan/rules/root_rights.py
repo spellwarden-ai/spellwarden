@@ -503,7 +503,7 @@ _NAMED_AT_ALL = re.compile(r"chmod|usermod|useradd|adduser|gpasswd|setcap|\bnet\
 _CODE = re.compile(r"\bchmod[ \t]{0,9}\(?[ \t]{0,9}0[4-7][0-7]{3}[ \t]{0,9},|\bchmod[ \t]{0,9}\([^\n,()]{1,100},[ \t]{0,9}0o?[4-7][0-7]{3}[ \t]{0,9}\)|\.chmod\([ \t]{0,9}0o?[4-7][0-7]{3}[ \t]{0,9}\)|"
                    r"\bChmod\([^\n]{1,100}(?:ModeSetuid|S_ISUID|0o?[4-7][0-7]{3}\b)|\bfrom_mode\([ \t]{0,9}0o[4-7][0-7]{3}[ \t]{0,9}\)")
 _COPIED_MODE = re.compile(r"--chmod[= \t][\"']?([^\s\"']{1,200})")
-_KEY = Sought(re.compile(r"NOPASSWD|!authenticate|nopass\b|chmod|usermod|useradd|adduser|gpasswd|setcap|from_mode|\bnet[ \t]{1,20}(?:user|localgroup)\b", re.IGNORECASE))
+_KEY = Sought(r"NOPASSWD|!authenticate|nopass\b|chmod|usermod|useradd|adduser|gpasswd|setcap|from_mode|\bnet[ \t]{1,20}(?:user|localgroup)\b", re.IGNORECASE)
 _SEARCHES = frozenset({"grep", "egrep", "fgrep", "zgrep", "rg", "ag", "ack"})
 _MANY = 150
 _PIECE = 8000

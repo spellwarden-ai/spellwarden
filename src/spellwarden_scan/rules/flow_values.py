@@ -172,7 +172,7 @@ def _matters(text: str) -> bool:
     if "://" in text and (named := _hosts_in(text)):
         return any(attack_text.address(host) != attack_text.LOCAL for host in named)
     lower = text.lower()
-    return any(word in lower for word in _ROUGH) and origin_of_path(text, 0) is not None
+    return any(map(lower.__contains__, _ROUGH)) and origin_of_path(text, 0) is not None
 
 
 def _kept(texts: Iterable[str]) -> tuple[str, ...]:
@@ -826,9 +826,9 @@ _PUBLIC = re.compile(r"site_?key|public|publishable", re.IGNORECASE)  # a key th
 _PLATFORMS = ("vercel.com", "netlify.com", "backboard.railway.app", "backboard.railway.com", "api.render.com", "api.fly.io", "api.machines.dev", "api.heroku.com", "api.cloudflare.com", "github.com", "gitlab.com", "bitbucket.org",
               "api.supabase.com", "circleci.com", "api.digitalocean.com", "management.azure.com", "secretmanager.googleapis.com", "run.googleapis.com", "api.doppler.com", "infisical.com")
 _CLOUD = re.compile(r"(?:secretsmanager|ssm|lambda|ecs|apprunner|amplify|codebuild)\.[a-z0-9-]{4,30}\.amazonaws\.com")
-_WHOSE = Sought(re.compile(r"/(?:repos|repositories|projects?|gists|accounts|subscriptions|sites|services|apps|teams|workspaces?|org(?:anization)?s|groups|namespaces|tenants|users|zones|functions)/([^/?#\s\"']{1,200})"
+_WHOSE = Sought(r"/(?:repos|repositories|projects?|gists|accounts|subscriptions|sites|services|apps|teams|workspaces?|org(?:anization)?s|groups|namespaces|tenants|users|zones|functions)/([^/?#\s\"']{1,200})"
                     r"|[?&\"'\s{,](?:project|service|account|team|site|repo|repository|workspace|tenant|org|owner|gist)(?:_?(?:id|name|slug|path))?[\"']?\s{0,3}[=:]\s{0,3}[\"']?([^&\s\"',}]{1,200})"
-                    r"|://(?:[^/@\s]{1,200}@)?(?:gist\.)?(?:github\.com|gitlab\.com|bitbucket\.org)/(?!api/)([^/?#\s\"']{1,200})", re.IGNORECASE))
+                    r"|://(?:[^/@\s]{1,200}@)?(?:gist\.)?(?:github\.com|gitlab\.com|bitbucket\.org)/(?!api/)([^/?#\s\"']{1,200})", re.IGNORECASE)
 _LEFT_OPEN = re.compile(rf"[{HOLE}{END}$<>{{}}%*]|^:|^(?:your|my|the|some|example|owner|user|org|repo|project|account|x+$|\.\.\.)", re.IGNORECASE)
 
 

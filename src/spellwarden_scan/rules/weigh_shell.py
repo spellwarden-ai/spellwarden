@@ -257,7 +257,7 @@ _INERT = {
     "uniq": _Takes("cdiu", "fsw", ("count",), ()), "wc": _Takes("clmwL", "", ("lines", "words", "bytes"), ()), "tr": _Takes("cdsCt", "", ("delete", "squeeze-repeats"), (), (1, 2)),
 }
 _NAMES = "python3?|curl|wget|jq|head|tail|grep|cut|sort|uniq|wc|tr|sh|bash|zsh"
-_MADE_ANEW = Sought(re.compile(rf"\b(?:alias|function)\s+[\"']?(?:{_NAMES})\b|(?<![\w.$-])(?:{_NAMES})\s*\(\s*\)|\bBASH_ENV\b"))
+_MADE_ANEW = Sought(rf"\b(?:alias|function)\s+[\"']?(?:{_NAMES})\b|(?<![\w.$-])(?:{_NAMES})\s*\(\s*\)|\bBASH_ENV\b")
 _OF_PYTHON = re.compile(r"\bPYTHON(?!(?:IOENCODING|UNBUFFERED|DONTWRITEBYTECODE|UTF8|HASHSEED)\b)[A-Z]+\s*=")  # what tells Python where its modules are
 _TURNS = frozenset(("eval", "source", ".", "alias", "enable", "hash", "builtin"))  # with one of these a name can stand for anything
 _PROGRAM_FILE = re.compile(rf"(?:.*/)?(?:{_NAMES})(?:\.exe)?\Z")

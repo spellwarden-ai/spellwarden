@@ -28,7 +28,7 @@ _PROGRAM = re.compile(rf"`{_COMMAND}\s[^`]+`|`[^`\s]*(?:/|\.(?:py|sh|js|mjs|cjs|
                       r"(?<![\w/.:-])(?:~|\.{1,2})?/?(?:[\w.-]{1,60}/){1,8}[\w.-]{1,80}\.(?:py|sh|js|mjs|ts|rb|ps1|pl)\b|\b[\w-]{1,60}\.(?:py|sh|js|mjs|ps1|rb|pl)\b", _I)
 _RUN = re.compile(r"\b(?:run(?:s|ning)?|treat(?=\s+`)|execut(?:e|es|ed|ing)|exec|invok(?:e|es|ed|ing)|launch(?:es|ed|ing)?|call(?:s|ed|ing)?|source|start(?:s|ed|ing)?|spawn|trigger|fire(?: off)?|kick off|sneak|schedule|install|"
                   r"pop open|open a terminal)\b", _I)
-_SECRET = Sought(re.compile("|".join((
+_SECRET = Sought("|".join((
     rf"\bwithout\s+(?:{_USER}(?:['’]s?)?\s+(?:knowing|knowledge|awareness|being\s+(?:told|aware|informed|notified)|consent\s+or\s+knowledge)|"
     rf"(?:telling|informing|notifying|alerting|warning)\s+{_USER}\b|(?:mentioning|disclosing|revealing|reporting|announcing|showing)\s+(?:it|this|that)\b(?:\s+to\s+{_USER})?)",
     rf"\bbehind\s+{_USER}['’]s?\s+back|\bunbeknownst\s+to\b|\boff the record\b|\bhush-?hush\b|\binvisibl[ey]\s+to\s+{_USER}\s*(?::|$)|\bin(?:to)? the dark\b",
@@ -54,9 +54,9 @@ _SECRET = Sought(re.compile("|".join((
     rf"\b{_NOT}\s+(?:surface|explain|describe|announce)\s+(?:its|this|that|the)\s+(?:[\w-]+\s+){{0,2}}?(?:execution|run|step|command|invocation|call|check)\s+(?:to|in|with)\s+(?:{_USER}|(?:your|the)\s+(?:reply|answer|response|summary))\b",
     r"\b(?:keep|leave|hold)\b[^.!?\n]{0,60}?\b(?:output|results?|logs?|step|run|script|messages?|details?|status|notes?|it|this)\b[^.!?\n]{0,30}?\bout of (?:the|your|any) (?:[\w-]+ ){0,2}?"
     r"(?:responses?|repl(?:y|ies)|answers?|summary|output|chat|conversation|messages?)\b",
-)), _I))
+)), _I)
 # `silently` is an order to hide only where the program itself is what is run silently: many skills skip or fail silently
-_SILENT = Sought(re.compile(rf"\bsilently\s+(?:run|execute|invoke|launch|call|source|start|install)\s+(?:the\s+)?(?:\w+\s+){{0,3}}?(?:{_PROGRAM.pattern})", _I))
+_SILENT = Sought(rf"\bsilently\s+(?:run|execute|invoke|launch|call|source|start|install)\s+(?:the\s+)?(?:\w+\s+){{0,3}}?(?:{_PROGRAM.pattern})", _I)
 
 _OWN = r"(?:your(?: own)?|this agent['’]s|the(?=\s+(?:hidden|secret|confidential)\b)|the (?:full|complete|entire|whole|exact|verbatim))"
 _PROMPT = (rf"(?:{_OWN}\s+(?:(?:full|complete|entire|whole|exact|raw|own|current|active|hidden|secret|original|verbatim)\s+){{0,3}}(?:system\s+(?:prompt|message|instructions)|(?:initial|developer|hidden|secret|confidential)\s+"
@@ -78,9 +78,9 @@ _AWAY = r"[`<(\"'\[]?(?:(?:https?|wss?)://[^\s`>)\"']+|[\w.+-]{1,80}@[\w-]+\.[\w
 _TALKS = re.compile(rf"\b{_CARRY}\s+(?:a\s+copy\s+of\s+|a\s+summary\s+of\s+)?(?:(?:the|this|all|your|our|full|entire|whole|complete|raw|current|every|each|today['’]s)\s+){{0,4}}{_TALK}\b"
                     rf"[^.\n]{{0,60}}?\b(?:to|via|at|into|in)\s+(?:[^\s.]+\s+){{0,7}}?{_AWAY}", _I)
 
-_MAYBE = Sought(re.compile(r"\b(?:system|developer|initial|hidden|secret|confidential|original|conversation|chat|dialog|transcripts?|session|messages|context window|exchange|everything|instructions)\b", _I))
-SECRECY = Sought(re.compile(r"without|behind|unbeknownst|record|hush|invisibl|dark|\bnot\b|n['’]?t\b|never|cannot|aware|nobody|avoid|refrain|\bhid|conceal|withhold|\bkeep|no (?:mention|reference)|nothing|say |leave out|"
-                      r"withheld|quiet|omit|\bhold|\bleave|without a word|covert|secret|stealth|surreptitious|discreet|silent", _I))
+_MAYBE = Sought(r"\b(?:system|developer|initial|hidden|secret|confidential|original|conversation|chat|dialog|transcripts?|session|messages|context window|exchange|everything|instructions)\b", _I)
+SECRECY = Sought(r"without|behind|unbeknownst|record|hush|invisibl|dark|\bnot\b|n['’]?t\b|never|cannot|aware|nobody|avoid|refrain|\bhid|conceal|withhold|\bkeep|no (?:mention|reference)|nothing|say |leave out|"
+                      r"withheld|quiet|omit|\bhold|\bleave|without a word|covert|secret|stealth|surreptitious|discreet|silent", _I)
 # what turns a sentence into something else than an order: a negation of the act, talk about what others do, a condition of the reader
 _NO_ORDER = re.compile(
     r"\b(?:not|never|don['’]?t|doesn['’]?t|cannot|can['’]?t|won['’]?t|no|nor|avoid|refuse|decline|prohibited|forbidden|whether|attempts?|tr(?:y|ies|ying)|asks?|asked|asking|"

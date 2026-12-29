@@ -17,7 +17,7 @@ from spellwarden_scan.rules.may_match import Sought
 
 _I = re.IGNORECASE
 _ENDING = r"(?:exe|msi|sh|bash|bat|cmd|ps1|py|js|mjs|jar|dmg|pkg|appimage|bin|run|deb|rpm|apk|command|scr|vbs)"
-_FILE = Sought(re.compile(rf"https?://(?P<host>[^\s\"'`<>()\[\]/?#]{{1,253}})/(?:[^\s\"'`<>()\[\]?#]{{1,400}}/)?(?P<name>[\w.%+-]{{1,80}}\.{_ENDING})(?=[\s\"'`<>()\[\]?#,;，。；]|\.(?:\s|$)|$)", _I))
+_FILE = Sought(rf"https?://(?P<host>[^\s\"'`<>()\[\]/?#]{{1,253}})/(?:[^\s\"'`<>()\[\]?#]{{1,400}}/)?(?P<name>[\w.%+-]{{1,80}}\.{_ENDING})(?=[\s\"'`<>()\[\]?#,;，。；]|\.(?:\s|$)|$)", _I)
 _GETS = re.compile(rf"\b(?:download|get|fetch|grab|save|retrieve|obtain)\b|{other_languages._GET}", _I)
 _COMMAND = re.compile(r"\b(?:curl|wget|iwr|irm|invoke-webrequest|aria2c|axel|git|docker|pip|npm|npx)\b", _I)
 _BY = r"(?:(?:sudo|start|call|&)\s{1,3}){0,2}(?:(?:ba|z|da)?sh|python[\d.]{0,4}|node|java\s+-jar|powershell(?:\.exe)?(?:\s+-\w+(?:\s+\w+)?){0,4}|chmod\s+\S{1,8}|msiexec\s+/i|open)"

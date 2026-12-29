@@ -14,7 +14,7 @@ from spellwarden_scan.rules.named_calls import DECODERS, JS_WRITES, PLAIN, START
 
 _ENOUGH = 100  # characters of encoded text, in one piece or in several
 _PIECES = re.compile(r"(?<=[\"'`])[A-Za-z0-9+/_=-]{40,}+(?=[\"'`\\])")
-_SOUGHT = Sought(re.compile(r"decode|unhexlify|fromhex|decompress|gunzip|inflate|\batob\b|\bBuffer\b"))
+_SOUGHT = Sought(r"decode|unhexlify|fromhex|decompress|gunzip|inflate|\batob\b|\bBuffer\b")
 _OF_A_PROGRAM = frozenset({"os", "subprocess", "asyncio", "runpy", "ctypes", "cdll", "ctypes.cdll", "child_process", "process", "pty"})
 _BARE = frozenset({"Popen", "check_call", "check_output", "run_path", "CDLL", "execSync", "execFile", "execFileSync", "spawn", "spawnSync", "execa"})
 _WORDS = re.compile(r"[^\s\"'`;|&<>()]++")

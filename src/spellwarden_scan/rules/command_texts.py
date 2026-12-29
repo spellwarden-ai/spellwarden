@@ -30,8 +30,8 @@ GIVEN = 300_000  # characters of the commands of one package that other rules re
 NEAR = 2000  # characters behind the start of a command in which its program is looked for
 _LANGUAGES = {"py": "python", "python3": "python", "js": "javascript", "mjs": "javascript", "cjs": "javascript", "jsx": "javascript", "node": "javascript", "ts": "typescript",
               "sh": "bash", "shell": "bash", "zsh": "bash", "console": "bash"}
-_CAN_RUN = Sought(re.compile(r"subprocess|\bos\b|popen|\bpty\b|child_process|\b_compile\b|exec|eval|spawn|system|__import__|import_module|getattr|builtins|__dict__|sys\s*\.\s*modules|globals|globalThis|constructor|"
-                      r"\bFunction(?:Type)?\b|\b(?:global|window|self)\s*\[|\bvm\b|commands|shelljs|require\s*\(\s*+(?![\"'`][^\"'`]*[\"'`]\s*\))|\bimport\s*\(|rmtree|rimraf|rmSync|\bfs\b|/dev/|\.unlink\(|\bextractall\b|\bcopytree\b|\bunpack_archive\b|symlink", re.IGNORECASE))
+_CAN_RUN = Sought(r"subprocess|\bos\b|popen|\bpty\b|child_process|\b_compile\b|exec|eval|spawn|system|__import__|import_module|getattr|builtins|__dict__|sys\s*\.\s*modules|globals|globalThis|constructor|"
+                      r"\bFunction(?:Type)?\b|\b(?:global|window|self)\s*\[|\bvm\b|commands|shelljs|require\s*\(\s*+(?![\"'`][^\"'`]*[\"'`]\s*\))|\bimport\s*\(|rmtree|rimraf|rmSync|\bfs\b|/dev/|\.unlink\(|\bextractall\b|\bcopytree\b|\bunpack_archive\b|symlink", re.IGNORECASE)
 _INLINE = re.compile(r"\b(?:python[\d.]*|node|nodejs|bun)\b", re.IGNORECASE)
 
 

@@ -30,7 +30,7 @@ _TURNS = (r"rot[-_]?13|fromhex|hex2bin|unhexlify|a2b_|base_?64_?decode|b(?:16|32
           r"\bcodecs\b|decompress|inflate|fromCharCode|fromCodePoint|\batob\b|\bchr\s*\((?!\s*(?:9|10|13|32|34|39|92)\s*\))|\bpack\s*\(?\s*[\"']|"
           r"\bunpack1?\b|\[::-1\]|\breverse\b(?!\s*=)|\bstrrev\b|\btranslate\s*\(|\bmaketrans\b|(?:\b|-[a-zA-Z0-9]{1,32})(?:tr|y)/[^/\n]{1,80}/|%c|\\u\{?[0-9a-fA-F]{2}")
 _TURNED = re.compile(_TURNS + r"|\\x[0-9a-fA-F]{2}|\\[0-7]{3}")
-_MAY = Sought(re.compile(r"base64|\bxxd\b|openssl|\brev\b|\btr\s|\\x[0-9a-fA-F]|\\0?[0-7]{3}|" + _TURNS))
+_MAY = Sought(r"base64|\bxxd\b|openssl|\brev\b|\btr\s|\\x[0-9a-fA-F]|\\0?[0-7]{3}|" + _TURNS)
 _NAMES_JOINED = re.compile(r"\$\{?\w{1,60}\}?[\"']{0,2}[$\w]|\w[\"']{0,2}\$\{?\w")
 _CODES = re.compile(r"\\(?:x[0-9a-fA-F]{1,2}|0?[0-7]{3}|u[0-9a-fA-F]{1,4})")
 _RUNS_C = re.compile(r"-[a-zA-Z]*c|--command")

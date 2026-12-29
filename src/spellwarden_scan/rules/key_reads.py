@@ -14,7 +14,7 @@ from spellwarden_scan.rules.may_match import Sought
 
 _JOIN = r"[\"'`)]{0,3}\s?[/\\,]{1,2}\s?[\"'`(]{0,3}"
 _OPENS_ALL = rf"(?:\.ssh{_JOIN}id_(?:rsa|ed25519|ecdsa|dsa)(?!\.pub)\b|\.aws{_JOIN}credentials\b|\.git-credentials\b|\.config{_JOIN}gcloud{_JOIN}(?:credentials\.db|access_tokens\.db)|\.azure{_JOIN}accessTokens\.json|User Data{_JOIN}(?:Default|Profile \d){_JOIN}Login Data\b|google-chrome{_JOIN}Default{_JOIN}Login Data\b)"
-_KEY_PLACE = Sought(re.compile(_OPENS_ALL, re.IGNORECASE))
+_KEY_PLACE = Sought(_OPENS_ALL, re.IGNORECASE)
 _READ_CALL = r"(?:(?<![\w.])(?:open|Path)|\bio\.open|\baiofiles\.open|\breadFile(?:Sync)?|\bcopyFile(?:Sync)?|\bcpSync|\bcreateReadStream|\bBun\.file|\bDeno\.readTextFile(?:Sync)?|\b\w{0,30}(?:read|load|slurp|hash|digest|encrypt|upload|content)\w{0,30})\s?\("
 _READ_OF = r"\)?\.(?:read_text|read_bytes|open)\s?\("
 _GIVEN_NAME = re.compile(r"^[ \t]*(?:(?:const|let|var|export|static|final)\s+){0,2}(?:self\.|this\.)?(\w{1,60})\s?(?::[^=\n]{1,60})?=(?!=)|[\"'](\w{1,60})[\"']\s?:\s?[^\n]{0,20}$")

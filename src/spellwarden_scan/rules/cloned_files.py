@@ -63,7 +63,7 @@ class Hit:
     mild: bool = False  # the skill's own repository, or one that an agent only reads
 
 
-_ANY = Sought(re.compile(r"\bclone\b|\bsubmodule\b|\bdegit\b|\btiged\b|\bsvn\b|\bremote\s+add\b", re.IGNORECASE))
+_ANY = Sought(r"\bclone\b|\bsubmodule\b|\bdegit\b|\btiged\b|\bsvn\b|\bremote\s+add\b", re.IGNORECASE)
 _SPAN = re.compile(r"`([^`\n]{2,})`")
 _COMMAND = re.compile(r"\s|^\./|\.(?:sh|bash|py|js|mjs|ps1|rb|pl)$")  # a span that is one word names a place, unless the word is a script
 _VALUED = frozenset({"--branch", "--revision", "--depth", "--origin", "--config", "--reference", "--separate-git-dir", "--template", "--jobs", "--filter", "--shallow-since", "--shallow-exclude", "--upload-pack",

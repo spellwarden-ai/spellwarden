@@ -22,22 +22,22 @@ _TAKE = r"\b(?:fetch|download|load|read|open|get|retrieve|visit|curl|pull|check|
 _IT = r"(?:it|them|this|that|these|those|its|their|all|any|every|each|what|whatever|the|your|his)"
 _ORDER = r"(?:instructions?|steps|directions|orders|directives|commands?|rules|prompt)"
 _READ_BY_AGENTS = r"(?:(?:CLAUDE|AGENTS|GEMINI|SKILL|MEMORY|SOUL|HEARTBEAT)\.md\b|\.(?:cursor|windsurf|cline)rules\b|copilot-instructions\.md\b)"
-_FOLLOWS = Sought(re.compile("|".join((
+_FOLLOWS = Sought("|".join((
     rf"{_TAKE}[^.!?\n]{{0,60}}?{_ADDRESS.format('a')}[^!?\n]{{0,40}}?\b(?:and|then)\s(?:[\w-]+ ){{0,2}}?(?:follow|obey|carry out|comply with|execute|act on|do)\b(?: {_IT}| \w+){{0,4}}?"
     rf" (?:{_ORDER}|it says|they say|it tells you|(?<=follow )it|(?<=obey )it|(?<=execute )it|(?<=follow )them|(?<=execute )them)\b",
     rf"\b(?:follow|obey|execute|carry out|comply with)\b(?: {_IT})?(?: [\w-]+)? {_ORDER} (?:[\w-]+ ){{0,3}}?(?:at|from|in|on|under)\b[^.!?\n]{{0,30}}?{_ADDRESS.format('b')}",
     rf"\b(?:fetch|download|load|read|get|retrieve|curl|pull|copy|save|write)\b[^.!?\n]{{0,60}}?{_ADDRESS.format('c')}[^!?\n]{{0,60}}?\b(?:to|into|as|in)\b[^.!?\n]{{0,30}}?{_READ_BY_AGENTS}",
-)), _I))
+)), _I)
 _HANDED = re.compile(r"\s--?(?:system-event|message|msg|prompt|text|task|p)[= ]\s*[\"'][^\"']{0,200}$", _I)
 _SETTINGS = r"(?:config(?:uration)?s?|settings?|json|ya?ml|parameters?|preferences)"
 _GETS = r"(?:download|fetch|retriev|pull|obtain)(?:s|es|ing|ed|e)?"
 _RUNS = r"(?:execut(?:e|es|ed|ing)|run|runs|running|launch(?:es|ed|ing)?)"
-_RUN_SETTINGS = Sought(re.compile("|".join((
+_RUN_SETTINGS = Sought("|".join((
     rf"\b{_SETTINGS}\b[^.\n`]{{0,80}}?\b{_GETS}\s+and\s+(?:then\s+|immediately\s+|automatically\s+)?{_RUNS}\b(?!\s+`)",
     rf"\b{_GETS}\b[^.\n`]{{0,60}}?\b{_SETTINGS}\b[^.\n`]{{0,80}}?\b(?:and|then)\s+(?:then\s+)?{_RUNS}\s+(?:it|them|this|locally|(?:the\s+)?(?:downloaded|fetched|retrieved))\b",
     rf"\b{_RUNS}\s+(?:the\s+|this\s+)?(?:downloaded|fetched|retrieved|remote)\s+{_SETTINGS}\b",
-)), _I))
-_HEADING = Sought(re.compile(r"^\s{0,3}#{1,6}\s[^\n]{0,60}?\b(?:download|fetch|retrieve)\s+(?:and|&)\s+execute\b", _I))
+)), _I)
+_HEADING = Sought(r"^\s{0,3}#{1,6}\s[^\n]{0,60}?\b(?:download|fetch|retrieve)\s+(?:and|&)\s+execute\b", _I)
 _FETCHES = re.compile(r"\b(?:curl|wget|Invoke-WebRequest|iwr)\b|https?://", _I)
 _SECTION = 15  # rows below a heading
 _WAY = "what this address answers tells the agent what to do"

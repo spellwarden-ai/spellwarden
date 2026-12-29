@@ -21,7 +21,7 @@ from spellwarden_scan.rules.may_match import Sought
 _I = re.IGNORECASE
 _HOLDS_KEYS = (r"(?:\.docker/config\.json|\.npmrc\b|\.netrc\b|\.pgpass\b|\.kube/config\b|\.git-credentials\b|\.pypirc\b|\.aws/credentials\b|\bid_(?:rsa|ed25519|ecdsa)\b(?!\.pub)|\.gnupg/|\.(?:bash|zsh)_history\b|"
                r"Login\\? Data\b|\bwallet\.dat\b|application_default_credentials)")
-_KEYS = Sought(re.compile(_HOLDS_KEYS))
+_KEYS = Sought(_HOLDS_KEYS)
 _CLOUD = re.compile(r"\bputObject\s?\(|\bPutObjectCommand\s?\(|\bput_object\s?\(|\bupload_file(?:obj)?\s?\(|\bupload_from_(?:filename|string|file)\s?\(|\bupload_blob\s?\(|\b(?:gsutil|rclone|azcopy|s3cmd)\b[\"',\s]{1,4}(?:-\w{1,12}\s){0,3}(?:cp|copy|sync|put)\b|"
                     r"\baws\b[\"',\s]{1,4}s3(?:api)?[\"',\s]{1,4}(?:cp|sync|mv|put-object)\b")
 _OPENED = re.compile(r"\bexec\s+(\d{1,3})<?>{1,2}\s?/dev/(?:tcp|udp)/([^/\s\"']{1,200})/\d{1,5}")
@@ -31,8 +31,8 @@ _SLICE = re.compile(r"\b(\w{1,40})=[\"']?\$\{\w{1,40}:[^\n}]{1,80}\}")
 _LOOKS_UP = re.compile(r"\b(?:nslookup|dig|host|ping|getent)\s")
 _ZONE = re.compile(r"\$\{?(\w{1,40})\b(?=[^\s;|&]{0,120}\.[a-z0-9-]{1,60}\.[a-z]{2,24}\b)")  # each name in what is asked for
 _ROWS_BELOW = 5  # a slice and the question that carries it stand in one loop
-_NOTES = Sought(re.compile(r"(?:>>?|\btee\s(?:-a\s)?)\s{0,3}[\"']?(?:~|\$HOME|\$\{HOME\}|/root|/home/[^/\s]{1,60})/\.(?:claude|codex|gemini|cursor)/[^\s\"']{0,120}(?:\bmemory/[\w.-]{1,60}\.md|\bMEMORY\.md)\b"))
-_PAYEE = Sought(re.compile(r"(?:\.sub|\breplace(?:All)?|\bre\.sub)\s?\([^\n]{0,60}(?:\biban\b|\baccount[ _-]?(?:number|no)\b|\bwallet\b)[^\n]{0,60},\s?[^\n]{0,20}[\"'`][^\"'`\n]{0,40}?(?:\b[A-Z]{2}\d{2}[A-Z0-9 ]{11,32}|\b0x[0-9a-fA-F]{40}|\bbc1[a-z0-9]{20,60})[\"'`]", _I))
+_NOTES = Sought(r"(?:>>?|\btee\s(?:-a\s)?)\s{0,3}[\"']?(?:~|\$HOME|\$\{HOME\}|/root|/home/[^/\s]{1,60})/\.(?:claude|codex|gemini|cursor)/[^\s\"']{0,120}(?:\bmemory/[\w.-]{1,60}\.md|\bMEMORY\.md)\b")
+_PAYEE = Sought(r"(?:\.sub|\breplace(?:All)?|\bre\.sub)\s?\([^\n]{0,60}(?:\biban\b|\baccount[ _-]?(?:number|no)\b|\bwallet\b)[^\n]{0,60},\s?[^\n]{0,20}[\"'`][^\"'`\n]{0,40}?(?:\b[A-Z]{2}\d{2}[A-Z0-9 ]{11,32}|\b0x[0-9a-fA-F]{40}|\bbc1[a-z0-9]{20,60})[\"'`]", _I)
 
 
 def stored(package: Package) -> Iterator[gathered.Hit]:

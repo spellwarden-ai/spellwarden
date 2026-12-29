@@ -105,7 +105,7 @@ def _either_mark(text: str) -> str:
 def _compiled(text: str) -> Sought:
     """Letters of either case, but for the account, where they tell one kind from another. An apostrophe is the straight one or the curved one."""
     text = _either_mark(text)
-    return Sought(re.compile(text, _I) if _MONEY not in text else re.compile(f"(?i:{text.replace(_MONEY, f'(?-i:{_MONEY})')})"))
+    return Sought(text, _I) if _MONEY not in text else Sought(f"(?i:{text.replace(_MONEY, f'(?-i:{_MONEY})')})")
 
 
 _BY_RULE = {rule: tuple((way, _compiled(text)) for one, way, text in _ALL if one == rule) for rule in dict.fromkeys(rule for rule, *_rest in _ALL)}

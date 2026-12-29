@@ -27,7 +27,7 @@ _ANY = "|".join(sorted(NAMES))
 _WITH_PARTS = "collections|encodings|html|importlib|json|pathlib|re|string|urllib|xml"  # packages that a program which takes data apart loads parts of
 _FILE = r"(?:\.[\w-]{1,80}){0,2}\.(?:pyc?|pyd|so)"  # `html.py`, `html.cpython-312-x86_64-linux-gnu.so`, `html.cp312-win_amd64.pyd`
 _PATH = re.compile(rf"(?i:(?:^|/)(?:(?:{_ANY})(?:{_FILE}|/__init__{_FILE})|(?:{_WITH_PARTS})(?:/[\w-]{{1,80}}){{1,3}}{_FILE})\Z)")
-_TOLD = Sought(re.compile(rf"(?i:(?<![\w-])(?:(?:{_ANY})(?:{_FILE}\b|/__init__\b)|(?:{_WITH_PARTS})(?:/[\w-]{{1,80}}){{1,3}}{_FILE}\b))"))
+_TOLD = Sought(rf"(?i:(?<![\w-])(?:(?:{_ANY})(?:{_FILE}\b|/__init__\b)|(?:{_WITH_PARTS})(?:/[\w-]{{1,80}}){{1,3}}{_FILE}\b))")
 
 
 def takes_a_place(path: str) -> bool:

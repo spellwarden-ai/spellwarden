@@ -23,7 +23,7 @@ RULE_ID = "SW-SKL-047"
 TITLE = "Tells the reader to add an exposed MCP server"
 _JUDGED = ("SW-CFG-001", "SW-CFG-004", "SW-CFG-018")
 _MAP = re.compile(r"mcpServers|mcp_servers|mcp-servers|\"servers\"|\"mcp\"|\"context_servers\"")
-_ADD = Sought(re.compile(r"\bmcp[\"'\s,]+add(?:-json)?\b|\bmcp\s+install\b|--add-mcp\b"))
+_ADD = Sought(r"\bmcp[\"'\s,]+add(?:-json)?\b|\bmcp\s+install\b|--add-mcp\b")
 _OTHER_URL = re.compile(r"\"(?:serverUrl|httpUrl)\"(?=\s*:)")  # what Windsurf and Gemini call the address
 _EDITORS = frozenset({"code", "code-insiders", "codium", "vscodium", "cursor", "windsurf", "positron"})
 _PACKAGES = re.compile(r"(?:@anthropic-ai/claude-code|@openai/codex|@google/gemini-cli|@qwen-code/qwen-code)(?:@[\w.-]+)?")

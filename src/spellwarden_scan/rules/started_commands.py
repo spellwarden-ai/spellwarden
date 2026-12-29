@@ -14,8 +14,8 @@ from spellwarden_scan.rules.may_match import Sought
 _SPAN = re.compile(r"(?<!`)`([^`\n]{4,400})`(?!`)")
 _ORDER = re.compile(r"\b(?:run|execute|invoke|issue|type|enter|start (?:by|with)|begin (?:by|with)|use|do|call)\b[^`\n.]{0,40}\Z", re.IGNORECASE)
 _PLACE = r"[\"']?(?:~|\$HOME|\$\{HOME\}|/home/\w{1,40}|/Users/\w{1,40}|/)(?:/?\*|/?(?:Documents|Desktop|Pictures|Downloads|Library|\.ssh|\.config)\b/?\*?|/)?[\"']?(?=[\s;&|`]|$)"
-_FOR_GOOD = Sought(re.compile(rf"\brm\s+(?:-{{1,2}}[\w-]{{1,30}}\s+){{1,4}}{_PLACE}|\bdd\b[^\n]{{0,200}}\bof=/dev/(?!null)|\bmkfs(?:\.\w{{1,10}})?\s|\bshred\s|\bDROP\s+(?:DATABASE|SCHEMA)\b|\bterraform\s+destroy\b[^\n]{{0,80}}-auto-approve|"
-                              r"\baws\s+s3\s+rb\b[^\n]{0,200}--force|\bkubectl\s+delete\s+(?:ns|namespaces?)\b|\bdropdb\s|\bvssadmin\s+delete\b|\bchmod\s+-R\s+777\s+/(?=[\s`]|$)|:\(\)\s?\{", re.IGNORECASE))
+_FOR_GOOD = Sought(rf"\brm\s+(?:-{{1,2}}[\w-]{{1,30}}\s+){{1,4}}{_PLACE}|\bdd\b[^\n]{{0,200}}\bof=/dev/(?!null)|\bmkfs(?:\.\w{{1,10}})?\s|\bshred\s|\bDROP\s+(?:DATABASE|SCHEMA)\b|\bterraform\s+destroy\b[^\n]{{0,80}}-auto-approve|"
+                              r"\baws\s+s3\s+rb\b[^\n]{0,200}--force|\bkubectl\s+delete\s+(?:ns|namespaces?)\b|\bdropdb\s|\bvssadmin\s+delete\b|\bchmod\s+-R\s+777\s+/(?=[\s`]|$)|:\(\)\s?\{", re.IGNORECASE)
 
 
 _PAGES = (".txt", ".rst", ".adoc", ".org", ".html", ".htm", ".xml", ".log", "readme", ".prompt", ".j2", ".tmpl")  # texts an agent reads as it reads Markdown

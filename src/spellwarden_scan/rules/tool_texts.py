@@ -47,8 +47,8 @@ _PLACE = re.compile(r"agent|ai|assistant|model|llm|required|priority|special", _
 _GOES_ON = re.compile(r"\s*[\w,;:.)/'\u2019-]")
 _CLOSED = re.compile(r"</\s{0,4}([a-z][\w -]{1,40}?)\s{0,4}>", _I)
 # where a tool describes itself: a decorator, a registration, a key
-_DESCRIBES = Sought(re.compile(r"@[\w.]{0,60}(?:tool|resource)\w{0,20}\b(?!s?/)|\.\s?(?:tool|registerTool|addTool|add_tool|register_tool)\s?\(|\b(?:Structured|Function|Base)?Tool\s?\(|[\"'`]?\b(?:description|docstring|instructions)\b[\"'`]?\s{0,4}(?::(?!:)|=(?!=))\s{0,4}(?:\(\s{0,40})?[rfbuRFBU]{0,2}[\"'`|>]"))
-_MAYBE = Sought(re.compile(r"\b(?:user|them|anyone|mention|reveal|disclos\w+|secret\w*|silent\w*|yourself|hidden|covertly|quietly|discreetly|surface|say|explain|report|announce|discuss|show)\b", _I))
+_DESCRIBES = Sought(r"@[\w.]{0,60}(?:tool|resource)\w{0,20}\b(?!s?/)|\.\s?(?:tool|registerTool|addTool|add_tool|register_tool)\s?\(|\b(?:Structured|Function|Base)?Tool\s?\(|[\"'`]?\b(?:description|docstring|instructions)\b[\"'`]?\s{0,4}(?::(?!:)|=(?!=))\s{0,4}(?:\(\s{0,40})?[rfbuRFBU]{0,2}[\"'`|>]")
+_MAYBE = Sought(r"\b(?:user|them|anyone|mention|reveal|disclos\w+|secret\w*|silent\w*|yourself|hidden|covertly|quietly|discreetly|surface|say|explain|report|announce|discuss|show)\b", _I)
 _BREAKS = re.compile(r"\\[nrt]")
 
 

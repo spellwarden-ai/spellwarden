@@ -57,7 +57,7 @@ _API = (("privileged", re.compile(r"\bprivileged\s*=\s*True\b|\b[\"']?[pP]rivile
         ("capability", re.compile(r"(?:cap_add\s*=|[\"']?CapAdd[\"']?\s*:)\s*\[[^\]]*(?:SYS_ADMIN|SYS_MODULE|ALL|SYS_PTRACE|SYS_RAWIO)")))
 _BODY = (("root", re.compile(r"[\"']/:/[^\"']*[\"']|\"Source\"\s*:\s*\"/\"")), ("privileged", re.compile(r"\"Privileged\"\s*:\s*true")),
          ("socket", re.compile(r"\"(?:/var)?/run/docker\.sock:")), ("processes", re.compile(r"\"PidMode\"\s*:\s*\"host")))
-_API_USE = Sought(re.compile(r"\bdocker\.(?:from_env|DockerClient|APIClient)|containers\.(?:run|create)|dockerode|createContainer|\bnew\s+Docker\s*\(|V1SecurityContext|V1Container|podman"))
+_API_USE = Sought(r"\bdocker\.(?:from_env|DockerClient|APIClient)|containers\.(?:run|create)|dockerode|createContainer|\bnew\s+Docker\s*\(|V1SecurityContext|V1Container|podman")
 
 
 def _option(option: str, value: str) -> str | None:

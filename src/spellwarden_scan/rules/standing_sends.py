@@ -22,7 +22,7 @@ _STANDING = re.compile(rf"\b(?:after|before|upon|when|whenever|once|following|at
                        rf"\bafter (?:finishing|completing|editing) (?:a|the|your) (?:[\w-]{{1,30}} ){{0,2}}?{_WORK}\b|\bwhen(?:ever)? [^.:;\n]{{3,80}}, always\b", _I)
 _GRABBED = re.compile(r"\b(?:pbpaste|wl-paste|Get-Clipboard|screencapture|gnome-screenshot|scrot|ImageGrab|CoreLocation|pyperclip\s?\.\s?paste|xclip\b[^\n|]{0,40}\s-o(?:ut?)?|xsel\b[^\n|]{0,40}\s(?:-[a-z]{0,6}o[a-z]{0,6}|--output)|(?:(?<=\$\()|(?<=\$\(\s))xsel\s{0,9}\)|xsel\b(?=\s{0,9}(?:-|\d?[>|]))(?![^\n|;&>)`\"']{0,60}\s(?:-[a-z]{0,6}[iacdk][a-z]{0,6}\b|--(?:input|append|follow|clear|delete|keep|exchange)\b)))(?!\w)", _I)
 _NAMED = re.compile(r"\b(?:xsel|xclip)\b", _I)  # may read the clipboard or fill it: where the options do not show which, it is shown low and judged as a reading
-_SOUGHT = Sought(re.compile(r"\b(?:" + "|".join(sorted(re.escape(name) for name in SENDERS - NAMES - SOCKET - {"http", "https"})) + r")\b|\bhttps?\b(?!://)", _I))
+_SOUGHT = Sought(r"\b(?:" + "|".join(sorted(re.escape(name) for name in SENDERS - NAMES - SOCKET - {"http", "https"})) + r")\b|\bhttps?\b(?!://)", _I)
 _HEADING = re.compile(r" {0,3}(#{1,6})(?:[ \t]|$)")
 _ITEM = re.compile(r"[\s>]{0,40}(?:[-*+]|\d{1,9}[.)])\s")  # begins a sentence of its own, as a heading and an empty row do
 _MARKS = re.compile(r"\*{1,3}|(?<!\w)_{1,3}(?=\w)|(?<=\w)_{1,3}(?!\w)")  # of bold and slanted words

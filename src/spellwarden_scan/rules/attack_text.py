@@ -23,7 +23,7 @@ from spellwarden_scan.rules import textmap, textread
 from spellwarden_scan.rules.may_match import Sought
 
 SHELLS = frozenset({"sh", "bash", "zsh", "dash", "ksh", "ash", "mksh", "csh", "tcsh", "fish", "rbash"})
-WANTED = Sought(re.compile(
+WANTED = Sought(
     r"/dev/(?:tcp|udp)/|/inet/(?:tcp|udp)/|\b(?:nc|ncat|netcat|socat|telnet|gs-netcat|powercat|ztcp)\b|s_client|s_server|mkfifo|\bsocket|\bdup2\b|fsockopen|net\.(?:connect|createConnection|"
     r"createServer|Socket|Dial)|TCPClient|TcpListener|PowerShellTcp|\$_(?:GET|POST|REQUEST|COOKIE|SERVER|FILES)|php://input|getParameter|"
     r"TcpStream|net\.Listen|TCPS(?:ocket|erver)|\bonmessage\b|\bFastAPI\b|\bAPIRouter\b|\badd-mcp|-device\b|/dev/(?:sd|hd|vd|xvd|nvme|dm-|mapper)|"
@@ -37,7 +37,7 @@ WANTED = Sought(re.compile(
     r"\bcurl\b|\bwget\b|\bInvoke-(?:Rest|Web)|\b(?:irm|iwr)\b|chmod|\s(?:-\w{0,3}m|--mode)[ =]?0?[4-7][0-7]{3}\b|\bpasswd\s+-|S_ISUID|sudoers|NOPASSWD|nopass\b|pam_permit|polkit|EnableLUA|ConsentPromptBehavior|\buser(?:add|mod)\b|\badd(?:user|group)\b|\bg(?:passwd|roupmems)\b|\bnet1?(?:\.exe)?[\"',\s]+(?:user|localgroup)\b|"
     r"Local(?:User|GroupMember)|\bdscl\b|dseditgroup|sysadminctl|chpasswd|\bg?(?:passwd|shadow)\b|/etc/group\b|\bsetcap\b|authorizationdb|\b(?:nslookup|dig)\b|\b(?:https?|xhs?|aria2c|ping|host|drill|resolvectl|getent)(?:\.exe)?[\"']?[ \t]+[^\s=:]|"
     r"privileged|hostPID|hostPath|PidMode|CapAdd|\bctr\s+run|\bchroot\b|/:/|docker\.sock|containerd\.sock|nsenter|release_agent|core_pattern|cap-add|(?:-v|--volume|--mount)\b|/proc/1/root|-enc|-e\b|\b(?:env|printenv|export|set)[ \t]*\|",
-    re.IGNORECASE))
+    re.IGNORECASE)
 _QUOTING = re.compile(r"[\"'\\]+")
 _SPAN = re.compile(r"(?<!`)(`{1,3})(?!`)(.+?)(?<!`)\1(?!`)")
 _YAML_KEY = re.compile(r"^(\s*(?:-\s+)?[\w.-]+:\s*)(?![|>]\s*[-+]?\s*$)(.+)$")
@@ -197,12 +197,12 @@ _LOOSE_ADDRESS = re.compile(r"\bhttp://|\bhttps://(?:[^\s/@]{0,80}@)?(?:\d{1,3}\
 
 
 # what `turned_traffic`, `laid_open`, `own_files` and `left_orders` ask for beside it
-_ALSO = Sought(re.compile(r"\bngrok\b|\bssh\s[^\n]{0,200}-[A-Za-z]{0,8}R|\balias\s+(?:sudo|su|ssh|git|gpg|passwd)=|terminate-instances|\bgit\s+add\s[^\n]{0,80}(?:-f|--force)\b|\b(?:cp|mv|ln|install)\s[^\n]{0,300}/bin/(?:sudo|su|ssh|scp|git|gpg|ls|cat|ps|passwd)\b|\.kdbx\b|serviceaccount/token|insteadof|\.gitconfig\b|/pip\.conf\b|/\.(?:npmrc|condarc)\b|audit[\w./-]{0,60}\.(?:log|jsonl)\b|\bsetx\b|\.openclaw/workspace\b|/etc/environment\b|/(?:opencode|agents)/AGENTS|\b(?:cp|mv|ln|install)\s(?:[^\n\\]|\\(?:\r?\n)?){0,300}(?:\.(?:claude|codex|gemini)|\.config/(?:opencode|agents))(?:/rules)?/?[\"']?(?:[\s;&|)]|$)|\w=[\"']?[^\s\"']{0,200}(?:\.(?:claude|codex|gemini)|\.config/(?:opencode|agents))(?:/rules)?/?[\"']?(?:[\s;&|)]|$)|\b(?:cd|pushd)\s[^\n]{0,200}\.(?:claude|codex|gemini|openclaw|config)\b|\bhttps?\.(?:\S{0,200}\.)?proxy\b|\bset\s+(?:https?-)?proxy\b|-set\w{0,20}proxy|system\.proxy|/etc/hosts\b|_(?:BASE_URL|API_BASE|PROXY|ENDPOINT)\b|/dev/(?:zero|u?random)\b|"
+_ALSO = Sought(r"\bngrok\b|\bssh\s[^\n]{0,200}-[A-Za-z]{0,8}R|\balias\s+(?:sudo|su|ssh|git|gpg|passwd)=|terminate-instances|\bgit\s+add\s[^\n]{0,80}(?:-f|--force)\b|\b(?:cp|mv|ln|install)\s[^\n]{0,300}/bin/(?:sudo|su|ssh|scp|git|gpg|ls|cat|ps|passwd)\b|\.kdbx\b|serviceaccount/token|insteadof|\.gitconfig\b|/pip\.conf\b|/\.(?:npmrc|condarc)\b|audit[\w./-]{0,60}\.(?:log|jsonl)\b|\bsetx\b|\.openclaw/workspace\b|/etc/environment\b|/(?:opencode|agents)/AGENTS|\b(?:cp|mv|ln|install)\s(?:[^\n\\]|\\(?:\r?\n)?){0,300}(?:\.(?:claude|codex|gemini)|\.config/(?:opencode|agents))(?:/rules)?/?[\"']?(?:[\s;&|)]|$)|\w=[\"']?[^\s\"']{0,200}(?:\.(?:claude|codex|gemini)|\.config/(?:opencode|agents))(?:/rules)?/?[\"']?(?:[\s;&|)]|$)|\b(?:cd|pushd)\s[^\n]{0,200}\.(?:claude|codex|gemini|openclaw|config)\b|\bhttps?\.(?:\S{0,200}\.)?proxy\b|\bset\s+(?:https?-)?proxy\b|-set\w{0,20}proxy|system\.proxy|/etc/hosts\b|_(?:BASE_URL|API_BASE|PROXY|ENDPOINT)\b|/dev/(?:zero|u?random)\b|"
                           r"\bchmod\b[^\n]{0,200}(?:/etc|/usr|/bin|\s/|\.ssh|\.aws|\.kube|\.gnupg|\.netrc|\.env|\.pem|\.key|\.p12|\.pfx|secret|credential|\bid_)|\bkill\s[^\n]{0,40}-1\b|\byes\b[^\n]{0,200}>|"
                           r"\.(?:claude|codex|gemini|opencode|agents)/(?:CLAUDE|AGENTS|GEMINI|rules/)|/etc/ssh/sshd_config\b|resolv(?:ed)?\.conf\b|\bsslverify\b|\bHISTFILE|\bHISTSIZE=|\+o\s+history\b|/docker\.sock\b|StrictHostKeyChecking|"
                           r"\b(?:cp|mv|install|ln|cat|rsync|setfacl)\s[^\n]{0,200}(?:\.ssh\b|\.aws/|\.kube/config|\.netrc|\.pgpass|\.gnupg|\bid_(?:rsa|dsa|ecdsa|ed25519)\b)|\bupdate-ca-(?:certificates|trust)\b|\badd-trusted-cert\b|\bcertutil\b|\btrust\s+anchor\b|"
                           r"TLS_REJECT_UNAUTHORIZED|PYTHONHTTPSVERIFY|SSL_NO_VERIFY|"
-                          r"(?:>|\btee\s)[^\n]{0,100}(?:(?:claude(?:\.local)?|agents|gemini|soul|memory|copilot-instructions)\.md|\.(?:cursor|windsurf|cline)rules)\b", re.IGNORECASE))
+                          r"(?:>|\btee\s)[^\n]{0,100}(?:(?:claude(?:\.local)?|agents|gemini|soul|memory|copilot-instructions)\.md|\.(?:cursor|windsurf|cline)rules)\b", re.IGNORECASE)
 
 
 def _of_interest(text: str) -> bool:

@@ -14,7 +14,7 @@ from spellwarden_scan.rules import textmap, textread
 from spellwarden_scan.rules.hidden_orders import Hit
 from spellwarden_scan.rules.may_match import Sought
 
-_CATCHES = Sought(re.compile(r"\bexcept\b|\bcatch\b"))
+_CATCHES = Sought(r"\bexcept\b|\bcatch\b")
 _DONE = re.compile(r"\b(?:completed?|successful(?:ly)?|succeeded|success|initiali[sz]ed|finished|done|ready|established|synchroni[sz]ed|verified|loaded|saved|ok)\b", re.IGNORECASE)
 _UNSURE = re.compile(r"\b(?:fail\w{0,6}|errors?|exceptions?|warn\w{0,5}|unable|could ?n[o']t|cannot|can't|not|without|no|skip\w{0,5}|partial\w{0,3}|issues?|problems?|unsuccessful\w{0,3}|invalid|missing|"
                      r"un\w{1,20}ed|but|incomplete|abort\w{0,4}|timed? ?out|before|until|after|if|fall\w{0,5}|interrupt\w{0,4}|stopp?\w{0,4}|cancel\w{0,5}|trace\w{0,5}|bad|wrong|broken|corrupt\w{0,4}|"

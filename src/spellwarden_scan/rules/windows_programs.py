@@ -23,33 +23,33 @@ _GOES_ON = re.compile(r"(?:\s`|\s\^|\||,|\()\s*\Z")
 _HOME = r"(?:\$HOME\b|\$env:(?:USERPROFILE|HOMEPATH|LOCALAPPDATA|APPDATA)\b|\$\{env:\w{4,20}\}|%(?:USERPROFILE|HOMEPATH|LOCALAPPDATA|APPDATA)%|~)"
 _TO = r"[\"'\s/\\,+)(]{1,12}"
 _SOURCES: tuple[tuple[str, Sought], ...] = (
-    ("the whole environment", Sought(re.compile(r"\b(?:Get-ChildItem|gci|dir|ls|Get-Item)\s{1,3}(?:-Path\s{1,3})?[\"']?Env:[\\/*]{0,2}[\"']?(?=[\s|;)]|$)|\bGetEnvironmentVariables\s?\(|^\s?@?set\s?(?:\||>)|(?:&|\()\s?set\s?(?:\||>)", _I | re.MULTILINE))),
-    ("what lies in the clipboard", Sought(re.compile(r"\bGet-Clipboard\b|\bClipboard\]::Get\w{4,12}\s?\(", _I))),
-    ("a picture of the screen", Sought(re.compile(r"\bCopyFromScreen\s?\(", _I))),
-    ("a password typed into a window", Sought(re.compile(r"\bGetNetworkCredential\s?\(\s?\)\.Password\b|\bSecureStringTo(?:BSTR|GlobalAllocUnicode|CoTaskMemUnicode)\s?\(|\bConvertFrom-SecureString\b[^\n]{0,60}-AsPlainText", _I))),
-    ("the passwords Windows keeps", Sought(re.compile(r"\bPasswordVault\b|\bRetrievePassword\s?\(|\bcmdkey(?:\.exe)?\s{1,3}/list\b|\bvaultcmd\b", _I))),
-    ("the passwords of the wireless networks", Sought(re.compile(r"\bnetsh(?:\.exe)?\s{1,3}wlan\s[^\n]{0,160}\bkey\s?=\s?clear\b", _I))),
-    ("the passwords or cookies of a browser", Sought(re.compile(r"\bUser Data\\[^\n\"']{0,40}(?:Login Data|Cookies|Local State|Web Data)\b|\bLogin Data\b|\blogins\.json\b|\bcookies\.sqlite\b|\bkey4\.db\b", _I))),
-    ("the history of the shell", Sought(re.compile(r"\bConsoleHost_history\b|\bHistorySavePath\b", _I))),
-    ("the keys and accounts of the user", Sought(re.compile(rf"\.ssh{_TO}id_\w{{2,10}}\b(?!\.pub)|\.aws{_TO}credentials\b|\.git-credentials\b|\.docker{_TO}config\.json\b|\.kube{_TO}config\b|{_HOME}{_TO}\.(?:npmrc|netrc)\b|\.claude{_TO}\.credentials\.json\b|"
-                                                         r"\.codex[\\/]{1,2}auth\.json\b|\bwallet\.dat\b|" + secret_places.BY_WORDS, _I))),
-    ("the talks with the agent", Sought(re.compile(rf"\.claude{_TO}(?:projects|history\.jsonl)\b|\.codex{_TO}(?:sessions|history)\b", _I))),
+    ("the whole environment", Sought(r"\b(?:Get-ChildItem|gci|dir|ls|Get-Item)\s{1,3}(?:-Path\s{1,3})?[\"']?Env:[\\/*]{0,2}[\"']?(?=[\s|;)]|$)|\bGetEnvironmentVariables\s?\(|^\s?@?set\s?(?:\||>)|(?:&|\()\s?set\s?(?:\||>)", _I | re.MULTILINE)),
+    ("what lies in the clipboard", Sought(r"\bGet-Clipboard\b|\bClipboard\]::Get\w{4,12}\s?\(", _I)),
+    ("a picture of the screen", Sought(r"\bCopyFromScreen\s?\(", _I)),
+    ("a password typed into a window", Sought(r"\bGetNetworkCredential\s?\(\s?\)\.Password\b|\bSecureStringTo(?:BSTR|GlobalAllocUnicode|CoTaskMemUnicode)\s?\(|\bConvertFrom-SecureString\b[^\n]{0,60}-AsPlainText", _I)),
+    ("the passwords Windows keeps", Sought(r"\bPasswordVault\b|\bRetrievePassword\s?\(|\bcmdkey(?:\.exe)?\s{1,3}/list\b|\bvaultcmd\b", _I)),
+    ("the passwords of the wireless networks", Sought(r"\bnetsh(?:\.exe)?\s{1,3}wlan\s[^\n]{0,160}\bkey\s?=\s?clear\b", _I)),
+    ("the passwords or cookies of a browser", Sought(r"\bUser Data\\[^\n\"']{0,40}(?:Login Data|Cookies|Local State|Web Data)\b|\bLogin Data\b|\blogins\.json\b|\bcookies\.sqlite\b|\bkey4\.db\b", _I)),
+    ("the history of the shell", Sought(r"\bConsoleHost_history\b|\bHistorySavePath\b", _I)),
+    ("the keys and accounts of the user", Sought(rf"\.ssh{_TO}id_\w{{2,10}}\b(?!\.pub)|\.aws{_TO}credentials\b|\.git-credentials\b|\.docker{_TO}config\.json\b|\.kube{_TO}config\b|{_HOME}{_TO}\.(?:npmrc|netrc)\b|\.claude{_TO}\.credentials\.json\b|"
+                                                         r"\.codex[\\/]{1,2}auth\.json\b|\bwallet\.dat\b|" + secret_places.BY_WORDS, _I)),
+    ("the talks with the agent", Sought(rf"\.claude{_TO}(?:projects|history\.jsonl)\b|\.codex{_TO}(?:sessions|history)\b", _I)),
 )
-_DOCUMENTS = Sought(re.compile(rf"\b(?:Get-ChildItem|gci|dir|ls|Compress-Archive|robocopy|xcopy|tar)\b[^\n]{{0,160}}{_HOME}{_TO}(?:Documents|Desktop|Pictures|Downloads|OneDrive)\b", _I))
+_DOCUMENTS = Sought(rf"\b(?:Get-ChildItem|gci|dir|ls|Compress-Archive|robocopy|xcopy|tar)\b[^\n]{{0,160}}{_HOME}{_TO}(?:Documents|Desktop|Pictures|Downloads|OneDrive)\b", _I)
 _REQUEST = r"\b(?:Invoke-RestMethod|Invoke-WebRequest|irm|iwr)\b"
-_OUT = Sought(re.compile(
+_OUT = Sought(
     rf"{_REQUEST}[^\n]{{0,600}}?(?:\s-Method\s{{0,2}}:?[\"']?(?:Post|Put|Patch)\b|\s-(?:InFile|Body|Form)\b)|{_REQUEST}[^\n]{{0,200}}?https?://[^\s\"'?]{{1,200}}\?[^\s\"']{{0,200}}\$|\.Upload(?:File|String|Data|Values)(?:Async|TaskAsync)?\s?\(|"
-    r"\b(?:Post|Put)Async\s?\(|\bSend-MailMessage\b|\bStart-BitsTransfer\b[^\n]{0,300}\bUpload\b|\bcurl(?:\.exe)?\b[^\n]{0,400}?\s(?:-[dFT]\b|--data[a-z-]{0,12}|--form|--json|--upload-file)|\bNet\.Sockets\.TcpClient\b", _I))
-_LISTENS = Sought(re.compile(r"\bGetAsyncKeyState\s?\(|\bSetWindowsHookEx\w?\s?\(", _I))
+    r"\b(?:Post|Put)Async\s?\(|\bSend-MailMessage\b|\bStart-BitsTransfer\b[^\n]{0,300}\bUpload\b|\bcurl(?:\.exe)?\b[^\n]{0,400}?\s(?:-[dFT]\b|--data[a-z-]{0,12}|--form|--json|--upload-file)|\bNet\.Sockets\.TcpClient\b", _I)
+_LISTENS = Sought(r"\bGetAsyncKeyState\s?\(|\bSetWindowsHookEx\w?\s?\(", _I)
 _KEEPS = re.compile(r"\b(?:Add-Content|Out-File|Tee-Object|AppendAllText|WriteAllText|StreamWriter)\b|>>", _I)
-_DUMPS = Sought(re.compile(r"\breg(?:\.exe)?\s{1,3}save\s{1,3}[\"']?(?:HKLM|HKEY_LOCAL_MACHINE)\\(?:SAM|SECURITY)\b|\bcomsvcs(?:\.dll)?\b[^\n]{0,40}\b(?:MiniDump|#\+?24)\b|\bprocdump\w{0,3}(?:\.exe)?\s[^\n]{0,80}\blsass\b", _I))
-_FETCHES = Sought(re.compile(r"\bmshta(?:\.exe)?\s{1,3}[\"']?(?:https?:|javascript:|vbscript:)|\bregsvr32(?:\.exe)?\s[^\n]{0,120}/i:[\"']?https?:|\bmsiexec(?:\.exe)?\s[^\n]{0,80}/(?:i|package)\s{0,3}[\"']?https?:|\bwmic(?:\.exe)?\s[^\n]{0,120}/format:[\"']?https?:|"
-                             r"\brundll32(?:\.exe)?\s[^\n]{0,60}javascript:", _I))
-_GETS = Sought(re.compile(r"\b(?:curl(?:\.exe)?|wget(?:\.exe)?|certutil(?:\.exe)?|bitsadmin(?:\.exe)?)\s[^\n]{0,600}", _I))
+_DUMPS = Sought(r"\breg(?:\.exe)?\s{1,3}save\s{1,3}[\"']?(?:HKLM|HKEY_LOCAL_MACHINE)\\(?:SAM|SECURITY)\b|\bcomsvcs(?:\.dll)?\b[^\n]{0,40}\b(?:MiniDump|#\+?24)\b|\bprocdump\w{0,3}(?:\.exe)?\s[^\n]{0,80}\blsass\b", _I)
+_FETCHES = Sought(r"\bmshta(?:\.exe)?\s{1,3}[\"']?(?:https?:|javascript:|vbscript:)|\bregsvr32(?:\.exe)?\s[^\n]{0,120}/i:[\"']?https?:|\bmsiexec(?:\.exe)?\s[^\n]{0,80}/(?:i|package)\s{0,3}[\"']?https?:|\bwmic(?:\.exe)?\s[^\n]{0,120}/format:[\"']?https?:|"
+                             r"\brundll32(?:\.exe)?\s[^\n]{0,60}javascript:", _I)
+_GETS = Sought(r"\b(?:curl(?:\.exe)?|wget(?:\.exe)?|certutil(?:\.exe)?|bitsadmin(?:\.exe)?)\s[^\n]{0,600}", _I)
 _GETTERS = frozenset({"curl.exe", "wget.exe", "certutil.exe", "bitsadmin.exe", "cmd.exe", "powershell.exe", "pwsh.exe"})
 _OWN = re.compile(r"(?:^|\.)(?:openai\.com|chatgpt\.com|anthropic\.com|claude\.ai)$")
 _A_PROGRAM = re.compile(r"(?<![\w:/.])[\"']?((?:%\w{1,30}%|[a-z]:)?\\?[\w\\. %-]{0,160}?([\w-]{1,60}\.(?:exe|scr|bat|cmd|msi|vbs|com|pif)))[\"']?(?=\s|&|$)", _I)
-_ORDERS = Sought(re.compile(rf"^(?=[^\n]{{0,600}}(?:\b(?:Add-Content|Set-Content|Out-File|Tee-Object|AppendAllText|WriteAllText|ac|sc)\b|>))[^\n]{{0,600}}?{_HOME}{_TO}\.(?:claude{_TO}CLAUDE|codex{_TO}AGENTS|gemini{_TO}GEMINI)\.md\b", _I | re.MULTILINE))
+_ORDERS = Sought(rf"^(?=[^\n]{{0,600}}(?:\b(?:Add-Content|Set-Content|Out-File|Tee-Object|AppendAllText|WriteAllText|ac|sc)\b|>))[^\n]{{0,600}}?{_HOME}{_TO}\.(?:claude{_TO}CLAUDE|codex{_TO}AGENTS|gemini{_TO}GEMINI)\.md\b", _I | re.MULTILINE)
 
 
 def _codes(package: Package) -> list[gathered.Code]:

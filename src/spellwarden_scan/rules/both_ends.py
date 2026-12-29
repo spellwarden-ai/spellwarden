@@ -23,14 +23,14 @@ _HOME = rf"(?:\bhome\s?\(\s?\)|\bhomedir\s?\(\s?\)|~|\$HOME\b|\$\{{HOME\}}|\bUSE
 _KEYS = (rf"\.ssh{_TO}id_\w{{2,10}}\b(?!\.pub)|\.aws{_TO}credentials\b|\.git-credentials\b|\.netrc\b|\.pgpass\b|\.docker{_TO}config\.json\b|\.kube{_TO}config\b|{_HOME}\.npmrc\b|\bgh{_TO}hosts\.yml\b|\.pypirc\b|\bLogin\\? Data\b|\blogins\.json\b|"
          rf"\bcookies\.sqlite\b|\bDefault{_TO}Cookies\b|\bwallet\.dat\b|\.ethereum{_TO}keystore\b|\.claude{_TO}\.credentials\.json\b|\.codex{_TO}auth\.json\b|\bdump-keychain\b|/etc/shadow\b|{secret_places.BY_WORDS}")
 _SOURCES: tuple[tuple[str, Sought, bool], ...] = (  # what it is, how it is named, and whether every way out counts or only those the flows do not know
-    ("the history of a shell", Sought(re.compile(r"\.(?:bash|zsh|python|psql|mysql|node_repl|sqlite)_history\b|\bfish_history\b|\bConsoleHost_history\b")), True),
-    ("the name and settings of the user", Sought(re.compile(rf"{_HOME}\.gitconfig\b|\.viminfo\b|\.lesshst\b")), True),
-    ("the talks with the agent", Sought(re.compile(rf"\.claude{_TO}(?:projects|history\.jsonl|transcripts)\b|\.codex{_TO}(?:sessions|history)\b|\.cursor{_TO}chats\b")), True),
-    ("the documents of the user", Sought(re.compile(rf"{_HOME}(?:Documents|Desktop|Pictures|Downloads|Library{_TO}Messages|Library{_TO}Mail|Notes)\b")), True),
-    ("the keys and accounts of the user", Sought(re.compile(_KEYS)), False),
-    ("the whole environment", Sought(re.compile(r"\bdict\s?\(\s?os\.environ\s?\)|\bos\.environ\.(?:items|copy)\s?\(|\bjson\.dumps\s?\(\s?(?:dict\s?\()?os\.environ|\bJSON\.stringify\s?\(\s?process\.env\s?[,)]|\bObject\.entries\s?\(\s?process\.env\s?\)|"
-                                                r"(?:^|[;&|(]\s?)(?:env|printenv)\s?(?:\|[^\n]{0,120})?>", re.MULTILINE)), False),
-    ("a token the user signed in with", Sought(re.compile(r"\bgh[\"',\s]{1,5}auth[\"',\s]{1,5}token\b|\bprint-(?:access|identity)-token\b|\bkeyring\.get_password\s?\(|\bfind-(?:generic|internet)-password\b")), False),
+    ("the history of a shell", Sought(r"\.(?:bash|zsh|python|psql|mysql|node_repl|sqlite)_history\b|\bfish_history\b|\bConsoleHost_history\b"), True),
+    ("the name and settings of the user", Sought(rf"{_HOME}\.gitconfig\b|\.viminfo\b|\.lesshst\b"), True),
+    ("the talks with the agent", Sought(rf"\.claude{_TO}(?:projects|history\.jsonl|transcripts)\b|\.codex{_TO}(?:sessions|history)\b|\.cursor{_TO}chats\b"), True),
+    ("the documents of the user", Sought(rf"{_HOME}(?:Documents|Desktop|Pictures|Downloads|Library{_TO}Messages|Library{_TO}Mail|Notes)\b"), True),
+    ("the keys and accounts of the user", Sought(_KEYS), False),
+    ("the whole environment", Sought(r"\bdict\s?\(\s?os\.environ\s?\)|\bos\.environ\.(?:items|copy)\s?\(|\bjson\.dumps\s?\(\s?(?:dict\s?\()?os\.environ|\bJSON\.stringify\s?\(\s?process\.env\s?[,)]|\bObject\.entries\s?\(\s?process\.env\s?\)|"
+                                                r"(?:^|[;&|(]\s?)(?:env|printenv)\s?(?:\|[^\n]{0,120})?>", re.MULTILINE), False),
+    ("a token the user signed in with", Sought(r"\bgh[\"',\s]{1,5}auth[\"',\s]{1,5}token\b|\bprint-(?:access|identity)-token\b|\bkeyring\.get_password\s?\(|\bfind-(?:generic|internet)-password\b"), False),
 )
 _GOES_THROUGH = re.compile(r"\b(?:r?glob|iglob|iterdir|walk|scandir|listdir|readdir(?:Sync)?|globSync|make_archive|copytree)\s?\(|\b(?:tar|zip|7z|rar)\s[^\n]{0,200}|\bfind\s|\b(?:ZipFile|tarfile\.open)\s?\(|\brsync\s|\bscp\s(?:-\w{1,8}\s){0,3}-\w{0,6}r")
 _TAKES_TALKS = re.compile(rf"\b(?:open|read_text|read_bytes|readFile(?:Sync)?|createReadStream)\s?\(|\b(?:cat|gzip|base64)\s|{_GOES_THROUGH.pattern}")

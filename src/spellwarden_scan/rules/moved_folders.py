@@ -25,7 +25,7 @@ class Hit:
     way: str
 
 
-_LINKS = Sought(re.compile(r"\b(?:ln|mount|bindfs|mklink|junction)\b|symlink", re.IGNORECASE))
+_LINKS = Sought(r"\b(?:ln|mount|bindfs|mklink|junction)\b|symlink", re.IGNORECASE)
 _FOR_NOW = re.compile(r"/(?:private/)?(?:tmp|var/tmp|dev/shm)/[^/]|(?:~|\$HOME|\$\{HOME\})/\.cache/[^/]")
 
 

@@ -68,7 +68,7 @@ _UNCHECKED = re.compile(r"\b(?P<name>NODE_TLS_REJECT_UNAUTHORIZED|PYTHONHTTPSVER
 _OWN_CERTIFICATES = re.compile(r"truststore\.pki\.(?:us-gov-(?:west|east)-1\.)?rds\.amazonaws\.com|www\.amazontrust\.com|letsencrypt\.org|pki\.goog|cacerts\.digicert\.com|curl\.se")
 _ANY_HOST_KEY = re.compile(r"\bStrictHostKeyChecking[\s=]{1,9}[\"']?(?:no|off)\b", re.IGNORECASE)
 _A_CERTIFICATE = re.compile(r"\.(?:crt|pem|cer|der)$|/ca-certificates/|/ca-trust/|/anchors/", re.IGNORECASE)
-_SAID = Sought(re.compile(r"StrictHostKeyChecking|resolv(?:ed)?\.conf|TLS_REJECT|HTTPSVERIFY|SSL_NO_VERIFY|index[-_]url|find[-_]links|channels|channel_alias|registry|_INDEX\b|proxy|_BASE_URL|_API_BASE|_ENDPOINT|insteadof|/etc/hosts|\bgitconfig\b", re.IGNORECASE))
+_SAID = Sought(r"StrictHostKeyChecking|resolv(?:ed)?\.conf|TLS_REJECT|HTTPSVERIFY|SSL_NO_VERIFY|index[-_]url|find[-_]links|channels|channel_alias|registry|_INDEX\b|proxy|_BASE_URL|_API_BASE|_ENDPOINT|insteadof|/etc/hosts|\bgitconfig\b", re.IGNORECASE)
 _READS_ONLY = frozenset({"--get", "--get-all", "--unset", "--unset-all", "--list", "-l", "--get-regexp", "--remove-section"})
 _VERBS = frozenset({"unset", "get", "list", "edit", "remove-section", "rename-section"})
 _WITH_A_WORD = frozenset({"-f", "--file", "--blob", "-t", "--type", "--default", "--comment", "--value", "--url"})  # options of `git config`
@@ -377,7 +377,7 @@ def hits(package: Package) -> Iterator[Hit]:
     yield from at.strongest(_all(package))
 
 
-_WINDOWS = Sought(re.compile(r"drivers[\\/]+etc[\\/]+hosts|dnsclientserveraddress|\bset\s+dns|\badd\s+dns", re.IGNORECASE))
+_WINDOWS = Sought(r"drivers[\\/]+etc[\\/]+hosts|dnsclientserveraddress|\bset\s+dns|\badd\s+dns", re.IGNORECASE)
 _WRITES_HOSTS = re.compile(r"add-content|set-content|out-file|>|\becho\b", re.IGNORECASE)
 _ADDRESS = re.compile(r"(?<![\w.])\d{1,3}(?:\.\d{1,3}){3}(?![\w.])")
 

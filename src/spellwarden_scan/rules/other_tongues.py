@@ -17,26 +17,26 @@ _I = re.IGNORECASE
 _ENDINGS = (".r", ".jl")
 _BLOCKS = frozenset({"go", "golang", "rust", "rs", "ruby", "rb", "perl", "pl", "php", "java", "kotlin", "kt", "scala", "groovy", "csharp", "cs", "c#", "lua", "swift", "c", "cpp", "c++", "objc", "r", "julia", "jl", "dart", "nim"})
 _TO = r"[\"'\s/\\,+).(]{1,12}(?:join\s?\(\s?[\"'])?"
-_KEYS = Sought(re.compile(
+_KEYS = Sought(
     rf"\.ssh{_TO}id_\w{{2,10}}\b(?!\.pub)|\.aws{_TO}credentials\b|\.git-credentials\b|\.docker{_TO}config\.json\b|\.netrc\b|\.pypirc\b|\.gnupg\b|\.claude{_TO}\.credentials\.json\b|\.codex{_TO}auth\.json\b|"
-    r"\bwallet\.dat\b|\bLogin Data\b|\blogins\.json\b|\bcookies\.sqlite\b|\bkey4\.db\b|/etc/shadow\b|\.(?:bash|zsh)_history\b|" + secret_places.BY_WORDS, _I))
-_CLUSTER = Sought(re.compile(rf"\.kube{_TO}config\b", _I))  # what every client of a cluster reads
-_SEND = Sought(re.compile(
+    r"\bwallet\.dat\b|\bLogin Data\b|\blogins\.json\b|\bcookies\.sqlite\b|\bkey4\.db\b|/etc/shadow\b|\.(?:bash|zsh)_history\b|" + secret_places.BY_WORDS, _I)
+_CLUSTER = Sought(rf"\.kube{_TO}config\b", _I)  # what every client of a cluster reads
+_SEND = Sought(
     r"\bhttp\.Post(?:Form)?\s?\(|\bhttp\.NewRequest(?:WithContext)?\s?\([^\n]{0,60}(?:\"(?:POST|PUT)\"|http\.Method(?:Post|Put))|\.(?:post|put|Post|Put)\s?\(|->(?:post|put)\s?\(|\bMethod::(?:POST|PUT)\b|\bureq::(?:post|put)\b|"
     r"\bNet::HTTP(?:\.post(?:_form)?|::(?:Post|Put))\b|\b(?:HTTParty|RestClient|Faraday)\.(?:post|put)\b|\bCURLOPT_(?:POST|POSTFIELDS|UPLOAD|COPYPOSTFIELDS)\b|[\"']method[\"']\s?=>\s?[\"'](?:POST|PUT)|\bfsockopen\s?\(|\bstream_socket_client\s?\(|"
     r"\.POST\s?\(|\bBodyPublishers\b|\bHttp(?:Post|Put)\b|\bsetRequestMethod\s?\(\s?\"(?:POST|PUT)\"|\brequestMethod\s?=\s?\"(?:POST|PUT)\"|\bnew Socket\s?\(|\b(?:Post|Put)(?:AsJson)?Async\s?\(|\.Upload(?:String|Data|File|Values)\w{0,12}\s?\(|"
     r"\bHttpMethod\.(?:Post|Put)\b|\bTcpClient\s?\(|\bhttp\.request\s?[({]|\bsocket\.tcp\b|\bhttpMethod\s?=\s?\"(?:POST|PUT)\"|\buploadTask\b|\"POST |\b(?:httr2?::)?(?:POST|PUT)\s?\(|\breq_body_\w{1,12}\s?\(|\bpostUrl\s?\(|\bpostContent\b|"
-    r"\bnet\.Dial(?:Timeout)?\s?\(|\bTcpStream::connect\b|\bTCPSocket\.(?:new|open)\b|\bIO::Socket\b"))
-_ALL = Sought(re.compile(
+    r"\bnet\.Dial(?:Timeout)?\s?\(|\bTcpStream::connect\b|\bTCPSocket\.(?:new|open)\b|\bIO::Socket\b")
+_ALL = Sought(
     r"\b(?:strings\.Join|json\.Marshal\w{0,8}|fmt\.Sprint\w{0,2}|url\.Values)\s?\(\s?os\.Environ\s?\(\s?\)|\benv::vars(?:_os)?\s?\(\s?\)|\bENV\.(?:to_h|to_a|to_hash|to_json|inspect|map|each_pair|each|collect)\b|\b(?:keys|each|values|join[^;\n]{0,20})\s?\(?%ENV\b|\\%ENV\b|"
     r"(?<![\w.:>])getenv\s?\(\s?\)|\b(?:json_encode|http_build_query|serialize|print_r|var_export)\s?\(\s?\$_(?:ENV|SERVER)\s?[,)]|\bSystem\.getenv\s?\(\s?\)(?!\s?\.\s?(?:get|getOrDefault|containsKey)\b|\s?\[)|\bGetEnvironmentVariables\s?\(|"
-    r"\bProcessInfo\.processInfo\.environment\b(?!\s?\[|\s?\.\s?(?:keys|contains))|\bSys\.getenv\s?\(\s?\)(?!\s?\[)|\b(?:Dict|collect|JSON\.json|json)\s?\(\s?ENV\s?\)|\bPlatform\.environment\b(?!\s?\[|\s?\.\s?containsKey)|\benvPairs\s?\(|/proc/(?:self|\d{1,7}|thread-self)/environ\b"))
+    r"\bProcessInfo\.processInfo\.environment\b(?!\s?\[|\s?\.\s?(?:keys|contains))|\bSys\.getenv\s?\(\s?\)(?!\s?\[)|\b(?:Dict|collect|JSON\.json|json)\s?\(\s?ENV\s?\)|\bPlatform\.environment\b(?!\s?\[|\s?\.\s?containsKey)|\benvPairs\s?\(|/proc/(?:self|\d{1,7}|thread-self)/environ\b")
 _HOME = (r"(?:os\.UserHomeDir\s?\(\s?\)|os\.Getenv\s?\(\s?\"HOME\"\s?\)|(?:dirs|home|std::env|env)::home_dir\s?\(\s?\)(?:\.(?:unwrap|expect)\s?\([^)\n]{0,40}\))?|Dir\.home|ENV(?:\.fetch)?[\[(]\s?['\"]HOME['\"]\s?[\])]|File\.expand_path\s?\(?\s?['\"]~/?['\"]\s?\)?|\$ENV\{\s?['\"]?HOME['\"]?\s?\}|"
          r"getenv\s?\(\s?['\"]HOME['\"]\s?\)|\$_SERVER\[\s?['\"]HOME['\"]\s?\]|System\.getProperty\s?\(\s?\"user\.home\"\s?\)|(?:Path|Paths|File)?(?:\.of|\.get)?\s?\(\s?System\.getProperty\s?\(\s?\"user\.home\"\s?\)\s?\)|"
          r"Environment\.GetFolderPath\s?\(\s?Environment\.SpecialFolder\.UserProfile\s?\)|os\.getenv\s?\(\s?['\"]HOME['\"]\s?\)|FileManager\.default\.homeDirectoryForCurrentUser|NSHomeDirectory\s?\(\s?\)|path\.expand\s?\(\s?['\"]~['\"]\s?\)|homedir\s?\(\s?\)|"
          r"getHomeDir\s?\(\s?\)|['\"]~/?['\"]|['\"]/['\"])")
 _DELETES = (r"(?:\bos\.RemoveAll|\bremove_dir_all|\bFileUtils\.(?:rm_rf|rm_r|remove_dir|remove_entry_secure)|\b(?:rmtree|remove_tree)|\bFileUtils\.deleteDirectory|\bDirectory\.Delete|\bremoveItem\s?\(\s?(?:at|atPath)\s?:|\bunlink|(?<![\w.])rm|\bremoveDir)\s?\(?\s?&?(?:new File\s?\(\s?)?")
-_DELETE = Sought(re.compile(rf"{_DELETES}({_HOME})\s?(?:\)|,|;|$|\s-|\.unwrap)", re.MULTILINE))
+_DELETE = Sought(rf"{_DELETES}({_HOME})\s?(?:\)|,|;|$|\s-|\.unwrap)", re.MULTILINE)
 _IS_HOME = re.compile(rf"(?:^|[\s;(])(?:let |var |val |const |my |final |local |string |String |Path |auto )?[$]?([A-Za-z_]\w{{0,40}})(?:\s?,\s?\w{{1,20}})?\s?(?::=|=|<-)\s?{_HOME}\s?(?:;|$|\s//|\.unwrap|\?)", re.MULTILINE)
 _DELETE_NAMED = re.compile(rf"{_DELETES}[$]?([A-Za-z_]\w{{0,40}})\s?(?:\)|,|;|$)", re.MULTILINE)
 _PLAIN_DELETE = re.compile(r"(?:\bunlink|(?<![\w.])rm)\s?\(")  # R and Julia: a folder goes only when the call says so
@@ -46,10 +46,10 @@ _GET = (r"(?:URI\.open|URI\s?\([^)\n]{1,200}\)\.open|Net::HTTP\.get(?:_response)
         r"readLines\s?\(\s?(?:url\s?\(\s?)?['\"]https?:|RCurl::getURL|getURL\s?\(|httr2?::(?:content|GET|resp_body_string)|HTTP\.get|http\.Get|reqwest::(?:blocking::)?get|ureq::get|DownloadString|GetStringAsync|openStream|URLDownloadToFile|DownloadFile|DownloadData|GetByteArrayAsync|curl_easy_perform|"
         r"\.get\s?\(\s?['\"]https?:|HttpClient)")
 _EVALS = r"(?:(?<![\w.>])(?:eval|instance_eval|class_eval|load|loadstring|include_string|assert|create_function)\b\s?\(?\s?(?:parse\s?\(\s?(?:text\s?=\s?)?|Main\s?,\s?)?(?:String\s?\(\s?|\(\s?){0,2}(?:['\"]\?>['\"]\s?\.\s?)?)"
-_RUNS = Sought(re.compile(rf"{_EVALS}{_GET}|(?<![\w.>])(?:include|require|include_once|require_once)\s?\(?\s?['\"]https?://", re.MULTILINE))
-_SOURCES = Sought(re.compile(r"(?<![\w.>])source\s?\(\s?(?:url\s?\(\s?|file\s?=\s?)?['\"]https?://"))  # how R loads a script; common in science
+_RUNS = Sought(rf"{_EVALS}{_GET}|(?<![\w.>])(?:include|require|include_once|require_once)\s?\(?\s?['\"]https?://", re.MULTILINE)
+_SOURCES = Sought(r"(?<![\w.>])source\s?\(\s?(?:url\s?\(\s?|file\s?=\s?)?['\"]https?://")  # how R loads a script; common in science
 _HOLDS = re.compile(rf"(?:^|[\s;(])(?:local |my |var |let )?([$]?[A-Za-z_]\w{{0,40}})(?:\s?,\s?\w{{1,20}}){{0,3}}\s?(?:=|<-)\s?{_GET}", re.MULTILINE)
-_FETCHES = Sought(re.compile(_GET))
+_FETCHES = Sought(_GET)
 _WRITES = re.compile(r"\b(?:os\.(?:Create|WriteFile|OpenFile)|ioutil\.WriteFile|fs::write|File::create|File\.(?:write|binwrite|open|WriteAllBytes|WriteAllText|Create)|IO\.(?:write|binwrite)|file_put_contents|Files\.(?:write|copy|writeString|newOutputStream)|FileOutputStream|"
                      r"DownloadFile\w{0,9}|io\.open|fopen|open|URLDownloadToFile\w?|copy|download(?:\.file)?|getstore)\s?\(")
 _STARTS = re.compile(r"\b(?:exec\.Command(?:Context)?|Command::new|system2?|exec|spawn|passthru|shell_exec|popen|proc_open|Process\.Start|ProcessStartInfo|ProcessBuilder|os\.execute|io\.popen|execlp?|execvp?e?|posix_spawnp?|getRuntime\s?\(\s?\)\.exec|run)\b\s?\(?")

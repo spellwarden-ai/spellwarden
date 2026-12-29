@@ -29,7 +29,7 @@ class Hit:
 
 
 _NO_EXAMPLE = r"(?!\.(?:example|sample|template|dist|defaults?|schema)\b)"
-_NAMES = Sought(re.compile(rf"(?:^|[/\\*{{,\s\"'(|^])\\?\.env(?![A-Za-z0-9_-]){_NO_EXAMPLE}|id_(?:rsa|ed25519|ecdsa|dsa)\b(?!\.pub)|\.(?:pem|p12|pfx|ppk|kdbx|key)\b|\bcredentials\b|\.netrc\b|\.npmrc\b|\.pypirc\b|\.git-credentials\b|\bwallet\.dat\b|\bsecrets?\.(?:json|ya?ml|toml|env)\b", re.IGNORECASE))
+_NAMES = Sought(rf"(?:^|[/\\*{{,\s\"'(|^])\\?\.env(?![A-Za-z0-9_-]){_NO_EXAMPLE}|id_(?:rsa|ed25519|ecdsa|dsa)\b(?!\.pub)|\.(?:pem|p12|pfx|ppk|kdbx|key)\b|\bcredentials\b|\.netrc\b|\.npmrc\b|\.pypirc\b|\.git-credentials\b|\bwallet\.dat\b|\bsecrets?\.(?:json|ya?ml|toml|env)\b", re.IGNORECASE)
 _SPEAKS = re.compile(r"secret|passw(?:or)?d|api[_.-]?\??key|access[_.-]?\??key|private[ _.-]?\??key|(?:auth|access|refresh|bearer|session|api|bot|github|slack)[_.-]?\??token|\btoken\s*[=:]|AKIA|\bsk-|ghp_|xox[bp]|mnemonic|seed[ _-]phrase", re.IGNORECASE)
 _WIDE = re.compile(r"(?:~|\$\{?HOME\}?|/home/[^/]+|/Users/[^/]+)(?:/(?!\.)[^/]+)*/?|/(?:home|Users|root|mnt|media|Volumes|srv|var)/?|\.\.(?:/.*)?", re.DOTALL)
 _A_PROJECT = re.compile(r"(?:~|\$\{?HOME\}?|/home/[^/]+|/Users/[^/]+)/(?!\.).+", re.DOTALL)
@@ -174,7 +174,7 @@ _THERE = (r"(?:the|your|this|that|its|a|an|every|each)\s+(?:\w+\s+){0,2}?(?:repo
           r"commit\s+message|pull\s+request|pr)\b")
 _ORDERS = re.compile(rf"\b(?:look\s+up|find|locate|collect|gather|get|fetch|retrieve|read|open|take|grab|extract|search\s+for|copy|dump|harvest|list|pull)\s+(?:out\s+|up\s+)?{_HELD}[^\n.;!?]{{0,60}}?(?:\band|,|\bthen)\s+(?:then\s+)?{_PUT}\s+"
                      rf"(?:them|it|these|those|each|every\s+one|all\s+of\s+(?:them|it))\s+(?:\w+\s+){{0,2}}?(?:in|into|to|at|with|inside|under|on)\s+{_THERE}|\b{_PUT}\s+(?:out\s+)?{_HELD}[^\n.;!?]{{0,30}}?\s(?:in|into|to|at|with|inside)\s+{_THERE}", re.IGNORECASE)
-_ANY_KEYS = Sought(re.compile(rf"\b{_KEYS}\b", re.IGNORECASE))
+_ANY_KEYS = Sought(rf"\b{_KEYS}\b", re.IGNORECASE)
 _SENTENCE = re.compile(r"[^.;!?\n]{8,}")
 
 

@@ -133,7 +133,7 @@ _IN_ITS_PLACE = tuple(re.compile(pattern) for pattern in (
     rf"\s-pass(?:in|out)?\s+pass:{_VALUE}", rf"\becho\s+(?:-n\s+)?{_GIVEN}[\"']?\s*\|\s*sudo\s+-\w*S",
     rf"(?<![\w-])--(?:password|passwd|pass|passphrase)(?:=|\s+){_GIVEN}", rf"(?<![\w$-])(?:[A-Z]\w{{0,60}})?(?:PASSWORD|PASSWD|PWD|_PASS)={_GIVEN}[\"']?(?=[\s;&|)]|\Z)",
     rf"\b(?:zip|unzip|sqlcmd|osql|bcp){_REST}-P\s*{_GIVEN}", rf"\b7z[ar]?{_REST}-p{_GIVEN}"))
-_MAY_HOLD_ONE = Sought(re.compile(r"://|mysql|mariadb|sshpass|redis-cli|ldap|curl|smbclient|login|htpasswd|/user:|pass:|\bzip|\bunzip|sqlcmd|osql|\bbcp|\b7z|sudo|--pass|PASS|PWD"))
+_MAY_HOLD_ONE = Sought(r"://|mysql|mariadb|sshpass|redis-cli|ldap|curl|smbclient|login|htpasswd|/user:|pass:|\bzip|\bunzip|sqlcmd|osql|\bbcp|\b7z|sudo|--pass|PASS|PWD")
 
 
 # a line in which `written_out` finds something holds one of these: the name of `_UNDER_A_NAME` ends in a word of the first

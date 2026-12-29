@@ -27,7 +27,7 @@ PROGRAMS = (".py", ".pyw", ".js", ".mjs", ".cjs", ".ts", ".mts", ".cts", ".sh", 
 _SETTINGS = (".json", ".jsonc", ".json5", ".yaml", ".yml", ".toml", ".ini", ".cfg", ".conf", ".txt", ".env", ".properties", ".list", ".lst", ".sh", ".bash", "rc")
 _PARSED = (".json", ".jsonc", ".json5", ".yaml", ".yml", ".toml", ".ini", ".cfg", ".conf", ".properties")
 # how a program takes what it is given: its arguments, its variables, its standard input
-_TAKES = Sought(re.compile(r"argv|parse_args|parseArgs|minimist|yargs|commander|\bclick\b|\btyper\b|\bfire\b|\$\{?[1-9@*]|environ|getenv|process\.env|\$\{?[A-Z][A-Z0-9_]+|stdin|\binput\(|@-|-T\s+-|\bread\b"))
+_TAKES = Sought(r"argv|parse_args|parseArgs|minimist|yargs|commander|\bclick\b|\btyper\b|\bfire\b|\$\{?[1-9@*]|environ|getenv|process\.env|\$\{?[A-Z][A-Z0-9_]+|stdin|\binput\(|@-|-T\s+-|\bread\b")
 _LEAF = re.compile(r"[\w.+@%-]+")
 _NAMED = re.compile(rf"{HOLE}[^{END}]*{END}")
 _PAIR = re.compile(r"^(?P<indent>[ \t]*)(?P<item>-[ \t]+)?(?:export[ \t]+)?(?:(?P<key>[\"']?[\w./-]+[\"']?)[ \t]*[:=](?:[ \t]+|(?=[^\s/:=])|(?=/[^/])|$))?(?P<value>.*)$")
@@ -95,7 +95,7 @@ class Programs:
         return [Start(program, tuple(args), taken, tuple(sorted(named.items())), by, line) for program in programs]
 
 
-_PRINTS = Sought(re.compile(r"\bprint\b|\becho\b|\bcat\b|\bprintf\b|stdout|console\.log|\bprintenv\b|\benv\b|\bbase64\b"))
+_PRINTS = Sought(r"\bprint\b|\becho\b|\bcat\b|\bprintf\b|stdout|console\.log|\bprintenv\b|\benv\b|\bbase64\b")
 _STARTED = re.compile(r"[\w.+@%-]+\.(?:py|m?js|cjs|ts|sh|bash|zsh)\b")
 
 

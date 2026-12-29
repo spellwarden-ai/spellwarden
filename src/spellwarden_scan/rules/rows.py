@@ -33,7 +33,15 @@ def words(matcher: Any) -> tuple[str, ...]:
         return _best([words(matcher.source), words(matcher.sink)])
     if isinstance(matcher, P.Flagged):
         return _best([words(matcher.program), words(matcher.flag)])
-    return words_of(matcher.expression if isinstance(matcher, Sought) else matcher)
+    return words_of(matcher)  # a `Sought` says its text and flags as an expression does
+
+
+@functools.lru_cache(maxsize=1024)
+def _ways(matcher: Any) -> tuple[Words, ...]:
+    """What each way of an expression `a|b|c` needs, every stretch of it; none when that cannot be said of one of them."""
+    if isinstance(matcher, (P.AnyOf, P.Then, P.Within, P.Piped, P.Flagged)):
+        return ()
+    return (matcher if isinstance(matcher, Sought) else Sought(matcher)).needs
 
 
 @functools.lru_cache(maxsize=1024)
@@ -46,6 +54,13 @@ def may(matcher: Any, text: str) -> bool:
     """Whether `text`, a part of a row that was given, holds what a match of `matcher` needs."""
     sought = _sought((matcher,))
     return sought is None or next(odd_places(text), None) is not None or sought.within(text.lower())
+
+
+_MANY = 40  # rows for which it pays to look at what the ways of an expression need
+
+
+def _one_of(needs: Iterable[Words], low: str) -> bool:
+    return any(way.within(low) for way in needs)
 
 
 class Rows:
@@ -71,10 +86,10 @@ class Rows:
         found = self.held.get(matchers)
         if found is None:
             sought = _sought(matchers) if self.exact else None
-            found = self.held[matchers] = range(self.count) if sought is None else self._search(sought)
+            found = self.held[matchers] = range(self.count) if sought is None else self._search(sought, matchers)
         return found
 
-    def _search(self, sought: Words) -> Sequence[int]:
+    def _search(self, sought: Words, matchers: tuple[Any, ...]) -> Sequence[int]:
         low, starts, count = self.low, self.starts, self.count
         rows = set(self.odd)
         for word, alone in (*((word, None) for word in sought.anywhere), *sought.alone):
@@ -88,6 +103,11 @@ class Rows:
                 if row + 1 >= count:
                     break
                 at = low.find(word, starts[row + 1])
+        if len(rows) > _MANY and all(ways := [_ways(one) for one in matchers]):
+            needs = [way for held in ways for way in held]
+            ends = [*starts[1:], len(low) + 1]
+            odd = set(self.odd)
+            rows = {row for row in rows if row in odd or _one_of(needs, low[starts[row]:ends[row] - 1])}
         return sorted(rows)
 
 

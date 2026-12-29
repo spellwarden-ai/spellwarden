@@ -22,7 +22,7 @@ from spellwarden_scan.rules import patterns as P
 from spellwarden_scan.rules.may_match import Sought
 
 MOST = 1_000_000  # characters of all scripts together
-_READ = Sought(re.compile(r"curl|wget|\biwr\b|\birm\b|invoke-|https?:|download|\bclone\b|" + "|".join(pattern.pattern for pattern in (P.SECRET_PATHS, P.MORE_SECRET_PATHS)), re.IGNORECASE))
+_READ = Sought(r"curl|wget|\biwr\b|\birm\b|invoke-|https?:|download|\bclone\b|" + "|".join(pattern.pattern for pattern in (P.SECRET_PATHS, P.MORE_SECRET_PATHS)), re.IGNORECASE)
 _ADDRESS = re.compile(r"https?:[^\s\"'`<>|;)]+", re.IGNORECASE)
 _FLAT = re.compile(r"[\s\"'`\\]+")
 _WIDE = 4000  # characters of a line that are looked at for the command

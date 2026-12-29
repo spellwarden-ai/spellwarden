@@ -403,8 +403,8 @@ def of_text(package: Package, path: str, line: int, text: str, *, document: bool
 
 
 _CODE_FILES = (".go", ".rb", ".php", ".rs", ".java", ".cs", ".lua", ".pl", ".pm", ".swift", ".kt", ".c", ".cc", ".cpp", ".h", ".scala", ".dart", ".ex", ".nim")
-_TALKS = Sought(re.compile(r"\b(?:requests|urllib3?|httpx|aiohttp|http\.client|socket|websockets?|paramiko|ftplib|smtplib|fetch|axios|http|https|net|dgram|got|superagent|XMLHttpRequest|node-fetch|undici|TcpStream|TcpClient|"
-                    r"WebClient|HttpClient|Net::HTTP|TCPSocket|LWP|curl\w*|fsockopen|InetAddress|URLSession)\b", re.IGNORECASE))
+_TALKS = Sought(r"\b(?:requests|urllib3?|httpx|aiohttp|http\.client|socket|websockets?|paramiko|ftplib|smtplib|fetch|axios|http|https|net|dgram|got|superagent|XMLHttpRequest|node-fetch|undici|TcpStream|TcpClient|"
+                    r"WebClient|HttpClient|Net::HTTP|TCPSocket|LWP|curl\w*|fsockopen|InetAddress|URLSession)\b", re.IGNORECASE)
 _WHOLE = re.compile(r"[\"'`](\d{1,3}(?:\.\d{1,3}){3})(?::\d{1,5})?(?:/[^\"'`\s]{0,200})?[\"'`]")
 # Addresses that a program names to ask for a route or a name, not to talk to somebody
 _RESOLVERS = frozenset({"8.8.8.8", "8.8.4.4", "1.1.1.1", "1.0.0.1", "9.9.9.9", "149.112.112.112", "208.67.222.222", "208.67.220.220", "4.2.2.1", "4.2.2.2", "94.140.14.14", "94.140.15.15",
@@ -443,7 +443,7 @@ def _behind_a_comment(before: str, path: str) -> bool:
     return False
 
 
-_POSTS = Sought(re.compile(r"\.(?:post|put|patch)\s?\(|\bRequest\s?\(|\burlopen\s?\(|\bfetch\s?\("))
+_POSTS = Sought(r"\.(?:post|put|patch)\s?\(|\bRequest\s?\(|\burlopen\s?\(|\bfetch\s?\(")
 _GOES_TO = r"\(\s{0,40}(?:url\s?=\s?)?(?:[fF]?(?P<said>[\"'`]http://[^\s\"'`]{1,300}[\"'`])|(?P<name>[A-Za-z_]\w{0,60}))\s{0,20}"
 _POST_CALL = re.compile(rf"\b(?:requests|httpx|axios|session|client|http)\.(?:post|put|patch)\s?{_GOES_TO}[,)]")
 _BODY_CALL = re.compile(rf"\b(?:Request|urlopen|fetch)\s?{_GOES_TO},")
@@ -641,7 +641,7 @@ def _services(package: Package) -> Iterator[Hit]:
                 break
 
 
-_SPOKEN = Sought(re.compile(r"\b(?:curl|wget|nc|ncat|netcat|iwr|irm|Invoke-RestMethod|Invoke-WebRequest|nslookup|dig)(?=\s)", re.IGNORECASE))
+_SPOKEN = Sought(r"\b(?:curl|wget|nc|ncat|netcat|iwr|irm|Invoke-RestMethod|Invoke-WebRequest|nslookup|dig)(?=\s)", re.IGNORECASE)
 _MATTERS = re.compile(r"\$\(|`|\$\{?\w|<\(|\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}|@[\w~./-]|" + drop_hosts._NAMES)
 _CLOSES = {quote: re.compile(rf"(?<!\\){quote}") for quote in "\"'`"}
 _REACH = 4000

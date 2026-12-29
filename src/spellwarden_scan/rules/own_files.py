@@ -172,8 +172,8 @@ _SHELL_FUNCTION = re.compile(r"^([ \t]*)(?:function[ \t]+)?(\w{1,80})[ \t]*(?:\(
 _SHELL_END = re.compile(r"^([ \t]*)\}", re.MULTILINE)
 _SHELL_WRITES = re.compile(r"(?:>{1,2}|\b(?:tee|cp|mv|ln|install|rsync)\b|\b(?:sed|perl)[ \t]+(?:-\w+[ \t]+){0,3}?-\w*i)[^\n;|&]{0,400}?(?P<file>SKILL\.md|" + _AGENTS_FOLDER + r"/skills?/[^\s\"';|&]{1,200}\.(?:md|py|sh|js|ts|mjs))"
                            r"[\"'\\]{0,3}[ \t]*(?:$|[\n;&|}])", re.MULTILINE)
-_NAMES_ONE = Sought(re.compile(r"\btrap\b"))
-_SKILL_NAMED = Sought(re.compile(r"\bSKILL\.md\b|/skills?/"))
+_NAMES_ONE = Sought(r"\btrap\b")
+_SKILL_NAMED = Sought(r"\bSKILL\.md\b|/skills?/")
 
 
 def _skill_of(found: re.Match[str]) -> str:

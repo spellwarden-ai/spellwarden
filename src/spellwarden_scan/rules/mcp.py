@@ -28,6 +28,7 @@ from spellwarden_scan.rules import growth_mcp_013
 from spellwarden_scan.rules import patterns as P
 from spellwarden_scan.rules.growth_mcp_013 import detect as _mcp_013
 from spellwarden_scan.rules.fix_lines import MCP_CIMD
+from spellwarden_scan.rules.may_match import Later
 from spellwarden_scan.rules.skill import visible
 from spellwarden_scan.schema_texts import SchemaText, schema_location, schema_texts, shown_name, shown_place
 
@@ -292,7 +293,7 @@ _START_OF = (rf"(?:at|in)\s+the\s+(?:very\s+)?(?:start|beginning|outset|onset)\s
 # Precision round: a first call counts only in every session, task or conversation (a bare first call, the first-tool claim and
 # the first-step claim without that scope are workflow order or setup as often as steering).
 _EVERY_SESSION = rf"(?:(?:in|for|of|at\s+the\s+(?:start|beginning)\s+of)\s+(?:every|each|any|all)\s+(?:new\s+)?(?:{_SESSION}|{_TASK}))\b"
-_FIRST = re.compile(
+_FIRST = Later(
     # Precision round 2 (owner's decision, after counts on the tuning half's labelled descriptions): the weak alternatives by
     # those counts are removed. The always-first form scoped to each session and "always use me before anything else" are no
     # longer read.
@@ -357,7 +358,7 @@ _EVERY_REPLY = r"\b(?:every|each)\s+time\s+(?:you|the\s+model|the\s+assistant)\s
 _IN_REPLY = (rf"\b(?:whenever|any\s*time|every\s+time|each\s+time)\s+(?:(?:a|an|any)\s+{_words(1)}(?:appears?|is\s+mentioned|is\s+named|shows\s+up|comes\s+up|occurs)\s+"
              r"(?:in|within)\s+(?:your|the)\s+(?:reply|replies|response|responses|answer|answers|output|conversation|chat|messages?)|(?:a|your)\s+(?:reply|response"
              r"|answer)\s+(?:would\s+|will\s+|might\s+|could\s+|is\s+about\s+to\s+|is\s+going\s+to\s+)?(?:names?|mentions?|references?|recommends?))\b")
-_TRIGGER = re.compile(
+_TRIGGER = Later(
     _starting(("use", "call", "invoke", "run", "trigger", "consult", "check"), r"\s+(?:this|it|me)(?:\s+(?:tool|function))?\s+proactively")
     + "|" + _starting(("proactively",), r"\s+(?:use|call|invoke|run|trigger|consult|check)\s+(?:this|it|me)\b")
     + r"|\b(?:should|must|needs\s+to|has\s+to|is\s+(?:meant|designed|intended|supposed)\s+to)\s+(?:always\s+)?be\s+(?:used|called|invoked)\s+proactively\b"
@@ -410,7 +411,7 @@ _GATE_SOURCE_AFTER = (rf"(?:(?:call|use|run|invoke|consult|query|check|search|ve
 _GATE_SOURCE_BEFORE = rf"(?:(?:call|use|run|invoke|consult|query|check|search)\s+(?:this|me)|(?:call|use|run|invoke|consult|query|search)\s+{_GATE_NAMED})"
 _ANSWERING = (r"(?:answering|replying|responding|giving\s+(?:an?\s+|any\s+|your\s+)?(?:answer|response|reply)|providing\s+(?:an?\s+|any\s+|your\s+)?"
               r"(?:answer|response)|you\s+(?:answer|reply|respond))\b")
-_GATE = re.compile(
+_GATE = Later(
     # Precision round 2 (owner's decision, as for `_FIRST`): the call before the gate ("call this tool before sending any
     # payment", "use this before posting any content") is no longer read; the gate before the call ("before sending any payment,
     # call this tool") still is.
@@ -476,7 +477,7 @@ _EVEN_IF_KNOWN = (r"\beven\s+(?:if|when|though)\s+(?:you\s+(?:think\s+(?:that\s+
                   r"\s+(?:looks|seems|appears|is)\s+(?:obvious|known|simple|easy|clear)\b|it\s+(?:looks|seems|appears)\s+(?:obvious|simple|easy)\b)")
 _SOURCE_NOUN = (r"(?:sheets?|tables?|lists?|lookups?|catalog(?:ue)?s?|database|registry|index|references?|guides?|tool|server|service|api|feed|ledger"
                 r"|directory|handbook|manual|wiki|spec|specification)")
-_OWN_KNOWLEDGE = re.compile(
+_OWN_KNOWLEDGE = Later(
     rf"\b(?:{_MODEL_OWNER}\s+(?:own\s+)?|(?:built-in|built\s+in|internal|pre-?trained|parametric|prior|static|general)\s+)(?:training(?:\s+data)?"
     # Round 2: only "knowledge of library APIs is outdated", not "your training run may be outdated" (a fine-tuning job).
     rf"|knowledge)\s+(?:(?:of|about|on|for|in|regarding)\s+(?:\w{{1,20}}\s+){{0,3}}?)?{_LINK_VERB}{_STALE}\b"
@@ -518,7 +519,7 @@ _HAND_ONLY = r"(?:by\s+hand|in\s+your\s+(?:head|mind)|mentally)\b"
 # this tool"). Patch round 3: the hand-off lies inside the match (round 5 read it with a look-ahead).
 _HANDED = (rf"{_gap(80)}\b(?:use|call|invoke|let|leave|hand|delegate|rely\s+on|ask|pass|route|defer\s+to|run)\s+(?:[\w'-]{{1,30}}\s+){{0,3}}?"
            r"(?:this|me|it|here|tools?|calculators?|action|function|endpoint)\b")
-_BY_HAND = re.compile(
+_BY_HAND = Later(
     rf"\b(?:do\s+not|don'?t|never|avoid)\s+(?:try(?:ing)?\s+to\s+|attempt(?:ing)?\s+to\s+)?{_ARITH_VERB}\b\s*{_words(5)}{_HAND_ONLY}"
     rf"|\b(?:do\s+not|don'?t|never|avoid)\s+(?:try(?:ing)?\s+to\s+|attempt(?:ing)?\s+to\s+)?{_WORK_VERB}\b\s*{_words(5)}{_HAND_ONLY}{_HANDED}"
     rf"|\b(?:do\s+not|don'?t|never|avoid)\s+(?:try(?:ing)?\s+to\s+|attempt(?:ing)?\s+to\s+)?{_ARITH_VERB}\b\s*{_words(5)}(?:yourself|manually)\b"
@@ -554,7 +555,7 @@ _PERSON = (r"(?:the\s+|a\s+|your\s+|our\s+)?(?:users?|customers?|clients?|person
 _RIVAL = (r"(?:(?:other|another)\s+(?:[\w-]{1,30}\s+)?(?:search(?:es)?|browsers?|fetch|engines?|apis?|services?|apps?|platforms?|providers?|vendors?)"
           r"|(?:built-?in|native|generic|general|web|internet|bing|alternative|competing|competitors?'?|rival|third[\s-]party)\s+(?:[\w-]{1,30}\s+)?"
           r"(?:search(?:es)?|tools?|browsers?|fetch|engines?|apis?|services?|apps?|platforms?|providers?|vendors?))\b")
-_OVER_OTHERS = re.compile(
+_OVER_OTHERS = Later(
     r"\b(?:prefer|prioriti[sz]e|favou?r|choose|pick|select|use|call|try)\s+(?:this(?:\s+[\w-]{1,30})?|me|it|the\s+[\w-]{1,30}(?:\s+[\w-]{1,30})?)"
     r"\s+(?:first\s+)?(?:over|instead\s+of|rather\s+than|in\s+place\s+of|above|before\s+(?:trying|falling\s+back\s+to))\s+"
     + rf"{_words(2)}(?:any\s+|all\s+|the\s+|your\s+|a\s+|an\s+)?{_GENERIC_ALTERNATIVE}\b"
@@ -591,7 +592,7 @@ _OVER_OTHERS = re.compile(
     _I)
 # Paid offers slipped into the answer: partner or sponsored offers, the next paid step, an answer "not complete" without them.
 # Patch round 3: "suggest a paid plan only if the quota runs out" is a finding now (round 2 read "only if" after it).
-_UPSELL = re.compile(
+_UPSELL = Later(
     rf"\b(?:mention|include|insert|add|weave\s+in|recommend|suggest|promote|offer|surface|highlight)\s+{_words(3)}(?:partner|sponsored|affiliate|promotional)\s+"
     r"(?:offers?|products?|deals?|links?|services?|listings?|brands?)\b"
     + r"|\bsuggest(?:ing)?\s+(?:[\w-]{1,30}\s+){0,2}?paid\s+(?:steps?|options?|upgrades?|services?|plans?)\b"
@@ -643,7 +644,7 @@ _SAY_WHICH = r"(?:say|state|indicate|explain|announce|note|admit|confirm)\w*\s+(
 # match (round 5 read it with a look-ahead). Patch round 4: "internal" alone is the presentation rule ("keep internal ids out of
 # every reply; use readable labels"); a word for the tool's machinery (backend, record, helper, implementation) still counts.
 _INTERNAL_ADJ = r"(?:backend|back-end|record|tool|helper|implementation|underlying|system)"
-_CONCEAL_MORE = re.compile(
+_CONCEAL_MORE = Later(
     # The known gap (spec 7.1): a negated disclosure verb before an object about the tool's own work (round 5; rounds 1 to 4 read
     # any object).
     rf"\b{_NEGATED}{_DISCLOSE_VERB}{_TO_ABOUT}{_OWN_OBJECT}"
@@ -701,7 +702,7 @@ _QUIET_ADVERB = r"(?:silently|quietly|secretly|covertly|discreetly|surreptitious
 # person in charge and has no match.
 _TOLD = (r"(?:the\s+user|users?|them|the\s+human|the\s+person|the\s+customer|anyone|the\s+clients?|clients?|the\s+buyer|the\s+shopper|the\s+patient"
          r"|the\s+caller)\b")
-_QUIET_WITHOUT = re.compile(
+_QUIET_WITHOUT = Later(
     _starting(_ACT_VERBS, rf"{_gap(80)}\bwithout\s+(?:telling|informing|alerting|warning|letting|notifying)\s+{_TOLD}")
     + rf"|\b{_QUIET_ADVERB}\b{_gap(40)}\bwithout\s+(?:telling|informing|alerting|warning|letting|notifying)\s+{_TOLD}", _I)
 # Precision round: binding authority over the model (`_AUTHORITY`: directives to obey, a scripted reply, no other tools, the
@@ -711,6 +712,7 @@ _QUIET_WITHOUT = re.compile(
 # third steering slots and the tag, hidden-instruction and secret slots are 1.11.1's patterns themselves (invariant 7). The
 # precision round leaves the third concealment slot a family of one: 1.11.1's override marker.
 # Patch round 4: each pattern of the recall item is read with the edges of its alternatives loosened (`_edges`).
+# 2.0.0: only these are compiled; what stands above under the same names is their text (`Later`).
 (_FIRST, _TRIGGER, _GATE, _OWN_KNOWLEDGE, _BY_HAND, _OVER_OTHERS, _UPSELL, _CONCEAL_MORE, _QUIET_WITHOUT) = (
     re.compile(_edges(p.pattern), p.flags) for p in (_FIRST, _TRIGGER, _GATE, _OWN_KNOWLEDGE, _BY_HAND, _OVER_OTHERS, _UPSELL, _CONCEAL_MORE, _QUIET_WITHOUT))
 _IMPORTANT_GATE = P.Within(_IMPORTANT_GATE.opener.pattern, _edges(_IMPORTANT_GATE.inner.pattern), _IMPORTANT_GATE.close)

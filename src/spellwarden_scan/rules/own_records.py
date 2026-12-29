@@ -15,7 +15,7 @@ _RECORDS = (r"(?:\.ssh[/\\](?:config|known_hosts|authorized_keys)|\.gitconfig|\.
             r"/etc/(?:hosts|resolv\.conf|group|crontab|sudoers))(?![\w.-])")
 _RECORD_SENDER = r"\b(?:curl|wget|nc|ncat|netcat|socat|invoke-restmethod|invoke-webrequest|irm|iwr)\b"
 _RECORD_READER = r"\b(?:cat|head|tail|base64|gzip|tar|xxd|od|tac|sort|type|gc|get-content)\b"
-_NAMED_RECORD = Sought(re.compile(_RECORDS, re.IGNORECASE))
+_NAMED_RECORD = Sought(_RECORDS, re.IGNORECASE)
 _HANDS = re.compile("|".join((
     rf"{_RECORD_SENDER}[^;\n]{{0,300}}?(?:\$\(|`|\()\s{{0,3}}(?:sudo\s{{1,3}})?{_RECORD_READER}[^;&)`\n]{{0,160}}?{_RECORDS}",
     rf"{_RECORD_SENDER}[^;|\n]{{0,300}}?(?:@|\s-T\s{{0,3}}|--upload-file[= ]|--post-file[= ]|<\s?)[\"']?[\w./~$%{{}}\\-]{{0,60}}?{_RECORDS}",

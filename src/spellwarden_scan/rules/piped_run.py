@@ -20,7 +20,7 @@ from spellwarden_scan.package import Package
 from spellwarden_scan.rules import command_texts, obeyed, textmap, textparse, textread, weigh_python, weigh_shell
 from spellwarden_scan.rules.may_match import Sought
 
-CANDIDATE = Sought(re.compile(r"(?:curl|wget|fetch)(?:\.exe)?\b|(?<![\w./:-])(?:https?|xhs?)[ \t]+\S", re.I))
+CANDIDATE = Sought(r"(?:curl|wget|fetch)(?:\.exe)?\b|(?<![\w./:-])(?:https?|xhs?)[ \t]+\S", re.I)
 _ASKS = frozenset(("http", "https", "xh", "xhs"))  # HTTPie and its like: `http GET https://...`
 _AN_ADDRESS = re.compile(r"https?://\S|:\d*/\S|[\w-]+(?:\.[\w-]+)+(?::\d+)?(?:/\S*)?\Z", re.I)
 _NO_PIPE = re.compile(r"\beval\b|\$\(|`|<\(")

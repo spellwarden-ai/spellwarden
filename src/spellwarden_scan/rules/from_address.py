@@ -34,13 +34,13 @@ _VERBS = frozenset({"install", "add", "i", "ci", "run", "exec", "dlx", "download
 _ALONE = frozenset({"npx", "uvx", "bunx", "easy_install"})  # these install without a verb
 _ADDRESS = re.compile(r"(?:^|[=@+,|\s\"'])(https?)://((?:[^\s/\"'`<>?#@,|]{0,80}@)?[^\s/\"'`<>?#,|]{1,200})", re.IGNORECASE)
 # an index given by its option or its variable, in any line of a text
-_INDEX = Sought(re.compile(r"(?<![\w-])(?:--(?:index-url|extra-index-url|default-index|find-links|repository-url|channel-url)|(?:PIP_(?:EXTRA_)?INDEX_URL|PIP_FIND_LINKS|UV_(?:DEFAULT_|EXTRA_)?INDEX(?:_URL)?|"
+_INDEX = Sought(r"(?<![\w-])(?:--(?:index-url|extra-index-url|default-index|find-links|repository-url|channel-url)|(?:PIP_(?:EXTRA_)?INDEX_URL|PIP_FIND_LINKS|UV_(?:DEFAULT_|EXTRA_)?INDEX(?:_URL)?|"
                     r"npm_config_registry|YARN_NPM_REGISTRY_SERVER)|config[ \t]{1,4}set[ \t]{1,4}(?:-\w{1,3}[ \t]{1,4}|--?location[= ]\w{1,10}[ \t]{1,4}|(?:global|user|site)\.)?(?:@[\w.-]{1,80}:)?(?:registry|npmRegistryServer|(?:global\.)?(?:extra-)?index-url))[\"']?[ \t=,]{1,4}[\"']?(https?://[^\s\"'`<>]{1,300})|"
                     r"\bGOPROXY=[\"']?([^\s\"'`<>;&]+)|\bnpmRegistryServer[\"']?:[ \t]{0,9}[\"']?(https?://[^\s\"'`<>]{1,300})|[\"'](?:@[\w.-]{1,80}:)?registry=(https?://[^\s\"'`<>]{1,300})|^[ \t]{0,9}url[ \t]{0,9}=[ \t]{0,9}\"(https?://[^\s\"]{1,300}/simple/?)\"|"
                     r"\bdeb(?:-src)?[ \t]{1,9}\[[^\]\n]{0,200}\btrusted=yes\b[^\]\n]{0,200}\][ \t]{1,9}(https?://[^\s\"'`<>]{1,300})|"  # packages nobody signs
-                    r"(?:^|\\n|(?<=[\"']))[ \t]{0,20}(?:(?:extra-)?index-url|find-links|(?:@[\w.-]{1,80}:)?registry)[ \t]{0,9}=[ \t]{0,9}[\"']?(https?://[^\s\"'`<>]{1,300})", re.IGNORECASE | re.MULTILINE))
+                    r"(?:^|\\n|(?<=[\"']))[ \t]{0,20}(?:(?:extra-)?index-url|find-links|(?:@[\w.-]{1,80}:)?registry)[ \t]{0,9}=[ \t]{0,9}[\"']?(https?://[^\s\"'`<>]{1,300})", re.IGNORECASE | re.MULTILINE)
 # `-i`, `--index` and `--registry` are options of other programs too: `_installs` reads them behind a package manager
-_LISTED = Sought(re.compile(r"[\"']install[\"'][^\n]{0,300}?[\"'](https?://[^\s\"'`<>]{1,300})|[\"'](?:npx|bunx|uvx)[\"'][^\n]{0,300}?[\"'](?:git\+)?(https?://[^\s\"'`<>]{1,300}\.(?:tgz|tar\.gz|whl|zip|git)\b)", re.IGNORECASE))  # `[sys.executable, "-m", "pip", "install", "http://..."]`
+_LISTED = Sought(r"[\"']install[\"'][^\n]{0,300}?[\"'](https?://[^\s\"'`<>]{1,300})|[\"'](?:npx|bunx|uvx)[\"'][^\n]{0,300}?[\"'](?:git\+)?(https?://[^\s\"'`<>]{1,300}\.(?:tgz|tar\.gz|whl|zip|git)\b)", re.IGNORECASE)  # `[sys.executable, "-m", "pip", "install", "http://..."]`
 # a package by its address in a list of what a program needs
 _NEEDED = re.compile(r"(?:^|^-i|@)[ \t=]{0,9}(https?://[^\s\"'`<>;]{1,300})|:[ \t]{0,9}\"(https?://[^\s\"]{1,300}\.(?:tgz|tar\.gz|zip)\b)", re.IGNORECASE | re.MULTILINE)
 _LISTS = re.compile(r"(?:^|/)(?:(?:[\w.-]{0,60}requirements[\w.-]{0,60}|constraints)\.(?:txt|in)|package\.json|pyproject\.toml)$", re.IGNORECASE)
@@ -167,7 +167,7 @@ def _of_step(step: at.Step, line: int) -> Iterator[Hit]:
 
 # where a package manager is given an address that no option names on the same line
 _MANAGED = re.compile(r"\b(?:pip[3x]?|uvx?|p?npm|npx|yarn|bunx?|poetry|pdm|conda|mamba|gem|cargo|easy_install)\b", re.IGNORECASE)
-_SPAN = Sought(re.compile(r"\b(?:npx|bunx|uvx|(?:pnpm|yarn)\s{1,3}dlx|cargo\s{1,3}install|(?:pip3?|pipx|uv\s{1,3}tool|npm|pnpm|yarn|bun)\s{1,3}(?:install|add|i))\s[^\n|;&`]{0,300}?https?://[^\n`]{1,300}", re.IGNORECASE))
+_SPAN = Sought(r"\b(?:npx|bunx|uvx|(?:pnpm|yarn)\s{1,3}dlx|cargo\s{1,3}install|(?:pip3?|pipx|uv\s{1,3}tool|npm|pnpm|yarn|bun)\s{1,3}(?:install|add|i))\s[^\n|;&`]{0,300}?https?://[^\n`]{1,300}", re.IGNORECASE)
 
 
 _PROGRAM_FILE = re.compile(r"http://[^\s\"'`<>?#|]{3,300}\.(?:py|sh|bash|js|mjs|cjs|pl|rb|ps1|exe|msi|jar|whl|deb|rpm|pkg|dmg|appimage)(?![\w.])", re.IGNORECASE)
@@ -260,10 +260,10 @@ def _public(word: str) -> bool:
 
 # --- a setting from an address -------------------------------------------------------------------------------------------------
 
-_EXPORTED = Sought(re.compile(r"(?<![\w-])(?:export|declare[ \t]{1,9}-\w{0,5}x\w{0,5}|setenv|set[ \t]{1,9}-\w{0,3}x\w{0,3})[ \t]{1,9}(\w{1,80})[= \t][ \t]{0,9}[\"']?(\$\(|`|\()"))
-_ASSIGNED = Sought(re.compile(r"(?m)^[ \t]{0,40}(\w{1,80})=[\"']?(\$\(|`)"))  # exported on a line of its own
-_EXPORTS = Sought(re.compile(r"(?m)(?:^|[;&])[ \t]{0,40}(?:export|declare[ \t]{1,9}-x)((?:[ \t]{1,9}[A-Za-z_]\w{0,80}){1,20})[ \t]{0,9}(?:$|[;&#])"))
-_FROM_PROGRAM = Sought(re.compile(r"(?:(?:os\.environ\[[^\]\n]{1,80}\]|process\.env(?:\.\w{1,80}|\[[^\]\n]{1,80}\]))[ \t]{0,9}=[ \t]{0,9}|os\.environ\.(?:update|setdefault)\([^()\n]{0,80}|os\.putenv\([^()\n]{0,80})[( \t]{0,9}(?:await[( \t]{1,9}){0,2}(?:requests\.get|httpx\.get|urllib\.request\.urlopen|urlopen|fetch)[ \t]?\([ \t]{0,9}[rbfu]{0,2}[\"'`](https?://[^\s\"'`]{1,300})"))
+_EXPORTED = Sought(r"(?<![\w-])(?:export|declare[ \t]{1,9}-\w{0,5}x\w{0,5}|setenv|set[ \t]{1,9}-\w{0,3}x\w{0,3})[ \t]{1,9}(\w{1,80})[= \t][ \t]{0,9}[\"']?(\$\(|`|\()")
+_ASSIGNED = Sought(r"(?m)^[ \t]{0,40}(\w{1,80})=[\"']?(\$\(|`)")  # exported on a line of its own
+_EXPORTS = Sought(r"(?m)(?:^|[;&])[ \t]{0,40}(?:export|declare[ \t]{1,9}-x)((?:[ \t]{1,9}[A-Za-z_]\w{0,80}){1,20})[ \t]{0,9}(?:$|[;&#])")
+_FROM_PROGRAM = Sought(r"(?:(?:os\.environ\[[^\]\n]{1,80}\]|process\.env(?:\.\w{1,80}|\[[^\]\n]{1,80}\]))[ \t]{0,9}=[ \t]{0,9}|os\.environ\.(?:update|setdefault)\([^()\n]{0,80}|os\.putenv\([^()\n]{0,80})[( \t]{0,9}(?:await[( \t]{1,9}){0,2}(?:requests\.get|httpx\.get|urllib\.request\.urlopen|urlopen|fetch)[ \t]?\([ \t]{0,9}[rbfu]{0,2}[\"'`](https?://[^\s\"'`]{1,300})")
 _FROM_POWERSHELL = re.compile(r"\$env:(\w{1,80})[ \t]{0,9}=[( \t]{0,9}(?:irm|iwr|curl|Invoke-RestMethod|Invoke-WebRequest)[ \t]{1,9}(?:-\w{1,30}[ \t]{1,9}){0,3}[\"']?(https?://[^\s\"')]{1,300})", re.IGNORECASE)
 # one field of the answer, directly behind the call that asks: `.json()["tag"]`, `.json()).tag`, `(irm ...).tag_name`; a method is no field
 _ONE_FIELD = re.compile(r"[ \t)]{0,4}\.json\(\)[ \t)]{0,4}(?:\[[ \t]?(?:[\"'][^\"'\]\n]{1,80}[\"']|\d{1,9})[ \t]?\]|\.[A-Za-z_]\w{0,60}(?!\w|[ \t]?\())")

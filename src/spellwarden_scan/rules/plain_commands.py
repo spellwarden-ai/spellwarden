@@ -86,7 +86,7 @@ class _FileInAddress:
 
 
 _FORMS: dict[str, tuple[tuple[str, Sought | _FileInAddress, str], ...]] = {
-    rule: tuple((way, Sought(re.compile(text, _I)), shown) for one, way, text, shown in _TABLE if one == rule) for rule in dict.fromkeys(rule for rule, *_rest in _TABLE)}
+    rule: tuple((way, Sought(text, _I), shown) for one, way, text, shown in _TABLE if one == rule) for rule in dict.fromkeys(rule for rule, *_rest in _TABLE)}
 _FORMS["SW-SKL-008"] += (("sends the content of a file, encoded, inside an address", _FileInAddress(), "medium"),)
 _SAYS = re.compile(r"^\s*(?:echo|printf|print|console\.log|Write-(?:Host|Output))\b(?![^\n]*(?:\|\s*(?:sudo\s+)?(?:tee|sh|bash)\b|>>?\s*[\"']?/))", _I)
 
