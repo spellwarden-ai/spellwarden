@@ -78,6 +78,14 @@ class _Budget:
         self.package = package
         self.left, self.places = WORK, PLACES
         self.out: dict[tuple[str, int], None] = {}
+        self.data: _Budget | None = None
+
+    def for_data(self) -> _Budget:
+        """The room of what a named script is given: it takes none from what a shell surely runs."""
+        if self.data is None:
+            self.data = _Budget(self.package)
+            self.data.data = self.data
+        return self.data
 
     def text(self, text: str, path: str, line: int) -> str | None:
         """A text within the bounds; one that is past them is said and not read."""
@@ -416,7 +424,7 @@ def _of_source(source: textmap.Source, line: int, budget: _Budget, depth: int = 
         if not _MAY.matches(place.text) and _NAMES_JOINED.search(place.text) is None:
             continue
         data = bool(place.facts.get("for_a_script"))  # `bash a.sh <<< "$(... | base64 -d)"`
-        yield from (replace(made, data=data or made.data) for made in _of_place(source, place, held, line, budget, depth))
+        yield from (replace(made, data=data or made.data) for made in _of_place(source, place, held, line, budget.for_data() if data else budget, depth))
 
 
 def _of_place(source: textmap.Source, place: attack_text.Place, held: list[attack_text.Step], line: int, budget: _Budget, depth: int) -> Iterator[Decoded]:
@@ -490,6 +498,7 @@ def of(package: Package, commands: list[tuple[Any, Any]]) -> tuple[list[Decoded]
     """The places of a package, `commands` being what its programs start, and the places where a bound left something out."""
     budget = _Budget(package)
     found: dict[tuple[str, int, str | None, str, bool], Decoded] = {}
+    given: dict[tuple[str, int, str | None, str, bool], Decoded] = {}  # to a named script
 
     def every() -> Iterator[Decoded]:
         spans = list(_spans(package))
@@ -507,10 +516,13 @@ def of(package: Package, commands: list[tuple[Any, Any]]) -> tuple[list[Decoded]
 
     try:
         for each in every():
-            if len(found) >= PLACES:
+            held = given if each.data else found
+            if len(held) >= PLACES:
                 budget.out[each.source.path, each.line] = None
+                if each.data:
+                    continue
                 break
-            found.setdefault((each.source.path, each.line, each.text, each.how, each.cut), each)
+            held.setdefault((each.source.path, each.line, each.text, each.how, each.cut), each)
     except program_values.FAULTS:  # a nesting no person writes
         pass
-    return list(found.values()), list(budget.out)
+    return list({**given, **found}.values()), list({**budget.out, **budget.for_data().out})

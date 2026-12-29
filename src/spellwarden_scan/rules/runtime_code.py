@@ -244,7 +244,7 @@ def hits(package: Package) -> Iterator[Hit]:
     yield from found.values()
     resolved_lines.of(package)  # it has a bound of its own
     said: set[str] = set()
-    for path, line in sorted(command_texts.not_followed(package)):
-        if path not in said and (path, line) not in found:  # once for a file, at the first such line
+    for path, line in sorted(command_texts.not_followed(package), key=lambda each: (each in found, each)):
+        if path not in said:  # once for a file, at the first such line without a finding, else at the first
             said.add(path)
             yield Hit(path, line, f"{path}:{line}", "low", "more to work out than the reader does; what this line runs was not read in full")

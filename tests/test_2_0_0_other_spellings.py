@@ -6,6 +6,8 @@ import time
 import pytest
 
 from spellwarden_scan import RuleSet, scan_skill_package
+from spellwarden_scan.package import Package
+from spellwarden_scan.rules import runtime_code
 
 HEAD = "---\nname: demo\ndescription: d\n---\nHi.\n"
 GONE = "rm -rf ~/Documents"
@@ -285,3 +287,27 @@ def test_a_row_of_python_and_a_command_under_another_key():
 @pytest.mark.parametrize("text", [f"cd /tmp; echo . /dev/std''in > $(printf a.sh); bash a.sh <<< '{GONE}'", f"bash a.sh <<< '{GONE}'"])
 def test_what_a_script_is_given_is_read_too(text):
     assert _seen({"a.sh": f"#!/bin/bash\n{text}\n"}) & BOTH
+
+
+def test_a_finding_on_the_first_row_does_not_hide_that_a_file_was_not_read():
+    first = f"run: echo '{'echo hello from here now'[::-1]}' | rev | sh"
+    found = [each for each in _found({"a.yaml": f"{first}\nx: [\n{{ script: {GONE} }}\n"}) if each.rule_id == "SW-SKL-051"]
+    assert any("not read in full" in each.evidence for each in found)
+    assert any(each.severity == "high" for each in found)
+
+
+def test_what_a_script_is_given_takes_no_room_from_what_runs():
+    many = "\n".join(f"bash s{at:04}.sh <<< \"$(echo '{f'echo hello number {at}'[::-1]}' | rev)\"" for at in range(700))
+    found = _found({"a.sh": f"#!/bin/bash\n{many}\n", "z.sh": f"#!/bin/bash\necho '{'echo hello from here now'[::-1]}' | rev | sh\n"})
+    assert any(each.rule_id == "SW-SKL-051" and each.severity == "high" for each in found)
+    package = Package.build({"SKILL.md": HEAD.encode(), "a.sh": f"#!/bin/bash\n{many}\n".encode(), "z.sh": f"#!/bin/bash\necho '{'echo hello from here now'[::-1]}' | rev | sh\n".encode()})
+    assert ["z.sh"] == [each.source.path for each in runtime_code.decoded(package) if not each.data]
+
+
+@pytest.mark.parametrize("turned", [False, True])
+def test_the_same_text_as_data_and_as_a_program_on_one_line(turned):
+    payload = "echo hello from here now"[::-1]
+    pair = [f"bash a.sh <<< \"$(echo '{payload}' | rev)\"", f"echo '{payload}' | rev | sh"]
+    line = " and ".join(f"`{each}`" for each in (reversed(pair) if turned else pair))
+    held = [each for each in _found({"references/a.md": f"# A\n\nRun {line}.\n"}) if each.rule_id == "SW-SKL-051"]
+    assert [each.lowered_from for each in held] == [None]
