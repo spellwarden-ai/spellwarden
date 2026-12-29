@@ -67,6 +67,8 @@ def _steps(lines: Sequence[str]) -> Iterator[tuple[int, int, str, str, bool]]:
             program, lang, alone = fields.get("run"), "python", _ONLY_PYTHON.match(shell.value) is not None
         elif shell is None and inherited:
             program, lang, alone = fields.get("run"), "python", inherited == "python"
+        else:  # a step of the shell: what another step names as Python is shell code here
+            program, alone = fields.get("run"), False
         if isinstance(program, yaml.ScalarNode):
             first = bisect.bisect_right(starts, program.start_mark.index) + (program.style in ("|", ">"))
             last = bisect.bisect_right(starts, max(program.start_mark.index, program.end_mark.index - 1))
@@ -89,12 +91,14 @@ def of(package: Package) -> tuple[list[textmap.Source], dict[str, list[range]]]:
             steps = list(_steps(unit.lines))
         except (yaml.YAMLError, RecursionError, ValueError):
             continue
-        for first, last, lang, program, alone in steps:
+        own = unit.path.startswith(".github/") or "/.github/" in unit.path
+        for (first, last), each in itertools.groupby(sorted(steps, key=lambda step: step[:2]), key=lambda step: step[:2]):
+            if own and all(step[4] for step in each):
+                rows.setdefault(unit.path, []).append(range(first, last + 1))
+        for first, _last, lang, program, _alone in dict.fromkeys(step for step in steps if step[2]):
             filled = _filled(program, lang, put_in.room(package, unit.path))
             if not filled.whole:
                 put_in.cut(package, unit.path, first)
             programs.extend(textmap.Source(unit.path, lang, lang, text, first, package.meter, "build") for text in filled.texts)
-            if alone and (unit.path.startswith(".github/") or "/.github/" in unit.path):
-                rows.setdefault(unit.path, []).append(range(first, last + 1))
     held = package.shared["workflow_steps"] = (programs, rows)
     return held

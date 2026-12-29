@@ -80,6 +80,32 @@ def _whole(value: str, rows: list[str], row: int, indent: int) -> list[str]:
     return [_bare(value), _bare(" ".join(held))]
 
 
+_ANCHORED = re.compile(r"([ \t]*(?:-[ \t]+)?)(?:[^\s:&][^:&\n]{0,80}:[ \t]+|(?<=[ \t]))(?=(?:!\S*+[ \t]++)?&)")
+
+
+def without_marks(value: str) -> tuple[str, str]:
+    """The value without its tag and its anchor, and the name of the anchor."""
+    marks = _MARKED.match(value)
+    return (value[marks.end():], marks["anchor"] or "") if marks is not None else (value, "")
+
+
+def anchors(rows: list[str]) -> dict[str, list[str]]:
+    """What each `&name` of a YAML file stands for."""
+    held = dict[str, list[str]]()
+    for number, row in enumerate(rows):
+        found = _ANCHORED.match(row) if "&" in row else None
+        value, name = without_marks(row[found.end():]) if found is not None else ("", "")
+        if name and found is not None and value.lstrip()[:1] not in ("[", "{"):
+            held[name] = _whole(value, rows, number, len(found[1]))
+    return held
+
+
+def stands_for(value: str, rows: list[str], number: int, indent: int, known: dict[str, list[str]]) -> list[str]:
+    """What a value is when it is an alias, or goes on in the rows below it; empty for one that is what it shows."""
+    alias = _ALIAS.match(value)
+    return known.get(alias[1], []) if alias is not None else _whole(value, rows, number, indent)[1:]
+
+
 def _pairs(text: str) -> Iterator[tuple[str, str]]:
     """Each name with what is set for it, as the commands name it."""
     rows = text.split("\n")

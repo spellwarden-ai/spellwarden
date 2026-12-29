@@ -132,7 +132,7 @@ class Pipe:
     @functools.cached_property
     def last_shell(self) -> int:
         """The last stage that is a shell without a program of its own; -1 for none."""
-        return max((step.stage for step in self.steps if step.name in SHELLS and not _program_text(step)), default=-1)
+        return max((step.stage for step in self.steps if step.name in SHELLS and not _programs(step)), default=-1)
 
     @functools.cached_property
     def target(self) -> str:
@@ -1236,15 +1236,16 @@ def steps(place: Place) -> Iterator[Step]:
     if place.depth < _DEPTH:  # what a command here runs is read from here, and not again where it shows in the text of the command around it
         own = place.facts.setdefault("own", {})
         for step in found:
-            if program := _program_text(step):
+            for program in _programs(step):
                 own.setdefault((step.line, program), place.depth)
+        place.facts["prints"] = {step.node.id: step for step in found if step.name in ("echo", "printf", "cat")}
     for step in found:
         yield step
         if place.depth < _DEPTH:
             yield from _inside(step)
 
 
-_ROW_ENDS = re.compile(r"\\(?:[nrtvf]|x0[9aAbBcCdD]|0?1[1-5]|u000[9aAbBcCdD])")
+_ROW_ENDS = re.compile(r"\\(?:[nrtvf]|x0[9aAbBcCdD]|0{0,2}1[1-5]|u000[9aAbBcCdD])")
 
 
 def with_rows(text: str) -> str:
@@ -1252,53 +1253,65 @@ def with_rows(text: str) -> str:
     return _ROW_ENDS.sub("\n", text) if "\\" in text else text
 
 
-_PRINTED = re.compile(r"\s*(?:\$\(|<\(|`)\s*(?:printf|echo)\s+((?:-[neE]+\s+)*)(.*)[)`]\s*\Z", re.S)
+_SUBSTITUTES = re.compile(r"(?:\A|[;&|(\n])\s*(?:\$\(|<\(|`)")
+_WITH_C = re.compile(r"-[a-zA-Z]*c[a-zA-Z]*|--(?:session-)?command")
 
 
-def _program_text(step: Step) -> str | None:
-    """The text a command is given to run as shell, None for none."""
+def _programs(step: Step) -> list[str]:
+    """Every text that a command may be given to run as shell. Which one it takes hangs on options that differ from shell to shell, so where several can
+    be meant each of them is read."""
     name, words = step.name, step.words
+    found = list[str]()
     if name == "trap":
         words = words[1:] if words[:1] == ["--"] else words
-        return words[0] if len(words) > 1 and words[0] not in ("-", "-l", "-p", "") else None
-    if name in SHELLS or name in ("source", "."):
-        printed = next((word for word in words if word.startswith("<(") and _PRINTED.match(word) is not None), None)
-        if printed is not None:
-            return printed
-    if name in SHELLS or name == "su" or name == "runuser":
+        found.extend(words[:1] if len(words) > 1 and words[0] not in ("-", "-l", "-p") else ())
+    if name in SHELLS or name in ("su", "runuser"):
         for index, word in enumerate(words[:-1]):
-            if re.fullmatch(r"-[a-zA-Z]*c", word) or word == "--command":
-                return words[index + 1]
-        if name in SHELLS and step.fed is not None and not _has_a_script(step):
-            return step.fed
+            if _WITH_C.fullmatch(word) is not None:
+                found.append(words[index + 1])
+                found.extend(itertools.islice((each for each in words[index + 2:] if words[index + 1][:1] in ("-", "+") and each[:1] not in ("-", "+")), 2))
+                break
+        found.extend(word.partition("=")[2] for word in words if word.startswith(("--command=", "--session-command=")))
+    if name in SHELLS and step.fed is not None and not _has_a_script(step):
+        found.append(step.fed)
+    if name in SHELLS or name in ("source", "."):
+        found.extend(word for word in words if word.startswith("<("))
     if name == "eval":
-        return " ".join(words)
+        found.append(" ".join(words))
     if name in ("watch", "screen", "tmux", "script", "parallel", "ssh", "at"):
         longest = max(words, key=len, default="")
-        return longest if " " in longest else None
-    return None
+        found.extend([longest] if " " in longest else ())
+    return [text for text in dict.fromkeys(found) if text]
 
 
-_HOLE = re.compile(r"(?<!%)%[sb]")
+def _printed(step: Step, programs: list[str]) -> Iterator[str]:
+    """What `$(printf ...)` prints where it stands as a command of such a text: `sh -c "$(printf ...)"`, `source <(echo ...)`."""
+    if not any(_SUBSTITUTES.search(text) for text in programs):
+        return
+    prints: dict[Any, Step] = step.place.facts.get("prints", {})
+    left = list(step.node.children)
+    while left:
+        node = left.pop()
+        if node.type not in ("command_substitution", "process_substitution"):
+            left.extend(node.children)
+            continue
+        inner = textread.kids(node)
+        told = prints.get(inner[0].id) if len(inner) == 1 else None
+        yield from _readings(told) if told is not None else ()
 
 
-_OF_ITS_OWN = re.compile(r"-[a-zA-Z]*[oO]|--(?:rcfile|init-file)")  # the next word is its value
-_NO_SCRIPT = re.compile(r"-|/dev/(?:stdin|fd/0)|/proc/self/fd/0|.*\$.*", re.S)
+_A_FILE = re.compile(r"(?!/+(?:dev|proc)/)[\w./~@-]+")
 
 
 def _has_a_script(step: Step) -> bool:
-    """`bash a.sh <<< text`: the text is data of a.sh. A name that is not known, and `-s`, leave the text a program."""
+    """`bash -x a.sh <<< text`: the text is data of a.sh. Only what is surely such a call counts: options without a value and the name of a file."""
     if not any(kid.type == "herestring_redirect" for kid in step.node.children):
         return False
-    words = iter(step.words)
-    for word in words:
-        if word[:1] not in ("-", "+") or word == "-":
-            return bool(word) and _NO_SCRIPT.fullmatch(word) is None
-        if re.fullmatch(r"-[a-zA-Z]*s[a-zA-Z]*", word):
-            return False
-        if _OF_ITS_OWN.fullmatch(word):
-            next(words, None)
-    return False
+    word = next((word for word in step.words if re.fullmatch(r"-[abefhiklmnprtuvxBCEHPT]+", word) is None), "-")
+    return word[:1] != "-" and ".." not in word and _A_FILE.fullmatch(word) is not None
+
+
+_HOLE = re.compile(r"(?<!%)%[sb]")
 
 
 _DECODES = re.compile(r"-[nE]*e[neE]*")
@@ -1311,11 +1324,25 @@ def written_text(step: Step) -> str | None:
     return textread.ansi_c(text) if decodes else text
 
 
+def _readings(step: Step) -> list[str]:
+    """What it prints: some shells decode the signs of `echo` without `-e` too."""
+    held = written_text(step)
+    return [] if not held else [held, textread.ansi_c(_octal(held))] if step.name == "echo" and "\\" in held else [held]
+
+
+_OCTAL = re.compile(r"\\(?:0([0-7]{1,3})|.)", re.S)
+
+
+def _octal(text: str) -> str:
+    """The text with `\\0NNN`, the form of `echo -e` and of `%b`, as the `\\NNN` that all others take."""
+    return _OCTAL.sub(lambda found: f"\\{int(found[1], 8) % 256:03o}" if found[1] else found[0], text) if "\\0" in text else text
+
+
 def as_written(step: Step) -> str | None:
     """The same with its signs (`\\n`, `\\x6c`) as they stand."""
     if step.name in ("echo", "printf"):
         words = [word for word in step.words if not re.fullmatch(r"-[neE]+", word)]
-        text = " ".join(words)
+        text = " ".join(words) if step.name == "printf" else _octal(" ".join(words))
         if step.name == "printf" and len(words) > 1 and (holes := len(_HOLE.findall(words[0]))):  # the format once for each group of values
             rounds = -(-(len(words) - 1) // holes)
             size = len(words[0]) * rounds + len(text)
@@ -1323,7 +1350,7 @@ def as_written(step: Step) -> str | None:
                 if step.place.source is not None and step.place.source.meter is not None:
                     step.place.source.meter.tick(size, step.place.path)
                 values = iter(words[1:])
-                text = "".join(_HOLE.sub(lambda _found: next(values, ""), words[0]) for _round in range(rounds))
+                text = "".join(_HOLE.sub(lambda hole: _octal(next(values, "")) if hole[0] == "%b" else next(values, ""), words[0]) for _round in range(rounds))
         return text
     if step.name in ("cat", "tee") and step.fed is not None:
         return step.fed
@@ -1367,19 +1394,13 @@ def inline_program(step: Step) -> tuple[str, str] | None:
 def _inside(step: Step) -> Iterator[Step]:
     place = step.place
     texts: list[tuple[str, str]] = []
-    program = _program_text(step)
-    if program:
-        texts.append((program, ""))
-        printed = _PRINTED.match(program)
-        if printed is not None:  # what `$(printf ...)` prints is run too; the text as it stands is read all the same, it may hold more than that
-            texts.append((textread.ansi_c(printed[2]), ""))
+    programs = _programs(step)
+    texts.extend((text, "") for text in (*programs, *_printed(step, programs)))
     held = written_text(step)
     if held:
         target = target_of(step)
         if step.pipeline is not None and step.pipeline.last_shell > step.stage:
-            texts.append((held, ""))
-            if step.name == "echo" and "\\" in held:  # some shells decode the signs without `-e` too
-                texts.append((textread.ansi_c(held), ""))
+            texts.extend((text, "") for text in _readings(step))
         elif target:
             texts.append((held, target))
         elif step.pipeline is not None and step.pipeline.names & {"crontab", "at", "batch"}:
@@ -1397,8 +1418,8 @@ def _inside(step: Step) -> Iterator[Step]:
             asked[text] = wanted(text)
         return asked[text]
 
-    if program and place.facts["own"].get((step.line, program), place.depth) < place.depth:
-        texts = [each for each in texts if each != (program, "")]
+    above = {text for text in programs if place.facts["own"].get((step.line, text), place.depth) < place.depth}
+    texts = [each for each in texts if each[1] or each[0] not in above]
     inline = inline_program(step)
     if inline is not None and read.get((step.line, inline), _DEPTH + 1) > place.depth and (place.every or is_wanted(inline[1])):
         read[step.line, inline] = place.depth

@@ -48,13 +48,27 @@ _UNREAD = "\0"
 _GENERATE = re.compile(r"\s*//go:generate\s+(.+)")
 _GYP = re.compile(r"\A(?:[^<]|<(?!!@?\())*+<!@?\((.+)\)")  # from the first of a row to the last bracket
 _STRING = re.compile(r"<string\b[^<>]*>([^<]{0,20000})</string\s*>", _I)
-_ASIDE = re.compile(r"<!--.*?(?:-->|\Z)|<!\[CDATA\[(.*?)(?:\]\]>|\Z)", re.S)
+_ASIDES = {"<!--": "-->", "<![CDATA[": "]]>", "<?": "?>", "<!DOCTYPE": ">"}
+_ASIDE = re.compile("|".join(map(re.escape, _ASIDES)), _I)
 _ARRAY = re.compile(r"<key\b[^<>]*>\s*ProgramArguments\s*</key\s*>\s*<array\b[^<>]*>((?:\s*<string\b[^<>]*>[^<]{0,20000}</string\s*>)*+)", _I)
 
 
 def _of_plist(text: str) -> Iterator[tuple[int, str]]:
     """The text behind `-c`, and the arguments of a program as one command. Comments go, `<![CDATA[...]]>` is the text in it, and both keep their rows."""
-    text = _ASIDE.sub(lambda found: html.escape(found[1]) if found[1] is not None else "\0" * found[0].count("\n"), text)
+    parts, at, never = [], 0, set[str]()
+    while (found := _ASIDE.search(text, at)) is not None:
+        opens = found[0].upper()
+        closes = "]>" if opens == "<!DOCTYPE" and "[" in text[found.end():found.end() + 400].partition(">")[0] else _ASIDES[opens]
+        end = text.find(closes, found.end()) if closes not in never else -1
+        if end < 0:  # no reader of XML takes such a file: the rest stays as it is
+            never.add(closes)
+            parts.append(text[at:found.end()])
+            at = found.end()
+            continue
+        held = text[found.end():end]
+        parts.extend((text[at:found.start()], html.escape(held) if opens == "<![CDATA[" else "\0" * held.count("\n")))
+        at = end + len(closes)
+    text = "".join((*parts, text[at:]))
 
     ends = [found.start() for found in re.finditer(r"[\n\0]", text)]
 
@@ -69,7 +83,8 @@ def _of_plist(text: str) -> Iterator[tuple[int, str]]:
         before, end = said, found.end()
     for array in _ARRAY.finditer(text.replace("\0", " ")):  # of the same length
         words = [html.unescape(word) for word in _STRING.findall(array[1])]
-        if words and not any(re.fullmatch(r"\s*-\w{0,6}c\s*", word) for word in words):
+        shell = words[:1] and re.fullmatch(r"\s*(?:\S*/)?(?:ba|da|z|k|a|c|tc|fi)?sh\s*", words[0]) is not None and re.fullmatch(r"\s*-\w{0,6}c\s*", "".join(words[1:2])) is not None
+        if words and not shell:  # what stands behind the `-c` of a shell is read above
             yield row(array.start(1)), " ".join(map(textmap.quote, words))
 _ASKED = 20_000  # letters of one `!{...}` of a command file of Gemini CLI
 _LETTERS = 300_000  # of the commands of one file, so that no file takes the room of another
@@ -141,6 +156,14 @@ class _Row(str):
 def _of_yaml(lines: list[str]) -> Iterator[tuple[int, str]]:
     held: int | None = None  # how far in the slot stands whose rows or items follow
     block, begun = False, 0
+    known = given_names.anchors(lines)
+
+    def said(value: str, number: int, indent: int) -> Iterator[tuple[int, str]]:
+        if not value.startswith(("[", "{", "*", "|", ">")):
+            yield number, _plain(value)
+        for text in given_names.stands_for(value, lines, number - 1, indent, known):
+            yield from ((number, each.strip()) for each in text.split("\n") if each.strip())
+
     for number, row in enumerate(lines, 1):
         if not row.strip():
             continue
@@ -154,19 +177,23 @@ def _of_yaml(lines: list[str]) -> Iterator[tuple[int, str]]:
             yield number, value
         slot = _YAML.match(row)
         if slot is not None:
-            value = (slot[3] or "").strip()
+            value = given_names.without_marks((slot[3] or "").strip())[0]
             held, block = len(slot[1]), _BLOCK.match(value) is not None
+            if block and value[0] == ">":  # its rows as one, beside each of them
+                yield from said(value, number, held)
             if value and not block:
                 held = None
-                if not value.startswith(("[", "{", "&", "*")):
-                    yield number, _plain(value)
+                yield from said(value, number, len(slot[1]))
             continue
         item = _ITEM.match(row) if held is not None and not block else None
         if item is not None and held is not None and len(item[1]) >= held - 2:
-            if _BLOCK.match(item[2]) is not None:
+            value = given_names.without_marks(item[2])[0]
+            if _BLOCK.match(value) is not None:
                 held, block = len(item[1]), True
+                if value[0] == ">":
+                    yield from said(value, number, held)
             else:
-                yield number, _plain(item[2])
+                yield from said(value, number, len(item[1]))
         else:
             held, block = None, False
 
