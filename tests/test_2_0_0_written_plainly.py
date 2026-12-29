@@ -93,9 +93,9 @@ def test_a_sign_that_is_written_as_a_number(kind, source, want):
 @pytest.mark.parametrize(("kind", "source", "want"), [
     ("java", 'x = "a" /* " */ + "b" // don\'t\n+ "c";\ny\n', 'x = "abc";\n\ny\n'), ("java", 'x = "a".concat("b");\n', 'x = "ab");\n'), ("java", '"open\n"a" + "b"\n', '"open\n"ab"\n'),
     ("java", "c = '\"'; x = \"\\u0063\\165rl\";\n", "c = '\"'; x = \"curl\";\n"), ("kotlin", 'x = "a" + "\\u0062"\n', 'x = "ab"\n'), ("scala", 'x = "a" + "b"\n', 'x = "ab"\n'),
-    ("ruby", "x = 'a' 'b' \\\n 'c'\ny = \"\\x63\" # it's\nz = \"#{a}\" + \"b\"\n", "x = 'abc'\n\ny = \"c\" # it's\nz = \"#{a}b\"\n"), ("ruby", "x = '\\x63'\n", None),
+    ("ruby", "x = 'a' 'b' \\\n 'c'\ny = \"\\x63\" # it's\nz = \"#{a}\" + \"b\"\n", "x = 'abc'\n\ny = \"c\" # it's\nz = \"#{a}b\"\n"), ("ruby", "x = '\\x63'\n", "x = 'c'\n"),
     ("perl", 'x = "a" . "\\x{62}";\n', 'x = "ab";\n'), ("php", '$x = "a"."b".$y."c"."d";\n', '$x = "ab".$y."cd";\n'), ("go", 'x := "a" + " + " + "b"\n', 'x := "a + b"\n'),
-    ("rust", 'concat!("a", "b")\nf("a", "b")\n', 'concat!("ab")\nf("a", "b")\n'), ("rust", 'x = "\\u{63}";\n', 'x = "c";\n'), ("c", 'f("a" "b", "c");\n', 'f("ab", "c");\n'),
+    ("rust", 'concat!("a", "b");\nf("a", "b")\n', 'concat!("ab");\nf("a", "b")\n'), ("rust", 'x = "\\u{63}";\n', 'x = "c";\n'), ("c", 'f("a" "b", "c");\n', 'f("ab", "c");\n'),
     ("cs", 'x = "\\x63url" + "b";\n', 'x = "curlb";\n'), ("swift", 'x = "a" + "b"\n', 'x = "ab"\n'), ("dart", "x = 'a' 'b';\n", "x = 'ab';\n"),
     ("lua", 'x = "\\99" .. \'url\' -- it\'s\n', 'x = "curl" -- it\'s\n'), ("powershell", '&("{1}{0}" -f "ex","i") "a`"b"\n&("i"+"ex")\n', 'iex "a`"b"\niex\n'),
     ("powershell", 'x "`n" + ("=" * 78)\n', None), ("powershell", '"C:\\" + "a"\n', '"C:\\a"\n'), ("java", 'x = "\\\\x63" + y;\n', None)])
@@ -107,16 +107,40 @@ HARD = [  # what stands before the text that counts
     ("go", "x := `src/*`\n"), ("go", "x := `\"`; "), ("go", "x := `a\n\" // b`\n"), ("java", 'x = """\n " /* """;\n'), ("java", "/* \" */ "), ("java", "/*\n"), ("cs", 'x = @"a\\"; '), ("cs", 'x = @"/*"; y = @"a ""b"""; '),
     ("rust", "fn a<'a>(x: &'a str, y: &'a str) {} "), ("rust", 'x = r#"a " /*"#; '), ("lua", 'x = [[ " -- ]] '), ("lua", '--[[ " \n ]] '), ("lua", "--[[\n"), ("c", 'x = R"a(" /*)a"; '),
     ("ruby", 'x = "a\nb"; '), ("ruby", "# it's\n"), ("ruby", "x = %q(a#'b); "), ("php", "$x = 'a\nb'; "), ("php", "$x = 'http://'; /*\n"), ("perl", 'x = "a\n b"; '), ("powershell", '$x = @"\n a " <# \n"@\n'), ("powershell", "<#\n"),
-    ("kotlin", "c = '\"'; "), ("swift", "// it's \"\n")]
+    ("ruby", "x = %q(a\"'#); x = \"\"\"; "), ("perl", "q{ \" ' # }; "), ("php", "<<<A\n ' \" /* \nA;\n"), ("java", "/* \" ' */ // \" \n"), ("kotlin", "c = '\"'; "), ("swift", "// it's \"\n")]
 SEAM = {"php": " . ", "perl": " . ", "lua": " .. ", "c": " ", "rust": None}
 
 
 @pytest.mark.parametrize(("kind", "before"), HARD)
-@pytest.mark.parametrize("gap", ["", " " * 400, "\n" * 3])
+@pytest.mark.parametrize("gap", ["", " " * 400, "\n" * 3, "COMMENT"])
 def test_nothing_before_a_text_hides_it(kind, before, gap):
     seam = SEAM.get(kind, " + ")
+    gap = gap.replace("COMMENT", {"ruby": " \\\n", "perl": " # it's \" x\n", "lua": " -- it's \" x\n", "powershell": " <# it's \" #> "}.get(kind, " /* it's \" */ // \" '\n"))
     source = before + ('concat!("cu",' + gap + '"rl")' if seam is None else '"cu"' + gap + seam + '"rl"') + "\n\n\n\n\n"
     assert any('"curl"' in made for made in readings(source, spelled.OF_BLOCKS[kind]))
+
+
+def test_a_text_of_several_rows_that_is_put_in_twice_keeps_the_rows():
+    source = "$a = \"{0}{0}\" -f 'x\n\n\ny'\nz\n"
+    made = spelled.plain("powershell", source, "a")
+    assert all(text.split("\n")[4] == "z" and text.count("\n") == source.count("\n") for text in made.texts)
+
+
+def test_an_end_that_is_looked_for_too_often_is_told():
+    source = "".join(f'R"a{number}( ' for number in range(20_000)) + '\nx = "a" "b";\n'
+    start = time.perf_counter()
+    assert spelled.plain("c", source, "a").cut is not None
+    assert time.perf_counter() - start < 2
+
+
+def test_more_marks_before_a_seam_than_are_tried_are_told():
+    source = "x = 'cu' " + "# ' " * 9 + "\n . 'rl';\n"
+    assert spelled.plain("perl", source, "a").cut is not None
+    assert spelled.plain("perl", "x = 'cu' # it's\n . 'rl';\n", "a").cut is None
+
+
+def test_a_seam_ends_as_it_began():
+    assert "x = 'curl' + y\n" in readings("x = 'cu' + \"rl\" + y\n", "ruby")
 
 
 def test_a_program_that_two_things_name_is_read_as_both():
