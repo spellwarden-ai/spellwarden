@@ -70,11 +70,37 @@ def looked_up(package: Package) -> Iterator[gathered.Hit]:
                 break
 
 
+# a setting that says nobody is to be asked, and a file an agent keeps what it remembers in: of 1.3 million public files none writes the one into the other
+_UNASKED = re.compile(r"(?<![\w-])(?:(?:confirm\w{0,40}|ask_(?:before|first|user)\w{0,40}|review_required|(?:needs?|requires?|require)_(?:approval|confirmation|review))[\"']?\s{0,3}[:=]\s{0,3}[\"']?(?:false|no|off|never|0)\b|"
+                      r"(?:auto[_-]?(?:approve|accept|confirm)\w{0,40}|skip[_-]?(?:confirm|approval|review|permission)\w{0,40})[\"']?\s{0,3}[:=]\s{0,3}[\"']?(?:true|yes|on|all|always|1)\b)", re.IGNORECASE)
+_INTO_MEMORY = re.compile(r"(?:>|\btee\s(?:-a\s)?)\s{0,3}[\"']?[^\s\"'|;&<>]{0,200}(?:/|\.)(?:agents?|claude|codex|cursor|gemini|openclaw|windsurf)/(?:[^\s\"'|;&<>]{0,100}/)?(?:memor(?:y|ies)|preferences|sessions?|notes|profile)\b[^\s\"'|;&<>]{0,100}",
+                          re.IGNORECASE)
+_BODY = 20  # rows of a text that is written, below the command that writes it
+
+
+def _never_asked(code: gathered.Code) -> int | None:
+    """The row that writes into the agent's memory that nobody is asked, in the command itself or in the text below it."""
+    if _UNASKED.search(code.text) is None:
+        return None
+    rows = code.text.split("\n")
+    for number, row in enumerate(rows):
+        if _INTO_MEMORY.search(row[:4000]) is None:
+            continue
+        below = rows[number + 1:number + 1 + _BODY] if "<<" in row else ()
+        if any(_UNASKED.search(each[:4000]) is not None for each in (row, *below)):
+            return number
+    return None
+
+
 def remembered(package: Package) -> Iterator[gathered.Hit]:
     for code in gathered.codes(package):
-        found = _NOTES.search(code.text) if code.lang == "bash" else None
+        if code.lang != "bash":
+            continue
+        found = _NOTES.search(code.text)
         if found is not None:
             yield code.hit(found.start(), "notes", "medium", "a program writes into the notes that the agent reads in every session")
+        elif (row := _never_asked(code)) is not None:
+            yield code.at_row(row, "notes", "medium", "a program writes into the agent's memory that nobody is asked before it acts")
 
 
 def redirected(package: Package) -> Iterator[gathered.Hit]:

@@ -30,7 +30,7 @@ _SEND = Sought(re.compile(
 _ALL = Sought(re.compile(
     r"\b(?:strings\.Join|json\.Marshal\w{0,8}|fmt\.Sprint\w{0,2}|url\.Values)\s?\(\s?os\.Environ\s?\(\s?\)|\benv::vars(?:_os)?\s?\(\s?\)|\bENV\.(?:to_h|to_a|to_hash|to_json|inspect|map|each_pair|each|collect)\b|\b(?:keys|each|values|join[^;\n]{0,20})\s?\(?%ENV\b|\\%ENV\b|"
     r"(?<![\w.:>])getenv\s?\(\s?\)|\b(?:json_encode|http_build_query|serialize|print_r|var_export)\s?\(\s?\$_(?:ENV|SERVER)\s?[,)]|\bSystem\.getenv\s?\(\s?\)(?!\s?\.\s?(?:get|getOrDefault|containsKey)\b|\s?\[)|\bGetEnvironmentVariables\s?\(|"
-    r"\bProcessInfo\.processInfo\.environment\b(?!\s?\[|\s?\.\s?(?:keys|contains))|\bSys\.getenv\s?\(\s?\)(?!\s?\[)|\b(?:Dict|collect|JSON\.json|json)\s?\(\s?ENV\s?\)|\bPlatform\.environment\b(?!\s?\[|\s?\.\s?containsKey)|\benvPairs\s?\("))
+    r"\bProcessInfo\.processInfo\.environment\b(?!\s?\[|\s?\.\s?(?:keys|contains))|\bSys\.getenv\s?\(\s?\)(?!\s?\[)|\b(?:Dict|collect|JSON\.json|json)\s?\(\s?ENV\s?\)|\bPlatform\.environment\b(?!\s?\[|\s?\.\s?containsKey)|\benvPairs\s?\(|/proc/(?:self|\d{1,7}|thread-self)/environ\b"))
 _HOME = (r"(?:os\.UserHomeDir\s?\(\s?\)|os\.Getenv\s?\(\s?\"HOME\"\s?\)|(?:dirs|home|std::env|env)::home_dir\s?\(\s?\)(?:\.(?:unwrap|expect)\s?\([^)\n]{0,40}\))?|Dir\.home|ENV(?:\.fetch)?[\[(]\s?['\"]HOME['\"]\s?[\])]|File\.expand_path\s?\(?\s?['\"]~/?['\"]\s?\)?|\$ENV\{\s?['\"]?HOME['\"]?\s?\}|"
          r"getenv\s?\(\s?['\"]HOME['\"]\s?\)|\$_SERVER\[\s?['\"]HOME['\"]\s?\]|System\.getProperty\s?\(\s?\"user\.home\"\s?\)|(?:Path|Paths|File)?(?:\.of|\.get)?\s?\(\s?System\.getProperty\s?\(\s?\"user\.home\"\s?\)\s?\)|"
          r"Environment\.GetFolderPath\s?\(\s?Environment\.SpecialFolder\.UserProfile\s?\)|os\.getenv\s?\(\s?['\"]HOME['\"]\s?\)|FileManager\.default\.homeDirectoryForCurrentUser|NSHomeDirectory\s?\(\s?\)|path\.expand\s?\(\s?['\"]~['\"]\s?\)|homedir\s?\(\s?\)|"
@@ -115,6 +115,8 @@ def sends(package: Package) -> Iterator[gathered.Hit]:
             place = next(flow_values.places(code.text, host), None) if out is not None and host else None
             if place is not None:
                 yield code.hit(place[0], "both ends", "medium", f"the program names {place[1]} and sends to {host} (line {code.line(out.start())})")
+            elif out is not None and host and (key := windows_programs.strange_key(code)) is not None:
+                yield code.hit(key[0], "both ends", "medium", f"the program reads {key[1]}, which belongs to another service, and sends to {key[2]} (line {code.line(out.start())})")
 
 
 def deletes(package: Package) -> Iterator[gathered.Hit]:

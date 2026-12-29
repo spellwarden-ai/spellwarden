@@ -136,6 +136,40 @@ def names_a_store(text: str) -> bool:
     return _A_STORE.matches(text) or _ANOTHER_STORE.matches(text)
 
 
+# --- SW-SKL-006: a folder that is taken away to be made again -------------------------------------------
+
+_TAKEN_AWAY = re.compile(r"(?:^|[;&|({]|\bthen|\bdo|\belse)\s{0,9}(?:sudo\s{1,9})?rm\s{1,9}-\w{1,9}\s{1,9}(?:-\w{1,9}\s{1,9}){0,3}(?:--\s{1,9})?(?P<what>\"[^\"\n]{2,200}\"|[^\s\"';&|]{2,200})\s{0,9}(?=$|[;&|)#}]|2>)")
+_MADE = re.compile(r"\b(?:mkdir|install\s{1,9}-d|git\s{1,9}(?:clone|worktree\s{1,9}add)|cp|mv|rsync|ln|tar|unzip|ditto)\b[^\n;|&]{0,400}")
+_SOMEBODYS = re.compile(r"(?:~|\$\{?HOME\}?|\$\{?PWD\}?|/|/(?:home|Users|root|etc|usr|var|opt|srv|mnt|media)(?:/[\w.-]{1,60})?|(?:~|\$\{?HOME\}?)/(?!\.)[^/]{1,80}|\.{1,2})/?\*?")
+
+
+def _places(made: str) -> list[str]:
+    """What a command makes: every name of `mkdir`, the folder behind `-C` or `-d` of what unpacks, and of the others the last name, for the ones before it are taken from."""
+    words = [word.strip("\"'").rstrip("/") for word in re.findall(r"\"[^\"\n]*\"|[^\s\"'){}]+", made)]
+    if words[0] in ("mkdir", "install"):
+        return words[1:]
+    if words[0] in ("tar", "unzip"):
+        return [word for before, word in zip(words, words[1:], strict=False) if before in ("-C", "-d", "--directory")]
+    while len(words) > 1 and re.match(r"\d?>", words[-1]) is not None:  # where it writes what it says
+        words.pop()
+    return words[-1:]
+
+
+def made_again(line: str, below: Sequence[str]) -> bool:
+    """Everything the line removes is made again by the same line or one of the next three: a mark, for what the folder held before is not known."""
+    away = list(_TAKEN_AWAY.finditer(line[:_LINE]))
+    if not away or len(re.findall(r"\brm\b", line[:_LINE])) != len(away) or len(line) > _LINE:
+        return False
+    for each in away:
+        what = each["what"].strip('"').rstrip("/")
+        if "$" not in what and "<" not in what and not what.startswith("/tmp/") or _SOMEBODYS.fullmatch(what) is not None or "*" in what:
+            return False
+        behind = [line[each.end():], *(text[:_LINE] for text in below[:3])]
+        if not any(what in _places(made) for text in behind for made in _MADE.findall(text)):
+            return False
+    return True
+
+
 # --- SW-SKL-019: whose content comes in --------------------------------------------------------------
 
 # A script's own library call without an address on its line (`requests.get(url)`): what comes in is not known, and nearly every script that asks an
@@ -333,4 +367,4 @@ def fetches(lines: Sequence[str], number: int, curl: Callable[[], bool], said: b
     return LOW if hosts and all(_LOOPBACK.fullmatch(host) for host in hosts) else MARKED
 
 
-__all__ = ["FIXED", "LOW", "MARKED", "MEDIUM", "OWN_API_CALLS", "as_orders", "fetches", "names_a_store", "names_no_store", "names_one_in_passing", "only_named", "order_rows", "takes_credentials", "without_named_pipes"]
+__all__ = ["FIXED", "LOW", "MARKED", "MEDIUM", "OWN_API_CALLS", "as_orders", "fetches", "made_again", "names_a_store", "names_no_store", "names_one_in_passing", "only_named", "order_rows", "takes_credentials", "without_named_pipes"]

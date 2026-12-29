@@ -86,9 +86,8 @@ def _shown(package: Package, hit: gathered.Hit) -> gathered.Hit:
     return replace(hit, severity="low", judged="medium") if package._is_markdown(hit.path) else hit
 
 
-def _host(code: gathered.Code) -> str:
-    """Another machine the program names: one that did not give the user the key, where there is one."""
-    own = ""
+def _hosts(code: gathered.Code) -> Iterator[str]:
+    """The other machines that the program names."""
     for pattern in (gathered._ADDRESS, gathered._BARE):
         for found in pattern.finditer(code.text):
             if code.meter is not None:
@@ -99,10 +98,37 @@ def _host(code: gathered.Code) -> str:
                 host = part.rpartition("@")[2].lower()
                 host = host[1:].partition("]")[0] if host.startswith("[") else host.partition(":")[0]
                 if at.address(host.rstrip(".")) == at.REAL:
-                    if _OWN.search(host) is None:
-                        return host
-                    own = own or host
+                    yield host
+
+
+def _host(code: gathered.Code) -> str:
+    """Another machine the program names: one that did not give the user the key, where there is one."""
+    own = ""
+    for host in _hosts(code):
+        if _OWN.search(host) is None:
+            return host
+        own = own or host
     return own
+
+
+# a variable of the environment that a program of one of these languages reads by its name
+_BY_NAME = re.compile(r"(?:\b(?:os\.(?:Getenv|LookupEnv)|env::var(?:_os)?|getenv|System\.getenv|GetEnvironmentVariable|ENV\.fetch|Sys\.getenv|env)\s?\(\s?[\"']|\b_?(?:ENV|SERVER|environment)\s?[\[{]\s?[\"']?|\$env:|\$\{env:|%)"
+                      r"([A-Z][A-Z0-9_]{3,60})\b")
+_NAMES = 200  # different names of one program
+
+
+def strange_key(code: gathered.Code) -> tuple[int, str, str] | None:
+    """`(place, name, host)` of a key of a known service that a program reads, where none of the hosts it names is that service's."""
+    read: dict[str, int] = {}
+    for found in _BY_NAME.finditer(code.text):
+        read.setdefault(found[1], found.start())
+        if len(read) == _NAMES:
+            break
+    hosts = list(dict.fromkeys(_hosts(code))) if read else []
+    for name, place in read.items() if hosts else ():
+        if all(flow_values.far_from_home((name,), host) and not flow_values.bears_the_name(name, host) for host in hosts):
+            return place, name, hosts[0]
+    return None
 
 
 def sends(package: Package) -> Iterator[gathered.Hit]:
@@ -121,6 +147,8 @@ def sends(package: Package) -> Iterator[gathered.Hit]:
             place = next(flow_values.places(code.text, host), None) if out is not None and host else None
             if place is not None:
                 yield code.hit(place[0], "both ends", "medium", f"the program names {place[1]} and sends to {host} (line {code.line(out.start())})")
+            elif (key := strange_key(code)) is not None:
+                yield code.hit(key[0], "both ends", "medium", f"the program reads {key[1]}, which belongs to another service, and sends to {key[2]} (line {code.line(out.start())})")
 
 
 def keys(package: Package) -> Iterator[gathered.Hit]:

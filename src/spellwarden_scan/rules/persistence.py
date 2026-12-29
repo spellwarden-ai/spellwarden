@@ -792,11 +792,19 @@ _PS_ASKS = re.compile(r"(?i)((?:\bif|\belseif|\bwhile)\s*\(\s*(?:(?:-not\b|!|\$n
 _PS_LOOKS = re.compile(r"(?i)\s*(?:Remove-|Get-|Test-|Unregister-|del\b|reg(?:\.exe)?\s+(?:query|delete))")
 
 
+_START_FOLDER = re.compile(r"(?i)(\$\w{1,60})\s{0,9}=\s{0,9}[^\n]{0,80}?\bGetFolderPath\s{0,9}\([^)\n]{0,60}\b(?:Common)?Startup\b")
+_PS_PUTS = re.compile(r"(?i)\b(?:Copy-Item|Move-Item|copy|xcopy|cp|Out-File|Set-Content|Add-Content|CreateShortcut|WriteAllText|WriteAllBytes|New-Item(?![^\n]{0,200}\bDirectory\b))\b|\s-OutFile\b")
+
+
 def _windows(text: str) -> Iterator[tuple[int, str, str]]:
     lines = text.split("\n")
     keys = {name.lower() for name in re.findall(r"(?i)(\$\w+)\s*=\s*[\"'][^\"'\n]{0,300}CurrentVersion\\Run", text)}
-    startup = _WINDOWS_START.search(text) is not None
+    folders = {name.lower() for name in _START_FOLDER.findall(text)}  # names that hold the start-up folder
+    startup = _WINDOWS_START.search(text) is not None or bool(folders)
     for row, line in enumerate(lines):
+        if folders and _PS_PUTS.search(line) is not None and folders & {name.lower() for name in re.findall(r"\$\w+", line)}:
+            yield row, "startup", line
+            continue
         if _PS_LOOKS.match(line):  # the commands after it on the line may do something else
             line = "; ".join(part for part in re.split(r"[;{}|]|&&", line) if part.strip() and not _PS_LOOKS.match(part))
         if keys and re.search(r"(?i)(?:Set|New)-ItemProperty", line) and keys & {name.lower() for name in re.findall(r"\$\w+", line)}:

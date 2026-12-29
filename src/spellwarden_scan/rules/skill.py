@@ -2151,6 +2151,7 @@ def _skl_006_scripts(package: Package) -> Iterator[Finding]:
                 weight = weigh_commands.MEDIUM  # `$HOME/build` is somebody's folder as `~/build` is
             finding = _finding("SW-SKL-006", "low" if weight == weigh_commands.LOW else "medium", TITLES["SW-SKL-006"], path, number, line)
             marked = weight == weigh_commands.MARKED or weight == weigh_commands.MEDIUM and (
+                weigh_commands.made_again(line, [entry[2] for entry in entries[index + 1:index + 4]]) or
                 weigh_commands.only_named(line, _other_language(unit), _destroys) or read_as.a_mild_deletion(line, _destroys) or under_test_directory(path) or weigh_shell.of_a_name(line, whole.text if (whole := package.file_at(path)) is not None else unit.text, _destroys))
             yield context.lowered(finding) if marked else finding
 

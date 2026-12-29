@@ -16,7 +16,7 @@ from dataclasses import dataclass
 from spellwarden_scan.deadline import Meter
 from spellwarden_scan.package import Package
 from spellwarden_scan.rules import attack_text as at
-from spellwarden_scan.rules import command_texts, context, destruction, orders, own_files, persistence, program_values, rows, textread
+from spellwarden_scan.rules import command_texts, context, destruction, orders, own_files, persistence, program_values, rows, secret_places, textread
 from spellwarden_scan.rules.may_match import Sought
 from spellwarden_scan.rules.value_ledger import Val
 
@@ -48,7 +48,19 @@ _NAMED_BITS = re.compile(r"\bS_I(?:(?P<all>RWXO)|(?P<read>ROTH)|(?P<write>WOTH))
 
 _NAMED_MODE = re.compile(r"chmod\w{0,4}\([^\n]{0,200}?\b([A-Za-z_]\w{0,60})\s{0,9}\)\s{0,9}$")
 _BITS_ADDED = re.compile(r"(?m)^[ \t]{0,40}(?:const |let |var )?(?P<name>[A-Za-z_]\w{0,60}) ?= ?[^\n|]{1,120}(?P<what>\|[^\n#]{1,200})")
+_ADDED_HERE = re.compile(r"\|\s{0,9}0o?([0-7]{2,4})\b")  # `chmod(old | 0o044)`
 AUDIT = "an audit log, the record of what was done"
+
+
+# a file in a hidden folder of the home folder that holds a sign-in: one that a known program keeps there, or one that is named for it
+_HIDDEN_AT_HOME = re.compile(rf"{_HOME}/(?=\.)")
+_BY_ITS_NAME = re.compile(r"(?:.{0,60}[._-])?(?:tokens?|credentials?|secrets?|passwords?|passwd|(?:api|access|private|secret|auth)[._-]?keys?|npmrc|pypirc)(?:\.(?:json|txt|ya?ml|toml|ini|cfg|conf|env|enc|db))?", re.IGNORECASE)
+
+
+def _a_sign_in(target: str) -> bool:
+    at_home = _HIDDEN_AT_HOME.match(target)
+    return at_home is not None and (_BY_ITS_NAME.fullmatch(target.rpartition("/")[2]) is not None and _PUBLIC.search(target.lower()) is None
+                                    or any(re.fullmatch(place, target[at_home.end():], re.IGNORECASE) is not None for place in secret_places.FILES))
 
 
 def _others(word: str) -> tuple[bool, bool]:
@@ -82,6 +94,8 @@ def _opened(target: str, reads: bool, writes: bool) -> tuple[str, str] | None:
         return "high" if target.startswith("/etc/") else "medium", f"lets everybody {'read' if reads else 'write to'} {target}"
     if reads and _a_private_key(name):
         return "medium", f"lets everybody read {target}, a private key by its name"
+    if (reads or writes) and _a_sign_in(target):
+        return "medium", f"lets everybody {'read' if reads else 'write to'} {target}, which holds a sign-in"
     if writes and (name in _KEPT or name.startswith(".env.") and name[5:] not in _NO_SECRETS or name.endswith((".pem", ".key", ".p12", ".pfx"))):
         return "medium", f"lets everybody write to {target}, which holds secrets"
     return None
@@ -150,7 +164,7 @@ _SECRET_FOLDER = re.compile(rf"{_HOME}/\.(?:ssh|aws|gnupg|kube)(?:/(?:\*|\.)?)?"
 
 
 def _secret(path: str) -> bool:
-    return _KEYS.fullmatch(path) is not None or path.rpartition("/")[2] in _KEY_NAMES
+    return _KEYS.fullmatch(path) is not None or path.rpartition("/")[2] in _KEY_NAMES or _a_sign_in(path)
 
 
 def _entries(words: list[str]) -> tuple[list[str], list[str]]:
@@ -234,6 +248,12 @@ def _of_step(step: at.Step) -> Iterator[tuple[str, str]]:
             if (found := _opened(path, reads, writes)) is not None:
                 yield found
         return
+    if step.name == "find" and "chmod" in words and not any(word.startswith(("-name", "-iname", "-path", "-regex", "-type=d")) or word == "d" for word in words):
+        starts = [at.whole_path(word, folder) for word in itertools.takewhile(lambda word: not word.startswith(("-", "(", "!")), words)]
+        reads, writes = _others(next((word for word in words[words.index("chmod") + 1:] if not re.fullmatch(r"-[RvcfLHP]+|--[a-z-]+", word)), ""))
+        for path in starts:
+            if (reads or writes) and _GUARDED.fullmatch(path.rstrip("*")) is not None:
+                yield "medium", f"{READS} all of {path}"
     if step.name in ("setfacl", "cp", "mv", "install", "ln", "cat", "rsync"):
         yield from _shown_to_others(step, folder)
     yield from _written(step, folder)
@@ -375,7 +395,7 @@ def _of_run(run: program_values.Run, text: str) -> Iterator[tuple[str, str]]:
     call = textread.text(run.node)[:400]
     if run.kind == "mode":
         added = _made_up(call, text)
-        bits = [Val(int(found, 8)) for found in re.findall(r"\b0o?([0-7]{2,4})\b", added)]
+        bits = [Val(int(found, 8)) for found in re.findall(r"\b0o?([0-7]{2,4})\b", added) + _ADDED_HERE.findall(call)]
         reads, writes = _mode([*run.taken, *bits], f"{call} {added}")
         for target in targets:
             if writes and _DOCKER.fullmatch(target) is not None:
