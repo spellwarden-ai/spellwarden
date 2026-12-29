@@ -4,19 +4,21 @@ The program as it stands is always read first: what cannot be written plainly he
 from __future__ import annotations
 
 import bisect
+import itertools
 import re
 from collections.abc import Iterator
 from dataclasses import dataclass
 from typing import Any
 
 from spellwarden_scan.deadline import Meter
-from spellwarden_scan.rules import textparse, textread
+from spellwarden_scan.rules import program_values, textparse, textread
 
 _JS = {".js": "javascript", ".cjs": "javascript", ".mjs": "javascript", ".jsx": "javascript", ".ts": "typescript", ".mts": "typescript", ".cts": "typescript", ".tsx": "tsx"}
 _SHEBANG = re.compile(r"#!.*\b(?:python[\d.]*|pypy\d*)\b")
 OF_BLOCKS = {"python": "python", "python3": "python", "py": "python", "javascript": "javascript", "js": "javascript", "node": "javascript", "typescript": "typescript",
              "ts": "typescript"}
 READINGS = 4  # of one program, where its names stand for more than one thing
+_MEANINGS = 50  # of one name, among which the nearest are looked for
 _DEEP = 60  # a text in a text in a text
 _LETTERS = 2_000_000  # that the texts of one program may have together, beside four times its own
 _NAME = 120  # letters of a name written in full
@@ -65,6 +67,12 @@ def _roots(name: str) -> list[str]:
     """`a`, `a.b` and `a.b.c` of `a.b.c`."""
     parts = name.split(".")
     return [".".join(parts[:count]) for count in range(1, len(parts) + 1)]
+
+
+def _place(number: str) -> int:
+    """`7` of `{7}` and `{007}`; a number of more digits than a program has values is a place no value has."""
+    digits = number.lstrip("0")
+    return int(digits or "0") if len(digits) < 9 else 1_000_000_000
 
 
 def _held(node: Any) -> list[Any]:
@@ -194,11 +202,12 @@ class _Texts:
         if start is None or values is None:
             return None
         if name == "format":
-            pieces = re.split(r"\{\d*\}", start)
-            numbers = [each[1:-1] for each in re.findall(r"\{\d*\}", start)]
-            if "{" in "".join(pieces) or any(number and int(number[:4]) >= len(values) for number in numbers):
+            pieces = re.split(r"\{[0-9]*\}", start)
+            numbers = [each[1:-1] for each in re.findall(r"\{[0-9]*\}", start)]
+            places = [_place(number) if number else at for at, number in enumerate(numbers)]
+            if "{" in "".join(pieces) or any(place >= len(values) for place in places):
                 return None
-            return self._filled(pieces, [values[int(number)] if number else values[at] if at < len(values) else "" for at, number in enumerate(numbers)])
+            return self._filled(pieces, [values[place] for place in places])
         if name == "concat":
             return self._filled(["", *[""] * len(values)], values) and start + "".join(values)
         if len(values) != 2 or not values[0] or start.count(values[0]) * len(values[1]) > self.room:
@@ -222,7 +231,7 @@ class _Names:
 
     def __init__(self, nodes: list[Any], texts: _Texts) -> None:
         self.texts = texts
-        self.given: dict[str, list[tuple[int, str]]] = {}
+        self.given: dict[str, dict[str, list[int]]] = {}  # of each name, where it is given each of its meanings
         self.imports: dict[tuple[int, int], str] = {}  # the place of `requests as r`, and how it is written plainly
         self.modules: set[str] = set()
         self._known: dict[tuple[int, int, int], str | None] = {}
@@ -243,7 +252,7 @@ class _Names:
 
     def _keep(self, name: str, place: int, whole: str) -> None:
         if name != whole and len(whole) <= _NAME:
-            self.given.setdefault(name, []).append((place, whole))
+            self.given.setdefault(name, {}).setdefault(whole, []).append(place)
 
     def _import(self, node: Any) -> None:
         module = node.child_by_field_name("module_name")
@@ -277,15 +286,15 @@ class _Names:
         given = self.given.get(name)
         if given is None:
             return None
-        at = bisect.bisect_right(given, (place, "\U0010ffff"))
-        found: list[str] = []
-        for _place, whole in (*reversed(given[max(0, at - 50):at]), *given[at:at + 50]):
-            if whole not in found:
-                found.append(whole)
-        return found[min(reading, len(found) - 1)]
+        order: list[tuple[bool, int, str]] = []
+        for whole, places in itertools.islice(given.items(), _MEANINGS):  # a name with more is told as not read in full (`readings`)
+            at = bisect.bisect_right(places, place)
+            order.append((False, -places[at - 1], whole) if at else (True, places[0], whole))
+        order.sort()
+        return order[min(reading, len(order) - 1)][2]
 
     def readings(self) -> int:
-        return max((len({whole for _place, whole in given}) for given in self.given.values()), default=1)
+        return max(map(len, self.given.values()), default=1)
 
     def whole(self, node: Any, reading: int = 0, deep: int = 0) -> str | None:
         """`requests.get` for each way to say it, None for what is no module and no function of one."""
@@ -464,14 +473,20 @@ def _runs(row: list[Any], texts: _Texts) -> Iterator[tuple[int, int, str]]:
 
 
 def plain(kind: str, source: str, path: str, meter: Meter | None = None) -> Plain:
-    """The program written plainly: no reading when that changes nothing or when it cannot be read."""
-    data = source.encode("utf-8", "surrogatepass")
-    if not data.strip() or len(textparse.clean(source).encode("utf-8", "surrogatepass")) != len(data):  # the parser would see other places than these
-        return Plain((), None)
+    """The program written plainly: no reading when that changes nothing. What sets off a fault here is told as not read in full, and what the program gives as it stands is kept."""
     try:
-        root = textparse.parse(kind, source, path, meter)
-    except (ValueError, RecursionError):
+        return _plain(kind, source, path, meter)
+    except program_values.FAULTS:
+        return Plain((), 1)
+
+
+def _plain(kind: str, source: str, path: str, meter: Meter | None) -> Plain:
+    data = source.encode("utf-8", "surrogatepass")
+    if not data.strip():
         return Plain((), None)
+    if "\r" in source:  # the parser would see other rows than these
+        return Plain((), 1)
+    root = textparse.parse(kind, source, path, meter)
     nodes = list(textparse.walk(root, meter, path))
     texts = _Texts(kind, len(source))
     names = _Names(nodes, texts) if kind == "python" else None

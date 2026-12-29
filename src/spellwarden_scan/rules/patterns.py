@@ -72,7 +72,8 @@ class Piped:
         return None
 
     def listed(self, left: str, right: str) -> bool:
-        return self.names is not None and self.names.fullmatch(f"{left[-40:]}|{right[:40]}") is not None
+        """What stands between two marks on each side; all of it, so that no command can stand before the last word of the left one."""
+        return self.names is not None and len(right) <= 2_000 and "://" not in left and self.names.fullmatch(f"{left[-2_000:]}|{right}") is not None and len(left) <= 2_000
 
 
 class Flagged:

@@ -2232,8 +2232,9 @@ _IEX_FORM = _PIPED.matchers[2]
 # guard and the gateway exports (H8); `_runs_remote_script` reads this one, and since 1.30.1 SW-CFG-005 too (`runs_remote_in_hook`).
 _PIPE_PAIR_SKILL = P.Piped(r"((curl|wget|fetch|Invoke-WebRequest|iwr)\b|\b(irm|Invoke-RestMethod)\b)",
                            r"\s*(sudo\s+)?(sh|bash|zsh|ksh|python[0-9.]*|node|perl|ruby|pwsh|powershell|iex|Invoke-Expression)\b",
-                           # 2.0.0: a fetch that is given nothing to fetch, and a longer name than the interpreter's: a list of names
-                           names=re.compile(r"(?:.*[\"'(\[])?(?:curl|wget|fetch)/?\|(?:python|node|perl|ruby)-[a-z][\w/-]*(?:[\"')\], ].*)?", _I | re.S))
+                           # 2.0.0: the last word alone of a text that names no other fetch, and a library that is no program: a list of names
+                           names=re.compile(r"(?:(?:(?!\b(?:curl|wget|fetch|irm|iwr|Invoke-)|[`$]).)*[\"'(\[])?(?:curl|wget|fetch)/?\|"
+                                            r"(?:python-(?:requests|urllib3?|httpx|aiohttp)|node-(?:fetch|superagent|urllib))/?(?:[\"')\]].*)?", _I | re.S))
 # Review 2, F-f: the sink and the fetch word stand as words (no letter, digit, `_` or `-` beside them), so `confirm`, `firmware` and
 # `Suffix-iex` name neither; 1.29.1's `_IEX_FORM` is read beside it unchanged, so nothing 1.29.1 reports is lost
 _IEX_FORM_SKILL = P.AnyOf(_IEX_FORM, P.Then(r"(?<![\w-])(iex|Invoke-Expression) ?\(",
@@ -2256,15 +2257,16 @@ _PS_CURL_RUN = P.AnyOf(re.compile(_PS_RUN_HEAD + _PS_CURL_FIRST, _I),
 _PS_FETCH_RUN = P.AnyOf(P.Then(_PS_RUN_HEAD, _PS_FETCH), _PS_CURL_RUN,
                         P.Then(r"\[scriptblock\]::Create\s*\(", _PS_FETCH))
 _PIPED_SKILL = P.AnyOf(_PIPE_PAIR_SKILL, _SUBSTITUTED, _IEX_FORM_SKILL, _PS_FETCH_RUN)
+_PIPED_HOOK = P.AnyOf(P.Piped(_PIPE_PAIR_SKILL.source.pattern, _PIPE_PAIR_SKILL.sink.pattern), _SUBSTITUTED, _IEX_FORM_SKILL, _PS_FETCH_RUN)  # a hook is a command and no list
 
 
 def runs_remote_in_hook(commands: Iterable[tuple[str, int, str]]) -> Iterator[tuple[str, int, str]]:
-    """1.30.1 (engine 1.30.1 spec 5.3.3, C3): SW-CFG-005's test over `logical_commands` output, a plain search of `_PIPED_SKILL`,
-    which holds every `_PIPED` match (but a list of names, 2.0.0) and the PowerShell forms of the skill rules (`irm`, `Invoke-RestMethod`, `Invoke-Expression`,
+    """1.30.1 (engine 1.30.1 spec 5.3.3, C3): SW-CFG-005's test over `logical_commands` output, a plain search of `_PIPED_HOOK`,
+    which holds every `_PIPED` match and the PowerShell forms of the skill rules (`irm`, `Invoke-RestMethod`, `Invoke-Expression`,
     `_PS_FETCH_RUN`). No T6b cut: a hook reads as in 1.28.0, with more forms. `pipes_remote_to_shell` stays for SW-SKL-032, and
     `_PIPED` for the hooks guard and the gateway exports."""
     for path, number, text in commands:
-        if _PIPED_SKILL.search(text):
+        if _PIPED_HOOK.search(text):
             yield path, number, text
 
 
