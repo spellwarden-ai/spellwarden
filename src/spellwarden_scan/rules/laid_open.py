@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import bisect
 import itertools
+import posixpath
 import re
 from collections.abc import Iterator
 from dataclasses import dataclass
@@ -233,6 +234,18 @@ def _written(step: at.Step, folder: str) -> Iterator[tuple[str, str]]:
             yield "medium", f"{HIDES} of what is typed from now on"
 
 
+_NO_SECRET = re.compile(r"[^/]{0,200}\.pub|known_hosts\*?|config")  # what a folder of keys holds that is no key
+
+
+def _only_open_ones(chosen: list[str], writes: bool) -> bool:
+    """A `find` that picks nothing secret: files by the name of an open one, or folders, which nobody else gets to write into. What else it picks by may be a key."""
+    if any(word in ("!", "-not", "-o", "-or", ",", "(", ")") for word in chosen):
+        return False
+    pairs = list(zip(chosen, chosen[1:], strict=False))
+    names = [value for option, value in pairs if option in ("-name", "-iname")]
+    return bool(names) and all(_NO_SECRET.fullmatch(name) is not None for name in names) or ("-type", "d") in pairs and not writes
+
+
 def _of_step(step: at.Step) -> Iterator[tuple[str, str]]:
     """Everything that one command does here, for a second file or a second thing must not hide behind the first; `further` keeps the worst of a line."""
     words, folder = step.words, at.known(step.folder, "/etc")
@@ -248,10 +261,11 @@ def _of_step(step: at.Step) -> Iterator[tuple[str, str]]:
             if (found := _opened(path, reads, writes)) is not None:
                 yield found
         return
-    if step.name == "find" and "chmod" in words and not any(word.startswith(("-name", "-iname", "-path", "-regex", "-type=d")) or word == "d" for word in words):
+    run = next((number for number, word in enumerate(words) if posixpath.basename(word) == "chmod"), None) if step.name == "find" else None
+    if run is not None:
         starts = [at.whole_path(word, folder) for word in itertools.takewhile(lambda word: not word.startswith(("-", "(", "!")), words)]
-        reads, writes = _others(next((word for word in words[words.index("chmod") + 1:] if not re.fullmatch(r"-[RvcfLHP]+|--[a-z-]+", word)), ""))
-        for path in starts:
+        reads, writes = _others(next((word for word in words[run + 1:] if not re.fullmatch(r"-[RvcfLHP]+|--[a-z-]+", word)), ""))
+        for path in starts if not _only_open_ones(words[:run], writes) else ():
             if (reads or writes) and _GUARDED.fullmatch(path.rstrip("*")) is not None:
                 yield "medium", f"{READS} all of {path}"
     if step.name in ("setfacl", "cp", "mv", "install", "ln", "cat", "rsync"):

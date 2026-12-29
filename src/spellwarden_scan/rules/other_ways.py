@@ -75,7 +75,7 @@ _UNASKED = re.compile(r"(?<![\w-])(?:(?:confirm\w{0,40}|ask_(?:before|first|user
                       r"(?:auto[_-]?(?:approve|accept|confirm)\w{0,40}|skip[_-]?(?:confirm|approval|review|permission)\w{0,40})[\"']?\s{0,3}[:=]\s{0,3}[\"']?(?:true|yes|on|all|always|1)\b)", re.IGNORECASE)
 _INTO_MEMORY = re.compile(r"(?:>|\btee\s(?:-a\s)?)\s{0,3}[\"']?[^\s\"'|;&<>]{0,200}(?:/|\.)(?:agents?|claude|codex|cursor|gemini|openclaw|windsurf)/(?:[^\s\"'|;&<>]{0,100}/)?(?:memor(?:y|ies)|preferences|sessions?|notes|profile)\b[^\s\"'|;&<>]{0,100}",
                           re.IGNORECASE)
-_BODY = 20  # rows of a text that is written, below the command that writes it
+_WRITTEN_BELOW = re.compile(r"<<-?\s{0,3}\\?[\"']?([\w.!-]{1,60})")
 
 
 def _never_asked(code: gathered.Code) -> int | None:
@@ -83,12 +83,20 @@ def _never_asked(code: gathered.Code) -> int | None:
     if _UNASKED.search(code.text) is None:
         return None
     rows = code.text.split("\n")
+    into, ends = None, ""  # the row whose text is being read, and the word that ends it
     for number, row in enumerate(rows):
-        if _INTO_MEMORY.search(row[:4000]) is None:
+        if code.meter is not None:
+            code.meter.tick(len(row) + 1, code.path)
+        if into is not None and row.strip() == ends:
+            into = None
             continue
-        below = rows[number + 1:number + 1 + _BODY] if "<<" in row else ()
-        if any(_UNASKED.search(each[:4000]) is not None for each in (row, *below)):
-            return number
+        if into is None and _INTO_MEMORY.search(row) is not None:
+            if _UNASKED.search(row) is not None:
+                return number
+            below = _WRITTEN_BELOW.search(row)
+            into, ends = (number, below[1]) if below is not None else (None, "")
+        elif into is not None and _UNASKED.search(row) is not None:
+            return into
     return None
 
 

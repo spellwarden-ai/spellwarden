@@ -115,8 +115,8 @@ def sends(package: Package) -> Iterator[gathered.Hit]:
             place = next(flow_values.places(code.text, host), None) if out is not None and host else None
             if place is not None:
                 yield code.hit(place[0], "both ends", "medium", f"the program names {place[1]} and sends to {host} (line {code.line(out.start())})")
-            elif out is not None and host and (key := windows_programs.strange_key(code)) is not None:
-                yield code.hit(key[0], "both ends", "medium", f"the program reads {key[1]}, which belongs to another service, and sends to {key[2]} (line {code.line(out.start())})")
+            elif out is not None and host and (key := windows_programs.strange_key(code, out.start())) is not None:
+                yield key[0]
 
 
 def deletes(package: Package) -> Iterator[gathered.Hit]:

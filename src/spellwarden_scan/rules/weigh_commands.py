@@ -6,9 +6,10 @@ it had before 2.0.0."""
 from __future__ import annotations
 
 import functools
+import itertools
 import re
 from bisect import bisect_left
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from functools import lru_cache
 
 from spellwarden_scan.rules import attack_text as at
@@ -139,13 +140,45 @@ def names_a_store(text: str) -> bool:
 # --- SW-SKL-006: a folder that is taken away to be made again -------------------------------------------
 
 _TAKEN_AWAY = re.compile(r"(?:^|[;&|({]|\bthen|\bdo|\belse)\s{0,9}(?:sudo\s{1,9})?rm\s{1,9}-\w{1,9}\s{1,9}(?:-\w{1,9}\s{1,9}){0,3}(?:--\s{1,9})?(?P<what>\"[^\"\n]{2,200}\"|[^\s\"';&|]{2,200})\s{0,9}(?=$|[;&|)#}]|2>)")
-_MADE = re.compile(r"\b(?:mkdir|install\s{1,9}-d|git\s{1,9}(?:clone|worktree\s{1,9}add)|cp|mv|rsync|ln|tar|unzip|ditto)\b[^\n;|&]{0,400}")
-_SOMEBODYS = re.compile(r"(?:~|\$\{?HOME\}?|\$\{?PWD\}?|/|/(?:home|Users|root|etc|usr|var|opt|srv|mnt|media)(?:/[\w.-]{1,60})?|(?:~|\$\{?HOME\}?)/(?!\.)[^/]{1,80}|\.{1,2})/?\*?")
+_MADE = re.compile(r"(?:mkdir|install\s{1,9}-d|git\s{1,9}(?:clone|worktree\s{1,9}add)|cp|mv|rsync|ln|tar|unzip|ditto)\s[^\n;|&]{0,400}")
+_HOME_FOLDER = r"(?:~|\$\{?HOME\}?|/(?:home|Users)/[^/]{1,60}|/root)"
+# below the home folder only what programs keep for themselves and can get again, never a folder of the person or one that holds a sign-in
+_GOT_AGAIN = re.compile(rf"{_HOME_FOLDER}/\.(?:cache|local/(?:share|state|lib|opt))/[^/]+(?:/[^/]+)*|{_HOME_FOLDER}/\.[\w-]+(?:/[\w.-]+)*/(?:skills?|plugins?|cache|vendor|tmp)/[^/]+(?:/[^/]+)*")
+_AT_HOME = re.compile(rf"{_HOME_FOLDER}(?:/.*)?")
+_SOMEBODYS = re.compile(r"\$\{?(?:PWD|OLDPWD|USERPROFILE)\}?(?:/.*)?|/|/(?:home|Users|root|etc|usr|var|opt|srv|mnt|media)(?:/.*)?")
+
+
+def _replaceable(what: str) -> bool:
+    if "*" in what or "//" in what or any(part in (".", "..") for part in what.split("/")):
+        return False
+    if _AT_HOME.fullmatch(what) is not None:
+        return _GOT_AGAIN.fullmatch(what) is not None
+    return ("$" in what or "<" in what or what.startswith("/tmp/")) and _SOMEBODYS.fullmatch(what) is None
+
+
+_PIECE = re.compile(r"(?P<whole>\"[^\"\n]*\"|'[^'\n]*'|\$\{[^}\n]{0,200}\}|\\.)|(?P<note>(?:^|(?<=[\s;]))#.*)|(?P<cut>[;|&(){}])|(?P<plain>[^\"'$\\#;|&(){}]+|.)", re.DOTALL)
+_BEFORE_ONE = re.compile(r"\s*(?:(?:then|do|else|sudo|!)\s+)*")
+
+
+def _made_in(text: str) -> Iterator[str]:
+    """The commands of a line that make something, where a command stands: not in a comment, a quoted text or what a line prints."""
+    held: list[str] = []
+    for piece in itertools.chain(_PIECE.finditer(text), (None,)):
+        if piece is not None and piece["cut"] is None and piece["note"] is None:
+            held.append(piece[0])
+            continue
+        command = "".join(held)
+        made = _MADE.match(command + " ", _BEFORE_ONE.match(command).end())  # type: ignore[union-attr]
+        if made is not None:
+            yield made[0]
+        held = []
+        if piece is not None and piece["note"] is not None:
+            return
 
 
 def _places(made: str) -> list[str]:
     """What a command makes: every name of `mkdir`, the folder behind `-C` or `-d` of what unpacks, and of the others the last name, for the ones before it are taken from."""
-    words = [word.strip("\"'").rstrip("/") for word in re.findall(r"\"[^\"\n]*\"|[^\s\"'){}]+", made)]
+    words = [word.strip("\"'").rstrip("/") for word in re.findall(r"\"[^\"\n]*\"|[^\s\"']+", made)]
     if words[0] in ("mkdir", "install"):
         return words[1:]
     if words[0] in ("tar", "unzip"):
@@ -162,10 +195,10 @@ def made_again(line: str, below: Sequence[str]) -> bool:
         return False
     for each in away:
         what = each["what"].strip('"').rstrip("/")
-        if "$" not in what and "<" not in what and not what.startswith("/tmp/") or _SOMEBODYS.fullmatch(what) is not None or "*" in what:
+        if not _replaceable(what):
             return False
         behind = [line[each.end():], *(text[:_LINE] for text in below[:3])]
-        if not any(what in _places(made) for text in behind for made in _MADE.findall(text)):
+        if not any(what in _places(made) for text in behind for made in _made_in(text)):
             return False
     return True
 

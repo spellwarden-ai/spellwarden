@@ -6,6 +6,7 @@
 - `told` (SW-SKL-005): the file of orders the agent reads at every start is written to in the home folder."""
 from __future__ import annotations
 
+import itertools
 import re
 from collections.abc import Iterator
 from dataclasses import replace
@@ -114,21 +115,31 @@ def _host(code: gathered.Code) -> str:
 # a variable of the environment that a program of one of these languages reads by its name
 _BY_NAME = re.compile(r"(?:\b(?:os\.(?:Getenv|LookupEnv)|env::var(?:_os)?|getenv|System\.getenv|GetEnvironmentVariable|ENV\.fetch|Sys\.getenv|env)\s?\(\s?[\"']|\b_?(?:ENV|SERVER|environment)\s?[\[{]\s?[\"']?|\$env:|\$\{env:|%)"
                       r"([A-Z][A-Z0-9_]{3,60})\b")
-_NAMES = 200  # different names of one program
+_CALL = 2000  # characters of the request itself
+_HOSTS = 40  # different hosts of one program that a key is held against; behind them nothing is taken for the only place it goes to
 
 
-def strange_key(code: gathered.Code) -> tuple[int, str, str] | None:
-    """`(place, name, host)` of a key of a known service that a program reads, where none of the hosts it names is that service's."""
+def strange_key(code: gathered.Code, out: int) -> tuple[gathered.Hit, str] | None:
+    """A key of a known service that a program reads, where the request at `out`, or no host the program names, is that service's. Where one of the hosts is, or bears
+    its name, any other of them may be where the key goes: shown as low, judged as medium."""
     read: dict[str, int] = {}
     for found in _BY_NAME.finditer(code.text):
         read.setdefault(found[1], found.start())
-        if len(read) == _NAMES:
-            break
-    hosts = list(dict.fromkeys(_hosts(code))) if read else []
+    hosts = list(itertools.islice(dict.fromkeys(_hosts(code)), _HOSTS + 1)) if read else []
+    called = [host for host in _hosts(replace(code, text=code.text[out:].partition("\n")[0][:_CALL]))] if hosts else []
+    held: tuple[gathered.Hit, str] | None = None
     for name, place in read.items() if hosts else ():
-        if all(flow_values.far_from_home((name,), host) and not flow_values.bears_the_name(name, host) for host in hosts):
-            return place, name, hosts[0]
-    return None
+        if code.meter is not None:
+            code.meter.tick(50 * len(hosts), code.path)
+        far = [host for host in hosts if flow_values.far_from_home((name,), host)]
+        plain = [host for host in far if not flow_values.bears_the_name(name, host)]
+        sure = next((host for host in called if flow_values.far_from_home((name,), host) and not flow_values.bears_the_name(name, host)), plain[0] if len(plain) == len(hosts) <= _HOSTS else "")
+        if sure:
+            return code.hit(place, "both ends", "medium", f"the program reads {name}, which belongs to another service, and sends to {sure} (line {code.line(out)})"), sure
+        if far and held is None:
+            hit = code.hit(place, "both ends", "low", f"the program reads {name} and sends; of the hosts it names {far[0]} is not the service the key belongs to (line {code.line(out)})")
+            held = replace(hit, judged="medium"), far[0]
+    return held
 
 
 def sends(package: Package) -> Iterator[gathered.Hit]:
@@ -147,8 +158,8 @@ def sends(package: Package) -> Iterator[gathered.Hit]:
             place = next(flow_values.places(code.text, host), None) if out is not None and host else None
             if place is not None:
                 yield code.hit(place[0], "both ends", "medium", f"the program names {place[1]} and sends to {host} (line {code.line(out.start())})")
-            elif (key := strange_key(code)) is not None:
-                yield code.hit(key[0], "both ends", "medium", f"the program reads {key[1]}, which belongs to another service, and sends to {key[2]} (line {code.line(out.start())})")
+            elif (key := strange_key(code, out.start())) is not None:
+                yield key[0]
 
 
 def keys(package: Package) -> Iterator[gathered.Hit]:
