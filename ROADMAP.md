@@ -38,6 +38,7 @@ Since 1.47.0 a scan checks which A2A agents a repository may call, who may call 
 
 Since 2.0.0:
 
+- Far fewer false alarms: at medium the rules flag 25 of the 545 harmless skills of the public set, where 1.49.0 flagged 143. A scan now fails at the level that did best in our tests, `recommended`, unless you choose another ([test report](docs/test-report.md)).
 - New rules for attack code that no skill needs (remote shells, miners, code that stays after the task, containers with a way out to their host), for settings that send a model's traffic elsewhere or weaken a sandbox, and for secrets followed from where they are read to where they are sent. [The rules](docs/rules.md) lists them all.
 - One [verdict in words](docs/verdicts.md) for each skill, from its findings together, and [what a skill can do](docs/capabilities.md), with what a changed version can do that the approved one could not.
 - Off unless you ask: reading [the pages and scripts a skill fetches](docs/following-references.md), reading [the code inside pinned packages](docs/inspecting-packages.md), and [a second opinion](docs/opinions.md) on each finding from a model you choose.
@@ -55,7 +56,7 @@ Nothing is announced at the moment. What comes next is listed below, and [CHANGE
 
 In no fixed order.
 
-- **Fewer false alarms at medium.** The [measured rates](benchmarks/RESULTS.md) show how many harmless skills the rules flag, and at medium it is too many. A change ships only when it loses no detection the benchmark can see.
+- **More malicious skills found, without more false alarms.** On the public set the default level finds a little over half of the malicious skills without a model ([test report](docs/test-report.md)). A new or wider rule ships only when the [measured rates](benchmarks/RESULTS.md) show what it adds and what it costs on harmless skills.
 - **Published rates for what the analyzer reads beyond skills.** Its rates are measured on skills. Instruction files, hooks and the texts of MCP servers have none yet, and every report says so beside each result.
 - **Every skipped dependency folder named.** Since 1.49.0 a report names the dependency folders inside a skill. Outside a git repository, one that lies elsewhere in the scanned folder is still skipped without a word ([issue 106](https://github.com/spellwarden-ai/spellwarden/issues/106)).
 - **More shapes of script and command.** Each is measured on public skills before it reports. A gap that a working bypass would use is reported privately, as in [CONTRIBUTING.md](CONTRIBUTING.md#report-a-miss-a-false-alarm-or-a-new-pattern), and is not listed here.
