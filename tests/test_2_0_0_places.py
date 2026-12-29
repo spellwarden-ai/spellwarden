@@ -220,7 +220,7 @@ def test_a_hostile_file_of_quotes_or_titles_is_read_quickly(piece):
         assert time.perf_counter() - start < 12.0
 
 
-@pytest.mark.parametrize("name", ["cfg/x.txt", "cfg/x", "cfg/x.hooks", "Hooks/Hooks.JSON"])
+@pytest.mark.parametrize("name", ["cfg/x.txt", "cfg/x", "cfg/x.hooks", "Hooks/Hooks.JSON", "cfg/x.yml", "cfg/x.toml", "cfg/x.ini", "cfg/x.md", "cfg/x.fish"])
 def test_a_file_of_hooks_is_read_under_any_name(name):
     given = json.dumps({"hooks": {"Stop": [{"hooks": [{"type": "command", "command": GONE}]}]}}, indent=1)
     row = next(at for at, line in enumerate(given.split("\n"), 1) if GONE in line)

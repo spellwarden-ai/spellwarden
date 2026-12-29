@@ -7,52 +7,25 @@ from __future__ import annotations
 import bisect
 import itertools
 import re
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Iterator, Sequence
 
 import yaml
 
 from spellwarden_scan.package import Package
-from spellwarden_scan.rules import textmap
+from spellwarden_scan.rules import put_in, textmap
 
 _MOST = 400_000  # characters of a file whose structure is read
 _HINT = re.compile(r"github-script|\bshell[\"']?\s*:\s*[\"']?python", re.IGNORECASE)
 _SCRIPT = re.compile(r"actions/github-script(?:@|\Z)", re.IGNORECASE)
 _PYTHON = re.compile(r"python[\d.]*(?:\s|\Z)", re.IGNORECASE)
 _ONLY_PYTHON = re.compile(r"python[\d.]*(?:\s+\{0\})?\s*\Z", re.IGNORECASE)  # any other text is a command of its own around the program
-PLACE = r"\$\{\{((?:[^{}\n']|'(?:[^'\n]|'')*+')*+)\}\}"  # `${{ ... }}`, in whose texts a brace may stand
-_PUT_IN = re.compile(rf"([\"'`]?){PLACE}\1")
-_TEXTS = re.compile(r"'((?:[^'\n]|'')*+)'")
-_READINGS = 4  # texts of one place that are each put into the program
+_PUT_IN = re.compile(rf"([\"'`]?){put_in.PLACE}\1")
 _NAMED = re.compile(r"\b(?:secrets|env)\.([A-Za-z_]\w{0,80})")
 _EVERY = re.compile(r"\btoJSON\s?\(\s?(?:secrets|env)\s?\)", re.IGNORECASE)
 _WHOLE = {"javascript": "process.env", "python": "os.environ"}
 
 
-def _texts(place: str) -> list[str]:
-    """What a place can put into the program by its own texts: `x && 'a' || 'b'`, `format('{0} {1}', 'a', 'b')`."""
-    held = [found.replace("''", "'") for found in _TEXTS.findall(place)]
-    if held and re.search(r"\bformat\s?\(", place, re.IGNORECASE) is not None:
-        given = held[1:]
-        return [re.sub(r"\{(\d)\}", lambda at: given[int(at[1])] if int(at[1]) < len(given) else at[0], held[0]), *given][:_READINGS]
-    return held if len(held) <= _READINGS else [*held[:_READINGS - 1], " ".join(held)]
-
-
-def readings(text: str, pattern: re.Pattern[str], put: Callable[[re.Match[str]], str]) -> list[str]:
-    """The program with `put` in each place, and once more for each text that stands in a place: the last group of `pattern` is what the place holds."""
-    if "${{" not in text:
-        return [text]
-    most = max((len(_texts(found[found.re.groups])) for found in pattern.finditer(text)), default=0)
-    found_all = [pattern.sub(put, text)]
-    for number in range(most):
-        def put_text(found: re.Match[str], number: int = number) -> str:
-            held = _texts(found[found.re.groups])
-            around = found[1] if found.re.groups > 1 else ""
-            return around + held[min(number, len(held) - 1)] + around if held else put(found)
-        found_all.append(pattern.sub(put_text, text))
-    return list(dict.fromkeys(found_all))
-
-
-def _filled(text: str, lang: str) -> list[str]:
+def _filled(text: str, lang: str, room: put_in.Room) -> put_in.Readings:
     """The program with the variable of the environment in each place where the workflow puts a secret."""
     def put(found: re.Match[str]) -> str:
         if _EVERY.search(found[2]) is not None:
@@ -60,7 +33,7 @@ def _filled(text: str, lang: str) -> list[str]:
         named = _NAMED.search(found[2])
         name = named[1] if named is not None else "GITHUB_TOKEN" if "github.token" in found[2] else ""
         return found[0] if not name else f"process.env.{name}" if lang == "javascript" else f'os.environ["{name}"]'
-    return readings(text, _PUT_IN, put)
+    return put_in.readings(text, _PUT_IN, put, room)
 
 
 def _steps(lines: Sequence[str]) -> Iterator[tuple[int, int, str, str, bool]]:
@@ -108,7 +81,10 @@ def of(package: Package) -> tuple[list[textmap.Source], dict[str, list[range]]]:
         except (yaml.YAMLError, RecursionError, ValueError):
             continue
         for first, last, lang, program, alone in steps:
-            programs.extend(textmap.Source(unit.path, lang, lang, text, first, package.meter, "build") for text in _filled(program, lang))
+            filled = _filled(program, lang, put_in.room(package, unit.path))
+            if not filled.whole:
+                put_in.cut(package, unit.path, first)
+            programs.extend(textmap.Source(unit.path, lang, lang, text, first, package.meter, "build") for text in filled.texts)
             if alone and (unit.path.startswith(".github/") or "/.github/" in unit.path):
                 rows.setdefault(unit.path, []).append(range(first, last + 1))
     held = package.shared["workflow_steps"] = (programs, rows)

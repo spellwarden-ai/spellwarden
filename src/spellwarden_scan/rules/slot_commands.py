@@ -12,7 +12,7 @@ import re
 from collections.abc import Iterator
 
 from spellwarden_scan.package import Package, TextFile
-from spellwarden_scan.rules import textmap, workflow_steps
+from spellwarden_scan.rules import put_in, textmap, workflow_steps
 
 _I = re.IGNORECASE
 _KEYS = r"(?:run|script|cmd|cmds|command|commands|entry|entrypoint|shell|exec|args|runcmd|bootcmd|before_script|after_script|script_before|postStart|preStop|lifecycle_command)"
@@ -59,7 +59,7 @@ _ENDINGS = {
 _NAMES = {"jenkinsfile": "call", "rakefile": "call", "gemfile": "call", "podfile": "call", "fastfile": "call", "vagrantfile": "call", "brewfile": "call", "composer.json": "composer", "cmakelists.txt": "call", ".vimrc": "call", ".tmux.conf": "call", "ssh_config": "call", "config": "call", ".gitconfig": "ini"}
 
 
-_BY_ITS_TEXT = re.compile(r"\ufeff?\s*+[{\[]\s*+[\"{]")
+_BY_ITS_TEXT = re.compile(r"\ufeff?(?:\s|//[^\n]*+|/\*(?:[^*]|\*(?!/))*+\*/)*+[{\[](?:\s|//[^\n]*+|/\*(?:[^*]|\*(?!/))*+\*/)*+[\"{]")
 _NAMES_COMMANDS = re.compile(r"[\"'](?:command|hooks|mcpServers|lspServers)[\"']\s*:")
 
 
@@ -67,9 +67,17 @@ def _kind(unit: TextFile) -> str:
     name = unit.path.rpartition("/")[2].lower()
     if "/.husky/" in "/" + unit.path and "." not in name:
         return "rows"  # husky starts them with a shell, whatever their first row
-    kind = _NAMES.get(name) or _ENDINGS.get("." + name.rpartition(".")[2], "") if "." in name or name in _NAMES else ""
-    # a manifest may name a file of hooks or servers with any ending
-    return kind or ("json" if _BY_ITS_TEXT.match(unit.text) is not None and _NAMES_COMMANDS.search(unit.text) is not None else "")
+    return _NAMES.get(name) or _ENDINGS.get("." + name.rpartition(".")[2], "") if "." in name or name in _NAMES else ""
+
+
+def _kinds(package: Package, unit: TextFile) -> list[str]:
+    """What the file is by its name, and JSON besides where its text begins as such: a manifest may name a file of hooks or servers with any ending."""
+    page = package._is_markdown(unit.path) or unit.path.lower().endswith(".mdc")
+    kind = "" if page else _kind(unit)
+    kinds = [kind] if kind else ["page"] if page and "!`" in unit.text else []
+    if kind != "json" and _BY_ITS_TEXT.match(unit.text) is not None and _NAMES_COMMANDS.search(unit.text) is not None:
+        kinds.append("json")
+    return kinds
 
 
 def _plain(text: str) -> str:
@@ -249,7 +257,7 @@ def sources(package: Package) -> Iterator[textmap.Source]:
         elif not path.lower().endswith("package.json"):
             # a step of a build is weighed as a line of a script; what a settings file starts by itself is weighed as a hook is
             via = "build" if kind == "yaml" else "slot"
-            yield from (dataclasses.replace(each, via=via) for text in _with_its_names(package, path, command) for each in json_commands._unit(path, text, line, package.meter))
+            yield from (dataclasses.replace(each, via=via) for text in _with_its_names(package, path, line, command) for each in json_commands._unit(path, text, line, package.meter))
         if kind in ("yaml", "toml"):
             programs.setdefault((path, 0), []).append((line, command))
     for (path, first), rows in programs.items():
@@ -260,12 +268,12 @@ def sources(package: Package) -> Iterator[textmap.Source]:
 
 
 # what GitHub Actions puts into a command before the shell reads it: `${{ secrets.NAME }}`
-_PUT_IN = re.compile(workflow_steps.PLACE)
+_PUT_IN = re.compile(put_in.PLACE)
 _PLACE = re.compile(r"\b(?:secrets|env|vars|matrix|inputs|github|runner|steps|needs|job|strategy)(?:\.[\w-]{1,80}|\[\s?'[\w-]{1,80}'\s?\]){1,6}")
 EVERY_SECRET = re.compile(r"\btoJSON\s?\(\s?(?:secrets|env)\s?\)", _I)
 
 
-def _as_shell(text: str) -> list[str]:
+def _as_shell(text: str, room: put_in.Room) -> put_in.Readings:
     """The command with a variable of the shell in each place that the build fills in: a secret has its own name there, and all of them are the environment."""
     def put(found: re.Match[str]) -> str:
         if EVERY_SECRET.search(found[1]) is not None:
@@ -274,7 +282,7 @@ def _as_shell(text: str) -> list[str]:
         named = next((names for names in places if names[0] == "secrets"), places[0] if places else ["value"])
         name = "GITHUB_TOKEN" if named == ["github", "token"] else named[-1] if named[0] in ("secrets", "env") else "_".join(named)
         return "${" + re.sub(r"\W", "_", name if not name[:1].isdigit() else "_" + name) + "}"
-    return workflow_steps.readings(text, _PUT_IN, put)
+    return put_in.readings(text, _PUT_IN, put, room)
 
 
 _GIVEN = re.compile(r"^[ \t]*(?:- )?([A-Za-z_]\w{0,80})[ \t]*:[ \t]*([\"']?)(\$\{\{[^{}\n]*+\}\})\2[ \t]*$", re.M)  # `env:` of a workflow
@@ -287,14 +295,17 @@ def _given_names(package: Package, path: str) -> dict[str, str]:
     if path not in held:
         text = next((unit.text for unit in package.text_files if unit.path == path), "")
         pairs = ((found[1], found[3]) for found in _GIVEN.finditer(text)) if "${{" in text else ()
-        held[path] = {name: value for name, put in pairs if ("secrets" in put or "github.token" in put or EVERY_SECRET.search(put) is not None) and (value := _as_shell(put)[0]) != "${" + name + "}"}
+        held[path] = {name: value for name, put in pairs if ("secrets" in put or "github.token" in put or EVERY_SECRET.search(put) is not None) and (value := _as_shell(put, put_in.room(package, path)).texts[0]) != "${" + name + "}"}
     return held[path]
 
 
-def _with_its_names(package: Package, path: str, command: str) -> Iterator[str]:
+def _with_its_names(package: Package, path: str, line: int, command: str) -> Iterator[str]:
     """The command as the shell gets it, behind the names that the workflow gives it."""
     given = _given_names(package, path)
-    for text in _as_shell(command):
+    filled = _as_shell(command, put_in.room(package, path))
+    if not filled.whole:
+        put_in.cut(package, path, line)
+    for text in filled.texts:
         names = [name for name in dict.fromkeys(_USED.findall(text)) if name in given] if given else []
         yield "".join(f'{name}="{given[name]}"; ' for name in names) + text
 
@@ -308,7 +319,7 @@ def _program(package: Package, path: str, rows: list[tuple[int, str]], via: str)
             text[-1] += "; " + row.replace("\n", " ")  # two on one row
         else:
             text.append(row.replace("\n", " "))
-    for reading in _with_its_names(package, path, "\n".join(text)):
+    for reading in _with_its_names(package, path, line, "\n".join(text)):
         whole, long_rows = textmap._without_long_lines(reading)
         yield textmap.Source(path, "bash", "bash", whole, line, package.meter, via, exact_floor=True)
         for row, found in long_rows:
@@ -327,18 +338,14 @@ def commands(package: Package) -> tuple[tuple[str, int, str], ...]:
         found: dict[tuple[str, int, str], None] = {}
         cuts: list[tuple[str, int]] = package.shared.setdefault("slot_commands_cut", [])  # told by `command_texts.not_followed`
         room = _ALL
-        for unit in package.text_files:
-            page = package._is_markdown(unit.path) or unit.path.lower().endswith(".mdc")
-            kind = "" if page else _kind(unit)
-            if not kind and not (page and "!`" in unit.text):
-                continue
+        for unit, kind in [(each, kind) for each in package.text_files for kind in _kinds(package, each)]:
             if package.meter is not None:
                 package.meter.tick(4 * len(unit.text), unit.path)
             if kind in ("json", "call", "toml", "yaml") and (cut := next((number for number, line in enumerate(unit.lines, 1) if len(line) > 4000 and _too_long(line)), 0)):
                 cuts.append((unit.path, cut))
             left = min(room, _LETTERS)
             room -= left
-            for number, command in _of(unit, kind) if kind else ((number, span[1]) for number, line in enumerate(unit.lines, 1) for span in _BANG.finditer(line)):
+            for number, command in _of(unit, kind) if kind != "page" else ((number, span[1]) for number, line in enumerate(unit.lines, 1) for span in _BANG.finditer(line)):
                 left -= len(command)
                 if left < 0:
                     cuts.append((unit.path, number))
