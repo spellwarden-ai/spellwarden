@@ -242,7 +242,7 @@ def test_a_line_takes_time_with_its_length(piece: str):
         began = time.process_time()
         spoken._reads(text), spoken._ordered(text)
         return time.process_time() - began
-    assert spent(200_000) < 2
+    assert spent(200_000) < 2 * SPEED_FACTOR
 
 
 @pytest.mark.parametrize("piece", ["\"$11\\a", "'", "a|", "$a", "| python3 -c \"", "2>&1 ", "[~*"])

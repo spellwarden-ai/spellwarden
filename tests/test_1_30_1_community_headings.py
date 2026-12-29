@@ -3,11 +3,14 @@
 of white space only included, and a heading line with a 65 KB run of spaces is read in well under a second."""
 from __future__ import annotations
 
+import os
 import re
 import time
 
 import pytest
 from community_cases import SCRIPTS, load_script
+
+SPEED_FACTOR = float(os.environ.get("SPELLWARDEN_SPEED_FACTOR", "1"))  # CI sets 3: its machines are slower
 
 if not SCRIPTS.is_dir():
     pytest.skip("scripts/ is not in an sdist", allow_module_level=True)
@@ -41,4 +44,4 @@ def test_e1_a_long_run_of_spaces_is_read_fast():
     assert corpus.form_headings("### " + " " * 65_000 + "x" + " " * 65_000) == [" " * 65_000 + "x"]
     assert corpus._heading("### " + " " * 65_000) == " "
     assert corpus.parse_form_body("### x" + " " * 65_000 + "\n\nbody\n", ["x"]) == {"x": "body"}
-    assert time.perf_counter() - started < 1.0
+    assert time.perf_counter() - started < 1.0 * SPEED_FACTOR

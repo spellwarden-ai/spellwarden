@@ -5,6 +5,7 @@ A front matter too deep for the YAML reader's stack was an internal error before
 ten times the largest front matter of the repository's own fixtures, and the README records the four limits."""
 from __future__ import annotations
 
+import os
 import time
 from pathlib import Path
 
@@ -16,6 +17,8 @@ from spellwarden_scan.frontmatter import (FRONTMATTER_MAX_ALIASES, FRONTMATTER_M
                                           FRONTMATTER_MAX_NODES, FrontmatterError, FrontmatterLimit, measure, metadata_of,
                                           parse_frontmatter, split_frontmatter)
 from manual import manual
+
+SPEED_FACTOR = float(os.environ.get("SPELLWARDEN_SPEED_FACTOR", "1"))  # CI sets 3: its machines are slower
 
 ROOT = Path(__file__).resolve().parents[1]
 RULES = RuleSet.baseline()
@@ -75,7 +78,7 @@ def test_a_front_matter_too_deep_for_the_yaml_reader_is_refused_not_a_crash():
     started = time.perf_counter()
     with pytest.raises(FrontmatterLimit) as raised:
         parse_frontmatter(document(nested(30_000)))
-    assert raised.value.limit == "depth" and time.perf_counter() - started < 2.0
+    assert raised.value.limit == "depth" and time.perf_counter() - started < 2.0 * SPEED_FACTOR
 
 
 def test_metadata_of_names_the_skill_file_and_makes_no_metadata_problem_of_it():

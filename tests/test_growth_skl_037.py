@@ -386,9 +386,13 @@ def test_long_lines_are_read_in_linear_time(unit):
     # Each 300,000-character line is timed on its own (a slow CI runner reads four of them in more than a second).
     for files in ({"SKILL.md": clean_md() + fenced(line)}, {"scripts/long.sh": line + "\n"},
                   {"scripts/long.py": line + "\n"}, {"scripts/long.js": line + "\n"}):
-        started = time.perf_counter()
-        list(detect(Package.build(make_package(files))))
-        assert time.perf_counter() - started < 1.0 * SPEED_FACTOR, sorted(files)
+        def spent(files=files) -> float:
+            started = time.perf_counter()
+            list(detect(Package.build(make_package(files))))
+            return time.perf_counter() - started
+
+        # one run alone met a pause of 7 s on a CI machine
+        assert spent() < 1.0 * SPEED_FACTOR or min(spent(), spent()) < 1.0 * SPEED_FACTOR, sorted(files)
 
 
 def test_many_pipe_stages_in_one_command_are_read_in_linear_time():

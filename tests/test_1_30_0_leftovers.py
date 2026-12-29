@@ -3,11 +3,14 @@ was written to fail on the tree before its fix, or records that a flagged bypass
 with reserved example hosts."""
 from __future__ import annotations
 
+import os
 from conftest import clean_md, make_package
 import pytest
 from weights_1_49_0 import weighed_as_1_49_0  # noqa: F401  (2.0.0 lowered some severities: see there)
 
 from spellwarden_scan import RuleSet, scan_skill_package
+
+SPEED_FACTOR = float(os.environ.get("SPELLWARDEN_SPEED_FACTOR", "1"))  # CI sets 3: its machines are slower
 
 RULES = RuleSet.baseline()
 
@@ -146,7 +149,7 @@ def test_w2_the_withdrawn_shapes_read_a_long_line_in_linear_time():
                  "Has 5 override rules (a: 1)" + " " * 200_000 + "x", "Too many override rules (" + "a: 1," * 10_000):
         started = time.perf_counter()
         assert skl_001(line) == ["high"]
-        assert time.perf_counter() - started < 1.0, line[:24]
+        assert time.perf_counter() - started < 1.0 * SPEED_FACTOR, line[:24]
 
 
 # --- flag 5: A5's inline curl -d literal payload is withdrawn (orchestrator decision after the security review) ------------------

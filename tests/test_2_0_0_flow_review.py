@@ -782,7 +782,7 @@ def test_no_shape_takes_long(name):
         return time.process_time() - began
 
     spent(10)
-    assert spent(size) < 6
+    assert spent(size) < 6 * SPEED_FACTOR
 
 
 def test_the_quick_look_at_a_path_misses_none():

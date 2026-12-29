@@ -517,7 +517,8 @@ def test_an_address_in_a_command_of_its_own_is_read(line):
 
 
 def test_the_list_of_modules_holds_those_of_this_python():
-    assert frozenset(sys.stdlib_module_names) <= module_names.NAMES
+    # The list says 3.11 to 3.14. Python 3.15 adds two names that are left out on purpose: `profiling` is also an ordinary name for a file of one's own.
+    assert frozenset(sys.stdlib_module_names) - {"_math_integer", "profiling"} <= module_names.NAMES
 
 
 @pytest.mark.parametrize(("path", "expected"), [

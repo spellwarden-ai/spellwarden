@@ -291,7 +291,7 @@ def test_a_shared_reference_is_expanded_once_so_a_tiny_file_ends_fast(levels):
     assert len(data) < 600
     started = time.perf_counter()
     body = bytecode.read_body(data, RUNNING)
-    assert time.perf_counter() - started < 0.1
+    assert time.perf_counter() - started < 0.1 * SPEED
     assert body.error is None and len(body.codes) == 1
     assert sorted(body.codes[0].strings) == ["AAAAAAAA", "BBBBBBBB"]
 

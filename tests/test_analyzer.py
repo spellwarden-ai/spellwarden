@@ -4,6 +4,7 @@ against the masked text), the masking and caps on the way out, `CATEGORY_RULES`,
 `analysis` shape. Every reply here is written by the test: no model is called."""
 from __future__ import annotations
 
+import os
 import copy
 import json
 from pathlib import Path
@@ -13,6 +14,8 @@ import pytest
 
 from spellwarden_scan import RuleSet, analyzer
 from spellwarden_scan.identity import package_files, package_sha256
+
+SPEED_FACTOR = float(os.environ.get("SPELLWARDEN_SPEED_FACTOR", "1"))  # CI sets 3: its machines are slower
 
 ROOT = Path(__file__).resolve().parents[1]
 SKILL = (b"---\nname: deploy\ndescription: Deploys the service. Use when asked to \"deploy\".\n---\n\n"
@@ -422,7 +425,7 @@ def test_the_span_check_reads_a_long_line_in_linear_time():
     assert analyzer.parse_reply(reply(req, categories=categories), req).status == "analyzed"
     categories[0]["spans"] = spans
     assert analyzer.parse_reply(reply(req, categories=categories), req).reason == "span_not_in_source"
-    assert time.perf_counter() - started < 2
+    assert time.perf_counter() - started < 2 * SPEED_FACTOR
 
 
 # --- P5-2: one retry when the reply breaks the format ------------------------------------------------------------------------

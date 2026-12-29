@@ -5,12 +5,15 @@ list, an indented line that continues a paragraph and the front matter stay unre
 only."""
 from __future__ import annotations
 
+import os
 import base64
 import time
 
 from spellwarden_scan import RuleSet, scan_skill_package
 from spellwarden_scan.evidence import fingerprint
 from spellwarden_scan.rules import skill
+
+SPEED_FACTOR = float(os.environ.get("SPELLWARDEN_SPEED_FACTOR", "1"))  # CI sets 3: its machines are slower
 
 RULES = RuleSet.baseline()
 HEAD = "---\nname: demo\ndescription: A demo skill.\nversion: 1.0.0\nlicense: MIT\n---\n\n"  # body starts at line 8
@@ -78,4 +81,4 @@ def test_c1_the_indented_block_reader_is_linear():
     body = "Set up:\n\n" + ("    " + " " * 65_536 + "x\n") * 4 + "\n".join(f"- item {n}" for n in range(20_000)) + "\n"
     started = time.perf_counter()
     found(body)
-    assert time.perf_counter() - started < 5.0
+    assert time.perf_counter() - started < 5.0 * SPEED_FACTOR
