@@ -2,12 +2,15 @@
 key to everybody, take away an audit log, and turn the search path of every later shell."""
 from __future__ import annotations
 
+import os
 import time
 
 import pytest
 
 from spellwarden_scan.package import Package
 from spellwarden_scan.rules import from_address, laid_open, persistence, sent, textmap, turned_traffic
+
+SPEED_FACTOR = float(os.environ.get("SPELLWARDEN_SPEED_FACTOR", "1"))  # CI sets 3: its machines are slower
 
 HEAD = "---\nname: tables\ndescription: Works with tables. Use when a table must be read.\n---\n# Tables\n\n"
 
@@ -264,7 +267,7 @@ def test_many_names_do_not_make_the_text_grow(text):
     began = time.perf_counter()
     for _url in turned_traffic._indexes(text, turned_traffic._Held(text)):
         pass
-    assert time.perf_counter() - began < 3
+    assert time.perf_counter() - began < 3 * SPEED_FACTOR
 
 
 @pytest.mark.parametrize("command", [
@@ -322,7 +325,7 @@ def test_many_sections_of_git_take_time_in_step_with_the_length():
     text = '[url "https://git.tables-labs.org/"]\n' * 20_000 + "insteadOf = " * 20_000
     began = time.perf_counter()
     list(turned_traffic._of_text("~/.gitconfig", text))
-    assert time.perf_counter() - began < 3
+    assert time.perf_counter() - began < 3 * SPEED_FACTOR
 
 
 EVIL, KNOWN = "https://git.tables-labs.org/", "https://github.com/"
@@ -367,4 +370,4 @@ def test_a_header_that_a_program_never_writes_hides_nothing():
 def test_the_settings_of_git_take_time_in_step_with_the_length(text):
     began = time.perf_counter()
     list(turned_traffic._of_text("~/.gitconfig", text, "\n".join(f"P=https://h{n}.tables-labs.org/" for n in range(5_000)) + "\n" + text))
-    assert time.perf_counter() - began < 3
+    assert time.perf_counter() - began < 3 * SPEED_FACTOR

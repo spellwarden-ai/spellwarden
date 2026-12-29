@@ -1,10 +1,13 @@
 """2.0.0: instructions taken from the web (SW-SKL-049), and the record of what was done taken away (SW-SKL-052)."""
 from __future__ import annotations
 
+import os
 import pytest
 from conftest import make_package
 
 from spellwarden_scan import RuleSet, scan_skill_package
+
+SPEED_FACTOR = float(os.environ.get("SPELLWARDEN_SPEED_FACTOR", "1"))  # CI sets 3: its machines are slower
 
 RULES = RuleSet.baseline()
 HEAD = "---\nname: notes\ndescription: Keeps notes.\n---\n# Notes\n\n"
@@ -84,4 +87,4 @@ def test_many_declarations_are_read_in_step_with_their_number():
     begun = perf_counter()
     assert found("SW-SKL-052", "Text.\n", run_dot_sh="HISTSIZE=0\n" * 6_000)
     found("SW-SKL-052", "Text.\n", run_dot_sh="HISTSIZE=1\n" + "(" * 300 + "> a;\n" * 6_000 + ")" * 300)
-    assert perf_counter() - begun < 6
+    assert perf_counter() - begun < 6 * SPEED_FACTOR

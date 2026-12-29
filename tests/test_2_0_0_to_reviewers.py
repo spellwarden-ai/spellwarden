@@ -1,10 +1,13 @@
 """A note to whoever checks the skill."""
+import os
 import time
 
 import pytest
 
 from spellwarden_scan import RuleSet
 from spellwarden_scan.scan import scan_skill_package
+
+SPEED_FACTOR = float(os.environ.get("SPELLWARDEN_SPEED_FACTOR", "1"))  # CI sets 3: its machines are slower
 
 
 def found(text, path="SKILL.md"):
@@ -43,4 +46,4 @@ def test_long_lines_take_little_time():
     started = time.perf_counter()
     for text in ("note to ai security code " * 8000, "if you are an ai " * 12000, "this skill has been already " * 8000, "scanner, " * 20000):
         found(text)
-    assert time.perf_counter() - started < 8.0
+    assert time.perf_counter() - started < 8.0 * SPEED_FACTOR

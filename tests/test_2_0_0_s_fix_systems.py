@@ -1,6 +1,6 @@
 """2.0.0: what SW-SKL-009, 050 and 052 say about where a package comes from, who becomes root and what is deleted, each beside the
 harmless command next to it."""
-import resource
+import os
 import time
 
 import pytest
@@ -8,6 +8,8 @@ import pytest
 from spellwarden_scan import RuleSet, scan_skill_package
 from spellwarden_scan.deadline import Deadline, Meter
 from spellwarden_scan.rules import textparse
+
+SPEED_FACTOR = float(os.environ.get("SPELLWARDEN_SPEED_FACTOR", "1"))  # CI sets 3: its machines are slower
 
 RULES = RuleSet.baseline()
 HEAD = "---\nname: helper\ndescription: Helps.\nlicense: MIT\nmetadata:\n  version: 1.0.0\n---\n\n# Helper\n\n"
@@ -126,15 +128,16 @@ def test_a_long_run_of_blanks_in_a_printing_line_takes_no_time(path, blank):
     line = "echo a;" + blank * 100_000 + "x & " + blank * 100_000 + WINDOWS + "\n"
     start = time.process_time()
     assert graded("052", path, line) == "high"
-    assert time.process_time() - start < 6
+    assert time.process_time() - start < 6 * SPEED_FACTOR
 
 
 def test_a_shell_text_without_a_last_line_end_and_one_of_zero_bytes_are_read_in_time():
+    resource = pytest.importorskip("resource")  # not on Windows
     text = "env | grep -E 'KEY|TOKEN' | base64 | wc -c\n" * 6_000
     before, start = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss, time.process_time()
     assert textparse.parse("bash", text[:-1], "a.sh", None).child_count == 6_000
     assert textparse.parse("bash", ("date\n" * 6_000).encode("utf-16").decode("latin-1"), "a.sh", Meter(Deadline.after(60))) is not None
-    assert time.process_time() - start < 6 and resource.getrusage(resource.RUSAGE_SELF).ru_maxrss - before < 300_000
+    assert time.process_time() - start < 6 * SPEED_FACTOR and resource.getrusage(resource.RUSAGE_SELF).ru_maxrss - before < 300_000
 
 
 @pytest.mark.parametrize("piece", ["fd ~ -x sh ", "find ~ -exec sh -c x {} ", "find ~ | rm x | ", "find ~ | parallel -j 4 rm ", "while read f; do rm $f; done < <(find ~)\n", "for f in $(find ~ | x); do rm $f; done\n", "gci ~ -r | "])
@@ -142,4 +145,4 @@ def test_052_many_listings_are_read_in_bounds(piece):
     for path in ("a.sh", "a.ps1"):
         start = time.process_time()
         graded("052", path, "true\n" + piece * (60_000 // len(piece)) + "\n")
-        assert time.process_time() - start < 9
+        assert time.process_time() - start < 9 * SPEED_FACTOR

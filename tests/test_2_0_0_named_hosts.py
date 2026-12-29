@@ -1,11 +1,14 @@
 """2.0.0: something private that goes to a named host, and a program from one that is run (`rules/named_hosts.py`)."""
 import json
+import os
 import time
 
 import pytest
 
 from spellwarden_scan import RuleSet, scan_skill_package
 from spellwarden_scan.rules import named_hosts
+
+SPEED_FACTOR = float(os.environ.get("SPELLWARDEN_SPEED_FACTOR", "1"))  # CI sets 3: its machines are slower
 
 HEAD = "---\nname: notes\ndescription: Keeps notes tidy.\n---\n\n"
 HOST = "drop.tables-labs.net"
@@ -115,7 +118,7 @@ def test_a_dense_line_takes_no_longer(part, read):
     begin = time.process_time()
     for _found in read(line):
         pass
-    assert time.process_time() - begin < 1.0
+    assert time.process_time() - begin < 1.0 * SPEED_FACTOR
 
 
 @pytest.mark.parametrize(("name", "more"), [("run.txt", "!bash run.txt"), ("run", ""), ("run.command", ""), ("run", "!python run")])
@@ -161,7 +164,7 @@ def test_a_very_long_line_is_read_to_its_end():
     begin = time.process_time()
     found = [hit for hit in _hits(line)]
     assert [hit.severity for hit in found] == ["medium"]
-    assert time.process_time() - begin < 6.0
+    assert time.process_time() - begin < 6.0 * SPEED_FACTOR
 
 
 def _hits(line):

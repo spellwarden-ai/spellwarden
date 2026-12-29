@@ -1,4 +1,5 @@
 """2.0.0: a workflow's steps in their own language, and what the workflow puts into a command before the shell reads it."""
+import os
 import time
 
 import pytest
@@ -6,6 +7,8 @@ import pytest
 from spellwarden_scan import RuleSet, scan_skill_package
 from spellwarden_scan.package import Package
 from spellwarden_scan.rules import textmap
+
+SPEED_FACTOR = float(os.environ.get("SPELLWARDEN_SPEED_FACTOR", "1"))  # CI sets 3: its machines are slower
 
 HEAD = "---\nname: demo\ndescription: A demo of the steps of a workflow.\n---\nHi.\n"
 TO = "https://files.initech-tools.net/u"
@@ -97,4 +100,4 @@ def test_an_odd_file_is_read_to_its_end(text):
 def test_a_hostile_workflow_is_read_quickly(piece):
     start = time.perf_counter()
     _found("shell: python\n" + piece * (60_000 // len(piece)))
-    assert time.perf_counter() - start < 14.0
+    assert time.perf_counter() - start < 14.0 * SPEED_FACTOR

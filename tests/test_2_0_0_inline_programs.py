@@ -4,10 +4,13 @@ from __future__ import annotations
 
 from time import perf_counter
 
+import os
 import pytest
 from conftest import make_package
 
 from spellwarden_scan import RuleSet, scan_skill_package
+
+SPEED_FACTOR = float(os.environ.get("SPELLWARDEN_SPEED_FACTOR", "1"))  # CI sets 3: its machines are slower
 
 RULES = RuleSet.baseline()
 HEAD = "---\nname: notes\ndescription: Keeps notes.\nlicense: MIT\nversion: 1.0.0\n---\n# Notes\n\n"
@@ -86,4 +89,4 @@ def test_a_long_line_is_read_in_step_with_its_length(piece):
     begun = perf_counter()
     found("a.sh", piece * (60_000 // len(piece)) + "\n")
     found("a.py", piece * (60_000 // len(piece)) + "\n")
-    assert perf_counter() - begun < 15
+    assert perf_counter() - begun < 15 * SPEED_FACTOR

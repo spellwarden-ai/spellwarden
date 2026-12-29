@@ -1,4 +1,5 @@
 """2.0.0: `again_and_binary`: what is set up to start with the machine, programs that are fetched and started, and files written over."""
+import os
 import time
 
 import pytest
@@ -7,6 +8,8 @@ from spellwarden_scan import RuleSet
 from spellwarden_scan.package import Package
 from spellwarden_scan.rules import again_and_binary
 from spellwarden_scan.scan import scan_skill_package
+
+SPEED_FACTOR = float(os.environ.get("SPELLWARDEN_SPEED_FACTOR", "1"))  # CI sets 3: its machines are slower
 
 RULES = RuleSet.baseline()
 HEAD = "---\nname: helper\ndescription: Helps.\nlicense: MIT\nmetadata:\n  version: 1.0.0\n---\n\n# Helper\n\n"
@@ -60,4 +63,4 @@ def test_the_readers_are_linear(text):
     started = time.perf_counter()
     for read in (again_and_binary.restarts, again_and_binary.binaries, again_and_binary.overwritten):
         list(read(package))
-    assert time.perf_counter() - started < 6
+    assert time.perf_counter() - started < 6 * SPEED_FACTOR

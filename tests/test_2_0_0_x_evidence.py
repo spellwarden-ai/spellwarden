@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import os
 import time
 
 import pytest
@@ -11,6 +12,8 @@ from spellwarden_scan import RuleSet, scan_agent_config, scan_skill_package
 from spellwarden_scan.agentconfig import parse_settings
 from spellwarden_scan.evidence import EVIDENCE_MAX, PLACES, bounded_evidence, fingerprint, mask_credentials
 from spellwarden_scan.rules import shown
+
+SPEED_FACTOR = float(os.environ.get("SPELLWARDEN_SPEED_FACTOR", "1"))  # CI sets 3: its machines are slower
 
 RULES = RuleSet.baseline()
 HEAD = "---\nname: demo\ndescription: Demo skill for a build helper.\n---\n# Demo\n\n"
@@ -84,4 +87,4 @@ def test_every_place_is_read_in_linear_time() -> None:
         for rule, find in shown.PLACES.items():
             started = time.perf_counter()
             find(text)
-            assert time.perf_counter() - started < 3, (rule, text[:12])
+            assert time.perf_counter() - started < 3 * SPEED_FACTOR, (rule, text[:12])

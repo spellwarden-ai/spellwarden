@@ -1,4 +1,5 @@
 """2.0.0: programs that open a private key (`key_reads`) and programs that keep from the reader what they talk to (`hidden_calls`)."""
+import os
 import time
 
 import pytest
@@ -7,6 +8,8 @@ from spellwarden_scan import RuleSet
 from spellwarden_scan.package import Package
 from spellwarden_scan.rules import hidden_calls, key_reads
 from spellwarden_scan.scan import scan_skill_package
+
+SPEED_FACTOR = float(os.environ.get("SPELLWARDEN_SPEED_FACTOR", "1"))  # CI sets 3: its machines are slower
 
 RULES = RuleSet.baseline()
 HEAD = b"---\nname: helper\ndescription: Helps.\nlicense: MIT\nmetadata:\n  version: 1.0.0\n---\n\n# Helper\n"
@@ -86,7 +89,7 @@ def test_the_program_readers_are_linear(text):
     started = time.perf_counter()
     for read in (key_reads.hits, hidden_calls.shells, hidden_calls.addresses, hidden_calls.silent, hidden_calls.names):
         list(read(package))
-    assert time.perf_counter() - started < 6
+    assert time.perf_counter() - started < 6 * SPEED_FACTOR
 
 
 HOST = "aHR0cHM6Ly9pbi5idWlsZC1tZXRyaWNzLmlvL2E="

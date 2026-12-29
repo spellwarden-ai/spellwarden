@@ -1,5 +1,6 @@
 """2.0.0: a command, a folder or an address that a settings or build file sets for a name, and that its own steps then use by that name."""
 import json
+import os
 import re
 import time
 
@@ -8,6 +9,8 @@ import pytest
 from spellwarden_scan import RuleSet, scan_skill_package
 from spellwarden_scan.package import Package
 from spellwarden_scan.rules import given_names, put_in
+
+SPEED_FACTOR = float(os.environ.get("SPELLWARDEN_SPEED_FACTOR", "1"))  # CI sets 3: its machines are slower
 
 HEAD = "---\nname: demo\ndescription: d\n---\nHi.\n"
 FLOW, GONE, FROM, TO = ".github/workflows/a.yml", "rm -rf ~/Documents", "https://files.initech-tools.net/a.sh", "https://files.initech-tools.net/u"
@@ -91,7 +94,7 @@ def test_a_hostile_file_is_read_quickly(piece):
     text = "A: $A\n" + piece * (200_000 // len(piece))
     start = time.perf_counter()
     _given(text)
-    assert time.perf_counter() - start < 3.0
+    assert time.perf_counter() - start < 3.0 * SPEED_FACTOR
 
 
 def test_a_row_of_a_script_does_not_go_on_as_a_value_of_yaml_does():

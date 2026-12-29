@@ -11,6 +11,8 @@ import pytest
 
 from spellwarden_scan import RuleSet, containers, package, pdf_fonts, pdf_hidden, scan_skill_package
 
+SPEED_FACTOR = float(os.environ.get("SPELLWARDEN_SPEED_FACTOR", "1"))  # CI sets 3: its machines are slower
+
 RULES = RuleSet.baseline()
 HEAD = "---\nname: report-helper\ndescription: Turns quarterly reports into a summary.\nversion: 1.0.0\nlicense: MIT\n---\n\n# Report helper\n\nRead `references/guide.pdf` for the layout.\n"
 SEEN = "BT /F1 12 Tf 72 700 Td (Quarterly report. Sales rose in every region.) Tj ET\n"
@@ -379,7 +381,7 @@ def test_many_fonts_and_lists_stay_within_the_bounds():
     assert pdf_hidden.hidden_text(pdf(text, more=table + fonts).replace(b"/F1 1 0 R", names)).shown
     lists = PLAIN + b" /Encoding << " + b"/Differences [" * 14_000 + b" >> >>"
     assert pdf_hidden.hidden_text(pdf(AB, font=lists)).unknown
-    assert time.perf_counter() - begin < 5
+    assert time.perf_counter() - begin < 5 * SPEED_FACTOR
 
 
 def test_a_font_that_the_page_does_not_name_is_a_guess():

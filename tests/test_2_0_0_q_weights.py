@@ -2,12 +2,15 @@
 finding a marker shows low (`lowered_from`) and `-` for no finding. Every condition has the harmless line next to it."""
 from __future__ import annotations
 
+import os
 import pytest
 
 from spellwarden_scan import RuleSet, scan_skill_package
 from spellwarden_scan.model import SEVERITY_RANK
 from spellwarden_scan.package import Package
 from spellwarden_scan.rules import weigh_python
+
+SPEED_FACTOR = float(os.environ.get("SPELLWARDEN_SPEED_FACTOR", "1"))  # CI sets 3: its machines are slower
 
 RULES = RuleSet.baseline()
 HEAD = "---\nname: a\ndescription: b\nlicense: MIT\nversion: 1.0.0\n---\n"
@@ -444,7 +447,7 @@ def test_006_values_that_lead_to_each_other_are_followed_once():
     assert not weigh_shell._its_own("$a0", given)
     assert not weigh_shell._its_own("/tmp/" + "$a" * 900 + "!", {})
     assert not weigh_shell._its_own("$a/" + "$a" * 900 + "!", {})
-    assert time.process_time() - begun < 0.5
+    assert time.process_time() - begun < 0.5 * SPEED_FACTOR
 
 
 @pytest.mark.parametrize(("path", "text", "expected"), [

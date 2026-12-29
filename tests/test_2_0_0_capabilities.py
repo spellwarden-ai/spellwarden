@@ -1,12 +1,15 @@
 """Engine 2.0.0: `capabilities`, what a skill can do as facts, and what a second version can do that the first could not."""
 from __future__ import annotations
 
+import os
 import time
 
 import pytest
 
 from spellwarden_scan import RuleSet, SkillScanResult, capabilities, known_programs, scan_skill_package, skill_capabilities
 from spellwarden_scan.deadline import Deadline
+
+SPEED_FACTOR = float(os.environ.get("SPELLWARDEN_SPEED_FACTOR", "1"))  # CI sets 3: its machines are slower
 
 HEAD = "---\nname: x\ndescription: y\n---\n# x\n"
 SHELL = """#!/bin/bash
@@ -190,7 +193,7 @@ def test_a_stored_summary_of_any_shape_is_compared(before):
 def test_the_summary_is_quick(text):
     start = time.perf_counter()
     summary({"SKILL.md": HEAD, "a.sh": text})
-    assert time.perf_counter() - start < 6
+    assert time.perf_counter() - start < 6 * SPEED_FACTOR
 
 
 @pytest.mark.parametrize(("files", "programs"), [

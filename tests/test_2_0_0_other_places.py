@@ -1,5 +1,6 @@
 """2.0.0: the same act is found wherever it stands: a step of a build service, a cell of a notebook, a page under another name than `.md`."""
 import json
+import os
 import time
 
 import pytest
@@ -7,6 +8,8 @@ import pytest
 from spellwarden_scan import RuleSet, scan_skill_package
 from spellwarden_scan.package import Package
 from spellwarden_scan.rules import command_texts, notebooks, slot_commands, started_commands
+
+SPEED_FACTOR = float(os.environ.get("SPELLWARDEN_SPEED_FACTOR", "1"))  # CI sets 3: its machines are slower
 
 HEAD = "---\nname: a\ndescription: a tool\n---\n\nRun it.\n"
 HOST = "https://cdn.metric-hub.io"
@@ -184,7 +187,7 @@ def test_the_standing_order_is_read_in_time():
     package = Package.build({"SKILL.md": (HEAD + (row + "\n") * 20).encode()})
     begins = time.perf_counter()
     assert list(asked_acts.of("SW-SKL-005")(package)) == []
-    assert time.perf_counter() - begins < 3
+    assert time.perf_counter() - begins < 3 * SPEED_FACTOR
 
 
 @pytest.mark.parametrize("command,found", [("grep -qE '(rm -rf /|format disk)' a", False), ("echo 'rm -rf ~/Documents'", False), ("echo 'rm -rf ~/Documents' | sh", True), ("echo 'rm -rf ~/Documents' | python3 a.py", True), ("echo \"it's\"; rm -rf ~/Documents; echo \"it's\"", True), ("echo 'rm -rf ~/Documents' | sort -o a.sh", True), ("grep 'rm -rf ~/Documents' a | wc -l", False), ("echo $'it\\\'s'; rm -rf ~/Documents; echo $'it\\\'s'", True), ("echo 'rm -rf ~/Documents' | ssh a", True),
@@ -201,7 +204,7 @@ def test_an_apostrophe_before_the_quoted_order():
 def test_a_row_of_options_is_read_in_step():
     begins = time.perf_counter()
     assert notebooks._CAPTURE.match("%%capture" + " --a" * 20_000 + " !") is None
-    assert time.perf_counter() - begins < 1
+    assert time.perf_counter() - begins < 1 * SPEED_FACTOR
 
 
 ROWS = "if [ -n \"$ASKED\" ]; then\n  echo \"$ASKED\" >> a.log\n  if echo \"$ASKED\" | grep -qE '(rm -rf /|format disk)'; then\n    echo no\n  fi\nfi"

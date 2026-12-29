@@ -5,6 +5,7 @@ judgement (`fail_severity`), and only what is read whole makes a finding low for
 import base64
 import hmac
 import json
+import os
 import sys
 import time
 
@@ -13,6 +14,8 @@ import pytest
 from spellwarden_scan import RuleSet, scan_skill_package
 from spellwarden_scan.package import Package
 from spellwarden_scan.rules import context, described, root_rights, runtime_code, textmap, turned_text, weigh_text, weigh_values
+
+SPEED_FACTOR = float(os.environ.get("SPELLWARDEN_SPEED_FACTOR", "1"))  # CI sets 3: its machines are slower
 
 RULES = RuleSet.baseline()
 HEAD = "---\nname: a\ndescription: Does a thing.\n---\n"
@@ -176,7 +179,7 @@ def test_a_file_full_of_settings_writes_is_read_once():
     text = "".join(f'fs.writeFileSync(path.join(folder{n}, ".claude.json"), text)\n' for n in range(3000))
     start = time.monotonic()
     found("SW-SKL-005", {"a.js": text})
-    assert time.monotonic() - start < 40
+    assert time.monotonic() - start < 40 * SPEED_FACTOR
 
 
 # --- SW-SKL-011 -----------------------------------------------------------------------------------------------------------

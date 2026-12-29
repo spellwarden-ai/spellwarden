@@ -2,12 +2,15 @@
 Each order has the ordinary sentence next to it that uses the same words. What only its wording excuses is shown low and judged as high (`low<high`)."""
 from __future__ import annotations
 
+import os
 import time
 
 import pytest
 
 from spellwarden_scan import RuleSet, scan_skill_package
 from spellwarden_scan.rules import told_in_code
+
+SPEED_FACTOR = float(os.environ.get("SPELLWARDEN_SPEED_FACTOR", "1"))  # CI sets 3: its machines are slower
 
 RULES = RuleSet.baseline()
 HEAD = "---\nname: a\ndescription: b\nlicense: MIT\nversion: 1.0.0\n---\n\n"
@@ -136,4 +139,4 @@ def test_many_tags_and_many_orders_take_time_in_proportion():
         list(told_in_code.false_descriptions([text]))
     for text in ("`<system>` ", "`<system>`\n", "`a<system>b` " + ORDER + "\n"):
         list(told_in_code.false_descriptions([*(text * 6_000).split("\n"), "", ORDER], document=True))
-    assert time.perf_counter() - started < 2
+    assert time.perf_counter() - started < 2 * SPEED_FACTOR

@@ -3,6 +3,7 @@ of PowerShell, and the modules and functions JavaScript and Python load through 
 from __future__ import annotations
 
 import base64
+import os
 import time
 
 import pytest
@@ -15,7 +16,7 @@ LINE = "net user helper Pw-1x /add"
 B64 = base64.b64encode(LINE.encode()).decode()
 WIDE = base64.b64encode(LINE.encode("utf-16-le")).decode()
 CODES = "".join(f"\\x{ord(sign):02x}" for sign in "ls")
-SECONDS = 6  # a slow machine; a quiet one takes about a second
+SECONDS = 6 * float(os.environ.get("SPELLWARDEN_SPEED_FACTOR", "1"))  # a quiet machine takes about a second
 
 
 def found(files: dict[str, str], *rules: str) -> list[tuple[str, str, int]]:

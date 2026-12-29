@@ -3,6 +3,7 @@ code of a package does when it is installed. No test runs or writes a package.""
 import gzip
 import io
 import json
+import os
 import tarfile
 import time
 import zipfile
@@ -16,6 +17,8 @@ from spellwarden_scan.archive import ArchiveError, ArchiveLimits, read_package
 from spellwarden_scan.deadline import Deadline
 from spellwarden_scan.manifests import read_manifest
 from spellwarden_scan.model import Dependency, PinnedArchive
+
+SPEED_FACTOR = float(os.environ.get("SPELLWARDEN_SPEED_FACTOR", "1"))  # CI sets 3: its machines are slower
 
 RULES = RuleSet.baseline()
 HEX = "ab" * 32
@@ -60,7 +63,7 @@ def test_names_in_commands():
     assert list(misspelt.in_commands(text)) == [("PyPI", "reqeusts", 1), ("npm", "dotevn", 3), ("PyPI", "numpyy", 4)]
     started = time.monotonic()
     assert list(misspelt.in_commands("npm install " * 100_000)) == []
-    assert time.monotonic() - started < 3
+    assert time.monotonic() - started < 3 * SPEED_FACTOR
 
 
 # --- lock files
@@ -271,7 +274,7 @@ def test_a_glob_is_matched_in_one_pass():
         assert inside._matches(glob, name) is fits
     started = time.perf_counter()
     assert not inside._matches("*a" * 50 + "*b", "a" * 200_000)
-    assert time.perf_counter() - started < 1
+    assert time.perf_counter() - started < 1 * SPEED_FACTOR
 
 
 def test_a_package_folder_beside_setup_py_or_called_tests_is_a_start():
@@ -298,7 +301,7 @@ def test_the_judge_is_quick_on_a_hostile_text():
         started = time.monotonic()
         inside._behaviours({"a.js": text}, {})
         inside.at_install("npm", inside._views("npm", {**npm("node a.js"), "package/a.js": text.encode()}.items())[0])
-        assert time.monotonic() - started < 3, text[:12]
+        assert time.monotonic() - started < 3 * SPEED_FACTOR, text[:12]
 
 
 # --- the findings

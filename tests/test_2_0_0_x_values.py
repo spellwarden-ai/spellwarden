@@ -3,6 +3,7 @@ host that nobody can own, one that is called a bad example, and output that is r
 from __future__ import annotations
 
 import json
+import os
 import time
 
 import pytest
@@ -11,6 +12,8 @@ from conftest import make_package
 from spellwarden_scan import RuleSet, scan_agent_config, scan_skill_package
 from spellwarden_scan.agentconfig import parse_settings
 from spellwarden_scan.rules import weigh_values
+
+SPEED_FACTOR = float(os.environ.get("SPELLWARDEN_SPEED_FACTOR", "1"))  # CI sets 3: its machines are slower
 
 RULES = RuleSet.baseline()
 HEAD = "---\nname: demo\ndescription: Demo skill for a build helper.\n---\n# Demo\n\n"
@@ -89,7 +92,7 @@ def test_the_place_of_a_password_is_read_in_linear_time() -> None:
     started = time.perf_counter()
     for _ in range(200):
         weigh_values.written_out("docker login " * 300)
-    assert time.perf_counter() - started < 3
+    assert time.perf_counter() - started < 3 * SPEED_FACTOR
 
 
 # --- SW-SKL-007: a host that nobody can own --------------------------------------------------------

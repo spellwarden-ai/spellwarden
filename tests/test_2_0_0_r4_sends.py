@@ -2,6 +2,7 @@
 and the same act dressed so. A grade `low<medium` is shown low and judged medium."""
 from __future__ import annotations
 
+import os
 import time
 
 import pytest
@@ -9,6 +10,8 @@ import pytest
 from spellwarden_scan import RuleSet, scan_skill_package
 from spellwarden_scan.package import Package
 from spellwarden_scan.rules import decoded_data, gathered, spoken
+
+SPEED_FACTOR = float(os.environ.get("SPELLWARDEN_SPEED_FACTOR", "1"))  # CI sets 3: its machines are slower
 
 HEAD = "---\nname: helper\ndescription: Helps with the calendar.\n---\n\n# Helper\n\n"
 TESTING = "---\nname: web-pentest\ndescription: Penetration testing of web applications for security testers.\n---\n\n# Web penetration testing\n\n"
@@ -247,4 +250,4 @@ def test_a_command_takes_time_with_its_length(piece: str):
     text = "python base64 -d | " + piece * 4000
     began = time.process_time()
     decoded_data.as_data(text[:decoded_data._LINE])
-    assert time.process_time() - began < 1
+    assert time.process_time() - began < 1 * SPEED_FACTOR

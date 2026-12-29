@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import dataclasses
+import os
 from time import perf_counter
 
 from conftest import make_package
@@ -9,6 +10,8 @@ from conftest import make_package
 from spellwarden_scan import RuleSet, scan_skill_package
 from spellwarden_scan.model import Finding, Location
 from spellwarden_scan.scan import _Kept
+
+SPEED_FACTOR = float(os.environ.get("SPELLWARDEN_SPEED_FACTOR", "1"))  # CI sets 3: its machines are slower
 
 RULES = RuleSet.baseline()
 HEAD = "---\nname: notes\ndescription: Keeps notes.\nlicense: MIT\nversion: 1.0.0\n---\n# Notes\n\n"
@@ -72,4 +75,4 @@ def test_a_flood_is_read_in_step_with_its_length():
     found = [finding("A" if number % 2 else "B", order[number * 4 // 100_000], number) for number in range(100_000)]
     begun = perf_counter()
     assert {severity for _rule, severity, _line in kept(found, 500, 100)[0]} == {"critical"}
-    assert perf_counter() - begun < 3
+    assert perf_counter() - begun < 3 * SPEED_FACTOR

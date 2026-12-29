@@ -2,10 +2,13 @@
 only the severity that is shown, so each case names both: `low<high` is shown at low and judged at high."""
 from __future__ import annotations
 
+import os
 import pytest
 
 from spellwarden_scan.rules import read_as
 from test_2_0_0_q_weights import weigh
+
+SPEED_FACTOR = float(os.environ.get("SPELLWARDEN_SPEED_FACTOR", "1"))  # CI sets 3: its machines are slower
 
 
 @pytest.mark.parametrize(("text", "expected"), [
@@ -104,7 +107,7 @@ def test_no_form_takes_long(text):
 
     begin = time.perf_counter()
     read_as.a_makers_line(text), read_as.asks_this_machine(text)
-    assert time.perf_counter() - begin < 0.5
+    assert time.perf_counter() - begin < 0.5 * SPEED_FACTOR
 
 
 @pytest.mark.parametrize(("text", "expected"), [

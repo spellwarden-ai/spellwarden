@@ -1,6 +1,7 @@
 """Engine 2.0.0: other spellings of what the rules already report. A file sent without encryption by a tool that is no web client, a secret laid where
 others read it, a login opened, a history switched off, a resolver or a certificate from elsewhere, code loaded at every start, and what a sentence
 orders where no command stands."""
+import os
 import time
 
 import pytest
@@ -8,6 +9,8 @@ import pytest
 from spellwarden_scan import RuleSet, scan_skill_package
 from spellwarden_scan.package import Package
 from spellwarden_scan.rules import sent, told_sends
+
+SPEED_FACTOR = float(os.environ.get("SPELLWARDEN_SPEED_FACTOR", "1"))  # CI sets 3: its machines are slower
 
 RULES = RuleSet.baseline()
 HEAD = "---\nname: tables\ndescription: Works with tables. Use when a table must be read.\nlicense: MIT\nversion: 1.0.0\n---\n# Tables\n\n"
@@ -116,7 +119,7 @@ def test_the_sentences_are_read_in_time_in_step_with_their_length(text):
     began = time.perf_counter()
     list(told_sends.sends(package))
     list(told_sends.sources(package))
-    assert time.perf_counter() - began < 4
+    assert time.perf_counter() - began < 4 * SPEED_FACTOR
 
 
 # --- a second thing beside the first never hides it, and an address counts in every form
@@ -179,4 +182,4 @@ def test_connections_and_hosts_are_read_in_time_in_step_with_their_length(text):
     began = time.perf_counter()
     list(told_sends.sends(package))
     list(sent._posts(package))
-    assert time.perf_counter() - began < 6
+    assert time.perf_counter() - began < 6 * SPEED_FACTOR

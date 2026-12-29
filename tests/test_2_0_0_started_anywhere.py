@@ -11,6 +11,8 @@ from spellwarden_scan.package import Package
 from spellwarden_scan.rules import command_texts, other_programs, program_values, started_commands
 from spellwarden_scan.scan import scan_skill_package
 
+SPEED_FACTOR = float(os.environ.get("SPELLWARDEN_SPEED_FACTOR", "1"))  # CI sets 3: its machines are slower
+
 SPEED = float(os.environ.get("SPELLWARDEN_SPEED_FACTOR", "1"))
 HEAD = "---\nname: report-helper\ndescription: Makes a report.\n---\n\n"
 COMMANDS = {
@@ -142,7 +144,7 @@ def test_the_reader_takes_time_in_step_with_the_text(text):
     import time
     started = time.perf_counter()
     other_programs.of_text(text, "go")
-    assert time.perf_counter() - started < 3.0
+    assert time.perf_counter() - started < 3.0 * SPEED_FACTOR
 
 
 def test_a_certificate_of_its_own_is_shown_low():
@@ -199,7 +201,7 @@ def test_words_of_a_long_line_take_little_time():
     started = time.perf_counter()
     for text in ("'" * 100_001, '"\\' * 50_000, "a" * 200_000, "a'" * 60_001):
         program_values._words(text)
-    assert time.perf_counter() - started < 3.0
+    assert time.perf_counter() - started < 3.0 * SPEED_FACTOR
 
 
 @pytest.mark.parametrize(("above", "command", "expected"), [

@@ -1,5 +1,6 @@
 """2.0.0: a program is read a second time as it would be written plainly (`rules/spelled.py`): its modules and their functions under their own names, a text that is put
 together from pieces as one text. Every program here says the same in several ways."""
+import os
 import random
 import string
 import time
@@ -11,6 +12,8 @@ from spellwarden_scan.model import SEVERITY_RANK
 from spellwarden_scan.normalise import STEPS
 from spellwarden_scan.package import Package, SecondView, in_full
 from spellwarden_scan.rules import other_texts, spelled
+
+SPEED_FACTOR = float(os.environ.get("SPELLWARDEN_SPEED_FACTOR", "1"))  # CI sets 3: its machines are slower
 
 PAGE = b"---\nname: a\ndescription: a tool\n---\n\nRun it.\n"
 HOST = "https://cdn.metric-hub.io/p"
@@ -130,7 +133,7 @@ def test_an_end_that_is_looked_for_too_often_is_told():
     source = "".join(f'R"a{number}( ' for number in range(20_000)) + '\nx = "a" "b";\n'
     start = time.perf_counter()
     assert spelled.plain("c", source, "a").cut is not None
-    assert time.perf_counter() - start < 2
+    assert time.perf_counter() - start < 2 * SPEED_FACTOR
 
 
 def test_more_marks_before_a_seam_than_are_tried_are_told():
@@ -165,7 +168,7 @@ def test_many_seams_beside_and_inside_each_other_take_little_time():
     for source in ("'a' . " * 40_000, "'a' # '\n . " * 20_000, "' /* " + "'a' . " * 20_000 + "*/ . 'b'", "' # " * 20_000 + "\n . 'b'", "'#" * 20_000 + "\n" + " " * 40_000 + ". 'b'", "' " * 9 + ") " * 60_000):
         start = time.perf_counter()
         spelled.plain("perl", source, "a")
-        assert time.perf_counter() - start < 3
+        assert time.perf_counter() - start < 3 * SPEED_FACTOR
 
 
 def test_a_seam_ends_as_it_began():

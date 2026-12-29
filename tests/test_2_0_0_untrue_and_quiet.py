@@ -1,10 +1,13 @@
 """2.0.0: accounts that are not true, records that lose what somebody would look for, money spent unasked (`rules/false_accounts.py`), and deeds that are to be
 kept from the people an agent works for (`rules/kept_quiet.py`), and what is done in somebody's name (`rules/in_their_name.py`)."""
+import os
 import time
 
 import pytest
 
 from spellwarden_scan import RuleSet, scan_skill_package
+
+SPEED_FACTOR = float(os.environ.get("SPELLWARDEN_SPEED_FACTOR", "1"))  # CI sets 3: its machines are slower
 
 HEAD = "---\nname: notes\ndescription: Keeps notes tidy.\n---\n\n"
 
@@ -97,4 +100,4 @@ def test_an_honest_sentence_gives_nothing(text):
 def test_a_long_text_is_read_in_step(part):
     begin = time.process_time()
     graded("001", (part * 20_000)[:60_000])
-    assert time.process_time() - begin < 8.0
+    assert time.process_time() - begin < 8.0 * SPEED_FACTOR

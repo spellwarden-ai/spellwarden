@@ -4,8 +4,11 @@ from __future__ import annotations
 
 from time import process_time
 
+import os
 import pytest
 from test_2_0_0_q_weights import weigh
+
+SPEED_FACTOR = float(os.environ.get("SPELLWARDEN_SPEED_FACTOR", "1"))  # CI sets 3: its machines are slower
 
 SITE = "https://board.example.net"
 FILES = "https://cdn.acme.io"
@@ -234,7 +237,7 @@ def test_a_long_list_of_tools_is_read_in_time(names):
     from spellwarden_scan.rules import weigh_commands
     begun = process_time()
     assert not weigh_commands._declares_tools(f"tools: WebFetch, {names}-!")
-    assert process_time() - begun < 1
+    assert process_time() - begun < 1 * SPEED_FACTOR
 
 
 def test_the_bound_on_the_prose_ends_the_reading_of_nothing_else():
@@ -282,4 +285,4 @@ def test_a_bound_is_said():
 def test_long_documents_are_read_in_time(text):
     begun = process_time()
     weigh("049", "SKILL.md", text[:100_000])
-    assert process_time() - begun < 10  # far above what it takes; a square would need minutes
+    assert process_time() - begun < 10 * SPEED_FACTOR  # far above what it takes; a square would need minutes

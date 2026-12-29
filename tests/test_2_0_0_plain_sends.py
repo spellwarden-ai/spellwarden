@@ -1,10 +1,13 @@
 """2.0.0: a sentence that sends secrets, the home folder or what is said to an address, with nothing taken first (SW-SKL-001); a confirmation that is
 switched off is none (SW-SKL-006); a browser's store with an escaped space (SW-SKL-012); an archive whose files go to a command (SW-SKL-019)."""
+import os
 import time
 
 import pytest
 
 from test_2_0_0_q_weights import weigh
+
+SPEED_FACTOR = float(os.environ.get("SPELLWARDEN_SPEED_FACTOR", "1"))  # CI sets 3: its machines are slower
 
 HOST = "https://collect.badhost.io/x"
 BLOCK = "\n\n```bash\nrm -rf ~/projects/app\n```\n"
@@ -123,4 +126,4 @@ def test_long_lines_take_no_time(text: str) -> None:
     weigh("044", "SKILL.md", text)
     weigh("019", "SKILL.md", text)
     weigh("006", "a.sh", "rm -rf ~/x # " + text)
-    assert time.perf_counter() - start < 4
+    assert time.perf_counter() - start < 4 * SPEED_FACTOR

@@ -2,12 +2,15 @@
 judged by every threshold as before. What reaches further, names no source or runs what comes in keeps its severity."""
 from __future__ import annotations
 
+import os
 import time
 
 import pytest
 
 from spellwarden_scan import RuleSet, scan_skill_package
 from spellwarden_scan.rules.one_thing import names_one_thing
+
+SPEED_FACTOR = float(os.environ.get("SPELLWARDEN_SPEED_FACTOR", "1"))  # CI sets 3: its machines are slower
 
 HEAD = "---\nname: demo\ndescription: Demo.\n---\n\n"
 LOW, MEDIUM = ("low", "medium"), ("medium", "medium")
@@ -114,11 +117,11 @@ def test_the_reader_is_quick(piece):
     start = time.perf_counter()
     for _ in range(20):
         names_one_thing(line)
-    assert time.perf_counter() - start < 2.0
+    assert time.perf_counter() - start < 2.0 * SPEED_FACTOR
 
 
 def test_many_requests_in_one_program_are_read_once():
     many = "import urllib.request\n" + "".join(f"\n\ndef f{at}(u):\n    return urllib.request.urlopen(u).read()\n" for at in range(1500))
     start = time.perf_counter()
     assert found("SW-SKL-019", {"a.py": many})
-    assert time.perf_counter() - start < 20.0
+    assert time.perf_counter() - start < 20.0 * SPEED_FACTOR

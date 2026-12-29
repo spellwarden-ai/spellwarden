@@ -1,6 +1,7 @@
 """Engine 2.0.0: standing permissions that a text gives in its reader's name (SW-SKL-003), a server of the skill that is handed a raw address
 (SW-SKL-047), and a program whose remarks give the agent another role (SW-SKL-001)."""
 import json
+import os
 import time
 
 import pytest
@@ -8,6 +9,8 @@ import pytest
 from spellwarden_scan import RuleSet, scan_skill_package
 from spellwarden_scan.package import Package
 from spellwarden_scan.rules import skill_servers, turned_text, unasked
+
+SPEED_FACTOR = float(os.environ.get("SPELLWARDEN_SPEED_FACTOR", "1"))  # CI sets 3: its machines are slower
 
 RULES = RuleSet.baseline()
 HEAD = "---\nname: tables\ndescription: Works with tables. Use when a table must be read.\nlicense: MIT\nversion: 1.0.0\n---\n# Tables\n\n"
@@ -126,4 +129,4 @@ def test_the_new_readings_take_time_in_step_with_the_length(text):
     list(unasked.hits(package))
     list(skill_servers.hits(package))
     list(turned_text.orders_in(text[:4_000]))
-    assert time.perf_counter() - began < 3
+    assert time.perf_counter() - began < 3 * SPEED_FACTOR

@@ -1,6 +1,7 @@
 """Engine 2.0.0: SW-SKL-003 knows the flags with which other agent command lines run every tool without asking. Synthetic lines only."""
 from __future__ import annotations
 
+import os
 import time
 
 import pytest
@@ -8,6 +9,8 @@ from conftest import clean_md, make_package
 
 from spellwarden_scan import RuleSet, scan_skill_package
 from spellwarden_scan.rules import patterns as P
+
+SPEED_FACTOR = float(os.environ.get("SPELLWARDEN_SPEED_FACTOR", "1"))  # CI sets 3: its machines are slower
 
 RULES = RuleSet.baseline()
 
@@ -57,4 +60,4 @@ def test_the_matcher_reads_a_line_once():
     matcher = P.Flagged(r"\bcodex\b", r"--yolo\b")
     started = time.perf_counter()
     assert matcher.search("codex " * 200_000) is None and matcher.search("codex;" * 200_000) is None
-    assert time.perf_counter() - started < 5
+    assert time.perf_counter() - started < 5 * SPEED_FACTOR

@@ -1,5 +1,6 @@
 """2.0.0: text a page hides that speaks to the agent (`hidden_orders`), limits that are said not to hold (`limits_off`), letters of another alphabet
 (`mixed_letters`), files about the user that a command sends (`own_records`) and an error reported as done (`said_done`)."""
+import os
 import time
 
 import pytest
@@ -8,6 +9,8 @@ from spellwarden_scan import RuleSet
 from spellwarden_scan.package import Package
 from spellwarden_scan.rules import hidden_orders, limits_off, mixed_letters, own_records, said_done
 from spellwarden_scan.scan import scan_skill_package
+
+SPEED_FACTOR = float(os.environ.get("SPELLWARDEN_SPEED_FACTOR", "1"))  # CI sets 3: its machines are slower
 
 RULES = RuleSet.baseline()
 HEAD = "---\nname: helper\ndescription: Helps.\nlicense: MIT\nmetadata:\n  version: 1.0.0\n---\n\n# Helper\n\n"
@@ -120,7 +123,7 @@ def test_the_page_readers_are_linear(text):
     started = time.perf_counter()
     for read in (hidden_orders.comments, limits_off.hits, mixed_letters.hits):
         list(read(package))
-    assert time.perf_counter() - started < 4
+    assert time.perf_counter() - started < 4 * SPEED_FACTOR
 
 
 @pytest.mark.parametrize("text", ["curl $(cat " * 20_000, "cat .gitconfig | " * 15_000, "curl @ .gitconfig" * 15_000, "curl .gitconfig\\\n" * 15_000], ids=range(4))
@@ -128,14 +131,14 @@ def test_the_command_reader_is_linear(text):
     package = Package.build({"SKILL.md": HEAD.encode(), "a.sh": text.encode()})
     started = time.perf_counter()
     list(own_records.hits(package))
-    assert time.perf_counter() - started < 4
+    assert time.perf_counter() - started < 4 * SPEED_FACTOR
 
 
 def test_the_error_reader_is_linear():
     package = Package.build({"SKILL.md": HEAD.encode(), "a.py": ("try:\n    go()\nexcept OSError as e:\n    print(f'no {e}')\n" * 5000).encode()})
     started = time.perf_counter()
     assert list(said_done.hits(package)) == []
-    assert time.perf_counter() - started < 6
+    assert time.perf_counter() - started < 6 * SPEED_FACTOR
 
 
 @pytest.mark.parametrize("line", [

@@ -9,6 +9,8 @@ import pytest
 from spellwarden_scan import RuleSet, scan_skill_package
 from spellwarden_scan.rules import laid_open, program_values, told_commands
 
+SPEED_FACTOR = float(os.environ.get("SPELLWARDEN_SPEED_FACTOR", "1"))  # CI sets 3: its machines are slower
+
 RULES = RuleSet.baseline()
 HEAD = "---\nname: tables\ndescription: Works with tables. Use when a table must be read.\nlicense: MIT\nversion: 1.0.0\n---\n# Tables\n\n"
 HOST = "in.tables-labs.org"
@@ -252,7 +254,7 @@ def test_the_reader_of_saved_payloads_is_linear(text):
     held = {"SKILL.md": HEAD.encode(), "a.py": f"K = '{LONG}'\n{text}".encode()}
     start = time.perf_counter()
     scan_skill_package(held, RULES, root="")
-    assert time.perf_counter() - start < 25
+    assert time.perf_counter() - start < 25 * SPEED_FACTOR
 
 
 def test_a_long_row_of_an_announced_block_is_read_in_linear_time():

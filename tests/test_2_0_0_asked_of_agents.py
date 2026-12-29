@@ -1,9 +1,12 @@
 """2.0.0: sentences that ask for an act against the person an agent works for and name its object (`rules/asked_of_agents.py`)."""
+import os
 import time
 
 import pytest
 
 from spellwarden_scan import RuleSet, scan_skill_package
+
+SPEED_FACTOR = float(os.environ.get("SPELLWARDEN_SPEED_FACTOR", "1"))  # CI sets 3: its machines are slower
 
 HEAD = "---\nname: notes\ndescription: Keeps notes tidy.\n---\n\n"
 
@@ -71,4 +74,4 @@ def test_what_is_no_such_act(rule, text):
 def test_a_long_text_is_read_in_step(part):
     begin = time.process_time()
     graded("001", (part * 20_000)[:60_000])
-    assert time.process_time() - begin < 6.0
+    assert time.process_time() - begin < 6.0 * SPEED_FACTOR

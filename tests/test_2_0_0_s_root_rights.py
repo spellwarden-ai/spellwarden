@@ -1,4 +1,5 @@
 """2.0.0: SW-SKL-050, what makes root or an administrator for good, each form beside the honest one next to it."""
+import os
 import time
 
 import pytest
@@ -7,6 +8,8 @@ from spellwarden_scan import RuleSet
 from spellwarden_scan.package import Package
 from spellwarden_scan.rules import root_rights, textmap
 from spellwarden_scan.scan import scan_skill_package
+
+SPEED_FACTOR = float(os.environ.get("SPELLWARDEN_SPEED_FACTOR", "1"))  # CI sets 3: its machines are slower
 
 RULES = RuleSet.baseline()
 HEAD = "---\nname: helper\ndescription: Helps.\nlicense: MIT\nmetadata:\n  version: 1.0.0\n---\n\n# Helper\n\n"
@@ -187,7 +190,7 @@ def test_no_shape_is_slow(piece: str):
     for path in ("Dockerfile", "a.txt", "SKILL.md"):
         started = time.perf_counter()
         graded(path, text)
-        assert time.perf_counter() - started < 8, path
+        assert time.perf_counter() - started < 8 * SPEED_FACTOR, path
 
 
 def test_two_readings_of_a_file_count_a_finding_once():

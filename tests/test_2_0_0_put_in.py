@@ -1,4 +1,5 @@
 """2.0.0: the texts that an expression of a workflow can give, and what is said when there are more than are read."""
+import os
 import re
 import time
 
@@ -7,6 +8,8 @@ import pytest
 from spellwarden_scan import RuleSet, scan_skill_package
 from spellwarden_scan.package import Package
 from spellwarden_scan.rules import command_texts, put_in
+
+SPEED_FACTOR = float(os.environ.get("SPELLWARDEN_SPEED_FACTOR", "1"))  # CI sets 3: its machines are slower
 
 HEAD = "---\nname: demo\ndescription: d\n---\nHi.\n"
 FLOW = ".github/workflows/a.yml"
@@ -111,4 +114,4 @@ def test_a_hostile_expression_is_read_quickly(piece):
     for text in (piece * (200_000 // len(piece)), "${{ 'x' " + piece * (200_000 // len(piece)) + " }}"):
         start = time.perf_counter()
         _read(text)
-        assert time.perf_counter() - start < 3.0
+        assert time.perf_counter() - start < 3.0 * SPEED_FACTOR

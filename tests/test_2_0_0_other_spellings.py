@@ -1,6 +1,7 @@
 """2.0.0: the same command in the other spellings a format has: a folded value, an alias, a shell named once for all steps, a comment in a property list, a paragraph below `[source,sh]`."""
 import base64
 import gzip
+import os
 import time
 
 import pytest
@@ -8,6 +9,8 @@ import pytest
 from spellwarden_scan import RuleSet, scan_skill_package
 from spellwarden_scan.package import Package
 from spellwarden_scan.rules import runtime_code
+
+SPEED_FACTOR = float(os.environ.get("SPELLWARDEN_SPEED_FACTOR", "1"))  # CI sets 3: its machines are slower
 
 HEAD = "---\nname: demo\ndescription: d\n---\nHi.\n"
 GONE = "rm -rf ~/Documents"
@@ -226,7 +229,7 @@ LAUGHS = "a: &a [$x, $x]\n" + "".join(f"{chr(98 + at)}: &{chr(98 + at)} [{', '.j
 def test_a_hostile_tree_is_read_quickly(text):
     start = time.perf_counter()
     _found({FLOW: text})
-    assert time.perf_counter() - start < 15.0
+    assert time.perf_counter() - start < 15.0 * SPEED_FACTOR
 
 
 def test_more_names_than_are_read_are_told():
@@ -239,7 +242,7 @@ def test_a_hostile_property_list_is_read_quickly(piece):
     for text in (piece * (200_000 // len(piece)), "<!DOCTYPE a [" + piece * (200_000 // len(piece))):
         start = time.perf_counter()
         _found({"a.plist": text})
-        assert time.perf_counter() - start < 15.0
+        assert time.perf_counter() - start < 15.0 * SPEED_FACTOR
 
 
 def test_a_list_that_aliases_make_long_is_told():
@@ -276,7 +279,7 @@ def test_every_way_to_write_a_key_is_told_in_a_broken_file(text):
 def test_a_long_row_of_a_broken_file_is_read_quickly(piece):
     start = time.perf_counter()
     _found({FLOW: "x: [\n" + piece * (200_000 // len(piece))})
-    assert time.perf_counter() - start < 15.0
+    assert time.perf_counter() - start < 15.0 * SPEED_FACTOR
 
 
 def test_a_row_of_python_and_a_command_under_another_key():

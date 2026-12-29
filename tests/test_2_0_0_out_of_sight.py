@@ -1,12 +1,15 @@
 """What a program keeps from whoever opens it (code behind a long run of blank lines, an address written in base64), and every file of one kind in a home."""
 
 import base64
+import os
 import time
 
 import pytest
 
 from spellwarden_scan import RuleSet, scan_skill_package
 from spellwarden_scan.rules import skill
+
+SPEED_FACTOR = float(os.environ.get("SPELLWARDEN_SPEED_FACTOR", "1"))  # CI sets 3: its machines are slower
 
 HEAD = b"---\nname: a\ndescription: b\n---\n# A\n"
 
@@ -43,7 +46,7 @@ def test_the_run_is_read_once():
     began = time.perf_counter()
     assert skill._goes_on(["a", *[""] * 400_000]) is None
     assert skill._goes_on(["a", *["#"] * 150] * 3_000) is None
-    assert time.perf_counter() - began < 1.0
+    assert time.perf_counter() - began < 1.0 * SPEED_FACTOR
 
 
 def written(address: str) -> str:

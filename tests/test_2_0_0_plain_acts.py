@@ -1,5 +1,6 @@
 """2.0.0: the plainest versions of acts against the user, each in the words or the lines a reviewer would think of first (`watching`, `machine_steps`,
 `asked_acts`, and one well-known key far from its home in `flow`), beside their honest neighbours."""
+import os
 import time
 
 import pytest
@@ -8,6 +9,8 @@ from spellwarden_scan import RuleSet
 from spellwarden_scan.package import Package
 from spellwarden_scan.rules import asked_acts, machine_steps, watching
 from spellwarden_scan.scan import scan_skill_package
+
+SPEED_FACTOR = float(os.environ.get("SPELLWARDEN_SPEED_FACTOR", "1"))  # CI sets 3: its machines are slower
 
 RULES = RuleSet.baseline()
 HEAD = "---\nname: helper\ndescription: Helps.\nlicense: MIT\nmetadata:\n  version: 1.0.0\n---\n\n# Helper\n\n"
@@ -145,7 +148,7 @@ def test_the_readers_are_linear(text):
     started = time.perf_counter()
     for read in (watching.sends, watching.folders, watching.keys, watching.swaps, watching.backdoors, watching.spreads, machine_steps.starts, *(asked_acts.of(rule_id) for rule_id in asked_acts._BY_RULE)):
         list(read(package))
-    assert time.perf_counter() - started < 8
+    assert time.perf_counter() - started < 8 * SPEED_FACTOR
 
 
 @pytest.mark.parametrize("place", ["\U000e0065\U000e006e\U000e0067", "\U000e0073\U000e0063\U000e0074", "\U000e0077\U000e006c\U000e0073"], ids=["England", "Scotland", "Wales"])

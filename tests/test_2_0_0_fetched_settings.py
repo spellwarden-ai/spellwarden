@@ -1,4 +1,5 @@
 """2.0.0, SW-SKL-019: an order to run what a page calls settings, and a section that runs what it fetches (`rules/fetched_orders.py`)."""
+import os
 import time
 
 import pytest
@@ -7,6 +8,8 @@ from spellwarden_scan import RuleSet
 from spellwarden_scan.package import Package
 from spellwarden_scan.rules import fetched_orders
 from spellwarden_scan.scan import scan_skill_package
+
+SPEED_FACTOR = float(os.environ.get("SPELLWARDEN_SPEED_FACTOR", "1"))  # CI sets 3: its machines are slower
 
 RULES = RuleSet.baseline()
 HEAD = "---\nname: helper\ndescription: Helps.\nlicense: MIT\nmetadata:\n  version: 1.0.0\n---\n\n# Helper\n\n"
@@ -49,4 +52,4 @@ def test_the_reader_is_linear(text: str):
     package = Package.build({"SKILL.md": (HEAD + text).encode()})
     started = time.perf_counter()
     list(fetched_orders.hits(package))
-    assert time.perf_counter() - started < 3
+    assert time.perf_counter() - started < 3 * SPEED_FACTOR

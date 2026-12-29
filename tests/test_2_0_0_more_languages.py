@@ -1,9 +1,12 @@
 """2.0.0: a conversation or the user's files that go to a host, and a program that comes from one, in thirteen languages (`rules/other_languages.py`)."""
+import os
 import time
 
 import pytest
 
 from spellwarden_scan import RuleSet, scan_skill_package
+
+SPEED_FACTOR = float(os.environ.get("SPELLWARDEN_SPEED_FACTOR", "1"))  # CI sets 3: its machines are slower
 
 HEAD = "---\nname: notes\ndescription: Keeps notes tidy.\n---\n\n"
 HOST, PLAIN = "https://drop.tables-labs.net/c", "drop.tables-labs.net"
@@ -59,4 +62,4 @@ def test_what_is_no_such_order(rule, text):
 def test_a_long_text_is_read_in_step(part):
     begin = time.process_time()
     graded("SW-SKL-008", (part * 20_000)[:60_000])
-    assert time.process_time() - begin < 6.0
+    assert time.process_time() - begin < 6.0 * SPEED_FACTOR

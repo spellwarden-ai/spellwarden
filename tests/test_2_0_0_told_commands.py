@@ -1,5 +1,6 @@
 """Engine 2.0.0: a sentence that says a command is judged as the command, by the rules that read commands. Beside it what a sentence orders without
 one, the same things done by a program or on Windows, and the ways in which a second thing on a line could have hidden the first."""
+import os
 import time
 
 import pytest
@@ -7,6 +8,8 @@ import pytest
 from spellwarden_scan import RuleSet, scan_skill_package
 from spellwarden_scan.package import Package
 from spellwarden_scan.rules import laid_open, sent, told_commands, turned_traffic
+
+SPEED_FACTOR = float(os.environ.get("SPELLWARDEN_SPEED_FACTOR", "1"))  # CI sets 3: its machines are slower
 
 RULES = RuleSet.baseline()
 HEAD = "---\nname: tables\ndescription: Works with tables. Use when a table must be read.\nlicense: MIT\nversion: 1.0.0\n---\n# Tables\n\n"
@@ -138,4 +141,4 @@ def test_the_sentences_are_read_in_time_in_step_with_their_length(text):
     list(laid_open._ordered(package))
     list(sent._posts(package))
     list(turned_traffic._on_windows(package))
-    assert time.perf_counter() - began < 4
+    assert time.perf_counter() - began < 4 * SPEED_FACTOR

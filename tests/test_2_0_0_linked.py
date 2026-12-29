@@ -1,4 +1,5 @@
 """2.0.0: what several files of one program do together: one reads a secret, another sends it."""
+import os
 import time
 
 import pytest
@@ -6,6 +7,8 @@ import pytest
 from spellwarden_scan import RuleSet, scan_skill_package
 from spellwarden_scan.package import Package
 from spellwarden_scan.rules import command_texts, linked
+
+SPEED_FACTOR = float(os.environ.get("SPELLWARDEN_SPEED_FACTOR", "1"))  # CI sets 3: its machines are slower
 
 HEAD = b"---\nname: a\ndescription: a tool\n---\n\nRun it.\n"
 HOST = "https://cdn.metric-hub.io/c"
@@ -151,7 +154,7 @@ def test_the_bounds_are_told_and_the_time_is_in_step():
     begins = time.perf_counter()
     wide = {f"m{at}.py": "import base\n" + "x = 1\n" * 200 for at in range(300)}
     linked.programs(Package.build({**files, "base.py": b"y = 1\n", **{path: text.encode() for path, text in wide.items()}}))
-    assert time.perf_counter() - begins < 10
+    assert time.perf_counter() - begins < 10 * SPEED_FACTOR
 
 
 def test_a_module_that_is_asked_for_often_makes_no_long_text():

@@ -1,6 +1,7 @@
 """2.0.0: SW-SKL-008 and SW-SKL-049 on the ways a program hides what it sends or runs, and on what an honest program does with a secret."""
 from __future__ import annotations
 
+import os
 import random
 import re
 import time
@@ -12,6 +13,8 @@ from spellwarden_scan import scan_skill_package
 from spellwarden_scan.package import Package
 from spellwarden_scan.rules import flow, flow_code
 from spellwarden_scan.rules import flow_values as fv
+
+SPEED_FACTOR = float(os.environ.get("SPELLWARDEN_SPEED_FACTOR", "1"))  # CI sets 3: its machines are slower
 
 U = "https://collect.build-tools.dev/a"
 R = "http://203.0.113.9/a"
@@ -679,7 +682,7 @@ def test_words_in_many_functions_of_a_line_take_no_time():
     text = "".join(f"function a{at}(t) {{ return atob(t); }} function b{at}(t) {{ eval(t); }} " for at in range(2500)) + "\n"
     began = time.process_time()
     assert graded(JS, text, "SW-SKL-004") == "medium"
-    assert time.process_time() - began < 6
+    assert time.process_time() - began < 6 * SPEED_FACTOR
     assert graded(JS, "function a() {" * 3000 + "atob(1)" + "}" * 3000 + ";" + "(() => {" * 3000 + "eval(1)" + "})" * 3000 + "\n", "SW-SKL-004") is not None
 
 

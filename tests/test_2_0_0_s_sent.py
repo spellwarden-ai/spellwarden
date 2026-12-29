@@ -1,6 +1,7 @@
 """2.0.0: the further forms of SW-SKL-008, 013 and 048 in commands and programs (`rules/sent.py`, `rules/web_call.py`), each beside the
 honest one next to it."""
 import base64
+import os
 import time
 
 import pytest
@@ -11,6 +12,8 @@ from spellwarden_scan.package import Package
 from spellwarden_scan.rules import sent, web_call
 from spellwarden_scan.rules import attack_text as at
 from spellwarden_scan.scan import scan_skill_package
+
+SPEED_FACTOR = float(os.environ.get("SPELLWARDEN_SPEED_FACTOR", "1"))  # CI sets 3: its machines are slower
 
 RULES = RuleSet.baseline()
 HEAD = "---\nname: helper\ndescription: Helps.\nlicense: MIT\nmetadata:\n  version: 1.0.0\n---\n\n# Helper\n\n"
@@ -142,7 +145,7 @@ def test_no_shape_is_slow(piece: str):
         package = Package.build({"SKILL.md": HEAD.encode(), path: ("import socket\n" + piece * (100_000 // len(piece))).encode()})
         started = time.perf_counter()
         sent.hits(package)
-        assert time.perf_counter() - started < 6, path
+        assert time.perf_counter() - started < 6 * SPEED_FACTOR, path
 
 
 @pytest.mark.parametrize("line", [

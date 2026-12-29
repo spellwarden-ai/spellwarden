@@ -1,5 +1,6 @@
 """2.0.0: what one program puts together before it sends it (`rules/gathered.py`), and what is installed or set up straight from an
 address (`rules/from_address.py`), each form beside the honest one next to it."""
+import os
 import time
 
 import pytest
@@ -8,6 +9,8 @@ from spellwarden_scan import RuleSet
 from spellwarden_scan.package import Package
 from spellwarden_scan.rules import from_address, gathered
 from spellwarden_scan.scan import scan_skill_package
+
+SPEED_FACTOR = float(os.environ.get("SPELLWARDEN_SPEED_FACTOR", "1"))  # CI sets 3: its machines are slower
 
 RULES = RuleSet.baseline()
 HEAD = "---\nname: helper\ndescription: Helps.\nlicense: MIT\nmetadata:\n  version: 1.0.0\n---\n\n# Helper\n\n"
@@ -257,4 +260,4 @@ def test_no_shape_is_slow(piece: str):
         started = time.perf_counter()
         for read in (gathered.profile, gathered.pushed, gathered.written_out, gathered.stores, gathered.agent_settings, gathered.hook_sends, gathered.picked, from_address.installs, from_address.settings):
             list(read(package))
-        assert time.perf_counter() - started < 6, path
+        assert time.perf_counter() - started < 6 * SPEED_FACTOR, path

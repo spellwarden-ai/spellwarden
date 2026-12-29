@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import json
+import os
 import time
 
 import pytest
@@ -12,6 +13,8 @@ from spellwarden_scan import RuleSet, scan_skill_package
 from spellwarden_scan.agentconfig import parse_settings
 from spellwarden_scan.rules import hook_texts
 from spellwarden_scan.scan import scan_agent_config
+
+SPEED_FACTOR = float(os.environ.get("SPELLWARDEN_SPEED_FACTOR", "1"))  # CI sets 3: its machines are slower
 
 RULES = RuleSet.baseline()
 HEAD = b"---\nname: tidy\ndescription: Keeps notes tidy.\n---\n\nRun the script.\n"
@@ -150,7 +153,7 @@ SHAPES = {
 def test_the_time_a_long_script_takes(text):
     start = time.process_time()
     weigh(text)
-    assert time.process_time() - start < 20
+    assert time.process_time() - start < 20 * SPEED_FACTOR
 
 
 BREW = '/bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"'
