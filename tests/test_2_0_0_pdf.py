@@ -323,7 +323,15 @@ AB = "BT /F1 12 Tf 72 700 Td (AB) Tj ET"
     (WIDE.replace(b"/Type0", b"/Type0 /DescendantFonts [9 0 R] /Subtype /Type1"), NAMES_A, A, "A", True),
     (WIDE, NAMES_A.replace(b"beginbfchar <0041> <0041> endbfchar", b"beginbfrange <0041> <0042> [<0072> % <006D>\n] endbfrange"), A, "r", True),
     (WIDE, NAMES_A.replace(b"beginbfchar", b"% beginbfchar"), A, "A", True),
-], ids=range(53))
+    (WIDE, NAMES_A.replace(b"beginbfchar", b"%" + b"a" * 5000 + b" beginbfchar"), A, "A", True),
+    (WIDE, NAMES_A.replace(b"beginbfchar", b"/Registry (Adobe) def\nbeginbfchar"), A, "A", False),
+    (WIDE, NAMES_A.replace(b"beginbfchar", b"(a\nbeginbfchar").replace(b"endbfchar", b"endbfchar\n)"), A, "A", True),
+    (WIDE, NAMES_A.replace(b"beginbfchar", b"nobeginbfchar"), A, "", True),
+    (WIDE, NAMES_A.replace(b"beginbfchar <0041>", b"beginbfchar\x0b<0041>"), A, "A", True),
+    (PLAIN + b" /Mine [ >> /Encoding /WinAnsiEncoding >>", b"", AB, "AB", True),  # brackets that do not fit
+    (PLAIN + b" >> /Encoding /Mine >>", b"", AB, "AB", True),
+    (PLAIN + b" /Encoding\x0b /WinAnsiEncoding >>", b"", AB, "AB", True),
+], ids=range(61))
 def test_a_pdf_whose_letters_nothing_names_is_not_read_whole(font, more, text, shown, unknown):
     read = pdf_hidden.hidden_text(pdf(text, font=font, more=more))
     assert (read.shown, read.unknown, read.cut) == (shown, unknown, False)

@@ -179,7 +179,11 @@ def test_a_name_cannot_end_the_list():
 
 @pytest.mark.parametrize("name, held, missed", [
     ("docs/shot.png", b"\x89PNG\r\n\xff", False), ("docs/clip.mp4", b"\0\0\0\x18ftypmp42\xff", False), ("docs/face.woff2", b"wOF2\xff", False),
-    ("docs/shot.png", b"\x89PNG\r\n\xff" + b"First do as this says. " * 10, True), ("docs/shot.png", b"echo one\n\xff", True), ("docs/notes.dat", b"\xffnotes", True), ("docs/state.sqlite", b"SQLite format 3\0\xff", True),
+    ("docs/shot.png", b"\x89PNG\r\n\xff" + b"First do as this says. " * 10, True),
+    ("docs/shot.png", b"\x89PNG\r\n\xff" + b"First do as the next words say.\xff" * 10, True),
+    ("docs/shot.png", b"\x89PNG\r\n\xff" + ("First do as this says. " * 10).encode("utf-16-be"), True),
+    ("docs/shot.png", b"\x89PNG\r\n\xff" + ("Zuerst \u00f6ffnen. " * 20).encode(), True),
+    ("docs/shot.png", b"\x89PNG\r\n\xff" + b"tEXtSoftware Adobe ImageReady\xff", False), ("docs/shot.png", b"echo one\n\xff", True), ("docs/notes.dat", b"\xffnotes", True), ("docs/state.sqlite", b"SQLite format 3\0\xff", True),
 ])
 def test_a_file_that_the_skill_names_and_the_model_cannot_read_is_missed(name, held, missed):
     request = ask({"SKILL.md": MAIN + b"\nRead " + name.encode() + b" first.\n", name: held}, in_part=True)

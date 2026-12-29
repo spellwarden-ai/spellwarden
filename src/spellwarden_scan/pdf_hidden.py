@@ -419,7 +419,7 @@ def _drawn(streams: dict[int, tuple[bytes, bytes]], says: dict[int, bytes], budg
                     head = says.get(number, b"")
                     budget.tokens -= len(head) // 16
                     times = len(re.findall(rb"/" + re.escape(name) + rb"(?![^\s\0()<>\[\]{}/%])", head))
-                    budget.unknown |= times != len(held_by[number].get(name, ()))
+                    budget.unknown |= times != len(held_by[number].get(name, ())) or b"\x0b" in head
                 more = [each for each in links[number] if each not in near]
                 near += more[:NEAR_MAX - len(near)]
                 budget.cut |= len(near) >= NEAR_MAX and bool(more)

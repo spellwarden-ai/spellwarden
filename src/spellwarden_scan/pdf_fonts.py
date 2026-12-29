@@ -24,9 +24,11 @@ _PART = re.compile(rb"(?P<space>[\s\0]{1,4000}|%[^\r\n]{0,4000}(?=[\r\n]))|(?P<o
                    + rb"|(?P<text>\([^()\\]{0,4000}\)|<[0-9A-Fa-f\s]{0,4000}>)")
 _NUMBER_OR_NAME = re.compile(rb"(\d{1,5})(?!\d)|" + _NAME)
 _SPACE = b"\0 \t\r\n\f"
+_NO_SPACE = b"\x0b"  # a blank for an expression of Python and a letter of a name in a PDF
 _ITS_OWN = (b"Symbol", b"Dingbats")  # fonts of every reader whose letters are signs
 _HEX = re.compile(rb"<([0-9A-Fa-f\s]{1,600})>")
-_TABLE = re.compile(rb"begin(bfchar|bfrange)")
+_TABLE = re.compile(rb"(?<![^\s])begin(bfchar|bfrange)(?![^\s<])")
+_SAID = re.compile(rb"\([^()\\\r\n]{0,400}\)")  # a text on one line
 _ROW = re.compile(rb"<([0-9A-Fa-f\s]{1,16})>\s{0,4}<([0-9A-Fa-f\s]{1,16})>\s{0,4}"
                   rb"(?:<([0-9A-Fa-f\s]{1,64})>|\[([^\]]{0,20000})\])")
 _PAIR = re.compile(rb"<([0-9A-Fa-f\s]{1,16})>\s{0,4}<([0-9A-Fa-f\s]{1,600})>")
@@ -100,8 +102,11 @@ def is_font(head: bytes) -> bool:
 
 def entries(said: bytes, budget: Budget) -> dict[bytes, bytes] | None:
     """The keys of the dictionary that `said` starts with, and what each holds, as it is written. None where it is not one that
-    every reader takes for the same: a key twice, one without a value, a word that is not known, no end."""
-    parts, deep, at, begin = list[tuple[str, int, int]](), 0, 0, 0
+    every reader takes for the same: a key twice, one without a value, brackets that do not fit, a word that is not known, no end,
+    something behind it."""
+    parts, opened, at, begin = list[tuple[str, int, int]](), list[bytes](), 0, 0
+    if _NO_SPACE in said:
+        return None
     while True:
         budget.tokens -= 1
         found = _PART.match(said, at)
@@ -111,19 +116,23 @@ def entries(said: bytes, budget: Budget) -> dict[bytes, bytes] | None:
         if kind == "space":
             continue
         if kind == "open":
-            begin, deep = begin if deep > 1 else found.start(), deep + 1
-            if deep == 1 and found[0] != b"<<":
+            begin = begin if len(opened) > 1 else found.start()
+            opened.append(found[0])
+            if opened[0] != b"<<":
                 return None
-        elif deep == 0:
+        elif not opened:
             return None
         elif kind == "close":
-            deep -= 1
-            if deep == 0:
+            if (opened.pop() == b"<<") is not (found[0] == b">>"):
+                return None
+            if not opened:
                 break
-            if deep == 1:
+            if len(opened) == 1:
                 parts.append(("held", begin, at))
-        elif deep == 1:
+        elif len(opened) == 1:
             parts.append((kind, found.start(), at))
+    if not said[at:at + 4000].lstrip(_SPACE).startswith(b"endobj") and not _nothing(said[at:]):
+        return None
     made: dict[bytes, bytes] = {}
     rest = iter(parts)
     waiting = next(rest, None)
@@ -252,7 +261,7 @@ def _written(raw: bytes) -> str:
 def table_of(table: bytes, budget: Budget) -> Codes:
     """The characters that the table of a font names. One that holds something else than its rows is a guess as a whole, and so is
     a code that it names twice in two ways: another reader may take the other one."""
-    codes, twice, odd = Codes(), set[int](), False
+    codes, twice, odd = Codes(), set[int](), _NO_SPACE in table or b"(" in _SAID.sub(b"", table)
 
     def name(made: dict[int, str]) -> None:
         twice.update(code for code, text in made.items() if codes.known.get(code, text) != text)
@@ -261,8 +270,9 @@ def table_of(table: bytes, budget: Budget) -> Codes:
     at, steps = 0, min(budget.tables, TABLE_STEPS)
     while (block := _TABLE.search(table, at)) is not None:
         at = table.find(b"end" + block[1], block.end())
-        line = table[max(block.start() - 4000, 0):block.start()].replace(b"\r", b"\n").rpartition(b"\n")[2]
-        steps, odd = steps - 1, odd or b"%" in line or steps <= 0  # one in a comment is none
+        before = table[max(block.start() - 4000, 0):block.start()].replace(b"\r", b"\n")
+        in_a_comment = b"%" in before.rpartition(b"\n")[2] or b"\n" not in before and block.start() > 4000
+        steps, odd = steps - 1, odd or in_a_comment
         if steps <= 0:
             budget.cut = True
             break
