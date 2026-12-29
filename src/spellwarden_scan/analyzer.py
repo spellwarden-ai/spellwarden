@@ -91,6 +91,8 @@ SCRIPT_EXTENSIONS = (".py", ".sh", ".bash", ".js", ".mjs", ".ts", ".ps1", ".rb",
 _NAMED, _SCRIPT, _PAGE, _REST = range(4)
 _PAGES = (".md", ".mdx", ".markdown", ".txt", ".rst", ".adoc", ".org", ".pdf", ".html", ".htm", ".docx", ".odt")
 NOT_TEXT = "not text"  # why a file was not sent
+TOO_LARGE = "left out for its size"
+PART_READ = "a part of its text could not be read"
 ELSEWHERE = "a link to a folder whose files are read at their own place"  # it leaves the skill read whole
 NOT_SENT_MAX = 60  # names of files that were not sent, in the message
 _DESCRIPTIONS = {
@@ -203,6 +205,25 @@ class AnalyzerRequest:
     not_sent: tuple[tuple[str, str], ...] = ()  # 2.0.0: (path, why) of every file of a skill that the message only names
     in_part: tuple[tuple[str, str], ...] = ()  # those of them without which the skill was not read whole
     whole_bytes: int = 0  # what the skill's pages and scripts are together, sent or not
+    max_bytes: int = ANALYZER_MAX_BYTES
+
+    def limit(self) -> NotAnalyzed | None:
+        """2.0.0: the limit that kept the first page or script from the model; None for a skill read whole."""
+        if not self.in_part:
+            return None
+        path, why = self.in_part[0]
+        if why == NOT_TEXT:
+            return NotAnalyzed("not_text", path=path)
+        return NotAnalyzed("too_large", bytes=self.whole_bytes if why == TOO_LARGE else None, max=self.max_bytes, path=path)
+
+    def files_not_sent(self) -> dict:
+        """The members of a result that name the files the model did not read, first those it needed; none where it read all."""
+        if not self.not_sent and not self.in_part:
+            return {}
+        needed = set(self.in_part)
+        ordered = [*self.in_part, *(one for one in self.not_sent if one not in needed)]
+        return {"files_not_sent": [{"path": path, "reason": why} for path, why in ordered[:NOT_SENT_MAX]],
+                "files_not_sent_left_out": max(len(ordered) - NOT_SENT_MAX, 0)}
 
 
 @dataclass(frozen=True)
@@ -483,31 +504,35 @@ def build_request(files: Mapping[str, bytes], *, root: str = "", max_bytes: int 
         return _PAGE if "." not in name or name.lower().endswith(_PAGES) else _REST
 
     chosen, documents = [(SKILL_FILE, main)], _Documents()
+    partly: list[tuple[str, str]] = []  # documents that were sent and hold text that could not be read
     not_sent = sorted((path, why) for path, why in (unread or {}).items() if path not in kept)
     missed = {path for path, why in not_sent if group(path) != _REST and why != ELSEWHERE}
     for place, relative in sorted((group(path), path) for path in kept if path != SKILL_FILE):
         script = _is_script(relative, prefix + relative, executable_paths)
-        text = documents.text(relative, kept[relative], script)
-        if text is None:
+        found = documents.text(relative, kept[relative], script)
+        if found is None:
             if script and not in_part:
                 return NotAnalyzed("not_text", path=relative)
             not_sent.append((relative, NOT_TEXT))
             if script or place != _REST and relative.lower().endswith(_PAGES):
                 missed.add(relative)
             continue
-        size = len(kept[relative])
-        if size <= max_bytes or script or place != _REST:
-            text = mask_credentials(text) if size <= 4 * max_bytes else text
+        text, all_of_it = found
+        size = len(text.encode("utf-8"))
+        if size <= 4 * max_bytes:  # a longer one is left out as it is: only a masked text is ever sent
+            text = mask_credentials(text)
             size = len(text.encode("utf-8"))
         whole += size if place != _REST else 0
-        if total + size > (max_bytes if place != _REST else max_bytes // 2):
-            not_sent.append((relative, "left out for its size"))
+        if size > max_bytes or total + size > (max_bytes if place != _REST else max_bytes // 2):
+            not_sent.append((relative, TOO_LARGE))
             if place != _REST:
                 missed.add(relative)
             continue
         total += size
         chosen.append((relative, text))
-    if missed and not in_part:
+        if not all_of_it and place != _REST:
+            partly.append((relative, PART_READ))
+    if (missed or partly) and not in_part:
         return NotAnalyzed("too_large", bytes=whole, max=max_bytes)
     names = [name for name, _ in (*chosen, *not_sent)]
     sent = _sent_names(names)
@@ -522,8 +547,9 @@ def build_request(files: Mapping[str, bytes], *, root: str = "", max_bytes: int 
         raise ValueError("the boundary occurs in the skill's files")
     return AnalyzerRequest(system=SYSTEM, user=_user(chosen, boundary, nonce, listed), nonce=nonce, schema=SKILL_SCHEMA,
                            files=tuple(chosen), input_bytes=total, boundary=boundary, paths=_renamed(names, sent),
-                           not_sent=tuple(listed), whole_bytes=whole,
-                           in_part=tuple(one for one, (path, _) in zip(listed, not_sent, strict=True) if path in missed))
+                           not_sent=tuple(listed), whole_bytes=whole, max_bytes=max_bytes,
+                           in_part=(*(one for one, (path, _) in zip(listed, not_sent, strict=True) if path in missed),
+                                    *((sent[names.index(path)], why) for path, why in partly)))
 
 
 @dataclass
@@ -532,26 +558,29 @@ class _Documents:
     pdfs: pdf_hidden.Budget = field(default_factory=pdf_hidden.Budget)
     expanded: list[int] = field(default_factory=lambda: [containers.EXPANDED_MAX])
 
-    def text(self, path: str, data: bytes, script: bool) -> str | None:
-        """None where the file holds no text."""
+    def text(self, path: str, data: bytes, script: bool) -> tuple[str, bool] | None:
+        """The text and whether it is all of the file, None where the file holds none. Bytes that are text are given as they
+        stand, whatever they start with, and what a document reader finds in them stands beside."""
+        try:
+            plain = data.decode("utf-8")
+        except UnicodeDecodeError:
+            plain = None
+        if plain is not None and "\0" in plain and not script:
+            plain = None
+        read = None
         if b"%PDF-" in data[:1024]:
             read = containers.hidden_in_pdf(path, data, budget=self.pdfs)
-        elif containers.may_hold(data):
+        elif plain is None and containers.may_hold(data):
             read = containers.read_container(path, data, budget=self.expanded)
-        else:
-            try:
-                text = data.decode("utf-8")
-            except UnicodeDecodeError:
-                return None
-            return text if script or "\0" not in text else None
         if not isinstance(read, containers.Container) or read.kind != "document" or not read.texts:
-            return None
-        shown = containers.PDF_SHOWN
-        ordered = sorted(read.texts, key=lambda one: one.part != shown)
-        named = [("what its pages show" if part.part == shown else f"what its pages do not show: {part.part}"
+            return None if plain is None else (plain, True)
+        ordered = sorted(read.texts, key=lambda one: one.part != containers.PDF_SHOWN)
+        named = [("what its pages show" if part.part == containers.PDF_SHOWN else f"what its pages do not show: {part.part}"
                   if read.format == "pdf" else part.part, part.text) for part in ordered]
-        more = "[a part of this file could not be read]\n" if read.text_not_read else ""
-        return "".join(f"[{title}]\n{text}\n" for title, text in named) + more
+        whole = read.text_not_read in ("", containers.PICTURES)
+        told = [("the file as it stands", plain)] if plain is not None else []
+        more = "" if not read.text_not_read else "[the text of its pictures was not read]\n" if whole else f"[{PART_READ}]\n"
+        return "".join(f"[{title}]\n{text}\n" for title, text in (*told, *named)) + more, whole
 
 
 def build_item_request(kind: str, texts: Sequence[tuple[str, str | bytes]], *, max_bytes: int = ANALYZER_MAX_BYTES,

@@ -62,7 +62,7 @@ _ROW = re.compile(rb"<([0-9A-Fa-f\s]{1,16})>\s{0,4}<([0-9A-Fa-f\s]{1,16})>\s{0,4
 _PAIR = re.compile(rb"<([0-9A-Fa-f\s]{1,16})>\s{0,4}<([0-9A-Fa-f\s]{1,600})>")
 _NO_LETTER = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]")
 _PICTURE_ENDS = re.compile(rb"\sEI\b")
-_MORE = re.compile(rb"/Subtype\s{0,4}/Image\b")
+_PICTURE = re.compile(rb"/Subtype\s{0,4}/Image\b")
 _WIDE = re.compile(rb"/Subtype\s{0,4}/Type0\b")
 _ORDINARY = (b"FlateDecode", b"Fl", b"ASCII85Decode", b"A85", b"ASCIIHexDecode", b"AHx")
 
@@ -408,7 +408,7 @@ class Hidden:
     likely: str = ""
     shown: str = ""
     cut: bool = False
-    more: bool = False  # whether it holds a picture, or a font whose characters are not known
+    pictures: bool = False
 
 
 def _pages(streams: dict[int, tuple[bytes, bytes]], says: dict[int, bytes], budget: Budget) -> Iterator[tuple[int, bytes, _Box]]:
@@ -527,8 +527,9 @@ def hidden_text(data: bytes, tick: Callable[[int], None] | None = None, budget: 
     except (_Past, OverflowError):
         budget.cut = True
     whole.pay(had, budget)
-    unread = (_MORE.search(head) or _WIDE.search(head) and not _TO_UNICODE.search(head) for head in says.values())
-    return Hidden(_lines(made, True), _lines(made, False), _lines(made, None), budget.cut, any(unread))
+    unknown = any(_WIDE.search(head) and not _TO_UNICODE.search(head) for head in says.values())  # a font without its characters
+    return Hidden(_lines(made, True), _lines(made, False), _lines(made, None), budget.cut or unknown,
+                  any(_PICTURE.search(head) for head in says.values()))
 
 
 def _lines(made: list[list[tuple[str, bool | None]]], certain: bool | None) -> str:

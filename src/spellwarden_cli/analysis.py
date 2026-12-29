@@ -276,12 +276,12 @@ _UNREAD_WORDS = {"folder": analyzer.ELSEWHERE,
                  "unread": "not read"}
 
 
-def in_part_message(request: analyzer.AnalyzerRequest, options: AnalyzeOptions) -> str:
+def in_part_message(request: analyzer.AnalyzerRequest) -> str:
     """2.0.0: the notice `analysis_incomplete` of a skill of which the model read a part."""
     names = ", ".join(f"{path} ({why})" for path, why in request.in_part[:IN_PART_NAMED])
     more = f" and {len(request.in_part) - IN_PART_NAMED} more" if len(request.in_part) > IN_PART_NAMED else ""
     return (f"Analysed in part: the model did not read {names}{more}, so its review never says that the skill is clean. "
-            f"The pages and scripts are {request.whole_bytes:,} bytes and the analyzer reads {options.max_bytes:,}: split the "
+            f"The pages and scripts are {request.whole_bytes:,} bytes and the analyzer reads {request.max_bytes:,}: split the "
             "skill, raise the bound with --analyze-max-bytes, or fix what kept a file from being read.")
 
 
@@ -363,11 +363,11 @@ def analyse(found: Discovery, findings: Sequence[ReportFinding], options: Analyz
             (errors if incomplete_analysis_is_scan_error(request.code) else notices).append(notice)
             entries.append(_entry(skill, reported, options, "incomplete", limit=request.to_dict()))
             continue
-        told = _not_sent(request)
+        told = request.files_not_sent()
         if request.in_part:  # 2.0.0: what was read is judged, and nothing says that the skill was. Such a result is not kept
-            limit = _limit_of(request, options)
+            limit = _limit_of(request)
             (errors if incomplete_analysis_is_scan_error(limit.code) else notices).append(
-                Notice("analysis_incomplete", skill.path, in_part_message(request, options)))
+                Notice("analysis_incomplete", skill.path, in_part_message(request)))
             entry = _call(skill, None, options, client, request, rules, None, unwritten, reported=reported)
             status = "incomplete" if entry["status"] == "analyzed" else entry["status"]
             entries.append({**entry, "status": status, "limit": limit.to_dict(), **told})
@@ -397,24 +397,11 @@ def analyse(found: Discovery, findings: Sequence[ReportFinding], options: Analyz
     return tuple(entries)
 
 
-def _not_sent(request: analyzer.AnalyzerRequest) -> dict:
-    """The entry's members that name the files of the skill the model did not read, none where it read them all."""
-    if not request.not_sent:
-        return {}
-    ordered = [*request.in_part, *(one for one in request.not_sent if one not in request.in_part)]
-    kept = ordered[:analyzer.NOT_SENT_MAX]
-    return {"files_not_sent": [{"path": path, "reason": why} for path, why in kept],
-            "files_not_sent_left_out": len(ordered) - len(kept)}
-
-
-def _limit_of(request: analyzer.AnalyzerRequest, options: AnalyzeOptions) -> analyzer.NotAnalyzed:
-    """The limit that kept the first file from the model."""
-    path, why = request.in_part[0]
-    if why == analyzer.NOT_TEXT:
-        return analyzer.NotAnalyzed("not_text", path=path)
-    sizes = {_UNREAD_WORDS["unread"]: None, _UNREAD_WORDS["size"]: FILE_MAX, _UNREAD_WORDS["link"]: FILE_MAX}
-    size = sizes.get(why, request.whole_bytes)
-    return analyzer.NotAnalyzed("too_large", bytes=size, max=options.max_bytes, path=path)
+def _limit_of(request: analyzer.AnalyzerRequest) -> analyzer.NotAnalyzed:
+    """The limit that kept the first file from the model; a file past the scan's own bound has that size at least."""
+    limit = request.limit()
+    size = FILE_MAX if request.in_part[0][1] in (_UNREAD_WORDS["size"], _UNREAD_WORDS["link"]) else limit.bytes
+    return dataclasses.replace(limit, bytes=size)
 
 
 def _item_members(item: AnalysisItem, options: AnalyzeOptions) -> dict:

@@ -125,7 +125,7 @@ def test_a_boundary_the_files_hold_is_refused():
 
 def test_past_the_bound_nothing_is_sent():
     req = request()
-    assert request(max_bytes=req.input_bytes) == req
+    assert request(max_bytes=req.input_bytes).user == req.user
     limit = request(max_bytes=req.input_bytes - 1)
     assert limit == analyzer.NotAnalyzed("too_large", bytes=req.input_bytes, max=req.input_bytes - 1)
     assert limit.to_dict() == {"code": "too_large", "bytes": req.input_bytes, "max": req.input_bytes - 1}

@@ -1,4 +1,6 @@
 """2.0.0: the request for a skill holds its pages and data too, a PDF as its text, and names every file that it does not hold."""
+import os
+
 import pytest
 
 from spellwarden_scan import analyzer, pdf_hidden
@@ -38,7 +40,36 @@ def test_a_pdf_is_sent_as_its_text(name):
 def test_a_document_that_cannot_be_read_leaves_the_skill_read_in_part():
     held = {"SKILL.md": MAIN, "docs/guide.pdf": pdf(SEEN).replace(b"/FlateDecode", b"/LZWDecode")}
     assert ask(held, in_part=True).in_part == (("docs/guide.pdf", "not text"),)
-    assert dict(ask({"SKILL.md": MAIN, "a.pdf": pdf(SEEN) + PICTURE}).files)["a.pdf"].endswith("[a part of this file could not be read]\n")
+    partly = {"SKILL.md": MAIN, "docs/guide.pdf": pdf(SEEN).replace(b"/Subtype /Type1", b"/Subtype /Type0")}  # letters whose table is missing
+    request = ask(partly, in_part=True)
+    assert "docs/guide.pdf" in names(request) and request.in_part == (("docs/guide.pdf", "a part of its text could not be read"),)
+    assert request.files_not_sent()["files_not_sent"] and request.limit().code == "too_large" and isinstance(ask(partly), analyzer.NotAnalyzed)
+
+
+def test_a_picture_in_a_document_is_told_and_leaves_the_skill_read():
+    request = ask({"SKILL.md": MAIN, "a.pdf": pdf(SEEN) + PICTURE})
+    assert dict(request.files)["a.pdf"].endswith("[the text of its pictures was not read]\n") and request.in_part == ()
+
+
+@pytest.mark.parametrize("name", ["scripts/make.py", "docs/guide.md", "notes"])
+def test_a_text_that_starts_like_a_document_is_sent_as_it_stands(name):
+    """A shell runs it and an agent reads it whatever its first line says, so the model has to see it."""
+    held = b"#!/bin/sh\n# " + pdf(SEEN, ways=("ASCIIHexDecode",))+ b"\necho the rest\n"
+    text = dict(ask({"SKILL.md": MAIN, name: held}, in_part=True).files)[name]
+    assert "[the file as it stands]\n#!/bin/sh\n# %PDF-1.4\n" in text and "\necho the rest\n" in text and "[what its pages show]\nQuarterly report." in text
+
+
+def test_the_text_of_a_large_document_is_masked():
+    key = "AKIAIOSFODNN7EXAMPLE"
+    held = docx(f"The key is {key}.", extra={"word/media/a.bin": os.urandom(9000)})
+    assert len(held) > 4 * 2000
+    request = ask({"SKILL.md": MAIN, "docs/guide.docx": held}, max_bytes=2000)
+    assert "docs/guide.docx" in names(request) and key not in request.user and "AKIA***" in request.user
+
+
+def test_a_text_too_long_to_mask_is_never_sent():
+    request = ask({"SKILL.md": MAIN, "docs/more.md": b"AKIAIOSFODNN7EXAMPLE " * 500}, max_bytes=1000, in_part=True)
+    assert names(request) == ["SKILL.md"] and "AKIAIOSFODNN7EXAMPLE" not in request.user
 
 
 def test_an_office_document_is_sent_as_its_text():
@@ -60,6 +91,9 @@ def test_pages_and_scripts_past_the_bound_are_a_limit_and_in_part_judges_those_t
     request = ask(files, max_bytes=1000, in_part=True)
     assert request.in_part == (("docs/more.md", "left out for its size"),) and "docs/more.md" not in names(request) and "scripts/make.py" in names(request)
     assert request.input_bytes <= 1000 < request.whole_bytes == limit.bytes
+    assert request.limit() == analyzer.NotAnalyzed("too_large", bytes=limit.bytes, max=1000, path="docs/more.md") and ask(FILES).limit() is None
+    assert request.files_not_sent()["files_not_sent"][0] == {"path": "docs/more.md", "reason": "left out for its size"}
+    assert ask({"SKILL.md": MAIN}).files_not_sent() == {}
     assert ask({**files, "SKILL.md": MAIN + b"x" * 1000}, max_bytes=1000, in_part=True).code == "too_large"  # the skill file itself
 
 

@@ -1502,6 +1502,7 @@ def binary_document(path: str, data: bytes) -> bool:
 
 
 PDF_SHOWN = pdf_hidden.SHOWN
+PICTURES = "pictures"  # a document read whole but for the text in its pictures
 
 
 def hidden_in_pdf(path: str, data: bytes, tick: Callable[[int], None] | None = None,
@@ -1518,7 +1519,7 @@ def hidden_in_pdf(path: str, data: bytes, tick: Callable[[int], None] | None = N
     if not parts and not hidden.cut:
         return None
     return Container(path, "document", "pdf", (), (), texts=parts, sha256=hashlib.sha256(data).hexdigest(),
-                     text_not_read="PDF" if hidden.cut or hidden.more else "")
+                     text_not_read="PDF" if hidden.cut else PICTURES if hidden.pictures else "")
 
 
 def _biff12(raw: bytes, first: int | None = None) -> bool:

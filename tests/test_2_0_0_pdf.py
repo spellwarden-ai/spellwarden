@@ -252,8 +252,10 @@ def test_a_cut_that_leaves_nothing_is_not_made(page):
 
 
 def test_a_picture_and_a_font_without_its_table_are_known():
-    assert not pdf_hidden.hidden_text(pdf(SEEN)).more
-    assert pdf_hidden.hidden_text(pdf(SEEN) + PICTURE).more and pdf_hidden.hidden_text(pdf(SEEN).replace(b"/Subtype /Type1", b"/Subtype /Type0")).more
+    plain = pdf_hidden.hidden_text(pdf(SEEN))
+    assert not plain.pictures and not plain.cut
+    assert pdf_hidden.hidden_text(pdf(SEEN) + PICTURE) == dataclasses.replace(plain, pictures=True)
+    assert pdf_hidden.hidden_text(pdf(SEEN).replace(b"/Subtype /Type1", b"/Subtype /Type0")).cut
 
 
 def test_a_page_that_is_not_read_is_named():
