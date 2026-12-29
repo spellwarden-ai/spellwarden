@@ -4,8 +4,8 @@ import os
 import pytest
 
 from spellwarden_scan import analyzer, pdf_hidden
-from tests.container_builders import docx
-from tests.test_2_0_0_pdf import HIDDEN, ORDER, PICTURE, SEEN, pdf
+from container_builders import docx
+from test_2_0_0_pdf import HIDDEN, ORDER, PICTURE, SEEN, pdf
 
 MAIN = b"---\nname: report\ndescription: Writes reports.\n---\nRead `docs/guide.md`, then run scripts/make.py on data.csv.\n"
 FILES = {"SKILL.md": MAIN, "docs/guide.md": b"The guide.\n", "docs/more.md": b"More.\n", "scripts/make.py": b"print(1)\n", "data.csv": b"a,b\n", "style.xsd": b"<x/>\n",
