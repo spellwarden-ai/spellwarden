@@ -14,21 +14,21 @@ if TYPE_CHECKING:
 
 CODES_MAX = 70_000  # characters of the table of one font
 TABLE_STEPS = 2 * CODES_MAX  # characters that the rows of one table may name, the same ones counted again
-_REF = rb"(\d{1,9})\s{1,4}\d{1,5}\s{1,4}R"
-_TO_UNICODE = re.compile(rb"/ToUnicode\s{1,4}" + _REF)
-_WIDE = re.compile(rb"/Subtype\s{0,4}/Type0\b")
-_OWN_LETTERS = re.compile(rb"/FontDescriptor\b|/Subtype\s{0,4}/Type3\b|/BaseFont\s{0,4}/[^\s/]{0,60}(?:Symbol|Dingbats)")
-_ENCODING = re.compile(rb"/Encoding\s{0,4}(?:/(\w{1,40})|" + _REF + rb"|(<<))")
-_TWO_BYTES = re.compile(rb"/Encoding\s{0,4}/Identity-[HV]\b")
-_BASE = re.compile(rb"/BaseEncoding\s{0,4}/(\w{1,40})")
-_ONLY_A_NAME = re.compile(rb"\s{0,9}/(\w{1,40})\s{0,9}(?:endobj|\Z)")
-_DIFFERENT = re.compile(rb"/Differences\s{0,4}(?:\[([^\]]{0,20000})\]|" + _REF + rb")")
-_LIST = re.compile(rb"\s{0,9}\[([^\]]{0,20000})\]")
-_NUMBER_OR_NAME = re.compile(rb"(\d{1,5})|/([^\s()<>\[\]{}/%]{1,60})")
+_REF = re.compile(rb"(\d{1,9})\s{1,9}\d{1,5}\s{1,9}R")
+_END = rb"(?![^\s\0()<>\[\]{}/%])"
+_WORD = rb"[^\s\0()<>\[\]{}/%]{1,127}"
+_NAME = rb"/(" + _WORD + rb")"
+_ONE_NAME = re.compile(_NAME)
+_PART = re.compile(rb"(?P<space>[\s\0]{1,4000}|%[^\r\n]{0,4000}(?=[\r\n]))|(?P<open><<|\[)|(?P<close>>>|\])|(?P<name>/" + _WORD
+                   + rb")|(?P<number>[-+.\d]{1,40})" + _END + rb"|(?P<word>[A-Za-z]{1,20})" + _END
+                   + rb"|(?P<text>\([^()\\]{0,4000}\)|<[0-9A-Fa-f\s]{0,4000}>)")
+_NUMBER_OR_NAME = re.compile(rb"(\d{1,5})(?!\d)|" + _NAME)
+_SPACE = b"\0 \t\r\n\f"
+_ITS_OWN = (b"Symbol", b"Dingbats")  # fonts of every reader whose letters are signs
 _HEX = re.compile(rb"<([0-9A-Fa-f\s]{1,600})>")
 _TABLE = re.compile(rb"begin(bfchar|bfrange)")
 _ROW = re.compile(rb"<([0-9A-Fa-f\s]{1,16})>\s{0,4}<([0-9A-Fa-f\s]{1,16})>\s{0,4}"
-                  rb"(?:<([0-9A-Fa-f\s]{1,64})>|\[([^\]]{0,20000})\]?)")
+                  rb"(?:<([0-9A-Fa-f\s]{1,64})>|\[([^\]]{0,20000})\])")
 _PAIR = re.compile(rb"<([0-9A-Fa-f\s]{1,16})>\s{0,4}<([0-9A-Fa-f\s]{1,600})>")
 _BY_ITS_NUMBER = re.compile(r"uni((?:[0-9A-F]{4}){1,8})|u([0-9A-F]{4,6})")
 _ACCENTED = re.compile(r"([A-Za-z])(grave|acute|circumflex|tilde|dieresis|ring|caron|cedilla|breve|macron|ogonek"
@@ -57,10 +57,9 @@ def _all_of(name: str) -> dict[int, str]:
 
 _LATIN = _all_of("cp1252")
 _STANDARD = _LATIN | {0x27: "\u2019", 0x60: "\u2018"}  # the letters of plain English; what it has above them is left a guess
-_BASES = {b"WinAnsiEncoding": (_LATIN, frozenset()), b"MacRomanEncoding": (_all_of("mac_roman"), frozenset()),
-          b"StandardEncoding": (_STANDARD, frozenset(range(128, 256)))}
-_EVERY = frozenset(range(65536))
-_A_GUESS = (_LATIN, _EVERY)
+_BASES = {b"/WinAnsiEncoding": (_LATIN, frozenset()), b"/MacRomanEncoding": (_all_of("mac_roman"), frozenset()),
+          b"/StandardEncoding": (_STANDARD, frozenset(range(128, 256)))}
+_A_GUESS = (_LATIN, frozenset(range(256)))
 
 
 @dataclass
@@ -68,13 +67,14 @@ class Codes:
     width: int = 1
     known: dict[int, str] = field(default_factory=dict)
     guessed: frozenset[int] = frozenset()
+    all_guessed: bool = False
 
     def text(self, raw: bytes) -> str:
         return "".join(self.known.get(code, "") for code in self._codes(raw))
 
     def names_all(self, raw: bytes) -> bool:
         """Whether the file says of every code of `raw` which character it is."""
-        return self.sure.issuperset(self._codes(raw))
+        return not self.all_guessed and self.sure.issuperset(self._codes(raw))
 
     @functools.cached_property
     def sure(self) -> frozenset[int]:
@@ -91,71 +91,119 @@ class Codes:
         return [int.from_bytes(raw[at:at + self.width], "big") for at in range(0, len(raw), self.width)]
 
 
-GUESS = Codes(1, *_A_GUESS)
+GUESS = Codes(1, _LATIN, all_guessed=True)
 
 
 def is_font(head: bytes) -> bool:
     return b"/Font" in head and b"/Subtype" in head
 
 
+def entries(said: bytes, budget: Budget) -> dict[bytes, bytes] | None:
+    """The keys of the dictionary that `said` starts with, and what each holds, as it is written. None where it is not one that
+    every reader takes for the same: a key twice, one without a value, a word that is not known, no end."""
+    parts, deep, at, begin = list[tuple[str, int, int]](), 0, 0, 0
+    while True:
+        budget.tokens -= 1
+        found = _PART.match(said, at)
+        if found is None or budget.tokens <= 0:
+            return None
+        at, kind = found.end(), found.lastgroup
+        if kind == "space":
+            continue
+        if kind == "open":
+            begin, deep = begin if deep > 1 else found.start(), deep + 1
+            if deep == 1 and found[0] != b"<<":
+                return None
+        elif deep == 0:
+            return None
+        elif kind == "close":
+            deep -= 1
+            if deep == 0:
+                break
+            if deep == 1:
+                parts.append(("held", begin, at))
+        elif deep == 1:
+            parts.append((kind, found.start(), at))
+    made: dict[bytes, bytes] = {}
+    rest = iter(parts)
+    waiting = next(rest, None)
+    while waiting is not None:
+        (kind, start, end), value = waiting, next(rest, None)
+        key = said[start:end]
+        if kind != "name" or value is None or key in made or b"#" in key:
+            return None
+        last, waiting = value, next(rest, None)
+        while waiting is not None and waiting[0] != "name":  # the three parts of `7 0 R`
+            last, waiting = waiting, next(rest, None)
+        made[key] = said[value[1]:last[2]]
+        if last is not value and _REF.fullmatch(made[key]) is None:
+            return None
+    return made
+
+
 def of(head: bytes, says: dict[int, bytes], streams: dict[int, tuple[bytes, bytes]], tables: dict[int, Codes],
        budget: Budget) -> Codes:
     """The characters of the font `head`. `tables` keeps those that were read, by their stream: many fonts may name one."""
-    if _said_twice(head) or b"/DescendantFonts" not in head and head.count(b"/Subtype") > 1:
+    font = entries(head, budget)
+    budget.tokens -= 64
+    if font is None or font.get(b"/Type") != b"/Font":
         return GUESS
-    named, table = _TO_UNICODE.search(head), None
-    if named is not None and int(named[1]) in streams:
-        number = int(named[1])
+    table = None
+    if b"/ToUnicode" in font:
+        number = _referred(font[b"/ToUnicode"])
+        if number not in streams:
+            return GUESS
         if number not in tables:
             tables[number] = table_of(streams[number][1], budget)
         table = tables[number]
-    if _WIDE.search(head) is not None:
+    if font.get(b"/Subtype") == b"/Type0":
         if table is None:
             return GUESS
-        # the encoding says how many bytes a code has; of the others than this one it is not worked out here
-        two = _TWO_BYTES.search(head) is not None
-        return Codes(2, table.known, table.guessed) if two else Codes(table.width, table.known, _EVERY)
-    known, guessed = _encoded(head, says, budget)
+        # the encoding says how many bytes a code has; of the others than these two it is not worked out here
+        two = font.get(b"/Encoding") in (b"/Identity-H", b"/Identity-V")
+        return Codes(2 if two else table.width, table.known, table.guessed, table.all_guessed or not two)
+    known, guessed = _encoded(font, says, budget)
     if table is not None:  # such a font has codes of one byte, however its table writes them
-        known, guessed = known | table.of_one_byte, (guessed - table.of_one_byte.keys()) | table.guessed & _EVERY
-    return Codes(1, known, _EVERY if table is None and b"/ToUnicode" in head else guessed)
+        named = table.of_one_byte
+        known, guessed = known | named, (guessed - named.keys()) | (table.guessed & _A_GUESS[1])
+    return Codes(1, known, guessed, table is not None and table.all_guessed)
 
 
-def _said_twice(said: bytes) -> bool:
-    """Whether another reader may take another value than the first one: a key that stands there twice, or a comment."""
-    return b"%" in said or any(said.count(key) > 1 for key in (b"/ToUnicode", b"/Encoding", b"/BaseEncoding", b"/Differences"))
+def _referred(value: bytes) -> int:
+    found = _REF.fullmatch(value)
+    return int(found[1]) if found is not None else -1
 
 
-def _encoded(head: bytes, says: dict[int, bytes], budget: Budget) -> tuple[dict[int, str], frozenset[int]]:
+def _encoded(font: dict[bytes, bytes], says: dict[int, bytes], budget: Budget) -> tuple[dict[int, str], frozenset[int]]:
     """What the encoding of a font says, and the codes of which it does not."""
-    found = _ENCODING.search(head)
-    first = _A_GUESS if _OWN_LETTERS.search(head) is not None else _BASES[b"StandardEncoding"]
-    if found is None:
+    own = b"/FontDescriptor" in font or font.get(b"/Subtype") not in (b"/Type1", b"/TrueType", b"/MMType1") \
+        or font.get(b"/BaseFont", _ITS_OWN[0]).endswith(_ITS_OWN)
+    first = _A_GUESS if own else _BASES[b"/StandardEncoding"]
+    value = font.get(b"/Encoding")
+    if value is None:
         return first
-    said = head if found[3] else says.get(int(found[2]), b"") if found[2] else b""
-    alone = _ONLY_A_NAME.match(said) if found[2] else None
-    name = found[1] or (alone[1] if alone is not None else None)
-    if name is not None:
-        return _BASES.get(name, _A_GUESS)
-    if _said_twice(said):
+    if (number := _referred(value)) >= 0:
+        value = says.get(number, b"").strip(_SPACE).removesuffix(b"endobj").strip(_SPACE)
+    if _ONE_NAME.fullmatch(value) is not None:
+        return _BASES.get(value, _A_GUESS)
+    said = entries(value, budget)
+    if said is None:
         return _A_GUESS
-    base = _BASE.search(said)
-    known, guessed = _BASES.get(base[1], _A_GUESS) if base is not None else first if said else _A_GUESS
+    known, guessed = _BASES.get(said[b"/BaseEncoding"], _A_GUESS) if b"/BaseEncoding" in said else first
     if b"/Differences" not in said:
         return known, guessed
-    budget.tokens -= len(said) // 4
-    listed = _DIFFERENT.match(said, said.find(b"/Differences"))
-    if listed is not None and listed[2]:
-        listed = _LIST.match(says.get(int(listed[2]), b""))
-    if listed is None:
+    value = said[b"/Differences"]
+    value = (says.get(_referred(value), b"") if _referred(value) >= 0 else value).lstrip(_SPACE)
+    listed = value[1:max(value.find(b"]"), 0)]
+    budget.tokens -= len(listed) // 4
+    if not value.startswith(b"[") or b"]" not in value or not _nothing(_NUMBER_OR_NAME.sub(b"", listed)):
         return _A_GUESS
-    budget.tokens -= len(listed[1]) // 4
     changed, unsure, code = dict(known), set(guessed), 0
-    for number, each in _NUMBER_OR_NAME.findall(listed[1]):
+    for number, name in _NUMBER_OR_NAME.findall(listed):
         if number:
             code = int(number)
             continue
-        character = _character(each.decode("latin-1"))
+        character = _character(name.decode("latin-1"))
         if character is None:
             unsure.add(code)
         else:
@@ -213,6 +261,11 @@ def table_of(table: bytes, budget: Budget) -> Codes:
     at, steps = 0, min(budget.tables, TABLE_STEPS)
     while (block := _TABLE.search(table, at)) is not None:
         at = table.find(b"end" + block[1], block.end())
+        line = table[max(block.start() - 4000, 0):block.start()].replace(b"\r", b"\n").rpartition(b"\n")[2]
+        steps, odd = steps - 1, odd or b"%" in line or steps <= 0  # one in a comment is none
+        if steps <= 0:
+            budget.cut = True
+            break
         odd, at, last = odd or at < 0, len(table) if at < 0 else at, block.end()
         for row in (_PAIR if block[1] == b"bfchar" else _ROW).finditer(table, block.end(), at):
             odd, last = odd or not _nothing(table[last:row.start()]), row.end()
@@ -228,15 +281,16 @@ def table_of(table: bytes, budget: Budget) -> Codes:
             many = min(max(_number(row[2]) - first + 1, 0), 65536, CODES_MAX - len(codes.known))
             steps, budget.tables = steps - many, budget.tables - many  # rows may name the same characters again and again
             if row[4] is not None:
+                odd = odd or not _nothing(_HEX.sub(b"", row[4]))
                 listed = zip(range(many), _HEX.findall(row[4]), strict=False)
                 name({first + more: _written(each) for more, each in listed})
             elif start := _written(row[3]):
                 end = ord(start[-1])
                 name({first + more: start[:-1] + chr(min(end + more, 0x10FFFF)) for more in range(many)})
         odd = odd or not _nothing(table[last:at])
-    codes.guessed = _EVERY if odd else frozenset(twice)
+    codes.guessed, codes.all_guessed = frozenset(twice), odd
     return codes
 
 
 def _nothing(between: bytes) -> bool:
-    return not between.strip(b"\0 \t\r\n\f")
+    return not between.strip(_SPACE)

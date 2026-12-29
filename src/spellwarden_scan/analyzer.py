@@ -99,6 +99,7 @@ _MEDIA = {  # what a picture, a font, a sound or a film starts with, and where: 
     (".ico",): (0, b"\0\0\1\0"), (".bmp",): (0, b"BM"), (".woff", ".woff2"): (0, b"wOF"), (".ttf",): (0, b"\0\1\0\0"),
     (".otf",): (0, b"OTTO"), (".mp3",): (0, b"ID3"), (".ogg",): (0, b"OggS"), (".mp4", ".mov", ".m4a"): (4, b"ftyp"),
 }
+_WORDS_IN = re.compile(rb"[\t\r\n -~]{200}")
 PART_READ = "a part of its text could not be read"
 ELSEWHERE = "a link to a folder whose files are read at their own place"  # it leaves the skill read whole
 NOT_SENT_MAX = 60  # names of files that were not sent, in the message
@@ -562,7 +563,9 @@ def build_request(files: Mapping[str, bytes], *, root: str = "", max_bytes: int 
 
 
 def _is_media(path: str, data: bytes) -> bool:
-    return any(path.lower().endswith(names) and data.startswith(start, at) for names, (at, start) in _MEDIA.items())
+    """Whether it is one of these and holds no longer text, which an agent can be told to read out of it."""
+    return any(path.lower().endswith(names) and data.startswith(start, at) for names, (at, start) in _MEDIA.items()) \
+        and _WORDS_IN.search(data) is None
 
 
 @dataclass

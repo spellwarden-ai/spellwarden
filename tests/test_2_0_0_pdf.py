@@ -308,11 +308,22 @@ AB = "BT /F1 12 Tf 72 700 Td (AB) Tj ET"
      "BT /F1 12 Tf 72 700 Td <00410042> Tj ET", "rm", False),
     (PLAIN + b" /Encoding << /Differences [65 /r] /Differences [65 /m] >> >>", b"", AB, "AB", True),
     (PLAIN + b" /Encoding /WinAnsiEncoding /Encoding 7 0 R >>", b"", AB, "AB", True),
-    (PLAIN + b" /Encoding /WinAnsiEncoding % 7 0 R\n >>", b"", AB, "AB", True),
+    (PLAIN + b" /Encoding /WinAnsiEncoding % /Encoding 7 0 R\n >>", b"", AB, "AB", False),  # a comment says nothing
     (PLAIN + b" /Encoding << /BaseEncoding /WinAnsiEncoding /BaseEncoding /Mine >> >>", b"", AB, "AB", True),
     (PLAIN + b" /Subtype /Type3 >>", b"", AB, "AB", True),
     (WIDE.replace(b"/ToUnicode 5 0 R", b"/ToUnicode 5 0 R /ToUnicode 6 0 R"), NAMES_A, A, "A", True),
-], ids=range(42))
+    (PLAIN + b" /Name (a) /Encoding /WinAnsiEncoding >>", b"", AB, "AB", False),
+    (PLAIN + b" /Name (/Encoding /WinAnsiEncoding) /FontDescriptor 8 0 R >>", b"", AB, "AB", True),  # a text says nothing
+    (PLAIN + b" /Mine << /Encoding /WinAnsiEncoding >> /FontDescriptor 8 0 R >>", b"", AB, "AB", True),  # nor another dictionary
+    (PLAIN + b" /Encoding /WinAnsiEncoding 7 0 >>", b"", AB, "AB", True),
+    (PLAIN + b" /Encoding /WinAnsiEncoding", b"", AB, "AB", True),  # without an end
+    (PLAIN + b" /Encoding << /Differences [65 /r % 65\n /m] >> >>", b"", AB, "AB", True),
+    (PLAIN + b" /Encoding << /Differences [65 /r (a) /m] >> >>", b"", AB, "AB", True),
+    (WIDE.replace(b"/Type0", b"/Type0 /DescendantFonts [<< /Type /Font /Subtype /CIDFontType2 >>]"), NAMES_A, A, "A", False),
+    (WIDE.replace(b"/Type0", b"/Type0 /DescendantFonts [9 0 R] /Subtype /Type1"), NAMES_A, A, "A", True),
+    (WIDE, NAMES_A.replace(b"beginbfchar <0041> <0041> endbfchar", b"beginbfrange <0041> <0042> [<0072> % <006D>\n] endbfrange"), A, "r", True),
+    (WIDE, NAMES_A.replace(b"beginbfchar", b"% beginbfchar"), A, "A", True),
+], ids=range(53))
 def test_a_pdf_whose_letters_nothing_names_is_not_read_whole(font, more, text, shown, unknown):
     read = pdf_hidden.hidden_text(pdf(text, font=font, more=more))
     assert (read.shown, read.unknown, read.cut) == (shown, unknown, False)
@@ -339,7 +350,7 @@ def test_the_fonts_of_a_page_stand_in_another_object(held):
     assert (read.shown, read.unknown) == ("rm", False)
 
 
-@pytest.mark.parametrize("held", [b"/F1 << /Type /Font /Subtype /Type3 >>", b"/F1 77 0 R"])
+@pytest.mark.parametrize("held", [b"/F1 << /Type /Font /Subtype /Type3 >>", b"/F1 77 0 R", b"/F1           1 0 R", b"/F1 % 1\n 6 0 R"])
 def test_a_name_that_also_stands_for_something_unread_is_a_guess(held):
     read = pdf_hidden.hidden_text(pdf(AB).replace(b"/F1 1 0 R", b"/F1 1 0 R " + held))
     assert (read.shown, read.unknown) == ("AB", True)
