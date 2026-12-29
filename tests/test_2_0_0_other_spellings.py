@@ -259,8 +259,27 @@ def test_what_a_broken_file_does_not_show_is_told(step):
     assert any("not read in full" in each.evidence for each in _found({FLOW: f"x: [\njobs:\n  {step}\n"}))
 
 
-def test_a_template_is_not_told():
-    assert not any("not read in full" in each.evidence for each in _found({"a.yaml": "x: [\ncommand: {{ .Values.command }}\nargs: {{- toYaml .Values.args }}\n"}))
+def test_a_template_is_told_only_where_it_can_hold_a_command():
+    told = "command: {{ .Values.command }}\nargs: {{- toYaml .Values.args }}\n"
+    for text, wanted in ((told, True), ("replicas: {{ .Values.count }}\nimage: {{- toYaml .Values.image }}\n", False)):
+        assert any("not read in full" in each.evidence for each in _found({"a.yaml": "x: [\n" + text})) is wanted
+
+
+@pytest.mark.parametrize("text", [f"{{ # a\n run: {GONE} }}", f"? run\n: {GONE}\n", f'"r\\x75n": {GONE}\n', "run:\n  [rm, -rf, x]\n"])
+def test_every_way_to_write_a_key_is_told_in_a_broken_file(text):
+    assert any("not read in full" in each.evidence for each in _found({"a.yaml": f"{text}\nx: [\n"}))
+
+
+@pytest.mark.parametrize("piece", ["{", "{ a", "{a: ", "run", "run: {", "- {run "])
+def test_a_long_row_of_a_broken_file_is_read_quickly(piece):
+    start = time.perf_counter()
+    _found({FLOW: "x: [\n" + piece * (200_000 // len(piece))})
+    assert time.perf_counter() - start < 15.0
+
+
+def test_a_row_of_python_and_a_command_under_another_key():
+    text = f"jobs: {{a: {{steps: [{{run: 'import os', shell: python}}], script: {GONE}}}}}\n"
+    assert "SW-SKL-006" in _seen({FLOW: text})
 
 
 @pytest.mark.parametrize("text", [f"cd /tmp; echo . /dev/std''in > $(printf a.sh); bash a.sh <<< '{GONE}'", f"bash a.sh <<< '{GONE}'"])

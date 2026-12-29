@@ -173,7 +173,7 @@ def test_051_what_is_decoded_as_the_program_or_the_input_of_a_wrapped_shell(line
 
 @pytest.mark.parametrize("line", [f"bash a.sh <<< {_MADE}", f"bash a.sh -c {_MADE}", f"bash -c 'echo \"$1\"' _ {_MADE}", f"python3 a.py <<< {_MADE}", f"bash -x a.sh <<< {_MADE}", f"cat <<< {_MADE}"])
 def test_051_what_is_decoded_stays_data_of_a_script(line):
-    assert weigh("051", "a.sh", f"#!/bin/sh\n{line}\n") == "-"
+    assert weigh("051", "a.sh", f"#!/bin/sh\n{line}\n") == ("low<high" if "a.sh <<<" in line else "-")  # the script may run it: shown low, judged as before
 
 
 @pytest.mark.parametrize("reads", ["env python3 a.py", "sudo tee a.txt", "xargs -I{} bash -c 'echo {}'", "bash a.sh", "timeout 5 cat", "xargs -0 rm", "source a.sh", "xargs -I X sh -c 'echo X'", "xargs -I{} bash a.sh {}", "bash < a.txt", "xargs sh -c 'echo \"$1\"' _", "pwsh -File a.ps1", "pwsh -c Get-Date", "bash -o errexit a.sh", "env python3 -m json.tool", "bash - a.sh", "bash a.sh -c x", "bash a.sh -s", "while read -r l; do echo \"$l\"; done"])

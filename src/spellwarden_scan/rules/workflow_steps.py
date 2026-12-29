@@ -33,8 +33,8 @@ def _filled(text: str, lang: str, room: put_in.Room) -> put_in.Readings:
     return put_in.readings(text, _PUT_IN, put, room)
 
 
-def _steps(text: str, documents: list[yaml.Node]) -> Iterator[tuple[int, int, str, str, bool]]:
-    """`(first line, last line, language, program, whether nothing else reads it)`; each node once, however many places name it. The lines are those of the
+def _steps(text: str, documents: list[yaml.Node]) -> Iterator[tuple[int, int, str, str, bool, int]]:
+    """`(first line, last line, language, program, whether nothing else reads it, its node)`; each node once, however many places name it. The lines are those of the
     file, found by the place of a letter: the YAML reader takes more letters for the end of a line."""
     rows = yaml_tree.Rows(text)
     left, seen = [(node, "") for node in documents], set[tuple[int, str]]()
@@ -64,7 +64,18 @@ def _steps(text: str, documents: list[yaml.Node]) -> Iterator[tuple[int, int, st
         if isinstance(program, yaml.ScalarNode):
             first = rows.of(program.start_mark.index) + (program.style in ("|", ">"))
             last = rows.of(max(program.start_mark.index, program.end_mark.index - 1))
-            yield first, max(first, last), lang, program.value, alone
+            yield first, max(first, last), lang, program.value, alone, id(program)
+
+
+def _of_the_shell(text: str, documents: list[yaml.Node], steps: list[tuple[int, int, str, str, bool, int]]) -> set[int]:
+    """The rows that hold a command which is none of these programs, or one that a step of the shell names too."""
+    rows = yaml_tree.Rows(text)
+    others = {step[5] for step in steps if step[4]} - {step[5] for step in steps if not step[4]}
+    held = set[int]()
+    for node in yaml_tree.under(documents, yaml_tree.KEY):
+        if id(node) not in others and not (isinstance(node, yaml.ScalarNode) and _ONLY_PYTHON.match(node.value) is not None):
+            held.update(range(rows.of(node.start_mark.index), rows.of(max(node.start_mark.index, node.end_mark.index - 1)) + 1))
+    return held
 
 
 def of(package: Package) -> tuple[list[textmap.Source], dict[str, list[range]]]:
@@ -85,11 +96,11 @@ def of(package: Package) -> tuple[list[textmap.Source], dict[str, list[range]]]:
             continue
         steps = list(_steps(text, documents))
         own = unit.path.startswith(".github/") or "/.github/" in unit.path
-        shell = {row for first, last, _lang, _program, alone in steps if not alone for row in range(first, last + 1)} if own else set()
+        shell = _of_the_shell(text, documents, steps) if own else set()
         for first, last in dict.fromkeys(step[:2] for step in steps if own and step[4]):
             if shell.isdisjoint(range(first, last + 1)):  # a row can hold more than one step
                 rows.setdefault(unit.path, []).append(range(first, last + 1))
-        for first, _last, lang, program, _alone in dict.fromkeys(step for step in steps if step[2]):
+        for first, _last, lang, program, _alone, _node in dict.fromkeys(step for step in steps if step[2]):
             filled = _filled(program, lang, put_in.room(package, unit.path))
             if not filled.whole:
                 put_in.cut(package, unit.path, first)

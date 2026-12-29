@@ -18,10 +18,8 @@ from spellwarden_scan.package import Package, TextFile
 from spellwarden_scan.rules import given_names, put_in, textmap, workflow_steps, yaml_tree
 
 _I = re.IGNORECASE
-_KEYS = r"(?:run|script|cmd|cmds|command|commands|entry|entrypoint|shell|exec|args|runcmd|bootcmd|before_script|after_script|script_before|postStart|preStop|lifecycle_command)"
+_KEYS = yaml_tree.KEYS
 _YAML = re.compile(rf"(\s*(?:-\s+)?)([\"']?){_KEYS}\2\s*:(?:\s+(.*)|\s*)\Z", _I)
-_KEY = re.compile(_KEYS, _I)
-_BETWEEN_BRACES = re.compile(rf"(?:\A|[\s:\[,])\{{(?!\{{)[^#]*?[\"']?\b{_KEYS}[\"']?\s*:", _I)
 _ITEM = re.compile(r"(\s*)-\s+(.*)\Z")
 _BLOCK = re.compile(r"[|>][+-]?\d?[+-]?\s*(?:#.*)?\Z")
 _TEXT = r"(?<!\\)\"((?:[^\"\\]|\\.){1,4000})\"|(?<!\\)'((?:[^'\\]|\\.){1,4000})'"
@@ -168,7 +166,7 @@ class _Row(str):
 def _of_tree(text: str, documents: list[yaml.Node]) -> Iterator[tuple[int, str]]:
     """The commands of a YAML file as its own reader sees them, each where it is written: at its anchor, for one that an alias names."""
     rows, left = yaml_tree.Rows(text), _LETTERS  # aliases can make a list longer than its file
-    for node in yaml_tree.under(documents, _KEY):
+    for node in yaml_tree.under(documents, yaml_tree.KEY):
         number = rows.of(node.start_mark.index)
         if isinstance(node, yaml.SequenceNode):  # `command: [rm, -rf, x]` is one command, `script: [a, b]` two, and each is read by itself too
             words = [each.value for each in node.value if isinstance(each, yaml.ScalarNode)]
@@ -189,10 +187,11 @@ def _of_yaml(lines: list[str], documents: list[yaml.Node] | None) -> Iterator[tu
     held: int | None = None  # how far in the slot stands whose rows or items follow
     block, begun = False, 0
 
+    if documents is None and yaml_tree.MAY_HOLD.search("\n".join(lines)) is not None:  # its rows are read below; what else it holds nobody saw
+        yield 1, _UNREAD
+
     def said(value: str, number: int, indent: int) -> Iterator[tuple[int, str]]:
-        if given_names.is_alias(value) or value.startswith(("[", "{")) and not value.startswith("{{"):
-            if documents is None:
-                yield number, _UNREAD
+        if given_names.is_alias(value):
             return
         if not value.startswith(("{", "|", ">")):
             yield number, _plain(value)
@@ -208,8 +207,6 @@ def _of_yaml(lines: list[str], documents: list[yaml.Node] | None) -> Iterator[tu
             yield number, _Row.of(row.strip(), begun)
             continue
         begun = 0
-        if documents is None and _BETWEEN_BRACES.search(row) is not None:
-            yield number, _UNREAD
         for value in _values(row, _FLAGGED):
             yield number, value
         slot = _YAML.match(row)

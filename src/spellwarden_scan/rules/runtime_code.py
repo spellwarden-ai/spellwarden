@@ -234,13 +234,13 @@ def hits(package: Package) -> Iterator[Hit]:
     shell: dict[tuple[str, int], decoded_shell.Decoded] = {}
     for made in decoded(package):  # the first of a line, and one that is whole before one that is cut
         place = made.source.path, made.line
-        if place not in found and (place not in shell or shell[place].cut and not made.cut):
+        if place not in found and (place not in shell or (shell[place].cut or shell[place].data) and not (made.cut or made.data)):
             shell[place] = made
     if shell:
         payloads = _payloads(package)
         for place, made in shell.items():
             if place not in payloads:
-                found[place] = Hit(*place, made.statement[:2000], *_of_shell(made), marked=made.cut)  # PowerShell runs nothing of a text it cannot decode, but who wrote it chose the dots
+                found[place] = Hit(*place, made.statement[:2000], *_of_shell(made), marked=made.cut or made.data)  # PowerShell runs nothing of a text it cannot decode, but who wrote it chose the dots
     yield from found.values()
     resolved_lines.of(package)  # it has a bound of its own
     said: set[str] = set()

@@ -14,6 +14,9 @@ import yaml
 from spellwarden_scan.package import Package
 
 MOST = 400_000  # letters of a file whose structure is read
+KEYS = r"(?:run|script|cmd|cmds|command|commands|entry|entrypoint|shell|exec|args|runcmd|bootcmd|before_script|after_script|script_before|postStart|preStop|lifecycle_command)"  # below which commands stand
+KEY = re.compile(KEYS, re.IGNORECASE)
+MAY_HOLD = re.compile(KEYS + r"|\\", re.IGNORECASE)  # a name is written in full, or with an escape between quotes: a text with neither has no such key
 _PAIRS = 200_000  # steps from a name to what stands below it, in one file
 
 

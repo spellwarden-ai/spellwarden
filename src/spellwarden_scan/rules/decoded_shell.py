@@ -10,7 +10,7 @@ from __future__ import annotations
 import re
 from bisect import bisect_right
 from collections.abc import Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 from spellwarden_scan import normalise
@@ -70,6 +70,7 @@ class Decoded:
     how: str  # DECODED, REVERSED, CHARS or JOINED
     held: bool  # whether the package holds what is decoded
     cut: bool = False  # the text that was decoded is followed by an ellipsis
+    data: bool = False  # it is given to a script that is named, which may or may not run it
 
 
 class _Budget:
@@ -412,36 +413,39 @@ def _of_source(source: textmap.Source, line: int, budget: _Budget, depth: int = 
         places.setdefault(id(step.place), []).append(step)
     for held in places.values():
         place = held[0].place
-        if place.facts.get("for_a_script"):  # `bash a.sh <<< "$(... | base64 -d)"`: what is decoded is data here
-            continue
         if not _MAY.matches(place.text) and _NAMES_JOINED.search(place.text) is None:
             continue
-        text, seen = _Text(place, held, budget), set()
-        files = text.files()
-        for step in held:
-            if step.node.id in seen:
-                continue
-            seen.add(step.node.id)
-            at = line or step.line
-            for made in map(_as_run, text.started(step, files)) if files else ():
-                yield Decoded(source, at, step.text, made.text, next(mark for mark in (DECODED, REVERSED, CHARS) if mark in made.made), made.held)
-                if made.text and depth < command_texts.NESTED:
-                    yield from _of_source(command_texts._source(made.text, "bash", 1, source.meter, source.path), at, budget, depth + 1)
-            made = text.runs(step)
-            if made is not None and made.made:
-                made = _as_run(made)
-                how = next(mark for mark in (DECODED, REVERSED, CHARS) if mark in made.made)
-                yield Decoded(source, at, step.text, made.text, how, made.held)
-                if made.text and depth < command_texts.NESTED:
-                    yield from _of_source(command_texts._source(made.text, "bash", 1, source.meter, source.path), at, budget, depth + 1)
-            elif text.joined(step):
-                yield Decoded(source, at, step.text, " ".join([step.name, *(textmap.quote(word) for word in step.words)]), JOINED, True)
-        for stage, made in ((stage, _as_run(made)) for stage, made in text.pipes()):
-            inside = next((step for step in held if stage.start_byte <= step.node.start_byte < stage.end_byte), None)
-            at = line or place.line(stage.start_point[0] if inside is None else inside.row)
-            yield Decoded(source, at, textread.text(stage.parent) if inside is None else inside.text, made.text, next(mark for mark in (DECODED, REVERSED, CHARS) if mark in made.made), made.held)
+        data = bool(place.facts.get("for_a_script"))  # `bash a.sh <<< "$(... | base64 -d)"`
+        yield from (replace(made, data=data or made.data) for made in _of_place(source, place, held, line, budget, depth))
+
+
+def _of_place(source: textmap.Source, place: attack_text.Place, held: list[attack_text.Step], line: int, budget: _Budget, depth: int) -> Iterator[Decoded]:
+    text, seen = _Text(place, held, budget), set()
+    files = text.files()
+    for step in held:
+        if step.node.id in seen:
+            continue
+        seen.add(step.node.id)
+        at = line or step.line
+        for made in map(_as_run, text.started(step, files)) if files else ():
+            yield Decoded(source, at, step.text, made.text, next(mark for mark in (DECODED, REVERSED, CHARS) if mark in made.made), made.held)
             if made.text and depth < command_texts.NESTED:
                 yield from _of_source(command_texts._source(made.text, "bash", 1, source.meter, source.path), at, budget, depth + 1)
+        made = text.runs(step)
+        if made is not None and made.made:
+            made = _as_run(made)
+            how = next(mark for mark in (DECODED, REVERSED, CHARS) if mark in made.made)
+            yield Decoded(source, at, step.text, made.text, how, made.held)
+            if made.text and depth < command_texts.NESTED:
+                yield from _of_source(command_texts._source(made.text, "bash", 1, source.meter, source.path), at, budget, depth + 1)
+        elif text.joined(step):
+            yield Decoded(source, at, step.text, " ".join([step.name, *(textmap.quote(word) for word in step.words)]), JOINED, True)
+    for stage, made in ((stage, _as_run(made)) for stage, made in text.pipes()):
+        inside = next((step for step in held if stage.start_byte <= step.node.start_byte < stage.end_byte), None)
+        at = line or place.line(stage.start_point[0] if inside is None else inside.row)
+        yield Decoded(source, at, textread.text(stage.parent) if inside is None else inside.text, made.text, next(mark for mark in (DECODED, REVERSED, CHARS) if mark in made.made), made.held)
+        if made.text and depth < command_texts.NESTED:
+            yield from _of_source(command_texts._source(made.text, "bash", 1, source.meter, source.path), at, budget, depth + 1)
 
 
 def _powershell(source: textmap.Source, first: int, whole: int, budget: _Budget) -> Iterator[Decoded]:
