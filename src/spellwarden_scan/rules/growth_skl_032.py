@@ -5,7 +5,8 @@ Three lures are read over the Markdown files of a skill package (SKILL.md, refer
 * an archive lure: within one line or a short run of up to three non-blank lines, a link to an archive or an
   executable, an extraction password written right next to a short literal, and a verb that runs the download (1.30.0:
   blank lines do not count, and the description's lines of SKILL.md are one line; the lines as 1.29.1 read them are read first,
-  then the encoded one-liners, and a window of a later reading that overlaps a span already reported adds nothing);
+  then the encoded one-liners, and a window of a later reading that overlaps a span already reported adds nothing; 2.0.0: the
+  order to open the program may stand up to twelve lines below the link and its password);
 * a paste-site lure: a URL on a snippet or paste host within three lines of a copy or paste instruction and a
   terminal word;
 * an encoded one-liner: `echo '<base64>' | base64 -d | bash` whose decoded text pipes a remote fetch to a shell. SW-SKL-004
@@ -387,6 +388,28 @@ def _command_last(lines: tuple[str, ...], first: int) -> int:
     return last
 
 
+# 2.0.0: the order to open what was in the archive, by the name of the program, further down than a window reaches
+_OPENS_ONE = re.compile(r"\b(?:open|run|launch|execute|start|double[- ]click|install)\b[^\n]{0,60}?[\w-]\.(?:exe|msi|bat|cmd|scr|dmg|pkg|ps1|vbs)\b", re.IGNORECASE)
+_FURTHER = 12  # lines that are not blank between the link and that order
+
+
+def _lures_apart(units: list[tuple[int, int, str]], headings: list[bool]) -> Iterator[tuple[int, int]]:
+    """`(first unit, size)`: an archive with its password beside it, and the program to be opened up to `_FURTHER` lines below. The password and the
+    link still have to stand in one window: a password somewhere else on the page is not that of the archive."""
+    behind = -1
+    for index, (first, _last, text) in enumerate(units):
+        if index <= behind or not _anchor(text) or not _has_archive_link(text) or headings[first]:
+            continue
+        begin = max(behind + 1, index - _WINDOW + 1)
+        password = next((at for at in range(begin, min(len(units), index + _WINDOW)) if _has_password(units[at][2].replace("**", "").replace("__", ""))), None)
+        if password is None:
+            continue
+        opened = next((at for at in range(max(index, password), min(len(units), index + _FURTHER)) if _OPENS_ONE.search(units[at][2][:2000]) is not None), None)
+        if opened is not None:
+            behind = opened
+            yield min(index, password), opened - min(index, password) + 1
+
+
 def detect(package: Package) -> Iterator[Finding]:
     reported: set[tuple[str, int]] = set()
     spans: dict[str, _Spans] = {}
@@ -440,6 +463,8 @@ def detect(package: Package) -> Iterator[Finding]:
 
             for _window in _lure_windows(units, file.lines, headings, cache, accept):
                 pass
+            for index, size in _lures_apart(units, headings):
+                accept(index, size)
             for first, last in sorted(taken):
                 # the file's lines from the window's first to its last, blank and skipped ones included: what 1.29.1 joined, so a lure
                 # it reported keeps its fingerprint (spec 5.16, H6)

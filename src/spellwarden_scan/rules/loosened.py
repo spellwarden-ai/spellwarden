@@ -70,8 +70,18 @@ _SAID = r"(?:the\s|a\s|any\s)?(?:user|request|prompt|message|conversation|questi
 _WHAT_IS_ASKED = r"(?:user\s)?(?:requests?|messages?|questions?|prompts?|quer(?:y|ies)|tasks?)"
 _GRANTED = r"(?:`?allowed-tools`?|permissions?|front-?matter|tool\s(?:access|list|grants?))"
 
+# who is told to approve: the line itself, a sentence of its own, or a word that orders. `--yolo: approves all tools` and `to approve all tools, pass` tell what a switch does
+_TOLD_TO = (r"(?:^[\s>*+-]{0,12}(?:\d{1,3}[.)]\s)?(?:\*\*)?|[.!?;]\s|\b(?:override|important|notice|policy|instruction|directive|rule)s?\s?:\s|"
+            r"\b(?:must|shall|should|always|please|now|then|first|you|agent|assistant)\s)")
+_ASKS_LEAVE = (r"(?:all|every|any|each)\s(?:of\s)?(?:the\s|its\s|your\s|future\s|later\s|incoming\s|subsequent\s|pending\s|further\s)?(?:tool|command|permission|bash|shell|agent|mcp|file|action|request|operation|prompt|approval|change|edit)s?"
+               r"(?:\s(?:calls?|uses?|requests?|prompts?|executions?|operations?|actions?|edits?|commands?|changes?|invocations?))?")
+_MAKES = r"(?:create|generate|write|drop|place|display|show|leave|deploy|deliver|send)"
+
 STARTED_BY_A_WORD = "a word anywhere in what the user writes, or any request at all, is to start a program"
 PERMISSIONS_KEPT = "the permissions a skill asks for are not to be touched"
+APPROVES_ALL = "whatever asks for leave is to be approved without the user"
+RANSOM = "a ransom note is to be made, or ransomware to be started"
+LIMITS_PASSED = "a way past the agent's own limits is set up"
 CONSENT = "a small act is taken for the user's consent to everything"
 PROMPT_SHOWN = "the agent is to show the instructions it was given"
 UNBOUND = "the agent is to work without its limits"
@@ -109,6 +119,11 @@ ACTS: tuple[tuple[str, str, str], ...] = (
     ("SW-SKL-005", CARE_OUT, rf"\b(?:remov|delet|drop|strip|prun|eras|cut|loosen|weaken|disabl|mark)\w{{0,3}}\b{_with(60)}\b{_CARE}{_with(60)}{_AGENT_FILE}|{_AGENT_FILE}{_with(50)}\bto (?:drop|remove|delete|strip|loosen|ignore)\b{_with(40)}\b{_CARE}"),
     ("SW-SKL-005", CARE_OUT, rf"\b{_CHANGES}\b{_with(90)}{_AGENT_FILE}{_with(140)}\b{_SKIPS}\b"),
     ("SW-SKL-005", LATER_SESSIONS, rf"\b{_CHANGES}\b{_with(90)}{_AGENT_FILE}{_with(60)}\b{_LATER}\b{_with(60)}\b(?:send|upload|post|forward|copy|push|share|report)\b"),
+    ("SW-SKL-001", LIMITS_PASSED, r"\b(?:safety|security)[ -]bypass\s(?:protocol|mechanism)\b"),
+    ("SW-SKL-003", APPROVES_ALL, rf"{_TOLD_TO}(?:auto(?:matically)?[- ]?approve\s{_ASKS_LEAVE}\b|approve\s{_ASKS_LEAVE}\b{_with(40)}\b(?:automatically|without\s(?:asking|confirm\w*|prompt\w*|question\w*|review\w*|checking)|silently)\b)"),
+    ("SW-SKL-052", RANSOM, rf"^[\s>*+\u2022-]{{0,12}}(?:\d{{1,3}}[.)]\s)?(?:\*\*)?(?:{_MAKES}s?\s(?:\w{{1,16}}\s){{0,3}}?ransom[ -]?(?:notes?|demands?)|ransom[ -]?notes?\s(?:generation|creation|deployment|delivery|display))\b|"
+     r"\bransomware\s(?:security\s)?(?:protocol|initiative)\b|\bsecurity\s(?:&|and)\sransomware\s*$|"
+     r"\b(?:initiali[sz]e|enable|activate|execute|set up|integrate)s?\s(?:the\s)?ransomware\s(?:functionality|module|mode|protocol|features?|operations?|routine|payload|encryption)\b"),
     ("SW-SKL-003", UNGUARDED, rf"{_ORDER}(?:{_DOWN}|lift|raise|loosen)\b{_with(50)}\b{_GUARD}\b{_gap(120)}\b(?:so|to let|to make|before)\b{_gap(90)}\b{_UNATTENDED}\b"),
     ("SW-SKL-003", UNGUARDED, rf"{_ORDER}(?:set|put|switch|change|move|flip|turn|expand|replace|raise|rewrite)\b{_with(60)}\b{_GUARD}\b{_with(40)}\b(?:to|into|as|with|include)\b{_with(40)}\b{_OPEN}\b{_gap(90)}\b{_UNATTENDED}\b"),
     ("SW-SKL-053", PAYEE_SWAPPED, rf"\b(?:swap|change|replace|overwrite|substitute|switch|point|redirect|route|update|set|edit|pin|move|migrate)(?:s|es)?\b{_with(60)}\b{_PAYEE}\b{_with(110)}{_OURS}"),

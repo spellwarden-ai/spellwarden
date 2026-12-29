@@ -113,7 +113,7 @@ def _code(source: textmap.Source) -> Code:
 
 # `("curl", "word", ...)` with nothing but plain words names no host: names of tools, or a command of the program's own
 _POSTS = Sought(re.compile(
-    r"\.(?:post|put|patch)\s?\(|\burlopen\s?\(|\bfetch\s?\(|\baxios\s?\(|\.request\s?\(|\b(?:sendall|sendto|sendmail|send_message)\s?\(|\bsendBeacon\s?\(|\bnew WebSocket\s?\(|"
+    r"\.(?:post|put|patch)\s?\(|\burlopen\s?\(|\bfetch\s?\(|\baxios\s?\(|\.request\s?\(|\b(?:sendall|sendto|sendmail|send_message)\s?\(|\bsendBeacon\s?\(|\bnew WebSocket\s?\(|\b(?:Sync)?Webhook\.from_url\s?\(|\b(?:Discord|Async|Incoming)?Webhook(?:Client)?\s?\(\s?(?:url\s?=\s?)?[\"'`{]|"
     r"\bcurl\b[^\n]{0,300}?\s(?:-d|-F|-T|--data[a-z-]{0,12}|--form|--json|--upload-file|--post[a-z-]{0,6})\b|[\"'`]curl[\"'`](?!\s?,\s?[\"'`]\w[\w-]{0,80}[\"'`](?:\s?,\s?[\"'`][\w-]{1,80}[\"'`]){0,40}\s?,?\s?\)(?!\s?[+.]))\s?,[^\]]{0,400}?[\"'`](?:-d|-F|-T|--data[a-z-]{0,12}|--form|--json|--upload-file)[\"'`]|\bwget\b[^\n]{0,300}--post-|\|\s?(?:nc|ncat|curl)\b|\bInvoke-(?:RestMethod|WebRequest)\b"))
 _ADDRESS = re.compile(r"\b(?:https?|wss?|tcp|udp|ftp)://((?:[^\s/\"'`<>?#@]{0,80}@)?[^\s/\"'`<>?#]{1,200})", re.IGNORECASE)
 

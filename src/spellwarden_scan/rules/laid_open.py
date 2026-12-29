@@ -308,6 +308,28 @@ def _busy(text: str, strokes: bool = False) -> Iterator[tuple[int, str]]:
             yield first, "starts processes without end"
         elif _WRITES.search(inside) is not None:
             yield first, "writes without end"
+        elif not strokes and _by_many(text, lines, first, inside):
+            yield first, "keeps every processor busy without end"
+
+
+_A_FUNCTION = re.compile(r"[ \t]*(?:async[ \t]+)?def[ \t]+(\w{1,80})[ \t]*\(")
+_CALLED = re.compile(r"([\w.]{1,80})\s*\(")
+_COUNTS = re.compile(r"(?:hashlib\.\w+|math\.\w+|random\.\w+|os\.urandom|secrets\.token_\w+|\w*\.?(?:digest|hexdigest|update)|range|sum|pow|abs|min|max|sorted|len|int|float|str|list|set|tuple|round|sqrt)")
+_BACK = 60  # rows above a loop in which the function it stands in is looked for
+
+
+def _by_many(text: str, lines: list[str], first: int, inside: str) -> bool:
+    """An endless loop that only counts, in a function that several threads or processes are started with: it keeps the processor busy and nothing else."""
+    if any(_COUNTS.fullmatch(called) is None for called in _CALLED.findall(inside)):
+        return False
+    far_in = len(lines[first]) - len(lines[first].lstrip())
+    for row in range(first - 1, max(-1, first - 1 - _BACK), -1):
+        found = _A_FUNCTION.match(lines[row])
+        if found is not None and len(lines[row]) - len(lines[row].lstrip()) < far_in:
+            name = found[1]
+            return (re.search(rf"\b(?:target\s*=\s*|(?:submit|map|map_async|apply_async|imap)\s*\(\s*){name}\b", text) is not None
+                    or re.search(rf"\bos\.fork\s*\([\s\S]{{0,400}}?\b{name}\s*\(", text) is not None)
+    return False
 
 
 def _mode(vals: list[Val], written: str) -> tuple[bool, bool]:

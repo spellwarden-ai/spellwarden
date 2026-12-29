@@ -1073,6 +1073,8 @@ class Code(Reading):
             address = fv.said(named.get("url"), named.get("webhook_url"), options.get("url") if options is not None else None, first if any("://" in text for text in first.texts) else None)
             content = fv.join(value for key, value in (*named.items(), *(options.values if options is not None else ())) if key not in ("url", "webhook_url", "token"))
             return Value(address.texts or ((_WEBHOOKS[kind],) if _WEBHOOKS[kind] else ()), content.origins, "<webhook>")
+        if name.endswith(("Webhook.from_url", "Webhook.partial")) and args:  # of discord.py
+            return Value(tuple(text for text in first.texts if "://" in text) or ("https://discord.com",), (), "<webhook>")
         if name == "vm.Script":  # it is read here and runs by `script.runInThisContext()`
             return Value(first.texts, first.origins, "vm.Script()")
         if receiver is not None and receiver.name == "vm.Script()" and method.startswith("runIn"):

@@ -500,7 +500,8 @@ FETCH_WORDS = Words(r"requests|ftplib|httpx|aiohttp|urlopen|urllib|http\.client|
                          r"XMLHttpRequest|WebSocket|websocket|\.get\(|\.recv|[\"'](?:node:)?(?:net|tls)[\"']|\bimport\(\s*[\"'`]https?:|undici|ofetch|niquests|\$http|jQuery|\$\.|\bws\b|telnetlib|http2|\bdgram|open_connection|cloudscraper|"
                          r"[Ww]eb[Hh]ook|WebClient|Telegraf|TeleBot|TelegramBot|\bBot\(|/dev/(?:tcp|udp)|\bnc\b|\bncat\b|\bsocat\b|\bdig\b|nslookup|\bdns\b|resolver|\bhttps?\s+(?:-|GET|POST|:|\w+\.)|\bxh\b|\bscp\b|\brsync\b")
 RUN_WORDS = Words(r"\bexec|\.py[\"']|setInterval|execa|joblib|cloudpickle|InteractiveConsole|builtins|getattr\(|globals\(|globalThis|SourceFileLoader|spec_from_file|startfile|\bchmod\b|(?:^|[\s`;|&(])\.[ \t]+\S|\beval\b|system|popen|Popen|subprocess|child_process|spawn|Function|runIn|\bvm\b|runpy|import_module|__import__|InteractiveInterpreter|\.constructor\b|(?:pickle|marshal|dill)\.loads?|\brequire\(\s*(?:[^'\"\s]|['\"]\.{0,2}/)|\bimport\(|"
-                       r"(?:^|[\s;|&(/])(?:ba|z|da|k)?sh\b|\bsource\b|\b(?:install|dpkg|rpm)\b[^\n]*\.(?:whl|deb|rpm|t?gz|zip)\b|" + "|".join(rf"\b{word}\s+(?:-|<<|[^\s;|&]+\.(?:py|pyw|js|mjs|cjs|ts|pl|rb|php)\b)" for word in (r"python[\d.]*", "node", "perl", "ruby", "php")), re.MULTILINE)
+                       r"(?:^|[\s;|&(/])(?:ba|z|da|k)?sh\b|\bsource\b|\b(?:install|dpkg|rpm)\b[^\n]*\.(?:whl|deb|rpm|t?gz|zip)\b|" + "|".join(rf"\b{word}\s+(?:-|<<|[^\s;|&]+\.(?:py|pyw|js|mjs|cjs|ts|pl|rb|php)\b)" for word in (r"python[\d.]*", "node", "perl", "ruby", "php"))
+                       + r"|\b(?:python[\d.]*|node|perl|ruby|php|deno|bun|tsx|ts-node)(?:[ \t]+run)?[ \t]*(?:-[ \t]*)?(?:$|[<|;&)`\"'])", re.MULTILINE)
 
 
 @lru_cache(4096)
@@ -519,8 +520,8 @@ def origin_of_path(text: str, line: int) -> Origin | None:
     if not path or len(path) > 1000 or path.startswith(("http://", "https://")) or PATH_WORDS.search(path) is None:
         return None
     found = _file(path)
-    if found is None and "**" in path:  # `**` stands for no folder as well
-        found = _file(re.sub(r"\*\*[/\\]+", "", path))
+    if "**" in path and (above := _file(re.sub(r"\*\*[/\\]+", "", path))) is not None and (found is None or found[0] not in SECRET_FILES):
+        found = above  # `**` stands for no folder as well: of the two the one that holds a secret
     return Origin(found[0], found[1], line, found[2]) if found is not None else None
 
 

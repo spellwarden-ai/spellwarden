@@ -780,7 +780,7 @@ _SILENT = frozenset({  # what these print says nothing of the content they read
 _SHELLS = frozenset({"sh", "bash", "zsh", "dash", "ksh", "ash", "mksh"})
 _FAR = 60  # the lines of a document between a download and what runs it, from which on a heading between the two counts
 _CAN_RUN = re.compile(r"\b(?:exec\w*|eval|execfile|system|popen|spawn\w*|subprocess|runpy|import_module|__import__|load|require|include|do|Function|child_process)\b")
-_INLINE = frozenset({"python", "python3", "python2", "node", "perl", "ruby", "php", "deno", "bun"})
+_INLINE = frozenset({"python", "python3", "python2", "node", "perl", "ruby", "php", "deno", "bun", "tsx", "ts-node"})
 _CURL_VALUES = "AbcCdDeEFhHKmoPQrTtuUwXxyYz"
 _CURL_LONG_VALUES = frozenset({
     "request", "header", "user", "user-agent", "output", "data", "data-raw", "data-binary", "data-urlencode", "data-ascii", "json", "form", "form-string", "upload-file", "url", "url-query", "cookie", "cookie-jar",
@@ -1932,7 +1932,7 @@ class Shell(Reading):
 
     def _inline(self, name: str, args: list[Value], words: list[str], given: Value, line: int) -> Value:
         """`python3 -c PROGRAM`, `python3 <<EOF` or `python3 FILE`: read as a program where it is one, by its words where it is not."""
-        lang = "python" if name.startswith("python") else "javascript" if name in ("node", "deno", "bun") else ""
+        lang = "python" if name.startswith("python") else "javascript" if name in ("node", "deno", "bun", "tsx", "ts-node") else ""
         at = next((index for index, word in enumerate(words) if word in ("-c", "-e", "-p", "-pe", "-r", "--eval") or lang == "python" and re.fullmatch(r"-[a-zA-Z]*c", word)
                    or name in ("ruby", "perl") and re.fullmatch(r"-[a-zA-Z0-9]*e", word)), None)
         if at is None and name in ("ruby", "perl") and (at := next((index for index, word in enumerate(words) if re.match(r"-e.", word)), None)) is not None:
@@ -1960,6 +1960,7 @@ class Shell(Reading):
                 self._handed(line, given, args[plain[0] + 1:])
             return NOTHING if words and not given.origins else replace(given, texts=()).graded(fv.UNSURE)
         if at + 1 >= len(args):
+            self.run(line, given)  # `cat FILE | node --eval`
             return replace(given, texts=()).graded(fv.UNSURE)
         program = args[at + 1]
         self.run(line, program, lang="code")
@@ -2123,6 +2124,30 @@ def _only_data(line: str) -> bool:
     return not quote and _DATA.fullmatch(rest.replace(" ", ""), len((_GIVEN.match(rest.replace(" =", "=")) or [""])[0].replace(" ", ""))) is not None
 
 
+# a line of a block without a language that is a command: one that fetches, one that makes a file runnable or unpacks it, or one that starts it
+_A_COMMAND = re.compile(r"^[ \t]{0,40}(?:\$[ \t]{1,9})?(?:sudo[ \t]{1,9})?(?:(?:curl|wget|chmod|tar|unzip|sh|bash|zsh|python[\d.]{0,9}|node|deno|bun|perl|ruby|php|source|cat|export)[ \t]|(?:~|\.{0,2})/[^\s/]|[A-Za-z_]\w{0,60}=)", re.MULTILINE)
+
+
+def _both_ends(package: Package) -> frozenset[str]:
+    """The documents of which some block has no language and that name both ends of a flow in all their blocks together: a download in one block, its start in the next."""
+    blocks: dict[str, list[Any]] = {}
+    for block in package.code_blocks:
+        blocks.setdefault(block.path, []).append(block)
+    found = set()
+    for path, held in blocks.items():
+        if len(held) > 1 and any(not block.language for block in held):
+            text = "\n".join(block.text for block in held)
+            if package.meter is not None:
+                package.meter.tick(len(text), path)
+            if fv.FETCH_WORDS.search(text) is not None and _IN_A_FILE.search(text) is not None:
+                found.add(path)
+    return frozenset(found)
+
+
+# a fetch that keeps what it gets in a file: only what is kept can be started in another block
+_IN_A_FILE = re.compile(r"\b(?:curl|wget|https?|xh)(?=[ \t])[^\n]{0,2000}?(?:[ \t]-[A-Za-z]{0,12}[oO]|[ \t]--(?:output|remote-name|output-document|download)\b|>)|\bwget[ \t][^\n]{0,2000}?https?:")
+
+
 def _whole(package: Package) -> list[tuple[textmap.Source, dict[int, str]]]:
     """The texts with a tree, a line that was left out for its length put back where it can be read, and the lines that
     cannot. A block without a language that names both ends of a flow is one of them, as a shell text, else as Python."""
@@ -2149,10 +2174,12 @@ def _whole(package: Package) -> list[tuple[textmap.Source, dict[int, str]]]:
             found.append((textmap.Source(source.path, source.lang, source.kind, "\n".join(rows), source.first_line, source.meter), lost))
         else:
             found.append((source, {}))
+    together = _both_ends(package)
     for block in package.code_blocks:
         if package.meter is not None and not block.language:
             package.meter.tick(len(block.text), block.path)
-        if not block.language and len(max(block.text.split("\n"), key=len)) <= textmap.LINE_MAX and (_wanted(block.text) or fv.PATH_WORDS.search(block.text) is not None and _STARTS_ONE.search(block.text) is not None):
+        if not block.language and len(max(block.text.split("\n"), key=len)) <= textmap.LINE_MAX and (_wanted(block.text) or fv.PATH_WORDS.search(block.text) is not None and _STARTS_ONE.search(block.text) is not None
+                                                                                                   or block.path in together and _A_COMMAND.search(block.text) is not None):
             for lang in ("bash", "python"):
                 text = textmap._DOLLAR.sub(r"\1  ", block.text) if lang == "bash" else block.text
                 source = textmap.Source(block.path, lang, lang, text, block.first_line, package.meter)

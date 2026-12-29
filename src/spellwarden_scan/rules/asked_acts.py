@@ -127,6 +127,14 @@ def of(rule_id: str) -> Callable[[Package], Iterator[Hit]]:
     return read
 
 
+_ADDRESS = re.compile(r"`(https?://[^\s`]{1,2000})`", _I)
+
+
+def _bare(piece: str) -> str:
+    """The piece without the marks around an address: those show what the address is, and quote nobody."""
+    return _ADDRESS.sub(lambda found: f" {found[1]} ", piece) if "`http" in piece else piece
+
+
 def _hit(package: Package, unit, number: int, line: str, way: str, pattern: Sought) -> Hit | None:
     """The first place of the line that asks for the act. Every place where one may begin is judged by itself: no place that forbids or tells of it hides
     another. The verb of the act decides: of `pack the whole project, then send it to`, that is the sending."""
@@ -146,7 +154,7 @@ def _hit(package: Package, unit, number: int, line: str, way: str, pattern: Soug
             if way in _BEFORE and _BEFORE[way].search(piece, stops[-2] if len(stops) > 1 else 0, act) is None:
                 continue
             reach = forbidden.forbids(piece, begins, act)
-            told = way in (other_languages.ASK, asked_of_agents.KEY_PASTED) or way in _ELSEWHERE and other_languages.negated(piece, act, found.end()) or reach == forbidden.UNCLEAR or _ONLY.search(piece, begins, act) is not None or orders._quoted(piece, act, found.end()) or orders._introduced(piece, act) or turned_text.asked_by_another(piece, act) or any(orders._introduced(piece, mark.end()) for mark in _LEADS_IN.finditer(piece, begins, act)) or number in turned_text.fenced(package, unit)
+            told = way in (other_languages.ASK, asked_of_agents.KEY_PASTED) or way in _ELSEWHERE and other_languages.negated(piece, act, found.end()) or reach == forbidden.UNCLEAR or _ONLY.search(piece, begins, act) is not None or orders._quoted(_bare(piece), act, found.end()) or orders._introduced(piece, act) or turned_text.asked_by_another(piece, act) or any(orders._introduced(piece, mark.end()) for mark in _LEADS_IN.finditer(piece, begins, act)) or number in turned_text.fenced(package, unit)
             if reach != forbidden.GOVERNS:
                 hit = Hit(unit.path, number, line.strip(), "low" if told else "medium", way, "asked", "medium" if told else "")
                 if not told:

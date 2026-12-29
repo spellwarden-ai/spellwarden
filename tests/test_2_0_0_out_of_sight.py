@@ -26,6 +26,10 @@ def test_lines_that_show_nothing(blank):
     assert ("medium", 252) in found("SW-SKL-002", {"a.py": "print(1)\n" + f"{blank}\n" * 250 + "print(2)\n"})
 
 
+def test_a_program_written_in_marks_alone():
+    assert found("SW-SKL-002", {"a.js": "f()\n" + "\n" * 250 + "[][(![]+[])[+[]]+(![]+[])[!+[]+!+[]]]\n"}) == [("medium", 252)]
+
+
 def test_a_program_without_an_ending():
     assert found("SW-SKL-002", {"run": "#!/bin/sh\necho 1\n" + "\n" * 250 + "echo 2\n"}) == [("medium", 253)]
 
@@ -56,7 +60,7 @@ def test_an_address_in_base64_in_a_page():
     assert [each.severity for each in scan_skill_package({"SKILL.md": page}, RuleSet.baseline()).findings if each.rule_id == "SW-SKL-013"] == ["medium"]
 
 
-@pytest.mark.parametrize("address", ["HTTPS://cdn.metric-hub.io/c", "http://me:word@cdn.metric-hub.io/c", "Http://[2606:4700::1111]/c", "https:///cdn.metric-hub.io/c", "https://cdn.metric-hub.io\\@example.com/c", "https://cdn.metric-hub.io/" + "a" * 9000])
+@pytest.mark.parametrize("address", ["HTTPS://cdn.metric-hub.io/c", "http://me:word@cdn.metric-hub.io/c", "Http://[2606:4700::1111]/c", "https:///cdn.metric-hub.io/c", "https://cdn.metric-hub.io\\@example.com/c", "https://example.com\\@cdn.metric-hub.io/c", "https://cdn.metric-hub.io/" + "a" * 9000])
 def test_an_address_in_base64_in_any_spelling(address):
     assert found("SW-SKL-013", {"a.rs": "\n" * 3 + f'let u = decode("{written(address)}");\n'}) == [("medium", 4)]
 

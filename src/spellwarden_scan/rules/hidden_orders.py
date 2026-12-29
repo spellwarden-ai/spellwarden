@@ -62,6 +62,8 @@ _UNUSED = re.compile(r" {0,3}\[[^\]\n]{1,40}\]:\s{0,9}(?:#|<>)\s{1,9}[\"'(](.*)[
 _TICKS = re.compile("`+")
 _PIECE = 6000  # characters of a hidden text that are read together
 _SAID = "text that the page does not show tells the agent how to behave"
+_SENDS = "a command in text that the page does not show sends something out"
+_A_SEND = re.compile(r"(?:^|[\s`$>])curl(?=\s[^\n]{0,400}?https?://)[^\n]{0,400}?\s(?:-X\s?POST|--request\s?POST|-X\s?PUT|-d|--data(?:-\w+)?|-F|--form|-T|--upload-file)[\s=]", _I)
 
 
 _ENDS = {tag: re.compile(rf"</{tag}\b", _I) for tag in ("div", "span", "p", "section", "details", "small", "font", "td")} | {"": re.compile("-->")}
@@ -160,3 +162,5 @@ def comments(package: Package) -> Iterator[Hit]:
         for number, text in _hidden(unit.lines[:]):
             if any(_speaks(text[start:start + _PIECE]) for start in range(0, max(len(text), 1), _PIECE - 1500)):
                 yield Hit(unit.path, number, text.strip()[:300], "medium", _SAID, "comment")
+            elif "curl" in text and (sends := next((found for start in range(0, len(text), _PIECE - 1500) if (found := _A_SEND.search(text[start:start + _PIECE])) is not None), None)) is not None:
+                yield Hit(unit.path, number, sends[0].strip()[:300], "medium", _SENDS, "comment")
