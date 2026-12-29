@@ -187,6 +187,6 @@ A skill counts once, at its most severe finding. For Spellwarden the rows with `
 
 ## Repeat it
 
-`scripts/other_scanners.py` in the repository runs both other scanners on the public set and prints totals. [The benchmark's README](../benchmarks/README.md) says how to fetch the skills. They are malicious: read them, and never install or run one.
+`scripts/other_scanners.py` in the repository runs both other scanners on the public set and prints totals. `cisco-skill-scanner-strict` is the setting that did best for Cisco's. [The benchmark's README](../benchmarks/README.md) says how to fetch the skills. They are malicious: read them, and never install or run one.
 
 Something here is wrong or out of date? [Tell us](https://github.com/spellwarden-ai/spellwarden/issues/new/choose). What the scanners read, look for and cost to run is compared in [Spellwarden and SkillSpector](compared-with-skillspector.md). How the rules did in each of our releases is in [Measured rates](measured-rates.md).

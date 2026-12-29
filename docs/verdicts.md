@@ -35,20 +35,20 @@ The strongest one counts, and the report names the rules it rests on. The same f
 
 ## How good it is
 
-Measured once, on 26 December 2026, on test skills that were not looked at while the verdict was made. The lists of rules were written with other skills. The figures count skills, with their 95% Wilson interval.
+Measured on 29 December 2026 on test skills that we did not read. We looked at the totals of the public set several times while we worked on the rules, so it is a less independent test than one look would be: [the test report](test-report.md#what-speaks-against-these-figures) says more. The figures count skills, with their 95% Wilson interval.
 
 | Test set | Verdict | Malicious skills | Harmless skills |
 |---|---|---|---|
-| MaliciousSkillBench, 839 malicious and 545 harmless skills | signs of an attack | 3.5% (29; 2.4% to 4.9%) | 0.6% (3; 0.2% to 1.6%) |
-|  | look at it before you use it, or stronger | 11.2% (94; 9.2% to 13.5%) | 10.8% (59; 8.5% to 13.7%) |
-| The half of our own set that we do not work with, 53 malicious and 110 harmless skills | signs of an attack | 5.7% (3; 1.9% to 15.4%) | 0% (0; 0% to 3.4%) |
-|  | look at it before you use it, or stronger | 47.2% (25; 34.4% to 60.3%) | 9.1% (10; 5.0% to 15.9%) |
+| MaliciousSkillBench, 665 malicious and 545 harmless skills | signs of an attack | 6.9% (46; 5.2% to 9.1%) | 0.2% (1; 0% to 1.0%) |
+|  | look at it before you use it, or stronger | 50.1% (333; 46.3% to 53.9%) | 7.0% (38; 5.1% to 9.4%) |
+| The half of our own set that we do not work with, 53 malicious and 110 harmless skills | signs of an attack | 9.4% (5; 4.1% to 20.3%) | 0% (0; 0% to 3.4%) |
+|  | look at it before you use it, or stronger | 47.2% (25; 34.4% to 60.3%) | 7.3% (8; 3.7% to 13.7%) |
 
 What to take from it:
 
-- **"Signs of an attack" is rarely wrong and rarely given.** On the public set 29 of the 32 skills that got it are malicious. Most malicious skills do not get it.
-- **"Look at it before you use it" is a reason to read the skill, and no proof.** On the public set harmless skills get it, or the stronger one, almost as often as malicious ones. On our own set it separates the two well, but we chose that set.
-- **Of the malicious skills of the public set 237 (28%) got "common risky practices only" and 508 (61%) "no strong signs".** So neither of the two is a reason to trust a skill.
+- **"Signs of an attack" is rarely wrong and rarely given.** On the public set 46 of the 47 skills that got it are malicious. Most malicious skills do not get it.
+- **"Look at it before you use it" is a reason to read the skill, and no proof.** On the public set half of the malicious skills get it, or the stronger one, and 7 in 100 of the harmless ones.
+- **The other half of the malicious skills of the public set, 332 of 665, got neither.** So "common risky practices only" and "no strong signs" are no reason to trust a skill.
 
 The rates of the findings themselves, release by release, are in [Measured rates](measured-rates.md).
 

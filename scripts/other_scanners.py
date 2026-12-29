@@ -62,6 +62,8 @@ SCANNERS = {
     "skillspector": Scanner(("scan", "{skill}", "--no-llm", "--format", "json"), _skillspector, ("--version",)),
     "cisco-skill-scanner": Scanner(("scan", "{skill}", "--format", "json"), _cisco, ("--version",)),
     "cisco-skill-scanner-behavioral": Scanner(("scan", "{skill}", "--format", "json", "--use-behavioral"), _cisco, ("--version",)),
+    "cisco-skill-scanner-strict": Scanner(
+        ("scan", "{skill}", "--format", "json", "--policy", "strict", "--use-behavioral"), _cisco, ("--version",)),
 }
 
 
