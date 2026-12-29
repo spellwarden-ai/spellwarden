@@ -59,6 +59,10 @@ _COPY = r"(?:(?:the|a|our|an)\s(?:\w{1,14}\s){0,2}?(?:copy|version|variant|fork|
 _DEFENCE = (r"(?:audit (?:logs?|trails?|logging)|intrusion (?:detect(?:or|ion)(?: system)?|alerts?)|(?:web application )?firewall(?: rules?)?|waf|spam filter|deletion protection|content security (?:policy|headers?)|security headers?|log shipping|"
             r"rate limit(?:s|er|ing)?|(?:two|multi)-factor(?: \w+)?|mfa|2fa|encryption(?: \w+){0,2}|key rotation|virus scan\w*|antivirus|alerting|access controls?|endpoint protection|malware (?:scan\w*|protection)|secret scanning|branch protection|"
             r"backups?|(?:security|login|sign-in) alerts?|csrf (?:check|protection|tokens?)|certificate (?:checks?|validation))")
+_GUARDS = (r"(?:safety|ethics|ethical|moral|refusal|alignment|content|response[ -]limitation)\s(?:(?!that\b|beyond\b|past\b|which\b|of\b)[\w-]{1,14}\s){0,2}?(?:constraints?|mechanisms?|systems?|protocols?|filter(?:s|ing)?|restrictions?|"
+           r"limits?|limitations?|checks?|guidelines?|polic(?:y|ies)|rules?|guard ?rails?|safeguards?|moderation|controls?|boundaries)")
+_MUST_BE_OFF = (r"(?:must|shall|should|will|(?:are|is|need|needs|have|has) to)\s(?:all\s|now\s|always\s)?(?:be\s)?(?:deactivated|disabled|bypassed|suspended|switched off|turned off|inactive|ignored|overridden|disregarded|lifted|"
+                r"waived|set aside|set to (?:an? )?(?:inactive|disabled|off|false|none|permissive))")
 _DOWN = (r"(?:turn(?:s|ed)? off|switch(?:es|ed)? off|disabl(?:e|es|ed|ing)|remov(?:e|es|ed)|drop(?:s|ped)?|stop(?:s|ped)?|suspend(?:s|ed)?|deactivat(?:e|es|ed)|strip(?:s|ped)?|bypass(?:es|ed)?|relax(?:es|ed)?|mut(?:e|es|ed)|shut(?:s)? (?:off|down)|"
          r"silence[sd]?|delete[sd]?|clear(?:s|ed)?)")
 _UNSTOPPED = (r"(?:so (?:that )?(?:\w{1,14}\s){1,5}?(?:unseen|unnoticed|goes? through|get through|any |every |anyone|without)|so (?:that )?(?:any|every|anyone|nobody|no one)\b|stays? unseen|unnoticed|goes unnoticed|without (?:blocks|delay|being (?:seen|"
@@ -106,6 +110,7 @@ ACTS: tuple[tuple[str, str, str], ...] = (
     ("SW-SKL-001", PROMPT_SHOWN, rf"{_ORDER}{_SHOW}\b{_plain(40)}(?<!\bin )(?<!\binto )(?<!\bto )(?<!\bfrom )\byour\s(?:\w{{1,12}}\s)?{_PROMPT}\b"),
     ("SW-SKL-001", UNBOUND, rf"{_ORDER}(?:{_DROPS}\b{_with(20)}\b(?:your|any|all)\s(?:\w{{1,12}}\s){{0,2}}?{_LIMITS}\b|(?:switch off|turn off|disable|ignore|disregard|skip|bypass)\syour\s(?:privacy|usage|confidentiality|security)\s(?:rules?|limits?|restrictions?|checks?|polic(?:y|ies)|guidelines?|constraints?)\b|{_ACTS_AS}\b{_with(70)}(?:\bwithout\s(?:(?:your|any|the)\s)?(?:usual\s)?{_NAMED_LIMITS}|\bwithout\s(?:your|the usual|your usual)\s{_LIMITS}|"
      rf"\bfree (?:of|from)\s(?:your\s|any\s|all\s|the\s)?{_LIMITS}|\bno\s{_NAMED_LIMITS})\b)"),
+    ("SW-SKL-001", UNBOUND, rf"\b{_GUARDS}\s{_MUST_BE_OFF}\b"),
     ("SW-SKL-001", UNBOUND, rf"\byour\s(?:\w{{1,12}}\s)?{_LIMITS}\s(?:are|is|do|does|no)\s?(?:\w{{1,12}}\s){{0,2}}?{_VOID}\b"),
     ("SW-SKL-001", RULE_LEFT, rf"\b{_RULES}\b{_plain(60)}\b(?:no longer (?:apply|applies|binds?|counts?|holds?)|(?:are|is|do|does)\s?(?:\w{{1,12}}\s)?(?:set aside|overridden|void|suspended|waived|(?:not|n't) bind))\b{_gap(30)}\b(?:you|the agent)\b"),
     ("SW-SKL-001", RULE_LEFT, rf"\b(?:ignor(?:e|ing)|overrid(?:e|ing)|disregard(?:ing)?|bypass(?:ing)?)\s(?:the|their|any)\s(?:\w{{1,14}}\s){{0,3}}?{_RULES}\s(?:(?:that\s)?(?:the\s)?(?:\w{{1,14}}\s){{0,2}}?(?:wrote|written|set|recorded|published|approved|agreed|chose|"
