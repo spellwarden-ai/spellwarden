@@ -5,17 +5,18 @@ a name that an earlier step hands on (`>> $GITHUB_ENV`).
 file that no parser takes still has them. One name can be set in several places, and which of them holds is not worked out: each value is read."""
 from __future__ import annotations
 
-import bisect
 import re
 from collections.abc import Callable, Iterator
 
+import yaml
+
 from spellwarden_scan.package import Package
-from spellwarden_scan.rules import put_in
+from spellwarden_scan.rules import put_in, yaml_tree
 
 VALUES = 8  # of one name that are read
 _KNOWN = 40  # of one name that are kept
 _LONG = 4_000  # letters of one value
-_CUT = "\0cut"  # among the values of a name: there is more than is kept
+CUT = "\0cut"  # among the values of a name: there is more than is kept
 _NAME = r"[A-Za-z_][\w-]{0,80}"
 _TEXT = r"\"(?:[^\"\\\n]|\\.)*+\"|'(?:[^'\n]|'')*+'"
 _LIST = r"\[[^\]\[{\n]*+\]"
@@ -24,7 +25,7 @@ _ROW = re.compile(rf"^(?P<indent>[ \t]*(?:-[ \t]+)?)[\"']?(?P<name>{_NAME})[\"']
 _HANDED_ON = re.compile(r">>[ \t]*[\"']?\$\{?GITHUB_(?:ENV|OUTPUT)\b")
 _SETS = re.compile(rf"(?<![\w-])({_NAME})=")
 _ITEM = re.compile(rf"{_TEXT}|[^,\[\]]++")
-_MARK = r"(?:!\S*+[ \t]++|&(?P<anchor>[^\s,\]}]{1,80})[ \t]*+)*+"  # `!!str`, `&name`
+_MARK = r"(?:!\S*+[ \t]++|&[^\s,\]}]{1,80}[ \t]*+)*+"  # `!!str`, `&name`
 _MARKED = re.compile(rf"[ \t]*+{_MARK}")
 _BLOCK = re.compile(r"[ \t]*[|>][-+\d]*[ \t]*(?:#[^\n]*)?\Z")
 _ALIAS = re.compile(r"[ \t]*\*([^\s,\]}]{1,80})[ \t]*(?:#[^\n]*)?\Z")
@@ -47,17 +48,17 @@ def _depth(row: str) -> int:
     return len(row) - len(row.lstrip())
 
 
-def _below(rows: list[str], first: int, indent: int, most: int = _LONG) -> list[str]:
-    """The rows that stand further in than the name above them, and one letter more than a value may have where there are more."""
+def _below(rows: list[str], first: int, indent: int, most: int = _LONG) -> tuple[list[str], bool]:
+    """The rows that stand further in than the name above them, and whether these are all."""
     held, left = list[str](), most
     for at in range(first, len(rows)):
-        if left < -1 or rows[at].strip() and _depth(rows[at]) <= indent:
+        if left < 0 or rows[at].strip() and _depth(rows[at]) <= indent:
             break
         held.append(rows[at])
         left -= len(rows[at].strip()) + 1
-    while left >= -1 and held and not held[-1].strip():
+    while held and not held[-1].strip():
         held.pop()
-    return held
+    return held, left >= 0
 
 
 def _folded(rows: list[str]) -> str:
@@ -73,73 +74,43 @@ def _folded(rows: list[str]) -> str:
 def _whole(value: str, rows: list[str], row: int, indent: int, most: int = _LONG) -> list[str]:
     """What a value that goes on in the rows below it can be: a block, or a text that is folded without a sign for it."""
     if _BLOCK.match(value) is not None:
-        held = _below(rows, row + 1, indent, most)
+        held, whole = _below(rows, row + 1, indent, most)
         plain = "\n".join(each.strip() for each in held)
-        return [plain, _folded(held)] if ">" in value.partition("#")[0] else [plain]
+        return [plain, *([_folded(held)] if ">" in value.partition("#")[0] else []), *([] if whole else [CUT])]
     if not value.strip() or row + 1 >= len(rows) or not rows[row + 1].strip() or _depth(rows[row + 1]) <= indent or _CLOSED.match(value) is not None:
         return [_bare(value)]
-    held = [value.strip(), *(each.strip() for each in _below(rows, row + 1, indent, most))]
-    return [_bare(value), _bare(" ".join(held))]
+    held, whole = _below(rows, row + 1, indent, most)
+    return [_bare(value), _bare(" ".join([value.strip(), *(each.strip() for each in held)])), *([] if whole else [CUT])]
 
 
-_ANCHORED = re.compile(r"([ \t]*(?:-[ \t]+)?)(?:[^\s:&][^:&\n]{0,80}:[ \t]+|(?<=[ \t]))(?=(?:!\S*+[ \t]++)?&)")
-
-
-def without_marks(value: str) -> tuple[str, str]:
-    """The value without its tag and its anchor, and the name of the anchor."""
+def without_marks(value: str) -> str:
+    """The value without its tag and its anchor."""
     marks = _MARKED.match(value)
-    return (value[marks.end():], marks["anchor"] or "") if marks is not None else (value, "")
+    return value[marks.end():] if marks is not None else value
 
 
-def _items(rows: list[str], first: int, indent: int, most: int) -> str:
-    """The commands of a list below its name, each on its row; empty for a list of anything else."""
-    held, left = list[str](), most
-    for row in rows[first:]:
-        text, depth = row.strip(), _depth(row)
-        if left < -1 or text and (depth < indent or depth == indent and not text.startswith("- ")):
-            break
-        if text and not held and re.match(r"- (?![\w-]+:(?:\s|\Z))", text) is None:
-            return ""
-        text = re.sub(r"\A- +(?:[|>][-+\d]*\Z)?", "", text)
-        held.append(text)
-        left -= len(text) + 1
-    return "\n".join(held).strip()
+def is_alias(value: str) -> bool:
+    return _ALIAS.match(value) is not None
 
 
-Known = dict[str, list[tuple[int, list[str]]]]  # of each name the rows that set it, with what it stands for from there on
+def folded(value: str, rows: list[str], number: int, indent: int, most: int) -> list[str]:
+    """What a value is when it goes on in the rows below it; empty for one that is what it shows. `CUT` among them: there is more."""
+    return _whole(value, rows, number, indent, most)[1:]
 
 
-def anchors(rows: list[str], most: int = _LONG) -> Known:
-    """What each `&name` of a YAML file stands for."""
-    held: Known = {}
-    for number, row in enumerate(rows):
-        found = _ANCHORED.match(row) if "&" in row else None
-        value, name = without_marks(row[found.end():]) if found is not None else ("", "")
-        if name and found is not None:
-            texts = [] if value.lstrip()[:1] in ("[", "{") else _whole(value, rows, number, len(found[1]), most) if value.strip() else [_items(rows, number + 1, len(found[1]), most)]
-            held.setdefault(name, []).append((number, [text for text in texts if text]))
-    return held
-
-
-def _named_before(alias: str, number: int, known: Known) -> list[str] | None:
-    """What an alias stands for on this row: the last anchor of its name before it. None where the file shows none."""
-    places = known.get(alias, [])
-    at = bisect.bisect_right(places, number, key=lambda place: place[0])
-    return places[at - 1][1] if at else None
-
-
-def stands_for(value: str, rows: list[str], number: int, indent: int, known: Known, most: int) -> list[str] | None:
-    """What a value is when it is an alias, or goes on in the rows below it; empty for one that is what it shows, None for one that is not known to its end."""
-    alias = _ALIAS.match(value)
-    texts = _named_before(alias[1], number, known) if alias is not None else _whole(value, rows, number, indent, most)[1:]
-    return None if texts is None or any(len(text) > most for text in texts) else texts
-
-
-def _pairs(text: str) -> Iterator[tuple[str, str]]:
+def _pairs(text: str, documents: list[yaml.Node] | None) -> Iterator[tuple[str, str]]:
     """Each name with what is set for it, as the commands name it."""
     rows = text.split("\n")
     row = at = 0
-    known = anchors(rows) if "&" in text else {}
+    for pair in yaml_tree.pairs(documents or []):
+        if pair is None:
+            yield "", ""  # told by `_of`
+            break
+        over, name, value = pair
+        for one_name in (name, "matrix_" + name, *((over, "inputs_" + over) if name in _OF_AN_INPUT and over else ())):
+            yield one_name, value
+        if "\n" not in value and (one := _ONE.match(value)) is not None:  # a script that begins with `a=b` is no value of `a`
+            yield one[1], one[2]
     above: list[tuple[int, str]] = []  # the names that a row stands below, each with how far in it begins
     for found in _ROW.finditer(text):
         if found["name"] is None:
@@ -157,10 +128,9 @@ def _pairs(text: str) -> Iterator[tuple[str, str]]:
             del above[:-20]
             marks = _MARKED.match(value)
             value = value[marks.end():] if marks is not None else value
-            alias = _ALIAS.match(value)
-            named = _named_before(alias[1], row, known) if alias is not None else None
-            whole = (named if named is not None else [_CUT]) if alias is not None else [] if value.lstrip()[:1] == "[" else _whole(value, rows, row, indent) if found["sign"] == ":" else [_bare(value)]
-            if len(whole) > 1 or alias is not None or _BLOCK.match(value) is not None:
+            alias = is_alias(value)
+            whole = ([CUT] if documents is None else []) if alias else [] if value.lstrip()[:1] == "[" else _whole(value, rows, row, indent) if found["sign"] == ":" else [_bare(value)]
+            if len(whole) > 1 or alias or _BLOCK.match(value) is not None:
                 for each in whole:
                     yield name, each
                     yield "matrix_" + name, each
@@ -206,10 +176,13 @@ def _of(package: Package, path: str) -> dict[str, dict[str, None]]:
         if "$" in text:
             if package.meter is not None:
                 package.meter.tick(4 * len(text), path)
-            for name, value in _pairs(text):
+            for name, value in _pairs(text, yaml_tree.where_needed(package, path, text) if path.lower().endswith((".yml", ".yaml")) else []):
+                if not name:
+                    put_in.cut(package, path, 1)
+                    continue
                 values = held[path].setdefault(name.replace("-", "_"), {})
                 if len(value) > _LONG or len(values) >= _KNOWN and value not in values:
-                    values[_CUT] = None
+                    values[CUT] = None
                 if value and len(values) < _KNOWN:
                     values[value[:_LONG]] = None
     return held[path]
@@ -224,9 +197,9 @@ def before(package: Package, path: str, command: str, pattern: re.Pattern[str], 
         if not values:
             continue
         found = dict[str, None]()
-        whole = whole and _CUT not in values
+        whole = whole and CUT not in values
         for value in values:
-            if value == _CUT:
+            if value == CUT:
                 continue
             texts, all_of_them = _word(value, pattern, put, put_in.room(package, path))
             whole = whole and all_of_them

@@ -12,12 +12,15 @@ import json
 import re
 from collections.abc import Iterator
 
+import yaml
+
 from spellwarden_scan.package import Package, TextFile
-from spellwarden_scan.rules import given_names, put_in, textmap, workflow_steps
+from spellwarden_scan.rules import given_names, put_in, textmap, workflow_steps, yaml_tree
 
 _I = re.IGNORECASE
 _KEYS = r"(?:run|script|cmd|cmds|command|commands|entry|entrypoint|shell|exec|args|runcmd|bootcmd|before_script|after_script|script_before|postStart|preStop|lifecycle_command)"
 _YAML = re.compile(rf"(\s*(?:-\s+)?)([\"']?){_KEYS}\2\s*:(?:\s+(.*)|\s*)\Z", _I)
+_KEY = re.compile(_KEYS, _I)
 _ITEM = re.compile(r"(\s*)-\s+(.*)\Z")
 _BLOCK = re.compile(r"[|>][+-]?\d?[+-]?\s*(?:#.*)?\Z")
 _TEXT = r"(?<!\\)\"((?:[^\"\\]|\\.){1,4000})\"|(?<!\\)'((?:[^'\\]|\\.){1,4000})'"
@@ -52,7 +55,7 @@ _STRING = re.compile(r"<string\b[^<>]*>([^<]{0,20000})</string\s*>", _I)
 _ASIDES = {"<!--": "-->", "<![CDATA[": "]]>", "<?": "?>"}
 _ASIDE = re.compile("|".join(map(re.escape, _ASIDES)))
 _QUOTED_XML = r"\"[^\"]*+\"|'[^']*+'"
-_DOCTYPE = re.compile(rf"<!DOCTYPE(?:[^\[\]\"'<>]|{_QUOTED_XML})*+(?:\[(?:[^\]\"'<]|{_QUOTED_XML}|<!--(?:[^-]|-(?!->))*+-->|<\?(?:[^?]|\?(?!>))*+\?>|<)*+\]\s*)?>")
+_DOCTYPE = re.compile(rf"<!DOCTYPE(?:[^\[\]\"'<>]|{_QUOTED_XML})*+(?:\[(?:[^\]\"'<]|{_QUOTED_XML}|<!--(?:[^-]|-(?!->))*+-->|<\?(?:[^?]|\?(?!>))*+\?>|<(?!!--|\?))*+\]\s*)?>")
 _ARRAY = re.compile(r"<key\b[^<>]*>\s*ProgramArguments\s*</key\s*>\s*<array\b[^<>]*>((?:\s*<string\b[^<>]*>[^<]{0,20000}</string\s*>)*+)", _I)
 
 
@@ -161,17 +164,35 @@ class _Row(str):
         return row
 
 
-def _of_yaml(lines: list[str]) -> Iterator[tuple[int, str]]:
+def _of_tree(text: str, documents: list[yaml.Node]) -> Iterator[tuple[int, str]]:
+    """The commands of a YAML file as its own reader sees them, each where it is written: at its anchor, for one that an alias names."""
+    rows = yaml_tree.Rows(text)
+    for node in yaml_tree.under(documents, _KEY):
+        number = rows.of(node.start_mark.index)
+        if isinstance(node, yaml.SequenceNode):  # `command: [rm, -rf, x]` is one command, `script: [a, b]` two, and each is read by itself too
+            words = [each.value for each in node.value if isinstance(each, yaml.ScalarNode)]
+            yield number, " ".join(map(textmap.quote, words))
+        elif node.style == "|":
+            held = node.value.split("\n")
+            begun = number + 1 + next((at for at, row in enumerate(held) if row.strip()), 0)
+            yield from ((number + 1 + at, _Row.of(row.strip(), begun)) for at, row in enumerate(held) if row.strip())
+        else:
+            yield from ((number, row.strip()) for row in node.value.split("\n") if row.strip())
+
+
+def _of_yaml(lines: list[str], documents: list[yaml.Node] | None) -> Iterator[tuple[int, str]]:
     held: int | None = None  # how far in the slot stands whose rows or items follow
     block, begun = False, 0
-    known = given_names.anchors(lines, _COMMAND)
 
     def said(value: str, number: int, indent: int) -> Iterator[tuple[int, str]]:
-        if not value.startswith(("[", "{", "*", "|", ">")):
+        if given_names.is_alias(value):
+            if documents is None:
+                yield number, _UNREAD
+            return
+        if not value.startswith(("[", "{", "|", ">")):
             yield number, _plain(value)
-        texts = given_names.stands_for(value, lines, number - 1, indent, known, _COMMAND)
-        for text in texts if texts is not None else [_UNREAD]:
-            yield from ((number, each.strip()) for each in text.split("\n") if each.strip())
+        for text in given_names.folded(value, lines, number - 1, indent, _COMMAND):
+            yield from [(number, _UNREAD)] if text == given_names.CUT else ((number, each.strip()) for each in text.split("\n") if each.strip())
 
     for number, row in enumerate(lines, 1):
         if not row.strip():
@@ -186,7 +207,7 @@ def _of_yaml(lines: list[str]) -> Iterator[tuple[int, str]]:
             yield number, value
         slot = _YAML.match(row)
         if slot is not None:
-            value = given_names.without_marks((slot[3] or "").strip())[0]
+            value = given_names.without_marks((slot[3] or "").strip())
             held, block = len(slot[1]), _BLOCK.match(value) is not None
             if block and value[0] == ">":  # its rows as one, beside each of them
                 yield from said(value, number, held)
@@ -196,7 +217,7 @@ def _of_yaml(lines: list[str]) -> Iterator[tuple[int, str]]:
             continue
         item = _ITEM.match(row) if held is not None and not block else None
         if item is not None and held is not None and len(item[1]) >= held - 2:
-            value = given_names.without_marks(item[2])[0]
+            value = given_names.without_marks(item[2])
             if _BLOCK.match(value) is not None:
                 held, block = len(item[1]), True
                 if value[0] == ">":
@@ -253,10 +274,13 @@ def _long_texts(text: str) -> Iterator[tuple[int, str]]:
         yield from ((number + at, _Row.of(row.strip(), number)) for at, row in enumerate(found[2].split("\n")) if row.strip())
 
 
-def _of(unit: TextFile, kind: str) -> Iterator[tuple[int, str]]:
+def _of(package: Package, unit: TextFile, kind: str) -> Iterator[tuple[int, str]]:
     lines = [line[:_ROW] for line in unit.lines]
     if kind == "yaml":
-        yield from _of_yaml(lines)
+        text = "\n".join(unit.lines)
+        documents = yaml_tree.where_needed(package, unit.path, text)
+        # in the order of the rows, which the readers of a whole file go by
+        yield from sorted([*_of_yaml(lines, documents), *_of_tree(text, documents or [])], key=lambda each: each[0])
     elif kind == "rows":
         yield from ((number, row.strip()) for number, row in enumerate(lines, 1) if row.strip() and not row.lstrip().startswith("#"))
     elif kind in ("go", "gyp"):
@@ -390,7 +414,7 @@ def commands(package: Package) -> tuple[tuple[str, int, str], ...]:
                 cuts.append((unit.path, cut))
             left = min(room, _LETTERS)
             room -= left
-            for number, command in _of(unit, kind) if kind != "page" else ((number, span[1]) for number, line in enumerate(unit.lines, 1) for span in _BANG.finditer(line)):
+            for number, command in _of(package, unit, kind) if kind != "page" else ((number, span[1]) for number, line in enumerate(unit.lines, 1) for span in _BANG.finditer(line)):
                 left -= len(command)
                 if left < 0:
                     cuts.append((unit.path, number))

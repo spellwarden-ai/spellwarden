@@ -1,6 +1,7 @@
 """2.0.0: the same command in the other spellings a format has: a folded value, an alias, a shell named once for all steps, a comment in a property list, a paragraph below `[source,sh]`."""
 import base64
 import gzip
+import time
 
 import pytest
 
@@ -164,7 +165,7 @@ def test_a_shell_that_may_read_its_input(text):
     assert _seen({"a.sh": f"#!/bin/bash\n{text}\n"}) & BOTH
 
 
-@pytest.mark.parametrize("text", [f"echo '{GONE}' | bash a.sh", f"echo '{GONE}' | bash -eo pipefail -c 'cat'", f"echo '{GONE}' | sh -c 'wc -l'"])
+@pytest.mark.parametrize("text", [f"echo '{GONE}' | bash -eo pipefail -c 'cat'", f"echo '{GONE}' | sh -c 'wc -l'"])
 def test_a_shell_that_surely_does_not(text):
     assert "SW-SKL-052" not in _seen({"a.sh": f"#!/bin/bash\n{text}\n"})
 
@@ -183,7 +184,7 @@ def test_a_list_of_commands_under_another_name(items):
     assert "SW-SKL-006" in _seen({".gitlab-ci.yml": f".x: &c{items}\njob:\n  script: *c\n"})
 
 
-@pytest.mark.parametrize("text", [f"x: {{a: &c {GONE}}}\n{STEP}", "x: &c |\n" + "  echo aaaaaaaaaaaaaaaaaaaaaaaa\n" * 4000 + STEP])
+@pytest.mark.parametrize("text", [f"x: &c {GONE}\ny: [\n{STEP}", STEP, f"x: &c {GONE}\n# {'a' * 400_000}\n{STEP}"])
 def test_an_alias_that_is_not_known_to_its_end_is_told(text):
     assert any(each.rule_id == "SW-SKL-051" and "not read in full" in each.evidence for each in _found({FLOW: text}))
 
@@ -191,3 +192,49 @@ def test_an_alias_that_is_not_known_to_its_end_is_told(text):
 def test_a_long_folded_step_is_read():
     rows = "        echo aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa &&\n" * 300
     assert "SW-SKL-006" in _seen({FLOW: f"jobs:\n  a:\n    steps:\n    - run: >\n{rows}        rm -rf\n        ~/Documents\n"})
+
+
+@pytest.mark.parametrize("text", [
+    f"x: {{a: &c {GONE}}}\n{STEP}", f"# y: &c echo a\nx: &c {GONE}\n# y: &c echo a\n{STEP}", f"x: &c {GONE}\nz: |\n  y: &c echo a\n{STEP}", f"x: &c\n  {GONE}\n{STEP}", f"x: &c\n  - echo\n  # a\n  - \"{GONE}\"\n{STEP}",
+    f"x: &c\n  - &d {GONE}\n{STEP}", f"y: &d {GONE}\nx: &c [echo, *d]\n{STEP}", f"x: &c\n  - >\n    rm -rf\n    ~/Documents\n{STEP}", f"x: &c |\n{'  echo a' + chr(10)}{'    ' * 300 + chr(10)}  {GONE}\n{STEP}",
+    "jobs:\n  a:\n    steps:\n    - run: [rm, -rf, ~/Documents]\n", f"jobs: {{a: {{steps: [{{run: {GONE}}}]}}}}\n",
+])
+def test_what_an_alias_or_brackets_hold(text):
+    assert "SW-SKL-006" in _seen({FLOW: text})
+
+
+def test_values_by_an_alias():
+    flow = "jobs:\n  a:\n    steps:\n    - run: eval \"$C\"\n"
+    assert "SW-SKL-006" in _seen({FLOW: f"x: {{a: &c {GONE}}}\nenv:\n  C: *c\n{flow}"})
+    assert any("not read in full" in each.evidence for each in _found({FLOW: f"x: &c {GONE}\ny: [\nenv:\n  C: *c\n{flow}"}))
+
+
+@pytest.mark.parametrize("text", [f"fish -C echo a.fish <<< '{GONE}'", f"ln -s /dev/stdin a.sh; bash a.sh <<< '{GONE}'", f"echo '. /dev/stdin' > a.sh; bash a.sh <<< '{GONE}'", f"echo '{GONE}' | ksh -b a.sh"])
+def test_a_call_that_is_not_surely_a_script(text):
+    assert _seen({"a.sh": f"#!/bin/bash\n{text}\n"}) & BOTH
+
+
+LAUGHS = "a: &a [$x, $x]\n" + "".join(f"{chr(98 + at)}: &{chr(98 + at)} [{', '.join(['*' + chr(97 + at)] * 9)}]\n" for at in range(20))
+
+
+@pytest.mark.parametrize("text", [
+    LAUGHS, "x: &a {" + "b: $c, " * 20_000 + "}\n" + "".join(f"y{at}: *a\n" for at in range(20_000)), "run: &a [*a]\n" * 10_000, "run: &a {run: *a}\n", "- &a run: *a\n" * 10_000, "&a " * 60_000,
+    "run: [" * 30_000, "- run: !x &a $b\n" * 15_000, "x: &a >\n" * 20_000, "- &a\n" * 40_000, "run: [" + "a, " * 100_000 + "]\n",
+])
+def test_a_hostile_tree_is_read_quickly(text):
+    start = time.perf_counter()
+    _found({FLOW: text})
+    assert time.perf_counter() - start < 15.0
+
+
+def test_more_names_than_are_read_are_told():
+    text = "x: &a {" + "".join(f"b{at}: $c, " for at in range(2000)) + "}\n" + "".join(f"y{at}: *a\n" for at in range(2000)) + "jobs:\n  a:\n    steps:\n    - run: eval \"$C\"\n"
+    assert any("not read in full" in each.evidence for each in _found({FLOW: text}))
+
+
+@pytest.mark.parametrize("piece", ["<!DOCTYPE a [<!--", "<!DOCTYPE a [", "<!DOCTYPE a ['", "<!--", "<?", "<![CDATA[", "<string>-c</string>", "<key>ProgramArguments</key><array><string>a</string>"])
+def test_a_hostile_property_list_is_read_quickly(piece):
+    for text in (piece * (200_000 // len(piece)), "<!DOCTYPE a [" + piece * (200_000 // len(piece))):
+        start = time.perf_counter()
+        _found({"a.plist": text})
+        assert time.perf_counter() - start < 15.0

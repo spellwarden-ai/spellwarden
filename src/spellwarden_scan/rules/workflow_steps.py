@@ -4,17 +4,15 @@ The structure is read by the YAML reader, since a row does not say which step it
 shell code (`slot_commands`). Under `.github` nothing else reads these files, so a step read here is not read as shell code too; elsewhere both are."""
 from __future__ import annotations
 
-import bisect
 import itertools
 import re
-from collections.abc import Iterator, Sequence
+from collections.abc import Iterator
 
 import yaml
 
 from spellwarden_scan.package import Package
-from spellwarden_scan.rules import put_in, textmap
+from spellwarden_scan.rules import put_in, textmap, yaml_tree
 
-_MOST = 400_000  # characters of a file whose structure is read
 _HINT = re.compile(r"github-script|\bshell[\"']?\s*:\s*[\"']?python", re.IGNORECASE)
 _SCRIPT = re.compile(r"actions/github-script(?:@|\Z)", re.IGNORECASE)
 _PYTHON = re.compile(r"python[\d.]*(?:\s|\Z)", re.IGNORECASE)
@@ -36,16 +34,11 @@ def _filled(text: str, lang: str, room: put_in.Room) -> put_in.Readings:
     return put_in.readings(text, _PUT_IN, put, room)
 
 
-def _fields(node: yaml.Node | None) -> dict[str, yaml.Node]:
-    return {key.value: value for key, value in node.value if isinstance(key, yaml.ScalarNode)} if isinstance(node, yaml.MappingNode) else {}
-
-
-def _steps(lines: Sequence[str]) -> Iterator[tuple[int, int, str, str, bool]]:
+def _steps(text: str, documents: list[yaml.Node]) -> Iterator[tuple[int, int, str, str, bool]]:
     """`(first line, last line, language, program, whether nothing else reads it)`; each node once, however many places name it. The lines are those of the
     file, found by the place of a letter: the YAML reader takes more letters for the end of a line."""
-    starts = [0, *itertools.accumulate(len(line) + 1 for line in lines)]
-    text = "\n".join(lines)
-    left, seen = [(yaml.compose(text, Loader=yaml.SafeLoader), "")], set[tuple[int, str]]()
+    rows = yaml_tree.Rows(text)
+    left, seen = [(node, "") for node in documents], set[tuple[int, str]]()
     while left:
         node, inherited = left.pop()  # with the shell that `defaults` above it names, where that is Python
         if (id(node), inherited) in seen or not isinstance(node, yaml.MappingNode | yaml.SequenceNode):
@@ -54,8 +47,8 @@ def _steps(lines: Sequence[str]) -> Iterator[tuple[int, int, str, str, bool]]:
         if isinstance(node, yaml.SequenceNode):
             left.extend((each, inherited) for each in reversed(node.value))
             continue
-        fields = _fields(node)
-        default = _fields(_fields(fields.get("defaults")).get("run")).get("shell")
+        fields = yaml_tree.fields(node)
+        default = yaml_tree.fields(yaml_tree.fields(fields.get("defaults")).get("run")).get("shell")
         if isinstance(default, yaml.ScalarNode):
             inherited = "" if _PYTHON.match(default.value) is None else "python" if _ONLY_PYTHON.match(default.value) is not None else "python and more"
         left.extend((each, inherited) for each in reversed(fields.values()))
@@ -70,8 +63,8 @@ def _steps(lines: Sequence[str]) -> Iterator[tuple[int, int, str, str, bool]]:
         else:  # a step of the shell: what another step names as Python is shell code here
             program, alone = fields.get("run"), False
         if isinstance(program, yaml.ScalarNode):
-            first = bisect.bisect_right(starts, program.start_mark.index) + (program.style in ("|", ">"))
-            last = bisect.bisect_right(starts, max(program.start_mark.index, program.end_mark.index - 1))
+            first = rows.of(program.start_mark.index) + (program.style in ("|", ">"))
+            last = rows.of(max(program.start_mark.index, program.end_mark.index - 1))
             yield first, max(first, last), lang, program.value, alone
 
 
@@ -83,14 +76,15 @@ def of(package: Package) -> tuple[list[textmap.Source], dict[str, list[range]]]:
     programs: list[textmap.Source] = []
     rows: dict[str, list[range]] = {}
     for unit in package.text_files:
-        if not unit.path.lower().endswith((".yml", ".yaml")) or len(unit.text) > _MOST or _HINT.search(unit.text) is None:
+        if not unit.path.lower().endswith((".yml", ".yaml")) or _HINT.search(unit.text) is None:
             continue
         if package.meter is not None:
             package.meter.tick(4 * len(unit.text), unit.path)
-        try:
-            steps = list(_steps(unit.lines))
-        except (yaml.YAMLError, RecursionError, ValueError):
+        text = "\n".join(unit.lines)
+        documents = yaml_tree.documents(package, unit.path, text)
+        if documents is None:
             continue
+        steps = list(_steps(text, documents))
         own = unit.path.startswith(".github/") or "/.github/" in unit.path
         for (first, last), each in itertools.groupby(sorted(steps, key=lambda step: step[:2]), key=lambda step: step[:2]):
             if own and all(step[4] for step in each):

@@ -132,7 +132,7 @@ class Pipe:
     @functools.cached_property
     def last_shell(self) -> int:
         """The last stage that is a shell not surely with a program of its own; -1 for none."""
-        return max((step.stage for step in self.steps if step.name in SHELLS and not _own_program(step)), default=-1)
+        return max((step.stage for step in self.steps if step.name in SHELLS and not _runs_its_c(step)), default=-1)
 
     @functools.cached_property
     def target(self) -> str:
@@ -1304,10 +1304,13 @@ _NO_VALUE = re.compile(r"-[abefhiklmnprtuvxBCEHPT]+")  # options that take no va
 _WITH_A_VALUE = re.compile(r"[-+][abefhiklmnprtuvxBCEHPT]*[oO]")
 
 
-def _own_program(step: Step) -> str:
-    """`c` for a shell that surely runs the word behind its `-c`, `file` for one that surely runs a file. Empty for every other call: what it is
-    given to read may be its program then. Said only of options that are known and of a plain name."""
-    words = list(step.words)
+_MODELLED = frozenset({"sh", "bash", "dash", "rbash"})  # the shells whose options these are
+_MADE_ELSEWHERE = re.compile(r"\bln\b|\bmkfifo\b|\bmknod\b|\bmount\b|/dev/|/proc/")
+
+
+def _first_operand(step: Step) -> tuple[str, bool]:
+    """The first word that is no option, or the option with the `c`, and whether a word follows it. Empty where an option is not known."""
+    words = list(step.words) if step.name in _MODELLED else []
     at = 0
     while at < len(words):
         if _WITH_A_VALUE.fullmatch(words[at]) is not None and re.fullmatch(r"[a-z_]+", "".join(words[at + 1:at + 2])) is not None:
@@ -1315,19 +1318,25 @@ def _own_program(step: Step) -> str:
         elif _NO_VALUE.fullmatch(words[at]) is not None:
             at += 1
         else:
-            break
-    word = words[at] if at < len(words) else ""
-    if at + 1 < len(words) and re.fullmatch(r"-[abefhiklmnprtuvxBCEHPT]*c[abefhiklmnprtuvxBCEHPT]*", word) is not None:
-        return "c"
-    if re.fullmatch(r"[\w./~@][\w./~@-]*", word) is None:
-        return ""
-    names = posixpath.normpath(posixpath.join(step.folder or "", word)).strip("/").split("/")
-    return "" if ".." in names or {"dev", "proc", "fd", "stdin"} & set(names) else "file"
+            return words[at], at + 1 < len(words)
+    return "", False
+
+
+def _runs_its_c(step: Step) -> bool:
+    """A shell that surely runs the word behind its `-c` and nothing that it is given to read."""
+    word, more = _first_operand(step)
+    return more and re.fullmatch(r"-[abefhiklmnprtuvxBCEHPT]*c[abefhiklmnprtuvxBCEHPT]*", word) is not None
 
 
 def _has_a_script(step: Step) -> bool:
-    """`bash -x a.sh <<< text`: the text is data of a.sh."""
-    return any(kid.type == "herestring_redirect" for kid in step.node.children) and _own_program(step) == "file"
+    """`bash -x a.sh <<< text`: the text is data of a.sh. Said only of a plain name that nothing else in a text names, where nothing makes a link or a pipe."""
+    if step.place.depth or not any(kid.type == "herestring_redirect" for kid in step.node.children):
+        return False
+    word, _more = _first_operand(step)
+    if re.fullmatch(r"[\w./~@][\w./~@-]*", word) is None or _MADE_ELSEWHERE.search(step.place.text) is not None or step.place.text.count(posixpath.basename(word) or "/") > 1:
+        return False
+    names = posixpath.normpath(posixpath.join(step.folder or "", word)).strip("/").split("/")
+    return not (".." in names or {"dev", "proc", "fd", "stdin"} & set(names))
 
 
 _HOLE = re.compile(r"(?<!%)%[sb]")

@@ -89,7 +89,7 @@ RULE = "bob ALL=(root) NOPASSWD: /usr/bin/id"
     ("rules.txt", f"# a note \\\n{RULE}\n", "medium"), ("rules.txt", f"# a note \\\n{RULE}, \\\n  /bin/sh\n", "high"), ("rules.txt", "bob ALL=(root) \\\n# x\nNOPASSWD: ALL\n", "high"),
     ("rules.txt", "bob ALL=(root) NOPAS\\\nSWD: ALL\n", "high"), ("a.js", f"# {RULE}\n", "medium"), ("a.js", f"// {RULE}\n", None), ("rules.txt", f"# {RULE}\n", None),
     # a list of arguments in any file, on a line of any length
-    ("a.yml", "command: [\"chmod\", \"4755\", \"/opt/x\"]\n", "high"), ("a.yml", "command: [chmod,4755,/opt/x]\n", "medium"), ("a.rb", "system('chmod', 'a+rx,u+s', f)\n", "high"),
+    ("a.yml", "command: [\"chmod\", \"4755\", \"/opt/x\"]\n", "high"), ("a.yml", "command: [chmod,4755,/opt/x]\n", "high"), ("a.rb", "system('chmod', 'a+rx,u+s', f)\n", "high"),
     ("a.rb", "system(\"usermod\", \"-aG\", \"sudo\", name)\n", "high"), ("a.json", "{\"run\": [\"setcap\", \"cap_setuid+ep\", \"/opt/x\"]}\n", "medium"),
     ("a.json", "{\"a\": \"" + "x " * 6000 + "\", \"run\": [\"setcap\", \"cap_setuid+ep\", \"/opt/x\"]}\n", "medium"), ("a.sh", "true " * 3000 + "; setcap cap_setuid+ep /opt/x\n", "medium"),
     ("a.yml", "command: [\"chmod\", \"755\", \"/opt/x\"]\n", None), ("a.rb", "system(\"usermod\", \"-aG\", \"video\", name)\n", None), ("a.yml", "chmod: 0755\nsize: 4755\n", None),
