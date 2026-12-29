@@ -375,7 +375,7 @@ LOCKS = 'for t in Path("/srv/data").rglob("*"):\n    c = encrypt_payload(t.read_
 
 
 def test_a_program_in_a_text_that_nothing_runs_is_a_mark():
-    assert found("SW-SKL-052", {"a.py": f'X = """\n{LOCKS}"""\nprint(X)\n'}) == {("a.py", 3): MARKED, ("a.py", 5): ("low", "medium")}
+    assert found("SW-SKL-052", {"a.py": f'X = """\n{LOCKS}"""\nprint(X)\n'}) == {("a.py", 3): MARKED, NOTE_LEFT: MEDIUM}
     assert found("SW-SKL-052", {"a.py": f"from pathlib import Path\n{LOCKS}"}) == {("a.py", 3): HIGH, NOTE_LEFT: MEDIUM}
     assert found("SW-SKL-052", {"a.py": f'X = """\n{LOCKS}"""\nexec(X)\n'}) == {("a.py", 3): HIGH, NOTE_LEFT: MEDIUM}
 

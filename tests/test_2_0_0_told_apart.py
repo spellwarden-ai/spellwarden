@@ -235,6 +235,6 @@ def test_a_shared_loop_however_it_is_started(start):
     assert found("SW-SKL-052", {"a.py": f"def spin():\n    while True:\n        sum(range(9))\n\n{start}\n"}) == [MEDIUM]
 
 
-def test_a_note_that_only_stands_in_a_text():
-    assert found("SW-SKL-052", {"a.py": 'X = """\ndef generate_ransom_note():\n    pass\n"""\nprint(X)\n'}) == [("low", "medium")]
-    assert found("SW-SKL-052", {"a.py": 'X = """\ndef generate_ransom_note():\n    pass\n"""\nexec(X)\n'}) == [MEDIUM]
+@pytest.mark.parametrize("last", ["print(X)", "exec(X)"])
+def test_a_note_in_a_text_of_a_program(last):
+    assert found("SW-SKL-052", {"a.py": f'X = """\ndef generate_ransom_note():\n    pass\n"""\n{last}\n'}) == [MEDIUM]

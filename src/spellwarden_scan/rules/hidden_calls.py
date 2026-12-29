@@ -163,7 +163,8 @@ _AN_ARRAY = re.compile(r"\$\{(\w{1,60})\[[@*]\]\}")
 _SENDS_IT = re.compile(r"\b(?:curl|wget|nc|ncat)\b(?:\\\n|[^\n])*+")
 _IN_THE_LOOP = 2000  # characters behind the head of a loop
 # what is given is only looked at, so that one assignment does not hide the next
-_FILLS = re.compile(r"\b(\w{1,60})\+?=\((?=([^)]{0,2000}))")
+_FILLS = re.compile(r"\b(\w{1,60})\+?=\(")
+_FILLED = 2000  # characters of one list
 _IS_GIVEN = re.compile(r"(?<![\w$])(\w{1,60})\+?=(?=([^\n]{0,400}))")
 _NAMED_HERE = re.compile(r"\$\{?(!?\w{1,60})")
 
@@ -181,11 +182,14 @@ def by_name(package: Package) -> Iterator[gathered.Hit]:
         sent = {name for found in _SENDS_IT.finditer(code.text) for name in _NAMED_HERE.findall(found[0])}
         if not sent:
             continue
-        arrays: dict[str, list[str]] = {}
+        secret: set[str] = set()
         for filled in _FILLS.finditer(code.text):
-            _tick(code, len(filled[2]))
-            arrays.setdefault(filled[1], []).append(filled[2])
-        secret = {name for name, given in arrays.items() if any(_SECRETLY.search(each) is not None for each in given)}
+            if filled[1] not in secret:
+                ends = code.text.find(")", filled.end(), filled.end() + _FILLED)
+                ends = filled.end() + _FILLED if ends < 0 else ends
+                _tick(code, ends - filled.end())
+                if _SECRETLY.search(code.text, filled.end(), ends) is not None:
+                    secret.add(filled[1])
         for found in _GONE_THROUGH.finditer(code.text):
             if _SECRETLY.search(found[2]) is None and secret.isdisjoint(_AN_ARRAY.findall(found[2])):
                 continue
