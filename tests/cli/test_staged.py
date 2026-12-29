@@ -158,7 +158,7 @@ def test_a_merge_conflict_in_a_skill_script_makes_the_analysis_incomplete_withou
         assert entry["limit"]["code"] == "too_large" and entry["limit"]["path"] == "scripts/run.sh"
         assert "bytes" not in entry["limit"]
         (raised,) = [notice for notice in report["notices"] if notice["code"] == "analysis_incomplete"]
-        assert "did not read scripts/run.sh (not read)" in raised["message"]
+        assert "did not read, or not in full, scripts/run.sh (not read)" in raised["message"]
         assert "front matter" not in raised["message"] and "MiB" not in raised["message"]
         assert len(server.requests) == 1
     finally:
