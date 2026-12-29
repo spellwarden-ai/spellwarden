@@ -231,6 +231,21 @@ def not_done_why(entry: dict) -> str:
     return why
 
 
+def read_in_part(entry: dict) -> bool:
+    """2.0.0: whether the model judged a part of the skill: the entry is `incomplete` and holds what the model said."""
+    return entry["status"] == "incomplete" and bool(entry["categories"])
+
+
+def files_not_sent(entry: dict) -> list[str]:
+    """2.0.0: the sentence that names the files of a skill the model did not read. Plain text: each writer escapes it."""
+    files = entry.get("files_not_sent") or ()
+    if not files:
+        return []
+    named = "; ".join(f"{one['path']} ({one['reason']})" for one in files[:UNSEEN_MAX])
+    more = max(len(files) - UNSEEN_MAX, 0) + entry["files_not_sent_left_out"]
+    return [f"files the model did not read: {named}" + (f"; and {more} more" if more else "")]
+
+
 def overall_words(entry: dict) -> str:
     """2.0.0: the model's judgement of a skill as a whole, with its confidence, or "" where the entry holds none."""
     said = entry.get("overall")
@@ -291,12 +306,14 @@ def analysis_lines(report: Report) -> list[str]:
         cached = ", cached" if entry["cached"] else ""
         name = f"{terminal(analysis_name(entry))}{analysis_kind(entry)}"
         unseen = [f"    {terminal(said)}" for said in analysis_not_read(entry)]
-        if entry["status"] != "analyzed":
+        unseen += [f"    {terminal(said)}" for said in files_not_sent(entry)]
+        if entry["status"] != "analyzed" and not read_in_part(entry):
             lines.append(f"  {name}: {_NOT_DONE[entry['status']]} ({terminal(not_done_why(entry))})"
                          f"{terminal(retried(entry))}")
             lines += unseen
             continue
-        lines.append(f"  {name}: analysed by {terminal(entry['model'])}{cached}{terminal(retried(entry))}")
+        part = " in part" if read_in_part(entry) else ""
+        lines.append(f"  {name}: analysed{part} by {terminal(entry['model'])}{cached}{terminal(retried(entry))}")
         if entry.get("overall"):
             lines.append(f"    {terminal(overall_words(entry))}: {terminal(entry['overall']['summary'])}")
         quiet = 0

@@ -191,7 +191,7 @@ def _add_scan(commands) -> None:
     # 1.17.0 (Phase 4 batch B spec 11.3): the model-assisted analyzer, off by default; the key comes from
     # SPELLWARDEN_MODEL_KEY only, never a flag
     scan.add_argument("--analyze", action="store_true",
-                      help="also send each skill's SKILL.md and scripts, the instruction files, the hook commands and, with "
+                      help="also send each skill's text files, the instruction files, the hook commands and, with "
                            "--probe, the MCP servers' descriptions to your model endpoint for an advisory review")
     scan.add_argument("--opinions", action="store_true",
                       help="also ask your model endpoint for a second opinion on each SW-SKL finding at medium or above: likely "

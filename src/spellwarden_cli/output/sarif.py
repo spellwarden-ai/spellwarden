@@ -180,7 +180,7 @@ def _analysis_results(report: Report, first_index: int) -> list[dict]:
     configuration line that names the server, and the message names the entry of the server the span quotes."""
     results = []
     for entry in report.analysis or ():
-        if entry["status"] != "analyzed":
+        if entry["status"] != "analyzed" and not entry["categories"]:  # 2.0.0: a skill read in part holds what the model said
             continue
         if "kind" in entry:
             results.extend(_item_results(report, entry, first_index))

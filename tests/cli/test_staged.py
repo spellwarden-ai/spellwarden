@@ -7,6 +7,7 @@ from __future__ import annotations
 import importlib.util
 import json
 import os
+import re
 import subprocess
 from pathlib import Path
 
@@ -14,6 +15,7 @@ import pytest
 from conftest import GIT, connected_github, credential, git, scan_json, write_tree
 
 from spellwarden_cli import paths
+from spellwarden_scan import analyzer
 from spellwarden_cli.discover import discover
 from spellwarden_cli.files import FILE_MAX, StagedIndex, StagedUnavailable, list_files
 from spellwarden_cli.settings import Settings
@@ -127,8 +129,8 @@ def test_an_unresolved_merge_conflict_is_unreadable(make_repo, tmp_path):
 def test_a_merge_conflict_in_a_skill_script_makes_the_analysis_incomplete_without_a_front_matter_reason(make_repo, tmp_path,
                                                                                                         run_cli):
     """Under `--staged --analyze`, a skill script the index holds only as an unresolved merge conflict was not read: the error
-    `unreadable` says so, the skill's analysis is `incomplete` naming the script with no size (none is known), nothing is sent,
-    and the notice says the file was not read, never that a front matter is past a limit."""
+    `unreadable` says so, the skill's analysis is `incomplete` naming the script with no size (none is known), the model gets the
+    rest, and the notice says the file was not read, never that a front matter is past a limit."""
     from fake_model import FakeModel, completion
 
     repo = make_repo(tmp_path / "repo", {"skills/tool/SKILL.md": GOOD, "skills/tool/scripts/run.sh": "#!/bin/sh\necho hi\n"})
@@ -137,7 +139,14 @@ def test_a_merge_conflict_in_a_skill_script_makes_the_analysis_incomplete_withou
         f"100644 {oid} {stage}\tskills/tool/scripts/run.sh\n" for stage in (1, 2, 3))
     subprocess.run([*GIT, "-C", str(repo), "update-index", "--index-info"], input=lines.encode("ascii"), check=True,
                    capture_output=True)
-    server = FakeModel(lambda _handler, _body: (500, {"Content-Type": "application/json"}, completion("{}")))
+    categories = [{"id": name, "verdict": "none", "confidence": "low", "summary": "Nothing.", "spans": []} for name in analyzer.CATEGORIES]
+    whole = {"verdict": "ordinary", "confidence": "high", "summary": "Nothing."}
+
+    def answer(_handler, body):
+        nonce = re.search(r"The nonce is ([0-9a-f]+)\.", body["messages"][1]["content"]).group(1)
+        return 200, {"Content-Type": "application/json"}, completion(json.dumps({"nonce": nonce, "categories": categories, "overall": whole}))
+
+    server = FakeModel(answer)
     try:
         code, report, _out, err = scan_json(run_cli, repo, None, "--staged", "--quiet", "--analyze", "--model-endpoint",
                                             server.url, "--model", "test-model")
@@ -145,13 +154,13 @@ def test_a_merge_conflict_in_a_skill_script_makes_the_analysis_incomplete_withou
         assert [(error["code"], error["path"]) for error in report["errors"]] == [("unreadable", "skills/tool/scripts/run.sh")]
         assert "merge conflict" in report["errors"][0]["message"]
         (entry,) = report["analysis"]
-        assert entry["status"] == "incomplete" and entry["categories"] == []
+        assert entry["status"] == "incomplete" and len(entry["categories"]) == 8
         assert entry["limit"]["code"] == "too_large" and entry["limit"]["path"] == "scripts/run.sh"
         assert "bytes" not in entry["limit"]
         (raised,) = [notice for notice in report["notices"] if notice["code"] == "analysis_incomplete"]
-        assert "scripts/run.sh" in raised["message"] and "was not read" in raised["message"]
+        assert "did not read scripts/run.sh (not read)" in raised["message"]
         assert "front matter" not in raised["message"] and "MiB" not in raised["message"]
-        assert server.requests == []
+        assert len(server.requests) == 1
     finally:
         server.close()
 

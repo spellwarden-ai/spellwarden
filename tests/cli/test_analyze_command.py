@@ -176,7 +176,7 @@ def test_spec_q4_a_skill_the_analyzer_cannot_read_leaves_the_exit_code_as_the_ru
     assert code == 0 and report["exit_code"] == 0 and report["errors"] == []
     assert report["analysis"][0]["status"] == "incomplete" and report["analysis"][0]["limit"]["code"] == limit
     assert [n["path"] for n in report["notices"] if n["code"] == "analysis_incomplete"] == [".claude/skills/deploy"]
-    assert server.requests == []
+    assert len(server.requests) == (limit == "not_text")  # 2.0.0: beside a file that is no text the rest is judged
 
 
 @pytest.mark.parametrize("argv, words", [
@@ -211,7 +211,7 @@ def test_the_cache_dir_spares_the_second_call(make_repo, tmp_path, run_cli, endp
 
 def test_a_script_the_scan_could_not_read_is_never_shown_as_analysed(make_repo, tmp_path, run_cli, endpoint):
     """r1:F1 and README "Limits": a script over 10 MiB is the scan's error `unreadable` and is not in the files the analyzer
-    would send. The skill's analysis is `incomplete`, nothing goes to the model and nothing is cached, and the scan's own
+    would send. The skill's analysis is `incomplete` with what the model says of the rest, nothing is cached, and the scan's own
     error keeps its exit code 2."""
     base = tmp_path / "repo"
     big = base / "skills" / "deploy" / "scripts" / "run.sh"
@@ -227,14 +227,14 @@ def test_a_script_the_scan_could_not_read_is_never_shown_as_analysed(make_repo, 
     report = json.loads(reports["json"])
     assert code == 2 and [e["path"] for e in report["errors"] if e["code"] == "unreadable"] == ["skills/deploy/scripts/run.sh"]
     (entry,) = report["analysis"]
-    assert entry["status"] == "incomplete" and entry["categories"] == []
+    assert entry["status"] == "incomplete" and len(entry["categories"]) == 8
     assert entry["limit"] == {"code": "too_large", "bytes": 10 * 2**20, "max": analyzer.ANALYZER_MAX_BYTES,
                               "path": "scripts/run.sh"}  # 1.19.0: the file that was not read, relative to the skill
     (raised,) = [n for n in report["notices"] if n["code"] == "analysis_incomplete"]
     assert raised["path"] == "skills/deploy" and "scripts/run.sh" in raised["message"]
-    assert server.requests == [] and not cache.exists()
+    assert len(server.requests) == 1 and not cache.exists()
     assert "0 of 1 skills analysed" in next(n["message"] for n in report["notices"] if n["code"] == "model_assisted")
-    assert "no issue found" not in reports["text"].lower()
+    assert "analysed in part by" in reports["text"] and "files the model did not read: scripts/run.sh (larger than 10 MiB" in reports["text"]
     jsonschema.validate(report, SCHEMA)
 
 

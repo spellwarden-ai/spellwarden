@@ -31,6 +31,7 @@ from spellwarden_cli.output.text import (
     connected_lines,
     in_part,
     not_done_why,
+    read_in_part,
     overall_words,
     passed,
     retried,
@@ -515,11 +516,13 @@ def _analysis(report: Report, medium: str = "cli") -> list[str]:
     others = [entry for entry in report.analysis if "kind" in entry]
 
     def result_of(entry: dict) -> str:
-        if entry["status"] != "analyzed":
+        if entry["status"] != "analyzed" and not read_in_part(entry):
             return f"{entry['status']}: {not_done_why(entry)}"
         issues = [f"{category['id']} ({category['confidence']})" for category in entry["categories"]
                   if category["verdict"] == "issue"]
         found = "issues: " + ", ".join(issues) if issues else "no issue found by the model"
+        if read_in_part(entry):
+            found = f"incomplete, read in part ({not_done_why(entry)}): {found}"
         return f"{overall_words(entry)}; {found}" if entry.get("overall") else found
 
     lines = [f"**Model-assisted analysis (advisory, its verdicts never change the exit code):** "

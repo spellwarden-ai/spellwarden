@@ -32,7 +32,9 @@ from spellwarden_cli.output.text import (
     analysis_not_read,
     client_lines,
     in_part,
+    files_not_sent,
     not_done_why,
+    read_in_part,
     overall_words,
     passed,
     retried,
@@ -327,13 +329,15 @@ def _analysis(report: Report) -> list[str]:
     for entry in report.analysis:
         name = f"<code>{_e(analysis_name(entry))}</code>{_e(analysis_kind(entry))}"  # P6-7: the kind of an item that is no skill
         unseen = [f"<p>{_e(said)}</p>" for said in analysis_not_read(entry)]
-        if entry["status"] != "analyzed":
+        unseen += [f"<p>{_e(said)}</p>" for said in files_not_sent(entry)]
+        if entry["status"] != "analyzed" and not read_in_part(entry):
             parts.append(f"<p>{name}: {_e(entry['status'])} ({_e(not_done_why(entry))})"
                          f"{_e(retried(entry))}</p>")
             parts += unseen
             continue
         cached = ", cached" if entry["cached"] else ""
-        parts.append(f"<p>{name}: analysed by {_e(entry['model'])}{cached}{_e(retried(entry))}</p>")
+        done = "analysed in part" if read_in_part(entry) else "analysed"
+        parts.append(f"<p>{name}: {done} by {_e(entry['model'])}{cached}{_e(retried(entry))}</p>")
         if entry.get("overall"):
             parts.append(f"<p>{_e(overall_words(entry))}: {_e(entry['overall']['summary'])}</p>")
         parts += unseen

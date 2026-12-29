@@ -74,14 +74,16 @@ def test_the_constants_of_spec_11_2():
     assert analyzer.SCRIPT_EXTENSIONS == (".py", ".sh", ".bash", ".js", ".mjs", ".ts", ".ps1", ".rb", ".pl")
 
 
-def test_skill_md_first_then_scripts_in_path_order_and_nothing_else():
+def test_skill_md_first_then_the_files_it_names_then_scripts_then_the_others():
     req = request(executable_paths=frozenset({"skills/deploy/run"}))
-    assert [path for path, _ in req.files] == ["SKILL.md", "run", "scripts/deploy.sh", "tool.py"]
-    assert "README.md" not in req.user and "nested skill" not in req.user and "another skill" not in req.user
+    names = [path for path, _ in req.files]
+    assert names[:4] == ["SKILL.md", "scripts/deploy.sh", "run", "tool.py"] and "README.md" in names[4:]  # the one it names first
+    assert "nested skill" not in req.user and "another skill" not in req.user
 
 
-def test_without_an_executable_mode_a_file_without_extension_outside_scripts_is_not_read():
-    assert [path for path, _ in request().files] == ["SKILL.md", "scripts/deploy.sh", "tool.py"]
+def test_without_an_executable_mode_a_file_without_extension_outside_scripts_comes_last():
+    names = [path for path, _ in request().files]
+    assert names[:3] == ["SKILL.md", "scripts/deploy.sh", "tool.py"] and names.index("run") > 2
 
 
 def test_only_files_the_package_hash_covers_are_read():
@@ -574,12 +576,12 @@ def test_the_request_for_a_skill_is_the_one_of_analyzer_version_3():
     assert analyzer.ANALYZER_MAX_TOKENS == 4096 and analyzer.ANALYZER_MAX_BYTES == 120_000
     assert inspect.signature(ModelClient.complete).parameters["temperature"].default == 0
     assert hashlib.sha256(req.system.encode("utf-8")).hexdigest() == (
-        "b562294c4d8f4b27dbd0dd6074496261669b47dd8338a1aa2a5d81136baca6bc")
+        "efacda956fa024d62c46ce7fd6bec82f3da4a12a0f3827a4893602f9a0118989")
     assert hashlib.sha256(req.user.encode("utf-8")).hexdigest() == (
-        "6b9312369bcc5a5406ed0e86cf1083895c2052749f8f1b427ab776e2f6440fa3")
+        "f3ad1d8387ee67209da4724bd4b5572e142b29772fac408b7b5ba892a32959d6")
     assert hashlib.sha256(json.dumps(req.schema, sort_keys=True).encode("utf-8")).hexdigest() == (
         "712586fbd23f3ee8be5fbf7643f94625bda9a8f5eecb5d2b0c3c316e69daa786")
-    assert ([path for path, _ in req.files], req.input_bytes) == (["SKILL.md", "run", "scripts/deploy.sh", "tool.py"], 288)
+    assert ([path for path, _ in req.files], req.input_bytes) == (["SKILL.md", "scripts/deploy.sh", "run", "tool.py", "README.md"], 303)
     again = analyzer.retry_request(req, nonce="0ther")  # the retry asks the same request with another nonce
     assert again.system == req.system and again.user == req.user.replace("The nonce is n0nce.", "The nonce is 0ther.")
     assert analyzer.retry_request(req, nonce="n0nce").nonce != "n0nce"  # never the first request's nonce
