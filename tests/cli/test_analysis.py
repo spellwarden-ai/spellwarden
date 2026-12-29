@@ -116,7 +116,7 @@ def test_a_skill_file_past_the_bound_sends_nothing_and_a_script_that_is_no_text_
     raised = [notice for notice in [*notices, *errors] if notice.code == "analysis_incomplete"]
     assert sorted(notice.path for notice in raised) == ["skills/big", "skills/blob"]
     texts = " ".join(notice.message for notice in raised)
-    assert "--analyze-max-bytes" in texts and "did not read scripts/tool.sh (not text)" in texts
+    assert "--analyze-max-bytes" in texts and "did not read, or not in full, scripts/tool.sh (not text)" in texts
 
 
 def test_a_reply_that_fails_a_check_is_no_verdict():

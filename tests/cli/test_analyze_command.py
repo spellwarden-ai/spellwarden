@@ -234,7 +234,7 @@ def test_a_script_the_scan_could_not_read_is_never_shown_as_analysed(make_repo, 
     assert raised["path"] == "skills/deploy" and "scripts/run.sh" in raised["message"]
     assert len(server.requests) == 1 and not cache.exists()
     assert "0 of 1 skills analysed" in next(n["message"] for n in report["notices"] if n["code"] == "model_assisted")
-    assert "analysed in part by" in reports["text"] and "files the model did not read: scripts/run.sh (larger than 10 MiB" in reports["text"]
+    assert "analysed in part by" in reports["text"] and "files the model did not read, or not in full: scripts/run.sh (larger than 10 MiB" in reports["text"]
     jsonschema.validate(report, SCHEMA)
 
 

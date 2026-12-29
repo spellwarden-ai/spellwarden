@@ -237,13 +237,13 @@ def read_in_part(entry: dict) -> bool:
 
 
 def files_not_sent(entry: dict) -> list[str]:
-    """2.0.0: the sentence that names the files of a skill the model did not read. Plain text: each writer escapes it."""
+    """2.0.0: the sentence that names the files of a skill the model did not read whole. Plain text: each writer escapes it."""
     files = entry.get("files_not_sent") or ()
     if not files:
         return []
     named = "; ".join(f"{one['path']} ({one['reason']})" for one in files[:UNSEEN_MAX])
     more = max(len(files) - UNSEEN_MAX, 0) + entry["files_not_sent_left_out"]
-    return [f"files the model did not read: {named}" + (f"; and {more} more" if more else "")]
+    return [f"files the model did not read, or not in full: {named}" + (f"; and {more} more" if more else "")]
 
 
 def overall_words(entry: dict) -> str:

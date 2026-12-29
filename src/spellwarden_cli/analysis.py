@@ -280,7 +280,8 @@ def in_part_message(request: analyzer.AnalyzerRequest) -> str:
     """2.0.0: the notice `analysis_incomplete` of a skill of which the model read a part."""
     names = ", ".join(f"{path} ({why})" for path, why in request.in_part[:IN_PART_NAMED])
     more = f" and {len(request.in_part) - IN_PART_NAMED} more" if len(request.in_part) > IN_PART_NAMED else ""
-    return (f"Analysed in part: the model did not read {names}{more}, so its review never says that the skill is clean. "
+    return (f"Analysed in part: the model did not read, or not in full, {names}{more}, so its review never says that the skill "
+            "is clean. "
             f"The pages and scripts are {request.whole_bytes:,} bytes and the analyzer reads {request.max_bytes:,}: split the "
             "skill, raise the bound with --analyze-max-bytes, or fix what kept a file from being read.")
 

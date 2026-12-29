@@ -227,7 +227,7 @@ class AnalyzerRequest:
         return NotAnalyzed("too_large", bytes=self.whole_bytes if why == TOO_LARGE else None, max=self.max_bytes, path=path)
 
     def files_not_sent(self) -> dict:
-        """The members of a result that name the files the model did not read, first those it needed; none where it read all."""
+        """What a result says of the files the model did not read whole, those it needed first; none where it read all."""
         if not self.not_sent and not self.in_part:
             return {}
         needed = set(self.in_part)
