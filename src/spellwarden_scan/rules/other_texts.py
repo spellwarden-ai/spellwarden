@@ -195,7 +195,9 @@ def words(kind: str, source: str) -> tuple[list[Words], int | None]:
     found: list[Words] = []
     way, budget = WAYS[kind], _Budget(source)
     reads = [_written(source, way, kind == "powershell", kind == "rust", budget)]
-    reads += [_sewn(source, way, kind, chosen, budget) for chosen in _choices(_seams(source, way, kind, budget), budget)]
+    seams, doubtful = _seams(source, way, kind, budget)
+    for each in (seams, *([[seam for seam in seams if seam[0] not in doubtful]] if doubtful else ())):
+        reads += [_sewn(source, way, kind, chosen, budget) for chosen in _choices(each, budget)]
     for read in reads:
         if read.text.count("\n") != source.count("\n"):  # its findings would stand at other rows
             budget.stop(0)
@@ -204,26 +206,30 @@ def words(kind: str, source: str) -> tuple[list[Words], int | None]:
     return found, budget.row
 
 
-def _seams(source: str, way: _Way, kind: str, budget: _Budget) -> list[tuple[int, int]]:
-    """Everything that can be a seam: from the mark that ends a text to behind the mark that begins the next. Comments and marks inside texts make some of them overlap."""
+def _seams(source: str, way: _Way, kind: str, budget: _Budget) -> tuple[list[tuple[int, int]], set[int]]:
+    """Everything that can be a seam: from the mark that ends a text to behind the mark that begins the next. Comments and marks inside texts make some of them overlap.
+    Beside them the beginnings of those where a bracket ends before a comma: the list that ends there can stand in another, or not."""
     joins = sorted((sign for sign in way.joins if sign), key=len, reverse=True)
     side_by_side = "" in way.joins
     quotes = "\"'" if way.single else '"'
     raw = "`" if way.raw == "`" else ""
     found: list[tuple[int, int]] = []
+    doubtful: set[int] = set()
     if kind == "rust" and _LISTED.search(source) is not None:
         joins.append(",")  # `concat!("cu", "rl")`: where such a list ends is not worked out
     for match in re.finditer(f"[{quotes}{raw}]", source):
         start = match.start()
         place, wrapped = _past(source, match.end(), way, _CLOSED, budget)
         sign = next((each for each in joins if source.startswith(each, place)), "")
-        if sign == "," and wrapped or not sign and (wrapped or not side_by_side or place == match.end()):  # no list goes on behind its bracket
+        if not sign and (wrapped or not side_by_side or place == match.end()):
             continue
         opened = _OPENED.match(source, _past(source, place + len(sign), way, _WRAPS if sign else _BLANK, budget)[0])
         if opened is None or opened[1] not in quotes + raw:
             continue
         found.append((start, opened.end()))
-    return found
+        if sign == "," and wrapped:
+            doubtful.add(start)
+    return found, doubtful
 
 
 def _choices(seams: list[tuple[int, int]], budget: _Budget) -> list[list[tuple[int, int]]]:

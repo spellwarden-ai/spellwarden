@@ -147,7 +147,7 @@ def test_seams_that_overlap_are_chosen_in_every_way(source):
 
 @pytest.mark.parametrize(("kind", "source"), [
     ("java", 'x = "cu" + ("rl");'), ("java", 'x = ("cu") + "rl";'), ("java", 'x = (("cu" ) ) /* a */ + ( ("rl"));'), ("java", 'x = "cu".concat(("rl"));'), ("c", 'x = L"cu" L"rl";'), ("c", 'x = u8"cu" u8"rl";'),
-    ("rust", 'x = "cu".to_string() + "rl";'), ("rust", 'x = "cu".to_owned() + &"rl";'), ("rust", 'concat!["cu", "rl"]'), ("rust", 'concat ! {"cu", /* ; */ "rl"}'), ("rust", 'concat!(";", "cu", "rl")'), ("rust", 'f(concat!(/**/"cu", "rl"), "x")'), ("cs", 'x = $"cu" + @"rl";')])
+    ("rust", 'x = "cu".to_string() + "rl";'), ("rust", 'x = "cu".to_owned() + &"rl";'), ("rust", 'concat!["cu", "rl"]'), ("rust", 'concat ! {"cu", /* ; */ "rl"}'), ("rust", 'concat!(";", "cu", "rl")'), ("rust", 'f(concat!(/**/"cu", "rl"), "x")'), ("rust", 'concat!(concat!("cu"), "rl")'), ("cs", 'x = $"cu" + @"rl";')])
 def test_what_may_stand_around_a_piece(kind, source):
     assert any("curl" in made for made in readings(source + "\n", spelled.OF_BLOCKS[kind]))
 
