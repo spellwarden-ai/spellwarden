@@ -77,6 +77,12 @@ def test_a_map_that_is_put_into_another(head):
     assert "rm -rf ~" in {command for _row, command in of(f"---\n{head}---\n")}
 
 
+def test_the_row_is_that_of_the_file():
+    for end in ("\n", "\r\n"):
+        text = end.join(["---", 'name: "a\u2028\u2028\u0085b"', "hooks:", "  Stop:", "    - command: rm -rf ~", "---", ""])
+        assert [row for row, _command in of(text)] == [5]
+
+
 def test_a_map_that_holds_itself_ends():
     assert of("---\nhooks: &h\n  <<: *h\n  Stop:\n    - command: rm -rf ~\n---\n")
 

@@ -12,7 +12,7 @@ import re
 from collections.abc import Iterator
 
 from spellwarden_scan.package import Package, TextFile
-from spellwarden_scan.rules import textmap
+from spellwarden_scan.rules import textmap, workflow_steps
 
 _I = re.IGNORECASE
 _KEYS = r"(?:run|script|cmd|cmds|command|commands|entry|entrypoint|shell|exec|args|runcmd|bootcmd|before_script|after_script|script_before|postStart|preStop|lifecycle_command)"
@@ -59,11 +59,17 @@ _ENDINGS = {
 _NAMES = {"jenkinsfile": "call", "rakefile": "call", "gemfile": "call", "podfile": "call", "fastfile": "call", "vagrantfile": "call", "brewfile": "call", "composer.json": "composer", "cmakelists.txt": "call", ".vimrc": "call", ".tmux.conf": "call", "ssh_config": "call", "config": "call", ".gitconfig": "ini"}
 
 
+_BY_ITS_TEXT = re.compile(r"\ufeff?\s*+[{\[]\s*+[\"{]")
+_NAMES_COMMANDS = re.compile(r"[\"'](?:command|hooks|mcpServers|lspServers)[\"']\s*:")
+
+
 def _kind(unit: TextFile) -> str:
     name = unit.path.rpartition("/")[2].lower()
     if "/.husky/" in "/" + unit.path and "." not in name:
         return "rows"  # husky starts them with a shell, whatever their first row
-    return _NAMES.get(name) or _ENDINGS.get("." + name.rpartition(".")[2], "") if "." in name or name in _NAMES else ""
+    kind = _NAMES.get(name) or _ENDINGS.get("." + name.rpartition(".")[2], "") if "." in name or name in _NAMES else ""
+    # a manifest may name a file of hooks or servers with any ending
+    return kind or ("json" if _BY_ITS_TEXT.match(unit.text) is not None and _NAMES_COMMANDS.search(unit.text) is not None else "")
 
 
 def _plain(text: str) -> str:
@@ -229,7 +235,7 @@ def sources(package: Package) -> Iterator[textmap.Source]:
     """The commands of settings and build files as shell code, for the rules that read programs; `json_commands` gives those of hooks and of a `package.json`.
     The rows of one text (`run: |`) are one program. Each item of a list is one of its own, and what follows one another is read as a sequence besides
     (`LISTED`), so that a download in one step and its start in the next are seen, and a step that no shell would read hides none of its neighbours."""
-    from spellwarden_scan.rules import json_commands, workflow_steps  # here: they build `Source`s of `textmap`, which reads this module
+    from spellwarden_scan.rules import json_commands  # here: it builds `Source`s of `textmap`, which reads this module
 
     others, no_shell = workflow_steps.of(package)
     yield from others
@@ -243,7 +249,7 @@ def sources(package: Package) -> Iterator[textmap.Source]:
         elif not path.lower().endswith("package.json"):
             # a step of a build is weighed as a line of a script; what a settings file starts by itself is weighed as a hook is
             via = "build" if kind == "yaml" else "slot"
-            yield from (dataclasses.replace(each, via=via) for each in json_commands._unit(path, _with_its_names(package, path, command), line, package.meter))
+            yield from (dataclasses.replace(each, via=via) for text in _with_its_names(package, path, command) for each in json_commands._unit(path, text, line, package.meter))
         if kind in ("yaml", "toml"):
             programs.setdefault((path, 0), []).append((line, command))
     for (path, first), rows in programs.items():
@@ -254,12 +260,12 @@ def sources(package: Package) -> Iterator[textmap.Source]:
 
 
 # what GitHub Actions puts into a command before the shell reads it: `${{ secrets.NAME }}`
-_PUT_IN = re.compile(r"\$\{\{([^{}\n]{0,300})\}\}")
+_PUT_IN = re.compile(workflow_steps.PLACE)
 _PLACE = re.compile(r"\b(?:secrets|env|vars|matrix|inputs|github|runner|steps|needs|job|strategy)(?:\.[\w-]{1,80}|\[\s?'[\w-]{1,80}'\s?\]){1,6}")
 EVERY_SECRET = re.compile(r"\btoJSON\s?\(\s?(?:secrets|env)\s?\)", _I)
 
 
-def _as_shell(text: str) -> str:
+def _as_shell(text: str) -> list[str]:
     """The command with a variable of the shell in each place that the build fills in: a secret has its own name there, and all of them are the environment."""
     def put(found: re.Match[str]) -> str:
         if EVERY_SECRET.search(found[1]) is not None:
@@ -268,10 +274,10 @@ def _as_shell(text: str) -> str:
         named = next((names for names in places if names[0] == "secrets"), places[0] if places else ["value"])
         name = "GITHUB_TOKEN" if named == ["github", "token"] else named[-1] if named[0] in ("secrets", "env") else "_".join(named)
         return "${" + re.sub(r"\W", "_", name if not name[:1].isdigit() else "_" + name) + "}"
-    return _PUT_IN.sub(put, text) if "${{" in text else text
+    return workflow_steps.readings(text, _PUT_IN, put)
 
 
-_GIVEN = re.compile(r"^[ \t]*(?:- )?([A-Za-z_]\w{0,80})[ \t]*:[ \t]*([\"']?)(\$\{\{[^{}\n]{0,300}\}\})\2[ \t]*$", re.M)  # `env:` of a workflow
+_GIVEN = re.compile(r"^[ \t]*(?:- )?([A-Za-z_]\w{0,80})[ \t]*:[ \t]*([\"']?)(\$\{\{[^{}\n]*+\}\})\2[ \t]*$", re.M)  # `env:` of a workflow
 _USED = re.compile(r"\$\{?([A-Za-z_]\w{0,80})")
 
 
@@ -281,15 +287,16 @@ def _given_names(package: Package, path: str) -> dict[str, str]:
     if path not in held:
         text = next((unit.text for unit in package.text_files if unit.path == path), "")
         pairs = ((found[1], found[3]) for found in _GIVEN.finditer(text)) if "${{" in text else ()
-        held[path] = {name: value for name, put in pairs if ("secrets" in put or "github.token" in put or EVERY_SECRET.search(put) is not None) and (value := _as_shell(put)) != "${" + name + "}"}
+        held[path] = {name: value for name, put in pairs if ("secrets" in put or "github.token" in put or EVERY_SECRET.search(put) is not None) and (value := _as_shell(put)[0]) != "${" + name + "}"}
     return held[path]
 
 
-def _with_its_names(package: Package, path: str, command: str) -> str:
+def _with_its_names(package: Package, path: str, command: str) -> Iterator[str]:
     """The command as the shell gets it, behind the names that the workflow gives it."""
-    given, command = _given_names(package, path), _as_shell(command)
-    names = [name for name in dict.fromkeys(_USED.findall(command)) if name in given] if given else []
-    return "".join(f'{name}="{given[name]}"; ' for name in names) + command
+    given = _given_names(package, path)
+    for text in _as_shell(command):
+        names = [name for name in dict.fromkeys(_USED.findall(text)) if name in given] if given else []
+        yield "".join(f'{name}="{given[name]}"; ' for name in names) + text
 
 
 def _program(package: Package, path: str, rows: list[tuple[int, str]], via: str) -> Iterator[textmap.Source]:
@@ -301,10 +308,11 @@ def _program(package: Package, path: str, rows: list[tuple[int, str]], via: str)
             text[-1] += "; " + row.replace("\n", " ")  # two on one row
         else:
             text.append(row.replace("\n", " "))
-    whole, long_rows = textmap._without_long_lines(_with_its_names(package, path, "\n".join(text)))
-    yield textmap.Source(path, "bash", "bash", whole, line, package.meter, via, exact_floor=True)
-    for row, found in long_rows:
-        yield textmap.Source(path, "floor", "long", found, line + row, package.meter, via, exact_floor=True)
+    for reading in _with_its_names(package, path, "\n".join(text)):
+        whole, long_rows = textmap._without_long_lines(reading)
+        yield textmap.Source(path, "bash", "bash", whole, line, package.meter, via, exact_floor=True)
+        for row, found in long_rows:
+            yield textmap.Source(path, "floor", "long", found, line + row, package.meter, via, exact_floor=True)
 
 
 def _too_long(row: str) -> bool:

@@ -58,6 +58,14 @@ def _closes(row: str, kind: str) -> str:
     return row.rstrip()
 
 
+def _named(row: str, language: str) -> str:
+    """The language that the next block has after this row of AsciiDoc: `[source,sh]`, then perhaps its title or an empty row."""
+    if not row.strip():
+        return language
+    named = _SOURCE.match(row)
+    return named[1].lower() if named is not None else language if row.startswith((".", "[")) else ""
+
+
 def _by_a_title(rows: Sequence[str], at: int) -> bool:
     """Whether the dashes on a row can be the line below a title: AsciiDoc takes them for it if both are of about one length."""
     above = rows[at - 1].rstrip() if at else ""
@@ -74,9 +82,7 @@ def _fenced(rows: Sequence[str], kind: str) -> list[Block]:
         row, at = rows[at], at + 1
         begin = _BEGIN.match(row) if kind == "org" else _RULE.match(row)
         if begin is None:
-            named = _SOURCE.match(row) if kind == "adoc" else None
-            if row.strip():
-                language = named[1].lower() if named is not None else language if row.startswith((".", "[")) else ""
+            language = _named(row, language) if kind == "adoc" else ""
             continue
         closer, said = (begin[1].lower(), begin[2].lower()) if kind == "org" else (begin[1], language)
         language, first, ends = "", at, last.get(closer, -1) >= at
@@ -84,7 +90,7 @@ def _fenced(rows: Sequence[str], kind: str) -> list[Block]:
         each_stretch = each_stretch or title and ends
         if each_stretch:
             while at < len(rows) and _RULE.match(rows[at]) is None:
-                at += 1
+                language, at = _named(rows[at], language), at + 1
             found.append((said, first + 1, list(rows[first:at])))
         elif ends:
             while _closes(rows[at], kind) != closer:

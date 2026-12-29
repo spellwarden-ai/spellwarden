@@ -5,6 +5,7 @@ each one is read as a block of shell code that stands on its row. What the YAML 
 a front matter, is read by its rows, because what a client makes of it is not known."""
 from __future__ import annotations
 
+import bisect
 import re
 from collections.abc import Iterator
 
@@ -47,8 +48,9 @@ def _fields(node: yaml.Node | None) -> list[tuple[str, yaml.Node]]:
     return found
 
 
-def _of_nodes(top: yaml.Node | None) -> Iterator[tuple[int, str]]:
-    """Every map with a `command` below the two fields. Each node is read once, however many places name it."""
+def _of_nodes(top: yaml.Node | None, starts: list[int]) -> Iterator[tuple[int, str]]:
+    """Every map with a `command` below the two fields. Each node is read once, however many places name it. The row is counted
+    by `starts`, where the rows of the file begin: the YAML reader takes more letters for the end of a row."""
     left = [value for name, value in reversed(_fields(top)) if name in _KEYS]
     seen: set[int] = set()
     while left:
@@ -65,7 +67,8 @@ def _of_nodes(top: yaml.Node | None) -> Iterator[tuple[int, str]]:
             command = _words(value) if name == "command" else []
             if command:
                 whole = command if isinstance(value, yaml.ScalarNode) else [*map(shell_quoted, command)]
-                first = value.start_mark.line + (isinstance(value, yaml.ScalarNode) and value.style in ("|", ">"))
+                below = isinstance(value, yaml.ScalarNode) and value.style in ("|", ">")
+                first = bisect.bisect_right(starts, value.start_mark.index) - 1 + below
                 yield first, " ".join((*whole, *map(shell_quoted, words)))
         left.extend(value for _name, value in reversed(given))
 
@@ -107,7 +110,8 @@ def of(text: str, lines: tuple[str, ...]) -> Commands:
         return []
     try:
         measure(block, enforce=True)
-        found = _of_nodes(yaml.compose(block, Loader=yaml.SafeLoader))
+        starts = [0, *(end.end() for end in re.finditer(r"\r\n|\r|\n", block))]
+        found = _of_nodes(yaml.compose(block, Loader=yaml.SafeLoader), starts)
         return [(min(row + 2, len(lines)), replace_lone_surrogates_in_json(command)) for row, command in found if command.strip()]
     except (yaml.YAMLError, FrontmatterError, RecursionError):  # past a limit too: its rows are read then
         return _of_rows(("---", *block.split("\n")))

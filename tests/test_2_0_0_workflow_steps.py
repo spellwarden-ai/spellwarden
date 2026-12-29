@@ -66,6 +66,17 @@ def test_a_step_in_another_language(steps, rule, line):
     assert (rule, line) in {(each[0], each[2]) for each in _found(steps)}
 
 
+@pytest.mark.parametrize("command", ["${{ 'rm -rf ~/Documents' }}", "${{ format('{0} {1}', 'rm -rf', '~/Documents') }}", "${{ github.actor == 'a' && 'rm -rf ~/Documents' || 'true' }}", "${{ 'rm' }} -rf ~/Documents"])
+def test_a_command_that_stands_in_a_place(command):
+    assert ("SW-SKL-006", 6) in {(rule, line) for rule, _severity, line in _found(_run(command))}
+
+
+@pytest.mark.parametrize("steps", ["    - shell: python -c \"import os; os.system('bash {0}')\"\n      run: |\n        rm -rf ~/Documents\n",
+                                   "    - name: \"a\u2028\u2028\u2028b\"\n      shell: python\n      run: |\n        print(1)\n    - run: |\n        rm -rf ~/Documents\n"])
+def test_no_shell_code_is_left_out(steps):
+    assert "SW-SKL-006" in {rule for rule, _severity, _line in _found(steps)}
+
+
 def test_an_honest_script_gives_nothing():
     assert not _found(SCRIPT.format("github.rest.issues.createComment({owner: context.repo.owner, repo: context.repo.repo, issue_number: context.issue.number, body: 'ok'})"))
 
@@ -82,7 +93,7 @@ def test_an_odd_file_is_read_to_its_end(text):
     assert scan_skill_package({"SKILL.md": HEAD.encode(), FLOW: text.encode()}, RuleSet.baseline()).findings is not None
 
 
-@pytest.mark.parametrize("piece", ["- shell: python\n  run: |\n    import os\n", "A: ${{ secrets.B }}\n", "- run: echo $A ${{ secrets.A }}\n", "- [", "${{", "- &a {shell: python, run: x}\n"])
+@pytest.mark.parametrize("piece", ["- shell: python\n  run: |\n    import os\n", "A: ${{ secrets.B }}\n", "- run: echo $A ${{ secrets.A }}\n", "- [", "${{", "${{ 'a' ", "- run: ${{ 'a' && 'b' || 'c' }}\n", "${{ format('{0}', ", "- &a {shell: python, run: x}\n"])
 def test_a_hostile_workflow_is_read_quickly(piece):
     start = time.perf_counter()
     _found("shell: python\n" + piece * (60_000 // len(piece)))

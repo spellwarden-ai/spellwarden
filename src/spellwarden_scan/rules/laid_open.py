@@ -335,14 +335,17 @@ _SAID_WITH_STROKES = re.compile(r'"(?:[^"\\\n]|\\(?:\r\n|.))*+(?:"|\\?(?=\n)|\\?
 
 def _busy(text: str, strokes: bool = False, meter: Meter | None = None, path: str = "") -> Iterator[tuple[int, str]]:
     left, lines, first, at_, many = _LINES, None, 0, 0, None
+    depths: list[int] = []  # how far in each row begins, past every loop for an empty one
     for found in _ENDLESS.finditer(text):
-        lines = text.split("\n") if lines is None else lines
+        if lines is None:
+            lines = text.split("\n")
+            depths = [len(line[:len(line) - len(line.lstrip())].expandtabs()) if line.strip() else 1 << 60 for line in lines]
         first, at_ = first + text.count("\n", at_, found.start()), found.start()
         body = [lines[first][found.end() - found.start():]]
-        for line in itertools.islice(lines, first + 1, first + 1 + max(left, 30)):
-            if line.strip() and len(line[:len(line) - len(line.lstrip())].expandtabs()) <= len(found["indent"].expandtabs()):
-                break
-            body.append(line)
+        end, last, own = first + 1, min(len(lines), first + 1 + max(left, 30)), len(found["indent"].expandtabs())
+        while end < last and depths[end] > own:
+            end += 1
+        body += lines[first + 1:end]
         left -= len(body)
         inside = (_SAID_WITH_STROKES if strokes else _SAID).sub(lambda said: '""' if said[0][0] in "\"'" else "", "\n".join(body))
         if _ENDS_OR_WAITS.search(inside) is not None:
