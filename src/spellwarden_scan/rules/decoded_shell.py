@@ -95,11 +95,18 @@ def _decoded(how: str, before: Made, made: frozenset[str]) -> Made:
     data = _bytes(before)
     found = program_values._decode(how, data[:LONG]) if data is not None else None
     raw = found.encode("utf-8", "replace") if isinstance(found, str) else found
-    text = raw.decode("utf-8", "replace") if raw is not None else None
-    # a word that is no such text (`default: main`) turns into signs nobody writes: what it stands for is not known then
-    if text and 3 * sum(not (sign.isprintable() or sign in "\n\r\t") or sign == "\ufffd" for sign in text[:300]) > len(text[:300]):
-        return Made(None, made, None, False)
-    return Made(text, made, raw, before.held)
+    return Made(raw.decode("utf-8", "replace") if raw is not None else None, made, raw, before.held)
+
+
+_WRITTEN = re.compile(r"[ -~]{6}")
+
+
+def _as_run(made: Made) -> Made:
+    """What a shell is given at the end. A word that is no such text (`default: main`) turns into signs nobody writes: what it stands for is not known then.
+    A text of which any stretch can be read stays as it is."""
+    text = made.text
+    noise = text and ("\ufffd" in text or not all(sign.isprintable() or sign in "\n\r\t" for sign in text)) and _WRITTEN.search(text) is None
+    return Made(None, made.made, None, False) if noise else made
 
 
 def _letters(first: str, second: str) -> dict[int, str] | None:
@@ -268,7 +275,7 @@ class _Text:
             whole = kept[1:] if len(kept) > 1 and kept[0].text is not None and "%" in kept[0].text else kept
             text = " ".join(part.text or "" for part in whole) if all(part.text is not None for part in whole) and sum(len(part.text or "") for part in whole) <= LONG else None
             return Made(text, made, whole[0].raw if len(whole) == 1 else None, all(part.held for part in whole))
-        text = attack_text.written_text(step) if all(part.text is not None for part in parts) else None
+        text = attack_text.as_written(step) if all(part.text is not None for part in parts) else None
         if text is None or len(text) > LONG:
             return Made(None, held=all(part.held for part in parts))
         return _written(text) if step.name == "printf" or any(re.fullmatch(r"-[nE]*e[neE]*", word) for word in step.words[:2]) else Made(text)
@@ -414,19 +421,20 @@ def _of_source(source: textmap.Source, line: int, budget: _Budget, depth: int = 
                 continue
             seen.add(step.node.id)
             at = line or step.line
-            for made in text.started(step, files) if files else ():
+            for made in map(_as_run, text.started(step, files)) if files else ():
                 yield Decoded(source, at, step.text, made.text, next(mark for mark in (DECODED, REVERSED, CHARS) if mark in made.made), made.held)
                 if made.text and depth < command_texts.NESTED:
                     yield from _of_source(command_texts._source(made.text, "bash", 1, source.meter, source.path), at, budget, depth + 1)
             made = text.runs(step)
             if made is not None and made.made:
+                made = _as_run(made)
                 how = next(mark for mark in (DECODED, REVERSED, CHARS) if mark in made.made)
                 yield Decoded(source, at, step.text, made.text, how, made.held)
                 if made.text and depth < command_texts.NESTED:
                     yield from _of_source(command_texts._source(made.text, "bash", 1, source.meter, source.path), at, budget, depth + 1)
             elif text.joined(step):
                 yield Decoded(source, at, step.text, " ".join([step.name, *(textmap.quote(word) for word in step.words)]), JOINED, True)
-        for stage, made in text.pipes():
+        for stage, made in ((stage, _as_run(made)) for stage, made in text.pipes()):
             inside = next((step for step in held if stage.start_byte <= step.node.start_byte < stage.end_byte), None)
             at = line or place.line(stage.start_point[0] if inside is None else inside.row)
             yield Decoded(source, at, textread.text(stage.parent) if inside is None else inside.text, made.text, next(mark for mark in (DECODED, REVERSED, CHARS) if mark in made.made), made.held)

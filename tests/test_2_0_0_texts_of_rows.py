@@ -15,6 +15,7 @@ def _seen(text):
 @pytest.mark.parametrize("way", [
     "eval $'{0}'", "bash -c $'{0}'", "printf '{0}\\n' | sh", "echo -e '{0}' | bash", "bash <<< $'{0}'", "trap $'{0}' EXIT", "sh -c \"$(printf '{0}')\"", "source <(printf '{0}')",
     "printf '{0}' > /tmp/x.sh; bash /tmp/x.sh", "su -c $'{0}' u",
+    "trap -- $'{0}' EXIT", "bash --norc <(printf '{0}')",
 ])
 @pytest.mark.parametrize("before", ["", "echo a\\n", "echo a\\r\\n"])
 def test_a_deletion_in_any_row(way, before):
@@ -38,3 +39,8 @@ def test_a_text_that_is_only_shown_gives_nothing(text):
 def test_a_word_that_is_no_encoded_text_is_not_decoded():
     found = scan_skill_package({"SKILL.md": HEAD.encode(), "run.sh": b"#!/bin/bash\nC=mainbranch\neval \"$(printf '%s' \"$C\" | base64 -d)\"\n"}, RuleSet.baseline()).findings
     assert not [each for each in found if each.rule_id == "SW-SKL-051" and "\ufffd" in each.evidence]
+
+
+@pytest.mark.parametrize("text", [f"sh -c '$(echo a); {GONE}; $(echo b)'", f"eval \"$(echo a)\"; {GONE}", f"eval '$(echo a) && {GONE} && x=$(echo b)'"])
+def test_a_command_between_two_that_print_is_read(text):
+    assert ("SW-SKL-006", 2) in _seen(text)

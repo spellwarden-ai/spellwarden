@@ -1085,9 +1085,25 @@ def _redirects(node: Any, word: Any, around: _Around) -> tuple[list[tuple[str, s
     statement, and the pipe a here-document opens (`cat <<EOF | sh`)."""
     found: list[tuple[str, str, str]] = []
     fed, outer, inner, direct, pipe = None, node, node, True, None
-    for child in node.children:
-        if child.type == "herestring_redirect" and child.named_children:  # `bash <<< '...'`
-            fed = word(child.named_children[-1])
+    given: list[tuple[int, Any]] = []  # each text for the input, by its place: of several the last one holds
+
+    def gives(redirect: Any) -> None:
+        if redirect.type not in ("herestring_redirect", "heredoc_redirect"):
+            return
+        if next((textread.text(kid) for kid in redirect.children if kid.type == "file_descriptor"), "0") == "0":
+            body = redirect if redirect.type == "herestring_redirect" else next((kid for kid in redirect.children if kid.type == "heredoc_body"), None)
+            if body is not None and (body.type == "heredoc_body" or body.named_children):
+                given.append((redirect.start_byte, body))
+        for kid in redirect.children if redirect.type == "heredoc_redirect" else ():  # `<<EOF <<< '...'`
+            gives(kid)
+
+    def last() -> str | None:
+        body = max(given, key=lambda each: each[0])[1] if given else None
+        return None if body is None else textread.text(body) if body.type == "heredoc_body" else word(body.named_children[-1])
+
+    for child in node.children:  # `bash <<< '...'`
+        gives(child)
+    fed = last()
     for above in textread.ancestors(node, around.index):
         if above.type == "redirected_statement":
             if above.children[0] != inner:
@@ -1100,16 +1116,16 @@ def _redirects(node: Any, word: Any, around: _Around) -> tuple[list[tuple[str, s
                     if targets:
                         found.append((descriptor, operator, word(targets[0])))
                 elif child.type == "heredoc_redirect":
-                    if fed is None and direct:
-                        body = next((kid for kid in child.children if kid.type == "heredoc_body"), None)
-                        fed = textread.text(body) if body is not None else fed
+                    if direct:
+                        gives(child)
                     for kid in child.children:  # `cat <<EOF > file`, `cat <<EOF | sh`
                         if kid.type == "file_redirect" and kid.named_children:
                             found.append(("", ">>" if ">>" in textread.text(kid) else ">", word(kid.named_children[-1])))
                         elif kid.type == "pipeline" and direct:
                             pipe = kid
                 elif child.type == "herestring_redirect" and child.named_children:
-                    fed = word(child.named_children[-1])
+                    gives(child)
+            fed = last() if fed is None or direct else fed
         elif above.type in ("pipeline", "list"):
             if above.children[-1] != inner:
                 break
@@ -1240,23 +1256,20 @@ _PRINTED = re.compile(r"\s*(?:\$\(|<\(|`)\s*(?:printf|echo)\s+((?:-[neE]+\s+)*)(
 
 
 def _program_text(step: Step) -> str | None:
-    """The text a command is given to run as shell, None for none. What `$(printf ...)` prints there is such a text too."""
-    text = _given_text(step)
-    printed = _PRINTED.match(text) if text is not None else None
-    return printed[2].replace("\\n", "\n") if printed is not None else text
-
-
-def _given_text(step: Step) -> str | None:
+    """The text a command is given to run as shell, None for none."""
     name, words = step.name, step.words
     if name == "trap":
+        words = words[1:] if words[:1] == ["--"] else words
         return words[0] if len(words) > 1 and words[0] not in ("-", "-l", "-p", "") else None
-    if words and words[0].startswith("<(") and (name in SHELLS or name in ("source", ".")):
-        return words[0]
+    if name in SHELLS or name in ("source", "."):
+        printed = next((word for word in words if word.startswith("<(") and _PRINTED.match(word) is not None), None)
+        if printed is not None:
+            return printed
     if name in SHELLS or name == "su" or name == "runuser":
         for index, word in enumerate(words[:-1]):
             if re.fullmatch(r"-[a-zA-Z]*c", word) or word == "--command":
                 return words[index + 1]
-        if name in SHELLS and step.fed is not None:
+        if name in SHELLS and step.fed is not None and not _has_a_script(step):
             return step.fed
     if name == "eval":
         return " ".join(words)
@@ -1269,8 +1282,37 @@ def _given_text(step: Step) -> str | None:
 _HOLE = re.compile(r"(?<!%)%[sb]")
 
 
+_OF_ITS_OWN = re.compile(r"-[a-zA-Z]*[oO]|--(?:rcfile|init-file)")  # the next word is its value
+_NO_SCRIPT = re.compile(r"-|/dev/(?:stdin|fd/0)|/proc/self/fd/0|.*\$.*", re.S)
+
+
+def _has_a_script(step: Step) -> bool:
+    """`bash a.sh <<< text`: the text is data of a.sh. A name that is not known, and `-s`, leave the text a program."""
+    if not any(kid.type == "herestring_redirect" for kid in step.node.children):
+        return False
+    words = iter(step.words)
+    for word in words:
+        if word[:1] not in ("-", "+") or word == "-":
+            return bool(word) and _NO_SCRIPT.fullmatch(word) is None
+        if re.fullmatch(r"-[a-zA-Z]*s[a-zA-Z]*", word):
+            return False
+        if _OF_ITS_OWN.fullmatch(word):
+            next(words, None)
+    return False
+
+
+_DECODES = re.compile(r"-[nE]*e[neE]*")
+
+
 def written_text(step: Step) -> str | None:
     """The text a command prints from the file itself: `echo`, `printf`, `cat` with a here-document."""
+    text = as_written(step)
+    decodes = text is not None and (step.name == "printf" or step.name == "echo" and any(_DECODES.fullmatch(word) for word in step.words[:3]))
+    return textread.ansi_c(text) if decodes else text
+
+
+def as_written(step: Step) -> str | None:
+    """The same with its signs (`\\n`, `\\x6c`) as they stand."""
     if step.name in ("echo", "printf"):
         words = [word for word in step.words if not re.fullmatch(r"-[neE]+", word)]
         text = " ".join(words)
@@ -1282,7 +1324,7 @@ def written_text(step: Step) -> str | None:
                     step.place.source.meter.tick(size, step.place.path)
                 values = iter(words[1:])
                 text = "".join(_HOLE.sub(lambda _found: next(values, ""), words[0]) for _round in range(rounds))
-        return text.replace("\\n", "\n").replace("\\x27", "'") if step.name == "printf" or "-e" in step.words else text
+        return text
     if step.name in ("cat", "tee") and step.fed is not None:
         return step.fed
     return None
@@ -1328,11 +1370,16 @@ def _inside(step: Step) -> Iterator[Step]:
     program = _program_text(step)
     if program:
         texts.append((program, ""))
+        printed = _PRINTED.match(program)
+        if printed is not None:  # what `$(printf ...)` prints is run too; the text as it stands is read all the same, it may hold more than that
+            texts.append((textread.ansi_c(printed[2]), ""))
     held = written_text(step)
     if held:
         target = target_of(step)
         if step.pipeline is not None and step.pipeline.last_shell > step.stage:
             texts.append((held, ""))
+            if step.name == "echo" and "\\" in held:  # some shells decode the signs without `-e` too
+                texts.append((textread.ansi_c(held), ""))
         elif target:
             texts.append((held, target))
         elif step.pipeline is not None and step.pipeline.names & {"crontab", "at", "batch"}:

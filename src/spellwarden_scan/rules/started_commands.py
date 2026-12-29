@@ -197,7 +197,7 @@ def in_a_text(package: Package, sought: Any) -> Iterator[tuple[str, int, str]]:
     """The commands of shell scripts that stand in a row of a text which a command there runs (`eval $'a\\nb'`, `printf 'a\\nb' | sh`) and that no row of the file
     shows as such."""
     for source in textmap.sources(package):
-        if source.lang != "bash" or "\\" not in source.text or not sought.search(attack_text.with_rows(source.text)):
+        if source.lang != "bash" or "\\" not in source.text or not (sought.search(source.text) or sought.search(attack_text.with_rows(source.text))):
             continue
         rows = source.text.split("\n")
         for step in command_texts.steps_of(source)[0]:

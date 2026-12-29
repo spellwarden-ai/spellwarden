@@ -92,3 +92,8 @@ def test_a_hostile_file_is_read_quickly(piece):
     start = time.perf_counter()
     _given(text)
     assert time.perf_counter() - start < 3.0
+
+
+def test_a_row_of_a_script_does_not_go_on_as_a_value_of_yaml_does():
+    values = given_names._of(Package.build({"SKILL.md": HEAD.encode(), FLOW: b"jobs:\n  a:\n    steps:\n    - run: |\n        TOKEN=$(curl -s \\\n          -d secret=$S)\n        echo $TOKEN\n"}), FLOW)
+    assert list(values["TOKEN"]) == ["$(curl -s \\"]

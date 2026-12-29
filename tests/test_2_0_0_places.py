@@ -70,7 +70,7 @@ def test_a_composer_file_that_does_not_parse_is_read_by_its_texts():
 
 @pytest.mark.parametrize(("path", "rows", "found"), [
     ("a.rst", [".. code:: sh", "", "  a", "", "  b", "c"], [("sh", 3, ["  a", "", "  b"])]), ("a.rst", [".. note:: x", "", "  a"], []), ("a.rst", ["  In a list::", "", "    a", "  b"], [("", 3, ["    a"])]),
-    ("a.adoc", ["[source,ruby]", "----", "a", "----", "", "----", "b", "----"], [("ruby", 3, ["a"]), ("", 7, ["b"])]), ("a.adoc", ["[source,bash]", "Words.", "----", "a"], [("", 4, ["a"])]),
+    ("a.adoc", ["[source,ruby]", "----", "a", "----", "", "----", "b", "----"], [("ruby", 3, ["a"]), ("", 7, ["b"])]), ("a.adoc", ["[source,bash]", "Words.", "----", "a"], [("", 4, ["a"]), ("bash", 2, ["Words."])]),
     ("a.org", ["#+begin_src python", "a", "#+end_src", "b"], [("python", 2, ["a"])]), ("a.txt", ["----", "a", "----"], []),
 ])
 def test_the_blocks_of_a_page(path, rows, found):

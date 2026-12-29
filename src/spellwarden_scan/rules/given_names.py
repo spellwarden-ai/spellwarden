@@ -14,16 +14,19 @@ from spellwarden_scan.rules import put_in
 VALUES = 8  # of one name that are read
 _KNOWN = 40  # of one name that are kept
 _LONG = 4_000  # letters of one value
-_ROWS = 60  # of a value that goes on below its name
 _NAME = r"[A-Za-z_][\w-]{0,80}"
 _TEXT = r"\"(?:[^\"\\\n]|\\.)*+\"|'(?:[^'\n]|'')*+'"
 _LIST = r"\[[^\]\[{\n]*+\]"
-_ROW = re.compile(rf"^(?P<indent>[ \t]*(?:-[ \t]+)?)[\"']?(?P<name>{_NAME})[\"']?[ \t]*[:=](?P<value>[ \t]*(?:{_TEXT}|{_LIST})|(?![ \t]*[{{\[])[^\n]*+)"
+_ROW = re.compile(rf"^(?P<indent>[ \t]*(?:-[ \t]+)?)[\"']?(?P<name>{_NAME})[\"']?[ \t]*(?P<sign>[:=])(?P<value>[ \t]*(?:{_TEXT}|{_LIST})|(?![ \t]*[{{\[])[^\n]*+)"
                   rf"|[{{,]\s*[\"']?(?P<name2>{_NAME})[\"']?[ \t]*[:=][ \t]*(?P<value2>{_TEXT}|{_LIST}|[^\s\"'{{\[][^\n,}}]*+)", re.M)
 _HANDED_ON = re.compile(r">>[ \t]*[\"']?\$\{?GITHUB_(?:ENV|OUTPUT)\b")
 _SETS = re.compile(rf"(?<![\w-])({_NAME})=")
 _ITEM = re.compile(rf"{_TEXT}|[^,\[\]]++")
+_MARK = r"(?:!\S*+[ \t]++|&(?P<anchor>[^\s,\]}]{1,80})[ \t]*+)*+"  # `!!str`, `&name`
+_MARKED = re.compile(rf"[ \t]*+{_MARK}")
 _BLOCK = re.compile(r"[ \t]*[|>][-+\d]*[ \t]*(?:#[^\n]*)?\Z")
+_ALIAS = re.compile(r"[ \t]*\*([^\s,\]}]{1,80})[ \t]*(?:#[^\n]*)?\Z")
+_CLOSED = re.compile(rf"[ \t]*(?:{_TEXT})")
 _OF_AN_INPUT = frozenset({"default", "value"})
 _ONE = re.compile(rf"({_NAME})=(.*)\Z", re.S)
 _IS_READ = re.compile(r"\$\{?([A-Za-z_]\w{0,120})")
@@ -38,19 +41,50 @@ def _bare(value: str) -> str:
     return re.sub(r"\\(.)", lambda found: {"n": "\n", "t": "\t"}.get(found[1], found[1]), text) if quoted[0][0] == '"' else text.replace("''", "'")
 
 
-def _below(rows: list[str], first: int, indent: int) -> str:
-    held = list[str]()
-    for row in rows[first:first + _ROWS]:
-        if row.strip() and len(row) - len(row.lstrip()) <= indent:
+def _depth(row: str) -> int:
+    return len(row) - len(row.lstrip())
+
+
+def _below(rows: list[str], first: int, indent: int) -> list[str]:
+    """The rows that stand further in than the name above them, and one letter more than a value may have where there are more."""
+    held, left = list[str](), _LONG
+    for at in range(first, len(rows)):
+        if left < -1 or rows[at].strip() and _depth(rows[at]) <= indent:
             break
-        held.append(row.strip())
-    return "\n".join(held)
+        held.append(rows[at])
+        left -= len(rows[at].strip()) + 1
+    while left >= -1 and held and not held[-1].strip():
+        held.pop()
+    return held
+
+
+def _folded(rows: list[str]) -> str:
+    """The rows as `>` joins them: a blank for each end of a row, but for an empty row and those that stand further in than the first."""
+    base = min((_depth(row) for row in rows if row.strip()), default=0)
+    text = ""
+    for before_it, row in zip(["", *rows], rows, strict=False):
+        further = _depth(row) > base or _depth(before_it) > base
+        text += ("" if not text else "\n" if not row.strip() or further else "" if text.endswith("\n") else " ") + row.strip()
+    return text
+
+
+def _whole(value: str, rows: list[str], row: int, indent: int) -> list[str]:
+    """What a value that goes on in the rows below it can be: a block, or a text that is folded without a sign for it."""
+    if _BLOCK.match(value) is not None:
+        held = _below(rows, row + 1, indent)
+        plain = "\n".join(each.strip() for each in held)
+        return [plain, _folded(held)] if ">" in value.partition("#")[0] else [plain]
+    if not value.strip() or row + 1 >= len(rows) or not rows[row + 1].strip() or _depth(rows[row + 1]) <= indent or _CLOSED.match(value) is not None:
+        return [_bare(value)]
+    held = [value.strip(), *(each.strip() for each in _below(rows, row + 1, indent))]
+    return [_bare(value), _bare(" ".join(held))]
 
 
 def _pairs(text: str) -> Iterator[tuple[str, str]]:
     """Each name with what is set for it, as the commands name it."""
     rows = text.split("\n")
     row = at = 0
+    anchors = dict[str, list[str]]()
     above: list[tuple[int, str]] = []  # the names that a row stands below, each with how far in it begins
     for found in _ROW.finditer(text):
         if found["name"] is None:
@@ -66,8 +100,16 @@ def _pairs(text: str) -> Iterator[tuple[str, str]]:
                 yield "inputs_" + above[-1][1], _bare(value)
             above.append((indent, name))
             del above[:-20]
-            if _BLOCK.match(value) is not None:
-                yield name, _below(rows, row + 1, indent)
+            marks = _MARKED.match(value)
+            value = value[marks.end():] if marks is not None else value
+            alias = _ALIAS.match(value)
+            whole = anchors.get(alias[1], [""]) if alias is not None else [] if value.lstrip()[:1] == "[" else _whole(value, rows, row, indent) if found["sign"] == ":" else [_bare(value)]
+            if marks is not None and marks["anchor"]:
+                anchors[marks["anchor"]] = whole
+            if len(whole) > 1 or alias is not None or _BLOCK.match(value) is not None:
+                for each in whole:
+                    yield name, each
+                    yield "matrix_" + name, each
                 continue
         if value.lstrip()[:1] == "[":
             for item in _ITEM.findall(value.strip()[1:-1]):
@@ -102,6 +144,9 @@ def _word(value: str, pattern: re.Pattern[str], put: Callable[[re.Match[str]], s
     return ["".join(f'"{part}"' if number % 2 else _quoted(part) for number, part in enumerate(text.split("\0")) if part) or "''" for text in filled.texts], filled.whole
 
 
+_CUT = "\0cut"  # among the values of a name: there is more than is kept
+
+
 def _of(package: Package, path: str) -> dict[str, dict[str, None]]:
     held: dict[str, dict[str, dict[str, None]]] = package.shared.setdefault("given_names", {})
     if path not in held:
@@ -112,8 +157,10 @@ def _of(package: Package, path: str) -> dict[str, dict[str, None]]:
                 package.meter.tick(4 * len(text), path)
             for name, value in _pairs(text):
                 values = held[path].setdefault(name.replace("-", "_"), {})
-                if value and len(value) <= _LONG and len(values) < _KNOWN:
-                    values[value] = None
+                if len(value) > _LONG or len(values) >= _KNOWN and value not in values:
+                    values[_CUT] = None
+                if value and len(values) < _KNOWN:
+                    values[value[:_LONG]] = None
     return held[path]
 
 
@@ -126,7 +173,10 @@ def before(package: Package, path: str, command: str, pattern: re.Pattern[str], 
         if not values:
             continue
         found = dict[str, None]()
+        whole = whole and _CUT not in values
         for value in values:
+            if value == _CUT:
+                continue
             texts, all_of_them = _word(value, pattern, put, put_in.room(package, path))
             whole = whole and all_of_them
             found.update(dict.fromkeys(texts))

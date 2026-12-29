@@ -36,28 +36,37 @@ def _filled(text: str, lang: str, room: put_in.Room) -> put_in.Readings:
     return put_in.readings(text, _PUT_IN, put, room)
 
 
+def _fields(node: yaml.Node | None) -> dict[str, yaml.Node]:
+    return {key.value: value for key, value in node.value if isinstance(key, yaml.ScalarNode)} if isinstance(node, yaml.MappingNode) else {}
+
+
 def _steps(lines: Sequence[str]) -> Iterator[tuple[int, int, str, str, bool]]:
     """`(first line, last line, language, program, whether nothing else reads it)`; each node once, however many places name it. The lines are those of the
     file, found by the place of a letter: the YAML reader takes more letters for the end of a line."""
     starts = [0, *itertools.accumulate(len(line) + 1 for line in lines)]
     text = "\n".join(lines)
-    left, seen = [yaml.compose(text, Loader=yaml.SafeLoader)], set[int]()
+    left, seen = [(yaml.compose(text, Loader=yaml.SafeLoader), "")], set[tuple[int, str]]()
     while left:
-        node = left.pop()
-        if id(node) in seen or not isinstance(node, yaml.MappingNode | yaml.SequenceNode):
+        node, inherited = left.pop()  # with the shell that `defaults` above it names, where that is Python
+        if (id(node), inherited) in seen or not isinstance(node, yaml.MappingNode | yaml.SequenceNode):
             continue
-        seen.add(id(node))
+        seen.add((id(node), inherited))
         if isinstance(node, yaml.SequenceNode):
-            left.extend(reversed(node.value))
+            left.extend((each, inherited) for each in reversed(node.value))
             continue
-        fields = {key.value: value for key, value in node.value if isinstance(key, yaml.ScalarNode)}
-        left.extend(reversed(fields.values()))
+        fields = _fields(node)
+        default = _fields(_fields(fields.get("defaults")).get("run")).get("shell")
+        if isinstance(default, yaml.ScalarNode):
+            inherited = "" if _PYTHON.match(default.value) is None else "python" if _ONLY_PYTHON.match(default.value) is not None else "python and more"
+        left.extend((each, inherited) for each in reversed(fields.values()))
         uses, shell, held = fields.get("uses"), fields.get("shell"), fields.get("with")
         program, lang, alone = None, "", True
         if isinstance(uses, yaml.ScalarNode) and _SCRIPT.match(uses.value) is not None and isinstance(held, yaml.MappingNode):
             program, lang = next((value for key, value in held.value if isinstance(key, yaml.ScalarNode) and key.value == "script"), None), "javascript"
         elif isinstance(shell, yaml.ScalarNode) and _PYTHON.match(shell.value) is not None:
             program, lang, alone = fields.get("run"), "python", _ONLY_PYTHON.match(shell.value) is not None
+        elif shell is None and inherited:
+            program, lang, alone = fields.get("run"), "python", inherited == "python"
         if isinstance(program, yaml.ScalarNode):
             first = bisect.bisect_right(starts, program.start_mark.index) + (program.style in ("|", ">"))
             last = bisect.bisect_right(starts, max(program.start_mark.index, program.end_mark.index - 1))

@@ -104,8 +104,40 @@ def _fenced(rows: Sequence[str], kind: str) -> list[Block]:
     return found
 
 
+_TICKS = re.compile(r"(`{3,})[ \t]*([\w+-]*)[^`]*\Z")
+_ANY_SOURCE = re.compile(r"\[(?:source|listing)\b[^\]]*\]\s*\Z", _I)
+
+
+def _without_rules(rows: Sequence[str]) -> list[Block]:
+    """The other two forms of AsciiDoc: a fence of backticks, and the paragraph right below `[source,sh]`. They are read
+    beside the blocks between two marks."""
+    found: list[Block] = []
+    at = 0
+    while at < len(rows):
+        row, at = rows[at], at + 1
+        ticks = _TICKS.match(row)
+        if ticks is not None:
+            first = at
+            while at < len(rows) and rows[at].rstrip() != ticks[1]:
+                at += 1
+            found.append((ticks[2].lower(), first + 1, list(rows[first:at])))
+            at += 1
+        elif _SOURCE.match(row) is not None or _ANY_SOURCE.match(row) is not None:
+            named = _SOURCE.match(row)
+            while at < len(rows) and (not rows[at].strip() or rows[at].startswith((".", "[")) and _RULE.match(rows[at]) is None):
+                named, at = _SOURCE.match(rows[at]) or named, at + 1
+            first = at
+            while at < len(rows) and rows[at].strip() and _RULE.match(rows[at]) is None and _TICKS.match(rows[at]) is None:
+                at += 1
+            if at > first:
+                found.append((named[1].lower() if named is not None else "", first + 1, list(rows[first:at])))
+    return found
+
+
 def of(path: str, rows: Sequence[str]) -> list[Block]:
     kind = kind_of(path)
+    if kind == "adoc":
+        return [*_fenced(rows, kind), *_without_rules(rows)]
     return [] if not kind else _rst(rows) if kind == "rst" else _fenced(rows, kind)
 
 

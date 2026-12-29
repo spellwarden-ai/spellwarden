@@ -5,6 +5,7 @@ A row is read by the slots of its kind of file (`_kind`), as text and with no pa
 that stands in a comment is read too. `started_commands.of` hands them to the rules that read single commands."""
 from __future__ import annotations
 
+import bisect
 import dataclasses
 import html
 import json
@@ -46,7 +47,30 @@ LISTED = "listed"  # the origin of a source that holds steps of a list as one te
 _UNREAD = "\0"
 _GENERATE = re.compile(r"\s*//go:generate\s+(.+)")
 _GYP = re.compile(r"\A(?:[^<]|<(?!!@?\())*+<!@?\((.+)\)")  # from the first of a row to the last bracket
-_ARGUMENTS = re.compile(r"<string>\s*-\w{0,6}c\s*</string>\s*<string>([^<]{1,20000})</string>", _I)
+_STRING = re.compile(r"<string\b[^<>]*>([^<]{0,20000})</string\s*>", _I)
+_ASIDE = re.compile(r"<!--.*?(?:-->|\Z)|<!\[CDATA\[(.*?)(?:\]\]>|\Z)", re.S)
+_ARRAY = re.compile(r"<key\b[^<>]*>\s*ProgramArguments\s*</key\s*>\s*<array\b[^<>]*>((?:\s*<string\b[^<>]*>[^<]{0,20000}</string\s*>)*+)", _I)
+
+
+def _of_plist(text: str) -> Iterator[tuple[int, str]]:
+    """The text behind `-c`, and the arguments of a program as one command. Comments go, `<![CDATA[...]]>` is the text in it, and both keep their rows."""
+    text = _ASIDE.sub(lambda found: html.escape(found[1]) if found[1] is not None else "\0" * found[0].count("\n"), text)
+
+    ends = [found.start() for found in re.finditer(r"[\n\0]", text)]
+
+    def row(at: int) -> int:
+        return bisect.bisect_left(ends, at) + 1
+
+    before, end = "", 0
+    for found in _STRING.finditer(text):
+        said = html.unescape(found[1]).replace("\0", "")
+        if re.fullmatch(r"\s*-\w{0,6}c\s*", before) is not None and not text[end:found.start()].strip("\0 \t\r\n"):
+            yield row(found.start(1)), said
+        before, end = said, found.end()
+    for array in _ARRAY.finditer(text.replace("\0", " ")):  # of the same length
+        words = [html.unescape(word) for word in _STRING.findall(array[1])]
+        if words and not any(re.fullmatch(r"\s*-\w{0,6}c\s*", word) for word in words):
+            yield row(array.start(1)), " ".join(map(textmap.quote, words))
 _ASKED = 20_000  # letters of one `!{...}` of a command file of Gemini CLI
 _LETTERS = 300_000  # of the commands of one file, so that no file takes the room of another
 _ROW = 100_000  # letters of one row that are read
@@ -202,7 +226,7 @@ def _of(unit: TextFile, kind: str) -> Iterator[tuple[int, str]]:
     elif kind in ("go", "gyp"):
         yield from ((number, _plain(found[1])) for number, row in enumerate(lines, 1) for found in (_GENERATE if kind == "go" else _GYP).finditer(row))
     elif kind == "plist":
-        yield from ((unit.text.count("\n", 0, found.start(1)) + 1, html.unescape(found[1])) for found in _ARGUMENTS.finditer(unit.text))
+        yield from _of_plist(unit.text)
     elif kind == "composer":
         yield from _of_composer(unit.text)
     else:
