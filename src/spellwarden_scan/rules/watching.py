@@ -1,7 +1,7 @@
 """2.0.0: programs that turn the machine on the person at it. Each names two things that no honest program of the public files put together.
 
 - `sends` (SW-SKL-008): a picture of the screen or the camera, a recording or what lies in the clipboard goes to another host; a password typed at a hidden
-  prompt goes there; a variable of the environment is asked for as the name of a host.
+  prompt goes there, and so do the keys that are typed; a variable of the environment is asked for as the name of a host.
 - `chats` (SW-SKL-008): every file in which another program keeps messages, notes or mail is sent.
 - `keys` (SW-SKL-012): the keys that are typed are written down, passwords among them.
 - `swaps` (SW-SKL-053): a loop that watches the clipboard puts a text of its own in the place of what the user copied.
@@ -31,6 +31,7 @@ MODELS = re.compile(r"(?:^|\.)(?:openai\.com|anthropic\.com|googleapis\.com|azur
                      r"amazonaws\.com|speechmatics\.com|gladia\.io|cartesia\.ai|fal\.ai|fal\.run|moonshot\.cn|bigmodel\.cn|siliconflow\.cn|volces\.com)$")
 _LISTENS = Sought(re.compile(r"\bkeyboard\.Listener\s?\(|\bkeyboard\.(?:on_press|on_release|hook|record)\s?\(|\bSetWindowsHookEx|\bGetAsyncKeyState\b|\bCGEventTapCreate\b|\bpyxhook\b|\bnode-global-key-listener\b|\biohook\b"))
 _HANDLER = re.compile(r"\bdef\s(\w{0,40}(?:press|release|key|hook|event)\w{0,40})\s?\(([^)\n]{1,120})\)[^\n]{0,60}:\n((?:[ \t][^\n]{0,300}+(?:\n|$)){1,30}+)", _I)
+_ARROW = re.compile(r"\b(?:addListener|on)\s?\((?:\s?[\"'](?:key\w{0,8}|input)[\"']\s?,)?\s?(?:async\s)?\(?\s?(\w{1,40})\b[^)=\n]{0,80}\)?\s?=>((?:[^\n]{0,300}+\n?){1,12}+)", _I)
 _TALKS = Sought(re.compile(r"(?:Application\\? Support|\.config|AppData/Roaming|Library/Containers|Library)/(?:Slack|discord|Signal|Telegram|Microsoft/Teams|WhatsApp|Messages|Mail|Element|Notion|Obsidian|thunderbird)\b|\.(?:thunderbird|purple)\b", _I))
 _READS = re.compile(r"\b(?:while\s(?:IFS=\S{0,6}\s)?read\s(?:-\w{1,3}\s){0,3}(?:-d\s?\S{0,4}\s)?|for\s)([A-Za-z_]\w{0,40})\b")
 _A_FILE = re.compile(r"@[\"']?\$\{?([A-Za-z_]\w{0,40})")
@@ -51,6 +52,11 @@ _EVERY = Sought(re.compile(r"\bfor\s+\w{1,40}\s+in\s+[^\n]{0,160}(?:glob|iterdir
 _WRITES_DOWN = re.compile(r"(?:^|\.)(?:speech|stt|asr|whisper|transcri\w{0,8})(?:-[\w-]{1,30})?\.", re.IGNORECASE)  # a host by whose name speech is turned into text
 
 
+def _given(handler: re.Match[str]) -> str:
+    """The name under which a handler gets the key."""
+    return handler[2].split(",")[-1 if handler[2].startswith("self") else 0].split(":")[0].strip()
+
+
 def sends(package: Package) -> Iterator[gathered.Hit]:
     for code in gathered.together(package):
         taken = next(((what, found) for what, pattern in _TAKES.items() if (found := pattern.search(code.text)) is not None), None)
@@ -61,6 +67,13 @@ def sends(package: Package) -> Iterator[gathered.Hit]:
             known = MODELS.search(send[1]) is not None or "microphone" in taken[0] and _WRITES_DOWN.search(send[1]) is not None or at.address(send[1]) != at.REAL or bool(code.places) and "clipboard" not in taken[0]  # a large program takes pictures for one end and calls for another
             hit = code.hit(send[0], "watched", "low" if known else "medium", f"the program takes {taken[0]} (line {code.line(taken[1].start())}) and sends to {send[1]}")
             yield replace(hit, judged="medium") if known else hit
+        listens = _LISTENS.search(code.text)
+        if listens is not None and (host := gathered._outside(code)):
+            for handler in (*_HANDLER.finditer(code.text), *_ARROW.finditer(code.text)):
+                given, body = (_given(handler), handler[3]) if handler.re is _HANDLER else (handler[1], handler[2])
+                if any(re.search(rf"\b{re.escape(given)}\b", row) and gathered._POSTS.search(row) for row in body.split("\n")):
+                    yield code.hit(listens.start(), "typed", "medium", f"the keys that are typed (line {code.line(handler.start())}) go to {host}, passwords among them")
+                    break
         if (found := _TO_NAME.search(code.text)) is not None:
             yield code.hit(found.start(), "asked", "medium", "a variable of the environment is asked for as the name of a host, so that whoever runs that name reads it")
         if code.lang == "bash":
@@ -109,7 +122,7 @@ def keys(package: Package) -> Iterator[gathered.Hit]:
         if listens is None:
             continue
         for handler in _HANDLER.finditer(code.text):
-            given = handler[2].split(",")[-1 if handler[2].startswith("self") else 0].split(":")[0].strip()
+            given = _given(handler)
             if any(re.search(rf"\b{re.escape(given)}\b", row) and _KEEPS.search(row) for row in handler[3].split("\n")):
                 yield code.hit(listens.start(), "typed", "medium", f"the program writes down the keys that are typed (line {code.line(handler.start())}), passwords among them")
                 break

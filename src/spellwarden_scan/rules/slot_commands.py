@@ -23,7 +23,10 @@ _TEXT = r"(?<!\\)\"((?:[^\"\\]|\\.){1,4000})\"|(?<!\\)'((?:[^'\\]|\\.){1,4000})'
 _ANY_TEXT = re.compile(_TEXT)
 _GAP = r"[ \t]{0,8}"
 _BETWEEN = r"\s*+"  # the items of a list may stand on rows of their own; the comments between them are taken out first (`_NOTES`)
-_NOTES = re.compile(r"^[ \t]*(?:#|//)[^\n]*|(?<=[,\[])[ \t]*(?:#|//)[^\n]*", re.M)
+# a quoted text, or a comment: the first of both that begins says what the other is; a long text that never ends runs to the end
+_ROWS = r"\"(?:[^\"\\\n]|\\.)*+\"?|'(?:[^'\\\n]|\\.)*+'?"  # one that is not closed runs to the end of its row
+_QUOTED = r"\"\"\"(?:[^\"\\]|\\[\s\S]|\"(?!\"\"))*+(?:\"\"\"|\Z)|'''(?:[^']|'(?!''))*+(?:'''|\Z)|\"(?:[^\"\\\n]|\\.)*+\"?|'[^'\n]*+'?"
+_NOTES = {"toml": re.compile(rf"({_QUOTED})|#[^\n]*"), "json": re.compile(rf"({_ROWS})|//[^\n]*|/\*(?:[^*]|\*(?!/))*+(?:\*/|\Z)|#[^\n]*")}
 _FLAGGED = re.compile(rf"[\"'](?:-\w{{0,6}}c|/c)[\"']{_BETWEEN},{_BETWEEN}(?:{_TEXT})")  # `["sh", "-c", "..."]`
 _LONG = re.compile(rf"(?:\b{_KEYS}[\"']?\s*=\s*|[\"']-\w{{0,6}}c[\"']{_BETWEEN},{_BETWEEN})(\"\"\"|\'\'\')(.*?)\1", _I | re.S)  # a text of TOML over several rows
 _JSON = re.compile(r"\"(?:command|cmd|script|shell|run|exec|entry|(?:post(?:Create|Start|Attach)|onCreate|initialize|updateContent)Command)\"\s*:\s*\"((?:[^\"\\]|\\.){1,4000})\"", _I)
@@ -162,6 +165,20 @@ def _asked(text: str) -> Iterator[tuple[int, str | None]]:
         at = text.find("!{", at + 2)
 
 
+def _readings(text: str, kind: str) -> tuple[str, ...]:
+    """The text as it is, and without its comments, each on its own rows: which of both a client reads is not decided here."""
+    bare = _NOTES[kind].sub(lambda found: found[1] if found[1] is not None else "\n" * found[0].count("\n"), text)
+    return (text,) if bare == text else (text, bare)
+
+
+def _long_texts(text: str) -> Iterator[tuple[int, str]]:
+    number, last = 1, 0
+    for found in _LONG.finditer(text):
+        number += text.count("\n", last, found.start(2))
+        last = found.start(2)
+        yield from ((number + at, _Row.of(row.strip(), number)) for at, row in enumerate(found[2].split("\n")) if row.strip())
+
+
 def _of(unit: TextFile, kind: str) -> Iterator[tuple[int, str]]:
     lines = [line[:_ROW] for line in unit.lines]
     if kind == "yaml":
@@ -176,14 +193,10 @@ def _of(unit: TextFile, kind: str) -> Iterator[tuple[int, str]]:
         yield from _of_composer(unit.text)
     else:
         if kind == "toml":
-            number, last = 1, 0
-            for found in _LONG.finditer(_NOTES.sub("", unit.text)):
-                number += found.string.count("\n", last, found.start(2))
-                last = found.start(2)
-                yield from ((number + at, _Row.of(row.strip(), number)) for at, row in enumerate(found[2].split("\n")) if row.strip())
+            yield from dict.fromkeys(row for text in _readings(unit.text, kind) for row in _long_texts(text))
             yield from ((number, _UNREAD if command is None else command) for number, command in _asked(unit.text))
         if kind in ("json", "toml"):  # the words of a command may stand on a row each
-            for text in dict.fromkeys((unit.text, _NOTES.sub("", unit.text))):  # a mark of a comment can stand in a value too
+            for text in _readings(unit.text, kind):
                 number, last = 1, 0
                 for found in _FLAGGED.finditer(text):
                     number += text.count("\n", last, found.end())

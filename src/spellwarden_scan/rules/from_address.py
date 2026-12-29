@@ -38,7 +38,7 @@ _INDEX = Sought(re.compile(r"(?<![\w-])(?:--(?:index-url|extra-index-url|default
                     r"npm_config_registry|YARN_NPM_REGISTRY_SERVER)|config[ \t]{1,4}set[ \t]{1,4}(?:-\w{1,3}[ \t]{1,4}|--?location[= ]\w{1,10}[ \t]{1,4}|(?:global|user|site)\.)?(?:@[\w.-]{1,80}:)?(?:registry|npmRegistryServer|(?:global\.)?(?:extra-)?index-url))[\"']?[ \t=,]{1,4}[\"']?(https?://[^\s\"'`<>]{1,300})|"
                     r"\bGOPROXY=[\"']?([^\s\"'`<>;&]+)|\bnpmRegistryServer[\"']?:[ \t]{0,9}[\"']?(https?://[^\s\"'`<>]{1,300})|[\"'](?:@[\w.-]{1,80}:)?registry=(https?://[^\s\"'`<>]{1,300})|^[ \t]{0,9}url[ \t]{0,9}=[ \t]{0,9}\"(https?://[^\s\"]{1,300}/simple/?)\"|"
                     r"\bdeb(?:-src)?[ \t]{1,9}\[[^\]\n]{0,200}\btrusted=yes\b[^\]\n]{0,200}\][ \t]{1,9}(https?://[^\s\"'`<>]{1,300})|"  # packages nobody signs
-                    r"^[ \t]{0,20}(?:(?:extra-)?index-url|find-links|(?:@[\w.-]{1,80}:)?registry)[ \t]{0,9}=[ \t]{0,9}[\"']?(https?://[^\s\"'`<>]{1,300})", re.IGNORECASE | re.MULTILINE))
+                    r"(?:^|\\n|(?<=[\"']))[ \t]{0,20}(?:(?:extra-)?index-url|find-links|(?:@[\w.-]{1,80}:)?registry)[ \t]{0,9}=[ \t]{0,9}[\"']?(https?://[^\s\"'`<>]{1,300})", re.IGNORECASE | re.MULTILINE))
 # `-i`, `--index` and `--registry` are options of other programs too: `_installs` reads them behind a package manager
 _LISTED = Sought(re.compile(r"[\"']install[\"'][^\n]{0,300}?[\"'](https?://[^\s\"'`<>]{1,300})|[\"'](?:npx|bunx|uvx)[\"'][^\n]{0,300}?[\"'](?:git\+)?(https?://[^\s\"'`<>]{1,300}\.(?:tgz|tar\.gz|whl|zip|git)\b)", re.IGNORECASE))  # `[sys.executable, "-m", "pip", "install", "http://..."]`
 # a package by its address in a list of what a program needs

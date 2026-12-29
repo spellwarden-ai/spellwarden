@@ -809,6 +809,7 @@ _PS = (("task", re.compile(r"(?i)\bRegister-ScheduledTask\b|\bRegister-Scheduled
        ("service", re.compile(r"(?i)\bNew-Service\b|\bsc(?:\.exe)?\s+create\s+\S")),
        ("runkey", re.compile(r"(?i)(?:Set-ItemProperty|New-ItemProperty|reg(?:\.exe)?\s+add|\bsp\b)[^\n]*(?:CurrentVersion\\Run|Winlogon)")),
        ("startup", re.compile(r"(?i)(?:Copy-Item|Move-Item|copy|xcopy|Out-File|Set-Content|Add-Content|\bcp\b|\.Save\(|CreateShortcut)[^\n]*(?:\\Startup\b|\$\w*startup\w*|shell:startup)")),
+       ("key", re.compile(r"(?i)(?:Copy-Item|Move-Item|Out-File|Set-Content|Add-Content|>>?)[^\n]{0,300}[\\/]\.?ssh[\\/](?:administrators_)?authorized_keys\b")),
        ("wmi", re.compile(r"(?i)(?:Set-WmiInstance|New-CimInstance|Register-WmiEvent)[^\n]*(?:__EventFilter|EventConsumer|FilterToConsumer)")))
 
 

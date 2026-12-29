@@ -58,10 +58,18 @@ def _closes(row: str, kind: str) -> str:
     return row.rstrip()
 
 
+def _under_a_title(rows: Sequence[str], at: int) -> bool:
+    """Whether the dashes on a row can be the line below a title: AsciiDoc takes them for it if both are of about one length."""
+    above = rows[at - 1].rstrip() if at else ""
+    if not rows[at].startswith("-") or above.startswith((".", "[", "//")) or re.search(r"[^\W_]", above) is None:
+        return False
+    return abs(len(above) - len(rows[at].rstrip())) < 2
+
+
 def _fenced(rows: Sequence[str], kind: str) -> list[Block]:
     found: list[Block] = []
     last = {closer: at for at, row in enumerate(rows) if (closer := _closes(row, kind))}
-    language, open_to_the_end, at = "", False, 0
+    language, open_to_the_end, at, twice = "", False, 0, 4 * len(rows)
     while at < len(rows):
         row, at = rows[at], at + 1
         begin = _BEGIN.match(row) if kind == "org" else _RULE.match(row)
@@ -70,11 +78,10 @@ def _fenced(rows: Sequence[str], kind: str) -> list[Block]:
             if row.strip():
                 language = named[1].lower() if named is not None else language if row.startswith((".", "[")) else ""
             continue
-        above = rows[at - 2].rstrip() if at > 1 else ""
-        if kind == "adoc" and above and not above.startswith((".", "[")) and abs(len(above) - len(begin[1])) < 2:
-            continue  # the line below a title of its length
         closer, said = (begin[1].lower(), begin[2].lower()) if kind == "org" else (begin[1], language)
         language = ""
+        if last.get(closer, -1) < at and kind == "adoc" and _under_a_title(rows, at - 1):
+            continue
         if last.get(closer, -1) < at:  # it never ends: it runs to the end of the page, and the blocks in it are read too
             if not open_to_the_end:
                 found.append((said, at + 1, list(rows[at:])))
@@ -85,6 +92,9 @@ def _fenced(rows: Sequence[str], kind: str) -> list[Block]:
             at += 1
         found.append((said, first + 1, list(rows[first:at])))
         at += 1
+        if kind == "adoc" and _under_a_title(rows, first - 1) and twice > 0:  # a title or a block: read as both
+            twice -= at - first
+            at = first
     return found
 
 
