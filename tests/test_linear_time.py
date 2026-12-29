@@ -379,7 +379,7 @@ def test_1_34_0_a4_a_group_of_many_forms_in_one_pipeline_links_in_linear_time():
         assert len(found) == n
         return elapsed
 
-    small, large = run(1_000), run(8_000)
+    small, large = (min(run(n) for _ in range(3)) for n in (1_000, 8_000))  # the best of three: one run alone measured 26 times on a loaded runner
     assert large < max(small, 0.05) * 8 * 3, (small, large)
     assert large < 6 * BUDGET_SECONDS
 
