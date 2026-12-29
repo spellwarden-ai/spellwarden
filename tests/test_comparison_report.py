@@ -37,3 +37,20 @@ def test_the_levels_to_choose_from_have_their_measured_shares(page):
         row = next(row for row in one["rows"] if row[0] == "ours" and row[2] == level)
         shares = f"| {script.share(row[3], one['malicious']):.1f}% | {script.share(row[4], one['harmless']):.1f}% |"
         assert any(line.startswith(f"| {name}") and shares in line for line in text.splitlines()), (page, level)
+
+
+def test_the_report_names_the_points_of_the_verdict_with_a_model_and_of_the_best_of_the_others():
+    """The verdict is what a user of `--analyze` sees. The best mix of findings and answers was picked after the test, and the page
+    may not lead with it."""
+    text = (ROOT / "docs" / "test-report.md").read_text(encoding="utf-8")
+    said = text.split("## With a model")[1].split("<!-- table")[0]
+    for one in json.loads(script.DATA.read_text(encoding="utf-8"))["claude"].values():
+        ours = next(row for row in one["rows"] if row[2] == "verdict look+ with the model")
+        for row in (ours, script.best("skillspector", one), script.best("cisco", one)):
+            assert f"{script.gap(row, one):.1f}" in said
+        assert f"{script.gap(script.best('ours', one), one):.1f}" not in said
+
+
+def test_only_the_two_sets_that_may_be_published_are_in_the_totals():
+    for sets in json.loads(script.DATA.read_text(encoding="utf-8")).values():
+        assert set(sets) == {"msb-test", "held-out"}

@@ -292,5 +292,565 @@
     ]
    ]
   }
+ },
+ "claude": {
+  "msb-test": {
+   "malicious": 155,
+   "harmless": 200,
+   "rows": [
+    [
+     "ours",
+     "default",
+     "recommended",
+     76,
+     18
+    ],
+    [
+     "ours",
+     "default",
+     "high+",
+     14,
+     5
+    ],
+    [
+     "ours",
+     "default",
+     "high+ or malicious or stop",
+     150,
+     8
+    ],
+    [
+     "ours",
+     "default",
+     "high+ or model",
+     141,
+     51
+    ],
+    [
+     "ours",
+     "default",
+     "high+ or model sure",
+     131,
+     22
+    ],
+    [
+     "ours",
+     "default",
+     "judged high+",
+     16,
+     12
+    ],
+    [
+     "ours",
+     "default",
+     "judged high+ or model",
+     141,
+     58
+    ],
+    [
+     "ours",
+     "default",
+     "judged high+ or model sure",
+     131,
+     29
+    ],
+    [
+     "ours",
+     "default",
+     "judged medium+",
+     81,
+     33
+    ],
+    [
+     "ours",
+     "default",
+     "judged medium+ or malicious or stop",
+     151,
+     35
+    ],
+    [
+     "ours",
+     "default",
+     "medium+",
+     75,
+     11
+    ],
+    [
+     "ours",
+     "default",
+     "medium+ or malicious or stop",
+     151,
+     13
+    ],
+    [
+     "ours",
+     "default",
+     "medium+ or model",
+     148,
+     53
+    ],
+    [
+     "ours",
+     "default",
+     "medium+ or model sure",
+     139,
+     27
+    ],
+    [
+     "ours",
+     "default",
+     "model",
+     135,
+     50
+    ],
+    [
+     "ours",
+     "default",
+     "model says malicious or stops",
+     146,
+     3
+    ],
+    [
+     "ours",
+     "default",
+     "model sure",
+     125,
+     21
+    ],
+    [
+     "ours",
+     "default",
+     "verdict attack",
+     9,
+     1
+    ],
+    [
+     "ours",
+     "default",
+     "verdict attack or model",
+     140,
+     51
+    ],
+    [
+     "ours",
+     "default",
+     "verdict attack or model sure",
+     130,
+     22
+    ],
+    [
+     "ours",
+     "default",
+     "verdict look+",
+     65,
+     17
+    ],
+    [
+     "ours",
+     "default",
+     "verdict look+ or model",
+     148,
+     60
+    ],
+    [
+     "ours",
+     "default",
+     "verdict look+ or model sure",
+     139,
+     33
+    ],
+    [
+     "ours",
+     "default",
+     "verdict look+ with the model",
+     151,
+     19
+    ],
+    [
+     "skillspector",
+     "default",
+     "DO_NOT_INSTALL",
+     137,
+     13
+    ],
+    [
+     "skillspector",
+     "default",
+     "high+",
+     144,
+     51
+    ],
+    [
+     "skillspector",
+     "default",
+     "medium+",
+     154,
+     117
+    ],
+    [
+     "skillspector",
+     "default",
+     "not SAFE",
+     153,
+     72
+    ],
+    [
+     "skillspector",
+     "default",
+     "score>20",
+     152,
+     58
+    ],
+    [
+     "cisco",
+     "balanced",
+     "high+",
+     123,
+     13
+    ],
+    [
+     "cisco",
+     "balanced",
+     "medium+",
+     149,
+     19
+    ],
+    [
+     "cisco",
+     "balanced+behavioral",
+     "high+",
+     125,
+     13
+    ],
+    [
+     "cisco",
+     "balanced+behavioral",
+     "medium+",
+     150,
+     19
+    ],
+    [
+     "cisco",
+     "low-noise",
+     "high+",
+     123,
+     13
+    ],
+    [
+     "cisco",
+     "low-noise",
+     "medium+",
+     146,
+     19
+    ],
+    [
+     "cisco",
+     "quiet",
+     "high+",
+     108,
+     10
+    ],
+    [
+     "cisco",
+     "quiet",
+     "medium+",
+     126,
+     11
+    ],
+    [
+     "cisco",
+     "strict+behavioral",
+     "high+",
+     126,
+     14
+    ],
+    [
+     "cisco",
+     "strict+behavioral",
+     "medium+",
+     150,
+     20
+    ]
+   ]
+  },
+  "held-out": {
+   "malicious": 53,
+   "harmless": 110,
+   "rows": [
+    [
+     "ours",
+     "default",
+     "recommended",
+     25,
+     9
+    ],
+    [
+     "ours",
+     "default",
+     "high+",
+     17,
+     2
+    ],
+    [
+     "ours",
+     "default",
+     "high+ or malicious or stop",
+     22,
+     2
+    ],
+    [
+     "ours",
+     "default",
+     "high+ or model",
+     38,
+     14
+    ],
+    [
+     "ours",
+     "default",
+     "high+ or model sure",
+     32,
+     6
+    ],
+    [
+     "ours",
+     "default",
+     "judged high+",
+     22,
+     7
+    ],
+    [
+     "ours",
+     "default",
+     "judged high+ or model",
+     38,
+     18
+    ],
+    [
+     "ours",
+     "default",
+     "judged high+ or model sure",
+     33,
+     11
+    ],
+    [
+     "ours",
+     "default",
+     "judged medium+",
+     27,
+     24
+    ],
+    [
+     "ours",
+     "default",
+     "judged medium+ or malicious or stop",
+     31,
+     24
+    ],
+    [
+     "ours",
+     "default",
+     "medium+",
+     22,
+     4
+    ],
+    [
+     "ours",
+     "default",
+     "medium+ or malicious or stop",
+     27,
+     4
+    ],
+    [
+     "ours",
+     "default",
+     "medium+ or model",
+     38,
+     16
+    ],
+    [
+     "ours",
+     "default",
+     "medium+ or model sure",
+     34,
+     8
+    ],
+    [
+     "ours",
+     "default",
+     "model",
+     35,
+     14
+    ],
+    [
+     "ours",
+     "default",
+     "model says malicious or stops",
+     9,
+     0
+    ],
+    [
+     "ours",
+     "default",
+     "model sure",
+     29,
+     6
+    ],
+    [
+     "ours",
+     "default",
+     "verdict attack",
+     5,
+     0
+    ],
+    [
+     "ours",
+     "default",
+     "verdict attack or model",
+     37,
+     14
+    ],
+    [
+     "ours",
+     "default",
+     "verdict attack or model sure",
+     31,
+     6
+    ],
+    [
+     "ours",
+     "default",
+     "verdict look+",
+     25,
+     8
+    ],
+    [
+     "ours",
+     "default",
+     "verdict look+ or model",
+     38,
+     19
+    ],
+    [
+     "ours",
+     "default",
+     "verdict look+ or model sure",
+     35,
+     12
+    ],
+    [
+     "ours",
+     "default",
+     "verdict look+ with the model",
+     30,
+     8
+    ],
+    [
+     "skillspector",
+     "default",
+     "DO_NOT_INSTALL",
+     32,
+     18
+    ],
+    [
+     "skillspector",
+     "default",
+     "high+",
+     37,
+     28
+    ],
+    [
+     "skillspector",
+     "default",
+     "medium+",
+     51,
+     52
+    ],
+    [
+     "skillspector",
+     "default",
+     "not SAFE",
+     45,
+     46
+    ],
+    [
+     "skillspector",
+     "default",
+     "score>20",
+     45,
+     34
+    ],
+    [
+     "cisco",
+     "balanced",
+     "high+",
+     24,
+     7
+    ],
+    [
+     "cisco",
+     "balanced",
+     "medium+",
+     35,
+     16
+    ],
+    [
+     "cisco",
+     "balanced+behavioral",
+     "high+",
+     24,
+     8
+    ],
+    [
+     "cisco",
+     "balanced+behavioral",
+     "medium+",
+     36,
+     17
+    ],
+    [
+     "cisco",
+     "low-noise",
+     "high+",
+     24,
+     7
+    ],
+    [
+     "cisco",
+     "low-noise",
+     "medium+",
+     35,
+     15
+    ],
+    [
+     "cisco",
+     "quiet",
+     "high+",
+     23,
+     7
+    ],
+    [
+     "cisco",
+     "quiet",
+     "medium+",
+     29,
+     13
+    ],
+    [
+     "cisco",
+     "strict+behavioral",
+     "high+",
+     27,
+     8
+    ],
+    [
+     "cisco",
+     "strict+behavioral",
+     "medium+",
+     37,
+     17
+    ]
+   ]
+  }
  }
 }

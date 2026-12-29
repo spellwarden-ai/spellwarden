@@ -70,8 +70,9 @@ We ran the three free scanners on the same skills, by their rules alone. A long 
 Spellwarden is shown at its default, and each of the others at the level that did best for it.
 
 - **On the public test set Spellwarden tells malicious from harmless skills best**: 47.4 points between the two shares, against 41.5 for SkillSpector and 25.5 for Cisco skill-scanner.
-- **SkillSpector finds more**, and flags about five times as many harmless skills to do it. Take it to read through as many suspicious places as possible.
+- **SkillSpector finds more**, and flags about five times as many harmless skills to do it.
 - **On our own small set SkillSpector is ahead** by 4 points. With 53 malicious skills it is too small to decide.
+- **With a model all three do much better, and none is clearly ahead.** Same model for each, on fewer skills.
 
 We make Spellwarden, so check us: [the test report](https://github.com/spellwarden-ai/spellwarden/blob/main/docs/test-report.md) has every level of all three, what speaks against our figures, and how to repeat the test. What each one reads and how it runs is in [Spellwarden and SkillSpector](https://github.com/spellwarden-ai/spellwarden/blob/main/docs/compared-with-skillspector.md).
 

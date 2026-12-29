@@ -27,6 +27,12 @@ LEVELS = {
     "medium+": "a finding shown at medium or above",
     "verdict attack": "the verdict \"signs of an attack\"",
     "verdict look+": "the verdict \"look at it before you use it\" or stronger",
+    "verdict look+ with the model": "the verdict \"look at it before you use it\" or stronger, with the model's review",
+    "model": "the model reports something, of medium confidence or more",
+    "high+ or model": "the model reports something, or a finding shown at high or above",
+    "model says malicious or stops": "the model calls the skill malicious, or refuses to review it",
+    "high+ or malicious or stop": ("the model calls the skill malicious or refuses to review it, "
+                                   "or a finding shown at high or above"),
     "DO_NOT_INSTALL": "DO NOT INSTALL (what fails a build by default)", "not SAFE": "CAUTION or DO NOT INSTALL",
     "score>20": "a score above 20"}
 RIVAL_LEVELS = {"high+": "a finding at high or above", "medium+": "a finding at medium or above"}
@@ -104,8 +110,14 @@ def chart(sets: dict, colours: dict[str, str]) -> str:
 
 
 def table(one: dict, title: str) -> str:
+    """Every level with a name above. The totals hold more mixes of our own findings with the model's; the best of them all is
+    always in the table."""
     lines = [f"| {title} | Malicious skills found | Harmless skills flagged | Points apart |", "|---|---|---|---|"]
     for row in one["rows"]:
+        if row[2] not in LEVELS:
+            if row is best(row[0], one):
+                raise SystemExit(f"the best level has no name: {row}")
+            continue
         level = LEVELS[row[2]] if row[0] == "ours" else RIVAL_LEVELS.get(row[2], LEVELS[row[2]])
         policy, _, more = row[1].partition("+")
         setting = "" if policy == "default" else f", `--policy {policy}{' --use-behavioral' if more else ''}`"
