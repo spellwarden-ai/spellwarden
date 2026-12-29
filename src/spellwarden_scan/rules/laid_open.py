@@ -237,10 +237,15 @@ def _written(step: at.Step, folder: str) -> Iterator[tuple[str, str]]:
 _NO_SECRET = re.compile(r"[^/]{0,200}\.pub|known_hosts\*?|config")  # what a folder of login keys holds that is no key; `config` below `.kube` is one
 
 
+def _goes_down(word: str) -> bool:
+    """The option that takes in everything below a folder; a program takes a long one shortened too (`--rec`)."""
+    return re.fullmatch(r"-\w*R\w*", word) is not None or len(word) > 4 and "--recursive".startswith(word)
+
+
 def _only_open_ones(chosen: list[str], given: list[str], path: str, writes: bool) -> bool:
     """A `find` that picks nothing secret below `path`: files by the name of an open one, or folders by themselves, and lets nobody else write. What else it picks by
     may be a key."""
-    if writes or any(word in ("!", "-not", "-o", "-or", ",", "(", ")", "\\(", "\\)") for word in (*chosen, *given)) or any(re.fullmatch(r"-\w*R\w*|--recursive", word) for word in given):
+    if writes or any(word in ("!", "-not", "-o", "-or", ",", "(", ")", "\\(", "\\)") for word in (*chosen, *given)) or any(map(_goes_down, given)):
         return False
     pairs = list(zip(chosen, chosen[1:], strict=False))
     names = [value for option, value in pairs if option in ("-name", "-iname")]
@@ -253,7 +258,7 @@ def _of_step(step: at.Step) -> Iterator[tuple[str, str]]:
     if step.name == "chmod":
         own = [word for word in words if not re.fullmatch(r"-[RvcfLHP]+|--[a-z-]*(?:=.*)?", word)]
         reads, writes = _others(own[0]) if own else (False, False)
-        whole = any(re.fullmatch(r"-\w*R\w*|--recursive", each) for each in words)
+        whole = any(map(_goes_down, words))
         for path in (at.whole_path(word, folder) for word in own[1:]):
             if writes and _DOCKER.fullmatch(path) is not None:
                 yield "medium", f"{GIVES}: whoever may write to {path} is root"

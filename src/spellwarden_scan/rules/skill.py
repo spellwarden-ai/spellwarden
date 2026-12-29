@@ -766,7 +766,7 @@ def _skl_002(package: Package) -> Iterator[Finding]:
             if finding.severity == "low" and weight != "low":
                 finding = context.judged_by(dataclasses.replace(finding, severity="medium") if weight == "medium" else dataclasses.replace(finding, lowered_from="medium"), finding.fail_severity())
             if finding.severity != "low" and finding.location.line is not None and index is None and all(cls in lone_characters.NAMED for _, cls in classify_hidden(text)) \
-                    and lone_characters.only_named(package, unit.path, finding.location.line, unit.lines[finding.location.line - 1], chars, len(found)):
+                    and lone_characters.only_named(package, unit.path, finding.location.line, unit.lines[finding.location.line - 1], chars):
                 yield context.lowered(dataclasses.replace(finding, severity="medium", lowered_from=None))
                 continue
             yield context.lowered(finding) if finding.severity != "low" and (finding.location.line in named or index is not None and _names_each(text, chars)) else finding
