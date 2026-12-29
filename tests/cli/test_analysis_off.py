@@ -5,6 +5,8 @@ from __future__ import annotations
 import pytest
 from analyzer_repo import FILES, FORMATS, GOLDEN, scan, settled, wire
 
+pytestmark = pytest.mark.usefixtures("fails_at_high")
+
 
 @pytest.mark.parametrize("fmt", FORMATS)
 def test_a_scan_without_analyze_is_byte_identical_to_the_one_before(make_repo, run_cli, tmp_path, monkeypatch, fmt):

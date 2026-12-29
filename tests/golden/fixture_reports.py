@@ -107,7 +107,7 @@ def build_repo(source: str, dest: Path) -> Path:
 
 
 def scan_argv(repo: Path, out: Path, formats: Sequence[tuple[str, str]], extra: Sequence[str] = ()) -> list[str]:
-    argv = ["scan", str(repo), "--as-of", AS_OF, "--no-telemetry", "--no-probe", "--quiet", *extra]
+    argv = ["scan", str(repo), "--fail-on", "high", "--as-of", AS_OF, "--no-telemetry", "--no-probe", "--quiet", *extra]
     for fmt, name in formats:
         argv += ["--format", fmt, "--output", str(out / name)]
     return argv

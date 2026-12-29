@@ -22,7 +22,7 @@ from spellwarden_cli.output import FORMATS, attestation, markdown, write_stdout
 from spellwarden_cli.presets import PRESETS
 from spellwarden_cli.report import LockState, Notice, Report
 from spellwarden_cli.secret import Credentials, Secret, read_credentials, take_secret
-from spellwarden_cli.settings import FAIL_ON, Flags, SettingsError, load_settings
+from spellwarden_cli.settings import FAIL_ON, RECOMMENDED, Flags, SettingsError, load_settings
 
 
 MODEL_KEY_VARIABLE = "SPELLWARDEN_MODEL_KEY"  # 1.17.0 (spec 11.3): the analyzer's key, from the environment only
@@ -85,7 +85,9 @@ def _add_scan(commands) -> None:
                       help="text (default), json, sarif, markdown, gitlab-codequality, cyclonedx, html, attestation, "
                            "attestation-predicate, attestation-type or attestation-subjects; repeatable")
     scan.add_argument("--output", action=_OutputAction, metavar="FILE", help="the file the preceding --format writes")
-    scan.add_argument("--fail-on", choices=FAIL_ON, default=None, help="fail at this severity or worse (default: high)")
+    scan.add_argument("--fail-on", choices=FAIL_ON, default=None,
+                      help="fail at this severity or worse; recommended (the default) fails at high or worse, and in "
+                      "skills and instruction files also on a finding shown at medium")
     # 1.18.0: the severities of named rules (`presets.ROWS`); no preset, or balanced, is the scanner's behaviour without presets
     scan.add_argument("--preset", choices=PRESETS, default=None,
                       help="strict, balanced or low-noise: raise or lower named rules (default: none, each rule's own)")
@@ -286,7 +288,7 @@ def _scan_report(args: argparse.Namespace, context, credentials: Credentials,
     from spellwarden_cli import ci
 
     as_of = args.as_of or datetime.now(UTC).date()
-    fail_on = args.fail_on or "high"
+    fail_on = args.fail_on or RECOMMENDED
     root = os.path.abspath(args.path)
     caller = tuple(getattr(args, "notices", ()))
     if not os.path.isdir(root):

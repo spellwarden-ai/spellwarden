@@ -43,6 +43,7 @@ from spellwarden_cli.report import (
     Report,
     ReportFinding,
     by_opinion,
+    level_words,
     lowered_note,
     member_text,
     opinion_line,
@@ -98,7 +99,8 @@ def _verdict(report: Report) -> tuple[str, str]:
     """The class and the words of the outcome. A scan that passed with a server judged only in part has the class of an incomplete
     one; the words decide it, so that the two cannot part."""
     code = report.exit_code()
-    words = {0: passed(report), 1: f"failed at {report.fail_on}", 2: "incomplete: some agent content could not be scanned",
+    words = {0: passed(report), 1: f"failed at {level_words(report.fail_on)}",
+             2: "incomplete: some agent content could not be scanned",
              3: f"failed: the lock file is {report.lock.status}"}[code]
     outcome = "incomplete" if code == 0 and words != "passed" else _OUTCOME[code]
     return outcome, f"{words}; exit code {code}"

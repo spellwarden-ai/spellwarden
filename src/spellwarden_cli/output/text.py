@@ -23,6 +23,7 @@ from spellwarden_cli.report import (
     ReportFinding,
     by_opinion,
     left_out,
+    level_words,
     lowered_note,
     member_text,
     opinion_line,
@@ -50,7 +51,7 @@ def _summary(report: Report) -> str:
     in_tests = sum(1 for rf in report.unsuppressed() if rf.in_tests)  # 1.28.0 (spec 5.2): M, the marked open findings
     code = report.exit_code()
     if code == 1:
-        verdict = f"failed at {report.fail_on}"
+        verdict = f"failed at {level_words(report.fail_on)}"
     elif code == 3:
         verdict = f"lock file {report.lock.status}"
     elif code == 2:

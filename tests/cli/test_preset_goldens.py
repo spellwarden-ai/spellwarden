@@ -8,6 +8,8 @@ from pathlib import Path
 
 import pytest
 
+pytestmark = pytest.mark.usefixtures("fails_at_high")
+
 ROOT = Path(__file__).resolve().parents[2]
 _spec = importlib.util.spec_from_file_location("record_1_18_0", ROOT / "tests" / "golden" / "record_1_18_0.py")
 record = importlib.util.module_from_spec(_spec)

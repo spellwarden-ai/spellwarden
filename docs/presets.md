@@ -3,7 +3,7 @@
 `--preset strict|balanced|low-noise` (since 1.18.0), the setting `preset` in `.spellwarden/config.yml` and the variable `SPELLWARDEN_PRESET` change the severity of named rules, or leave a rule's findings out of the reports, from the table below. As for every setting, the flag wins over the environment, which wins over the file; without any of them there is no preset.
 
 - **`balanced`** is each rule's own severity: the scanner's behaviour without a preset. With `balanced`, or no preset, nothing changes at all: every report and exit code is the one a scan without presets writes, with no notice and no added field.
-- **`strict`** raises the medium rules that describe a direct risk (credentials, code execution, exfiltration paths, authentication) to high, so they fail at the default `--fail-on high`, and the low metadata rules to medium. Since 2.0.0 it also raises the milder findings of the rules that weigh what they find ([what a finding weighs](rules.md#what-a-finding-weighs-since-200)). It turns nothing off.
+- **`strict`** raises the medium rules that describe a direct risk (credentials, code execution, exfiltration paths, authentication) to high, so they fail a scan at every level but `critical` and `never`, and the low metadata rules to medium. Since 2.0.0 it also raises the milder findings of the rules that weigh what they find ([what a finding weighs](rules.md#what-a-finding-weighs-since-200)). It turns nothing off.
 - **`low-noise`** turns off the rules about metadata, format or protocol age that fire on most benign content, and lowers to low the medium rules whose pattern is common in benign skills and configurations.
 
 What a preset never does, whatever its table says:

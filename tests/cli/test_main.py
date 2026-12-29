@@ -31,12 +31,12 @@ def test_version(run_cli):
                                        f"({entries})\n", "")
 
 
-def test_findings_fail_at_high_by_default_and_never_passes(make_repo, run_cli, tmp_path):
+def test_a_high_finding_fails_by_default_and_never_passes(make_repo, run_cli, tmp_path):
     repo = _repo(make_repo, tmp_path)
     code, out, _ = run_cli(["scan", str(repo), "--as-of", "2026-12-01"])
     assert code == 1
     assert "high SW-SKL-007 skills/deploy/run.sh:1 Remote script piped to a shell" in out
-    assert out.rstrip().endswith("1 findings (0 critical, 1 high, 0 medium, 0 low), 0 accepted; failed at high\n" + REPORT_LINE)
+    assert out.rstrip().endswith("1 findings (0 critical, 1 high, 0 medium, 0 low), 0 accepted; failed at the recommended level\n" + REPORT_LINE)
     assert run_cli(["scan", str(repo), "--fail-on", "never"])[0] == 0
     assert run_cli(["scan", str(repo), "--fail-on", "critical"])[0] == 0
     assert run_cli(["scan", str(repo)], env={"SPELLWARDEN_FAIL_ON": "never"})[0] == 0
@@ -104,7 +104,7 @@ def test_formats_pair_with_outputs_and_at_most_one_goes_to_stdout(make_repo, run
     out = tmp_path / "deep" / "r.json"
     code, stdout, stderr = run_cli(["scan", str(repo), "--format", "json", "--output", str(out), "--format", "text"])
     assert code == 1 and json.loads(out.read_text())["exit_code"] == 1
-    assert "failed at high" in stdout and "wrote the json report" in stderr
+    assert "failed at the recommended level" in stdout and "wrote the json report" in stderr
     assert run_cli(["scan", str(repo), "--format", "json", "--format", "text"])[0] == 2
     assert run_cli(["scan", str(repo), "--output", "x.json"])[0] == 2
     assert run_cli(["scan", str(repo), "--format", "yaml"])[0] == 2

@@ -43,6 +43,7 @@ from spellwarden_cli.report import (
     Report,
     ReportFinding,
     by_opinion,
+    level_words,
     lowered_note,
     member_text,
     opinion_line,
@@ -180,7 +181,7 @@ def _verdict(report: Report) -> str:
     if code == 2:
         return "incomplete: some agent content could not be scanned"
     if code == 1:
-        return f"failed at {report.fail_on}"
+        return f"failed at {level_words(report.fail_on)}"
     if code == 3:
         return "failed: the lock file is out of date"
     return passed(report)

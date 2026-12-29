@@ -17,6 +17,8 @@ from spellwarden_scan import advisories as engine
 from spellwarden_scan.identity import nested_skill_roots, package_files, package_sha256
 from spellwarden_cli import advisories, ci
 
+pytestmark = pytest.mark.usefixtures("fails_at_high")
+
 REPO = "https://github.com/example-org/fixture-skills"
 COMMIT = "a" * 40
 FIRST, SECOND, THIRD = "x_SWA-2026-0001", "x_SWA-2026-0002", "x_SWA-2026-0003"

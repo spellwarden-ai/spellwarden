@@ -299,7 +299,7 @@ def test_c1_a_report_of_a_repository_with_agent_cards_validates_against_the_1_0_
         (tmp_path / "repo" / relative).parent.mkdir(parents=True, exist_ok=True)
         (tmp_path / "repo" / relative).write_text(content, encoding="utf-8")
     written = tmp_path / "report.json"
-    code = main(["scan", str(tmp_path / "repo"), "--format", "json", "--output", str(written), "--no-telemetry"])
+    code = main(["scan", str(tmp_path / "repo"), "--fail-on", "high", "--format", "json", "--output", str(written), "--no-telemetry"])
     report = json.loads(written.read_text(encoding="utf-8"))
     assert code == 1 and {f["rule_id"] for f in report["findings"]} >= {"SW-A2A-002", "SW-A2A-004", "SW-A2A-012"}
     assert len(report["agents"]) == 2 and "a2a_not_card" in {n["code"] for n in report["notices"]}

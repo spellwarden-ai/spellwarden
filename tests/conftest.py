@@ -501,3 +501,13 @@ def as_of_1_39_0(path: str, text: str) -> str:
             assert text.count(old) == 1
             text = text.replace(old, new)
     return text
+
+
+@pytest.fixture
+def fails_at_high(monkeypatch):
+    """The default of `--fail-on` before 2.0.0: for tests of what a scan finds and writes, and for the records of releases before
+    it. The default itself is held by test_2_0_0_recommended_level.py."""
+    from spellwarden_cli import main, settings, workstation
+
+    for module in (main, settings, workstation):
+        monkeypatch.setattr(module, "RECOMMENDED", "high")

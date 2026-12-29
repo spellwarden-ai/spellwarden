@@ -19,7 +19,7 @@
     "lock": {"$ref": "#/$defs/lock"},
     "notices": {"type": "array", "items": {"$ref": "#/$defs/notice"}},
     "errors": {"type": "array", "items": {"$ref": "#/$defs/error"}},
-    "fail_on": {"enum": ["critical", "high", "medium", "low", "never"]},
+    "fail_on": {"enum": ["recommended", "critical", "high", "medium", "low", "never"]},
     "exit_code": {"enum": [0, 1, 2, 3]},
     "connected": {"$ref": "#/$defs/connected"},
     "capabilities": {"type": "array", "description": "With --capabilities (scanner 2.0.0): what each skill can do, as facts. Never a finding, never part of the exit code.",

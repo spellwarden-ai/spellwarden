@@ -21,7 +21,7 @@ AS_OF = ("--as-of", "2026-11-17")
 ID_TOKEN = "id.jwt." + "x" * 20
 BASTION = "#!/bin/sh\nssh deploy@bastion.staging.example\n"
 # Every test here is an example on SW-SKL-006, SW-SKL-009 and SW-SKL-031: their rows are the fixture's, whatever the table holds
-pytestmark = pytest.mark.usefixtures("example_rows")
+pytestmark = pytest.mark.usefixtures("example_rows", "fails_at_high")
 
 
 def severities(report: dict) -> dict[str, tuple[str, str | None]]:

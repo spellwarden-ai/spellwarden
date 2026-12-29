@@ -118,6 +118,7 @@
   "path": "report.fail_on",
   "type": "string",
   "enum": [
+   "recommended",
    "critical",
    "high",
    "medium",

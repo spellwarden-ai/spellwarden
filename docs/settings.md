@@ -4,7 +4,7 @@
 version: 1
 include: []                 # globs; empty means every file of the file set
 exclude: ["tests/fixtures/**"]
-fail-on: high
+fail-on: recommended         # or critical, high, medium, low, never; see "What fails a scan"
 probe: false
 telemetry: true
 instructions: true           # instruction files; see "Instruction files"

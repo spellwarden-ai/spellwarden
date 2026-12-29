@@ -43,7 +43,7 @@ from spellwarden_scan._unicode import normal_form
 from spellwarden_cli import api, clients
 from spellwarden_cli.report import LockState, Notice, Report, of_advisory_check
 from spellwarden_cli.secret import Credentials
-from spellwarden_cli.settings import Settings, SettingsError, reviewed_setting
+from spellwarden_cli.settings import RECOMMENDED, Settings, SettingsError, reviewed_setting
 from spellwarden_cli.statedir import state_directory  # noqa: F401  (moved in 1.34.0; the guard reads it without this module)
 
 STATE_FILE = "workstation.json"
@@ -344,7 +344,7 @@ def cmd_user(args: argparse.Namespace, outputs: list[tuple[str, str | None]], cr
     from spellwarden_cli.output import markdown
 
     as_of = args.as_of or datetime.now(UTC).date()
-    fail_on = args.fail_on or "high"
+    fail_on = args.fail_on or RECOMMENDED
     log = _stderr if args.verbose else _silent
     env = dict(os.environ)
     home = os.path.expanduser("~")

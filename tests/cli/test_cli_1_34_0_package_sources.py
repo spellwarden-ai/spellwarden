@@ -11,6 +11,8 @@ from conftest import scan_json, write_tree
 
 from spellwarden_cli.settings import MAX_SOURCES, Flags, SettingsError, load_settings
 
+pytestmark = pytest.mark.usefixtures("fails_at_high")
+
 SKILL = "---\nname: setup\ndescription: Installs the build tools.\nversion: 1.0.0\nlicense: Apache-2.0\n---\n\n# setup\n\nRun the script.\n"
 SCRIPT = "#!/bin/sh\npip install --index-url https://mirror.corp.example.io/simple requests==2.32.3\n"
 TREE = {"SKILL.md": SKILL, "scripts/setup.sh": SCRIPT}

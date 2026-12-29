@@ -20,6 +20,8 @@ from spellwarden_scan import RULES_VERSION, __version__
 
 from spellwarden_cli import dependencies, manifest_files, net, osv_api, osv_db
 
+pytestmark = pytest.mark.usefixtures("fails_at_high")
+
 ROOT = Path(__file__).resolve().parents[2]
 LOCK = json.dumps({"lockfileVersion": 3, "packages": {"": {"name": "sw-fixture-app"},
                                                       "node_modules/sw-fixture-left": {"version": "1.2.0"}}}, indent=2) + "\n"

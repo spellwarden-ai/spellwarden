@@ -45,7 +45,7 @@ def build_repo(dest: Path) -> Path:
 def scan(repo: Path, out: Path) -> int:
     from spellwarden_cli.main import main
 
-    argv = ["scan", str(repo), "--as-of", AS_OF, "--no-telemetry", "--quiet"]
+    argv = ["scan", str(repo), "--fail-on", "high", "--as-of", AS_OF, "--no-telemetry", "--quiet"]
     for fmt, name in OUTPUTS:
         argv += ["--format", fmt, "--output", str(out / name)]
     return main(argv)

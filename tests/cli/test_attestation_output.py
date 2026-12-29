@@ -25,6 +25,8 @@ from spellwarden_cli.output import attestation as output
 from spellwarden_cli.report import AgentReport, Notice, ReportFinding
 from spellwarden_cli.settings import Settings
 
+pytestmark = pytest.mark.usefixtures("fails_at_high")
+
 ROOT = Path(__file__).resolve().parents[2]
 SKILL = "---\nname: {name}\ndescription: Does {name}.\nversion: 1.0.0\nlicense: Apache-2.0\n---\n\nRun it.\n"
 AS_OF = "2026-12-21"

@@ -14,6 +14,8 @@ from skill_recall_builders import BUILDERS
 from skill_recall_regression_cases import GIT_ENV, SCAN_FLAGS, USER_SCAN_FLAGS, USER_VARIABLES, load, materialise, matches, show, verdict
 from weights_1_49_0 import weighed_as_1_49_0  # noqa: F401  (2.0.0 lowered some severities: see there)
 
+pytestmark = pytest.mark.usefixtures("fails_at_high")
+
 CASES = load()
 SPEED = float(os.environ.get("SPELLWARDEN_SPEED_FACTOR", "1"))
 

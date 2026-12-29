@@ -16,13 +16,14 @@ from dataclasses import dataclass, field
 from urllib.parse import urlsplit
 
 from spellwarden_cli import paths, presets, safe_yaml
+from spellwarden_cli.report import RECOMMENDED
 from spellwarden_scan.glob import glob_match
 from spellwarden_scan.relpath import UnsafePath, contain
 from spellwarden_scan.rules.agent_settings import MAX_HOSTS, host_problem
 from spellwarden_scan.rules.package_sources import MAX_SOURCES, valid_source
 
 CONFIG_PATH = ".spellwarden/config.yml"
-FAIL_ON = ("critical", "high", "medium", "low", "never")
+FAIL_ON = (RECOMMENDED, "critical", "high", "medium", "low", "never")
 _KEYS = ("version", "include", "exclude", "fail-on", "probe", "telemetry", "connected", "a2a", "instructions", "preset", "osv",
          "reviewed", "package_sources", "advisories", "model_hosts", "capabilities")
 _A2A_KEYS = ("cards", "keys", "agents", "policy")
@@ -105,7 +106,7 @@ class A2a:
 class Settings:
     include: tuple[str, ...] = ()
     exclude: tuple[str, ...] = ()
-    fail_on: str = "high"
+    fail_on: str = RECOMMENDED
     probe: bool = False
     probe_private: bool = False
     telemetry: bool = True
@@ -185,7 +186,7 @@ def load_settings(root: str, *, config: str | None, flags: Flags, env: Mapping[s
         named_read = connected_read
     else:
         base_mapping = mapping
-    fail_on = flags.fail_on or _env_choice(env, "SPELLWARDEN_FAIL_ON") or values.get("fail-on") or "high"
+    fail_on = flags.fail_on or _env_choice(env, "SPELLWARDEN_FAIL_ON") or values.get("fail-on") or RECOMMENDED
     probe = _first(flags.probe, _env_flag(env, "SPELLWARDEN_PROBE"), values.get("probe"), False)
     probe_private = _first(flags.probe_private, _env_flag(env, "SPELLWARDEN_PROBE_PRIVATE"), False)
     # Telemetry is off when any source says so (spec 6.10: "off with any of").

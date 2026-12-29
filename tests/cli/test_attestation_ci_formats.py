@@ -19,6 +19,8 @@ from spellwarden_scan import jcs_canonicalize
 from spellwarden_cli.output import FORMATS
 from spellwarden_cli.output import attestation as output
 
+pytestmark = pytest.mark.usefixtures("fails_at_high")
+
 FOUR = ("attestation", "attestation-predicate", "attestation-type", "attestation-subjects")
 SUBJECT_LINE = re.compile(r"[0-9a-f]{64}  \S.*")
 INSECURE = {".mcp.json": json.dumps({"mcpServers": {"plain": {"url": "http://plain.example.com/mcp"}}})}

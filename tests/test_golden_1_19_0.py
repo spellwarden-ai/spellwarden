@@ -154,7 +154,7 @@ def test_each_report_is_the_1_19_0_report_or_a_checked_superset_of_it(root, tmp_
 def test_scan_user_of_each_fixture_home_is_the_1_19_0_report_but_for_the_new_rows(system, tmp_path):
     old = json.loads(HOMES_PATH.read_text(encoding="utf-8"))["homes"][system]
     home = record.homes.make_home(tmp_path, system)
-    report, _ = userscan.scan(str(home), record.PLATFORMS[system], {}, settings=Settings(telemetry=False),
+    report, _ = userscan.scan(str(home), record.PLATFORMS[system], {}, settings=Settings(fail_on="high", telemetry=False),
                               as_of=date.fromisoformat(record.HOME_AS_OF), inventory=False)
     new = record.normalised_home_report(json_out.render(report))
 

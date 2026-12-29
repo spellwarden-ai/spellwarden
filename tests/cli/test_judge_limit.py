@@ -602,7 +602,7 @@ def test_the_exit_codes(monkeypatch, wire, make_repo, run_cli, tmp_path):  # noq
         if "SW-MCP-011" in {finding["rule_id"] for finding in report["findings"]}:
             break
     assert code == 1 and "not_judged" in report["probes"][0] and report["errors"] == []
-    assert verdict_of() == "1: failed at high"
+    assert verdict_of() == "1: failed at the recommended level"
 
 
 def test_a_report_without_such_a_server_has_none_of_the_words(wire, make_repo, run_cli, tmp_path):  # noqa: F811

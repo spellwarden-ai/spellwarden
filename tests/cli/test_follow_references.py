@@ -12,6 +12,8 @@ from test_base_revision import codes, github_env, scan
 
 from spellwarden_cli import net, references
 
+pytestmark = pytest.mark.usefixtures("fails_at_high")
+
 SCHEMAS = Path(__file__).resolve().parents[2] / "schemas"
 FILE = ".claude/skills/rep/SKILL.md"
 LOCK = ".spellwarden/lock.json"

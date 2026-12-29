@@ -56,6 +56,7 @@ def test_escape_html_writes_text_that_cannot_become_markup():
     assert escape.html("a​b‮c\x07d\x85e\tf\ng") == "a\\u{200B}b\\u{202E}c\\x07d\\x85e\\tf\\ng"
 
 
+@pytest.mark.usefixtures("fails_at_high")
 def test_the_fixture_with_script_and_markup_shows_them_as_text(tmp_path):
     text = record.html_report(tmp_path)
     golden = (record.GOLDEN / "html-escape.html").read_bytes().replace(b"\r\n", b"\n").decode("utf-8")

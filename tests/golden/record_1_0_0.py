@@ -40,7 +40,7 @@ def build_repo(dest: Path) -> Path:
 def scan(repo: Path, out: Path, *, locked: bool = True) -> int:
     from spellwarden_cli.main import main
 
-    argv = ["scan", str(repo), "--as-of", AS_OF, "--no-telemetry"]
+    argv = ["scan", str(repo), "--fail-on", "high", "--as-of", AS_OF, "--no-telemetry"]
     if locked:
         argv.append("--locked")
     for fmt, name in OUTPUTS:

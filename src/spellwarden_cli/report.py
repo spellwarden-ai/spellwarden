@@ -401,6 +401,27 @@ def fail_severity(finding: Finding) -> str:
     return finding.fail_severity()  # the engine's own answer (review N2 of round 2)
 
 
+RECOMMENDED = "recommended"  # the level of `--fail-on` that is the default since 2.0.0
+
+
+def fails(row: ReportFinding, fail_on: str) -> bool:
+    """Whether an open finding fails a scan at `fail_on`. A severity: one judged at it or worse (`fail_severity`). 2.0.0,
+    `recommended`: one judged high or worse, and one of a skill rule that is shown at medium or worse, whatever a preset raised it
+    to. That is the level with the largest distance between malicious skills stopped and harmless ones; it was measured on skills
+    only, so nothing else fails at medium."""
+    if fail_on == "never":
+        return False
+    judged = SEVERITY_RANK[fail_severity(row.finding)]
+    if fail_on != RECOMMENDED:
+        return judged <= SEVERITY_RANK[fail_on]
+    shown = max(SEVERITY_RANK[row.finding.severity], SEVERITY_RANK[row.preset_from or row.finding.severity])
+    return judged <= SEVERITY_RANK["high"] or row.finding.rule_id.startswith("SW-SKL-") and shown <= SEVERITY_RANK["medium"]
+
+
+def level_words(fail_on: str) -> str:
+    return "the recommended level" if fail_on == RECOMMENDED else fail_on
+
+
 def lowered_note(finding: Finding, suppressed: bool = False) -> str | None:
     """1.29.1 (review of 1.29.0, item a; owner decision 1): the sentence the text, Markdown and HTML reports write under a finding
     that `rules.context` lowered, None for every other finding (so a report without one is unchanged). Engine words only; a
@@ -521,10 +542,9 @@ class Report:
         if self.errors:
             return 2
         if self.fail_on != "never":
-            limit = SEVERITY_RANK[self.fail_on]
             exempt = self.exempt_items()
             # 1.47.0: a finding of the registry gate counts for every item: the organisation's own registry gave the answer
-            if any(SEVERITY_RANK[fail_severity(rf.finding)] <= limit for rf in self.unsuppressed()
+            if any(fails(rf, self.fail_on) for rf in self.unsuppressed()
                    if rf.item not in exempt or rf.finding.rule_id in GATE_RULE_IDS):
                 return 1
         if self.lock.status in ("stale", "absent"):

@@ -11,7 +11,7 @@
     "include": {"type": "array", "items": {"type": "string", "minLength": 1, "maxLength": 4096}, "maxItems": 10000,
                 "description": "Globs on scan-root-relative POSIX paths; ** matches across directories. Empty means every file."},
     "exclude": {"type": "array", "items": {"type": "string", "minLength": 1, "maxLength": 4096}, "maxItems": 10000},
-    "fail-on": {"enum": ["critical", "high", "medium", "low", "never"]},
+    "fail-on": {"enum": ["recommended", "critical", "high", "medium", "low", "never"]},
     "probe": {"type": "boolean"},
     "osv": {"type": "boolean",
             "description": "Needs scanner 1.31.0 or later; older scanners refuse the file. Look the dependencies up at OSV.dev (off by default); each package name and version is sent to OSV.dev, a Google service. SPELLWARDEN_OSV and --osv or --no-osv override it; on a pull or merge request it is read from the base revision, and the lookup is off on a request from a fork or Dependabot."},
