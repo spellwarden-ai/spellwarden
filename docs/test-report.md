@@ -79,7 +79,7 @@ Each scanner can also ask a language model. We gave all three the same one, Clau
 
 In Spellwarden the model is off until you name an endpoint, and it only advises: it never changes what fails a scan. What you see is the verdict on each skill, and that is the row to compare. It came to 87.9 points on the public set, against 87.3 for Cisco skill-scanner and 81.9 for SkillSpector. On our own small set it came to 49.3, behind Cisco skill-scanner with 54.4 and SkillSpector with 54.0. Each of these gaps is small enough to be chance.
 
-The rows in bold are the best of each scanner, picked after the test. For Spellwarden that is a different row on each set, and it had the most rows to pick from, so do not read them as a lead.
+The rows in bold are the best of each scanner, picked after the test. For Spellwarden that is a different row on each set, and it had the most rows to pick from, so do not read them as a lead. The tables leave out the other ways to mix Spellwarden's findings with the model's answers. None of them did better, and their totals are in [`benchmarks/comparison.json`](../benchmarks/comparison.json).
 
 <!-- table claude msb-test -->
 | Public test set, 155 malicious and 200 harmless | Malicious skills found | Harmless skills flagged | Points apart |
