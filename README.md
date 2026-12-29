@@ -60,18 +60,16 @@ Expect a few findings to read the first time: 13 in 100 ordinary public skills f
 
 ## How it compares
 
-We ran the three free scanners on the same skills, by their rules alone. A long line is good: many malicious skills found, few harmless ones flagged.
+We ran the three free scanners on the same public test set, by their rules alone. A longer bar is always better.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/spellwarden-ai/spellwarden/main/docs/assets/test-results-dark.svg">
-  <img alt="Malicious skills found and harmless skills flagged. Public test set: Spellwarden 54.6% and 7.2%, SkillSpector 80.6% and 39.1%, Cisco skill-scanner 31.0% and 5.5%. Our own small set: Spellwarden 47.2% and 8.2%, SkillSpector 81.1% and 38.2%, Cisco skill-scanner 47.2% and 11.8%." src="https://raw.githubusercontent.com/spellwarden-ai/spellwarden/main/docs/assets/test-results-light.svg" width="860">
+  <img alt="Public test set. Telling malicious skills from harmless ones: Spellwarden 47.4, SkillSpector 41.5, Cisco skill-scanner 25.5. Alarms that are right: Spellwarden 90.3%, SkillSpector 71.6%, Cisco skill-scanner 87.3%." src="https://raw.githubusercontent.com/spellwarden-ai/spellwarden/main/docs/assets/test-results-light.svg" width="860">
 </picture>
 
-Spellwarden is shown at its default, and each of the others at the level that did best for it.
-
-- **On the public test set Spellwarden tells malicious from harmless skills best**: 47.4 points between the two shares, against 41.5 for SkillSpector and 25.5 for Cisco skill-scanner.
-- **SkillSpector finds more**, and flags about five times as many harmless skills to do it.
-- **On our own small set SkillSpector is ahead** by 4 points. With 53 malicious skills it is too small to decide.
+- **Spellwarden's default is first on both measures**, against every level the others have. Most skills in real life are harmless, so there a smaller share of any scanner's alarms is right.
+- **SkillSpector finds more**, 80.6% to our 54.6%, and raises over five times as many false alarms: 213 to 39.
+- **On our own small set SkillSpector leads**, 43.0 to 39.0. With 53 malicious skills it is too small to decide.
 - **With a model all three do much better, and none is clearly ahead.** Same model for each, on fewer skills.
 
 We make Spellwarden, so check us: [the test report](https://github.com/spellwarden-ai/spellwarden/blob/main/docs/test-report.md) has every level of all three, what speaks against our figures, and how to repeat the test. What each one reads and how it runs is in [Spellwarden and SkillSpector](https://github.com/spellwarden-ai/spellwarden/blob/main/docs/compared-with-skillspector.md).

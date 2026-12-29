@@ -1,4 +1,4 @@
-"""Draws the chart of the README and writes the tables of `docs/test-report.md` from `benchmarks/comparison.json`, so that the
+"""Draws the charts of the README and of `docs/test-report.md` and writes the tables of that report from `benchmarks/comparison.json`, so that the
 three always say the same. Development only: not part of the wheel.
 
     uv run --locked python scripts/comparison_report.py            # writes
@@ -17,7 +17,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 DATA = ROOT / "benchmarks" / "comparison.json"
 REPORT = ROOT / "docs" / "test-report.md"
-CHARTS = {name: ROOT / "docs" / "assets" / f"test-results-{name}.svg" for name in ("light", "dark")}
+CHARTS = {name: ROOT / "docs" / "assets" / f"test-results-{name}.svg" for name in ("light", "dark")}  # the README's
+DETAILS = {name: ROOT / "docs" / "assets" / f"test-results-detail-{name}.svg" for name in ("light", "dark")}  # the report's
 NAMES = {"ours": "Spellwarden", "skillspector": "SkillSpector", "cisco": "Cisco skill-scanner"}
 SETS = {"msb-test": "Public test set", "held-out": "Our own small set"}
 LEVELS = {
@@ -39,8 +40,8 @@ RIVAL_LEVELS = {"high+": "a finding at high or above", "medium+": "a finding at 
 SHORT = {"recommended": "default level", "medium+": "medium or above", "high+": "high or above", "score>20": "score above 20",
          "not SAFE": "not SAFE", "DO_NOT_INSTALL": "DO NOT INSTALL"}
 COLOURS = {
-    "light": {"ink": "#15142B", "soft": "#5B5873", "line": "#D9D4C7", "ours": "#4A3AA0", "other": "#6E6B7B", "ground": "#FFFFFF"},
-    "dark": {"ink": "#FAF8F2", "soft": "#B9B3A4", "line": "#3A3850", "ours": "#9C8AD8", "other": "#A29DAE", "ground": "#0D1117"}}
+    "light": {"ink": "#15142B", "soft": "#5B5873", "line": "#D9D4C7", "ours": "#4A3AA0", "other": "#6E6B7B", "bar": "#B4B1C0", "ground": "#FFFFFF"},
+    "dark": {"ink": "#FAF8F2", "soft": "#B9B3A4", "line": "#3A3850", "ours": "#9C8AD8", "other": "#A29DAE", "bar": "#55516B", "ground": "#0D1117"}}
 FONT = "system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif"
 BOLD, END = ' font-weight="600"', ' text-anchor="end"'
 
@@ -63,7 +64,67 @@ def shown(one: dict) -> list[list]:
     return [ours, *(best(name, one) for name in NAMES if name != "ours")]
 
 
+def right(row: list) -> float:
+    """Of the skills a scanner flags in the test, the share that is malicious."""
+    return share(row[3], row[3] + row[4])
+
+
+def bars(sets: dict, colours: dict[str, str]) -> str:
+    """The README's chart: two measures of the public set for which more is better, so a longer bar always means a better result.
+    Every bar starts at 0 on one scale to 100, and its length is the value. What the two are made of, the shares found and flagged,
+    stands beside the names, and the set where another scanner leads is named in the picture, so it says so wherever it is shown."""
+    one, own = sets["msb-test"], sets["held-out"]
+    left, width, y = 262, 520, 8
+    ink, soft, ground = colours["ink"], colours["soft"], colours["ground"]
+    parts: list[str] = []
+    said: list[str] = []
+
+    def words(x: float, line: float, text: str, size: int = 14, colour: str = ink, end: str = "") -> None:
+        parts.append(f'<text x="{x:.1f}" y="{line:.1f}" font-size="{size}" fill="{colour}"{end}>{escape(text)}</text>')
+
+    for title, under, value, unit, made_of in (
+            ("Telling malicious skills from harmless ones",
+             "Share of malicious skills found, less the share of harmless skills flagged. 100 is perfect.",
+             lambda row: gap(row, one), "",
+             lambda row: f"found {share(row[3], one['malicious']):.1f}%, flagged {share(row[4], one['harmless']):.1f}%"),
+            ("Alarms that are right", "Of the skills a scanner flags in this test, the share that is malicious.", right, "%",
+             lambda row: f"{row[3]} right, {row[4]} false alarms")):
+        words(8, y + 18, title, 18, end=BOLD)
+        words(8, y + 38, under, 13, soft)
+        y += 52
+        for x in range(0, 101, 25):
+            at = left + width * x / 100
+            parts.append(f'<line x1="{at:.0f}" y1="{y}" x2="{at:.0f}" y2="{y + 3 * 44}" stroke="{colours["line"]}"/>')
+            words(at, y + 3 * 44 + 15, f"{x}{unit}", 12, soft, ' text-anchor="middle"')
+        for row in shown(one):
+            ours, long = row[0] == "ours", width * value(row) / 100
+            bold = BOLD if ours else ""
+            words(8, y + 19, NAMES[row[0]], 15, end=bold)
+            words(8, y + 35, made_of(row), 12, soft)
+            parts.append(f'<path d="M{left} {y + 9}h{long - 4:.1f}a4 4 0 0 1 4 4v18a4 4 0 0 1 -4 4h{4 - long:.1f}z" '
+                         f'fill="{colours["ours" if ours else "bar"]}"/>')
+            words(left + long + 9, y + 28, f"{value(row):.1f}{unit}", 17,
+                  end=bold + f' stroke="{ground}" stroke-width="5" paint-order="stroke"')
+            said.append(f"{title}, {NAMES[row[0]]}: {value(row):.1f}{unit}, {made_of(row)}.")
+            y += 44
+        y += 34
+    ours, others = shown(own)[0], sorted(shown(own)[1:], key=lambda row: -gap(row, own))
+    ahead = [f"{NAMES[row[0]]} leads with {gap(row, own):.1f} to {gap(ours, own):.1f}" for row in others
+             if gap(row, own) > gap(ours, own)]
+    notes = [f"Public test set, {one['malicious']} malicious and {one['harmless']} harmless skills, by the rules alone, without a model.",
+             "Spellwarden at its default level, each of the others at the level that does best on the first measure."]
+    if ahead:
+        notes.append(f"On our own small set, with {own['malicious']} malicious skills, {ahead[0]} on the first measure.")
+    for note in notes:
+        words(8, y + 8, note, 13, soft)
+        y += 19
+    return (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 860 {y}" width="860" height="{y}" '
+            f'font-family="{FONT}" role="img">\n<title>Three scanners on the same skills: longer bars are better</title>\n'
+            f"<desc>{escape(' '.join(said + notes))}</desc>\n" + "\n".join(parts) + "\n</svg>\n")
+
+
 def chart(sets: dict, colours: dict[str, str]) -> str:
+    """The report's chart: both sets, with the two shares themselves."""
     left, right, height, y = 236, 724, 40, 62
     parts: list[str] = []
     said: list[str] = []
@@ -130,7 +191,8 @@ def table(one: dict, title: str) -> str:
 
 def texts() -> dict[Path, str]:
     modes = json.loads(DATA.read_text(encoding="utf-8"))
-    out = {path: chart(modes["none"], COLOURS[name]) for name, path in CHARTS.items()}
+    out = {path: bars(modes["none"], COLOURS[name]) for name, path in CHARTS.items()}
+    out.update({path: chart(modes["none"], COLOURS[name]) for name, path in DETAILS.items()})
     text = REPORT.read_text(encoding="utf-8").replace("\r\n", "\n")
     for mode, sets in modes.items():
         for name, one in sets.items():

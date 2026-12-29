@@ -1,63 +1,55 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 860 406" width="860" height="406" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" role="img">
-<title>Malicious skills found and harmless skills flagged by three scanners, without a model</title>
-<desc>Public test set, Spellwarden: 54.6% found, 7.2% flagged, 47.4 points apart. Public test set, SkillSpector: 80.6% found, 39.1% flagged, 41.5 points apart. Public test set, Cisco skill-scanner: 31.0% found, 5.5% flagged, 25.5 points apart. Our own small set, Spellwarden: 47.2% found, 8.2% flagged, 39.0 points apart. Our own small set, SkillSpector: 81.1% found, 38.2% flagged, 43.0 points apart. Our own small set, Cisco skill-scanner: 47.2% found, 11.8% flagged, 35.4 points apart.</desc>
-<text x="8.0" y="78.0" font-size="16" fill="#FAF8F2" font-weight="600">Public test set</text>
-<text x="236.0" y="78.0" font-size="14" fill="#B9B3A4">665 malicious and 545 harmless skills</text>
-<line x1="236" y1="92" x2="236" y2="206" stroke="#3A3850"/>
-<line x1="358" y1="92" x2="358" y2="206" stroke="#3A3850"/>
-<line x1="480" y1="92" x2="480" y2="206" stroke="#3A3850"/>
-<line x1="602" y1="92" x2="602" y2="206" stroke="#3A3850"/>
-<line x1="724" y1="92" x2="724" y2="206" stroke="#3A3850"/>
-<text x="8.0" y="109.0" font-size="14" fill="#FAF8F2" font-weight="600">Spellwarden</text>
-<text x="8.0" y="124.0" font-size="12" fill="#B9B3A4">default level</text>
-<path d="M270.9 109H502.4" stroke="#9C8AD8" stroke-width="4"/><circle cx="270.9" cy="109" r="6" fill="#0D1117" stroke="#9C8AD8" stroke-width="2"/><circle cx="502.4" cy="109" r="7" fill="#9C8AD8"/>
-<text x="259.9" y="114.0" font-size="13" fill="#B9B3A4" text-anchor="end" stroke="#0D1117" stroke-width="5" paint-order="stroke">7.2%</text>
-<text x="515.4" y="114.0" font-size="13" fill="#FAF8F2" font-weight="600">54.6%</text>
-<text x="848.0" y="114.0" font-size="16" fill="#FAF8F2" text-anchor="end" font-weight="600">47.4</text>
-<text x="8.0" y="149.0" font-size="14" fill="#FAF8F2">SkillSpector</text>
-<text x="8.0" y="164.0" font-size="12" fill="#B9B3A4">medium or above</text>
-<path d="M426.7 149H629.3" stroke="#A29DAE" stroke-width="2"/><circle cx="426.7" cy="149" r="6" fill="#0D1117" stroke="#A29DAE" stroke-width="2"/><circle cx="629.3" cy="149" r="7" fill="#A29DAE"/>
-<text x="415.7" y="154.0" font-size="13" fill="#B9B3A4" text-anchor="end" stroke="#0D1117" stroke-width="5" paint-order="stroke">39.1%</text>
-<text x="642.3" y="154.0" font-size="13" fill="#FAF8F2">80.6%</text>
-<text x="848.0" y="154.0" font-size="16" fill="#FAF8F2" text-anchor="end">41.5</text>
-<text x="8.0" y="189.0" font-size="14" fill="#FAF8F2">Cisco skill-scanner</text>
-<text x="8.0" y="204.0" font-size="12" fill="#B9B3A4">medium or above</text>
-<path d="M262.9 189H387.2" stroke="#A29DAE" stroke-width="2"/><circle cx="262.9" cy="189" r="6" fill="#0D1117" stroke="#A29DAE" stroke-width="2"/><circle cx="387.2" cy="189" r="7" fill="#A29DAE"/>
-<text x="251.9" y="194.0" font-size="13" fill="#B9B3A4" text-anchor="end" stroke="#0D1117" stroke-width="5" paint-order="stroke">5.5%</text>
-<text x="400.2" y="194.0" font-size="13" fill="#FAF8F2">31.0%</text>
-<text x="848.0" y="194.0" font-size="16" fill="#FAF8F2" text-anchor="end">25.5</text>
-<text x="8.0" y="244.0" font-size="16" fill="#FAF8F2" font-weight="600">Our own small set</text>
-<text x="236.0" y="244.0" font-size="14" fill="#B9B3A4">53 malicious and 110 harmless skills</text>
-<line x1="236" y1="258" x2="236" y2="372" stroke="#3A3850"/>
-<line x1="358" y1="258" x2="358" y2="372" stroke="#3A3850"/>
-<line x1="480" y1="258" x2="480" y2="372" stroke="#3A3850"/>
-<line x1="602" y1="258" x2="602" y2="372" stroke="#3A3850"/>
-<line x1="724" y1="258" x2="724" y2="372" stroke="#3A3850"/>
-<text x="8.0" y="275.0" font-size="14" fill="#FAF8F2" font-weight="600">Spellwarden</text>
-<text x="8.0" y="290.0" font-size="12" fill="#B9B3A4">default level</text>
-<path d="M275.9 275H466.2" stroke="#9C8AD8" stroke-width="4"/><circle cx="275.9" cy="275" r="6" fill="#0D1117" stroke="#9C8AD8" stroke-width="2"/><circle cx="466.2" cy="275" r="7" fill="#9C8AD8"/>
-<text x="264.9" y="280.0" font-size="13" fill="#B9B3A4" text-anchor="end" stroke="#0D1117" stroke-width="5" paint-order="stroke">8.2%</text>
-<text x="479.2" y="280.0" font-size="13" fill="#FAF8F2" font-weight="600">47.2%</text>
-<text x="848.0" y="280.0" font-size="16" fill="#FAF8F2" text-anchor="end" font-weight="600">39.0</text>
-<text x="8.0" y="315.0" font-size="14" fill="#FAF8F2">SkillSpector</text>
-<text x="8.0" y="330.0" font-size="12" fill="#B9B3A4">medium or above</text>
-<path d="M422.3 315H631.9" stroke="#A29DAE" stroke-width="2"/><circle cx="422.3" cy="315" r="6" fill="#0D1117" stroke="#A29DAE" stroke-width="2"/><circle cx="631.9" cy="315" r="7" fill="#A29DAE"/>
-<text x="411.3" y="320.0" font-size="13" fill="#B9B3A4" text-anchor="end" stroke="#0D1117" stroke-width="5" paint-order="stroke">38.2%</text>
-<text x="644.9" y="320.0" font-size="13" fill="#FAF8F2">81.1%</text>
-<text x="848.0" y="320.0" font-size="16" fill="#FAF8F2" text-anchor="end">43.0</text>
-<text x="8.0" y="355.0" font-size="14" fill="#FAF8F2">Cisco skill-scanner</text>
-<text x="8.0" y="370.0" font-size="12" fill="#B9B3A4">medium or above</text>
-<path d="M293.7 355H466.2" stroke="#A29DAE" stroke-width="2"/><circle cx="293.7" cy="355" r="6" fill="#0D1117" stroke="#A29DAE" stroke-width="2"/><circle cx="466.2" cy="355" r="7" fill="#A29DAE"/>
-<text x="282.7" y="360.0" font-size="13" fill="#B9B3A4" text-anchor="end" stroke="#0D1117" stroke-width="5" paint-order="stroke">11.8%</text>
-<text x="479.2" y="360.0" font-size="13" fill="#FAF8F2">47.2%</text>
-<text x="848.0" y="360.0" font-size="16" fill="#FAF8F2" text-anchor="end">35.4</text>
-<text x="236.0" y="394.0" font-size="12" fill="#B9B3A4" text-anchor="middle">0%</text>
-<text x="358.0" y="394.0" font-size="12" fill="#B9B3A4" text-anchor="middle">25%</text>
-<text x="480.0" y="394.0" font-size="12" fill="#B9B3A4" text-anchor="middle">50%</text>
-<text x="602.0" y="394.0" font-size="12" fill="#B9B3A4" text-anchor="middle">75%</text>
-<text x="724.0" y="394.0" font-size="12" fill="#B9B3A4" text-anchor="middle">100%</text>
-<circle cx="242" cy="22" r="6" fill="#0D1117" stroke="#B9B3A4" stroke-width="2"/><circle cx="438" cy="22" r="7" fill="#B9B3A4"/>
-<text x="256.0" y="27.0" font-size="14" fill="#FAF8F2">harmless skills flagged</text>
-<text x="453.0" y="27.0" font-size="14" fill="#FAF8F2">malicious skills found</text>
-<text x="848.0" y="27.0" font-size="14" fill="#FAF8F2" text-anchor="end">points apart</text>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 860 501" width="860" height="501" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" role="img">
+<title>Three scanners on the same skills: longer bars are better</title>
+<desc>Telling malicious skills from harmless ones, Spellwarden: 47.4, found 54.6%, flagged 7.2%. Telling malicious skills from harmless ones, SkillSpector: 41.5, found 80.6%, flagged 39.1%. Telling malicious skills from harmless ones, Cisco skill-scanner: 25.5, found 31.0%, flagged 5.5%. Alarms that are right, Spellwarden: 90.3%, 363 right, 39 false alarms. Alarms that are right, SkillSpector: 71.6%, 536 right, 213 false alarms. Alarms that are right, Cisco skill-scanner: 87.3%, 206 right, 30 false alarms. Public test set, 665 malicious and 545 harmless skills, by the rules alone, without a model. Spellwarden at its default level, each of the others at the level that does best on the first measure. On our own small set, with 53 malicious skills, SkillSpector leads with 43.0 to 39.0 on the first measure.</desc>
+<text x="8.0" y="26.0" font-size="18" fill="#FAF8F2" font-weight="600">Telling malicious skills from harmless ones</text>
+<text x="8.0" y="46.0" font-size="13" fill="#B9B3A4">Share of malicious skills found, less the share of harmless skills flagged. 100 is perfect.</text>
+<line x1="262" y1="60" x2="262" y2="192" stroke="#3A3850"/>
+<text x="262.0" y="207.0" font-size="12" fill="#B9B3A4" text-anchor="middle">0</text>
+<line x1="392" y1="60" x2="392" y2="192" stroke="#3A3850"/>
+<text x="392.0" y="207.0" font-size="12" fill="#B9B3A4" text-anchor="middle">25</text>
+<line x1="522" y1="60" x2="522" y2="192" stroke="#3A3850"/>
+<text x="522.0" y="207.0" font-size="12" fill="#B9B3A4" text-anchor="middle">50</text>
+<line x1="652" y1="60" x2="652" y2="192" stroke="#3A3850"/>
+<text x="652.0" y="207.0" font-size="12" fill="#B9B3A4" text-anchor="middle">75</text>
+<line x1="782" y1="60" x2="782" y2="192" stroke="#3A3850"/>
+<text x="782.0" y="207.0" font-size="12" fill="#B9B3A4" text-anchor="middle">100</text>
+<text x="8.0" y="79.0" font-size="15" fill="#FAF8F2" font-weight="600">Spellwarden</text>
+<text x="8.0" y="95.0" font-size="12" fill="#B9B3A4">found 54.6%, flagged 7.2%</text>
+<path d="M262 69h242.6a4 4 0 0 1 4 4v18a4 4 0 0 1 -4 4h-242.6z" fill="#9C8AD8"/>
+<text x="517.6" y="88.0" font-size="17" fill="#FAF8F2" font-weight="600" stroke="#0D1117" stroke-width="5" paint-order="stroke">47.4</text>
+<text x="8.0" y="123.0" font-size="15" fill="#FAF8F2">SkillSpector</text>
+<text x="8.0" y="139.0" font-size="12" fill="#B9B3A4">found 80.6%, flagged 39.1%</text>
+<path d="M262 113h211.9a4 4 0 0 1 4 4v18a4 4 0 0 1 -4 4h-211.9z" fill="#55516B"/>
+<text x="486.9" y="132.0" font-size="17" fill="#FAF8F2" stroke="#0D1117" stroke-width="5" paint-order="stroke">41.5</text>
+<text x="8.0" y="167.0" font-size="15" fill="#FAF8F2">Cisco skill-scanner</text>
+<text x="8.0" y="183.0" font-size="12" fill="#B9B3A4">found 31.0%, flagged 5.5%</text>
+<path d="M262 157h128.5a4 4 0 0 1 4 4v18a4 4 0 0 1 -4 4h-128.5z" fill="#55516B"/>
+<text x="403.5" y="176.0" font-size="17" fill="#FAF8F2" stroke="#0D1117" stroke-width="5" paint-order="stroke">25.5</text>
+<text x="8.0" y="244.0" font-size="18" fill="#FAF8F2" font-weight="600">Alarms that are right</text>
+<text x="8.0" y="264.0" font-size="13" fill="#B9B3A4">Of the skills a scanner flags in this test, the share that is malicious.</text>
+<line x1="262" y1="278" x2="262" y2="410" stroke="#3A3850"/>
+<text x="262.0" y="425.0" font-size="12" fill="#B9B3A4" text-anchor="middle">0%</text>
+<line x1="392" y1="278" x2="392" y2="410" stroke="#3A3850"/>
+<text x="392.0" y="425.0" font-size="12" fill="#B9B3A4" text-anchor="middle">25%</text>
+<line x1="522" y1="278" x2="522" y2="410" stroke="#3A3850"/>
+<text x="522.0" y="425.0" font-size="12" fill="#B9B3A4" text-anchor="middle">50%</text>
+<line x1="652" y1="278" x2="652" y2="410" stroke="#3A3850"/>
+<text x="652.0" y="425.0" font-size="12" fill="#B9B3A4" text-anchor="middle">75%</text>
+<line x1="782" y1="278" x2="782" y2="410" stroke="#3A3850"/>
+<text x="782.0" y="425.0" font-size="12" fill="#B9B3A4" text-anchor="middle">100%</text>
+<text x="8.0" y="297.0" font-size="15" fill="#FAF8F2" font-weight="600">Spellwarden</text>
+<text x="8.0" y="313.0" font-size="12" fill="#B9B3A4">363 right, 39 false alarms</text>
+<path d="M262 287h465.6a4 4 0 0 1 4 4v18a4 4 0 0 1 -4 4h-465.6z" fill="#9C8AD8"/>
+<text x="740.6" y="306.0" font-size="17" fill="#FAF8F2" font-weight="600" stroke="#0D1117" stroke-width="5" paint-order="stroke">90.3%</text>
+<text x="8.0" y="341.0" font-size="15" fill="#FAF8F2">SkillSpector</text>
+<text x="8.0" y="357.0" font-size="12" fill="#B9B3A4">536 right, 213 false alarms</text>
+<path d="M262 331h368.1a4 4 0 0 1 4 4v18a4 4 0 0 1 -4 4h-368.1z" fill="#55516B"/>
+<text x="643.1" y="350.0" font-size="17" fill="#FAF8F2" stroke="#0D1117" stroke-width="5" paint-order="stroke">71.6%</text>
+<text x="8.0" y="385.0" font-size="15" fill="#FAF8F2">Cisco skill-scanner</text>
+<text x="8.0" y="401.0" font-size="12" fill="#B9B3A4">206 right, 30 false alarms</text>
+<path d="M262 375h449.9a4 4 0 0 1 4 4v18a4 4 0 0 1 -4 4h-449.9z" fill="#55516B"/>
+<text x="724.9" y="394.0" font-size="17" fill="#FAF8F2" stroke="#0D1117" stroke-width="5" paint-order="stroke">87.3%</text>
+<text x="8.0" y="452.0" font-size="13" fill="#B9B3A4">Public test set, 665 malicious and 545 harmless skills, by the rules alone, without a model.</text>
+<text x="8.0" y="471.0" font-size="13" fill="#B9B3A4">Spellwarden at its default level, each of the others at the level that does best on the first measure.</text>
+<text x="8.0" y="490.0" font-size="13" fill="#B9B3A4">On our own small set, with 53 malicious skills, SkillSpector leads with 43.0 to 39.0 on the first measure.</text>
 </svg>

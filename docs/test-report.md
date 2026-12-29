@@ -11,6 +11,7 @@ Tested on 29 December 2026: Spellwarden 2.0.0, [NVIDIA SkillSpector 2.14.0](http
 These figures are without a model. [With one](#with-a-model) all three do much better, and none is clearly ahead.
 
 - **On the public test set Spellwarden tells malicious from harmless skills best.** At its default level it found 54.6% of the malicious skills and flagged 7.2% of the harmless ones: 47.4 points apart. SkillSpector came to 41.5 points and Cisco skill-scanner to 25.5, each at the level that did best for it. The lead over SkillSpector is 5.9 points, and a repeat with other skills of the same kind would land between 0 and 12 (95% of 20,000 random draws).
+- **Its alarms are right most often.** Of the 402 skills that Spellwarden flagged on the public set 363 are malicious: 90.3%. SkillSpector came to 71.6% (536 of 749) and Cisco skill-scanner to 87.3% (206 of 236) at the levels above. No level of either is higher than 89.3%. This holds for the public set without a model, and [not for the other tests](#how-to-read-the-tables).
 - **SkillSpector finds the most.** With every finding at medium or above it found 80.6%, and flagged 39.1% of the harmless skills. Take it when you want to read through as many suspicious places as possible.
 - **On our own small set SkillSpector is ahead**, by 43.0 points to 39.0. The set has 53 malicious skills, too few to decide between the two.
 - **No scanner here finds everything.** At its default Spellwarden missed 302 of the 665 malicious skills of the public set. A pass is not a promise of safety.
@@ -21,9 +22,16 @@ These figures are without a model. [With one](#with-a-model) all three do much b
 
 Each scanner has several levels, and we show all of them. The best one of each scanner is in bold.
 
+"Alarms that are right" in the chart of the README is the share of malicious skills among all that a scanner flags: the first count of a row, divided by the sum of both counts. It depends on how many malicious skills a test holds. More than half of the public set is malicious, and nearly all skills that people install are harmless, so in daily use a smaller share of the alarms is right, for every scanner. On our own small set Spellwarden's default comes to 73.5% (25 of 34), and the best level of SkillSpector to 75.0% (21 of 28) and of Cisco skill-scanner to 74.1% (20 of 27). With a model, on the public part, our verdict comes to 88.8% (151 of 170), and the best level of SkillSpector to 91.3% (137 of 150) and of Cisco skill-scanner to 92.0% (126 of 137).
+
 ## Without a model
 
-Only the rules of each scanner, with the network off.
+Only the rules of each scanner, with the network off. The further apart the two dots, the better: a dot far to the right is good only when the open one stays on the left.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/spellwarden-ai/spellwarden/main/docs/assets/test-results-detail-dark.svg">
+  <img alt="Malicious skills found and harmless skills flagged. Public test set: Spellwarden 54.6% and 7.2%, SkillSpector 80.6% and 39.1%, Cisco skill-scanner 31.0% and 5.5%. Our own small set: Spellwarden 47.2% and 8.2%, SkillSpector 81.1% and 38.2%, Cisco skill-scanner 47.2% and 11.8%." src="https://raw.githubusercontent.com/spellwarden-ai/spellwarden/main/docs/assets/test-results-detail-light.svg" width="860">
+</picture>
 
 <!-- table none msb-test -->
 | Public test set, 665 malicious and 545 harmless | Malicious skills found | Harmless skills flagged | Points apart |
