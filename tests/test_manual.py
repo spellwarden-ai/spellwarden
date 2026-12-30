@@ -108,21 +108,18 @@ def test_every_link_between_the_pages_leads_somewhere(page):
 
 def test_the_readme_is_short_and_names_every_command_and_the_index_every_page():
     readme, index = read(README), read("docs/README.md")
-    assert len(readme[:readme.index("\n## Moved\n")].split()) <= 1500
+    words = [word for word in readme.split() if not re.fullmatch(r"[|-]+", word)]   # a table's rules are no words
+    assert len(words) <= 1500
     for page in set(COMMANDS.values()):
         assert f"[More details]({BLOB}docs/commands/{page}.md)" in readme
     linked = {posixpath.normpath(posixpath.join("docs", target)) for target in re.findall(r"\]\(([^()\s#]+)\)", index)}
     assert set(PAGES) - {"docs/README.md"} <= linked
 
 
-def test_a_link_to_a_heading_the_readme_had_still_leads_to_its_text():
-    readme = read(README)
-    assert set(LINKED) <= anchors(readme)
-    moved = readme[readme.index("\n## Moved\n"):]
-    for line in moved.splitlines():
-        if line.startswith("- "):
-            page = re.search(r"\]\(" + re.escape(BLOB) + r"([^)]+)\)$", line)[1]
-            assert set(re.findall(r'<a id="([^"]+)"></a>', line)) <= anchors(read(page)), line[:80]
+def test_a_heading_that_others_link_to_stands_on_a_page_of_the_manual():
+    """The README sent old links on to these pages until the owner took that list out of it (#160, 30 December 2026)."""
+    there = set().union(*(anchors(read(page)) for page in PAGES))
+    assert set(LINKED) <= there
 
 
 def test_the_manual_is_read_in_the_order_the_readme_had():

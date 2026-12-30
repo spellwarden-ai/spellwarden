@@ -22,16 +22,21 @@ These figures are without a model. [With one](#with-a-model) all three do much b
 
 Each scanner has several levels, and we show all of them. The best one of each scanner is in bold.
 
-"Alarms that are right" in the chart of the README is the share of malicious skills among all that a scanner flags: the first count of a row, divided by the sum of both counts. It depends on how many malicious skills a test holds. More than half of the public set is malicious, and nearly all skills that people install are harmless, so in daily use a smaller share of the alarms is right, for every scanner. On our own small set Spellwarden's default comes to 73.5% (25 of 34), and the best level of SkillSpector to 75.0% (21 of 28) and of Cisco skill-scanner to 74.1% (20 of 27). With a model, on the public part, our verdict comes to 88.8% (151 of 170), and the best level of SkillSpector to 91.3% (137 of 150) and of Cisco skill-scanner to 92.0% (126 of 137).
+"Alarms that are right" in the table of the README is the share of malicious skills among all that a scanner flags: the first count of a row, divided by the sum of both counts. It depends on how many malicious skills a test holds. More than half of the public set is malicious, and nearly all skills that people install are harmless, so in daily use a smaller share of the alarms is right, for every scanner. On our own small set Spellwarden's default comes to 73.5% (25 of 34), and the best level of SkillSpector to 75.0% (21 of 28) and of Cisco skill-scanner to 74.1% (20 of 27). With a model, on the public part, our verdict comes to 88.8% (151 of 170), and the best level of SkillSpector to 91.3% (137 of 150) and of Cisco skill-scanner to 92.0% (126 of 137).
 
 ## Without a model
 
-Only the rules of each scanner, with the network off. The further apart the two dots, the better: a dot far to the right is good only when the open one stays on the left.
+Only the rules of each scanner, with the network off. First the three at the levels the README compares, on both sets, then every level. More points apart is better.
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/spellwarden-ai/spellwarden/main/docs/assets/test-results-detail-dark.svg">
-  <img alt="Malicious skills found and harmless skills flagged. Public test set: Spellwarden 54.6% and 7.2%, SkillSpector 80.6% and 39.1%, Cisco skill-scanner 31.0% and 5.5%. Our own small set: Spellwarden 47.2% and 8.2%, SkillSpector 81.1% and 38.2%, Cisco skill-scanner 47.2% and 11.8%." src="https://raw.githubusercontent.com/spellwarden-ai/spellwarden/main/docs/assets/test-results-detail-light.svg" width="860">
-</picture>
+<!-- table summary -->
+| Scanner | Set | Malicious skills found | Harmless skills flagged | Points apart |
+|---|---|---|---|---|
+| Spellwarden, default level | Public test set | 54.6% | 7.2% | 47.4 |
+| SkillSpector, medium or above | Public test set | 80.6% | 39.1% | 41.5 |
+| Cisco skill-scanner, medium or above | Public test set | 31.0% | 5.5% | 25.5 |
+| Spellwarden, default level | Our own small set | 47.2% | 8.2% | 39.0 |
+| SkillSpector, medium or above | Our own small set | 81.1% | 38.2% | 43.0 |
+| Cisco skill-scanner, medium or above | Our own small set | 47.2% | 11.8% | 35.4 |
 
 <!-- table none msb-test -->
 | Public test set, 665 malicious and 545 harmless | Malicious skills found | Harmless skills flagged | Points apart |

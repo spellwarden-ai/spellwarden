@@ -1,5 +1,5 @@
-"""Draws the charts of the README and of `docs/test-report.md` and writes the tables of that report from `benchmarks/comparison.json`, so that the
-three always say the same. Development only: not part of the wheel.
+"""Writes the tables of the README and of `docs/test-report.md` from `benchmarks/comparison.json`, so that they always say the same. It also
+writes the charts of the pages of 2.0.0, which PyPI and the tag still show; no page of today has one. Development only: not part of the wheel.
 
     uv run --locked python scripts/comparison_report.py            # writes
     uv run --locked python scripts/comparison_report.py --check    # exit 1 when a file is not what it would write
@@ -17,7 +17,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 DATA = ROOT / "benchmarks" / "comparison.json"
 REPORT = ROOT / "docs" / "test-report.md"
-CHARTS = {name: ROOT / "docs" / "assets" / f"test-results-{name}.svg" for name in ("light", "dark")}  # the README's
+README = ROOT / "README.md"
+CHARTS = {name: ROOT / "docs" / "assets" / f"test-results-{name}.svg" for name in ("light", "dark")}  # of the README of 2.0.0, which PyPI still shows
 DETAILS = {name: ROOT / "docs" / "assets" / f"test-results-detail-{name}.svg" for name in ("light", "dark")}  # the report's
 NAMES = {"ours": "Spellwarden", "skillspector": "SkillSpector", "cisco": "Cisco skill-scanner"}
 SETS = {"msb-test": "Public test set", "held-out": "Our own small set"}
@@ -43,6 +44,7 @@ COLOURS = {
     "light": {"ink": "#15142B", "soft": "#5B5873", "line": "#D9D4C7", "ours": "#4A3AA0", "other": "#6E6B7B", "bar": "#B4B1C0", "ground": "#FFFFFF"},
     "dark": {"ink": "#FAF8F2", "soft": "#B9B3A4", "line": "#3A3850", "ours": "#9C8AD8", "other": "#A29DAE", "bar": "#55516B", "ground": "#0D1117"}}
 FONT = "system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif"
+GROUND = '<rect width="100%" height="100%" rx="8" fill="{}"/>'  # a page can be light while the system is dark, so a chart brings its own ground
 BOLD, END = ' font-weight="600"', ' text-anchor="end"'
 
 
@@ -70,7 +72,7 @@ def right(row: list) -> float:
 
 
 def bars(sets: dict, colours: dict[str, str]) -> str:
-    """The README's chart: two measures of the public set for which more is better, so a longer bar always means a better result.
+    """The chart of 2.0.0's README: two measures of the public set for which more is better, so a longer bar always means a better result.
     Every bar starts at 0 on one scale to 100, and its length is the value. What the two are made of, the shares found and flagged,
     stands beside the names, and the set where another scanner leads is named in the picture, so it says so wherever it is shown."""
     one, own = sets["msb-test"], sets["held-out"]
@@ -120,7 +122,7 @@ def bars(sets: dict, colours: dict[str, str]) -> str:
         y += 19
     return (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 860 {y}" width="860" height="{y}" '
             f'font-family="{FONT}" role="img">\n<title>Three scanners on the same skills: longer bars are better</title>\n'
-            f"<desc>{escape(' '.join(said + notes))}</desc>\n" + "\n".join(parts) + "\n</svg>\n")
+            f"<desc>{escape(' '.join(said + notes))}</desc>\n{GROUND.format(ground)}\n" + "\n".join(parts) + "\n</svg>\n")
 
 
 def chart(sets: dict, colours: dict[str, str]) -> str:
@@ -167,7 +169,7 @@ def chart(sets: dict, colours: dict[str, str]) -> str:
     return (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 860 {y + 12}" width="860" height="{y + 12}" '
             f'font-family="{FONT}" role="img">\n'
             "<title>Malicious skills found and harmless skills flagged by three scanners, without a model</title>\n"
-            f"<desc>{escape(' '.join(said))}</desc>\n" + "\n".join(parts) + "\n</svg>\n")
+            f"<desc>{escape(' '.join(said))}</desc>\n{GROUND.format(ground)}\n" + "\n".join(parts) + "\n</svg>\n")
 
 
 def table(one: dict, title: str) -> str:
@@ -189,19 +191,50 @@ def table(one: dict, title: str) -> str:
     return "\n".join(lines)
 
 
+def readme_table(one: dict) -> str:
+    """The README's table: the two shares and the two measures made of them, for the three rows `shown` picks. Bold is the best value
+    of a measure, whoever has it."""
+    rows = shown(one)
+    lines = ["| Scanner | Malicious skills found | Harmless skills flagged | Points apart | Alarms that are right |", "|---|---|---|---|---|"]
+    for row in rows:
+        apart, alarms = f"{gap(row, one):.1f}", f"{right(row):.1f}%"
+        apart = f"**{apart}**" if gap(row, one) == max(gap(other, one) for other in rows) else apart
+        alarms = f"**{alarms}**" if right(row) == max(map(right, rows)) else alarms
+        lines.append(f"| {NAMES[row[0]]} | {share(row[3], one['malicious']):.1f}% | {share(row[4], one['harmless']):.1f}% | {apart} | {alarms} |")
+    return "\n".join(lines)
+
+
+def summary_table(sets: dict) -> str:
+    """The report's first table: the three rows `shown` picks, on both sets."""
+    lines = ["| Scanner | Set | Malicious skills found | Harmless skills flagged | Points apart |", "|---|---|---|---|---|"]
+    for name, title in SETS.items():
+        one = sets[name]
+        for row in shown(one):
+            found, flagged = share(row[3], one["malicious"]), share(row[4], one["harmless"])
+            lines.append(f"| {NAMES[row[0]]}, {SHORT[row[2]]} | {title} | {found:.1f}% | {flagged:.1f}% | {gap(row, one):.1f} |")
+    return "\n".join(lines)
+
+
+def put(text: str, mark: str, body: str, page: Path) -> str:
+    text, count = re.subn(re.escape(mark) + r"\n(?:\|.*\n)*", lambda _: f"{mark}\n{body}\n", text)
+    if count != 1:
+        raise SystemExit(f"{page.name} has {count} places for {mark}")
+    return text
+
+
 def texts() -> dict[Path, str]:
     modes = json.loads(DATA.read_text(encoding="utf-8"))
     out = {path: bars(modes["none"], COLOURS[name]) for name, path in CHARTS.items()}
     out.update({path: chart(modes["none"], COLOURS[name]) for name, path in DETAILS.items()})
     text = REPORT.read_text(encoding="utf-8").replace("\r\n", "\n")
+    text = put(text, "<!-- table summary -->", summary_table(modes["none"]), REPORT)
     for mode, sets in modes.items():
         for name, one in sets.items():
             mark = f"<!-- table {mode} {name} -->"
             body = table(one, f"{SETS[name]}, {one['malicious']:,} malicious and {one['harmless']:,} harmless")
-            text, count = re.subn(re.escape(mark) + r"\n(?:\|.*\n)*", lambda _, new=f"{mark}\n{body}\n": new, text)
-            if count != 1:
-                raise SystemExit(f"{REPORT.name} has {count} places for {mark}")
-    return {**out, REPORT: text}
+            text = put(text, mark, body, REPORT)
+    readme = put(README.read_text(encoding="utf-8").replace("\r\n", "\n"), "<!-- table readme -->", readme_table(modes["none"]["msb-test"]), README)
+    return {**out, REPORT: text, README: readme}
 
 
 def main() -> int:

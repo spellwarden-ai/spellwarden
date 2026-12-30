@@ -1,6 +1,7 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 860 501" width="860" height="501" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" role="img">
 <title>Three scanners on the same skills: longer bars are better</title>
 <desc>Telling malicious skills from harmless ones, Spellwarden: 47.4, found 54.6%, flagged 7.2%. Telling malicious skills from harmless ones, SkillSpector: 41.5, found 80.6%, flagged 39.1%. Telling malicious skills from harmless ones, Cisco skill-scanner: 25.5, found 31.0%, flagged 5.5%. Alarms that are right, Spellwarden: 90.3%, 363 right, 39 false alarms. Alarms that are right, SkillSpector: 71.6%, 536 right, 213 false alarms. Alarms that are right, Cisco skill-scanner: 87.3%, 206 right, 30 false alarms. Public test set, 665 malicious and 545 harmless skills, by the rules alone, without a model. Spellwarden at its default level, each of the others at the level that does best on the first measure. On our own small set, with 53 malicious skills, SkillSpector leads with 43.0 to 39.0 on the first measure.</desc>
+<rect width="100%" height="100%" rx="8" fill="#0D1117"/>
 <text x="8.0" y="26.0" font-size="18" fill="#FAF8F2" font-weight="600">Telling malicious skills from harmless ones</text>
 <text x="8.0" y="46.0" font-size="13" fill="#B9B3A4">Share of malicious skills found, less the share of harmless skills flagged. 100 is perfect.</text>
 <line x1="262" y1="60" x2="262" y2="192" stroke="#3A3850"/>

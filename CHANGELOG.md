@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Documentation
+
+- The README credits the eight authors of [MalSkillBench](https://arxiv.org/abs/2606.07131), whose research helped us to write rules of 2.0.0, and shows its name and the comparison of the three scanners as text and a table. The pictures could not be read on a light page when the system was set to dark. The test report has a table in place of its picture too.
+
 ### Fixed
 
 - SW-A2A-014 no longer reports the joiner that Persian, Arabic, Hindi and other scripts are spelled with, nor a sign that is shown, such as the Arabic number sign. SW-SKL-002 already left them out. An invisible character inside a Latin word, a run of them, or one that shapes nothing is reported as before.

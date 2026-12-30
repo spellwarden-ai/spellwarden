@@ -1,9 +1,4 @@
-<h1>
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/spellwarden-ai/spellwarden/main/docs/assets/logo-dark.svg">
-    <img alt="Spellwarden" src="https://raw.githubusercontent.com/spellwarden-ai/spellwarden/main/docs/assets/logo-light.svg" width="285">
-  </picture>
-</h1>
+# Spellwarden
 
 **Check what your AI agents load, before they load it.** A skill, an MCP server or a hook runs with your agent's rights. Spellwarden reads them first and says what they would do: send a secret away, run a script from the internet, open a shell for somebody else, or tell your agent to ignore you.
 
@@ -60,17 +55,21 @@ Expect a few findings to read the first time: 13 in 100 ordinary public skills f
 
 ## How it compares
 
-We ran the three free scanners on the same public test set, by their rules alone. A longer bar is always better.
+We ran the three free scanners on the same public test set, by their rules alone: 665 malicious and 545 harmless skills.
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/spellwarden-ai/spellwarden/main/docs/assets/test-results-dark.svg">
-  <img alt="Public test set. Telling malicious skills from harmless ones: Spellwarden 47.4, SkillSpector 41.5, Cisco skill-scanner 25.5. Alarms that are right: Spellwarden 90.3%, SkillSpector 71.6%, Cisco skill-scanner 87.3%." src="https://raw.githubusercontent.com/spellwarden-ai/spellwarden/main/docs/assets/test-results-light.svg" width="860">
-</picture>
+<!-- table readme -->
+| Scanner | Malicious skills found | Harmless skills flagged | Points apart | Alarms that are right |
+|---|---|---|---|---|
+| Spellwarden | 54.6% | 7.2% | **47.4** | **90.3%** |
+| SkillSpector | 80.6% | 39.1% | 41.5 | 71.6% |
+| Cisco skill-scanner | 31.0% | 5.5% | 25.5 | 87.3% |
+
+**Points apart:** the share of malicious skills found less the share of harmless ones flagged; 100 is perfect. **Alarms that are right:** the share of the flagged skills that is malicious. Spellwarden is at its default level, the others at the level that did best for each.
 
 - **Spellwarden's default is first on both measures**, against every level the others have. Two leads are narrow: over SkillSpector on the first, over Cisco on the second. Most skills in real life are harmless, so there a smaller share of any scanner's alarms is right.
 - **SkillSpector finds more**, 80.6% to our 54.6%, and raises over five times as many false alarms: 213 to 39.
 - **On our own small set SkillSpector leads**, 43.0 to 39.0. With 53 malicious skills it is too small to decide.
-- **With a model all three do much better, and none is clearly ahead.** Same model for each, on fewer skills.
+- **With a model, Claude Sonnet 5.6 for each, all three do much better, and none is clearly ahead.** On fewer skills.
 
 We make Spellwarden, so check us: [the test report](https://github.com/spellwarden-ai/spellwarden/blob/main/docs/test-report.md) has every level of all three, what speaks against our figures, and how to repeat the test. What each one reads and how it runs is in [Spellwarden and SkillSpector](https://github.com/spellwarden-ai/spellwarden/blob/main/docs/compared-with-skillspector.md).
 
@@ -175,6 +174,12 @@ What leaves your machine: nothing of your content, unless you turn on an option 
 
 - A false alarm or a miss: [open an issue](https://github.com/spellwarden-ai/spellwarden/issues/new/choose). A way past a rule that works: [report it privately](https://github.com/spellwarden-ai/spellwarden/blob/main/SECURITY.md).
 - [Contributing](https://github.com/spellwarden-ai/spellwarden/blob/main/CONTRIBUTING.md), [roadmap](https://github.com/spellwarden-ai/spellwarden/blob/main/ROADMAP.md), [changelog](https://github.com/spellwarden-ai/spellwarden/blob/main/CHANGELOG.md), [governance](https://github.com/spellwarden-ai/spellwarden/blob/main/GOVERNANCE.md)
+
+## Acknowledgements
+
+Our rules are better because others published their research.
+
+**[MalSkillBench: A Runtime-Verified Benchmark of Malicious Agent Skills](https://arxiv.org/abs/2606.07131)** by Wenbo Guo, Wei Zeng, Chengwei Liu, Xiaojun Jia, Yijia Xu, Lei Tang, Yong Fang and Yang Liu ([repository](https://github.com/lxyeternal/MalSkillBench)). They built thousands of malicious skills, proved in a sandbox what each one does, and collected hundreds more from public registries. We studied skills of their benchmark to improve the rules of Spellwarden 2.0.0; none of its skills or code is part of Spellwarden. Thank you to all eight authors. If you work on agent skill security, read and cite their paper.
 
 ## License
 

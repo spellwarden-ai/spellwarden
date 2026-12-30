@@ -1,4 +1,4 @@
-"""The chart of the README, the tables of `docs/test-report.md` and the shares both pages name all come from `benchmarks/comparison.json`."""
+"""The table of the README, the tables of `docs/test-report.md` and the shares both pages name all come from `benchmarks/comparison.json`."""
 import importlib.util
 import json
 import re
@@ -21,16 +21,27 @@ def test_the_chart_and_the_tables_are_what_the_script_writes():
         assert path.read_text(encoding="utf-8").replace("\r\n", "\n") == text, path.name
 
 
-def test_the_texts_beside_the_charts_name_their_values():
+def test_the_two_short_tables_hold_the_values_and_no_page_has_a_picture():
     readme, report = ((ROOT / page).read_text(encoding="utf-8") for page in ("README.md", "docs/test-report.md"))
-    said, told = re.search(r'alt="(Public test set\. [^"]*)"', readme)[1], re.search(r'alt="(Malicious skills found[^"]*)"', report)[1]
-    for row in script.shown(SETS["msb-test"]):
-        assert f"{script.NAMES[row[0]]} {script.gap(row, SETS['msb-test']):.1f}" in said
-        assert f"{script.NAMES[row[0]]} {script.right(row):.1f}%" in said
-    for one in SETS.values():
-        for row in script.shown(one):
-            found, flagged = script.share(row[3], one["malicious"]), script.share(row[4], one["harmless"])
-            assert f"{script.NAMES[row[0]]} {found:.1f}% and {flagged:.1f}%" in told
+    rows = [line.replace("**", "") for line in readme.split("<!-- table readme -->\n")[1].split("\n\n")[0].splitlines()[2:]]
+    for row, line in zip(script.shown(SETS["msb-test"]), rows, strict=True):
+        assert line.startswith(f"| {script.NAMES[row[0]]} |")
+        assert line.endswith(f"| {script.gap(row, SETS['msb-test']):.1f} | {script.right(row):.1f}% |")
+    for page in (readme, report):                         # no pictures in either page (owner, 30 December 2026): they were unreadable
+        assert "<picture" not in page and "<img" not in page and "![" not in page       # on a light page of a dark system
+    summary = report.split("<!-- table summary -->\n")[1].split("\n\n")[0].splitlines()[2:]
+    pairs = [(one, row) for one in SETS.values() for row in script.shown(one)]
+    for (one, row), line in zip(pairs, summary, strict=True):
+        found, flagged = script.share(row[3], one["malicious"]), script.share(row[4], one["harmless"])
+        assert line.startswith(f"| {script.NAMES[row[0]]}, ") and line.endswith(f"| {found:.1f}% | {flagged:.1f}% | {script.gap(row, one):.1f} |")
+
+
+def test_the_readme_thanks_every_author_of_malskillbench():
+    """One of them allowed the use on 30 December 2026 and asked for the credit: it stays, with all eight names."""
+    thanks = (ROOT / "README.md").read_text(encoding="utf-8").split("## Acknowledgements")[1].split("\n## ")[0]
+    for name in ("Wenbo Guo", "Wei Zeng", "Chengwei Liu", "Xiaojun Jia", "Yijia Xu", "Lei Tang", "Yong Fang", "Yang Liu"):
+        assert name in thanks
+    assert "https://arxiv.org/abs/2606.07131" in thanks
 
 
 def test_the_default_is_first_on_both_measures_against_every_level_of_the_others():
