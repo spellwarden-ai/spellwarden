@@ -3,6 +3,7 @@ test builds its package in memory; the fixture directories under
 `fixtures/` are read here, by the tests, never by the engine."""
 from __future__ import annotations
 
+import gc
 import json
 import os
 import re
@@ -46,6 +47,14 @@ def pytest_collection_modifyitems(config, items) -> None:
     config.hook.pytest_deselected(items=dropped)
     print(f"\npart {part} of {count}: {len(kept)} of the suite's {len(items)} tests")
     items[:] = kept
+
+
+def pytest_collection_finish(session) -> None:  # noqa: ARG001  pytest names the arguments
+    """Sets the collected suite aside from Python's garbage collector. It holds about 900,000 objects, and one full collection of
+    them, which can start inside any test, took 0.8 s on a fast machine and seconds on a Windows runner: a test of the scanner's
+    speed then measured the suite. What a test makes itself is collected as before."""
+    gc.collect()
+    gc.freeze()
 
 
 FIXTURES = Path(__file__).resolve().parents[1] / "fixtures"
