@@ -52,7 +52,7 @@ from spellwarden_scan.rules import patterns as P
 from spellwarden_scan.rules.fix_lines import A2A_PKCE
 from spellwarden_scan.rules.mcp import TOOL_INJECTION_SECRET, TOOL_INJECTION_TAG
 from spellwarden_scan.rules.mcp import _redacted as redacted_url
-from spellwarden_scan.rules.skill import has_credential, hidden_characters, visible
+from spellwarden_scan.rules.skill import classify_hidden, has_credential, visible
 
 if TYPE_CHECKING:  # `packs` imports the rules through the organisation rules, so an import that runs would be a circle
     from spellwarden_scan.packs.delegation import DelegationPolicy, PolicyAgent
@@ -707,7 +707,8 @@ def _a2a_014(subject: CardSubject) -> Iterator[Finding]:
             # 1.30.1 (engine 1.30.1 spec 5.3.4, C4): an instruction written in tag characters, decoded and read the same way
             yield _finding("SW-A2A-014", subject, owner_identity(root, pointer), member, "injection",
                            _at(pointer, DECODED_TAGS + decoded), line)
-        hidden = hidden_characters(text)
+        # A joiner between letters it shapes is spelling (Persian, Hindi) and a visible sign hides nothing: SW-SKL-002 leaves both out too.
+        hidden = [char for char, kind in classify_hidden(text) if kind not in ("shapes", "visible_sign")]
         if hidden:
             names = code_point_names("".join(hidden))
             yield _finding("SW-A2A-014", subject, owner_identity(root, pointer), member, "hidden", _at(pointer, names), line)
