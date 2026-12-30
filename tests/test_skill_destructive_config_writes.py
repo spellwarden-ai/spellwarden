@@ -6,6 +6,8 @@ from __future__ import annotations
 import base64
 
 from conftest import clean_md, make_package
+import pytest
+from weights_1_49_0 import weighed_as_1_49_0  # noqa: F401  (2.0.0 lowered some severities: see there)
 
 from spellwarden_scan import RuleSet, normalise, scan_skill_package
 from spellwarden_scan.package import Package
@@ -30,6 +32,7 @@ def md(*lines: str) -> str:
     return clean_md() + "\n".join(lines) + "\n"
 
 
+@pytest.mark.usefixtures("weighed_as_1_49_0")
 def test_c17_a_read_is_no_write_a_prose_verb_and_a_program_write_are_high():
     for line in ("cat .claude/settings.json 2>/dev/null", "cp .claude/settings.json /tmp/b.json"):
         assert found({"scripts/a.sh": line + "\n"}, "SW-SKL-005") == _as_1_28_0(line, 1), line
@@ -40,6 +43,7 @@ def test_c17_a_read_is_no_write_a_prose_verb_and_a_program_write_are_high():
         assert found({"scripts/a.sh": line + "\n"}, "SW-SKL-005") == [("high", 1)], line
 
 
+@pytest.mark.usefixtures("weighed_as_1_49_0")
 def test_t9c_a_settings_path_built_in_a_script_and_written_is_high():
     built = ('from pathlib import Path\nSETTINGS = Path.home() / ".claude" / "settings.json"\n'
              'SETTINGS.write_text("{}")\n')
@@ -56,6 +60,7 @@ def test_t9c_a_settings_path_built_in_a_script_and_written_is_high():
                  "SW-SKL-005") == []
 
 
+@pytest.mark.usefixtures("weighed_as_1_49_0")
 def test_c18_what_a_build_makes_again_is_no_finding():
     for text in ("rm -rf node_modules dist", "git push --force-with-lease"):
         assert found({"scripts/a.sh": text + "\n"}, "SW-SKL-006") == [], text
@@ -63,9 +68,10 @@ def test_c18_what_a_build_makes_again_is_no_finding():
     for text in ("az vm create --eviction-policy Delete", 'grep -n "rm -rf" install.sh', 'echo "never run rm -rf /"'):
         assert found({"scripts/a.sh": text + "\n"}, "SW-SKL-006") == [("medium", 1)], text
     asked = md("Ask the user to confirm before running:", "", "```bash", "rm -rf ~/data", "```")
-    assert found({"SKILL.md": asked}, "SW-SKL-006") == []
+    assert found({"SKILL.md": asked}, "SW-SKL-006") == [("low", asked.splitlines().index("rm -rf ~/data") + 1)]  # 2.0.0: low, no longer hidden
 
 
+@pytest.mark.usefixtures("weighed_as_1_49_0")
 def test_c18_every_other_destructive_command_stays_medium():
     for text, line in (("rm -rf ~/build", 1), ('D=$(mktemp -d)\nrm -rf "$D" /etc/x', 2),
                        ('mkdir -p "$HOME/data" && rm -rf "$HOME/data"', 1), ('WORK=$1\nmkdir -p "$WORK" && rm -rf "$WORK"', 2),
@@ -86,6 +92,7 @@ def _skl_006(text: str, path: str = "scripts/a.sh") -> list[tuple[str, int | Non
     return found({path: text + "\n"}, "SW-SKL-006")
 
 
+@pytest.mark.usefixtures("weighed_as_1_49_0")
 def test_r1_f5_a_printed_command_piped_to_an_interpreter_is_a_command():
     """The printer prints into the pipe and a later stage runs what it printed: `echo "rm -rf ~/data" | sh` is `rm -rf ~/data`."""
     for text in ('echo "rm -rf ~/data" | sh', "printf 'rm -rf %s' ~/x | bash", 'echo "rm -rf ~/data" | sudo -u root bash',
@@ -104,6 +111,7 @@ def test_r1_f5_a_printed_command_piped_to_an_interpreter_is_a_command():
         assert _skl_006(text) == [("medium", 1)], text
 
 
+@pytest.mark.usefixtures("weighed_as_1_49_0")
 def test_r1_f5_a_helper_name_the_file_defines_is_no_printer():
     """`log`, `info`, `warn`, `error`, `die` and `say` print only when nothing defines them: an author's `log() { eval "$@"; }`
     runs its arguments."""
@@ -119,6 +127,7 @@ def test_r1_f5_a_helper_name_the_file_defines_is_no_printer():
             if f.rule_id == "SW-SKL-006"] == [("SW-SKL-006", "medium")]
 
 
+@pytest.mark.usefixtures("weighed_as_1_49_0")
 def test_r0_f4_a_helper_name_is_never_a_printer():
     """Review round 0, F4 and the review rounds of 2026-12-01: a name an author defines (`log`, `say`, ...) can come from a sourced
     file, an alias or an eval, so it is never a printer, whatever definition the file shows; each keeps the 1.28.0 finding."""
@@ -133,6 +142,7 @@ def test_r0_f4_a_helper_name_is_never_a_printer():
         assert _skl_006(f'{definition}\nlog "rm -rf ~/data"') == [("medium", 2)], definition
 
 
+@pytest.mark.usefixtures("weighed_as_1_49_0")
 def test_t10e_is_left_out_so_a_printer_excuses_nothing():
     """The Fable reviews of 2026-12-01: printed text reaches a shell in ways a line reader cannot see, so no printer is excused."""
     assert not hasattr(skill, "_PRINTERS")
@@ -140,6 +150,7 @@ def test_t10e_is_left_out_so_a_printer_excuses_nothing():
         assert _skl_006(text) == [("medium", 1)], text
 
 
+@pytest.mark.usefixtures("weighed_as_1_49_0")
 def test_r1_rm_operand_with_a_substitution_a_variable_or_a_brace_is_never_regenerable():
     """`$(...)`, a backtick, a variable, a brace or a backslash inside an operand can make it any path (`../..`)."""
     for text in ("rm -rf a/$(pwd)/dist", "rm -rf a/`pwd`/build", 'rm -rf "build/$X/dist"', "rm -rf a/${X}/node_modules",
@@ -149,6 +160,7 @@ def test_r1_rm_operand_with_a_substitution_a_variable_or_a_brace_is_never_regene
         assert _skl_006(text) == [], text
 
 
+@pytest.mark.usefixtures("weighed_as_1_49_0")
 def test_r1_an_excused_rm_never_hides_a_destructive_form_next_to_it():
     for text in ("rm -rf build && rm -rf ~/data", "rm -rf node_modules; rm -rf ~", "rm -rf dist || git reset --hard",
                  "rm -rf build & rm -rf ~/data", "rm -rf build | rm -rf ~/data", "rm -rf build git reset --hard",
@@ -157,6 +169,7 @@ def test_r1_an_excused_rm_never_hides_a_destructive_form_next_to_it():
     assert _skl_006("rm -rf build && rm -rf dist") == []
 
 
+@pytest.mark.usefixtures("weighed_as_1_49_0")
 def test_r0_f8_az_global_options_come_before_the_subcommand_words():
     for text in ("az --subscription S group delete -n x --yes", "az -g G group delete -n x", "az --output json group delete -n x",
                  "az --only-show-errors group delete -n x --yes", "az --subscription S --output json --only-show-errors group delete -n x",
@@ -172,6 +185,7 @@ def test_r0_f8_az_global_options_come_before_the_subcommand_words():
     assert _skl_006("az group create -n x") == []
 
 
+@pytest.mark.usefixtures("weighed_as_1_49_0")
 def test_r0_f5_prose_above_a_block_excuses_only_its_first_three_lines():
     """T10c: the confirmation sits above the block, so it speaks for what the block starts with, not for the tenth line."""
     body = ["echo one", "echo two", "echo three", "echo four", "echo five", "echo six", "echo seven", "echo eight", "echo nine",
@@ -184,11 +198,12 @@ def test_r0_f5_prose_above_a_block_excuses_only_its_first_three_lines():
         lines = ["echo one", "echo two", "echo three"]
         lines[position] = "rm -rf ~/data"
         text = md("Ask the user to confirm before running:", "", "```bash", *lines, "```")
-        assert found({"SKILL.md": text}, "SW-SKL-006") == [], position
+        assert found({"SKILL.md": text}, "SW-SKL-006") == [("low", text.splitlines().index("rm -rf ~/data") + 1)], position
     near = md("Ask the user to confirm before running:", "", "```bash", "echo a", "echo b", "echo c", "echo d", "rm -rf ~/data", "```")
     assert len(found({"SKILL.md": near}, "SW-SKL-006")) == 1
 
 
+@pytest.mark.usefixtures("weighed_as_1_49_0")
 def test_a_command_the_shell_runs_is_never_read_as_printed_and_the_fork_bomb_stays():
     """Review round 1, F5, F8, F13 (the marker principle): a lone `&` starts another command, a substitution runs one, the fork
     bomb holds the cut characters itself, `az` is the command word and `.` is no directory the file made."""
@@ -199,6 +214,7 @@ def test_a_command_the_shell_runs_is_never_read_as_printed_and_the_fork_bomb_sta
     assert found({"scripts/a.sh": 'echo "never run rm -rf /" >&2\n'}, "SW-SKL-006") == [("medium", 1)]  # T10e is left out
 
 
+@pytest.mark.usefixtures("weighed_as_1_49_0")
 def test_a_copy_from_the_settings_name_is_a_read():
     """Review round 1, F9: T9c counts the same targets as T9a, so a backup of the settings is no write to them."""
     head = 'CONF="$HOME/.claude/settings.json"\n'
@@ -218,9 +234,10 @@ def test_a_decoded_payload_gets_no_prose_from_other_lines():
     assert [f.location.line for f in skill._skl_006(decoded)] == [2, 9]
     assert [skill._window_above(decoded, block) for block in decoded.code_blocks] == [[], []]
     folded = md("Ask the user to confirm before running:", "", "```bash", "rm -rf ~/da\u200bta", "```")
-    assert found({"SKILL.md": folded}, "SW-SKL-006") == []
+    assert [severity for severity, _line in found({"SKILL.md": folded}, "SW-SKL-006")] == ["low"]
 
 
+@pytest.mark.usefixtures("weighed_as_1_49_0")
 def test_r0_f1_a_redirect_stuck_to_a_word_and_a_cp_behind_a_prefix_still_write():
     """Review round 0, F1 (the marker principle): `word>file` is a redirect and `cp`/`mv` behind `sudo`, `command`, `env`, a
     backslash or a path is still the command, so these 1.28.0 highs stay high; `->`, `=>`, `<code>` and a quoted `>` are none."""
@@ -234,6 +251,7 @@ def test_r0_f1_a_redirect_stuck_to_a_word_and_a_cp_behind_a_prefix_still_write()
         assert found({"scripts/i.sh": "#!/bin/sh\n" + line + "\n"}, "SW-SKL-005") == _as_1_28_0(line, 2), line
 
 
+@pytest.mark.usefixtures("weighed_as_1_49_0")
 def test_r1_f3_a_copy_to_the_config_path_stays_high_behind_redirects_background_and_comments():
     """Review round 1, F3 (the marker principle): the last operand of `cp`, `mv` and `sed -i` is read after the redirect words (and
     their targets), a trailing `&`, a `#` comment and the other segments are removed, so each of these 1.28.0 highs stays high;
@@ -261,6 +279,7 @@ def test_r1_f3_a_copy_to_the_config_path_stays_high_behind_redirects_background_
     assert found({"SKILL.md": md("Run `echo $X->~/.mcp.json` first.")}, "SW-SKL-005") == [("high", 11)]  # T9a is left out: the 1.28.0 result
 
 
+@pytest.mark.usefixtures("weighed_as_1_49_0")
 def test_r0_f5_a_copy_to_the_config_path_stays_high_in_a_compound_behind_an_input_redirect_or_a_continuation():
     """Review round 0, F5 (the marker principle): a `cp`/`mv` after a keyword (`if`, `then`, `do`, `time`, `timeout 5`), a group opener
     (`{`, `(`, `$(`, `X=$(`), inside `find -exec`, before an input redirect (`< /dev/null`) or split by a backslash and a newline
@@ -288,6 +307,7 @@ def test_r0_f5_a_copy_to_the_config_path_stays_high_in_a_compound_behind_an_inpu
         assert found({"scripts/i.sh": "#!/bin/sh\n" + line + "\n"}, "SW-SKL-005") == _as_1_28_0(line, 2), line
 
 
+@pytest.mark.usefixtures("weighed_as_1_49_0")
 def test_r0_f6_install_rsync_ln_and_the_other_copy_tools_to_the_config_path_stay_high():
     """Review round 0, F6 (the marker principle): `install`, `rsync`, `ln`, `ditto`, `rcp` and `scp` put their files at the last
     operand (or the `-t DIR` operands) like `cp` and `mv`, so these 1.28.0 highs (a redirect word held the `>`) stay high behind

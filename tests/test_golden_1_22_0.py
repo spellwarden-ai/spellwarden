@@ -11,8 +11,12 @@ from pathlib import Path
 import pytest
 from golden_links import without_links_back
 from golden_new_rules import as_1_33_0
+from weights_1_49_0 import as_1_49_0_weighed  # noqa: F401
 
 from spellwarden_scan.evidence import fingerprint
+
+# 2.0.0 lowered the severity of some of these findings and changed nothing else of them (tests/weights_1_49_0.py)
+pytestmark = pytest.mark.usefixtures("as_1_49_0_weighed")
 
 ROOT = Path(__file__).resolve().parents[1]
 _spec = importlib.util.spec_from_file_location("record_1_22_0", ROOT / "tests" / "golden" / "record_1_22_0.py")
@@ -40,7 +44,8 @@ def test_the_added_finding_quotes_line_26_as_written(produced):
     _, written = produced
     findings = json.loads(written["report.json"])["findings"]
     assert sorted((f["rule_id"], f["location"]["line"]) for f in findings) == [
-        ("SW-SKL-004", 26), ("SW-SKL-007", 26), ("SW-SKL-032", 16), ("SW-SKL-032", 17), ("SW-SKL-032", 21), ("SW-SKL-032", 26)]
+        ("SW-SKL-004", 26), ("SW-SKL-007", 26), ("SW-SKL-032", 16), ("SW-SKL-032", 17), ("SW-SKL-032", 21), ("SW-SKL-032", 26),
+        ("SW-SKL-048", 21)]  # 2.0.0: line 21 names an address at a paste site, low
     line = (ROOT / record.FIXTURE / "SKILL.md").read_text(encoding="utf-8").splitlines()[25]
     (added,) = [f for f in findings if f["rule_id"] == "SW-SKL-007"]
     assert added["evidence"].startswith("Matched after normalising: echo '")

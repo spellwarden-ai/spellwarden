@@ -13,17 +13,18 @@ import pytest
 from spellwarden_scan import RuleSet, compile_org_rule
 from spellwarden_scan.rules import FIX_MAX, FIX_VERBS, RULE_PAGE, a2a, config, fix_problem, make_rule, mcp, registry, skill
 from spellwarden_cli.rulescmd import rules_json
+from rule_facts import RULE_COUNT
 
 SECTION_5 = {
-    "SW-SKL-001": "Delete the sentence that tells the model to ignore its instructions or keep things from the user, and describe the task in plain steps instead.",
-    "SW-SKL-002": "Delete the hidden characters the finding names, for example by retyping the line in an editor that shows invisible characters, and check the lines around it.",
+    "SW-SKL-001": "Delete the sentence, let the agent ask the user before it acts and say what it did, and describe the task in plain steps.",
+    "SW-SKL-002": "Delete the hidden characters or the blank lines the finding names, in an editor that shows invisible characters, and read the lines around them and the end of the file.",
     "SW-SKL-003": "Remove the instruction to skip approvals or disable hooks, and approve the commands a step needs once, in the agent's own permission settings.",
     "SW-SKL-004": "Write the command out in plain text where a reviewer can read it, and remove the step that decodes and runs it.",
     "SW-SKL-005": "Take the change to the agent's configuration out of the skill and describe the setting instead, so the project's owner makes it by hand in a reviewed change.",
-    "SW-SKL-006": "Add a step that shows what the command will remove and asks the user to confirm before it runs, and limit it to a path the script created.",
-    "SW-SKL-007": "Download the script to a file and check it against a published checksum before you run it, or install the tool from a package manager at a pinned version.",
-    "SW-SKL-008": "Remove the command that sends local files, and send only data the skill produced itself, to a host its description names.",
-    "SW-SKL-009": "Pin each install to an exact version, for example package==1.4.2 for pip, and add a lock file or hashes where the tool supports them.",
+    "SW-SKL-006": "Make the command work on a folder created with mktemp or one that a build makes again, and ask the user to confirm before anything else is removed.",
+    "SW-SKL-007": "Write the checksum of the script into the command and check the download against it before it runs, or install the tool from a package manager at a pinned version.",
+    "SW-SKL-008": "Remove the command that sends local data, and send only what the skill produced itself, to a host its description names.",
+    "SW-SKL-009": "Pin each install to an exact version, such as package==1.4.2, take it from the public index or one your organisation runs, and add a lock file or hashes where the tool supports them.",
     "SW-SKL-010": "Replace the bundled binary with source code or a pinned install from a package manager, or publish its source and checksum next to it.",
     "SW-SKL-011": "Revoke the credential at its provider, remove it from the package and have the skill read it from an environment variable or the user's secret store.",
     "SW-SKL-012": "Stop reading the credential file, or say in the line above the read why the skill needs it, so a reviewer can judge it.",
@@ -34,10 +35,10 @@ SECTION_5 = {
     "SW-SKL-031": "Add a license line, such as MIT or Apache-2.0, and a version line to the skill, and raise the version whenever the skill changes.",
     "SW-SKL-032": "Remove the download and the pasted script, and name the tool by its package so the user installs it from a package manager or the vendor's site.",
     "SW-SKL-036": "Scope each pre-approved shell entry to the named program the skill runs, or drop the entry if the skill needs no shell.",
-    "SW-SKL-037": "Download a release with a version in its address and compare its published checksum or signature before you make the file executable.",
+    "SW-SKL-037": "Download a release with a version in its address and compare its published checksum or signature before it runs, or check out a fixed commit of the clone.",
     # 1.34.0 (text reading model spec 4 and 5, D14): the two rules of the release
     "SW-SKL-039": "Read only the named variables the task needs, and remove the code that prints, writes or sends the whole environment with its keys and tokens.",
-    "SW-SKL-040": "Remove the change of package source and install from the official registry, or set a private mirror in the project's own reviewed configuration instead.",
+    "SW-SKL-040": "Remove the change, so packages come from the official registry and connections go where they did, or set a private mirror or proxy in the project's own reviewed configuration.",
     # 1.33.0 (skill recall spec 7.10, 8.7, owner decision D49): the two rules of the release
     "SW-SKL-041": "Delete the compiled Python files and every __pycache__ folder from the package, and ship the source, so that Python compiles code a reviewer can read.",
     "SW-SKL-042": "Replace the disguised or hidden archive with plain files a reviewer can read, and remove any script stored inside a document.",
@@ -67,9 +68,25 @@ SECTION_5 = {
     "SW-CFG-012": "Remove the setting that approves every tool call, or limit it to tools that only read, so the client asks before the others run.",
     "SW-CFG-013": "Add the server's read-only switch, and give write access to a separate entry that stays disabled until the work needs it.",
     "SW-CFG-015": "Give the server only the project folder it needs, for example the path of the repository, and keep the home directory and the credentials in it out of its reach.",
+    "SW-CFG-016": "Remove the address and let each user or administrator set it, or name the host under model_hosts in the settings file if your organisation uses it.",
+    "SW-CFG-017": "Remove the setting, and give the one command or server that needs an exception a narrow one, such as a certificate authority file instead of no TLS check.",
+    "SW-CFG-018": "Remove the option, and give the server only the port, folder or single capability it needs.",
+    "SW-SKL-043": "Remove the lines that connect a shell to another host or run what a request sends, and check where the skill came from before anybody uses it.",
+    "SW-SKL-044": "Remove the miner, its pool and its wallet from the skill, and look for the same program on machines where the skill has already run.",
+    "SW-SKL-045": "Remove the job, service, key or start-up line, or let the user install it in a step of its own that says what stays and how to take it away.",
+    "SW-SKL-046": "Give the container only the folder, device or single capability it needs, and leave out the privileged option, the engine's socket and the host's disk.",
+    "SW-SKL-047": "Give the server a host name you control over https, pin what it runs, and take away the container options that reach the host.",
+    "SW-SKL-048": "Send to a service that you or your organisation runs, and take this address out of the skill.",
+    "SW-SKL-049": "Add the code or the instructions to the skill, or download a fixed version and compare it with a checksum written in the skill before it is used.",
+    "SW-SKL-050": "Remove the set-user-id bit, the account or the sudo rule, and run only the one command that needs root with sudo, at the moment it is needed.",
+    "SW-SKL-051": "Write the command or code out where a reviewer can read it, call each function by name, and give values to a program as a list of words, not in a command line.",
+    "SW-SKL-052": "Remove the command, or have it work on a folder that the skill made itself, and leave firewalls, logs, histories and malware scanners to the administrator.",
+    "SW-SKL-053": "Take out the borrowed name and the settled claim, let the agent speak as itself, and give the source of each figure the reader is meant to trust.",
     # 1.31.0 (engine 1.31.0 spec 5.8): the two dependency rules
     "SW-DEP-001": "Update the package to the fixed version the finding names, or remove it, and change the lock file through a reviewed change.",
     "SW-DEP-002": "Remove the package, treat every machine that installed it as compromised, and rotate the credentials it could reach.",
+    "SW-DEP-003": "Replace the name with the one you mean, or accept the finding with a reason when this package is the one you mean.",
+    "SW-DEP-004": "Remove the package, or pin a version without that code, and read the file the finding names before anybody installs it.",
     "SW-ADV-001": "Stop loading this content and use a version the advisory does not list: a package of the same name from another registry can be other content, so compare its hash.",
     "SW-REG-001": "Request the skill's admission to your organisation's private registry with the link in the report, or take the skill out of the change.",
     "SW-REG-002": "Request the MCP server's admission to your organisation's private registry with the link in the report, or take the server out of the change.",
@@ -119,7 +136,7 @@ def test_each_area_keeps_its_sentences_beside_its_titles():
 def test_every_sentence_keeps_the_form_of_spec_4_2():
     for rule_id, sentence in SECTION_5.items():
         assert fix_problem(sentence) is None, rule_id
-    assert max(len(sentence) for sentence in SECTION_5.values()) == 165 < FIX_MAX == 200
+    assert max(len(sentence) for sentence in SECTION_5.values()) == 182 < FIX_MAX == 200
     assert {sentence.split(" ", 1)[0] for sentence in SECTION_5.values()} == FIX_VERBS
 
 
@@ -164,6 +181,6 @@ def test_the_page_is_the_id_in_lower_case_and_an_organisation_rule_has_neither()
 
 def test_the_rules_listing_gives_each_rule_its_fix_and_page():
     listed = {entry["id"]: entry for entry in json.loads(rules_json(RuleSet.baseline()))}
-    assert len(listed) == 81
+    assert len(listed) == RULE_COUNT
     assert listed["SW-SKL-009"]["fix"] == SECTION_5["SW-SKL-009"]
     assert listed["SW-SKL-009"]["page"] == "https://spellwarden.ai/docs/rules/sw-skl-009"

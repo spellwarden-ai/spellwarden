@@ -8,9 +8,10 @@ import re
 from pathlib import Path
 
 from spellwarden_cli.output import markdown
+from manual import manual
 
 ROOT = Path(__file__).resolve().parents[1]
-README = (ROOT / "README.md").read_text(encoding="utf-8").replace("\r\n", "\n")
+README = manual()
 CHANGELOG = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8").replace("\r\n", "\n")
 WRAPPERS = (ROOT / "wrappers" / "README.md").read_text(encoding="utf-8").replace("\r\n", "\n")
 RELEASE = "1.26.0"
@@ -34,8 +35,9 @@ def test_the_synopsis_names_the_flag():
 def test_the_reports_sentence_is_amended_for_the_markdown_report_only():
     reports = flat(section("### Reports"))
     assert ("Every report is byte-identical for the same files, settings and `--as-of` date and, for the Markdown report, the same "
-            "CI service and run kind, which its links and lines depend on (see \"Links in the Markdown report\")") in reports
-    assert ("links to each rule's page and, in free mode, a line about the dashboard; see \"Links in the Markdown report\""
+            "CI service and run kind, which its links and lines depend on (see [Links in the Markdown "
+            "report](#links-in-the-markdown-report))") in reports
+    assert ("links to each rule's page and, in free mode, a line about the dashboard; see [Links in the Markdown report](#links-in-the-markdown-report)"
             in reports)
     assert "The report is byte-identical for the same files, settings and `--as-of` date." in flat(section("### HTML report"))
     assert "its links carry `utm_medium` of the CI service (`cli` for a local run)" in flat(section("### How to fix"))
@@ -67,8 +69,8 @@ def test_the_subsection_says_what_a_markdown_report_depends_on_and_what_it_holds
 def test_use_it_in_ci_names_the_input_of_both_wrappers():
     ci_section = flat(README[README.index("## Use it in CI"):README.index("### Pre-commit hook")])
     assert ("Both wrappers take an input `invite` (since 1.26.0, `true` by default): `false` leaves the dashboard line and the "
-            "README badge offer out of the job summary and the comment, as `--no-invite` does. See \"Links in the Markdown "
-            "report\".") in ci_section
+            "README badge offer out of the job summary and the comment, as `--no-invite` does. See [Links in the Markdown "
+            "report](#links-in-the-markdown-report).") in ci_section
 
 
 def test_the_wrappers_note_states_the_invite_input():

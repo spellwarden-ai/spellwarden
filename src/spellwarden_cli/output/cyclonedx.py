@@ -9,6 +9,7 @@ import json
 
 from spellwarden_scan import cyclonedx as cdx
 
+from spellwarden_cli import can_do
 from spellwarden_cli.output import reviewed as reviewed_view
 from spellwarden_cli.output.notices import shown_everywhere
 from spellwarden_cli.report import Report, ReportFinding, member_text, rule_fix
@@ -47,8 +48,13 @@ def _component(report: Report, item, ref: str) -> dict:
     properties = _common(item)
     external: list[tuple[str, str]] = []
     if item.kind == "skill":
+        summary = next((entry for entry in report.capabilities or () if entry["skill"] == item.path), None)  # 2.0.0
+        can = []
+        if summary is not None:
+            can = [cdx.prop(f"capability:{entry['kind']}", entry["name"]) for entry in summary["items"]]
+            can += [cdx.prop("capability:not_known", text) for text in can_do.not_known(summary)]
         return cdx.component(ref=ref, type="library", name=item.name, hashes=hashes,
-                             properties=[*properties, cdx.prop("path", item.path)])
+                             properties=[*properties, cdx.prop("path", item.path), *can])
     if item.kind == "instructions":
         return cdx.component(ref=ref, type="file", name=item.path, hashes=hashes,
                              properties=[*properties, cdx.prop("format", item.format)])

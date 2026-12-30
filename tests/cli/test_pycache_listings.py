@@ -6,7 +6,10 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import pytest
 from conftest import scan_json, write_tree
+
+pytestmark = pytest.mark.usefixtures("fails_at_high")
 
 ROOT = Path(__file__).resolve().parents[2]
 FIXTURE = ROOT / "fixtures" / "bytecode"

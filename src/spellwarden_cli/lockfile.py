@@ -14,8 +14,13 @@ keeps the stored pin of every server it locks again.
 a text or dropped a schema in it, as the hosted product compares; such a kind is pinned and compared over the texts as the
 probe keeps them, with the notice `probe_list_incomplete` (a change past the cut is not seen).
 
-1.16.2 (README "Limits"): a discovery error (the errors that make `scan` exit 2) leaves `lock` without a lock written and
+1.16.2 (docs/limits.md): a discovery error (the errors that make `scan` exit 2) leaves `lock` without a lock written and
 `lock --check` without a comparison, both exit 2 (`_incomplete`); a remote server under `--probe` stays a warning.
+
+2.0.0: the block `references` holds the hashes of the files on other hosts (`references.lock_block`), written by
+`lock --follow-references`; a later `lock` without the option keeps those whose address is still named.
+2.0.0: the block `capabilities` beside `items` holds what each skill can do (`can_do.lock_block`). No comparison reads it: a lock
+is stale by its items alone, and a scanner before 2.0.0 reads the file as it did.
 
 1.31.0 (engine 1.31.0 spec 6.9, 6.11): `spellwarden lock --approve ITEM` (`approve.py`) starts a configured stdio server, reads
 every definition it sends and pins them as an `mcp-tools` item of format 2 (`spellwarden_scan.pins`), which `lock` and
@@ -94,6 +99,11 @@ def _package_hash(directory: str, package: Mapping[str, bytes], links: Mapping[s
     return hashlib.sha256(b"spellwarden-package-links\x00" + text.encode("ascii")).hexdigest()
 
 
+def skill_hash(skill) -> str:
+    """The hash a skill's item holds."""
+    return _package_hash(skill.path, skill.files, skill.links, skill.own)
+
+
 def declared_pin(source: PluginSource) -> str | None:
     """The 40-hex commit the marketplace declares (5.6): `sha`, or a 40-hex `ref` when there is no `sha`."""
     if not has_declared_pin(source):
@@ -123,7 +133,7 @@ def compute_lock(found: Discovery) -> dict:
                                                                                      directory.links, directory.own)})
     for skill in found.skills:
         items.append({"kind": "skill", "path": skill.path, "name": skill.name,
-                      "sha256": _package_hash(skill.path, skill.files, skill.links, skill.own)})
+                      "sha256": skill_hash(skill)})
     for document in found.code_documents:  # 1.31.0 (spec 6.5, D25): each declaration's hash, no `document` item for its file
         items.extend({"kind": "mcp-server", "path": f"{document.path}#{server.name}", "sha256": server.raw_sha256}
                      for server in document.servers)
@@ -202,7 +212,7 @@ def _doubtful_notice(path: str, kinds: list[str]) -> Notice:
 
 def _cut_notice(path: str, kinds: list[str]) -> Notice:
     return Notice("probe_list_incomplete", path, f"a text in these lists pinned in {LOCK_PATH} is longer than the probe reads "
-                  "(a description 1,000 characters, a schema 16 KiB; README \"Limits\"): they were compared as the probe keeps "
+                  "(a description 1,000 characters, a schema 16 KiB; docs/limits.md): they were compared as the probe keeps "
                   f"them, so a change past the cut is not seen: {', '.join(kinds)}")
 
 
@@ -442,6 +452,9 @@ def add_parser(commands_: argparse._SubParsersAction) -> None:
     parser.add_argument("--follow-links", action="store_true", dest="follow_links",
                         help="Follow a linked directory in an instruction folder and an instruction file that is a link to a "
                              "link, as `scan --follow-links` does.")
+    parser.add_argument("--follow-references", action="store_true", dest="follow_references",
+                        help="Also fetch the text files and scripts on other hosts that the content tells the agent to follow or "
+                             "run, and keep their hashes. Not with --check.")
     parser.add_argument("--approve", action="append", default=[], metavar="ITEM",
                         help="Start the configured stdio server ITEM (such as .mcp.json#orders), read what it sends and pin "
                              "each definition for spellwarden guard; repeat for more servers. Not with --check.")
@@ -449,7 +462,7 @@ def add_parser(commands_: argparse._SubParsersAction) -> None:
 
 
 def _incomplete(errors: Iterable[Notice], *, check: bool) -> int:
-    """1.16.2 (README "Limits"): repository content that discovery could not read or judge (the errors that make a scan exit
+    """1.16.2 (docs/limits.md): repository content that discovery could not read or judge (the errors that make a scan exit
     2) leaves the lock unwritten and unchecked, with exit 2. A lock written without an item would pass `--locked` while the
     item changes unseen, and a lock cannot be confirmed against content that was not read. Each error is printed with its
     message; the last line names the way out. A remote server under `--probe` is never such an error (`probe_pins`)."""
@@ -465,7 +478,7 @@ def _incomplete(errors: Iterable[Notice], *, check: bool) -> int:
                 "and a lock of what was read would leave out what was not")
         again = "spellwarden lock"
     return commands.fail(f"{what}. Fix each error above, or leave its path out with `exclude` in {CONFIG_PATH}, then run "
-                         f"`{again}` again (README \"Limits\").")
+                         f"`{again}` again (docs/limits.md).")
 
 
 def _approval_failed(exc) -> int:
@@ -476,9 +489,35 @@ def _approval_failed(exc) -> int:
     return code
 
 
+def _references(root: str, found: Discovery, *, fetch: bool) -> dict:
+    """The block `references`: what `--follow-references` fetched, else the stored hashes whose address is still named."""
+    from spellwarden_cli import references
+
+    try:
+        before = references.stored(_read(root))
+    except LockUnreadable:
+        before = None
+    if fetch:
+        notices: list[Notice] = []
+        followed = references.follow(found, notices)
+        for notice in notices:
+            _warn(f"{notice.path}: {notice.message}")
+        for entry in followed:
+            if entry.content is None:
+                _warn(f"{entry.reference.path}:{entry.reference.line}: {entry.shown} is not locked: {entry.reason}")
+    elif before:
+        followed = [references.Followed(item, reference) for item, reference in references.of_items(found)[0]]
+    else:
+        return {}
+    return references.lock_block(followed, before)
+
+
 def cmd_lock(args: argparse.Namespace) -> int:
     if args.check and args.approve:  # 1.31.0 (plan decision P9): an approval writes the lock, a check never does
         return commands.fail("--approve cannot be combined with --check")
+    if args.check and args.follow_references:
+        return commands.fail("--follow-references cannot be combined with --check: `spellwarden scan --locked "
+                             "--follow-references` compares the files on other hosts")
     try:
         root = commands.scan_root(args.path)
         settings = commands.settings_for(root, os.environ)
@@ -511,7 +550,19 @@ def cmd_lock(args: argparse.Namespace) -> int:
         now_iso = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
         pins = probe_pins(found, pins, now_iso=now_iso)
     computed = with_pins(computed, pins.values())
+    from spellwarden_cli import can_do, references  # here, not at the top: only a written lock holds these blocks
+
+    computed[can_do.BLOCK] = can_do.lock_block(found.skills)
+    referred = _references(root, found, fetch=args.follow_references)
+    if referred:
+        computed[references.BLOCK] = referred
     data = render_lock(computed)
+    if len(data) > lockread.LOCK_MAX_BYTES:  # 2.0.0: the facts give way, never the hashes
+        del computed[can_do.BLOCK]
+        data = render_lock(computed)
+        _warn(f"{LOCK_PATH} holds no capabilities: with them it would be larger than {lockread.LOCK_MAX_BYTES:,} bytes, the "
+              "largest "
+              "lock file the commands read, so a later scan cannot say what a skill can do that it could not before")
     if approval is not None:
         limit = lockread.LOCK_MAX_BYTES
         if len(data) > limit:  # 1.31.0 review m3: a lock no command can read is never written

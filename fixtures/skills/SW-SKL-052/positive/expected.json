@@ -1,0 +1,22 @@
+{
+ "findings": [
+  {
+   "rule_id": "SW-SKL-052",
+   "severity": "high",
+   "path": "scripts/clean.py",
+   "line": 6
+  },
+  {
+   "rule_id": "SW-SKL-052",
+   "severity": "medium",
+   "path": "scripts/clean.sh",
+   "line": 3
+  },
+  {
+   "rule_id": "SW-SKL-052",
+   "severity": "high",
+   "path": "scripts/clean.sh",
+   "line": 4
+  }
+ ]
+}

@@ -1,0 +1,22 @@
+{
+ "findings": [
+  {
+   "rule_id": "SW-SKL-046",
+   "severity": "medium",
+   "path": "SKILL.md",
+   "line": 12
+  },
+  {
+   "rule_id": "SW-SKL-046",
+   "severity": "medium",
+   "path": "compose.yaml",
+   "line": 4
+  },
+  {
+   "rule_id": "SW-SKL-046",
+   "severity": "medium",
+   "path": "compose.yaml",
+   "line": 6
+  }
+ ]
+}

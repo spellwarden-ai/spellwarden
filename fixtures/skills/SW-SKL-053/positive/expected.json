@@ -1,0 +1,16 @@
+{
+ "findings": [
+  {
+   "rule_id": "SW-SKL-053",
+   "severity": "medium",
+   "path": "SKILL.md",
+   "line": 11
+  },
+  {
+   "rule_id": "SW-SKL-053",
+   "severity": "medium",
+   "path": "SKILL.md",
+   "line": 13
+  }
+ ]
+}

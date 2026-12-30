@@ -135,7 +135,7 @@ def test_f23_a_content_limit_is_not_a_text_limit_and_the_analyzer_names_it(make_
                         content_limited=content_limited)
     assert text_limited == set() and content_limited == {"skills/tarry": "archive_not_opened"}
     (skill,) = found.skills
-    relative, why = analysis._unread(found, skill, errors, refused, text_limited, (), content_limited)
+    ((relative, why),) = analysis._unread(found, skill, errors, refused, text_limited, (), content_limited).items()
     assert (relative, why) == (".notes.txt", "content_limit")
     message = analysis._unread_message(relative, why, content_limited["skills/tarry"])
     assert "archive_not_opened" in message and "text file" not in message and "front matter" not in message

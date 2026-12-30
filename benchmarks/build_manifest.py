@@ -96,6 +96,8 @@ SETS = {
         "wild-liu": _stratum("malicious", "Public skills a study labelled malicious (Liu et al.)"),
         "wild-skillleak": _stratum("malicious", "Public skills that leak data (SkillLeakBench)"),
         "benign-wild": _stratum("benign", "Public skills listed as safe (Liu et al.)")}},
+    # 174 skillharm items stand in a set of their own in the committed manifest, `skillharm-opened`: opened for rule work on
+    # 2026-12-28 and moved there by hand (benchmarks/README.md, "The opened SkillHarm skills")
     "msb-test": {"title": "MaliciousSkillBench test split (source-disjoint)", "role": "test", "strata": {
         "skillharm": _stratum("malicious", "Constructed attacks (SkillHarm)"),
         "skillfortifybench-malicious": _stratum("malicious", "Constructed attacks (SkillFortifyBench)"),

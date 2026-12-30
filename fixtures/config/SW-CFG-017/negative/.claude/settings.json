@@ -1,0 +1,22 @@
+{
+  "env": {
+    "NODE_TLS_REJECT_UNAUTHORIZED": "1",
+    "NODE_EXTRA_CA_CERTS": "./ca.pem"
+  },
+  "sandbox": {
+    "enabled": true,
+    "excludedCommands": [
+      "docker *"
+    ],
+    "network": {
+      "allowUnixSockets": [
+        "~/.ssh/agent-socket"
+      ]
+    },
+    "filesystem": {
+      "allowWrite": [
+        "~/.cache/build"
+      ]
+    }
+  }
+}

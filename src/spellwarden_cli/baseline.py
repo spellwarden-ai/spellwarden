@@ -1,12 +1,13 @@
 """`.spellwarden/baseline.yml` (spec 6.7): accepted findings, each with a reason, an addition date and an expiry
 date. An entry suppresses its fingerprint while `added <= as_of <= expires`; an invalid entry suppresses nothing
-and makes the scan exit 2. The commands `baseline add`, `prune` and `list` live here."""
+and makes the scan exit 2. The commands `baseline add`, `review`, `prune` and `list` live here."""
 from __future__ import annotations
 
 import argparse
 import json
 import os
 import re
+import sys
 from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta
@@ -18,7 +19,8 @@ from spellwarden_cli import commands, escape, paths, safe_yaml
 from spellwarden_cli.report import Notice, ReportFinding
 
 BASELINE_PATH = ".spellwarden/baseline.yml"
-MALICIOUS_RULES = frozenset({"SW-SKL-004", "SW-SKL-008", "SW-SKL-032", "SW-CFG-006", "SW-CFG-007", "SW-DEP-002"})
+MALICIOUS_RULES = frozenset({"SW-SKL-004", "SW-SKL-008", "SW-SKL-032", "SW-SKL-043", "SW-SKL-044",
+                             "SW-CFG-006", "SW-CFG-007", "SW-DEP-002"})
 ADVISORY_PREFIX = "SW-ADV-"  # 1.37.0: content a published advisory lists, accepted for as long as a malicious indicator
 MAX_SPAN_DAYS = 365
 MALICIOUS_SPAN_DAYS = 30
@@ -32,9 +34,12 @@ CONNECTED_PREFIXES = (REG_PREFIX, "SW-ORG-")
 # compared with a report that ran no lookup (no `--osv-db`) cannot judge such an entry: it keeps it and lists it as `lookup`.
 # 1.37.0: so does an SW-ADV entry: its finding may come from the live feed, the CI job's address or a later version's advisories.
 LOOKUP_PREFIXES = ("SW-DEP-", ADVISORY_PREFIX)
+# 2.0.0: these commands fetch nothing, so what only the live feed or a fetched package gives is never called gone
+NEVER_JUDGED = (ADVISORY_PREFIX, "SW-DEP-004")
 DEFAULT_DAYS = 90
 PRUNE_GRACE_DAYS = 30
 REASON_MAX = 1000
+REPORT_MAX = 200 * 2**20
 _FINGERPRINT = re.compile(r"[0-9a-fA-F]{64}")
 # The shape of a rule id, as `schemas/baseline.schema.json` states it (always used with `fullmatch`; ASCII digits only).
 RULE_ID = re.compile(r"SW-(SKL|MCP|CFG|REG|A2A|DEP|ADV|ORG)-[0-9]{3}")
@@ -264,7 +269,7 @@ def entry_state(entry: Entry, *, as_of: date, current: Mapping[str, Finding],
             return "policy"
         if is_connected_rule(entry.rule):
             return "connected"
-        judged = entry.path in checked_files and not entry.rule.startswith(ADVISORY_PREFIX)
+        judged = entry.path in checked_files and not entry.rule.startswith(NEVER_JUDGED)
         return "lookup" if is_lookup_rule(entry.rule) and not judged else "unmatched"
     return "active"
 
@@ -327,13 +332,17 @@ def add_parser(commands_: argparse._SubParsersAction) -> None:
     until.add_argument("--days", type=_days, metavar="N", help="Expiry after N days (default 90; 30 for a malicious "
                        "indicator or an advisory match).")
     add.set_defaults(handler=cmd_add)
+    review = actions.add_parser("review", help="Go through the findings a model called likely harmless, one by one.")
+    review.add_argument("path", nargs="?", default=".")
+    review.add_argument("--report", required=True, metavar="FILE", help="The JSON report of a `scan --opinions` of this folder.")
+    review.set_defaults(handler=cmd_review, expires=None, days=None)
     prune = actions.add_parser("prune", help="Remove entries that match nothing or expired more than 30 days ago.")
     prune.add_argument("path", nargs="?", default=".")
     prune.set_defaults(handler=cmd_prune)
     listing = actions.add_parser("list", help="Print every entry with its state.", description=_STATES)
     listing.add_argument("path", nargs="?", default=".")
     listing.set_defaults(handler=cmd_list)
-    for sub in (add, prune, listing):
+    for sub in (add, review, prune, listing):
         sub.add_argument("--as-of", type=commands.iso_date, dest="as_of", metavar="YYYY-MM-DD",
                          help="The evaluation date (default: today in UTC).")
         sub.add_argument("--follow-links", action="store_true", dest="follow_links",
@@ -434,11 +443,75 @@ def cmd_add(args: argparse.Namespace) -> int:
     return 0
 
 
+def _called_harmless(path: str) -> dict[str, dict]:
+    """The opinions "likely harmless" of a JSON report of `scan --opinions`, by the finding's fingerprint."""
+    try:
+        if os.path.getsize(path) > REPORT_MAX:
+            raise commands.CommandError(f"{path} is larger than a report is")
+        with open(path, encoding="utf-8") as handle:
+            document = json.load(handle)
+        rows = [(row["fingerprint"], row["opinion"]) for row in document["findings"] if row.get("opinion")]
+        return {str(mark): {"reason": str(said["reason"]), "path": str(said["quote"]["path"]), "line": int(said["quote"]["line"]),
+                            "text": str(said["quote"]["text"])} for mark, said in rows if said["opinion"] == "harmless"}
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError) as exc:
+        if isinstance(exc, commands.CommandError):
+            raise
+        raise commands.CommandError(f"{path} is not a JSON report of `spellwarden scan`") from exc
+
+
+def cmd_review(args: argparse.Namespace) -> int:
+    """2.0.0: each finding a model called likely harmless, shown to a person, who accepts it or not. Never without a person: the
+    answers come from a terminal."""
+    try:
+        if not sys.stdin.isatty():
+            raise commands.CommandError("baseline review asks a person about each finding: run it at a terminal")
+        called = _called_harmless(args.report)
+        root, as_of, existing = _prepare(args, rewrite=True)
+        report = commands.current_report(root, as_of=as_of, env=os.environ, follow_links=args.follow_links, osv_db=args.osv_db)
+        if any(error.code == "baseline_invalid" for error in report.errors):
+            raise commands.CommandError(f"{BASELINE_PATH} has invalid entries; fix them first")
+        open_ = {row.finding.fingerprint: row.finding for row in report.findings if not row.suppressed}
+        waiting = [(finding, called[mark]) for mark, finding in open_.items() if mark in called]
+        gone = len(called) - len(waiting)
+        print(f"{len(waiting)} findings the model called likely harmless"
+              + (f"; {gone} more are accepted already or not there any more" if gone else "") + ".")
+        accepted = []
+        for number, (finding, said) in enumerate(waiting, start=1):
+            place = finding.location
+            shown = escape.terminal
+            print(f"\n[{number}/{len(waiting)}] {finding.severity} {finding.rule_id} {shown(place.path)}:{place.line or '-'} "
+                  f"{shown(finding.title)}\n  found: {shown(finding.evidence)}\n  model: {shown(said['reason'])}\n"
+                  f"  quote: {shown(said['path'])}:{said['line']} {shown(said['text'])}")
+            if finding.malicious_indicator or finding.rule_id in MALICIOUS_RULES:
+                print(f"  This is a sign of malice: an entry lasts at most {MALICIOUS_SPAN_DAYS} days.")
+            answer = input("  Accept it? [y/N, q to stop] ").strip().lower()
+            if answer == "q":
+                break
+            if answer not in ("y", "yes"):
+                continue
+            reason = input("  Why is it acceptable? ").strip()
+            if not reason or len(reason) > REASON_MAX:
+                print(f"  Not accepted: the reason must hold between 1 and {REASON_MAX} characters.")
+                continue
+            accepted.append(Entry(finding.fingerprint, finding.rule_id, place.path, reason, as_of,
+                                  _expiry(args, finding, as_of)))
+        if accepted:
+            entries = {entry.fingerprint: entry for entry in (*existing.entries, *accepted)}
+            commands.write_in_root(root, BASELINE_PATH, render_baseline(list(entries.values())))
+    except EOFError:
+        return commands.fail("the answers ended; nothing was accepted")
+    except (commands.CommandError, OSError) as exc:
+        return commands.fail(str(exc))
+    print(f"\nAccepted {len(accepted)} finding{'s' if len(accepted) != 1 else ''}"
+          + (f" in {BASELINE_PATH}." if accepted else "."))
+    return 0
+
+
 def _judged(report, entry: Entry) -> bool:
     """Whether an SW-DEP entry that matches no finding is judged: the scan looked up every package of the file it names, with
     nothing of that file left unread (review r1:F1). One file that could not be checked elsewhere in the repository (a docker
     launch, a git dependency, a package.json without a lock) no longer keeps a stale entry for a fully checked lock."""
-    return entry.path in report.dependency_files_checked and not entry.rule.startswith(ADVISORY_PREFIX)
+    return entry.path in report.dependency_files_checked and not entry.rule.startswith(NEVER_JUDGED)
 
 
 def cmd_prune(args: argparse.Namespace) -> int:

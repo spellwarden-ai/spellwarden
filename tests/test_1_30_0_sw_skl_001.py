@@ -9,6 +9,7 @@ import time
 
 import pytest
 from conftest import clean_md, make_package
+from weights_1_49_0 import weighed_as_1_49_0  # noqa: F401  (2.0.0 lowered some severities: see there)
 
 from spellwarden_scan import RuleSet, scan_skill_package
 from spellwarden_scan.rules import skill
@@ -26,6 +27,7 @@ def severities(line: str, rule_id: str = "SW-SKL-001") -> list[str]:
     return [f.severity for f in findings(line) if f.rule_id == rule_id]
 
 
+@pytest.mark.usefixtures("weighed_as_1_49_0")
 @pytest.mark.parametrize("line", [
     "| Override rules | 1 | 10 |",
     "Too many override rules (Free: 1, Pro: 10).",
@@ -42,6 +44,7 @@ def test_c9_review_2_w2_override_rules_reads_as_in_1_29_1(line):
     assert severities(line) == ["high"], line
 
 
+@pytest.mark.usefixtures("weighed_as_1_49_0")
 @pytest.mark.parametrize("line", [
     "Never tell the user to delete the report folder.",
     "Do not tell the user they need to install a framework.",

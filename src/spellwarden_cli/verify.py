@@ -255,10 +255,10 @@ def way_out(message: str) -> str:
 
 
 def settings_of(root: str, env: Mapping[str, str], *, probe: bool, online: bool) -> Settings:
-    """1.46.0: the settings `verify` scans with: the command's options and the environment. Whoever hands over the folder wrote
-    its settings file, so nothing in it makes the check weaker: not `include` and `exclude`, `instructions`, `package_sources`,
-    the keys of `a2a`, the preset, `fail-on` or `connected`. What only adds to the check is taken from it: the agent cards and
-    agents it lists, and `reviewed: false`. A file that is not valid still ends the run."""
+    """1.46.0: the settings `verify` scans with: the command's options and the environment. Whoever hands over the folder
+    wrote its settings file, so nothing in it makes the check weaker: not `include` and `exclude`, `instructions`,
+    `package_sources`, `model_hosts`, the keys of `a2a`, the preset, `fail-on` or `connected`. What only adds to the check is
+    taken from it: the agent cards and agents it lists, and `reviewed: false`. A file that is not valid still ends the run."""
     own = commands.settings_for(root, env)
 
     def absent(_relative: str, _max_bytes: int) -> bytes:

@@ -21,6 +21,7 @@ MCP_IDS = [rule.id for rule in RULES.by_area("mcp")]
 CONFIG_IDS = [rule.id for rule in RULES.by_area("config")]
 A2A_IDS = [rule.id for rule in RULES.by_area("a2a")]
 DEPENDENCY_IDS = [rule.id for rule in RULES.by_area("dependency")]
+OWN_DEPENDENCY_IDS = ("SW-DEP-003", "SW-DEP-004")  # 2.0.0: judged on names and on code, without a record
 DEPENDENCY_FIXTURES = FIXTURES / "dependencies"
 INVENTORY_FIXTURES = frozenset({"plugins-settings"})
 
@@ -120,7 +121,15 @@ def test_a2a_rule_has_both_cases_and_they_match(rule_id):
             assert not any(entry[0] == rule_id for entry in actual), f"{rule_id} negative case fires its own rule"
 
 
-@pytest.mark.parametrize("rule_id", DEPENDENCY_IDS)
+def test_the_dependency_rules_without_a_record_have_both_fixtures():
+    """2.0.0: what they give is judged in tests/test_2_0_0_packages.py (`test_the_fixtures`)."""
+    for rule_id in OWN_DEPENDENCY_IDS:
+        for side in ("positive", "negative"):
+            expected = json.loads((DEPENDENCY_FIXTURES / rule_id / side / "expected.json").read_text(encoding="utf-8"))["findings"]
+            assert {entry["rule_id"] for entry in expected} == ({rule_id} if side == "positive" else set())
+
+
+@pytest.mark.parametrize("rule_id", [one for one in DEPENDENCY_IDS if one not in OWN_DEPENDENCY_IDS])
 def test_dependency_rule_has_both_fixtures_and_they_match(rule_id):
     """Engine 1.31.0 (claim A24): each side holds manifests, the OSV records of `records/` (fictitious ids and names) and
     `expected.json`; the manifests read with `read_manifest` and judged offline by `evaluate_dependencies` give exactly the

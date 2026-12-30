@@ -6,7 +6,7 @@ folder is read for one thing only: a payload that a JavaScript, TypeScript or Py
 what they were.
 
 The files are read one at a time and only those that can hold such a payload are kept, so the limits are high. What a limit leaves
-unread is an error and an incomplete scan, as for all content of a repository (README "Limits")."""
+unread is an error and an incomplete scan, as for all content of a repository (docs/limits.md)."""
 from __future__ import annotations
 
 import errno

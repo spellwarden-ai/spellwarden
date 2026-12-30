@@ -35,7 +35,8 @@ def test_the_two_rules_are_registered_with_their_tags():
     assert first.owasp_agentic + first.owasp_mcp == ("ASI04", "MCP04") and first.nist == ("SR-3",)
     assert first.atlas == ("AML.T0010.001",) and first.owasp_ast == ("AST02",)
     assert second.nist == ("SI-3", "SR-3") and second.atlas == ("AML.T0010.001", "AML.T0011.001")
-    assert second.owasp_ast == ("AST01", "AST02") and [r.id for r in RULES.ordered_for_scan("dependency")] == ["SW-DEP-002", "SW-DEP-001"]
+    assert second.owasp_ast == ("AST01", "AST02") and [r.id for r in RULES.ordered_for_scan("dependency")] == [
+        "SW-DEP-002", "SW-DEP-001", "SW-DEP-004", "SW-DEP-003"]
 
 
 def test_a_vulnerable_pin_gives_sw_dep_001_with_its_advisory_and_the_fixed_version_gives_none():
@@ -128,7 +129,8 @@ def test_each_rule_has_its_preset_row_and_no_preset_moves_a_dependency_finding()
     from spellwarden_cli.report import LockState, Report, ReportFinding
 
     rows = {row.rule_id: (row.strict, row.low_noise) for row in presets.ROWS if row.rule_id.startswith("SW-DEP-")}
-    assert rows == {"SW-DEP-001": ("high", "high"), "SW-DEP-002": ("critical", "critical")}
+    assert rows == {"SW-DEP-001": ("high", "high"), "SW-DEP-002": ("critical", "critical"), "SW-DEP-003": ("low", "low"),
+                    "SW-DEP-004": ("high", "high")}
     bare = record("GHSA-sw00-test-0060", "sw-fixture-left", ranges=[semver(("introduced", "1.0.0"))])
     (finding,) = offline([dep("sw-fixture-left", "1.2.0")], bare).findings
     report = Report(scanner_version="1.31.0", rules_version="2026.12.5", as_of="2026-12-03", fail_on="high", items=(),

@@ -7,9 +7,10 @@ from __future__ import annotations
 from pathlib import Path
 
 import yaml
+from manual import manual
 
 ROOT = Path(__file__).resolve().parents[1]
-README = (ROOT / "README.md").read_text(encoding="utf-8").replace("\r\n", "\n")
+README = manual()
 CHANGELOG = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8").replace("\r\n", "\n")
 HEADING = "### Reviewed lines"
 
@@ -34,7 +35,7 @@ def test_the_section_follows_the_baseline_and_says_what_the_spec_lists():
     for needle in ("two independent model reviews judged each line harmless", "no person's judgement is claimed",
                    "(reviewed line, Spellwarden: RL-0001)", "`reviewed lines list N (K entries)`",
                    "the SHA-256 of one exact line", "SW-SKL-001 in this release",
-                   "SW-SKL-004, SW-SKL-008, SW-SKL-032, SW-CFG-006, SW-CFG-007, SW-DEP-002", "an organisation rule (`SW-ORG-`)",
+                   "SW-SKL-004, SW-SKL-008, SW-SKL-032, SW-SKL-043, SW-SKL-044, SW-CFG-006, SW-CFG-007, SW-DEP-002", "an organisation rule (`SW-ORG-`)",
                    "one changed byte, a space added at the end or the line split in two is another line",
                    "nothing that Unicode compatibility normalisation (NFKC) would change", "the one-character ellipsis",
                    "A finding found only by reading through a normalised view of the text is never marked",
@@ -57,7 +58,7 @@ def test_the_other_sections_name_it():
                    "Since 1.32.0 a finding of a reviewed line is sent open with two more fields, `fingerprint` and `path`",
                    "Since 1.32.0 a finding may hold `reviewed`",
                    "A change to what any rule detects, or to the reviewed lines, bumps both the rules version and the package minor "
-                   "version", '"rules_version": "2026.12.27"'):
+                   "version", '"rules_version": "2026.12.28"'):
         assert needle in text or needle in text.lower(), needle
 
 

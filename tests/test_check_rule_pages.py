@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib.util
 from pathlib import Path
+from rule_facts import RULE_COUNT
 
 ROOT = Path(__file__).resolve().parents[1]
 _spec = importlib.util.spec_from_file_location("check_rule_pages", ROOT / "scripts" / "check-rule-pages.py")
@@ -13,7 +14,7 @@ _spec.loader.exec_module(check)
 
 def test_it_lists_the_page_of_every_baseline_rule():
     listed = check.pages()
-    assert len(listed) == 81
+    assert len(listed) == RULE_COUNT
     assert ("SW-SKL-009", "https://spellwarden.ai/docs/rules/sw-skl-009") in listed
     assert all(page == f"https://spellwarden.ai/docs/rules/{rule_id.lower()}" for rule_id, page in listed)
 
@@ -41,12 +42,12 @@ def test_main_says_how_many_pages_answer(monkeypatch, capsys):
     monkeypatch.setattr(check, "problems", lambda _listed: [])
     monkeypatch.setattr(check, "reviewed_page_problems", lambda: [])
     assert check.main() == 0
-    assert capsys.readouterr().out == ("81 of 81 rule pages answer\n"
+    assert capsys.readouterr().out == (f"{RULE_COUNT} of {RULE_COUNT} rule pages answer\n"
                                        "the reviewed lines page answers with every entry id\n")
     monkeypatch.setattr(check, "problems", lambda _listed: ["SW-SKL-001: x answered 404, not 200"])
     assert check.main() == 1
     captured = capsys.readouterr()
-    assert captured.out.startswith("80 of 81 rule pages answer\n") and captured.err == "SW-SKL-001: x answered 404, not 200\n"
+    assert captured.out.startswith(f"{RULE_COUNT - 1} of {RULE_COUNT} rule pages answer\n") and captured.err == "SW-SKL-001: x answered 404, not 200\n"
     monkeypatch.setattr(check, "problems", lambda _listed: [])
     monkeypatch.setattr(check, "reviewed_page_problems", lambda: ["reviewed lines: y answered 404, not 200"])
     assert check.main() == 1

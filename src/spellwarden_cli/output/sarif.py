@@ -21,7 +21,7 @@ from spellwarden_cli.report import Notice, Report, ReportFinding, fail_severity,
 
 SCHEMA_URI = "https://docs.oasis-open.org/sarif/sarif/v2.1.0/errata01/os/schemas/sarif-schema-2.1.0.json"
 INFORMATION_URI = "https://github.com/spellwarden-ai/spellwarden"
-HELP_URI = "https://github.com/spellwarden-ai/spellwarden#the-rules"
+HELP_URI = "https://github.com/spellwarden-ai/spellwarden/blob/main/docs/rules.md#the-rules"
 SECURITY_SEVERITY = {"critical": "9.5", "high": "8.0", "medium": "5.5", "low": "3.0"}
 LEVEL = {"critical": "error", "high": "error", "medium": "warning", "low": "note"}
 _WORD = re.compile(r"[A-Za-z0-9]+")
@@ -98,6 +98,11 @@ def _result(report: Report, item: ReportFinding, index: dict[str, int], instruct
         result.setdefault("properties", {})["lowered_from"] = finding.lowered_from
     if item.in_tests:  # 1.28.0 (spec 5.6): presentation only; level, fingerprints and suppressions are unchanged
         result.setdefault("properties", {})["in_tests"] = True
+    if item.opinion is not None:  # 2.0.0: a note beside the finding; level and suppressions are unchanged
+        said = item.opinion
+        result.setdefault("properties", {})["second_opinion"] = {
+            "opinion": said["opinion"], "reason": escape.message(said["reason"]),
+            "quote": {name: escape.message(held) if isinstance(held, str) else held for name, held in said["quote"].items()}}
     if finding.fix_lines is not None:  # 1.21.0 (P6-15 spec 6.8): the setting lines, text to copy; never a SARIF `fixes` object
         result.setdefault("properties", {})["fix_lines"] = finding.fix_lines.to_dict()
     if finding.advisory is not None:  # 1.31.0 (spec 8.4)
@@ -175,7 +180,7 @@ def _analysis_results(report: Report, first_index: int) -> list[dict]:
     configuration line that names the server, and the message names the entry of the server the span quotes."""
     results = []
     for entry in report.analysis or ():
-        if entry["status"] != "analyzed":
+        if entry["status"] != "analyzed" and not entry["categories"]:  # 2.0.0: a skill read in part holds what the model said
             continue
         if "kind" in entry:
             results.extend(_item_results(report, entry, first_index))
@@ -258,6 +263,9 @@ def render(report: Report) -> str:
     run = document["runs"][0]
     if report.preset is not None:  # 1.18.0: absent otherwise, so a scan without a preset writes the SARIF file of 1.17.0
         run["properties"] = {"preset": dict(report.preset)}
+    if report.verdicts is not None:  # 2.0.0
+        run.setdefault("properties", {})["skill_verdicts"] = [
+            {**entry, "skill": escape.message(entry["skill"])} for entry in report.verdicts]
     if any(entry.notes for entry in report.lint or ()):  # absent otherwise, so a report without notes is unchanged
         run["tool"]["driver"]["rules"].extend(_lint_rule(note_id) for note_id in lint.LINT_IDS)
         run["results"].extend(_lint_results(report, len(rules)))

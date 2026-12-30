@@ -17,12 +17,14 @@ expressions use possessive repeats over classes that do not overlap, so the read
 input or output."""
 from __future__ import annotations
 
+import dataclasses
 import re
 from collections.abc import Callable, Iterator
 
 from spellwarden_scan.model import Finding
-from spellwarden_scan.package import Package
-from spellwarden_scan.rules.skill import _NPM, _NPM_INSTALLS, _NPX, TITLES, _args, _finding, _numbered, logical_commands
+from spellwarden_scan.package import CodeBlock, Package, TextFile
+from spellwarden_scan.rules import named_sources, rows
+from spellwarden_scan.rules.skill import _NPM, _NPM_INSTALLS, _NPX, TITLES, _args, _finding, commands_with
 
 RULE_ID = "SW-SKL-009"
 _STRIP = re.compile(r"\$(?=[\"'])|[\"'`\\^]")
@@ -53,12 +55,21 @@ def names_of(line: str, bins: frozenset[str]) -> tuple[str, frozenset[str]] | No
     return None
 
 
+def bare_lines(unit: TextFile | CodeBlock, *matchers: re.Pattern[str]) -> Iterator[str]:
+    """The lines of a unit without their quote characters in which one of `matchers` can match."""
+    held = unit.__dict__.get("_bare_lines")
+    if held is None:
+        lines = _STRIP.sub("", "\n".join(rows.lines_of(unit)[0])).split("\n")  # a line holds no line break, and no character goes because of one
+        held = unit.__dict__["_bare_lines"] = lines, rows.Rows(lines)
+    return map(held[0].__getitem__, held[1].holding(*matchers))
+
+
 def _bins(units) -> frozenset[str]:
     """The package names a file installs, read with the quotes removed (`npx` of one of them runs a local binary)."""
     names: set[str] = set()
     for unit in units:
-        for _path, _number, line in _numbered(unit):
-            for match in _NPM_INSTALLS.finditer(_STRIP.sub("", line)):
+        for line in bare_lines(unit, _NPM_INSTALLS):
+            for match in _NPM_INSTALLS.finditer(line):
                 for token in _args(match.group(1)):
                     if not token.startswith("-"):
                         names.add("@" + token[1:].split("@", 1)[0] if token.startswith("@") else token.split("@", 1)[0])
@@ -77,11 +88,11 @@ def quoted_findings(package: Package, older: frozenset[tuple[str, int | None]],
     bins = {path: _bins(group) for path, group in by_path.items()}
     reported: dict[tuple[str, str], set[str]] = {}
     for unit in units:
-        for path, number, line in logical_commands(unit):
+        for path, number, line in commands_with(unit, _NPM, _NPX) if older else ():
             if (path, number) in older and (read := names_of(line, bins[path])) is not None:
                 reported.setdefault((path, read[0]), set()).update(read[1])
     for unit in units:
-        for path, number, line in logical_commands(unit):
+        for path, number, line in commands_with(unit, _NPM, _NPX):
             if tick is not None:
                 tick(len(line) + 1, path)
             if (path, number) in older or (read := names_of(line, bins[path])) is None:
@@ -91,4 +102,5 @@ def quoted_findings(package: Package, older: frozenset[tuple[str, int | None]],
             if names <= seen:
                 continue
             seen |= names
-            yield _finding(RULE_ID, "medium", TITLES[RULE_ID], path, number, line)
+            found = _finding(RULE_ID, "low", TITLES[RULE_ID], path, number, line)
+            yield dataclasses.replace(found, lowered_from="medium") if named_sources.other_npm(package, line, family) else found

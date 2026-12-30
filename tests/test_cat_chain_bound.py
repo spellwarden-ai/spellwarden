@@ -66,4 +66,5 @@ def test_a_chain_past_the_walk_is_unknown_never_nothing():
 def test_a_chain_past_the_walk_is_a_finding_of_the_rule():
     package = make_package({"SKILL.md": SKILL, "a.sh": _chain(80)})
     result = scan_skill_package(package, RuleSet.baseline())
-    assert [f for f in result.findings if f.rule_id == "SW-SKL-039" and f.location.line == 82]
+    # since 2.0.0 SW-SKL-008 follows the script through the chain to its send, and says it in place of SW-SKL-039
+    assert [f.severity for f in result.findings if f.rule_id == "SW-SKL-008" and f.location.line == 82] == ["high"]

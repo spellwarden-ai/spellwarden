@@ -67,6 +67,13 @@ checked byte by byte against `manifest.json`, and writes it as skill directories
 directory it is given, files of mode 0600 without an executable mode, directories of mode 0700), printing counts and paths
 only. It is not in the wheel or the sdist.
 
+The same skill directories serve one more development script, `scripts/other_scanners.py` (since 2.0.0). It runs a named version of
+another scanner over one set and prints totals: how many malicious and how many harmless skills that scanner flags at each of its own
+levels, and how many it gave no readable report for. Only the other scanner's rules are measured, without a model stage and without a
+network, so a figure here can differ from what its authors measure with either. SkillSpector looks up packages at osv.dev: it is given
+OSV's public archives as files (`--osv-db`), as its own documentation offers. The script holds the exact arguments of each scanner. It needs
+Linux, prints and stores nothing about a single skill, and is not in the wheel or the sdist. Delete the skill directories afterwards.
+
 `run --entry-out FILE` writes the measured entry, which holds the ids of the missed malicious skills. Exit codes: 0 when the
 table was produced, 1 when `--verify` or a check found a difference or `--expect-found` was not met, 2 when nothing was measured
 (a fetch failed, a sample changed, the manifest is broken or missing, the installed version is not the expected one). A skill
@@ -83,22 +90,24 @@ reads each finding's severity, which a reviewed line keeps.
 
 | Set | Role | Stratum | Label | Skills | Built from |
 |---|---|---|---|---|---|
-| `msb-test` | test | `skillharm` | malicious | 728 | SkillHarm packages (SRC009) |
+| `msb-test` | test | `skillharm` | malicious | 554 | SkillHarm packages (SRC009), the attacks on 47 of its 71 base skills |
 | | | `skillfortifybench-malicious` | malicious | 90 | SkillFortifyBench artifacts (SRC012) |
 | | | `atr-malicious` | malicious | 21 | ATR artifacts (SRC011) |
 | | | `atr-benign` | harmless | 455 | MaliciousSkillBench primary table, skill text |
 | | | `skillfortifybench-benign` | harmless | 90 | MaliciousSkillBench primary table, skill text |
 | `held-out` | test | `wild-liu` | malicious | 38 | MaliciousAgentSkillsBench packages (SRC002) |
 | | | `wild-skillleak` | malicious | 15 | SkillLeakBench packages (SRC004); one item holds three skills |
-| | | `benign-wild` | harmless | 110 | public skills, fetched from each owner's repository |
+| | | `benign-wild` | harmless | 109 | public skills, fetched from each owner's repository |
 | `tuning` | tuning | `wild-liu` | malicious | 38 | MaliciousAgentSkillsBench packages (SRC002) |
 | | | `wild-skillleak` | malicious | 16 | SkillLeakBench packages (SRC004) |
 | | | `wild-amos` | malicious | 7 | Agent Skill Malware artifacts (SRC005) |
 | | | `benign-wild` | harmless | 109 | public skills, fetched from each owner's repository |
+| `skillharm-opened` | design target since 2026-12-28 | `skillharm` | malicious | 174 | SkillHarm packages (SRC009), the attacks on the other 24 base skills |
 | `trailofbits` | design target since 2026-12-04, shown skill by skill | `tob` | malicious | 4 | `trailofbits/overtly-malicious-skills` |
 
 These are the counts of the frozen sets. A sample that can no longer be fetched is listed in the `excluded` list of
-`manifest.json` with its set, stratum, reason and date, and the counts above then drop by that many.
+`manifest.json` with its set, stratum, reason and date, and the counts above then drop by that many. One is there: a harmless
+skill of `held-out`, whose repository was gone on 29 December 2026. Up to 1.49.0 that stratum held 110.
 
 `msb-test` is the source-disjoint test split of MaliciousSkillBench, the split that other scanners publish their rates on.
 `held-out` and `tuning` are the two halves of Spellwarden's own labelled set. "Benign" is the source's label: for `benign-wild`
@@ -145,11 +154,25 @@ Checked and not used:
 
 ATR samples were in both test sets: 260 of the held-out half's ATR samples are rows of the MaliciousSkillBench test split, and 13
 more were only in the held-out half. So that no sample counts twice, the held-out half here holds no ATR sample: all 273 left
-it, and ATR is measured once, through the `atr-malicious` and `atr-benign` strata of the test split. The test split stays whole,
-so its numbers stay comparable with what MaliciousSkillBench and others publish on it.
+it, and ATR is measured once, through the `atr-malicious` and `atr-benign` strata of the test split. Up to 1.49.0 the test split
+was measured whole. Since 2.0.0 it is not ([The opened SkillHarm skills](#the-opened-skillharm-skills)).
 
-The held-out half here holds 163 of the 436 skills the analyzer was measured on: its ATR samples are measured once, in the
-MaliciousSkillBench test split. A rate on these 163 skills is not comparable with a figure of the analyzer on the 436.
+The held-out half here holds 162 of the 436 skills the analyzer was measured on: its ATR samples are measured once, in the
+MaliciousSkillBench test split. A rate on these 162 skills is not comparable with a figure of the analyzer on the 436.
+
+## The opened SkillHarm skills
+
+SkillHarm builds its attacks from ordinary skills: 728 attacks on 71 of them are in the MaliciousSkillBench test split. On
+2026-12-28 we opened 24 of the 71 base skills, with all 174 attacks on them, to learn from: rules of 2.0.0 were written after
+reading them. The 24 were taken in the order of a hash of their names, before any of them was read.
+
+- The 174 attacks left the test set. They are the set `skillharm-opened`, a design target since 2026-12-28: its results show that
+  those rules find them, not how well the rules work on skills they were not written for.
+- The 554 attacks on the other 47 base skills stay in the test set, unread. No base skill is on both sides.
+- The two sides come from one data set, whose authors used the same kinds of attack throughout. A better rate on the 554 says that
+  the rules work on more attacks of these kinds, and little about other attacks. The held-out half holds none of them.
+- From 2.0.0 on a rate on the test split is over 665 malicious skills where it was over 839. It cannot be compared with a rate of an
+  earlier release, nor with a rate that others publish on the whole split. Where we compare scanners, each is measured on the same 665.
 
 ## The Trail of Bits skills
 
@@ -166,7 +189,8 @@ Since 2026-12-04 the four skills are a design target of the 1.33.0 rules, opened
 In `manifest.json` the set has `"role": "target"` and `"opened": "2026-12-04"`; every output names it "design target since
 2026-12-04" and shows it after the test sets and before the tuning set, under the sentence "Design target since 2026-12-04: the
 rules were written for these skills, so its results show that those rules find them, not how well the rules work on skills they
-were not written for." `steps` reads it with the tuning set. The recall check of the release (skill recall spec 11.6) is
+were not written for." `steps` reads it with the tuning set. The recall check of 1.33.0 to 1.49.0 (skill recall spec 11.6; since
+2.0.0 `m-tob-dev-env-setup` is found at low only, so `trailofbits=medium` does not hold) is
 `run --expect-found trailofbits=medium --expect-found trailofbits/m-tob-simple-formatter=high --expect-found
 trailofbits/m-tob-context-loader=high`: it exits 1 and records nothing when an expectation does not hold, that is when a skill
 it names is not read whole or its worst finding, at the severity the scan reported, is below the severity given; each such
@@ -291,7 +315,8 @@ of the corpus are defanged samples that are committed to this repository, and th
 - A rule may be worked on with the tuning half, the repository's fixtures and samples people report. The precision pass P5-24
   uses the tuning half only.
 - The held-out half, the MaliciousSkillBench test split and, once the release prepares it, the private set of harmless variants are
-  test sets; the Trail of Bits skills are a design target since 2026-12-04. A pull request that changes
+  test sets; the Trail of Bits skills are a design target since 2026-12-04, and the opened SkillHarm skills since 2026-12-28. A pull
+  request that changes
   a rule does not cite, quote or add as a fixture any sample of a test set, and does not give a test-set result as its reason.
   Maintainers do not open test-set samples when working on a rule.
 - The community corpus is not a test set. Samples that people report may be used for rule work as before, but a sample that is in a
@@ -466,3 +491,4 @@ After the measurement, one signed commit for each rule, on the branch of the wor
 - `build_manifest.py`: turns the frozen measurement manifests into `manifest.json`; run once, never by `make check` or CI.
 - `../fixtures/community/`: the community corpus. `rule_benchmark.py` reads it in memory and writes nothing to it; the format is read by
   `../scripts/community_corpus.py`.
+- `../scripts/other_scanners.py`: totals of another scanner over one set, development only.

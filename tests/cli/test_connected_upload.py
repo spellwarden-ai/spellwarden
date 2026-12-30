@@ -443,6 +443,7 @@ def test_the_whole_body_counts_against_the_limit_not_the_report_alone():
     assert len(json.dumps({**envelope, "report": body}, separators=(",", ":")).encode("utf-8")) <= limits["upload_max_bytes"]
 
 
+@pytest.mark.usefixtures("fails_at_high")
 def test_the_body_validates_against_the_field_table_fixture(run_cli, tmp_path, api_double, fixture_tools):
     """`upload-1.2.0.json` is the body of the wrappers' fixture repository (`connected`) on a push to the default branch
     of a GitHub repository, a CI token, one server not admitted; the code repository validates the same file."""

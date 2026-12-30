@@ -7,9 +7,11 @@ import lzma
 import posixpath
 import re
 import stat
+import tarfile
 import zipfile
 import zlib
-from collections.abc import Callable, Collection, Iterator
+from collections.abc import Callable, Collection, Iterable, Iterator
+from typing import NamedTuple
 from dataclasses import dataclass
 
 from spellwarden_scan._unicode import normal_form
@@ -662,6 +664,82 @@ def read_named(data: bytes, names: tuple[str, ...], limits: ArchiveLimits = DEFA
             raise ArchiveError("too_large", info.filename, member=info.filename)
         found[info.filename], total = _read_entry(archive, info, limits, total, tick)
     return found
+
+
+# 2.0.0: an archive of a package registry. Past one of the bounds the archive is not read at all, and the caller says so
+PACKAGE_LIMITS = ArchiveLimits(max_compressed=64 * 2**20, max_uncompressed=300 * 2**20, max_files=20_000, max_file=10 * 2**20,
+                               max_path=1000, max_entries=60_000, max_document=0)
+
+
+class PackageFiles(NamedTuple):
+    """`files`: `(name, content)` as they stand in the archive. `links`: it holds links, which are never followed; npm leaves
+    them out as well, pip makes them."""
+    files: tuple[tuple[str, bytes], ...]
+    links: bool
+
+
+def read_package(data: bytes, wanted: Callable[[Iterable[str]], Collection[str]],
+                 limits: ArchiveLimits = PACKAGE_LIMITS) -> PackageFiles:
+    """The files of an npm or PyPI archive (a gzip-compressed tar or a zip) that `wanted` picks from their names, held in memory.
+    `(name, content)` pairs as they stand in it: a name can stand twice, and installers differ on which one wins. A file
+    over `limits.max_file` is cut to its first bytes past the bound, so the caller sees that it is too large. Raises
+    `ArchiveError` for an archive that is damaged, encrypted or past a bound, never for a name: nothing is written anywhere."""
+    if data[:4] == b"PK\x03\x04":
+        archive, infos = _open(data, limits)
+        regular = _regular(infos)
+        if len(regular) > limits.max_files:
+            raise ArchiveError("too_many_files", f"more than {limits.max_files} files")
+        chosen, held, total = wanted([info.filename for info in regular]), [], 0
+        for info in regular:
+            if info.filename in chosen:
+                content, total = _read_entry(archive, info, limits, total)
+                held.append((info.filename, content))
+        return PackageFiles(tuple(held), False)
+    if len(data) > limits.max_compressed:
+        raise ArchiveError("too_large", "compressed size over the limit")
+    raw = _gunzip(data, limits.max_uncompressed)
+    try:
+        tar = tarfile.TarFile(fileobj=io.BytesIO(raw), mode="r")
+        members, seen, links = [], 0, False
+        for member in tar:
+            seen += 1
+            if seen > limits.max_files:
+                raise ArchiveError("too_many_files", f"more than {limits.max_files} files")
+            if member.isreg():
+                members.append(member)
+            links = links or member.issym() or member.islnk()
+        if raw[tar.offset:].strip(b"\0"):
+            raise ArchiveError("bad_zip", "the archive goes on after its end")  # another reader can see files there
+        chosen = wanted([member.name for member in members])
+        held = []
+        for member in members:
+            if member.name in chosen:
+                file = tar.extractfile(member)
+                held.append((member.name, file.read(limits.max_file + 1) if file is not None else b""))
+    except (tarfile.TarError, ValueError, EOFError, OSError, RecursionError, OverflowError) as exc:
+        if isinstance(exc, ArchiveError):
+            raise
+        raise ArchiveError("bad_zip", "the tar archive is damaged") from exc
+    return PackageFiles(tuple(held), links)
+
+
+def _gunzip(data: bytes, limit: int) -> bytes:
+    """Every member of a gzip stream, as installers read it, within `limit` bytes."""
+    parts, size, rest = [], 0, data
+    while rest.strip(b"\0"):
+        reader = zlib.decompressobj(31)
+        try:
+            part = reader.decompress(rest, limit - size + 1)
+        except zlib.error as exc:
+            raise ArchiveError("bad_zip", "the archive is no gzip stream") from exc
+        size += len(part)
+        if size > limit:
+            raise ArchiveError("too_large", "uncompressed size over the limit")
+        if not reader.eof:
+            raise ArchiveError("bad_zip", "the archive ends early")
+        parts.append(part)
+        rest = reader.unused_data
+    return b"".join(parts)
 
 
 def zip_prefix(data: bytes, limits: ArchiveLimits = DEFAULT_LIMITS) -> int:

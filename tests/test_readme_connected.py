@@ -12,6 +12,7 @@ import yaml
 from spellwarden_scan.gate import GATE_REASONS
 from spellwarden_cli.output.markdown import REASON_ANCHORS
 from spellwarden_cli.report import CONNECTED_ERRORS
+from manual import manual
 
 README = Path(__file__).resolve().parents[1] / "README.md"
 SECTION = "### Connected mode\n"
@@ -21,7 +22,7 @@ SUBSECTIONS = ["Turning it on", "What is sent", "The calls", "Run kinds and whic
 
 
 def readme() -> str:
-    return README.read_text(encoding="utf-8").replace("\r\n", "\n")
+    return manual()
 
 
 def section() -> str:
@@ -224,7 +225,7 @@ def test_the_schemas_section_says_what_1_47_0_adds_to_a_report_and_what_an_older
 
 def test_the_changelog_names_the_agent_gate_the_two_rules_and_the_two_modules():
     changelog, body = changelog_and_section("1.47.0")
-    assert changelog.startswith("# Changelog\n\n## 1.49.0 (2026-12-27)\n") and "\n## 1.48.0 (2026-12-26)\n" in changelog
+    assert changelog.startswith("# Changelog\n\n## 2.0.0 (2026-12-30)\n") and "\n## 1.48.0 (2026-12-26)\n" in changelog
     added = flat(body.split("### Added\n", 1)[1])
     for needle in ("SW-REG-004", "`gate.agents`", "off until", "SW-A2A-024", "`baseline`", "`pinned`", "never raised by `spellwarden scan`",
                    "`spellwarden_scan.a2a_cardhash`", "`spellwarden_cli.a2a_probe.check_agent`"):
@@ -237,7 +238,7 @@ def test_the_changelog_has_the_1_2_0_section_with_the_release_date_left_to_the_o
     changelog, body = changelog_and_section("1.2.0")
     # dated at release (the day of the month is `NN` until then, or since 1.31.0 `unreleased` while several builds land on one
     # release branch); later minors and patches above. What is not released yet may stand first, under "Unreleased"
-    assert re.match(r"# Changelog\n\n## (Unreleased|1\.\d+\.\d+ \((unreleased|RELEASE_DATE|\d{4}-\d{2}-\d{2}|\d{4}-\d{2}-NN)\))\n", changelog)
+    assert re.match(r"# Changelog\n\n## (Unreleased|\d+\.\d+\.\d+ \((unreleased|RELEASE_DATE|\d{4}-\d{2}-\d{2}|\d{4}-\d{2}-NN)\))\n", changelog)
     assert re.search(r"^## 1\.2\.0 \(\d{4}-\d{2}-\d{2}\)\n", changelog, re.M)
     assert "Connected mode" in body and "SW-REG-003" in body and "2026.10.3" in body
     assert not re.search("[\u2013\u2014!]", body)

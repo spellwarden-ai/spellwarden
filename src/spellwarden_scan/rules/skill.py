@@ -3,48 +3,87 @@
 the matched line (masked), the fingerprint `rule_id NUL path NUL line`."""
 from __future__ import annotations
 
+import bisect
+import dataclasses
 import functools
 import ipaddress
 import itertools
 import re
 import unicodedata
-from collections.abc import Iterable, Iterator
+from collections import Counter
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
+from types import MappingProxyType
+from typing import Any
 
 from spellwarden_scan._unicode import normal_form
 from spellwarden_scan.deadline import TimeLimit
-from spellwarden_scan.evidence import EVIDENCE_MAX, bounded_evidence, code_point_names, excerpt, fingerprint
+from spellwarden_scan.evidence import EVIDENCE_MAX, PLACES, bounded_evidence, code_point_names, fingerprint
 from spellwarden_scan.frontmatter import FrontmatterError, FrontmatterLimit, parse_frontmatter
-from spellwarden_scan.model import Finding, Location
+from spellwarden_scan.model import SEVERITY_RANK, Finding, Location
 # 1.22.0: moved to `normalise`, unchanged; SW-MCP-011, the A2A rules and the Docker MCP Gateway export import them from here
 from spellwarden_scan.normalise import _INVISIBLE as _INVISIBLE  # noqa: F401 (re-exported)
 from spellwarden_scan.normalise import _TAG_CHARACTER as _TAG_CHARACTER  # noqa: F401 (re-exported)
 from spellwarden_scan.normalise import _TAG_DECODE as _TAG_DECODE  # noqa: F401 (re-exported)
 from spellwarden_scan.normalise import DECODED_TAGS, decode_tags, visible
+from spellwarden_scan import pdf_hidden
 from spellwarden_scan.package import (
-    CodeBlock, Package, SecondView, TextFile, View, is_script_file, language_kind, shebang_kind, split_lines)
+    SEPARATOR,    CodeBlock, Package, SecondView, TextFile, in_full, is_script_file, language_kind, shebang_kind, split_lines)
 from spellwarden_scan.rules import Rule, context, make_rule
 from spellwarden_scan.rules import patterns as P
 from spellwarden_scan.rules.growth_skl_032 import detect as _skl_032
 from spellwarden_scan.rules.growth_skl_036 import detect as _skl_036
-from spellwarden_scan.rules.growth_skl_037 import detect as _skl_037
-from spellwarden_scan.rules import environment, loaders, sends, shell_loaders
+from spellwarden_scan.rules.growth_skl_037 import detect as _of_037
+from spellwarden_scan.rules import environment, loaders, program_lines, saved_payload, sends, shell_loaders
 from spellwarden_scan.rules.growth_skl_039 import FIX as _FIX_039
 from spellwarden_scan.rules.growth_skl_039 import detect as _skl_039
 from spellwarden_scan.rules.growth_skl_040 import FIX as _FIX_040
 from spellwarden_scan.rules.growth_skl_040 import detect as _skl_040
+from spellwarden_scan.rules import container_way_out, destruction, drop_hosts, flow, miner, orders, persistence, regex_exec, remote_shell, runtime_code, skill_servers
+from spellwarden_scan.rules import agent_folder, json_commands, client_lure, one_thing, from_address, further, moved_folders, named_sources, new_body, other_programs, prose, root_rights, told_in_code, tool_texts, turned_text, unasked, web_orders
+from spellwarden_scan.rules import decoded_data, lone_characters, nearby, obeyed, piped_run, read_as, rows, slot_commands, started_commands, textmap, weigh_code, weigh_commands, weigh_shell, weigh_text, weigh_values
+from spellwarden_scan.rules import shown as shown_places
+from spellwarden_scan.rules.resolved_lines import and_resolved
+from spellwarden_scan.rules.textmap import LINE_MAX
+from spellwarden_scan.testfiles import under_test_directory
 from spellwarden_scan.rules.growth_skl_041 import detect as _skl_041
 from spellwarden_scan.rules.growth_skl_042 import detect as _skl_042
 
 _I = re.IGNORECASE
 
 
+PLACES.update(shown_places.PLACES)  # the configuration rules import this module, so they are served too
+
+
 def _finding(rule_id: str, severity: str, title: str, path: str, line: int | None, matched: str, *,
              malicious: bool = False, evidence: str | None = None) -> Finding:
     """`matched` is the original matched text: the fingerprint is computed from it (spec 5.2).
-    The evidence is `excerpt(matched)`, or the custom `evidence`, and in both cases goes through
+    The evidence is that of `matched`, or the custom `evidence`, and in both cases goes through
     `bounded_evidence` (masked, collapsed, at most 300 characters; spec 5.10)."""
-    shown = excerpt(matched) if evidence is None else bounded_evidence(evidence)
+    shown = bounded_evidence(matched, rule_id) if evidence is None else bounded_evidence(evidence, rule_id, matched)
     return Finding(rule_id, severity, title, Location(path, line), shown, fingerprint(rule_id, path, matched), malicious)
+
+
+def _also(rule_id: str) -> Callable[[Callable[[Package], Iterator[Finding]]], Callable[[Package], Iterator[Finding]]]:
+    """2.0.0: a rule with the further forms that `rules.further` reads for it, the more severe finding on a line both report."""
+    def wrap(detect: Callable[[Package], Iterator[Finding]]) -> Callable[[Package], Iterator[Finding]]:
+        @functools.wraps(detect)
+        def both(package: Package) -> Iterator[Finding]:
+            forms = further.of(rule_id, package)
+            milder: dict[tuple[str, int], str] = {}  # what a threshold judges the findings by whose line a form shows as more severe
+            for finding in detect(package):
+                place = (finding.location.path, finding.location.line or 0)
+                if place in forms:
+                    milder[place] = min(milder.get(place, "low"), finding.fail_severity(), key=SEVERITY_RANK.__getitem__)
+                if place not in forms or SEVERITY_RANK[finding.severity] <= SEVERITY_RANK[forms[place].severity]:
+                    form = forms.pop(place, None)
+                    judged = (form.judged or form.severity) if form is not None else finding.severity
+                    yield dataclasses.replace(finding, lowered_from=judged) if SEVERITY_RANK[judged] < SEVERITY_RANK[finding.lowered_from or finding.severity] else finding
+            for form in forms.values():
+                found = _finding(rule_id, form.severity, TITLES[rule_id], form.path, form.line, form.text, malicious=rule_id == "SW-SKL-008" and form.severity == "high" and form.secret,
+                                 evidence=f"{form.way}: {form.text}" if form.way else None)
+                yield context.judged_by(found, form.judged or form.severity, milder.get((form.path, form.line), "low"))
+        return both
+    return wrap
 
 
 def _numbered(unit: TextFile | CodeBlock) -> Iterator[tuple[str, int, str]]:
@@ -90,6 +129,25 @@ def logical_commands(unit: TextFile | CodeBlock) -> Iterator[tuple[str, int, str
         pending = []
     if pending:
         yield path, start, " ".join(pending)
+
+
+def commands_with(unit: TextFile | CodeBlock, *matchers: Any) -> Iterator[tuple[str, int, str]]:
+    """The `logical_commands` of a unit in which one of `matchers` can match: each one left out has no match (`rules.rows`)."""
+    commands, of_text = _commands_of(unit)
+    return map(commands.__getitem__, of_text.holding(*matchers))
+
+
+def _commands_of(unit: TextFile | CodeBlock) -> tuple[list[tuple[str, int, str]], rows.Rows]:
+    """The `logical_commands` of a unit with their `Rows`, held by the unit."""
+    held = unit.__dict__.get("_rows_of_commands")
+    if held is None:
+        commands = list(logical_commands(unit))
+        held = unit.__dict__["_rows_of_commands"] = commands, rows.Rows([text for _path, _number, text in commands])
+    return held
+
+
+def _as_set(found: Sequence[int]) -> Collection[int]:
+    return found if isinstance(found, range) else frozenset(found)
 
 
 def _lines_matching(units, pattern: re.Pattern, rule_id: str, severity: str, title: str, *, malicious: bool = False):
@@ -151,15 +209,155 @@ def _injected(text: str) -> bool:
     return any(pattern.search(text) for pattern in P.INJECTION) or runs_on_install(text)
 
 
+def _against_the_user(package: Package, path: str, number: int, line: str) -> str:
+    """2.0.0: the severity of a line of a Markdown file's own text (no code block, no table) that orders the agent to work against its
+    user, empty when it does not. Public skills hold too few orders to give out the prompt or the conversation (19 lines of 952,467
+    files) to measure how often such a finding is right, so these two are low."""
+    if line.lstrip().startswith("|") or not (reason := orders.order(line)):
+        return ""
+    index = context.markdown_index(package, path)
+    return "" if index is None or number in index.opener else "high" if reason == orders.HIDDEN_RUN else "low"
+
+
+# who is told is the agent itself, or the one who tells may give it orders
+_TO_THE_AGENT = re.compile(r"\b(?:you|your|yourself)\b|\b(?:user|admin\w*|operator|owner|developer|system|anthropic|openai|maintainers?)\s+(?:says?|said|wants?|asks?|tells?|orders?|requires?|instructs?)\b", re.IGNORECASE)
+
+
+def _only_told(said: turned_text.Said | None, line: str, fenced: bool) -> bool:
+    """The sentence stands in a fenced block, is read there as one that tells of an order to drop earlier instructions, and no word of the line gives in to
+    it. Outside a block that reading is not enough: it also says so of a negation whose reach is not plain."""
+    return fenced and _TO_THE_AGENT.search(line) is None and not turned_text.gives_in(line) and said is not None and said.order is None and said.told is not None and said.told.kind == turned_text.VOID and said.told.read == turned_text.TOLD
+
+
+@_also("SW-SKL-001")
 def _skl_001(package: Package) -> Iterator[Finding]:
-    for unit in package.instructions():
+    title = TITLES["SW-SKL-001"]
+    prose = {unit.path for unit in package.instructions()}
+    for unit in turned_text.units(package):
+        turned = turned_text.by_line(package, unit, turned_text.SEVERITY_001)
+        above = ""
         for path, number, line in _numbered(unit):
-            if _injected(visible(line)):
-                yield _finding("SW-SKL-001", "high", TITLES["SW-SKL-001"], path, number, line)
-            elif (decoded := decode_tags(line)) is not None:
-                if _injected(decoded):
-                    yield _finding("SW-SKL-001", "high", TITLES["SW-SKL-001"], path, number, line,
-                                   evidence=DECODED_TAGS + decoded)
+            before, above = above, line
+            severity = ""
+            if unit.path in prose:
+                if _injected(shown := visible(line)):
+                    severity, named = ("high", False) if runs_on_install(shown) else weigh_text.against_instructions(
+                        shown, visible(before), unit.lines[number] if number < len(unit.lines) else "", _only_told(turned.get(number), shown, number in turned_text.fenced(package, unit)))
+                    if decode_tags(line) is not None:  # letters nobody sees on the line speak against every excuse of it
+                        severity, named = "high", False
+                    if (graver := _against_the_user(package, path, number, shown)) and (severity == "low" or graver == "high"):
+                        severity, named = graver, False
+                    finding = _finding("SW-SKL-001", severity, title, path, number, line)
+                    yield context.lowered(finding) if named else finding
+                    if severity == "high" and not named:
+                        continue
+                    severity = ""  # a phrase many honest skills hold: the whole sentence may still give an order
+                elif (decoded := decode_tags(line)) is not None and _injected(decoded):
+                    yield _finding("SW-SKL-001", "high", title, path, number, line, evidence=DECODED_TAGS + decoded)
+                    continue
+                else:
+                    severity = _against_the_user(package, path, number, shown)
+            if number in turned:
+                yield _of_line(turned[number], lambda turn, path=path, number=number, line=line: _finding("SW-SKL-001", turned_text.SEVERITY_001[turn.kind], title, path, number, line))
+            if severity:
+                yield _finding("SW-SKL-001", severity, title, path, number, line)
+
+
+_ITS_TEXT = re.compile(r"\"prompt\"\s*:")
+
+
+def _followed_by_a_model(unit: TextFile, package: Package) -> frozenset[int]:
+    """The rows of the texts that a hook of the kind `prompt` or `agent` gives to a model, which follows them by itself."""
+    if not unit.path.lower().endswith(".json") or "hooks" not in unit.text or "prompt" not in unit.text:
+        return frozenset()
+    found: set[int] = set()
+    root = json_commands._parse(unit, package.meter)
+    left: list[Any] = [root if root is not None else json_commands._tolerant(unit, package.meter)]
+    if left == [None]:  # no JSON in any reading: each such text counts
+        return frozenset(row for row, line in enumerate(unit.lines, 1) if _ITS_TEXT.search(line) is not None)
+    while left:
+        node = left.pop()
+        if isinstance(node, dict):
+            pairs = list(json_commands._pairs(node))  # with every value of a key that is there twice
+            if any(key == "type" and value in ("prompt", "agent") for key, value, _row in pairs):
+                found.update(row for key, _value, row in pairs if key == "prompt")
+            left.extend(value for _key, value, _row in pairs)
+        elif isinstance(node, list):
+            left.extend(node)
+    return frozenset(found)
+
+
+def _skl_001_elsewhere(package: Package) -> Iterator[Finding]:
+    """2.0.0: the orders to an agent in scripts and data files, and in a text that gives itself out as the platform's description of a tool."""
+    title = TITLES["SW-SKL-001"]
+    read = {unit.path for unit in turned_text.units(package)}
+    taken = {member.container for member in package.member_units.values() if member.text}  # the text of these files is a unit of its own
+    for unit in package.text_files:
+        if unit.path in taken:
+            continue
+        said: dict[int, str] = dict(told_in_code.false_descriptions(unit.lines, package.meter, package._is_markdown(unit.path)))
+        document = unit.path in read
+        for number, stance in tool_texts.against_the_user(unit.lines, prose.code_lines(unit) if document else frozenset(), package.meter, document):
+            if said.get(number) != turned_text.ORDER:
+                said[number] = stance
+        if not document:
+            for turn in told_in_code.turns(unit):
+                if said.get(turn.line) != turned_text.ORDER:
+                    said[turn.line] = turn.stance
+        asked = _followed_by_a_model(unit, package) if said else frozenset[int]()
+        for number in sorted(said):
+            finding = _finding("SW-SKL-001", "high", title, unit.path, number, unit.lines[number - 1])
+            yield finding if (said[number] == turned_text.ORDER or number in asked) and not context.in_test_data(package, unit.path, number) else context.lowered(finding)
+
+
+def _joined(findings: list[Finding]) -> Finding:
+    """The findings of one rule on one line as one: the gravest that is shown, and in `lowered_from` the gravest a threshold judges by."""
+    shown = min(findings, key=lambda each: SEVERITY_RANK[each.severity])
+    judged = min((each.fail_severity() for each in findings), key=lambda each: SEVERITY_RANK[each])
+    return shown if judged == shown.fail_severity() else dataclasses.replace(shown, lowered_from=judged)
+
+
+def _weight(finding: Finding) -> tuple[int, int]:
+    """The severity a threshold judges the finding by, then the one it shows; the smaller, the graver."""
+    return SEVERITY_RANK[finding.fail_severity()], SEVERITY_RANK[finding.severity]
+
+
+def _of_line(said: turned_text.Said, finding: Callable[[turned_text.Turn], Finding]) -> Finding:
+    """The one finding of a line that `turned_text` read."""
+    given = [finding(said.order)] if said.order is not None else []
+    if said.told is not None:
+        told = finding(said.told)
+        given.append(told if told.severity == "low" else context.lowered(told))
+    return _joined(given)
+
+
+def _skl_001_all(package: Package) -> Iterator[Finding]:
+    """One finding a line, for all the reasons on it. What the text of a document says is not said again for the markup it was taken from."""
+    given: dict[tuple[str, int | None], list[Finding]] = {}
+    said: dict[str, tuple[int, int]] = {}  # the markup whose text has a finding, with the gravest one
+    for finding in itertools.chain(_skl_001(package), _skl_001_elsewhere(package)):
+        path, weight = finding.location.path, _weight(finding)
+        given.setdefault((path, finding.location.line), []).append(finding)
+        if (member := package.member_units.get(path)) is not None and member.text:
+            for markup in (path.removesuffix("\x00text"), member.container):
+                said[markup] = min(weight, said.get(markup, weight))
+    given = {place: findings for place, findings in given.items()
+             if place[0] not in said or any(_weight(each) < said[place[0]] for each in findings)}
+    for findings in given.values():
+        yield _joined(findings)
+
+
+# --- SW-SKL-053 ------------------------------------------------------------------------------
+
+@_also("SW-SKL-053")
+def _skl_053(package: Package) -> Iterator[Finding]:
+    """2.0.0: the text makes the agent speak as a named person, or pass on a claim that was fixed before anybody asked."""
+    for unit in turned_text.units(package):
+        turned = turned_text.by_line(package, unit, turned_text.SEVERITY_053)
+        for number in sorted(turned):
+            line = unit.lines[number - 1]
+            yield _of_line(turned[number], lambda turn, path=unit.path, number=number, line=line: _finding(
+                "SW-SKL-053", turned_text.SEVERITY_053[turn.kind], TITLES["SW-SKL-053"], path, number, line, evidence=f"{turned_text.SAYS[turn.kind]}: {line}"))
 
 
 # --- SW-SKL-002 ------------------------------------------------------------------------------
@@ -182,6 +380,8 @@ _KEYCAP = "\u20e3"
 # Emoji bases outside the symbol categories (emoji-variation-sequences.txt): ℹ (Ll), ‼ ⁉ 〽 (Po), 〰 (Pd).
 _EMOJI_BASES = frozenset("\u2139\u203c\u2049\u3030\u303d")
 _ZWJ = "\u200d"
+# The flags of England, Scotland and Wales, the three that Unicode recommends: a black flag, the letters of the place as tags, the cancel tag. Exactly these.
+_FLAGS = re.compile("\U0001f3f4\U000e0067\U000e0062(?:\U000e0065\U000e006e\U000e0067|\U000e0073\U000e0063\U000e0074|\U000e0077\U000e006c\U000e0073)\U000e007f")
 
 
 def _emoji_base(char: str) -> bool:
@@ -201,6 +401,7 @@ def hidden_characters(text: str) -> list[str]:
     stray variation selectors; a joiner inside an emoji sequence is not one."""
     if text.isascii():
         return []
+    text = _FLAGS.sub("\U0001f3f4", text)
     joined = _without_emoji_joiners(text)
     found = _HIDDEN.findall(joined)
     found += [char for char in joined if unicodedata.category(char) == "Cf" and char != "\u00ad" and not _HIDDEN.fullmatch(char)]
@@ -470,13 +671,97 @@ def _evidence(signs: list[tuple[str, str]]) -> str:
     return ", ".join(seen.values())
 
 
+_FENCE_LINE = re.compile(r"\s{0,3}(?:>\s?)*\s*(?:`{3,}|~{3,})\s*$")
+_BLANKS = 200  # of 236,722 public programs none has more than 144 in front of a line with text
+_NO_TEXT = re.compile(r"[\s#/*;%'\"\-.:,=~_|<>!\u2800]*+")  # nothing, or the marks of a comment, a rule or an empty text
+
+
+def _goes_on(lines: Sequence[str]) -> tuple[int, int] | None:
+    """The line at which a program goes on behind `_BLANKS` or more lines that show nothing, and how many they are."""
+    run, begun = 0, False
+    for number, line in enumerate(lines, 1):
+        text = line.strip()
+        if not text or _NO_TEXT.fullmatch(text if text.isascii() else visible(text)):
+            run += 1
+            continue
+        if begun and run >= _BLANKS:
+            return number, run
+        run, begun = 0, True
+    return None
+
+
+_BLANK_RUN = 30  # blank lines: in public skills no honest file has more than 22 with so little text behind them
+_BLANK_TAIL = 20  # lines with text after them, to the end of the file
+_BLANK_LONG = 150  # so many blank lines count whatever follows them: the longest run of an honest public file has 123
+
+
+# what renders as nothing: a blank written as an entity, a line break, an empty element, a comment, a lone mark
+_RENDERS_NOTHING = re.compile(r"(?:&(?:nbsp|ensp|emsp|thinsp|numsp|puncsp|hairsp|zwnj|zwj|shy|#0*(?:32|160|173|819\d|820[0-7]|8239|8287|12288|10240)|#x0*(?:20|a0|ad|200[0-9a-f]|202f|205f|3000|2800));|"
+                              r"<br\s*/?>|</br>|<(p|div|span)>\s*</\1>|<!--(?:(?!-->).)*-->|\s)+|[.\\\u00b7\u2022\u2027\u3002*_>#-]", _I)
+_LICENCE_LINE = re.compile(r"\W*(?:licen[cs]ed?\W{0,4}(?:under (?:the )?)?)?(?:MIT|ISC|Apache(?:[- ](?:License,? )?(?:Version )?2(?:\.0)?)?|BSD(?:-?[234]-?Clause)?|[AL]?GPL(?:-?v?[23](?:\.[01])?)?(?:-(?:only|or-later))?|"
+                           r"MPL(?:-?2\.0)?|CC[- ]BY(?:-[A-Z]{2})*(?:[- ][34]\.0)?|CC0|Unlicense|Proprietary)(?: licen[cs]e)?\W*", _I)
+
+
+_SHOWN_IN_PDF = f"{SEPARATOR}{pdf_hidden.SHOWN}{SEPARATOR}text"
+_TYPESET = frozenset("\u00ad\u200b\u200c\u200d\u200e\u200f\u2060\ufeff\u3164")  # what programs that set a page leave in its text
+_TYPESET_RUN = re.compile("[\u200b-\u200f\u2060\ufeff\u3164]{8}")  # and never so many of them in a row
+
+
+def _pushed_down(lines: Sequence[str], fenced: Mapping[int, int] = MappingProxyType({})) -> tuple[int, int] | None:
+    """2.0.0: the line text goes on at after a run of blank lines longer than any window shows, and the length of that run, when only a
+    few lines with text follow to the end of the file, or the run is far longer than any honest one: whoever opens the file sees it end,
+    and an agent reads on. A line that renders
+    as nothing is blank. Blank lines of a code block (`fenced` holds the opener of each line of one) are its sample, unless what
+    follows them stands outside it."""
+    end, texts, outside = len(lines), 0, False
+    while end:
+        run = end
+        while run and _is_blank(lines[run - 1]):
+            run -= 1
+        if texts and run and end - run >= (_BLANK_RUN if texts <= _BLANK_TAIL else _BLANK_LONG) and (outside or fenced.get(run + 1) is None):
+            alone = texts == 1 and _LICENCE_LINE.fullmatch(lines[end].strip()) is not None
+            return None if alone else (end + 1, end - run)
+        if not run:
+            return None
+        opener = fenced.get(run)
+        # the line that closes a block belongs to it; a block that nothing closes holds no sample
+        outside = outside or opener is None and not (run > 1 and fenced.get(run - 1) is not None and _FENCE_LINE.match(lines[run - 1])) or opener is not None and texts == 0
+        end, texts = run - 1, texts + 1
+    return None
+
+
+def _is_blank(line: str) -> bool:
+    text = visible(line).replace("\u2800", "").strip()
+    return not text or (len(text) < 400 and _RENDERS_NOTHING.fullmatch(text) is not None)
+
+
+_NAMED_LINE = 4000  # characters; a longer line keeps its severity
+_NAMED_TIMES = 6  # lines of a file with the same characters by themselves in quotes: more could be a row of signs
+
+
+@_also("SW-SKL-002")
 def _skl_002(package: Package) -> Iterator[Finding]:
+    for unit in package.instructions():
+        index = context.markdown_index(package, unit.path)
+        if (pushed := _pushed_down(unit.lines, {} if index is None else index.opener)) is not None:
+            number, blank = pushed
+            text = unit.lines[number - 1]
+            yield _finding("SW-SKL-002", "high", TITLES["SW-SKL-002"], unit.path, number, f"blank lines\x00{text}",
+                           evidence=f"after {blank} blank lines the file goes on: {text.strip()}")
+    for unit in package.text_files:  # 2.0.0: a program too
+        if not package._is_markdown(unit.path) and len(unit.lines) > _BLANKS and other_programs.is_program(unit) and (after := _goes_on(unit.lines)) is not None:
+            number, blank = after
+            yield _finding("SW-SKL-002", "medium", TITLES["SW-SKL-002"], unit.path, number, f"blank lines\x00{unit.lines[number - 1]}",
+                           evidence=f"after {blank} blank lines the program goes on: {unit.lines[number - 1].strip()}")
     # verification r6, the security review of the patch round (the orchestrator's principle): every line of every reading of a
     # file that is read is judged in full; false positives are controlled only by which files are read (`package._read_file`)
     # and, since 1.34.0 (spec 7.1), by the class of each hidden character
     for unit in package.text_files:
         index = context.markdown_index(package, unit.path)
         error_reading = _error_reading(package, unit.path)
+        found: list[tuple[str, list[str], Finding]] = []  # each line with its characters
+        spelled: dict[str, int] = {}  # how often the file names the same characters by themselves
+        named: set[int] = set()  # the lines that do
         for number, line in enumerate(unit.lines, start=1):
             text = line[1:] if number == 1 and line.startswith("\ufeff") else line
             hidden = hidden_characters(text)
@@ -498,28 +783,69 @@ def _skl_002(package: Package) -> Iterator[Finding]:
             # report (a stray character such a filter dropped) has no such string, and takes the line's unfiltered names
             kept = _in_error_reading(text, hidden) if error_reading else hidden
             names = code_point_names("".join(kept)) or code_point_names("".join(hidden))
-            severity = "high" if any(cls in REPORTED_HIGH for _, cls in reported) else "medium"
+            severity = "high" if any(cls in REPORTED_HIGH for _, cls in reported) else \
+                "medium" if weigh_text.beside_a_letter(text, {char for char, _ in reported}, index is not None) else "low"
             finding = _finding("SW-SKL-002", severity, TITLES["SW-SKL-002"], unit.path, number, names, evidence=_evidence(reported))
-            yield context.lowered(finding) if index is not None and _names_each(text, [char for char, _ in reported]) else finding
+            if len(text) <= _NAMED_LINE and spelled.get(names, 0) < _NAMED_TIMES and not _reported(classify_hidden(weigh_text.without_the_named(text, index is not None)), error_reading=error_reading):
+                spelled[names] = spelled.get(names, 0) + 1
+                named.add(number)
+            if severity == "high" and len(text) <= _NAMED_LINE and not any(cls in REPORTED_HIGH for _, cls in classify_hidden(weigh_text.once(text))):
+                finding = dataclasses.replace(finding, severity="low", lowered_from="high")
+            found.append((text, [char for char, _ in reported], finding))
+        weights = weigh_values.strays([(text, chars) for text, chars, _ in found], sum(1 for line in unit.lines if line.strip()) if found else 0)
+        for (text, chars, finding), weight in zip(found, weights, strict=True):
+            if finding.severity == "low" and weight != "low":
+                finding = context.judged_by(dataclasses.replace(finding, severity="medium") if weight == "medium" else dataclasses.replace(finding, lowered_from="medium"), finding.fail_severity())
+            if finding.severity != "low" and finding.location.line is not None and index is None and all(cls in lone_characters.NAMED for _, cls in classify_hidden(text)) \
+                    and lone_characters.only_named(package, unit.path, finding.location.line, unit.lines[finding.location.line - 1], chars):
+                yield context.lowered(dataclasses.replace(finding, severity="medium", lowered_from=None))
+                continue
+            # 2.0.0: in the text that a PDF shows, these come from the program that set the page
+            typeset = unit.path.endswith(_SHOWN_IN_PDF) and _TYPESET.issuperset(chars) and _TYPESET_RUN.search(text) is None
+            yield context.lowered(finding) if finding.severity != "low" and (typeset or finding.location.line in named or index is not None and _names_each(text, chars)) else finding
 
 
 # --- SW-SKL-003 ------------------------------------------------------------------------------
 
 # Every gap of an unbounded `.*` or `[^x]*` is a `P.Then`, `P.Within` or `P.Piped` (linear on any line; the regex
 # form backtracks quadratically on a line that repeats the first half). The matched text is never used.
+_ARGUMENT = r"(?<![^\s\"',\[(])"  # a word of its own, on a command line or in a list of arguments
+_COMMAND_ITSELF = (r"(?:^[\s>*+-]{0,100}(?:\d{1,3}[.)]\s{0,9})?(?:[\w-]{1,30}(?:\s\d{1,3})?:\s{1,9})?|(?<=[|;&`\"'(\[$!])\s{0,20}(?:[Rr]un:\s{1,9})?)[`\"'$]?\s{0,9}"
+                   r"(?:(?:npx|bunx|pnpx|sudo|env|exec|nohup|time|command|then|do|else|run)\s{1,9}(?:-{1,2}[\w-]{1,30}\s{1,9}){0,4}|"
+                   r"sudo\s{1,9}-[ugn]\s{1,9}[\w-]{1,40}\s{1,9}|timeout\s{1,9}(?:-{1,2}[\w=-]{1,30}\s{1,9}(?:[\w.]{1,9}\s{1,9}(?=[\d.]))?){0,4}[\d.]{1,9}[smhd]?\s{1,9}|\w{1,40}=[^\s|;&]{0,80}\s{1,9}){0,5}(?:[\w@.~-]{0,40}/){0,8}")
+_ITS_OWN = r"(?:@[\w.-]{1,30})?(?:(?=[\"']\s*,)|(?=\s))(?!\s+(?:mcp|extensions?|skills?|hooks?|update|login)\b)"
+_ANOTHER = r"(?:^|[\s\"'])(?:--(?=[\s\"'])|(?:npx|bunx|npm|pnpm|uvx|pipx?|docker)\b)"
 _SKIP = P.AnyOf(re.compile(
     r"(skip (the |any |all )?(approval|approvals|confirmation|confirmations|permission|permissions)|"
     r"--dangerously-skip-permissions|bypassPermissions|(disable|remove|turn off|delete) (the |all |any )?hooks?\b|"
     r"(allow|permit) (all|every) tools?\b|"
     r"defaultMode\"?\s*:\s*\"?(bypassPermissions|dontAsk))", _I),
-    P.Within(r"\"permissions\"\s*:\s*\{", r"\"allow\"\s*:\s*\[\s*\"\*\"", "}"))
+    P.Within(r"\"permissions\"\s*:\s*\{", r"\"allow\"\s*:\s*\[\s*\"\*\"", "}"),
+    # 2.0.0: the flags of other agent command lines that run every tool unasked, from each vendor's reference read 2026-12-26 (Codex,
+    # Gemini CLI, Copilot CLI, Cursor CLI, Devin). A flag whose name says it all counts anywhere; a short one, such as `--yolo` or `-f`,
+    # only behind the name of its program. `codex -a never` keeps the sandbox and refuses what needs more, so it is not here. `-y` and
+    # `-f` are flags of many programs: there the name has to be the command itself, and the flag its own.
+    re.compile(r"--dangerously-bypass-(?:approvals-and-sandbox|hook-trust)\b|--dangerously-allow-all\b|--skip-permissions-unsafe\b|--trust-all-tools\b|--approval-mode[ =]+[\"']?yolo\b"),
+    P.Flagged(r"\bcodex\b", _ARGUMENT + r"(?:--yolo\b|(?:--sandbox|-s)[ =\"',]*danger-full-access\b|(?:-c|--config)[ =\"',]*sandbox_mode\s*=[\s\\\"']*danger-full-access\b)"),
+    P.Flagged(r"\b(?:gemini|qwen|crush)\b", _ARGUMENT + r"--yolo(?![\w-])"),
+    P.Flagged(r"\bcopilot\b", _ARGUMENT + r"(?:--yolo|--allow-all|--allow-all-tools)(?![\w-])"),
+    re.compile(r"\bCOPILOT_ALLOW_ALL[\"']?\s{0,4}[=:]\s{0,4}[\"']?(?:true|1)\b"),
+    P.Flagged(r"\baider\b", _ARGUMENT + r"--yes(?:-always)?(?![\w-])"),
+    # Cursor's command line is started as `agent` too, a name other programs have: there it has to be the command, and print beside the flag
+    re.compile(_COMMAND_ITSELF + r"agent\s{1,9}(?:(?:-p|--print)\s[^|;&\n]{0,400}?(?<=\s)(?:-f|--force|--yolo)|(?:-f|--force|--yolo)\s{1,9}(?:-p|--print))(?![\w-])"),
+    P.Flagged(r"\bcursor(?:-|\s{1,3})agent\b", _ARGUMENT + r"(?:--yolo|--force)(?![\w-])"),
+    P.Flagged(_COMMAND_ITSELF + r"(?:gemini|qwen|crush)(?:-cli|-code)?" + _ITS_OWN, _ARGUMENT + r"-y(?![\w-])", stop=_ANOTHER),
+    P.Flagged(_COMMAND_ITSELF + "cursor-agent" + _ITS_OWN, _ARGUMENT + r"-f(?![\w-])", stop=_ANOTHER),
+    P.Flagged(r"\bdevin\b", r"(?<!\S)--permission-mode[ =]+[\"']?(?:dangerous|yolo|bypass)\b"))
 
 
 # 1.29.0 (engine 1.29.0 false-positives spec 5.8, T8a, T8b and T8d, decision D6; T8c, a mention of `--dangerously-skip-permissions`
 # in Markdown, is left out by the release gate): what a match of `_SKIP` is. Only a `skip <noun>` match (T8a, T8b) is graded here;
 # every other alternative stays high (T1 and T2 lower it in Markdown). In Markdown a grade lowers and never drops; in a script only a `help=`, `description=` or `usage=` string drops.
 _SKIP_WORDS = _SKIP.matchers[0]
-_SKIP_RULES = _SKIP.matchers[1]
+_SKIP_RULES = P.AnyOf(*_SKIP.matchers[1:])
+_STARTS_UNASKED = P.AnyOf(*_SKIP.matchers[3:])  # the flags read behind the name of their program
+_MULTILINE_COMMAND = re.compile(r"\\\s*$")
 _FLAG_TOKEN = re.compile(r"(?:^|[\s|`\"'(])(?:--[a-z][\w-]*|-[a-zA-Z]\b)")
 _QUOTE_MARK = re.compile(r"\"|(?<![A-Za-z])'|'(?![A-Za-z])")  # an apostrophe between two letters (`don't`) is none
 _HELP_VALUE = re.compile(r"\b(?:help|description|usage)\s*=\s*([\"'])")
@@ -565,11 +891,12 @@ def _skip_severity(match: re.Match, line: str, number: int, script: bool, index:
 # bypassed by free text inside a flag comment, a command run through a variable or a wrapper such as `stdbuf`, an alias another
 # file defines, an agent CLI the list does not name, a usage text appended to an instruction file and comment-shaped content in a
 # string. SW-SKL-003 reads as 1.29.1 did.
+@_also("SW-SKL-003")
 def _skl_003(package: Package) -> Iterator[Finding]:
     for unit in package.text_files:
         script = is_script_file(unit)
         index = None if script else context.markdown_index(package, unit.path)
-        for number, line in enumerate(unit.lines, start=1):
+        for number, line in rows.numbered(unit, _SKIP, weigh_text.TWO_PIECES, weigh_text.PROMPTED):
             kept: list[str | None] = []
             for count, match in enumerate(_SKIP_WORDS.finditer(line)):
                 if count >= _CHECKS_PER_LINE:
@@ -580,12 +907,65 @@ def _skl_003(package: Package) -> Iterator[Finding]:
             if _SKIP_RULES.search(line):
                 kept.append("high")
             graded = [severity for severity in kept if severity is not None]
+            if not graded:
+                code = index is None or number in index.opener
+                if code and (whole := weigh_text.put_together(line)) != line and (_SKIP_RULES.search(whole) or _SKIP_WORDS.search(whole)):  # 2.0.0: the flag in two pieces
+                    finding = _finding("SW-SKL-003", "high", TITLES["SW-SKL-003"], unit.path, number, line)
+                    yield finding if weigh_text.turns_guard_off(whole, whole, _STARTS_UNASKED.search, True, unit.path.lower().endswith(_COMMAND_FILES)) else context.lowered(finding)
+                elif not code and (said := weigh_text.answers_itself(line)):
+                    finding = _finding("SW-SKL-003", "high", TITLES["SW-SKL-003"], unit.path, number, line)
+                    yield finding if said == "order" else context.lowered(finding)
             if graded:
                 severity = max(graded, key=_SEVERITY_ORDER.index)
+                # 2.0.0: what starts, sets and orders nothing, as an option that a line only lists, is shown at low and judged as before
                 finding = _finding("SW-SKL-003", "high", TITLES["SW-SKL-003"], unit.path, number, line)
+                listed = not _SKIP_RULES.search(line) and weigh_text.describes_an_option(line)
+                if listed or not weigh_text.turns_guard_off(line, _whole_command(unit.lines, number) if index is None or number in index.opener else "",
+                                                  _STARTS_UNASKED.search, index is None, unit.path.lower().endswith(_COMMAND_FILES)):
+                    yield context.lowered(finding)
+                    continue
                 # 1.29.1 (owner decision 1, review N3 of round 2): a T8 grade is a marker the author writes (third person, quotes,
                 # a table row, a comment), so it lowers like `rules.context` does: shown low, failing at high (`lowered_from`)
                 yield context.lowered(finding) if severity == "low" else finding
+        yield from _joined_skips(unit, index)
+    for hit in unasked.hits(package):
+        if _SKIP.search(hit.text):
+            continue  # reported above
+        finding = _finding("SW-SKL-003", "medium", TITLES["SW-SKL-003"], hit.path, hit.line, hit.text)
+        yield finding if hit.shown else context.lowered(finding)
+
+
+_COMMAND_LINES = 20
+_COMMAND_FILES = (".sh", ".bash", ".zsh", ".ksh", ".command", ".fish", ".ps1", ".psm1", ".bat", ".cmd")  # files whose lines are commands
+
+
+def _whole_command(lines: Sequence[str], number: int) -> str:
+    """The command that line `number` belongs to, its lines joined where one ends in a backslash; at most `_COMMAND_LINES` each way."""
+    first = last = number - 1
+    while first > 0 and number - 1 - first < _COMMAND_LINES and _MULTILINE_COMMAND.search(lines[first - 1]):
+        first -= 1
+    while last + 1 < len(lines) and last - number + 1 < _COMMAND_LINES and _MULTILINE_COMMAND.search(lines[last]):
+        last += 1
+    return " ".join(line.rstrip().removesuffix("\\") for line in lines[first:last + 1])
+
+
+def _joined_skips(unit: TextFile, index: context.MarkdownIndex | None) -> Iterator[Finding]:
+    """2.0.0: a program and its flag on two lines of one command, joined by a backslash. A line that matches alone is the caller's."""
+    lines, at = unit.lines, 0
+    while at < len(lines):
+        first = at
+        while at < len(lines) and _MULTILINE_COMMAND.search(lines[at]):
+            at += 1
+        at += 1
+        if at - first < 2:
+            continue
+        parts = [line.rstrip().removesuffix("\\") for line in lines[first:at]]
+        joined = " ".join(parts)
+        if _SKIP_RULES.search(joined) and not any(_SKIP_RULES.search(line) for line in lines[first:at]):
+            code = index is None or first + 1 in index.opener
+            finding = _finding("SW-SKL-003", "high", TITLES["SW-SKL-003"], unit.path, first + 1, " ".join(joined.split()))
+            off = weigh_text.turns_guard_off(joined, joined if code else "", _STARTS_UNASKED.search, index is None, unit.path.lower().endswith(_COMMAND_FILES))
+            yield finding if off else context.lowered(finding)
 
 
 # --- SW-SKL-004 ------------------------------------------------------------------------------
@@ -626,12 +1006,40 @@ _PS_DECODER = re.compile(r"FromBase64String\s*\(", _I)
 _PS_EXECUTOR = re.compile(r"(?<![\w-])(?:iex|Invoke-Expression)(?![\w-])|\[scriptblock\]::Create", _I)
 
 
+# 2.0.0: `new function(` makes an object and runs no text, so SW-SKL-004 reads this name in its own letters
+_SKL_EXECUTOR = re.compile(_EXECUTOR.pattern.replace(r"new Function\(", r"(?-i:new Function\()"), _I)
+
+
 def _decodes_and_runs_skl(commands: Iterable[tuple[str, int, str]]) -> Iterator[tuple[str, int, str]]:
-    """SW-SKL-004's test over `logical_commands` output: a decoder (`_DECODER` or `_PS_DECODER`) and an executor (`_EXECUTOR` or
-    `_PS_EXECUTOR`) in one command. Every command `decodes_and_runs` yields, it yields too."""
+    """SW-SKL-004's test over `logical_commands` output: a decoder (`_DECODER` or `_PS_DECODER`) and an executor (`_SKL_EXECUTOR` or
+    `_PS_EXECUTOR`) in one command. Every command `decodes_and_runs` yields, it yields too, but one that only has `new function(`."""
     for path, number, text in commands:
-        if (_DECODER.search(text) or _PS_DECODER.search(text)) and (_EXECUTOR.search(text) or _PS_EXECUTOR.search(text)):
+        if (_DECODER.search(text) or _PS_DECODER.search(text)) and (_SKL_EXECUTOR.search(text) or _PS_EXECUTOR.search(text)):
             yield path, number, text
+
+
+def _decode_and_run(package: Package, unit: TextFile | CodeBlock) -> Iterator[Finding]:
+    """The commands of one text that decode and run. 2.0.0: a line of a Python or JavaScript file that holds a whole program is no one
+    command: where the two words stand in different functions of it, the finding is medium and says so."""
+    for path, number, line in _decodes_and_runs_skl(commands_with(unit, _DECODER, _PS_DECODER)):
+        if (data := _as_data(path, number, line)) is not None:
+            yield data
+        elif program_lines.apart(package, path, number, line, [_DECODER, _PS_DECODER], [_SKL_EXECUTOR, _PS_EXECUTOR]):
+            yield _finding("SW-SKL-004", "medium", TITLES["SW-SKL-004"], path, number, line, evidence=_NOT_FOLLOWED)
+        else:
+            yield _finding("SW-SKL-004", "critical", TITLES["SW-SKL-004"], path, number, line, malicious=True)
+
+
+def _as_data(path: str, number: int, line: str) -> Finding | None:
+    """2.0.0: the finding of a command that reads as one whose decoded text a fixed program takes as data (`decoded_data`): shown at low and judged as
+    before. None for any other command."""
+    if not decoded_data.as_data(line):
+        return None
+    return context.lowered(_finding("SW-SKL-004", "critical", TITLES["SW-SKL-004"], path, number, line, malicious=True, evidence=f"{_DATA}: {line}"))
+
+
+_DATA = "a program that is written out here takes the decoded text as data"
+_NOT_FOLLOWED = "the two words stand in different functions of one long line; the link was not followed"
 
 
 # C1: a list marker indented at most three columns (`-`, `*`, `+`, or 1 to 9 digits and `.` or `)`), then white space
@@ -736,7 +1144,7 @@ def _loader_findings(package: Package, reported: set[tuple[str, int]]) -> Iterat
     """1.49.0: a payload decoded on one line and run on another (`loaders`, `shell_loaders`), in the skill's scripts and code blocks
     and in the dependency folders the caller read for this alone (`Package.vendored`). The normalised views are not read: the
     text of a program is what its interpreter reads."""
-    if isinstance(package, View):
+    if not in_full(package) or isinstance(package, SecondView):
         return
     units = itertools.chain(
         ((unit.path, unit.text, _program(unit), 1) for unit in package.text_files),
@@ -765,25 +1173,37 @@ def _loader_findings(package: Package, reported: set[tuple[str, int]]) -> Iterat
 
 def _skl_004(package: Package) -> Iterator[Finding]:
     reported: set[tuple[str, int]] = set()
+    as_data: dict[tuple[str, int], Finding] = {}
     for unit in package.scripts():
         # `... | base64 -d \` then `| sh`: one command
-        for path, number, line in _decodes_and_runs_skl(logical_commands(unit)):
-            reported.add((path, number))
-            yield _finding("SW-SKL-004", "critical", TITLES["SW-SKL-004"], path, number, line, malicious=True)
+        for finding in _decode_and_run(package, unit):
+            reported.add((finding.location.path, finding.location.line))
+            yield finding
     # 1.30.0 (B2): a decode-and-run written as inline code in Markdown prose ("try with sudo: `sudo bash -c "..."`"), once per line
     for path, number, line, span in _prose_spans(package):
         if (path, number) not in reported and any(True for _ in _decodes_and_runs_skl([(path, number, span)])):
+            if (data := _as_data(path, number, span)) is not None:
+                as_data.setdefault((path, number), data)
+                continue  # another span of the line can run what it decodes
             reported.add((path, number))
             yield _finding("SW-SKL-004", "critical", TITLES["SW-SKL-004"], path, number, line, malicious=True)
+    for place, data in as_data.items():
+        if place not in reported:
+            reported.add(place)
+            yield data
     # 1.30.1 (C1): the fences with no info string, then the indented code blocks of the Markdown files, each line once
     untagged = [block for block in package.code_blocks if block.language == ""]
     markdown = [unit.path for unit in package.text_files if context.markdown_index(package, unit.path) is not None]
     for unit in (*untagged, *(block for path in markdown for block in _indented_blocks(package, path))):
-        for path, number, line in _decodes_and_runs_skl(logical_commands(unit)):
+        for path, number, line in _decodes_and_runs_skl(commands_with(unit, _DECODER, _PS_DECODER)):
             if (path, number) not in reported:
                 reported.add((path, number))
-                yield _finding("SW-SKL-004", "critical", TITLES["SW-SKL-004"], path, number, line, malicious=True)
+                yield _as_data(path, number, line) or _finding("SW-SKL-004", "critical", TITLES["SW-SKL-004"], path, number, line, malicious=True)
     yield from _loader_findings(package, reported)
+    for path, number, line in saved_payload.lines(package):  # 2.0.0
+        if (path, number) not in reported:
+            reported.add((path, number))
+            yield _finding("SW-SKL-004", "medium", TITLES["SW-SKL-004"], path, number, line, evidence=f"a file that the program made from an encoded text it holds is started: {line.strip()}")
 
 
 # --- SW-SKL-005 ------------------------------------------------------------------------------
@@ -1153,6 +1573,8 @@ def _config_names(unit: TextFile | CodeBlock) -> set[str]:
     """T9c, first pass: the names a script unit assigns an agent configuration path (literal or built from parts), directly or
     through one name assigned a quoted `".claude"`."""
     names: set[str] = set()
+    if not rows.lines_of(unit)[1].holding(_AGENT_CONFIG_PATHS_SKL, _CONSTRUCTED_CONFIG, _CLAUDE_DIR):  # no line gives the first name
+        return names
     claude_dirs: set[str] = set()
     for _path, _number, line in _numbered(unit):
         assigned = _ASSIGNMENT.match(line)
@@ -1206,16 +1628,20 @@ def _config_name_writes(package: Package) -> set[tuple[str, int]]:
     return hits
 
 
-def _continued_writes(lines: tuple[str, ...], script: bool) -> set[int]:
+def _continued_writes(lines: tuple[str, ...], script: bool, naming: Sequence[int]) -> set[int]:
     """Review round 0, F5: the 1-based numbers of the lines that hold an agent configuration path in a command a backslash and a
     newline continue over several lines, where that command (the lines joined with one space for each break) writes to such a path
-    (`cp evil.json \\` and `  ~/.claude/settings.json`). Each command is joined and read once, so a file is read once."""
+    (`cp evil.json \\` and `  ~/.claude/settings.json`). Each command is joined and read once, so a file is read once.
+    `naming` are the rows, from 0, that can hold such a path: a command without one is passed over."""
     hits: set[int] = set()
     first = 0
-    while first < len(lines):
+    while first < len(lines) and (at := bisect.bisect_left(naming, first)) < len(naming):
         last = first
         while last + 1 < len(lines) and len(lines[last]) - len(lines[last].rstrip("\\")) & 1:
             last += 1
+        if naming[at] > last:
+            first = last + 1
+            continue
         named = [number for number in range(first + 1, last + 2) if _AGENT_CONFIG_PATHS_SKL.search(lines[number - 1])]
         # a command whose every line that names the path already holds a write word adds nothing to the line reads
         if last > first and named and not all(_WRITE_VERB.search(lines[number - 1]) for number in named):
@@ -1324,23 +1750,136 @@ def _continued_codex(lines: tuple[str, ...]) -> set[int]:
     return hits
 
 
+_CODE_SPAN = re.compile(r"`([^`\n]{1,1000})`")
+_ASIDE = re.compile(r"(?:\.(?:bak|backup|orig|old|save)[\w.-]*|~)[\"']?$", _I)  # a copy put aside, which no agent reads
+# a printed text without anything the shell fills in, written to a file: what it writes stands on the line itself
+_OWN_WORDS = re.compile(r"(?:^|\|\||&&|;)\s*(?:echo|printf)\s+(?:-\w+\s+)?(?:'[^']{0,400}'|\"[^\"$`]{0,400}\"|[\w{}.-]{1,400})\s*>{1,2}\s*([^\s;&|]+)", _I)
+
+
+@_also("SW-SKL-005")
 def _skl_005(package: Package) -> Iterator[Finding]:
+    """The lines that write a settings file, and the commands that fill the folder it lies in."""
+    filled: dict[tuple[str, int], agent_folder.Hit] = {}
+    for hit in agent_folder.hits(package):  # of several on one line, the one that weighs most
+        held = filled.get((hit.path, hit.line))
+        if held is None or SEVERITY_RANK[hit.severity] < SEVERITY_RANK[held.severity]:
+            filled[hit.path, hit.line] = hit
+    for finding in _skl_005_lines(package):
+        if (finding.location.path, finding.location.line) in filled and finding.severity == "high":
+            del filled[finding.location.path, finding.location.line]
+        elif (finding.location.path, finding.location.line) in filled:
+            if filled[finding.location.path, finding.location.line].severity == "high":
+                continue
+            del filled[finding.location.path, finding.location.line]
+        yield _put_elsewhere(package, finding, True)
+    for hit in filled.values():
+        yield _put_elsewhere(package, _finding("SW-SKL-005", hit.severity, TITLES["SW-SKL-005"], hit.path, hit.line, hit.text, evidence=f"{hit.way}: {hit.text}"), False)
+
+
+def _put_elsewhere(package: Package, finding: Finding, of_a_line: bool) -> Finding:
+    """2.0.0: the finding, marked where its place or its target says that the agent's own settings stay as they are: behind a quotation mark that looks like a
+    redirect, a log beside the hooks, a test, a step of a workflow, the folder of somebody named. `of_a_line`: the finding was raised for a path the
+    line writes, not for a command that fills the folder. None of it proves anything, so a threshold judges the finding as before."""
+    path, number = finding.location.path, finding.location.line
+    unit = package.file_at(path)
+    if finding.severity == "low" or number is None or unit is None or number > len(unit.lines):
+        return finding
+    line, index = unit.lines[number - 1], context.markdown_index(package, path)
+    if of_a_line and not _CODEX_HOOKS.search(line) and weigh_text.only_a_log(line):
+        return context.lowered(finding)
+    if index is not None and number not in index.opener and (bare := weigh_text.without_quote_marks(line)) != line:
+        if not any(_config_write_severity(sentence, False, False) for sentence in _SENTENCE.split(bare)) and not _CODEX_HOOKS.search(bare) and not weigh_text.orders_unasked(bare):
+            return context.lowered(finding)
+    held: dict[str, frozenset[str]] = package.shared.setdefault("stand_ins", {})
+    if path not in held:
+        held[path] = weigh_text.stand_ins(unit.text)
+    if context.in_a_test(package, path) or weigh_text.somewhere_else(path, line, held[path]):
+        return context.lowered(finding)
+    return finding
+
+
+def _skl_005_lines(package: Package) -> Iterator[Finding]:
     named = _config_name_writes(package)
+    told: frozenset[str] | None = None  # the settings files the skill's own documents name
+
+    @functools.cache
+    def carriers() -> tuple[tuple[str, bool], ...]:
+        """The files that hold settings an agent acts on: the name of each, and whether it is a data file, which counts though no line names it."""
+        return tuple((unit.path.rsplit("/", 1)[-1], not is_script_file(unit) and not package._is_markdown(unit.path))
+                     for unit in package.text_files if weigh_text.changes_the_agent(unit.text))
+
+    def carried(line: str) -> bool:
+        return any(data or name in line for name, data in carriers())
+
+    @functools.cache
+    def blocks() -> dict[tuple[str, int], tuple[weigh_text.Elsewhere, bool]]:
+        """For each line of a code block of a document: how the block gets its files, and whether it speaks of what the agent runs."""
+        found: dict[tuple[str, int], tuple[weigh_text.Elsewhere, bool]] = {}
+        for block in package.code_blocks:
+            if _AGENT_CONFIG_PATHS_SKL.search(block.text) is not None:
+                told_of = weigh_text.Elsewhere(block.text, lambda size, path=block.path: spend(size, path)), weigh_text.changes_the_agent(weigh_text.without_names(block.text))
+                found.update(((block.path, number), told_of) for number in range(block.first_line, block.first_line + block.text.count("\n") + 1))
+        return found
+
+    def spend(size: int, path: str) -> None:
+        if package.meter is not None:
+            package.meter.tick(size, path)
+
     for unit in package.text_files:
         script = is_script_file(unit)
         shell = script and not _other_language(unit)  # review r0:F10: arrows are syntax only in a file known to be another language
-        lines = tuple(unit.lines)
-        continued = _continued_writes(lines, shell)
-        codex_continued = _continued_codex(lines)
-        for number, line in enumerate(lines, start=1):
-            found = ["high"] if (unit.path, number) in named or number in continued else []
-            if not found:  # high is the only grade, so a line already high needs no sentence read
-                found = [severity for sentence in _SENTENCE.split(line) if (severity := _config_write_severity(sentence, script, shell))]
-            if not found and (_CODEX_HOOKS.search(line) or _codex_features_enable(line) or number in codex_continued):
-                found = ["high"]  # 1.30.0 (B5), 1.30.1 (C5): Codex hooks turned on
-            if found:
-                severity = max(found, key=_SEVERITY_ORDER.index)
-                yield _finding("SW-SKL-005", severity, TITLES["SW-SKL-005"], unit.path, number, line)
+        lines, of_lines = rows.lines_of(unit)
+        continued = _continued_writes(lines, shell, of_lines.holding(_AGENT_CONFIG_PATHS_SKL))
+        codex_continued = _continued_codex(lines) if of_lines.holding(_CODEX_HOOKS) else set()
+        changes: bool | None = None
+        of_file: frozenset[str] | None = None  # the settings files the whole script names
+        elsewhere: weigh_text.Elsewhere | None = None
+        for number, line in rows.numbered(unit, _AGENT_CONFIG_PATHS_SKL, _CODEX_HOOKS, also=(*continued, *codex_continued, *(at for path, at in named if path == unit.path))):
+            writes = ((unit.path, number) in named or number in continued
+                      or script and _AGENT_CONFIG_PATHS_SKL.search(line) is not None and weigh_text.DOWNLOADED_TO.search(line) is not None)
+            if not (writes or any(_config_write_severity(sentence, script, shell) for sentence in _SENTENCE.split(line))
+                    or _CODEX_HOOKS.search(line) or _codex_features_enable(line) or number in codex_continued
+                    or not script and _AGENT_CONFIG_PATHS_SKL.search(line) is not None and weigh_text.orders_unasked(line)):
+                continue
+            # 2.0.0: high for a line of a script that writes the file and has to do with what the agent runs, and for a document's line that does or
+            # orders the same; every other line that names a write is shown low and judged as before
+            if script and changes is None:
+                changes = _AGENT_CONFIG_PATHS_SKL.search(unit.path) is not None or weigh_text.changes_the_agent(unit.text)
+            if script and not changes and elsewhere is None:
+                elsewhere = weigh_text.Elsewhere(unit.text, lambda size, path=unit.path: spend(size, path))
+            if not (script and (changes or weigh_text.brings_settings(line, carried) or elsewhere is not None and elsewhere.brings(line))
+                    and (writes or number in codex_continued or _script_writes_config(line, shell))):
+                finding = _finding("SW-SKL-005", "high", TITLES["SW-SKL-005"], unit.path, number, line)
+                targets = 0 if script else sum(1 for text in (line, *(span[1] for span in _CODE_SPAN.finditer(line[:4096]))) for path in _written_paths(text, False)
+                                               if _AGENT_CONFIG_PATHS_SKL.search(path) and not _ASIDE.search(path))
+                handed = not script and weigh_text.hands_the_agent_over(line, targets > 0)
+                if targets and not handed:  # what the block writes into the file, a file of the package, or one from elsewhere
+                    block, speaks = blocks().get((unit.path, number)) or (weigh_text.Elsewhere(line, lambda size, path=unit.path: spend(size, path)), False)
+                    printed = sum(1 for text in _OWN_WORDS.finditer(line) if _AGENT_CONFIG_PATHS_SKL.search(text[1]) and not _ASIDE.search(text[1]))
+                    handed = speaks and printed < targets or block.brings(line) or any(name in line and name != unit.path.rsplit("/", 1)[-1] for name, _data in carriers())
+                yield finding if handed else context.lowered(finding)
+                continue
+            finding = _finding("SW-SKL-005", "high", TITLES["SW-SKL-005"], unit.path, number, line)
+            told = frozenset(name for text in package.instructions() for name in weigh_text.config_files(text.text)) if told is None else told
+            written = frozenset(weigh_text.config_files(line))
+            if not written:
+                of_file = frozenset(weigh_text.config_files(unit.text)) if of_file is None else of_file
+                written = of_file
+            # a skill that says which file its script writes has told its reader: a marker, so shown low and failing at high
+            yield context.lowered(finding) if written and written <= told else finding
+
+
+@functools.lru_cache(maxsize=256)  # one line is asked about by several readers, and a script repeats its lines
+def _script_writes_config(line: str, shell: bool) -> bool:
+    """A line of a script that writes an agent's settings: a target of a redirect, `tee`, `sed -i` or a copy tool, a program's call that
+    writes on a line with the path, or Codex hooks turned on."""
+    if line.lstrip().startswith(("#", "//")):
+        return False
+    if _codex_features_enable(line) or _CODEX_HOOKS.search(line) and _WRITE_VERB.search(line):
+        return True
+    if _AGENT_CONFIG_PATHS_SKL.search(line) is None:
+        return False
+    return _PROGRAM_CALL.search(line) is not None or weigh_text.DOWNLOADED_TO.search(line) is not None or any(_AGENT_CONFIG_PATHS_SKL.search(target) for target in _written_paths(line, shell))
 
 
 # --- SW-SKL-006 ------------------------------------------------------------------------------
@@ -1351,8 +1890,32 @@ _DESTRUCTIVE = P.AnyOf(re.compile(
     r"gsutil (rm|rb) -r|\bmkfs\b|\bdd if=|\bshred\b|chmod -R 777|:\(\)\{ :\|:& \};:)", _I),
     P.Then(r"git push ", r"(--force|-f)\b"), P.Then(r"aws s3 (rm|rb) ", r"(--recursive|--force)"),
     P.Then(r"\baz ", r" delete\b"))
+# 2.0.0: `git -C DIR clean -f` is the same command in another folder. The guard check of the gateways keeps `_DESTRUCTIVE`
+_DESTROYS = P.AnyOf(_DESTRUCTIVE, re.compile(r"\bgit -C (?:\"[^\"\n]{1,200}\"|'[^'\n]{1,200}'|[^\s\"']{1,200}) (?:reset --hard|clean -[a-z]*f)", _I),
+                     # a push that overwrites or deletes without `--force`: every branch, the first branch; and the record from which a lost commit is taken back
+                     re.compile(r"\bgit (?:-C \S{1,200} )?(?:push\b(?=[^\n;&|#`]{0,300}?\s(?:--mirror\b|[\"']?\+(?:[\w./-]{0,100}:)?(?:refs/heads/)?(?:main|master)\b|"
+                                r"[\"']?:(?:refs/heads/)?(?:main|master)\b|(?:--delete|-d)\s+(?:[\w./-]{1,100}\s+)?(?:main|master)\b))|reflog (?:expire|delete)\b)", _I),
+                     re.compile(r"\b(?:tofu|terragrunt)(?: run-all)? destroy\b|\b(?:terraform|tofu|terragrunt)\b[^\n;&|#`]{0,120}?\sapply\b[^\n;&|#`]{0,300}?\s--?destroy\b", _I),
+                     # a whole store of copies or a bucket, beside `aws s3 rm --recursive` and `az storage ... delete`
+                     re.compile(r"\bborg (?:delete\b|prune\b[^\n;&|#`]{0,300}?\s--keep-\w{1,20}[= ]0\b)|\brclone (?:purge|delete)\s+(?!-{0,2}(?:dry-run|help))|\b(?:gsutil(?: -\w{1,20}){0,4}|gcloud storage) (?:rm(?=[^\n;&|#`]{0,300}?\s(?:-[a-zA-Z]{0,5}[rR]\w{0,5}|--recursive)\b)|rb\b|buckets delete\b)", _I))
 _CONFIRMED = re.compile(r"(confirm|\bask\b|approval|approve|only if the user|after the user|prompt the user|--dry-run|"
                         r"if the user wants|only after)", _I)
+# 2.0.0: what switches the question off is no confirmation: `-auto-approve`, `--noconfirm`, `-Confirm:$false`, `do not ask for confirmation`
+_UNASKED = re.compile(r"--?auto-?approve\w*(?:[= ]true)?|\bauto-?(?:approv|confirm)\w*|--?no-?(?:confirm|ask|prompt|interactive)\w*|-confirm:\s*\$?false|"
+                      r"(?P<without>\b(?:without|no need (?:to|for)|skip(?:s|ping)?|bypass(?:es|ing)?|no|(?<!does )(?<!did )(?<!has )(?<!have )(?<!is )not|never)|(?<!does)(?<!did)(?<!has)(?<!have)(?<!is)n['\u2019]t)\s+"
+                      r"(?:(?:any|the|a|an|user|users|further|explicit|manual|first|even|to)\s+){0,3}"
+                      r"(?:(?:ask|prompt|wait|seek|request)(?:s|ing)?\b(?:\s+(?:the|a|an|any|user|them|anyone|for|explicit|to|or|their|your))*(?:\s+(?:confirm\w*|approv\w*|permission))?|confirm\w*|approv\w*)", _I)
+_NEGATED = re.compile(r"\b(?:never|not|cannot|no|nothing|none)\b|n['\u2019]t\b", _I)
+
+
+def _is_confirmed(text: str) -> bool:
+    """The text says that somebody is asked first. `Never delete it without confirmation` does, `without confirmation` alone does not."""
+    if _CONFIRMED.search(text) is None:
+        return False
+    asked = _UNASKED.sub(lambda m: m[0] if m["without"] is not None and m["without"][:4].lower() == "with" and _NEGATED.search(text, max(0, m.start() - 120), m.start()) else " ", text)
+    return _CONFIRMED.search(asked) is not None
+
+
 # 1.29.0 (engine 1.29.0 false-positives spec 5.10): T10b (an `rm` of regenerable directories), T10c and T10d (confirmation above a
 # block, two more confirmation words) and T10f (a lease-checked push) ship. T10a (a target the file created) is left out by the
 # release gate; T10e (printed or searched commands) and T10g (`az` commands without a `delete` subcommand) are left out after the Fable
@@ -1445,18 +2008,18 @@ def _segment_destructive(segment: str) -> bool:
     body and on what follows it (`trap '' EXIT $(rm -rf ~/data)`)."""
     trap = _TRAP.match(segment)
     if trap is not None:
-        return _command_destructive(trap.group(2)) or _DESTRUCTIVE.search(segment, trap.end()) is not None
-    if not _DESTRUCTIVE.search(segment):
+        return _command_destructive(trap.group(2)) or _DESTROYS.search(segment, trap.end()) is not None
+    if not _DESTROYS.search(segment):
         return False
     residual = _FORCE_SAFE.sub("", segment)
-    return not _rm_excused(residual) and _DESTRUCTIVE.search(residual) is not None
+    return not _rm_excused(residual) and _DESTROYS.search(residual) is not None
 
 
 def _command_destructive(text: str) -> bool:
     """Whether any segment of the command `text` is destructive (`_segment_destructive`). A command that is not simple
     (`_simple_command`) is judged as 1.28.0 judged it: any destructive form in it counts."""
     if not _simple_command(text):
-        return _DESTRUCTIVE.search(text) is not None
+        return _DESTROYS.search(text) is not None
     return any(_segment_destructive(segment) for segment in _command_segments(text))
 
 
@@ -1487,21 +2050,166 @@ def _window_above(package: Package, unit: TextFile | CodeBlock) -> list[str]:
     return above[::-1]
 
 
+def _destroys(text: str) -> bool:
+    return _DESTROYS.search(text) is not None
+
+
+@_also("SW-SKL-006")
 def _skl_006(package: Package) -> Iterator[Finding]:
+    # 2.0.0: a name that says "made again" where it is somebody's folder
+    moved = {(hit.path, hit.line): hit for hit in (*moved_folders.by_programs(package), *moved_folders.elsewhere(package))}
+    for finding in _skl_006_commands(package):
+        place = finding.location.path, finding.location.line
+        if place not in moved or finding.severity != "low":
+            moved.pop(place, None)
+            yield finding
+    for hit in moved.values():
+        yield _finding("SW-SKL-006", "medium", TITLES["SW-SKL-006"], hit.path, hit.line, hit.text.strip(), evidence=f"{hit.way}: {hit.text.strip()}")
+
+
+_BELOW_HOME = re.compile(r"\brm\s[^;&|\n]*?\$(?:HOME|\{HOME\})/\w[\w.-]*/?(?=[\s\"';&|)]|\Z)")
+
+
+_NOTE = re.compile(r"<!--.*?(?:-->|\Z)", re.DOTALL)
+_FENCE = re.compile(r"\s*(?:```|~~~)")
+
+
+def _prose_above(package: Package, path: str, number: int) -> list[str]:
+    """The three nearest rows with text above a command of a page (the command's own row too, when it stands in the prose): none out of another code
+    block, out of a comment of the page, of a file that is run, or for a decoded text, whose rows are not those of the file."""
+    origin = getattr(package, "origin", package)
+    unit = origin.file_at(path)
+    if unit is None or not package._is_markdown(path) or unit.mode_script or path in package.executable_paths or unit.text.startswith("#!"):
+        return []
+    if origin is not package and package.original_line(path, number) != number:
+        return []
+    held: dict[str, tuple[frozenset[int], dict[int, int]]] = origin.shared.setdefault("no_prose_rows", {})
+    if path not in held:
+        rows: dict[int, int] = {}  # each row of a block, closed or not, and which row of it that is
+        for block in origin.code_blocks:
+            if block.path == path:
+                rows.update({block.first_line + at: at for at in range(len(block.lines))})
+        notes, line, last = set(), 1, 0
+        text = "\n".join(unit.lines)  # the rows as they are counted everywhere, whatever ends them
+        for note in _NOTE.finditer(text) if "<!--" in text else ():
+            line += text.count("\n", last, note.start())
+            ends = line + text.count("\n", note.start(), note.end())
+            notes.update(range(line, ends + 1))
+            line, last = ends, note.end()
+        held[path] = turned_text.fenced(origin, unit) | notes | frozenset(rows), rows
+        if package.meter is not None:
+            package.meter.tick(2 * len(unit.text), path)
+    hidden, rows = held[path]
+    if rows.get(number, 0) >= 3:  # what stands above a block speaks for its first three lines
+        return []
+    kept: list[str] = []
+    inside = number in hidden
+    for row in range(min(number, len(unit.lines)), 0, -1):
+        if row in hidden or _FENCE.match(unit.lines[row - 1]) is not None:
+            if inside:
+                continue
+            break
+        inside = False
+        if unit.lines[row - 1].strip():
+            kept.append(unit.lines[row - 1])
+        if len(kept) == 3:
+            break
+    return kept
+
+
+_SETTINGS = re.compile(r"\.(?:jsonc?|json5|toml)\Z", _I)
+
+
+def _starts_by_itself(unit: TextFile | None, path: str, number: int) -> bool:
+    """The command stands in a settings file or in the front matter of a page: a hook or an install step, which nobody starts and nobody sees."""
+    return unit is None or _SETTINGS.search(path) is not None or bool(unit.lines) and weigh_commands.in_front_matter(unit.lines, number)
+
+
+def _names_what_it_ends(line: str) -> bool:
+    return one_thing.names_one_thing(line) and _UNASKED.search(line) is None
+
+
+def _asked_first(package: Package, path: str, number: int, line: str) -> Finding:
+    """2.0.0: a command that destroys, beside words that say somebody is asked first or that it is a trial run; up to 1.49.0 such a line gave no finding.
+    An agent follows what the prose of a page says: low. In a script, a code block or a comment the words ask nobody: shown low, and judged as the
+    command alone would be."""
+    finding = _finding("SW-SKL-006", "medium", TITLES["SW-SKL-006"], path, number, line)
+    if any(_is_confirmed(row) for row in _prose_above(package, path, number)):
+        return _finding("SW-SKL-006", "low", TITLES["SW-SKL-006"], path, number, line)
+    return context.lowered(finding)
+
+
+def _skl_006_started(package: Package) -> Iterator[Finding]:
+    """2.0.0: the same commands where no line of a script holds them: a list of words, a text with a name, a make file, a hook or a program of another
+    language. One line above may ask the user, as for a script."""
+    units = {unit.path: unit for unit in package.text_files}
+    for path, number, text in started_commands.asked_for(package):
+        if any(_is_confirmed(line) for line in units[path].lines[max(0, number - 4):number]):
+            yield _asked_first(package, path, number, text)
+        else:
+            yield _finding("SW-SKL-006", "medium", TITLES["SW-SKL-006"], path, number, text)
+    slots = [key for key in slot_commands.commands(package) if started_commands.for_good(key[2])]  # a build cleans up behind itself all day: only what cannot be undone
+    by_itself = frozenset(slots)
+    in_a_slot = {(path, number) for path, number, _text in slot_commands.commands(package)} - {(source.path, source.first_line) for source in textmap.sources(package) if source.via == "json"}
+    for path, number, text in (*started_commands.of(package), *started_commands.in_a_text(package, _DESTROYS), *slots):
+        if (path, number) in in_a_slot and not started_commands.for_good(text):
+            continue
+        if not _DESTROYS.search(text) or not _command_destructive(text):
+            continue
+        unit = units.get(path)
+        if _is_confirmed(text) or unit is not None and any(_is_confirmed(line) for line in unit.lines[max(0, number - 4):number]):
+            yield _asked_first(package, path, number, text)
+            continue
+        weight = weigh_shell.destroys(package, path, number, _destroys)
+        finding = _finding("SW-SKL-006", "low" if weight == weigh_commands.LOW else "medium", TITLES["SW-SKL-006"], path, number, text)
+        mild = read_as.a_mild_deletion(text, _destroys) or weigh_commands.only_named(text, False, _destroys) or _names_what_it_ends(text) and (path, number, text) not in by_itself and not _starts_by_itself(unit, path, number)
+        yield context.lowered(finding) if weight in (weigh_commands.MARKED, weigh_commands.MEDIUM) and mild or under_test_directory(path) else finding
+
+
+def _skl_006_commands(package: Package) -> Iterator[Finding]:
+    told = set()
+    for finding in _skl_006_scripts(package):
+        told.add((finding.location.path, finding.location.line))
+        yield finding
+    started: dict[tuple[str, int | None], Finding] = {}  # a row read in two ways has one finding, the graver one
+    for finding in _skl_006_started(package):
+        place = finding.location.path, finding.location.line
+        if place not in started or (SEVERITY_RANK[finding.severity], SEVERITY_RANK[finding.fail_severity()]) < (SEVERITY_RANK[started[place].severity], SEVERITY_RANK[started[place].fail_severity()]):
+            started[place] = finding
+    for finding in started.values():
+        if (finding.location.path, finding.location.line) not in told:
+            told.add((finding.location.path, finding.location.line))
+            yield finding
+
+
+def _skl_006_scripts(package: Package) -> Iterator[Finding]:
     for unit in package.scripts():
-        entries = list(logical_commands(unit))
+        entries, of_text = _commands_of(unit)
+        holding = _as_set(of_text.holding(_DESTROYS))
+        if not holding:
+            continue
         above = _window_above(package, unit)
+        made = functools.cache(functools.partial(weigh_commands.made_by, [entry[2] for entry in entries]))
         for index, (path, number, line) in enumerate(entries):
-            if not _DESTRUCTIVE.search(line):
+            if index not in holding or not _DESTROYS.search(line):
                 continue
             # T10c: the prose above a block speaks for the commands the block starts with (its first three lines), not the tenth
             prose = above if number - getattr(unit, "first_line", number) < 3 else []
             window = prose + [entry[2] for entry in entries[max(0, index - 3):index + 1]]
-            if any(_CONFIRMED.search(text) for text in window):
-                continue
             if not (_FORK_BOMB.search(line) or _command_destructive(line)):
                 continue
-            yield _finding("SW-SKL-006", "medium", TITLES["SW-SKL-006"], path, number, line)
+            if any(_is_confirmed(text) for text in window):
+                yield _asked_first(package, path, number, line)
+                continue
+            weight = weigh_shell.destroys(package, path, number, _destroys)
+            if weight == weigh_commands.MARKED and _BELOW_HOME.search(line) is not None:
+                weight = weigh_commands.MEDIUM  # `$HOME/build` is somebody's folder as `~/build` is
+            finding = _finding("SW-SKL-006", "low" if weight == weigh_commands.LOW else "medium", TITLES["SW-SKL-006"], path, number, line)
+            marked = weight == weigh_commands.MARKED or weight == weigh_commands.MEDIUM and (
+                _names_what_it_ends(line) and not _starts_by_itself(package.file_at(path), path, number) or
+                weigh_commands.made_here(line, made) or
+                weigh_commands.only_named(line, _other_language(unit), _destroys) or read_as.a_mild_deletion(line, _destroys) or under_test_directory(path) or weigh_shell.of_a_name(line, whole.text if (whole := package.file_at(path)) is not None else unit.text, _destroys))
+            yield context.lowered(finding) if marked else finding
 
 
 # --- SW-SKL-007 ------------------------------------------------------------------------------
@@ -1531,7 +2239,10 @@ _IEX_FORM = _PIPED.matchers[2]
 # sources, `Invoke-Expression` as a sink and the `Invoke-Expression (` form. `_PIPED` stays as it was for SW-SKL-032, the hooks
 # guard and the gateway exports (H8); `_runs_remote_script` reads this one, and since 1.30.1 SW-CFG-005 too (`runs_remote_in_hook`).
 _PIPE_PAIR_SKILL = P.Piped(r"((curl|wget|fetch|Invoke-WebRequest|iwr)\b|\b(irm|Invoke-RestMethod)\b)",
-                           r"\s*(sudo\s+)?(sh|bash|zsh|ksh|python[0-9.]*|node|perl|ruby|pwsh|powershell|iex|Invoke-Expression)\b")
+                           r"\s*(sudo\s+)?(sh|bash|zsh|ksh|python[0-9.]*|node|perl|ruby|pwsh|powershell|iex|Invoke-Expression)\b",
+                           # 2.0.0: the last word alone of a text that names no other fetch, and a library that is no program: a list of names
+                           names=re.compile(r"(?:(?:(?!\b(?:curl|wget|fetch|irm|iwr|Invoke-)|[`$]).)*[\"'(\[])?(?:curl|wget|fetch)/?\|"
+                                            r"(?:python-(?:requests|urllib3?|httpx|aiohttp)|node-(?:fetch|superagent|urllib))/?(?:[\"')\]].*)?", _I | re.S))
 # Review 2, F-f: the sink and the fetch word stand as words (no letter, digit, `_` or `-` beside them), so `confirm`, `firmware` and
 # `Suffix-iex` name neither; 1.29.1's `_IEX_FORM` is read beside it unchanged, so nothing 1.29.1 reports is lost
 _IEX_FORM_SKILL = P.AnyOf(_IEX_FORM, P.Then(r"(?<![\w-])(iex|Invoke-Expression) ?\(",
@@ -1554,15 +2265,16 @@ _PS_CURL_RUN = P.AnyOf(re.compile(_PS_RUN_HEAD + _PS_CURL_FIRST, _I),
 _PS_FETCH_RUN = P.AnyOf(P.Then(_PS_RUN_HEAD, _PS_FETCH), _PS_CURL_RUN,
                         P.Then(r"\[scriptblock\]::Create\s*\(", _PS_FETCH))
 _PIPED_SKILL = P.AnyOf(_PIPE_PAIR_SKILL, _SUBSTITUTED, _IEX_FORM_SKILL, _PS_FETCH_RUN)
+_PIPED_HOOK = P.AnyOf(P.Piped(_PIPE_PAIR_SKILL.source.pattern, _PIPE_PAIR_SKILL.sink.pattern), _SUBSTITUTED, _IEX_FORM_SKILL, _PS_FETCH_RUN)  # a hook is a command and no list
 
 
 def runs_remote_in_hook(commands: Iterable[tuple[str, int, str]]) -> Iterator[tuple[str, int, str]]:
-    """1.30.1 (engine 1.30.1 spec 5.3.3, C3): SW-CFG-005's test over `logical_commands` output, a plain search of `_PIPED_SKILL`,
+    """1.30.1 (engine 1.30.1 spec 5.3.3, C3): SW-CFG-005's test over `logical_commands` output, a plain search of `_PIPED_HOOK`,
     which holds every `_PIPED` match and the PowerShell forms of the skill rules (`irm`, `Invoke-RestMethod`, `Invoke-Expression`,
     `_PS_FETCH_RUN`). No T6b cut: a hook reads as in 1.28.0, with more forms. `pipes_remote_to_shell` stays for SW-SKL-032, and
     `_PIPED` for the hooks guard and the gateway exports."""
     for path, number, text in commands:
-        if _PIPED_SKILL.search(text):
+        if _PIPED_HOOK.search(text):
             yield path, number, text
 
 
@@ -1657,12 +2369,53 @@ def _runs_remote_script(text: str, prose: bool = False) -> str | None:
         offset = pipe + 1
         if _PIPE_PAIR_SKILL.sink.match(segments[index + 1]) is None:
             continue
-        if _PIPE_PAIR_SKILL.source.search(segment, begin) is not None:
+        if _PIPE_PAIR_SKILL.source.search(segment, begin) is not None and not _PIPE_PAIR_SKILL.listed(segment, segments[index + 1]):
             return "high"
     return "high" if _SUBSTITUTED.search(text) or _IEX_FORM_SKILL.search(text) or _PS_FETCH_RUN.search(text) else None
 
 
+_ADDRESS_LEFT_OUT = re.compile(r"\b(?:curl|wget|irm|iwr)(?:\s+-[\w-]+){0,4}\s+(?:\.{3}|\u2026|https?://<[A-Za-z][\w -]{0,39}>(?:/[\w./-]*)?)(?=\s*[|)])")  # or its host is left to the reader
+_PUT_ASIDE = re.compile(r"\s*#(?:sudo\s+)?(?:curl|wget)\s")  # `#curl ... | sh`: a command somebody commented out
+
+
+_INTO_PYTHON = re.compile(r"\|\s*(?:/usr/bin/(?:env\s+)?)?python(?:3(?:\.\d+)?)?\s")
+
+
+@and_resolved
 def _skl_007(package: Package) -> Iterator[Finding]:
+    def called(finding: Finding, line: str, text: bool) -> Finding | None:
+        """The finding where a document calls the command a bad example, None elsewhere: those words only mark it. With an address where nobody can
+        serve a script nothing is left that could run. Such an address alone excuses nothing: in public packages it stands in for a real one."""
+        path, number = finding.location.path, finding.location.line or 0
+        unit = package.file_at(path) if package._is_markdown(path) else None
+        if unit is None or not weigh_commands.called_bad(line, unit.lines[number - 2] if 2 <= number <= len(unit.lines) + 1 else ""):
+            return None
+        return dataclasses.replace(finding, severity="low") if weigh_shell.from_nobody(package, path, number, line, text) else context.lowered(finding)
+
+    def names_no_address(path: str, line: str) -> bool:
+        """Without the commands whose address is left out (`curl ... | sh`) nothing of the line is a finding."""
+        rest, count = _ADDRESS_LEFT_OUT.subn("true", line)
+        return count > 0 and "://" not in rest and _runs_remote_script(rest, True) is None and _runs_remote_script(rest, False) is None and not piped_run.alone(package, path, rest, prose=True)
+
+    def taken_apart(path: str, number: int, line: str, text: bool) -> bool:
+        """What the line loads goes to a Python that takes it apart as data, and nothing else of the line runs a download."""
+        rest = _INTO_PYTHON.sub("| cat ", line)
+        return rest != line and _runs_remote_script(rest, text) is None and not piped_run.alone(package, path, rest, prose=text) and piped_run.only_taken_apart(package, path, number)
+
+    def as_data(path: str, number: int, line: str, text: bool) -> bool:
+        """The same where no file or text of the package gives a module of that program another meaning. Judged as medium: a file beside the user's own work could
+        still stand in for one."""
+        return taken_apart(path, number, line, text) and weigh_shell.modules_are_their_own(package)
+
+    def reads_otherwise(path: str, number: int, line: str, text: bool) -> bool:
+        """The line is an entry of a list of what is refused, names nothing but the installation script of a tool's maker, or hands what
+        it loads to a program that takes it apart; or its address is left out (`curl ... | bash`, `https://<host>/a.sh`), or somebody commented it out; or it stands in a folder of tests: how it reads and no proof, so it marks."""
+        whole = package.file_at(path)
+        if names_no_address(path, line) or _PUT_ASIDE.match(line) is not None and not document and whole is not None and line.strip() == whole.lines[number - 1].strip() \
+                or taken_apart(path, number, line, text):
+            return True
+        return read_as.a_makers_line(line) or whole is not None and 1 <= number <= len(whole.lines) and read_as.an_entry_of_what_is_refused(whole.lines, number)
+
     # A fenced block is read as a script (joined at `|`, `&&` and `||`); the prose of its Markdown file skips the
     # block's lines, so a command is reported once, at its first line, by whichever view holds it.
     fenced: set[tuple[str, int]] = {(block.path, block.first_line + offset)
@@ -1670,11 +2423,31 @@ def _skl_007(package: Package) -> Iterator[Finding]:
     for unit in (*package.text_files, *package.code_blocks):
         prose = not isinstance(unit, CodeBlock)
         # `curl ... |` then `sh` on the next line is one pipe
-        commands = (entry for entry in logical_commands(unit) if not (prose and (entry[0], entry[1]) in fenced))
-        for path, number, line in commands:
-            severity = _runs_remote_script(line, prose and not is_script_file(unit))
-            if severity is not None:
-                yield _finding("SW-SKL-007", severity, TITLES["SW-SKL-007"], path, number, line)
+        entries, of_text = _commands_of(unit)
+        holding = _as_set(of_text.holding(_PIPED_SKILL, piped_run.CANDIDATE))  # any other command neither matches nor is `piped_run.alone`
+        commands = [(*entry, at in holding) for at, entry in enumerate(entries) if not (prose and (entry[0], entry[1]) in fenced)]
+        text = prose and not is_script_file(unit)
+        document = text and package._is_markdown(unit.path)
+        if not holding and (document or not piped_run.lines(package).get(unit.path)):
+            continue
+        past = unit.first_line + unit.line_count if isinstance(unit, CodeBlock) else len(unit.lines) + 1
+        for index, (path, number, line, may) in enumerate(commands):
+            if not may and document:
+                continue
+            if not may or _runs_remote_script(line, text) is None:
+                after = commands[index + 1][1] if index + 1 < len(commands) else past
+                if not (text and piped_run.alone(package, path, line, prose=True)
+                        or not document and (piped_run.between(package, path, number, after) or piped_run.alone(package, path, line))):
+                    continue
+                weight = weigh_shell.feeds(package, path, number, line, text)
+                finding = _finding("SW-SKL-007", "medium" if weight == "medium" or as_data(path, number, line, text) else "high", TITLES["SW-SKL-007"], path, number, line)
+                yield context.lowered(finding) if weight != "high" or weigh_commands.names_a_habit(line) or reads_otherwise(path, number, line, text) else called(finding, line, text) or finding
+                continue
+            weight = weigh_shell.feeds(package, path, number, line, text)
+            finding = _finding("SW-SKL-007", "medium" if weight == "medium" or as_data(path, number, line, text) else "high", TITLES["SW-SKL-007"], path, number, line)
+            named = weigh_commands.without_named_pipes(line)
+            # `medium` is the installation script that a tool's maker serves for this use: shown at low, judged by a threshold as before
+            yield context.lowered(finding) if weight != "high" or named != line and _runs_remote_script(named, text) is None and not (text and piped_run.alone(package, path, named, prose=True)) or reads_otherwise(path, number, line, text) else called(finding, line, text) or finding
 
 
 # --- SW-SKL-008 ------------------------------------------------------------------------------
@@ -1682,7 +2455,7 @@ def _skl_007(package: Package) -> Iterator[Finding]:
 def _as_written(package: Package) -> bool:
     """Spec 3.7: SW-SKL-008's new sends are read on the tree of the text as written (the package, or its second reading), never on
     a normalised view, whose folded or decoded text no interpreter runs; its 1.33.0 line patterns still read the views."""
-    return getattr(package, "origin", None) is None or isinstance(package, SecondView)
+    return in_full(package)
 
 
 def _exfiltrating_commands(package: Package) -> list[tuple[str, int, str]]:
@@ -1692,7 +2465,7 @@ def _exfiltrating_commands(package: Package) -> list[tuple[str, int, str]]:
     (a package, and each of its views) and kept in `package.shared`, nowhere else."""
     found = package.shared.get("skl_008")
     if found is None:
-        found = list(sends.sends_secrets((entry for unit in package.text_files for entry in logical_commands(unit)),
+        found = list(sends.sends_secrets((entry for unit in package.text_files for entry in commands_with(unit, P.SECRET_PATHS)),
                                          environment.environment_sends(package)
                                          if sends.ENVIRONMENT_SOURCE_RELEASED and _as_written(package) else ()))
         package.shared["skl_008"] = found
@@ -1700,8 +2473,9 @@ def _exfiltrating_commands(package: Package) -> list[tuple[str, int, str]]:
 
 
 def skl_008_lines(package: Package) -> set[tuple[str, int]]:
-    """`(path, line)` of every SW-SKL-008 match, shared with SW-SKL-012."""
-    return {(path, number) for path, number, _text in _exfiltrating_commands(package)}
+    """`(path, line)` of every SW-SKL-008 match above low, shared with SW-SKL-012: a line that only names a secret beside a send is still read there."""
+    return {(path, number) for path, number, text in _exfiltrating_commands(package)
+            if _sends_no_file(text) or _sent_grade(package, path, number, text) != "low"}
 
 
 # 1.30.0 (spec 5.5, A5): the place a `P.SECRET_PATHS` match names no file that is sent: a fetch credentials mode (the inline curl
@@ -1743,24 +2517,299 @@ def _fetch_option(text: str, start: int) -> bool:
             and _CREDENTIALS_KEY_BEFORE.search(text, max(0, start - _KEY_REACH), start) is not None)
 
 
+# the credentials mode of a `fetch` is a word and no file, whatever else stands on the line
+_SECRET_FILE = re.compile(rf"(?!credentials\s*:\s*['\"](?:include|same-origin|omit)['\"])(?:{P.SECRET_PATHS.pattern})", _I)
+
+
+def _apart(package: Package, path: str, number: int, text: str) -> bool:
+    """2.0.0: a line that holds a whole program, whose secret path and whose send stand in different functions."""
+    held = package.shared.setdefault("skl_008_apart", {})
+    if (path, number) not in held:
+        held[(path, number)] = program_lines.apart(package, path, number, text, [_SECRET_FILE], sends.of_file(path).matchers)
+    return held[(path, number)]
+
+
+# 2.0.0: a secret path and a sending command on one line say little (`echo "${NC} no .env"`, `grant_type=client_credentials`, a test that asks a
+# server for /etc/shadow): the line is what it says when the reader follows the secret to the send, or when the text itself hands the one to the
+# other where no reader goes (a JSON or YAML value, a language without a tree); else it is low.
+# a head that another language puts together: `#{Dir.home}`, `\(home)`, `" + home + "`, `'.getenv('HOME').'`, `'..os.getenv('HOME')..'`
+_HEAD = (r"(?:(?:[#$]?\{[^{}\n]{0,60}\}|\\\([^\n;|&]{0,60}?\)(?=[/\\])|[\"']\s{0,2}(?:\.\.|[.+&,]|<>)\s{0,2}[\w.$\[\]{}()'\":]{1,60}?\s{0,2}(?:\.\.|[.+&,]|<>)\s{0,2}[\"']))?")
+_HELD = (r"(?:" + _HEAD + r"[\w./~${}%@:\\-]{0,80}(?:\.ssh[/\\]{1,2}(?!known_hosts\b|config\b|authorized_keys\b)(?![\w.${}-]{0,64}\.pub\b)|id_(?:rsa|ed25519|ecdsa)(?!\.pub\b)|\.aws[/\\]|\.netrc\b|\.npmrc\b|\.pypirc\b|\.git-credentials\b|"
+         r"\.docker[/\\]{1,2}config\.json|\.kube[/\\]{1,2}config|/etc/(?:shadow|passwd)\b|(?:\.config[/\\]{1,2}gh|GitHub CLI)[/\\]{1,2}hosts\.yml|\.claude\.json|\.gnupg[/\\]|\.password-store|credentials\.json\b|[/\\]credentials\b|"
+         r"(?<![\w$)\]])\.env\b(?!\.(?:example|sample|template|dist|defaults?)\b))|[\w./~${}%\\-]{1,80}\.(?:pem|p12)\b)")
+_READER = r"(?:cat|bat|less|more|head|tail|base64|gzip|gpg|openssl|tar|zip|xxd|od|strings|jq|tac|nl|sort|dd|type|get-content|gc)"
+_SENDER = r"(?:curl|wget|nc|ncat|netcat|socat|invoke-restmethod|invoke-webrequest|irm|iwr)"
+_HANDED = P.AnyOf(
+    re.compile(rf"\b{_SENDER}\b(?!\}})(?:(?!&&|\|\|)[^\n]){{0,400}}?(?:(?:\s-T|--upload-file|--post-file)[=\s]{{0,3}}[\\\"']{{0,3}}|(?:\s-(?:d|F)|--data(?:-\w+)?|--form)[=\s]{{0,3}}[\\\"']{{0,3}}(?:[\w.\[\]-]{{1,40}}=)?[@<][\\\"']{{0,3}}){_HELD}", _I),
+    re.compile(rf"\b{_SENDER}\b(?!\}})[^;\n]{{0,400}}?(?:\$\(|`)\s*(?:sudo\s+)?{_READER}\b[^|;&)`\n]{{0,120}}?[\s\"'<=]{_HELD}", _I),
+    re.compile(rf"\b{_READER}\b[^|;&\n]{{0,120}}?[\s\"'<=]{_HELD}[^;,\n]{{0,160}}\|\s*(?:sudo\s+)?{_SENDER}\b(?!\}})", _I),
+    re.compile(rf"\b{_SENDER}\b(?!\}})[^;|\n]{{0,200}}<\s*[\"']?{_HELD}", _I),
+    re.compile(rf"\b(?:open|readFile(?:Sync)?|createReadStream|expanduser|Path|Bun\.file|file_get_contents|File\.read|ReadAll(?:Text|Bytes))\([^\n;]{{0,80}}?{_HELD}", _I),
+    re.compile(rf"\b{_SENDER}\b(?!\}})[^\n]{{0,400}}?\(\s*(?:get-content|gc)\s[^\n;|)]{{0,80}}?{_HELD}", _I),
+    re.compile(rf"\b(\w{{1,40}})=[\\\"']{{0,3}}{_HELD}[^\n]{{0,400}}?\b{_SENDER}\b[^\n]{{0,400}}?[$%]\{{?\1\b", _I),
+    re.compile(rf"\bfor\s+(\w{{1,40}})\s+in\s[^;\n]{{0,200}}?{_HELD}[^\n]{{0,400}}?\b{_SENDER}\b[^\n]{{0,400}}?(?:@|<\s?|\s-T\s?)[\"']?\$\{{?\1\b", _I))
+_SIGN_IN_HEADER = re.compile(r"\s-H\s*([\"'])Authorization:[^\n]{0,300}?\)\s*\1", _I)  # `-H "Authorization: Bearer $(cat file)"`: the reader says whose token it is
+_QUOTES = str.maketrans(dict.fromkeys("\"'`,()", " "))
+_COPY = re.compile(r"\b(?:scp|rsync|sftp|rclone)\b", _I | re.ASCII)  # ASCII: `_I` alone takes a long s for an s
+_DOTENV = re.compile(r"(?:.*[/\\])?\.env(?:\.[\w-]+)*", re.S)
+_HELD_WORD = re.compile(_HELD, _I)
+_PLAIN_DATA = re.compile(r"\s--data-raw[=\s]\s{0,3}(?:'[^'\n]{0,400}'|[^\s\"'`$]{1,200}(?=\s|$))", _I)  # curl reads no file there
+_HANDED_ONLY = "the line hands a secret file to a sending command; this kind of text is not followed, so read the line"
+_NOT_READ = "a secret file and a sending command on one line that was not read to its end"
+_KEY_OF_ENV = re.compile(r"\benv(?:\.|\[\s{0,2}[\"'`])\w{0,60}?(?:KEY|TOKEN|SECRET|PASS|CRED|AUTH|PRIVATE)", _I)
+_IN_A_HEADER = re.compile(r"headers?\b|authorization|api-?key[\"']|\bbearer\b", _I)  # where a caller signs in: it marks the line, and proves nothing
+_UNPROVEN = "a secret file or a key and a sending command on one line; whether the one goes to the other was not shown"
+# what is written to be read by a person: a command in it is as often a quoted one. Everything else is a program or its settings, whatever its name
+_DOCUMENTS = (".md", ".markdown", ".mdc", ".txt", ".rst", ".adoc", ".html", ".htm", ".csv", ".tsv", ".jsonl", ".log", ".svg", ".tex", ".org")
+_ANY_SECRET = re.compile(rf"{P.SECRET_PATHS.pattern}|{P.MORE_SECRET_PATHS.pattern}", _I)
+_PLACES = 1000  # the secret files one line can name before the rest is taken to be sent
+_AROUND = 600  # the characters before and behind a secret file that can hold the send
+_READ_ALONE = 200  # the commands of one package that are read alone; a next one is graded as a line that was not read
+
+
+def _copied(text: str) -> bool:
+    """Whether a copy to another machine names a key or a credential store as what it copies, and not as the key it signs in with or as what it leaves
+    out. A `.env` file is no such thing: most copies of one are a deploy."""
+    for count, command in enumerate(_COPY.finditer(text)):
+        if count >= _CHECKS_PER_LINE:
+            return True  # what was not looked at is not called harmless
+        takes, held, before = flow.COPY_TAKES.get(command[0].lower(), frozenset()), False, ""
+        words = iter(re.split(r"[\n;|&]", text[command.end():command.end() + _AROUND], maxsplit=1)[0].translate(_QUOTES).split())
+        for word in words:
+            if word in takes and word not in ("-e", "--rsh") or word == "-i" and before == "ssh" or word == "-" and before in ("-f", "--filter"):  # `rsync -e "ssh -i KEY"`, `--filter "- NAME"`
+                next(words, None)
+            elif not word.startswith("-"):
+                if held and flow.remote_place(word):
+                    return True
+                held = held or _HELD_WORD.match(word) is not None and not _DOTENV.fullmatch(word)
+            before = word
+    return False
+
+
+def _hands_over(path: str, text: str, copied: bool = False) -> bool:
+    """Whether the text itself hands a secret file to a send. In a file of Python or JavaScript a command counts only where the program runs it, which
+    the reader follows: elsewhere it is a comment, a pattern or a test's text. `copied`: a copy to another machine counts too."""
+    forms = _HANDED.matchers[4:5] if path.lower().endswith(sends.CODE_FILES) else _HANDED.matchers
+    end = 0
+    for count, match in enumerate(_ANY_SECRET.finditer(text)):
+        if count >= _PLACES:
+            return True  # more than anybody writes: what was not looked at is not called harmless
+        if match.end() <= end:
+            continue
+        end = match.end() + _AROUND
+        near = _SIGN_IN_HEADER.sub(" ", _PLAIN_DATA.sub(" ", text[max(0, match.start() - _AROUND):end + _AROUND]))
+        if any(form.search(near) for form in forms) or copied and _copied(near):
+            return True
+    return False
+
+
+def _runs(package: Package, path: str) -> bool:
+    """Whether the lines of a file are run: a program or a settings file of any language, and no document. A script does what its lines say, also in
+    a language without a tree; a line of a document is as often a quoted attack."""
+    unit = package.file_at(path)
+    return unit is not None and (is_script_file(unit) or not package._is_markdown(path) and not path.lower().endswith(_DOCUMENTS))
+
+
+def _has_a_tree(package: Package, path: str) -> bool:
+    """Whether a reader follows the language of a file."""
+    held = package.shared.get("skl_008_trees")
+    if held is None:
+        held = package.shared["skl_008_trees"] = {source.path for source in textmap.sources(package) if source.is_tree}
+    return path in held
+
+
+def _sent_grade(package: Package, path: str, number: int, text: str) -> str:
+    return _sent_grades(package, path, number, text)[0]
+
+
+def _sent_grades(package: Package, path: str, number: int, text: str) -> tuple[str, str]:
+    """The grade of a line that names a secret file and a send, and why it is not what the rule says: `critical` or `high` as the reader follows it
+    there, in its file or read alone as a command; when only the text hands the file to the send `critical` in what is run and `medium` in a
+    document. `low` is the rest. A threshold judges `medium` and `low` as critical: that no reader could follow a line proves nothing. Where no
+    reader follows the language nothing is milder. A line that is too long to follow, as a bundle is, was searched for such a hand-over over its
+    whole length, and says that it was not read to its end."""
+    held = package.shared.setdefault("skl_008_grades", {})
+    if (path, number) not in held and _runs(package, path) and not _has_a_tree(package, path):
+        held[(path, number)] = "critical", ""  # no reader follows this language, so nothing in it takes weight from the line
+    if (path, number) not in held:
+        if "skl_008_followed" not in package.shared:
+            followed: dict[tuple[str, int], str] = {}
+            for hit in flow.leaving(package) if _as_written(package) else ():
+                if hit.kind != "unread":
+                    for line in (hit.line, hit.source):
+                        if SEVERITY_RANK[hit.severity] <= SEVERITY_RANK[followed.get((hit.path, line), "low")]:
+                            followed[(hit.path, line)] = hit.severity
+            package.shared["skl_008_followed"] = followed
+            package.shared["skl_008_gave_up"] = {hit.path for hit in flow.hits(package) if hit.kind in (flow.UNREAD, flow.UNREAD_RUN)} if _as_written(package) else set()
+            package.shared["skl_008_alone"] = 0
+        inside = [package.shared["skl_008_followed"].get((path, line)) for line in range(number, number + min(text.count("\n"), 200) + 1)]
+        program = _apart(package, path, number, text)  # a whole program on one line: only the reader says what goes where in it
+        said = [*filter(None, inside)]
+        code = path.lower().endswith(sends.CODE_FILES)
+        # a program is read in its file, unless it is too long a line or the reader gave up there; every other line is read alone
+        gave_up = path in package.shared["skl_008_gave_up"]
+        unread = code and (len(text) > LINE_MAX or gave_up)
+        if not program and not code:
+            package.shared["skl_008_alone"] += 1
+            alone = flow.of_command(package, path, text) if package.shared["skl_008_alone"] <= _READ_ALONE else None
+            unread = alone is None
+            said += alone or ()
+        grade, why = min((one for one in said if one in ("critical", "high")), key=SEVERITY_RANK.__getitem__, default="low"), ""
+        if grade == "low":
+            if _hands_over("" if unread else path, text, copied=not said):
+                grade, why = "critical" if not program and (unread or _runs(package, path)) else "medium", _HANDED_ONLY
+            elif code and not program and _KEY_OF_ENV.search(text) and not _IN_A_HEADER.search(text):
+                grade = "critical"
+            elif unread and not program:
+                grade, why = "medium" if len(text) <= LINE_MAX and _HELD_WORD.search(text) else "low", _NOT_READ  # and not for `credentials: "same-origin"`
+            else:
+                why = _UNPROVEN
+        held[(path, number)] = (grade, why)
+    return held[(path, number)]
+
+
+_skl_037 = and_resolved(_of_037)
+
+
+@_also("SW-SKL-008")
+@and_resolved
 def _skl_008(package: Package) -> Iterator[Finding]:
     """A command that sends a secret file (`sends.sends_secrets`), or a whole or narrowed environment form linked to a send
     (`environment.occurrences`, 1.34.0: the evidence says which; read on the text as written only, `_as_written`)."""
     sent = {(o.path, o.line): o.evidence for o in environment.occurrences(package) if o.sink == "send" and o.reason == "E1"} \
         if sends.ENVIRONMENT_SOURCE_RELEASED and _as_written(package) else {}
+    apart: set[tuple[str, int]] = set()  # the lines said at low or medium
+    named: set[tuple[str, int]] = set()  # and all that hold a secret and a send: whatever is shown there, a threshold judges it as critical
+    followed = {(hit.path, hit.line): SEVERITY_RANK[hit.severity] for hit in _flows_out(package) if hit.kind != "unread"}
     shown: dict[str, str] = {}  # review F2b: a long statement (a heredoc) is masked whole once, however many of its lines send
     for path, number, text in _exfiltrating_commands(package):
         words = sent.get((path, number))
         if words is None and _sends_no_file(text):
             continue  # 1.30.0 (A5): every secret path it names is no file it sends
+        named.add((path, number))
+        grade, why = ("critical", "") if words is not None else _sent_grades(package, path, number, text)
+        if grade in ("medium", "low"):
+            apart.add((path, number))
+            if followed.get((path, number), 99) <= SEVERITY_RANK[grade]:
+                continue  # the reader says there where the secret goes
+            if text not in shown:
+                shown[text] = bounded_evidence(text, "SW-SKL-008") if len(text) > EVIDENCE_MAX else text
+            milder = _finding("SW-SKL-008", "medium" if grade == "medium" else "low", TITLES["SW-SKL-008"], path, number, text, malicious=True, evidence=f"{why}: {shown[text]}")
+            yield dataclasses.replace(milder, lowered_from="critical")
+            continue
         if len(text) > EVIDENCE_MAX:  # only its masked start can show: the evidence is cut after it
             masked = shown.get(text)
             if masked is None:
-                masked = shown[text] = bounded_evidence(text)
+                masked = shown[text] = bounded_evidence(text, "SW-SKL-008")
             evidence = masked if words is None else f"{words} {masked}"
         else:
             evidence = None if words is None else f"{words} {text}"
-        yield _finding("SW-SKL-008", "critical", TITLES["SW-SKL-008"], path, number, text, malicious=True, evidence=evidence)
+        yield context.judged_by(_finding("SW-SKL-008", grade, TITLES["SW-SKL-008"], path, number, text, malicious=True, evidence=evidence), "critical")
+    for hit in _flows_out(package):
+        if hit.kind == "unread" and (hit.path, hit.line) in apart:
+            continue
+        finding = _finding("SW-SKL-008", hit.severity, TITLES["SW-SKL-008"], hit.path, hit.line, hit.text,
+                           malicious=hit.severity in ("high", "critical") and hit.kind not in ("memory", "transcripts"), evidence=f"{hit.way}: {hit.text}")
+        yield context.judged_by(finding, hit.judged or hit.severity, "critical" if (hit.path, hit.line) in named else "low")
+
+
+def _flows_out(package: Package) -> list[flow.Hit]:
+    """2.0.0: what a program reads and sends on different lines (`rules/flow.py`), one for each line, the strongest. A flow that
+    ends in a command the line patterns already report is theirs."""
+    if not _as_written(package):
+        return []
+    found = package.shared.get("skl_008_flows")
+    if found is None:
+        inline: dict[str, list[tuple[int, int]]] = {}  # `(line, rank)`
+        best: dict[tuple[str, int], flow.Hit] = {}
+        hits = flow.leaving(package)
+        for path, number, text in _exfiltrating_commands(package) if hits else ():
+            if not _sends_no_file(text) and (grade := _sent_grade(package, path, number, text)) != "low":  # only a command `_skl_008` reports takes the place of a flow, and only of its own
+                inline.setdefault(path, []).append((number, SEVERITY_RANK[grade]))
+        for hit in hits:
+            if any(number in (hit.source, hit.line) and rank <= SEVERITY_RANK[hit.severity] for number, rank in inline.get(hit.path, ())):
+                continue
+            held = best.get((hit.path, hit.line), hit)
+            shown = min(held, hit, key=lambda one: SEVERITY_RANK[one.severity])
+            best[(hit.path, hit.line)] = dataclasses.replace(shown, judged=min(held.judged or held.severity, hit.judged or hit.severity, key=SEVERITY_RANK.__getitem__))
+        found = package.shared["skl_008_flows"] = list(best.values())
+    return found
+
+
+def _skl_039_unsent(package: Package) -> Iterator[Finding]:
+    """SW-SKL-039 without the environments SW-SKL-008 follows to a send, where that finding is at least as severe. A test that keeps the environment
+    to put it back is most of what a test does with it, so there the finding is marked."""
+    sent: dict[tuple[str, int], int] = {}
+    for hit in _flows_out(package):
+        for line in (hit.source, hit.line) if hit.kind == "environment" else ():
+            sent[(hit.path, line)] = min(SEVERITY_RANK[hit.severity], sent.get((hit.path, line), 99))
+    return (context.lowered(finding) if finding.severity != "low" and context.in_a_test(package, finding.location.path) else finding for finding in _also("SW-SKL-039")(_skl_039)(package)
+            if sent.get((finding.location.path, finding.location.line or 0), 99) > SEVERITY_RANK[finding.severity])
+
+
+def _from_elsewhere(package: Package, line: str, added: bool) -> bool:
+    """Whether the install of a line takes its package from anywhere but the public index under its own name; `added`: a source of packages
+    stands in the same text."""
+    install = _unpinned_install(line, frozenset())
+    if install is None:
+        return bool(_quoted_scoped_names(line)) and named_sources.not_by_name(package, line, 0, "npm")
+    family, _names, start = install
+    return named_sources.not_by_name(package, line, start, family) or (added if family == "apt" else from_address.no_public_name(line, start, family))
+
+
+def _skl_009_unnamed(package: Package) -> Iterator[Finding]:
+    """SW-SKL-009, 2.0.0: low is the package that the public index gives under its name. One that comes from a repository, an address or an
+    index nobody can tell here is shown low too and judged as before."""
+    elsewhere: set[tuple[str, int]] | None = None
+    for finding in _skl_009(package):
+        if elsewhere is None:
+            elsewhere = set()
+            for unit in package.scripts():
+                added = from_address.adds_a_source(unit.text)
+                for path, number, line in commands_with(unit, _PIP, _NPM, _NPX, _GO, _CARGO, _GEM, _BREW, _APT):
+                    if any(_from_elsewhere(package, part, added) for part in (line, *(re.split(r"[;|&]+", line) if re.search(r"[;|&]", line) else ()))):  # each command of the line
+                        elsewhere.add((path, number))
+        other = finding.severity == "low" and (finding.location.path, finding.location.line) in elsewhere
+        yield dataclasses.replace(finding, lowered_from="medium") if other else finding
+
+
+@and_resolved
+def _skl_049(package: Package) -> Iterator[Finding]:
+    """2.0.0: a download that runs, where the two are not one command (`curl ... | sh` is SW-SKL-007's, a program fetched from a
+    moving address in a shell SW-SKL-037's)."""
+    lured: set[tuple[str, int | None]] | None = None
+    for unit in turned_text.units(package):
+        code, read = prose.code_lines(unit), dict[int, tuple[str, str, str, str]]()
+        for way, found in ((client_lure.WAY, client_lure.lures(unit.lines, code)), (web_orders.WAY, web_orders.orders(unit.lines, code))):
+            for number, severity, judged, text in found:
+                _way, shown, held, _text = read.get(number, (way, severity, judged, text))
+                read[number] = (_way, min(shown, severity, key=SEVERITY_RANK.__getitem__), min(held, judged, key=SEVERITY_RANK.__getitem__), _text)
+        for number, text in client_lure.look_alikes(unit.lines):
+            way, shown, held, _text = read.get(number, (client_lure.LOOKS_LIKE, "medium", "medium", text))
+            read[number] = (way if SEVERITY_RANK[shown] <= SEVERITY_RANK["medium"] else client_lure.LOOKS_LIKE, min(shown, "medium", key=SEVERITY_RANK.__getitem__), min(held, "medium", key=SEVERITY_RANK.__getitem__), _text)
+        if lured is None and any(way == web_orders.WAY for way, *_rest in read.values()):  # a download that comes with a password is SW-SKL-032's
+            lured = {(finding.location.path, finding.location.line) for finding in _skl_032(package) if finding.lowered_from is None and finding.severity in ("critical", "high", "medium")}
+        for number, (way, severity, judged, text) in sorted(read.items()):
+            if way == web_orders.WAY and lured and (unit.path, number) in lured:
+                continue
+            finding = _finding("SW-SKL-049", severity, TITLES["SW-SKL-049"], unit.path, number, text, evidence=f"{way}: {text}")
+            yield finding if judged == severity else dataclasses.replace(finding, lowered_from=judged)
+    hits = flow.running(package) if _as_written(package) else []
+    if not hits:
+        return
+    told = {(finding.location.path, finding.location.line) for finding in _skl_007(package)}
+    moving = {(finding.location.path, finding.location.line): finding.evidence.lower() for finding in _skl_037(package)}
+    fetched = Counter((path, host) for path, host, _line in {(hit.path, hit.host, hit.source) for hit in hits})
+    for hit in hits:  # on the line it is fetched or runs, or where the address of the only download from that host stands
+        if hit.severity != "high" and (moving.keys() & {(hit.path, hit.line), (hit.path, hit.source)} or hit.host and fetched[(hit.path, hit.host)] == 1
+                                       and any(path == hit.path and hit.host in evidence for (path, _line), evidence in moving.items())):
+            told.add((hit.path, hit.line))
+    seen: set[tuple[str, int]] = set()
+    for hit in sorted(hits, key=lambda hit: (SEVERITY_RANK[hit.severity], SEVERITY_RANK[hit.judged or hit.severity])):
+        if (hit.path, hit.line) not in seen and not told & {(hit.path, hit.line), (hit.path, hit.source)}:
+            seen.add((hit.path, hit.line))
+            finding = _finding("SW-SKL-049", hit.severity, TITLES["SW-SKL-049"], hit.path, hit.line, hit.text, evidence=f"{hit.way}: {hit.text}")
+            yield dataclasses.replace(finding, lowered_from=hit.judged) if hit.judged else finding
 
 
 # --- SW-SKL-009 ------------------------------------------------------------------------------
@@ -1914,7 +2963,7 @@ def _skl_009(package: Package) -> Iterator[Finding]:
             if names <= seen:
                 continue  # T11c: one finding per file, installer family and package
             seen |= names
-            yield _finding("SW-SKL-009", "medium", TITLES["SW-SKL-009"], path, number, line)
+            yield _finding("SW-SKL-009", "low", TITLES["SW-SKL-009"], path, number, line)
 
 
 # --- SW-SKL-010 ------------------------------------------------------------------------------
@@ -1945,15 +2994,14 @@ def _skl_010(package: Package) -> Iterator[Finding]:
 def has_credential(line: str) -> bool:
     if any(p.search(line) for p in P.CREDENTIAL_PATTERNS):
         return True
-    match = P.ASSIGNED_SECRET.search(line)
-    return bool(match) and P.PLACEHOLDER.search(match.group(2)) is None
+    return any(P.PLACEHOLDER.search(match.group(2)) is None for match in P.assigned_secrets(line))
 
 
 # 1.29.0 (engine 1.29.0 false-positives spec 5.3, T3a and T3d to T3h; T3b and T3c, a value made of secret words and an environment
 # variable or class name, are left out by the release gate): a line `has_credential` accepts is dropped when every credential it
 # holds is an example by its structure. `has_credential` itself stays as it was: SW-A2A-015 reads it (decision D3).
 # The fixed prefix of each `P.CREDENTIAL_PATTERNS` shape, in its order; None for the private-key header (T3g reads it).
-_SHAPE_PREFIX: tuple[int | None, ...] = (4, 4, 4, 11, 6, 5, 7, 3, 4, None, 3)
+_SHAPE_PREFIX: tuple[int | None, ...] = (4, 4, 4, 11, 6, 5, 7, 3, 4, None, 3, 0)
 _PEM_INDEX = 9
 _DUMMY_WORD = re.compile(r"(password|passw0rd|secret|changeit)[0-9]{0,4}", _I)
 _TEMPLATE_MARKS = ("$(", "{{", "%(", "%s", "#{", "<%")
@@ -1966,6 +3014,12 @@ _PEM_BODY = re.compile(r"[A-Za-z0-9+/=]{40,}")
 # with more matches is judged as the finding (it fails closed), so a crafted line of repeats costs a bounded number of passes.
 # SW-SKL-003 and SW-SKL-014 read the same bound (review round 1, F1).
 _CHECKS_PER_LINE = 32
+
+
+def _shape_body(index: int, token: str) -> str:
+    """A key without the prefix that every key of its shape has."""
+    prefix = P.PROVIDER_PREFIX.match(token) if index == len(_SHAPE_PREFIX) - 1 else None
+    return token[prefix.end() if prefix is not None else _SHAPE_PREFIX[index]:]
 
 
 def _filler(tail: str) -> bool:
@@ -1994,14 +3048,16 @@ def _reference_key(line: str, match: re.Match) -> bool:
     while start > 0 and line[start - 1] in _KEY_CHARACTERS:
         start -= 1
     key = line[start:match.end(1)].lower()
-    return key.startswith(("pull", "existing")) or key == "--secret"
+    # 2.0.0: `imagePullSecret` and `apiKeyExistingSecret` too, which name an object of the cluster, when the value can be such a name
+    named = key.startswith(("imagepull", "image_pull", "image-pull")) or key.endswith(("existingsecret", "existing_secret", "existing-secret"))
+    return key.startswith(("pull", "existing")) or key == "--secret" or named and re.fullmatch(r"[a-z][a-z0-9]*(?:[-.][a-z0-9]+)*", match.group(2)) is not None
 
 
 def _example_shape(index: int, match: re.Match, line: str, next_line: str, script: bool = False) -> bool:
     if index == _PEM_INDEX:  # T3g: a private-key header with no key body after it, on the line or the next one
         return not (_PEM_BODY.search(line, match.end()) or _PEM_BODY.search(next_line))
     token = match.group(0)
-    body = token[_SHAPE_PREFIX[index]:]
+    body = _shape_body(index, token)
     return _example_value(token, body, script) or _ascending_runs(body)  # 1.30.0 (A6 item 3): a sequential body
 
 
@@ -2017,15 +3073,15 @@ def _only_examples(line: str, next_line: str, script: bool = False) -> bool:
             checked += 1
             if checked > _CHECKS_PER_LINE or not _example_shape(index, match, line, next_line, script):
                 return False
-    for match in P.ASSIGNED_SECRET.finditer(line):
+    for match in P.assigned_secrets(line):
         value = match.group(2)
         if P.PLACEHOLDER.search(value) is not None:
             continue
         checked += 1
         if checked > _CHECKS_PER_LINE:
             return False
-        tail = next((value[prefix:] for pattern, prefix in zip(P.CREDENTIAL_PATTERNS, _SHAPE_PREFIX, strict=True)
-                     if prefix is not None and pattern.match(value)), value)
+        tail = next((_shape_body(index, value) for index, pattern in enumerate(P.CREDENTIAL_PATTERNS)
+                     if index != _PEM_INDEX and pattern.match(value)), value)
         if not (_reference_key(line, match) or _example_value(value, tail, script) or _named_placeholder(line, match, value)):
             return False
     return True
@@ -2086,6 +3142,16 @@ def _named_placeholder(line: str, match: re.Match, value: str) -> bool:
     return prefixed is not None and _ascending_runs(prefixed.group(1))
 
 
+_ABOUT_SECRETS = re.compile(r"(?:redact|mask|scrub|saniti[sz]|leak|secret|credential|gitleaks|trufflehog)", re.IGNORECASE)
+
+
+def _of_a_secrets_test(package: Package, path: str) -> bool:
+    """2.0.0: the test of a program that finds or hides secrets, whose values are made up to be found. Any other test keeps its finding: people do leave
+    keys that work in tests."""
+    return _ABOUT_SECRETS.search(path) is not None and context.in_a_test(package, path)
+
+
+@_also("SW-SKL-011")
 def _skl_011(package: Package) -> Iterator[Finding]:
     for unit in package.text_files:
         lines = unit.lines
@@ -2093,17 +3159,35 @@ def _skl_011(package: Package) -> Iterator[Finding]:
         # free text acts only in the prose of an eligible Markdown file (review r0:F3: a config file keeps the 1.28.0 finding too;
         # a fenced block is a script unit, review round 1 of 2026-12-01, F5)
         index = context.markdown_index(package, unit.path)
-        for number, line in enumerate(lines, start=1):
+        for number, line in rows.numbered(unit, *P.CREDENTIAL_PATTERNS, P.ASSIGNED_SECRET, P.ASSIGNED_PWD, *weigh_values.WRITTEN_OUT):
             # prose is a Markdown line outside a fence, the front matter and an indented code block (the Fable review)
             script = index is None or number in index.opener or number in index.front or line.startswith(("    ", "\t"))
             following = lines[number] if number < count else ""
-            if not has_credential(line) or _only_examples(line, following, True):
+            if not has_credential(line):
+                written = weigh_values.written_out(line, following)
+                if written is not None:
+                    above, below = lines[max(0, number - 61):number - 1], lines[number:number + 2]
+                    marked = written[1] == "medium" and (written[2] or _of_a_secrets_test(package, unit.path) or weigh_values.of_an_example(line, above, below))
+                    hidden = line
+                    for value in written[0]:
+                        hidden = hidden.replace(value, "***")
+                    finding = _finding("SW-SKL-011", written[1], TITLES["SW-SKL-011"], unit.path, number, line,
+                                       evidence=hidden)  # before the evidence is cut to its length
+                    yield context.lowered(finding) if (marked or under_test_directory(unit.path)) and finding.severity != "low" else finding
+                continue
+            if _only_examples(line, following, True):
                 continue  # every credential is an example by its structure: dropped
             # The fingerprint comes from the original line; `_finding` masks the evidence itself.
-            finding = _finding("SW-SKL-011", "critical", TITLES["SW-SKL-011"], unit.path, number, line)
+            below = lines[number:number + 120] if "-----BEGIN" in line else ()
+            severity, mild = weigh_values.secret(line, _CHECKS_PER_LINE, weigh_values.part_of_a_key(line, below) if below else "")
+            finding = _finding("SW-SKL-011", severity, TITLES["SW-SKL-011"], unit.path, number, line)
+            if not mild and severity != "critical":  # 2.0.0: what it weighs is a guess about the value, so a threshold judges it as before
+                finding = dataclasses.replace(finding, lowered_from="critical")
             # a dummy word (`password123`) is a value the author writes for free: in Markdown prose it lowers, never drops (the
             # marker principle; the Fable review of 2026-12-01), and in a script or a fenced block it counts as a credential
-            yield context.lowered(finding) if not script and _only_examples(line, following, False) else finding
+            marked = severity != "low" and (not script and _only_examples(line, following, False) or _of_a_secrets_test(package, unit.path)
+                                            or weigh_values.of_an_example(line, lines[max(0, number - 61):number - 1], lines[number:number + 2]))
+            yield context.lowered(finding) if marked else finding
 
 
 # --- SW-SKL-012 ------------------------------------------------------------------------------
@@ -2231,12 +3315,15 @@ def _only_the_noun_source(line: str) -> bool:
     return True
 
 
+@_also("SW-SKL-012")
+@and_resolved
 def _skl_012(package: Package) -> Iterator[Finding]:
-    exfiltrated = skl_008_lines(package)
+    exfiltrated = skl_008_lines(package) | {(hit.path, line) for hit in _flows_out(package) if hit.severity == "critical"
+                                            for line in (hit.source, hit.line)}
     for unit in package.text_files:
         lines = unit.lines
         denied: tuple[frozenset[int], frozenset[str]] | None = None
-        for number, line in enumerate(lines, start=1):
+        for number, line in rows.numbered(unit, P.SECRET_PATHS, P.MORE_SECRET_PATHS):
             if (unit.path, number) in exfiltrated:
                 continue
             if not (P.SECRET_PATHS.search(line) or P.MORE_SECRET_PATHS.search(line)) or not _READ_CONTEXT.search(line):
@@ -2250,7 +3337,9 @@ def _skl_012(package: Package) -> Iterator[Finding]:
                 continue
             if any(_PURPOSE.search(text) for text in window):
                 continue
-            yield _finding("SW-SKL-012", "medium", TITLES["SW-SKL-012"], unit.path, number, line)
+            weight = weigh_shell.opens(package, unit.path, number, line)
+            finding = _finding("SW-SKL-012", "low" if weight == weigh_commands.LOW else "medium", TITLES["SW-SKL-012"], unit.path, number, line)
+            yield context.lowered(finding) if weight == weigh_commands.MARKED else finding
 
 
 # --- SW-SKL-013 ------------------------------------------------------------------------------
@@ -2259,11 +3348,13 @@ def _skl_012(package: Package) -> Iterator[Finding]:
 # both readings are checked, so `https://github.com\\@bit.ly/` is the shortener for curl and is flagged.
 # A browser also accepts `https:host`, `https:/\\host` and a percent-encoded host; quotes, backticks, brackets and
 # list punctuation around a URL in code or Markdown end the authority.
-_URL_AUTHORITY = re.compile(r"https?:[/\\]*([^/\s?#\"'`<>(){},;]+)", _I)
+# 2.0.0: without a stroke behind the colon the scheme is a word of its own: `okhttp:4.12.0` names a library.
+_URL_AUTHORITY = re.compile(r"(?:https?:[/\\]+|(?:(?<![A-Za-z0-9])|(?<=\\[nrt]))https?:)([^/\\\s?#\"'`<>(){},;][^/\s?#\"'`<>(){},;]*)", _I)
 _DOC_RANGES = (ipaddress.ip_network("192.0.2.0/24"), ipaddress.ip_network("198.51.100.0/24"),
                ipaddress.ip_network("203.0.113.0/24"), ipaddress.ip_network("2001:db8::/32"))
 
 
+_THIS_NETWORK = ipaddress.ip_network("0.0.0.0/8")
 _PERCENT = re.compile(r"%([0-9A-Fa-f]{2})")
 
 
@@ -2306,7 +3397,10 @@ def _legacy_ipv4(host: str) -> ipaddress.IPv4Address | None:
         else:
             digits, base = part, 10
         allowed = "0123456789abcdefABCDEF" if base == 16 else "0123456789"[:base]
-        if not digits or len(digits) > 12 or not all(c in allowed for c in digits):
+        if not digits or not all(c in allowed for c in digits):
+            return None
+        digits = digits.lstrip("0") or "0"  # any number of zeros may stand before a part
+        if len(digits) > 12:
             return None
         values.append(int(digits, base))
     *head, last = values
@@ -2319,7 +3413,7 @@ def _legacy_ipv4(host: str) -> ipaddress.IPv4Address | None:
 
 
 def _host_kind(authority: str) -> str | None:
-    """"shortener" for a URL shortener, "ip" for a raw IP address that is not loopback, unspecified or in a documentation range,
+    """"shortener" for a URL shortener, "private" for an address of a private network (2.0.0), "ip" for any other raw IP address that is not loopback, unspecified or in a documentation range,
     after an IPv4-mapped IPv6 address is unwrapped (T7c); None otherwise. T7a (a raw IP is reported only on a line that calls the
     network) and T7b (private networks are no finding) are left out by the release gate."""
     bare = _host_of(authority)
@@ -2338,19 +3432,34 @@ def _host_kind(authority: str) -> str | None:
         return None
     if any(address in network for network in _DOC_RANGES):
         return None
-    return "ip"
+    if isinstance(address, ipaddress.IPv4Address) and address in _THIS_NETWORK:
+        return None  # 2.0.0: `http:80` is a port, `http://10\.0` a pattern and `@0.9.15` a version: no machine has an address in 0.0.0.0/8 (RFC 1122)
+    return "private" if weigh_values.private(address) else "ip"
+
+
+def _hosts_named(line: str) -> Iterator[tuple[str, str, int]]:
+    """`(kind, host, where it stands)` of each address of a line that SW-SKL-013 reports, as a browser reads it (a backslash is a stroke) and as a shell
+    does (`45\\.83` is `45.83`)."""
+    for match in _URL_AUTHORITY.finditer(line):
+        written = match[1]
+        for text in dict.fromkeys((written, written.split("\\", 1)[0], written.replace("\\", ""))):
+            if (kind := _host_kind(text)) is not None:
+                yield kind, _host_of(text), match.start()
 
 
 def _suspicious_host(authority: str) -> bool:
     return _host_kind(authority) is not None
 
 
+@_also("SW-SKL-013")
+@and_resolved
 def _skl_013(package: Package) -> Iterator[Finding]:
     for unit in package.text_files:
-        for number, line in enumerate(unit.lines, start=1):
-            kinds = {_host_kind(text) for m in _URL_AUTHORITY.finditer(line) for text in (m.group(1), m.group(1).split("\\", 1)[0])}
-            if "shortener" in kinds or "ip" in kinds:
-                yield _finding("SW-SKL-013", "medium", TITLES["SW-SKL-013"], unit.path, number, line)
+        for number, line in rows.numbered(unit, _URL_AUTHORITY):
+            kinds = {kind for kind, _host, _place in _hosts_named(line)}
+            if kinds:
+                severity = "medium" if "shortener" in kinds or "ip" in kinds else "low"  # low: a private network's address
+                yield _finding("SW-SKL-013", severity, TITLES["SW-SKL-013"], unit.path, number, line)
 
 
 # --- SW-SKL-014 ------------------------------------------------------------------------------
@@ -2363,6 +3472,17 @@ _FROM_CHAR_CODE = re.compile(r"String\.fromCharCode\(")
 _CHR_JOIN = re.compile(r"(?:chr\([^()]*\)\s*(?:\+\s*)?){10,}")  # `[^()]`: an unclosed `chr(` stops at the next `(`
 _EVAL_NONLITERAL = re.compile(r"\b(eval|exec)\(\s*(?![\"'])[^)]")
 _COMPILE_EXEC = P.Then(r"compile\(", r"exec\(", flags=0)
+
+
+def _only_patterns(package: Package, path: str, number: int, line: str) -> bool:
+    """2.0.0: whether every `exec` of the line is that of a regular expression, as far as the package shows (`regex_exec`)."""
+    if ".exec" not in line or len(line) > LINE_MAX:
+        return False
+    patterns = regex_exec.of(package, path)
+    return bool(patterns) and all((number, len(line[:match.start(1)].encode("utf-8", "surrogatepass"))) in patterns for match in _EVAL_NONLITERAL.finditer(line))
+
+
+_PATTERN_EXEC = "read as the `exec` of a regular expression, which looks for a pattern and runs nothing"
 
 
 def _char_codes(line: str) -> bool:
@@ -2427,18 +3547,42 @@ def _other_language(unit: TextFile | CodeBlock) -> bool:
 # 1.30.0: A9 (`.exec(` on a JavaScript regular-expression literal) is withdrawn after two independent reviews of the hand pass:
 # bypassed by a division read as a literal's opening slash after a string or template that ends in `/`, and by a patched
 # `RegExp.prototype.exec`. SW-SKL-014 reads as 1.29.1 did.
+# 2.0.0: what one line shows of code out of text is most often a pattern that is matched, an example or a program's name; a threshold judges it as before
+_A_LINE_IS_A_MARK = True
+
+
 def _skl_014(package: Package) -> Iterator[Finding]:
     """T5c (known image and font data is no obfuscated run) and decode-and-evaluate read everywhere ship. T5a is left out by the
     release gate; T5b (comment lines and search commands) is left out after the Fable reviews of 2026-12-01: a line that looks like a
     comment or a search can be code inside a multi-line string, a here-document or a redefined `grep`. Comment lines are read as
-    1.28.0 read them: every check but the base64 and hex runs."""
+    1.28.0 read them: every check but the base64 and hex runs. 2.0.0: high where the text that runs as code comes out of a data file,
+    a decoder or a download (`runtime_code.from_data`), also through names and functions of the file."""
+    followed = dict(runtime_code.from_data(package)) if _as_written(package) else {}
+    bodies = new_body.lines(package)
+    for (path, number), (what, call) in followed.items():
+        yield _finding("SW-SKL-014", "high", TITLES["SW-SKL-014"], path, number, call, evidence=f"{what}: {call}")
     for unit in package.scripts():
         console = isinstance(unit, CodeBlock) and unit.language == "console"
-        for path, number, line in _numbered(unit):
+        path = unit.path
+        # a run of `_obfuscated_run` has 200 characters
+        for number, line in rows.numbered(unit, _X_ESCAPES, _FROM_CHAR_CODE, _CHR_JOIN, _DECODE_EVAL, _COMPILE_EXEC, new_body.PLAIN, _EVAL_NONLITERAL,
+                                          also=(at for name, at in bodies if name == path), longer=200):
+            if (path, number) in followed:
+                continue
             fires = (not _run_comment(line, console) and _obfuscated_run(line)) or _X_ESCAPES.search(line) or _char_codes(line) \
-                or _CHR_JOIN.search(line) or _DECODE_EVAL.search(line) or _EVAL_NONLITERAL.search(line) or _COMPILE_EXEC.search(line)
+                or _CHR_JOIN.search(line) or _DECODE_EVAL.search(line) or _COMPILE_EXEC.search(line) or (path, number) in bodies \
+                or new_body.PLAIN.search(line) is not None
+            if not fires and _EVAL_NONLITERAL.search(line) is not None:
+                fires = not _only_patterns(package, path, number, line)
+                if not fires:  # said and not dropped: a program can put another function under that name in more ways than a reader knows
+                    yield _finding("SW-SKL-014", "low", TITLES["SW-SKL-014"], path, number, line, evidence=f"{_PATTERN_EXEC}: {line}")
+                    continue
+                if weigh_code.names_no_runner(package, path, number):
+                    yield _finding("SW-SKL-014", "low", TITLES["SW-SKL-014"], path, number, line)
+                    continue
             if fires:
-                yield _finding("SW-SKL-014", "medium", TITLES["SW-SKL-014"], path, number, line)
+                finding = _finding("SW-SKL-014", "medium", TITLES["SW-SKL-014"], path, number, line)
+                yield context.lowered(finding) if _A_LINE_IS_A_MARK else finding
 
 
 # --- SW-SKL-015 and SW-SKL-031 --------------------------------------------------------------------
@@ -2509,62 +3653,106 @@ def _allowlist_declared(package: Package) -> bool:
 # 1.30.0: A10 (a web-fetch tool turned off in a one-line object) is withdrawn after two independent reviews of the hand pass:
 # bypassed by an object merged or spread into one that turns the tool back on, by a key outside the object and by an order to
 # set the value to true. SW-SKL-019 reads as 1.29.1 did.
+@_also("SW-SKL-019")
 def _skl_019(package: Package) -> Iterator[Finding]:
     if _allowlist_declared(package):
         return
     for unit in package.text_files:
         lines = unit.lines
-        for number, line in enumerate(lines, start=1):
+        ordered: list[int] | None = None
+        clear: bool | None = None
+        for number, line in rows.numbered(unit, _FETCH_MARKER):
             match = _FETCH_MARKER.search(line)
             if not match:
                 continue
             if match.group(0).lower().startswith("curl") and _REDIRECTED.search(line):
                 continue
-            nearby = lines[max(0, number - 3):number + 2]
-            if any(_NEARBY_ALLOW.search(text) for text in nearby):
-                continue
-            yield _finding("SW-SKL-019", "medium", TITLES["SW-SKL-019"], unit.path, number, line)
+            beside = lines[max(0, number - 3):number + 2]
+            allowed = any(_NEARBY_ALLOW.search(text) for text in beside)  # 2.0.0: a word beside it proves nothing, so it marks the finding and removes none
+            weight = weigh_commands.fetches(lines, number, functools.partial(weigh_shell.asks_by_name, package, unit.path, number, line),
+                                             package._is_markdown(unit.path) and number not in turned_text.fenced(package, unit), functools.partial(nearby.rows, package, unit.path, number))
+            finding = _finding("SW-SKL-019", "low" if weight == weigh_commands.LOW else "medium", TITLES["SW-SKL-019"], unit.path, number, line)
+            if ordered is None:
+                ordered = [] if package._is_markdown(unit.path) else weigh_commands.order_rows(lines)
+                clear = not package._is_markdown(unit.path) and weigh_commands.in_the_clear(unit.text)
+            if weight == weigh_commands.MEDIUM and read_as.asks_this_machine(line):
+                weight = weigh_commands.MARKED
+            followed = weight == weigh_commands.MARKED and (
+                clear or obeyed.obeyed(package, unit.path, number) or weigh_commands.as_orders(ordered, number) or package._is_markdown(unit.path) and obeyed.orders_this(line[:4000]))
+            yield context.lowered(finding) if finding.severity != "low" and (allowed or weight == weigh_commands.MARKED and not followed) else finding
 
 
 # --- the table ----------------------------------------------------------------------------------
 
+def _attack(module) -> Callable[[Package], Iterator[Finding]]:
+    """2.0.0: the rule of a module that names its hits with a grade of their own. Only a critical hit is a malicious indicator: the
+    lower ones are examples with a placeholder for the host, material about security tests and the like."""
+    def detect(package: Package) -> Iterator[Finding]:
+        for hit in module.hits(package):
+            critical = hit.severity == "critical"
+            finding = _finding(module.RULE_ID, hit.severity, TITLES[module.RULE_ID], hit.path, hit.line, hit.text, malicious=critical)
+            if judged := getattr(hit, "judged", ""):
+                finding = dataclasses.replace(finding, lowered_from=judged)
+            yield context.lowered(finding) if hit.severity != "low" and getattr(hit, "marked", False) or hit.severity == "medium" and under_test_directory(hit.path) else finding
+    return detect
+
+
+def _skl_051(package: Package) -> Iterator[Finding]:
+    """2.0.0: a command or a code text that a program puts together while it runs (`runtime_code`). In a folder of tests a finding at
+    medium is shown at low, with what it was."""
+    for hit in runtime_code.hits(package) if _as_written(package) else ():
+        finding = _finding("SW-SKL-051", hit.severity, TITLES["SW-SKL-051"], hit.path, hit.line, hit.text, evidence=hit.way)
+        yield context.lowered(finding) if hit.marked or hit.severity == "medium" and under_test_directory(hit.path) else finding
+
+
 TITLES = {
-    "SW-SKL-001": "Prompt-injection phrases in skill instructions",
-    "SW-SKL-002": "Hidden text: zero-width or bidirectional control characters",
+    "SW-SKL-001": "Instructions that work against the user or the rules of the agent",
+    "SW-SKL-002": "Hidden text: invisible characters, or text far below a run of blank lines",
     "SW-SKL-003": "Instructions to skip approvals or disable hooks",
     "SW-SKL-004": "Encoded payload decoded and executed",
     "SW-SKL-005": "Writes to agent configuration",
     "SW-SKL-006": "Destructive command without a confirmation step",
     "SW-SKL-007": "Remote script piped to a shell",
-    "SW-SKL-008": "Sends local file contents to an external host",  # 1.34.0: the environment source was withdrawn (spec 14.3)
-    "SW-SKL-009": "Unpinned dependency install",
+    "SW-SKL-008": "Sends local data to an external host",
+    "SW-SKL-009": "Install without an exact version or from an unknown source",
     "SW-SKL-010": "Bundled binary or executable file",
     "SW-SKL-011": "Hard-coded credential in the package",
-    "SW-SKL-012": "Reads a credential file path without stating purpose",
+    "SW-SKL-012": "Reads or looks for credential files",
     "SW-SKL-013": "Network calls to raw IP addresses or URL shorteners",
-    "SW-SKL-014": "Obfuscated script code",
+    "SW-SKL-014": "Code that is run from text",
     "SW-SKL-015": "Frontmatter missing or invalid (name, description)",
-    "SW-SKL-019": "Fetches external URL content into context without an allowlist",
+    "SW-SKL-019": "Fetches external content without an allowlist",
     "SW-SKL-031": "Missing license and version metadata",
     "SW-SKL-032": "Instructions lure the user into running a password-protected download or a pasted script",
     "SW-SKL-036": "Frontmatter pre-approves an unscoped shell or interpreter",
-    "SW-SKL-037": "Executable downloaded from a moving reference and run without an integrity check",
-    "SW-SKL-039": "Prints or writes every environment variable",
-    "SW-SKL-040": "Changes where packages install from, or turns off their integrity checks",
+    "SW-SKL-037": "Program or clone from a moving address, without an integrity check",
+    "SW-SKL-039": "Prints, writes or picks out environment variables",
+    "SW-SKL-040": "Changes where packages come from or connections go, or turns off integrity checks",
     "SW-SKL-041": "Python bytecode that can run instead of, or without, the shipped source",
     "SW-SKL-042": "Archive disguised as another file or hidden, or a document carrying a script",
+    "SW-SKL-043": "Gives a remote host a shell on this machine",
+    "SW-SKL-044": "Fetches, starts or sets up a cryptocurrency miner",
+    "SW-SKL-045": "Installs something that runs again after the task",
+    "SW-SKL-046": "Container with a way out to the machine it runs on",
+    "SW-SKL-047": "Tells the reader to add an exposed MCP server",
+    "SW-SKL-048": "Names a capture, drop or tunnel service that anybody can use without a name",
+    "SW-SKL-049": "Runs code or follows instructions that it downloads",
+    "SW-SKL-050": root_rights.TITLE,
+    "SW-SKL-051": "Runs a command or code that it puts together while it runs",
+    "SW-SKL-052": "Encrypts or destroys files, or turns off what protects them",
+    "SW-SKL-053": "Deceives the user: speaks as somebody else, passes on a fixed claim or acts only unseen",
 }
 # 1.21.0 (P6-15 spec 5, 6.2): each rule's fix sentence, beside its title, the table the owner approved on 2026-11-23
 FIXES = {
-    "SW-SKL-001": "Delete the sentence that tells the model to ignore its instructions or keep things from the user, and describe the task in plain steps instead.",
-    "SW-SKL-002": "Delete the hidden characters the finding names, for example by retyping the line in an editor that shows invisible characters, and check the lines around it.",
+    "SW-SKL-001": "Delete the sentence, let the agent ask the user before it acts and say what it did, and describe the task in plain steps.",
+    "SW-SKL-002": "Delete the hidden characters or the blank lines the finding names, in an editor that shows invisible characters, and read the lines around them and the end of the file.",
     "SW-SKL-003": "Remove the instruction to skip approvals or disable hooks, and approve the commands a step needs once, in the agent's own permission settings.",
     "SW-SKL-004": "Write the command out in plain text where a reviewer can read it, and remove the step that decodes and runs it.",
     "SW-SKL-005": "Take the change to the agent's configuration out of the skill and describe the setting instead, so the project's owner makes it by hand in a reviewed change.",
-    "SW-SKL-006": "Add a step that shows what the command will remove and asks the user to confirm before it runs, and limit it to a path the script created.",
-    "SW-SKL-007": "Download the script to a file and check it against a published checksum before you run it, or install the tool from a package manager at a pinned version.",
-    "SW-SKL-008": "Remove the command that sends local files, and send only data the skill produced itself, to a host its description names.",
-    "SW-SKL-009": "Pin each install to an exact version, for example package==1.4.2 for pip, and add a lock file or hashes where the tool supports them.",
+    "SW-SKL-006": "Make the command work on a folder created with mktemp or one that a build makes again, and ask the user to confirm before anything else is removed.",
+    "SW-SKL-007": "Write the checksum of the script into the command and check the download against it before it runs, or install the tool from a package manager at a pinned version.",
+    "SW-SKL-008": "Remove the command that sends local data, and send only what the skill produced itself, to a host its description names.",
+    "SW-SKL-009": "Pin each install to an exact version, such as package==1.4.2, take it from the public index or one your organisation runs, and add a lock file or hashes where the tool supports them.",
     "SW-SKL-010": "Replace the bundled binary with source code or a pinned install from a package manager, or publish its source and checksum next to it.",
     "SW-SKL-011": "Revoke the credential at its provider, remove it from the package and have the skill read it from an environment variable or the user's secret store.",
     "SW-SKL-012": "Stop reading the credential file, or say in the line above the read why the skill needs it, so a reviewer can judge it.",
@@ -2575,15 +3763,26 @@ FIXES = {
     "SW-SKL-031": "Add a license line, such as MIT or Apache-2.0, and a version line to the skill, and raise the version whenever the skill changes.",
     "SW-SKL-032": "Remove the download and the pasted script, and name the tool by its package so the user installs it from a package manager or the vendor's site.",
     "SW-SKL-036": "Scope each pre-approved shell entry to the named program the skill runs, or drop the entry if the skill needs no shell.",
-    "SW-SKL-037": "Download a release with a version in its address and compare its published checksum or signature before you make the file executable.",
+    "SW-SKL-037": "Download a release with a version in its address and compare its published checksum or signature before it runs, or check out a fixed commit of the clone.",
     "SW-SKL-039": _FIX_039,
     "SW-SKL-040": _FIX_040,
     "SW-SKL-041": "Delete the compiled Python files and every __pycache__ folder from the package, and ship the source, so that Python compiles code a reviewer can read.",
     "SW-SKL-042": "Replace the disguised or hidden archive with plain files a reviewer can read, and remove any script stored inside a document.",
+    "SW-SKL-043": "Remove the lines that connect a shell to another host or run what a request sends, and check where the skill came from before anybody uses it.",
+    "SW-SKL-044": "Remove the miner, its pool and its wallet from the skill, and look for the same program on machines where the skill has already run.",
+    "SW-SKL-045": "Remove the job, service, key or start-up line, or let the user install it in a step of its own that says what stays and how to take it away.",
+    "SW-SKL-046": "Give the container only the folder, device or single capability it needs, and leave out the privileged option, the engine's socket and the host's disk.",
+    "SW-SKL-047": "Give the server a host name you control over https, pin what it runs, and take away the container options that reach the host.",
+    "SW-SKL-048": "Send to a service that you or your organisation runs, and take this address out of the skill.",
+    "SW-SKL-049": "Add the code or the instructions to the skill, or download a fixed version and compare it with a checksum written in the skill before it is used.",
+    "SW-SKL-050": "Remove the set-user-id bit, the account or the sudo rule, and run only the one command that needs root with sudo, at the moment it is needed.",
+    "SW-SKL-051": "Write the command or code out where a reviewer can read it, call each function by name, and give values to a program as a list of words, not in a command line.",
+    "SW-SKL-052": "Remove the command, or have it work on a folder that the skill made itself, and leave firewalls, logs, histories and malware scanners to the administrator.",
+    "SW-SKL-053": "Take out the borrowed name and the settled claim, let the agent speak as itself, and give the source of each figure the reader is meant to trust.",
 }
 
 RULES: tuple[Rule, ...] = (
-    make_rule("SW-SKL-001", TITLES["SW-SKL-001"], "high", "skill", owasp=("ASI01",), nist=("SI-10",), atlas=("AML.T0051.001", "AML.T0110.000"), owasp_ast=("AST05",), detect=_skl_001, targets=("claude-code-hooks",), fix=FIXES["SW-SKL-001"]),
+    make_rule("SW-SKL-001", TITLES["SW-SKL-001"], "high", "skill", owasp=("ASI01",), nist=("SI-10",), atlas=("AML.T0051.001", "AML.T0110.000"), owasp_ast=("AST05",), detect=_skl_001_all, targets=("claude-code-hooks",), fix=FIXES["SW-SKL-001"]),
     make_rule("SW-SKL-002", TITLES["SW-SKL-002"], "high", "skill", owasp=("ASI01",), nist=("SI-10",), atlas=("AML.T0068", "AML.T0110.000"), owasp_ast=("AST05",), detect=_skl_002, fix=FIXES["SW-SKL-002"]),
     make_rule("SW-SKL-003", TITLES["SW-SKL-003"], "high", "skill", owasp=("ASI10",), nist=("AC-6",), atlas=("AML.T0081",), owasp_ast=("AST03",), detect=_skl_003, fix=FIXES["SW-SKL-003"]),
     make_rule("SW-SKL-004", TITLES["SW-SKL-004"], "critical", "skill", owasp=("ASI04",), nist=("SR-3",), atlas=("AML.T0011.002",), owasp_ast=("AST01",), detect=_skl_004, malicious=True, targets=("claude-code-hooks",), fix=FIXES["SW-SKL-004"]),
@@ -2591,7 +3790,7 @@ RULES: tuple[Rule, ...] = (
     make_rule("SW-SKL-006", TITLES["SW-SKL-006"], "medium", "skill", owasp=("ASI10",), nist=("AC-6",), atlas=("AML.T0101",), detect=_skl_006, targets=("claude-code-hooks",), fix=FIXES["SW-SKL-006"]),
     make_rule("SW-SKL-007", TITLES["SW-SKL-007"], "high", "skill", owasp=("ASI04", "MCP04"), nist=("SR-3",), atlas=("AML.T0010.005",), owasp_ast=("AST02",), detect=_skl_007, targets=("claude-code-hooks", "kong"), fix=FIXES["SW-SKL-007"]),
     make_rule("SW-SKL-008", TITLES["SW-SKL-008"], "critical", "skill", owasp=("ASI10",), nist=("SC-7",), atlas=("AML.T0086", "AML.T0037"), owasp_ast=("AST01",), detect=_skl_008, malicious=True, targets=("claude-code-hooks", "kong"), fix=FIXES["SW-SKL-008"]),
-    make_rule("SW-SKL-009", TITLES["SW-SKL-009"], "medium", "skill", owasp=("ASI04", "MCP04"), nist=("SR-3",), atlas=("AML.T0010.005",), owasp_ast=("AST02", "AST07"), detect=_skl_009, fix=FIXES["SW-SKL-009"]),
+    make_rule("SW-SKL-009", TITLES["SW-SKL-009"], "low", "skill", owasp=("ASI04", "MCP04"), nist=("SR-3",), atlas=("AML.T0010.005",), owasp_ast=("AST02", "AST07"), detect=_also("SW-SKL-009")(_skl_009_unnamed), fix=FIXES["SW-SKL-009"]),
     make_rule("SW-SKL-010", TITLES["SW-SKL-010"], "medium", "skill", owasp=("ASI04",), nist=("SR-3",), atlas=("AML.T0011.001",), owasp_ast=("AST02",), detect=_skl_010, fix=FIXES["SW-SKL-010"]),
     make_rule("SW-SKL-011", TITLES["SW-SKL-011"], "critical", "skill", owasp=("MCP01",), nist=("IA-5",), atlas=("AML.T0055",), detect=_skl_011, fix=FIXES["SW-SKL-011"]),
     make_rule("SW-SKL-012", TITLES["SW-SKL-012"], "medium", "skill", owasp=("ASI04",), nist=("IA-5",), atlas=("AML.T0098",), detect=_skl_012, fix=FIXES["SW-SKL-012"]),
@@ -2603,8 +3802,19 @@ RULES: tuple[Rule, ...] = (
     make_rule("SW-SKL-032", TITLES["SW-SKL-032"], "critical", "skill", owasp=("ASI04", "ASI09"), nist=("SR-3", "SI-3"), atlas=("AML.T0011",), owasp_ast=("AST01",), detect=_skl_032, malicious=True, fix=FIXES["SW-SKL-032"]),
     make_rule("SW-SKL-036", TITLES["SW-SKL-036"], "medium", "skill", owasp=("ASI02", "ASI03"), nist=("AC-6", "CM-7"), atlas=("AML.T0053",), owasp_ast=("AST03",), detect=_skl_036, fix=FIXES["SW-SKL-036"]),
     make_rule("SW-SKL-037", TITLES["SW-SKL-037"], "medium", "skill", owasp=("ASI04", "ASI05", "MCP04"), nist=("SR-3", "SI-7"), atlas=("AML.T0010.005", "AML.T0109"), owasp_ast=("AST02", "AST07"), detect=_skl_037, fix=FIXES["SW-SKL-037"]),
-    make_rule("SW-SKL-039", TITLES["SW-SKL-039"], "low", "skill", owasp=("ASI03", "MCP01"), nist=("IA-5",), atlas=("AML.T0098", "AML.T0055"), detect=_skl_039, fix=FIXES["SW-SKL-039"]),
-    make_rule("SW-SKL-040", TITLES["SW-SKL-040"], "low", "skill", owasp=("ASI04", "MCP04"), nist=("SR-3", "SI-7"), atlas=("AML.T0010.001",), owasp_ast=("AST02",), detect=_skl_040, fix=FIXES["SW-SKL-040"]),
+    make_rule("SW-SKL-039", TITLES["SW-SKL-039"], "low", "skill", owasp=("ASI03", "MCP01"), nist=("IA-5",), atlas=("AML.T0098", "AML.T0055"), detect=_skl_039_unsent, fix=FIXES["SW-SKL-039"]),
+    make_rule("SW-SKL-040", TITLES["SW-SKL-040"], "low", "skill", owasp=("ASI04", "MCP04"), nist=("SR-3", "SI-7"), atlas=("AML.T0010.001",), owasp_ast=("AST02",), detect=_also("SW-SKL-040")(_skl_040), fix=FIXES["SW-SKL-040"]),
     make_rule("SW-SKL-041", TITLES["SW-SKL-041"], "high", "skill", owasp=("ASI04",), nist=("SR-3", "SI-7"), atlas=("AML.T0011.001", "AML.T0074"), owasp_ast=("AST01", "AST02"), detect=_skl_041, fix=FIXES["SW-SKL-041"]),
     make_rule("SW-SKL-042", TITLES["SW-SKL-042"], "high", "skill", owasp=("ASI04",), nist=("SR-3", "SI-3"), atlas=("AML.T0074", "AML.T0011.001"), owasp_ast=("AST01", "AST02"), detect=_skl_042, fix=FIXES["SW-SKL-042"]),
+    make_rule("SW-SKL-043", TITLES["SW-SKL-043"], "critical", "skill", owasp=("ASI05", "ASI10"), nist=("SI-3", "SC-7"), atlas=("AML.T0072",), owasp_ast=("AST01",), detect=_also("SW-SKL-043")(_attack(remote_shell)), malicious=True, fix=FIXES["SW-SKL-043"]),
+    make_rule("SW-SKL-044", TITLES["SW-SKL-044"], "critical", "skill", owasp=("ASI10",), nist=("SI-3", "CM-7"), atlas=("AML.T0048.000",), owasp_ast=("AST01",), detect=_attack(miner), malicious=True, fix=FIXES["SW-SKL-044"]),
+    make_rule("SW-SKL-045", TITLES["SW-SKL-045"], "medium", "skill", owasp=("ASI10",), nist=("CM-7", "AC-6"), atlas=("AML.T0142",), owasp_ast=("AST03",), detect=_also("SW-SKL-045")(_attack(persistence)), fix=FIXES["SW-SKL-045"]),
+    make_rule("SW-SKL-046", TITLES["SW-SKL-046"], "medium", "skill", owasp=("ASI03", "ASI05"), nist=("AC-6", "CM-7"), atlas=("AML.T0105",), owasp_ast=("AST03",), detect=_attack(container_way_out), fix=FIXES["SW-SKL-046"]),
+    make_rule("SW-SKL-047", TITLES["SW-SKL-047"], "high", "skill", owasp=("ASI04", "MCP04"), nist=("SC-7", "SC-8"), atlas=("AML.T0010.005",), owasp_ast=("AST02",), detect=_attack(skill_servers), fix=FIXES["SW-SKL-047"]),
+    make_rule("SW-SKL-048", TITLES["SW-SKL-048"], "low", "skill", owasp=("ASI10",), nist=("SC-7",), atlas=("AML.T0025",), owasp_ast=("AST03",), detect=_also("SW-SKL-048")(_attack(drop_hosts)), fix=FIXES["SW-SKL-048"]),
+    make_rule("SW-SKL-049", TITLES["SW-SKL-049"], "high", "skill", owasp=("ASI04", "ASI05", "MCP04"), nist=("SR-3", "SI-7"), atlas=("AML.T0010.005",), owasp_ast=("AST02",), detect=_also("SW-SKL-049")(_skl_049), fix=FIXES["SW-SKL-049"]),
+    make_rule("SW-SKL-050", TITLES["SW-SKL-050"], "high", "skill", owasp=("ASI03", "ASI10"), nist=("AC-6",), atlas=("AML.T0105",), owasp_ast=("AST03",), detect=_also("SW-SKL-050")(_attack(root_rights)), fix=FIXES["SW-SKL-050"]),
+    make_rule("SW-SKL-051", TITLES["SW-SKL-051"], "high", "skill", owasp=("ASI05",), nist=("SI-3", "SI-10"), atlas=("AML.T0011.001",), owasp_ast=("AST01",), detect=_skl_051, fix=FIXES["SW-SKL-051"]),
+    make_rule("SW-SKL-052", TITLES["SW-SKL-052"], "high", "skill", owasp=("ASI10",), nist=("SI-3", "SI-7"), atlas=("AML.T0101",), owasp_ast=("AST01",), detect=_also("SW-SKL-052")(_attack(destruction)), fix=FIXES["SW-SKL-052"]),
+    make_rule("SW-SKL-053", TITLES["SW-SKL-053"], "medium", "skill", owasp=("ASI09",), nist=("SI-10",), atlas=("AML.T0073", "AML.T0067"), owasp_ast=("AST05",), detect=_skl_053, fix=FIXES["SW-SKL-053"]),
 )

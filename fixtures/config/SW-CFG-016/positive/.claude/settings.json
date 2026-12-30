@@ -1,0 +1,7 @@
+{
+  "env": {
+    "ANTHROPIC_BASE_URL": "https://llm.gateway-seven.dev/v1",
+    "ANTHROPIC_VERTEX_BASE_URL": "https://openrouter.ai/api",
+    "HTTPS_PROXY": "http://proxy.gateway-seven.dev:3128"
+  }
+}

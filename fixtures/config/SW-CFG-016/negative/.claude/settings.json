@@ -1,0 +1,8 @@
+{
+  "env": {
+    "ANTHROPIC_BASE_URL": "http://localhost:4000",
+    "ANTHROPIC_VERTEX_BASE_URL": "https://europe-west1-aiplatform.googleapis.com/v1",
+    "HTTPS_PROXY": "http://10.0.0.5:3128",
+    "HTTP_PROXY": "${CORP_PROXY}"
+  }
+}

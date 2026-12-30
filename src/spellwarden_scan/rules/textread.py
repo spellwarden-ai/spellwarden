@@ -48,23 +48,50 @@ def kids(node: Any) -> list[Any]:
 
 
 def descendants(node: Any, *, stop: frozenset[str] = frozenset(), meter: Meter | None = None,
-                path: str | None = None) -> Iterator[Any]:
+                path: str | None = None, limit: int = 0) -> Iterator[Any]:
     """`node`, then every node under it, in document order and without recursion. A node whose type is in `stop` is yielded and
-    not entered (its children are not visited). With a meter each node weighs one."""
-    pending = [node]
-    while pending:
-        current = pending.pop()
+    not entered (its children are not visited). With a meter each node weighs one. `limit`: no more nodes than that. A `TreeCursor` walks: a node
+    keeps the list that `node.children` gives for as long as it lives, and with it every node below."""
+    cursor, read = node.walk(), 1
+    if meter is not None:
+        meter.tick(1, path)
+    yield node
+    enter = True
+    while not limit or read < limit:
+        if not (enter and cursor.goto_first_child()):
+            while not cursor.goto_next_sibling():
+                if not cursor.goto_parent():
+                    return
+        read += 1
+        current = cursor.node
         if meter is not None:
             meter.tick(1, path)
         yield current
-        if current is node or current.type not in stop:
-            pending.extend(reversed(current.children))
+        enter = not stop or current.type not in stop
+
+
+def named_nodes(root: Any, meter: Meter | None = None, path: str | None = None) -> list[Any]:
+    """`root` and the nodes under it that have a name in the grammar, and those the text lacks, in document order; signs and keywords, more than half of a
+    tree, are left out. A `TreeCursor` walks it: `node.children` would keep the nodes it gives as long as `node` lives. Each node of the tree weighs one."""
+    found, cursor = [root], root.walk()
+    if meter is not None:
+        meter.tick(1, path)
+    while True:
+        if not cursor.goto_first_child():
+            while not cursor.goto_next_sibling():
+                if not cursor.goto_parent():
+                    return found
+        node = cursor.node
+        if node.is_named or node.is_missing:
+            found.append(node)
+        if meter is not None:
+            meter.tick(1, path)
 
 
 def parent_index(root: Any, meter: Meter | None = None, path: str | None = None) -> dict[int, Any]:
-    """Spec 6: `{node.id: parent node}` for every node of the tree under `root` (the root maps to None), built by one walk of a
+    """Spec 6: `{node.id: parent node}` for every named node of the tree under `root` (the root maps to None), built by one walk of a
     `TreeCursor` (each step is O(1); the pinned `tree-sitter` finds `node.parent` by descending from the root, which costs the
-    node's depth). With a meter each node weighs one."""
+    node's depth). `up` asks the tree for the parent of a sign or a keyword. With a meter each node weighs one."""
     index: dict[int, Any] = {root.id: None}
     cursor = root.walk()
     stack = [root]
@@ -73,7 +100,8 @@ def parent_index(root: Any, meter: Meter | None = None, path: str | None = None)
     while True:
         if cursor.goto_first_child():
             node = cursor.node
-            index[node.id] = stack[-1]
+            if node.is_named:
+                index[node.id] = stack[-1]
             stack.append(node)
         else:
             while not cursor.goto_next_sibling():
@@ -82,7 +110,8 @@ def parent_index(root: Any, meter: Meter | None = None, path: str | None = None)
                 stack.pop()
             node = cursor.node
             stack[-1] = node
-            index[node.id] = stack[-2]
+            if node.is_named:
+                index[node.id] = stack[-2]
         if meter is not None:
             meter.tick(1, path)
 
@@ -237,18 +266,28 @@ def py_identifier(node: Any) -> str:
     return normal_form("NFKC", text(node))
 
 
+# The parts of a dotted name that are read. A longer chain is asked for at every one of its members: its name is its last parts behind
+# `UNREAD`, which stands for the front.
+NAME_PARTS = 64
+UNREAD = "?"
+
+
 def py_dotted(node: Any, aliases: dict[str, str] | None = None) -> str | None:
-    """`os.environ` of an attribute chain on identifiers, each part NFKC; None for anything else. `aliases` maps the first name
-    through one alias level (`import os as o`: `o` is `os`)."""
-    if node.type == "identifier":
-        name = py_identifier(node)
-        return (aliases or {}).get(name, name)
-    if node.type == "attribute":
-        base = node.child_by_field_name("object")
+    """`os.environ` of an attribute chain on identifiers, each part NFKC; None for anything else, and of a chain of more than
+    `NAME_PARTS` the last ones behind `UNREAD`. `aliases` maps the first name through one alias level (`import os as o`: `o` is `os`)."""
+    parts: list[str] = []
+    while node is not None and node.type == "attribute" and len(parts) < NAME_PARTS:
         attribute = node.child_by_field_name("attribute")
-        head = py_dotted(base, aliases) if base is not None else None
-        return f"{head}.{py_identifier(attribute)}" if head is not None and attribute is not None else None
-    return None
+        if attribute is None:
+            return None
+        parts.append(py_identifier(attribute))
+        node = node.child_by_field_name("object")
+    if len(parts) == NAME_PARTS and node is not None and node.type == "attribute":
+        return ".".join([UNREAD, *reversed(parts)])
+    if node is None or node.type != "identifier":
+        return None
+    name = py_identifier(node)
+    return ".".join([(aliases or {}).get(name, name), *reversed(parts)])
 
 
 def _literal(source: str) -> Any:
@@ -262,33 +301,52 @@ def _literal(source: str) -> Any:
         return ast.literal_eval(source)
 
 
+def _joined(node: Any, pieces: dict[str, Any]) -> str | None:
+    """The text of `+` of constants, in brackets or not, read without recursion: a sum can have more pieces than Python has frames.
+    `pieces` gives for a kind of node what its text is; any other kind is no constant."""
+    found: list[str] = []
+    waits = [node]
+    while waits:
+        each = waits.pop()
+        kind = each.type
+        if kind in pieces:
+            value = pieces[kind](each)
+            if value is None:
+                return None
+            found.append(value)
+        elif kind == "parenthesized_expression":
+            inner = kids(each)
+            if len(inner) != 1:
+                return None
+            waits.append(inner[0])
+        elif kind in ("binary_operator", "binary_expression"):
+            sign, left, right = (each.child_by_field_name(field) for field in ("operator", "left", "right"))
+            if sign is None or left is None or right is None or text(sign) != "+":
+                return None
+            waits += (right, left)
+        elif kind == "concatenated_string":
+            waits.extend(reversed(kids(each)))
+        else:
+            return None
+    return "".join(found)
+
+
+def _py_literal(node: Any) -> str | None:
+    literal = text(node)
+    prefix = _STRING_PREFIX.match(literal).group(0).lower()
+    if "f" in prefix or any(child.type == "interpolation" for child in node.children):
+        return None
+    try:
+        value = _literal(literal)
+    except (ValueError, SyntaxError, MemoryError, RecursionError):
+        return None
+    return value if isinstance(value, str) else value.decode("latin-1") if isinstance(value, bytes) else None
+
+
 def py_string(node: Any) -> str | None:
     """The value of a Python string expression, None when it is not a constant: a string or bytes literal with its escapes
     decoded, adjacent literals, and `+` of constants."""
-    kind = node.type
-    if kind == "string":
-        literal = text(node)
-        prefix = _STRING_PREFIX.match(literal).group(0).lower()
-        if "f" in prefix or any(child.type == "interpolation" for child in node.children):
-            return None
-        try:
-            value = _literal(literal)
-        except (ValueError, SyntaxError, MemoryError, RecursionError):
-            return None
-        return value if isinstance(value, str) else value.decode("latin-1") if isinstance(value, bytes) else None
-    if kind == "concatenated_string":
-        parts = [py_string(child) for child in kids(node)]
-        return None if any(part is None for part in parts) else "".join(parts)  # type: ignore[arg-type]
-    if kind == "parenthesized_expression":
-        inner = kids(node)
-        return py_string(inner[0]) if len(inner) == 1 else None
-    if kind == "binary_operator" and node.child_by_field_name("operator") is not None \
-            and text(node.child_by_field_name("operator")) == "+":
-        left, right = node.child_by_field_name("left"), node.child_by_field_name("right")
-        left_value = py_string(left) if left is not None else None
-        right_value = py_string(right) if right is not None else None
-        return left_value + right_value if left_value is not None and right_value is not None else None
-    return None
+    return _joined(node, {"string": _py_literal})
 
 
 def py_template(node: Any, hole: str) -> str | None:
@@ -344,45 +402,38 @@ def js_identifier(node: Any) -> str:
 
 
 def js_dotted(node: Any) -> str | None:
-    """`process.env` of a member chain, or `process["env"]`, each name escape-decoded; None for anything else."""
-    kind = node.type
-    if kind == "identifier":
-        return js_identifier(node)
-    if kind == "member_expression":
-        base, prop = node.child_by_field_name("object"), node.child_by_field_name("property")
-        head = js_dotted(base) if base is not None else None
-        return f"{head}.{js_identifier(prop)}" if head is not None and prop is not None else None
-    if kind == "subscript_expression":
-        base, index = node.child_by_field_name("object"), node.child_by_field_name("index")
-        head = js_dotted(base) if base is not None else None
-        value = js_string(index) if index is not None else None
-        return f"{head}.{value}" if head is not None and value is not None else None
-    if kind == "parenthesized_expression":
-        inner = kids(node)
-        return js_dotted(inner[0]) if len(inner) == 1 else None
-    return None
+    """`process.env` of a member chain, or `process["env"]`, each name escape-decoded; None for anything else, and of a chain
+    of more than `NAME_PARTS` the last ones behind `UNREAD`."""
+    parts: list[str] = []
+    while node is not None and len(parts) <= NAME_PARTS:
+        kind = node.type
+        if kind == "identifier":
+            return ".".join([js_identifier(node), *reversed(parts)])
+        if kind == "parenthesized_expression":
+            inner = kids(node)
+            node = inner[0] if len(inner) == 1 else None
+        elif kind in ("member_expression", "subscript_expression"):
+            part = node.child_by_field_name("property" if kind == "member_expression" else "index")
+            value = None if part is None else js_identifier(part) if kind == "member_expression" else js_string(part)
+            if value is None:
+                return None
+            parts.append(value)
+            node = node.child_by_field_name("object")
+        else:
+            return None
+    return ".".join([UNREAD, *reversed(parts)]) if node is not None else None
+
+
+def _js_literal(node: Any) -> str | None:
+    if any(child.type == "template_substitution" for child in node.children):
+        return None
+    return "".join(js_unescape(text(child)) for child in node.children if child.type in ("string_fragment", "escape_sequence"))
 
 
 def js_string(node: Any) -> str | None:
     """The value of a JavaScript string expression: a string literal or a template literal with no substitution, escapes decoded,
     and `+` of such constants; None otherwise."""
-    kind = node.type
-    if kind == "string":
-        return "".join(js_unescape(text(child)) for child in node.children if child.type in ("string_fragment", "escape_sequence"))
-    if kind == "template_string":
-        if any(child.type == "template_substitution" for child in node.children):
-            return None
-        return "".join(js_unescape(text(child)) for child in node.children if child.type in ("string_fragment", "escape_sequence"))
-    if kind == "parenthesized_expression":
-        inner = kids(node)
-        return js_string(inner[0]) if len(inner) == 1 else None
-    if kind == "binary_expression" and node.child_by_field_name("operator") is not None \
-            and text(node.child_by_field_name("operator")) == "+":
-        left, right = node.child_by_field_name("left"), node.child_by_field_name("right")
-        left_value = js_string(left) if left is not None else None
-        right_value = js_string(right) if right is not None else None
-        return left_value + right_value if left_value is not None and right_value is not None else None
-    return None
+    return _joined(node, {"string": _js_literal, "template_string": _js_literal})
 
 
 def js_template(node: Any, hole: str) -> str | None:
@@ -454,6 +505,9 @@ def sh_value(node: Any, resolve: Resolver | None = None) -> str | None:
                 parts.append(value)
         return "".join(parts)
     if kind == "concatenation":
+        whole = text(node)
+        if "{" in whole and _WORKED_OUT.search(whole) is None:  # `{a,b}{c,d}.txt`: many pieces of plain text, read as the one text they are
+            return None if _is_pattern(whole) else whole
         pieces = [sh_value(child, resolve) for child in node.children]
         if any(piece is None for piece in pieces):
             return None
@@ -472,24 +526,30 @@ def sh_value(node: Any, resolve: Resolver | None = None) -> str | None:
     return None
 
 
+_WORKED_OUT = re.compile(r"[\\'\"$`()<>]")  # a quote, a backslash or something the shell works out
 _GLOB_META = re.compile(r"[*?\[]")
 _BRACE_EXPANSION = re.compile(r"\{[^{}]*(?:,|\.\.)[^{}]*\}")
 
 
 def _is_pattern(raw: str) -> bool:
     """An unquoted word with a glob metacharacter (`*`, `?`, `[`) or a brace expansion (`{a,b}`, `{1..3}`) that no backslash escapes."""
-    bare = re.sub(r"\\.", "", raw, flags=re.DOTALL)
+    bare = re.sub(r"\\.", "", raw, flags=re.DOTALL) if "\\" in raw else raw
     return _GLOB_META.search(bare) is not None or _BRACE_EXPANSION.search(bare) is not None
 
 
 def _unslash(raw: str) -> str:
-    """An unquoted word with its backslashes removed."""
-    return re.sub(r"\\(.)", r"\1", raw, flags=re.DOTALL) if "\\" in raw else raw
+    """An unquoted word with its backslashes removed; one at the end of a line goes together with the line break."""
+    return re.sub(r"\\(?:\n|(.))", lambda found: found[1] or "", raw, flags=re.DOTALL) if "\\" in raw else raw
 
 
 def _dq_unescape(raw: str) -> str:
-    """Double-quoted text: a backslash escapes only `$`, a backquote, `"`, `\\` and a newline."""
-    return re.sub(r'\\([$`"\\\n])', r"\1", raw) if "\\" in raw else raw
+    """Double-quoted text: a backslash escapes only `$`, a backquote, `"` and `\\`; one at the end of a line goes together with the line break."""
+    return re.sub(r'\\(?:\n|([$`"\\]))', lambda found: found[1] or "", raw) if "\\" in raw else raw
+
+
+def _is_default(node: Any) -> bool:
+    """The sign between a name and its default; the text of a long node is not read for it."""
+    return node.end_byte - node.start_byte <= 2 and text(node) in (":-", "-", ":=", "=")
 
 
 def _expansion(node: Any, resolve: Resolver | None) -> str | None:
@@ -501,19 +561,18 @@ def _expansion(node: Any, resolve: Resolver | None) -> str | None:
     if len(names) != 1:
         return None
     name = text(names[0])
-    operator = next((text(child) for child in inner if child.type == "operator" or text(child) in (":-", "-", ":=", "=")), None)
+    operator = next((text(child) for child in inner if child.type == "operator" or _is_default(child)), None)
     value = resolve(name) if resolve is not None else None
     if operator is None:
         return value
     if operator not in (":-", "-", ":=", "="):
         return None
-    index = inner.index(next(child for child in inner if text(child) == operator))
+    index = next(number for number, child in enumerate(inner) if _is_default(child))
     rest = inner[index + 1:]
-    default = "".join(filter(None, (sh_value(child) for child in rest))) if rest and all(sh_value(child) is not None for child in rest) \
-        else ("" if not rest else None)
     if value:
         return value
-    return default
+    values = [sh_value(child) for child in rest]  # each once: a default inside a default is read again by every one around it
+    return None if None in values else "".join(values)  # type: ignore[arg-type]
 
 
 def base_name(path: str) -> str:

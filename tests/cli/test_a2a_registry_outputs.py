@@ -123,7 +123,7 @@ def test_markdown_says_why_an_agent_without_an_identity_cannot_be_judged():
     unresolved = entry("https://[fe80::1%25eth0]/", None, identity=None, admitted=None, reason="unresolved")
     [row] = lines_with(gated(report_of(), unresolved), "cannot be judged", "markdown")
     assert row == ("- https://\\[fe80::1%25eth0\\]/ (agent, `.spellwarden/config.yml`): cannot be judged "
-                   "([unresolved](https://github.com/spellwarden-ai/spellwarden#gate-reason-unresolved))")
+                   "([unresolved](https://github.com/spellwarden-ai/spellwarden/blob/main/docs/connected-mode.md#gate-reason-unresolved))")
 
 
 def test_markdown_keeps_the_rows_of_every_other_kind():

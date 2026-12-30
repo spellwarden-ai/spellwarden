@@ -79,7 +79,7 @@ def test_c24_a_link_to_a_skills_own_directory_is_a_notice_folded_into_the_identi
     # `unhashable`, naming `skills/a/more`)
     links = [("skills/a/more", "skills/a/reference"), ("skills/a/run.sh", "skills/a/reference")]
     assert candidate.reason is None and candidate.identity == package_hashes(found.skills[0].files, "skills/a", (), links).package_sha256
-    assert analysis._unread(found, found.skills[0]) == ("run.sh", "link")
+    assert analysis._unread(found, found.skills[0]) == {"more": "folder", "run.sh": "link"}
 
 
 @pytest.mark.parametrize("case", ["outside", "skip-dirs name", "holds a skipped directory", "excluded file", "scan root",

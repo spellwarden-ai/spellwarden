@@ -22,6 +22,7 @@ MCP_TAGS = {
     "SW-CFG-013": ("MCP02",),
     # MCP02 also: a server given the whole home directory or the filesystem root is scope creep (SW-CFG-015, 1.25.0).
     "SW-CFG-015": ("MCP02",),
+    "SW-CFG-018": ("MCP02",),
     # MCP03 Tool Poisoning: instructions hidden in a tool's description (the entry's "Detection Indicators").
     "SW-MCP-011": ("MCP03",),
     # MCP03 also: a tool definition changed after it was approved (a rug pull), the entry's "tool definitions are modified".
@@ -40,8 +41,14 @@ MCP_TAGS = {
     # MCP04 also: a dependency with a known vulnerability or a malicious-package record (SW-DEP-001, SW-DEP-002, 1.31.0).
     "SW-DEP-001": ("MCP04",),
     "SW-DEP-002": ("MCP04",),
+    "SW-DEP-003": ("MCP04",),  # 2.0.0: a name one slip from another package, and a package whose own code attacks
+    "SW-DEP-004": ("MCP04",),
     # 1.37.0: content a published advisory lists
     "SW-ADV-001": ("MCP04",),
+    # 2.0.0: the reader is told to add a server that anybody on the way, or anybody at all, can change
+    "SW-SKL-047": ("MCP04",),
+    # MCP04 also: code that is downloaded when the skill runs (SW-SKL-049, 2.0.0).
+    "SW-SKL-049": ("MCP04",),
     # MCP06: instructions in content the agent retrieves into its context (here external content fetched without an
     # allowlist). Rules on a skill's own text or an agent card do not read MCP context and carry ASI01 only.
     "SW-SKL-019": ("MCP06",),

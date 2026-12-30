@@ -1,0 +1,11 @@
+{
+  "note": "The files of a package, written for this fixture: the installation sends the name of the machine to another host.",
+  "findings": [
+    {
+      "rule_id": "SW-DEP-004",
+      "severity": "high",
+      "path": "install.js",
+      "line": 2
+    }
+  ]
+}

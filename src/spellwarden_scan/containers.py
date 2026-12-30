@@ -15,6 +15,7 @@ import struct
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, replace
 
+from spellwarden_scan import pdf_hidden
 from spellwarden_scan.archive import (ArchiveError, ArchiveLimits, Head, read_directory, read_heads, read_named, read_starts,
                                       unpack_zip, zip_prefix)
 
@@ -1491,11 +1492,34 @@ def binary_document(path: str, data: bytes) -> bool:
     leaves out a file whose document was read after all (`Container.texts`, verification r5 Y12). Verification r6 Z19: so is
     an OpenDocument or EPUB name that starts with the signature."""
     name_ext = extension(path)
+    if b"%PDF-" in data[:1024]:  # 2.0.0: whatever its name is; under another name a text that only tells of the format is none
+        return name_ext == ".pdf" or pdf_hidden.OBJECT.search(data) is not None
     if name_ext == ".pdf":
-        return b"%PDF-" in data[:1024]
+        return False
     if name_ext in BINARY_DOCUMENT_EXTENSIONS or name_ext in _DOCUMENT_EXTENSIONS:  # verification r6 Z19: `.odt`, `.epub` too
         return data.startswith(_CFB)
     return False
+
+
+PDF_SHOWN = pdf_hidden.SHOWN
+PICTURES = "pictures"  # a document read whole but for the text in its pictures
+
+
+def hidden_in_pdf(path: str, data: bytes, tick: Callable[[int], None] | None = None,
+                  budget: pdf_hidden.Budget | None = None) -> Container | None:
+    """2.0.0: a PDF as a document whose parts are the text its pages show and the text it holds without showing it; None for any
+    other file and for one without a text. No reader can tell that it read all a page shows (letters
+    can be drawn as pictures or shapes), so the notice of D41 names every PDF; `text_not_read` says that something
+    surely was left out."""
+    if b"%PDF-" not in data[:1024]:
+        return None
+    hidden = pdf_hidden.hidden_text(data, tick, budget)
+    named = ((pdf_hidden.CERTAIN, hidden.certain), (pdf_hidden.LIKELY, hidden.likely), (pdf_hidden.SHOWN, hidden.shown))
+    parts = tuple(TextPart(name, text) for name, text in named if text)
+    if not parts and not hidden.cut and not hidden.unknown:
+        return None
+    return Container(path, "document", "pdf", (), (), texts=parts, sha256=hashlib.sha256(data).hexdigest(),
+                     text_not_read="PDF" if hidden.cut or hidden.unknown else PICTURES if hidden.pictures else "")
 
 
 def _biff12(raw: bytes, first: int | None = None) -> bool:

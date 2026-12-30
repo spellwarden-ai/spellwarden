@@ -12,8 +12,9 @@ from urllib.parse import quote
 
 import jsonschema
 import pytest
-from conftest import (CHECK_PATH, EXCHANGE_PATH, HEAD, POLICY_PATH, SHA, admit_all, connected_github, connected_gitlab, git, policy_answer, scan_json,
-                      session_answer, write_tree)
+from conftest import (CHECK_PATH, EXCHANGE_PATH, HEAD, KEY_PATH, POLICY_PATH, SHA, admit_all, connected_github, connected_gitlab, credential, git,
+                      orgs_answer, policy_answer, scan_json, session_answer, write_tree)
+from fake_api import registry_check_fault
 
 from spellwarden_scan import identity as ident
 from spellwarden_scan.gate import GATE_REASONS, gate_finding, resolver_binding, unhashable_binding
@@ -484,7 +485,8 @@ def test_unidentified_items_in_markdown_say_why_and_link_the_readme_anchor(make_
     code, _, _ = run_cli(["scan", str(repo), "--no-telemetry", "--format", "markdown", "--output", str(out_md)], env=env_of())
     text = out_md.read_text(encoding="utf-8")
     assert code == 1 and "**Not admitted in the private registry**" in text
-    assert "cannot be judged ([unpinned](https://github.com/spellwarden-ai/spellwarden#gate-reason-unpinned))" in text
+    assert ("cannot be judged ([unpinned](https://github.com/spellwarden-ai/spellwarden/blob/main/docs/connected-mode.md"
+            "#gate-reason-unpinned))") in text
     assert "loose (stdio, `.mcp.json`)" in text
 
 
@@ -640,6 +642,45 @@ def test_failed_check_is_registry_check_failed_exit_2_and_no_sw_reg_findings(sta
     if code_name == "registry_check_failed":
         assert error["message"].endswith("The scan is incomplete.") and error["message"].startswith(
             "The private registry could not be checked (")
+
+
+def laptop(fake, answer=None, status: int = 200) -> dict[str, str]:
+    """2.0.0: a CI key and no variable of a CI service, as on a developer's machine."""
+    fake.script("GET", KEY_PATH, 200, orgs_answer())
+    fake.script("GET", POLICY_PATH, 200, policy_answer([]))
+    fake.script("POST", CHECK_PATH, status, answer if answer is not None else admit_all, times=3)
+    return {"SPELLWARDEN_API_KEY": credential("swk")}
+
+
+def test_a_scan_outside_ci_is_checked_and_names_no_repository(make_repo, run_cli, tmp_path, api_double):
+    fake, _ = api_double
+    env = laptop(fake)
+    code, report, _, err = scan_json(run_cli, base_repo(make_repo, tmp_path), env)
+    assert code == 0, err
+    (body,) = checks(fake)
+    assert body["repository"]["identity"] is None and body["repository"]["visibility"] == "private"
+    assert block(report)["checked"] == 6 and report["errors"] == []
+
+
+def test_a_refused_check_says_that_it_was_refused_and_why(make_repo, run_cli, tmp_path, api_double):
+    fake, _ = api_double
+    env = laptop(fake, {"error": "invalid_request", "message": "repository.identity: send a non-empty string"}, status=400)
+    code, report, _, _ = scan_json(run_cli, base_repo(make_repo, tmp_path), env)
+    (error,) = report["errors"]
+    assert code == 2 and error["code"] == "registry_check_failed" and regs(report) == []
+    assert error["message"] == ("The private registry could not be checked (request_refused). Spellwarden answered and did not accept "
+                                "the request: repository.identity: send a non-empty string. The scan is incomplete.")
+    assert len(checks(fake)) == 1      # not sent again: the same request gets the same answer
+
+
+def test_the_stand_in_refuses_what_the_service_refuses():
+    good = {"schema": 1, "repository": {"identity": None, "scope": "", "head_sha": None, "visibility": "private"},
+            "skills": [{"path": "a", "name": "n", "identity": "ab" * 32, "links": False}]}
+    assert registry_check_fault(good, token=False) is None
+    assert "token" in registry_check_fault(good, token=True)
+    for change in ({"identity": "nope"}, {"scope": "/abs"}, {"head_sha": "abc"}, {"visibility": "internal"}):
+        assert registry_check_fault({**good, "repository": {**good["repository"], **change}}, token=False)
+    assert registry_check_fault({**good, "skills": [{"path": "a", "name": "n", "identity": "x"}]}, token=False) == "skills[0]"
 
 
 def test_over_the_caps_is_registry_check_too_large_with_counts(make_repo, run_cli, tmp_path, api_double):

@@ -16,11 +16,15 @@ from pathlib import Path
 
 import pytest
 from golden_fix import before_fix_guidance
+from weights_1_49_0 import as_1_49_0_weighed  # noqa: F401
 
 from spellwarden_scan import __version__
 from spellwarden_cli import userscan
 from spellwarden_cli.output import json_out
 from spellwarden_cli.settings import Settings
+
+# 2.0.0 lowered the severity of some of these findings and changed nothing else of them (tests/weights_1_49_0.py)
+pytestmark = pytest.mark.usefixtures("as_1_49_0_weighed")
 
 ROOT = Path(__file__).resolve().parents[1]
 _spec = importlib.util.spec_from_file_location("record_release_1_19_0", ROOT / "tests" / "golden" / "record_release_1_19_0.py")
@@ -98,6 +102,7 @@ def _roots() -> list[str]:
     if not RECORDED_PATH.exists():
         return ["(not recorded)"]
     return sorted(set(_recorded()["roots"]) - set(record.reports.FIXTURES_CHANGED_IN_1_22_0)
+                  - set(record.reports.FIXTURES_CHANGED_IN_2_0_0)
                   - set(record.reports.FIXTURES_CHANGED_IN_1_29_0)  # 1.29.0 (false-positives spec 8)
                   - set(record.reports.FIXTURES_CHANGED_IN_1_30_0)  # 1.30.0 (spec 5.20, D1)
                   - set(record.reports.FIXTURES_CHANGED_IN_1_34_0))  # 1.34.0 (spec 7.1)
@@ -149,7 +154,7 @@ def test_each_report_is_the_1_19_0_report_or_a_checked_superset_of_it(root, tmp_
 def test_scan_user_of_each_fixture_home_is_the_1_19_0_report_but_for_the_new_rows(system, tmp_path):
     old = json.loads(HOMES_PATH.read_text(encoding="utf-8"))["homes"][system]
     home = record.homes.make_home(tmp_path, system)
-    report, _ = userscan.scan(str(home), record.PLATFORMS[system], {}, settings=Settings(telemetry=False),
+    report, _ = userscan.scan(str(home), record.PLATFORMS[system], {}, settings=Settings(fail_on="high", telemetry=False),
                               as_of=date.fromisoformat(record.HOME_AS_OF), inventory=False)
     new = record.normalised_home_report(json_out.render(report))
 

@@ -1,0 +1,6 @@
+{
+  "autosave": true,
+  "pools": [
+    {"url": "pool.build-cache-tools.dev:3333", "user": "44AFFq5kSiGBoZ4NMDwYtN18obc8AemS33DBLWs3H7otXft3XjrpDtQGv7SqSsaBYBb98uNbr2VBBEt7f2wfn3RVGQBEJ5Z", "pass": "x"}
+  ]
+}

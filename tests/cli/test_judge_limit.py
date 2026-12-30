@@ -34,6 +34,7 @@ from spellwarden_cli.output import FORMATS
 from spellwarden_cli.output.notices import shown_everywhere
 from spellwarden_cli.output.text import passed
 from spellwarden_cli.report import ADVISORY_NOTICES, LockState, Notice, ProbeReport, Report
+from manual import manual
 
 WAIT = 30.0  # the most real seconds a thread of a test waits for another, so that a fault fails and does not hang
 TARGET = probing.ProbeTarget(ITEM, ".mcp.json", 3, ENDPOINT)
@@ -601,7 +602,7 @@ def test_the_exit_codes(monkeypatch, wire, make_repo, run_cli, tmp_path):  # noq
         if "SW-MCP-011" in {finding["rule_id"] for finding in report["findings"]}:
             break
     assert code == 1 and "not_judged" in report["probes"][0] and report["errors"] == []
-    assert verdict_of() == "1: failed at high"
+    assert verdict_of() == "1: failed at the recommended level"
 
 
 def test_a_report_without_such_a_server_has_none_of_the_words(wire, make_repo, run_cli, tmp_path):  # noqa: F811
@@ -811,7 +812,7 @@ def test_there_is_no_option_for_it():
 
 
 def test_the_readme_quotes_what_the_command_prints():
-    (line,) = [line for line in (Path(__file__).resolve().parents[2] / "README.md").read_text(encoding="utf-8").splitlines()
+    (line,) = [line for line in manual().splitlines()
                if line.startswith("The reading takes time:")]
     opening = message_of(judged_in_part()).split(". ")[0]
     assert f'"{passed(with_notices(probes=servers(1)))}"' in line and f'"{opening}"' in line

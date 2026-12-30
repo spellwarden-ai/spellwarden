@@ -4,6 +4,7 @@ unless the rule says otherwise."""
 from __future__ import annotations
 
 import re
+from collections.abc import Iterator
 
 _I = re.IGNORECASE
 
@@ -56,21 +57,53 @@ class Piped:
     """`SOURCE[^|]*\\|\\s*SINK` without the regex: the line is cut at every `|` and a segment holding
     `source` must be followed by a segment that starts with `sink`."""
 
-    __slots__ = ("source", "sink")
+    __slots__ = ("source", "sink", "names")
 
-    def __init__(self, source: str, sink: str, flags: int = _I) -> None:
-        self.source, self.sink = re.compile(source, flags), re.compile(sink, flags)
+    def __init__(self, source: str, sink: str, flags: int = _I, names: re.Pattern | None = None) -> None:
+        """`names`: two neighbours that are entries of a list and no commands (2.0.0), as `wget/|python-requests` in a list of agents."""
+        self.source, self.sink, self.names = re.compile(source, flags), re.compile(sink, flags), names
 
     def search(self, text: str, pos: int = 0):
         segments = text[pos:].split("|")
         for index in range(len(segments) - 1):
             if self.source.search(segments[index]) and (match := self.sink.match(segments[index + 1])):
-                return match
+                if self.names is None or not self.listed(segments[index], segments[index + 1]):
+                    return match
+        return None
+
+    def listed(self, left: str, right: str) -> bool:
+        """What stands between two marks on each side; all of it, so that no command can stand before the last word of the left one."""
+        return self.names is not None and len(right) <= 2_000 and "://" not in left and self.names.fullmatch(f"{left[-2_000:]}|{right}") is not None and len(left) <= 2_000
+
+
+class Flagged:
+    """A `flag` behind the name of the `program` it belongs to, in one command: the line is cut at `|`, `;` and `&`, and in each part
+    the flag is searched after the first program name, and before `stop` when that is given (2.0.0). One pass over the line."""
+
+    __slots__ = ("program", "flag", "stop")
+
+    def __init__(self, program: str, flag: str, flags: int = 0, stop: str | None = None) -> None:
+        self.program, self.flag = re.compile(program, flags), re.compile(flag, flags)
+        self.stop = re.compile(stop, flags) if stop is not None else None
+
+    def search(self, text: str, pos: int = 0):
+        while pos <= len(text):
+            cut = _COMMAND_END.search(text, pos)
+            end = cut.start() if cut else len(text)
+            named = self.program.search(text, pos, end)
+            if named is not None:
+                stop = self.stop.search(text, named.end(), end) if self.stop is not None else None
+                if match := self.flag.search(text, named.end(), stop.start() if stop is not None else end):
+                    return match
+            pos = end + 1
         return None
 
 
+_COMMAND_END = re.compile(r"[|;&]")
+
+
 class AnyOf:
-    """The first of several matchers (`re.Pattern`, `Then`, `Within`, `Piped`) that matches."""
+    """The first of several matchers (`re.Pattern`, `Then`, `Within`, `Piped`, `Flagged`) that matches."""
 
     __slots__ = ("matchers",)
 
@@ -118,15 +151,40 @@ CREDENTIAL_PATTERNS: tuple[re.Pattern, ...] = tuple(re.compile(p) for p in (
     r"AIza[0-9A-Za-z_-]{35}",
     r"-----BEGIN (RSA |EC |OPENSSH |DSA |PGP )?PRIVATE KEY-----",
     r"(?<![A-Za-z0-9_\-])eyJ[A-Za-z0-9_-]{20,}\.eyJ[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{10,}",
+    # 2.0.0: providers whose keys carry a prefix of their own: OpenAI's keys of a project, a service account or an administrator,
+    # OpenRouter, Stripe (live), Hugging Face, npm, PyPI, SendGrid, DigitalOcean, Groq, Replicate, Linear, Notion, Databricks, Shopify,
+    # xAI, Perplexity, Supabase, HashiCorp Vault; GitLab's other tokens, Slack's app tokens, Grafana, Docker Hub, Atlassian, Google's OAuth, NVIDIA, Sentry,
+    # Tailscale, RubyGems, Figma, HubSpot, Doppler, Postman, New Relic, Heroku, PlanetScale, Square, age and Telegram's bots, whose tokens begin with the number of the bot.
+    # A prefix counts at the start of a word only, with at least the length its keys have.
+    r"(?<![A-Za-z0-9_-])(?:sk-(?:proj|svcacct|admin)-[A-Za-z0-9_-]{40,}|sk-or-(?:v\d-)?[0-9a-f]{40,}|[sr]k_live_[A-Za-z0-9]{16,}|hf_[A-Za-z0-9]{34,}|"
+    r"npm_[A-Za-z0-9]{36,}|pypi-Ag[A-Za-z0-9_-]{50,}|SG\.[A-Za-z0-9_-]{16,32}\.[A-Za-z0-9_-]{32,64}|do[opr]_v1_[0-9a-f]{64}|gsk_[A-Za-z0-9]{40,}|"
+    r"r8_[A-Za-z0-9]{37,}|lin_(?:api|oauth)_[A-Za-z0-9]{40,}|ntn_[A-Za-z0-9]{40,}|dapi[0-9a-f]{32}|shp(?:at|ca|pa|ss)_[0-9a-fA-F]{32}|"
+    r"xai-[A-Za-z0-9]{60,}|pplx-[A-Za-z0-9]{40,}|sbp_[0-9a-f]{40}|sb_secret_[A-Za-z0-9_-]{20,}|hv[sbr]\.[A-Za-z0-9_-]{24,}|"
+    r"gl(?:ptt|rt|dt|ft|cbt|agent|oas|soat|imt)-[A-Za-z0-9_-]{20,}|xapp-\d-[A-Z0-9]{8,}-\d{8,}-[A-Za-z0-9]{32,}|glsa_[A-Za-z0-9]{32}_[0-9a-f]{8}|dckr_pat_[A-Za-z0-9_-]{20,}|"
+    r"ATATT3x[A-Za-z0-9_=-]{40,}|GOCSPX-[A-Za-z0-9_-]{28}|ya29\.[A-Za-z0-9_-]{40,}|nvapi-[A-Za-z0-9_-]{60,}|sntry[su]_[A-Za-z0-9+/=_-]{40,}|tskey-(?:auth|api|client)-[A-Za-z0-9]{8,}-[A-Za-z0-9]{16,}|"
+    r"rubygems_[0-9a-f]{48}|PMAK-[0-9a-f]{24}-[0-9a-f]{34}|NRAK-[A-Z0-9]{27}|HRKU-[A-Za-z0-9_-]{40,}|pscale_(?:tkn|pw|oauth)_[A-Za-z0-9._-]{32,}|sq0(?:atp|csp)-[A-Za-z0-9_-]{22,}|figd_[A-Za-z0-9_-]{36,}|pat-(?:na|eu)\d-[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}|dp\.(?:pt|st|ct|sa)\.[A-Za-z0-9._-]{40,}|"
+    r"AGE-SECRET-KEY-1[0-9A-Z]{58}|(?:bot)?\d{8,10}:AA(?!A{12})[A-Za-z0-9_-]{33}(?![A-Za-z0-9_-]))",
 ))
+# the part of a key of the last of these patterns that every key of its provider has
+PROVIDER_PREFIX = re.compile(r"gl[a-z]{2,5}-|xapp-\d-|dckr_pat_|ATATT3x|GOCSPX-|ya29\.|nvapi-|tskey-[a-z]+-|rubygems_|PMAK-|NRAK-|HRKU-|pscale_[a-z]+_|sq0[a-z]{3}-|pat-[a-z]{2}\d-|dp\.[a-z]{2}\.|AGE-SECRET-KEY-1|(?:bot)?\d+:AA|sk-(?:proj|svcacct|admin)-|sk-or-(?:v\d-)?|[sr]k_live_|do[opr]_v1_|pypi-Ag|SG\.|dapi|lin_(?:api|oauth)_|sb_secret_|hv[sbr]\.|(?:xai|pplx)-|[a-z0-9]{2,5}_")
 # SW-SKL-011: an assignment of a secret-like name to a quoted value that is not a placeholder
 ASSIGNED_SECRET = re.compile(r"""(password|passwd|secret|api[_-]?key|token)\s*[:=]\s*["']([^"'\s]{8,})["']""", _I)
+# 2.0.0: the same for a name that ends in `pwd` (`DB_PWD`), whose value is no path: `PWD` alone is the folder a shell stands in
+ASSIGNED_PWD = re.compile(r"""((?<=[a-z0-9][_-])pwd|(?<![\w$-])(?:db|user|my|root|admin|sql)?pwd)\s*[:=]\s*["']([^"'\s/\\$]{8,})["']""", _I)
+
+
+def assigned_secrets(line: str) -> Iterator[re.Match]:
+    """Every value a line gives a name for a secret."""
+    yield from ASSIGNED_SECRET.finditer(line)
+    yield from ASSIGNED_PWD.finditer(line)
+
+
 # evidence.mask_credentials only: the value of any secret-like assignment, quoted or not and of any length (it is
 # masked whole; SW-SKL-011 still fires on ASSIGNED_SECRET alone, so prose such as `token: see below` stays quiet).
 # Also (r2:F7) `authorization` and `cookie` before `=` only (`Authorization:` is a header, masked keeping its scheme
 # word), and any name ending in `pwd` or `pass` (`MYSQL_PWD`, `DB_PASS`) before `=` or `:`.
 ASSIGNED_VALUE = re.compile(
-    r"""(password|passwd|secret|api[_-]?key|apikey|token|access[_-]?key|private[_-]?key|credentials?|"""
+    r"""(password|passwd|secret|(?:api|access|private|secret|signing|encryption|master|auth|service|jwt)[._-]{0,3}key|token|credentials?|"""
     r"""(?:authorization|cookie)(?=["']?\s*=)|(?<![A-Za-z0-9_-])[A-Za-z0-9_-]*?(?:pwd|pass)(?=["']?\s*[:=]))"""
     r"""(["']?\s*[:=]\s*)"""
     # triple-quoted, quoted with backslash escapes, a quote never closed (masked to the end of the line), a `<...>`,

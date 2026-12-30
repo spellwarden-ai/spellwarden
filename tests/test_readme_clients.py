@@ -3,16 +3,15 @@ README's table and "Not read" list are `clients.readme_block()`, byte for byte."
 from __future__ import annotations
 
 import re
-from pathlib import Path
 
 from spellwarden_cli import clients, instruction_files
+from manual import manual
 
-README = Path(__file__).resolve().parents[1] / "README.md"
 START, END = "<!-- clients:start -->\n", "<!-- clients:end -->"
 
 
 def test_the_readme_client_table_is_generated():
-    text = README.read_text(encoding="utf-8").replace("\r\n", "\n")
+    text = manual()
     assert text.count(START) == 1 and text.count(END) == 1
     block = text[text.index(START) + len(START):text.index(END)]
     assert block == clients.readme_block(), "regenerate with: python -c 'from spellwarden_cli import clients; " \
@@ -66,7 +65,7 @@ def test_vs_code_user_mcp_json_has_a_row_per_system_and_left_not_read():
     assert sum(1 for row in clients.ROWS if row.path_from) == 3 + sum(
         1 for row in clients.ROWS if row.client == "windsurf" and row.path_from == (
             "https://docs.devin.ai/desktop/devin-local/customizations",))
-    text = README.read_text(encoding="utf-8").replace("\r\n", "\n")
+    text = manual()
     assert ("or names the file while the pages in the row give its folder (VS Code's user and profile `mcp.json`, and the Devin "
             "Desktop folder of the Windsurf rows)") in " ".join(text.split())
 

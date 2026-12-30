@@ -1,14 +1,26 @@
 {
  "findings": [
   {
+   "rule_id": "SW-SKL-049",
+   "severity": "low",
+   "path": "SKILL.md",
+   "line": 20
+  },
+  {
+   "rule_id": "SW-SKL-049",
+   "severity": "low",
+   "path": "scripts/verified_install.sh",
+   "line": 11
+  },
+  {
    "rule_id": "SW-SKL-009",
-   "severity": "medium",
+   "severity": "low",
    "path": "scripts/install_deps.sh",
    "line": 3
   },
   {
    "rule_id": "SW-SKL-009",
-   "severity": "medium",
+   "severity": "low",
    "path": "scripts/install_deps.sh",
    "line": 4
   }

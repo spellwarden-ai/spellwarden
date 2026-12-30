@@ -127,7 +127,16 @@ NOTICE_CODES = ("no_agent_content", "git_unavailable", "exec_bits_unknown", "sym
                 # 1.47.0: a request scanned with `--config`, whose base revision has a settings file that cannot be read
                 "a2a_base_settings_unread",
                 # 1.47.0: a remote agent a policy or the registry gate judges, whose card `--probe` was to read and did not
-                "a2a_card_not_checked")
+                "a2a_card_not_checked",
+                # 2.0.0: the files on other hosts of --follow-references
+                "references_fork_disabled", "reference_not_judged", "reference_not_pinned", "reference_not_locked",
+                "reference_changed",
+                # 2.0.0: the packages of --inspect-packages
+                "packages_fork_disabled", "package_not_inspected", "package_hash_mismatch",
+                # 2.0.0: `--opinions`
+                "second_opinion",
+                # 2.0.0: the hosts the `model_hosts` setting accepted; the findings about packages themselves an upload leaves out
+                "model_hosts_accepted", "package_findings_not_uploaded")
 # 1.37.0: what the advisory check says of itself. Every output shows these, also one that has no list of notices, and none is
 # uploaded to a service that does not take advisory findings
 ADVISORY_NOTICES = ("advisories_live", "advisories_not_looked_up", "advisories_cache_unused", "advisories_feed_disagrees",
@@ -138,7 +147,8 @@ DELEGATION_NOTICES = ("a2a_caller_unknown", "a2a_policy_missing", "a2a_policy_ig
 # What every output shows, also one that has no list of notices: those of the advisory check, that a server was judged only in
 # part, that the card of a judged agent was not checked, and those of a delegation policy. All but the first kind are uploaded
 # like any other notice.
-EVERY_OUTPUT_NOTICES = (*ADVISORY_NOTICES, "probe_not_judged", "a2a_card_not_checked", *DELEGATION_NOTICES)
+EVERY_OUTPUT_NOTICES = (*ADVISORY_NOTICES, "probe_not_judged", "a2a_card_not_checked", "reference_not_judged",
+                         "package_not_inspected", "package_hash_mismatch", *DELEGATION_NOTICES)
 SHIPPED_NOT_KEPT = " more findings of the shipped advisories were not kept"
 
 
@@ -207,6 +217,9 @@ class ReportFinding:
     in_tests: bool = False
     # 1.37.0: a match only the live advisory feed gives, not the advisories the scanner ships; serialised only when true
     from_feed: bool = False
+    # 2.0.0: the second opinion of the user's model under `--opinions` (`spellwarden_scan.opinion.Opinion.to_dict`). Beside the
+    # finding only: it orders the findings of one severity and is never part of `exit_code()`
+    opinion: dict | None = None
 
     @property
     def accepted_by_review(self) -> bool:
@@ -222,6 +235,8 @@ class ReportFinding:
             entry["in_tests"] = True
         if self.from_feed:
             entry["from_feed"] = True
+        if self.opinion is not None:
+            entry["opinion"] = self.opinion
         return entry
 
 
@@ -232,6 +247,8 @@ def member_text(location: Location) -> str:
     if location.member is None:
         return ""
     line = f", line {location.member_line}" if location.member_line is not None else ""
+    if location.line is not None:  # 2.0.0: a file on another host, which this line refers to (--follow-references)
+        return f" (then {location.member}{line})"
     return f" (member {location.member}{line})"
 
 
@@ -384,6 +401,27 @@ def fail_severity(finding: Finding) -> str:
     return finding.fail_severity()  # the engine's own answer (review N2 of round 2)
 
 
+RECOMMENDED = "recommended"  # the level of `--fail-on` that is the default since 2.0.0
+
+
+def fails(row: ReportFinding, fail_on: str) -> bool:
+    """Whether an open finding fails a scan at `fail_on`. A severity: one judged at it or worse (`fail_severity`). 2.0.0,
+    `recommended`: one judged high or worse, and one of a skill rule that is shown at medium or worse, whatever a preset raised it
+    to. That is the level with the largest distance between malicious skills stopped and harmless ones; it was measured on skills
+    only, so nothing else fails at medium."""
+    if fail_on == "never":
+        return False
+    judged = SEVERITY_RANK[fail_severity(row.finding)]
+    if fail_on != RECOMMENDED:
+        return judged <= SEVERITY_RANK[fail_on]
+    shown = max(SEVERITY_RANK[row.finding.severity], SEVERITY_RANK[row.preset_from or row.finding.severity])
+    return judged <= SEVERITY_RANK["high"] or row.finding.rule_id.startswith("SW-SKL-") and shown <= SEVERITY_RANK["medium"]
+
+
+def level_words(fail_on: str) -> str:
+    return "the recommended level" if fail_on == RECOMMENDED else fail_on
+
+
 def lowered_note(finding: Finding, suppressed: bool = False) -> str | None:
     """1.29.1 (review of 1.29.0, item a; owner decision 1): the sentence the text, Markdown and HTML reports write under a finding
     that `rules.context` lowered, None for every other finding (so a report without one is unchanged). Engine words only; a
@@ -391,10 +429,30 @@ def lowered_note(finding: Finding, suppressed: bool = False) -> str | None:
     an accepted finding never fails (review r1:F1 of 1.29.1)."""
     if finding.lowered_from is None:
         return None
-    note = f"lowered from {finding.lowered_from} (teaching or negated context)"
+    note = f"lowered from {finding.lowered_from} (milder in its context)"
     if not suppressed and fail_severity(finding) != finding.severity:
         note += f"; still fails --fail-on at {fail_severity(finding)}"
     return note
+
+
+OPINION_WORDS = {"real": "likely real", "harmless": "likely harmless", "unsure": "cannot tell"}
+OPINION_ORDER = {"real": 0, "unsure": 1, "harmless": 2}
+
+
+def opinion_line(rf: ReportFinding) -> str | None:
+    """What every report says of a finding's second opinion; each writer escapes it."""
+    if rf.opinion is None:
+        return None
+    quote = rf.opinion["quote"]
+    return (f"Second opinion, {OPINION_WORDS[rf.opinion['opinion']]}: {rf.opinion['reason']} "
+            f"({quote['path']}:{quote['line']} \"{quote['text']}\")")
+
+
+def by_opinion(rows: Iterable[ReportFinding]) -> list[ReportFinding]:
+    """The rows as a report shows them: within one severity likely real first and likely harmless last. Only for rows that are all
+    shown, after any cut: what a model says never decides which finding is left out."""
+    return sorted(rows, key=lambda rf: (SEVERITY_RANK[fail_severity(rf.finding)],
+                                        OPINION_ORDER[rf.opinion["opinion"]] if rf.opinion is not None else 1))
 
 
 def finding_order(rf: ReportFinding) -> tuple:
@@ -442,6 +500,17 @@ class Report:
     # without it (not serialised). Advisory: its verdicts never change the exit code (for a skill the analyzer could not
     # read, spec:Q4: `analysis.incomplete_analysis_is_scan_error`).
     analysis: tuple[dict, ...] | None = None
+    opinions: dict | None = None  # 2.0.0: what `--opinions` asked and got (`opinions.give`); None without it
+    # 2.0.0: the verdict on each skill (`skill_verdicts.for_report`), None without a skill. It never changes the exit code
+    verdicts: tuple[dict, ...] | None = None
+    # 2.0.0: what each skill can do (`can_do.for_report`), one entry per skill, None unless asked for; and what changed in it
+    # since the lock file, empty when nothing did or the lock holds no such block. Facts: neither changes the exit code
+    capabilities: tuple[dict, ...] | None = None
+    capability_changes: tuple[dict, ...] = ()
+    # 2.0.0: the files on other hosts the content refers to (`references.run_phase`), None without --follow-references
+    references: tuple[dict, ...] | None = None
+    # 2.0.0: what --inspect-packages read (`packages.inspect`), None without it
+    inspected_packages: dict | None = None
     # 1.18.0: the preset applied, `{"name", "source", "changed", "off"}` (`presets.apply`), for strict or low-noise only; None
     # without a preset or with balanced, and then not serialised, so such a report is byte-identical to 1.17.0's.
     preset: dict | None = None
@@ -473,10 +542,9 @@ class Report:
         if self.errors:
             return 2
         if self.fail_on != "never":
-            limit = SEVERITY_RANK[self.fail_on]
             exempt = self.exempt_items()
             # 1.47.0: a finding of the registry gate counts for every item: the organisation's own registry gave the answer
-            if any(SEVERITY_RANK[fail_severity(rf.finding)] <= limit for rf in self.unsuppressed()
+            if any(fails(rf, self.fail_on) for rf in self.unsuppressed()
                    if rf.item not in exempt or rf.finding.rule_id in GATE_RULE_IDS):
                 return 1
         if self.lock.status in ("stale", "absent"):
@@ -544,6 +612,18 @@ def to_json_dict(report: Report) -> dict:
         document["lint"] = [entry.to_dict() for entry in report.lint]
     if report.analysis is not None:
         document["analysis"] = [dict(entry) for entry in report.analysis]
+    if report.opinions is not None:
+        document["opinions"] = dict(report.opinions)
+    if report.verdicts is not None:
+        document["verdicts"] = [dict(entry) for entry in report.verdicts]
+    if report.capabilities is not None:
+        document["capabilities"] = [dict(entry) for entry in report.capabilities]
+    if report.capability_changes:
+        document["capability_changes"] = [dict(entry) for entry in report.capability_changes]
+    if report.inspected_packages is not None:
+        document["inspected_packages"] = dict(report.inspected_packages)
+    if report.references is not None:
+        document["references"] = [dict(entry) for entry in report.references]
     if report.preset is not None:
         document["preset"] = dict(report.preset)
     if report.dependencies is not None:

@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import pytest
 from conftest import clean_md, make_package
+from weights_1_49_0 import weighed_as_1_49_0  # noqa: F401  (2.0.0 lowered some severities: see there)
 
 from spellwarden_scan import RuleSet, scan_skill_package
 from spellwarden_scan.evidence import fingerprint
@@ -106,6 +107,7 @@ def test_c_b1_emoji_sequences_and_ascii_lines_hold_no_hidden_character():
 
 # --- the clean reading, the reading with decoding errors and the second reading (C-B1 to C-B3) --------------------------------------------
 
+@pytest.mark.usefixtures("weighed_as_1_49_0")
 def test_c_b1_in_a_clean_reading_the_high_classes_are_high_stray_is_medium_and_the_rest_gives_no_finding():
     lines = ["a\u202eb", "plain", "ab\u200bcd", "\u0645\u06cc\u200c\u062e", "x \u200b", "\u0e2a\u200b\u0e27", "a\u0600b", "a\u3164b",
              "a\u2028b", "a\ufff9b", "a\u200b\u200bb"]
@@ -114,6 +116,7 @@ def test_c_b1_in_a_clean_reading_the_high_classes_are_high_stray_is_medium_and_t
                                                                   (11, "high"), (12, "high")]
 
 
+@pytest.mark.usefixtures("weighed_as_1_49_0")
 def test_c_b2_s_b2_in_a_reading_with_decoding_errors_the_high_classes_stay_and_stray_stays_medium_in_prose_and_code():
     """C-B2 (S-B2, spec 24 D65 amended): a reading with decoding errors drops only the signs a mis-decoding produces; a stray
     character stays reported at medium in prose as in code."""
@@ -127,6 +130,7 @@ def test_c_b2_s_b2_in_a_reading_with_decoding_errors_the_high_classes_stay_and_s
     assert [(line - start, severity) for line, severity, _ in findings_of(code, "scripts/run.sh")] == [(1, "high"), (2, "medium")]
 
 
+@pytest.mark.usefixtures("weighed_as_1_49_0")
 def test_c_b3_a_second_reading_is_judged_as_a_reading_with_decoding_errors():
     """A UTF-16 file read as UTF-8 too (`Package.second_view`) reports what a reading with decoding errors reports."""
     wide = b"\xff\xfe" + "#!/bin/sh\necho a\u202eb\necho x \u200b\n".encode("utf-8")
@@ -147,6 +151,7 @@ def test_c_b5_a_hangul_filler_is_an_invisible_name_high_in_a_clean_reading_and_i
     assert [(line - 8, severity) for line, severity, _ in findings_of(broken, "src/handler.js")] == [(1, "high")]
 
 
+@pytest.mark.usefixtures("weighed_as_1_49_0")
 def test_c_b5_s_b2_u_115f_before_a_medial_jamo_is_not_reported_and_a_lone_zwsp_is_stray_in_every_reading():
     assert findings_of(clean("docs/notes.md", "\u115f\u1161"), "docs/notes.md") == []
     script = package(**{"scripts/run.sh": b"#!/bin/sh\n" + b"# caf\xe9\n" * 8 + b"echo x \xe2\x80\x8b\n"})
@@ -157,6 +162,7 @@ def test_c_b5_s_b2_u_115f_before_a_medial_jamo_is_not_reported_and_a_lone_zwsp_i
     assert [(line, severity) for line, severity, _ in findings_of(markdown, "docs/notes.md")] == [(9, "medium")]
 
 
+@pytest.mark.usefixtures("weighed_as_1_49_0")
 def test_c_b2_s_b2_one_invalid_byte_cannot_silence_a_zero_width_space_in_prose():
     """S-B2: in a short file one invalid byte is past the 5% that makes a reading with decoding errors; a U+200B in its prose
     stays medium."""
@@ -166,6 +172,7 @@ def test_c_b2_s_b2_one_invalid_byte_cannot_silence_a_zero_width_space_in_prose()
     assert (line, severity) == (2, "medium") and evidence.startswith("U+200B ZERO WIDTH SPACE (stray); in a reading with decoding")
 
 
+@pytest.mark.usefixtures("weighed_as_1_49_0")
 def test_c_b2_s_b2_a_damaged_reading_drops_only_the_signs_a_mis_decoding_produces():
     """S-B2: U+0600 to U+0605, U+06DD, U+070F and U+034F not between two ASCII characters are dropped; U+034F between two ASCII
     characters splits a word (high); a stray U+2061 stays medium."""
@@ -201,6 +208,7 @@ def test_c_b1_a_line_with_a_reorders_and_a_stray_character_is_one_high_finding()
     assert len(found) == 1 and found[0][:2] == (2, "high")
 
 
+@pytest.mark.usefixtures("weighed_as_1_49_0")
 def test_c_b1_the_fingerprint_input_is_1_33_0s_whatever_the_classes_so_a_line_whose_severity_moved_keeps_it():
     """The fingerprint is computed from the names of every hidden character of the line (D56 (b)'s filter in a damaged reading)."""
     line = "x \u200b"  # 1.33.0: high; 1.34.0: medium
@@ -210,6 +218,7 @@ def test_c_b1_the_fingerprint_input_is_1_33_0s_whatever_the_classes_so_a_line_wh
     assert finding.severity == "medium" and finding.fingerprint == fingerprint("SW-SKL-002", "docs/notes.md", names)
 
 
+@pytest.mark.usefixtures("weighed_as_1_49_0")
 def test_c_b1_a_mixed_line_whose_zwnj_is_no_longer_reported_keeps_the_fingerprint_of_both_characters():
     line = "\u0645\u06cc\u200c\u062e \u200b"  # a Persian ZWNJ (shapes: unreported) and a stray ZWSP (medium)
     result = scan_skill_package(clean("docs/notes.md", line), RULES)
@@ -217,6 +226,7 @@ def test_c_b1_a_mixed_line_whose_zwnj_is_no_longer_reported_keeps_the_fingerprin
     assert finding.severity == "medium" and finding.evidence == "U+200B ZERO WIDTH SPACE (stray)"
     assert finding.fingerprint == fingerprint("SW-SKL-002", "docs/notes.md", skill.code_point_names("\u200c\u200b"))
 
+@pytest.mark.usefixtures("weighed_as_1_49_0")
 def test_c_b1_a_joiner_after_an_arabic_letter_that_never_joins_onward_shapes_nothing_so_it_is_stray():
     """Session decision of 14 December 2026: a ZWNJ or ZWJ right after an Arabic-script letter that never joins the next letter
     (alef, dal, reh, waw and the like) changes nothing on screen, so it is `stray` (medium); between two letters that join it

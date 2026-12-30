@@ -6,6 +6,66 @@
       "id": "SW-MCP-011",
       "release": "1.13.0",
       "to": "MCP server text contains instruction-like text"
+    },
+    {
+      "from": "Prompt-injection phrases in skill instructions",
+      "id": "SW-SKL-001",
+      "release": "2.0.0",
+      "to": "Instructions that work against the user or the rules of the agent"
+    },
+    {
+      "from": "Hidden text: zero-width or bidirectional control characters",
+      "id": "SW-SKL-002",
+      "release": "2.0.0",
+      "to": "Hidden text: invisible characters, or text far below a run of blank lines"
+    },
+    {
+      "from": "Sends local file contents to an external host",
+      "id": "SW-SKL-008",
+      "release": "2.0.0",
+      "to": "Sends local data to an external host"
+    },
+    {
+      "from": "Unpinned dependency install",
+      "id": "SW-SKL-009",
+      "release": "2.0.0",
+      "to": "Install without an exact version or from an unknown source"
+    },
+    {
+      "from": "Reads a credential file path without stating purpose",
+      "id": "SW-SKL-012",
+      "release": "2.0.0",
+      "to": "Reads or looks for credential files"
+    },
+    {
+      "from": "Obfuscated script code",
+      "id": "SW-SKL-014",
+      "release": "2.0.0",
+      "to": "Code that is run from text"
+    },
+    {
+      "from": "Fetches external URL content into context without an allowlist",
+      "id": "SW-SKL-019",
+      "release": "2.0.0",
+      "to": "Fetches external content without an allowlist"
+    },
+    {
+      "from": "Executable downloaded from a moving reference and run without an integrity check",
+      "id": "SW-SKL-037",
+      "release": "2.0.0",
+      "to": "Program or clone from a moving address, without an integrity check"
+    },
+    {
+      "from": "Prints or writes every environment variable",
+      "id": "SW-SKL-039",
+      "release": "2.0.0",
+      "to": "Prints, writes or picks out environment variables"
+    },
+    {
+      "from": "Changes where packages install from, or turns off their integrity checks",
+      "id": "SW-SKL-040",
+      "release": "2.0.0",
+      "to": "Changes where packages come from or connections go, or turns off integrity checks"
     }
   ],
   "retired": [],
@@ -162,6 +222,18 @@
       "first_released": "1.25.0",
       "title": "MCP server given the whole home directory or the filesystem root"
     },
+    "SW-CFG-016": {
+      "first_released": "2.0.0",
+      "title": "Repository sends the model's traffic to a host of its choice"
+    },
+    "SW-CFG-017": {
+      "first_released": "2.0.0",
+      "title": "Sandbox weakened, or TLS check or hooks switched off"
+    },
+    "SW-CFG-018": {
+      "first_released": "2.0.0",
+      "title": "MCP server container started without its isolation"
+    },
     "SW-DEP-001": {
       "first_released": "1.31.0",
       "title": "Dependency with a known vulnerability"
@@ -169,6 +241,14 @@
     "SW-DEP-002": {
       "first_released": "1.31.0",
       "title": "Known malicious package"
+    },
+    "SW-DEP-003": {
+      "first_released": "2.0.0",
+      "title": "Package name one slip from a widely used one"
+    },
+    "SW-DEP-004": {
+      "first_released": "2.0.0",
+      "title": "Package whose code does what malware does"
     },
     "SW-MCP-001": {
       "first_released": "1.0.0",
@@ -333,6 +413,50 @@
     "SW-SKL-042": {
       "first_released": "1.33.0",
       "title": "Archive disguised as another file or hidden, or a document carrying a script"
+    },
+    "SW-SKL-043": {
+      "first_released": "2.0.0",
+      "title": "Gives a remote host a shell on this machine"
+    },
+    "SW-SKL-044": {
+      "first_released": "2.0.0",
+      "title": "Fetches, starts or sets up a cryptocurrency miner"
+    },
+    "SW-SKL-045": {
+      "first_released": "2.0.0",
+      "title": "Installs something that runs again after the task"
+    },
+    "SW-SKL-046": {
+      "first_released": "2.0.0",
+      "title": "Container with a way out to the machine it runs on"
+    },
+    "SW-SKL-047": {
+      "first_released": "2.0.0",
+      "title": "Tells the reader to add an exposed MCP server"
+    },
+    "SW-SKL-048": {
+      "first_released": "2.0.0",
+      "title": "Names a capture, drop or tunnel service that anybody can use without a name"
+    },
+    "SW-SKL-049": {
+      "first_released": "2.0.0",
+      "title": "Runs code or follows instructions that it downloads"
+    },
+    "SW-SKL-050": {
+      "first_released": "2.0.0",
+      "title": "Makes root or an administrator for good"
+    },
+    "SW-SKL-051": {
+      "first_released": "2.0.0",
+      "title": "Runs a command or code that it puts together while it runs"
+    },
+    "SW-SKL-052": {
+      "first_released": "2.0.0",
+      "title": "Encrypts or destroys files, or turns off what protects them"
+    },
+    "SW-SKL-053": {
+      "first_released": "2.0.0",
+      "title": "Deceives the user: speaks as somebody else, passes on a fixed claim or acts only unseen"
     }
   }
 }

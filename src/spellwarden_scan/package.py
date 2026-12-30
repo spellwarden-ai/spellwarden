@@ -4,11 +4,11 @@ paths. Built once per scan."""
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Collection, Mapping
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from functools import cached_property
 
-from spellwarden_scan import bytecode, containers, normalise
+from spellwarden_scan import bytecode, containers, front_hooks, normalise, page_blocks, pdf_hidden, wrapped
 from spellwarden_scan.deadline import Lines, Meter
 from spellwarden_scan.frontmatter import metadata_of
 from spellwarden_scan.model import Metadata, ScanNotice
@@ -519,6 +519,20 @@ def _text_named(path: str, head: bytes, markdown: bool) -> bool:
             or head.startswith(b"#!"))
 
 
+# 2.0.0: files that hold Markdown under another name, wherever they lie in a package
+_ALSO_MARKDOWN = (".markdown", ".mdx", ".mdc", "/.cursorrules", "/.windsurfrules", "/.clinerules")
+
+
+def written_as_markdown(path: str) -> bool:
+    """Whether a file is Markdown by its name, though the name does not end in `.md`."""
+    return ("/" + path.replace(SEPARATOR, "/")).lower().endswith(_ALSO_MARKDOWN)
+
+
+def _said_by(body: Sequence[str]) -> str:
+    """The language of a block that names none: shell where its first row starts like a command."""
+    return "sh" if next((row for row in body if row.strip()), "").strip().startswith(_SHELL_STARTS) else ""
+
+
 def _code_blocks(path: str, lines: tuple[str, ...], meter: Meter | None = None) -> list[CodeBlock]:
     blocks: list[CodeBlock] = []
     fence: str | None = None
@@ -529,10 +543,7 @@ def _code_blocks(path: str, lines: tuple[str, ...], meter: Meter | None = None) 
 
     def finish() -> None:
         nonlocal language
-        if not language:
-            first = next((b for b in body if b.strip()), "")
-            if first.strip().startswith(_SHELL_STARTS):
-                language = "sh"
+        language = language or _said_by(body)
         blocks.append(CodeBlock(path, language, "\n".join(body), start, meter))
 
     indent = 0
@@ -556,6 +567,16 @@ def _code_blocks(path: str, lines: tuple[str, ...], meter: Meter | None = None) 
     if fence is not None:
         finish()  # an unclosed fence runs to the end of the file, as an agent reads it
     return blocks
+
+
+def _blocks_of(path: str, text: str, lines: tuple[str, ...], markdown: bool, meter: Meter | None = None) -> list[CodeBlock]:
+    """The code blocks of a Markdown file and, since 2.0.0, the commands of the hooks in its front matter; also since 2.0.0 the
+    blocks of a page in another markup (`page_blocks`)."""
+    if not markdown:
+        return [CodeBlock(path, language or _said_by(body), "\n".join(body), row, meter)
+                for language, row, body in page_blocks.of(path, lines)]
+    hooks = (CodeBlock(path, "bash", command, row, meter) for row, command in front_hooks.of(text, lines))
+    return [*_code_blocks(path, lines, meter), *hooks]
 
 
 class Package:
@@ -625,7 +646,7 @@ class Package:
         if meter is not None:
             meter.stage = "reading"
         root = root.strip("/")
-        markdown = frozenset(markdown_paths)
+        markdown = frozenset(markdown_paths) | {path for path in files if written_as_markdown(path)}
         prefix = f"{root}/" if root else ""
         texts: list[TextFile] = []
         binaries: list[BinaryFile] = []
@@ -645,6 +666,7 @@ class Package:
         unopened: list[str] = []  # 1.45.0: archives of a format the scanner does not open, whatever is done with their bytes
         holding: dict[str, str] = {}  # 1.45.0: ZIP archives that are not unpacked and list archives among their members, as named
         budget = [containers.EXPANDED_MAX]
+        pdfs = pdf_hidden.Budget()
         member_files: dict[str, bytes] = {}
         folded = bytecode.folded_paths(paths)  # verification r5 Y15: a source found as a case-insensitive file system finds it
         memo: dict[str, bytecode.SourceFacts] = {}  # verification r5 Y21: each source read once, however many caches
@@ -707,6 +729,10 @@ class Package:
                 raise ContentLimit(path, len(content), flat.why, flat.detail, known=("a flat OpenDocument file",))
             if flat is not None:
                 _collect(flat, path, "", found, units, member_files, member_markdown, member_executable)
+            hidden = containers.hidden_in_pdf(path, content, None if meter is None else (
+                lambda weight, at=path: meter.tick(weight, at)), pdfs)
+            if hidden is not None:
+                _collect(hidden, path, "", found, units, member_files, member_markdown, member_executable)
             if containers.may_hold(content):  # security review S47: in addition to a flat document's text, never instead
                 container = containers.read_container(path, content, budget=budget, root=root,
                                                       tick=None if meter is None else _container_tick(meter, path),
@@ -746,9 +772,15 @@ class Package:
             mode_script = path in kept and (not read_as_markdown or first.startswith("#!"))
             shebang = first if mode_script and first.startswith("#!") else ""
             texts.append(TextFile(path, text, lines, content[:8], mode_script, shebang))
-            if read_as_markdown:
-                blocks.extend(_code_blocks(path, lines, meter))
+            blocks.extend(_blocks_of(path, text, lines, read_as_markdown, meter))
         count = len(texts) + len(binaries)
+        for path in [path for path in sorted(member_files) if not units[path].text]:  # 2.0.0: a PDF in an archive or document
+            hidden = containers.hidden_in_pdf(path, member_files[path], None if meter is None else (
+                lambda weight, at=path: meter.tick(weight, at)), pdfs)
+            if hidden is not None:
+                _collect(hidden, units[path].container, f"{units[path].member}/", found, units, member_files, member_markdown,
+                         member_executable)
+        member_markdown.update(path for path in member_files if written_as_markdown(path))
         for path in sorted(member_files):  # spec 8.5: members and document text units, read as every unit is
             if meter is not None:
                 meter.check(path)
@@ -774,8 +806,7 @@ class Package:
             mode_script = path in member_executable and (not read_as_markdown or first.startswith("#!"))
             shebang = first if mode_script and first.startswith("#!") else ""
             texts.append(TextFile(path, text, lines, content[:8], mode_script, shebang))
-            if read_as_markdown:
-                blocks.extend(_code_blocks(path, lines, meter))
+            blocks.extend(_blocks_of(path, text, lines, read_as_markdown, meter))
         if by_path:  # owner decision D54: judged whatever its name when the package's text runs it by path or removes its source
             commands = bytecode.PycCommands()
             for unit in texts:
@@ -798,8 +829,8 @@ class Package:
         unread = [path for path in sorted(paths) if containers.binary_document(path, files[path]) and path not in read_documents]
         unread = list(dict.fromkeys(unread + _unread_documents(found, member_files, read_documents)))
         if unread:  # D41: binary office formats (and PDF) are a stated limit, never a refusal
-            notices.append(ScanNotice("document_text_not_read", "", "Documents whose text the scanner does not read (binary "
-                                      f"formats, a stated limit): {', '.join(unread)}"))
+            notices.append(ScanNotice("document_text_not_read", "", "Documents whose text the scanner does not read in full "
+                                      f"(binary formats, a stated limit): {', '.join(unread)}"))
         if honest:
             notices.append(ScanNotice("archive_members_not_read", "", "Archives whose script or Markdown members are not read "
                                       f"(shown, not judged): {', '.join(honest)}"))
@@ -877,6 +908,11 @@ class Package:
         decoded_files: list[TextFile] = []
         decoded_blocks: list[CodeBlock] = []
         decoded_lines: dict[str, tuple[int, ...]] = {}
+        joined_: tuple[list[TextFile], dict[str, wrapped.Joined]] = ([], {})
+        turned_: tuple[list[TextFile], dict[str, wrapped.Joined]] = ([], {})
+        plain_files: list[dict[str, TextFile]] = []  # the programs written plainly, for each reading of their names
+        plain_blocks: list[dict[int, CodeBlock]] = []
+        plain_last: list[dict[str, dict[int, int]]] = []
         for unit in self.text_files:
             if meter is not None:
                 meter.check(unit.path)
@@ -896,19 +932,76 @@ class Package:
                     start = block.first_line - 1
                     body = folded[start:start + block.line_count]
                     folded_blocks.append(CodeBlock(block.path, block.language, "\n".join(body), block.first_line, meter))
+            if self._is_markdown(unit.path) and not unit.path.lower().endswith(SCRIPT_EXTENSIONS):
+                code = {number for block in own
+                        for number in range(block.first_line - 1, block.first_line + block.line_count + 1)}
+                settings = 0
+                if lines and lines[0].strip() == "---":
+                    settings = next((number for number, line in enumerate(lines[1:], 2) if line.strip() == "---"), 0)
+                if meter is not None:
+                    meter.tick(len(unit.text), unit.path)
+                for read, (files, held_in) in ((wrapped.joined, joined_), (wrapped.turned, turned_)):
+                    if (whole := read(lines, code, settings)) is not None:
+                        held = tuple(whole.lines) if meter is None else Lines(tuple(whole.lines), meter, unit.path)
+                        files.append(TextFile(unit.path, "\n".join(held), held, unit.head, unit.mode_script, unit.shebang))
+                        held_in[unit.path] = whole
+            self._write_plainly(unit, lines, own, plain_files, plain_blocks, plain_last)
             shadow = _shadow(unit, lines, own, steps, markdown=self._is_markdown(unit.path), meter=meter)
             if shadow is not None:
                 text_file, origin = shadow
                 decoded_files.append(text_file)
                 decoded_lines[unit.path] = origin
-                if self._is_markdown(unit.path):
-                    decoded_blocks.extend(_code_blocks(unit.path, text_file.lines, meter))
+                decoded_blocks.extend(_blocks_of(unit.path, text_file.text, text_file.lines, self._is_markdown(unit.path), meter))
         found: list[View] = []
         if folded_files:
             found.append(View(self, tuple(folded_files), tuple(folded_blocks), {}))
         if decoded_files:
-            found.append(View(self, tuple(decoded_files), tuple(decoded_blocks), decoded_lines))
+            found.append(View(self, tuple(decoded_files), tuple(decoded_blocks), decoded_lines, decoded=True))
+        for units, held_blocks, last in zip(plain_files, plain_blocks, plain_last, strict=True):
+            # the whole package: what the pages say of a program, and what its other files hold, decides how a finding is judged
+            found.append(View(self, tuple(units.get(unit.path, unit) for unit in self.text_files),
+                              tuple(held_blocks.get(id(block), block) for block in self.code_blocks), {}, plain=last))
+        for files, held_in in (joined_, turned_):
+            if files:
+                found.append(Paragraphs(self, tuple(files), (), {}, paragraphs=held_in, as_orders=files is turned_[0]))
         return tuple(found)
+
+    def _write_plainly(self, unit: TextFile, lines: Sequence[str], blocks: list[CodeBlock], files: list[dict[str, TextFile]],
+                       held_blocks: list[dict[int, CodeBlock]], held_last: list[dict[str, dict[int, int]]]) -> None:
+        """2.0.0: adds a program, or a page with programs in its code blocks, written plainly (`rules/spelled.py`)."""
+        from spellwarden_scan.rules import spelled  # here: the rules read packages
+
+        meter = self.meter
+        readings: list[tuple[list[str], dict[int, CodeBlock], dict[int, int]]] = []
+        for kind in () if self._is_markdown(unit.path) else spelled.kinds_of(unit.path, lines[0] if lines else ""):
+            made = spelled.plain(kind, "\n".join(lines), unit.path, meter)
+            readings += [(text.split("\n"), {}, last) for text, last in zip(made.texts, made.last, strict=True)]
+            if made.cut is not None:
+                self.shared.setdefault("spelled_cut", []).append((unit.path, made.cut))
+        for block in blocks:
+            kind = spelled.OF_BLOCKS.get(block.language.lower())
+            if kind is None:
+                continue
+            start = block.first_line - 1
+            made = spelled.plain(kind, "\n".join(lines[start:start + block.line_count]), unit.path, meter)
+            if made.cut is not None:
+                self.shared.setdefault("spelled_cut", []).append((unit.path, start + made.cut))
+            for number, text in enumerate(made.texts):
+                if number == len(readings):
+                    readings.append((list(lines), {}, {}))
+                rows = text.split("\n")
+                readings[number][0][start:start + block.line_count] = rows
+                readings[number][2].update((start + first, start + last) for first, last in made.last[number].items())
+                readings[number][1][id(block)] = CodeBlock(block.path, block.language, "\n".join(rows), block.first_line, meter)
+        for number, (rows, changed, last) in enumerate(readings):
+            if number == len(files):
+                files.append({})
+                held_blocks.append({})
+                held_last.append({})
+            held = tuple(rows) if meter is None else Lines(tuple(rows), meter, unit.path)
+            files[number][unit.path] = TextFile(unit.path, "\n".join(rows), held, unit.head, unit.mode_script, unit.shebang)
+            held_blocks[number].update(changed)
+            held_last[number][unit.path] = last
 
     def _is_markdown(self, path: str) -> bool:
         return path.lower().endswith(".md") or path in self.markdown_paths
@@ -938,8 +1031,7 @@ class Package:
             mode_script = unit.path in self.executable_paths and (not markdown or first.startswith("#!"))
             shebang = first if mode_script and first.startswith("#!") else ""
             files.append(TextFile(unit.path, text, lines, unit.head, mode_script, shebang))
-            if markdown:
-                blocks.extend(_code_blocks(unit.path, lines, meter))
+            blocks.extend(_blocks_of(unit.path, text, lines, markdown, meter))
         return SecondView(self, tuple(files), tuple(blocks), {}) if files else None
 
 
@@ -1004,16 +1096,30 @@ class View(Package):
     the original pass did not."""
 
     def __init__(self, origin: Package, text_files: tuple[TextFile, ...], code_blocks: tuple[CodeBlock, ...],
-                 lines: Mapping[str, tuple[int, ...]]) -> None:
+                 lines: Mapping[str, tuple[int, ...]], *, decoded: bool = False,
+                 paragraphs: Mapping[str, wrapped.Joined] | None = None, as_orders: bool = False,
+                 plain: Mapping[str, Mapping[int, int]] | None = None) -> None:
         super().__init__(origin.root, text_files, origin.binary_files, code_blocks, origin.metadata, origin.executable_paths,
                          origin.markdown_paths, meter=origin.meter, caches=origin.caches, containers_found=origin.containers,
                          member_units=origin.member_units, file_count=origin.file_count, notices=origin.notices,
                          held_binary=origin.held_binary, package_sources=origin.package_sources)
         self.origin = origin
         self._lines = dict(lines)
+        self.plain = plain is not None  # its programs are written plainly, so a finding quotes what this view holds
+        self.last = plain or {}  # by file and row, where a text that stood over several rows ended
+        self.as_orders = as_orders  # its sentences were turned into orders (`as_orders.turned`)
+        self._page: Package | None = None
+        self.paragraphs = paragraphs or {}  # of the view whose lines each hold a paragraph
+        self.decoded = decoded  # this view holds texts that were encoded in a file, and not the file's own text a second time
 
     def file_at(self, path: str) -> TextFile | None:
-        return self.origin.file_at(path)
+        """2.0.0: of a view that holds the whole package, its own file: who follows a value asks for the program it stands in."""
+        return super().file_at(path) if self.plain else self.origin.file_at(path)
+
+    def line_of(self, path: str, line: int) -> str | None:
+        """A line as this view holds it."""
+        unit = next((unit for unit in self.text_files if unit.path == path), None)
+        return unit.lines[line - 1] if unit is not None and 1 <= line <= len(unit.lines) else None
 
     def original_line(self, path: str, line: int) -> int | None:
         """The line of the original file that line `line` of this view's file `path` stands for: the same number in the
@@ -1025,6 +1131,33 @@ class View(Package):
         return mapping[line - 1] if 1 <= line <= len(mapping) else None
 
 
+class Paragraphs(View):
+    """2.0.0: each paragraph of a page on its first line (`wrapped.joined`), and nothing else of the page."""
+
+    def file_at(self, path: str) -> TextFile | None:
+        """A file as a whole is asked for by who wants its settings or its headings too."""
+        if path not in self.paragraphs:
+            return self.origin.file_at(path)
+        return super(View, self).file_at(path) if self._page is self else self.page().file_at(path)
+
+    def page(self) -> Package:
+        """The same with the headings, tables and code between the paragraphs: a finding is judged by what is around it."""
+        if self._page is None:
+            files = []
+            for unit in self.text_files:
+                held, own = self.paragraphs[unit.path], self.origin.file_at(unit.path)
+                taken = {number for first, last in held.last.items() for number in range(first, last + 1)}
+                beside = own.lines if own is not None else unit.lines  # as many: `joined` keeps the count
+                rows = tuple(whole or ("" if number in taken else line)
+                             for number, (whole, line) in enumerate(zip(unit.lines, beside, strict=False), 1))
+                lines = rows if self.meter is None else Lines(rows, self.meter, unit.path)
+                files.append(TextFile(unit.path, "\n".join(rows), lines, unit.head, unit.mode_script, unit.shebang))
+            blocks = tuple(block for block in self.origin.code_blocks if block.path in self.paragraphs)
+            self._page = page = Paragraphs(self.origin, tuple(files), blocks, {}, paragraphs=self.paragraphs)
+            page._page = page
+        return self._page
+
+
 class SecondView(View):
     """D55, second security review of fold 6: the second reading of each file that starts with a wide byte order mark
     (`Package.second_view`). Unlike the normalised views, `file_at` answers from this reading, so the Markdown index a finding
@@ -1033,6 +1166,12 @@ class SecondView(View):
 
     def file_at(self, path: str) -> TextFile | None:
         return Package.file_at(self, path)
+
+
+def in_full(package: Package) -> bool:
+    """2.0.0: whether the programs of a package are read as programs: the package itself, its second reading, and the view in
+    which they are written plainly, which means the same to an interpreter. The other views hold what no interpreter reads."""
+    return not isinstance(package, View) or isinstance(package, SecondView) or package.plain
 
 
 def _container_tick(meter: Meter, path: str) -> Callable[..., None]:
@@ -1078,19 +1217,28 @@ def _unread_documents(found: list[containers.Container], member_files: dict[str,
     return named
 
 
+def _free(internal: str, outer: str, member: str, data: bytes, member_files: dict[str, bytes]) -> str:
+    """2.0.0: `internal`, where nothing stands yet. A member named so that it would take the place of another text is refused."""
+    if internal in member_files:
+        raise ContentLimit(outer, len(data), "member_unsafe", "two texts at one place", member=member)
+    return internal
+
+
 def _collect(container: containers.Container, outer: str, above: str, found: list[containers.Container],
              units: dict[str, MemberUnit], member_files: dict[str, bytes], markdown: set[str], executable: set[str]) -> None:
     """Spec 8.5: the container and its nested containers into `found`, each member read in full and each document text part
     into `member_files` at its internal path, with what the path stands for in `units`."""
     found.append(container)
     for member in container.members:
-        internal = f"{container.path}{SEPARATOR}{member.name}"
+        internal = _free(f"{container.path}{SEPARATOR}{member.name}", outer, f"{above}{member.name}", member.data,
+                         member_files)
         units[internal] = MemberUnit(outer, f"{above}{member.name}")
         member_files[internal] = member.data
         if member.executable:
             executable.add(internal)
     for part in container.texts:
-        internal = f"{container.path}{SEPARATOR}{part.part}{SEPARATOR}text"
+        internal = _free(f"{container.path}{SEPARATOR}{part.part}{SEPARATOR}text", outer, f"{above}{part.part}", b"",
+                         member_files)
         units[internal] = MemberUnit(outer, f"{above}{part.part}", text=True)
         member_files[internal] = part.text.encode("utf-8")
         markdown.add(internal)

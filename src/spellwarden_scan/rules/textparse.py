@@ -21,7 +21,8 @@ GRAMMARS = ("bash", "python", "javascript", "typescript", "tsx")
 _LANGUAGES: dict[str, Any] = {}
 _NEWLINE = re.compile(r"\r\n|\r")
 PARSE_SECONDS = 5.0  # the longest one parse runs when the scan has no deadline of its own: a grammar can read some lines in quadratic time
-_CHUNK = 2**12  # bytes handed to the parser at a time: a node's `.text` reads back one chunk too, so a small chunk keeps it cheap
+_CHUNK = 2**10  # bytes handed to the parser at a time
+_WORD = 2**7  # and to a node that is asked for its text, most of which are a name or a word: each step reads as many bytes, however short the text
 
 
 class ParserUnavailable(RuntimeError):
@@ -74,6 +75,50 @@ def clean(text: str) -> str:
     return _NEWLINE.sub("\n", text) if "\r" in text else text
 
 
+# 2.0.0: `\\rm x` at the start of a row is `rm` without its alias; the Bash grammar takes the stroke for a continuation of the row above
+_STROKE = re.compile(rb"(?m)^[ \t]*(\\)(?=[A-Za-z_][\w.-]*(?:[ \t;|&]|$))")
+# what holds text or a list of words, where such a row begins no command, and what holds commands again inside it
+_HOLDS_TEXT = frozenset(("string", "raw_string", "ansi_c_string", "translated_string", "heredoc_body", "heredoc_content", "heredoc_redirect", "array", "comment"))
+_HOLDS_COMMANDS = frozenset(("command_substitution", "process_substitution"))
+
+
+# the grammar needs the square of the number of such marks in a row: 15 KB of `)` take half a second
+_RUN_OF_MARKS = re.compile(r"[)<>|]{64}")
+
+
+def slow_alone(line: str) -> bool:
+    """A line with so many marks in a row that nobody reads it a second time by itself: the text it stands in is parsed as a whole, unchanged."""
+    return _RUN_OF_MARKS.search(line) is not None
+
+
+def _without_strokes(data: bytes, root: Any, meter: Meter | None, path: str) -> bytes:
+    """`data` with a space for the stroke of each row that begins a command so, as the first tree of the text shows it; `data` itself when there is none."""
+    strokes = [match.start(1) for match in _STROKE.finditer(data)]
+    if not strokes:
+        return data
+    changed = bytearray(data)
+    around: list[tuple[int, str]] = []  # the ends and kinds of what is open, the innermost last
+    comments: set[int] = set()  # where a comment ends
+    nodes = ((node.start_byte, node.end_byte, node.type) for node in walk(root, meter, path) if node.type in _HOLDS_TEXT or node.type in _HOLDS_COMMANDS)
+    held = next(nodes, None)
+    for at in strokes:
+        while held is not None and held[0] <= at:
+            while around and around[-1][0] <= held[0]:
+                around.pop()
+            around.append((held[1], held[2]))
+            if held[2] == "comment":
+                comments.add(held[1])
+            held = next(nodes, None)
+        while around and around[-1][0] <= at:
+            around.pop()
+        row = data.rfind(b"\n", 0, at)
+        above = row - len(data[max(0, row - _CHUNK):max(0, row)]) + len(data[max(0, row - _CHUNK):max(0, row)].rstrip(b"\\"))
+        goes_on = row > 0 and (row - above) % 2 == 1 and row not in comments
+        if not goes_on and not (around and around[-1][1] in _HOLDS_TEXT):
+            changed[at] = 0x20
+    return bytes(changed)
+
+
 def parse(grammar: str, text: str, path: str, meter: Meter | None, *, seconds: float | None = None):
     """The root node of `text` parsed with `grammar`. The deadline is read from the progress callback, once for every `_CHUNK`
     bytes handed over and at each call of the callback; a cancelled parse is `TimeLimit(path, "syntax_trees")`. Without a meter
@@ -82,23 +127,35 @@ def parse(grammar: str, text: str, path: str, meter: Meter | None, *, seconds: f
     import tree_sitter
 
     data = clean(text).encode("utf-8", "surrogatepass")
+    if data.count(0) > 1000:  # a text of another encoding, whose own reading is a text beside it: the grammars need the square of the zero bytes
+        data = data.replace(b"\0", b" ")
+    if grammar == "bash" and len(data) > 20_000 and not data.endswith(b"\n"):  # without it the grammar keeps every state to the end of the text (1 GB for 400 KB)
+        data += b"\n"
     parser = tree_sitter.Parser(language(grammar, path))
     previous = None
     if meter is not None:
         previous, meter.stage = meter.stage, "syntax_trees"
         meter.tick(len(data), path)
-
-    def read(offset: int, _point: object) -> bytes:
-        return data[offset:offset + _CHUNK]
-
     own = None if meter is not None else Deadline.after(PARSE_SECONDS if seconds is None else seconds)
     limit = meter.deadline if meter is not None else own
 
     def cancelled(*_state: object) -> bool:
         return limit.expired()
 
+    def tree_of(content: bytes) -> Any:
+        size = _CHUNK
+
+        def read(offset: int, _point: object) -> bytes:
+            return content[offset:offset + size]
+
+        root = parser.parse(read, progress_callback=cancelled).root_node
+        size = _WORD  # from here on it is asked for the text of single nodes only
+        return root
+
     try:
-        tree = parser.parse(read, progress_callback=cancelled)
+        root = tree_of(data)
+        if grammar == "bash" and b"\\" in data and (plain := _without_strokes(data, root, meter, path)) != data:
+            root = tree_of(plain)
     except ValueError:  # the parse was cancelled by the callback
         if limit.expired():
             raise TimeLimit(path, "syntax_trees") from None
@@ -106,23 +163,27 @@ def parse(grammar: str, text: str, path: str, meter: Meter | None, *, seconds: f
     finally:
         if meter is not None and previous is not None:
             meter.stage = previous
-    return tree.root_node
+    return root
 
 
 def walk(root: Any, meter: Meter | None = None, path: str | None = None) -> Iterator[Any]:
     """Every node under `root`, `root` first, in document order, without recursion (a tree can be nested deeper than the
     interpreter's stack). With a meter each node weighs one, so a walk meets the deadline."""
-    stack = [root]
+    cursor = root.walk()  # it keeps no node, where one keeps the list of its `children`
     previous = None
     if meter is not None:
         previous, meter.stage = meter.stage, "syntax_trees"
     try:
-        while stack:
-            node = stack.pop()
+        node = root
+        while True:
             if meter is not None:
                 meter.tick(1, path)
             yield node
-            stack.extend(reversed(node.children))
+            if not cursor.goto_first_child():
+                while not cursor.goto_next_sibling():
+                    if not cursor.goto_parent():
+                        return
+            node = cursor.node
     finally:
         if meter is not None and previous is not None:
             meter.stage = previous

@@ -7,6 +7,7 @@ import re
 from pathlib import Path
 
 from spellwarden_scan import RuleSet
+from manual import manual
 
 ROOT = Path(__file__).resolve().parents[1]
 NEW = ("SW-MCP-013", "SW-CFG-015")
@@ -78,7 +79,7 @@ def test_contributing_says_a_rule_that_is_not_a_skill_rule_is_measured_on_a_set_
 
 
 def test_the_readme_section_holds_the_markers_once_and_points_to_the_method():
-    text = _read("README.md")
+    text = manual()
     assert text.count("### Rules measured on a set of their own\n") == 1
     assert text.count("<!-- measured-sets:start -->\n") == 1 and text.count("<!-- measured-sets:end -->") == 1
     section = text[text.index("### Rules measured on a set of their own"):text.index("## Measured rates")]

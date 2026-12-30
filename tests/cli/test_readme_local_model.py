@@ -16,9 +16,10 @@ from fake_model import FakeModel
 
 from spellwarden_cli import model_client
 from spellwarden_scan import analyzer
+from manual import manual
 
 ROOT = Path(__file__).resolve().parents[2]
-README = (ROOT / "README.md").read_text(encoding="utf-8").replace("\r\n", "\n")
+README = manual()
 RECORDED = ROOT / "tests" / "fixtures" / "analyzer" / "gpt-oss-20b.recorded.json"
 ENDPOINT = "http://127.0.0.1:11434/v1"
 HEADING = "#### A local model without an account\n"
@@ -116,9 +117,10 @@ def test_a_recorded_reply_of_the_real_model_is_read_as_it_was(run_cli, make_repo
     assert {"status": entry["status"], "reason": entry.get("reason"), "issues": issues} == recorded["expected"]
 
 
-def test_the_rates_of_the_local_model_are_in_all_places_or_in_none():
+def test_the_rates_of_the_local_model_are_in_all_places_or_in_none(monkeypatch):
     """The place kept for the measurement's result: the entry of `analyzer.MEASURED_MODELS`, the README's table row and the
     recipe's bullet are filled together, and the marker then goes."""
+    monkeypatch.setattr(analyzer, "MEASURED_VERSION", analyzer.ANALYZER_VERSION)  # as if the rates were of this version
     variant = commands()[-1][-1]
     key = analyzer.is_measured(variant)
     rows = [line for line in README.splitlines() if line.startswith("| ") and "gpt-oss" in line and "%" in line]

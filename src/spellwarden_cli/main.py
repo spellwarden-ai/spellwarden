@@ -22,7 +22,7 @@ from spellwarden_cli.output import FORMATS, attestation, markdown, write_stdout
 from spellwarden_cli.presets import PRESETS
 from spellwarden_cli.report import LockState, Notice, Report
 from spellwarden_cli.secret import Credentials, Secret, read_credentials, take_secret
-from spellwarden_cli.settings import FAIL_ON, Flags, SettingsError, load_settings
+from spellwarden_cli.settings import FAIL_ON, RECOMMENDED, Flags, SettingsError, load_settings
 
 
 MODEL_KEY_VARIABLE = "SPELLWARDEN_MODEL_KEY"  # 1.17.0 (spec 11.3): the analyzer's key, from the environment only
@@ -85,7 +85,9 @@ def _add_scan(commands) -> None:
                       help="text (default), json, sarif, markdown, gitlab-codequality, cyclonedx, html, attestation, "
                            "attestation-predicate, attestation-type or attestation-subjects; repeatable")
     scan.add_argument("--output", action=_OutputAction, metavar="FILE", help="the file the preceding --format writes")
-    scan.add_argument("--fail-on", choices=FAIL_ON, default=None, help="fail at this severity or worse (default: high)")
+    scan.add_argument("--fail-on", choices=FAIL_ON, default=None,
+                      help="fail at this severity or worse; recommended (the default) fails at high or worse, and in "
+                      "skills and instruction files also on a finding shown at medium")
     # 1.18.0: the severities of named rules (`presets.ROWS`); no preset, or balanced, is the scanner's behaviour without presets
     scan.add_argument("--preset", choices=PRESETS, default=None,
                       help="strict, balanced or low-noise: raise or lower named rules (default: none, each rule's own)")
@@ -105,10 +107,18 @@ def _add_scan(commands) -> None:
                           help="accept the findings of lines Spellwarden reviewed as harmless (the default)")
     reviewed.add_argument("--no-reviewed", dest="reviewed", action="store_false",
                           help="count the findings of reviewed lines like any other finding")
+    can_do = scan.add_mutually_exclusive_group()
+    can_do.add_argument("--capabilities", dest="capabilities", action="store_true", default=None,
+                        help="add what each skill can do to the reports: the programs it starts, the hosts it reaches, the files "
+                             "outside its folder, the variables, packages and tools it names (facts, never findings)")
+    can_do.add_argument("--no-capabilities", dest="capabilities", action="store_false")
     # 1.34.0 (engine 1.34.0 spec 5): the package sources the organisation accepts for SW-SKL-040
     scan.add_argument("--package-source", dest="package_sources", action="append", default=None, metavar="URL",
                       help="a package source your organisation accepts for SW-SKL-040, https://host or https://host/path-prefix "
                            "(repeatable; SPELLWARDEN_PACKAGE_SOURCES, comma separated, and the key package_sources do the same)")
+    scan.add_argument("--model-host", dest="model_hosts", action="append", default=None, metavar="HOST",
+                      help="a host your organisation sends its model traffic to, so SW-CFG-016 does not report it "
+                           "(repeatable; SPELLWARDEN_MODEL_HOSTS, comma separated, and the key model_hosts do the same)")
     # 1.31.0 (engine 1.31.0 spec 5.1): known vulnerabilities and malicious packages; off unless one of these is given
     osv = scan.add_mutually_exclusive_group()
     osv.add_argument("--osv", dest="osv", action="store_true", default=None,
@@ -162,6 +172,17 @@ def _add_scan(commands) -> None:
                       help="follow a linked directory in an instruction folder and judge its files under the link's path, and "
                            "read an instruction file that is a link to a link (off by default; give lock and baseline the same "
                            "argument)")
+    scan.add_argument("--follow-references", action="store_true",
+                      help="fetch the text files and scripts on other hosts that a skill or an instruction file tells the agent "
+                           "to follow or run, and judge them too (off by default: it makes network calls)")
+    scan.add_argument("--inspect-packages", action="store_true",
+                      help="fetch the npm and PyPI packages that lock files and server launches pin, compare each with its "
+                           "hash and judge what its code does when it is installed or started (off by default: it makes "
+                           "network calls)")
+    scan.add_argument("--assume-public-registry", action="store_true",
+                      help="with --inspect-packages: ask npm's and PyPI's own registry also for packages whose file names no "
+                           "registry (pnpm-lock.yaml, requirements.txt, launch lines); without it they are only counted, so that "
+                           "the name of a private package stays here")
     # 1.24.0 (speed and deadline spec 10.1): a limit on the engine's reading of skills and instruction files, and on the
     # judging of what a probed server sent, where reaching it is a notice and not exit 2; there is no
     # environment variable and no settings key for it, so a file in the repository cannot raise or remove it
@@ -172,13 +193,17 @@ def _add_scan(commands) -> None:
     # 1.17.0 (Phase 4 batch B spec 11.3): the model-assisted analyzer, off by default; the key comes from
     # SPELLWARDEN_MODEL_KEY only, never a flag
     scan.add_argument("--analyze", action="store_true",
-                      help="also send each skill's SKILL.md and scripts, the instruction files, the hook commands and, with "
+                      help="also send each skill's text files, the instruction files, the hook commands and, with "
                            "--probe, the MCP servers' descriptions to your model endpoint for an advisory review")
-    scan.add_argument("--model-endpoint", metavar="URL", help="with --analyze: your OpenAI-compatible endpoint")
-    scan.add_argument("--model", metavar="NAME", help="with --analyze: the model name the endpoint expects")
+    scan.add_argument("--opinions", action="store_true",
+                      help="also ask your model endpoint for a second opinion on each SW-SKL finding at medium or above: likely "
+                           "real, likely harmless or cannot tell; a note beside the finding, which changes no result")
+    scan.add_argument("--model-endpoint", metavar="URL", help="with --analyze or --opinions: your OpenAI-compatible endpoint")
+    scan.add_argument("--model", metavar="NAME", help="with --analyze or --opinions: the model name the endpoint expects")
     scan.add_argument("--analyze-max-bytes", type=int, metavar="N",
                       help="with --analyze: the bound of what one skill, or one other item, may send (default 120000)")
-    scan.add_argument("--analyze-cache", metavar="DIR", help="with --analyze: keep analysed results in DIR and reuse them")
+    scan.add_argument("--analyze-cache", metavar="DIR",
+                      help="with --analyze or --opinions: keep the model's results in DIR and reuse them")
     talk = scan.add_mutually_exclusive_group()
     talk.add_argument("--quiet", action="store_true", help="print only the requested outputs and errors")
     talk.add_argument("--verbose", action="store_true", help="print network events and timings to stderr")
@@ -263,7 +288,7 @@ def _scan_report(args: argparse.Namespace, context, credentials: Credentials,
     from spellwarden_cli import ci
 
     as_of = args.as_of or datetime.now(UTC).date()
-    fail_on = args.fail_on or "high"
+    fail_on = args.fail_on or RECOMMENDED
     root = os.path.abspath(args.path)
     caller = tuple(getattr(args, "notices", ()))
     if not os.path.isdir(root):
@@ -272,8 +297,9 @@ def _scan_report(args: argparse.Namespace, context, credentials: Credentials,
     flags = Flags(fail_on=args.fail_on, probe=args.probe, probe_private=args.probe_private,
                   telemetry=False if args.no_telemetry else None, upload=args.upload, preset=getattr(args, "preset", None),
                   osv=getattr(args, "osv", None), osv_db=getattr(args, "osv_db", None),
-                  reviewed=getattr(args, "reviewed", None),
+                  reviewed=getattr(args, "reviewed", None), capabilities=getattr(args, "capabilities", None),
                   package_sources=tuple(args.package_sources) if getattr(args, "package_sources", None) else None,
+                  model_hosts=tuple(args.model_hosts) if getattr(args, "model_hosts", None) else None,
                   advisories_live=getattr(args, "advisories_live", None))
     log = _stderr if args.verbose else run._silent
     api_url, overridden = api.api_url(os.environ, log)  # the ignore line is api_url's own
@@ -327,8 +353,12 @@ def _scan_report(args: argparse.Namespace, context, credentials: Credentials,
                               env=dict(os.environ), log=log, context=context, revision=source, credentials=credentials,
                               api_url=api_url if overridden and staged is None else None,
                               as_of_given=args.as_of is not None, scope=scope, config=args.config,
-                              analyze=_analyze_options(args, model_key), staged=staged,
+                              analyze=_analyze_options(args, model_key),
+                              opinions=_analyze_options(args, model_key, "opinions"), staged=staged,
                               follow_links=getattr(args, "follow_links", False),
+                              follow_references=getattr(args, "follow_references", False),
+                              inspect_packages=getattr(args, "inspect_packages", False),
+                              assume_public_registry=getattr(args, "assume_public_registry", False),
                               time_limit=getattr(args, "time_limit", None), osv_cache=getattr(args, "osv_cache", None),
                               source=(args.repo, args.commit) if getattr(args, "repo", None) is not None else None,
                               advisories_cache=getattr(args, "advisories_cache", None),
@@ -347,9 +377,10 @@ def _scan_report(args: argparse.Namespace, context, credentials: Credentials,
     return report, telemetry
 
 
-def _analyze_options(args: argparse.Namespace, key: Secret | None):
-    """The `AnalyzeOptions` of `--analyze`, None without it (then `analysis` is not imported: spec 11.3, off by default)."""
-    if not getattr(args, "analyze", False):
+def _analyze_options(args: argparse.Namespace, key: Secret | None, flag: str = "analyze"):
+    """The `AnalyzeOptions` of `--analyze` or `--opinions`, None without it
+    (then `analysis` is not imported: spec 11.3, off by default)."""
+    if not getattr(args, flag, False):
         return None
     from spellwarden_cli import analysis  # here: only a scan with --analyze imports it
 
@@ -482,15 +513,17 @@ def _analyze_problem(args: argparse.Namespace) -> str | None:
     """Phase 4 batch B spec 11.3: what `--analyze` and its flags need, as argparse would word a usage error."""
     flags = (("--model-endpoint", args.model_endpoint is not None), ("--model", args.model is not None),
              ("--analyze-max-bytes", args.analyze_max_bytes is not None), ("--analyze-cache", args.analyze_cache is not None))
+    asked = "--analyze" if args.analyze else "--opinions"
     if not args.analyze:
         for flag, given in flags:
-            if given:
+            if given and (flag == "--analyze-max-bytes" or not args.opinions):
                 return f"{flag} needs --analyze"
-        return None
+        if not args.opinions:
+            return None
     if args.user:
-        return "--analyze reads a repository's skills and cannot be used with --user"
+        return f"{asked} reads a repository's skills and cannot be used with --user"
     if args.model_endpoint is None or not args.model:
-        return "--analyze needs --model-endpoint and --model"
+        return f"{asked} needs --model-endpoint and --model"
     from spellwarden_cli.model_client import endpoint_problem  # under --analyze only
 
     problem = endpoint_problem(args.model_endpoint)
@@ -552,6 +585,8 @@ def _usage_problem(args: argparse.Namespace, outputs: list[tuple[str, str | None
     for flag, given in (("PATH", args.path is not None), ("--locked", args.locked), ("--baseline", args.baseline is not None),
                         ("--config", args.config is not None), ("--preset", getattr(args, "preset", None) is not None),
                         ("--follow-links", getattr(args, "follow_links", False)),
+                        ("--follow-references", getattr(args, "follow_references", False)),
+                        ("--inspect-packages", getattr(args, "inspect_packages", False)),
                         ("--time-limit", getattr(args, "time_limit", None) is not None),
                         ("--osv", getattr(args, "osv", None) is not None),
                         ("--osv-db", getattr(args, "osv_db", None) is not None),

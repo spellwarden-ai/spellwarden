@@ -326,8 +326,9 @@ class Aids:
     """Spec 6: the climbing aids of one tree, built once for it: the parent index (at the first need) and the memo `unit_of`
     records the units it finds in. A `Source` and every adapter read from it share one."""
 
-    def __init__(self, root: Any, meter: Any = None, path: str | None = None) -> None:
+    def __init__(self, root: Any, meter: Any = None, path: str | None = None, nodes: list[Any] | None = None) -> None:
         self.root, self.meter, self.path = root, meter, path
+        self.nodes = nodes  # the named ones of the tree in document order, read by the adapters; None where no source gave them
         self.memo: dict = {}
         self._index: dict[int, Any] | None = None
 
@@ -342,7 +343,7 @@ def aids_of(source: textmap.Source, meter: Any = None) -> Aids:
     """The aids of `source`'s tree, made at the first ask and kept on the source."""
     found = getattr(source, "_aids", None)
     if found is None:
-        found = Aids(source.root, meter if meter is not None else source.meter, source.path)
+        found = Aids(source.root, meter if meter is not None else source.meter, source.path, source.kept())
         source._aids = found  # type: ignore[attr-defined]
     return found
 
@@ -475,7 +476,7 @@ class PythonAdapter(_Metered, textlink.Adapter):
     def __init__(self, root: Any, meter: Any, path: str, aids: Aids | None = None) -> None:
         super().__init__(root)
         self._meter, self._where, self._aids = meter, path, aids
-        self.nodes = list(textread.descendants(root, meter=meter, path=path))
+        self.nodes = textread.named_nodes(root, meter, path) if aids is None or aids.nodes is None else aids.nodes
         self.aliases: dict[str, str] = {}
         self.functions: dict[str, Any] = {}
         self.nested: list[tuple[Any, str]] = []
@@ -1096,7 +1097,7 @@ class JavaScriptAdapter(_Metered, textlink.Adapter):
     def __init__(self, root: Any, meter: Any, path: str, aids: Aids | None = None) -> None:
         super().__init__(root)
         self._meter, self._where, self._aids = meter, path, aids
-        self.nodes = list(textread.descendants(root, meter=meter, path=path))
+        self.nodes = textread.named_nodes(root, meter, path) if aids is None or aids.nodes is None else aids.nodes
         self.functions: dict[str, Any] = {}
         self.nested: list[tuple[Any, str]] = []
         self.doubtful: set[tuple[int, int]] = set()  # the nested commands that hold a hole of unknown text (X12): never high
@@ -1270,32 +1271,31 @@ class JavaScriptAdapter(_Metered, textlink.Adapter):
 
     def dotted(self, node: Any) -> str | None:
         """`process.env` of a member chain with each name escape-decoded, a `process` that `require` or an import gave another
-        name, and `require("process")` itself; None for anything else."""
-        kind = node.type
-        if kind == "identifier":
-            name = textread.js_identifier(node)
-            return self.aliases.get(name, name)
-        if kind == "call_expression":
-            return "process" if self._required(node) else None
-        if kind == "parenthesized_expression":
-            inner = textread.kids(node)
-            return self.dotted(inner[0]) if len(inner) == 1 else None
-        if kind in ("member_expression", "subscript_expression"):
-            base = _field(node, "object")
-            head = self.dotted(base) if base is not None else None
-            if head is None:
-                return None
-            if kind == "member_expression":
-                prop = _field(node, "property")
-                value = textread.js_identifier(prop) if prop is not None else None
+        name, and `require("process")` itself; None for anything else, and of a chain of more than `textread.NAME_PARTS` the last
+        parts behind `textread.UNREAD`."""
+        parts: list[str] = []
+        while node is not None and len(parts) <= textread.NAME_PARTS:
+            kind = node.type
+            if kind == "parenthesized_expression":
+                inner = textread.kids(node)
+                node = inner[0] if len(inner) == 1 else None
+            elif kind in ("member_expression", "subscript_expression"):
+                part = _field(node, "property" if kind == "member_expression" else "index")
+                value = None if part is None else textread.js_identifier(part) if kind == "member_expression" else textread.js_string(part)
+                if value is None:
+                    return None
+                parts.append(value)
+                node = _field(node, "object")
+            elif kind == "identifier" or kind == "call_expression" and self._required(node):
+                name = textread.js_identifier(node) if kind == "identifier" else "process"
+                head = self.aliases.get(name, name) if kind == "identifier" else name
+                for value in reversed(parts):
+                    # `globalThis.process` is `process` (spec 4's claimed forms): the global object adds no name of its own
+                    head = "process" if head == "globalThis" and value == "process" else f"{head}.{value}"
+                return head
             else:
-                index = _field(node, "index")
-                value = textread.js_string(index) if index is not None else None
-            if value is None:
                 return None
-            # `globalThis.process` is `process` (spec 4's claimed forms): the global object adds no name of its own
-            return "process" if head == "globalThis" and value == "process" else f"{head}.{value}"
-        return None
+        return ".".join([textread.UNREAD, *reversed(parts)]) if node is not None else None
 
     def _forms(self) -> None:
         indexed: list[Any] = []
@@ -2269,13 +2269,14 @@ class ShellAdapter(_Metered, textlink.Adapter):
     def __init__(self, root: Any, meter: Any, path: str, shadowed: frozenset[str] = frozenset(), streams: Streams = INHERITED,
                  aids: Aids | None = None) -> None:
         super().__init__(root)
+        self._read: dict[Any, Cmd | None] = {}  # what `command` gave for a node of this tree
         self._meter, self._where, self._aids = meter, path, aids
         self.streams: dict[tuple[int, int], Streams] = {}  # `sh -c`, `bash -c`, `eval`: where the streams of the literal command go
         # where the output of a top-level command goes: `print` (the terminal), or `captured` or `discarded` when the text is a
         # literal command of a call whose stdout does not reach the terminal; and what the stderr of the text is
         self._top = {"captured": "captured", "discarded": "discarded"}.get(streams.stdout, "print")
         self._err = streams.stderr
-        self.nodes = list(textread.descendants(root, meter=meter, path=path))
+        self.nodes = textread.named_nodes(root, meter, path) if aids is None or aids.nodes is None else aids.nodes
         self.shadowed = shadowed  # filter names a function, alias or `PATH` change of the package may replace (spec 5.4)
         self.nested: list[tuple[Any, str]] = []
         self.doubtful: set[tuple[int, int]] = set()  # the nested commands read behind a name the reader cannot resolve (X2)
@@ -2333,7 +2334,9 @@ class ShellAdapter(_Metered, textlink.Adapter):
     # -- reading one command
     def command(self, node: Any) -> Cmd | None:
         """The command at `node` with the wrappers of spec 5.2 taken off (`env A=1 cmd`, `sudo -u x cmd`, `exec`, ...)."""
-        return textread.shell_command(node)
+        if node not in self._read:  # by the node, which keeps its tree: an `id` is given again when a tree is gone
+            self._read[node] = textread.shell_command(node)
+        return self._read[node]
 
     def _form_of(self, cmd: Cmd) -> tuple[str, str | None] | None:
         """`(kind, drop)` of a command that gives the environment, or None. `kind` is `whole` or `names`."""
@@ -3484,7 +3487,9 @@ def _source(source: textmap.Source, meter: Any, shadowed: frozenset[str], holdin
         yield from _floor(source, outer)
         return
     returned = streams.stdout != "inherited"  # the text of a call whose stdout is not the terminal's
-    adapter = _adapter(source, meter, shadowed, streams)
+    adapter, source._adapter = source._adapter, None
+    if adapter is None or source.lang == "bash" and (shadowed or streams != INHERITED):  # what another command stands for changes only the reading of a shell
+        adapter = _adapter(source, meter, shadowed, streams)
     if source._nested is None:
         source._nested = list(getattr(adapter, "nested", []))
         source._fresh = frozenset(getattr(adapter, "fresh", ()))
@@ -3608,7 +3613,7 @@ def nested_of(source: textmap.Source) -> list[tuple[Any, str]]:
     if not source.is_tree:
         return []
     if source._nested is None:
-        adapter = _adapter(source, source.meter, frozenset())
+        adapter = source._adapter = _adapter(source, source.meter, frozenset())  # `_source` goes on with it
         source._nested = list(getattr(adapter, "nested", []))
         source._fresh = frozenset(getattr(adapter, "fresh", ()))
     return source._nested

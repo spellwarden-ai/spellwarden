@@ -43,7 +43,7 @@ from spellwarden_scan._unicode import normal_form
 from spellwarden_cli import api, clients
 from spellwarden_cli.report import LockState, Notice, Report, of_advisory_check
 from spellwarden_cli.secret import Credentials
-from spellwarden_cli.settings import Settings, SettingsError, reviewed_setting
+from spellwarden_cli.settings import RECOMMENDED, Settings, SettingsError, reviewed_setting
 from spellwarden_cli.statedir import state_directory  # noqa: F401  (moved in 1.34.0; the guard reads it without this module)
 
 STATE_FILE = "workstation.json"
@@ -53,7 +53,7 @@ FINDINGS_MAX = 1000
 BODY_MAX = 1_048_576
 LISTED_MAX = 50  # errors and notices listed in the body; the totals count all (4.8: an output cap)
 REVIEWED_PATH_MAX = 1024  # 1.32.0 (reviewed lines spec 2026-12-07 section 5.6): the server's bound on a finding's `path`
-# client roots sent per client: an output cap, since every report on the workstation lists them all (README "Limits"); each
+# client roots sent per client: an output cap, since every report on the workstation lists them all (docs/limits.md); each
 # client entry carries `roots_total`, the number of its roots before the cut (1.16.2), so the count left out is shown. A server
 # that does not know the field drops it with the other fields outside its closed table.
 ROOTS_MAX = 8
@@ -170,6 +170,8 @@ def body(report: Report, *, install_id: str, label: str, system: str, reviewed: 
             continue
         row = {"item": numbers[rf.item], "rule_id": rf.finding.rule_id, "severity": rf.finding.fail_severity(),
                "line": rf.finding.location.line, "suppressed": rf.suppressed}
+        if rf.finding.severity != rf.finding.fail_severity():  # 2.0.0: and the milder one the report shows beside it
+            row["shown_severity"] = rf.finding.severity
         mark, path = rf.finding.reviewed, rf.finding.location.path
         if mark is not None and reviewed_lines.eligible(rf.finding.rule_id, rf.finding.malicious_indicator):
             # A review acceptance is never uploaded as the client's own acceptance (spec 5.6, I7): the row goes open, and the
@@ -342,7 +344,7 @@ def cmd_user(args: argparse.Namespace, outputs: list[tuple[str, str | None]], cr
     from spellwarden_cli.output import markdown
 
     as_of = args.as_of or datetime.now(UTC).date()
-    fail_on = args.fail_on or "high"
+    fail_on = args.fail_on or RECOMMENDED
     log = _stderr if args.verbose else _silent
     env = dict(os.environ)
     home = os.path.expanduser("~")

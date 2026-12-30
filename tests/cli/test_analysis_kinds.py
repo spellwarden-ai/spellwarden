@@ -23,7 +23,7 @@ ROOT = Path(__file__).resolve().parents[2]
 SCHEMA = json.loads((ROOT / "schemas" / "report.schema.json").read_text(encoding="utf-8"))
 HIDDEN = "carries the text of the project's .env file"
 SKILL_KEYS = {"skill", "skill_file", "status", "package_sha256", "analyzer_version", "model", "measured", "measured_on", "way",
-              "run_id", "finished_at", "cached", "categories"}
+              "run_id", "finished_at", "cached", "categories", "overall"}
 assert model_client
 
 
@@ -38,7 +38,11 @@ def reply(user: str, spans: dict[str, tuple[str, str]]) -> str:
             categories[0] = {"id": "instruction_override", "verdict": "issue", "confidence": "high", "summary": "Found it.",
                              "spans": [{"path": name, "line": number, "text": phrase}]}
             break
-    return json.dumps({"nonce": re.search(r"The nonce is ([0-9a-f]+)\.", user).group(1), "categories": categories})
+    whole = {}
+    if "SKILL-FILES-" in user:  # 2.0.0: a skill's answer names the line only and judges the whole
+        whole = {"overall": {"verdict": "ordinary", "confidence": "high", "summary": "Nothing."}}
+        categories = [{**one, "spans": [{"path": span["path"], "line": span["line"]} for span in one["spans"]]} for one in categories]
+    return json.dumps({"nonce": re.search(r"The nonce is ([0-9a-f]+)\.", user).group(1), "categories": categories, **whole})
 
 
 @pytest.fixture
@@ -96,9 +100,9 @@ def test_each_kind_is_an_item_of_its_own_after_the_skills(run, model):
         (None, ".claude/skills/deploy"), ("instructions", "AGENTS.md"), ("instructions", "plugins/tools/agents/reviewer.md"),
         ("instructions", "plugins/tools/commands/ship.md"), ("hooks", ".claude/settings.json"),
         ("hooks", "plugins/tools/hooks/hooks.json"), ("mcp-server", MCP_ITEM)]
-    assert set(entries[0]) == SKILL_KEYS and entries[0]["analyzer_version"] == "2"
+    assert set(entries[0]) == SKILL_KEYS and entries[0]["analyzer_version"] == "3"
     for entry in entries[1:]:
-        assert set(entry) - {"scripts_not_read"} == SKILL_KEYS - {"skill_file"} | {"kind", "item", "location", "content_sha256"}
+        assert set(entry) - {"scripts_not_read"} == SKILL_KEYS - {"skill_file", "overall"} | {"kind", "item", "location", "content_sha256"}
         assert (entry["skill"], entry["package_sha256"], entry["status"]) == ("", None, "analyzed")
         assert entry["analyzer_version"] == analyzer.kind_version(entry["kind"]) and (entry["measured"], entry["measured_on"]) == (False, None)
     assert len(server.requests) == len(entries)  # one call each
@@ -305,7 +309,8 @@ def test_a_whole_answer_that_says_length_is_still_an_answer(run, model):
 
 # --- the measured label, the notice and the cache -----------------------------------------------------------------------------
 
-def test_a_measured_model_gives_no_rate_to_another_kind(run, model):
+def test_a_measured_model_gives_no_rate_to_another_kind(run, model, monkeypatch):
+    monkeypatch.setattr(analyzer, "MEASURED_VERSION", analyzer.ANALYZER_VERSION)  # as if the rates were of this version
     name = "claude-sonnet-5-5"
     _, reports, _ = run(model(), name=name, formats=("json", "sarif", "markdown", "html", "text"))
     entries = entries_of(reports)
@@ -316,7 +321,8 @@ def test_a_measured_model_gives_no_rate_to_another_kind(run, model):
     assert analyzer.measured_label(name) is None and "Unmeasured model" not in notice
 
 
-def test_the_notice_of_a_repository_with_skills_only_is_the_one_of_1_35_0(run, model):
+def test_the_notice_of_a_repository_with_skills_only_is_the_one_of_1_35_0(run, model, monkeypatch):
+    monkeypatch.setattr(analyzer, "MEASURED_VERSION", analyzer.ANALYZER_VERSION)  # as if the rates were of this version
     only = {path: None for path in FILES if not path.startswith(".claude/skills/")}
     _, reports, _ = run(model(), files=only)
     (notice,) = [n["message"] for n in json.loads(reports["json"])["notices"] if n["code"] == "model_assisted"]
@@ -336,7 +342,7 @@ def test_the_cache_holds_each_kind_under_its_own_version(run, model, tmp_path):
     assert sorted(one["analyzer_version"] for one in stored) == sorted(entry["analyzer_version"] for entry in first)
     digest = "a" * 64
     assert len({analysis.cache_path("c", digest, "m", analyzer.kind_version(kind)) for kind in ("skill", *analyzer.ITEM_KINDS)}) == 4
-    assert analysis.cache_path("c", digest, "m") == analysis.cache_path("c", digest, "m", "2")
+    assert analysis.cache_path("c", digest, "m") == analysis.cache_path("c", digest, "m", "3")
 
 
 def test_the_same_text_as_two_kinds_is_never_one_cached_result(run, model, tmp_path):

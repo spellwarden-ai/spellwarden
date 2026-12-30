@@ -37,7 +37,7 @@ def test_report_enumerations_equal_the_command():
     assert defs["error"]["properties"]["code"]["enum"] == list(report.ERROR_CODES)
     assert defs["probe"]["properties"]["skip_reason"]["enum"] == [None, *report.PROBE_SKIP_REASONS]
     assert defs["lock"]["properties"]["status"]["enum"] == list(report.LOCK_STATUSES)
-    assert defs["change"]["properties"]["kind"]["enum"] == list(report.LOCK_ITEM_KINDS)
+    assert defs["change"]["properties"]["kind"]["enum"] == [*report.LOCK_ITEM_KINDS, "reference"]  # 2.0.0: no item of the lock, its block `references`
     assert schema("report")["properties"]["fail_on"]["enum"] == list(FAIL_ON)
     assert schema("settings")["properties"]["fail-on"]["enum"] == list(FAIL_ON)
 

@@ -13,9 +13,13 @@ from pathlib import Path
 import pytest
 from golden_fix import without_fix_guidance
 from golden_links import without_links_back
-from golden_new_rules import as_1_33_0
+from golden_new_rules import as_1_33_0, with_1_33_0_titles
+from weights_1_49_0 import as_1_49_0_weighed  # noqa: F401
 
 from spellwarden_scan import RuleSet
+
+# 2.0.0 lowered the severity of some of these findings and changed nothing else of them (tests/weights_1_49_0.py)
+pytestmark = pytest.mark.usefixtures("as_1_49_0_weighed")
 
 ROOT = Path(__file__).resolve().parents[1]
 _spec = importlib.util.spec_from_file_location("record_1_21_0", ROOT / "tests" / "golden" / "record_1_21_0.py")
@@ -80,7 +84,7 @@ def test_the_sections_and_fields_are_where_section_6_puts_them(produced):
 def test_code_quality_is_what_1_20_0_wrote_and_the_rest_differs_only_in_the_fix_guidance(produced):
     _, written = produced
     quality = written["gl-code-quality-report.json"]
-    assert without_fix_guidance("gl-code-quality-report.json", quality) == quality
+    assert without_fix_guidance("gl-code-quality-report.json", quality) == with_1_33_0_titles(quality)
     assert "rule-fix" not in quality and "recommendation" not in quality
     for name, text in written.items():
         if name != "gl-code-quality-report.json":

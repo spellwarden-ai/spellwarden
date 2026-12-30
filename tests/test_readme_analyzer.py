@@ -10,8 +10,9 @@ from pathlib import Path
 
 from spellwarden_scan import analyzer
 from spellwarden_cli import model_client
+from manual import manual
 
-README = (Path(__file__).resolve().parents[1] / "README.md").read_text(encoding="utf-8").replace("\r\n", "\n")
+README = manual()
 GUIDE = "https://spellwarden.ai/docs/model-assisted-analyzer?utm_source=scanner&utm_medium=cli&utm_campaign=analyzer"
 # Spec 11.7: the CHANGELOG entry's headline, word for word (the one sentence the spec:Q4 check accepts as written).
 CHANGELOG_HEADLINE = ("1.17.0: an optional model-assisted analyzer (`--analyze`) that sends a skill's SKILL.md and scripts to an "
@@ -74,11 +75,12 @@ def test_the_measured_rates_are_published_with_the_other_figures_and_the_conditi
     assert "67.7% (568 of 839; 64.5% to 70.8%)" in rows["As run: every answer counted, whichever model wrote it"]
     assert "59.7% (501 of 839; 56.4% to 63.0%)" in rows[
         "Without the retry: as the published rates, and a skill asked once more counts as not found"]
-    rules = rows["The rules on the same set, medium or above ([table above](#measured-rates), scanner 1.30.0)"]
+    rules = rows["The rules on the same 1,384 skills, medium or above (scanner 1.30.0; [today's rates](#measured-rates) are for the "
+                 "1,210 still in the set)"]
     assert "36.1% (303 of 839; 32.9% to 39.4%) | 26.2% (143 of 545; 22.7% to 30.1%)" in rules
     benchmark = README[README.index("<!-- benchmark:start -->"):README.index("<!-- benchmark:end -->")]
-    assert ("| MaliciousSkillBench test split (source-disjoint) | 1384 | medium or above | 36.1% (303 of 839; 32.9% to 39.4%) | "
-            "26.2% (143 of 545; 22.7% to 30.1%) | 0 |") in benchmark  # the comparison is the rule benchmark's own row
+    assert ("| MaliciousSkillBench test split (source-disjoint) | 1210 | medium or above | 53.7% (357 of 665; 49.9% to 57.4%) | "
+            "4.6% (25 of 545; 3.1% to 6.7%) | 0 |") in benchmark  # the rule benchmark's own row today, on the skills still in the set
     for needle in (entry["set"], "default sampling (no temperature set)", "on a Claude subscription",
                    "with Claude Sonnet 5 instead of Claude Sonnet 5.5; 60 of them were found",
                    "the published rates count those 65 as not found", "No harmless skill was answered by another model",
@@ -204,7 +206,7 @@ def test_the_review_notes_on_the_published_rates_are_in_the_readme():
     spec.loader.exec_module(variants)
     low, high = variants.measure.wilson(508, 804)  # the function every other interval of the table comes from
     flat = " ".join(section("### Model-assisted analyzer: `--analyze`").split())
-    assert "`measured: true` follows the model the request names: the command does not read which model the endpoint " \
+    assert "`measured: true`, which no result of 2.0.0 carries, follows the model the request names: the command does not read which model the endpoint " \
            "answered with" in flat
     assert ("39 malicious samples of the test set are byte-identical copies of 4 packages, and none of them was found; with "
             f"each package counted once, detection is {100 * 508 / 804:.1f}% (508 of 804; {100 * low:.1f}% to "
@@ -216,7 +218,7 @@ def test_the_readme_says_what_is_not_followed_and_when_a_cut_prompt_is_a_false_a
     from spellwarden_cli import analysis
     from spellwarden_scan import analyzer
 
-    readme = (Path(__file__).resolve().parents[1] / "README.md").read_text(encoding="utf-8")
+    readme = manual()
     for text in ("a script that a sent script calls", "such as `npm run build`", "A false alarm is possible and ends in no verdict",
                  "(32,770 of 65,536)", "500 names and a fixed amount of looking up", "sends none of them", "such as `origin/main`", "`serverInfo.description`", "`hooks.args`"):
         assert text in readme, text

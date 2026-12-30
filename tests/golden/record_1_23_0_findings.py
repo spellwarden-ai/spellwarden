@@ -38,6 +38,7 @@ disguise = _module("disguise_recorder", ROOT / "benchmarks" / "disguise.py")
 # the tests' own reader of the fixtures: three packages (SW-SKL-002 positive and negative, SW-SKL-011 positive) are built in code
 # by `conftest.GENERATED`, and their directories hold only `expected.json`
 conftest = _module("conftest_recorder", ROOT / "tests" / "conftest.py")
+ADDED_IN_2_0_0 = _module("rule_facts_recorder", ROOT / "tests" / "rule_facts.py").ADDED_IN_2_0_0
 
 from spellwarden_scan import RuleSet, normalise, scan_skill_package  # noqa: E402
 
@@ -49,7 +50,7 @@ ON_OFF = VARIANTS[:2]
 
 
 # 1.33.0 (skill recall spec 14.1) and 1.34.0: the fixtures of the rules added since 1.23.0, not in the record
-ADDED_AFTER_1_23_0 = frozenset({"SW-SKL-039", "SW-SKL-040", "SW-SKL-041", "SW-SKL-042"})
+ADDED_AFTER_1_23_0 = frozenset({"SW-SKL-039", "SW-SKL-040", "SW-SKL-041", "SW-SKL-042", *ADDED_IN_2_0_0})
 
 
 def fixture_packages() -> Iterator[tuple[str, dict[str, bytes]]]:

@@ -12,6 +12,7 @@ client waits with, so a retry costs no real time."""
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Callable
 from dataclasses import dataclass
 
@@ -35,6 +36,41 @@ class FakeClock:
 
     def advance(self, seconds: float) -> None:
         self.now += seconds
+
+
+_REPO_IDENTITY = re.compile(r"(github|gitlab|other):[a-z0-9.-]+(:[0-9]{2,5})?(/[A-Za-z0-9._-]+){1,64}")
+_SCOPE = re.compile(r"([A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*)?")
+_SHA = re.compile(r"[0-9a-f]{40}([0-9a-f]{24})?")
+_CHECK_LISTS = {"skills": None, "servers": None, "agents": None, "stdio": "cmd:", "plugins": "git:", "marketplaces": "git:"}
+
+
+def registry_check_fault(body: object, *, token: bool) -> str | None:
+    """2.0.0: why the service would refuse this registry check, as its own reader judges the body; None when it takes it. An answer
+    of 200 is given to no other body, so a request that production refuses fails the test that sends it. With a CI key the
+    repository identity may be null, which is what a scan outside CI sends; a CI token's run always names one."""
+    if not isinstance(body, dict) or body.get("schema") != 1 or not isinstance(body.get("repository"), dict):
+        return "schema or repository"
+    repository = body["repository"]
+    identity = repository.get("identity")
+    if identity is None and token:
+        return "repository.identity: a token names its repository"
+    if identity is not None and (not isinstance(identity, str) or len(identity) > 512 or not _REPO_IDENTITY.fullmatch(identity)):
+        return "repository.identity"
+    if not isinstance(repository.get("scope"), str) or not _SCOPE.fullmatch(repository["scope"]):
+        return "repository.scope"
+    head = repository.get("head_sha")
+    if head is not None and (not isinstance(head, str) or not _SHA.fullmatch(head)):
+        return "repository.head_sha"
+    if repository.get("visibility") not in ("public", "private"):
+        return "repository.visibility"
+    for name, prefix in _CHECK_LISTS.items():
+        for index, item in enumerate(body.get(name) or []):
+            named = item.get("identity")
+            shaped = isinstance(named, str) and (re.fullmatch("[0-9a-f]{64}", named) if prefix is None
+                                                 else named.startswith(prefix) and len(named) <= 1024)
+            if not shaped or not isinstance(item.get("name"), str) or not item.get("path") or len(item["path"]) > 1024:
+                return f"{name}[{index}]"
+    return None
 
 
 @dataclass
@@ -98,6 +134,10 @@ class _Connection:
         bare = path.split("?", 1)[0]
         for answer in self._api._answers:
             if answer.method == method and answer.path == bare and answer.left > 0 and answer.status != 0:
+                if answer.status == 200 and bare.endswith("/ci/registry-check"):
+                    exchanged = any(asked == "/api/public/ci/token" for _, asked, _, _ in self._api.requests)
+                    fault = registry_check_fault(self._sent, token=exchanged)
+                    assert fault is None, f"the service would refuse this registry check: {fault}"
                 answer.left -= 1
                 self._answer = answer
                 return

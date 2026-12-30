@@ -13,6 +13,7 @@ from frameworks_expected import EXPECTED
 from spellwarden_scan import compile_org_rule, frameworks
 from spellwarden_scan.frameworks import _data
 from spellwarden_scan.rules import ALLOWED_NIST, ALLOWED_OWASP, RuleSet, make_rule
+from rule_facts import RULE_COUNT
 
 ROOT = Path(__file__).resolve().parents[1]
 PACKAGE = ROOT / "src" / "spellwarden_scan" / "frameworks"
@@ -67,7 +68,7 @@ def test_the_frameworks_list_every_identifier_a_rule_may_use():
 
 
 def test_every_rule_has_atlas_ids_or_a_no_technique_entry_never_both_never_neither():
-    assert len(RULES) == 81
+    assert len(RULES) == RULE_COUNT
     without = {rule.id for rule in RULES if not rule.atlas}
     assert without == set(frameworks.NO_ATLAS)
     assert all(frameworks.NO_ATLAS[rule_id].strip() for rule_id in without)
@@ -101,13 +102,14 @@ def test_the_ast_column_is_the_mapping_the_landing_page_published():
             by_ast.setdefault(identifier, set()).add(rule.id)
     assert by_ast == {
         # 1.31.0 (engine 1.31.0 spec 5.8): the two dependency rules join AST01 and AST02, so the public AST page gains them
-        "AST01": {"SW-SKL-004", "SW-SKL-008", "SW-SKL-032", "SW-DEP-002", "SW-SKL-041", "SW-SKL-042"},
+        "AST01": {"SW-SKL-004", "SW-SKL-008", "SW-SKL-032", "SW-DEP-002", "SW-DEP-004", "SW-SKL-041", "SW-SKL-042",
+                  "SW-SKL-043", "SW-SKL-044", "SW-SKL-051", "SW-SKL-052"},  # 2.0.0: SW-SKL-043 to 052
         # 1.34.0 (text reading model spec 4): SW-SKL-040 (package sources and integrity checks) joins AST02
-        "AST02": {"SW-SKL-007", "SW-SKL-009", "SW-SKL-010", "SW-SKL-037", "SW-CFG-003", "SW-CFG-009", "SW-DEP-001", "SW-DEP-002",
+        "AST02": {"SW-SKL-049", "SW-SKL-047", "SW-SKL-007", "SW-SKL-009", "SW-SKL-010", "SW-SKL-037", "SW-CFG-003", "SW-CFG-009", "SW-DEP-001", "SW-DEP-002", "SW-DEP-003", "SW-DEP-004",
                   "SW-SKL-040", "SW-SKL-041", "SW-SKL-042", "SW-ADV-001"},  # 1.37.0: the advisory rule
-        "AST03": {"SW-SKL-036", "SW-SKL-003", "SW-SKL-005"},
+        "AST03": {"SW-SKL-050", "SW-SKL-048", "SW-SKL-036", "SW-SKL-045", "SW-SKL-046", "SW-SKL-003", "SW-SKL-005"},
         "AST04": {"SW-SKL-015", "SW-SKL-031"},
-        "AST05": {"SW-SKL-001", "SW-SKL-002", "SW-SKL-019"},
+        "AST05": {"SW-SKL-001", "SW-SKL-002", "SW-SKL-019", "SW-SKL-053"},
         "AST07": {"SW-SKL-009", "SW-SKL-037", "SW-CFG-003", "SW-CFG-009"},
         "AST09": {"SW-REG-001", "SW-REG-002", "SW-REG-003", "SW-REG-004"},  # 1.47.0: the gate rule for A2A agents
     }

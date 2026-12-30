@@ -7,6 +7,8 @@ import importlib.util
 import json
 from pathlib import Path
 
+import pytest
+
 _spec = importlib.util.spec_from_file_location("_spellwarden_tests_cli_conftest_1_38_1", Path(__file__).with_name("conftest.py"))
 _cli_conftest = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(_cli_conftest)
@@ -18,6 +20,7 @@ FRONT = "---\nname: demo\ndescription: A demo skill.\nversion: 1.0.0\nlicense: A
 STEPS = "".join(f"Step {number}: the helper calls requests.get(source_{number}) for the data.\n\n" for number in range(120))
 
 
+@pytest.mark.usefixtures("weighed_as_1_49_0")  # 2.0.0 lowered some severities (tests/weights_1_49_0.py)
 def test_a_new_marker_above_100_accepted_findings_still_fails(tmp_path, make_repo, run_cli):
     repo = make_repo(tmp_path / "repo", {"skills/demo/SKILL.md": FRONT + STEPS})
     code, _out, err = run_cli(["baseline", "add", str(repo), "--all", "--reason", "Reviewed.", "--as-of", "2026-12-18"])

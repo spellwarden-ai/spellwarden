@@ -291,7 +291,7 @@ def test_a_shared_reference_is_expanded_once_so_a_tiny_file_ends_fast(levels):
     assert len(data) < 600
     started = time.perf_counter()
     body = bytecode.read_body(data, RUNNING)
-    assert time.perf_counter() - started < 0.1
+    assert time.perf_counter() - started < 0.1 * SPEED
     assert body.error is None and len(body.codes) == 1
     assert sorted(body.codes[0].strings) == ["AAAAAAAA", "BBBBBBBB"]
 
@@ -642,7 +642,7 @@ def test_r4_w18_folding_a_megabyte_of_concatenations_is_linear_and_keeps_only_wh
         assert len(found) == count and found[0] == "a0b0c0"
         return time.perf_counter() - started
 
-    small, large = timed(12_000), timed(48_000)
+    small, large = (min(timed(count) for _ in range(3)) for count in (12_000, 48_000))
     assert large < 8 * small + 0.5 * SPEED
     # verification r5 Y20: CPython folds a sum whatever its length (only `*` stops at 4,096): one constant of 6,000
     assert bytecode._folded_and_annotations("X = ('a' * 3000) + ('b' * 3000)\n") == ["a" * 3000 + "b" * 3000]

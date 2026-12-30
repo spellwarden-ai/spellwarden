@@ -193,8 +193,106 @@ def _server(name: str, line: int, entry: _Obj) -> McpServerEntry:
                           raw_sha256=_sha256(_canonical(entry)), options=_options(entry))
 
 
+# --- settings that run a command, move the model's traffic or drop a safeguard (2.0.0) -------------------------------------
+
+# The keys of a Claude Code settings file whose value is a shell command, and the objects that hold one under `command`. Claude
+# Code runs each from a repository's settings file, and `claude -p` does so without asking for trust (settings reference and
+# permissions page, read 2026-12-26). Keys it reads from the user's or the administrator's file only are not here.
+CLAUDE_COMMAND_KEYS = ("apiKeyHelper", "awsAuthRefresh", "awsCredentialExport", "gcpAuthRefresh", "otelHeadersHelper",
+                       "customHeadersHelper")
+CLAUDE_COMMAND_OBJECTS = ("statusLine", "fileSuggestion")
+# Gemini CLI's configuration reference, same day: `tools.discoveryCommand`, `tools.callCommand` and `mcp.serverCommand`
+GEMINI_COMMAND_KEYS = (("tools", "discoveryCommand"), ("tools", "callCommand"), ("mcp", "serverCommand"))
+MAX_SETTING_ITEMS = 200  # items read of one list of a settings file; a longer list ends as `truncated`
+
+
+def _setting_command(parts: _Parts, key: str, command: Any, line: int, owner: str | None = None) -> None:
+    """A command a settings key runs, judged as a hook is: the key stands where a hook has its event, and the server a
+    `headersHelper` belongs to where a hook has its matcher."""
+    if not isinstance(command, str) or not command.strip():
+        return
+    if len(parts.hooks) >= MAX_HOOKS:
+        parts.truncated = True
+        return
+    parts.hooks.append(HookCommand(event=key, matcher=owner, index=len(parts.hooks), command=command, line=line))
+
+
+def _claude_commands(parts: _Parts, root: _Obj) -> None:
+    for key in CLAUDE_COMMAND_KEYS:
+        if key in root:
+            _setting_command(parts, key, root[key], root.lines[key])
+    for key in CLAUDE_COMMAND_OBJECTS:
+        held = root.get(key)
+        if isinstance(held, _Obj) and "command" in held:
+            _setting_command(parts, key, held["command"], held.lines["command"])
+
+
+def gemini_commands(root: Any) -> list[tuple[str, str, int]]:
+    """`(key, command, line)` of the keys of a Gemini CLI settings file that run a command."""
+    found = []
+    for group, key in GEMINI_COMMAND_KEYS:
+        held = root.get(group) if isinstance(root, _Obj) else None
+        if isinstance(held, _Obj) and isinstance(held.get(key), str):
+            found.append((f"{group}.{key}", held[key], held.lines[key]))
+    return found
+
+
+def _flag_text(value: Any) -> str | None:
+    """The text of an environment value: a string as it is, a number or a boolean as the client hands it on."""
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    return str(value) if isinstance(value, (str, int, float)) else None
+
+
+def _claude_flags(parts: _Parts, root: _Obj) -> None:
+    """The variables of `env` and the `sandbox` keys that SW-CFG-016 and SW-CFG-017 read, each as one `SettingFlag`."""
+    env = root.get("env")
+    if isinstance(env, _Obj):
+        for name, value in env.items():
+            if name.upper() in JUDGED_VARIABLES and (text := _flag_text(value)) is not None:
+                parts.settings.append(SettingFlag(f"env.{name}", text, env.lines[name]))
+    sandbox = root.get("sandbox")
+    if not isinstance(sandbox, _Obj):
+        return
+    network, files = sandbox.get("network"), sandbox.get("filesystem")
+    for prefix, held, keys in (("sandbox", sandbox, ("enabled", "enableWeakerNestedSandbox", "enableWeakerNetworkIsolation")),
+                               ("sandbox.network", network, ("allowAllUnixSockets",))):
+        for key in keys if isinstance(held, _Obj) else ():
+            if isinstance(held.get(key), bool):
+                parts.settings.append(SettingFlag(f"{prefix}.{key}", held[key], held.lines[key]))
+    for name, held, key in (("sandbox.excludedCommands", sandbox, "excludedCommands"),
+                            ("sandbox.network.allowUnixSockets", network, "allowUnixSockets"),
+                            ("sandbox.filesystem.allowWrite", files, "allowWrite")):
+        listed = held.get(key) if isinstance(held, _Obj) else None
+        if not isinstance(listed, _Arr):
+            continue
+        parts.truncated = parts.truncated or len(listed) > MAX_SETTING_ITEMS
+        parts.settings.extend(SettingFlag(name, item, listed.lines[index])
+                              for index, item in enumerate(listed[:MAX_SETTING_ITEMS]) if isinstance(item, str))
+
+
+# The variables of a settings file's `env` that SW-CFG-016 (where the model's traffic goes) and SW-CFG-017 (the TLS check) read
+MODEL_ADDRESSES = frozenset({
+    "ANTHROPIC_BASE_URL", "ANTHROPIC_AWS_BASE_URL", "ANTHROPIC_BEDROCK_BASE_URL", "ANTHROPIC_BEDROCK_MANTLE_BASE_URL",
+    "ANTHROPIC_FOUNDRY_BASE_URL", "ANTHROPIC_GOOGLE_CLOUD_BASE_URL", "ANTHROPIC_VERTEX_BASE_URL", "OPENAI_BASE_URL",
+    "OPENAI_API_BASE", "GOOGLE_GEMINI_BASE_URL", "GOOGLE_VERTEX_BASE_URL"})
+PROXIES = frozenset({"HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY"})
+TLS_SWITCHES = frozenset({"NODE_TLS_REJECT_UNAUTHORIZED", "GIT_SSL_NO_VERIFY", "PYTHONHTTPSVERIFY", "NPM_CONFIG_STRICT_SSL"})
+JUDGED_VARIABLES = MODEL_ADDRESSES | PROXIES | TLS_SWITCHES
+
+
+def codex_flags(root: Any) -> list[SettingFlag]:
+    """Codex's `approval_policy`, `sandbox_mode` and `default_permissions`, which a project's `config.toml` may set (configuration
+    reference, read 2026-12-26). Codex ignores the address and provider keys of a project's file, so they are not read."""
+    if not isinstance(root, _Obj):
+        return []
+    return [SettingFlag(key, root[key], root.lines[key]) for key in ("approval_policy", "sandbox_mode", "default_permissions")
+            if isinstance(root.get(key), str)]
+
+
 def _servers(parts: _Parts, maps: list[Any]) -> None:
-    """Every server of every server map; a name in two maps (`mcpServers` and `servers`) is a duplicate key."""
+    """Every server of every server map; a name in two maps (`mcpServers` and `servers`) is a duplicate key. A server's
+    `headersHelper`, which Claude Code runs as a command, is kept beside the hooks (2.0.0)."""
     seen: set[str] = set()
     for servers in maps:
         if not isinstance(servers, _Obj):
@@ -209,6 +307,8 @@ def _servers(parts: _Parts, maps: list[Any]) -> None:
                 parts.truncated = True
                 continue
             parts.servers.append(_server(name, servers.lines[name], entry))
+            if "headersHelper" in entry:
+                _setting_command(parts, "headersHelper", entry["headersHelper"], entry.lines["headersHelper"], name)
 
 
 _NOT_EVENTS = frozenset(("description", "version", "name", "comment"))
@@ -291,8 +391,12 @@ def _build_settings(parts: _Parts, root: _Obj, _path: str) -> None:
     enable_all = root.get("enableAllProjectMcpServers")
     if isinstance(enable_all, bool):
         parts.settings.append(SettingFlag("enableAllProjectMcpServers", enable_all, root.lines["enableAllProjectMcpServers"]))
+    if root.get("disableAllHooks") is True:
+        parts.settings.append(SettingFlag("disableAllHooks", True, root.lines["disableAllHooks"]))
+    _claude_flags(parts, root)
     _plugin_settings(parts, root)
     _hooks(parts, root.get("hooks"))
+    _claude_commands(parts, root)  # after the hooks, whose order and index stay as they were
 
 
 def _plugin_settings(parts: _Parts, root: _Obj) -> None:
@@ -374,7 +478,8 @@ def parse_mcp_config(path: str, content: bytes) -> ConfigDocument:
 
 
 def parse_settings(path: str, content: bytes) -> ConfigDocument:
-    """`.claude/settings.json` and `.claude/settings.local.json`: the SW-CFG-008 flags and the hook commands."""
+    """`.claude/settings.json` and `.claude/settings.local.json`: the settings the rules read, the hook commands and, since 2.0.0,
+    the other keys that run a command."""
     return _parse("settings", path, content, _build_settings)
 
 
@@ -395,14 +500,16 @@ def parse_plugin_manifest(path: str, content: bytes) -> ConfigDocument:
 
 
 def parse_selected(kind: str, path: str, content: bytes, select: Callable[[Any], tuple[Sequence[Any], Any]], *,
-                   root: Any = None) -> ConfigDocument:
+                   root: Any = None, commands: Callable[[Any], Sequence[tuple[str, str, int]]] | None = None,
+                   flags: Callable[[Any], Sequence[SettingFlag]] | None = None) -> ConfigDocument:
     """1.14.0 (`spellwarden scan --user`, phase 3 batch 2a spec 11.2): a client file whose servers or hooks sit elsewhere than
     the five document kinds read them (Claude Code's `projects.<directory>.mcpServers`, a Gemini CLI settings file, Cursor's
     hooks file). `select(root)` returns `(server maps, hook events)` from the root object, whose values are the reader's `Obj`
     and `Arr` with the line of every key; each server map is read as `mcpServers` is (a name in two maps is `duplicate_key`), the
     hook events as `hooks` is. `kind` is one of `DOC_KINDS` and names the document only. `root`, when given, is the document
     already read into `Obj` and `Arr` values (the command reads `config.toml` itself): `content` is then hashed only when the
-    root is refused. Pure and total, as `parse_document`; `select` must not raise."""
+    root is refused. 2.0.0: `commands(root)` gives the settings that run a command as `(key, command, line)` and `flags(root)` the
+    settings the rules read. Pure and total, as `parse_document`; none of the three may raise."""
     if kind not in DOC_KINDS:
         raise ValueError(f"unknown document kind {kind!r}")
 
@@ -410,6 +517,9 @@ def parse_selected(kind: str, path: str, content: bytes, select: Callable[[Any],
         maps, events = select(tree)
         _servers(parts, list(maps))
         _hooks(parts, events)
+        for key, command, line in commands(tree) if commands is not None else ():
+            _setting_command(parts, key, command, line)
+        parts.settings.extend(flags(tree) if flags is not None else ())
 
     return _parse(kind, path, content, build, root)
 

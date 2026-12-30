@@ -7,8 +7,13 @@ import json
 from golden_1_29_0 import CHANGED_FIXTURES
 from golden_1_34_0 import strip_class_words
 from golden_record import GOLDEN, entries, render
+import pytest
+from weights_1_49_0 import as_1_49_0_weighed  # noqa: F401
 
 from spellwarden_scan.rules import RuleSet
+
+# 2.0.0 lowered the severity of some of these findings and changed nothing else of them (tests/weights_1_49_0.py)
+pytestmark = pytest.mark.usefixtures("as_1_49_0_weighed")
 
 
 # The 17 skill and 11 MCP rules of 0.2.0, literally. A rule added later is not in the record: its own fixtures are skipped

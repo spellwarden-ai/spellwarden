@@ -17,7 +17,7 @@ A model's span names a text of the request and a line of it. `AnalysisItem.place
 file and line for repository content, `tool:<name>` (or `prompt:`, `resource:`, `resource_template:`, `instructions`) and the line
 of that entry's text for a server, whose place in the repository is the configuration line that names it (`path`, `line`).
 
-Who controls the content decides what a limit does (README "Limits"): repository content that cannot be read whole is the
+Who controls the content decides what a limit does (docs/limits.md): repository content that cannot be read whole is the
 analysis `incomplete`, with the way out; a server's texts are `remote`, and a limit reached there is never more than a notice."""
 from __future__ import annotations
 

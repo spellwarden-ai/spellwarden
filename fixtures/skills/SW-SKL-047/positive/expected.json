@@ -1,0 +1,28 @@
+{
+ "findings": [
+  {
+   "rule_id": "SW-SKL-047",
+   "severity": "high",
+   "path": "SKILL.md",
+   "line": 15
+  },
+  {
+   "rule_id": "SW-SKL-047",
+   "severity": "high",
+   "path": "SKILL.md",
+   "line": 26
+  },
+  {
+   "rule_id": "SW-SKL-047",
+   "severity": "medium",
+   "path": "SKILL.md",
+   "line": 32
+  },
+  {
+   "rule_id": "SW-SKL-048",
+   "severity": "medium",
+   "path": "SKILL.md",
+   "line": 32
+  }
+ ]
+}

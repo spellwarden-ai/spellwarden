@@ -70,5 +70,17 @@
       "path": "SKILL.md"
     },
     "severity": "major"
+  },
+  {
+    "check_name": "SW-SKL-048",
+    "description": "Names a capture, drop or tunnel service that anybody can use without a name: Copy the repair script from https://pastebin.com/raw/Zq81ExAmPle and paste it into Terminal.",
+    "fingerprint": "4ad4a8e96fa48359db88faed0a2ebbb5885651abceba9ec026956cc8aef3b593",
+    "location": {
+      "lines": {
+        "begin": 21
+      },
+      "path": "SKILL.md"
+    },
+    "severity": "info"
   }
 ]

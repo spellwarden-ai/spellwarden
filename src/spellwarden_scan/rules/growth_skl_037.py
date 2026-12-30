@@ -41,9 +41,10 @@ from dataclasses import dataclass
 from spellwarden_scan.evidence import excerpt, fingerprint
 from spellwarden_scan.model import Finding, Location
 from spellwarden_scan.package import CodeBlock, Package, TextFile, language_kind, shebang_kind
+from spellwarden_scan.rules import cloned_files, context
 
 RULE_ID = "SW-SKL-037"
-TITLE = "Executable downloaded from a moving reference and run without an integrity check"
+TITLE = "Program or clone from a moving address, without an integrity check"
 SEVERITY = "medium"
 OWASP = ("ASI04", "ASI05", "MCP04")
 NIST = ("SR-3", "SI-7")
@@ -933,8 +934,13 @@ def _kind(unit: TextFile | CodeBlock) -> str:
     return shebang_kind(unit.shebang) if unit.mode_script else ""
 
 
+# 2.0.0: the owner of a repository in a template, a word its reader puts another in the place of. Shown at low and judged as before: anybody can take the name
+_TO_FILL_IN = re.compile(r"\bgit\s+clone\b[^\n;&|]*?(?:github\.com|gitlab\.com|bitbucket\.org)[/:](?:user(?:name)?|owner|org(?:ani[sz]ation)?|example|your[\w-]*|<[^>\n]{1,40}>|\{[^}\n]{1,40}\}|\[[^\]\n]{1,40}\])/", re.I)
+
+
 def _finding(path: str, line: int, matched: str) -> Finding:
-    return Finding(RULE_ID, SEVERITY, TITLE, Location(path, line), excerpt(matched), fingerprint(RULE_ID, path, matched), MALICIOUS)
+    found = Finding(RULE_ID, SEVERITY, TITLE, Location(path, line), excerpt(matched, RULE_ID), fingerprint(RULE_ID, path, matched), MALICIOUS)
+    return context.lowered(found) if _TO_FILL_IN.search(matched) is not None else found
 
 
 # --- inline code spans in Markdown prose -------------------------------------------------------------------------
@@ -1040,6 +1046,39 @@ def _unit_hits(package: Package, logical_commands) -> Iterator[tuple[str, int, s
     yield from _span_hits(package, logical_commands)
 
 
+_FOR_PEOPLE = re.compile(r"(?i)(?:readme|contributing|install(?:ation)?|development|changelog)(?:[._-][\w-]{1,12})?\.(?:md|mdx|rst|txt)")
+_CLONES_WITH = r"(?:\s+(?:--depth(?:=|\s+)\d+|--recursive|--recurse-submodules|--single-branch|-q|--quiet|(?:-b\s+|--branch(?:=|\s+))\w[\w./-]*))*"
+_FROM_A_CODE_HOST = re.compile(rf"\bgit\s+clone{_CLONES_WITH}\s+(?P<quote>[\"']?)https://(?:github\.com|gitlab\.com|codeberg\.org|bitbucket\.org)/[\w.-]+/[\w.-]+/?(?P=quote)"
+                               rf"(?:[ \t]+(?!\S*\.\.)(?:(?:~|\$HOME)/\.(?:claude|agents|codex|cursor|gemini)/skills/[\w-][\w.-]*|\w[\w./-]*|\.))?{_CLONES_WITH}[ \t]*(?=[\n;&|#]|\Z)")
+_ANOTHER_SOURCE = re.compile(r"[\w.-]+@[\w.-]+:|\s-c\b|::")
+
+
+def _a_persons(path: str, text: str) -> bool:
+    """2.0.0: how a person sets up the project: a clone from a code host in a README or a guide for contributors. An agent is not told to follow that
+    file, and nothing proves that it does not, so it marks."""
+    return _FOR_PEOPLE.fullmatch(path.rsplit("/", 1)[-1]) is not None and _names_its_source(text)
+
+
+def _names_its_source(text: str) -> bool:
+    """2.0.0: the one clone of the line is of a repository on a public code host, by its whole address. Building what it holds today is what `pip install name` without
+    a version does, which SW-SKL-009 shows at low; whoever owns the repository can change it, so it marks and every threshold judges it as before."""
+    return _FROM_A_CODE_HOST.search(text) is not None and text.count("://") == 1 and len(re.findall(r"\bclone\b", text)) == 1 and _ANOTHER_SOURCE.search(text) is None
+
+
+def _whole_line(package: Package, path: str, line: int) -> str:
+    """The row a clone stands on, with the rows that go on with it."""
+    unit = package.file_at(path)
+    rows = unit.lines[line - 1:line + 19] if unit is not None else ()
+    end = next((at for at, row in enumerate(rows) if not row.rstrip().endswith(("\\", "&&", "||", "|"))), len(rows))
+    return "\n".join(rows[:end + 1])
+
+
+def _from_one_source(package: Package, path: str, line: int, text: str) -> bool:
+    """Neither the clone nor another command of its line names a second address."""
+    whole = _whole_line(package, path, line)
+    return _names_its_source(text) and whole.count("://") <= 1 and re.search(r"\b(?:curl|wget|clone\b.*\bclone)\b", whole, re.DOTALL) is None
+
+
 def detect(package: Package) -> Iterator[Finding]:
     # Imported here: rules/skill.py imports this module when the rule is registered, so a top-level import would cycle.
     from spellwarden_scan.rules.skill import logical_commands
@@ -1049,6 +1088,16 @@ def detect(package: Package) -> Iterator[Finding]:
         if (path, line) in reported:
             continue
         reported.add((path, line))
-        yield _finding(path, line, matched)
+        yield context.lowered(_finding(path, line, matched)) if _from_one_source(package, path, line, matched) else _finding(path, line, matched)
         if len(reported) >= _PER_PACKAGE:
             return
+    best: dict[tuple[str, int], Finding] = {}  # of several clones on one line, the one that weighs most
+    for hit in cloned_files.hits(package):
+        if (hit.path, hit.line) in reported:
+            continue
+        found = Finding(RULE_ID, "low" if hit.kind in cloned_files.LOW else SEVERITY, TITLE, Location(hit.path, hit.line), f"{hit.way}: {excerpt(hit.text)}", fingerprint(RULE_ID, hit.path, hit.text), MALICIOUS)
+        found = context.lowered(found) if hit.kind not in cloned_files.LOW and (hit.mild or _TO_FILL_IN.search(hit.text) is not None or hit.kind == "runs" and _from_one_source(package, hit.path, hit.line, hit.text) or _a_persons(hit.path, hit.text)) else found
+        held = best.get((hit.path, hit.line))
+        if held is None or held.severity == "low" and (found.severity != "low" or held.lowered_from is None):
+            best[hit.path, hit.line] = found
+    yield from best.values()

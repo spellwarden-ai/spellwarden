@@ -15,6 +15,7 @@ from spellwarden_scan.model import ProbeResult, ToolInfo
 from spellwarden_scan.probe import evaluate_probe
 from spellwarden_scan.rules import ALLOWED_OWASP, BASELINE_ONLY_TAGS, ORG_ALLOWED_OWASP, fix_problem
 from spellwarden_scan.scan import INSTRUCTION_SKIPPED_RULES
+from rule_facts import RULE_COUNT, count
 
 BASELINE = RuleSet.baseline()
 NEW = ("SW-MCP-013", "SW-CFG-015")
@@ -22,9 +23,9 @@ NEW = ("SW-MCP-013", "SW-CFG-015")
 
 # --- claims 1 to 3: the registry ------------------------------------------------------------------------------------------------
 
-def test_the_baseline_holds_81_rules_24_of_them_skill_rules_and_the_reserved_ids_stay_unused():
+def test_the_baseline_holds_every_released_rule_and_the_reserved_ids_stay_unused():
     ids = {rule.id for rule in BASELINE}
-    assert len(BASELINE) == 81 and len(BASELINE.by_area("skill")) == 24
+    assert len(BASELINE) == RULE_COUNT and len(BASELINE.by_area("skill")) == count("SW-SKL-")
     assert set(NEW) <= ids and not {"SW-CFG-014", "SW-CFG-011", "SW-SKL-038"} & ids
 
 
@@ -97,5 +98,5 @@ def test_each_new_rule_has_a_preset_row_that_follows_its_measured_severity():
     assert {row.rule_id for row in presets.ROWS} == {rule.id for rule in BASELINE if not rule.id.startswith("SW-ORG-")}
 
 
-def test_the_analyzer_category_of_agent_configuration_changes_is_the_one_of_1_24_0():
-    assert CATEGORY_RULES["excessive_permission"] == ("SW-SKL-005", "SW-SKL-036")
+def test_the_analyzer_category_of_agent_configuration_changes_holds_the_three_rules_of_2_0_0():
+    assert CATEGORY_RULES["excessive_permission"] == ("SW-SKL-005", "SW-SKL-036", "SW-SKL-045", "SW-SKL-046", "SW-SKL-050")

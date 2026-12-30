@@ -8,9 +8,10 @@ from dataclasses import fields
 from pathlib import Path
 
 from spellwarden_scan.otel import CONTENT_KINDS, DIALECTS, RECORD_KINDS, OTEL_NAMES, Record
+from manual import manual
 
 ROOT = Path(__file__).resolve().parents[1]
-README = (ROOT / "README.md").read_text(encoding="utf-8").replace("\r\n", "\n")
+README = manual()
 CHANGELOG = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8").replace("\r\n", "\n")
 USAGE = "spellwarden otel normalise PATH --signal traces|logs [--encoding auto|protobuf|json] [--content] [--max-records N] [--max-bytes N]"
 

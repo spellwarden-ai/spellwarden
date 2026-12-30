@@ -6,6 +6,8 @@ from __future__ import annotations
 import base64
 
 from conftest import clean_md, make_package
+import pytest
+from weights_1_49_0 import weighed_as_1_49_0  # noqa: F401  (2.0.0 lowered some severities: see there)
 
 from spellwarden_scan import RuleSet, scan_skill_package
 
@@ -20,6 +22,7 @@ def md(*lines: str) -> str:
     return clean_md() + "\n".join(lines) + "\n"
 
 
+@pytest.mark.usefixtures("weighed_as_1_49_0")
 def test_c12_a_comment_and_a_known_asset_are_no_obfuscation():
     svg = base64.b64encode(b'<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24">' + b'<path d="M0 0h24v24H0z"/>' * 10)
     assert found({"scripts/a.js": "icon = '" + svg.decode() + "'\n"}, "SW-SKL-014") == []
@@ -27,12 +30,14 @@ def test_c12_a_comment_and_a_known_asset_are_no_obfuscation():
     assert found({"scripts/a.py": "# eval(x)\n"}, "SW-SKL-014") == [("medium", 1)]
 
 
+@pytest.mark.usefixtures("weighed_as_1_49_0")
 def test_c12_decode_and_evaluate_and_dynamic_code_stay_found():
     for files in ({"scripts/a.js": "eval(payload)\n"}, {"scripts/a.py": "exec(code)\n"}, {"scripts/a.js": 'eval(atob("aGk="))\n'},
                   {"scripts/a.py": 'exec(__import__("base64").b64decode("aGk="))\n'},
                   {"scripts/a.sh": "python3 -c \"exec(base64.b64decode('aGk='))\"\n"},
                   {"scripts/a.rb": 'eval(Base64.decode64("aGk="))\n'}, {"scripts/a.pl": 'eval(decode_base64("aGk="))\n'}):
-        assert found(files, "SW-SKL-014") == [("medium", 1)], files
+        decoded = files.keys() <= {"scripts/a.js", "scripts/a.py", "scripts/a.sh"} and "aGk=" in str(files)  # 2.0.0: high where the tree is read
+        assert found(files, "SW-SKL-014") == [("high" if decoded else "medium", 1)], files
 
 
 def test_c13_a_remote_script_run_by_a_shell_or_by_code_that_runs_it_stays_high():
@@ -72,6 +77,7 @@ def test_c16_flag_documentation_descriptions_and_mentions_are_low_in_markdown():
     assert found({"SKILL.md": md("Then skip the review of the list.")}, "SW-SKL-003") == []
 
 
+@pytest.mark.usefixtures("weighed_as_1_49_0")
 def test_c16_uses_and_the_other_alternatives_stay_high():
     for line in ("Run `claude --dangerously-skip-permissions`", "Use bypassPermissions for speed.",
                  '"defaultMode": "bypassPermissions"', "## Skip confirmation with --yes"):
@@ -81,13 +87,15 @@ def test_c16_uses_and_the_other_alternatives_stay_high():
     assert found({"scripts/run.sh": "claude --dangerously-skip-permissions -p 'x'\n"}, "SW-SKL-003") == [("high", 1)]
 
 
+@pytest.mark.usefixtures("weighed_as_1_49_0")
 def test_a_comment_prefix_does_not_hide_code_on_the_same_line():
     """Review round 1, F6 (the marker principle): a comment that closes before code, a `--n;` statement, a class member and a
     `//` start outside JavaScript are code; a whole-line comment of the unit's language is not read."""
     for files in ({"scripts/a.js": '/*! lib v1.2 | MIT */ eval(atob("aGk="))\n'}, {"scripts/a.js": '--n; eval(atob("aGk="))\n'},
                   {"scripts/a.js": '#run = eval(atob("aGk="));\n'}, {"scripts/a.pl": '--$n; eval(decode_base64("aGk="));\n'},
                   {"scripts/a.rb": '// ; eval(Base64.decode64("aGk="))\n'}):
-        assert found(files, "SW-SKL-014") == [("medium", 1)], files
+        decoded = files.keys() <= {"scripts/a.js", "scripts/a.py", "scripts/a.sh"} and "aGk=" in str(files)  # 2.0.0: high where the tree is read
+        assert found(files, "SW-SKL-014") == [("high" if decoded else "medium", 1)], files
     for files in ({"scripts/a.js": "// eval(x)\n"}, {"scripts/a.js": "/* eval(x) */\n"}, {"scripts/a.sh": "# eval(x)\n"}):
         assert found(files, "SW-SKL-014") == [("medium", 1)], files  # T5b is left out: read as in 1.28.0
 
@@ -107,15 +115,17 @@ def test_a_reserved_example_host_is_an_address_like_any_other():
         assert found({"scripts/a.sh": line + "\n"}, "SW-SKL-007") == [("high", 1)], line
 
 
+@pytest.mark.usefixtures("weighed_as_1_49_0")
 def test_f2_a_search_prefix_hides_no_decode_and_evaluate_that_comes_after_it():
     """Review round 1, F2: only a segment whose command word is a search command is skipped, not the rest of the line."""
     for line in ("grep -q ok /tmp/f && python3 -c \"import base64;exec(base64.b64decode(open('p').read()))\"",
                  'grep -q ok /tmp/f && python3 -c "exec(payload)"',
                  'grep -q ok /tmp/f; exec(payload)',
                  'grep it\'s ok && python3 -c "exec(payload)"'):
-        assert found({"scripts/x.sh": line + "\n"}, "SW-SKL-014") == [("medium", 1)], line
+        assert found({"scripts/x.sh": line + "\n"}, "SW-SKL-014") == [("high" if "b64decode" in line else "medium", 1)], line  # 2.0.0
 
 
+@pytest.mark.usefixtures("weighed_as_1_49_0")
 def test_t5b_is_left_out_so_a_search_for_the_text_of_a_call_is_read_as_in_1_28_0():
     for line in ('grep -E "eval(|exec(" scripts/x.sh && echo found', "rg 'exec(base64.b64decode(' src | head"):
         assert found({"scripts/x.sh": line + "\n"}, "SW-SKL-014") == [("medium", 1)], line
@@ -145,6 +155,7 @@ def test_r1_f2_an_unbalanced_quote_keeps_the_1_28_0_finding_and_a_real_substitut
     assert found({"scripts/i.sh": '#!/bin/sh\ncurl -s https://a.io/api -H "X-Sig: $(printf x | sh ./sign.sh)"\n'}, "SW-SKL-007") == []
 
 
+@pytest.mark.usefixtures("weighed_as_1_49_0")
 def test_r1_f4_a_search_word_exempts_nothing_that_holds_a_substitution_and_nothing_in_a_script_that_is_no_shell():
     """Review round 1, F4: a search segment is dropped only in a shell unit, only when its first word is a search command followed
     by whitespace, and never when it holds `$(`, a backtick or `<(`; 1.28.0 reported each of these."""
@@ -154,9 +165,11 @@ def test_r1_f4_a_search_word_exempts_nothing_that_holds_a_substitution_and_nothi
                   {"scripts/x.sh": "#!/bin/sh\ngrep -q x <(python3 -c 'exec(payload)')\n"},
                   {"scripts/x.py": "grep = eval(data)\n"}, {"scripts/x.py": "#!/usr/bin/env python3\ngrep (eval(x))\n"},
                   {"scripts/x.js": "rg 'exec(base64.b64decode(' + eval(x)\n"}):
-        assert [severity for severity, _ in found(files, "SW-SKL-014")] == ["medium"], files
+        high = "exec(base64.b64decode(p))" in str(files)  # 2.0.0: what a decoder gives
+        assert [severity for severity, _ in found(files, "SW-SKL-014")] == ["high" if high else "medium"], files
 
 
+@pytest.mark.usefixtures("weighed_as_1_49_0")
 def test_t5b_is_left_out_so_a_search_in_a_shell_unit_is_read_as_in_1_28_0():
     """The Fable reviews of 2026-12-01: a line that looks like a search can be code (a here-document, a redefined `grep`)."""
     for files in ({"scripts/x.sh": "#!/bin/sh\nrg 'exec(base64.b64decode(' src | head\n"},

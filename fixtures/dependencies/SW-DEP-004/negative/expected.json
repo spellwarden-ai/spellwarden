@@ -1,0 +1,4 @@
+{
+  "note": "The files of a package that fetches its own build for the platform, as many do.",
+  "findings": []
+}

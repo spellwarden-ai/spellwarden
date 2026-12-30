@@ -24,7 +24,9 @@ from spellwarden_scan.guardline import hidden_guard
 from spellwarden_scan.identity import is_skill_file
 from spellwarden_scan.model import ConfigDocument, SkillMeta
 from spellwarden_scan.package import ContentLimit, TextLimit
+from spellwarden_scan.rules import SEVERITY_RANK
 from spellwarden_scan.rules.a2a import DELEGATION_RULE_IDS
+from spellwarden_scan.rules.agent_settings import accepted_hosts
 from spellwarden_scan.rules.textparse import ParserUnavailable
 
 from spellwarden_cli import agents as agents_module
@@ -70,11 +72,18 @@ class ScanOptions:
     scope: str | None = ""  # the scan root below its work tree (`ci.scan_scope`, P41); None: outside the grammar of 8.4
     config: str | None = None  # the `--config` argument (O4 spec 6.5: where findings on remote agents point), None without it
     analyze: AnalyzeOptions | None = None  # 1.17.0 (Phase 4 batch B spec 11.3): `--analyze` and its flags; None without it
+    opinions: AnalyzeOptions | None = None  # 2.0.0: `--opinions`, with the flags of the model endpoint
     # 1.19.0: `--staged`, the git index the files, the settings, the baseline and the lock come from (nothing is sent to
     # Spellwarden); None: the working tree
     staged: files.StagedIndex | None = None
     # Engine 1.20.0 (scan selection, 7.20.1): `--follow-links`, a linked directory in an instruction folder is followed
     follow_links: bool = False
+    # 2.0.0: `--follow-references`, the files on other hosts that agent content tells the agent to follow or run are judged too
+    follow_references: bool = False
+    # 2.0.0: `--inspect-packages`, the code inside the packages that the repository pins is fetched and judged too
+    inspect_packages: bool = False
+    # 2.0.0: `--assume-public-registry`, the user's word that packages whose file names no registry are npm's or PyPI's own
+    assume_public_registry: bool = False
     # 1.24.0 (speed and deadline spec 10.1): `--time-limit`, seconds from the start of the scan; None: no limit
     time_limit: float | None = None
     # 1.31.0 (engine 1.31.0 spec 5.1, 5.10): `--osv-cache DIR`, where the online lookup keeps the records it fetched; None: none
@@ -244,7 +253,7 @@ def scan(options: ScanOptions) -> Report:
         policy_notices.extend(_without_the_base(options, context) or delegation.policy_of_the_config_file(a2a, options.root))
     found = discover.discover(fileset, listed_cards=a2a.cards, agents_configured=bool(a2a.agents or added),
                               instructions=options.settings.instructions, follow_links=options.follow_links, deadline=deadline,
-                              dependencies=dependencies.active(options, hosted=hosted_lookup),
+                              dependencies=dependencies.active(options, hosted=hosted_lookup) or options.inspect_packages,
                               lookup_chosen_by_server=dependencies.choice(options, hosted_lookup) == "hosted",
                               vendored=(lambda path: files.selected(path, options.settings)) if options.vendored else None,
                               vendored_folder=lambda path: nested_repositories.left_out(path, options.settings))
@@ -272,10 +281,18 @@ def scan(options: ScanOptions) -> Report:
     findings = engine_findings(found, rules, notices, errors, org_budget=org_budget, refused=refused,
                                text_limited=text_limited, deadline=deadline, time_limited=time_limited,
                                reviewed=options.settings.reviewed, content_limited=content_limited,
-                               package_sources=options.settings.package_sources)
+                               package_sources=options.settings.package_sources, model_hosts=options.settings.model_hosts)
     remote = agents_module.RemotePhase(trust=agents_module.load_trust(a2a, notices, errors))
     # 1.47.0: whether a policy or the registry gate judges the agents of this run, which then do not wait behind the servers
     agents_judged = policy is not None or (state is not None and connected.gate_covers_agents(state))
+    followed = follow_references(options, found, notices, deadline)
+    referred = None
+    if followed is not None:
+        from spellwarden_cli import references
+
+        budget = {"org_rule_budget": org_budget()} if org_budget is not None else {}
+        referred = references.run_phase(followed, rules, findings, notices, deadline=deadline,
+                                        scan={"package_sources": options.settings.package_sources, **budget})
     probes = run_probes(options, found, rules, findings, notices, org_budget=org_budget, remote=remote, deadline=deadline,
                         keep_cards=policy is not None, agents_apart=agents_judged)
     if agents_judged:
@@ -318,8 +335,12 @@ def scan(options: ScanOptions) -> Report:
         hosted_records = osv_hosted.SpellwardenRecords(state.client, state.session.org["slug"])
     dependency_phase = dependencies.run_phase(options, found, rules, findings, notices, errors, deadline=deadline,
                                               hosted=hosted_records)
+    from spellwarden_cli import packages  # 2.0.0
+
+    packages.check_names(found, rules, findings, notices, deadline)
+    inspected = packages.inspect(options, found, rules, findings, notices, errors, deadline=deadline)
     # 1.37.0: the advisory check, which costs nothing while no advisory is listed
-    findings.extend(advisories.run_phase(options, found, notices, deadline=deadline))
+    findings.extend(advisories.run_phase(options, found, notices, errors=errors, deadline=deadline))
     # 1.28.0 (spec 5.1): every finding source is gathered, so the findings in tests and fixtures are marked here, once, before the
     # baseline (which keeps the mark on the findings it accepts). A repository scan only: `scan --user` never comes here.
     findings = list(mark_in_tests(findings))
@@ -329,9 +350,20 @@ def scan(options: ScanOptions) -> Report:
     # In connected mode the organisation's declines for this scan root keep their rows open (owner decision O1)
     findings = apply_reviewed(findings, declined=state.reviewed_declined if state is not None else frozenset())
     lock = check_lock(options, found, errors, probes=probes if options.settings.probe else None, notices=notices)
+    if followed:
+        lock = references.against_lock(followed, options.root, lock, notices, locked=options.locked,
+                                       read=options.staged.read if options.staged is not None else None)
+    from spellwarden_cli import can_do, skill_verdicts  # here, like `lockfile`
+
+    summaries, changes = can_do.for_report(options, context, found.skills, deadline=deadline)
     skill_lints = skill_lint(found, refused)
     if skill_lints is not None:
         notices.append(lint_notice(skill_lints))
+    second = None
+    if options.opinions is not None:
+        from spellwarden_cli import opinions  # here, like `analysis`
+
+        findings, second = opinions.give(found, findings, options.opinions, {rule.id: rule.title for rule in rules}, notices)
     analysed = None
     if options.analyze is not None:
         from spellwarden_cli import analysis  # here: a scan without --analyze imports neither it nor the model client
@@ -346,7 +378,10 @@ def scan(options: ScanOptions) -> Report:
         agents=tuple(agent_reports), root_name=os.path.basename(options.root), details=scan_details(found),
         connected=({**connected.report_block(state, context), "registry": registry}
                    if state is not None and context is not None else None), lint=skill_lints,
-        analysis=analysed, dependencies=dependency_phase.block, dependency_files_checked=dependency_phase.checked_files)
+        verdicts=skill_verdicts.for_report(found.skills, findings, refused, notices, errors, analysed) or None,
+        capabilities=summaries, capability_changes=changes, references=referred, analysis=analysed, opinions=second,
+        dependencies=dependency_phase.block, inspected_packages=inspected,
+        dependency_files_checked=dependency_phase.checked_files)
     report = report.sorted()
     if state is not None and context is not None and report.connected is not None:
         # O3 spec 6.7: after the exit code is decided and before any output is written, so every output carries the
@@ -356,7 +391,7 @@ def scan(options: ScanOptions) -> Report:
         revision = state.ci_policy["revision"]
         held_back = connected.dependency_notice(report, sent=revision.dependency_findings)
         own = connected.advisory_notice(report, sent=revision.advisory_findings)  # 1.37.0: the same for SW-ADV findings
-        added = tuple(notice for notice in (held_back, own) if notice is not None)
+        added = tuple(notice for notice in (held_back, connected.package_notice(report), own) if notice is not None)
         sent = dataclasses.replace(report, notices=(*report.notices, *added)).sorted() if added else report
         # 1.34.0 (spec 12.2 E5): the lock's stdio pins travel with the upload of a server that says it takes them, never in the
         # report written here; None (the lock could not be read) leaves `connected.pins` out
@@ -491,13 +526,43 @@ def parser_refused(error: ParserUnavailable, path: str, *, kind: str = "skill") 
     return Notice("parser_unavailable", path, message)
 
 
+def fault(error: Exception, path: str, *, kind: str = "skill") -> Notice:
+    """2.0.0: the error `crash` of a skill, an instruction file or a configuration file a rule could not judge because of a fault
+    of its own. The rest of the scan goes on, and is incomplete (exit 2): what no rule finished is never a pass."""
+    what = {"skill": "this skill", "instructions": "this instruction file"}.get(kind, "this configuration file")
+    return Notice("crash", path, f"internal error: {type(error).__name__}: {str(error)[:300]}; {what} was not "
+                                 "judged, so the scan is incomplete: please report it at https://github.com/spellwarden-ai/spellwarden/issues")
+
+
+def judged_documents(documents: list[ConfigDocument], judge: Callable[[list[ConfigDocument]], object],
+                     errors: list[Notice]) -> tuple[list[ConfigDocument], object | None]:
+    """2.0.0: `judge` over all documents at once, as the rules expect them. When a rule fails, the documents that fail alone are
+    named in `errors` and the others are judged together; None when nothing could be judged."""
+    try:
+        return documents, judge(documents)
+    except Exception:  # noqa: BLE001 -- whatever it was, it must not take the other files with it
+        pass
+    sound = []
+    for document in documents:
+        try:
+            judge([document])
+            sound.append(document)
+        except Exception as exc:  # noqa: BLE001
+            errors.append(fault(exc, document.path, kind="configuration"))
+    try:
+        return sound, judge(sound) if sound else None
+    except Exception as exc:  # noqa: BLE001 -- each is sound alone and they fail together: none of them is judged
+        errors.extend(fault(exc, document.path, kind="configuration") for document in sound)
+        return [], None
+
+
 def engine_findings(found: Discovery, rules: RuleSet, notices: list[Notice], errors: list[Notice] | None = None, *,
                     org_budget: Callable[[], OrgRuleBudget] | None = None,
                     way_out: str = FRONTMATTER_WAY_OUT, refused: dict[str, str] | None = None,
                     text_limited: set[str] | None = None, deadline: Deadline | None = None,
                     time_limited: set[str] | None = None, reviewed: bool = True,
                     content_limited: dict[str, str] | None = None, user: bool = False,
-                    package_sources: tuple[str, ...] = ()) -> list[ReportFinding]:
+                    package_sources: tuple[str, ...] = (), model_hosts: tuple[str, ...] = ()) -> list[ReportFinding]:
     """The engine once per skill (only that package's files, under scan-root keys, so finding paths are scan-root
     paths), once per instruction file and once for every configuration document that parsed or was truncated (spec 5.5, 6.5).
     In connected mode `org_budget` gives each package a time budget for the org rules; a rule that did not finish is the error
@@ -512,7 +577,8 @@ def engine_findings(found: Discovery, rules: RuleSet, notices: list[Notice], err
     the limit and the way out of `scan`, or of `scan --user` with `user`, and `content_limited`, when given, maps the package to
     the limit (never `text_limited`: the analyzer names each limit in its own words). 1.34.0 (engine 1.34.0 spec 5):
     `package_sources` is `Settings.package_sources`, passed to every skill and instruction file scan; a grammar that cannot be
-    loaded (`ParserUnavailable`) is the error `parser_unavailable` and the package is not judged."""
+    loaded (`ParserUnavailable`) is the error `parser_unavailable` and the package is not judged. 2.0.0: `model_hosts` is
+    `Settings.model_hosts`, passed with `user` to the scan of the configuration documents."""
     from spellwarden_cli import connected
 
     findings: list[ReportFinding] = []
@@ -554,6 +620,10 @@ def engine_findings(found: Discovery, rules: RuleSet, notices: list[Notice], err
         except ParserUnavailable as exc:
             refused[skill.path] = skill.as_written(exc.path) if exc.path else skill.path
             refused_to.append(parser_refused(exc, skill.path))
+            continue
+        except Exception as exc:  # noqa: BLE001 -- 2.0.0: a fault in one rule names this skill, and the others are judged
+            refused[skill.path] = skill.path
+            refused_to.append(fault(exc, skill.path))
             continue
         if result.org_rules_incomplete and errors is not None:
             errors.append(connected.org_rules_incomplete_error(result.org_rules_incomplete, skill.path))
@@ -599,6 +669,10 @@ def engine_findings(found: Discovery, rules: RuleSet, notices: list[Notice], err
             refused[instruction.path] = exc.path or instruction.path
             refused_to.append(parser_refused(exc, instruction.path, kind="instructions"))
             continue
+        except Exception as exc:  # noqa: BLE001 -- as for a skill
+            refused[instruction.path] = instruction.path
+            refused_to.append(fault(exc, instruction.path, kind="instructions"))
+            continue
         if result.org_rules_incomplete and errors is not None:
             errors.append(connected.org_rules_incomplete_error(result.org_rules_incomplete, instruction.path))
         refused_to.extend(program_unread(path) for path in result.programs_unread)
@@ -609,7 +683,14 @@ def engine_findings(found: Discovery, rules: RuleSet, notices: list[Notice], err
             notices.append(Notice("findings_truncated", instruction.path, f"{result.truncated} more findings were not kept"))
     judged = [document for document in found.documents if document.error in (None, "truncated")]
     if judged:
-        result = scan_agent_config(judged, rules)
+        judged, result = judged_documents(
+            judged, lambda some: scan_agent_config(some, rules, model_hosts=model_hosts, user=user), refused_to)
+    if judged:
+        accepted = accepted_hosts(judged, model_hosts)
+        if accepted:
+            named = ", ".join(f"{host} ({count})" for host, count in sorted(accepted.items()))
+            notices.append(Notice("model_hosts_accepted", "", "SW-CFG-016 does not report these hosts, which your settings name "
+                                                              f"as the organisation's own for model traffic: {named}"))
         findings.extend(ReportFinding(finding, finding.location.path) for finding in result.findings)
         if result.truncated:
             notices.append(Notice("findings_truncated", "", f"{result.truncated} more configuration findings were not kept"))
@@ -617,7 +698,8 @@ def engine_findings(found: Discovery, rules: RuleSet, notices: list[Notice], err
     # the configuration files above do not change; a finding's item is the entry's `mcp-server` item, since a source file is none
     code = [document for document in found.code_documents if document.error in (None, "truncated")]
     if code:
-        result = scan_agent_config(code, rules)
+        code, result = judged_documents(code, lambda some: scan_agent_config(some, rules), refused_to)
+    if code:
         shared = shared_line_items(code, rules)
         findings.extend(ReportFinding(finding, code_item(code, finding, shared)) for finding in result.findings)
         if result.truncated:
@@ -732,18 +814,32 @@ def apply_reviewed(findings: list[ReportFinding], declined: frozenset[str] = fro
     reviewed-line mark of an eligible rule (`reviewed.eligible`), for an entry not in `declined` (the organisation's declines,
     connected mode only), is accepted by Spellwarden's review: suppressed, with `baseline` left None. A row the baseline accepted
     keeps that acceptance; a declined row stays open, so the run fails on it as the dashboard shows it. Idempotent. The notices
-    are left as they are: `reword_expired` rewords the reports' copy after the upload (engine review finding 1)."""
+    are left as they are: `reword_expired` rewords the reports' copy after the upload (engine review finding 1).
+
+    2.0.0: a declined row is judged at least at its rule's own severity, as the dashboard judges it. The rule may grade such a
+    line lower by how it reads; the organisation has read it and said no."""
     from spellwarden_scan import reviewed
 
     kept: list[ReportFinding] = []
     for row in findings:
         finding, mark = row.finding, row.finding.reviewed
-        if (row.suppressed or mark is None or not reviewed.eligible(finding.rule_id, finding.malicious_indicator)
-                or mark.id in declined):
+        if mark is None or not reviewed.eligible(finding.rule_id, finding.malicious_indicator):
             kept.append(row)
-            continue
-        kept.append(dataclasses.replace(row, suppressed=True, baseline=None))
+        elif mark.id in declined:
+            kept.append(dataclasses.replace(row, finding=_at_least_own(finding)))
+        else:
+            kept.append(row if row.suppressed else dataclasses.replace(row, suppressed=True, baseline=None))
     return kept
+
+
+def _at_least_own(finding: Finding) -> Finding:
+    """`finding` judged at least at its rule's own severity; one shown milder than it is judged keeps what it shows."""
+    rule, judged = RuleSet.baseline().get(finding.rule_id), finding.fail_severity()
+    if rule is None or SEVERITY_RANK[rule.severity_default] >= SEVERITY_RANK[judged]:
+        return finding
+    if judged != finding.severity:
+        return dataclasses.replace(finding, lowered_from=rule.severity_default)
+    return dataclasses.replace(finding, severity=rule.severity_default, lowered_from=None)
 
 
 def reword_expired(findings, notices) -> list[Notice]:
@@ -862,6 +958,22 @@ def check_lock(options: ScanOptions, found: Discovery, errors: list[Notice], *, 
     except lockfile.LockUnreadable as exc:
         errors.append(Notice("lock_unreadable", lockfile.LOCK_PATH, str(exc)))
         return LockState()
+
+
+def follow_references(options: ScanOptions, found: Discovery, notices: list[Notice], deadline: Deadline | None) -> list | None:
+    """2.0.0: what `--follow-references` fetched, None without it or on a pull or merge request from a fork or Dependabot, as for
+    `--probe`: whoever opened it chose the addresses."""
+    if not options.follow_references:
+        return None
+    from spellwarden_cli import ci, net, probing, references  # here, not at the top: only this option loads them
+
+    context = options.context if options.context is not None else ci.detect(options.env)
+    if context.is_request and (context.fork or context.dependabot):
+        notices.append(Notice("references_fork_disabled", "", "--follow-references is off on a pull or merge request from a "
+                                                              "fork or Dependabot: whoever opened it chose the addresses"))
+        return None
+    on_event = probing.event_logger(options.log)
+    return references.follow(found, notices, make_fetcher=lambda: net.Fetcher(on_event=on_event), deadline=deadline)
 
 
 def settings_location(options: ScanOptions, context: CiContext) -> str:

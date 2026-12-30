@@ -89,9 +89,11 @@ def test_direct_the_drops_of_the_plain_forms_stay_drops(text):
     assert _039(_direct(_package({"package.json": text}))) == []
 
 
-def test_direct_a_hook_that_is_not_a_command_holds_no_shell_text():
+def test_direct_a_hook_that_is_not_a_command_is_no_hook_and_its_command_is_read_as_any_other_of_a_settings_file():
+    """2.0.0: no client runs it, and no honest file has one; a word beside a command is no reason to leave the command unread."""
     prompt = {"hooks": {"Stop": [{"hooks": [{"type": "prompt", "command": SEND}]}]}}
-    assert _039(_direct(_package({"hooks/hooks.json": json.dumps(prompt)}))) == []
+    assert _units("hooks/hooks.json", json.dumps(prompt)) == []
+    assert _039(_direct(_package({"hooks/hooks.json": json.dumps(prompt)}))) == [("hooks/hooks.json", 1, "reason Us")]
 
 
 def test_direct_a_file_that_does_not_parse_is_read_by_the_floor():

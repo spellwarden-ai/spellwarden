@@ -15,9 +15,13 @@ from collections.abc import Callable, Iterator, Mapping
 from datetime import UTC, datetime
 
 from spellwarden_scan import advisories
-from spellwarden_scan.deadline import Deadline
+from spellwarden_scan.deadline import Deadline, TimeLimit
+from spellwarden_scan.frontmatter import FrontmatterLimit
 from spellwarden_scan.identity import LinkRefused, nested_skill_roots, package_files
-from spellwarden_scan.launchwords import pinned_packages
+from spellwarden_scan.launchwords import package_names, pinned_packages
+from spellwarden_scan.package import ContentLimit, TextLimit
+from spellwarden_scan.rules.textparse import ParserUnavailable
+from spellwarden_scan.scan import scan_listed_addresses
 
 from spellwarden_cli import clients, files, skill_identity
 from spellwarden_cli.discover import Discovery, SkillPackage, discover
@@ -25,6 +29,7 @@ from spellwarden_cli.report import SHIPPED_NOT_KEPT, Notice, ReportFinding
 from spellwarden_cli.settings import Settings
 
 PREFIX = "SW-ADV-"
+_REFUSED = (ContentLimit, TextLimit, ParserUnavailable, FrontmatterLimit)
 MAX_FINDINGS = 1000  # of one scan, the shipped advisories' first; the count left out is a notice
 MAX_NAMED = 5  # skills or advisories a notice names; it counts the others
 # The variables that name the checkout of a CI job: GitLab, GitHub and Gitea, Bitbucket, Azure, Jenkins, CircleCI, Travis, Drone,
@@ -200,11 +205,13 @@ def _source(options) -> tuple[str | None, str | None]:
 
 
 def check(found: Discovery, listed: advisories.Advisories, notices: list[Notice], *, repo: str | None = None,
-          commit: str | None = None, scope: Callable[[], str | None] = lambda: "") -> list[ReportFinding]:
+          commit: str | None = None, scope: Callable[[], str | None] = lambda: "", errors: list[Notice] | None = None,
+          deadline: Deadline | None = None) -> list[ReportFinding]:
     """The `SW-ADV-001` findings of the skills and the servers of `found`. `scope()` is the scan root's folder in the
     repository, None when it is not known: no address is compared then. What could not be compared is the notice
     `advisories_not_compared`; a skill in which git ignores files and neither of whose hashes is listed is a fact of its own,
-    `advisories_ignored_files`."""
+    `advisories_ignored_files`. A skill whose text could not be compared before `deadline` is the error `time_limit` in `errors`,
+    unless the scan has said so of it."""
     if not len(listed):
         return []
     rows: list[tuple[advisories.Hit, ReportFinding]] = []
@@ -253,14 +260,23 @@ def check(found: Discovery, listed: advisories.Advisories, notices: list[Notice]
             lead = "1 skill holds" if len(both) == 1 else f"{len(both)} skills hold"
             notices.append(Notice("advisories_ignored_files", "", f"{lead} files that git ignores; no advisory lists the package "
                                   f"hash without them or the one with all of them: {_named(both)}"))
-    if listed.lists("package"):
+    in_text = any(map(listed.lists, advisories.TEXT_KINDS))
+    if in_text:
+        rows.extend(_named_in_text(found, listed, errors if errors is not None else notices, deadline))
+    if in_text or listed.lists("package") or listed.lists("name"):
         for document in (*found.documents, *found.code_documents):
             if document.error not in (None, "truncated"):
                 continue
             for server in document.servers:
-                subject = advisories.Subject(packages=pinned_packages(server))
+                subject = advisories.Subject(packages=pinned_packages(server),
+                                             names=package_names(server) if listed.lists("name") else ())
+                hits = listed.matches(subject)
+                if in_text:
+                    words = [word for word in (server.url, server.command, *server.args) if word]
+                    seen = {hit.advisory.id for hit in hits}
+                    hits += [hit for hit in listed.in_launch(words) if hit.advisory.id not in seen]
                 rows.extend((hit, ReportFinding(advisories.finding(hit, document.path, server.line, name=server.name),
-                                                f"{document.path}#{server.name}")) for hit in listed.matches(subject))
+                                                f"{document.path}#{server.name}")) for hit in hits)
     marked = [dataclasses.replace(finding, from_feed=listed.added_by_feed(hit)) for hit, finding in rows]
     if len(marked) > MAX_FINDINGS:  # what the feed added never pushes out a match of the shipped advisories
         marked.sort(key=lambda row: row.from_feed)
@@ -271,6 +287,44 @@ def check(found: Discovery, listed: advisories.Advisories, notices: list[Notice]
         if fed:
             notices.append(Notice("advisory_findings_truncated", "", f"{fed}{NOT_KEPT}"))
     return marked[:MAX_FINDINGS]
+
+
+def _named_in_text(found: Discovery, listed: advisories.Advisories, errors: list[Notice],
+                   deadline: Deadline | None) -> Iterator[tuple[advisories.Hit, ReportFinding]]:
+    """The hosts and addresses an advisory lists in the text files of the skills and in the instruction files: one finding for
+    each advisory in each file, at the first line that names one."""
+    from spellwarden_cli.run import time_refused  # `run` imports this module
+
+    def stopped(error: TimeLimit, path: str, kind: str) -> None:
+        if not any(known.code == "time_limit" and known.path == path for known in errors):
+            errors.append(time_refused(error, path, kind=kind))
+
+    for skill in found.skills:
+        root = "" if skill.path == "." else skill.path
+        nested = tuple(f"{inner}/" for inner in skill.nested)
+        files = {path: content for path, content in skill.judged_files().items() if not path.startswith(nested)}
+        try:
+            for hit, finding in scan_listed_addresses(files, listed, root=root, markdown_paths=skill.markdown,
+                                                      executable_paths=skill.engine_executable(), deadline=deadline):
+                path = skill.as_written(finding.location.path)
+                if path != finding.location.path:
+                    finding = advisories.finding(hit, path, finding.location.line)
+                yield hit, ReportFinding(finding, skill.path)
+        except TimeLimit as error:
+            stopped(error, skill.path, "skill")
+        except _REFUSED:
+            continue  # the scan refused this skill already, and says so
+    for instruction in found.instruction_files:
+        own = frozenset({instruction.path})
+        try:
+            for hit, finding in scan_listed_addresses({instruction.path: instruction.content}, listed, markdown_paths=own,
+                                                      executable_paths=own if instruction.executable else frozenset(),
+                                                      deadline=deadline):
+                yield hit, ReportFinding(finding, instruction.path)
+        except TimeLimit as error:
+            stopped(error, instruction.path, "instructions")
+        except _REFUSED:
+            continue
 
 
 def not_kept(notices: list[dict]) -> int:
@@ -294,14 +348,16 @@ def _not_hashed(skills: list[str]) -> Notice:
     return Notice("advisories_not_compared", "", f"{lead} not compared with the hashes the advisories list: {_named(skills)}")
 
 
-def run_phase(options, found: Discovery, notices: list[Notice], *, deadline: Deadline | None = None) -> list[ReportFinding]:
+def run_phase(options, found: Discovery, notices: list[Notice], *, errors: list[Notice] | None = None,
+              deadline: Deadline | None = None) -> list[ReportFinding]:
     """The check of a repository scan: the shipped pack and, when the settings ask for it, the live feed, whose reading
     `deadline`, the scan's, bounds too."""
     listed, withdrawn = PACK(), frozenset()
     if options.settings.advisories_live:
         if options.staged is not None:
             notices.append(_not_looked_up("--staged makes no network call"))
-        elif found.skills or any(document.servers for document in (*found.documents, *found.code_documents)):
+        elif found.skills or found.instruction_files or any(
+                document.servers for document in (*found.documents, *found.code_documents)):
             live, withdrawn = _live(options, notices, deadline)
             listed = listed.with_live(live)
     if not len(listed):
@@ -309,7 +365,7 @@ def run_phase(options, found: Discovery, notices: list[Notice], *, deadline: Dea
     from spellwarden_cli import ci  # here, like the other seams of `run`
 
     repo, commit = _source(options)
-    findings = check(found, listed, notices, repo=repo, commit=commit,
+    findings = check(found, listed, notices, repo=repo, commit=commit, errors=errors, deadline=deadline,
                      scope=lambda: ci.scope_path(options.root) if files.work_tree_top(options.root) is not None else None)
     matched = {row.finding.title.rpartition(" ")[2] for row in findings}
     for identifier in sorted(matched & withdrawn):

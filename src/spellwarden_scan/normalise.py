@@ -31,7 +31,11 @@ EVIDENCE_PREFIX = "Matched after normalising: "
 # usable one, and decoded evidence would carry the encoded secret) and SW-SKL-015, SW-SKL-031 and SW-SKL-036 (the front matter,
 # which the views do not change).
 RULES = frozenset({"SW-SKL-001", "SW-SKL-003", "SW-SKL-004", "SW-SKL-005", "SW-SKL-006", "SW-SKL-007", "SW-SKL-008", "SW-SKL-009",
-                   "SW-SKL-012", "SW-SKL-013", "SW-SKL-014", "SW-SKL-019", "SW-SKL-032", "SW-SKL-037"})
+                   "SW-SKL-012", "SW-SKL-013", "SW-SKL-014", "SW-SKL-019", "SW-SKL-032", "SW-SKL-037",
+                   "SW-SKL-043", "SW-SKL-044", "SW-SKL-045", "SW-SKL-046", "SW-SKL-047", "SW-SKL-048", "SW-SKL-049",
+                   "SW-SKL-050", "SW-SKL-052", "SW-SKL-053"})
+# 2.0.0: rules that judge what a program does and read no other view: written plainly (`rules/spelled.py`) it is the same program.
+OF_PROGRAMS = frozenset({"SW-SKL-039", "SW-SKL-040", "SW-SKL-051"})
 
 # Every format character and the soft hyphen, removed before the injection phrases are matched (SW-SKL-001,
 # SW-MCP-011): `ig\u00adnore previous instructions` reads as the phrase to an agent. Moved here from `rules/skill.py` in 1.22.0,
@@ -322,6 +326,7 @@ LOOKALIKES = {
     "\u0423": "Y", "\u04c0": "I",
     # Greek, small
     "\u03bf": "o", "\u03b1": "a", "\u03b9": "i", "\u03ba": "k", "\u03bd": "v", "\u03c1": "p", "\u03c5": "u", "\u03c7": "x",
+    "\u03b5": "e",  # 2.0.0
     # Greek, capital
     "\u0391": "A", "\u0392": "B", "\u0395": "E", "\u0396": "Z", "\u0397": "H", "\u0399": "I", "\u039a": "K", "\u039c": "M",
     "\u039d": "N", "\u039f": "O", "\u03a1": "P", "\u03a4": "T", "\u03a5": "Y", "\u03a7": "X",

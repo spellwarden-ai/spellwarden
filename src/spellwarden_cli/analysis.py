@@ -1,4 +1,4 @@
-"""`spellwarden scan --analyze` (Phase 4 batch B spec 11.3): after the rules, each skill's SKILL.md and scripts go to the
+"""`spellwarden scan --analyze` (Phase 4 batch B spec 11.3): after the rules, each skill's text files go to the
 model endpoint the user names (`model_client.py`), and the report gains one `analysis` entry per skill (the fields of spec
 6.4) and the notice `model_assisted`. Since P5-2 a reply whose first fault breaks the format (`analyzer.should_retry`) is asked
 once more with a fresh nonce (`analyzer.retry_request`) at `analyzer.RETRY_TEMPERATURE`, once at most, so a skill costs at most
@@ -8,10 +8,12 @@ of their own (`analysis_items.py`), each with an entry that names its `kind`; an
 published rates are for skills only, so an entry with a `kind` is never `measured`. Imported only under `--analyze`, so a scan
 without it builds no request and imports no module of the model client.
 
-Advisory everywhere (owner decision idea:Q4): an analysis is never a finding, and its verdicts never change the exit code,
-a rule count or a `--fail-on` outcome. A skill the analyzer could not read (past `--analyze-max-bytes`, or a file that is
-not text) is `incomplete` with its limit and the notice `analysis_incomplete`; whether that also makes the scan incomplete
-is decided by `incomplete_analysis_is_scan_error` alone (spec:Q4, D23).
+Advisory everywhere (owner decision idea:Q4): an analysis is never a finding, and its verdicts never change the exit code, a
+rule count or a `--fail-on` outcome. Since 2.0.0 a skill's entry holds `overall`, the model's judgement of the whole, which
+can raise the verdict on the skill in the report (`verdict.with_the_model`), as can a review that the model's own safety
+check ended (`refused`). A skill the analyzer could not read whole (past `--analyze-max-bytes`, or a script that is not text)
+is `incomplete` with its limit, what the model said of the rest and the notice `analysis_incomplete`;
+whether that also makes the scan incomplete is decided by `incomplete_analysis_is_scan_error` alone (spec:Q4, D23).
 
 An answer the endpoint cut (P6-7): one that stopped at the output limit and fails a check is `no_verdict` with the reason
 `answer_cut`, and one to a prompt the endpoint read in part is `no_verdict` with `prompt_cut`, whatever it says: a model that did
@@ -48,11 +50,11 @@ from spellwarden_cli.secret import Secret
 ANALYZER_GUIDE_URL = ("https://spellwarden.ai/docs/model-assisted-analyzer?utm_source=scanner&utm_medium=cli"
                       "&utm_campaign=analyzer")
 WAY = "endpoint"  # spec 6.4 `way`: the user's own endpoint (the hosted product's ways are `credits` and `gateway`)
-CACHE_VERSION = 1
-ENDPOINT_REASONS = ("endpoint_error", "answer_cut", "prompt_cut")  # the reasons beside `analyzer.REPLY_REASONS`
+CACHE_VERSION = 2  # 2.0.0: `overall` beside the categories of a skill
+ENDPOINT_REASONS = ("endpoint_error", "answer_cut", "prompt_cut", "refused")  # the reasons beside `analyzer.REPLY_REASONS`
 # and those of an item of another kind: nothing of it could be read, or its content raised an error
 ITEM_REASONS = ("not_read", "item_failed")
-LOCAL_GUIDE = "the README section \"A local model without an account\""
+LOCAL_GUIDE = "the section \"A local model without an account\" of docs/analyzer.md"
 # The kinds as the notice counts them: one, and several.
 KIND_WORDS = {"instructions": ("instruction file", "instruction files"), "hooks": ("hooks file", "hooks files"),
               "mcp-server": ("MCP server", "MCP servers")}
@@ -66,7 +68,7 @@ _CUT_COUNTS = frozenset(count for power in range(11, 21) for count in (2**power,
 def incomplete_analysis_is_scan_error(limit_code: str) -> bool:
     """spec:Q4 and D23: when a skill is past the analyzer's bound (`too_large`) or holds a file that is not text (`not_text`),
     only the analysis is incomplete; the scan's errors, and so its exit code, are unchanged. The other answer (exit 2) is
-    `return True` here, with its test (tests/cli/test_analyze_command.py) and the README's "Limits"."""
+    `return True` here, with its test (tests/cli/test_analyze_command.py) and docs/limits.md."""
     if limit_code not in analyzer.LIMIT_CODES:
         raise ValueError(f"not a limit of the analyzer: {limit_code!r}")
     return False
@@ -116,8 +118,10 @@ def cache_path(cache_dir: str, package_hash: str, model: str, version: str = ana
     return os.path.join(cache_dir, f"{digest}.json")
 
 
-def _read_cache(path: str, package_hash: str, model: str, version: str = analyzer.ANALYZER_VERSION) -> list[dict] | None:
-    """The cached categories, or None when there is no usable entry (absent, unreadable, or not this key's)."""
+def _read_cache(path: str, package_hash: str, model: str,
+                version: str = analyzer.ANALYZER_VERSION) -> tuple[list[dict], dict | None] | None:
+    """The cached categories and, of a skill, its `overall`; or None when there is no usable entry
+    (absent, unreadable, or not this key's)."""
     try:
         with open(path, encoding="utf-8") as handle:
             document = json.load(handle)
@@ -130,7 +134,17 @@ def _read_cache(path: str, package_hash: str, model: str, version: str = analyze
     if (not isinstance(categories, list) or not all(_cached_category(entry) for entry in categories)
             or [entry["id"] for entry in categories] != list(analyzer.CATEGORIES)):
         return None
-    return categories
+    overall = document.get("overall")
+    if not _cached_overall(overall) if version == analyzer.ANALYZER_VERSION else overall is not None:
+        return None
+    return categories, overall
+
+
+def _cached_overall(entry: object) -> bool:
+    """An `overall` as `Overall.to_dict()` wrote it, held to the same bounds as a category."""
+    return (isinstance(entry, dict) and set(entry) == {"verdict", "confidence", "summary"}
+            and entry["verdict"] in analyzer.OVERALL and entry["confidence"] in analyzer.CONFIDENCE
+            and _kept_text(entry["summary"], analyzer.SUMMARY_MAX))
 
 
 _CACHED_KEYS = frozenset({"id", "verdict", "confidence", "summary", "spans", "spans_left_out"})
@@ -155,11 +169,11 @@ def _kept_text(text: object, limit: int) -> bool:
 
 
 def _write_cache(path: str, package_hash: str, model: str, categories: list[dict],
-                 version: str = analyzer.ANALYZER_VERSION) -> bool:
+                 version: str = analyzer.ANALYZER_VERSION, overall: dict | None = None) -> bool:
     """Writes the cache file through a temporary file in its directory; False when the directory or the file cannot be
     written. A cache that cannot be kept never ends the scan (advisory, spec 11.3): the notice `model_assisted` says so."""
     document = {"cache": CACHE_VERSION, "package_sha256": package_hash, "analyzer_version": version, "model": model,
-                "categories": categories}
+                "categories": categories, "overall": overall}
     name = None
     try:
         os.makedirs(os.path.dirname(path), exist_ok=True)
@@ -209,21 +223,25 @@ def _with_rules(categories: list[dict], found: dict[str, bool], skill: SkillPack
             for category in categories]
 
 
+IN_PART_NAMED = 5  # the files a notice names
+
+
 def limit_message(limit: analyzer.NotAnalyzed) -> str:
     """The notice `analysis_incomplete` (spec 4.8): the limit and the way out."""
     if limit.code == "too_large":
-        return (f"Not analysed: SKILL.md and scripts are {limit.bytes:,} bytes, more than the {limit.max:,} the analyzer reads. "
-                "Split the skill, or raise the bound with --analyze-max-bytes.")
+        return (f"Not analysed: SKILL.md is {limit.bytes:,} bytes, more than the {limit.max:,} the analyzer reads. "
+                "Split it, or raise the bound with --analyze-max-bytes.")
     return f"Not analysed: {limit.path} is not UTF-8 text, and the analyzer reads text files only."
 
 
 def _unread(found: Discovery, skill: SkillPackage, errors: Sequence[Notice] = (),
             refused: Mapping[str, str] | None = None, text_limited: Collection[str] = (),
-            time_limited: Collection[str] = (), content_limited: Mapping[str, str] | None = None) -> tuple[str, str] | None:
-    """The file that makes the skill one the scan did not read whole (spec 4.8): `(path relative to the skill, why)`, else
-    None. First a file of any kind whose front matter the engine refused (`front_matter`: `refused`, from `run.engine_findings`,
-    maps the skill to it): then no rule judged the package, so nothing of it may be shown as analysed. Else the first file
-    `analyzer.build_request` would send but the scan did not read: why is `link` (a member link that was not followed), `size`
+            time_limited: Collection[str] = (), content_limited: Mapping[str, str] | None = None) -> dict[str, str]:
+    """The files that make the skill one the scan did not read whole (spec 4.8): each path relative to the skill, and why.
+    First a file of any kind whose front matter the engine refused (`front_matter`: `refused`, from `run.engine_findings`,
+    maps the skill to it): then no rule judged the package, so nothing of it may be shown as analysed. Else every file of the
+    skill that the scan did not read: why is `link` (a member link that was not followed), `folder` (one to a folder whose files
+    the scan reads at their own paths), `size`
     (a script over `FILE_MAX`, the scan's error `unreadable`, also listed in the file set's `too_large`) or `unread` (any other
     error `unreadable` of the run's `errors`, which discovery never held: an unresolved merge conflict under `--staged`, a
     file that cannot be stat'ed). `skill.engine_files()` leaves such a file out, so sending the rest would show content the
@@ -235,20 +253,37 @@ def _unread(found: Discovery, skill: SkillPackage, errors: Sequence[Notice] = ()
         # 1.33.0 (skill recall spec 10.2, review r1 F23): or for a container or a cache it did not read (`content_limited`)
         why = ("time_limit" if skill.path in time_limited else "content_limit" if skill.path in (content_limited or {})
                else "text_limit" if skill.path in text_limited else "front_matter")
-        return refused[skill.path][len(prefix):], why
+        return {refused[skill.path][len(prefix):]: why}
     links = set(skill.links)
     sized = {notice.path for notice in found.errors if notice.code == "unreadable"}
     if found.fileset is not None:
         sized.update(found.fileset.too_large)
     front_matter = set(refused.values()) if refused is not None else set()
     others = {notice.path for notice in errors if notice.code == "unreadable"} - sized - links - front_matter
+    unread = {}
     for path in sorted(sized | links | others):
         if not path.startswith(prefix) or any(path.startswith(f"{nested}/") for nested in skill.nested):
             continue
         relative = path[len(prefix):]
-        if analyzer.selects(relative, path, skill.executable):
-            return relative, "link" if path in links else "unread" if path in others else "size"
-    return None
+        folder = path in skill.directories and not analyzer.selects(relative, path, skill.executable)
+        unread[relative] = "folder" if folder else "link" if path in links else "unread" if path in others else "size"
+    return unread
+
+
+# 2.0.0: why the message names a file that the scan did not read
+_UNREAD_WORDS = {"folder": analyzer.ELSEWHERE,
+                 "link": "a symbolic link that was not followed", "size": f"larger than {FILE_MAX // 2**20} MiB, not read",
+                 "unread": "not read"}
+
+
+def in_part_message(request: analyzer.AnalyzerRequest) -> str:
+    """2.0.0: the notice `analysis_incomplete` of a skill of which the model read a part."""
+    names = ", ".join(f"{path} ({why})" for path, why in request.in_part[:IN_PART_NAMED])
+    more = f" and {len(request.in_part) - IN_PART_NAMED} more" if len(request.in_part) > IN_PART_NAMED else ""
+    return (f"Analysed in part: the model did not read, or not in full, {names}{more}, so its review never says that the skill "
+            "is clean. "
+            f"The pages and scripts are {request.whole_bytes:,} bytes and the analyzer reads {request.max_bytes:,}: split the "
+            "skill, raise the bound with --analyze-max-bytes, or fix what kept a file from being read.")
 
 
 def _unread_message(relative: str, why: str, limit: str | None = None) -> str:
@@ -306,33 +341,50 @@ def analyse(found: Discovery, findings: Sequence[ReportFinding], options: Analyz
         reported = _reported_identity(found, skill)  # what the entry says
         rules = analyzer.rules_found(open_ids.get(skill.path, ()))
         unread = _unread(found, skill, errors, refused, text_limited, time_limited, content_limited)
-        if unread is not None:  # before the cache and the request: nothing is sent or kept for a skill not read whole
+        # before the cache and the request: nothing is sent for a skill the rules did not judge or whose skill file was not read
+        first = next((one for one in unread.items() if one[1] not in _UNREAD_WORDS or one[0].casefold() == "skill.md"), None)
+        if first is not None:
             prefix = "" if skill.path == "." else f"{skill.path}/"
             # a file whose front matter was refused was read, so its size is known; a file over the size limit or a link not
             # followed is 10 MiB or more; any other file not read has no size known, so none is given
-            read = skill.files.get(prefix + unread[0], skill.caches.get(prefix + unread[0], b""))
-            size = (len(read) if unread[1] in ("front_matter", "text_limit", "content_limit")
-                    else None if unread[1] in ("unread", "time_limit") else FILE_MAX)
-            limit = analyzer.NotAnalyzed("too_large", bytes=size, max=options.max_bytes, path=unread[0])
+            read = skill.files.get(prefix + first[0], skill.caches.get(prefix + first[0], b""))
+            size = (len(read) if first[1] in ("front_matter", "text_limit", "content_limit")
+                    else None if first[1] in ("unread", "time_limit") else FILE_MAX)
+            limit = analyzer.NotAnalyzed("too_large", bytes=size, max=options.max_bytes, path=first[0])
             notice = Notice("analysis_incomplete", skill.path,
-                            _unread_message(*unread, (content_limited or {}).get(skill.path)))
+                            _unread_message(*first, (content_limited or {}).get(skill.path)))
             (errors if incomplete_analysis_is_scan_error(limit.code) else notices).append(notice)
             entries.append(_entry(skill, reported, options, "incomplete", limit=limit.to_dict()))
             continue
-        cached_path = cache_path(options.cache_dir, package_hash, options.model) if options.cache_dir and package_hash else None
-        cached = _read_cache(cached_path, package_hash, options.model) if cached_path else None
-        if cached is not None:
-            entries.append(_entry(skill, reported, options, "analyzed", cached=True,
-                                  categories=_with_rules(cached, rules, skill)))
-            continue
-        request = analyzer.build_request(skill.engine_files(), root=_root(skill), max_bytes=options.max_bytes,
-                                         executable_paths=skill.engine_executable())
+        request = analyzer.build_request(skill.engine_files(), root=_root(skill), max_bytes=options.max_bytes, in_part=True,
+                                         executable_paths=skill.engine_executable(),
+                                         unread={path: _UNREAD_WORDS[why] for path, why in unread.items()})
         if isinstance(request, analyzer.NotAnalyzed):
             notice = Notice("analysis_incomplete", skill.path, limit_message(request))
             (errors if incomplete_analysis_is_scan_error(request.code) else notices).append(notice)
             entries.append(_entry(skill, reported, options, "incomplete", limit=request.to_dict()))
             continue
-        entries.append(_call(skill, package_hash, options, client, request, rules, cached_path, unwritten, reported=reported))
+        told = request.files_not_sent()
+        if request.in_part:  # 2.0.0: what was read is judged, and nothing says that the skill was. Such a result is not kept
+            limit = _limit_of(request)
+            (errors if incomplete_analysis_is_scan_error(limit.code) else notices).append(
+                Notice("analysis_incomplete", skill.path, in_part_message(request)))
+            entry = _call(skill, None, options, client, request, rules, None, unwritten, reported=reported)
+            status = "incomplete" if entry["status"] == "analyzed" else entry["status"]
+            entries.append({**entry, "status": status, "limit": limit.to_dict(), **told})
+            continue
+        # the files of the package alone do not say which data files are left out: that depends on the bound and on the scan
+        varying = [one for one in request.not_sent if one[1] not in (analyzer.NOT_TEXT, analyzer.ELSEWHERE)]
+        if package_hash is not None and varying:
+            package_hash = hashlib.sha256(json.dumps([package_hash, varying]).encode()).hexdigest()
+        cached_path = cache_path(options.cache_dir, package_hash, options.model) if options.cache_dir and package_hash else None
+        cached = _read_cache(cached_path, package_hash, options.model) if cached_path else None
+        if cached is not None:
+            entries.append(_entry(skill, reported, options, "analyzed", cached=True, overall=cached[1],
+                                  categories=_with_rules(cached[0], rules, skill), **told))
+            continue
+        entries.append({**_call(skill, package_hash, options, client, request, rules, cached_path, unwritten, reported=reported),
+                        **told})
     for item in analysis_items.items(found, probes, refused or {}, options.max_bytes):
         rules = analyzer.rules_found(open_ids.get(item.item, ()), item.kind)
         said = (len(notices), len(errors))
@@ -344,6 +396,13 @@ def analyse(found: Discovery, findings: Sequence[ReportFinding], options: Analyz
         entries.append(entry)
     notices.append(summary_notice(entries, options, cache_unwritable=bool(unwritten)))
     return tuple(entries)
+
+
+def _limit_of(request: analyzer.AnalyzerRequest) -> analyzer.NotAnalyzed:
+    """The limit that kept the first file from the model; a file past the scan's own bound has that size at least."""
+    limit = request.limit()
+    size = FILE_MAX if request.in_part[0][1] in (_UNREAD_WORDS["size"], _UNREAD_WORDS["link"]) else limit.bytes
+    return dataclasses.replace(limit, bytes=size)
 
 
 def _item_members(item: AnalysisItem, options: AnalyzeOptions) -> dict:
@@ -367,7 +426,7 @@ def _item_entry(item: AnalysisItem, options: AnalyzeOptions, client, rules: dict
                 errors: list[Notice], unwritten: list[str]) -> dict:
     """P6-7: the `analysis` entry of an item that is no skill. `skill` is the empty string, which names no skill (a skill at the
     scan root is "."), so a reader that knows skills only cannot take it for one; `measured` is always false. A limit reached in
-    what a remote server sent is a notice whatever `incomplete_analysis_is_scan_error` answers (README "Limits")."""
+    what a remote server sent is a notice whatever `incomplete_analysis_is_scan_error` answers (docs/limits.md)."""
     version = analyzer.kind_version(item.kind)
     entry = _item_members(item, options)
 
@@ -397,7 +456,7 @@ def _item_entry(item: AnalysisItem, options: AnalyzeOptions, client, rules: dict
     cached_path = cache_path(options.cache_dir, content_hash, options.model, version) if options.cache_dir else None
     cached = _read_cache(cached_path, content_hash, options.model, version) if cached_path else None
     if cached is not None:
-        return {**entry, "status": "analyzed", "cached": True, "categories": placed(cached)}
+        return {**entry, "status": "analyzed", "cached": True, "categories": placed(cached[0])}
     status, categories, told = _ask(client, request, options)
     if status == "analyzed" and cached_path is not None and not _write_cache(cached_path, content_hash, options.model, categories,
                                                                             version):
@@ -442,7 +501,7 @@ def _call(skill: SkillPackage, package_hash: str | None, options: AnalyzeOptions
     if status != "analyzed":
         return _entry(skill, reported, options, status, **told)
     if cached_path is not None and package_hash is not None:
-        if not _write_cache(cached_path, package_hash, options.model, categories):
+        if not _write_cache(cached_path, package_hash, options.model, categories, overall=told.get("overall")):
             unwritten.append(skill.path)
     return _entry(skill, reported, options, "analyzed", categories=_with_rules(categories, rules, skill), **told)
 
@@ -455,11 +514,14 @@ def _ask(client, request: analyzer.AnalyzerRequest, options: AnalyzeOptions) -> 
     retried: dict = {}  # P5-2: `retry_reason`, the first reply's reason, only when the analyzer asked once more
     for attempt in range(1 + analyzer.MAX_RETRIES):
         try:
-            sampling = {"temperature": analyzer.RETRY_TEMPERATURE} if attempt else {}  # review B1: the first call as measured
+            # review B1: the first call as measured. 2.0.0: the second one holds the model to the schema, where the endpoint can
+            sampling = {"temperature": analyzer.RETRY_TEMPERATURE, "schema": request.schema} if attempt else {}
             reply = client.complete(request.system, request.user, max_tokens=analyzer.ANALYZER_MAX_TOKENS, **sampling)
         except ModelError as error:  # the endpoint's error is never retried
             endpoint = {"code": error.code, "status": error.status, "message": error.message}
             return "not_analyzed", [], {"reason": "endpoint_error", "endpoint": endpoint, **retried}
+        if getattr(reply, "refused", False):  # 2.0.0: stopped by the endpoint's own safety check. It is not asked again
+            return "no_verdict", [], {"reason": "refused", **retried}
         if prompt_was_cut(request, getattr(reply, "prompt_tokens", None)):  # asking again would cut the same prompt
             return "no_verdict", [], {"reason": "prompt_cut", **retried}
         stopped = getattr(reply, "stopped", False)
@@ -474,7 +536,8 @@ def _ask(client, request: analyzer.AnalyzerRequest, options: AnalyzeOptions) -> 
         request = analyzer.retry_request(request)
     if result.status != "analyzed":
         return "no_verdict", [], {"reason": reason, **retried}
-    return "analyzed", [category.to_dict() for category in result.categories], retried
+    whole = {"overall": result.overall.to_dict()} if result.overall is not None else {}
+    return "analyzed", [category.to_dict() for category in result.categories], {**whole, **retried}
 
 
 def _counted(entries: Sequence[dict]) -> str:

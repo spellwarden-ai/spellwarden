@@ -22,7 +22,7 @@ Paths are shown `~/...` inside the home and under a base token outside it, never
 server of Claude Code is `<document>#<scope>#<name>` with its project directory as its scope: `~/...` inside the home,
 `outside-home:<8 hex>/<last segment>` outside it (D38).
 
-Limits (README "Limits"; the home is content the user controls, so each one reached is an error and an incomplete scan): 300
+Limits (docs/limits.md; the home is content the user controls, so each one reached is an error and an incomplete scan): 300
 instruction files per client (`user_instructions_limit`), 1,000 skills per skills directory (`user_skills_limit`), 200 plugins
 or marketplaces per listing, 200 extensions and, since 1.20.0, 200 plugin directories of one Codex, Copilot or Cursor row
 (`truncated`), a skill's archive limits (`package_too_large`), 10 MiB a file (`unreadable`)."""
@@ -170,7 +170,7 @@ class _Home:
 
     def caches(self, directory: str, prefix: str) -> list[tuple[str, str]]:
         """1.33.0 (skill recall spec 7.9): `(shown path, real path)` of the `.pyc` files directly in the `__pycache__`
-        directory `directory`; one over `FILE_MAX` is the error `unreadable` (the user's content left unread, README "Limits").
+        directory `directory`; one over `FILE_MAX` is the error `unreadable` (the user's content left unread, docs/limits.md).
         A linked cache file is read under its own path as a linked member is (`step`: inside the home it is followed, out of
         the home it is the error `unreadable`), since CPython loads it (verification r2, V1)."""
         found: list[tuple[str, str]] = []
@@ -755,7 +755,7 @@ class _Home:
         size = documents = 0
         left_out: list[str] = []  # 1.37.0: what the package hash would not cover
 
-        def unlisted(exc: OSError) -> None:  # `os.walk` would skip it silently: unread content is an error (README "Limits")
+        def unlisted(exc: OSError) -> None:  # `os.walk` would skip it silently: unread content is an error (docs/limits.md)
             self.errors.append(Notice("unreadable", shown, "a directory of the skill cannot be listed "
                                       f"({exc.strerror or type(exc).__name__}); not read, so the scan is incomplete"))
             left_out.append(shown)
@@ -805,7 +805,7 @@ class _Home:
                     continue
                 if not stat.S_ISREG(info.st_mode):
                     continue
-                if info.st_size > FILE_MAX:  # the user's own content left unread: an error, never a skip (README "Limits")
+                if info.st_size > FILE_MAX:  # the user's own content left unread: an error, never a skip (docs/limits.md)
                     left_out.append(prefix + name)
                     self.errors.append(Notice("unreadable", prefix + name, f"larger than {FILE_MAX // 2**20} MiB; not read, so "
                                               f"the scan is incomplete; {_WAY_OUT}"))
@@ -932,7 +932,8 @@ def scan(home: str, sys_platform: str, env: Mapping[str, str], *, settings: Sett
         probes = run.run_probes(options, found, rules, findings, notices)
         # 1.32.0 (reviewed lines spec 2026-12-07 section 5.5): no baseline and no organisation here, so no decline
         findings = run.apply_reviewed(findings)
-        findings.extend(advisories.check(found, advisories.PACK(), notices))  # 1.37.0: the shipped advisories, no live feed
+        # 1.37.0: the shipped advisories, no live feed
+        findings.extend(advisories.check(found, advisories.PACK(), notices, errors=errors))
     facts = dict(discovered.details)
     for skill in found.skills if hashes else ():
         both = advisories.skill_hashes(found, skill)

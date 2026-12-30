@@ -9,8 +9,11 @@ import sys
 from importlib._bootstrap_external import _code_to_timestamp_pyc
 from pathlib import Path
 
+import pytest
 from conftest import git, scan_json, write_tree
 from homes import isolate
+
+pytestmark = pytest.mark.usefixtures("fails_at_high")
 
 TAG = f"cpython-{sys.version_info[0]}{sys.version_info[1]}"
 SKILL_MD = ("---\nname: version-helper\ndescription: Prints the version of the helper the user installed.\nversion: 1.0.0\n"

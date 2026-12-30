@@ -5,9 +5,10 @@ from __future__ import annotations
 from pathlib import Path
 
 from spellwarden_cli import instruction_files
+from manual import manual
 
 ROOT = Path(__file__).resolve().parents[1]
-README = (ROOT / "README.md").read_text(encoding="utf-8").replace("\r\n", "\n")
+README = manual()
 # Every path pattern of spec 7.1 and 7.3, as the README writes it
 PATHS = (".codex/config.toml", ".codex/hooks.json", ".gemini/settings.json", ".cursor/hooks.json", ".windsurf/hooks.json",
          ".devin/mcp_config.json", ".devin/mcp_config.local.json", ".devin/hooks.v1.json", ".devin/config.json",

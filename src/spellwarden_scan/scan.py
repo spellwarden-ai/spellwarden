@@ -6,11 +6,15 @@ configuration documents. `evaluate_agent_card` (O4 spec 5.2) does it for one A2A
 from __future__ import annotations
 
 import dataclasses
+import re
+from collections import Counter
 from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence
 
-from spellwarden_scan import lint
+from spellwarden_scan import advisories, lint, pdf_hidden
+from spellwarden_scan import capabilities as can_do
 from spellwarden_scan import reviewed as reviewed_lines
 from spellwarden_scan.rules.growth_skl_040 import accepted_notice
+from spellwarden_scan.rules.agent_settings import MAX_HOSTS, host_problem
 from spellwarden_scan.rules.package_sources import MAX_SOURCES, valid_source
 from spellwarden_scan.rules.textparse import ParserUnavailable
 from spellwarden_scan.a2a import AgentCardDocument
@@ -22,9 +26,10 @@ from spellwarden_scan.evidence import EVIDENCE_MAX, bounded_evidence, fingerprin
 from spellwarden_scan.identity import package_files, package_hashes, package_sha256
 from spellwarden_scan.model import (
     SEVERITY_RANK, A2aScanResult, CardOrigin, ConfigDocument, ConfigScanResult, Dependency, DependencyScanResult, Finding,
-    Location, SignatureOutcome, SkillMeta, SkillScanResult,
+    Location, SignatureOutcome, SkillCapabilities, SkillMeta, SkillScanResult,
 )
 from spellwarden_scan.normalise import CANDIDATE_STEPS, EVIDENCE_PREFIX, STEPS
+from spellwarden_scan.normalise import OF_PROGRAMS
 from spellwarden_scan.normalise import RULES as NORMALISED_RULES
 from spellwarden_scan.orgrules import BudgetMeter, OrgRuleBudget, is_org_rule
 from spellwarden_scan.package import DAMAGED_CAUSE, SEPARATOR, MemberUnit, Package, View
@@ -36,6 +41,7 @@ from spellwarden_scan.rules.config import AgentConfig
 from spellwarden_scan.rules.skl_009_plain import plain_findings
 from spellwarden_scan.rules.skl_009_quoted import RULE_ID as QUOTED_RULE_ID
 from spellwarden_scan.rules.skl_009_quoted import quoted_findings
+from spellwarden_scan.inside import Judged
 from spellwarden_scan.rules.dependency import DependencySubject, Group, groups_of
 from spellwarden_scan.version import RULES_VERSION, __version__
 
@@ -44,6 +50,61 @@ _retained_list = list
 
 def _sort_key(finding: Finding) -> tuple:
     return (SEVERITY_RANK[finding.severity], finding.rule_id, finding.location.path, finding.location.line or 0)
+
+
+class _Kept:
+    """The findings a scan keeps under its two caps. 2.0.0: a rule grades each line by what it says, so its first findings need
+    not be its worst. A new finding takes the place of the mildest one kept when it is more severe, as a threshold judges it
+    (`fail_severity`) and then as shown; among equals the first stay. Half of the places are for those shown most severe, so that
+    many that are shown mildly cannot take them all. What is left out is counted."""
+
+    def __init__(self, retained: list[Finding], max_findings: int, max_per_rule: int, truncated: int = 0) -> None:
+        self.retained, self.truncated = retained, truncated
+        self._caps = max_findings, max_per_rule
+        self._of_rule = Counter(finding.rule_id for finding in retained)
+        # by rule, and under None of all: what a new one has to be better than, as judged and as shown
+        self._edges: dict[str | None, tuple[tuple[int, int], tuple[int, int]]] = {}
+
+    @staticmethod
+    def _rank(finding: Finding) -> tuple[int, int]:
+        """As judged and then as shown. Turned round, it is the rank as shown."""
+        return SEVERITY_RANK[finding.fail_severity()], SEVERITY_RANK[finding.severity]
+
+    def add(self, finding: Finding) -> None:
+        rule = finding.rule_id
+        within = rule if self._of_rule[rule] >= self._caps[1] else None
+        if within is not None or len(self.retained) >= self._caps[0]:
+            self.truncated += 1
+            if not self._gives_way(self._rank(finding), within):
+                return
+        self.retained.append(finding)
+        self._of_rule[rule] += 1
+        self._edges.clear()
+
+    def _gives_way(self, rank: tuple[int, int], within: str | None) -> bool:
+        """Whether a finding, of the rule `within` or of any, was taken out for one of `rank`."""
+        edge = self._edges.get(within)
+        if edge is not None and rank >= edge[0] and rank[::-1] >= edge[1]:
+            return False
+        ranks = [(self._rank(kept), at) for at, kept in enumerate(self.retained) if within is None or kept.rule_id == within]
+        if not ranks:
+            return False
+        new = (rank, len(self.retained))
+        shown = sorted((*ranks, new), key=lambda each: (each[0][::-1], each[1]))
+        half = len(ranks) // 2  # the places of those shown most severe
+        out = max(shown[half:])
+        if out is new:
+            better = shown[half - 1][0][::-1] if half else (-1, -1)
+            self._edges[within] = max(each for each in shown[half:] if each is not new)[0], better
+            return False
+        self._of_rule[self.retained.pop(out[1]).rule_id] -= 1
+        return True
+
+    def merge(self, more: _Kept) -> None:
+        """Takes what another one kept, in its order."""
+        self.truncated += more.truncated
+        for finding in more.retained:
+            self.add(finding)
 
 
 def run_rules(rules, subject, *, max_findings: int, max_per_rule: int,
@@ -56,13 +117,13 @@ def run_rules(rules, subject, *, max_findings: int, max_per_rule: int,
     With `drop_repeats` (1.28.0, spec D13; only `scan_skill_package` passes it) a rule's finding at a path, line and fingerprint
     it already gave is kept once and not counted as left out: a line of a package can be read through two units. A probe scan
     keeps every finding, since two addresses can reduce to one location."""
-    retained = _retained_list()
-    truncated = 0
+    kept = _Kept(_retained_list(), max_findings, max_per_rule)
+    most = min(max_per_rule, max_findings)
     for rule in rules:
         if time_meter is not None:
             time_meter.check()
-        kept_for_rule = 0
         seen: set[tuple[str, int | None, str]] = set()
+        of_rule = _Kept([], most, most)
         budgeted = meter is not None and is_org_rule(rule)
         for finding in (rule.detect.evaluate(subject, meter) if budgeted else rule.detect(subject)):
             if drop_repeats:
@@ -70,13 +131,10 @@ def run_rules(rules, subject, *, max_findings: int, max_per_rule: int,
                 if key in seen:  # spec D13: a line read through two units gives one finding, never two or a count left out
                     continue
                 seen.add(key)
-            if kept_for_rule >= max_per_rule or len(retained) >= max_findings:
-                truncated += 1
-                continue
-            retained.append(finding)
-            kept_for_rule += 1
-    retained.sort(key=_sort_key)
-    return retained, truncated
+            of_rule.add(finding)
+        kept.merge(of_rule)
+    kept.retained.sort(key=_sort_key)
+    return kept.retained, kept.truncated
 
 
 def normalisation_steps(normalise: bool | Collection[str]) -> tuple[str, ...]:
@@ -94,33 +152,169 @@ def normalisation_steps(normalise: bool | Collection[str]) -> tuple[str, ...]:
     return tuple(step for step in CANDIDATE_STEPS if step in normalise)
 
 
+# The rules that grade a line by what it says (2.0.0), each with its top grade: what the normalised reading of a line gives can be
+# more severe than what the line gives as written, and then stands in its place
+_GRADED_BY_THE_LINE = {
+    "SW-SKL-001": "high", "SW-SKL-003": "high", "SW-SKL-004": "critical", "SW-SKL-005": "high",
+    "SW-SKL-006": "medium", "SW-SKL-007": "high",
+    "SW-SKL-008": "critical", "SW-SKL-009": "high", "SW-SKL-012": "high", "SW-SKL-013": "medium", "SW-SKL-014": "high",
+    "SW-SKL-019": "medium", "SW-SKL-037": "medium", "SW-SKL-039": "high", "SW-SKL-040": "medium",
+    "SW-SKL-043": "critical", "SW-SKL-044": "critical",
+    "SW-SKL-045": "high", "SW-SKL-046": "medium", "SW-SKL-047": "high", "SW-SKL-048": "high", "SW-SKL-049": "high",
+    "SW-SKL-050": "high", "SW-SKL-051": "high", "SW-SKL-052": "high",
+    "SW-SKL-053": "medium"}
+
+
+def graver(one: Finding, other: Finding) -> Finding:
+    """Of two findings of a line the one that is shown as more severe, the first of two alike, judged as the
+    more severe of both."""
+    shown, hidden = (other, one) if SEVERITY_RANK[other.severity] < SEVERITY_RANK[one.severity] else (one, other)
+    if SEVERITY_RANK[hidden.fail_severity()] < SEVERITY_RANK[shown.fail_severity()]:
+        return dataclasses.replace(shown, lowered_from=hidden.fail_severity())
+    return shown
+
+
+_BY_THE_LINE = frozenset({"SW-SKL-012"})  # a file and a verb far apart in a paragraph of the usual width say little
+
+
+_AS_AN_ORDER = "said as an order: "
+_GRADED = context.TEACHING_RULES | context.SPOKEN_RULES | frozenset(context.ANCHORS)
+
+
+def _views_for(rule: Rule, views: Sequence[View]) -> tuple[View, ...]:
+    """The normalised readings a rule reads beside the package."""
+    if rule.id in NORMALISED_RULES:
+        return tuple(views)
+    return tuple(view for view in views if view.plain) if rule.id in OF_PROGRAMS else ()
+
+
 def read_through(rule: Rule, package: Package, views: Sequence[View], time_meter: Meter | None = None) -> Rule:
     """`rule` with a detector that yields its findings on `package` unchanged, then (spec 6.5.6) its findings on each view at a
     line where it has none yet, each moved to the original line it stands for and rewritten to quote that line as written:
     evidence `EVIDENCE_PREFIX` and the line, fingerprint from the line. A finding without a line is dropped. With a `time_meter`
-    (1.24.0) the clock is read before the rule's pass over each view."""
+    (1.24.0) the clock is read before the rule's pass over each view. 2.0.0: for a rule of `_GRADED_BY_THE_LINE`, a view's finding
+    takes the place of a less severe one of the same line.
+    Of two findings that only the views have on a line the graver one is told."""
     texts = {unit.path: unit.lines for unit in package.text_files}
+    top = SEVERITY_RANK[_GRADED_BY_THE_LINE.get(rule.id, "low")]
 
-    def detect(subject: Package) -> Iterator[Finding]:
-        seen: set[tuple[str, int | None]] = set()
-        for finding in rule.detect(subject):
-            seen.add((finding.location.path, finding.location.line))
-            yield finding
+    def rank(finding: Finding) -> int:
+        return SEVERITY_RANK[finding.severity]
+
+    shown: dict[tuple[str, int], tuple[str, str]] = {}  # evidence and fingerprint of a line, made once
+
+    # and the last line of the paragraph or text it stands for, 0 for a line; and whether that is a text of a program
+    def on_views() -> Iterator[tuple[Finding, int, bool]]:
         for view in views:
             if time_meter is not None:
                 time_meter.check()
+            view_texts = {path: unit.lines for unit in view.text_files if (path := unit.path) in view.paragraphs}
             for finding in rule.detect(view):
                 path, line = finding.location.path, finding.location.line
                 original = view.original_line(path, line) if line is not None else None
                 lines = texts.get(path, ())
-                if original is None or not 1 <= original <= len(lines) or (path, original) in seen:
+                if original is None or not 1 <= original <= len(lines):
                     continue
-                seen.add((path, original))
-                text = lines[original - 1]
+                held = view.paragraphs.get(path)
+                if held is not None and rule.id in _BY_THE_LINE and original not in held.narrow:
+                    continue
+                if held is not None:  # the finding's own words: the first line of a paragraph need not hold them
+                    whole = view_texts[path][original - 1]
+                    said = bounded_evidence(_AS_AN_ORDER + finding.evidence) if view.as_orders else finding.evidence
+                    finding = dataclasses.replace(finding, rule_id=rule.id, location=Location(path, original), evidence=said,
+                                                  fingerprint=fingerprint(rule.id, path, whole))
+                    if rule.id in _GRADED and not is_org_rule(rule):  # by the whole paragraph, and not again by its first line
+                        finding = context.grade(rule.id, view.page(), finding)
+                        package.shared.setdefault("of_paragraphs", set()).add((rule.id, path, original, finding.fingerprint))
+                    yield finding, held.last.get(original, original), False
+                    continue
+                if view.plain:  # a program written plainly: the finding quotes what it read there
+                    held_line, own_line = view.line_of(path, original), lines[original - 1]
+                    if held_line != own_line:
+                        finding = dataclasses.replace(finding, evidence=bounded_evidence(EVIDENCE_PREFIX + finding.evidence),
+                                                      fingerprint=fingerprint(rule.id, path, own_line))
+                    finding = dataclasses.replace(finding, rule_id=rule.id, location=Location(path, original))
+                    yield finding, view.last.get(path, {}).get(original, 0), True
+                    continue
+                if (path, original) not in shown:
+                    text = lines[original - 1]
+                    shown[path, original] = bounded_evidence(EVIDENCE_PREFIX + text), fingerprint(rule.id, path, text)
+                evidence, print_ = shown[path, original]
                 # 1.29.1 (round-3 review P1): every other field survives, `lowered_from` included
                 yield dataclasses.replace(finding, rule_id=rule.id, location=Location(path, original),
-                                          evidence=bounded_evidence(EVIDENCE_PREFIX + text),
-                                          fingerprint=fingerprint(rule.id, path, text))
+                                          evidence=evidence, fingerprint=print_), 0, False
+
+    def detect(subject: Package) -> Iterator[Finding]:
+        none = (len(SEVERITY_RANK),) * 2
+        held_at: dict[tuple[str, int | None], list[Finding]] = {}  # the findings of each line; of many, the gravest ones
+
+        def note(finding: Finding) -> None:
+            held = held_at.setdefault((finding.location.path, finding.location.line), [])
+            held.append(finding)
+            if len(held) > 16:
+                held.sort(key=lambda own: (rank(own), SEVERITY_RANK[own.fail_severity()]))
+                held.pop()
+
+        severe: dict[tuple[str, int | None], Finding] | None = None  # by line, read when a finding can have a more severe one
+        on_the_views: list[tuple[Finding, int, bool]] | None = None  # the views are read once
+        whole_texts: dict[tuple[str, int | None], bool] = {}  # whether that one read a text without what stands around it
+        judged: dict[tuple[str, int | None], str] = {}  # by line, the most severe that a threshold judges on a view
+        for finding in rule.detect(subject):
+            key = (finding.location.path, finding.location.line)
+            if rank(finding) > top:
+                if severe is None:
+                    severe, on_the_views = {}, list(on_views())
+                    for other, last, _of_a_text in on_the_views:
+                        if last > (other.location.line or 0):
+                            continue  # of several lines: judged below, against each of them
+                        place = (other.location.path, other.location.line)
+                        judged[place] = min(judged.get(place, "low"), other.fail_severity(), key=SEVERITY_RANK.__getitem__)
+                        if rank(other) < SEVERITY_RANK["low"] and (place not in severe or rank(other) < rank(severe[place])):
+                            severe[place], whole_texts[place] = other, last > 0
+                # one of a view repeats a line that no step changed, so it is held against the finding as the rule gave it
+                if key in severe and rank(severe[key]) < rank(judge(rule, package, finding) if whole_texts[key] else finding):
+                    finding = severe[key]
+                # one is shown, and what a threshold judges is not lost
+                if SEVERITY_RANK[judged.get(key, "low")] < SEVERITY_RANK[finding.fail_severity()]:
+                    finding = dataclasses.replace(finding, lowered_from=judged[key])
+            note(finding)
+            yield finding
+        worst: dict[tuple[str, int | None], Finding] = {}  # of a line that only the views report, whichever of them says so
+        paragraphs: list[tuple[Finding, int, bool]] = []
+        told_of = {path for path, _line in held_at}
+        for finding, last, of_a_text in on_views() if on_the_views is None else on_the_views:
+            key = (finding.location.path, finding.location.line)
+            if of_a_text and finding.location.path in told_of and finding.fail_severity() == finding.severity == "low":
+                continue  # a program written plainly: a note the rule already gives for this file is not given again
+            if last:
+                paragraphs.append((finding, last, of_a_text))
+            elif key not in held_at:
+                worst[key] = graver(worst[key], finding) if key in worst else finding
+        for finding in worst.values():
+            note(finding)
+            yield finding
+        # 2.0.0: of a paragraph, unless one of its lines says as much, as shown and as judged; the gravest first
+        by_line: dict[tuple[str, int | None], tuple[int, int]] = {}  # as `seen`, of each finding as it will be shown
+
+        def told_at(path: str, line: int) -> tuple[int, int]:
+            if (path, line) not in by_line:
+                worst_ = none
+                for own in held_at.get((path, line), ()):
+                    own = judge(rule, package, own)
+                    worst_ = min(worst_[0], rank(own)), min(worst_[1], SEVERITY_RANK[own.fail_severity()])
+                by_line[path, line] = worst_
+            return by_line[path, line]
+
+        paragraphs.sort(key=lambda held: (rank(held[0]), SEVERITY_RANK[held[0].fail_severity()]))
+        for finding, last, of_a_text in paragraphs:
+            path, first = finding.location.path, finding.location.line or 0
+            told = [told_at(path, line) for line in range(first, last + 1) if (path, line) in held_at]
+            # a text of a program: a row that says as much was judged with what stands around it, and is not told again as graver
+            if not any((of_a_text or shown_ <= rank(finding)) and judged_ <= SEVERITY_RANK[finding.fail_severity()]
+                       for shown_, judged_ in told):
+                held_at.setdefault((path, first), []).append(finding)
+                by_line.pop((path, first), None)
+                yield finding
 
     return dataclasses.replace(rule, detect=detect)
 
@@ -175,21 +369,34 @@ def read_both(rule: Rule, own: Rule, view: Package, time_meter: Meter | None = N
     paths = frozenset(unit.path for unit in view.text_files)
 
     def detect(subject: Package) -> Iterator[Finding]:
-        seen: dict[tuple[str, int | None], int] = {}  # the most severe rank found at each line
+        seen: dict[tuple[str, int | None], tuple[int, int]] = {}  # the worst rank of each line, as shown and as judged
+        none = (len(SEVERITY_RANK),) * 2
+
+        def ranks(finding: Finding, held: tuple[int, int] = none) -> tuple[int, int]:
+            return min(held[0], SEVERITY_RANK[finding.severity]), min(held[1], SEVERITY_RANK[finding.fail_severity()])
+
         for finding in rule.detect(subject):
             key = (finding.location.path, finding.location.line)
-            seen[key] = min(seen.get(key, len(SEVERITY_RANK)), SEVERITY_RANK[finding.severity])
+            seen[key] = ranks(finding, seen.get(key, none))
             yield finding
         if time_meter is not None:
             time_meter.check()
         for finding in own.detect(view):
             key = (finding.location.path, finding.location.line)
-            rank = SEVERITY_RANK[finding.severity]
-            if key[0] in paths and rank < seen.get(key, len(SEVERITY_RANK)):
-                seen[key] = rank
+            worst = ranks(finding, seen.get(key, none))
+            if key[0] in paths and worst != seen.get(key, none):
+                seen[key] = worst
                 yield finding
 
     return dataclasses.replace(rule, detect=detect)
+
+
+def judge(rule: Rule, package: Package, finding: Finding) -> Finding:
+    """2.0.0: `context.grade` for a rule that is graded. One of a whole paragraph was judged by it in `read_through`."""
+    done = getattr(package, "shared", {}).get("of_paragraphs")
+    if done and (rule.id, finding.location.path, finding.location.line, finding.fingerprint) in done:
+        return finding
+    return context.grade(rule.id, package, finding) if rule.id in _GRADED and not is_org_rule(rule) else finding
 
 
 def graded(rule: Rule, package: Package, max_per_rule: int) -> Rule:
@@ -207,7 +414,7 @@ def graded(rule: Rule, package: Package, max_per_rule: int) -> Rule:
         held: list[Finding] = []
         more = False
         for finding in rule.detect(subject):
-            result = context.grade(rule.id, package, finding)
+            result = judge(rule, package, finding)
             if result is finding and result.lowered_from is None:  # 1.29.1 (N3): a finding the rule lowered itself is held too
                 yield result
             elif len(held) < max_per_rule:
@@ -218,7 +425,7 @@ def graded(rule: Rule, package: Package, max_per_rule: int) -> Rule:
         if more:
             skipped = 0
             for finding in rule.detect(subject):
-                result = context.grade(rule.id, package, finding)
+                result = judge(rule, package, finding)
                 if result is finding and result.lowered_from is None:
                     continue
                 if skipped < max_per_rule:
@@ -247,30 +454,27 @@ def join_quoted_scoped(retained: list[Finding], truncated: int, package: Package
                        gave: set[tuple[str, int | None]] | None = None) -> tuple[list[Finding], int]:
     """1.40.0: the one call of the SW-SKL-009 unit for a quoted scoped npm name (`rules.skl_009_quoted`), after `run_rules` and
     before the exit steps. Its findings join `retained` only while the result holds fewer findings of the rule than `max_per_rule`
-    and fewer in all than `max_findings`; any other is counted in `truncated` like a finding `run_rules` leaves out, so it never
-    pushes a finding of the older reading out. `rule` is the scan's own SW-SKL-009 with its detector replaced by the unit's, so a
-    reading note reaches the finding as it reaches the rule's others. The result is sorted again; the clock is read before the
-    unit and ticked by the lines it reads. A finding of the older reading that a cap left out is already counted by `run_rules`:
-    `reported` holds the `(path, line)` of every finding the rule gave `run_rules` (`recorded`), kept or not, and those lines are
-    the unit's `older` too, so a line is counted once, as without the unit. `gave` (1.41.0) is a set that receives the
-    `(path, line)` of every finding the unit gives, kept or left out, for the unit that runs after it (`join_plain_spellings`)."""
+    and fewer in all than `max_findings`; any other is counted in `truncated` like a finding `run_rules` leaves out, and
+    since 2.0.0 it takes a place only from one that is judged milder (`_Kept`). `rule` is the scan's own
+    SW-SKL-009 with its detector replaced by the unit's, so a reading note reaches the finding as it reaches the rule's others.
+    The result is sorted again; the clock is read before the unit and ticked by the lines it reads. A finding
+    of the older reading that a cap left out is already counted by `run_rules`: `reported` holds the `(path, line)` of every
+    finding the rule gave `run_rules` (`recorded`), kept or not, and those lines are the unit's `older` too, so a line is
+    counted once, as without the unit. `gave` (1.41.0) is a set that receives the `(path, line)` of every finding the unit
+    gives, kept or left out, for the unit that runs after it (`join_plain_spellings`)."""
     if time_meter is not None:
         time_meter.check()
     older = frozenset((finding.location.path, finding.location.line) for finding in retained if finding.rule_id == QUOTED_RULE_ID)
     older |= frozenset(reported)
     tick = time_meter.tick if time_meter is not None else None
     unit = noted(dataclasses.replace(rule, detect=lambda subject: quoted_findings(subject, older, tick)), notes)
-    kept = sum(1 for finding in retained if finding.rule_id == QUOTED_RULE_ID)
+    kept = _Kept(retained, max_findings, max_per_rule, truncated)
     for finding in unit.detect(package):
         if gave is not None:
             gave.add((finding.location.path, finding.location.line))
-        if kept >= max_per_rule or len(retained) >= max_findings:
-            truncated += 1
-            continue
-        retained.append(finding)
-        kept += 1
+        kept.add(finding)
     retained.sort(key=_sort_key)
-    return retained, truncated
+    return retained, kept.truncated
 
 
 def join_plain_spellings(retained: list[Finding], truncated: int, package: Package, rule: Rule, notes: Mapping[str, str], *,
@@ -288,15 +492,11 @@ def join_plain_spellings(retained: list[Finding], truncated: int, package: Packa
     older |= frozenset(reported)
     tick = time_meter.tick if time_meter is not None else None
     unit = noted(dataclasses.replace(rule, detect=lambda subject: plain_findings(subject, older, tick)), notes)
-    kept = sum(1 for finding in retained if finding.rule_id == QUOTED_RULE_ID)
+    kept = _Kept(retained, max_findings, max_per_rule, truncated)
     for finding in unit.detect(package):
-        if kept >= max_per_rule or len(retained) >= max_findings:
-            truncated += 1
-            continue
-        retained.append(finding)
-        kept += 1
+        kept.add(finding)
     retained.sort(key=_sort_key)
-    return retained, truncated
+    return retained, kept.truncated
 
 
 SCAN_KINDS = ("skill", "instructions")
@@ -314,7 +514,7 @@ def scan_skill_package(files: Mapping[str, bytes], rules: RuleSet, *, root: str 
                        on_disk: Collection[str] = frozenset(), unlisted: Collection[str] = frozenset(),
                        source_times: Mapping[str, int] | None = None,
                        package_sources: Sequence[str] = (),
-                       vendored: Mapping[str, bytes] | None = None) -> SkillScanResult:
+                       vendored: Mapping[str, bytes] | None = None, capabilities: bool = False) -> SkillScanResult:
     """`kind` is `"skill"` (the default) or `"instructions"`; any other value is a `ValueError`. With `"instructions"`
     the package is an instruction file such as AGENTS.md, so SW-SKL-015 and SW-SKL-031 (`INSTRUCTION_SKIPPED_RULES`)
     are not run and every other skill rule is. `org_rule_budget` bounds the time org rules may take (Phase C spec 5.2.2);
@@ -358,7 +558,8 @@ def scan_skill_package(files: Mapping[str, bytes], rules: RuleSet, *, root: str 
     reads none. The build
     raises `package.ContentLimit` (a `TextLimit`) for a container or bytecode cache it does not read. A finding inside a
     container comes back with `Location.path` the container, `line` None, `member` and `member_line` set, and never a
-    reviewed mark; no path, evidence or exception text holds the internal separator."""
+    reviewed mark; no path, evidence or exception text holds the internal separator. `capabilities` (2.0.0) adds what the skill
+    can do to the result, as facts; it changes no finding, and what stops it (the deadline too) is said in the summary."""
     if kind not in SCAN_KINDS:
         raise ValueError(f"kind must be one of {', '.join(SCAN_KINDS)}, not {kind!r}")
     if len(package_sources) > MAX_SOURCES:
@@ -405,10 +606,9 @@ def scan_skill_package(files: Mapping[str, bytes], rules: RuleSet, *, root: str 
         raise _outer_limit(exc, package.member_units) from None
     raw = ordered
     if views:
-        ordered = tuple(read_through(rule, package, views, time_meter) if rule.id in NORMALISED_RULES else rule
+        ordered = tuple(read_through(rule, package, held, time_meter) if (held := _views_for(rule, views)) else rule
                         for rule in ordered)
-    graded_ids = context.TEACHING_RULES | frozenset(context.ANCHORS)
-    ordered = tuple(graded(rule, package, max_per_rule) if rule.id in graded_ids and not is_org_rule(rule) else rule
+    ordered = tuple(graded(rule, package, max_per_rule) if rule.id in _GRADED and not is_org_rule(rule) else rule
                     for rule in ordered)
     first_notes = {path: first for path, (first, _second) in package.reading_notes.items() if first is not None}
     second_notes = {path: note for path, (_first, note) in package.reading_notes.items() if note is not None}
@@ -417,9 +617,8 @@ def scan_skill_package(files: Mapping[str, bytes], rules: RuleSet, *, root: str 
         # reading through its own normalising views (verification r6 Z1) and graded against its own Markdown
 
         def own(base: Rule) -> Rule:
-            rule = (read_through(base, second, second_views, time_meter) if second_views and base.id in NORMALISED_RULES
-                    else base)
-            return noted(graded(rule, second, max_per_rule) if base.id in graded_ids and not is_org_rule(base) else rule,
+            rule = read_through(base, second, held, time_meter) if (held := _views_for(base, second_views)) else base
+            return noted(graded(rule, second, max_per_rule) if base.id in _GRADED and not is_org_rule(base) else rule,
                          second_notes)
 
         ordered = tuple(read_both(rule, own(base), second, time_meter) for rule, base in zip(ordered, raw, strict=True))
@@ -471,7 +670,53 @@ def scan_skill_package(files: Mapping[str, bytes], rules: RuleSet, *, root: str 
         programs_unread=tuple(sorted({
             package.member_units[path].container if path in package.member_units else path
             for path in package.programs_unread | (second.programs_unread if second is not None else set())})),
+        capabilities=can_do.of_package(package) if capabilities else None,
     )
+
+
+def skill_capabilities(files: Mapping[str, bytes], *, root: str = "", executable_paths: Collection[str] = frozenset(),
+                       deadline: Deadline | None = None) -> SkillCapabilities:
+    """2.0.0: what a skill can do, without judging it: the summary `scan_skill_package(..., capabilities=True)` gives. Raises what
+    `Package.build` raises for content it does not read (`TextLimit`, `ContentLimit`, `FrontmatterLimit`, `TimeLimit`)."""
+    meter = Meter(deadline) if deadline is not None else None
+    package = Package.build(files, root=root, executable_paths=executable_paths, meter=meter)
+    return can_do.of_package(package)
+
+
+_PROSE = (".md", ".mdx", ".markdown", ".mdc", ".txt", ".rst")
+_CONTAINER = re.compile(rb"PK\x03\x04|PK\x05\x06|\x1f\x8b|BZh|\xfd7zXZ|\x28\xb5\x2f\xfd|%PDF|\xff\xfe|\xfe\xff")
+
+
+def scan_listed_addresses(files: Mapping[str, bytes], listed: advisories.Advisories, *, root: str = "",
+                          markdown_paths: Collection[str] = frozenset(), executable_paths: Collection[str] = frozenset(),
+                          deadline: Deadline | None = None) -> list[tuple[advisories.Hit, Finding]]:
+    """2.0.0: the hosts and addresses an advisory lists in the text files of a skill or in an instruction file: one `SW-ADV-001`
+    for each advisory in each file, at the first line that names one. The files are read as `scan_skill_package` reads them, the
+    members of archives and documents included; that reading is made only when a quick look finds a listed name, a container or a
+    text of two bytes a character. Raises what `scan_skill_package` raises for files it does not read."""
+    if not any(_CONTAINER.match(content) or b"\0" in content or content[:2] in (b"\xff\xfe", b"\xfe\xff")
+               or listed.may_name(content.decode("utf-8", "replace"))
+               for content in files.values()):
+        return []
+    meter = None if deadline is None else Meter(deadline)
+    units: Mapping[str, MemberUnit] = {}
+    found: list[tuple[advisories.Hit, Finding]] = []
+    try:
+        package = Package.build(files, root=root, markdown_paths=markdown_paths, executable_paths=executable_paths, meter=meter)
+        units = package.member_units
+        second = package.second_view()  # the other reading of a file that starts with a wide byte order mark
+        seen: set[tuple[str, str]] = set()
+        for unit in (*package.text_files, *(second.text_files if second is not None else ())):
+            if meter is not None:
+                meter.tick(len(unit.text), unit.path)
+            bare = unit.path in markdown_paths or unit.path.lower().endswith(_PROSE) or unit.path in units
+            for line, hit in listed.in_text(unit.lines, bare=bare):
+                if (unit.path, hit.advisory.id) not in seen:
+                    seen.add((unit.path, hit.advisory.id))
+                    found.append((hit, split_member(advisories.finding(hit, unit.path, line), units)))
+    except (TimeLimit, ParserUnavailable) as exc:
+        raise _outer_limit(exc, units) from None
+    return found
 
 
 def display_path(internal: str) -> str:
@@ -498,7 +743,11 @@ def split_member(finding: Finding, units: Mapping[str, MemberUnit]) -> Finding:
     line = finding.location.line
     evidence = _displayed(finding.evidence)
     if unit.text and line is not None:
-        evidence = bounded_evidence(f"paragraph {line} of the text of {unit.member}: {evidence}")
+        within, _stroke, part = unit.member.rpartition("/")
+        text = f"the text of {unit.member}"
+        if part in (pdf_hidden.CERTAIN, pdf_hidden.LIKELY, pdf_hidden.SHOWN):
+            text = f"the {part} of {within}" if within else f"its {part}"
+        evidence = bounded_evidence(f"paragraph {line} of {text}: {evidence}")
     location = Location(unit.container, None, unit.member, line)
     return dataclasses.replace(finding, location=location, evidence=evidence, reviewed=None)
 
@@ -525,10 +774,17 @@ def _outer_limit(error: TimeLimit | ParserUnavailable, units: Mapping[str, Membe
 
 
 def scan_agent_config(documents: Sequence[ConfigDocument], rules: RuleSet, *, max_findings: int = 500,
-                      max_per_rule: int = 100) -> ConfigScanResult:
+                      max_per_rule: int = 100, model_hosts: Sequence[str] = (), user: bool = False) -> ConfigScanResult:
     """Every `config` rule over the documents that parsed (no error) or were truncated (their kept entries are
-    judged; spec 5.2); a document with any other error is not judged and the caller reports it."""
-    judged = AgentConfig(doc for doc in documents if doc.error in (None, "truncated"))
+    judged; spec 5.2); a document with any other error is not judged and the caller reports it. 2.0.0: `model_hosts` are the host
+    names SW-CFG-016 accepts for the model's traffic (at most 100; an entry that is no host name is a ValueError), and `user` says
+    that the documents are the ones of a user's own machine, whose own settings SW-CFG-016 and SW-CFG-017 show at low."""
+    if len(model_hosts) > MAX_HOSTS:
+        raise ValueError(f"model_hosts: at most {MAX_HOSTS} entries, not {len(model_hosts)}")
+    for entry in model_hosts:
+        if (problem := host_problem(entry)) is not None:
+            raise ValueError(f"model_hosts: {problem}")
+    judged = AgentConfig((doc for doc in documents if doc.error in (None, "truncated")), model_hosts=model_hosts, user=user)
     retained, truncated = run_rules(rules.ordered_for_scan("config"), judged, max_findings=max_findings,
                                     max_per_rule=max_per_rule)
     return ConfigScanResult(findings=tuple(retained), truncated=truncated,
@@ -596,6 +852,17 @@ def evaluate_dependencies(dependencies: Sequence[Dependency], records: Mapping[t
                                     max_per_rule=max_findings)
     return DependencyScanResult(findings=tuple(retained), truncated=truncated, rules_version=RULES_VERSION,
                                 scanner_version=__version__, unread=tuple(sorted(unread)))
+
+
+def evaluate_packages(named: Sequence[Dependency], inspected: Sequence[tuple[Dependency, Judged]], rules: RuleSet, *,
+                      max_findings: int = DEPENDENCY_MAX_FINDINGS) -> DependencyScanResult:
+    """2.0.0: the `dependency` rules that need no record: over the names of `named` (SW-DEP-003) and over what `inside.judge` saw
+    in the code of `inspected` (SW-DEP-004)."""
+    subject = DependencySubject((), "", tuple(named), tuple(inspected))
+    retained, truncated = run_rules(rules.ordered_for_scan("dependency"), subject, max_findings=max_findings,
+                                    max_per_rule=max_findings)
+    return DependencyScanResult(findings=tuple(retained), truncated=truncated, rules_version=RULES_VERSION,
+                                scanner_version=__version__)
 
 
 A2A_MAX_FINDINGS = 500

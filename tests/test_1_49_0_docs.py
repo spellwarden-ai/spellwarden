@@ -6,9 +6,10 @@ from pathlib import Path
 
 from spellwarden_cli import dependency_folders
 from spellwarden_scan.rules import loaders
+from manual import manual
 
 ROOT = Path(__file__).resolve().parents[1]
-README = (ROOT / "README.md").read_text(encoding="utf-8").replace("\r\n", "\n")
+README = manual()
 CHANGELOG = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8").replace("\r\n", "\n")
 ENTRY = re.sub(r"\s+", " ", CHANGELOG[CHANGELOG.index("## 1.49.0 ("):CHANGELOG.index("## 1.48.0 (2026-12-26)\n")])
 

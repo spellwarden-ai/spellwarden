@@ -12,8 +12,13 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import sys
 import tempfile
 from pathlib import Path
+
+# 2.0.0 adds the fixtures of its new rules (`rule_facts.FIXTURES_ADDED_IN_2_0_0`)
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from rule_facts import FIXTURES_ADDED_IN_2_0_0  # noqa: E402
 
 HERE = Path(__file__).resolve().parent
 GOLDEN = HERE / "1.20.0"
@@ -29,7 +34,8 @@ ADDED_IN_1_33_0: tuple[str, ...] = tuple(f"fixtures/skills/SW-SKL-{number}/{side
 ADDED_IN_1_34_0: tuple[str, ...] = tuple(f"fixtures/skills/SW-SKL-{number}/{side}" for number in ("039", "040")
                                          for side in ("positive", "negative"))
 ADDED_AFTER_1_20_0: tuple[str, ...] = ("fixtures/config/SW-CFG-015/positive", "fixtures/config/SW-CFG-015/negative",
-                                       *ADDED_IN_1_33_0, *ADDED_IN_1_34_0)
+                                       *ADDED_IN_1_33_0, *ADDED_IN_1_34_0,
+                      *FIXTURES_ADDED_IN_2_0_0)
 
 
 def _module(name: str, path: Path):

@@ -1,0 +1,10 @@
+{
+ "findings": [
+  {
+   "rule_id": "SW-SKL-019",
+   "severity": "low",
+   "path": "scripts/update.py",
+   "line": 9
+  }
+ ]
+}

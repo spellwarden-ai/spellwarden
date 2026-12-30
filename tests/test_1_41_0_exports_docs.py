@@ -3,13 +3,13 @@ mark), and claims no more than was checked."""
 from __future__ import annotations
 
 import re
-from pathlib import Path
 
 import pytest
 
 from spellwarden_scan import baseline_pack, build_export
+from manual import manual
 
-README = (Path(__file__).resolve().parents[1] / "README.md").read_text(encoding="utf-8")
+README = manual()
 
 
 def flat(text: str) -> str:

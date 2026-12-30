@@ -139,7 +139,7 @@ def test_the_base_settings_file_applies_on_the_request(make_repo, run_cli, tmp_p
 def test_no_settings_file_at_the_base_means_the_defaults(make_repo, run_cli, tmp_path):
     repo, base = two_commits(make_repo, tmp_path, {}, {".mcp.json": MCP, ".spellwarden/config.yml": "version: 1\nfail-on: never\n"})
     code, report = scan(run_cli, repo, pull_request(tmp_path, base))
-    assert code == 1 and report["fail_on"] == "high"
+    assert code == 1 and report["fail_on"] == "recommended"
     assert "settings_from_base" in codes(report["notices"])
 
 

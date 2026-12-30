@@ -248,6 +248,43 @@ class ScanNotice(_Model):
 
 
 @dataclass(frozen=True, slots=True)
+class SkillCapability(_Model):
+    """2.0.0: one thing a skill can do (`capabilities.KINDS`) and the first line that says so."""
+    kind: str
+    name: str
+    path: str
+    line: int
+
+
+@dataclass(frozen=True, slots=True)
+class SkillUnresolved(_Model):
+    """2.0.0: a program, a host or a file the skill's text does not name (a variable holds it): the first line of that kind in the
+    file."""
+    kind: str
+    path: str
+    line: int
+    text: str
+
+
+@dataclass(frozen=True, slots=True)
+class SkillUnread(_Model):
+    """2.0.0: a program the summary does not cover, and why."""
+    path: str
+    reason: str
+
+
+@dataclass(frozen=True, slots=True)
+class SkillCapabilities(_Model):
+    """2.0.0: what a skill can do, as facts (`capabilities.of_package`): never a finding, never part of the exit code. `left_out`
+    counts what is past the limits; `notes` say where `allowed-tools` and the summary disagree."""
+    items: tuple[SkillCapability, ...] = ()
+    unresolved: tuple[SkillUnresolved, ...] = ()
+    unread: tuple[SkillUnread, ...] = ()
+    left_out: int = 0
+    notes: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
 class SkillScanResult(_Model):
     findings: tuple[Finding, ...]
     truncated: int
@@ -273,10 +310,12 @@ class SkillScanResult(_Model):
     # 1.49.0: the programs that were too large or too dense to be searched for a decoded and run payload. The findings of the rest
     # are kept, and the scan is incomplete; written by `to_dict` only when set
     programs_unread: tuple[str, ...] = ()
+    # 2.0.0: what the skill can do, when the caller asked for it; written by `to_dict` only when set
+    capabilities: SkillCapabilities | None = None
 
     def to_dict(self) -> dict:
         data = _without_empty_incomplete(_Model.to_dict(self))
-        for key in ("notices", "on_disk", "unlisted", "programs_unread"):
+        for key in ("notices", "on_disk", "unlisted", "programs_unread", "capabilities"):
             if not data.get(key):
                 data.pop(key, None)
         return data
@@ -557,8 +596,10 @@ class HookCommand(_Model):
 
 @dataclass(frozen=True, slots=True)
 class SettingFlag(_Model):
-    """A Claude Code settings flag SW-CFG-008 reads (plan decision P5): `permissions.defaultMode`, one
-    `permissions.allow` item, or `enableAllProjectMcpServers`."""
+    """A setting the rules read: for SW-CFG-008 (plan decision P5) `permissions.defaultMode`, one `permissions.allow` item,
+    `enableAllProjectMcpServers` and, since 2.0.0, Codex's `approval_policy`; for SW-CFG-016 and SW-CFG-017 (2.0.0) a variable of
+    `env` (`env.NAME`), a `sandbox` key or `disableAllHooks` of Claude Code, or Codex's `sandbox_mode` and
+    `default_permissions`."""
     key: str
     value: str | bool
     line: int
@@ -651,6 +692,19 @@ class ConfigScanResult(_Model):
 
 
 @dataclass(frozen=True, slots=True)
+class PinnedArchive(_Model):
+    """2.0.0: the hashes a lock file holds for the archives of one package and version, each `<algorithm>-<lower case hex>`.
+    `public` is false when the file names a registry other than the public one, None when it names none: a package of
+    another registry is not asked for at the public one, because the question alone would tell it the name of a private
+    package. `runs_on_install` when an npm lock says so."""
+    name: str
+    version: str
+    hashes: tuple[str, ...]
+    public: bool | None = None
+    runs_on_install: bool = False
+
+
+@dataclass(frozen=True, slots=True)
 class ManifestRead(_Model):
     """`read_manifest`'s answer for one file (engine 1.31.0 spec 5.3): the dependencies it names (an unpinned requirement with
     `version` None), the count of unpinned entries among them, the count of entries that name no registry version (a path, a
@@ -672,6 +726,8 @@ class ManifestRead(_Model):
     # members, links and git sources too; a pyproject.toml's Poetry and `[tool.uv].dev-dependencies` names): the command
     # compares the direct requirements of a manifest with the names of the lock beside it
     names: tuple[str, ...] = ()
+    # 2.0.0: what the file pins of the archives themselves, for `--inspect-packages`
+    archives: tuple[PinnedArchive, ...] = field(default=(), compare=False)
 
 
 @dataclass(frozen=True, slots=True)
@@ -751,6 +807,10 @@ _NESTED: dict[tuple[str, str], tuple[str, type]] = {
     ("SkillScanResult", "metadata"): ("one", Metadata),
     ("SkillScanResult", "lint"): ("many", LintNote),
     ("SkillScanResult", "notices"): ("many", ScanNotice),
+    ("SkillScanResult", "capabilities"): ("one", SkillCapabilities),
+    ("SkillCapabilities", "items"): ("many", SkillCapability),
+    ("SkillCapabilities", "unresolved"): ("many", SkillUnresolved),
+    ("SkillCapabilities", "unread"): ("many", SkillUnread),
     ("ProbeResult", "auth_server_metadata"): ("one", AuthServerMetadata),
     ("ProbeResult", "tools"): ("many", ToolInfo),
     ("ProbeResult", "prompts"): ("many", PromptInfo),
@@ -780,4 +840,4 @@ _TUPLE_FIELDS = frozenset({"problems", "grant_types_supported", "deprecated_feat
                            "unsigned_members", "lists_read", "lists_cut", "lists_doubtful", "entries_unsettled", "lists_apart",
                            "other_instructions", "schemas_dropped", "schemas_unreadable", "aliases",
                            "includes", "not_read", "rules",
-                           "names", "unread"})  # review osv M5, m7
+                           "names", "unread", "notes"})  # review osv M5, m7

@@ -1,0 +1,46 @@
+{
+  "mcpServers": {
+    "builder": {
+      "command": "docker",
+      "args": [
+        "run",
+        "-i",
+        "--rm",
+        "--privileged",
+        "example/server:1.2.3"
+      ]
+    },
+    "engine": {
+      "command": "docker",
+      "args": [
+        "run",
+        "-i",
+        "--rm",
+        "-v",
+        "/var/run/docker.sock:/var/run/docker.sock:ro",
+        "example/server:1.2.3"
+      ]
+    },
+    "tracer": {
+      "command": "docker",
+      "args": [
+        "run",
+        "-i",
+        "--rm",
+        "--cap-add=SYS_PTRACE",
+        "example/server:1.2.3"
+      ]
+    },
+    "database": {
+      "command": "docker",
+      "args": [
+        "run",
+        "-i",
+        "--rm",
+        "--network",
+        "host",
+        "example/server:1.2.3"
+      ]
+    }
+  }
+}

@@ -30,7 +30,7 @@ Open an issue before you write code, so that the idea can be discussed first. Sa
 
 - what the rule detects, in one sentence, and which kind of content it reads (a skill, an MCP client configuration, Claude Code settings or hooks, a plugin marketplace, an instruction file, an A2A agent card or a probed MCP server);
 - a public example of the problem, or a sample you wrote;
-- why no rule in [the rules table](README.md#the-rules) finds it today;
+- why no rule in [the rules table](docs/rules.md#the-rules) finds it today;
 - which harmless content the pattern would also match, as far as you checked. A rule that fires on most harmless content is not merged as it is.
 
 A rule that is merged has:
@@ -39,7 +39,7 @@ A rule that is merged has:
 - a title, a severity and its mappings to the OWASP lists, NIST SP 800-53 and MITRE ATLAS, given to `make_rule` in `src/spellwarden_scan/rules/`;
 - a fix sentence beside its title: one sentence that tells the reader what to do, at most 200 characters, opening with one of the verbs of `FIX_VERBS`. `make_rule` refuses a sentence that breaks the form, and `RuleSet.baseline()` refuses a rule without one;
 - a fixture it must find and a fixture it must not find. `tests/test_fixture_coverage.py` fails the build without both;
-- its row in the rules table of the README, its row in `tests/data/released_rule_ids.json` with the release it first ships in, and a line in `CHANGELOG.md`.
+- its row in the rules table of `docs/rules.md`, its row in `tests/data/released_rule_ids.json` with the release it first ships in, and a line in `CHANGELOG.md`.
 
 A change to what a rule detects raises the rules version and the scanner's minor version. So does a change to the reviewed lines (`src/spellwarden_scan/reviewed.json`), which only the maintainers make. The maintainers make the release.
 
@@ -66,14 +66,14 @@ Three tests hold the design, and a pull request must keep them green:
 
 Every test runs offline. HTTP exchanges are recorded under `tests/recorded/`, and the tests make the git repositories they need.
 
-The scanner's limits follow one rule, which a change must keep: content the scanner leaves unread never looks like a pass. The README explains it under [Limits](README.md#limits).
+The scanner's limits follow one rule, which a change must keep: content the scanner leaves unread never looks like a pass. The manual explains it under [Limits](docs/limits.md#limits).
 
 ## Pull requests
 
 - One concern in each pull request, with a test that fails without the change.
 - The checks run on Linux and Windows and on Python 3.11, 3.12, 3.13 and 3.14; a Linux job on the Python 3.15 pre-release runs too and may fail.
 - Keep fixtures harmless and free of real credentials and of other people's data.
-- Do not change a field, a value or an exit code that a report already has: the README's [Schemas and compatibility](README.md#schemas-and-compatibility) says what counts as a breaking change.
+- Do not change a field, a value or an exit code that a report already has: the manual's [Schemas and compatibility](docs/compatibility.md#schemas-and-compatibility) says what counts as a breaking change.
 
 ## Licence
 

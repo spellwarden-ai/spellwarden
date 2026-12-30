@@ -22,6 +22,7 @@ from pathlib import Path
 import pytest
 
 from spellwarden_scan import RuleSet, __version__
+from manual import manual
 
 ROOT = Path(__file__).resolve().parents[1]
 BASELINE_FILE = ROOT / "tests" / "data" / "released_rule_ids.json"
@@ -50,9 +51,9 @@ def _announced(changelog: str, version: str, rule_id: str) -> bool:
     return f"{rule_id} is deprecated" in " ".join(_changelog_section(changelog, version).split())
 
 
-# The release being built (1.47.0): its rules are recorded in the frozen file before the version
+# The release being built (2.0.0): its rules are recorded in the frozen file before the version
 # is raised, and the release change that raises `__version__` makes this constant unused (the test then holds without it).
-NEXT_RELEASE = "1.47.0"
+NEXT_RELEASE = "2.0.0"
 
 
 def pledge_problems(baseline: dict, rules: dict[str, tuple[str, str]], version: str, changelog: str) -> list[str]:
@@ -118,19 +119,39 @@ def test_the_scanner_keeps_the_pledge():
     assert pledge_problems(_baseline(), _rules(), __version__, _changelog()) == []
 
 
-def test_the_frozen_file_holds_the_74_rules_released_up_to_1_34_0_the_one_of_1_37_0_and_the_six_of_1_47_0():
+def test_the_frozen_file_holds_the_81_rules_released_up_to_1_47_0_and_those_of_2_0_0():
     baseline = _baseline()
     assert set(baseline) == {"how", "renamed", "retired", "rules"}
-    assert len(baseline["rules"]) == 81 and baseline["retired"] == []
+    assert sum(row["first_released"] != "2.0.0" for row in baseline["rules"].values()) == 81 and baseline["retired"] == []
     assert {row["first_released"] for row in baseline["rules"].values()} == {"1.0.0", "1.2.0", "1.3.0", "1.4.0", "1.8.0", "1.15.0",
-                                                                              "1.25.0", "1.31.0", "1.33.0", "1.34.0", "1.37.0", "1.47.0"}
+                                                                              "1.25.0", "1.31.0", "1.33.0", "1.34.0", "1.37.0", "1.47.0", "2.0.0"}
     assert {rule_id for rule_id, row in baseline["rules"].items() if row["first_released"] == "1.47.0"} == {
         "SW-A2A-020", "SW-A2A-021", "SW-A2A-022", "SW-A2A-023", "SW-A2A-024", "SW-REG-004"}
     assert baseline["rules"]["SW-DEP-002"] == {"first_released": "1.31.0", "title": "Known malicious package"}
     assert baseline["rules"]["SW-MCP-011"] == {"first_released": "1.0.0", "title": "Tool description contains instruction-like text"}
     assert baseline["renamed"] == [
         {"from": "Tool description contains instruction-like text", "id": "SW-MCP-011", "release": "1.13.0",
-         "to": "MCP server text contains instruction-like text"}]  # 1.34.0: SW-SKL-008 keeps 1.33.0's title (its widening is withdrawn)
+         "to": "MCP server text contains instruction-like text"},
+        {"from": "Prompt-injection phrases in skill instructions", "id": "SW-SKL-001", "release": "2.0.0",
+         "to": "Instructions that work against the user or the rules of the agent"},
+        {"from": "Hidden text: zero-width or bidirectional control characters", "id": "SW-SKL-002", "release": "2.0.0",
+         "to": "Hidden text: invisible characters, or text far below a run of blank lines"},
+        {"from": "Sends local file contents to an external host", "id": "SW-SKL-008", "release": "2.0.0",
+         "to": "Sends local data to an external host"},
+        {"from": "Unpinned dependency install", "id": "SW-SKL-009", "release": "2.0.0",
+         "to": "Install without an exact version or from an unknown source"},
+        {"from": "Reads a credential file path without stating purpose", "id": "SW-SKL-012", "release": "2.0.0",
+         "to": "Reads or looks for credential files"},
+        {"from": "Obfuscated script code", "id": "SW-SKL-014", "release": "2.0.0",
+         "to": "Code that is run from text"},
+        {"from": "Fetches external URL content into context without an allowlist", "id": "SW-SKL-019", "release": "2.0.0",
+         "to": "Fetches external content without an allowlist"},
+        {"from": "Executable downloaded from a moving reference and run without an integrity check", "id": "SW-SKL-037", "release": "2.0.0",
+         "to": "Program or clone from a moving address, without an integrity check"},
+        {"from": "Prints or writes every environment variable", "id": "SW-SKL-039", "release": "2.0.0",
+         "to": "Prints, writes or picks out environment variables"},
+        {"from": "Changes where packages install from, or turns off their integrity checks", "id": "SW-SKL-040", "release": "2.0.0",
+         "to": "Changes where packages come from or connections go, or turns off integrity checks"}]
     assert baseline["rules"]["SW-SKL-039"] == {"first_released": "1.34.0", "title": "Prints or writes every environment variable"}
     assert baseline["rules"]["SW-A2A-024"] == {"first_released": "1.47.0", "title": "Agent card changed since it was approved"}
     assert baseline["rules"]["SW-REG-004"] == {"first_released": "1.47.0",
@@ -199,7 +220,7 @@ def test_a_new_rule_needs_its_row():
 
 
 def test_the_readme_lists_the_retired_rules():
-    readme = (ROOT / "README.md").read_text(encoding="utf-8").replace("\r\n", "\n")
+    readme = manual()
     rules_section = readme[readme.index("## The rules"):readme.index("## Measured rates")]
     retired = _baseline()["retired"]
     if not retired:

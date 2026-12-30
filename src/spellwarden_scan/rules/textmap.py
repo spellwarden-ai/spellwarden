@@ -8,14 +8,16 @@ console session's commands) is laid out in a text of the same number of rows, so
 from __future__ import annotations
 
 import bisect
+import itertools
 import re
-from collections.abc import Callable, Iterator
+from array import array
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, field
 from typing import Any
 
 from spellwarden_scan.deadline import Meter
 from spellwarden_scan.package import SEPARATOR, CodeBlock, Package, TextFile
-from spellwarden_scan.rules import sends, textparse
+from spellwarden_scan.rules import sends, textparse, textread
 
 BASH_EXTENSIONS = (".sh", ".bash", ".zsh", ".ksh", ".command")
 PYTHON_EXTENSIONS = (".py", ".pyw")
@@ -45,6 +47,7 @@ FENCE_FLOOR = {"powershell": "powershell", "ps1": "powershell", "pwsh": "powersh
                "cmd": "batch", "ruby": "ruby", "rb": "ruby", "fish": "shell"}
 LINE_MAX = 8192  # a line longer than this (a minified bundle, a data blob) is read by the floor, not by a tree (spec 3.5)
 _PROMPT = re.compile(r"^(\s*)(\$|%|>|#) (.*)$")
+_DOLLAR = re.compile(r"^([ \t]*)\$ (?=\S)", re.MULTILINE)
 _CONTINUED = re.compile(r"\\\s*$")
 
 
@@ -71,6 +74,10 @@ class Source:
     _root: Any = field(default=None, compare=False, repr=False)
     _parsed: bool = field(default=False, compare=False, repr=False)
     _nested: Any = field(default=None, compare=False, repr=False)  # the literal commands of the tree, found once (environment.nested_of)
+    _steps: Any = field(default=None, compare=False, repr=False)  # the commands of a shell text, walked once (command_texts.steps_of)
+    _nodes: list[Any] | None = field(default=None, compare=False, repr=False)  # the named nodes of the tree, and where those of each type stand among them
+    _kinds: dict[str, array[int]] | None = field(default=None, compare=False, repr=False)
+    _adapter: Any = field(default=None, compare=False, repr=False)  # the reading of the tree `environment.nested_of` made, until it is used
     _fresh: Any = field(default=None, compare=False, repr=False)  # of those, the ones a 1.35.0 reading found (environment.fresh_nested_of)
 
     @property
@@ -86,6 +93,36 @@ class Source:
                 self._root = textparse.parse(self.lang, self.text, self.path, self.meter)
             self._parsed = True
         return self._root
+
+    def nodes(self) -> Iterable[Any]:
+        """The named nodes of the tree, and those the text lacks, in document order; none for the floor. The tree is walked once. With a meter each node
+        given weighs one, as in a walk."""
+        if self._nodes is None:
+            self._nodes = [] if self.root is None else textread.named_nodes(self.root, self.meter, self.path)
+        return self._nodes if self.meter is None else self._metered(self._nodes)
+
+    def kept(self) -> list[Any]:
+        """The list of `nodes` itself, for a reader that goes through it more than once and reads the clock on its own; nobody changes it."""
+        self.nodes()
+        return self._nodes or []
+
+    def of_kind(self, *kinds: str) -> Iterable[Any]:
+        """The nodes of these types, in document order."""
+        if self._kinds is None:
+            self._kinds = {}
+            for at, node in enumerate(self.nodes()):
+                kind = node.type
+                if kind not in self._kinds:
+                    self._kinds[kind] = array("L")
+                self._kinds[kind].append(at)
+        places = [self._kinds[kind] for kind in kinds if kind in self._kinds]
+        found = [self._nodes[at] for at in (places[0] if len(places) == 1 else sorted(itertools.chain.from_iterable(places)))]
+        return found if self.meter is None else self._metered(found)
+
+    def _metered(self, nodes: list[Any]) -> Iterator[Any]:
+        for node in nodes:
+            self.meter.tick(1, self.path)  # type: ignore[union-attr]
+            yield node
 
     def line(self, node: Any) -> int:
         """The line of the file a node starts on."""
@@ -1186,7 +1223,7 @@ def _json_words(text: str) -> list[str] | None:
 
     try:
         value = json.loads(text)
-    except ValueError:
+    except (ValueError, RecursionError):  # 2.0.0: thousands of brackets are no exec form
         return None
     if isinstance(value, list) and value and all(isinstance(item, str) for item in value):
         return value
@@ -1214,6 +1251,35 @@ def _by_name(name: str) -> tuple[str, str, str] | None:
         return "bash", "bash", "procfile"
     if name in FLOOR_FILES:
         return "floor", FLOOR_FILES[name], ""
+    return None
+
+
+_RUNS_A_FILE = re.compile(r"(?:\b(?:ba|da|z|k|a)?sh|\bsource|^[\s>$*`\"'-]*\.)[\s\"',]|\./$")
+
+
+def _started(package: Package, name: str) -> bool:
+    """Whether a text of the package hands a file of this name to a shell: `bash Dockerfile`, `. ./Dockerfile`, `./Dockerfile`."""
+    held = package.shared.setdefault("textmap_started", {})
+    if name not in held:
+        held[name] = any(name in part and _RUNS_A_FILE.search(part[:part.rindex(name)]) is not None
+                         for unit in package.text_files if name in (text := unit.text.lower())
+                         for line in text.split("\n") if name in line for part in re.split(r"[;|&]", line))
+    return held[name]
+
+
+def _beside_its_name(unit: TextFile, package: Package) -> tuple[str, str, str] | None:
+    """2.0.0: the second reading of a file whose name says what it is, None for any other: the program its `#!` line names, whatever
+    its name, and a shell for a Dockerfile that has such a line or that a text of the package hands to one."""
+    path = unit.path.rpartition(SEPARATOR)[2]
+    name = path.rpartition("/")[2].lower()
+    whole = _by_name(name)
+    if whole is None or not whole[2]:
+        return None
+    found = shebang_reading(unit.text.split("\n", 1)[0].rstrip("\r")) if unit.text.startswith("#!") else None
+    if found is not None:
+        return found[0], found[1], ""
+    if name in DOCKER_FILES and (unit.text.startswith("#!") or _started(package, name)):
+        return "bash", "bash", ""
     return None
 
 
@@ -1353,6 +1419,8 @@ def _make(path: str, reading: tuple[str, str, str], text: str, first_line: int, 
         text = _procfile(text)
     elif via == "session":
         text = _session(text)
+    elif lang == "bash" and not via and "$ " in text and (typed := _DOLLAR.sub(r"\1  ", text)) != text:
+        extra.append(typed)  # 2.0.0: a block marked `bash` that shows the prompt too, read a second time without it
     elif via == "dockerfile":
         raw = text
         bodies: set[int] = set()
@@ -1431,7 +1499,7 @@ def sources(package: Package) -> list[Source]:
     held = package.shared.get("text_sources")
     if held is not None:
         return held
-    from spellwarden_scan.rules import json_commands  # imported here: it builds `Source`s of this module
+    from spellwarden_scan.rules import json_commands, notebooks, slot_commands  # imported here: they build `Source`s of this module
 
     found: list[Source] = []
     for unit in package.text_files:
@@ -1440,7 +1508,13 @@ def sources(package: Package) -> list[Source]:
         reading = _file_reading(unit)
         if reading is not None:
             found.extend(_make(unit.path, reading, unit.text, 1, package.meter))
+            beside = _beside_its_name(unit, package)
+            if beside is not None:
+                found.extend(_make(unit.path, beside, unit.text, 1, package.meter))
+        found.extend(notebooks.sources(unit, package))  # 2.0.0
         found.extend(json_commands.sources(unit, package))  # 1.35.0 (spec 5.4): the command strings of package.json and hook files
+    read = {(source.path, source.first_line, source.text) for source in found}
+    found.extend(source for source in slot_commands.sources(package) if (source.path, source.first_line, source.text) not in read)  # 2.0.0
     for block in package.code_blocks:
         reading = _block_reading(block)
         if reading is not None:

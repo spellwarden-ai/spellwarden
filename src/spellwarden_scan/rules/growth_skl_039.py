@@ -16,7 +16,7 @@ from spellwarden_scan.package import Package
 from spellwarden_scan.rules import environment, json_commands, sends, textmap
 
 RULE_ID = "SW-SKL-039"
-TITLE = "Prints or writes every environment variable"
+TITLE = "Prints, writes or picks out environment variables"
 SEVERITY = "low"
 # Measured (text reading model spec 14.2, 15 December 2026): U and Us below the medium bar ship at low; E1 measured below the medium
 # bar (66 of 283, Wilson 0.188 to 0.286) and is withdrawn as a reason. Its occurrences are reported under U (a print or write) or
@@ -44,7 +44,7 @@ def detect(package: Package) -> Iterator[Finding]:
         if len(text) > EVIDENCE_MAX:  # a long statement (a heredoc) is masked once, however many of its lines report (as F2b)
             masked = shown.get(text)
             if masked is None:
-                masked = shown[text] = bounded_evidence(text)
+                masked = shown[text] = bounded_evidence(text, RULE_ID)
             text = masked
         kind = json_commands.label(package, occurrence.path, occurrence.line)  # 1.35.0 (spec 5.4): which string of a JSON file, else empty
         evidence = f"reason {reason}: {kind}{occurrence.evidence} {text}"

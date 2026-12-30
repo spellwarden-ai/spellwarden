@@ -15,8 +15,12 @@ from conftest import _RUNNER_VARIABLES
 from golden_fix import without_fix_guidance
 from golden_lint import without_lint
 from golden_new_rules import NEW_RULE_IDS
+from weights_1_49_0 import as_1_49_0_weighed  # noqa: F401
 
 from spellwarden_scan import RULES_VERSION, __version__
+
+# 2.0.0 lowered the severity of some of these findings and changed nothing else of them (tests/weights_1_49_0.py)
+pytestmark = pytest.mark.usefixtures("as_1_49_0_weighed")
 
 ROOT = Path(__file__).resolve().parents[1]
 GOLDEN = ROOT / "tests" / "golden" / "1.0.0"
@@ -181,7 +185,7 @@ def _normalised_sarif(text: str, *, produced: bool) -> dict:
         table = driver["rules"]
         assert [r["id"] for r in table] == sorted(r["id"] for r in table)
         kept = [r for r in table if r["id"] not in ADDED_IDS]
-        assert len(table) - len(kept) == 42
+        assert len(table) - len(kept) == len(ADDED_IDS)
         new_index = {old: kept.index(rule) for old, rule in enumerate(table) if rule in kept}
         for result in document["runs"][0]["results"]:
             assert result["ruleIndex"] in new_index, result
@@ -253,7 +257,8 @@ LOCK_ITEM_KINDS_1_0_0 = 5
 
 def _required_by_1_0_0_alternatives(name: str) -> set[tuple]:
     return {entry for entry in _required_fields(_current_schema(name))
-            if not (name == "lock" and entry[0][:3] == ("$defs", "item", "oneOf") and entry[0][3] >= LOCK_ITEM_KINDS_1_0_0)}
+            if not (name == "lock" and (entry[0][:3] == ("$defs", "item", "oneOf") and entry[0][3] >= LOCK_ITEM_KINDS_1_0_0
+                                        or entry[0] == ("properties", "capabilities")))}  # 2.0.0: an optional block no 1.0.0 lock holds
 
 
 @pytest.mark.parametrize("name", ["settings", "baseline", "lock"])
@@ -294,7 +299,7 @@ def test_c1_a_report_of_a_repository_with_agent_cards_validates_against_the_1_0_
         (tmp_path / "repo" / relative).parent.mkdir(parents=True, exist_ok=True)
         (tmp_path / "repo" / relative).write_text(content, encoding="utf-8")
     written = tmp_path / "report.json"
-    code = main(["scan", str(tmp_path / "repo"), "--format", "json", "--output", str(written), "--no-telemetry"])
+    code = main(["scan", str(tmp_path / "repo"), "--fail-on", "high", "--format", "json", "--output", str(written), "--no-telemetry"])
     report = json.loads(written.read_text(encoding="utf-8"))
     assert code == 1 and {f["rule_id"] for f in report["findings"]} >= {"SW-A2A-002", "SW-A2A-004", "SW-A2A-012"}
     assert len(report["agents"]) == 2 and "a2a_not_card" in {n["code"] for n in report["notices"]}

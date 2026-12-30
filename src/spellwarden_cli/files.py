@@ -66,7 +66,7 @@ class FileSet:
     deselected: tuple[str, ...] = ()
     # 1.16.1: the regular files over `FILE_MAX` that `include` and `exclude` keep, sorted. They are not read and not
     # entries; discovery decides what each one is: agent content left unread is the error `unreadable` (an incomplete
-    # scan, README "Limits"), any other file the notice `file_too_large`.
+    # scan, docs/limits.md), any other file the notice `file_too_large`.
     too_large: tuple[str, ...] = ()
     # 1.19.0: the git index this file set was read from under `scan --staged` (`StagedIndex.fileset`), else None. With it, `read`
     # and `link_target` return the staged blobs, never the working tree's files.
@@ -550,7 +550,7 @@ def cache_listing(root: str, entries: Sequence[FileEntry], *, git: bool, links: 
     that holds a listed file or is an ancestor of one, and of each `__pycache__` a walk passed (`pycache`), and, with `git`,
     the `.pyc` files directly in each directory holding a listed file that the listing left out (ignored).
     Never below a skipped directory; a file over `FILE_MAX` is named in `too_large` (agent content left unread is an error,
-    README "Limits"). `entries` and `links` are the listing's own files and links (a link it lists is handled as 1.32.0
+    docs/limits.md). `entries` and `links` are the listing's own files and links (a link it lists is handled as 1.32.0
     handles it).
 
     Links (verification r2, V1; review r1 F27): CPython follows a linked `__pycache__` and a linked cache file, so neither is

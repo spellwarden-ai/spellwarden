@@ -8,17 +8,18 @@ server is escaped (spec 6.13)."""
 from __future__ import annotations
 
 import re
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
+from spellwarden_scan.capabilities import in_words
 from spellwarden_scan.gate import GATE_REASONS
 
-from spellwarden_cli import escape, instruction_files, presets
+from spellwarden_cli import can_do, escape, instruction_files, presets, skill_verdicts
 from spellwarden_cli.output import agents as agent_view
 from spellwarden_cli.output import report_link as report_forms
 from spellwarden_cli.output import reviewed as reviewed_view
-from spellwarden_cli.output.dependencies import advisory_url, advisory_words, lookup_line
+from spellwarden_cli.output.dependencies import advisory_url, advisory_words, inspected_line, lookup_line
 from spellwarden_cli.output.fixes import ORG_LINE, rule_fixes
 from spellwarden_cli.output.notices import about_an_unjudged_signature
 from spellwarden_cli.output.text import (
@@ -30,6 +31,8 @@ from spellwarden_cli.output.text import (
     connected_lines,
     in_part,
     not_done_why,
+    read_in_part,
+    overall_words,
     passed,
     retried,
 )
@@ -39,8 +42,11 @@ from spellwarden_cli.report import (
     DELEGATION_NOTICES,
     Report,
     ReportFinding,
+    by_opinion,
+    level_words,
     lowered_note,
     member_text,
+    opinion_line,
     split_in_tests,
 )
 
@@ -62,8 +68,10 @@ POLICY_NOT_CHECKED = (*DELEGATION_NOTICES, "a2a_base_settings_unread")
 SIGNATURE_NOT_CHECKED = ("a2a_keys_unavailable", "a2a_signature_unverified")
 CALLER_RULE = "SW-A2A-020"  # its item is `a2a-agent:` and the address without its query (`agents.reduced`)
 README_URL = "https://github.com/spellwarden-ai/spellwarden"
-# O3 spec 6.10: where the README explains why an item cannot be judged. Its connected-mode section has one heading per
+# O3 spec 6.10: where the manual explains why an item cannot be judged. Its page on connected mode (the README up to 1.49.0, which
+# keeps the anchors for the reports written until then) has one heading per
 # reason, "Gate reason: <reason>", whose GitHub anchor is this (tests/test_readme_connected.py reads them back).
+REASONS_PAGE = f"{README_URL}/blob/main/docs/connected-mode.md"
 REASON_ANCHORS = {reason: f"#gate-reason-{reason.replace('_', '-')}" for reason in GATE_REASONS}
 _SEVERITIES = ("critical", "high", "medium", "low")
 _LINK = re.compile(r"https://[A-Za-z0-9._~:/?#@!$&'*+,;=%-]+")
@@ -173,7 +181,7 @@ def _verdict(report: Report) -> str:
     if code == 2:
         return "incomplete: some agent content could not be scanned"
     if code == 1:
-        return f"failed at {report.fail_on}"
+        return f"failed at {level_words(report.fail_on)}"
     if code == 3:
         return "failed: the lock file is out of date"
     return passed(report)
@@ -205,7 +213,7 @@ def _rule_cell(report: Report, rule_id: str, medium: str) -> str:
 def _table(report: Report, rows: Sequence[ReportFinding], medium: str = "cli") -> list[str]:
     """The findings table of `rows` (at most `MAX_ROWS`) and, when more are left out, the line that counts them."""
     lines = ["| Severity | Rule | Location | Title |", "|---|---|---|---|"]
-    for item in rows[:MAX_ROWS]:
+    for item in by_opinion(rows[:MAX_ROWS]):
         finding = item.finding
         severity = finding.severity
         if item.preset_from is not None and report.preset is not None:  # 1.18.0: how a preset moved it
@@ -221,6 +229,9 @@ def _table(report: Report, rows: Sequence[ReportFinding], medium: str = "cli") -
             title += f" ({record}, {_text(words)})"
         if finding.rule_id == CALLER_RULE:  # 1.47.0: every refused call is at the settings file, so the row says which one it is
             title += f": {_code_cell(item.item.removeprefix('a2a-agent:'))}"
+        second = opinion_line(item)
+        if second is not None:
+            title += f"<br>{_text(second)}"
         lines.append(f"| {severity} | {_rule_cell(report, finding.rule_id, medium)} | {_code_cell(_location(item))} | "
                      f"{title} |")
     if len(rows) > MAX_ROWS:
@@ -383,6 +394,56 @@ def _lock(report: Report) -> list[str]:
     return lines + [""]
 
 
+def _verdicts(report: Report) -> list[str]:
+    """2.0.0: the verdict on each skill; those with a mild one are only counted."""
+    if not report.verdicts:
+        return []
+    named = skill_verdicts.named(report.verdicts)
+    lines = [f"**{skill_verdicts.HEADING}:**", ""]
+    lines += [f"- {_code(entry['skill'])}: {_text(skill_verdicts.words(entry))}" for entry in named[:MAX_ROWS]]
+    if len(named) > MAX_ROWS:
+        lines.append(f"- and {len(named) - MAX_ROWS} more skills in the JSON report")
+    return [*lines, *(f"- {line}" for line in skill_verdicts.counted(report.verdicts)), ""]
+
+
+def _capabilities(report: Report) -> list[str]:
+    """2.0.0: what changed in what a skill can do, open, since a reviewer decides on it; the full summaries stay collapsed."""
+    lines: list[str] = []
+    changes = report.capability_changes
+    if changes:
+        lines += [f"**{_text(can_do.change_heading(changes))}:**", ""]
+        for change in changes[:MAX_ROWS]:
+            told = [f"{label}: {_doings(change[key])}" for label, key in (("new", "added"), ("gone", "removed")) if change[key]]
+            new = " (new skill)" if change["new_skill"] else ""
+            lines.append(f"- {_code(change['skill'])}{new}: {'; '.join(told) or 'no new capability by name'}")
+            lines += [f"  - not known: {_text(text)}" for text in change["uncertain"][:5]]
+            if len(change["uncertain"]) > 5:
+                lines.append(f"  - and {len(change['uncertain']) - 5} more in the JSON report")
+        if len(changes) > MAX_ROWS:
+            lines.append(f"- and {len(changes) - MAX_ROWS} more skills in the JSON report")
+        if other := can_do.other_reader(changes):
+            lines += ["", _text(other)]
+        lines.append("")
+    if report.capabilities:
+        lines += ["<details>", f"<summary>{can_do.HEADING}</summary>", ""]
+        for summary in report.capabilities[:MAX_ROWS]:
+            lines.append(f"- {_code(summary['skill'])}: {_doings(summary['items']) or 'nothing the scanner follows'}")
+            missing = can_do.not_known(summary)
+            lines += [f"  - {_text(text)}" for text in (*missing[:5], *summary["notes"])]
+            if len(missing) > 5:
+                lines.append(f"  - and {len(missing) - 5} more in the JSON report")
+        if len(report.capabilities) > MAX_ROWS:
+            lines.append(f"- and {len(report.capabilities) - MAX_ROWS} more skills in the JSON report")
+        lines += ["", "</details>", ""]
+    return lines
+
+
+def _doings(entries: Sequence[Mapping]) -> str:
+    """`reaches `api.example.com`, starts `docker``: at most 12 names, each as code."""
+    shown = [(kind, _code(name)) for kind, name in can_do.pairs(entries[:12])]
+    return in_words(shown, quote="") + (f" and {len(entries) - 12} more" if len(entries) > 12 else "")
+
+
 def _probes(report: Report) -> list[str]:
     if not report.probes:
         return []
@@ -456,11 +517,14 @@ def _analysis(report: Report, medium: str = "cli") -> list[str]:
     others = [entry for entry in report.analysis if "kind" in entry]
 
     def result_of(entry: dict) -> str:
-        if entry["status"] != "analyzed":
+        if entry["status"] != "analyzed" and not read_in_part(entry):
             return f"{entry['status']}: {not_done_why(entry)}"
         issues = [f"{category['id']} ({category['confidence']})" for category in entry["categories"]
                   if category["verdict"] == "issue"]
-        return "issues: " + ", ".join(issues) if issues else "no issue found by the model"
+        found = "issues: " + ", ".join(issues) if issues else "no issue found by the model"
+        if read_in_part(entry):
+            found = f"incomplete, read in part ({not_done_why(entry)}): {found}"
+        return f"{overall_words(entry)}; {found}" if entry.get("overall") else found
 
     lines = [f"**Model-assisted analysis (advisory, its verdicts never change the exit code):** "
              f"[How it works and what it was measured on]({tagged(ANALYZER_GUIDE_PAGE, medium, 'analyzer')})", "",
@@ -482,7 +546,7 @@ def _analysis(report: Report, medium: str = "cli") -> list[str]:
 def _not_admitted(report: Report) -> list[str]:
     """The section of O3 spec 6.10 for the items of the registry gate that failed it: `Request admission` for an item the
     registry does not hold (the link is only ever one under the dashboard address, `connected.run_gate`), the reason
-    and the README anchor for an item that cannot be judged."""
+    and the manual's anchor for an item that cannot be judged."""
     registry = (report.connected or {}).get("registry") or {}
     rows = []
     for item in registry.get("items") or ():
@@ -491,7 +555,7 @@ def _not_admitted(report: Report) -> list[str]:
         label = f"{_text(str(item.get('name')))} ({_text(str(item.get('kind')))}, {_code(str(item.get('path')))})"
         reason = item.get("reason")
         if item.get("identity") is None and reason in REASON_ANCHORS:
-            rows.append(f"- {label}: cannot be judged ([{reason}]({README_URL}{REASON_ANCHORS[reason]}))")
+            rows.append(f"- {label}: cannot be judged ([{reason}]({REASONS_PAGE}{REASON_ANCHORS[reason]}))")
         elif item.get("admitted") is False:
             url = item.get("request_url")
             linked = isinstance(url, str) and _LINK.fullmatch(url) is not None
@@ -552,6 +616,9 @@ def render(report: Report, links: MarkdownLinks = LOCAL_LINKS) -> str:
     dependency_line = lookup_line(report)
     if dependency_line is not None:  # 1.31.0 (spec 8.4): whole, never `_text`, which cuts at a table cell's length (CELL_MAX)
         lines += [escape.markdown(dependency_line), ""]
+    code_line = inspected_line(report)
+    if code_line is not None:  # 2.0.0
+        lines += [escape.markdown(code_line), ""]
     for notice in report.notices:  # 1.37.0: this report lists no such notice, and what was not looked up must not look clean
         if notice.code in ADVISORY_NOTICES:
             lines += [escape.markdown(notice.message[:1].upper() + notice.message[1:] + "."), ""]
@@ -563,7 +630,7 @@ def render(report: Report, links: MarkdownLinks = LOCAL_LINKS) -> str:
     lines += _findings(report, outside, inside, medium) + _instruction_files(report)
     # 1.28.0 (spec 5.3): errors, and since 1.45.0 what was not judged, stay above the collapsed block
     lines += _errors(report) + _not_judged(report) + _not_checked(report) + _in_tests(report, inside, medium)
-    lines += _lock(report) + _probes(report) + _agents(report) + _lint(report, medium)
+    lines += _verdicts(report) + _lock(report) + _capabilities(report) + _probes(report) + _agents(report) + _lint(report, medium)
     lines += _analysis(report, medium)
     reviewed_rows = reviewed_view.rows(report)
     baselined = accepted - len(reviewed_rows)  # 1.32.0: the baseline sentence counts the baseline's acceptances only

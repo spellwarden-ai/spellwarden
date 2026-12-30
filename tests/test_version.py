@@ -1,4 +1,5 @@
-"""The current release is 1.49.0, which follows a hidden payload over several lines and into a skill's dependency folders (SW-SKL-004) and
+"""The current release is 2.0.0, which adds rules for attacks and settings, a verdict for each skill, the capabilities of a skill, second opinions
+and following references (rules version 2026.12.28, 93 rules); 1.49.0 follows a hidden payload over several lines and into a skill's dependency folders (SW-SKL-004) and
 reads an order to run a command on installation (SW-SKL-001; rules version 2026.12.27, 81 rules); 1.48.0 reads agent cards whose requirements
 are all empty as open (SW-A2A-007) and keeps two more facts of a call through Kong; 1.47.0 checks agent-to-agent calls against a delegation policy, lets the registry gate judge agents, reads
 the spans of agent-to-agent calls and gives the judging of a probed server a time limit (rules version 2026.12.24, 81 rules); 1.46.0 makes
@@ -65,6 +66,7 @@ with an opt-in workstation upload) and `--format cyclonedx` without changing a r
 was the O4 agent card release))))). The package metadata says the same version as the code. The rules version is 2026.11.9 because skill rules also read a normalised copy of the text (66 rules) (2026.11.8: SW-CFG-012 and SW-CFG-013 read settings documents; 2026.11.7: SW-MCP-012 is new; 2026.11.6: SW-MCP-011 reads more places and every rule carries two more kinds of tag; 2026.11.5 added forms to SW-MCP-011; 2026.11.4 narrowed SW-MCP-011; 2026.11.3 changed sixteen rules' and three enforcement rules' OWASP MCP tags; 65 rules in all, as since 1.8.0, when the baseline gained five).
 """
 from __future__ import annotations
+from rule_facts import RULE_COUNT
 
 import tomllib
 from pathlib import Path
@@ -75,10 +77,10 @@ PYPROJECT = Path(__file__).resolve().parents[1] / "pyproject.toml"
 
 
 def test_the_versions():
-    assert __version__ == "1.49.0"
+    assert __version__ == "2.0.0"
     assert tomllib.loads(PYPROJECT.read_text(encoding="utf-8"))["project"]["version"] == __version__
-    assert RULES_VERSION == "2026.12.27"
-    assert len(RuleSet.baseline()) == 81  # 1.37.0 adds SW-ADV-001, 1.47.0 SW-A2A-020 to SW-A2A-024 and SW-REG-004
+    assert RULES_VERSION == "2026.12.28"
+    assert len(RuleSet.baseline()) == RULE_COUNT
 
 
 def test_the_rules_version_parses_as_three_integers_and_follows_2026_11_9_in_numeric_order():
@@ -256,14 +258,16 @@ def test_the_changelog_has_the_1_21_0_entry_above_1_20_0():
 def test_the_changelog_has_the_1_22_0_entry_above_1_21_0():
     """P6-4 spec 6.8.3: the build's part of the entry (the rules and steps that ship, the evidence prefix, the keyword, the steps
     left out and the read limit); the orchestrator sets the date and adds the lines of the recorded benchmark entry."""
+    from rule_facts import ADDED_IN_2_0_0
+
     from spellwarden_scan import normalise
 
     text = (PYPROJECT.parent / "CHANGELOG.md").read_text(encoding="utf-8").replace("\r\n", "\n")
     assert text.index("## 1.22.0 (") < text.index("## 1.21.0 (")
     raw = text[text.index("## 1.22.0 ("):text.index("## 1.21.0 (")]
     entry = " ".join(raw.split())
-    assert "Rules version 2026.11.9 (66 rules):" in entry and f"{len(normalise.RULES)} skill rules also read" in entry
-    for rule_id in normalise.RULES:
+    assert "Rules version 2026.11.9 (66 rules):" in entry and f"{len(normalise.RULES - set(ADDED_IN_2_0_0))} skill rules also read" in entry
+    for rule_id in normalise.RULES - set(ADDED_IN_2_0_0):
         assert rule_id in entry, rule_id
     # 1.22.0 is history: its entry names the steps of its release, whatever `normalise.STEPS` holds today (1.34.0 adds `replacement`)
     steps_of_1_22_0 = [step for step in normalise.STEPS if step != "replacement"]

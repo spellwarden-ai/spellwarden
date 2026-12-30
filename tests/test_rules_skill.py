@@ -25,9 +25,14 @@ def test_rule_table_has_22_rules_with_the_spec_ids_and_mappings():
     assert ids == ["SW-SKL-001", "SW-SKL-002", "SW-SKL-003", "SW-SKL-004", "SW-SKL-005", "SW-SKL-006", "SW-SKL-007",
                    "SW-SKL-008", "SW-SKL-009", "SW-SKL-010", "SW-SKL-011", "SW-SKL-012", "SW-SKL-013", "SW-SKL-014",
                    "SW-SKL-015", "SW-SKL-019", "SW-SKL-031", "SW-SKL-032", "SW-SKL-036",
-                   "SW-SKL-037", "SW-SKL-039", "SW-SKL-040", "SW-SKL-041", "SW-SKL-042"]
+                   "SW-SKL-037", "SW-SKL-039", "SW-SKL-040", "SW-SKL-041", "SW-SKL-042", "SW-SKL-043", "SW-SKL-044", "SW-SKL-045",
+                   "SW-SKL-046",
+                   "SW-SKL-047",
+                   "SW-SKL-048",
+                   "SW-SKL-049", "SW-SKL-050",
+                   "SW-SKL-051", "SW-SKL-052", "SW-SKL-053"]
     assert RULES.get("SW-SKL-004").malicious_indicator and RULES.get("SW-SKL-008").malicious_indicator
-    assert [r.id for r in RULES.by_area("skill") if r.malicious_indicator] == ["SW-SKL-004", "SW-SKL-008", "SW-SKL-032"]
+    assert [r.id for r in RULES.by_area("skill") if r.malicious_indicator] == ["SW-SKL-004", "SW-SKL-008", "SW-SKL-032", "SW-SKL-043", "SW-SKL-044"]
     assert RULES.get("SW-SKL-019").owasp_agentic == ("ASI01",) and RULES.get("SW-SKL-019").owasp_mcp == ("MCP06",)
     assert RULES.get("SW-SKL-011").nist == ("IA-5",) and RULES.get("SW-SKL-011").severity_default == "critical"
     assert [r.severity_default for r in RULES.ordered_for_scan("skill")][:3] == ["critical"] * 3
@@ -40,7 +45,7 @@ def test_the_three_rules_of_1_8_0_have_their_titles_severities_and_mappings():
                        "critical", ("ASI04", "ASI09"), ("SR-3", "SI-3"), True),
         "SW-SKL-036": ("Frontmatter pre-approves an unscoped shell or interpreter",
                        "medium", ("ASI02", "ASI03"), ("AC-6", "CM-7"), False),
-        "SW-SKL-037": ("Executable downloaded from a moving reference and run without an integrity check",
+        "SW-SKL-037": ("Program or clone from a moving address, without an integrity check",
                        "medium", ("ASI04", "ASI05", "MCP04"), ("SR-3", "SI-7"), False),
     }
 
@@ -83,9 +88,10 @@ def test_005_agent_configuration_writes():
 def test_006_destructive_commands_look_back_three_lines_for_a_confirmation():
     # 1.29.0 (spec 5.10, T10b): `rm -rf build/` removes a regenerable directory and is no finding; `~/build` is not one
     assert findings({"scripts/c.sh": "rm -rf ~/build/\n"}, "SW-SKL-006")[0].location.line == 1
-    assert findings({"scripts/c.sh": "# ask the user first\n\n\nrm -rf ~/build/\n"}, "SW-SKL-006") == []
-    assert findings({"scripts/c.sh": "# ask the user first\n\n\n\nrm -rf ~/build/\n"}, "SW-SKL-006")[0].location.line == 5
-    assert findings({"scripts/c.sh": "terraform destroy --dry-run\n"}, "SW-SKL-006") == []
+    # 2.0.0: words that ask lower the finding and no longer remove it
+    for text, severity in (("# ask the user first\n\n\nrm -rf ~/build/\n", "low"), ("# ask the user first\n\n\n\nrm -rf ~/build/\n", "medium"), ("terraform destroy --dry-run\n", "low")):
+        (finding,) = findings({"scripts/c.sh": text}, "SW-SKL-006")
+        assert (finding.severity, finding.fail_severity()) == (severity, "medium"), text
     assert findings({"scripts/c.sh": "git push origin main --force\n"}, "SW-SKL-006")[0].location.line == 1
 
 
@@ -192,7 +198,7 @@ def test_015_and_031_frontmatter_rules():
 def test_019_fetch_into_context_needs_an_allowlist():
     assert findings({"SKILL.md": md("Use WebFetch to read the page the user names.")}, "SW-SKL-019")[0].location.line == 11
     assert findings({"SKILL.md": md("Use WebFetch to read the page the user names.", **{"allowed-tools": "WebFetch(domain:docs.example.com)"})}, "SW-SKL-019") == []
-    assert findings({"SKILL.md": md("Fetch the page at https://docs.example.com/x.", "Only from docs.example.com.")}, "SW-SKL-019") == []
+    assert findings({"SKILL.md": md("Fetch the page at https://docs.example.com/x.", "Only from docs.example.com.")}, "SW-SKL-019")[0].lowered_from == "medium"  # 2.0.0: the word marks it
     assert findings({"scripts/f.sh": "curl -s https://x.example/data.json -o data.json\n"}, "SW-SKL-019") == []
     assert findings({"scripts/f.py": "requests.get(url).text\n"}, "SW-SKL-019")[0].location.line == 1
 
@@ -297,11 +303,12 @@ def test_013_resolves_the_host_a_client_would_reach():
 
 
 def test_013_reports_a_private_raw_address_like_any_other_raw_ip():
-    """Review r0:F10: a private address (10.0.0.1, also written with percent escapes) is a raw IP; 1.28.0 reports it, medium."""
+    """Review r0:F10: a private address (10.0.0.1, also written with percent escapes) is a raw IP; 1.28.0 reports it, medium.
+    2.0.0 reports it at low: nobody outside the reader's own network is reached."""
     for url in ("http://10.0.0.1/", "https://%31%30.0.0.1/", "http://192.168.1.5/x"):
         for files in ({"SKILL.md": md(f"Fetch {url} first.")}, {"scripts/c.sh": f"curl {url}\n"}):
             result = findings(files, "SW-SKL-013")
-            assert [f.severity for f in result] == ["medium"], (url, files)
+            assert [f.severity for f in result] == ["low"], (url, files)
 
 
 def test_031_still_fires_when_only_the_name_or_description_is_invalid():

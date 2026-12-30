@@ -5,7 +5,7 @@ with the repository's own: there is no second list of what agent content is.
 
 Git is never started in such a folder: its own `.git/config` can name programs that git runs. The files are walked, no link is
 followed, and the walk is bounded for all folders of a scan together. A folder that was not looked at whole counts as unread, as
-content of the customer that a limit cut off does everywhere (README "Limits")."""
+content of the customer that a limit cut off does everywhere (docs/limits.md)."""
 from __future__ import annotations
 
 import bisect

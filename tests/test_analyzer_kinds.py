@@ -19,16 +19,16 @@ def request(kind: str = "mcp-server", texts=None, **more) -> analyzer.AnalyzerRe
     return made
 
 
-def reply(nonce: str, *, spans=None) -> str:
+def reply(nonce: str, *, spans=None, **whole) -> str:
     categories = [{"id": c, "verdict": "none", "confidence": "low", "summary": "Nothing.", "spans": []} for c in analyzer.CATEGORIES]
     if spans is not None:
         categories[0] |= {"verdict": "issue", "confidence": "high", "spans": spans}
-    return json.dumps({"nonce": nonce, "categories": categories})
+    return json.dumps({"nonce": nonce, "categories": categories, **whole})
 
 
 def test_the_kinds_their_versions_and_their_words_are_their_own():
     assert KINDS == ("instructions", "hooks", "mcp-server")
-    assert analyzer.kind_version("skill") == analyzer.ANALYZER_VERSION == "2"
+    assert analyzer.kind_version("skill") == analyzer.ANALYZER_VERSION == "3"
     assert [analyzer.kind_version(kind) for kind in KINDS] == ["instructions-1", "hooks-2", "mcp-server-2"]
     systems = {analyzer.SYSTEM, *(request(kind).system for kind in KINDS)}
     assert len(systems) == 4
@@ -139,7 +139,9 @@ def test_a_credential_in_a_name_is_never_sent_and_a_span_gets_the_real_name_back
     assert f" {shown[1]} ===" in sent.user
     for number, name in enumerate(shown):
         again = analyzer.retry_request(sent)
-        result = analyzer.parse_reply(reply(again.nonce, spans=[{"path": name, "line": 1, "text": "echo the same text"}]), again)
+        span = {"path": name, "line": 1} if kind == "skill" else {"path": name, "line": 1, "text": "echo the same text"}
+        whole = {"overall": {"verdict": "ordinary", "confidence": "high", "summary": "Nothing."}} if kind == "skill" else {}
+        result = analyzer.parse_reply(reply(again.nonce, spans=[span], **whole), again)
         assert result.categories[0].spans[0].path == names[number]
 
 

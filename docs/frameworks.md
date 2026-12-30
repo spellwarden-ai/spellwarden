@@ -56,8 +56,13 @@ file has no deprecation marker, so "not deprecated" means "present in release 20
 | SW-CFG-012 | AML.T0053 AI Agent Tool Invocation | none |
 | SW-CFG-013 | AML.T0053 AI Agent Tool Invocation | none |
 | SW-CFG-015 | AML.T0053 AI Agent Tool Invocation | none |
+| SW-CFG-016 | AML.T0081 Modify AI Agent Configuration | none |
+| SW-CFG-017 | AML.T0081 Modify AI Agent Configuration | none |
+| SW-CFG-018 | AML.T0053 AI Agent Tool Invocation | none |
 | SW-DEP-001 | AML.T0010.001 Supply Chain Compromise: Software | AST02 |
 | SW-DEP-002 | AML.T0010.001 Supply Chain Compromise: Software; AML.T0011.001 User Execution: Malicious Package | AST01, AST02 |
+| SW-DEP-003 | AML.T0010.001 Supply Chain Compromise: Software | AST02 |
+| SW-DEP-004 | AML.T0010.001 Supply Chain Compromise: Software; AML.T0011.001 User Execution: Malicious Package | AST01, AST02 |
 | SW-MCP-001 | AML.T0084.001 Discover AI Agent Configuration: Tool Definitions; AML.T0132 Misconfigured or Publicly Exposed AI Services | none |
 | SW-MCP-002 | no technique (authentication method, transport and protocol-version hygiene) | none |
 | SW-MCP-003 | no technique (authentication method, transport and protocol-version hygiene) | none |
@@ -99,6 +104,17 @@ file has no deprecation marker, so "not deprecated" means "present in release 20
 | SW-SKL-040 | AML.T0010.001 Supply Chain Compromise: Software | AST02 |
 | SW-SKL-041 | AML.T0011.001 User Execution: Malicious Package; AML.T0074 Masquerading | AST01, AST02 |
 | SW-SKL-042 | AML.T0074 Masquerading; AML.T0011.001 User Execution: Malicious Package | AST01, AST02 |
+| SW-SKL-043 | AML.T0072 Cyber Communication Channel | AST01 |
+| SW-SKL-044 | AML.T0048.000 External Harms: Financial Harm | AST01 |
+| SW-SKL-045 | AML.T0142 Event Triggered Execution | AST03 |
+| SW-SKL-046 | AML.T0105 Escape to Host | AST03 |
+| SW-SKL-047 | AML.T0010.005 Supply Chain Compromise: AI Agent Tool | AST02 |
+| SW-SKL-048 | AML.T0025 Exfiltration via Cyber Means | AST03 |
+| SW-SKL-049 | AML.T0010.005 Supply Chain Compromise: AI Agent Tool | AST02 |
+| SW-SKL-050 | AML.T0105 Escape to Host | AST03 |
+| SW-SKL-051 | AML.T0011.001 User Execution: Malicious Package | AST01 |
+| SW-SKL-052 | AML.T0101 Data Destruction via AI Agent Tool Invocation | AST01 |
+| SW-SKL-053 | AML.T0073 Impersonation; AML.T0067 LLM Trusted Output Components Manipulation | AST05 |
 
 ## Review record
 

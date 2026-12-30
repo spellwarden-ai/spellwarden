@@ -12,6 +12,9 @@ import pytest
 
 from skill_recall_builders import BUILDERS
 from skill_recall_regression_cases import GIT_ENV, SCAN_FLAGS, USER_SCAN_FLAGS, USER_VARIABLES, load, materialise, matches, show, verdict
+from weights_1_49_0 import weighed_as_1_49_0  # noqa: F401  (2.0.0 lowered some severities: see there)
+
+pytestmark = pytest.mark.usefixtures("fails_at_high")
 
 CASES = load()
 SPEED = float(os.environ.get("SPELLWARDEN_SPEED_FACTOR", "1"))
@@ -30,6 +33,7 @@ def test_the_lock_holds_every_round():
     assert all(case.id.startswith("bc-") for case in CASES)
 
 
+@pytest.mark.usefixtures("weighed_as_1_49_0")
 @pytest.mark.parametrize("case", CASES, ids=[case.id for case in CASES])
 def test_regression_case(case, tmp_path, monkeypatch):
     from spellwarden_cli.main import main
@@ -49,6 +53,9 @@ def test_regression_case(case, tmp_path, monkeypatch):
         argv = ["scan", "--user", *USER_SCAN_FLAGS, "--output", str(report), *case.args]
     else:
         argv = ["scan", str(repo), *SCAN_FLAGS, "--output", str(report), *case.args]
+    if case.within is not None and "--time-limit" in argv and "time_limit" not in case.errors:
+        at = argv.index("--time-limit") + 1  # a scan that must end in time gets the slower machine's room, as its bound below does
+        argv[at] = str(int(float(argv[at]) * SPEED))
     start = time.monotonic()
     code = main(argv)
     seconds = time.monotonic() - start

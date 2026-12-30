@@ -20,6 +20,8 @@ over `MAX_ENTRIES` entries is `too_many_entries`. One `(name, version)` named tw
 line."""
 from __future__ import annotations
 
+import base64
+import binascii
 import bisect
 import posixpath
 import re
@@ -33,7 +35,7 @@ from packaging.requirements import InvalidRequirement, Requirement
 from packaging.utils import canonicalize_name
 
 from spellwarden_scan._json import Obj, Refused, load_json
-from spellwarden_scan.model import Dependency, ManifestRead
+from spellwarden_scan.model import Dependency, ManifestRead, PinnedArchive
 from spellwarden_scan.versions import semver_key
 
 MAX_ENTRIES = 50_000
@@ -79,6 +81,7 @@ class _Collector:
         self.not_registry = 0
         self.entries = 0
         self.names: dict[str, None] = {}  # every name the file holds an entry for, looked up or not (review osv M5)
+        self.archives: dict[tuple[str, str], PinnedArchive] = {}
 
     def _count(self) -> None:
         self.entries += 1
@@ -100,6 +103,16 @@ class _Collector:
         if key not in self.found:
             self.found[key] = Dependency(self.ecosystem, name, version, self.path, line, self.origin)
 
+    def pin(self, name: str, version: str, hashes: tuple[str, ...], *, public: bool | None = None, runs: bool = False) -> None:
+        """What the file pins of the archives of a package it was given with `add`. Two entries of one package add up, and one
+        that names another registry decides. `public`: None when the file does not say which registry it is."""
+        held = self.archives.get((name, version))
+        if held is not None:
+            hashes = tuple(dict.fromkeys((*held.hashes, *hashes)))
+            public = False if False in (public, held.public) else None if None in (public, held.public) else True
+            runs = runs or held.runs_on_install
+        self.archives[(name, version)] = PinnedArchive(name, version, hashes, public, runs)
+
     def skip(self, name: object = None) -> None:
         """An entry that names no registry version: counted, never looked up; its name, when known, is in `names`."""
         self._count()
@@ -108,7 +121,7 @@ class _Collector:
 
     def result(self, includes: tuple[str, ...] = (), not_read: tuple[str, ...] = ()) -> ManifestRead:
         return ManifestRead(tuple(self.found.values()), self.unpinned, self.not_registry, None, includes, not_read,
-                            tuple(self.names))
+                            tuple(self.names), tuple(self.archives.values()))
 
 
 def read_manifest(path: str, content: bytes, *, as_format: str | None = None) -> ManifestRead:
@@ -135,6 +148,43 @@ def read_manifest(path: str, content: bytes, *, as_format: str | None = None) ->
         return ManifestRead((), 0, 0, "too_deep")
     except Exception:  # noqa: BLE001 - security flag 3: a fault of a reader leaves the file unread (exit 2), never a crash
         return ManifestRead((), 0, 0, "reader_failed")
+
+
+# --- the hashes of archives (2.0.0) ---------------------------------------------------------------------------------------
+
+_HASH_BYTES = {"sha1": 20, "sha256": 32, "sha384": 48, "sha512": 64}
+_NPM_HOSTS = re.compile(r"https?://registry\.(?:npmjs\.org|yarnpkg\.com)/", re.IGNORECASE)
+_PYPI_HOSTS = re.compile(r"https?://(?:pypi\.org|pypi\.python\.org|files\.pythonhosted\.org)(?:/|$)", re.IGNORECASE)
+
+
+def _hex_hash(value: object) -> tuple[str, ...]:
+    """`sha256:<hex>` as the Python lock files write it."""
+    kind, _, digest = value.strip().partition(":") if isinstance(value, str) else ("", "", "")
+    kind, digest = kind.lower(), digest.lower()
+    good = len(digest) == 2 * _HASH_BYTES.get(kind, 0) != 0 and re.fullmatch(r"[0-9a-f]+", digest) is not None
+    return (f"{kind}-{digest}",) if good else ()
+
+
+def _integrity(value: object) -> tuple[str, ...]:
+    """`sha512-<base64>`, one or more with a space between, as the npm lock files write it. The strongest kind counts alone, as
+    for npm: an archive that matches only a weaker one is another archive."""
+    held: dict[str, list[str]] = {}
+    for word in value.split()[:20] if isinstance(value, str) else ():
+        kind, _, rest = word.partition("-")
+        try:
+            digest = base64.b64decode(rest.partition("?")[0], validate=True)
+        except (binascii.Error, ValueError):
+            continue
+        if len(digest) == _HASH_BYTES.get(kind.lower()):
+            held.setdefault(kind.lower(), []).append(f"{kind.lower()}-{digest.hex()}")
+    return tuple(held[max(held, key=_HASH_BYTES.__getitem__)]) if held else ()
+
+
+def _pin_npm(found: _Collector, name: str, version: str, resolved: object, integrity: object, runs: bool = False) -> None:
+    """The archive npm installs is the one the address names, when it names one."""
+    name, version = _tarball(resolved) or (name, version)
+    public = _NPM_HOSTS.match(resolved) is not None if isinstance(resolved, str) else None
+    found.pin(name, version, _integrity(integrity), public=public, runs=runs)
 
 
 # --- shared -------------------------------------------------------------------------------------------------------------
@@ -305,6 +355,7 @@ def _npm_entry(found: _Collector, name: str, entry: dict, line: int) -> None:
         return
     found.add(name, version, line)
     _resolved_too(found, name, version, resolved, line)
+    _pin_npm(found, name, version, resolved, entry.get("integrity"), entry.get("hasInstallScript") is True)
 
 
 def _registry_url(resolved: object) -> bool:
@@ -392,6 +443,7 @@ def _yarn(path: str, text: str) -> ManifestRead:
         else:
             found.add(name, version, line)
             _resolved_too(found, name, version, resolved, line)
+            _pin_npm(found, name, version, resolved, fields.get("integrity"))
 
     for number, raw in enumerate(text.splitlines(), start=1):
         if not raw.strip() or raw.lstrip().startswith("#"):
@@ -407,7 +459,7 @@ def _yarn(path: str, text: str) -> ManifestRead:
             raise _Refusal("not_yaml")
         if raw.startswith("  ") and not raw.startswith("   "):
             key, _, value = raw.strip().partition(" ")
-            if key in ("version", "resolved") and value:
+            if key in ("version", "resolved", "integrity") and value:
                 fields[key] = value.strip().strip('"')
     close()
     return found.result()
@@ -448,7 +500,7 @@ def _pnpm(path: str, text: str) -> ManifestRead:
         raise _Refusal("unknown_format_version")
     found = _Collector(path, "npm", "lockfile")
     packages = next((value for key, value, _line in _pairs(root) if key == "packages"), None)
-    for key, _value, line in _pairs(packages):
+    for key, value, line in _pairs(packages):
         spec = key[1:] if major == 6 and key.startswith("/") else key
         spec = spec.split("(", 1)[0]  # a peer suffix: `react-dom@18.2.0(react@18.2.0)`
         name, version = _npm_name_version(spec)
@@ -456,6 +508,8 @@ def _pnpm(path: str, text: str) -> ManifestRead:
             found.skip(name)
             continue
         found.add(name, version, line)
+        resolution = next((held for field, held, _line in _pairs(value) if field == "resolution"), None)
+        _pin_npm(found, name, version, _scalar(resolution, "tarball"), _scalar(resolution, "integrity"))
     return found.result()
 
 
@@ -576,6 +630,8 @@ def _requirements(path: str, text: str) -> ManifestRead:
     found = _Collector(path, "PyPI", "manifest")
     includes: list[str] = []
     refused: list[str] = []
+    pinned: list[tuple[str, tuple[str, ...]]] = []
+    public = None  # pip can have another index in its own settings
     for line, logical in _logical_lines(text):
         if not logical:
             continue
@@ -591,12 +647,25 @@ def _requirements(path: str, text: str) -> ManifestRead:
                     includes.append(value)
                 elif option == "--editable":
                     found.skip()
+                elif option in ("--index-url", "--pypi-url", "--extra-index-url", "--find-links"):
+                    public = public if _PYPI_HOSTS.match(value) is not None else False
             continue
         spec = " ".join(words[:cut]).strip()
         if _PATH_OR_URL.match(spec):
             found.skip()
             continue
         _requirement(found, spec, line)
+        hashes = tuple(held for one in re.findall(r"--hash(?:=|\s+)(\S+)", " ".join(words[cut:])) for held in _hex_hash(one))
+        if hashes:
+            pinned.append((spec, hashes))
+    for spec, hashes in pinned:
+        try:
+            requirement = Requirement(spec)
+        except InvalidRequirement:
+            continue
+        version = pinned_version(requirement) if requirement.url is None else None
+        if version is not None:
+            found.pin(requirement.name, version, hashes, public=public)
     return found.result(tuple(includes), tuple(refused))
 
 
@@ -758,6 +827,11 @@ def _uv_lock(path: str, text: str) -> ManifestRead:
             found.skip(name)  # a git, path, directory, editable or url source
             continue
         found.add(name, version, line)
+        sdist = entry.get("sdist")
+        wheels = entry.get("wheels") if isinstance(entry.get("wheels"), list) else []
+        files = [one for one in (sdist, *wheels) if isinstance(one, dict)]
+        found.pin(name, version, tuple(held for one in files for held in _hex_hash(one.get("hash"))),
+                  public=_PYPI_HOSTS.match(str(source["registry"])) is not None)
     return found.result()
 
 
@@ -776,6 +850,14 @@ def _poetry_lock(path: str, text: str) -> ManifestRead:
             found.skip(entry["name"])
             continue
         found.add(entry["name"], entry["version"], line)
+        files = entry.get("files")
+        if files is None and isinstance(document.get("metadata"), dict):  # Poetry before 1.5 keeps them at the end of the file
+            kept = document["metadata"].get("files")
+            files = kept.get(entry["name"]) if isinstance(kept, dict) else None
+        hashes = tuple(held for one in files if isinstance(one, dict) for held in _hex_hash(one.get("hash"))) \
+            if isinstance(files, list) else ()
+        public = not isinstance(source, dict) or _PYPI_HOSTS.match(str(source.get("url"))) is not None
+        found.pin(entry["name"], entry["version"], hashes, public=public)
     return found.result()
 
 
@@ -783,6 +865,10 @@ def _pipfile_lock(path: str, document: Any) -> ManifestRead:
     if not isinstance(document, Obj):
         raise _Refusal("not_json")
     found = _Collector(path, "PyPI", "lockfile")
+    meta = document.get("_meta")
+    sources = meta.get("sources") if isinstance(meta, dict) and isinstance(meta.get("sources"), list) else []
+    public = {str(one.get("name")): _PYPI_HOSTS.match(str(one.get("url"))) is not None for one in sources
+              if isinstance(one, dict)}
     for section in ("default", "develop"):
         packages = document.get(section)
         if not isinstance(packages, Obj):
@@ -794,6 +880,11 @@ def _pipfile_lock(path: str, document: Any) -> ManifestRead:
                 continue
             pinned = version[2:].strip() if version.startswith("==") and not version.startswith("===") else None
             found.add(name, pinned or None, packages.lines[name])
+            if pinned:
+                hashes = entry.get("hashes") if isinstance(entry.get("hashes"), list) else []
+                found.pin(name, pinned, tuple(held for one in hashes for held in _hex_hash(one)),
+                          public=public.get(entry["index"], False) if isinstance(entry.get("index"), str)
+                          else all(public.values()) if public else None)
     return found.result()
 
 

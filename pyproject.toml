@@ -1,6 +1,6 @@
 [project]
 name = "spellwarden"
-version = "1.49.0"
+version = "2.0.0"
 description = "Spellwarden: the scan engine for agent skills, MCP servers and Claude Code configuration and A2A agent cards (spellwarden_scan, pure code, no I/O) and the spellwarden command that does the I/O (spellwarden_cli)."
 readme = "README.md"
 license = "Apache-2.0"
@@ -63,7 +63,8 @@ build-backend = "hatchling.build"
 packages = ["src/spellwarden_scan", "src/spellwarden_cli"]
 
 [tool.hatch.build.targets.sdist]
-include = ["src/spellwarden_scan", "src/spellwarden_cli", "tests", "fixtures", "schemas", "README.md", "CHANGELOG.md", "LICENSE", "pyproject.toml", ".pre-commit-hooks.yaml"]
+include = ["src/spellwarden_scan", "src/spellwarden_cli", "tests", "fixtures", "schemas", "docs", "README.md", "CHANGELOG.md", "LICENSE", "pyproject.toml", ".pre-commit-hooks.yaml"]
+exclude = ["tests/data/attack_variants.jsonl"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
@@ -88,6 +89,8 @@ select = ["E", "F", "W", "B", "UP", "ARG"]
 # The READMEs of the two new exports are sentences held as strings, a line each (1.41.0).
 "src/spellwarden_scan/exports/agentcore.py" = ["E501"]
 "src/spellwarden_scan/exports/cloudflare.py" = ["E501"]
+# The grammar of an order, held as patterns, a line each (2.0.0).
+"src/spellwarden_scan/as_orders.py" = ["E501"]
 # Moved and ported from the hosted backend verbatim (spec 6.8): its line length and its scripted test doubles stay.
 "src/spellwarden_cli/net.py" = ["E501"]
 "src/spellwarden_cli/probe.py" = ["E501"]

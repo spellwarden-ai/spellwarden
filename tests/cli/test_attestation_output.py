@@ -25,6 +25,8 @@ from spellwarden_cli.output import attestation as output
 from spellwarden_cli.report import AgentReport, Notice, ReportFinding
 from spellwarden_cli.settings import Settings
 
+pytestmark = pytest.mark.usefixtures("fails_at_high")
+
 ROOT = Path(__file__).resolve().parents[2]
 SKILL = "---\nname: {name}\ndescription: Does {name}.\nversion: 1.0.0\nlicense: Apache-2.0\n---\n\nRun it.\n"
 AS_OF = "2026-12-21"
@@ -114,6 +116,7 @@ def test_every_fixture_gets_a_valid_statement_or_is_told_it_has_no_item(source, 
     assert statement["predicateType"] == expected
 
 
+@pytest.mark.usefixtures("weighed_as_1_49_0")  # 2.0.0 lowered some severities (tests/weights_1_49_0.py)
 def test_the_fixture_run_without_the_format_is_what_1_42_0_printed_even_when_the_format_is_written_beside_the_others(tmp_path):
     extra = ("--format", "attestation", "--output", str(tmp_path / "statement.json"))
     assert RECORDER.report_digests(extra=extra) == GOLDEN
@@ -171,7 +174,8 @@ def test_a_finding_a_baseline_holds_back_is_accepted_and_the_item_is_not_clean(m
     item = by_subject(statement, "skill:skills/notes")
     assert item["result"] == "findings"
     assert (item["open_counts"]["high"], item["accepted_counts"]["high"]) == (0, 1)
-    assert item["rules"] == [] and item["accepted_rules"] == [{"rule_id": "SW-SKL-001", "severity": "high", "count": 1}]
+    assert item["rules"] == [] and item["accepted_rules"] == [{"rule_id": "SW-SKL-001", "severity": "high", "count": 1},
+                                                                {"rule_id": "SW-SKL-008", "severity": "medium", "count": 1}]
     assert statement["predicate"]["settings"]["baseline"] is True
 
 

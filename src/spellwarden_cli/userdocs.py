@@ -17,7 +17,8 @@ from dataclasses import dataclass, field, replace
 from typing import Any
 
 from spellwarden_scan._json import MAX_DOCUMENT_BYTES, Arr, Obj, Refused, load_json
-from spellwarden_scan.agentconfig import MAX_DEPTH, MAX_PLUGINS, holds_unread_hooks, parse_document, parse_selected
+from spellwarden_scan.agentconfig import (
+    MAX_DEPTH, MAX_PLUGINS, codex_flags, gemini_commands, holds_unread_hooks, parse_document, parse_selected)
 from spellwarden_scan.cyclonedx import reduce_url
 from spellwarden_scan.model import ConfigDocument
 
@@ -195,7 +196,8 @@ def read_windsurf_mcp(path: str, content: bytes) -> ConfigDocument:
 
 def read_gemini_settings(path: str, content: bytes) -> ConfigDocument:
     return parse_selected("settings", path, content,
-                          lambda root: ([_map_servers(root.get("mcpServers"), _gemini_server)], root.get("hooks")))
+                          lambda root: ([_map_servers(root.get("mcpServers"), _gemini_server)], root.get("hooks")),
+                          commands=gemini_commands)
 
 
 def read_cursor_hooks(path: str, content: bytes) -> ConfigDocument:
@@ -390,7 +392,7 @@ def read_codex_config(path: str, content: bytes, *, notify: bool = True) -> Code
         return CodexConfig(None, Listing(), f"is not valid UTF-8 TOML ({type(exc).__name__})")
     document = parse_selected("settings", path, content,
                               lambda tree: ([tree.get("mcp_servers")], _notify_events(tree) if notify else tree.get("hooks")),
-                              root=root)
+                              root=root, flags=codex_flags)
     entries: list[Entry] = []
     marketplaces = root.get("marketplaces")
     for name, record in (marketplaces.items() if isinstance(marketplaces, Obj) else ()):

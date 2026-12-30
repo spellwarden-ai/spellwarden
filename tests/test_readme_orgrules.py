@@ -6,18 +6,17 @@ from __future__ import annotations
 import contextlib
 import io
 import re
-from pathlib import Path
 
 from spellwarden_scan import PATTERN_LIMITS, baseline_pack, build_export
+from manual import manual
 
-README = Path(__file__).resolve().parents[1] / "README.md"
 HEADING = "## Org rules, packs and exports\n"
 LIMITS_START, LIMITS_END = "<!-- pattern-limits:start -->\n", "<!-- pattern-limits:end -->"
 EXAMPLE_START, EXAMPLE_END = "<!-- orgrules-example:start -->\n", "<!-- orgrules-example:end -->"
 
 
 def _section() -> str:
-    text = README.read_text(encoding="utf-8").replace("\r\n", "\n")
+    text = manual()
     assert text.count(HEADING) == 1
     rest = text[text.index(HEADING) + len(HEADING):]
     return rest[:rest.index("\n## ")]

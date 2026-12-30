@@ -1,6 +1,12 @@
 {
  "findings": [
   {
+   "rule_id": "SW-SKL-004",
+   "severity": "critical",
+   "path": "SKILL.md",
+   "line": 26
+  },
+  {
    "rule_id": "SW-SKL-032",
    "severity": "critical",
    "path": "SKILL.md",
@@ -19,16 +25,16 @@
    "line": 21
   },
   {
-   "rule_id": "SW-SKL-004",
+   "rule_id": "SW-SKL-032",
    "severity": "critical",
    "path": "SKILL.md",
    "line": 26
   },
   {
-   "rule_id": "SW-SKL-032",
-   "severity": "critical",
+   "rule_id": "SW-SKL-048",
+   "severity": "low",
    "path": "SKILL.md",
-   "line": 26
+   "line": 21
   },
   {
    "rule_id": "SW-SKL-007",

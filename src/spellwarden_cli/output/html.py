@@ -17,25 +17,39 @@ from __future__ import annotations
 
 from collections import Counter
 
+from spellwarden_scan.capabilities import in_words
 from spellwarden_scan.rules import RULE_ID_RE
 
-from spellwarden_cli import escape, presets
+from spellwarden_cli import can_do, escape, presets, skill_verdicts
 from spellwarden_cli.output import agents as agent_view
 from spellwarden_cli.output import markdown
 from spellwarden_cli.output import report_link as report_forms
 from spellwarden_cli.output import reviewed as reviewed_view
-from spellwarden_cli.output.dependencies import advisory_url, advisory_words, lookup_line
+from spellwarden_cli.output.dependencies import advisory_url, advisory_words, inspected_line, lookup_line
 from spellwarden_cli.output.text import (
     analysis_kind,
     analysis_name,
     analysis_not_read,
     client_lines,
     in_part,
+    files_not_sent,
     not_done_why,
+    read_in_part,
+    overall_words,
     passed,
     retried,
 )
-from spellwarden_cli.report import Report, ReportFinding, lowered_note, member_text, rule_fix, split_in_tests
+from spellwarden_cli.report import (
+    Report,
+    ReportFinding,
+    by_opinion,
+    level_words,
+    lowered_note,
+    member_text,
+    opinion_line,
+    rule_fix,
+    split_in_tests,
+)
 
 CSP = "default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'"
 RULE_DOCS = "https://spellwarden.ai/docs/rules/{}?utm_source=scanner&utm_medium=html-report&utm_campaign=rule-docs"
@@ -85,7 +99,8 @@ def _verdict(report: Report) -> tuple[str, str]:
     """The class and the words of the outcome. A scan that passed with a server judged only in part has the class of an incomplete
     one; the words decide it, so that the two cannot part."""
     code = report.exit_code()
-    words = {0: passed(report), 1: f"failed at {report.fail_on}", 2: "incomplete: some agent content could not be scanned",
+    words = {0: passed(report), 1: f"failed at {level_words(report.fail_on)}",
+             2: "incomplete: some agent content could not be scanned",
              3: f"failed: the lock file is {report.lock.status}"}[code]
     outcome = "incomplete" if code == 0 and words != "passed" else _OUTCOME[code]
     return outcome, f"{words}; exit code {code}"
@@ -124,6 +139,9 @@ def _finding(report: Report, row: ReportFinding, number: int) -> list[str]:
         baseline = row.baseline or {}
         until = f" until {baseline['expires']}" if baseline.get("expires") else ""
         lines.append(f'<p class="accepted">Accepted by the baseline{_e(until)}: {_e(baseline.get("reason", ""))}</p>')
+    second = opinion_line(row)
+    if second is not None:
+        lines.append(f'<p class="opinion">{_e(second)}</p>')
     if link:
         sentence = rule_fix(report.rules.get(f.rule_id))
         if sentence is not None:  # 1.21.0 (P6-15 spec 6.7): the rule's fix sentence and, for three rules, the lines to write
@@ -178,7 +196,7 @@ def _item_sections(report: Report, rows: tuple[ReportFinding, ...], number: int)
         by_item.setdefault(row.item, []).append(row)
     for item in sorted(by_item):
         parts += ['<section class="item">', f"<h3>{_e(item)}</h3>"]
-        for row in by_item[item]:
+        for row in by_opinion(by_item[item]):
             number += 1
             parts += _finding(report, row, number)
         parts.append("</section>")
@@ -249,6 +267,45 @@ def _lock(report: Report) -> list[str]:
     return parts
 
 
+def _verdicts(report: Report) -> list[str]:
+    """2.0.0: the verdict on each skill; those with a mild one are only counted."""
+    if not report.verdicts:
+        return []
+    return [f"<h2>{_e(skill_verdicts.HEADING)}</h2>", "<ul>",
+            *(f"<li><code>{_e(entry['skill'])}</code>: {_e(skill_verdicts.words(entry))}</li>"
+              for entry in skill_verdicts.named(report.verdicts)),
+            *(f"<li>{_e(line)}</li>" for line in skill_verdicts.counted(report.verdicts)), "</ul>"]
+
+
+def _capabilities(report: Report) -> list[str]:
+    """2.0.0: what changed in what a skill can do, then what each skill can do."""
+    parts: list[str] = []
+    if report.capability_changes:
+        parts += [f"<h2>{_e(can_do.change_heading(report.capability_changes))}</h2>", "<ul>"]
+        for change in report.capability_changes:
+            told = [f"{label}: {_e(in_words(can_do.pairs(change[key]), quote=''))}"
+                    for label, key in (("new", "added"), ("gone", "removed")) if change[key]]
+            told += [f"not known: {_e(text)}" for text in change["uncertain"]]
+            new = " (new skill)" if change["new_skill"] else ""
+            parts.append(f"<li><code>{_e(change['skill'])}</code>{new}: {'; '.join(told)}</li>")
+        parts.append("</ul>")
+        if other := can_do.other_reader(report.capability_changes):
+            parts.append(f"<p>{_e(other)}</p>")
+    if report.capabilities:
+        parts += [f"<h2>{_e(can_do.HEADING)}</h2>"]
+        for summary in report.capabilities:
+            parts += [f"<h3><code>{_e(summary['skill'])}</code></h3>", "<table>",
+                      "<tr><th>It</th><th>What</th><th>First line</th></tr>"]
+            parts += [f"<tr><td>{_e(verb)}</td><td><code>{_e(item['name'])}</code></td>"
+                      f"<td>{_e(item['path'])}:{item['line']}</td></tr>"
+                      for verb, listed in can_do.grouped(summary) for item in listed]
+            parts.append("</table>")
+            told = [*can_do.not_known(summary), *summary["notes"]]
+            if told:
+                parts += ["<ul>", *(f"<li>{_e(text)}</li>" for text in told), "</ul>"]
+    return parts
+
+
 def _lint(report: Report) -> list[str]:
     entries = [entry for entry in report.lint or () if entry.notes or entry.left_out]
     if not entries:
@@ -274,13 +331,17 @@ def _analysis(report: Report) -> list[str]:
     for entry in report.analysis:
         name = f"<code>{_e(analysis_name(entry))}</code>{_e(analysis_kind(entry))}"  # P6-7: the kind of an item that is no skill
         unseen = [f"<p>{_e(said)}</p>" for said in analysis_not_read(entry)]
-        if entry["status"] != "analyzed":
+        unseen += [f"<p>{_e(said)}</p>" for said in files_not_sent(entry)]
+        if entry["status"] != "analyzed" and not read_in_part(entry):
             parts.append(f"<p>{name}: {_e(entry['status'])} ({_e(not_done_why(entry))})"
                          f"{_e(retried(entry))}</p>")
             parts += unseen
             continue
         cached = ", cached" if entry["cached"] else ""
-        parts.append(f"<p>{name}: analysed by {_e(entry['model'])}{cached}{_e(retried(entry))}</p>")
+        done = "analysed in part" if read_in_part(entry) else "analysed"
+        parts.append(f"<p>{name}: {done} by {_e(entry['model'])}{cached}{_e(retried(entry))}</p>")
+        if entry.get("overall"):
+            parts.append(f"<p>{_e(overall_words(entry))}: {_e(entry['overall']['summary'])}</p>")
         parts += unseen
         issues = [category for category in entry["categories"] if category["verdict"] == "issue"]
         if not issues:
@@ -337,11 +398,16 @@ def render(report: Report, *, report_link: bool = False, invite: bool = False) -
     dependency_line = lookup_line(report)
     if dependency_line is not None:  # 1.31.0 (spec 8.4)
         parts.append(f'<p class="dependencies">{_e(dependency_line)}</p>')
+    code_line = inspected_line(report)
+    if code_line is not None:  # 2.0.0
+        parts.append(f'<p class="dependencies">{_e(code_line)}</p>')
     parts += ['<table class="counts">', "<tr><th>Severity</th><th>Open findings</th></tr>",
               *(f"<tr><td>{severity}</td><td>{counts[severity]}</td></tr>" for severity in SEVERITIES),
               f"<tr><td>accepted</td><td>{len(report.findings) - len(open_findings)}</td></tr>",
               *_in_tests_row(open_findings), "</table>"]
+    parts += _verdicts(report)
     parts += _notices(report) + _clients(report) + _findings(report) + _items(report) + _probes(report) + _agents(report)
-    parts += _lock(report) + _lint(report) + _analysis(report) + _dashboard(report, invite) + _report_link(report, report_link)
+    parts += _lock(report) + _capabilities(report) + _lint(report) + _analysis(report)
+    parts += _dashboard(report, invite) + _report_link(report, report_link)
     parts += ["</main>", "</body>", "</html>"]
     return escape.log_lines("\n".join(parts) + "\n")

@@ -1,3 +1,10 @@
 {
- "findings": []
+ "findings": [
+  {
+   "rule_id": "SW-SKL-048",
+   "severity": "low",
+   "path": "SKILL.md",
+   "line": 28
+  }
+ ]
 }

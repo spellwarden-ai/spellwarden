@@ -278,3 +278,15 @@ def test_own_positive_fixture_fires_and_negative_stays_quiet():
     negative = list(detect(Package.build(_read_dir(SKILL_FIXTURES / RULE_ID / "negative"))))
     assert at(positive) == [("SKILL.md", 6), ("commands/notes.md", 5)]
     assert negative == []
+
+
+@pytest.mark.parametrize("body, extra, expected", [
+    ("\n# demo-skill\n\nRead the task, then act.\n", {}, ("medium", None)),
+    ("\n```text\nan example\n```\nCall `the tool`.\n", {}, ("medium", None)),
+    ("\n```bash\ngit status\n```\n", {}, ("low", "medium")),
+    ("\nRun `git status` first.\n", {}, ("low", "medium")),
+    ("\n# demo-skill\n", {"scripts/a.py": "print(1)\n"}, ("low", "medium")),
+])
+def test_2_0_0_the_grade_follows_what_the_skill_shows(body, extra, expected):
+    (finding,) = run("allowed-tools: Bash", body=body, **extra)
+    assert (finding.severity, finding.lowered_from) == expected and finding.fail_severity() == "medium"

@@ -7,21 +7,26 @@ from __future__ import annotations
 import re
 from collections import Counter
 
-from spellwarden_cli import clients, instruction_files, presets
+from spellwarden_scan.capabilities import in_words as _in_words
+
+from spellwarden_cli import can_do, clients, instruction_files, presets, skill_verdicts
 from spellwarden_cli.escape import log_lines, terminal
 from spellwarden_cli.output import agents as agent_view
 from spellwarden_cli.output import report_link as report_forms
 from spellwarden_cli.output import reviewed as reviewed_view
-from spellwarden_cli.output.dependencies import advisory_url, advisory_words, lookup_line
+from spellwarden_cli.output.dependencies import advisory_url, advisory_words, inspected_line, lookup_line
 from spellwarden_cli.output.fixes import ORG_LINE, rule_fixes
 from spellwarden_cli.report import (
     FREE_MODE_NOTICES,
     ProbeReport,
     Report,
     ReportFinding,
+    by_opinion,
     left_out,
+    level_words,
     lowered_note,
     member_text,
+    opinion_line,
     split_in_tests,
 )
 
@@ -46,7 +51,7 @@ def _summary(report: Report) -> str:
     in_tests = sum(1 for rf in report.unsuppressed() if rf.in_tests)  # 1.28.0 (spec 5.2): M, the marked open findings
     code = report.exit_code()
     if code == 1:
-        verdict = f"failed at {report.fail_on}"
+        verdict = f"failed at {level_words(report.fail_on)}"
     elif code == 3:
         verdict = f"lock file {report.lock.status}"
     elif code == 2:
@@ -155,6 +160,44 @@ def connected_lines(report: Report) -> list[str]:
     return lines
 
 
+def verdict_lines(report: Report) -> list[str]:
+    """2.0.0: the verdict on each skill; those with a mild one are only counted."""
+    if not report.verdicts:
+        return []
+    named = [f"  {terminal(entry['skill'])}: {skill_verdicts.words(entry)}" for entry in skill_verdicts.named(report.verdicts)]
+    return [skill_verdicts.HEADING, *named, *(f"  {line}" for line in skill_verdicts.counted(report.verdicts)), ""]
+
+
+def capability_lines(report: Report) -> list[str]:
+    """2.0.0: what changed in what a skill can do since the lock file, then, when asked for, what each skill can do."""
+    lines: list[str] = []
+    if report.capability_changes:
+        lines.append(can_do.change_heading(report.capability_changes))
+        for change in report.capability_changes:
+            lines.append(f"  {terminal(change['skill'])}{' (new skill)' if change['new_skill'] else ''}")
+            if change["added"]:
+                lines.append(f"    new: {terminal(_in_words(can_do.pairs(change['added'])))}")
+            if change["removed"]:
+                lines.append(f"    gone: {terminal(_in_words(can_do.pairs(change['removed'])))}")
+            lines.extend(f"    not known: {terminal(text)}" for text in change["uncertain"])
+        if other := can_do.other_reader(report.capability_changes):
+            lines.append(f"  {terminal(other)}")
+        lines.append("")
+    if report.capabilities:
+        lines.append(can_do.HEADING)
+        for summary in report.capabilities:
+            lines.append(f"  {terminal(summary['skill'])}")
+            for verb, listed in can_do.grouped(summary):
+                lines.append(f"    {verb}: " + ", ".join(f"{terminal(item['name'])} ({terminal(item['path'])}:{item['line']})"
+                                                         for item in listed))
+            lines.extend(f"    {terminal(text)}" for text in (*can_do.not_known(summary), *summary["notes"]))
+            if not (summary["items"] or summary["unresolved"] or summary["unread"]):
+                lines.append("    nothing the scanner follows: no program, host, file outside the skill, variable, package "
+                             "or tool")
+        lines.append("")
+    return lines
+
+
 def lint_lines(report: Report) -> list[str]:
     """Phase 4 batch B spec 11.4: the description lint's notes, one line each under the skill they concern, then a blank line;
     nothing when no skill has a note. Informational: the summary line and the exit code never count them."""
@@ -187,6 +230,27 @@ def not_done_why(entry: dict) -> str:
         if failure.get("message"):
             why += f": {failure['message']}"
     return why
+
+
+def read_in_part(entry: dict) -> bool:
+    """2.0.0: whether the model judged a part of the skill: the entry is `incomplete` and holds what the model said."""
+    return entry["status"] == "incomplete" and bool(entry["categories"])
+
+
+def files_not_sent(entry: dict) -> list[str]:
+    """2.0.0: the sentence that names the files of a skill the model did not read whole. Plain text: each writer escapes it."""
+    files = entry.get("files_not_sent") or ()
+    if not files:
+        return []
+    named = "; ".join(f"{one['path']} ({one['reason']})" for one in files[:UNSEEN_MAX])
+    more = max(len(files) - UNSEEN_MAX, 0) + entry["files_not_sent_left_out"]
+    return [f"files the model did not read, or not in full: {named}" + (f"; and {more} more" if more else "")]
+
+
+def overall_words(entry: dict) -> str:
+    """2.0.0: the model's judgement of a skill as a whole, with its confidence, or "" where the entry holds none."""
+    said = entry.get("overall")
+    return f"as a whole {said['verdict']} ({said['confidence']} confidence)" if said else ""
 
 
 def retried(entry: dict) -> str:
@@ -243,12 +307,16 @@ def analysis_lines(report: Report) -> list[str]:
         cached = ", cached" if entry["cached"] else ""
         name = f"{terminal(analysis_name(entry))}{analysis_kind(entry)}"
         unseen = [f"    {terminal(said)}" for said in analysis_not_read(entry)]
-        if entry["status"] != "analyzed":
+        unseen += [f"    {terminal(said)}" for said in files_not_sent(entry)]
+        if entry["status"] != "analyzed" and not read_in_part(entry):
             lines.append(f"  {name}: {_NOT_DONE[entry['status']]} ({terminal(not_done_why(entry))})"
                          f"{terminal(retried(entry))}")
             lines += unseen
             continue
-        lines.append(f"  {name}: analysed by {terminal(entry['model'])}{cached}{terminal(retried(entry))}")
+        part = " in part" if read_in_part(entry) else ""
+        lines.append(f"  {name}: analysed{part} by {terminal(entry['model'])}{cached}{terminal(retried(entry))}")
+        if entry.get("overall"):
+            lines.append(f"    {terminal(overall_words(entry))}: {terminal(entry['overall']['summary'])}")
         quiet = 0
         for category in entry["categories"]:
             if category["verdict"] == "issue":
@@ -291,7 +359,7 @@ def _item_blocks(report: Report, rows: tuple[ReportFinding, ...], scopes: dict[s
         by_item.setdefault(rf.item, []).append(rf)
     for item in sorted(by_item):
         lines.append(terminal(item))
-        for rf in by_item[item]:
+        for rf in by_opinion(by_item[item]):
             f = rf.finding
             line = "-" if f.location.line is None else str(f.location.line)
             if rf.accepted_by_review:  # 1.32.0 (spec 2026-12-07 section 5.5): the entry here, its note on the next line
@@ -312,6 +380,9 @@ def _item_blocks(report: Report, rows: tuple[ReportFinding, ...], scopes: dict[s
             note = lowered_note(f, rf.suppressed)
             if note is not None:  # 1.29.1: a lowered finding says what it was and that it still fails at that severity
                 lines.append(f"    {note}")
+            second = opinion_line(rf)
+            if second is not None:
+                lines.append(f"    {terminal(second)}")
             if item in scopes:
                 lines.append(f"    {terminal(scopes[item])}")
             if f.fix_lines is not None:  # 1.21.0 (P6-15 spec 6.5): the setting lines, text to copy
@@ -348,6 +419,8 @@ def render(report: Report, *, report_link: bool = False) -> str:
             for change in changes:
                 lines.append(f"  {label} {terminal(change['kind'])} {terminal(change['path'])}")
         lines.append("")
+    lines.extend(verdict_lines(report))
+    lines.extend(capability_lines(report))
     for probe in report.probes:
         detail = probe.skip_reason if probe.status == "skipped" else (
             probe.result.migration_status if probe.result is not None else "")
@@ -373,6 +446,9 @@ def render(report: Report, *, report_link: bool = False) -> str:
     dependency_line = lookup_line(report)
     if dependency_line is not None:  # 1.31.0 (spec 8.4)
         lines.append(terminal(dependency_line))
+    code_line = inspected_line(report)
+    if code_line is not None:  # 2.0.0
+        lines.append(terminal(code_line))
     for notice in report.notices:
         lines.append(f"notice {notice.code} {terminal(notice.path)}: {terminal(notice.message)}")
     for error in report.errors:

@@ -17,6 +17,7 @@ from spellwarden_scan.model import Finding, Location
 
 from spellwarden_cli.output import FORMATS, codequality, markdown, sarif
 from spellwarden_cli.report import LockState, Notice, ProbeReport, Report, ReportFinding
+from rule_facts import RULE_COUNT
 
 RULES = RuleSet.baseline()
 SCHEMAS = Path(__file__).resolve().parents[1] / "schemas"
@@ -237,7 +238,7 @@ def test_the_rules_command_prints_every_rule_in_each_format(run_cli):
     assert code == 0 and [rule["id"] for rule in json.loads(out)] == [line.split(" | ")[0][2:] for line in
                                                                       rules_markdown(RULES).splitlines()[2:]]
     code, out, _err = run_cli(["rules"])
-    assert code == 0 and len(out.splitlines()) == len(RULES) == 81
+    assert code == 0 and len(out.splitlines()) == len(RULES) == RULE_COUNT
 
 
 def test_a_dash_led_password_is_masked_in_json_and_sarif(make_repo, tmp_path, run_cli):

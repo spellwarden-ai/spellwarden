@@ -32,9 +32,18 @@ def lookup_line(report: Report) -> str | None:
         line += f"; {block['not_checked']} not looked up, see the notices"
     if not block["complete"]:
         line += "; the lookup is incomplete, so packages not looked up may have known vulnerabilities"
-    elif not any(row.finding.rule_id.startswith(DEPENDENCY_PREFIX) for row in report.findings):
+    elif all(row.finding.advisory is None for row in report.findings):  # 2.0.0: SW-DEP-003 and SW-DEP-004 name none
         line += "; no known vulnerabilities"
     return line + "."
+
+
+def inspected_line(report: Report) -> str | None:
+    """2.0.0: what `--inspect-packages` read, None without it."""
+    block = report.inspected_packages
+    if block is None:
+        return None
+    line = f"Code of packages: {block['inspected']} of {block['packages']} read"
+    return line + ("." if block["complete"] else "; the notices say which were not, and why.")
 
 
 def advisory_url(finding: Finding) -> str | None:
@@ -54,4 +63,4 @@ def advisory_words(finding: Finding) -> str | None:
     return f"{advisory.package} {advisory.version or 'any version'}: {fixed}"
 
 
-__all__ = ["DEPENDENCY_PREFIX", "advisory_url", "advisory_words", "lookup_line"]
+__all__ = ["DEPENDENCY_PREFIX", "advisory_url", "advisory_words", "inspected_line", "lookup_line"]

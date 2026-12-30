@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import hashlib
+import functools
 import re
 import unicodedata
 from collections.abc import Callable, Sequence
@@ -80,7 +81,7 @@ def _scoped(program: str, option: str) -> tuple[re.Pattern, re.Pattern]:
 
 # The programs whose options `_mask_commands` reads, and (`_chain_end`) a value never swallows.
 _SCOPED_PROGRAMS = frozenset({"mysql", "mysqldump", "mariadb", "sshpass", "docker", "podman", "redis-cli", "curl",
-                              "smbclient"})
+                              "smbclient", "zip", "unzip", "sqlcmd", "osql", "bcp", "7z", "7za", "7zr"})
 # (command, option, separator kept before the secret or None, at most this many options per command: 0 is all).
 # `sshpass -p` is the first `-p` only (a later one belongs to the wrapped command, `ssh -p 22`); curl's `-b` may end a
 # cluster (`-sb`) and its first `b` takes the rest; smbclient's `-U user%pass` keeps the user name.
@@ -90,6 +91,11 @@ _SCOPED_OPTIONS = (
     (*_scoped("redis-cli", "-a"), None, 0),
     (*_scoped("curl", "-[ac-zA-Z]*+b"), None, 0),
     (*_scoped("smbclient", r"-U|--user=|--user(?=[ \t])"), "%", 0),
+)
+# Since 2.0.0, and in the wide reading of `_masked` only: no fingerprint moves
+_MORE_SCOPED_OPTIONS = (
+    (*_scoped("zip|unzip|sqlcmd|osql|bcp", "-P"), None, 0),
+    (*_scoped("7z[ar]?", "-p(?=[^ \t])"), None, 0),  # 7z takes none from the next word
 )
 # A header that carries a credential (`Authorization`, `Proxy-Authorization`, `Cookie`, `Set-Cookie`): the value is
 # masked to the closing quote of its opening quote (the one after the `:`, else the one before the header name, as in
@@ -289,15 +295,15 @@ def _mask_secret_options(text: str) -> str:
     return "".join(out)
 
 
-def _mask_commands(text: str) -> str:
+def _mask_commands(text: str, wide: bool) -> str:
     """The options that carry a password only inside one program, judged per command (`|`, `;`, `&`): mysql's `-p`
-    and `_SCOPED_OPTIONS`."""
-    return _mask_scoped_options(_MYSQL_COMMAND.sub(_mask_mysql_command, text))
+    and `_SCOPED_OPTIONS`, with `wide` also `_MORE_SCOPED_OPTIONS`."""
+    return _mask_scoped_options(_MYSQL_COMMAND.sub(_mask_mysql_command, text), wide)
 
 
-def _mask_scoped_options(text: str) -> str:
+def _mask_scoped_options(text: str, wide: bool) -> str:
     """`sshpass -p x`, `docker login -p x`, `redis-cli -a x`, `curl -b x`, `smbclient -U user%x` (r2:F7)."""
-    for command, option, separator, count in _SCOPED_OPTIONS:
+    for command, option, separator, count in _SCOPED_OPTIONS + _MORE_SCOPED_OPTIONS if wide else _SCOPED_OPTIONS:
         def in_rest(match: re.Match, option: re.Pattern = option, separator: str | None = separator,
                     count: int = count) -> str:
             rest = _sub_values(option, match.group("rest"), lambda m: m.group("option") + m.group("sep") +
@@ -326,6 +332,9 @@ def _mask_auth_headers(text: str) -> str:
     return "".join(out)
 
 
+_SUDO_COMMAND = re.compile(r"(?:ALL|!?/[\w.*/-]{1,200}),?")
+
+
 def _mask_value(match: re.Match) -> str:
     """Any value assigned to a secret-like name, quoted or not and of any length, becomes `***` (a short or
     letters-only password is still a password); a placeholder such as `$TOKEN` or `<your-key>` stays readable."""
@@ -337,6 +346,9 @@ def _mask_value(match: re.Match) -> str:
         return match.group(0)
     if match.group(1).lower() == "credentials" and closed and len(quote) == 1 and inner in _FETCH_MODES:
         return match.group(0)  # 1.30.0 (spec 5.5): a fetch credentials mode (`credentials: 'include'`) is no secret
+    before = match.string[max(0, match.start() - 2):match.start()]
+    if match.group(1) == "PASSWD" and before == "NO" and _SUDO_COMMAND.fullmatch(value):
+        return match.group(0)  # 2.0.0: `NOPASSWD: /usr/bin/x` names a command that needs no password
     if not quote and _SEPARATORS_ONLY.fullmatch(value):  # `NAME= ;`: an empty value, then the next command (r3:N3)
         return match.group(0)
     # A quoted value is masked to its closing quote; one never closed, to the end of the line.
@@ -438,7 +450,8 @@ INTERPRETER = re.compile(
 _ARGUMENT_OPTIONS = {
     **dict.fromkeys(("mysql", "mysqldump", "mariadb"), re.compile(r"-p(?!\Z)")), "sshpass": re.compile(r"-p"),
     "login": re.compile(r"-p"), "redis-cli": re.compile(r"-a"), "curl": re.compile(r"-[ac-zA-Z]*+b"),
-    "smbclient": re.compile(r"-U|--user="),
+    "smbclient": re.compile(r"-U|--user="), **dict.fromkeys(("zip", "unzip", "sqlcmd", "osql", "bcp"), re.compile(r"-P")),
+    **dict.fromkeys(("7z", "7za", "7zr"), re.compile(r"-p(?!\Z)")),
 }
 _USER_ARGUMENT = re.compile(r"(?:-[A-Za-z]*[uU]|--(?:proxy-)?user)\Z|(?:-[uU]|--(?:proxy-)?user=)[^:]*:")
 _LONG_ARGUMENT = re.compile(r"--(?P<name>[A-Za-z0-9][A-Za-z0-9_-]*+)(?:=|\Z)")
@@ -479,6 +492,7 @@ def _scheme_masked(match: re.Match) -> str:
     return f"{match.group(1)}{' ' if match.group(2).isspace() else match.group(2)}***"
 
 
+@functools.lru_cache(maxsize=256)  # the rules that report one line each mask it
 def _masked(text: str, *, name: bool, wide: bool = True, member: bool = False) -> str:
     """`member` is the reading of `mask_member`.
     `wide` is the 1.40.0 reading. Without it the text is masked as 1.39.0 did, which `mask_location` uses for a text that
@@ -487,7 +501,7 @@ def _masked(text: str, *, name: bool, wide: bool = True, member: bool = False) -
     masked = _mask_auth_headers(masked)
     # Program-scoped options first, on the commands as written: a value masked whole below may swallow a separator
     # and the next command's name (`--token x;docker login -p pw`), and must not hide that command's password.
-    masked = _mask_commands(masked)
+    masked = _mask_commands(masked, wide and not name)
     masked = _sub_values(_USER_OPTION, masked, _mask_user_option, "word")
     masked = _mask_secret_options(masked)
     masked = ASSIGNED_SECRET.sub(_mask_assigned, masked)
@@ -501,7 +515,7 @@ def _masked(text: str, *, name: bool, wide: bool = True, member: bool = False) -
     masked = _sub_values(ASSIGNED_VALUE, masked, _mask_value, 3, rescan=True)
     # And last, on the commands as they now read: a value masked whole that swallowed a separator (`TOKEN=x; tool`)
     # joined two commands, which a second pass would judge as one (r3:N3). This makes one pass the fixed point.
-    masked = _mask_commands(masked)
+    masked = _mask_commands(masked, wide and not name)
     if not wide or name:
         return masked
     # 1.40.0: what these two add runs after every pass of 1.39.0, over its result, so it can only mask more, never less
@@ -509,7 +523,7 @@ def _masked(text: str, *, name: bool, wide: bool = True, member: bool = False) -
     if ":" in masked or "=" in masked:
         closed = _sub_values(ASSIGNED_VALUE_CLOSED, masked, _mask_value, 3, rescan=True)
         # a value masked whole can swallow a separator, as above: the commands are judged again as they now read
-        masked = masked if closed == masked else _mask_commands(closed)
+        masked = masked if closed == masked else _mask_commands(closed, True)
     if not ("+" in masked or "%" in masked):
         return masked
     escaped = _SCHEME_ESCAPED.sub(_scheme_masked, masked)
@@ -538,20 +552,59 @@ def excerpt_around(text: str, find: Callable[[str], tuple[int, int] | None], *, 
     return masked[max(0, span[0] - margin):span[1] + margin]
 
 
-def bounded_evidence(text: str) -> str:
+Spans = Sequence[tuple[int, int]]
+# 2.0.0: for a rule, where a text says what the rule reports. `rules.shown` fills it, and `bounded_evidence` asks it for a text
+# that is too long to be shown whole
+PLACES: dict[str, Callable[[str], Spans]] = {}
+_PART_LEAST = 60  # characters a part of a cut text gets at least
+_BEGINNING = 100  # characters of the words of the rule itself that stay in front of a cut text
+
+
+def _cut(masked: str, spans: Spans, room: int) -> str:
+    """At most `room` characters of a masked text: the parts around the spans, with `...` where something is left out."""
+    parts: list[list[int]] = []
+    each = max(_PART_LEAST, (room - 3) // max(1, len(spans)) - 3)
+    for start, end in sorted(spans):
+        first = max(0, start - max(0, min(each // 3, each - (end - start))))
+        last = min(len(masked), first + each)
+        if parts and first <= parts[-1][1] + 3:
+            parts[-1][1] = max(parts[-1][1], last)
+        else:
+            parts.append([first, last])
+    shown = "...".join(masked[first:last] for first, last in parts)
+    shown = ("..." if parts[0][0] else "") + shown
+    if parts[-1][1] < len(masked) and len(shown) <= room - 3:
+        return shown + "..."
+    return shown if len(shown) <= room else shown[:room - 3] + "..."
+
+
+def bounded_evidence(text: str, rule_id: str = "", matched: str = "") -> str:
     """The one way evidence is made (spec 5.10): collapsed to single spaces, masked, and at most
     `EVIDENCE_MAX` characters in all (cut to 297 and `...` appended). Every finding's evidence,
-    custom text included, goes through it."""
+    custom text included, goes through it.
+
+    2.0.0: a longer text shows the parts that `rule_id` reports, where they lie behind the cut and the rule can tell. It is masked
+    whole before any part is taken, so no cut leaves a piece of a secret. `matched` is the end of `text` that the package wrote;
+    the words before it stay."""
     collapsed = " ".join(str(text).split())
     masked = mask_credentials(collapsed)
-    if len(masked) > EVIDENCE_MAX:
+    if len(masked) <= EVIDENCE_MAX:
+        return masked
+    said = ""
+    if matched and len(matched) < len(text) and text.endswith(matched):
+        said = mask_credentials(" ".join(text[:-len(matched)].split())) + " "
+        said = said if masked.startswith(said) else ""
+    find, rest = PLACES.get(rule_id), masked[len(said):]
+    spans = find(rest) if find is not None else ()
+    if not spans or max(end for _start, end in spans) + len(said) <= EVIDENCE_MAX - 3:
         return masked[:EVIDENCE_MAX - 3] + "..."
-    return masked
+    front = said if len(said) <= _BEGINNING else said[:_BEGINNING - 3] + "..."
+    return front + _cut(rest, spans, EVIDENCE_MAX - len(front))
 
 
-def excerpt(line: str) -> str:
+def excerpt(line: str, rule_id: str = "") -> str:
     """The matched line as evidence: `bounded_evidence` of the line."""
-    return bounded_evidence(line)
+    return bounded_evidence(line, rule_id)
 
 
 def fingerprint(rule_id: str, path: str, matched: str) -> str:

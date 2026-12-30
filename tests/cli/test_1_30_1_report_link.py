@@ -17,6 +17,8 @@ from spellwarden_cli.output import html, markdown, text
 from spellwarden_cli.output.report_link import REPORT_PAGE, REPORT_PROMPT, shown
 from spellwarden_cli.report import LockState, Report
 
+pytestmark = pytest.mark.usefixtures("fails_at_high")
+
 FILES = {".mcp.json": json.dumps({"mcpServers": {"plain": {"url": "http://mcp.example.com/mcp"}}}, indent=2)}
 TEXT_LINE = "False alarm or miss? Report it: https://github.com/spellwarden-ai/spellwarden/issues/new/choose"
 MARKDOWN_LINE = "False alarm or miss? Report it: <https://github.com/spellwarden-ai/spellwarden/issues/new/choose>"

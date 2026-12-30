@@ -14,6 +14,7 @@ from pathlib import Path
 
 import pytest
 from golden_dashboard import HTML_LINE as DASHBOARD_LINE
+from golden_new_rules import with_1_33_0_titles
 from html_checks import CSP, inert_problems, missing_from_html
 
 from spellwarden_scan import RULES_VERSION, Finding, Location, RuleSet, __version__
@@ -55,13 +56,14 @@ def test_escape_html_writes_text_that_cannot_become_markup():
     assert escape.html("a​b‮c\x07d\x85e\tf\ng") == "a\\u{200B}b\\u{202E}c\\x07d\\x85e\\tf\\ng"
 
 
+@pytest.mark.usefixtures("fails_at_high")
 def test_the_fixture_with_script_and_markup_shows_them_as_text(tmp_path):
     text = record.html_report(tmp_path)
     golden = (record.GOLDEN / "html-escape.html").read_bytes().replace(b"\r\n", b"\n").decode("utf-8")
     # 1.30.1 (engine 1.30.1 spec 5.2): the command writes the report line before `</main>`, and since 1.42.0 the dashboard paragraph
     # before it; every other byte is 1.18.0's
     line = f'<p class="report-it">{REPORT_PROMPT} <a href="{REPORT_PAGE}">{REPORT_PAGE}</a></p>\n'
-    assert text.count(DASHBOARD_LINE) == 1 and text.count(line) == 1 and text.replace(DASHBOARD_LINE + line, "") == golden
+    assert text.count(DASHBOARD_LINE) == 1 and text.count(line) == 1 and with_1_33_0_titles(text).replace(DASHBOARD_LINE + line, "") == golden
     assert "&lt;script&gt;alert(1)&lt;/script&gt;" in text and "&lt;img src=x onerror=alert(1)&gt;" in text
     assert "\\u{200B}" in text and "​" not in text and SCRIPT not in text and IMAGE not in text
     assert inert_problems(text) == []
@@ -127,6 +129,7 @@ def test_the_same_report_gives_the_same_bytes_whatever_the_order_of_its_inputs()
         assert FORMATS["html"](report_of(shuffled)) == first
 
 
+@pytest.mark.usefixtures("weighed_as_1_49_0")  # 2.0.0 lowered some severities (tests/weights_1_49_0.py)
 @pytest.mark.usefixtures("example_rows")  # SW-SKL-009 and SW-SKL-031 as the fixture sets them, whatever the table holds
 def test_the_preset_and_how_each_finding_moved_are_shown():
     plain = report_of([make("SW-SKL-009", "skills/demo/scripts/setup.sh", 2, "pip install requests"),

@@ -102,7 +102,7 @@ def test_the_upload_carries_no_lint_no_analysis_and_none_of_their_notices():
     body, _, _ = connected.reduce_report(report, limits)
     assert "lint" not in body and "analysis" not in body
     assert [notice["code"] for notice in body["notices"]] == ["uploaded"]
-    assert connected.LOCAL_NOTICES == ("description_lint", "model_assisted", "analysis_incomplete", "analyzer_no_key")
+    assert connected.LOCAL_NOTICES == ("description_lint", "second_opinion", "model_assisted", "analysis_incomplete", "analyzer_no_key")
 
 
 def test_the_lint_guide_link_is_the_one_of_spec_4_10():

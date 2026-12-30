@@ -1,0 +1,8 @@
+[Unit]
+Description=Notes sync
+
+[Service]
+ExecStart=/usr/local/bin/notes-sync
+
+[Install]
+WantedBy=multi-user.target

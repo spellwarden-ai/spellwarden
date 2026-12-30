@@ -285,8 +285,10 @@ NOT_READ: tuple[str, ...] = (
     "does not support them.",
     "Files that need a parser or a rule the scanner does not have: Codex's `rules/*.rules`, `agents/*.toml` and profile files "
     "`<name>.config.toml`; Gemini CLI's `commands/**/*.toml` and `policies/*.toml`, in the home and in extensions, and "
-    "`GEMINI_CLI_HOME`; Copilot's `lsp-config.json` and the folders `skillDirectories` names; Claude Code's `workflows/*.js`; "
-    "and the settings keys that run commands besides `hooks` (`statusLine`, `apiKeyHelper` and others).",
+    "`GEMINI_CLI_HOME`; Copilot's `lsp-config.json` and the folders `skillDirectories` names; and Claude Code's "
+    "`workflows/*.js`. The settings keys that run a command besides `hooks` (`statusLine`, `apiKeyHelper` and others) are judged "
+    "since 2.0.0. The addresses, sandbox settings and TLS switches of your own settings files (SW-CFG-016 and SW-CFG-017) are "
+    "shown at low, since you or whoever runs the machine set them.",
 )
 
 

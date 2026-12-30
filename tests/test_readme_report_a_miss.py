@@ -7,12 +7,13 @@ from __future__ import annotations
 
 import re
 from pathlib import Path
+from manual import manual
 
 ROOT = Path(__file__).resolve().parent.parent
 
 
 def _section() -> str:
-    text = (ROOT / "README.md").read_text(encoding="utf-8")
+    text = manual()
     match = re.search(r"^## Report a miss or a false alarm\n(.*?)(?=^## )", text, re.S | re.M)
     assert match, "README.md has no section 'Report a miss or a false alarm'"
     return match.group(1)

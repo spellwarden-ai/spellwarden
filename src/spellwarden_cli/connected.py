@@ -485,9 +485,16 @@ def _scope(candidates: list[_Candidate], changed: set[str], resolvers: dict[str,
             candidate.in_scope = any(path in changed for path in resolvers.get(candidate.family, ()))
 
 
+REFUSED_STATUS = (400, 413, 422)  # the service read the request and refused it as it stands: running again changes nothing
+
+
 def _check_failed(error: ApiError) -> ConnectedFail:
     if error.code == "connected_rate_limited":
         return ConnectedFail(error.code, _explain(error), error.message)
+    if error.code == "connected_unavailable" and error.status in REFUSED_STATUS:  # 2.0.0: an answer, so not an outage
+        said = error.message.rstrip(".")
+        return ConnectedFail("registry_check_failed", "The private registry could not be checked (request_refused). Spellwarden "
+                             f"answered and did not accept the request: {said}. The scan is incomplete.", error.message)
     return ConnectedFail("registry_check_failed", f"The private registry could not be checked ({error.code}). The scan is "
                          "incomplete.", error.message)
 
@@ -737,30 +744,52 @@ def _cap(report: dict, name: str, limit: int, cut: list[str]) -> None:
 
 # 1.17.0 (Phase 4 batch B spec 11.3, 11.4): the notices of the description lint and the analyzer stay with the report on the
 # machine, like their sections
-LOCAL_NOTICES = ("description_lint", "model_assisted", "analysis_incomplete", "analyzer_no_key")
+LOCAL_NOTICES = ("description_lint", "second_opinion", "model_assisted", "analysis_incomplete", "analyzer_no_key")
 
 
 # The keys of a report finding that the upload document leaves out (`reduce_report`); `in_tests` (1.28.0, spec 5.5) is
 # presentation only, so the upload body stays byte-identical to 1.27.0's; `lowered_from` (1.29.1) stays with the report on the
-# machine: the hosted server validates the body, and the scanner has already answered what `--fail-on` needs from it. 1.32.0
+# machine: the hosted server validates the body, and the scanner has already answered what `--fail-on` needs from it. 2.0.0: a
+# service that takes it gets what the finding shows as `shown_severity` instead (`_judged_and_shown`). 1.32.0
 # (reviewed lines spec 2026-12-07 section 5.6): `reviewed` too; the server finds review candidates itself, from the fingerprint
-REPORT_ONLY_FINDING_KEYS = ("tags", "fix", "rule_url", "fix_lines", "in_tests", "lowered_from", "reviewed", "from_feed")
+REPORT_ONLY_FINDING_KEYS = ("tags", "fix", "rule_url", "fix_lines", "in_tests", "lowered_from", "reviewed", "from_feed",
+                            "opinion")
 # 1.31.0 (engine 1.31.0 spec 5.12, D28): the rules whose findings the upload leaves out until the hosted contract admits them
 DEPENDENCY_PREFIX = "SW-DEP-"
+# 2.0.0: those that name no advisory. They stay on the machine whatever the policy answer says: the service would hold each
+# against its own lookup of advisories
+OWN_DEPENDENCY_RULES = "SW-DEP-003, SW-DEP-004"
+# 2.0.0: blocks of the report that the service does not read
+REPORT_ONLY_BLOCKS = ("lint", "analysis", "opinions", "verdicts", "references", "inspected_packages", "capabilities",
+                      "capability_changes")
 
 
 def dependency_notice(report: Report, *, sent: bool = False) -> Notice | None:
-    """The notice `dependency_findings_not_uploaded`, when the report holds SW-DEP findings; None otherwise. Added before the
-    upload, so the body carries it (review osv m5), and kept in the report when the upload went through. It never changes the
-    exit code. `sent` (1.34.0): the policy answer says the server takes SW-DEP findings, so none stayed behind and there is no
-    notice."""
-    count = sum(1 for row in report.findings if row.finding.rule_id.startswith(DEPENDENCY_PREFIX))
-    if not count or sent:
-        return None
-    noun = "finding" if count == 1 else "findings"
-    verb = "is" if count == 1 else "are"
-    return Notice("dependency_findings_not_uploaded", "", f"{count} known-vulnerability {noun} (SW-DEP) {verb} in this report "
-                  f"and {'was' if count == 1 else 'were'} not uploaded: the service does not accept them yet")
+    """The notice `dependency_findings_not_uploaded`, when the report holds findings of a vulnerability lookup; None otherwise.
+    Added before the upload, so the body carries it (review osv m5), and kept in the report when the upload went through. It
+    never changes the exit code. `sent` (1.34.0): the policy answer says the server takes these findings, so none stayed behind
+    and there is no notice. The service reads this code as "the lookup's findings are not here", so it says nothing else
+    (`package_notice`)."""
+    count = 0 if sent else _dependency_findings(report, of_a_lookup=True)
+    return _left_behind("dependency_findings_not_uploaded", count, "known-vulnerability", "SW-DEP") if count else None
+
+
+def package_notice(report: Report) -> Notice | None:
+    """2.0.0: the notice `package_findings_not_uploaded`: findings about a package itself (OWN_DEPENDENCY_RULES), which no server
+    takes yet. A code of its own, because the service judges by the other one whether a known vulnerability is gone."""
+    count = _dependency_findings(report, of_a_lookup=False)
+    return _left_behind("package_findings_not_uploaded", count, "package", OWN_DEPENDENCY_RULES) if count else None
+
+
+def _dependency_findings(report: Report, *, of_a_lookup: bool) -> int:
+    return sum(1 for row in report.findings if row.finding.rule_id.startswith(DEPENDENCY_PREFIX)
+               and (row.finding.advisory is not None) == of_a_lookup)
+
+
+def _left_behind(code: str, count: int, what: str, rules: str) -> Notice:
+    noun, verb, was = ("finding", "is", "was") if count == 1 else ("findings", "are", "were")
+    return Notice(code, "", f"{count} {what} {noun} ({rules}) {verb} in this report and {was} not uploaded: "
+                            "the service does not accept them yet")
 
 
 # 1.37.0: the findings of the advisory check, left out until the policy answer says the server takes them
@@ -788,6 +817,13 @@ def _fail_rank(finding: dict) -> int:
     if finding.get("lowered_from") is not None:
         ranks.append(SEVERITY_RANK[finding["lowered_from"]])
     return min(ranks)
+
+
+def _judged_and_shown(finding: dict, *, shown_severity: bool) -> dict:
+    """The body's `severity` is the one the finding is judged by (`_fail_rank`), so the service counts and gates as `--fail-on`
+    does. 2.0.0: for a service that takes it, `shown_severity` stands beside it when the report shows the finding milder."""
+    shown, judged = finding["severity"], _FAIL_NAMES[_fail_rank(finding)]
+    return {"severity": judged} | ({"shown_severity": shown} if shown_severity and shown != judged else {})
 
 
 def _advisory(advisory: dict) -> dict:
@@ -868,7 +904,7 @@ def _with_feed(report: dict, rows: list[tuple[bool, dict]], kept: int, already: 
 
 def reduce_report(report_dict: dict, limits: dict, envelope: dict | None = None, *, dependency_findings: bool = False,
                   advisory_findings: bool = False, pins: tuple[list[dict], int] | None = None,
-                  preset: dict | None = None) -> tuple[dict, int, list[str]]:
+                  preset: dict | None = None, shown_severity: bool = False) -> tuple[dict, int, list[str]]:
     """O3 spec 6.7, invariant 3: the report as the body carries it, `(body report, findings dropped, lists cut)`. No
     `connected.upload`; probes keep the seven fields of 8.4 (no findings, no checklist) and agents the ten of `AGENT_FIELDS` (at
     most 200, written only when there are some; `delegation` is null when the repository's own policy judged them, since the
@@ -891,13 +927,16 @@ def reduce_report(report_dict: dict, limits: dict, envelope: dict | None = None,
 
     1.40.0: `preset` is `preset_block`'s answer, the preset the check ran under (`{name, source, changed, off, exit_code}`), or
     None. It is written before the size is measured and no cut reaches it: five short fields, so a body over its cap is cut by
-    the findings and the lists, never by the preset."""
+    the findings and the lists, never by the preset.
+
+    2.0.0: `shown_severity` is `ci_policy.shown_severity`; only then does a finding that the report shows milder than it is judged
+    carry the severity it shows, as `shown_severity`. Every other finding is sent as before."""
     # 1.17.0 (Phase 4 batch B spec 11.3, 11.4): the description lint and the analysis are not uploaded: the hosted product lints
     # on its own scan, and an analysis stays with whoever ran it
     # 1.31.0 (engine 1.31.0 spec 5.12): the hosted contract's rule-id pattern did not admit SW-DEP, so those findings and the
     # `dependencies` block stay with the report on the machine (`dependency_notice` says how many), unless the policy answer
     # says the server takes them (1.34.0, `dependency_findings`)
-    left_out = ("lint", "analysis") if dependency_findings else ("lint", "analysis", "dependencies")
+    left_out = REPORT_ONLY_BLOCKS if dependency_findings else (*REPORT_ONLY_BLOCKS, "dependencies")
     report = {key: value for key, value in report_dict.items() if key not in left_out}
     cut: list[str] = []
     # `tags` (1.13.0) and `fix`, `rule_url` and `fix_lines` (1.21.0, P6-15 spec 6.10) come from `rule_id` and the rule's own
@@ -905,12 +944,14 @@ def reduce_report(report_dict: dict, limits: dict, envelope: dict | None = None,
     # 1.29.1 (owner decision 1, review F6): ranked by the severity a finding fails at, which `lowered_from` (dropped here) carries
     held_back = tuple(prefix for prefix, taken in ((DEPENDENCY_PREFIX, dependency_findings), (ADVISORY_PREFIX, advisory_findings))
                       if not taken)
-    ranked = sorted((f for f in report_dict["findings"] if not f["rule_id"].startswith(held_back)),
+    ranked = sorted((f for f in report_dict["findings"] if not f["rule_id"].startswith(held_back)
+                     and not (f["rule_id"].startswith(DEPENDENCY_PREFIX) and f.get("advisory") is None)),
                     key=_fail_rank)  # stable: report order
     # and the body's `severity` is that severity (review N2 of round 2): the server judges a lowered finding at what it fails at
     fed = [finding.get("from_feed") is True for finding in ranked]
-    report["findings"] = [{key: (_FAIL_NAMES[_fail_rank(f)] if key == "severity" else _advisory(value) if key == "advisory"
-                                 else value) for key, value in f.items() if key not in REPORT_ONLY_FINDING_KEYS} for f in ranked]
+    report["findings"] = [{key: _advisory(value) if key == "advisory" else value for key, value in f.items()
+                           if key not in REPORT_ONLY_FINDING_KEYS} | _judged_and_shown(f, shown_severity=shown_severity)
+                          for f in ranked]
     report["items"] = list(report_dict["items"])
     # 1.47.0: and, for a server judged only in part, what was not judged. The notice that says so can fall to `LIST_MAX`
     report["probes"] = [{name: probe.get(name) for name in PROBE_FIELDS}
@@ -1053,6 +1094,7 @@ def _upload(state: ConnectedState, report: Report, ctx: CiContext, options: Scan
                                                 state.limits, envelope={"schema": 1, "run": run_block},
                                                 dependency_findings=revision.dependency_findings,
                                                 advisory_findings=revision.advisory_findings,
+                                                shown_severity=revision.shown_severity,
                                                 pins=pins if revision.capable else None, preset=preset)
     body = {"schema": 1, "run": run_block, "report": body_report}
     try:

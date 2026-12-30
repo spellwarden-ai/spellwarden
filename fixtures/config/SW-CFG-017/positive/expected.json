@@ -1,0 +1,40 @@
+{
+ "findings": [
+  {
+   "rule_id": "SW-CFG-017",
+   "severity": "medium",
+   "path": ".claude/settings.json",
+   "line": 3
+  },
+  {
+   "rule_id": "SW-CFG-017",
+   "severity": "medium",
+   "path": ".claude/settings.json",
+   "line": 4
+  },
+  {
+   "rule_id": "SW-CFG-017",
+   "severity": "medium",
+   "path": ".claude/settings.json",
+   "line": 10
+  },
+  {
+   "rule_id": "SW-CFG-017",
+   "severity": "medium",
+   "path": ".claude/settings.json",
+   "line": 15
+  },
+  {
+   "rule_id": "SW-CFG-017",
+   "severity": "medium",
+   "path": ".mcp.json",
+   "line": 3
+  },
+  {
+   "rule_id": "SW-CFG-017",
+   "severity": "low",
+   "path": ".claude/settings.json",
+   "line": 7
+  }
+ ]
+}

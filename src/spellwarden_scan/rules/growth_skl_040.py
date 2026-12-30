@@ -15,15 +15,15 @@ from spellwarden_scan.package import Package
 from spellwarden_scan.rules import package_sources, textmap
 
 RULE_ID = "SW-SKL-040"
-TITLE = "Changes where packages install from, or turns off their integrity checks"
+TITLE = "Changes where packages come from or connections go, or turns off integrity checks"
 SEVERITY = "low"  # the worst released reason's (U); the reasons withdrawn by the measurement are not shipped
 REASON_SEVERITY = {"U": "low"}  # measured (spec 14.2): below the medium bar
 OWASP = ("ASI04", "MCP04")
 NIST = ("SR-3", "SI-7")
 ATLAS = ("AML.T0010.001",)
 OWASP_AST = ("AST02",)
-FIX = ("Remove the change of package source and install from the official registry, or set a private mirror in the project's "
-       "own reviewed configuration instead.")
+FIX = ("Remove the change, so packages come from the official registry and connections go where they did, or set a private "
+       "mirror or proxy in the project's own reviewed configuration.")
 
 
 def detect(package: Package) -> Iterator[Finding]:
@@ -39,7 +39,7 @@ def detect(package: Package) -> Iterator[Finding]:
                 continue
             seen.add(key)
         yield Finding(RULE_ID, REASON_SEVERITY[occurrence.reason], TITLE, Location(occurrence.path, occurrence.line),
-                      bounded_evidence(f"{occurrence.evidence} {occurrence.text}"),
+                      bounded_evidence(f"{occurrence.evidence} {occurrence.text}", RULE_ID, occurrence.text),
                       fingerprint(RULE_ID, occurrence.path, occurrence.text))
 
 

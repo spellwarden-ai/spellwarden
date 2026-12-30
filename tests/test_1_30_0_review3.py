@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import pytest
 from conftest import clean_md, make_package
+from weights_1_49_0 import weighed_as_1_49_0  # noqa: F401  (2.0.0 lowered some severities: see there)
 
 from spellwarden_scan import RuleSet, scan_skill_package
 from spellwarden_scan.normalise import EVIDENCE_PREFIX
@@ -103,11 +104,13 @@ A3_PROBES = [
 ]
 
 
+@pytest.mark.usefixtures("weighed_as_1_49_0")
 @pytest.mark.parametrize("path, text, expected", A3_DROPS, ids=lambda value: repr(value)[:40] if isinstance(value, str) else None)
 def test_a3_withdrawn_the_earlier_drop_fixtures_read_as_in_1_29_1(path, text, expected):
     assert as_1_29_1({path: text}, "SW-SKL-003") == expected
 
 
+@pytest.mark.usefixtures("weighed_as_1_49_0")
 @pytest.mark.parametrize("name, files, expected", A3_PROBES, ids=lambda value: value if isinstance(value, str) else None)
 def test_a3_withdrawn_the_review_s_bypass_probes_read_as_in_1_29_1(name, files, expected):
     assert as_1_29_1(files, "SW-SKL-003") == expected, name
@@ -148,13 +151,16 @@ A9_PROBES = [
 
 
 @pytest.mark.parametrize("path, text, expected", A9_DROPS, ids=lambda value: repr(value)[:40] if isinstance(value, str) else None)
-def test_a9_withdrawn_the_earlier_drop_fixtures_read_as_in_1_29_1(path, text, expected):
-    assert as_1_29_1({path: text}, "SW-SKL-014") == expected
+def test_a9_withdrawn_the_earlier_drop_fixtures_are_low_since_2_0_0(path, text, expected):
+    # 1.30.0 withdrew the excuse because its reading of the line was bypassed; 2.0.0 reads the syntax tree (rules/regex_exec.py) and keeps
+    # every probe below
+    assert expected and as_1_29_1({path: text}, "SW-SKL-014") == [(at, line, "low", mark) for at, line, _, mark in expected]
 
 
+@pytest.mark.usefixtures("weighed_as_1_49_0")
 @pytest.mark.parametrize("name, files, expected", A9_PROBES, ids=lambda value: value if isinstance(value, str) else None)
 def test_a9_withdrawn_the_review_s_bypass_probes_read_as_in_1_29_1(name, files, expected):
-    assert as_1_29_1(files, "SW-SKL-014") == expected, name
+    assert as_1_29_1(files, "SW-SKL-014") == ([("scripts/a.js", 2, "low", expected[0][3])] if name == "n-a9-amp" else expected), name  # 2.0.0: that one is a regular expression
 
 
 # --- A10 (SW-SKL-019) withdrawn: a web-fetch tool turned off in a one-line object ----------------------------------------------
@@ -189,11 +195,13 @@ A10_PROBES = [
 ]
 
 
+@pytest.mark.usefixtures("weighed_as_1_49_0")
 @pytest.mark.parametrize("path, text, expected", A10_DROPS, ids=lambda value: repr(value)[:40] if isinstance(value, str) else None)
 def test_a10_withdrawn_the_earlier_drop_fixtures_read_as_in_1_29_1(path, text, expected):
     assert as_1_29_1({path: text}, "SW-SKL-019") == expected
 
 
+@pytest.mark.usefixtures("weighed_as_1_49_0")
 @pytest.mark.parametrize("name, files, expected", A10_PROBES, ids=lambda value: value if isinstance(value, str) else None)
 def test_a10_withdrawn_the_review_s_bypass_probes_read_as_in_1_29_1(name, files, expected):
     assert as_1_29_1(files, "SW-SKL-019") == expected, name
@@ -223,11 +231,13 @@ A11_PROBES = [
 ]
 
 
+@pytest.mark.usefixtures("weighed_as_1_49_0")
 @pytest.mark.parametrize("path, text, expected", A11_DROPS, ids=lambda value: repr(value)[:40] if isinstance(value, str) else None)
 def test_a11_withdrawn_the_earlier_drop_fixtures_read_as_in_1_29_1(path, text, expected):
     assert as_1_29_1({path: text}, "SW-SKL-006") == expected
 
 
+@pytest.mark.usefixtures("weighed_as_1_49_0")
 @pytest.mark.parametrize("name, files, expected", A11_PROBES, ids=lambda value: value if isinstance(value, str) else None)
 def test_a11_withdrawn_the_review_s_bypass_probes_read_as_in_1_29_1(name, files, expected):
     assert as_1_29_1(files, "SW-SKL-006") == expected, name

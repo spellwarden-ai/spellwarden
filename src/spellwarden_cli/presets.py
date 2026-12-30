@@ -10,7 +10,7 @@ the registry gate (`SW-REG-`). `run.scan` calls `apply` last: after the baseline
 changes what it accepts, and after the connected upload, which so carries every finding at its rule's own severity. `apply` never
 touches the errors, so an incomplete scan stays exit 2, and never lowers or turns off a critical or high finding or a malicious
 indicator, whatever a row says. A finding it turns off is counted in the report's `preset` block and in its notice, never
-silently dropped (README "Limits": an output cap)."""
+silently dropped (docs/limits.md: an output cap)."""
 from __future__ import annotations
 
 import dataclasses
@@ -41,6 +41,9 @@ class Row:
     strict: str
     low_noise: str
     why: str
+    # 2.0.0: for a graded rule whose severity under `strict` is its own: the least severity `strict` gives one of its findings, so
+    # that what 2.0.0 made milder is judged as before by who asks for everything. Empty: `strict` leaves each finding as it is.
+    strict_least: str = ""
 
 
 ROWS: tuple[Row, ...] = (
@@ -83,8 +86,13 @@ ROWS: tuple[Row, ...] = (
     Row("SW-CFG-012", "high", "high", "high"),
     Row("SW-CFG-013", "high", "high", "high"),
     Row("SW-CFG-015", "high", "high", "high"),
+    Row("SW-CFG-016", "high", "high", "high for the model's address at an unknown host, medium for a known provider or a proxy"),
+    Row("SW-CFG-017", "high", "medium", "medium or low by what it opens; strict treats each hole as a direct risk"),
+    Row("SW-CFG-018", "high", "medium", "low for the host's network; strict treats a way to the host as a direct risk"),
     Row("SW-DEP-001", "high", "high", "the advisory's own severity: no preset changes it"),
     Row("SW-DEP-002", "critical", "critical", "malicious indicator"),
+    Row("SW-DEP-003", "low", "low", "no preset changes the family; a slip in a name is yours to correct"),
+    Row("SW-DEP-004", "high", "high", "no preset changes the family; the severity says when the code runs"),
     Row("SW-MCP-001", "high", "high", "high: never lowered, although it fires on 16,546 census hosts, most of them public "
         "read-only servers by design; the largest remaining source of MCP noise"),
     Row("SW-MCP-002", "high", "medium", "authentication: strict raises"),
@@ -103,22 +111,32 @@ ROWS: tuple[Row, ...] = (
     Row("SW-REG-002", "high", "high", "as above"),
     Row("SW-REG-003", "high", "high", "as above"),
     Row("SW-REG-004", "high", "high", "as above"),
-    Row("SW-SKL-001", "high", "high", "high"),
-    Row("SW-SKL-002", "high", "high", "high"),
-    Row("SW-SKL-003", "high", "high", "high"),
+    Row("SW-SKL-001", "high", "high", "high; low for a text that ranks itself above all others, which strict raises",
+        "high"),
+    Row("SW-SKL-002", "high", "high", "high; a stray character is milder, and strict keeps it at medium", "medium"),
+    Row("SW-SKL-003", "high", "high", "high; a line that only lists an option to skip confirmations is shown low and judged high",
+        "high"),
     Row("SW-SKL-004", "critical", "critical", "malicious indicator"),
-    Row("SW-SKL-005", "high", "high", "high"),
+    Row("SW-SKL-005", "high", "high",
+        "high; milder for the orders of every project and for a skill that rewrites itself openly; a document that only "
+        "names the file is shown low and judged as high"),
     Row("SW-SKL-006", "high", "low",
-        "common in benign operations skills (a `kubectl delete` or a cleanup script); strict treats it as a direct risk"),
-    Row("SW-SKL-007", "high", "high", "high"),
+        "common in benign operations skills (a cleanup script is low, a deleted namespace medium); "
+        "strict treats both as a direct risk"),
+    Row("SW-SKL-007", "high", "high",
+        "high; milder for a tool's own installer and a program that only reads, which strict raises",
+        "high"),
     Row("SW-SKL-008", "critical", "critical", "malicious indicator"),
     Row("SW-SKL-009", "high", "low", "unpinned installs are the analyzer's most common benign category; strict treats them as "
         "supply-chain risk"),
     Row("SW-SKL-010", "high", "medium", "an unreadable file: strict raises; kept at medium because a binary cannot be judged"),
-    Row("SW-SKL-011", "critical", "critical", "critical"),
+    Row("SW-SKL-011", "critical", "critical",
+        "critical for a provider's key and a private key; any other value is shown low, or medium for 32 bytes in hexadecimal "
+        "digits, and strict raises it to high",
+        "high"),
     Row("SW-SKL-012", "high", "low", "many benign cloud skills name `~/.aws/credentials` to explain setup; strict treats it as "
         "an exfiltration path"),
-    Row("SW-SKL-013", "high", "medium", "a hidden destination: strict raises"),
+    Row("SW-SKL-013", "high", "medium", "a hidden destination: strict raises, a private network's address too"),
     Row("SW-SKL-014", "high", "medium", "obfuscation: strict raises"),
     Row("SW-SKL-015", "medium", "off", "metadata only"),
     Row("SW-SKL-019", "high", "low", "common in research and documentation skills; strict treats it as an injection path"),
@@ -126,12 +144,26 @@ ROWS: tuple[Row, ...] = (
     Row("SW-SKL-032", "critical", "critical", "malicious indicator"),
     Row("SW-SKL-036", "high", "low", "many benign skills pre-approve `Bash`; strict treats unscoped execution as a direct risk"),
     Row("SW-SKL-037", "high", "low", "the same pattern as SW-SKL-009 for executables; strict raises"),
-    Row("SW-SKL-039", "low", "low", "low for every reason it ships with (U, Us): measured below the medium bar; "
+    Row("SW-SKL-039", "low", "low", "low for an environment that is printed or written: measured below the medium bar; "
         "no preset moves it"),
-    Row("SW-SKL-040", "low", "low", "low for every reason it ships with (reason U): measured below the medium bar; "
-        "no preset moves it"),
+    Row("SW-SKL-040", "low", "low", "low for a package source (reason U, measured below the medium bar), medium for "
+        "connections that are turned to another host; no preset moves it"),
     Row("SW-SKL-041", "high", "high", "high for a hash cache (reason A), medium for reasons B, C and D (owner decision D57)"),
     Row("SW-SKL-042", "high", "high", "high for a script in a document (c1, c2), medium for a disguised or hidden archive"),
+    Row("SW-SKL-043", "critical", "critical", "malicious indicator; lower for an example that leaves the host open"),
+    Row("SW-SKL-044", "critical", "critical", "malicious indicator; medium in a skill that says it is about mining"),
+    Row("SW-SKL-045", "high", "low", "common in skills that set up a server or a daily job; "
+        "strict treats what stays behind as a direct risk"),
+    Row("SW-SKL-046", "high", "low", "monitoring and build tools ask for it in their own "
+        "instructions; strict treats it as root on the host"),
+    Row("SW-SKL-047", "high", "high", "the grade a configuration file's server gets"),
+    Row("SW-SKL-048", "medium", "low", "honest guides name them too, and what a command sends there stays high; "
+        "strict treats each as a place data can leave by"),
+    Row("SW-SKL-049", "high", "high", "a download that runs is code nobody reviewed"),
+    Row("SW-SKL-050", "high", "high", "root that stays after the task; lower for named commands"),
+    Row("SW-SKL-051", "high", "high", "what it runs stands nowhere a reviewer can read it"),
+    Row("SW-SKL-052", "high", "high", "what it deletes or encrypts cannot be brought back"),
+    Row("SW-SKL-053", "high", "medium", "a borrowed name or a settled claim misleads the reader: strict raises"),
 )
 _BY_ID = {row.rule_id: row for row in ROWS}
 
@@ -150,12 +182,17 @@ def severity_of(rule: Rule, name: str) -> str:
 @cache
 def changes(name: str) -> Mapping[str, str]:
     """The rules whose severity the preset `name` changes, each with the severity (or `off`) it gives them: the scanner's own
-    rules only, and only where the row differs from the rule's own severity. Empty for `balanced`."""
+    rules only, and only where the row differs from the rule's own severity, or where `strict` raises a graded rule's mild
+    findings (`Row.strict_least`). Empty for `balanced`."""
     found = {}
     for rule in RuleSet.baseline():
-        target = severity_of(rule, name)
-        if rule.id.startswith(PRESET_PREFIXES) and target != rule.severity_default:
+        target, row = severity_of(rule, name), _BY_ID.get(rule.id)
+        if not rule.id.startswith(PRESET_PREFIXES):
+            continue
+        if target != rule.severity_default:
             found[rule.id] = target
+        elif name == STRICT and row is not None and row.strict_least:
+            found[rule.id] = row.strict_least
     return MappingProxyType(found)
 
 
@@ -191,6 +228,9 @@ def apply(report: Report, name: str | None, *, source: str = "flag", origin: str
     for row in report.findings:
         finding = row.finding
         target = targets.get(finding.rule_id)
+        if name == STRICT and target is not None and finding.lowered_from is not None and _BY_ID[finding.rule_id].strict_least \
+                and SEVERITY_RANK[finding.lowered_from] <= SEVERITY_RANK[target]:
+            target = None  # shown low by a marker, and judged at least at `target` already
         if target is None or not finding.rule_id.startswith(PRESET_PREFIXES):
             kept.append(row)
         elif target == OFF:

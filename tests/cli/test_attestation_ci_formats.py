@@ -19,6 +19,8 @@ from spellwarden_scan import jcs_canonicalize
 from spellwarden_cli.output import FORMATS
 from spellwarden_cli.output import attestation as output
 
+pytestmark = pytest.mark.usefixtures("fails_at_high")
+
 FOUR = ("attestation", "attestation-predicate", "attestation-type", "attestation-subjects")
 SUBJECT_LINE = re.compile(r"[0-9a-f]{64}  \S.*")
 INSECURE = {".mcp.json": json.dumps({"mcpServers": {"plain": {"url": "http://plain.example.com/mcp"}}})}
@@ -229,7 +231,8 @@ def test_the_statement_alone_asked_for_twice_says_everything_for_each_file(empty
     assert len(said(lines, "attestation_no_subjects")) == (2 if empty else 0)
     assert (tmp_path / "one").exists() is (tmp_path / "two").exists() is (not empty)
     if not empty:
-        assert (tmp_path / "one").read_bytes() == (tmp_path / "two").read_bytes()
+        one, two = (re.sub(rb'"\d{4}-\d\d-\d\dT[^"]{1,40}"', b'""', (tmp_path / name).read_bytes()) for name in ("one", "two"))  # each says when it was written
+        assert one == two
 
 
 @pytest.mark.parametrize("fmt", FOUR)
@@ -287,6 +290,7 @@ def test_a_refused_name_writes_none_of_the_four_and_ends_as_an_internal_error(tw
 
 # --- a run without them -----------------------------------------------------------------------------------------------------
 
+@pytest.mark.usefixtures("weighed_as_1_49_0")  # 2.0.0 lowered some severities (tests/weights_1_49_0.py)
 def test_a_run_without_them_is_what_it_was(monkeypatch):
     def refused(*_args, **_kwargs):
         raise AssertionError("a run that asks for no statement built one")

@@ -31,11 +31,11 @@ def found(files: dict[str, str]) -> list[tuple[str, str, int | None]]:
     return [(f.rule_id, f.severity, f.location.line) for f in scan(files).findings]
 
 
-def test_the_rule_keeps_its_id_severity_and_tags_and_its_1_33_0_title_and_fix_while_the_widening_is_withdrawn():
+def test_the_rule_keeps_its_id_severity_and_tags_and_has_the_wider_title_since_2_0_0():
     rule = next(rule for rule in RULES if rule.id == "SW-SKL-008")
-    assert (rule.title, rule.severity_default) == ("Sends local file contents to an external host", "critical")
-    assert rule.fix == ("Remove the command that sends local files, and send only data the skill "
-                        "produced itself, to a host its description names.")
+    assert (rule.title, rule.severity_default) == ("Sends local data to an external host", "critical")
+    assert rule.fix == ("Remove the command that sends local data, and send only what the skill produced itself, "
+                        "to a host its description names.")
     assert (rule.owasp_agentic, rule.nist, rule.malicious_indicator) == (("ASI10",), ("SC-7",), True)
 
 

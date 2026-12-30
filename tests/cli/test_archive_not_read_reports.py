@@ -143,7 +143,8 @@ def test_the_json_text_and_html_reports_show_the_notice_and_the_exit_code_stays(
     row, = archive_rows(report)
     assert (row["path"], row["message"]) == ("skills/deploy", SAID + "skills/deploy/tools.tar.gz")
     assert archive_rows(plain) == [] and code == plain_code
-    assert {**report, "notices": []} == {**plain, "notices": []}  # the findings and all the rest
+    assert {**report, "notices": [], "verdicts": []} == {**plain, "notices": [], "verdicts": []}  # the findings and all the rest
+    assert [one["verdicts"][0]["read_in_full"] for one in (report, plain)] == [False, True]
     assert scan(run_cli, with_archive, "json")[0] == 0
     for fmt in ("text", "html", "markdown"):
         shown = scan(run_cli, with_archive, fmt)[1]

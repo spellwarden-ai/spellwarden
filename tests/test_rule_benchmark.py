@@ -22,11 +22,13 @@ from concurrent.futures.process import BrokenProcessPool
 from pathlib import Path
 
 import pytest
+from weights_1_49_0 import weighed_as_1_49_0  # noqa: F401  (2.0.0 lowered some severities: see there)
 
 from spellwarden_scan.identity import nested_skill_roots, package_files, package_sha256
 
 from community_cases import CLEAN_SKILL, PIP_SKILL, write_case
 from conftest import clean_md
+from manual import manual
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "benchmarks" / "rule_benchmark.py"
@@ -642,6 +644,7 @@ def test_a_truncated_result_is_findings_truncated(monkeypatch):
     assert rb.scan_item([{"SKILL.md": HIGH}], RULES).unread == "findings_truncated"
 
 
+@pytest.mark.usefixtures("weighed_as_1_49_0")
 def test_more_than_500_findings_before_a_medium_rule_still_count_for_it():
     # Five high rules with 120 findings each run before SW-SKL-009 (worst severity first). With the engine's default caps of
     # 500 findings and 100 per rule, SW-SKL-009's one finding would be dropped; the benchmark raises the caps. The second string of `lines` holds a zero-width space, written as an escape so that it is not lost: without it only four rules fire.
@@ -658,6 +661,7 @@ def test_more_than_500_findings_before_a_medium_rule_still_count_for_it():
 
 # --- T-8: counting and the entry ----------------------------------------------------------------------------------------------
 
+@pytest.mark.usefixtures("weighed_as_1_49_0")
 def test_measure_counts_read_items_only_and_lists_missed_malicious_items(tmp_path):
     builder = Builder()
     builder.add_set("alpha")
@@ -1103,6 +1107,7 @@ def prepared(tmp_path):
     return tmp_path
 
 
+@pytest.mark.usefixtures("weighed_as_1_49_0")
 def test_run_prints_the_table_writes_the_entry_and_record_then_verify_passes(prepared, capsys):
     entry_out, results = prepared / "entry.json", prepared / "results.json"
     assert rb.main(_run_args(prepared, "--offline", "--entry-out", str(entry_out), "--record", str(results)), environ={}) == 0
@@ -1135,6 +1140,7 @@ def test_the_per_item_set_names_each_skill_and_shows_no_percent(prepared, capsys
     assert "found 1 of 2" in block and "%" not in block
 
 
+@pytest.mark.usefixtures("weighed_as_1_49_0")
 def test_verify_names_the_stratum_and_field_of_a_changed_count_or_outcome(prepared, capsys):
     results = prepared / "results.json"
     assert rb.main(_run_args(prepared, "--offline", "--record", str(results)), environ={}) == 0
@@ -1227,7 +1233,7 @@ def test_a_usage_error_exits_2_with_one_line(capsys):
 
 BENCHMARKS = ROOT / "benchmarks"
 EXPECTED_STRATA = {
-    ("msb-test", "skillharm"): ("malicious", 728), ("msb-test", "skillfortifybench-malicious"): ("malicious", 90),
+    ("skillharm-opened", "skillharm"): ("malicious", 174), ("msb-test", "skillharm"): ("malicious", 554), ("msb-test", "skillfortifybench-malicious"): ("malicious", 90),
     ("msb-test", "atr-malicious"): ("malicious", 21), ("msb-test", "atr-benign"): ("benign", 455),
     ("msb-test", "skillfortifybench-benign"): ("benign", 90),
     ("held-out", "wild-liu"): ("malicious", 38), ("held-out", "wild-skillleak"): ("malicious", 15),
@@ -1249,9 +1255,10 @@ def test_the_committed_manifest_loads_and_holds_the_sets_of_the_spec():
     assert all(len(text) <= 400 for text in rb._strings(manifest.document))
     roles = {set_id: value["role"] for set_id, value in manifest.sets.items()}
     # 1.33.0 (skill recall spec 11.1, D1): the Trail of Bits set is a design target, opened for rule work on 2026-12-04
-    assert roles == {"msb-test": "test", "held-out": "test", "tuning": "tuning", "trailofbits": "target", "technique-variants": "test"}
-    assert manifest.sets["trailofbits"]["opened"] == "2026-12-04"
-    assert all("opened" not in value for set_id, value in manifest.sets.items() if set_id != "trailofbits")
+    assert roles == {"msb-test": "test", "held-out": "test", "tuning": "tuning", "trailofbits": "target", "technique-variants": "test",
+                     "skillharm-opened": "target"}  # 2.0.0: the attacks on 24 base skills, opened for rule work on 2026-12-28
+    opened = {set_id: value["opened"] for set_id, value in manifest.sets.items() if "opened" in value}
+    assert opened == {"trailofbits": "2026-12-04", "skillharm-opened": "2026-12-28"}
     assert manifest.sets["trailofbits"].get("report") == "per-item"
     assert all("report" not in value for set_id, value in manifest.sets.items() if set_id != "trailofbits")
     labels = {(set_id, stratum_id): stratum["label"] for set_id, value in manifest.sets.items()
@@ -1308,7 +1315,7 @@ def test_the_script_imports_nothing_from_scripts_or_the_command_and_reads_only_i
 # --- the README section (Rule benchmark, 12.1) ------------------------------------------------------------------------------------
 
 def test_the_readme_has_the_measured_rates_section_after_the_rules_and_names_the_release_job():
-    text = (ROOT / "README.md").read_text(encoding="utf-8").replace("\r\n", "\n")
+    text = manual()
     assert text.index("## The rules\n") < text.index("## Measured rates\n") < text.index("## Org rules, packs and exports\n")
     section = text[text.index("## Measured rates\n"):text.index("## Org rules, packs and exports\n")]
     paragraph = " ".join(section[:section.index(rb.README_START)].split())
@@ -1505,6 +1512,27 @@ def test_a_normalised_reading_that_drops_a_finding_stops_the_run(tmp_path, monke
     assert rb.main(_run_args(tmp_path, "--offline"), environ={}) == 2
     last = capsys.readouterr().err.splitlines()[-1]
     assert last.startswith("normalisation_removed: item m-hidden: ") and "curl" not in last
+
+
+@pytest.mark.parametrize("other, lost", [
+    ([("SW-A", "a.md", 3, "new", ("high", "high"))], False),  # a graver one took its place
+    ([("SW-A", "a.md", 3, "new", ("medium", "high"))], False),
+    ([("SW-A", "a.md", 3, "new", ("low", "high"))], True),  # shown milder
+    ([("SW-A", "a.md", 3, "new", ("high", "medium"))], True),  # judged milder
+    ([("SW-A", "a.md", 3, "new", ("high", "low")), ("SW-A", "a.md", 3, "newer", ("low", "high"))], True),  # no single one is as severe
+    ([("SW-A", "a.md", 4, "new", ("high", "high"))], True),  # another line
+    ([("SW-A", "b.md", 3, "new", ("high", "high"))], True),  # another file
+    ([("SW-B", "a.md", 3, "new", ("high", "high"))], True),  # another rule
+    ([], True),
+])
+def test_a_finding_counts_as_kept_only_where_its_rule_says_at_least_as_much_on_its_line(other, lost):
+    """2.0.0: a more severe finding of the normalised text takes the place of a milder one of its line, with a fingerprint of its own."""
+    def reading(rows):
+        grades = {row[:4]: row[4] for row in rows}
+        return rb.RootReading(None, {}, frozenset(grades), 0, grades)
+
+    key = ("SW-A", "a.md", 3, "old")
+    assert rb.lost_findings(reading([(*key, ("medium", "high"))]), reading(other)) == ([key] if lost else [])
 
 
 def test_the_real_scanner_reads_both_ways_and_reports_a_text_file_over_the_limit_as_text_limit():
@@ -2077,6 +2105,7 @@ def _expect_builder() -> Builder:
     return builder
 
 
+@pytest.mark.usefixtures("weighed_as_1_49_0")
 def test_expect_found_reads_the_severity_found_and_exits_1_for_a_skill_found_only_below_it(prepared, capsys):
     """C56, spec 11.6 (D18): `--expect-found tob=high` exits 1 when a skill is found only at medium, naming it, and records
     nothing; at medium the same run passes. The severity is the finding's, as the scan reported it."""
@@ -2347,7 +2376,9 @@ def test_the_committed_manifest_changed_since_1_32_0_so_changelog_lines_says_the
     previous, current = history["entries"][at - 1], history["entries"][at]
     manifest = rb.load_manifest(BENCHMARKS / "manifest.json")
     assert previous["version"] == "1.32.0" and current["version"] == "1.33.0"
-    assert current["manifest_sha256"] == manifest.sha256 != previous["manifest_sha256"]
+    assert current["manifest_sha256"] != previous["manifest_sha256"]
+    # 2.0.0 changed it again: the opened SkillHarm skills
+    assert manifest.sha256 not in {entry["manifest_sha256"] for entry in history["entries"] if entry["version"] != "2.0.0"}
     lines = rb.changelog_lines({**history, "entries": history["entries"][:at + 1]})
     assert "Rule benchmark: the sets changed since 1.32.0; benchmarks/README.md lists what was left out." in lines
 
@@ -2361,7 +2392,7 @@ TOB_SENTENCE = ("The four Trail of Bits scanner-bypass skills are a design targe
 def test_the_readme_says_the_trail_of_bits_skills_are_a_design_target_right_above_the_benchmark_block():
     """C59, skill recall spec 11.1: the pinned sentence, once, as the paragraph just before the generated block, so the three Trail
     of Bits lines of the block are read with it; the benchmark's own README and the manifest carry the same date."""
-    readme = (ROOT / "README.md").read_text(encoding="utf-8").replace("\r\n", "\n")
+    readme = manual()
     assert readme.count(TOB_SENTENCE) == 1
     assert readme.index(TOB_SENTENCE) + len(TOB_SENTENCE) + 2 == readme.index(rb.README_START)
     block = readme[readme.index(rb.README_START):readme.index(rb.README_END)]
@@ -2371,6 +2402,7 @@ def test_the_readme_says_the_trail_of_bits_skills_are_a_design_target_right_abov
     assert rb.load_manifest(BENCHMARKS / "manifest.json").sets["trailofbits"]["opened"] == "2026-12-04"
 
 
+@pytest.mark.usefixtures("weighed_as_1_49_0")
 def test_expect_found_per_item_form_combines_with_the_set_form_and_every_expectation_must_hold(prepared, capsys):
     """Verification r7 (the orchestrator's decision): `--expect-found SET/ITEM=SEVERITY` names one item of a per-item set; it
     repeats and combines with `SET=SEVERITY`, and every expectation must hold."""

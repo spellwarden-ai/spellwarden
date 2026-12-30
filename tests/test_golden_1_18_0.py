@@ -10,8 +10,12 @@ from pathlib import Path
 
 import pytest
 from golden_fix import before_fix_guidance
+from weights_1_49_0 import as_1_49_0_weighed  # noqa: F401
 
 from spellwarden_scan import __version__
+
+# 2.0.0 lowered the severity of some of these findings and changed nothing else of them (tests/weights_1_49_0.py)
+pytestmark = pytest.mark.usefixtures("as_1_49_0_weighed")
 
 ROOT = Path(__file__).resolve().parents[1]
 _spec = importlib.util.spec_from_file_location("record_release_1_18_0", ROOT / "tests" / "golden" / "record_release_1_18_0.py")
@@ -30,7 +34,8 @@ def _roots() -> list[str]:
         return ["(not recorded)"]
     # 1.22.0 (P6-4 spec 6.9): and the fixture whose reports normalisation changes
     return sorted(set(_recorded()["roots"]) - set(record.reports.FIXTURES_CHANGED_IN_1_20_0)
-                  - set(record.reports.FIXTURES_CHANGED_IN_1_22_0) - set(record.reports.FIXTURES_CHANGED_IN_1_29_0)
+                  - set(record.reports.FIXTURES_CHANGED_IN_1_22_0)
+                  - set(record.reports.FIXTURES_CHANGED_IN_2_0_0) - set(record.reports.FIXTURES_CHANGED_IN_1_29_0)
                   - set(record.reports.FIXTURES_CHANGED_IN_1_30_0)  # 1.30.0 (spec 5.20, D1)
                   - set(record.reports.FIXTURES_CHANGED_IN_1_34_0))  # 1.34.0 (spec 7.1)
 

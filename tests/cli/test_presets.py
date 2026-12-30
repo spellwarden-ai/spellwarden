@@ -106,7 +106,7 @@ def test_severity_of_reads_the_row_and_balanced_is_every_rules_own_severity():
 
 def test_a_rule_without_a_row_is_balanced_in_every_preset():
     rule = dataclasses.replace(RULES.get("SW-SKL-009"), id="SW-SKL-099")
-    assert {name: presets.severity_of(rule, name) for name in presets.PRESETS} == dict.fromkeys(presets.PRESETS, "medium")
+    assert {name: presets.severity_of(rule, name) for name in presets.PRESETS} == dict.fromkeys(presets.PRESETS, "low")  # 2.0.0: SW-SKL-009 is low
 
 
 def test_an_unknown_preset_name_is_refused():
@@ -119,8 +119,28 @@ def test_an_unknown_preset_name_is_refused():
 def test_changes_name_only_the_scanners_own_rules_whose_row_differs():
     for name in (presets.STRICT, presets.LOW_NOISE):
         for rule_id, target in presets.changes(name).items():
-            assert rule_id.startswith(presets.PRESET_PREFIXES) and target != RULES.get(rule_id).severity_default
+            assert rule_id.startswith(presets.PRESET_PREFIXES)
+            [row] = [row for row in presets.ROWS if row.rule_id == rule_id]
+            # 2.0.0: or a graded rule whose mild findings `strict` raises
+            assert target != RULES.get(rule_id).severity_default or name == presets.STRICT and target == row.strict_least
 
+
+def test_strict_raises_the_mild_findings_of_a_graded_rule_and_low_noise_raises_nothing():
+    """2.0.0 made some findings of these rules milder: `strict` judges them as before, whatever severity the rule has by default."""
+    for rule_id, given, strict in (("SW-SKL-001", "low", "high"), ("SW-SKL-002", "low", "medium"), ("SW-SKL-003", "low", "high"),
+                                   ("SW-SKL-006", "low", "high"), ("SW-SKL-007", "low", "high"), ("SW-SKL-007", "medium", "high"), ("SW-SKL-009", "low", "high"),
+                                   ("SW-SKL-011", "low", "high"), ("SW-SKL-012", "low", "high"), ("SW-SKL-013", "low", "high"), ("SW-SKL-014", "low", "high"),
+                                   ("SW-SKL-019", "low", "high"), ("SW-SKL-037", "low", "high")):
+        before = report_of([finding(rule_id, given)])
+        assert [row.finding.severity for row in presets.apply(before, presets.STRICT).findings] == [strict], rule_id
+        assert [row.finding.severity for row in presets.apply(before, presets.LOW_NOISE).findings] == ["low" if given == "low" else given], rule_id
+    assert [row.finding.severity for row in presets.apply(report_of([finding("SW-SKL-011", "critical"), finding("SW-SKL-002", "high")]), presets.STRICT).findings] == ["critical", "high"]
+
+
+def test_strict_leaves_what_a_marker_shows_low_when_it_fails_at_that_severity_already():
+    marked = dataclasses.replace(finding("SW-SKL-001", "low"), lowered_from="high")
+    [row] = presets.apply(report_of([marked]), presets.STRICT).findings
+    assert (row.finding.severity, row.finding.lowered_from, row.preset_from) == ("low", "high", None)
 
 def test_the_markdown_table_lists_every_row():
     lines = presets.table_markdown(RULES).splitlines()
@@ -190,6 +210,7 @@ def test_errors_stay_and_an_incomplete_scan_stays_exit_2():
         assert after.errors == (error,) and after.exit_code() == 2
 
 
+@pytest.mark.usefixtures("weighed_as_1_49_0")  # 2.0.0 lowered some severities (tests/weights_1_49_0.py)
 @pytest.mark.usefixtures("example_rows")
 def test_the_baselines_acceptance_is_kept_by_fingerprint():
     accepted = finding("SW-SKL-009")
@@ -208,6 +229,7 @@ def test_no_preset_and_balanced_return_the_report_itself(name):
     assert "preset" not in document and all("preset_from" not in entry for entry in document["findings"])
 
 
+@pytest.mark.usefixtures("weighed_as_1_49_0")  # 2.0.0 lowered some severities (tests/weights_1_49_0.py)
 @pytest.mark.usefixtures("example_rows")
 def test_the_exit_code_follows_the_presets_severities():
     medium = [finding("SW-SKL-009")]
@@ -218,6 +240,7 @@ def test_the_exit_code_follows_the_presets_severities():
 
 # --- the notice and the block -----------------------------------------------------------------------------------------
 
+@pytest.mark.usefixtures("weighed_as_1_49_0")  # 2.0.0 lowered some severities (tests/weights_1_49_0.py)
 @pytest.mark.usefixtures("example_rows")
 def test_the_notice_and_the_block_count_what_low_noise_did():
     findings = [finding("SW-SKL-031", path="a/SKILL.md", line=1), finding("SW-SKL-031", path="b/SKILL.md", line=1),
@@ -233,6 +256,7 @@ def test_the_notice_and_the_block_count_what_low_noise_did():
     assert all(entry["preset_from"] == "medium" and entry["severity"] == "low" for entry in document["findings"])
 
 
+@pytest.mark.usefixtures("weighed_as_1_49_0")  # 2.0.0 lowered some severities (tests/weights_1_49_0.py)
 @pytest.mark.usefixtures("example_rows")
 def test_the_notice_in_the_singular_for_strict_and_for_no_change():
     one = applied([finding("SW-SKL-031", path="a/SKILL.md", line=1), finding("SW-SKL-009")], presets.LOW_NOISE,
@@ -370,16 +394,18 @@ def _sarif_validator():
     return jsonschema.validators.validator_for(schema)(schema)
 
 
+@pytest.mark.usefixtures("weighed_as_1_49_0")  # 2.0.0 lowered some severities (tests/weights_1_49_0.py)
 @pytest.mark.usefixtures("example_rows")
 def test_the_text_report_prints_the_notice_and_how_a_finding_moved():
     out = FORMATS["text"](strict_report())
     assert f"notice preset : {message(strict_report())}" in out
-    assert ("  high SW-SKL-009 skills/demo/scripts/setup.sh:2 Unpinned dependency install "
+    assert ("  high SW-SKL-009 skills/demo/scripts/setup.sh:2 Install without an exact version or from an unknown source "
             "(raised from medium by the strict preset)") in out
     assert ("  medium SW-SKL-031 skills/demo/SKILL.md:1 Missing license and version metadata "
             "(raised from low by the strict preset)") in out
 
 
+@pytest.mark.usefixtures("weighed_as_1_49_0")  # 2.0.0 lowered some severities (tests/weights_1_49_0.py)
 @pytest.mark.usefixtures("example_rows")
 def test_the_markdown_report_says_it_under_the_verdict_and_in_the_severity_cell():
     out = FORMATS["markdown"](strict_report())
@@ -391,6 +417,7 @@ def test_the_markdown_report_says_it_under_the_verdict_and_in_the_severity_cell(
     assert "(from SPELLWARDEN\\_PRESET)" in FORMATS["markdown"](off_report())
 
 
+@pytest.mark.usefixtures("weighed_as_1_49_0")  # 2.0.0 lowered some severities (tests/weights_1_49_0.py)
 @pytest.mark.usefixtures("example_rows")
 def test_sarif_carries_the_block_and_preset_from():
     document = json.loads(FORMATS["sarif"](strict_report()))
@@ -403,6 +430,7 @@ def test_sarif_carries_the_block_and_preset_from():
     assert "properties" not in plain["runs"][0] and all("properties" not in entry for entry in plain["runs"][0]["results"])
 
 
+@pytest.mark.usefixtures("weighed_as_1_49_0")  # 2.0.0 lowered some severities (tests/weights_1_49_0.py)
 @pytest.mark.usefixtures("example_rows")
 def test_code_quality_puts_the_notice_in_the_first_entry_or_an_entry_of_its_own():
     issues = json.loads(FORMATS["gitlab-codequality"](strict_report()))
@@ -417,6 +445,7 @@ def test_code_quality_puts_the_notice_in_the_first_entry_or_an_entry_of_its_own(
     assert json.loads(FORMATS["gitlab-codequality"](report_of([]))) == []
 
 
+@pytest.mark.usefixtures("weighed_as_1_49_0")  # 2.0.0 lowered some severities (tests/weights_1_49_0.py)
 @pytest.mark.usefixtures("example_rows")
 def test_cyclonedx_carries_the_preset_properties():
     document = json.loads(FORMATS["cyclonedx"](strict_report()))
@@ -475,5 +504,5 @@ def test_rules_json_and_markdown_name_the_preset(run_cli):
                for entry in entries)
     code, out, _ = run_cli(["rules", "--preset", "strict", "--format", "markdown"])
     assert code == 0 and out.splitlines()[:2] == ["| Id | Title | Default | strict |", "|---|---|---|---|"]
-    assert "| SW-SKL-009 | Unpinned dependency install | medium | high |" in out
+    assert "| SW-SKL-009 | Install without an exact version or from an unknown source | low | high |" in out
     assert run_cli(["rules", "--preset", "loud"])[0] == 2

@@ -35,7 +35,7 @@ RECORDED_1_28_0 = {
     "P.INJECTION": "65d8a50fc97ddf6057d217b5525f181be0aba981959c5c1a851ec83e1ce69101",
     "P.PLACEHOLDER": "f88e374fe37c77b25aeba1396c72aec7396690b71c95e4b9bea725de467db22d",
     "P.PLACEHOLDER_VALUE": "ff737b040e3ed26515b6872a8f4d7e883232f2f00eac2b0ccab42865f82ac1da",
-    "P.ASSIGNED_VALUE": "602ac1bf25ec2825d11245521dad80029ba61c281998a6ac999ae2ae901a2ea6",
+    "P.ASSIGNED_VALUE": "8f5c853f882bd85dd2e5302c14d75f57d6d8a4d7c702b3125f0b4eeef966b9e7",  # 2.0.0: masks more names (`signing_key`, `jwt.key`), none less
     "sends._SEND": "699b7b5d935a20685ae7636649cb7128835c908717bf132d395782ec4831ae35",
     "skill._DECODER": "4a82f4cbea15fe45372b88bc82587f89b16da91d453d9e0720b590af7f062c07",
     "skill._EXECUTOR": "57d6cbd911421cddb6707592bfa06590d6fd8915cdf445006c54856fa41e360b",
@@ -67,3 +67,8 @@ def test_c27_the_shared_helpers_give_their_1_28_0_answers():
     assert _lines(skill.decodes_and_runs, 'echo "$P" | base64 -d | sh', "base64 -d f > out") == [1]
     # C7: an example credential is still a credential to SW-A2A-015
     assert skill.has_credential("AK" + "IA" + "IOSFODNN7EXAMPLE") and skill.has_credential('pullSecret: "registry-auth"')
+
+
+def test_2_0_0_the_mask_knows_every_name_it_knew_before():
+    before = [f"{first}{mark}key" for first in ("api", "access", "private") for mark in ("", "_", "-")] + ["password", "passwd", "secret", "token", "credential", "credentials", "authorization", "cookie", "my_pwd", "db-pass"]
+    assert [name for name in before if P.ASSIGNED_VALUE.search(f"{name}=x1") is None or P.ASSIGNED_VALUE.search(f"{name.upper()} = 'x1'") is None] == []
