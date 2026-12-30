@@ -5,7 +5,7 @@ from __future__ import annotations
 import functools
 import weakref
 from collections.abc import Callable
-from typing import ParamSpec, TypeVar
+from typing import Any, ParamSpec, TypeVar
 
 Answer = TypeVar("Answer")
 Given = ParamSpec("Given")
@@ -58,6 +58,18 @@ def forget() -> None:
     _KEPT.forget()
 
 
+def of_unit(package: Any, name: str, unit: Any, read: Callable[[], Answer]) -> Answer:
+    """What `read` gives for a file of the package, where that depends on the file alone. A view of the package holds a file it did not change as the same
+    object, and is given the same answer."""
+    while (origin := getattr(package, "origin", None)) is not None:
+        package = origin
+    held = package.shared.setdefault("of_unit", {})
+    known = held.get((name, id(unit)))
+    if known is None:
+        known = held[name, id(unit)] = unit, read()  # with the file itself: its number is not given to another one while it is held
+    return known[1]
+
+
 def forgets(scan: Callable[Given, Answer]) -> Callable[Given, Answer]:
     """`scan`, after which nothing is kept, whichever way it ends."""
     @functools.wraps(scan)
@@ -70,4 +82,4 @@ def forgets(scan: Callable[Given, Answer]) -> Callable[Given, Answer]:
     return scanned
 
 
-__all__ = ["forget", "forgets", "remembered"]
+__all__ = ["forget", "forgets", "of_unit", "remembered"]

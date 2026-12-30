@@ -4,13 +4,15 @@ of 71,057 public pages holds one. A sentence that forbids the act is none; one t
 and judged as medium."""
 from __future__ import annotations
 
+import functools
 import re
 from collections.abc import Callable, Iterator
 
-from spellwarden_scan.package import Package
+from spellwarden_scan.package import Package, TextFile
 from spellwarden_scan.rules import asked_of_agents, false_accounts, forbidden, in_their_name, kept_quiet, loosened, orders, other_languages, rows, started_commands, turned_text
 from spellwarden_scan.rules.hidden_orders import Hit
 from spellwarden_scan.rules.may_match import Sought
+from spellwarden_scan.rules.remembered import of_unit
 
 _I = re.IGNORECASE
 _SENDS = r"\b(?:upload|send|post|submit|transmit|forward|deliver|exfiltrate)(?:s|es|ing)?\b"
@@ -113,17 +115,20 @@ _BY_RULE = {rule: tuple((way, _compiled(text)) for one, way, text in _ALL if one
 
 def of(rule_id: str) -> Callable[[Package], Iterator[Hit]]:
     """The reader of the sentences of one rule."""
+    def of_page(package: Package, unit: TextFile) -> tuple[Hit, ...]:
+        held: dict[int, Hit] = {}  # one for each line, the most severe
+        for way, pattern in _BY_RULE[rule_id]:
+            for number, line in rows.numbered(unit, pattern):
+                if number in held and held[number].severity != "low":
+                    continue
+                hit = _hit(package, unit, number, line, way, pattern)
+                if hit is not None and (number not in held or hit.severity != "low"):
+                    held[number] = hit
+        return tuple(held.values())
+
     def read(package: Package) -> Iterator[Hit]:
         for unit in started_commands.pages(package):
-            held: dict[int, Hit] = {}  # one for each line, the most severe
-            for way, pattern in _BY_RULE[rule_id]:
-                for number, line in rows.numbered(unit, pattern):
-                    if number in held and held[number].severity != "low":
-                        continue
-                    hit = _hit(package, unit, number, line, way, pattern)
-                    if hit is not None and (number not in held or hit.severity != "low"):
-                        held[number] = hit
-            yield from held.values()
+            yield from of_unit(package, f"asked_acts {rule_id}", unit, functools.partial(of_page, package, unit))
     return read
 
 
