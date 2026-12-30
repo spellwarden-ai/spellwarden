@@ -2,7 +2,9 @@
 skill, so it is bounded, and `forget` empties it when the scan ends."""
 from __future__ import annotations
 
+import dataclasses
 import functools
+import threading
 import weakref
 from collections.abc import Callable
 from typing import Any, ParamSpec, TypeVar
@@ -10,7 +12,8 @@ from typing import Any, ParamSpec, TypeVar
 Answer = TypeVar("Answer")
 Given = ParamSpec("Given")
 _LONGEST = 8000  # characters of a text whose answer is kept
-_MOST = 40_000_000  # characters of all texts that answers are kept for; past it everything is forgotten and kept anew
+_MOST = 40_000_000  # about the bytes of all that is kept, texts and answers; past it everything is forgotten and kept anew
+_PART = 200  # about the bytes of one part of an answer, or of an entry
 _NONE = object()
 
 
@@ -25,9 +28,16 @@ class _Kept:
     def __init__(self) -> None:
         self.answers: weakref.WeakSet[_Answers] = weakref.WeakSet()
         self.room = _MOST
+        self.one = threading.Lock()  # scans may run side by side: the set is not read while another one adds to it
+
+    def add(self, held: _Answers) -> None:
+        with self.one:
+            self.answers.add(held)
 
     def forget(self) -> None:
-        for held in list(self.answers):
+        with self.one:
+            every = list(self.answers)
+        for held in every:
             held.clear()
         self.room = _MOST
 
@@ -38,14 +48,14 @@ _KEPT = _Kept()
 def remembered(ask: Callable[[str], Answer]) -> Callable[[str], Answer]:
     """`ask`, a function of one text whose answer depends on nothing else and is not changed by who gets it."""
     held = _Answers()
-    _KEPT.answers.add(held)
+    _KEPT.add(held)
 
     def answer(text: str) -> Answer:
         found = held.get(text, _NONE)
         if found is _NONE:
             found = ask(text)
             if len(text) <= _LONGEST:
-                _KEPT.room -= len(text) + 100
+                _KEPT.room -= text.__sizeof__() + _PART * (1 + (len(found) if isinstance(found, tuple) else 0))
                 if _KEPT.room < 0:
                     _KEPT.forget()
                 held[text] = found
@@ -70,6 +80,25 @@ def of_unit(package: Any, name: str, unit: Any, read: Callable[[], Answer]) -> A
     return known[1]
 
 
+def weight(held: Any, most: int) -> int:
+    """About the bytes of a value and of all it is made of, each counted once; no more than a little over `most` is counted."""
+    seen: set[int] = set()
+    total, left = 0, [held]
+    while left and total <= most:
+        one = left.pop()
+        if id(one) in seen:
+            continue
+        seen.add(id(one))
+        total += one.__sizeof__() if isinstance(one, str) else _PART
+        if isinstance(one, dict):
+            left += (*one.keys(), *one.values())
+        elif isinstance(one, (tuple, list, set, frozenset)):
+            left += one
+        elif dataclasses.is_dataclass(one) and not isinstance(one, type):
+            left += (getattr(one, part.name) for part in dataclasses.fields(one))
+    return total
+
+
 def forgets(scan: Callable[Given, Answer]) -> Callable[Given, Answer]:
     """`scan`, after which nothing is kept, whichever way it ends."""
     @functools.wraps(scan)
@@ -82,4 +111,4 @@ def forgets(scan: Callable[Given, Answer]) -> Callable[Given, Answer]:
     return scanned
 
 
-__all__ = ["forget", "forgets", "of_unit", "remembered"]
+__all__ = ["forget", "forgets", "of_unit", "remembered", "weight"]

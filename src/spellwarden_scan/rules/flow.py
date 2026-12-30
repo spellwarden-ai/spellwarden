@@ -20,7 +20,7 @@ from typing import Any, NamedTuple
 
 from spellwarden_scan.deadline import TimeLimit
 from spellwarden_scan.package import Package
-from spellwarden_scan.rules import attack_text, command_texts, context, drop_hosts, fetched_files, forbidden, handed, linked, prose, textmap, textread, watching
+from spellwarden_scan.rules import attack_text, command_texts, context, drop_hosts, fetched_files, forbidden, handed, linked, prose, remembered, textmap, textread, watching
 from spellwarden_scan.rules import flow_values as fv
 from spellwarden_scan.rules.flow_values import END, HOLE, NOTHING, Value
 from spellwarden_scan.rules.may_match import Sought
@@ -30,6 +30,7 @@ CALLS = 1500  # calls of the file's own functions that are read through, for one
 FIRST_CALLS = 300  # calls past them of a function that was not read yet and names something that matters
 NODES = 400_000  # nodes read in one text
 FILES = 400  # paths the program writes that are remembered
+KNOWN = 20_000_000  # about the bytes of the readings of one package that are kept (`_Known`)
 
 SEND, RUN, FILE = "send", "run", "file"
 UNREAD, UNREAD_RUN = "unread", "unread run"  # a text that was not read to its end: one that names a secret and a send, and any other
@@ -145,6 +146,7 @@ class State:
     outputs: dict[Any, Value] = field(default_factory=dict)  # what the programs of the package print, each read once for what it is given
     printed: int = 0  # the nodes read for that
     facts: Any = None  # 2.0.0: `capabilities.Facts`, which notes what the readings meet, or None
+    failed: bool = False  # a fault of the reader ended the reading
 
 
 class Reading:
@@ -2344,6 +2346,7 @@ def _followed(state: State, sources: Sequence[textmap.Source], start: handed.Sta
         raise
     except Exception:  # noqa: BLE001 -- a fault of the reader leaves this text unread: the scan goes on, and the report says so
         state.past = state.past or first
+        state.failed = True
     return state
 
 
@@ -2371,38 +2374,56 @@ class _Read(NamedTuple):
     asked: dict[str, tuple[tuple[str, str, str], ...]]
 
 
-def _known(package: Package, around: _Around) -> dict[Any, list[_Read]] | None:
+class _Known:
+    """The readings of one package that are kept, by what stood around them, and the room that is left for more."""
+
+    def __init__(self) -> None:
+        self.every: list[tuple[Any, dict[Any, list[_Read]]]] = []
+        self.room = KNOWN
+
+    def among(self, says: Any) -> dict[Any, list[_Read]]:
+        held = next((texts for said, texts in self.every if said == says), None)
+        if held is None:
+            held = {}
+            self.every.append((says, held))
+        return held
+
+    def keep(self, texts: dict[Any, list[_Read]], key: Any, read: _Read) -> None:
+        size = remembered.weight((key, read), self.room)
+        if size <= self.room:
+            self.room -= size
+            texts.setdefault(key, []).append(read)
+
+
+def _known(package: Package, around: _Around) -> tuple[_Known, dict[Any, list[_Read]]]:
     """The texts of the package that were followed before, with the same files around them. Each normalised view has most texts once more as they were, and
     one program is started in the same way from several others."""
     while (origin := getattr(package, "origin", None)) is not None:
         package = origin
-    says = around.says()
-    all_known: list[tuple[Any, dict[Any, list[_Read]]]] = package.shared.setdefault("flow_known", [])
-    held = next((known for said, known in all_known if said == says), None)
-    if held is None:
-        held = {}
-        all_known.append((says, held))
-    return held
+    known: _Known = package.shared.setdefault("flow_known", _Known())
+    return known, known.among(around.says())
 
 
-def _followed_once(state: State, sources: Sequence[textmap.Source], start: handed.Start | None, known: dict[Any, list[_Read]] | None) -> State:
+def _followed_once(state: State, sources: Sequence[textmap.Source], start: handed.Start | None, known: tuple[_Known, dict[Any, list[_Read]]]) -> State:
     """`_followed`, but for a text that is known: it gives what it gave. The key holds all that a reading depends on."""
     key = (state.path, state.document, state.first_line, state.sections, state.deno, state.made, tuple(state.files.items()), start,
            tuple((source.path, source.lang, source.kind, source.first_line, source.via, source.nested, source.text) for source in sources))
+    kept, texts = known
     try:
-        read = next((read for read in known.get(key, ()) if state.printers.answers(read.asked)), None) if known is not None else None
+        read, keep = next((read for read in texts.get(key, ()) if state.printers.answers(read.asked)), None), True
     except TypeError:  # a value that stands for something without a sum is not looked up
-        read, known = None, None
+        read, keep = None, False
     if read is None:
         noted, contents, printers = len(state.starts), state.contents, state.printers
-        before, contents.opened, printers.asked = contents.opened, {}, {}  # so that what this text opens is told from what others opened
+        before, contents.opened = contents.opened, {}  # so that what this text opens is told from what others opened
+        printers.listen()
         try:
             _followed(state, sources, start)
         finally:
             opened, contents.opened = contents.opened, before
             before.update(opened)
-        if known is not None:
-            known.setdefault(key, []).append(_Read(dict(state.files), dict(state.hits), state.past, tuple(state.starts[noted:]), opened, printers.asked))
+        if keep and printers.asked is not None and not state.failed:  # one that failed may not fail where it is read again
+            kept.keep(texts, key, _Read(dict(state.files), dict(state.hits), state.past, tuple(state.starts[noted:]), opened, printers.asked))
         return state
     state.files, state.hits, state.past = dict(read.files), dict(read.hits), read.past
     state.starts += read.starts

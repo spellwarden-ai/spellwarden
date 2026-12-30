@@ -18,6 +18,7 @@ from spellwarden_scan.rules.may_match import Sought
 
 MOST = 40  # the starts of one package that are followed
 SETTINGS_MAX = 20_000  # characters of a settings file that is read
+ASKED_MAX = 100_000  # characters of the names one text looks programs up by; what was read of a text with more is not kept
 PRINTS_MAX = 100_000  # characters of a program whose output is followed into the command that starts it
 SECRETS = 40  # and the secret files one of them names
 _DEEP = 40  # members inside one another
@@ -104,7 +105,9 @@ class Printers:
 
     def __init__(self, texts: Iterable[tuple[str, str]]) -> None:
         self.leaves: dict[str, list[tuple[str, str, str]]] = {}
-        self.asked: dict[str, tuple[tuple[str, str, str], ...]] = {}  # the names a program was looked up by, and what is held under each
+        # The names a program was looked up by, and what is held under each; none once they are more than is kept (`ASKED_MAX`).
+        self.asked: dict[str, tuple[tuple[str, str, str], ...]] | None = {}
+        self.room = ASKED_MAX
         for path, text in texts:
             if path.lower().endswith(PROGRAMS) and len(text) <= PRINTS_MAX and _PRINTS.matches(text) and (fv.PATH_WORDS.search(text) is not None or fv.ENVIRONMENT_WORDS.search(text) is not None):
                 lang = "python" if path.lower().endswith((".py", ".pyw")) else "bash" if path.lower().endswith((".sh", ".bash", ".zsh")) else "javascript"
@@ -113,6 +116,20 @@ class Printers:
     def sent_on(self, text: str) -> bool:
         """Whether a text can send what one of them prints."""
         return bool(self.leaves) and fv.SEND_WORDS.search(text) is not None and any(word in self.leaves for word in _STARTED.findall(text))
+
+    def listen(self) -> None:
+        """From here on `asked` holds what is asked for, from nothing."""
+        self.asked, self.room = {}, ASKED_MAX
+
+    def _under(self, leaf: str) -> tuple[tuple[str, str, str], ...]:
+        held = tuple(self.leaves.get(leaf, ()))
+        if self.asked is not None and leaf not in self.asked:
+            self.room -= len(leaf) + 100
+            if self.room < 0:
+                self.asked = None
+            else:
+                self.asked[leaf] = held
+        return held
 
     def answers(self, asked: dict[str, tuple[tuple[str, str, str], ...]]) -> bool:
         """Whether these names give here what they gave where they were asked for."""
@@ -123,9 +140,7 @@ class Printers:
         found: dict[str, tuple[str, str, str]] = {}
         for text in texts:
             path = _NAMED.sub("", text.strip().strip("\"'")).lstrip("./~")
-            leaf = path.rpartition("/")[2]
-            self.asked[leaf] = tuple(self.leaves.get(leaf, ()))
-            held = [one for one in self.asked[leaf] if one[0] != by]
+            held = [one for one in self._under(path.rpartition("/")[2]) if one[0] != by]
             found.update({one[0]: one for one in ([one for one in held if one[0].endswith("/" + path) or path.endswith("/" + one[0]) or one[0] == path] or held)})
         return list(found.values())[:4]
 

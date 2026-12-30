@@ -677,6 +677,7 @@ def scan_skill_package(files: Mapping[str, bytes], rules: RuleSet, *, root: str 
     )
 
 
+@forgets
 def skill_capabilities(files: Mapping[str, bytes], *, root: str = "", executable_paths: Collection[str] = frozenset(),
                        deadline: Deadline | None = None) -> SkillCapabilities:
     """2.0.0: what a skill can do, without judging it: the summary `scan_skill_package(..., capabilities=True)` gives. Raises what
@@ -690,6 +691,7 @@ _PROSE = (".md", ".mdx", ".markdown", ".mdc", ".txt", ".rst")
 _CONTAINER = re.compile(rb"PK\x03\x04|PK\x05\x06|\x1f\x8b|BZh|\xfd7zXZ|\x28\xb5\x2f\xfd|%PDF|\xff\xfe|\xfe\xff")
 
 
+@forgets
 def scan_listed_addresses(files: Mapping[str, bytes], listed: advisories.Advisories, *, root: str = "",
                           markdown_paths: Collection[str] = frozenset(), executable_paths: Collection[str] = frozenset(),
                           deadline: Deadline | None = None) -> list[tuple[advisories.Hit, Finding]]:
