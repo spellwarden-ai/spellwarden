@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Changed
+
+- **Long skills, and repositories whose skills start each other's programs, are scanned faster.** Since 2.0.0 a skill is read again with its programs written plainly and its paragraphs joined. What was worked out for a text that is the same in the next reading is now kept until the scan of that skill ends, and then forgotten. No finding changes.
+
 ### Documentation
 
 - The README credits the eight authors of [MalSkillBench](https://arxiv.org/abs/2606.07131), whose research helped us to write rules of 2.0.0, and shows its name and the comparison of the three scanners as text and a table. The pictures could not be read on a light page when the system was set to dark. The test report has a table in place of its picture too.
