@@ -113,7 +113,8 @@ def settled(fmt: str, text: str) -> str:
         document = json.loads(text)
         document.pop("serialNumber", None)
         text = json.dumps(document, indent=2, sort_keys=True) + "\n"
-    return text.replace(RULES_VERSION, "RULES").replace(__version__, "SCANNER")
+    scanner = f'"semanticVersion": "{__version__}"' if fmt == "sarif" else __version__  # the version of SARIF itself is 2.1.0 too
+    return text.replace(RULES_VERSION, "RULES").replace(scanner, scanner.replace(__version__, "SCANNER"))
 
 
 def record() -> None:
