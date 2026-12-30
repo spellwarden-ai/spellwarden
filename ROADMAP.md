@@ -44,6 +44,8 @@ Since 2.0.0:
 - Off unless you ask: reading [the pages and scripts a skill fetches](docs/following-references.md), reading [the code inside pinned packages](docs/inspecting-packages.md), and [a second opinion](docs/opinions.md) on each finding from a model you choose.
 - A short README, with the manual in [`docs/`](docs/README.md) and a page for each command.
 
+Since 2.1.0 long skills, and repositories whose skills start each other's programs, are scanned faster with the same findings, and SW-A2A-014 no longer reports the joiner that Persian, Arabic, Hindi and other scripts are spelled with.
+
 Outside this repository, a [VS Code extension](https://spellwarden.ai/docs/vscode-extension?utm_source=github&utm_medium=readme&utm_campaign=roadmap) shows findings when agent content is saved, and a [GitHub App](https://spellwarden.ai/docs/github-app?utm_source=github&utm_medium=readme&utm_campaign=roadmap) checks pull requests without a workflow file.
 
 Anyone can report a miss, a false alarm or a new pattern with an issue form, and a working bypass goes to private reporting ([CONTRIBUTING.md](CONTRIBUTING.md#report-a-miss-a-false-alarm-or-a-new-pattern)). Each accepted sample is a test in [`fixtures/community/`](fixtures/community/README.md) and a row of the rule benchmark's own marked set, which is never mixed into its fixed sets, and a thread per release in GitHub Discussions lists the rules that changed.
@@ -57,15 +59,18 @@ Nothing is announced at the moment. What comes next is listed below, and [CHANGE
 In no fixed order.
 
 - **More malicious skills found, without more false alarms.** On the public set the default level finds a little over half of the malicious skills without a model ([test report](docs/test-report.md)). A new or wider rule ships only when the [measured rates](benchmarks/RESULTS.md) show what it adds and what it costs on harmless skills.
-- **Published rates for what the analyzer reads beyond skills.** Its rates are measured on skills. Instruction files, hooks and the texts of MCP servers have none yet, and every report says so beside each result.
+- **Published rates for the analyzer of today.** The published rates hold for its version 2 and for skills. Version 3, in the scanner since 2.0.0, has none yet, and neither have instruction files, hooks and the texts of MCP servers. Every report says so beside each result ([The analyzer](docs/analyzer.md)).
 - **Every skipped dependency folder named.** Since 1.49.0 a report names the dependency folders inside a skill. Outside a git repository, one that lies elsewhere in the scanned folder is still skipped without a word ([issue 106](https://github.com/spellwarden-ai/spellwarden/issues/106)).
-- **More shapes of script and command.** Each is measured on public skills before it reports. A gap that a working bypass would use is reported privately, as in [CONTRIBUTING.md](CONTRIBUTING.md#report-a-miss-a-false-alarm-or-a-new-pattern), and is not listed here.
+- **More shapes of script and command.** Each is measured on public skills before it reports. One false alarm is on the list too: a script that asks before it deletes, which the scanner understands in words and not yet in code. A gap that a working bypass would use is reported privately, as in [CONTRIBUTING.md](CONTRIBUTING.md#report-a-miss-a-false-alarm-or-a-new-pattern), and is not listed here.
+
+- **The code inside pinned packages, in the hosted scan as well.** It is an option of the command today. The hosted scan follows once the option has run for a while without a fault.
+- **Reviews by a small local model.** The analyzer's questions were written for large models, and a small one on your own machine misses most malicious skills with them.
 
 ## Being considered
 
-Not decided. Each of these changes what the scan sends or fetches, so it is weighed before it is promised.
+Not decided. It changes what the scan fetches, so it is weighed before it is promised.
 
-- Reading the code inside pinned packages, and the pages a skill fetches, in the hosted scan as well. Both are options of the command today.
+- Reading the pages a skill fetches in the hosted scan as well. It is an option of the command today.
 
 ## Not planned
 
