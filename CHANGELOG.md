@@ -4,7 +4,7 @@
 
 ### Documentation
 
-- The README credits the eight authors of [MalSkillBench](https://arxiv.org/abs/2606.07131), whose research helped us to write rules of 2.0.0, and shows the comparison of the three scanners as a table in place of a picture.
+- The README credits the eight authors of [MalSkillBench](https://arxiv.org/abs/2606.07131), whose research helped us to write rules of 2.0.0, and shows its name and the comparison of the three scanners as text and a table. The pictures could not be read on a light page when the system was set to dark. The test report has a table in place of its picture too.
 
 ### Fixed
 

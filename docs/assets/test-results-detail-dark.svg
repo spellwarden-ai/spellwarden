@@ -1,6 +1,7 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 860 406" width="860" height="406" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" role="img">
 <title>Malicious skills found and harmless skills flagged by three scanners, without a model</title>
 <desc>Public test set, Spellwarden: 54.6% found, 7.2% flagged, 47.4 points apart. Public test set, SkillSpector: 80.6% found, 39.1% flagged, 41.5 points apart. Public test set, Cisco skill-scanner: 31.0% found, 5.5% flagged, 25.5 points apart. Our own small set, Spellwarden: 47.2% found, 8.2% flagged, 39.0 points apart. Our own small set, SkillSpector: 81.1% found, 38.2% flagged, 43.0 points apart. Our own small set, Cisco skill-scanner: 47.2% found, 11.8% flagged, 35.4 points apart.</desc>
+<rect width="100%" height="100%" rx="8" fill="#0D1117"/>
 <text x="8.0" y="78.0" font-size="16" fill="#FAF8F2" font-weight="600">Public test set</text>
 <text x="236.0" y="78.0" font-size="14" fill="#B9B3A4">665 malicious and 545 harmless skills</text>
 <line x1="236" y1="92" x2="236" y2="206" stroke="#3A3850"/>

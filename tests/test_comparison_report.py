@@ -21,18 +21,19 @@ def test_the_chart_and_the_tables_are_what_the_script_writes():
         assert path.read_text(encoding="utf-8").replace("\r\n", "\n") == text, path.name
 
 
-def test_the_texts_beside_the_charts_name_their_values():
+def test_the_two_short_tables_hold_the_values_and_no_page_has_a_picture():
     readme, report = ((ROOT / page).read_text(encoding="utf-8") for page in ("README.md", "docs/test-report.md"))
-    told = re.search(r'alt="(Malicious skills found[^"]*)"', report)[1]
     rows = [line.replace("**", "") for line in readme.split("<!-- table readme -->\n")[1].split("\n\n")[0].splitlines()[2:]]
     for row, line in zip(script.shown(SETS["msb-test"]), rows, strict=True):
         assert line.startswith(f"| {script.NAMES[row[0]]} |")
         assert line.endswith(f"| {script.gap(row, SETS['msb-test']):.1f} | {script.right(row):.1f}% |")
-    assert "test-results" not in readme                   # the README has no picture of results (owner, 30 December 2026)
-    for one in SETS.values():
-        for row in script.shown(one):
-            found, flagged = script.share(row[3], one["malicious"]), script.share(row[4], one["harmless"])
-            assert f"{script.NAMES[row[0]]} {found:.1f}% and {flagged:.1f}%" in told
+    for page in (readme, report):                         # no pictures in either page (owner, 30 December 2026): they were unreadable
+        assert "<picture" not in page and "<img" not in page and "![" not in page       # on a light page of a dark system
+    summary = report.split("<!-- table summary -->\n")[1].split("\n\n")[0].splitlines()[2:]
+    pairs = [(one, row) for one in SETS.values() for row in script.shown(one)]
+    for (one, row), line in zip(pairs, summary, strict=True):
+        found, flagged = script.share(row[3], one["malicious"]), script.share(row[4], one["harmless"])
+        assert line.startswith(f"| {script.NAMES[row[0]]}, ") and line.endswith(f"| {found:.1f}% | {flagged:.1f}% | {script.gap(row, one):.1f} |")
 
 
 def test_the_readme_thanks_every_author_of_malskillbench():

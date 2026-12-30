@@ -1,9 +1,4 @@
-<h1>
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/spellwarden-ai/spellwarden/main/docs/assets/logo-dark.svg">
-    <img alt="Spellwarden" src="https://raw.githubusercontent.com/spellwarden-ai/spellwarden/main/docs/assets/logo-light.svg" width="285">
-  </picture>
-</h1>
+# Spellwarden
 
 **Check what your AI agents load, before they load it.** A skill, an MCP server or a hook runs with your agent's rights. Spellwarden reads them first and says what they would do: send a secret away, run a script from the internet, open a shell for somebody else, or tell your agent to ignore you.
 
