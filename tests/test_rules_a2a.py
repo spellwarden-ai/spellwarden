@@ -333,6 +333,17 @@ def test_014_and_r3_injected_instructions_and_hidden_characters_but_not_product_
     assert fired(card)["SW-A2A-014"][0].evidence.startswith("/skills/0/tags/1:")
 
 
+def test_014_leaves_out_a_joiner_that_shapes_letters_and_a_sign_that_shows():
+    for spelled in ("\u0633\u062e\u062a\u200c\u0627\u0641\u0632\u0627\u0631", "\u0915\u094d\u200d\u0937", "\u0600\u0661\u0662"):  # Persian, Hindi, an Arabic number sign
+        card = clean_card()
+        card["description"] = spelled
+        assert "SW-A2A-014" not in fired(card), ascii(spelled)
+    for hiding in ("pay\u200cment", "\u0633\u062e\u062a\u200c\u200c\u0627\u0641", "\u0627\u200c\u0633", "text \u200c"):  # inside a Latin word, a run, no join to break, alone
+        card = clean_card()
+        card["description"] = hiding
+        assert "SW-A2A-014" in fired(card), ascii(hiding)
+
+
 def test_015_a_credential_in_any_string_is_critical_and_masked():
     secret = credential("github")
     card = clean_card()
