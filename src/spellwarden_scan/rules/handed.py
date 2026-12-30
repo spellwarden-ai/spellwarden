@@ -104,6 +104,7 @@ class Printers:
 
     def __init__(self, texts: Iterable[tuple[str, str]]) -> None:
         self.leaves: dict[str, list[tuple[str, str, str]]] = {}
+        self.asked: dict[str, tuple[tuple[str, str, str], ...]] = {}  # the names a program was looked up by, and what is held under each
         for path, text in texts:
             if path.lower().endswith(PROGRAMS) and len(text) <= PRINTS_MAX and _PRINTS.matches(text) and (fv.PATH_WORDS.search(text) is not None or fv.ENVIRONMENT_WORDS.search(text) is not None):
                 lang = "python" if path.lower().endswith((".py", ".pyw")) else "bash" if path.lower().endswith((".sh", ".bash", ".zsh")) else "javascript"
@@ -113,12 +114,18 @@ class Printers:
         """Whether a text can send what one of them prints."""
         return bool(self.leaves) and fv.SEND_WORDS.search(text) is not None and any(word in self.leaves for word in _STARTED.findall(text))
 
+    def answers(self, asked: dict[str, tuple[tuple[str, str, str], ...]]) -> bool:
+        """Whether these names give here what they gave where they were asked for."""
+        return all(tuple(self.leaves.get(leaf, ())) == held for leaf, held in asked.items())
+
     def at(self, texts: Sequence[str], by: str) -> list[tuple[str, str, str]]:
         """`(path, language, text)` of those a command can name: whose path fits, or every one with that last part."""
         found: dict[str, tuple[str, str, str]] = {}
-        for text in texts if self.leaves else ():
+        for text in texts:
             path = _NAMED.sub("", text.strip().strip("\"'")).lstrip("./~")
-            held = [one for one in self.leaves.get(path.rpartition("/")[2], ()) if one[0] != by]
+            leaf = path.rpartition("/")[2]
+            self.asked[leaf] = tuple(self.leaves.get(leaf, ()))
+            held = [one for one in self.asked[leaf] if one[0] != by]
             found.update({one[0]: one for one in ([one for one in held if one[0].endswith("/" + path) or path.endswith("/" + one[0]) or one[0] == path] or held)})
         return list(found.values())[:4]
 

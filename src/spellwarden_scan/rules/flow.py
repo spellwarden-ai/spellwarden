@@ -2355,29 +2355,29 @@ class _Around:
     starts: list[handed.Start]
     printers: handed.Printers
 
-    def says(self) -> tuple[Any, ...] | None:
-        """All that a text can learn from it. None where a reading also leaves a note in it (`Settings.opened`)."""
+    def says(self) -> tuple[Any, ...]:
+        """All that a text can learn from it, but for the printers: of those a reading says which it asked for (`_Read.asked`)."""
         contents = self.contents
-        return None if contents.past else (self.programs.leaves, contents.files, contents.leaves, self.printers.leaves)
+        return self.programs.leaves, contents.files, contents.leaves, contents.past
 
 
 class _Read(NamedTuple):
-    """What is asked of a text that was followed, and the starts of other programs it noted."""
+    """What is asked of a text that was followed, and what it noted for others: the starts of programs, and the settings files it opens that are not read whole."""
     files: dict[str, Value]
     hits: dict[tuple[int, str, str], Hit]
     past: int
     starts: tuple[handed.Start, ...]
+    opened: dict[str, None]
+    asked: dict[str, tuple[tuple[str, str, str], ...]]
 
 
-def _known(package: Package, around: _Around) -> dict[Any, _Read] | None:
+def _known(package: Package, around: _Around) -> dict[Any, list[_Read]] | None:
     """The texts of the package that were followed before, with the same files around them. Each normalised view has most texts once more as they were, and
     one program is started in the same way from several others."""
     while (origin := getattr(package, "origin", None)) is not None:
         package = origin
     says = around.says()
-    if says is None:
-        return None
-    all_known: list[tuple[Any, dict[Any, _Read]]] = package.shared.setdefault("flow_known", [])
+    all_known: list[tuple[Any, dict[Any, list[_Read]]]] = package.shared.setdefault("flow_known", [])
     held = next((known for said, known in all_known if said == says), None)
     if held is None:
         held = {}
@@ -2385,22 +2385,28 @@ def _known(package: Package, around: _Around) -> dict[Any, _Read] | None:
     return held
 
 
-def _followed_once(state: State, sources: Sequence[textmap.Source], start: handed.Start | None, known: dict[Any, _Read] | None) -> State:
+def _followed_once(state: State, sources: Sequence[textmap.Source], start: handed.Start | None, known: dict[Any, list[_Read]] | None) -> State:
     """`_followed`, but for a text that is known: it gives what it gave. The key holds all that a reading depends on."""
     key = (state.path, state.document, state.first_line, state.sections, state.deno, state.made, tuple(state.files.items()), start,
            tuple((source.path, source.lang, source.kind, source.first_line, source.via, source.nested, source.text) for source in sources))
     try:
-        read = known.get(key) if known is not None else None
+        read = next((read for read in known.get(key, ()) if state.printers.answers(read.asked)), None) if known is not None else None
     except TypeError:  # a value that stands for something without a sum is not looked up
         read, known = None, None
     if read is None:
-        noted = len(state.starts)
-        _followed(state, sources, start)
+        noted, contents, printers = len(state.starts), state.contents, state.printers
+        before, contents.opened, printers.asked = contents.opened, {}, {}  # so that what this text opens is told from what others opened
+        try:
+            _followed(state, sources, start)
+        finally:
+            opened, contents.opened = contents.opened, before
+            before.update(opened)
         if known is not None:
-            known[key] = _Read(dict(state.files), dict(state.hits), state.past, tuple(state.starts[noted:]))
+            known.setdefault(key, []).append(_Read(dict(state.files), dict(state.hits), state.past, tuple(state.starts[noted:]), opened, printers.asked))
         return state
     state.files, state.hits, state.past = dict(read.files), dict(read.hits), read.past
     state.starts += read.starts
+    state.contents.opened.update(read.opened)
     return state
 
 
