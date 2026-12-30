@@ -1,4 +1,4 @@
-"""2.0.1: what is kept while one skill is scanned gives the answers a fresh question gives, is bounded, and is gone when the scan ends."""
+"""2.1.0: what is kept while one skill is scanned gives the answers a fresh question gives, is bounded, and is gone when the scan ends."""
 import random
 import re
 

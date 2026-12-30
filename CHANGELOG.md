@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 2.1.0 (2026-12-30)
+
+Long skills are scanned faster, and one false alarm in agent cards is gone. SW-A2A-014 reports less than in 2.0.0, so the minor version moves. No other rule, no report field, option, notice or exit code changes. Rules version 2026.12.30.
 
 ### Changed
 
