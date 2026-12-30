@@ -276,11 +276,24 @@ def test_what_is_kept_is_counted_with_its_answers(monkeypatch):
 
 def test_a_weight_counts_each_part_once_and_stops():
     text = "x" * 10_000
-    assert 10_000 < remembered.weight((text, [text], {"a": text}), 10**6) < 12_000
-    assert remembered.weight(["y" * 1000 + str(i) for i in range(10_000)], 5000) < 10_000
+    whole = (text, [text], {"a": text})
+    size, counted = remembered.weight(whole, 10**6)
+    assert 10_000 < size < 12_000 and id(text) in counted
+    assert remembered.weight([text, "y" * 500], 10**6, counted)[0] < 1200  # what is held already is not counted again
+    assert remembered.weight(["y" * 1000 + str(i) for i in range(10_000)], 5000)[0] < 10_000
     turns: list = []
     turns.append(turns)
-    assert remembered.weight(turns, 10**6) < 1000
+    assert remembered.weight(turns, 10**6)[0] < 1000
+
+
+def test_a_text_that_many_readings_hold_takes_room_once():
+    known = flow._Known()
+    read = flow._Read({}, {}, 0, (), {}, {})
+    for number in range(50):
+        text = "".join(["x" * 10_000, "y"])  # the same text, each time another object
+        known.keep(known.among(number), ("a.sh", (("a.sh", "bash", "bash", 1, "", False, text),)), read)
+    held = [key[-1][0][-1] for _, texts in known.every for key in texts]
+    assert len(held) == 50 and len(set(map(id, held))) == 1 and flow.KNOWN - known.room < 10_000 + 50 * 2000
 
 
 def test_forgetting_is_safe_while_another_scan_begins():

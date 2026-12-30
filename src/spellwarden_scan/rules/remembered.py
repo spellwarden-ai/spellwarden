@@ -6,7 +6,7 @@ import dataclasses
 import functools
 import threading
 import weakref
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from typing import Any, ParamSpec, TypeVar
 
 Answer = TypeVar("Answer")
@@ -80,13 +80,14 @@ def of_unit(package: Any, name: str, unit: Any, read: Callable[[], Answer]) -> A
     return known[1]
 
 
-def weight(held: Any, most: int) -> int:
-    """About the bytes of a value and of all it is made of, each counted once; no more than a little over `most` is counted."""
+def weight(held: Any, most: int, counted: Collection[int] = ()) -> tuple[int, set[int]]:
+    """About the bytes of a value and of all it is made of, each counted once, and the numbers of what was counted; no more than a little over `most` is
+    counted, and nothing of `counted`: what is held already."""
     seen: set[int] = set()
     total, left = 0, [held]
     while left and total <= most:
         one = left.pop()
-        if id(one) in seen:
+        if id(one) in seen or id(one) in counted:
             continue
         seen.add(id(one))
         total += one.__sizeof__() if isinstance(one, str) else _PART
@@ -96,7 +97,7 @@ def weight(held: Any, most: int) -> int:
             left += one
         elif dataclasses.is_dataclass(one) and not isinstance(one, type):
             left += (getattr(one, part.name) for part in dataclasses.fields(one))
-    return total
+    return total, seen
 
 
 def forgets(scan: Callable[Given, Answer]) -> Callable[Given, Answer]:

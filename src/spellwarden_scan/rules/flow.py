@@ -2380,6 +2380,9 @@ class _Known:
     def __init__(self) -> None:
         self.every: list[tuple[Any, dict[Any, list[_Read]]]] = []
         self.room = KNOWN
+        self.held: list[Any] = []  # all that is kept, so that no number in `counted` is given to another object
+        self.counted: set[int] = set()  # the numbers of the objects in it: many readings hold the same ones, and each takes room once
+        self.texts: dict[str, str] = {}  # each view cuts the text of a program from its file anew; only one is held
 
     def among(self, says: Any) -> dict[Any, list[_Read]]:
         held = next((texts for said, texts in self.every if said == says), None)
@@ -2389,9 +2392,14 @@ class _Known:
         return held
 
     def keep(self, texts: dict[Any, list[_Read]], key: Any, read: _Read) -> None:
-        size = remembered.weight((key, read), self.room)
+        *rest, sources = key
+        one = key, _ = (*rest, tuple((*about, self.texts.get(text, text)) for *about, text in sources)), read
+        size, counted = remembered.weight(one, self.room, self.counted)
         if size <= self.room:
             self.room -= size
+            self.held.append(one)
+            self.counted |= counted
+            self.texts.update((text, text) for *_, text in key[-1])
             texts.setdefault(key, []).append(read)
 
 
