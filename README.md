@@ -179,39 +179,3 @@ What leaves your machine: nothing of your content, unless you turn on an option 
 ## License
 
 Apache-2.0. See [LICENSE](https://github.com/spellwarden-ai/spellwarden/blob/main/LICENSE). The advisories the package ships (`spellwarden_scan/data`) are licensed CC BY 4.0; see `LICENSE-ADVISORIES.txt` in the package.
-
-## Moved
-
-Until 1.49.0 this page held the whole manual. Old links to its sections end here:
-
-- <a id="what-it-checks-and-what-it-does-not"></a><a id="spellwarden-at-runtime"></a>[What it checks and what it does not](https://github.com/spellwarden-ai/spellwarden/blob/main/docs/what-it-checks.md)
-- <a id="report-a-miss-or-a-false-alarm"></a>[Report a miss or a false alarm](https://github.com/spellwarden-ai/spellwarden/blob/main/docs/report-a-miss.md)
-- <a id="scanning-a-skill-package"></a><a id="tests-and-fixtures"></a><a id="evaluating-an-mcp-server-probe"></a><a id="tool-lists-and-sw-mcp-012"></a><a id="curation-score"></a>[Using it as a library](https://github.com/spellwarden-ai/spellwarden/blob/main/docs/library.md)
-- <a id="the-rules"></a><a id="rules-measured-on-a-set-of-their-own"></a>[The rules](https://github.com/spellwarden-ai/spellwarden/blob/main/docs/rules.md)
-- <a id="measured-rates"></a><a id="disguised-content"></a>[Measured rates](https://github.com/spellwarden-ai/spellwarden/blob/main/docs/measured-rates.md)
-- <a id="org-rules-packs-and-exports"></a><a id="org-rules"></a><a id="policy-packs"></a>[Organisation rules and policy packs](https://github.com/spellwarden-ai/spellwarden/blob/main/docs/org-rules.md)
-- <a id="exports"></a>[Exports](https://github.com/spellwarden-ai/spellwarden/blob/main/docs/exports.md)
-- <a id="the-spellwarden-command"></a><a id="exit-codes"></a>[The command and its exit codes](https://github.com/spellwarden-ai/spellwarden/blob/main/docs/commands/README.md)
-- <a id="what-a-scan-reads"></a><a id="instruction-files"></a>[What a scan reads](https://github.com/spellwarden-ai/spellwarden/blob/main/docs/what-a-scan-reads.md)
-- <a id="limits"></a>[Limits](https://github.com/spellwarden-ai/spellwarden/blob/main/docs/limits.md)
-- <a id="settings-spellwardenconfigyml"></a>[Settings](https://github.com/spellwarden-ai/spellwarden/blob/main/docs/settings.md)
-- <a id="the-lock-file-spellwardenlockjson"></a><a id="the-baseline-file-spellwardenbaselineyml"></a><a id="reviewed-lines"></a>[The lock file, the baseline and reviewed lines](https://github.com/spellwarden-ai/spellwarden/blob/main/docs/lock-and-baseline.md)
-- <a id="reports"></a><a id="html-report"></a><a id="how-to-fix"></a><a id="links-in-the-markdown-report"></a>[Reports](https://github.com/spellwarden-ai/spellwarden/blob/main/docs/reports.md)
-- <a id="presets"></a>[Presets](https://github.com/spellwarden-ai/spellwarden/blob/main/docs/presets.md)
-- <a id="checking-a2a-agent-cards"></a>[Checking A2A agent cards](https://github.com/spellwarden-ai/spellwarden/blob/main/docs/agent-cards.md)
-- <a id="delegation-rules"></a>[Delegation rules](https://github.com/spellwarden-ai/spellwarden/blob/main/docs/delegation-rules.md)
-- <a id="description-lint"></a>[Description lint](https://github.com/spellwarden-ai/spellwarden/blob/main/docs/description-lint.md)
-- <a id="model-assisted-analyzer---analyze"></a><a id="a-local-model-without-an-account"></a>[The model-assisted analyzer](https://github.com/spellwarden-ai/spellwarden/blob/main/docs/analyzer.md)
-- <a id="probing---probe"></a>[Probing](https://github.com/spellwarden-ai/spellwarden/blob/main/docs/probing.md)
-- <a id="spellwarden-guard-a-pin-guard-when-an-mcp-server-starts"></a>[The pin guard](https://github.com/spellwarden-ai/spellwarden/blob/main/docs/pin-guard.md)
-- <a id="known-vulnerabilities---osv-and---osv-db"></a>[Known vulnerabilities](https://github.com/spellwarden-ai/spellwarden/blob/main/docs/known-vulnerabilities.md)
-- <a id="advisories"></a>[Advisories](https://github.com/spellwarden-ai/spellwarden/blob/main/docs/advisories.md)
-- <a id="signed-attestations"></a>[Signed attestations](https://github.com/spellwarden-ai/spellwarden/blob/main/docs/attestations.md)
-- <a id="scanning-a-workstation"></a><a id="uploading-a-workstation-inventory"></a>[Workstations](https://github.com/spellwarden-ai/spellwarden/blob/main/docs/workstation.md)
-- <a id="the-usage-ping"></a>[The usage ping](https://github.com/spellwarden-ai/spellwarden/blob/main/docs/usage-ping.md)
-- <a id="connected-mode"></a><a id="turning-it-on"></a><a id="what-is-sent"></a><a id="the-calls"></a><a id="run-kinds-and-which-events-report"></a><a id="pull-requests-from-forks-the-two-job-recipe"></a><a id="the-gate"></a><a id="gate-reason-unhashable"></a><a id="gate-reason-unresolved"></a><a id="gate-reason-insecure"></a><a id="gate-reason-unpinned"></a><a id="gate-reason-unknown-launcher"></a><a id="gate-reason-launch-override"></a><a id="gate-reason-resolver-override"></a><a id="connectedrequired-and-the-dependabot-exemption"></a><a id="errors-and-their-fixes"></a><a id="proxies"></a><a id="line-endings-and-archives"></a><a id="the-test-hook"></a><a id="unsupported-setups"></a>[Connected mode](https://github.com/spellwarden-ai/spellwarden/blob/main/docs/connected-mode.md)
-- <a id="schemas-and-compatibility"></a>[Schemas and compatibility](https://github.com/spellwarden-ai/spellwarden/blob/main/docs/compatibility.md)
-- <a id="what-spellwarden-keeps-from-your-telemetry"></a>[What Spellwarden keeps from your telemetry](https://github.com/spellwarden-ai/spellwarden/blob/main/docs/telemetry.md)
-- <a id="versions"></a><a id="releases"></a><a id="verifying-what-you-run"></a>[Versions, releases and verifying them](https://github.com/spellwarden-ai/spellwarden/blob/main/docs/releases.md)
-- <a id="development"></a>[Development](https://github.com/spellwarden-ai/spellwarden/blob/main/docs/development.md)
-- <a id="pre-commit-hook"></a>[CI and the pre-commit hook](https://github.com/spellwarden-ai/spellwarden/blob/main/docs/ci.md)
