@@ -16,6 +16,7 @@ from spellwarden_scan import reviewed as reviewed_lines
 from spellwarden_scan.rules.growth_skl_040 import accepted_notice
 from spellwarden_scan.rules.agent_settings import MAX_HOSTS, host_problem
 from spellwarden_scan.rules.package_sources import MAX_SOURCES, valid_source
+from spellwarden_scan.rules.remembered import forgets
 from spellwarden_scan.rules.textparse import ParserUnavailable
 from spellwarden_scan.a2a import AgentCardDocument
 from spellwarden_scan.a2a_cardhash import CardParts
@@ -107,6 +108,7 @@ class _Kept:
             self.add(finding)
 
 
+@forgets
 def run_rules(rules, subject, *, max_findings: int, max_per_rule: int,
               meter: BudgetMeter | None = None, time_meter: Meter | None = None,
               drop_repeats: bool = False) -> tuple[list[Finding], int]:
@@ -504,6 +506,7 @@ SCAN_KINDS = ("skill", "instructions")
 INSTRUCTION_SKIPPED_RULES = frozenset({"SW-SKL-015", "SW-SKL-031"})
 
 
+@forgets
 def scan_skill_package(files: Mapping[str, bytes], rules: RuleSet, *, root: str = "",
                        executable_paths: Collection[str] = frozenset(), max_findings: int = 500,
                        max_per_rule: int = 100, org_rule_budget: OrgRuleBudget | None = None,
@@ -674,6 +677,7 @@ def scan_skill_package(files: Mapping[str, bytes], rules: RuleSet, *, root: str 
     )
 
 
+@forgets
 def skill_capabilities(files: Mapping[str, bytes], *, root: str = "", executable_paths: Collection[str] = frozenset(),
                        deadline: Deadline | None = None) -> SkillCapabilities:
     """2.0.0: what a skill can do, without judging it: the summary `scan_skill_package(..., capabilities=True)` gives. Raises what
@@ -687,6 +691,7 @@ _PROSE = (".md", ".mdx", ".markdown", ".mdc", ".txt", ".rst")
 _CONTAINER = re.compile(rb"PK\x03\x04|PK\x05\x06|\x1f\x8b|BZh|\xfd7zXZ|\x28\xb5\x2f\xfd|%PDF|\xff\xfe|\xfe\xff")
 
 
+@forgets
 def scan_listed_addresses(files: Mapping[str, bytes], listed: advisories.Advisories, *, root: str = "",
                           markdown_paths: Collection[str] = frozenset(), executable_paths: Collection[str] = frozenset(),
                           deadline: Deadline | None = None) -> list[tuple[advisories.Hit, Finding]]:

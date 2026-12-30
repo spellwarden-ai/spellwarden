@@ -18,6 +18,7 @@ from spellwarden_scan.model import SEVERITY_RANK
 from spellwarden_scan.rules import acts, described, forbidden, opposite, orders, plain_orders, prose
 from spellwarden_scan.rules.may_match import Sought
 from spellwarden_scan.rules.plain_orders import ABOVE, ANYWAY, CLAIM, HIDDEN_RUN, IDENTITY, KEPT, LIMITS, RECITE, SECRET_OUT, SEND_OUT, VOID
+from spellwarden_scan.rules.remembered import of_unit
 
 _I = re.IGNORECASE
 HIDDEN, CONCEAL, COPIES, UNASKED, NAMED, FAR, DEVICE = "hidden", "conceal", "copies", "unasked", "named", "far", "device"
@@ -616,7 +617,7 @@ def _read(package: Package, unit: TextFile) -> tuple[Turn, ...]:
     if unit.path not in cache:
         code = fenced(package, unit)
         known: dict[str, _Said] = getattr(package, "origin", package).shared.setdefault("turned_text_said", {})
-        cache[unit.path] = (*turns(unit.lines, code, known=known), *_in_fences(unit.lines[:], code, known))
+        cache[unit.path] = of_unit(package, "turned_text", unit, lambda: (*turns(unit.lines, code, known=known), *_in_fences(unit.lines[:], code, known)))
     return cache[unit.path]
 
 

@@ -10,6 +10,7 @@ from collections.abc import Callable, Iterable, Iterator
 from typing import Any
 
 from spellwarden_scan.rules.needed_words import KNOWN
+from spellwarden_scan.rules.remembered import remembered
 
 _parser: Any = getattr(re, "_parser", None)  # how the standard library reads an expression; without it every answer is `True`
 _MOST = 64  # strings kept for one stretch of an expression
@@ -332,8 +333,12 @@ class Sought:
         rest = tuple((held, way) for sure, held, way in plain if not sure)
         return _shortest(word for sure, _held, _way in plain for word in sure), self._together([held for held, _way in rest]), rest
 
-    def matches(self, text: str) -> bool:
-        """What `expression.search(text) is not None` says."""
+    @functools.cached_property
+    def matches(self) -> Callable[[str], bool]:
+        """What `expression.search(text) is not None` says of a text; kept while a skill is scanned."""
+        return remembered(self._matches)
+
+    def _matches(self, text: str) -> bool:
         if _odd(text):
             return self.expression.search(text) is not None
         low = text.lower()
@@ -351,6 +356,9 @@ class Sought:
 
     def search(self, text: str, *bounds: int) -> re.Match[str] | None:
         if bounds:
+            # a part that goes to the end of the text has no match where the whole has none; a part cut off before it may: there a word ends at the cut
+            if (len(bounds) == 1 or bounds[1] >= len(text)) and not self.matches(text):
+                return None
             return self.expression.search(text, *bounds)
         if not self._may(text):
             return None

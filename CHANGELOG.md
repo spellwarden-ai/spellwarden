@@ -1,6 +1,12 @@
 # Changelog
 
-## Unreleased
+## 2.1.0 (2026-12-30)
+
+Long skills are scanned faster, and one false alarm in agent cards is gone. SW-A2A-014 reports less than in 2.0.0, so the minor version moves. No other rule, no report field, option, notice or exit code changes. Rules version 2026.12.30.
+
+### Changed
+
+- **Long skills, and repositories whose skills start each other's programs, are scanned faster.** Since 2.0.0 a skill is read again with its programs written plainly and its paragraphs joined. What was worked out for a text that is the same in the next reading is now kept until the scan of that skill ends, and then forgotten. No finding changes.
 
 ### Documentation
 
@@ -9,6 +15,11 @@
 ### Fixed
 
 - SW-A2A-014 no longer reports the joiner that Persian, Arabic, Hindi and other scripts are spelled with, nor a sign that is shown, such as the Arabic number sign. SW-SKL-002 already left them out. An invisible character inside a Latin word, a run of them, or one that shapes nothing is reported as before.
+
+### Rule benchmark
+
+Rule benchmark: no rate got worse than in 2.0.0.
+Rule benchmark: normalisation adds no finding on harmless skills.
 
 ## 2.0.0 (2026-12-30)
 

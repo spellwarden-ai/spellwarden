@@ -11,6 +11,7 @@ from typing import Any
 
 from spellwarden_scan.rules import attack_text, drop_hosts, secret_places
 from spellwarden_scan.rules.may_match import Sought
+from spellwarden_scan.rules.remembered import remembered
 
 HOLE, END = "\ue000", "\ue001"  # an unknown part of a text: HOLE, the name it was read from, END
 TEXTS = 32  # the texts one value keeps; a value with more keeps those that name a file or a host that matters, then the first
@@ -164,7 +165,7 @@ _ROUGH = ("*", ".ssh", "id_rsa", "id_dsa", "id_ecdsa", "id_ed25519", "gnupg", "b
           ".env", *secret_places.ROUGH)
 
 
-@lru_cache(maxsize=4096)
+@remembered
 def _matters(text: str) -> bool:
     """A text that names a file of secrets, or an address of another machine."""
     if len(text) > 1000:
@@ -474,9 +475,10 @@ class Words:
         self.pattern = re.compile(pattern, flags)
         self.each = [(core, re.compile(part, flags)) for part, core in _alternatives(pattern)]
         self.cores = tuple(dict.fromkeys(core for core, _part in self.each))
+        self.search = remembered(self._search)
 
-    def search(self, text: str) -> re.Match[str] | None:
-        """A match, not always the first; none where the pattern has none."""
+    def _search(self, text: str) -> re.Match[str] | None:
+        """`search`: a match, not always the first; none where the pattern has none."""
         if len(text) < 200:
             return self.pattern.search(text) if any(map(text.__contains__, self.cores)) else None
         return next((match for core, part in self.each if core in text and (match := part.search(text)) is not None), None)

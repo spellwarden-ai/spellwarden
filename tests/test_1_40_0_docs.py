@@ -21,8 +21,8 @@ ENTRY = CHANGELOG[CHANGELOG.index("## 1.40.0 (2026-12-20)"):CHANGELOG.index("## 
 
 
 def test_the_changelog_has_the_1_40_0_section_first_and_says_what_changed():
-    assert "\n## 2.0.0 (2026-12-30)\n" in CHANGELOG  # 2.0.0, 1.49.0, 1.48.0, 1.47.0, 1.46.0, 1.45.1, 1.45.0, 1.44.0, 1.43.1, 1.43.0, 1.42.0 and 1.41.0 sit above it
-    assert re.findall(r"^## (\S+) \(", CHANGELOG, re.M)[:3] == ["2.0.0", "1.49.0", "1.48.0"]
+    versions = re.findall(r"^## (\S+) \(", CHANGELOG, re.M)
+    assert versions.index("1.41.0") < versions.index("1.40.0")  # the later ones stand above it
     entry = flat(ENTRY)
     for needle in ("rules version is 2026.12.19", "`text/event-stream`", "In any other stream the entries of every reading are judged",
                    "A server that leaves the stream open after its answer is such a case",

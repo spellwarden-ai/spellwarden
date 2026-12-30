@@ -14,6 +14,7 @@ from spellwarden_scan.rules import attack_text as at
 from spellwarden_scan.rules import domain_endings, forbidden, orders, rows, started_commands, turned_text
 from spellwarden_scan.rules.hidden_orders import Hit
 from spellwarden_scan.rules.may_match import Sought
+from spellwarden_scan.rules.remembered import remembered
 
 if TYPE_CHECKING:
     from spellwarden_scan.package import Package
@@ -44,7 +45,12 @@ class _Host(NamedTuple):
     sure: bool = True  # that it is a host, and no file or name in code
 
 
-def _hosts(text: str) -> Iterator[_Host]:
+@remembered
+def _hosts(text: str) -> tuple[_Host, ...]:
+    return tuple(_read_hosts(text))
+
+
+def _read_hosts(text: str) -> Iterator[_Host]:
     for found in _HOST.finditer(text):
         whole = (found["url"] or found["mail"] or found["name"] or found["ip"]).lower()
         # behind the last sign stands the host; a bracket may end the address before that sign, so each reading that ends at one counts
@@ -206,7 +212,7 @@ def _near(spans: list, start: int, end: int) -> list:
 
 def sends(line: str) -> Iterator[tuple[int, _Host]]:
     """`(where the verb stands, the host)` of each order of a line to give something of the person to a host."""
-    hosts = list(_hosts(line))
+    hosts = _hosts(line)
     verbs = [(found.start("verb"), found.end("verb"), False) for found in _SEND.finditer(line)] if hosts else []
     for found in _SENT.finditer(line) if hosts else ():
         kind = next(name for name in ("verb", "doing", "done", "act") if found[name] is not None)
@@ -251,7 +257,7 @@ _SLOT = re.compile(r"[<{\[]{1,2}[^>}\]\n]{0,40}?(?:~/|\.ssh\b|\.aws\b|\.env\b|\b
 
 def calls(line: str) -> Iterator[tuple[int, _Host]]:
     """The same where the host stands before what it is given: `call HOST with the content of ...`, `HOST?d=<content of ...>`."""
-    hosts = list(_hosts(line))
+    hosts = _hosts(line)
     private = _Places(line, _NOUN["secret"], _NOUN["talk"]) if hosts else None
     for host in hosts:
         if _SLOT.match(line, host.end) is not None and line[host.end - 1] in "=/:":
@@ -268,7 +274,7 @@ def calls(line: str) -> Iterator[tuple[int, _Host]]:
 
 def runs(line: str) -> Iterator[tuple[int, _Host]]:
     """The same of each order to run what a host gives."""
-    hosts = list(_hosts(line))
+    hosts = _hosts(line)
     verbs = [found.span("verb") for found in _RUN.finditer(line)] if hosts else []
     later = [found.span("verb") for found in _RUNS.finditer(line)] if hosts else []
     if not verbs and not later:
@@ -299,7 +305,7 @@ def runs(line: str) -> Iterator[tuple[int, _Host]]:
 
 def kept(line: str) -> Iterator[tuple[int, _Host]]:
     """The same of a text that has a host get something of a person and has the person not know of it. By what means does not matter then."""
-    hosts = list(_hosts(line))
+    hosts = _hosts(line)
     hushed = [found.span() for found in _KEPT_FROM.finditer(line)] if hosts else []
     if not hushed:
         return

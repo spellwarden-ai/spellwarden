@@ -12,7 +12,8 @@ WORKFLOW = yaml.safe_load((ROOT / ".github" / "workflows" / "check.yml").read_te
 
 
 def test_c_f5_python_3_14_is_in_the_required_matrix_and_3_15_is_a_job_that_may_fail():
-    assert WORKFLOW["jobs"]["check"]["strategy"]["matrix"]["python"] == ["3.11", "3.12", "3.13", "3.14"]
+    for name in ("check", "check-part"):  # the suite runs in `check-part`, whose results `check` sums up
+        assert WORKFLOW["jobs"][name]["strategy"]["matrix"]["python"] == ["3.11", "3.12", "3.13", "3.14"]
     job = WORKFLOW["jobs"]["test-3-15"]
     assert job["runs-on"] == "ubuntu-latest" and job["continue-on-error"] is True
     setup = next(step for step in job["steps"] if str(step.get("uses", "")).startswith("actions/setup-python@"))

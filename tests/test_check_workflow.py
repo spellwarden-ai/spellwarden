@@ -1,4 +1,4 @@
-"""1.36.0: the Windows suite runs in parts (`.github/workflows/check.yml`, `tests/conftest.py`). No test may fall between the parts,
+"""1.36.0: the Windows suite runs in parts, since 2.1.0 the Linux suites too (`.github/workflows/check.yml`, `tests/conftest.py`). No test may fall between the parts,
 and the check that branch protection requires keeps its name and passes only when every part passed."""
 from __future__ import annotations
 
@@ -19,10 +19,12 @@ PINNED = [2, 2, 3, 2, 3, 1]  # the CRC-32 of the ids, so a change of the hash (o
 SUITE = "def test_a(): pass\ndef test_b(): pass\nimport pytest\n@pytest.mark.parametrize('n', range(40))\ndef test_c(n): pass\n"
 
 
-def test_the_windows_parts_are_all_there_and_each_runs_the_whole_suites_share():
-    job = JOBS["check-os-part"]
+@pytest.mark.parametrize(("name", "runner"), [("check-os-part", "windows-latest"), ("check-part", "ubuntu-latest")])
+def test_the_parts_are_all_there_and_each_runs_the_whole_suites_share(name, runner):
+    job = JOBS[name]
     parts = job["strategy"]["matrix"]["part"]
-    assert job["runs-on"] == "windows-latest" and job["strategy"]["fail-fast"] is False and job["timeout-minutes"] <= 80
+    assert not {"include", "exclude"} & set(job["strategy"]["matrix"]) and "continue-on-error" not in job
+    assert job["runs-on"] == runner and job["strategy"]["fail-fast"] is False and job["timeout-minutes"] <= 80
     assert parts == list(range(1, len(parts) + 1))
     (step,) = [step for step in job["steps"] if "pytest" in step.get("run", "")]
     assert step["env"] == {SHARD_VARIABLE: "${{ matrix.part }}/" + str(len(parts))} and "if" not in step
@@ -32,12 +34,17 @@ def test_the_windows_parts_are_all_there_and_each_runs_the_whole_suites_share():
     assert ("matrix.part == 1", "uv run --locked ruff check src tests benchmarks") in runs and ("matrix.part == 1", "uv build") in runs
 
 
-def test_the_required_check_keeps_its_name_and_passes_only_when_every_part_passed():
-    job = JOBS["check-os"]
-    assert job["name"] == "check-os (windows-latest)" and job["needs"] == "check-os-part"
+@pytest.mark.parametrize("name", ["check-os", "check"])
+def test_the_required_checks_keep_their_names_and_pass_only_when_every_part_passed(name):
+    job = JOBS[name]
+    if name == "check":  # GitHub names a job of a matrix without a name of its own `check (3.11)`
+        assert "name" not in job and job["strategy"]["matrix"] == {"python": JOBS["check-part"]["strategy"]["matrix"]["python"]}
+    else:
+        assert job["name"] == "check-os (windows-latest)"
+    assert job["needs"] == f"{name}-part"
     assert job["if"] == "${{ always() }}"  # a skipped required check counts as passed, so a failed part must not skip it
     (step,) = job["steps"]
-    assert step["env"] == {"RESULT": "${{ needs.check-os-part.result }}"} and step["run"].rstrip().endswith('[ "$RESULT" = success ]')
+    assert step["env"] == {"RESULT": f"${{{{ needs.{name}-part.result }}}}"} and step["run"].rstrip().endswith('[ "$RESULT" = success ]')
 
 
 def _pytest(directory: Path, shard: str | None, *extra: str) -> tuple[int, list[str], str]:

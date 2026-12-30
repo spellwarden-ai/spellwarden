@@ -2378,7 +2378,8 @@ def test_the_committed_manifest_changed_since_1_32_0_so_changelog_lines_says_the
     assert previous["version"] == "1.32.0" and current["version"] == "1.33.0"
     assert current["manifest_sha256"] != previous["manifest_sha256"]
     # 2.0.0 changed it again: the opened SkillHarm skills
-    assert manifest.sha256 not in {entry["manifest_sha256"] for entry in history["entries"] if entry["version"] != "2.0.0"}
+    since = [entry["version"] for entry in history["entries"]].index("2.0.0")
+    assert manifest.sha256 not in {entry["manifest_sha256"] for entry in history["entries"][:since]}
     lines = rb.changelog_lines({**history, "entries": history["entries"][:at + 1]})
     assert "Rule benchmark: the sets changed since 1.32.0; benchmarks/README.md lists what was left out." in lines
 

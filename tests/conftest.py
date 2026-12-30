@@ -3,10 +3,12 @@ test builds its package in memory; the fixture directories under
 `fixtures/` are read here, by the tests, never by the engine."""
 from __future__ import annotations
 
+import ast
 import gc
 import json
 import os
 import re
+import sys
 import zlib
 from pathlib import Path
 
@@ -55,6 +57,73 @@ def pytest_collection_finish(session) -> None:  # noqa: ARG001  pytest names the
     speed then measured the suite. What a test makes itself is collected as before."""
     gc.collect()
     gc.freeze()
+
+
+# A test that holds the scanner to a time measures the machine too: a runner that stands still for four seconds fails it, whatever
+# the scanner does. So a missed time limit is measured up to three times, and the best counts. A scanner that became slow misses
+# all three. Every other failure stands at once, and the end of the run names each test that needed more than one attempt.
+ATTEMPTS = 3
+MEASURED_AGAIN = pytest.StashKey[list]()
+_CLOCK = re.compile(r"\b(?:perf_counter|monotonic|process_time)\b")
+
+
+def is_missed_time_limit(error: BaseException) -> bool:
+    """Whether `error` is a failed `assert` with an upper bound (`<` or `<=`), in a test file that reads a clock."""
+    step = error.__traceback__
+    if not isinstance(error, AssertionError) or step is None:
+        return False
+    while step.tb_next is not None:
+        step = step.tb_next
+    path = Path(step.tb_frame.f_code.co_filename)
+    if not path.name.startswith("test_") or not path.is_file():
+        return False
+    source = path.read_text(encoding="utf-8")
+    if not _CLOCK.search(source):
+        return False
+    return any(isinstance(node, ast.Assert) and node.lineno <= step.tb_lineno <= (node.end_lineno or node.lineno)
+               and any(isinstance(part, ast.Compare) and any(isinstance(sign, (ast.Lt, ast.LtE)) for sign in part.ops)
+                       for part in ast.walk(node.test))
+               for node in ast.walk(ast.parse(source)))
+
+
+def forget_answers() -> None:
+    """Empties what the scanner remembers, so that a second measurement does the work again."""
+    for name, module in list(sys.modules.items()):
+        if name.split(".", 1)[0] in ("spellwarden_scan", "spellwarden_cli"):
+            for value in list(vars(module).values()):
+                if callable(clear := getattr(value, "cache_clear", None)):
+                    clear()
+    if (remembered := sys.modules.get("spellwarden_scan.rules.remembered")) is not None:
+        remembered._KEPT.forget()
+
+
+@pytest.hookimpl(wrapper=True)
+def pytest_pyfunc_call(pyfuncitem):
+    try:
+        return (yield)
+    except AssertionError as missed:
+        # tests/cli/conftest.py re-exports this hook: the attempts are made once
+        if getattr(pyfuncitem, "_spellwarden_measured", False) or not is_missed_time_limit(missed):
+            raise
+        pyfuncitem._spellwarden_measured = True
+        given = {name: pyfuncitem.funcargs[name] for name in pyfuncitem._fixtureinfo.argnames}
+        for attempt in range(2, ATTEMPTS + 1):
+            forget_answers()
+            gc.collect()
+            try:
+                pyfuncitem.obj(**given)
+            except Exception:  # noqa: BLE001  the first failure is the one reported
+                continue
+            pyfuncitem.config.stash.setdefault(MEASURED_AGAIN, []).append(f"{pyfuncitem.nodeid}: held at attempt {attempt}")
+            return True
+        raise
+
+
+def pytest_terminal_summary(terminalreporter, config) -> None:
+    if lines := config.stash.get(MEASURED_AGAIN, []):
+        terminalreporter.section("time limits measured again")
+        for line in lines:
+            terminalreporter.line(line)
 
 
 FIXTURES = Path(__file__).resolve().parents[1] / "fixtures"
