@@ -16,7 +16,7 @@ import itertools
 import re
 from collections.abc import Callable, Collection, Iterable, Iterator, Sequence
 from dataclasses import dataclass, field, replace
-from typing import Any
+from typing import Any, NamedTuple
 
 from spellwarden_scan.deadline import TimeLimit
 from spellwarden_scan.package import Package
@@ -2355,11 +2355,60 @@ class _Around:
     starts: list[handed.Start]
     printers: handed.Printers
 
+    def says(self) -> tuple[Any, ...] | None:
+        """All that a text can learn from it. None where a reading also leaves a note in it (`Settings.opened`)."""
+        contents = self.contents
+        return None if contents.past else (self.programs.leaves, contents.files, contents.leaves, self.printers.leaves)
+
+
+class _Read(NamedTuple):
+    """What is asked of a text that was followed, and the starts of other programs it noted."""
+    files: dict[str, Value]
+    hits: dict[tuple[int, str, str], Hit]
+    past: int
+    starts: tuple[handed.Start, ...]
+
+
+def _known(package: Package, around: _Around) -> dict[Any, _Read] | None:
+    """The texts of the package that were followed before, with the same files around them. Each normalised view has most texts once more as they were, and
+    one program is started in the same way from several others."""
+    while (origin := getattr(package, "origin", None)) is not None:
+        package = origin
+    says = around.says()
+    if says is None:
+        return None
+    all_known: list[tuple[Any, dict[Any, _Read]]] = package.shared.setdefault("flow_known", [])
+    held = next((known for said, known in all_known if said == says), None)
+    if held is None:
+        held = {}
+        all_known.append((says, held))
+    return held
+
+
+def _followed_once(state: State, sources: Sequence[textmap.Source], start: handed.Start | None, known: dict[Any, _Read] | None) -> State:
+    """`_followed`, but for a text that is known: it gives what it gave. The key holds all that a reading depends on."""
+    key = (state.path, state.document, state.first_line, state.sections, state.deno, state.made, tuple(state.files.items()), start,
+           tuple((source.path, source.lang, source.kind, source.first_line, source.via, source.nested, source.text) for source in sources))
+    try:
+        read = known.get(key) if known is not None else None
+    except TypeError:  # a value that stands for something without a sum is not looked up
+        read, known = None, None
+    if read is None:
+        noted = len(state.starts)
+        _followed(state, sources, start)
+        if known is not None:
+            known[key] = _Read(dict(state.files), dict(state.hits), state.past, tuple(state.starts[noted:]))
+        return state
+    state.files, state.hits, state.past = dict(read.files), dict(read.hits), read.past
+    state.starts += read.starts
+    return state
+
 
 def _each(package: Package, programs: Sequence[Any], left: dict[str, tuple[Value, str]], files: dict[str, Value], deno: bool, around: _Around, start: handed.Start | None = None,
           kept: dict[str, list[tuple[Value, str]]] | None = None) -> Iterator[Hit]:
     """The flows of these texts, read one by one with the `files` that lie there; `left` gets the downloads they leave behind. `start`: what a
     command of the package gives the program."""
+    known = _known(package, around)
     more = {"programs": around.programs, "starts": around.starts, "contents": around.contents, "printers": around.printers}
     for texts in programs:
         first, whole = texts[0][0], "\n".join((*(source.text for source, _ in texts), *(line for _, lines in texts for line in lines.values())))
@@ -2371,11 +2420,11 @@ def _each(package: Package, programs: Sequence[Any], left: dict[str, tuple[Value
         made = tuple(line for line in whole.splitlines() if _MAKES_PROGRAM.search(line)) if "→" in whole or "⇒" in whole or "➜" in whole else ()
 
         sections = index.heading if index is not None else ()
-        state = _followed(State(first.path, package._is_markdown(first.path), package.meter, first.first_line, sections=sections, deno=deno, made=made, files=dict(files), **more),
-                          [source for source, _ in texts if source.kind != _FORBIDDEN], start)
+        state = _followed_once(State(first.path, package._is_markdown(first.path), package.meter, first.first_line, sections=sections, deno=deno, made=made, files=dict(files), **more),
+                               [source for source, _ in texts if source.kind != _FORBIDDEN], start, known)
         if any(source.kind == _FORBIDDEN for source, _ in texts):  # what runs only with a command that a sentence forbids is shown at low
-            wider = _followed(State(first.path, package._is_markdown(first.path), package.meter, first.first_line, sections=sections, deno=deno, made=made, files=dict(files), **more),
-                              [source for source, _ in texts], start)
+            wider = _followed_once(State(first.path, package._is_markdown(first.path), package.meter, first.first_line, sections=sections, deno=deno, made=made, files=dict(files), **more),
+                                   [source for source, _ in texts], start, known)
             left.update(fetched_files.left_by(wider))
             for key, hit in wider.hits.items():
                 if key not in state.hits and hit.kind in _OF_RUNNING:
