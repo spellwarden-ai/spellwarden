@@ -64,6 +64,7 @@ def pytest_collection_finish(session) -> None:  # noqa: ARG001  pytest names the
 # all three. Every other failure stands at once, and the end of the run names each test that needed more than one attempt.
 ATTEMPTS = 3
 MEASURED_AGAIN = pytest.StashKey[list]()
+_reads_a_clock: dict[Path, bool] = {}
 _CLOCK = re.compile(r"\b(?:perf_counter|monotonic|process_time)\b")
 
 
@@ -97,8 +98,18 @@ def forget_answers() -> None:
         remembered._KEPT.forget()
 
 
+def reads_a_clock(path: Path) -> bool:
+    if path not in _reads_a_clock:
+        _reads_a_clock[path] = _CLOCK.search(path.read_text(encoding="utf-8")) is not None
+    return _reads_a_clock[path]
+
+
 @pytest.hookimpl(wrapper=True)
 def pytest_pyfunc_call(pyfuncitem):
+    # What an earlier test left behind is cleared away before the clock starts: 2.4 million dead objects of one took 1.8 s of the
+    # next one's time.
+    if reads_a_clock(pyfuncitem.path):
+        gc.collect()
     try:
         return (yield)
     except AssertionError as missed:

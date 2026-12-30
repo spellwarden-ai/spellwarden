@@ -108,3 +108,30 @@ def test_nothing_remembered_makes_a_later_attempt_quick():
     forget_answers()
     assert (ask("a text"), len(asked)) == (6, 2)
     assert all(value.cache_info().currsize == 0 for value in cached)
+
+
+@pytest.mark.parametrize(("clock", "left"), [("time.monotonic()", "0"), ("None", "1")])
+def test_what_an_earlier_test_left_is_cleared_away_before_a_test_that_reads_a_clock(tmp_path, clock, left):
+    code, said, _times = run(tmp_path, f"""
+import gc
+import weakref
+
+LEFT = []
+
+
+class Ring:
+    pass
+
+
+def test_a():
+    gc.disable()
+    ring = Ring()
+    ring.itself = ring
+    LEFT.append(weakref.ref(ring))
+
+
+def test_b():
+    {clock}
+    assert sum(ref() is not None for ref in LEFT) == {left}
+""")
+    assert code == 0, said
