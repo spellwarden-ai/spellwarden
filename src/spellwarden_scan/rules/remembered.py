@@ -1,0 +1,73 @@
+"""Answers about a text that are kept while one skill is scanned. Many rules ask the same thing of the same line. What is kept holds text of the
+skill, so it is bounded, and `forget` empties it when the scan ends."""
+from __future__ import annotations
+
+import functools
+import weakref
+from collections.abc import Callable
+from typing import ParamSpec, TypeVar
+
+Answer = TypeVar("Answer")
+Given = ParamSpec("Given")
+_LONGEST = 8000  # characters of a text whose answer is kept
+_MOST = 40_000_000  # characters of all texts that answers are kept for; past it everything is forgotten and kept anew
+_NONE = object()
+
+
+class _Answers(dict[str, object]):
+    """Of one function. Those of an expression that was made for one use go with it."""
+
+    __hash__ = object.__hash__  # type: ignore[assignment]
+    __slots__ = ("__weakref__",)
+
+
+class _Kept:
+    def __init__(self) -> None:
+        self.answers: weakref.WeakSet[_Answers] = weakref.WeakSet()
+        self.room = _MOST
+
+    def forget(self) -> None:
+        for held in list(self.answers):
+            held.clear()
+        self.room = _MOST
+
+
+_KEPT = _Kept()
+
+
+def remembered(ask: Callable[[str], Answer]) -> Callable[[str], Answer]:
+    """`ask`, a function of one text whose answer depends on nothing else and is not changed by who gets it."""
+    held = _Answers()
+    _KEPT.answers.add(held)
+
+    def answer(text: str) -> Answer:
+        found = held.get(text, _NONE)
+        if found is _NONE:
+            found = ask(text)
+            if len(text) <= _LONGEST:
+                _KEPT.room -= len(text) + 100
+                if _KEPT.room < 0:
+                    _KEPT.forget()
+                held[text] = found
+        return found  # type: ignore[return-value]
+
+    return answer
+
+
+def forget() -> None:
+    _KEPT.forget()
+
+
+def forgets(scan: Callable[Given, Answer]) -> Callable[Given, Answer]:
+    """`scan`, after which nothing is kept, whichever way it ends."""
+    @functools.wraps(scan)
+    def scanned(*args: Given.args, **kwargs: Given.kwargs) -> Answer:
+        try:
+            return scan(*args, **kwargs)
+        finally:
+            forget()
+
+    return scanned
+
+
+__all__ = ["forget", "forgets", "remembered"]

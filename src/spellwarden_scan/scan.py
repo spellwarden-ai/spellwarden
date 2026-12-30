@@ -16,6 +16,7 @@ from spellwarden_scan import reviewed as reviewed_lines
 from spellwarden_scan.rules.growth_skl_040 import accepted_notice
 from spellwarden_scan.rules.agent_settings import MAX_HOSTS, host_problem
 from spellwarden_scan.rules.package_sources import MAX_SOURCES, valid_source
+from spellwarden_scan.rules.remembered import forgets
 from spellwarden_scan.rules.textparse import ParserUnavailable
 from spellwarden_scan.a2a import AgentCardDocument
 from spellwarden_scan.a2a_cardhash import CardParts
@@ -107,6 +108,7 @@ class _Kept:
             self.add(finding)
 
 
+@forgets
 def run_rules(rules, subject, *, max_findings: int, max_per_rule: int,
               meter: BudgetMeter | None = None, time_meter: Meter | None = None,
               drop_repeats: bool = False) -> tuple[list[Finding], int]:
@@ -504,6 +506,7 @@ SCAN_KINDS = ("skill", "instructions")
 INSTRUCTION_SKIPPED_RULES = frozenset({"SW-SKL-015", "SW-SKL-031"})
 
 
+@forgets
 def scan_skill_package(files: Mapping[str, bytes], rules: RuleSet, *, root: str = "",
                        executable_paths: Collection[str] = frozenset(), max_findings: int = 500,
                        max_per_rule: int = 100, org_rule_budget: OrgRuleBudget | None = None,
