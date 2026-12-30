@@ -16,6 +16,11 @@ Long skills are scanned faster, and one false alarm in agent cards is gone. SW-A
 
 - SW-A2A-014 no longer reports the joiner that Persian, Arabic, Hindi and other scripts are spelled with, nor a sign that is shown, such as the Arabic number sign. SW-SKL-002 already left them out. An invisible character inside a Latin word, a run of them, or one that shapes nothing is reported as before.
 
+### Rule benchmark
+
+Rule benchmark: no rate got worse than in 2.0.0.
+Rule benchmark: normalisation adds no finding on harmless skills.
+
 ## 2.0.0 (2026-12-30)
 
 This release looks for what a skill does to the machine it runs on, and says in words what it thinks of each skill. New rules report a shell for somebody else, a miner, a service that stays behind, a container with a way out, a secret that is followed from the file to the host it is sent to, code that is downloaded and run, root rights that stay, files that are destroyed, and a command that no file shows. The older skill rules weigh what a line does, so what careful skills do every day no longer looks like an attack. New switches look further, each off by default: at the files a skill fetches, inside the packages you pin, and at what a skill is able to do. The settings of an agent and the containers of its MCP servers are judged too. On a public test set a scan at its new default level fails on 363 of 665 malicious and 39 of 545 harmless skills, and "signs of an attack" went to 46 and 1 of them: rarely wrong, and rarely given. Rules version 2026.12.28.
