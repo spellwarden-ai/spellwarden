@@ -639,6 +639,23 @@ def test_two_names_that_are_masked_to_one_have_a_file_each(tmp_path):
     assert len({review_of(skill(files={name: SCRIPT}), [row(name)]).digest for name in names}) == 1  # so the names are in the key
 
 
+@pytest.mark.parametrize("line, used", [(1, True), (200, True), (230, True), (600, False), (704, False)])
+def test_a_kept_place_stands_in_a_request_that_the_model_had(tmp_path, line, used):
+    """A review that ended at its second request says nothing of a line that only a later one holds."""
+    client = Scripted(ORDINARY, said(verdict="malicious", attack="runs", place="SKILL.md:200", reason="It runs what it was sent."),
+                      ORDINARY)
+    first, _ = one(client, LONG, cache_dir=str(tmp_path))
+    assert first["asked"]["parts_given"] == 2 and (line <= 704 - first["asked"]["page_lines_left_out"]) is used
+    (path,) = tmp_path.iterdir()
+    document = json.loads(path.read_text(encoding="utf-8"))
+    document["categories"][0]["spans"][0]["line"] = line
+    path.write_text(json.dumps(document), encoding="utf-8")
+    entry, _ = one(client, LONG, cache_dir=str(tmp_path))
+    assert entry["cached"] is used and (len(client.asked) == 2) is used
+    if used:
+        assert entry["categories"][0]["spans"][0]["line"] == line
+
+
 def _without(name: str):
     return lambda document: document.pop(name)
 

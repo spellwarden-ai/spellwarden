@@ -11,8 +11,8 @@ read, because no rule marked a place in it. The notice says what the requests of
 the model was given is in the entry: `asked` counts the requests that it had, and what stands in none of these as left out.
 
 A kept result (`--analyze-cache`) is of a whole review and answers one question (`ShortReview.digest`). It is used only with the
-form that a result of this review has, and with places that its requests show. A fault in reading one skill ends the review of
-that skill only.
+form that a result of this review has, and with places that the requests it had show. A fault in reading one skill ends the
+review of that skill only.
 
 `analysis` is imported inside the functions, as every module does that is not itself behind `--analyze`."""
 from __future__ import annotations
@@ -312,7 +312,7 @@ def _read_cache(path: str, key: str, options: AnalyzeOptions, review: ShortRevie
         return None
     if not isinstance(categories, list) or not all(_kept_category(one) for one in categories):
         return None
-    shown = _lines_shown(review)
+    shown = _lines_shown(review.up_to(answered))  # a review that ended early quotes no line of a later request
     if (len({one["id"] for one in categories}) != len(categories)
             or any(one["verdict"] == "issue" for one in categories) != (overall["verdict"] != analyzer.ORDINARY)
             or any(span["line"] not in shown.get(span["path"], ()) for one in categories for span in one["spans"])):
