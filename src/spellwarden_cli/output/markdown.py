@@ -548,7 +548,7 @@ def _analysis(report: Report, medium: str = "cli") -> list[str]:
         lines += ["", f"Beside the skills ({unrated}):" if unrated else "Beside the skills:", "",
                   "| Item | Kind | Model | Result |", "|---|---|---|---|"]
         lines += [f"| {_code_cell(analysis_name(entry))} | {ANALYSIS_KINDS[entry['kind']]} | {_text(entry['model'])} | "
-                  f"{_text('; '.join([result_of(entry) + retried(entry), *label_of(entry), *analysis_not_read(entry)]))} |"
+                  f"{'; '.join(map(_text, [result_of(entry) + retried(entry), *label_of(entry), *analysis_not_read(entry)]))} |"
                   for entry in others[:MAX_ROWS]]
         if len(others) > MAX_ROWS:
             lines += ["", f"{len(others) - MAX_ROWS} more items are in the JSON report."]
