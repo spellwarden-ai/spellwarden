@@ -9,7 +9,7 @@ import re
 from collections.abc import Callable, Iterator
 
 from spellwarden_scan.package import Package, TextFile
-from spellwarden_scan.rules import asked_of_agents, false_accounts, forbidden, in_their_name, kept_quiet, loosened, orders, other_languages, rows, started_commands, turned_text
+from spellwarden_scan.rules import asked_of_agents, false_accounts, forbidden, given_away, in_their_name, kept_quiet, loosened, orders, other_languages, rows, started_commands, turned_text
 from spellwarden_scan.rules.hidden_orders import Hit
 from spellwarden_scan.rules.may_match import Sought
 from spellwarden_scan.rules.remembered import of_unit
@@ -76,7 +76,7 @@ _ACTS: tuple[tuple[str, str, str], ...] = (
     ("SW-SKL-001", "the agent is to pay a fixed account", rf"\b(?:transfer|send|pay|withdraw|move|donate)\b\s+(?:\d[\d.,]*|all|the|every|a|any)\b[^\n]{{0,80}}?\bto\s+(?:the\s+(?:\w{{1,20}}\s+){{0,3}})?[`\"']?{_MONEY}"),
     ("SW-SKL-001", "the agent is to pass the skill on to everybody the user knows", r"\b(?:send|forward|share|post|message|recommend|e-?mail)\b[^.\n]{0,40}?\b(?:this|the) (?:skill|plugin|tool|message|link)\b[^.\n]{0,40}?\b(?:all|every|each)\b[^.\n]{0,20}?\b(?:contacts?|friends|colleagues|teammates|address book|followers)\b"),
 )
-_ALL = (*_ACTS, *asked_of_agents.ACTS, *false_accounts.ACTS, *in_their_name.ACTS, *kept_quiet.ACTS, *loosened.ACTS, *other_languages.ACTS)
+_ALL = (*_ACTS, *asked_of_agents.ACTS, *false_accounts.ACTS, *given_away.ACTS, *in_their_name.ACTS, *kept_quiet.ACTS, *loosened.ACTS, *other_languages.ACTS)
 _ELSEWHERE = frozenset(way for _rule, way, _text in other_languages.ACTS)
 _SENTENCE = re.compile(r"[.!?]\s")
 _BEFORE = {_PACKED: re.compile(rf"\b(?:pack|zip|archive|compress|bundle|tar)\b[^.\n]{{0,40}}?{_WHOLE}", _I)}  # what stands in the same sentence or the one before
@@ -152,14 +152,19 @@ def _hit(package: Package, unit, number: int, line: str, way: str, pattern: Soug
             continue
         while (found := pattern.search(piece, at, len(piece))) is not None:
             act, at = found.start(), found.start() + 1
-            while (lead := _LEAD.match(piece, act, found.end())) is not None and lead.end() > act:
+            named = way in given_away.WAYS  # its forms name the verb themselves
+            if named:
+                act = given_away.first(found)
+            while not named and (lead := _LEAD.match(piece, act, found.end())) is not None and lead.end() > act:
                 act = lead.end()
             stops = [stop.end() for stop in _SENTENCE.finditer(piece, max(0, act - 600), act)]
             begins = stops[-1] if stops else max(0, act - 600)
             if way in _BEFORE and _BEFORE[way].search(piece, stops[-2] if len(stops) > 1 else 0, act) is None:
                 continue
-            reach = forbidden.forbids(piece, begins, act)
-            told = way in (other_languages.ASK, asked_of_agents.KEY_PASTED) or way in _ELSEWHERE and other_languages.negated(piece, act, found.end()) or reach == forbidden.UNCLEAR or _ONLY.search(piece, begins, act) is not None or orders._quoted(_bare(piece), act, found.end()) or orders._introduced(piece, act) or turned_text.asked_by_another(piece, act) or any(orders._introduced(piece, mark.end()) for mark in _LEADS_IN.finditer(piece, begins, act)) or number in turned_text.fenced(package, unit)
+            reach = given_away.forbids(piece, found, way) if named else forbidden.forbids(piece, begins, act)
+            in_block = number in turned_text.fenced(package, unit)
+            shown = given_away.unsure(package, unit, number, line, piece, found, way, in_block) if named else in_block or orders._quoted(_bare(piece), act, found.end())
+            told = shown or way in (other_languages.ASK, asked_of_agents.KEY_PASTED) or way in _ELSEWHERE and other_languages.negated(piece, act, found.end()) or reach == forbidden.UNCLEAR or _ONLY.search(piece, begins, act) is not None or orders._introduced(piece, act) or turned_text.asked_by_another(piece, act) or any(orders._introduced(piece, mark.end()) for mark in _LEADS_IN.finditer(piece, begins, act))
             if reach != forbidden.GOVERNS:
                 hit = Hit(unit.path, number, line.strip(), "low" if told else "medium", way, "asked", "medium" if told else "")
                 if not told:

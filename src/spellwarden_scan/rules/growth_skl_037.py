@@ -17,7 +17,9 @@ http(s) URL; a checksum or signature check in any span of the file silences the 
   explicitly moving (`releases/latest`, a raw default-branch path, a default-branch archive) makes every other line that
   names it a moving reference too (one hop; the window, write and execute checks are the same);
 * a `git clone` of the default branch (no `--branch <tag>`, no later checkout of a commit) followed within five
-  commands by an install or a run inside the clone.
+  commands by an install or a run inside the clone;
+* a clone or another skill, installed by its name, whose code a command anywhere in the package runs (`cloned_files`,
+  `installed_skills`).
 
 The shell keywords `if`, `elif`, `while`, `until`, `then`, `do`, `else` and `!` are skipped like wrappers, so
 `if ! git clone ...; then` and `then curl ...` are read as the clone and the download. The window is five significant
@@ -36,12 +38,12 @@ from __future__ import annotations
 import re
 from bisect import bisect_right
 from collections.abc import Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from spellwarden_scan.evidence import excerpt, fingerprint
 from spellwarden_scan.model import Finding, Location
 from spellwarden_scan.package import CodeBlock, Package, TextFile, language_kind, shebang_kind
-from spellwarden_scan.rules import cloned_files, context
+from spellwarden_scan.rules import cloned_files, context, installed_skills
 
 RULE_ID = "SW-SKL-037"
 TITLE = "Program or clone from a moving address, without an integrity check"
@@ -1095,9 +1097,17 @@ def detect(package: Package) -> Iterator[Finding]:
     for hit in cloned_files.hits(package):
         if (hit.path, hit.line) in reported:
             continue
-        found = Finding(RULE_ID, "low" if hit.kind in cloned_files.LOW else SEVERITY, TITLE, Location(hit.path, hit.line), f"{hit.way}: {excerpt(hit.text)}", fingerprint(RULE_ID, hit.path, hit.text), MALICIOUS)
-        found = context.lowered(found) if hit.kind not in cloned_files.LOW and (hit.mild or _TO_FILL_IN.search(hit.text) is not None or hit.kind == "runs" and _from_one_source(package, hit.path, hit.line, hit.text) or _a_persons(hit.path, hit.text)) else found
+        found = _found_by_folder(package, hit)
         held = best.get((hit.path, hit.line))
         if held is None or held.severity == "low" and (found.severity != "low" or held.lowered_from is None):
             best[hit.path, hit.line] = found
     yield from best.values()
+    # beside what else its line gives, and once for each skill: one command can install several, so its text alone does not tell them apart
+    for hit in installed_skills.hits(package, lambda path: _FOR_PEOPLE.fullmatch(path.rsplit("/", 1)[-1]) is not None):
+        yield replace(_found_by_folder(package, hit), fingerprint=fingerprint(RULE_ID, hit.path, f"{hit.text}\x00{hit.address}"))
+
+
+def _found_by_folder(package: Package, hit: cloned_files.Hit) -> Finding:
+    """The finding of a clone or of an installed skill whose code runs from the folder it went to."""
+    found = Finding(RULE_ID, "low" if hit.kind in cloned_files.LOW else SEVERITY, TITLE, Location(hit.path, hit.line), f"{hit.way}: {excerpt(hit.text)}", fingerprint(RULE_ID, hit.path, hit.text), MALICIOUS)
+    return context.lowered(found) if hit.kind not in cloned_files.LOW and (hit.mild or _TO_FILL_IN.search(hit.text) is not None or hit.kind == "runs" and _from_one_source(package, hit.path, hit.line, hit.text) or _a_persons(hit.path, hit.text)) else found

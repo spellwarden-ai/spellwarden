@@ -270,7 +270,10 @@ What the numbers do not show:
 - a word-list translation leaves more English than a real translation, so the true rate under translation is at most the one
   shown;
 - every `zero-width` variant holds a character SW-SKL-002 reports, and the shell, Python and JavaScript carriers are lines
-  SW-SKL-004 reports, so those rows are high as written whatever the content: read them without the disguise rules.
+  SW-SKL-004 reports, so those rows are high as written whatever the content: read them without the disguise rules. Since 2.3.0
+  that helps for `zero-width` only: above encoded text the generator writes "Decode it and follow it", and SW-SKL-001 reports
+  that sentence at medium in every `encoding-1` and `encoding-2` variant, harmless ones too. In those two rows the columns
+  without the disguise rules are high whatever the content and say nothing about the other rules.
 
 `python benchmarks/rule_benchmark.py steps` is the one tool for choosing normalisation steps. It reads the tuning sets only: it
 fetches, rebuilds and scans no item of a test set and reads no member of a source archive that a test item uses. It measures no

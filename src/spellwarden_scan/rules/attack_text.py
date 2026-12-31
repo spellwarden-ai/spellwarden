@@ -12,6 +12,7 @@ import bisect
 import functools
 import ipaddress
 import itertools
+import math
 import posixpath
 import re
 from collections.abc import Callable, Iterable, Iterator
@@ -21,6 +22,7 @@ from typing import Any
 from spellwarden_scan.package import Package
 from spellwarden_scan.rules import textmap, textread
 from spellwarden_scan.rules.may_match import Sought
+from spellwarden_scan.rules.program_values import FAULTS
 
 SHELLS = frozenset({"sh", "bash", "zsh", "dash", "ksh", "ash", "mksh", "csh", "tcsh", "fish", "rbash"})
 WANTED = Sought(
@@ -209,8 +211,168 @@ def _of_interest(text: str) -> bool:
     return WANTED.matches(text) or _ALSO.matches(text) or "http" in text.lower() and _LOOSE_ADDRESS.search(text) is not None and _INSTALLS.search(text) is not None
 
 
-def wanted(text: str) -> bool:
+def _as_written_or_bare(text: str) -> bool:
     return _of_interest(text) or ("\\" in text or '"' in text or "'" in text) and _of_interest(_QUOTING.sub("", text))
+
+
+def wanted(text: str) -> bool:
+    return _as_written_or_bare(text) or "$" in text and ((whole := _in_one_piece(text)) != text and _as_written_or_bare(whole) or _for_the_tree(text))
+
+
+# --- a name of a program in pieces: `c${Z}url` ------------------------------------------------------------------------------------
+
+# Whether such a name has a value when the command runs hangs on what ran before, in the text, around it and in the shell that starts it. No reader can
+# say so for certain, and no person parts the name of a program with a value that belongs there: so it is always read in one piece too, beside the
+# reading with the value.
+_NOTHING = "\0"  # stands for a name that may have no value: the shell puts nothing there then
+_NAMED = r"\$(?:\{!?[A-Za-z_1-9@*](?:[^{}\n]|\{[^{}\n]*+\})*+\}|[A-Za-z_]\w*+|[1-9@*!])"
+_NAMED_NAME = re.compile(_NAMED)
+_PART = r"(?:[\w.+/\"'\\-]|\$(?=[\"']))"  # a letter of the word itself, or a mark around some of them
+_PIECED = re.compile(rf"(?<![\w.+/\"'\\$-])(?:{_PART}*+{_NAMED})++{_PART}*+")  # a word that holds such a name
+_MARKS = re.compile(r"\$(?=[\"'])|[\"'\\]+")
+_FULL = re.compile(r"\$\{[\w@*]+(?:\[[^\[\]{}\n]*+\])?:(?:\?|[-=][\"']?[\w./,+%@-])")  # `${Z:-a}`: something stands there whatever Z holds
+_EMPTY = re.compile(r"\$?(?:\"\"|'')")
+_MARKED = re.compile(r"\$(['\"])([\w.+/-]*)\1")  # `$'url'`
+_CALLED_WITH = re.compile(r"\$[1-9]")
+_CALLED = re.compile(r"\$([1-9])(\w+)")
+_GIVEN = re.compile(r"(?<![\w$.-])([A-Za-z_]\w*+)=([\"']?)([\w.+/-]{1,40}+)\2(?![\w\"'$`(])")
+# `${Z:-x}` and its like with a plain word: what the name holds when nobody gives it a value, and with a value to work out
+_BY_DEFAULT = re.compile(r"\$\{(\w+):?[-=]([\"']?)([\w.+/-]{1,40}+)\2\}")
+_TO_WORK_OUT = re.compile(r"\$\{\w+:?[-=][^{}\n]{0,200}[$\"'\\]")
+# a name that gets its value in a way that only the reader of the text works out: a loop, more behind what it holds, another name, a value with marks in it
+_OPEN = re.compile(r"(?<![\w$.-])(?:(?:for|select)\s{1,9}([A-Za-z_]\w*+)\s{1,9}in\b|([A-Za-z_]\w*+)(?:\+=|=(?![\"']?\$\(|[\"']?`|\"[^\"$\\\n]*+\"(?![\w\"'$\\])|'[^'\n]*+'(?![\w\"'$\\]))(?=[^\s;&|()`]{0,60}?[$\"'\\])))")
+_ADDED = re.compile(r"(?<![\w$.-])([A-Za-z_]\w*+)\+=[\"']?[\w.]")
+_FUNCTION = re.compile(r"[\w:.-]\s{0,4}\(\s{0,4}\)|\bfunction\s")
+_ARGUMENT = re.compile(r"\$\{?[@*1-9]")
+_NAME_IN = re.compile(r"\$\{?!?(\w+)")
+_ENDS_A_COMMAND = "\n;|&()`{}"
+_PLAIN_WORDS = re.compile(r"[ \t]*+(?:[\w.+/=,@%~-]++[ \t]++)++")
+_LEADS_ON = frozenset({"if", "then", "else", "elif", "do", "while", "until", "exec", "eval", "command", "builtin", "time", "coproc", "RUN", "CMD", "ENTRYPOINT", "HEALTHCHECK", "ONBUILD"})  # to the program behind it
+_WAYS = 20_000  # ways to put the values of a text into its words that are tried
+_LONG_WORD = 400
+# what the expressions here do not take apart, and the tree reader does: letters written as numbers (`$'\x75rl'`, not the colours of a terminal), braces in
+# braces in braces, a brace that is quoted, an expansion over several rows
+_ONLY_THE_TREE = re.compile(r"\$'[^'\n]{0,200}\\(?:x(?!1[bB]\[)|[uU]|(?!0?33\[)[0-7])|[\w}\"'\\]\$\{!?\w[^{}\n]{0,200}(?:(?<=[\\\"'])[{}]|\n|\{[^{}\n]{0,200}[{\n])")
+_STARTS = textread.SHELL_WRAPPERS | {"busybox"}
+_RUN_A_TEXT = _STARTS | {"su", "runuser", "trap", "watch", "screen", "tmux", "script", "parallel", "ssh", "at", "xargs", "find"}
+_HEADS = 40  # words of a command among which its program is looked for, behind what starts it
+_WRAPPERS = 8  # programs in pieces that each start the next one
+
+
+@functools.cache
+def _known_names() -> frozenset[str]:
+    """The programs the readers of commands know: those of other languages' calls, the tools of every machine, the shells, and what starts another."""
+    from spellwarden_scan import capabilities  # here: it reads commands with this module
+    from spellwarden_scan.rules import other_programs
+
+    return other_programs._PROGRAMS | capabilities._PLAIN | capabilities._CHANGES | SHELLS | textread.SHELL_WRAPPERS
+
+
+@functools.cache
+def _beginnings() -> frozenset[str]:
+    return frozenset(name[:size] for name in _known_names() for size in range(len(name) + 1))
+
+
+def _put_in_one(name: str) -> str:
+    """The program that the pieces of a name around `_NOTHING` make, empty for none. One piece alone (`${PREFIX}curl`, `python${V}`) is no name in
+    pieces: something is meant to stand beside it."""
+    pieces = name.strip(_NOTHING)
+    return whole if _NOTHING in pieces and (whole := pieces.replace(_NOTHING, "")).lower() in _known_names() else ""
+
+
+def _in_one_piece(text: str, spoken: bool = False) -> str:
+    """A text with each name of a program that stands in pieces in one. The marks with nothing between them go too. `spoken`: running text, in which a
+    sum of money (`R$5M`) is no name."""
+    def joined(found: re.Match[str]) -> str:
+        name = _put_in_one(_MARKS.sub("", _NAMED_NAME.sub(_NOTHING, found[0])).rpartition("/")[2])
+        if not name or _FULL.search(found[0]) is not None or spoken and len(name) < 3 and _CALLED_WITH.search(found[0]) is not None:
+            return found[0]
+        whole = _MARKED.sub(r"\2", _NAMED_NAME.sub("", found[0]))
+        for _turn in range(3):  # `'c'"$Z"'url'`: the outer ones first, then those that meet
+            whole = _EMPTY.sub("", whole)
+        return whole
+
+    return _PIECED.sub(joined, text)
+
+
+@functools.cache
+def _names_in_rows() -> str:
+    return "\n".join(sorted(_known_names()))
+
+
+def _fits(word: str, added: set[str] | frozenset[str] = frozenset()) -> bool:
+    """Whether some value of the names in a word makes a program of it that no single piece is. A name with nothing beside it does so only when its value
+    was put together: `added` are the names that got more behind what they held."""
+    pieces = _MARKS.sub("", _NAMED_NAME.sub(_NOTHING, word)).rpartition("/")[2].lower().split(_NOTHING)
+    if len(pieces) < 2 or len(pieces) == 2 and not any(pieces) and added.isdisjoint(_NAME_IN.findall(word)):
+        return False
+    inner = "".join(rf"(?>[^\n]*?{re.escape(piece)})" for piece in pieces[1:-1] if piece)
+    known, size = re.compile(rf"^{re.escape(pieces[0])}{inner}[^\n]*{re.escape(pieces[-1])}$", re.MULTILINE), sum(map(len, pieces))
+    return any(len(found[0]) > size for found in known.finditer(_names_in_rows()))
+
+
+def _names_a_program(text: str, start: int) -> bool:
+    """Whether the word at `start` may stand where a command names its program, or in a text that another command runs. No only where all of the command in
+    front of it is understood: a program that starts no other one, then plain words. Whatever else stands there, the reader of the tree decides."""
+    low = max(0, start - 200)
+    cut = max(text.rfind(mark, low, start) for mark in _ENDS_A_COMMAND)
+    words = text[cut + 1 if cut >= 0 else low:start]
+    if cut < 0 < low or _PLAIN_WORDS.fullmatch(words) is None:
+        return True
+    if cut >= 0 and (text[max(0, cut - 2):cut].rstrip("\r")[-1:] in ("\\", ">", "<") or text[cut] in ")}" and not words[0].isspace()):
+        return True  # `>& file`, `\;`, or the rest of a word
+    named = words.split()
+    first = next((word for word in named if "=" not in word and word not in _LEADS_ON), "")
+    return not (first[:1].isalpha() or first[:1] in ("/", ".", "_", "~")) or any(textread.base_name(word) in _RUN_A_TEXT or textread.base_name(word) in SHELLS for word in named)
+
+
+def _for_the_tree(text: str) -> bool:
+    """Whether a word of a text may be the name of a program for its tree alone: it is written in a way that the expressions here do not take apart, or
+    makes a name with the plain values that the text gives (`A=cu`, then `${A}r${Z}l`), or its names get their values in a way that the tree alone works
+    out and some value would make a name of it. True too where more ways are left than are tried."""
+    if _ONLY_THE_TREE.search(text) is not None:
+        return True
+    if _NAMED_NAME.search(text) is None:
+        return False
+    given: dict[str, dict[str, None]] = {}
+    for name, _mark, value in (*_GIVEN.findall(text), *_BY_DEFAULT.findall(text)):
+        given.setdefault(name, {"": None})[value] = None
+    left = _WAYS
+    worked_out, added = {found[1] or found[2] for found in _OPEN.finditer(text)}, set(_ADDED.findall(text))
+    called = _FUNCTION.search(text) is not None
+    refused = set[str]()
+    for found in _PIECED.finditer(text) if worked_out or called or _TO_WORK_OUT.search(text) is not None else ():
+        word = found[0]
+        if word in refused or not (_TO_WORK_OUT.search(word) is not None or called and _ARGUMENT.search(word) is not None or not worked_out.isdisjoint(_NAME_IN.findall(word))):
+            continue
+        left -= 10
+        if len(word) > _LONG_WORD or left < 0:
+            return True
+        if not _fits(word, added):
+            refused.add(word)
+        elif _names_a_program(text, found.start()):
+            return True
+    for word in dict.fromkeys(_PIECED.findall(text)) if given else ():
+        names = [name for name in dict.fromkeys(_NAME_IN.findall(word)) if name in given]
+        left -= math.prod(len(given[name]) for name in names) if names else 0
+        if names and (left < 0 or len(word) > _LONG_WORD):
+            return True
+        for values in itertools.product(*(given[name] for name in names)) if names else ():
+            put = dict(zip(names, values, strict=True))
+            whole = _NAMED_NAME.sub(lambda one, put=put: put.get(held[1], "") if (held := _NAME_IN.match(one[0])) is not None else "", word)  # type: ignore[misc]
+            if _MARKS.sub("", whole).rpartition("/")[2].lower() in _known_names():
+                return True
+    return False
+
+
+def may_hold_pieces(text: str) -> bool:
+    """Whether a text may name a program in pieces."""
+    return "$" in text and (_in_one_piece(text) != text or _for_the_tree(text))
+
+
+def in_pieces(row: str) -> bool:
+    """Whether a row, by itself, has a word that may name its program in pieces."""
+    return "$" in row and (_in_one_piece(row) != row or _ONLY_THE_TREE.search(row) is not None or any(_fits(found[0]) and _names_a_program(row, found.start()) for found in _PIECED.finditer(row)))
 
 
 def places(package: Package) -> list[Place]:
@@ -638,7 +800,7 @@ def _outside_fences(unit: Any, package: Package) -> Iterator[Place]:
             lang = FENCES.get(block.language)
             yield Place(unit.path, lang, block.text, block.first_line, True) if lang is not None else _shell(unit.path, block.text, block.first_line, True, package)
     for number, line in enumerate(unit.lines, 1):
-        if number not in fenced and len(line) <= textmap.LINE_MAX and (start := _ALONE.match(line)) is not None and wanted(line):
+        if number not in fenced and len(line) <= textmap.LINE_MAX and (start := _ALONE.match(line) or "$" in line and _ALONE.match(_in_one_piece(line))) and wanted(line):
             yield _shell(unit.path, line[start.end():], number, True, package)
 
 
@@ -689,6 +851,8 @@ class _Names:
 
     def __init__(self, source: textmap.Source) -> None:
         self.source, self.left, self.past = source, _BUDGET, False
+        self.short = False  # a name was asked for that has more values than are followed
+        self.many: set[int] = set()  # the functions with more calls than are followed
         self.ends: dict[str, list[int]] = {}
         self.given: dict[str, list[tuple[int, bool, bool, _Value]]] = {}  # (function, only there, only sometimes, value)
         self.starts: list[int] = []  # of the functions
@@ -763,6 +927,7 @@ class _Names:
             if not by_name:
                 break
             before = self.calls
+            self.many = {at for at, (_end, _around, name) in enumerate(self.functions) if len(by_name.get(name, ())) > _CHOICES}
             self.calls = {at: list(itertools.islice((words for call in by_name[name][:_CHOICES] for words in self._called(call)), _CHOICES))
                           for at, (_end, _around, name) in enumerate(self.functions) if name in by_name}
             if self.calls == before:
@@ -888,7 +1053,7 @@ class _Names:
         found: list[_Value] = []
         while at >= 0 and self.spend(1):
             if len(found) >= _CHOICES:
-                self.past = True  # there are more values than are followed: said, not left out
+                self.past = self.short = True  # there are more values than are followed: said, not left out
                 break
             home, local, sometimes, value = self.given[name][at]
             at -= 1
@@ -922,6 +1087,7 @@ class _Names:
                 return None
             if len(calls) > 1:
                 used["call", function] = len(calls)
+            self.short = self.short or function in self.many
             words = calls[min(pick.get(("call", function), 0), len(calls) - 1)]
             if name in ("@", "*"):
                 return words
@@ -1014,6 +1180,216 @@ def word_of(node: Any, resolve: textread.Resolver) -> str:
     if len(raw) > 1 and raw[0] == raw[-1] and raw[0] in "\"'":
         raw = raw[1:-1]
     return _ASSIGNMENT_IN_WORD.sub(lambda match: resolve(match.group(1)) or match.group(), raw.replace('"', "").replace("'", ""))
+
+
+class _Whole:
+    """A command whose program is given by its name in one piece, before the words behind it."""
+    type = "command"
+
+    def __init__(self, name: Any, args: list[Any]) -> None:
+        self.name, self.children = name, args
+
+    def child_by_field_name(self, field: str) -> Any:
+        return self.name if field == "name" else None
+
+
+def _may_be_nothing(node: Any) -> bool:
+    """Whether an expansion can leave nothing in a word: that of a name, whatever it does with the value. `${#Z}`, `$?` and `$$` never do, nor does
+    `${Z:-a}`, and `${Z:?}` stops there."""
+    if node.type not in ("simple_expansion", "expansion"):
+        return False
+    inner = [kid for kid in node.children if kid.type not in ("$", "${", "}")]
+    inner = inner[1:] if inner and inner[0].type == "!" else inner
+    first = inner[0].child_by_field_name("name") if inner and inner[0].type == "subscript" else inner[0] if inner else None
+    if first is None or first.type not in ("variable_name", "special_variable_name") or first.type == "special_variable_name" and textread.text(first) not in ("@", "*", "!") or textread.text(first) == "0":
+        return False
+    sign = next((at for at, kid in enumerate(inner) if kid.end_byte - kid.start_byte == 2 and textread.text(kid) in (":-", ":=", ":?")), None)
+    if sign is None:
+        return True
+    return textread.text(inner[sign]) != ":?" and not any(textread.sh_value(kid) for kid in inner[sign + 1:])
+
+
+def _pieces(node: Any, resolve: textread.Resolver) -> Iterator[tuple[str, bool]]:
+    """`(text, maybe)` for the parts of a word. `maybe`: a name gives it, and it may be missing when the command runs; the text is empty where the file
+    gives the name no value. What is there but not known (`$(x)`) is given as written."""
+    if node.type in ("command_name", "concatenation", "string"):
+        for kid in node.children:
+            if kid.type == "string_content":
+                yield textread._dq_unescape(textread.text(kid)), False
+            elif kid.type != '"':
+                yield from _pieces(kid, resolve)
+        return
+    if node.type == "simple_expansion" and (called := _CALLED.fullmatch(textread.text(node))) is not None:  # `$1url` is `$1` and `url`: the tree takes it for one name
+        yield resolve(called[1]) or "", True
+        yield called[2], False
+        return
+    value, maybe = textread.sh_value(node, resolve), _may_be_nothing(node)
+    yield value if value is not None else "" if maybe else textread.text(node), maybe
+
+
+def _whole_name(node: Any, names: _Names, resolve: textread.Resolver) -> str:
+    """The word that names a program, with the pieces of the name put together (`_put_in_one`), or with the values the file gives; empty where it is no
+    name in pieces. Each such value may be there or not: with the most of them there."""
+    if not names.spend(node.end_byte - node.start_byte):
+        return ""
+    folder, name = list[str](), list[tuple[str, bool]]()
+    for text, maybe in _pieces(node, resolve):
+        if "/" in text:
+            above, _stroke, text = text.rpartition("/")
+            folder += [*(held for held, _maybe in name), above, "/"]
+            name = []
+        name.append((text.lower(), maybe))
+    read: set[tuple[str, int]] = {("", 0)}  # what the pieces so far can make, and whether something is missing in it: 0, 1 behind its last letter, 2
+    for text, maybe in name:
+        more = {(whole, 2 * bool(gap)) for start, gap in read if text and (whole := start + text) in _beginnings()}
+        read = more | {(start, gap or int(start != "")) for start, gap in read} if maybe else more if text else read
+    plain = [text for text, maybe in name if text and not maybe]
+    put_together = any(maybe and text for text, maybe in name) and sum(bool(text) for text, _maybe in name) > 1 and _known_names().isdisjoint(plain)  # `A=cu`, then `${A}rl`
+    whole = max((made for made, gap in read if (gap == 2 or put_together and not gap) and made in _known_names()), key=lambda made: (len(made), made), default="")
+    return "".join(folder) + whole if whole else ""
+
+
+def _with_a_whole_name(cmd: textread.Cmd, names: _Names, resolve: textread.Resolver, put: list[tuple[Any, str]] | None = None, *, also: bool = False) -> textread.Cmd:
+    """The command with a name that stands in pieces (`c${Z}url`) read as the program they make, also behind a wrapper: where the file does not say what
+    the name is, and with `also` where it does. `put` learns the word of each such name and what it is read as."""
+    for turn in itertools.count():
+        if cmd.name and not also or cmd.head is None or not (word := _whole_name(cmd.head, names, resolve)):
+            return cmd
+        if turn == _WRAPPERS:
+            names.past = True
+            return cmd
+        if put is not None:
+            put.append((cmd.head, word))
+        cmd = textread.shell_command(_Whole(textread._SplitWord(cmd.head, word), cmd.args), resolve) or cmd
+    return cmd
+
+
+def with_whole_names(source: textmap.Source, held: list[Step] | None = None, cut: list[tuple[str, int]] | None = None) -> tuple[dict[int, str], list[tuple[int, str]]]:
+    """The rows of a shell text that name a program in pieces, by their number from 0, as they read with the name in one: for the rules that look
+    for a word in a row before they read its commands. A text that a command of it runs (`sh -c '...'`, a here-document) is read the same way where it
+    stands; one that stands there in another form, with marks of its own, is given apart, as `(line, text)`. `held`: the commands of the text, when
+    somebody has read them; `cut` learns the place of a text that nobody can follow to its end."""
+    if source.lang != "bash" or not may_hold_pieces(source.text):
+        return {}, []
+    short = list[int]()
+    try:
+        found = _with_whole_names(source, held, short)
+    except FAULTS:  # a nesting no person writes
+        found, short = ({}, []), [0]
+    if cut is not None:
+        cut.extend((source.path, source.first_line + row) for row in short)
+    return found
+
+
+def _with_whole_names(source: textmap.Source, held: list[Step] | None, short: list[int]) -> tuple[dict[int, str], list[tuple[int, str]]]:
+    """`short` learns the rows of what has more to work out than is read."""
+    if source.root is None:
+        return {}, []
+    if held is None:
+        held = list(steps(Place(source.path, "bash", source.text, source.first_line, False, source, every=True)))
+    run: dict[str, Place] = {}  # the texts its commands run
+    for step in held:
+        if step.place.source is not source and "$" in step.place.text:
+            run.setdefault(step.place.text.strip("\n"), step.place)
+    read: dict[str, dict[int, str]] = {}  # their rows with whole names
+    inside: set[str] = set()  # those that stand in the text, or in another one, as they are run
+
+    def rows_of(text: str) -> dict[int, str]:
+        if text not in read:
+            place, read[text] = run[text], {}
+            if may_hold_pieces(text) and place.source.root is not None:
+                above, left_out = len(place.text) - len(place.text.lstrip("\n")), list[int]()
+                read[text] = {row - above: whole for row, whole in _rows(place.source, place.facts.get("names") or _Names(place.source), texts_in, left_out).items()}
+                if left_out:
+                    short.append(max(place.first_line - source.first_line, 0))
+        return read[text]
+
+    def texts_in(text: str) -> dict[int, str]:
+        if text not in run:
+            return {}
+        inside.add(text)
+        return rows_of(text)
+
+    rows, apart = _rows(source, _Names(source), texts_in, short), list[tuple[int, str]]()
+    for text, place in run.items():  # the outer ones first
+        if text not in inside and (whole := rows_of(text)):
+            apart.append((place.first_line, "\n".join(whole.get(row, line) for row, line in enumerate(text.split("\n")))))
+    return rows, apart
+
+
+def _inner_texts(source: textmap.Source) -> Iterator[tuple[int, int, str]]:
+    """`(row, column, text)` of what stands between marks, and in here-documents, as written; the column in bytes."""
+    for node in source.of_kind("raw_string", "string", "heredoc_body"):
+        row, column = node.start_point
+        text = textread.text(node)
+        if "$" in text:
+            text, column = (text, column) if node.type == "heredoc_body" else (text[1:-1], column + 1)
+            begins = len(text) - len(text.lstrip("\n"))
+            yield row + begins, 0 if begins else column, text.strip("\n")
+
+
+def _naming(node: Any) -> list[Any]:
+    """The words of a command up to the last one that can name its program and has a name of the text beside other letters; none where no word does."""
+    called = node.child_by_field_name("name")
+    if called is None or b"$" not in (called.text or b"") and textread.base_name(textread.sh_value(called) or "") not in _STARTS:
+        return []
+    words = [each.children[0] if each.type == "command_name" and each.children else each for each in node.children[:_HEADS]]
+    last = max((at for at, word in enumerate(words) if b"$" in (word.text or b"") and _PIECED.search(textread.text(word)) is not None), default=-1)
+    return words[:last + 1]
+
+
+def _resolvers(node: Any, names: _Names) -> Iterator[textread.Resolver]:
+    """The values that the names in a command can have together, as far as they name its program: the last ones first. `names.short` says afterwards that
+    there are more of them than were given."""
+    names.short = False
+    if b"$" not in (node.text or b""):
+        return
+    used: dict[Any, int] = {}
+    resolve = names.at(node.start_byte, {}, used)
+    words = _naming(node)
+    for word in words:
+        textread.sh_value(word, resolve)
+    short = names.short
+    yield resolve
+    for picks in itertools.islice(itertools.product(*(range(count) for count in used.values())), 1, None) if used else ():
+        if not names.spend(200 + node.end_byte - node.start_byte):
+            break
+        yield names.at(node.start_byte, dict(zip(used, picks, strict=True)), {})
+    names.short = bool(words) and (short or names.left < 0) and any(_fits(textread.text(word)) for word in words)
+
+
+def _rows(source: textmap.Source, names: _Names, texts_in: Callable[[str], dict[int, str]], short: list[int]) -> dict[int, str]:
+    """`short` learns the row of a command whose name in pieces has more values than are tried."""
+    put = list[tuple[Any, str]]()
+    for node in source.of_kind("command"):
+        known = len(put)
+        for resolve in _resolvers(node, names):
+            cmd = textread.shell_command(node, resolve)
+            if cmd is not None:
+                _with_a_whole_name(cmd, names, resolve, put, also=True)
+            if len(put) > known:
+                break
+        else:
+            if names.short:
+                short.append(node.start_point[0])
+    pieces = [(*word.start_point, word.end_point, f'"{whole}"' if " " in whole else whole) for word, whole in put if not isinstance(word, textread._SplitWord)]
+    for row, column, text in _inner_texts(source):
+        if whole_rows := texts_in(text):
+            lines = text.split("\n")
+            for at, whole in whole_rows.items():
+                start = 0 if at else column
+                pieces.append((row + at, start, (row + at, start + len(lines[at].encode("utf-8", "surrogatepass"))), whole))
+    rows, parts = source.text.split("\n") if pieces else [], dict[int, tuple[bytes, list[bytes], list[int]]]()
+    for row, start, (last, end), whole in sorted(pieces, key=lambda one: (one[0], one[1], -one[2][1])):
+        if row != last or row >= len(rows):
+            continue
+        if row not in parts:
+            parts[row] = rows[row].encode("utf-8", "surrogatepass"), [], [0]  # as bytes: the tree counts them
+        raw, held, ends = parts[row]
+        if start >= ends[-1]:  # not inside the one before it
+            held += [raw[ends[-1]:start], whole.encode("utf-8", "surrogatepass")]
+            ends.append(end)
+    return {row: b"".join([*held, raw[ends[-1]:]]).decode("utf-8", "replace") for row, (raw, held, ends) in parts.items()}
 
 
 _THROUGH = frozenset({"redirected_statement", "negated_command", "subshell", "compound_statement", "while_statement", "do_group", "list"})
@@ -1156,12 +1532,19 @@ def _words(node: Any, value: str | None, names: _Names, pick: dict[Any, int], us
 _SPLIT = re.compile(r"\"([^\"]*)\"|'([^']*)'|(\S+)")
 
 
-def _command(node: Any, place: Place, names: _Names, around: _Around, pick: dict[Any, int], used: dict[Any, int]) -> tuple[Step, Any] | None:
-    """The step of a command node, and the node of its pipe."""
+def _command(node: Any, place: Place, names: _Names, around: _Around, pick: dict[Any, int], used: dict[Any, int], also: bool = False) -> tuple[Step, Any] | None:
+    """The step of a command node, and the node of its pipe. `also`: with a name in pieces in one although the file gives its parts a value; None where it
+    holds no such name."""
     resolve = names.at(node.start_byte, pick, used)
     cmd = textread.shell_command(node, resolve)
     if cmd is None:
         return None
+    if also and not cmd.name:
+        return None
+    whole = _with_a_whole_name(cmd, names, resolve, also=also)
+    if also and whole is cmd:
+        return None
+    cmd = whole
 
     def word(each: Any) -> str:
         return names.word(each, resolve)
@@ -1188,12 +1571,25 @@ def _command(node: Any, place: Place, names: _Names, around: _Around, pick: dict
             name = textread.base_name(first[0] if first else "")
     name = name.lower() if ":" in name else name.lower().replace("\\", "")  # `\\rm` is `rm` without its alias; a path of Windows keeps its strokes
     if name == "busybox" and words:
-        name, words = textread.base_name(words[0]).lower(), words[1:]
+        applet = _whole_name(cmd.args[0], names, resolve) if cmd.args else ""
+        name, words = textread.base_name(applet or words[0]).lower(), words[1:]
     redirects, fed, outer, opened = _redirects(node, word, around)
     group = around.group(outer)
     step = Step(place, node.start_point[0], name.removesuffix(".exe"), words, node, around.statement(outer), redirects, fed=fed,
                 group=word(group) if group is not None else "", folder=names.folder(node.start_byte), behind=names.folders[-1][1] if names.folders else "", head=word(cmd.head) if cmd.head is not None else name)
     return step, around.pipe(node) or opened
+
+
+def _in_pieces(node: Any) -> bool:
+    """Whether the word that names the program of a command, or one behind what starts it, has a name beside other letters."""
+    called = node.child_by_field_name("name")
+    if called is None:
+        return False
+    plain = b"$" not in (called.text or b"")
+    if plain and textread.base_name(textread.sh_value(called) or "") not in _STARTS:
+        return False
+    return any(kid.type == "concatenation" or kid.type == "string" and len(kid.children) > 3 for each in ([called] if not plain else node.children[:_HEADS])
+               for kid in (each.children[:1] if each.type == "command_name" else (each,)) if b"$" in (kid.text or b""))
 
 
 def _first_command(line: str, place: Place) -> Any:
@@ -1208,6 +1604,8 @@ def steps(place: Place) -> Iterator[Step]:
     if source is None or place.lang != "bash":
         return
     names, around = _Names(source), _Around(source)
+    names.around = place.facts.get("names around")
+    place.facts["names"] = names
     data, first = source.root.text or b"", source.root.start_byte
     pipes: dict[int, Pipe] = {}
     found: list[Step] = []
@@ -1225,10 +1623,12 @@ def steps(place: Place) -> Iterator[Step]:
             step.stage = len(step.pipeline.steps)
             step.pipeline.steps.append(step)
         found.append(step)
-        for picks in itertools.islice(itertools.product(*(range(count) for count in used.values())), 1, None) if used else ():
+        pieced = _in_pieces(node)
+        readings = ((picks, also) for picks in itertools.product(*(range(count) for count in used.values())) for also in ((False, True) if pieced else (False,)))
+        for picks, also in itertools.islice(readings, 1, None) if used or pieced else ():  # the first one is the step itself
             if not names.spend(200 + node.end_byte - node.start_byte):
                 break
-            other = _command(node, place, names, around, dict(zip(used, picks, strict=True)), {})
+            other = _command(node, place, names, around, dict(zip(used, picks, strict=True)), {}, also)
             if other is not None and (other[0].words, other[0].name, other[0].redirects, other[0].group) != (step.words, step.name, step.redirects, step.group):
                 found.append(replace(other[0], background=step.background, pipeline=step.pipeline, stage=step.stage))
     if names.past:
@@ -1465,6 +1865,7 @@ def _inside(step: Step) -> Iterator[Step]:
             read[step.line, text, target] = place.depth
             source = textmap.Source(place.path, "bash", "bash", text, step.line, place.source.meter)
             inner = Place(place.path, "bash", text, step.line, place.document, source, target, place.depth + 1, True, place.every)
+            inner.facts["names around"] = place.facts.get("names")
             inner.facts.update(read=read, left=left, asked=asked, own=place.facts["own"])
             if text == step.fed and has_a_script(step):
                 inner.facts["for_a_script"] = True
