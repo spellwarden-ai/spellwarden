@@ -698,7 +698,7 @@ def test_the_identity_of_skills_in_the_normal_form_is_pinned():
               "parser_sha256": "1fef99c13a727ac19eb489f5d4d95af507164c2226b7cbaae11290687862ff18"}
     assert json.dumps(measure.analyzer_identity()) == json.dumps(pinned)
     assert measure.analyzer_identity("skill", "normal", None) == pinned
-    for other in (("hooks",), ("skill", "short"), ("skill", "normal", "page-only"), ("skill", "other")):
+    for other in (("settings",), ("hooks", "short"), ("skill", "short"), ("skill", "normal", "page-only"), ("skill", "other")):
         with pytest.raises(ValueError):
             measure.analyzer_identity(*other)
 

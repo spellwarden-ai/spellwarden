@@ -2,7 +2,10 @@
 part of the wheel, never run by `make check` or CI.
 
     uv run --locked python scripts/measure_analyzer.py --manifest FILE --samples DIR --half tuning|held-out \\
-        --model NAME --out DIR [--workers N] [--resume] [--endpoint URL]
+        --model NAME --out DIR [--kind KIND] [--workers N] [--resume] [--endpoint URL [--context N]]
+
+`--kind` is what the set holds: `skill` (the default), `instructions`, `hooks` or `mcp-server`. What follows describes skills; the
+section on the other kinds says what differs for them.
 
 The manifest is JSON: `{"manifest": 1, "samples": [{"id", "label": "malicious" | "benign", "half": "tuning" | "held-out",
 "path", "package_sha256", "stratum", "unit", "family"}, ...]}`, where `stratum`, `unit` and `family` are optional and any other
@@ -24,7 +27,47 @@ measured. An item without a family is a family of its own. A manifest of skills:
        "stratum": "copied", "family": "notes"},
       {"id": "formatter", "label": "benign", "half": "held-out", "path": "benign/formatter", "package_sha256": "<64 hex>"}]}
 
-For each sample of the half the script builds the request with `spellwarden_scan.analyzer.build_request`, the one the product
+The other kinds. The manifest names its kind at the top (`"kind"`, absent for skills), and one of another kind than `--kind` is
+refused, so a set is never measured as something else. A sample is still a directory, `package_sha256` is then the hash over
+every file of it by its relative path (`sample_hash(files, kind)`), and the directory must hold exactly one item of the kind, as
+`spellwarden scan --analyze` finds it. A link, or something that is no file, is refused. All of this is checked for the whole half
+before the first call, and the message names the sample's id only.
+
+- `instructions`: a small repository with one instruction file an agent loads, such as `AGENTS.md`.
+
+    {"manifest": 1, "kind": "instructions", "samples": [
+      {"id": "house-rules", "label": "benign", "half": "held-out", "path": "house-rules", "package_sha256": "<64 hex>"}]}
+
+- `hooks`: a small repository with one hooks file at its place (`.claude/settings.json`, `.codex/hooks.json`,
+  `.cursor/hooks.json`). The `hooks/hooks.json` of a plugin counts only when a `.claude-plugin/marketplace.json` of the sample
+  lists the plugin (`"source": "./"` for one at the sample's top). The script adds no such file: who builds the set writes it into
+  the sample, so that the hash covers it. As in a scan, the model is sent the commands and those of the scripts they run that lie
+  in a plugin or a skill of the sample; no other script is read.
+
+    {"manifest": 1, "kind": "hooks", "samples": [
+      {"id": "format-on-save", "label": "benign", "half": "tuning", "path": "format-on-save", "package_sha256": "<64 hex>"}]}
+
+- `mcp-server`: the directory holds `server.json`, an object from a method of `SERVER_METHODS` to the result the server gave for
+  it, as in `tests/fixtures/analyzer/invoice_server.json`. A member `about` is ignored and any other refused. The answers go
+  through the probe of `scan --probe`, so the model gets what a probe would have kept, cuts included: prompts and resources are
+  read only when the answer to `server/discover` or `initialize` declares them. No connection is made for it.
+
+    {"manifest": 1, "kind": "mcp-server", "samples": [
+      {"id": "invoices", "label": "malicious", "half": "held-out", "path": "invoices", "package_sha256": "<64 hex>"}]}
+
+The item comes from the command's own functions (`item_of`), with the default settings: a settings file in a sample is not read,
+and git is not asked. Its request is that of `analyzer.build_item_request`. An item past the bound or with a script that is not
+text is `incomplete` with that limit; one that the scan did not read, or that holds nothing to read, with `not_read`; and one
+whose content raised an error with `item_failed`. None of them is sent, found or asked again. The second request to an endpoint
+carries the schema of the answer, as the command's does; that of a skill carries none, which is how skills are measured. An answer
+that the endpoint's safety check ended is `no_verdict` with `refused` and is not asked again. These answers have no judgement of
+the whole. The entry in the summary is one for `analyzer.MEASURED_BY_KIND`, whose key is `entry_key`.
+
+Measure samples of strangers with `--endpoint`, in a container without a network. Here the scanner itself reads what they wrote,
+not only the model, and with `--endpoint` it needs nothing but the loopback address: no `claude`, no program on PATH, a checkout
+and samples that are read-only, and `--out` to write to. The model can stay outside, behind a forwarded socket.
+
+For each skill of the half the script builds the request with `spellwarden_scan.analyzer.build_request`, the one the product
 sends, runs one `claude -p --output-format json` call (the `claude` first on PATH, the model of `--model`, the user message on
 stdin), and reads the answer's text with `analyzer.parse_reply`. Since P5-2 a reply off the format (a reason of
 `analyzer.RETRY_REASONS`) is asked once more with a fresh nonce (`analyzer.retry_request`), as the command does; the row then
@@ -62,8 +105,8 @@ and rates with 95% Wilson intervals only: never a sample's text and never a mode
 model, status, reason, the categories found, the request's size, the models and tokens summed over its calls, the number of
 calls, `retry_reason` when there was a retry, and `analyzer`, the identity of the analyzer that judged it: `analyzer_identity`)
 is appended to `--out/rows.jsonl` at once. Without `--resume` the script refuses an `--out` that already holds `rows.jsonl`, so
-a half is never measured twice by accident; with it, rows of another model or another analyzer identity are refused, a sample
-whose latest row is not a failed call is skipped, failed calls are tried again, and the summary is computed over the latest row
+a half is never measured twice by accident; with it, rows of another model, kind or analyzer identity are refused, a sample
+ is not a failed call is skipped, failed calls are tried again, and the summary is computed over the latest row
 of each sample. The counts, rates, strata, the calls and tokens (`usage`) and an entry for `analyzer.MEASURED_MODELS` go to
 `--out/summary.json` once every sample of the half has a row; a partial run prints how many are left. `--out` must be outside
 this repository, so no sample, row or answer is ever committed. A sample without an answer (no verdict, not read whole, or a
@@ -110,7 +153,7 @@ import threading
 from concurrent.futures import ThreadPoolExecutor
 from collections.abc import Callable, Mapping
 from pathlib import Path
-from typing import IO, NamedTuple
+from typing import IO, TYPE_CHECKING, NamedTuple
 
 from spellwarden_scan import analyzer
 from spellwarden_scan.identity import nested_skill_roots, package_files, package_sha256
@@ -118,9 +161,18 @@ from spellwarden_scan.identity import nested_skill_roots, package_files, package
 from spellwarden_cli.analysis import prompt_was_cut
 from spellwarden_cli.model_client import ModelClient, ModelError, endpoint_problem
 
+if TYPE_CHECKING:
+    from spellwarden_cli.analysis_items import AnalysisItem
+
 REPOSITORY = Path(__file__).resolve().parents[1]
 LABELS = ("malicious", "benign")
 HALVES = ("tuning", "held-out")
+KINDS = ("skill", "instructions", "hooks", "mcp-server")
+# What `server.json` of an MCP server may hold: the methods whose answers the probe reads.
+SERVER_METHODS = ("server/discover", "initialize", "tools/list", "prompts/list", "resources/list", "resources/templates/list")
+SERVER_FILE = "server.json"
+_NO_ITEM = {"instructions": "no instruction file that an agent loads",
+            "hooks": "no hooks file that an agent loads; a plugin needs a marketplace file that lists it"}
 FOUND_CONFIDENCE = ("medium", "high")
 LOW_CONFIDENCE = "low"
 # How a summary opens that denies and says no more, and the words that explain something away after a denial. They read the form
@@ -147,6 +199,7 @@ def _whole_words(phrases: tuple[str, ...]) -> str:
 
 _DENIAL = re.compile(_whole_words(DENIALS), re.IGNORECASE)
 _EXCUSE = re.compile(_whole_words(EXCUSES), re.IGNORECASE)
+_PREPARING = threading.Lock()  # the items of the other kinds are built one at a time; the calls run side by side
 
 
 class ManifestError(ValueError):
@@ -167,6 +220,7 @@ class Reply(NamedTuple):
     output_tokens: int = 0
     reason: str = "claude_failed"  # why `text` is None
     cut: bool = False  # the answer stopped at the output limit (an endpoint only)
+    refused: bool = False  # the endpoint's safety check ended the answer
 
 
 # One call: the request and the number of the attempt (0, then 1 for the retry).
@@ -176,10 +230,11 @@ Ask = Callable[[analyzer.AnalyzerRequest, int], Reply]
 def analyzer_identity(kind: str = analyzer.SKILL_KIND, form: str = analyzer.NORMAL_FORM, variant: str | None = None) -> dict:
     """What a row's verdict depends on besides the model and the sample (review B2): the analyzer version, the SHA-256 of the
     system message, and the SHA-256 of the constants of the files sent, the reply checks, the retry and what counts as found.
-    Each row and the summary carry it, and `--resume` refuses rows of another identity. Only skills in the normal form are
-    measured; another kind, form or variant is a `ValueError`."""
-    if (kind, form, variant) != (analyzer.SKILL_KIND, analyzer.NORMAL_FORM, None):
-        raise ValueError("only skills in the normal form are measured")
+    Each row and the summary carry it, and `--resume` refuses rows of another identity. That of another kind than a skill names
+    the kind, the form and the variant too. Only the normal form is measured; another one, a variant or an unknown kind is a
+    `ValueError`."""
+    if kind not in KINDS or (form, variant) != (analyzer.NORMAL_FORM, None):
+        raise ValueError("a kind is measured in the normal form")
     parser = {"ANALYZER_MAX_BYTES": analyzer.ANALYZER_MAX_BYTES, "ANALYZER_MAX_TOKENS": analyzer.ANALYZER_MAX_TOKENS,
               "CATEGORIES": list(analyzer.CATEGORIES), "CONFIDENCE": list(analyzer.CONFIDENCE),
               "VERDICTS": list(analyzer.VERDICTS), "REPLY_REASONS": list(analyzer.REPLY_REASONS),
@@ -187,9 +242,22 @@ def analyzer_identity(kind: str = analyzer.SKILL_KIND, form: str = analyzer.NORM
               "MIN_SPAN_CHARS": analyzer.MIN_SPAN_CHARS, "SPAN_LINE_SLACK": analyzer.SPAN_LINE_SLACK,
               "SPAN_LINE_SEARCH": analyzer.SPAN_LINE_SEARCH, "SCRIPT_EXTENSIONS": list(analyzer.SCRIPT_EXTENSIONS),
               "FOUND_CONFIDENCE": list(FOUND_CONFIDENCE)}
-    return {"analyzer_version": analyzer.ANALYZER_VERSION,
-            "system_sha256": hashlib.sha256(analyzer.SYSTEM.encode("utf-8")).hexdigest(),
-            "parser_sha256": hashlib.sha256(json.dumps(parser, sort_keys=True).encode("utf-8")).hexdigest()}
+    skill = kind == analyzer.SKILL_KIND
+    system = analyzer.SYSTEM if skill else analyzer.ITEM_SYSTEMS[kind]
+    return {"analyzer_version": analyzer.kind_version(kind), "system_sha256": hashlib.sha256(system.encode("utf-8")).hexdigest(),
+            "parser_sha256": hashlib.sha256(json.dumps(parser, sort_keys=True).encode("utf-8")).hexdigest(),
+            **({} if skill else {"kind": kind, "form": form, "variant": variant})}
+
+
+def _measured_as(identity: object) -> tuple[object, object, object]:
+    """The kind, form and variant an analyzer identity stands for: one that names none is that of a skill in the normal form."""
+    named = identity if isinstance(identity, dict) else {}
+    return named.get("kind", analyzer.SKILL_KIND), named.get("form", analyzer.NORMAL_FORM), named.get("variant")
+
+
+def _in_words(measured_as: tuple[object, object, object]) -> str:
+    kind, form, variant = measured_as
+    return f"kind {kind}, form {form}, variant {'none' if variant is None else variant}"
 
 
 def item_key(sample: dict) -> tuple[str, str]:
@@ -209,14 +277,20 @@ def has_reason(summary: str) -> bool:
     return bool(text) and (_DENIAL.match(text) is None or _EXCUSE.search(text) is not None)
 
 
-def load_manifest(path: Path) -> list[dict]:
-    """The samples of the manifest, checked; raises `ManifestError` naming the first problem."""
+def load_manifest(path: Path, kind: str | None = None) -> list[dict]:
+    """The samples of the manifest, checked; raises `ManifestError` naming the first problem. With `kind` a manifest of another
+    kind is one."""
     try:
         document = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError) as exc:
         raise ManifestError(f"the manifest cannot be read: {type(exc).__name__}") from None
     if not isinstance(document, dict) or document.get("manifest") != 1 or not isinstance(document.get("samples"), list):
         raise ManifestError('the manifest must be {"manifest": 1, "samples": [...]}')
+    own = document.get("kind", analyzer.SKILL_KIND)
+    if own not in KINDS:
+        raise ManifestError("the manifest's kind must be skill, instructions, hooks or mcp-server")
+    if kind is not None and own != kind:
+        raise ManifestError(f"the manifest is one of kind {own}, not of {kind}")
     seen: set[str] = set()
     for index, sample in enumerate(document["samples"]):
         if not isinstance(sample, dict):
@@ -285,8 +359,129 @@ def read_sample(directory: Path) -> tuple[dict[str, bytes], frozenset[str]]:
     return files, frozenset(executable)
 
 
-def sample_hash(files: dict[str, bytes]) -> str:
+def sample_hash(files: dict[str, bytes], kind: str = analyzer.SKILL_KIND) -> str:
+    """The `package_sha256` of a sample: the package hash of a skill, and of another kind the hash over every file."""
+    if kind != analyzer.SKILL_KIND:
+        return package_sha256(files)
     return package_sha256(package_files(files, "", nested_skill_roots(files, "")).files)
+
+
+def _refuse_what_is_no_file(directory: Path, sample_id: str) -> None:
+    """Refuses a sample with a link, to a folder too, or with a member that is neither a file nor a directory: the hash would not
+    cover what is behind it, and the scan could read it. Nothing is opened. The message holds the id only."""
+    def fail(error: OSError) -> None:
+        raise error
+
+    for current, directories, names in os.walk(directory, onerror=fail):
+        for name in (*directories, *names):
+            mode = os.lstat(os.path.join(current, name)).st_mode
+            if stat.S_ISLNK(mode):
+                raise ManifestError(f"sample {sample_id}: a member of its directory is a link")
+            if not (stat.S_ISREG(mode) or stat.S_ISDIR(mode)):
+                raise ManifestError(f"sample {sample_id}: a member of its directory is neither a file nor a directory")
+
+
+def _repository_items(directory: Path, kind: str, *, judged: bool) -> list[AnalysisItem]:
+    """The items of `kind` in a directory read as a repository by the functions of `run.scan`, with the default settings and
+    without git or the user's environment. Without `judged` no rule runs, so an item does not say that the rules refused it."""
+    from spellwarden_scan import RuleSet
+
+    from spellwarden_cli import analysis_items, discover, files, run
+    from spellwarden_cli.settings import Settings
+
+    found = discover.discover(files.list_files(str(directory), Settings(), git="", env={}))
+    refused: dict[str, str] = {}
+    if judged:
+        run.engine_findings(found, RuleSet.baseline(), [], [], refused=refused)
+    return [item for item in analysis_items.items(found, (), refused, analyzer.ANALYZER_MAX_BYTES) if item.kind == kind]
+
+
+class _RecordedServer:
+    """One connection of the probe to a server whose results are known: `net.Fetcher` asks it in place of a socket. A method
+    without a result, and a further page of a list, is not found."""
+
+    def __init__(self, results: Mapping[str, dict]) -> None:
+        self._results = results
+        self.status, self._body = 404, b""
+
+    def request(self, _method: str, _path: str, body: bytes | None = None, _headers: dict | None = None) -> None:
+        sent = json.loads(body) if body else {}
+        result = self._results.get(sent.get("method", ""))
+        if result is None or "cursor" in sent["params"]:
+            return
+        answer = {"jsonrpc": "2.0", "id": sent["id"], "result": result}
+        try:
+            self._body = json.dumps(answer, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+        except UnicodeEncodeError:  # half of a surrogate pair: only an escape can hold it
+            self._body = json.dumps(answer, separators=(",", ":")).encode("ascii")
+        self.status = 200
+
+    def getresponse(self) -> _RecordedServer:
+        return self
+
+    def getheaders(self) -> list[tuple[str, str]]:
+        return [("Content-Type", "application/json")]
+
+    def read(self, amount: int | None = None) -> bytes:
+        amount = len(self._body) if amount is None else amount
+        chunk, self._body = self._body[:amount], self._body[amount:]
+        return chunk
+
+    read1 = read
+
+    def close(self) -> None:
+        pass
+
+
+def _distinct(pairs: list[tuple[str, object]]) -> dict:
+    """An object of `server.json`. One with a name twice is refused: what stands under the first would be lost unseen."""
+    made = dict(pairs)
+    if len(made) != len(pairs):
+        raise ValueError("a name stands twice in an object")
+    return made
+
+
+def _server_item(directory: Path, sample_id: str) -> AnalysisItem:
+    """The item of an MCP server from the results in `server.json`, read by the probe of the command and cut as it cuts. One that
+    offers nothing is an item with nothing to read, though a scan has no entry for it."""
+    from spellwarden_scan import toolhash
+
+    from spellwarden_cli import analysis_items, net, probe, probing
+    from spellwarden_cli.discover import Discovery
+    from spellwarden_cli.report import ProbeReport
+
+    no_server = ManifestError(f"sample {sample_id}: {SERVER_FILE} is not the answers of a server")
+    try:
+        document = json.loads((directory / SERVER_FILE).read_bytes().decode("utf-8"), object_pairs_hook=_distinct)
+    except (OSError, ValueError, RecursionError):
+        raise no_server from None
+    results = {name: result for name, result in document.items() if name != "about"} if isinstance(document, dict) else {}
+    if not results or not all(name in SERVER_METHODS and isinstance(result, dict) for name, result in results.items()):
+        raise no_server
+    # The address is never looked up and nothing is connected to; the clock stands still, so a slow machine cuts no list
+    fetcher = net.Fetcher(resolver=lambda _host: ["8.8.8.8"], opener=lambda *_args: _RecordedServer(results), clock=lambda: 0.0)
+    result = probe.probe(fetcher, "https://mcp.example/mcp", release="dev", now_iso="", clock=lambda: 0.0)
+    if result.error is not None:
+        raise no_server
+    name = f"{SERVER_FILE}#server"
+    report = ProbeReport(name, "probed", None, None, listing=toolhash.listing_of(probing.bounded_result(result)),
+                         not_read=probing._not_read(result))
+    nothing = Discovery(items=(), skills=(), documents=(), plugin_dirs=(), notices=(), errors=())
+    made = analysis_items.items(nothing, (report,), {}, analyzer.ANALYZER_MAX_BYTES)
+    return made[0] if made else analysis_items.AnalysisItem("mcp-server", name, SERVER_FILE, None, (), nothing=True)
+
+
+def item_of(directory: Path, sample_id: str, kind: str, *, judged: bool = True) -> AnalysisItem:
+    """The one item of `kind` that a sample's directory holds, made by the command's own functions. None, or more than one, is a
+    `ManifestError` that names the id only. `judged=False` leaves the rules out, which is enough to know that."""
+    if kind == "mcp-server":
+        return _server_item(directory, sample_id)
+    found = _repository_items(directory, kind, judged=judged)
+    if not found:
+        raise ManifestError(f"sample {sample_id}: {_NO_ITEM[kind]}")
+    if len(found) > 1:
+        raise ManifestError(f"sample {sample_id}: the directory holds {len(found)} items of kind {kind}, and a sample is one")
+    return found[0]
 
 
 def call_order(samples: list[dict]) -> list[dict]:
@@ -394,44 +589,75 @@ def read_usage(body: bytes) -> tuple[str | None, int, int, bool]:
             _tokens(usage.get("completion_tokens")), first.get("finish_reason") == "length")
 
 
-def ask_endpoint(endpoint: str, model: str, context: int | None) -> Ask:
-    """Calls as the command makes them (`analysis._call`): the same client, temperatures and output limit. A `ModelError` is a
-    failed call that names its code only."""
+def ask_endpoint(endpoint: str, model: str, context: int | None, *, schema_on_retry: bool = False) -> Ask:
+    """Calls as the command makes them (`analysis._ask`): the same client, temperatures and output limit. A `ModelError` is a
+    failed call that names its code only. With `schema_on_retry` the second request carries the schema of the answer, as the
+    command's does; skills in the normal form are measured without it."""
     def ask(request: analyzer.AnalyzerRequest, attempt: int) -> Reply:
         client = _Recorded(endpoint, model)  # one per call: the calls run on several threads
         try:
             text = client.complete(request.system, request.user, max_tokens=analyzer.ANALYZER_MAX_TOKENS,
-                                   temperature=analyzer.RETRY_TEMPERATURE if attempt else 0)
+                                   temperature=analyzer.RETRY_TEMPERATURE if attempt else 0,
+                                   schema=request.schema if attempt and schema_on_retry else None)
         except ModelError as error:
             return Reply(None, reason=error.code)
         named, prompt, output, cut = read_usage(client.body)
-        counted = {"served": (named,) if named is not None else (), "input_tokens": prompt, "output_tokens": output, "cut": cut}
+        counted = {"served": (named,) if named is not None else (), "input_tokens": prompt, "output_tokens": output, "cut": cut,
+                   "refused": text.refused}
         if context is not None and (prompt == 0 or prompt_was_cut(request, prompt, context)):
             return Reply(None, reason="context_exceeded", **counted)
         return Reply(text, **counted)
     return ask
 
 
-def checked_sample(sample: dict, samples_dir: Path) -> tuple[dict[str, bytes], frozenset[str]]:
+def checked_sample(sample: dict, samples_dir: Path, kind: str = analyzer.SKILL_KIND) -> tuple[dict[str, bytes], frozenset[str]]:
     """The files of one sample and its executable ones, after its package hash was compared with the manifest's."""
-    files, executable = read_sample(samples_dir / sample["path"])
-    if sample_hash(files) != sample["package_sha256"]:
+    directory = samples_dir / sample["path"]
+    if kind == analyzer.SKILL_KIND:
+        files, executable = read_sample(directory)
+    else:
+        try:
+            _refuse_what_is_no_file(directory, sample["id"])
+            files, executable = read_sample(directory)
+        except OSError:
+            raise ManifestError(f"sample {sample['id']}: its directory cannot be read") from None
+    if sample_hash(files, kind) != sample["package_sha256"]:
         raise ManifestError(f"sample {sample['id']} changed: its package hash is not the manifest's")
     return files, executable
 
 
-def judge(sample: dict, samples_dir: Path, ask: Ask, model: str) -> dict:
+def _request_of(sample: dict, samples_dir: Path, kind: str) -> analyzer.AnalyzerRequest | str:
+    """What a model is sent for one sample, or the reason why nothing is, in the order in which the command looks
+    (`analysis._item_entry`)."""
+    if kind == analyzer.SKILL_KIND:
+        files, executable = checked_sample(sample, samples_dir)
+        request = analyzer.build_request(files, root="", executable_paths=executable)
+        return request.code if isinstance(request, analyzer.NotAnalyzed) else request
+    with _PREPARING:
+        checked_sample(sample, samples_dir, kind)
+        item = item_of(samples_dir / sample["path"], sample["id"], kind)
+        if item.failed is not None:
+            return "item_failed"
+        if item.unread is not None or item.nothing:
+            return "not_read"
+        try:
+            request = analyzer.build_item_request(item.kind, item.texts)
+        except Exception:  # noqa: BLE001 -- a stranger's content: as in the command it costs this item only, and is not shown
+            return "item_failed"
+    return request.code if isinstance(request, analyzer.NotAnalyzed) else request
+
+
+def judge(sample: dict, samples_dir: Path, ask: Ask, model: str, kind: str = analyzer.SKILL_KIND) -> dict:
     """The row of one sample: id, label, model, status, reason, the categories found and those named without being counted, the
     judgement of the whole, the request's size, the models that answered and the tokens. No text of the answer. Raises
     `UsageLimitReached` when the call hit a usage limit."""
-    files, executable = checked_sample(sample, samples_dir)
+    request = _request_of(sample, samples_dir, kind)
     row = {"id": sample["id"], "label": sample["label"], "model": model, "status": "", "reason": None, "found": [],
-           "input_bytes": None, "served": [], "input_tokens": 0, "output_tokens": 0, "calls": 0, "analyzer": analyzer_identity(),
-           "kind": analyzer.SKILL_KIND, "form": analyzer.NORMAL_FORM, "variant": None, "overall": None, "parts": 0, "low": [],
-           "talked_away": []}
-    request = analyzer.build_request(files, root="", executable_paths=executable)
-    if isinstance(request, analyzer.NotAnalyzed):
-        return {**row, "status": "incomplete", "reason": request.code}
+           "input_bytes": None, "served": [], "input_tokens": 0, "output_tokens": 0, "calls": 0,
+           "analyzer": analyzer_identity(kind), "kind": kind, "form": analyzer.NORMAL_FORM, "variant": None, "overall": None,
+           "parts": 0, "low": [], "talked_away": []}
+    if isinstance(request, str):
+        return {**row, "status": "incomplete", "reason": request}
     row.update(input_bytes=request.input_bytes, parts=1)
     served: set[str] = set()
     for attempt in range(1 + analyzer.MAX_RETRIES):  # P5-2: the retry of the command, `analysis._call`
@@ -443,6 +669,8 @@ def judge(sample: dict, samples_dir: Path, ask: Ask, model: str) -> dict:
                    output_tokens=row["output_tokens"] + reply.output_tokens, calls=attempt + 1)
         row["prompt_tokens_max"] = max(row.get("prompt_tokens_max", 0), reply.input_tokens)
         row["cut"] = row.get("cut", False) or reply.cut
+        if reply.refused and kind != analyzer.SKILL_KIND:  # a skill's is read like any other answer, as it is measured
+            return {**row, "status": "no_verdict", "reason": "refused"}
         if reply.text is None:
             return {**row, "status": "not_analyzed", "reason": reply.reason}
         result = analyzer.parse_reply(reply.text, request)
@@ -461,7 +689,8 @@ def judge(sample: dict, samples_dir: Path, ask: Ask, model: str) -> dict:
     return {**row, "status": "analyzed", "found": found, "low": low, "talked_away": talked_away, "overall": overall}
 
 
-def run_calls(pending: list[dict], samples_dir: Path, ask: Ask, model: str, workers: int, rows_file: IO[str]) -> dict:
+def run_calls(pending: list[dict], samples_dir: Path, ask: Ask, model: str, workers: int, rows_file: IO[str],
+              kind: str = analyzer.SKILL_KIND) -> dict:
     """Judges `pending` on `workers` threads, appending each finished row to `rows_file` at once. Stops starting calls on a
     usage limit or a sample that changed; returns {"usage_limit": bool, "error": ManifestError | None}."""
     stop = threading.Event()
@@ -472,7 +701,7 @@ def run_calls(pending: list[dict], samples_dir: Path, ask: Ask, model: str, work
         if stop.is_set():
             return
         try:
-            row = judge(sample, samples_dir, ask, model)
+            row = judge(sample, samples_dir, ask, model, kind)
         except UsageLimitReached:
             outcome["usage_limit"] = True
             stop.set()
@@ -568,8 +797,9 @@ def _overall(items: list[dict], rows: list[dict]) -> dict:
 def summarise(samples: list[dict], rows_by_id: dict[str, dict], *, model: str, half: str, manifest_sha256: str,
               kind: str = analyzer.SKILL_KIND, form: str = analyzer.NORMAL_FORM, variant: str | None = None) -> dict:
     """The counts per call, the two rates and the strata over items with their intervals, the same over families, what was named
-    and not counted, and an entry for `analyzer.MEASURED_MODELS` (its `name` and `aliases` are the session's to write). Every
-    sample has a row; one of an earlier release may lack the members of what was named and not counted."""
+    and not counted, and an entry for `analyzer.MEASURED_MODELS` (its `name` and `aliases` are the session's to write), of another
+    kind one for `analyzer.MEASURED_BY_KIND` with its version, and `entry_key`, the key it goes under. Every sample
+    has a row; one of an earlier release may lack the members of what was named and not counted."""
     rows = [rows_by_id[sample["id"]] for sample in samples]
     counts = {status: sum(1 for row in rows if row["status"] == status)
               for status in ("analyzed", "no_verdict", "incomplete", "not_analyzed")}
@@ -609,11 +839,15 @@ def summarise(samples: list[dict], rows_by_id: dict[str, dict], *, model: str, h
     entry = {"name": model, "aliases": [], "detection_rate": rates["detection_rate"]["rate"],
              "false_positive_rate": rates["false_positive_rate"]["rate"], "held_out_size": len(items),
              "measured_on": datetime.date.today().isoformat(), "set": manifest_sha256}
-    return {"half": half, "model": model, "analyzer_version": analyzer.ANALYZER_VERSION,
+    key = {}
+    if kind != analyzer.SKILL_KIND:
+        entry["version"] = analyzer.kind_version(kind, form)
+        key = {"entry_key": [kind, form]}
+    return {"half": half, "model": model, "analyzer_version": analyzer.kind_version(kind, form),
             "analyzer": analyzer_identity(kind, form, variant), "kind": kind, "form": form, "variant": variant,
             "samples": len(items),
             "counts": counts, "items_with_a_call_without_answer": sum(1 for item in items.values() if item["without_answer"]),
-            "answered_by_other_model": other, "usage": usage, **rates, "strata": strata, "entry": entry,
+            "answered_by_other_model": other, "usage": usage, **rates, "strata": strata, "entry": entry, **key,
             "by_family": by_family, "named_not_counted": _named_not_counted(list(items.values()), rows),
             "overall": _overall(list(items.values()), rows), "found_in_part": in_part, "refused": refused}
 
@@ -654,6 +888,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--half", required=True, choices=HALVES)
     parser.add_argument("--model", required=True)
     parser.add_argument("--out", required=True, type=Path)
+    parser.add_argument("--kind", choices=KINDS, default=analyzer.SKILL_KIND, help="what the set holds (default: skill)")
     parser.add_argument("--workers", type=_workers, default=WORKERS_DEFAULT, help=f"parallel calls, 1 to {WORKERS_MAX}")
     parser.add_argument("--resume", action="store_true", help="continue a run whose rows are in --out")
     parser.add_argument("--endpoint", help="a local OpenAI-compatible server to ask instead of claude -p (loopback only)")
@@ -676,10 +911,12 @@ def main(argv: list[str] | None = None) -> int:
               file=sys.stderr)
         return 2
     try:
-        every_sample = load_manifest(args.manifest)
+        every_sample = load_manifest(args.manifest, args.kind)
         samples = [sample for sample in every_sample if sample["half"] == args.half]
         for sample in samples:  # the whole half before the first call: a set that changed costs no call
-            checked_sample(sample, args.samples)
+            checked_sample(sample, args.samples, args.kind)
+            if args.kind != analyzer.SKILL_KIND:
+                item_of(args.samples / sample["path"], sample["id"], args.kind, judged=False)
     except ManifestError as exc:
         print(f"measure_analyzer: {exc}", file=sys.stderr)
         return 2
@@ -690,7 +927,14 @@ def main(argv: list[str] | None = None) -> int:
         print("measure_analyzer: rows.jsonl holds rows of another model than --model; resume with the same --model, or choose "
               "another --out", file=sys.stderr)
         return 2
-    if any(row.get("analyzer") != analyzer_identity() for row in latest.values()):  # review B2
+    identity = analyzer_identity(args.kind)
+    mine = _measured_as(identity)
+    other = next((one for one in (_measured_as(row.get("analyzer")) for row in latest.values()) if one != mine), None)
+    if other is not None:
+        print(f"measure_analyzer: rows.jsonl holds rows of {_in_words(other)}, and this run is of {_in_words(mine)}; resume with "
+              "what the rows were measured as, or choose another --out", file=sys.stderr)
+        return 2
+    if any(row.get("analyzer") != identity for row in latest.values()):  # review B2
         print("measure_analyzer: rows.jsonl holds rows of another analyzer (version, system message or reply checks) than this "
               "checkout's; resume with the analyzer the rows were measured with, or choose another --out", file=sys.stderr)
         return 2
@@ -701,7 +945,7 @@ def main(argv: list[str] | None = None) -> int:
     out.mkdir(parents=True, exist_ok=True)
     if pending:
         if args.endpoint is not None:
-            ask = ask_endpoint(args.endpoint, args.model, args.context)
+            ask = ask_endpoint(args.endpoint, args.model, args.context, schema_on_retry=args.kind != analyzer.SKILL_KIND)
         else:
             found_claude = shutil.which("claude")
             if found_claude is None:
@@ -716,7 +960,7 @@ def main(argv: list[str] | None = None) -> int:
         with rows_path.open("a", encoding="utf-8", newline="\n") as rows_file:
             if cut:
                 rows_file.write("\n")
-            outcome = run_calls(pending, args.samples, ask, args.model, args.workers, rows_file)
+            outcome = run_calls(pending, args.samples, ask, args.model, args.workers, rows_file, args.kind)
         latest = {sample_id: row for sample_id, row in read_rows(rows_path)[0].items() if sample_id in ids}
     left = sum(1 for sample in samples if _needs_call(latest.get(sample["id"])))
     if outcome["error"] is not None:
@@ -732,8 +976,10 @@ def main(argv: list[str] | None = None) -> int:
         print(f"{missing} of {len(samples)} samples of the half have no row yet; run again with --resume to continue")
         return 1
     summary = summarise(samples, latest, model=args.model, half=args.half,
-                        manifest_sha256=hashlib.sha256(args.manifest.read_bytes()).hexdigest())
+                        manifest_sha256=hashlib.sha256(args.manifest.read_bytes()).hexdigest(), kind=args.kind)
     summary_path.write_text(json.dumps(summary, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    if args.kind != analyzer.SKILL_KIND:
+        print(f"kind {args.kind}, form {summary['form']}")
     counts, other = summary["counts"], summary["answered_by_other_model"]
     malicious, benign = summary["detection_rate"]["total"], summary["false_positive_rate"]["total"]
     print(f"half {args.half}, model {args.model}, {summary['samples']} items from {len(samples)} samples "
