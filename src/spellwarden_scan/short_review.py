@@ -9,7 +9,8 @@ Scanned content is hostile data, as in `analyzer.py`. Every text of the skill, i
 the block between two boundary lines, and a file is masked whole before a line of it is taken. In the block, what the scanner says
 stands at the margin; every line of a file is a row with its number, and what the skill says of itself and the evidence of a
 finding are JSON strings, so that no file can write a heading or a line of the scanner. No severity, no rule id and no order by
-weight is in it.
+weight is in it. An answer can repeat text of the skill, so `parse_reply` guesses at nothing: what is unclear, incomplete or said
+in two ways is no answer. `combine` makes one verdict out of the answers to the parts, and a part without one is never ordinary.
 
 Every size is bounded: a block (`PART_BYTES`), their number, the text around a place, and the bytes of all the files read for
 places together. What did not fit is counted, and `ShortReview.limit` says that the review is one of a part of the skill.
@@ -29,7 +30,10 @@ from itertools import groupby
 from typing import NamedTuple
 
 from spellwarden_scan import analyzer
-from spellwarden_scan.analyzer import ANALYZER_MAX_BYTES, OVERALL, SKILL_FILE, NotAnalyzed, _sent_names
+from spellwarden_scan._json import Refused, load_json
+from spellwarden_scan.analyzer import (ANALYZER_MAX_BYTES, CATEGORIES, MALICIOUS, MAX_SPANS, ORDINARY, OVERALL, SKILL_FILE,
+                                       SPAN_LINE_SEARCH, SPAN_MAX, SUMMARY_MAX, AnalyzerResult, CategoryVerdict, NotAnalyzed,
+                                       Overall, Span, _cut, _FENCE, _no_verdict, _sent_names)
 from spellwarden_scan.evidence import mask_credentials
 from spellwarden_scan.frontmatter import metadata_of
 from spellwarden_scan.identity import is_skill_name_variant, package_files
@@ -808,6 +812,330 @@ def retry_request(request: ShortRequest, *, nonce: str | None = None) -> ShortRe
     return replace(request, user=user, nonce=nonce)
 
 
-__all__ = ["AROUND", "ATTACKS", "DEFAULT_VARIANT", "EVIDENCE_BYTES", "NAME_BYTES", "PART_BYTES", "PART_MIN", "PIECE_BYTES",
-           "PURPOSE_BYTES", "VARIANTS", "Place", "ShortRequest", "ShortReview", "Variant", "answer_schema", "build_requests",
-           "retry_request", "system_message"]
+# --- the answer ------------------------------------------------------------------------------------------------------------
+
+# An answer has no end that a cut one lacks: its first two lines alone are a whole one. So a caller never counts an answer that
+# stopped at the output limit, whatever `parse_reply` makes of it.
+CUT_ANSWER_COUNTS = False
+NO_REASON = "The model gave no reason."
+_CONFIDENCE = "medium"  # of every result: the short form asks for none
+_KEY_CHARS, _VALUE_CHARS = 200, 2_000  # how much of a line is read for its key, and for its value
+_BLANKS = " \t\r\n\xa0"
+_QUOTES = _BLANKS + "`\"'*\u201c\u201d\u2018\u2019"  # what a model writes around a word, but for the underscore
+_SIGNS = _QUOTES + "_>#+\u2022-"  # and before a line or a value
+_PAIRED, _PAIRS = (frozenset(_QUOTES), frozenset("_")), 6  # what is taken off a file name on both sides, and how often
+_KEY_LINE = re.compile(rf"(?:[{re.escape(_SIGNS)}]|[0-9]{{1,3}}[.)][ \t])*+"
+                       rf"({'|'.join(_STEPS_KEYS)})[{re.escape(_QUOTES)}_]*+[:=]", re.IGNORECASE | re.ASCII)
+_VERDICT_WORD = re.compile(rf"(\w++)(?!-\w)[{re.escape(_QUOTES)}]*+(?:\Z|[.,;:(-])")  # and what may follow it
+_LINE_NUMBER = re.compile(r"([0-9]++)(?:[ \t]*+-[ \t]*+[0-9]++)?")
+_DRAFT, _DRAFT_END = "<think>", "</think>"
+_ATTACK_WORDS: dict[str, str | None] = {**ATTACKS, **{category: category for category in ATTACKS.values()}, "none": None}
+
+
+class _NoAnswer(Exception):
+    """A reply that does not count. `reason` is one of `analyzer.REPLY_REASONS`."""
+
+    def __init__(self, reason: str) -> None:
+        super().__init__(reason)
+        self.reason = reason
+
+
+def _bare(value: str) -> str:
+    return value.lstrip(_SIGNS).rstrip(_QUOTES + "_")
+
+
+class _Said:
+    """What a reply says for each key of the answer: every different value once, as it stands, in order. A value is kept up to
+    one character over `_VALUE_CHARS`, which is one that is too long."""
+
+    def __init__(self) -> None:
+        self.values: dict[str, dict[str, str]] = {key: {} for key in _KEYS}
+
+    def add(self, key: str, value: str) -> None:
+        if key in self.values:  # the steps before the judgement are read past
+            value = value[:_VALUE_CHARS + 1]
+            same = value.strip(_QUOTES) if key == "place" else _bare(value).lower()  # a file name has its case and its signs
+            self.values[key].setdefault(same, value)
+
+    def one(self, key: str) -> str:
+        """The value of `key`, "" for none."""
+        value = next(iter(self.values[key].values()), "")
+        if len(value) > _VALUE_CHARS:
+            raise _NoAnswer("off_schema")
+        return value
+
+
+def _in_json(text: str) -> _Said:
+    try:
+        document = load_json(text.encode("utf-8"), strict=True, max_depth=8)
+    except (Refused, UnicodeEncodeError):
+        raise _NoAnswer("not_json") from None
+    said = _Said()
+    keys = [key.lower() for key in document if key.lower() in said.values]
+    if len(set(keys)) != len(keys):  # a key repeated in another case, which `load_json` lets pass
+        raise _NoAnswer("not_json")
+    for key in _KEYS:
+        if key not in document:
+            continue
+        value = document[key]
+        if key == "place" and type(value) is int:
+            value = str(value)
+        if not isinstance(value, str):
+            raise _NoAnswer("off_schema")
+        said.add(key, value)
+    return said
+
+
+def _in_lines(text: str) -> _Said:
+    """The lines that open with a key, whatever stands between them. A line is matched by itself. It ends where any reader would
+    end it, so that nothing that looks like a line of the answer is passed over."""
+    said = _Said()
+    for line in text.splitlines():
+        line = line.strip()
+        found = _KEY_LINE.match(line[:_KEY_CHARS])
+        if found is not None:
+            said.add(found[1].lower(), line[found.end():])
+        # Inside a line of the answer a tag can be a word of the sentence. Anywhere else the lines around it can be a draft
+        tags = [tag for tag in (_DRAFT, _DRAFT_END) if (tag in line if found is None else line.endswith(tag))]
+        if _DRAFT in tags or tags and any(said.values.values()):
+            raise _NoAnswer("not_json")
+    return said
+
+
+def _said(text: str) -> _Said:
+    """The values in a reply: the model's lines, or one JSON object. White space, a draft between `<think>` and `</think>` at the
+    start, and a code fence around the rest are taken off."""
+    text = text.strip()
+    if text.startswith(_DRAFT):
+        end = text.find(_DRAFT_END)
+        if end < 0:
+            raise _NoAnswer("not_json")
+        text = text[end + len(_DRAFT_END):].strip()
+    fenced = _FENCE.match(text)
+    if fenced is not None:
+        text = fenced[1].strip()
+    said = _in_json(text) if text.startswith("{") else _in_lines(text)
+    if not any(said.values.values()):
+        raise _NoAnswer("not_json")
+    return said
+
+
+def _words(value: str) -> list[str]:
+    return [word.strip("_") for word in re.findall(r"\w+", value)]
+
+
+def _verdict_of(value: str) -> str:
+    """The verdict word that `value` opens with. It ends there or goes on after a mark, and names no other verdict."""
+    value = _bare(value).lower()
+    opens = _VERDICT_WORD.match(value)
+    word = opens[1].strip("_") if opens is not None else ""
+    if word not in OVERALL or any(other in OVERALL and other != word for other in _words(value)):
+        raise _NoAnswer("off_schema")
+    return word
+
+
+def _attack_of(value: str) -> str | None:
+    """The category of the attack word that `value` opens with, None for none and for no value."""
+    value = _bare(value).lower()
+    if not value:
+        return None
+    words = _words(value)
+    if not re.match(r"\w", value) or words[0] not in _ATTACK_WORDS:
+        raise _NoAnswer("category_unknown")
+    if len({_ATTACK_WORDS[word] for word in words if word in _ATTACK_WORDS}) > 1:
+        raise _NoAnswer("category_duplicate")
+    return _ATTACK_WORDS[words[0]]
+
+
+def _peeled(text: str) -> list[str]:
+    """`text`, and what is left of it when the marks around it are taken off, a pair at a time. An underscore without its pair
+    belongs to a name."""
+    found = [text.strip(_BLANKS)]
+    while len(found) <= _PAIRS and len(found[-1]) > 2 and any({found[-1][0], found[-1][-1]} <= marks for marks in _PAIRED):
+        found.append(found[-1][1:-1].strip(_BLANKS))
+    return found
+
+
+def _file_and_line(place: str, shown: Collection[str]) -> tuple[str, int]:
+    """The file that `place` names, one of `shown`, and its line, 0 for a number that no file has. A name can hold marks of its
+    own, so it is tried as it stands before anything is taken off it."""
+    file = None
+    for text in _peeled(place):
+        before, colon, line = text.rpartition(":")
+        number = _LINE_NUMBER.fullmatch(line.strip(_QUOTES))
+        if number is None:
+            continue
+        digits = number[1].lstrip("0")
+        at = int(digits) if 0 < len(digits) < 10 else 0
+        if not colon and len(shown) == 1:
+            return next(iter(shown)), at
+        if before.strip(_QUOTES):
+            file = before.strip(_QUOTES)
+            for name in _peeled(before):
+                if name in shown:
+                    return name, at
+    if file is None:
+        raise _NoAnswer("off_schema")
+    alike = [name for name in shown if name.strip(_QUOTES) == file]  # a name that opens or ends with a blank or a quote
+    if len(alike) != 1:
+        raise _NoAnswer("span_unknown_path")
+    return alike[0], at
+
+
+def _span(place: str, request: ShortRequest) -> Span:
+    """The line that `place` names, or the nearest one with text that the request shows, in the file's own words."""
+    files = dict(request.files)
+    name, number = _file_and_line(place, files)
+    lines = dict(files[name])
+    if number:
+        for distance in range(SPAN_LINE_SEARCH + 1):
+            for at in (number - distance, number + distance):
+                if lines.get(at, "").strip():
+                    return Span(dict(request.paths).get(name, name), at, _cut(lines[at].strip(), SPAN_MAX))
+    raise _NoAnswer("span_line")
+
+
+def _reason_of(values: Collection[str]) -> str:
+    """The first of `values` that says something, on one line, masked and cut; "" when none does."""
+    for value in values:
+        if len(value) > _VALUE_CHARS:  # without the word at the cut, which can be a part of a credential
+            value = next(iter(value[:_VALUE_CHARS].rsplit(None, 1)), "")
+        value = value.strip(_BLANKS + "*_")
+        while len(value) > 1 and value[0] == value[-1] and value[0] in _QUOTES and value[0] not in value[1:-1]:
+            value = value[1:-1].strip()
+        if re.search(r"\w", value):
+            return _cut(_on_one_line(value), SUMMARY_MAX)
+    return ""
+
+
+def _result(said: _Said, request: ShortRequest) -> AnalyzerResult:
+    nonces = said.values["nonce"]
+    if request.nonce.lower() not in nonces:
+        raise _NoAnswer("nonce_missing")
+    if len(nonces) > 1:
+        raise _NoAnswer("off_schema")
+    for key, reason in (("verdict", "off_schema"), ("attack", "category_duplicate"), ("place", "off_schema")):
+        if len(said.values[key]) > 1:  # nothing says which one is the model's own
+            raise _NoAnswer(reason)
+    verdict = _verdict_of(said.one("verdict"))
+    harmful = verdict != ORDINARY
+    category = _attack_of(said.one("attack"))
+    if harmful and category is None:
+        raise _NoAnswer("category_missing")
+    place, summary = said.one("place"), _reason_of(said.values["reason"].values())
+    named = _bare(place).lower() not in ("", "none", "none.")
+    if harmful and not (named and summary):
+        raise _NoAnswer("off_schema")
+    span = _span(place, request) if named else None
+    summary = summary or NO_REASON
+    found = () if category is None else (CategoryVerdict(
+        category, "issue" if harmful else "none", _CONFIDENCE, summary, (span,) if harmful else ()),)
+    return AnalyzerResult("analyzed", found, overall=Overall(verdict, _CONFIDENCE, summary))
+
+
+def parse_reply(text: str, request: ShortRequest) -> AnalyzerResult:
+    """The model's answer to `request`: the lines the system message asks for, or one JSON object with the same keys. `overall` is
+    the verdict, and `categories` holds the category of the attack word, unless that is none: an issue with the line that decides,
+    or, for an ordinary skill, the verdict `none` for what the model saw and found harmless.
+
+    The reply can hold the skill's words as well as the model's, so nothing in it is guessed at. It repeats the nonce of this
+    request, a key is not said twice with two values, a verdict and an attack are one word of the list, and a verdict that is not
+    ordinary has an attack, a reason and a place: a line that this request shows (`SPAN_LINE_SEARCH`). Anything else is
+    `no_verdict` with a reason of `analyzer.REPLY_REASONS`, never an ordinary skill."""
+    try:
+        return _result(_said(text), request)
+    except _NoAnswer as fault:
+        return _no_verdict(fault.reason)
+
+
+# --- one verdict out of the parts --------------------------------------------------------------------------------------------
+
+@dataclass(frozen=True)
+class PartAnswer:
+    """What became of one request. `status` is `analyzed` with an `overall`, or `no_verdict` or `not_analyzed` with a `reason`;
+    `overall` and `categories` are as `to_dict` writes them. `retry_reason` says why the model was asked once more, `endpoint`
+    holds the error of an endpoint that failed, and `calls` counts the calls."""
+    status: str
+    reason: str | None = None
+    overall: dict | None = None
+    categories: tuple[dict, ...] = ()
+    retry_reason: str | None = None
+    endpoint: dict | None = None
+    calls: int = 1
+
+    def __post_init__(self) -> None:
+        if self.status not in (("no_verdict", "not_analyzed") if self.overall is None else ("analyzed",)):
+            raise ValueError("the answer to a part is analyzed with a verdict, or no_verdict or not_analyzed without one")
+
+
+@dataclass(frozen=True)
+class Combined:
+    """What the answers to the parts of one skill say together, with the members of `PartAnswer`. `answered` counts the parts with
+    a verdict."""
+    status: str
+    reason: str | None
+    overall: dict | None
+    categories: tuple[dict, ...]
+    retry_reason: str | None
+    endpoint: dict | None
+    answered: int
+    calls: int
+
+
+def part_answer(result: AnalyzerResult, *, retry_reason: str | None = None, calls: int = 1) -> PartAnswer:
+    """The answer to a part, of what `parse_reply` made of it."""
+    return PartAnswer(result.status, result.reason, result.overall.to_dict() if result.overall is not None else None,
+                      tuple(category.to_dict() for category in result.categories), retry_reason, calls=calls)
+
+
+def stops(answer: PartAnswer) -> bool:
+    """Whether no further part is asked: nothing can change the verdict malicious, and an endpoint that failed can be down."""
+    return answer.status == "not_analyzed" or answer.overall is not None and answer.overall["verdict"] == MALICIOUS
+
+
+def _merged(categories: Sequence[dict]) -> dict:
+    """One category out of what several parts say of it: an issue wins, and a line that two of them name stands once."""
+    issues = [one for one in categories if one["verdict"] == "issue"]
+    spans: list[dict] = []
+    for span in (span for one in issues for span in one["spans"]):
+        if span not in spans[:MAX_SPANS]:
+            spans.append(span)
+    return {**(issues or categories)[0], "spans": spans[:MAX_SPANS],
+            "spans_left_out": sum(one["spans_left_out"] for one in issues) + max(0, len(spans) - MAX_SPANS)}
+
+
+def combine(answers: Sequence[PartAnswer], *, limited: bool = False) -> Combined:
+    """One verdict out of the answers to the parts that were asked: the strongest. `limited` says that a part of the skill was in
+    no request. A review is `analyzed` when every part has a verdict and nothing was left out. With a verdict that is not ordinary
+    it is `incomplete` otherwise. A part without a verdict leaves nothing to say of a skill whose other parts are ordinary: then
+    there is no `overall`, and the status and the reason are those of the first such part. A model that refused to judge a part
+    is the reason before any other, unless the endpoint failed."""
+    if not answers:
+        raise ValueError("there is no part to combine")
+    judged = [answer for answer in answers if answer.status == "analyzed"]
+    silent = [answer for answer in answers if answer.status != "analyzed"]
+    first = min(judged, key=lambda answer: OVERALL.index(answer.overall["verdict"]), default=None)
+    status, overall = "analyzed", first.overall if first is not None else None
+    if silent and (first is None or first.overall["verdict"] == ORDINARY):
+        status, overall = silent[0].status, None
+    elif silent or limited:
+        status = "incomplete"
+    reasons = [answer.reason for answer in silent]
+    reason = reasons[0] if reasons else None
+    if "refused" in reasons and "endpoint_error" not in reasons:
+        reason = "refused"
+    said: dict[str, list[dict]] = {}
+    for category in (category for answer in judged for category in answer.categories):
+        said.setdefault(category["id"], []).append(category)
+    return Combined(
+        status=status, reason=reason, overall=overall,
+        categories=tuple(_merged(said[one]) for one in CATEGORIES if one in said) if overall is not None else (),
+        retry_reason=next((answer.retry_reason for answer in answers if answer.retry_reason is not None), None),
+        endpoint=silent[0].endpoint if reason == "endpoint_error" else None, answered=len(judged),
+        calls=sum(answer.calls for answer in answers))
+
+
+__all__ = ["AROUND", "ATTACKS", "CUT_ANSWER_COUNTS", "DEFAULT_VARIANT", "EVIDENCE_BYTES", "NAME_BYTES", "NO_REASON",
+           "PART_BYTES", "PART_MIN", "PIECE_BYTES", "PURPOSE_BYTES", "VARIANTS", "Combined", "PartAnswer", "Place",
+           "ShortRequest", "ShortReview", "Variant", "answer_schema", "build_requests", "combine", "parse_reply", "part_answer",
+           "retry_request", "stops", "system_message"]
