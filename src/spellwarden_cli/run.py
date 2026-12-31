@@ -22,7 +22,7 @@ from spellwarden_scan.deadline import Deadline, TimeLimit
 from spellwarden_scan.frontmatter import FrontmatterLimit, metadata_of
 from spellwarden_scan.guardline import hidden_guard
 from spellwarden_scan.identity import is_skill_file
-from spellwarden_scan.model import ConfigDocument, SkillMeta
+from spellwarden_scan.model import ConfigDocument, SkillMeta, SkillScanResult
 from spellwarden_scan.package import ContentLimit, TextLimit
 from spellwarden_scan.rules import SEVERITY_RANK
 from spellwarden_scan.rules.a2a import DELEGATION_RULE_IDS
@@ -556,6 +556,61 @@ def judged_documents(documents: list[ConfigDocument], judge: Callable[[list[Conf
         return [], None
 
 
+MAX_REFUSED = 5  # files of closed folders the engine refuses one by one; then the skill is judged without any of them
+
+
+def _with_closed(skill: SkillPackage, own: SkillScanResult | None, judge: Callable[[SkillPackage], SkillScanResult],
+                 errors: list[Notice], way_out: str, user: bool) -> SkillScanResult:
+    """2.2.0: the verdict on a skill with files of its closed folders (`closed_folders`), which never cost it a finding on its own
+    files: one that the engine refuses is an error and the rest is judged, and where the time ran out, findings were cut off or
+    rules of the organisation did not finish, the skill's own are those of a scan without these files. `own` is that scan, when
+    it was made already. A refusal of the skill's own files is raised as before."""
+    if not skill.closed:
+        return own or judge(skill)
+    rest = skill
+    for count in range(MAX_REFUSED + 1):
+        try:
+            result = judge(rest)
+            break
+        except Exception as exc:  # noqa: BLE001 -- the kinds are told apart below, and any other is raised by the second scan
+            path = getattr(exc, "path", None)
+            if not rest.closed:
+                raise
+            if path not in rest.closed or count == MAX_REFUSED - 1 or (own is not None and isinstance(exc, TimeLimit)):
+                own = own or judge(skill.without(skill.closed))  # raises what is wrong with the skill itself
+                errors.append(_closed_refused(exc, path if path in rest.closed else skill.path, way_out, user))
+                if not isinstance(exc, TimeLimit) and (left := rest.closed - {path}):
+                    errors.append(Notice("unreadable", skill.path, f"{len(left):,} more files in the folders of this "
+                                         "skill that the listing leaves out were not judged for that reason"))
+                return own
+            errors.append(_closed_refused(exc, path, way_out, user))
+            rest = rest.without({path})
+            if own is not None and not rest.closed:
+                return own
+    held = tuple(finding for finding in result.findings if finding.location.path in rest.closed)
+    if not (result.truncated and held) and not (rest.closed and result.org_rules_incomplete):
+        return result  # nothing was cut off, or none of these files took the place of a finding of the skill's own
+    own = own or judge(skill.without(skill.closed))
+    cut = len(result.findings) + result.truncated - len(own.findings) - len(held)
+    return dataclasses.replace(result, findings=(*own.findings, *held), truncated=max(cut, own.truncated, 0))
+
+
+def _closed_refused(exc: Exception, path: str, way_out: str, user: bool) -> Notice:
+    if isinstance(exc, TimeLimit):
+        return Notice("time_limit", path, "the scan's time limit was reached while judging files in the folders that the listing "
+                                          "leaves out; the skill's own files were judged without them, and the scan is "
+                                          "incomplete: " + TIME_WAY_OUT.format("the file"))
+    if isinstance(exc, FrontmatterLimit):
+        return frontmatter_refused(exc, path, way_out)
+    if isinstance(exc, ContentLimit):
+        return content_refused(exc, path, user=user)
+    if isinstance(exc, TextLimit):
+        return text_refused(exc, path)
+    if isinstance(exc, ParserUnavailable):
+        return parser_refused(exc, path)
+    return fault(exc, path)
+
+
 def engine_findings(found: Discovery, rules: RuleSet, notices: list[Notice], errors: list[Notice] | None = None, *,
                     org_budget: Callable[[], OrgRuleBudget] | None = None,
                     way_out: str = FRONTMATTER_WAY_OUT, refused: dict[str, str] | None = None,
@@ -584,17 +639,23 @@ def engine_findings(found: Discovery, rules: RuleSet, notices: list[Notice], err
     findings: list[ReportFinding] = []
     refused_to = errors if errors is not None else notices
     refused = refused if refused is not None else {}
+
+    def judge(skill: SkillPackage, until: Deadline | None = deadline) -> SkillScanResult:
+        return scan_skill_package(
+            skill.judged_files(), rules, root="" if skill.path == "." else skill.path,
+            executable_paths=skill.engine_executable(), nested_roots=skill.nested, markdown_paths=skill.markdown,
+            reviewed=reviewed, on_disk=skill.on_disk, package_sources=package_sources, unlisted=frozenset(skill.caches),
+            vendored=skill.vendored, source_times=skill.source_times,
+            **({"org_rule_budget": org_budget()} if org_budget is not None else {}),
+            **({"deadline": until} if until is not None else {}))
+
+    # 2.2.0: under a time limit the own files of every skill come first, and the files of closed folders have what is left
+    first = deadline is not None or org_budget is not None
+    results: list[tuple[SkillPackage, SkillScanResult]] = []
     for skill in found.skills:
         # a case variant of SKILL.md is read under the engine's SKILL.md key and reported as written (spec 6.5)
         try:
-            result = scan_skill_package(skill.judged_files(), rules, root="" if skill.path == "." else skill.path,
-                                        executable_paths=skill.engine_executable(), nested_roots=skill.nested,
-                                        markdown_paths=skill.markdown, reviewed=reviewed, on_disk=skill.on_disk,
-                                        package_sources=package_sources,
-                                        unlisted=frozenset(skill.caches), vendored=skill.vendored,
-                                        source_times=skill.source_times,
-                                        **({"org_rule_budget": org_budget()} if org_budget is not None else {}),
-                                        **({"deadline": deadline} if deadline is not None else {}))
+            result = judge(skill.without(skill.closed)) if first else _with_closed(skill, None, judge, refused_to, way_out, user)
         except FrontmatterLimit as exc:
             refused[skill.path] = skill.as_written(exc.path) if exc.path else skill.path
             refused_to.append(frontmatter_refused(exc, refused[skill.path], way_out))
@@ -625,6 +686,14 @@ def engine_findings(found: Discovery, rules: RuleSet, notices: list[Notice], err
             refused[skill.path] = skill.path
             refused_to.append(fault(exc, skill.path))
             continue
+        results.append((skill, result))
+    until = deadline
+    if deadline is not None and found.instruction_files:  # these are still to be judged: half of the time is theirs
+        now = deadline.clock()
+        until = dataclasses.replace(deadline, at=now + (deadline.at - now) / 2)
+    for skill, result in results:
+        if first and skill.closed:
+            result = _with_closed(skill, result, lambda some: judge(some, until), refused_to, way_out, user)
         if result.org_rules_incomplete and errors is not None:
             errors.append(connected.org_rules_incomplete_error(result.org_rules_incomplete, skill.path))
         refused_to.extend(program_unread(skill.as_written(path)) for path in result.programs_unread)

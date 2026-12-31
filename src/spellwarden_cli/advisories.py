@@ -302,18 +302,22 @@ def _named_in_text(found: Discovery, listed: advisories.Advisories, errors: list
     for skill in found.skills:
         root = "" if skill.path == "." else skill.path
         nested = tuple(f"{inner}/" for inner in skill.nested)
-        files = {path: content for path, content in skill.judged_files().items() if not path.startswith(nested)}
-        try:
-            for hit, finding in scan_listed_addresses(files, listed, root=root, markdown_paths=skill.markdown,
-                                                      executable_paths=skill.engine_executable(), deadline=deadline):
-                path = skill.as_written(finding.location.path)
-                if path != finding.location.path:
-                    finding = advisories.finding(hit, path, finding.location.line)
-                yield hit, ReportFinding(finding, skill.path)
-        except TimeLimit as error:
-            stopped(error, skill.path, "skill")
-        except _REFUSED:
-            continue  # the scan refused this skill already, and says so
+        own = skill.without(skill.closed).judged_files()
+        # 2.2.0: each file of a closed folder is looked at alone, so that one the engine refuses costs the skill nothing
+        for judged in (own, *({path: skill.caches[path]} for path in sorted(skill.closed))):
+            files = {path: content for path, content in judged.items() if not path.startswith(nested)}
+            try:
+                for hit, finding in scan_listed_addresses(files, listed, root=root, markdown_paths=skill.markdown,
+                                                          executable_paths=skill.engine_executable(), deadline=deadline):
+                    path = skill.as_written(finding.location.path)
+                    if path != finding.location.path:
+                        finding = advisories.finding(hit, path, finding.location.line)
+                    yield hit, ReportFinding(finding, skill.path)
+            except TimeLimit as error:
+                stopped(error, skill.path, "skill")
+                break
+            except _REFUSED:
+                continue  # the scan refused this skill or this file already, and says so
     for instruction in found.instruction_files:
         own = frozenset({instruction.path})
         try:

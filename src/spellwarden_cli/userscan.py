@@ -44,7 +44,7 @@ from spellwarden_scan.containers import document_name, package_over
 from spellwarden_scan.model import ConfigDocument
 from spellwarden_scan.relpath import UnsafePath, contain
 
-from spellwarden_cli import advisories, clients, dependency_folders, details, instruction_files, userdocs
+from spellwarden_cli import advisories, clients, closed_folders, dependency_folders, details, instruction_files, userdocs
 from spellwarden_cli.discover import _DOCUMENT_MESSAGES, Discovery, InstructionFile, Item, SkillPackage
 from spellwarden_cli.files import FILE_MAX, SKIP_DIRS, source_times, tracked_paths, work_tree_top
 from spellwarden_cli.report import LockState, Notice, Report, ReportFinding
@@ -147,6 +147,7 @@ class _Home:
         self.notices: list[Notice] = []
         self.errors: list[Notice] = []
         self.vendored = dependency_folders.Budget()
+        self.looked = closed_folders.Budget()
         self.done: dict[str, list[str]] = {}  # each real path read -> the item paths it gave
         self.current: list[str] | None = None
         self.roots: dict[str, set[str]] = {client: set() for client in clients.CLIENTS}
@@ -840,13 +841,19 @@ class _Home:
         root = self.real_home if dependency_folders.inside(real, self.real_home) else real
         vendored = dependency_folders.Read() if self.inventory else dependency_folders.read(
             real, shown, self.vendored, root=root, user=True)
-        self.notices.extend(vendored.notices)
+        closed = closed_folders.Read() if self.inventory else closed_folders.read(
+            real, shown, files, self.looked, root=root, known=caches.__contains__, user=True)
+        caches = {**caches, **closed.files}
+        on_disk |= frozenset(closed.files)
+        self.errors.extend(closed.unsaid(vendored.errors))
+        self.notices.extend(closed.notices(vendored.notices))
         self.errors.extend(vendored.errors)
         self.skills[shown] = SkillPackage(shown, posixpath.basename(shown), files,
                                           frozenset(path for path, _, executable in members if executable), plugin,
                                           caches=caches, on_disk=on_disk, source_times=times, left_out=tuple(left_out),
-                                          vendored=vendored.files,
-                                          work_tree=self.work_tree(real))
+                                          vendored={path: content for path, content in vendored.files.items()
+                                                    if path not in closed.files},
+                                          work_tree=self.work_tree(real), closed=frozenset(closed.files))
         self.item("skill", shown, posixpath.basename(shown), client, plugin=plugin, on_disk=len(on_disk),
                   unlisted=len(caches))
         if self.current is not None:

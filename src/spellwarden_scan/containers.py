@@ -113,6 +113,8 @@ _OOXML_TYPES = ("application/vnd.openxmlformats-officedocument.", "application/v
                 "application/vnd.ms-powerpoint.", "application/vnd.ms-visio.")
 _OOXML_MAIN = ("word/document.xml", "ppt/presentation.xml", "xl/workbook.xml", "visio/document.xml")
 _EXECUTABLE_MAGIC = (b"\x7fELF", b"MZ", b"\xcf\xfa\xed\xfe", b"\xce\xfa\xed\xfe", b"\xca\xfe\xba\xbe")
+_MORE_RUNNABLE = (".cjs", ".tsx", ".jsx", ".mts", ".cts", ".php", ".lua", ".ksh", ".fish", ".pyw", ".pyz", ".whl", ".jar", ".exe",
+                  ".dll", ".so", ".dylib", ".node", ".wasm")
 _JUNK = re.compile(r"(^|/)(__MACOSX/|\.DS_Store$|Thumbs\.db$|\[trash\]/)")
 
 
@@ -467,6 +469,15 @@ def _kind(names: set[str], small: dict[str, bytes]) -> tuple[str, str]:
 # Spec 8.2: "a shebang line ... in its first 64 bytes" (verification r4 X42, B8): a line that starts with `#!` anywhere in the
 # head, after a byte-order mark or blank lines too (`sh FILE` runs such a file), not only at byte 0
 _SHEBANG_LINE = re.compile(rb"(?:\A(?:\xef\xbb\xbf)?|\n)[ \t\r\n]*#!")
+
+
+def runs_or_unpacks(name: str, head: bytes) -> bool:
+    """2.2.0: whether a file is a program or an archive, by its ending or by its first bytes (512 are enough)."""
+    lowered = name.lower()
+    if lowered.endswith((*_RUNNABLE_EXTENSIONS, *_ARCHIVE_NAMES, *_MORE_RUNNABLE)):
+        return True
+    return (head.startswith((_LOCAL, *_EXECUTABLE_MAGIC)) or _SHEBANG_LINE.match(head) is not None
+            or any(head[offset:].startswith(magic) for _name, offset, magic in _OTHER_MAGIC))
 
 
 def _runnable(head: Head) -> bool:

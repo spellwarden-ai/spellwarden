@@ -46,6 +46,8 @@ Since 2.0.0:
 
 Since 2.1.0 long skills, and repositories whose skills start each other's programs, are scanned faster with the same findings, and SW-A2A-014 no longer reports the joiner that Persian, Arabic, Hindi and other scripts are spelled with.
 
+Since 2.2.0 the files that a skill uses in its `.git`, `__pycache__`, `node_modules`, `.venv` or `venv` are judged by every rule ([What a scan reads](docs/what-a-scan-reads.md)).
+
 Outside this repository, a [VS Code extension](https://spellwarden.ai/docs/vscode-extension?utm_source=github&utm_medium=readme&utm_campaign=roadmap) shows findings when agent content is saved, and a [GitHub App](https://spellwarden.ai/docs/github-app?utm_source=github&utm_medium=readme&utm_campaign=roadmap) checks pull requests without a workflow file.
 
 Anyone can report a miss, a false alarm or a new pattern with an issue form, and a working bypass goes to private reporting ([CONTRIBUTING.md](CONTRIBUTING.md#report-a-miss-a-false-alarm-or-a-new-pattern)). Each accepted sample is a test in [`fixtures/community/`](fixtures/community/README.md) and a row of the rule benchmark's own marked set, which is never mixed into its fixed sets, and a thread per release in GitHub Discussions lists the rules that changed.

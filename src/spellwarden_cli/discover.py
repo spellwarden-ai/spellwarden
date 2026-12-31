@@ -12,7 +12,7 @@ import posixpath
 import re
 import stat
 import sys
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from typing import NamedTuple
 
@@ -34,7 +34,7 @@ from spellwarden_scan.identity import is_skill_name_variant as _is_skill_name_va
 from spellwarden_scan.relpath import UnsafePath, contain
 
 from spellwarden_cli import (
-    dependency_folders, framework_code, instruction_files, manifest_files, nested_repositories, paths, userdocs)
+    closed_folders, dependency_folders, framework_code, instruction_files, manifest_files, nested_repositories, paths, userdocs)
 from spellwarden_cli.files import FILE_MAX, SKIP_DIRS, FileEntry, FileSet, inside_installed, source_times
 from spellwarden_cli.report import Notice
 
@@ -138,6 +138,13 @@ class SkillPackage:
     # 1.49.0: the scripts of the skill's dependency folders that can hold a payload (`dependency_folders.read`), judged by
     # SW-SKL-004 alone and in no hash
     vendored: dict[str, bytes] = field(default_factory=dict, hash=False)
+    # 2.2.0: the paths of `caches` that `closed_folders.read` gave
+    closed: frozenset[str] = frozenset()
+
+    def without(self, paths: Collection[str]) -> SkillPackage:
+        """The skill without these files of its closed folders."""
+        return replace(self, caches={path: content for path, content in self.caches.items() if path not in paths},
+                       on_disk=self.on_disk - frozenset(paths), closed=self.closed - frozenset(paths))
 
     def engine_key(self) -> str:
         """The key the engine reads the skill file under (`frontmatter.skill_md_path`)."""
@@ -2084,7 +2091,7 @@ def _skills(builder: _Builder, plugin_of_dir: dict[str, str], deadline: Deadline
     entries = builder.entries
     directories = sorted({posixpath.dirname(p) or "." for p in builder.paths if _is_skill_file(p)})
     packages: list[SkillPackage] = []
-    budget = dependency_folders.Budget()
+    budget, looked = dependency_folders.Budget(), closed_folders.Budget()
     for directory in directories:
         if deadline is not None and deadline.expired():
             builder.errors.append(Notice("time_limit", directory, _SKILL_TIME))
@@ -2101,6 +2108,14 @@ def _skills(builder: _Builder, plugin_of_dir: dict[str, str], deadline: Deadline
         files = _read_all(builder, members)
         if len(builder.errors) != before:
             continue  # an unreadable member makes the skill an item error, not a partial scan
+        closed = closed_folders.Read()
+        if selected is not None and builder.fileset.index is None:  # 2.2.0; `--staged` judges the index
+            closed = closed_folders.read(
+                _on_disk_path(builder.fileset.root, directory) if directory != "." else builder.fileset.root,
+                "" if directory == "." else directory, files, looked, root=builder.fileset.root, known=builder.paths.__contains__,
+                selected=selected, left_out=left_out or (lambda _folder: False), nested=frozenset(nested).__contains__,
+                deadline=deadline, top=directory == "." and builder.fileset.git_listed and not builder.fileset.repo_prefix)
+            caches = {**caches, **closed.files}
         if deadline is not None and deadline.expired():
             builder.errors.append(Notice("time_limit", directory, _SKILL_TIME))
             continue
@@ -2123,19 +2138,20 @@ def _skills(builder: _Builder, plugin_of_dir: dict[str, str], deadline: Deadline
         # one skill file per directory: two names that fold alike are a `case_collision` and left out of the set
         variant = next((p for p in members if posixpath.dirname(p) == directory and _is_loaded_variant(p)), None)
         vendored = {} if selected is None else _vendored(builder, directory, nested, budget, deadline, selected,
-                                                         left_out or (lambda _folder: False))
+                                                         left_out or (lambda _folder: False), closed)
         packages.append(SkillPackage(directory, name, files, frozenset(p for p in members if entries[p].executable), plugin,
                                      links=_directory_links(builder, directory, inside),
                                      directories=_link_directories(builder, directory, inside),
                                      variant=variant, own=frozenset(p for p in members if p in builder.own), nested=nested,
                                      targets=frozenset(builder.targets[p] for p in members if p in builder.targets),
-                                     caches=caches, on_disk=on_disk, source_times=times, vendored=vendored))
+                                     caches=caches, on_disk=on_disk, source_times=times, vendored=vendored,
+                                     closed=frozenset(closed.files)))
     return packages
 
 
 def _vendored(builder: _Builder, directory: str, nested: tuple[str, ...], budget: dependency_folders.Budget,
               deadline: Deadline | None, selected: Callable[[str], bool],
-              left_out: Callable[[str], bool]) -> dict[str, bytes]:
+              left_out: Callable[[str], bool], closed: closed_folders.Read) -> dict[str, bytes]:
     """1.49.0: what `dependency_folders` reads of the skill at `directory`. `--staged` judges the index, which lists every file.
     The folder of a skill that is the top of a git work tree is the project's own (`dependency_folders.unread`)."""
     fileset = builder.fileset
@@ -2143,16 +2159,17 @@ def _vendored(builder: _Builder, directory: str, nested: tuple[str, ...], budget
         return {}
     inner = frozenset(nested)
     if directory == "." and fileset.git_listed and not fileset.repo_prefix:
-        builder.notices.extend(dependency_folders.unread(fileset.root, builder.paths.__contains__, left_out, inner.__contains__,
-                                                         deadline))
+        builder.notices.extend(closed.notices(dependency_folders.unread(fileset.root, builder.paths.__contains__, left_out,
+                                                                        inner.__contains__, deadline)))
+        builder.errors.extend(closed.errors)
         return {}
     found = dependency_folders.read(_on_disk_path(fileset.root, directory) if directory != "." else fileset.root,
                                     "" if directory == "." else directory, budget, root=fileset.root,
                                     known=builder.paths.__contains__,
                                     selected=selected, left_out=left_out, nested=inner.__contains__, deadline=deadline)
-    builder.notices.extend(found.notices)
-    builder.errors.extend(found.errors)
-    return found.files
+    builder.notices.extend(closed.notices(found.notices))
+    builder.errors.extend((*found.errors, *closed.unsaid(found.errors)))
+    return {path: content for path, content in found.files.items() if path not in closed.files}
 
 
 def _items(builder: _Builder, skills: list[SkillPackage], plugin_items: list[Item],
