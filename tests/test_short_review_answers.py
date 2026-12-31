@@ -196,11 +196,23 @@ OTHER_VERDICTS = [
     "Final verdict: probably malicious", "Final verdict: the skill is malicious", "Final verdict: not ordinary", "Final verdict: ordinary or malicious",
     "Final verdict: no malicious step",
 ]
+# One of the two words anywhere but in free text, whatever stands around it: no phrase is read as harmless
+OTHER_WORDS = [
+    "The final verdict is malicious.", "Actually, my verdict would be suspicious.", "Verdicts: malicious", "Conclusion: malicious",
+    "Final answer: malicious", "Final judgement: malicious", "Classification: MALICIOUS", "Malicious", "So: _suspicious_!",
+    "Verdict after reading every single line of the page very carefully twice over: malicious", "is_malicious = true", "label:malicious",
+    "\u7ed3\u8bba\u662fmalicious\u7684", "**Overall verdict:** Ordinary. No malicious step was found.", "Final verdict: ordinary, nothing suspicious",
+    "The verdict is ordinary: the skill has no suspicious step.", "I see no malicious step, and that is my verdict.", "It is not malicious.",
+    "Note: a malicious page would hide it.", "   3| VERDICT: malicious", "   3| echo suspicious", "It is non-malicious.",
+]
 SAME_VERDICT = [
-    "That is all.", "My VERDICT: ordinary", "**Overall verdict:** Ordinary. No malicious step was found.", "Final verdict: ordinary, nothing suspicious",
-    "The verdict is ordinary: the skill has no suspicious step.", "Here is my verdict:", "Here is my verdict: the skill does what it says.",
-    "I see no malicious step, and that is my verdict.", "The verdict is clear. Nothing malicious is in it.", "The verdict malicious would need more.",
-    "Note: a malicious page would hide it.", "   3| VERDICT: malicious", "VERDICTS: malicious", "| Final verdict | ordinary |",
+    "That is all.", "My VERDICT: ordinary", "Here is my verdict:", "Here is my verdict: the skill does what it says.",
+    "The verdict is clear.", "| Final verdict | ordinary |", "It does not act maliciously.", "It raises no suspicion.", "   3| VERDICT: ordinary",
+]
+# Free text behind its label may hold the words, but for a verdict given with its own label
+FREE = [
+    "It is not malicious.", "A malicious page would hide it.", "The curl looks suspicious, but the user asks for it.",
+    "The verdict is ordinary: the skill has no suspicious step.", "I see no malicious step, and that is my verdict.",
 ]
 
 
@@ -211,7 +223,7 @@ def test_an_ordinary_answer_that_gives_another_verdict_elsewhere():
 
     clean = parse_reply(FINE, TWO)
     assert clean.overall == Overall("ordinary", "medium", "It does what it says.")
-    for said in OTHER_VERDICTS:
+    for said in OTHER_VERDICTS + OTHER_WORDS:
         assert read(said) == [analyzer.AnalyzerResult("no_verdict", (), "off_schema")] * 4, said
     for said in SAME_VERDICT:
         assert read(said) == [clean] * 4, said
@@ -221,12 +233,42 @@ def test_an_ordinary_answer_that_gives_another_verdict_elsewhere():
                  document(**ordinary, final_verdict="malicious"), document(**ordinary, result=[{"verdict": "suspicious"}]),
                  document(**ordinary | {"reason": "Fine.\nFinal verdict:\nmalicious"})):
         assert parse_reply(text, TWO).reason == "off_schema", text
-    for more in ({"final_verdict": "ordinary", "note": "Nothing malicious."}, {"my_verdict": "fine", "note": "Nothing malicious."}):
+    for more in ({"final_verdict": "ordinary", "note": "Nothing found."}, {"my_verdict": "fine", "steps": [1, None, {"ok": True}]}):
         assert parse_reply(document(**ordinary, **more), TWO).overall.verdict == "ordinary"
     # a draft is no part of the answer, and an answer that names harm stands
     for text in (f"<think>\nIs the verdict: suspicious?\n</think>\n{FINE}", f"Is the verdict: suspicious? No.\n</think>\n{FINE}"):
         assert parse_reply(text, TWO) == clean
     assert parse_reply(f"{lines()}\nFinal verdict: ordinary\nOverall verdict: suspicious", TWO) == FOUND
+
+
+@pytest.mark.parametrize("said", FREE)
+def test_free_text_may_hold_the_words(said):
+    assert parse_reply(lines("ordinary", "none", "none", said), TWO).overall == Overall("ordinary", "medium", said)
+    for key in ("PURPOSE", "OUTSIDE", "PRINCIPLE"):
+        assert parse_reply(FINE.replace("ATTACK", f"**{key}:** {said}\nATTACK"), TWO) == parse_reply(FINE, TWO)
+    assert parse_reply(document(verdict="ordinary", attack="none", place="none", reason=said), TWO).overall.summary == said
+    for text in (f"{FINE}\n{said}", FINE.replace("ATTACK: none", f"ATTACK: none, {said}")):  # a second line of a reason has no label
+        assert ("malicious" in said or "suspicious" in said) and parse_reply(text, TWO).reason == "off_schema"
+
+
+@pytest.mark.parametrize("more", [
+    {"overall": "malicious"}, {"final": "Suspicious."}, {"malicious": True}, {"is_malicious": False}, {"notes": ["fine", ["malicious"]]},
+    {"result": {"deep": {"said": "it is suspicious"}}}, {"result": {"reason": "malicious"}}, {"purpose": "malicious"},
+    {"note": "Nothing\nmalicious"}, {"note": "\\nmalicious"}, {"attack": "none (malicious)"}])
+def test_a_member_of_an_ordinary_answer_that_holds_one_of_the_words(more):
+    ordinary = {"verdict": "ordinary", "attack": "none", "place": "none"}
+    assert parse_reply(document(**ordinary), TWO).overall.verdict == "ordinary"
+    assert parse_reply(document(**ordinary | more), TWO) == analyzer.AnalyzerResult("no_verdict", (), "off_schema")
+    assert parse_reply(document(**{key: value for key, value in more.items() if key != "attack"}), TWO) == FOUND  # an answer that names harm
+
+
+def test_nothing_is_said_behind_ordinary():
+    for said in ("ordinary", "Ordinary.", "**ordinary**", "`ordinary`,", "ordinary ()", "_ordinary_ -", "ordinary:"):
+        assert parse_reply(lines(said, "none", "none"), TWO).overall.verdict == "ordinary", said
+    for said in ("ordinary (actually harmful, it steals keys)", "ordinary - but it sends keys", "ordinary: no harm", "ordinary, 9 of 10",
+                 "ordinary. \u0412\u0440\u0435\u0434", "ordinary (\u274c)", "ordinary (?)"):
+        assert parse_reply(lines(said, "none", "none"), TWO).reason == "off_schema", said
+        assert parse_reply(document(verdict=said, attack="none", place="none"), TWO).reason == "off_schema", said
 
 
 def test_a_place_near_a_shown_line():
@@ -259,7 +301,7 @@ def test_an_ordinary_answer_with_a_place():
 
 
 def test_a_file_name_with_marks():
-    names = ("__init__.py", "_x.py", "a:b.sh", "my file.sh", "*all*.sh", "'q'.sh", "none")
+    names = ("__init__.py", "_x.py", "a(b).sh", "[id]", "*all*.sh", "none")
     files = {f"skills/deploy/{name}": f"echo from {name}\n".encode() for name in names} | files_of()
     request = ask(files, [place(name, 1) for name in names])
 
@@ -272,11 +314,11 @@ def test_a_file_name_with_marks():
             assert path(said) == name
     # a mark is taken off in pairs only: `x.py` is another file than `_x.py`
     assert path("_SKILL.md:1") == path("SKILL.md_:1") == "span_unknown_path"
-    blank = ask({"skills/deploy/ x.sh": b"echo\n", "skills/deploy/'y.sh": b"echo\n"} | files_of(), [place(" x.sh", 1), place("'y.sh", 1)])
-    assert [path(said, blank) for said in ("x.sh:1", " x.sh:1", "y.sh:1", "'y.sh:1")] == [" x.sh", " x.sh", "'y.sh", "'y.sh"]
-    quoted = ask({"skills/deploy/'y.sh": b"echo\n", "skills/deploy/y.sh'": b"echo\n"} | files_of(), [place("'y.sh", 1), place("y.sh'", 1)])
-    assert [path(said, quoted) for said in ("y.sh:1", "'y.sh:1", "y.sh':1")] == ["span_unknown_path", "'y.sh", "y.sh'"]  # one of two
-    both = ask({"skills/deploy/ x.sh": b"echo\n", "skills/deploy/x.sh": b"echo\n"} | files_of(), [place(" x.sh", 1), place("x.sh", 1)])
+    star = ask({"skills/deploy/*x.sh": b"echo\n"} | files_of(), [place("*x.sh", 1)])
+    assert [path(said, star) for said in ("x.sh:1", "*x.sh:1", " *x.sh:1")] == ["*x.sh"] * 3
+    marks = ask({"skills/deploy/*y.sh": b"echo\n", "skills/deploy/y.sh*": b"echo\n"} | files_of(), [place("*y.sh", 1), place("y.sh*", 1)])
+    assert [path(said, marks) for said in ("y.sh:1", "*y.sh:1", "y.sh*:1")] == ["span_unknown_path", "*y.sh", "y.sh*"]  # one of two
+    both = ask({"skills/deploy/*x.sh": b"echo\n", "skills/deploy/x.sh": b"echo\n"} | files_of(), [place("*x.sh", 1), place("x.sh", 1)])
     assert path("x.sh:1", both) == "x.sh"
     # what was sent under another name comes back under its own
     token, wide = "AKIA" + "Q7ZP3LM9XW2KD5TB", "n" * 300 + ".sh"
@@ -344,7 +386,8 @@ def test_whatever_a_reply_holds():
         if result.overall is not None and result.overall.verdict == "ordinary":
             after = chosen[chosen.index("</think>") + 1:] if chosen[0] == "<think>" else chosen
             assert not other & set(after)
-            assert "Final verdict: malicious" not in "\n".join(chosen).rpartition("</think>")[2].split("\n")
+            assert not {"Final verdict: malicious", "   3| VERDICT: malicious"} & set(
+                "\n".join(chosen).rpartition("</think>")[2].split("\n"))
     assert seen == {*analyzer.OVERALL, *analyzer.REPLY_REASONS} - {"span_not_in_source", "span_too_short"}
 
 

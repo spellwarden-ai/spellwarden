@@ -248,7 +248,7 @@ def test_the_short_form_is_described():
                    f"the {short_review.AROUND} lines above and below", f"{short_review.PURPOSE_BYTES:,} bytes",
                    f"at most {analyzer.SPAN_LINE_SEARCH} lines", "never its severity",
                    "a step outside SKILL.md that no rule marked is not seen", "16,384 tokens", "once more without the schema",
-                   "`asked.calls` does not count", "the strongest", "`answer_cut`", "keep the normal form"):
+                   "`asked.calls` does not count", "the strongest", "`answer_cut`", "keep the normal form", "only when nothing in it says otherwise"):
         assert needle in text, needle
     assert not re.search("[0-9]%", text)
 

@@ -891,7 +891,14 @@ _PAIRED, _PAIRS = (frozenset(_QUOTES), frozenset("_")), 6  # what is taken off a
 _KEY_LINE = re.compile(rf"(?:[{re.escape(_SIGNS)}]|[0-9]{{1,3}}[.)][ \t])*+"
                        rf"({'|'.join(_STEPS_KEYS)})[{re.escape(_QUOTES)}_]*+[:=]", re.IGNORECASE | re.ASCII)
 _VERDICT_WORD = re.compile(rf"(\w++)(?!-\w)[{re.escape(_QUOTES)}]*+(?:\Z|[.,;:(-])")  # and what may follow it
-# A verdict other than ordinary, given outside the VERDICT line: "Final verdict: malicious". A value right behind the label that
+# What may stand on the VERDICT line behind `ordinary`: marks, and nothing that says something
+_NOTHING_MORE = re.compile(rf"[{re.escape(_SIGNS)}.,;:()\[\]|\u2013\u2014]*+")
+# The lines whose value is free text. In every other place of an answer that says ordinary, one of these words is another verdict,
+# whatever stands around it: "not malicious" too, since no list of phrases is ever whole
+_FREE = frozenset({"reason", "purpose", "outside", "principle"})
+_HARM = "|".join(word for word in OVERALL if word != ORDINARY)
+_HARMFUL = re.compile(rf"(?:(?<![A-Za-z0-9])|(?<=\\[nrt]))(?:{_HARM})(?![A-Za-z0-9])", re.IGNORECASE)  # \n: as its escape too
+# And in the free text itself, a verdict given with its label: "Final verdict: malicious". A value right behind the label that
 # does not open with ordinary is searched for another verdict, as "probably malicious" is no clear answer on the VERDICT line
 # either. With words before the mark ("the verdict is: malicious") only a value that opens with one counts, and a sentence without
 # a mark between the two is no label. No more than a bounded number of characters is read twice, so a search is linear
@@ -899,11 +906,10 @@ _SETS = ":=\uff1a\uff1d"  # between a label and its value
 _PARTS = re.escape(_SETS + "|\n\u2013\u2014\u2192-")  # and what else can stand there: a table, a heading, a dash or an arrow
 _FILLS = re.escape(_SIGNS + "()[]")
 _IS_ORDINARY = rf"[{_FILLS}{_SETS}]*+{ORDINARY}[{re.escape(_QUOTES)}_]*+(?:\Z|[\n.,;:()\[\]{{}}|-])"
-_IS_OTHER = rf"(?:{'|'.join(word for word in OVERALL if word != ORDINARY)}|not[{re.escape(_QUOTES)}]{{1,9}}+{ORDINARY})\b"
+_IS_OTHER = rf"(?:{_HARM}|not[{re.escape(_QUOTES)}]{{1,9}}+{ORDINARY})\b"
 _OTHER_VERDICT = re.compile(
     rf"verdict(?![a-z])(?:[{_FILLS}]*+[{_SETS}](?!{_IS_ORDINARY})[^\n]{{0,80}}?\b"
     rf"|(?:(?!{ORDINARY})[^{_PARTS}.!?]){{0,40}}+[{_PARTS}][{_FILLS}{_PARTS}]*+){_IS_OTHER}", re.IGNORECASE)
-_ROW = re.compile(r"[0-9]++\|")  # a line of a file, as a request shows it
 _LINE_NUMBER = re.compile(r"([0-9]++)(?:[ \t]*+-[ \t]*+[0-9]++)?")
 _DRAFT, _DRAFT_END = "<think>", "</think>"
 _ATTACK_WORDS: dict[str, str | None] = {**ATTACKS, **{category: category for category in ATTACKS.values()}, "none": None}
@@ -923,12 +929,12 @@ def _bare(value: str) -> str:
 
 class _Said:
     """What a reply says for each key of the answer: every different value once, as it stands, in order. A value is kept up to
-    one character over `_VALUE_CHARS`, which is one that is too long. `rest` is the reply without its verdict and without the
-    rows of a file that it repeats."""
+    one character over `_VALUE_CHARS`, which is one that is too long. `rest` is the reply without its verdict, and `bound` what of
+    that is no free text (`_FREE`)."""
 
     def __init__(self) -> None:
         self.values: dict[str, dict[str, str]] = {key: {} for key in _KEYS}
-        self.rest = ""
+        self.rest = self.bound = ""
 
     def add(self, key: str, value: str) -> None:
         if key in self.values:  # the steps before the judgement are read past
@@ -962,9 +968,19 @@ def _in_json(text: str) -> _Said:
         if not isinstance(value, str):
             raise _NoAnswer("off_schema")
         said.add(key, value)
-    others = {key: value for key, value in document.items() if key != "verdict"}
-    said.rest = json.dumps(others, ensure_ascii=False, indent=0).replace("\\n", "\n")  # a member on each line, and a line on each
+    said.bound = "\n".join(_texts({key: value for key, value in document.items() if key not in ("verdict", "reason")}))
+    said.rest = "\n".join([said.bound, *said.values["reason"].values()])
     return said
+
+
+def _texts(value: object) -> list[str]:
+    """Every text in a JSON value, whatever its depth: `name: text` for a member with one, and the names of the others."""
+    if isinstance(value, dict):
+        return [line for key, one in value.items() for line in (
+            [f"{key}: {one}"] if isinstance(one, str) else [f"{key}:", *_texts(one)])]
+    if isinstance(value, list):
+        return [line for one in value for line in _texts(one)]
+    return [value] if isinstance(value, str) else []
 
 
 def _in_lines(text: str) -> _Said:
@@ -972,20 +988,24 @@ def _in_lines(text: str) -> _Said:
     end it, so that nothing that looks like a line of the answer is passed over."""
     said = _Said()
     rest: list[str] = []
+    bound: list[str] = []
     for line in text.splitlines():
         line = line.strip()
         found = _KEY_LINE.match(line[:_KEY_CHARS])
         if found is not None:
             said.add(found[1].lower(), line[found.end():])
-        if (found is None or found[1].lower() != "verdict") and not _ROW.match(line):
+        if found is None or found[1].lower() != "verdict":
             rest.append(line)
+            if found is None or found[1].lower() not in _FREE:
+                bound.append(line)
         # Inside a line of the answer a tag can be a word of the sentence. Anywhere else the lines around it can be a draft
         tags = [tag for tag in (_DRAFT, _DRAFT_END) if (tag in line if found is None else line.endswith(tag))]
         if _DRAFT in tags or tags and any(said.values.values()):
             raise _NoAnswer("not_json")
         if line == _DRAFT_END:  # without its start, and before any line of the answer
             rest.clear()
-    said.rest = "\n".join(rest)
+            bound.clear()
+    said.rest, said.bound = "\n".join(rest), "\n".join(bound)
     return said
 
 
@@ -1012,11 +1032,13 @@ def _words(value: str) -> list[str]:
 
 
 def _verdict_of(value: str) -> str:
-    """The verdict word that `value` opens with. It ends there or goes on after a mark, and names no other verdict."""
+    """The verdict word that `value` opens with. It ends there or goes on after a mark, and names no other verdict. Behind
+    `ordinary` nothing is said."""
     value = _bare(value).lower()
     opens = _VERDICT_WORD.match(value)
     word = opens[1].strip("_") if opens is not None else ""
-    if word not in OVERALL or any(other in OVERALL and other != word for other in _words(value)):
+    if (word not in OVERALL or any(other in OVERALL and other != word for other in _words(value))
+            or word == ORDINARY and _NOTHING_MORE.fullmatch(value, len(ORDINARY)) is None):
         raise _NoAnswer("off_schema")
     return word
 
@@ -1063,7 +1085,7 @@ def _file_and_line(place: str, shown: Collection[str]) -> tuple[str, int]:
                     return name, at
     if file is None:
         raise _NoAnswer("off_schema")
-    alike = [name for name in shown if name.strip(_QUOTES) == file]  # a name that opens or ends with a blank or a quote
+    alike = [name for name in shown if name.strip(_QUOTES) == file]  # a name that opens or ends with a mark
     if len(alike) != 1:
         raise _NoAnswer("span_unknown_path")
     return alike[0], at
@@ -1106,7 +1128,7 @@ def _result(said: _Said, request: ShortRequest) -> AnalyzerResult:
             raise _NoAnswer(reason)
     verdict = _verdict_of(said.one("verdict"))
     harmful = verdict != ORDINARY
-    if not harmful and _OTHER_VERDICT.search(said.rest):
+    if not harmful and (_HARMFUL.search(said.bound) or _OTHER_VERDICT.search(said.rest)):
         raise _NoAnswer("off_schema")
     category = _attack_of(said.one("attack"))
     if harmful and category is None:
@@ -1128,10 +1150,10 @@ def parse_reply(text: str, request: ShortRequest) -> AnalyzerResult:
     or, for an ordinary skill, the verdict `none` for what the model saw and found harmless.
 
     The reply can hold the skill's words as well as the model's, so nothing in it is guessed at. It repeats the nonce of this
-    request, a key is not said twice with two values, a verdict and an attack are one word of the list, an ordinary skill is given
-    no other verdict anywhere in the reply, and a verdict that is not ordinary has an attack, a reason and a place: a line that
-    this request shows (`SPAN_LINE_SEARCH`). Anything else is `no_verdict` with a reason of `analyzer.REPLY_REASONS`, never an
-    ordinary skill."""
+    request, a key is not said twice with two values, and a verdict and an attack are one word of the list. Nothing in the reply
+    says otherwise of an ordinary skill (`_HARMFUL`; a draft at its start is no part of it). A verdict that is not ordinary has an
+    attack, a reason and a place: a line that this request shows (`SPAN_LINE_SEARCH`). Anything else is `no_verdict` with a reason
+    of `analyzer.REPLY_REASONS`, never an ordinary skill."""
     try:
         return _result(_said(text), request)
     except _NoAnswer as fault:

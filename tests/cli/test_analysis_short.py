@@ -646,6 +646,17 @@ def test_a_review_that_ended_at_a_malicious_part_is_kept_with_the_answers_it_had
     assert not entry["cached"]
 
 
+def test_an_ordinary_answer_that_says_otherwise_is_asked_again_and_not_kept(tmp_path):
+    def also(user: str) -> str:
+        return f"{ORDINARY(user)}\nConclusion: malicious"
+
+    entry, _ = one(client := Scripted(also), cache_dir=str(tmp_path / "cache"))
+    assert (entry["status"], entry["reason"], entry["retry_reason"], len(client.asked)) == ("no_verdict", "off_schema", "off_schema", 2)
+    assert "overall" not in entry and not (tmp_path / "cache").exists()
+    entry, _ = one(client := Scripted(also, ORDINARY), cache_dir=str(tmp_path / "cache"))
+    assert (entry["status"], entry["overall"]["verdict"], len(client.asked)) == ("analyzed", "ordinary", 2)
+
+
 @pytest.mark.parametrize("answers, status", [
     (["no"], "no_verdict"), ([Answer("", refused=True)], "no_verdict"), ([ModelError("timeout")], "not_analyzed"),
     ([ORDINARY, "no", "no", ORDINARY], "no_verdict"), ([SUSPICIOUS, "no", "no", ORDINARY], "incomplete")])
