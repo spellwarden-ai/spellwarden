@@ -241,12 +241,13 @@ def not_a_card_notice(card: CardFile, document: AgentCardDocument) -> Notice:
 
 
 def _card_jkus(found: Discovery, trust: Trust) -> list[str]:
-    """Every distinct `jku` of a verifiable signature of the repository's cards, in the order of first use; empty when `a2a.keys`
-    is in force (then no `jku` is fetched for any card)."""
+    """Every distinct `jku` of a verifiable signature of the repository's cards, in the order of first use, those of cards that
+    only the setting `dependency_folders` lists last (2.3.0); empty when `a2a.keys` is in force (then no `jku` is fetched for any
+    card)."""
     if trust.path is not None:
         return []
     urls: dict[str, None] = {}
-    for card in found.agent_cards:
+    for card in sorted(found.agent_cards, key=lambda card: card.path in found.added):
         if card.read_error is not None:
             continue
         document = parse_agent_card(card.path, card.content)

@@ -61,7 +61,10 @@ def test_double_star_reads_every_depth_shallowest_first_and_names_match_by_case(
     found = _found(home)
     assert [f.path for f in found.instruction_files] == ["~/.claude/rules/a.md", "~/.claude/rules/z/b.md",
                                                          "~/.claude/rules/z/y/c.md"]
-    assert found.errors == () and found.notices == ()
+    assert found.errors == ()
+    assert [(n.code, n.path, n.message) for n in found.notices] == [
+        ("dependency_dir_skipped", "", "1 dependency folder was not read (`spellwarden scan --dependency-folders FOLDER` reads one "
+                                       "by itself): '~/.claude/rules/node_modules'")]
     monkeypatch.setattr(userscan, "MAX_INSTRUCTIONS", 2)
     limited = _found(home)
     assert [f.path for f in limited.instruction_files] == ["~/.claude/rules/a.md", "~/.claude/rules/z/b.md"]

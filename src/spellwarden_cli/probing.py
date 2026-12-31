@@ -93,6 +93,7 @@ class ProbeTarget:
     line: int      # the server entry's line
     url: str
     transport: str = "http"  # as declared: `http`, `sse` or `unknown`
+    added: bool = False  # 2.3.0: only the setting `dependency_folders` lists the file; asked after all others
 
 
 def is_https(url: str) -> bool:
@@ -133,7 +134,8 @@ def probe_targets(found: Discovery) -> tuple[list[ProbeTarget], list[ProbeReport
                 skipped.append(ProbeReport(item, "skipped", "unresolved", None))
                 continue
             if is_https(server.url):
-                targets.append(ProbeTarget(item, document.path, server.line, server.url, server.transport))
+                targets.append(ProbeTarget(item, document.path, server.line, server.url, server.transport,
+                                           document.path in found.added))
     targets.sort(key=lambda target: target.item)
     skipped.sort(key=lambda report: report.item)
     return targets, skipped
@@ -452,7 +454,7 @@ def run_combined(targets: Sequence[ProbeTarget], rules: RuleSet, *, agent_tasks:
     server (`judge_seconds`) and stops no connection. With `agents_apart` (1.47.0) the agent tasks and then the key-set tasks run
     beside the servers and not after them, on workers and connections of their own; the results are in the same order either
     way."""
-    ordered = sorted(targets, key=lambda target: target.item)
+    ordered = sorted(targets, key=lambda target: (target.added, target.item))
     chosen, over = ordered[:MAX_SERVERS], ordered[MAX_SERVERS:]
     agents, agents_over = list(agent_tasks[:MAX_AGENTS]), list(agent_tasks[MAX_AGENTS:])
     keysets, keysets_over = list(keyset_tasks[:MAX_CARD_KEYSETS]), list(keyset_tasks[MAX_CARD_KEYSETS:])

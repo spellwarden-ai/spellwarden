@@ -63,7 +63,7 @@ When the registry sends an archive with another hash than your lock file holds, 
 
 Off by default, and there is no settings key for it. It is off on a pull or merge request from a fork or Dependabot (notice `packages_fork_disabled`). The scanner connects to `registry.npmjs.org`, `pypi.org` and `files.pythonhosted.org` and to nothing else, over `https`. They see your IP address and the names and versions you ask for, as they do when you install.
 
-At most 1,000 packages a scan, 64 MiB an archive, 300 seconds for all of them and 15 seconds for the code of one. Those whose installation runs code come first. A package that was not read to its end is in the notice `package_not_inspected`, with the reason, and the report's block `inspected_packages` counts them. That never fails the build by itself, and it is no sign that the package is harmless.
+At most 1,000 packages a scan, 64 MiB an archive, 300 seconds for all of them and 15 seconds for the code of one. Those whose installation runs code come first, and since 2.3.0 those that only `--dependency-folders` finds come last. A package that was not read to its end is in the notice `package_not_inspected`, with the reason, and the report's block `inspected_packages` counts them. That never fails the build by itself, and it is no sign that the package is harmless.
 
 ## A name one slip from another
 

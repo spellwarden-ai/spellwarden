@@ -155,21 +155,34 @@ def _gitattributes_hits(fileset: FileSet, read: Callable[[str], bytes]) -> list[
     return hits
 
 
+def _in_its_packages(skill: SkillPackage, path: str) -> bool:
+    """2.3.0: whether `path`, in a folder that the setting `dependency_folders` had read, is among the skill's added files."""
+    return _under(path, skill.path) and skill.is_added_file(path)
+
+
 def _skill_candidates(found: Discovery, options: ScanOptions, read: Callable[[str], bytes] | None) -> list[_Candidate]:
     fileset = found.fileset
     members = sorted({path for skill in found.skills for path in skill.files})
     attributed = ci.export_attribute_paths(options.root, members, git=None, env=options.env) if members else []
     fallback = ([] if attributed is not None or fileset is None or read is None else _gitattributes_hits(fileset, read))
+    # 2.3.0: one that only the setting `dependency_folders` lists counts only for the skills that only the setting finds
+    added = {entry.path for entry in fileset.entries if entry.added} if fallback and fileset is not None else frozenset()
     candidates = []
     for skill in found.skills:
         root = "" if skill.path == "." else skill.path
         package = ident.package_files(skill.files, root, skill.nested)
         offending = set(package.unhashable)
         if fileset is not None:
-            offending |= {path for path in fileset.skipped_dirs if _under(path, skill.path, skill.nested)}
-            offending |= {path for path in fileset.deselected if _under(path, skill.path, skill.nested)}
+            # 2.3.0: a file too large to be read counts for a skill that only the setting `dependency_folders` finds. The identity
+            # of any other skill is what it was: there the error of the scan alone says that the file was not read
+            large = fileset.too_large if skill.added else ()
+            offending.update(skill_identity.unread(fileset, skill, fileset.skipped_dirs, fileset.deselected, large))
+            if not fileset.git_listed:  # outside git a `__pycache__` counts: these are the ones that `skipped_dirs` cannot have
+                offending.update(path for path in skill_identity.unread(fileset, skill, fileset.opened_caches)
+                                 if not _in_its_packages(skill, path))
         offending |= {path for path in (attributed or ()) if path in skill.files}
-        offending |= set(fallback)
+        offending.update(path for path in fallback
+                         if path not in added or (skill.added and not _in_its_packages(skill, path)))
         candidate = _Candidate("skill", skill.path, None, skill.name, skill.path, links=bool(skill.targets), skill=skill)
         if not offending:
             # 1.30.1 (engine 1.30.1 spec 5.1.6): the identity the hosted registry holds, each accepted directory link folded in;

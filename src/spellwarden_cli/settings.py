@@ -27,7 +27,7 @@ CONFIG_PATH = ".spellwarden/config.yml"
 FAIL_ON = (RECOMMENDED, "critical", "high", "medium", "low", "never")
 ANALYZE_FORMS = ("normal", "short")  # the forms of the model-assisted review, as `analyzer` names them
 _KEYS = ("version", "include", "exclude", "fail-on", "probe", "telemetry", "connected", "a2a", "instructions", "preset", "osv",
-         "reviewed", "package_sources", "advisories", "model_hosts", "capabilities", "analyze_form")
+         "reviewed", "package_sources", "advisories", "model_hosts", "capabilities", "analyze_form", "dependency_folders")
 _A2A_KEYS = ("cards", "keys", "agents", "policy")
 A2A_MAX_CARDS = 50
 A2A_MAX_AGENTS = 20
@@ -74,6 +74,7 @@ class Flags:
     model_hosts: tuple[str, ...] | None = None  # --model-host HOST, repeatable (2.0.0)
     capabilities: bool | None = None  # --capabilities / --no-capabilities (2.0.0)
     analyze_form: str | None = None  # --analyze-form (2.3.0)
+    dependency_folders: bool | None = None  # --dependency-folders / --no-dependency-folders (2.3.0)
 
 
 @dataclass(frozen=True)
@@ -136,6 +137,9 @@ class Settings:
     reviewed: bool = True
     # 2.0.0: what each skill can do, in every report (`--capabilities`, `SPELLWARDEN_CAPABILITIES`, the key `capabilities`)
     capabilities: bool = False
+    # 2.3.0: read the dependency folders (node_modules, .venv, venv) that the listing leaves out, as ordinary folders
+    # (`--dependency-folders`, `SPELLWARDEN_DEPENDENCY_FOLDERS`, the key `dependency_folders`); off by default
+    dependency_folders: bool = False
     # 1.34.0 (engine 1.34.0 spec 5): the package sources the organisation accepts for SW-SKL-040, `https://host` or
     # `https://host/path-prefix` each: the flag `--package-source` (repeatable), `SPELLWARDEN_PACKAGE_SOURCES` (comma separated),
     # the key `package_sources` (at most 100 entries), the first that is given, then none
@@ -217,6 +221,8 @@ def load_settings(root: str, *, config: str | None, flags: Flags, env: Mapping[s
     capabilities = _first(flags.capabilities, _env_flag(env, "SPELLWARDEN_CAPABILITIES"), values.get("capabilities"), False)
     analyze_form = (flags.analyze_form or _env_choice(env, "SPELLWARDEN_ANALYZE_FORM", ANALYZE_FORMS)
                     or values.get("analyze_form") or "normal")
+    dependency_folders = _first(flags.dependency_folders, _env_flag(env, "SPELLWARDEN_DEPENDENCY_FOLDERS"),
+                                values.get("dependency_folders"), False)
     package_sources = _package_sources(flags, env, values)
     model_hosts = _model_hosts(flags, env, values)
     # 1.37.0: as for OSV, `--no-advisories-live` or `SPELLWARDEN_ADVISORIES_LIVE=false` wins, whichever source says on. The key
@@ -233,7 +239,7 @@ def load_settings(root: str, *, config: str | None, flags: Flags, env: Mapping[s
                     preset_source=preset_source,
                     preset_origin=presets.origin_of(preset_source, config) if preset_source is not None else None,
                     osv=osv, no_osv=no_osv, osv_db=osv_db, reviewed=reviewed, capabilities=capabilities,
-                    package_sources=package_sources, model_hosts=model_hosts,
+                    dependency_folders=dependency_folders, package_sources=package_sources, model_hosts=model_hosts,
                     advisories_live=live_origin is not None, advisories_live_origin=live_origin,
                     analyze_form=analyze_form)
 
@@ -546,7 +552,7 @@ def _validate(document: object, name: str) -> dict:
         raise SettingsError(f"{name}: `preset` must be one of {', '.join(presets.PRESETS)}")
     if "analyze_form" in document and document["analyze_form"] not in ANALYZE_FORMS:
         raise SettingsError(f"{name}: `analyze_form` must be one of {', '.join(ANALYZE_FORMS)}")
-    for key in ("probe", "telemetry", "instructions", "osv", "reviewed", "capabilities"):
+    for key in ("probe", "telemetry", "instructions", "osv", "reviewed", "capabilities", "dependency_folders"):
         if key in document and not isinstance(document[key], bool):
             raise SettingsError(f"{name}: `{key}` must be true or false")
     if "package_sources" in document:

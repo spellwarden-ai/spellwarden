@@ -65,7 +65,11 @@ ERROR_FIX_MAX = 1000  # a connected error says what to fix: it is not cut at a t
 # 1.24.0: nor is the error of a scan that reached `--time-limit`, whose message ends with the way out; 1.46.0: nor that of a
 # submodule or a nested repository, whose message does too
 WHOLE_ERRORS = (*CONNECTED_ERRORS, "time_limit", "nested_repository_unread")
-NOT_JUDGED = ("archive_not_read", "probe_not_judged", "a2a_card_not_checked")  # what `_not_judged` lists
+# what `_not_judged` lists
+NOT_JUDGED = ("archive_not_read", "probe_not_judged", "a2a_card_not_checked", "dependency_dir_skipped")
+# 2.3.0: one folder in the message of `dependency_dir_skipped`, as `nested_repositories.named` writes it, up to the comma behind
+# it or the end. A quoted name can hold a comma itself, and has a backslash before each mark of its own kind
+_FOLDER = re.compile(r"""(?:'(?:[^'\\]|\\.){0,100}'|"(?:[^"\\]|\\.){0,100}"|[^\s'",()]{1,103})(?: \(in part\))?(?=, |\Z)""")
 # 1.47.0: the notices of what a delegation policy did not judge, one of which is about a settings file that may name a policy and
 # could not be read, and those a run without a policy has too (`_not_checked`)
 POLICY_NOT_CHECKED = (*DELEGATION_NOTICES, "a2a_base_settings_unread")
@@ -347,20 +351,41 @@ def _named(message: str) -> str:
     return head + rest if comma and ": " in head else _short(message)  # one name longer than the line is cut as any text is
 
 
+def _folders_named(message: str) -> str:
+    """2.3.0: the message of `dependency_dir_skipped`, cut between two folders. Its brackets, which say how to read the folders,
+    end at the first `): ` and always stay. The names are read from the left, up to the first that does not fit or whose end is
+    not certain. A quoted name that `named` cut has no mark at its end, so the next mark can be that of another name; it is longer
+    than what is left of the line behind the brackets, so it never fits."""
+    if len(message) <= CELL_MAX:
+        return message
+    head, end, _names = message.partition("): ")
+    if not end:
+        return _short(message)
+    rest = ", and more in the JSON report"
+    at = len(head) + len(end)
+    kept = 0
+    while (name := _FOLDER.match(message, at)) and name.end() + len(rest) <= CELL_MAX:
+        kept, at = name.end(), name.end() + len(", ")
+    return message[:kept] + rest if kept else f"{head}): named in the JSON report"
+
+
 def _not_judged(report: Report) -> list[str]:
     """1.45.0: the notices of `NOT_JUDGED`, in the order of the report, at most `MAX_ROWS` with the line that counts the rest;
     nothing when there are none. `archive_not_read` names a skill or an instruction file that holds an archive the scanner does
     not open; its list of names is cut to a line. `probe_not_judged` names an MCP server judged only in part; its message is
     whole, since it holds the counts of what was not read. `a2a_card_not_checked` names a remote agent that is judged and whose
-    card the probe phase did not read or, since 1.48.0, a card of the repository with an address that names no one host. The
-    other codes are not here, to keep a pull request comment short: the JSON report holds every notice."""
+    card the probe phase did not read or, since 1.48.0, a card of the repository with an address that names no one host.
+    `dependency_dir_skipped` (2.3.0) names the dependency folders the scan left out; it is about the whole scan, so it has no
+    path, and its list of names is cut to a line too. The other codes are not here, to keep a pull request comment short: the JSON
+    report holds every notice."""
     rows = [notice for notice in report.notices if notice.code in NOT_JUDGED]
     if not rows:
         return []
     lines = ["**Not judged:**", ""]
     for row in rows[:MAX_ROWS]:
-        message = _named(row.message) if row.code == "archive_not_read" else row.message
-        lines.append(f"- {row.code} {_code(row.path)}: {escape.markdown(message)}")
+        cut = {"archive_not_read": _named, "dependency_dir_skipped": _folders_named}.get(row.code)
+        where = f" {_code(row.path)}" if row.path else ""
+        lines.append(f"- {row.code}{where}: {escape.markdown(cut(row.message) if cut else row.message)}")
     if len(rows) > MAX_ROWS:
         lines.append(f"- and {len(rows) - MAX_ROWS} more in the JSON report")
     return lines + [""]

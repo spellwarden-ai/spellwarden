@@ -20,13 +20,14 @@ from dataclasses import dataclass, field, replace
 from spellwarden_scan import bytecode, containers, identity
 from spellwarden_scan._unicode import normal_form
 
-from spellwarden_cli import clients, instruction_files, nested_repositories, paths
+from spellwarden_cli import clients, dependency_folders, instruction_files, nested_repositories, paths
 from spellwarden_cli.report import Notice
 from spellwarden_cli.settings import Settings, glob_match
 
 FILE_MAX = 10 * 2**20
 LINK_MAX = 4096  # the longest symbolic link target read (PATH_MAX on Linux)
 SKIP_DIRS = (".git", *identity.SKIP_DIRS)
+_NEVER_ENTERED = tuple(name for name in SKIP_DIRS if name not in dependency_folders.NAMES)
 _GIT_TIMEOUT = 120
 
 
@@ -40,6 +41,8 @@ class FileEntry:
     # name and starts as a ZIP (`containers.document_candidate`); `FileSet.read` reads it at that size. Only a skill's package
     # reads it (`discover._oversize_files`); anywhere else it is what a file over `FILE_MAX` was.
     document: bool = False
+    # 2.3.0: listed only because the setting `dependency_folders` has the dependency folders read (`FileSet.opened_dirs`)
+    added: bool = False
 
 
 @dataclass(frozen=True)
@@ -49,6 +52,7 @@ class LinkEntry:
     (spec 6.4, 6.5) and reports every other as `symlink_skipped`."""
     path: str
     tracked: bool
+    added: bool = False  # as `FileEntry.added`; on Windows such a link can be a junction
 
 
 @dataclass(frozen=True)
@@ -91,6 +95,34 @@ class FileSet:
     # only in the file set `joined` makes, the files of those folders. Every one of them has a notice in `notices`
     repositories: tuple[nested_repositories.Repository, ...] = ()
     borrowed: nested_repositories.Borrowed | None = field(default=None, compare=False, repr=False)
+    # 2.3.0: the dependency folders (`dependency_folders.NAMES`) this listing left out, sorted, "." for the scan root itself:
+    # those a walk passed, or in a git work tree those that hold something git ignores. `partly_listed`: the ones among them that
+    # hold an entry or a link of this file set. They are only named: no hash depends on them, unlike on `skipped_dirs`
+    dependency_dirs: tuple[str, ...] = ()
+    partly_listed: frozenset[str] = frozenset()
+    # 2.3.0: with the setting `dependency_folders` (`reads_dependency_folders`, true also when there was nothing to open) those
+    # folders are entered at every depth. `opened_dirs`: the ones entered, sorted, as the disk has their names, "." for the scan
+    # root. `dependency_dirs` then holds those that were not: the settings leave them out whole, or they cannot be opened. What
+    # the setting adds is marked, so that whatever decides a hash can leave it out: the entries and links by `added`, and by
+    # `added_unread` the paths of `deselected` and `too_large`, among them, once, a folder of another name that the settings leave
+    # out whole. `skipped_dirs` holds what it holds without the setting
+    opened_dirs: tuple[str, ...] = ()
+    added_unread: frozenset[str] = frozenset()
+    reads_dependency_folders: bool = False
+    # 2.3.0: the `__pycache__` folders in `opened_dirs`, sorted, which `skipped_dirs` would name in a folder of another name
+    opened_caches: tuple[str, ...] = ()
+
+    @property
+    def skip_names(self) -> tuple[str, ...]:
+        """2.3.0: the names of the folders this listing enters nowhere."""
+        return _NEVER_ENTERED if self.reads_dependency_folders else SKIP_DIRS
+
+    @property
+    def left_out_dirs(self) -> tuple[str, ...]:
+        """2.3.0: the folders this listing passed and read nothing of, sorted."""
+        if not self.reads_dependency_folders:
+            return self.skipped_dirs
+        return tuple(sorted({*self.skipped_dirs, *self.dependency_dirs} - set(self.opened_dirs)))
 
     def paths(self) -> frozenset[str]:
         return frozenset(entry.path for entry in self.entries)
@@ -348,7 +380,8 @@ def list_files(root: str, settings: Settings, *, git: str | None = None, platfor
     the explicit environment `env` (else a copy of ours; O3 invariant 2). 1.46.0: `worktrees=False` does not take the repository's
     word for which folders are its linked worktrees: each is then a nested repository like any other. `given` is `root` as the
     command line has it, for the commands the messages name. `twins` keeps two files whose names differ only in case, each by its
-    own name, where a scan refuses both, and names a skipped `.git` below the top (`verify`)."""
+    own name, where a scan refuses both, and names a skipped `.git` below the top (`verify`). 2.3.0: with the setting
+    `dependency_folders` the files are listed first as without it, and then what the dependency folders add (`_with_opened`)."""
     root = os.path.abspath(root)
     notices: list[Notice] = []
     errors: list[Notice] = []
@@ -359,9 +392,10 @@ def list_files(root: str, settings: Settings, *, git: str | None = None, platfor
     listed_by_git = False
     skipped: list[str] = []
     nested: list[nested_repositories.Found] = []
+    unlisted: set[str] = set()  # the dependency folders git's listing left out, as the disk has their names
     if top is not None and executable:
         try:
-            prefix, listed = _git_listing(executable, top, root, notices, errors, _without_fetch(env), skipped, nested)
+            prefix, listed = _git_listing(executable, top, root, notices, errors, _without_fetch(env), skipped, nested, unlisted)
             listed_by_git = True
         except _GitFailed as exc:
             nested.clear()  # the walk enters every folder
@@ -390,11 +424,18 @@ def list_files(root: str, settings: Settings, *, git: str | None = None, platfor
     walked = [path for path in skipped if path.rpartition("/")[2] == "__pycache__"]  # verification r6 Z5
     listing = cache_listing(root, found.entries, git=git_listed, links=found.links, pycache=walked)
     refused = tuple(notice for notice in listing.refused if selected(notice.path, settings))
-    return replace(found, caches=tuple(entry for entry in listing.entries if selected(entry.path, settings)),
-                   git_listed=git_listed, repositories=repositories, errors=found.errors + refused,
-                   caches_too_large=tuple(path for path in listing.too_large if selected(path, settings)),
-                   cache_targets={path: target for path, target in listing.targets.items() if selected(path, settings)},
-                   installed=() if git_listed else installed_directories(root, os.environ if env is None else env, platform))
+    unlisted.update(path for path in skipped if path.rpartition("/")[2] in dependency_folders.NAMES)
+    named = {nested_repositories.shown(folder) for folder in unlisted}
+    found = replace(found, dependency_dirs=tuple(sorted(named)), partly_listed=_partly_listed(named, found),
+                    caches=tuple(entry for entry in listing.entries if selected(entry.path, settings)),
+                    git_listed=git_listed, repositories=repositories, errors=found.errors + refused,
+                    caches_too_large=tuple(path for path in listing.too_large if selected(path, settings)),
+                    cache_targets={path: target for path, target in listing.targets.items() if selected(path, settings)},
+                    installed=() if git_listed else installed_directories(root, os.environ if env is None else env, platform))
+    if not settings.dependency_folders:
+        return found
+    opened = _open_folders(root, unlisted, {folder.real for folder in nested}, settings)
+    return _with_opened(found, opened, {path for path, _mode in listed}, settings, platform, walked, twins=twins)
 
 
 class _LinkedWorktrees:
@@ -526,8 +567,8 @@ def source_times(on_disk_caches: Collection[str], paths: Collection[str], where:
     return times
 
 
-def _skipped_below(path: str) -> bool:
-    return any(part in SKIP_DIRS for part in path.split("/")[:-1])
+def _skipped_below(path: str, skip: Collection[str]) -> bool:
+    return any(part in skip for part in path.split("/")[:-1])
 
 
 @dataclass(frozen=True)
@@ -545,13 +586,13 @@ _LINK_WAY_OUT = ("remove the link or replace it with a copy, or leave it out wit
 
 
 def cache_listing(root: str, entries: Sequence[FileEntry], *, git: bool, links: Sequence[LinkEntry] = (),
-                  pycache: Sequence[str] = ()) -> CacheListing:
+                  pycache: Sequence[str] = (), skip: Collection[str] = SKIP_DIRS) -> CacheListing:
     """1.33.0 (skill recall spec 7.9, verification r6 Z5): the `.pyc` files of the `__pycache__` directory of every directory
     that holds a listed file or is an ancestor of one, and of each `__pycache__` a walk passed (`pycache`), and, with `git`,
     the `.pyc` files directly in each directory holding a listed file that the listing left out (ignored).
-    Never below a skipped directory; a file over `FILE_MAX` is named in `too_large` (agent content left unread is an error,
-    docs/limits.md). `entries` and `links` are the listing's own files and links (a link it lists is handled as 1.32.0
-    handles it).
+    Never below a directory with a name of `skip`; a file over `FILE_MAX` is named in `too_large` (agent content left unread
+    is an error, docs/limits.md). `entries` and `links` are the listing's own files and links (a link it lists is handled as
+    1.32.0 handles it).
 
     Links (verification r2, V1; review r1 F27): CPython follows a linked `__pycache__` and a linked cache file, so neither is
     skipped. One whose target lies inside the scan root is listed at the link's path and read from its target
@@ -567,7 +608,7 @@ def cache_listing(root: str, entries: Sequence[FileEntry], *, git: bool, links: 
     real_root = os.path.realpath(root)
     directories: dict[str, bool] = {}
     for path in listed:
-        if _skipped_below(path):
+        if _skipped_below(path, skip):
             continue
         parent = path.rpartition("/")[0]
         here = parent
@@ -579,7 +620,7 @@ def cache_listing(root: str, entries: Sequence[FileEntry], *, git: bool, links: 
         if git:
             directories.setdefault(parent, True)
     for directory in pycache:
-        if not _skipped_below(directory):
+        if not _skipped_below(directory, skip):
             directories[directory] = True
     caches: list[FileEntry] = []
     large: list[str] = []
@@ -738,15 +779,19 @@ def _decode(raw: bytes, notices: list[Notice]) -> str | None:
         return None
 
 
-def _spelled_as_on_disk(top: str, inside: str) -> bool:
+def _spelled_as_on_disk(top: str, inside: str, names: dict[str, frozenset[str]] | None = None) -> bool:
     """Whether each folder of `inside` is written as the directory above it lists it. On a file system that ignores case a scan of
-    `Skills` opens `skills`, but git compares names as they are written and would list nothing."""
+    `Skills` opens `skills`, but git compares names as they are written and would list nothing. `names` keeps what each directory
+    holds from one question to the next."""
+    names = {} if names is None else names
     current = os.path.realpath(top)
     for name in inside.split("/"):
         try:
-            if name not in os.listdir(current):
-                return False
+            if current not in names:
+                names[current] = frozenset(os.listdir(current))
         except OSError:
+            return False
+        if name not in names[current]:
             return False
         current = os.path.join(current, name)
     return True
@@ -788,13 +833,126 @@ def _unlisted(path: str, reason: str) -> Notice:
         "read it, or leave it out with `exclude` in .spellwarden/config.yml"))
 
 
+def _dependency_folder(path: str) -> str | None:
+    """2.3.0: the outermost dependency folder on `path`, None without one. What lies in a `__pycache__` has a reading of its own
+    (`cache_listing`), but for one inside a dependency folder: the first of these names decides."""
+    parts = path.split("/")
+    for count, name in enumerate(parts, 1):
+        if name in dependency_folders.NAMES:
+            return "/".join(parts[:count])
+        if name == "__pycache__":
+            return None
+    return None
+
+
+def _partly_listed(folders: Collection[str], found: FileSet) -> frozenset[str]:
+    """Those of `folders` below which `found` holds an entry or a link."""
+    if not folders:
+        return frozenset()
+    listed = [item.path for item in (*found.entries, *found.links)]
+    holding = {_dependency_folder(path.rpartition("/")[0]) for path in listed} | ({"."} if listed else set())
+    return frozenset(folder for folder in folders if folder in holding)
+
+
+_GIT_VERSION = re.compile(rb"git version (\d+)\.(\d+)")
+_LISTS_EVERY_IGNORED = (2, 32)  # an older git leaves out an ignored folder whose parent is untracked, and does not say so
+
+
+def _git_version(answer: bytes) -> tuple[int, int] | None:
+    """The first two numbers of what `git version` writes, None when they cannot be read."""
+    match = _GIT_VERSION.match(answer)
+    if match is None or max(len(match[1]), len(match[2])) > 6:
+        return None
+    return int(match[1]), int(match[2])
+
+
+def _ignored_folders(root: str, raw: bytes, prefix: bytes) -> set[str]:
+    """The dependency folders below the scan root `root` on the paths git ignores, `raw` as `ls-files --directory` writes them:
+    from the top of the work tree, a folder with `/` at its end. A linked folder has none, and neither has a plain file of such a
+    name, which is no folder."""
+    found: set[str] = set()
+    for ignored in raw.split(b"\0"):
+        path = os.fsdecode(ignored[len(prefix):]) if ignored.startswith(prefix) else ""
+        folder = _dependency_folder(path)
+        if folder is None or folder in found:
+            continue
+        if folder == path:
+            place = os.path.join(root, *path.split("/"))
+            if not dependency_folders.is_link(place) or not os.path.isdir(place):
+                continue
+        found.add(folder)
+    return found
+
+
+def _passed_folders(root: str, apart: Collection[str]) -> set[str]:
+    """The dependency folders a walk of `root` passes. It enters none of them, no `.git`, no `__pycache__`, no link and none of
+    `apart`, the submodules and nested repositories. A folder it cannot open it passes over without a word."""
+    found: set[str] = set()
+    left = [""]
+    while left:
+        base = left.pop()
+        try:
+            with os.scandir(os.path.join(root, *base.split("/"))) as listing:
+                for entry in listing:
+                    path = base + entry.name
+                    if not _is_folder(entry) or path in apart:
+                        continue
+                    if entry.name in dependency_folders.NAMES:
+                        found.add(path)
+                    elif entry.name not in SKIP_DIRS and not dependency_folders.is_link(entry.path):
+                        left.append(path + "/")
+        except OSError:
+            continue
+    return found
+
+
+def _is_folder(entry: os.DirEntry[str]) -> bool:
+    """A folder or a link to one."""
+    try:
+        return entry.is_dir()
+    except OSError:
+        return False
+
+
+def _root_is_ignored(executable: str, top: str, prefix: bytes, env: Mapping[str, str] | None, case: Sequence[str]) -> bool:
+    """Whether git ignores the scan root, the folder `prefix` from the top. The path starts with `./` and the variables that say
+    how to read a pathspec are left out, so that it is taken as it is written. `-v` gives the pattern that decided: an
+    older git counts a path that a pattern with `!` takes back among the ignored ones."""
+    env = {name: value for name, value in (os.environ if env is None else env).items() if not name.endswith("_PATHSPECS")}
+    try:
+        said = _git(executable, top, top, *case, "check-ignore", "-v", "-z", "--stdin", env=env,
+                    stdin=b"./" + prefix.rstrip(b"/") + b"\0").split(b"\0")
+    except _GitFailed:  # also its answer for a folder that is not ignored
+        return False
+    return len(said) > 2 and not said[2].startswith(b"!")
+
+
+def _unlisted_folders(executable: str, top: str, root: str, prefix: bytes, env: Mapping[str, str] | None, case: Sequence[str],
+                      untracked: Callable[..., bytes], apart: Collection[str]) -> set[str]:
+    """2.3.0: the dependency folders the listing of a git work tree leaves out, as the disk has their names. `untracked` is git's
+    command for the untracked files, given more options. Where git cannot give the whole list, the folders are those a walk
+    passes, and one that was read may be among them."""
+    if any(name in dependency_folders.NAMES for name in os.fsdecode(prefix).split("/")) and _root_is_ignored(
+            executable, top, prefix, env, case):
+        return {"."}
+    try:
+        version = _git_version(_git(executable, top, top, "version", env=env))
+        whole = version is not None and version >= _LISTS_EVERY_IGNORED
+        folders = _ignored_folders(root, untracked("--ignored", "--directory"), prefix) if whole else None
+    except _GitFailed:
+        folders = None
+    return _passed_folders(root, apart) if folders is None else folders
+
+
 def _git_listing(executable: str, top: str, root: str, notices: list[Notice], errors: list[Notice], env: Mapping[str, str] | None,
-                 skipped: list[str], nested: list[nested_repositories.Found]) -> tuple[str, list[tuple[str, str | None]]]:
+                 skipped: list[str], nested: list[nested_repositories.Found],
+                 unlisted: set[str]) -> tuple[str, list[tuple[str, str | None]]]:
     """The prefix of the scan root and `(path, index mode or None when untracked)` of its files. The tracked files come from the
     index whatever happens to the untracked ones: git needs a tracked `.gitignore` to list those, and one of a partial clone it
     may not fetch (`_NO_FETCH`) makes it fail. The directory is then walked for them, so ignored files are among them. In a folder
     that git would take for a repository (`git_layout`) git is started at `top` instead, and asked for this folder only. `nested`
-    receives the submodules and nested repositories, whose files git does not list (1.46.0)."""
+    receives the submodules and nested repositories, whose files git does not list (1.46.0), and `unlisted` the dependency folders
+    it leaves out; where the directory is walked for the untracked files they are in `skipped`."""
     only: tuple[str, ...] = ()
     start = root
     if git_layout(root):
@@ -813,9 +971,13 @@ def _git_listing(executable: str, top: str, root: str, notices: list[Notice], er
     # with `core.ignoreCase` git takes a file for a tracked one of the same letters in another case, and does not list it
     case = ("-c", "core.ignoreCase=false") if _tells_case(top) else ()
     said: list[bytes] = []
+
+    def untracked(*more: str, warnings: list[bytes] | None = None) -> bytes:
+        return _git(executable, top, start, *case, *literal, "ls-files", "-z", "--others", *more, "--exclude-standard",
+                    "--full-name", *only, env=env, warnings=warnings)
+
     try:
-        others = _git(executable, top, start, *case, *literal, "ls-files", "-z", "--others", "--exclude-standard", "--full-name",
-                      *only, env=env, warnings=said)
+        others = untracked(warnings=said)
     except _GitFailed as exc:
         notices.append(Notice("git_unavailable", "", f"git could not list the untracked files ({exc}); the directory was walked "
                                                      "for them, files that git ignores included"))
@@ -856,6 +1018,9 @@ def _git_listing(executable: str, top: str, root: str, notices: list[Notice], er
         path = _decode(raw[len(prefix):], notices) if raw.startswith(prefix) else None
         if path is not None:
             listed.setdefault(path, None)
+    if others is not None:
+        apart = {folder.real for folder in nested}
+        unlisted.update(_unlisted_folders(executable, top, root, prefix, env, case, untracked, apart))
     return nested_repositories.shown(os.fsdecode(prefix)), sorted(listed.items())
 
 
@@ -894,15 +1059,165 @@ def _walk(root: str, notices: list[Notice], skipped: list[str], errors: list[Not
     return found
 
 
+@dataclass
+class _Opened:
+    """2.3.0: what a walk of the dependency folders found, each by its path from the scan root as the disk has it."""
+    files: list[str] = field(default_factory=list)  # with the symbolic links that lead to no folder
+    links: list[str] = field(default_factory=list)  # the links to a folder, on Windows the junctions too
+    folders: list[str] = field(default_factory=list)  # the dependency folders entered, "." for the scan root
+    closed: list[str] = field(default_factory=list)  # those left out by the settings, or not to be opened
+    left_out: list[str] = field(default_factory=list)  # the other folders that the settings leave out whole
+    caches: list[str] = field(default_factory=list)  # the `__pycache__` folders passed
+    notices: list[Notice] = field(default_factory=list)
+    errors: list[Notice] = field(default_factory=list)
+
+
+def _open_folders(root: str, starts: Collection[str], apart: Collection[str], settings: Settings) -> _Opened:
+    """2.3.0: walks the dependency folders `starts` as `_walk` walks any folder, and enters those inside them too. No link is
+    followed, and none of `apart`, the submodules and nested repositories git named, is entered: a notice speaks for each."""
+    found = _Opened()
+    left: list[str] = []
+
+    def meet(path: str) -> None:
+        dependency = path == "." or path.rpartition("/")[2] in dependency_folders.NAMES
+        if path != "." and dependency_folders.is_link(os.path.join(root, *path.split("/"))):
+            found.links.append(path)
+        elif _leaves_out(path, settings):
+            (found.closed if dependency else found.left_out).append(path)
+        else:
+            left.append(path)
+
+    for start in sorted(starts):
+        meet(start)
+    while left:
+        folder = left.pop()
+        dependency = folder == "." or folder.rpartition("/")[2] in dependency_folders.NAMES
+        try:
+            with os.scandir(os.path.join(root, *folder.split("/"))) as listing:
+                held = sorted((entry.name, _is_folder(entry)) for entry in listing)
+        except OSError as exc:
+            found.errors.append(_unlisted(nested_repositories.shown(folder), exc.strerror or type(exc).__name__))
+            if dependency:
+                found.closed.append(folder)
+            continue
+        if dependency:
+            found.folders.append(folder)
+        base = "" if folder == "." else folder + "/"
+        for name, is_folder in held:
+            path = base + name
+            if not is_folder:
+                if nested_repositories.shown(name) == name:
+                    found.files.append(path)
+                else:
+                    found.notices.append(Notice("non_utf8_path", base + nested_repositories.shown(name),
+                                                "path is not valid UTF-8; skipped"))
+            elif name == "__pycache__":
+                found.caches.append(path)
+            elif name != ".git" and path not in apart:
+                meet(path)
+    return found
+
+
+def _leaves_out(folder: str, settings: Settings) -> bool:
+    """Whether the settings leave out all that `folder` can hold. The scan root itself, ".", only an `exclude` for every file
+    does: an `include` can reach something in it, and the folders below are asked about one by one."""
+    if folder == ".":
+        return any(pattern.strip("/") in ("**", "**/*") for pattern in settings.exclude)
+    return nested_repositories.left_out(nested_repositories.shown(folder), settings)
+
+
+def _with_opened(found: FileSet, opened: _Opened, listed: Collection[str], settings: Settings, platform: str,
+                 walked: Sequence[str], *, twins: bool) -> FileSet:
+    """2.3.0: `found`, the listing without the dependency folders, with what `opened` adds to it. Nothing of `found` changes: a
+    path it has (`listed`, or a compiled file it reads beside its source) is not added, and one that differs from such a path only
+    in case gives way. `walked` are the `__pycache__` folders the listing itself passed."""
+    root = found.root
+    unread = {notice.path for notice in found.notices if notice.code == "non_utf8_path"}
+    known = {*listed, *(cache.path for cache in found.caches), *found.caches_too_large}
+
+    def new(path: str) -> bool:
+        shown = nested_repositories.shown(path)
+        return path not in known and not (shown != path and shown in unread)
+
+    errors = sorted(opened.errors, key=lambda error: error.path)
+    notices = sorted(opened.notices, key=lambda notice: notice.path)
+    paths_added = sorted(path for path in (*opened.files, *opened.links) if new(path))
+    if not twins:
+        kept = _beside_listed(root, paths_added, listed, errors)
+        kept -= _colliding(sorted(kept), errors)
+    else:
+        kept = set(paths_added)
+    folder_links = kept.intersection(opened.links)
+    entries, links, large = _entries(root, [(path, None) for path in sorted(kept - folder_links)], platform, notices, errors,
+                                     twins=True)
+    links.extend(LinkEntry(path, False) for path in folder_links)  # a junction is a folder for `os.lstat`
+    more = _narrowed(root, None, entries, links, large, notices, errors, settings, platform=platform)
+    every = tuple(sorted((*found.entries, *(replace(entry, added=True) for entry in more.entries)), key=lambda e: e.path))
+    all_links = tuple(sorted((*found.links, *(replace(link, added=True) for link in more.links)), key=lambda link: link.path))
+
+    listing = cache_listing(root, every, git=found.git_listed, links=all_links, pycache=(*walked, *opened.caches),
+                            skip=_NEVER_ENTERED)
+    known.update(paths_added)
+    caches = [replace(cache, added=True) for cache in listing.entries
+              if cache.path not in known and selected(cache.path, settings)]
+    caches_too_large = [path for path in listing.too_large if path not in known and selected(path, settings)]
+    refused = [notice for notice in listing.refused if selected(notice.path, settings)]
+
+    said = {(error.code, error.path) for error in found.errors}  # git may have named a folder that cannot be opened
+    told = set(found.notices)
+    deselected = {*more.deselected, *opened.left_out}
+    closed = {nested_repositories.shown(folder) for folder in opened.closed}
+    return replace(
+        found, entries=every, links=all_links, documents=found.documents | more.documents,
+        notices=found.notices + tuple(notice for notice in more.notices if notice not in told),
+        errors=found.errors + tuple(error for error in (*more.errors, *refused) if (error.code, error.path) not in said),
+        deselected=tuple(sorted({*found.deselected, *deselected})), too_large=tuple(sorted((*found.too_large, *more.too_large))),
+        added_unread=frozenset({*deselected, *more.too_large} - {*found.deselected, *found.too_large}),
+        # by directory and then by name, the order of `cache_listing`
+        caches=tuple(sorted((*found.caches, *caches), key=lambda cache: cache.path.rpartition("/"))),
+        caches_too_large=tuple(sorted((*found.caches_too_large, *caches_too_large), key=lambda path: path.rpartition("/"))),
+        cache_targets={**{cache.path: listing.targets[cache.path] for cache in caches if cache.path in listing.targets},
+                       **found.cache_targets},
+        dependency_dirs=tuple(sorted(closed)), partly_listed=_partly_listed(closed, found),
+        opened_dirs=tuple(sorted(opened.folders)), reads_dependency_folders=True, opened_caches=tuple(sorted(opened.caches)))
+
+
+def _beside_listed(root: str, added: Sequence[str], listed: Collection[str], errors: list[Notice]) -> set[str]:
+    """2.3.0: the paths of `added` but those that differ from one of `listed` only in case or Unicode form. Such a one is the
+    error `case_collision`, unless it is the listed file itself, which the disk has under another spelling than the index."""
+    if not added:
+        return set()
+    folded: dict[str, list[str]] = {}
+    for path in listed:
+        folded.setdefault(_folded(path), []).append(path)
+    names: dict[str, frozenset[str]] = {}
+    kept: set[str] = set()
+    for path in added:
+        twins = folded.get(_folded(path))
+        if twins is None:
+            kept.add(path)
+        elif not any(_same_file(os.path.join(root, *twin.split("/")), os.path.join(root, *path.split("/")))
+                     and not _spelled_as_on_disk(root, twin, names) for twin in twins):
+            errors.append(_collision(path))
+    return kept
+
+
+def _folded(path: str) -> str:
+    return normal_form("NFC", path).casefold()
+
+
+def _collision(path: str) -> Notice:
+    return Notice("case_collision", path, "another path differs only in case or Unicode form; "
+                                          "a macOS or Windows checkout holds only one of them")
+
+
 def _colliding(listed_paths: list[str], errors: list[Notice]) -> set[str]:
     """The paths that differ from another only in case or Unicode form, each the error `case_collision` (both file sets)."""
     folded: dict[str, list[str]] = {}
     for path in listed_paths:
-        folded.setdefault(normal_form("NFC", path).casefold(), []).append(path)
+        folded.setdefault(_folded(path), []).append(path)
     colliding = {path for group in folded.values() if len(group) > 1 for path in group}
-    for path in sorted(colliding):
-        errors.append(Notice("case_collision", path, "another path differs only in case or Unicode form; "
-                                                     "a macOS or Windows checkout holds only one of them"))
+    errors.extend(_collision(path) for path in sorted(colliding))
     return colliding
 
 

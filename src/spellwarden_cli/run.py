@@ -5,7 +5,7 @@ at the end are filled by Task 8 (baseline, lock) and Task 11 (probe)."""
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 import dataclasses
 from dataclasses import dataclass, field
 from datetime import date
@@ -22,7 +22,7 @@ from spellwarden_scan.deadline import Deadline, TimeLimit
 from spellwarden_scan.frontmatter import FrontmatterLimit, metadata_of
 from spellwarden_scan.guardline import hidden_guard
 from spellwarden_scan.identity import is_skill_file
-from spellwarden_scan.model import ConfigDocument, SkillMeta, SkillScanResult
+from spellwarden_scan.model import ConfigDocument, ConfigScanResult, SkillMeta, SkillScanResult
 from spellwarden_scan.package import ContentLimit, TextLimit
 from spellwarden_scan.rules import SEVERITY_RANK
 from spellwarden_scan.rules.a2a import DELEGATION_RULE_IDS
@@ -30,9 +30,10 @@ from spellwarden_scan.rules.agent_settings import accepted_hosts
 from spellwarden_scan.rules.textparse import ParserUnavailable
 
 from spellwarden_cli import agents as agents_module
-from spellwarden_cli import advisories, delegation, dependencies, details, discover, files, nested_repositories
+from spellwarden_cli import advisories, delegation, dependencies, dependency_folders, details, discover, files
+from spellwarden_cli import nested_repositories
 from spellwarden_cli.ci import ORG_RE
-from spellwarden_cli.discover import Discovery, SkillPackage
+from spellwarden_cli.discover import Discovery, InstructionFile, SkillPackage
 from spellwarden_cli.report import LockState, Notice, ProbeReport, Report, ReportFinding, SkillLint, mark_in_tests
 from spellwarden_cli.secret import Credentials
 from spellwarden_cli.settings import Settings
@@ -195,6 +196,23 @@ def _save_attestations(options: ScanOptions, found: Discovery, state: ConnectedS
         return [save_attestations.not_saved(f"internal error: {type(exc).__name__}")]
 
 
+def _skipped_folders(fileset: files.FileSet, notices: Sequence[Notice], errors: Sequence[Notice],
+                     settings: Settings) -> Notice | None:
+    """2.3.0: the notice on the dependency folders the listing left out: not on one that the settings leave out whole, nor on one
+    that has the notice `dependency_folder` or an error at its own path."""
+    said = {error.path for error in errors} | {notice.path for notice in notices if notice.code == "dependency_folder"}
+
+    def excluded(folder: str) -> bool:
+        if folder != ".":
+            return nested_repositories.left_out(folder, settings)
+        # the scan root itself: any `include` can reach something in it, and only a pattern for every file leaves it out whole
+        return any(pattern.strip("/") in ("**", "**/*") for pattern in settings.exclude)
+
+    return dependency_folders.skipped_notice(
+        [folder for folder in fileset.dependency_dirs if folder not in said and not excluded(folder)],
+        fileset.partly_listed, user=False)
+
+
 def scan(options: ScanOptions) -> Report:
     from spellwarden_cli import ci, connected
 
@@ -259,6 +277,8 @@ def scan(options: ScanOptions) -> Report:
                               vendored_folder=lambda path: nested_repositories.left_out(path, options.settings))
     notices: list[Notice] = [*fileset.notices, *found.notices, *early, *policy_notices]
     errors: list[Notice] = [*fileset.errors, *found.errors, *policy_errors]
+    if options.vendored and (skipped := _skipped_folders(fileset, notices, errors, options.settings)) is not None:
+        notices.append(skipped)
     options.log(f"{len(fileset.entries)} files listed, {len(found.items)} items discovered")
     if saving:  # 1.45.0: as soon as the folders are known, connected or not, and before anything but the policy is asked for
         misplaced = _inside_content(options, found)
@@ -341,6 +361,7 @@ def scan(options: ScanOptions) -> Report:
     inspected = packages.inspect(options, found, rules, findings, notices, errors, deadline=deadline)
     # 1.37.0: the advisory check, which costs nothing while no advisory is listed
     findings.extend(advisories.run_phase(options, found, notices, errors=errors, deadline=deadline))
+    findings, second_rows = one_row_each(found, findings)
     # 1.28.0 (spec 5.1): every finding source is gathered, so the findings in tests and fixtures are marked here, once, before the
     # baseline (which keeps the mark on the findings it accepts). A repository scan only: `scan --user` never comes here.
     findings = list(mark_in_tests(findings))
@@ -368,9 +389,9 @@ def scan(options: ScanOptions) -> Report:
     if options.analyze is not None:
         from spellwarden_cli import analysis  # here: a scan without --analyze imports neither it nor the model client
 
-        analysed = analysis.analyse(found, findings, options.analyze, notices, errors, refused=refused,
-                                    text_limited=text_limited, time_limited=time_limited, content_limited=content_limited,
-                                    probes=probes)
+        analysed = analysis.analyse(found, with_every_row(findings, second_rows), options.analyze, notices, errors,
+                                    refused=refused, text_limited=text_limited, time_limited=time_limited,
+                                    content_limited=content_limited, probes=probes)
     report = Report(
         scanner_version=__version__, rules_version=RULES_VERSION, as_of=options.as_of.isoformat(),
         fail_on=options.settings.fail_on, items=found.items, findings=tuple(findings), probes=tuple(probes), lock=lock,
@@ -378,7 +399,8 @@ def scan(options: ScanOptions) -> Report:
         agents=tuple(agent_reports), root_name=os.path.basename(options.root), details=scan_details(found),
         connected=({**connected.report_block(state, context), "registry": registry}
                    if state is not None and context is not None else None), lint=skill_lints,
-        verdicts=skill_verdicts.for_report(found.skills, findings, refused, notices, errors, analysed) or None,
+        verdicts=skill_verdicts.for_report(found.skills, with_every_row(findings, second_rows), refused, notices, errors,
+                                           analysed) or None,
         capabilities=summaries, capability_changes=changes, references=referred, analysis=analysed, opinions=second,
         dependencies=dependency_phase.block, inspected_packages=inspected,
         dependency_files_checked=dependency_phase.checked_files)
@@ -421,8 +443,9 @@ def scan(options: ScanOptions) -> Report:
     if options.attestation:  # 1.43.0: before the preset drops the findings it turns off, so a statement never looks better
         from spellwarden_cli import identities
 
+        whole = dataclasses.replace(report, findings=tuple(with_every_row(report.findings, second_rows)))
         report = dataclasses.replace(report, attestation=identities.attestation_input(
-            found, options, report, context if context is not None else ci.detect(options.env)))
+            found, options, whole, context if context is not None else ci.detect(options.env)))
     return presets.apply(report, settings.preset, source=settings.preset_source or "flag",
                          origin=settings.preset_origin or "--preset")
 
@@ -595,6 +618,117 @@ def _with_closed(skill: SkillPackage, own: SkillScanResult | None, judge: Callab
     return dataclasses.replace(result, findings=(*own.findings, *held), truncated=max(cut, own.truncated, 0))
 
 
+def _usual_results(found: Discovery, judge: Callable[[SkillPackage], SkillScanResult], errors: list[Notice],
+                   way_out: str) -> list[tuple[SkillPackage, SkillScanResult]]:
+    """2.3.0: the verdicts of a scan without the setting `dependency_folders` on the skills below which the setting had something
+    read (`Discovery.usual_skills`). One that the engine refuses is refused there too, and has its error here."""
+    results = []
+    for skill in found.usual_skills:
+        try:
+            results.append((skill, _with_closed(skill, None, judge, errors, way_out, False)))
+        except TimeLimit as exc:
+            errors.append(_closed_refused(exc, skill.path, way_out, False))
+        except Exception:  # noqa: BLE001 -- the scan of the skill with its folders names what is wrong with it
+            continue
+    return results
+
+
+def _same(finding: Finding) -> tuple[object, ...]:
+    return finding.rule_id, finding.location, finding.fingerprint
+
+
+def one_row_each(found: Discovery, findings: Sequence[ReportFinding]) -> tuple[list[ReportFinding], dict[tuple, list[str]]]:
+    """2.3.0: a file in the package of a skill can also be one of a skill inside it which only the setting `dependency_folders`
+    finds. It belongs to the skill around it, so of a finding that both have, with the same rule, location and fingerprint, the
+    inner skill's row goes, unless it is the more severe one. Returns the rows that stay, and by finding the skills whose row
+    went (`with_every_row`)."""
+    skills = {skill.path: skill for skill in found.skills}
+    if not any(skill.added for skill in found.skills):
+        return list(findings), {}
+
+    def rank(row: ReportFinding) -> tuple[int, int]:
+        return SEVERITY_RANK[row.finding.severity], SEVERITY_RANK[row.finding.fail_severity()]
+
+    around: dict[tuple[object, ...], list[ReportFinding]] = {}
+    for row in findings:
+        skill = skills.get(row.item)
+        if skill is not None and not skill.added and row.finding.location.path in skill.files:
+            around.setdefault(_same(row.finding), []).append(row)
+    kept: list[ReportFinding] = []
+    gone: dict[tuple, list[str]] = {}
+    for row in findings:
+        skill = skills.get(row.item)
+        if skill is not None and skill.added and any(
+                (other.item == "." or row.item.startswith(other.item + "/")) and all(map(int.__le__, rank(other), rank(row)))
+                for other in around.get(_same(row.finding), ())):
+            gone.setdefault(_same(row.finding), []).append(row.item)
+        else:
+            kept.append(row)
+    return kept, gone
+
+
+def with_every_row(findings: Iterable[ReportFinding], gone: Mapping[tuple, Iterable[str]]) -> list[ReportFinding]:
+    """`findings` with the rows back that `one_row_each` took, for what is said of each skill by itself: its verdict, the review
+    of a model, and a statement."""
+    rows, left = list(findings), dict(gone)
+    return rows + [dataclasses.replace(row, item=item) for row in rows for item in left.pop(_same(row.finding), ())]
+
+
+def _add_missing(findings: list[ReportFinding],
+                 usual: Iterable[tuple[Sequence[ReportFinding], Collection[str] | None]]) -> list[ReportFinding]:
+    """2.3.0: adds to `findings` those of `usual`, a scan without the setting `dependency_folders`, that it lacks or has only
+    milder, and returns the ones that are new. What only the setting adds can push a finding past a limit, and a file can be
+    judged with a skill that only the setting finds, whose page says other things of it. `usual` holds the findings of each item
+    and the files that are its own (None: all of them): a finding on one of these belongs to the item, and any other is in the
+    report already when another item has it with the same fingerprint, which is what a baseline knows it by."""
+    held: dict[tuple[object, ...], list[ReportFinding]] = {}
+    for row in findings:
+        held.setdefault(_same(row.finding), []).append(row)
+    new: list[ReportFinding] = []
+    replaced: set[int] = set()
+    for rows, own in usual:
+        for row in rows:
+            others = held.setdefault(_same(row.finding), [])
+            rank = SEVERITY_RANK[row.finding.fail_severity()]
+            if any(SEVERITY_RANK[other.finding.fail_severity()] <= rank and (
+                    other.item == row.item or own is not None and row.finding.location.path not in own) for other in others):
+                continue
+            milder = next((other for other in others if other.item == row.item), None)
+            if milder is None:
+                new.append(row)
+            else:
+                replaced.add(id(milder))
+                others.remove(milder)
+            findings.append(row)
+            others.append(row)
+    if replaced:
+        findings[:] = [row for row in findings if id(row) not in replaced]
+    return new
+
+
+def _keep_usual(found: Discovery, usual: Sequence[tuple[SkillPackage, SkillScanResult]],
+                judge: Callable[[InstructionFile], SkillScanResult], findings: list[ReportFinding], cut: dict[str, int],
+                errors: list[Notice]) -> None:
+    """2.3.0: adds to `findings` what a scan without the setting `dependency_folders` finds on a skill (`usual`) or on an
+    instruction file that lies in a skill only the setting finds or completes, and that is missing there. Such a file is that
+    skill's, so the finding is too. `cut`, the findings on each skill that were not kept, loses those that are back."""
+    rows: list[tuple[list[ReportFinding], Collection[str]]] = []
+    for skill, result in usual:
+        errors.extend(program_unread(skill.as_written(path)) for path in result.programs_unread)
+        rows.append(([ReportFinding(_as_written(skill, finding), skill.path) for finding in result.findings], skill.files))
+    for path, file in found.usual_instructions:
+        try:
+            rows.append(([ReportFinding(finding, path) for finding in judge(file).findings], ()))
+        except Exception:  # noqa: BLE001 -- the skill it lies in was refused, or was judged with it: both are said
+            continue
+    new = _add_missing(findings, rows)
+    judged = {skill.path: skill for skill in found.skills}
+    back = Counter(row.item for row in new if row.finding.location.path in judged[row.item].files
+                   or row.finding.location.path in judged[row.item].caches)
+    for skill, result in usual:
+        cut[skill.path] = max(cut.get(skill.path, 0) - back[skill.path], result.truncated)
+
+
 def _closed_refused(exc: Exception, path: str, way_out: str, user: bool) -> Notice:
     if isinstance(exc, TimeLimit):
         return Notice("time_limit", path, "the scan's time limit was reached while judging files in the folders that the listing "
@@ -649,13 +783,26 @@ def engine_findings(found: Discovery, rules: RuleSet, notices: list[Notice], err
             **({"org_rule_budget": org_budget()} if org_budget is not None else {}),
             **({"deadline": until} if until is not None else {}))
 
-    # 2.2.0: under a time limit the own files of every skill come first, and the files of closed folders have what is left
+    def judge_instructions(file: InstructionFile, until: Deadline | None = deadline) -> SkillScanResult:
+        # 1.13.0: one file, scanned as an instruction file (every skill rule but the two about the SKILL.md metadata);
+        # `markdown_paths` makes a `.mdc` rule, `.cursorrules` and `.windsurfrules` read as Markdown. 1.28.0: its executable bit
+        # too, as skills pass theirs, so one with a `#!` first line is read as a script
+        return scan_skill_package({file.path: file.content}, rules, root="", kind="instructions",
+                                  markdown_paths=frozenset({file.path}),
+                                  executable_paths=frozenset({file.path}) if file.executable else frozenset(),
+                                  reviewed=reviewed, package_sources=package_sources,
+                                  **({"org_rule_budget": org_budget()} if org_budget is not None else {}),
+                                  **({"deadline": until} if until is not None else {}))
+
+    # 2.2.0: under a time limit the own files of every skill come first, and the files of closed folders have what is left.
+    # 2.3.0: what only the setting `dependency_folders` finds comes behind the rest, the skills and the instruction files
     first = deadline is not None or org_budget is not None
     results: list[tuple[SkillPackage, SkillScanResult]] = []
-    for skill in found.skills:
+    for skill in sorted(found.skills, key=lambda one: one.added):
         # a case variant of SKILL.md is read under the engine's SKILL.md key and reported as written (spec 6.5)
         try:
-            result = judge(skill.without(skill.closed)) if first else _with_closed(skill, None, judge, refused_to, way_out, user)
+            result = (judge(skill.without(skill.closed)) if first
+                      else _with_closed(skill, None, judge, refused_to, way_out, user))
         except FrontmatterLimit as exc:
             refused[skill.path] = skill.as_written(exc.path) if exc.path else skill.path
             refused_to.append(frontmatter_refused(exc, refused[skill.path], way_out))
@@ -691,6 +838,9 @@ def engine_findings(found: Discovery, rules: RuleSet, notices: list[Notice], err
     if deadline is not None and found.instruction_files:  # these are still to be judged: half of the time is theirs
         now = deadline.clock()
         until = dataclasses.replace(deadline, at=now + (deadline.at - now) / 2)
+    said: list[Notice] = []
+    usual = _usual_results(found, lambda some: judge(some, until), said, way_out)
+    cut: dict[str, int] = {}  # the findings on a skill that were not kept
     for skill, result in results:
         if first and skill.closed:
             result = _with_closed(skill, result, lambda some: judge(some, until), refused_to, way_out, user)
@@ -699,19 +849,16 @@ def engine_findings(found: Discovery, rules: RuleSet, notices: list[Notice], err
         refused_to.extend(program_unread(skill.as_written(path)) for path in result.programs_unread)
         findings.extend(ReportFinding(_as_written(skill, finding), skill.path) for finding in result.findings)
         notices.extend(Notice(notice.code, notice.path or skill.path, notice.message) for notice in result.notices)
-        if result.truncated:
-            notices.append(Notice("findings_truncated", skill.path, f"{result.truncated} more findings were not kept"))
-    for instruction in found.instruction_files:
-        # 1.13.0 (Phase 3 batch 1 spec 10.3): one file, scanned as an instruction file (every skill rule but the two about the
-        # SKILL.md metadata); `markdown_paths` makes a `.mdc` rule, `.cursorrules` and `.windsurfrules` read as Markdown. 1.28.0
-        # (spec 4.4): its executable bit too, as skills pass theirs, so one with a `#!` first line is read as a script
+        cut[skill.path] = result.truncated
+    if usual or found.usual_instructions:
+        _keep_usual(found, usual, lambda file: judge_instructions(file, until), findings, cut, said)
+        told = {(one.code, one.path) for one in (*notices, *refused_to)}
+        refused_to.extend(error for error in said if (error.code, error.path) not in told)
+    notices.extend(Notice("findings_truncated", path, f"{count} more findings were not kept")
+                   for path, count in cut.items() if count)
+    for instruction in sorted(found.instruction_files, key=lambda file: file.path in found.added):
         try:
-            result = scan_skill_package({instruction.path: instruction.content}, rules, root="", kind="instructions",
-                                        markdown_paths=frozenset({instruction.path}),
-                                        executable_paths=frozenset({instruction.path}) if instruction.executable else frozenset(),
-                                        reviewed=reviewed, package_sources=package_sources,
-                                        **({"org_rule_budget": org_budget()} if org_budget is not None else {}),
-                                        **({"deadline": deadline} if deadline is not None else {}))
+            result = judge_instructions(instruction)
         except FrontmatterLimit as exc:
             refused[instruction.path] = exc.path or instruction.path
             refused_to.append(frontmatter_refused(exc, refused[instruction.path], way_out))
@@ -751,18 +898,33 @@ def engine_findings(found: Discovery, rules: RuleSet, notices: list[Notice], err
         if result.truncated:
             notices.append(Notice("findings_truncated", instruction.path, f"{result.truncated} more findings were not kept"))
     judged = [document for document in found.documents if document.error in (None, "truncated")]
+    usual_documents = [document for document in judged if document.path not in found.added]
+    alone = None  # 2.3.0: the verdict on the documents that a scan without the setting `dependency_folders` lists
+
+    def judge_config(some: list[ConfigDocument]) -> ConfigScanResult:
+        return scan_agent_config(some, rules, model_hosts=model_hosts, user=user)
+
+    if usual_documents and len(usual_documents) < len(judged):
+        _judged, alone = judged_documents(usual_documents, judge_config, [])
+    on_files: list[ReportFinding] = []
+    left_out = 0
     if judged:
-        judged, result = judged_documents(
-            judged, lambda some: scan_agent_config(some, rules, model_hosts=model_hosts, user=user), refused_to)
+        judged, result = judged_documents(judged, judge_config, refused_to)
+        if judged:
+            on_files = [ReportFinding(finding, finding.location.path) for finding in result.findings]
+            left_out = result.truncated
+    if alone is not None:
+        back = _add_missing(on_files, [([ReportFinding(finding, finding.location.path) for finding in alone.findings], None)])
+        left_out = max(left_out - len(back), alone.truncated)
     if judged:
         accepted = accepted_hosts(judged, model_hosts)
         if accepted:
             named = ", ".join(f"{host} ({count})" for host, count in sorted(accepted.items()))
             notices.append(Notice("model_hosts_accepted", "", "SW-CFG-016 does not report these hosts, which your settings name "
                                                               f"as the organisation's own for model traffic: {named}"))
-        findings.extend(ReportFinding(finding, finding.location.path) for finding in result.findings)
-        if result.truncated:
-            notices.append(Notice("findings_truncated", "", f"{result.truncated} more configuration findings were not kept"))
+    findings.extend(on_files)
+    if left_out:
+        notices.append(Notice("findings_truncated", "", f"{left_out} more configuration findings were not kept"))
     # 1.31.0 (spec 6.5, D38): the servers declared in framework code, in a call of their own, so the findings, caps and order of
     # the configuration files above do not change; a finding's item is the entry's `mcp-server` item, since a source file is none
     code = [document for document in found.code_documents if document.error in (None, "truncated")]

@@ -23,6 +23,8 @@
                      "description": "Needs scanner 2.0.0 or later; older scanners refuse the file. Add what each skill can do to every report (default false); it changes no finding and no exit code. SPELLWARDEN_CAPABILITIES and --capabilities or --no-capabilities override it; on a pull or merge request it is read from the base revision, like every key."},
     "analyze_form": {"enum": ["normal", "short"],
                      "description": "Needs scanner 2.3.0 or later; older scanners refuse the file. The form of the review by a model that --analyze asks for: normal (the default), or short for a small local model. It does nothing without --analyze. SPELLWARDEN_ANALYZE_FORM and --analyze-form override it, the flag first; on a pull or merge request it is read from the base revision, like every key."},
+    "dependency_folders": {"type": "boolean",
+                           "description": "Needs scanner 2.3.0 or later; older scanners refuse the file. Read the dependency folders (node_modules, .venv, venv) that the listing leaves out, as ordinary folders (default false). SPELLWARDEN_DEPENDENCY_FOLDERS and --dependency-folders or --no-dependency-folders override it; on a pull or merge request it is read from the base revision, like every key."},
     "reviewed": {"type": "boolean",
                  "description": "Needs scanner 1.32.0 or later; older scanners refuse the file. Accept the findings of the lines Spellwarden reviewed as harmless (README \"Reviewed lines\"; default true). SPELLWARDEN_REVIEWED and --reviewed or --no-reviewed override it; on a pull or merge request it is read from the base revision, like every key."},
     "advisories": {

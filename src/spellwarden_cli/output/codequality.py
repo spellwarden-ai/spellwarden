@@ -3,7 +3,8 @@ severity, and the repository-relative path GitLab resolves. Descriptions follow 
 other than balanced (1.18.0) the first issue's description gains the preset's notice as a second line, and a finding the preset
 moved says how; when no finding is left, one informational issue on an empty path carries the notice. The notices every
 output shows (`notices.shown_everywhere`) are written the same way, under one check name: that of the advisory check, else of the
-probe, else of the delegation policy."""
+probe, else of the delegation policy. The dependency folders a scan left out (2.3.0) have a check name of their own, used only
+when no other notice is shown."""
 from __future__ import annotations
 
 import hashlib
@@ -19,6 +20,7 @@ PRESET_CHECK = "spellwarden-preset"
 ADVISORY_CHECK = "spellwarden-advisories"
 PROBE_CHECK = "spellwarden-probe"
 DELEGATION_CHECK = "spellwarden-delegation"
+DEPENDENCY_FOLDERS_CHECK = "spellwarden-dependency-folders"
 
 
 def render(report: Report) -> str:
@@ -49,10 +51,10 @@ def render(report: Report) -> str:
     if said and issues:
         issues[0]["description"] += "\n" + "\n".join(said)
     elif said:
-        codes = {notice.code for notice in shown}
+        codes = {notice.code for notice in shown} - {"dependency_dir_skipped"}  # beside another notice it changes no name
         of_a_policy = (*DELEGATION_NOTICES, *SIGNATURE_NOT_CHECKED)
-        check = (ADVISORY_CHECK if codes.intersection(ADVISORY_NOTICES) else PROBE_CHECK if codes.difference(of_a_policy)
-                 else DELEGATION_CHECK)
+        check = (DEPENDENCY_FOLDERS_CHECK if not codes else ADVISORY_CHECK if codes.intersection(ADVISORY_NOTICES)
+                 else PROBE_CHECK if codes.difference(of_a_policy) else DELEGATION_CHECK)
         issues.append({"description": "\n".join(said), "check_name": check,
                        "fingerprint": hashlib.sha256(check.encode()).hexdigest(), "severity": "info",
                        "location": {"path": "", "lines": {"begin": 1}}})

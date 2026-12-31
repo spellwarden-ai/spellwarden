@@ -8,7 +8,7 @@ module imports no network module), with the fetcher's rules: https, public addre
 3. `GET /v1/vulns/{id}` once per distinct `(id, modified)`, read from `--osv-cache DIR` when the cached record has that
    `modified`; first the ids of versioned answers, then the `MAL-` ids of unversioned ones, then the rest, four at a time.
 4. The budget: 20 `querybatch` requests, 1,000 record fetches (cache hits not counted), 120 seconds. A key or a record left over
-   is not checked.
+   is not checked. 2.3.0: what only the files that `dependency_folders` lists need comes last in each of these limits.
 
 Every failure (a `FetchError`, a status other than 200, an answer without the documented shape, the budget) is a shortfall the
 caller reports as a notice; this module never raises and never says that a package has no record when it was not asked."""
@@ -19,7 +19,7 @@ import os
 import tempfile
 import threading
 import time
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Collection, Iterable, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -107,18 +107,20 @@ def _store(directory: str | None, record: osv.OsvRecord) -> None:
         return  # a cache that cannot be written only costs a fetch next time
 
 
-def lookup(keys: Iterable[Key], *, cache: str | None = None, on_event: Callable[[str, dict], None] | None = None
-           ) -> OnlineLookup:
-    """The lookup of spec 5.10 for `keys`. Never raises."""
+def lookup(keys: Iterable[Key], *, cache: str | None = None, on_event: Callable[[str, dict], None] | None = None,
+           last: Collection[Key] = frozenset()) -> OnlineLookup:
+    """The lookup of spec 5.10 for `keys`. Never raises. 2.3.0: those of `last`, and the records that only they need, are asked
+    for after all others, so that they use up no limit before them."""
     result = OnlineLookup()
     try:
-        _lookup(sorted(set(keys), key=lambda key: (key[0], key[1], key[2] if len(key) == 3 else "")), cache, on_event, result)
+        _lookup(sorted(set(keys), key=lambda key: (key in last, key[0], key[1], key[2] if len(key) == 3 else "")), cache,
+                on_event, result, last)
     except Exception as error:  # noqa: BLE001 -- a remote party's failure is a notice, whatever it was
         result.fall_short(f"the lookup stopped ({type(error).__name__})")
     return result
 
 
-def _lookup(keys: Sequence[Key], cache: str | None, on_event, result: OnlineLookup) -> None:
+def _lookup(keys: Sequence[Key], cache: str | None, on_event, result: OnlineLookup, last: Collection[Key] = frozenset()) -> None:
     fetcher = FETCHER(on_event)
     deadline = CLOCK() + PHASE_SECONDS
     answers: dict[Key, list[tuple[str, str | None]]] = {key: [] for key in keys}
@@ -150,7 +152,7 @@ def _lookup(keys: Sequence[Key], cache: str | None, on_event, result: OnlineLook
     for key in keys:  # an answer is OSV.dev's own match even when a later page of the same query was not read
         if len(key) == 3:
             result.confirmed.update((key[0], key[1], key[2], identifier) for identifier, _modified in answers[key])
-    _fetch_records(fetcher, keys, answers, complete, cache, deadline, result)
+    _fetch_records(fetcher, keys, answers, complete, cache, deadline, result, last)
 
 
 def _batch(fetcher, chunk: Sequence[tuple[Key, str | None]], result: OnlineLookup) -> list[dict] | None:
@@ -184,7 +186,7 @@ def _entry_ok(entry: object) -> bool:
 
 
 def _fetch_records(fetcher, keys: Sequence[Key], answers: dict[Key, list[tuple[str, str | None]]], complete: set[Key],
-                   cache: str | None, deadline: float, result: OnlineLookup) -> None:
+                   cache: str | None, deadline: float, result: OnlineLookup, last: Collection[Key] = frozenset()) -> None:
     wanted: dict[tuple[str, str | None], list[Key]] = {}
     tier: dict[tuple[str, str | None], int] = {}
     for key in keys:
@@ -193,7 +195,7 @@ def _fetch_records(fetcher, keys: Sequence[Key], answers: dict[Key, list[tuple[s
             wanted.setdefault(pair, []).append(key)
             rank = 0 if len(key) == 3 else 1 if identifier.startswith("MAL-") else 2
             tier[pair] = min(tier.get(pair, rank), rank)
-    order = sorted(wanted, key=lambda pair: (tier[pair], pair[0]))
+    order = sorted(wanted, key=lambda pair: (all(key in last for key in wanted[pair]), tier[pair], pair[0]))
     fetched: dict[tuple[str, str | None], osv.OsvRecord | None] = {}
     to_fetch: list[tuple[str, str | None]] = []
     for pair in order:

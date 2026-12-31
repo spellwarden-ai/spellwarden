@@ -11,7 +11,7 @@ from __future__ import annotations
 import dataclasses
 import os
 import sys
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping
 from datetime import UTC, datetime
 
 from spellwarden_scan import advisories
@@ -63,7 +63,10 @@ def skill_hashes(found: Discovery, skill: SkillPackage, ignored: Ignored | None 
         if skill.work_tree is not None:
             every, other = skill_hash(found, dataclasses.replace(skill, work_tree=None))
     elif ignored is not None and ignored.touches(skill.path):
-        every, other = folder_hash(os.path.join(found.fileset.root, *skill.path.split("/")))
+        opened = skill_identity.at_or_below(found.fileset.opened_dirs, skill.path)
+        prefix = "" if skill.path == "." else f"{skill.path}/"
+        every, other = folder_hash(os.path.join(found.fileset.root, *skill.path.split("/")),
+                                   frozenset(path.removeprefix(prefix) for path in opened))
     else:
         every, other = listed, None
     return Hashes(listed, every, reason or other)
@@ -96,15 +99,16 @@ class Ignored:
         return name in self._inside or any("/".join(parts[:end]) in self._whole for end in range(len(parts) + 1))
 
 
-def folder_hash(path: str) -> tuple[str | None, str | None]:
-    """The package hash of the skill in the directory `path` with every file it holds, read without git; or why it has none."""
+def folder_hash(path: str, opened: Collection[str] = ()) -> tuple[str | None, str | None]:
+    """The package hash of the skill in the directory `path` with every file it holds, read without git; or why it has none.
+    2.3.0: `opened` are the dependency folders in it, by their paths from `path`, that the scan read (`_judged`)."""
     fileset = files.list_files(path, Settings(), git="")
     found = discover(fileset)
     skill = next((skill for skill in found.skills if skill.path == "."), None)
     unread = unread_of(fileset, found, skill)
     if unread is not None:
         return None, unread
-    return skill_hash(found, skill) if skill is not None else (None, "it holds no SKILL.md")
+    return skill_hash(found, skill, opened) if skill is not None else (None, "it holds no SKILL.md")
 
 
 def unread_of(fileset: files.FileSet, found: Discovery, skill: SkillPackage | None) -> str | None:
@@ -116,22 +120,27 @@ def unread_of(fileset: files.FileSet, found: Discovery, skill: SkillPackage | No
     return None
 
 
-def _judged(found: Discovery, skill: SkillPackage) -> tuple[SkillPackage | None, str | None]:
+def _judged(found: Discovery, skill: SkillPackage,
+            opened: Collection[str] | None = None) -> tuple[SkillPackage | None, str | None]:
     """`(the skill as the hash reads it, None)`, or `(None, why it has no hash)`: the folder holds content the hash would not
     cover, so it would be the hash of another folder. The skill as the hash reads it has no `__pycache__` file, and no file git
-    ignores in the work tree that holds it."""
+    ignores in the work tree that holds it. 2.3.0: the reason does not call a folder unread that the scan read, though no hash
+    holds it: those are `opened`, or without it the folders that the listing opened."""
     root = "" if skill.path == "." else skill.path
-    left_out = skill.left_out
+    left_out: Iterable[str] = skill.left_out
     if found.fileset is not None:
-        left_out = (*found.fileset.skipped_dirs, *found.fileset.deselected, *found.fileset.too_large)
+        fileset = found.fileset
+        opened = fileset.opened_dirs if opened is None else opened
+        left_out = skill_identity.unread(fileset, skill, fileset.skipped_dirs, fileset.deselected, fileset.too_large)
     else:
         if skill.work_tree is not None:
             skill, left_out = _without_ignored(skill, left_out)
         if not skill.nested:  # `scan --user` keeps the files of a nested skill with those of the skill that holds it
             skill = dataclasses.replace(skill, nested=nested_skill_roots(skill.files, root))
+        left_out = [path for path in left_out if _under(path, skill)]
     for path in sorted(left_out):
-        if _under(path, skill) and not is_cache(path + "/"):
-            return None, f"{path} was not read"
+        if not is_cache(path + "/"):
+            return None, f"{path} is in no hash" if path in (opened or ()) else f"{path} was not read"
     directories = {link: target for link, target in skill.directories.items() if not is_cache(link + "/")}
     skill = dataclasses.replace(skill, files={path: content for path, content in skill.files.items() if not is_cache(path)},
                                 directories=directories)
@@ -141,12 +150,13 @@ def _judged(found: Discovery, skill: SkillPackage) -> tuple[SkillPackage | None,
     return skill, None
 
 
-def skill_hash(found: Discovery, skill: SkillPackage) -> tuple[str | None, str | None]:
+def skill_hash(found: Discovery, skill: SkillPackage, opened: Collection[str] | None = None) -> tuple[str | None, str | None]:
     """`(the skill's package hash, None)`, or `(None, why it has none)`: the folder holds content the hash would not cover, so it
     would be the hash of another folder. Two things do not count, for `scan`, `scan --user` and `spellwarden hash` alike: a
     `__pycache__` directory, which Python writes into an installed skill whose other files are still the published ones, and
-    what git ignores in the work tree that holds the skill (unless git ignores the skill itself)."""
-    judged, reason = _judged(found, skill)
+    what git ignores in the work tree that holds the skill (unless git ignores the skill itself). 2.3.0: neither do the files
+    that the setting `dependency_folders` adds to a skill (`skill_identity.unread`). `opened` is for the reason (`_judged`)."""
+    judged, reason = _judged(found, skill, opened)
     if judged is None:
         return None, reason
     try:
@@ -278,8 +288,14 @@ def check(found: Discovery, listed: advisories.Advisories, notices: list[Notice]
                 rows.extend((hit, ReportFinding(advisories.finding(hit, document.path, server.line, name=server.name),
                                                 f"{document.path}#{server.name}")) for hit in hits)
     marked = [dataclasses.replace(finding, from_feed=listed.added_by_feed(hit)) for hit, finding in rows]
-    if len(marked) > MAX_FINDINGS:  # what the feed added never pushes out a match of the shipped advisories
-        marked.sort(key=lambda row: row.from_feed)
+    return most_kept(marked, found.added, notices)
+
+
+def most_kept(marked: list[ReportFinding], added: Collection[str], notices: list[Notice]) -> list[ReportFinding]:
+    """At most `MAX_FINDINGS` of the matches, with a notice for the rest. What the feed added never pushes out a match of the
+    shipped advisories, and what only the setting `dependency_folders` lists (`added`, 2.3.0) never one on any other file."""
+    if len(marked) > MAX_FINDINGS:
+        marked.sort(key=lambda row: (row.from_feed, row.finding.location.path in added))
         fed = sum(row.from_feed for row in marked[MAX_FINDINGS:])
         shipped = len(marked) - MAX_FINDINGS - fed
         if shipped:  # as for every other rule: a service reads this code as a report that is not complete

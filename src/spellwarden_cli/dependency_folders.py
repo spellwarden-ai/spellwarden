@@ -6,20 +6,23 @@ folder is read for one thing only: a payload that a JavaScript, TypeScript or Py
 what they were.
 
 The files are read one at a time and only those that can hold such a payload are kept, so the limits are high. What a limit leaves
-unread is an error and an incomplete scan, as for all content of a repository (docs/limits.md)."""
+unread is an error and an incomplete scan, as for all content of a repository (docs/limits.md).
+
+2.3.0: a folder that the setting `dependency_folders` has the scan read (an opened one) is judged by every rule
+(`closed_folders`). This reading then adds what only its links lead to, and has no notice for it."""
 from __future__ import annotations
 
 import errno
 import os
 import stat
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Collection, Iterable, Iterator
 from dataclasses import dataclass, field
 
 from spellwarden_scan import identity
 from spellwarden_scan.deadline import Deadline
 from spellwarden_scan.rules import loaders
 
-from spellwarden_cli import paths
+from spellwarden_cli import nested_repositories, paths
 from spellwarden_cli.report import Notice
 
 NAMES = tuple(name for name in identity.SKIP_DIRS if name != "__pycache__")  # Python's caches have a reading of their own
@@ -27,6 +30,7 @@ MAX_ENTRIES = 200_000  # files and folders looked at, in all such folders of a s
 MAX_BYTES = 2**30  # bytes of scripts read, in all of them together
 MAX_KEPT = 2**28  # bytes of the scripts that can hold a payload, which stay in memory until the rules have read them
 FILE_MAX = 10 * 2**20
+NAMED_MAX = 50  # folders that `skipped_notice` names; it gives the number of the rest
 _WAY_OUT = "remove the folder from the skill, or leave it out with `exclude` in .spellwarden/config.yml"
 _USER_WAY_OUT = "remove the folder from the skill"
 _JUNCTION = 0xA0000003  # `stat.IO_REPARSE_TAG_MOUNT_POINT`, which only Windows has
@@ -56,11 +60,14 @@ class _Ended(Exception):
 
 def read(skill: str, shown: str, budget: Budget, *, root: str, known: Callable[[str], bool] = lambda _path: False,
          selected: Callable[[str], bool] = lambda _path: True, left_out: Callable[[str], bool] = lambda _folder: False,
-         nested: Callable[[str], bool] = lambda _folder: False, deadline: Deadline | None = None, user: bool = False) -> Read:
+         nested: Callable[[str], bool] = lambda _folder: False, deadline: Deadline | None = None, user: bool = False,
+         opened: Callable[[str], bool] = lambda _folder: False, judged: Callable[[str, str], bool] | None = None) -> Read:
     """The dependency folders of the skill in the directory `skill`, `shown` as reports name it ("" at the scan root). `known`
     says of a shown path that the scan reads the file already (a tracked one), `selected` that the settings do not leave it out,
     `left_out` that they leave out a whole folder, and `nested` that a folder is a skill of its own. A link is read through while
-    its target lies inside `root` (the scan root, or the home directory)."""
+    its target lies inside `root` (the scan root, or the home directory). `opened` says of a folder that the listing read it: it
+    gets no notice, and the listing judges the links in it that leave `root`. `judged` says of a file behind a link, by its shown
+    path and its place, that every rule judges it: a folder without other files there gets no notice either."""
     reading = _Folders(os.path.realpath(root), budget, known, selected, left_out, nested, deadline)
     notices: list[Notice] = []
     errors: list[Notice] = []
@@ -74,9 +81,11 @@ def read(skill: str, shown: str, budget: Budget, *, root: str, known: Callable[[
         errors.append(Notice("unreadable", shown or ".", f"{reading.said()}; the skill was not searched to the end for "
                                                          f"dependency folders, so the scan is incomplete: {way_out}"))
     for real, name in folders:
-        reading.problems = []
+        reading.problems, reading.opened = [], opened(name)
         try:
             new = reading.scripts(real, name)
+            if new and not reading.problems:
+                new = not reading.opened if judged is None else reading.passed_over(real, name, judged)
         except _Ended as why:
             new = False
             reading.problems.append(str(why))
@@ -90,14 +99,18 @@ def read(skill: str, shown: str, budget: Budget, *, root: str, known: Callable[[
 
 
 def unread(root: str, known: Callable[[str], bool], left_out: Callable[[str], bool], nested: Callable[[str], bool],
-           deadline: Deadline | None) -> tuple[Notice, ...]:
+           deadline: Deadline | None, opened: Callable[[str], bool] = lambda _folder: False,
+           judged: Callable[[str, str], bool] | None = None) -> tuple[Notice, ...]:
     """The notices for a skill that is the top of a git work tree: its dependency folders are the project's own. What git does not
-    list there was installed on this machine and is handed to nobody, so it is named and not read."""
+    list there was installed on this machine and is handed to nobody, so it is named and not read, unless it was `opened`, or
+    each of its files was `judged` (see `read`)."""
     reading = _Folders(os.path.realpath(root), Budget(), known, lambda _path: True, left_out, nested, deadline)
     notices: list[Notice] = []
     try:
         for real, name in reading.find(root, ""):
-            if reading.unlisted_in(real, name):
+            reading.opened = opened(name)
+            if (reading.opened or reading.unlisted_in(real, name)) and (
+                    not reading.opened if judged is None else reading.passed_over(real, name, judged)):
                 notices.append(Notice("dependency_folder", name, "installed packages of this repository, not in git: not read. "
                                       "A copy of the skill that holds the folder is read when it is scanned"))
     except _Ended as why:
@@ -106,6 +119,23 @@ def unread(root: str, known: Callable[[str], bool], left_out: Callable[[str], bo
         notices.append(Notice("dependency_folder", ".", f"{reading.said()}; dependency folders that are not in git may lie "
                                                         "there, and none of them is read"))
     return tuple(notices)
+
+
+def skipped_notice(folders: Iterable[str], partly: Collection[str], *, user: bool) -> Notice | None:
+    """2.3.0: the one notice that names the dependency folders a scan left out, or None when it left out none. A folder of
+    `partly` is one of which the scan read some files. The count and the way to read the folders come before the names, so an
+    output that cuts a long line loses names only. The first `): ` ends the brackets: `output.markdown` cuts behind it."""
+    skipped = sorted(set(folders))
+    if not skipped:
+        return None
+    one = len(skipped) == 1
+    count = "1 dependency folder was" if one else f"{len(skipped):,} dependency folders were"
+    way = ("`spellwarden scan --dependency-folders FOLDER` reads one by itself" if user else
+           "`--dependency-folders`, or `dependency_folders: true` in .spellwarden/config.yml, reads " + ("it" if one else "them"))
+    names = ", ".join(nested_repositories.named(folder) + (" (in part)" if folder in partly else "")
+                      for folder in skipped[:NAMED_MAX])
+    more = f", and {len(skipped) - NAMED_MAX:,} more" if len(skipped) > NAMED_MAX else ""
+    return Notice("dependency_dir_skipped", "", f"{count} not read ({way}): {names}{more}")
 
 
 def inside(place: str, root: str) -> bool:
@@ -134,6 +164,8 @@ class _Folders:
         self.left_out, self.nested, self.deadline = left_out, nested, deadline
         self.files: dict[str, bytes] = {}
         self.problems: list[str] = []
+        self.opened = False  # whether the folder at hand is one that the listing read
+        self.behind = False  # and what is read of it lies behind a link in it, for which the listing does not speak
 
     def said(self) -> str:
         more = len(self.problems) - 1
@@ -187,6 +219,36 @@ class _Folders:
             below[:] = [name for name in below if name not in links]
         return False
 
+    def passed_over(self, folder: str, shown: str, judged: Callable[[str, str], bool]) -> bool:
+        """Whether a file behind a link, which is the folder itself or lies in it, is not `judged` by every rule."""
+        linked, real = is_link(folder), os.path.realpath(folder)
+        if not linked and not self.opened:
+            return True
+        waiting, entered = [(real, shown, linked)], {real}
+        while waiting:
+            top, top_shown, behind = waiting.pop()
+            for directory, below, names in os.walk(top, followlinks=False):  # `scripts` says what cannot be listed
+                self._in_time()
+                relative = os.path.relpath(directory, top).replace(os.sep, "/")
+                prefix = top_shown if relative == "." else f"{top_shown}/{relative}"
+                kept = []
+                for name in below:
+                    path, place = f"{prefix}/{name}", os.path.join(directory, name)
+                    if self.left_out(path) or not behind and self.nested(path):
+                        continue
+                    if not is_link(place):
+                        kept.append(name)
+                        continue
+                    target = os.path.realpath(place)
+                    if target not in entered and inside(target, self.root) and not inside(target, real):
+                        entered.add(target)
+                        waiting.append((target, path, True))
+                below[:] = kept
+                if behind and any(not self.known(f"{prefix}/{name}") and self.selected(f"{prefix}/{name}")
+                                  and not judged(f"{prefix}/{name}", os.path.join(directory, name)) for name in names):
+                    return True
+        return False
+
     def scripts(self, folder: str, shown: str) -> bool:
         """Reads the scripts below `folder` into `files`, those that can hold a payload. Returns whether the folder holds a file
         the scan does not read already. A link is read through, under its own path, when its target lies outside the folder and
@@ -208,13 +270,14 @@ class _Folders:
         entered = {real}  # the folders entered through a link, so that a loop ends
         while waiting:
             top, top_shown = waiting.pop()
+            self.behind = top != real
             for directory, below, names in os.walk(top, followlinks=False, onerror=self._unlisted):
                 relative = os.path.relpath(directory, top).replace(os.sep, "/")
                 prefix = top_shown if relative == "." else f"{top_shown}/{relative}"
                 kept = []
                 for name in sorted(below):
                     path, place = f"{prefix}/{name}", os.path.join(directory, name)
-                    if self.left_out(path):
+                    if self.left_out(path) or self.opened and self.nested(path):
                         whole = False
                     elif not is_link(place):
                         kept.append(name)
@@ -239,7 +302,7 @@ class _Folders:
                     if content is not None:
                         self.files[path] = content
                         found.append((path[len(shown) + 1:], content))
-        if new and whole and not self.problems:
+        if new and whole and not self.problems and not self.opened:  # another skill's link to it says what is passed over here
             self.budget.folders[real] = tuple(found)
         return new
 
@@ -256,8 +319,8 @@ class _Folders:
 
     def _elsewhere(self, place: str, named: str, real: str, *, quiet: bool = False) -> str | None:
         """The target of the link `place` when nothing else in the folder `real` reads it; None for a link that leads nowhere, one
-        whose target lies in the folder, and one that leaves `root`, which is a problem unless `quiet`."""
-        target = os.path.realpath(place)
+        whose target lies in the folder, and one that leaves `root`, which is a problem unless `quiet` or in an opened folder."""
+        target, quiet = os.path.realpath(place), quiet or self.opened and not self.behind
         if inside(target, real) or (quiet and not inside(target, self.root)) or not self._exists(target, named):
             return None
         if not inside(target, self.root):
@@ -316,4 +379,5 @@ class _Folders:
         return content
 
 
-__all__ = ["FILE_MAX", "MAX_BYTES", "MAX_ENTRIES", "MAX_KEPT", "NAMES", "Budget", "Read", "inside", "is_link", "read", "unread"]
+__all__ = ["FILE_MAX", "MAX_BYTES", "MAX_ENTRIES", "MAX_KEPT", "NAMED_MAX", "NAMES", "Budget", "Read", "inside", "is_link",
+           "read", "skipped_notice", "unread"]

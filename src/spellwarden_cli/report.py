@@ -119,6 +119,8 @@ NOTICE_CODES = ("no_agent_content", "git_unavailable", "exec_bits_unknown", "sym
                 "nested_repository",
                 # 1.49.0: a skill's `node_modules`, `.venv` or `venv`, read for hidden payloads only
                 "dependency_folder",
+                # 2.3.0: the dependency folders a scan left out, in one notice (`dependency_folders.skipped_notice`)
+                "dependency_dir_skipped",
                 # 1.47.0: a probed server judged only in part, because the time for it was over (`probing.judging_notices`)
                 "probe_not_judged",
                 # 1.47.0: the delegation policy: the run does not know its repository, the file `a2a.policy` names is not there or
@@ -145,10 +147,10 @@ ADVISORY_NOTICES = ("advisories_live", "advisories_not_looked_up", "advisories_c
 # that does not say so reads as a repository whose calls were all checked
 DELEGATION_NOTICES = ("a2a_caller_unknown", "a2a_policy_missing", "a2a_policy_ignored", "a2a_policy_agent_card_missing")
 # What every output shows, also one that has no list of notices: those of the advisory check, that a server was judged only in
-# part, that the card of a judged agent was not checked, and those of a delegation policy. All but the first kind are uploaded
-# like any other notice.
+# part, that the card of a judged agent was not checked, that dependency folders were left out (2.3.0), and those of a delegation
+# policy. All but the first kind are uploaded like any other notice.
 EVERY_OUTPUT_NOTICES = (*ADVISORY_NOTICES, "probe_not_judged", "a2a_card_not_checked", "reference_not_judged",
-                         "package_not_inspected", "package_hash_mismatch", *DELEGATION_NOTICES)
+                         "package_not_inspected", "package_hash_mismatch", "dependency_dir_skipped", *DELEGATION_NOTICES)
 SHIPPED_NOT_KEPT = " more findings of the shipped advisories were not kept"
 
 

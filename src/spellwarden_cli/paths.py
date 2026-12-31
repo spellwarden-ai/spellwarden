@@ -8,7 +8,7 @@ import errno
 import os
 import stat
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 
 from spellwarden_scan.relpath import UnsafePath, contain
 
@@ -53,6 +53,20 @@ def read_prefix(root: str, relative: str, count: int) -> bytes:
         if not stat.S_ISREG(os.fstat(fd).st_mode):
             raise UnsafePath(f"{contained}: not a regular file")
         return os.read(fd, count)
+    finally:
+        os.close(fd)
+
+
+def read_parts(root: str, relative: str, size: int) -> Iterator[bytes]:
+    """The content of the regular file `relative` under `root` in parts of at most `size` bytes, opened as `read_contained` opens
+    it: for a file of any length of which only a part has to stay in memory."""
+    contained = contain("", relative)
+    fd = _open_walk(root, contained) if _HAS_DIR_FD else _open_checked(root, contained)
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise UnsafePath(f"{contained}: not a regular file")
+        while part := os.read(fd, size):
+            yield part
     finally:
         os.close(fd)
 
@@ -183,7 +197,7 @@ def _read(fd: int, max_bytes: int, relative: str) -> bytes:
             raise TooLarge(f"{relative}: more than {max_bytes} bytes")
 
 
-__all__ = ["TooLarge", "UnsafePath", "contain", "read_contained", "read_link", "read_prefix"]
+__all__ = ["TooLarge", "UnsafePath", "contain", "read_contained", "read_link", "read_parts", "read_prefix"]
 
 
 def readable_by_others(path: str) -> None:

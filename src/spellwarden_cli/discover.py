@@ -5,6 +5,7 @@ file). Only skill packages and configuration documents are read (plan P12)."""
 from __future__ import annotations
 
 import bisect
+import errno
 import functools
 import ntpath
 import os
@@ -35,7 +36,7 @@ from spellwarden_scan.relpath import UnsafePath, contain
 
 from spellwarden_cli import (
     closed_folders, dependency_folders, framework_code, instruction_files, manifest_files, nested_repositories, paths, userdocs)
-from spellwarden_cli.files import FILE_MAX, SKIP_DIRS, FileEntry, FileSet, inside_installed, source_times
+from spellwarden_cli.files import FILE_MAX, FileEntry, FileSet, inside_installed, source_times
 from spellwarden_cli.report import Notice
 
 SKILL_FILE = "SKILL.md"
@@ -140,6 +141,16 @@ class SkillPackage:
     vendored: dict[str, bytes] = field(default_factory=dict, hash=False)
     # 2.2.0: the paths of `caches` that `closed_folders.read` gave
     closed: frozenset[str] = frozenset()
+    # 2.3.0: only the setting `dependency_folders` finds this skill: every skill file directly in its directory is an added entry
+    added: bool = False
+
+    def is_added_file(self, path: str, *, link: bool = False) -> bool:
+        """2.3.0: whether a path that the setting `dependency_folders` added to the listing below this skill's directory, outside
+        the skills nested in its package, is an added file of the skill: judged with it, and in no hash. For a skill that a scan
+        without the setting finds, every such path is one. A skill that only the setting finds holds its files as in any folder,
+        but those in a dependency folder below its own directory; `link` says that `path` is a symbolic link, which then counts
+        by its own name too."""
+        return _is_added_file(self.path, self.added, path, link)
 
     def without(self, paths: Collection[str]) -> SkillPackage:
         """The skill without these files of its closed folders."""
@@ -256,6 +267,13 @@ class Discovery:
     # 1.37.0 (P6-7): the instruction files this scan could not read (over 10 MiB, a chain of links not followed, a failed read),
     # each an error of the scan already; the model-assisted analyzer gives each an `incomplete` entry. Sorted, no item.
     instructions_unread: tuple[str, ...] = field(default=(), compare=False)
+    # 2.3.0: what the setting `dependency_folders` added to the listing (`_Builder.added`): it comes last where there is a limit
+    added: frozenset[str] = field(default=frozenset(), compare=False, repr=False)
+    # 2.3.0: what a scan without that setting judges where this one reads more, so that no finding of that scan is missing here:
+    # the skills it finds, each with what it reads of their folders (`_Readers.usual`), and as `(skill, file)` the instruction
+    # files it judges by themselves, which lie in a skill that is found or read only with the setting
+    usual_skills: tuple[SkillPackage, ...] = field(default=(), compare=False, repr=False)
+    usual_instructions: tuple[tuple[str, InstructionFile], ...] = field(default=(), compare=False, repr=False)
 
 
 def _lock_path() -> str:
@@ -405,15 +423,42 @@ class _Resolution(NamedTuple):
     directory: str | None = None
 
 
+class _End(NamedTuple):
+    """2.3.0: where a link ends as the system follows it, through any number of links (`_Builder.real_end`)."""
+    path: str | None  # the scan-root path, "" for the scan root itself; None for a place outside it
+    there: bool = True  # False when nothing is at that path
+    read: bool = False  # the file set holds the path, or it is a folder that holds nothing
+
+
 class _Builder:
     def __init__(self, fileset: FileSet) -> None:
         self.fileset = fileset
         self.paths = set(fileset.paths())  # grows by the symbolic links followed (`follow`)
         self.entries = {entry.path: entry for entry in fileset.entries}
         self.links = {link.path: link for link in fileset.links}
+        # 2.3.0: what the setting `dependency_folders` added to the listing: files, links and compiled Python files; also a link
+        # of the usual listing that `follow` follows to one of them
+        self.added = {item.path for item in (*fileset.entries, *fileset.links, *fileset.caches) if item.added}
+        self.opened = frozenset(fileset.opened_dirs)
+        self.added.update(path for path in fileset.caches_too_large if self.is_opened(path))
+        self.caches = {cache.path: cache for cache in fileset.caches}
+        self.large_caches = frozenset(fileset.caches_too_large)
+        self.cache_universe = tuple(sorted({*self.caches, *self.large_caches}))  # as `universe`
         # Every path a package can hold, sorted: `paths` only grows by links it follows, so this never goes stale. A
         # directory's files are one slice of it (`_under_range`), which keeps discovery linear in the repository's size.
         self.universe = tuple(sorted({*self.paths, *self.links}))
+        self.own_universe = tuple(path for path in self.universe if path not in self.added) if self.added else self.universe
+        self.added_universe = tuple(path for path in self.universe if path in self.added)
+        # what the listing leaves out: files over the size limit and what the settings drop (`dropped`, sorted), and the folders
+        # it did not enter. `own_unread`, sorted: the part of it that a scan without the setting `dependency_folders` leaves out
+        # too; `added_unread`: the rest. Outside git a scan of an ordinary folder names the `__pycache__` folders in it as well
+        self.dropped = tuple(sorted((*fileset.deselected, *fileset.too_large)))
+        self.left_out = frozenset((*fileset.left_out_dirs, *self.dropped))
+        self.added_folders = frozenset(fileset.left_out_dirs).difference(fileset.skipped_dirs)
+        only_added = self.added_folders | fileset.added_unread
+        self.own_unread = tuple(sorted(self.left_out - only_added))
+        self.added_unread = tuple(sorted(only_added.union(() if fileset.git_listed else fileset.opened_caches)))
+        self.held: dict[str, tuple[str, ...]] = {}  # `_held`'s answer per directory
         # colliding names were dropped from the file set (6.4), so one folded name is one path; used only to name the
         # listed spelling when a target or reference matches one only after folding (`twin`, r4:R4-2)
         self.folded = {_fold(p): p for p in (*self.paths, *self.links)}
@@ -460,6 +505,12 @@ class _Builder:
         self.above_verdicts: dict[tuple[str, str, bool], str | None] = {}
         self.above_links: set[str] = set()
         self.above_kinds: dict[str, str | None] = {}  # review 3, m5: `_gains_instructions`' verdict per plugin directory link
+        # 2.3.0: the same per end of a link in an opened folder, with the format that a plugin gives the files behind the link
+        self.end_verdicts: dict[tuple[object, ...], str | None] = {}
+        self.added_verdicts: dict[tuple[str, ...], bool] = {}  # `_reads_added`'s answers
+        self.real_top: str | None = None  # the real path of the scan root (`real_end`)
+        self.empty: dict[str, bool] = {}  # `_holds_nothing`'s answer per folder
+        self.looks = dependency_folders.MAX_ENTRIES  # the files and folders it may still look at
         # 1.29.1 (review F5): a link that a plugin manifest reference runs through -> the `file_missing` notices it caused;
         # `member` does not accept such a link, and the notices are dropped for the error it gives instead
         self.reference_links: dict[str, list[Notice]] = {}
@@ -522,6 +573,8 @@ class _Builder:
         if resolution.target is None:
             self.errors.append(resolution.refusal)  # type: ignore[arg-type]
             return False
+        if resolution.target in self.added:  # 2.3.0: a scan without the setting `dependency_folders` reads nothing at the link
+            self.added.add(path)
         return self.adopt(path, resolution.target)
 
     def follow_card(self, path: str) -> bool:
@@ -537,7 +590,7 @@ class _Builder:
             del self.errors[mark:]
         return followed
 
-    def member(self, path: str, inside: Callable[[str], bool] | None = None) -> _Resolution | None:
+    def member(self, path: str, inside: Callable[[str], bool], judged: Callable[[str], bool]) -> _Resolution | None:
         """The resolution of a link inside a skill package or local plugin directory, by the rules of `follow`
         (r2:F6); None for a link already followed or already an error. A member link is followed or is an error: a
         chain, a path through a directory link, a link to a directory, a missing or excluded target inside the scan
@@ -547,7 +600,8 @@ class _Builder:
         package's lock hash. Only the target text is read here; resolving marks nothing followed (a package over the
         limits leaves its links to the next package), `adopt` does. 1.29.0 (spec 5.16): a link to a directory inside the scan root
         whose files this scan reads at their own paths as members of the package `inside` names (`directory_link_read`) is kept in
-        `directory_links` and gives None; judged again for every package that holds it, the first refusal is the error, once."""
+        `directory_links` and gives None; judged again for every package that holds it, the first refusal is the error, once.
+        2.3.0: `judged` says whether an added file is judged with that package."""
         if path not in self.links or path in self.followed:
             return None
         if path not in self.resolved:
@@ -557,53 +611,143 @@ class _Builder:
                 self.followed.add(path)
                 return None
             if resolution.refusal is not None and resolution.directory is None:
-                self.errors.append(Notice("unsafe_path", path, _MEMBER_OUTSIDE) if resolution.outside else resolution.refusal)
+                self.errors.append(_member_refused(path, resolution))
                 self.followed.add(path)
                 return None
             self.resolved[path] = resolution
         resolution = self.resolved[path]
         if resolution.directory is not None:
-            if inside is not None and self.directory_link_read(path, resolution.directory, inside):
+            if self.directory_link_read(path, resolution.directory, inside, judged):
                 if path not in self.reference_links:
                     self.directory_links[path] = resolution
                     return None
-                # 1.29.1 (review F5): a manifest reference names a file below the link, which the scan never read there
-                self.notices[:] = [n for n in self.notices if not any(n is dropped for dropped in self.reference_links[path])]
+                self.drop_missing(path)
             self.directory_links.pop(path, None)
             self.errors.append(resolution.refusal)  # type: ignore[arg-type]
             self.followed.add(path)
             return None
         return resolution
 
-    def directory_link_read(self, link: str, directory: str, inside: Callable[[str], bool]) -> bool:
+    def drop_missing(self, link: str) -> None:
+        """1.29.1 (review F5): a manifest reference names a file below `link`, which the scan never read there: the error on the
+        link stands for its notice `file_missing`."""
+        dropped = self.reference_links[link]
+        self.notices[:] = [notice for notice in self.notices if not any(notice is one for one in dropped)]
+
+    def directory_link_read(self, link: str, directory: str, inside: Callable[[str], bool],
+                            judged: Callable[[str], bool]) -> bool:
         """1.29.0 (spec 5.16, conditions 1 to 5): the member link `link` names `directory`, a directory of the file set that the
         same scan walks and reads whole as members of the package `inside` names, at paths that give each file every part the
         link's path would. Not the scan root and no directory holding the link (1); reached through real directories, itself no
-        link (2); no `SKIP_DIRS` segment, not at or under a skipped directory, and no skipped directory, deselected path or file
-        over the size limit under it (3); every path under it in the package (4); and no file under it that the path through the
-        link would make a configuration document, a plugin's conventional document, an instruction file or an agent card it is
-        not at its own path (5). The limits rule: content left unread never looks like a pass."""
+        link (2); no segment that the listing enters nowhere, not at or under a directory it left out, and no such directory,
+        deselected path or file over the size limit under it (3); every path under it in the package (4); and no file under it
+        that the path through the link would make a configuration document, a plugin's conventional document, an instruction file
+        or an agent card it is not at its own path (5). The limits rule: content left unread never looks like a pass.
+
+        2.3.0: a file or link that the setting `dependency_folders` added counts as in the package when it is `judged` with it
+        (4). What the setting added in a dependency folder below `directory` does not count at all (`_held`)."""
         if directory == "" or link.startswith(directory + "/") or directory in self.links:
             return False
-        prefix = directory + "/"
-        if any(part in SKIP_DIRS for part in directory.split("/")):
+        skip, prefix = self.fileset.skip_names, directory + "/"
+        if any(part in skip for part in directory.split("/")) or self.leaves_out(directory):
             return False
-        skipped = self.fileset.skipped_dirs
-        if any(directory == path or directory.startswith(path + "/") for path in skipped):
-            return False
-        if any(path == directory or path.startswith(prefix) for path in (*skipped, *self.fileset.deselected, *self.too_large)):
-            return False
-        members = _under_range(self, directory)
-        if not members or not all(inside(path) for path in members):
+        members = self._held(directory)
+        if not members or not all(inside(path) or path in self.added and judged(path) for path in members):
             return False
         for path in members:
             if path in self.links:  # content reached through a chain of links is never accepted (a link inside the target)
                 return False
-            if any(part in SKIP_DIRS for part in path[len(prefix):].split("/")):
+            if any(part in skip for part in path[len(prefix):].split("/")):
                 return False
             if path in self.entries and not _same_reading(self, link + path[len(directory):], path):
                 return False
         return True
+
+    def _held(self, directory: str) -> tuple[str, ...]:
+        """2.3.0: the files and links below `directory` that a link to it stands for; none when the listing leaves one out there,
+        or when the setting `dependency_folders` added more than a package may hold. What it added in a dependency folder below
+        `directory` is no part of them: a scan without the setting accepts the link without a look at that folder, and what is in
+        it is judged at its own path."""
+        held = self.held.get(directory)
+        if held is None:
+            added = self._added_below(directory) if self.is_opened(directory) else []
+            left_out = added is None or _slice(self.own_unread, directory)
+            held = self.held[directory] = () if left_out else (*_slice(self.own_universe, directory), *added)
+        return held
+
+    def _added_below(self, directory: str) -> list[str] | None:
+        """The paths of `added_universe` below `directory`, but those in a dependency folder below it; None when one of
+        `added_unread` is among them, or when they are too many."""
+        found: list[str] = []
+        for keys in (self.added_unread, self.added_universe):
+            at, end = bisect.bisect_left(keys, directory + "/"), bisect.bisect_left(keys, directory + "0")
+            steps = 0
+            while at < end:
+                path, at, steps = keys[at], at + 1, steps + 1
+                if steps > DEFAULT_LIMITS.max_files:
+                    return None
+                # outside git a scan of an ordinary folder names a dependency folder that the settings leave out
+                itself = path in self.links or path in self.added_folders and self.fileset.git_listed
+                folder = _dependency_folder_below(directory, path, itself=itself)
+                if folder is None:
+                    if keys is self.added_unread:
+                        return None
+                    found.append(path)
+                elif folder != path:
+                    at = bisect.bisect_left(keys, folder + "0", at)  # past all of the folder: `0` follows `/`
+        return found
+
+    def is_opened(self, path: str) -> bool:
+        """2.3.0: whether `path` is a dependency folder that the setting had read, or lies in one."""
+        opened = self.opened
+        return bool(opened) and ("." in opened or path in opened or not opened.isdisjoint(_parents(path)))
+
+    def has_added(self, directory: str) -> bool:
+        """2.3.0: whether the setting had something read below `directory`."""
+        return bool(_slice(self.fileset.opened_dirs, directory) or not self.added.isdisjoint(_slice(self.universe, directory))
+                    or not self.added.isdisjoint(_slice(self.cache_universe, directory)))
+
+    def leaves_out(self, path: str) -> bool:
+        """Whether the listing leaves `path` out, or a directory above it: a directory it did not enter, a path the settings drop
+        or a file over the size limit."""
+        return path in self.left_out or not self.left_out.isdisjoint(_parents(path))
+
+    def real_end(self, link: str) -> _End:
+        """2.3.0: where the listed link `link` ends, by the file system and not by its text as in `_link_target`, which refuses a
+        path through another link: that is how pnpm and the workspaces of npm link their packages. Asked only for a link of an
+        opened folder or behind one, as `dependency_folders` and `closed_folders` ask it for those of a skill. Nothing is read
+        through the link; it says only which path of the file set stands for it."""
+        try:
+            if self.real_top is None:
+                self.real_top = os.path.realpath(self.fileset.root)
+            place = os.path.realpath(_on_disk_path(self.real_top, link))
+        except (OSError, ValueError):  # it cannot be followed
+            return _End(link)
+        if not dependency_folders.inside(place, self.real_top):
+            return _End(None)
+        path = os.path.relpath(place, self.real_top).replace(os.sep, "/")
+        path = "" if path == "." else path
+        if path in self.entries or path in self.directories:
+            return _End(path, read=True)
+        try:
+            found = os.stat(place)
+        except OSError as exc:
+            return _End(path, there=not isinstance(exc, (FileNotFoundError, NotADirectoryError)) and exc.errno != errno.ELOOP)
+        return _End(path, read=stat.S_ISDIR(found.st_mode) and self._holds_nothing(place))
+
+    def _holds_nothing(self, place: str) -> bool:
+        """Whether the folder `place` holds folders only, at every depth, like the `lib` of a new virtual environment: no listing
+        shows such a folder. False when it cannot be told."""
+        if place not in self.empty:
+            failed: list[OSError] = []
+            for directory, below, names in os.walk(place, onerror=failed.append):
+                self.looks -= 1 + len(below) + len(names)
+                if (names or failed or self.looks < 0
+                        or any(dependency_folders.is_link(os.path.join(directory, name)) for name in below)):
+                    self.empty[place] = False
+                    break
+            self.empty.setdefault(place, not failed)
+        return self.empty[place]
 
     def _resolve(self, path: str) -> _Resolution:
         """The file of the set the listed link `path` names, or the `unsafe_path` or `unreadable` notice saying why
@@ -699,7 +843,7 @@ class _Builder:
             return False
         self.targets[path] = target
         entry = self.entries[target]
-        self.entries[path] = FileEntry(path, entry.size, entry.executable, self.links[path].tracked)
+        self.entries[path] = FileEntry(path, entry.size, entry.executable, self.links[path].tracked, added=self.links[path].added)
         self.contents[path] = content
         self.paths.add(path)
         return True
@@ -1026,9 +1170,10 @@ def _hidden_through(builder: _Builder, link: str) -> Notice | None:
     text as discovery resolves every link (`_link_target`), through a chain of at most eight links. It stays the notice when the
     target is outside the scan root or absolute, names nothing, or is a regular file (file links keep the rules of 1.19.0). It
     is the error `unsafe_path` when the target cannot be resolved inside the root, is reached through a link or after more than
-    eight links, names a listed path only in another case or Unicode form, is or lies in a skipped directory, a `SKIP_DIRS`
-    name or an `exclude` match; or when it is a directory of the file set (the root included) holding an `exclude` match or a
-    file over the size limit, an `a2a.cards` path runs through the link, a link to a directory lies at most two levels below
+    eight links, names a listed path only in another case or Unicode form, is or lies in a directory that the listing left out,
+    in one of a name it never enters (`FileSet.skip_names`) or in an `exclude` match; or when it is a directory of the file set
+    (the root included) holding an `exclude` match or a file over the size limit, an `a2a.cards` path runs through the link, a
+    link to a directory lies at most two levels below
     it, or a file (or followed file link) at most two levels below it gets, at the path through the link, a reading this scan
     gives by path that its own path does not (a configuration document, a plugin's conventional document, a skill file, an
     agent card). Deeper files need no check: every reading looks at the last three segments of a path at most. A skipped
@@ -1036,14 +1181,14 @@ def _hidden_through(builder: _Builder, link: str) -> Notice | None:
     on purpose: a linked instruction folder is the notice of 1.19.0 unless `--follow-links` reads it (Engine 1.20.0: scan
     selection, D40, D41)."""
     target, refusal = _chain_end(builder, link)
-    if refusal is not None:
-        return refusal
-    if target is None or target in builder.entries:
+    return refusal if refusal is not None or target is None else _hidden_at(builder, link, target)
+
+
+def _hidden_at(builder: _Builder, link: str, target: str) -> Notice | None:
+    """`_hidden_through` for the link `link` that ends at the scan-root path `target`."""
+    if target in builder.entries:
         return None
-    fileset = builder.fileset
-    left_out = (*fileset.skipped_dirs, *fileset.deselected, *builder.too_large)
-    if any(part in SKIP_DIRS for part in target.split("/")) or any(target == path or target.startswith(path + "/")
-                                                                   for path in left_out if path):
+    if any(part in builder.fileset.skip_names for part in target.split("/")) or builder.leaves_out(target):
         return _link_refused(link, f"symbolic link to {target!r}, which this scan leaves out (a skipped directory, an `exclude` "
                                    "match or a file over the size limit)")
     if target != "" and target not in builder.directories:
@@ -1058,25 +1203,23 @@ def _hidden_through(builder: _Builder, link: str) -> Notice | None:
     if not _names_a_reader_folder(link):
         return None  # no file below can gain a reading through this link's name (round-4 review Q2): nothing to read
     prefix = target + "/" if target else ""
-    left_out = (*fileset.deselected, *builder.too_large)  # a skipped directory below is skipped by name through the link too
-    if any(path == target or path.startswith(prefix) for path in left_out if path) if target else bool(left_out):
+    if _slice(builder.dropped, target or "."):  # a skipped directory below is skipped by name through the link too
         return _link_refused(link, f"symbolic link to {shown!r}, a directory holding content this scan leaves out (an `exclude` "
                                    "match or a file over the size limit)")
     hidden = _link_refused(link, f"symbolic link to {shown!r}, a directory whose files an agent would read through the link as "
                                  "agent content this scan does not read there")
     # round-5 review R1: outside its target, the verdict depends only on the target and the link's last two segments (every
     # reading looks at the last three of a path), so links named alike to one target share one pass
-    named = tuple(part if part in _READER_FOLDERS else "" for part in _fold(link).split("/")[-2:])  # only reader folders count
-    key = (target, *named) if not (target == "" or link.startswith(prefix)) else None
+    key = (target, *_reader_names(link)) if not (target == "" or link.startswith(prefix)) else None
     if key is not None and key in builder.link_verdicts:
         return hidden if builder.link_verdicts[key] else None
-    verdict = _reads_differently(builder, link, target, left_out)
+    verdict = _reads_differently(builder, link, target)
     if key is not None:
         builder.link_verdicts[key] = verdict
     return hidden if verdict else None
 
 
-def _reads_differently(builder: _Builder, link: str, target: str, left_out: tuple[str, ...]) -> bool:
+def _reads_differently(builder: _Builder, link: str, target: str) -> bool:
     """`_hidden_through`'s file pass: True when a file at most two levels below `target`, or below a link there, gets a reading
     through `link` that it does not get where the scan reads it."""
     for path, rest in _shallow(builder, target):
@@ -1090,9 +1233,7 @@ def _reads_differently(builder: _Builder, link: str, target: str, left_out: tupl
                 return True
             if inner is None:
                 continue  # outside the scan root: nothing this scan reads, through either path
-            skipped = (*builder.fileset.skipped_dirs, *left_out)
-            if any(part in SKIP_DIRS for part in inner.split("/")) or any(inner == out or inner.startswith(out + "/")
-                                                                          for out in skipped if out):
+            if any(part in builder.fileset.skip_names for part in inner.split("/")) or builder.leaves_out(inner):
                 return True  # it ends at content this scan leaves out: the outer link would hide it (automated security review)
             if inner in builder.entries:
                 if not _same_document_reading(builder, through, inner):
@@ -1100,8 +1241,8 @@ def _reads_differently(builder: _Builder, link: str, target: str, left_out: tupl
             elif inner == "" or inner in builder.directories:
                 if "/" in rest:
                     continue  # two levels below: the last three segments of a path through it are the same either way
-                inner_prefix = inner + "/" if inner else ""
-                if any(out.startswith(inner_prefix) and "/" not in out[len(inner_prefix):] for out in left_out):
+                below_inner = len(inner) + 1 if inner else 0
+                if any("/" not in out[below_inner:] for out in _slice(builder.dropped, inner or ".")):
                     return True  # an excluded or oversize file directly in it (round-5 review R2)
                 for below, below_rest in _shallow(builder, inner):
                     if "/" in below_rest:
@@ -1124,8 +1265,12 @@ _READER_FOLDERS = frozenset({".claude", ".vscode", ".cursor", ".codex", ".gemini
 
 
 def _names_a_reader_folder(link: str) -> bool:
-    parts = _fold(link).split("/")
-    return any(part in _READER_FOLDERS for part in parts[-2:])
+    return any(_reader_names(link))
+
+
+def _reader_names(link: str) -> tuple[str, ...]:
+    """The last two segments of `link`, folded, each "" unless it is one of `_READER_FOLDERS`: only those count."""
+    return tuple(part if part in _READER_FOLDERS else "" for part in _fold(link).split("/")[-2:])
 
 
 def read_elsewhere(fileset: FileSet, links: Sequence[str]) -> frozenset[str]:
@@ -1252,7 +1397,7 @@ def _above_key(link: str, target: str) -> tuple[str, str, bool]:
     return target, _fold(link).rsplit("/", 1)[-1], "/" not in link
 
 
-def _above_instruction_folder(builder: _Builder, link: str) -> str | None:
+def _above_instruction_folder(builder: _Builder, link: str, end: str | None = None) -> str | None:
     """1.30.0 (engine 1.30.0 spec 5.13, C1): the target directory of `link` when the link is above an instruction folder, None
     otherwise. That is a link to a directory of the file set inside the scan root (resolved as `_hidden_through` resolves it) that
     is no instruction folder itself, through which some file below the target gains an instruction reading it does not have at its
@@ -1260,15 +1405,28 @@ def _above_instruction_folder(builder: _Builder, link: str) -> str | None:
     does. Only a candidate is walked: a link that `instruction_files.above_instructions` names, or one inside a local plugin
     directory; any other link costs nothing, however many there are. The walk stops at the first file that gains a reading, and
     its verdict is kept per target, folded last segment and whether the link stands at the scan root (for a link outside plugin
-    directories, which is all an instruction reading through it depends on)."""
+    directories, which is all an instruction reading through it depends on).
+
+    2.3.0: `end` is where a link of an opened folder ends (`_Builder.real_end`), of which there can be thousands in one plugin
+    directory. The plugin's own reading depends only on whether such a link is, or lies in, its `commands/` or `agents/`: any
+    other one is no candidate for being inside the plugin, and the verdict of these is kept too."""
     if instruction_files.holds_instructions(link):
         return None
     in_plugin = any(_under(link, directory) for directory in builder.plugin_directories)
-    if not (in_plugin or instruction_files.above_instructions(link)):
+    if end is not None:
+        place = _in_plugin_folder(builder, link) if in_plugin else None
+        in_plugin = place is not None
+    above = instruction_files.above_instructions(link)
+    if not (in_plugin or above):
         return None
-    target, refusal = _chain_end(builder, link)
+    target, refusal = _chain_end(builder, link) if end is None else (end, None)
     if refusal is not None or target is None or target in builder.entries or (target != "" and target not in builder.directories):
         return None
+    if end is not None:
+        kept = (*_above_key(link, end), place) if above else (end, place)  # no rule looks at another name
+        if kept not in builder.end_verdicts:
+            builder.end_verdicts[kept] = _gains_instructions(builder, link, end, in_plugin)
+        return end if builder.end_verdicts[kept] is not None else None
     key = _above_key(link, target)
     if not in_plugin and key in builder.above_verdicts:
         return target if builder.above_verdicts[key] is not None else None
@@ -1324,6 +1482,127 @@ def _instruction_place(path: str) -> bool:
     """Review 3, M6: `_linked_files`' test for a link below a followed directory: at `path` it would be an instruction file, or an
     instruction folder or a directory inside one."""
     return instruction_files.format_of(path) is not None or instruction_files.holds_instructions(path)
+
+
+def _is_interpreter(builder: _Builder, link: str) -> bool:
+    """2.3.0: whether `link` is the interpreter of a virtual environment, by its path below an opened folder that holds it."""
+    inner = [link[len(folder) + 1:] for folder in _parents(link) if folder in builder.opened]
+    return any(map(closed_folders.is_interpreter, [*inner, link] if "." in builder.opened else inner))
+
+
+def _is_linked_interpreter(link: str) -> bool:
+    """2.3.0: the same for a path behind a link in a dependency folder, by the names of the folders above it."""
+    return any(closed_folders.is_interpreter(link[len(folder) + 1:]) for folder in _parents(link)
+               if posixpath.basename(folder).lower() in _DEPENDENCY_FOLDERS)
+
+
+def _behind_refused(link: str, end: _End) -> Notice:
+    """2.3.0: the error on a link behind a link in a dependency folder of a skill; `end`, where it ends, is nothing this scan
+    reads."""
+    if end.path is None:
+        return Notice("unsafe_path", link, _MEMBER_OUTSIDE)
+    where = "a file that was not read" if end.there else "nothing that is there"
+    return Notice("unreadable", link, f"symbolic link to {where}; {_LINK_WAY_OUT}")
+
+
+def _reads_through(builder: _Builder, link: str, end: str, instructions: bool) -> bool:
+    """2.3.0: whether an agent would read through the link `link` of an opened folder, which ends at `end`, what the scan does not
+    read as what it is there. The checks for a link in any folder, `_hidden_through` and `_above_instruction_folder`, made for
+    the real end; and two for places at which those leave a link to the notice `symlink_skipped`: a file that gets another
+    reading under the link's own name, and a link that is an instruction folder."""
+    if end in builder.entries:
+        return not (_same_reading if instructions else _same_document_reading)(builder, link, end)
+    if _hidden_at(builder, link, end) is not None:
+        return True
+    return instructions and end in builder.directories and (
+        instruction_files.holds_instructions(link) or _above_instruction_folder(builder, link, end) is not None)
+
+
+def _reads_added(builder: _Builder, link: str, target: str, instructions: bool) -> bool:
+    """2.3.0: whether an agent would read, through the link `link` of a package to the directory `target`, a file that the setting
+    `dependency_folders` added below it as what the file is not at its own path. `_Builder._held` leaves those files out, so
+    condition 5 of `directory_link_read` was not asked of them. The answers are kept per target, as many links can name one."""
+    if not _slice(builder.added_universe, target):
+        return False
+    prefix, own = _fold(link) + "/", _fold(target) + "/"
+    cards = [own + card[len(prefix):] for card in map(_fold, builder.listed_cards) if card.startswith(prefix)]
+    if any(builder.folded.get(card) in builder.added for card in cards):
+        return True
+    names = _reader_names(link)
+    if any(names):
+        if (target, *names) not in builder.added_verdicts:
+            builder.added_verdicts[(target, *names)] = any(
+                path in builder.added and not _same_document_reading(builder, f"{link}/{rest}", path)
+                for path, rest in _shallow(builder, target))
+        if builder.added_verdicts[(target, *names)]:
+            return True
+    if not instructions:
+        return False
+    if not instruction_files.holds_instructions(link):
+        return _above_instruction_folder(builder, link, target) is not None
+    if (target,) not in builder.added_verdicts:  # a rule file there, or a link that may lead to a folder with some
+        builder.added_verdicts[(target,)] = any(
+            instruction_files.takes_folder_reading(path)
+            or path in builder.links and path not in builder.entries and builder.real_end(path).path not in builder.entries
+            for path in _slice(builder.added_universe, target))
+    return builder.added_verdicts[(target,)]
+
+
+def _opened_link(builder: _Builder, link: str, in_skill: bool, instructions: bool) -> Notice | None:
+    """2.3.0: what is said of a link of an opened folder that discovery has not followed; None for nothing.
+
+    Virtual environments and the folders of npm and pnpm are full of links, so one that ends at what this scan reads, at its own
+    path, is passed over, and so is the interpreter of an environment, which is this machine's. That comes last: a link through
+    which an agent would read something else than the scan does has the result of a link in any folder. `in_skill`: it is among
+    the added files of a skill (`SkillPackage.is_added_file`), and is refused as a member link is."""
+    if link in builder.reference_links and builder._resolve(link).refusal is not None:  # as in `_Builder.member`
+        builder.drop_missing(link)  # a manifest names a file below it
+        return _member_refused(link, builder._resolve(link))
+    end = builder.real_end(link)
+    if end.path is None and _is_interpreter(builder, link):
+        return None
+    through = end.path is not None and end.there and _reads_through(builder, link, end.path, instructions)
+    if end.read and not through:
+        return None
+    if in_skill:
+        refused = _member_refused(link, builder._resolve(link))
+        return Notice("symlink_skipped", link, _LINK_SKIPPED) if link in builder.to_lock else refused
+    if not end.there or not through and not _agent_place(builder, link):
+        return Notice("symlink_skipped", link, _LINK_SKIPPED)
+    said = _link_said(builder, link, instructions)
+    if said.code != "symlink_skipped" and end.path is not None:  # its text may lead through a link: name what is there
+        said = _hidden_at(builder, link, end.path) or said
+    return said
+
+
+def _agent_place(builder: _Builder, link: str) -> bool:
+    """2.3.0: whether an agent, or a local plugin of the repository, reads what is at the path of `link`."""
+    return agent_reads(link, tuple(builder.listed_cards)) or _in_plugin_folder(builder, link) is not None
+
+
+def _in_plugin_folder(builder: _Builder, link: str) -> str | None:
+    """2.3.0: the format a local plugin gives a Markdown file below `link`; None unless `link` is, or lies in, the `commands/` or
+    `agents/` of one."""
+    found = _plugin_instruction(f"{link}/x.md", dict.fromkeys(builder.plugin_directories, ""))
+    return None if found is None else found[0]
+
+
+def _member_refused(link: str, resolution: _Resolution) -> Notice:
+    """The error on a link of a package that is not followed."""
+    if resolution.outside:
+        return Notice("unsafe_path", link, _MEMBER_OUTSIDE)
+    return resolution.refusal or Notice("unreadable", link, f"symbolic link to a file that was not read; {_LINK_WAY_OUT}")
+
+
+_LINK_SKIPPED = "symbolic link; skipped"
+
+
+def _link_said(builder: _Builder, link: str, instructions: bool) -> Notice:
+    """The error or the notice on a link that discovery has not followed and no package holds."""
+    hidden = _hidden_through(builder, link)
+    if hidden is None and instructions and (above := _above_instruction_folder(builder, link)) is not None:
+        hidden = _above_refused(builder, link, above)  # 1.30.0 (C1): what an agent reads through it is unread here
+    return hidden or Notice("symlink_skipped", link, _LINK_SKIPPED)
 
 
 def _follow_references(builder: _Builder, manifest: ConfigDocument, directory: str, plugin: str) -> None:
@@ -1443,13 +1722,14 @@ def discover(fileset: FileSet, *, listed_cards: Sequence[str] = (), agents_confi
         manifest = builder.documents.get(_join(directory, ".claude-plugin/plugin.json"))
         if manifest is not None:
             _follow_references(builder, manifest, "" if directory == "." else directory, name)
-    skills = _skills(builder, plugin_dirs, deadline, vendored, vendored_folder)
+    skills, usual_skills = _skills(builder, plugin_dirs, deadline, vendored, vendored_folder)
     # A local plugin whose directory holds no file of the set is listed and locked by its source only; one over the
     # package limits is an item error and is not read whole, like a skill (r0:F8).
     dirs: list[PluginDir] = []
     for directory in sorted(plugin_dirs):
-        inside = _inside(directory, [])
-        members = _package(builder, directory, inside, "plugin directory")
+        # 2.3.0: a scan without the setting `dependency_folders` finds the directory by any entry that is not an added one
+        inside = _member_of(builder, directory, [], builder.added.issuperset(_under_range(builder, directory)))
+        members = _package(builder, directory, inside, "plugin directory", _inside(directory, []))
         if members:
             dirs.append(PluginDir(directory, _read_all(builder, members), links=_directory_links(builder, directory, inside),
                                   own=frozenset(p for p in members if p in builder.own)))
@@ -1462,16 +1742,21 @@ def discover(fileset: FileSet, *, listed_cards: Sequence[str] = (), agents_confi
               if instructions and follow_links else {})
     instruction_list = (_instruction_files(builder, skill_directories, plugin_dirs, linked, follow_links=follow_links)
                         if instructions else [])
+    usual_instructions = _usual_instructions(builder, skills, plugin_dirs, instruction_list) if instructions else ()
     if instructions:
         # an instruction file inside a skill is scanned by that skill, once (one owner per file), and read as Markdown there
         # as it would be on its own: otherwise a root SKILL.md would turn the Markdown rules off for every rule file
-        skills = [replace(skill, markdown=frozenset(p for p in skill.files if instruction_files.format_of(p) is not None))
-                  for skill in skills]
+        skills = [replace(skill, markdown=_markdown(skill, builder.added)) for skill in skills]
+        usual_skills = [replace(skill, markdown=_markdown(skill, frozenset())) for skill in usual_skills]
     # review osv M7: with a lookup option, a link named like a dependency manifest is followed by the agent-content link rule;
     # one that cannot be followed is that rule's error and an unread manifest, so the lookup is never complete
     linked_manifests = sum(1 for path in sorted(builder.links)
                            if dependencies and manifest_files.manifest_named(path) and path not in builder.followed
                            and not builder.follow(path))
+    packages = {skill.path: skill for skill in skills}
+    # 2.3.0: every folder with a skill file: the links of a skill that was not read are none of the skill around it
+    holders = frozenset(posixpath.dirname(p) or "." for p in builder.paths if _is_skill_file(p)) if builder.added else frozenset()
+    told = {error.path for error in builder.errors}  # one error for a link: the reading of a linked folder can have given it
     for path in sorted(builder.links):
         if path in builder.lock_links:  # 1.16.2: as `own`, before the lock exists
             builder.notices.append(Notice("symlink_skipped", path, "symbolic link to the scanner's own file "
@@ -1486,14 +1771,19 @@ def discover(fileset: FileSet, *, listed_cards: Sequence[str] = (), agents_confi
             builder.notices.append(Notice("symlink_skipped", path, f"symbolic link to {target!r}, a directory inside the scan "
                                           "root whose files this scan reads at their own paths as members of the same package; "
                                           "not followed again"))
+            # 2.3.0: `_held` leaves out what the setting added below the target: the package is the same, but not what is read
+            if _reads_added(builder, path, target, instructions):
+                builder.errors.append(_link_refused(path, f"symbolic link to {target!r}, a directory whose files an agent would "
+                                                          "read through the link as agent content this scan does not read there"))
         elif path not in builder.followed:
-            hidden = _hidden_through(builder, path)
-            if hidden is None and instructions and (above := _above_instruction_folder(builder, path)) is not None:
-                hidden = _above_refused(builder, path, above)  # 1.30.0 (C1): what an agent reads through it is unread here
-            if hidden is not None:
-                builder.errors.append(hidden)
+            if path in builder.added or builder.is_opened(path):  # 2.3.0
+                holder = _owner(path, holders)
+                in_skill = holder in packages and path in builder.added and packages[holder].is_added_file(path, link=True)
+                said = None if path in told else _opened_link(builder, path, in_skill, instructions)
             else:
-                builder.notices.append(Notice("symlink_skipped", path, "symbolic link; skipped"))
+                said = _link_said(builder, path, instructions)
+            if said is not None:
+                (builder.notices if said.code == "symlink_skipped" else builder.errors).append(said)
     code_before = frozenset() if before is None or before.fileset is None else frozenset(  # what it read, not what it listed
         path for path in before.fileset.paths() if framework_code.in_project(path, frozenset(before.framework_projects))
     ).difference(before.framework_unread)
@@ -1514,7 +1804,7 @@ def discover(fileset: FileSet, *, listed_cards: Sequence[str] = (), agents_confi
         oversize = frozenset()  # not agent content for being a manifest: whatever else it is decides
     else:
         builder.errors.extend(manifests.errors)
-    unread = _oversize_files(builder, frozenset(skill.path for skill in skills), plugin_dirs, listed_cards, instructions,
+    unread = _oversize_files(builder, {skill.path: skill for skill in skills}, plugin_dirs, listed_cards, instructions,
                              frozenset(code.projects), oversize)
     items = _items(builder, skills, plugin_items, code.documents)
     items = sorted([*items, *(Item("instructions", f.path, f.name, f.plugin, f.format, f.front_matter)
@@ -1536,7 +1826,14 @@ def discover(fileset: FileSet, *, listed_cards: Sequence[str] = (), agents_confi
                      manifests_unread=manifests.unread + linked_manifests, manifests_declared=manifests.declared,
                      manifests_other_ecosystems=manifests.other_ecosystems,
                      instructions_unread=_instructions_unread(builder, skill_directories, plugin_dirs, instruction_list)
-                     if instructions else ())
+                     if instructions else (), added=frozenset(builder.added), usual_skills=tuple(usual_skills),
+                     usual_instructions=usual_instructions)
+
+
+def _markdown(skill: SkillPackage, added: Collection[str]) -> frozenset[str]:
+    """`SkillPackage.markdown`: of the skill's own files, and of those of its closed folders that are among `added`."""
+    return frozenset(path for path in (*skill.files, *(skill.closed.intersection(added)))
+                     if instruction_files.format_of(path) is not None)
 
 
 def _content_paths(found: Discovery) -> list[str]:
@@ -1603,7 +1900,7 @@ def _instructions_unread(builder: _Builder, skill_directories: frozenset[str], p
                               or _plugin_instruction(notice.path, plugin_dirs) is not None)}))
 
 
-def _oversize_files(builder: _Builder, skill_directories: frozenset[str], plugin_dirs: dict[str, str],
+def _oversize_files(builder: _Builder, skills: Mapping[str, SkillPackage], plugin_dirs: dict[str, str],
                     listed_cards: Sequence[str], instructions: bool, framework_projects: frozenset[str] = frozenset(),
                     manifests: frozenset[str] = frozenset()) -> bool:
     """The files over `FILE_MAX` (1.16.1, docs/limits.md). One that is agent content by the rules discovery reads it by (a
@@ -1616,14 +1913,15 @@ def _oversize_files(builder: _Builder, skill_directories: frozenset[str], plugin
 
     1.34.0 (engine 1.34.0 spec 9, D67): a document over `FILE_MAX` that the listing kept as an entry (`FileEntry.document`) is
     read by the skill that owns it, within the bound of its documents (r1:F5); one that no skill owns is what a file over
-    `FILE_MAX` was."""
+    `FILE_MAX` was. 2.3.0: so is an added file of the skill (`SkillPackage.is_added_file`)."""
     listed = frozenset(listed_cards)
     unread = False
     documents = builder.fileset.documents
     for path in sorted(builder.too_large | documents):
-        if path in documents and _owned_by_a_skill(path, skill_directories):
+        owner = _owner(path, skills)
+        if path in documents and owner is not None and not (path in builder.added and skills[owner].is_added_file(path)):
             continue
-        agent = (_global_kind(path) is not None or _is_skill_file(path) or _owned_by_a_skill(path, skill_directories)
+        agent = (_global_kind(path) is not None or _is_skill_file(path) or owner is not None
                  or any(_under(path, directory) for directory in plugin_dirs)
                  or (instructions and instruction_files.format_of(path) is not None)
                  or _card_form(path) is not None or path in listed
@@ -1641,14 +1939,17 @@ def _owned_by_a_skill(path: str, skill_directories: frozenset[str]) -> bool:
     """Whether `path` is inside a skill directory (`"."` is the scan root, so a root skill owns every file): the skill's scan
     already reads it, so it is not listed again and a finding appears once (spec 10.2, one owner per file). A plugin directory
     scans none of its files, so it owns none."""
-    if "." in skill_directories:
-        return True
+    return _owner(path, skill_directories) is not None
+
+
+def _owner(path: str, skill_directories: Collection[str]) -> str | None:
+    """The deepest of the skill directories that holds `path`, or None."""
     head = path
     while (cut := head.rfind("/")) > 0:
         head = head[:cut]
         if head in skill_directories:
-            return True
-    return False
+            return head
+    return "." if "." in skill_directories else None
 
 
 def _plugin_instruction(path: str, plugin_dirs: Mapping[str, str]) -> tuple[str, str] | None:
@@ -1682,7 +1983,8 @@ def _instruction_files(builder: _Builder, skill_directories: frozenset[str], plu
     A rule file whose front matter cannot be read still scans and has the notice `instructions_front_matter`."""
     # Past the limit, the files an agent reads at the root of the repository come first (`instruction_files.loaded_first`),
     # then the rest shallowest first: decoys anywhere in the tree cannot push the root `AGENTS.md`, `CLAUDE.md` or a root
-    # Cursor or Windsurf rule out of the scan. What is read is then handled in path order.
+    # Cursor or Windsurf rule out of the scan. What only the setting `dependency_folders` adds comes behind all of them (2.3.0).
+    # What is read is then handled in path order.
     candidates: dict[str, tuple[str, str | None, str]] = {}  # path -> (format, plugin, the file of the set it reads)
     for path in {*builder.paths, *builder.links}:
         if _owned_by_a_skill(path, skill_directories):
@@ -1697,7 +1999,8 @@ def _instruction_files(builder: _Builder, skill_directories: frozenset[str], plu
         if format is not None:  # `_linked_files` offers only such paths
             candidates[path] = (format, None, source)
     chosen = sorted(candidates.keys() - builder.read_before,
-                    key=lambda path: (not instruction_files.loaded_first(path), path.count("/"), path))
+                    key=lambda path: (not builder.added.isdisjoint((path, candidates[path][2])),
+                                      not instruction_files.loaded_first(path), path.count("/"), path))
     limit = instruction_files.MAX_FILES
     if len(chosen) > limit:
         builder.errors.append(Notice("instructions_limit", "", f"{len(chosen) - limit} more instruction files were not read: the "
@@ -1729,6 +2032,34 @@ def _instruction_files(builder: _Builder, skill_directories: frozenset[str], plu
         found.append(InstructionFile(path, posixpath.basename(path), format, front_matter, content, plugin,
                                      executable=entry is not None and entry.executable))
     return found
+
+
+def _usual_instructions(builder: _Builder, skills: Sequence[SkillPackage], plugin_dirs: Mapping[str, str],
+                        listed: Sequence[InstructionFile]) -> tuple[tuple[str, InstructionFile], ...]:
+    """2.3.0: `Discovery.usual_instructions`: what is not among the instruction files `listed` because a skill that only the
+    setting `dependency_folders` finds or completes is around it. That skill can hold the file or not, since one in it can be an
+    error. `usual` are the skills that a scan without the setting surely reads: not one that only the setting finds, and none with
+    a link that ends at what the setting had read, or at a folder with such a file or folder in it. That scan can refuse the link,
+    and with it the skill."""
+    if not builder.added:
+        return ()
+    judged = frozenset(skill.path for skill in skills)
+    usual = frozenset(skill.path for skill in skills if not skill.added and builder.added.isdisjoint(skill.targets) and not any(
+        builder.is_opened(target) or builder.has_added(target) for target in skill.directories.values()))
+    if usual == judged:
+        return ()
+    found = []
+    for path in sorted({*builder.paths, *builder.links} - builder.added - builder.read_before - {file.path for file in listed}):
+        plugin = _plugin_instruction(path, plugin_dirs)
+        format = instruction_files.format_of(path) or (plugin and plugin[0])
+        holder = _owner(path, judged)
+        if not format or holder is None or holder in usual or not _follow_quietly(builder, path):
+            continue
+        content = builder.read(path)
+        if content is not None:
+            found.append((holder, InstructionFile(path, posixpath.basename(path), format, None, content, plugin and plugin[1],
+                                                  executable=builder.entries[path].executable)))
+    return tuple(found)
 
 
 def _chain_start(builder: _Builder, path: str) -> str | None:
@@ -1827,7 +2158,8 @@ def _linked_directories(builder: _Builder, skill_directories: frozenset[str],
             builder.errors.append(resolution.refusal)
         elif resolution.target is not None:
             followed.append((path, resolution.target))
-    followed.sort(key=lambda pair: (not instruction_files.linked_first(pair[0]), pair[0]))
+    followed.sort(key=lambda pair: (pair[0] in builder.added or not _slice(builder.own_universe, pair[1]),  # 2.3.0
+                                    not instruction_files.linked_first(pair[0]), pair[0]))
     limit = instruction_files.MAX_LINKED_DIRECTORIES
     if len(followed) > limit:
         builder.errors.append(Notice("instructions_limit", "", f"{len(followed) - limit} more linked directories in instruction "
@@ -1869,7 +2201,8 @@ def _linked_files(builder: _Builder, linked: Sequence[tuple[str, str]]) -> dict[
 def _agent_cards(builder: _Builder, listed: Sequence[str]) -> list[CardFile]:
     """The agent card files (O4 spec 6.3): every file whose name makes a card and every path of `a2a.cards`, in path order,
     at most `MAX_CARDS` (the error `a2a_cards_limit` counts the rest). A listed path that is not in the file set is the notice
-    `file_missing`. A path both discovered and listed is one card: `listed` when its name alone would make it only a
+    `file_missing`. 2.3.0: past the limit, those that only the setting `dependency_folders` adds are left out first. A path both
+    discovered and listed is one card: `listed` when its name alone would make it only a
     `named` or `legacy_path` card (an unreadable one is then a finding, not a notice), else the form its name gives. A
     `well_known` or `listed` card that cannot be followed or read is a `CardFile` with `read_error` (SW-A2A-018), never an error
     of the run (r1:F2)."""
@@ -1897,7 +2230,7 @@ def _agent_cards(builder: _Builder, listed: Sequence[str]) -> list[CardFile]:
                                      f"scanner checks at most {MAX_CARDS} per run, so the scan is incomplete; leave directories "
                                      "out with `exclude` in .spellwarden/config.yml"))
     cards = []
-    for path in chosen[:MAX_CARDS]:
+    for path in sorted(sorted(chosen, key=builder.added.__contains__)[:MAX_CARDS]):
         mark = len(builder.errors)
         failure = builder.card_failures.get(path)
         content = None if failure is not None else builder.read(path)
@@ -1944,7 +2277,10 @@ def _under_range(builder: _Builder, directory: str) -> Sequence[str]:
     the names starting with `directory/` are one contiguous slice of the sorted universe, ending before `directory0`
     (`0` follows `/`). Reading a package's slice rather than every path keeps a repository with thousands of skills
     from taking minutes (rule growth follow-up, 2026-11-03)."""
-    keys = builder.universe
+    return _slice(builder.universe, directory)
+
+
+def _slice(keys: Sequence[str], directory: str) -> Sequence[str]:
     if directory == ".":
         return keys
     return keys[bisect.bisect_left(keys, directory + "/"):bisect.bisect_left(keys, directory + "0")]
@@ -1958,17 +2294,18 @@ def _nested_roots(builder: _Builder, directory: str) -> tuple[str, ...]:
     return tuple(sorted(d for d in found if d != root))
 
 
-def _inside(directory: str, nested: Sequence[str]) -> Callable[[str], bool]:
+def _inside(directory: str, nested: Collection[str]) -> Callable[[str], bool]:
     """Whether a path is in the package at `directory` and in none of the skills nested in it. A path is under a nested
     root exactly when one of its parent directories is that root, so the test walks the parents (its depth) rather
-    than every nested root."""
+    than every nested root, and only those below `directory`."""
     inner = frozenset(nested)
+    top = 0 if directory == "." else len(directory)
 
     def inside(path: str) -> bool:
         if not _under(path, directory):
             return False
         head = path
-        while (cut := head.rfind("/")) > 0:
+        while inner and (cut := head.rfind("/")) > top:
             head = head[:cut]
             if head in inner:
                 return False
@@ -1977,12 +2314,42 @@ def _inside(directory: str, nested: Sequence[str]) -> Callable[[str], bool]:
     return inside
 
 
-def _package(builder: _Builder, directory: str, inside: Callable[[str], bool], what: str) -> list[str] | None:
+_DEPENDENCY_FOLDERS = frozenset(dependency_folders.NAMES)
+
+
+def _is_added_file(directory: str, only_added: bool, path: str, link: bool) -> bool:
+    """2.3.0: `SkillPackage.is_added_file` for the skill or local plugin directory `directory`; `only_added`: only the setting
+    `dependency_folders` finds it."""
+    if not only_added:
+        return True
+    parts = (path if directory == "." else path[len(directory) + 1:]).split("/")
+    return not _DEPENDENCY_FOLDERS.isdisjoint(parts if link else parts[:-1])
+
+
+def _member_of(builder: _Builder, directory: str, nested: Sequence[str], only_added: bool) -> Callable[[str], bool]:
+    """2.3.0: whether a path is in the package at `directory`: `_inside`, and none of its added files."""
+    inside = _inside(directory, nested)
+    return lambda path: not (
+        path in builder.added and _is_added_file(directory, only_added, path, path in builder.links)) and inside(path)
+
+
+def _dependency_folder_below(directory: str, path: str, *, itself: bool) -> str | None:
+    """2.3.0: the outermost dependency folder on `path` below `directory`, which holds it; with `itself` also `path` itself."""
+    parts = path.split("/")
+    for count in range(directory.count("/") + 2, len(parts) + itself):
+        if parts[count - 1] in _DEPENDENCY_FOLDERS:
+            return "/".join(parts[:count])
+    return None
+
+
+def _package(builder: _Builder, directory: str, inside: Callable[[str], bool], what: str,
+             judged: Callable[[str], bool] | None = None) -> list[str] | None:
     """The members of a skill package or local plugin directory: its files of the set, with every member link the rules
     of `_Builder.follow` accept followed (its target's bytes are the member's content under the link's path, r2:F6); a
     member link they refuse is an error (`_Builder.member`; since 1.23.0 one whose target leaves the scan root too,
     P6-10 spec 7.7). None, with the item error recorded, when the package is over the limits, judged before any member
-    or link target is read: the count with every link, the bytes with the listed size of each target followed."""
+    or link target is read: the count with every link, the bytes with the listed size of each target followed. `judged`: whether
+    a path is judged with the package, as a member or as an added file (2.3.0); without it only the members are."""
     candidates = _under_range(builder, directory)
     regular = [p for p in candidates if p in builder.paths and inside(p)]
     pending = [p for p in candidates if p in builder.links and p not in builder.paths and inside(p)]
@@ -1991,7 +2358,8 @@ def _package(builder: _Builder, directory: str, inside: Callable[[str], bool], w
     documents = sum(builder.entries[p].size for p in regular if document_name(p))  # r1:F5: a bound of their own
     if _too_large(builder, directory, count, size, what, documents):
         return None
-    resolved = {link: resolution for link in pending if (resolution := builder.member(link, inside)) is not None}
+    judged = judged or inside
+    resolved = {link: resolution for link in pending if (resolution := builder.member(link, inside, judged)) is not None}
     targets = {link: r.target for link, r in resolved.items() if r.target is not None}
     size += sum(builder.entries[t].size for t in targets.values() if not document_name(t))
     documents += sum(builder.entries[t].size for t in targets.values() if document_name(t))
@@ -2049,26 +2417,20 @@ def _on_disk_path(root: str, path: str) -> str:
     return os.path.join(root, *path.split("/"))
 
 
-def _caches(builder: _Builder, directory: str, nested: tuple[str, ...]) -> dict[str, bytes] | None:
-    """1.33.0 (skill recall spec 7.9): the unlisted caches of the skill at `directory` (`FileSet.caches`), outside its nested
-    skills, read as members are; one over `FILE_MAX` is the error `unreadable` (agent content left unread, docs/limits.md).
+def _caches(builder: _Builder, directory: str, inside: Callable[[str], bool]) -> dict[str, bytes] | None:
+    """1.33.0 (skill recall spec 7.9): the unlisted caches of the skill at `directory` (`FileSet.caches`) that are `inside` its
+    package, read as members are; one over `FILE_MAX` is the error `unreadable` (agent content left unread, docs/limits.md).
     Verification r7 AA13: the caches have package limits of their own (2,000 files, 50 MiB), judged from the listing's sizes
     before any cache is read: None, with the error `package_too_large`, past them. Their own, not the members' limits shared:
-    a skill that vendors 1,500 Python files and holds their caches stays within the limits it had on 1.32.0."""
-    prefix = "" if directory == "." else directory + "/"
-
-    def mine(path: str) -> bool:
-        return path.startswith(prefix) and not any(path.startswith(root + "/") for root in nested)
-
-    own = [entry for entry in builder.fileset.caches if mine(entry.path)]
+    a skill that vendors 1,500 Python files and holds their caches stays within the limits it had on 1.32.0. 2.3.0: those among
+    the added files of the skill are not `inside`: they are judged, and counted, with its other added files."""
+    # by directory and then by name, the order of `FileSet.caches`
+    mine = sorted(filter(inside, _slice(builder.cache_universe, directory)), key=lambda path: path.rpartition("/"))
+    own = [builder.caches[path] for path in mine if path in builder.caches]
     if own and _too_large(builder, directory, len(own), sum(entry.size for entry in own),
                           "skill package's set of compiled Python caches, counted apart from its files,"):
         return None
-    for path in builder.fileset.caches_too_large:
-        if mine(path):
-            builder.errors.append(Notice("unreadable", path, f"larger than {FILE_MAX // 2**20} MiB; not read, so the scan is "
-                                                             "incomplete: delete the compiled file, or leave it out with "
-                                                             "`exclude` in .spellwarden/config.yml"))
+    builder.errors.extend(_large_cache(path) for path in mine if path not in builder.caches)
     read: dict[str, bytes] = {}
     for entry in own:
         # verification r2, V1: a cache reached through a link is judged at the link's path and read from its target
@@ -2078,6 +2440,11 @@ def _caches(builder: _Builder, directory: str, nested: tuple[str, ...]) -> dict[
     return read
 
 
+def _large_cache(path: str) -> Notice:
+    return Notice("unreadable", path, f"larger than {FILE_MAX // 2**20} MiB; not read, so the scan is incomplete: delete the "
+                                      "compiled file, or leave it out with `exclude` in .spellwarden/config.yml")
+
+
 # verification r7 AA13: a skill discovery did not read because the time limit had passed
 _SKILL_TIME = ("the scan's time limit was reached before this skill was read; it was not judged, so the scan is incomplete: "
                "split the content, leave a file out with `exclude` in .spellwarden/config.yml, or raise --time-limit")
@@ -2085,51 +2452,55 @@ _SKILL_TIME = ("the scan's time limit was reached before this skill was read; it
 
 def _skills(builder: _Builder, plugin_of_dir: dict[str, str], deadline: Deadline | None = None,
             selected: Callable[[str], bool] | None = None,
-            left_out: Callable[[str], bool] | None = None) -> list[SkillPackage]:
-    """The skill packages of the set. Verification r7 AA13: the deadline is read before each skill is read and again after its
-    files and caches are read; a skill not read in time is the item error `time_limit`, as the engine words it."""
+            left_out: Callable[[str], bool] | None = None) -> tuple[list[SkillPackage], list[SkillPackage]]:
+    """The skill packages of the set, and `Discovery.usual_skills`. Verification r7 AA13: the deadline is read before each skill
+    is read and again after its files and caches are read; a skill not read in time is the item error `time_limit`, as the
+    engine words it.
+
+    2.3.0: `alone` is a skill that only the setting `dependency_folders` finds. Two sets of nested skills: every one of them is
+    judged by itself (`apart`), and `nested` holds those that are out of the package. For a skill that is found without the
+    setting these are the ones found without it too, so its package is the same; for one that is not, the ones that lie in no
+    dependency folder of its own. The skills found without the setting are read first, and what only the setting reads has
+    budgets of its own, so that neither takes anything from them. What a scan without the setting reads in the folders of a skill,
+    and no skill here holds, stays with that skill (`_Readers.around`)."""
     entries = builder.entries
-    directories = sorted({posixpath.dirname(p) or "." for p in builder.paths if _is_skill_file(p)})
+    skill_files = [path for path in builder.paths if _is_skill_file(path)]
+    directories = {posixpath.dirname(path) or "." for path in skill_files}
+    only_added = directories - {posixpath.dirname(path) or "." for path in skill_files if path not in builder.added}
     packages: list[SkillPackage] = []
-    budget, looked = dependency_folders.Budget(), closed_folders.Budget()
-    for directory in directories:
+    readers = _Readers(builder, deadline, selected, left_out or (lambda _folder: False))
+    for directory in sorted(directories, key=lambda one: (one in only_added, one)):
         if deadline is not None and deadline.expired():
             builder.errors.append(Notice("time_limit", directory, _SKILL_TIME))
             continue
-        nested = _nested_roots(builder, directory)
+        alone, every = directory in only_added, _nested_roots(builder, directory)
+        nested = tuple(one for one in every
+                       if one not in only_added or alone and not _is_added_file(directory, True, one, link=True))
         before = len(builder.errors)
-        inside = _inside(directory, list(nested))
-        members = _package(builder, directory, inside, "skill package")
+        inside, apart = _member_of(builder, directory, nested, alone), _inside(directory, every)
+        members = _package(builder, directory, inside, "skill package", apart)
         if members is None:
             continue
-        caches = _caches(builder, directory, nested)
+        caches = _caches(builder, directory, lambda path, apart=apart, inside=inside: apart(path) and inside(path))
         if caches is None:
             continue
         files = _read_all(builder, members)
         if len(builder.errors) != before:
             continue  # an unreadable member makes the skill an item error, not a partial scan
-        closed = closed_folders.Read()
-        if selected is not None and builder.fileset.index is None:  # 2.2.0; `--staged` judges the index
-            closed = closed_folders.read(
-                _on_disk_path(builder.fileset.root, directory) if directory != "." else builder.fileset.root,
-                "" if directory == "." else directory, files, looked, root=builder.fileset.root, known=builder.paths.__contains__,
-                selected=selected, left_out=left_out or (lambda _folder: False), nested=frozenset(nested).__contains__,
-                deadline=deadline, top=directory == "." and builder.fileset.git_listed and not builder.fileset.repo_prefix)
-            caches = {**caches, **closed.files}
+        # 2.3.0: of the links among its added files, one that is an instruction file by its path is followed as a member is
+        for path in _slice(builder.added_universe, directory):
+            if (path in builder.links and path not in builder.followed and apart(path) and not inside(path)
+                    and any(_reading(builder, path))):
+                _follow_quietly(builder, path)
+        added = [path for path in (*_under_range(builder, directory), *_slice(builder.cache_universe, directory))
+                 if path in builder.added and apart(path) and not inside(path)]
+        builder.errors.extend(_large_cache(path) for path in added if path in builder.large_caches)
+        closed = readers.closed(directory, files, frozenset(every), added, alone)
+        caches = {**caches, **closed.files}
         if deadline is not None and deadline.expired():
             builder.errors.append(Notice("time_limit", directory, _SKILL_TIME))
             continue
-        # spec 3 (R-SHIP), the table of spec 7.8: in git mode an untracked member and every unlisted cache are on disk; outside
-        # git every file ships, except inside an installed-skill location (D34), where every file is on disk
-        if builder.fileset.git_listed:
-            shipped = {entry.path for entry in builder.fileset.caches if entry.tracked}  # V1: through a tracked link
-            on_disk = frozenset(p for p in caches if p not in shipped) | frozenset(p for p in members if not entries[p].tracked)
-        elif inside_installed(directory, builder.fileset.installed):
-            on_disk = frozenset(members) | frozenset(caches)
-        else:
-            on_disk = frozenset()
-        times = source_times([path for path in on_disk if path.lower().endswith(".pyc")], [*files, *caches],
-                             functools.partial(_on_disk_path, builder.fileset.root))
+        on_disk, times = _on_disk(builder, directory, files, caches)
         owners = [d for d in plugin_of_dir if _owns(d, directory)]
         plugin = plugin_of_dir[max(owners, key=lambda d: 0 if d == "." else len(d))] if owners else None
         # the root skill is "." and never the checkout directory's name: a lock and a report must not depend on where
@@ -2137,39 +2508,228 @@ def _skills(builder: _Builder, plugin_of_dir: dict[str, str], deadline: Deadline
         name = posixpath.basename(directory) if directory != "." else "."
         # one skill file per directory: two names that fold alike are a `case_collision` and left out of the set
         variant = next((p for p in members if posixpath.dirname(p) == directory and _is_loaded_variant(p)), None)
-        vendored = {} if selected is None else _vendored(builder, directory, nested, budget, deadline, selected,
-                                                         left_out or (lambda _folder: False), closed)
+        vendored = readers.vendored(directory, frozenset(every), added, alone, closed)
         packages.append(SkillPackage(directory, name, files, frozenset(p for p in members if entries[p].executable), plugin,
                                      links=_directory_links(builder, directory, inside),
                                      directories=_link_directories(builder, directory, inside),
                                      variant=variant, own=frozenset(p for p in members if p in builder.own), nested=nested,
                                      targets=frozenset(builder.targets[p] for p in members if p in builder.targets),
                                      caches=caches, on_disk=on_disk, source_times=times, vendored=vendored,
-                                     closed=frozenset(closed.files)))
-    return packages
+                                     closed=frozenset(closed.files), added=alone))
+    packages.sort(key=lambda skill: skill.path)
+    return readers.around(packages)
 
 
-def _vendored(builder: _Builder, directory: str, nested: tuple[str, ...], budget: dependency_folders.Budget,
-              deadline: Deadline | None, selected: Callable[[str], bool],
-              left_out: Callable[[str], bool], closed: closed_folders.Read) -> dict[str, bytes]:
-    """1.49.0: what `dependency_folders` reads of the skill at `directory`. `--staged` judges the index, which lists every file.
-    The folder of a skill that is the top of a git work tree is the project's own (`dependency_folders.unread`)."""
+def _on_disk(builder: _Builder, directory: str, files: Collection[str],
+             caches: Collection[str]) -> tuple[frozenset[str], dict[str, int]]:
+    """`SkillPackage.on_disk` and `source_times` of the skill at `directory` with these members and caches. Spec 3 (R-SHIP), the
+    table of spec 7.8: in git mode an untracked member and every unlisted cache are on disk; outside git every file ships, except
+    inside an installed-skill location (D34), where every file is on disk."""
     fileset = builder.fileset
-    if fileset.index is not None:
-        return {}
-    inner = frozenset(nested)
-    if directory == "." and fileset.git_listed and not fileset.repo_prefix:
-        builder.notices.extend(closed.notices(dependency_folders.unread(fileset.root, builder.paths.__contains__, left_out,
-                                                                        inner.__contains__, deadline)))
-        builder.errors.extend(closed.errors)
-        return {}
-    found = dependency_folders.read(_on_disk_path(fileset.root, directory) if directory != "." else fileset.root,
-                                    "" if directory == "." else directory, budget, root=fileset.root,
-                                    known=builder.paths.__contains__,
-                                    selected=selected, left_out=left_out, nested=inner.__contains__, deadline=deadline)
-    builder.notices.extend(closed.notices(found.notices))
-    builder.errors.extend((*found.errors, *closed.unsaid(found.errors)))
-    return {path: content for path, content in found.files.items() if path not in closed.files}
+    if fileset.git_listed:
+        shipped = {path for path in caches if path in builder.caches and builder.caches[path].tracked}  # V1: a tracked link
+        on_disk = frozenset(p for p in caches if p not in shipped) | frozenset(p for p in files if not builder.entries[p].tracked)
+    elif inside_installed(directory, fileset.installed):
+        on_disk = frozenset(files) | frozenset(caches)
+    else:
+        on_disk = frozenset()
+    return on_disk, source_times([path for path in on_disk if path.lower().endswith(".pyc")], [*files, *caches],
+                                 functools.partial(_on_disk_path, fileset.root))
+
+
+class _Readers:
+    """The two readings of the folders of a skill that no listing enters (`closed_folders`, `dependency_folders`), with their
+    budgets for the whole scan. `selected` is None where neither is made, as for a lock file."""
+
+    def __init__(self, builder: _Builder, deadline: Deadline | None, selected: Callable[[str], bool] | None,
+                 left_out: Callable[[str], bool]) -> None:
+        self.builder, self.fileset, self.deadline = builder, builder.fileset, deadline
+        self.selected, self.left_out = selected, left_out
+        self.opened = frozenset(self.fileset.opened_dirs)
+        self.behind: dict[str, str] = {}  # see `_behind_links`: the files of the skill at hand, with their own paths
+        self.unread = self.fileset.added_unread | (builder.added & builder.large_caches)
+        # 2.3.0: the second of each pays for what only the setting `dependency_folders` reads
+        self.looked, self.looked_further = closed_folders.Budget(), closed_folders.Budget()
+        self.budget, self.further = dependency_folders.Budget(), dependency_folders.Budget()
+        # and it has to end when half of the time that is left now is over, the search for hidden payloads after it at three
+        # quarters: the rest is for the skills' own files, which are still to be judged
+        self.half = self.most = deadline
+        if deadline is not None and self.opened:
+            now = deadline.clock()
+            self.half, self.most = (replace(deadline, at=now + (deadline.at - now) * part) for part in (0.5, 0.75))
+
+    def _place(self, directory: str) -> tuple[str, str]:
+        return (_on_disk_path(self.fileset.root, directory), directory) if directory != "." else (self.fileset.root, "")
+
+    def _is_top(self, directory: str) -> bool:
+        return directory == "." and self.fileset.git_listed and not self.fileset.repo_prefix
+
+    def _reads_further(self, directory: str, added: Sequence[str], alone: bool) -> bool:
+        return alone or bool(added) or bool(_slice(self.fileset.opened_dirs, directory))
+
+    def _known(self, added: Collection[str]) -> Callable[[str], bool]:
+        """Whether the listing speaks for a path: it is judged where it is listed, or an error or the settings say why it is not.
+        Not so for `added`, the skill's added files, which these readings are to judge, but for the documents over `FILE_MAX`."""
+        listed, unread = self.builder.paths, self.unread
+        mine = frozenset(added) - self.fileset.documents - unread
+        return lambda path: path not in mine and (path in listed or path in unread)
+
+    def closed(self, directory: str, files: Mapping[str, bytes], nested: frozenset[str], added: Sequence[str],
+               alone: bool) -> closed_folders.Read:
+        """2.2.0: what every rule judges besides the skill's own `files`. `added` are the paths of its added files."""
+        fileset = self.fileset
+        self.behind = {}
+        if self.selected is None or fileset.index is not None:  # `--staged` judges the index
+            return closed_folders.Read()
+        known = self._known(added)
+        return closed_folders.read(
+            *self._place(directory), files, self.looked_further if alone else self.looked, root=fileset.root, known=known,
+            selected=self.selected, left_out=self.left_out, nested=nested.__contains__,
+            deadline=self.half if self._reads_further(directory, added, alone) else self.deadline, top=self._is_top(directory),
+            opened=self.opened.__contains__, added_budget=self.looked_further,
+            added=[*(path for path in added if self._is_file(path) and not known(path)),
+                   *self._behind_links(directory, nested, added)])
+
+    def _behind_links(self, directory: str, nested: Collection[str], added: Sequence[str]) -> list[str]:
+        """The files that the links among `added`, the added files of the skill, lead to and that are not judged with this skill
+        at their own path, as they lie in a folder beside it or in a skill of their own: each by its path behind the link, where
+        what runs the package finds it, and once, behind the first link to it whose path the settings keep. A link that ends at
+        nothing the listing holds is refused: one of `added` by `_opened_link`, and one behind it here, since its own path says
+        nothing of this skill."""
+        builder, own = self.builder, _inside(directory, nested)
+        selected = self.selected or (lambda _path: True)
+        found: dict[str, str] = {}
+        taken: set[str] = set()
+        looks = closed_folders.MAX_ENTRIES
+        first = {path for path in added if path in builder.links and path not in builder.paths}
+        waiting = sorted(first, reverse=True)
+        while waiting and len(found) <= closed_folders.MAX_FILES:  # past that the reading ends with an error
+            link = waiting.pop()
+            end = builder.real_end(link)
+            if end.path is None or not end.read:
+                if link not in first and not (end.path is None and _is_linked_interpreter(link)):
+                    builder.errors.append(_behind_refused(link, end))
+                continue
+            if own(end.path):
+                continue
+            if end.path in builder.entries:
+                found[link] = end.path
+                continue
+            inside = [path for keys in (builder.universe, builder.cache_universe, builder.dropped)
+                      for path in _slice(keys, end.path or ".")]
+            looks -= len(inside)
+            if looks < 0:
+                builder.errors.append(Notice("unreadable", link, "the links in the dependency folders of the skill lead to more "
+                                             f"than {closed_folders.MAX_ENTRIES:,} files; {_LINK_WAY_OUT}"))
+                break
+            for path in sorted(set(inside).difference(taken), reverse=True):
+                behind = f"{link}/{path[len(end.path) + 1:] if end.path else path}"
+                if own(path) or not selected(behind) or self.left_out(behind):
+                    continue
+                taken.add(path)
+                if path in builder.links and path not in builder.entries:
+                    waiting.append(behind)
+                else:
+                    found[behind] = path
+        self.behind = found
+        return sorted(found)
+
+    def _judged(self, directory: str, nested: Collection[str], files: Collection[str]) -> Callable[[str, str], bool] | None:
+        """Of a file behind a link in a dependency folder, by its path there and its place on the disk: whether every rule judges
+        it with the skill in `directory`, of whose closed folders `files` are judged, or it is the interpreter of an environment.
+        None when nothing lies behind such a link."""
+        if not self.behind:
+            return None
+        builder, own = self.builder, _inside(directory, nested)
+        ends = {end for path, end in self.behind.items() if path in files}
+
+        def judged(path: str, place: str) -> bool:
+            if path in files:
+                return True
+            real, top = os.path.realpath(place), builder.real_top or ""
+            if not dependency_folders.inside(real, top):
+                return _is_linked_interpreter(path)
+            end = os.path.relpath(real, top).replace(os.sep, "/")
+            return end in ends or own(end) and self._is_file(end)
+        return judged
+
+    def _is_file(self, path: str) -> bool:
+        return path in self.builder.paths or path in self.builder.caches
+
+    def vendored(self, directory: str, nested: frozenset[str], added: Sequence[str], alone: bool,
+                 closed: closed_folders.Read) -> dict[str, bytes]:
+        """1.49.0: what `dependency_folders` reads of the skill at `directory`. `--staged` judges the index, which lists every
+        file. The folder of a skill that is the top of a git work tree is the project's own (`dependency_folders.unread`).
+        2.3.0: every rule judges the added files, so this reads what their links lead to, and the files too when `closed`, the
+        reading before it, came to a limit."""
+        builder, fileset = self.builder, self.fileset
+        if self.selected is None or fileset.index is not None:
+            return {}
+        known = self._known(added if closed.ended else ())
+        deadline = self.most if self._reads_further(directory, added, alone) else self.deadline
+        judged = self._judged(directory, nested, closed.files)
+        if self._is_top(directory):
+            builder.notices.extend(closed.notices(dependency_folders.unread(fileset.root, known, self.left_out,
+                                                                            nested.__contains__, deadline,
+                                                                            self.opened.__contains__, judged)))
+            builder.errors.extend(closed.errors)
+            return {}
+        found = dependency_folders.read(*self._place(directory), self.further if alone else self.budget,
+                                        root=fileset.root, known=known, selected=self.selected, left_out=self.left_out,
+                                        nested=nested.__contains__, deadline=deadline, opened=self.opened.__contains__,
+                                        judged=judged)
+        builder.notices.extend(closed.notices(found.notices))
+        builder.errors.extend((*found.errors, *closed.unsaid(found.errors)))
+        return {path: content for path, content in found.files.items() if path not in closed.files}
+
+    def around(self, skills: list[SkillPackage]) -> tuple[list[SkillPackage], list[SkillPackage]]:
+        """2.3.0: `skills`, and as a scan without the setting `dependency_folders` judges them (`usual`) those that it finds too
+        and that are not the same there. What that scan reads and none of `skills` holds goes to the skill around it: a skill that
+        only the setting finds can be an error or be read in part, and what differs from another name only in case, or lies behind
+        a link that is refused, is in no skill."""
+        if self.selected is None or self.fileset.index is not None or not self.opened:
+            return skills, []
+        judged = {path for skill in skills for path in (*skill.files, *skill.caches)}
+        searched = {path for skill in skills for path in skill.vendored}
+        budgets = closed_folders.Budget(), dependency_folders.Budget()
+        usual = {skill.path: self.usual(skill, *budgets) for skill in skills
+                 if not skill.added and self.builder.has_added(skill.path)}
+        skills = [self._with_the_rest(skill, usual[skill.path], judged, searched) if skill.path in usual else skill
+                  for skill in skills]
+        return skills, [usual[skill.path] for skill in skills if skill.path in usual
+                        and (usual[skill.path].caches != skill.caches or usual[skill.path].vendored != skill.vendored)]
+
+    def usual(self, skill: SkillPackage, looked: closed_folders.Budget, budget: dependency_folders.Budget) -> SkillPackage:
+        """2.3.0: `skill` as a scan without the setting judges it: both readings are made as that scan makes them, which knows
+        of no skill in a folder it does not list. They have budgets of their own. What they cannot read is no news: this scan was
+        to read the same files, and has the error."""
+        builder = self.builder
+
+        def known(path: str) -> bool:
+            return path in self.unread or path in builder.paths and path not in builder.added
+
+        given = {"root": self.fileset.root, "known": known, "selected": self.selected, "left_out": self.left_out,
+                 "nested": frozenset(skill.nested).__contains__, "deadline": self.most}
+        place, top = self._place(skill.path), self._is_top(skill.path)
+        closed = closed_folders.read(*place, skill.files, looked, top=top, **given).files
+        scripts = {} if top else dependency_folders.read(*place, budget, **given).files
+        own = {path: content for path, content in skill.caches.items() if path not in skill.closed}
+        return self._with_folders(skill, {**own, **closed}, frozenset(closed),
+                                  {path: content for path, content in scripts.items() if path not in closed})
+
+    def _with_the_rest(self, skill: SkillPackage, usual: SkillPackage, judged: Collection[str],
+                       searched: Collection[str]) -> SkillPackage:
+        more = {path: usual.caches[path] for path in usual.closed if path not in judged}
+        scripts = {path: content for path, content in usual.vendored.items() if path not in judged and path not in searched}
+        if not more and not scripts:
+            return skill
+        return self._with_folders(skill, {**skill.caches, **more}, skill.closed | more.keys(), {
+            **scripts, **{path: content for path, content in skill.vendored.items() if path not in more}})
+
+    def _with_folders(self, skill: SkillPackage, caches: dict[str, bytes], closed: frozenset[str],
+                      vendored: dict[str, bytes]) -> SkillPackage:
+        on_disk, times = _on_disk(self.builder, skill.path, skill.files, caches)
+        return replace(skill, caches=caches, on_disk=on_disk, source_times=times, vendored=vendored, closed=closed)
 
 
 def _items(builder: _Builder, skills: list[SkillPackage], plugin_items: list[Item],

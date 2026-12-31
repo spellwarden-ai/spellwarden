@@ -112,6 +112,11 @@ def _add_scan(commands) -> None:
                         help="add what each skill can do to the reports: the programs it starts, the hosts it reaches, the files "
                              "outside its folder, the variables, packages and tools it names (facts, never findings)")
     can_do.add_argument("--no-capabilities", dest="capabilities", action="store_false")
+    installed = scan.add_mutually_exclusive_group()  # 2.3.0
+    installed.add_argument("--dependency-folders", dest="dependency_folders", action="store_true", default=None,
+                           help="read the dependency folders (node_modules, .venv, venv) that the listing leaves out, as "
+                                "ordinary folders, and judge what is in them (off by default)")
+    installed.add_argument("--no-dependency-folders", dest="dependency_folders", action="store_false")
     # 1.34.0 (engine 1.34.0 spec 5): the package sources the organisation accepts for SW-SKL-040
     scan.add_argument("--package-source", dest="package_sources", action="append", default=None, metavar="URL",
                       help="a package source your organisation accepts for SW-SKL-040, https://host or https://host/path-prefix "
@@ -300,6 +305,7 @@ def _scan_report(args: argparse.Namespace, context, credentials: Credentials,
                   telemetry=False if args.no_telemetry else None, upload=args.upload, preset=getattr(args, "preset", None),
                   osv=getattr(args, "osv", None), osv_db=getattr(args, "osv_db", None),
                   reviewed=getattr(args, "reviewed", None), capabilities=getattr(args, "capabilities", None),
+                  dependency_folders=getattr(args, "dependency_folders", None),
                   package_sources=tuple(args.package_sources) if getattr(args, "package_sources", None) else None,
                   model_hosts=tuple(args.model_hosts) if getattr(args, "model_hosts", None) else None,
                   advisories_live=getattr(args, "advisories_live", None), analyze_form=getattr(args, "analyze_form", None))
@@ -588,6 +594,7 @@ def _usage_problem(args: argparse.Namespace, outputs: list[tuple[str, str | None
         return None
     for flag, given in (("PATH", args.path is not None), ("--locked", args.locked), ("--baseline", args.baseline is not None),
                         ("--config", args.config is not None), ("--preset", getattr(args, "preset", None) is not None),
+                        ("--dependency-folders", getattr(args, "dependency_folders", None) is True),
                         ("--follow-links", getattr(args, "follow_links", False)),
                         ("--follow-references", getattr(args, "follow_references", False)),
                         ("--inspect-packages", getattr(args, "inspect_packages", False)),

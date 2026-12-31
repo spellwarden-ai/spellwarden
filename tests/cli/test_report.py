@@ -189,6 +189,8 @@ def test_notice_and_error_codes_are_todays_plus_the_closed_lists_of_spec_6_9():
         "nested_repository",
         # 1.49.0: a dependency folder inside a skill, read for hidden payloads only
         "dependency_folder",
+        # 2.3.0: the dependency folders the scan left out
+        "dependency_dir_skipped",
         # 1.47.0: a probed server whose texts were not all judged in the time for one server or before --time-limit
         "probe_not_judged",
         # 1.47.0: the delegation policy
@@ -235,9 +237,10 @@ def test_every_output_shows_the_advisory_checks_notices_a_server_not_judged_in_f
     from spellwarden_cli.report import ADVISORY_NOTICES, DELEGATION_NOTICES, EVERY_OUTPUT_NOTICES, of_advisory_check
 
     assert EVERY_OUTPUT_NOTICES == (*ADVISORY_NOTICES, "probe_not_judged", "a2a_card_not_checked", "reference_not_judged",
-                                    "package_not_inspected", "package_hash_mismatch", *DELEGATION_NOTICES)
+                                    "package_not_inspected", "package_hash_mismatch", "dependency_dir_skipped",
+                                    *DELEGATION_NOTICES)
     for code in ("probe_not_judged", "a2a_card_not_checked", "reference_not_judged", "package_not_inspected", "package_hash_mismatch",
-                 *DELEGATION_NOTICES):
+                 "dependency_dir_skipped", *DELEGATION_NOTICES):
         assert code not in ADVISORY_NOTICES and not of_advisory_check(code, "any words")
 
 

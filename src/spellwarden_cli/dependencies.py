@@ -10,17 +10,18 @@ holds that cannot be read, or more than the caps, is an error (the scan is incom
 remote party answers or fails to answer is a notice, never lowers a judgement and never reads as "no vulnerabilities"."""
 from __future__ import annotations
 
+import dataclasses
 import posixpath
 from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date
-from typing import NamedTuple, Protocol
+from typing import NamedTuple, Protocol, TypeVar
 
 from spellwarden_scan import RuleSet
 from spellwarden_scan.deadline import Deadline
 from spellwarden_scan.guardline import hidden_guard
 from spellwarden_scan.manifests import FORMAT_WORDS, manifest_format, read_manifest
-from spellwarden_scan.model import Dependency, ManifestRead, PinnedArchive
+from spellwarden_scan.model import Dependency, DependencyScanResult, ManifestRead, PinnedArchive
 from spellwarden_scan.osv import OsvRecord, normalise
 from spellwarden_scan.rules.dependency import finding_fingerprint
 from spellwarden_scan.rules.config import launch_requirement_files, launched_packages
@@ -34,6 +35,7 @@ from spellwarden_cli.report import Notice, ReportFinding
 # What `report.dependencies.lookup` and an advisory's `lookup` say: OSV.dev (`--osv`), a downloaded database (`--osv-db`), or
 # Spellwarden's own copy (a connected run; 1.36.0, until then `offline`).
 ONLINE, OFFLINE, SPELLWARDEN = "osv.dev", "offline", "spellwarden"
+T = TypeVar("T")
 MAX_PACKAGES = 200_000
 WAY_OUT = "fix the file, or leave it out with `exclude` in .spellwarden/config.yml"
 FORK_MESSAGE = ("--osv is off on a pull or merge request from a fork or Dependabot, as --probe is: the dependencies were not "
@@ -465,6 +467,29 @@ class DependencyCheck(NamedTuple):
     packages: frozenset[tuple]
 
 
+def evaluated(evaluate: Callable[[Sequence[T]], DependencyScanResult], listed: Sequence[T], added: Collection[str],
+              path: Callable[[T], str] = lambda one: one.path) -> DependencyScanResult:
+    """2.3.0: `evaluate(listed)`. Where that leaves findings out, those on the files that a scan without the setting
+    `dependency_folders` reads, which are all but `added`, are kept as that scan keeps them."""
+    result = evaluate(listed)
+    usual = [one for one in listed if path(one) not in added] if result.truncated and added else listed
+    if len(usual) == len(listed):
+        return result
+    kept = evaluate(usual).findings
+    held = {(one.rule_id, one.fingerprint, one.location) for one in kept}
+    rest = [one for one in result.findings if (one.rule_id, one.fingerprint, one.location) not in held]
+    left = result.truncated + len(result.findings) - len(kept) - len(rest)
+    return dataclasses.replace(result, findings=(*kept, *rest), truncated=left)
+
+
+def _only_added(dependencies: Sequence[Dependency], added: Collection[str]) -> frozenset[tuple]:
+    """2.3.0: the lookup keys that only files name which the setting `dependency_folders` lists: they come last."""
+    if not added:
+        return frozenset()
+    keys = list(zip(_each_key(dependencies), dependencies, strict=True))
+    return frozenset(key for key, one in keys if one.path in added).difference(key for key, one in keys if one.path not in added)
+
+
 def _gather(found: Discovery, notices: list[Notice], errors: list[Notice], deadline: Deadline | None, *, sent_to: str | None):
     """The packages of `found`: `(collected, keys, unversioned)`, or None past the cap of `MAX_PACKAGES` (the error is then in
     `errors`). Shared by the online lookup and `check_found`; `sent_to` as for `_launches`."""
@@ -484,6 +509,16 @@ def _gather(found: Discovery, notices: list[Notice], errors: list[Notice], deadl
     unversioned = {key for key in keys if len(key) == 2}  # review osv M6: looked up, never counted as checked
     unpinned = _unpinned_notice(collected, unversioned)
     notices.extend([unpinned] if unpinned is not None else [])
+    last = _only_added(collected.dependencies, found.added) if len(keys) > MAX_PACKAGES else frozenset()
+    if last and len(keys) - len(last) <= MAX_PACKAGES:  # 2.3.0: these are no reason to look up none of the others
+        errors.append(Notice("dependencies_limit", "", f"{len(keys):,} distinct packages, more than the {MAX_PACKAGES:,} a scan "
+                             f"looks up; the {len(last):,} that only files in dependency folders name were not looked up, so the "
+                             "scan is incomplete: leave files out with `exclude` in .spellwarden/config.yml"))
+        each = list(zip(_each_key(collected.dependencies), collected.dependencies, strict=True))
+        collected.partial.update(one.path for key, one in each if key in last)
+        collected.dependencies = [one for key, one in each if key not in last]
+        collected.uncheckable += len(last)
+        return collected, keys - last, unversioned - last
     if len(keys) > MAX_PACKAGES:
         errors.append(Notice("dependencies_limit", "", f"{len(keys):,} distinct packages, more than the {MAX_PACKAGES:,} a "
                              "scan looks up; none was looked up, so the scan is incomplete: leave files out with `exclude` "
@@ -556,7 +591,8 @@ def check_found(found: Discovery, rules: RuleSet, source: RecordSource, *, as_of
         unanswered = sum(1 for key in keys if (key[0], key[1]) not in records)
         notices.append(Notice("osv_lookup_incomplete", "", f"{unanswered} of {len(keys)} packages were not looked up "
                               f"({'; '.join(shortfalls)}); they may have known vulnerabilities"))
-    result = evaluate_dependencies([d for d in collected.dependencies if d.ecosystem in held], records, rules, lookup=lookup)
+    result = evaluated(lambda some: evaluate_dependencies(some, records, rules, lookup=lookup),
+                       [d for d in collected.dependencies if d.ecosystem in held], found.added)
     if getattr(source, "ages", True):
         ages = ", ".join(f"{ecosystem} {_age(when, as_of)}" for ecosystem, when in sorted(source.sources.items()))
         refused = "".join(f"; {_plural(count, 'record')} of {ecosystem} did not parse when it was downloaded and "
@@ -635,8 +671,11 @@ def _run_phase(options, found: Discovery, rules: RuleSet, findings: list[ReportF
         return Phase(None)
     collected, keys, unversioned = gathered
     shortfall = False
-    answer = osv_api.lookup(keys, cache=options.osv_cache, on_event=probing.event_logger(options.log))
-    result = evaluate_dependencies(collected.dependencies, answer.records, rules, lookup=ONLINE, confirmed=answer.confirmed)
+    last = _only_added(collected.dependencies, found.added)
+    answer = osv_api.lookup(keys, cache=options.osv_cache, on_event=probing.event_logger(options.log),
+                            **({"last": last} if last else {}))
+    result = evaluated(lambda some: evaluate_dependencies(some, answer.records, rules, lookup=ONLINE, confirmed=answer.confirmed),
+                       collected.dependencies, found.added)
     checked = (keys & answer.checked) - unversioned
     for identifier in sorted(answer.unread):  # review osv m5: a malicious-package finding is critical whatever is read
         kept = ("its finding is kept at critical, as every malicious-package finding is" if identifier.startswith("MAL-")
