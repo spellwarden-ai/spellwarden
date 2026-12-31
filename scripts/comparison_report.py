@@ -20,7 +20,7 @@ REPORT = ROOT / "docs" / "test-report.md"
 README = ROOT / "README.md"
 CHARTS = {name: ROOT / "docs" / "assets" / f"test-results-{name}.svg" for name in ("light", "dark")}  # of the README of 2.0.0, which PyPI still shows
 DETAILS = {name: ROOT / "docs" / "assets" / f"test-results-detail-{name}.svg" for name in ("light", "dark")}  # the report's
-NAMES = {"ours": "Spellwarden", "skillspector": "SkillSpector", "cisco": "Cisco skill-scanner"}
+NAMES = {"ours": "Spellwarden", "skillspector": "NVIDIA SkillSpector", "cisco": "Cisco skill-scanner"}
 SETS = {"msb-test": "Public test set", "held-out": "Our own small set"}
 LEVELS = {
     "recommended": "`--fail-on recommended` (the default)", "judged high+": "`--fail-on high`",

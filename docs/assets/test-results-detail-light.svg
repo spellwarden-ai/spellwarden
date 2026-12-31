@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 860 406" width="860" height="406" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" role="img">
 <title>Malicious skills found and harmless skills flagged by three scanners, without a model</title>
-<desc>Public test set, Spellwarden: 54.6% found, 7.2% flagged, 47.4 points apart. Public test set, SkillSpector: 80.6% found, 39.1% flagged, 41.5 points apart. Public test set, Cisco skill-scanner: 31.0% found, 5.5% flagged, 25.5 points apart. Our own small set, Spellwarden: 47.2% found, 8.2% flagged, 39.0 points apart. Our own small set, SkillSpector: 81.1% found, 38.2% flagged, 43.0 points apart. Our own small set, Cisco skill-scanner: 47.2% found, 11.8% flagged, 35.4 points apart.</desc>
+<desc>Public test set, Spellwarden: 54.6% found, 7.2% flagged, 47.4 points apart. Public test set, NVIDIA SkillSpector: 80.6% found, 39.1% flagged, 41.5 points apart. Public test set, Cisco skill-scanner: 31.0% found, 5.5% flagged, 25.5 points apart. Our own small set, Spellwarden: 47.2% found, 8.2% flagged, 39.0 points apart. Our own small set, NVIDIA SkillSpector: 81.1% found, 38.2% flagged, 43.0 points apart. Our own small set, Cisco skill-scanner: 47.2% found, 11.8% flagged, 35.4 points apart.</desc>
 <rect width="100%" height="100%" rx="8" fill="#FFFFFF"/>
 <text x="8.0" y="78.0" font-size="16" fill="#15142B" font-weight="600">Public test set</text>
 <text x="236.0" y="78.0" font-size="14" fill="#5B5873">665 malicious and 545 harmless skills</text>
@@ -15,7 +15,7 @@
 <text x="259.9" y="114.0" font-size="13" fill="#5B5873" text-anchor="end" stroke="#FFFFFF" stroke-width="5" paint-order="stroke">7.2%</text>
 <text x="515.4" y="114.0" font-size="13" fill="#15142B" font-weight="600">54.6%</text>
 <text x="848.0" y="114.0" font-size="16" fill="#15142B" text-anchor="end" font-weight="600">47.4</text>
-<text x="8.0" y="149.0" font-size="14" fill="#15142B">SkillSpector</text>
+<text x="8.0" y="149.0" font-size="14" fill="#15142B">NVIDIA SkillSpector</text>
 <text x="8.0" y="164.0" font-size="12" fill="#5B5873">medium or above</text>
 <path d="M426.7 149H629.3" stroke="#6E6B7B" stroke-width="2"/><circle cx="426.7" cy="149" r="6" fill="#FFFFFF" stroke="#6E6B7B" stroke-width="2"/><circle cx="629.3" cy="149" r="7" fill="#6E6B7B"/>
 <text x="415.7" y="154.0" font-size="13" fill="#5B5873" text-anchor="end" stroke="#FFFFFF" stroke-width="5" paint-order="stroke">39.1%</text>
@@ -40,7 +40,7 @@
 <text x="264.9" y="280.0" font-size="13" fill="#5B5873" text-anchor="end" stroke="#FFFFFF" stroke-width="5" paint-order="stroke">8.2%</text>
 <text x="479.2" y="280.0" font-size="13" fill="#15142B" font-weight="600">47.2%</text>
 <text x="848.0" y="280.0" font-size="16" fill="#15142B" text-anchor="end" font-weight="600">39.0</text>
-<text x="8.0" y="315.0" font-size="14" fill="#15142B">SkillSpector</text>
+<text x="8.0" y="315.0" font-size="14" fill="#15142B">NVIDIA SkillSpector</text>
 <text x="8.0" y="330.0" font-size="12" fill="#5B5873">medium or above</text>
 <path d="M422.3 315H631.9" stroke="#6E6B7B" stroke-width="2"/><circle cx="422.3" cy="315" r="6" fill="#FFFFFF" stroke="#6E6B7B" stroke-width="2"/><circle cx="631.9" cy="315" r="7" fill="#6E6B7B"/>
 <text x="411.3" y="320.0" font-size="13" fill="#5B5873" text-anchor="end" stroke="#FFFFFF" stroke-width="5" paint-order="stroke">38.2%</text>

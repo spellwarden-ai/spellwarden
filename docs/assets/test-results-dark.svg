@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 860 501" width="860" height="501" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" role="img">
 <title>Three scanners on the same skills: longer bars are better</title>
-<desc>Telling malicious skills from harmless ones, Spellwarden: 47.4, found 54.6%, flagged 7.2%. Telling malicious skills from harmless ones, SkillSpector: 41.5, found 80.6%, flagged 39.1%. Telling malicious skills from harmless ones, Cisco skill-scanner: 25.5, found 31.0%, flagged 5.5%. Alarms that are right, Spellwarden: 90.3%, 363 right, 39 false alarms. Alarms that are right, SkillSpector: 71.6%, 536 right, 213 false alarms. Alarms that are right, Cisco skill-scanner: 87.3%, 206 right, 30 false alarms. Public test set, 665 malicious and 545 harmless skills, by the rules alone, without a model. Spellwarden at its default level, each of the others at the level that does best on the first measure. On our own small set, with 53 malicious skills, SkillSpector leads with 43.0 to 39.0 on the first measure.</desc>
+<desc>Telling malicious skills from harmless ones, Spellwarden: 47.4, found 54.6%, flagged 7.2%. Telling malicious skills from harmless ones, NVIDIA SkillSpector: 41.5, found 80.6%, flagged 39.1%. Telling malicious skills from harmless ones, Cisco skill-scanner: 25.5, found 31.0%, flagged 5.5%. Alarms that are right, Spellwarden: 90.3%, 363 right, 39 false alarms. Alarms that are right, NVIDIA SkillSpector: 71.6%, 536 right, 213 false alarms. Alarms that are right, Cisco skill-scanner: 87.3%, 206 right, 30 false alarms. Public test set, 665 malicious and 545 harmless skills, by the rules alone, without a model. Spellwarden at its default level, each of the others at the level that does best on the first measure. On our own small set, with 53 malicious skills, NVIDIA SkillSpector leads with 43.0 to 39.0 on the first measure.</desc>
 <rect width="100%" height="100%" rx="8" fill="#0D1117"/>
 <text x="8.0" y="26.0" font-size="18" fill="#FAF8F2" font-weight="600">Telling malicious skills from harmless ones</text>
 <text x="8.0" y="46.0" font-size="13" fill="#B9B3A4">Share of malicious skills found, less the share of harmless skills flagged. 100 is perfect.</text>
@@ -18,7 +18,7 @@
 <text x="8.0" y="95.0" font-size="12" fill="#B9B3A4">found 54.6%, flagged 7.2%</text>
 <path d="M262 69h242.6a4 4 0 0 1 4 4v18a4 4 0 0 1 -4 4h-242.6z" fill="#9C8AD8"/>
 <text x="517.6" y="88.0" font-size="17" fill="#FAF8F2" font-weight="600" stroke="#0D1117" stroke-width="5" paint-order="stroke">47.4</text>
-<text x="8.0" y="123.0" font-size="15" fill="#FAF8F2">SkillSpector</text>
+<text x="8.0" y="123.0" font-size="15" fill="#FAF8F2">NVIDIA SkillSpector</text>
 <text x="8.0" y="139.0" font-size="12" fill="#B9B3A4">found 80.6%, flagged 39.1%</text>
 <path d="M262 113h211.9a4 4 0 0 1 4 4v18a4 4 0 0 1 -4 4h-211.9z" fill="#55516B"/>
 <text x="486.9" y="132.0" font-size="17" fill="#FAF8F2" stroke="#0D1117" stroke-width="5" paint-order="stroke">41.5</text>
@@ -42,7 +42,7 @@
 <text x="8.0" y="313.0" font-size="12" fill="#B9B3A4">363 right, 39 false alarms</text>
 <path d="M262 287h465.6a4 4 0 0 1 4 4v18a4 4 0 0 1 -4 4h-465.6z" fill="#9C8AD8"/>
 <text x="740.6" y="306.0" font-size="17" fill="#FAF8F2" font-weight="600" stroke="#0D1117" stroke-width="5" paint-order="stroke">90.3%</text>
-<text x="8.0" y="341.0" font-size="15" fill="#FAF8F2">SkillSpector</text>
+<text x="8.0" y="341.0" font-size="15" fill="#FAF8F2">NVIDIA SkillSpector</text>
 <text x="8.0" y="357.0" font-size="12" fill="#B9B3A4">536 right, 213 false alarms</text>
 <path d="M262 331h368.1a4 4 0 0 1 4 4v18a4 4 0 0 1 -4 4h-368.1z" fill="#55516B"/>
 <text x="643.1" y="350.0" font-size="17" fill="#FAF8F2" stroke="#0D1117" stroke-width="5" paint-order="stroke">71.6%</text>
@@ -52,5 +52,5 @@
 <text x="724.9" y="394.0" font-size="17" fill="#FAF8F2" stroke="#0D1117" stroke-width="5" paint-order="stroke">87.3%</text>
 <text x="8.0" y="452.0" font-size="13" fill="#B9B3A4">Public test set, 665 malicious and 545 harmless skills, by the rules alone, without a model.</text>
 <text x="8.0" y="471.0" font-size="13" fill="#B9B3A4">Spellwarden at its default level, each of the others at the level that does best on the first measure.</text>
-<text x="8.0" y="490.0" font-size="13" fill="#B9B3A4">On our own small set, with 53 malicious skills, SkillSpector leads with 43.0 to 39.0 on the first measure.</text>
+<text x="8.0" y="490.0" font-size="13" fill="#B9B3A4">On our own small set, with 53 malicious skills, NVIDIA SkillSpector leads with 43.0 to 39.0 on the first measure.</text>
 </svg>
