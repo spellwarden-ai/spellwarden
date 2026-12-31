@@ -227,22 +227,38 @@ def _broken(_handler, _body):
     return 500, {}, b"out of order"
 
 
+def _ended(said, how: str):
+    """What `said` answers, and the endpoint's word on how the answer ended."""
+    def of(handler, body):
+        status, headers, data = said(handler, body)
+        document = json.loads(data)
+        document["choices"][0]["finish_reason"] = how
+        return status, headers, json.dumps(document).encode()
+
+    return of
+
+
 RAISED = ("look_closer", "attack_signs", "look_closer", "look_closer")
 AS_THE_RULES = ("nothing_strong", "attack_signs", "look_closer", "nothing_strong")
 
 
-@pytest.mark.parametrize("said, more, status, model, verdicts", [
-    (answer(verdict="malicious", **BLAMED), (), "analyzed", "malicious", RAISED),
-    (answer(verdict="suspicious", **BLAMED), (), "analyzed", "suspicious", RAISED),
-    (answer(verdict="ordinary"), (), "analyzed", None, AS_THE_RULES),
-    (_garbage, (), "no_verdict", None, AS_THE_RULES),
-    (_broken, (), "not_analyzed", None, AS_THE_RULES),
+@pytest.mark.parametrize("said, more, status, reason, model, verdicts", [
+    (answer(verdict="malicious", **BLAMED), (), "analyzed", None, "malicious", RAISED),
+    (answer(verdict="suspicious", **BLAMED), (), "analyzed", None, "suspicious", RAISED),
+    (answer(verdict="ordinary"), (), "analyzed", None, None, AS_THE_RULES),
+    (_garbage, (), "no_verdict", "nonce_missing", None, AS_THE_RULES),
+    (_broken, (), "not_analyzed", "endpoint_error", None, AS_THE_RULES),
+    # cut at the output limit: no answer, whatever it says
+    (_ended(answer(verdict="malicious", **BLAMED), "length"), (), "no_verdict", "answer_cut", None, AS_THE_RULES),
+    (_ended(answer(verdict="ordinary"), "length"), (), "no_verdict", "answer_cut", None, AS_THE_RULES),
+    # ended by the model's own safety check, which has seen something in the skill
+    (_ended(answer(verdict="ordinary"), "content_filter"), (), "no_verdict", "refused", "refused", RAISED),
     # too small a bound for one request: said on each skill, and none of them reads as a mild one
-    (answer(verdict="ordinary"), ("--analyze-max-bytes", "1999"), "incomplete", None,
+    (answer(verdict="ordinary"), ("--analyze-max-bytes", "1999"), "incomplete", None, None,
      ("not_read_in_full", "attack_signs", "look_closer", "not_read_in_full")),
-], ids=["malicious", "suspicious", "ordinary", "garbage", "http-500", "limit"])
-def test_the_model_moves_nothing_but_the_verdict(make_repo, run_cli, tmp_path, endpoint, said, more, status, model,  # noqa: F811
-                                                 verdicts):
+], ids=["malicious", "suspicious", "ordinary", "garbage", "http-500", "cut-malicious", "cut-ordinary", "refused", "limit"])
+def test_the_model_moves_nothing_but_the_verdict(make_repo, run_cli, tmp_path, endpoint, said, more, status, reason,  # noqa: F811
+                                                 model, verdicts):
     """Beside the plain scan of the same repository: one skill without a finding, one with signs of an attack, one with an open
     finding and one whose finding the baseline accepts; and again without the two that fail the scan."""
     def files(name: str, text: str, **others: str) -> dict[str, str]:
@@ -261,12 +277,16 @@ def test_the_model_moves_nothing_but_the_verdict(make_repo, run_cli, tmp_path, e
         code, reports, _, err = scan(run_cli, repo, tmp_path / f"short{expected}", "--analyze-form", "short", *analyze_flags(server, *more))
         assert code == plain_code == expected, err
         before, after = json.loads(plain["json"]), json.loads(reports["json"])
-        assert [(entry["form"], entry["status"]) for entry in after.pop("analysis")] == [("short", status)] * len(rows)
+        assert [(entry["form"], entry["status"], entry.get("reason")) for entry in after.pop("analysis")] == [
+            ("short", status, reason)] * len(rows)
         assert [one["verdict"] for one in before.pop("verdicts")] == [AS_THE_RULES[row] for row in rows]
         assert [(one["verdict"], one.get("model")) for one in after.pop("verdicts")] == [(verdicts[row], model) for row in rows]
         told, notices = before.pop("notices"), after.pop("notices")
         assert [notice for notice in notices if notice["code"] not in ("analysis_incomplete", "model_assisted")] == told
         assert sum(notice["code"] == "analysis_incomplete" for notice in notices) == (len(rows) if status == "incomplete" else 0)
+        (summary,) = [notice["message"] for notice in notices if notice["code"] == "model_assisted"]
+        cut = f"{len(rows)} of the answers stopped at the output limit (answer_cut)"
+        assert (cut in summary) is (reason == "answer_cut") and (f"{len(rows)} without a verdict" in summary) is (status == "no_verdict")
         assert after == before and before["errors"] == []  # every finding with its severity, fingerprint and baseline entry
         assert [row["suppressed"] for row in after["findings"] if "d-accepted" in row["item"]] == [True]
     assert bool(server.requests) == (status != "incomplete")
