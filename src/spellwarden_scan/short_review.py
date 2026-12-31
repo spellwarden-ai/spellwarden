@@ -13,7 +13,8 @@ weight is in it. An answer can repeat text of the skill, so `parse_reply` guesse
 in two ways is no answer. `combine` makes one verdict out of the answers to the parts, and a part without one is never ordinary.
 
 Every size is bounded: a block (`PART_BYTES`), their number, the text around a place, and the bytes of all the files read for
-places together. What did not fit is counted, and `ShortReview.limit` says that the review is one of a part of the skill.
+places together. What did not fit is counted, and so is a marked line that is not shown, or not whole: `ShortReview.limit` says
+that the review is one of a part of the skill.
 
 Pure: no I/O. Boundaries and nonces come from `secrets` unless the caller passes them."""
 from __future__ import annotations
@@ -34,7 +35,7 @@ from spellwarden_scan._json import Refused, load_json
 from spellwarden_scan.analyzer import (ANALYZER_MAX_BYTES, CATEGORIES, MALICIOUS, MAX_SPANS, ORDINARY, OVERALL, SKILL_FILE,
                                        SPAN_LINE_SEARCH, SPAN_MAX, SUMMARY_MAX, AnalyzerResult, CategoryVerdict, NotAnalyzed,
                                        Overall, Span, _cut, _FENCE, _no_verdict, _sent_names)
-from spellwarden_scan.evidence import mask_credentials
+from spellwarden_scan.evidence import mask_credentials, mask_lines
 from spellwarden_scan.frontmatter import metadata_of
 from spellwarden_scan.identity import is_skill_name_variant, package_files
 from spellwarden_scan.package import split_lines
@@ -45,7 +46,7 @@ PART_MIN = 2_000  # a smaller block would hold headings and hardly a line
 PURPOSE_BYTES = 1_500  # the name and the description together, as JSON strings
 PIECE_BYTES = 3_000  # a block of places, and a piece of a long line of the page
 AROUND = 8  # lines shown on each side of a place
-NAME_BYTES = 200  # a longer file name is sent as `file N`
+NAME_BYTES = 200  # a longer file name is sent as `file N`, and so is one with other signs than `_PLAIN_NAME`
 EVIDENCE_BYTES = 600
 _LINE_BYTES = 400  # a line around a place
 _MARKED_BYTES = 1_500  # the line of a place
@@ -204,8 +205,11 @@ class ShortReview:
 
     `places` counts all that were given, `places_left_out` those not sent, `places_without_lines` those sent without the lines
     they stand on, and `places_over_bound` those of them whose file was not read, because the files read for places are bounded
-    together (`files_over_bound` names these files). `first_left_out` is the file of the most severe place that was left out or
-    whose file was not read. `page_lines_left_out` counts the lines of SKILL.md that were not sent whole. `whole_bytes` is what
+    together (`files_over_bound` names these files). `places_unread` counts those of them that stand on a line of a file whose
+    lines cannot be told, which `files_unread` names: it is no UTF-8 text, or masking takes lines out of it. `places_cut` counts
+    the places sent with a part of their own line only, but for those in SKILL.md, whose lines are sent whole with the page.
+    `first_left_out` is the file of the most severe place that was left out or cut, or whose file was not read.
+    `page_lines_left_out` counts the lines of SKILL.md that were not sent whole. `whole_bytes` is what
     all blocks would hold had no place and no line been left out (a file that was not read adds no lines to it), `max_bytes` the
     caller's bound, and at most `parts_max` blocks of `part_bytes` are sent. `digest` is the same for the same question, whatever
     its nonces and boundaries."""
@@ -216,6 +220,9 @@ class ShortReview:
     places_without_lines: int
     places_over_bound: int
     files_over_bound: tuple[str, ...]
+    places_unread: int
+    files_unread: tuple[str, ...]
+    places_cut: int
     first_left_out: str | None
     page_lines: int
     page_lines_left_out: int
@@ -226,12 +233,13 @@ class ShortReview:
     digest: str
 
     def limit(self) -> NotAnalyzed | None:
-        """The bound that kept a part of the skill from the model, None when none did. A place that has no lines to show by its
-        nature is no such part."""
-        if not (self.page_lines_left_out or self.places_left_out or self.files_over_bound):
-            return None
-        return NotAnalyzed("too_large", bytes=self.whole_bytes, max=self.max_bytes,
-                           path=SKILL_FILE if self.page_lines_left_out else self.first_left_out)
+        """What kept a part of the skill from the model, None when nothing did: a bound (`too_large`), or else a file with a
+        marked line that could not be shown (`not_text`). A place that stands on no line of a file, as inside an archive, is no
+        such part."""
+        if self.page_lines_left_out or self.places_left_out or self.files_over_bound or self.places_cut:
+            return NotAnalyzed("too_large", bytes=self.whole_bytes, max=self.max_bytes,
+                               path=SKILL_FILE if self.page_lines_left_out else self.first_left_out)
+        return NotAnalyzed("not_text", path=self.files_unread[0]) if self.files_unread else None
 
     def up_to(self, count: int) -> ShortReview:
         """This review with its first `count` requests only, and what is in none of them counted as left out: what the model was
@@ -372,10 +380,12 @@ def _row(number: int, text: str, cut: bool = False) -> _Row:
 
 
 class _File:
-    """A file whose lines are shown, under the name `name`. Each row of it is made once."""
+    """A file whose lines are shown, under the name `name`. Each row of it is made once. `joined` says that masking took line
+    breaks out of it, which were put back: a mask can then hide what the rule marked, so the evidence stands beside each marked
+    line."""
 
-    def __init__(self, name: str, lines: Sequence[str]) -> None:
-        self.name, self.lines = name, lines
+    def __init__(self, name: str, lines: Sequence[str], joined: bool = False) -> None:
+        self.name, self.lines, self.joined = name, lines, joined
         self.shown = [_visible(line) for line in lines]
         self._rows: dict[tuple[int, int], _Row] = {}
 
@@ -389,25 +399,38 @@ class _File:
         return found
 
 
-def _read(data: bytes) -> tuple[Sequence[str], bool] | None:
-    """The masked lines of a file, and whether each has the number a finding names it by; None for one that is no text. It is
-    masked whole, so that a credential over several lines is, and such a one can take lines away. The lines are counted as the
-    rules count them (`split_lines`)."""
+class _Lines(NamedTuple):
+    masked: Sequence[str]
+    numbered: bool  # each line has the number a finding names it by
+    joined: bool  # masking had taken line breaks out
+
+
+def _read(data: bytes) -> _Lines | None:
+    """The masked lines of a file; None for one that is no text. It is masked whole, so that a credential over several lines is.
+    Such a mask can take line breaks away, and they are put back (`mask_lines`). The lines are counted as the rules count them
+    (`split_lines`)."""
     try:
         text = data.decode("utf-8")
     except UnicodeDecodeError:
         return None
-    masked = split_lines(mask_credentials(text))
-    return masked, len(masked) == len(split_lines(text))
+    masked, count = split_lines(mask_credentials(text)), len(split_lines(text))
+    if len(masked) == count:
+        return _Lines(masked, True, False)
+    masked = split_lines(mask_lines(text))
+    return _Lines(masked, len(masked) == count, True)
+
+
+# A name with a blank, a colon, a quote or an equals sign could be read as words of the scanner, beside which it stands
+_PLAIN_NAME = re.compile(r"[\w./@+~,()\[\]{}#%$!&*-]+")
 
 
 def _names(paths: Collection[str], most: int) -> dict[str, str]:
-    """The name each file is sent under: masked, printable on one line, short, and like no other."""
+    """The name each file is sent under: masked, made of plain signs (`_PLAIN_NAME`), short, and like no other."""
     real = [SKILL_FILE, *sorted(path for path in set(paths) if path != SKILL_FILE)]
     sent = _sent_names(real)
     used, number = set(sent), 0
     for at, name in enumerate(sent):
-        if not name or not name.isprintable() or _size(name) > most:
+        if _PLAIN_NAME.fullmatch(name) is None or _size(name) > most:
             number += 1
             while f"file {number}" in used:
                 number += 1
@@ -419,7 +442,8 @@ def _names(paths: Collection[str], most: int) -> dict[str, str]:
 
 @dataclass(frozen=True)
 class _Spot:
-    """A place as it is laid out. `turn` is its position in the order of severity; `file` is None where no line can be shown."""
+    """A place as it is laid out. `turn` is its position in the order of severity; `file` is None where no line can be shown, and
+    `unread` says that this is so although it stands on a line of a file."""
     path: str
     name: str
     line: int | None
@@ -427,17 +451,20 @@ class _Spot:
     evidence: str  # a JSON string, or "" for none
     turn: int
     file: _File | None
+    unread: bool = False
 
 
 @dataclass(frozen=True)
 class _Item:
-    """What stands in a part for one or more `places`: a block with their lines, or one line for a place that has none."""
+    """What stands in a part for one or more `places`: a block with their lines, or one line for a place that has none. `cut`
+    holds the turns of those whose own line is not shown whole."""
     text: str
     size: int
     name: str
     file: _File | None = None
     lines: range = range(0)
     places: int = 1
+    cut: tuple[int, ...] = ()
 
 
 def _heading(name: str, first: int, last: int) -> str:
@@ -454,14 +481,17 @@ class _Block:
         self.opened = self.newest = spot
         self.first = self.last = spot.line
         self.size = self._row(spot).size
-        self.marked = {spot.line}
+        self.marked: dict[int, list[int]] = {spot.line: [spot.turn]}  # each marked line and the turns of its places
         self.titles: dict[str, list[int]] = {}  # each title and its lines, in order
         self.evidence: dict[str, dict[str, None]] = {}  # below a title: the evidence of marked lines that are cut
-        self.places = 1
         self._take(spot, *self._words(spot))
 
     def _row(self, spot: _Spot) -> _Row:
         return self.file.row(spot.line, self.bounds.marked)
+
+    def _beside(self, spot: _Spot) -> bool:
+        """Whether the evidence of `spot` stands beside its line, which does not show all that the rule saw."""
+        return self.file.joined or self._row(spot).cut
 
     def _words(self, spot: _Spot) -> tuple[int, str]:
         """What the title and the evidence of `spot` add, in bytes, and the line with the evidence."""
@@ -470,7 +500,7 @@ class _Block:
             size = _size(self._title(spot.title, [spot.line]))
         else:
             size = 0 if lines[-1] == spot.line else len(f", {spot.line}")
-        evidence = _evidence(spot) if self._row(spot).cut else ""
+        evidence = _evidence(spot) if self._beside(spot) else ""
         if evidence in self.evidence.get(spot.title, ()):
             evidence = ""
         return size + _size(evidence), evidence
@@ -490,6 +520,7 @@ class _Block:
     def takes(self, spot: _Spot) -> bool:
         """Whether `spot`, which stands on the last marked line or below it, shares this block; then it is in it."""
         if (spot.line, spot.title, spot.evidence) == (self.last, self.newest.title, self.newest.evidence):
+            self.marked[spot.line].append(spot.turn)
             return True  # the same said twice
         if spot.line - self.last > 2 * AROUND:
             return False
@@ -502,7 +533,7 @@ class _Block:
             return False
         self.size += rows
         self.last = spot.line
-        self.marked.add(spot.line)
+        self.marked.setdefault(spot.line, []).append(spot.turn)
         self._take(spot, size, evidence)
         return True
 
@@ -513,7 +544,7 @@ class _Block:
         over = self.size + _size(_heading(self.file.name, first, last)) - piece
         if over > 0:  # one place whose line alone is too long for the block, so it is cut further
             row, evidence = self._row(self.opened), _evidence(self.opened)
-            if evidence and not row.cut:
+            if evidence and not self._beside(self.opened):
                 self.evidence.setdefault(self.opened.title, {})[evidence] = None
                 over += _size(evidence)
             marked = row.size - _row(first, "").size - over
@@ -524,7 +555,10 @@ class _Block:
         rows = [self.file.row(number, marked if number in self.marked else self.bounds.line).text
                 for number in range(first, last + 1)]
         text = "".join([_heading(self.file.name, first, last), *words, *rows])
-        return _Item(text, _size(text), self.file.name, self.file, range(first, last + 1), self.places)
+        cut = () if self.opened.path == SKILL_FILE else tuple(
+            turn for number, turns in self.marked.items() if self.file.row(number, marked).cut for turn in turns)
+        return _Item(text, _size(text), self.file.name, self.file, range(first, last + 1),
+                     sum(len(turns) for turns in self.marked.values()), cut)
 
     def _around(self, first: int, last: int) -> tuple[int, int]:
         """The first and the last line shown: those around the places, but for the farthest ones that have no room."""
@@ -559,7 +593,6 @@ def _items(spots: Sequence[_Spot], bounds: _Bounds) -> list[_Item]:
         block: _Block | None = None
         for spot in of_one_file:
             if spot.file is not None and block is not None and block.takes(spot):
-                block.places += 1
                 continue
             floor = 1
             if block is not None:
@@ -743,7 +776,7 @@ def _spots(files: Mapping[str, bytes], places: Sequence[Place], page: _File | No
         found = _read(data) if data is not None else None
         if found is not None:
             room -= len(data)
-        read[path] = _File(names[path], found[0]) if found is not None and found[1] else None
+        read[path] = _File(names[path], found.masked, found.joined) if found is not None and found.numbered else None
     spots = []
     for turn, place in enumerate(ranked):
         file = read.get(place.path) if place.line is not None else None
@@ -752,7 +785,9 @@ def _spots(files: Mapping[str, bytes], places: Sequence[Place], page: _File | No
         title = _on_one_line(place.title)
         title = title if _size(title) <= _TITLE_BYTES else _start(title, _TITLE_BYTES - 3) + "..."
         evidence = _quoted(mask_credentials(replace_lone_surrogates(place.evidence)), bounds.evidence) if place.evidence else ""
-        spots.append((order(place), _Spot(place.path, names[place.path], place.line, title, evidence, turn, file)))
+        unread = file is None and place.line is not None and place.path not in over and not (
+            inner and f"{prefix}{place.path}".startswith(inner))
+        spots.append((order(place), _Spot(place.path, names[place.path], place.line, title, evidence, turn, file, unread)))
     return [spot for _, spot in sorted(spots, key=lambda one: one[0])], tuple(over)
 
 
@@ -761,8 +796,8 @@ def build_requests(files: Mapping[str, bytes], places: Sequence[Place], *, root:
                    tokens: Sequence[tuple[str, str]] | None = None) -> ShortReview | NotAnalyzed:
     """The requests that review the skill under `root`. `files` are keyed by scan-root path, as `analyzer.build_request` takes
     them, and `nested` are the roots of the skills inside this one. A place's file is looked up in `files` as it is, so that a
-    script in a dependency folder shows its lines too; a place whose lines cannot be shown (it has none, its file is no UTF-8
-    text, belongs to a nested skill or is not in `files`, or masking takes lines out of it) is sent with its title and evidence.
+    script in a dependency folder shows its lines too. A place whose lines cannot be shown is sent with its title and evidence.
+    When it stands on a line of a file of this skill, the review is one of a part of it (`ShortReview.limit`).
 
     At most `max_bytes` // `PART_BYTES` requests are made, one at least, each with a block of at most `PART_BYTES` bytes, or of
     `max_bytes` when that is less; the page and the places share them (`_Layout.chosen`). The files read for places, SKILL.md
@@ -787,8 +822,8 @@ def build_requests(files: Mapping[str, bytes], places: Sequence[Place], *, root:
         return NotAnalyzed("not_text", path=SKILL_FILE)
     part_bytes, parts_max = min(PART_BYTES, max_bytes), max(1, max_bytes // PART_BYTES)
     bounds = _Bounds.of(part_bytes)
-    page = _File(SKILL_FILE, read[0])
-    spots, over = _spots(files, places if asked.places else (), page if read[1] else None, prefix, nested, bounds,
+    page = _File(SKILL_FILE, read.masked, read.joined)
+    spots, over = _spots(files, places if asked.places else (), page if read.numbered else None, prefix, nested, bounds,
                          _READ_TIMES * max_bytes - len(data))
     layout = _Layout(_purpose(data, bounds.purpose) if asked.purpose else "", page, spots, bounds, part_bytes)
     rows, kept = layout.chosen(parts_max)
@@ -813,16 +848,19 @@ def build_requests(files: Mapping[str, bytes], places: Sequence[Place], *, root:
             variant=variant, block=block, part=number, parts=len(parts), page_lines=page_lines,
             places=sum(item.places for item in part.items),
             places_without_lines=sum(item.places for item in part.items if item.file is None)))
-    unread = set(over)
-    missed = min((spot for spot in spots if spot.turn >= kept or spot.path in unread and spot.line is not None),
+    past, cut = set(over), {turn for part in parts for item in part.items for turn in item.cut}
+    missed = min((spot for spot in spots if spot.turn >= kept or spot.turn in cut or spot.path in past and spot.line is not None),
                  key=lambda spot: spot.turn, default=None)
+    unread = [spot for spot in sorted(spots, key=lambda spot: spot.turn) if spot.unread]
     whole = parts if (rows, kept) == (len(layout.rows), len(spots)) else layout.parts(len(layout.rows), len(spots))
     asks = [analyzer.SHORT_VERSION, variant, system, *(request.block for request in requests)]
     return ShortReview(
         requests=tuple(requests), variant=variant, places=len(spots), places_left_out=len(spots) - kept,
         places_without_lines=sum(spot.turn < kept and spot.file is None for spot in spots),
-        places_over_bound=sum(spot.turn < kept and spot.path in unread and spot.line is not None for spot in spots),
-        files_over_bound=over, first_left_out=missed.path if missed is not None else None, page_lines=len(page.lines),
+        places_over_bound=sum(spot.turn < kept and spot.path in past and spot.line is not None for spot in spots),
+        files_over_bound=over, places_unread=sum(spot.turn < kept for spot in unread),
+        files_unread=tuple(dict.fromkeys(spot.path for spot in unread)), places_cut=len(cut),
+        first_left_out=missed.path if missed is not None else None, page_lines=len(page.lines),
         page_lines_left_out=len(page.lines) - layout.whole_lines(rows),
         whole_bytes=sum(part.size for part in whole), max_bytes=max_bytes, parts_max=parts_max, part_bytes=part_bytes,
         digest=hashlib.sha256(json.dumps(asks, separators=(",", ":")).encode("utf-8")).hexdigest())

@@ -115,21 +115,33 @@ def _nothing_sent(limit: analyzer.NotAnalyzed, max_bytes: int) -> str:
 
 
 def _left_out(review: ShortReview) -> str:
-    """The message of a review that holds a part of the skill: what stands in its requests, and the way out. It is said before the
-    first of them is sent, so it does not speak of what the model read."""
+    """The message of a review that holds a part of the skill: what stands in its requests, and the way out of each limit. It is
+    said before the first of them is sent, so it does not speak of what the model read."""
+    from spellwarden_cli import analysis
+
     lines = review.page_lines - review.page_lines_left_out
     page = (f"lines 1 to {lines:,} of {review.page_lines:,} of SKILL.md" if lines or not review.page_lines
             else f"the start of line 1 of {review.page_lines:,} of SKILL.md")
     places = f" and {review.places - review.places_left_out:,} of {review.places:,} marked places" if review.places else ""
-    count, over = len(review.requests), review.places_over_bound
+    count, over, cut = len(review.requests), review.places_over_bound, review.places_cut
     requests = f"{count:,} {'request' if count == 1 else 'requests'} of at most {review.part_bytes:,} bytes"
-    unread = ""
+    said = [f"Not analysed whole (short form): {requests} {'holds' if count == 1 else 'hold'} {page}{places}."]
     if over:
         which, whose = ("place is", "its file is") if over == 1 else ("places are", "their files are")
-        unread = (f" The lines of {over:,} marked {which} not among them: {whose} over the "
-                  f"{short_review._READ_TIMES * review.max_bytes:,} bytes read for one skill.")
-    return (f"Not analysed whole (short form): {requests} {'holds' if count == 1 else 'hold'} {page}{places}.{unread} Raise the "
-            "bound with --analyze-max-bytes, or split the skill.")
+        said.append(f"The lines of {over:,} marked {which} not among them: {whose} over the "
+                    f"{short_review._READ_TIMES * review.max_bytes:,} bytes read for one skill.")
+    if review.page_lines_left_out or review.places_left_out or review.files_over_bound or (
+            cut and review.part_bytes < short_review.PART_BYTES):
+        said.append("Raise the bound with --analyze-max-bytes, or split the skill.")
+    if cut:
+        said.append(f"{cut:,} marked {'place stands' if cut == 1 else 'places stand'} on a line that is too long to be sent "
+                    "whole, so its middle is left out: break the line into shorter ones.")
+    if files := review.files_unread:
+        named = ", ".join(files[:analysis.IN_PART_NAMED])
+        more = f" and {len(files) - analysis.IN_PART_NAMED:,} more" if len(files) > analysis.IN_PART_NAMED else ""
+        said.append(f"The lines of the marked places in {named}{more} cannot be shown: save each such file as UTF-8 text whose "
+                    "lines end in a line feed.")
+    return " ".join(said)
 
 
 def _not_read(unread: Mapping[str, str], max_bytes: int) -> tuple[analyzer.NotAnalyzed, str] | None:
@@ -208,21 +220,41 @@ def entry(skill: SkillPackage, findings: Sequence[ReportFinding], unread: Mappin
           rules: dict[str, bool], notices: list[Notice], errors: list[Notice], unwritten: list[str], *, reported: str | None,
           content_limit: str | None = None) -> dict:
     """The `analysis` entry of one skill, whose open findings are `findings`. It appends what `analysis.analyse` appends. What a
-    skill holds never ends the scan: a fault takes back what was said of this skill and gives it an entry that says so."""
+    skill holds never ends the scan: a fault takes back what was said of this skill and gives it an entry that says so. That entry
+    counts the calls that were made. No answer to them counts, so nothing of the skill is said to have been given."""
     from spellwarden_cli import analysis
 
     said = len(notices), len(errors), len(unwritten)
+    counted = _Counted(client)
     try:
-        return _reviewed(skill, findings, unread, options, client, rules, notices, errors, unwritten, reported, content_limit)
+        return _reviewed(skill, findings, unread, options, counted, rules, notices, errors, unwritten, reported, content_limit)
     except Exception as error:  # noqa: BLE001 -- a repository's content: it never loses the scan's findings
         del notices[said[0]:], errors[said[1]:], unwritten[said[2]:]
         notices.append(analysis._failed_notice(skill.path, type(error).__name__))
-        return analysis._entry(skill, reported, options, "not_analyzed", reason="item_failed", **members(options))
+        try:
+            files = _files_of(skill, unread)
+        except Exception:  # noqa: BLE001 -- the fault itself can be in the names of the files
+            files = frozenset()
+        return analysis._entry(skill, reported, options, "not_analyzed", reason="item_failed",
+                               **members(options, files=files, review=counted.review, calls=counted.calls))
 
 
-def _reviewed(skill: SkillPackage, findings: Sequence[ReportFinding], unread: Mapping[str, str], options: AnalyzeOptions, client,
-              rules: dict[str, bool], notices: list[Notice], errors: list[Notice], unwritten: list[str], reported: str | None,
-              content_limit: str | None) -> dict:
+class _Counted:
+    """The client of one review, with what an entry needs when an error ends the review: how many times the client was asked, and
+    `review`, whose requests were being sent then."""
+
+    def __init__(self, client) -> None:
+        self._client, self.calls = client, 0
+        self.review: ShortReview | None = None
+
+    def complete(self, *args, **more):
+        self.calls += 1
+        return self._client.complete(*args, **more)
+
+
+def _reviewed(skill: SkillPackage, findings: Sequence[ReportFinding], unread: Mapping[str, str], options: AnalyzeOptions,
+              client: _Counted, rules: dict[str, bool], notices: list[Notice], errors: list[Notice], unwritten: list[str],
+              reported: str | None, content_limit: str | None) -> dict:
     from spellwarden_cli import analysis
 
     prepared = prepare(skill, findings, unread, variant=options.variant, max_bytes=options.max_bytes, content_limit=content_limit)
@@ -249,6 +281,7 @@ def _reviewed(skill: SkillPackage, findings: Sequence[ReportFinding], unread: Ma
                           retry_reason=told.get("retry_reason"), endpoint=told.get("endpoint"),
                           calls=2 if "retry_reason" in told else 1)
 
+    client.review = review
     answers = run_parts(review, ask)
     whole = short_review.combine(answers, limited=limit is not None)
     told = {"reason": whole.reason, "endpoint": whole.endpoint, "retry_reason": whole.retry_reason, "overall": whole.overall,
