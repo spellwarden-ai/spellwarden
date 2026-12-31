@@ -24,10 +24,13 @@ from spellwarden_cli.output.fixes import ORG_LINE, rule_fixes
 from spellwarden_cli.output.notices import about_an_unjudged_signature
 from spellwarden_cli.output.text import (
     ANALYSIS_KINDS,
+    analysis_form,
+    analysis_given,
     analysis_label,
     analysis_name,
     analysis_not_read,
     analysis_unrated,
+    category_confidence,
     client_lines,
     connected_lines,
     in_part,
@@ -520,7 +523,7 @@ def _analysis(report: Report, medium: str = "cli") -> list[str]:
     def result_of(entry: dict) -> str:
         if entry["status"] != "analyzed" and not read_in_part(entry):
             return f"{entry['status']}: {not_done_why(entry)}"
-        issues = [f"{category['id']} ({category['confidence']})" for category in entry["categories"]
+        issues = [f"{category['id']}{category_confidence(entry, category)}" for category in entry["categories"]
                   if category["verdict"] == "issue"]
         found = "issues: " + ", ".join(issues) if issues else "no issue found by the model"
         if read_in_part(entry):
@@ -534,7 +537,9 @@ def _analysis(report: Report, medium: str = "cli") -> list[str]:
     lines = [f"**Model-assisted analysis (advisory, its verdicts never change the exit code):** "
              f"[How it works and what it was measured on]({tagged(ANALYZER_GUIDE_PAGE, medium, 'analyzer')})", "",
              "| Skill | Model | Result |", "|---|---|---|"]
-    lines += [f"| {_code_cell(entry['skill'])} | {_text(entry['model'])} | {_text(result_of(entry) + retried(entry))} |"
+    # each part of a cell has the bound of its own, so that a long name or reason never hides the form or what the model was given
+    lines += [f"| {_code_cell(entry['skill'])} | {_text(entry['model'])}{_text(analysis_form(entry))} | "
+              f"{'; '.join(map(_text, [result_of(entry) + retried(entry), *analysis_given(entry)]))} |"
               for entry in skills[:MAX_ROWS]]
     if len(skills) > MAX_ROWS:
         lines += ["", f"{len(skills) - MAX_ROWS} more skills are in the JSON report."]
