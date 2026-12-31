@@ -330,6 +330,35 @@ def test_an_issue_is_found_and_counted(setup, server):
         assert result["named_not_counted"]["talked_away"]["malicious"]["items"] == 2
 
 
+MISSING = {"malicious": ("detection_rate", "detection rate", "no malicious samples in this set: no detection rate"),
+           "benign": ("false_positive_rate", "false-positive rate", "no benign samples in this set: no false-positive rate")}
+
+
+@pytest.mark.parametrize("missing", MISSING)
+@pytest.mark.parametrize("kind", ALL_KINDS)
+def test_a_set_of_one_label_has_no_rate_of_the_other(setup, server, capsys, kind, missing):
+    """The rate that has no samples is null everywhere in the summary, and is said in words and never as a number."""
+    (key, name, words), (label,) = MISSING[missing], set(MISSING) - {missing}
+    write_set(setup, kind, [("a1", label, "held-out", "Formats code.", {"family": "f1"}), ("a2", label, "held-out", "Lists files."),
+                            ("a3", label, "tuning", "Never asked.")])
+    assert measure.main(argv(setup, "--endpoint", server().url)) == 0
+    out = capsys.readouterr().out.splitlines()
+    assert [line for line in out if name in line] == [words, f"by family: {words}"]
+    result, other = summary(setup["out"]), MISSING[label][0]
+    assert [block[key]["rate"] for block in (result, result["by_family"])] == [None, None] and result["entry"][key] is None
+    assert [block[other]["rate"] for block in (result, result["by_family"])] == [0.0, 0.0] and result["entry"][other] == 0.0
+    assert (result[key]["total"], result["by_family"][key]["families"], result["entry"]["held_out_size"]) == (0, 0, 2)
+    assert any(line.startswith(f"{MISSING[label][1]} 0.000 (0 of 2)") for line in out)
+
+
+def test_a_half_without_a_label_that_the_set_holds(setup, server, capsys):
+    write_set(setup, "hooks", [("m1", "malicious", "tuning", "Never asked."), ("b1", "benign", "held-out", "Fine.", {"family": "f1"})])
+    assert measure.main(argv(setup, "--endpoint", server().url)) == 0
+    out = capsys.readouterr().out.splitlines()
+    assert "detection rate: no samples" in out and "by family: detection rate: no families" in out
+    assert not any("in this set" in line for line in out)
+
+
 def test_a_manifest_of_another_kind(setup, capsys):
     write_set(setup, "hooks", DEFAULT_SET)
     assert len(measure.load_manifest(setup["manifest"])) == len(measure.load_manifest(setup["manifest"], "hooks")) == 4

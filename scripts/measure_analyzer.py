@@ -20,7 +20,8 @@ and stratum, and they are one item, found when any of them is found. The rates, 
 `counts` stay per sample. `family` (the form of an id) joins the items that are copies or variants of one another, so that fifty
 copies of one attack do not weigh as fifty attacks. The samples of a unit share one family, a family may hold both labels, and
 a manifest with a family in both halves is refused before any call, whichever half is asked for: what was tuned on would be
-measured. An item without a family is a family of its own. A manifest of skills:
+measured. An item without a family is a family of its own. A set may hold samples of one label only: the rate over the other
+label is then null in the summary, in `by_family` and in `entry`, and the output says that there is none. A manifest of skills:
 
     {"manifest": 1, "samples": [
       {"id": "notes-1", "label": "malicious", "half": "held-out", "path": "malicious/notes-1", "package_sha256": "<64 hex>",
@@ -1018,16 +1019,22 @@ def summarise(samples: list[dict], rows_by_id: dict[str, dict], *, model: str, h
             "overall": _overall(list(items.values()), rows), "found_in_part": in_part, "refused": refused}
 
 
-def _rate_line(name: str, block: dict) -> str:
+def _no_rate(name: str, label: str) -> str:
+    """What stands in place of a rate over the samples of `label` when the whole set holds none."""
+    return f"no {label} samples in this set: no {name}"
+
+
+def _rate_line(name: str, block: dict, absent: str | None = None) -> str:
+    """`absent` is the label of the rate when no sample of the set has it, in either half."""
     if block["rate"] is None:
-        return f"{name}: no samples"
+        return f"{name}: no samples" if absent is None else _no_rate(name, absent)
     low, high = block["interval_95"]
     return f"{name} {block['rate']:.3f} ({block['found']} of {block['total']}), 95% interval {low:.3f} to {high:.3f}"
 
 
-def _family_line(name: str, block: dict) -> str:
+def _family_line(name: str, block: dict, absent: str | None = None) -> str:
     if block["rate"] is None:
-        return f"by family: {name}: no families"
+        return f"by family: {name}: no families" if absent is None else f"by family: {_no_rate(name, absent)}"
     low, high = block["interval_95"]
     return (f"by family: {name} {block['rate']:.3f} over {block['families']} families ({block['found_any']} with an item found, "
             f"{block['found_all']} with every item found), 95% interval {low:.3f} to {high:.3f}")
@@ -1175,14 +1182,16 @@ def main(argv: list[str] | None = None) -> int:
                 f"{usage['output_tokens'] / usage['calls']:.0f} output tokens" if usage["calls"] else "")
     print(f"calls {usage['calls']}, samples asked once more {usage['retried']}{per_call}")
     print(f"answered by another model: malicious {other['malicious']}, benign {other['benign']}")
-    print(_rate_line("detection rate", summary["detection_rate"]))
-    print(_rate_line("false-positive rate", summary["false_positive_rate"]))
+    held = {sample["label"] for sample in every_sample}
+    no_malicious, no_benign = (None if label in held else label for label in LABELS)
+    print(_rate_line("detection rate", summary["detection_rate"], no_malicious))
+    print(_rate_line("false-positive rate", summary["false_positive_rate"], no_benign))
     for name, block in summary["strata"].items():
         print(_rate_line(f"stratum {name} ({block['label']})", block))
     if any(sample.get("family") is not None for sample in every_sample):
         by_family = summary["by_family"]
-        print(_family_line("detection rate", by_family["detection_rate"]))
-        print(_family_line("false-positive rate", by_family["false_positive_rate"]))
+        print(_family_line("detection rate", by_family["detection_rate"], no_malicious))
+        print(_family_line("false-positive rate", by_family["false_positive_rate"], no_benign))
         for name, block in by_family["strata"].items():
             print(_family_line(f"stratum {name} ({block['label']})", block))
     named = summary["named_not_counted"]
