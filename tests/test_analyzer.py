@@ -373,6 +373,121 @@ def test_is_measured_reads_aliases_and_says_when_nothing_is_measured(monkeypatch
         assert analyzer.is_measured(name) is None, name
 
 
+NEITHER = "Unmeasured model: no detection rates are published for analyzer version 3 yet, so the results of {} are not measured."
+OTHER = "Unmeasured model: the published detection rates were measured on Claude Sonnet 5.5 and gpt-oss-20b, not on {}."
+
+
+@pytest.mark.parametrize("name, key", [
+    ("claude-sonnet-5-5", "claude-sonnet-5-5"), ("eu.anthropic.claude-sonnet-5-5", "claude-sonnet-5-5"),
+    ("gpt-oss-20b", "gpt-oss-20b"), ("gpt-oss:20b", "gpt-oss-20b"), ("eu.anthropic.claude-haiku-4-5", None), ("gpt-x", None)])
+def test_one_argument_answers_as_before(monkeypatch, name, key):
+    """What a host that knows skills in the normal form only gets, for rates of another analyzer version and of this one. Naming
+    that kind and form gives the same, and a variant is no part of them."""
+    asked = ((name,), (name, "skill"), (name, "skill", "normal"), (name, "skill", "normal", "page-only"))
+    for one in asked:
+        assert (analyzer.is_measured(*one), analyzer.measured_label(*one)) == (None, NEITHER.format(name))
+        assert analyzer.measured_entry(*one) is None
+    monkeypatch.setattr(analyzer, "MEASURED_VERSION", analyzer.ANALYZER_VERSION)
+    for one in asked:
+        assert (analyzer.is_measured(*one), analyzer.measured_label(*one)) == (key, None if key else OTHER.format(name))
+        assert analyzer.measured_entry(*one) is (analyzer.MEASURED_MODELS[key] if key else None)
+
+
+def test_the_version_of_each_kind_and_form():
+    assert analyzer.FORMS == (analyzer.NORMAL_FORM, analyzer.SHORT_FORM) == ("normal", "short")
+    assert (analyzer.kind_version("skill"), analyzer.kind_version("hooks")) == ("3", "hooks-2")
+    assert (analyzer.kind_version("skill", "normal"), analyzer.kind_version("hooks", "normal")) == ("3", "hooks-2")
+    assert analyzer.kind_version("skill", "short") == f"short-{analyzer.SHORT_VERSION}" == "short-1"
+    readers = (analyzer.is_measured, analyzer.measured_entry, analyzer.measured_label)
+    for kind, form in (*((kind, "short") for kind in (*analyzer.ITEM_KINDS, "page")), ("skill", "long"), ("hooks", ""), ("page", "long")):
+        with pytest.raises(ValueError):
+            analyzer.kind_version(kind, form)
+        for read in readers:
+            with pytest.raises(ValueError):
+                read("m", kind, form)
+    with pytest.raises(KeyError):
+        analyzer.kind_version("page")
+    for read in readers:
+        with pytest.raises(KeyError):
+            read("m", "page")
+
+
+def rate(name: str, version: str, **more) -> dict:
+    return {"name": name, "aliases": [f"{name}-64k"], "detection_rate": 0.5, "false_positive_rate": 0.5, "held_out_size": 2,
+            "measured_on": "2027-01-02", "set": "0" * 64, "version": version, **more}
+
+
+BY_KIND = {("hooks", "normal"): {"model-a": rate("Model A", "hooks-2"), "model-b": rate("Model B", "hooks-1")},
+           ("instructions", "normal"): {},
+           ("skill", "short"): {"model-a": rate("Model A", "short-1", variant="page-only"),
+                                "model-c": rate("Model C", "short-0", variant="page-only")}}
+
+
+@pytest.mark.parametrize("asked, form", [
+    (("model-a", "hooks"), "normal"), (("Model A-64k", "hooks"), "normal"), (("eu.anthropic.model-a", "hooks", "normal"), "normal"),
+    (("model-a", "hooks", "normal", "page-only"), "normal"),  # only the short form has variants
+    (("model-a", "skill", "short", "page-only"), "short"), (("Model A-64k", "skill", "short", "page-only"), "short")])
+def test_a_rate_of_another_kind_or_form_is_heard_when_everything_matches(monkeypatch, asked, form):
+    monkeypatch.setattr(analyzer, "MEASURED_BY_KIND", BY_KIND)
+    assert (analyzer.is_measured(*asked), analyzer.measured_label(*asked)) == ("model-a", None)
+    assert analyzer.measured_entry(*asked) is BY_KIND[asked[1], form]["model-a"]
+
+
+@pytest.mark.parametrize("asked, label", [
+    # no rate of that kind at all: no table, or an empty one
+    (("model-a", "mcp-server"), "Unmeasured: no detection rates are published for MCP servers yet (analyzer version mcp-server-2), "
+                                "so the results of model-a are not measured."),
+    (("model-a", "instructions"), "Unmeasured: no detection rates are published for instruction files yet (analyzer version "
+                                  "instructions-1), so the results of model-a are not measured."),
+    # another model
+    (("model-x", "hooks"), "Unmeasured model: the detection rates for hooks were measured on Model A and Model B, not on model-x."),
+    (("Model-A", "skill", "short", "page-only"), "Unmeasured model: the detection rates for the short form of the review were "
+                                                 "measured on Model A and Model C, not on Model-A."),
+    # another version, said before another variant
+    (("model-b", "hooks"), "Unmeasured: the detection rates of model-b for hooks were measured with analyzer version hooks-1, not "
+                           "with hooks-2."),
+    (("model-c", "skill", "short", "purpose-places"), "Unmeasured: the detection rates of model-c for the short form of the review "
+                                                      "were measured with analyzer version short-0, not with short-1."),
+    # another variant, or none named
+    (("model-a", "skill", "short", "purpose-places"), "Unmeasured: the detection rates of model-a for the short form of the review "
+                                                      "were measured with the prompt variant page-only, not with purpose-places."),
+    (("model-a", "skill", "short"), "Unmeasured: the detection rates of model-a for the short form of the review were measured with "
+                                    "the prompt variant page-only.")])
+def test_a_rate_of_another_kind_or_form_is_not_heard_when_one_thing_differs(monkeypatch, asked, label):
+    monkeypatch.setattr(analyzer, "MEASURED_BY_KIND", BY_KIND)
+    assert analyzer.is_measured(*asked) is None and analyzer.measured_entry(*asked) is None
+    assert analyzer.measured_label(*asked) == label
+
+
+def test_the_tables_and_the_versions_are_read_at_each_call(monkeypatch):
+    short = ("model-a", "skill", "short", "page-only")
+    assert analyzer.measured_label(*short) == (
+        "Unmeasured: no detection rates are published for the short form of the review yet (analyzer version short-1), so the "
+        "results of model-a are not measured.")
+    monkeypatch.setattr(analyzer, "MEASURED_BY_KIND", BY_KIND)
+    assert analyzer.is_measured("model-a", "hooks") == analyzer.is_measured(*short) == "model-a"
+    monkeypatch.setattr(analyzer, "ITEM_VERSIONS", {**analyzer.ITEM_VERSIONS, "hooks": "3"})
+    monkeypatch.setattr(analyzer, "SHORT_VERSION", "2")
+    assert analyzer.is_measured("model-a", "hooks") is None and analyzer.is_measured(*short) is None
+    assert analyzer.measured_label("model-a", "hooks").endswith("with analyzer version hooks-2, not with hooks-3.")
+    assert analyzer.measured_label(*short).endswith("with analyzer version short-1, not with short-2.")
+
+
+def test_the_table_by_kind_is_empty_and_never_names_skills_in_the_normal_form(monkeypatch):
+    assert analyzer.MEASURED_BY_KIND == {}
+    known = {(analyzer.SKILL_KIND, analyzer.SHORT_FORM), *((kind, analyzer.NORMAL_FORM) for kind in analyzer.ITEM_KINDS)}
+    assert set(analyzer.MEASURED_BY_KIND) <= known  # what a filled table may hold, and what each entry of it has
+    for (_, form), table in analyzer.MEASURED_BY_KIND.items():
+        members = {*analyzer.MEASURED_ENTRY_KEYS, "version", *(["variant"] if form == analyzer.SHORT_FORM else [])}
+        assert all(set(entry) == members for entry in table.values())
+    assert tuple(analyzer.KIND_NAMES) == analyzer.ITEM_KINDS
+    monkeypatch.setattr(analyzer, "MEASURED_BY_KIND", {("skill", "normal"): {"model-a": rate("Model A", "3")}})
+    for version, label in (("2", NEITHER), ("3", OTHER)):  # these skills are read from their own table, whatever its version
+        monkeypatch.setattr(analyzer, "MEASURED_VERSION", version)
+        assert analyzer.is_measured("model-a") is None and analyzer.measured_entry("model-a", "skill", "normal") is None
+        assert analyzer.measured_label("model-a") == label.format("model-a")
+
+
 def test_the_report_schema_describes_an_analysis_entry():
     schema = json.loads((ROOT / "schemas" / "report.schema.json").read_text(encoding="utf-8"))
     req = request()

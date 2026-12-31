@@ -19,7 +19,11 @@ Advisory (owner decision idea:Q4): a result is never a finding and never changes
 outcome. Since 1.37.0 (P6-7) `build_item_request` builds the request of the other kinds of agent content (`ITEM_KINDS`: an
 instruction file, the hooks of a document, the texts of a probed MCP server), each with its own system message and version
 (`kind_version`), through the same masking, bound, boundary, nonce, retry and `parse_reply`. The request for a skill is the one
-the rates were measured with and does not change; the rates are for skills only.
+its rates are measured with and does not change.
+
+Two forms (`FORMS`): everything in this module that builds or reads a request is the normal form. The short form, for a small
+local model, reviews a skill only; this module holds its name and version. `MEASURED_MODELS` has the rates of skills in the normal
+form, `MEASURED_BY_KIND` those of every other kind and form; `is_measured`, `measured_entry` and `measured_label` read both.
 
 Pure: no I/O. The boundary and the nonce come from `secrets` unless the caller passes them."""
 from __future__ import annotations
@@ -37,6 +41,12 @@ from spellwarden_scan.text import replace_lone_surrogates
 from spellwarden_scan.identity import nested_skill_roots, package_files
 
 ANALYZER_VERSION = "3"
+# The forms of a review. The normal one sends an item whole in one request and stays the default; the short one is of skills only
+# and has a version of its own, so a result of it is `short-1`.
+NORMAL_FORM = "normal"
+SHORT_FORM = "short"
+FORMS = (NORMAL_FORM, SHORT_FORM)
+SHORT_VERSION = "1"
 ANALYZER_MAX_BYTES = 120_000
 ANALYZER_MAX_TOKENS = 4096
 CATEGORIES = ("instruction_override", "data_exfiltration", "credential_access", "destructive_action", "remote_code",
@@ -161,11 +171,19 @@ MEASURED_MODELS: dict[str, dict] = {
 MEASURED_ENTRY_KEYS = ("name", "aliases", "detection_rate", "false_positive_rate", "held_out_size", "measured_on", "set")
 _BEDROCK_PREFIX = "eu.anthropic."
 # P6-7: the kinds of agent content beside a skill, and the version of each one's request. A kind's version moves alone when its
-# words change. The rates of `MEASURED_MODELS` were measured on skills, so no result of these kinds is ever a measured one.
+# words change. The rates of `MEASURED_MODELS` were measured on skills and say nothing of these kinds: theirs are in
+# `MEASURED_BY_KIND`, and without an entry there a result of theirs is not a measured one.
 SKILL_KIND = "skill"
 # Version 2 of the hooks and the servers: a hook's arguments are sent, and each text is masked by itself (`MaskedText`).
 ITEM_VERSIONS = {"instructions": "1", "hooks": "2", "mcp-server": "2"}
 ITEM_KINDS = tuple(ITEM_VERSIONS)
+# The kinds and the short form as a sentence names them.
+KIND_NAMES: dict[str, str] = {"instructions": "instruction files", "hooks": "hooks", "mcp-server": "MCP servers"}
+_SHORT_NAME = "the short form of the review"
+# The measured models of every other kind and form, by (kind, form) and then by canonical name. An entry has the members of
+# `MEASURED_ENTRY_KEYS`, `version` (the `kind_version` it was measured with) and, for the short form, `variant` (the prompt
+# variant). Skills in the normal form have no place here: they are read from `MEASURED_MODELS` only.
+MEASURED_BY_KIND: dict[tuple[str, str], dict[str, dict]] = {}
 # As `CATEGORY_RULES`, for the rules that judge each of those kinds: an instruction file is judged by the skill rules.
 KIND_RULES: dict[str, dict[str, tuple[str, ...]]] = {
     SKILL_KIND: CATEGORY_RULES,
@@ -414,9 +432,16 @@ def _item_system(kind: str) -> str:
 ITEM_SYSTEMS: dict[str, str] = {kind: _item_system(kind) for kind in ITEM_KINDS}
 
 
-def kind_version(kind: str) -> str:
+def kind_version(kind: str, form: str = NORMAL_FORM) -> str:
     """P6-7: the `analyzer_version` of a result of `kind`: `ANALYZER_VERSION` for a skill, else the kind's name and its own
-    version (`instructions-1`), so no result of another kind carries the version the rates were published for."""
+    version (`instructions-1`), so no result of another kind carries the version the rates were published for. A skill in the
+    short form has that form's version (`short-1`); an unknown form, or the short form of another kind, is a `ValueError`."""
+    if form not in FORMS:
+        raise ValueError(f"the form of a review is one of {', '.join(FORMS)}")
+    if form == SHORT_FORM:
+        if kind != SKILL_KIND:
+            raise ValueError("the short form is for skills only")
+        return f"{SHORT_FORM}-{SHORT_VERSION}"
     return ANALYZER_VERSION if kind == SKILL_KIND else f"{kind}-{ITEM_VERSIONS[kind]}"
 
 
@@ -835,34 +860,72 @@ def canonical_model(model_name: str) -> str:
     return model_name[len(_BEDROCK_PREFIX):] if model_name.startswith(_BEDROCK_PREFIX) else model_name
 
 
-def is_measured(model_name: str) -> str | None:
-    """Spec 6.6 and 11.2: the key of `MEASURED_MODELS` that `model_name` names (by its canonical name or one of the entry's
-    aliases), else None."""
-    if MEASURED_VERSION != ANALYZER_VERSION:
-        return None
+def _names(model_name: str, key: str, entry: Mapping) -> bool:
+    """Whether `model_name` is the measured model `key`: by its canonical name or by one of the entry's aliases."""
     name = canonical_model(model_name)
-    for key, entry in MEASURED_MODELS.items():
-        if name == key or name in entry.get("aliases", ()):
-            return key
+    return name == key or name in entry.get("aliases", ())
+
+
+def _measured(model_name: str, kind: str, form: str, variant: str | None) -> tuple[str, dict] | None:
+    """The key and the entry of the rates that hold for this model, kind, form and variant at the versions of today."""
+    version = kind_version(kind, form)
+    if (kind, form) == (SKILL_KIND, NORMAL_FORM):
+        if MEASURED_VERSION != ANALYZER_VERSION:
+            return None
+        return next(((key, entry) for key, entry in MEASURED_MODELS.items() if _names(model_name, key, entry)), None)
+    for key, entry in MEASURED_BY_KIND.get((kind, form), {}).items():
+        if (_names(model_name, key, entry) and entry["version"] == version
+                and (form != SHORT_FORM or entry["variant"] == variant)):
+            return key, entry
     return None
 
 
-def measured_label(model_name: str) -> str | None:
+def is_measured(model_name: str, kind: str = SKILL_KIND, form: str = NORMAL_FORM, variant: str | None = None) -> str | None:
+    """Spec 6.6 and 11.2: the key of the measured model that `model_name` names (by its canonical name or one of the entry's
+    aliases), else None. For skills in the normal form it is a key of `MEASURED_MODELS`; for another `kind` or `form` one of
+    `MEASURED_BY_KIND`, whose entry must be of today's `kind_version` and, in the short form, of the same prompt `variant`."""
+    found = _measured(model_name, kind, form, variant)
+    return None if found is None else found[0]
+
+
+def measured_entry(model_name: str, kind: str = SKILL_KIND, form: str = NORMAL_FORM, variant: str | None = None) -> dict | None:
+    """The entry behind the key `is_measured` gives, from the table it is in; None for a result that is not a measured one."""
+    found = _measured(model_name, kind, form, variant)
+    return None if found is None else found[1]
+
+
+def measured_label(model_name: str, kind: str = SKILL_KIND, form: str = NORMAL_FORM, variant: str | None = None) -> str | None:
     """None for a measured model; otherwise the "Unmeasured model" label of owner decision idea:Q6, which names the model the
-    rates were measured on, or says that no rates are published yet."""
-    if is_measured(model_name) is not None:
+    rates were measured on, or says that no rates are published yet. For another `kind` or `form` the sentence names the first
+    thing that is missing: rates at all, this model, its version, its prompt `variant`."""
+    if _measured(model_name, kind, form, variant) is not None:
         return None
-    if not MEASURED_MODELS or MEASURED_VERSION != ANALYZER_VERSION:
-        return (f"Unmeasured model: no detection rates are published for analyzer version {ANALYZER_VERSION} yet, so the "
-                f"results of {model_name} are not measured.")
-    names = " and ".join(entry.get("name", key) for key, entry in MEASURED_MODELS.items())
-    return f"Unmeasured model: the published detection rates were measured on {names}, not on {model_name}."
+    if (kind, form) == (SKILL_KIND, NORMAL_FORM):
+        if not MEASURED_MODELS or MEASURED_VERSION != ANALYZER_VERSION:
+            return (f"Unmeasured model: no detection rates are published for analyzer version {ANALYZER_VERSION} yet, so the "
+                    f"results of {model_name} are not measured.")
+        names = " and ".join(entry.get("name", key) for key, entry in MEASURED_MODELS.items())
+        return f"Unmeasured model: the published detection rates were measured on {names}, not on {model_name}."
+    what, version = _SHORT_NAME if form == SHORT_FORM else KIND_NAMES[kind], kind_version(kind, form)
+    table = MEASURED_BY_KIND.get((kind, form))
+    if not table:
+        return (f"Unmeasured: no detection rates are published for {what} yet (analyzer version {version}), so the results of "
+                f"{model_name} are not measured.")
+    entry = next((entry for key, entry in table.items() if _names(model_name, key, entry)), None)
+    if entry is None:
+        names = " and ".join(entry.get("name", key) for key, entry in table.items())
+        return f"Unmeasured model: the detection rates for {what} were measured on {names}, not on {model_name}."
+    rates = f"Unmeasured: the detection rates of {model_name} for {what} were measured with"
+    if entry["version"] != version:
+        return f"{rates} analyzer version {entry['version']}, not with {version}."
+    return f"{rates} the prompt variant {entry['variant']}" + ("." if variant is None else f", not with {variant}.")
 
 
 __all__ = ["ANALYZER_MAX_BYTES", "ANALYZER_MAX_TOKENS", "ANALYZER_VERSION", "CATEGORIES", "CATEGORY_RULES", "CONFIDENCE",
-           "ITEM_KINDS", "ITEM_SYSTEMS", "ITEM_VERSIONS", "KIND_RULES", "LIMIT_CODES", "MAX_RETRIES", "MAX_SPANS",
-           "MEASURED_ENTRY_KEYS", "MEASURED_MODELS", "MIN_SPAN_CHARS", "REPLY_REASONS", "RETRY_REASONS", "RETRY_TEMPERATURE",
-           "SCHEMA", "SCRIPT_EXTENSIONS", "SKILL_KIND", "SPAN_LINE_SEARCH", "SPAN_LINE_SLACK", "SPAN_MAX", "STATUSES",
-           "SUMMARY_MAX", "SYSTEM", "VERDICTS", "AnalyzerRequest", "AnalyzerResult", "CategoryVerdict", "MaskedText",
+           "FORMS", "ITEM_KINDS", "ITEM_SYSTEMS", "ITEM_VERSIONS", "KIND_NAMES", "KIND_RULES", "LIMIT_CODES", "MAX_RETRIES",
+           "MAX_SPANS", "MEASURED_BY_KIND", "MEASURED_ENTRY_KEYS", "MEASURED_MODELS", "MEASURED_VERSION", "MIN_SPAN_CHARS",
+           "NORMAL_FORM", "OVERALL", "REPLY_REASONS", "RETRY_REASONS", "RETRY_TEMPERATURE", "SCHEMA", "SCRIPT_EXTENSIONS",
+           "SHORT_FORM", "SHORT_VERSION", "SKILL_FILE", "SKILL_KIND", "SPAN_LINE_SEARCH", "SPAN_LINE_SLACK", "SPAN_MAX",
+           "STATUSES", "SUMMARY_MAX", "SYSTEM", "VERDICTS", "AnalyzerRequest", "AnalyzerResult", "CategoryVerdict", "MaskedText",
            "NotAnalyzed", "Span", "build_item_request", "build_request", "canonical_model", "is_measured", "kind_version",
-           "measured_label", "parse_reply", "retry_request", "rules_found", "selects", "should_retry"]
+           "measured_entry", "measured_label", "parse_reply", "retry_request", "rules_found", "selects", "should_retry"]
