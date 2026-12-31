@@ -216,8 +216,11 @@ def test_a_short_review_end_to_end(make_repo, run_cli, tmp_path, endpoint, text,
         blocks.append(re.search(r"\n<<<SKILL-PART-([0-9a-f]{32})>>>\n(.*)\n<<<END-SKILL-PART-\1>>>", user, re.DOTALL).group(2))
     assert all(len(block.encode("utf-8")) <= short_review.PART_BYTES for block in blocks)
     assert all(any(f"| {line}\n" in f"{block}\n" for block in blocks) for line in text.splitlines())  # the whole page was sent
-    for name, shown in reports.items():
-        assert "short-1" in shown and "purpose-places" in shown.replace("\\", ""), name
+    for name in ("text", "html", "markdown"):  # at the review itself: the notice of the run has the same words
+        assert "test-model with the short form (short-1, purpose-places)" in reports[name].replace("\\", ""), name
+    (result,) = [row for row in json.loads(reports["sarif"])["runs"][0]["results"] if row.get("properties", {}).get("model_assisted")]
+    assert result["message"]["text"].startswith("Model-assisted, advisory (test-model, short form short-1): ")
+    assert (result["properties"]["form"], result["properties"]["variant"]) == ("short", "purpose-places")
 
 
 def _garbage(_handler, _body):
