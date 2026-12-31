@@ -6,7 +6,9 @@ from __future__ import annotations
 
 import re
 from collections import Counter
+from collections.abc import Collection
 
+from spellwarden_scan import analyzer
 from spellwarden_scan.capabilities import in_words as _in_words
 
 from spellwarden_cli import can_do, clients, instruction_files, presets, skill_verdicts
@@ -233,8 +235,9 @@ def not_done_why(entry: dict) -> str:
 
 
 def read_in_part(entry: dict) -> bool:
-    """2.0.0: whether the model judged a part of the skill: the entry is `incomplete` and holds what the model said."""
-    return entry["status"] == "incomplete" and bool(entry["categories"])
+    """2.0.0: whether the model judged a part of the skill: the entry is `incomplete` and holds what the model said, which in the
+    short form can be a judgement of the whole without a category."""
+    return entry["status"] == "incomplete" and bool(entry["categories"] or entry.get("overall"))
 
 
 def files_not_sent(entry: dict) -> list[str]:
@@ -248,9 +251,49 @@ def files_not_sent(entry: dict) -> list[str]:
 
 
 def overall_words(entry: dict) -> str:
-    """2.0.0: the model's judgement of a skill as a whole, with its confidence, or "" where the entry holds none."""
+    """2.0.0: the model's judgement of a skill as a whole, with its confidence, or "" where the entry holds none. The short form
+    asks the model for no confidence, so none is written."""
     said = entry.get("overall")
-    return f"as a whole {said['verdict']} ({said['confidence']} confidence)" if said else ""
+    if not said:
+        return ""
+    return f"as a whole {said['verdict']}" + ("" if _short_form(entry) else f" ({said['confidence']} confidence)")
+
+
+def _short_form(entry: dict) -> bool:
+    return entry.get("form") == analyzer.SHORT_FORM
+
+
+def category_confidence(entry: dict, category: dict) -> str:
+    """" (medium)" after the name of a category, or "" for a review in the short form, which asks for no confidence."""
+    return "" if _short_form(entry) else f" ({category['confidence']})"
+
+
+def analysis_form(entry: dict) -> str:
+    """" with the short form (short-1, purpose-places)" for a review in the short form, with its version and variant; "" for one
+    in the normal form. Plain text: each writer escapes it."""
+    return f" with the short form ({entry['analyzer_version']}, {entry.get('variant')})" if _short_form(entry) else ""
+
+
+def analysis_given(entry: dict) -> list[str]:
+    """What the model was given in a review in the short form, and which requests have no answer that counts; nothing for the
+    normal form, and nothing without any answer, since the entry then says why. Plain text: each writer escapes it."""
+    asked = entry.get("asked") or {}
+    if not _short_form(entry) or not asked.get("answered"):
+        return []
+    lines, places, files, parts = (asked[name] for name in ("page_lines_left_out", "places", "files_not_shown", "parts"))
+    requests = ("" if asked["parts_given"] == parts else f"{asked['parts_given']} of ") + _plural(parts, "request")
+    page = "SKILL.md" + (f" but for its last {f'{lines} lines' if lines > 1 else 'line'}" if lines else "")
+    shown = places - asked["places_left_out"] - asked["places_without_lines"]
+    count = f"{shown} of {places}" if shown < places else f"{places}"
+    around = f"the lines around {count} marked {'place' if places == 1 else 'places'}" if places else "no marked place"
+    calls = "kept result, no call" if entry["cached"] else _plural(asked["calls"], "call")
+    other = f"; it saw no line of the other {'file' if files == 1 else f'{files} files'}" if files else ""
+    said = [f"short form: the model was given {page} and {around}, in {requests} ({calls}){other}"]
+    if missing := parts - asked["answered"]:
+        why = f" ({entry['reason']})" if entry.get("reason") else ""
+        said.append(f"short form: {missing} of {parts} requests gave no answer that counts or were not sent, so their lines are "
+                    f"not covered{why}")
+    return said
 
 
 def retried(entry: dict) -> str:
@@ -260,7 +303,7 @@ def retried(entry: dict) -> str:
     return f", asked once more after {reason}" if reason else ""
 
 
-# P6-7: how the reports name the kind of an `analysis` entry that is no skill, and what they say of its rates.
+# P6-7: how the reports name the kind of an `analysis` entry that is no skill, and what they say while its kind has no rate.
 ANALYSIS_KINDS = {"instructions": "instruction file", "hooks": "hooks", "mcp-server": "MCP server"}
 ANALYSIS_UNMEASURED = "unmeasured: the published rates are for skills only"
 UNSEEN_MAX = 20  # the files named in one sentence of `analysis_not_read`
@@ -271,9 +314,32 @@ def analysis_name(entry: dict) -> str:
     return entry["item"] if "kind" in entry else entry["skill"]
 
 
+def analysis_unrated(kinds: Collection[str]) -> str:
+    """What a report says once over the items of `kinds`: that no rate is published for them, or which of them have none; ""
+    when each has one. A kind has a rate when `analyzer.MEASURED_BY_KIND` holds a model for it."""
+    without = [kind for kind in analyzer.ITEM_KINDS
+               if kind in kinds and not analyzer.MEASURED_BY_KIND.get((kind, analyzer.NORMAL_FORM))]
+    if len(without) == len(set(kinds)):
+        return ANALYSIS_UNMEASURED if without else ""
+    names = ", ".join(analyzer.KIND_NAMES[kind] for kind in without)
+    return f"unmeasured: no rates are published for {' and '.join(names.rsplit(', ', 1))}" if without else ""
+
+
+def analysis_label(entry: dict) -> str:
+    """Why an item that is no skill has no measured result though its kind has a rate (another model, another version), as
+    `analyzer.measured_label` says it; else "". Plain text that holds the model's name: each writer escapes it."""
+    if entry.get("measured") or analysis_unrated([entry["kind"]]):
+        return ""
+    return analyzer.measured_label(entry["model"], entry["kind"]) or ""
+
+
 def analysis_kind(entry: dict) -> str:
-    """P6-7: " (hooks, unmeasured: ...)" after the name of an entry that is no skill, else "": the rates are for skills only."""
-    return f" ({ANALYSIS_KINDS[entry['kind']]}, {ANALYSIS_UNMEASURED})" if "kind" in entry else ""
+    """P6-7: " (hooks)" after the name of an entry that is no skill, with why its result is not a measured one: " (hooks,
+    unmeasured: ...)"; "" for a skill. Plain text that can hold the model's name: each writer escapes it."""
+    if "kind" not in entry:
+        return ""
+    why = analysis_unrated([entry["kind"]]) or analysis_label(entry).removesuffix(".")
+    return f" ({ANALYSIS_KINDS[entry['kind']]}{', ' if why else ''}{why})"
 
 
 def analysis_not_read(entry: dict) -> list[str]:
@@ -305,22 +371,23 @@ def analysis_lines(report: Report) -> list[str]:
     lines = ["Model-assisted analysis (advisory, its verdicts never change the exit code)"]
     for entry in report.analysis:
         cached = ", cached" if entry["cached"] else ""
-        name = f"{terminal(analysis_name(entry))}{analysis_kind(entry)}"
+        name = f"{terminal(analysis_name(entry))}{terminal(analysis_kind(entry))}"
         unseen = [f"    {terminal(said)}" for said in analysis_not_read(entry)]
-        unseen += [f"    {terminal(said)}" for said in files_not_sent(entry)]
+        unseen += [f"    {terminal(said)}" for said in (*files_not_sent(entry), *analysis_given(entry))]
+        form = terminal(analysis_form(entry))
         if entry["status"] != "analyzed" and not read_in_part(entry):
-            lines.append(f"  {name}: {_NOT_DONE[entry['status']]} ({terminal(not_done_why(entry))})"
+            lines.append(f"  {name}: {_NOT_DONE[entry['status']]} ({terminal(not_done_why(entry))}){form}"
                          f"{terminal(retried(entry))}")
             lines += unseen
             continue
         part = " in part" if read_in_part(entry) else ""
-        lines.append(f"  {name}: analysed{part} by {terminal(entry['model'])}{cached}{terminal(retried(entry))}")
+        lines.append(f"  {name}: analysed{part} by {terminal(entry['model'])}{form}{cached}{terminal(retried(entry))}")
         if entry.get("overall"):
             lines.append(f"    {terminal(overall_words(entry))}: {terminal(entry['overall']['summary'])}")
         quiet = 0
         for category in entry["categories"]:
             if category["verdict"] == "issue":
-                lines.append(f"    issue {category['id']} ({category['confidence']}): {terminal(category['summary'])}")
+                lines.append(f"    issue {category['id']}{category_confidence(entry, category)}: {terminal(category['summary'])}")
                 for span in category["spans"]:
                     lines.append(f"      {terminal(span['path'])}:{span['line']} {terminal(span['text'])}")
                 if category["spans_left_out"]:

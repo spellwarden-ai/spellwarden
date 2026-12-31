@@ -80,6 +80,7 @@ spellwarden scan --user                                      # the agent clients
 | `--model-endpoint URL` | With --analyze or --opinions: your OpenAI-compatible endpoint. |
 | `--model NAME` | With --analyze or --opinions: the model name the endpoint expects. |
 | `--analyze-max-bytes N` | With --analyze: the bound of what one skill, or one other item, may send (default 120000). |
+| `--analyze-form FORM` | With --analyze: the form of the review: normal, or short for a small local model (default normal). |
 | `--analyze-cache DIR` | With --analyze or --opinions: keep the model's results in DIR and reuse them. |
 | `--quiet` | Print only the requested outputs and errors. |
 | `--verbose` | Print network events and timings to stderr. |

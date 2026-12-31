@@ -8,7 +8,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-from spellwarden_scan import analyzer
+from spellwarden_scan import analyzer, short_review
 from spellwarden_cli import model_client
 from manual import manual
 
@@ -223,3 +223,73 @@ def test_the_readme_says_what_is_not_followed_and_when_a_cut_prompt_is_a_false_a
                  "(32,770 of 65,536)", "500 names and a fixed amount of looking up", "sends none of them", "such as `origin/main`", "`serverInfo.description`", "`hooks.args`"):
         assert text in readme, text
     assert analysis.prompt_was_cut(analyzer.build_item_request("hooks", [("a", "echo\n")]), 32_770)
+
+
+SHORT_FORM = "## The short form for a small local model"
+
+
+def short_form() -> str:
+    """The section on the short form, on one line."""
+    page = (Path(__file__).resolve().parents[1] / "docs" / "analyzer.md").read_text(encoding="utf-8").replace("\r\n", "\n")
+    start = page.index(f"\n{SHORT_FORM}\n")
+    return " ".join(page[start:page.index("\n## ", start + 1)].split())
+
+
+def test_the_short_form_is_described():
+    """How it is chosen, what is sent, what it costs and what counts as an answer, with the numbers the code has."""
+    text = short_form()
+    parts = analyzer.ANALYZER_MAX_BYTES // short_review.PART_BYTES
+    version = analyzer.kind_version(analyzer.SKILL_KIND, analyzer.SHORT_FORM)
+    assert version == "short-1" and not analyzer.MEASURED_BY_KIND  # with a rate the page must give it
+    for needle in ("`--analyze-form short`", "`SPELLWARDEN_ANALYZE_FORM`", "`analyze_form: short`",
+                   "never chosen by the name of the model", f"`{version}`", "no published rate",
+                   f"at most {short_review.PART_BYTES:,} bytes", f"at most {parts} requests",
+                   f"{parts * (1 + analyzer.MAX_RETRIES)} calls", f"less than {short_review.PART_MIN:,}", "`--analyze-max-bytes`",
+                   f"the {short_review.AROUND} lines above and below", f"{short_review.PURPOSE_BYTES:,} bytes",
+                   f"at most {analyzer.SPAN_LINE_SEARCH} lines", "never its severity",
+                   "a step outside SKILL.md that no rule marked is not seen", "16,384 tokens", "once more without the schema",
+                   "`asked.calls` does not count", "the strongest", "`answer_cut`", "keep the normal form", "only when nothing in it says otherwise"):
+        assert needle in text, needle
+    assert not re.search("[0-9]%", text)
+
+
+def test_the_flag_of_the_short_form_is_named_beside_the_others():
+    text = section("### Model-assisted analyzer: `--analyze`")
+    assert "[--analyze-form normal|short]" in text[:text.index("- **Your endpoint and your key.**")]
+    recipe = text[text.index("#### A local model without an account"):]
+    assert "`--analyze-form short`" in recipe and "(#the-short-form-for-a-small-local-model)" in recipe
+
+
+def test_the_section_says_what_the_entries_of_each_form_and_kind_hold():
+    """No kind is said to be unmeasured for good, and the results of the two forms are kept apart."""
+    text = " ".join(section("### Model-assisted analyzer: `--analyze`").split())
+    for needle in ("`form` (`short`), `variant` and `asked`", "only when its kind has published rates", "none has any yet",
+                   "a result of the short form has a file of its own"):
+        assert needle in text, needle
+    assert "always has `measured: false`" not in text
+
+
+def test_the_limits_of_the_short_form_are_described():
+    """Each bound with its way out."""
+    bullet = next(line for line in section("### Limits").splitlines() if line.startswith("- since 2.3.0 [the short form]"))
+    for needle in (f"at most {short_review.PART_BYTES:,} bytes", "four times the bound",
+                   f"{short_review._READ_TIMES * analyzer.ANALYZER_MAX_BYTES:,} bytes", f"{short_review.PART_MIN:,}", "`too_large`",
+                   "`analysis_incomplete`", "a file that the scan did not read", "`answer_cut`", "never ordinary",
+                   "raise the bound with `--analyze-max-bytes`", "split the skill", "nothing is kept in the cache",
+                   f"longer than {short_review._MARKED_BYTES:,} bytes", "break the line into shorter ones", "`not_text` with the `path`",
+                   "save it as UTF-8 text whose lines end in a line feed",
+                   "with or without a marked place"):
+        assert needle in bullet, needle
+
+
+def test_the_new_members_are_on_the_compatibility_page():
+    paragraph = next(line for line in section("### Schemas and compatibility").splitlines()
+                     if line.startswith("Since 2.3.0 "))
+    for needle in ("`form`", "`variant`", "`asked`", "`short-1`", "`measured`", "beside `kind`", "`analyze_form`",
+                   "A scanner older than 2.3.0 refuses", "`settings_invalid`"):
+        assert needle in paragraph, needle
+
+
+def test_the_verdict_page_names_the_short_form():
+    page = (Path(__file__).resolve().parents[1] / "docs" / "verdicts.md").read_text(encoding="utf-8")
+    assert "The [short form](analyzer.md#the-short-form-for-a-small-local-model) counts in the same way" in page

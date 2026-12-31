@@ -24,9 +24,13 @@ from spellwarden_cli.output.fixes import ORG_LINE, rule_fixes
 from spellwarden_cli.output.notices import about_an_unjudged_signature
 from spellwarden_cli.output.text import (
     ANALYSIS_KINDS,
-    ANALYSIS_UNMEASURED,
+    analysis_form,
+    analysis_given,
+    analysis_label,
     analysis_name,
     analysis_not_read,
+    analysis_unrated,
+    category_confidence,
     client_lines,
     connected_lines,
     in_part,
@@ -510,7 +514,7 @@ def _lint(report: Report, medium: str = "cli") -> list[str]:
 def _analysis(report: Report, medium: str = "cli") -> list[str]:
     """Phase 4 batch B spec 11.3: the section "Model-assisted analysis" under `--analyze`: one row per skill (at most 25) with
     its status and the categories with an issue; advisory. Since 1.37.0 a second table holds the other kinds (at most 25 rows),
-    under a sentence that says no rate was measured on them. Nothing without `--analyze`."""
+    under a line that names the kinds without a published rate. Nothing without `--analyze`."""
     if report.analysis is None:
         return []
     skills = [entry for entry in report.analysis if "kind" not in entry]
@@ -519,24 +523,32 @@ def _analysis(report: Report, medium: str = "cli") -> list[str]:
     def result_of(entry: dict) -> str:
         if entry["status"] != "analyzed" and not read_in_part(entry):
             return f"{entry['status']}: {not_done_why(entry)}"
-        issues = [f"{category['id']} ({category['confidence']})" for category in entry["categories"]
+        issues = [f"{category['id']}{category_confidence(entry, category)}" for category in entry["categories"]
                   if category["verdict"] == "issue"]
         found = "issues: " + ", ".join(issues) if issues else "no issue found by the model"
         if read_in_part(entry):
             found = f"incomplete, read in part ({not_done_why(entry)}): {found}"
         return f"{overall_words(entry)}; {found}" if entry.get("overall") else found
 
+    def label_of(entry: dict) -> list[str]:
+        label = analysis_label(entry)
+        return [label.removesuffix(".")] if label else []
+
     lines = [f"**Model-assisted analysis (advisory, its verdicts never change the exit code):** "
              f"[How it works and what it was measured on]({tagged(ANALYZER_GUIDE_PAGE, medium, 'analyzer')})", "",
              "| Skill | Model | Result |", "|---|---|---|"]
-    lines += [f"| {_code_cell(entry['skill'])} | {_text(entry['model'])} | {_text(result_of(entry) + retried(entry))} |"
+    # each part of a cell has the bound of its own, so that a long name or reason never hides the form or what the model was given
+    lines += [f"| {_code_cell(entry['skill'])} | {_text(entry['model'])}{_text(analysis_form(entry))} | "
+              f"{'; '.join(map(_text, [result_of(entry) + retried(entry), *analysis_given(entry)]))} |"
               for entry in skills[:MAX_ROWS]]
     if len(skills) > MAX_ROWS:
         lines += ["", f"{len(skills) - MAX_ROWS} more skills are in the JSON report."]
     if others:
-        lines += ["", f"Beside the skills ({ANALYSIS_UNMEASURED}):", "", "| Item | Kind | Model | Result |", "|---|---|---|---|"]
+        unrated = analysis_unrated({entry["kind"] for entry in others})
+        lines += ["", f"Beside the skills ({unrated}):" if unrated else "Beside the skills:", "",
+                  "| Item | Kind | Model | Result |", "|---|---|---|---|"]
         lines += [f"| {_code_cell(analysis_name(entry))} | {ANALYSIS_KINDS[entry['kind']]} | {_text(entry['model'])} | "
-                  f"{_text('; '.join([result_of(entry) + retried(entry), *analysis_not_read(entry)]))} |"
+                  f"{_text('; '.join([result_of(entry) + retried(entry), *label_of(entry), *analysis_not_read(entry)]))} |"
                   for entry in others[:MAX_ROWS]]
         if len(others) > MAX_ROWS:
             lines += ["", f"{len(others) - MAX_ROWS} more items are in the JSON report."]

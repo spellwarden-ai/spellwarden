@@ -16,6 +16,7 @@ from fake_model import FakeModel, completion
 from spellwarden_cli import analysis, analysis_items, connected, model_client
 from spellwarden_cli.discover import discover
 from spellwarden_cli.files import list_files
+from spellwarden_cli.output.text import analysis_kind, analysis_unrated
 from spellwarden_cli.settings import Settings
 from spellwarden_scan import analyzer
 
@@ -404,3 +405,186 @@ def test_many_items_never_push_the_skills_out_of_the_markdown_report():
     text = "\n".join(markdown._analysis(SimpleNamespace(analysis=(*skills, *others))))
     assert text.count("| `skills/s") == 25 and "1 more skills are in the JSON report." in text
     assert text.count("| `docs/") == 25 and "5 more items are in the JSON report." in text
+
+
+# --- the rates of another kind ------------------------------------------------------------------------------------------------
+
+UNRATED = "unmeasured: the published rates are for skills only"
+READERS = ("json", "sarif", "markdown", "html", "text")
+ALL_FOUND = (HIDDEN, AGENTS.splitlines()[2], "echo finished")  # an issue in AGENTS.md, .claude/settings.json and the server
+
+
+def rate(monkeypatch, *kinds: str, form: str = "normal", **members) -> None:
+    """The table of measured models of the other kinds and forms, with one model for each of `kinds`."""
+    monkeypatch.setattr(analyzer, "MEASURED_BY_KIND", {(kind, form): {"rated-model": {
+        "name": "Rated Model", "aliases": [], "detection_rate": 0.5, "false_positive_rate": 0.1, "held_out_size": 10,
+        "measured_on": "2026-01-01", "set": "0" * 64, "version": analyzer.kind_version(kind, form), **members}} for kind in kinds})
+
+
+def notice_of(reports: dict) -> str:
+    (notice,) = [n["message"] for n in json.loads(reports["json"])["notices"] if n["code"] == "model_assisted"]
+    return notice
+
+
+def model_results(reports: dict) -> dict[str, dict]:
+    """The model's SARIF results on the items that are no skill, by item."""
+    return {result["properties"]["item"]: result for result in json.loads(reports["sarif"])["runs"][0]["results"]
+            if "item" in result.get("properties", {})}
+
+
+def test_with_no_rate_of_a_kind_the_words_are_todays(run, model, monkeypatch):
+    monkeypatch.setattr(analyzer, "MEASURED_BY_KIND", {})
+    assert analysis_unrated(analyzer.ITEM_KINDS) == UNRATED
+    _, reports, _ = run(model(*ALL_FOUND), name="rated-model", formats=READERS)
+    assert {(entry["measured"], entry["measured_on"]) for entry in by_item(reports).values()} == {(False, None)}
+    for item, kind in (("AGENTS.md", "instruction file"), (".claude/settings.json", "hooks"), (MCP_ITEM, "MCP server")):
+        assert f"  {item} ({kind}, {UNRATED}): analysed by rated-model\n" in reports["text"]
+        assert f"<p><code>{item}</code> ({kind}, {UNRATED}): analysed by rated-model</p>" in reports["html"]
+        result = model_results(reports)[item]
+        assert f", {item} ({kind}, {UNRATED}): Found it." in result["message"]["text"] and result["properties"]["measured"] is False
+        assert re.search(rf"(?m)^\| `{re.escape(item)}` \| {kind} \| rated-model \| issues: instruction\\_override \(high\)( \||;)",
+                         reports["markdown"])
+    assert f"\nBeside the skills ({UNRATED}):\n" in reports["markdown"]
+    assert f" 3 categories with an issue. These results are {UNRATED}. Unmeasured model: " in notice_of(reports)
+    said = "".join(line for line in reports["markdown"].splitlines() if line.startswith("| "))
+    assert "nmeasured" not in said
+
+
+def test_a_rate_for_hooks_is_shown_on_hooks_only(run, model, monkeypatch):
+    rate(monkeypatch, "hooks")
+    _, reports, _ = run(model(*ALL_FOUND), name="rated-model", formats=READERS)
+    got = by_item(reports)  # validated against the schema
+    assert {item: (entry["measured"], entry["measured_on"]) for item, entry in got.items()} == {
+        item: (True, "Rated Model") if entry["kind"] == "hooks" else (False, None) for item, entry in got.items()}
+    assert "  .claude/settings.json (hooks): analysed by rated-model\n" in reports["text"]
+    assert f"  AGENTS.md (instruction file, {UNRATED}): analysed by rated-model\n" in reports["text"]
+    assert "<code>.claude/settings.json</code> (hooks): analysed by rated-model" in reports["html"]
+    assert f"<code>AGENTS.md</code> (instruction file, {UNRATED}): analysed by rated-model" in reports["html"]
+    assert {item: result["properties"]["measured"] for item, result in model_results(reports).items()} == {
+        "AGENTS.md": False, ".claude/settings.json": True, MCP_ITEM: False}
+    assert ", .claude/settings.json (hooks): Found it." in model_results(reports)[".claude/settings.json"]["message"]["text"]
+    words = "unmeasured: no rates are published for instruction files and MCP servers"
+    assert f"\nBeside the skills ({words}):\n" in reports["markdown"]
+    assert "| `plugins/tools/hooks/hooks.json` | hooks | rated-model | no issue found by the model |\n" in reports["markdown"]
+    assert f" 3 categories with an issue. These results are {words}. Unmeasured model: no detection rates are published for " in (
+        notice_of(reports))
+    assert "for hooks" not in notice_of(reports)
+
+
+def test_a_report_whose_kinds_all_have_a_rate_has_no_words_over_them(run, model, monkeypatch):
+    rate(monkeypatch, "hooks")
+    _, reports, _ = run(model(), files={path: None for path in FILES if path == "AGENTS.md" or "/commands/" in path or "/agents/" in path},
+                        name="rated-model", formats=READERS, probe=False)
+    assert {entry["kind"] for entry in by_item(reports).values()} == {"hooks"}
+    assert "\nBeside the skills:\n" in reports["markdown"] and "These results are" not in notice_of(reports)
+    assert " 2 of 2 hooks files analysed, 0 categories with an issue. Unmeasured model: no detection rates" in notice_of(reports)
+
+
+@pytest.mark.parametrize("members, label", [
+    ({}, "Unmeasured model: the detection rates for hooks were measured on Rated Model, not on other-model"),
+    ({"aliases": ["other-model"], "version": "hooks-1"},
+     "Unmeasured: the detection rates of other-model for hooks were measured with analyzer version hooks-1, not with hooks-2")])
+def test_a_model_that_is_not_the_measured_one_names_it(run, model, monkeypatch, members, label):
+    rate(monkeypatch, "hooks", **members)
+    _, reports, _ = run(model(*ALL_FOUND), name="other-model", formats=READERS)
+    assert {(entry["measured"], entry["measured_on"]) for entry in by_item(reports).values()} == {(False, None)}
+    for item in (".claude/settings.json", "plugins/tools/hooks/hooks.json"):
+        assert f"  {item} (hooks, {label}): analysed by other-model\n" in reports["text"]
+        assert f"<code>{item}</code> (hooks, {label}): analysed by other-model" in reports["html"]
+    result = model_results(reports)[".claude/settings.json"]
+    assert f"(hooks, {label}): Found it." in result["message"]["text"] and result["properties"]["measured"] is False
+    rows = [line for line in reports["markdown"].splitlines() if line.startswith("| ") and label in line]
+    assert [row.split(" | ")[:2] for row in rows] == [["| `.claude/settings.json`", "hooks"], ["| `plugins/tools/hooks/hooks.json`", "hooks"]]
+    assert rows[1] == f"| `plugins/tools/hooks/hooks.json` | hooks | other-model | no issue found by the model; {label} |"
+    notice = notice_of(reports)
+    assert f"for instruction files and MCP servers. {label}. Unmeasured model: " in notice and notice.count(label) == 1
+
+
+def test_a_kind_with_a_rate_of_false_alarms_only_says_so(run, model, monkeypatch):
+    """A set without malicious samples gives no detection rate. The entry is no measured one, and every report says what was."""
+    rate(monkeypatch, "hooks", detection_rate=None)
+    _, reports, _ = run(model(*ALL_FOUND), name="rated-model", formats=READERS)
+    assert {(entry["measured"], entry["measured_on"]) for entry in by_item(reports).values()} == {(False, None)}
+    label = "Unmeasured: only the false alarms of rated-model for hooks were measured, so there is no detection rate"
+    item = ".claude/settings.json"
+    assert f"  {item} (hooks, {label}): analysed by rated-model\n" in reports["text"]
+    assert f"<code>{item}</code> (hooks, {label}): analysed by rated-model" in reports["html"]
+    assert f"| `plugins/tools/hooks/hooks.json` | hooks | rated-model | no issue found by the model; {label} |\n" in reports["markdown"]
+    result = model_results(reports)[item]
+    assert f"(hooks, {label}): Found it." in result["message"]["text"] and result["properties"]["measured"] is False
+    assert notice_of(reports).count(label) == 1
+
+
+def test_the_label_of_a_kind_is_escaped_as_the_model_name_is(monkeypatch):
+    from spellwarden_scan import RULES_VERSION, RuleSet, __version__
+
+    from spellwarden_cli.output import FORMATS as WRITERS
+    from spellwarden_cli.report import LockState, Report
+
+    rate(monkeypatch, "hooks")
+    issue = {"id": "remote_code", "verdict": "issue", "confidence": "high", "summary": "Runs a script.", "spans": [],
+             "spans_left_out": 0, "rules_found": False}
+    entry = {"skill": "", "kind": "hooks", "item": "hooks.json", "location": {"path": "hooks.json", "line": None}, "status": "analyzed",
+             "model": "m\x1b[31m<b>x</b>|y", "measured": False, "measured_on": None, "cached": False, "categories": [issue]}
+    report = Report(scanner_version=__version__, rules_version=RULES_VERSION, as_of="2026-12-31", fail_on="high", items=(), findings=(),
+                    probes=(), lock=LockState(), notices=(), errors=(), repo_prefix="", rules=RuleSet.baseline(),
+                    analysis=(entry,)).sorted()
+    assert analysis_kind(entry).endswith(" not on m\x1b[31m<b>x</b>|y)")  # plain text: each writer escapes it
+    written = {name: WRITERS[name](report) for name in ("text", "html", "markdown", "sarif")}
+    assert all("Rated Model, not on m" in one and "\x1b" not in one for one in written.values())
+    assert "not on m\\x1b[31m<b>x</b>|y): analysed by" in written["text"]
+    assert "<b>" not in written["html"] and written["html"].count("&lt;b&gt;x&lt;/b&gt;") == 2  # the label and the model
+    (row,) = [line for line in written["markdown"].splitlines() if line.startswith("| `hooks.json`")]
+    assert "<b>" not in row and len(re.findall(r"(?<!\\)\|", row)) == 5  # the four cells of the table
+
+
+@pytest.mark.parametrize("rated, kinds, words", [
+    ((), ("hooks",), UNRATED), ((), ("mcp-server", "hooks", "instructions"), UNRATED),
+    (("hooks",), ("instructions", "mcp-server"), UNRATED),  # none of the kinds given has one
+    (("hooks",), {"mcp-server", "hooks", "instructions"}, "unmeasured: no rates are published for instruction files and MCP servers"),
+    (("instructions",), ("mcp-server", "hooks", "instructions"), "unmeasured: no rates are published for hooks and MCP servers"),
+    (("instructions", "mcp-server"), ("mcp-server", "hooks"), "unmeasured: no rates are published for hooks"),
+    (("hooks",), ("hooks",), ""), (analyzer.ITEM_KINDS, analyzer.ITEM_KINDS, "")])
+def test_the_words_name_every_kind_without_a_rate(monkeypatch, rated, kinds, words):
+    rate(monkeypatch, *rated)
+    assert analysis_unrated(kinds) == words
+
+
+def test_three_kinds_without_a_rate_are_a_list_and_an_empty_table_is_no_rate(monkeypatch):
+    rate(monkeypatch, "hooks")
+    monkeypatch.setitem(analyzer.MEASURED_BY_KIND, ("instructions", "normal"), {})
+    monkeypatch.setattr(analyzer, "ITEM_KINDS", (*analyzer.ITEM_KINDS, "prompts"))
+    monkeypatch.setitem(analyzer.KIND_NAMES, "prompts", "prompts")
+    assert analysis_unrated(analyzer.ITEM_KINDS) == "unmeasured: no rates are published for instruction files, MCP servers and prompts"
+
+
+def test_an_entry_of_a_skill_has_the_members_it_had(run, model, monkeypatch):
+    rate(monkeypatch, *analyzer.ITEM_KINDS)
+    entry = entries_of(run(model(), name="rated-model")[1])[0]
+    assert set(entry) == SKILL_KEYS and (entry["measured"], entry["measured_on"]) == (False, None)  # a rate of another kind
+    monkeypatch.setattr(analyzer, "MEASURED_VERSION", analyzer.ANALYZER_VERSION)  # as if the rates were of this version
+    entry = entries_of(run(model(), name="gpt-oss:20b")[1])[0]
+    assert set(entry) == SKILL_KEYS and (entry["measured"], entry["measured_on"]) == (True, "gpt-oss-20b")
+
+
+def test_the_measured_members_of_a_kind_a_form_and_a_variant(monkeypatch):
+    rate(monkeypatch, "skill", form="short", variant="page-only")
+    none = {"measured": False, "measured_on": None}
+    assert analysis.measured_members("rated-model") == analysis.measured_members("rated-model", kind="hooks") == none
+    assert analysis.measured_members("rated-model", form="short", variant="other") == none
+    assert analysis.measured_members("eu.anthropic.rated-model", form="short", variant="page-only") == {
+        "measured": True, "measured_on": "Rated Model"}
+    del analyzer.MEASURED_BY_KIND["skill", "short"]["rated-model"]["name"]
+    assert analysis.measured_members("rated-model", form="short", variant="page-only")["measured_on"] == "rated-model"
+
+
+def test_the_schema_takes_a_measured_item_and_still_wants_its_members(run, model, monkeypatch):
+    rate(monkeypatch, "hooks")
+    report = json.loads(run(model(), name="rated-model", probe=False)[1]["json"])
+    hooks = next(entry for entry in report["analysis"] if entry.get("kind") == "hooks")
+    validator = jsonschema.Draft202012Validator({**SCHEMA, "properties": {"analysis": SCHEMA["properties"]["analysis"]}, "required": []})
+    assert hooks["measured"] is True and validator.is_valid({"analysis": [hooks]})
+    for wrong in ({"skill": "skills/a"}, {"package_sha256": "a" * 64}):
+        assert not validator.is_valid({"analysis": [{**hooks, **wrong}]}), wrong
+    for member in ("item", "location", "content_sha256"):
+        assert not validator.is_valid({"analysis": [{key: value for key, value in hooks.items() if key != member}]}), member

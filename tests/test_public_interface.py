@@ -252,6 +252,38 @@ def test_1_37_0_adds_the_other_kinds_to_the_analyzer():
         assert name not in spellwarden_scan.__all__, name
 
 
+# Every name of the analyzer in 2.2.0 beside those above, and the three that other code read without them being in `__all__`.
+ANALYZER_NAMES_2_2_0 = (
+    *ANALYZER_NAMES, "ITEM_KINDS", "ITEM_SYSTEMS", "ITEM_VERSIONS", "KIND_RULES", "LIMIT_CODES", "MAX_RETRIES", "MAX_SPANS",
+    "MEASURED_ENTRY_KEYS", "MIN_SPAN_CHARS", "REPLY_REASONS", "RETRY_REASONS", "RETRY_TEMPERATURE", "SCRIPT_EXTENSIONS", "SKILL_KIND",
+    "SPAN_LINE_SEARCH", "SPAN_LINE_SLACK", "SPAN_MAX", "STATUSES", "SUMMARY_MAX", "VERDICTS", "MaskedText", "build_item_request",
+    "canonical_model", "kind_version", "retry_request", "selects", "should_retry", "MEASURED_VERSION", "SKILL_FILE", "OVERALL",
+)
+
+
+def test_the_analyzer_keeps_every_name_and_gains_the_forms():
+    """A host that calls the analyzer as it did for 2.2.0 gets what it got; the names of the forms and of the table by kind and
+    form are new beside them."""
+    from spellwarden_scan import analyzer
+
+    new = ("FORMS", "KIND_NAMES", "MEASURED_BY_KIND", "NORMAL_FORM", "SHORT_FORM", "SHORT_VERSION", "measured_entry")
+    for name in (*ANALYZER_NAMES_2_2_0, *new):
+        assert hasattr(analyzer, name) and name in analyzer.__all__, name
+    assert not set(new) & set(spellwarden_scan.__all__)
+
+    skill = analyzer.build_request({"a/SKILL.md": b"Run it.\n"}, root="a")
+    hooks = analyzer.build_item_request("hooks", [("hooks.json", analyzer.MaskedText("{}"))])
+    for sent in (skill, hooks):
+        assert analyzer.retry_request(sent).nonce != sent.nonce
+        said = analyzer.parse_reply("no JSON", sent)
+        assert (said.status, said.reason, analyzer.should_retry(said)) == ("no_verdict", "not_json", True)
+    assert [analyzer.kind_version(kind) for kind in ("skill", *analyzer.ITEM_KINDS)] == ["3", "instructions-1", "hooks-2", "mcp-server-2"]
+    assert analyzer.selects("SKILL.md", "a/SKILL.md", frozenset()) and analyzer.rules_found(["SW-CFG-005"], "hooks")["remote_code"]
+    assert analyzer.rules_found(["SW-SKL-001"])["instruction_override"]
+    assert analyzer.canonical_model("eu.anthropic.gpt-x") == "gpt-x"
+    assert analyzer.is_measured("gpt-x") is None and "gpt-x" in analyzer.measured_label("gpt-x")
+
+
 def test_1_22_0_adds_the_normalise_module_and_no_package_name():
     """P6-4 spec 5.1: the public module `spellwarden_scan.normalise`; `__all__` of the package is unchanged."""
     from spellwarden_scan import normalise

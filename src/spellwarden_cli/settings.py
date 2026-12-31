@@ -7,7 +7,8 @@ mapping (O4 spec 6.2) names the agent cards to check (`cards`), the key file tha
 (`policy`), which judges the scan unless the organisation's pack holds a policy of its own; on a pull or merge request `keys`,
 `agents` and `policy` are read from the base revision, even under `--config`.
 The `preset` key (1.18.0) is one of `presets.PRESETS`, with the flag `--preset` and the variable `SPELLWARDEN_PRESET`; on a pull
-or merge request it is read from the base revision with the rest of the file."""
+or merge request it is read from the base revision with the rest of the file. The `analyze_form` key (2.3.0) is one of
+`ANALYZE_FORMS`, with the flag `--analyze-form` and the variable `SPELLWARDEN_ANALYZE_FORM`, and is read as `preset` is."""
 from __future__ import annotations
 
 import re
@@ -24,8 +25,9 @@ from spellwarden_scan.rules.package_sources import MAX_SOURCES, valid_source
 
 CONFIG_PATH = ".spellwarden/config.yml"
 FAIL_ON = (RECOMMENDED, "critical", "high", "medium", "low", "never")
+ANALYZE_FORMS = ("normal", "short")  # the forms of the model-assisted review, as `analyzer` names them
 _KEYS = ("version", "include", "exclude", "fail-on", "probe", "telemetry", "connected", "a2a", "instructions", "preset", "osv",
-         "reviewed", "package_sources", "advisories", "model_hosts", "capabilities")
+         "reviewed", "package_sources", "advisories", "model_hosts", "capabilities", "analyze_form")
 _A2A_KEYS = ("cards", "keys", "agents", "policy")
 A2A_MAX_CARDS = 50
 A2A_MAX_AGENTS = 20
@@ -71,6 +73,7 @@ class Flags:
     advisories_live: bool | None = None  # --advisories-live / --no-advisories-live (1.37.0)
     model_hosts: tuple[str, ...] | None = None  # --model-host HOST, repeatable (2.0.0)
     capabilities: bool | None = None  # --capabilities / --no-capabilities (2.0.0)
+    analyze_form: str | None = None  # --analyze-form (2.3.0)
 
 
 @dataclass(frozen=True)
@@ -145,6 +148,9 @@ class Settings:
     # them switched it on, as the report names it
     advisories_live: bool = False
     advisories_live_origin: str | None = None
+    # 2.3.0: the form of the review that `--analyze` asks for (`--analyze-form`, `SPELLWARDEN_ANALYZE_FORM`, the key
+    # `analyze_form`); a scan without `--analyze` does not read it
+    analyze_form: str = "normal"
 
 
 def env_bool(value: str | None) -> bool | None:
@@ -209,6 +215,8 @@ def load_settings(root: str, *, config: str | None, flags: Flags, env: Mapping[s
     osv_db = flags.osv_db or (env.get("SPELLWARDEN_OSV_DB") or "").strip() or None
     reviewed = _first(flags.reviewed, _env_flag(env, "SPELLWARDEN_REVIEWED"), values.get("reviewed"), True)
     capabilities = _first(flags.capabilities, _env_flag(env, "SPELLWARDEN_CAPABILITIES"), values.get("capabilities"), False)
+    analyze_form = (flags.analyze_form or _env_choice(env, "SPELLWARDEN_ANALYZE_FORM", ANALYZE_FORMS)
+                    or values.get("analyze_form") or "normal")
     package_sources = _package_sources(flags, env, values)
     model_hosts = _model_hosts(flags, env, values)
     # 1.37.0: as for OSV, `--no-advisories-live` or `SPELLWARDEN_ADVISORIES_LIVE=false` wins, whichever source says on. The key
@@ -226,7 +234,8 @@ def load_settings(root: str, *, config: str | None, flags: Flags, env: Mapping[s
                     preset_origin=presets.origin_of(preset_source, config) if preset_source is not None else None,
                     osv=osv, no_osv=no_osv, osv_db=osv_db, reviewed=reviewed, capabilities=capabilities,
                     package_sources=package_sources, model_hosts=model_hosts,
-                    advisories_live=live_origin is not None, advisories_live_origin=live_origin)
+                    advisories_live=live_origin is not None, advisories_live_origin=live_origin,
+                    analyze_form=analyze_form)
 
 
 def _base_document(root: str, read: Callable[[str, int], bytes], *, strict: bool) -> tuple[dict, str | None]:
@@ -435,12 +444,12 @@ def _checked_sources(entries: list[str], where: str) -> tuple[str, ...]:
     return tuple(entries)
 
 
-def _env_choice(env: Mapping[str, str], name: str) -> str | None:
+def _env_choice(env: Mapping[str, str], name: str, choices: tuple[str, ...] = FAIL_ON) -> str | None:
     raw = (env.get(name) or "").strip()
     if not raw:
         return None
-    if raw not in FAIL_ON:
-        raise SettingsError(f"{name}: {raw!r} is not one of {', '.join(FAIL_ON)}")
+    if raw not in choices:
+        raise SettingsError(f"{name}: {raw!r} is not one of {', '.join(choices)}")
     return raw
 
 
@@ -535,6 +544,8 @@ def _validate(document: object, name: str) -> dict:
         raise SettingsError(f"{name}: `fail-on` must be one of {', '.join(FAIL_ON)}")
     if "preset" in document and document["preset"] not in presets.PRESETS:
         raise SettingsError(f"{name}: `preset` must be one of {', '.join(presets.PRESETS)}")
+    if "analyze_form" in document and document["analyze_form"] not in ANALYZE_FORMS:
+        raise SettingsError(f"{name}: `analyze_form` must be one of {', '.join(ANALYZE_FORMS)}")
     for key in ("probe", "telemetry", "instructions", "osv", "reviewed", "capabilities"):
         if key in document and not isinstance(document[key], bool):
             raise SettingsError(f"{name}: `{key}` must be true or false")

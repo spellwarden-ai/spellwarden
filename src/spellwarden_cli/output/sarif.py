@@ -196,15 +196,19 @@ def _analysis_results(report: Report, first_index: int) -> list[dict]:
             if spans:
                 physical["region"] = {"startLine": spans[0]["line"]}
             digest = hashlib.sha256(utf8(f"{category['id']}\n{entry['skill']}")).hexdigest()
+            how, form = f"{category['confidence']} confidence", {}
+            if entry.get("form") == analyzer.SHORT_FORM:  # it asks the model for no confidence, so the message names none
+                how = f"short form {entry['analyzer_version']}"
+                form = {"form": entry["form"], "variant": escape.message(str(entry.get("variant")))}
             results.append({
                 "ruleId": analyzer_rule_id(category["id"]),
                 "ruleIndex": first_index + analyzer.CATEGORIES.index(category["id"]), "level": "note",
-                "message": {"text": escape.message(f"Model-assisted, advisory ({entry['model']}, {category['confidence']} "
-                                                   f"confidence): {category['summary']}")},
+                "message": {"text": escape.message(f"Model-assisted, advisory ({entry['model']}, {how}): "
+                                                   f"{category['summary']}")},
                 "locations": [{"physicalLocation": physical}],
                 "partialFingerprints": {"spellwarden/v1": digest},
                 "properties": {"model_assisted": True, "confidence": category["confidence"], "model": entry["model"],
-                               "measured": entry["measured"], "rules_found": category["rules_found"]},
+                               "measured": entry["measured"], "rules_found": category["rules_found"], **form},
             })
     return results
 
@@ -235,8 +239,8 @@ def _item_results(report: Report, entry: dict, first_index: int) -> list[dict]:
             "locations": [{"physicalLocation": physical}],
             "partialFingerprints": {"spellwarden/v1": digest},
             "properties": {"model_assisted": True, "confidence": category["confidence"], "model": entry["model"],
-                           "measured": False, "rules_found": category["rules_found"], "kind": entry["kind"],
-                           "item": escape.message(entry["item"])},
+                           "measured": entry.get("measured", False), "rules_found": category["rules_found"],
+                           "kind": entry["kind"], "item": escape.message(entry["item"])},
         })
     return results
 

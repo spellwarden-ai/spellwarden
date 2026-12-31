@@ -5,6 +5,7 @@ import hashlib
 import functools
 import re
 import unicodedata
+from bisect import bisect_left
 from collections.abc import Callable, Sequence
 
 from spellwarden_scan.hosts import as_parsed
@@ -487,6 +488,90 @@ def mask_arguments(command: str, args: Sequence[str], *, name: bool = False) -> 
     return shown
 
 
+_LINE_BREAK = re.compile(r"\r\n|\r|\n")
+
+
+class _TakenOut:
+    """The line breaks that a pass of `_passes` takes out. Two expressions reach over the end of a line, those of a scheme word
+    and the token behind it, and both go through `sub`; every other pass leaves each line feed where it is. `at` holds, by the
+    number of a line of the text as it now reads, (that line as the pass left it, the column behind the scheme word, how many
+    breaks) in order."""
+
+    def __init__(self) -> None:
+        self.at: dict[int, list[tuple[str, int, int]]] = {}
+
+    def sub(self, pattern: re.Pattern, replace: Callable[[re.Match], str], text: str) -> str:
+        """`pattern.sub(replace, text)`, where group 1 is the scheme word and white space with the breaks may follow it."""
+        out: list[str] = []
+        found: list[tuple[int, int]] = []  # the place in the result, and how many breaks
+        gone: list[int] = []  # the lines of `text` whose line feed is taken out
+        done = size = line = 0
+        for match in pattern.finditer(text):
+            new, breaks = replace(match), _LINE_BREAK.findall(match.group())
+            out += text[done:match.start()], new
+            size += match.start() - done
+            line += text.count("\n", done, match.start())
+            if breaks:
+                found.append((size + len(match.group(1)), len(breaks)))
+                feeds = match.group().count("\n")
+                gone += range(line, line + feeds)
+                line += feeds
+            size += len(new)
+            done = match.end()
+        result = "".join((*out, text[done:]))
+        before, self.at = self.at, {}
+        for number, places in before.items():
+            self.at.setdefault(number - bisect_left(gone, number), []).extend(places)
+        number = at = 0
+        end, start, whole = -1, 0, ""
+        for place, count in found:
+            if place > end:
+                number += result.count("\n", at, place)
+                at, start = place, result.rfind("\n", 0, place) + 1
+                end = result.find("\n", place)
+                end = end if end >= 0 else len(result)
+                whole = result[start:end]
+            self.at.setdefault(number, []).append((whole, place - start, count))
+        return result
+
+    def put_back(self, masked: str) -> str:
+        """`masked`, what the last pass gave, with every break that was taken out as a line feed: behind its scheme word, or,
+        where a later pass masked that too, at the start of what that pass changed."""
+        lines = masked.split("\n")
+        for number, places in self.at.items():
+            line, columns, seen = lines[number], [], None
+            last = max(line.rfind("***"), 0)  # no break behind it: at the end of the text it would be no line
+            for was, column, count in places:
+                if was is not seen:
+                    seen, front = was, _alike(was, line)
+                    back = _alike(was[front:][::-1], line[front:][::-1])
+                if column > front:
+                    column = len(line) - (len(was) - column) if len(was) - column <= back else front
+                columns.append((max(min(column, last), columns[-1][0] if columns else 0), count))
+            parts, done = [], 0
+            for column, count in columns:
+                parts += line[done:column], "\n" * count
+                done = column
+            lines[number] = "".join((*parts, line[done:]))
+        return "\n".join(lines)
+
+
+def _alike(one: str, other: str) -> int:
+    """How many characters two texts begin with in common."""
+    if one == other:
+        return len(one)
+    return next((at for at, (a, b) in enumerate(zip(one, other, strict=False)) if a != b), min(len(one), len(other)))
+
+
+def mask_lines(text: str) -> str:
+    """`mask_credentials(text)` with the line breaks put back that it takes out between `Bearer` or `Basic` and the word behind
+    it, so that the lines keep the numbers they have in the file. It hides exactly what `mask_credentials` hides: but for these
+    breaks the two are the same text. A carriage return without a line feed can still be lost, inside a value that is masked to
+    the end of its line, so a caller that needs the numbers compares the number of lines."""
+    taken = _TakenOut()
+    return taken.put_back(_passes(text, name=False, taken=taken))
+
+
 def _scheme_masked(match: re.Match) -> str:
     """The scheme word, its separator as written (a run of white space as one space) and `***`."""
     return f"{match.group(1)}{' ' if match.group(2).isspace() else match.group(2)}***"
@@ -494,10 +579,15 @@ def _scheme_masked(match: re.Match) -> str:
 
 @functools.lru_cache(maxsize=256)  # the rules that report one line each mask it
 def _masked(text: str, *, name: bool, wide: bool = True, member: bool = False) -> str:
-    """`member` is the reading of `mask_member`.
+    return _passes(text, name=name, wide=wide, member=member)
+
+
+def _passes(text: str, *, name: bool, wide: bool = True, member: bool = False, taken: _TakenOut | None = None) -> str:
+    """`member` is the reading of `mask_member`. `taken`, when given, is told the line breaks that are taken out.
     `wide` is the 1.40.0 reading. Without it the text is masked as 1.39.0 did, which `mask_location` uses for a text that
     becomes the location of a finding, and so a part of its fingerprint: a baseline written with 1.39.0 keeps matching."""
-    masked = text if name else _SCHEME.sub(lambda m: m.group(1) + " ***", text)
+    sub = re.Pattern.sub if taken is None else taken.sub
+    masked = text if name else sub(_SCHEME, lambda m: m.group(1) + " ***", text)
     masked = _mask_auth_headers(masked)
     # Program-scoped options first, on the commands as written: a value masked whole below may swallow a separator
     # and the next command's name (`--token x;docker login -p pw`), and must not hide that command's password.
@@ -526,9 +616,9 @@ def _masked(text: str, *, name: bool, wide: bool = True, member: bool = False) -
         masked = masked if closed == masked else _mask_commands(closed, True)
     if not ("+" in masked or "%" in masked):
         return masked
-    escaped = _SCHEME_ESCAPED.sub(_scheme_masked, masked)
+    escaped = sub(_SCHEME_ESCAPED, _scheme_masked, masked)
     for _ in range(8):  # a scheme word before another one is read once the inner token is masked; 31 characters hold six of them
-        again = _SCHEME_ESCAPED.sub(_scheme_masked, escaped)
+        again = sub(_SCHEME_ESCAPED, _scheme_masked, escaped)
         if again == escaped:
             break
         escaped = again

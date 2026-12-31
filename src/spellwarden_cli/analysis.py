@@ -4,9 +4,11 @@ model endpoint the user names (`model_client.py`), and the report gains one `ana
 once more with a fresh nonce (`analyzer.retry_request`) at `analyzer.RETRY_TEMPERATURE`, once at most, so a skill costs at most
 two calls; the entry then holds `retry_reason`, and the notice counts the skills asked once more. An endpoint error is never
 retried. Since 1.37.0 (P6-7) the instruction files, the hook commands and, under `--probe`, the texts of each MCP server are items
-of their own (`analysis_items.py`), each with an entry that names its `kind`; an entry without `kind` is a skill's, as before. The
-published rates are for skills only, so an entry with a `kind` is never `measured`. Imported only under `--analyze`, so a scan
-without it builds no request and imports no module of the model client.
+of their own (`analysis_items.py`), each with an entry that names its `kind`; an entry without `kind` is a skill's, as before. An
+entry is `measured` when the rates of its own kind were measured on its model (`measured_members`). Imported only under
+`--analyze`, so a scan without it builds no request and imports no module of the model client. With `AnalyzeOptions.form` `short`
+each skill is reviewed in small requests instead (`analysis_short.py`, `spellwarden_scan.short_review`); every other item is sent
+as above in either form.
 
 Advisory everywhere (owner decision idea:Q4): an analysis is never a finding, and its verdicts never change the exit code, a
 rule count or a `--fail-on` outcome. Since 2.0.0 a skill's entry holds `overall`, the model's judgement of the whole, which
@@ -34,7 +36,7 @@ import tempfile
 from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 
-from spellwarden_scan import analyzer
+from spellwarden_scan import analyzer, short_review
 from spellwarden_scan.evidence import mask_credentials, mask_name
 from spellwarden_scan.identity import LinkRefused, package_files, package_sha256
 from spellwarden_scan.package import TEXT_MAX
@@ -43,7 +45,7 @@ from spellwarden_cli import analysis_items, skill_identity
 from spellwarden_cli.analysis_items import AnalysisItem
 from spellwarden_cli.discover import Discovery, SkillPackage
 from spellwarden_cli.files import FILE_MAX
-from spellwarden_cli.output.text import ANALYSIS_UNMEASURED
+from spellwarden_cli.output.text import analysis_label, analysis_unrated
 from spellwarden_cli.report import Notice, ProbeReport, ReportFinding
 from spellwarden_cli.secret import Secret
 
@@ -76,12 +78,15 @@ def incomplete_analysis_is_scan_error(limit_code: str) -> bool:
 
 @dataclass(frozen=True)
 class AnalyzeOptions:
-    """The flags of `--analyze` (spec 11.3); `key` is SPELLWARDEN_MODEL_KEY, None when unset."""
+    """The flags of `--analyze` (spec 11.3); `key` is SPELLWARDEN_MODEL_KEY, None when unset. `form` is the form of the review of
+    the skills, one of `analyzer.FORMS`, always as the user chose it, and `variant` the prompt of the short one."""
     endpoint: str
     model: str
     key: Secret | None = field(default=None, repr=False)
     max_bytes: int = analyzer.ANALYZER_MAX_BYTES
     cache_dir: str | None = None
+    form: str = analyzer.NORMAL_FORM
+    variant: str = short_review.DEFAULT_VARIANT
 
 
 def _root(skill: SkillPackage) -> str:
@@ -170,10 +175,14 @@ def _kept_text(text: object, limit: int) -> bool:
 
 def _write_cache(path: str, package_hash: str, model: str, categories: list[dict],
                  version: str = analyzer.ANALYZER_VERSION, overall: dict | None = None) -> bool:
-    """Writes the cache file through a temporary file in its directory; False when the directory or the file cannot be
+    """Keeps one result of the normal form; False when it cannot be written."""
+    return _write_document(path, {"cache": CACHE_VERSION, "package_sha256": package_hash, "analyzer_version": version,
+                                  "model": model, "categories": categories, "overall": overall})
+
+
+def _write_document(path: str, document: dict) -> bool:
+    """Writes a cache file through a temporary file in its directory; False when the directory or the file cannot be
     written. A cache that cannot be kept never ends the scan (advisory, spec 11.3): the notice `model_assisted` says so."""
-    document = {"cache": CACHE_VERSION, "package_sha256": package_hash, "analyzer_version": version, "model": model,
-                "categories": categories, "overall": overall}
     name = None
     try:
         os.makedirs(os.path.dirname(path), exist_ok=True)
@@ -194,21 +203,21 @@ def _write_cache(path: str, package_hash: str, model: str, categories: list[dict
 
 
 def _entry(skill: SkillPackage, package_hash: str | None, options: AnalyzeOptions, status: str, **extra) -> dict:
-    measured = analyzer.is_measured(options.model)
     entry = {"skill": skill.path, "skill_file": skill.as_written(skill.engine_key()), "status": status,
-             "package_sha256": package_hash,
-             "analyzer_version": analyzer.ANALYZER_VERSION, "model": options.model, "measured": measured is not None,
-             "measured_on": measured_name(measured), "way": WAY, "run_id": None, "finished_at": None, "cached": False,
-             "categories": []}
+             "package_sha256": package_hash, "analyzer_version": analyzer.kind_version(analyzer.SKILL_KIND, options.form),
+             "model": options.model, **measured_members(options.model, form=options.form, variant=options.variant),
+             "way": WAY, "run_id": None, "finished_at": None, "cached": False, "categories": []}
     entry.update(extra)
     return entry
 
 
-def measured_name(key: str | None) -> str | None:
-    """The model the rates were measured on, as spec 6.4's `measured_on` names it (the entry's display name)."""
-    if key is None:
-        return None
-    return analyzer.MEASURED_MODELS[key].get("name", key)
+def measured_members(model: str, *, kind: str = analyzer.SKILL_KIND, form: str = analyzer.NORMAL_FORM,
+                     variant: str | None = None) -> dict:
+    """The entry's members `measured`, whether the published rates of this kind, form and prompt variant hold for `model`, and
+    `measured_on`, the model they were measured on by its display name (its key when it has none), else None."""
+    key = analyzer.is_measured(model, kind, form, variant)
+    rates = analyzer.measured_entry(model, kind, form, variant) or {}
+    return {"measured": key is not None, "measured_on": rates.get("name", key)}
 
 
 def _with_rules(categories: list[dict], found: dict[str, bool], skill: SkillPackage) -> list[dict]:
@@ -329,11 +338,16 @@ def analyse(found: Discovery, findings: Sequence[ReportFinding], options: Analyz
         def client_factory(opts: AnalyzeOptions):
             return model_client.ModelClient(opts.endpoint, opts.model, opts.key)
 
+    if options.form == analyzer.SHORT_FORM:
+        from spellwarden_cli import analysis_short  # here: only a review in the short form imports it
+
     client = client_factory(options)
     open_ids: dict[str, set[str]] = {}
+    open_rows: dict[str, list[ReportFinding]] = {}
     for item in findings:
         if not item.suppressed:
             open_ids.setdefault(item.item, set()).add(item.finding.rule_id)
+            open_rows.setdefault(item.item, []).append(item)
     entries: list[dict] = []
     unwritten: list[str] = []  # the skills whose result the cache directory could not keep
     for skill in sorted(found.skills, key=lambda one: one.path):
@@ -341,6 +355,11 @@ def analyse(found: Discovery, findings: Sequence[ReportFinding], options: Analyz
         reported = _reported_identity(found, skill)  # what the entry says
         rules = analyzer.rules_found(open_ids.get(skill.path, ()))
         unread = _unread(found, skill, errors, refused, text_limited, time_limited, content_limited)
+        if options.form == analyzer.SHORT_FORM:
+            entries.append(analysis_short.entry(skill, open_rows.get(skill.path, ()), unread, options, client, rules, notices,
+                                                errors, unwritten, reported=reported,
+                                                content_limit=(content_limited or {}).get(skill.path)))
+            continue
         # before the cache and the request: nothing is sent for a skill the rules did not judge or whose skill file was not read
         first = next((one for one in unread.items() if one[1] not in _UNREAD_WORDS or one[0].casefold() == "skill.md"), None)
         if first is not None:
@@ -409,24 +428,29 @@ def _item_members(item: AnalysisItem, options: AnalyzeOptions) -> dict:
     """The members of every entry of an item that is no skill, before its status."""
     return {"kind": item.kind, "item": item.item, "skill": "", "location": {"path": item.path, "line": item.line}, "status": "",
             "package_sha256": None, "content_sha256": None, "analyzer_version": analyzer.kind_version(item.kind),
-            "model": options.model, "measured": False, "measured_on": None, "way": WAY, "run_id": None, "finished_at": None,
-            "cached": False, "categories": [],
+            "model": options.model, **measured_members(options.model, kind=item.kind), "way": WAY, "run_id": None,
+            "finished_at": None, "cached": False, "categories": [],
             **{name: list(value) if isinstance(value, list) else value for name, value in item.extra.items()}}
 
 
+def _failed_notice(name: str, error: str) -> Notice:
+    """The notice of an item whose content raised `error`: the type of the error only, because its text can hold the content."""
+    return Notice("analysis_incomplete", name,
+                  f"Not analysed: the analyzer failed on this item ({error}). The scan's findings do not depend on it. "
+                  "Please report it: https://github.com/spellwarden-ai/spellwarden/issues")
+
+
 def _item_failed(item: AnalysisItem, options: AnalyzeOptions, error: str, notices: list[Notice]) -> dict:
-    """The entry of an item whose content raised `error`, the type only (its text can hold the content), and its notice."""
-    notices.append(Notice("analysis_incomplete", item.item,
-                          f"Not analysed: the analyzer failed on this item ({error}). The scan's findings do not depend on it. "
-                          "Please report it: https://github.com/spellwarden-ai/spellwarden/issues"))
+    """The entry of an item whose content raised `error`, and its notice."""
+    notices.append(_failed_notice(item.item, error))
     return {**_item_members(item, options), "status": "not_analyzed", "reason": "item_failed"}
 
 
 def _item_entry(item: AnalysisItem, options: AnalyzeOptions, client, rules: dict[str, bool], notices: list[Notice],
                 errors: list[Notice], unwritten: list[str]) -> dict:
     """P6-7: the `analysis` entry of an item that is no skill. `skill` is the empty string, which names no skill (a skill at the
-    scan root is "."), so a reader that knows skills only cannot take it for one; `measured` is always false. A limit reached in
-    what a remote server sent is a notice whatever `incomplete_analysis_is_scan_error` answers (docs/limits.md)."""
+    scan root is "."), so a reader that knows skills only cannot take it for one. A limit reached in what
+    a remote server sent is a notice whatever `incomplete_analysis_is_scan_error` answers (docs/limits.md)."""
     version = analyzer.kind_version(item.kind)
     entry = _item_members(item, options)
 
@@ -506,11 +530,16 @@ def _call(skill: SkillPackage, package_hash: str | None, options: AnalyzeOptions
     return _entry(skill, reported, options, "analyzed", categories=_with_rules(categories, rules, skill), **told)
 
 
-def _ask(client, request: analyzer.AnalyzerRequest, options: AnalyzeOptions) -> tuple[str, list[dict], dict]:
+def _ask(client, request: analyzer.AnalyzerRequest | short_review.ShortRequest, options: AnalyzeOptions, *,
+         reader=analyzer) -> tuple[str, list[dict], dict]:
     """One request of any kind, and its one retry: the status, the categories of an analysed reply as `CategoryVerdict.to_dict()`
-    writes them, and the entry's members that say why (`reason`, `endpoint`, `retry_reason`)."""
+    writes them, and the entry's members that say why (`reason`, `endpoint`, `retry_reason`; the last one is there exactly when
+    the model was asked twice). `reader` is the module of the request's form, which reads the reply (`parse_reply`) and makes the
+    second request (`retry_request`). A form whose answers have no end that a cut would take away says so with
+    `CUT_ANSWER_COUNTS = False`: of it no reply that stopped at the output limit counts, whatever its checks say."""
     from spellwarden_cli.model_client import ModelError
 
+    cut_counts = getattr(reader, "CUT_ANSWER_COUNTS", True)
     retried: dict = {}  # P5-2: `retry_reason`, the first reply's reason, only when the analyzer asked once more
     for attempt in range(1 + analyzer.MAX_RETRIES):
         try:
@@ -527,14 +556,15 @@ def _ask(client, request: analyzer.AnalyzerRequest, options: AnalyzeOptions) -> 
         stopped = getattr(reply, "stopped", False)
         if options.key is not None and options.key.value:  # a model that repeats the key: it never reaches a report or the cache
             reply = reply.replace(options.key.value, "***")
-        result = analyzer.parse_reply(reply, request)
+        result = reader.parse_reply(reply, request)
+        void = stopped and not cut_counts
         # Every check of a cut answer is the measured one, its retry too: only the reason is said in plain words.
-        reason = "answer_cut" if stopped and result.status != "analyzed" else result.reason
-        if attempt == analyzer.MAX_RETRIES or not analyzer.should_retry(result):
+        reason = "answer_cut" if void or stopped and result.status != "analyzed" else result.reason
+        if attempt == analyzer.MAX_RETRIES or not (void or analyzer.should_retry(result)):
             break
         retried = {"retry_reason": reason}
-        request = analyzer.retry_request(request)
-    if result.status != "analyzed":
+        request = reader.retry_request(request)
+    if void or result.status != "analyzed":
         return "no_verdict", [], {"reason": reason, **retried}
     whole = {"overall": result.overall.to_dict()} if result.overall is not None else {}
     return "analyzed", [category.to_dict() for category in result.categories], {**whole, **retried}
@@ -558,22 +588,37 @@ def _counted(entries: Sequence[dict]) -> str:
 def summary_notice(entries: Sequence[dict], options: AnalyzeOptions, *, cache_unwritable: bool = False) -> Notice:
     """The notice `model_assisted` (spec 11.3, 4.10): what was analysed by which model, how many skills were asked once more
     (P5-2), that it is advisory, the measured label and the guide; with `cache_unwritable`, that the directory of
-    `--analyze-cache` could not be written. The other kinds (1.37.0) have a sentence of their own, which says that no rate was
-    measured on them; so have the prompts and answers the endpoint cut, with the way out."""
+    `--analyze-cache` could not be written. The other kinds (1.37.0) have a sentence of their own, which names the ones
+    without a published rate and, for a kind with one, says why this model's results are not measured; so have the
+    prompts and answers the endpoint cut, with the way out. In the short form it names the form, its version and variant, says how
+    many calls the skills took, and that the other kinds were reviewed in the normal form."""
     skills = [entry for entry in entries if "kind" not in entry]
-    label = analyzer.measured_label(options.model)
+    label = analyzer.measured_label(options.model, form=options.form, variant=options.variant)
+    short = options.form == analyzer.SHORT_FORM
+    name, calls = options.model, ""
+    if short:
+        name += f", short form {analyzer.kind_version(analyzer.SKILL_KIND, options.form)}, variant {options.variant}"
+        count = sum(entry["asked"]["calls"] for entry in skills)
+        calls = f" in {count:,} {'call' if count == 1 else 'calls'}"
 
     def analysed(group: Sequence[dict]) -> int:
         return sum(1 for entry in group if entry["status"] == "analyzed")
 
-    message = (f"Model-assisted analyzer ({options.model}): {analysed(skills)} of {len(skills)} skills analysed, "
+    message = (f"Model-assisted analyzer ({name}): {analysed(skills)} of {len(skills)} skills analysed{calls}, "
                f"{_counted(skills)}. Advisory: its verdicts never change the exit code.")
     others = [entry for entry in entries if "kind" in entry]
     if others:
         groups = [(words, [entry for entry in others if entry["kind"] == kind]) for kind, words in KIND_WORDS.items()]
         message += (" Beside the skills: " + ", ".join(f"{analysed(group)} of {len(group)} {words[len(group) != 1]}"
                                                        for words, group in groups if group)
-                    + f" analysed, {_counted(others)}. These results are {ANALYSIS_UNMEASURED}.")
+                    + f" analysed, {_counted(others)}.")
+        if short:
+            message += " The items beside the skills were reviewed in the normal form."
+        if unrated := analysis_unrated({entry["kind"] for entry in others}):
+            message += f" These results are {unrated}."
+        for _, group in groups:  # one label for each kind: every entry of a scan has the same model
+            if group and (unlike := analysis_label(group[0])):
+                message += f" {unlike}"
     reasons = [entry.get("reason") for entry in entries]
     if "prompt_cut" in reasons:
         message += (f" The endpoint read only part of {reasons.count('prompt_cut')} of the prompts (prompt_cut): give the "

@@ -27,9 +27,12 @@ from spellwarden_cli.output import report_link as report_forms
 from spellwarden_cli.output import reviewed as reviewed_view
 from spellwarden_cli.output.dependencies import advisory_url, advisory_words, inspected_line, lookup_line
 from spellwarden_cli.output.text import (
+    analysis_form,
+    analysis_given,
     analysis_kind,
     analysis_name,
     analysis_not_read,
+    category_confidence,
     client_lines,
     in_part,
     files_not_sent,
@@ -331,15 +334,16 @@ def _analysis(report: Report) -> list[str]:
     for entry in report.analysis:
         name = f"<code>{_e(analysis_name(entry))}</code>{_e(analysis_kind(entry))}"  # P6-7: the kind of an item that is no skill
         unseen = [f"<p>{_e(said)}</p>" for said in analysis_not_read(entry)]
-        unseen += [f"<p>{_e(said)}</p>" for said in files_not_sent(entry)]
+        unseen += [f"<p>{_e(said)}</p>" for said in (*files_not_sent(entry), *analysis_given(entry))]
+        form = _e(analysis_form(entry))
         if entry["status"] != "analyzed" and not read_in_part(entry):
-            parts.append(f"<p>{name}: {_e(entry['status'])} ({_e(not_done_why(entry))})"
+            parts.append(f"<p>{name}: {_e(entry['status'])} ({_e(not_done_why(entry))}){form}"
                          f"{_e(retried(entry))}</p>")
             parts += unseen
             continue
         cached = ", cached" if entry["cached"] else ""
         done = "analysed in part" if read_in_part(entry) else "analysed"
-        parts.append(f"<p>{name}: {done} by {_e(entry['model'])}{cached}{_e(retried(entry))}</p>")
+        parts.append(f"<p>{name}: {done} by {_e(entry['model'])}{form}{cached}{_e(retried(entry))}</p>")
         if entry.get("overall"):
             parts.append(f"<p>{_e(overall_words(entry))}: {_e(entry['overall']['summary'])}</p>")
         parts += unseen
@@ -352,7 +356,8 @@ def _analysis(report: Report) -> list[str]:
             spans = "".join(f"<br><code>{_e(span['path'])}:{_e(span['line'])}</code> {_e(span['text'])}"
                             for span in category["spans"])
             more = f"<br>{category['spans_left_out']} more spans were not kept" if category["spans_left_out"] else ""
-            parts.append(f"<li>{_e(category['id'])} ({_e(category['confidence'])}): {_e(category['summary'])}{spans}{more}</li>")
+            parts.append(f"<li>{_e(category['id'])}{_e(category_confidence(entry, category))}: {_e(category['summary'])}"
+                         f"{spans}{more}</li>")
         parts.append("</ul>")
     return parts
 

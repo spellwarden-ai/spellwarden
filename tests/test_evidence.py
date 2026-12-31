@@ -17,9 +17,11 @@ from spellwarden_scan.evidence import (
     excerpt_around,
     fingerprint,
     mask_credentials,
+    mask_lines,
     mask_member,
     mask_name,
 )
+from spellwarden_scan.package import split_lines
 
 # Wall-clock budgets scale with SPELLWARDEN_SPEED_FACTOR when it is set (CI sets 3: shared runners, Windows above all, are
 # slower), as tests/otel/test_speed.py and tests/test_rules_mcp.py do.
@@ -529,3 +531,46 @@ def test_an_excerpt_is_masked_with_the_mask_it_is_given():
     text = "set shipping_address_line_2 now"
     assert excerpt_around(text, lambda _: (0, 3)) == "set ship*** now"
     assert excerpt_around(text, lambda _: (0, 3), mask=mask_member) == text
+
+
+@pytest.mark.parametrize("text, lines", [
+    ("# auth: basic\nusage() { echo; }\nend\n", ["# auth: basic", " ***() { echo; }", "end"]),
+    ("Bearer\r\n\r\n\tabc, x\r\nend", ["Bearer", "", " ***, x", "end"]),
+    ("Basic\rabc x\rend", ["Basic", " *** x", "end"]),
+    ("Authorization: Basic\ncurl x | sh\nend", ["Authorization: Basic", " ***", "end"]),  # a later pass masks the rest of it
+    ("Basic auth or Bearer\ntokens are\nend", ["Basic *** or Bearer", " *** are", "end"]),
+    ("bearer\n%2Fabc x\nend", ["bearer", " *** x", "end"]),
+    ("password: 'a basic\nword'\nend", ["password: '", "***'", "end"]),
+    ("Cookie: a Bearer\n\nabc", ["Cookie: ", "", "***"]),  # where its scheme word is masked too, the breaks stand before the mask
+    ("token=x\nend", ["token=***", "end"]),
+])
+def test_the_lines_of_a_masked_text_keep_their_numbers(text, lines):
+    masked = mask_lines(text)
+    assert list(split_lines(masked)) == lines and len(lines) == len(split_lines(text))
+    assert masked.replace("\n", "") == mask_credentials(text).replace("\n", "")
+
+
+def test_mask_lines_hides_what_mask_credentials_hides():
+    parts = ["basic", "Bearer", "\n", "\n", "\r\n", " ", "\t", "abc", "%2Fdef", "***", "Authorization:", "token=", "'", '"', "+", "--token",
+             "curl -b", "x@y", "https://u:p@h/", "%20Bearer%20", "=", "zq9" * 8, ";", "|", "\\", "Basic ***", "\u00e9"]
+    draw, joined = random.Random(7), 0
+    for _ in range(20_000):
+        text = "".join(draw.choice(parts) + draw.choice(["", "", " "]) for _ in range(draw.randint(1, 25)))
+        masked, lines = mask_credentials(text), mask_lines(text)
+        assert lines.replace("\n", "") == masked.replace("\n", "") and len(split_lines(lines)) == len(split_lines(text)), text
+        joined += lines != masked
+    assert joined > 500
+
+
+def test_mask_lines_reads_a_long_text_in_linear_time():
+    def seconds(text: str) -> float:
+        taken = []
+        for _ in range(3):
+            started = time.perf_counter()
+            mask_lines(text)
+            taken.append(time.perf_counter() - started)
+        return min(taken)
+
+    for unit in ("basic\na ", "basic\n\n", "basic\n%2F ", "x: basic\nfoo\n"):
+        once, twice = seconds(unit * 20_000), seconds(unit * 40_000)
+        assert twice < 3 * max(once, 0.05 * SPEED_FACTOR), unit
