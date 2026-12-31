@@ -389,7 +389,7 @@ def _analyze_options(args: argparse.Namespace, key: Secret | None, flag: str = "
 
     return analysis.AnalyzeOptions(endpoint=args.model_endpoint, model=args.model, key=key,
                                    max_bytes=args.analyze_max_bytes or analysis.analyzer.ANALYZER_MAX_BYTES,
-                                   cache_dir=args.analyze_cache, **({} if form == "normal" else {"form": form}))
+                                   cache_dir=args.analyze_cache, form=form)
 
 
 def _request_opts_out(root: str) -> bool:
