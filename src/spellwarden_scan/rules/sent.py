@@ -18,11 +18,12 @@ import re
 from bisect import bisect_right
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, replace
+from itertools import chain
 
 from spellwarden_scan.deadline import Meter
 from spellwarden_scan.package import Package
 from spellwarden_scan.rules import attack_text as at
-from spellwarden_scan.rules import drop_hosts, flow, textmap, textread
+from spellwarden_scan.rules import drop_hosts, flow, spelled_words, textmap, textread
 from spellwarden_scan.rules.may_match import Sought
 from spellwarden_scan.rules.web_call import NAMES as _NAMES
 from spellwarden_scan.rules.web_call import SENDERS, STARTERS, Call, bare_address, call_of, host_of
@@ -670,12 +671,13 @@ def _spoken(package: Package) -> Iterator[tuple[str, int, str | None, bool]]:
     for unit in package.text_files:
         if package.meter is not None:
             package.meter.tick(len(unit.text), unit.path)
-        if not _SPOKEN.matches(unit.text):
+        whole = spelled_words.in_pages(package).get(unit.path, [])  # with the name of each program in one piece
+        if not _SPOKEN.matches(unit.text) and not (whole and _SPOKEN.matches("\n".join(whole))):
             continue
         document = package._is_markdown(unit.path)
-        lines = unit.lines
         count = 0
-        for number, line in enumerate(lines, 1):
+        for lines, number, line in chain(((unit.lines, number, line) for number, line in enumerate(unit.lines, 1)),
+                                         ((whole, number, line) for number, line in enumerate(whole, 1) if line != unit.lines[number - 1])):
             if not _SPOKEN.matches(line) or not document and at.whole_comment(line, unit.path):
                 continue
             reached = 0

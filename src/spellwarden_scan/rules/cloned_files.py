@@ -52,6 +52,11 @@ def _plain(name: str) -> str:
     return re.sub(r"[\W_]+", "", name.lower())
 
 
+def same_skill(own: str, name: str) -> bool:
+    """Whether a repository or a skill of this name is the skill itself, whose `own_name` is given."""
+    return len(own) > 3 and _plain(name) in (own, f"{own}skill", f"{own}skills", f"skill{own}", f"{own.removesuffix('skill')}")
+
+
 @dataclass(frozen=True)
 class Hit:
     path: str
@@ -436,8 +441,7 @@ def hits(package: Package) -> Iterator[Hit]:
             tell(clone, f"is held by the beginning of a commit hash only, which a branch can have as its name, and what it holds is used {where}", "short")
     own = own_name(package)
     for clone, hit in told:
-        leaf = _plain(re.split(r"[/:]", hit.address.partition("#")[0].rstrip("/"))[-1].removesuffix(".git"))
-        same = len(own) > 3 and leaf in (own, f"{own}skill", f"{own}skills", f"skill{own}", f"{own.removesuffix('skill')}")
+        same = same_skill(own, re.split(r"[/:]", hit.address.partition("#")[0].rstrip("/"))[-1].removesuffix(".git"))
         yield replace(hit, mild=hit.kind not in LOW and (same or clone.unread))
 
 

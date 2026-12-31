@@ -113,6 +113,13 @@ def shown(text: str) -> str:
     return _HOLE.sub(lambda match: "$" + (match[1].lstrip(SAFE) or "value"), text)
 
 
+def between_braces(text: str) -> str:
+    """A text whose unknown parts are written `${name}`, so that a shell sees where each of them ends; empty for one that has none beside a letter."""
+    if not any(text[at.end():at.end() + 1].isalnum() for at in _HOLE.finditer(text)):
+        return ""
+    return _HOLE.sub(lambda match: "${" + (re.sub(r"\W", "_", match[1].lstrip(SAFE)) or "value") + "}", text)
+
+
 def unknown_parts(text: str) -> list[str]:
     """The names of the unknown parts of a text, without those that were quoted for the shell or are numbers."""
     return [match[1] for match in _HOLE.finditer(text) if not match[1].startswith(SAFE)]

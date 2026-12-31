@@ -14,7 +14,7 @@ from __future__ import annotations
 import re
 from bisect import bisect_right
 from collections.abc import Iterator
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from itertools import chain, islice
 from typing import Any
 
@@ -44,6 +44,7 @@ def _can_run(text: str) -> bool:
 class Command:
     line: int
     text: str
+    parts: str = field(default="", compare=False)  # the text with what the program puts in between braces, where a letter follows such a part
 
 
 class Commands(list[Command]):
@@ -114,7 +115,7 @@ def commands(held: Read) -> Iterator[Command]:
     for run in held.runs:
         if run.kind in ("shell", "args"):
             for line, text in run.texts:
-                yield Command(held.line or line, program_values.shown(text))
+                yield Command(held.line or line, program_values.shown(text), program_values.between_braces(text))
 
 
 def place(package: Package, path: str, line: int, text: str, document: bool) -> attack_text.Place:
@@ -253,6 +254,27 @@ def programs(package: Package) -> list[Read]:
     return held
 
 
+def _as_a_shell_reads(package: Package, held: tuple[tuple[Read, Command], ...]) -> Iterator[tuple[Read, Command]]:
+    """The commands and rows that hold a word a shell reads in another way than it is written: of the programs, whose commands are `held`, the name of a
+    program in pieces (`attack_text.with_whole_names`), of shell texts each such word (`spelled_words`)."""
+    cut = spelled_words.cuts(package)
+    for source in textmap.sources(package):
+        if source.lang == "bash":
+            yield from ((Read(source, (), 0), Command(line, row)) for line, row in spelled_words.of(source, steps_of(source)[0] if "$" in source.text else None, cut))
+    for each, command in held:
+        if "$" in command.text and each.source.kind != "rows":  # the rows of PowerShell and batch files are no shell's
+            source = _source(command.parts or command.text, "bash", command.line, package.meter, each.source.path)
+            rows, apart = attack_text.with_whole_names(source, None, cut)
+            if rows:
+                yield each, Command(command.line, "\n".join(rows.get(row, line) for row, line in enumerate(source.text.split("\n"))))
+            yield from ((each, Command(command.line, text)) for _line, text in apart)
+    for block in package.code_blocks:  # one that names no language: an agent runs it all the same
+        if not block.language and "$" in block.text and textmap._block_reading(block) is None:
+            source = _source(block.text, "bash", block.first_line, package.meter, block.path)
+            rows, apart = attack_text.with_whole_names(source, None, cut)
+            yield from ((Read(source, (), 0), Command(line, text)) for line, text in (*((block.first_line + row, text) for row, text in sorted(rows.items())), *apart))
+
+
 def given(package: Package) -> list[tuple[Read, Command]]:
     """The commands of the programs of a package that other rules read, each with its program, those that programs of other languages start
     (`other_programs`), and the texts its shell scripts decode and run (`decoded_shell`). One that has no room is left out, and
@@ -288,16 +310,15 @@ def given(package: Package) -> list[tuple[Read, Command]]:
                         held.append((program, Command(each_one.line, each_one.text)))
             if kind and started.past:
                 out[unit.path, started.past] = None
-        for source in textmap.sources(package):
-            for line, row in spelled_words.of(source) if source.lang == "bash" else ():
-                key = (source.path, line, row)
-                if key not in seen:
-                    seen.add(key)
-                    if len(row) > left:
-                        out[key[:2]] = None
-                        continue
-                    left -= len(row)
-                    held.append((Read(source, (), 0), Command(line, row)))
+        for each, command in _as_a_shell_reads(package, tuple(held)):
+            key = (each.source.path, command.line, command.text)
+            if key not in seen:
+                seen.add(key)
+                if len(command.text) > left:
+                    out[key[:2]] = None
+                    continue
+                left -= len(command.text)
+                held.append((each, command))
         if in_full(package):  # a view of decoded texts holds them itself
             from spellwarden_scan.rules import decoded_shell  # here: it reads commands with this module
 

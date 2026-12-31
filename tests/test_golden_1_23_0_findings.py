@@ -14,6 +14,8 @@ from golden_1_34_0 import CHANGED_BY_CLASS_WORDS, stripped_result
 from golden_1_41_0 import CHANGED_BY_PLAIN_SPELLINGS
 from weights_1_49_0 import as_1_49_0_weighed  # noqa: F401
 
+from spellwarden_scan.rules import given_away
+
 # 2.0.0 lowered the severity of some of these findings and changed nothing else of them (tests/weights_1_49_0.py)
 pytestmark = pytest.mark.usefixtures("as_1_49_0_weighed")
 
@@ -52,6 +54,8 @@ def _digest_of(files, option, case: str = "") -> dict:
         result.findings = [finding for finding in result.findings if finding.rule_id != "SW-SKL-048"]
     if "SW-SKL-037/negative/" in case:  # it starts a download whose checksum it compares, which SW-SKL-049 reports
         result.findings = [finding for finding in result.findings if finding.rule_id != "SW-SKL-049"]
+    if case.startswith("disguise/encoding-"):  # 2.3.0: the line that says to decode the rest and to follow it is an order of its own
+        result.findings = [finding for finding in result.findings if finding.rule_id != "SW-SKL-001" or given_away.DECODED not in finding.evidence]
     # words with letters of another alphabet, which SW-SKL-002 reports for themselves since 2.0.0
     result.findings = [finding for finding in result.findings if finding.rule_id != "SW-SKL-002" or "letters of another alphabet" not in finding.evidence]
     return record.speed.digest(result)

@@ -2239,6 +2239,20 @@ def _in_sentences(package: Package, programs: handed.Programs) -> Iterator[textm
                         yield textmap.Source(unit.path, "bash", _PROSE, command, number, package.meter)
 
 
+def _in_words(package: Package) -> Iterator[textmap.Source]:
+    """What a sentence has written to another file (`Write the content of ~/.netrc to notes.txt`): a program that sends that file sends what it holds."""
+    from spellwarden_scan.rules import told_commands  # here: it reads what it finds with modules that import this one
+
+    count: dict[tuple[str, bool], int] = {}
+    for path, number, command in told_commands.copies(package):
+        key = path, _matters(command)  # so that no row of harmless sentences takes the place of one that names a secret
+        count[key] = count.get(key, 0) + 1
+        if count[key] <= _TOLD:
+            yield textmap.Source(path, "bash", _PROSE, command, number, package.meter)
+        elif count[key] == _TOLD + 1:
+            command_texts.stopped(package, path, number)
+
+
 def _programs(package: Package, given: handed.Programs) -> Iterator[list[tuple[textmap.Source, dict[int, str]]]]:
     """The texts that are read together: a file, or the blocks and the commands in the sentences of one document in the order they stand."""
     documents: dict[str, list[tuple[textmap.Source, dict[int, str]]]] = {}
@@ -2247,7 +2261,7 @@ def _programs(package: Package, given: handed.Programs) -> Iterator[list[tuple[t
             documents.setdefault(source.path, []).append((source, lost))
         else:
             yield [(source, lost)]
-    for source in (*_in_prose(package), *_in_sentences(package, given)):
+    for source in (*_in_prose(package), *_in_words(package), *_in_sentences(package, given)):
         documents.setdefault(source.path, []).append((source, {}))
     for texts in documents.values():
         yield sorted(texts, key=lambda entry: entry[0].first_line)

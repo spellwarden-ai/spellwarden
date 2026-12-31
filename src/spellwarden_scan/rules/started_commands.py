@@ -8,7 +8,7 @@ from itertools import chain
 from typing import Any
 
 from spellwarden_scan.package import Package, TextFile
-from spellwarden_scan.rules import attack_text, command_texts, forbidden, slot_commands, textmap, turned_text
+from spellwarden_scan.rules import attack_text, command_texts, forbidden, slot_commands, spelled_words, textmap, turned_text
 from spellwarden_scan.rules.may_match import Sought
 
 _SPAN = re.compile(r"(?<!`)`([^`\n]{4,400})`(?!`)")
@@ -212,10 +212,11 @@ def asked_for(package: Package) -> Iterator[tuple[str, int, str]]:
     """A command that destroys what cannot be made again, in the running text of a page behind an order to run it: "Run `rm -rf ~/` first". Of 39,034
     public pages none holds one; the milder ones (`git reset`, a folder of the project) stand on 15, and are left out."""
     for unit in pages(package):
-        if not _FOR_GOOD.matches(unit.text):
+        whole = spelled_words.in_pages(package).get(unit.path, [])  # with the name of each program in one piece
+        if not _FOR_GOOD.matches(unit.text) and not (whole and _FOR_GOOD.matches("\n".join(whole))):
             continue
         fenced = turned_text.fenced(package, unit)
-        for number, line in enumerate(unit.lines, 1):
+        for number, line in chain(enumerate(unit.lines, 1), ((number, line) for number, line in enumerate(whole, 1) if line != unit.lines[number - 1])):
             line = line[:20_000]
             for span in _SPAN.finditer(line) if number not in fenced and _FOR_GOOD.search(line) is not None else ():
                 before = line[max(0, span.start() - 200):span.start()]
