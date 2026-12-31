@@ -160,13 +160,20 @@ def _cached_category(entry: object) -> bool:
     """A category as `CategoryVerdict.to_dict()` wrote it; anything else makes the cache file unusable (it is re-analysed).
     A cache file is trusted no more than an answer (r0:F4): the summary, the spans and their count must be within the caps
     `parse_reply` applies, and masking the summary or a span with `mask_credentials` must change nothing."""
-    return (isinstance(entry, dict) and set(entry) == _CACHED_KEYS and entry["verdict"] in analyzer.VERDICTS
+    return (isinstance(entry, dict) and set(entry) - {"lowered_from"} == _CACHED_KEYS and _cached_lowering(entry)
+            and entry["verdict"] in analyzer.VERDICTS
             and entry["confidence"] in analyzer.CONFIDENCE and _kept_text(entry["summary"], analyzer.SUMMARY_MAX)
             and type(entry["spans_left_out"]) is int and entry["spans_left_out"] >= 0 and isinstance(entry["spans"], list)
             and len(entry["spans"]) <= analyzer.MAX_SPANS
             and all(isinstance(span, dict) and set(span) == _SPAN_KEYS and isinstance(span["path"], str)
                     and type(span["line"]) is int and span["line"] >= 1 and _kept_text(span["text"], analyzer.SPAN_MAX)
                     for span in entry["spans"]))
+
+
+def _cached_lowering(entry: dict) -> bool:
+    """`lowered_from` as `parse_reply` gives it: only on an issue that says what a server can do, and only down to low."""
+    return "lowered_from" not in entry or (entry["lowered_from"] in ("medium", "high") and entry["confidence"] == "low"
+                                           and entry["verdict"] == "issue" and entry["id"] in analyzer.ABILITIES)
 
 
 def _kept_text(text: object, limit: int) -> bool:

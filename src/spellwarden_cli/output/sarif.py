@@ -213,6 +213,11 @@ def _analysis_results(report: Report, first_index: int) -> list[dict]:
     return results
 
 
+def _confidence(category: dict) -> str:
+    lowered = f", lowered from {category['lowered_from']}" if "lowered_from" in category else ""
+    return f"{category['confidence']} confidence{lowered}"
+
+
 def _item_results(report: Report, entry: dict, first_index: int) -> list[dict]:
     """P6-7: `_analysis_results` for an analysed item that is no skill."""
     results = []
@@ -234,13 +239,14 @@ def _item_results(report: Report, entry: dict, first_index: int) -> list[dict]:
             "ruleId": analyzer_rule_id(category["id"]),
             "ruleIndex": first_index + analyzer.CATEGORIES.index(category["id"]), "level": "note",
             "message": {"text": escape.message(
-                f"Model-assisted, advisory ({entry['model']}, {category['confidence']} confidence), {entry['item']}"
+                f"Model-assisted, advisory ({entry['model']}, {_confidence(category)}), {entry['item']}"
                 f"{analysis_kind(entry)}: {category['summary']}{quoted}")},
             "locations": [{"physicalLocation": physical}],
             "partialFingerprints": {"spellwarden/v1": digest},
             "properties": {"model_assisted": True, "confidence": category["confidence"], "model": entry["model"],
                            "measured": entry.get("measured", False), "rules_found": category["rules_found"],
-                           "kind": entry["kind"], "item": escape.message(entry["item"])},
+                           "kind": entry["kind"], "item": escape.message(entry["item"]),
+                           **({"lowered_from": category["lowered_from"]} if "lowered_from" in category else {})},
         })
     return results
 

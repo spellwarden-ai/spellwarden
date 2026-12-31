@@ -63,7 +63,8 @@ def test_the_measured_rates_are_published_with_the_other_figures_and_the_conditi
                    "source-disjoint MaliciousSkillBench test split, a set no tuning had seen", '"Unmeasured model"',
                    "`measured: true`"):
         assert needle in bullet, needle
-    rows = {line.split(" | ")[0].lstrip("| "): line for line in text.splitlines() if line.startswith("| ") and "%" in line}
+    skills = text[:text.index("Measured rates of MCP servers\n")]
+    rows = {line.split(" | ")[0].lstrip("| "): line for line in skills.splitlines() if line.startswith("| ") and "%" in line}
     assert len(rows) == 6
     both = (f"{100 * local['detection_rate']:.1f}% (232 of 839; 24.7% to 30.8%)", f"{100 * local['false_positive_rate']:.1f}% (52 of 545; 7.3% to 12.3%)")
     assert " | ".join(both) in rows["gpt-oss-20b on a local machine"]
@@ -240,7 +241,7 @@ def test_the_short_form_is_described():
     text = short_form()
     parts = analyzer.ANALYZER_MAX_BYTES // short_review.PART_BYTES
     version = analyzer.kind_version(analyzer.SKILL_KIND, analyzer.SHORT_FORM)
-    assert version == "short-1" and not analyzer.MEASURED_BY_KIND  # with a rate the page must give it
+    assert version == "short-1" and ("skill", "short") not in analyzer.MEASURED_BY_KIND  # with a rate the page must give it
     for needle in ("`--analyze-form short`", "`SPELLWARDEN_ANALYZE_FORM`", "`analyze_form: short`",
                    "never chosen by the name of the model", f"`{version}`", "no published rate",
                    f"at most {short_review.PART_BYTES:,} bytes", f"at most {parts} requests",
@@ -263,7 +264,7 @@ def test_the_flag_of_the_short_form_is_named_beside_the_others():
 def test_the_section_says_what_the_entries_of_each_form_and_kind_hold():
     """No kind is said to be unmeasured for good, and the results of the two forms are kept apart."""
     text = " ".join(section("### Model-assisted analyzer: `--analyze`").split())
-    for needle in ("`form` (`short`), `variant` and `asked`", "only when its kind has published rates", "none has any yet",
+    for needle in ("`form` (`short`), `variant` and `asked`", "only when its kind has published rates", "instruction files and hooks have none",
                    "a result of the short form has a file of its own"):
         assert needle in text, needle
     assert "always has `measured: false`" not in text
@@ -293,3 +294,16 @@ def test_the_new_members_are_on_the_compatibility_page():
 def test_the_verdict_page_names_the_short_form():
     page = (Path(__file__).resolve().parents[1] / "docs" / "verdicts.md").read_text(encoding="utf-8")
     assert "The [short form](analyzer.md#the-short-form-for-a-small-local-model) counts in the same way" in page
+
+
+def test_the_page_gives_the_rates_of_mcp_servers_that_the_table_has():
+    page = (Path(__file__).resolve().parents[1] / "docs" / "analyzer.md").read_text(encoding="utf-8").replace("\r\n", "\n")
+    start = page.index("\n## Measured rates of MCP servers\n")
+    text = page[start:page.index("\n## ", start + 1)]
+    entry = analyzer.MEASURED_BY_KIND["mcp-server", analyzer.NORMAL_FORM]["claude-sonnet-5-6"]
+    assert f"{entry['detection_rate']:.1%} (41 of 43;" in text and f"{entry['false_positive_rate']:.1%} (4 of 134;" in text
+    assert entry["held_out_size"] == 43 + 134 and entry["measured_on"] in text
+    assert f"`{analyzer.kind_version('mcp-server')}`" in text and entry["version"] == analyzer.kind_version("mcp-server")
+    for needle in ("as an indication", "five families only", "`lowered_from`", "for MCP servers only", "CC BY 4.0", "BabelTox", "MCPSecBench",
+                   *(f"`{name}`" for name in analyzer.ABILITIES)):
+        assert needle in text, needle

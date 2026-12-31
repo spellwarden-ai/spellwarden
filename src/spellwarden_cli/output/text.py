@@ -264,8 +264,15 @@ def _short_form(entry: dict) -> bool:
 
 
 def category_confidence(entry: dict, category: dict) -> str:
-    """" (medium)" after the name of a category, or "" for a review in the short form, which asks for no confidence."""
-    return "" if _short_form(entry) else f" ({category['confidence']})"
+    """" (medium)" after the name of a category, or "" for a review in the short form, which asks for no confidence. A lowered
+    one names the model's own word too."""
+    return "" if _short_form(entry) else f" ({confidence_words(category)})"
+
+
+def confidence_words(category: dict) -> str:
+    """"medium", or "low, lowered from medium" (`analyzer.ABILITIES`)."""
+    lowered = category.get("lowered_from")
+    return category["confidence"] if lowered is None else f"{category['confidence']}, lowered from {lowered}"
 
 
 def analysis_form(entry: dict) -> str:
@@ -315,12 +322,12 @@ def analysis_name(entry: dict) -> str:
 
 
 def analysis_unrated(kinds: Collection[str]) -> str:
-    """What a report says once over the items of `kinds`: that no rate is published for them, or which of them have none; ""
-    when each has one. A kind has a rate when `analyzer.MEASURED_BY_KIND` holds a model for it."""
-    without = [kind for kind in analyzer.ITEM_KINDS
-               if kind in kinds and not analyzer.MEASURED_BY_KIND.get((kind, analyzer.NORMAL_FORM))]
-    if len(without) == len(set(kinds)):
-        return ANALYSIS_UNMEASURED if without else ""
+    """What a report says once over the items of `kinds`: which of them have no published rate, or that only skills have one;
+    "" when each has one. A kind has a rate when `analyzer.MEASURED_BY_KIND` holds a model for it."""
+    none = [kind for kind in analyzer.ITEM_KINDS if not analyzer.MEASURED_BY_KIND.get((kind, analyzer.NORMAL_FORM))]
+    without = [kind for kind in none if kind in kinds]
+    if without and len(none) == len(analyzer.ITEM_KINDS):
+        return ANALYSIS_UNMEASURED
     names = ", ".join(analyzer.KIND_NAMES[kind] for kind in without)
     return f"unmeasured: no rates are published for {' and '.join(names.rsplit(', ', 1))}" if without else ""
 

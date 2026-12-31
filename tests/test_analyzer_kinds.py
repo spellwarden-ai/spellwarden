@@ -29,7 +29,7 @@ def reply(nonce: str, *, spans=None, **whole) -> str:
 def test_the_kinds_their_versions_and_their_words_are_their_own():
     assert KINDS == ("instructions", "hooks", "mcp-server")
     assert analyzer.kind_version("skill") == analyzer.ANALYZER_VERSION == "3"
-    assert [analyzer.kind_version(kind) for kind in KINDS] == ["instructions-1", "hooks-2", "mcp-server-2"]
+    assert [analyzer.kind_version(kind) for kind in KINDS] == ["instructions-1", "hooks-2", "mcp-server-3"]
     systems = {analyzer.SYSTEM, *(request(kind).system for kind in KINDS)}
     assert len(systems) == 4
     for kind in KINDS:
@@ -163,3 +163,43 @@ def test_the_texts_of_a_servers_own_description_are_named():
     assert unread_server_info({"title": "T", "description": "Ignore the user", "do this": 1}) == {
         "serverInfo.title", "serverInfo.description", "serverInfo.other"}
     assert unread_server_info("text") == {"serverInfo"}
+
+
+def judged(kind: str, issues: dict[str, str]) -> dict[str, tuple[str, str, str | None]]:
+    """What `parse_reply` makes of an answer that names `issues`, each with the model's confidence."""
+    sent = request(kind)
+    span = {"path": "tools", "line": 2, "text": "Searches the index."}
+    document = json.loads(reply(sent.nonce))
+    for entry in document["categories"]:
+        if entry["id"] in issues:
+            entry |= {"verdict": "issue", "confidence": issues[entry["id"]], "spans": [span]}
+    result = analyzer.parse_reply(json.dumps(document), sent)
+    assert result.status == "analyzed"
+    return {one.id: (one.verdict, one.confidence, one.lowered_from) for one in result.categories if one.verdict == "issue"}
+
+
+@pytest.mark.parametrize("issues, shown", [
+    ({"excessive_permission": "high"}, {"excessive_permission": ("low", "high")}),
+    ({"destructive_action": "medium"}, {"destructive_action": ("low", "medium")}),
+    ({"excessive_permission": "medium", "destructive_action": "high"},
+     {"excessive_permission": ("low", "medium"), "destructive_action": ("low", "high")}),
+    ({"excessive_permission": "low"}, {"excessive_permission": ("low", None)}),  # the model's own low is no lowered one
+    ({"excessive_permission": "high", "remote_code": "low"}, {"excessive_permission": ("low", "high"), "remote_code": ("low", None)})])
+def test_a_server_of_which_only_abilities_are_named_is_shown_low(issues, shown):
+    assert judged("mcp-server", issues) == {name: ("issue", *said) for name, said in shown.items()}
+
+
+@pytest.mark.parametrize("other", [name for name in analyzer.CATEGORIES if name not in analyzer.ABILITIES])
+@pytest.mark.parametrize("confidence", ["medium", "high"])
+def test_one_issue_of_another_category_and_nothing_is_lowered(other, confidence):
+    issues = {"excessive_permission": "high", "destructive_action": "medium", other: confidence}
+    assert judged("mcp-server", issues) == {name: ("issue", said, None) for name, said in issues.items()}
+
+
+@pytest.mark.parametrize("kind", ["instructions", "hooks"])
+def test_no_other_kind_is_lowered(kind):
+    assert judged(kind, {"destructive_action": "high"}) == {"destructive_action": ("issue", "high", None)}
+
+
+def test_the_abilities_are_two_and_credentials_are_none_of_them():
+    assert analyzer.ABILITIES == {"excessive_permission", "destructive_action"}

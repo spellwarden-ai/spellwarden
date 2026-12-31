@@ -172,7 +172,9 @@
                             "properties": {"path": {"type": "string"}, "line": {"type": "integer", "minimum": 1},
                                            "text": {"type": "string", "maxLength": 200}}}},
         "spans_left_out": {"type": "integer", "minimum": 0},
-        "rules_found": {"type": "boolean"}
+        "rules_found": {"type": "boolean"},
+        "lowered_from": {"enum": ["medium", "high"],
+                         "description": "Since 2.3.0, on MCP servers only: the model's own confidence in an issue that the report shows at low, because the model names at medium or high confidence nothing but what the server's tools can do (excessive_permission, destructive_action)."}
       }
     },
     "connected": {
