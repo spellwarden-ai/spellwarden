@@ -277,7 +277,8 @@ def test_the_limits_of_the_short_form_are_described():
                    "`analysis_incomplete`", "a file that the scan did not read", "`answer_cut`", "never ordinary",
                    "raise the bound with `--analyze-max-bytes`", "split the skill", "nothing is kept in the cache",
                    f"longer than {short_review._MARKED_BYTES:,} bytes", "break the line into shorter ones", "`not_text` with the `path`",
-                   "save it as UTF-8 text whose lines end in a line feed"):
+                   "save it as UTF-8 text whose lines end in a line feed",
+                   "with or without a marked place"):
         assert needle in bullet, needle
 
 

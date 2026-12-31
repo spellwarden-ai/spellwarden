@@ -136,7 +136,9 @@ def _left_out(review: ShortReview) -> str:
     if cut:
         said.append(f"{cut:,} marked {'place stands' if cut == 1 else 'places stand'} on a line that is too long to be sent "
                     "whole, so its middle is left out: break the line into shorter ones.")
-    if files := review.files_unread:
+    if short_review.SKILL_FILE in review.files_unread:
+        said.append("Lines of SKILL.md itself could not be shown: save it as UTF-8 text whose lines end in a line feed.")
+    if files := [path for path in review.files_unread if path != short_review.SKILL_FILE]:
         named = ", ".join(files[:analysis.IN_PART_NAMED])
         more = f" and {len(files) - analysis.IN_PART_NAMED:,} more" if len(files) > analysis.IN_PART_NAMED else ""
         said.append(f"The lines of the marked places in {named}{more} cannot be shown: save each such file as UTF-8 text whose "

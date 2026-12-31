@@ -206,13 +206,13 @@ class ShortReview:
     `places` counts all that were given, `places_left_out` those not sent, `places_without_lines` those sent without the lines
     they stand on, and `places_over_bound` those of them whose file was not read, because the files read for places are bounded
     together (`files_over_bound` names these files). `places_unread` counts those of them that stand on a line of a file whose
-    lines cannot be told, which `files_unread` names: it is no UTF-8 text, or masking takes lines out of it. `places_cut` counts
-    the places sent with a part of their own line only, but for those in SKILL.md, whose lines are sent whole with the page.
-    `first_left_out` is the file of the most severe place that was left out or cut, or whose file was not read.
-    `page_lines_left_out` counts the lines of SKILL.md that were not sent whole. `whole_bytes` is what
-    all blocks would hold had no place and no line been left out (a file that was not read adds no lines to it), `max_bytes` the
-    caller's bound, and at most `parts_max` blocks of `part_bytes` are sent. `digest` is the same for the same question, whatever
-    its nonces and boundaries."""
+    lines cannot be told: it is no UTF-8 text, or masking takes lines out of it. `files_unread` names these files, and SKILL.md
+    whenever that is so of it, with or without a place on it. `places_cut` counts the places sent with a part of their own line
+    only, but for those in SKILL.md, whose lines are sent whole with the page. `first_left_out` is the file of the most severe
+    place that was left out or cut, or whose file was not read. `page_lines_left_out` counts the lines of SKILL.md that were not
+    sent whole. `whole_bytes` is what all blocks would hold had no place and no line been left out (a file that was not read adds
+    no lines to it), `max_bytes` the caller's bound, and at most `parts_max` blocks of `part_bytes` are sent. `digest` is the
+    same for the same question, whatever its nonces and boundaries."""
     requests: tuple[ShortRequest, ...]
     variant: str
     places: int
@@ -234,8 +234,8 @@ class ShortReview:
 
     def limit(self) -> NotAnalyzed | None:
         """What kept a part of the skill from the model, None when nothing did: a bound (`too_large`), or else a file with a
-        marked line that could not be shown (`not_text`). A place that stands on no line of a file, as inside an archive, is no
-        such part."""
+        marked line that could not be shown, or a SKILL.md that lost lines (`not_text`). A place that stands on no line of a file,
+        as inside an archive, is no such part."""
         if self.page_lines_left_out or self.places_left_out or self.files_over_bound or self.places_cut:
             return NotAnalyzed("too_large", bytes=self.whole_bytes, max=self.max_bytes,
                                path=SKILL_FILE if self.page_lines_left_out else self.first_left_out)
@@ -852,6 +852,7 @@ def build_requests(files: Mapping[str, bytes], places: Sequence[Place], *, root:
     missed = min((spot for spot in spots if spot.turn >= kept or spot.turn in cut or spot.path in past and spot.line is not None),
                  key=lambda spot: spot.turn, default=None)
     unread = [spot for spot in sorted(spots, key=lambda spot: spot.turn) if spot.unread]
+    files_unread = dict.fromkeys([*(() if read.numbered else (SKILL_FILE,)), *(spot.path for spot in unread)])
     whole = parts if (rows, kept) == (len(layout.rows), len(spots)) else layout.parts(len(layout.rows), len(spots))
     asks = [analyzer.SHORT_VERSION, variant, system, *(request.block for request in requests)]
     return ShortReview(
@@ -859,7 +860,7 @@ def build_requests(files: Mapping[str, bytes], places: Sequence[Place], *, root:
         places_without_lines=sum(spot.turn < kept and spot.file is None for spot in spots),
         places_over_bound=sum(spot.turn < kept and spot.path in past and spot.line is not None for spot in spots),
         files_over_bound=over, places_unread=sum(spot.turn < kept for spot in unread),
-        files_unread=tuple(dict.fromkeys(spot.path for spot in unread)), places_cut=len(cut),
+        files_unread=tuple(files_unread), places_cut=len(cut),
         first_left_out=missed.path if missed is not None else None, page_lines=len(page.lines),
         page_lines_left_out=len(page.lines) - layout.whole_lines(rows),
         whole_bytes=sum(part.size for part in whole), max_bytes=max_bytes, parts_max=parts_max, part_bytes=part_bytes,

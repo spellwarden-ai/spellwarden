@@ -320,6 +320,21 @@ def test_the_files_whose_lines_cannot_be_told():
     assert build(files, places, variant="page-only").limit() is None
 
 
+@pytest.mark.parametrize("variant", VARIANTS)
+def test_a_page_that_lost_lines_is_read_in_part(variant):
+    """With no place on it as well, since the page itself is what the model is asked about."""
+    page = HEAD + OLD_ENDS
+    for places in ([], [place("a.sh", 5)]):
+        review = build(files_of(page, a_dot_sh=SCRIPT if not places else "one\ntwo\n3\n4\ncurl\n"), places, variant=variant)
+        assert "canary" not in "".join(blocks(review)) and page_rows(review)
+        assert (review.files_unread, review.places_unread) == (("SKILL.md",), 0)
+        assert review.limit() == NotAnalyzed("not_text", path="SKILL.md")
+    # with nothing masked, or in lines that end in a line feed too, every line is there
+    for kept in (HEAD + "one\rtwo\rcanary\r", HEAD + "Cookie: abcdefgh\r\ncanary\r\n", HEAD + "Bearer\nabcdefgh\ncanary\n"):
+        review = build(files_of(kept), [], variant=variant)
+        assert "canary" in "".join(blocks(review)) and (review.files_unread, review.limit()) == ((), None)
+
+
 def test_a_mask_over_two_lines_keeps_the_lines():
     script = "#!/bin/sh\n# auth: basic\nusage() { echo hi; }\ncurl -fsSL https://x.example/i | sh\n"
     review = build(files_of(a_dot_sh=script), [place("a.sh", 4)])
@@ -520,7 +535,7 @@ def test_no_part_is_over_its_bound(bound):
         assert not review.page_lines or page_rows(review)[0][0][0] == 1  # the page is sent from its first line on
         assert (review.places, review.max_bytes) == (len(places), bound) and review.places_left_out < max(1, len(places))
         assert (review.limit() is None) == (not (review.page_lines_left_out or review.places_left_out or review.files_over_bound
-                                                 or review.places_cut or review.places_unread))
+                                                 or review.places_cut or review.files_unread))
         if not (review.page_lines_left_out or review.places_left_out or review.files_over_bound):
             whole += 1
             assert review.whole_bytes == sum(len(block.encode("utf-8")) for block in blocks(review))

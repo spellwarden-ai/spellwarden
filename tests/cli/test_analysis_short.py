@@ -515,6 +515,15 @@ def test_files_with_places_over_the_bound(tmp_path):
     assert " The lines of 1 marked place is not among them: its file is over the 48,000 bytes read for one skill. " in message
 
 
+def test_a_page_that_lost_lines_is_said_and_not_kept(tmp_path):
+    page, cache = HEAD + "Cookie: abcdefgh\recho 1\recho 2\r", tmp_path / "cache"
+    entry, (message,) = one(Scripted(ORDINARY), page, cache_dir=str(cache))
+    assert (entry["status"], entry["overall"]["verdict"]) == ("incomplete", "ordinary")
+    assert (entry["limit"]["code"], entry["limit"]["path"]) == ("not_text", "SKILL.md") and not cache.exists()
+    assert message.endswith(
+        " Lines of SKILL.md itself could not be shown: save it as UTF-8 text whose lines end in a line feed.")
+
+
 def test_marked_lines_that_are_not_shown_or_not_whole_are_said(tmp_path):
     def message_of(files: dict, findings: list, path: str, code: str, **extra) -> str:
         cache = tmp_path / "cache"
