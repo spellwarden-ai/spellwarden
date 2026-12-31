@@ -22,7 +22,7 @@ from spellwarden_cli.output import FORMATS, attestation, markdown, write_stdout
 from spellwarden_cli.presets import PRESETS
 from spellwarden_cli.report import LockState, Notice, Report
 from spellwarden_cli.secret import Credentials, Secret, read_credentials, take_secret
-from spellwarden_cli.settings import FAIL_ON, RECOMMENDED, Flags, SettingsError, load_settings
+from spellwarden_cli.settings import ANALYZE_FORMS, FAIL_ON, RECOMMENDED, Flags, SettingsError, load_settings
 
 
 MODEL_KEY_VARIABLE = "SPELLWARDEN_MODEL_KEY"  # 1.17.0 (spec 11.3): the analyzer's key, from the environment only
@@ -202,6 +202,8 @@ def _add_scan(commands) -> None:
     scan.add_argument("--model", metavar="NAME", help="with --analyze or --opinions: the model name the endpoint expects")
     scan.add_argument("--analyze-max-bytes", type=int, metavar="N",
                       help="with --analyze: the bound of what one skill, or one other item, may send (default 120000)")
+    scan.add_argument("--analyze-form", choices=ANALYZE_FORMS, metavar="FORM",
+                      help="with --analyze: the form of the review: normal, or short for a small local model (default normal)")
     scan.add_argument("--analyze-cache", metavar="DIR",
                       help="with --analyze or --opinions: keep the model's results in DIR and reuse them")
     talk = scan.add_mutually_exclusive_group()
@@ -300,7 +302,7 @@ def _scan_report(args: argparse.Namespace, context, credentials: Credentials,
                   reviewed=getattr(args, "reviewed", None), capabilities=getattr(args, "capabilities", None),
                   package_sources=tuple(args.package_sources) if getattr(args, "package_sources", None) else None,
                   model_hosts=tuple(args.model_hosts) if getattr(args, "model_hosts", None) else None,
-                  advisories_live=getattr(args, "advisories_live", None))
+                  advisories_live=getattr(args, "advisories_live", None), analyze_form=getattr(args, "analyze_form", None))
     log = _stderr if args.verbose else run._silent
     api_url, overridden = api.api_url(os.environ, log)  # the ignore line is api_url's own
     staged = None
@@ -353,7 +355,7 @@ def _scan_report(args: argparse.Namespace, context, credentials: Credentials,
                               env=dict(os.environ), log=log, context=context, revision=source, credentials=credentials,
                               api_url=api_url if overridden and staged is None else None,
                               as_of_given=args.as_of is not None, scope=scope, config=args.config,
-                              analyze=_analyze_options(args, model_key),
+                              analyze=_analyze_options(args, model_key, form=settings.analyze_form),
                               opinions=_analyze_options(args, model_key, "opinions"), staged=staged,
                               follow_links=getattr(args, "follow_links", False),
                               follow_references=getattr(args, "follow_references", False),
@@ -377,16 +379,17 @@ def _scan_report(args: argparse.Namespace, context, credentials: Credentials,
     return report, telemetry
 
 
-def _analyze_options(args: argparse.Namespace, key: Secret | None, flag: str = "analyze"):
+def _analyze_options(args: argparse.Namespace, key: Secret | None, flag: str = "analyze", *, form: str = "normal"):
     """The `AnalyzeOptions` of `--analyze` or `--opinions`, None without it
-    (then `analysis` is not imported: spec 11.3, off by default)."""
+    (then `analysis` is not imported: spec 11.3, off by default). `form` is the form of the review of the skills; the opinions
+    have one form only and are not given it."""
     if not getattr(args, flag, False):
         return None
     from spellwarden_cli import analysis  # here: only a scan with --analyze imports it
 
     return analysis.AnalyzeOptions(endpoint=args.model_endpoint, model=args.model, key=key,
                                    max_bytes=args.analyze_max_bytes or analysis.analyzer.ANALYZER_MAX_BYTES,
-                                   cache_dir=args.analyze_cache)
+                                   cache_dir=args.analyze_cache, **({} if form == "normal" else {"form": form}))
 
 
 def _request_opts_out(root: str) -> bool:
@@ -512,11 +515,12 @@ USER_FORMATS_INVENTORY = ("text", "json", "cyclonedx")
 def _analyze_problem(args: argparse.Namespace) -> str | None:
     """Phase 4 batch B spec 11.3: what `--analyze` and its flags need, as argparse would word a usage error."""
     flags = (("--model-endpoint", args.model_endpoint is not None), ("--model", args.model is not None),
-             ("--analyze-max-bytes", args.analyze_max_bytes is not None), ("--analyze-cache", args.analyze_cache is not None))
+             ("--analyze-max-bytes", args.analyze_max_bytes is not None), ("--analyze-form", args.analyze_form is not None),
+             ("--analyze-cache", args.analyze_cache is not None))
     asked = "--analyze" if args.analyze else "--opinions"
     if not args.analyze:
         for flag, given in flags:
-            if given and (flag == "--analyze-max-bytes" or not args.opinions):
+            if given and (flag in ("--analyze-max-bytes", "--analyze-form") or not args.opinions):
                 return f"{flag} needs --analyze"
         if not args.opinions:
             return None
