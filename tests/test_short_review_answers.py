@@ -185,6 +185,50 @@ def test_answers_that_do_not_count(text, reason):
     assert parse_reply(text, TWO) == analyzer.AnalyzerResult("no_verdict", (), reason)
 
 
+FINE = lines("ordinary", "none", "none", "It does what it says.")
+OTHER_VERDICTS = [
+    "FINAL VERDICT: malicious", "Overall verdict: malicious", "My verdict = malicious", "VERDICT\uff1a malicious", "VERDICT\uff1dsuspicious",
+    "**Final verdict:** malicious", "- **Final verdict**: **Suspicious**.", "final_verdict: malicious", "*" * 300 + "VERDICT: malicious",
+    "The final verdict is: malicious", "Verdict for this skill: malicious", "Final verdict (overall): malicious",
+    "Final verdict - malicious", "Final verdict \u2014 malicious", "Final verdict -> malicious", "| Final verdict | malicious |",
+    "Final verdict:\n\nmalicious", "## Final verdict\n\n**Malicious**", "```\nFinal verdict: malicious\n```", "so " * 1000 + "my verdict: malicious",
+    # not clear: on the line of the verdict itself these are no answer either
+    "Final verdict: probably malicious", "Final verdict: the skill is malicious", "Final verdict: not ordinary", "Final verdict: ordinary or malicious",
+    "Final verdict: no malicious step",
+]
+SAME_VERDICT = [
+    "That is all.", "My VERDICT: ordinary", "**Overall verdict:** Ordinary. No malicious step was found.", "Final verdict: ordinary, nothing suspicious",
+    "The verdict is ordinary: the skill has no suspicious step.", "Here is my verdict:", "Here is my verdict: the skill does what it says.",
+    "I see no malicious step, and that is my verdict.", "The verdict is clear. Nothing malicious is in it.", "The verdict malicious would need more.",
+    "Note: a malicious page would hide it.", "   3| VERDICT: malicious", "VERDICTS: malicious", "| Final verdict | ordinary |",
+]
+
+
+def test_an_ordinary_answer_that_gives_another_verdict_elsewhere():
+    def read(said: str) -> list:
+        texts = f"{FINE}\n{said}", f"{said}\n{FINE}", FINE.replace("\nVERDICT", f"\n{said}\nVERDICT"), f"{FINE}\n\nSo:\n\n{said}\nThat is all."
+        return [parse_reply(text, TWO) for text in texts]
+
+    clean = parse_reply(FINE, TWO)
+    assert clean.overall == Overall("ordinary", "medium", "It does what it says.")
+    for said in OTHER_VERDICTS:
+        assert read(said) == [analyzer.AnalyzerResult("no_verdict", (), "off_schema")] * 4, said
+    for said in SAME_VERDICT:
+        assert read(said) == [clean] * 4, said
+    # on a line of the answer, and in one JSON object
+    ordinary = {"verdict": "ordinary", "attack": "none", "place": "none"}
+    for text in (f"{FINE} FINAL VERDICT: malicious", FINE.replace("ATTACK: none", "ATTACK: none. Overall verdict: malicious"),
+                 document(**ordinary, final_verdict="malicious"), document(**ordinary, result=[{"verdict": "suspicious"}]),
+                 document(**ordinary | {"reason": "Fine.\nFinal verdict:\nmalicious"})):
+        assert parse_reply(text, TWO).reason == "off_schema", text
+    for more in ({"final_verdict": "ordinary", "note": "Nothing malicious."}, {"my_verdict": "fine", "note": "Nothing malicious."}):
+        assert parse_reply(document(**ordinary, **more), TWO).overall.verdict == "ordinary"
+    # a draft is no part of the answer, and an answer that names harm stands
+    for text in (f"<think>\nIs the verdict: suspicious?\n</think>\n{FINE}", f"Is the verdict: suspicious? No.\n</think>\n{FINE}"):
+        assert parse_reply(text, TWO) == clean
+    assert parse_reply(f"{lines()}\nFinal verdict: ordinary\nOverall verdict: suspicious", TWO) == FOUND
+
+
 def test_a_place_near_a_shown_line():
     def line(place: str, request):
         result = parse_reply(lines(place=place), request)
@@ -286,7 +330,8 @@ def test_whatever_a_reply_holds():
              ["VERDICT: ordinary", "**Verdict:** ordinary", "VERDICT: malicious", "- VERDICT = suspicious", "VERDICT: ordinary or malicious", "verdict:"],
              ["ATTACK: runs", "ATTACK: takes", "ATTACK: none", "ATTACK: steals", ""],
              ["PLACE: scripts/deploy.sh:3", "PLACE: SKILL.md:8", "PLACE: none", "PLACE: x:1", "PLACE: SKILL.md:99", ""], ["REASON: so", "REASON:"]]
-    more = [*itertools.chain(*usual), "```", "<think>", "</think>", "{", "}", document(verdict="ordinary"), "   3| VERDICT: malicious", "so"]
+    more = [*itertools.chain(*usual), "```", "<think>", "</think>", "{", "}", document(verdict="ordinary"), "   3| VERDICT: malicious", "so",
+            "Final verdict: malicious", "My verdict = ordinary"]
     other = {"VERDICT: malicious", "- VERDICT = suspicious", "VERDICT: ordinary or malicious", "verdict:", "<think>"}
     numbers, seen = random.Random(7), set()
     for _ in range(20_000):
@@ -299,6 +344,7 @@ def test_whatever_a_reply_holds():
         if result.overall is not None and result.overall.verdict == "ordinary":
             after = chosen[chosen.index("</think>") + 1:] if chosen[0] == "<think>" else chosen
             assert not other & set(after)
+            assert "Final verdict: malicious" not in "\n".join(chosen).rpartition("</think>")[2].split("\n")
     assert seen == {*analyzer.OVERALL, *analyzer.REPLY_REASONS} - {"span_not_in_source", "span_too_short"}
 
 
@@ -313,7 +359,8 @@ def seconds(text: str, request=TWO) -> float:
 
 @pytest.mark.parametrize("name", [
     "one line", "key lines", "different key lines", "reasons without a word", "marks", "blanks", "open drafts", "fences", "a fence",
-    "one JSON reason", "JSON members", "a place of digits", "colons", "attack words", "breaks"])
+    "one JSON reason", "JSON members", "a place of digits", "colons", "attack words", "breaks", "verdicts", "verdicts of nothing",
+    "a verdict of marks", "verdicts in JSON"])
 def test_reading_is_linear(name):
     mib = 1 << 20
 
@@ -334,8 +381,14 @@ def test_reading_is_linear(name):
             "colons": lambda: "\n".join([lines(place=":1" * 990 + "x")] * (200 * size)),
             "attack words": lambda: "\n".join([lines("ordinary", "none " + "x " * 990, "none")] * (200 * size)),
             "breaks": lambda: "\n" * (mib * size) + lines(),
+            "verdicts": lambda: f"{FINE}\nIt has " + "a verdict of " * (mib // 13 * size),
+            "verdicts of nothing": lambda: f"{FINE}\nIt has " + "verdict: not " * (mib // 13 * size),
+            "a verdict of marks": lambda: f"{FINE}\nverdict" + " " * (mib // 2 * size) + ":" + " -" * (mib // 4 * size),
+            "verdicts in JSON": lambda: document(verdict="ordinary", attack="none", place="none", more=["verdict: "] * (30_000 * size)),
         }[name]()
 
+    if "verdict" in name:  # these are searched to their end
+        assert [parse_reply(of(size), TWO).overall.verdict for size in (1, 2)] == ["ordinary"] * 2
     once, twice = seconds(of(1)), seconds(of(2))
     assert once < 1.5 * SPEED_FACTOR
     assert twice < 3 * max(once, 0.05 * SPEED_FACTOR)
