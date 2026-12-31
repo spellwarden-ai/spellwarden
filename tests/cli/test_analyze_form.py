@@ -297,6 +297,43 @@ def test_the_model_moves_nothing_but_the_verdict(make_repo, run_cli, tmp_path, e
     assert (repo / ".spellwarden" / "baseline.yml").read_bytes() == accepted
 
 
+@pytest.mark.parametrize("said, statuses", [
+    (answer(verdict="malicious", **BLAMED), ("incomplete", "analyzed")),
+    (answer(verdict="ordinary"), ("incomplete", "analyzed")),
+    (_garbage, ("no_verdict", "no_verdict")),
+    (_broken, ("not_analyzed", "not_analyzed")),
+    (None, ("not_analyzed", "not_analyzed")),
+], ids=["malicious", "ordinary", "garbage", "http-500", "fault"])
+def test_the_errors_of_a_scan_stay(make_repo, run_cli, tmp_path, monkeypatch, endpoint, said, statuses):  # noqa: F811
+    """Beside the plain scan of a repository that has errors and a finding: a script over the size limit in one skill, a file of
+    MCP servers that is no JSON, and a second skill with an open finding. The scan is incomplete, exit 2, whatever the model says
+    and also when the review itself fails on each skill."""
+    big = tmp_path / "repo" / ".claude" / "skills" / "a-unread" / "scripts" / "run.sh"
+    big.parent.mkdir(parents=True)
+    with open(big, "wb") as handle:  # sparse: the suite stays fast
+        handle.write(b"#!/bin/sh\n")
+        handle.truncate(11_000_000)
+    repo = repo_with(make_repo, tmp_path, {
+        ".claude/skills/a-unread/SKILL.md": GOOD_SKILL.replace("deploy", "a-unread"),
+        ".claude/skills/b-open/SKILL.md": RISKY_SKILL.replace("deploy", "b-open"), ".mcp.json": "{"})
+    plain_code, plain, _, _ = scan(run_cli, repo, tmp_path / "plain")
+    if said is None:
+        def fault(*_args, **_more):
+            raise RuntimeError("no review")
+
+        monkeypatch.setattr(short_review, "combine", fault)
+    server = endpoint(said or answer(verdict="ordinary"))
+    code, reports, _, err = scan(run_cli, repo, tmp_path / "short", "--analyze-form", "short", *analyze_flags(server))
+    before, after = json.loads(plain["json"]), json.loads(reports["json"])
+    assert code == plain_code == after["exit_code"] == before["exit_code"] == 2, err
+    assert [(entry["form"], entry["status"], entry.get("reason") == "item_failed") for entry in after["analysis"]] == [
+        ("short", status, said is None) for status in statuses]
+    assert {error["path"] for error in before["errors"]} == {".claude/skills/a-unread/scripts/run.sh", ".mcp.json"}
+    assert after["errors"] == before["errors"]
+    assert after["findings"] == before["findings"] and len(before["findings"]) == 1
+    assert server.requests
+
+
 def test_the_lock_and_every_fingerprint_stay(make_repo, run_cli, tmp_path, endpoint):  # noqa: F811
     """`scan --locked` of a skill, an instruction file and a hooks document, whose lock is current and then stale: the exit code,
     the state of the lock and the fingerprints of each format are those of the plain scan, and the file `lock` writes is the same."""
