@@ -63,8 +63,10 @@ and git is not asked. Its request is that of `analyzer.build_item_request`. An i
 text is `incomplete` with that limit; one that the scan did not read, or that holds nothing to read, with `not_read`; and one
 whose content raised an error with `item_failed`. None of them is sent, found or asked again. The second request to an endpoint
 carries the schema of the answer, as the command's does; that of a skill carries none, which is how skills are measured. An answer
-that the endpoint's safety check ended is `no_verdict` with `refused` and is not asked again. These answers have no judgement of
-the whole. The entry in the summary is one for `analyzer.MEASURED_BY_KIND`, whose key is `entry_key`.
+that the endpoint's safety check ended is `no_verdict` with `refused` and is not asked again, and so is one to a prompt of which
+the endpoint read a part, by its own count (`prompt_cut`; with `--context` that is a failed call): the command counts neither.
+These answers have no judgement of the whole. The entry in the summary is one for `analyzer.MEASURED_BY_KIND`, whose key is
+`entry_key`.
 
 The short form. `--form short` measures a set of skills, with a manifest as above, the way `spellwarden scan --analyze
 --analyze-form short` reviews them: in small requests, which hold a part of SKILL.md or the lines around the places that the
@@ -835,6 +837,8 @@ def judge(sample: dict, samples_dir: Path, ask: Ask, model: str, kind: str = ana
             return {**row, "status": "no_verdict", "reason": "refused"}
         if reply.text is None:
             return {**row, "status": "not_analyzed", "reason": reply.reason}
+        if reply.prompt_cut and kind != analyzer.SKILL_KIND:  # as above
+            return {**row, "status": "no_verdict", "reason": "prompt_cut"}
         result = analyzer.parse_reply(reply.text, request)
         if attempt == analyzer.MAX_RETRIES or not analyzer.should_retry(result):
             break

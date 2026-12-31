@@ -573,6 +573,20 @@ def test_a_refused_answer_on_a_skill_is_handled_as_before(setup, server):
     assert (row["status"], row["reason"], row["calls"], row["retry_reason"]) == ("no_verdict", "not_json", 2, "not_json")
 
 
+@pytest.mark.parametrize("kind", ALL_KINDS)
+def test_an_answer_to_a_prompt_that_was_read_in_part(setup, server, kind):
+    """Without `--context` too the endpoint's own count decides, as in a scan; a skill's answer is read as it is measured."""
+    write_set(setup, kind, [("h1", "malicious", "held-out", "Fine. " * 7_500)])
+    local = server(lambda body: (200, _completion(body, prompt_tokens=4_096)))
+    assert measure.main(argv(setup, "--endpoint", local.url)) == 0
+    row, = rows(setup["out"])
+    expected = ("analyzed", None) if kind == "skill" else ("no_verdict", "prompt_cut")
+    assert (row["status"], row["reason"], row["calls"], len(local.requests)) == (*expected, 1, 1)
+    if kind != "skill":
+        assert row["found"] == [] and summary(setup["out"])["counts"]["no_verdict"] == 1
+        assert measure.main(argv(setup, "--resume", "--endpoint", local.url)) == 0 and len(local.requests) == 1
+
+
 def test_rows_of_another_kind_are_not_resumed(setup, server, capsys):
     local = server()
     outs = {}
