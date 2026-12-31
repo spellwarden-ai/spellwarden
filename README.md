@@ -61,17 +61,17 @@ We ran the three free scanners on the same public test set, by their rules alone
 | Scanner | Malicious skills found | Harmless skills flagged | Points apart | Alarms that are right |
 |---|---|---|---|---|
 | Spellwarden | 54.6% | 7.2% | **47.4** | **90.3%** |
-| SkillSpector | 80.6% | 39.1% | 41.5 | 71.6% |
+| NVIDIA SkillSpector | 80.6% | 39.1% | 41.5 | 71.6% |
 | Cisco skill-scanner | 31.0% | 5.5% | 25.5 | 87.3% |
 
 **Points apart:** the share of malicious skills found less the share of harmless ones flagged; 100 is perfect. **Alarms that are right:** the share of the flagged skills that is malicious. Spellwarden is at its default level, the others at the level that did best for each.
 
-- **Spellwarden's default is first on both measures**, against every level the others have. Two leads are narrow: over SkillSpector on the first, over Cisco on the second. Most skills in real life are harmless, so there a smaller share of any scanner's alarms is right.
-- **SkillSpector finds more**, 80.6% to our 54.6%, and raises over five times as many false alarms: 213 to 39.
-- **On our own small set SkillSpector leads**, 43.0 to 39.0. With 53 malicious skills it is too small to decide.
+- **Spellwarden's default is first on both measures**, against every level the others have. Two leads are narrow: over NVIDIA SkillSpector on the first, over Cisco on the second. Most skills in real life are harmless, so there a smaller share of any scanner's alarms is right.
+- **NVIDIA SkillSpector finds more**, 80.6% to our 54.6%, and raises over five times as many false alarms: 213 to 39.
+- **On our own small set NVIDIA SkillSpector leads**, 43.0 to 39.0. With 53 malicious skills it is too small to decide.
 - **With a model, Claude Sonnet 5.6 for each, all three do much better, and none is clearly ahead.** On fewer skills.
 
-We make Spellwarden, so check us: [the test report](https://github.com/spellwarden-ai/spellwarden/blob/main/docs/test-report.md) has every level of all three, what speaks against our figures, and how to repeat the test. What each one reads and how it runs is in [Spellwarden and SkillSpector](https://github.com/spellwarden-ai/spellwarden/blob/main/docs/compared-with-skillspector.md).
+We make Spellwarden, so check us: [the test report](https://github.com/spellwarden-ai/spellwarden/blob/main/docs/test-report.md) has every level of all three, what speaks against our figures, and how to repeat the test. What each one reads and how it runs is in [Spellwarden and NVIDIA SkillSpector](https://github.com/spellwarden-ai/spellwarden/blob/main/docs/compared-with-skillspector.md).
 
 ## What it reads
 

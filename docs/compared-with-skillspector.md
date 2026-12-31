@@ -1,22 +1,22 @@
-# Spellwarden and SkillSpector
+# Spellwarden and NVIDIA SkillSpector
 
-Two free scanners for agent skills, both under Apache-2.0. This page says where each one is stronger. We make Spellwarden, so check us: every line about SkillSpector links its source, and the figures are in [the test report](test-report.md).
+Two free scanners for agent skills, both under Apache-2.0. This page says where each one is stronger. We make Spellwarden, so check us: every line about NVIDIA SkillSpector links its source, and the figures are in [the test report](test-report.md).
 
-Compared on 29 December 2026: Spellwarden 2.0.0 and [SkillSpector 2.14.0](https://github.com/NVIDIA/SkillSpector/tree/v2.14.0) (15 December 2026). We look at it again every quarter. Something here is wrong or out of date? [Tell us](https://github.com/spellwarden-ai/spellwarden/issues/new/choose).
+Compared on 29 December 2026: Spellwarden 2.0.0 and [NVIDIA SkillSpector 2.14.0](https://github.com/NVIDIA/SkillSpector/tree/v2.14.0) (15 December 2026). We look at it again every quarter. Something here is wrong or out of date? [Tell us](https://github.com/spellwarden-ai/spellwarden/issues/new/choose).
 
 ## In short
 
-- **Take SkillSpector** to look at one skill before you install it, to find as many suspicious places as possible and read through them, to scan straight from a Git address or a zip file, or when you want a model to read along with one of many providers.
+- **Take NVIDIA SkillSpector** to look at one skill before you install it, to find as many suspicious places as possible and read through them, to scan straight from a Git address or a zip file, or when you want a model to read along with one of many providers.
 - **Take Spellwarden** for a repository or an organisation: MCP servers, agent settings and hooks beside the skills, a check on every pull request, and a lock file that notices a change.
 - Nothing stops you from using both. Both write SARIF.
 
 ## How much each one finds
 
-In our test of 29 December 2026 Spellwarden told malicious from harmless skills better on the public test set, SkillSpector found more malicious skills and flagged about five times as many harmless ones, and SkillSpector was ahead on our own small set. Every level, the method and what speaks against our figures: [the test report](test-report.md).
+In our test of 29 December 2026 Spellwarden told malicious from harmless skills better on the public test set, NVIDIA SkillSpector found more malicious skills and flagged about five times as many harmless ones, and NVIDIA SkillSpector was ahead on our own small set. Every level, the method and what speaks against our figures: [the test report](test-report.md).
 
 ## What each one reads
 
-| | Spellwarden 2.0.0 | SkillSpector 2.14.0 |
+| | Spellwarden 2.0.0 | NVIDIA SkillSpector 2.14.0 |
 |---|---|---|
 | Skills | yes, all in a repository | yes, one, or [the direct children of a folder](https://github.com/NVIDIA/SkillSpector/blob/v2.14.0/README.md#recursive-collection-scanning), 32 unless you raise it |
 | A Git address or a zip file as the target | no, you give it a folder | [yes](https://github.com/NVIDIA/SkillSpector/blob/v2.14.0/README.md#basic-usage) |
@@ -31,7 +31,7 @@ In our test of 29 December 2026 Spellwarden told malicious from harmless skills 
 
 Both look for hidden and injected instructions, credentials that leave the machine, code that is downloaded or decoded and run, reverse shells, web shells, miners, start-up entries, container escapes and unpinned packages. The differences:
 
-| | Spellwarden 2.0.0 | SkillSpector 2.14.0 |
+| | Spellwarden 2.0.0 | NVIDIA SkillSpector 2.14.0 |
 |---|---|---|
 | Rules | [80+](rules.md) | [71 patterns in 17 categories](https://github.com/NVIDIA/SkillSpector/blob/v2.14.0/README.md#vulnerability-patterns) |
 | Following data from where it is read to where it goes | Python, JavaScript, TypeScript and shell | [Python](https://github.com/NVIDIA/SkillSpector/blob/v2.14.0/README.md#taint-tracking-5-patterns), with more kinds of source and target |
@@ -45,7 +45,7 @@ Both look for hidden and injected instructions, credentials that leave the machi
 
 ## How each one runs
 
-| | Spellwarden 2.0.0 | SkillSpector 2.14.0 |
+| | Spellwarden 2.0.0 | NVIDIA SkillSpector 2.14.0 |
 |---|---|---|
 | Result | findings with a severity, and [a verdict in words](verdicts.md); never "safe" | [a score from 0 to 100](https://github.com/NVIDIA/SkillSpector/blob/v2.14.0/README.md#risk-scoring) with SAFE, CAUTION or DO NOT INSTALL |
 | What fails a build | an open finding at high, or at medium in a skill ([`recommended`](commands/README.md#what-fails-a-scan)), unless you choose another level | [a score above 50 or a critical finding](https://github.com/NVIDIA/SkillSpector/blob/v2.14.0/README.md#exit-codes), or any finding with `--fail-on-findings` |
@@ -61,4 +61,4 @@ Both look for hidden and injected instructions, credentials that leave the machi
 
 ## What each one publishes about its accuracy
 
-Spellwarden: [the rates of every release](measured-rates.md) on public and private sets, with the misses, and a severity for each measured rule that follows from its rate. SkillSpector: its README gives no detection or false alarm rate; it describes its rules as ["high recall" with "moderate precision"](https://github.com/NVIDIA/SkillSpector/blob/v2.14.0/README.md#stage-1-static-analysis).
+Spellwarden: [the rates of every release](measured-rates.md) on public and private sets, with the misses, and a severity for each measured rule that follows from its rate. NVIDIA SkillSpector: its README gives no detection or false alarm rate; it describes its rules as ["high recall" with "moderate precision"](https://github.com/NVIDIA/SkillSpector/blob/v2.14.0/README.md#stage-1-static-analysis).

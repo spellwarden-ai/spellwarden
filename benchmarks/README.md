@@ -70,7 +70,7 @@ only. It is not in the wheel or the sdist.
 The same skill directories serve one more development script, `scripts/other_scanners.py` (since 2.0.0). It runs a named version of
 another scanner over one set and prints totals: how many malicious and how many harmless skills that scanner flags at each of its own
 levels, and how many it gave no readable report for. Only the other scanner's rules are measured, without a model stage and without a
-network, so a figure here can differ from what its authors measure with either. SkillSpector looks up packages at osv.dev: it is given
+network, so a figure here can differ from what its authors measure with either. NVIDIA SkillSpector looks up packages at osv.dev: it is given
 OSV's public archives as files (`--osv-db`), as its own documentation offers. The script holds the exact arguments of each scanner. It needs
 Linux, prints and stores nothing about a single skill, and is not in the wheel or the sdist. Delete the skill directories afterwards.
 

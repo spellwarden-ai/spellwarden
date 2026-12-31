@@ -64,7 +64,7 @@ def test_a_bar_of_the_chart_starts_at_0_and_is_as_long_as_its_value():
         bars = [(float(x), float(long)) for x, long in re.findall(r'<path d="M(\d+) [\d.]+h([\d.]+)a4', text)]
         values = [*(script.gap(row, one) for row in script.shown(one)), *map(script.right, script.shown(one))]
         assert len(bars) == 6 and all(x == 262 and abs(long + 4 - 5.2 * value) < 0.1 for (x, long), value in zip(bars, values, strict=True))
-        assert "SkillSpector leads with 43.0 to 39.0" in text
+        assert "NVIDIA SkillSpector leads with 43.0 to 39.0" in text
 
 
 @pytest.mark.parametrize("page", ["README.md", "docs/test-report.md"])
