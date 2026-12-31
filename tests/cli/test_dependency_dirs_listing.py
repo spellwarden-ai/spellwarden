@@ -259,7 +259,8 @@ def test_the_commands_a_listing_makes(tmp_path, make_repo, monkeypatch):
     before = len(seen) - 2
     seen.clear()
     listed(repo / "web" / "node_modules")
-    assert sum("check-ignore" in command for command, _env in seen) == 1 and len(seen) == before + 3
+    again = 0 if files._tells_case(str(repo)) else 1  # `_listed_elsewhere` reads the index once more, for a name in another case
+    assert sum("check-ignore" in command for command, _env in seen) == 1 and len(seen) == before + 3 + again
     seen.clear()
     staged = StagedIndex(str(repo)).fileset(Settings())
     assert named(staged) == ((), set())
