@@ -7,7 +7,8 @@ can change that, and at the first part whose call the endpoint failed.
 
 What the model was not given is said and never looks like a pass: a review of a part of the skill is `incomplete` with its `limit`
 and the notice `analysis_incomplete`, which names the way out, and so is a review of a skill with a file that the scan did not
-read, because no rule marked a place in it. `asked` counts what was sent, answered and left out.
+read, because no rule marked a place in it. The notice says what the requests of the skill hold, whatever becomes of them. What
+the model was given is in the entry: `asked` counts the requests that it had, and what stands in none of these as left out.
 
 A kept result (`--analyze-cache`) is of a whole review and answers one question (`ShortReview.digest`). It is used only with the
 form that a result of this review has, and with places that its requests show. A fault in reading one skill ends the review of
@@ -42,12 +43,12 @@ _CONFIDENCE = "medium"  # the one confidence of a result of this form, which ask
 @dataclass(frozen=True)
 class Prepared:
     """What is known of a skill before the first request. `review` holds its requests, None when nothing is sent; `limit` and
-    `message` say why, or which part of the skill the model does not get, and are both None for a whole review. `files` counts the
-    files of the skill of which no request shows a line."""
+    `message` say why, or which part of the skill is in no request, and are both None for a whole review. `files` names the files
+    of the skill."""
     review: ShortReview | None
     limit: analyzer.NotAnalyzed | None
     message: str | None
-    files: int
+    files: frozenset[str]
 
 
 # --- what is sent ----------------------------------------------------------------------------------------------------------
@@ -73,15 +74,15 @@ def places_of(skill: SkillPackage, findings: Iterable[ReportFinding]) -> tuple[P
     return tuple(places)
 
 
-def _files_not_shown(skill: SkillPackage, unread: Mapping[str, str], shown: frozenset[str] = frozenset()) -> int:
-    """The files of the skill, those that the scan did not read among them, less the ones in `shown`."""
+def _files_of(skill: SkillPackage, unread: Mapping[str, str]) -> frozenset[str]:
+    """The files of the skill, those that the scan did not read among them."""
     from spellwarden_cli import analysis
 
     names = set(package_files(skill.engine_files(), analysis._root(skill), skill.nested).files)
     for path, why in unread.items():
         if why != "folder" and path not in ("", "."):  # the last two: the engine refused the skill and named no file of it
             names.add(analyzer.SKILL_FILE if _prefix(skill) + path == skill.variant else path)
-    return len(names - shown)
+    return frozenset(names)
 
 
 def _not_judged(skill: SkillPackage, unread: Mapping[str, str], max_bytes: int,
@@ -114,20 +115,21 @@ def _nothing_sent(limit: analyzer.NotAnalyzed, max_bytes: int) -> str:
 
 
 def _left_out(review: ShortReview) -> str:
-    """The message of a review that holds a part of the skill: what the model read, and the way out."""
+    """The message of a review that holds a part of the skill: what stands in its requests, and the way out. It is said before the
+    first of them is sent, so it does not speak of what the model read."""
     lines = review.page_lines - review.page_lines_left_out
     page = (f"lines 1 to {lines:,} of {review.page_lines:,} of SKILL.md" if lines or not review.page_lines
             else f"the start of line 1 of {review.page_lines:,} of SKILL.md")
     places = f" and {review.places - review.places_left_out:,} of {review.places:,} marked places" if review.places else ""
     count, over = len(review.requests), review.places_over_bound
-    requests = f"{count:,} {'request' if count == 1 else 'requests'}"
+    requests = f"{count:,} {'request' if count == 1 else 'requests'} of at most {review.part_bytes:,} bytes"
     unread = ""
     if over:
         which, whose = ("place is", "its file is") if over == 1 else ("places are", "their files are")
         unread = (f" The lines of {over:,} marked {which} not among them: {whose} over the "
                   f"{short_review._READ_TIMES * review.max_bytes:,} bytes read for one skill.")
-    return (f"Analysed in part (short form): the model read {page}{places}, in {requests} of at most {review.part_bytes:,} bytes."
-            f"{unread} Raise the bound with --analyze-max-bytes, or split the skill.")
+    return (f"Not analysed whole (short form): {requests} {'holds' if count == 1 else 'hold'} {page}{places}.{unread} Raise the "
+            "bound with --analyze-max-bytes, or split the skill.")
 
 
 def _not_read(unread: Mapping[str, str], max_bytes: int) -> tuple[analyzer.NotAnalyzed, str] | None:
@@ -142,7 +144,7 @@ def _not_read(unread: Mapping[str, str], max_bytes: int) -> tuple[analyzer.NotAn
     named = ", ".join(f"{path} ({analysis._UNREAD_WORDS[why]})" for path, why in files[:analysis.IN_PART_NAMED])
     more = f" and {len(files) - analysis.IN_PART_NAMED:,} more" if len(files) > analysis.IN_PART_NAMED else ""
     return (analyzer.NotAnalyzed("too_large", bytes=None if why == "unread" else FILE_MAX, max=max_bytes, path=path),
-            f"Analysed in part (short form): the scan did not read {named}{more}, so no rule marked a place in them. Fix what "
+            f"Not analysed whole (short form): the scan did not read {named}{more}, so no rule marked a place in them. Fix what "
             "kept them from being read, or leave them out of the skill.")
 
 
@@ -153,19 +155,19 @@ def prepare(skill: SkillPackage, findings: Iterable[ReportFinding], unread: Mapp
     rules could not read, and decides nothing."""
     from spellwarden_cli import analysis
 
+    files = _files_of(skill, unread)
     stopped = _not_judged(skill, unread, max_bytes, content_limit)
     if stopped is not None:
-        return Prepared(None, *stopped, _files_not_shown(skill, unread))
+        return Prepared(None, *stopped, files)
     review = short_review.build_requests({**skill.judged_files(), **skill.vendored}, places_of(skill, findings),
                                          root=analysis._root(skill), nested=skill.nested, variant=variant, max_bytes=max_bytes)
     if isinstance(review, analyzer.NotAnalyzed):
-        return Prepared(None, review, _nothing_sent(review, max_bytes), _files_not_shown(skill, unread))
+        return Prepared(None, review, _nothing_sent(review, max_bytes), files)
     said = []
     if (limit := review.limit()) is not None:
         said.append((limit, _left_out(review)))
     if (more := _not_read(unread, max_bytes)) is not None:
         said.append(more)
-    files = _files_not_shown(skill, unread, review.files_shown())
     return Prepared(review, said[0][0] if said else None, " ".join(message for _, message in said) or None, files)
 
 
@@ -181,15 +183,24 @@ def run_parts(review: ShortReview, ask: Callable[[ShortRequest], PartAnswer]) ->
 
 # --- the entry ---------------------------------------------------------------------------------------------------------------
 
-def members(options: AnalyzeOptions, *, files: int, review: ShortReview | None = None, answered: int = 0,
-            calls: int = 0) -> dict:
-    """The members that an entry of the short form has beside those of every skill's. `files` are those of which the model saw no
-    line, `answered` the parts with a verdict that counts, `calls` the times the client was asked."""
-    asked = {"parts": 0, "answered": answered, "calls": calls, "places": 0, "places_left_out": 0, "places_without_lines": 0,
-             "page_lines_left_out": 0, "files_not_shown": files}
+def _given(answers: Sequence[PartAnswer]) -> int:
+    """How many requests of a review the model had: those that the endpoint gave a reply to, if only to the first of two calls.
+    They are the first ones, since a failed call ends the review."""
+    return sum(answer.status != "not_analyzed" or answer.retry_reason is not None for answer in answers)
+
+
+def members(options: AnalyzeOptions, *, files: frozenset[str] = frozenset(), review: ShortReview | None = None, given: int = 0,
+            answered: int = 0, calls: int = 0) -> dict:
+    """The members that an entry of the short form has beside those of every skill's. `files` are those of the skill, `given` the
+    first parts that the model had, `answered` the parts with a verdict that counts, `calls` the times the client was asked. What
+    stands in none of the parts given is counted as left out, whether it did not fit or the review ended before it."""
+    asked = {"parts": 0, "parts_given": given, "answered": answered, "calls": calls, "places": 0, "places_left_out": 0,
+             "places_without_lines": 0, "page_lines_left_out": 0, "files_not_shown": len(files)}
     if review is not None:
-        asked.update(parts=len(review.requests), places=review.places, places_left_out=review.places_left_out,
-                     places_without_lines=review.places_without_lines, page_lines_left_out=review.page_lines_left_out)
+        had = review.up_to(given)
+        asked.update(parts=len(review.requests), places=review.places, places_left_out=had.places_left_out,
+                     places_without_lines=had.places_without_lines, page_lines_left_out=had.page_lines_left_out,
+                     files_not_shown=len(files - had.files_shown()))
     return {"form": analyzer.SHORT_FORM, "variant": options.variant, "asked": asked}
 
 
@@ -206,7 +217,7 @@ def entry(skill: SkillPackage, findings: Sequence[ReportFinding], unread: Mappin
     except Exception as error:  # noqa: BLE001 -- a repository's content: it never loses the scan's findings
         del notices[said[0]:], errors[said[1]:], unwritten[said[2]:]
         notices.append(analysis._failed_notice(skill.path, type(error).__name__))
-        return analysis._entry(skill, reported, options, "not_analyzed", reason="item_failed", **members(options, files=0))
+        return analysis._entry(skill, reported, options, "not_analyzed", reason="item_failed", **members(options))
 
 
 def _reviewed(skill: SkillPackage, findings: Sequence[ReportFinding], unread: Mapping[str, str], options: AnalyzeOptions, client,
@@ -227,10 +238,10 @@ def _reviewed(skill: SkillPackage, findings: Sequence[ReportFinding], unread: Ma
         path = analysis.cache_path(options.cache_dir, key, options.model, f"{_version()}/{options.variant}")
         kept = _read_cache(path, key, options, review)
         if kept is not None:
-            categories, overall, answered = kept
+            categories, overall, answered = kept  # of a whole review, in which each part that was asked has an answer
             return analysis._entry(skill, reported, options, "analyzed", cached=True, overall=overall,
                                    categories=analysis._with_rules(categories, rules, skill),
-                                   **members(options, files=files, review=review, answered=answered))
+                                   **members(options, files=files, review=review, given=answered, answered=answered))
 
     def ask(request: ShortRequest) -> PartAnswer:
         status, categories, told = analysis._ask(client, request, options, reader=short_review)
@@ -238,13 +249,15 @@ def _reviewed(skill: SkillPackage, findings: Sequence[ReportFinding], unread: Ma
                           retry_reason=told.get("retry_reason"), endpoint=told.get("endpoint"),
                           calls=2 if "retry_reason" in told else 1)
 
-    whole = short_review.combine(run_parts(review, ask), limited=limit is not None)
+    answers = run_parts(review, ask)
+    whole = short_review.combine(answers, limited=limit is not None)
     told = {"reason": whole.reason, "endpoint": whole.endpoint, "retry_reason": whole.retry_reason, "overall": whole.overall,
             "limit": limit.to_dict() if limit is not None else None}
     result = analysis._entry(skill, reported, options, whole.status,
                              categories=analysis._with_rules(list(whole.categories), rules, skill),
                              **{name: value for name, value in told.items() if value is not None},
-                             **members(options, files=files, review=review, answered=whole.answered, calls=whole.calls))
+                             **members(options, files=files, review=review, given=_given(answers), answered=whole.answered,
+                                       calls=whole.calls))
     if whole.status == "analyzed" and path is not None:
         document = {**_cache_members(key, options), "categories": list(whole.categories), "overall": whole.overall,
                     "answered": whole.answered}

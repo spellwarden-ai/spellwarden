@@ -39,7 +39,7 @@ FETCH = "Downloads and runs code"
 NORMAL_MEMBERS = {"skill", "skill_file", "status", "package_sha256", "analyzer_version", "model", "measured", "measured_on", "way",
                   "run_id", "finished_at", "cached", "categories"}
 MEMBERS = {*NORMAL_MEMBERS, "form", "variant", "asked"}
-COUNTS = {"parts", "answered", "calls", "places", "places_left_out", "places_without_lines", "page_lines_left_out",
+COUNTS = {"parts", "parts_given", "answered", "calls", "places", "places_left_out", "places_without_lines", "page_lines_left_out",
           "files_not_shown"}
 
 
@@ -118,6 +118,7 @@ def run(discovery: Discovery, client, findings=(), *, form: str = "short", error
         if entry.get("form") == "short":
             assert set(entry["asked"]) == COUNTS and all(type(count) is int and count >= 0 for count in entry["asked"].values())
             assert entry["asked"]["calls"] <= 2 * max(entry["asked"]["parts"], 0)
+            assert entry["asked"]["answered"] <= entry["asked"]["parts_given"] <= entry["asked"]["parts"]
     return entries, notices, raised
 
 
@@ -182,7 +183,7 @@ def test_a_small_skill_is_one_request():
     assert entry["package_sha256"] == run(found(skill(files=files)), Scripted("no"), form="normal")[0][0]["package_sha256"]
     assert entry["overall"] == {"verdict": "malicious", "confidence": "medium", "summary": "It runs a script from elsewhere."}
     assert entry["categories"] == [{**ISSUE, "rules_found": True}]  # an open finding of the rules says the same
-    assert entry["asked"] == {"parts": 1, "answered": 1, "calls": 1, "places": 2, "places_left_out": 0, "places_without_lines": 1,
+    assert entry["asked"] == {"parts": 1, "parts_given": 1, "answered": 1, "calls": 1, "places": 2, "places_left_out": 0, "places_without_lines": 1,
                               "page_lines_left_out": 0, "files_not_shown": 1}
     (request,) = client.asked
     assert request.system == short_review.system_message("purpose-places") and (request.temperature, request.schema) == (None, None)
@@ -221,11 +222,13 @@ def test_what_is_prepared_before_the_first_request():
     package = skill(files={"scripts/deploy.sh": SCRIPT, "notes.md": "x"})
     ask = {"variant": "purpose-places", "max_bytes": 120_000}
     whole = analysis_short.prepare(package, [row()], {}, **ask)
-    assert (whole.limit, whole.message, whole.files, whole.review.places) == (None, None, 1, 1)
+    assert (whole.limit, whole.message, whole.review.places) == (None, None, 1)
+    assert whole.files == {"SKILL.md", "scripts/deploy.sh", "notes.md"}
     in_part = analysis_short.prepare(package, [row()], {"data.bin": "size"}, **ask)
-    assert in_part.review.digest == whole.review.digest and (in_part.limit.path, in_part.files) == ("data.bin", 2)
+    assert in_part.review.digest == whole.review.digest and in_part.limit.path == "data.bin"
+    assert in_part.files == {*whole.files, "data.bin"}
     none = analysis_short.prepare(package, [row()], {"notes.md": "text_limit"}, **ask)
-    assert none.review is None and (none.limit.code, none.limit.path, none.files) == ("too_large", "notes.md", 3)
+    assert none.review is None and (none.limit.code, none.limit.path, none.files) == ("too_large", "notes.md", whole.files)
     seen = []
     answers = analysis_short.run_parts(whole.review, lambda request: seen.append(request) or short_review.PartAnswer("not_analyzed"))
     assert seen == list(whole.review.requests) and [answer.status for answer in answers] == ["not_analyzed"]
@@ -333,6 +336,53 @@ def test_a_malicious_part_and_a_dead_endpoint_end_the_review():
     assert (entry["status"], entry["retry_reason"], entry["asked"]["calls"]) == ("not_analyzed", "not_json", 2)
 
 
+def harmful(user: str) -> str:
+    """A malicious answer that names a line of the page in this request."""
+    return lines(user, verdict="malicious", attack="runs", place=f"SKILL.md:{re.search(r'PAGE SKILL.md, lines ([0-9]+)', user)[1]}",
+                 reason="It runs a script from elsewhere.")
+
+
+TOLD = ("Not analysed whole (short form): 3 requests of at most 12,000 bytes hold lines 1 to {} of {} of SKILL.md and 1 of 1 marked "
+        "places. Raise the bound with --analyze-max-bytes, or split the skill.")
+
+
+@pytest.mark.parametrize("answers, given, answered", [
+    ([ModelError("endpoint_status", status=500)], 0, 0), ([ORDINARY, ModelError("timeout")], 1, 1),
+    (["off the form", ModelError("timeout")], 1, 0),  # the endpoint gave a reply to the first call, so the model had the request
+    ([harmful], 1, 1), ([ORDINARY, harmful], 2, 2), (["no", "no", harmful], 2, 1), ([ORDINARY], 3, 3), (["no"], 3, 0)])
+def test_what_the_model_was_given_ends_where_the_review_ends(answers, given, answered):
+    """What the entry counts as shown stands in a request that the endpoint gave a reply to. The marked place, the only thing shown
+    of the script, is in the last request; the notice of the limit says what the requests hold, whatever became of them."""
+    page = HEAD + "".join(f"Step {number} of the runbook: look at the state of the service and write it down.\n" for number in range(1_000))
+    client = Scripted(*answers)
+    entry, messages = one(client, page, {"scripts/deploy.sh": SCRIPT, "notes.md": "x"}, [row()], max_bytes=36_000)
+    asked, shown = entry["asked"], {}
+    requests = list(dict.fromkeys(re.search(r"(?s)\n<<<SKILL-PART-.*\n<<<END-SKILL-PART-", request.user)[0] for request in client.asked))
+    for request in requests[:given]:  # one that was asked once more has the same block
+        for line in request.splitlines():
+            if head := re.match(r"=== (?:PAGE|MARKED PLACES IN) (.*), lines ", line):
+                name = head[1]
+            elif number := re.match(r" *(\d+)\| ", line):
+                shown.setdefault(name, set()).add(int(number[1]))
+    assert (asked["parts"], asked["parts_given"], asked["answered"]) == (3, given, answered)
+    assert asked["page_lines_left_out"] == 1_004 - len(shown.get("SKILL.md", ()))
+    assert asked["files_not_shown"] == 3 - len(shown)
+    assert (asked["places"], asked["places_left_out"], asked["places_without_lines"]) == (1, 0 if given == 3 else 1, 0)
+    assert ("scripts/deploy.sh" in shown) is (given == 3)
+    held = re.search(r"lines 1 to (\d+) of", messages[0])[1]
+    assert messages == [TOLD.format(held, "1,004")] and int(held) > 300
+
+
+def test_a_kept_result_counts_what_the_model_was_given(tmp_path):
+    client = Scripted(ORDINARY, harmful)
+    files = {"scripts/deploy.sh": SCRIPT}
+    first, _ = one(client, LONG, files, [row()], cache_dir=str(tmp_path))
+    again, _ = one(client, LONG, files, [row()], cache_dir=str(tmp_path))
+    assert again["cached"] and again["asked"] == {**first["asked"], "calls": 0} and len(client.asked) == 2
+    assert (first["asked"]["parts_given"], first["asked"]["files_not_shown"], first["asked"]["places_left_out"]) == (2, 1, 1)
+    assert first["asked"]["page_lines_left_out"] > 300
+
+
 def test_a_refused_part():
     client = Scripted(ORDINARY, Answer("", refused=True), ORDINARY)
     entry, _ = one(client, LONG)
@@ -425,19 +475,20 @@ def test_a_long_page_and_many_places_are_said(tmp_path):
     assert (entry["status"], entry["overall"]["verdict"]) == ("incomplete", "ordinary") and "reason" not in entry
     assert (entry["limit"]["code"], entry["limit"]["max"], entry["limit"]["path"]) == ("too_large", 36_000, "SKILL.md")
     assert entry["limit"]["bytes"] > 36_000 and not (tmp_path / "cache").exists()
-    assert messages == [f"Analysed in part (short form): the model read lines 1 to {704 - asked['page_lines_left_out']} of 704 of SKILL.md "
-                        f"and {500 - asked['places_left_out']} of 500 marked places, in 3 requests of at most 12,000 bytes. Raise the "
-                        "bound with --analyze-max-bytes, or split the skill."]
+    assert messages == [f"Not analysed whole (short form): 3 requests of at most 12,000 bytes hold lines 1 to "
+                        f"{704 - asked['page_lines_left_out']} of 704 of SKILL.md and {500 - asked['places_left_out']} of 500 marked "
+                        "places. Raise the bound with --analyze-max-bytes, or split the skill."]
 
 
 def test_the_words_of_a_limit():
     client = Scripted("no answer")
     entry, (message,) = one(client, HEAD + "\n" + "Read this.\n" * 1_300, max_bytes=5_000)
     assert entry["status"] == "no_verdict" and entry["limit"]["path"] == "SKILL.md"  # the limit is said without a verdict too
-    assert re.fullmatch(r"Analysed in part \(short form\): the model read lines 1 to \d+ of 1,305 of SKILL.md, in 1 request of at most "
-                        r"5,000 bytes. Raise the bound with --analyze-max-bytes, or split the skill\.", message)
+    assert re.fullmatch(r"Not analysed whole \(short form\): 1 request of at most 5,000 bytes holds lines 1 to \d+ of 1,305 of "
+                        r"SKILL\.md\. Raise the bound with --analyze-max-bytes, or split the skill\.", message)
     _, (message,) = one(client, "x" * 30_000, max_bytes=12_000)
-    assert message.startswith("Analysed in part (short form): the model read the start of line 1 of 1 of SKILL.md, in 1 request of ")
+    assert message.startswith("Not analysed whole (short form): 1 request of at most 12,000 bytes holds the start of line 1 of 1 of "
+                              "SKILL.md. Raise ")
 
 
 def test_files_with_places_over_the_bound(tmp_path):
@@ -446,9 +497,9 @@ def test_files_with_places_over_the_bound(tmp_path):
                             [row(severity="critical"), row(line=4), row("scripts/small.sh")], max_bytes=12_000, cache_dir=str(tmp_path / "c"))
     assert (entry["status"], entry["limit"]["path"], entry["limit"]["max"]) == ("incomplete", "scripts/deploy.sh", 12_000)
     assert (entry["asked"]["places"], entry["asked"]["places_left_out"], entry["asked"]["places_without_lines"]) == (3, 0, 2)
-    assert message == ("Analysed in part (short form): the model read lines 1 to 6 of 6 of SKILL.md and 3 of 3 marked places, in 1 request "
-                       "of at most 12,000 bytes. The lines of 2 marked places are not among them: their files are over the 48,000 bytes "
-                       "read for one skill. Raise the bound with --analyze-max-bytes, or split the skill.")
+    assert message == ("Not analysed whole (short form): 1 request of at most 12,000 bytes holds lines 1 to 6 of 6 of SKILL.md and 3 of 3 "
+                       "marked places. The lines of 2 marked places are not among them: their files are over the 48,000 bytes read for "
+                       "one skill. Raise the bound with --analyze-max-bytes, or split the skill.")
     assert not (tmp_path / "c").exists()
     _, (message,) = one(Scripted(ORDINARY), PAGE, {"scripts/deploy.sh": big}, [row()], max_bytes=12_000)
     assert " The lines of 1 marked place is not among them: its file is over the 48,000 bytes read for one skill. " in message
@@ -470,7 +521,7 @@ def test_a_file_the_scan_did_not_read(tmp_path):
     size = "larger than 10 MiB, not read"
     named = ", ".join(["a.txt (not read)", *(f"data{number}.bin ({size})" for number in range(4))])
     assert notices[0] == Notice("analysis_incomplete", "skills/a", (
-        f"Analysed in part (short form): the scan did not read {named} and 2 more, so no rule marked a place in them. Fix what kept them "
+        f"Not analysed whole (short form): the scan did not read {named} and 2 more, so no rule marked a place in them. Fix what kept them "
         "from being read, or leave them out of the skill."))
     assert len(list(cache.iterdir())) == 1
     (entry,), notices, _ = run(found(package), Scripted(MALICIOUS))
@@ -484,7 +535,7 @@ def test_two_limits_are_one_notice():
     (entry,), notices, _ = run(found(package), Scripted(ORDINARY), max_bytes=24_000)
     assert entry["limit"]["path"] == "SKILL.md" and entry["asked"]["calls"] == 2
     assert [notice.code for notice in notices] == ["analysis_incomplete", "model_assisted"]
-    first, second = notices[0].message.split(" Analysed in part (short form): ")
+    first, second = notices[0].message.split(" Not analysed whole (short form): ")
     assert first.endswith("or split the skill.") and second.startswith("the scan did not read tool.py (")
 
 

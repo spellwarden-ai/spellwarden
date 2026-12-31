@@ -204,7 +204,7 @@ def test_a_short_review_end_to_end(make_repo, run_cli, tmp_path, endpoint, text,
     assert (entry["status"], entry["analyzer_version"], entry["form"], entry["variant"]) == (
         "analyzed", "short-1", "short", "purpose-places")
     assert (entry["overall"]["verdict"], entry["retry_reason"]) == ("suspicious", "not_json")
-    assert entry["asked"] == {"parts": parts, "answered": parts, "calls": parts + 1, "places": 1, "places_left_out": 0,
+    assert entry["asked"] == {"parts": parts, "parts_given": parts, "answered": parts, "calls": parts + 1, "places": 1, "places_left_out": 0,
                               "places_without_lines": 0, "page_lines_left_out": 0, "files_not_shown": 0}
     bodies = [body for _, _, body in server.requests]
     assert len(bodies) == entry["asked"]["calls"] and ["response_format" in body for body in bodies] == [False, True, *[False] * (parts - 1)]

@@ -531,6 +531,45 @@ def test_a_long_page_and_many_places_share_the_room():
     assert alone.page_lines - alone.page_lines_left_out >= few.page_lines - few.page_lines_left_out
 
 
+def held(review, places: list[Place]) -> tuple[int, int, int]:
+    """What the blocks of `review` show, as a reader counts it: the lines of the page that are whole, the places that are named, and
+    those named without lines. A place that was given twice counts twice."""
+    named, without = set(), set()
+    for name, title, bare in re.findall(r"^(.+): the scanner looks for: (.+?)(; its lines cannot be shown; .*)?$", "".join(blocks(review)), re.M):
+        path, _, lines = name.partition(":")
+        found = {(path, int(line) if line else None, title) for line in lines.split(", ")}
+        named |= found
+        without |= found if bare else set()
+    pages = [row for page in page_rows(review) for row in page]
+    last, text = pages[-1] if pages else (0, "")
+    whole = last if not last or LONG_PAGE.split("\n")[last - 1].endswith(text) else last - 1
+    keys = [(one.path, one.line, one.title) for one in places]
+    return whole, sum(key in named for key in keys), sum(key in without for key in keys)
+
+
+LONG_PAGE = HEAD + "".join(f"line {number} of the page {'x' * 60}\n" for number in range(5, 700)) + " ".join(map(str, range(2_500))) + "\nlast\n"
+
+
+@pytest.mark.parametrize("bound, parts", [(20_000, 1), (24_000, 2), (36_000, 3), (120_000, 10)])
+def test_what_the_first_requests_of_a_review_hold(bound, parts):
+    files = files_of(LONG_PAGE, a_dot_sh="".join(f"echo {number} {'y' * 60}\n" for number in range(400)), b_dot_bin=b"\xff\n")
+    places = [*many(190, apart=2), place("a.sh", 30), place("a.sh", 30), place("b.bin", 1), place("b.bin", 1), place("a.sh", None),
+              place("SKILL.md", 2), place("SKILL.md", 690)]
+    review = build(files, places, max_bytes=bound)
+    assert len(review.requests) == parts and review.up_to(parts) == review
+    left = []
+    for count in range(parts + 1):
+        given = review.up_to(count)
+        assert given.requests == review.requests[:count] and (given.places, given.digest) == (len(places), review.digest)
+        assert (given.page_lines - given.page_lines_left_out, len(places) - given.places_left_out, given.places_without_lines) == held(
+            given, places)
+        assert given.files_shown() == {name for request in given.requests for name, _ in request.files}
+        left.append((given.page_lines_left_out, given.places_left_out))
+    assert left[0] == (review.page_lines, len(places)) and left == sorted(left, reverse=True)
+    if bound == 120_000:
+        assert review.limit() is None and left[-1] == (0, 0) and review.places_without_lines == 3
+
+
 def test_nothing_more_would_fit():
     """The page and the places are sent as far as they go: one place more, or one row more, is a part too many."""
     for bound in (2_000, 12_000, 36_000):

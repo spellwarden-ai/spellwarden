@@ -281,13 +281,14 @@ def analysis_given(entry: dict) -> list[str]:
     if not _short_form(entry) or not asked.get("answered"):
         return []
     lines, places, files, parts = (asked[name] for name in ("page_lines_left_out", "places", "files_not_shown", "parts"))
+    requests = ("" if asked["parts_given"] == parts else f"{asked['parts_given']} of ") + _plural(parts, "request")
     page = "SKILL.md" + (f" but for its last {f'{lines} lines' if lines > 1 else 'line'}" if lines else "")
     shown = places - asked["places_left_out"] - asked["places_without_lines"]
     count = f"{shown} of {places}" if shown < places else f"{places}"
     around = f"the lines around {count} marked {'place' if places == 1 else 'places'}" if places else "no marked place"
     calls = "kept result, no call" if entry["cached"] else _plural(asked["calls"], "call")
     other = f"; it saw no line of the other {'file' if files == 1 else f'{files} files'}" if files else ""
-    said = [f"short form: the model was given {page} and {around}, in {_plural(parts, 'request')} ({calls}){other}"]
+    said = [f"short form: the model was given {page} and {around}, in {requests} ({calls}){other}"]
     if missing := parts - asked["answered"]:
         why = f" ({entry['reason']})" if entry.get("reason") else ""
         said.append(f"short form: {missing} of {parts} requests gave no answer that counts or were not sent, so their lines are "

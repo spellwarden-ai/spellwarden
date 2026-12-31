@@ -179,7 +179,9 @@ class ShortRequest:
     """One request of a review. `system` and `user` are the two messages, `block` the part of the skill in it, `nonce` what the
     answer must repeat, `boundary` the delimiter of the block, `schema` the JSON schema of the answer. `files` holds the lines
     shown, by the name that was sent: (number, the file's own masked line, not cut). `paths` holds the (name sent, real name)
-    pairs of the names that are not the file's own, and `part` of `parts` says which request of the review this one is."""
+    pairs of the names that are not the file's own, and `part` of `parts` says which request of the review this one is.
+    `page_lines` counts the lines of SKILL.md, from its first one on, that this request and those before it hold whole, `places`
+    the marked places in this one and `places_without_lines` those of them without the lines they stand on."""
     system: str
     user: str
     nonce: str
@@ -191,6 +193,9 @@ class ShortRequest:
     block: str
     part: int
     parts: int
+    page_lines: int
+    places: int
+    places_without_lines: int
 
 
 @dataclass(frozen=True)
@@ -227,6 +232,15 @@ class ShortReview:
             return None
         return NotAnalyzed("too_large", bytes=self.whole_bytes, max=self.max_bytes,
                            path=SKILL_FILE if self.page_lines_left_out else self.first_left_out)
+
+    def up_to(self, count: int) -> ShortReview:
+        """This review with its first `count` requests only, and what is in none of them counted as left out: what the model was
+        given when the review ended there. The digest stays that of the whole review."""
+        given = self.requests[:count]
+        return replace(
+            self, requests=given, places_left_out=self.places - sum(request.places for request in given),
+            places_without_lines=sum(request.places_without_lines for request in given),
+            page_lines_left_out=self.page_lines - (given[-1].page_lines if given else 0))
 
     def files_shown(self) -> frozenset[str]:
         """The files of which a request shows a line, by their real names."""
@@ -417,12 +431,13 @@ class _Spot:
 
 @dataclass(frozen=True)
 class _Item:
-    """What stands in a part for one or more places: a block with their lines, or one line for a place that has none."""
+    """What stands in a part for one or more `places`: a block with their lines, or one line for a place that has none."""
     text: str
     size: int
     name: str
     file: _File | None = None
     lines: range = range(0)
+    places: int = 1
 
 
 def _heading(name: str, first: int, last: int) -> str:
@@ -442,6 +457,7 @@ class _Block:
         self.marked = {spot.line}
         self.titles: dict[str, list[int]] = {}  # each title and its lines, in order
         self.evidence: dict[str, dict[str, None]] = {}  # below a title: the evidence of marked lines that are cut
+        self.places = 1
         self._take(spot, *self._words(spot))
 
     def _row(self, spot: _Spot) -> _Row:
@@ -508,7 +524,7 @@ class _Block:
         rows = [self.file.row(number, marked if number in self.marked else self.bounds.line).text
                 for number in range(first, last + 1)]
         text = "".join([_heading(self.file.name, first, last), *words, *rows])
-        return _Item(text, _size(text), self.file.name, self.file, range(first, last + 1))
+        return _Item(text, _size(text), self.file.name, self.file, range(first, last + 1), self.places)
 
     def _around(self, first: int, last: int) -> tuple[int, int]:
         """The first and the last line shown: those around the places, but for the farthest ones that have no room."""
@@ -543,6 +559,7 @@ def _items(spots: Sequence[_Spot], bounds: _Bounds) -> list[_Item]:
         block: _Block | None = None
         for spot in of_one_file:
             if spot.file is not None and block is not None and block.takes(spot):
+                block.places += 1
                 continue
             floor = 1
             if block is not None:
@@ -552,7 +569,9 @@ def _items(spots: Sequence[_Spot], bounds: _Bounds) -> list[_Item]:
                 block = _Block(spot, floor, bounds)
                 continue
             item = _without_lines(spot)
-            if not found or found[-1].text != item.text:  # else the same said twice
+            if found and found[-1].text == item.text:  # the same said twice
+                found[-1] = replace(found[-1], places=found[-1].places + 1)
+            else:
                 found.append(item)
         if block is not None:
             found.append(block.item())
@@ -599,6 +618,10 @@ class _Layout:
         """Over the rows `first` to `last` (not included) of the page."""
         lines = (self.numbers[first], self.numbers[last - 1]) if last > first else (0, 0)
         return f"=== PAGE {SKILL_FILE}, lines {lines[0]} to {lines[1]} of {len(self.page.lines)} ===\n"
+
+    def whole_lines(self, rows: int) -> int:
+        """How many lines of the page its first `rows` rows hold whole."""
+        return self.numbers[rows] - 1 if rows < len(self.rows) else len(self.page.lines)
 
     def _page_size(self, first: int, last: int) -> int:
         return _size(self.purpose) + len(self.heading(first, last)) + self.ends[last] - self.ends[first]
@@ -774,8 +797,9 @@ def build_requests(files: Mapping[str, bytes], places: Sequence[Place], *, root:
     if tokens is not None and len(tokens) < len(parts):
         raise ValueError(f"a nonce and a boundary are needed for each of the {len(parts)} requests")
     real = {spot.name: spot.path for spot in spots if spot.name != spot.path}
-    requests = []
+    requests, page_lines = [], 0
     for number, part in enumerate(parts, start=1):
+        page_lines = layout.whole_lines(part.rows[1]) if part.rows is not None else page_lines
         block = layout.text(part)
         nonce, boundary = tokens[number - 1] if tokens is not None else (secrets.token_hex(16), secrets.token_hex(16))
         while tokens is None and boundary in block:
@@ -786,7 +810,9 @@ def build_requests(files: Mapping[str, bytes], places: Sequence[Place], *, root:
         requests.append(ShortRequest(
             system=system, user=_user(block, boundary, nonce, number, len(parts), asked), nonce=nonce, boundary=boundary,
             schema=schema, files=layout.shown(part), paths=tuple((name, real[name]) for name in names if name in real),
-            variant=variant, block=block, part=number, parts=len(parts)))
+            variant=variant, block=block, part=number, parts=len(parts), page_lines=page_lines,
+            places=sum(item.places for item in part.items),
+            places_without_lines=sum(item.places for item in part.items if item.file is None)))
     unread = set(over)
     missed = min((spot for spot in spots if spot.turn >= kept or spot.path in unread and spot.line is not None),
                  key=lambda spot: spot.turn, default=None)
@@ -797,7 +823,7 @@ def build_requests(files: Mapping[str, bytes], places: Sequence[Place], *, root:
         places_without_lines=sum(spot.turn < kept and spot.file is None for spot in spots),
         places_over_bound=sum(spot.turn < kept and spot.path in unread and spot.line is not None for spot in spots),
         files_over_bound=over, first_left_out=missed.path if missed is not None else None, page_lines=len(page.lines),
-        page_lines_left_out=len(page.lines) - layout.numbers[rows] + 1 if rows < len(layout.rows) else 0,
+        page_lines_left_out=len(page.lines) - layout.whole_lines(rows),
         whole_bytes=sum(part.size for part in whole), max_bytes=max_bytes, parts_max=parts_max, part_bytes=part_bytes,
         digest=hashlib.sha256(json.dumps(asks, separators=(",", ":")).encode("utf-8")).hexdigest())
 
