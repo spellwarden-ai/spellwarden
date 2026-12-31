@@ -141,7 +141,7 @@ def _module_level_imports(tree: ast.AST) -> set[str]:
 def test_the_analyzer_modules_are_imported_only_inside_a_function():
     """Phase 4 batch B spec 11.3: without `--analyze` no module of the model client is imported on the scan path. Every module
     that imports `analysis` or `model_client` does it inside a function, which only `--analyze` reaches."""
-    lazy = ("spellwarden_cli.analysis", "spellwarden_cli.model_client")
+    lazy = ("spellwarden_cli.analysis", "spellwarden_cli.analysis_short", "spellwarden_cli.model_client")
     for name, tree in modules():
         found = {imported_name for imported_name in _module_level_imports(tree)
                  if imported_name in lazy or imported_name.startswith(tuple(f"{module}." for module in lazy))}
