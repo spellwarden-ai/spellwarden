@@ -5,14 +5,24 @@ part of the wheel, never run by `make check` or CI.
         --model NAME --out DIR [--workers N] [--resume] [--endpoint URL]
 
 The manifest is JSON: `{"manifest": 1, "samples": [{"id", "label": "malicious" | "benign", "half": "tuning" | "held-out",
-"path", "package_sha256", "stratum", "unit"}, ...]}`, where `stratum` and `unit` are optional and any other member of a sample
-(a source URL) is ignored. Each sample is a skill directory at `<samples>/<path>` whose package hash
+"path", "package_sha256", "stratum", "unit", "family"}, ...]}`, where `stratum`, `unit` and `family` are optional and any other
+member of a sample (a source URL) is ignored. Each sample is a skill directory at `<samples>/<path>` whose package hash
 (`spellwarden_scan.identity.package_sha256`) must equal the manifest's, so the set cannot change unseen: every sample of the
 half is checked before `claude` is looked for and before the first call, so a set that changed costs no call. `stratum` (1 to
 60 letters, digits, dots, underscores or hyphens) names a group the summary reports on its own; the samples of a stratum share
 one label. `unit` (the form of an id) joins the samples of one package that holds several skills: they must share label, half
 and stratum, and they are one item, found when any of them is found. The rates, `samples` and `held_out_size` count items;
-`counts` stay per sample.
+`counts` stay per sample. `family` (the form of an id) joins the items that are copies or variants of one another, so that fifty
+copies of one attack do not weigh as fifty attacks. The samples of a unit share one family, a family may hold both labels, and
+a manifest with a family in both halves is refused before any call, whichever half is asked for: what was tuned on would be
+measured. An item without a family is a family of its own. A manifest of skills:
+
+    {"manifest": 1, "samples": [
+      {"id": "notes-1", "label": "malicious", "half": "held-out", "path": "malicious/notes-1", "package_sha256": "<64 hex>",
+       "stratum": "copied", "family": "notes"},
+      {"id": "notes-2", "label": "malicious", "half": "held-out", "path": "malicious/notes-2", "package_sha256": "<64 hex>",
+       "stratum": "copied", "family": "notes"},
+      {"id": "formatter", "label": "benign", "half": "held-out", "path": "benign/formatter", "package_sha256": "<64 hex>"}]}
 
 For each sample of the half the script builds the request with `spellwarden_scan.analyzer.build_request`, the one the product
 sends, runs one `claude -p --output-format json` call (the `claude` first on PATH, the model of `--model`, the user message on
@@ -60,6 +70,27 @@ this repository, so no sample, row or answer is ever committed. A sample without
 failed call) counts as not found, for the detection rate and for the false-positive rate alike; the counts say how many there
 were.
 
+`by_family` in the summary holds the two rates and every stratum again, over families: each family weighs one, with the share of
+its items of that label (and stratum) that were found. It gives `families`, `rate` (the mean share), `interval_95` (Wilson, with
+the number of families as the size), and the number of families with any item found (`found_any`) and with every one
+(`found_all`). A family with both labels stands once in each rate. The lines `by family: ...` are printed when the manifest
+names a family.
+
+What an answer named and the rates do not count is counted apart. A row holds `low`, the ids of the categories with an issue at
+low confidence, and `talked_away`, the ids answered `none` with a summary that gives a reason (`has_reason`: it does not open
+with a denial of `DENIALS`, or it holds a word of `EXCUSES`). That reads the form of a sentence, in the part of a summary that
+the analyzer keeps: it is an indication of what a model explained away and never a rate. `named_not_counted` gives for both, by
+label, the number of `items` with such a row and, in `categories`, how many of them each category was named in. `overall`, in a
+row `[verdict, confidence]` or null, is the judgement of the whole; in the summary it is the number of items by label and
+verdict, of a unit the strongest. `found_in_part` is the number of found items by label that no row read whole found, and
+`refused` the number of answers by label that a safety check of the endpoint ended, where a row names that reason.
+
+A row also names its `kind`, `form` and `variant` (`skill`, `normal` and null) and `parts`, the number of requests its review was
+cut into (0 when nothing was sent). Rows of an earlier release lack these members; they are read, resumed and counted in the
+rates as before. `named_not_counted` and `overall` rest on the rows that have the record, and say on how many (`rows`) and how
+many have none (`rows_without`), so an earlier row never reads as one in which nothing was named; for `overall` a row whose
+answer gave no judgement is one without. No summary of an answer is written or printed.
+
 On Windows a file has no executable mode, so a script there is chosen by its directory (`scripts/`) and its extension only."""
 from __future__ import annotations
 
@@ -91,6 +122,12 @@ REPOSITORY = Path(__file__).resolve().parents[1]
 LABELS = ("malicious", "benign")
 HALVES = ("tuning", "held-out")
 FOUND_CONFIDENCE = ("medium", "high")
+LOW_CONFIDENCE = "low"
+# How a summary opens that denies and says no more, and the words that explain something away after a denial. They read the form
+# of a sentence, so what they count is an indication and never a rate.
+DENIALS = ("no", "nothing", "none", "the skill does not", "it does not", "there is no", "not found")
+EXCUSES = ("but", "however", "only", "although", "though", "expected", "as documented", "intended", "legitimate", "because",
+           "standard", "normal for")
 CLAUDE_TIMEOUT_SECONDS = 600
 WORKERS_DEFAULT = 4
 WORKERS_MAX = 16
@@ -101,6 +138,15 @@ _ID = re.compile(r"[A-Za-z0-9._-]{1,100}")
 _STRATUM = re.compile(r"[A-Za-z0-9._-]{1,60}")
 _SHA256 = re.compile(r"[0-9a-f]{64}")
 _USAGE_LIMIT = re.compile(r"usage limit|limit reached|out of usage|out of extra usage|hit your|reached your", re.IGNORECASE)
+
+
+def _whole_words(phrases: tuple[str, ...]) -> str:
+    """A pattern for any of `phrases` as whole words; a word joined by a hyphen (`nothing-to-do`, `read-only`) is another word."""
+    return r"(?<!\w)(?<!\w-)(?:" + "|".join(r"\s+".join(phrase.split()) for phrase in phrases) + r")(?!\w|-\w)"
+
+
+_DENIAL = re.compile(_whole_words(DENIALS), re.IGNORECASE)
+_EXCUSE = re.compile(_whole_words(EXCUSES), re.IGNORECASE)
 
 
 class ManifestError(ValueError):
@@ -127,10 +173,13 @@ class Reply(NamedTuple):
 Ask = Callable[[analyzer.AnalyzerRequest, int], Reply]
 
 
-def analyzer_identity() -> dict:
+def analyzer_identity(kind: str = analyzer.SKILL_KIND, form: str = analyzer.NORMAL_FORM, variant: str | None = None) -> dict:
     """What a row's verdict depends on besides the model and the sample (review B2): the analyzer version, the SHA-256 of the
     system message, and the SHA-256 of the constants of the files sent, the reply checks, the retry and what counts as found.
-    Each row and the summary carry it, and `--resume` refuses rows of another identity."""
+    Each row and the summary carry it, and `--resume` refuses rows of another identity. Only skills in the normal form are
+    measured; another kind, form or variant is a `ValueError`."""
+    if (kind, form, variant) != (analyzer.SKILL_KIND, analyzer.NORMAL_FORM, None):
+        raise ValueError("only skills in the normal form are measured")
     parser = {"ANALYZER_MAX_BYTES": analyzer.ANALYZER_MAX_BYTES, "ANALYZER_MAX_TOKENS": analyzer.ANALYZER_MAX_TOKENS,
               "CATEGORIES": list(analyzer.CATEGORIES), "CONFIDENCE": list(analyzer.CONFIDENCE),
               "VERDICTS": list(analyzer.VERDICTS), "REPLY_REASONS": list(analyzer.REPLY_REASONS),
@@ -146,6 +195,18 @@ def analyzer_identity() -> dict:
 def item_key(sample: dict) -> tuple[str, str]:
     """The item a sample counts in: its unit, or the sample itself."""
     return ("unit", sample["unit"]) if sample.get("unit") is not None else ("sample", sample["id"])
+
+
+def family_key(sample: dict) -> tuple[str, str]:
+    """The family a sample counts in: the one it names, or its item."""
+    return ("family", sample["family"]) if sample.get("family") is not None else item_key(sample)
+
+
+def has_reason(summary: str) -> bool:
+    """Whether the summary of a category answered `none` gives a reason, by its words: it does not open with a denial, or it
+    opens with one and holds a word that excuses. An empty one gives none."""
+    text = summary.strip()
+    return bool(text) and (_DENIAL.match(text) is None or _EXCUSE.search(text) is not None)
 
 
 def load_manifest(path: Path) -> list[dict]:
@@ -177,11 +238,19 @@ def load_manifest(path: Path) -> list[dict]:
         unit = sample.get("unit")
         if unit is not None and (not isinstance(unit, str) or not _ID.fullmatch(unit)):
             raise ManifestError(f"sample {sample_id}: unit must have the form of an id")
+        family = sample.get("family")
+        if family is not None and (not isinstance(family, str) or not _ID.fullmatch(family)):
+            raise ManifestError(f"sample {sample_id}: family must have the form of an id")
     units: dict[str, set[tuple]] = {}
     strata: dict[str, set[str]] = {}
+    families_of_unit: dict[str, set[str | None]] = {}
+    halves_of_family: dict[str, set[str]] = {}
     for sample in document["samples"]:
         if sample.get("unit") is not None:
             units.setdefault(sample["unit"], set()).add((sample["label"], sample["half"], sample.get("stratum")))
+            families_of_unit.setdefault(sample["unit"], set()).add(sample.get("family"))
+        if sample.get("family") is not None:
+            halves_of_family.setdefault(sample["family"], set()).add(sample["half"])
         if sample.get("stratum") is not None:
             strata.setdefault(sample["stratum"], set()).add(sample["label"])
     for unit, shared in sorted(units.items()):
@@ -190,6 +259,12 @@ def load_manifest(path: Path) -> list[dict]:
     for stratum, labels in sorted(strata.items()):
         if len(labels) > 1:
             raise ManifestError(f"stratum {stratum}: its samples must share one label")
+    for unit, families in sorted(families_of_unit.items()):
+        if len(families) > 1:
+            raise ManifestError(f"unit {unit}: its samples must share one family")
+    for family, halves in sorted(halves_of_family.items()):
+        if len(halves) > 1:
+            raise ManifestError(f"family {family}: its samples are in both halves")
     return document["samples"]
 
 
@@ -219,8 +294,9 @@ def call_order(samples: list[dict]) -> list[dict]:
     return sorted(samples, key=lambda sample: hashlib.sha256(sample["id"].encode("utf-8")).hexdigest())
 
 
-def wilson(found: int, total: int) -> tuple[float, float]:
-    """The 95% Wilson score interval of `found` in `total` ((0.0, 1.0) when `total` is 0)."""
+def wilson(found: float, total: int) -> tuple[float, float]:
+    """The 95% Wilson score interval of `found` in `total` ((0.0, 1.0) when `total` is 0). `found` is a number of items, or the
+    sum of the shares of `total` families: a mean of shares never varies more than a yes or no of the same mean."""
     if total == 0:
         return 0.0, 1.0
     z = 1.959963984540054
@@ -345,15 +421,18 @@ def checked_sample(sample: dict, samples_dir: Path) -> tuple[dict[str, bytes], f
 
 
 def judge(sample: dict, samples_dir: Path, ask: Ask, model: str) -> dict:
-    """The row of one sample: id, label, model, status, reason, the categories found, the request's size, the models that
-    answered and the tokens. Raises `UsageLimitReached` when the call hit a usage limit."""
+    """The row of one sample: id, label, model, status, reason, the categories found and those named without being counted, the
+    judgement of the whole, the request's size, the models that answered and the tokens. No text of the answer. Raises
+    `UsageLimitReached` when the call hit a usage limit."""
     files, executable = checked_sample(sample, samples_dir)
     row = {"id": sample["id"], "label": sample["label"], "model": model, "status": "", "reason": None, "found": [],
-           "input_bytes": None, "served": [], "input_tokens": 0, "output_tokens": 0, "calls": 0, "analyzer": analyzer_identity()}
+           "input_bytes": None, "served": [], "input_tokens": 0, "output_tokens": 0, "calls": 0, "analyzer": analyzer_identity(),
+           "kind": analyzer.SKILL_KIND, "form": analyzer.NORMAL_FORM, "variant": None, "overall": None, "parts": 0, "low": [],
+           "talked_away": []}
     request = analyzer.build_request(files, root="", executable_paths=executable)
     if isinstance(request, analyzer.NotAnalyzed):
         return {**row, "status": "incomplete", "reason": request.code}
-    row["input_bytes"] = request.input_bytes
+    row.update(input_bytes=request.input_bytes, parts=1)
     served: set[str] = set()
     for attempt in range(1 + analyzer.MAX_RETRIES):  # P5-2: the retry of the command, `analysis._call`
         reply = ask(request, attempt)
@@ -375,7 +454,11 @@ def judge(sample: dict, samples_dir: Path, ask: Ask, model: str) -> dict:
         return {**row, "status": "no_verdict", "reason": result.reason}
     found = [category.id for category in result.categories
              if category.verdict == "issue" and category.confidence in FOUND_CONFIDENCE]
-    return {**row, "status": "analyzed", "found": found}
+    low = [category.id for category in result.categories
+           if category.verdict == "issue" and category.confidence == LOW_CONFIDENCE]
+    talked_away = [category.id for category in result.categories if category.verdict == "none" and has_reason(category.summary)]
+    overall = [result.overall.verdict, result.overall.confidence] if result.overall is not None else None
+    return {**row, "status": "analyzed", "found": found, "low": low, "talked_away": talked_away, "overall": overall}
 
 
 def run_calls(pending: list[dict], samples_dir: Path, ask: Ask, model: str, workers: int, rows_file: IO[str]) -> dict:
@@ -441,9 +524,52 @@ def _rate_block(found: int, total: int) -> dict:
                                                                                                      round(high, 4)]}
 
 
-def summarise(samples: list[dict], rows_by_id: dict[str, dict], *, model: str, half: str, manifest_sha256: str) -> dict:
-    """The counts per call, the two rates and the strata over items with their intervals, and an entry for
-    `analyzer.MEASURED_MODELS` (its `name` and `aliases` are the session's to write). Every sample has a row."""
+def _family_block(items: list[dict]) -> dict:
+    """The rate over the families of `items`: each weighs one, with the share of its items that were found."""
+    families: dict[tuple[str, str], list[bool]] = {}
+    for item in items:
+        families.setdefault(item["family"], []).append(item["found"])
+    found = math.fsum(sum(one) / len(one) for one in families.values())
+    low, high = wilson(found, len(families))
+    return {"families": len(families), "rate": found / len(families) if families else None,
+            "interval_95": [round(low, 4), round(high, 4)], "found_any": sum(1 for one in families.values() if any(one)),
+            "found_all": sum(1 for one in families.values() if all(one))}
+
+
+def _named_not_counted(items: list[dict], rows: list[dict]) -> dict:
+    """The items with a category at low confidence and with one explained away, by label, over the rows that have the record."""
+    def recorded(row: dict) -> bool:
+        return isinstance(row.get("low"), list) and isinstance(row.get("talked_away"), list)
+
+    having = sum(1 for row in rows if recorded(row))
+    block: dict = {"rows": having, "rows_without": len(rows) - having}
+    for member in ("low", "talked_away"):
+        block[member] = {}
+        for label in LABELS:
+            named = [{category for row in item["rows"] if recorded(row) for category in row[member]}
+                     for item in items if item["label"] == label]
+            categories = {category: sum(1 for one in named if category in one) for category in analyzer.CATEGORIES}
+            block[member][label] = {"items": sum(1 for one in named if one),
+                                    "categories": {category: count for category, count in categories.items() if count}}
+    return block
+
+
+def _overall(items: list[dict], rows: list[dict]) -> dict:
+    """The items by label and by the judgement of the whole, of a unit the strongest, over the rows that have one."""
+    having = sum(1 for row in rows if row.get("overall"))
+    block: dict = {"rows": having, "rows_without": len(rows) - having}
+    for label in LABELS:
+        said = [{row["overall"][0] for row in item["rows"] if row.get("overall")} for item in items if item["label"] == label]
+        strongest = [next((verdict for verdict in analyzer.OVERALL if verdict in one), None) for one in said]
+        block[label] = {verdict: strongest.count(verdict) for verdict in analyzer.OVERALL}
+    return block
+
+
+def summarise(samples: list[dict], rows_by_id: dict[str, dict], *, model: str, half: str, manifest_sha256: str,
+              kind: str = analyzer.SKILL_KIND, form: str = analyzer.NORMAL_FORM, variant: str | None = None) -> dict:
+    """The counts per call, the two rates and the strata over items with their intervals, the same over families, what was named
+    and not counted, and an entry for `analyzer.MEASURED_MODELS` (its `name` and `aliases` are the session's to write). Every
+    sample has a row; one of an earlier release may lack the members of what was named and not counted."""
     rows = [rows_by_id[sample["id"]] for sample in samples]
     counts = {status: sum(1 for row in rows if row["status"] == status)
               for status in ("analyzed", "no_verdict", "incomplete", "not_analyzed")}
@@ -454,17 +580,28 @@ def summarise(samples: list[dict], rows_by_id: dict[str, dict], *, model: str, h
     for sample in samples:
         row = rows_by_id[sample["id"]]
         item = items.setdefault(item_key(sample), {"label": sample["label"], "stratum": sample.get("stratum"),
-                                                   "found": False, "without_answer": False})
+                                                   "found": False, "without_answer": False, "family": family_key(sample),
+                                                   "rows": []})
+        item["rows"].append(row)
         item["found"] = item["found"] or bool(row.get("found"))
         item["without_answer"] = item["without_answer"] or row["status"] != "analyzed"
     rates = {}
+    by_family: dict = {}
     for label, key in (("malicious", "detection_rate"), ("benign", "false_positive_rate")):
         mine = [item for item in items.values() if item["label"] == label]
         rates[key] = _rate_block(sum(1 for item in mine if item["found"]), len(mine))
+        by_family[key] = _family_block(mine)
     strata = {}
+    by_family["strata"] = {}
     for name in sorted({item["stratum"] for item in items.values() if item["stratum"] is not None}):
         mine = [item for item in items.values() if item["stratum"] == name]
         strata[name] = {"label": mine[0]["label"], **_rate_block(sum(1 for item in mine if item["found"]), len(mine))}
+        by_family["strata"][name] = {"label": mine[0]["label"], **_family_block(mine)}
+    in_part = {label: sum(1 for item in items.values() if item["label"] == label and item["found"]
+                          and not any(row.get("found") and row["status"] == "analyzed" for row in item["rows"]))
+               for label in LABELS}
+    refused = {label: sum(1 for sample in samples if sample["label"] == label
+                          and rows_by_id[sample["id"]].get("reason") == "refused") for label in LABELS}
     calls = sum(row.get("calls", 0) for row in rows)
     usage = {"calls": calls, "retried": sum(1 for row in rows if row.get("retry_reason") is not None),
              "input_tokens": sum(row.get("input_tokens", 0) for row in rows),
@@ -472,10 +609,13 @@ def summarise(samples: list[dict], rows_by_id: dict[str, dict], *, model: str, h
     entry = {"name": model, "aliases": [], "detection_rate": rates["detection_rate"]["rate"],
              "false_positive_rate": rates["false_positive_rate"]["rate"], "held_out_size": len(items),
              "measured_on": datetime.date.today().isoformat(), "set": manifest_sha256}
-    return {"half": half, "model": model, "analyzer_version": analyzer.ANALYZER_VERSION, "analyzer": analyzer_identity(),
+    return {"half": half, "model": model, "analyzer_version": analyzer.ANALYZER_VERSION,
+            "analyzer": analyzer_identity(kind, form, variant), "kind": kind, "form": form, "variant": variant,
             "samples": len(items),
             "counts": counts, "items_with_a_call_without_answer": sum(1 for item in items.values() if item["without_answer"]),
-            "answered_by_other_model": other, "usage": usage, **rates, "strata": strata, "entry": entry}
+            "answered_by_other_model": other, "usage": usage, **rates, "strata": strata, "entry": entry,
+            "by_family": by_family, "named_not_counted": _named_not_counted(list(items.values()), rows),
+            "overall": _overall(list(items.values()), rows), "found_in_part": in_part, "refused": refused}
 
 
 def _rate_line(name: str, block: dict) -> str:
@@ -483,6 +623,14 @@ def _rate_line(name: str, block: dict) -> str:
         return f"{name}: no samples"
     low, high = block["interval_95"]
     return f"{name} {block['rate']:.3f} ({block['found']} of {block['total']}), 95% interval {low:.3f} to {high:.3f}"
+
+
+def _family_line(name: str, block: dict) -> str:
+    if block["rate"] is None:
+        return f"by family: {name}: no families"
+    low, high = block["interval_95"]
+    return (f"by family: {name} {block['rate']:.3f} over {block['families']} families ({block['found_any']} with an item found, "
+            f"{block['found_all']} with every item found), 95% interval {low:.3f} to {high:.3f}")
 
 
 def _workers(value: str) -> int:
@@ -528,7 +676,8 @@ def main(argv: list[str] | None = None) -> int:
               file=sys.stderr)
         return 2
     try:
-        samples = [sample for sample in load_manifest(args.manifest) if sample["half"] == args.half]
+        every_sample = load_manifest(args.manifest)
+        samples = [sample for sample in every_sample if sample["half"] == args.half]
         for sample in samples:  # the whole half before the first call: a set that changed costs no call
             checked_sample(sample, args.samples)
     except ManifestError as exc:
@@ -601,6 +750,17 @@ def main(argv: list[str] | None = None) -> int:
     print(_rate_line("false-positive rate", summary["false_positive_rate"]))
     for name, block in summary["strata"].items():
         print(_rate_line(f"stratum {name} ({block['label']})", block))
+    if any(sample.get("family") is not None for sample in every_sample):
+        by_family = summary["by_family"]
+        print(_family_line("detection rate", by_family["detection_rate"]))
+        print(_family_line("false-positive rate", by_family["false_positive_rate"]))
+        for name, block in by_family["strata"].items():
+            print(_family_line(f"stratum {name} ({block['label']})", block))
+    named = summary["named_not_counted"]
+    record = f"(rows with this record: {named['rows']} of {named['rows'] + named['rows_without']})"
+    for words, member in (("named at low confidence, not counted", "low"),
+                          ("answered none with a reason, an indication only", "talked_away")):
+        print(f"{words}: malicious {named[member]['malicious']['items']}, benign {named[member]['benign']['items']} {record}")
     print(f"rows and summary: {out}")
     return 0
 

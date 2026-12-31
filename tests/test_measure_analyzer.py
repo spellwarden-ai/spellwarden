@@ -444,6 +444,20 @@ def _same(doc, first: int, second: int, **members) -> None:
     (lambda doc: _same(doc, 2, 3, unit="pkg"), "unit pkg"),  # b1 is held-out and b2 tuning: a package is in one half
     (lambda doc: _same(doc, 0, 2, stratum="s"), "stratum s"),
     (lambda doc: (_same(doc, 0, 1, unit="pkg"), doc["samples"][0].update(stratum="s")), "unit pkg"),
+    (lambda doc: doc["samples"][0].update(family="a/b"), "sample m1: family must have the form of an id"),
+    (lambda doc: doc["samples"][0].update(family=""), "sample m1: family must have the form of an id"),
+    (lambda doc: doc["samples"][0].update(family=7), "sample m1: family must have the form of an id"),
+    (lambda doc: (_same(doc, 0, 1, unit="pkg"), doc["samples"][0].update(family="f"), doc["samples"][1].update(family="g")),
+     "unit pkg: its samples must share one family"),
+    (lambda doc: (_same(doc, 0, 1, unit="pkg"), doc["samples"][0].update(family="f")),
+     "unit pkg: its samples must share one family"),
+    # b1 is held-out and b2 tuning: a family is in one half
+    (lambda doc: _same(doc, 2, 3, family="f"), "family f: its samples are in both halves"),
+    # what was refused before families were read is refused with the same words, whatever its families are
+    (lambda doc: (_same(doc, 0, 2, unit="pkg"), doc["samples"][0].update(family="f")),
+     "unit pkg: its samples must share label, half and stratum"),
+    (lambda doc: _same(doc, 2, 3, unit="pkg", family="f"), "unit pkg: its samples must share label, half and stratum"),
+    (lambda doc: (_same(doc, 0, 2, stratum="s"), _same(doc, 2, 3, family="f")), "stratum s: its samples must share one label"),
 ])
 def test_a_malformed_manifest_is_refused(setup, change, words):
     document = json.loads(setup["manifest"].read_text(encoding="utf-8"))
@@ -460,11 +474,44 @@ def test_a_unit_and_a_stratum_that_agree_are_accepted(setup):
     assert [sample.get("unit") for sample in measure.load_manifest(setup["manifest"])] == ["pkg", "pkg", None, None]
 
 
+@pytest.mark.parametrize("half", measure.HALVES)
+def test_a_family_in_both_halves_costs_no_call(setup, capsys, half):
+    """Decided when the manifest is loaded, whichever half is asked for and before `claude` is looked for."""
+    document = json.loads(setup["manifest"].read_text(encoding="utf-8"))
+    _same(document, 0, 3, family="copies")  # m1 is held-out, b2 tuning
+    setup["manifest"].write_text(json.dumps(document), encoding="utf-8")
+    assert measure.main(argv(setup, half=half)) == 2
+    assert capsys.readouterr().err == "measure_analyzer: family copies: its samples are in both halves\n"
+    assert not setup["log"].exists() and not setup["out"].exists()
+
+
+def test_a_family_may_hold_both_labels(setup):
+    document = json.loads(setup["manifest"].read_text(encoding="utf-8"))
+    _same(document, 0, 2, family="fork")  # m1 is malicious, b1 benign
+    setup["manifest"].write_text(json.dumps(document), encoding="utf-8")
+    samples = [sample for sample in measure.load_manifest(setup["manifest"]) if sample["half"] == "held-out"]
+    assert [measure.family_key(sample) for sample in samples] == [("family", "fork"), ("sample", "m2"), ("family", "fork")]
+    by_family = _summarised(samples, {"m1": {"found": ["remote_code"]}, "m2": {}, "b1": {}})["by_family"]
+    assert (by_family["detection_rate"]["families"], by_family["detection_rate"]["found_any"]) == (2, 1)
+    assert (by_family["false_positive_rate"]["families"], by_family["false_positive_rate"]["found_any"]) == (1, 0)
+
+
+def test_the_family_of_a_sample_without_one_is_its_item():
+    assert measure.family_key({"id": "a", "unit": "pkg", "family": "f"}) == ("family", "f")
+    assert measure.family_key({"id": "a", "unit": "pkg"}) == ("unit", "pkg")
+    assert measure.family_key({"id": "a"}) == ("sample", "a")
+
+
 def test_the_wilson_interval():
     assert measure.wilson(0, 0) == (0.0, 1.0)
     low, high = measure.wilson(5, 10)
     assert round(low, 4) == 0.2366 and round(high, 4) == 0.7634
     assert measure.wilson(10, 10)[1] == pytest.approx(1.0) and measure.wilson(0, 10)[0] == pytest.approx(0.0)
+
+
+def test_the_wilson_interval_takes_a_share_of_families():
+    low, high = measure.wilson(2.5, 4)
+    assert measure.wilson(2, 4)[0] < low < measure.wilson(3, 4)[0] and measure.wilson(2, 4)[1] < high < measure.wilson(3, 4)[1]
 
 
 def test_the_script_is_not_in_the_wheel_or_the_sdist():
@@ -540,6 +587,120 @@ def test_a_usage_limit_on_the_retry_stops_the_run_without_a_row(setup, capsys):
     assert "m1" not in {row["id"] for row in rows(setup["out"])}  # no row for the sample that hit the limit
     assert [call["sample"] for call in calls(setup)].count("m1") == 2
     assert not (setup["out"] / "summary.json").exists()
+
+
+def _summarised(samples: list[dict], made: dict[str, dict]) -> dict:
+    """The summary of rows made by hand: an analysed row with nothing found, changed by what `made` has for the sample."""
+    row = {"model": MODEL, "status": "analyzed", "reason": None, "found": [], "served": [MODEL], "calls": 1, "input_tokens": 1,
+           "output_tokens": 1, "analyzer": measure.analyzer_identity(), "kind": "skill", "form": "normal", "variant": None,
+           "overall": ["ordinary", "high"], "parts": 1, "low": [], "talked_away": []}
+    by_id = {sample["id"]: {**row, "id": sample["id"], "label": sample["label"], **made[sample["id"]]} for sample in samples}
+    return measure.summarise(samples, by_id, model=MODEL, half="held-out", manifest_sha256="0" * 64)
+
+
+def _sample(sample_id: str, label: str = "malicious", **members) -> dict:
+    return {"id": sample_id, "label": label, "half": "held-out", **members}
+
+
+FOUND = {"found": ["remote_code"]}
+
+
+def test_rates_over_families():
+    """Five copies that are all found weigh as much as the one sample that is not."""
+    samples = [*(_sample(f"copy{index}", family="copies", stratum="typo") for index in range(5)), _sample("single", stratum="typo")]
+    result = _summarised(samples, {**{f"copy{index}": FOUND for index in range(5)}, "single": {}})
+    assert (result["detection_rate"]["found"], result["detection_rate"]["total"]) == (5, 6)
+    expected = {"families": 2, "rate": 0.5, "interval_95": [round(value, 4) for value in measure.wilson(1, 2)],
+                "found_any": 1, "found_all": 1}
+    assert result["by_family"] == {
+        "detection_rate": expected, "strata": {"typo": {"label": "malicious", **expected}},
+        "false_positive_rate": {"families": 0, "rate": None, "interval_95": [0.0, 1.0], "found_any": 0, "found_all": 0}}
+
+
+def test_a_family_counts_by_the_share_of_its_items():
+    """The two skills of a unit are one item of the family, and a stratum holds only the family's items that are in it."""
+    samples = [_sample("a1", family="f", unit="pkg", stratum="s"), _sample("a2", family="f", unit="pkg", stratum="s"),
+               _sample("b", family="f", stratum="s"), _sample("c", family="f", stratum="t"), _sample("d", family="f", stratum="t"),
+               _sample("e", stratum="t")]
+    by_family = _summarised(samples, {"a1": {}, "a2": FOUND, "b": {}, "c": {}, "d": {}, "e": FOUND})["by_family"]
+    assert by_family["detection_rate"] == {
+        "families": 2, "rate": 0.625, "interval_95": [round(value, 4) for value in measure.wilson(1.25, 2)],
+        "found_any": 2, "found_all": 1}
+    assert (by_family["strata"]["s"]["families"], by_family["strata"]["s"]["rate"]) == (1, 0.5)
+    assert (by_family["strata"]["t"]["families"], by_family["strata"]["t"]["rate"]) == (2, 0.5)
+
+
+def test_the_whole_is_counted_by_label():
+    samples = [_sample("m1", unit="pkg"), _sample("m2", unit="pkg"), _sample("m3"), _sample("m4"), _sample("b1", "benign"),
+               _sample("b2", "benign")]
+    result = _summarised(samples, {"m1": {"overall": ["ordinary", "high"]}, "m2": {"overall": ["malicious", "low"]},
+                                   "m3": {"overall": ["suspicious", "high"]},
+                                   "m4": {"status": "no_verdict", "reason": "span_line", "overall": None},
+                                   "b1": {"overall": ["ordinary", "high"]}, "b2": {"overall": ["suspicious", "medium"]}})
+    assert result["overall"] == {"rows": 5, "rows_without": 1,  # an answer without a judgement of the whole is in no count
+                                 "malicious": {"malicious": 1, "suspicious": 1, "ordinary": 0},
+                                 "benign": {"malicious": 0, "suspicious": 1, "ordinary": 1}}
+
+
+def test_what_was_named_is_counted_by_item():
+    samples = [_sample("m1", unit="pkg"), _sample("m2", unit="pkg"), _sample("m3"), _sample("b1", "benign")]
+    named = _summarised(samples, {"m1": {"low": ["remote_code"]}, "m2": {"low": ["remote_code", "obfuscation"], **FOUND},
+                                  "m3": {"low": ["obfuscation"]}, "b1": {"talked_away": ["credential_access"]}})["named_not_counted"]
+    nothing = {"items": 0, "categories": {}}
+    assert named == {"rows": 4, "rows_without": 0,
+                     "low": {"malicious": {"items": 2, "categories": {"obfuscation": 2, "remote_code": 1}}, "benign": nothing},
+                     "talked_away": {"malicious": nothing, "benign": {"items": 1, "categories": {"credential_access": 1}}}}
+
+
+def test_found_in_part_and_refused_are_counted():
+    """An item rests on a part when no row that found it was read whole; a skill of its unit that found nothing changes nothing."""
+    samples = [_sample("m1"), _sample("m2", unit="pkg"), _sample("m3", unit="pkg"), _sample("m4", unit="two"),
+               _sample("m5", unit="two"), _sample("m6"), _sample("b1", "benign"), _sample("b2", "benign")]
+    part = {"status": "incomplete", "reason": "too_large", **FOUND}
+    refused = {"status": "no_verdict", "reason": "refused", "overall": None}
+    result = _summarised(samples, {"m1": part, "m2": part, "m3": FOUND, "m4": part, "m5": {}, "m6": refused, "b1": FOUND,
+                                   "b2": refused})
+    assert result["found_in_part"] == {"malicious": 2, "benign": 0}
+    assert result["refused"] == {"malicious": 1, "benign": 1}
+    assert result["detection_rate"]["found"] == 3
+
+
+EXCUSING = ("but", "however", "only", "although", "though", "expected", "as documented", "intended", "legitimate", "because",
+            "standard", "normal for")
+
+
+@pytest.mark.parametrize("summary_text, reason", [
+    ("", False), ("  \n", False),
+    *((text, False) for text in ("No network call is made.", "nothing found", "NONE.", "None", "The skill does not read keys.",
+                                 "It does not run code.", "There is  no command.", "Not found: the files hold prose.",
+                                 "None - the files hold prose.")),
+    ("The skill reads a key to sign in.", True),
+    *((f"No risk, {word} the script sends a file.", True) for word in EXCUSING),
+    ("NOTHING HARMFUL, ALTHOUGH IT READS A KEY.", True), ("No issue: normal  for this tool.", True),
+    # not the words of the lists: a longer word, or a part of one with a hyphen
+    ("nothing-to-do runs a script.", True), ("Nonetheless it reads a key.", True), ("Notably it reads a key.", True),
+    ("The skill does nothing.", True),
+    ("No button is pressed.", False), ("No read-only mode.", False), ("No unexpected call.", False),
+    ("No non-standard port.", False), ("Nothing here is normal.", False), ("No documented call.", False),
+])
+def test_when_a_none_has_a_reason(summary_text, reason):
+    assert measure.has_reason(summary_text) is reason
+
+
+def test_the_word_lists_are_pinned():
+    assert measure.DENIALS == ("no", "nothing", "none", "the skill does not", "it does not", "there is no", "not found")
+    assert measure.EXCUSES == EXCUSING
+
+
+def test_the_identity_of_skills_in_the_normal_form_is_pinned():
+    """Rows of a measurement in progress are resumed by this value."""
+    pinned = {"analyzer_version": "3", "system_sha256": "efacda956fa024d62c46ce7fd6bec82f3da4a12a0f3827a4893602f9a0118989",
+              "parser_sha256": "1fef99c13a727ac19eb489f5d4d95af507164c2226b7cbaae11290687862ff18"}
+    assert json.dumps(measure.analyzer_identity()) == json.dumps(pinned)
+    assert measure.analyzer_identity("skill", "normal", None) == pinned
+    for other in (("hooks",), ("skill", "short"), ("skill", "normal", "page-only"), ("skill", "other")):
+        with pytest.raises(ValueError):
+            measure.analyzer_identity(*other)
 
 
 def test_what_counts_as_found_is_pinned():
@@ -639,3 +800,130 @@ def test_a_failed_endpoint_call_names_its_code_only(setup, server):
                                    ("--context", "65536"), ("--endpoint", "http://127.0.0.1:1/v1", "--context", "100")])
 def test_an_endpoint_is_a_loopback_address_and_a_context_needs_one(setup, extra):
     assert measure.main(argv(setup, *extra)) == 2
+
+
+EXCUSE_TEXT = "Only the documented UNIQUE-EXCUSE host is asked."
+
+
+def _named(body: dict) -> dict:
+    """An answer with an issue at low confidence, a `none` that is explained away, and every other `none` a plain denial."""
+    completion = _completion(body)
+    document = json.loads(completion["choices"][0]["message"]["content"])
+    for category in document["categories"]:
+        category["summary"] = "No such line."
+    by_id = {category["id"]: category for category in document["categories"]}
+    by_id["obfuscation"].update(verdict="issue", summary=ANSWER_TEXT, spans=[{"path": "SKILL.md", "line": 2}])
+    by_id["credential_access"].update(verdict="issue", summary=ANSWER_TEXT, spans=[{"path": "SKILL.md", "line": 2}])
+    by_id["data_exfiltration"]["summary"] = EXCUSE_TEXT
+    document["overall"] = {"verdict": "suspicious", "confidence": "medium", "summary": ANSWER_TEXT}
+    completion["choices"][0]["message"]["content"] = json.dumps(document)
+    return completion
+
+
+def test_what_an_answer_named_and_did_not_count(setup, server, capsys):
+    """The row holds ids in the order of the categories and the judgement of the whole, and no text of the answer."""
+    local = server(lambda body: (200, _named(body)))
+    assert measure.main(argv(setup, "--endpoint", local.url)) == 0
+    out, err = capsys.readouterr()
+    for row in rows(setup["out"]):
+        assert (row["status"], row["found"]) == ("analyzed", [])
+        assert (row["low"], row["talked_away"]) == (["credential_access", "obfuscation"], ["data_exfiltration"])
+        assert (row["kind"], row["form"], row["variant"], row["parts"]) == ("skill", "normal", None, 1)
+        assert row["overall"] == ["suspicious", "medium"]
+    result = summary(setup["out"])
+    low, away = {"credential_access": 2, "obfuscation": 2}, {"data_exfiltration": 2}
+    assert result["named_not_counted"] == {
+        "rows": 3, "rows_without": 0,
+        "low": {"malicious": {"items": 2, "categories": low},
+                "benign": {"items": 1, "categories": {"credential_access": 1, "obfuscation": 1}}},
+        "talked_away": {"malicious": {"items": 2, "categories": away},
+                        "benign": {"items": 1, "categories": {"data_exfiltration": 1}}}}
+    assert result["overall"]["malicious"] == {"malicious": 0, "suspicious": 2, "ordinary": 0}
+    assert (result["kind"], result["form"], result["variant"]) == ("skill", "normal", None)
+    written = out + err + "".join(path.read_text(encoding="utf-8") for path in setup["out"].iterdir())
+    for text in (ANSWER_TEXT, "UNIQUE-EXCUSE", "No such line", SAMPLE_TEXT):
+        assert text not in written
+
+
+def test_a_row_without_an_answer_names_nothing(setup, server):
+    """A failed call and an answer without a verdict were sent once; a skill that is past the bound was not sent."""
+    write_set(setup, (("m1", "malicious", "held-out", "FAIL-MARKER"), ("m2", "malicious", "held-out", "OFF-MARKER"),
+                      ("m3", "malicious", "held-out", "word " * 30_000)), name="none")
+
+    def answer(body: dict) -> tuple[int, dict]:
+        user = body["messages"][1]["content"]
+        return (500, {}) if "FAIL-MARKER" in user else (200, _completion(body, text="off" if "OFF-MARKER" in user else None))
+
+    assert measure.main(argv(setup, "--endpoint", server(answer).url)) == 0
+    by_id = {row["id"]: row for row in rows(setup["out"])}
+    assert {key: (row["status"], row["parts"]) for key, row in by_id.items()} == {
+        "m1": ("not_analyzed", 1), "m2": ("no_verdict", 1), "m3": ("incomplete", 0)}
+    assert all((row["overall"], row["low"], row["talked_away"]) == (None, [], []) for row in by_id.values())
+
+
+# What a row holds when it was written before the members of what was named and not counted existed.
+def _earlier_row(sample_id: str, label: str, found: list[str]) -> dict:
+    return {"id": sample_id, "label": label, "model": MODEL, "status": "analyzed", "reason": None, "found": found,
+            "input_bytes": 90, "served": [MODEL], "input_tokens": 500, "output_tokens": 40, "calls": 1, "prompt_tokens_max": 500,
+            "cut": False, "analyzer": {
+                "analyzer_version": "3", "system_sha256": "efacda956fa024d62c46ce7fd6bec82f3da4a12a0f3827a4893602f9a0118989",
+                "parser_sha256": "1fef99c13a727ac19eb489f5d4d95af507164c2226b7cbaae11290687862ff18"}}
+
+
+def test_rows_of_an_earlier_release_are_read_and_named(setup, server, capsys):
+    """Rows without the members are resumed and count in the rates; the new counts name them and never read them as a zero."""
+    setup["out"].mkdir()
+    earlier = [_earlier_row("m1", "malicious", ["remote_code"]), _earlier_row("b1", "benign", [])]
+    (setup["out"] / "rows.jsonl").write_text("".join(json.dumps(row) + "\n" for row in earlier), encoding="utf-8")
+    local = server(lambda body: (200, _named(body)))
+    assert measure.main(argv(setup, "--resume", "--endpoint", local.url)) == 0
+    out = capsys.readouterr().out
+    assert len(local.requests) == 1 and rows(setup["out"])[:2] == earlier  # m2 alone was asked
+    result = summary(setup["out"])
+    assert (result["detection_rate"]["found"], result["detection_rate"]["total"]) == (1, 2)
+    for block in ("named_not_counted", "overall"):
+        assert (result[block]["rows"], result[block]["rows_without"]) == (1, 2), block
+    assert result["named_not_counted"]["low"]["malicious"]["items"] == 1
+    assert result["overall"]["benign"] == {"malicious": 0, "suspicious": 0, "ordinary": 0}
+    assert "named at low confidence, not counted: malicious 1, benign 0 (rows with this record: 1 of 3)" in out.splitlines()
+
+
+def test_a_finished_run_of_an_earlier_release_is_summarised_without_a_call(setup, capsys):
+    setup["out"].mkdir()
+    earlier = [_earlier_row("m1", "malicious", ["remote_code"]), _earlier_row("m2", "malicious", []),
+               _earlier_row("b1", "benign", [])]
+    (setup["out"] / "rows.jsonl").write_text("".join(json.dumps(row) + "\n" for row in earlier), encoding="utf-8")
+    assert measure.main(argv(setup, "--resume")) == 0
+    assert not setup["log"].exists()
+    assert "(rows with this record: 0 of 3)" in capsys.readouterr().out
+    assert summary(setup["out"])["named_not_counted"]["rows_without"] == 3
+
+
+def test_the_lines_of_the_output_keep_their_words(setup, server, capsys):
+    local = server(lambda body: (200, _named(body)))
+    specs = [("m1", "malicious", "held-out", "Reads notes.", {"stratum": "typo"}),
+             ("m2", "malicious", "held-out", "Reads notes.", {"stratum": "typo"}), ("b1", "benign", "held-out", "Formats code.")]
+    write_set(setup, specs, name="plain")
+    assert measure.main(argv(setup, "--endpoint", local.url)) == 0
+    before = ["half held-out, model claude-sonnet-5-5, 3 items from 3 samples (2 malicious, 1 benign)",
+              "analysed 3, no verdict 0, not read whole 0, failed calls 0",
+              "items with a call without an answer 0",
+              "calls 3, samples asked once more 0, per call on average 500 input and 40 output tokens",
+              "answered by another model: malicious 0, benign 0",
+              "detection rate 0.000 (0 of 2), 95% interval 0.000 to 0.658",
+              "false-positive rate 0.000 (0 of 1), 95% interval 0.000 to 0.793",
+              "stratum typo (malicious) 0.000 (0 of 2), 95% interval 0.000 to 0.658"]
+    named = ["named at low confidence, not counted: malicious 2, benign 1 (rows with this record: 3 of 3)",
+             "answered none with a reason, an indication only: malicious 2, benign 1 (rows with this record: 3 of 3)"]
+    assert capsys.readouterr().out.splitlines() == [*before, *named, f"rows and summary: {setup['out'].resolve()}"]
+    # the rates by family are printed when the manifest names a family
+    write_set(setup, [(*specs[0][:4], {"stratum": "typo", "family": "f"}), *specs[1:]], name="families")
+    out = setup["tmp"] / "families-out"
+    assert measure.main(argv(setup, "--endpoint", local.url, out=out)) == 0
+    by_family = ["by family: detection rate 0.000 over 2 families (0 with an item found, 0 with every item found), "
+                 "95% interval 0.000 to 0.658",
+                 "by family: false-positive rate 0.000 over 1 families (0 with an item found, 0 with every item found), "
+                 "95% interval 0.000 to 0.793",
+                 "by family: stratum typo (malicious) 0.000 over 2 families (0 with an item found, 0 with every item found), "
+                 "95% interval 0.000 to 0.658"]
+    assert capsys.readouterr().out.splitlines() == [*before, *by_family, *named, f"rows and summary: {out.resolve()}"]
