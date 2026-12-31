@@ -116,7 +116,7 @@ def inside(place: str, root: str) -> bool:
         return False
 
 
-def _is_link(place: str) -> bool:
+def is_link(place: str) -> bool:
     """A symbolic link, or a junction of Windows, which Python 3.11 takes for a directory."""
     try:
         info = os.lstat(place)
@@ -160,28 +160,28 @@ class _Folders:
             prefix = "/".join(part for part in (shown, "" if relative == "." else relative) if part)
             kept = []
             # a link into a closed folder is listed as a file
-            closed = [name for name in names if name.lower() in NAMES and _is_link(os.path.join(directory, name))]
+            closed = [name for name in names if name.lower() in NAMES and is_link(os.path.join(directory, name))]
             for name in sorted((*below, *closed)):
                 path = f"{prefix}/{name}" if prefix else name
                 if name in (".git", "__pycache__") or self.nested(path) or self.left_out(path):
                     continue
                 if name.lower() in NAMES:  # Windows and macOS find `Node_Modules` under the usual name
                     yield os.path.join(directory, name), path
-                elif not _is_link(os.path.join(directory, name)):
+                elif not is_link(os.path.join(directory, name)):
                     kept.append(name)
             self._spend(len(kept))
             below[:] = kept
 
     def unlisted_in(self, folder: str, shown: str) -> bool:
         """Whether the folder holds a file, or a link to a folder, that `known` does not list."""
-        if _is_link(folder):
+        if is_link(folder):
             return not self.known(shown)
         for directory, below, names in os.walk(folder, followlinks=False, onerror=self._unlisted):
             self._spend(len(below) + len(names))
             self._in_time()
             relative = os.path.relpath(directory, folder).replace(os.sep, "/")
             prefix = shown if relative == "." else f"{shown}/{relative}"
-            links = [name for name in below if _is_link(os.path.join(directory, name))]
+            links = [name for name in below if is_link(os.path.join(directory, name))]
             if any(not self.known(f"{prefix}/{name}") for name in (*names, *links)):
                 return True
             below[:] = [name for name in below if name not in links]
@@ -216,7 +216,7 @@ class _Folders:
                     path, place = f"{prefix}/{name}", os.path.join(directory, name)
                     if self.left_out(path):
                         whole = False
-                    elif not _is_link(place):
+                    elif not is_link(place):
                         kept.append(name)
                     elif (target := self._elsewhere(place, path[len(shown) + 1:], real)) is not None and target not in entered:
                         entered.add(target)
@@ -232,7 +232,7 @@ class _Folders:
                     new = True
                     place = os.path.join(directory, name)
                     if loaders.grammar_of(name) is None and "." in name[1:]:
-                        if _is_link(place):  # it may be a folder, `lodash.merge`, that this user may not enter
+                        if is_link(place):  # it may be a folder, `lodash.merge`, that this user may not enter
                             self._elsewhere(place, path[len(shown) + 1:], real, quiet=True)
                         continue
                     content = self._script(place, path[len(shown) + 1:], real)
@@ -282,7 +282,7 @@ class _Folders:
         interpreter of a virtual environment."""
         by_name = loaders.grammar_of(named) is not None
         try:
-            if _is_link(place):
+            if is_link(place):
                 target = self._elsewhere(place, named, real, quiet=not by_name)
                 if target is None:
                     target = os.path.realpath(place)
@@ -316,4 +316,4 @@ class _Folders:
         return content
 
 
-__all__ = ["FILE_MAX", "MAX_BYTES", "MAX_ENTRIES", "MAX_KEPT", "NAMES", "Budget", "Read", "inside", "read", "unread"]
+__all__ = ["FILE_MAX", "MAX_BYTES", "MAX_ENTRIES", "MAX_KEPT", "NAMES", "Budget", "Read", "inside", "is_link", "read", "unread"]

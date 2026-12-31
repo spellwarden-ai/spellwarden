@@ -1,5 +1,18 @@
 # Changelog
 
+## 2.2.0 (2026-12-31)
+
+Files that a skill uses in its `.git`, `__pycache__`, `node_modules`, `.venv` or `venv` are judged by every rule. No rule is added and no hash changes. A skill can have new findings in these folders, and a scan that cannot read a file the skill uses there ends incomplete (exit 2), so the minor version moves. Rules version 2026.12.31.
+
+### Changed
+
+- **Files in folders that a listing leaves out are judged when the skill uses them.** Inside a skill, a file in `.git`, `__pycache__`, `node_modules`, `.venv` or `venv` is judged by every rule when a text of the skill names it with its folders. Judged without being named are: in `.git` and `__pycache__`, programs and archives that git or Python did not put there, active git hooks and git settings that run a command (at the top of a repository those of this machine; access data in them is left out); in the other three, programs that lie loose beside the packages and the start-up files of a virtual environment. This matters for skills scanned outside git, as they are installed or unpacked; what git tracks was judged already. A file there never costs the skill a finding on its own files: under `--time-limit` the own files of all skills are judged first. The files enter no hash, and the notice `dependency_folder` says how many were judged. See [What a scan reads](docs/what-a-scan-reads.md).
+
+### Rule benchmark
+
+Rule benchmark: no rate got worse than in 2.1.0.
+Rule benchmark: normalisation adds no finding on harmless skills.
+
 ## 2.1.0 (2026-12-30)
 
 Long skills are scanned faster, and one false alarm in agent cards is gone. SW-A2A-014 reports less than in 2.0.0, so the minor version moves. No other rule, no report field, option, notice or exit code changes. Rules version 2026.12.30.
