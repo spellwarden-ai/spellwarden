@@ -487,6 +487,26 @@ def test_an_entry_without_a_detection_rate_makes_no_result_a_measured_one(monkey
     assert (analyzer.is_measured("model-b", "instructions"), analyzer.measured_label("model-b", "instructions")) == ("model-b", None)
 
 
+def test_an_entry_of_a_name_and_aliases_only(monkeypatch):
+    """A program that fills the tables itself can leave members out. Only a rate of None says that false alarms alone were measured;
+    a version or a variant that is not named matches none."""
+    bare = {"host-model": {"name": "Host Model", "aliases": ["hm"]}}
+    monkeypatch.setattr(analyzer, "MEASURED_VERSION", analyzer.ANALYZER_VERSION)
+    monkeypatch.setattr(analyzer, "MEASURED_MODELS", bare)
+    assert (analyzer.is_measured("hm"), analyzer.measured_entry("hm"), analyzer.measured_label("hm")) == ("host-model", bare["host-model"], None)
+    assert analyzer.is_measured("other") is None
+    assert analyzer.measured_label("other") == ("Unmeasured model: the published detection rates were measured on Host Model, not on other.")
+    monkeypatch.setattr(analyzer, "MEASURED_BY_KIND", {("hooks", "normal"): bare, ("skill", "short"): {
+        **bare, "half": {"version": "short-1", "variant": None}}})
+    for name, asked, without in (("hm", ("hooks",), "version"), ("hm", ("skill", "short", "purpose-places"), "version and variant"),
+                                 ("hm", ("skill", "short"), "version and variant"), ("half", ("skill", "short"), "variant")):
+        assert analyzer.is_measured(name, *asked) is None and analyzer.measured_entry(name, *asked) is None
+        assert analyzer.measured_label(name, *asked).endswith(
+            f"were measured, but the table does not say with which {without}, so the results are not measured.")
+    assert analyzer.measured_label("other", "hooks") == (
+        "Unmeasured model: the detection rates for hooks were measured on Host Model, not on other.")
+
+
 def test_a_skill_entry_without_a_detection_rate_is_no_measured_one(monkeypatch):
     sonnet, local = analyzer.MEASURED_MODELS.values()
     monkeypatch.setattr(analyzer, "MEASURED_VERSION", analyzer.ANALYZER_VERSION)

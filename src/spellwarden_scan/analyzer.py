@@ -869,7 +869,8 @@ def _names(model_name: str, key: str, entry: Mapping) -> bool:
 
 
 def _has_detection_rate(entry: Mapping) -> bool:
-    return entry["detection_rate"] is not None
+    """False only for an entry that says None: only the false alarms were measured. One without the member says nothing of it."""
+    return "detection_rate" not in entry or entry["detection_rate"] is not None
 
 
 def _measured(model_name: str, kind: str, form: str, variant: str | None) -> tuple[str, dict] | None:
@@ -882,8 +883,8 @@ def _measured(model_name: str, kind: str, form: str, variant: str | None) -> tup
         return next(((key, entry) for key, entry in MEASURED_MODELS.items()
                      if _names(model_name, key, entry) and _has_detection_rate(entry)), None)
     for key, entry in MEASURED_BY_KIND.get((kind, form), {}).items():
-        if (_names(model_name, key, entry) and _has_detection_rate(entry) and entry["version"] == version
-                and (form != SHORT_FORM or entry["variant"] == variant)):
+        if (_names(model_name, key, entry) and _has_detection_rate(entry) and entry.get("version") == version
+                and (form != SHORT_FORM or variant is not None and entry.get("variant") == variant)):
             return key, entry
     return None
 
@@ -891,8 +892,8 @@ def _measured(model_name: str, kind: str, form: str, variant: str | None) -> tup
 def is_measured(model_name: str, kind: str = SKILL_KIND, form: str = NORMAL_FORM, variant: str | None = None) -> str | None:
     """Spec 6.6 and 11.2: the key of the measured model that `model_name` names (by its canonical name or one of the entry's
     aliases), else None. For skills in the normal form it is a key of `MEASURED_MODELS`; for another `kind` or `form` one of
-    `MEASURED_BY_KIND`, whose entry must be of today's `kind_version` and, in the short form, of the same prompt `variant`. An
-    entry without a detection rate is no measured one."""
+    `MEASURED_BY_KIND`, whose entry must be of today's `kind_version` and, in the short form, of the same prompt `variant`; one
+    that does not name these is no measured one. Nor is an entry whose detection rate is None."""
     found = _measured(model_name, kind, form, variant)
     return None if found is None else found[0]
 
@@ -928,6 +929,10 @@ def measured_label(model_name: str, kind: str = SKILL_KIND, form: str = NORMAL_F
         return f"{none}, so the results of {model_name} are not measured."
     rates = "the detection rates" if _has_detection_rate(entry) else "only the false alarms"
     said = f"Unmeasured: {rates} of {model_name} for {what} were measured"
+    needed = () if skills else ("version", "variant") if form == SHORT_FORM else ("version",)
+    unsaid = [name for name in needed if entry.get(name) is None]
+    if unsaid:
+        return f"{said}, but the table does not say with which {' and '.join(unsaid)}, so the results are not measured."
     if not skills and entry["version"] != version:
         return f"{said} with analyzer version {entry['version']}, not with {version}."
     if form == SHORT_FORM and entry["variant"] != variant:
