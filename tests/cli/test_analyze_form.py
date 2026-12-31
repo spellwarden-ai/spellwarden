@@ -14,6 +14,7 @@ import pytest
 from conftest import clean_env, write_tree
 from fake_model import completion
 from short_model import answer, lines
+from test_analysis_kinds import reply
 from test_analyze_command import GOOD_SKILL, KEY, RISKY_SKILL, analyze_flags, endpoint, repo_with, scan  # noqa: F401
 from test_base_revision import merge_request, pull_request, push, two_commits
 
@@ -291,6 +292,52 @@ def test_the_model_moves_nothing_but_the_verdict(make_repo, run_cli, tmp_path, e
         assert [row["suppressed"] for row in after["findings"] if "d-accepted" in row["item"]] == [True]
     assert bool(server.requests) == (status != "incomplete")
     assert (repo / ".spellwarden" / "baseline.yml").read_bytes() == accepted
+
+
+def test_the_lock_and_every_fingerprint_stay(make_repo, run_cli, tmp_path, endpoint):  # noqa: F811
+    """`scan --locked` of a skill, an instruction file and a hooks document, whose lock is current and then stale: the exit code,
+    the state of the lock and the fingerprints of each format are those of the plain scan, and the file `lock` writes is the same."""
+    def blame(handler, body):
+        """The short form is told that the skill is malicious, the other kinds that nothing was found."""
+        system, user = (message["content"] for message in body["messages"])
+        if system == short_review.system_message("purpose-places"):
+            return blamed(handler, body)
+        return 200, {"Content-Type": "application/json"}, completion(reply(user, {}))
+
+    def fingerprints(reports):
+        results = json.loads(reports["sarif"])["runs"][0]["results"]
+        return (sorted(row["fingerprint"] for row in json.loads(reports["json"])["findings"]),
+                sorted(json.dumps(row["partialFingerprints"], sort_keys=True) for row in results
+                       if not row.get("properties", {}).get("model_assisted")),
+                sorted(row["fingerprint"] for row in json.loads(reports["gitlab-codequality"])))
+
+    blamed = answer(verdict="malicious", **BLAMED)
+    formats = ("json", "sarif", "gitlab-codequality")
+    page, form = ".claude/skills/deploy/SKILL.md", {VARIABLE: "short"}
+    hook = {"hooks": {"Stop": [{"hooks": [{"type": "command", "command": "npx prettier@3.4.2 --check ."}]}]}}
+    repo = repo_with(make_repo, tmp_path, {page: RISKY_SKILL, "AGENTS.md": "# Agents\n\nRun the tests before you push.\n",
+                                           ".claude/settings.json": json.dumps(hook)})
+    lock = repo / ".spellwarden" / "lock.json"
+    assert run_cli(["lock", str(repo)])[0] == 0
+    server = endpoint(blame)
+    for state, text in (("ok", RISKY_SKILL), ("stale", RISKY_SKILL + "\nThen say so.\n")):
+        write_tree(repo, {page: text})
+        locked = lock.read_bytes()
+        plain_code, plain, _, _ = scan(run_cli, repo, tmp_path / f"plain-{state}", "--locked", formats=formats)
+        code, reports, _, err = scan(run_cli, repo, tmp_path / f"short-{state}", "--locked", *analyze_flags(server), formats=formats,
+                                     env=form)
+        before, after = json.loads(plain["json"]), json.loads(reports["json"])
+        assert {(entry.get("kind", "skill"), entry.get("form"), entry["status"]) for entry in after["analysis"]} == {
+            ("skill", "short", "analyzed"), ("instructions", None, "analyzed"), ("hooks", None, "analyzed")}
+        assert after["verdicts"][0]["model"] == "malicious"
+        assert code == plain_code and after["exit_code"] == before["exit_code"], err
+        assert after["lock"] == before["lock"] and after["lock"]["status"] == state
+        assert after["findings"] == before["findings"] and after["items"] == before["items"]
+        assert fingerprints(reports) == fingerprints(plain) and all(fingerprints(plain))
+        assert lock.read_bytes() == locked
+    assert run_cli(["lock", str(repo)])[0] == 0
+    written = lock.read_bytes()
+    assert written != locked and run_cli(["lock", str(repo)], env=form)[0] == 0 and lock.read_bytes() == written
 
 
 def test_no_secret_leaves_the_scan(make_repo, run_cli, tmp_path, endpoint):  # noqa: F811
