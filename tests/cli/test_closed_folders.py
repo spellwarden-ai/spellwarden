@@ -1706,11 +1706,11 @@ def test_settings_of_git_with_an_unknown_line_are_judged(run_cli, tmp_path, plac
 
 
 def whole(run_cli, at) -> tuple:
-    """All that a report says of the skills in `at`."""
+    """All that a report says of the skills in `at`, but for what Windows says of every folder outside git."""
     code, out, _err = run_cli(["scan", str(at), "--format", "json"])
     report = json.loads(out)
     return code, report["findings"], report["errors"], [
-        n for n in report["notices"] if n["code"] not in ("description_lint", "upload_paths_scan_root")], [
+        n for n in report["notices"] if n["code"] not in ("description_lint", "upload_paths_scan_root", "exec_bits_unknown")], [
         (entry["skill"], entry["verdict"], entry["read_in_full"]) for entry in report["verdicts"]]
 
 

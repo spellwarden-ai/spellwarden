@@ -325,6 +325,11 @@ def _unlistable(monkeypatch) -> None:
     monkeypatch.setattr(files, "_git", failing)
 
 
+def _said(found) -> list[str]:
+    """The codes of the notices, without the one that Windows adds for every file that git does not track."""
+    return [code for code in codes(found.notices) if code != "exec_bits_unknown"]
+
+
 def test_a_git_that_cannot_list_the_untracked_files_walks_once(tmp_path, make_repo, monkeypatch):
     repo = make_repo(tmp_path / "repo", {"a.md": "a", "node_modules/a.js": "a", ".gitignore": ".venv/\n__pycache__/\n"})
     write_tree(repo, {".venv/a.py": "a", "__pycache__/a.txt": "a"})
@@ -338,9 +343,9 @@ def test_a_git_that_cannot_list_the_untracked_files_walks_once(tmp_path, make_re
     found = listed(repo)
     assert named(found) == ((".venv", "node_modules"), {"node_modules"}) and len(walks) == 1
     assert found.skipped_dirs == without.skipped_dirs == (".venv", "__pycache__", "node_modules")
-    assert codes(found.notices) == ["git_unavailable"] and "node_modules/a.js" in paths(found)
+    assert _said(found) == ["git_unavailable"] and "node_modules/a.js" in paths(found)
     failed = listed(repo, git=str(tmp_path / "no-such-git"))
-    assert named(failed) == ((".venv", "node_modules"), set()) and codes(failed.notices) == ["git_unavailable"]
+    assert named(failed) == ((".venv", "node_modules"), set()) and _said(failed) == ["git_unavailable"]
 
 
 @pytest.mark.skipif(sys.platform == "win32" or not hasattr(os, "geteuid") or os.geteuid() == 0, reason="needs a folder closed to the user")

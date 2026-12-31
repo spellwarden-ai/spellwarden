@@ -59,7 +59,8 @@ def added(fileset: FileSet) -> list[str]:
 
 
 def said(notices) -> list[tuple[str, str]]:
-    return [(notice.code, notice.path) for notice in notices]
+    """Without the notice that Windows adds for every file that git does not track."""
+    return [(notice.code, notice.path) for notice in notices if notice.code != "exec_bits_unknown"]
 
 
 # --- without the setting -------------------------------------------------------------------------------------------------
@@ -454,7 +455,7 @@ def test_windows_says_once_that_it_has_no_executable_bit(tmp_path, make_repo):
     for root in (plain, repo):
         (root / "node_modules" / "tool.sh").chmod(0o755)
         opened = both(root, platform="win32")[1]
-        assert [code for code, _path in said(opened.notices)].count("exec_bits_unknown") == 1
+        assert [notice.code for notice in opened.notices].count("exec_bits_unknown") == 1
         assert not any(entry.executable for entry in opened.entries)
 
 

@@ -180,6 +180,7 @@ def test_framework_code_and_manifests_there_stay_unread(run_cli, make_repo, tmp_
     ignored = place(tmp_path / "ignored", make_repo, "node_modules", content, ignored=True)
     code, report, _out, _err = scan_json(run_cli, ignored, None, *lookup, ON)
     assert code == 0
+    report["notices"] = [notice for notice in report["notices"] if notice["code"] != "exec_bits_unknown"]  # Windows, of what git ignores
     for part in ("items", "findings", "errors", "notices", "dependencies"):
         assert report[part] == expected[part], part
 
