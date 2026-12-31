@@ -751,7 +751,7 @@ def test_the_notice_names_the_form():
 
 
 def test_a_rate_of_the_short_form_is_heard_for_its_own_variant(monkeypatch):
-    rate = {"name": "Small", "aliases": [], "version": "short-1", "variant": "purpose-places"}
+    rate = {"name": "Small", "aliases": [], "detection_rate": 0.5, "version": "short-1", "variant": "purpose-places"}
     monkeypatch.setattr(analyzer, "MEASURED_BY_KIND", {("skill", "short"): {"test-model": rate}})
     (entry,), notices, _ = run(found(skill()), Scripted(ORDINARY))
     assert (entry["measured"], entry["measured_on"]) == (True, "Small") and "nmeasured" not in notices[-1].message

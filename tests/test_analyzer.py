@@ -459,6 +459,48 @@ def test_a_rate_of_another_kind_or_form_is_not_heard_when_one_thing_differs(monk
     assert analyzer.measured_label(*asked) == label
 
 
+def test_an_entry_without_a_detection_rate_makes_no_result_a_measured_one(monkeypatch):
+    """Measured on harmless samples alone: only false alarms are known, and the label says so. Such an entry never stands for a
+    detection rate of its kind, whoever asks."""
+    def known(name: str, version: str, **more) -> dict:
+        return {**rate(name, version, **more), "detection_rate": None}
+
+    monkeypatch.setattr(analyzer, "MEASURED_BY_KIND", {
+        ("hooks", "normal"): {"model-a": known("Model A", "hooks-2"), "model-b": known("Model B", "hooks-1")},
+        ("instructions", "normal"): {"model-a": known("Model A", "instructions-1"), "model-b": rate("Model B", "instructions-1")},
+        ("skill", "short"): {"model-a": known("Model A", "short-1", variant="page-only")}})
+    only = "Unmeasured: only the false alarms of {} for {} were measured"
+    short = "the short form of the review"
+    for asked, label in (
+            (("model-a", "hooks"), only.format("model-a", "hooks") + ", so there is no detection rate."),
+            (("Model A-64k", "instructions"), only.format("Model A-64k", "instruction files") + ", so there is no detection rate."),
+            (("model-a", "skill", "short", "page-only"), only.format("model-a", short) + ", so there is no detection rate."),
+            (("model-b", "hooks"), only.format("model-b", "hooks") + " with analyzer version hooks-1, not with hooks-2."),
+            (("model-a", "skill", "short", "purpose-places"),
+             only.format("model-a", short) + " with the prompt variant page-only, not with purpose-places."),
+            (("model-x", "hooks"), "Unmeasured: no detection rates are published for hooks yet (analyzer version hooks-2), so the "
+                                   "results of model-x are not measured."),
+            (("model-x", "instructions"), "Unmeasured model: the detection rates for instruction files were measured on Model B, not "
+                                          "on model-x.")):
+        assert (analyzer.is_measured(*asked), analyzer.measured_entry(*asked)) == (None, None), asked
+        assert analyzer.measured_label(*asked) == label
+    assert (analyzer.is_measured("model-b", "instructions"), analyzer.measured_label("model-b", "instructions")) == ("model-b", None)
+
+
+def test_a_skill_entry_without_a_detection_rate_is_no_measured_one(monkeypatch):
+    sonnet, local = analyzer.MEASURED_MODELS.values()
+    monkeypatch.setattr(analyzer, "MEASURED_VERSION", analyzer.ANALYZER_VERSION)
+    monkeypatch.setattr(analyzer, "MEASURED_MODELS", {"claude-sonnet-5-5": sonnet, "gpt-oss-20b": {**local, "detection_rate": None}})
+    assert (analyzer.is_measured("gpt-oss:20b"), analyzer.measured_entry("gpt-oss:20b")) == (None, None)
+    assert analyzer.measured_label("gpt-oss:20b") == (
+        "Unmeasured: only the false alarms of gpt-oss:20b for skills were measured, so there is no detection rate.")
+    assert analyzer.measured_label("gpt-x") == (
+        "Unmeasured model: the published detection rates were measured on Claude Sonnet 5.5, not on gpt-x.")
+    assert analyzer.is_measured("claude-sonnet-5-5") == "claude-sonnet-5-5"
+    monkeypatch.setattr(analyzer, "MEASURED_MODELS", {"gpt-oss-20b": {**local, "detection_rate": None}})
+    assert analyzer.measured_label("gpt-x") == NEITHER.format("gpt-x")
+
+
 def test_the_tables_and_the_versions_are_read_at_each_call(monkeypatch):
     short = ("model-a", "skill", "short", "page-only")
     assert analyzer.measured_label(*short) == (

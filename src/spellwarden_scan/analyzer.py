@@ -182,7 +182,9 @@ KIND_NAMES: dict[str, str] = {"instructions": "instruction files", "hooks": "hoo
 _SHORT_NAME = "the short form of the review"
 # The measured models of every other kind and form, by (kind, form) and then by canonical name. An entry has the members of
 # `MEASURED_ENTRY_KEYS`, `version` (the `kind_version` it was measured with) and, for the short form, `variant` (the prompt
-# variant). Skills in the normal form have no place here: they are read from `MEASURED_MODELS` only.
+# variant). Skills in the normal form have no place here: they are read from `MEASURED_MODELS` only. A set can hold harmless
+# samples alone, and then `detection_rate` is None, in either table: such an entry makes no result a measured one, and
+# `measured_label` says that only false alarms were measured.
 MEASURED_BY_KIND: dict[tuple[str, str], dict[str, dict]] = {}
 # As `CATEGORY_RULES`, for the rules that judge each of those kinds: an instruction file is judged by the skill rules.
 KIND_RULES: dict[str, dict[str, tuple[str, ...]]] = {
@@ -866,15 +868,21 @@ def _names(model_name: str, key: str, entry: Mapping) -> bool:
     return name == key or name in entry.get("aliases", ())
 
 
+def _has_detection_rate(entry: Mapping) -> bool:
+    return entry["detection_rate"] is not None
+
+
 def _measured(model_name: str, kind: str, form: str, variant: str | None) -> tuple[str, dict] | None:
-    """The key and the entry of the rates that hold for this model, kind, form and variant at the versions of today."""
+    """The key and the entry of the rates that hold for this model, kind, form and variant at the versions of today, a detection
+    rate among them."""
     version = kind_version(kind, form)
     if (kind, form) == (SKILL_KIND, NORMAL_FORM):
         if MEASURED_VERSION != ANALYZER_VERSION:
             return None
-        return next(((key, entry) for key, entry in MEASURED_MODELS.items() if _names(model_name, key, entry)), None)
+        return next(((key, entry) for key, entry in MEASURED_MODELS.items()
+                     if _names(model_name, key, entry) and _has_detection_rate(entry)), None)
     for key, entry in MEASURED_BY_KIND.get((kind, form), {}).items():
-        if (_names(model_name, key, entry) and entry["version"] == version
+        if (_names(model_name, key, entry) and _has_detection_rate(entry) and entry["version"] == version
                 and (form != SHORT_FORM or entry["variant"] == variant)):
             return key, entry
     return None
@@ -883,7 +891,8 @@ def _measured(model_name: str, kind: str, form: str, variant: str | None) -> tup
 def is_measured(model_name: str, kind: str = SKILL_KIND, form: str = NORMAL_FORM, variant: str | None = None) -> str | None:
     """Spec 6.6 and 11.2: the key of the measured model that `model_name` names (by its canonical name or one of the entry's
     aliases), else None. For skills in the normal form it is a key of `MEASURED_MODELS`; for another `kind` or `form` one of
-    `MEASURED_BY_KIND`, whose entry must be of today's `kind_version` and, in the short form, of the same prompt `variant`."""
+    `MEASURED_BY_KIND`, whose entry must be of today's `kind_version` and, in the short form, of the same prompt `variant`. An
+    entry without a detection rate is no measured one."""
     found = _measured(model_name, kind, form, variant)
     return None if found is None else found[0]
 
@@ -897,28 +906,33 @@ def measured_entry(model_name: str, kind: str = SKILL_KIND, form: str = NORMAL_F
 def measured_label(model_name: str, kind: str = SKILL_KIND, form: str = NORMAL_FORM, variant: str | None = None) -> str | None:
     """None for a measured model; otherwise the "Unmeasured model" label of owner decision idea:Q6, which names the model the
     rates were measured on, or says that no rates are published yet. For another `kind` or `form` the sentence names the first
-    thing that is missing: rates at all, this model, its version, its prompt `variant`."""
+    thing that is missing: rates at all, this model, its version, its prompt `variant`. For a model of which only the false alarms
+    were measured it says so, whatever the kind and form."""
     if _measured(model_name, kind, form, variant) is not None:
         return None
-    if (kind, form) == (SKILL_KIND, NORMAL_FORM):
-        if not MEASURED_MODELS or MEASURED_VERSION != ANALYZER_VERSION:
-            return (f"Unmeasured model: no detection rates are published for analyzer version {ANALYZER_VERSION} yet, so the "
-                    f"results of {model_name} are not measured.")
-        names = " and ".join(entry.get("name", key) for key, entry in MEASURED_MODELS.items())
-        return f"Unmeasured model: the published detection rates were measured on {names}, not on {model_name}."
-    what, version = _SHORT_NAME if form == SHORT_FORM else KIND_NAMES[kind], kind_version(kind, form)
-    table = MEASURED_BY_KIND.get((kind, form))
-    if not table:
-        return (f"Unmeasured: no detection rates are published for {what} yet (analyzer version {version}), so the results of "
-                f"{model_name} are not measured.")
+    skills = (kind, form) == (SKILL_KIND, NORMAL_FORM)
+    if skills:
+        table = MEASURED_MODELS if MEASURED_VERSION == ANALYZER_VERSION else {}
+    else:
+        table = MEASURED_BY_KIND.get((kind, form), {})
+    what = "skills" if skills else _SHORT_NAME if form == SHORT_FORM else KIND_NAMES[kind]
+    version = kind_version(kind, form)
     entry = next((entry for key, entry in table.items() if _names(model_name, key, entry)), None)
     if entry is None:
-        names = " and ".join(entry.get("name", key) for key, entry in table.items())
-        return f"Unmeasured model: the detection rates for {what} were measured on {names}, not on {model_name}."
-    rates = f"Unmeasured: the detection rates of {model_name} for {what} were measured with"
-    if entry["version"] != version:
-        return f"{rates} analyzer version {entry['version']}, not with {version}."
-    return f"{rates} the prompt variant {entry['variant']}" + ("." if variant is None else f", not with {variant}.")
+        names = " and ".join(entry.get("name", key) for key, entry in table.items() if _has_detection_rate(entry))
+        if names:
+            rates = "the published detection rates" if skills else f"the detection rates for {what}"
+            return f"Unmeasured model: {rates} were measured on {names}, not on {model_name}."
+        none = (f"Unmeasured model: no detection rates are published for analyzer version {version} yet" if skills else
+                f"Unmeasured: no detection rates are published for {what} yet (analyzer version {version})")
+        return f"{none}, so the results of {model_name} are not measured."
+    rates = "the detection rates" if _has_detection_rate(entry) else "only the false alarms"
+    said = f"Unmeasured: {rates} of {model_name} for {what} were measured"
+    if not skills and entry["version"] != version:
+        return f"{said} with analyzer version {entry['version']}, not with {version}."
+    if form == SHORT_FORM and entry["variant"] != variant:
+        return f"{said} with the prompt variant {entry['variant']}" + ("." if variant is None else f", not with {variant}.")
+    return f"{said}, so there is no detection rate."
 
 
 __all__ = ["ANALYZER_MAX_BYTES", "ANALYZER_MAX_TOKENS", "ANALYZER_VERSION", "CATEGORIES", "CATEGORY_RULES", "CONFIDENCE",

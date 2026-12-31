@@ -500,6 +500,21 @@ def test_a_model_that_is_not_the_measured_one_names_it(run, model, monkeypatch, 
     assert f"for instruction files and MCP servers. {label}. Unmeasured model: " in notice and notice.count(label) == 1
 
 
+def test_a_kind_with_a_rate_of_false_alarms_only_says_so(run, model, monkeypatch):
+    """A set without malicious samples gives no detection rate. The entry is no measured one, and every report says what was."""
+    rate(monkeypatch, "hooks", detection_rate=None)
+    _, reports, _ = run(model(*ALL_FOUND), name="rated-model", formats=READERS)
+    assert {(entry["measured"], entry["measured_on"]) for entry in by_item(reports).values()} == {(False, None)}
+    label = "Unmeasured: only the false alarms of rated-model for hooks were measured, so there is no detection rate"
+    item = ".claude/settings.json"
+    assert f"  {item} (hooks, {label}): analysed by rated-model\n" in reports["text"]
+    assert f"<code>{item}</code> (hooks, {label}): analysed by rated-model" in reports["html"]
+    assert f"| `plugins/tools/hooks/hooks.json` | hooks | rated-model | no issue found by the model; {label} |\n" in reports["markdown"]
+    result = model_results(reports)[item]
+    assert f"(hooks, {label}): Found it." in result["message"]["text"] and result["properties"]["measured"] is False
+    assert notice_of(reports).count(label) == 1
+
+
 def test_the_label_of_a_kind_is_escaped_as_the_model_name_is(monkeypatch):
     from spellwarden_scan import RULES_VERSION, RuleSet, __version__
 
