@@ -277,7 +277,7 @@ def test_the_analyzer_keeps_every_name_and_gains_the_forms():
         assert analyzer.retry_request(sent).nonce != sent.nonce
         said = analyzer.parse_reply("no JSON", sent)
         assert (said.status, said.reason, analyzer.should_retry(said)) == ("no_verdict", "not_json", True)
-    assert [analyzer.kind_version(kind) for kind in ("skill", *analyzer.ITEM_KINDS)] == ["3", "instructions-1", "hooks-2", "mcp-server-2"]
+    assert [analyzer.kind_version(kind) for kind in ("skill", *analyzer.ITEM_KINDS)] == ["3", "instructions-1", "hooks-2", "mcp-server-3"]
     assert analyzer.selects("SKILL.md", "a/SKILL.md", frozenset()) and analyzer.rules_found(["SW-CFG-005"], "hooks")["remote_code"]
     assert analyzer.rules_found(["SW-SKL-001"])["instruction_override"]
     assert analyzer.canonical_model("eu.anthropic.gpt-x") == "gpt-x"

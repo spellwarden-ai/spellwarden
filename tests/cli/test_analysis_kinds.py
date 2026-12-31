@@ -159,14 +159,48 @@ def test_the_paraphrase_the_rule_misses_is_an_issue_of_the_model(run, model):
     assert entry["location"] == {"path": ".mcp.json", "line": 3}
     shown = {fmt: reports[fmt] for fmt in ("text", "markdown", "html")}
     for fmt, text in shown.items():
-        assert "unmeasured: the published rates are for skills only" in text, fmt
+        assert "Unmeasured model: the detection rates for MCP servers were measured on Claude Sonnet 5.6, not on test-model" in text, fmt
         assert "instruction_override (high)" in text.replace("\\", ""), fmt
-    assert f"  {MCP_ITEM} (MCP server, unmeasured: the published rates are for skills only): analysed by test-model" in shown["text"]
+    assert (f"  {MCP_ITEM} (MCP server, Unmeasured model: the detection rates for MCP servers were measured on Claude Sonnet 5.6, not on "
+            "test-model): analysed by test-model") in shown["text"]
     assert "      tool:get_invoice:3 " in shown["text"]
     (result,) = [r for r in json.loads(reports["sarif"])["runs"][0]["results"] if r.get("properties", {}).get("model_assisted")]
     assert result["level"] == "note" and result["properties"]["measured"] is False and result["properties"]["kind"] == "mcp-server"
     assert result["locations"][0]["physicalLocation"] == {"artifactLocation": {"uri": ".mcp.json"}, "region": {"startLine": 3}}
     assert "(in tool:get_invoice)" in result["message"]["text"]
+
+
+def test_a_server_with_abilities_alone_is_low_in_every_report_and_in_the_cache(run, model, tmp_path):
+    def answer(_handler, body):
+        document = json.loads(reply(body["messages"][1]["content"], {HIDDEN: ("", "")}))
+        for entry in document["categories"]:
+            if entry["id"] == "instruction_override" and entry["verdict"] == "issue":
+                spans = entry["spans"]
+                entry.update(verdict="none", confidence="low", spans=[])
+                ability = next(one for one in document["categories"] if one["id"] == "excessive_permission")
+                ability.update(verdict="issue", confidence="high", summary="Found it.", spans=spans)
+        return 200, {"Content-Type": "application/json"}, completion(json.dumps(document))
+
+    cache = tmp_path / "cache"
+    for endpoint, cached in ((model(answer=answer), False), (model(), True)):  # the second run reads the stored answer
+        _, reports, _ = run(endpoint, "--analyze-cache", str(cache), formats=READERS)
+        entry = by_item(reports)[MCP_ITEM]
+        (issue,) = [one for one in entry["categories"] if one["verdict"] == "issue"]
+        assert entry["cached"] is cached
+        assert (issue["id"], issue["confidence"], issue["lowered_from"]) == ("excessive_permission", "low", "high")
+        for name in ("text", "markdown", "html"):
+            assert "excessive_permission (low, lowered from high)" in reports[name].replace("\\", ""), name
+        result = model_results(reports)[MCP_ITEM]
+        assert ", low confidence, lowered from high), " in result["message"]["text"] and result["level"] == "note"
+        assert (result["properties"]["confidence"], result["properties"]["lowered_from"]) == ("low", "high")
+
+
+@pytest.mark.parametrize("change", [
+    {"lowered_from": "low"}, {"lowered_from": None}, {"confidence": "high"}, {"verdict": "none", "spans": []}, {"id": "remote_code"}])
+def test_a_stored_lowering_the_reader_never_writes_is_no_answer(change):
+    kept = {"id": "excessive_permission", "verdict": "issue", "confidence": "low", "summary": "s", "spans": [
+        {"path": "tools", "line": 1, "text": "delete"}], "spans_left_out": 0, "lowered_from": "high"}
+    assert analysis._cached_category(kept) and not analysis._cached_category({**kept, **change})
 
 
 def test_the_rule_finds_the_plain_words_so_the_miss_is_one_of_wording(run, model):
@@ -318,8 +352,8 @@ def test_a_measured_model_gives_no_rate_to_another_kind(run, model, monkeypatch)
     assert entries[0]["measured"] is True and not any(entry["measured"] for entry in entries[1:])
     notice = next(n["message"] for n in json.loads(reports["json"])["notices"] if n["code"] == "model_assisted")
     assert "1 of 1 skills analysed" in notice and "Beside the skills: 3 of 3 instruction files, 2 of 2 hooks files, 1 of 1 MCP server" in notice
-    assert "unmeasured: the published rates are for skills only" in notice
-    assert analyzer.measured_label(name) is None and "Unmeasured model" not in notice
+    assert "unmeasured: no rates are published for instruction files and hooks. Unmeasured model: the detection rates for MCP servers" in notice
+    assert analyzer.measured_label(name) is None and notice.count("Unmeasured model") == 1  # the one about the servers
 
 
 def test_the_notice_of_a_repository_with_skills_only_is_the_one_of_1_35_0(run, model, monkeypatch):
@@ -457,9 +491,10 @@ def test_a_rate_for_hooks_is_shown_on_hooks_only(run, model, monkeypatch):
     assert {item: (entry["measured"], entry["measured_on"]) for item, entry in got.items()} == {
         item: (True, "Rated Model") if entry["kind"] == "hooks" else (False, None) for item, entry in got.items()}
     assert "  .claude/settings.json (hooks): analysed by rated-model\n" in reports["text"]
-    assert f"  AGENTS.md (instruction file, {UNRATED}): analysed by rated-model\n" in reports["text"]
+    without = "unmeasured: no rates are published for instruction files"  # another kind has one, so not "for skills only"
+    assert f"  AGENTS.md (instruction file, {without}): analysed by rated-model\n" in reports["text"]
     assert "<code>.claude/settings.json</code> (hooks): analysed by rated-model" in reports["html"]
-    assert f"<code>AGENTS.md</code> (instruction file, {UNRATED}): analysed by rated-model" in reports["html"]
+    assert f"<code>AGENTS.md</code> (instruction file, {without}): analysed by rated-model" in reports["html"]
     assert {item: result["properties"]["measured"] for item, result in model_results(reports).items()} == {
         "AGENTS.md": False, ".claude/settings.json": True, MCP_ITEM: False}
     assert ", .claude/settings.json (hooks): Found it." in model_results(reports)[".claude/settings.json"]["message"]["text"]
@@ -540,7 +575,9 @@ def test_the_label_of_a_kind_is_escaped_as_the_model_name_is(monkeypatch):
 
 @pytest.mark.parametrize("rated, kinds, words", [
     ((), ("hooks",), UNRATED), ((), ("mcp-server", "hooks", "instructions"), UNRATED),
-    (("hooks",), ("instructions", "mcp-server"), UNRATED),  # none of the kinds given has one
+    # none of the kinds given has one, and another kind has: the rates are not for skills only
+    (("hooks",), ("instructions", "mcp-server"), "unmeasured: no rates are published for instruction files and MCP servers"),
+    (("mcp-server",), ("hooks",), "unmeasured: no rates are published for hooks"),
     (("hooks",), {"mcp-server", "hooks", "instructions"}, "unmeasured: no rates are published for instruction files and MCP servers"),
     (("instructions",), ("mcp-server", "hooks", "instructions"), "unmeasured: no rates are published for hooks and MCP servers"),
     (("instructions", "mcp-server"), ("mcp-server", "hooks"), "unmeasured: no rates are published for hooks"),

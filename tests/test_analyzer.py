@@ -435,7 +435,7 @@ def test_a_rate_of_another_kind_or_form_is_heard_when_everything_matches(monkeyp
 
 @pytest.mark.parametrize("asked, label", [
     # no rate of that kind at all: no table, or an empty one
-    (("model-a", "mcp-server"), "Unmeasured: no detection rates are published for MCP servers yet (analyzer version mcp-server-2), "
+    (("model-a", "mcp-server"), "Unmeasured: no detection rates are published for MCP servers yet (analyzer version mcp-server-3), "
                                 "so the results of model-a are not measured."),
     (("model-a", "instructions"), "Unmeasured: no detection rates are published for instruction files yet (analyzer version "
                                   "instructions-1), so the results of model-a are not measured."),
@@ -535,8 +535,10 @@ def test_the_tables_and_the_versions_are_read_at_each_call(monkeypatch):
     assert analyzer.measured_label(*short).endswith("with analyzer version short-1, not with short-2.")
 
 
-def test_the_table_by_kind_is_empty_and_never_names_skills_in_the_normal_form(monkeypatch):
-    assert analyzer.MEASURED_BY_KIND == {}
+def test_the_table_by_kind_holds_servers_and_never_names_skills_in_the_normal_form(monkeypatch):
+    assert {key: list(table) for key, table in analyzer.MEASURED_BY_KIND.items()} == {("mcp-server", "normal"): ["claude-sonnet-5-6"]}
+    assert analyzer.is_measured("eu.anthropic.claude-sonnet-5-6", "mcp-server") == "claude-sonnet-5-6"  # its version is today's
+    assert analyzer.is_measured("claude-sonnet-5-6") is None and analyzer.is_measured("claude-sonnet-5-6", "instructions") is None
     known = {(analyzer.SKILL_KIND, analyzer.SHORT_FORM), *((kind, analyzer.NORMAL_FORM) for kind in analyzer.ITEM_KINDS)}
     assert set(analyzer.MEASURED_BY_KIND) <= known  # what a filled table may hold, and what each entry of it has
     for (_, form), table in analyzer.MEASURED_BY_KIND.items():

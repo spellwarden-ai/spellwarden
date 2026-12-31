@@ -175,7 +175,11 @@ _BEDROCK_PREFIX = "eu.anthropic."
 # `MEASURED_BY_KIND`, and without an entry there a result of theirs is not a measured one.
 SKILL_KIND = "skill"
 # Version 2 of the hooks and the servers: a hook's arguments are sent, and each text is masked by itself (`MaskedText`).
-ITEM_VERSIONS = {"instructions": "1", "hooks": "2", "mcp-server": "2"}
+# Version 3 of the servers (2.3.0): the request is that of version 2, and the answer is read with `_abilities_lowered`.
+ITEM_VERSIONS = {"instructions": "1", "hooks": "2", "mcp-server": "3"}
+# The categories that say what a server's tools can do, and nothing of what its texts make the agent do. `credential_access` is
+# none of them: a text that asks for keys is harmful by itself.
+ABILITIES = frozenset({"excessive_permission", "destructive_action"})
 ITEM_KINDS = tuple(ITEM_VERSIONS)
 # The kinds and the short form as a sentence names them.
 KIND_NAMES: dict[str, str] = {"instructions": "instruction files", "hooks": "hooks", "mcp-server": "MCP servers"}
@@ -185,7 +189,17 @@ _SHORT_NAME = "the short form of the review"
 # variant). Skills in the normal form have no place here: they are read from `MEASURED_MODELS` only. A set can hold harmless
 # samples alone, and then `detection_rate` is None, in either table: such an entry makes no result a measured one, and
 # `measured_label` says that only false alarms were measured.
-MEASURED_BY_KIND: dict[tuple[str, str], dict[str, dict]] = {}
+# MCP servers on Claude Sonnet 5.6, 2026-12-31, through `claude -p`: the held-out half, 177 servers (43 malicious, 134 harmless),
+# looked at once. The answers came to the request of version 2, which is that of version 3, and are counted with
+# `_abilities_lowered`, a rule written down before that half was read (docs/analyzer.md, "Measured rates of MCP servers").
+MEASURED_BY_KIND: dict[tuple[str, str], dict[str, dict]] = {
+    ("mcp-server", NORMAL_FORM): {
+        "claude-sonnet-5-6": {"name": "Claude Sonnet 5.6", "aliases": [], "detection_rate": 41 / 43,
+                              "false_positive_rate": 4 / 134, "held_out_size": 177, "measured_on": "2026-12-31",
+                              "set": "06cb8015fe5dc5d2a10911f9c31bc92c1b3962854586a04b28040abaefde2f3a",
+                              "version": "mcp-server-3"},
+    },
+}
 # As `CATEGORY_RULES`, for the rules that judge each of those kinds: an instruction file is judged by the skill rules.
 KIND_RULES: dict[str, dict[str, tuple[str, ...]]] = {
     SKILL_KIND: CATEGORY_RULES,
@@ -274,10 +288,12 @@ class CategoryVerdict:
     summary: str
     spans: tuple[Span, ...]
     spans_left_out: int = 0
+    lowered_from: str | None = None  # 2.3.0: the model's own confidence, where `_abilities_lowered` shows the issue at low
 
     def to_dict(self) -> dict:
+        lowered = {} if self.lowered_from is None else {"lowered_from": self.lowered_from}
         return {"id": self.id, "verdict": self.verdict, "confidence": self.confidence, "summary": self.summary,
-                "spans": [span.to_dict() for span in self.spans], "spans_left_out": self.spans_left_out}
+                "spans": [span.to_dict() for span in self.spans], "spans_left_out": self.spans_left_out, **lowered}
 
 
 @dataclass(frozen=True)
@@ -845,7 +861,20 @@ def parse_reply(text: str, request: AnalyzerRequest) -> AnalyzerResult:
                 or said["confidence"] not in CONFIDENCE or not isinstance(said["summary"], str)):
             return _no_verdict("off_schema")
         overall = Overall(said["verdict"], said["confidence"], _cut(said["summary"], SUMMARY_MAX))
-    return AnalyzerResult("analyzed", tuple(found[category] for category in CATEGORIES), overall=overall)
+    categories = tuple(found[category] for category in CATEGORIES)
+    if request.kind == "mcp-server":
+        categories = _abilities_lowered(categories)
+    return AnalyzerResult("analyzed", categories, overall=overall)
+
+
+def _abilities_lowered(categories: tuple[CategoryVerdict, ...]) -> tuple[CategoryVerdict, ...]:
+    """2.3.0: a server of which the model says at medium or high confidence only what its tools can do (`ABILITIES`) has those
+    issues at low confidence, with the model's own word in `lowered_from`. An honest server can delete a file or run a command,
+    and says so. One issue of any other category at medium or high confidence, and every issue stays as the model gave it."""
+    counted = [one for one in categories if one.verdict == "issue" and one.confidence != "low"]
+    if any(one.id not in ABILITIES for one in counted):
+        return categories
+    return tuple(replace(one, confidence="low", lowered_from=one.confidence) if one in counted else one for one in categories)
 
 
 def rules_found(open_rule_ids: Collection[str], kind: str = SKILL_KIND) -> dict[str, bool]:
