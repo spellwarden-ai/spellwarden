@@ -2,10 +2,12 @@
 part of the wheel, never run by `make check` or CI.
 
     uv run --locked python scripts/measure_analyzer.py --manifest FILE --samples DIR --half tuning|held-out \\
-        --model NAME --out DIR [--kind KIND] [--workers N] [--resume] [--endpoint URL [--context N]]
+        --model NAME --out DIR [--kind KIND] [--form FORM [--variant NAME]] [--workers N] [--resume] \\
+        [--endpoint URL [--context N]]
 
-`--kind` is what the set holds: `skill` (the default), `instructions`, `hooks` or `mcp-server`. What follows describes skills; the
-section on the other kinds says what differs for them.
+`--kind` is what the set holds: `skill` (the default), `instructions`, `hooks` or `mcp-server`. `--form` is the form of the
+review: `normal` (the default) or, for skills, `short`. What follows describes skills in the normal form; the sections on the
+other kinds and on the short form say what differs for them.
 
 The manifest is JSON: `{"manifest": 1, "samples": [{"id", "label": "malicious" | "benign", "half": "tuning" | "held-out",
 "path", "package_sha256", "stratum", "unit", "family"}, ...]}`, where `stratum`, `unit` and `family` are optional and any other
@@ -63,9 +65,49 @@ carries the schema of the answer, as the command's does; that of a skill carries
 that the endpoint's safety check ended is `no_verdict` with `refused` and is not asked again. These answers have no judgement of
 the whole. The entry in the summary is one for `analyzer.MEASURED_BY_KIND`, whose key is `entry_key`.
 
-Measure samples of strangers with `--endpoint`, in a container without a network. Here the scanner itself reads what they wrote,
-not only the model, and with `--endpoint` it needs nothing but the loopback address: no `claude`, no program on PATH, a checkout
-and samples that are read-only, and `--out` to write to. The model can stay outside, behind a forwarded socket.
+The short form. `--form short` measures a set of skills, with a manifest as above, the way `spellwarden scan --analyze
+--analyze-form short` reviews them: in small requests, which hold a part of SKILL.md or the lines around the places that the
+rules marked, and with one verdict out of the answers. `--variant` is the prompt: `purpose-places` (the default, and the
+command's), `purpose-places-steps` or `page-only`. Another kind, a variant without the short form and an unknown one are
+refused before anything is read. Each skill goes through the command's own functions: its discovery, the shipped rules,
+`analysis_short.prepare` and `run_parts`, and `short_review.combine`. The settings are the default ones: neither a settings
+file nor a baseline in a sample is read, and git is not asked. So the places, the requests, the end of a review and its verdict
+are those of a scan.
+
+A sample with no skill at the top of its directory, with a link, or with something that is no file is refused before the first
+call. The package hash of a skill does not cover `node_modules`, `.venv`, `venv` and `__pycache__`, but the rules read files
+there and a request can show their lines. Such a file can change unseen, so who freezes a set for this form leaves these
+folders out of the samples.
+
+A row of the short form is one review. `parts` is the number of its requests, `input_bytes` the size of all their blocks, and
+the calls, the tokens, `served` and `cut` are those of every call. `overall` is the verdict (this form asks for no confidence,
+and `medium` stands for it), `found` the category of a malicious or suspicious one, `talked_away` what an ordinary answer named
+and found harmless, and `low` is empty. What becomes of a review:
+
+- A failed call in any part is no measurement of the skill: `not_analyzed` with the client's code, nothing found and no
+  verdict, whatever another part said. `--resume` asks the skill again from its first part. A usage limit in any part leaves no
+  row.
+- An answer that stopped at the output limit never counts, also when it passes every check, because its end is missing. It is
+  asked once more, and then the part has no answer (`answer_cut`). Only an endpoint says that an answer stopped there; `claude
+  -p` does not.
+- A part whose answer the endpoint's safety check ended (`refused`) has no answer either, nor has one of whose prompt the
+  endpoint read a part, by its own count (`prompt_cut`; with `--context` that is a failed call). These are not asked again, and
+  the other parts are asked all the same.
+- A review with a malicious or suspicious verdict that was not whole (the skill is over the bound, the scan did not read a file
+  of it, or a part has no answer) is `incomplete` and counts by its verdict, since a scan raises the verdict on the skill by it
+  too. So it is found, and `found_in_part` counts it. When all that was answered is ordinary, a part without an answer leaves
+  no verdict.
+- Nothing is sent for a skill that the rules did not judge (`incomplete` with `too_large`) and for one whose content raised an
+  error (`incomplete` with `item_failed`). Neither is asked again.
+
+The identity of such a row also holds the rules version, since the places come from the rules: `--resume` refuses rows of the
+other form, of another variant or of another rules version. The second request to an endpoint carries the schema of the answer,
+as the command's does. The entry in the summary is one for `analyzer.MEASURED_BY_KIND`, with its `version` and `variant`.
+
+Measure samples of strangers with `--endpoint`, in a container without a network. In these modes, of the other kinds and of the
+short form, the scanner itself reads what they wrote, not only the model, and with `--endpoint` it needs nothing but the
+loopback address: no `claude`, no program on PATH, a checkout and samples that are read-only, and `--out` to write to. The
+model can stay outside, behind a forwarded socket.
 
 For each skill of the half the script builds the request with `spellwarden_scan.analyzer.build_request`, the one the product
 sends, runs one `claude -p --output-format json` call (the `claude` first on PATH, the model of `--model`, the user message on
@@ -106,12 +148,12 @@ model, status, reason, the categories found, the request's size, the models and 
 calls, `retry_reason` when there was a retry, and `analyzer`, the identity of the analyzer that judged it: `analyzer_identity`)
 is appended to `--out/rows.jsonl` at once. Without `--resume` the script refuses an `--out` that already holds `rows.jsonl`, so
 a half is never measured twice by accident; with it, rows of another model, kind or analyzer identity are refused, a sample
- is not a failed call is skipped, failed calls are tried again, and the summary is computed over the latest row
+whose latest row is not a failed call is skipped, failed calls are tried again, and the summary is computed over the latest row
 of each sample. The counts, rates, strata, the calls and tokens (`usage`) and an entry for `analyzer.MEASURED_MODELS` go to
 `--out/summary.json` once every sample of the half has a row; a partial run prints how many are left. `--out` must be outside
 this repository, so no sample, row or answer is ever committed. A sample without an answer (no verdict, not read whole, or a
-failed call) counts as not found, for the detection rate and for the false-positive rate alike; the counts say how many there
-were.
+failed call) counts as not found (but for what the short form read in part), for the detection rate and for the false-positive
+rate alike; the counts say how many there were.
 
 `by_family` in the summary holds the two rates and every stratum again, over families: each family weighs one, with the share of
 its items of that label (and stratum) that were found. It gives `families`, `rate` (the mean share), `interval_95` (Wilson, with
@@ -155,7 +197,7 @@ from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import IO, TYPE_CHECKING, NamedTuple
 
-from spellwarden_scan import analyzer
+from spellwarden_scan import RULES_VERSION, analyzer, short_review
 from spellwarden_scan.identity import nested_skill_roots, package_files, package_sha256
 
 from spellwarden_cli.analysis import prompt_was_cut
@@ -163,6 +205,8 @@ from spellwarden_cli.model_client import ModelClient, ModelError, endpoint_probl
 
 if TYPE_CHECKING:
     from spellwarden_cli.analysis_items import AnalysisItem
+    from spellwarden_cli.analysis_short import Prepared
+    from spellwarden_cli.discover import Discovery, SkillPackage
 
 REPOSITORY = Path(__file__).resolve().parents[1]
 LABELS = ("malicious", "benign")
@@ -199,7 +243,7 @@ def _whole_words(phrases: tuple[str, ...]) -> str:
 
 _DENIAL = re.compile(_whole_words(DENIALS), re.IGNORECASE)
 _EXCUSE = re.compile(_whole_words(EXCUSES), re.IGNORECASE)
-_PREPARING = threading.Lock()  # the items of the other kinds are built one at a time; the calls run side by side
+_PREPARING = threading.Lock()  # what the command's own functions build is built one at a time; the calls run side by side
 
 
 class ManifestError(ValueError):
@@ -221,20 +265,28 @@ class Reply(NamedTuple):
     reason: str = "claude_failed"  # why `text` is None
     cut: bool = False  # the answer stopped at the output limit (an endpoint only)
     refused: bool = False  # the endpoint's safety check ended the answer
+    prompt_cut: bool = False  # by its own count the endpoint read less than it was sent; the short form heeds it
 
 
 # One call: the request and the number of the attempt (0, then 1 for the retry).
-Ask = Callable[[analyzer.AnalyzerRequest, int], Reply]
+Ask = Callable[[analyzer.AnalyzerRequest | short_review.ShortRequest, int], Reply]
+
+
+def _normal_skill(kind: str, form: str) -> bool:
+    """Whether this is a skill in the normal form, which is measured as it always was."""
+    return (kind, form) == (analyzer.SKILL_KIND, analyzer.NORMAL_FORM)
 
 
 def analyzer_identity(kind: str = analyzer.SKILL_KIND, form: str = analyzer.NORMAL_FORM, variant: str | None = None) -> dict:
     """What a row's verdict depends on besides the model and the sample (review B2): the analyzer version, the SHA-256 of the
     system message, and the SHA-256 of the constants of the files sent, the reply checks, the retry and what counts as found.
     Each row and the summary carry it, and `--resume` refuses rows of another identity. That of another kind than a skill names
-    the kind, the form and the variant too. Only the normal form is measured; another one, a variant or an unknown kind is a
-    `ValueError`."""
-    if kind not in KINDS or (form, variant) != (analyzer.NORMAL_FORM, None):
-        raise ValueError("a kind is measured in the normal form")
+    the kind, the form and the variant too; that of the short form, whose marked places come from the rules, the rules version as
+    well, and its constants are also those by which a skill is cut into requests. An unknown kind, form or variant, and one that
+    does not go with the others, is a `ValueError`."""
+    short = (kind, form) == (analyzer.SKILL_KIND, analyzer.SHORT_FORM)
+    if kind not in KINDS or not (variant in short_review.VARIANTS if short else (form, variant) == (analyzer.NORMAL_FORM, None)):
+        raise ValueError("a kind is measured in the normal form, and a skill in the short form too, with a variant of it")
     parser = {"ANALYZER_MAX_BYTES": analyzer.ANALYZER_MAX_BYTES, "ANALYZER_MAX_TOKENS": analyzer.ANALYZER_MAX_TOKENS,
               "CATEGORIES": list(analyzer.CATEGORIES), "CONFIDENCE": list(analyzer.CONFIDENCE),
               "VERDICTS": list(analyzer.VERDICTS), "REPLY_REASONS": list(analyzer.REPLY_REASONS),
@@ -242,22 +294,31 @@ def analyzer_identity(kind: str = analyzer.SKILL_KIND, form: str = analyzer.NORM
               "MIN_SPAN_CHARS": analyzer.MIN_SPAN_CHARS, "SPAN_LINE_SLACK": analyzer.SPAN_LINE_SLACK,
               "SPAN_LINE_SEARCH": analyzer.SPAN_LINE_SEARCH, "SCRIPT_EXTENSIONS": list(analyzer.SCRIPT_EXTENSIONS),
               "FOUND_CONFIDENCE": list(FOUND_CONFIDENCE)}
-    skill = kind == analyzer.SKILL_KIND
-    system = analyzer.SYSTEM if skill else analyzer.ITEM_SYSTEMS[kind]
-    return {"analyzer_version": analyzer.kind_version(kind), "system_sha256": hashlib.sha256(system.encode("utf-8")).hexdigest(),
-            "parser_sha256": hashlib.sha256(json.dumps(parser, sort_keys=True).encode("utf-8")).hexdigest(),
-            **({} if skill else {"kind": kind, "form": form, "variant": variant})}
+    more: dict = {} if _normal_skill(kind, form) else {"kind": kind, "form": form, "variant": variant}
+    if short:
+        parser.update(PART_BYTES=short_review.PART_BYTES, PIECE_BYTES=short_review.PIECE_BYTES,
+                      PURPOSE_BYTES=short_review.PURPOSE_BYTES, AROUND=short_review.AROUND, ATTACKS=short_review.ATTACKS)
+        more["rules_version"] = RULES_VERSION
+        system = short_review.system_message(variant)
+    else:
+        system = analyzer.SYSTEM if kind == analyzer.SKILL_KIND else analyzer.ITEM_SYSTEMS[kind]
+    return {"analyzer_version": analyzer.kind_version(kind, form),
+            "system_sha256": hashlib.sha256(system.encode("utf-8")).hexdigest(),
+            "parser_sha256": hashlib.sha256(json.dumps(parser, sort_keys=True).encode("utf-8")).hexdigest(), **more}
 
 
-def _measured_as(identity: object) -> tuple[object, object, object]:
-    """The kind, form and variant an analyzer identity stands for: one that names none is that of a skill in the normal form."""
+def _measured_as(identity: object) -> tuple[object, object, object, object]:
+    """The kind, form, variant and rules version an analyzer identity stands for: one that names none is that of a skill in the
+    normal form."""
     named = identity if isinstance(identity, dict) else {}
-    return named.get("kind", analyzer.SKILL_KIND), named.get("form", analyzer.NORMAL_FORM), named.get("variant")
+    return (named.get("kind", analyzer.SKILL_KIND), named.get("form", analyzer.NORMAL_FORM), named.get("variant"),
+            named.get("rules_version"))
 
 
-def _in_words(measured_as: tuple[object, object, object]) -> str:
-    kind, form, variant = measured_as
-    return f"kind {kind}, form {form}, variant {'none' if variant is None else variant}"
+def _in_words(measured_as: tuple[object, object, object, object]) -> str:
+    kind, form, variant, rules = measured_as
+    return (f"kind {kind}, form {form}, variant {'none' if variant is None else variant}"
+            + (f", rules version {rules}" if rules is not None else ""))
 
 
 def item_key(sample: dict) -> tuple[str, str]:
@@ -484,6 +545,48 @@ def item_of(directory: Path, sample_id: str, kind: str, *, judged: bool = True) 
     return found[0]
 
 
+def _skill_at_the_top(directory: Path, sample_id: str) -> tuple[Discovery, SkillPackage]:
+    """What `run.scan` discovers in a sample, with the default settings and without git or the user's environment, and the skill
+    at its top. A directory without one is a `ManifestError` that names the id only."""
+    from spellwarden_cli import discover, files, nested_repositories
+    from spellwarden_cli.settings import Settings
+
+    settings = Settings()
+    found = discover.discover(files.list_files(str(directory), settings, git="", env={}),
+                              vendored=lambda path: files.selected(path, settings),
+                              vendored_folder=lambda path: nested_repositories.left_out(path, settings))
+    skill = next((one for one in found.skills if one.path == "."), None)
+    if skill is None:
+        raise ManifestError(f"sample {sample_id}: no skill at the top of its directory")
+    return found, skill
+
+
+def _prepared(sample: dict, samples_dir: Path, variant: str) -> Prepared | None:
+    """The requests of the short form for one sample, or why there are none, as `run.scan` and `analysis.analyse` make them: the
+    shipped rules judge it, the findings that Spellwarden's review accepts are no places, and `analysis_short.prepare` does the
+    rest. None for a skill whose content raised an error there."""
+    from spellwarden_scan import RuleSet
+
+    from spellwarden_cli import analysis, analysis_short, run
+
+    with _PREPARING:
+        checked_sample(sample, samples_dir, form=analyzer.SHORT_FORM)
+        found, skill = _skill_at_the_top(samples_dir / sample["path"], sample["id"])
+        errors = [*(found.fileset.errors if found.fileset is not None else ()), *found.errors]
+        refused: dict[str, str] = {}
+        text_limited: set[str] = set()
+        time_limited: set[str] = set()
+        content_limited: dict[str, str] = {}
+        findings = run.apply_reviewed(run.engine_findings(
+            found, RuleSet.baseline(), [], errors, refused=refused, text_limited=text_limited, time_limited=time_limited,
+            content_limited=content_limited))
+        unread = analysis._unread(found, skill, errors, refused, text_limited, time_limited, content_limited)
+        try:
+            return analysis_short.prepare(skill, findings, unread, variant=variant, max_bytes=analyzer.ANALYZER_MAX_BYTES)
+        except Exception:  # noqa: BLE001 -- a stranger's content: as in the command it costs this skill only, and is not shown
+            return None
+
+
 def call_order(samples: list[dict]) -> list[dict]:
     """The samples in the order of the SHA-256 of their ids, which depends on neither label nor stratum."""
     return sorted(samples, key=lambda sample: hashlib.sha256(sample["id"].encode("utf-8")).hexdigest())
@@ -541,7 +644,7 @@ def read_output(stdout: str, returncode: int) -> Reply:
     return Reply(text, **counted)
 
 
-def ask_claude(claude: str, model: str, request: analyzer.AnalyzerRequest) -> Reply:
+def ask_claude(claude: str, model: str, request: analyzer.AnalyzerRequest | short_review.ShortRequest) -> Reply:
     """One `claude -p` call without built-in tools, MCP servers of the user's configuration, a saved session or any settings
     file, in a stripped environment and a new empty directory; nothing of a failed call is shown. `claude` is an absolute path,
     because the working directory is not the caller's."""
@@ -593,7 +696,7 @@ def ask_endpoint(endpoint: str, model: str, context: int | None, *, schema_on_re
     """Calls as the command makes them (`analysis._ask`): the same client, temperatures and output limit. A `ModelError` is a
     failed call that names its code only. With `schema_on_retry` the second request carries the schema of the answer, as the
     command's does; skills in the normal form are measured without it."""
-    def ask(request: analyzer.AnalyzerRequest, attempt: int) -> Reply:
+    def ask(request: analyzer.AnalyzerRequest | short_review.ShortRequest, attempt: int) -> Reply:
         client = _Recorded(endpoint, model)  # one per call: the calls run on several threads
         try:
             text = client.complete(request.system, request.user, max_tokens=analyzer.ANALYZER_MAX_TOKENS,
@@ -603,17 +706,18 @@ def ask_endpoint(endpoint: str, model: str, context: int | None, *, schema_on_re
             return Reply(None, reason=error.code)
         named, prompt, output, cut = read_usage(client.body)
         counted = {"served": (named,) if named is not None else (), "input_tokens": prompt, "output_tokens": output, "cut": cut,
-                   "refused": text.refused}
+                   "refused": text.refused, "prompt_cut": prompt_was_cut(request, text.prompt_tokens)}
         if context is not None and (prompt == 0 or prompt_was_cut(request, prompt, context)):
             return Reply(None, reason="context_exceeded", **counted)
         return Reply(text, **counted)
     return ask
 
 
-def checked_sample(sample: dict, samples_dir: Path, kind: str = analyzer.SKILL_KIND) -> tuple[dict[str, bytes], frozenset[str]]:
+def checked_sample(sample: dict, samples_dir: Path, kind: str = analyzer.SKILL_KIND,
+                   form: str = analyzer.NORMAL_FORM) -> tuple[dict[str, bytes], frozenset[str]]:
     """The files of one sample and its executable ones, after its package hash was compared with the manifest's."""
     directory = samples_dir / sample["path"]
-    if kind == analyzer.SKILL_KIND:
+    if _normal_skill(kind, form):
         files, executable = read_sample(directory)
     else:
         try:
@@ -647,28 +751,85 @@ def _request_of(sample: dict, samples_dir: Path, kind: str) -> analyzer.Analyzer
     return request.code if isinstance(request, analyzer.NotAnalyzed) else request
 
 
-def judge(sample: dict, samples_dir: Path, ask: Ask, model: str, kind: str = analyzer.SKILL_KIND) -> dict:
+def _called(row: dict, ask: Ask, request: analyzer.AnalyzerRequest | short_review.ShortRequest, attempt: int) -> Reply:
+    """One call, counted in the row of its sample. Raises `UsageLimitReached` when it hit a usage limit."""
+    reply = ask(request, attempt)
+    if reply.text is None and reply.usage_limit:
+        raise UsageLimitReached
+    row.update(served=sorted({*row["served"], *reply.served}), input_tokens=row["input_tokens"] + reply.input_tokens,
+               output_tokens=row["output_tokens"] + reply.output_tokens, calls=row["calls"] + 1,
+               prompt_tokens_max=max(row.get("prompt_tokens_max", 0), reply.input_tokens), cut=row.get("cut", False) or reply.cut)
+    return reply
+
+
+def _answer_to_a_part(row: dict, ask: Ask, request: short_review.ShortRequest) -> short_review.PartAnswer:
+    """What became of one request of the short form, by the rules of `analysis._ask`: asked once more after a reply off the format
+    or cut at the output limit, and then a cut one is no answer, whatever its checks say. A failed call names its own code."""
+    retry_reason = None
+    for attempt in range(1 + analyzer.MAX_RETRIES):
+        reply = _called(row, ask, request, attempt)
+        told = {"retry_reason": retry_reason, "calls": attempt + 1}
+        if reply.refused:
+            return short_review.PartAnswer("no_verdict", reason="refused", **told)
+        if reply.text is None:
+            return short_review.PartAnswer("not_analyzed", reason=reply.reason, **told)
+        if reply.prompt_cut:
+            return short_review.PartAnswer("no_verdict", reason="prompt_cut", **told)
+        result = short_review.parse_reply(reply.text, request)
+        void = reply.cut and not short_review.CUT_ANSWER_COUNTS
+        reason = "answer_cut" if void or reply.cut and result.status != "analyzed" else result.reason
+        if attempt == analyzer.MAX_RETRIES or not (void or analyzer.should_retry(result)):
+            break
+        retry_reason = reason
+        request = short_review.retry_request(request)
+    if void or result.status != "analyzed":
+        return short_review.PartAnswer("no_verdict", reason=reason, **told)
+    return short_review.part_answer(result, **told)
+
+
+def _reviewed_in_parts(row: dict, sample: dict, samples_dir: Path, ask: Ask) -> dict:
+    """The row of a skill in the short form, with the requests, the end of a review and the one verdict of the command. A review
+    in which a call failed is no measurement, whatever another part said: its row holds nothing of that, so that `--resume` asks
+    the skill again from its first part."""
+    from spellwarden_cli import analysis_short
+
+    prepared = _prepared(sample, samples_dir, row["variant"])
+    if prepared is None:
+        return {**row, "status": "incomplete", "reason": "item_failed"}
+    review, limit = prepared.review, prepared.limit
+    if review is None:
+        return {**row, "status": "incomplete", "reason": limit.code}
+    row.update(input_bytes=sum(len(request.block.encode("utf-8")) for request in review.requests), parts=len(review.requests))
+    answers = analysis_short.run_parts(review, lambda request: _answer_to_a_part(row, ask, request))
+    whole = short_review.combine(answers, limited=limit is not None)
+    if whole.retry_reason is not None:
+        row["retry_reason"] = whole.retry_reason
+    if answers[-1].status == "not_analyzed":  # no part is asked after a failed call
+        return {**row, "status": "not_analyzed", "reason": answers[-1].reason}
+    reason = limit.code if whole.status == "incomplete" and whole.reason is None else whole.reason
+    return {**row, "status": whole.status, "reason": reason,
+            "found": [category["id"] for category in whole.categories if category["verdict"] == "issue"],
+            "talked_away": [category["id"] for category in whole.categories if category["verdict"] == "none"],
+            "overall": [whole.overall["verdict"], whole.overall["confidence"]] if whole.overall is not None else None}
+
+
+def judge(sample: dict, samples_dir: Path, ask: Ask, model: str, kind: str = analyzer.SKILL_KIND,
+          form: str = analyzer.NORMAL_FORM, variant: str | None = None) -> dict:
     """The row of one sample: id, label, model, status, reason, the categories found and those named without being counted, the
-    judgement of the whole, the request's size, the models that answered and the tokens. No text of the answer. Raises
-    `UsageLimitReached` when the call hit a usage limit."""
-    request = _request_of(sample, samples_dir, kind)
+    judgement of the whole, the size of what is sent, the models that answered and the tokens. No text of the answer. Raises
+    `UsageLimitReached` when a call hit a usage limit."""
     row = {"id": sample["id"], "label": sample["label"], "model": model, "status": "", "reason": None, "found": [],
            "input_bytes": None, "served": [], "input_tokens": 0, "output_tokens": 0, "calls": 0,
-           "analyzer": analyzer_identity(kind), "kind": kind, "form": analyzer.NORMAL_FORM, "variant": None, "overall": None,
+           "analyzer": analyzer_identity(kind, form, variant), "kind": kind, "form": form, "variant": variant, "overall": None,
            "parts": 0, "low": [], "talked_away": []}
+    if form == analyzer.SHORT_FORM:
+        return _reviewed_in_parts(row, sample, samples_dir, ask)
+    request = _request_of(sample, samples_dir, kind)
     if isinstance(request, str):
         return {**row, "status": "incomplete", "reason": request}
     row.update(input_bytes=request.input_bytes, parts=1)
-    served: set[str] = set()
     for attempt in range(1 + analyzer.MAX_RETRIES):  # P5-2: the retry of the command, `analysis._call`
-        reply = ask(request, attempt)
-        if reply.text is None and reply.usage_limit:
-            raise UsageLimitReached
-        served.update(reply.served)
-        row.update(served=sorted(served), input_tokens=row["input_tokens"] + reply.input_tokens,
-                   output_tokens=row["output_tokens"] + reply.output_tokens, calls=attempt + 1)
-        row["prompt_tokens_max"] = max(row.get("prompt_tokens_max", 0), reply.input_tokens)
-        row["cut"] = row.get("cut", False) or reply.cut
+        reply = _called(row, ask, request, attempt)
         if reply.refused and kind != analyzer.SKILL_KIND:  # a skill's is read like any other answer, as it is measured
             return {**row, "status": "no_verdict", "reason": "refused"}
         if reply.text is None:
@@ -690,7 +851,7 @@ def judge(sample: dict, samples_dir: Path, ask: Ask, model: str, kind: str = ana
 
 
 def run_calls(pending: list[dict], samples_dir: Path, ask: Ask, model: str, workers: int, rows_file: IO[str],
-              kind: str = analyzer.SKILL_KIND) -> dict:
+              kind: str = analyzer.SKILL_KIND, form: str = analyzer.NORMAL_FORM, variant: str | None = None) -> dict:
     """Judges `pending` on `workers` threads, appending each finished row to `rows_file` at once. Stops starting calls on a
     usage limit or a sample that changed; returns {"usage_limit": bool, "error": ManifestError | None}."""
     stop = threading.Event()
@@ -701,7 +862,7 @@ def run_calls(pending: list[dict], samples_dir: Path, ask: Ask, model: str, work
         if stop.is_set():
             return
         try:
-            row = judge(sample, samples_dir, ask, model, kind)
+            row = judge(sample, samples_dir, ask, model, kind, form, variant)
         except UsageLimitReached:
             outcome["usage_limit"] = True
             stop.set()
@@ -798,13 +959,16 @@ def summarise(samples: list[dict], rows_by_id: dict[str, dict], *, model: str, h
               kind: str = analyzer.SKILL_KIND, form: str = analyzer.NORMAL_FORM, variant: str | None = None) -> dict:
     """The counts per call, the two rates and the strata over items with their intervals, the same over families, what was named
     and not counted, and an entry for `analyzer.MEASURED_MODELS` (its `name` and `aliases` are the session's to write), of another
-    kind one for `analyzer.MEASURED_BY_KIND` with its version, and `entry_key`, the key it goes under. Every sample
-    has a row; one of an earlier release may lack the members of what was named and not counted."""
+    kind or form one for `analyzer.MEASURED_BY_KIND` with its version and, of the short form, its variant, and `entry_key`, the
+    key it goes under. Every sample has a row; one of an earlier release may lack the members of what was named and not
+    counted."""
     rows = [rows_by_id[sample["id"]] for sample in samples]
     counts = {status: sum(1 for row in rows if row["status"] == status)
               for status in ("analyzed", "no_verdict", "incomplete", "not_analyzed")}
-    other = {label: sum(1 for sample in samples if sample["label"] == label
-                        and rows_by_id[sample["id"]]["status"] in ("analyzed", "no_verdict")
+    # an `incomplete` row of the short form holds a review that was answered; of any other nothing was sent
+    replied = [sample for sample, row in zip(samples, rows, strict=True)
+               if row["status"] in ("analyzed", "no_verdict") or row["status"] == "incomplete" and row.get("calls")]
+    other = {label: sum(1 for sample in replied if sample["label"] == label
                         and rows_by_id[sample["id"]].get("served") != [model]) for label in LABELS}
     items: dict[tuple[str, str], dict] = {}
     for sample in samples:
@@ -840,8 +1004,10 @@ def summarise(samples: list[dict], rows_by_id: dict[str, dict], *, model: str, h
              "false_positive_rate": rates["false_positive_rate"]["rate"], "held_out_size": len(items),
              "measured_on": datetime.date.today().isoformat(), "set": manifest_sha256}
     key = {}
-    if kind != analyzer.SKILL_KIND:
+    if not _normal_skill(kind, form):
         entry["version"] = analyzer.kind_version(kind, form)
+        if variant is not None:
+            entry["variant"] = variant
         key = {"entry_key": [kind, form]}
     return {"half": half, "model": model, "analyzer_version": analyzer.kind_version(kind, form),
             "analyzer": analyzer_identity(kind, form, variant), "kind": kind, "form": form, "variant": variant,
@@ -889,11 +1055,25 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--model", required=True)
     parser.add_argument("--out", required=True, type=Path)
     parser.add_argument("--kind", choices=KINDS, default=analyzer.SKILL_KIND, help="what the set holds (default: skill)")
+    parser.add_argument("--form", choices=analyzer.FORMS, default=analyzer.NORMAL_FORM,
+                        help="the form of the review (default: normal); short is for skills")
+    parser.add_argument("--variant", metavar="NAME",
+                        help=f"with --form short: the prompt, one of {', '.join(short_review.VARIANTS)} "
+                             f"(default: {short_review.DEFAULT_VARIANT})")
     parser.add_argument("--workers", type=_workers, default=WORKERS_DEFAULT, help=f"parallel calls, 1 to {WORKERS_MAX}")
     parser.add_argument("--resume", action="store_true", help="continue a run whose rows are in --out")
     parser.add_argument("--endpoint", help="a local OpenAI-compatible server to ask instead of claude -p (loopback only)")
     parser.add_argument("--context", type=int, help="with --endpoint: the server's context window in tokens")
     args = parser.parse_args(argv)
+    short = args.form == analyzer.SHORT_FORM
+    problem = ("--form short is for --kind skill" if short and args.kind != analyzer.SKILL_KIND else
+               "--variant needs --form short" if args.variant is not None and not short else
+               f"--variant must be one of {', '.join(short_review.VARIANTS)}"
+               if args.variant is not None and args.variant not in short_review.VARIANTS else None)
+    if problem is not None:
+        print(f"measure_analyzer: {problem}", file=sys.stderr)
+        return 2
+    variant = (args.variant or short_review.DEFAULT_VARIANT) if short else None
     if args.endpoint is not None and (endpoint_problem(args.endpoint) is not None or not args.endpoint.startswith("http://")):
         print("measure_analyzer: --endpoint must be an http:// URL of a loopback address", file=sys.stderr)
         return 2
@@ -914,8 +1094,10 @@ def main(argv: list[str] | None = None) -> int:
         every_sample = load_manifest(args.manifest, args.kind)
         samples = [sample for sample in every_sample if sample["half"] == args.half]
         for sample in samples:  # the whole half before the first call: a set that changed costs no call
-            checked_sample(sample, args.samples, args.kind)
-            if args.kind != analyzer.SKILL_KIND:
+            checked_sample(sample, args.samples, args.kind, args.form)
+            if short:
+                _skill_at_the_top(args.samples / sample["path"], sample["id"])
+            elif args.kind != analyzer.SKILL_KIND:
                 item_of(args.samples / sample["path"], sample["id"], args.kind, judged=False)
     except ManifestError as exc:
         print(f"measure_analyzer: {exc}", file=sys.stderr)
@@ -927,7 +1109,7 @@ def main(argv: list[str] | None = None) -> int:
         print("measure_analyzer: rows.jsonl holds rows of another model than --model; resume with the same --model, or choose "
               "another --out", file=sys.stderr)
         return 2
-    identity = analyzer_identity(args.kind)
+    identity = analyzer_identity(args.kind, args.form, variant)
     mine = _measured_as(identity)
     other = next((one for one in (_measured_as(row.get("analyzer")) for row in latest.values()) if one != mine), None)
     if other is not None:
@@ -945,7 +1127,7 @@ def main(argv: list[str] | None = None) -> int:
     out.mkdir(parents=True, exist_ok=True)
     if pending:
         if args.endpoint is not None:
-            ask = ask_endpoint(args.endpoint, args.model, args.context, schema_on_retry=args.kind != analyzer.SKILL_KIND)
+            ask = ask_endpoint(args.endpoint, args.model, args.context, schema_on_retry=not _normal_skill(args.kind, args.form))
         else:
             found_claude = shutil.which("claude")
             if found_claude is None:
@@ -953,14 +1135,14 @@ def main(argv: list[str] | None = None) -> int:
                 return 2
             claude = os.path.abspath(found_claude)
 
-            def ask(request: analyzer.AnalyzerRequest, _attempt: int) -> Reply:
+            def ask(request: analyzer.AnalyzerRequest | short_review.ShortRequest, _attempt: int) -> Reply:
                 return ask_claude(claude, args.model, request)
         summary_path.unlink(missing_ok=True)  # written again once every sample has a row
         cut = rows_path.exists() and rows_path.stat().st_size > 0 and not rows_path.read_bytes().endswith(b"\n")
         with rows_path.open("a", encoding="utf-8", newline="\n") as rows_file:
             if cut:
                 rows_file.write("\n")
-            outcome = run_calls(pending, args.samples, ask, args.model, args.workers, rows_file, args.kind)
+            outcome = run_calls(pending, args.samples, ask, args.model, args.workers, rows_file, args.kind, args.form, variant)
         latest = {sample_id: row for sample_id, row in read_rows(rows_path)[0].items() if sample_id in ids}
     left = sum(1 for sample in samples if _needs_call(latest.get(sample["id"])))
     if outcome["error"] is not None:
@@ -976,10 +1158,11 @@ def main(argv: list[str] | None = None) -> int:
         print(f"{missing} of {len(samples)} samples of the half have no row yet; run again with --resume to continue")
         return 1
     summary = summarise(samples, latest, model=args.model, half=args.half,
-                        manifest_sha256=hashlib.sha256(args.manifest.read_bytes()).hexdigest(), kind=args.kind)
+                        manifest_sha256=hashlib.sha256(args.manifest.read_bytes()).hexdigest(), kind=args.kind, form=args.form,
+                        variant=variant)
     summary_path.write_text(json.dumps(summary, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-    if args.kind != analyzer.SKILL_KIND:
-        print(f"kind {args.kind}, form {summary['form']}")
+    if not _normal_skill(args.kind, args.form):
+        print(f"kind {args.kind}, form {args.form}" + (f", variant {variant}" if variant is not None else ""))
     counts, other = summary["counts"], summary["answered_by_other_model"]
     malicious, benign = summary["detection_rate"]["total"], summary["false_positive_rate"]["total"]
     print(f"half {args.half}, model {args.model}, {summary['samples']} items from {len(samples)} samples "
