@@ -235,8 +235,8 @@ def _item_results(report: Report, entry: dict, first_index: int) -> list[dict]:
             "locations": [{"physicalLocation": physical}],
             "partialFingerprints": {"spellwarden/v1": digest},
             "properties": {"model_assisted": True, "confidence": category["confidence"], "model": entry["model"],
-                           "measured": False, "rules_found": category["rules_found"], "kind": entry["kind"],
-                           "item": escape.message(entry["item"])},
+                           "measured": entry.get("measured", False), "rules_found": category["rules_found"],
+                           "kind": entry["kind"], "item": escape.message(entry["item"])},
         })
     return results
 

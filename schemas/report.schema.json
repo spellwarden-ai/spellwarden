@@ -98,7 +98,7 @@
                    "finished_at", "cached", "categories"],
       "properties": {
         "skill": {"type": "string", "description": "The skill's path. The empty string in an entry with a kind, which is no skill (a skill at the scan root is the string .)."},
-        "kind": {"enum": ["instructions", "hooks", "mcp-server"], "description": "Scanner 1.37.0: what the analysed item is, when it is no skill; absent for a skill. The published rates were measured on skills only, so measured is always false and measured_on null beside it, and analyzer_version names the kind."},
+        "kind": {"enum": ["instructions", "hooks", "mcp-server"], "description": "Scanner 1.37.0: what the analysed item is, when it is no skill; absent for a skill. The rates of MEASURED_MODELS are for skills only; a kind can have rates of its own, and measured is true beside it only when they were measured on this model and analyzer_version. Without them measured is false and measured_on null. analyzer_version names the kind."},
         "item": {"type": "string", "description": "Beside kind: the item's name as in items (a path, or <file>#<server>)."},
         "location": {"type": "object", "required": ["path", "line"], "description": "Beside kind: the item's place in the repository; for an MCP server the configuration line that names it. Its spans name the server's own texts instead, such as tool:<name> and the line of that entry.",
                      "properties": {"path": {"type": "string"}, "line": {"type": ["integer", "null"], "minimum": 1}}},
@@ -140,7 +140,7 @@
       },
       "if": {"required": ["kind"]},
       "then": {"required": ["item", "location", "content_sha256"],
-               "properties": {"skill": {"const": ""}, "measured": {"const": false}, "measured_on": {"type": "null"}, "package_sha256": {"type": "null"}}}
+               "properties": {"skill": {"const": ""}, "package_sha256": {"type": "null"}}}
     },
     "analysis_category": {
       "type": "object",

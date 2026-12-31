@@ -6,7 +6,9 @@ from __future__ import annotations
 
 import re
 from collections import Counter
+from collections.abc import Collection
 
+from spellwarden_scan import analyzer
 from spellwarden_scan.capabilities import in_words as _in_words
 
 from spellwarden_cli import can_do, clients, instruction_files, presets, skill_verdicts
@@ -260,7 +262,7 @@ def retried(entry: dict) -> str:
     return f", asked once more after {reason}" if reason else ""
 
 
-# P6-7: how the reports name the kind of an `analysis` entry that is no skill, and what they say of its rates.
+# P6-7: how the reports name the kind of an `analysis` entry that is no skill, and what they say while its kind has no rate.
 ANALYSIS_KINDS = {"instructions": "instruction file", "hooks": "hooks", "mcp-server": "MCP server"}
 ANALYSIS_UNMEASURED = "unmeasured: the published rates are for skills only"
 UNSEEN_MAX = 20  # the files named in one sentence of `analysis_not_read`
@@ -271,9 +273,32 @@ def analysis_name(entry: dict) -> str:
     return entry["item"] if "kind" in entry else entry["skill"]
 
 
+def analysis_unrated(kinds: Collection[str]) -> str:
+    """What a report says once over the items of `kinds`: that no rate is published for them, or which of them have none; ""
+    when each has one. A kind has a rate when `analyzer.MEASURED_BY_KIND` holds a model for it."""
+    without = [kind for kind in analyzer.ITEM_KINDS
+               if kind in kinds and not analyzer.MEASURED_BY_KIND.get((kind, analyzer.NORMAL_FORM))]
+    if len(without) == len(set(kinds)):
+        return ANALYSIS_UNMEASURED if without else ""
+    names = ", ".join(analyzer.KIND_NAMES[kind] for kind in without)
+    return f"unmeasured: no rates are published for {' and '.join(names.rsplit(', ', 1))}" if without else ""
+
+
+def analysis_label(entry: dict) -> str:
+    """Why an item that is no skill has no measured result though its kind has a rate (another model, another version), as
+    `analyzer.measured_label` says it; else "". Plain text that holds the model's name: each writer escapes it."""
+    if entry.get("measured") or analysis_unrated([entry["kind"]]):
+        return ""
+    return analyzer.measured_label(entry["model"], entry["kind"]) or ""
+
+
 def analysis_kind(entry: dict) -> str:
-    """P6-7: " (hooks, unmeasured: ...)" after the name of an entry that is no skill, else "": the rates are for skills only."""
-    return f" ({ANALYSIS_KINDS[entry['kind']]}, {ANALYSIS_UNMEASURED})" if "kind" in entry else ""
+    """P6-7: " (hooks)" after the name of an entry that is no skill, with why its result is not a measured one: " (hooks,
+    unmeasured: ...)"; "" for a skill. Plain text that can hold the model's name: each writer escapes it."""
+    if "kind" not in entry:
+        return ""
+    why = analysis_unrated([entry["kind"]]) or analysis_label(entry).removesuffix(".")
+    return f" ({ANALYSIS_KINDS[entry['kind']]}{', ' if why else ''}{why})"
 
 
 def analysis_not_read(entry: dict) -> list[str]:
@@ -305,7 +330,7 @@ def analysis_lines(report: Report) -> list[str]:
     lines = ["Model-assisted analysis (advisory, its verdicts never change the exit code)"]
     for entry in report.analysis:
         cached = ", cached" if entry["cached"] else ""
-        name = f"{terminal(analysis_name(entry))}{analysis_kind(entry)}"
+        name = f"{terminal(analysis_name(entry))}{terminal(analysis_kind(entry))}"
         unseen = [f"    {terminal(said)}" for said in analysis_not_read(entry)]
         unseen += [f"    {terminal(said)}" for said in files_not_sent(entry)]
         if entry["status"] != "analyzed" and not read_in_part(entry):
