@@ -220,33 +220,36 @@ def _real(place: str, links: int) -> str:
                 break
             names.append(name)
             head = folder
-    while names:
-        folder, above = _below(folder, names.pop()), folder
+    missing = ""
+    while names and not missing:  # each name is asked for once: what lies behind one that is not there is not there either
+        name = names.pop()
+        here = _below(folder, name)
         try:
-            target = os.readlink(_literal(folder)) if is_link(folder) else None
+            target = os.readlink(_literal(here)) if is_link(here) else None
         except (OSError, ValueError):  # not there, or not to be read
-            break
-        if target is not None:
-            if not links or leads_away(target, folder) or _is_rewritten(target):
-                break
-            there, parts = _from(above, target)
-            try:
-                for part in _on_paper(parts):
-                    there = _above(there) if part == os.pardir else _below(there, part)
-            except _Away:
-                break
-            there = _behind(there, names)
-            if _followed_away(there):  # not expected behind `found_in`, and never to be found out by going there
-                break
-            return _real(there, links - 1)
-    return _behind(folder, names)
-
-
-def _behind(folder: str, names: list[str]) -> str:
-    """The place behind `folder` that `names` leads to, from the last name to the first."""
-    for name in reversed(names):
-        folder = _below(folder, name)
-    return folder
+            missing = name
+            continue
+        if target is None:
+            folder = here
+            continue
+        if not links or leads_away(target, here) or _is_rewritten(target):
+            missing = name
+            continue
+        there, parts = _from(folder, target)
+        try:
+            for part in _on_paper(parts):
+                if part == os.pardir:  # these stand in front
+                    there = _above(there)
+        except _Away:
+            missing = name
+            continue
+        folder, links = there, links - 1
+        names.extend(part for part in reversed(_on_paper(parts)) if part != os.pardir)
+    try:
+        folder = os.path.realpath(folder, strict=True)  # as the system writes it; no link is on the way
+    except (OSError, ValueError):
+        pass
+    return _below(folder, os.sep.join([missing, *reversed(names)])) if missing else folder
 
 
 def followed_away(place: str) -> bool:
@@ -394,4 +397,6 @@ def _identity(folder: str) -> object:
     """What the system calls a folder, whichever name it was reached by: two names that differ in case, or only for `normcase`,
     can be one folder or two."""
     there = os.lstat(_literal(folder))
-    return (there.st_dev, there.st_ino) if there.st_ino else folder
+    if there.st_ino in (0, 2**64 - 1, 2**128 - 1):  # a disk that gives its folders no numbers
+        return folder
+    return os.path.splitdrive(folder)[0].casefold(), there.st_dev, there.st_ino  # a path such as `\\a` counts from its drive
