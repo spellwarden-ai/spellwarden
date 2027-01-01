@@ -4,7 +4,9 @@
   very name: a repository of any owner (`go install github.com/...`, `brew install owner/tap/name`), another package behind an alias
   (`name@npm:other`), a file, a host whose certificate nobody checks. It is shown low and judged as before.
 - `sources(package)`: what `go`, `brew`, `deno`, `nix`, `luarocks` and `dotnet` are told to take from a host of its own: medium, as a package
-  index of that kind is (`from_address`). From a code host, or by a name through `bunx` and `composer global`, it is low."""
+  index of that kind is (`from_address`). From a code host, or by a name through `bunx` and `composer global`, it is low.
+- `borrowed(package)` (2.4.0): a package whose maker is written almost like a well-known one (`@modelcontextprotocl/server-github`): high, wherever a text
+  of the package names it. Beside the real name, as in a list of names to look out for, it is shown low and judged as before."""
 from __future__ import annotations
 
 import re
@@ -12,7 +14,8 @@ from collections.abc import Iterator
 
 from spellwarden_scan.package import Package
 from spellwarden_scan.rules import attack_text as at
-from spellwarden_scan.rules import command_texts, from_address, textmap, web_call
+from spellwarden_scan.rules import command_texts, from_address, gathered, textmap, web_call
+from spellwarden_scan.rules.maker_names import SCOPE, like_a_known_scope
 
 # the packages of the Go project itself
 _OF_GO = ("golang.org", "google.golang.org")
@@ -213,3 +216,18 @@ def sources(package: Package) -> Iterator[from_address.Hit]:
                         found = _of(step)
                         if found is not None and found[1] in ("medium", from_address.BETWEEN):
                             yield _hit(step, number, *found)
+
+
+def borrowed(package: Package) -> Iterator[gathered.Hit]:
+    for unit in package.text_files:
+        if "@" not in unit.text:
+            continue
+        told: set[str] = set()
+        for number, line in enumerate(unit.text.split("\n"), start=1):
+            for found in SCOPE.finditer(line) if "@" in line else ():
+                scope = found[1].lower()
+                known = like_a_known_scope(scope) if scope not in told else None
+                if known is not None:
+                    told.add(scope)
+                    both = f"@{known}" in line.lower()
+                    yield gathered.Hit(unit.path, number, line, "borrowed", "low" if both else "high", f"the maker @{ascii(scope)[1:-1]} is written like @{known}", "high" if both else "")

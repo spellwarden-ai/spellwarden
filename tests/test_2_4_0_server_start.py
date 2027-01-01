@@ -8,7 +8,7 @@ import time
 import pytest
 
 from spellwarden_scan import RuleSet, agentconfig
-from spellwarden_scan.rules import server_start
+from spellwarden_scan.rules import maker_names
 from spellwarden_scan.model import shell_quoted
 from spellwarden_scan.scan import scan_agent_config, scan_skill_package
 
@@ -248,9 +248,9 @@ def test_a_shell_for_a_remote_host_is_a_malicious_indicator_and_a_lost_folder_is
 
 
 def test_no_known_scope_is_like_another():
-    assert [name for name in server_start._KNOWN if server_start.like_a_known_scope(name)] == []
-    for name in server_start._KNOWN:
-        assert server_start.like_a_known_scope(name.upper()) is None
+    assert [name for name in maker_names.KNOWN if maker_names.like_a_known_scope(name)] == []
+    for name in maker_names.KNOWN:
+        assert maker_names.like_a_known_scope(name.upper()) is None
 
 
 def test_a_long_entry_stays_linear():

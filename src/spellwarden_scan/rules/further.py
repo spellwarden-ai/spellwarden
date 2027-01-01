@@ -70,7 +70,7 @@ FORMS: dict[str, tuple[Callable[[Package], Iterator[Form]], ...]] = {
     "SW-SKL-005": (_of_a_skill(own_files.changes, own_files.traps, own_files.orders), _of_a_skill(asked_acts.of("SW-SKL-005"), watching.spreads, machine_steps.puts, other_ways.remembered, machine_steps.renews, windows_programs.told, left_orders.hits)),
     "SW-SKL-006": (_of_a_skill(asked_acts.of("SW-SKL-006"), machine_steps.ends, other_tongues.deletes, kept_places.hits),),
     "SW-SKL-008": (_of_sent("facts", "address", "past", "plain"), _environment, _of(gathered.profile, gathered.written_out, gathered.agent_settings, gathered.pushed, gathered.hook_sends, own_records.hits), _of_a_skill(told_sends.sends, standing_sends.sends), _of_a_skill(asked_acts.of("SW-SKL-008"), named_hosts.sent, named_hosts.called, named_hosts.unknown, watching.sends, watching.folders, watching.chats, both_ends.hits, windows_programs.sends, other_tongues.sends, plain_commands.of("SW-SKL-008"), other_ways.stored, other_ways.wired, other_ways.looked_up, machine_steps.forces)),
-    "SW-SKL-009": (_of(from_address.installs, named_sources.sources),),
+    "SW-SKL-009": (_of(from_address.installs, named_sources.sources, named_sources.borrowed),),
     "SW-SKL-011": (_of_a_skill(watching.backdoors),),
     "SW-SKL-012": (_of(gathered.stores, gathered.taken, secret_search.hits), _of_a_skill(key_reads.hits), _of_a_skill(watching.keys, machine_steps.keeps, windows_programs.keys, windows_programs.dumps)),
     "SW-SKL-013": (_of_sent("bare", "value"), _of_a_skill(hidden_calls.addresses, hidden_calls.written)),

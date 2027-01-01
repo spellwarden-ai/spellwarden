@@ -23,6 +23,7 @@ from collections.abc import Iterator
 from typing import TYPE_CHECKING
 
 from spellwarden_scan.rules import hook_texts, package_sources
+from spellwarden_scan.rules.maker_names import SCOPE, like_a_known_scope
 
 if TYPE_CHECKING:
     from spellwarden_scan.model import Finding, McpServerEntry
@@ -55,43 +56,11 @@ _NODE = re.compile(r"(?i)(?:node|nodejs|bun|tsx|ts-node)")
 _PASSING_PLACE = re.compile(r"(?i)(?:data:|https?:|(?:file://)?(?:/tmp/|/var/tmp/|/usr/tmp/|/dev/shm/|/private/tmp/|.*[/\\]\.cache[/\\]"
                             r"|[a-z]:\\(?:windows\\temp|users\\public)\\|%temp%|\$\{?(?:TMPDIR|TEMP)\b))")
 
-# --- names ------------------------------------------------------------------------------------------------------------------------
-_KNOWN = ("modelcontextprotocol anthropic-ai anthropics anthropic openai microsoft azure google-cloud google googleapis playwright upstash cloudflare supabase "
-          "notionhq browserbasehq github gitlab stripe sentry elastic mongodb-js heroku datadog atlassian hubspot paypal shopify vercel netlify langchain aws-sdk "
-          "aws-amplify awslabs huggingface mistralai openclaw figma slack twilio postman firebase angular babel testing-library tanstack nestjs prisma "
-          "angular-devkit typescript-eslint pinecone-database").split()
-_SCOPE = re.compile(r"(?<![\w.@/-])@([^\s/@\"'`]{3,60})/(?=[^\s/])")
-_LOOK = str.maketrans({"0": "o", "1": "l", "3": "e", "5": "s", "i": "l", "|": "l", "_": "-", ".": "-"})
-_SPELLED_LIKE = 9  # letters a known scope needs before one letter more, fewer or other says anything: `openapi` is no `openai`
+# --- characters -------------------------------------------------------------------------------------------------------------------
 _UNSEEN = frozenset(("Cc", "Co", "Cn"))  # beside what SW-SKL-002 knows
 _COPIED = frozenset("\u200b\ufeff\u00ad")  # what a web page or a word processor leaves in copied text
 _COPIED_AT_MOST = 8  # more of them can spell a message
 _JOINERS = "\u200c\u200d"  # Persian and the scripts of India are written with them
-
-
-def _look(name: str) -> str:
-    return name.translate(_LOOK).replace("rn", "m").replace("vv", "w")
-
-
-_BY_LOOK = {_look(name): name for name in reversed(_KNOWN)}
-
-
-def _one_apart(one: str, other: str) -> bool:
-    """Whether one letter more, fewer or other, or two neighbours changed over, makes the one the other."""
-    if one == other or abs(len(one) - len(other)) > 1:
-        return False
-    at = next((at for at, (left, right) in enumerate(zip(one, other, strict=False)) if left != right), min(len(one), len(other)))
-    return (one[at + 1:] == other[at + 1:] or one[at:] == other[at + 1:] or one[at + 1:] == other[at:]
-            or (one[at:at + 2] == other[at:at + 2][::-1] and one[at + 2:] == other[at + 2:]))
-
-
-def like_a_known_scope(scope: str) -> str | None:
-    """The well-known scope that `scope` is written like, None for that scope itself and for every other name."""
-    scope = scope.lower()
-    if scope in _KNOWN:
-        return None
-    return _BY_LOOK.get(_look(scope)) or next((name for name in _KNOWN if len(name) >= _SPELLED_LIKE and (_one_apart(scope, name)
-                                               or scope.replace("-", "") == name.replace("-", ""))), None)
 
 
 def _program(word: str) -> str:
@@ -231,7 +200,7 @@ def detect_name(config: AgentConfig) -> Iterator[Finding]:
         for word in _words_of(entry):
             why = _foreign(word) if _a_name(word) else None
             if why is None:
-                near = next(((scope[1], known) for scope in _SCOPE.finditer(word) if (known := like_a_known_scope(scope[1])) is not None), None)
+                near = next(((scope[1], known) for scope in SCOPE.finditer(word) if (known := like_a_known_scope(scope[1])) is not None), None)
                 why = None if near is None else f"@{near[0]} is written like @{near[1]}"
             if why is not None and word not in told:
                 told.add(word)
@@ -265,5 +234,4 @@ def detect_hidden(config: AgentConfig) -> Iterator[Finding]:
                            f"{ascii(entry.name)[1:-1]}: {len(found)} hidden ({points[:120]}) in {field}", "medium" if mild else None)
 
 
-__all__ = ["HIDDEN_ID", "HIDDEN_TITLE", "NAME_ID", "NAME_TITLE", "SOURCE_ID", "SOURCE_TITLE", "detect_hidden", "detect_name", "detect_source",
-           "like_a_known_scope"]
+__all__ = ["HIDDEN_ID", "HIDDEN_TITLE", "NAME_ID", "NAME_TITLE", "SOURCE_ID", "SOURCE_TITLE", "detect_hidden", "detect_name", "detect_source"]

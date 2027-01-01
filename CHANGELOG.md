@@ -16,13 +16,12 @@
 
 ### Changed
 
+- **SW-SKL-009 reports a package whose maker is written like a well-known one** in a skill, at high: `npx @modelcontextprotocl/server-github`.
 - **SW-SKL-007 reads the program of a shell that is written on the line**: `bash -c 'eval "$(curl ...)"'` is reported as `eval "$(curl ...)"` always was.
 
 ### Fixed
 
 - SW-SKL-008 no longer takes `--network=host` for the lookup program `host`, nor a default such as `${DIR:-.}` for a piece of a value.
-
-On 2,377 MCP servers and 2,799 hooks of public repositories these changes gave no finding.
 
 ## 2.3.0 (2027-01-02)
 
