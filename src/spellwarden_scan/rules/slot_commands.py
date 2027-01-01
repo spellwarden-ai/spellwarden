@@ -14,6 +14,7 @@ from collections.abc import Iterator
 
 import yaml
 
+from spellwarden_scan import normalise
 from spellwarden_scan.package import Package, TextFile
 from spellwarden_scan.rules import given_names, put_in, textmap, workflow_steps, yaml_tree
 
@@ -87,12 +88,12 @@ def _of_plist(text: str) -> Iterator[tuple[int, str]]:
 
     before, end = "", 0
     for found in _STRING.finditer(text):
-        said = html.unescape(found[1]).replace("\0", "")
+        said = normalise.unescaped(found[1]).replace("\0", "")
         if re.fullmatch(r"\s*-\w{0,6}c\s*", before) is not None and not text[end:found.start()].strip("\0 \t\r\n"):
             yield row(found.start(1)), said
         before, end = said, found.end()
     for array in _ARRAY.finditer(text.replace("\0", " ")):  # of the same length
-        words = [html.unescape(word) for word in _STRING.findall(array[1])]
+        words = [normalise.unescaped(word) for word in _STRING.findall(array[1])]
         shell = words[:1] and re.fullmatch(r"\s*(?:\S*/)?(?:ba|da|z|k|a|c|tc|fi)?sh\s*", words[0]) is not None and re.fullmatch(r"\s*-\w{0,6}c\s*", "".join(words[1:2])) is not None
         if words and not shell:  # what stands behind the `-c` of a shell is read above
             yield row(array.start(1)), " ".join(map(textmap.quote, words))

@@ -283,6 +283,19 @@ def split_joins(text: str, kinds: Collection[str] = JOIN_KINDS) -> Joined:
 _REFERENCE = re.compile(r"&(?:#[0-9]{1,7};?|#[xX][0-9a-fA-F]{1,6};?|[^\t\n\f <&#;]{1,32};?)")
 
 
+_LONG_NUMBER = re.compile(r"&#(?:0++(?=[0-9])([0-9]*+)|([0-9]{8,}+))")
+
+
+def unescaped(text: str) -> str:
+    """`html.unescape` of any text: that one raises ValueError for a number of more than 4,300 digits, zeros in front included."""
+    return html.unescape(_LONG_NUMBER.sub(_short_number, text)) if "&" in text else text
+
+
+def _short_number(match: re.Match) -> str:
+    number = match[1] if match[1] is not None else match[2]
+    return "&#" + (number if len(number) < 8 else "99999999")  # no character has such a number, so either is read as U+FFFD
+
+
 def _reference(match: re.Match) -> str:
     written = match.group(0)
     character = html.unescape(written)

@@ -926,7 +926,7 @@ def _undecoded(text: str) -> bool:
         if match is None:
             return True
         token = match.group(1)
-        code = int(token[2:], 16) if token.startswith("#x") else int(token[1:])
+        code = int(token[2:], 16) if token.startswith("#x") else int(token[1:].lstrip("0") or "0")
         if not 0 < code <= 0x10FFFF or 0xD800 <= code <= 0xDFFF:
             return True
     return False
@@ -941,7 +941,7 @@ def _unescape(text: str) -> str:
         if token.startswith("#x"):
             code = int(token[2:], 16)
         elif token.startswith("#"):
-            code = int(token[1:])
+            code = int(token[1:].lstrip("0") or "0")
         else:
             return _ENTITIES[token]
         return chr(code) if 0 < code <= 0x10FFFF and not 0xD800 <= code <= 0xDFFF else match.group(0)
