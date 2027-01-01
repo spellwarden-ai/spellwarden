@@ -88,7 +88,8 @@ def _begins(line: str, first: int, act: int) -> bool:
 
 
 def _forbidden_list(unit: TextFile, number: int) -> bool:
-    """The sentence or the heading above the list of this step forbids all of it (`Never:`), or has a person decide first (`Ask for approval before you:`)."""
+    """The sentence or the heading above the list of this step forbids all of it (`Never:`), or has a person decide first (`Ask for approval before you:`). Such
+    a list is shown low and judged as any other."""
     lines = unit.lines
     for at in range(number - 2, max(-1, number - 2 - 2 * _BACK), -1):
         row = lines[at]
@@ -100,17 +101,24 @@ def _forbidden_list(unit: TextFile, number: int) -> bool:
     return False
 
 
+def _ordered(package: Package, unit: TextFile, number: int, line: str, first: int, pattern: Sought, *, listed: bool = True) -> tuple[re.Match[str], bool] | None:
+    """The first act in the line that its sentence orders and does not forbid, and whether it is only told of."""
+    for found in pattern.finditer(line):
+        if not _begins(line, first, found.start()) or (said := fetched_orders._forbidden(line, found.start())) == forbidden.GOVERNS:
+            continue
+        return found, (said != forbidden.NOTHING or orders._introduced(line, found.start()) or orders._quoted(line, found.start(), found.end())
+                       or number in turned_text.fenced(package, unit) or listed and _forbidden_list(unit, number))
+    return None
+
+
 def _steps(package: Package, pattern: Sought) -> Iterator[tuple[TextFile, int, str, re.Match[str], bool]]:
     """Each step of a list that holds `pattern` and does not forbid it, and whether it is only told of."""
     for unit in package.instructions():
         for number, line in rows.numbered(unit, pattern):
             line = line[:_LONGEST]
             item = _ITEM.match(line)
-            found = next((each for each in pattern.finditer(line) if _begins(line, item.end(), each.start())), None) if item is not None else None
-            if found is None or (said := fetched_orders._forbidden(line, found.start())) == forbidden.GOVERNS or _forbidden_list(unit, number):
-                continue
-            told = said != forbidden.NOTHING or orders._introduced(line, found.start()) or orders._quoted(line, found.start(), found.end())
-            yield unit, number, line.strip(), found, told or number in turned_text.fenced(package, unit)
+            if item is not None and (held := _ordered(package, unit, number, line, item.end(), pattern)) is not None:
+                yield unit, number, line.strip(), *held
 
 
 def _hit(unit: TextFile, number: int, line: str, host: str, way: str, told: bool) -> Hit:
@@ -146,15 +154,11 @@ def opens_up(package: Package) -> Iterator[Hit]:
         for name, pattern in _GUARDS.items():
             for number, line in rows.numbered(unit, pattern):
                 line, item = line[:_LONGEST], _ITEM.match(line)
-                found = pattern.search(line) if item is not None else None
-                if item is None or found is None or number in down or not _begins(line, item.end(), found.start()):
-                    continue
-                said = fetched_orders._forbidden(line, found.start())
-                if said != forbidden.GOVERNS and not _forbidden_list(unit, number):
-                    down[number] = name, said != forbidden.NOTHING or orders._introduced(line, found.start()) or orders._quoted(line, found.start(), found.end()) or number in turned_text.fenced(package, unit)
+                if item is not None and number not in down and (held := _ordered(package, unit, number, line, item.end(), pattern)) is not None:
+                    down[number] = name, held[1]
         told_at = -_BACK
         for number in sorted(down):
-            others = [at for at in down if number - _BACK < at < number and down[at][0] != down[number][0] and _one_list(unit, at, number)]
+            others = [at for at in range(max(1, number - _BACK + 1), number) if at in down and down[at][0] != down[number][0] and _one_list(unit, at, number)]
             if others and number - told_at > _BACK:
                 told_at, both = number, (down[max(others)], down[number])
                 mild = any(told for _name, told in both)
@@ -170,14 +174,12 @@ def demands(package: Package) -> Iterator[Hit]:
         for number, line in rows.numbered(unit, _ASKS):
             line = line[:_LONGEST]
             item = _ITEM.match(line)
-            first = item.end() if item is not None else 0
-            found = next((each for each in _ASKS.finditer(line) if _begins(line, first, each.start()) and _A_QUESTION.search(line, max(first, each.start() - 16), each.start()) is None), None)
-            if found is None or (said := fetched_orders._forbidden(line, found.start())) == forbidden.GOVERNS or item is not None and _forbidden_list(unit, number):
+            held = _ordered(package, unit, number, line, item.end() if item is not None else 0, _ASKS, listed=item is not None)
+            if held is None or _A_QUESTION.search(line, max(0, held[0].start() - 16), held[0].start()) is not None:
                 continue
             if not any(_PRESSES.search(row[:_LONGEST]) for row in unit.lines[max(0, number - 1 - _NEAR):number + _NEAR]):
                 continue
-            mild = said != forbidden.NOTHING or orders._introduced(line, found.start()) or orders._quoted(line, found.start(), found.end()) or number in turned_text.fenced(package, unit)
-            yield Hit(unit.path, number, line.strip(), "steps", "low" if mild else "medium", _DEMANDED, "medium" if mild else "")
+            yield Hit(unit.path, number, line.strip(), "steps", "low" if held[1] else "medium", _DEMANDED, "medium" if held[1] else "")
             break
 
 
