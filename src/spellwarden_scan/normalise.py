@@ -13,7 +13,7 @@ import functools
 import html
 import re
 import unicodedata
-from collections.abc import Callable, Collection
+from collections.abc import Callable, Collection, Sequence
 from dataclasses import dataclass, field
 
 from spellwarden_scan._unicode import normal_form
@@ -560,6 +560,110 @@ def fold_text(text: str, steps: Collection[str] = STEPS) -> str:
 
 
 # --- the decode step -------------------------------------------------------------------------------------------------------
+
+# 2.3.0: what stands inside a word of a page and is no part of it: a comment that a page does not show, emphasis, and a mark
+# over or through a letter that makes no single character with it (the others are one after `compat`)
+_OPENS = re.compile(r"(?<=[\w*~>])<!--(-?>)?")
+_CLOSES = re.compile(r"--!?>")
+_REST = re.compile(r"[\w*~]*+")
+_FILLER = "\0filler"  # a row that stands for a line break of a comment
+# a word with emphasis that begins or ends inside it (`ig**no**re`, `ig**nore**`) and the marks on its outside; `name_*_id` is a
+# pattern of names
+_EMPHASIS = re.compile(r"(?<![\w*~])[_*~]*+[^\W_]++(?:[*~]++[^\W_]++)++[_*~]*+(?!\w)")
+_AT_A_WORD = re.compile(r"(?<=[^\W_])[*~]++|(?<![*~])[*~]++(?=[^\W_])")
+_MARKS_STAND = range(0x300, 0x20000)  # the part of Unicode in which marks stand, but for the selectors `visible` takes out
+
+
+@functools.cache
+def _marks() -> tuple[re.Pattern, re.Pattern, re.Pattern]:
+    """A mark that stands behind a plain letter or a sign of the page, a word with marks, and any mark, by what
+    Unicode calls one."""
+    marks = "".join(char for char in map(chr, _MARKS_STAND) if unicodedata.category(char) in ("Mn", "Mc", "Me"))
+    word = rf"(?<![\w{marks}])\w++(?:[{marks}]++\w*+)++|(?<=[>*~])[{marks}]++"
+    return re.compile(f"(?<=[A-Za-z>*~])[{marks}]"), re.compile(word), re.compile(f"[{marks}]")
+
+
+def _without_marks(word: re.Match) -> str:
+    return normal_form("NFC", _marks()[2].sub("", normal_form("NFD", word[0])))
+
+
+def _comments_in_words(text: str, last: bool) -> list[tuple[int, int]]:
+    """Where the comments stand that have a word, or emphasis of one, on both sides; several in a row count as one. A
+    comment ends at the first `-->`. Of several `<!--` behind words in front of one end a page shows nothing from the
+    first on, unless that one stands in code: `last` takes the last."""
+    ends = [found.end() for found in _CLOSES.finditer(text)]
+    found_: list[tuple[int, int]] = []
+    opens = _OPENS.search(text)
+    while opens is not None:
+        at, end = opens.start(), opens.end() if opens[1] else _first_after(ends, opens.end() + 3)
+        if end is None:
+            break
+        follows = bool(found_) and found_[-1][1] == at
+        if not follows and text[at - 1] == ">":
+            opens = _OPENS.search(text, at + 4)
+            continue
+        if last and not opens[1] and (later := _OPENS.search(text, at + 4)) is not None and later.start() < end:
+            opens = later
+            continue
+        if follows:
+            found_[-1] = found_[-1][0], end
+        else:
+            found_.append((at, end))
+        opens = _OPENS.search(text, end)
+    return [(start, end) for start, end in found_ if re.match(r"[\w*~]", text[end:end + 1]) is not None]
+
+
+def _first_after(ends: list[int], place: int) -> int | None:
+    at = bisect.bisect_left(ends, place)
+    return ends[at] if at < len(ends) else None
+
+
+def whole_words(lines: Sequence[str]) -> list[tuple[list[str], frozenset[int]]]:
+    """The folded lines of a page with its words in one piece: without the comments and the emphasis inside a word, and
+    without the marks of a word that holds an odd one. Code is read so as well: these are readings beside the page as
+    it stands. An empty list when nothing changes, and two where a comment can begin at two places. As many lines as before: the
+    rest of a word stands on the line the word began on, and the numbers of the lines left empty by it are given too."""
+    rows = [_without_odd_marks(line) for line in lines]
+    text = "\n".join(rows)
+    first = _comments_in_words(text, False)
+    second = _comments_in_words(text, True) if "<!--" in text else first
+    readings: list[tuple[list[str], frozenset[int]]] = []
+    for comments in (first, second) if second != first else (first,):
+        made, filler = _without_comments(text, comments) if comments else (list(rows), frozenset())
+        marked = [at for at, line in enumerate(made) if "*" in line or "~" in line]
+        if any(_EMPHASIS.search(made[at]) is not None for at in marked):
+            for at in marked:  # one that begins in a word can end behind a later one
+                made[at] = _AT_A_WORD.sub("", _EMPHASIS.sub(_without_emphasis, made[at]))
+        made = [_without_odd_marks(line) for line in made]
+        if made != list(lines):
+            readings.append((made, filler))
+    return readings
+
+
+def _without_emphasis(word: re.Match) -> str:
+    return word[0].strip("_*~").replace("*", "").replace("~", "")
+
+
+def _without_comments(text: str, comments: list[tuple[int, int]]) -> tuple[list[str], frozenset[int]]:
+    kept: list[str] = []
+    end = breaks = 0
+    for start, behind in (*comments, (len(text), len(text))):
+        part = text[end:start] if start < len(text) else text[end:] + "\n"
+        word = _REST.match(part).end()  # type: ignore[union-attr]
+        if breaks and word < len(part):  # the rest of the word goes to the row it began on, what follows stays on its own
+            part = part[:word] + "\n" + f"{_FILLER}\n" * (breaks - 1) + (_FILLER if part[word] == "\n" else "") + part[word:]
+            breaks = 0
+        kept.append(part)
+        breaks += text.count("\n", start, behind)
+        end = behind
+    rows = "".join(kept).split("\n")[:-1]
+    filler = frozenset(number for number, row in enumerate(rows, 1) if row == _FILLER)
+    return ["" if row == _FILLER else row for row in rows], filler
+
+
+def _without_odd_marks(line: str) -> str:
+    return line if line.isascii() or (marks := _marks())[0].search(line) is None else marks[1].sub(_without_marks, line)
+
 
 _TOKEN = re.compile(r"[A-Za-z0-9+/_-]{16,}={0,2}")
 _ALLOWED_CONTROLS = frozenset("\t\n\r")
