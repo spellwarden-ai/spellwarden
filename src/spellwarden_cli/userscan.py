@@ -145,7 +145,7 @@ class _Home:
     def __init__(self, home: str, system: str, env: Mapping[str, str], *, inventory: bool = False) -> None:
         self.inventory = inventory
         self.home = os.path.abspath(home)
-        self.real_home = os.path.realpath(self.home)
+        self.real_home = distant_links.real(self.home)
         self.system = system
         self.env = env
         self.entries: dict[str, dict] = {}
@@ -179,7 +179,7 @@ class _Home:
     def passes(self, directory: str, name: str, shown: str) -> None:
         """A walk leaves out the folder `name` of `directory`: a dependency folder is kept for the notice that names them."""
         if name in dependency_folders.NAMES:
-            place = os.path.normcase(os.path.join(os.path.realpath(directory), name))
+            place = os.path.normcase(os.path.join(distant_links.real(directory), name))
             self.passed.setdefault(place, set()).add(shown)
 
     def skipped_folders(self) -> Notice | None:
@@ -234,7 +234,7 @@ class _Home:
         except OSError:
             self.notices.append(Notice("symlink_skipped", shown, "symbolic link whose target is missing or a loop; not followed"))
             return None
-        if clients.relative_to(target, os.path.realpath(skill)) is None or not os.path.isdir(target):
+        if clients.relative_to(target, distant_links.real(skill)) is None or not os.path.isdir(target):
             self.errors.append(Notice("unreadable", shown, "symbolic link to a directory outside the skill; Python loads the "
                                       "compiled files below it, which were not read, so the scan is incomplete: remove the "
                                       "link, or replace it with a copy of the directory"))
@@ -483,7 +483,7 @@ class _Home:
         directory that cannot be listed is the error `unreadable` (`names`)."""
         if not os.path.isdir(real):
             return []
-        seen = {os.path.normcase(os.path.realpath(real))}
+        seen = {os.path.normcase(distant_links.real(real))}
         level, result = [(real, shown)], []
         while level:
             result.extend(level)
@@ -499,7 +499,7 @@ class _Home:
                     target = self.step(directory, name, f"{directory_shown}/{name}", ("**", *more))
                     if target is None:
                         continue
-                    key = os.path.normcase(os.path.realpath(target))
+                    key = os.path.normcase(distant_links.real(target))
                     if key in seen:
                         continue
                     seen.add(key)
@@ -515,7 +515,7 @@ class _Home:
         real path is a way out of that error."""
         inside = clients.relative_to(base, self.home)
         if inside is None:
-            return os.path.realpath(base)
+            return distant_links.real(base)
         return self.resolve(self.real_home, inside, "~", tail, variable) if inside else self.real_home
 
     def read_row(self, row: clients.Row, real: str, shown: str) -> None:

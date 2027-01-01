@@ -19,7 +19,7 @@ from dataclasses import dataclass, field, replace
 from spellwarden_scan import identity
 from spellwarden_scan.glob import glob_match
 
-from spellwarden_cli import instruction_files, paths
+from spellwarden_cli import distant_links, instruction_files, paths
 from spellwarden_cli.report import Notice
 from spellwarden_cli.settings import Settings
 
@@ -149,8 +149,8 @@ def _directory(root: str, real: str) -> str | None:
             return None
     except (OSError, ValueError):
         return None
-    expected = os.path.join(os.path.realpath(root), *real.split("/"))
-    return place if os.path.normcase(os.path.realpath(place)) == os.path.normcase(expected) else None
+    expected = os.path.join(distant_links.real(root), *real.split("/"))
+    return place if os.path.normcase(distant_links.real(place)) == os.path.normcase(expected) else None
 
 
 def _is_link(info: os.stat_result) -> bool:

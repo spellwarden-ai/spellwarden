@@ -21,9 +21,9 @@ NAMES_OUTSIDE = 2**20  # names that are looked at behind links out of the folder
 # options whose value is never a file or folder: a link that happens to have that name stops nothing
 NO_PATHS = frozenset((
     "analyze_form", "approve", "as_of", "baseline_command", "ci_command", "command", "commit", "device_label", "ecosystems",
-    "encoding", "fail_on", "fingerprint", "format", "gate", "min_rules_version", "model", "model_endpoint", "model_hosts", "org",
-    "osv_command", "otel_command", "package_sources", "pins_command", "preset", "provider", "reason", "repo", "require", "rule",
-    "signal", "signer"))
+    "encoding", "fail_on", "finding_path", "fingerprint", "format", "gate", "min_rules_version", "model", "model_endpoint",
+    "model_hosts", "org", "osv_command", "otel_command", "package_sources", "pins_command", "preset", "provider", "reason",
+    "repo", "require", "rule", "signal", "signer"))
 _JUNCTION = 0xA0000003  # IO_REPARSE_TAG_MOUNT_POINT: a folder of this computer that stands in a second place
 _NOT_THERE = (errno.ENOENT, errno.ENOTDIR, errno.EINVAL, errno.ENAMETOOLONG)  # EINVAL: no name that Windows can hold
 # `\\?\C:\...` and `\\?\Volume{...}\...` are written like the name of a server and are disks of this computer,
@@ -32,7 +32,6 @@ _OWN_DISK = re.compile(r"\\\\[?.]\\(?:[A-Za-z]:|Volume\{[0-9A-Fa-f-]*\})(?:\\(?!
 # names of the system itself, among them how it writes `\\?\`
 _DEVICE = re.compile(r"\\(?:\?\?|GLOBAL\?\?|DosDevices|Device|Sessions|SystemRoot|BaseNamedObjects)(?:\\|$)", re.IGNORECASE)
 _DRIVE_ONLY = re.compile(r"[A-Za-z]:(?![\\/])")
-_DRIVE = re.compile("[A-Za-z]:")
 _UPWARDS = re.compile(r"\\\.\.[. ]*(?:\\|$)")
 
 
@@ -139,12 +138,11 @@ class _Walk:
 def _is_rewritten(target: str) -> bool:
     """Whether the usual calls of Windows make another name of what a link holds: they take dots and spaces off the end of a name.
     A program that reads the link and asks for that name itself comes to another place than one that follows it. `C:a` starts
-    from a folder that only the program knows, and with a colon (`a::$INDEX_ALLOCATION`) a name can be written in another way."""
+    from a folder that only the program knows."""
     if _DRIVE_ONLY.match(target):
         return True
     parts = target.replace("/", "\\").split("\\")
-    return any(part.rstrip(". ") != part or ":" in part and _DRIVE.fullmatch(part) is None
-               for part in parts if part not in ("", ".", "..", "?"))
+    return any(part.rstrip(". ") != part for part in parts if part not in ("", ".", "..", "?"))
 
 
 def _from(folder: str, target: str) -> tuple[str, list[str]]:
@@ -201,6 +199,39 @@ def is_link(place: str) -> bool:
     """Whether a symbolic link or a junction stands at a full path; nothing is followed."""
     there = os.lstat(_literal(place))
     return stat.S_ISLNK(there.st_mode) or getattr(there, "st_reparse_tag", 0) == _JUNCTION
+
+
+def real(place: str) -> str:
+    """`os.path.realpath`. For a link that leads nowhere Python on Windows joins what the link holds to the folder as it is
+    written, which can be a link itself, and goes on from there: to a place that neither the system nor `found_in` comes to. Here
+    such a link counts from the folder it stands in, as it does for the system, and none is followed to another computer."""
+    return os.path.realpath(place) if sys.platform != "win32" else _real(os.path.abspath(place), LINKS_IN_A_ROW)
+
+
+def _real(place: str, links: int) -> str:
+    head, names = place, []  # the part that the system comes to, and the names behind it from the last to the first
+    while True:
+        try:
+            folder = os.path.realpath(head, strict=True)  # by the system alone
+            break
+        except (OSError, ValueError):
+            folder, name = os.path.split(head)
+            if not name:
+                break
+            names.append(name)
+            head = folder
+    while names:
+        folder, above = os.path.join(folder, names.pop()), folder
+        try:
+            target = os.readlink(_literal(folder)) if is_link(folder) else None
+        except (OSError, ValueError):  # not there, or not to be read
+            break
+        if target is not None:
+            if not links or leads_away(target, folder) or _is_rewritten(target):
+                break
+            start, parts = _from(above, target)
+            return _real(os.path.normpath(os.path.join(start, *parts, *reversed(names))), links - 1)
+    return os.path.join(folder, *reversed(names))
 
 
 def followed_away(place: str) -> bool:
@@ -306,18 +337,20 @@ def _folders_above(folder: str) -> Iterator[str]:
 
 
 def _through(walk: _Walk, tops: list[str], called: str) -> str | None:
-    """The first such link below the folders `tops`, places without a link on the way, which are shown as `called`. What cannot be
-    listed is left to the scan, which says so: it cannot list it either."""
-    # Names are compared as they are: two that differ in case, or only for `normcase`, can be two folders. At worst one is
-    # looked at twice.
-    inside = tuple(top.rstrip(os.sep) + os.sep for top in tops)
-    seen: set[str] = set()  # folders outside
+    """The first such link below the folders `tops`, places without a link on the way, which are shown as `called`; then below the
+    folders that links out of them lead to. What cannot be listed is left to the scan, which says so: it cannot list it either."""
+    seen: set[object] = set()
     # a folder, its name to show, the link by which the scanned folder was left
     waiting = [(top, called, "") for top in reversed(tops)]
+    outside: list[tuple[str, str, str]] = []  # looked through last, so that a link back into the folder adds nothing
     names = 0
-    while waiting:
-        folder, shown, by = waiting.pop()
+    while waiting or outside:
+        folder, shown, by = (waiting or outside).pop()
         try:
+            one = _identity(folder)
+            if one in seen:
+                continue
+            seen.add(one)
             with os.scandir(_literal(folder)) as listing:
                 entries = sorted(listing, key=lambda entry: entry.name)
         except OSError:
@@ -332,17 +365,18 @@ def _through(walk: _Walk, tops: list[str], called: str) -> str | None:
             place, name = _below(folder, entry.name), _below(shown, entry.name)
             try:
                 if is_link(place):
-                    ends, left = walk.link_ends(folder, entry.name), by or name
+                    outside.extend((end, name, by or name) for end in walk.link_ends(folder, entry.name))
                 elif linked:  # the listing and the system do not agree
                     return name
                 else:
-                    ends, left = [place], by
+                    (outside if by else waiting).append((place, name, by))
             except (_Away, OSError, ValueError):
                 return name
-            for end in ends:
-                if left and (end in seen or (end + os.sep).startswith(inside)):
-                    continue  # gone through by itself
-                if left:
-                    seen.add(end)
-                waiting.append((end, name, left))
     return None
+
+
+def _identity(folder: str) -> object:
+    """What the system calls a folder, whichever name it was reached by: two names that differ in case, or only for `normcase`,
+    can be one folder or two."""
+    there = os.lstat(_literal(folder))
+    return (there.st_dev, there.st_ino) if there.st_ino else folder

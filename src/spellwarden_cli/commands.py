@@ -26,7 +26,7 @@ class CommandError(Exception):
 def scan_root(path: str) -> str:
     if distant_links.followed_away(path):  # before anything follows it
         raise CommandError(f"{path}: {distant_links.MESSAGE}")
-    root = os.path.realpath(path)
+    root = distant_links.real(path)
     if not os.path.isdir(root):
         raise CommandError(f"{path} is not a directory")
     distant = distant_links.found_in(root)

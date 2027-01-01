@@ -23,7 +23,7 @@ from spellwarden_scan.package import ContentLimit, TextLimit
 from spellwarden_scan.rules.textparse import ParserUnavailable
 from spellwarden_scan.scan import scan_listed_addresses
 
-from spellwarden_cli import clients, files, skill_identity
+from spellwarden_cli import clients, distant_links, files, skill_identity
 from spellwarden_cli.discover import Discovery, SkillPackage, discover
 from spellwarden_cli.report import SHIPPED_NOT_KEPT, Notice, ReportFinding
 from spellwarden_cli.settings import Settings
@@ -402,16 +402,16 @@ def in_checkout(directory: str, root: str, env: Mapping[str, str]) -> bool:
     """Whether the directory lies where a commit of the scanned repository can put files: in the scan root, in the work tree that
     holds it, or in the checkout the CI names (`CHECKOUT_VARIABLES`), as written or with every link resolved."""
     named = [value for value in (env.get(name, "").strip() for name in CHECKOUT_VARIABLES) if value]
-    tops = [root, files.work_tree_top(root), files.work_tree_top(os.path.realpath(root)),
+    tops = [root, files.work_tree_top(root), files.work_tree_top(distant_links.real(root)),
             *(path for path in map(os.path.expanduser, named) if os.path.isabs(path))]
-    written, resolved = os.path.abspath(directory), os.path.realpath(directory)
+    written, resolved = os.path.abspath(directory), distant_links.real(directory)
     for top in tops:
         if top is None:
             continue
-        for path, place in ((written, os.path.abspath(top)), (resolved, os.path.realpath(top))):
+        for path, place in ((written, os.path.abspath(top)), (resolved, distant_links.real(top))):
             if clients.relative_to(path, place) is not None:
                 return True
-        if holds(os.path.realpath(top), resolved):
+        if holds(distant_links.real(top), resolved):
             return True
     return False
 

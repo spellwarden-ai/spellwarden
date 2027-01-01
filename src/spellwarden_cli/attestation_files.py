@@ -23,6 +23,7 @@ from spellwarden_scan.identity import plugin_identity_digest
 from spellwarden_scan.jcs import JcsError, jcs_canonicalize
 from spellwarden_scan.sigbundle import BUNDLE_MAX_BYTES, BundleError, parse_bundle
 
+from spellwarden_cli import distant_links
 from spellwarden_cli.identities import _Candidate, clean
 
 IDENTITY_MAX = 1024  # characters of an identity the service takes
@@ -159,6 +160,6 @@ def lies_inside(target: str, folder: str, root: str) -> bool:
     Neither has to exist. Where the file system ignores case, a name written in another case is the same folder."""
     from spellwarden_cli.advisories import holds
 
-    place = os.path.realpath(os.path.join(root, folder))
-    path = os.path.realpath(target)
+    place = distant_links.real(os.path.join(root, folder))
+    path = distant_links.real(target)
     return path == place or path.startswith(place.rstrip(os.sep) + os.sep) or holds(place, path)

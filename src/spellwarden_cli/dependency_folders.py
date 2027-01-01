@@ -22,7 +22,7 @@ from spellwarden_scan import identity
 from spellwarden_scan.deadline import Deadline
 from spellwarden_scan.rules import loaders
 
-from spellwarden_cli import nested_repositories, paths
+from spellwarden_cli import distant_links, nested_repositories, paths
 from spellwarden_cli.report import Notice
 
 NAMES = tuple(name for name in identity.SKIP_DIRS if name != "__pycache__")  # Python's caches have a reading of their own
@@ -68,7 +68,7 @@ def read(skill: str, shown: str, budget: Budget, *, root: str, known: Callable[[
     its target lies inside `root` (the scan root, or the home directory). `opened` says of a folder that the listing read it: it
     gets no notice, and the listing judges the links in it that leave `root`. `judged` says of a file behind a link, by its shown
     path and its place, that every rule judges it: a folder without other files there gets no notice either."""
-    reading = _Folders(os.path.realpath(root), budget, known, selected, left_out, nested, deadline)
+    reading = _Folders(distant_links.real(root), budget, known, selected, left_out, nested, deadline)
     notices: list[Notice] = []
     errors: list[Notice] = []
     way_out = _USER_WAY_OUT if user else _WAY_OUT
@@ -104,7 +104,7 @@ def unread(root: str, known: Callable[[str], bool], left_out: Callable[[str], bo
     """The notices for a skill that is the top of a git work tree: its dependency folders are the project's own. What git does not
     list there was installed on this machine and is handed to nobody, so it is named and not read, unless it was `opened`, or
     each of its files was `judged` (see `read`)."""
-    reading = _Folders(os.path.realpath(root), Budget(), known, lambda _path: True, left_out, nested, deadline)
+    reading = _Folders(distant_links.real(root), Budget(), known, lambda _path: True, left_out, nested, deadline)
     notices: list[Notice] = []
     try:
         for real, name in reading.find(root, ""):
@@ -221,7 +221,7 @@ class _Folders:
 
     def passed_over(self, folder: str, shown: str, judged: Callable[[str, str], bool]) -> bool:
         """Whether a file behind a link, which is the folder itself or lies in it, is not `judged` by every rule."""
-        linked, real = is_link(folder), os.path.realpath(folder)
+        linked, real = is_link(folder), distant_links.real(folder)
         if not linked and not self.opened:
             return True
         waiting, entered = [(real, shown, linked)], {real}
@@ -239,7 +239,7 @@ class _Folders:
                     if not is_link(place):
                         kept.append(name)
                         continue
-                    target = os.path.realpath(place)
+                    target = distant_links.real(place)
                     if target not in entered and inside(target, self.root) and not inside(target, real):
                         entered.add(target)
                         waiting.append((target, path, True))
@@ -253,7 +253,7 @@ class _Folders:
         """Reads the scripts below `folder` into `files`, those that can hold a payload. Returns whether the folder holds a file
         the scan does not read already. A link is read through, under its own path, when its target lies outside the folder and
         inside `root`; a target inside the folder is read where it lies."""
-        real = os.path.realpath(folder)
+        real = distant_links.real(folder)
         if not self._exists(real, "the folder it links to") or not os.path.isdir(real):
             return False  # a link that leads nowhere: there is nothing to load
         if not inside(real, self.root):
@@ -320,7 +320,7 @@ class _Folders:
     def _elsewhere(self, place: str, named: str, real: str, *, quiet: bool = False) -> str | None:
         """The target of the link `place` when nothing else in the folder `real` reads it; None for a link that leads nowhere, one
         whose target lies in the folder, and one that leaves `root`, which is a problem unless `quiet` or in an opened folder."""
-        target, quiet = os.path.realpath(place), quiet or self.opened and not self.behind
+        target, quiet = distant_links.real(place), quiet or self.opened and not self.behind
         if inside(target, real) or (quiet and not inside(target, self.root)) or not self._exists(target, named):
             return None
         if not inside(target, self.root):
@@ -348,7 +348,7 @@ class _Folders:
             if is_link(place):
                 target = self._elsewhere(place, named, real, quiet=not by_name)
                 if target is None:
-                    target = os.path.realpath(place)
+                    target = distant_links.real(place)
                     if not inside(target, real) or not os.path.isfile(target) or self._read_there(named, target):
                         return None
                 place = target
