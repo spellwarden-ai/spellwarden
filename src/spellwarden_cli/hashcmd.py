@@ -20,7 +20,7 @@ from spellwarden_scan.identity import (
     SKILL_FILE, LinkRefused, nested_skill_roots, package_files, package_hashes, package_preimage,
 )
 
-from spellwarden_cli import advisories, archive_links, discover, escape, paths, skill_identity
+from spellwarden_cli import advisories, archive_links, discover, distant_links, escape, paths, skill_identity
 from spellwarden_cli.files import list_files
 from spellwarden_cli.folder_files import beside
 from spellwarden_cli.output import write_stdout
@@ -126,8 +126,11 @@ def _of_zip(path: str) -> Hashed:
 
 def package_hash(path: str) -> Hashed:
     try:
+        if distant_links.followed_away(path):  # before anything follows it
+            return Hashed(reason=f".: {distant_links.MESSAGE}")
         if os.path.isdir(path):
-            return _of_folder(os.path.abspath(path))
+            distant = distant_links.found_in(path)
+            return _of_folder(os.path.abspath(path)) if distant is None else Hashed(reason=f"{distant}: {distant_links.MESSAGE}")
         if os.path.isfile(path):
             return _of_zip(path)
     except (OSError, ValueError) as error:

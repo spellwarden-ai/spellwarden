@@ -20,7 +20,7 @@ from dataclasses import dataclass, field, replace
 from spellwarden_scan import bytecode, containers, identity
 from spellwarden_scan._unicode import normal_form
 
-from spellwarden_cli import clients, dependency_folders, instruction_files, nested_repositories, paths
+from spellwarden_cli import clients, dependency_folders, distant_links, instruction_files, nested_repositories, paths
 from spellwarden_cli.report import Notice
 from spellwarden_cli.settings import Settings, glob_match
 
@@ -297,6 +297,7 @@ def _outside(path: str, top: str) -> list[str]:
     """The entries of `path`, a `PATH`, that are absolute and lie outside the work tree at `top`."""
     inside = _real(top)
     return [entry for entry in path.split(os.pathsep) if os.path.isabs(entry.strip('"'))
+            and not distant_links.followed_away(entry.strip('"'))
             and not (_real(entry.strip('"')) + os.sep).startswith(inside.rstrip(os.sep) + os.sep)]
 
 

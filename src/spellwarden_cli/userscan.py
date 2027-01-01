@@ -30,6 +30,7 @@ from __future__ import annotations
 
 import fnmatch
 import hashlib
+import itertools
 import os
 import posixpath
 import stat
@@ -44,7 +45,16 @@ from spellwarden_scan.containers import document_name, package_over
 from spellwarden_scan.model import ConfigDocument
 from spellwarden_scan.relpath import UnsafePath, contain
 
-from spellwarden_cli import advisories, clients, closed_folders, dependency_folders, details, instruction_files, userdocs
+from spellwarden_cli import (
+    advisories,
+    clients,
+    closed_folders,
+    dependency_folders,
+    details,
+    distant_links,
+    instruction_files,
+    userdocs,
+)
 from spellwarden_cli.discover import _DOCUMENT_MESSAGES, Discovery, InstructionFile, Item, SkillPackage
 from spellwarden_cli.files import FILE_MAX, SKIP_DIRS, source_times, tracked_paths, work_tree_top
 from spellwarden_cli.report import LockState, Notice, Report, ReportFinding
@@ -104,12 +114,11 @@ def _silent(_line: str) -> None:
 def _holds(target: str, rest: Sequence[str]) -> bool:
     """Whether the path `rest` exists below the real path `target`, by `os.stat` only (D39: nothing out of the home is read or
     listed). Where `rest` holds a `*`, only the directory it would be matched in can be checked without listing it."""
-    fixed: list[str] = []
-    for part in rest:
-        if "*" in part:
-            return os.path.isdir(os.path.join(target, *fixed))
-        fixed.append(part)
-    return os.path.exists(os.path.join(target, *fixed))
+    fixed = list(itertools.takewhile(lambda part: "*" not in part, rest))
+    place = os.path.join(target, *fixed)
+    if distant_links.followed_away(place):  # not asked for; what the client would load there was not judged
+        return True
+    return os.path.isdir(place) if len(fixed) < len(rest) else os.path.exists(place)
 
 
 def _linked_out_message(variables: set[str | None]) -> str:
@@ -247,6 +256,9 @@ class _Home:
         except OSError as exc:
             self.errors.append(Notice("unreadable", shown, f"cannot be read ({exc.strerror or type(exc).__name__})"))
             return None
+        if distant_links.followed_away(candidate):  # before anything follows it; a junction is no link for `lstat`
+            self.errors.append(Notice("unreadable", shown, distant_links.MESSAGE))
+            return None
         if not stat.S_ISLNK(info.st_mode):
             return candidate
         try:
@@ -316,7 +328,7 @@ class _Home:
     def inside_home(self, text: str | None) -> tuple[str, str] | None:
         """The real path and the shown path of a directory a state file names by its absolute path, when it lies inside the
         home; None otherwise."""
-        if not isinstance(text, str) or not os.path.isabs(text):
+        if not isinstance(text, str) or not os.path.isabs(text) or distant_links.named_away(text, self.real_home):
             return None
         try:
             real = os.path.realpath(text, strict=True)
@@ -478,9 +490,10 @@ class _Home:
             below: list[tuple[str, str]] = []
             for directory, directory_shown in level:
                 for name in self.names(directory, directory_shown):
-                    if not os.path.isdir(os.path.join(directory, name)):
+                    away = distant_links.followed_away(os.path.join(directory, name))  # `step` says so
+                    if not away and not os.path.isdir(os.path.join(directory, name)):
                         continue
-                    if name in SKIP_DIRS:
+                    if not away and name in SKIP_DIRS:
                         self.passes(directory, name, f"{directory_shown}/{name}")
                         continue
                     target = self.step(directory, name, f"{directory_shown}/{name}", ("**", *more))
@@ -577,6 +590,8 @@ class _Home:
         `skills/` and its instruction folders, each carrying the plugin's name. With `root_skill` (Claude Code), a plugin with a
         root `SKILL.md` and no `skills/` is one skill, which keeps its `commands/` and `agents/` as its own files (one owner per
         file). The caller has claimed `real` with `once` (`plugin_directory`), so that skill is read with `claimed=True`."""
+        if self.leads_away(real, shown):
+            return
         for relative in layout.manifests:
             self._plugin_file(real, shown, relative, client, plugin, _plugin_manifest)
         for relative in layout.mcp:
@@ -683,7 +698,7 @@ class _Home:
         for name in self.names(real, shown):
             # a link out of the home is an error only when it leads to an extension (its manifest exists, by `os.stat`)
             target = self.step(real, name, f"{shown}/{name}", ("gemini-extension.json",))
-            if target is None or not os.path.isdir(target):
+            if target is None or not os.path.isdir(target) or self.leads_away(target, f"{shown}/{name}"):
                 continue
             manifest = self.step(target, "gemini-extension.json", f"{shown}/{name}/gemini-extension.json")
             if manifest is not None:
@@ -752,7 +767,9 @@ class _Home:
             # a link out of the home is an error only when it leads to a skill (`SKILL.md`, by `os.stat`, so in each case form
             # the file system matches it, as for a skill inside the home); any other is the notice `symlink_skipped`
             target = self.step(real, name, f"{shown}/{name}", (SKILL_FILE,))
-            if target is not None and os.path.isdir(target) and os.path.isfile(os.path.join(target, SKILL_FILE)):
+            if target is None or not os.path.isdir(target) or self.leads_away(target, f"{shown}/{name}"):
+                continue
+            if os.path.isfile(os.path.join(target, SKILL_FILE)):
                 found.append((name, target))
         if len(found) > MAX_SKILLS:
             self.errors.append(Notice("user_skills_limit", shown, f"{len(found) - MAX_SKILLS} more skills were not read: the "
@@ -760,6 +777,14 @@ class _Home:
                                       f"{_WAY_OUT}"))
         for name, target in found[:MAX_SKILLS]:
             self.skill(target, f"{shown}/{name}", client, plugin)
+
+    def leads_away(self, real: str, shown: str) -> bool:
+        """2.3.0: whether an installed skill, plugin or extension holds a link to another computer (`distant_links`): then nothing
+        of it is read."""
+        distant = distant_links.found_in(real)
+        if distant is not None:
+            self.errors.append(Notice("unreadable", f"{shown}/{distant}", distant_links.MESSAGE))
+        return distant is not None
 
     def skill(self, real: str, shown: str, client: str, plugin: str | None, *, claimed: bool = False) -> None:
         """One skill package: every file below its directory (`SKIP_DIRS` left out, as a repository walk does), each link to a
