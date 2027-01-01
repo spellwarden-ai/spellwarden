@@ -410,8 +410,19 @@ def test_a_way_to_another_computer_is_not_gone_on(tmp_path, monkeypatch):
     os.symlink("far/x", tmp_path / "l")
     asked, real = [], os.path.realpath
     monkeypatch.setattr(os.path, "realpath", lambda path, **options: (asked.append(os.path.basename(path)), real(path, **options))[1])
-    assert distant_links.real(str(tmp_path / "l")) == os.path.join(real(tmp_path), "l")
+    assert distant_links.real(str(tmp_path / "l")) == os.path.join(real(tmp_path), "far", "x")  # named, and not gone to
     assert "far" not in asked and "x" not in asked
+
+
+@pytest.mark.usefixtures("_windows")
+def test_a_link_to_itself_costs_each_name_once(tmp_path, monkeypatch):
+    """A link that names itself and two thousand folders behind it."""
+    os.symlink("l" + "/a" * 2000, tmp_path / "l")
+    asked, real, state = [], os.path.realpath, os.lstat
+    monkeypatch.setattr(os.path, "realpath", lambda path, **options: (asked.append(path), real(path, **options))[1])
+    monkeypatch.setattr(os, "lstat", lambda path, **options: (asked.append(path), state(path, **options))[1])
+    distant_links.real(str(tmp_path / "l"))
+    assert len(asked) < 1000
 
 
 @pytest.mark.usefixtures("_windows")
