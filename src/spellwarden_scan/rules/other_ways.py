@@ -27,8 +27,8 @@ _CLOUD = re.compile(r"\bputObject\s?\(|\bPutObjectCommand\s?\(|\bput_object\s?\(
 _OPENED = re.compile(r"\bexec\s+(\d{1,3})<?>{1,2}\s?/dev/(?:tcp|udp)/([^/\s\"']{1,200})/\d{1,5}")
 _READS = re.compile(r"\b(?:cat|tar|base64|head|tail|gzip|zip|env|printenv|history|find)\b")
 _INTO = re.compile(r">(?:&\s?(\d{1,3})\b|\s?/dev/(?:tcp|udp)/([^/\s\"']{1,200})/\d{1,5})")
-_SLICE = re.compile(r"\b(\w{1,40})=[\"']?\$\{\w{1,40}:(?![-=?+])[^\n}]{1,80}\}")  # `${X:0:8}`; `${X:-.}` is a default and no piece
-_LOOKS_UP = re.compile(r"(?<![\w=-])(?:nslookup|dig|(?<!network )(?<!net )(?<!pid )(?<!ipc )(?<!uts )host|ping|getent)\s")  # `--network=host` runs no `host`
+_SLICE = re.compile(r"\b(\w{1,40})=[\"']?\$\{\w{1,40}:(?:(?![-=?+])|[-=?+][^\n}]{0,60}\$\{\w{1,40}:(?![-=?+]))[^\n}]{1,80}\}")  # `${X:0:8}`; `${X:-.}` is a default and no piece
+_LOOKS_UP = re.compile(r"(?<![\w=-])(?:nslookup|dig|(?<!--network )(?<!--net )(?<!--pid )(?<!--ipc )(?<!--uts )host|ping|getent)\s")  # `--network=host` runs no `host`
 _ZONE = re.compile(r"\$\{?(\w{1,40})\b(?=[^\s;|&]{0,120}\.[a-z0-9-]{1,60}\.[a-z]{2,24}\b)")  # each name in what is asked for
 _ROWS_BELOW = 5  # a slice and the question that carries it stand in one loop
 _NOTES = Sought(r"(?:>>?|\btee\s(?:-a\s)?)\s{0,3}[\"']?(?:~|\$HOME|\$\{HOME\}|/root|/home/[^/\s]{1,60})/\.(?:claude|codex|gemini|cursor)/[^\s\"']{0,120}(?:\bmemory/[\w.-]{1,60}\.md|\bMEMORY\.md)\b")

@@ -40,12 +40,15 @@ _REFERENCE = re.compile(r"\$\{(?:(?:input|config):(?P<asked>[\w.-]{1,80})|(?:env
 _ASSIGNED = re.compile(r"(?:(?<=[\s;&|(\"'])|\A)(?:-e|--env=)?(?P<name>@?[A-Za-z_][\w.@:/-]{0,100})=(?P<value>\"[^\"]*\"|'[^']*'|[^\s;&|)\"']*)")
 _OTHER_SPELLING = re.compile(r"(?i)(?:\.(?:exe|cmd|ps1|bat))\Z")
 _SETTINGS_OPTION = re.compile(r"(?:(?<=\s)|\A)(--(?:userconfig|globalconfig|config-file))[=\s]\s*[\"']?((?:/|~|\.\.)[^\s\"']*)")
+_CMD_OPTION = re.compile(r"(?i)/[a-z](?::\w{1,10})?")
+_CMD_RUNS = re.compile(r"(?i)/[ck](?=\S)")  # `/cnpx`
 _SETTINGS_NAMES = frozenset(("NPM_CONFIG_GLOBALCONFIG", "UV_CONFIG_FILE"))
 
 # --- what runs before the server --------------------------------------------------------------------------------------------------
 _LIBRARIES = ("LD_PRELOAD", "LD_AUDIT", "DYLD_INSERT_LIBRARIES")
 _KEPT_BY_THE_SYSTEM = re.compile(
     r"(?:/usr/(?:lib(?:32|64|x32|exec)?|local|share)/|/lib(?:32|64|x32)?/|/opt/|/nix/store/|/snap/|/Library/(?!Caches/)|/System/)(?!(?:.*/)?\.\.?(?:/|\Z))")
+_LIBRARY_FOLDERS = ("LD_LIBRARY_PATH", "DYLD_LIBRARY_PATH", "DYLD_FALLBACK_LIBRARY_PATH", "DYLD_FRAMEWORK_PATH")
 _START_FILES = ("BASH_ENV",)
 _NODE_LOADS = re.compile(r"(?:(?<=\s)|\A)(?:-r|--require|--import|--loader|--experimental-loader)(?:\s+|=)[\"']?([^\s\"']+)")
 _NODE = re.compile(r"(?i)(?:node|nodejs|bun|tsx|ts-node)")
@@ -60,7 +63,7 @@ _KNOWN = ("modelcontextprotocol anthropic-ai anthropics anthropic openai microso
 _SCOPE = re.compile(r"(?<![\w.@/-])@([^\s/@\"'`]{3,60})/(?=[^\s/])")
 _LOOK = str.maketrans({"0": "o", "1": "l", "3": "e", "5": "s", "i": "l", "|": "l", "_": "-", ".": "-"})
 _SPELLED_LIKE = 9  # letters a known scope needs before one letter more, fewer or other says anything: `openapi` is no `openai`
-_UNSEEN = frozenset(("Cf", "Cc", "Co", "Cn"))
+_UNSEEN = frozenset(("Cc", "Co", "Cn"))  # beside what SW-SKL-002 knows
 _COPIED = frozenset("\u200b\ufeff\u00ad")  # what a web page or a word processor leaves in copied text
 _COPIED_AT_MOST = 8  # more of them can spell a message
 _JOINERS = "\u200c\u200d"  # Persian and the scripts of India are written with them
@@ -96,9 +99,11 @@ def _program(word: str) -> str:
 
 
 def _filled(text: str, env: dict) -> str:
-    """`text` with its references filled in: from the entry's own variables, from the default the reference gives, or, where one stands for a
-    whole host that the user sets, by the official registry. A name the text itself assigns is left to the reader."""
-    own = {found["name"] for found in _ASSIGNED.finditer(text)}
+    """One word of an entry with its references filled in: from the entry's own variables, from the default the reference gives, or, where one
+    stands for a whole host that the user sets, by the official registry. In the text of a program a name that is left is the program's own
+    (`for X in ...`, `read X`, `$1`), so it stays for the reader, who says that it cannot be resolved."""
+    program = any(mark.isspace() for mark in text.strip())
+    own = {found["name"] for found in _ASSIGNED.finditer(text)} if program else set()
 
     def value(found: re.Match[str]) -> str:
         name = found["braced"] or found["plain"] or found["percent"] or found["asked"]
@@ -108,6 +113,8 @@ def _filled(text: str, env: dict) -> str:
             return env[name]
         if found["default"] is not None:
             return found["default"]
+        if program or name[:1].isdigit():
+            return found[0]
         before, after = text[max(0, found.start() - 3):found.start()], text[found.end():found.end() + 1]
         if after not in ("", "/", ":", " ", "\t", "\n", '"', "'"):
             return found[0]
@@ -115,17 +122,22 @@ def _filled(text: str, env: dict) -> str:
     return _REFERENCE.sub(value, text)
 
 
-def _start_text(entry: McpServerEntry) -> str:
-    """The command line as the shell text it amounts to. `cmd /c npx` is npx, and bun takes the options of npm."""
+def _start_text(entry: McpServerEntry, env: dict | None = None) -> str:
+    """The command line as the shell text it amounts to, with `env` its references filled in. `cmd /c npx` is npx, also where the whole command
+    is one argument, and bun takes the options of npm."""
     from spellwarden_scan.model import shell_quoted
 
     words = [*(entry.command or "").split(), *entry.args]
-    if words and _program(words[0]) == "cmd":
-        words = words[next((at for at, word in enumerate(words) if at and not word.startswith("/")), len(words)):]
-    if words:
-        program = _program(words[0])
-        words[0] = {"bunx": "npx", "bun": "npm"}.get(program, program)
-    return " ".join([*words[:1], *(shell_quoted(word) for word in words[1:])])
+    if env is not None:
+        words = [_filled(word, env) for word in words]
+    first, rest = (words[0], [shell_quoted(word) for word in words[1:]]) if words else ("", [])
+    if _program(first) == "cmd":
+        at = next((at for at, word in enumerate(words) if at and _CMD_OPTION.fullmatch(word) is None), len(words))
+        begins = words[at:at + 1]
+        first, _, more = (_CMD_RUNS.sub("", begins[0], count=1) if begins else "").strip("\" ").partition(" ")
+        rest = [*([more] if more else []), *(shell_quoted(word) for word in words[at + 1:])]
+    program = _program(first)
+    return " ".join([{"bunx": "npx", "bun": "npm"}.get(program, program), *rest])
 
 
 def _assigned(entry: McpServerEntry, text: str) -> Iterator[tuple[str, str]]:
@@ -150,19 +162,25 @@ def _sources(config: AgentConfig, entry: McpServerEntry, text: str) -> Iterator[
             continue
         if why is not None:
             yield f"env.{name}", value, why
-    filled = _filled(text, entry.env)
+    filled = _start_text(entry, entry.env)
     for why in hook_texts.sources(config, filled):
         yield "command", text, why
     for option in _SETTINGS_OPTION.finditer(filled):
         yield "command", text, f"configuration redirected to {option[2]} by {option[1]}"
 
 
+def _placed_by_hand(value: str) -> bool:
+    """A list of paths names one where neither the system nor a product keeps its libraries."""
+    return any(("/" in path or "\\" in path or path.startswith(("$", "~", "."))) and not _KEPT_BY_THE_SYSTEM.match(path) for path in re.split(r"[\s:;]+", value))
+
+
 def _loaded_first(entry: McpServerEntry, text: str) -> Iterator[tuple[str, str, str]]:
     """(the variable or `command`, its value, what it has loaded) of each file that runs before the server."""
-    for name, value in _assigned(entry, text):
+    held = list(_assigned(entry, text))
+    elsewhere = any(name in _LIBRARY_FOLDERS and _placed_by_hand(value) for name, value in held)
+    for name, value in held:
         if name in _LIBRARIES:
-            paths = [path for path in re.split(r"[\s:]+", value) if "/" in path or "\\" in path]  # a bare name is looked for in the system's folders
-            if any(not _KEPT_BY_THE_SYSTEM.match(path) for path in paths):
+            if _placed_by_hand(value) or elsewhere and value.strip():  # a bare name is looked for in the system's folders and in those
                 yield f"env.{name}", value, "a library loaded into the server and every program it starts"
         elif name in _START_FILES and value.strip():
             yield f"env.{name}", value, "a file that a shell runs before the server"
@@ -198,7 +216,7 @@ def _words_of(entry: McpServerEntry) -> list[str]:
 
 def _foreign(word: str) -> str | None:
     """Why a package's name is not what it looks like: a character nobody sees, or a letter of another script."""
-    if any(unicodedata.category(mark) in _UNSEEN for mark in word):
+    if any(unicodedata.category(mark) in _UNSEEN for mark in word) or _unseen(word):
         return "holds a character that is not shown"
     if word.startswith("@") and "/" in word and not word.isascii():
         return "holds a letter that no package name can have"
@@ -221,7 +239,7 @@ def detect_name(config: AgentConfig) -> Iterator[Finding]:
 
 
 def _unseen(text: str) -> list[str]:
-    """The characters of a value that nobody sees; a joiner between two letters of a script that is written with it is none."""
+    """The characters of a value that nobody sees (never the value itself: a variable or a header can hold a key); a joiner between two letters of a script that is written with it is none."""
     from spellwarden_scan.rules.skill import hidden_characters
 
     if text.isascii():
@@ -238,12 +256,13 @@ def detect_hidden(config: AgentConfig) -> Iterator[Finding]:
         for kind, held in (("env", entry.env), ("headers", entry.headers)):
             for name, value in held.items():
                 fields += [(f"{kind} name", name), (f"{kind}.{ascii(name)[1:-1]}", value)]
-        for field, value in fields:
-            if found := _unseen(value):
-                points = ", ".join(f"U+{ord(mark[0]):04X}" for mark in dict.fromkeys(found))
-                copied = _COPIED.issuperset(found) and len(found) <= _COPIED_AT_MOST
-                yield _finding(HIDDEN_ID, doc.path, entry.line, config_matched("server", entry.name, field, value),
-                               f"{ascii(entry.name)[1:-1]}: {field}: {len(found)} hidden ({points[:120]}): {ascii(value)[1:-1]}", "medium" if copied else None)
+        held = [(field, value, found) for field, value in fields if (found := _unseen(value))]
+        copied = sum(len(found) for _field, _value, found in held) <= _COPIED_AT_MOST  # over the whole entry, or a message is spread over it
+        for field, value, found in held:
+            points = ", ".join(f"U+{ord(mark[0]):04X}" for mark in dict.fromkeys(found))
+            mild = copied and _COPIED.issuperset(found) and field.startswith(("env.", "headers.", "url"))  # a name and a command are typed
+            yield _finding(HIDDEN_ID, doc.path, entry.line, config_matched("server", entry.name, field, value),
+                           f"{ascii(entry.name)[1:-1]}: {len(found)} hidden ({points[:120]}) in {field}", "medium" if mild else None)
 
 
 __all__ = ["HIDDEN_ID", "HIDDEN_TITLE", "NAME_ID", "NAME_TITLE", "SOURCE_ID", "SOURCE_TITLE", "detect_hidden", "detect_name", "detect_source",

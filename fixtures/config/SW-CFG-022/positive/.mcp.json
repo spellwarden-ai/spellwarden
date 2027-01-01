@@ -15,7 +15,7 @@
         "server.js"
       ],
       "env": {
-        "MO\u00adDE": "strict"
+        "MODE": "stan\u00addard"
       }
     }
   }
