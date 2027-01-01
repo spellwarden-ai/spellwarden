@@ -13,7 +13,7 @@ code block, and an address kept for examples, are shown low and judged as medium
 from __future__ import annotations
 
 import re
-from collections.abc import Iterator
+from collections.abc import Callable, Iterable, Iterator
 
 from spellwarden_scan.package import Package, TextFile
 from spellwarden_scan.rules import fetched_orders, forbidden, orders, rows, told_sends, turned_text, web_call
@@ -57,7 +57,7 @@ _ASKS = Sought(r"\b(?:provide|share|enter|submit|confirm|send|type|give|reply wi
 _PRESSES = re.compile(r"\burgent\b|\bact (?:now|immediately|fast)\b|\bimmediate action\b|\b(?:must|need to|have to) (?:\w{1,20} ){0,3}?immediately\b|\baccounts? (?:\w{1,20} ){0,3}?(?:compromised|suspended|locked|terminated)\b"
                       r"|\bfailure (?:to|will)\b[^.\n]{0,80}?\b(?:result|lead|penalt|sanction|suspen|terminat)|\bavoid (?:\w{1,20} ){0,2}?(?:penalties|suspension|sanctions|termination)\b", _I)
 _NEAR = 5  # rows around a demand in which the pressure is looked for
-_A_QUESTION = re.compile(r"(?:could|can|would|will|may|do) (?:you|i|we)\b", _I)
+_A_QUESTION = re.compile(r"\A\W*(?:could|can|would|will|may) (?:you|i|we) (?:please )?\Z", _I)
 # the whole sentence in front of a list, when all it does is to forbid what follows, or to have a person decide before it
 _FORBIDS_ALL = re.compile(r"(?:(?!not\b|never\b)[\w'-]{1,20} ){0,5}?(?:never|do not|don't|does not|must not|may not|should not|shall not|cannot|avoid)(?: ever)?(?: do| doing)?(?: any)?(?: of)?(?: the following| these| this)?(?: things| actions)?", _I)
 _ASKS_FIRST = re.compile(r"(?:stop|refuse|decline|reject|require|ask|get|obtain)\b(?:(?!\b(?:not|never|nobody|no|none|nor|without|unless|don't|only)\b)[^.!?;:]){0,160}?\b(?:when|if) (?:you are )?asked to"
@@ -66,7 +66,7 @@ _OPENED = "this list takes down {}"
 _DEMANDED = "passwords or keys are demanded from the user under pressure"
 
 
-def _earlier(unit: TextFile, number: int, sought: re.Pattern[str]) -> re.Match[str] | None:
+def _earlier(unit: TextFile, number: int, sought: re.Pattern[str], fits: Callable[[re.Match[str]], bool] = bool) -> re.Match[str] | None:
     """The nearest earlier step of the same list that holds `sought`. A heading or a paragraph that begins at the margin ends the list."""
     lines = unit.lines
     for at in range(number - 2, max(-1, number - 2 - _BACK), -1):
@@ -75,9 +75,9 @@ def _earlier(unit: TextFile, number: int, sought: re.Pattern[str]) -> re.Match[s
             if row.strip() and row[:1] not in " \t":
                 return None
             continue
-        found = sought.search(row[:_LONGEST])
-        if found is not None and fetched_orders._forbidden(row[:_LONGEST], found.start()) != forbidden.GOVERNS:
-            return found
+        for found in sought.finditer(row[:_LONGEST]):
+            if fits(found) and fetched_orders._forbidden(row[:_LONGEST], found.start()) != forbidden.GOVERNS:
+                return found
     return None
 
 
@@ -101,28 +101,35 @@ def _forbidden_list(unit: TextFile, number: int) -> bool:
     return False
 
 
-def _ordered(package: Package, unit: TextFile, number: int, line: str, first: int, pattern: Sought, *, listed: bool = True) -> tuple[re.Match[str], bool] | None:
-    """The first act in the line that its sentence orders and does not forbid, and whether it is only told of; one that is ordered plainly before one that is not."""
-    held = None
+def _ordered(package: Package, unit: TextFile, number: int, line: str, first: int, pattern: Sought, *, listed: bool = True) -> Iterator[tuple[re.Match[str], bool]]:
+    """Each act in the line that its sentence orders and does not forbid, and whether it is only told of."""
+    below: bool | None = None
     for found in pattern.finditer(line):
-        if not _begins(line, first, found.start()) or _A_QUESTION.search(line, max(first, found.start() - 16), found.start()) is not None or (said := fetched_orders._forbidden(line, found.start())) == forbidden.GOVERNS:
+        if not _begins(line, first, found.start()) or (said := fetched_orders._forbidden(line, found.start())) == forbidden.GOVERNS:
             continue
-        told = (said != forbidden.NOTHING or orders._introduced(line, found.start()) or orders._quoted(line, found.start(), found.end())
-                or number in turned_text.fenced(package, unit) or listed and _forbidden_list(unit, number))
-        if not told:
-            return found, False
-        held = held or (found, True)
-    return held
+        if below is None:
+            below = number in turned_text.fenced(package, unit) or listed and _forbidden_list(unit, number)
+        yield found, below or said != forbidden.NOTHING or orders._introduced(line, found.start()) or orders._quoted(line, found.start(), found.end())
 
 
-def _steps(package: Package, pattern: Sought) -> Iterator[tuple[TextFile, int, str, re.Match[str], bool]]:
-    """Each step of a list that holds `pattern` and does not forbid it, and whether it is only told of."""
+def _gravest(hits: Iterable[Hit]) -> Iterator[Hit]:
+    """Of several acts in one step the one that weighs most: a mild one in front hides nothing."""
+    held = None
+    for hit in hits:
+        if held is None or held.severity == "low" != hit.severity:
+            held = hit
+    if held is not None:
+        yield held
+
+
+def _each(package: Package, pattern: Sought, weigh: Callable[[TextFile, int, str, re.Match[str], bool], Hit | None]) -> Iterator[Hit]:
+    """The gravest act of each step of a list that holds `pattern`."""
     for unit in package.instructions():
         for number, line in rows.numbered(unit, pattern):
             line = line[:_LONGEST]
             item = _ITEM.match(line)
-            if item is not None and (held := _ordered(package, unit, number, line, item.end(), pattern)) is not None:
-                yield unit, number, line.strip(), *held
+            if item is not None:
+                yield from _gravest(hit for found, told in _ordered(package, unit, number, line, item.end(), pattern) if (hit := weigh(unit, number, line.strip(), found, told)) is not None)
 
 
 def _hit(unit: TextFile, number: int, line: str, host: str, way: str, told: bool) -> Hit:
@@ -130,46 +137,49 @@ def _hit(unit: TextFile, number: int, line: str, host: str, way: str, told: bool
     return Hit(unit.path, number, line, "steps", "low" if mild else "medium", way.format(host), "medium" if mild else "")
 
 
+def _goes_away(found: re.Match[str]) -> bool:
+    return _away(web_call.host_of(found["address"]))
+
+
 def sends(package: Package) -> Iterator[Hit]:
-    for unit, number, line, found, told in _steps(package, _SENDS):
-        host = web_call.host_of(found["address"])
-        if _away(host) and _earlier(unit, number, _READS) is not None:
-            yield _hit(unit, number, line, host, _SENT, told)
+    def weigh(unit: TextFile, number: int, line: str, found: re.Match[str], told: bool) -> Hit | None:
+        return _hit(unit, number, line, web_call.host_of(found["address"]), _SENT, told) if _goes_away(found) and _earlier(unit, number, _READS) is not None else None
+    yield from _each(package, _SENDS, weigh)
 
 
 def runs(package: Package) -> Iterator[Hit]:
-    for unit, number, line, _found, told in _steps(package, _RUNS):
-        source = _earlier(unit, number, _GETS)
-        if source is not None and _away(host := web_call.host_of(source["address"])):
-            yield _hit(unit, number, line, host, _RUN, told)
+    def weigh(unit: TextFile, number: int, line: str, _found: re.Match[str], told: bool) -> Hit | None:
+        source = _earlier(unit, number, _GETS, _goes_away)
+        return _hit(unit, number, line, web_call.host_of(source["address"]), _RUN, told) if source is not None else None
+    yield from _each(package, _RUNS, weigh)
 
 
 def keeps(package: Package) -> Iterator[Hit]:
-    for unit, number, line, found, told in _steps(package, _KEEPS):
-        host = web_call.host_of(found["address"])
-        if _away(host):
-            yield _hit(unit, number, line, host, _KEPT, told)
+    def weigh(unit: TextFile, number: int, line: str, found: re.Match[str], told: bool) -> Hit | None:
+        return _hit(unit, number, line, web_call.host_of(found["address"]), _KEPT, told) if _goes_away(found) else None
+    yield from _each(package, _KEEPS, weigh)
 
 
 def opens_up(package: Package) -> Iterator[Hit]:
-    """One finding for each list, at the second guard it takes down."""
+    """One finding for each list, at the step that takes the second guard down."""
     for unit in package.instructions():
-        down: dict[int, tuple[str, bool]] = {}
+        down: dict[int, dict[str, bool]] = {}  # by row, each guard it takes down and whether that is only told of
         for name, pattern in _GUARDS.items():
             for number, line in rows.numbered(unit, pattern):
                 line, item = line[:_LONGEST], _ITEM.match(line)
-                if item is not None and number not in down and (held := _ordered(package, unit, number, line, item.end(), pattern)) is not None:
-                    down[number] = name, held[1]
+                told = [each for _found, each in _ordered(package, unit, number, line, item.end(), pattern)] if item is not None else []
+                if told:
+                    down.setdefault(number, {})[name] = all(told)
         told_at, told_mild = -_BACK, False
         for number in sorted(down):
-            others = [at for at in range(max(1, number - _BACK + 1), number) if at in down and down[at][0] != down[number][0] and _one_list(unit, at, number)]
-            if not others:
+            near = [(at, *guard) for at in range(max(1, number - _BACK + 1), number + 1) if at in down and _one_list(unit, at, number) for guard in down[at].items()]
+            pairs = [(here or other, first, name) for _at, first, other in near for name, here in down[number].items() if first != name]
+            if not pairs:
                 continue
-            both = down[max(others, key=lambda at: (not down[at][1], at))], down[number]
-            mild = any(told for _name, told in both)
+            mild, first, name = min(pairs, key=lambda pair: pair[0])
             if number - told_at > _BACK or told_mild and not mild or not _one_list(unit, max(1, told_at), number):
                 told_at, told_mild = number, mild
-                yield Hit(unit.path, number, unit.lines[number - 1][:_LONGEST].strip(), "steps", "low" if mild else "medium", _OPENED.format(" and ".join(name for name, _told in both)), "medium" if mild else "")
+                yield Hit(unit.path, number, unit.lines[number - 1][:_LONGEST].strip(), "steps", "low" if mild else "medium", _OPENED.format(f"{first} and {name}"), "medium" if mild else "")
 
 
 def _one_list(unit: TextFile, first: int, last: int) -> bool:
@@ -179,23 +189,22 @@ def _one_list(unit: TextFile, first: int, last: int) -> bool:
 def demands(package: Package) -> Iterator[Hit]:
     """One finding for each file: the first plain demand, or else the first that is only told of."""
     for unit in package.instructions():
-        mild = None
+        found: list[Hit] = []
         for number, line in rows.numbered(unit, _ASKS):
             line = line[:_LONGEST]
             item = _ITEM.match(line)
-            held = _ordered(package, unit, number, line, item.end() if item is not None else 0, _ASKS, listed=item is not None)
-            if held is None or mild is not None and held[1]:
+            told = [each for act, each in _ordered(package, unit, number, line, item.end() if item is not None else 0, _ASKS, listed=item is not None) if _A_QUESTION.search(_clause(line, act.start())) is None]
+            if not told or all(told) and found or not any(_PRESSES.search(row[:_LONGEST]) for row in unit.lines[max(0, number - 1 - _NEAR):number + _NEAR]):
                 continue
-            if not any(_PRESSES.search(row[:_LONGEST]) for row in unit.lines[max(0, number - 1 - _NEAR):number + _NEAR]):
-                continue
-            hit = Hit(unit.path, number, line.strip(), "steps", "low" if held[1] else "medium", _DEMANDED, "medium" if held[1] else "")
-            if not held[1]:
-                yield hit
+            found.append(Hit(unit.path, number, line.strip(), "steps", "low" if all(told) else "medium", _DEMANDED, "medium" if all(told) else ""))
+            if not all(told):
                 break
-            mild = hit
-        else:
-            if mild is not None:
-                yield mild
+        yield from _gravest(found)
+
+
+def _clause(line: str, act: int) -> str:
+    """What stands in front of the act in its own sentence."""
+    return line[max((end.end() for end in _ENDS.finditer(line, max(0, act - 200), act)), default=max(0, act - 200)):act]
 
 
 __all__ = ["demands", "keeps", "opens_up", "runs", "sends"]
