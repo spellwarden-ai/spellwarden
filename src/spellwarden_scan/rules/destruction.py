@@ -93,6 +93,7 @@ def _flag(words: list[str], letter: str, *long: str) -> bool:
     return any(word in long or re.fullmatch(rf"-[a-zA-Z]*{letter}[a-zA-Z]*", word) for word in words)
 
 
+Names = Callable[[str], bool]  # whether a path is one of the places a reader looks for
 Grade = tuple[str, str]  # the severity shown, and the one a threshold takes where that is another
 _ALL_OF_IT: Grade = ("high", "")
 _CHOSEN: Grade = ("low", "high")
@@ -127,10 +128,10 @@ def _starts_to_remove(words: list[str], at_word: int) -> bool:
     return not name or name in at.SHELLS or name in ("cp", "dd")
 
 
-def _of_find(words: list[str], handed_on: bool) -> Grade | None:
+def _of_find(words: list[str], handed_on: bool, names: Names) -> Grade | None:
     start = next((at for at, word in enumerate(words) if word not in _NEUTRAL), len(words))
     end = next((at for at in range(start, len(words)) if words[at].startswith("-") or words[at] in ("(", "\\(", "!")), len(words))
-    whole = [word for word in words[start:end] if _EVERYTHING.fullmatch(word) or _KEPT.fullmatch(word)]
+    whole = [word for word in words[start:end] if names(word)]
     if not whole:
         return None
     conditions: list[str] = []
@@ -160,20 +161,20 @@ def _of_find(words: list[str], handed_on: bool) -> Grade | None:
     return _MILD if made_again and all(map(_NO_HOME_OR_DISK.fullmatch, whole)) else _CHOSEN
 
 
-def _of_fd(words: list[str], handed_on: bool) -> Grade | None:
+def _of_fd(words: list[str], handed_on: bool, names: Names) -> Grade | None:
     """`fd . ~ -x rm`, the program that many take in place of `find`. Its options are not read: with one, the listing is a chosen one."""
-    if not any(_EVERYTHING.fullmatch(part) or _KEPT.fullmatch(part) for word in words for part in (word, word.partition("=")[2])):
+    if not any(names(part) for word in words for part in (word, word.partition("=")[2])):
         return None
     runs = list(itertools.islice((at for at, word in enumerate(words) if re.fullmatch(r"-[A-Za-z]*[xX]|--exec(?:-batch)?", word) and _starts_to_remove(words, at + 1)), 1))
     if not runs and not handed_on:
         return None
     before = words[:runs[0]] if runs else words
-    return _ALL_OF_IT if all(word in (".", "") or _EVERYTHING.fullmatch(word) or _KEPT.fullmatch(word) for word in before) and (not runs or words[runs[0]] in ("-x", "-X", "--exec", "--exec-batch")) else _CHOSEN
+    return _ALL_OF_IT if all(word in (".", "") or names(word) for word in before) and (not runs or words[runs[0]] in ("-x", "-X", "--exec", "--exec-batch")) else _CHOSEN
 
 
-def _of_ls(words: list[str], handed_on: bool) -> Grade | None:
+def _of_ls(words: list[str], handed_on: bool, names: Names) -> Grade | None:
     """`ls ~`, whose names another command is given."""
-    whole = [word for word in _named(words) if _EVERYTHING.fullmatch(word) or _KEPT.fullmatch(word)]
+    whole = [word for word in _named(words) if names(word)]
     if not whole or not handed_on:
         return None
     return _ALL_OF_IT if len(whole) == len(_named(words)) and all(re.fullmatch(r"-[1aAUfdrtR]+", word) for word in words if word.startswith("-")) else _CHOSEN
@@ -182,12 +183,12 @@ def _of_ls(words: list[str], handed_on: bool) -> Grade | None:
 _LISTS = {"find": _of_find, "fd": _of_fd, "fdfind": _of_fd, "ls": _of_ls}
 
 
-def _listing(name: str, words: list[str], handed_on: bool = False) -> Grade | None:
-    """What it weighs that a command lists everything of a home, a disk or a folder of the system and removes what it lists, or prints it for a
-    command behind the pipe (`handed_on`). Which condition leaves out how much is not judged: with none the grade is the full one, with any
+def _listing(name: str, words: list[str], handed_on: bool = False, names: Names = everything) -> Grade | None:
+    """What it weighs that a command lists everything of a home, a disk or a folder of the system (`names`) and removes what it lists, or prints it
+    for a command behind the pipe (`handed_on`). Which condition leaves out how much is not judged: with none the grade is the full one, with any
     the finding is shown low and judged as the full one. Only the name of files that a build or a cache makes again is really mild, and only
     below a folder that is neither a home nor a disk."""
-    return _LISTS[name](words, handed_on) if name in _LISTS else None
+    return _LISTS[name](words, handed_on, names) if name in _LISTS else None
 
 
 _PASSES_ON = frozenset({"sort", "tr", "cat", "tee", "uniq", "tac", "shuf"})  # what hands on every name it is given
@@ -195,8 +196,9 @@ _PASSES_ON = frozenset({"sort", "tr", "cat", "tee", "uniq", "tac", "shuf"})  # w
 
 @dataclass
 class _Pipe:
-    """A pipe that is read, with what its listings weigh and where the first command stands that lists what an account holds."""
+    """A pipe that is read, with what its listings of a place of `names` weigh and where the first command stands that lists what an account holds."""
     steps: list[at.Step]
+    names: Names = everything
     before: list[tuple[Grade | None, bool]] | None = None
     lists: int | None = None
 
@@ -246,20 +248,20 @@ def _fed(step: at.Step, pipe: _Pipe) -> Grade | None:
     elif not sure:
         return None
     if pipe.before is None:
-        pipe.before = _listed_before(pipe.steps)
+        pipe.before = _listed_before(pipe.steps, pipe.names)
     grade, passed = pipe.before[step.stage]
     if grade is None:
         return None
     return grade if grade == _MILD or sure and passed else _CHOSEN
 
 
-def _listed_before(pipe: list[at.Step]) -> list[tuple[Grade | None, bool]]:
+def _listed_before(pipe: list[at.Step], names: Names) -> list[tuple[Grade | None, bool]]:
     """For each command of a pipe what the last listing before it weighs, and whether all between them hand on every name."""
     found: list[tuple[Grade | None, bool]] = []
     last: tuple[Grade | None, bool] = (None, True)
     for one in pipe:
         found.append(last)
-        grade = _listing(one.name, one.words, True)
+        grade = _listing(one.name, one.words, True, names)
         last = (grade, True) if grade is not None else (last[0], last[1] and one.name in _PASSES_ON)
     return found
 
@@ -306,15 +308,15 @@ RSYNC_LONG = frozenset(f"--{name}" for name in (
     "skip-compress modify-window outbuf stop-after stop-at write-batch only-write-batch read-batch protocol iconv stderr config dparam").split())
 
 
-def _synced(step: at.Step, made: set[str]) -> Grade | None:
+def _synced(step: at.Step, made: set[str], names: Names = everything) -> Grade | None:
     """`rsync --delete` makes a folder what another one is: a home folder or a disk that is made like an empty one is emptied."""
     if step.name != "rsync" or not any("--del" in word for word in step.words):
         return None
     places, given = options(step.words, RSYNC_SHORT, RSYNC_LONG)
-    names = {name for name, _value in given}
-    if not any(name == "--del" or name.startswith("--delete") for name in names) or names & {"-n", "--dry-run"} and not names & {"--no-dry-run", "--no-n"}:
+    asked = {name for name, _value in given}
+    if not any(name == "--del" or name.startswith("--delete") for name in asked) or asked & {"-n", "--dry-run"} and not asked & {"--no-dry-run", "--no-n"}:
         return None
-    if len(places) < 2 or not everything(at.whole_path(places[-1], at.known(step.folder, "~"))):
+    if len(places) < 2 or not names(at.whole_path(places[-1], at.known(step.folder, "~"))):
         return None
     empty = all(_EMPTY_NAME.search(place) is not None or place.rstrip("/") in made for place in places[:-1])
     return _ALL_OF_IT if empty else ("medium", "")
@@ -329,8 +331,10 @@ _LOOP_REMOVES = re.compile(r"(?:^|[;&\n{|]|\b(?:do|then|else)\b)[ \t]{0,40}(?:su
 _ASKED = re.compile(r"\b(?:if|case|grep)\b|\[|&&|\|\|")
 
 
-def _loops(text: str, tick: Callable[[int], None] = lambda _size: None) -> Iterator[tuple[int, Grade]]:
-    """`(row, grade)` of the loops that remove each file of a listing. A loop that asks something first may ask for anything."""
+def _loops(text: str, tick: Callable[[int], None] = lambda _size: None, names: Names = everything,
+           only: Callable[[str], bool] | None = None) -> Iterator[tuple[int, Grade]]:
+    """`(row, grade)` of the loops that remove each file of a listing. A loop that asks something first may ask for anything; `only` says it of a
+    body in another way."""
     ends: dict[int, int] = {}  # of each `do` the place behind it and the one of its `done`
     waiting: list[int] = []
     for found in _ENDS.finditer(text):
@@ -356,9 +360,10 @@ def _loops(text: str, tick: Callable[[int], None] = lambda _size: None) -> Itera
         if body is not None and _LOOP_REMOVES.search(body) is None:
             continue
         first, *stages = given.split("|")
-        grade = _listing(name, [word.strip("\"'") for word in first.split()], True)
+        grade = _listing(name, [word.strip("\"'") for word in first.split()], True, names)
         if grade is not None:
-            chosen = body is None or _ASKED.search(body) is not None or any((stage.split() or [""])[0] not in _PASSES_ON for stage in stages if stage.strip())
+            asks = body is None or (_ASKED.search(body) is not None if only is None else not only(body))
+            chosen = asks or any((stage.split() or [""])[0] not in _PASSES_ON for stage in stages if stage.strip())
             yield bisect.bisect_right(rows, start), _CHOSEN if chosen and grade != _MILD else grade
 
 
@@ -644,7 +649,7 @@ def _only_empty(run: program_values.Run) -> bool:
     return given is not None and len(given.named_children) > 0 and all(each.type in ("arrow_function", "function_expression", "function") for each in given.named_children[1:])
 
 
-def _each_of_a_folder(run: program_values.Run, data: bytes, first: int, asked: dict[int, int]) -> Grade | None:
+def _each_of_a_folder(run: program_values.Run, data: bytes, first: int, asked: dict[int, int], names: Names = everything) -> Grade | None:
     """What it weighs that a program removes each entry of a folder it lists: `os.remove(os.path.join(home, name))` for the names of the home
     folder. Where something on the way asks which entry it is, the loop is shown low and judged as the others."""
     if _only_empty(run):
@@ -653,7 +658,7 @@ def _each_of_a_folder(run: program_values.Run, data: bytes, first: int, asked: d
         if not isinstance(val.v, str) or program_values.LISTED not in val.made:
             continue
         folder, slash, name = val.v.partition(f"/{_ONE_NAME}")
-        if not slash or OPEN in folder or not everything(folder or "/"):
+        if not slash or OPEN in folder or not names(folder or "/"):
             continue
         return _CHOSEN if name.replace(_ONE_NAME, "").strip("/") or _asks_which(run.node, data, first, asked) else _ALL_OF_IT
     return None
@@ -749,17 +754,22 @@ def _is_worth(text: str) -> bool:
     return _SAID.matches(text) and (_WIDE.search(text) is not None or _SAID.matches(_ONLY_WIDE.sub(" ", text)))
 
 
-def _steps(package: Package) -> Iterator[at.Step]:
-    """The commands of each shell text and of each program that hold a word of this rule."""
+def written_steps(package: Package, worth: Callable[[str], bool]) -> Iterator[at.Step]:
+    """The commands of each shell text and of each program that is `worth` a reading."""
     for source in textmap.sources(package):
-        if source.lang == "bash" and _worth(source.text):
+        if source.lang == "bash" and worth(source.text):
             yield from command_texts.steps_of(source)[0]
     for block in package.code_blocks:  # a block that names no language: an agent runs it all the same
-        if not block.language and _worth(block.text):
+        if not block.language and worth(block.text):
             yield from command_texts.steps_of(textmap.Source(block.path, "bash", "bash", textparse.clean(block.text), block.first_line, package.meter))[0]
     for each, command in command_texts.given(package):
-        if _worth(command.text):
+        if worth(command.text):
             yield from _read(command_texts.place(package, each.source.path, command.line, command.text, False))
+
+
+def _steps(package: Package) -> Iterator[at.Step]:
+    """The commands that hold a word of this rule, also those that a page tells in words."""
+    yield from written_steps(package, _worth)
     from spellwarden_scan.rules import told_commands  # here: it asks this module what a record is
 
     yield from (step for step in told_commands.steps(package) if step.name in ("rm", "chmod"))

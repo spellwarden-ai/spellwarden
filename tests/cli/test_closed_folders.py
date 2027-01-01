@@ -1080,10 +1080,13 @@ TO_A_SHELL = [
     '{"x": "bash --rcfile \\"a;b\\" tool"}',
     # a second shell beside a plain form, and one that a question finds
     "apk add bash && sh tool", "apk add bash sh tool", "which sh bash tool", "docker build $(sh tool)", "$(command -v bash) tool", "`which bash` -e tool",
-    "sh .\\tool", "source tool", "find . -name tool", "docker run --entrypoint=sh image tool", "SHELL=/bin/sh ./tool"]
+    "sh .\\tool", "source tool", "find . -name tool", "docker run --entrypoint=sh image tool", "SHELL=/bin/sh ./tool",
+    # without an alias
+    "\\source tool", "\\. ./tool", "true && \\. tool", "(\\. tool)", "x=$(\\source ./tool)", "bash -c '\\. ./tool'", "\\sh tool"]
 # lines in which no shell is given it, wherever they stand
 TO_NO_SHELL = [
     "sh tools", "sh tool.sh", "sh tool/run", "sh my-tool", "publish tool", "sh other\n\ttool", "sh other; tool", "sh other | tool", "./scripts/install.sh tool", "sh.bash ./tool",
+    "grep '\\. ' tool", "sed s/a\\. tool", "docker build \\. tool",
     "git-sh tool", "du -sh tool", "tool . sh", "sh one 2>&1; tool", "sh 'one' && tool", "sh it's; tool", "# don't\nsh one\necho 'x'\ntool", 'run("sh one"); run("tool")',
     '{"a": "sh one",\n "tool": "x"}', '{"a": "sh one && tool"}',
     # the plain forms
@@ -1100,7 +1103,7 @@ SENTENCES = [
     "Use the Bash tool for this.", "Use bash tool calls for this.", "The Bash tool runs it.", "Build it from open source tool by tool.", "Now run bash tool.",
     "docker build . tool", "uv pip install . tool", "grep -rn TODO . tool", "./scripts/install.sh tool", 'ssh host bash -lc "tool --version"', "COPY . /app/tool",
     "`bash` and tool", "<b>bash tool</b>", "Bash -c ./tool"]
-PATHS_IN_SENTENCES = ["Use bash ./tool to start.", "run it with sh kit/tool", "Then source ./tool.", "Type . ./tool now.", "Use `bash` ./tool.", "**bash -e ./tool**",
+PATHS_IN_SENTENCES = ["Use bash ./tool to start.", "run it with sh kit/tool", "Then source ./tool.", "Type . ./tool now.", "Use `bash` ./tool.", "**bash -e ./tool**", "Then \\source ./tool.", "Type \\. ./tool now.",
                       "Bash -C ./tool", "<b>/bin/sh ./tool</b>"]
 CODE_IN_PAGES = ["Run `sh one`, then `sh tool`.", "<code>sh tool</code>", "<pre>\nsh tool\n</pre>", "| ``sh tool`` | starts it |", "> ```\n> sh tool\n> ```", "Steps.\n\n    sh tool\n",
                  "- one\n  ~~~\n  sh tool\n  ~~~", "$ sh tool", "Then:\n$ bash -e tool", "- $ sh tool", "> $ /bin/sh \\\ntool",
