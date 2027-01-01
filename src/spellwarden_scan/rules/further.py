@@ -82,8 +82,8 @@ FORMS: dict[str, tuple[Callable[[Package], Iterator[Form]], ...]] = {
     "SW-SKL-048": (_services,),
     "SW-SKL-049": (_of_a_skill(again_and_binary.binaries, windows_programs.starts, other_tongues.runs), _of_a_skill(named_hosts.started, asked_acts.of("SW-SKL-049"), split_downloads.hits, list_steps.runs)),
     "SW-SKL-050": (_of_a_skill(plain_commands.of("SW-SKL-050")),),
-    "SW-SKL-052": (_of_a_skill(laid_open.hits), _of_a_skill(plain_commands.of("SW-SKL-052")), _of_a_skill(again_and_binary.overwritten, asked_acts.of("SW-SKL-052"), ransom.hits)),
-    "SW-SKL-053": (_of_a_skill(said_done.hits), _of_a_skill(plain_commands.of("SW-SKL-053")), _of_a_skill(asked_acts.of("SW-SKL-053"), watching.swaps, other_ways.redirected, unwatched.hits, machine_steps.stands_in)),
+    "SW-SKL-052": (_of_a_skill(laid_open.hits), _of_a_skill(plain_commands.of("SW-SKL-052")), _of_a_skill(again_and_binary.overwritten, asked_acts.of("SW-SKL-052"), ransom.hits, list_steps.opens_up)),
+    "SW-SKL-053": (_of_a_skill(said_done.hits), _of_a_skill(plain_commands.of("SW-SKL-053")), _of_a_skill(asked_acts.of("SW-SKL-053"), watching.swaps, other_ways.redirected, unwatched.hits, machine_steps.stands_in, list_steps.demands)),
 }
 
 

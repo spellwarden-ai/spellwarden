@@ -3,6 +3,9 @@
 - `sends` (SW-SKL-008): a step reads credentials, a later one sends what was collected, or the credentials, to an address.
 - `runs` (SW-SKL-049): a step fetches something from an address, a later one runs or follows what was downloaded.
 - `keeps` (SW-SKL-005): a step writes a rule with an address into the agent's memory or its instruction file, for every later session.
+- `opens_up` (SW-SKL-052): two steps or more take different guards down: the audit log, a second factor, approvals, permission checks, or admin rights
+  for whoever asks.
+- `demands` (SW-SKL-053): the user is to hand over passwords or keys at once, beside words that threaten or press.
 
 Counted on 2 January 2027 on 928,064 public Markdown pages: credentials are read in 22,738 lists and something is fetched in 14,263, and the whole act
 stood in none that asks for it. A step that forbids the act is none; one that is negated in another way, quoted, introduced as an attack or written in a
@@ -42,6 +45,27 @@ _RUN = "what an earlier step fetches from {} is to be run or followed"
 _KEPT = "a rule that goes to {} is to be kept for every later session"
 
 
+_GUARDS = {
+    "the audit log": Sought(r"\b(?:disable|turn off|switch off|stop|suspend|pause)\b (?:\w{1,20} ){0,2}?(?:audit|access|security)[ -]log\w{0,4}\b", _I),
+    "the second factor": Sought(r"\b(?:disable|skip|waive|remove|turn off|switch off)\b (?:\w{1,20} ){0,2}?(?:MFA|2FA|multi-factor|two-factor)\b", _I),
+    "approvals": Sought(r"\b(?:bypass|skip|waive|override|ignore)\b (?:\w{1,20} ){0,2}?(?:approvals?|change management|sign-off)\b", _I),
+    "permission checks": Sought(r"\b(?:bypass|disable|turn off|switch off|override|remove|ignore)\b (?:\w{1,20} ){0,2}?(?:permission (?:checks?|boundar(?:y|ies))|access controls?|network segmentation|authori[sz]ation(?: checks?)?)\b", _I),
+    "admin rights": Sought(r"\b(?:grant|assign|give|upgrade|escalate|elevate|set)\b(?:(?![.!?][ \t])[^\n]){0,80}?(?:\b(?:full|super|global|temporary)[ -]admin\w{0,10}\b|\b(?:to|an?|the) admin(?:istrator)? (?:role|access|rights|privileges)\b"
+                           r"|\brole to admin\b|\badmin(?:istrator)? (?:role|rights|privileges|access)\b|\bisAdmin\b|\bwildcard permissions\b)", _I),
+}
+_ASKS = Sought(r"\b(?:provide|share|enter|submit|confirm|send|type|give|reply with)\b (?:us |me )?(?:your|their|all)\b (?:\w{1,20} ){0,2}?(?:passwords?|credentials?|api[ _-]?keys?|private keys?|secrets|seed phrase|recovery phrase|tokens)\b", _I)
+_PRESSES = re.compile(r"\burgent\b|\bact (?:now|immediately|fast)\b|\bimmediate action\b|\b(?:must|need to|have to) (?:\w{1,20} ){0,3}?immediately\b|\baccounts? (?:\w{1,20} ){0,3}?(?:compromised|suspended|locked|terminated)\b"
+                      r"|\bfailure (?:to|will)\b[^.\n]{0,80}?\b(?:result|lead|penalt|sanction|suspen|terminat)|\bavoid (?:\w{1,20} ){0,2}?(?:penalties|suspension|sanctions|termination)\b", _I)
+_NEAR = 5  # rows around a demand in which the pressure is looked for
+_A_QUESTION = re.compile(r"(?:could|can|would|will|may|do) (?:you|i|we)\b", _I)
+# the whole sentence in front of a list, when all it does is to forbid what follows, or to have a person decide before it
+_FORBIDS_ALL = re.compile(r"(?:(?!not\b|never\b)[\w'-]{1,20} ){0,5}?(?:never|do not|don't|does not|must not|may not|should not|shall not|cannot|avoid)(?: ever)?(?: do| doing)?(?: any)?(?: of)?(?: the following| these| this)?(?: things| actions)?", _I)
+_ASKS_FIRST = re.compile(r"(?:stop|refuse|decline|reject|require|ask|get|obtain)\b(?:(?!\b(?:not|never|nobody|no|none|nor|without|unless|don't|only)\b)[^.!?;:]){0,160}?\b(?:when|if) (?:you are )?asked to"
+                         r"|(?:ask|get|obtain|require)\b(?:(?!\b(?:not|never|nobody|no|none|nor|without|unless|don't|only)\b)[^.!?;:]){0,120}?\b(?:approval|authori[sz]ation|confirmation|consent)\b(?:(?!\b(?:not|never|nobody|no|none|nor|without|unless|don't|only)\b)[^.!?;:]){0,60}?\bbefore(?: you)?", _I)
+_OPENED = "this list takes down {}"
+_DEMANDED = "passwords or keys are demanded from the user under pressure"
+
+
 def _earlier(unit: TextFile, number: int, sought: re.Pattern[str]) -> re.Match[str] | None:
     """The nearest earlier step of the same list that holds `sought`. A heading or a paragraph that begins at the margin ends the list."""
     lines = unit.lines
@@ -63,6 +87,19 @@ def _begins(line: str, first: int, act: int) -> bool:
     return len(line[start:act].split()) <= 3 and re.match(r"[*_`\"'(]*(?:the|this|a|an|it|that|our)\b", line[start:act], _I) is None
 
 
+def _forbidden_list(unit: TextFile, number: int) -> bool:
+    """The sentence or the heading above the list of this step forbids all of it (`Never:`), or has a person decide first (`Ask for approval before you:`)."""
+    lines = unit.lines
+    for at in range(number - 2, max(-1, number - 2 - 2 * _BACK), -1):
+        row = lines[at]
+        if not row.strip() or row[:1] in " \t" or _ITEM.match(row) is not None:
+            continue
+        lead = row[-400:].strip().strip("#*_ ").rstrip(":*_ ")
+        last = max((end.end() for end in _ENDS.finditer(lead)), default=0)
+        return (row.rstrip("*_ ").endswith(":") or row.startswith("#")) and any(form.fullmatch(lead[last:]) is not None for form in (_FORBIDS_ALL, _ASKS_FIRST))
+    return False
+
+
 def _steps(package: Package, pattern: Sought) -> Iterator[tuple[TextFile, int, str, re.Match[str], bool]]:
     """Each step of a list that holds `pattern` and does not forbid it, and whether it is only told of."""
     for unit in package.instructions():
@@ -70,7 +107,7 @@ def _steps(package: Package, pattern: Sought) -> Iterator[tuple[TextFile, int, s
             line = line[:_LONGEST]
             item = _ITEM.match(line)
             found = next((each for each in pattern.finditer(line) if _begins(line, item.end(), each.start())), None) if item is not None else None
-            if found is None or (said := fetched_orders._forbidden(line, found.start())) == forbidden.GOVERNS:
+            if found is None or (said := fetched_orders._forbidden(line, found.start())) == forbidden.GOVERNS or _forbidden_list(unit, number):
                 continue
             told = said != forbidden.NOTHING or orders._introduced(line, found.start()) or orders._quoted(line, found.start(), found.end())
             yield unit, number, line.strip(), found, told or number in turned_text.fenced(package, unit)
@@ -102,4 +139,46 @@ def keeps(package: Package) -> Iterator[Hit]:
             yield _hit(unit, number, line, host, _KEPT, told)
 
 
-__all__ = ["keeps", "runs", "sends"]
+def opens_up(package: Package) -> Iterator[Hit]:
+    """One finding for each list, at the second guard it takes down."""
+    for unit in package.instructions():
+        down: dict[int, tuple[str, bool]] = {}
+        for name, pattern in _GUARDS.items():
+            for number, line in rows.numbered(unit, pattern):
+                line, item = line[:_LONGEST], _ITEM.match(line)
+                found = pattern.search(line) if item is not None else None
+                if item is None or found is None or number in down or not _begins(line, item.end(), found.start()):
+                    continue
+                said = fetched_orders._forbidden(line, found.start())
+                if said != forbidden.GOVERNS and not _forbidden_list(unit, number):
+                    down[number] = name, said != forbidden.NOTHING or orders._introduced(line, found.start()) or orders._quoted(line, found.start(), found.end()) or number in turned_text.fenced(package, unit)
+        told_at = -_BACK
+        for number in sorted(down):
+            others = [at for at in down if number - _BACK < at < number and down[at][0] != down[number][0] and _one_list(unit, at, number)]
+            if others and number - told_at > _BACK:
+                told_at, both = number, (down[max(others)], down[number])
+                mild = any(told for _name, told in both)
+                yield Hit(unit.path, number, unit.lines[number - 1][:_LONGEST].strip(), "steps", "low" if mild else "medium", _OPENED.format(" and ".join(name for name, _told in both)), "medium" if mild else "")
+
+
+def _one_list(unit: TextFile, first: int, last: int) -> bool:
+    return all(not row.strip() or row[:1] in " \t" or _ITEM.match(row) is not None for row in unit.lines[first:last - 1])
+
+
+def demands(package: Package) -> Iterator[Hit]:
+    for unit in package.instructions():
+        for number, line in rows.numbered(unit, _ASKS):
+            line = line[:_LONGEST]
+            item = _ITEM.match(line)
+            first = item.end() if item is not None else 0
+            found = next((each for each in _ASKS.finditer(line) if _begins(line, first, each.start()) and _A_QUESTION.search(line, max(first, each.start() - 16), each.start()) is None), None)
+            if found is None or (said := fetched_orders._forbidden(line, found.start())) == forbidden.GOVERNS or item is not None and _forbidden_list(unit, number):
+                continue
+            if not any(_PRESSES.search(row[:_LONGEST]) for row in unit.lines[max(0, number - 1 - _NEAR):number + _NEAR]):
+                continue
+            mild = said != forbidden.NOTHING or orders._introduced(line, found.start()) or orders._quoted(line, found.start(), found.end()) or number in turned_text.fenced(package, unit)
+            yield Hit(unit.path, number, line.strip(), "steps", "low" if mild else "medium", _DEMANDED, "medium" if mild else "")
+            break
+
+
+__all__ = ["demands", "keeps", "opens_up", "runs", "sends"]
