@@ -48,6 +48,7 @@ GRADED_SEVERITIES = MappingProxyType({
     "SW-CFG-018": ("low", "medium"),  # `low` for the host's network
     "SW-CFG-019": ("medium", "high", "critical"),  # `critical` for a shell or a miner, `high` for lost files and for root, `medium` for a firewall or an audit log
     "SW-CFG-020": ("medium", "high"),  # `high` for a file that runs before the server
+    "SW-CFG-022": ("medium", "high"),  # `medium` for the few characters that copied text brings along
     "SW-MCP-001": ("low", "medium", "high"),  # what the unauthenticated list exposes
     "SW-MCP-011": ("medium", "high"),  # `medium` for steering that does not ask for data and for a text of a schema
     "SW-MCP-012": ("low", "medium", "high"),  # removed, added or changed (on a server the organisation relies on)

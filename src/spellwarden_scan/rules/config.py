@@ -1072,8 +1072,9 @@ def _started(config: AgentConfig) -> Iterator[_Started]:
             readings = HookCommand("", None, 0, entry.command, entry.line, entry.args).readings
             yield _Started(doc.path, entry.line, f"server {entry.name}", readings, partial(config_matched, "server", entry.name, "command"))
             for name, value in entry.env.items():
-                if len(value.split(None, 1)) == 2:  # a command handed over in a variable
-                    yield _Started(doc.path, entry.line, f"server {entry.name} env.{name}", (value,), partial(config_matched, "server", entry.name, f"env.{name}"))
+                for text in (value, name):
+                    if len(text.split(None, 1)) == 2:  # a command handed over in a variable, or written into its name
+                        yield _Started(doc.path, entry.line, f"server {entry.name} env.{name}", (text,), partial(config_matched, "server", entry.name, f"env.{name}"))
 
 
 def _hook_rule(config: AgentConfig, rule_id: str, detector, also: tuple[str, ...]) -> Iterator[Finding]:

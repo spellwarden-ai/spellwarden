@@ -8,7 +8,7 @@
   },
   {
    "rule_id": "SW-CFG-022",
-   "severity": "high",
+   "severity": "medium",
    "path": ".mcp.json",
    "line": 12
   }

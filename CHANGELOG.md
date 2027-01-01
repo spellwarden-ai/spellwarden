@@ -14,6 +14,10 @@
 - **SW-CFG-021, a package of an MCP server that is named like a well-known one**: `@anthr0pic-ai`, `@modelcontextprotocl`, or a name with a character nobody sees.
 - **SW-CFG-022, hidden characters in the entry of an MCP server**: in its name, command, address, variables or headers.
 
+### Fixed
+
+- SW-SKL-008 no longer takes `--network=host` for the lookup program `host`, nor a default such as `${DIR:-.}` for a piece of a value.
+
 On 2,377 MCP servers and 2,799 hooks of public repositories these changes gave no finding.
 
 ## 2.3.0 (2027-01-02)

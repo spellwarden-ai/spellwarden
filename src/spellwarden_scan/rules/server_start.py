@@ -10,7 +10,7 @@ SW-CFG-021: a package whose scope is written almost like a well-known one (`@ant
 script or a character nobody sees.
 
 SW-CFG-022: a character nobody sees anywhere else in the entry, judged as SW-SKL-002 does in a skill, and the soft hyphen, which no value of
-a configuration needs.
+a configuration needs. A few characters that copied text brings along are medium.
 
 Counted on 2 January 2027: of 2,510 npm scopes named in 370,590 public files one was near a known one (`@anthropic`, which the table
 holds)."""
@@ -61,6 +61,8 @@ _SCOPE = re.compile(r"(?<![\w.@/-])@([^\s/@\"'`]{3,60})/(?=[^\s/])")
 _LOOK = str.maketrans({"0": "o", "1": "l", "3": "e", "5": "s", "i": "l", "|": "l", "_": "-", ".": "-"})
 _SPELLED_LIKE = 9  # letters a known scope needs before one letter more, fewer or other says anything: `openapi` is no `openai`
 _UNSEEN = frozenset(("Cf", "Cc", "Co", "Cn"))
+_COPIED = frozenset("\u200b\ufeff\u00ad")  # what a web page or a word processor leaves in copied text
+_COPIED_AT_MOST = 8  # more of them can spell a message
 _JOINERS = "\u200c\u200d"  # Persian and the scripts of India are written with them
 
 
@@ -239,8 +241,9 @@ def detect_hidden(config: AgentConfig) -> Iterator[Finding]:
         for field, value in fields:
             if found := _unseen(value):
                 points = ", ".join(f"U+{ord(mark[0]):04X}" for mark in dict.fromkeys(found))
+                copied = _COPIED.issuperset(found) and len(found) <= _COPIED_AT_MOST
                 yield _finding(HIDDEN_ID, doc.path, entry.line, config_matched("server", entry.name, field, value),
-                               f"{ascii(entry.name)[1:-1]}: {field}: {len(found)} hidden ({points[:120]}): {ascii(value)[1:-1]}")
+                               f"{ascii(entry.name)[1:-1]}: {field}: {len(found)} hidden ({points[:120]}): {ascii(value)[1:-1]}", "medium" if copied else None)
 
 
 __all__ = ["HIDDEN_ID", "HIDDEN_TITLE", "NAME_ID", "NAME_TITLE", "SOURCE_ID", "SOURCE_TITLE", "detect_hidden", "detect_name", "detect_source",
