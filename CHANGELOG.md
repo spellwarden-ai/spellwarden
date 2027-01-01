@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- **SW-SKL-009 reads a package index that a script sets by a name.** A script that holds an address in a variable and writes it into `.npmrc`, `.yarnrc`, `.yarnrc.yml`, `pip.conf`, `pip.ini`, `bunfig.toml` or `uv.toml` (`registry=${MIRROR}`) is judged as if the address stood there: medium for a host that is not a known index or mirror, high over plain http. A default written in place (`${MIRROR:-https://...}`) and a line without quotation marks are read too. In such a script only a host whose name says that it is to be filled in, such as `npm.your-company.com`, is shown at low. A skill that passed can fail at the default level. On 1.2 million public files it brings no new finding.
+
 ## 2.3.0 (2027-01-02)
 
 The skill rules read more ways of asking for a harmful act and of writing one, text that is not clean UTF-8 is judged in repaired readings too, a scan names the dependency folders it left out, and a small model on your own machine can review skills. No rule is added, and no hash, fingerprint or lock file changes for a scan without the new options. Skills and instruction files can have new findings, so the minor version moves. Rules version 2027.01.02.
