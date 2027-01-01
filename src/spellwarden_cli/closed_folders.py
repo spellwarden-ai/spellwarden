@@ -34,7 +34,6 @@ import bisect
 import errno
 import fnmatch
 import hashlib
-import html
 import itertools
 import json
 import os
@@ -47,7 +46,7 @@ from collections import Counter
 from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 
-from spellwarden_scan import bytecode, containers, package, page_blocks
+from spellwarden_scan import bytecode, containers, normalise, package, page_blocks
 from spellwarden_scan._unicode import normal_form
 from spellwarden_scan.deadline import Deadline
 
@@ -155,7 +154,6 @@ _PLAIN_FORM = re.compile(
 _MARKS_TO_ONE = str.maketrans({'"': "[", "'": "[", "`": "("})
 _GLUED = re.compile(r"(?<=[\w/$}.~-])(?:\\*+[\"'])++(?=[\w/${.~-])")  # `b"a"sh`, `"$D"/tool`
 _LINE_END = re.compile(r"(?<!\\)\\[nrt]")  # in a string
-_LONG_NUMBER = re.compile(r"&#([0-9]{8,})")
 _REDIRECTS = re.compile(r"&>>?|[<>]&|>\|")  # signs that end no command: `sh 2>&1 tool`
 _NAMED_SHELL = re.compile(rf"(?<![\w.-])(?:{_SHELLS}|source)(?![\w-])|(?<![\w./*?$)\]}}])\.(?=[ \t])|\$\{{?(?:SHELL|BASH)\b",
                           re.I)
@@ -390,18 +388,10 @@ def plain(text: str) -> str:
 def _flat(text: str) -> str:
     """The text without quotation marks, escapes, entities and characters nobody sees, `%20` read, and paths with `/`."""
     text = _QUOTES.sub("", text)
-    text = _entities_read(text)
+    text = normalise.unescaped(text)
     if "%" in text:
         text = urllib.parse.unquote(text)
     return _SLASHES.sub("/", text.replace("\\", "/"))
-
-
-def _entities_read(text: str) -> str:
-    """The text with its entities as characters. `html.unescape` refuses a number of thousands of digits; one of eight or more,
-    the zeros in front not counted, is no character."""
-    if "&" not in text:
-        return text
-    return html.unescape(_LONG_NUMBER.sub(lambda match: "&#" + (match[1].lstrip("0")[:8] or "0"), text))
 
 
 def _passing(look: Callable[[int], None]) -> Callable[[int], None]:
@@ -498,7 +488,7 @@ def _code_of(path: str, raw: str, look: Callable[[int], None]) -> str:
     for line in unit.lines:
         read += len(line)
         passed(read)
-        if "`" in line and _READS_FILE.search(_SHELL_VARIABLE.sub(" sh ", plain(_entities_read(line)))):
+        if "`" in line and _READS_FILE.search(_SHELL_VARIABLE.sub(" sh ", plain(normalise.unescaped(line)))):
             taken = 0
             for start, end, _real in prose.spans(line):
                 taken += end - start
@@ -506,7 +496,7 @@ def _code_of(path: str, raw: str, look: Callable[[int], None]) -> str:
                     code.append(line)
                     break
                 code.append(line[start:end])
-    for written in dict.fromkeys((raw, _entities_read(raw))):
+    for written in dict.fromkeys((raw, normalise.unescaped(raw))):
         look(len(raw))
         code.extend(match[1] for match in _PROMPT.finditer(re.sub(r"\\\r?\n", "", written)))
     passed, opened = _passing(look), -1
@@ -526,7 +516,7 @@ def _given(raw: str, page: str = "", look: Callable[[int], None] = lambda _size:
     `look` is told how many characters are read next."""
     found: set[str] = set()
     if page:
-        for written in dict.fromkeys((raw, _entities_read(raw))):  # `&quot;bash&quot; ./kit`
+        for written in dict.fromkeys((raw, normalise.unescaped(raw))):  # `&quot;bash&quot; ./kit`
             look(len(raw))
             for match in _TOLD.finditer(_flat(written)):
                 if not any(_COMMAND_OPTION.fullmatch(option) for option in (match[1] or "").split()):
@@ -534,7 +524,7 @@ def _given(raw: str, page: str = "", look: Callable[[int], None] = lambda _size:
         look(len(raw))
         raw = _code_of(page, raw, look)
     # entities first, as they can be marks and signs: `&quot;sh&quot; tool`, `sh &gt;&amp;2 tool`
-    waiting = [(re.sub(r"\\\r?\n", "", _entities_read(raw)), 0)]
+    waiting = [(re.sub(r"\\\r?\n", "", normalise.unescaped(raw)), 0)]
     while waiting:
         text, depth = waiting.pop()
         text = _REDIRECTS.sub(" > ", text)

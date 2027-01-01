@@ -25,7 +25,6 @@ import binascii
 import bisect
 import posixpath
 import re
-import shlex
 import tomllib
 from collections.abc import Iterator
 from typing import Any
@@ -34,6 +33,7 @@ import yaml
 from packaging.requirements import InvalidRequirement, Requirement
 from packaging.utils import canonicalize_name
 
+from spellwarden_scan import split_words
 from spellwarden_scan._json import Obj, Refused, load_json
 from spellwarden_scan.model import Dependency, ManifestRead, PinnedArchive
 from spellwarden_scan.versions import semver_key
@@ -539,7 +539,8 @@ def _requirement(found: _Collector, text: str, line: int | None) -> None:
 
 
 _PATH_OR_URL = re.compile(r"^(\.|/|~|[A-Za-z]:[\\/]|[a-z][a-z0-9+.-]*://|file:|git\+)")
-_COMMENT = re.compile(r"(^|\s+)#.*$")  # pip's `COMMENT_RE` (`req_file.py`): `match` is a comment line, `sub` cuts a comment
+# pip's `COMMENT_RE` (`req_file.py`), `(^|\s+)#.*$`, in linear time: the white space before the `#` is left to `strip`
+_COMMENT = re.compile(r"(?:^|(?<=\s))#.*$")
 # The options pip reads in a requirements file (`req_file.SUPPORTED_OPTIONS` and `SUPPORTED_OPTIONS_REQ`, pip 24), long name ->
 # whether it takes a value; the short names and the alias are their long names'. Review osv M3: a long name may be written as
 # any prefix that names one option only, as `optparse` reads it.
@@ -558,7 +559,7 @@ def _logical_lines(text: str) -> Iterator[tuple[int, str]]:
     pending: list[str] = []
     first = 0
     for number, raw in enumerate(text.splitlines(), start=1):
-        comment = _COMMENT.match(raw) is not None
+        comment = raw.lstrip().startswith("#")
         if not raw.endswith("\\") or comment:
             if pending:
                 pending.append(" " + raw if comment else raw)
@@ -583,12 +584,12 @@ def _pip_option(word: str) -> str | None:
 
 
 def _option_line(options: str) -> list[tuple[str, str]] | None:
-    """`(long option, value)` of each option of a requirements file's option line, read as pip reads it: split with `shlex`,
+    """`(long option, value)` of each option of a requirements file's option line, read as pip reads it: split as `shlex` does,
     a long option by any prefix that names one, a value after `=` or in the next word, a short option's value attached
     (`-rfile`) or in the next word; a word that is no option is left over, as pip leaves it. None when pip would refuse the
     line (a quote not closed, an option it does not know or that is ambiguous, a missing value, a value given to a flag)."""
     try:
-        words = shlex.split(options)
+        words = split_words.split(options)
     except ValueError:
         return None
     found: list[tuple[str, str]] = []

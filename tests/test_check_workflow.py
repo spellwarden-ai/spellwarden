@@ -34,6 +34,16 @@ def test_the_parts_are_all_there_and_each_runs_the_whole_suites_share(name, runn
     assert ("matrix.part == 1", "uv run --locked ruff check src tests benchmarks") in runs and ("matrix.part == 1", "uv build") in runs
 
 
+def test_the_parts_of_the_python_pre_release_are_all_there():
+    """Nothing sums this job up, because it may fail: a part too few would show nowhere."""
+    job = JOBS["test-3-15"]
+    parts = job["strategy"]["matrix"]["part"]
+    assert parts == list(range(1, len(parts) + 1)) and job["strategy"] == {"fail-fast": False, "matrix": {"part": parts}}
+    (step,) = [step for step in job["steps"] if "pytest" in step.get("run", "")]
+    assert step["env"] == {SHARD_VARIABLE: "${{ matrix.part }}/" + str(len(parts))} and "if" not in step
+    assert step["run"] == 'uv run --locked pytest -q -m "not slow"' and job["name"] == f"test-3-15 (${{{{ matrix.part }}}} of {len(parts)})"
+
+
 @pytest.mark.parametrize("name", ["check-os", "check"])
 def test_the_required_checks_keep_their_names_and_pass_only_when_every_part_passed(name):
     job = JOBS[name]

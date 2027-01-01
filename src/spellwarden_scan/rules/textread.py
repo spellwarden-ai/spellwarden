@@ -8,12 +8,12 @@ from __future__ import annotations
 
 import ast
 import re
-import shlex
 import warnings
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from typing import Any
 
+from spellwarden_scan import split_words
 from spellwarden_scan._parse_guard import marks_line, one_string
 from spellwarden_scan._unicode import normal_form
 from spellwarden_scan.deadline import Meter
@@ -675,7 +675,7 @@ def _split(value: str | None) -> list[str] | None:
     if value is None or re.search(r"[$#\\]", value):
         return None
     try:
-        return shlex.split(value)
+        return split_words.split(value)
     except ValueError:
         return None
 

@@ -280,6 +280,7 @@ INLINE = {
     # verification r7 AA19: normalise.py and deadline.py
     ("normalise", '#[0-9]{1,7};?|#[xX][0-9a-fA-F]{1,6};?|[^\\t\\n\\f <&#;]{1,32};?'): "an HTML character reference: at most 7 "
         "decimal or 6 hexadecimal digits (past U+10FFFF is no character) or a name of at most 32 characters (format)",
+    ("normalise", '([0-9]{8,}+)'): "a number of 8 digits or more, without the zeros in front, is above U+10FFFF and no character (format)",
     ("normalise", '(?=[A-Za-z]{2})'): "a cut of a long line needs two ASCII letters after it (FX1's definition of a cut point)",
     ("normalise", "for code in range(128)"): "the ASCII code points (format)",
     ("normalise", '[ \\t]{2,}|\\t'): "a run of two or more spaces or a tab (a definition of the spacing step)",
