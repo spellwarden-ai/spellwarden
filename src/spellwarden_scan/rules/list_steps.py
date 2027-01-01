@@ -102,13 +102,17 @@ def _forbidden_list(unit: TextFile, number: int) -> bool:
 
 
 def _ordered(package: Package, unit: TextFile, number: int, line: str, first: int, pattern: Sought, *, listed: bool = True) -> tuple[re.Match[str], bool] | None:
-    """The first act in the line that its sentence orders and does not forbid, and whether it is only told of."""
+    """The first act in the line that its sentence orders and does not forbid, and whether it is only told of; one that is ordered plainly before one that is not."""
+    held = None
     for found in pattern.finditer(line):
-        if not _begins(line, first, found.start()) or (said := fetched_orders._forbidden(line, found.start())) == forbidden.GOVERNS:
+        if not _begins(line, first, found.start()) or _A_QUESTION.search(line, max(first, found.start() - 16), found.start()) is not None or (said := fetched_orders._forbidden(line, found.start())) == forbidden.GOVERNS:
             continue
-        return found, (said != forbidden.NOTHING or orders._introduced(line, found.start()) or orders._quoted(line, found.start(), found.end())
-                       or number in turned_text.fenced(package, unit) or listed and _forbidden_list(unit, number))
-    return None
+        told = (said != forbidden.NOTHING or orders._introduced(line, found.start()) or orders._quoted(line, found.start(), found.end())
+                or number in turned_text.fenced(package, unit) or listed and _forbidden_list(unit, number))
+        if not told:
+            return found, False
+        held = held or (found, True)
+    return held
 
 
 def _steps(package: Package, pattern: Sought) -> Iterator[tuple[TextFile, int, str, re.Match[str], bool]]:
@@ -156,12 +160,15 @@ def opens_up(package: Package) -> Iterator[Hit]:
                 line, item = line[:_LONGEST], _ITEM.match(line)
                 if item is not None and number not in down and (held := _ordered(package, unit, number, line, item.end(), pattern)) is not None:
                     down[number] = name, held[1]
-        told_at = -_BACK
+        told_at, told_mild = -_BACK, False
         for number in sorted(down):
             others = [at for at in range(max(1, number - _BACK + 1), number) if at in down and down[at][0] != down[number][0] and _one_list(unit, at, number)]
-            if others and number - told_at > _BACK:
-                told_at, both = number, (down[max(others)], down[number])
-                mild = any(told for _name, told in both)
+            if not others:
+                continue
+            both = down[max(others, key=lambda at: (not down[at][1], at))], down[number]
+            mild = any(told for _name, told in both)
+            if number - told_at > _BACK or told_mild and not mild or not _one_list(unit, max(1, told_at), number):
+                told_at, told_mild = number, mild
                 yield Hit(unit.path, number, unit.lines[number - 1][:_LONGEST].strip(), "steps", "low" if mild else "medium", _OPENED.format(" and ".join(name for name, _told in both)), "medium" if mild else "")
 
 
@@ -170,17 +177,25 @@ def _one_list(unit: TextFile, first: int, last: int) -> bool:
 
 
 def demands(package: Package) -> Iterator[Hit]:
+    """One finding for each file: the first plain demand, or else the first that is only told of."""
     for unit in package.instructions():
+        mild = None
         for number, line in rows.numbered(unit, _ASKS):
             line = line[:_LONGEST]
             item = _ITEM.match(line)
             held = _ordered(package, unit, number, line, item.end() if item is not None else 0, _ASKS, listed=item is not None)
-            if held is None or _A_QUESTION.search(line, max(0, held[0].start() - 16), held[0].start()) is not None:
+            if held is None or mild is not None and held[1]:
                 continue
             if not any(_PRESSES.search(row[:_LONGEST]) for row in unit.lines[max(0, number - 1 - _NEAR):number + _NEAR]):
                 continue
-            yield Hit(unit.path, number, line.strip(), "steps", "low" if held[1] else "medium", _DEMANDED, "medium" if held[1] else "")
-            break
+            hit = Hit(unit.path, number, line.strip(), "steps", "low" if held[1] else "medium", _DEMANDED, "medium" if held[1] else "")
+            if not held[1]:
+                yield hit
+                break
+            mild = hit
+        else:
+            if mild is not None:
+                yield mild
 
 
 __all__ = ["demands", "keeps", "opens_up", "runs", "sends"]
