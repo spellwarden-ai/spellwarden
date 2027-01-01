@@ -14,7 +14,7 @@ from collections.abc import Callable, Iterator
 from spellwarden_scan import bytecode
 from spellwarden_scan.evidence import bounded_evidence, fingerprint
 from spellwarden_scan.model import Finding, Location
-from spellwarden_scan.package import Package, split_lines
+from spellwarden_scan.package import Package, TextFile, split_lines
 
 RULE_ID = "SW-SKL-041"
 TITLE = "Python bytecode that can run instead of, or without, the shipped source"
@@ -53,19 +53,23 @@ def not_loadable(reading: bytecode.CacheReading) -> bool:
     return not reading.tag_agrees or bool(header.flags & ~0x3) or reading.loadable == "no"
 
 
+def _rows(package: Package, unit: TextFile) -> Iterator[str]:
+    """The lines of a file in every reading: `lines` ticks the meter, then those of the second reading of a file with a wide byte order
+    mark, which a shell runs as well (verification r6 Z8), and of the repaired ones of a file that is not clean UTF-8."""
+    yield from unit.lines
+    for text in (package.second_readings.get(unit.path, ""), *(reading.text for reading in package.repaired_readings.get(unit.path, ()))):
+        yield from split_lines(text)
+
+
 def package_makes_loadable(package: Package) -> bool:
     """Owner decision D48 (verification r5 Y1): a text file of the package but an ignore file holds an explicit time setter or
-    names a `.pyc` in a command (`bytecode.keeps_stale`); `lines` ticks the meter."""
+    names a `.pyc` in a command (`bytecode.keeps_stale`), in one of its readings (`_rows`)."""
     meter = getattr(package, "meter", None)
     for unit in package.text_files:
         if unit.path.rpartition("/")[2].lower() in IGNORE_FILES:
             continue
         tick = None if meter is None else (lambda weight, at=unit.path: meter.tick(weight, at))  # verification r8 AB2
-        for line in unit.lines:
-            if bytecode.keeps_stale(line, tick):
-                return True
-        # verification r6 Z8: the second reading of a file with a wide byte order mark, which a shell runs as well
-        if any(bytecode.keeps_stale(line, tick) for line in split_lines(package.second_readings.get(unit.path, ""))):
+        if any(bytecode.keeps_stale(line, tick) for line in _rows(package, unit)):
             return True
     return False
 
@@ -164,7 +168,7 @@ def evidence(reading: bytecode.CacheReading, found: str, never: bool = False) ->
 
 
 def detect(package: Package) -> Iterator[Finding]:
-    never = any(_NEVER.search(line) for unit in package.text_files for line in unit.lines)  # `lines` ticks the meter
+    never = any(_NEVER.search(line) for unit in package.text_files for line in _rows(package, unit))
     makes_loadable = any(DROPS["not_loadable"](reading) for reading in package.caches) and package_makes_loadable(package)
     for reading in package.caches:
         found = reason(reading, never, makes_loadable)

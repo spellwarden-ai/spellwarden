@@ -239,8 +239,9 @@ class LintNote(_Model):
 class ScanNotice(_Model):
     """1.33.0 (skill recall spec 7.4, 8.3a, D41): a notice the engine gives about a package it judged, never a finding:
     `code` is `bytecode_not_judged`, `archive_members_not_read`, `document_text_not_read` (D41), `binary_named_as_text`
-    (verification r6 Z9), `text_read_with_errors` (the security review of the patch round of verification r6) or
-    `archive_not_read` (1.45.0: archives of a format the scanner does not open, so what they hold was not judged);
+    (verification r6 Z9), `text_read_with_errors` (the security review of the patch round of verification r6),
+    `archive_not_read` (1.45.0: archives of a format the scanner does not open, so what they hold was not judged) or
+    `text_not_clean_utf8` (the files that are not clean UTF-8, judged in repaired readings too);
     `path` the file it concerns (a package path, never an internal path) or ""; `message` plain text."""
     code: str
     path: str
@@ -312,10 +313,13 @@ class SkillScanResult(_Model):
     programs_unread: tuple[str, ...] = ()
     # 2.0.0: what the skill can do, when the caller asked for it; written by `to_dict` only when set
     capabilities: SkillCapabilities | None = None
+    # the files that are not clean UTF-8 and were judged in repaired readings too, as the notice `text_not_clean_utf8` names them,
+    # so that a caller with many packages can name them in one notice; written by `to_dict` only when set
+    not_clean_utf8: tuple[str, ...] = ()
 
     def to_dict(self) -> dict:
         data = _without_empty_incomplete(_Model.to_dict(self))
-        for key in ("notices", "on_disk", "unlisted", "programs_unread", "capabilities"):
+        for key in ("notices", "on_disk", "unlisted", "programs_unread", "capabilities", "not_clean_utf8"):
             if not data.get(key):
                 data.pop(key, None)
         return data
@@ -840,4 +844,4 @@ _TUPLE_FIELDS = frozenset({"problems", "grant_types_supported", "deprecated_feat
                            "unsigned_members", "lists_read", "lists_cut", "lists_doubtful", "entries_unsettled", "lists_apart",
                            "other_instructions", "schemas_dropped", "schemas_unreadable", "aliases",
                            "includes", "not_read", "rules",
-                           "names", "unread", "notes"})  # review osv M5, m7
+                           "names", "unread", "notes", "not_clean_utf8"})  # review osv M5, m7

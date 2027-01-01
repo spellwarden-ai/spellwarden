@@ -15,6 +15,7 @@ from collections.abc import Mapping
 from datetime import UTC, datetime, time
 
 from spellwarden_scan import attestation as att
+from spellwarden_scan.package import NOT_CLEAN
 from spellwarden_scan.sigbundle import BUNDLE_MAX_BYTES
 
 from spellwarden_cli import (
@@ -350,6 +351,8 @@ def run_verify(args: argparse.Namespace, env: dict[str, str]) -> Result:
             [(row.finding.location.path, row.finding.fail_severity(), counts) for row, counts in outside], args.fail_on,
             sum(row.suppressed for row, _counts in outside))
         result.notices.append(("findings_outside_items", "", text))
+    # which files of the scan are not clean UTF-8, and then, in a notice of their own, which of the ignored ones
+    result.notices.extend((notice.code, notice.path, notice.message) for notice in report.notices if notice.code == NOT_CLEAN)
     result.notices.extend((notice.code, notice.path, notice.message) for notice in ignored.notices)
     return result
 

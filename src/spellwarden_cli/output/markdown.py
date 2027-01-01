@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING
 
 from spellwarden_scan.capabilities import in_words
 from spellwarden_scan.gate import GATE_REASONS
+from spellwarden_scan.package import NOT_CLEAN
 
 from spellwarden_cli import can_do, escape, instruction_files, presets, skill_verdicts
 from spellwarden_cli.output import agents as agent_view
@@ -61,6 +62,7 @@ MARKER = "<!-- spellwarden-scan -->"
 MAX_CHARS = 60_000
 MAX_ROWS = 25
 CELL_MAX = 200
+NOT_CLEAN_MAX = 2000  # the sentence that names the files that are not clean UTF-8, which leaves the findings below it their room
 ERROR_FIX_MAX = 1000  # a connected error says what to fix: it is not cut at a table cell's length
 # 1.24.0: nor is the error of a scan that reached `--time-limit`, whose message ends with the way out; 1.46.0: nor that of a
 # submodule or a nested repository, whose message does too
@@ -342,12 +344,12 @@ def _errors(report: Report) -> list[str]:
     return lines + [""]
 
 
-def _named(message: str) -> str:
+def _named(message: str, limit: int = CELL_MAX) -> str:
     """The words of a notice that ends in a list of names (its count stands before them), cut between two names."""
-    if len(message) <= CELL_MAX:
+    if len(message) <= limit:
         return message
     rest = ", and more in the JSON report"
-    head, comma, _name = message[:CELL_MAX - len(rest) + 2].rpartition(", ")
+    head, comma, _name = message[:limit - len(rest) + 2].rpartition(", ")
     return head + rest if comma and ": " in head else _short(message)  # one name longer than the line is cut as any text is
 
 
@@ -659,6 +661,9 @@ def render(report: Report, links: MarkdownLinks = LOCAL_LINKS) -> str:
     for notice in report.notices:  # 1.37.0: this report lists no such notice, and what was not looked up must not look clean
         if notice.code in ADVISORY_NOTICES:
             lines += [escape.markdown(notice.message[:1].upper() + notice.message[1:] + "."), ""]
+    for notice in report.notices:
+        if notice.code == NOT_CLEAN:
+            lines += [escape.markdown(_named(notice.message, NOT_CLEAN_MAX) + "."), ""]
     section = connected_section(report)
     if section:
         lines.append(section)

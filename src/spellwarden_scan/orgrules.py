@@ -769,6 +769,8 @@ class OrgRuleDetector:
     # Each unit is a thunk returning the finding or None, so the meter is read before the unit's work.
 
     def _selected(self, package: Package, path: str) -> bool:
+        if package.own_paths is not None and path not in package.own_paths:
+            return False  # a further reading of other files: this one was read in the first
         prefix = f"{package.root}/" if package.root else ""
         relative = path[len(prefix):] if prefix and path.startswith(prefix) else path
         return glob_match(relative, self.files)

@@ -739,6 +739,57 @@ _NAMED_LINE = 4000  # characters; a longer line keeps its severity
 _NAMED_TIMES = 6  # lines of a file with the same characters by themselves in quotes: more could be a row of signs
 
 
+_MADE_BY_A_REPAIR = ("dropped", "windows-1252")  # the kinds of reading in which characters stand together that do not in the file
+
+
+# Text in UTF-8: its ASCII characters, and the longer ones as they are well formed (no overlong one and no surrogate)
+_UTF_8_TEXT = re.compile(rb"(?:[\t\n\r\x20-\x7e]|[\xc2-\xdf][\x80-\xbf]|\xe0[\xa0-\xbf][\x80-\xbf]|[\xe1-\xec\xee\xef][\x80-\xbf]{2}"
+                         rb"|\xed[\x80-\x9f][\x80-\xbf]|\xf0[\x90-\xbf][\x80-\xbf]{2}|[\xf1-\xf3][\x80-\xbf]{3}|\xf4[\x80-\x8f][\x80-\xbf]{2})+")
+
+
+def _without_plain_text(line: str, codec: str) -> str:
+    """A row of a reading as UTF-16 without the stretches whose bytes are text in UTF-8, where eight or more of their characters are
+    letters of some kind. So `a ` and `d ` are no hidden character there, and a row of hidden ones stays."""
+
+    def blank(run: re.Match[bytes]) -> bytes:
+        begin, end = (run.start() + 1) // 2 * 2, run.end() // 2 * 2
+        held = data[begin:end].decode(codec, errors="replace")
+        if sum(unicodedata.category(char) != "Cf" and _HIDDEN_SINGLE_RE.match(char) is None for char in held) < 8:
+            return run.group()
+        return data[run.start():begin] + " ".encode(codec) * ((end - begin) // 2) + data[end:run.end()]
+
+    data = line.encode(codec, errors="surrogatepass")
+    return _UTF_8_TEXT.sub(blank, data).decode(codec, errors="replace")
+
+
+def _of_plain_text(reading: SecondView, finding: Finding) -> bool:
+    """Whether every hidden character of the finding's row in a reading as UTF-16 is two characters of plain text."""
+    unit, number = reading.file_at(finding.location.path), finding.location.line
+    if unit is None or number is None or not 0 < number <= len(unit.lines):
+        return False
+    line = unit.lines[number - 1]
+    return bool(hidden_characters(line)) and any(not hidden_characters(_without_plain_text(line, codec)) for codec in ("utf-16-le", "utf-16-be"))
+
+
+def _of_the_file_itself(detect: Callable[[Package], Iterator[Finding]]) -> Callable[[Package], Iterator[Finding]]:
+    """SW-SKL-002 judges single characters and what stands beside each. Where the bytes that are not UTF-8 were left out or made letters
+    of Windows-1252, what stands beside one can come from the repair, so nothing is said of these readings or of a view of them, nor of
+    a file that stands in one of them beside a text in UTF-16. A file that is read as UTF-16 for a stretch of it can be plain text
+    elsewhere, and nothing is said of what two letters of that make."""
+    @functools.wraps(detect)
+    def read(package: Package) -> Iterator[Finding]:
+        for reading in (package, getattr(package, "origin", None)):
+            if isinstance(reading, SecondView):
+                if reading.kind in _MADE_BY_A_REPAIR:
+                    return iter(())
+                stands = reading.stands
+                return (finding for finding in detect(package) if (kind := stands.get(finding.location.path)) not in _MADE_BY_A_REPAIR
+                        and not (kind == "utf-16" and _of_plain_text(reading, finding)))
+        return detect(package)
+    return read
+
+
+@_of_the_file_itself
 @_also("SW-SKL-002")
 def _skl_002(package: Package) -> Iterator[Finding]:
     for unit in package.instructions():
@@ -1142,16 +1193,17 @@ _LOADER_BLOCKS = {"js": "javascript", "javascript": "javascript", "mjs": "javasc
 
 def _loader_findings(package: Package, reported: set[tuple[str, int]]) -> Iterator[Finding]:
     """1.49.0: a payload decoded on one line and run on another (`loaders`, `shell_loaders`), in the skill's scripts and code blocks
-    and in the dependency folders the caller read for this alone (`Package.vendored`). The normalised views are not read: the
-    text of a program is what its interpreter reads."""
-    if not in_full(package) or isinstance(package, SecondView):
+    and in the dependency folders the caller read for this alone (`Package.vendored`, which a view does not hold). The normalised
+    views are not read: the text of a program is what its interpreter reads. The repaired readings of a file that is not clean UTF-8
+    are, without the files beside it, and the other reading of a file with a byte order mark is not."""
+    if not in_full(package) or isinstance(package, SecondView) and package.kind == "marked":
         return
     units = itertools.chain(
         ((unit.path, unit.text, _program(unit), 1) for unit in package.text_files),
         ((block.path, block.text, _program(block), block.first_line) for block in package.code_blocks),
         ((path, text, grammar, 1) for path, text, grammar in package.vendored))
     for path, text, program, first in units:
-        if not program:
+        if not program or package.own_paths is not None and path not in package.own_paths:
             continue
         lines: tuple[str, ...] | None = None
         try:
@@ -2023,6 +2075,14 @@ def _command_destructive(text: str) -> bool:
     return any(_segment_destructive(segment) for segment in _command_segments(text))
 
 
+def _with_the_prose(package: Package) -> Package:
+    """The reading whose prose speaks for a command of `package`. A normalised view has that of the text it was made from. A repaired
+    reading of a page has its own: what only another reading says of a command does not speak for it."""
+    if isinstance(package, SecondView) and package.kind != "marked":
+        return package
+    return getattr(package, "origin", package)
+
+
 def _window_above(package: Package, unit: TextFile | CodeBlock) -> list[str]:
     """T10c: the three non-blank lines directly above the opener of a fenced block, read from the file as written, for a block
     of an eligible Markdown file (`context.markdown_index`: never a script file, so never the prose of an executable Markdown
@@ -2032,7 +2092,7 @@ def _window_above(package: Package, unit: TextFile | CodeBlock) -> list[str]:
     read once."""
     if not isinstance(unit, CodeBlock):
         return []
-    origin = getattr(package, "origin", package)
+    origin = _with_the_prose(package)
     first = unit.first_line
     if origin is not package and not (package.original_line(unit.path, first) == first
                                       and package.original_line(unit.path, first - 1) == first - 1):
@@ -2077,7 +2137,7 @@ _FENCE = re.compile(r"\s*(?:```|~~~)")
 def _prose_above(package: Package, path: str, number: int) -> list[str]:
     """The three nearest rows with text above a command of a page (the command's own row too, when it stands in the prose): none out of another code
     block, out of a comment of the page, of a file that is run, or for a decoded text, whose rows are not those of the file."""
-    origin = getattr(package, "origin", package)
+    origin = _with_the_prose(package)
     unit = origin.file_at(path)
     if unit is None or not package._is_markdown(path) or unit.mode_script or path in package.executable_paths or unit.text.startswith("#!"):
         return []

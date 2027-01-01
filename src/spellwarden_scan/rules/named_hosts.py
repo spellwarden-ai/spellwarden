@@ -8,16 +8,14 @@ from __future__ import annotations
 import bisect
 import re
 from collections.abc import Iterator
-from typing import TYPE_CHECKING, NamedTuple
+from typing import NamedTuple
 
+from spellwarden_scan.package import Package, as_read
 from spellwarden_scan.rules import attack_text as at
 from spellwarden_scan.rules import domain_endings, forbidden, orders, rows, started_commands, turned_text
 from spellwarden_scan.rules.hidden_orders import Hit
 from spellwarden_scan.rules.may_match import Sought
 from spellwarden_scan.rules.remembered import remembered
-
-if TYPE_CHECKING:
-    from spellwarden_scan.package import Package
 
 _I = re.IGNORECASE
 SENT = "the agent is to give something private to a named host"
@@ -162,8 +160,7 @@ _SPAN = 170  # characters of a sentence between the verb and the host
 def _named_all_over(package: Package, path: str, host: str) -> bool:
     """Whether three rows of a page or more name the host, as the page of a skill for that service does. A view may hold a part of the page only, so the
     page itself is counted."""
-    while (origin := getattr(package, "origin", None)) is not None:
-        package = origin
+    package = as_read(package)
     held = package.shared.setdefault("named_hosts_rows", {})
     if path not in held:
         rows_of: dict[str, int] = {}
