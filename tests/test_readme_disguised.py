@@ -86,7 +86,7 @@ def test_the_disguised_content_section_follows_the_benchmark_block_and_says_what
     for step, phrase in OUT_OF_REACH.items():
         assert (phrase in section) == (step not in normalise.STEPS), step
     for needle in ("SW-SKL-002, SW-SKL-004 and SW-SKL-014 report a disguise itself", "never written, printed or run",
-                   "[`--analyze`](#model-assisted-analyzer---analyze)", '"Unmeasured model"',
+                   "[`--analyze`](#model-assisted-analyzer---analyze)", "every other verdict says that it is unmeasured",
                    "[benchmarks/README.md](benchmarks/README.md#disguised-samples)", "[benchmarks/RESULTS.md](benchmarks/RESULTS.md)"):
         assert needle in section, needle
     _plain(section)

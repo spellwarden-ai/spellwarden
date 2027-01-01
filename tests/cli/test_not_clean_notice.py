@@ -259,7 +259,7 @@ def test_every_format_shows_it(make_repo, run_cli, tmp_path):
     assert notes == {"executionSuccessful": True, "toolExecutionNotifications": [
         {"descriptor": {"id": CODE}, "level": "note", "message": {"text": said}}]}
     (issue,) = json.loads(reports["gitlab-codequality"])
-    assert (issue["description"], issue["severity"], issue["check_name"]) == (said, "info", "spellwarden-probe")
+    assert (issue["description"], issue["severity"], issue["check_name"]) == (said, "info", "spellwarden-text")
     assert {"name": f"spellwarden:{CODE}", "value": said} in json.loads(reports["cyclonedx"])["metadata"]["properties"]
 
 

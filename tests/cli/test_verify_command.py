@@ -166,7 +166,7 @@ def test_a_statement_older_than_the_age_is_stale(world, run_cli):
     assert verify(run_cli, repo, directory, keys, "--max-age", "30")[0] == 0
     code, report = verify(run_cli, repo, directory, keys, "--max-age", "0", "--as-of", "2026-12-25")
     assert code == 3 and set(statuses(report).values()) == {"stale"}
-    code, report = verify(run_cli, repo, directory, keys, "--min-rules-version", "2027.01.01")
+    code, report = verify(run_cli, repo, directory, keys, "--min-rules-version", "2999.01.01")
     assert code == 3 and set(statuses(report).values()) == {"stale"}
 
 

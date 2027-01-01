@@ -1,4 +1,5 @@
-"""The current release is 2.2.0, which judges the files a skill uses in folders that a listing leaves out (rules version 2026.12.31, 93 rules);
+"""The current release is 2.3.0, which reads more ways of asking for a harmful act and of writing one, judges text that is not clean UTF-8 in repaired readings,
+names the dependency folders a scan left out and has a short form of the model review (rules version 2027.01.02, 93 rules); 2.2.0 judges the files a skill uses in folders that a listing leaves out (rules version 2026.12.31, 93 rules);
 2.1.0 scans long skills faster and let SW-A2A-014 pass the joiner of Persian and Hindi (rules version 2026.12.30, 93 rules); 2.0.0 adds rules for attacks and settings, a verdict for each skill, the capabilities of a skill, second opinions
 and following references (rules version 2026.12.28, 93 rules); 1.49.0 follows a hidden payload over several lines and into a skill's dependency folders (SW-SKL-004) and
 reads an order to run a command on installation (SW-SKL-001; rules version 2026.12.27, 81 rules); 1.48.0 reads agent cards whose requirements
@@ -78,9 +79,9 @@ PYPROJECT = Path(__file__).resolve().parents[1] / "pyproject.toml"
 
 
 def test_the_versions():
-    assert __version__ == "2.2.0"
+    assert __version__ == "2.3.0"
     assert tomllib.loads(PYPROJECT.read_text(encoding="utf-8"))["project"]["version"] == __version__
-    assert RULES_VERSION == "2026.12.31"
+    assert RULES_VERSION == "2027.01.02"
     assert len(RuleSet.baseline()) == RULE_COUNT
 
 
