@@ -169,8 +169,8 @@ def launch_of(found: Discovery, item: str, root: str, environ: Mapping[str, str]
         if line.lock is not None:  # 1.31.0 review m4: the pin goes where the guard reads it, or not at all
             if distant_links.named_away(os.path.join(root, line.lock), root):
                 raise ApprovalError(f"{item}: the guard line's --lock leads to another computer; leave it out and approve again")
-            named = os.path.realpath(os.path.join(root, line.lock))
-            written_to = os.path.realpath(os.path.join(root, LOCK_FILE))
+            named = distant_links.real(os.path.join(root, line.lock))
+            written_to = distant_links.real(os.path.join(root, LOCK_FILE))
             if os.path.normcase(named) != os.path.normcase(written_to):
                 raise ApprovalError(f"{item}: the guard line's --lock names {named}, and the approval writes {written_to}; "
                                     "the guard would never read the pin. Point --lock at that file (in Cursor "

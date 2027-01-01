@@ -146,7 +146,7 @@ def _named(paths: tuple[str, ...]) -> str:
 def _inside(target: str, folder: str) -> bool:
     """Whether the file `target` would lie in the folder `folder` (as written or with every link resolved)."""
     for left, right in ((os.path.abspath(target), os.path.abspath(folder)),
-                        (os.path.realpath(target), os.path.realpath(folder))):
+                        (distant_links.real(target), distant_links.real(folder))):
         try:
             if os.path.commonpath([left, right]) == right:
                 return True

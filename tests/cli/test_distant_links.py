@@ -7,6 +7,7 @@ import builtins
 import json
 import ntpath
 import os
+import random
 import sys
 
 import pytest
@@ -168,7 +169,7 @@ def test_the_options_that_are_asked_for(repo, monkeypatch):
                 named.add(action.dest)
     assert named - distant_links.NO_PATHS == {
         "path", "output", "config", "baseline", "osv_db", "osv_cache", "save_attestations", "analyze_cache", "advisories_cache",
-        "attestations", "trusted_statement", "keys", "write", "report", "body", "directory", "finding_path"}
+        "attestations", "trusted_statement", "keys", "write", "report", "body", "directory"}
     for name in ("scan", "high", "json", "Team"):
         link(repo / name, AWAY)
     monkeypatch.chdir(repo)
@@ -258,7 +259,7 @@ ROWS = {f"row/{number}": str(number + 1) if number < 39 else "." for number in r
 @pytest.mark.usefixtures("_windows")
 @pytest.mark.parametrize("links, found", [
     # a `..` behind a link: on disk it leads to the folder above the link's end, on paper to the one the link stands in
-    ({"repo/in": "../far/deep", "repo/l": "in/../x", "far/x": AWAY}, "l"), ({"repo/in": "../far/deep", "repo/l": "in/../../y", "y": AWAY}, "l"),
+    ({"repo/in": "../far/deep", "repo/l": "in/../x", "far/x": AWAY}, "l"), ({"repo/in": "../far/deep/er", "repo/l": "in/../../y", "y": AWAY}, "l"),
     ({"repo/in": "../far/deep", "repo/l": "in/../../far/z"}, None),
     # a folder whose name begins with that of the scanned one, and two that differ in the case of a letter or for `normcase`
     ({"repo/l": "../repo2", "repo2/x": AWAY}, "l/x"), pytest.param({"repo/l": "../Repo", "Repo/x": AWAY}, "l/x", marks=ONE_FOLDER),
@@ -268,10 +269,10 @@ ROWS = {f"row/{number}": str(number + 1) if number < 39 else "." for number in r
     # what the usual calls of Windows make another name of, and a path from a folder that only the program knows
     ({"repo/l": "../far/x "}, "l"), ({"repo/l": "../far/x."}, "l"), ({"repo/l": "../far/x./y"}, "l"), ({"repo/l": ".../y"}, "l"),
     pytest.param({"repo/l": "C:..\\far\\x"}, "l", marks=MADE_WHOLE), pytest.param({"repo/l": "C:"}, "l", marks=MADE_WHOLE), ({"repo/l": "./../far/.x/y.z"}, None),
-    ({"repo/l": "../far/x::$INDEX_ALLOCATION"}, "l"), ({"repo/l": "../far/x:$I30:$INDEX_ALLOCATION/y"}, "l"),
+    ({"repo/.#notes.md": "me@host.123:1700000000", "repo/lock": "127.0.0.1:+4242"}, None),  # what Emacs and Firefox leave, made on Linux
 ], ids=str)
 def test_where_small_sets_of_links_lead(tmp_path, links, found):
-    for folder in ("repo", "far/deep"):
+    for folder in ("repo", "far/deep/er"):
         (tmp_path / folder).mkdir(parents=True)
     for place, target in links.items():
         (tmp_path / place).parent.mkdir(parents=True, exist_ok=True)
@@ -323,9 +324,91 @@ def test_a_program_that_is_such_a_link_is_passed_over(tmp_path, monkeypatch):
     (tmp_path / "two" / "git").chmod(0o755)
     link(tmp_path / "one" / "git", AWAY)
     real = os.path.isfile
-    monkeypatch.setattr(os.path, "isfile", lambda path: pytest.fail(f"followed {path}") if "one" in str(path) else real(path))
+    monkeypatch.setattr(os.path, "isfile", lambda path: pytest.fail(f"followed {path}") if f"{os.sep}one{os.sep}" in str(path) else real(path))
     monkeypatch.setenv("PATH", os.pathsep.join(str(tmp_path / folder) for folder in ("one", "two")))
     assert files.find_git("linux") == str(tmp_path / "two" / "git")
+
+
+@pytest.fixture
+def packages(tmp_path):
+    """The folders of pnpm, with a link that leads nowhere from where it stands, and elsewhere from the name it is reached by."""
+    deep = tmp_path / "skills" / "a" / "node_modules" / ".pnpm" / "b@1" / "node_modules" / "b"
+    deep.mkdir(parents=True)
+    (tmp_path / "skills" / "beside").mkdir()
+    (tmp_path / "skills" / "a" / "SKILL.md").write_text("---\nname: a\ndescription: Formats a table.\n---\nRun `node node_modules/b/index.js`.\n", encoding="utf-8")
+    os.symlink(AWAY, tmp_path / "skills" / "beside" / "far", target_is_directory=True)
+    os.symlink(os.path.join(".pnpm", "b@1", "node_modules", "b"), tmp_path / "skills" / "a" / "node_modules" / "b", target_is_directory=True)
+    os.symlink(os.path.join("..", "..", "..", "beside", "far"), deep / "index.js")
+    return tmp_path / "skills" / "a"
+
+
+@pytest.mark.usefixtures("_windows")
+def test_a_link_that_leads_nowhere_counts_from_the_folder_it_stands_in(packages):
+    there = os.path.realpath(packages / "node_modules" / ".pnpm" / "b@1")
+    assert distant_links.found_in(str(packages)) is None
+    assert distant_links.real(str(packages / "node_modules" / "b" / "index.js")) == os.path.join(os.path.dirname(there), "beside", "far")
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Python's own reading of links on Windows")
+@pytest.mark.parametrize("words", ["scan", "lock", "hash", "scan --dependency-folders"])
+def test_no_command_asks_for_the_other_computer(packages, monkeypatch, words):
+    asked = []
+    for name in ("_nt_readlink", "_getfinalpathname"):
+        real = getattr(ntpath, name)
+        monkeypatch.setattr(ntpath, name, lambda path, real=real: (asked.append(str(path)), real(path))[1])
+    command, *options = words.split()
+    main.main([command, str(packages), *options])
+    assert asked and not [path for path in asked if "server" in path or "share" in path]
+
+
+@pytest.mark.usefixtures("_windows")
+def test_a_place_is_the_one_that_the_system_names(tmp_path):
+    """Against Python's own answer on this system, which takes such a link from the folder it stands in, for random sets of links."""
+    chance = random.Random(7)
+    for number in range(150):
+        top = tmp_path / str(number)
+        places = [top]
+        for name in "abcd":
+            places.append(chance.choice(places) / name)
+            places[-1].mkdir(parents=True)
+        made = []
+        for name in "stuvwx":
+            folder = chance.choice(places)
+            target = os.path.join(*(chance.choice("abcdstuvwxyz") for _ in range(chance.randint(1, 3))))
+            os.symlink(target, folder / name, target_is_directory=True)
+            made.append(folder / name)
+        for place in [each / tail for each in made for tail in ("", "a", "s/t", "y/z")]:
+            try:
+                os.stat(place)
+            except FileNotFoundError:
+                pass
+            except OSError:  # a loop: each system has a name of its own for it
+                continue
+            if sys.platform == "linux":
+                assert distant_links.real(str(place)) == os.path.realpath(place), place
+
+
+@pytest.mark.usefixtures("_windows")
+def test_a_long_path_and_a_loop_have_an_end(tmp_path):
+    os.symlink("a" + "/b" * 1500, tmp_path / "long")
+    os.symlink("x/y", tmp_path / "x")
+    assert distant_links.real(str(tmp_path / "long" / "c")).endswith("b" + os.sep + "c")
+    assert distant_links.real(str(tmp_path / "x")).startswith(str(os.path.realpath(tmp_path)))
+
+
+@pytest.mark.usefixtures("_windows")
+def test_folders_under_many_names_are_gone_through_once(tmp_path, monkeypatch):
+    """A link to each folder beside it, twenty levels deep: a million ways to the last one."""
+    folder = tmp_path / "repo"
+    folder.mkdir()
+    for _ in range(20):
+        (folder / "a").mkdir()
+        os.symlink("a", folder / "b", target_is_directory=True)
+        folder = folder / "a"
+    asked, real = [], os.scandir
+    monkeypatch.setattr(os, "scandir", lambda path: (asked.append(path), real(path))[1])
+    assert distant_links.found_in(str(tmp_path / "repo")) is None
+    assert len(asked) == 21
 
 
 @pytest.mark.usefixtures("_windows")

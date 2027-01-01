@@ -23,7 +23,7 @@ from collections.abc import Collection, Mapping, Sequence
 # (engine 1.30.1 spec 5.1.2), where `identity.package_hashes` folds them; they stay importable from here as the very same objects
 from spellwarden_scan.identity import DIGEST_HEADER, is_plain_path, link_digest_input
 
-from spellwarden_cli import discover
+from spellwarden_cli import discover, distant_links
 from spellwarden_cli.files import list_files
 from spellwarden_cli.report import Notice
 from spellwarden_cli.settings import Settings
@@ -71,7 +71,7 @@ def _discovered(contents: Mapping[str, bytes], executable: Collection[str], link
                 scope: str) -> dict[str, Notice]:
     """The refusal of each link in `links` that discovery does not accept, by link name."""
     with tempfile.TemporaryDirectory(prefix="swl-", ignore_cleanup_errors=True) as top:
-        top = os.path.realpath(top)
+        top = distant_links.real(top)
         try:
             for key, content in contents.items():
                 path = os.path.join(top, *key.split("/"))

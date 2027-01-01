@@ -50,7 +50,7 @@ from spellwarden_scan import bytecode, containers, normalise, package, page_bloc
 from spellwarden_scan._unicode import normal_form
 from spellwarden_scan.deadline import Deadline
 
-from spellwarden_cli import dependency_folders, paths
+from spellwarden_cli import dependency_folders, distant_links, paths
 from spellwarden_cli.report import Notice
 
 OWN = (".git", "__pycache__")  # folders that only a program fills
@@ -1001,7 +1001,7 @@ class _Reading:
                  selected: Callable[[str], bool], left_out: Callable[[str], bool], nested: Callable[[str], bool],
                  deadline: Deadline | None, top: bool, opened: Callable[[str], bool]) -> None:
         self.skill, self.shown, self.opened = skill, shown, opened
-        self.root, self.given_root = os.path.realpath(root), os.path.abspath(root)
+        self.root, self.given_root = distant_links.real(root), os.path.abspath(root)
         self.budget, self.known, self.selected = budget, known, selected
         self.left_out, self.nested, self.deadline, self.top = left_out, nested, deadline, top
         self.folders: list[_Folder] = []
@@ -1156,7 +1156,7 @@ class _Reading:
                 continue
             inner = path[len(self.shown) + 1:] if self.shown else path
             place = os.path.join(self.skill, *inner.split("/"))
-            if dependency_folders.inside(os.path.realpath(place), self.root):  # the listing judges a link that leaves it
+            if dependency_folders.inside(distant_links.real(place), self.root):  # the listing judges a link that leaves it
                 opened = self.opened_above(path)[0]
                 self.judge(path, place, opened or self.shown or ".", path[len(opened) + 1:] if opened else inner, counted=False)
 
@@ -1272,10 +1272,10 @@ class _Reading:
 
     def walk(self, folder: _Folder, start: str, text: _Text) -> None:
         """Takes the files that the text names, going into the directories that it names, through links as the system does."""
-        top = os.path.realpath(folder.place)
+        top = distant_links.real(folder.place)
         if not dependency_folders.inside(top, self.root) and folder.kind in OWN:
             return
-        waiting, entered = [start], {os.path.realpath(self._at(folder, start))}
+        waiting, entered = [start], {distant_links.real(self._at(folder, start))}
         hooks = "hookspath" in text.flat
         while waiting:
             inner = waiting.pop()
@@ -1317,7 +1317,7 @@ class _Reading:
     def _real(self, folder: _Folder, path: str) -> str:
         key = f"{folder.shown}/{path}"
         if key not in self.reals:
-            self.reals[key] = os.path.realpath(self._at(folder, path))
+            self.reals[key] = distant_links.real(self._at(folder, path))
         return self.reals[key]
 
     def named(self, folder: _Folder, inner: str, text: _Text) -> Iterator[tuple[str, bool]]:
@@ -1555,7 +1555,7 @@ class _Reading:
 
     def _parts(self, folder: _Folder, path: str) -> Iterator[bytes]:
         """The content of a file inside the scan root, in parts."""
-        real = os.path.realpath(self._at(folder, path))
+        real = distant_links.real(self._at(folder, path))
         try:
             for part in paths.read_parts(self.root, os.path.relpath(real, self.root).replace(os.sep, "/"), _PART):
                 self._step(1 + len(part) // 1_000)
@@ -1684,7 +1684,7 @@ class _Reading:
     def _enters(self, place: str, entered: set[str]) -> bool:
         if not os.path.islink(place):
             return True
-        real = os.path.realpath(place)
+        real = distant_links.real(place)
         if real in entered or not dependency_folders.inside(real, self.root):
             return False
         entered.add(real)
@@ -1692,7 +1692,7 @@ class _Reading:
 
     def foreign(self, folder: _Folder) -> None:
         """What is judged without being named."""
-        if not dependency_folders.inside(os.path.realpath(folder.place), self.root):
+        if not dependency_folders.inside(distant_links.real(folder.place), self.root):
             return  # a link to the `.git` of another checkout, which no copy of the skill brings with it
         walked = self.walked.setdefault(folder.shown, [])
         for path in self.below(folder, "", deep=folder.kind in OWN):
@@ -1762,7 +1762,7 @@ class _Reading:
         """What every start of the Python of a virtual environment runs."""
         seen: set[str] = set()
         for top in ("lib", "lib64", "Lib"):  # `lib64` is often a link to `lib`
-            real = os.path.realpath(self._at(folder, top))
+            real = distant_links.real(self._at(folder, top))
             if real in seen or not os.path.isdir(real) or not dependency_folders.inside(real, self.root):
                 continue
             seen.add(real)
@@ -1806,7 +1806,7 @@ class _Reading:
         if runs:
             self.starting.append((folder, site, path, runs))
         at = os.path.abspath(self._at(folder, site))  # Python takes `..` from the path as it is written, before any link
-        itself = os.path.realpath(at)
+        itself = distant_links.real(at)
         for line in dict.fromkeys(lines):
             self._spend(1)
             self._in_time()
@@ -1829,7 +1829,7 @@ class _Reading:
                     continue
                 place = self._at(there[0], found)
             self._spend(place.count(os.sep))  # each folder on the way is looked at
-            real = os.path.realpath(place)
+            real = distant_links.real(place)
             there = self._within(real)
             if there is None or real == itself or real in self.places:
                 continue
@@ -1848,7 +1848,7 @@ class _Reading:
         """The closed folder inside the scan root that holds `place`, also one written in other letters, and the path in it."""
         if not self.tops:
             for folder in self.folders:
-                real = os.path.realpath(folder.place)
+                real = distant_links.real(folder.place)
                 if dependency_folders.inside(real, self.root):
                     for top in (real, os.path.abspath(folder.place)):
                         self.tops.setdefault(top, folder)
@@ -1920,7 +1920,7 @@ class _Reading:
         shown = f"{folder.shown}/{path}"
         if shown not in self.heads:
             self.heads[shown] = None
-            real = os.path.realpath(self._at(folder, path))
+            real = distant_links.real(self._at(folder, path))
             if dependency_folders.inside(real, self.root):
                 try:
                     if stat.S_ISREG(os.stat(real).st_mode):
@@ -1950,11 +1950,11 @@ class _Reading:
 
     def _content(self, place: str, shown: str, inner: str, *, quiet: bool = False) -> bytes | None:
         """The content of a regular file inside the scan root, or None; `quiet` when only git's own files are asked for."""
-        real = os.path.realpath(place)
+        real = distant_links.real(place)
         opened, own = self.opened_above(f"{shown}/{inner}")
         if opened and not own and not dependency_folders.inside(real, self.root):
             folder = os.path.join(self.skill, *opened[len(self.shown) + 1 if self.shown else 0:].split("/"))
-            if dependency_folders.inside(os.path.realpath(os.path.dirname(place)), os.path.realpath(folder)):
+            if dependency_folders.inside(distant_links.real(os.path.dirname(place)), distant_links.real(folder)):
                 return None  # the listing has the link, and judges it
         try:
             if not stat.S_ISREG(os.stat(real).st_mode):
@@ -1999,7 +1999,7 @@ class _Reading:
             return
         if folder.kind not in OWN:
             if _PYTHON.fullmatch(inner):  # the interpreter of this machine, which a virtual environment links to
-                real = os.path.realpath(self._at(folder, inner))
+                real = distant_links.real(self._at(folder, inner))
                 if not dependency_folders.inside(real, self.root):
                     return
             if self.top and self._size(folder, inner) > (FILE_MAX if whole else _LARGE):

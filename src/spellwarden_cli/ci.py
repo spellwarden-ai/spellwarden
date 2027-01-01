@@ -1111,7 +1111,7 @@ def _not_the_commits(root: str, env: Mapping[str, str]) -> str | None:
     distant = distant_links.found_in(root)  # before git looks into the folder; the scan refuses it then
     if distant is not None:
         return f"{distant} leads to another computer"
-    folder = os.path.realpath(os.curdir)
+    folder = distant_links.real(os.curdir)
     return attest_files.cause(root, env.get("CI_COMMIT_SHA", ""), env.get("CI_PROJECT_DIR", ""),
                               frozenset(os.path.join(folder, output) for _, output in GITLAB_OUTPUTS))
 
