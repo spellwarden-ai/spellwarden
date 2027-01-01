@@ -20,7 +20,7 @@ from dataclasses import dataclass, field, replace
 from spellwarden_scan import bytecode, containers, identity
 from spellwarden_scan._unicode import normal_form
 
-from spellwarden_cli import clients, dependency_folders, instruction_files, nested_repositories, paths
+from spellwarden_cli import clients, dependency_folders, distant_links, instruction_files, nested_repositories, paths
 from spellwarden_cli.report import Notice
 from spellwarden_cli.settings import Settings, glob_match
 
@@ -228,7 +228,7 @@ def find_git(platform: str = sys.platform, top: str | tuple[str, ...] | None = N
             continue
         for name in names:
             candidate = os.path.join(directory, name)
-            if os.path.isfile(candidate) and os.access(candidate, os.X_OK):
+            if not distant_links.followed_away(candidate) and os.path.isfile(candidate) and os.access(candidate, os.X_OK):
                 return candidate
     return None
 
@@ -297,6 +297,7 @@ def _outside(path: str, top: str) -> list[str]:
     """The entries of `path`, a `PATH`, that are absolute and lie outside the work tree at `top`."""
     inside = _real(top)
     return [entry for entry in path.split(os.pathsep) if os.path.isabs(entry.strip('"'))
+            and not distant_links.followed_away(entry.strip('"'))
             and not (_real(entry.strip('"')) + os.sep).startswith(inside.rstrip(os.sep) + os.sep)]
 
 
@@ -310,7 +311,7 @@ def _systems_ssh(command: str, env: Mapping[str, str], top: str) -> str:
     for entry in _outside(env.get("PATH", os.defpath), top):
         for name in names:
             candidate = os.path.join(entry.strip('"'), name)
-            if os.path.isfile(candidate) and os.access(candidate, os.X_OK):
+            if not distant_links.followed_away(candidate) and os.path.isfile(candidate) and os.access(candidate, os.X_OK):
                 # as written: a `..` behind a link of the folder leads elsewhere for the shell than it does on paper
                 same = os.path.normcase(candidate) == os.path.normcase(match[1])
                 return "ssh" + match[2] if same else command

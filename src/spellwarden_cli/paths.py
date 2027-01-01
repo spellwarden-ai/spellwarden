@@ -12,6 +12,8 @@ from collections.abc import Callable, Iterator
 
 from spellwarden_scan.relpath import UnsafePath, contain
 
+from spellwarden_cli import distant_links
+
 _HAS_DIR_FD: bool = os.open in os.supports_dir_fd
 _WINDOWS: bool = sys.platform == "win32"
 _BEFORE_OPEN: Callable[[str], None] | None = None  # test hook: called with the relative path just before opening
@@ -164,6 +166,8 @@ def _say_what_is_there(base: str, relative: str, exc: OSError) -> None:
 def _open_checked(root: str, relative: str) -> int:
     """Windows (no `dir_fd`): open, then require that the real path of what was opened is the expected path
     and that the handle and that path are one file; a link anywhere makes the real path differ."""
+    if distant_links.followed_away(os.path.join(root, *relative.split("/"))):  # 2.3.0: before anything follows it
+        raise UnsafePath(f"{relative}: symlink")
     base = os.path.realpath(root)
     expected = os.path.join(base, *relative.split("/"))
     try:

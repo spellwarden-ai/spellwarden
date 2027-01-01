@@ -17,7 +17,7 @@ from spellwarden_scan import RULES_VERSION, RuleSet, TooManySubjects, __version_
 
 import dataclasses
 
-from spellwarden_cli import api, escape, files, paths, run
+from spellwarden_cli import api, distant_links, escape, files, paths, run
 from spellwarden_cli.output import FORMATS, attestation, markdown, write_stdout
 from spellwarden_cli.presets import PRESETS
 from spellwarden_cli.report import LockState, Notice, Report
@@ -637,6 +637,12 @@ def cmd_scan(args: argparse.Namespace) -> int:
         credentials = Credentials(None, None, None, None, None)
     args.path = "." if args.path is None else args.path
     root = os.path.abspath(args.path)
+    distant = distant_links.found_in(root)  # before git or anything else looks into the folder
+    if distant is not None:
+        report = _error_report(args.fail_on or RECOMMENDED, args.as_of or datetime.now(UTC).date(), "unsafe_path", distant,
+                               distant_links.MESSAGE, tuple(args.notices))
+        write_outputs(report, outputs, stdout=sys.stdout, quiet=args.quiet)
+        return report.exit_code()
     context = ci.detect(os.environ, git_remote=lambda: ci.git_remote_of(root, env=os.environ),
                         git_head=lambda: ci.git_head_of(root, env=os.environ),
                         git_branch=lambda: ci.git_branch_of(root, env=os.environ))  # once, for the scan and the ping
@@ -670,6 +676,11 @@ def main(argv: list[str] | None = None, *, notices: tuple[Notice, ...] = ()) -> 
         return exc.code if isinstance(exc.code, int) else 2
     args.notices = tuple(notices)
     try:
+        behind = distant_links.named_in(args, os.environ)
+        if behind is not None:
+            _stderr(f"error: {escape.terminal(behind)} lies behind a link, or holds one, to another computer. "
+                    "Nothing was read or written. Remove the link, or name the real address if you trust it")
+            return 2
         return int(args.handler(args))
     except KeyboardInterrupt:
         return 2
