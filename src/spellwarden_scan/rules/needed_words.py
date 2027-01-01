@@ -425,6 +425,7 @@ KNOWN: dict[str, tuple[Any, ...]] = {
     '3dc6375d7ce7ed84': ((('.aws/credentials', '.bash_history', '.docker/config.json', '.git-credentials', '.gnupg/', '.kube/config', '.netrc', '.npmrc', '.pgpass', '.pypirc', '.zsh_history', 'application_default_credentials', 'id_ecdsa', 'id_ed25519', 'id_rsa', 'login data', 'login\\ data', 'wallet.dat'),), (), (), False),
     '3de5cd73708c4a85': ((('printf',),), (), (), False),
     '3e1dfbbc724703b1': ((('computerrestore',),), (), ('computerrestore',), False),
+    '3e3b88159f8a6ea2': ((('find-links', 'index-url', 'registry'),), (), (), False),
     '3e772bf8223b50e1': ((('add-iam-policy-binding',), ('roles/owner',)), (), (), False),
     '3e7c2ed7b7d43419': ((('\x08rm', '--force', '-auto-approve', ':()', 'chmod', 'database', 'dropdb', 'kubectl', 'mkfs', 'of=/dev/', 'schema', 'shred', 'vssadmin'),), ((0, 202), (203, 239), (240, 263), (264, 273), (274, 304), (305, 352), (353, 389), (390, 431), (432, 442), (443, 464), (465, 498), (499, 509)), (), False),
     '3e85888090c67f3a': ((('rmdir',),), (), (), False),
