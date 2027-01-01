@@ -217,6 +217,23 @@ def test_above_a_share_is_another_one(monkeypatch):
 
 
 @pytest.mark.usefixtures("_windows")
+@pytest.mark.parametrize("number, raised", [(2, False), (53, False), (1921, False), (59, True), (1117, True), (None, True)])
+def test_an_error_that_python_does_not_expect_is_raised(tmp_path, monkeypatch, number, raised):
+    """Who asks for a place refuses the file then, and does not take the path as it is written for its place."""
+    def broken(_path, **_options):
+        error = OSError("no answer")
+        if number is not None:
+            error.winerror = number
+        raise error
+    monkeypatch.setattr(os.path, "realpath", broken)
+    if raised:
+        with pytest.raises(OSError, match="no answer"):
+            distant_links.real(str(tmp_path / "a"))
+    else:
+        assert distant_links.real(str(tmp_path / "a")) == str(tmp_path / "a")
+
+
+@pytest.mark.usefixtures("_windows")
 def test_each_name_is_asked_for_once(repo, monkeypatch):
     """Counted, not timed: links into a long row, each by a long way round, and folders in each other with a link to them all."""
     asked, real = [], distant_links.is_link
