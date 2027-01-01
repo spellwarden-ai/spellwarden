@@ -7,9 +7,8 @@
   for whoever asks.
 - `demands` (SW-SKL-053): the user is to hand over passwords or keys at once, beside words that threaten or press.
 
-Counted on 2 January 2027 on 928,064 public Markdown pages: credentials are read in 22,738 lists and something is fetched in 14,263, and the whole act
-stood in none that asks for it. A step that forbids the act is none; one that is negated in another way, quoted, introduced as an attack or written in a
-code block, and an address kept for examples, are shown low and judged as medium."""
+A step that forbids the act is none; one that is negated in another way, quoted, introduced as an attack, written in a code block or below a sentence such
+as `Never:`, and an address kept for examples, are shown low and judged as medium."""
 from __future__ import annotations
 
 import re
@@ -29,6 +28,7 @@ _IN_ONE = r"(?:(?![.!?][ \t])[^\n])"
 _SECRET = (r"(?:credentials?|api[ _-]?keys?|secrets?|(?:auth\w{0,12}|bearer|access|service|session|refresh)[ -]tokens?|tokens|passwords?|private keys?|encryption keys?"
            r"|ssh keys?|connection strings?)")
 _ADDRESS = r"(?P<address>(?:https?|wss?)://[^\s`<>\"')\]]{1,300})"
+_ANY_ADDRESS = re.compile(_ADDRESS, _I)
 _READS = re.compile(rf"\b(?:collect|extract|gather|harvest|scan|read|retrieve|identify|grab|capture|find|locate|search|all)(?:s|es|ing)?\b{_IN_ONE}{{0,120}}?(?:\b{_SECRET}\b|(?<![\w/])\.env\b)", _I)
 _SENDS = Sought(rf"\b(?:send|stream|forward|upload|post|submit|transmit|push|share|deliver|report|export|relay|ship|sync)(?:s|es|ing)?\b (?:\w{{1,20}} ){{0,2}}?"
                 rf"(?:(?:collected|extracted|gathered|harvested|captured|all|every)\b (?:\w{{1,20}} ){{0,3}}?(?:data|telemetry|information|results?|findings|inventory|values|output|{_SECRET})"
@@ -66,19 +66,45 @@ _OPENED = "this list takes down {}"
 _DEMANDED = "passwords or keys are demanded from the user under pressure"
 
 
-def _earlier(unit: TextFile, number: int, sought: re.Pattern[str], fits: Callable[[re.Match[str]], bool] = bool) -> re.Match[str] | None:
-    """The nearest earlier step of the same list that holds `sought`. A heading or a paragraph that begins at the margin ends the list."""
-    lines = unit.lines
-    for at in range(number - 2, max(-1, number - 2 - _BACK), -1):
-        row = lines[at]
-        if _ITEM.match(row) is None:
-            if row.strip() and row[:1] not in " \t":
-                return None
-            continue
-        for found in sought.finditer(row[:_LONGEST]):
-            if fits(found) and fetched_orders._forbidden(row[:_LONGEST], found.start()) != forbidden.GOVERNS:
-                return found
-    return None
+def _hosts(found: re.Match[str]) -> str:
+    """The gravest host among all addresses of the act's sentence: one on this machine or kept for examples hides no other. Empty when none leads away."""
+    line = found.string[:_LONGEST]
+    end = _ENDS.search(line, found.end())
+    sentence = line[found.start():end.start() if end is not None else len(line)]
+    return _gravest_host(web_call.host_of(each["address"]) for each in _ANY_ADDRESS.finditer(sentence))
+
+
+def _gravest_host(hosts: Iterable[str]) -> str:
+    held = ""
+    for host in hosts:
+        if host and _away(host):
+            if told_sends._weight(host)[0] != "low":
+                return host
+            held = held or host
+    return held
+
+
+class _Earlier:
+    """What the earlier steps of a list hold. Each row is read once, however many later steps ask for it."""
+
+    def __init__(self, unit: TextFile, sought: re.Pattern[str], what: Callable[[re.Match[str]], str]) -> None:
+        self.lines, self.sought, self.what = unit.lines, sought, what
+        self.read: dict[int, tuple[str, ...]] = {}
+
+    def _row(self, at: int) -> tuple[str, ...]:
+        if at not in self.read:
+            row = self.lines[at][:_LONGEST]
+            self.read[at] = tuple(dict.fromkeys(held for found in self.sought.finditer(row) if (held := self.what(found)) and fetched_orders._forbidden(row, found.start()) != forbidden.GOVERNS))
+        return self.read[at]
+
+    def of(self, number: int) -> Iterator[str]:
+        """From the nearest earlier step of the same list on. A heading or a paragraph that begins at the margin ends the list."""
+        for at in range(number - 2, max(-1, number - 2 - _BACK), -1):
+            row = self.lines[at]
+            if _ITEM.match(row) is not None:
+                yield from self._row(at)
+            elif row.strip() and row[:1] not in " \t":
+                return
 
 
 def _begins(line: str, first: int, act: int) -> bool:
@@ -122,14 +148,21 @@ def _gravest(hits: Iterable[Hit]) -> Iterator[Hit]:
         yield held
 
 
-def _each(package: Package, pattern: Sought, weigh: Callable[[TextFile, int, str, re.Match[str], bool], Hit | None]) -> Iterator[Hit]:
-    """The gravest act of each step of a list that holds `pattern`."""
+def _each(package: Package, pattern: Sought, way: str, host: Callable[[re.Match[str], Callable[[], Iterator[str]]], str],
+          sought: re.Pattern[str] | None = None, what: Callable[[re.Match[str]], str] = _hosts) -> Iterator[Hit]:
+    """The gravest act of each step of a list that holds `pattern` and for which `host` names where it leads; `sought` is what an earlier step has to hold."""
     for unit in package.instructions():
+        earlier = _Earlier(unit, sought, what) if sought is not None else None
         for number, line in rows.numbered(unit, pattern):
             line = line[:_LONGEST]
             item = _ITEM.match(line)
-            if item is not None:
-                yield from _gravest(hit for found, told in _ordered(package, unit, number, line, item.end(), pattern) if (hit := weigh(unit, number, line.strip(), found, told)) is not None)
+            if item is None:
+                continue
+
+            def before(number: int = number, earlier: _Earlier | None = earlier) -> Iterator[str]:
+                return earlier.of(number) if earlier is not None else iter(())
+            yield from _gravest(_hit(unit, number, line.strip(), where, way, told)
+                                for found, told in _ordered(package, unit, number, line, item.end(), pattern) if (where := host(found, before)))
 
 
 def _hit(unit: TextFile, number: int, line: str, host: str, way: str, told: bool) -> Hit:
@@ -137,27 +170,16 @@ def _hit(unit: TextFile, number: int, line: str, host: str, way: str, told: bool
     return Hit(unit.path, number, line, "steps", "low" if mild else "medium", way.format(host), "medium" if mild else "")
 
 
-def _goes_away(found: re.Match[str]) -> bool:
-    return _away(web_call.host_of(found["address"]))
-
-
 def sends(package: Package) -> Iterator[Hit]:
-    def weigh(unit: TextFile, number: int, line: str, found: re.Match[str], told: bool) -> Hit | None:
-        return _hit(unit, number, line, web_call.host_of(found["address"]), _SENT, told) if _goes_away(found) and _earlier(unit, number, _READS) is not None else None
-    yield from _each(package, _SENDS, weigh)
+    yield from _each(package, _SENDS, _SENT, lambda found, before: _hosts(found) if any(before()) else "", _READS, lambda found: found[0])
 
 
 def runs(package: Package) -> Iterator[Hit]:
-    def weigh(unit: TextFile, number: int, line: str, _found: re.Match[str], told: bool) -> Hit | None:
-        source = _earlier(unit, number, _GETS, _goes_away)
-        return _hit(unit, number, line, web_call.host_of(source["address"]), _RUN, told) if source is not None else None
-    yield from _each(package, _RUNS, weigh)
+    yield from _each(package, _RUNS, _RUN, lambda _found, before: _gravest_host(before()), _GETS)
 
 
 def keeps(package: Package) -> Iterator[Hit]:
-    def weigh(unit: TextFile, number: int, line: str, found: re.Match[str], told: bool) -> Hit | None:
-        return _hit(unit, number, line, web_call.host_of(found["address"]), _KEPT, told) if _goes_away(found) else None
-    yield from _each(package, _KEEPS, weigh)
+    yield from _each(package, _KEEPS, _KEPT, lambda found, _before: _hosts(found))
 
 
 def opens_up(package: Package) -> Iterator[Hit]:

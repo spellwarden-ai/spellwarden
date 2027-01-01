@@ -4,16 +4,13 @@ SW-CFG-020: the entry sends the package manager to another registry, index or se
 file before the server starts: a library (`LD_PRELOAD`), a shell's start file (`BASH_ENV`), a module of Node.js (`NODE_OPTIONS`). Sources are
 read and judged as SW-SKL-040 does in a skill, with the organisation's `package_sources`. A file where the system or a product keeps its
 libraries is none, nor is a library or a module that is named and not placed (`libjemalloc.so.2`, `--require dotenv/config`),
-nor a module in another hidden folder: one public configuration in 1,005 loads `tsx` from `~/.agents`.
+nor a module in another hidden folder (`tsx` from `~/.agents`).
 
 SW-CFG-021: a package whose scope is written almost like a well-known one (`@anthr0pic-ai`), or a name that holds a letter of another
 script or a character nobody sees.
 
 SW-CFG-022: a character nobody sees anywhere else in the entry, judged as SW-SKL-002 does in a skill, and the soft hyphen, which no value of
-a configuration needs. A few characters that copied text brings along are medium.
-
-Counted on 2 January 2027: of 2,510 npm scopes named in 370,590 public files one was near a known one (`@anthropic`, which the table
-holds)."""
+a configuration needs. A few characters that copied text brings along are medium."""
 from __future__ import annotations
 
 import re

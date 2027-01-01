@@ -1,8 +1,7 @@
 """The scopes of npm under which well-known makers publish, and whether another scope is written almost like one (2.4.0, SW-CFG-021 and SW-SKL-009).
 
 `like_a_known_scope` compares what two names look like (`0` and `o`, `1`, `i` and `l`) and, for a name of nine letters or more, allows one letter
-more, fewer, other or swapped. Counted on 2 January 2027: of 2,510 scopes named in 370,590 public files one was near a known one, `@anthropic`,
-which the table holds. Pure."""
+more, fewer, other or swapped. Pure."""
 from __future__ import annotations
 
 import re
