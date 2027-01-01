@@ -16,6 +16,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 DATA = ROOT / "benchmarks" / "comparison.json"
+COST = ROOT / "benchmarks" / "comparison-cost.json"  # what each scanner asked of the model for the public set of the mode `claude`
 REPORT = ROOT / "docs" / "test-report.md"
 README = ROOT / "README.md"
 CHARTS = {name: ROOT / "docs" / "assets" / f"test-results-{name}.svg" for name in ("light", "dark")}  # of the README of 2.0.0, which PyPI still shows
@@ -204,6 +205,28 @@ def readme_table(one: dict) -> str:
     return "\n".join(lines)
 
 
+def shown_with_a_model(one: dict) -> list[list]:
+    """Spellwarden at the verdict a user of `--analyze` sees, and each other scanner at the setting and level that did best for it."""
+    ours = next(row for row in one["rows"] if row[0] == "ours" and row[2] == "verdict look+ with the model")
+    return [ours, *(best(name, one) for name in NAMES if name != "ours")]
+
+
+def readme_model_table(one: dict, cost: dict) -> str:
+    """The README's second table. Nothing is bold: the gaps in points are small enough to be chance."""
+    lines = ["| Scanner, with the model | Malicious skills found | Harmless skills flagged | Points apart | Tokens used |", "|---|---|---|---|---|"]
+    for row in shown_with_a_model(one):
+        lines.append(f"| {NAMES[row[0]]} | {share(row[3], one['malicious']):.1f}% ({row[3]} of {one['malicious']}) | "
+                     f"{share(row[4], one['harmless']):.1f}% ({row[4]} of {one['harmless']}) | {gap(row, one):.1f} | "
+                     f"{cost[row[0]]['tokens_millions']:.1f} million |")
+    return "\n".join(lines)
+
+
+def cost_table(cost: dict) -> str:
+    lines = ["| Scanner | Questions to the model | Tokens sent and received |", "|---|---|---|"]
+    lines += [f"| {title} | {cost[name]['calls']:,} | {cost[name]['tokens_millions']:.1f} million |" for name, title in NAMES.items()]
+    return "\n".join(lines)
+
+
 def summary_table(sets: dict) -> str:
     """The report's first table: the three rows `shown` picks, on both sets."""
     lines = ["| Scanner | Set | Malicious skills found | Harmless skills flagged | Points apart |", "|---|---|---|---|---|"]
@@ -223,17 +246,19 @@ def put(text: str, mark: str, body: str, page: Path) -> str:
 
 
 def texts() -> dict[Path, str]:
-    modes = json.loads(DATA.read_text(encoding="utf-8"))
+    modes, cost = (json.loads(path.read_text(encoding="utf-8")) for path in (DATA, COST))
     out = {path: bars(modes["none"], COLOURS[name]) for name, path in CHARTS.items()}
     out.update({path: chart(modes["none"], COLOURS[name]) for name, path in DETAILS.items()})
     text = REPORT.read_text(encoding="utf-8").replace("\r\n", "\n")
     text = put(text, "<!-- table summary -->", summary_table(modes["none"]), REPORT)
+    text = put(text, "<!-- table cost -->", cost_table(cost), REPORT)
     for mode, sets in modes.items():
         for name, one in sets.items():
             mark = f"<!-- table {mode} {name} -->"
             body = table(one, f"{SETS[name]}, {one['malicious']:,} malicious and {one['harmless']:,} harmless")
             text = put(text, mark, body, REPORT)
     readme = put(README.read_text(encoding="utf-8").replace("\r\n", "\n"), "<!-- table readme -->", readme_table(modes["none"]["msb-test"]), README)
+    readme = put(readme, "<!-- table readme model -->", readme_model_table(modes["claude"]["msb-test"], cost), README)
     return {**out, REPORT: text, README: readme}
 
 

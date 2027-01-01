@@ -1,0 +1,6 @@
+{
+  "about": "What each scanner asked of the model for the 155 malicious and 200 harmless skills of the public test set in comparison.json (mode claude). Tokens are those sent and received, in millions, without the about 568 a call that Claude Code adds by itself.",
+  "ours": {"calls": 388, "tokens_millions": 3.9},
+  "skillspector": {"calls": 6909, "tokens_millions": 24.9},
+  "cisco": {"calls": 371, "tokens_millions": 4.0}
+}

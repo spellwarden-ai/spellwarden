@@ -55,7 +55,11 @@ Expect a few findings to read the first time: 13 in 100 ordinary public skills f
 
 ## How it compares
 
-We ran the three free scanners on the same public test set, by their rules alone: 665 malicious and 545 harmless skills.
+We ran the three free scanners on the same public test set, first by their rules alone, then [with an AI model](#with-an-ai-model).
+
+### By rules alone
+
+665 malicious and 545 harmless skills.
 
 <!-- table readme -->
 | Scanner | Malicious skills found | Harmless skills flagged | Points apart | Alarms that are right |
@@ -69,7 +73,25 @@ We ran the three free scanners on the same public test set, by their rules alone
 - **Spellwarden's default is first on both measures**, against every level the others have. Two leads are narrow: over NVIDIA SkillSpector on the first, over Cisco on the second. Most skills in real life are harmless, so there a smaller share of any scanner's alarms is right.
 - **NVIDIA SkillSpector finds more**, 80.6% to our 54.6%, and raises over five times as many false alarms: 213 to 39.
 - **On our own small set NVIDIA SkillSpector leads**, 43.0 to 39.0. With 53 malicious skills it is too small to decide.
-- **With a model, Claude Sonnet 5.6 for each, all three do much better, and none is clearly ahead.** On fewer skills.
+
+### With an AI model
+
+Add `--analyze` and a model of your choice reads each skill too. **It only adds to what the rules find, and never takes a finding away.** The same test with Claude Sonnet 5.6 for each scanner, on a smaller part of the set: 155 malicious and 200 harmless skills.
+
+<!-- table readme model -->
+| Scanner, with the model | Malicious skills found | Harmless skills flagged | Points apart | Tokens used |
+|---|---|---|---|---|
+| Spellwarden | 97.4% (151 of 155) | 9.5% (19 of 200) | 87.9 | 3.9 million |
+| NVIDIA SkillSpector | 88.4% (137 of 155) | 6.5% (13 of 200) | 81.9 | 24.9 million |
+| Cisco skill-scanner | 96.8% (150 of 155) | 9.5% (19 of 200) | 87.3 | 4.0 million |
+
+Spellwarden is at its verdict "look at it before you use it" or stronger, the others at the level that did best for each.
+
+- **With a model Spellwarden points out 151 of the 155 malicious skills.** At its default level, by rules alone, it stops 76 of the same 155.
+- **NVIDIA SkillSpector used more than six times as many tokens**, 24.9 million to our 3.9 million, and told malicious from harmless skills no better on this set. It asked the model 6,909 times, we asked 388 times. Cisco skill-scanner is as frugal as we are.
+- **On points none of the three is clearly ahead:** the gaps are small enough to be chance, and we improved our question to the model after an earlier run on these skills. NVIDIA SkillSpector can find more, 154 of 155, at a level that also flags 117 of the 200 harmless skills.
+- **On our own small set both others lead**, 54.4 (Cisco) and 54.0 (NVIDIA) to our 49.3. It has 53 malicious skills.
+- **The model advises, the rules decide:** it changes the verdict in the report, not what fails a build. It is off until you name [a model](https://github.com/spellwarden-ai/spellwarden/blob/main/docs/analyzer.md).
 
 We make Spellwarden, so check us: [the test report](https://github.com/spellwarden-ai/spellwarden/blob/main/docs/test-report.md) has every level of all three, what speaks against our figures, and how to repeat the test. What each one reads and how it runs is in [Spellwarden and NVIDIA SkillSpector](https://github.com/spellwarden-ai/spellwarden/blob/main/docs/compared-with-skillspector.md).
 

@@ -2,7 +2,7 @@
 
 Three free scanners read the same skills. This page says how many malicious ones each found, how many harmless ones each flagged, how we tested, and where the others did better.
 
-We make Spellwarden, so read it with that in mind. The totals behind every table are in [`benchmarks/comparison.json`](../benchmarks/comparison.json), and [you can repeat the main test](#repeat-it).
+We make Spellwarden, so read it with that in mind. The totals behind every table are in [`benchmarks/comparison.json`](../benchmarks/comparison.json) and [`comparison-cost.json`](../benchmarks/comparison-cost.json), and [you can repeat the main test](#repeat-it).
 
 Tested on 29 December 2026: Spellwarden 2.0.0, [NVIDIA SkillSpector 2.14.0](https://github.com/NVIDIA/SkillSpector/tree/v2.14.0) and [Cisco skill-scanner 2.3.4](https://github.com/cisco-ai-defense/skill-scanner). They were the newest releases on that day.
 
@@ -155,6 +155,19 @@ The rows in bold are the best of each scanner, picked after the test. For Spellw
 | Cisco skill-scanner, `--policy quiet`: a finding at medium or above | 54.7% (29) | 11.8% (13) | 42.9 |
 | Cisco skill-scanner, `--policy strict --use-behavioral`: a finding at high or above | 50.9% (27) | 7.3% (8) | 43.7 |
 | Cisco skill-scanner, `--policy strict --use-behavioral`: a finding at medium or above | 69.8% (37) | 15.5% (17) | **54.4** |
+
+### What the model cost
+
+What each scanner asked of the model for the 155 malicious and 200 harmless skills of the public test set. Fewer is better.
+
+<!-- table cost -->
+| Scanner | Questions to the model | Tokens sent and received |
+|---|---|---|
+| Spellwarden | 388 | 3.9 million |
+| NVIDIA SkillSpector | 6,909 | 24.9 million |
+| Cisco skill-scanner | 371 | 4.0 million |
+
+Spellwarden and Cisco skill-scanner ask about each skill once, and again only now and then. NVIDIA SkillSpector asks about single files, which comes to almost 18 times as many questions as ours and more than six times as many tokens. We count tokens and not money, because prices differ by model and provider.
 
 The model gave no usable answer on some of the malicious skills, and never on a harmless one. When its own safety check ends a review, Spellwarden asks you to look at the skill. A call that failed counts as nothing found by the model, for every scanner.
 
