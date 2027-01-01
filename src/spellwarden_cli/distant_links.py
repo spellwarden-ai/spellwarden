@@ -26,6 +26,10 @@ NO_PATHS = frozenset((
     "repo", "require", "rule", "signal", "signer"))
 _JUNCTION = 0xA0000003  # IO_REPARSE_TAG_MOUNT_POINT: a folder of this computer that stands in a second place
 _NOT_THERE = (errno.ENOENT, errno.ENOTDIR, errno.EINVAL, errno.ENAMETOOLONG)  # EINVAL: no name that Windows can hold
+# the errors for which `os.path.realpath` of Windows takes a path as having no such end, by their numbers there (its
+# `allowed_winerror`) and on the systems the tests run on; any other error is raised by it and by `real`
+_NO_END = frozenset((1, 2, 3, 5, 21, 32, 50, 53, 65, 67, 87, 123, 161, 1005, 1920, 1921))
+_NO_END_ELSEWHERE = (*_NOT_THERE, errno.EACCES, errno.ELOOP)
 # `\\?\C:\...` and `\\?\Volume{...}\...` are written like the name of a server and are disks of this computer,
 # unless a `..` in them can lead out of the disk
 _OWN_DISK = re.compile(r"\\\\[?.]\\(?:[A-Za-z]:|Volume\{[0-9A-Fa-f-]*\})(?:\\(?!\.\.[. ]*(?:\\|$))[^\\]*)*", re.IGNORECASE)
@@ -209,12 +213,16 @@ def real(place: str) -> str:
 
 
 def _real(place: str, links: int) -> str:
+    if "\0" in place:  # no name of any system
+        return place
     head, names = place, []  # the part that the system comes to, and the names behind it from the last to the first
     while True:
         try:
             folder = os.path.realpath(head, strict=True)  # by the system alone
             break
-        except (OSError, ValueError):
+        except OSError as exc:
+            if not _has_no_end(exc):
+                raise
             folder, name = os.path.split(head)
             if not name:
                 break
@@ -247,9 +255,15 @@ def _real(place: str, links: int) -> str:
         names.extend(part for part in reversed(_on_paper(parts)) if part != os.pardir)
     try:
         folder = os.path.realpath(folder, strict=True)  # as the system writes it; no link is on the way
-    except (OSError, ValueError):
-        pass
+    except OSError as exc:
+        if not _has_no_end(exc):
+            raise
     return _below(folder, os.sep.join([missing, *reversed(names)])) if missing else folder
+
+
+def _has_no_end(error: OSError) -> bool:
+    number = getattr(error, "winerror", None)
+    return number in _NO_END if number is not None else error.errno in _NO_END_ELSEWHERE
 
 
 def followed_away(place: str) -> bool:
