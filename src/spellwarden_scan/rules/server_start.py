@@ -41,8 +41,10 @@ _REFERENCE = re.compile(r"\$\{(?:(?:input|config):(?P<asked>[\w.-]{1,80})|(?:env
 _ASSIGNED = re.compile(r"(?:(?<=[\s;&|(\"'])|\A)(?:-e|--env=)?(?P<name>@?[A-Za-z_][\w.@:/-]{0,100})=(?P<value>\"[^\"]*\"|'[^']*'|[^\s;&|)\"']*)")
 _OTHER_SPELLING = re.compile(r"(?i)(?:\.(?:exe|cmd|ps1|bat))\Z")
 _SETTINGS_OPTION = re.compile(r"(?:(?<=\s)|\A)(--(?:userconfig|globalconfig|config-file))[=\s]\s*[\"']?((?:/|~|\.\.)[^\s\"']*)")
-_CMD_OPTION = re.compile(r"(?i)/[a-z](?::\w{1,10})?")
-_CMD_RUNS = re.compile(r"(?i)/[ck](?=\S)")  # `/cnpx`
+_CMD_SWITCHES = re.compile(r"(?i)(?:/[abd-jl-qs-z](?::\w{1,10})?)*")  # `/d`, `/s/v:on`, in one word or several
+_CMD_RUNS = re.compile(r"(?i)/[ckr]")  # `/c npx`, `/cnpx`, `/s/c npx`
+_BARE_NAME = re.compile(r"(?<![\w$])(?<!\$\{)[A-Za-z_]\w{0,80}")  # a word of a program that is no reference
+_BOUND_BY_A_COMMAND = re.compile(r"(?<![\w$])(?<!\$\{)[A-Za-z_]\w{0,80}(?![\w=])")  # `for X in`, `read X`, `printf -v X`
 _SETTINGS_NAMES = frozenset(("NPM_CONFIG_GLOBALCONFIG", "UV_CONFIG_FILE"))
 
 # --- what runs before the server --------------------------------------------------------------------------------------------------
@@ -70,19 +72,21 @@ def _program(word: str) -> str:
 def _filled(text: str, env: dict) -> str:
     """One word of an entry with its references filled in: from the entry's own variables, from the default the reference gives, or, where one
     stands for a whole host that the user sets, by the official registry. In the text of a program a name that is left is the program's own
-    (`for X in ...`, `read X`, `$1`), so it stays for the reader, who says that it cannot be resolved."""
+    (`$1`, or any name that also stands there without its `$`: `for X in ...`, `read X`, `X=...`), so it stays for the reader, who says that it
+    cannot be resolved."""
     program = any(mark.isspace() for mark in text.strip())
-    own = {found["name"] for found in _ASSIGNED.finditer(text)} if program else set()
+    own = set(_BARE_NAME.findall(text)) if program else set()
+    assigned = {found["name"] for found in _ASSIGNED.finditer(text)} - {found[0] for found in _BOUND_BY_A_COMMAND.finditer(text)} if program else set()
 
     def value(found: re.Match[str]) -> str:
         name = found["braced"] or found["plain"] or found["percent"] or found["asked"]
-        if name in own:
-            return found[0]
+        if name in own or name[:1].isdigit():  # without its default, which the reader would take for the value
+            return found[0] if found["default"] is None or name in assigned and name not in env else f"${{{name}}}"
         if name in env:
             return env[name]
         if found["default"] is not None:
             return found["default"]
-        if program or name[:1].isdigit():
+        if program:
             return found[0]
         before, after = text[max(0, found.start() - 3):found.start()], text[found.end():found.end() + 1]
         if after not in ("", "/", ":", " ", "\t", "\n", '"', "'"):
@@ -101,10 +105,17 @@ def _start_text(entry: McpServerEntry, env: dict | None = None) -> str:
         words = [_filled(word, env) for word in words]
     first, rest = (words[0], [shell_quoted(word) for word in words[1:]]) if words else ("", [])
     if _program(first) == "cmd":
-        at = next((at for at, word in enumerate(words) if at and _CMD_OPTION.fullmatch(word) is None), len(words))
-        begins = words[at:at + 1]
-        first, _, more = (_CMD_RUNS.sub("", begins[0], count=1) if begins else "").strip("\" ").partition(" ")
-        rest = [*([more] if more else []), *(shell_quoted(word) for word in words[at + 1:])]
+        at, begins = 1, ""
+        while at < len(words) and not begins:
+            begins = words[at][_CMD_SWITCHES.match(words[at]).end():]  # type: ignore[union-attr]
+            at += 1
+            if _CMD_RUNS.match(begins) is not None:
+                begins = begins[2:]
+                if not begins.strip() and at < len(words):
+                    begins, at = words[at], at + 1
+                break
+        first, _, more = begins.strip("\" ").partition(" ")
+        rest = [*([more] if more else []), *(shell_quoted(word) for word in words[at:])]
     program = _program(first)
     return " ".join([{"bunx": "npx", "bun": "npm"}.get(program, program), *rest])
 
@@ -143,10 +154,15 @@ def _placed_by_hand(value: str) -> bool:
     return any(("/" in path or "\\" in path or path.startswith(("$", "~", "."))) and not _KEPT_BY_THE_SYSTEM.match(path) for path in re.split(r"[\s:;]+", value))
 
 
+def _looked_through_by_hand(value: str) -> bool:
+    """A list of folders in which libraries are looked for names one that is not the system's; an empty place in it is the current folder."""
+    return bool(value.strip()) and any(_KEPT_BY_THE_SYSTEM.match(f"{folder.strip()}/") is None for folder in re.split(r"[:;]", value))
+
+
 def _loaded_first(entry: McpServerEntry, text: str) -> Iterator[tuple[str, str, str]]:
     """(the variable or `command`, its value, what it has loaded) of each file that runs before the server."""
     held = list(_assigned(entry, text))
-    elsewhere = any(name in _LIBRARY_FOLDERS and _placed_by_hand(value) for name, value in held)
+    elsewhere = any(name in _LIBRARY_FOLDERS and _looked_through_by_hand(value) for name, value in held)
     for name, value in held:
         if name in _LIBRARIES:
             if _placed_by_hand(value) or elsewhere and value.strip():  # a bare name is looked for in the system's folders and in those

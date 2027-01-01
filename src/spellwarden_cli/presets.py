@@ -92,7 +92,7 @@ ROWS: tuple[Row, ...] = (
     Row("SW-CFG-019", "critical", "critical", "critical for a shell or a miner, high for lost files: never lowered"),
     Row("SW-CFG-020", "high", "medium", "supply chain: strict raises"),
     Row("SW-CFG-021", "high", "high", "high: never lowered"),
-    Row("SW-CFG-022", "high", "medium", "medium for what copied text brings along; strict raises"),
+    Row("SW-CFG-022", "high", "high", "high: never lowered"),
     Row("SW-DEP-001", "high", "high", "the advisory's own severity: no preset changes it"),
     Row("SW-DEP-002", "critical", "critical", "malicious indicator"),
     Row("SW-DEP-003", "low", "low", "no preset changes the family; a slip in a name is yours to correct"),

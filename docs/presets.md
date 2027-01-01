@@ -66,7 +66,7 @@ A rule a later release adds is `balanced` in every preset until a release gives 
 | `SW-CFG-019` | Hook or MCP server start takes over the machine or destroys files | critical | critical | critical | critical for a shell or a miner, high for lost files: never lowered |
 | `SW-CFG-020` | MCP server starts with a package or a file from another place | medium | high | medium | supply chain: strict raises |
 | `SW-CFG-021` | MCP server package named like a well-known one | high | high | high | high: never lowered |
-| `SW-CFG-022` | Hidden characters in the entry of an MCP server | high | high | high | medium for what copied text brings along; strict raises |
+| `SW-CFG-022` | Hidden characters in the entry of an MCP server | high | high | high | high: never lowered |
 | `SW-DEP-001` | Dependency with a known vulnerability | high | high | high | the advisory's own severity: no preset changes it |
 | `SW-DEP-002` | Known malicious package | critical | critical | critical | malicious indicator |
 | `SW-DEP-003` | Package name one slip from a widely used one | low | low | low | no preset changes the family; a slip in a name is yours to correct |

