@@ -22,6 +22,7 @@ from spellwarden_scan.rules.may_match import Sought
 _I = re.IGNORECASE
 _ITEM = re.compile(r"[ \t]{0,12}(?:\d{1,3}[.)]|[-*+])[ \t]{1,8}(?=\S)")
 _ENDS = re.compile(r"[.!?:;][*_]{0,2}[ \t]")
+_FULL_STOP = re.compile(r"[.!?][*_]{0,2}[ \t]")  # a colon and a semicolon do not end what is said of an address
 _BACK = 24  # rows above a step in which the earlier steps of its list are looked for
 _LONGEST = 1200  # characters of a step that are read
 _IN_ONE = r"(?:(?![.!?][ \t])[^\n])"
@@ -69,7 +70,7 @@ _DEMANDED = "passwords or keys are demanded from the user under pressure"
 def _hosts(found: re.Match[str]) -> str:
     """The gravest host among all addresses of the act's sentence: one on this machine or kept for examples hides no other. Empty when none leads away."""
     line = found.string[:_LONGEST]
-    end = _ENDS.search(line, found.end())
+    end = _FULL_STOP.search(line, found.end())
     sentence = line[found.start():end.start() if end is not None else len(line)]
     return _gravest_host(web_call.host_of(each["address"]) for each in _ANY_ADDRESS.finditer(sentence))
 
