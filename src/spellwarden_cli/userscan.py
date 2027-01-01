@@ -148,6 +148,8 @@ class _Home:
         self.errors: list[Notice] = []
         self.vendored = dependency_folders.Budget()
         self.looked = closed_folders.Budget()
+        # 2.3.0: the dependency folders a walk passed: the folder's real place -> the paths it was passed under
+        self.passed: dict[str, set[str]] = {}
         self.done: dict[str, list[str]] = {}  # each real path read -> the item paths it gave
         self.current: list[str] | None = None
         self.roots: dict[str, set[str]] = {client: set() for client in clients.CLIENTS}
@@ -164,6 +166,19 @@ class _Home:
         self.tracked: dict[str, frozenset[str] | None] = {}
 
     # -- paths ----------------------------------------------------------------------------------------------------------
+
+    def passes(self, directory: str, name: str, shown: str) -> None:
+        """A walk leaves out the folder `name` of `directory`: a dependency folder is kept for the notice that names them."""
+        if name in dependency_folders.NAMES:
+            place = os.path.normcase(os.path.join(os.path.realpath(directory), name))
+            self.passed.setdefault(place, set()).add(shown)
+
+    def skipped_folders(self) -> Notice | None:
+        """The notice on the folders the walks passed that no notice `dependency_folder` and no error names. A folder that two
+        rows reach is one folder. An inventory judges nothing, so it has none."""
+        said = {error.path for error in self.errors} | {n.path for n in self.notices if n.code == "dependency_folder"}
+        folders = [min(paths) for paths in self.passed.values() if not paths & said]
+        return None if self.inventory else dependency_folders.skipped_notice(folders, frozenset(), user=True)
 
     def show(self, path: str) -> str:
         shown = clients.display(path, self.home, self.system, self.env)
@@ -463,7 +478,10 @@ class _Home:
             below: list[tuple[str, str]] = []
             for directory, directory_shown in level:
                 for name in self.names(directory, directory_shown):
-                    if name in SKIP_DIRS or not os.path.isdir(os.path.join(directory, name)):
+                    if not os.path.isdir(os.path.join(directory, name)):
+                        continue
+                    if name in SKIP_DIRS:
+                        self.passes(directory, name, f"{directory_shown}/{name}")
                         continue
                     target = self.step(directory, name, f"{directory_shown}/{name}", ("**", *more))
                     if target is None:
@@ -778,6 +796,7 @@ class _Home:
                         cached.extend(self.caches(linked, prefix + name + "/"))
                     continue
                 if name in SKIP_DIRS:
+                    self.passes(directory, name, prefix + name)
                     if below or name != ".git":  # the top `.git` has no part in a package hash
                         left_out.append(prefix + name)
                     continue
@@ -874,6 +893,8 @@ class _Home:
                         for path, entry in self.entries.items()), key=lambda item: (item.kind, item.path))
         if not items:
             self.notices.append(Notice("no_agent_content", "", "No agent content found in the home directory"))
+        if (skipped := self.skipped_folders()) is not None:
+            self.notices.append(skipped)
         # A link several rows start at or walk through (`~/.claude` is the base of seven rows) is one notice, not one per
         # row: the first notice of each code and path is kept, in the order found (review r1:F1).
         # A link out of the home that one row found leading to content and another to nothing is the error alone.

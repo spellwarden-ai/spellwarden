@@ -17,7 +17,7 @@ import queue
 import re
 import threading
 import time
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from typing import Any
 
@@ -200,9 +200,13 @@ def _judge(package: _Package, archives: Sequence[bytes], more: bool, rules: Rule
 
 
 def _packages(
-    listed: Sequence[Dependency], archives: Mapping[tuple[str, str, str], PinnedArchive], assume_public: bool
+    listed: Sequence[Dependency],
+    archives: Mapping[tuple[str, str, str], PinnedArchive],
+    assume_public: bool,
+    added: Collection[str] = frozenset(),
 ) -> list[_Package]:
-    """Each package once, those first whose installation runs code or that a server starts."""
+    """Each package once, those first whose installation runs code or that a server starts. 2.3.0: behind all others those that
+    only files of `added` name, which the setting `dependency_folders` lists."""
     found: dict[tuple[str, str, str], _Package] = {}
     for one in listed:
         version = one.version or ""
@@ -229,7 +233,7 @@ def _packages(
             package.problem = UNKNOWN
         if package.problem is None and not (_VERSION.fullmatch(package.version) and _NPM_NAME.fullmatch(package.name)):
             package.problem = "the name or the version is not one that a registry takes"
-    return sorted(found.values(), key=lambda one: not one.first)
+    return sorted(found.values(), key=lambda one: (all(place.path in added for place in one.places), not one.first))
 
 
 def _all(
@@ -301,7 +305,7 @@ def inspect(
     errors.extend(error for error in own_errors if error not in errors)
     if gathered is None:
         return None
-    packages = _packages(gathered.dependencies, gathered.archives, options.assume_public_registry)
+    packages = _packages(gathered.dependencies, gathered.archives, options.assume_public_registry, found.added)
     problems: dict[str, list[_Package]] = {}
     for package in packages:
         if package.problem is not None:
@@ -331,7 +335,9 @@ def inspect(
         whole += not judged.not_read
         for reason in judged.not_read:
             problems.setdefault(reason, []).append(package)
-    result = evaluate_packages((), inspected, rules)
+    result = dependencies.evaluated(
+        lambda some: evaluate_packages((), some, rules), inspected, found.added, path=lambda one: one[0].path
+    )
     findings.extend(
         ReportFinding(finding, gathered.item_at(finding.location.path, finding.location.line)) for finding in result.findings
     )
@@ -412,7 +418,7 @@ def check_names(
         named.extend(read_manifest(manifest.path, manifest.content, as_format=manifest.format).dependencies)
     slips = [one for one in named if misspelt.meant(one.ecosystem, one.name) is not None]
     servers = {(one.path, one.line): items[(one.path, one.server)] for one in slips if one.server is not None}
-    result = evaluate_packages(slips, (), rules)
+    result = dependencies.evaluated(lambda some: evaluate_packages(some, (), rules), slips, found.added)
     for finding in result.findings:
         at = finding.location
         findings.append(

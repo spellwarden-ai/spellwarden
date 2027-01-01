@@ -5,6 +5,7 @@ spellwarden scan [PATH] [--format FMT [--output FILE]]... [--fail-on LEVEL] [--l
                  [--probe-private | --no-probe-private] [--baseline FILE] [--config FILE] [--as-of YYYY-MM-DD]
                  [--staged] [--follow-links] [--time-limit SECONDS] [--no-telemetry] [--no-invite] [--upload | --no-upload]
                  [--preset strict|balanced|low-noise] [--osv | --no-osv] [--osv-db DIR] [--osv-cache DIR] [--reviewed | --no-reviewed]
+                 [--dependency-folders | --no-dependency-folders]
                  [--advisories-live | --no-advisories-live] [--advisories-cache DIR] [--repo URL --commit SHA]
                  [--save-attestations DIR] [--quiet] [--verbose]
 spellwarden lock [PATH] [--check | --probe] [--follow-links]

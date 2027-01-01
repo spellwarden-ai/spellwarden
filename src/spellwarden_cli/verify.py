@@ -258,7 +258,8 @@ def settings_of(root: str, env: Mapping[str, str], *, probe: bool, online: bool)
     """1.46.0: the settings `verify` scans with: the command's options and the environment. Whoever hands over the folder
     wrote its settings file, so nothing in it makes the check weaker: not `include` and `exclude`, `instructions`,
     `package_sources`, `model_hosts`, the keys of `a2a`, the preset, `fail-on` or `connected`. What only adds to the check is
-    taken from it: the agent cards and agents it lists, and `reviewed: false`. A file that is not valid still ends the run."""
+    taken from it: the agent cards and agents it lists, and `reviewed: false`. A file that is not valid still ends the run.
+    2.3.0: `dependency_folders` is off whatever the file or the environment says, so neither changes which items are checked."""
     own = commands.settings_for(root, env)
 
     def absent(_relative: str, _max_bytes: int) -> bytes:
@@ -271,7 +272,8 @@ def settings_of(root: str, env: Mapping[str, str], *, probe: bool, online: bool)
     # No connected mode, no preset and no lookup: verify sends nothing, fetches no policy and judges by the rules' own severities.
     return dataclasses.replace(given, a2a=A2a(cards=own.a2a.cards, agents=own.a2a.agents),
                                reviewed=given.reviewed and own.reviewed, probe=probe, preset=None, preset_source=None,
-                               preset_origin=None, osv=False, osv_db=None, advisories_live=online)
+                               preset_origin=None, osv=False, osv_db=None, advisories_live=online,
+                               dependency_folders=False)
 
 
 def run_verify(args: argparse.Namespace, env: dict[str, str]) -> Result:

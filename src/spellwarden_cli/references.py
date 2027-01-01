@@ -173,7 +173,11 @@ def follow(
         else (item, dataclasses.replace(ref, problem="the address holds a credential"))
         for item, ref in listed
     ]
-    chosen = list(dict.fromkeys(ref.address for _item, ref in listed if ref.problem is None))[:MOST]
+    # 2.3.0: the addresses of what only the setting `dependency_folders` finds come last
+    added = {skill.path for skill in found.skills if skill.added} | {
+        file.path for file in found.instruction_files if file.path in found.added}
+    ordered = sorted(listed, key=lambda row: row[0] in added)
+    chosen = list(dict.fromkeys(ref.address for _item, ref in ordered if ref.problem is None))[:MOST]
     if deadline is not None:
         seconds = max(0.0, min(seconds, deadline.at - deadline.clock()))
     got = fetch(chosen, make_fetcher=make_fetcher, seconds=seconds) if chosen else {}

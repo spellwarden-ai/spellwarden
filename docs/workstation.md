@@ -103,6 +103,8 @@ Not read:
 
 The table follows each client's own documentation: a row stays only while its source names the path, or names the file while the pages in the row give its folder (VS Code's user and profile `mcp.json`, and the Devin Desktop folder of the Windsurf rows), and carries the date it was checked; when a client moves its files (Windsurf became Devin Desktop), the old place moves to "Not read" until a release reads the new one. The tests read a fixture home for each system; CI runs on Linux and Windows, so macOS is covered by its fixture home.
 
+Since 2.3.0 `scan --user` names in one notice, `dependency_dir_skipped`, the dependency folders (`node_modules`, `.venv`, `venv`) that its walks passed and did not read, but for those of a skill that have the notice `dependency_folder` already; `--dependency-folders` cannot be used with `--user`, and `spellwarden scan --dependency-folders FOLDER` reads one by itself (see [What a scan reads](what-a-scan-reads.md#what-a-scan-reads)).
+
 ## Uploading a workstation inventory
 
 An organisation on the Enterprise plan can collect these inventories. An owner or manager creates a key with access Workstation under Settings, API keys, and developers (or a device management tool) set two variables that only `scan --user --upload` reads:

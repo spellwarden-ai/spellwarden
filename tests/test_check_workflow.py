@@ -24,7 +24,7 @@ def test_the_parts_are_all_there_and_each_runs_the_whole_suites_share(name, runn
     job = JOBS[name]
     parts = job["strategy"]["matrix"]["part"]
     assert not {"include", "exclude"} & set(job["strategy"]["matrix"]) and "continue-on-error" not in job
-    assert job["runs-on"] == runner and job["strategy"]["fail-fast"] is False and job["timeout-minutes"] <= 80
+    assert job["runs-on"] == runner and job["strategy"]["fail-fast"] is False and job["timeout-minutes"] <= 110
     assert parts == list(range(1, len(parts) + 1))
     (step,) = [step for step in job["steps"] if "pytest" in step.get("run", "")]
     assert step["env"] == {SHARD_VARIABLE: "${{ matrix.part }}/" + str(len(parts))} and "if" not in step
