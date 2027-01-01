@@ -221,7 +221,7 @@ def _real(place: str, links: int) -> str:
             names.append(name)
             head = folder
     while names:
-        folder, above = os.path.join(folder, names.pop()), folder
+        folder, above = _below(folder, names.pop()), folder
         try:
             target = os.readlink(_literal(folder)) if is_link(folder) else None
         except (OSError, ValueError):  # not there, or not to be read
@@ -229,9 +229,24 @@ def _real(place: str, links: int) -> str:
         if target is not None:
             if not links or leads_away(target, folder) or _is_rewritten(target):
                 break
-            start, parts = _from(above, target)
-            return _real(os.path.normpath(os.path.join(start, *parts, *reversed(names))), links - 1)
-    return os.path.join(folder, *reversed(names))
+            there, parts = _from(above, target)
+            try:
+                for part in _on_paper(parts):
+                    there = _above(there) if part == os.pardir else _below(there, part)
+            except _Away:
+                break
+            there = _behind(there, names)
+            if _followed_away(there):  # not expected behind `found_in`, and never to be found out by going there
+                break
+            return _real(there, links - 1)
+    return _behind(folder, names)
+
+
+def _behind(folder: str, names: list[str]) -> str:
+    """The place behind `folder` that `names` leads to, from the last name to the first."""
+    for name in reversed(names):
+        folder = _below(folder, name)
+    return folder
 
 
 def followed_away(place: str) -> bool:
