@@ -12,7 +12,7 @@ Compared on 29 December 2026: Spellwarden 2.0.0 and [NVIDIA SkillSpector 2.14.0]
 
 ## How much each one finds
 
-In our test of 29 December 2026 Spellwarden told malicious from harmless skills better on the public test set, NVIDIA SkillSpector found more malicious skills and flagged about five times as many harmless ones, and NVIDIA SkillSpector was ahead on our own small set. Every level, the method and what speaks against our figures: [the test report](test-report.md).
+In our test of 29 December 2026 Spellwarden told malicious from harmless skills better on the public test set, NVIDIA SkillSpector found more malicious skills and flagged about five times as many harmless ones, and NVIDIA SkillSpector was ahead on our own small set. With the same model for both, neither was clearly ahead, and NVIDIA SkillSpector used [more than six times as many tokens](test-report.md#what-the-model-cost). Every level, the method and what speaks against our figures: [the test report](test-report.md).
 
 ## What each one reads
 
