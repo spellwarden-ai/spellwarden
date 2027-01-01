@@ -109,7 +109,7 @@ def test_every_link_between_the_pages_leads_somewhere(page):
 def test_the_readme_is_short_and_names_every_command_and_the_index_every_page():
     readme, index = read(README), read("docs/README.md")
     words = [word for word in readme.split() if not re.fullmatch(r"[|-]+", word)]   # a table's rules are no words
-    assert len(words) <= 1500
+    assert len(words) <= 1600      # 1,500 until the second table of the comparison, with an AI model (owner, 1 January 2027)
     for page in set(COMMANDS.values()):
         assert f"[More details]({BLOB}docs/commands/{page}.md)" in readme
     linked = {posixpath.normpath(posixpath.join("docs", target)) for target in re.findall(r"\]\(([^()\s#]+)\)", index)}

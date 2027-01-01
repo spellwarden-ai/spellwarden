@@ -213,10 +213,9 @@ def shown_with_a_model(one: dict) -> list[list]:
 
 def readme_model_table(one: dict, cost: dict) -> str:
     """The README's second table. Nothing is bold: the gaps in points are small enough to be chance."""
-    lines = ["| Scanner, with the model | Malicious skills found | Harmless skills flagged | Points apart | Tokens used |", "|---|---|---|---|---|"]
+    lines = ["| Scanner | Malicious skills found | Harmless skills flagged | Points apart | Tokens used |", "|---|---|---|---|---|"]
     for row in shown_with_a_model(one):
-        lines.append(f"| {NAMES[row[0]]} | {share(row[3], one['malicious']):.1f}% ({row[3]} of {one['malicious']}) | "
-                     f"{share(row[4], one['harmless']):.1f}% ({row[4]} of {one['harmless']}) | {gap(row, one):.1f} | "
+        lines.append(f"| {NAMES[row[0]]} | {share(row[3], one['malicious']):.1f}% | {share(row[4], one['harmless']):.1f}% | {gap(row, one):.1f} | "
                      f"{cost[row[0]]['tokens_millions']:.1f} million |")
     return "\n".join(lines)
 

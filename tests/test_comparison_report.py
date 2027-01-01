@@ -95,14 +95,13 @@ def test_only_the_two_sets_that_may_be_published_are_in_the_totals():
 
 def test_the_readme_says_of_the_model_what_the_totals_say():
     one, own = (json.loads(script.DATA.read_text(encoding="utf-8"))["claude"][name] for name in ("msb-test", "held-out"))
-    cost = json.loads(script.COST.read_text(encoding="utf-8"))
+    cost = {name: row["tokens_millions"] for name, row in json.loads(script.COST.read_text(encoding="utf-8")).items() if name != "about"}
     said = (ROOT / "README.md").read_text(encoding="utf-8").split("### With an AI model")[1].split("\n## ")[0]
     ours, nvidia, _ = script.shown_with_a_model(one)
     alone = next(row for row in one["rows"] if row[0] == "ours" and row[2] == "recommended")
-    most = max((row for row in one["rows"] if row[0] == "skillspector"), key=lambda row: row[3])
-    assert f"points out {ours[3]} of the {one['malicious']} malicious" in said and f"it stops {alone[3]} of the same {one['malicious']}" in said
-    assert f"{most[3]} of {one['malicious']}, at a level that also flags {most[4]} of the {one['harmless']} harmless" in said
-    assert ours[3] > nvidia[3] and cost["skillspector"]["tokens_millions"] > 6 * cost["ours"]["tokens_millions"]
-    assert all(f"{cost[name]['calls']:,} times" in said and f"{cost[name]['tokens_millions']} million" in said for name in ("ours", "skillspector"))
+    assert f"point out {ours[3]} of the {one['malicious']} malicious skills.** Our rules alone stop {alone[3]} of them" in said
+    assert f"on {one['malicious']} malicious and {one['harmless']} harmless skills" in said
+    assert "over six times our tokens" in said and cost["skillspector"] > 6 * cost["ours"] and script.gap(nvidia, one) <= script.gap(ours, one)
+    assert "as frugal as we are" in said and abs(cost["cisco"] - cost["ours"]) < 0.2
     small = [script.gap(row, own) for row in script.shown_with_a_model(own)]
-    assert f"{small[2]:.1f} (Cisco) and {small[1]:.1f} (NVIDIA) to our {small[0]:.1f}" in said and small[0] < min(small[1:])
+    assert "both others lead on our own small set" in said and small[0] < min(small[1:])
