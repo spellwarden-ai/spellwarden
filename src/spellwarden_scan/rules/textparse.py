@@ -75,8 +75,9 @@ def clean(text: str) -> str:
     return _NEWLINE.sub("\n", text) if "\r" in text else text
 
 
-# 2.0.0: `\\rm x` at the start of a row is `rm` without its alias; the Bash grammar takes the stroke for a continuation of the row above
-_STROKE = re.compile(rb"(?m)^[ \t]*(\\)(?=[A-Za-z_][\w.-]*(?:[ \t;|&]|$))")
+# 2.0.0: `\\rm x` at the start of a row is `rm` without its alias; the Bash grammar takes the stroke for a continuation of the row above. Since 2.3.0
+# also `\\. ./kit`, a program by its path and a name in pieces
+_STROKE = re.compile(rb"(?m)^[ \t]*(\\)(?=[A-Za-z_./](?:[\w./-]|\\(?=\w)|\$\{\w++\}|\$(?=\w))*+(?:[ \t;|&]|$))")
 # what holds text or a list of words, where such a row begins no command, and what holds commands again inside it
 _HOLDS_TEXT = frozenset(("string", "raw_string", "ansi_c_string", "translated_string", "heredoc_body", "heredoc_content", "heredoc_redirect", "array", "comment"))
 _HOLDS_COMMANDS = frozenset(("command_substitution", "process_substitution"))

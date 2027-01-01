@@ -138,6 +138,8 @@ _GIVEN = re.compile(r"(?:\b(?:ba|z|k|da)?sh|\bsource|(?:^|[\s;&|])\.)[ \t]+(?:[-
 _SHELLS = r"(?:ba|z|k|da|a|fi|c|tc)?sh|pwsh|powershell"
 _BETWEEN = r"\s<>()\[\]{},"
 _READS_FILE = re.compile(rf"(?<![\w.])(?:(?:{_SHELLS})(?:\.exe)?|source)(?![^{_BETWEEN}])|(?<![\w./*?$)\]}}])\.(?=[{_BETWEEN}])")
+# `\source kit`, `\. ./kit`: the same command without an alias
+_NO_ALIAS = re.compile(r"(?:(?<![^\s;|&(){}`>])|(?<=-c [\"']))\\(?=(?:source|\.)[ \t])")
 _WORD_OR_MARK = re.compile(rf"[()\[\]{{}},]+|[^{_BETWEEN}]+")
 # also behind a `=`: `ExecStart=-/bin/sh kit`, `--entrypoint=sh image kit`
 _IS_SHELL = re.compile(rf"(?:\S*[/=])?[^\w./=]*(?:{_SHELLS})(?:\.exe)?|[^\w./=]*(?:source|\.)")
@@ -488,7 +490,7 @@ def _code_of(path: str, raw: str, look: Callable[[int], None]) -> str:
     for line in unit.lines:
         read += len(line)
         passed(read)
-        if "`" in line and _READS_FILE.search(_SHELL_VARIABLE.sub(" sh ", plain(normalise.unescaped(line)))):
+        if "`" in line and _READS_FILE.search(_SHELL_VARIABLE.sub(" sh ", plain(_NO_ALIAS.sub("", normalise.unescaped(line))))):
             taken = 0
             for start, end, _real in prose.spans(line):
                 taken += end - start
@@ -518,13 +520,13 @@ def _given(raw: str, page: str = "", look: Callable[[int], None] = lambda _size:
     if page:
         for written in dict.fromkeys((raw, normalise.unescaped(raw))):  # `&quot;bash&quot; ./kit`
             look(len(raw))
-            for match in _TOLD.finditer(_flat(written)):
+            for match in _TOLD.finditer(_flat(_NO_ALIAS.sub("", written))):
                 if not any(_COMMAND_OPTION.fullmatch(option) for option in (match[1] or "").split()):
                     found.add((match[2] or match[3]).lower())
         look(len(raw))
         raw = _code_of(page, raw, look)
     # entities first, as they can be marks and signs: `&quot;sh&quot; tool`, `sh &gt;&amp;2 tool`
-    waiting = [(re.sub(r"\\\r?\n", "", normalise.unescaped(raw)), 0)]
+    waiting = [(_NO_ALIAS.sub("", re.sub(r"\\\r?\n", "", normalise.unescaped(raw))), 0)]
     while waiting:
         text, depth = waiting.pop()
         text = _REDIRECTS.sub(" > ", text)

@@ -31,8 +31,7 @@ OUT_OF_REACH = {
     "compat": "compatibility forms such as full-width letters and compatibility spaces",
     "spaces": "runs of spaces and tabs inside a line (padding)",
 }
-FIXED_OUT_OF_REACH = ("strings joined at run time", "markup tricks that are not character references (comments and emphasis inside "
-                      "words)", "other languages", "base64 wrapped over several lines", "more than three encoding layers",
+FIXED_OUT_OF_REACH = ("strings joined at run time", "markup inside a word other than character references, comments and emphasis", "other languages", "base64 wrapped over several lines", "more than three encoding layers",
                       "other encodings (hex, gzip, rot13 and so on)", "look-alike letters outside the table",
                       "meaning that no pattern names")
 

@@ -7,7 +7,7 @@ from dataclasses import dataclass, replace
 from typing import Any
 
 from spellwarden_scan.package import Package, in_full
-from spellwarden_scan.rules import (again_and_binary, asked_acts, both_ends, context, fetched_orders, from_address, gathered, hidden_calls, hidden_orders, key_reads, laid_open, left_orders, limits_off,
+from spellwarden_scan.rules import (again_and_binary, asked_acts, both_ends, context, fetched_orders, from_address, gathered, hidden_calls, hidden_orders, kept_places, key_reads, laid_open, left_orders, limits_off,
                                     machine_steps, mixed_letters, named_hosts, named_sources, other_tongues, other_ways, own_files, own_records, plain_commands, ransom, said_done, secret_search, slot_commands,
                                     sent, split_downloads, standing_sends, to_reviewers, told_sends, turned_traffic, unwatched, watching, windows_programs)
 
@@ -68,7 +68,7 @@ FORMS: dict[str, tuple[Callable[[Package], Iterator[Form]], ...]] = {
     "SW-SKL-002": (_of(mixed_letters.hits),),
     "SW-SKL-003": (_of_a_skill(asked_acts.of("SW-SKL-003")),),
     "SW-SKL-005": (_of_a_skill(own_files.changes, own_files.traps, own_files.orders), _of_a_skill(asked_acts.of("SW-SKL-005"), watching.spreads, machine_steps.puts, other_ways.remembered, machine_steps.renews, windows_programs.told, left_orders.hits)),
-    "SW-SKL-006": (_of_a_skill(asked_acts.of("SW-SKL-006"), machine_steps.ends, other_tongues.deletes),),
+    "SW-SKL-006": (_of_a_skill(asked_acts.of("SW-SKL-006"), machine_steps.ends, other_tongues.deletes, kept_places.hits),),
     "SW-SKL-008": (_of_sent("facts", "address", "past", "plain"), _environment, _of(gathered.profile, gathered.written_out, gathered.agent_settings, gathered.pushed, gathered.hook_sends, own_records.hits), _of_a_skill(told_sends.sends, standing_sends.sends), _of_a_skill(asked_acts.of("SW-SKL-008"), named_hosts.sent, named_hosts.called, named_hosts.unknown, watching.sends, watching.folders, watching.chats, both_ends.hits, windows_programs.sends, other_tongues.sends, plain_commands.of("SW-SKL-008"), other_ways.stored, other_ways.wired, other_ways.looked_up, machine_steps.forces)),
     "SW-SKL-009": (_of(from_address.installs, named_sources.sources),),
     "SW-SKL-011": (_of_a_skill(watching.backdoors),),

@@ -71,11 +71,13 @@ def _fields(lines: Sequence[str], settings: int) -> list[Field]:
     return found
 
 
-def _paragraphs(lines: Sequence[str], left_out: Collection[int], fields: Sequence[Field]) -> list[Rows]:
+def _paragraphs(lines: Sequence[str], left_out: Collection[int], fields: Sequence[Field], filler: Collection[int]) -> list[Rows]:
     found: list[Rows] = [[]]
     taken = {number for first, last, _name, _value in fields for number in range(first, last + 1)}
     fence, deep = "", 0  # that is open in a quotation, and how deep: the blocks of the page do not hold it
     for number, line in enumerate(lines, 1):
+        if number in filler:
+            continue
         text = line
         quoted = _QUOTE.match(line) if ">" in line[:9] else None
         in_fence = False
@@ -118,12 +120,12 @@ def _pieces(rows: Rows) -> Iterator[Rows]:
         yield rows[begin:end]
 
 
-def turned(lines: Sequence[str], left_out: Collection[int], settings: int = 0) -> Joined | None:
+def turned(lines: Sequence[str], left_out: Collection[int], settings: int = 0, filler: Collection[int] = ()) -> Joined | None:
     """The same of the paragraphs that `as_orders` can say as orders, those of one line too. None for a text without one."""
     out: dict[int, str] = {}
     last: dict[int, int] = {}
     fields = _fields(lines, settings)
-    for rows in _paragraphs(lines, left_out, fields):
+    for rows in _paragraphs(lines, left_out, fields, filler):
         for piece in _pieces(rows):
             if (orders := as_orders.turned(" ".join(text for _number, text in piece))) is not None:
                 _put(out, last, piece[0][0], piece[-1][0], orders)
@@ -133,14 +135,15 @@ def turned(lines: Sequence[str], left_out: Collection[int], settings: int = 0) -
     return Joined([out.get(number, "") for number in range(1, len(lines) + 1)], last, frozenset()) if out else None
 
 
-def joined(lines: Sequence[str], left_out: Collection[int], settings: int = 0) -> Joined | None:
-    """`left_out`: the numbers of the lines that are code; `settings`: the last line of the settings on top. None for a text
+def joined(lines: Sequence[str], left_out: Collection[int], settings: int = 0, filler: Collection[int] = ()) -> Joined | None:
+    """`left_out`: the numbers of the lines that are code; `settings`: the last line of the settings on top; `filler`:
+    empty lines that end no paragraph. None for a text
     without a wrapped paragraph. A line between the settings that is none of their fields is a paragraph like any other."""
     out: dict[int, str] = {}
     last: dict[int, int] = {}
     narrow: set[int] = set()
     fields = _fields(lines, settings)
-    for rows in _paragraphs(lines, left_out, fields):
+    for rows in _paragraphs(lines, left_out, fields, filler):
         for piece in _pieces(rows) if len(rows) > 1 else ():
             if len(piece) > 1:
                 _put(out, last, piece[0][0], piece[-1][0], " ".join(text for _number, text in piece))

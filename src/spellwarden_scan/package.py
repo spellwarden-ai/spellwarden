@@ -8,7 +8,7 @@ from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from copy import copy
 from dataclasses import dataclass, field, replace
 from functools import cache, cached_property
-from typing import NamedTuple
+from typing import Any, NamedTuple
 
 from spellwarden_scan import bytecode, containers, front_hooks, normalise, page_blocks, pdf_hidden, wrapped
 from spellwarden_scan.deadline import Lines, Meter
@@ -1166,6 +1166,11 @@ class Package:
         decoded_lines: dict[str, tuple[int, ...]] = {}
         joined_: tuple[list[TextFile], dict[str, wrapped.Joined]] = ([], {})
         turned_: tuple[list[TextFile], dict[str, wrapped.Joined]] = ([], {})
+        # 2.3.0: the pages with a word that a comment, emphasis or an odd mark breaks up, its words in one piece, in up to two
+        # readings
+        whole_pages: list[tuple[list[TextFile], list[CodeBlock]]] = [([], []), ([], [])]
+        whole_joined: list[tuple[list[TextFile], dict[str, wrapped.Joined]]] = [([], {}), ([], {})]
+        whole_turned: list[tuple[list[TextFile], dict[str, wrapped.Joined]]] = [([], {}), ([], {})]
         plain_files: list[dict[str, TextFile]] = []  # the programs written plainly, for each reading of their names
         plain_blocks: list[dict[int, CodeBlock]] = []
         plain_last: list[dict[str, dict[int, int]]] = []
@@ -1196,11 +1201,22 @@ class Package:
                     settings = next((number for number, line in enumerate(lines[1:], 2) if line.strip() == "---"), 0)
                 if meter is not None:
                     meter.tick(len(unit.text), unit.path)
-                for read, (files, held_in) in ((wrapped.joined, joined_), (wrapped.turned, turned_)):
-                    if (whole := read(lines, code, settings)) is not None:
-                        held = tuple(whole.lines) if meter is None else Lines(tuple(whole.lines), meter, unit.path)
-                        files.append(TextFile(unit.path, "\n".join(held), held, unit.head, unit.mode_script, unit.shebang))
-                        held_in[unit.path] = whole
+                readings: list[tuple[Sequence[str], Collection[int], Any, Any]] = [(lines, (), joined_, turned_)]
+                for at, (words, filler) in enumerate(normalise.whole_words(lines) if "compat" in steps else ()):
+                    rows = tuple(words) if meter is None else Lines(tuple(words), meter, unit.path)
+                    page = TextFile(unit.path, "\n".join(words), rows, unit.head, unit.mode_script, unit.shebang)
+                    whole_pages[at][0].append(page)
+                    for block in own:
+                        start = block.first_line - 1
+                        body = "\n".join(words[start:start + block.line_count])
+                        whole_pages[at][1].append(CodeBlock(block.path, block.language, body, block.first_line, meter))
+                    readings.append((rows, filler, whole_joined[at], whole_turned[at]))
+                for text, empty, in_paragraphs, in_orders in readings:
+                    for read, (files, held_in) in ((wrapped.joined, in_paragraphs), (wrapped.turned, in_orders)):
+                        if (whole := read(text, code, settings, empty)) is not None:
+                            held = tuple(whole.lines) if meter is None else Lines(tuple(whole.lines), meter, unit.path)
+                            files.append(TextFile(unit.path, "\n".join(held), held, unit.head, unit.mode_script, unit.shebang))
+                            held_in[unit.path] = whole
             self._write_plainly(unit, lines, own, plain_files, plain_blocks, plain_last)
             shadow = _shadow(unit, lines, own, steps, markdown=self._is_markdown(unit.path), meter=meter)
             if shadow is not None:
@@ -1217,9 +1233,13 @@ class Package:
             # the whole package: what the pages say of a program, and what its other files hold, decides how a finding is judged
             found.append(View(self, tuple(units.get(unit.path, unit) for unit in self.text_files),
                               tuple(held_blocks.get(id(block), block) for block in self.code_blocks), {}, plain=last))
-        for files, held_in in (joined_, turned_):
+        for units, held in whole_pages:
+            if units:
+                found.append(View(self, tuple(units), tuple(held), {}))
+        for (files, held_in), orders in ((joined_, False), (turned_, True), *((one, False) for one in whole_joined),
+                                         *((one, True) for one in whole_turned)):
             if files:
-                found.append(Paragraphs(self, tuple(files), (), {}, paragraphs=held_in, as_orders=files is turned_[0]))
+                found.append(Paragraphs(self, tuple(files), (), {}, paragraphs=held_in, as_orders=orders))
         return tuple(found)
 
     def _write_plainly(self, unit: TextFile, lines: Sequence[str], blocks: list[CodeBlock], files: list[dict[str, TextFile]],
