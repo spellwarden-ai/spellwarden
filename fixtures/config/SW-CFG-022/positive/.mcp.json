@@ -1,0 +1,22 @@
+{
+  "mcpServers": {
+    "note": {
+      "command": "node",
+      "args": [
+        "server.js"
+      ],
+      "env": {
+        "MODE": "strict\u2060\u2060quiet"
+      }
+    },
+    "soft": {
+      "command": "node",
+      "args": [
+        "server.js"
+      ],
+      "env": {
+        "MO\u00adDE": "strict"
+      }
+    }
+  }
+}

@@ -25,6 +25,7 @@ HOOKS_TEXT = 1_000_000  # and of all hooks of one scan
 SECONDS = 30.0  # for all hooks of one scan
 NOT_READ = "not read in full"
 _CHECKED = re.compile(r"\b(?:sha(?:256|384|512)sum|shasum)\s(?:[-\w]{1,20}\s){0,4}?(?:-\w{0,8}c|--check)\s{1,8}[\"']?([\w./-]{1,200})")
+_WHY = re.compile(r"Changes where packages install from \((.*?)\): ", re.DOTALL)  # the head of SW-SKL-040's evidence
 _SAVED = ("SW-SKL-037", "SW-SKL-049")
 _ABOVE_LOW = ("critical", "high", "medium")
 
@@ -37,6 +38,7 @@ class _Read:
 
         wanted = {*RUNS_REMOTE, *SENDS, *DECODES, *TAKES_OVER}
         self.rules = RuleSet(rule for rule in skill.RULES if rule.id in wanted)
+        self.sources = RuleSet(rule for rule in skill.RULES if rule.id == "SW-SKL-040")
         self.held: dict[str, tuple[Finding, ...] | None] = {}
         self.left = HOOKS_TEXT
         self.deadline = Deadline.after(SECONDS)
@@ -46,14 +48,15 @@ class _Read:
             self.held[text] = self._scanned(text)
         return self.held[text]
 
-    def _scanned(self, text: str) -> tuple[Finding, ...] | None:
+    def _scanned(self, text: str, rules: object = None, package_sources: tuple[str, ...] = ()) -> tuple[Finding, ...] | None:
         from spellwarden_scan.scan import scan_skill_package
 
         self.left -= len(text)
         if len(text) > HOOK_TEXT or self.left < 0:
             return None
         try:
-            return scan_skill_package({"hook.sh": text.encode("utf-8", "replace") + b"\n"}, self.rules, reviewed=False, deadline=self.deadline).findings
+            return scan_skill_package({"hook.sh": text.encode("utf-8", "replace") + b"\n"}, rules or self.rules, reviewed=False,
+                                      package_sources=package_sources, deadline=self.deadline).findings
         except (TimeLimit, ValueError):  # past the time, or past a limit of the readers
             return None
 
@@ -73,4 +76,14 @@ def worst(config: AgentConfig, text: str, rules: Collection[str]) -> Finding | N
     return min(kept, key=lambda finding: _ABOVE_LOW.index(finding.severity), default=None)
 
 
-__all__ = ["DECODES", "NOT_READ", "RUNS_REMOTE", "SENDS", "TAKES_OVER", "worst"]
+def sources(config: AgentConfig, text: str) -> list[str]:
+    """Why SW-SKL-040 reports a command line, once each; a text that is not read gives one reason that says so."""
+    if config.hook_texts is None:
+        config.hook_texts = _Read()
+    found = config.hook_texts._scanned(text, config.hook_texts.sources, config.package_sources)
+    if found is None:
+        return [NOT_READ]
+    return list(dict.fromkeys(why[1] if (why := _WHY.match(finding.evidence)) else finding.evidence for finding in found))
+
+
+__all__ = ["DECODES", "NOT_READ", "RUNS_REMOTE", "SENDS", "TAKES_OVER", "sources", "worst"]

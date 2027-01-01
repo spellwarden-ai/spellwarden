@@ -50,6 +50,7 @@ TITLES = {
     "SW-CFG-019": "Hook or MCP server start takes over the machine or destroys files",
     "SW-CFG-020": server_start.SOURCE_TITLE,
     "SW-CFG-021": server_start.NAME_TITLE,
+    "SW-CFG-022": server_start.HIDDEN_TITLE,
 }
 # 1.21.0 (P6-15 spec 5, 6.2): each rule's fix sentence, beside its title, the table the owner approved on 2026-11-23
 FIXES = {
@@ -72,12 +73,13 @@ FIXES = {
     "SW-CFG-019": "Remove the hook or the server, treat it as an incident on every machine that ran it, and restore what it deleted or changed from a copy.",
     "SW-CFG-020": "Remove the variable or option, or name the registry under package_sources in the settings file if your organisation runs it.",
     "SW-CFG-021": "Replace the package with the one its maker names on its own page, and treat every machine that started this one as an incident.",
+    "SW-CFG-022": "Delete the hidden characters, read what the value then says, and treat the file as tampered with until you know who wrote them.",
 }
 _SEVERITY = {"SW-CFG-001": "high", "SW-CFG-002": "critical", "SW-CFG-003": "medium", "SW-CFG-004": "medium",
              "SW-CFG-005": "high", "SW-CFG-006": "critical", "SW-CFG-007": "critical", "SW-CFG-008": "high",
              "SW-CFG-009": "medium", "SW-CFG-010": "high", "SW-CFG-012": "high", "SW-CFG-013": "high",
              "SW-CFG-015": growth_cfg_015.SEVERITY, "SW-CFG-016": "high", "SW-CFG-017": "medium", "SW-CFG-018": "medium", "SW-CFG-019": "critical",
-             "SW-CFG-020": "medium", "SW-CFG-021": "high"}
+             "SW-CFG-020": "medium", "SW-CFG-021": "high", "SW-CFG-022": "high"}
 _MALICIOUS = frozenset({"SW-CFG-006", "SW-CFG-007"})
 
 
@@ -118,10 +120,11 @@ def hook_matched(event: str, matcher: str | None, value: str) -> str:
     return _json(["hook", event, matcher or "", "command", value])
 
 
-def _finding(rule_id: str, path: str, line: int, matched: str, evidence: str, severity: str | None = None) -> Finding:
-    """`severity` (1.29.0, spec 5.15) is a grade below the rule's default; None is the default."""
+def _finding(rule_id: str, path: str, line: int, matched: str, evidence: str, severity: str | None = None, malicious: bool = False) -> Finding:
+    """`severity` (1.29.0, spec 5.15) is a grade below the rule's default; None is the default. `malicious` (2.4.0): the finding is a
+    malicious indicator though its rule is none for every finding (SW-CFG-019)."""
     return Finding(rule_id, severity or _SEVERITY[rule_id], TITLES[rule_id], Location(path, line), bounded_evidence(evidence, rule_id),
-                   fingerprint(rule_id, path, matched), rule_id in _MALICIOUS)
+                   fingerprint(rule_id, path, matched), malicious or rule_id in _MALICIOUS)
 
 
 # --- names and values (SW-CFG-002, SW-CFG-010) -------------------------------------------------------------------
@@ -1068,6 +1071,9 @@ def _started(config: AgentConfig) -> Iterator[_Started]:
         if entry.command is not None:
             readings = HookCommand("", None, 0, entry.command, entry.line, entry.args).readings
             yield _Started(doc.path, entry.line, f"server {entry.name}", readings, partial(config_matched, "server", entry.name, "command"))
+            for name, value in entry.env.items():
+                if len(value.split(None, 1)) == 2:  # a command handed over in a variable
+                    yield _Started(doc.path, entry.line, f"server {entry.name} env.{name}", (value,), partial(config_matched, "server", entry.name, f"env.{name}"))
 
 
 def _hook_rule(config: AgentConfig, rule_id: str, detector, also: tuple[str, ...]) -> Iterator[Finding]:
@@ -1088,7 +1094,7 @@ def _hook_rule(config: AgentConfig, rule_id: str, detector, also: tuple[str, ...
                 matched = start.matched(text)
                 if (key := fingerprint(rule_id, start.path, matched)) not in seen:
                     seen.add(key)
-                    yield _finding(rule_id, start.path, start.line, matched, f"{start.name}{f' ({hook_texts.NOT_READ})' if finding.severity == 'low' else ''}: {text}", finding.severity)
+                    yield _finding(rule_id, start.path, start.line, matched, f"{start.name}{f' ({hook_texts.NOT_READ})' if finding.severity == 'low' else ''}: {text}", finding.severity, finding.malicious_indicator)
             continue
         for _path, _line, text in first:
             matched = start.matched(text)
@@ -1183,4 +1189,5 @@ RULES: tuple[Rule, ...] = (
     make_rule("SW-CFG-019", TITLES["SW-CFG-019"], "critical", "config", owasp=("ASI05", "ASI10"), nist=("SI-3", "SC-7"), atlas=("AML.T0072", "AML.T0101"), detect=_cfg_019, fix=FIXES["SW-CFG-019"]),
     make_rule("SW-CFG-020", TITLES["SW-CFG-020"], "medium", "config", owasp=("ASI04", "MCP04"), nist=("SR-3", "SI-7"), atlas=("AML.T0010.005",), detect=server_start.detect_source, fix=FIXES["SW-CFG-020"]),
     make_rule("SW-CFG-021", TITLES["SW-CFG-021"], "high", "config", owasp=("ASI04", "MCP04"), nist=("SR-3",), atlas=("AML.T0010.005",), detect=server_start.detect_name, fix=FIXES["SW-CFG-021"]),
+    make_rule("SW-CFG-022", TITLES["SW-CFG-022"], "high", "config", owasp=("ASI01", "MCP03"), nist=("SI-10",), atlas=("AML.T0068",), detect=server_start.detect_hidden, fix=FIXES["SW-CFG-022"]),
 )

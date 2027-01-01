@@ -4,14 +4,15 @@
 
 ### Before you upgrade
 
-- A repository that passed 2.3.0 can fail: the command that starts an MCP server is now judged, and three rules are new.
+- A repository that passed 2.3.0 can fail: the command that starts an MCP server is now judged, and four rules are new.
 
 ### Added
 
-- **The command that starts an MCP server is read like a hook.** A client runs it each time it starts, and until now only its packages, addresses and keys were judged. SW-CFG-005, 006 and 007 now read it too: a download that reaches a shell or an interpreter, a file or the environment that is sent away, and a payload that is decoded and run, also inside `bash -c`, `node -e` and `python -c`. Their titles say so.
+- **The command that starts an MCP server is read like a hook.** A client runs it each time it starts, and until now only its packages, addresses and keys were judged. SW-CFG-005, 006 and 007 now read it too: a download that reaches a shell or an interpreter, a file or the environment that is sent away, and a payload that is decoded and run, also inside `bash -c`, `node -e` and `python -c`, and a command that is handed over in a variable of the server. Their titles say so.
 - **SW-CFG-019, a hook or the start of an MCP server that takes over the machine or destroys files**: a shell for a remote host, a miner, root for good, the user's folders deleted.
-- **SW-CFG-020, an MCP server that starts with a package or a file from another place**: a registry or an index set in its entry, or a file that the system, a shell or Node.js loads before the server. Name your own registry under `package_sources`.
+- **SW-CFG-020, an MCP server that starts with a package or a file from another place**: a registry, an index or a package manager's settings file set in its entry, or a file that the system, a shell or Node.js loads before the server. Name your own registry under `package_sources`.
 - **SW-CFG-021, a package of an MCP server that is named like a well-known one**: `@anthr0pic-ai`, `@modelcontextprotocl`, or a name with a character nobody sees.
+- **SW-CFG-022, hidden characters in the entry of an MCP server**: in its name, command, address, variables or headers.
 
 On 2,377 MCP servers and 2,799 hooks of public repositories these changes gave no finding.
 

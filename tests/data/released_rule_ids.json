@@ -264,6 +264,10 @@
       "first_released": "2.4.0",
       "title": "MCP server package named like a well-known one"
     },
+    "SW-CFG-022": {
+      "first_released": "2.4.0",
+      "title": "Hidden characters in the entry of an MCP server"
+    },
     "SW-DEP-001": {
       "first_released": "1.31.0",
       "title": "Dependency with a known vulnerability"

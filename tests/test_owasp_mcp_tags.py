@@ -32,6 +32,7 @@ MCP_TAGS = {
     "SW-SKL-007": ("MCP04",),
     "SW-CFG-020": ("MCP04",),
     "SW-CFG-021": ("MCP04",),
+    "SW-CFG-022": ("MCP03",),
     "SW-SKL-009": ("MCP04",),
     "SW-SKL-037": ("MCP04",),
     # MCP01 also: the whole environment printed, written or sent exposes every token in it (SW-SKL-039, 1.34.0); MCP04 also: a

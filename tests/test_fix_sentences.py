@@ -74,6 +74,7 @@ SECTION_5 = {
     "SW-CFG-019": "Remove the hook or the server, treat it as an incident on every machine that ran it, and restore what it deleted or changed from a copy.",
     "SW-CFG-020": "Remove the variable or option, or name the registry under package_sources in the settings file if your organisation runs it.",
     "SW-CFG-021": "Replace the package with the one its maker names on its own page, and treat every machine that started this one as an incident.",
+    "SW-CFG-022": "Delete the hidden characters, read what the value then says, and treat the file as tampered with until you know who wrote them.",
     "SW-SKL-043": "Remove the lines that connect a shell to another host or run what a request sends, and check where the skill came from before anybody uses it.",
     "SW-SKL-044": "Remove the miner, its pool and its wallet from the skill, and look for the same program on machines where the skill has already run.",
     "SW-SKL-045": "Remove the job, service, key or start-up line, or let the user install it in a step of its own that says what stays and how to take it away.",

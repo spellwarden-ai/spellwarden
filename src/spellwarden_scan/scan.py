@@ -1136,8 +1136,8 @@ def scan_agent_config(documents: Sequence[ConfigDocument], rules: RuleSet, *, ma
     """Every `config` rule over the documents that parsed (no error) or were truncated (their kept entries are
     judged; spec 5.2); a document with any other error is not judged and the caller reports it. 2.0.0: `model_hosts` are the host
     names SW-CFG-016 accepts for the model's traffic (at most 100; an entry that is no host name is a ValueError), and `user` says
-    that the documents are the ones of a user's own machine, whose own settings SW-CFG-016 and SW-CFG-017 show at low. 2.4.0: `package_sources` are the
-    organisation's own registries, as `scan_skill_package` takes them (SW-CFG-020)."""
+    that the documents are the ones of a user's own machine, whose own settings SW-CFG-016 and SW-CFG-017 show at low.
+    2.4.0: `package_sources` are the organisation's own registries, as `scan_skill_package` takes them (SW-CFG-020)."""
     if len(model_hosts) > MAX_HOSTS:
         raise ValueError(f"model_hosts: at most {MAX_HOSTS} entries, not {len(model_hosts)}")
     for entry in model_hosts:
