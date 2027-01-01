@@ -544,16 +544,19 @@ def _called(path: str) -> tuple[str, ...]:
 
 
 def _named_apart_from_tests(package: Package) -> tuple[dict[str, set[str]], set[str], bool]:
-    """By name, the files that hold it, with the folders and the last answer of `_names_of`: of all texts but the package's tests, and of each test that one of the texts read names."""
+    """By name, the files that hold it, with the folders and the last answer of `_names_of`: of all texts but the package's tests, and of each test that one of the texts read names.
+    A view can hold some of the pages only, so the texts of the package it was made from are read beside its own."""
     held: tuple[dict[str, set[str]], set[str], bool] | None = package.shared.get("named_apart_from_tests")
     if held is None:
         by_name: dict[str, set[str]] = {}
         folders: set[str] = set()
         parts = False
         tests: dict[str, list[TextFile]] = {}
-        read: set[str] = set()
+        read: set[int] = set()
         wave = []
-        for unit in package.text_files:
+        whole = as_read(package)
+        named: dict[int, tuple[TextFile, tuple[set[str], set[str], bool]]] = whole.shared.setdefault("names_of_a_text", {})  # the text is held, so its id stays its own
+        for unit in {id(unit): unit for unit in (*package.text_files, *whole.text_files)}.values():
             if _by_its_place(package, unit.path):
                 for name in _called(unit.path):
                     tests.setdefault(name, []).append(unit)
@@ -562,15 +565,17 @@ def _named_apart_from_tests(package: Package) -> tuple[dict[str, set[str]], set[
         while wave:  # each file is read once
             new: set[str] = set()
             for unit in wave:
-                names, more, runs = _names_of(unit.lines, package._is_markdown(unit.path))
+                if id(unit) not in named:
+                    named[id(unit)] = unit, _names_of(unit.lines, package._is_markdown(unit.path))
+                names, more, runs = named[id(unit)][1]
                 for name in names:
                     by_name.setdefault(name, set()).add(unit.path)
                 new |= names
                 folders |= more
                 parts = parts or runs
-            wave = [unit for name in sorted(new & tests.keys()) for unit in tests.pop(name) if unit.path not in read]
-            wave = list({unit.path: unit for unit in wave}.values())
-            read.update(unit.path for unit in wave)
+            wave = [unit for name in sorted(new & tests.keys()) for unit in tests.pop(name) if id(unit) not in read]
+            wave = list({id(unit): unit for unit in wave}.values())
+            read.update(map(id, wave))
         held = package.shared["named_apart_from_tests"] = by_name, folders, parts
     return held
 
